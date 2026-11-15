@@ -892,3 +892,38 @@ describe('more natural goal phrasings (9 Nov)', () => {
     expect(state.flow).toMatchObject({ type: 'goal', draft: { name: 'Italy', target: 50000 } });
   });
 });
+
+describe('smalltalk that is not a hello (live test 15 Nov: "lol" got "Hi Sam, text help")', () => {
+  const smalltalk: IntentResult = { intent: { type: 'smalltalk' }, confidence: 0.9, source: 'llm' };
+  const withOpenChat = async <T>(fn: () => Promise<T>): Promise<T> => {
+    const before = process.env.OPEN_CHAT_ENABLED;
+    process.env.OPEN_CHAT_ENABLED = '1';
+    try { return await fn(); } finally { if (before === undefined) delete process.env.OPEN_CHAT_ENABLED; else process.env.OPEN_CHAT_ENABLED = before; }
+  };
+
+  it('open chat on: "lol" gets the model\'s answer, not the greeting', async () => {
+    await withOpenChat(async () => {
+      const llm = new FakeLlm({ classify: smalltalk, reply: 'Haha, glad something made you smile.' });
+      const { say } = await setup({ llm, settled: true });
+      const out = await say('lol');
+      expect(texts(out)).not.toMatch(/^Hi /);
+      expect(llm.replyCalls.length).toBeGreaterThan(0);
+    });
+  });
+
+  it('open chat on: "hi" still gets the plain greeting, with no model reply', async () => {
+    await withOpenChat(async () => {
+      const llm = new FakeLlm({ classify: smalltalk, reply: 'should not be used' });
+      const { say } = await setup({ llm, settled: true });
+      expect(texts(await say('hi'))).toMatch(/^Hi Sam/);
+      expect(llm.replyCalls).toHaveLength(0);
+    });
+  });
+
+  it('open chat on but no model answer: "lol" falls back to the greeting', async () => {
+    await withOpenChat(async () => {
+      const { say } = await setup({ llm: new FakeLlm({ classify: smalltalk, reply: null }), settled: true });
+      expect(texts(await say('lol'))).toMatch(/^Hi Sam/);
+    });
+  });
+});

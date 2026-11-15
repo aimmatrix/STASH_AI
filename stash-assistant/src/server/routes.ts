@@ -53,7 +53,7 @@ import {
 import { recordFailureByProviderId } from '../transport/outbox';
 import { sendWhatsApp, twilioConfig, twilioMedia, twilioMediaAuth, verifySignature } from '../transport/twilio';
 import { featureOn } from '../features';
-import { reactIMessage, reactWhatsApp, typingIMessage, typingWhatsApp, typingWhile, WHATSAPP_TYPING_MS } from '../transport/presence';
+import { IMESSAGE_READY_CAP_MS, IMESSAGE_TYPING_HOLD_MS, LOOP_NO_RECENT_CHAT, reactIMessage, reactWhatsApp, typingIMessage, typingWhatsApp, typingWhile, WHATSAPP_TYPING_MS, type CallOpts } from '../transport/presence';
 import { pickReaction, REACTION_EMOJI } from '../brain/reaction';
 import { isCommandText, isOptOutInput } from '../brain/stop';
 import { MAX_IMAGES, MAX_IMAGE_BYTES, decodeSimImage, fetchMedia, type MediaFetchResult } from '../media/fetch';
@@ -120,6 +120,8 @@ export interface BuildServerOptions {
   };
   /** Longest a messaging webhook waits for the brain before answering (Twilio and LoopMessage give up at 15s). */
   webhookWaitMs?: number;
+  /** iMessage: how long the reply waits once the typing bubble is up (default IMESSAGE_TYPING_HOLD_MS; tests pass 0). */
+  typingHoldMs?: number;
   log?: (line: string) => void;
   /** Waitlist store; defaults to data/waitlist.json beside webDir. */
   waitlist?: Waitlist;
@@ -371,9 +373,19 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     if (p.app === 'imessage') {
       const cfg = loopConfig(env);
       if (!cfg) return none;
-      // A 15-second bubble, shown again every 12 seconds while the reply is worked on, 3 times at most. LoopMessage hides it when the reply goes.
-      if (typingOn) ready = typingWhile(ended, (c) => typingIMessage(cfg, p.messageId, 15, providerFetch, c), { everyMs: 12_000, maxShows: 3, onFail: fail('typing'), replied });
-      if (reaction) void reactIMessage(cfg, p.phone, p.messageId, reaction, providerFetch).then((r) => { if (!r.ok) fail('reaction')(r); });
+      // The tapback goes first: it is a message from Stash, so it can open the "two-way in the last 5 minutes" window LoopMessage
+      // wants before it shows a bubble (code 510). A 510 is tried once more after the tapback lands; with no tapback, once is all.
+      const reacted = reaction
+        ? reactIMessage(cfg, p.phone, p.messageId, reaction, providerFetch).then((r) => { if (!r.ok) fail('reaction')(r); return r.ok; })
+        : Promise.resolve(false);
+      const show = async (c: CallOpts) => {
+        const r = await typingIMessage(cfg, p.messageId, 15, providerFetch, c);
+        if (r.ok || r.code !== LOOP_NO_RECENT_CHAT || !(await reacted) || c.signal?.aborted) return r;
+        return typingIMessage(cfg, p.messageId, 15, providerFetch, c);
+      };
+      // A 15-second bubble, shown again every 12 seconds while the reply is worked on, 3 times at most. LoopMessage hides it when the
+      // reply goes, so the reply waits a moment once it is up (IMESSAGE_TYPING_HOLD_MS), or a quick reply hides it before it is seen.
+      if (typingOn) ready = typingWhile(ended, show, { everyMs: 12_000, maxShows: 3, onFail: fail('typing'), replied, holdMs: o.typingHoldMs ?? IMESSAGE_TYPING_HOLD_MS, readyCapMs: IMESSAGE_READY_CAP_MS });
       return { ready, finish };
     }
     const cfg = twilioConfig(env);
