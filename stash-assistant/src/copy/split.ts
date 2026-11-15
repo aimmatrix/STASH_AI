@@ -95,6 +95,11 @@ export function askWho(totalMinor: Pence | undefined, currency: CurrencyCode, la
   return `Who are you splitting ${what} with? Just the names is fine, like "Jay and Priya".`;
 }
 
+/** "split £90 three ways" with fewer names than that: "You said 3 ways. Who else is it with, besides Jay?" */
+export function askWhoElse(names: string[], ways: number): string {
+  return `You said ${ways} ways. Who else is it with, besides ${nameList(names)}?`;
+}
+
 /** "split that with Jay" with no spend just logged: which one, by its amount. */
 export function whichAmount(names: string[]): string {
   return `Which one do you want to split with ${nameList(names)}? Just say the amount, like "£60".`;

@@ -1670,8 +1670,23 @@ export function looksLikeSplitRequest(raw: string): boolean {
 
 /** The one amount in a split-like sentence, when there is exactly one ("split the bill with my friends from work £100" -> 10000). */
 export function splitLikeAmount(raw: string): Pence | undefined {
-  const read = splitAmounts(tidySplitText(raw).core);
+  const core = splitWaysOf(raw).text;
+  // One amount that says it is money wins over bare numbers ("split £60 with Jay and Sam 3": £60, the 3 is a count).
+  const money = moneyMentions(core.toLowerCase());
+  if (money.length === 1) return money[0].pence;
+  const read = splitAmounts(core);
   return read && read.amounts.length === 1 ? read.amounts[0] : undefined;
+}
+
+/** "split £90 3 ways (with Jay)": the count of ways, and the tidied request without it. */
+export function splitWaysOf(raw: string): { ways?: number; text: string } {
+  const { core } = tidySplitText(raw);
+  let ways: number | undefined;
+  const text = core.replace(/\s(\d{1,2}|two|three|four|five|six|seven|eight|nine|ten) ways\b/i, (_m, n: string) => {
+    ways = /^\d+$/.test(n) ? Number(n) : WAY_WORDS[n.toLowerCase()];
+    return '';
+  });
+  return { ...(ways && ways >= 2 && ways <= 10 ? { ways } : {}), text };
 }
 
 /** Short answers that are never a name when Stash has just asked who a split is with. */
@@ -1766,7 +1781,8 @@ export function parseSplit(raw: string): SplitSentence | null {
 
   // "Jay paid me", "Jay's paid", "Jay paid 10", "Jay paid me back £10 for dinner", "Jay sent me £20"
   const paid = t.match(/^(?<name>\p{L}[\p{L}-]{0,29})(?<has>'s| has| just| finally| already| now)* (?:paid|payed|sent|transferred|gave)(?<me> me back| me| back| up)?(?: (?<amt>§))?(?: back)?(?: (?:for|towards) (?<label>.+))?$/du);
-  if (paid && amounts.length <= 1 && !/\bsplit\b/.test(t)) {
+  // "I paid £60 for dinner, split with Jay" is a new split, not a repayment ("Jay paid me £10 for dinner split" still is one).
+  if (paid && amounts.length <= 1 && !/\bsplit(?: it| that)? (?:with|between)\b/.test(t)) {
     const name = firstNameOf(at(paid, 'name'));
     const label = paid.groups?.label !== undefined ? labelOf(paid.groups.label) : undefined;
     // "Jay paid for dinner" (Jay covered it) and "Jay gave" are not repayments: a repayment says "me", "back", an amount or "has paid".

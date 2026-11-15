@@ -67,6 +67,8 @@ type Rules = ReturnType<typeof parseRules>;
 interface Ctx {
   deps: Deps;
   state: UserState;
+  /** The split question waiting at the start of this message (see routeAll); handed back only to splitTurn. */
+  splitAsk?: UserState['splitAsk'];
   userId: string;
   now: Date;
   sent: OutboundMessage[];
@@ -186,6 +188,10 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   if (!raw && !c.images && !c.unreadPhotos) return;
   const { deps, state } = c;
   const sayIt: Say = (kind, text) => say(c, kind, text);
+  // A split question ("Who are you splitting the £90 with?") is answered by the very next message only, and only through splitTurn:
+  // taken off here and put back just before splitTurn, so a message answered earlier (cancel, undo, billing, a flow) retires it.
+  c.splitAsk = state.splitAsk;
+  state.splitAsk = undefined;
   // CANCEL / BILLING (task 5.2): the whole message only; after STOP (a stopped person never gets here) and before the ended-trial reply, so a
   // person who never paid is told there is nothing to cancel rather than just being sent the pay link.
   if (await billingReply(deps, state, raw, c.now, sayIt)) return;
@@ -514,6 +520,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
 
   // 2-split. Splitting a bill (task 11.1): "split £60 dinner with Jay and Priya", "who owes me", "Jay paid me", "cancel the dinner split".
   //     SPLIT_ENABLED=1 only: unset, splitTurn returns false before reading anything.
+  if (c.splitAsk) { state.splitAsk = c.splitAsk; c.splitAsk = undefined; }
   if (await splitTurn(state, raw, { deps: c.deps, userId: c.userId, snap, now: c.now, say: (kind, text) => say(c, kind, text), remember: (change) => remember(c, change) })) return;
 
   // 2a. Atlas search (task 10.1): a find sentence, or a yes to "Want me to find some?". SEARCH_ENABLED=1 only: unset, findTurn returns

@@ -119,3 +119,46 @@ describe('short answers finish a split Stash asked about', () => {
     for (const t of ['ok', 'yes', 'no', 'cancel', 'spent £5 on coffee', 'how much can I spend today', 'them', 'lol']) expect(parseSplitReply(t), t).toBeNull();
   });
 });
+
+describe('Terra review of PR #253', () => {
+  it('a newer split question retires the older read-back: "yes" never saves the old split', async () => {
+    const w = await world();
+    await w.say('split £20 with Alex');
+    expect(await w.say('split £90 three ways')).toMatch(/Who are you splitting the £90 with/);
+    await w.say('yes');
+    expect(w.s().splits).toBeUndefined();
+  });
+
+  it('"three ways" is kept: one name asks who else, the next name finishes it', async () => {
+    const w = await world();
+    await w.say('split £90 three ways');
+    expect(await w.say('Jay')).toMatch(/You said 3 ways\. Who else is it with, besides Jay/);
+    expect(await w.say('Sam')).toMatch(/Split £90: £30 each for you, Jay and Sam/);
+  });
+
+  it('cancel and undo retire the waiting question', async () => {
+    for (const word of ['cancel', 'undo']) {
+      const w = await world();
+      await w.say('split £90 three ways');
+      await w.say(word);
+      expect(w.s().splitAsk, word).toBeUndefined();
+      expect(await w.say('Jay and Sam'), word).not.toMatch(/Split £90/);
+    }
+  });
+
+  it('"Jay paid me £10 for dinner split" is still a repayment', () => {
+    expect(parseSplit('Jay paid me £10 for dinner split')).toMatchObject({ kind: 'paid', name: 'Jay', amountMinor: 1000 });
+    expect(parseSplit('Jay paid me £10')).toEqual({ kind: 'paid', name: 'Jay', amountMinor: 1000 });
+  });
+
+  it('"split £90 3 ways with Jay" keeps the £90 and Jay and asks who else', async () => {
+    const w = await world();
+    expect(await w.say('split £90 3 ways with Jay')).toMatch(/You said 3 ways\. Who else is it with, besides Jay/);
+    expect(await w.say('Sam')).toMatch(/Split £90: £30 each for you, Jay and Sam/);
+  });
+
+  it('"split £60 with Jay and Sam 3" keeps the £60', async () => {
+    const w = await world();
+    expect(await w.say('split £60 with Jay and Sam 3')).toMatch(/£60/);
+  });
+});

@@ -1311,7 +1311,7 @@ export interface UserState {
    * A split Stash could not finish and just asked about ("Who is it with?", "How much was it?"): what it already knows, so a short
    * answer ("Jay and Sam", "£60") finishes it. Read only within SPLIT_ASK_MINUTES; any other reply clears it (SPLIT_ENABLED=1 only).
    */
-  splitAsk?: { totalMinor?: Pence; names?: string[]; label?: string; ref?: 'that'; at: IsoTime };
+  splitAsk?: { totalMinor?: Pence; names?: string[]; label?: string; ref?: 'that'; /** "three ways": how many people with the person */ ways?: number; at: IsoTime };
   /** Run 8 task 18.2: automatic plan changes (PLAN_AUTO_ENABLED=1 only). */
   planAuto?: PlanAutoState;
 }

@@ -36,7 +36,7 @@ import * as copy from '../copy/split';
 import { getKnowledge, setContact } from './knowledge';
 import { payeeAsk, payeeUsable } from './payeeTurn';
 import { basketTxn } from './receiptTurn';
-import { normaliseText, looksLikeSplitRequest, parseSplit, parseSplitReply, splitLikeAmount, type Correction, type SplitSentence } from './rules';
+import { normaliseText, looksLikeSplitRequest, parseSplit, parseSplitReply, splitLikeAmount, splitWaysOf, type Correction, type SplitSentence } from './rules';
 
 type Env = Record<string, string | undefined>;
 
@@ -293,10 +293,15 @@ type SplitAsk = NonNullable<UserState['splitAsk']>;
 
 /** Asks for what the split still needs and remembers what it already has, so a short answer finishes it. */
 async function askForRest(state: UserState, known: Omit<SplitAsk, 'at'>, c: SplitTurnCtx): Promise<true> {
+  // A newer question retires an older read-back: a "yes" now answers this one, never saves the split asked about before.
+  if (state.flow?.type === 'split') state.flow = undefined;
   state.splitAsk = { ...known, at: c.now.toISOString() };
   const currency = currencyOf(state);
   const needsAmount = known.totalMinor === undefined && !(known.ref === 'that' && justLogged(state, c.now));
-  if (known.names?.length && needsAmount) {
+  const short = known.ways !== undefined && (known.names?.length ?? 0) + 1 < known.ways ? known.ways - 1 - (known.names?.length ?? 0) : 0;
+  if (known.names?.length && short > 0) {
+    await c.say('question', copy.askWhoElse(known.names, known.ways ?? 0));
+  } else if (known.names?.length && needsAmount) {
     await c.say('question', known.ref === 'that' && !known.label ? copy.whichAmount(known.names) : copy.askAmount(known.names, known.label));
   }
   else await c.say('question', copy.askWho(known.totalMinor, currency, known.label));
@@ -314,7 +319,13 @@ async function answerAsk(state: UserState, raw: string, c: SplitTurnCtx): Promis
   if (c.now.getTime() - Date.parse(ask.at) > SPLIT_ASK_MINUTES * 60_000) return null;
   const r = parseSplitReply(raw, parseSplitFamily);
   if (!r) return null;
-  const names = r.names ?? ask.names;
+  // "three ways" with one name so far: the next names are added ("Sam" after "Jay"); otherwise new names replace the old ones.
+  const adding = ask.ways !== undefined && !!ask.names?.length && !!r.names?.length && ask.names.length + 1 < ask.ways;
+  const names = adding ? [...ask.names!, ...r.names!.filter((n) => !ask.names!.includes(n))] : r.names ?? ask.names;
+  const ways = ask.ways;
+  if (ways !== undefined && names?.length && names.length + 1 < ways) {
+    return askForRest(state, { names, ways, ...(r.totalMinor ?? ask.totalMinor) !== undefined ? { totalMinor: (r.totalMinor ?? ask.totalMinor)! } : {}, ...(ask.label ? { label: ask.label } : {}), ...(ask.ref ? { ref: ask.ref } : {}) }, c);
+  }
   const totalMinor = r.totalMinor ?? ask.totalMinor;
   const label = ask.label ?? r.label;
   const ref = totalMinor === undefined ? ask.ref : undefined;
@@ -340,7 +351,11 @@ export async function splitTurn(state: UserState, raw: string, c: SplitTurnCtx):
   if (!s) {
     if (!looksLikeSplitRequest(raw)) return false;
     const totalMinor = splitLikeAmount(raw);
-    return askForRest(state, totalMinor !== undefined ? { totalMinor } : {}, c);
+    // "split £90 3 ways with Jay": the count does not match the names, so Jay and the £90 are kept and Stash asks who else.
+    const w = splitWaysOf(raw);
+    const named = w.ways ? parseSplitFamily(w.text) : null;
+    const names = named?.kind === 'new' ? named.names : undefined;
+    return askForRest(state, { ...(totalMinor !== undefined ? { totalMinor } : {}), ...(names ? { names } : {}), ...(w.ways ? { ways: w.ways } : {}) }, c);
   }
   switch (s.kind) {
     case 'i_owe': return reply(copy.iOwe());
@@ -351,7 +366,8 @@ export async function splitTurn(state: UserState, raw: string, c: SplitTurnCtx):
       // "split the bill with them" right after Stash asked: what it already had (the £100) is kept.
       const totalMinor = s.totalMinor ?? before?.totalMinor;
       const label = s.label ?? before?.label;
-      return askForRest(state, { ...(totalMinor !== undefined ? { totalMinor } : {}), ...(label ? { label } : {}), ...(s.ref && totalMinor === undefined ? { ref: s.ref } : {}) }, c);
+      const ways = splitWaysOf(raw).ways ?? before?.ways;
+      return askForRest(state, { ...(totalMinor !== undefined ? { totalMinor } : {}), ...(label ? { label } : {}), ...(ways ? { ways } : {}), ...(s.ref && totalMinor === undefined ? { ref: s.ref } : {}) }, c);
     }
     case 'new':
     case 'owed':
