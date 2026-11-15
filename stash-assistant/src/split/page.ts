@@ -101,7 +101,7 @@ const personHref = (token: string, ref: string) => `${listHref(token)}/${encodeU
 export function shell(pageTitle: string, body: string): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="same-origin">
 <title>${esc(pageTitle)}</title><link rel="stylesheet" href="/assets/split.css"></head>
 <body><main class="split">${body}<p class="safety">${esc(SAFETY_LINE)}</p></main>
 <script type="module" src="/assets/split.js"></script></body></html>`;

@@ -228,6 +228,8 @@ describe('the request page: what it shows', () => {
       expect(r.headers['cache-control']).toBe('no-store');
       // A native form POST needs its own Origin; external pay links still get no referrer.
       expect(r.headers['referrer-policy']).toBe('same-origin');
+      expect(r.body).toContain('<meta name="referrer" content="same-origin">');
+      expect(r.body).not.toContain('content="no-referrer"');
       expect(String(r.headers['content-security-policy'])).toContain("script-src 'self'");
       expect(String(r.headers['content-security-policy'])).toContain("frame-ancestors 'none'");
       expect(r.body).toContain('<meta name="robots" content="noindex,nofollow">');
