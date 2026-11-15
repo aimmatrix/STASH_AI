@@ -389,6 +389,9 @@ export function itemFromPhrase(phrase: string): string {
         }
         // "gin and tonic glasses", "gin & tonic glasses": one name, not "gin" (task 15.2 review). "gin and tonic" alone is still gin.
         if ((w === 'and' || w === '&') && words.length > 0 && tokens[i + 1]?.word.toLowerCase() === 'tonic') { words.push(tok.word); continue; }
+        // "under seat bag" names a product. Only a price-bound "under £30"
+        // ends it; dropping the noun here would search women's clothes instead.
+        if (w === 'under' && /^(?:seat|sink|cabinet|counter|bed|desk|eye|knee)$/.test(tokens[i + 1]?.word.toLowerCase() ?? '')) { words.push(tok.word); continue; }
         if (ITEM_STOP.has(w)) break;
         // "headphones up to £70": a limit, not part of the name ("make up remover" stays whole).
         if (w === 'up' && tokens[i + 1]?.word.toLowerCase() === 'to') break;

@@ -52,6 +52,14 @@ describe('record-backed biggest expense answers', () => {
 });
 
 describe('natural shopping requests', () => {
+  it('keeps under-seat bag as the item while reading the separate price ceiling', () => {
+    const read = readFindSentence('find me a B&M women under seat bag cream under £30', { names: [], currency: 'GBP', country: 'GB' });
+    expect(read?.kind).toBe('search');
+    if (read?.kind === 'search') {
+      expect(read.request.query).toContain('under seat bag');
+      expect(read.request.priceMax).toEqual({ minor: 3000, inclusive: false });
+    }
+  });
   it('never logs a shopping request when search is disabled', async () => {
     vi.stubEnv('SEARCH_ENABLED', '');
     const w = await world();
