@@ -1,0 +1,96 @@
+// Run 9 task 21.1 (R2): the bank commands in the chat. MULTI_BANK_ENABLED=1 only: unset, banksTurn returns null before reading anything,
+// so the router behaves exactly as before. The router asks this before the BANK_REQUIRED gate (brain/bankRequired.ts), so a locked-out
+// person can still list, add and remove banks (run 9 task 20.3).
+//
+//   "link another bank" / "add a bank" / "connect my other bank" -> the add-a-bank link page (brain/linking.ts addBankUrl)
+//   "my banks"                                                    -> one line per bank: working, or needs reconnecting
+//   "remove Monzo" / "disconnect my bank" / "remove bank"         -> "Are you sure? Reply REMOVE to disconnect Monzo."
+//        only a bare REMOVE within BANK_REMOVE_CONFIRM_MS removes it (the shape of DELETE in brain/stop.ts); a plain no keeps it with one
+//        line; anything else ends the request and is read as usual. With several banks and no name: which one (one question).
+//   Removing: revoked at the provider (best effort), the credential and the record dropped, the payments already stored kept, nothing
+//   read again (bank/sync.ts removeBank). The last bank with BANK_REQUIRED=1: Stash says it needs a bank and sends a link.
+//
+// FAIL-SAFE (a user's sentence): each command is the WHOLE message. "remove <name>" is ours only when <name> is one of their banks (or a
+// plain "bank"): "remove the gym budget" names no bank, so it is not read here. Nothing is removed on anything but a bare, in-time REMOVE.
+// Nothing here stores, logs or sends what they wrote.
+import type { BankSync, Deps, OutboundKind, UserState } from '../types';
+import { bankRequiredOn } from '../features';
+import { BANK_REMOVE_CONFIRM_MS, MAX_BANKS, bankById, bankLabel, banksOf, ensureIds, multiBankOn } from '../bank/banks';
+import { removeBank } from '../bank/sync';
+import * as bc from '../copy/banks';
+import { addBankUrl } from './linking';
+import { plain } from './stop';
+
+export interface BanksTurnResult { reply: string; kind: OutboundKind }
+
+const ADD_RE = /^(?:please )?(?:link|add|connect)(?: (?:another|an other|a|my other|one more|a second|a new|my second|other|my new))? bank(?: account)?(?: please| too| as well)?$/;
+const LIST_RE = /^(?:my banks|my bank accounts|banks|(?:show|list)(?: me)?(?: all)? my banks|which banks(?: have i linked| are linked| do i have(?: linked)?)?|what banks(?: have i linked| are linked| do i have(?: linked)?)?)$/;
+const REMOVE_RE = /^(?:please )?(?:remove|disconnect|unlink)(?: my| the)? (.+?)(?: bank account| bank| account)?(?: please)?$/;
+/** A bare LINK from someone who removed their last bank: the add-a-bank page (they have no re-link to send). */
+const LINK_RE = /^(?:link|new link|link my bank|link a bank|send (?:it|the link) again|resend)$/;
+const CONFIRM = 'remove';
+const NO_RE = /^(?:no|nope|nah|cancel|never ?mind|dont|do not|keep it|no thanks|no thank you)$/;
+const GENERIC_NAMES = new Set(['bank', 'banks', 'bank account', 'account', 'my bank']);
+
+const words = (s: string): string[] => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+
+/** The banks a name could mean: every word of the name is a word of the bank's label ('monzo' is 'Monzo', 'lloyds' is 'Lloyds Bank'). */
+function banksNamed(state: UserState, name: string): BankSync[] {
+  const want = words(name).filter((w) => w !== 'bank');
+  if (want.length === 0) return [];
+  return banksOf(state).filter((b) => {
+    const have = new Set(words(bankLabel(state, b)));
+    return want.every((w) => have.has(w));
+  });
+}
+
+export interface BanksCtx { deps: Deps; now: Date }
+
+/** The router's hook. Null = not a bank command (always, with the switch unset). It may write the state. */
+export async function banksTurn(state: UserState, raw: string, ctx: BanksCtx): Promise<BanksTurnResult | null> {
+  if (!multiBankOn()) return null;
+  if (state.onboarding && state.onboarding.step !== 'done') return null; // still signing up: the link step is theirs
+  const t = plain(raw);
+  if (ensureIds(state)) ctx.deps.store.put(state);
+
+  // An open "Reply REMOVE" is answered (or let go) by this very message, whatever it is.
+  const ask = state.bankRemoveAsk;
+  if (ask) {
+    delete state.bankRemoveAsk;
+    const at = Date.parse(ask.at);
+    const live = Number.isFinite(at) && ctx.now.getTime() - at >= 0 && ctx.now.getTime() - at <= BANK_REMOVE_CONFIRM_MS;
+    const rec = bankById(state, ask.id);
+    if (rec && t === CONFIRM && live) return remove(state, rec, ctx);
+    if (rec && NO_RE.test(t)) return { reply: bc.removeKept(bankLabel(state, rec)), kind: 'reply' };
+    // Anything else: the request is over and the text is read as usual (below, then the rest of the router).
+  }
+
+  const banks = banksOf(state);
+  if (ADD_RE.test(t) || (LINK_RE.test(t) && banks.length === 0 && state.bankRemovedAt)) {
+    if (banks.length >= MAX_BANKS) return { reply: bc.tooMany(MAX_BANKS), kind: 'reply' };
+    return { reply: bc.addLink(addBankUrl(ctx.deps, state)), kind: 'link' };
+  }
+  if (LIST_RE.test(t)) {
+    return { reply: bc.banksList(banks.map((b) => ({ label: bankLabel(state, b), working: b.status === 'ok' }))), kind: 'reply' };
+  }
+  const m = t.match(REMOVE_RE);
+  if (m) {
+    const name = m[1].trim();
+    const generic = GENERIC_NAMES.has(name);
+    const named = generic ? banks : banksNamed(state, name);
+    if (named.length === 0) return generic ? { reply: bc.banksList([]), kind: 'reply' } : null; // not one of their banks: not ours
+    if (named.length > 1) return { reply: bc.removeWhich(named.map((b) => bankLabel(state, b))), kind: 'question' };
+    state.bankRemoveAsk = { id: named[0].id!, at: ctx.now.toISOString() };
+    return { reply: bc.removeAsk(bankLabel(state, named[0])), kind: 'question' };
+  }
+  return null;
+}
+
+async function remove(state: UserState, rec: BankSync, ctx: BanksCtx): Promise<BanksTurnResult> {
+  const label = bankLabel(state, rec);
+  const out = await removeBank(ctx.deps, state, rec.id!, ctx.now);
+  if (banksOf(state).length === 0 && bankRequiredOn()) {
+    return { reply: bc.removeDoneNeedBank(label, addBankUrl(ctx.deps, state)), kind: 'link' };
+  }
+  return { reply: bc.removeDone(label, { revokeFailed: out?.revoked === 'failed' }), kind: 'reply' };
+}

@@ -29,6 +29,7 @@
 // stores, logs or sends on what they wrote.
 import type { BankSync, IsoDay, OutboundKind, UserState } from '../types';
 import { bankRequiredOn, relinkGraceDays } from '../features';
+import { banksOf, multiBankOn } from '../bank/banks';
 import { addDays, diffDays, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { settleBillingNotes, subscriptionAccess } from '../billing/subscription';
@@ -54,7 +55,9 @@ const localDay = (iso: string, state: UserState): IsoDay => toLocalIsoDay(new Da
  * Has this person a bank Stash can read (or could, before it broke)? A real bank (state.bank), a finished link (the demo bank leaves no
  * state.bank, only linkedAt), or a simulator persona whose feed is the demo bank (no website sign-up, so no onboarding).
  */
-export function bankLinkedForGate(state: UserState): boolean {
+export function bankLinkedForGate(state: UserState, env: Env = process.env): boolean {
+  // Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): they removed their last bank, so there is none until they link one.
+  if (multiBankOn(env) && state.bankRemovedAt && banksOf(state).length === 0) return false;
   return !!state.bank || !!state.onboarding?.linkedAt || (!state.onboarding && state.profile.personaId !== 'bank');
 }
 
@@ -78,23 +81,45 @@ function graceStart(state: UserState, bank: BankSync, today: IsoDay): IsoDay {
 }
 
 /** The day of the last figures the bank gave: the last good sync, else the day they linked. */
-function lastFiguresDay(state: UserState): IsoDay | null {
-  if (state.bank?.lastSyncDay) return state.bank.lastSyncDay;
-  const linkedAt = state.onboarding?.linkedAt;
+function lastFiguresDay(state: UserState, bank: BankSync | undefined = state.bank): IsoDay | null {
+  if (bank?.lastSyncDay) return bank.lastSyncDay;
+  const linkedAt = bank && bank !== state.bank ? bank.linkedAt : state.onboarding?.linkedAt;
   return linkedAt && Number.isFinite(Date.parse(linkedAt)) ? localDay(linkedAt, state) : null;
 }
 
 /** Where this person stands (see the top of the file). Pure: it reads, never writes. With the flag unset: always 'linked'. */
 export function bankStanding(state: UserState, now: Date, env: Env = process.env): BankStanding {
   if (!bankRequiredOn(env)) return { kind: 'linked' };
-  if (!bankLinkedForGate(state)) return { kind: 'unlinked' };
-  const bank = state.bank;
+  if (!bankLinkedForGate(state, env)) return { kind: 'unlinked' };
+  // Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): the worst of their banks (worstBank). Unset: state.bank, as before.
+  const bank = multiBankOn(env) ? worstBank(state, now, env) : state.bank;
+  return standingOf(state, bank, now, env);
+}
+
+/** Where one bank record stands: 'linked' unless its consent ended; then its own grace days from its own break, then 'locked'. */
+function standingOf(state: UserState, bank: BankSync | undefined, now: Date, env: Env): BankStanding {
   if (!bank || bank.status !== 'needs_relink') return { kind: 'linked' };
   const today = toLocalIsoDay(now, timeZoneFor(state.profile));
   const day = diffDays(graceStart(state, bank, today), today) + 1;
   const grace = relinkGraceDays(env);
-  const asOf = lastFiguresDay(state);
+  const asOf = lastFiguresDay(state, bank);
   return day <= grace ? { kind: 'grace', day, daysLeft: grace - day + 1, asOf } : { kind: 'locked', asOf };
+}
+
+/**
+ * Run 9 task 21.1 (MULTI_BANK_ENABLED=1): the bank whose standing is the worst. A locked one first (the person is locked until they
+ * reconnect it or remove it), else the broken one with the fewest grace days left (each broken bank counts its own 7 days), else the
+ * first bank (all working: 'linked'). Removing the broken bank leaves only working ones, so the lock lifts.
+ */
+export function worstBank(state: UserState, now: Date, env: Env = process.env): BankSync | undefined {
+  let worst: BankSync | undefined;
+  let worstRank = -1;
+  for (const b of banksOf(state)) {
+    const s = standingOf(state, b, now, env);
+    const rank = s.kind === 'locked' ? 1_000_000 : s.kind === 'grace' ? 1_000 - s.daysLeft : -1;
+    if (rank > worstRank) { worst = b; worstRank = rank; }
+  }
+  return worstRank >= 0 ? worst : state.bank;
 }
 
 /** After the grace period (the scheduler sends nothing proactive then). False with the flag unset. */
@@ -116,7 +141,12 @@ export function lockedOut(state: UserState, now: Date, env: Env = process.env): 
 
 /** Records the first day of the grace period the first time a broken consent is seen. True when the state changed. */
 export function noteBroken(state: UserState, now: Date, env: Env = process.env): boolean {
-  const bank = state.bank;
+  // Run 9 task 21.1 (MULTI_BANK_ENABLED=1): every broken bank starts its own grace period.
+  if (multiBankOn(env)) return banksOf(state).map((b) => noteBrokenOne(state, b, now, env)).some(Boolean);
+  return noteBrokenOne(state, state.bank, now, env);
+}
+
+function noteBrokenOne(state: UserState, bank: BankSync | undefined, now: Date, env: Env): boolean {
   if (!bankRequiredOn(env) || !bank || bank.status !== 'needs_relink' || bank.graceFrom) return false;
   bank.graceFrom = graceStart(state, bank, toLocalIsoDay(now, timeZoneFor(state.profile)));
   return true;
@@ -148,7 +178,7 @@ export type BankGate =
  * exactly as before (always, with the flag unset). `relinkUrl` makes the re-link link (brain/linking.ts relinkUrl: it renews a token
  * that is nearly expired). It may write the state: the grace start (noteBroken), and the re-link link's send time once it goes.
  */
-export function bankRequiredTurn(state: UserState, raw: string, ctx: { now: Date; relinkUrl: () => string }, env: Env = process.env): BankGate | null {
+export function bankRequiredTurn(state: UserState, raw: string, ctx: { now: Date; relinkUrl: (bank?: BankSync) => string }, env: Env = process.env): BankGate | null {
   if (!bankRequiredOn(env)) return null;
   noteBroken(state, ctx.now, env);
   const s = bankStanding(state, ctx.now, env);
@@ -160,10 +190,11 @@ export function bankRequiredTurn(state: UserState, raw: string, ctx: { now: Date
     case 'grace': return { asOf: s.asOf ? lc.asOfDay(s.asOf, today) : null };
     case 'locked': {
       if (help) return { reply: lc.relinkLockedHelp(), kind: 'reply' };
-      const bank = state.bank!;
+      // Run 9 task 21.1 (MULTI_BANK_ENABLED=1): the locked bank's own link. Unset: state.bank, as before.
+      const bank = multiBankOn(env) ? worstBank(state, ctx.now, env)! : state.bank!;
       bank.relinkOwed = false;
       bank.relinkSentAt = ctx.now.toISOString();
-      return { reply: lc.relinkLocked(ctx.relinkUrl(), { asOf: s.asOf ? lc.asOfDay(s.asOf, today) : null, paying: paying(state, ctx.now) }), kind: 'link' };
+      return { reply: lc.relinkLocked(multiBankOn(env) ? ctx.relinkUrl(bank) : ctx.relinkUrl(), { asOf: s.asOf ? lc.asOfDay(s.asOf, today) : null, paying: paying(state, ctx.now) }), kind: 'link' };
     }
   }
 }
@@ -182,12 +213,12 @@ export function givesFigure(text: string): boolean {
  * The re-link text while BANK_REQUIRED=1 (brain/linking.ts relinkMessage): the grace line with the days left, the locked line, or the
  * re-approval ask. Null = the text as before (the flag is unset, or none of these applies).
  */
-export function bankRequiredRelinkText(state: UserState, now: Date, url: string, env: Env = process.env): string | null {
+export function bankRequiredRelinkText(state: UserState, now: Date, url: string, env: Env = process.env, bank: BankSync | undefined = state.bank): string | null {
   if (!bankRequiredOn(env)) return null;
-  const bank = state.bank;
   const today = toLocalIsoDay(now, timeZoneFor(state.profile));
   if (reapproving(bank, env) && bank!.consentExpiresAt) return lc.reapproveAsk(url, localDay(bank!.consentExpiresAt, state));
-  const s = bankStanding(state, now, env);
+  // Run 9 task 21.1 (MULTI_BANK_ENABLED=1): this bank's own grace days. Unset: the person's standing (state.bank), as before.
+  const s = multiBankOn(env) ? (bankLinkedForGate(state, env) ? standingOf(state, bank, now, env) : { kind: 'unlinked' as const }) : bankStanding(state, now, env);
   const asOf = s.kind === 'grace' || s.kind === 'locked' ? (s.asOf ? lc.asOfDay(s.asOf, today) : null) : null;
   // Review round 1 (finding 5): linked before live sync existed ('upgrade'): their own "link once more" text in the grace period.
   if (s.kind === 'grace') return bank?.relinkReason === 'upgrade' ? null : lc.relinkGraceAsk(url, { asOf, daysLeft: s.daysLeft });
@@ -204,12 +235,18 @@ export function bankRequiredRelinkText(state: UserState, now: Date, url: string,
  * True when the re-link part is owed now (the caller sends what is owed).
  */
 export function bankRequiredTick(state: UserState, now: Date, env: Env = process.env): boolean {
-  const bank = state.bank;
+  // Run 9 task 21.1 (MULTI_BANK_ENABLED=1): each bank on its own (its own grace line, its own re-approval). The re-link part sends one.
+  if (multiBankOn(env)) return banksOf(state).map((b) => tickOne(state, b, now, env, true)).some(Boolean);
+  return tickOne(state, state.bank, now, env, false);
+}
+
+function tickOne(state: UserState, bank: BankSync | undefined, now: Date, env: Env, multi: boolean): boolean {
   if (!bankRequiredOn(env) || !bank) return false;
   const today = toLocalIsoDay(now, timeZoneFor(state.profile));
   if (bank.status === 'needs_relink') {
     noteBroken(state, now, env);
-    if (bankStanding(state, now, env).kind !== 'grace' || !bank.relinkToken) return false;
+    const standing = multi ? standingOf(state, bank, now, env) : bankStanding(state, now, env);
+    if (standing.kind !== 'grace' || !bank.relinkToken) return false;
     if (bank.relinkSentAt && localDay(bank.relinkSentAt, state) === today) return bank.relinkOwed === true;
     bank.relinkOwed = true;
     return true;

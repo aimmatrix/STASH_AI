@@ -77,7 +77,8 @@ export function payeeOfferFrom(linked: LinkedBank, vault: Vault, userId: string)
  */
 export function adoptEarlyLink(state: UserState, now: Date): boolean {
   const ob = state.onboarding;
-  if (state.bank || !ob?.linkedAt || (ob.provider !== 'truelayer' && ob.provider !== 'mono')) return false;
+  // Run 9 task 21.1: a person who removed their last bank (bankRemovedAt, MULTI_BANK_ENABLED=1 only) is not an early link.
+  if (state.bank || state.bankRemovedAt || !ob?.linkedAt || (ob.provider !== 'truelayer' && ob.provider !== 'mono')) return false;
   state.bank = {
     provider: ob.provider, accounts: [], ownNames: [], status: 'needs_relink',
     relinkToken: newToken(), relinkTokenAt: now.toISOString(), relinkOwed: true, relinkReason: 'upgrade',

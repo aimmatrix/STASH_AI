@@ -15,9 +15,10 @@ import { demoChoices, providerForCountry } from '../bank';
 import { describeFailure, LinkError } from '../bank/types';
 import { COUNTRIES, countryFor, timeZoneFor } from '../bank/countries';
 import { errorName } from '../log';
-import { completeLink, failLink, findByLinkToken, findByPayToken, findByRelinkToken } from '../brain/linking';
+import { bankByRelinkToken, completeLink, failLink, findByAddToken, findByLinkToken, findByPayToken, findByRelinkToken } from '../brain/linking';
+import { MAX_BANKS, banksOf, multiBankOn } from '../bank/banks';
 import { cleanToken, newToken } from '../brain/identity';
-import { completeRelink } from '../bank/sync';
+import { completeRelink, landBank } from '../bank/sync';
 import { markPaid } from '../brain/trial';
 import { stillThere } from '../brain/stop';
 import { priceForUser } from '../billing/price';
@@ -84,8 +85,9 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
   const expired = (reply: FastifyReply) => page(reply, 404, 'Link expired', '<h1>This link has expired</h1><p>Go back to the chat and reply LINK for a new one.</p>');
 
   /** The page behind the one re-link text: the bank's own login again, for a user whose consent ended. */
-  async function relinkStart(state: UserState, reply: FastifyReply): Promise<FastifyReply> {
-    const bank = state.bank!;
+  async function relinkStart(state: UserState, reply: FastifyReply, token: string): Promise<FastifyReply> {
+    // Run 9 task 21.1 (MULTI_BANK_ENABLED=1): the one record whose link this is. Unset: state.bank, as before.
+    const bank = bankByRelinkToken(state, token, deps.clock.now()) ?? state.bank!;
     const provider = providers[bank.provider];
     if (!provider.configured || provider.id === 'demo') {
       return page(reply, 503, 'Not ready yet', `<h1>Not switched on yet</h1><p>Linking banks here isn't set up yet. Stash will text you when it is.</p>`);
@@ -113,8 +115,9 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
    * (replaced by a new one before the bank is asked), so a second callback with the same link, even one that arrives while this
    * one is still reading, finds nothing and changes nothing.
    */
-  async function relinkBack(state: UserState, query: Record<string, string>, reply: FastifyReply): Promise<FastifyReply> {
-    const bank = state.bank!;
+  async function relinkBack(state: UserState, query: Record<string, string>, reply: FastifyReply, claimed: string): Promise<FastifyReply> {
+    const bank = bankByRelinkToken(state, claimed, deps.clock.now()) ?? state.bank!;
+    const recordId = multiBankOn() ? bank.id : undefined;
     const token = bank.relinkToken!;
     const meta = bank.relinkMeta;
     const provider = providers[bank.provider];
@@ -124,19 +127,68 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     deps.store.put(state);
     try {
       const linked = await provider.finish({ token, callbackUrl: backUrl(token), query, meta, tz: timeZoneFor(state.profile) });
-      await completeRelink(deps, state, linked);
+      await completeRelink(deps, state, linked, recordId);
       return page(reply, 200, 'Linked', `<h1>✅ Bank linked again</h1><p>Head back to ${appName(state)}. Stash is up to date.</p>`);
     } catch (err) {
       const reason = err instanceof LinkError ? err.message : 'Something went wrong on our side.';
       log(`relink finish failed, ${describeFailure(provider.id, err)}`);
-      const again = deps.store.get(state.profile.userId)?.bank?.relinkToken;
+      const again = multiBankOn() ? bank.relinkToken : deps.store.get(state.profile.userId)?.bank?.relinkToken;
       return page(reply, 200, "Didn't link", `<h1>That didn't link</h1><p>${esc(reason)}</p>${again ? `<a class="btn" href="/link/${esc(again)}">Try again</a>` : ''}`);
+    }
+  }
+
+  /**
+   * Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only; findByAddToken finds nothing with it unset): the "add a bank" page. The provider follows
+   * their country, never the query (no demo bank here). Bank count is checked again when it lands (bank/sync.ts landBank).
+   */
+  async function addStart(state: UserState, reply: FastifyReply): Promise<FastifyReply> {
+    const add = state.addBank!;
+    const provider = providerForCountry(providers, state.profile.country ?? 'GB', env);
+    if (!provider.configured || provider.id === 'demo') {
+      return page(reply, 503, 'Not ready yet', `<h1>Not switched on yet</h1><p>Linking banks here isn't set up yet. Stash will text you when it is.</p>`);
+    }
+    if (banksOf(state).length >= MAX_BANKS) {
+      return page(reply, 200, 'Too many banks', `<h1>You have ${MAX_BANKS} banks linked</h1><p>Remove one in the chat first, then ask for a new link.</p>`);
+    }
+    try {
+      const started = await provider.start({
+        token: add.token, callbackUrl: backUrl(add.token), userId: state.profile.userId, name: state.profile.name,
+        ...(state.profile.email ? { email: state.profile.email } : {}), country: state.profile.country ?? 'GB',
+      });
+      if (!stillThere(deps, state) || state.addBank?.token !== add.token) return expired(reply);
+      state.addBank = { ...add, provider: provider.id, ...(started.meta ? { meta: started.meta } : {}) };
+      deps.store.put(state);
+      return reply.redirect(started.url, 302);
+    } catch (err) {
+      log(`add bank start failed, ${describeFailure(provider.id, err)}`);
+      const msg = err instanceof LinkError ? err.message : "The bank link didn't open. Try again in a minute.";
+      return page(reply, 502, 'Try again', `<h1>That didn't open</h1><p>${esc(msg)}</p><a class="btn" href="/link/${esc(add.token)}">Try again</a>`);
+    }
+  }
+
+  /** Back from the bank on an "add a bank" link: the token is CLAIMED (removed) before the bank is asked, so it lands once. */
+  async function addBack(state: UserState, token: string, query: Record<string, string>, reply: FastifyReply): Promise<FastifyReply> {
+    const add = state.addBank!;
+    const provider = add.provider ? providers[add.provider] : null;
+    if (!provider || provider.id === 'demo') return expired(reply); // a link that was never started cannot be finished
+    delete state.addBank;
+    deps.store.put(state);
+    try {
+      const linked = await provider.finish({ token, callbackUrl: backUrl(token), query, meta: add.meta, tz: timeZoneFor(state.profile) });
+      await landBank(deps, state, linked, { kind: 'add' });
+      return page(reply, 200, 'Linked', `<h1>✅ Bank linked</h1><p>Head back to ${appName(state)}. Stash is reading it now.</p>`);
+    } catch (err) {
+      const reason = err instanceof LinkError ? err.message : 'Something went wrong on our side.';
+      log(`add bank finish failed, ${describeFailure(provider.id, err)}`);
+      return page(reply, 200, "Didn't link", `<h1>That didn't link</h1><p>${esc(reason)}</p><p>Reply "add a bank" in the chat for a new link.</p>`);
     }
   }
 
   app.get<{ Params: { token: string }; Querystring: Record<string, string> }>('/link/:token', async (req, reply) => {
     const renew = findByRelinkToken(deps, req.params.token);
-    if (renew) return relinkStart(renew, reply);
+    if (renew) return relinkStart(renew, reply, req.params.token);
+    const adding = findByAddToken(deps, req.params.token);
+    if (adding) return addStart(adding, reply);
     const state = findByLinkToken(deps, req.params.token);
     if (!state?.onboarding) return expired(reply);
     const ob = state.onboarding;
@@ -183,7 +235,9 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     // A provider that echoes `state` must echo THIS link's token: a callback carrying another link's state is not this link's.
     if (typeof query.state === 'string' && query.state !== '' && query.state !== token) return expired(reply);
     const renew = findByRelinkToken(deps, token);
-    if (renew) return relinkBack(renew, query, reply);
+    if (renew) return relinkBack(renew, query, reply, token);
+    const adding = findByAddToken(deps, token);
+    if (adding) return addBack(adding, token, query, reply);
     const state = findByLinkToken(deps, token);
     if (!state?.onboarding) return expired(reply);
     const ob = state.onboarding;

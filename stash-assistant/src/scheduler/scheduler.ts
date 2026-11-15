@@ -18,7 +18,7 @@
 // that is due is handed to composeProactive, which makes the day's single message out of them, and
 // sendProactive (below) is the only place a proactive message is sent. A promised event text that
 // the day's message could not carry stays owed (brain/memory.ts eventsOwed) and goes first thing.
-import type { Deps, IsoDay, IsoTime, OutboundKind, OutboundMessage, Pence, Question, SendOptions, SendRoute, Snapshot, Txn, UserState, WeekReview } from '../types';
+import type { BankSync, Deps, IsoDay, IsoTime, OutboundKind, OutboundMessage, Pence, Question, SendOptions, SendRoute, Snapshot, Txn, UserState, WeekReview } from '../types';
 import * as copy from '../copy/messages';
 import { billAmount, checkMessage, dueWhen, LIMITS } from '../copy/format';
 import { refresh, releaseStaleQuestion } from '../brain/context';
@@ -53,6 +53,7 @@ import { maskUserId, safeError } from '../log';
 import { track } from '../analytics';
 import { everPaid } from '../billing/subscription';
 import { adoptEarlyLink } from '../bank/state';
+import { banksOf, multiBankOn } from '../bank/banks';
 import { bankRequiredTick, lockedOut, reapproving } from '../brain/bankRequired'; // run 8 task 18.1, run 9 task 20.3 (BANK_REQUIRED=1 only)
 import { EOD, EVENING, FEED, HELD, lastFeedDay, planTick, recordSlotKeys, REMINDER, SLOTS } from './slots';
 import { capExempt, composeProactive, EVENT_TEXT_HOUR, MAY_CARRY_QUESTION, MESSAGE_KIND, PROMISED, proactiveAllowed, reminderImportance, templateLead, type Part, type ReminderFacts } from './proactive';
@@ -521,10 +522,12 @@ async function runCatchUp(deps: Deps, userId: string, now: Date): Promise<Outbou
  * has gone, or it is quiet hours, it simply stays owed and goes at the next allowed time.
  */
 function relinkPart(c: Ctx): Part | null {
-  const bank = c.state.bank;
+  const owes = (b: BankSync | undefined): boolean => !!b && (b.status === 'needs_relink' || reapproving(b)) && !!b.relinkOwed && !!b.relinkToken;
+  // Run 9 task 21.1 (MULTI_BANK_ENABLED=1): the first of their banks that is owed its re-link text (one a message). Unset: state.bank.
+  const bank = multiBankOn() ? banksOf(c.state).find(owes) : c.state.bank;
   // Run 8 task 18.1 (BANK_REQUIRED=1 only): also a re-approval asked before the provider's end date, on a link that still works.
-  if (!bank || (bank.status !== 'needs_relink' && !reapproving(bank)) || !bank.relinkOwed || !bank.relinkToken) return null;
-  const lead = relinkMessage(c.deps, c.state); // may renew the token: the template carries the one in the text
+  if (!bank || !owes(bank)) return null;
+  const lead = multiBankOn() ? relinkMessage(c.deps, c.state, bank) : relinkMessage(c.deps, c.state); // may renew the token: the template carries the one in the text
   return {
     kind: 'relink', lead,
     template: tpl.relinkTemplate(bank.relinkReason, bank.relinkToken),
@@ -731,7 +734,7 @@ async function bankFeed(c: Ctx, opts: AdvanceOptions): Promise<void> {
     // The bank just ended the consent: the one re-link text goes now if the daily rule allows, otherwise it stays owed.
     // Run 8 task 18.1 (BANK_REQUIRED=1 only; unset, false and nothing changes): one re-link line a day in the grace period, or the re-approval.
     const graceAsk = bankRequiredTick(c.state, c.at);
-    if ((out.status === 'needs_relink' || graceAsk) && !opts.silent && liveFor(c)) await sendOwed(c, ['relink']);
+    if ((out.status === 'needs_relink' || out.brokeNow || graceAsk) && !opts.silent && liveFor(c)) await sendOwed(c, ['relink']); // brokeNow: run 9 21.1, one of several banks
     return;
   }
   const txns = feedTxns(c.state, c.day, opts.everyday !== false);

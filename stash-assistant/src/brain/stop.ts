@@ -17,6 +17,7 @@
 // repayment the bank shows is still matched); only the pages, and so the nudges that would carry their links, end.
 import type { BankProviderId, Deps, IsoTime, OutboundMessage, SplitBill, UserState } from '../types';
 import { removeUser } from './identity';
+import { banksOf, multiBankOn, revokeRecord } from '../bank/banks';
 import { maskUserId } from '../log';
 import { track } from '../analytics';
 import { billingRuns, settleBillingNotes } from '../billing/subscription';
@@ -234,6 +235,12 @@ export const stillThere = (deps: Pick<Deps, 'store'>, state: UserState): boolean
 
 /** Tells the bank provider to end Stash's access. 'none': nothing was linked. 'failed': it could not be done (logged without the token). */
 async function revokeBank(deps: Deps, state: UserState): Promise<'none' | 'done' | 'failed'> {
+  // Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): every bank is revoked, each on its own; one failing never stops the next.
+  if (multiBankOn()) {
+    const results: ('none' | 'done' | 'failed')[] = [];
+    for (const b of banksOf(state)) results.push(await revokeRecord(deps, state.profile.userId, b));
+    return results.includes('failed') ? 'failed' : results.includes('done') ? 'done' : 'none';
+  }
   const bank = state.bank;
   if (!bank?.credential) return 'none';
   const userId = state.profile.userId;

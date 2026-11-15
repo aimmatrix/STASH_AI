@@ -63,6 +63,11 @@ export interface Txn {
   cardName?: string;
   /** Set by the engine (engine/refunds.ts), never stored: on a refund, the id of the purchase it gives money back for. Only a matched refund lowers spending. */
   refundOf?: string;
+  /**
+   * Run 9 task 21.1 (written only with MULTI_BANK_ENABLED=1): the id of the bank record (BankSync.id) this payment came from, so each bank's
+   * sync, re-link and removal touches only its own payments. Absent: the first bank (state.bank), as every payment before the switch.
+   */
+  bankId?: string;
   /** Set by the engine (engine/moves.ts), never stored: a transfer out Stash cannot place (own account or spending?) and is asking about. It counts as spending while the question waits (UNCERTAIN_MONEY_RULE, engine/uncertain.ts) and the answer corrects it. */
   unsure?: true;
 }
@@ -367,6 +372,12 @@ export interface BankSync {
   consentExpiresAt?: IsoTime;
   /** Run 8 task 18.1 (BANK_REQUIRED=1 only): when Stash asked them to approve again before consentExpiresAt. Asked once per consent. */
   reapproveAskedAt?: IsoTime;
+  /** Run 9 task 21.1 (written only with MULTI_BANK_ENABLED=1, bank/banks.ts): a short random id for this bank record (Txn.bankId points at it). */
+  id?: string;
+  /** Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): the bank's name as the provider gave it ('Monzo'), for "my banks" and "remove Monzo". */
+  institution?: string;
+  /** Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): when this connection was made. */
+  linkedAt?: IsoTime;
 }
 
 /** A real messaging app Stash can text on. The simulator is always on beside it. */
@@ -771,6 +782,22 @@ export interface UserState {
   memories?: MemoryItem[];
   /** Present once a real bank is linked: the encrypted credential and the sync state (bank/sync.ts). Absent for demo personas. */
   bank?: BankSync;
+  /**
+   * Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only; never written with it unset): the banks linked after the first one (state.bank stays the
+   * first). bank/banks.ts banksOf returns them all; at most MAX_BANKS in all.
+   */
+  moreBanks?: BankSync[];
+  /** Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): the "add a bank" link page (/link/<token>), valid for LINK_TTL_MS and used once. */
+  addBank?: { token: string; at: IsoTime; meta?: Record<string, string>; provider?: BankProviderId };
+  /** Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): "remove Monzo" asked "Reply REMOVE": which record, and when (BANK_REMOVE_CONFIRM_MS). */
+  bankRemoveAsk?: { id: string; at: IsoTime };
+  /**
+   * Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): banks the person removed, so linking the same bank again later lands its history once
+   * (its stored payments are matched, never counted twice). No credential, no account names: the provider, the bank's name, account ids.
+   */
+  removedBanks?: { id: string; provider: BankProviderId; institution?: string; accountIds: string[] }[];
+  /** Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): the last bank was removed (no bank until they link one; with BANK_REQUIRED=1 Stash waits for one). */
+  bankRemovedAt?: IsoTime;
   // Run 7 (task 9.1): declared only. Each is absent on every save until the task that owns it writes it; delete removes them all.
   /** Task 9.3: loyalty cards, usual shops and baskets, contacts, "stop asking about", household. */
   knowledge?: KnowledgeItem[];

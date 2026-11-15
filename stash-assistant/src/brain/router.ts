@@ -48,6 +48,8 @@ import { linkLoggedSpend, receiptFlowAnswer, receiptsOn, receiptTurn } from './r
 import { describeScreenshotBatch, screenshotFlowTurn, screenshotsOn, screenshotYes, undoScreenshotBatch } from './screenshotTurn';
 import * as receiptCopy from '../copy/receipt';
 import { handleOptOut } from './stop';
+import { banksTurn } from './banksTurn';
+import { banksOf, multiBankOn } from '../bank/banks';
 import { createSplit, parseSplitFamily, splitAnswer, splitOn, splitSavedMessages, splitTurn, splitUndoRef, undoSplitCancel, undoSplitNew, undoSplitPaid, splitLeft, type SplitAnswer } from './splitTurn';
 import * as splitCopy from '../copy/split';
 import * as splitPaidCopy from '../copy/splitPaid';
@@ -206,7 +208,9 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // Run 8 task 18.1 (BANK_REQUIRED=1 only; unset, null before reading anything): with no linked bank, or a broken link past its grace
   // period, every message gets the link step and nothing else. STOP / delete, CANCEL / BILLING and the pay link are answered above;
   // HELP gets one line. In the grace period everything works, and a figure says its day.
-  const gate = bankRequiredTurn(state, raw, { now: c.now, relinkUrl: () => relinkUrl(deps, state) });
+  const banks = await banksTurn(state, raw, { deps, now: c.now }); // run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): my banks, add, remove
+  if (banks) return sayIt(banks.kind, banks.reply);
+  const gate = bankRequiredTurn(state, raw, { now: c.now, relinkUrl: (bank) => relinkUrl(deps, state, bank) });
   if (gate && 'reply' in gate) return sayIt(gate.kind, gate.reply);
   if (gate && 'linkStep' in gate) {
     if (!(isLinking(state) && (await linkingReply(deps, state, raw, c.now, hooks)))) await sayIt('reply', bankRequiredHelp());
@@ -241,11 +245,12 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
 async function relinkRequest(c: Ctx, raw: string): Promise<boolean> {
   if (!/^(?:link|re-?link|reconnect|new link|send (?:it|the link) again|resend|again)$/.test(normaliseText(raw))) return false;
   adoptEarlyLink(c.state, c.now); // linked before live sync existed: this is their way to it
-  const bank = c.state.bank;
+  // Run 9 task 21.1 (MULTI_BANK_ENABLED=1): the first broken bank of several. Unset: state.bank, as before.
+  const bank = multiBankOn() ? banksOf(c.state).find((b) => b.status === 'needs_relink' && b.relinkToken) : c.state.bank;
   if (!bank || bank.status !== 'needs_relink' || !bank.relinkToken) return false;
   bank.relinkOwed = false;
   bank.relinkSentAt = c.now.toISOString();
-  await say(c, 'link', relinkMessage(c.deps, c.state));
+  await say(c, 'link', multiBankOn() ? relinkMessage(c.deps, c.state, bank) : relinkMessage(c.deps, c.state));
   return true;
 }
 
