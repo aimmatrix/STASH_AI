@@ -484,7 +484,7 @@ async function runSync(
     const from = addDays(bank.lastSyncDay ?? today, -SYNC_OVERLAP_DAYS);
     res = await kit.providers[bank.provider].sync({
       credential: clear, accounts: bank.accounts, ownNames: bank.ownNames,
-      from: from < earliest ? earliest : from, to: today, tz, onCredential: keep,
+      from: from < earliest ? earliest : from, to: today, now, tz, onCredential: keep,
     });
   } catch (err) {
     if (err instanceof ConsentError) {
@@ -514,7 +514,7 @@ async function runSync(
   const total = Math.max(1, bank.accounts.length);
   if (failed.length > 0) {
     const statuses = [...new Set(failed.map((st) => (st === undefined ? 'no answer' : String(st))))].join(', ');
-    deps.log?.(`OPERATOR: bank sync ${maskUserId(userId)} (${bank.provider}): ${Math.min(failed.length, total)} of ${total} accounts could not be read (${statuses}).`);
+    deps.log?.(`OPERATOR: bank sync ${maskUserId(userId)} (${bank.provider}): ${Math.min(failed.length, total)} of ${total} accounts could not be read (${statuses}${res.failedCodes?.length ? `: ${res.failedCodes.slice(0, 3).join(', ')}` : ''}).`);
   }
   if (failed.length >= total) {
     // Nothing was read. "Not found" for every account, day after day, means the link is gone (closed or unlinked at the bank).

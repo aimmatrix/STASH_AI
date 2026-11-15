@@ -118,13 +118,16 @@ export function fakeBank(now: () => Date): FakeBank {
       if (path === '/data/v1/cards') return json({ results: bank.cards.map((id) => ({ account_id: id, card_type: 'CREDIT', display_name: `CARD ${id}`, currency: 'GBP', provider: { display_name: bank.cardIssuers[id] ?? 'MOCK BANK' } })) });
       if (path.endsWith('/balance')) return json({ results: [{ current: 100 }] });
       const t = path.match(/^\/data\/v1\/(?:accounts|cards)\/([^/]+)\/transactions(\/pending)?$/);
-      if (t && bank.accountStatus[t[1]]) return json({ error: 'not_found' }, bank.accountStatus[t[1]]);
+      if (t && bank.accountStatus[t[1]]) return json({ error: bank.accountStatus[t[1]] === 400 ? 'invalid_date_range' : 'not_found' }, bank.accountStatus[t[1]]);
       const m = t && (t[1] === 'cur' || bank.cards.includes(t[1])) ? [t[0], t[2]] as const : null;
       if (m && t) {
         const from = u.searchParams.get('from') ?? '0000-00-00';
-        // `to` is a date boundary: a payment on that day is NOT included (the adapter asks for one day more).
+        // `to` is a time boundary: the start of the next day (a payment at it is NOT included), or for today "now" (a payment up to and
+        // including that moment is). A plain date is read as the start of that day.
         const to = u.searchParams.get('to') ?? '9999-99-99';
-        const rows = bank.items.filter((i) => (i.account ?? 'cur') === t[1] && visible(i.appearsAt) && Boolean(i.pending) === Boolean(m[1]) && (m[1] ? true : day(i.at) >= from && day(i.at) < to));
+        const toAt = Date.parse(to.includes('T') ? to : `${to}T00:00:00Z`);
+        const upToNow = to.includes('T') && !to.endsWith('T00:00:00Z');
+        const rows = bank.items.filter((i) => (i.account ?? 'cur') === t[1] && visible(i.appearsAt) && Boolean(i.pending) === Boolean(m[1]) && (m[1] ? true : day(i.at) >= from && (upToNow ? Date.parse(i.at) <= toAt : Date.parse(i.at) < toAt)));
         return json({ results: rows.map(tlTxn) });
       }
       return json({}, 404);
