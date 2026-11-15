@@ -165,4 +165,18 @@ describe('15 Nov fixes from the use-case run', () => {
       expect(w.txns(), reply).toBe(before);
     }
   });
+
+  it('Bugbot #254 round 2: "each month" is a cadence, a total that names a ticket is a total, "or so" is one figure', async () => {
+    const cases: [string, RegExp][] = [
+      ['£40 each month', /^£40 a month is about £10 a week/],
+      ['£120 for a ticket', /£120|more than the|would leave you|already used/],
+      ['£1000 or so', /more than the|would leave you|already used/],
+    ];
+    for (const [reply, want] of cases) {
+      const w = await world();
+      await w.say('Can I afford concert tickets?');
+      await w.ask('How much are they?');
+      expect((await w.say(reply))[0].text, reply).toMatch(want);
+    }
+  });
 });

@@ -385,7 +385,7 @@ const OWN_LINE = /\b(?:rent|mortgage|council tax|bills?|salary|wages?|income|loa
 /** A recurring cost: "per month", "every week", "monthly", or "a month" when it is not a length of time ("for a week", "in a month"). */
 const CADENCE = /\b(?:per|every|each)\s+(week|month|year)\b|(?<!\b(?:for|in|within|over|lasting|than|about|around)\s)\ba\s+(week|month|year)\b|\b(weekly|monthly|yearly|annually)\b/;
 /** A price for ONE of several ("£40 each", "£80 a night", "£25 per person"): not the whole cost, so it is not read as one (Bugbot, PR #254). */
-const UNIT_PRICE = /\b(?:each|apiece|pp|a head|per (?:head|person|night|ticket|day|item)|a (?:night|person|ticket|day))\b/;
+const UNIT_PRICE = /\d\s*k?\s*(?:quid\s+)?(?:each(?!\s+(?:week|month|year))|apiece|pp|a head|per (?:head|person|night|ticket|day|item)|a (?:night|person|ticket|day))\b/;
 
 export interface PriceAnswer { pence: Pence; per?: 'week' | 'month' | 'year' }
 
@@ -402,7 +402,8 @@ export function priceAnswer(raw: string): PriceAnswer | null {
     .replace(/\b(?:a|one) grand\b/g, '£1000')
     .replace(/\b(\d+(?:\.\d+)?)\s*(?:grand|k)\b/g, (_m, n: string) => `£${Math.round(Number(n) * 1000)}`)
     .replace(/(\d)\s*ish\b/g, '$1');
-  if (/\d\s*(?:-|to|or|\/)\s*(?:£|₦)?\d/.test(s) || /\b(?:or|between)\b/.test(s)) return null;
+  // A range or a choice of figures ('£800 or £1000', '800-1000', 'between 800 and 1000'); "£1000 or so" is one figure.
+  if (/\d\s*(?:-|to|or|\/)\s*(?:£|₦)?\d/.test(s) || /\bor\s+(?:£|₦)?\d/.test(s) || /\bbetween\b/.test(s)) return null;
   const found = moneyMentions(s);
   let pence: Pence | null = null;
   if (found.length > 1) {
