@@ -7,6 +7,7 @@ import type { Analysis, AnswerRule, Category, IncomeStream, IsoTime, Pence, Ques
 import { formatExact, formatMoney, parseMoney } from '../money';
 import { normaliseKey, slugKey } from './normalise';
 import { transferKey } from './moves';
+import { saysOwnMove } from '../bank/own';
 import { bankName, joinList } from './questions';
 import { basketNoted } from '../copy/basket';
 import { answerNote as splitAnswerNote } from '../copy/splitPaid';
@@ -379,8 +380,11 @@ function outcomeFor(a: Analysis, q: Question, meaning: string, amount: Pence | n
       const latest = a.txns.filter((t) => t.amount < 0 && t.type !== 'card' && slugKey(transferKey(t)) === slugKey(key))
         .reduce<Txn | undefined>((m, x) => (!m || x.date >= m.date ? x : m), undefined);
       const what = latest ? `the ${formatMoney(-latest.amount)} to ${bankName(latest).replace(/^(?:TO|FROM)\s+/, '')}` : `the ${key} payment`;
+      // Owner question 6: after "my own account" for a transfer the bank marks as own, say how to make these automatic.
+      const tip = meaning === 'own' && latest && saysOwnMove(latest.description, latest.counterparty, true) && !a.rules?.some((r) => r.key === '__own_account_words__')
+        ? ' Say "stop asking about own account transfers" and I\'ll count these as yours automatically.' : '';
       return meaning === 'own'
-        ? { rules: [rule('own_account')], note: `I won't count ${what} as spending.` }
+        ? { rules: [rule('own_account')], note: `I won't count ${what} as spending.${tip}` }
         : { rules: [rule('spending')], note: `I'll count ${what} as spending.` };
     }
 

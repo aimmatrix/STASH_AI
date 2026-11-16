@@ -75,6 +75,7 @@ import * as planCopy from '../copy/plan';
 import { guardReply } from './guard';
 import { pickReaction } from './reaction';
 import { receiptShopShown } from '../receipts/receipt';
+import { ownWordsTurn } from './ownWordsTurn';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
   amountOf, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, parseCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply,
@@ -238,6 +239,8 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // Run 8 task 18.1 (BANK_REQUIRED=1 only; unset, null before reading anything): with no linked bank, or a broken link past its grace
   // period, every message gets the link step and nothing else. STOP / delete, CANCEL / BILLING and the pay link are answered above;
   // HELP gets one line. In the grace period everything works, and a figure says its day.
+  const ownWords = ownWordsTurn(state, raw); // owner question 6: "stop asking about own account transfers" / "ask me about…"
+  if (ownWords) return sayIt('reply', ownWords);
   const banks = await banksTurn(state, raw, { deps, now: c.now }); // run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): my banks, add, remove
   if (banks) return sayIt(banks.kind, banks.reply);
   const gate = bankRequiredTurn(state, raw, { now: c.now, relinkUrl: (bank) => relinkUrl(deps, state, bank) });
