@@ -160,9 +160,10 @@ function namesOtherOwn(t: Pick<Txn, 'description' | 'counterparty'>, otherNames:
   const text = `${t.description} ${t.counterparty ?? ''}`;
   const hits = wholeNamesIn(text, otherNames).filter((n) => !onlyABank(n));
   if (hits.length === 0) return false;
-  let rest = t.description;
-  for (const n of hits) rest = rest.replace(new RegExp(n.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+'), 'ig'), ' ');
-  return !someoneElse(rest) && !(t.counterparty && wholeNamesIn(t.counterparty, hits).length === 0 && someoneElse(t.counterparty));
+  // The payee, in the description AND the counterparty, with the account names taken out, must not be someone else (Bugbot round 2:
+  // a counterparty "JAMIE SMITH EASY SAVER" holds the name and a person).
+  const without = (s: string): string => hits.reduce((r, n) => r.replace(new RegExp(n.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+'), 'ig'), ' '), s);
+  return !someoneElse(without(t.description)) && !(t.counterparty && someoneElse(without(t.counterparty)));
 }
 
 /** A name that is just a bank's ("Monzo", "Barclays Bank"): every word is the bank's name or bank filler. */

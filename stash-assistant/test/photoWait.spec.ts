@@ -719,6 +719,7 @@ describe('Bugbot #284: another bank\'s names never hide a payment to someone els
   it('a person named beside an own account name is not own', () => {
     expect(land(pay('JAMIE SMITH EASY SAVER'), ['Easy Saver'])).toBe('faster_payment');
     expect(land(pay('TO EASY SAVER', 'Jamie Smith'), ['Easy Saver'])).toBe('faster_payment');
+    expect(land(pay('TO EASY SAVER', 'JAMIE SMITH EASY SAVER'), ['Easy Saver'])).toBe('faster_payment');
   });
   it('a name only inside another word is no match', () => {
     expect(land(pay('TO MYEASY SAVERS CLUB'), ['Easy Saver'])).toBe('faster_payment');
