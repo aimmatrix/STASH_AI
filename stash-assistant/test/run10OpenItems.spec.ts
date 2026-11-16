@@ -199,7 +199,8 @@ describe('A3. a receipt with "spent £4 on coffee" beside it', () => {
     const before = w.spent();
     const out = await w.photo(TESCO, 'spent £4 on coffee');
     expect(out).toHaveLength(1);
-    expect(out[0]).toMatch(/^Got it, £4 on coffee\. .*Also got your Tesco receipt, 3 items\. Add this £15\.20 to today's spending\?$/);
+    // (Live recheck K3: no figure or over-budget line between the two: one short message.)
+    expect(out[0]).toBe("Got it, £4 on coffee. Also got your Tesco receipt, 3 items. Add this £15.20 to today's spending?");
     expect(w.spent() - before).toBe(400);
     await w.say('yes');
     expect(w.spent() - before).toBe(400 + 1520);
