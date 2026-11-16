@@ -765,7 +765,7 @@ const TOPIC_PASS = new Set<Intent['type']>(['unknown', 'answer', 'confirm', 'dec
 async function topicStep(c: Ctx, raw: string, rr: Rules, snap: Snapshot, waiting: boolean, owned = false): Promise<boolean> {
   if (!topicOn() || waiting || c.state.flow || c.images) return false;
   const { state } = c;
-  if (topicHandsOff(raw, state.topic, snap.today)) return false; // review round 1: spends, goals, splits, status questions go on as before
+  if (topicHandsOff(raw, state.topic, snap.today, costJustAsked(c))) return false; // review round 1: spends, goals, splits, status questions go on as before
   // (`owned`: a correction of the subject's price or time, topicOwnsCorrection; the rules may read "actually £1,200" as a spend.)
   if (!owned && rr.confidence >= RULES_SURE && !TOPIC_PASS.has(rr.intent.type)) return false;
   if (hasBankDetails(raw)) return false; // never to a model, never a price: the rules answer it as before
@@ -868,13 +868,25 @@ const SLOT_FILLER = /\b(?:actually|sorry|i meant|meant|no|oh|ok|okay|so|well|mak
  * "how long would I need to save for it" stays the subject's (ASKS_SAVE, pointing at it).
  * FAIL-SAFE (a user's sentence): when in doubt the text is NOT the subject's, so a real spend is always logged as before.
  */
-function topicHandsOff(raw: string, topic: ConversationTopic | undefined, today: IsoDay): boolean {
+function topicHandsOff(raw: string, topic: ConversationTopic | undefined, today: IsoDay, costAsked = false): boolean {
   const t = normaliseText(raw);
   if (topic && ASKS_SAVE.test(t) && pointsAt(raw, topic, false) && !SPEND_WORDS.test(t)) return false;
   if (SPEND_WORDS.test(t) || HELD_MONEY.test(t) || OWN_LINE.test(t) || OWN_REQUEST.test(t)) return true;
+  // Review round 2: Stash's last message asked what the live subject will cost, and the reply has no spending, held-money, bill or
+  // request word ("about £1000 for flights and hotel", "hotel £600"): it is that cost, never a spend log. FAIL-SAFE (a user's
+  // sentence): logged nothing; the worst case is a wrong price said back, which the person can correct.
+  if (costAsked) return false;
   const plain = parseRules(raw, { today });
   if (plain.confidence < RULES_SURE || TOPIC_PASS.has(plain.intent.type)) return false;
   return !onlySlot(t, topic);
+}
+
+/** Run 10 review round 2: the live subject's cost is what Stash's last message asked (that message was about the subject). */
+function costJustAsked(c: Ctx): boolean {
+  const topic = c.state.topic;
+  if (!topic || topic.asked !== 'cost' || !topicLive(topic, c.now)) return false;
+  const last = lastSent(c.state);
+  return !last || last.id === topic.outId;
 }
 
 /** The text is only a price or a time (and filler or the subject's own name): nothing else is said in it. */
@@ -890,7 +902,7 @@ function onlySlot(t: string, topic: ConversationTopic | undefined): boolean {
 function topicOwnsCorrection(c: Ctx, raw: string, snap: Snapshot, waiting: boolean): boolean {
   const topic = c.state.topic;
   if (!topicOn() || !topic || waiting || c.state.flow || !topicLive(topic, c.now)) return false;
-  if (topicHandsOff(raw, topic, snap.today)) return false;
+  if (topicHandsOff(raw, topic, snap.today, costJustAsked(c))) return false;
   const last = lastSent(c.state);
   if (last && last.id !== topic.outId) return false;
   const price = priceAnswer(raw);

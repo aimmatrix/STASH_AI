@@ -618,6 +618,39 @@ describe('review round 1: real spends, goals, splits and balance questions are n
   }
 });
 
+describe('review round 2: after Stash asks the cost, a reply with no spending word is never logged', () => {
+  const replies: [string, number][] = [
+    ['about £1000 for flights and hotel', 100000], ['£1k for me and my mates', 100000], ['£1000 for the hotel and flights', 100000],
+    ['flights and hotel about £1000', 100000], ['£1000 for flights', 100000], ['£600 hotel', 60000], ['hotel £600', 60000],
+  ];
+  for (const [text, pence] of replies) {
+    it(`no model: "${text}" is the Dubai trip's cost, nothing logged`, async () => {
+      const w = await world();
+      await w.say('I want to go to Dubai');
+      expect(await w.say('in March')).toBe(topicCopy.ASK_COST);
+      const before = w.txns();
+      const out = await w.say(text);
+      expect(out).toMatch(/Dubai trip in 16 weeks/);
+      expect(out).not.toMatch(/Got it|haven't counted/);
+      expect(w.txns()).toBe(before);
+      expect(w.st().topic?.costMinor).toBe(pence);
+    });
+  }
+  for (const text of ['about £1000 for flights and hotel', '£1k for me and my mates', '£1000 for flights', 'hotel £600']) {
+    it(`fake model asking the cost: "${text}" is the trip's cost, nothing logged`, async () => {
+      const w = await world(askingModel(['When are you thinking of going?', 'How much do you think it will cost?']));
+      await w.say('I want to go to Dubai');
+      await w.say('with my mates'); // the model asks the cost
+      const before = w.txns();
+      const out = await w.say(text);
+      expect(out).toMatch(AFFORD); // no time given yet: this week's answer, the cost kept on the Dubai trip
+      expect(out).not.toMatch(/Got it|haven't counted/);
+      expect(w.txns()).toBe(before);
+      expect(w.st().topic).toMatchObject({ label: 'Dubai trip', costMinor: expect.any(Number) });
+    });
+  }
+});
+
 describe('28.5 the Dubai conversations in scripts/eval-replies.ts (offline, fake model; the live run is the orchestrator\'s)', () => {
   it('every conversation runs through the router and the three hops end on the trip\'s answer', async () => {
     const lines = await runDubaiConversations(askingModel());
