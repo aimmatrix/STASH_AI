@@ -266,7 +266,7 @@ function wordsJoinPhoto(state: NonNullable<ReturnType<Store['get']>>, text: stri
   // Bugbot on #284: only a SPEND sentence with an amount is a caption ("spent £4 on coffee"). A question with a figure ("can I afford a
   // £60 jacket", "is £40 a lot for this") is its own turn after the photo, never swallowed by the photo's reply.
   const rr = parseRules(text, { today });
-  if (rr.notSpend || /\?\s*$/.test(text.trim()) || ![rr.intent, ...(rr.alternatives ?? [])].some((x) => x.type === 'log_spend')) return false;
+  if (rr.notSpend || /\?\s*$/.test(text.trim()) || /\bafford\b/i.test(text) || rr.intent.type !== 'log_spend') return false;
   if (state.flow || state.splitAsk || state.questions.some((q) => q.status === 'asked')) return false;
   if (state.topic && state.topic.asked && topicLive(state.topic, now)) return false;
   return true;

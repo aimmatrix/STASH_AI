@@ -621,6 +621,25 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // (Run 10 task 26.1, PHOTO_SPLIT_ENABLED=1 only: "split the £15.20 with Jay" beside its £15.20 receipt is split the same way.)
   const splitsReceipt = captionSplit?.kind === 'new' && (captionSplit.totalMinor === undefined || photoSplitOn());
   const held: { kind: OutboundKind; text: string }[] = [];
+  // Live recheck R2 (PHOTO_SPLIT_ENABLED=1 only): a QUESTION beside the photo ("can I afford a £60 jacket?") is not a caption. The photo
+  // is read alone (its reply held), the question is answered as its own turn first, then the photo's reply goes, its question last.
+  if (c.images && raw && !captionSplit && photoSplitOn() && (/\?\s*$/.test(raw.trim()) || /\bafford\b/i.test(raw))) {
+    const photoReplies: { kind: OutboundKind; text: string }[] = [];
+    const images = c.images;
+    const read = await receiptTurn(state, '', {
+      deps: c.deps, userId: c.userId, snap, now: c.now, images, canLogOn,
+      say: (kind, text) => { photoReplies.push({ kind, text }); return Promise.resolve(); },
+    });
+    if (read) {
+      const photoFlow = state.flow;
+      state.flow = undefined;
+      c.images = undefined;
+      try { await route(c, raw); } finally { c.images = images; }
+      if (photoFlow && !state.flow) state.flow = { ...photoFlow, at: nowIso(c) };
+      for (const m of photoReplies) await say(c, m.kind, m.text);
+      return;
+    }
+  }
   // Run 10 task 26.2 (PHOTO_SPLIT_ENABLED=1 only): a bank screenshot with "split this with Jay" is split by receiptTurn itself.
   let screenSplit = false;
   const photoSplit = captionSplit?.kind === 'new' && photoSplitOn()
@@ -2158,9 +2177,10 @@ function spendLabel(label: string | undefined, raw: string): string | undefined 
  */
 async function logCaptionSpend(c: Ctx, raw: string, today: IsoDay, amount: Pence, reply: { kind: OutboundKind; text: string }): Promise<boolean> {
   const rr = parseRules(raw, { today });
-  const spends = [rr.intent, ...(rr.alternatives ?? [])].filter((i): i is Extract<Intent, { type: 'log_spend' }> => i.type === 'log_spend');
-  if (rr.notSpend || spends.length !== 1 || spends[0].amount !== amount) return false;
-  const i = spends[0];
+  // Live recheck R2 (16 Nov): "can I afford a £60 jacket?" beside a receipt was logged as a £60 spend (the rules offered a spend only as
+  // an alternative). Only a plain spend sentence is logged: the rules' FIRST reading, no question mark, no afford question.
+  const i = rr.intent;
+  if (rr.notSpend || i.type !== 'log_spend' || i.amount !== amount || /\?\s*$/.test(raw.trim()) || /\bafford\b/i.test(raw)) return false;
   const also = /^Got your /.test(reply.text) ? `Also got your ${reply.text.slice('Got your '.length)}` : reply.text;
   await logSpend(c, { amount, ...(i.label ? { label: i.label } : {}), ...(i.category ? { category: i.category } : {}), ...(i.day ? { day: i.day } : {}) }, raw, {
     noQuestion: true, tail: () => ({ text: also, asks: reply.kind === 'question' }),

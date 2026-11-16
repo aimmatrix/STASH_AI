@@ -385,3 +385,37 @@ describe('B3. cash ids', () => {
     expect(cashId({ txns: [], undo: [] } as never, now)).toBe(`cash_${now.getTime().toString(36)}_0`);
   });
 });
+
+describe('live recheck (16 Nov, fe323930)', () => {
+  it('R2: a question beside a receipt ("can I afford a £60 jacket?") is answered on its own, never logged; the receipt asks after', async () => {
+    on();
+    const w = await world();
+    const before = w.spent();
+    const out = await w.photo(TESCO, 'can I afford a £60 jacket?');
+    expect(out).toHaveLength(2);
+    expect(out[0]).toMatch(/£60 jacket/);
+    expect(out[1]).toBe("Got your Tesco receipt, 3 items. Add this £15.20 to today's spending?");
+    expect(w.spent()).toBe(before);
+    await w.say('yes');
+    expect(w.spent() - before).toBe(1520);
+  });
+  it('R2: a spend offered only as a second reading is not logged from a caption', async () => {
+    on();
+    const w = await world();
+    const before = w.spent();
+    await w.photo(TESCO, 'is £60 a lot for a jacket');
+    expect(w.spent()).toBe(before);
+  });
+  it('R1: after a declined receipt split, "split this with Alex" asks the AMOUNT (not who), even with an older spend logged', async () => {
+    on();
+    const w = await world();
+    await w.say('spent £2 on gum');
+    w.later(1);
+    await w.photo(BOOTS, 'split this with Sam');
+    await w.say('no');
+    const out = await w.say('split this with Alex');
+    expect(out[0]).toMatch(/Alex/);
+    expect(out[0]).toMatch(/amount/i);
+    expect(out[0]).not.toMatch(/Who are you splitting/);
+  });
+});

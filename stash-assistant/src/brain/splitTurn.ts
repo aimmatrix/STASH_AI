@@ -479,7 +479,10 @@ async function askForRest(state: UserState, known: Omit<SplitAsk, 'at'>, c: Spli
   if (state.flow?.type === 'split') state.flow = undefined;
   state.splitAsk = { ...known, at: c.now.toISOString() };
   const currency = currencyOf(state);
-  const needsAmount = known.totalMinor === undefined && !(known.ref === 'that' && justLogged(state, c.now));
+  // (Live recheck R1: a spend logged before a receipt whose split was just declined is not "that", so the amount is still needed.)
+  const justAt = known.ref === 'that' ? justLoggedAt(state, c.now) : null;
+  const declinedAt = justAt && photoSplitOn() ? declinedReceiptAt(state, c.now) : undefined;
+  const needsAmount = known.totalMinor === undefined && !(justAt && !(declinedAt && justAt.at < declinedAt));
   const short = known.ways !== undefined && (known.names?.length ?? 0) + 1 < known.ways ? known.ways - 1 - (known.names?.length ?? 0) : 0;
   if (known.names?.length && short > 0) {
     await c.say('question', copy.askWhoElse(known.names, known.ways ?? 0));
