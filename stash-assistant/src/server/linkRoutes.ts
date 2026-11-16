@@ -20,7 +20,7 @@ import { MAX_BANKS, banksOf, multiBankOn } from '../bank/banks';
 import { cleanToken, newToken } from '../brain/identity';
 import { completeRelink, landBank } from '../bank/sync';
 import { markPaid } from '../brain/trial';
-import { stillThere } from '../brain/stop';
+import { revokeLinked, stillThere } from '../brain/stop';
 import { priceForUser } from '../billing/price';
 import { accessOf, restartAllowed, simulatedSubscription } from '../billing/subscription';
 import { founderEndDay } from '../billing/founders';
@@ -38,9 +38,9 @@ import { passkeyOn, tempDomainProblem } from '../lock/config';
 import { passkeysOf } from '../lock/passkey';
 import { createVerifyLink, verifyPath } from '../lock/verifyLink';
 import { ensureLockHooks } from '../lock/hooks';
-import { dormantOn, findByDormantRelinkToken, noteBankProved } from '../lock/dormant';
+import { dormantOn, findByDormantRelinkToken, isDormant, noteBankProved, sameHeldAccount } from '../lock/dormant';
 import * as verifyCopy from '../copy/verify';
-import { NOTICE_DORMANT_VERIFIED } from '../copy/security';
+import { DORMANT_OTHER_BANK, NOTICE_DORMANT_VERIFIED } from '../copy/security';
 
 export interface LinkRoutesOptions {
   deps: Deps;
@@ -110,6 +110,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
   if (passkeyOn(env)) ensureLockHooks();
   const protect = (state: UserState, userAgent: unknown): string => {
     if (!passkeyOn(env) || passkeysOf(state).length > 0 || tempDomainProblem(o.baseUrl, env)) return '';
+    if (isDormant(state, deps.clock.now(), {}, env)) return ''; // rework 1: a dormant record never gains a passkey from a link page
     const url = createVerifyLink({ clock: deps.clock, baseUrl: o.baseUrl }, state, 'enrol', undefined, env);
     if (!url) return '';
     if (stillThere(deps, state)) deps.store.put(state);
@@ -120,8 +121,11 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
   };
   // Security S4.5 (DORMANT_GUARD=1 only; unset, false): a bank link or re-link that succeeded is a proof, and ends a dormancy. The person
   // is told in one line (S6.4) when it did.
-  const bankProved = async (state: UserState): Promise<void> => {
+  // Rework 1 (CRITICAL): only a re-link that returned an account the record already holds (`provesAccount`) may end a dormancy; a
+  // first link or an added bank never does, and nothing is recorded for a dormant record then.
+  const bankProved = async (state: UserState, provesAccount: boolean): Promise<void> => {
     if (!dormantOn(env) || !stillThere(deps, state)) return;
+    if (!provesAccount && isDormant(state, deps.clock.now(), {}, env)) return;
     const ended = noteBankProved(state, deps.clock.now(), env);
     deps.store.put(state);
     if (ended && passkeyOn(env)) await deps.send(state.profile.userId, 'reply', NOTICE_DORMANT_VERIFIED);
@@ -176,8 +180,20 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     deps.store.put(state);
     try {
       const linked = await provider.finish({ token, callbackUrl: backUrl(token), query, meta, tz: timeZoneFor(state.profile) });
+      // Security S4.5 rework 1 (CRITICAL; DORMANT_GUARD=1 only): for a dormant record the sign-in must return an account it already
+      // holds. Any other account is refused BEFORE anything is merged: the new consent is ended at the provider, the record is unchanged
+      // and stays dormant.
+      if (isDormant(state, deps.clock.now(), {}, env)) {
+        const vault = deps.bank?.vault;
+        const open = vault ? (sealed: string) => vault.open(sealed, state.profile.userId) : undefined;
+        if (!sameHeldAccount(state, linked, open)) {
+          await revokeLinked(deps, linked, state.profile.userId);
+          log('dormant re-link refused: not an account this record holds');
+          return page(reply, 200, "Didn't link", `<h1>That didn't link</h1><p>${esc(DORMANT_OTHER_BANK)}</p>`);
+        }
+      }
       await completeRelink(deps, state, linked, recordId);
-      await bankProved(state);
+      await bankProved(state, true);
       return page(reply, 200, 'Linked', `<h1>✅ Bank linked again</h1><p>Head back to ${appName(state)}. Stash is up to date.</p>${protect(state, ua)}`);
     } catch (err) {
       const reason = err instanceof LinkError ? err.message : 'Something went wrong on our side.';
@@ -226,7 +242,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     try {
       const linked = await provider.finish({ token, callbackUrl: backUrl(token), query, meta: add.meta, tz: timeZoneFor(state.profile) });
       await landBank(deps, state, linked, { kind: 'add' });
-      await bankProved(state);
+      await bankProved(state, false);
       return page(reply, 200, 'Linked', `<h1>✅ Bank linked</h1><p>Head back to ${appName(state)}. Stash is reading it now.</p>${protect(state, ua)}`);
     } catch (err) {
       const reason = err instanceof LinkError ? err.message : 'Something went wrong on our side.';
@@ -307,7 +323,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     deps.store.put(state);
     try {
       const linked = await provider.finish({ token, callbackUrl: backUrl(token), query, meta, tz: timeZoneFor(state.profile) });
-      await bankProved(state);
+      await bankProved(state, false);
       const offer = protect(state, ua);
       background(completeLink(deps, state, linked, provider.id === 'demo' ? { personaId: query.persona } : {}));
       return page(reply, 200, 'Linked', `<h1>✅ Bank linked</h1><p>Head back to ${appName(state)}. Stash is reading your transactions and will text you in a moment.</p>${offer}`);

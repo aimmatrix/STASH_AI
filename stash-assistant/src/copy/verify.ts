@@ -32,3 +32,5 @@ export const TIP_WHATSAPP = 'Tip: you can lock this chat too. In WhatsApp, press
 export const TIP_IMESSAGE = 'Tip: you can lock this chat too. In Settings you can require Face ID to open Messages.';
 /** After adding Face ID from an "add" link: what the page shows, then nothing else. */
 export const VERIFY_ENROLLED = 'Face ID is on.';
+/** Rework 1: someone who already has Face ID confirmed with it; the second tap adds the new one. */
+export const VERIFY_STEP_ADD = "Confirmed. Tap Continue to add Face ID on this phone.";

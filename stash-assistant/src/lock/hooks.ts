@@ -47,6 +47,12 @@ const onRemove = async (ctx: VerifiedContext): Promise<void> => {
   if (ctx.how !== 'verified') { ctx.deps.store.put(ctx.state); return; }
   proved(ctx);
   delete ctx.state.passkey;
+  // Rework 1: private mode needs Face ID, so removing the last passkey (after this passed check) turns it off too, and the line says so.
+  if (ctx.state.lock?.privateSince) {
+    turnPrivateOff(ctx.state);
+    await notice(ctx, copy.NOTICE_FACE_ID_REMOVED_PRIVATE_OFF);
+    return;
+  }
   await notice(ctx, copy.NOTICE_FACE_ID_REMOVED);
 };
 

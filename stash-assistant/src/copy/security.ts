@@ -42,13 +42,17 @@ export const dormantVerify = (url: string): string => `It's been a while. Confir
 /** S4.5: no Face ID and no bank, so nothing can prove it is them (owner question D2). Nothing of the old record is shown. */
 export const DORMANT_FRESH_START_ASK = "It's been a while and I can't confirm it's you. Reply YES to start fresh: your old details will be removed.";
 export const DORMANT_FRESH_START_DONE = 'Done. Your old details are gone. Text me again any time to start fresh.';
-/** S4.5: a proof exists but no link could be made just now. */
+/** Rework 1: a dormant number's bank sign-in returned an account this record does not hold (the link page says it; nothing changed). */
+export const DORMANT_OTHER_BANK = "That isn't the bank account on this Stash, so nothing changed. Head back to the chat.";
+/** S4.5: a proof exists but no link could be made just now (rework 1: also a record that may not be removed by a fresh start). */
 export const DORMANT_TRY_LATER = "It's been a while. I can't confirm it's you just now, so try again later.";
 
 // S6.4: one line, sent at once as the reply to the person's own action (never the day's proactive message).
 export const NOTICE_PAYEE_CHANGED = 'Your payback details were changed. Not you? Reply HELP.';
 export const NOTICE_FACE_ID_ADDED = 'Face ID was added to your Stash. Not you? Reply HELP.';
 export const NOTICE_FACE_ID_REMOVED = 'Face ID was removed from your Stash. Not you? Reply HELP.';
+/** Rework 1: the last passkey removed while private mode was on (private mode needs Face ID, so it is off too). */
+export const NOTICE_FACE_ID_REMOVED_PRIVATE_OFF = 'Face ID was removed and private mode is off. Not you? Reply HELP.';
 export const NOTICE_DORMANT_VERIFIED = "Thanks, you're confirmed. Not you? Reply HELP.";
 export const NOTICE_PRIVATE_ON = 'Private mode is on. Not you? Reply HELP.';
 export const NOTICE_PRIVATE_OFF = 'Private mode is off. Not you? Reply HELP.';

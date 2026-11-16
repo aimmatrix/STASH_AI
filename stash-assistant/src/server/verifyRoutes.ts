@@ -23,9 +23,9 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Deps } from '../types';
 import { errorName } from '../log';
 import { createRateLimiter } from './rateLimit';
-import { passkeyOn } from '../lock/config';
+import { passkeyOn, PASSKEYS_MAX } from '../lock/config';
 import { createPasskeyFactor, passkeysOf } from '../lock/passkey';
-import { consumeVerifyLink, findByVerifyToken, noteVerifyFailure, runVerifiedHooks } from '../lock/verifyLink';
+import { consumeVerifyLink, findByVerifyToken, noteVerifyFailure, runVerifiedHooks, STEP_UP_KEY, STEP_UP_PASSED, steppedUp } from '../lock/verifyLink';
 import * as copy from '../copy/verify';
 import { revealTextOf } from '../lock/privateMode';
 import { dataViewOn, deliverExport } from '../lock/export';
@@ -72,6 +72,7 @@ export function renderVerifyPage(withExport = false): string {
 ${line('msg-done', copy.VERIFY_DONE)}
 ${line('msg-tip-whatsapp', `${copy.VERIFY_ENROLLED} ${copy.TIP_WHATSAPP}`)}
 ${line('msg-tip-imessage', `${copy.VERIFY_ENROLLED} ${copy.TIP_IMESSAGE}`)}
+${line('msg-step', copy.VERIFY_STEP_ADD)}
 ${line('msg-failed', copy.VERIFY_FAILED)}
 <div id="msg-nosupport" hidden><p>${esc(copy.VERIFY_NO_SUPPORT)}</p><p>${esc(copy.VERIFY_NO_SUPPORT_FALLBACK)}</p></div>
 ${line('msg-unavailable', copy.VERIFY_UNAVAILABLE)}
@@ -179,7 +180,11 @@ export function registerVerifyRoutes(app: FastifyInstance, o: VerifyRoutesOption
     const { state, link } = hit;
     const now = deps.clock.now();
     const factor = factorFor(state.profile.userId);
-    const adding = link.action === 'enrol' || passkeysOf(state).length === 0;
+    // Rework 1 (CRITICAL): a person who already has a passkey can add another ONLY after using one of theirs on this same link (the
+    // 'enrol' link's step-up). Every other link for such a person only ever USES one: holding the phone is not enough to add a key.
+    const have = passkeysOf(state).length;
+    if (link.action === 'enrol' && have >= PASSKEYS_MAX) return json(reply, 200, { mode: 'full' });
+    const adding = have === 0 || (link.action === 'enrol' && steppedUp(link));
     if (adding) {
       const started = factor.startEnrol(state, link.token, now);
       if (!started.ok) return json(reply, 200, { mode: started.why === 'too_many' ? 'full' : 'unavailable' });
@@ -201,7 +206,10 @@ export function registerVerifyRoutes(app: FastifyInstance, o: VerifyRoutesOption
     const factor = factorFor(state.profile.userId);
     // The ceremony is the one the challenge was issued for (no challenge for this link: refused inside the check).
     const ceremony = state.passkey?.challenge?.token === link.token ? state.passkey.challenge.ceremony : 'get';
-    const result = ceremony === 'create' ? factor.enrol(state, req.body, link.token, now) : factor.verify(state, req.body, link.token, now);
+    // Rework 1: FAIL-SAFE, adding a passkey for someone who already has one needs the step-up first (refused here as a failed check).
+    const addRefused = ceremony === 'create' && passkeysOf(state).length > 0 && !(link.action === 'enrol' && steppedUp(link));
+    const result = addRefused ? { ok: false as const, why: 'challenge' as const }
+      : ceremony === 'create' ? factor.enrol(state, req.body, link.token, now) : factor.verify(state, req.body, link.token, now);
     if (!result.ok) {
       securityCounters().passkeyFailed(); // S5.4: one more failed check across everyone (a count, nothing about the person)
       // S5.4: a dormant number's verify that failed (S4.5), counted under a one-way hash of the user id (never the phone or the id).
@@ -210,6 +218,14 @@ export function registerVerifyRoutes(app: FastifyInstance, o: VerifyRoutesOption
       noteVerifyFailure(state, link.token);
       deps.store.put(state);
       return json(reply, 400, { ok: false });
+    }
+    // Rework 1: the step-up of an 'enrol' link for someone who already has a passkey: one of theirs was just used, so the SAME link
+    // may now add another (the page asks for a second tap: the phone's own sheet needs its own tap). Nothing else runs yet.
+    if (link.action === 'enrol' && ceremony === 'get') {
+      link.payload = { ...(link.payload ?? {}), [STEP_UP_KEY]: STEP_UP_PASSED };
+      if (state.passkey?.challenge?.token === link.token) delete state.passkey.challenge;
+      deps.store.put(state);
+      return json(reply, 200, { ok: true, next: 'create' });
     }
     // Used up and saved BEFORE anything else runs: a second request, or a hook that throws, can never run the action twice.
     consumeVerifyLink(state, link.token);

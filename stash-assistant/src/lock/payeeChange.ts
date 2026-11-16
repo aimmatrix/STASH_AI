@@ -61,6 +61,7 @@ export function holdPayeeChange(deps: Pick<Deps, 'clock' | 'baseUrl'>, state: Us
   if (!passkeyOn(env)) return null;
   const before = confirmed(savedPayback(state));
   const next = confirmed(after);
+  // Rework 1: confirmed details now, or ever (lock.payeeSetAt, stamped here and by every forget path: lock/payeeSet.ts), mean a change.
   const firstTime = !hasAny(before) && !state.lock?.payeeSetAt;
   if (firstTime || shape(before) === shape(next)) {
     // In force from now on: later replacements are changes, even after a "forget".

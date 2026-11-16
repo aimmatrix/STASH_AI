@@ -610,3 +610,167 @@ describe('S4 copy', () => {
     for (const l of [HIDDEN_GENERAL, ...Object.values(HIDDEN_LINES)]) expect(l).not.toMatch(/[£₦$€]|\d/);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// Rework round 1
+// ---------------------------------------------------------------------------------------------------------------------------------------
+
+describe('S4 rework 1: a phone holder cannot add their own passkey to an account that has one', () => {
+  it('"add face id" with passkey A: B cannot add one without first using A; the same link adds B only after A was used', async () => {
+    const w = await world();
+    const a = addPasskey(w);
+    const out = await w.say('add face id');
+    const token = tokenIn(out[0]!.text);
+    const b = softAuthenticator();
+    // The page asks to USE a passkey first, never to make one.
+    const o1 = (await w.post(token, 'options')).json() as { mode: string; publicKey: { challenge: string; rpId: string } };
+    expect(o1.mode).toBe('get');
+    // B answers with a new key of its own: refused, nothing added.
+    const forged = b.create({ challenge: o1.publicKey.challenge, rpId: o1.publicKey.rpId, origin: BASE, userHandle: 'AAAAAAAAAAAAAAAAAAAAAA' });
+    expect((await w.post(token, 'result', forged)).json()).toEqual({ ok: false });
+    // B answers the get with its own key: unknown credential, refused.
+    expect((await w.check(token, b)).body.ok).not.toBe(true);
+    expect(w.s().passkey?.creds).toHaveLength(1);
+    // The owner uses A on the same link: the step-up, nothing added yet; then the same link adds B.
+    const step = await w.check(token, a);
+    expect(step).toMatchObject({ mode: 'get', body: { ok: true, next: 'create' } });
+    expect(w.s().passkey?.creds).toHaveLength(1);
+    const add = await w.check(token, b);
+    expect(add).toMatchObject({ mode: 'create', body: { ok: true } });
+    expect(w.s().passkey?.creds.map((c) => c.id)).toEqual([a.credentialId, b.credentialId]);
+    await w.app.close();
+  });
+
+  it('a create challenge issued while the account had none cannot add a second key once one exists', async () => {
+    const w = await world();
+    const first = (await w.say('add face id'))[0]!.text;
+    const second = (await w.say('add face id'))[0]!.text;
+    const o2 = (await w.post(tokenIn(second), 'options')).json() as { mode: string; publicKey: { challenge: string; rp: { id: string }; user: { id: string } } };
+    expect(o2.mode).toBe('create');
+    expect((await w.check(tokenIn(first), softAuthenticator())).body.ok).toBe(true);
+    expect(w.s().passkey?.creds).toHaveLength(1);
+    // (the second link's challenge is gone with the first ceremony; a stale create answer is refused either way)
+    const late = softAuthenticator().create({ challenge: o2.publicKey.challenge, rpId: o2.publicKey.rp.id, origin: BASE, userHandle: o2.publicKey.user.id });
+    expect((await w.post(tokenIn(second), 'result', late)).json()).toEqual({ ok: false });
+    expect(w.s().passkey?.creds).toHaveLength(1);
+    await w.app.close();
+  });
+
+  it('every other link (payee change, private mode off, export, dormant) only ever USES a passkey: B is refused', async () => {
+    const w = await world();
+    addPasskey(w);
+    const b = softAuthenticator();
+    for (const action of ['payee_change', 'private_off', 'private_on', 'export', 'dormant', 'remove_passkey'] as const) {
+      const st = w.s();
+      const url = (await import('../src/lock/verifyLink')).createVerifyLink(w.deps, st, action, { id: 'x' });
+      w.store.put(st);
+      const r = await w.check(tokenIn(url!), b);
+      expect(r.mode, action).toBe('get');
+      expect(r.body.ok, action).not.toBe(true);
+      expect(w.s().passkey?.creds, action).toHaveLength(1);
+    }
+    await w.app.close();
+  });
+
+  it('removing the last passkey while private mode is on turns private mode off and says so', async () => {
+    const w = await world();
+    const a = addPasskey(w);
+    const st = w.s();
+    st.lock = { ...(st.lock ?? {}), privateSince: w.clock.now().toISOString() as never };
+    w.store.put(st);
+    const rm = await w.say('remove face id');
+    expect((await w.check(tokenIn(rm[0]!.text), a)).body.ok).toBe(true);
+    expect(w.s().passkey).toBeUndefined();
+    expect(w.s().lock?.privateSince).toBeUndefined();
+    expect(w.s().outbox.at(-1)?.text).toBe(sec.NOTICE_FACE_ID_REMOVED_PRIVATE_OFF);
+    await w.app.close();
+  });
+});
+
+describe('S4.3 rework 1: forget, then new details, for details saved before the switch went on', () => {
+  it('saved with PASSKEY_ENABLED unset, switch on, "forget my bank details", new details: the hold line, and the page shows nothing new', async () => {
+    const w = await world({ SPLIT_ENABLED: '1' });
+    const split = await withSplit(w);
+    await w.say(OLD); await w.say('yes');
+    expect(w.s().lock).toBeUndefined();
+    vi.stubEnv('PASSKEY_ENABLED', '1');
+    await w.say('forget my bank details');
+    expect(w.s().payee).toBeUndefined();
+    expect(w.s().lock?.payeeSetAt).toBeTruthy();
+    await w.say(NEW);
+    const yes = await w.say('yes');
+    expect(yes[0]!.text).toMatch(/^Your payback details were changed\. They switch over at /);
+    expect(w.s().payee).toBeUndefined();
+    const page = (await pageAt(w, split)).body;
+    expect(page).not.toContain('73190428');
+    expect(page).not.toContain('87654321');
+    await w.app.close();
+  });
+
+  it('switch off: forgetting writes nothing new', async () => {
+    const w = await world({ SPLIT_ENABLED: '1' });
+    await w.say(OLD); await w.say('yes');
+    await w.say('forget my bank details');
+    expect(w.s().lock).toBeUndefined();
+    await w.app.close();
+  });
+});
+
+describe('S4.5 rework 1: a dormant number\'s bank sign-in must return an account the record already holds', () => {
+  it('a different account: refused, its consent ended at the provider, nothing merged, still dormant, next reply only the verify line', async () => {
+    vi.stubEnv('DORMANT_GUARD', '1');
+    vi.stubEnv('PASSKEY_ENABLED', '1');
+    const w = await bankWorld({ clock: 'virtual', start: '2026-11-16T09:00:00Z' });
+    const say = (text: string) => handleInbound(w.deps, { userId: w.userId, text, channel: 'whatsapp' });
+    await say('hi');
+    w.setNow(new Date(Date.parse('2026-11-16T12:00:00Z') + (DORMANT_DAYS + 1) * DAY).toISOString());
+    const token = /\/link\/([A-Za-z0-9_-]+)/.exec((await say('hi'))[0]!.text)![1]!;
+    const tl = w.deps.bank!.providers.truelayer;
+    const finish = tl.finish.bind(tl);
+    const revoked: string[] = [];
+    tl.finish = async (o) => { const l = await finish(o); return { ...l, accounts: l.accounts.map((a) => ({ ...a, id: `someone-else-${a.id}` })) }; };
+    tl.revoke = async (cred: string) => { revoked.push(cred); };
+    const before = w.store.require(w.userId);
+    const keep = JSON.stringify({ txns: before.txns, accounts: before.bank!.accounts, credential: before.bank!.credential, onboarding: before.onboarding });
+    const app = fastify();
+    await app.register(formbody);
+    registerLinkRoutes(app, { deps: w.deps, providers: w.deps.bank!.providers, env: { ...w.env, DORMANT_GUARD: '1', PASSKEY_ENABLED: '1' } as Record<string, string>, baseUrl: 'https://stash.test' });
+    expect((await app.inject({ method: 'GET', url: `/link/${token}` })).statusCode).toBe(302);
+    const back = await app.inject({ method: 'GET', url: `/link/${token}/back?code=fresh&state=${token}` });
+    expect(back.body).toContain(sec.DORMANT_OTHER_BANK.replace("'", '&#39;'));
+    expect(back.body).not.toContain('Bank linked');
+    expect(revoked).toHaveLength(1);
+    const after = w.store.require(w.userId);
+    expect(JSON.stringify({ txns: after.txns, accounts: after.bank!.accounts, credential: after.bank!.credential, onboarding: after.onboarding })).toBe(keep);
+    expect(after.lock?.dormantSince).toBeTruthy();
+    expect(after.lock?.bankProvedAt).toBeUndefined();
+    const next = await say('what can I spend today');
+    expect(next).toHaveLength(1);
+    expect(next[0]!.text).toMatch(DORMANT_LINE);
+    await app.close();
+  });
+});
+
+describe('S4.5 rework 1: a fresh start never removes a record that holds billing', () => {
+  it('a payment on file, a subscription record or founder months: no fresh-start offer, the try-later line, the record kept', async () => {
+    const { w } = await quiet(DORMANT_DAYS + 1);
+    const st = w.s();
+    st.profile.paidAt = '2026-11-16T09:00:00.000Z' as never;
+    w.store.put(st);
+    expect(texts(await w.say('hi'))).toEqual([sec.DORMANT_TRY_LATER]);
+    expect(texts(await w.say('yes'))).toEqual([sec.DORMANT_TRY_LATER]);
+    expect(w.store.get(w.userId)).toBeDefined();
+    await w.app.close();
+  });
+
+  it('billing that appears after the offer: YES keeps the record', async () => {
+    const { w } = await quiet(DORMANT_DAYS + 1);
+    expect(texts(await w.say('hi'))).toEqual([sec.DORMANT_FRESH_START_ASK]);
+    const st = w.s();
+    st.profile.subscription = { subscriptionId: 'sub_x', status: 'active' } as never;
+    w.store.put(st);
+    expect(texts(await w.say('yes'))).toEqual([sec.DORMANT_TRY_LATER]);
+    expect(w.store.get(w.userId)).toBeDefined();
+    await w.app.close();
+  });
+});

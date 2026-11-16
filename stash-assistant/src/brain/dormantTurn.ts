@@ -22,6 +22,7 @@ import { removeUser } from './identity';
 import { normaliseText } from './rules';
 import * as copy from '../copy/security';
 import { help } from '../copy/replies';
+import { accessOf } from '../billing/subscription';
 
 type Env = Record<string, string | undefined>;
 
@@ -48,6 +49,9 @@ export async function dormantTurn(state: UserState, raw: string, c: DormantTurnC
   if (HELP_RE.test(t)) { await c.say('reply', help()); return true; }
 
   const asked = Date.parse(lock.freshStartAskedAt ?? '');
+  // Rework 1: a record with any billing (a subscription record, a payment on file, or founder months) is never removed by a fresh start:
+  // unsure counts as keep (FAIL-SAFE, deleting to save keeping). It gets the try-later line instead; nothing of it is shown.
+  if (Number.isFinite(asked) && YES_RE.test(t) && billingHeld(state, c.now)) { delete lock.freshStartAskedAt; await c.say('reply', copy.DORMANT_TRY_LATER); return true; }
   if (Number.isFinite(asked) && c.now.getTime() - asked >= 0 && c.now.getTime() - asked <= DORMANT_FRESH_START_MS && YES_RE.test(t)) {
     await c.say('reply', copy.DORMANT_FRESH_START_DONE);
     removeUser(c.deps, state.profile.userId);
@@ -66,7 +70,17 @@ export async function dormantTurn(state: UserState, raw: string, c: DormantTurnC
     await c.say('reply', copy.dormantVerify(relinkUrl(c.deps, state)));
     return true;
   }
+  if (billingHeld(state, c.now)) { await c.say('reply', copy.DORMANT_TRY_LATER); return true; }
   lock.freshStartAskedAt = c.now.toISOString() as IsoTime;
   await c.say('reply', copy.DORMANT_FRESH_START_ASK);
   return true;
+}
+
+/**
+ * Rework 1: the record holds billing a fresh start must not drop without the cancel-then-remove path of "delete my data": any
+ * subscription record (whatever its status), a payment on file (paidAt), or founder months. FAIL-SAFE: any of them means keep.
+ */
+export function billingHeld(state: UserState, now: Date): boolean {
+  const p = state.profile;
+  return !!p.subscription || !!p.paidAt || accessOf(p, now).state === 'founder';
 }

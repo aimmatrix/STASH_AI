@@ -6,7 +6,7 @@
   var token = (location.pathname.split('/')[2] || '');
   var go = document.getElementById('go');
   var lead = document.getElementById('lead');
-  var MSGS = ['msg-done', 'msg-tip-whatsapp', 'msg-tip-imessage', 'msg-failed', 'msg-nosupport', 'msg-unavailable', 'msg-full', 'msg-error', 'msg-dead', 'msg-busy', 'msg-reveal', 'msg-export', 'msg-export-limit'];
+  var MSGS = ['msg-done', 'msg-step', 'msg-tip-whatsapp', 'msg-tip-imessage', 'msg-failed', 'msg-nosupport', 'msg-unavailable', 'msg-full', 'msg-error', 'msg-dead', 'msg-busy', 'msg-reveal', 'msg-export', 'msg-export-limit'];
 
   function show(id) {
     for (var i = 0; i < MSGS.length; i++) {
@@ -146,6 +146,8 @@
           if (res.status === 404) return finish('msg-dead');
           if (res.status === 429) return retry('msg-busy');
           // S4.2: Face ID added from an "add" link: the one tip line for their app instead of the plain done line.
+          // Rework 1: Face ID already on this account was used; a second tap adds the new one (its own sheet needs its own tap).
+          if (res.body.ok === true && res.body.next === 'create') return retry('msg-step');
           if (res.body.ok === true && typeof res.body.reveal === 'string') return reveal(res.body.reveal);
           if (res.body.ok === true && res.body.download) return download(res.body.download);
           if (res.body.error === 'limit') return finish('msg-export-limit');

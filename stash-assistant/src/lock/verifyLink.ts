@@ -18,6 +18,14 @@ import { isVerifyAction, type VerifyAction } from './risky';
 
 type Env = Record<string, string | undefined>;
 
+/**
+ * Rework 1: an 'enrol' link for someone who already has a passkey must first USE one of theirs (the step-up); the route then marks the
+ * link's payload and only then lets the same link add another. FAIL-SAFE: no mark, no adding.
+ */
+export const STEP_UP_KEY = 'stepUp';
+export const STEP_UP_PASSED = 'passed';
+export const steppedUp = (l: VerifyLinkRecord): boolean => l.payload?.[STEP_UP_KEY] === STEP_UP_PASSED;
+
 /** The path of a verify page, without the base URL. */
 export const verifyPath = (token: string): string => `/verify/${token}`;
 

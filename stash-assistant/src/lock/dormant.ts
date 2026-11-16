@@ -15,6 +15,8 @@
 // proof at all the account counts as dormant. Once a text finds the number dormant, lock.dormantSince is kept until a check passes, so the
 // texts that follow (which do update lastInboundAt) can never clear it.
 import type { BankSync, IsoTime, UserState } from '../types';
+import type { LinkedBank } from '../bank/types';
+import { linkedAccountIds } from '../bank/banks';
 import { tokenLive, RELINK_TTL_MS } from '../brain/identity';
 
 type Env = Record<string, string | undefined>;
@@ -97,4 +99,23 @@ export function noteBankProved(state: UserState, now: Date, env: Env = process.e
 export function findByDormantRelinkToken(list: readonly UserState[], token: string, now: Date, env: Env = process.env): UserState | undefined {
   if (!dormantOn(env) || !token) return undefined;
   return list.find((u) => !!u.lock?.dormantSince && !u.profile.stopped && u.bank?.relinkToken === token && tokenLive(u.bank.relinkTokenAt, RELINK_TTL_MS, now));
+}
+
+/**
+ * Rework 1 (CRITICAL): a bank sign-in proves a dormant number only when it returns an account this record ALREADY holds: the same
+ * provider and an account id in common (or, for Mono, whose stored id is the sealed credential, the same account id once opened). A
+ * different account (the number's new holder signing in to their own bank) proves nothing: the caller refuses it, ends that consent at
+ * the provider and keeps nothing of it. Unlike bank/banks.ts sameBank, the bank's NAME never counts (two people can bank with Monzo).
+ * FAIL-SAFE: anything that cannot be compared (no ids, a seal that will not open) is "not the same".
+ */
+export function sameHeldAccount(state: UserState, linked: LinkedBank, open?: (sealed: string) => string | null): boolean {
+  const held = banks(state).filter((b) => b.provider === linked.provider);
+  if (held.length === 0) return false;
+  const ids = new Set(held.flatMap((b) => b.accounts.map((a) => a.id)).filter((id) => id && id !== 'mono'));
+  if (linkedAccountIds(linked).some((id) => ids.has(id))) return true;
+  if (linked.provider !== 'mono' || !linked.credential || !open) return false;
+  return held.some((b) => {
+    if (!b.credential) return false;
+    try { return open(b.credential) === linked.credential; } catch { return false; }
+  });
 }
