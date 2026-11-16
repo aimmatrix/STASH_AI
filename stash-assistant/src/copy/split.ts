@@ -4,7 +4,7 @@
 import type { CurrencyCode, IsoDay, Pence } from '../types';
 import { formatDayShort } from '../clock';
 import { pageAmount } from '../split/page';
-import { SPLIT_MAX_MINOR, SPLIT_MAX_PEOPLE, SPLITS_PER_DAY } from '../engine/split';
+import { SPLIT_MAX_MINOR, SPLIT_MAX_PEOPLE, splitsPerDay } from '../engine/split';
 
 const amt = (p: Pence, currency: CurrencyCode): string => pageAmount(p, currency);
 const cap = (s: string): string => (s ? s.charAt(0).toLocaleUpperCase('en-GB') + s.slice(1) : s);
@@ -139,7 +139,7 @@ export function alreadySplit(): string {
 }
 
 export function tooManyToday(): string {
-  return `That's ${SPLITS_PER_DAY} splits today, the most I save in a day. Try again tomorrow.`;
+  return `That's ${splitsPerDay()} splits today, the most I save in a day. Try again tomorrow.`;
 }
 
 export function tooManyPeople(): string {

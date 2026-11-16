@@ -30,7 +30,7 @@ import { MANUAL_MERGE_WINDOW_DAYS } from '../bank/sync';
 import { currentCurrency } from '../money';
 import { bankName } from '../engine/questions';
 import { resolveMoves } from '../engine/moves';
-import { owedShare, splitEvenly, SPLITS_PER_DAY, type SplitRefusal, type SplitShares } from '../engine/split';
+import { owedShare, splitEvenly, splitsPerDay, type SplitRefusal, type SplitShares } from '../engine/split';
 import { newSplitToken, splitLinkFor } from '../split/token';
 import { paymentReference } from '../split/rails';
 import * as copy from '../copy/split';
@@ -550,7 +550,7 @@ export async function splitFromReceipt(state: UserState, names: string[], r: { t
   const currency = currencyOf(state);
   // (Run 10 task 26.1 passes no lead: the receipt's line was its own message before.)
   const lead = r.lead ? `${r.lead} ` : '';
-  if (splitsToday(state, c.snap.today) >= SPLITS_PER_DAY) { await c.say('reply', `${lead}${copy.tooManyToday()}`); return true; }
+  if (splitsToday(state, c.snap.today) >= splitsPerDay()) { await c.say('reply', `${lead}${copy.tooManyToday()}`); return true; }
   const shares = splitEvenly(r.totalMinor, names, currency);
   if ('refused' in shares) { await c.say('reply', `${lead}${refusal(shares.refused, { currency })}`); return true; }
   const draft: SplitDraft = {
@@ -580,7 +580,7 @@ async function offerSplit(state: UserState, names: string[], o: {
 }, c: SplitTurnCtx): Promise<true> {
   const currency = currencyOf(state);
   const reply = async (text: string): Promise<true> => { await c.say('reply', text); return true; };
-  if (splitsToday(state, c.snap.today) >= SPLITS_PER_DAY) return reply(copy.tooManyToday());
+  if (splitsToday(state, c.snap.today) >= splitsPerDay()) return reply(copy.tooManyToday());
   const shares = splitEvenly(o.totalMinor, names, currency);
   if ('refused' in shares) return reply(refusal(shares.refused, { currency }));
   const link = o.link;
@@ -722,7 +722,7 @@ async function startSplit(state: UserState, s: Extract<SplitSentence, { kind: 'n
   const today = c.snap.today;
   const currency = currencyOf(state);
   const reply = async (text: string) => { await c.say('reply', text); return true; };
-  if (splitsToday(state, today) >= SPLITS_PER_DAY) return reply(copy.tooManyToday());
+  if (splitsToday(state, today) >= splitsPerDay()) return reply(copy.tooManyToday());
 
   let shares: SplitShares | { refused: SplitRefusal };
   let link: SpendLink | null = null;
@@ -809,7 +809,7 @@ export type SplitPlan = { kind: 'say'; text: string }
  */
 export function splitAnswer(state: UserState, draft: SplitDraft, answer: SplitAnswer, o: { today: IsoDay }): SplitPlan {
   if (answer === 'cancel' || (answer === 'no' && !draft.askTxnId)) return { kind: 'say', text: copy.notSaved(draft.owed === true) };
-  if (splitsToday(state, o.today) >= SPLITS_PER_DAY) return { kind: 'say', text: copy.tooManyToday() };
+  if (splitsToday(state, o.today) >= splitsPerDay()) return { kind: 'say', text: copy.tooManyToday() };
   if (draft.askTxnId) {
     const there = state.txns.some((t) => t.id === draft.askTxnId);
     // Yes to a payment another split holds: it is that bill, already split; nothing saved, nothing logged.
