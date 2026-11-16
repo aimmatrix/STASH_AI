@@ -361,10 +361,11 @@ async function execute(state: UserState, draft: Draft, c: SendMoneyCtx): Promise
   }
   let record: SendRecord | undefined;
   try {
-    const paymentId = await api.createPayment({ recipientId, reference: reference(), amountMinor: draft.amountMinor });
+    const plaidUserId = await api.user({ userId: c.userId, givenName: (state.profile.name ?? '').split(/\s+/)[0] ?? '', phone: state.profile.phone });
+    const paymentId = await api.createPayment({ recipientId, reference: reference(), amountMinor: draft.amountMinor, plaidUserId });
     record = { id: randomUUID(), paymentId, amountMinor: draft.amountMinor, day: dayOf(state, c.now), at: c.now.toISOString(), status: 'pending' };
     state.sends = [...(state.sends ?? []), record].slice(-SENDS_KEPT);
-    const url = await api.approvalLink({ paymentId, userId: c.userId, completionUrl: `${(c.deps.baseUrl ?? 'http://localhost:4400').replace(/\/+$/, '')}/send/back` });
+    const url = await api.approvalLink({ paymentId, plaidUserId, completionUrl: `${(c.deps.baseUrl ?? 'http://localhost:4400').replace(/\/+$/, '')}/send/back` });
     const amount = pounds(draft.amountMinor);
     const full = copy.approve(amount, draft.name, url);
     maskInThread(c.userId, full, copy.approve(amount, draft.name, copy.LINK_STAND_IN));
