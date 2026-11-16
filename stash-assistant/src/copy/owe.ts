@@ -42,6 +42,8 @@ export function dayLine(c: PayDayChoice, i: { name: string; amount: Pence; curre
   const owed = amt(i.amount, i.currency);
   switch (c.kind) {
     case 'today_fits':
+      // Owner test, 16 Nov 2026: after "no rush", "You can pay Priya £15 today" read as if today mattered.
+      if (c.need === 'no_rush') return { text: `No rush then. Paying ${i.name} ${owed} today would still leave ${week(c.left, i.currency)} for the week. Pay in your own bank app, then say "paid ${i.name}".`, asks: false };
       return { text: `You can pay ${i.name} ${owed} today and still have ${week(c.left, i.currency)} for the week. Pay in your own bank app, then say "paid ${i.name}".`, asks: false };
     case 'today_over':
       return c.need === 'today'

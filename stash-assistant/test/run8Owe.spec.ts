@@ -118,8 +118,11 @@ describe('bestPayDay over fixture weeks (Mon 9 to Sun 15 Nov 2026, week figure �
 
   it('fits today: today, and says what is left for the week', () => {
     const c = bestPayDay({ amountMinor: 2000, need: 'no_rush', today: WED, plan, day: { remainingWeek: 6100 }, payday: '2026-11-13' });
-    expect(c).toEqual({ kind: 'today_fits', day: WED, left: 4100 });
-    expect(line(c)).toEqual({ text: 'You can pay Jay £20 today and still have £41 for the week. Pay in your own bank app, then say "paid Jay".', asks: false });
+    // (16 Nov 2026: "no rush" is said back, so "today" does not read as a deadline)
+    expect(c).toEqual({ kind: 'today_fits', day: WED, left: 4100, need: 'no_rush' });
+    expect(line(c)).toEqual({ text: 'No rush then. Paying Jay £20 today would still leave £41 for the week. Pay in your own bank app, then say "paid Jay".', asks: false });
+    const week = bestPayDay({ amountMinor: 2000, need: 'week', today: WED, plan, day: { remainingWeek: 6100 }, payday: '2026-11-13' });
+    expect(line(week)).toEqual({ text: 'You can pay Jay £20 today and still have £41 for the week. Pay in your own bank app, then say "paid Jay".', asks: false });
   });
 
   it('exactly fits (leaves £0): today', () => {

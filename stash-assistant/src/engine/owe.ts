@@ -32,7 +32,7 @@ export type OweNeed = NonNullable<OweRecord['need']>;
 
 export type PayDayChoice =
   /** Fits today: `left` is this week's money after paying. */
-  | { kind: 'today_fits'; day: IsoDay; left: Pence }
+  | { kind: 'today_fits'; day: IsoDay; left: Pence; /** set for "no rush" only: the line says so (16 Nov 2026) */ need?: 'no_rush' }
   /** Today anyway (urgent, or "this week" with no better day): `over` is how far over this week it puts them (> 0). */
   | { kind: 'today_over'; day: IsoDay; over: Pence; need: 'today' | 'week' }
   /** "This week", not fitting: `day` is payday later this week (`payday`) or the week's last day; `over` is the same whichever day. */
@@ -75,7 +75,7 @@ export function bestPayDay(i: {
     const sameWeek = i.by <= i.plan.weekEnd;
     return { kind: 'by', day: i.by, left: sameWeek ? leftToday : i.plan.budget - i.amountMinor, sameWeek, payday: i.by === payday };
   }
-  if (leftToday >= 0) return { kind: 'today_fits', day: i.today, left: leftToday };
+  if (leftToday >= 0) return { kind: 'today_fits', day: i.today, left: leftToday, ...(i.need === 'no_rush' ? { need: 'no_rush' as const } : {}) };
   const over = -leftToday;
   if (i.need === 'today' || i.need === 'day') return { kind: 'today_over', day: i.today, over, need: 'today' };
   if (i.need === 'week') {
