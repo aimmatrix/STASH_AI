@@ -207,6 +207,25 @@ export function moneyFacts(state: UserState, snap: Snapshot): MoneyFacts {
     };
   });
 
+  // Owner, 16 Nov 2026 (Terra: the model called a top-up of their own Monzo "sent to someone", then "a savings top-up", and left out a
+  // £50 move to their own account and back). Money moved in the last 7 days, sorted by Stash, never guessed by the model: their own
+  // accounts (out and in), payments to people and from people. People are never named here (privacy, as payLabel). An own account is
+  // called savings only when its own name says so.
+  const weekAgo = addDays(today, -6);
+  const recent = txns.filter((t) => t.date >= weekAgo && t.date <= today);
+  const ownLine = (t: Txn) => {
+    const words = (t.counterparty ?? t.description ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    return { what: words, amount: fig(t.amount, 'amount'), on: day(t.date), way: t.amount < 0 ? 'out of this bank' : 'back in', savings: /\b(?:sav(?:er|ings?)?|isa)\b/i.test(words) };
+  };
+  const toPeople = recent.filter((t) => t.amount < 0 && t.type !== 'transfer_own' && isPersonToPerson(t));
+  const fromPeople = recent.filter((t) => t.amount > 0 && t.type !== 'transfer_own' && isPersonToPerson(t));
+  const moneyMovedLastSevenDays = {
+    note: 'Sorted by Stash from the bank. betweenTheirOwnAccounts is their own money moved between their own accounts: it is NOT spending, NOT sent to anyone, and is savings ONLY where savings is true. toOtherPeople / fromOtherPeople are payments to or from another person (never name them). Answer transfer questions from these lists only.',
+    betweenTheirOwnAccounts: recent.filter((t) => t.type === 'transfer_own').map(ownLine),
+    toOtherPeople: toPeople.map((t) => ({ amount: fig(t.amount, 'spent'), on: day(t.date) })),
+    fromOtherPeople: fromPeople.map((t) => ({ amount: fig(t.amount, 'earned'), on: day(t.date) })),
+  };
+
   // Worked out here, never by the model: how the week's amount is made, like-for-like comparisons, and the bills still to come this month.
   const plan = snap.plan;
   const howWeekIsWorkedOut = {
@@ -307,7 +326,7 @@ export function moneyFacts(state: UserState, snap: Snapshot): MoneyFacts {
       note: 'Worked out from their bank by Stash. bills/income amounts are per payment; perWeek is the weekly share. everydayOnly leaves out bills. lastSevenDays lists each day (is: today/yesterday).',
       ...(lastSearchResults.length > 0 ? { lastSearchResultsCheapestFirst: lastSearchResults } : {}),
       ...(balances ? { bankBalancesAsLastRead: balances } : {}),
-      howWeekIsWorkedOut, comparisons, billsDueToday, billsDueTomorrow, billsStillToComeThisMonth, billsByMonth, bills, income, lastSevenDays, spending,
+      howWeekIsWorkedOut, comparisons, billsDueToday, billsDueTomorrow, billsStillToComeThisMonth, billsByMonth, bills, income, lastSevenDays, moneyMovedLastSevenDays, spending,
     },
     figures: [...figures],
     dates: [...dates],
