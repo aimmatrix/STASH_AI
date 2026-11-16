@@ -43,7 +43,7 @@
 // the section 12 default "a reconciled receipt is shared at once"). Loyalty knowledge ("has a Clubcard") is written only when knowledge
 // is on (BASKETS_ENABLED or SPLIT_ENABLED, knowledge.ts knowledgeOn).
 import type {
-  Basket, CurrencyCode, Deps, FlowState, IsoDay, LoyaltyScheme, OutboundKind, ReceiptTaxHold, Snapshot, Txn, UserState, VisionImage,
+  Basket, CurrencyCode, Deps, FlowState, IsoDay, LoyaltyScheme, OutboundKind, ReceiptTaxHold, Snapshot, Txn, UndoChange, UserState, VisionImage,
 } from '../types';
 import { featureOn } from '../features';
 import { addDays, diffDays, formatDayShort } from '../clock';
@@ -60,7 +60,8 @@ import {
 import { knowledgeOn, loyaltyOf, setLoyalty } from './knowledge';
 import { currencyMismatch, noted } from '../copy/afford';
 import * as copy from '../copy/receipt';
-import { screenshotsOn, screenshotTurn } from './screenshotTurn';
+import { screenshotSplitTurn, screenshotsOn, screenshotTurn } from './screenshotTurn';
+import type { SplitSentence } from './rules';
 
 type Env = Record<string, string | undefined>;
 
@@ -91,6 +92,11 @@ export interface ReceiptTurnCtx {
   /** May a spend go on this day (today, or yesterday when it is a counted day of this week)? The router's own rule. */
   canLogOn: (day: IsoDay) => boolean;
   env?: Env;
+  /**
+   * Run 10 task 26.2 (the router sets it only with PHOTO_SPLIT_ENABLED=1): the caption is a split sentence with names. A bank screenshot
+   * is then split (screenshotTurn.ts screenshotSplitTurn) before anything else; `done` tells the router the split answered the message.
+   */
+  split?: { sentence: Extract<SplitSentence, { kind: 'new' }>; remember: (change: UndoChange) => void; done: () => void };
 }
 
 type ReceiptLogFlow = Extract<FlowState, { type: 'receipt_log' }>;
@@ -281,7 +287,9 @@ export async function receiptTurn(state: UserState, raw: string, c: ReceiptTurnC
   if (!receiptsOn(env) || c.images.length === 0) return false;
   const words = raw.trim() !== '';
   const mine: CurrencyCode = state.profile.currency ?? currentCurrency();
-  const read = await readImage(c.images, c.deps.llm, { currency: mine, today: c.snap.today });
+  // Run 10 task 26.2: with PHOTO_SPLIT_ENABLED=1 (and SPLIT_ENABLED=1) the read also takes a one-payment detail screen as a bank screenshot.
+  const detailScreens = env.PHOTO_SPLIT_ENABLED === '1' && featureOn(env, 'SPLIT_ENABLED');
+  const read = await readImage(c.images, c.deps.llm, { currency: mine, today: c.snap.today, ...(detailScreens ? { detailScreens: true } : {}) });
   switch (read.kind) {
     case 'unread':
       if (words) return false;
@@ -292,6 +300,10 @@ export async function receiptTurn(state: UserState, raw: string, c: ReceiptTurnC
       await c.say('reply', copy.PHOTO_OTHER_LINE);
       return true;
     case 'bank_screenshot':
+      // Run 10 task 26.2 (PHOTO_SPLIT_ENABLED=1: `split` is set only then): "split this with Jay" beside the screen splits one of its payments.
+      if (c.split && words && (await screenshotSplitTurn(state, c.split.sentence, read.screenshot, {
+        deps: c.deps, userId: c.userId, snap: c.snap, now: c.now, say: c.say, remember: c.split.remember, canLogOn: c.canLogOn,
+      }))) { c.split.done(); return true; }
       // Task 13.1 (SCREENSHOT_ENABLED=1 as well): a banking app screen from a person with no linked bank (brain/screenshotTurn.ts).
       // Unset: one line, nothing added, exactly as before the task.
       if (screenshotsOn(env)) {

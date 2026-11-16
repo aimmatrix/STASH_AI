@@ -49,6 +49,11 @@ export interface PromptHints {
   extra?: string[];
   /** OPEN_CHAT_ENABLED only (openChat.ts moneyFacts): bills, income and spending by period, worked out by the engine. */
   facts?: Record<string, unknown>;
+  /**
+   * Run 10 task 28.3 (CONVO_TOPIC_ENABLED=1 and a subject kept only): what the person is weighing up ("Dubai trip"), their opening
+   * sentence, when, the cost they gave and the per-week figure the engine worked out (both also in figureMeanings as amounts).
+   */
+  subject?: { label: string; opening: string; when?: string; cost?: string; perWeek?: string };
 }
 /** A ChatContext with the prompt hints. A plain ChatContext (no hints) is an 'open' question with nothing to redact by name. */
 export type AiChatContext = ChatContext & { ai?: PromptHints };
@@ -254,12 +259,15 @@ export function contextForPrompt(ctx: ChatContext): Record<string, unknown> {
   const otherNumbers = topic === 'open'
     ? ctx.allowedNumbers.filter((n) => !inHead(n) && !listed.has(n) && !roundedTwinListed(n, listed))
     : [];
+  // Run 10 task 28.3: the kept subject goes after the stable fields, with the per-call ones (absent unless CONVO_TOPIC_ENABLED=1 kept one).
+  const subject = hints.subject ? { subject: maskDeep(hints.subject, mask) } : {};
   if (hints.facts) {
     // The facts carry their own figures (each with its period); listing them again as loose numbers only invites mixing them up.
-    return { ...head, moneyFacts: maskDeep(hints.facts, mask), allowedDates: ctx.allowedDates ?? [], recent: ctx.recent.slice(-THREAD_TURNS[topic]).map((r) => ({ from: r.from, text: mask(r.text) })) };
+    return { ...head, ...subject, moneyFacts: maskDeep(hints.facts, mask), allowedDates: ctx.allowedDates ?? [], recent: ctx.recent.slice(-THREAD_TURNS[topic]).map((r) => ({ from: r.from, text: mask(r.text) })) };
   }
   return {
     ...head,
+    ...subject,
     ...(Object.keys(meanings).length > 0 ? { figureMeanings: meanings } : {}),
     ...(topic === 'open' ? { allowedNumbers: otherNumbers } : {}),
     allowedDates: ctx.allowedDates ?? [],
@@ -302,9 +310,16 @@ const AVOID_WORDS = `Never use these words: ${BANNED_WORDS.join(', ')}.`;
 /** What the number guard (brain/guard.ts) also checks, said up front: a figure keeps its meaning, and a date or time must be one in CONTEXT. */
 const GUARD_RULES = 'A figure keeps the meaning in figureMeanings (left, over, spent, saved). Use only the days and times in allowedDates, and keep to three sentences.';
 
+/**
+ * Run 10 task 28.3: the one line added when a subject is kept (CONVO_TOPIC_ENABLED=1). It goes last, after the text every call shares,
+ * so the cached prefix is the same with or without it.
+ */
+export const SUBJECT_RULE = "subject is what they are weighing up: a short reply is usually an answer to your last question about it, and never ask again for something subject already holds.";
+
 export function buildReplySystemPrompt(ctx: ChatContext): string {
-  if ((ctx as AiChatContext).ai?.facts) return `${SYSTEM_PROMPT} ${OPEN_CHAT_RULES} ${GUARD_RULES} ${AVOID_WORDS}\n\nCONTEXT:\n${JSON.stringify(contextForPrompt(ctx))}`;
-  return `${SYSTEM_PROMPT} ${GUARD_RULES} ${AVOID_WORDS}\n\nCONTEXT:\n${JSON.stringify(contextForPrompt(ctx))}`;
+  const subjectLine = (ctx as AiChatContext).ai?.subject ? ` ${SUBJECT_RULE}` : '';
+  if ((ctx as AiChatContext).ai?.facts) return `${SYSTEM_PROMPT} ${OPEN_CHAT_RULES} ${GUARD_RULES} ${AVOID_WORDS}${subjectLine}\n\nCONTEXT:\n${JSON.stringify(contextForPrompt(ctx))}`;
+  return `${SYSTEM_PROMPT} ${GUARD_RULES} ${AVOID_WORDS}${subjectLine}\n\nCONTEXT:\n${JSON.stringify(contextForPrompt(ctx))}`;
 }
 
 export const CLASSIFY_PROMPT = [

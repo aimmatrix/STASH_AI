@@ -51,3 +51,46 @@ All 8 gaps are fixed and their tests now run as normal passing tests (no `it.fai
 - "yeah", "no", "why?" after an ask-back go to the model with the thread. "never mind" still closes it.
 
 Gates after the fixes: typecheck 0; vitest 146 files, 7,500 passed, 2 skipped; e2e 0 problems.
+
+## Run 10 (task 28): a kept subject, `CONVO_TOPIC_ENABLED=1`
+
+The owner, 16 Nov 2026: "I say I want to go to Dubai, it asks me when, and it should remember I said Dubai." With the switch on, a
+sentence about something the person wants or is weighing (`brain/topicTurn.ts readOpening`, rules only) opens a subject; short replies
+are read against it for `TOPIC_LIVE_MS` (30 min), it can be named for `TOPIC_KEEP_MS` (24 h), then it is deleted. Proof:
+`test/conversationTopic.spec.ts` (51 cases, no model or a fake model; never a live model). With the switch off every reply above is
+unchanged (`test/conversationUseCases.spec.ts` and `test/conversationMemory.spec.ts` pass as they were). With it on, one case above
+answers differently on purpose: "Unrelated spend intervenes, then £1000" now joins the trip (a spend log leaves the subject in place).
+
+Replies below are with no model (persona Sam, Monday 9 Nov; **S** = "A £1,000 Dubai trip in 16 weeks is about £63 a week, which would
+leave you *£167* a week to spend.").
+
+| Case | Expected | Actual reply | Result |
+| --- | --- | --- | --- |
+| I want to go to Dubai | Opens the Dubai trip; asks the one missing thing | "When are you thinking of going?" | Pass |
+| in March | Fills the when; asks the cost itself (no model that turn) | "Roughly how much will it cost?" | Pass |
+| about £1000 (owner's case; fake model asked the questions) | The trip's cost, spread to March; not "haven't counted"; nothing logged | S + " Want me to make it a savings goal?" | Pass (failed before: "Thanks. I haven't counted £1,000 as spending.") |
+| can I afford it | Deterministic answer, no model call | S | Pass |
+| actually £1,200 | Corrects the cost (not a logged spend's correction) | "A £1,200 Dubai trip in 16 weeks is about £75 a week…" | Pass |
+| June instead; what about £800 instead; and if I went in June | Update the slot and answer again | "…in 29 weeks…", "An £800 Dubai trip…" | Pass |
+| yes to the goal offer | Goal flow seeded (Dubai trip, £1,000, 1 Mar); saved only on its own yes | "Dubai trip: £1,000 by 1 Mar is *£63 a week*…" | Pass |
+| no to the goal offer | Nothing started | "No problem, I won't set one up." | Pass |
+| cost before when (£1000 after "When…?") | This week's afford answer; "in March" then spreads it | "That's more than the £230…" then S | Pass |
+| im thinking of going dubai | Lower case, no "to" | "When are you thinking of going?" (Dubai trip) | Pass |
+| can I afford a new phone? after Dubai | Replaces the subject | "Roughly how much will it cost?" | Pass |
+| £800 or £1000 | Asks which; never added | "Is it nearer £800 or £1,000?" | Pass |
+| ₦500,000 (naira account) | Answered in naira | "That's more than the ₦230 you've got left this week…" | Pass |
+| I've got £1000 saved | Not the price | "Tell me roughly what it costs and I'll check it against your week." | Pass |
+| with my mates (no model) | Keeps the subject going, never "Did you mean" | "Tell me roughly what it costs and I'll check it against your week." | Pass |
+| not sure yet (fake model) | Model answers with the subject and the opening in context | the model's reply | Pass |
+| I spent £20 on lunch mid-subject | Logged; subject stays | "Got it, £20 on lunch. £12 left for today." | Pass |
+| £20 lunch answering "When…?" | Not the trip's price | "Thanks. I haven't counted £20 as spending." | Pass |
+| Structured question waiting; split; STOP | Each answered as itself (STOP clears the subject) | as before | Pass |
+| Proactive daily message between hops | Subject survives | "Roughly how much will it cost?" | Pass |
+| "How much is your rent?" asked since; £650 | The rent question keeps its answer | "Thanks. I haven't counted £650 as spending." | Pass |
+| 31 minutes, then £1000 | Not joined, not logged | the usual "Did you mean" menu (nothing logged) | Pass |
+| 2 hours, then "can I afford the Dubai trip" | Joined (kept 24 h) | S | Pass |
+| 25 hours | Deleted from the state (also by any refresh) | named again: a new subject, "Roughly how much will it cost?" | Pass |
+| never mind; forget everything | Clear it | as before | Pass |
+| Guard (fake model) | "The £1,000 Dubai trip…" accepted; "£1,000 left" refused (cost is an amount) | refused reply falls back to the subject line | Pass |
+| Thread (fake model) | Last 6 h, at most 8, proactive only in the last two, opening always first | as expected | Pass |
+| and yesterday? / what about last week (open chat, fake model) | Model gets the thread; a kept subject does not take "what about last week" | the model's reply | Pass (no fix needed) |

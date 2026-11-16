@@ -227,6 +227,32 @@ describe('readImage', () => {
     }
   });
 
+  it('run 10 task 26.2: with detailScreens (PHOTO_SPLIT_ENABLED=1) the prompt says a one-payment detail screen is a bank screenshot', () => {
+    const plain = readImagePrompt({ currency: 'GBP', today: '2026-11-12' });
+    const detail = readImagePrompt({ currency: 'GBP', today: '2026-11-12', detailScreens: true });
+    expect(plain).not.toMatch(/ONE payment/);
+    expect(detail).toMatch(/ONE payment \(a tapped transaction's detail page, an Apple Pay, Google Pay or card payment screen inside a banking app\) is "bank_screenshot"/);
+    // One line added, nothing else changed.
+    expect(detail.split('\n').filter((l) => !plain.split('\n').includes(l))).toHaveLength(1);
+    expect(plain.split('\n').every((l) => detail.split('\n').includes(l))).toBe(true);
+  });
+
+  it('run 10 task 26.2: a detail screen (Apple Pay, a tapped transaction) read as a bank screenshot with one row', async () => {
+    const applePay = { kind: 'bank_screenshot', receipt: null, screenshot: { transactions: [
+      { merchant: "Nando's", amount: 42, currency: 'GBP', date: '2026-11-12', direction: 'expense', category: 'Food', confidence: 0.92, isSubscription: false, cycle: null },
+    ], balance: null } };
+    const llm = new FakeLlm({ vision: applePay });
+    const r = await readImage([JPEG], llm, { currency: 'GBP', today: '2026-11-12', detailScreens: true });
+    expect(llm.visionCalls[0].system).toBe(readImagePrompt({ currency: 'GBP', today: '2026-11-12', detailScreens: true }));
+    expect(r).toEqual({ kind: 'bank_screenshot', screenshot: { rows: [
+      { merchant: "Nando's", amountMinor: 4200, currency: 'GBP', date: '2026-11-12', direction: 'expense', category: 'Food', confidence: 0.92, isSubscription: false, cycle: null },
+    ], balance: null } });
+    const tapped = { kind: 'bank_screenshot', receipt: null, screenshot: { transactions: [
+      { merchant: 'Uber', amount: 12.4, currency: null, date: '2026-11-11', direction: 'expense', category: 'Transport', confidence: 0.88, isSubscription: false, cycle: null },
+    ], balance: { amount: 512.1, currency: 'GBP' } } };
+    expect(await readImage([JPEG], new FakeLlm({ vision: tapped }), { detailScreens: true })).toMatchObject({ kind: 'bank_screenshot', screenshot: { rows: [{ merchant: 'Uber', amountMinor: 1240 }] } });
+  });
+
   it('money and JSON helpers', () => {
     expect(toMinor(2.675)).toBe(268);
     expect(toMinor(0.1 + 0.2)).toBe(30);

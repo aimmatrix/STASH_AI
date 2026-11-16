@@ -105,6 +105,7 @@ function clearOwed(state: UserState, now: Date): void {
     if (m.delivery?.status === 'held') m.delivery = { channel: m.delivery.channel, ok: false, status: 'dropped' };
   }
   state.flow = undefined;
+  if (state.topic) state.topic = undefined; // run 10 task 28.1: the kept subject goes with STOP (never written with CONVO_TOPIC_ENABLED unset)
   state.flags.deleteAskedAt = undefined;
   state.flags.heldOverAlert = false;
   state.flags.heldReview = undefined;

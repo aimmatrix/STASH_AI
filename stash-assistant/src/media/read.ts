@@ -85,7 +85,7 @@ export function canReadImages(llm: LlmClient | null | undefined): boolean {
 }
 
 /** The system prompt for the one vision call. `currency` and `today` help the model read relative dates and bare amounts. */
-export function readImagePrompt(o: { currency?: CurrencyCode | null; today?: IsoDay | null } = {}): string {
+export function readImagePrompt(o: { currency?: CurrencyCode | null; today?: IsoDay | null; detailScreens?: boolean } = {}): string {
   const currency = o.currency ?? 'unknown';
   const today = o.today ?? 'unknown';
   return [
@@ -95,6 +95,8 @@ export function readImagePrompt(o: { currency?: CurrencyCode | null; today?: Iso
     '- "receipt": a shop or restaurant receipt (paper or e-receipt);',
     '- "bank_screenshot": a screenshot of a banking app or payment app transaction list;',
     '- "other": anything else (a person, a product, a bill letter, a document, unreadable).',
+    // Run 10 task 26.2 (PHOTO_SPLIT_ENABLED=1 only: receiptTurn sets detailScreens): one payment opened in a banking app is a screenshot too.
+    ...(o.detailScreens ? ['A banking or payment app screen showing ONE payment (a tapped transaction\'s detail page, an Apple Pay, Google Pay or card payment screen inside a banking app) is "bank_screenshot" with that one payment as its only transaction, never "other".'] : []),
     'Return ONLY a JSON object, no markdown fences, exactly:',
     '{"kind":"receipt"|"bank_screenshot"|"other","receipt":RECEIPT or null,"screenshot":SCREENSHOT or null}',
     // scan_receipt_items (1b789c56), plus loyalty_scheme and loyalty_discount.
@@ -215,7 +217,7 @@ export function parseImageRead(json: unknown): Exclude<ImageRead, { kind: 'unrea
 export async function readImage(
   images: readonly VisionImage[],
   llm: LlmClient | null | undefined,
-  o: { currency?: CurrencyCode | null; today?: IsoDay | null } = {},
+  o: { currency?: CurrencyCode | null; today?: IsoDay | null; detailScreens?: boolean } = {},
 ): Promise<ImageRead> {
   const usable = sendableImages(images);
   if (usable.length === 0) return { kind: 'unread', why: 'no_images', line: MEDIA_UNREAD_LINE };

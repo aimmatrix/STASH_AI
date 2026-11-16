@@ -1,0 +1,388 @@
+{
+  "capturedOn": "2026-11-16",
+  "institution": "Royal Bank of Plaid",
+  "user": "user_transactions_dynamic",
+  "accounts": [
+    {
+      "type": "depository",
+      "subtype": "checking",
+      "name": "Checking",
+      "hasOfficialName": true,
+      "maskDigits": 4
+    },
+    {
+      "type": "credit",
+      "subtype": "credit card",
+      "name": "Credit card",
+      "hasOfficialName": true,
+      "maskDigits": 4
+    },
+    {
+      "type": "loan",
+      "subtype": "mortgage",
+      "name": "Mortgage loan",
+      "hasOfficialName": true,
+      "maskDigits": 4
+    },
+    {
+      "type": "loan",
+      "subtype": "student",
+      "name": "Student loan",
+      "hasOfficialName": true,
+      "maskDigits": 4
+    },
+    {
+      "type": "loan",
+      "subtype": "auto",
+      "name": "Auto loan",
+      "hasOfficialName": true,
+      "maskDigits": 4
+    },
+    {
+      "type": "loan",
+      "subtype": "consumer",
+      "name": "Consumer loan",
+      "hasOfficialName": true,
+      "maskDigits": 4
+    },
+    {
+      "type": "loan",
+      "subtype": "line of credit",
+      "name": "Line of credit loan",
+      "hasOfficialName": true,
+      "maskDigits": 4
+    }
+  ],
+  "rows": [
+    {
+      "description": "TRANSFER TO Savings",
+      "plaidName": "TRANSFER TO Savings",
+      "amountSign": "out (+)",
+      "transaction_code": null,
+      "personal_finance_category": {
+        "confidence_level": "UNKNOWN",
+        "detailed": "TRANSFER_OUT_SAVINGS",
+        "primary": "TRANSFER_OUT",
+        "version": "v2"
+      },
+      "counterparties": [],
+      "payment_meta": {
+        "by_order_of": null,
+        "payee": null,
+        "payer": null,
+        "payment_method": null,
+        "payment_processor": null,
+        "ppd_id": null,
+        "reason": null,
+        "reference_number": null
+      },
+      "pending": false,
+      "merchant_name": null,
+      "account": "checking"
+    },
+    {
+      "description": "TRANSFER FROM Savings",
+      "plaidName": "TRANSFER FROM Savings",
+      "amountSign": "in (-)",
+      "transaction_code": null,
+      "personal_finance_category": {
+        "confidence_level": "UNKNOWN",
+        "detailed": "TRANSFER_IN_SAVINGS",
+        "primary": "TRANSFER_IN",
+        "version": "v2"
+      },
+      "counterparties": [],
+      "payment_meta": {
+        "by_order_of": null,
+        "payee": null,
+        "payer": null,
+        "payment_method": null,
+        "payment_processor": null,
+        "ppd_id": null,
+        "reason": null,
+        "reference_number": null
+      },
+      "pending": false,
+      "merchant_name": null,
+      "account": "checking"
+    },
+    {
+      "description": "FASTER PAYMENT TO JAMIE SMITH",
+      "plaidName": "FASTER PAYMENT TO JAMIE SMITH",
+      "amountSign": "out (+)",
+      "transaction_code": null,
+      "personal_finance_category": {
+        "confidence_level": "UNKNOWN",
+        "detailed": "TRANSFER_OUT_ACCOUNT_TRANSFER",
+        "primary": "TRANSFER_OUT",
+        "version": "v2"
+      },
+      "counterparties": [],
+      "payment_meta": {
+        "by_order_of": null,
+        "payee": null,
+        "payer": null,
+        "payment_method": null,
+        "payment_processor": null,
+        "ppd_id": null,
+        "reason": null,
+        "reference_number": null
+      },
+      "pending": false,
+      "merchant_name": null,
+      "account": "checking"
+    },
+    {
+      "description": "FASTER PAYMENT FROM ALEX JONES",
+      "plaidName": "FASTER PAYMENT FROM ALEX JONES",
+      "amountSign": "in (-)",
+      "transaction_code": null,
+      "personal_finance_category": {
+        "confidence_level": "UNKNOWN",
+        "detailed": "TRANSFER_IN_ACCOUNT_TRANSFER",
+        "primary": "TRANSFER_IN",
+        "version": "v2"
+      },
+      "counterparties": [],
+      "payment_meta": {
+        "by_order_of": null,
+        "payee": null,
+        "payer": null,
+        "payment_method": null,
+        "payment_processor": null,
+        "ppd_id": null,
+        "reason": null,
+        "reference_number": null
+      },
+      "pending": false,
+      "merchant_name": null,
+      "account": "checking"
+    },
+    {
+      "description": "MONZO TOPUP OWN ACCOUNT",
+      "plaidName": "MONZO TOPUP OWN ACCOUNT",
+      "amountSign": "out (+)",
+      "transaction_code": null,
+      "personal_finance_category": {
+        "confidence_level": "UNKNOWN",
+        "detailed": "TRANSFER_OUT_ACCOUNT_TRANSFER",
+        "primary": "TRANSFER_OUT",
+        "version": "v2"
+      },
+      "counterparties": [
+        {
+          "name": "Monzo",
+          "type": "merchant",
+          "confidence_level": "VERY_HIGH"
+        }
+      ],
+      "payment_meta": {
+        "by_order_of": null,
+        "payee": null,
+        "payer": null,
+        "payment_method": null,
+        "payment_processor": null,
+        "ppd_id": null,
+        "reason": null,
+        "reference_number": null
+      },
+      "pending": false,
+      "merchant_name": "Monzo",
+      "account": "checking"
+    },
+    {
+      "description": "TESCO STORES 3492",
+      "plaidName": "TESCO STORES 3492",
+      "amountSign": "out (+)",
+      "transaction_code": null,
+      "personal_finance_category": {
+        "confidence_level": "UNKNOWN",
+        "detailed": "FOOD_AND_DRINK_GROCERIES",
+        "primary": "FOOD_AND_DRINK",
+        "version": "v2"
+      },
+      "counterparties": [
+        {
+          "name": "Tesco",
+          "type": "merchant",
+          "confidence_level": "VERY_HIGH"
+        }
+      ],
+      "payment_meta": {
+        "by_order_of": null,
+        "payee": null,
+        "payer": null,
+        "payment_method": null,
+        "payment_processor": null,
+        "ppd_id": null,
+        "reason": null,
+        "reference_number": null
+      },
+      "pending": false,
+      "merchant_name": "Tesco",
+      "account": "checking"
+    },
+    {
+      "description": "CASH WITHDRAWAL LINK ATM 12NOV",
+      "plaidName": "CASH WITHDRAWAL LINK ATM 12NOV",
+      "amountSign": "out (+)",
+      "transaction_code": null,
+      "personal_finance_category": {
+        "confidence_level": "UNKNOWN",
+        "detailed": "TRANSFER_OUT_WITHDRAWAL",
+        "primary": "TRANSFER_OUT",
+        "version": "v2"
+      },
+      "counterparties": [],
+      "payment_meta": {
+        "by_order_of": null,
+        "payee": null,
+        "payer": null,
+        "payment_method": null,
+        "payment_processor": null,
+        "ppd_id": null,
+        "reason": null,
+        "reference_number": null
+      },
+      "pending": false,
+      "merchant_name": null,
+      "account": "checking"
+    },
+    {
+      "description": "AMEX PAYMENT THANK YOU",
+      "plaidName": "AMEX PAYMENT THANK YOU",
+      "amountSign": "out (+)",
+      "transaction_code": null,
+      "personal_finance_category": {
+        "confidence_level": "UNKNOWN",
+        "detailed": "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT",
+        "primary": "LOAN_PAYMENTS",
+        "version": "v2"
+      },
+      "counterparties": [
+        {
+          "name": "American Express",
+          "type": "financial_institution",
+          "confidence_level": "VERY_HIGH"
+        }
+      ],
+      "payment_meta": {
+        "by_order_of": null,
+        "payee": null,
+        "payer": null,
+        "payment_method": null,
+        "payment_processor": null,
+        "ppd_id": null,
+        "reason": null,
+        "reference_number": null
+      },
+      "pending": false,
+      "merchant_name": null,
+      "account": "checking"
+    },
+    {
+      "description": "ACME LTD SALARY NOV",
+      "plaidName": "ACME LTD SALARY NOV",
+      "amountSign": "in (-)",
+      "transaction_code": null,
+      "personal_finance_category": {
+        "confidence_level": "UNKNOWN",
+        "detailed": "INCOME_SALARY",
+        "primary": "INCOME",
+        "version": "v2"
+      },
+      "counterparties": [],
+      "payment_meta": {
+        "by_order_of": null,
+        "payee": null,
+        "payer": null,
+        "payment_method": null,
+        "payment_processor": null,
+        "ppd_id": null,
+        "reason": null,
+        "reference_number": null
+      },
+      "pending": false,
+      "merchant_name": null,
+      "account": "checking"
+    },
+    {
+      "description": "TRANSFER TO ISA",
+      "plaidName": "TRANSFER TO ISA",
+      "amountSign": "out (+)",
+      "transaction_code": null,
+      "personal_finance_category": {
+        "confidence_level": "UNKNOWN",
+        "detailed": "TRANSFER_OUT_INVESTMENT_AND_RETIREMENT_FUNDS",
+        "primary": "TRANSFER_OUT",
+        "version": "v2"
+      },
+      "counterparties": [],
+      "payment_meta": {
+        "by_order_of": null,
+        "payee": null,
+        "payer": null,
+        "payment_method": null,
+        "payment_processor": null,
+        "ppd_id": null,
+        "reason": null,
+        "reference_number": null
+      },
+      "pending": false,
+      "merchant_name": null,
+      "account": "checking"
+    },
+    {
+      "description": "STANDING ORDER TO J SMITH RENT",
+      "plaidName": "STANDING ORDER TO J SMITH RENT",
+      "amountSign": "out (+)",
+      "transaction_code": null,
+      "personal_finance_category": {
+        "confidence_level": "UNKNOWN",
+        "detailed": "RENT_AND_UTILITIES_RENT",
+        "primary": "RENT_AND_UTILITIES",
+        "version": "v2"
+      },
+      "counterparties": [],
+      "payment_meta": {
+        "by_order_of": null,
+        "payee": null,
+        "payer": null,
+        "payment_method": null,
+        "payment_processor": null,
+        "ppd_id": null,
+        "reason": null,
+        "reference_number": null
+      },
+      "pending": false,
+      "merchant_name": null,
+      "account": "checking"
+    },
+    {
+      "description": "REFUND ASOS.COM",
+      "plaidName": "REFUND ASOS.COM",
+      "amountSign": "in (-)",
+      "transaction_code": null,
+      "personal_finance_category": {
+        "confidence_level": "UNKNOWN",
+        "detailed": "GENERAL_MERCHANDISE_CLOTHING_AND_ACCESSORIES",
+        "primary": "GENERAL_MERCHANDISE",
+        "version": "v2"
+      },
+      "counterparties": [],
+      "payment_meta": {
+        "by_order_of": null,
+        "payee": null,
+        "payer": null,
+        "payment_method": null,
+        "payment_processor": null,
+        "ppd_id": null,
+        "reason": null,
+        "reference_number": null
+      },
+      "pending": false,
+      "merchant_name": null,
+      "account": "checking"
+    }
+  ]
+}

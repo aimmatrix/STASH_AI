@@ -134,7 +134,7 @@ export function heldOf(state: UserState, rec: BankSync): { provider: BankProvide
  */
 const PLAIN_NAME_WORDS = new Set(['account', 'accounts', 'current', 'card', 'cards', 'credit', 'debit', 'main', 'personal', 'joint', 'business',
   'bank', 'my', 'the', 'premier', 'classic', 'standard', 'everyday', 'basic', 'club', 'reward', 'rewards', 'plus', 'gold', 'select', 'cashback']);
-function distinctive(name: string): boolean {
+export function distinctive(name: string): boolean {
   const ws = norm(name).split(' ').filter(Boolean);
   return ws.some((w) => !PLAIN_NAME_WORDS.has(w) && !/^\d+$/.test(w));
 }

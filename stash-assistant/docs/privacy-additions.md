@@ -26,6 +26,8 @@ Written 14 Nov 2026 (rework round 1 after review) against the code in this workt
 
 **Your messaging provider.** The photo reaches us through WhatsApp (carried by Twilio, on Meta's WhatsApp service) or iMessage (carried by LoopMessage). They keep it under their own terms, set out in section 6. We never ask them to delete it.
 
+**Photos held for a few seconds (only when `PHOTO_WAIT_ENABLED=1`).** When you send a photo with no words, we wait a few seconds (8 by default, never more than 20) in case you add a message about it, then read the photo and your message together. During that wait the photo is held in memory only, exactly as while it is read: it is not saved anywhere. If you send STOP or "delete my data" during the wait, the photo is dropped without being read.
+
 **If no reader is set up.** If no AI key that can read images is set, we do not read the photo and send it nowhere. You get the line "I can't read photos just now."
 
 ## 2. Searching for prices and products
@@ -152,3 +154,11 @@ Provider terms (checked 15 Nov 2026 by the orchestrator; owner answers 15 Nov 20
 - Parallel: Customer Terms and security page (US data centres, encrypted; Search retention not published; may train on de-linked inputs and outputs; ZDR only on Scale/Enterprise; DPA asked before personal data).
 - Data processing agreements: owner, 15 Nov 2026 (xAI, Twilio, LoopMessage yes; Parallel and TrueLayer no).
 - Model provider: owner and brief 24.1 (xAI, Grok runs on the demo); `src/brain/llm.ts` (`XAI_URL`, `DEFAULT_XAI_MODEL`).
+
+
+## Run 10 additions (16 Nov 2026, draft)
+
+**What you're talking about (only when `CONVO_TOPIC_ENABLED=1`).** When you tell us about something you're planning, such as a trip or a purchase, we keep a short note of it in your own record: what it is, your own words that started it, and the cost and time you give. It lets us understand your next short reply ("in March", "about £1000"). The note is used while we talk about it, can be picked up by name for 24 hours, and is then deleted. "Forget everything", STOP and "delete my data" delete it straight away. When a reply goes to our AI model provider, the note goes with it, with the same masking as your recent messages (numbers that look like bank details are hidden and known contacts' names replaced).
+
+**Bank transfers read through Plaid.** When your bank is linked through Plaid, we read the name of the person or company a payment went to or came from, if your bank gives it, to tell your own transfers from spending and to match money a friend pays back. We never send these names to our AI model provider.
+*(Code note: `src/brain/topicTurn.ts`, `TOPIC_KEEP_MS`; `src/bank/plaid.ts` `plaidCounterparty`; `src/brain/context.ts` `namesToRedact`; `src/brain/openChat.ts` `ownLine`; `src/server/inbound.ts` photo wait.)*

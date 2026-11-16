@@ -224,7 +224,9 @@ export function moneyFacts(state: UserState, snap: Snapshot): MoneyFacts {
   const weekAgo = addDays(today, -6);
   const recent = txns.filter((t) => t.date >= weekAgo && t.date <= today);
   const ownLine = (t: Txn) => {
-    const words = (t.counterparty ?? t.description ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    // The bank's own wording, never `counterparty`: a provider's payee or payer (Plaid payment_meta) can be a person's name, and this
+    // line goes to a model (review of 993bb6cb, finding 2). A name in the wording itself is redacted by namesToRedact.
+    const words = (t.description ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
     return { what: words, amount: fig(t.amount, 'amount'), on: day(t.date), way: t.amount < 0 ? 'out of this bank' : 'back in', savings: /\b(?:sav(?:er|ings?)?|isa)\b/i.test(words) };
   };
   const toPeople = recent.filter((t) => t.amount < 0 && !isOwnMove(t) && isPersonToPerson(t));

@@ -4,7 +4,7 @@
 // they double the spending (a credit card bill AND the card's purchases) or invent income (the same £200 leaving savings and
 // arriving in the current account). resolveMoves runs first in analyse() and re-reads such payments as 'transfer_own'
 // (already ignored by spending, income and bills). It only looks at fields the sync stores on each payment (account, onCard)
-// and at payments that came from a live bank (ids tl_/mono_); demo and persona histories carry neither, so nothing changes
+// and at payments that came from a live bank (ids tl_/tlp_/mono_/plaid_); demo and persona histories carry neither, so nothing changes
 // for them. Pure: no I/O, no clock.
 //
 // The rules, each named so they are easy to find and to change:
@@ -154,8 +154,13 @@ export const isCardCompanyPayment = (t: Txn): boolean => t.amount < 0 && SENDING
 
 const textOf = (t: Txn): string => `${t.description} ${t.counterparty ?? ''}`.toUpperCase().replace(/[:*]/g, ' ');
 
-/** A payment that came from a live bank link (TrueLayer or Mono), as opposed to the demo personas' history. */
-const fromLiveBank = (t: Txn): boolean => /^(?:tl_|tlp_|mono_)/.test(t.id);
+/**
+ * A payment that came from a live bank link (TrueLayer, Mono or Plaid), as opposed to the demo personas' history. Run 10 task 27.1 (B1):
+ * Plaid's ids (`plaid_…`, and `plaid_…~<record>` for a second bank) were missing, so UNMATCHED_TRANSFER_RULE never read a Plaid payment:
+ * a transfer to their own savings by words was counted as spending, a bare transfer to a bank was never asked about, and a remembered
+ * "my own account" answer was ignored.
+ */
+const fromLiveBank = (t: Txn): boolean => /^(?:tl_|tlp_|mono_|plaid_)/.test(t.id);
 
 /**
  * A known merchant of ANY kind (a shop, a subscription, a bill such as EE or Vodafone, a lender such as Klarna): a payment to or

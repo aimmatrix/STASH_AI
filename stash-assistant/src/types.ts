@@ -1056,6 +1056,11 @@ export interface SplitDraft {
   basketId?: string;
   /** "Jay owes me £20" (money owed, not a bill split): only the wording of a "no" differs. */
   owed?: true;
+  /**
+   * Run 10 task 26 (PHOTO_SPLIT_ENABLED=1 only): the day the bill was paid when it is not today (yesterday's receipt or screenshot row):
+   * a spend the yes logs goes on that day, never today. Absent: today, as before.
+   */
+  day?: IsoDay;
 }
 
 /**
@@ -1267,6 +1272,18 @@ export interface Deps {
   };
   /** Live bank data: the providers and the vault for their credentials. Absent = no sync (demo personas only). */
   bank?: { providers: import('./bank').Providers; vault: import('./bank/vault').Vault };
+  /**
+   * Run 10 task 26.3 (PHOTO_WAIT_ENABLED=1): the timers the photo wait uses (server/inbound.ts). Absent: the real setTimeout,
+   * clearTimeout and Date.now. Tests pass fake ones and never sleep.
+   */
+  timers?: WaitTimers;
+}
+
+/** Timers for a wait (Deps.timers): start one, cancel one, and the time now in ms. */
+export interface WaitTimers {
+  set(fn: () => void, ms: number): unknown;
+  clear(handle: unknown): void;
+  now(): number;
 }
 
 /** Current numbers for a user at a moment (brain/context.ts snapshot()). */
@@ -1380,7 +1397,12 @@ export interface UserState {
    * A split Stash could not finish and just asked about ("Who is it with?", "How much was it?"): what it already knows, so a short
    * answer ("Jay and Sam", "£60") finishes it. Read only within SPLIT_ASK_MINUTES; any other reply clears it (SPLIT_ENABLED=1 only).
    */
-  splitAsk?: { totalMinor?: Pence; names?: string[]; label?: string; ref?: 'that'; /** "three ways": how many people with the person */ ways?: number; at: IsoTime };
+  splitAsk?: { totalMinor?: Pence; names?: string[]; label?: string; ref?: 'that'; /** "three ways": how many people with the person */ ways?: number; at: IsoTime;
+    /**
+     * Run 10 task 26.2 (PHOTO_SPLIT_ENABLED=1 only): the payments of a bank screenshot Stash asked about ("Which one do you want to split
+     * with Jay: Nando's £42.00 or Uber £12.40?"), newest first. The short answer ("£42", "Nando's", "the first one") picks one.
+     */
+    options?: { amountMinor: Pence; label: string; day: IsoDay }[] };
   /** Run 8 task 18.2: automatic plan changes (PLAN_AUTO_ENABLED=1 only). */
   planAuto?: PlanAutoState;
 }
@@ -1397,4 +1419,34 @@ export interface UserFlags {
   largePaymentMinor?: Pence;
   /** "stop telling me about big payments": no note until "tell me about big payments again". */
   largePaymentOff?: boolean;
+}
+
+// (declaration merging: run 10 task 28.1, CONVO_TOPIC_ENABLED=1 only; never written with the switch unset)
+export interface UserState {
+  /**
+   * The subject the person is weighing up ("I want to go to Dubai"), opened by rules only (brain/topicTurn.ts), so a short reply ("in
+   * March", "about £1000") is read against it. Live for TOPIC_LIVE_MS after it was last touched, picked up by name for TOPIC_KEEP_MS,
+   * then deleted. Cleared by "never mind", a new subject, STOP, "forget everything" and "delete my data". Never a figure from a model.
+   */
+  topic?: {
+    id: string;
+    kind: 'trip' | 'purchase' | 'plan';
+    /** 'Dubai trip', 'new phone'. */
+    label: string;
+    /** The person's own opening sentence (masked like the thread whenever it goes to a model). */
+    opening: string;
+    at: IsoTime;
+    /** When the subject was last touched by a message either way (a reply read against it, or Stash's answer about it). */
+    lastAt: IsoTime;
+    when?: { text: string; day?: IsoDay; weeks?: number };
+    /** The cost the person gave (minor units of their currency); `per` when it is a regular cost. */
+    costMinor?: Pence;
+    per?: 'week' | 'month' | 'year';
+    /** What Stash last asked about it ('goal': "Want me to make it a savings goal?"). */
+    asked?: 'when' | 'cost' | 'goal';
+    /** The goal offer was made (once per subject). */
+    goalOffered?: boolean;
+    /** The id of Stash's last message about the subject: a bare reply joins it only straight after that message, or after one that asks nothing. */
+    outId?: string;
+  };
 }

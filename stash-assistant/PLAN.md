@@ -1088,3 +1088,33 @@ All behind `CATEGORY_PLAN_ENABLED`. The weekly figure is the engine's and is nev
 - **Plaid:** `BANK_PROVIDER_GB=plaid` selects the fixture-tested hosted Link provider; unset keeps TrueLayer. `PLAID_CLIENT_ID`, `PLAID_SECRET`, `PLAID_ENV` configure it. No real Plaid validation has been done. Relinking currently leaves the old Item in place; STOP does not remove a bank link, while deletion requests removal.
 
 Current validation, accepted limits and owner decisions are in `reports/PHASE-15.md` through `PHASE-19.md`. The privacy additions remain a draft with marked owner gaps. Final review and template submission are outstanding.
+
+## 16. Run 10 (16 Nov 2026): photos with context, Plaid transfers, follow-ups
+
+Brief: `docs/stash-assistant/BUILD-LOOP-RESUME-7.md` (main checkout). Every new behaviour is off unless its switch is exactly `'1'`; the Plaid fixes are always on, Plaid only.
+
+### 16.1 Switches and constants
+| Switch / constant | Default | What it does |
+|---|---|---|
+| `PHOTO_SPLIT_ENABLED` | off (needs `MEDIA_ENABLED`, `SPLIT_ENABLED`) | "split this with Jay" after a receipt photo splits that receipt; a bank screenshot with split words splits one row (`pickSplitRow`), asking "Which one…?" when the words don't pick it. Works with `SCREENSHOT_ENABLED` off. |
+| `PHOTO_WAIT_ENABLED` | off | A photo with no words is held `PHOTO_WAIT_MS` so words sent next become its caption; a split text sent up to `PHOTO_CONTEXT_BACK_MS` before a photo is joined to it. |
+| `PHOTO_WAIT_MS` | 8000 (0 to 20000; 0 = no wait) | Wait after a words-less photo. |
+| `PHOTO_WAIT_MAX_MS` | 20000 | Longest hold while more photos keep arriving. |
+| `PHOTO_CONTEXT_BACK_MS` | 60000 | Words-first, photo-second join window. |
+| `SCREEN_SPLIT_MIN_CONFIDENCE` | 0.6 | A screen row must be read at least this surely to be split. |
+| `CONVO_TOPIC_ENABLED` | off | A trip/purchase/plan subject ("I want to go to Dubai") is kept; short replies fill its cost and when; the afford answer is deterministic; one goal offer. |
+| `TOPIC_LIVE_MS` / `TOPIC_KEEP_MS` | 30 min / 24 h | A bare reply belongs to the subject / it can be named again, then it is deleted. |
+| `THREAD_WINDOW_MS` / `THREAD_MAX_TURNS` | 6 h / 8 | Model thread window (switch on only); the subject's opening is always included. |
+| `TOPIC_GOAL_OFFER` | true | Offer a savings goal once per subject. |
+| `UK_OWN_WORDS_ARE_OWN` | true | "OWN ACCOUNT" / "TO SELF" / a bank-app top-up is the person's own money unless a person or shop is named. |
+
+### 16.2 Plaid transfers (always on, Plaid only)
+- Plaid payments now go through the unmatched-transfer rule (`engine/moves.ts fromLiveBank` includes `plaid_`): a bare transfer to a bank is asked about and counted meanwhile; "My own account" retypes it and later ones.
+- With no `transaction_code`: a cash withdrawal is cash, a card or loan payment is a bill payment (so a card payoff pairs with the card's credit), a cash or cheque deposit is a plain credit.
+- Counterparty: merchant name, then `payment_meta.payee`/`payer`, then the first counterparty name. Only a `STASH-XXXX` reference from `payment_meta.reference_number` is added to the matched text. Payee and payer names never reach a model.
+- Distinctive official account names count as own names on transfer rows only (never on fees, loan or card payments, purchases); money in may always name an own account.
+- Not built: keeping each account's last digits (owner question 7).
+- Ground truth: `npm run check:plaid -- transfers` (sandbox only), fixture `test/fixtures/plaid-sandbox-transfers.json`.
+
+### 16.3 Always-on split fix
+A payment the engine reads as the person's own (savings words, an own pair, a card payoff waiting, a remembered "my own account") is never offered as a split's payment.
