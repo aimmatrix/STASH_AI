@@ -259,7 +259,7 @@ export function createPlaid(
         if (!publicToken && finished) break;
       }
       if (!publicToken) {
-        if (finished && !finished.exit?.error) throw new LinkError('You cancelled at your bank.');
+        if (finished && !finished.exit?.error) throw new LinkError('You left before a bank was linked.');
         throw new LinkError("Your bank didn't finish the link.");
       }
 
