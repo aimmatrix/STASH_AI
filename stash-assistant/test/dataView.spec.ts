@@ -56,6 +56,8 @@ async function world(env: Env = ON) {
   if (!started.ok) throw new Error(started.why);
   const added = enrol(p, opts, auth.create({ challenge: started.options.challenge, rpId: started.options.rp.id, origin: BASE, userHandle: started.options.user.id }), 'test-enrol', w.clock.now());
   if (!added.ok) throw new Error(added.why);
+  // Final-review rework (lock/strength.ts): the person's Face ID was added a day ago, so it can pass a strong check (export, reveal, off).
+  for (const c of p.passkey!.creds) c.addedAt = new Date(w.clock.now().getTime() - 24 * 60 * 60 * 1000).toISOString() as never;
   w.store.put(p);
   const say = (text: string, userId = w.userId) => handleInbound(w.deps, { userId, text, channel: 'whatsapp' });
   const post = (token: string, step: 'options' | 'result', body: unknown = {}) =>

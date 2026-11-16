@@ -827,6 +827,14 @@ describe('S4.4 isolation sweep: B in private mode, A probing', () => {
       await say('A', t);
     }
     expect(leaksSince(m)).toEqual([]);
+    // B's own chat in private mode: B's reply releases what the hidden forms held, and answering any question Stash asks about one of
+    // B's payments (a carried question, the next one asked, the acknowledgement) never names B's shops or B's single-payment figure.
+    const outB2 = S('B').outbox.length;
+    await say('B', 'ok');
+    if (S('B').questions.some((q) => q.status === 'asked')) await say('B', '1');
+    if (S('B').questions.some((q) => q.status === 'asked')) await say('B', 'banana');
+    const rows = [B.shop, 'Quillfeather', B.shop2, 'Brambleworth', '7,731.19', '7731.19', '77.31'];
+    expect(S('B').outbox.slice(outB2).flatMap((msg) => findCanaries('B in private mode', msg.kind, msg.text, rows))).toEqual([]);
     // Nothing A did turned B's private mode off or used B's sealed answers.
     expect(privateModeOn(S('B'))).toBe(true);
     // B's own record only: back to how the blocks below expect it.

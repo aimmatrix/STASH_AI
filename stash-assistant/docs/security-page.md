@@ -49,10 +49,10 @@ Our own records of what the service did never hold your messages, amounts, phone
 A few companies help us run Stash: the apps that carry your messages, the company that connects your bank, our AI model provider, our search provider and our payment provider.
 
 - **The apps that carry your messages** (Meta's WhatsApp through Twilio, or iMessage through LoopMessage) see your messages on the way. Twilio keeps message logs for up to 13 months unless we delete them; LoopMessage up to 6 months.
-- **Our AI model provider** (xAI) sees the parts of a conversation it needs, with your phone number, email, full name and account numbers taken out first. It keeps them 30 days for abuse checks and does not train on them.
+- **Our AI model provider** (xAI) sees the parts of a conversation it needs, with your phone number, email, full name and account numbers taken out of the text first. A photo you send (a receipt or a banking app screen) goes to it as it is, so anything visible in the photo goes too. It keeps what we send 30 days for abuse checks and does not train on it.
 - **Our search provider** (Parallel, only when you ask Stash to find a price) sees only the product words, never anything about you.
-- **The company that connects your bank** (Plaid) reads your accounts and payments for us, under your own consent with it. It has its own privacy policy.
-- **Our payment provider** (Stripe) handles your card. We never see your card number.
+- **The company that connects your bank** (Plaid) reads your accounts and payments for us, under your own consent with it. It is under its own privacy policy, which says it may use data to improve its own systems, including AI.
+- **Our payment provider** (Stripe) handles your card. We never see your card number. Its own privacy policy says it may use payment data for fraud checks and its own AI.
 
 The full list, with what each keeps and for how long, is in our privacy policy.
 

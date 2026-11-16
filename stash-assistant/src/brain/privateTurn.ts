@@ -42,6 +42,12 @@ export async function privateTurn(state: UserState, raw: string, c: PrivateTurnC
   for (const h of held) {
     if (h.open) await c.say('reply', h.open);
     if (h.locked) await c.say('reply', revealLine(c.deps, state, h.locked, h.open ? copy.privateLockedRest : copy.privateLocked, env));
+    if (h.question) {
+      // The question was marked asked when the hidden form went (the same instant as h.at); the person sees it only now, so a bare
+      // "1" or "yes" in the next OPEN_QUESTION_MS answers it, as it would have straight after a message they could read.
+      for (const q of state.questions) if (q.status === 'asked' && q.askedAt === h.at) q.askedAt = c.now.toISOString();
+      await c.say('question', revealLine(c.deps, state, h.question, copy.privateQuestion, env));
+    }
   }
   if (held.length > 0 && RELEASE_ONLY_RE.test(t)) return true;
 
@@ -50,6 +56,7 @@ export async function privateTurn(state: UserState, raw: string, c: PrivateTurnC
   if (!on && !OFF_RE.test(t)) return false;
   const isOn = privateModeOn(state, env);
   if (on && isOn) { await c.say('reply', copy.PRIVATE_ALREADY_ON); return true; }
+  if (on && state.onboarding && state.onboarding.step !== 'done') { await c.say('reply', copy.PRIVATE_AFTER_SETUP); return true; } // FAIL-SAFE
   if (!on && !isOn) { await c.say('reply', copy.PRIVATE_ALREADY_OFF); return true; }
   ensureLockHooks();
   const url = createVerifyLink(c.deps, state, on ? 'private_on' : 'private_off', undefined, env);

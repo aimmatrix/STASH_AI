@@ -173,6 +173,8 @@ interface Ctx {
   carried?: Question;
   /** Security S4.4 (private mode only): the message about to go, split into its open and locked parts (heldFromParts). Used once by send. */
   held?: HeldParts;
+  /** Security S4.4: the queued question withQuestion just put at the end of the message (its exact words), so private mode holds it apart. */
+  question?: string;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -367,14 +369,19 @@ async function send(c: Ctx, kind: OutboundKind, text: string, opts?: SendOptions
  * locked parts (lock/privateMode.ts LOCKED_PARTS) are composed apart, so the release says the rest in chat and the locked part only on
  * the verify page.
  */
-function heldFromParts(composedText: string, carried: readonly Part[], text: string): HeldParts {
+function heldFromParts(composedText: string, carried: readonly Part[], full: string, question?: string): HeldParts {
+  // The carried question (withQuestion) names a payer or shop and an amount: held apart, released as a link line it can be answered from.
+  // FAIL-SAFE: a question that is not where withQuestion puts it (the end) cannot be separated, so the whole message is locked.
+  if (question && !full.endsWith(question)) return { locked: full };
+  const text = question ? full.slice(0, full.length - question.length).trimEnd() : full;
+  const asked = question ? { question: question.trim() } : {};
   const locked = carried.filter((p) => LOCKED_PARTS[p.kind]);
-  if (locked.length === 0) return { open: text };
+  if (locked.length === 0) return { ...(text ? { open: text } : {}), ...asked };
   const open = carried.filter((p) => !LOCKED_PARTS[p.kind]);
   const tail = text.startsWith(composedText) ? text.slice(composedText.length).trim() : '';
   const openText = [open.length > 0 ? composeProactive(open)?.text ?? '' : '', tail].filter((x) => x !== '').join('\n\n');
   const lockedText = composeProactive(locked)?.text;
-  return { ...(openText ? { open: openText } : {}), ...(lockedText ? { locked: lockedText } : {}) };
+  return { ...(openText ? { open: openText } : {}), ...(lockedText ? { locked: lockedText } : {}), ...asked };
 }
 
 /**
@@ -438,7 +445,9 @@ async function sendProactive(c: Ctx, parts: Part[]): Promise<boolean> {
   if (MAY_CARRY_QUESTION.has(composed.lead.kind) && !composed.lead.noQueuedQuestion) text = withQuestion(c, composed.kind, text);
   for (const p of composed.carried) p.done?.();
   for (const p of composed.left) p.unsent?.();
-  if (privateModeOn(state)) c.held = heldFromParts(composed.text, composed.carried, text); // security S4.4 (private mode only)
+  const question = c.question;
+  delete c.question;
+  if (privateModeOn(state)) c.held = heldFromParts(composed.text, composed.carried, text, question); // security S4.4 (private mode only)
   const message = await claimDayAndSend(c, exempt, () => send(c, composed.kind, text));
   if (c.carried) { splitQuestionCarriedBy(c.carried, message.id); delete c.carried; }
   if (second && !wasRefused(message)) delete state.flags.plainReminderDay;
@@ -867,6 +876,7 @@ function withQuestion(c: Ctx, kind: OutboundKind, text: string): string {
   q.askedAt = c.at.toISOString();
   state.flags.lastQueuedQuestionDay = c.day;
   if (q.kind === 'split_paid') { splitQuestionAsked(state, q, c.at, c.deps); c.carried = q; }
+  c.question = withIt.slice(text.length); // security S4.4: what was added, so private mode can hold it apart (nothing else reads it)
   return withIt;
 }
 

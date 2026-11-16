@@ -71,6 +71,7 @@ import { dataTurn } from './dataTurn';
 import { safetyTurn } from './safetyTurn';
 import { noteScamLine, scamLineFor } from './scamGuard';
 import { privateModeOn, revealLine, type ReplyLock } from '../lock/privateMode';
+import { privateQuestion } from '../copy/security';
 import { asParagraphs, billsMonthReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { balanceTurn } from './balanceTurn';
@@ -340,7 +341,11 @@ async function say(c: Ctx, kind: OutboundKind, text: string): Promise<void> {
   // sealed in the link and shown on the page after the check. Anyone else: c.locked is dropped and nothing changes.
   const lock = c.locked;
   c.locked = undefined;
-  if (lock && privateModeOn(c.state)) { text = revealLine(c.deps, c.state, text); kind = 'reply'; }
+  if (lock && privateModeOn(c.state)) {
+    // A question about one of their payments stays a question: read on the page, answered here as usual.
+    text = lock === 'question' ? revealLine(c.deps, c.state, text, privateQuestion) : revealLine(c.deps, c.state, text);
+    kind = lock === 'question' ? 'question' : 'reply';
+  }
   // Run 8, question 128: the photo line rides on the first message of the turn (never a message of its own beside a reply).
   const note = c.photoNote;
   if (note) c.photoNote = undefined;
@@ -1505,7 +1510,8 @@ async function answerPending(
     // Once per question (its id is the key): only the kind of question is kept, never what it was about. A skipped question is not counted.
     track(c.deps, state, 'question_answered', { kind: q.kind }, q.id);
     const change = recomputePlan(state, c.now);
-    const ack = copy.answerAck({ before: change.before, after: change.after, note: r.note });
+    // Security S4.4 (private mode only): the note names the payer or shop ("I'll count ZED QUARTERMAINE as income"): left out.
+    const ack = copy.answerAck({ before: change.before, after: change.after, note: privateModeOn(state) ? undefined : r.note });
     await say(c, 'answer_ack', mode.lead ? `${mode.lead} ${ack}` : ack);
     // Task 10.4 (BASKETS_ENABLED=1): a basket answer with words is priced after this turn, and the priced lines follow as one reply.
     if (r.question.kind === 'basket') startBasketPricing(state, r.question, { deps: c.deps, userId: c.userId });
@@ -1521,6 +1527,7 @@ async function answerPending(
   // Not understood: ask once more in simpler words, then let it go.
   if (mode.attempts < 1) {
     state.flow = { type: 'free_text_answer', questionId: q.id, attempts: 1, at: nowIso(c) };
+    if (!(mode.amountAsked || r.reason === 'need_amount')) c.locked = 'question'; // security S4.4: the question names a payment
     return say(c, 'question', mode.amountAsked || r.reason === 'need_amount' ? afford.amountAgain() : copy.askAgainSimpler(q));
   }
   return skipPending(c, q);
@@ -1694,7 +1701,7 @@ async function askNextDuringOnboarding(c: Ctx): Promise<void> {
   if (!q) return;
   const queued = state.questions.filter((x) => x.status === 'queued' && x.kind !== 'basket').length;
   const total = Math.min(3, asked + queued);
-  await say(c, 'question', copy.question(q, asked + 1, total));
+  await sayLocked(c, 'question', 'question', copy.question(q, asked + 1, total)); // (security S4.4: it names a payment)
   q.status = 'asked';
   q.askedAt = nowIso(c);
   state.flags.onboardingQuestionsAsked = asked + 1;
@@ -2533,7 +2540,9 @@ function performUndo(c: Ctx, rec: UndoRecord, ask: boolean): { kind: OutboundKin
       const week = weekChange(change.before, change.after);
       const undone = copy.undoneAnswer({ label: ch.label, week });
       // "that's wrong": ask the question again, as the one question of this message. A plain undo only says it is open again.
-      if (ask) return { kind: 'question', text: `${undone}\n\n${copy.question(reopened, 0, 0)}` };
+      // Security S4.4 (private mode only): the question names a payment, so it is a link line.
+      const askText = privateModeOn(state) ? revealLine(c.deps, state, copy.question(reopened, 0, 0), privateQuestion) : copy.question(reopened, 0, 0);
+      if (ask) return { kind: 'question', text: `${undone}\n\n${askText}` };
       return { kind: 'reply', text: `${undone} The question is open again.` };
     }
     // Task 11.1: a split saved by a yes (and the spend that yes logged), "Jay paid", "cancel the dinner split": each put back exactly.

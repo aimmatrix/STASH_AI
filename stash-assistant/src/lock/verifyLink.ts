@@ -97,6 +97,11 @@ export interface VerifiedContext {
   payload?: Record<string, string>;
   /** 'enrolled' when the check was adding a passkey (S4.3: adding one counts as the check), 'verified' when it was using one. */
   how: 'enrolled' | 'verified';
+  /**
+   * Final-review rework (lock/strength.ts): an EXISTING passkey was used and it is old enough or came from the bank-link page. The route
+   * runs the hooks of a STRONG_ACTION only when this is true; the hooks check it again (FAIL-SAFE: absent is false).
+   */
+  strong?: boolean;
 }
 
 export type VerifiedHook = (ctx: VerifiedContext) => void | Promise<void>;

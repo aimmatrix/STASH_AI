@@ -12,6 +12,9 @@
 //   - proactive messages go in the hidden form (lock/hiddenForm.ts). The real message is held here (sealed in the record) and the
 //     person's next text inside HIDDEN_REPLY_WINDOW_MS releases it as a reply: the open parts in chat, a locked part as one link line.
 //
+//   - a question Stash asks about one of their payments (every Question: income, one-off, merchant, subscription, split check...) names
+//     the payer or shop and the amount, so in chat it is one line and a link ("Quick one about one of your payments..."); the person
+//     reads it on the page and answers in chat as usual. The answer's acknowledgement drops its note (which names the payer).
 // FAIL-SAFE (showing data: when unsure, do not show it): a reply whose content the router cannot classify for a person in private mode
 // goes behind the link ('unclassified'); no link can be made -> PRIVATE_LOCKED_LATER, never the answer; a held message whose time cannot
 // be read is dropped, never released. A dormant number (S4.5) is answered by brain/dormantTurn.ts before any of this: it never gets a
@@ -37,7 +40,13 @@ type Env = Record<string, string | undefined>;
 export const LOCKED_TOPICS = ['balance', 'payments', 'income', 'payee_details', 'bank_list'] as const;
 export type LockedTopic = (typeof LOCKED_TOPICS)[number];
 /** A reply the router marks as locked: one of LOCKED_TOPICS, or one it cannot classify (FAIL-SAFE: behind the link). */
-export type ReplyLock = LockedTopic | 'unclassified';
+export type ReplyLock = LockedTopic | 'unclassified' | 'question';
+
+/**
+ * Proactive kinds that ARE a question about one of their payments: held as a question (released as copy.privateQuestion's line), so
+ * the person can still answer it in chat. FAIL-SAFE: every Question names a payer or shop and an amount, so all of them are treated so.
+ */
+export const QUESTION_KINDS: ReadonlySet<OutboundKind> = new Set<OutboundKind>(['question', 'split_check']);
 
 /** How long after the hidden form the person's next text still releases the held message. */
 export const HIDDEN_REPLY_WINDOW_MS = 12 * 60 * 60 * 1000;
@@ -100,10 +109,11 @@ export function revealTextOf(link: Pick<VerifyLinkRecord, 'action' | 'payload'>)
 // ---- proactive messages ------------------------------------------------------------------------------------------------------------
 
 /** A message as it would have gone, split into what may be said in chat and what is a locked topic. */
-export interface HeldParts { open?: string; locked?: string }
+export interface HeldParts { open?: string; locked?: string; question?: string }
 
-/** A single-kind message: all of it is open, or (LOCKED_KINDS) all of it is locked. */
+/** A single-kind message: a question (QUESTION_KINDS), all of it locked (LOCKED_KINDS), or all of it open. */
 export function heldOfKind(kind: OutboundKind, text: string): HeldParts {
+  if (QUESTION_KINDS.has(kind)) return { question: text };
   return LOCKED_KINDS[kind] ? { locked: text } : { open: text };
 }
 
@@ -138,12 +148,26 @@ const liveHeld = (h: PrivateHeld, now: Date): boolean => {
   return Number.isFinite(at) && now.getTime() - at >= 0 && now.getTime() - at <= HIDDEN_REPLY_WINDOW_MS;
 };
 
+/**
+ * A held message that is dropped unread (too old, or pushed out): a question it carried was marked asked when the hidden form went, but
+ * the person never saw it, so it goes back to the queue (asked again on a later message) instead of being skipped as unanswered.
+ */
+function requeueUnseen(state: UserState, h: PrivateHeld): void {
+  if (!h.question) return;
+  for (const q of state.questions ?? []) {
+    if (q.status === 'asked' && q.askedAt === h.at) { q.status = 'queued'; delete q.askedAt; }
+  }
+}
+
 function holdMessage(state: UserState, now: Date, kind: OutboundKind, held: HeldParts): void {
-  if (!held.open && !held.locked) return;
+  if (!held.open && !held.locked && !held.question) return;
   const lock = (state.lock ??= {});
-  const list = (lock.privateHeld ?? []).filter((h) => liveHeld(h, now));
-  list.push({ at: now.toISOString() as IsoTime, kind, ...(held.open ? { open: held.open } : {}), ...(held.locked ? { locked: held.locked } : {}) });
-  while (list.length > PRIVATE_HELD_MAX) list.shift();
+  const list = (lock.privateHeld ?? []).filter((h) => liveHeld(h, now) || (requeueUnseen(state, h), false));
+  list.push({
+    at: now.toISOString() as IsoTime, kind, ...(held.open ? { open: held.open } : {}), ...(held.locked ? { locked: held.locked } : {}),
+    ...(held.question ? { question: held.question } : {}),
+  });
+  while (list.length > PRIVATE_HELD_MAX) requeueUnseen(state, list.shift()!);
   lock.privateHeld = list;
 }
 
@@ -152,5 +176,7 @@ export function takeHeld(state: UserState, now: Date): PrivateHeld[] {
   const list = state.lock?.privateHeld;
   if (!list) return [];
   delete state.lock!.privateHeld;
-  return list.filter((h) => liveHeld(h, now));
+  const live = list.filter((h) => liveHeld(h, now));
+  for (const h of list) if (!live.includes(h)) requeueUnseen(state, h);
+  return live;
 }

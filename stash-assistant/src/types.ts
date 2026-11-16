@@ -1471,6 +1471,8 @@ export interface PasskeyCredential {
   /** The authenticator's signature counter as last seen (0 = the authenticator does not count). */
   signCount: number;
   addedAt: IsoTime;
+  /** Final-review rework (lock/strength.ts): where it was added. Absent (added before): judged by its age only. */
+  origin?: 'bank_link' | 'chat' | 'risky_link';
 }
 
 /** A /verify/<token> link (lock/verifyLink.ts): single use, VERIFY_LINK_TTL_MS, bound to this person and one pending action. */
@@ -1546,6 +1548,8 @@ export interface PrivateHeld {
   open?: string;
   /** The parts that are a locked topic (lock/privateMode.ts LOCKED_KINDS / LOCKED_PARTS): released only as a verify link line. */
   locked?: string;
+  /** A question Stash asked about one of their payments (it names the payer or shop and the amount): released only as a link line. */
+  question?: string;
 }
 
 export interface UserState {

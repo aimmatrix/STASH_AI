@@ -24,6 +24,7 @@ import type { Deps } from '../types';
 import { errorName } from '../log';
 import { createRateLimiter } from './rateLimit';
 import { passkeyOn, PASSKEYS_MAX } from '../lock/config';
+import { FROM_BANK_LINK, FROM_KEY, needsStrong, strongCredential } from '../lock/strength';
 import { createPasskeyFactor, passkeysOf } from '../lock/passkey';
 import { consumeVerifyLink, findByVerifyToken, noteVerifyFailure, runVerifiedHooks, STEP_UP_KEY, STEP_UP_PASSED, steppedUp } from '../lock/verifyLink';
 import * as copy from '../copy/verify';
@@ -73,6 +74,8 @@ ${line('msg-done', copy.VERIFY_DONE)}
 ${line('msg-tip-whatsapp', `${copy.VERIFY_ENROLLED} ${copy.TIP_WHATSAPP}`)}
 ${line('msg-tip-imessage', `${copy.VERIFY_ENROLLED} ${copy.TIP_IMESSAGE}`)}
 ${line('msg-step', copy.VERIFY_STEP_ADD)}
+${line('msg-wait-added', copy.VERIFY_WAIT_ADDED)}
+${line('msg-wait-young', copy.VERIFY_WAIT_YOUNG)}
 ${line('msg-failed', copy.VERIFY_FAILED)}
 <div id="msg-nosupport" hidden><p>${esc(copy.VERIFY_NO_SUPPORT)}</p><p>${esc(copy.VERIFY_NO_SUPPORT_FALLBACK)}</p></div>
 ${line('msg-unavailable', copy.VERIFY_UNAVAILABLE)}
@@ -227,13 +230,27 @@ export function registerVerifyRoutes(app: FastifyInstance, o: VerifyRoutesOption
       deps.store.put(state);
       return json(reply, 200, { ok: true, next: 'create' });
     }
+    // Final-review rework (lock/strength.ts): where a new passkey came from, and whether this check is strong. A first passkey added on a
+    // STRONG_ACTION's link is saved but does not pass it; nor does a passkey younger than PASSKEY_TRUST_MS unless it came from the
+    // bank-link page. Then nothing of the action runs: the payback hold keeps running, no export or reveal is given.
+    if (ceremony === 'create') {
+      const added = state.passkey?.creds.find((c) => c.id === result.credentialId);
+      if (added) added.origin = link.action !== 'enrol' ? 'risky_link' : link.payload?.[FROM_KEY] === FROM_BANK_LINK ? 'bank_link' : 'chat';
+    }
+    const strong = ceremony === 'get' && strongCredential(state.passkey?.creds.find((c) => c.id === result.credentialId), now);
     // Used up and saved BEFORE anything else runs: a second request, or a hook that throws, can never run the action twice.
     consumeVerifyLink(state, link.token);
     deps.store.put(state);
+    if (needsStrong(link.action) && !strong) {
+      if (ceremony === 'create') {
+        try { await deps.send(state.profile.userId, 'reply', sec.NOTICE_FACE_ID_ADDED); } catch { log('verify notice not sent'); }
+      }
+      return json(reply, 200, { ok: true, wait: ceremony === 'create' ? 'added' : 'young' });
+    }
     try {
       await runVerifiedHooks({
         deps, state, action: link.action as Parameters<typeof runVerifiedHooks>[0]['action'],
-        ...(link.payload ? { payload: link.payload } : {}), how: ceremony === 'create' ? 'enrolled' : 'verified',
+        ...(link.payload ? { payload: link.payload } : {}), how: ceremony === 'create' ? 'enrolled' : 'verified', strong,
       });
     } catch (err) {
       log(`verify action failed (${errorName(err)})`);

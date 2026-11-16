@@ -36,6 +36,7 @@ import { linkPageHeaders } from './pageHeaders';
 import { securityCounters } from './securityCounters';
 import { passkeyOn, tempDomainProblem } from '../lock/config';
 import { passkeysOf } from '../lock/passkey';
+import { FROM_BANK_LINK, FROM_KEY } from '../lock/strength';
 import { createVerifyLink, verifyPath } from '../lock/verifyLink';
 import { ensureLockHooks } from '../lock/hooks';
 import { dormantOn, findByDormantRelinkToken, isDormant, noteBankProved, sameHeldAccount } from '../lock/dormant';
@@ -111,7 +112,8 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
   const protect = (state: UserState, userAgent: unknown): string => {
     if (!passkeyOn(env) || passkeysOf(state).length > 0 || tempDomainProblem(o.baseUrl, env)) return '';
     if (isDormant(state, deps.clock.now(), {}, env)) return ''; // rework 1: a dormant record never gains a passkey from a link page
-    const url = createVerifyLink({ clock: deps.clock, baseUrl: o.baseUrl }, state, 'enrol', undefined, env);
+    // Final-review rework: marked as the bank-link page's own link, so the passkey it adds can pass a strong check at once (lock/strength.ts).
+    const url = createVerifyLink({ clock: deps.clock, baseUrl: o.baseUrl }, state, 'enrol', { [FROM_KEY]: FROM_BANK_LINK }, env);
     if (!url) return '';
     if (stillThere(deps, state)) deps.store.put(state);
     const token = url.slice(url.lastIndexOf('/') + 1);

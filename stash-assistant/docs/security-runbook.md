@@ -190,7 +190,7 @@ Before `WAITLIST_MODE` is turned off and before `PASSKEY_ENABLED=1` goes on in p
 
 ## 11. Turning the switches on
 
-One at a time, in this order, each after a backup and a day of watching the log. Every one is off unless exactly `1`.
+One at a time, in this order, each after a backup and a day of watching the log. Every one is off unless exactly `1`: `true`, `yes` or `1 ` with a space leave it OFF. After setting one, check its start-up log line (for `PROVIDER_GUARD`, the "not confirmed, not used" line names every keyed provider that is skipped).
 
 1. `PROVIDER_GUARD` (with `CONFIRMED_PROVIDERS` set first, for example `xai`)
 2. `SECRET_GUARD_ENABLED`

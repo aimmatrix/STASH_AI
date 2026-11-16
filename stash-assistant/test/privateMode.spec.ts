@@ -23,7 +23,7 @@ import { KIND_RULES, TEMPLATES } from '../src/transport/templates';
 import { createRecordingSender } from '../src/transport/outbox';
 import { checkMessage } from '../src/copy/format';
 import * as sec from '../src/copy/security';
-import { bankWorld } from './support/fakeBank';
+import { bankWorld, type BankItem } from './support/fakeBank';
 import { softAuthenticator, type SoftAuthenticator } from './helpers/softAuthenticator';
 import type { ChatContext, LlmClient, OutboundKind, OutboundMessage, SendFn, SendOptions } from '../src/types';
 
@@ -66,6 +66,8 @@ async function world(env: Env = ON, o: { priv?: boolean; passkey?: boolean; llm?
     if (!started.ok) throw new Error(started.why);
     const added = enrol(p, opts, auth.create({ challenge: started.options.challenge, rpId: started.options.rp.id, origin: BASE, userHandle: started.options.user.id }), 'test-enrol', w.clock.now());
     if (!added.ok) throw new Error(added.why);
+    // Final-review rework (lock/strength.ts): the person's Face ID was added a day ago, so it can pass a strong check (export, reveal, off).
+    for (const c of p.passkey!.creds) c.addedAt = new Date(w.clock.now().getTime() - 24 * 60 * 60 * 1000).toISOString() as never;
     w.store.put(p);
   }
   if (o.priv) {
@@ -397,12 +399,84 @@ describe('S4.4 private mode: proactive messages', () => {
   });
 });
 
+// Final review finding: a question Stash asks about one payment ("ZED QUARTERMAINE has sent you about £778 once. What is it?", "Was the
+// £612 at CURRYS ONLINE a one-off?") names a single bank row, and so does the acknowledgement of its answer. In private mode both stay out
+// of the chat: the question is a link line it can still be answered from, the acknowledgement has no name.
+describe('S4.4 private mode: questions about a payment', () => {
+  // (£612 alone is not one: it is also the day's spending total, which stays in chat; "£612 at CURRYS" is caught by the shop's name.)
+  const ROW_CANARIES = ['ZED', 'QUARTERMAINE', 'CURRYS', '777', '778'];
+  const ZED = { id: 'zed1', at: `${MON}T10:00:00Z`, desc: 'ZED QUARTERMAINE', amount: 777.77, type: 'CREDIT' as const };
+  const CURRYS = { id: 'cur1', at: `${MON}T10:30:00Z`, desc: 'CURRYS ONLINE', amount: 612.34, type: 'DEBIT' as const, category: 'PURCHASE' };
+  async function probe(priv: boolean, items: BankItem[]) {
+    const w = await world(ON, { priv });
+    const st = w.s();
+    st.profile.dailyReminders = true;
+    w.store.put(st);
+    w.bank.items.push(...items);
+    const n = w.s().outbox.length;
+    const asked: string[] = [];
+    // After each of the day's messages: reply to whatever came, then answer the question Stash asked (a bare "1"), as a person would.
+    for (const [day, at] of [MON, '2026-11-17', '2026-11-18'].flatMap((d) => ['08:35', '13:05', '18:05', '20:35'].map((t) => [d, t] as const))) {
+      if (londonAt(day, at).getTime() <= w.clock.now().getTime()) continue;
+      await advanceTo(w.deps, londonAt(day, at));
+      const before = w.s().questions.find((x) => x.status === 'asked');
+      if (before) asked.push(before.id);
+      await w.say('ok'); // the base reads it as "yes" to a yes/no question; private mode releases what the hidden form held
+      if (w.s().questions.some((x) => x.status === 'asked')) await w.say('1');
+    }
+    return { w, out: since(w, n), asked };
+  }
+
+  it.each([
+    ['a credit from a person: "ZED QUARTERMAINE has sent you about £778 once. What is it?"', [ZED], /QUARTERMAINE has sent you about £778/],
+    ['a big debit: "Was the £612 at CURRYS ONLINE a one-off?"', [CURRYS], /£612 at CURRYS ONLINE/],
+  ] as [string, BankItem[], RegExp][])('%s: the payer, the shop and the amount never reach the chat; the question is still answered there', async (_n, items, asked) => {
+    const base = await probe(false, items);
+    const all = base.out.map((m) => m.text).join('\n');
+    // The probe is real: without private mode the chat names the payer or shop with the amount, in the question and in the ack.
+    expect(all).toMatch(asked);
+    expect(all).toMatch(/Got it, I'll .*(?:QUARTERMAINE|CURRYS)/);
+    expect(base.asked.length).toBeGreaterThan(0);
+    const priv = await probe(true, items);
+    for (const m of priv.out) for (const c of ROW_CANARIES) expect(m.text, `${m.kind}: ${m.text}`).not.toContain(c);
+    // The same questions were asked and answered (status answered, not skipped) through the chat.
+    expect(priv.asked).toEqual(base.asked);
+    for (const id of priv.asked) expect(priv.w.s().questions.find((q) => q.id === id)?.status, id).toBe('answered');
+    expect(base.w.s().rules).toEqual(priv.w.s().rules); // the answer did the same thing
+    const line = priv.out.map((m) => m.text).find((t) => t.startsWith('Quick one about one of your payments. See it here, then reply in this chat: '));
+    expect(line).toBeTruthy();
+    await base.w.app.close();
+    await priv.w.app.close();
+  });
+
+  it('a question asked straight in a reply (the next onboarding question, asked again more simply) is a link line too; the page shows it', async () => {
+    const w = await world(ON, { priv: true });
+    w.bank.items.push({ id: 'zed1', at: `${MON}T10:00:00Z`, desc: 'ZED QUARTERMAINE', amount: 777.77, type: 'CREDIT' });
+    await advanceTo(w.deps, londonAt(MON, '14:00'));
+    const st = w.s();
+    const q = st.questions.find((x) => x.status === 'queued' || x.status === 'asked');
+    expect(q).toBeTruthy();
+    q!.status = 'asked';
+    q!.askedAt = w.clock.now().toISOString();
+    delete st.lock!.privateHeld;
+    w.store.put(st);
+    const out = await w.say('banana'); // not an answer: asked again in simpler words
+    for (const m of out) for (const c of ROW_CANARIES) expect(m.text).not.toContain(c);
+    const line = out.map((m) => m.text).find((t) => t.startsWith('Quick one about one of your payments'));
+    expect(line).toBeTruthy();
+    const r = await w.check(tokenIn(line!));
+    expect(r.body.reveal).toMatch(/QUARTERMAINE/);
+    await w.app.close();
+  });
+});
+
 describe('S4.4 copy', () => {
   it('every chat line is short, plain, asks at most one thing and holds no figure', () => {
     const url = `${BASE}/verify/${'A'.repeat(22)}`;
     const lines = [
       sec.privateOnLink(url), sec.privateOffLink(url), sec.PRIVATE_ALREADY_ON, sec.PRIVATE_ALREADY_OFF, sec.privateLocked(url),
-      sec.privateLockedRest(url), sec.PRIVATE_LOCKED_LATER, sec.NOTICE_PRIVATE_ON, sec.NOTICE_PRIVATE_OFF,
+      sec.privateLockedRest(url), sec.PRIVATE_LOCKED_LATER, sec.NOTICE_PRIVATE_ON, sec.NOTICE_PRIVATE_OFF, sec.privateQuestion(url),
+      sec.PRIVATE_AFTER_SETUP,
     ];
     for (const l of lines) {
       expect(checkMessage(l, 'reply'), l).toEqual([]);

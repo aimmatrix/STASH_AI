@@ -17,6 +17,7 @@ import { VERIFY_PAGE_PER_IP } from '../src/server/verifyRoutes';
 import { clearVerifiedHooks, createVerifyLink, onVerified, type VerifiedContext } from '../src/lock/verifyLink';
 import { VERIFY_LINK_TTL_MS, VERIFY_MAX_FAILS } from '../src/lock/config';
 import { RISKY_ACTIONS } from '../src/lock/risky';
+import { PASSKEY_TRUST_MS } from '../src/lock/strength';
 import type { Deps, UserState } from '../src/types';
 import { softAuthenticator, type Alg, type SoftAuthenticator } from './helpers/softAuthenticator';
 
@@ -219,6 +220,7 @@ describe('S4.1 verify routes: adding and using Face ID over HTTP', () => {
     expect(st.verifyLinks ?? []).toHaveLength(0);
     expect(seen.map((c) => [c.action, c.how])).toEqual([['enrol', 'enrolled']]);
 
+    w.clock.set(new Date(w.clock.now().getTime() + PASSKEY_TRUST_MS + 60_000).toISOString()); // final-review rework: a new passkey waits (lock/strength.ts)
     const tok = w.link(st, 'payee_change', { pending: 'new-details' });
     const ok = await w.check(tok, auth);
     expect(ok.mode).toBe('get');
@@ -235,15 +237,21 @@ describe('S4.1 verify routes: adding and using Face ID over HTTP', () => {
     await w.app.close();
   });
 
-  it('a risky action for someone with no Face ID yet: adding one counts as the check (S4.3)', async () => {
+  it('someone with no Face ID yet: adding one on a STRONG action\'s link is saved but does not pass it; on private_on it counts (S4.3, final-review rework)', async () => {
     const w = await boot();
     const seen: VerifiedContext[] = [];
     onVerified('export', (c) => { seen.push(c); });
+    onVerified('private_on', (c) => { seen.push(c); });
     const s = await w.newPerson('Sam', '+447700900123');
     const r = await w.check(w.link(s, 'export'), softAuthenticator());
     expect(r.mode).toBe('create');
-    expect(r.body.ok).toBe(true);
-    expect(seen.map((c) => [c.action, c.how])).toEqual([['export', 'enrolled']]);
+    expect(r.body).toEqual({ ok: true, wait: 'added' });
+    expect(seen).toEqual([]);
+    expect(w.store.require(s.profile.userId).passkey?.creds.map((c) => c.origin)).toEqual(['risky_link']);
+    const jo = await w.newPerson('Jo', '+447700900987');
+    const p = await w.check(w.link(jo, 'private_on'), softAuthenticator());
+    expect(p.body.ok).toBe(true);
+    expect(seen.map((c) => [c.action, c.how])).toEqual([['private_on', 'enrolled']]);
     await w.app.close();
   });
 
@@ -254,6 +262,7 @@ describe('S4.1 verify routes: adding and using Face ID over HTTP', () => {
     const s = await w.newPerson('Sam', '+447700900123');
     const auth = softAuthenticator();
     await w.check(w.link(s, 'enrol'), auth);
+    w.clock.set(new Date(w.clock.now().getTime() + PASSKEY_TRUST_MS + 60_000).toISOString()); // final-review rework: a new passkey waits (lock/strength.ts)
     const tok = w.link(w.store.require(s.profile.userId), 'payee_change');
     const bad = await w.check(tok, auth, { badSignature: true });
     expect(bad.body).toEqual({ ok: false });
@@ -321,6 +330,7 @@ describe('S4.1 verify routes: no secret anywhere', () => {
     secrets.push(t1, auth.credentialId, (r1.options.publicKey as { challenge: string }).challenge, (r1.answer as { publicKey: string }).publicKey);
     const st = w.store.require(s.profile.userId);
     secrets.push(st.passkey!.userHandle);
+    w.clock.set(new Date(w.clock.now().getTime() + PASSKEY_TRUST_MS + 60_000).toISOString()); // final-review rework: a new passkey waits (lock/strength.ts)
     const t2 = w.link(st, 'export');
     const r2 = await w.check(t2, auth); // the hook throws: logged by error name only
     expect(r2.body).toEqual({ ok: false, error: 'server' });

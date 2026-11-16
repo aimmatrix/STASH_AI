@@ -33,4 +33,10 @@ export const TIP_IMESSAGE = 'Tip: you can lock this chat too. In Settings you ca
 /** After adding Face ID from an "add" link: what the page shows, then nothing else. */
 export const VERIFY_ENROLLED = 'Face ID is on.';
 /** Rework 1: someone who already has Face ID confirmed with it; the second tap adds the new one. */
+/**
+ * Final-review rework: a check that cannot pass this action yet (lock/strength.ts). Added: a first Face ID on this link (saved, but it
+ * does not pass). Young: a Face ID added less than 12 hours ago, outside the bank-link page. Nothing changed either way.
+ */
+export const VERIFY_WAIT_ADDED = 'Face ID is set up. For your safety a new Face ID can do this after 12 hours, so head back to the chat.';
+export const VERIFY_WAIT_YOUNG = 'Your Face ID is new. For your safety it can do this after 12 hours, so head back to the chat.';
 export const VERIFY_STEP_ADD = "Confirmed. Tap Continue to add Face ID on this phone.";

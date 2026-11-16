@@ -16,7 +16,7 @@ import { createCategoryLibrary } from '../src/engine/categoryLibrary';
 import { registerLinkRoutes } from '../src/server/linkRoutes';
 import { advanceTo } from '../src/scheduler/scheduler';
 import { buildSplitView } from '../src/split/page';
-import { clearVerifiedHooks } from '../src/lock/verifyLink';
+import { clearVerifiedHooks, createVerifyLink } from '../src/lock/verifyLink';
 import { enrol, startEnrol } from '../src/lock/passkey';
 import { DORMANT_DAYS, isDormant, lastProvedMs } from '../src/lock/dormant';
 import { PAYEE_CHANGE_HOLD_MS } from '../src/lock/payeeChange';
@@ -83,14 +83,18 @@ async function world(env: Env = ON, o: { persona?: string } = {}) {
 }
 type World = Awaited<ReturnType<typeof world>>;
 
-/** A passkey added straight through lock/passkey.ts (no link), as the isolation sweep does. */
-function addPasskey(w: World, auth = softAuthenticator()): SoftAuthenticator {
+/**
+ * A passkey added straight through lock/passkey.ts (no link), as the isolation sweep does. By default it was added a day ago (old enough
+ * to pass a strong check, lock/strength.ts); `young: true` keeps it new, as a chat "add face id" just now would be.
+ */
+function addPasskey(w: World, auth = softAuthenticator(), o2: { young?: boolean } = {}): SoftAuthenticator {
   const st = w.s();
   const o = { baseUrl: BASE, env: { PASSKEY_ENABLED: '1' } };
   const started = startEnrol(st, o, 'test-enrol', w.clock.now());
   if (!started.ok) throw new Error(started.why);
   const added = enrol(st, o, auth.create({ challenge: started.options.challenge, rpId: started.options.rp.id, origin: BASE, userHandle: started.options.user.id }), 'test-enrol', w.clock.now());
   if (!added.ok) throw new Error(added.why);
+  if (!o2.young) for (const c of st.passkey!.creds) c.addedAt = new Date(w.clock.now().getTime() - DAY).toISOString() as never;
   w.store.put(st);
   return auth;
 }
@@ -295,7 +299,9 @@ describe('S4.3 the risky moments: replacing payback details', () => {
     await w.say(NEW);
     const yes = await w.say('yes');
     expect(yes).toHaveLength(1);
-    expect(yes[0]!.text).toBe(sec.payeeChangeHeld('12am tomorrow', `${BASE}/verify/${tokenIn(yes[0]!.text)}`));
+    // Final-review rework: no link on the hold line (a link alone is not proof).
+    expect(yes[0]!.text).toBe(sec.payeeChangeHeld('12am tomorrow', null));
+    expect(yes[0]!.text).not.toContain('/verify/');
     expect(yes[0]!.text).toContain('Not you? Reply UNDO CHANGE.');
     w.later(PAYEE_CHANGE_HOLD_MS - 60_000);
     expect((await pageAt(w, split)).body).toContain('87654321');
@@ -310,15 +316,84 @@ describe('S4.3 the risky moments: replacing payback details', () => {
     await w.app.close();
   });
 
-  it('without Face ID: adding Face ID on the page counts as the check and switches them over at once', async () => {
+  it('PROBE (final-review): no Face ID, a payback-change link answered with a brand-new authenticator from any device: saved, but the split page keeps the old account until the hold ends', async () => {
     const w = await world();
+    const split = await withSplit(w);
     await w.say(OLD); await w.say('yes');
     await w.say(NEW);
+    await w.say('yes');
+    // A link for the waiting change, as the old hold line carried (forwarded or seen over a shoulder).
+    const st = w.s();
+    const url = createVerifyLink(w.deps, st, 'payee_change', { id: st.payeeChange!.id });
+    w.store.put(st);
+    const r = await w.check(tokenIn(url!), softAuthenticator());
+    expect(r).toMatchObject({ mode: 'create', body: { ok: true, wait: 'added' } });
+    expect(w.s().passkey?.creds.map((c) => c.origin)).toEqual(['risky_link']);
+    expect(last4(w.s())).toBe('4321');
+    expect((await pageAt(w, split)).body).toContain('87654321');
+    expect((await pageAt(w, split)).body).not.toContain('73190428');
+    w.later(PAYEE_CHANGE_HOLD_MS - 60_000);
+    expect((await pageAt(w, split)).body).not.toContain('73190428');
+    w.later(2 * 60_000);
+    expect((await pageAt(w, split)).body).toContain('73190428');
+    await w.app.close();
+  });
+
+  it('a young Face ID added from chat ("add face id") cannot pass a payback change: the hold runs, with no link', async () => {
+    const w = await world();
+    await w.say(OLD); await w.say('yes');
+    const add = await w.say('add face id');
+    const auth = softAuthenticator();
+    expect((await w.check(tokenIn(add[0]!.text), auth)).body.ok).toBe(true);
+    expect(w.s().passkey?.creds.map((c) => c.origin)).toEqual(['chat']);
+    await w.say(NEW);
     const yes = await w.say('yes');
-    const r = await w.check(tokenIn(yes[0]!.text), softAuthenticator());
-    expect(r).toMatchObject({ mode: 'create', body: { ok: true } });
-    expect(last4(w.s())).toBe('0428');
-    expect(w.s().passkey?.creds).toHaveLength(1);
+    expect(yes[0]!.text).toMatch(/^Your payback details were changed\. They switch over at /);
+    expect(yes[0]!.text).not.toContain('/verify/');
+    // Even a link made by hand for it is not passed by the young passkey.
+    const st = w.s();
+    const url = createVerifyLink(w.deps, st, 'payee_change', { id: st.payeeChange!.id });
+    w.store.put(st);
+    expect(await w.check(tokenIn(url!), auth)).toMatchObject({ mode: 'get', body: { ok: true, wait: 'young' } });
+    expect(last4(w.s())).toBe('4321');
+    await w.app.close();
+  });
+
+  it('a Face ID older than the hold passes at once; so does one added from the bank-link page, at once', async () => {
+    const old = await world();
+    const a = addPasskey(old, softAuthenticator(), { young: true });
+    old.later(PAYEE_CHANGE_HOLD_MS + 60_000);
+    await old.say(OLD); await old.say('yes');
+    await old.say(NEW);
+    const yes = await old.say('yes');
+    expect(await old.check(tokenIn(yes[0]!.text), a)).toMatchObject({ mode: 'get', body: { ok: true } });
+    expect(last4(old.s())).toBe('0428');
+    await old.app.close();
+
+    const w = await world();
+    const { r, userId } = await linkBack(w);
+    const auth = softAuthenticator();
+    expect((await w.check(tokenIn(r.body), auth)).body.ok).toBe(true);
+    const ada = w.store.require(userId);
+    expect(ada.passkey?.creds.map((c) => c.origin)).toEqual(['bank_link']);
+    const url = createVerifyLink(w.deps, ada, 'export', undefined);
+    w.store.put(ada);
+    expect((await w.check(tokenIn(url!), auth)).body).toEqual({ ok: true });
+    await w.app.close();
+  });
+
+  it('PROBE (final-review): "export my data" answered with a brand-new authenticator returns no download, and a young passkey returns none either', async () => {
+    const w = await world({ ...ON, DATA_VIEW_ENABLED: '1' });
+    const out = await w.say('export my data');
+    const tok = tokenIn(out.map((m) => m.text).join(' '));
+    expect(tok).not.toBe('');
+    const auth = softAuthenticator();
+    const r = await w.check(tok, auth);
+    expect(r.body).toEqual({ ok: true, wait: 'added' });
+    const again = await w.say('export my data');
+    const r2 = await w.check(tokenIn(again.map((m) => m.text).join(' ')), auth);
+    expect(r2.body).toEqual({ ok: true, wait: 'young' });
+    expect(JSON.stringify([r.body, r2.body])).not.toContain('download');
     await w.app.close();
   });
 
@@ -662,7 +737,7 @@ describe('S4 rework 1: a phone holder cannot add their own passkey to an account
     const b = softAuthenticator();
     for (const action of ['payee_change', 'private_off', 'private_on', 'export', 'dormant', 'remove_passkey'] as const) {
       const st = w.s();
-      const url = (await import('../src/lock/verifyLink')).createVerifyLink(w.deps, st, action, { id: 'x' });
+      const url = createVerifyLink(w.deps, st, action, { id: 'x' });
       w.store.put(st);
       const r = await w.check(tokenIn(url!), b);
       expect(r.mode, action).toBe('get');

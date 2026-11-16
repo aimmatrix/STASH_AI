@@ -5,9 +5,9 @@
 //   first-time details (nothing confirmed, ever)   -> applied at once, no step (nothing to steal yet)
 //   the same details again                         -> applied at once (nothing changes)
 //   a change, with Face ID                         -> one line with a /verify link; applied at once after the check, never before
-//   a change, without Face ID                      -> the hold line at once; the page offers to add Face ID (adding counts as the check
-//                                                     and applies it at once); otherwise it switches over after PAYEE_CHANGE_HOLD_MS.
-//                                                     Every split page shows the OLD details until then (split/payback.ts).
+//   a change, without a Face ID that can pass      -> the hold line at once, with NO link (final-review rework: a forwarded or seen link
+//     (none, or one newer than PASSKEY_TRUST_MS       is not proof, and a passkey added on it proves only "some phone"); it switches
+//      not from the bank-link page: lock/strength.ts) over after PAYEE_CHANGE_HOLD_MS. Every split page shows the OLD details until then.
 //   "undo change" while it waits                   -> discarded (brain/lockTurn.ts)
 //
 // "Ever" (lock.payeeSetAt): once confirmed details existed with the switch on, forgetting them ("forget my bank details") and adding new
@@ -16,7 +16,7 @@
 import { randomBytes } from 'node:crypto';
 import type { Deps, IsoTime, PayeeDetails, UserState } from '../types';
 import { passkeyOn } from './config';
-import { passkeysOf } from './passkey';
+import { hasStrongPasskey } from './strength';
 import { createVerifyLink } from './verifyLink';
 import { ensureLockHooks } from './hooks';
 import { paybackHash, savedPayback, type Payback } from '../split/payback';
@@ -70,21 +70,23 @@ export function holdPayeeChange(deps: Pick<Deps, 'clock' | 'baseUrl'>, state: Us
     return null;
   }
   const id = randomBytes(9).toString('base64url');
-  const withFaceId = passkeysOf(state).length > 0;
+  // Final-review rework (lock/strength.ts): only a passkey that can pass the check now (old enough, or from the bank-link page) skips
+  // the hold. Otherwise (none, or only a new one) the hold runs and the line carries NO link: a link alone is not proof.
+  const withFaceId = hasStrongPasskey(state, now);
   // A new change replaces any waiting one (its link stops working: the payload no longer matches).
   state.payeeChange = {
     id, at: now.toISOString() as IsoTime, base: paybackHash(savedPayback(state)),
     ...(after.payee ? { payee: after.payee } : {}), ...(after.payLinks?.length ? { payLinks: after.payLinks } : {}),
     ...(withFaceId ? {} : { until: new Date(now.getTime() + PAYEE_CHANGE_HOLD_MS).toISOString() as IsoTime }),
   };
-  ensureLockHooks();
-  const url = createVerifyLink(deps, state, 'payee_change', { id }, env);
   if (withFaceId) {
+    ensureLockHooks();
+    const url = createVerifyLink(deps, state, 'payee_change', { id }, env);
     if (url) return copy.payeeChangeVerify(url);
     delete state.payeeChange; // FAIL-SAFE: no check can be made, so nothing changes
     return copy.PAYEE_CHANGE_KEPT;
   }
-  return copy.payeeChangeHeld(localWhen(state, new Date(state.payeeChange.until!), now), url);
+  return copy.payeeChangeHeld(localWhen(state, new Date(state.payeeChange.until!), now), null);
 }
 
 /** "undo change": the waiting change and its verify link are gone. False when nothing waits. Mutates `state`. */

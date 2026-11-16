@@ -58,6 +58,8 @@ const onRemove = async (ctx: VerifiedContext): Promise<void> => {
 
 const onPayeeChange = async (ctx: VerifiedContext): Promise<void> => {
   proved(ctx);
+  // Final-review rework: only a strong check (an existing passkey, old enough or from the bank-link page) applies it; otherwise the hold runs.
+  if (ctx.how !== 'verified' || ctx.strong !== true) { ctx.deps.store.put(ctx.state); return; }
   const change = ctx.state.payeeChange;
   if (!change || change.id !== ctx.payload?.id || !applyPayeeChange(ctx.state)) { ctx.deps.store.put(ctx.state); return; }
   await notice(ctx, copy.NOTICE_PAYEE_CHANGED);
@@ -78,6 +80,7 @@ const onPrivateOn = async (ctx: VerifiedContext): Promise<void> => {
 
 const onPrivateOff = async (ctx: VerifiedContext): Promise<void> => {
   proved(ctx);
+  if (ctx.how !== 'verified' || ctx.strong !== true) { ctx.deps.store.put(ctx.state); return; } // final-review rework: a strong check only
   if (!ctx.state.lock?.privateSince) { ctx.deps.store.put(ctx.state); return; } // already off: nothing to say
   turnPrivateOff(ctx.state);
   await notice(ctx, copy.NOTICE_PRIVATE_OFF);

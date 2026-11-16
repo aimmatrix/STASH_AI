@@ -26,8 +26,8 @@ export const LOCK_UNAVAILABLE = "I can't do that just now. Try again later.";
 /** S4.3, with Face ID: replacing confirmed payback details waits for one glance on the page. */
 export const payeeChangeVerify = (url: string): string => `To change your payback details, confirm it's you: ${url}`;
 /**
- * S4.3, without Face ID: the hold line, said at once. `when` is the person's own local time ("9pm", "9:30am tomorrow"). With a link, the
- * page can add Face ID, which counts as the check and switches them over at once.
+ * S4.3, without a Face ID that can pass the check: the hold line, said at once. `when` is the person's own local time ("9pm", "9:30am
+ * tomorrow"). Final-review rework: lock/payeeChange.ts passes no link (a link alone is not proof), so the second form is the one said.
  */
 export const payeeChangeHeld = (when: string, url: string | null): string => (url
   ? `Your payback details were changed. They switch over at ${when}, or now if you confirm it's you: ${url}. Not you? Reply UNDO CHANGE.`
@@ -71,6 +71,10 @@ export const privateLocked = (url: string): string => `That's private. See it he
 export const privateLockedRest = (url: string): string => `The rest is private. See it here: ${url}`;
 /** FAIL-SAFE: a locked topic and no link could be made just now. Nothing of the answer is said. */
 export const PRIVATE_LOCKED_LATER = "That's private, and I can't open it just now. Try again later.";
+/** A question about one of their payments (it names the payer or shop and the amount): read on the page, answered here as usual. */
+export const privateQuestion = (url: string): string => `Quick one about one of your payments. See it here, then reply in this chat: ${url}`;
+/** "private mode on" while still signing up: the questions about their payments come first. */
+export const PRIVATE_AFTER_SETUP = "You can turn on private mode once you're set up.";
 
 // ---- S6.1 "what data do you have" and the export (DATA_VIEW_ENABLED=1). Owner question C1 covers the wording. Counts and dates only. ----
 
