@@ -597,7 +597,7 @@ describe('the runway hook (task 13.2) through the router', () => {
     const spentBefore = w.snap().day.spentToday;
     const out = await w.say("I've got £120 until the 15th");
     clean(out);
-    expect(out[0].text).toBe("That's about £24 a day until Sun 15 Nov (5 days).");
+    expect(out[0].text).toBe("That's about £24 a day until Sun 15 Nov (5 days). Your weekly budget stays as it is.");
     expect(txnCount(w)).toBe(n);
     expect(w.snap().day.spentToday).toBe(spentBefore);
     expect(w.s().flow).toBeUndefined();
@@ -606,9 +606,9 @@ describe('the runway hook (task 13.2) through the router', () => {
   it('flag on: a bare "£120 until Friday" / "£150 till the 15th" is a runway, not a £120 spend', async () => {
     const w = await world();
     const n = txnCount(w);
-    expect((await w.say('£120 until Friday'))[0].text).toBe("That's about £40 a day until Fri 13 Nov (3 days).");
-    expect((await w.say('£150 till the 15th'))[0].text).toBe("That's about £30 a day until Sun 15 Nov (5 days).");
-    expect((await w.say('only £60 until tomorrow'))[0].text).toBe("That's about £30 a day until Thu 12 Nov (2 days).");
+    expect((await w.say('£120 until Friday'))[0].text).toBe("That's about £40 a day until Fri 13 Nov (3 days). Your weekly budget stays as it is.");
+    expect((await w.say('£150 till the 15th'))[0].text).toBe("That's about £30 a day until Sun 15 Nov (5 days). Your weekly budget stays as it is.");
+    expect((await w.say('only £60 until tomorrow'))[0].text).toBe("That's about £30 a day until Thu 12 Nov (2 days). Your weekly budget stays as it is.");
     expect(txnCount(w)).toBe(n);
   });
 

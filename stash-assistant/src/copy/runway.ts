@@ -18,6 +18,9 @@ export function runwayDayLabel(endDay: IsoDay, today: IsoDay): string {
   return endDay.slice(0, 4) === today.slice(0, 4) ? base : `${base} ${endDay.slice(0, 4)}`;
 }
 
+/** Said after the daily amount: nothing was saved and the week's budget is as it was. */
+export const SUM_ONLY = 'Your weekly budget stays as it is.';
+
 /**
  * The one-line answer: "That's about £20 a day until Sun 15 Nov (6 days)."
  * Today counts, and so does the end day (engine/runway.ts), and the count is shown so the person can see how it was worked out. A
@@ -27,8 +30,10 @@ export function runwayLine(a: RunwayAnswer, today: IsoDay): string {
   const when = runwayDayLabel(a.endDay, today);
   if (a.days === 1) return `That's about ${money(a.perDay)} for today, ${when}.`;
   const days = plural(a.days, 'day', 'days');
-  if (a.perDay <= 0) return `That's under ${money(threshold('round_step'))} a day until ${when} (${days}).`;
-  return `That's about ${money(a.perDay)} a day until ${when} (${days}).`;
+  // Owner test, 16 Nov 2026: the next "what can I spend today" gave the usual budget with no word on the £120. It is a sum only
+  // (question 167), so the answer says so.
+  if (a.perDay <= 0) return `That's under ${money(threshold('round_step'))} a day until ${when} (${days}). ${SUM_ONLY}`;
+  return `That's about ${money(a.perDay)} a day until ${when} (${days}). ${SUM_ONLY}`;
 }
 
 /**
