@@ -31,6 +31,7 @@ import { cardNameOf, mapTrueLayerTxn, tlOwnDetails, type TlAccountRef, type TlTx
 import { refInText } from '../engine/splitMatch';
 import { distinctive } from './banks';
 import { namesInstitution } from '../engine/moves';
+import { featureOn } from '../features';
 import { ConsentError, errorBody, errorStatus, fetchJson, LinkError, SyncError, type BankProvider, type Fetch, type LinkedAccount } from './types';
 
 export interface PlaidConfig { clientId: string; secret: string; production: boolean }
@@ -221,12 +222,38 @@ export function plaidDay(t: PlaidTxn, tz: TimeZone = LONG_DAY): IsoDay {
 }
 
 /**
+ * Open item C1 (task 27.6, owner question 7; ACCOUNT_MASK_ENABLED=1 only): each account's `mask`, the last digits Plaid shows (never a
+ * full account number, so not a bank detail under task 11.2's rule). Only masks of 3 or 4 digits: a 2-digit mask would match a stranger's
+ * account one time in a hundred. Unset: [] and nothing is kept.
+ */
+export function plaidOwnMasks(accounts: readonly Pick<PlaidAccount, 'mask'>[], env: Record<string, string | undefined> = process.env): string[] {
+  if (!featureOn(env, 'ACCOUNT_MASK_ENABLED')) return [];
+  const out: string[] = [];
+  for (const a of accounts) {
+    const m = String(a.mask ?? '').trim();
+    if (/^\d{3,4}$/.test(m) && !out.includes(m)) out.push(m);
+  }
+  return out;
+}
+
+/**
+ * Open item C1: the 8-digit account number in a transfer's text ("FASTER PAYMENT TO 12345678", "TFR 20-00-00 87654321") when it ends with
+ * one of the person's own masks, else undefined. Two account numbers in the text: unsure, undefined (FAIL-SAFE: counted as before).
+ */
+export function ownNumberIn(text: string, masks: readonly string[]): string | undefined {
+  if (masks.length === 0) return undefined;
+  const numbers = text.match(/(?<!\d)\d{8}(?!\d)/g) ?? [];
+  if (numbers.length !== 1) return undefined;
+  return masks.some((m) => numbers[0].endsWith(m)) ? numbers[0] : undefined;
+}
+
+/**
  * One Plaid transaction in the engine's shape. The sign is flipped (Plaid: + is money out; Txn: + is money in). How it is read
  * (card, direct debit, refund, a person's transfer) is the TrueLayer mapper's, fed Plaid's European transaction_code as the category,
  * so the two UK providers read a payment the same way. A pending row keeps its own id as `ref`; its booked copy carries the same value
  * in pending_transaction_id, so bank/sync.ts lands them as one payment, exactly as TrueLayer's pending rows are handled.
  */
-export function mapPlaidTxn(t: PlaidTxn, ownNames: string[] = [], account?: TlAccountRef, tz: TimeZone = LONG_DAY): Txn {
+export function mapPlaidTxn(t: PlaidTxn, ownNames: string[] = [], account?: TlAccountRef, tz: TimeZone = LONG_DAY, ownMasks: readonly string[] = []): Txn {
   const primary = String(t.personal_finance_category?.primary ?? '').toUpperCase();
   const detailed = String(t.personal_finance_category?.detailed ?? '').toUpperCase();
   const code = CODE_TO_CATEGORY[String(t.transaction_code ?? '').toLowerCase()];
@@ -247,6 +274,9 @@ export function mapPlaidTxn(t: PlaidTxn, ownNames: string[] = [], account?: TlAc
   // Money out: only own names that stand as whole words (a miss leaves it counted, the safe way). Money in keeps matching a name
   // anywhere in its text, as before (review round 4: 'FROM EASYSAVER' read past 'Saver' became counted income, the unsafe way).
   const names = !mayNameOwn(t) ? [] : t.amount > 0 ? wholeWordNames(`${asTl.description ?? ''} ${asTl.merchant_name ?? ''}`, ownNames) : ownNames;
+  // Open item C1: money out by transfer, naming no person or shop, to an account number ending with one of their own masks: their own.
+  const ownNumber = t.amount > 0 && mayNameOwn(t) && !who ? ownNumberIn(asTl.description ?? '', ownMasks) : undefined;
+  if (ownNumber) names.push(ownNumber);
   const base = mapTrueLayerTxn(asTl, names, account);
   const ref = t.pending ? t.transaction_id : t.pending_transaction_id ?? undefined;
   return {
@@ -464,6 +494,7 @@ export function createPlaid(
 
         const bankName = (item?.institution_name ?? institution ?? '').trim() || 'your bank';
         const ownNames = plaidOwnNames(accounts);
+        const ownMasks = plaidOwnMasks(accounts);
         const linked: LinkedAccount[] = [];
         const refs = new Map<string, TlAccountRef>();
         for (const a of accounts) {
@@ -488,7 +519,7 @@ export function createPlaid(
         const seen = new Set<string>();
         const txns = read.rows
           .filter((t) => refs.has(t.account_id))
-          .map((t) => mapPlaidTxn(t, ownNames, refs.get(t.account_id), tz))
+          .map((t) => mapPlaidTxn(t, ownNames, refs.get(t.account_id), tz, ownMasks))
           .filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true)));
         const ends = item?.consent_expiration_time;
         return {
@@ -499,6 +530,7 @@ export function createPlaid(
           txns,
           credential: access,
           ownNames,
+          ...(ownMasks.length ? { ownMasks } : {}),
           ...(validStamp(ends) ? { consentExpiresAt: new Date(ends).toISOString() } : {}),
         };
       } catch (err) {
@@ -520,7 +552,7 @@ export function createPlaid(
       const seen = new Set<string>();
       const txns = read.rows
         .filter((t) => refs.has(t.account_id))
-        .map((t) => mapPlaidTxn(t, i.ownNames, refs.get(t.account_id), i.tz))
+        .map((t) => mapPlaidTxn(t, i.ownNames, refs.get(t.account_id), i.tz, i.ownMasks ?? []))
         .filter((t) => t.date >= i.from && t.date <= i.to)
         .filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true)));
       // BALANCE_ENABLED=1 only (i.balances): /accounts/get's cached balances, free with Transactions. /accounts/balance/get is a live

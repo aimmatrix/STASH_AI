@@ -579,7 +579,8 @@ describe('26.4 words first, photo second', () => {
     const first = await w.say('split this with Jay');
     expect(first[0].text).toMatch(/^Split £18/);
     w.later(10_000);
-    expect((await w.photoNow()).map((m) => m.text)).toEqual([CAPTION_SPLIT]);
+    // Open item A4 (harder case): the reply first lets go of the payment the words alone were read back as.
+    expect((await w.photoNow()).map((m) => m.text)).toEqual([`Not the £18 Nandos, then. ${CAPTION_SPLIT}`]);
     expect(w.s().splits ?? []).toHaveLength(0);
   });
 

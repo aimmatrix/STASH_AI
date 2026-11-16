@@ -5,7 +5,10 @@
 //  A4. Words alone get only a question; the late photo then gets just its read-back (no third message).
 //  A5. "split this with Alex" right after "no" to a receipt's split offered that receipt again.
 //  A6. "save £500 for it" named a goal after a subject the person had dropped with "never mind".
+//  B1. "£20 lunch" straight after "Roughly how much will it cost?" became the trip's cost.
 //  B2. "split £60 dinner with Jay tonight" was logged as a £60 spend.
+//  B3. Two cash logs could share an id when the clock stood still.
+//  A4 (harder case): the photo's read-back now lets go of the payment the words alone pointed at.
 // Through the real router (and server/inbound.ts receiveInbound with fake timers for A4), the image read mocked at the vision boundary.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStore } from '../src/store/store';
@@ -17,6 +20,7 @@ import { refresh } from '../src/brain/context';
 import { basketItemsReply } from '../src/brain/receiptTurn';
 import { goalNameFromBefore } from '../src/brain/topicTurn';
 import { receiveInbound, type InboundPhotos } from '../src/server/inbound';
+import { cashId } from '../src/brain/router';
 import { signUp } from './support/signUp';
 import type { Deps, OutboundMessage, VisionImage, WaitTimers } from '../src/types';
 
@@ -295,5 +299,61 @@ describe('B2. "split £60 dinner with Jay tonight"', () => {
       await w.say('no');
     }
     expect(w.spent()).toBe(before);
+  });
+});
+
+describe('A4 (harder case). the words first pointed at another payment', () => {
+  it('the late photo\'s read-back starts "Not the £4 coffee, then."', async () => {
+    on(); vi.stubEnv('PHOTO_WAIT_ENABLED', '1');
+    const w = await world();
+    await w.inText('spent £4 on coffee');
+    w.clock.set(new Date(w.clock.now().getTime() + 60_000).toISOString());
+    const t = w.inText('split this with Jay');
+    await settle();
+    w.timers.advance(8_001);
+    await t;
+    await settle();
+    expect(w.replies().at(-1)).toMatch(/^Split £4 for coffee/);
+    w.clock.set(new Date(w.clock.now().getTime() + 9_000).toISOString());
+    const p = w.inPhoto(TESCO);
+    await settle();
+    w.timers.advance(9_000);
+    await p;
+    await settle();
+    expect(w.replies().at(-1)).toBe('Not the £4 coffee, then. Got your Tesco receipt, 3 items. Split £15.20 for Tesco: £7.60 each for you and Jay. Shall I save it?');
+  });
+});
+
+describe('B1. an everyday buy right after a trip\'s cost was asked', () => {
+  it('"£20 lunch" is logged as lunch; the trip keeps no cost', async () => {
+    on(); vi.stubEnv('CONVO_TOPIC_ENABLED', '1');
+    for (const seq of [['I want to go to Dubai', 'June'], ['I want to go to Dubai', 'can I afford it']]) {
+      const w = await world();
+      const before = w.spent();
+      for (const t of seq) await w.say(t);
+      expect(await w.say('£20 lunch')).toEqual(['Got it, £20 on lunch. £12 left for today.']);
+      expect(w.spent() - before).toBe(2000);
+      expect(w.s().topic?.costMinor).toBeUndefined();
+    }
+  });
+  it('a trip\'s own parts are still its cost ("hotel £600")', async () => {
+    on(); vi.stubEnv('CONVO_TOPIC_ENABLED', '1');
+    const w = await world();
+    const before = w.spent();
+    await w.say('I want to go to Dubai');
+    await w.say('June');
+    await w.say('flights and hotel £600');
+    expect(w.s().topic?.costMinor).toBe(60000);
+    expect(w.spent()).toBe(before);
+  });
+});
+
+describe('B3. cash ids', () => {
+  it('a new log never takes an id already used, even with the clock standing still', () => {
+    const now = new Date('2026-11-09T12:00:00Z');
+    const base = `cash_${now.getTime().toString(36)}_1`;
+    const state = { txns: [{ id: base }], undo: [{ change: { kind: 'spend', txn: { id: `${base}_1` } } }] } as never;
+    expect(cashId(state, now)).toBe(`${base}_2`);
+    expect(cashId({ txns: [], undo: [] } as never, now)).toBe(`cash_${now.getTime().toString(36)}_0`);
   });
 });
