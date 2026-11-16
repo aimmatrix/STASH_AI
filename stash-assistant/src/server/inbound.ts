@@ -81,6 +81,13 @@ export function receiveInbound(
 ): Promise<void> {
   const id = i.userId ?? (i.phone ? deps.store.findByPhone(i.phone)?.profile.userId : undefined);
   if (!id) return handleOne(deps, send, i);
+  // Run 10 follow-up (PHOTO_WAIT_ENABLED=1 only): a split text held for the photo that LoopMessage delivers after it.
+  const heldText = heldTexts.get(deps.store)?.get(id);
+  if (heldText) return afterHeldText(deps, send, i, id, heldText);
+  if (textWaitMs() > 0 && !heldMap(deps.store, false)?.get(id)) {
+    const held = holdSplitText(deps, send, i, id);
+    if (held) return held;
+  }
   // Run 10 task 26.3 (PHOTO_WAIT_ENABLED=1 only; unset, photoWaitMs is 0, nothing is ever held and this is exactly as before).
   const waiting = heldMap(deps.store, false)?.get(id);
   const waitMs = photoWaitMs();
@@ -249,10 +256,117 @@ function fireHeld(store: Store, id: string, h: HeldPhoto): void {
  * (Nothing is held with PHOTO_WAIT_ENABLED unset.)
  */
 export async function flushHeldPhotos(store: Store): Promise<void> {
+  const texts = [...(heldTexts.get(store)?.entries() ?? [])].map(([id, h]) => runText(store, id, h));
   const m = heldPhotos.get(store);
-  if (!m) return;
-  const work = [...m.entries()].map(([id, h]) => runHeld(store, id, h, { ...h.input, photos: mergePhotos(h.parts) }));
-  await Promise.allSettled(work);
+  const work = m ? [...m.entries()].map(([id, h]) => runHeld(store, id, h, { ...h.input, photos: mergePhotos(h.parts) })) : [];
+  await Promise.allSettled([...texts, ...work]);
+}
+
+// ---- run 10 follow-up: words first, photo a few seconds later (live iMessage, 16 Nov 2026) --------------------------------------------
+//
+// LoopMessage delivers a typed text before the photo sent just ahead of it (the picture uploads slower). "split this with Jay" was then
+// answered on its own (about another payment, the coffee logged just before), and the photo ~9 s later was joined to it by 26.4: two
+// near-identical replies, the first about the wrong payment. With PHOTO_WAIT_ENABLED=1, a words-only split sentence that points back with
+// no amount ("split this with Jay", "split the receipt with Jay", "half this with Jay"), from a person whose pictures would be read, with
+// nothing open that it could answer (a flow, an asked question, a split question), is held for PHOTO_TEXT_WAIT_MS:
+//  - a picture-only message in that window: ONE message, the picture with those words as its caption (every caption path applies);
+//  - no picture: when the timer fires the text is handled alone, exactly as without the wait (26.4 still joins a later photo to it);
+//  - any other message: the held text is handled first, then that message, in order;
+//  - STOP, START, "delete my data": the held text is dropped (it saved nothing) and that message is handled alone.
+// The promise each webhook waits on resolves when the work its message ended up in is done. A clean shutdown handles held texts at once
+// (flushHeldPhotos). FAIL-SAFE (a user's sentence): only this one shape is held, never a split with an amount, never an answer.
+
+/** How long a split text that points back waits for its photo, in ms. OWNER QUESTION (build default 6 seconds). PHOTO_TEXT_WAIT_MS overrides. */
+export const PHOTO_TEXT_WAIT_MS = 6_000;
+/** PHOTO_TEXT_WAIT_MS from the environment is clamped to 0..this (0: no hold). */
+export const PHOTO_TEXT_WAIT_LIMIT_MS = 10_000;
+
+/** The hold in ms: 0 unless PHOTO_WAIT_ENABLED is exactly '1'; then PHOTO_TEXT_WAIT_MS from the env, clamped, else the default. */
+export function textWaitMs(env: Env = process.env): number {
+  if (env.PHOTO_WAIT_ENABLED !== '1') return 0;
+  const raw = env.PHOTO_TEXT_WAIT_MS?.trim();
+  if (!raw || !/^\d+$/.test(raw)) return PHOTO_TEXT_WAIT_MS;
+  return Math.min(PHOTO_TEXT_WAIT_LIMIT_MS, Math.max(0, Number(raw)));
+}
+
+interface HeldText {
+  deps: Deps;
+  send: Pick<Sender, 'flushHeld'>;
+  input: InboundInput;
+  timer: unknown;
+  settle: (work: Promise<void>) => void;
+  done: Promise<void>;
+}
+
+/** At most one held split text per person, per store. */
+const heldTexts = new Map<Store, Map<string, HeldText>>();
+
+function releaseText(store: Store, id: string, h: HeldText): void {
+  const m = heldTexts.get(store);
+  if (m?.get(id) === h) m.delete(id);
+  if (m && m.size === 0) heldTexts.delete(store);
+  (h.deps.timers ?? REAL_TIMERS).clear(h.timer);
+}
+
+/** Is this the one text shape that is held: a split sentence pointing back with no amount, from someone whose photo would be read? */
+function holdableSplitText(state: NonNullable<ReturnType<Store['get']>>, i: InboundInput, now: Date): boolean {
+  const text = String(i.text ?? '').trim();
+  if (!text || (i.photos && i.photos.media.length > 0) || !splitOn()) return false;
+  const s = parseSplitWords(text);
+  if (s?.kind !== 'new' || s.ref !== 'that' || s.totalMinor !== undefined) return false;
+  // Something it could be the answer to: never held (it is read now, as without the wait).
+  if (state.flow || state.splitAsk || state.questions.some((q) => q.status === 'asked')) return false;
+  return !hasHeld(state) && photosRead(state, '', now);
+}
+
+function holdSplitText(deps: Deps, send: Pick<Sender, 'flushHeld'>, i: InboundInput, id: string): Promise<void> | null {
+  const state = deps.store.get(id);
+  if (!state || !holdableSplitText(state, i, deps.clock.now())) return null;
+  const timers = deps.timers ?? REAL_TIMERS;
+  let settle: (work: Promise<void>) => void = () => {};
+  const done = new Promise<void>((resolve, reject) => { settle = (work) => { work.then(resolve, reject); }; });
+  const h: HeldText = { deps, send, input: i, timer: undefined, settle, done };
+  h.timer = timers.set(() => {
+    if (heldTexts.get(deps.store)?.get(id) !== h) return;
+    void runText(deps.store, id, h).catch(() => {});
+  }, textWaitMs());
+  let m = heldTexts.get(deps.store);
+  if (!m) { m = new Map(); heldTexts.set(deps.store, m); }
+  m.set(id, h);
+  return done;
+}
+
+/** The held text on its own, in the lane, exactly as it would have been handled without the hold. */
+function runText(store: Store, id: string, h: HeldText): Promise<void> {
+  releaseText(store, id, h);
+  const work = inLane(store, id, () => handleOne(h.deps, h.send, h.input));
+  h.settle(work);
+  return work;
+}
+
+/** The person's next message while a split text is held. */
+function afterHeldText(deps: Deps, send: Pick<Sender, 'flushHeld'>, i: InboundInput, id: string, h: HeldText): Promise<void> {
+  const store = deps.store;
+  const state = store.get(id);
+  const words = String(i.text ?? '').trim() !== '';
+  const pictures = !!i.photos && i.photos.media.length > 0;
+  // FAIL-SAFE: STOP, START, "delete my data": handled alone; the held split text (it saved nothing) is dropped.
+  if (!state || isOptOutInput(state, i.text)) {
+    releaseText(store, id, h);
+    const work = inLane(store, id, () => handleOne(deps, send, i));
+    h.settle(work);
+    return work;
+  }
+  // The photo the words were about: ONE message, the picture with those words as its caption.
+  if (pictures && !words) {
+    releaseText(store, id, h);
+    const work = inLane(store, id, () => handleOne(deps, send, { ...i, text: h.input.text }));
+    h.settle(work);
+    return work;
+  }
+  // Anything else: the held text first, then this message, in order.
+  void runText(store, id, h).catch(() => {});
+  return inLane(store, id, () => handleOne(deps, send, i));
 }
 
 /**
