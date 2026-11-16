@@ -474,3 +474,20 @@ describe('the page Plaid sends them back to', () => {
     expect((await make(false)).statusCode).toBe(404);
   });
 });
+
+describe('the payment calls\' own guard (owner answer 192, P3)', () => {
+  it('refuses every call, before the network, unless SEND_MONEY_ENABLED is exactly "1"; only the payment paths and product', async () => {
+    const { createPlaidPayments, paymentRequestProblem } = await import('../src/bank/plaidPayments');
+    let calls = 0;
+    const f = (async () => { calls += 1; return new Response('{}', { status: 200 }); }) as typeof fetch;
+    const api = createPlaidPayments({ clientId: 'c', secret: 's', production: false }, f, { SEND_MONEY_ENABLED: '0' });
+    await expect(api.createRecipient({ name: 'Jay Smith', sortCode: '404784', accountNumber: '31927729' })).rejects.toThrow(/REFUSED/);
+    expect(calls).toBe(0);
+    const on = { SEND_MONEY_ENABLED: '1' };
+    expect(paymentRequestProblem('/payment_initiation/payment/create', {}, on)).toBeNull();
+    expect(paymentRequestProblem('/transfer/create', {}, on)).toMatch(/not allowed/);
+    expect(paymentRequestProblem('/link/token/create', { products: ['transactions'] }, on)).toMatch(/product/);
+    expect(paymentRequestProblem('/link/token/create', { products: ['payment_initiation', 'transfer'] }, on)).toMatch(/product/);
+    expect(paymentRequestProblem('/link/token/create', { products: ['payment_initiation'] }, on)).toBeNull();
+  });
+});

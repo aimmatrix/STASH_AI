@@ -17,6 +17,7 @@
 // PRIVACY: the sort code, account number and holder's name go to Plaid in the body only (never a URL), and never into an error or a
 // log line: a failure carries Plaid's short error_code and the HTTP status, nothing else.
 import type { Pence } from '../types';
+import { featureOn } from '../features';
 import { plaidBase, plaidUserRef, type PlaidConfig } from './plaid';
 import { errorBody, errorStatus, fetchJson, type Fetch } from './types';
 
@@ -54,9 +55,32 @@ const codeOf = (err: unknown): string => {
 /** Pence as Plaid's amount value (pounds, two places at most): 2000 -> 20, 1250 -> 12.5. */
 export const plaidValue = (minor: Pence): number => Math.round(minor) / 100;
 
-export function createPlaidPayments(cfg: PlaidConfig, f: Fetch = fetch): PlaidPayments {
+/**
+ * The ONLY Plaid paths this module may call (owner answer 192: P3 is "Stash never moves money without your approval at your bank").
+ * They are refused, before any network call, unless SEND_MONEY_ENABLED is exactly '1', and a link token here may name no product but
+ * payment_initiation. This module has its own fetch helper, so bank/plaid.ts createPlaidPost's read-only guard does not cover it.
+ */
+export const PLAID_PAYMENT_PATHS: ReadonlySet<string> = new Set([
+  '/user/create', '/user/update', '/payment_initiation/recipient/create', '/payment_initiation/payment/create',
+  '/payment_initiation/payment/get', '/link/token/create',
+]);
+
+/** Why a payment call is refused, or null when it may go. Pure. */
+export function paymentRequestProblem(path: string, body: Record<string, unknown>, env: Record<string, string | undefined> = process.env): string | null {
+  if (!featureOn(env, 'SEND_MONEY_ENABLED')) return 'sending money is switched off';
+  if (!PLAID_PAYMENT_PATHS.has(path)) return 'Plaid path not allowed';
+  if (path === '/link/token/create') {
+    const products = body.products;
+    if (!Array.isArray(products) || products.length !== 1 || products[0] !== 'payment_initiation') return 'Plaid product not allowed';
+  }
+  return null;
+}
+
+export function createPlaidPayments(cfg: PlaidConfig, f: Fetch = fetch, env: Record<string, string | undefined> = process.env): PlaidPayments {
   const base = plaidBase(cfg);
   const post = async <T>(path: string, body: Record<string, unknown>): Promise<T> => {
+    const problem = paymentRequestProblem(path, body, env);
+    if (problem) throw new PaymentError('REFUSED');
     try {
       return await fetchJson<T>(f, `${base}${path}`, {
         method: 'POST',
