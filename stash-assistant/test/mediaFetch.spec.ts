@@ -56,6 +56,10 @@ describe('hostAllowed', () => {
     expect(hostAllowed('loopmessage', 'https://cdn.loopmessage.com/a.jpg').ok).toBe(true);
     expect(hostAllowed('loopmessage', 'https://loopmessage.com.evil.test/a.jpg')).toEqual({ ok: false, why: 'host' });
     expect(hostAllowed('loopmessage', TWILIO_URL)).toEqual({ ok: false, why: 'host' }); // per provider
+    // 16 Nov 2026: LoopMessage's attachments are on Firebase Storage (exact host only; Twilio may not use it)
+    expect(hostAllowed('loopmessage', 'https://firebasestorage.googleapis.com/v0/b/x/o/a.jpg?alt=media').ok).toBe(true);
+    expect(hostAllowed('loopmessage', 'https://firebasestorage.googleapis.com.evil.test/a.jpg')).toEqual({ ok: false, why: 'host' });
+    expect(hostAllowed('twilio', 'https://firebasestorage.googleapis.com/v0/b/x/o/a.jpg')).toEqual({ ok: false, why: 'host' });
   });
 });
 

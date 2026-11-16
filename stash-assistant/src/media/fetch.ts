@@ -30,7 +30,9 @@ export type MediaProvider = 'twilio' | 'loopmessage';
  */
 export const MEDIA_HOSTS: Record<MediaProvider, readonly string[]> = {
   twilio: ['api.twilio.com', 'media.twiliocdn.com', 'mms.twiliocdn.com'],
-  loopmessage: ['.loopmessage.com'],
+  // 16 Nov 2026 (live check): LoopMessage's attachment links are on Firebase Storage. The links only ever come from a LoopMessage webhook
+  // that passed its secret check, and no credential is sent with the fetch.
+  loopmessage: ['.loopmessage.com', 'firebasestorage.googleapis.com'],
 };
 
 /** The host that may receive the provider's credentials (no other host ever gets them). */
