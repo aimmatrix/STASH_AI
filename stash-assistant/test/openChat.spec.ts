@@ -83,3 +83,29 @@ describe('owner 15 Nov: shop names that are web addresses', () => {
     expect(out).not.toMatch(/\.COM/i);
   });
 });
+
+describe('owner 16 Nov: with two banks, each spend line names its bank', () => {
+  const today = '2026-11-15';
+  const txns = [
+    { id: 'p', date: today, amount: -1200, description: 'TESCO', type: 'card', account: 'a1', bankId: 'b2' },
+    { id: 'm', date: today, amount: -420, description: 'PRET A MANGER', type: 'card', account: 'm1' },
+    { id: 'c', date: today, amount: -300, description: 'coffee', type: 'cash_manual' },
+  ];
+  const snap = { today, plan: { weekStart: '2026-11-09' }, analysis: { txns }, day: { spentBeforeToday: 0, spentToday: 1920 } } as never;
+  const bank = { id: 'b1', provider: 'truelayer', institution: 'Monzo', accounts: [], ownNames: [], status: 'ok' };
+  const more = { id: 'b2', provider: 'plaid', institution: 'Royal Bank of Plaid', accounts: [], ownNames: [], status: 'ok' };
+
+  it('names the bank on each bank line; an untagged payment is the first bank\'s; cash gets none', async () => {
+    const { spendListReply } = await import('../src/brain/openChat');
+    const out = spendListReply('what did I spend today', { txns, bank, moreBanks: [more] } as never, snap)!;
+    expect(out).toMatch(/£12 TESCO \(Royal Bank of Plaid\)$/m);
+    expect(out).toMatch(/£4\.20 PRET A MANGER \(Monzo\)$/m);
+    expect(out).toMatch(/£3 COFFEE$/m);
+  });
+
+  it('with one bank the list is exactly as before', async () => {
+    const { spendListReply } = await import('../src/brain/openChat');
+    const one = spendListReply('what did I spend today', { txns, bank } as never, snap)!;
+    expect(one).not.toMatch(/\(Monzo\)|\(Royal Bank of Plaid\)/);
+  });
+});

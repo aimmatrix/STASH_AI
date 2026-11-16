@@ -15,6 +15,7 @@
 import type { Category, IsoDay, Pence, Snapshot, Txn, UserState } from '../types';
 import { balanceOn, featureOn } from '../features';
 import { balancesOf } from '../bank/balances';
+import { bankLabel, banksOf } from '../bank/banks';
 import { formatExact, formatMoney } from '../money';
 import { addDays, formatDayShort } from '../clock';
 import { obligationTxnIds } from '../engine/analyse';
@@ -383,6 +384,25 @@ function payLabel(x: Txn): string {
   return (merchantName(x) || x.description).replace(/\b([A-Za-z0-9-]+)\.(?:co\.uk|com|net|org|io|uk|co)\b/gi, '$1');
 }
 
+/**
+ * Owner, 16 Nov 2026 (Terra's Plaid test couldn't tell which bank a payment came from): with two or more banks linked, each line in the
+ * list ends with its bank's name, "£12.00 Tesco (Monzo)". A payment with no bankId is the first bank's (bank/banks.ts ownedBy); a cash
+ * log has no bank and gets nothing. One bank (or the multi-bank switch unset, so never more than one): null, the list is as before.
+ */
+function bankOfLine(state: UserState): ((x: Txn) => string) | null {
+  const banks = banksOf(state);
+  if (banks.length < 2) return null;
+  const byId = new Map(banks.filter((b) => b.id).map((b) => [b.id!, bankLabel(state, b)]));
+  const first = state.bank ? bankLabel(state, state.bank) : undefined;
+  const stored = new Map(state.txns.map((t) => [t.id, t.bankId]));
+  return (x) => {
+    if (x.type === 'cash_manual') return '';
+    const id = x.bankId ?? stored.get(x.id);
+    const name = (id ? byId.get(id) : first) ?? first;
+    return name && name !== 'your bank' ? ` (${name.replace(/[*_`<>]/g, ' ').replace(/\s+/g, ' ').trim()})` : '';
+  };
+}
+
 export function spendListReply(raw: string, state: UserState, snap: Snapshot): string | null {
   const t = raw.toLowerCase().replace(/[’']/g, "'");
   if (!/\b(?:list|show|what (?:are|were)|give me|all)\b.*\b(?:spen[dt]|spends|spending|payments|transactions|purchases|bought)\b|\bwhat did i (?:spend|buy)\b.*\b(?:all|everything|each)\b|\bwhat (?:did|have) i (?:spend|spent|buy|bought)(?: (?:money )?on)?\b.*\b(?:today|yesterday|this week|last week)\b/.test(t)) return null;
@@ -397,7 +417,8 @@ export function spendListReply(raw: string, state: UserState, snap: Snapshot): s
   const total = txns.reduce((sum, x) => sum - x.amount, 0);
   const byDay = new Map<IsoDay, Txn[]>();
   for (const x of [...txns].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.amount - b.amount))) (byDay.get(x.date) ?? byDay.set(x.date, []).get(x.date)!).push(x);
-  const blocks = [...byDay.entries()].map(([d, xs]) => `${formatDayShort(d)}\n${xs.slice(0, 12).map((x) => `${formatExact(-x.amount)} ${payLabel(x).replace(/[*_`<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40)}`).join('\n')}`);
+  const bankOf = bankOfLine(state);
+  const blocks = [...byDay.entries()].map(([d, xs]) => `${formatDayShort(d)}\n${xs.slice(0, 12).map((x) => `${formatExact(-x.amount)} ${payLabel(x).replace(/[*_`<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40)}${bankOf ? bankOf(x) : ''}`).join('\n')}`);
   // Owner, 15 Nov 2026: the budget reply counts everyday spending only ("£789 of £180"), this list counts everything. Say how they meet.
   const day = snap.day as Snapshot['day'] | undefined;
   const counted = !day ? null : label === 'this week' ? day.spentBeforeToday + day.spentToday : label === 'today' ? day.spentToday : null;
