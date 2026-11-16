@@ -541,6 +541,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
   const waiting = latestAsked(state, c.now, FREE_TEXT_ANSWER_MS);
   const justAsked = !waiting && !state.flow && askedJustNow(state, c.now);
   const rr = parseRules(raw, { pendingQuestion: waiting, flow: state.flow, today: snap.today, justAsked });
+  // Conversation memory (15 Nov): the one-hop ask-back. With CONVO_TOPIC_ENABLED=1 the kept subject is read first (topicStep, before
+  // dispatch); this stays as the fallback for a reply the subject does not take (review round 1: turning it off changed 34 of the 53
+  // ask-back conversations with the switch on, for no safety gain).
   if (justAsked) { const about = askedBackAbout(state); if (about) c.askedBack = about; }
   // A menu or question left from earlier cannot take "1", "yes" or "no" now: the old flow is dropped and the reply is just noted.
   // (A "same payment" question keeps its own lifetime: it ends with the user's day or a newer question, see expireSamePayment.)
@@ -762,6 +765,7 @@ const TOPIC_PASS = new Set<Intent['type']>(['unknown', 'answer', 'confirm', 'dec
 async function topicStep(c: Ctx, raw: string, rr: Rules, snap: Snapshot, waiting: boolean, owned = false): Promise<boolean> {
   if (!topicOn() || waiting || c.state.flow || c.images) return false;
   const { state } = c;
+  if (topicHandsOff(raw, state.topic, snap.today)) return false; // review round 1: spends, goals, splits, status questions go on as before
   // (`owned`: a correction of the subject's price or time, topicOwnsCorrection; the rules may read "actually £1,200" as a spend.)
   if (!owned && rr.confidence >= RULES_SURE && !TOPIC_PASS.has(rr.intent.type)) return false;
   if (hasBankDetails(raw)) return false; // never to a model, never a price: the rules answer it as before
@@ -851,10 +855,42 @@ async function topicStep(c: Ctx, raw: string, rr: Rules, snap: Snapshot, waiting
   return true;
 }
 
+/** Words that make a text its own request, never a reply about the subject: a split, a goal, saving. */
+const OWN_REQUEST = /\b(?:split|splitting|save|saving|goal|pot)\b/;
+/** Filler and correction words a pure price or time reply may carry ("actually £1,200", "sorry, £900", "make that June"). */
+const SLOT_FILLER = /\b(?:actually|sorry|i meant|meant|no|oh|ok|okay|so|well|make (?:it|that)|change (?:it|that)(?: to)?|what about|how about|and if (?:i|we) (?:went|go|going)|instead|maybe|probably|about|around|roughly|like|ish|or so|all in|in total|total|it'?s|its|it|is|will be|it'?ll be|would be|be|cost|costs|the|trip|a|an|for|in|by|of|to|on|at|this|next|weeks?|months?|days?|grand|k|quid|pounds?|naira)\b/g;
+
+/**
+ * Run 10 review round 1 (findings 1 and 2): a text the subject must leave alone, whatever time phrase or figure is in it. A spend, money
+ * held, a bill or pay (router SPEND_WORDS, HELD_MONEY, OWN_LINE), a split, a goal or saving, or anything the rules read on its own (no
+ * ask-back) as a sure request of another kind (a spend log, a goal, a status or balance question) is routed exactly as before, unless it
+ * is only a price or a time with filler or correction words ("actually £1,200": the rules read that as a spend labelled "actually").
+ * "how long would I need to save for it" stays the subject's (ASKS_SAVE, pointing at it).
+ * FAIL-SAFE (a user's sentence): when in doubt the text is NOT the subject's, so a real spend is always logged as before.
+ */
+function topicHandsOff(raw: string, topic: ConversationTopic | undefined, today: IsoDay): boolean {
+  const t = normaliseText(raw);
+  if (topic && ASKS_SAVE.test(t) && pointsAt(raw, topic, false) && !SPEND_WORDS.test(t)) return false;
+  if (SPEND_WORDS.test(t) || HELD_MONEY.test(t) || OWN_LINE.test(t) || OWN_REQUEST.test(t)) return true;
+  const plain = parseRules(raw, { today });
+  if (plain.confidence < RULES_SURE || TOPIC_PASS.has(plain.intent.type)) return false;
+  return !onlySlot(t, topic);
+}
+
+/** The text is only a price or a time (and filler or the subject's own name): nothing else is said in it. */
+function onlySlot(t: string, topic: ConversationTopic | undefined): boolean {
+  const months = /\b(?:january|february|march|april|may|june|july|august|september|october|november|december|sept|christmas|xmas|summer|spring|autumn|winter|easter)\b/g;
+  let rest = t.replace(/[£₦$€]\s?\d[\d,]*(?:\.\d+)?k?/g, ' ').replace(/\b\d[\d,]*(?:\.\d+)?\b/g, ' ').replace(months, ' ');
+  for (const w of (topic?.label ?? '').toLowerCase().split(/\s+/)) if (w.length > 2) rest = rest.replace(new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'g'), ' ');
+  rest = rest.replace(SLOT_FILLER, ' ').replace(/[^\p{L}]+/gu, ' ').trim();
+  return rest.length === 0;
+}
+
 /** A live subject that Stash's last message was about, and a reply that gives a price or a time: the subject's correction, not a spend's. */
 function topicOwnsCorrection(c: Ctx, raw: string, snap: Snapshot, waiting: boolean): boolean {
   const topic = c.state.topic;
   if (!topicOn() || !topic || waiting || c.state.flow || !topicLive(topic, c.now)) return false;
+  if (topicHandsOff(raw, topic, snap.today)) return false;
   const last = lastSent(c.state);
   if (last && last.id !== topic.outId) return false;
   const price = priceAnswer(raw);

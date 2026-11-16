@@ -526,6 +526,98 @@ describe('pure readers', () => {
   });
 });
 
+describe('review round 1: real spends, goals, splits and balance questions are never taken by a live subject', () => {
+  /** Dubai and "in March": Stash has just asked the cost. */
+  async function costAsked(w: World): Promise<void> {
+    await w.say('I want to go to Dubai');
+    expect(await w.say('in March')).toBe(topicCopy.ASK_COST);
+  }
+
+  for (const text of ['I spent £20 on lunch today', 'paid £40 for the deposit today', 'spent £20 on lunch this week', 'sorry I spent £20 on lunch today']) {
+    it(`finding 1: "${text}" after the cost question logs exactly one spend`, async () => {
+      const w = await world();
+      await costAsked(w);
+      const before = w.txns();
+      expect(await w.say(text)).not.toBe(topicCopy.ASK_COST);
+      expect(w.txns()).toBe(before + 1);
+      expect(w.st().topic?.label).toBe('Dubai trip');
+    });
+  }
+
+  it('finding 1: "I paid £400 for the Dubai flights today" after the WHEN question logs one spend', async () => {
+    const w = await world();
+    expect(await w.say('I want to go to Dubai')).toBe(topicCopy.ASK_WHEN);
+    const before = w.txns();
+    await w.say('I paid £400 for the Dubai flights today');
+    expect(w.txns()).toBe(before + 1);
+  });
+
+  it('finding 1: "I spent £400 on Dubai flights today" after the afford answer and "no" logs one spend', async () => {
+    const w = await world();
+    await dubai(w);
+    expect(await w.say('no')).toBe(topicCopy.GOAL_DECLINED);
+    const before = w.txns();
+    await w.say('I spent £400 on Dubai flights today');
+    expect(w.txns()).toBe(before + 1);
+  });
+
+  it('finding 1: a pure correction still corrects the subject ("actually £1,200", "sorry, £900", "make that June")', async () => {
+    const w = await world();
+    await dubai(w);
+    const before = w.txns();
+    expect(await w.say('actually £1,200')).toMatch(/^A £1,200 Dubai trip/);
+    expect(await w.say('sorry, £900')).toMatch(/^A £900 Dubai trip/);
+    expect(await w.say('make that June')).toMatch(/^A £900 Dubai trip in 29 weeks/);
+    expect(w.txns()).toBe(before);
+  });
+
+  it('finding 2: "save £500 for Dubai by March" after the opening starts the goal flow; the subject stays', async () => {
+    const w = await world();
+    await w.say('I want to go to Dubai');
+    const out = await w.say('save £500 for Dubai by March');
+    expect(out).not.toBe(topicCopy.ASK_COST);
+    expect(w.st().flow?.type).toBe('goal');
+    expect(w.st().topic?.label).toBe('Dubai trip');
+  });
+
+  it('finding 2: "split £60 dinner with Jay" after the cost question is offered as a split', async () => {
+    vi.stubEnv('SPLIT_ENABLED', '1');
+    const w = await world();
+    await costAsked(w);
+    const out = await w.say('split £60 dinner with Jay');
+    expect(out).toMatch(/^Split £60 for dinner: £30 each/);
+    expect(w.st().topic?.costMinor).toBeUndefined();
+  });
+
+  it('finding 2: "split £60 dinner with Jay tonight" after the cost question is answered exactly as with the switch off, never as the trip', async () => {
+    // (With the switch off the split reader does not take "… tonight" and the rules log it: a split-parser gap outside task 28.)
+    vi.unstubAllEnvs(); vi.stubEnv('SPLIT_ENABLED', '1');
+    const off = await world();
+    await off.deps.send(off.userId, 'reply', topicCopy.ASK_COST);
+    const usual = await off.say('split £60 dinner with Jay tonight');
+    vi.stubEnv('CONVO_TOPIC_ENABLED', '1'); vi.stubEnv('OPEN_CHAT_ENABLED', '1');
+    const w = await world();
+    await costAsked(w);
+    const out = await w.say('split £60 dinner with Jay tonight');
+    expect(out).toBe(usual);
+    expect(out).not.toMatch(/Dubai/);
+    expect(w.st().topic?.costMinor).toBeUndefined();
+  });
+
+  for (const text of ['what can I spend today', 'what can I spend tomorrow', 'how much have I spent this week']) {
+    it(`finding 2: "${text}" after the cost question gets its usual answer`, async () => {
+      vi.unstubAllEnvs();
+      const off = await world();
+      const usual = await off.say(text);
+      vi.stubEnv('CONVO_TOPIC_ENABLED', '1'); vi.stubEnv('OPEN_CHAT_ENABLED', '1');
+      const w = await world();
+      await costAsked(w);
+      expect(await w.say(text)).toBe(usual);
+      expect(w.st().topic?.label).toBe('Dubai trip');
+    });
+  }
+});
+
 describe('28.5 the Dubai conversations in scripts/eval-replies.ts (offline, fake model; the live run is the orchestrator\'s)', () => {
   it('every conversation runs through the router and the three hops end on the trip\'s answer', async () => {
     const lines = await runDubaiConversations(askingModel());
