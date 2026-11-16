@@ -6,7 +6,7 @@
   var token = (location.pathname.split('/')[2] || '');
   var go = document.getElementById('go');
   var lead = document.getElementById('lead');
-  var MSGS = ['msg-done', 'msg-tip-whatsapp', 'msg-tip-imessage', 'msg-failed', 'msg-nosupport', 'msg-unavailable', 'msg-full', 'msg-error', 'msg-dead', 'msg-busy', 'msg-reveal'];
+  var MSGS = ['msg-done', 'msg-tip-whatsapp', 'msg-tip-imessage', 'msg-failed', 'msg-nosupport', 'msg-unavailable', 'msg-full', 'msg-error', 'msg-dead', 'msg-busy', 'msg-reveal', 'msg-export', 'msg-export-limit'];
 
   function show(id) {
     for (var i = 0; i < MSGS.length; i++) {
@@ -30,6 +30,16 @@
       box.appendChild(p);
     });
     finish('msg-reveal');
+  }
+  // Security S6.1: an export check passed. The file came in this answer only; it is offered as one download (the person taps it), made
+  // in the page from the text it was sent as (a Blob): nothing is stored and nothing is fetched again.
+  function download(file) {
+    var a = document.getElementById('export-link');
+    if (!a || !file || typeof file.json !== 'string' || !window.Blob || !window.URL || typeof URL.createObjectURL !== 'function') return finish('msg-error');
+    var url = URL.createObjectURL(new Blob([file.json], { type: 'application/json' }));
+    a.setAttribute('href', url);
+    if (typeof file.name === 'string' && /^[A-Za-z0-9._-]{1,80}$/.test(file.name)) a.setAttribute('download', file.name);
+    finish('msg-export');
   }
   function retry(id) {
     show(id);
@@ -137,6 +147,8 @@
           if (res.status === 429) return retry('msg-busy');
           // S4.2: Face ID added from an "add" link: the one tip line for their app instead of the plain done line.
           if (res.body.ok === true && typeof res.body.reveal === 'string') return reveal(res.body.reveal);
+          if (res.body.ok === true && res.body.download) return download(res.body.download);
+          if (res.body.error === 'limit') return finish('msg-export-limit');
           if (res.body.ok === true) return finish(res.body.tip === 'imessage' ? 'msg-tip-imessage' : res.body.tip === 'whatsapp' ? 'msg-tip-whatsapp' : 'msg-done');
           if (res.body.error === 'server') return finish('msg-error');
           return retry('msg-failed');

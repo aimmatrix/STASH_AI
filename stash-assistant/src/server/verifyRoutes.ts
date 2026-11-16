@@ -2,7 +2,8 @@
 //   GET  /verify/:token          -> "Confirm it's you" and one button. Nothing about the person is on it; the same bytes for every live token.
 //   POST /verify/:token/options  -> the options for navigator.credentials.create (adding one) or .get (using one), with a fresh challenge
 //   POST /verify/:token/result   -> the browser's answer, checked (lock/passkey.ts); on success the link is used up and the action's
-//                                   onVerified hooks run (lock/verifyLink.ts)
+//                                   onVerified hooks run (lock/verifyLink.ts); an 'export' link (S6.1, DATA_VIEW_ENABLED=1) answers with
+//                                   the one JSON download (lock/export.ts deliverExport)
 // The page's script is the static file web/verify.js, served same-origin under /assets/ (no inline script). Registered from
 // registerLinkRoutes (server/linkRoutes.ts), so it sits wherever the other link pages are, in production and in the tests.
 //
@@ -27,6 +28,8 @@ import { createPasskeyFactor, passkeysOf } from '../lock/passkey';
 import { consumeVerifyLink, findByVerifyToken, noteVerifyFailure, runVerifiedHooks } from '../lock/verifyLink';
 import * as copy from '../copy/verify';
 import { revealTextOf } from '../lock/privateMode';
+import { dataViewOn, deliverExport } from '../lock/export';
+import * as sec from '../copy/security';
 import { channelOf } from '../transport';
 import { hashSource, verifyPageHeaders } from './pageHeaders';
 import { noteDormantVerifyFailure, securityCounters, watchKeyOf } from './securityCounters';
@@ -58,8 +61,11 @@ function shell(title: string, body: string, script: boolean): string {
 <style>${STYLE}</style></head><body><main><div class="card">${body}</div></main>${script ? '<script src="/assets/verify.js" defer></script>' : ''}</body></html>`;
 }
 
-/** The page for every live token: the same bytes for everyone (no name, no action, no figure). */
-export function renderVerifyPage(): string {
+/**
+ * The page for every live token: the same bytes for everyone (no name, no action, no figure). `withExport` (DATA_VIEW_ENABLED=1, S6.1)
+ * adds the hidden download block the script fills after an export check passes; unset, the page is exactly as before.
+ */
+export function renderVerifyPage(withExport = false): string {
   const line = (id: string, text: string) => `<p id="${id}" hidden>${esc(text)}</p>`;
   return shell(copy.VERIFY_PAGE_TITLE, `<h1>${esc(copy.VERIFY_PAGE_TITLE)}</h1>
 <p id="lead">${esc(copy.VERIFY_LEAD)}</p>
@@ -74,7 +80,9 @@ ${line('msg-error', copy.VERIFY_ERROR)}
 ${line('msg-dead', `${copy.VERIFY_DEAD_TITLE}. ${copy.VERIFY_DEAD_BODY}`)}
 ${line('msg-busy', `${copy.VERIFY_BUSY_TITLE}. ${copy.VERIFY_BUSY_BODY}`)}
 <div id="msg-reveal" hidden></div>
-<noscript><p>${esc(copy.VERIFY_NOSCRIPT)}</p></noscript>
+${withExport ? `<div id="msg-export" hidden><p>${esc(sec.EXPORT_PAGE_READY)}</p><a class="btn" id="export-link" href="#" download="stash-data.json">${esc(sec.EXPORT_PAGE_BUTTON)}</a></div>
+${line('msg-export-limit', sec.EXPORT_PAGE_LIMIT)}
+` : ''}<noscript><p>${esc(copy.VERIFY_NOSCRIPT)}</p></noscript>
 <button class="btn" id="go" type="button">${esc(copy.VERIFY_BUTTON)}</button>`, true);
 }
 
@@ -153,7 +161,7 @@ export function registerVerifyRoutes(app: FastifyInstance, o: VerifyRoutesOption
     takenElsewhere: (id) => deps.store.list().some((s) => s.profile.userId !== userId && (s.passkey?.creds ?? []).some((c) => c.id === id)),
   });
 
-  const page = renderVerifyPage();
+  const page = renderVerifyPage(dataViewOn(env));
   const dead = renderVerifyDead();
 
   app.get<{ Params: { token: string } }>('/verify/:token', { onRequest: limited }, async (req, reply) => {
@@ -217,6 +225,16 @@ export function registerVerifyRoutes(app: FastifyInstance, o: VerifyRoutesOption
     }
     // S4.2: after adding Face ID from an "add" link the page shows the one tip line for their app (said only once the check passed).
     if (link.action === 'enrol') return json(reply, 200, { ok: true, tip: channelOf(state) === 'imessage' ? 'imessage' : 'whatsapp' });
+    // S6.1 (DATA_VIEW_ENABLED=1): the one download, in this answer only: never stored, never sent in chat, never logged.
+    if (link.action === 'export' && dataViewOn(env)) {
+      try {
+        const out = await deliverExport(deps, state, env);
+        return json(reply, 200, out.ok ? { ok: true, download: out.file } : { ok: false, error: out.why });
+      } catch (err) {
+        log(`export failed (${errorName(err)})`);
+        return json(reply, 200, { ok: false, error: 'server' });
+      }
+    }
     // S4.4: a locked topic's answer, sealed in the (now used up) link, is shown on the page only now that the check passed. Never logged.
     const reveal = revealTextOf(link);
     return json(reply, 200, reveal ? { ok: true, reveal } : { ok: true });

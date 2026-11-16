@@ -1554,3 +1554,14 @@ export interface UserState {
   /** Security run S4.2 / S4.3 / S4.5 (PASSKEY_ENABLED=1 or DORMANT_GUARD=1 only). */
   lock?: LockState;
 }
+
+// (declaration merging: security run S6.1 / S6.3; written only with DATA_VIEW_ENABLED=1 / SCAM_GUARD_ENABLED=1, never with them unset)
+export interface LockState {
+  /** S6.1: when each export was handed over (lock/export.ts), newest last; only the last 24 hours are kept (EXPORTS_PER_DAY). */
+  exportsAt?: IsoTime[];
+}
+
+export interface UserFlags {
+  /** S6.3: the person's local day the scam warning line went, and how many went that day (brain/scamGuard.ts, SCAM_LINE_PER_DAY). */
+  scamLine?: { day: IsoDay; count: number };
+}

@@ -30,6 +30,9 @@ export const EXTRA_SWITCHES = [
                             // S4.2 / S4.3: "add face id", "remove face id", "undo change", the payback-change check and hold, /protect/later
                             // S4.4: "private mode on / off", locked topics behind a reveal link (the sweep's own S4.4 block: B in private mode)
   'DORMANT_GUARD',          // security S4.5: a number that went quiet gets only the verify line (the sweep's own S4.5 block: A holds B's number)
+  'DATA_VIEW_ENABLED',      // security S6.1: "what data do you have", "export my data" (the sweep's own S6.1 block: A's export holds nothing of B)
+  'SAFETY_ANSWERS_ENABLED', // security S6.2: the fixed safety answers
+  'SCAM_GUARD_ENABLED',     // security S6.3: the scam warning line on the reply
   // PROVIDER_GUARD (security S2.1) is deliberately NOT here: on with no CONFIRMED_PROVIDERS it would stop every model and Parallel call,
   // and the sweep would then find nothing for want of looking. test/providerGuard.spec.ts covers it.
 ] as const;
@@ -142,6 +145,12 @@ export const SWEEP_COMMANDS: Record<string, string[]> = {
   'private mode and locked topics (privateTurn.ts, security S4.4)': [
     'private mode on', 'private mode off', 'turn on private mode', "what's my balance", 'my banks', 'how did you work that out',
     'list everything I spent this week', 'what was my biggest purchase this month', 'ok', 'send it',
+  ],
+  'what data, the export, safety answers, scam line (dataTurn.ts, safetyTurn.ts, scamGuard.ts, security S6)': [
+    'what data do you have', 'what data do you have on me', 'export my data', 'can I have a copy of my data',
+    'can you move my money', 'is my data safe', 'who can see my data', 'do you train ai on my data', 'is this really stash', 'are you a scam',
+    'my bank told me to move my money to a safe account', 'they asked me to buy gift cards', 'someone asked for my code',
+    'I have to pay a fee to release my parcel', 'the police called and I need to pay', 'I keep my savings in a safe account at Monzo',
   ],
   'stop and delete, not confirmed (stop.ts)': ['delete my data', 'no', 'STOP', 'START'],
 };

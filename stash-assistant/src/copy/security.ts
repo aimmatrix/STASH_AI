@@ -67,3 +67,60 @@ export const privateLocked = (url: string): string => `That's private. See it he
 export const privateLockedRest = (url: string): string => `The rest is private. See it here: ${url}`;
 /** FAIL-SAFE: a locked topic and no link could be made just now. Nothing of the answer is said. */
 export const PRIVATE_LOCKED_LATER = "That's private, and I can't open it just now. Try again later.";
+
+// ---- S6.1 "what data do you have" and the export (DATA_VIEW_ENABLED=1). Owner question C1 covers the wording. Counts and dates only. ----
+
+/** One part of the summary (an item of the list it gives). `when` is a short date in the person's own zone ("3 Oct"). */
+export const dataMessages = (count: number, when: string | null): string =>
+  (count === 0 ? 'no messages yet' : `${count} message${count === 1 ? '' : 's'}${when ? ` since ${when}` : ''}`);
+export const dataBankPayments = (count: number, when: string | null): string =>
+  `${count} bank payment${count === 1 ? '' : 's'}${when ? ` from ${when}` : ''}`;
+export const dataCashLogs = (count: number): string => `${count} spend${count === 1 ? '' : 's'} you logged yourself`;
+export const dataRemembered = (count: number): string => `${count} thing${count === 1 ? '' : 's'} you've told me to remember`;
+export const dataGoals = (count: number, plan: boolean): string => {
+  const goals = count === 0 ? '' : `${count === 1 ? 'your goal' : `${count} goals`}`;
+  if (goals && plan) return `${goals} and your plan`;
+  return goals || (plan ? 'your plan' : '');
+};
+export const DATA_PAYBACK = 'your payback details';
+export const dataSplits = (count: number): string => `${count} split${count === 1 ? '' : 's'}`;
+export const dataBanks = (count: number): string => (count === 0 ? 'no bank linked' : count === 1 ? 'a bank linked' : `${count} banks linked`);
+
+/** The summary: the kinds of data held, then how to delete and how to disconnect the bank (and how to get a copy, when it can be had). */
+export function dataSummary(parts: string[], o: { removeBank: boolean; hasBank: boolean; export: boolean }): string {
+  const list = ['your name and number', ...parts.filter(Boolean)];
+  const items = list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}` : list[0];
+  const lines = [`Here's what I keep: ${items}. Never sold, and only you can see it.`];
+  if (o.export) lines.push('For a copy, text EXPORT MY DATA.');
+  lines.push(o.hasBank
+    ? `To delete it all, text DELETE MY DATA. ${o.removeBank ? 'To disconnect your bank, text REMOVE BANK.' : 'To disconnect your bank, remove Stash in your banking app.'}`
+    : 'To delete it all, text DELETE MY DATA.');
+  return lines.join('\n');
+}
+
+/** "export my data": a risky action (S4.3), so a check first; the page then offers the one download. */
+export const exportLink = (url: string): string => `To get a copy of your data, confirm it's you: ${url}`;
+/** EXPORTS_PER_DAY reached. */
+export const EXPORT_LIMIT = "You've had a copy of your data twice today. Try again tomorrow.";
+/** S6.4: an export was made (sent at once as the reply to their own check). */
+export const NOTICE_EXPORTED = 'A copy of your data was downloaded. Not you? Reply HELP.';
+/** The verify page, after the check passed: the one download. */
+export const EXPORT_PAGE_READY = 'Your data is ready.';
+export const EXPORT_PAGE_BUTTON = 'Download your data';
+export const EXPORT_PAGE_LIMIT = "You've had a copy of your data twice today. Try again tomorrow.";
+
+// ---- S6.2 straight answers about safety (SAFETY_ANSWERS_ENABLED=1). Owner question C1, the brief's default wording. ----
+// The secret line (a card number, password, PIN or code typed in chat) is SECRET_REPLY above (S2.2): reused, not repeated.
+
+export const SAFETY_MOVE_MONEY = "No. I can only read your bank, never move money. Your bank's own consent screen says the same.";
+export const SAFETY_DATA_SAFE = "Only you. It's encrypted, never sold, and you can delete it any time by texting DELETE MY DATA.";
+/** Sent only while it is true (brain/safetyTurn.ts trainingLineTrue): PROVIDER_GUARD=1 and every callable provider confirmed. */
+export const SAFETY_AI_TRAINING = "No. Your messages and bank data aren't used to train AI.";
+export const SAFETY_REALLY_STASH = "Yes, this is Stash. I'll never ask for a card number, password, PIN or code, and never ask you to move money.";
+
+// ---- S6.3 the scam warning (SCAM_GUARD_ENABLED=1): one line added to the normal reply, at most SCAM_LINE_PER_DAY a day. ----
+export const SCAM_LINE = "That sounds like a common scam. A real bank never asks you to move money to a 'safe account'. Call the number on the back of your card.";
+
+// ---- S6.4 (PASSKEY_ENABLED=1): the bank notices ride on the bank's own confirmation (it already names what happened). ----
+/** Added as its own line to "Monzo is linked too." / "Done, Monzo is disconnected." (the reply to their own action, never a new message). */
+export const NOTICE_NOT_YOU = 'Not you? Reply HELP.';

@@ -8,6 +8,8 @@
 //   private_on     -> S4.4: private mode on (a passkey used, or one added on the spot: S4.3 "adding it counts"), then the notice
 //   private_off    -> S4.4: private mode off (a risky action; the page USES a passkey whenever the person has one), then the notice
 //   reveal         -> S4.4: nothing to change: the route shows the sealed answer on the page (lock/privateMode.ts revealTextOf)
+//   export         -> S6.1: the person is proved; the route then hands over the one file and sends the notice (lock/export.ts
+//                     deliverExport), so the file goes only in the page's own answer
 //
 // ensureLockHooks registers them; calling it again changes nothing (onVerified keeps each hook once). Every link maker in this run
 // calls it before making a link, and server/linkRoutes.ts calls it at start-up, so a link can never pass with no hook behind it.
@@ -18,6 +20,7 @@ import { onVerified, type VerifiedContext } from './verifyLink';
 import { applyPayeeChange } from '../split/payback';
 import { endDormancy } from './dormant';
 import { turnPrivateOff, turnPrivateOn } from './privateMode';
+import { dataViewOn } from './export';
 import * as copy from '../copy/security';
 
 /** A passkey was USED (not added): the person's proof time, for S4.5. Mutates `state`. */
@@ -79,6 +82,11 @@ const onReveal = async (ctx: VerifiedContext): Promise<void> => {
   ctx.deps.store.put(ctx.state);
 };
 
+const onExport = async (ctx: VerifiedContext): Promise<void> => {
+  if (dataViewOn()) proved(ctx); // DATA_VIEW_ENABLED unset: as before S6.1 (no export link is made then; one made by hand changes nothing)
+  ctx.deps.store.put(ctx.state);
+};
+
 /** Registers this run's hooks (idempotent). */
 export function ensureLockHooks(): void {
   onVerified('enrol', onEnrol);
@@ -88,4 +96,5 @@ export function ensureLockHooks(): void {
   onVerified('private_on', onPrivateOn);
   onVerified('private_off', onPrivateOff);
   onVerified('reveal', onReveal);
+  onVerified('export', onExport);
 }

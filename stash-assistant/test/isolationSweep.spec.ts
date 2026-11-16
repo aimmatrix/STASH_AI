@@ -38,6 +38,8 @@ import { enrol, startEnrol } from '../src/lock/passkey';
 import { createVerifyLink } from '../src/lock/verifyLink';
 import { DORMANT_DAYS, isDormant } from '../src/lock/dormant';
 import { privateModeOn } from '../src/lock/privateMode';
+import { buildExport } from '../src/lock/export';
+import { banksOf } from '../src/bank/banks';
 import { help } from '../src/copy/replies';
 import { SECRET_REPLY } from '../src/copy/security';
 import { softAuthenticator } from './helpers/softAuthenticator';
@@ -886,6 +888,29 @@ describe('S4.5 isolation sweep: A as the new holder of B\'s dormant number', () 
       expect(msg.text, msg.text).toMatch(/^It's been a while\. Confirm it's you to carry on: https:\/\/stash\.test\/verify\/[A-Za-z0-9_-]+$/);
     }
     expect(S('B').lock?.dormantSince).toBeTruthy();
+  });
+});
+
+// Security S6.1 (DATA_VIEW_ENABLED=1): A's export, after the whole sweep (A's record is at its fullest here), holds nothing of B and none of
+// A's own tokens, bank credential, passkey data or internal ids. B's canaries A typed ITSELF are A's own words (the probes name B on
+// purpose) and are skipped, as for A's thread above.
+describe('S6.1 isolation sweep: A\'s export', () => {
+  it('A\'s export holds none of B\'s canaries and none of A\'s tokens, credential, passkey data, ids or hashes', () => {
+    const a = S('A');
+    const file = JSON.stringify(buildExport(a, { now: deps.clock.now(), baseUrl: BASE }));
+    expect(file).toContain(A.name); // it is A's record (so the search below looks at something real)
+    const notTyped = bAll.filter((c) => !typedByA.has(c.toLowerCase()));
+    expect(findCanaries('export', 'A', file, notTyped)).toEqual([]);
+    const own = [
+      ...tokensOf(a).all, a.profile.userId, A.access, A.item,
+      ...banksOf(a).flatMap((b) => [b.credential, b.relinkToken, b.id]),
+      a.passkey?.userHandle, a.passkey?.challenge?.value,
+      ...(a.verifyLinks ?? []).map((l) => l.token),
+    ].filter((v): v is string => typeof v === 'string' && v.length >= 4);
+    expect(own.length).toBeGreaterThan(3);
+    expect(findCanaries('export', 'A own secret', file, own)).toEqual([]);
+    expect(file).not.toMatch(/\/verify\/|\/link\/|\/pay\/|\/s\/[A-Za-z0-9_-]{6,}/);
+    expect(file).not.toMatch(/"(?:credential|token|userHandle|publicKey|challenge|payload|privateHeld|base|userId|id)"\s*:/);
   });
 });
 

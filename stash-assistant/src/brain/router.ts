@@ -67,6 +67,9 @@ import { secretTurn } from './secretTurn';
 import { dormantTurn } from './dormantTurn';
 import { lockTurn } from './lockTurn';
 import { privateTurn } from './privateTurn';
+import { dataTurn } from './dataTurn';
+import { safetyTurn } from './safetyTurn';
+import { noteScamLine, scamLineFor } from './scamGuard';
 import { privateModeOn, revealLine, type ReplyLock } from '../lock/privateMode';
 import { asParagraphs, billsMonthReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
@@ -138,6 +141,8 @@ interface Ctx {
    * turn that produced it (sayLocked). say() uses it once: in private mode the message is sealed behind a verify link; otherwise ignored.
    */
   locked?: ReplyLock;
+  /** Security S6.3 (SCAM_GUARD_ENABLED=1): the warning line, added by say() to the first message of this turn it fits on (never its own message). */
+  scam?: string;
 }
 
 /** Run 8 task 18.1: the answers that state Stash's figures from the bank (the day, the week, the bills, how it was worked out). */
@@ -235,6 +240,9 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   if (await dormantTurn(state, raw, { deps, now: c.now, say: sayIt, removed: () => { c.removed = true; } })) return; // security S4.5 (DORMANT_GUARD=1 only)
   if (await privateTurn(state, raw, { deps, now: c.now, say: sayIt })) return; // security S4.4 (PASSKEY_ENABLED=1 only): release, private mode on/off
   if (await lockTurn(state, raw, { deps, now: c.now, say: sayIt })) return; // security S4.2 / S4.3 (PASSKEY_ENABLED=1 only)
+  if (await dataTurn(state, raw, { deps, now: c.now, say: sayIt })) return; // security S6.1 (DATA_VIEW_ENABLED=1 only): what data, export
+  if (await safetyTurn(raw, sayIt)) return; // security S6.2 (SAFETY_ANSWERS_ENABLED=1 only): straight answers about safety
+  c.scam = scamLineFor(state, raw, c.now) ?? undefined; // security S6.3 (SCAM_GUARD_ENABLED=1 only; unset, always undefined)
   // A split question ("Who are you splitting the £90 with?") is answered by the very next message only, and only through splitTurn:
   // taken off here and put back just before splitTurn, so a message answered earlier (cancel, undo, billing, a flow) retires it.
   c.splitAsk = state.splitAsk;
@@ -347,6 +355,12 @@ async function say(c: Ctx, kind: OutboundKind, text: string): Promise<void> {
   if (c.asOf && c.figures && kind === 'reply' && givesFigure(out) && `${out}\n${asOfLine(c.asOf)}`.length <= limitFor(kind)) {
     out = `${out}\n${asOfLine(c.asOf)}`;
     c.asOf = undefined;
+  }
+  // Security S6.3 (SCAM_GUARD_ENABLED=1): the warning rides the first message of the turn it fits on; none fits -> it is not said.
+  if (c.scam && `${out}\n${c.scam}`.length <= limitFor(kind)) {
+    out = `${out}\n${c.scam}`;
+    c.scam = undefined;
+    noteScamLine(c.state, c.now);
   }
   c.sent.push(await c.deps.send(c.userId, kind, out));
 }
