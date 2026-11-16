@@ -441,6 +441,11 @@ describe('undo', () => {
 
   it('a rebuilt plan: undo puts the earlier one back exactly', async () => {
     const w = await savePlanWorld();
+    // (16 Nov 2026: a rebuild equal to the saved plan is shown as saved and not re-saved, so the saved one is made to differ first)
+    const st0 = w.s();
+    st0.categoryPlan!.targets[0].weeklyMinor -= 100;
+    st0.categoryPlan!.targets[st0.categoryPlan!.targets.length - 1].weeklyMinor += 100;
+    w.store.put(st0);
     const first = structuredClone(w.s().categoryPlan!);
     await w.say('spent £30 on groceries');
     w.clock.set(londonAt('2026-11-12', '12:00').toISOString()); // a day on: built day differs
@@ -807,5 +812,25 @@ describe('finding 2: a week whose figure is not the plan\'s scales every target 
     const food = week.targets.find((t) => t.category === 'Food')!.weeklyMinor;
     expect(food).not.toBe(5200);
     expect((await w.say("how's food"))[0].text).toBe(gbp(() => planCopy.categoryStatus({ category: 'Food', spent: 0, limit: food })));
+  });
+});
+
+describe('owner test, 16 Nov 2026: Other is never a named line; a saved budget is shown as saved', () => {
+  it('"Other" is folded into Everything else', () => {
+    const plan = { weeklyFigure: 63000, currency: 'GBP', builtDay: '2026-11-16', basis: { weeks: 12 }, status: 'ready', spareMinor: 6900,
+      targets: [{ category: 'Other', weeklyMinor: 24200 }, { category: 'Food', weeklyMinor: 9400 }, { category: 'Shopping', weeklyMinor: 5900 },
+        { category: 'Transport', weeklyMinor: 4000 }, { category: 'Everything else', weeklyMinor: 19500 }] } as never;
+    const shown = readBackPlan(plan);
+    expect(shown.targets.map((t) => t.category)).toEqual(['Food', 'Shopping', 'Transport', 'Everything else']);
+    expect(shown.targets.reduce((sum, t) => sum + t.weeklyMinor, 0)).toBe(63000);
+  });
+
+  it('asking again with the same budget saved shows it as saved, with no "Use this?"', async () => {
+    const w = await savePlanWorld();
+    const out = await w.say('where should my money go');
+    expect(out[0].text).toMatch(/^Your £\d+ week by category, as saved:/);
+    expect(out[0].text).toMatch(/nothing to change\.$/);
+    expect(out[0].text).not.toMatch(/Use this/);
+    expect(w.s().flow).toBeUndefined();
   });
 });

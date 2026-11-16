@@ -244,8 +244,17 @@ async function buildTurn(state: UserState, ctx: PlanTurnCtx): Promise<boolean> {
   // Rework 12.2 (finding 3): what is read back is exactly what a yes saves: the top named targets and one "Everything else".
   // Run 8, question 177: with this week's income and bills, so a later rebuild reason compares like with like.
   const shown = withIncomeAndBills(readBackPlan(plan), snap);
+  // Owner test, 16 Nov 2026: asked again with a budget already saved. The same budget is shown as saved (no "Use this?"); a different
+  // one is offered as a replacement, said so.
+  const saved = state.categoryPlan;
+  const sameAsSaved = !!saved && saved.weeklyFigure === shown.weeklyFigure && saved.targets.length === shown.targets.length
+    && saved.targets.every((t, i) => t.category === shown.targets[i].category && t.weeklyMinor === shown.targets[i].weeklyMinor);
+  if (saved && sameAsSaved) {
+    await ctx.say('reply', planCopy.planProposal(proposalLines(saved), 'saved'));
+    return true;
+  }
   state.flow = { type: 'plan_build', proposal: structuredClone(shown), at: ctx.now.toISOString() };
-  await ctx.say('question', planCopy.planProposal(proposalLines(shown)));
+  await ctx.say('question', planCopy.planProposal(proposalLines(shown), saved ? 'replace' : undefined));
   return true;
 }
 
@@ -255,7 +264,9 @@ async function buildTurn(state: UserState, ctx: PlanTurnCtx): Promise<boolean> {
  * targets still sum to the weekly figure exactly. A category without a target of its own is then counted in everything else.
  */
 export function readBackPlan(plan: CategoryPlan): CategoryPlan {
-  const top = plan.targets.filter((t) => t.category !== EVERYTHING_ELSE).slice(0, PLAN_TOP_CATEGORIES);
+  // Owner test, 16 Nov 2026: "Other" beside "Everything else" read as the same thing twice. Spending with no category of its own is
+  // part of everything else, never a named line.
+  const top = plan.targets.filter((t) => t.category !== EVERYTHING_ELSE && t.category !== 'Other').slice(0, PLAN_TOP_CATEGORIES);
   const folded = plan.targets.filter((t) => !top.includes(t));
   const rest = plan.weeklyFigure - top.reduce((s, t) => s + t.weeklyMinor, 0);
   const baseline = folded.reduce((s, t) => s + (t.baselineMinor ?? 0), 0);
@@ -274,7 +285,7 @@ export function withIncomeAndBills(plan: CategoryPlan, snap: Pick<Snapshot, 'pla
 
 /** The read-back's figures: the top named targets as they are, and everything else as the rest of the weekly figure (spare named). */
 export function proposalLines(plan: CategoryPlan): Parameters<typeof planCopy.planProposal>[0] {
-  const named = plan.targets.filter((t) => t.category !== EVERYTHING_ELSE);
+  const named = plan.targets.filter((t) => t.category !== EVERYTHING_ELSE && t.category !== 'Other');
   const top = named.slice(0, PLAN_TOP_CATEGORIES).map((t) => ({ category: t.category, amount: t.weeklyMinor }));
   const rest = plan.targets.filter((t) => !top.some((x) => x.category === t.category)).reduce((s, t) => s + t.weeklyMinor, 0);
   return {
