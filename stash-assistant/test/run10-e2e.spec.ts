@@ -225,12 +225,11 @@ async function dubaiThenReceipt(w: Awaited<ReturnType<typeof world>>): Promise<v
 }
 
 describe('journey 3: the Dubai subject with a receipt photo in the middle', () => {
-  // DEFECT (found by this journey, not fixed: tests only). While the receipt's "Add this £15.20…?" waits (flow receipt_log), the open flow
-  // wins over the subject (router.ts topicStep returns false when state.flow is set, task 28.1's "an open flow always wins"), so
-  // "about £1000" does not fill the Dubai trip's cost. The receipt question is dropped and the reply is the "Did you mean one of these?
-  // 1 Log £1,000 you spent 2 What you can spend today" menu: nothing is logged yet, but one tap ("1") logs the trip's price as spending.
-  // With the receipt question answered first ("no"), the cost fills (journey 3b). Expected per the Phase 29 brief: the cost fills.
-  it.fails('"I want to go to Dubai" -> "in March" -> a receipt photo (answered as a receipt) -> "about £1000" still fills the cost; nothing logged from it', async () => {
+  // Fixed (run 10, after review): while the receipt's "Add this £15.20…?" waits (flow receipt_log), a pure price or time that answers the
+  // subject's own question (asked just before the photo) fills the subject, and the receipt question is asked again (never dropped). A
+  // yes or no still answers the receipt; a spend sentence still logs. Before the fix the reply was the "Did you mean … 1 Log £1,000 you
+  // spent" menu (one tap logged the trip's price as spending) and the receipt question was dropped.
+  it('"I want to go to Dubai" -> "in March" -> a receipt photo (answered as a receipt) -> "about £1000" still fills the cost; nothing logged from it', async () => {
     const w = await world({ plaid: false, switches: true });
     await w.text('I want to go to Dubai');
     expect(w.replies().at(-1)).toBe(topicCopy.ASK_WHEN);
@@ -247,24 +246,71 @@ describe('journey 3: the Dubai subject with a receipt photo in the middle', () =
     const txns = w.s().txns.length;
     await w.text('about £1000');
     expect(w.s().topic).toMatchObject({ label: 'Dubai trip', costMinor: 100000 });
-    expect(w.replies().at(-1)).toMatch(/Dubai trip/);
-    expect(w.replies().at(-1)).not.toMatch(/haven't counted/);
+    expect(w.replies().at(-2)).toMatch(/Dubai trip/);
+    expect(w.replies().join('\n')).not.toMatch(/haven't counted|Did you mean|Log £1,000/);
     expect(w.s().txns.length).toBe(txns);
     expect(w.s().txns.some((t) => t.amount === -100000)).toBe(false);
   });
 });
 
-describe('journey 3, what happens today (pins the safe part of the defect above)', () => {
-  it('"about £1000" while "Add this £15.20…?" waits: nothing is logged, the subject keeps Dubai and the when; the menu offers the log', async () => {
+describe('journey 3: the receipt question is kept, and still answered by yes / no', () => {
+  it('after the subject\'s answer the receipt question is asked again and stays open; "yes" then adds the £15.20', async () => {
     const w = await world({ plaid: false, switches: true });
     await dubaiThenReceipt(w);
-    expect(w.replies().at(-1)).toBe(ADD_ASK);
-    const txns = w.s().txns.length;
     await w.text('about £1000');
-    expect(w.s().txns.length).toBe(txns);
-    expect(w.s().topic).toMatchObject({ label: 'Dubai trip', when: { text: 'in March' } });
+    expect(w.replies().at(-1)).toBe("Add this £15.20 to today's spending?");
+    expect(w.s().flow?.type).toBe('receipt_log');
+    expect(w.replies().at(-2)).not.toContain(topicCopy.GOAL_OFFER); // a "yes" next must be the receipt's, not the goal offer's
+    const txns = w.s().txns.length;
+    await w.text('yes');
+    expect(w.s().txns.length).toBe(txns + 1);
+    expect(w.s().txns.some((t) => t.amount === -1520)).toBe(true);
+  });
+
+  it('"yes" straight to the receipt question still adds the receipt (the subject is left as it was)', async () => {
+    const w = await world({ plaid: false, switches: true });
+    await dubaiThenReceipt(w);
+    const txns = w.s().txns.length;
+    await w.text('yes');
+    expect(w.s().txns.length).toBe(txns + 1);
     expect(w.s().topic?.costMinor).toBeUndefined();
-    expect(w.replies().at(-1)).toBe('Did you mean one of these?\n1 Log £1,000 you spent\n2 What you can spend today');
+  });
+
+  it('"no" straight to the receipt question adds nothing', async () => {
+    const w = await world({ plaid: false, switches: true });
+    await dubaiThenReceipt(w);
+    const txns = w.s().txns.length;
+    await w.text('no');
+    expect(w.s().txns.length).toBe(txns);
+    expect(w.s().flow).toBeUndefined();
+  });
+
+  it('"spent £20 on lunch" while the receipt question waits still logs one spend, not the trip', async () => {
+    const w = await world({ plaid: false, switches: true });
+    await dubaiThenReceipt(w);
+    const txns = w.s().txns.length;
+    await w.text('spent £20 on lunch');
+    expect(w.s().txns.length).toBe(txns + 1);
+    expect(w.s().topic?.costMinor).toBeUndefined();
+  });
+
+  it('the when slot: "in March" while the receipt question waits (Stash asked when) fills the when, asks the cost, keeps the receipt question', async () => {
+    const w = await world({ plaid: false, switches: true });
+    await w.text('I want to go to Dubai');
+    expect(w.replies().at(-1)).toBe(topicCopy.ASK_WHEN);
+    w.later(30_000);
+    const held = w.photo();
+    w.later(8_000);
+    await held;
+    expect(w.replies().at(-1)).toBe(ADD_ASK);
+    w.later(30_000);
+    const txns = w.s().txns.length;
+    await w.text('in March');
+    expect(w.s().topic?.when).toMatchObject({ text: 'in March' });
+    expect(w.replies().at(-2)).toBe(topicCopy.ASK_COST);
+    expect(w.replies().at(-1)).toBe("Add this £15.20 to today's spending?");
+    expect(w.s().flow?.type).toBe('receipt_log');
+    expect(w.s().txns.length).toBe(txns);
   });
 });
 

@@ -712,6 +712,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
   const remembered = memoryTurn(state, raw, { snap, now: c.now, flowActive: !!state.flow, rulesSure: rr.confidence >= RULES_SURE, intent: rr.intent.type, knowledge: knowledgeOn() });
   if (remembered) return say(c, 'reply', remembered);
 
+  // 4-topic. Run 10 (CONVO_TOPIC_ENABLED=1 only): the subject asked its cost or time just before a receipt question ("Add this £15.20…?")
+  //     and this text is only that price or time: it fills the subject and the receipt question is asked again (never dropped).
+  if (state.flow?.type === 'receipt_log' && (await topicBesideFlow(c, raw, rr, snap))) return;
   // 4. An active flow gets first go.
   if (state.flow && (await handleFlow(c, raw, rr, snap))) return;
 
@@ -911,7 +914,41 @@ function topicOwnsCorrection(c: Ctx, raw: string, snap: Snapshot, waiting: boole
 }
 
 /** The next thing about the subject: the cost answer once the cost is known; otherwise Stash asks the one missing thing itself (no model). */
-async function topicNext(c: Ctx, topic: ConversationTopic, snap: Snapshot): Promise<boolean> {
+/**
+ * Run 10 (Phase 29 journey 3): Stash asked the subject's cost (or when), then a receipt photo opened "Add this £15.20 to today's
+ * spending?" (flow receipt_log). A reply that is only a price (or a time) is the subject's answer, not the receipt's: before this, the
+ * receipt flow dropped its question and the rules offered "1 Log £1,000 you spent" (one tap logged the trip's price as spending).
+ * Taken only when: the switch is on, the subject is live and asked 'cost' or 'when', its question is the message just before the
+ * receipt's, the text is not a yes, no or option number, and it is no spend, goal, split or status request (topicHandsOff). The subject
+ * answers WITHOUT the goal offer (so the next "yes" is plainly the receipt's), then the receipt question is asked again and stays open.
+ * FAIL-SAFE (a user's sentence): nothing is logged; a yes / no / spend goes to the receipt or the spend log exactly as before.
+ */
+async function topicBesideFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promise<boolean> {
+  const { state } = c;
+  const topic = state.topic;
+  const flow = state.flow;
+  if (!topicOn() || !topic || flow?.type !== 'receipt_log' || c.images || !topicLive(topic, c.now)) return false;
+  if (topic.asked !== 'cost' && topic.asked !== 'when') return false;
+  if (rr.intent.type === 'confirm' || rr.intent.type === 'decline' || (rr.intent.type === 'answer' && !!rr.intent.optionKey)) return false;
+  const out = state.outbox;
+  const asked = out[out.length - 1];
+  if (out.length < 2 || out[out.length - 2].id !== topic.outId || !/\?\s*$/.test(asked.text.trim())) return false;
+  if (hasBankDetails(raw) || topicHandsOff(raw, topic, snap.today, topic.asked === 'cost')) return false;
+  const price = priceAnswer(raw);
+  const when = whenAnswer(raw, snap.today);
+  if (!price && !when) return false;
+  if (price && price.pence > threshold('amount_cap')) return false;
+  if (price) { topic.costMinor = price.pence; if (price.per) topic.per = price.per; else delete topic.per; }
+  if (when) topic.when = when;
+  await topicNext(c, topic, snap, { offer: false });
+  // The receipt's own question again (its last sentence), and its flow kept open with a fresh clock.
+  const question = asked.text.trim().split(/(?<=[.!?])\s+/).pop() ?? asked.text.trim();
+  await say(c, 'reply', question);
+  state.flow = { ...flow, at: nowIso(c) };
+  return true;
+}
+
+async function topicNext(c: Ctx, topic: ConversationTopic, snap: Snapshot, o: { offer?: boolean } = {}): Promise<boolean> {
   touchTopic(topic, c.now);
   if (topic.costMinor === undefined) {
     topic.asked = 'cost';
@@ -921,7 +958,7 @@ async function topicNext(c: Ctx, topic: ConversationTopic, snap: Snapshot): Prom
   let text = costReply(topic, { weekBudget: snap.plan.budget, remainingWeek: snap.day.remainingWeek, daysLeft: snap.day.daysLeftIncludingToday });
   topic.asked = undefined;
   // Owner question 9 (TOPIC_GOAL_OFFER): once per subject, never for a regular cost, never on a reply that already asks something.
-  if (TOPIC_GOAL_OFFER && !topic.goalOffered && !topic.per && !text.includes('?')) {
+  if (TOPIC_GOAL_OFFER && o.offer !== false && !topic.goalOffered && !topic.per && !text.includes('?')) {
     const offered = `${text} ${topicCopy.GOAL_OFFER}`;
     if (offered.length <= limitFor('reply')) { text = offered; topic.goalOffered = true; topic.asked = 'goal'; }
   }
