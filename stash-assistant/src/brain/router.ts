@@ -59,6 +59,7 @@ import { payeeTurn } from './payeeTurn';
 import { asParagraphs, billsMonthReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { balanceTurn } from './balanceTurn';
+import { sandboxTransfersTurn } from './sandboxTransfers';
 import { describeOwe, oweTurn, undoOwe } from './oweTurn';
 import { largePaymentTurn } from './largePaymentTurn';
 import { isLastTurn, turnMark } from './lastThing';
@@ -658,6 +659,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
       return;
     }
   }
+
+  // 2-sandbox. PLAID_SANDBOX_TOOLS=1 and Plaid's sandbox only: "sandbox transfers" adds test payments to their Plaid test bank
+  //     (brain/sandboxTransfers.ts). Unset, it returns false before reading anything.
+  if (await sandboxTransfersTurn(state, raw, { deps: c.deps, userId: c.userId, now: c.now, say: (text) => say(c, 'reply', text) })) return;
 
   // 2-split. Splitting a bill (task 11.1): "split £60 dinner with Jay and Priya", "who owes me", "Jay paid me", "cancel the dinner split".
   //     SPLIT_ENABLED=1 only: unset, splitTurn returns false before reading anything.
