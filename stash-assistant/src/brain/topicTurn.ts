@@ -47,6 +47,9 @@ export function topicOn(env: Env = process.env): boolean {
 
 const ageMs = (at: IsoTime, now: Date): number => now.getTime() - Date.parse(at);
 
+/** Words that close the subject ("never mind", "forget it"), on normalised text. */
+export const TOPIC_CLOSE = /\b(?:never ?mind|forget it|cancel|leave it|doesn'?t matter)\b/;
+
 /** Touched within TOPIC_LIVE_MS. */
 export function topicLive(t: ConversationTopic, now: Date): boolean {
   const a = ageMs(t.lastAt, now);
@@ -352,6 +355,9 @@ export function goalNameFromBefore(state: UserState, raw: string, now: Date, tod
     const a = ageMs(m.at, now);
     if (!Number.isFinite(a) || a > TOPIC_LIVE_MS) break;
     if (m.text.trim() === mine && a <= 5_000) continue; // this message itself
+    // Open item A6: an opening a later "never mind" / "forget it" / "forget the Rome trip" closed names nothing (the goal asks its name).
+    const t = normaliseText(m.text);
+    if (TOPIC_CLOSE.test(t) || /\b(?:forget|scrap|drop)\b/.test(t)) return undefined;
     const o = readOpening(m.text, today);
     if (o) return cap(o.label);
   }

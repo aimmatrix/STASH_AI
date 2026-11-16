@@ -1526,7 +1526,9 @@ export type SplitSentence =
   | { kind: 'cancel'; label?: string; name?: string };
 
 const SPLIT_LEAD = /^(?:(?:hey|hi|hiya|ok|okay|so|right|please|pls|stash|can you|could you|can we|could we|let'?s|lets|i want to|i'?d like to|id like to|i need to|we need to|help me|i wanna|wanna|need to|just)\s+)+/;
-const SPLIT_TAIL = /\s+(?:please|pls|thanks|thank you|thx|ta|mate|stash)$/;
+const SPLIT_TAIL = /\s+(?:please|pls|thanks|thank you|thx|ta|mate|stash|tonight|today|this (?:evening|afternoon|morning)|earlier|just now)$/;
+// (Run 10 open item B2: "split £60 dinner with Jay tonight" was logged as a £60 spend "on split dinner jay". Today's words at the END are
+// today's bill: read as the split, which asks before saving anything. "tonight" elsewhere is still another day, as before.)
 /** A day other than today: a split is of a bill being split now; any other day is read as before (FAIL-SAFE). */
 const SPLIT_OTHER_DAY = /\b(?:yesterday|yday|last night|the night before|tomorrow|tmrw|tonight|next (?:week|month|time)|last (?:week|month|time)|on (?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\w*)\b/;
 /** "Jay", "Priya", "O'Neill", "Anne-Marie". */

@@ -958,6 +958,8 @@ export interface Basket {
   txnId?: string;
   /** The basket question it answered. */
   questionId?: string;
+  /** Open item A5: when the person said no to splitting this receipt; "split this" just after means another bill (DECLINED_SKIP_MS). */
+  splitDeclinedAt?: IsoTime;
   at: IsoTime;
 }
 
