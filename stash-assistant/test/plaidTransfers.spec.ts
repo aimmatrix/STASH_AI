@@ -49,7 +49,7 @@ afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); vi.doUnmock('../src/
 /** 'code': a real UK bank (transaction_code AND Plaid's category; the code wins). 'none': the sandbox shape (no code, category only). */
 type Shape = 'code' | 'none';
 const SHAPES: Shape[] = ['code', 'none'];
-const PRIMARIES = ['TRANSFER_OUT', 'TRANSFER_IN', 'LOAN_PAYMENTS', 'INCOME', 'FOOD_AND_DRINK', 'GENERAL_MERCHANDISE', 'RENT_AND_UTILITIES'];
+const PRIMARIES = ['TRANSFER_OUT', 'TRANSFER_IN', 'LOAN_PAYMENTS', 'INCOME', 'FOOD_AND_DRINK', 'GENERAL_MERCHANDISE', 'RENT_AND_UTILITIES', 'BANK_FEES'];
 const pfc = (detailed: string) => ({ primary: PRIMARIES.find((p) => detailed.startsWith(`${p}_`)) ?? detailed, detailed });
 
 interface RowOpts {
@@ -407,15 +407,15 @@ describe('27.5 own words: UK_OWN_WORDS_ARE_OWN, and a payee that is someone else
 // 27.6 Stronger evidence an account is theirs (official names; the mask is owner question 7)
 // ===========================================================================
 describe('27.6 an account\'s official name, when distinctive, names it as their own', () => {
-  it('distinctive names and official names are kept for every account; plain ones ("Account", "Current Account") and duplicates never are', () => {
+  it('names are kept as before except one plain word ("Account", "Joint"); official names only when distinctive; no duplicates', () => {
     expect(plaidOwnNames([
       { name: 'Current Account', official_name: 'Plaid Gold Standard 0% Interest Checking' },
-      { name: 'ISA', official_name: 'Cash ISA Saver 2026' }, // 'ISA' alone is too short to be a name
+      { name: 'ISA', official_name: 'Cash ISA Saver 2026' }, // kept; namesOwn never matches a name of 3 letters or fewer
       { name: 'Account', official_name: 'Current Account' },
       { name: 'Savings', official_name: 'savings' },
       { name: 'Joint', official_name: null },
       { name: 'Easy Saver', official_name: 'EASY SAVER' },
-    ])).toEqual(['Plaid Gold Standard 0% Interest Checking', 'Cash ISA Saver 2026', 'Savings', 'Easy Saver']);
+    ])).toEqual(['Current Account', 'Plaid Gold Standard 0% Interest Checking', 'ISA', 'Cash ISA Saver 2026', 'Savings', 'Easy Saver']);
   });
 
   it.each(SHAPES)('a transfer to their own ISA named by its official name is their own money (%s)', async (shape) => {
@@ -748,6 +748,65 @@ describe.each(SHAPES)('27.7 acceptance table (%s)', (shape) => {
     await w.sync();
     expect(w.s().txns.find((t) => t.id === 'plaid_t25')!.type).toBe('transfer_own');
     expect(linkFor(w.s(), 6000, 'dinner', { now: w.deps.clock.now(), today: TODAY })).toEqual({ logOnYes: true });
+  });
+});
+
+// ===========================================================================
+// Review of 993bb6cb: three findings, each a row
+// ===========================================================================
+describe('27.7 review rows (findings on 993bb6cb)', () => {
+  const EVERYDAY: PlaidAccount = { ...CHECKING, name: 'Everyday Current', official_name: null };
+  const POT: PlaidAccount = { ...SECOND, name: 'Bills Pot Account', official_name: null };
+
+  it('R1. a monthly standing order between two of their own linked accounts (sandbox shape) is one move each month: never spending, never income', async () => {
+    const so = (n: number, day: IsoDay): PlaidTxn[] => [
+      row('none', `so${n}o`, day, 'STANDING ORDER TO 20-45-45 12345678 MONTHLY', 300, { detailed: 'TRANSFER_OUT_ACCOUNT_TRANSFER' }),
+      row('none', `so${n}i`, day, 'STANDING ORDER FROM 20-45-45 00000000 MONTHLY', -300, { detailed: 'TRANSFER_IN_ACCOUNT_TRANSFER', account: 'chk2' }),
+    ];
+    const w = await world({ accounts: [EVERYDAY, POT], history: [...so(1, D(-91)), ...so(2, D(-61)), ...so(3, D(-30))] });
+    w.rows.push(...so(4, TODAY));
+    await w.sync();
+    const ids = [1, 2, 3, 4].flatMap((n) => [`so${n}o`, `so${n}i`]);
+    expect(ids.map((id) => w.txn(id)!.type)).toEqual(ids.map(() => 'transfer_own'));
+    expect(w.snap().analysis.incomes.filter((i) => i.txnIds.some((x) => /^plaid_so\d/.test(x)))).toEqual([]);
+    expect(spentToday(w)).toBe(0);
+  });
+
+  it('R1. "STANDING ORDER TO CURRENT ACCOUNT" between two accounts both named "Current Account": both sides their own money', async () => {
+    const w = await world({ accounts: [{ ...CHECKING, official_name: null }, { ...SECOND, name: 'Current Account', official_name: null }] });
+    w.rows.push(
+      row('none', 'sc_o', TODAY, 'STANDING ORDER TO CURRENT ACCOUNT', 100, { detailed: 'TRANSFER_OUT_ACCOUNT_TRANSFER' }),
+      row('none', 'sc_i', TODAY, 'STANDING ORDER FROM CURRENT ACCOUNT', -100, { detailed: 'TRANSFER_IN_ACCOUNT_TRANSFER', account: 'chk2' }),
+    );
+    await w.sync();
+    expect([w.txn('sc_o')!.type, w.txn('sc_i')!.type]).toEqual(['transfer_own', 'transfer_own']);
+    expect(spentToday(w)).toBe(0);
+    expect(incomeHas(w, 'sc_i')).toBe(false);
+  });
+
+  it.each(SHAPES)('R2. a payee or payer name from Plaid never reaches a model, on an own move by words or by an answer (%s)', async (shape) => {
+    const w = await world();
+    w.rows.push(out(shape, 'pa', TODAY, 'TO SAVINGS POT', 40, { detailed: 'TRANSFER_OUT_SAVINGS', meta: { payee: 'PRIYA SHAH' } }));
+    w.rows.push(out(shape, 'pb', TODAY, 'ONLINE TRANSFER', 40, { meta: { payee: 'KWAME ASANTE' } }));
+    await w.sync();
+    expect(w.txn('pa')!.type).toBe('transfer_own');
+    w.answer('own_or_spend', '1');
+    expect(w.txn('pb')!.type).toBe('transfer_own');
+    const st = w.s();
+    const masked = maskForModel(JSON.stringify(moneyFacts(st, w.snap()).prompt), namesToRedact(st));
+    expect(masked).not.toMatch(/PRIYA|SHAH|KWAME|ASANTE/i);
+  });
+
+  it.each(SHAPES)('R3. a bank fee that names the account\'s official name ("CLUB LLOYDS MONTHLY FEE") is still counted (%s)', async (shape) => {
+    const w = await world({ accounts: [{ ...CHECKING, name: 'Current Account', official_name: 'Club Lloyds' }] });
+    expect(w.s().bank!.ownNames).toContain('Club Lloyds');
+    w.rows.push(row(shape, 'fee', TODAY, 'CLUB LLOYDS MONTHLY FEE', 3, { code: 'bank charge', detailed: 'BANK_FEES_OTHER_BANK_FEES' }));
+    // A transfer to that account by the same name is still their own money.
+    w.rows.push(out(shape, 'clt', TODAY, 'TRANSFER TO CLUB LLOYDS', 25));
+    await w.sync();
+    expect(w.txn('fee')!.type).not.toBe('transfer_own');
+    expect(w.txn('clt')!.type).toBe('transfer_own');
+    expect(spentToday(w)).toBe(300);
   });
 });
 

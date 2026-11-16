@@ -139,7 +139,10 @@ const DIRECT_DEBIT_TEXT = /^\s*DIRECT DEBIT\b/i;
  *  - a loan or card payment (primary LOAN_PAYMENTS: LOAN_PAYMENTS_CREDIT_CARD_PAYMENT, ..._MORTGAGE_PAYMENT, ...) is 'BILL_PAYMENT'
  *    (a faster_payment), so a card payoff pairs with and waits for its card's credit, and a loan or mortgage is spending by the lender
  *    words (engine/moves.ts). It was a card purchase, so the payoff AND the card's purchases were both counted (B3);
- *  - 'STANDING ORDER ...' / 'DIRECT DEBIT ...' wording is that payment type (a bill candidate, engine/recurring.ts), not a card purchase;
+ *  - 'STANDING ORDER ...' / 'DIRECT DEBIT ...' wording is that payment type (a bill candidate, engine/recurring.ts), not a card purchase,
+ *    only when Plaid does NOT call it a transfer: a standing order Plaid files under TRANSFER_IN / TRANSFER_OUT stays a bank transfer, so a
+ *    monthly standing order between two of their own linked accounts still pairs as one move (OWN_PAIR_RULE pairs transfers only; review
+ *    of 993bb6cb, finding 1);
  *  - a cash or cheque deposit, or a loan paid out to them, is '' here and a plain credit (mapPlaidTxn, PLAIN_CREDIT_DETAILED);
  *  - any other TRANSFER_IN / TRANSFER_OUT is a bank transfer ('TRANSFER'), as since 16 Nov (d5c2f39c); everything else '' as before.
  * FAIL-SAFE: every one of these still counts money out as spending (or waits for a linked card's credit, then counts); none hides it.
@@ -151,10 +154,25 @@ function noCodeCategory(t: PlaidTxn): string {
   const text = t.name ?? t.original_description ?? '';
   if (out && detailed === 'TRANSFER_OUT_WITHDRAWAL') return 'ATM';
   if (out && primary === 'LOAN_PAYMENTS') return 'BILL_PAYMENT';
-  if (out && STANDING_ORDER_TEXT.test(text)) return 'STANDING_ORDER';
-  if (out && DIRECT_DEBIT_TEXT.test(text)) return 'DIRECT_DEBIT';
+  const transfer = primary.startsWith('TRANSFER_');
+  if (out && !transfer && STANDING_ORDER_TEXT.test(text)) return 'STANDING_ORDER';
+  if (out && !transfer && DIRECT_DEBIT_TEXT.test(text)) return 'DIRECT_DEBIT';
   if (PLAIN_CREDIT_DETAILED.has(detailed)) return '';
-  return primary.startsWith('TRANSFER_') ? 'TRANSFER' : '';
+  return transfer ? 'TRANSFER' : '';
+}
+
+/**
+ * Review of 993bb6cb, finding 3: may this row name one of their own accounts (bank/own.ts namesOwn)? Only a row that can be a move: a
+ * transfer or standing order code, or with no code a TRANSFER_IN / TRANSFER_OUT category, or (no code and no category, as before) any
+ * row. Never a fee, a loan or card payment, a purchase or pay: 'CLUB LLOYDS MONTHLY FEE' with an account whose official name is 'Club
+ * Lloyds' is a fee, counted. FAIL-SAFE (money out): a row that may not name an own account is read by the usual rules, never hidden.
+ */
+const MOVE_CODES = new Set(['transfer', 'standing order']);
+function mayNameOwn(t: PlaidTxn): boolean {
+  const code = String(t.transaction_code ?? '').trim().toLowerCase();
+  if (code) return MOVE_CODES.has(code);
+  const primary = String(t.personal_finance_category?.primary ?? '').toUpperCase();
+  return !primary || primary.startsWith('TRANSFER_');
 }
 
 /**
@@ -214,14 +232,15 @@ export function mapPlaidTxn(t: PlaidTxn, ownNames: string[] = [], account?: TlAc
   const asTl: TlTxn = {
     transaction_id: t.transaction_id,
     timestamp: '1970-01-01T00:00:00Z', // unused: the day is plaidDay's
-    description: withStashReference((t.name ?? t.original_description ?? t.merchant_name ?? '').trim() || undefined, t),
+    // Never the payee or payer (review of 993bb6cb, finding 2): those stay in `counterparty` only, which no model is shown.
+    description: withStashReference((t.name ?? t.original_description ?? t.merchant_name ?? '').trim() || undefined, t) ?? 'Unknown',
     amount: Math.abs(t.amount),
     transaction_type: t.amount > 0 ? 'DEBIT' : 'CREDIT',
     transaction_category: code ?? noCodeCategory(t),
     ...(who ? { merchant_name: who } : {}),
     ...(primary.startsWith('TRANSFER_') && !plainCredit ? { transaction_classification: ['Transfers'] } : {}),
   };
-  const base = mapTrueLayerTxn(asTl, ownNames, account);
+  const base = mapTrueLayerTxn(asTl, mayNameOwn(t) ? ownNames : [], account);
   const ref = t.pending ? t.transaction_id : t.pending_transaction_id ?? undefined;
   return {
     ...base,
@@ -234,20 +253,21 @@ export function mapPlaidTxn(t: PlaidTxn, ownNames: string[] = [], account?: TlAc
 }
 
 /**
- * The person's own account names, so a payment naming one is a move between their accounts (bank/own.ts namesOwn). Run 10 task 27.6:
- * each account's `name` and its `official_name` ('Plaid Gold Standard 0% Interest Checking'), for used and unused accounts alike, only
- * when distinctive (bank/banks.ts distinctive: not made only of plain words such as 'Account', 'Current Account', 'Credit Card'). An
- * account named just 'Account' was an own name before, so ANY payment whose text held "account" ('TO CURRENT ACCOUNT LTD') was read
- * as a move between their own accounts. FAIL-SAFE: a plain name is never added, so it never hides a payment (a move to that account
- * is then read by its wording: savings words, a linked card's payment, or asked about).
+ * The person's own account names, so a payment naming one is a move between their accounts (bank/own.ts namesOwn; only on rows that
+ * can be a move, mayNameOwn). Each account's `name`, as before, except a name that is one plain word ('Account', 'Card', 'Joint'),
+ * which would match any text holding that word; and (run 10 task 27.6) its `official_name` ('Plaid Gold Standard 0% Interest
+ * Checking') when that is distinctive (bank/banks.ts distinctive: not only plain words such as 'Current Account') and longer than
+ * three letters, for used and unused accounts alike. Two-word plain names ('Current Account') stay, as before: two of their accounts
+ * may both be called that, and a standing order between them names it (review of 993bb6cb, finding 1).
  */
 export function plaidOwnNames(accounts: readonly Pick<PlaidAccount, 'name' | 'official_name'>[]): string[] {
   const out: string[] = [];
+  const add = (n: string) => { if (!out.some((x) => x.toLowerCase() === n.toLowerCase())) out.push(n); };
   for (const a of accounts) {
-    for (const raw of [a.name, a.official_name]) {
-      const n = (raw ?? '').replace(/\s+/g, ' ').trim();
-      if (n.length > 3 && distinctive(n) && !out.some((x) => x.toLowerCase() === n.toLowerCase())) out.push(n);
-    }
+    const name = (a.name ?? '').replace(/\s+/g, ' ').trim();
+    if (name && (distinctive(name) || name.includes(' '))) add(name);
+    const official = (a.official_name ?? '').replace(/\s+/g, ' ').trim();
+    if (official.length > 3 && distinctive(official)) add(official);
   }
   return out;
 }

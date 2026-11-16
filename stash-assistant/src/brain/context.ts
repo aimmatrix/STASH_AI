@@ -284,6 +284,10 @@ export function namesToRedact(state: UserState): [string, string][] {
     const key = normaliseKey(t);
     for (const n of [key, merchantName(t), t.counterparty, key ? titleCaseKey(key) : undefined]) add(n);
   }
+  // Review of 993bb6cb, finding 2: a counterparty shaped like a person's name on ANY payment (Plaid fills it from the bank's payee or
+  // payer, so an own move or a card payment can carry one) is redacted too, wherever it could surface (a processor's payment is
+  // named by its counterparty, engine/normalise.ts merchantName). SAFE DIRECTION: a shop that only looks like a name is replaced too.
+  for (const t of state.txns) if (t.counterparty && looksLikePerson({ description: t.counterparty })) add(t.counterparty);
   // Run 9 task 24.1 (privacy, always on; OWE_NAMES_TO_MODEL is false): the friend named on any owe note, open or closed, is 'someone'
   // in everything a model sees (the recent chat "I owe Jay £20 for dinner" included). The notes themselves never reach a prompt.
   // SAFE DIRECTION: a shop or word that is also an owe name is replaced too (a reply is a little less specific); the name never goes.
