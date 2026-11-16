@@ -1,0 +1,37 @@
+# Run 10 state (brief: docs/stash-assistant/BUILD-LOOP-RESUME-7.md in the main checkout)
+
+Base: `99c0165f` (tip of origin/feat/stash-assistant-product, 16 Nov 2026 04:48 UTC; the brief was written at a9d123ff, then
+#270 and #271 merged). Worktree: stash-wt-assistant-ctx, branch feat/assistant-image-wait-transfers-context.
+
+## Section 0 checks (16 Nov 2026 ~04:50 UTC)
+- Demo health: version `99c0165f9291` (#271 is live), store ok, llm true.
+- Demo switches on (illustrious-wonder / STASH_AI, values hidden): MEDIA, SPLIT, OPEN_CHAT, MULTI_BANK, TYPING, PLAID_SANDBOX_TOOLS,
+  plus AFFILIATE, BALANCE, BASKETS, CATEGORY_PLAN, LARGE_PAYMENT, OWE, REACTIONS, RUNWAY, SEARCH, STOP_BANK, URGENT_NOTES.
+  BANK_PROVIDER_GB=plaid, PLAID_ENV=sandbox. **SCREENSHOT_ENABLED is OFF** on the demo (26.2's "no linked bank" screenshot path
+  is not reachable there until it is switched on).
+- Baseline gates on 99c0165f (scratch copy): typecheck 0; vitest 0 (167 files, 7879 passed, 2 skipped); e2e 0 (out/ deterministic,
+  copy kept for comparison); eval:plan 0.
+
+## Overlap with #271 (ab922740, merged after the brief)
+`bank/own.ts saysOwnMove` already maps "OWN ACCOUNT"/"TO SELF"/bank-app top-ups on money out of a non-card account to
+transfer_own at the door (TrueLayer and Plaid). So B4 is fixed and 27.5 is mostly built; 27.5 becomes: the named constant
+`UK_OWN_WORDS_ARE_OWN`, and the person/shop exclusion the brief asks for.
+
+## 27.2 Plaid sandbox ground truth (done, orchestrator)
+`npm run check:plaid -- transfers --out test/fixtures/plaid-sandbox-transfers.json` (railway run, sandbox keys, 12 rows).
+Corrections to the brief (it was written from memory):
+- Rows have NO transaction_code in the sandbox. personal_finance_category is v2 with `primary` and `detailed`:
+  TRANSFER TO Savings -> TRANSFER_OUT_SAVINGS; FROM Savings -> TRANSFER_IN_SAVINGS; to/from a person -> TRANSFER_OUT/IN_ACCOUNT_TRANSFER;
+  MONZO TOPUP OWN ACCOUNT -> TRANSFER_OUT_ACCOUNT_TRANSFER with merchant_name "Monzo" and a counterparty {Monzo, merchant};
+  ATM -> TRANSFER_OUT_WITHDRAWAL (B2 confirmed); AMEX PAYMENT THANK YOU -> LOAN_PAYMENTS_CREDIT_CARD_PAYMENT with counterparty
+  {American Express, financial_institution} (B3 confirmed); salary -> INCOME_SALARY; ISA -> TRANSFER_OUT_INVESTMENT_AND_RETIREMENT_FUNDS;
+  standing order to a person for rent -> RENT_AND_UTILITIES_RENT; refund -> GENERAL_MERCHANDISE_*.
+- payment_meta has NO `reference` field: it is `reference_number` (plus payee, payer, by_order_of, payment_method, ppd_id, reason,
+  payment_processor). All null in the sandbox. counterparties is [] for person transfers.
+- Sandbox: at most 10 rows per /sandbox/transactions/create; rows created on a fresh Item before its first history pull never land.
+- The dynamic user's Item has checking, credit card and 5 loans; no savings account. Every account has official_name and a 4-digit mask.
+
+## Tasks
+| Task | State | Commit | Notes |
+|---|---|---|---|
+| 27.2 | done | (this commit) | fixture + transfers mode |
