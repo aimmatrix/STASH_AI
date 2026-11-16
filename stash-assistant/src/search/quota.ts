@@ -15,7 +15,7 @@
 // SAFE DIRECTION throughout: when a count cannot be read or saved, the search does not run (no fetch). The cost is one "not now"
 // line, never an unmetered search.
 
-import { featureOn, searchLimits, type SearchLimits } from '../features';
+import { featureOn, providerAllowed, searchLimits, type SearchLimits } from '../features';
 import type { IsoDay, SearchMeta, SearchUse, UserState } from '../types';
 
 type Env = Record<string, string | undefined>;
@@ -37,6 +37,9 @@ export type PersonSpend = 'finds' | 'priceLookups';
 /** The key, when search may run at all: SEARCH_ENABLED exactly '1' and a non-empty PARALLEL_API_KEY. Null = disabled. */
 export function searchKey(env: Env): string | null {
     if (!featureOn(env, 'SEARCH_ENABLED')) return null;
+    // Security run S2.1 (PROVIDER_GUARD=1 only): Parallel not on CONFIRMED_PROVIDERS = search answers as it does with no key.
+    // FAIL-SAFE (calling a provider): unsure = not confirmed = not called.
+    if (!providerAllowed(env, 'parallel')) return null;
     const key = env.PARALLEL_API_KEY?.trim();
     return key ? key : null;
 }

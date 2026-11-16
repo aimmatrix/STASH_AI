@@ -44,6 +44,8 @@ import { syncBankPause } from '../billing/bankPause';
 import { applyConsentEnd } from './consent';
 import { applySyncBalances } from './balances';
 import { balanceOn } from '../features';
+import { passkeyOn } from '../lock/config';
+import { NOTICE_NOT_YOU } from '../copy/security';
 import { bankRelinkedTemplate, deliveryNotSent } from '../transport/templates';
 import { ConsentError, LinkError, SyncError, type LinkedBank, type SyncResult } from './types';
 import { KEY_ENV, VaultError, type Vault } from './vault';
@@ -749,9 +751,12 @@ export async function landBank(
   // Run 9 task 22.1 (BANK_REQUIRED=1 only): if this lifted the lock, a bank-lock pause is resumed now, with one line in the confirmation.
   const payments = lc.paymentsBackLine(await syncBankPause(deps, state, now, { immediate: true }));
   const withPay = (t: string) => (payments ? `${t}\n${payments}` : t);
+  const withNotice = (t: string) => (passkeyOn() ? `${t}\n${NOTICE_NOT_YOU}` : t);
   const done = mode.kind === 'relink'
     ? await deps.send(userId, 'reply', lc.relinkDone(payments), { template: bankRelinkedTemplate() ?? undefined })
-    : await deps.send(userId, 'bank_linked', withPay(target ? bc.bankReplaced(label) : bc.bankAdded(label)));
+    // Security S6.4 (PASSKEY_ENABLED=1 only): "Not you? Reply NOT ME." as its own line on this very confirmation (it already names the bank
+    // that was linked): the answer to their own finished bank page, never a message of its own. Unset: exactly as before.
+    : await deps.send(userId, 'bank_linked', withNotice(withPay(target ? bc.bankReplaced(label) : bc.bankAdded(label))));
   if (deliveryNotSent(done)) deps.log?.(`bank landed ${maskUserId(userId)}: the confirmation was not sent (${done.delivery?.status})`);
   if (stillThere(deps, state)) deps.store.put(state);
   return { added: fresh.length, merged: m.merged, outcome: target ? 'replaced' : 'added' };

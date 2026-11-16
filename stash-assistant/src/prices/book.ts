@@ -256,8 +256,9 @@ export interface PriceObservation {
   /** Receipt lines only: the receipt reconciled (task 10.3). A receipt line without it is refused. */
   reconciled?: boolean;
   /**
-   * Typed prices only (run 8, question 120): the names the giver uses (their own first name, their contacts), so a "for Jay" tail or
-   * "Jay's" can be taken off the label before it is shared. Read for that check only: never stored, never in a row.
+   * The names the giver uses (their own names, their contacts). Typed prices (run 8, question 120): a "for Jay" tail or "Jay's" is taken
+   * off the label before it is shared. Receipt lines (security run S1): a line naming one is refused whole. Read for that check only:
+   * never stored, never in a row.
    */
   personNames?: readonly string[];
 }
@@ -693,6 +694,52 @@ export function shareableTypedLabel(label: string, personNames: readonly string[
   return out || null;
 }
 
+// ---- a receipt line before it is shared (security run S1 fix, always on: a cross-person leak is a defect) --------------------------
+// A receipt line is printed text, but a custom order carries the buyer's words ("Birthday cake for Ottoline", "Zebedee card", "Mum's
+// flowers"). Unlike a typed label, nothing is taken off: a line that names anyone is refused whole and stays in the person's own basket
+// only (the custom item's price is no use to anyone else). FAIL-SAFE (the shared book): when unsure whether a word is a person's name,
+// the line is not shared (one shared price fewer), never kept with the name.
+
+/**
+ * Words a receipt prints with a capital mid-line that are a shop's or an own-label range's, never a person ('Tesco Finest bread',
+ * 'Sainsbury's Taste the Difference ham'). Matched lower case, letters only.
+ */
+const RECEIPT_CAPITAL_WORDS = new Set([
+  'tesco', 'sainsburys', 'asda', 'morrisons', 'aldi', 'lidl', 'waitrose', 'coop', 'iceland', 'ocado', 'm&s', 'ms', 'boots', 'superdrug',
+  'finest', 'extra', 'special', 'taste', 'difference', 'essentials', 'everyday', 'value', 'basics', 'smartprice', 'deluxe', 'specially',
+  'selected', 'by', 'the', 'and', 'of', 'with', 'in',
+]);
+
+/**
+ * The receipt line as the shared book may take it, or null (refused). Refused when the typed-label check (shareableTypedLabel, with the
+ * person's own names and contacts) would take or refuse anything (a "for <someone>" tail, a name's possessive, a given name, a family
+ * word, a contact anywhere), and when a line written in mixed case has a capitalised word after its first that is not a product, shop or
+ * range word or part of a known brand ("Birthday cake for Ottoline", "Card Zebedee"). A line printed all in capitals, or in title case,
+ * says nothing by its capitals, so only the name checks apply. 'Hovis wholemeal bread', 'Semi Skimmed Milk 2.272L' and 'Ben & Jerry's
+ * ice cream' are kept.
+ */
+export function shareableReceiptLabel(label: string, personNames: readonly string[] = []): string | null {
+  const s = String(label ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^[\s,.&+-]+|[\s,.&+-]+$/g, '');
+  if (!s) return null;
+  if (!/\p{L}{2,}/u.test(s)) return s; // no word at all ('12345'): no name in it; the book's other rules decide (it has no item key)
+  if (shareableTypedLabel(s, personNames) !== s) return null; // something person-shaped was found: refused whole, never stripped
+  const words = s.split(' ');
+  const mixedCase = words.some((w) => /^\p{Ll}/u.test(w));
+  if (!mixedCase) return s;
+  const names = new Set(personNames.map((n) => wordBase(String(n ?? ''))).filter(Boolean));
+  const brands = brandPositions(words, names);
+  for (let i = 1; i < words.length; i += 1) {
+    const w = words[i];
+    if (brands.has(i) || !/^\p{Lu}/u.test(w)) continue;
+    if (/^\p{Lu}{1,3}$/u.test(w)) continue; // a short code printed in capitals ('UHT', 'XL', 'BBQ')
+    const base = wordBase(w);
+    if (base === '' || /\d/.test(base)) continue; // a size or count ('2.272L', '6PK')
+    if (PRODUCT_WORDS.has(base) || RECEIPT_CAPITAL_WORDS.has(base) || FOR_NOT_A_PERSON.has(base) || COMMON_POSSESSIVES.has(base)) continue;
+    return null;
+  }
+  return s;
+}
+
 type Checked = { row: Omit<StoredPriceRow, 'contributors' | 'source'>; source: 'receipt' | 'typed' };
 
 /** Every rule an observation must pass. FAIL-SAFE: anything not sure is refused (nothing is shared). */
@@ -708,7 +755,8 @@ function check(o: PriceObservation, userId: string): Checked | PriceAddRefusal {
   if (typeof o.shopKey !== 'string' || formatShopKeyOf(o.shopKey) !== o.shopKey) return 'shop';
   // Question 120: a typed label loses a "for <name>" tail and a possessive name first, and is refused if a name is still left.
   const names = Array.isArray(o.personNames) ? o.personNames : [];
-  const given = o.source === 'typed' ? shareableTypedLabel(o.label, names) : o.label;
+  // Security run S1 fix: a receipt line that names anyone is refused whole (shareableReceiptLabel). FAIL-SAFE: one shared price fewer.
+  const given = o.source === 'typed' ? shareableTypedLabel(o.label, names) : shareableReceiptLabel(o.label, names);
   if (given === null) return 'label';
   const label = tidyLabel(given);
   if (!label) return 'label';
@@ -716,7 +764,7 @@ function check(o: PriceObservation, userId: string): Checked | PriceAddRefusal {
   let itemKey: string | null;
   if (o.itemKey === undefined || stripped) itemKey = itemKeyOf(label); // a stripped label's key is made from what is left, never the words taken off
   else if (itemKeyOf(o.itemKey) !== o.itemKey) itemKey = null;
-  else if (o.source === 'typed' && shareableTypedLabel(o.itemKey, names) !== o.itemKey) return 'label'; // a typed key that carries a name
+  else if (shareableTypedLabel(o.itemKey, names) !== o.itemKey) return 'label'; // a key (typed or from a receipt) that carries a name
   else itemKey = o.itemKey;
   if (!itemKey) return 'item';
   if (!isMinor(o.amountMinor) || o.amountMinor > PRICE_MAX_MINOR[o.currency]) return 'amount';

@@ -1477,8 +1477,10 @@ export interface UserState {
   /**
    * People this person has sent money to from the chat: each one SEALED (bank/vault.ts) as one JSON value holding the name they use,
    * the holder's name, sort code, account number and Plaid's recipient_id. Nothing about a payee is kept plain. Saved only after a YES.
+   * `at` (security audit 16 Nov, PASSKEY_ENABLED=1 only): when a new payee was saved, so NOT ME can remove one saved in the last
+   * PASSKEY_TRUST_MS (lock/notMe.ts). An entry without it (or with one that does not read) is treated as old.
    */
-  sendPayees?: { id: string; sealed: string }[];
+  sendPayees?: { id: string; sealed: string; at?: IsoTime }[];
   /** Payments set up from the chat (newest last, a few kept): the day limit and the background status check read them. */
   sends?: SendRecord[];
 }
@@ -1494,4 +1496,117 @@ export interface SendRecord {
   at: IsoTime;
   /** pending: waiting for the bank; sent / not_sent: Plaid said so; unknown: the check ended (or stopped) with no answer either way. */
   status: 'pending' | 'sent' | 'not_sent' | 'unknown';
+}
+
+// (declaration merging: security run S4.1, PASSKEY_ENABLED=1 only; never written with the switch unset)
+/** One passkey a person added (lock/passkey.ts). Only a public key: Stash never sees a face or a fingerprint. Never logged, never sent to a model. */
+export interface PasskeyCredential {
+  /** The credential id, base64url. */
+  id: string;
+  /** The public key in SPKI DER form, base64url. */
+  publicKey: string;
+  /** COSE algorithm: -7 (ES256) or -257 (RS256). */
+  alg: number;
+  /** The authenticator's signature counter as last seen (0 = the authenticator does not count). */
+  signCount: number;
+  addedAt: IsoTime;
+  /** Final-review rework (lock/strength.ts): where it was added. Absent (added before): judged by its age only. */
+  origin?: 'bank_link' | 'chat' | 'risky_link';
+}
+
+/** A /verify/<token> link (lock/verifyLink.ts): single use, VERIFY_LINK_TTL_MS, bound to this person and one pending action. */
+export interface VerifyLinkRecord {
+  token: string;
+  /** One of lock/risky.ts VERIFY_ACTIONS. */
+  action: string;
+  at: IsoTime;
+  /** What the action needs once the check passes (the later phase that made the link reads it). Never logged, never sent to a model. */
+  payload?: Record<string, string>;
+  /** Failed checks on this link; at VERIFY_MAX_FAILS it is dead. */
+  fails?: number;
+}
+
+export interface UserState {
+  /** Security run S4.1 (PASSKEY_ENABLED=1 only): the person's passkeys and the one ceremony in progress. */
+  passkey?: {
+    /** The WebAuthn user handle: 16 random bytes made for this person, base64url. Never the user id or the phone. */
+    userHandle: string;
+    creds: PasskeyCredential[];
+    /** The one challenge issued (32 random bytes, base64url), single use, PASSKEY_CHALLENGE_TTL_MS. Bound to the verify link it was made for. */
+    challenge?: { value: string; ceremony: 'create' | 'get'; at: IsoTime; token: string };
+  };
+  /** Security run S4.1 (PASSKEY_ENABLED=1 only): the live /verify/<token> links, newest last (VERIFY_LINKS_MAX at most). */
+  verifyLinks?: VerifyLinkRecord[];
+}
+
+// (declaration merging: security run S4.2, S4.3 and S4.5; written only with PASSKEY_ENABLED=1 or DORMANT_GUARD=1, never with both unset)
+/**
+ * New payback details waiting to apply (security run S4.3, lock/payeeChange.ts). Replacing CONFIRMED details or a pay link applies at once
+ * only after a Face ID check; with no Face ID, after PAYEE_CHANGE_HOLD_MS (`until`). Until then every split page shows the OLD details
+ * (split/payback.ts currentPayback). Never logged, never sent to a model.
+ */
+export interface PayeeChangePending {
+  /** A short random id, carried by the verify link's payload. */
+  id: string;
+  /** The whole set of details once applied: the main one and the extra pay links (absent = none). */
+  payee?: PayeeDetails;
+  payLinks?: Extract<PayeeDetails, { kind: 'link' }>[];
+  at: IsoTime;
+  /** No Face ID: the time the new details switch over by themselves. Absent: they wait for the Face ID check only. */
+  until?: IsoTime;
+  /** A hash of the details in force when it was made: if they changed since (forgotten, replaced), this is dropped, never applied. */
+  base: string;
+}
+
+/** Security run S4.2 / S4.3 / S4.5: the person's own proof times and the open security steps. */
+export interface LockState {
+  /** The last passed Face ID check (a passkey used, not one added). */
+  provedAt?: IsoTime;
+  /** The last bank link or re-link that succeeded (server/linkRoutes.ts), with DORMANT_GUARD=1. */
+  bankProvedAt?: IsoTime;
+  /** S4.5: the number went quiet and has not proved itself since. Set by the first text after the quiet; cleared by a passed check. */
+  dormantSince?: IsoTime;
+  /** S4.5: the fresh-start offer went (no Face ID and no bank); a YES within DORMANT_FRESH_START_MS removes the old record. */
+  freshStartAskedAt?: IsoTime;
+  /** S4.3: confirmed payback details existed while PASSKEY_ENABLED=1 (forgetting them and adding new ones is still a change). */
+  payeeSetAt?: IsoTime;
+  /** S4.4 (PASSKEY_ENABLED=1 only): private mode is on, since this time (set only after a Face ID check, lock/privateMode.ts). */
+  privateSince?: IsoTime;
+  /**
+   * S4.4: proactive messages that went in the hidden form while private mode was on, kept (inside the sealed record only) until the
+   * person's next text releases them as a reply, or HIDDEN_REPLY_WINDOW_MS passes. Never logged, never sent to a model, never in the outbox.
+   */
+  privateHeld?: PrivateHeld[];
+}
+
+/** S4.4: one hidden-form message, as it would have gone. `open` is said in chat on release; `locked` only on the verify page. */
+export interface PrivateHeld {
+  at: IsoTime;
+  kind: OutboundKind;
+  /** The parts that are not a locked topic (absent: none). */
+  open?: string;
+  /** The parts that are a locked topic (lock/privateMode.ts LOCKED_KINDS / LOCKED_PARTS): released only as a verify link line. */
+  locked?: string;
+  /** A question Stash asked about one of their payments (it names the payer or shop and the amount): released only as a link line. */
+  question?: string;
+}
+
+export interface UserState {
+  /** Security run S4.3 (PASSKEY_ENABLED=1 only): new payback details waiting for a check or the hold. */
+  payeeChange?: PayeeChangePending;
+  /** Security run S4.2 / S4.3 / S4.5 (PASSKEY_ENABLED=1 or DORMANT_GUARD=1 only). */
+  lock?: LockState;
+}
+
+// (declaration merging: security run S6.1 / S6.3; written only with DATA_VIEW_ENABLED=1 / SCAM_GUARD_ENABLED=1, never with them unset)
+export interface LockState {
+  /** S6.1: when each export was handed over (lock/export.ts), newest last; only the last 24 hours are kept (EXPORTS_PER_DAY). */
+  exportsAt?: IsoTime[];
+  /** P4 audit (PASSKEY_ENABLED=1 only): when NOT ME was read (lock/notMe.ts), newest last, at most NOT_ME_REPLIES_PER_DAY kept. */
+  notMeAt?: IsoTime[];
+}
+
+export interface UserFlags {
+  /** S6.3: the person's local day the scam warning line went, and how many went that day (brain/scamGuard.ts, SCAM_LINE_PER_DAY). */
+  scamLine?: { day: IsoDay; count: number };
 }

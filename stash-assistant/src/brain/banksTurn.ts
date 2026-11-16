@@ -22,6 +22,8 @@ import { addBankUrl } from './linking';
 import { plain } from './stop';
 import { syncBankPause } from '../billing/bankPause';
 import { paymentsBackLine } from '../copy/linking';
+import { passkeyOn } from '../lock/config';
+import { NOTICE_NOT_YOU } from '../copy/security';
 
 export interface BanksTurnResult { reply: string; kind: OutboundKind }
 
@@ -102,13 +104,19 @@ function removeAskTurn(state: UserState, t: string, banks: BankSync[], ctx: Bank
   return null;
 }
 
+/**
+ * Security S6.4 (PASSKEY_ENABLED=1 only): "Not you? Reply NOT ME." as its own line on the removal's own confirmation (which already says
+ * which bank was disconnected): the reply to their own REMOVE, never a message of its own. Unset: the reply exactly as before.
+ */
+const withNotice = (reply: string): string => (passkeyOn() ? `${reply}\n${NOTICE_NOT_YOU}` : reply);
+
 async function remove(state: UserState, rec: BankSync, ctx: BanksCtx): Promise<BanksTurnResult> {
   const label = bankLabel(state, rec);
   const out = await removeBank(ctx.deps, state, rec.id!, ctx.now);
   if (banksOf(state).length === 0 && bankRequiredOn() && !ctx.stopped) {
-    return { reply: bc.removeDoneNeedBank(label, addBankUrl(ctx.deps, state)), kind: 'link' };
+    return { reply: withNotice(bc.removeDoneNeedBank(label, addBankUrl(ctx.deps, state))), kind: 'link' };
   }
   // Run 9 task 22.1 (BANK_REQUIRED=1 only): removing the broken bank while another works lifts the lock: a bank-lock pause is resumed now.
   const payments = paymentsBackLine(await syncBankPause(ctx.deps, state, ctx.now, { immediate: true }));
-  return { reply: bc.removeDone(label, { revokeFailed: out?.revoked === 'failed', payments }), kind: 'reply' };
+  return { reply: withNotice(bc.removeDone(label, { revokeFailed: out?.revoked === 'failed', payments })), kind: 'reply' };
 }

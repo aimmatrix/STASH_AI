@@ -8,6 +8,7 @@ import { STRUCTURED_MAX_TOKENS, VISION_MAX_TOKENS, VISION_TIMEOUT_MS, VISION_USE
 import {
   CATEGORISE_PROMPT, buildClassifySystemPrompt, buildReplySystemPrompt, parseCategorisation, parseClassification, userTextForModel,
 } from './prompt';
+import { assertModelSafe, type ModelCallKind } from './modelSafe';
 
 export const DEFAULT_CLAUDE_MODEL = 'claude-opus-5-5';
 export const DEFAULT_CLAUDE_TIMEOUT_MS = 15000;
@@ -42,8 +43,10 @@ export function createClaudeClient(o: ClaudeOptions): LlmClient {
     ...(o.fetchImpl ? { fetch: o.fetchImpl } : {}),
   });
 
-  async function call(system: string, user: UserTurn, extraTokens = 0, timeout?: number): Promise<string | null> {
+  async function call(kind: ModelCallKind, rawSystem: string, rawUser: UserTurn, extraTokens = 0, timeout?: number): Promise<string | null> {
     try {
+      // Security run S2.2: the one choke point (modelSafe.ts). In strict mode (tests) an unsafe payload throws: no request, null.
+      const { system, user } = assertModelSafe({ kind, system: rawSystem, user: rawUser });
       const res = await client.beta.messages.create({
         model: o.model,
         max_tokens: 2000 + extraTokens, // room for adaptive thinking plus a reply under 80 words
@@ -67,21 +70,21 @@ export function createClaudeClient(o: ClaudeOptions): LlmClient {
 
   return {
     async classify(text, ctx) {
-      const out = await call(buildClassifySystemPrompt(ctx), userTextForModel(text, ctx));
+      const out = await call('chat', buildClassifySystemPrompt(ctx), userTextForModel(text, ctx));
       return out === null ? null : parseClassification(out);
     },
     async reply(text, ctx) {
-      return call(buildReplySystemPrompt(ctx), userTextForModel(text, ctx));
+      return call('chat', buildReplySystemPrompt(ctx), userTextForModel(text, ctx));
     },
     async categorise(items: CategoriseItem[]) {
       if (items.length === 0) return [];
       // Same prompt and 30s wait as the other clients. Tokens are 2000 (adaptive thinking) plus 60 per item, more than their 60n + 200 because Claude may think first. A batch runs while the user waits for the digest.
-      const out = await call(CATEGORISE_PROMPT, JSON.stringify({ items }), 60 * items.length, 30_000);
+      const out = await call('categorise', CATEGORISE_PROMPT, JSON.stringify({ items }), 60 * items.length, 30_000);
       return out === null ? null : parseCategorisation(out);
     },
     // Task 9.4: JSON out (the prompt asks for JSON only; fences and words around it are tolerated), the caller validates. Null on failure.
     async structured(system: string, user: string) {
-      const out = await call(system, user, STRUCTURED_MAX_TOKENS);
+      const out = await call('json', system, user, STRUCTURED_MAX_TOKENS);
       return out === null ? null : parseModelJson(out);
     },
     // Task 9.4: the images go as base64 image blocks inside this one request, in memory; nothing else is kept.
@@ -92,7 +95,7 @@ export function createClaudeClient(o: ClaudeOptions): LlmClient {
         ...usable.map((i) => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: i.contentType as ClaudeImageType, data: toBase64(i.bytes) } })),
         { type: 'text' as const, text: VISION_USER_TEXT },
       ];
-      const out = await call(system, content, VISION_MAX_TOKENS, o.visionTimeoutMs ?? VISION_TIMEOUT_MS);
+      const out = await call('vision', system, content, VISION_MAX_TOKENS, o.visionTimeoutMs ?? VISION_TIMEOUT_MS);
       return out === null ? null : parseModelJson(out);
     },
   };

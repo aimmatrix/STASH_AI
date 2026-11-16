@@ -24,6 +24,7 @@ import { normalisePhone } from '../store/store';
 import { reminderWhy } from '../copy/messages';
 import { WAITLIST_WELCOME } from '../copy/waitlist';
 import type { ReminderReason } from '../scheduler/proactive';
+import { HIDDEN_TEMPLATES } from '../lock/hiddenForm';
 
 // ---------------------------------------------------------------------------
 // The window
@@ -253,6 +254,12 @@ export const TEMPLATES = T({
     body: 'Big payment: {{1}} went to {{2}} {{3}}. That leaves you {{4}} for today.',
     vars: ['the amount', 'the merchant as the bank shows it, cleaned', 'today / yesterday', "today's figure (as \"what can I spend today\" says it)"],
   },
+  // Security run S4.4 (private mode, PASSKEY_ENABLED=1 and the person turned it on): the hidden form of a proactive message outside the
+  // window. No variables: no figure, no shop, no bank, no name. Drafts; until a SID is set they are not sent (no_template).
+  stash_hidden_morning: { body: HIDDEN_TEMPLATES.stash_hidden_morning, vars: [] },
+  stash_hidden_evening: { body: HIDDEN_TEMPLATES.stash_hidden_evening, vars: [] },
+  stash_hidden_weekly: { body: HIDDEN_TEMPLATES.stash_hidden_weekly, vars: [] },
+  stash_hidden_update: { body: HIDDEN_TEMPLATES.stash_hidden_update, vars: [] },
 });
 
 export type TemplateName = keyof typeof TEMPLATES;
@@ -286,52 +293,53 @@ export const KIND_RULES: Record<OutboundKind, KindRule> = {
   question: only('a queued question waits for their next text; never a template'),
   answer_ack: only('a reply to their answer'),
   daily_reminder: {
-    outside: 'template', templates: ['stash_daily_morning', 'stash_daily_morning_why', 'stash_over_week', 'stash_over_today', 'stash_over_yesterday', 'stash_over_on_day'],
-    fill: 'dailyMorningTemplate (DayState, and the reason when it is important: reminderImportance); with an over-alert held, the alert\'s own template (heldOverTemplate) instead',
+    outside: 'template', templates: ['stash_daily_morning', 'stash_daily_morning_why', 'stash_over_week', 'stash_over_today', 'stash_over_yesterday', 'stash_over_on_day', 'stash_hidden_morning'],
+    fill: 'dailyMorningTemplate (DayState, and the reason when it is important: reminderImportance); with an over-alert held, the alert\'s own template (heldOverTemplate) instead; private mode (S4.4): the hidden form',
   },
   over_alert: {
-    outside: 'template', templates: ['stash_over_today', 'stash_over_week', 'stash_over_yesterday', 'stash_over_on_day'],
-    fill: 'overAlertTemplate, overYesterdayTemplate, overOnDayTemplate (DayState, the held alert\'s figures)',
+    outside: 'template', templates: ['stash_over_today', 'stash_over_week', 'stash_over_yesterday', 'stash_over_on_day', 'stash_hidden_update'],
+    fill: 'overAlertTemplate, overYesterdayTemplate, overOnDayTemplate (DayState, the held alert\'s figures); private mode (S4.4): the hidden form',
   },
-  eod_rebalance: { outside: 'template', templates: ['stash_evening_new_daily', 'stash_evening_week_left', 'stash_evening_week_over'], fill: 'eveningTemplate (DayState, tomorrowDaily)' },
-  weekly_review: { outside: 'template', templates: ['stash_weekly_recap', 'stash_weekly_recap_late'], fill: 'weeklyRecapTemplate (WeekReview)' },
+  eod_rebalance: { outside: 'template', templates: ['stash_evening_new_daily', 'stash_evening_week_left', 'stash_evening_week_over', 'stash_hidden_evening'], fill: 'eveningTemplate (DayState, tomorrowDaily); private mode (S4.4): the hidden form' },
+  weekly_review: { outside: 'template', templates: ['stash_weekly_recap', 'stash_weekly_recap_late', 'stash_hidden_weekly'], fill: 'weeklyRecapTemplate (WeekReview); private mode (S4.4): the hidden form' },
   goal_confirm: only('answers their own goal text'),
   goal_update: only('answers their own text'),
-  bill_heads_up: { outside: 'template', templates: ['stash_bill_heads_up'], fill: 'billHeadsUpTemplate (obligation label, amount, due day)' },
-  income_landed: { outside: 'template', templates: ['stash_pay_landed'], fill: 'payLandedTemplate (income label, amount, week now)' },
+  bill_heads_up: { outside: 'template', templates: ['stash_bill_heads_up', 'stash_hidden_update'], fill: 'billHeadsUpTemplate (obligation label, amount, due day); private mode (S4.4): the hidden form' },
+  income_landed: { outside: 'template', templates: ['stash_pay_landed', 'stash_hidden_update'], fill: 'payLandedTemplate (income label, amount, week now); private mode (S4.4): the hidden form' },
   reply: { outside: 'template', templates: ['stash_bank_relinked'], fill: 'bankRelinkedTemplate (the one text after the bank page; every other reply is window only)' },
   system: only('paused notices answer a text'),
   intro: only('held until their first text'),
-  link: { outside: 'template', templates: ['stash_bank_link_ended', 'stash_bank_link_upgrade'], fill: 'relinkTemplate (relink reason, relink token); the sign-up link is window only' },
+  link: { outside: 'template', templates: ['stash_bank_link_ended', 'stash_bank_link_upgrade', 'stash_hidden_update'], fill: 'relinkTemplate (relink reason, relink token); the sign-up link is window only; private mode (S4.4): the hidden form' },
   bank_linked: only('the bank page opens from a link sent in reply to their text'),
   digest: only('part of the linking chat'),
   budget: only('part of the linking chat'),
   subscriptions: only('part of the linking chat'),
-  sub_reminder: { outside: 'template', templates: ['stash_subscription_reminder'], fill: 'subReminderTemplate (subscription labels and amounts)' },
+  sub_reminder: { outside: 'template', templates: ['stash_subscription_reminder', 'stash_hidden_update'], fill: 'subReminderTemplate (subscription labels and amounts); private mode (S4.4): the hidden form' },
   trial: {
     outside: 'template',
     templates: [
       'stash_trial_ends_tomorrow', 'stash_trial_ends_tomorrow_link_sent', 'stash_trial_pay_link', 'stash_trial_ended_link', 'stash_payment_check',
       'stash_trial_price_pending', 'stash_paid_thanks', 'stash_founder_ends_tomorrow', 'stash_founder_pay_link', 'stash_founder_ended_link',
+      'stash_hidden_update',
     ],
-    fill: 'trialTemplate (trial step, founder or not, end day, price line, pay token), paidThanksTemplate, founderEndsTomorrowTemplate, founderPayLinkTemplate, founderEndedLinkTemplate',
+    fill: 'trialTemplate (trial step, founder or not, end day, price line, pay token), paidThanksTemplate, founderEndsTomorrowTemplate, founderPayLinkTemplate, founderEndedLinkTemplate; private mode (S4.4): the hidden form',
   },
   billing: {
-    outside: 'template', templates: ['stash_payment_failed', 'stash_subscription_ended', 'stash_refund_ended', 'stash_refund_ended_no_restart'],
-    fill: 'billingTemplate (note kind, restart allowed, price line, pay token), paymentFailedTemplate, subscriptionEndedTemplate, refundEndedTemplate; CANCEL / BILLING answers are window only',
+    outside: 'template', templates: ['stash_payment_failed', 'stash_subscription_ended', 'stash_refund_ended', 'stash_refund_ended_no_restart', 'stash_hidden_update'],
+    fill: 'billingTemplate (note kind, restart allowed, price line, pay token), paymentFailedTemplate, subscriptionEndedTemplate, refundEndedTemplate; CANCEL / BILLING answers are window only; private mode (S4.4): the hidden form',
   },
-  event_eve: { outside: 'template', templates: ['stash_plan_tomorrow', 'stash_plan_today'], fill: 'planTemplate (EventRoom figures only, never the label)' },
+  event_eve: { outside: 'template', templates: ['stash_plan_tomorrow', 'stash_plan_today', 'stash_hidden_update'], fill: 'planTemplate (EventRoom figures only, never the label); private mode (S4.4): the hidden form' },
   optout: only('every one answers a STOP, START, HELP or DELETE text'),
   // Run 7 (task 9.1): declared, nothing sends these yet. Window only until a template is approved (task 14.1 writes the texts, unsubmitted).
   basket_ask: only('the basket question rides a reply or that day\'s message; never its own template'),
   split_nudge: only('a "has Jay paid?" nudge rides a message under the daily rules; never its own template'),
   plan_suggest: only('a plan suggestion is the Sunday review\'s one prompt; it waits for the window with the full review'),
   // Run 8 task 17.1 (URGENT_NOTES_ENABLED=1): their own message (brain/urgent.ts); outside the window only as their template.
-  split_paid: { outside: 'template', templates: ['stash_split_paid'], fill: 'splitPaidTemplate (friend first name, amount)' },
-  split_check: { outside: 'template', templates: ['stash_split_check'], fill: 'splitCheckTemplate (amount, payer as the bank shows it, friend first name)' },
-  owe_reminder: { outside: 'template', templates: ['stash_owe_reminder'], fill: 'oweReminderTemplate (friend first name, amount owed; task 17.3)' },
+  split_paid: { outside: 'template', templates: ['stash_split_paid', 'stash_hidden_update'], fill: 'splitPaidTemplate (friend first name, amount); private mode (S4.4): the hidden form' },
+  split_check: { outside: 'template', templates: ['stash_split_check', 'stash_hidden_update'], fill: 'splitCheckTemplate (amount, payer as the bank shows it, friend first name); private mode (S4.4): the hidden form' },
+  owe_reminder: { outside: 'template', templates: ['stash_owe_reminder', 'stash_hidden_update'], fill: 'oweReminderTemplate (friend first name, amount owed; task 17.3); private mode (S4.4): the hidden form' },
   // Run 9 task 23.1 (LARGE_PAYMENT_ENABLED=1): the day's one message, or (URGENT_NOTES_ENABLED=1) its own message at once (brain/urgent.ts).
-  large_payment: { outside: 'template', templates: ['stash_large_payment'], fill: 'largePaymentTemplate (amount, merchant cleaned, today / yesterday, today\'s figure)' },
+  large_payment: { outside: 'template', templates: ['stash_large_payment', 'stash_hidden_update'], fill: 'largePaymentTemplate (amount, merchant cleaned, today / yesterday, today\'s figure); private mode (S4.4): the hidden form' },
 };
 
 // ---------------------------------------------------------------------------

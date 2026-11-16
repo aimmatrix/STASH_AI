@@ -4,11 +4,16 @@
 // ROUTE TABLE (Phase 3 task 3.1). Every route belongs to exactly one group; a new route must be added here.
 //
 //   PUBLIC (always on; no user data)
-//     GET  /api/health                       status flags only
+//     GET  /api/health                       status flags only (SECURITY_WATCH_ENABLED=1: plus plain counts, server/securityCounters.ts)
 //     GET  /waitlist                         the paid-waitlist page, and /assets/* (the panel's own scripts excepted)
 //     POST /api/waitlist/checkout            opens Stripe Checkout (rate limited per IP and per phone)
 //     GET  /api/waitlist/checkout/:sessionId place in line for an unguessable Stripe session id
-//     GET  /link/:token, /link/:token/back, the TrueLayer redirect path, GET /pay/:token   (server/linkRoutes.ts; the token is the key)
+//     GET  /link/:token, /link/:token/back, the TrueLayer redirect path, GET /pay/:token   (server/linkRoutes.ts; the token is the key;
+//          /billing/:token, /billing/back, /protect/later   with these, rate limited per address together: LINK_PAGE_PER_IP)
+//     Every answer that is not HTML carries nosniff and Cache-Control no-store unless its route set its own (the onSend hook below).
+//     Per-address limits count an IPv6 caller by its /64 (server/rateLimit.ts addressKey).
+//     GET  /verify/:token, POST /verify/:token/options, POST /verify/:token/result      (server/verifyRoutes.ts, PASSKEY_ENABLED=1 only;
+//                                            registered from linkRoutes; the token is the key, rate limited per IP, same-origin JSON POSTs)
 //     POST /api/signup                       the public sign-up (task 8.2): rate limited per IP and per phone, SIGNUP_BODY_LIMIT,
 //     OPTIONS /api/signup                    SIGNUP_ALLOWED_ORIGINS (CORS); the same answer for everyone, never a user id
 //
@@ -20,7 +25,8 @@
 //                                            memory by media/fetch.ts. Unset: pictures are not read, a picture-only message is dropped.
 //     POST /webhooks/stripe                  Stripe-Signature, HMAC-SHA256 over `t.rawBody`, 5 minute tolerance
 //
-//   ADMIN (NOT REGISTERED unless SIMULATOR=1; even then the admin secret is needed; see server/adminAuth.ts)
+//   ADMIN (NOT REGISTERED unless SIMULATOR=1; even then the admin secret is needed; see server/adminAuth.ts. A POST a browser says came
+//          from another page, a sibling site included, is refused: fromAnotherSite)
 //     GET  /  and  GET /chat                 the sign-up simulator page and the control panel
 //     GET  /assets/app.js, /assets/onboard.js   the panel's scripts (cookie or header)
 //     POST /admin/login                      trades the secret for the panel cookie (the one admin route that is not behind the guard)
@@ -31,7 +37,7 @@
 //     GET  /api/clock   POST /api/clock
 //     GET  /api/stream                       (server-sent events; the panel cookie carries the secret, never the URL)
 //     POST /pay/:token/test                  the "pretend I paid" button (server/linkRoutes.ts, same rule)
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import fastifyStatic from '@fastify/static';
@@ -79,6 +85,8 @@ import {
 import { createWaitlist, toWaitlistPhone, type Waitlist, type WaitlistEntry } from './waitlist';
 import { createHolding, waitlistMode, type WaitlistApp } from '../waitlist/holding';
 import { waitlistSignupNote } from '../copy/waitlist';
+import { adminPageHeaders, fallbackPageHeaders, publicBaseUrl, waitlistPageHeaders } from './pageHeaders';
+import { createSecurityCounters, useSecurityCounters } from './securityCounters';
 
 export interface AppHandlers {
   onboard(i: { name: string; phone: string; personaId: string; consent: boolean; channel: Channel; email?: string }): Promise<{ userId: string }>;
@@ -275,6 +283,19 @@ export function signupOrigins(env: Record<string, string | undefined>): Set<stri
   add(env.PUBLIC_BASE_URL); // this server's own pages
   return out;
 }
+/**
+ * True when a browser says this request was sent by a page on another origin: Sec-Fetch-Site anything but same-origin / none (every
+ * current browser sends it, and a page cannot set it), else, for an older browser, an Origin whose host is not the one asked (the
+ * address the panel was opened at; never PUBLIC_BASE_URL, so a demo opened at its host's own address still works). No header at all
+ * (a script, curl) is not a browser page and is not refused here.
+ */
+export function fromAnotherSite(req: FastifyRequest): boolean {
+  const site = req.headers['sec-fetch-site'];
+  if (typeof site === 'string' && site !== '') return site !== 'same-origin' && site !== 'none';
+  const origin = req.headers.origin;
+  if (typeof origin !== 'string' || origin === '') return false;
+  try { return new URL(origin).host !== String(req.headers.host ?? ''); } catch { return true; } // 'null' or junk: not this page
+}
 const clockBody = z.object({
   set: z.string({ error: 'That time is not valid.' }).optional(),
   advanceMinutes: z.number({ error: 'Minutes must be a number.' }).optional(),
@@ -327,9 +348,13 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   }
   const admin = simulator ? createAdminAuth(env, { now }) : null;
   const replay = createReplayGuard(store, now);
-  const signupByIp = createRateLimiter({ ...SIGNUP_PER_IP, now });
+  // Security run S5.4 (SECURITY_WATCH_ENABLED=1 only; unset, these count nothing and write nothing): the server's counters, which the page
+  // routes registered from linkRoutes reach through server/securityCounters.ts.
+  const watch = createSecurityCounters({ env, now, log });
+  useSecurityCounters(watch);
+  const signupByIp = createRateLimiter({ ...SIGNUP_PER_IP, now, byAddress: true });
   const signupByPhone = createRateLimiter({ ...SIGNUP_PER_PHONE, now });
-  const waitlistByIp = createRateLimiter({ ...WAITLIST_PER_IP, now });
+  const waitlistByIp = createRateLimiter({ ...WAITLIST_PER_IP, now, byAddress: true });
   const waitlistByPhone = createRateLimiter({ ...WAITLIST_PER_PHONE, now });
   const inboundBySender = createRateLimiter({ ...INBOUND_PER_SENDER, now });
   const doorLineByPhone = createRateLimiter({ ...DOOR_LINE_PER_PHONE, now });
@@ -402,6 +427,40 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   const app = fastify({ logger: false, bodyLimit: 256 * 1024, trustProxy: trustProxyFn(env.TRUST_PROXY) });
 
   await app.register(formbody);
+  // Security run S5.3 (always on; brief rule 2 names it): every HTML page carries the shared header set (server/pageHeaders.ts). A route
+  // that sets its own (split, verify, and the link pages once they use linkPageHeaders) keeps it; every other HTML answer gets the set for
+  // its page: the waitlist, the admin pages, or the strict fallback (no script at all). Never a page body, so out/ is unchanged.
+  const pagesBase = publicBaseUrl(env);
+  let waitlistFile: { mtimeMs: number; headers: Record<string, string> } | null = null;
+  /** The waitlist page's set, made from the file we ship (its inline import map and style by hash), remade when the file changes. */
+  const waitlistHeaders = (): Record<string, string> => {
+    const file = join(webDir, 'waitlist.html');
+    try {
+      const mtimeMs = statSync(file).mtimeMs;
+      if (!waitlistFile || waitlistFile.mtimeMs !== mtimeMs) waitlistFile = { mtimeMs, headers: waitlistPageHeaders(pagesBase, readFileSync(file, 'utf8')) };
+      return waitlistFile.headers;
+    } catch {
+      return fallbackPageHeaders(pagesBase); // FAIL-SAFE: a page we cannot read gets the strictest set
+    }
+  };
+  app.addHook('onSend', async (req, reply, payload) => {
+    if (!/^text\/html\b/i.test(String(reply.getHeader('content-type') ?? ''))) {
+      // Security audit (HTTP edge; always on, never a body): every answer that is not HTML (JSON, TwiML, a redirect) is never cached and
+      // never sniffed as something else. Some carry a person's data or a token: the admin API, the place in line for a session id, a
+      // redirect to a bank or to Stripe. A header the route set itself is kept (/assets/* keeps its 'no-cache').
+      if (reply.getHeader('x-content-type-options') === undefined) reply.header('X-Content-Type-Options', 'nosniff');
+      if (reply.getHeader('cache-control') === undefined) reply.header('Cache-Control', 'no-store');
+      return payload;
+    }
+    if (reply.getHeader('content-security-policy') !== undefined) return payload;
+    const route = req.routeOptions?.url;
+    const ok = reply.statusCode === 200;
+    const set = ok && route === '/waitlist' ? waitlistHeaders()
+      : ok && admin && (route === '/' || route === '/chat') ? adminPageHeaders(pagesBase)
+        : fallbackPageHeaders(pagesBase);
+    reply.headers(set);
+    return payload;
+  });
   // JSON parser that accepts an empty body (e.g. POST /api/reset with nothing) as {}.
   app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
     const raw = typeof body === 'string' ? body : body.toString('utf8');
@@ -475,7 +534,8 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       whatsapp: twilioConfig(env) !== null, imessage: loopConfig(env) !== null, llm: o.llm === true,
       stripe: stripeConfig(env) !== null, truelayer: o.health?.bank?.truelayer === true, mono: o.health?.bank?.mono === true,
     });
-    return reply.code(h.ok ? 200 : 503).send(h);
+    // S5.4 (SECURITY_WATCH_ENABLED=1 only): plain counts for the hour, nothing about a person. Unset: the answer is exactly as before.
+    return reply.code(h.ok ? 200 : 503).send(watch.on ? { ...h, security: watch.counts() } : h);
   });
 
   // ---- paid waitlist (Stripe Checkout) ---------------------------------------
@@ -646,6 +706,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       const raw = typeof req.body === 'string' ? req.body : '';
       const sig = req.headers['stripe-signature'];
       if (!verifyStripeSignature(raw, typeof sig === 'string' ? sig : undefined, cfg.webhookSecret)) {
+        watch.webhookSignatureFailed(); // S5.4: a count, nothing from the request
         return reply.code(400).send({ error: 'This request was not signed by Stripe.' });
       }
       let event: StripeEvent;
@@ -685,6 +746,14 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   if (admin) {
     await app.register(async (sub) => {
       sub.addHook('onRequest', admin.guard);
+      // Security audit (HTTP edge; a refusal that changes no normal answer): the panel cookie is SameSite=Strict, which still goes with a
+      // form posted from a sibling site (another *.stashai.co.uk page is "same-site"), and formbody reads such a form: one page there
+      // could wipe everyone (/api/reset). A browser says where a request came from, so a change from anywhere but this page is refused.
+      // A script with the secret header and no browser headers is not a browser page and passes, as before.
+      sub.addHook('onRequest', async (req, reply) => {
+        if (req.method === 'GET' || req.method === 'HEAD') return;
+        if (fromAnotherSite(req)) return reply.code(403).send({ error: 'Use the control panel on this site.' });
+      });
 
     // The "Text Stash to start" buttons on the sign-up page: one per app that is set up.
     sub.get('/api/start-links', async () => ({ whatsapp: startLink(env, 'whatsapp'), imessage: startLink(env, 'imessage') }));
@@ -818,6 +887,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     const base = configured
       || (simulator ? `${String(req.headers['x-forwarded-proto'] ?? 'http').split(',')[0].trim()}://${req.headers.host ?? 'localhost'}` : '');
     if (!cfg || !base || typeof sig !== 'string' || !verifySignature(cfg.authToken, base + WEBHOOK_PATH, params, sig)) {
+      if (cfg && base) watch.webhookSignatureFailed(); // S5.4: set up, and the signature was wrong or missing (a count only)
       return reply.code(403).send({ error: 'This request was not signed by Twilio.' });
     }
     const xml = (r: FastifyReply) => r.code(200).header('Content-Type', 'text/xml; charset=utf-8').send(EMPTY_TWIML);
@@ -868,6 +938,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   app.post(LOOP_WEBHOOK_PATH, async (req, reply) => {
     const cfg = loopConfig(env);
     if (!cfg || !verifyLoopWebhook(cfg.webhookSecret, req.headers.authorization)) {
+      if (cfg) watch.webhookSignatureFailed(); // S5.4: set up, and the shared secret was wrong or missing (a count only)
       return reply.code(403).send({ error: 'This request was not sent by LoopMessage.' });
     }
     const ev = parseLoopWebhook(req.body, { media: mediaOn });

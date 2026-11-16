@@ -23,6 +23,7 @@ import type { IsoTime, KnowledgeItem, KnowledgeKind, LoyaltyScheme, PayeeDetails
 import { featureOn } from '../features';
 import { shopKeyOf, shopLabel } from '../prices/book';
 import { normaliseText } from './rules';
+import { stampPayeeSet } from '../lock/payeeSet';
 
 type Env = Record<string, string | undefined>;
 
@@ -760,6 +761,7 @@ export function forgetKnowledgeRequest(state: UserState, raw: string, now: Date)
   for (const k of items) { k.status = 'forgotten'; k.at = at; }
   let payee = false;
   if ((everything || namedPayee) && (state.payee || state.payLinks)) {
+    stampPayeeSet(state, now); // security S4.3 rework 1 (PASSKEY_ENABLED=1 only): new details after this are still a change
     delete state.payee;
     delete state.payLinks;
     payee = true;
@@ -854,6 +856,7 @@ export function forgetAllNow(state: UserState, now: Date): number {
     n += 1;
   }
   if (state.baskets?.length) { n += state.baskets.length; delete state.baskets; }
+  stampPayeeSet(state, now); // security S4.3 rework 1 (PASSKEY_ENABLED=1 only): new details after this are still a change
   if (state.payee) { delete state.payee; n += 1; }
   if (state.payLinks) { delete state.payLinks; n += 1; }
   if (state.bank?.payeeOffer) { delete state.bank.payeeOffer; n += 1; }

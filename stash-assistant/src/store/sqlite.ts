@@ -127,9 +127,11 @@ const TAG_BYTES = 16;
 const PLAIN_INDEX_KEY = Buffer.from('stash-store-plain-index');
 const plainMac = (label: string, value: string): string => createHmac('sha256', PLAIN_INDEX_KEY).update(`${label}:${value}`).digest('hex');
 /** What a price-book contributor hash is made from: the person and the row's item (so one person's rows cannot be joined). */
-const priceContributorInput = (userId: string, country: string, shopKey: string, itemKey: string): string => JSON.stringify([userId, country, shopKey, itemKey]);
+export const priceContributorInput = (userId: string, country: string, shopKey: string, itemKey: string): string => JSON.stringify([userId, country, shopKey, itemKey]);
+/** The authenticated data a user row is sealed with (its hashed id), so a value cannot be moved to another row. */
+export const userRowAad = (idKey: string): string => `stash-store/user/${idKey}`;
 
-interface Sealer {
+export interface Sealer {
   readonly keyed: boolean;
   seal(text: string, aad: string): string;
   open(stored: string, aad: string): string;
@@ -182,6 +184,31 @@ function createSealer(env: Record<string, string | undefined>, onWarn?: (message
     },
     mac: (label, value) => createHmac('sha256', indexKey).update(`${label}:${value}`).digest('hex'),
   };
+}
+
+/**
+ * Security run S5.1 (store/rekey.ts, `npm run rekey`): the store's whole sealer for one set of keys (sealing, the keyed hashes and the
+ * analytics key), so the rekey can open every value with the old keys and make it again with the new. Throws StoreError as opening the
+ * store does (no key outside the simulator or a test, or a key that is not 32 bytes).
+ */
+export function storeSealerFor(env: Record<string, string | undefined>): Sealer {
+  return createSealer(env);
+}
+
+/** Security run S5.1: the store's one-writer lock (<file>.lock), so the rekey refuses while a server holds the database. Returns the release. */
+export function takeStoreLock(file: string): () => void {
+  return takeLock(file);
+}
+
+/**
+ * Security run S3.4: the store's own AES-256-GCM sealing (the same helper every record goes through), for the side files beside the
+ * database (store/sealedFile.ts). Null when STORE_KEY is not set or is not 32 bytes: there is then nothing to seal with, and the caller
+ * leaves the file as it is (FAIL-SAFE: never a "sealed" file that holds plain text, never a file nobody can read back).
+ */
+export function storeSealer(env: Record<string, string | undefined>): { seal(text: string, aad: string): string; open(stored: string, aad: string): string } | null {
+  if (!readKey(env[STORE_KEY_ENV]?.trim())) return null;
+  const s = createSealer(env);
+  return { seal: (text, aad) => s.seal(text, aad), open: (stored, aad) => s.open(stored, aad) };
 }
 
 // ---- one writer: an OS-held lock --------------------------------------------------------------------------------------
@@ -391,7 +418,7 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
   let userOfKey = new Map<string, string>();
   const idKeyOf = (userId: string): string => sealer.mac('id', userId);
   const phoneHashOf = (phone: unknown): string => sealer.mac('phone', normalisePhone(String(phone ?? '')));
-  const rowAad = (idKey: string): string => `stash-store/user/${idKey}`;
+  const rowAad = userRowAad;
   const listeners = new Set<(e: StoreEvent) => void>();
   let closed = false;
 
@@ -864,6 +891,56 @@ export function readEventsFromFile(file: string): AnalyticsEvent[] {
     return (db.prepare('SELECT name, at, user_key, country, channel, props FROM events ORDER BY seq').all() as unknown as EventRow[]).map(eventFromRow);
   } catch {
     throw new StoreError('The events could not be read from the database.');
+  } finally {
+    try { db.close(); } catch { /* closed */ }
+  }
+}
+
+/**
+ * Security run S3.0 (`npm run retention:report`): every record and the meta in a database file, READ-ONLY: opened with SQLite's
+ * readOnly flag, no lock taken (the server's lock is a separate file), nothing written, nothing upgraded, safe while the server runs.
+ * Needs STORE_KEY like the server (a sealed record cannot be read without it). FAIL-SAFE: a key that does not open the key check, or a
+ * record that cannot be read, stops the read with one plain line (never a partial count presented as the whole).
+ */
+export function readRecordsFromFile(file: string, env: Record<string, string | undefined> = process.env as Record<string, string | undefined>): { users: UserState[]; meta: StoreMeta } {
+  const sealer = createSealer(env);
+  const { DatabaseSync: Db } = loadSqlite();
+  let db: DatabaseSync;
+  try {
+    db = new Db(file, { readOnly: true });
+  } catch {
+    throw new StoreError('The database could not be opened for reading (is the path right, and is it a Stash database?).');
+  }
+  try {
+    db.exec('PRAGMA busy_timeout = 5000');
+    const version = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
+    if (version < 1 || version > SCHEMA_VERSION) throw new StoreError('This is not a database this Stash can read, so nothing was counted.');
+    const kv = (k: string): string | undefined => (db.prepare('SELECT v FROM kv WHERE k = ?').get(k) as { v: string } | undefined)?.v;
+    const kc = kv('keycheck');
+    if (kc !== undefined) {
+      let ok = false;
+      try { ok = sealer.open(kc, 'stash-store/keycheck') === 'ok'; } catch { ok = false; }
+      if (!ok) throw new StoreError(`The database could not be read with this ${STORE_KEY_ENV}, so nothing was counted.`);
+    }
+    const rows = db.prepare('SELECT seq, id_key, body FROM users ORDER BY seq').all() as { seq: number; id_key: string; body: string }[];
+    const users: UserState[] = [];
+    for (const row of rows) {
+      try {
+        const state = JSON.parse(sealer.open(row.body, `stash-store/user/${row.id_key}`)) as UserState;
+        if (!state?.profile || typeof state.profile.userId !== 'string') throw new Error('not a record');
+        users.push(state);
+      } catch {
+        throw new StoreError(`Saved record ${row.seq} could not be read, so nothing was counted.`);
+      }
+    }
+    const rawMeta = kv('meta');
+    let meta: StoreMeta = {};
+    if (rawMeta !== undefined) {
+      try { meta = JSON.parse(sealer.open(rawMeta, 'stash-store/meta')) as StoreMeta; } catch { throw new StoreError('The saved meta could not be read, so nothing was counted.'); }
+    }
+    return { users, meta };
+  } catch (e) {
+    throw e instanceof StoreError ? e : new StoreError('The records could not be read from the database.');
   } finally {
     try { db.close(); } catch { /* closed */ }
   }

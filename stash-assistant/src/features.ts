@@ -121,3 +121,44 @@ export function searchLimits(env: Env): SearchLimits {
     PARALLEL_DAILY_CEILING: read('PARALLEL_DAILY_CEILING'),
   };
 }
+
+// ---------------------------------------------------------------------------
+// Security run S2.1: only confirmed providers are ever called (PROVIDER_GUARD=1)
+// ---------------------------------------------------------------------------
+
+/** The outside providers CONFIRMED_PROVIDERS can name: the model providers (LLM_PROVIDERS names) and Parallel search. */
+export const GUARDED_PROVIDERS = ['claude', 'openai', 'gemini', 'xai', 'parallel'] as const;
+export type GuardedProvider = (typeof GUARDED_PROVIDERS)[number];
+
+/** PROVIDER_GUARD: on only when exactly '1'. Off, every provider with a key is used exactly as before the security run. */
+export function providerGuardOn(env: Env = process.env): boolean {
+  return env.PROVIDER_GUARD === '1';
+}
+
+/**
+ * CONFIRMED_PROVIDERS: the comma list of providers the owner has checked the terms of ('xai', 'xai,parallel'). Names are trimmed and
+ * read in any case; anything that is not a GUARDED_PROVIDERS name is ignored.
+ * FAIL-SAFE (calling a provider): unset, empty or unreadable means NO provider is confirmed.
+ */
+export function confirmedProviders(env: Env = process.env): Set<GuardedProvider> {
+  const raw = typeof env.CONFIRMED_PROVIDERS === 'string' ? env.CONFIRMED_PROVIDERS : '';
+  const names = raw.split(',').map((s) => s.trim().toLowerCase());
+  return new Set(names.filter((s): s is GuardedProvider => (GUARDED_PROVIDERS as readonly string[]).includes(s)));
+}
+
+/**
+ * May this provider be called? Always with PROVIDER_GUARD off (the base behaviour); with it on, only when CONFIRMED_PROVIDERS names it.
+ * FAIL-SAFE (calling a provider): with the guard on, a doubt is "not confirmed", and the caller answers as if it had no key.
+ */
+export function providerAllowed(env: Env, provider: GuardedProvider): boolean {
+  return !providerGuardOn(env) || confirmedProviders(env).has(provider);
+}
+
+/**
+ * SECRET_GUARD_ENABLED (security run S2.2): a card number, PIN, password or one-time code typed in chat is replaced in the inbox by a
+ * placeholder and answered with one fixed line (brain/secretTurn.ts). Off unless exactly '1'. The masking of such text in every model
+ * payload (brain/modelSafe.ts) is always on: it changes only what a model sees.
+ */
+export function secretGuardOn(env: Env = process.env): boolean {
+  return env.SECRET_GUARD_ENABLED === '1';
+}
