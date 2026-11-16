@@ -42,3 +42,6 @@ Corrections to the brief (it was written from memory):
 
 Gates on 6a170919: typecheck 0; vitest 8112 passed (test/e2e.spec.ts scenario-buttons timed out at 5 s under load, passes alone 52/52); e2e out/ identical to base; eval:plan 0.
 Note: the Part A builder hit the weekly Opus limit once mid-task (16 Nov ~08:40) and was resumed.
+| final review fixes | PASS (Fable, round 3) | 41feda9e, 14a7cfea, c2039fd2, 46314a77, b8c44bcb | pause swallowed during the wait; one-word official names hid transfers; receipt question mid-subject (journey 3); money-in regression from the name fix |
+
+Final gates on b8c44bcb: typecheck 0; vitest 0 (174 files, 8143 passed, 2 skipped); e2e 0, out/ identical to base 99c0165f; eval:plan 0; package.json/package-lock.json unchanged.
