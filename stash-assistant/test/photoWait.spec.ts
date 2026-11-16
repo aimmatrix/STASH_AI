@@ -9,7 +9,7 @@ import { createRecordingSender } from '../src/transport/outbox';
 import { FakeLlm } from '../src/brain/llm';
 import { handleInbound } from '../src/brain/router';
 import { refresh } from '../src/brain/context';
-import { flushHeldPhotos, mergePhotos, photoWaitMs, PHOTO_TEXT_WAIT_LIMIT_MS, PHOTO_TEXT_WAIT_MS, PHOTO_WAIT_LIMIT_MS, PHOTO_WAIT_MAX_MS, PHOTO_WAIT_MS, receiveInbound, textWaitMs, type InboundPhotos } from '../src/server/inbound';
+import { flushHeldPhotos, mergePhotos, photoWaitMs, PHOTO_TEXT_WAIT_LIMIT_MS, PHOTO_TEXT_WAIT_MS, PHOTO_WAIT_LIMIT_MS, PHOTO_WAIT_MAX_MS, PHOTO_WAIT_MS, receiveInbound, textWaitMs, isCaptionCommand, type InboundPhotos } from '../src/server/inbound';
 import { PHOTO_CONTEXT_BACK_MS, textBeforePhoto } from '../src/brain/splitTurn';
 import { MAX_IMAGES } from '../src/media/fetch';
 import { signUp } from './support/signUp';
@@ -620,5 +620,31 @@ describe('26.4 words first, photo second', () => {
     await w.say('split this with Jay');
     w.later(10_000);
     expect((await w.photoNow()).map((m) => m.text)).toEqual([ADD_ASK]);
+  });
+});
+
+describe('live check 16 Nov: a command word as a photo\'s caption is its own turn', () => {
+  const both = (w: Awaited<ReturnType<typeof world>>, text: string) =>
+    receiveInbound(w.deps, { flushHeld: async () => 0 }, { userId: w.userId, text, channel: 'simulator', photos: photos().value });
+
+  it('photo + "pause" in one message: the receipt question, then Paused; the person is paused', async () => {
+    flags();
+    const w = await world();
+    await both(w, 'pause');
+    expect(w.replies()).toEqual([ADD_ASK, expect.stringMatching(/^Paused/)]);
+    expect(w.s().profile.paused).toBe(true);
+  });
+  it('photo + "Resume" while paused: RESUME is acted on (the photo, past the grace, is not read)', async () => {
+    flags();
+    const w = await world();
+    await w.text('pause');
+    w.deps.clock.set(new Date(w.deps.clock.now().getTime() + 60_000).toISOString());
+    await both(w, 'Resume');
+    expect(w.s().profile.paused).toBe(false);
+    expect(w.replies().join(' ')).toMatch(/Welcome back/);
+  });
+  it('isCaptionCommand: only a bare command, never a split or a spend', () => {
+    for (const t of ['pause', 'Pause.', 'RESUME', 'undo', 'daily off', 'Daily on']) expect(isCaptionCommand(t)).toBe(true);
+    for (const t of ['', 'help', 'split this with Jay', 'pause my goal', 'spent £4', 'undo the coffee']) expect(isCaptionCommand(t)).toBe(false);
   });
 });

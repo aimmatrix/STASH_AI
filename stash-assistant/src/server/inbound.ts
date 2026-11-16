@@ -74,6 +74,12 @@ function inLane(store: Store, id: string, work: () => Promise<void>): Promise<vo
   return run;
 }
 
+/** A message that is only a command (never a caption): "pause", "resume", "undo", "daily off", "daily on" ("help" beside a photo stays one reply). */
+export function isCaptionCommand(text: string | undefined): boolean {
+  const t = String(text ?? '').toLowerCase().replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  return /^(?:pause|resume|undo|daily (?:on|off))$/.test(t);
+}
+
 export function receiveInbound(
   deps: Deps,
   send: Pick<Sender, 'flushHeld'>,
@@ -81,6 +87,14 @@ export function receiveInbound(
 ): Promise<void> {
   const id = i.userId ?? (i.phone ? deps.store.findByPhone(i.phone)?.profile.userId : undefined);
   if (!id) return handleOne(deps, send, i);
+  // Live check, 16 Nov: a photo and "pause" sent together came in as ONE message (the word as the photo's caption). A caption is read only
+  // for split words and amounts, so "pause" was dropped and the person was never paused. A command word as a caption is its own turn:
+  // the picture alone first (no wait: the words are already here), then the command, in order, in the person's lane.
+  if (i.photos && i.photos.media.length > 0 && isCaptionCommand(i.text)) {
+    const photoOnly = inLane(deps.store, id, () => handleOne(deps, send, { ...i, text: '' }));
+    const words = inLane(deps.store, id, () => handleOne(deps, send, { ...i, photos: undefined }));
+    return Promise.all([photoOnly, words]).then(() => {});
+  }
   // Run 10 follow-up (PHOTO_WAIT_ENABLED=1 only): a split text held for the photo that LoopMessage delivers after it.
   const heldText = heldTexts.get(deps.store)?.get(id);
   if (heldText) return afterHeldText(deps, send, i, id, heldText);

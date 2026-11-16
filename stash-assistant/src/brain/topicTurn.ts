@@ -343,8 +343,9 @@ const FOR_IT = /\b(?:for|towards?)\s+(?:it|that|this|that one|this one)\b/;
  */
 export function goalNameFromBefore(state: UserState, raw: string, now: Date, today: IsoDay): string | undefined {
   if (!FOR_IT.test(normaliseText(raw))) return undefined;
-  const live = state.topic && topicLive(state.topic, now) ? state.topic.label : undefined;
-  if (live) return live.charAt(0).toUpperCase() + live.slice(1);
+  const cap = (l: string): string => l.charAt(0).toUpperCase() + l.slice(1);
+  // The NEWEST thing named wins (live check, 16 Nov: a Paris trip still live from 29 min before named "save £500 for it" after "I want
+  // to buy a new phone"). A kept subject was opened by one of these messages, so the newest opening sentence is it or something newer.
   const mine = raw.trim();
   for (let i = state.inbox.length - 1; i >= 0; i--) {
     const m = state.inbox[i];
@@ -352,7 +353,7 @@ export function goalNameFromBefore(state: UserState, raw: string, now: Date, tod
     if (!Number.isFinite(a) || a > TOPIC_LIVE_MS) break;
     if (m.text.trim() === mine && a <= 5_000) continue; // this message itself
     const o = readOpening(m.text, today);
-    if (o) return o.label.charAt(0).toUpperCase() + o.label.slice(1);
+    if (o) return cap(o.label);
   }
-  return undefined;
+  return state.topic && topicLive(state.topic, now) ? cap(state.topic.label) : undefined;
 }
