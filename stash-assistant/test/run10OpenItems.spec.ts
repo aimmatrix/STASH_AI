@@ -256,6 +256,24 @@ describe('A5. "split this" right after declining a receipt\'s split', () => {
     const named = await w.say('split the £8.75 with Alex');
     expect(named[0]).toMatch(/Split £8\.75 for Boots: .* Alex/);
   });
+  it('live test O5: a spend logged BEFORE the declined receipt is not "this" either (the amount is asked)', async () => {
+    on();
+    const w = await world();
+    await w.say('spent £3 on tea');
+    w.later(2);
+    await w.photo(BOOTS, 'split this with Sam');
+    await w.say('no');
+    const out = await w.say('split this with Alex');
+    expect(out.join(' ')).not.toMatch(/tea|£3\b|Boots|£8\.75/);
+  });
+  it('a spend logged AFTER the declined receipt is still "this"', async () => {
+    on();
+    const w = await world();
+    await w.photo(BOOTS, 'split this with Sam');
+    await w.say('no');
+    await w.say('spent £6 on lunch');
+    expect((await w.say('split this with Alex'))[0]).toMatch(/^Split £6 for lunch/);
+  });
   it('after DECLINED_SKIP_MS the receipt is "this" again', async () => {
     on();
     const w = await world();

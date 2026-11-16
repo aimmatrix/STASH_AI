@@ -57,6 +57,12 @@ export const SPLIT_REF_MS = 30 * 60 * 1000;
  * is usually on the way), not Boots again. Naming the receipt's amount ("split the £8.75 with Alex") still splits it.
  */
 export const DECLINED_SKIP_MS = 5 * 60 * 1000;
+/** Open item A5 / live test O5: when the newest receipt whose split was just declined was read, or undefined. */
+function declinedReceiptAt(state: UserState, now: Date): string | undefined {
+  let at: string | undefined;
+  for (const b of state.baskets ?? []) if (b.source === 'receipt' && declinedJustNow(b, now) && (!at || b.at > at)) at = b.at;
+  return at;
+}
 const declinedJustNow = (b: Basket, now: Date): boolean => {
   const t = b.splitDeclinedAt ? Date.parse(b.splitDeclinedAt) : NaN;
   return Number.isFinite(t) && now.getTime() - t >= 0 && now.getTime() - t <= DECLINED_SKIP_MS;
@@ -786,8 +792,12 @@ async function startSplit(state: UserState, s: Extract<SplitSentence, { kind: 'n
         const receipt = justReadReceipt(state, c.now, { skipDeclined: true });
         if (receipt && (!justAt || receipt.at > justAt.at) && (await receiptSplit(state, s.names, receipt, c, label))) return true;
       }
-      const just = justAt?.txn ?? null;
-      const recentOnes = older && !just ? recentCardSpends(state, { today }) : [];
+      // Live test O5 (16 Nov): after "no" to a receipt's split, "split this with Alex" is a new bill (its photo is on the way), never a
+      // spend logged BEFORE that receipt (the £3 tea): nothing older than the declined receipt is "this"; the amount is asked.
+      const declinedAt = older && photoSplitOn() ? declinedReceiptAt(state, c.now) : undefined;
+      const pastDecline = (at: string | undefined) => !!declinedAt && (!at || at < declinedAt);
+      const just = justAt && !pastDecline(justAt.at) ? justAt.txn : null;
+      const recentOnes = older && !just && !declinedAt ? recentCardSpends(state, { today }) : [];
       const txn = just ?? (recentOnes.length === 1 ? recentOnes[0] : null) ?? (!pointsBack && label ? byLabel(state, label, { now: c.now, today }) : null);
       if (!txn) {
         const options = recentOnes.slice(0, 2).map((t) => ({ amountMinor: -t.amount, name: payName(t) }));
