@@ -63,6 +63,7 @@ import * as splitCopy from '../copy/split';
 import * as splitPaidCopy from '../copy/splitPaid';
 import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
 import { payeeTurn } from './payeeTurn';
+import { sendMoneyTurn } from './sendMoneyTurn';
 import { asParagraphs, billsMonthReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { balanceTurn } from './balanceTurn';
@@ -254,6 +255,10 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // link are read here by rules alone, in their own step, BEFORE the foreign-money check, linking, undo, splits, memory, the flows and
   // parseRules, so no rule can read their digits as a spend and they never reach a model. While the payee flow is open (or its question
   // waits) every message that could hold a bank detail ends here.
+  // Owner question 1 (SEND_MONEY_ENABLED=1 only; unset, sendMoneyTurn returns false before reading anything): "send £20 to Jay" and its
+  // flow. Before payeeTurn, so a payee's sort code and account number are never read as the person's own details, a spend, or sent to a
+  // model; Stash only sets the payment up and the person approves it at their bank (brain/sendMoneyTurn.ts).
+  if (await sendMoneyTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt })) return;
   if (await payeeTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt })) return;
   // CURRENCY_FOLLOWS_ACCOUNT (task 2.4): an amount typed in the other currency ('₦500,000' on a pound Stash, '£20' on a naira one)
   // is never logged, saved as a goal or shown back with the wrong sign. FAIL-SAFE: a sentence we cannot place logs nothing and
@@ -1888,6 +1893,12 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
       // Task 11.2: payeeTurn (routeAll, before parseRules) takes every message this flow can use and drops the flow for any other, so
       // one reaches here only when it was not run (SPLIT_ENABLED unset, a picture with no words). FAIL-SAFE: dropped, nothing saved,
       // the message read as a fresh one (as before the task).
+      state.flow = undefined;
+      return false;
+
+    case 'send_money':
+      // Owner question 1: sendMoneyTurn (routeAll) takes every message this flow can use and drops it for any other, so one reaches here
+      // only when it was not run (SEND_MONEY_ENABLED unset: a flow saved while it was on). Dropped, nothing set up; read fresh.
       state.flow = undefined;
       return false;
 

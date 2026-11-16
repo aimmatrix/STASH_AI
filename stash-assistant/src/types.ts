@@ -664,6 +664,12 @@ export type FlowState =
   | { type: 'payee'; awaiting: 'choice' | 'use_bank' | 'details' | 'confirm'; splitId?: string; draft?: PayeeDetails; at: IsoTime;
       /** Task 11.2: details that were refused in this flow so far (it closes after PAYEE_TRIES). */
       attempts?: number }
+  /**
+   * Owner question 1 (SEND_MONEY_ENABLED=1 only, brain/sendMoneyTurn.ts): "send £20 to Jay". 'details' waits for Jay's sort code,
+   * account number and holder name; 'holder' for the name alone; 'confirm' for a bare YES to the read-back. Everything it knows (the
+   * name, amount, reason and any details) is in `sealed` (bank/vault.ts), never plain. Never sent to a model.
+   */
+  | { type: 'send_money'; awaiting: 'details' | 'holder' | 'confirm'; sealed: string; attempts?: number; at: IsoTime }
   /** 12.2: a category plan read back, waiting for "Use this?". */
   | { type: 'plan_build'; proposal: CategoryPlan; at: IsoTime }
   /** 12.3: a suggestion offered as the review's one prompt, waiting for a yes or a no. */
@@ -1283,6 +1289,11 @@ export interface Deps {
   /** Live bank data: the providers and the vault for their credentials. Absent = no sync (demo personas only). */
   bank?: { providers: import('./bank').Providers; vault: import('./bank/vault').Vault };
   /**
+   * SEND_MONEY_ENABLED=1 (brain/sendMoneyTurn.ts): how Plaid's payment calls are made and the background status checks wait. Absent:
+   * the global fetch and a real 15-second wait. Tests pass a fake fetch, a fast sleep and collect the background work.
+   */
+  payments?: { fetch?: typeof fetch; sleep?: (ms: number) => Promise<void>; onBackground?: (p: Promise<void>) => void };
+  /**
    * Run 10 task 26.3 (PHOTO_WAIT_ENABLED=1): the timers the photo wait uses (server/inbound.ts). Absent: the real setTimeout,
    * clearTimeout and Date.now. Tests pass fake ones and never sleep.
    */
@@ -1459,4 +1470,28 @@ export interface UserState {
     /** The id of Stash's last message about the subject: a bare reply joins it only straight after that message, or after one that asks nothing. */
     outId?: string;
   };
+}
+
+// (declaration merging: owner question 1, SEND_MONEY_ENABLED=1 only; never written with the switch unset)
+export interface UserState {
+  /**
+   * People this person has sent money to from the chat: each one SEALED (bank/vault.ts) as one JSON value holding the name they use,
+   * the holder's name, sort code, account number and Plaid's recipient_id. Nothing about a payee is kept plain. Saved only after a YES.
+   */
+  sendPayees?: { id: string; sealed: string }[];
+  /** Payments set up from the chat (newest last, a few kept): the day limit and the background status check read them. */
+  sends?: SendRecord[];
+}
+
+/** One payment set up from the chat. No name and no bank details: the status message's words live only in the running check. */
+export interface SendRecord {
+  id: string;
+  /** Plaid's payment_id (not a bank detail). */
+  paymentId: string;
+  amountMinor: Pence;
+  /** The person's local day it was set up on (the day limit counts these). */
+  day: IsoDay;
+  at: IsoTime;
+  /** pending: waiting for the bank; sent / not_sent: Plaid said so; unknown: the check ended (or stopped) with no answer either way. */
+  status: 'pending' | 'sent' | 'not_sent' | 'unknown';
 }

@@ -44,6 +44,16 @@ export function plaidConfig(env: Record<string, string | undefined>): PlaidConfi
   return { clientId, secret, production: env.PLAID_ENV?.trim().toLowerCase() === 'production' };
 }
 
+/** Plaid's client_user_id: a stable hash of the internal id, never a name, phone or email (bank linking and send money share it). */
+export function plaidUserRef(userId: string): string {
+  return createHash('sha256').update(`stash-plaid|${userId}`).digest('hex').slice(0, 32);
+}
+
+/** Plaid's address: production for real banks, else the sandbox. */
+export function plaidBase(cfg: PlaidConfig | null): string {
+  return cfg?.production ? 'https://production.plaid.com' : 'https://sandbox.plaid.com';
+}
+
 const HISTORY_DAYS = 365;
 /** /transactions/sync page size (Plaid allows 1 to 500). */
 const PAGE_SIZE = 500;
@@ -363,7 +373,7 @@ export function createPlaid(
   f: Fetch = fetch,
   o: { sleep?: (ms: number) => Promise<void>; pollTries?: number } = {},
 ): BankProvider {
-  const base = cfg?.production ? 'https://production.plaid.com' : 'https://sandbox.plaid.com';
+  const base = plaidBase(cfg);
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const tries = Math.max(1, o.pollTries ?? 5);
   /** Every Plaid call is a JSON POST; the keys go in Plaid's headers, the access token in the body (never in a URL). */
@@ -420,7 +430,7 @@ export function createPlaid(
         language: 'en',
         country_codes: ['GB'],
         // Plaid asks for no personal data here: a stable hash of the internal id, never a name, phone or email.
-        user: { client_user_id: createHash('sha256').update(`stash-plaid|${i.userId}`).digest('hex').slice(0, 32) },
+        user: { client_user_id: plaidUserRef(i.userId) },
         products: ['transactions'],
         required_if_supported_products: ['auth'],
         transactions: { days_requested: HISTORY_DAYS },

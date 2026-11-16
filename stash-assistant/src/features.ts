@@ -22,6 +22,7 @@ export const FEATURE_FLAGS = [
   'REACTIONS_ENABLED',     // a tapback / emoji reaction on a few clear texts ("thanks", "lol", "got paid"): iMessage only, Twilio can't (brain/reaction.ts)
   'ACCOUNT_MASK_ENABLED',  // run 10 open item C1 (task 27.6, owner question 7): keep each Plaid account's last digits so a transfer to an own account number is not spending (bank/plaid.ts)
   'BALANCE_ENABLED',       // "what's my balance": each linked account's balance, kept at link and refreshed at each bank sync (bank/balances.ts, brain/balanceTurn.ts)
+  'SEND_MONEY_ENABLED',    // owner question 1 (16 Nov 2026): "send £20 to Jay" from the chat, approved by the person at their own bank through Plaid Payment Initiation (brain/sendMoneyTurn.ts)
 ] as const;
 
 export type FeatureFlag = (typeof FEATURE_FLAGS)[number];
@@ -37,6 +38,27 @@ export function featureOn(env: Env, name: FeatureFlag): boolean {
  */
 export function balanceOn(env: Env = process.env): boolean {
   return featureOn(env, 'BALANCE_ENABLED');
+}
+
+/** SEND_MONEY_ENABLED (brain/sendMoneyTurn.ts). Off unless exactly '1'. */
+export function sendMoneyOn(env: Env = process.env): boolean {
+  return featureOn(env, 'SEND_MONEY_ENABLED');
+}
+
+/** The most one payment from the chat may be, in pounds, when no valid SEND_MONEY_MAX is set. */
+export const SEND_MONEY_MAX_DEFAULT_POUNDS = 250;
+/** The highest SEND_MONEY_MAX the environment may set, in pounds; above it the default applies. */
+export const SEND_MONEY_MAX_CEILING_POUNDS = 10_000;
+
+/**
+ * SEND_MONEY_MAX: the most one payment from the chat may be, in whole pounds, 1 to SEND_MONEY_MAX_CEILING_POUNDS. FAIL-SAFE: anything
+ * else (unset, '', '0', '250.50', '-1', 'lots', too large) keeps the default; a typo never lifts the cap. Returned in pence.
+ */
+export function sendMoneyMaxMinor(env: Env = process.env): number {
+  const raw = env.SEND_MONEY_MAX?.trim();
+  const n = raw && /^\d{1,5}$/.test(raw) ? Number(raw) : NaN;
+  const pounds = n >= 1 && n <= SEND_MONEY_MAX_CEILING_POUNDS ? n : SEND_MONEY_MAX_DEFAULT_POUNDS;
+  return pounds * 100;
 }
 
 /** Run 8 task 17.1: URGENT_NOTES_ENABLED (brain/urgent.ts). Off unless exactly '1'. */

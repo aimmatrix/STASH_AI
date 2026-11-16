@@ -7,6 +7,7 @@
 //                                free months gets "nothing to pay" and no checkout; a refund not yet cancelled at Stripe gets support)
 //   GET /billing/:token       -> a fresh Stripe customer-portal session (update the card, cancel), for the link in a billing text
 //   GET /billing/back         -> where the portal sends them back to: "head back to the chat"
+//   GET /send/back            -> SEND_MONEY_ENABLED=1 only: where Plaid sends them back after approving a payment at their bank
 // Small server-rendered pages: one message, one action, nothing to fill in.
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { Deps, UserState } from '../types';
@@ -31,6 +32,7 @@ import { channelOf } from '../transport';
 import { stripeConfig, StripeError, stripeWhy, type Fetch } from './stripe';
 import { adminSecretProblem, createAdminAuth, simulatorOn } from './adminAuth';
 import { registerSplitRoutes, type SplitRoutesOptions } from './splitRoutes';
+import { featureOn } from '../features';
 
 export interface LinkRoutesOptions {
   deps: Deps;
@@ -368,6 +370,11 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
       return page(reply, 502, 'Try again', `<h1>That didn't open</h1><p>Try again in a minute.</p><a class="btn" href="/billing/${esc(req.params.token)}">Try again</a>`);
     }
   });
+
+  // ---- send money: where Plaid sends them back after approving at their bank (SEND_MONEY_ENABLED=1 only; unset, 404) -------
+  if (featureOn(env, 'SEND_MONEY_ENABLED')) {
+    app.get('/send/back', async (_req, reply) => page(reply, 200, 'Back to Stash', "<h1>Back to Stash</h1><p>Head back to your chat with Stash. I'll tell you there when your bank says how the payment went.</p>"));
+  }
 
   // ---- split a bill: the request page (task 11.3) ---------------------------------------------------------------------------
   // Nothing at all unless SPLIT_ENABLED=1 (server/splitRoutes.ts).
