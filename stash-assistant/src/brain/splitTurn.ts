@@ -435,7 +435,7 @@ export function photoWaitOn(env: Env = process.env): boolean {
  * returned, to be read as the photo's caption. Null (nothing changed) otherwise, and always with PHOTO_WAIT_ENABLED or SPLIT_ENABLED unset.
  * FAIL-SAFE: nothing else is ever pulled forward, and a split already saved is never touched (it is not a waiting question).
  */
-export function textBeforePhoto(state: UserState, now: Date): string | null {
+export function textBeforePhoto(state: UserState, now: Date, out?: { replaced?: { label?: string; totalMinor: Pence } }): string | null {
   if (!photoWaitOn() || !splitOn()) return null;
   const inbox = state.inbox ?? [];
   // The photo itself is the newest inbound message (recorded with no words); the one before it is the text.
@@ -454,6 +454,8 @@ export function textBeforePhoto(state: UserState, now: Date): string | null {
   const flow = state.flow;
   if (flow?.type === 'split' && flow.at >= prev.at && !flow.draft.owed) {
     state.flow = undefined;
+    // Open item A4 (the harder case): the words alone were read back as another bill (the coffee just logged); the photo's reply says so.
+    if (out) out.replaced = { ...(flow.draft.label ? { label: flow.draft.label } : {}), totalMinor: flow.draft.totalMinor };
     return prev.text;
   }
   return null;

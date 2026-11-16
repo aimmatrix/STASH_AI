@@ -352,6 +352,8 @@ export interface BankSync {
   accounts: { id: string; type: string; name: string; issuer?: string; balance?: Pence | null; currency?: string }[];
   /** The user's own account names (a move between them is not spending). */
   ownNames: string[];
+  /** Open item C1 (ACCOUNT_MASK_ENABLED=1, Plaid only): the last digits of each linked account, never a full number. */
+  ownMasks?: string[];
   /** 'needs_relink': the bank said the consent ended. Syncing stops until they link again. */
   status: 'ok' | 'needs_relink';
   /** The local day of the last sync that worked. */

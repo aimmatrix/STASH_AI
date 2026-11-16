@@ -485,7 +485,7 @@ async function runSync(
     const earliest = addDays(today, -MAX_SYNC_WINDOW_DAYS);
     const from = addDays(bank.lastSyncDay ?? today, -SYNC_OVERLAP_DAYS);
     res = await kit.providers[bank.provider].sync({
-      credential: clear, accounts: bank.accounts, ownNames: bank.ownNames,
+      credential: clear, accounts: bank.accounts, ownNames: bank.ownNames, ...(bank.ownMasks?.length ? { ownMasks: bank.ownMasks } : {}),
       from: from < earliest ? earliest : from, to: today, now, tz, onCredential: keep,
       ...(balanceOn() ? { balances: true as const } : {}), // BALANCE_ENABLED=1 only: the balances too (bank/balances.ts)
     });

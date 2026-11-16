@@ -33,6 +33,7 @@ export function bankStateFrom(
     // BALANCE_ENABLED=1 only (bank/balances.ts): each account's balance from the link's own answer. Unset, the record is as before.
     accounts: linked.accounts.filter((a) => a.used).map((a) => ({ id: linked.provider === 'mono' ? 'mono' : a.id, type: a.type, name: a.name, ...(a.issuer ? { issuer: a.issuer } : {}), ...(balanceOn() ? accountBalance(a) : {}) })),
     ownNames: linked.ownNames ?? [],
+    ...(linked.ownMasks?.length ? { ownMasks: linked.ownMasks } : {}),
     status: 'ok',
     lastSyncDay: o.today,
     lastSyncAt: o.now.toISOString(),

@@ -109,6 +109,8 @@ interface Ctx {
    * not read ('no_model': no model that reads images is set up, so the line is the "can't read photos just now" one).
    */
   photoNote?: PhotoNote;
+  /** Open item A4: a line put before the first message of the turn ("Not the £4 coffee, then."). */
+  leadNote?: string;
   /**
    * Run 8, question 175 (CATEGORY_PLAN_ENABLED=1 only): "how's food" with no plan in use is answered as before, and that answer (the
    * first message of the turn, when it asks nothing itself) ends with the one offer "Want a budget built from your spending?". Never a
@@ -217,7 +219,12 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   const { deps, state } = c;
   // Run 10 task 26.4 (PHOTO_WAIT_ENABLED=1 only; unset, textBeforePhoto returns null before reading anything): "split this with Jay"
   // sent just before this photo, still waiting on a question that saved nothing, is this photo's caption. That question is retired.
-  if (!raw && c.images) raw = textBeforePhoto(state, c.now) ?? raw;
+  if (!raw && c.images) {
+    const before: { replaced?: { label?: string; totalMinor: Pence } } = {};
+    raw = textBeforePhoto(state, c.now, before) ?? raw;
+    // Open item A4: the words were first read back as another bill; this reply starts by letting that one go.
+    if (before.replaced) c.leadNote = `Not the ${formatExact(before.replaced.totalMinor)}${before.replaced.label ? ` ${before.replaced.label}` : ''}, then.`;
+  }
   const sayIt: Say = (kind, text) => say(c, kind, text);
   // A split question ("Who are you splitting the £90 with?") is answered by the very next message only, and only through splitTurn:
   // taken off here and put back just before splitTurn, so a message answered earlier (cancel, undo, billing, a flow) retires it.
@@ -301,6 +308,7 @@ async function say(c: Ctx, kind: OutboundKind, text: string): Promise<void> {
   const note = c.photoNote;
   if (note) c.photoNote = undefined;
   let out = note ? withPhotoNote(text, note) : text;
+  if (c.leadNote) { out = `${c.leadNote} ${out}`; c.leadNote = undefined; }
   // Run 8, question 175: the plan offer rides the first message of the turn, only a plain reply that asks nothing (planTurn withPlanOffer).
   if (c.planOffer === true) {
     c.planOffer = false;
@@ -900,6 +908,11 @@ const SLOT_FILLER = /\b(?:actually|sorry|i meant|meant|no|oh|ok|okay|so|well|mak
  * "how long would I need to save for it" stays the subject's (ASKS_SAVE, pointing at it).
  * FAIL-SAFE (a user's sentence): when in doubt the text is NOT the subject's, so a real spend is always logged as before.
  */
+/** Open item B1: things bought day to day, never the cost of a trip or a big purchase. */
+const EVERYDAY_BUY = /\b(?:lunch|breakfast|brunch|dinner|tea|coffee|coffees|latte|snacks?|sandwich|meal deal|takeaway|pint|pints|drinks?|groceries|grocery|food shop|petrol|fuel|parking|uber|taxi|cab|bus fare|haircut)\b/;
+/** Parts of a trip's cost: with one of these the amount is still the subject's cost ("flights and dinner £900"). */
+const TRIP_PART = /\b(?:flights?|hotels?|accommodation|airbnb|tickets?|visa|trip|holiday|all in|in total|altogether|spending money)\b/;
+
 function topicHandsOff(raw: string, topic: ConversationTopic | undefined, today: IsoDay, costAsked = false): boolean {
   const t = normaliseText(raw);
   if (topic && ASKS_SAVE.test(t) && pointsAt(raw, topic, false) && !SPEND_WORDS.test(t)) return false;
@@ -907,6 +920,9 @@ function topicHandsOff(raw: string, topic: ConversationTopic | undefined, today:
   // Review round 2: Stash's last message asked what the live subject will cost, and the reply has no spending, held-money, bill or
   // request word ("about £1000 for flights and hotel", "hotel £600"): it is that cost, never a spend log. FAIL-SAFE (a user's
   // sentence): logged nothing; the worst case is a wrong price said back, which the person can correct.
+  // Open item B1: "£20 lunch" straight after "Roughly how much will it cost?" is the person's lunch, not the trip: an everyday buy named
+  // with no trip word (flights, hotel, tickets) is handed off and logged as usual. "hotel £600" and "about £1000" stay the cost.
+  if (costAsked && EVERYDAY_BUY.test(t) && !TRIP_PART.test(t)) return true;
   if (costAsked) return false;
   const plain = parseRules(raw, { today });
   if (plain.confidence < RULES_SURE || TOPIC_PASS.has(plain.intent.type)) return false;
@@ -1035,8 +1051,15 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
   if (c.askedBack) {
     const kind = first.notSpend?.kind;
     const rulesAllow = !kind || kind === 'answer' || kind === 'plan' || kind === 'regular';
-    const price = rulesAllow ? priceAnswer(raw) : null;
+    // Open item B1: "£20 lunch" is the person's lunch, never the price of the thing asked about (topicHandsOff's own rule).
+    const everyday = EVERYDAY_BUY.test(normaliseText(raw)) && !TRIP_PART.test(normaliseText(raw));
+    const price = rulesAllow && !everyday ? priceAnswer(raw) : null;
     if (price && (kind !== 'regular' || price.per)) return answerPrice(c, raw, price, c.askedBack, snap);
+  }
+  // Open item B1: read as an answer only because a cost was just asked: read alone, "£20 lunch" is a spend, and it is logged as one.
+  if (first.notSpend?.kind === 'answer' && EVERYDAY_BUY.test(normaliseText(raw)) && !TRIP_PART.test(normaliseText(raw))) {
+    const alone = parseRules(raw, { today: snap.today });
+    if (!alone.notSpend && alone.intent.type === 'log_spend') { first = alone; rr = alone; }
   }
   if (first.notSpend) return say(c, 'reply', copy.notASpend(first.notSpend.kind, { amount: first.notSpend.amount }));
 
@@ -2145,6 +2168,19 @@ async function logCaptionSpend(c: Ctx, raw: string, today: IsoDay, amount: Pence
   return true;
 }
 
+/**
+ * Open item B3: a cash log's id, never one already in use. The time and list length repeat when the clock stands still and a log was
+ * removed between two logs (tests, or a stopped clock), so a counter is added until the id is free.
+ */
+export function cashId(state: Pick<UserState, 'txns' | 'undo'>, now: Date): string {
+  const base = `cash_${now.getTime().toString(36)}_${state.txns.length}`;
+  const used = new Set([...state.txns.map((t) => t.id), ...(state.undo ?? []).flatMap((u) => ('txn' in u.change && u.change.txn ? [u.change.txn.id] : []))]);
+  if (!used.has(base)) return base;
+  let k = 1;
+  while (used.has(`${base}_${k}`)) k += 1;
+  return `${base}_${k}`;
+}
+
 async function logSpend(
   c: Ctx, intent: { amount: Pence; label?: string; category?: Category; day?: IsoDay }, raw = '',
   /** Task 10.3: the amount is shown exactly ('£15.20', not '£15') in the reply, as the receipt question showed it. */
@@ -2176,7 +2212,7 @@ async function logSpend(
     return say(c, 'reply', copy.notASpend('other_day', { amount: intent.amount }));
   }
   const txn: Txn = {
-    id: `cash_${c.now.getTime().toString(36)}_${state.txns.length}`,
+    id: cashId(state, c.now),
     date: dated ?? today,
     amount: -Math.abs(intent.amount),
     description: (label ?? 'cash spend').toUpperCase(),

@@ -34,6 +34,8 @@ export interface LinkedBank {
   credential?: string;
   /** The user's own account names, so a move between them is not read as spending. */
   ownNames?: string[];
+  /** Open item C1 (ACCOUNT_MASK_ENABLED=1, Plaid only): each account's last digits (Plaid's `mask`), never a full number. */
+  ownMasks?: string[];
   /**
    * Run 8 task 18.1: when the provider says this consent will end, if it says (Plaid's consent_expiration_time, TrueLayer's
    * consent_expires_at). No provider fills it yet (task 18.3 can for Plaid). Kept only with BANK_REQUIRED=1 (bank/state.ts), and then
@@ -47,6 +49,8 @@ export interface SyncInput {
   credential: string;
   accounts: { id: string; type: string; name: string; issuer?: string }[];
   ownNames: string[];
+  /** Open item C1: the linked accounts' last digits (bank state ownMasks); absent or [] reads exactly as before. */
+  ownMasks?: string[];
   /** The first and last local day to read. A re-read of days already seen is expected: the caller de-duplicates. */
   from: IsoDay;
   to: IsoDay;
