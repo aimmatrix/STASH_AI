@@ -281,7 +281,8 @@ describe('27.3 how a Plaid row is read, with a transaction_code (a real UK bank)
   it('the 12 real sandbox rows read as expected (no transaction_code at all)', () => {
     const want: Record<string, string> = {
       'TRANSFER TO Savings': 'transfer_own', 'TRANSFER FROM Savings': 'transfer_own', 'FASTER PAYMENT TO JAMIE SMITH': 'faster_payment',
-      'FASTER PAYMENT FROM ALEX JONES': 'faster_payment', 'MONZO TOPUP OWN ACCOUNT': 'transfer_own', 'TESCO STORES 3492': 'card',
+      // Owner question 6 (16 Nov 2026): own-account wording is ASKED about by default, not own at the door.
+      'FASTER PAYMENT FROM ALEX JONES': 'faster_payment', 'MONZO TOPUP OWN ACCOUNT': 'faster_payment', 'TESCO STORES 3492': 'card',
       'CASH WITHDRAWAL LINK ATM 12NOV': 'atm', 'AMEX PAYMENT THANK YOU': 'faster_payment', 'ACME LTD SALARY NOV': 'bacs',
       'TRANSFER TO ISA': 'transfer_own', 'STANDING ORDER TO J SMITH RENT': 'standing_order', 'REFUND ASOS.COM': 'refund',
     };
@@ -291,7 +292,7 @@ describe('27.3 how a Plaid row is read, with a transaction_code (a real UK bank)
     }, ['Checking', 'Savings'], acct));
     const read = resolveMoves(txns, TODAY);
     expect(Object.fromEntries(read.map((t) => [t.description, t.type]))).toEqual(want);
-    expect(read.filter((t) => t.unsure)).toEqual([]);
+    expect(read.filter((t) => t.unsure).map((t) => t.description)).toEqual(['MONZO TOPUP OWN ACCOUNT']);
   });
 });
 
@@ -309,7 +310,7 @@ describe('27.4 the counterparty and a split\'s reference from Plaid\'s own field
     // The sandbox's own top-up: Monzo stays the counterparty and the payment stays their own money (not a shop purchase).
     const topup = SANDBOX.rows.find((r) => r.plaidName === 'MONZO TOPUP OWN ACCOUNT')!;
     const t = mapPlaidTxn({ ...base, name: topup.plaidName, merchant_name: topup.merchant_name, counterparties: topup.counterparties, personal_finance_category: topup.personal_finance_category }, [], { id: 'chk', card: false });
-    expect(t).toMatchObject({ counterparty: 'Monzo', type: 'transfer_own' });
+    expect(t).toMatchObject({ counterparty: 'Monzo', type: 'faster_payment' }); // (owner question 6: asked about, not own at the door)
   });
 
   it('a split\'s reference that arrives only in payment_meta.reference_number reaches the description; other references never do', () => {
@@ -353,19 +354,19 @@ describe('27.4 privacy: a payee or payer from Plaid never reaches a model; "what
 // 27.5 Own account by its own words (UK_OWN_WORDS_ARE_OWN)
 // ===========================================================================
 describe('27.5 own words: UK_OWN_WORDS_ARE_OWN, and a payee that is someone else stays theirs', () => {
-  it('the default is on (owner question 6)', () => expect(UK_OWN_WORDS_ARE_OWN).toBe(true));
+  it('the default is OFF (owner, 16 Nov 2026: always ask; a person can opt in)', () => expect(UK_OWN_WORDS_ARE_OWN).toBe(false));
 
   it('own words with no payee, a bank, or a bank-app top-up are own (Terra\'s test: MONZO TOPUP OWN ACCOUNT, TO SELF)', () => {
     for (const [text, payee] of [['MONZO TOPUP OWN ACCOUNT', 'Monzo'], ['MONZO TOPUP OWN ACCOUNT', undefined], ['TRANSFER TO SELF', undefined], ['FASTER PAYMENT OWN ACC', undefined],
       ['HALIFAX OWN ACCOUNT', undefined], ['TESCO BANK OWN ACCOUNT', undefined], ['TO SELF 20-45-45 12345678', undefined], ['MONZO TOPUP S CARTER', undefined]] as const) {
-      expect(saysOwnMove(text, payee), `${text} / ${payee}`).toBe(true);
+      expect(saysOwnMove(text, payee, true), `${text} / ${payee}`).toBe(true);
     }
   });
 
   it('a person\'s name before the words, a shop or a company, or a payee who is one of those, is not own', () => {
     for (const [text, payee] of [['J SMITH OWN ACCOUNT', undefined], ['FASTER PAYMENT TO J SMITH OWN ACCOUNT', undefined], ['JAMIE SMITH TO SELF', undefined],
       ['TESCO OWN ACCOUNT', undefined], ['ACME LTD OWN ACCOUNT', undefined], ['OWN ACCOUNT TRANSFER', 'J SMITH'], ['TO SELF', 'Tesco']] as const) {
-      expect(saysOwnMove(text, payee), `${text} / ${payee}`).toBe(false);
+      expect(saysOwnMove(text, payee, true), `${text} / ${payee}`).toBe(false);
     }
   });
 
@@ -382,10 +383,14 @@ describe('27.5 own words: UK_OWN_WORDS_ARE_OWN, and a payee that is someone else
       row(shape, 'tf', TODAY, 'TRANSFER TO SELF', 15, { code: 'transfer', detailed: 'TRANSFER_OUT_ACCOUNT_TRANSFER' }),
     );
     await w.sync();
-    expect(w.txn('tm')!.type).toBe('transfer_own');
-    expect(w.txn('tf')!.type).toBe('transfer_own');
+    // Owner question 6: own words alone are ASKED about (counted meanwhile), never assumed.
+    expect(w.txn('tm')!.type).not.toBe('transfer_own');
+    expect(w.txn('tf')!.type).not.toBe('transfer_own');
     expect(w.txn('tj')!.type).not.toBe('transfer_own');
     expect(w.txn('ts')!.type).not.toBe('transfer_own');
+    expect(spentToday(w)).toBe(3000 + 1200 + 4000 + 1500);
+    // The person opts in ("stop asking about own account transfers"): own words alone become their own money; a person or shop never does.
+    w.s().rules = [...(w.s().rules ?? []), { key: '__own_account_words__', meaning: 'own_account', direction: 'out' }];
     expect(spentToday(w)).toBe(3000 + 1200);
   });
 
@@ -564,13 +569,15 @@ describe.each(SHAPES)('27.7 acceptance table (%s)', (shape) => {
     expect(w.open('own_or_spend')).toHaveLength(1);
   });
 
-  it('11. the same with own words (27.5): their own money, not asked (Terra\'s MONZO TOPUP OWN ACCOUNT too)', async () => {
+  it('11. the same with own words (27.5): asked about by default (owner question 6), their own money once they opt in', async () => {
     const w = await world();
     w.rows.push(out(shape, 't11', TODAY, 'NATIONWIDE OWN ACCOUNT', 40), out(shape, 't11m', TODAY, 'MONZO TOPUP OWN ACCOUNT', 40, { merchant: 'Monzo', counterparties: [{ name: 'Monzo', type: 'merchant' }] }));
     await w.sync();
-    expect([w.txn('t11')!.type, w.txn('t11m')!.type]).toEqual(['transfer_own', 'transfer_own']);
+    expect([w.txn('t11')!.type, w.txn('t11m')!.type]).toEqual(['faster_payment', 'faster_payment']);
+    expect(spentToday(w)).toBe(8000);
+    expect(w.open('own_or_spend').length).toBeGreaterThan(0);
+    w.s().rules = [...(w.s().rules ?? []), { key: '__own_account_words__', meaning: 'own_account', direction: 'out' }];
     expect(spentToday(w)).toBe(0);
-    expect(w.open('own_or_spend')).toEqual([]);
   });
 
   it('12. "My own account" retypes it and the next one', async () => {
@@ -887,9 +894,9 @@ describe('27.7 row 26: "sandbox transfers" end to end', () => {
     const types = Object.fromEntries(w.snap().analysis.txns.filter((t) => t.id.startsWith('plaid_sbx')).map((t) => [t.description, t.type]));
     expect(types).toEqual({
       'TRANSFER TO Plaid Saving': 'transfer_own', 'TRANSFER FROM Plaid Saving': 'transfer_own', 'FASTER PAYMENT TO JAMIE SMITH': 'faster_payment',
-      'FASTER PAYMENT FROM ALEX JONES': 'faster_payment', 'MONZO TOPUP OWN ACCOUNT': 'transfer_own', 'TESCO STORES 3492': 'card',
+      'FASTER PAYMENT FROM ALEX JONES': 'faster_payment', 'MONZO TOPUP OWN ACCOUNT': 'faster_payment', 'TESCO STORES 3492': 'card',
     });
-    expect(spentToday(w)).toBe(2500 + 1250);
+    expect(spentToday(w)).toBe(2500 + 1250 + 4000); // (the Monzo top-up is asked about and counted meanwhile: owner question 6)
     // A second "sandbox transfers" read of the same list lands nothing twice.
     await w.sync();
     expect(w.s().txns.filter((t) => t.id.startsWith('plaid_sbx'))).toHaveLength(6);
@@ -897,6 +904,6 @@ describe('27.7 row 26: "sandbox transfers" end to end', () => {
     const reply = await w.say('what did I spend today');
     expect(reply).toMatch(/£12\.50 TESCO/i);
     expect(reply).toMatch(/^£25 Bank transfer$/m);
-    expect(reply).not.toMatch(/Plaid Saving|MONZO|Monzo|£50|£40/);
+    expect(reply).not.toMatch(/Plaid Saving|£50/) // (the Monzo top-up shows until answered: owner question 6);
   });
 });

@@ -5,18 +5,21 @@ import { mapPlaidTxn } from '../src/bank/plaid';
 import { moneyFacts } from '../src/brain/openChat';
 
 describe('saysOwnMove', () => {
-  it('a top-up of a bank app or "own account" wording is the person\'s own money', () => {
-    for (const t of ['MONZO TOPUP OWN ACCOUNT', 'MONZO TOPUP S CARTER', 'Top up Revolut', 'TRANSFER TO SELF', 'FASTER PAYMENT OWN ACC']) expect(saysOwnMove(t), t).toBe(true);
+  it('a top-up of a bank app or "own account" wording reads as own words (when asked to read them)', () => {
+    for (const t of ['MONZO TOPUP OWN ACCOUNT', 'MONZO TOPUP S CARTER', 'Top up Revolut', 'TRANSFER TO SELF', 'FASTER PAYMENT OWN ACC']) expect(saysOwnMove(t, undefined, true), t).toBe(true);
+  });
+  it('owner question 6 (16 Nov 2026): off by default: never own at the door (the engine asks instead)', () => {
+    expect(saysOwnMove('MONZO TOPUP OWN ACCOUNT')).toBe(false);
   });
   it('a phone, travel or game top-up, or a payment to a person, is not', () => {
-    for (const t of ['EE TOPUP', 'OYSTER TOP UP', 'STEAM TOP UP', 'FASTER PAYMENT TO JAMIE SMITH', 'TESCO STORES']) expect(saysOwnMove(t), t).toBe(false);
+    for (const t of ['EE TOPUP', 'OYSTER TOP UP', 'STEAM TOP UP', 'FASTER PAYMENT TO JAMIE SMITH', 'TESCO STORES']) expect(saysOwnMove(t, undefined, true), t).toBe(false);
   });
 });
 
 describe('the Plaid mapper', () => {
   const acct = { id: 'a', card: false };
-  it('reads "MONZO TOPUP OWN ACCOUNT" as an own transfer (not spending), and a card purchase never is', () => {
-    expect(mapPlaidTxn({ transaction_id: 'm', account_id: 'a', amount: 40, date: '2026-11-16', name: 'MONZO TOPUP OWN ACCOUNT', personal_finance_category: { primary: 'TRANSFER_OUT' } }, [], acct).type).toBe('transfer_own');
+  it('owner question 6: "MONZO TOPUP OWN ACCOUNT" is a transfer at the door (the engine asks), and a card purchase never is own', () => {
+    expect(mapPlaidTxn({ transaction_id: 'm', account_id: 'a', amount: 40, date: '2026-11-16', name: 'MONZO TOPUP OWN ACCOUNT', personal_finance_category: { primary: 'TRANSFER_OUT' } }, [], acct).type).toBe('faster_payment');
     expect(mapPlaidTxn({ transaction_id: 'c', account_id: 'a', amount: 40, date: '2026-11-16', name: 'MONZO TOPUP', transaction_code: 'purchase' }, [], acct).type).not.toBe('transfer_own');
     expect(mapPlaidTxn({ transaction_id: 'k', account_id: 'k', amount: 40, date: '2026-11-16', name: 'MONZO TOPUP' }, [], { id: 'k', card: true }).type).not.toBe('transfer_own');
   });
@@ -67,21 +70,21 @@ describe('transfer questions are answered by code (16 Nov retest)', () => {
     expect(out).toMatch(/^You sent £25 to other people today \(1 payment: £25\)/);
     expect(out).not.toMatch(/JAMIE|£40|£50/);
   });
-  it('"how much did I move to my own accounts today": every move, out and back, and the Monzo top-up stored before the fix', async () => {
+  it('"how much did I move to my own accounts today": every own move; a Monzo top-up not yet answered is not one (owner question 6)', async () => {
     const out = (await ask('how much did I move to my own accounts today'))!;
     expect(out).toContain('• £50 out: TRANSFER TO Plaid Saving');
     expect(out).toContain('• £50 back in: TRANSFER FROM Plaid Saving');
-    expect(out).toContain('• £40 out: MONZO TOPUP OWN ACCOUNT');
-    expect(out).toMatch(/£90 went out and £50 came back\. None of it counts as spending\./);
+    expect(out).not.toContain('MONZO');
+    expect(out).toMatch(/£50 went out and £50 came back\. None of it counts as spending\./);
   });
   it('"how much did I move to my savings": the Plaid Saving moves only, and that it came back', async () => {
     const out = (await ask('how much did I move to my savings'))!;
     expect(out).not.toContain('MONZO');
     expect(out).toMatch(/£50 went in, £50 came back out, so nothing stayed in savings\./);
   });
-  it('a stored "MONZO TOPUP OWN ACCOUNT" is not in the spend list; other questions are not taken', async () => {
+  it('owner question 6: an unanswered "MONZO TOPUP OWN ACCOUNT" counts (it is asked about); other questions are not taken', async () => {
     const { spendListReply } = await import('../src/brain/openChat');
-    expect(spendListReply('what did I spend today', { txns } as never, snap)).not.toContain('MONZO');
+    expect(spendListReply('what did I spend today', { txns } as never, snap)).toContain('MONZO');
     expect(await ask('what did I spend today')).toBeNull();
     expect(await ask('I paid Jay £20')).toBeNull();
   });
