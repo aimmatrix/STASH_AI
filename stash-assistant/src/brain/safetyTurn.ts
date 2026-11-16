@@ -41,7 +41,7 @@ const TAIL = /\s+(?:please|pls|though|then|honestly)$/;
 const YOU = String.raw`(?:you|stash|this app|this)`;
 const MONEY = String.raw`(?:my )?(?:money|funds|cash|savings)`;
 const MOVE_RE = new RegExp([
-  String.raw`^(?:can|could|will|would|do|does) ${YOU} (?:ever )?(?:move|transfer|send|take|withdraw|spend|touch) ${MONEY}(?: for me| from my (?:bank|account)| out of my (?:bank|account))?$`,
+  String.raw`^(?:can|could|will|would|do|does) ${YOU} (?:ever )?(?:move|transfer|send) ${MONEY}(?: for me| from my (?:bank|account)| out of my (?:bank|account))?$`,
   String.raw`^(?:can|could|will|would|do|does) ${YOU} (?:ever )?(?:make|send) (?:payments|a payment|transfers|a transfer)(?: for me| from my (?:bank|account))?$`,
   String.raw`^(?:can|could|does|will) ${YOU} (?:pay|pay for) (?:things|stuff|bills|my bills)(?: for me)?$`,
 ].join('|'));

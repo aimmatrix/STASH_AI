@@ -19,7 +19,7 @@ const CASES: [string, string][] = [
   ['Can you move my money?', sec.SAFETY_MOVE_MONEY],
   ['can you make payments', sec.SAFETY_MOVE_MONEY],
   ['can Stash transfer money from my account', sec.SAFETY_MOVE_MONEY],
-  ['will you ever take my money', sec.SAFETY_MOVE_MONEY],
+  ['will you ever send my money', sec.SAFETY_MOVE_MONEY],
   ['is my data safe', sec.SAFETY_DATA_SAFE],
   ['Is my data safe with you?', sec.SAFETY_DATA_SAFE],
   ['who can see my data', sec.SAFETY_DATA_SAFE],
@@ -37,6 +37,8 @@ const NOT_WHOLE = [
   'can you move my money goal to next month', 'I wonder if my data is safe', 'is my data safe and can I afford a £60 jacket',
   'my mate says this is a scam lol',
   // "is this a scam" may be about a text someone else sent them: answering "Yes, this is Stash" there would mislead.
+  // "take my money" may be about the subscription charge: "No" would mislead a paying person (review of S6).
+  'will you take my money', 'does stash take money from my account',
   'is this a scam', 'is this legit', 'can you make payments to Jay easier to track', 'who can see my data if I split a bill with Jay',
 ];
 
