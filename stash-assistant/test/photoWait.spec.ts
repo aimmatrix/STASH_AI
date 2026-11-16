@@ -422,7 +422,7 @@ describe('run 10 follow-up: words first, the photo a few seconds later (live iMe
     expect(w.s().inbox.slice(-1).map((m) => m.text)).toEqual(['split this with Jay']);
   });
 
-  it('the same with a photo that reads as neither a receipt nor a bank screen: ONE reply (the photo line, then the split question)', async () => {
+  it('the same with a photo that reads as neither a receipt nor a bank screen: ONE reply (the photo line, then the split question; "this" is the photo, not the coffee, live check 16 Nov)', async () => {
     flags();
     const w = await world(OTHER);
     await w.text('spent £4 on coffee');
@@ -433,7 +433,7 @@ describe('run 10 follow-up: words first, the photo a few seconds later (live iMe
     await held;
     const out = w.replies().slice(before);
     expect(out).toHaveLength(1);
-    expect(out[0]).toMatch(/^I couldn't read the photo\. Try a clearer one\.\nSplit £4 for coffee/);
+    expect(out[0]).toMatch(/^I couldn't read the photo\. Try a clearer one\.\nHow much was it, to split with Jay\?/);
   });
 
   it('no photo: the text is handled when PHOTO_TEXT_WAIT_MS is over, exactly as without the hold', async () => {
