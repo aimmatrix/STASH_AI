@@ -162,13 +162,16 @@ function noCodeCategory(t: PlaidTxn): string {
 }
 
 /**
- * Review of 993bb6cb, finding 3: may this row name one of their own accounts (bank/own.ts namesOwn)? Only a row that can be a move: a
+ * Review of 993bb6cb, finding 3: may this row name one of their own accounts (bank/own.ts namesOwn)? Money in: always. Money out: only a row that can be a move: a
  * transfer or standing order code, or with no code a TRANSFER_IN / TRANSFER_OUT category, or (no code and no category, as before) any
  * row. Never a fee, a loan or card payment, a purchase or pay: 'CLUB LLOYDS MONTHLY FEE' with an account whose official name is 'Club
  * Lloyds' is a fee, counted. FAIL-SAFE (money out): a row that may not name an own account is read by the usual rules, never hidden.
  */
 const MOVE_CODES = new Set(['transfer', 'standing order']);
 function mayNameOwn(t: PlaidTxn): boolean {
+  // Money IN may always name an own account (review round 2): a credit "FROM EASY SAVER" read past its own name would be counted as
+  // income, the unsafe way for money in. Only money out is limited, where a miss leaves the payment counted (the safe way).
+  if (t.amount <= 0) return true;
   const code = String(t.transaction_code ?? '').trim().toLowerCase();
   if (code) return MOVE_CODES.has(code);
   const primary = String(t.personal_finance_category?.primary ?? '').toUpperCase();

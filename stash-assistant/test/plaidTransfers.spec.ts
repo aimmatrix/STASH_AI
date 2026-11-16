@@ -810,6 +810,19 @@ describe('27.7 review rows (findings on 993bb6cb)', () => {
   });
 });
 
+describe.each(SHAPES)('27.7 review round 2 (%s)', (shape) => {
+  it('R4. monthly credits "FROM EASY SAVER" (their own unsynced saver) stay their own money: never income, whatever Plaid calls them', async () => {
+    const credit = (id: string, day: IsoDay) => row(shape, id, day, 'FROM EASY SAVER', -200, { code: 'bill payment', detailed: shape === 'code' ? 'TRANSFER_IN_ACCOUNT_TRANSFER' : 'INCOME_OTHER_INCOME' });
+    const w = await world({ accounts: [{ ...CHECKING, name: 'Current', official_name: null }, SAVINGS], history: [credit('es1', '2026-08-20'), credit('es2', '2026-09-20'), credit('es3', '2026-10-20')] });
+    const before = incomeWeekly(w);
+    w.rows.push(credit('es4', '2026-11-14'));
+    await w.sync();
+    expect(['es1', 'es2', 'es3', 'es4'].map((id) => w.txn(id)!.type)).toEqual(['transfer_own', 'transfer_own', 'transfer_own', 'transfer_own']);
+    expect(w.snap().analysis.incomes.filter((i) => i.txnIds.some((x) => /^plaid_es\d/.test(x)))).toEqual([]);
+    expect(incomeWeekly(w)).toBe(before);
+  });
+});
+
 describe('27.7 row 26: "sandbox transfers" end to end', () => {
   it('the six payments land once each; "what did I spend today" shows the card buy and the payment to Jamie, not the own moves', async () => {
     const w = await world({ accounts: [CHECKING, { ...SAVINGS, name: 'Plaid Saving' }], env: { PLAID_SANDBOX_TOOLS: '1', OPEN_CHAT_ENABLED: '1' } });
