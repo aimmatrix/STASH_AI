@@ -40,6 +40,7 @@ import { closeForgetAll, forgetAllWaiting, isForgetEverything, knowledgeOn } fro
 import {
   ASKS_AFFORD, ASKS_SAVE, TOPIC_GOAL_OFFER, askedIn, costRange, costReply, newTopic, pointsAt, readOpening, sameSubject, topicLive, topicOn, touchTopic, whenAnswer,
   type ConversationTopic,
+  goalNameFromBefore,
 } from './topicTurn';
 import * as topicCopy from '../copy/topic';
 import { FORGET_ALL_ASK_END, FORGET_ALL_NOT_DONE } from '../copy/knowledge';
@@ -530,6 +531,21 @@ function watchVision(deps: Deps, images: readonly VisionImage[]): { deps: Deps; 
   return { deps: { ...deps, llm: watched }, unread, other };
 }
 
+/** Run 10 live retest (A8): how long after "pause" a photo is still taken as sent before it. */
+export const PAUSE_PHOTO_GRACE_MS = 25_000;
+
+/**
+ * A photo arriving just after "pause" was sent before it (LoopMessage delivers the typed word first), so it is read and answered once
+ * as if the pause came after it. Never after STOP (stopped people never reach the router; pausedAt is set only by the "pause" text).
+ * The person stays paused. FAIL-SAFE: no pausedAt, no pictures, or past the grace: paused exactly as before.
+ */
+export function photoBeforePause(state: { profile: Pick<UserState["profile"], "pausedAt" | "stopped"> }, now: Date, pictures: boolean): boolean {
+  const at = state.profile.pausedAt;
+  if (!pictures || !at || state.profile.stopped) return false;
+  const age = now.getTime() - Date.parse(at);
+  return age >= 0 && age <= PAUSE_PHOTO_GRACE_MS;
+}
+
 async function route(c: Ctx, raw: string): Promise<void> {
   if (!raw && !c.images) return;
   const { state } = c;
@@ -553,9 +569,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
   if (state.flow && state.flow.type !== 'same_payment' && flowSuperseded(state, c.now, bare)) state.flow = undefined;
 
   // 1. Paused: only RESUME / START gets through.
-  if (state.profile.paused) {
+  if (state.profile.paused && !photoBeforePause(state, c.now, !!c.images?.length)) {
     if (rr.intent.type === 'resume') {
       state.profile.paused = false;
+      delete state.profile.pausedAt;
       state.flags.pausedNoticeSent = false;
       await say(c, 'reply', copy.resumed({ day: snap.day }));
     } else if (!state.flags.pausedNoticeSent) {
@@ -1326,6 +1343,7 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
       return say(c, 'reply', copy.dailyOff());
     case 'pause':
       state.profile.paused = true;
+      state.profile.pausedAt = c.now.toISOString();
       state.flags.pausedNoticeSent = false;
       state.flow = undefined;
       return say(c, 'system', copy.paused());
@@ -1343,8 +1361,11 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
       return say(c, 'reply', copy.goalsList({ goals: state.goals }));
     case 'log_spend':
       return logSpend(c, intent, raw);
-    case 'set_goal':
-      return startGoal(c, snap, { name: intent.name, target: intent.target, targetDate: intent.targetDate });
+    case 'set_goal': {
+      // Run 10 live retest (C10, CONVO_TOPIC_ENABLED=1 only): "save £500 for it by March" names the thing said just before.
+      const name = intent.name ?? (topicOn() ? goalNameFromBefore(state, raw, c.now, snap.today) : undefined);
+      return startGoal(c, snap, { name, target: intent.target, targetDate: intent.targetDate });
+    }
     case 'goal_add_money':
       return addMoneyToGoal(c, intent.goalName, intent.amount);
     case 'answer':

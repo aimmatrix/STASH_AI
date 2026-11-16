@@ -1,5 +1,5 @@
 // One inbound text from any app, before the brain sees it.
-import { handleInbound } from '../brain/router';
+import { handleInbound, photoBeforePause } from '../brain/router';
 import { hasHeld, type Sender } from '../transport';
 import { recordDelivery, recordInbound, recordOutbound } from '../transport/outbox';
 import { handleDeleteOnly, isDeleteAskText, isOptOutInput, isStopText } from '../brain/stop';
@@ -276,10 +276,10 @@ export async function flushHeldPhotos(store: Store): Promise<void> {
 // The promise each webhook waits on resolves when the work its message ended up in is done. A clean shutdown handles held texts at once
 // (flushHeldPhotos). FAIL-SAFE (a user's sentence): only this one shape is held, never a split with an amount, never an answer.
 
-/** How long a split text that points back waits for its photo, in ms. OWNER QUESTION (build default 6 seconds). PHOTO_TEXT_WAIT_MS overrides. */
-export const PHOTO_TEXT_WAIT_MS = 6_000;
+/** How long a split text that points back waits for its photo, in ms. OWNER QUESTION (build default 10 seconds; 6 s missed a live photo ~9 s behind its words). PHOTO_TEXT_WAIT_MS overrides. */
+export const PHOTO_TEXT_WAIT_MS = 10_000;
 /** PHOTO_TEXT_WAIT_MS from the environment is clamped to 0..this (0: no hold). */
-export const PHOTO_TEXT_WAIT_LIMIT_MS = 10_000;
+export const PHOTO_TEXT_WAIT_LIMIT_MS = 20_000;
 
 /** The hold in ms: 0 unless PHOTO_WAIT_ENABLED is exactly '1'; then PHOTO_TEXT_WAIT_MS from the env, clamped, else the default. */
 export function textWaitMs(env: Env = process.env): number {
@@ -494,7 +494,9 @@ async function handleOne(
  */
 export function photosRead(state: Parameters<typeof isOptOutInput>[0], text: string, now: Date): boolean {
   const p = state.profile;
-  if (p.stopped || p.paused || isStopText(text) || isDeleteAskText(text)) return false;
+  if (p.stopped || isStopText(text) || isDeleteAskText(text)) return false;
+  // Paused: only RESUME gets through, except a photo that came just after "pause" (it was sent before it, router.ts photoBeforePause).
+  if (p.paused && !photoBeforePause(state, now, true)) return false;
   // Run 8 task 18.1 (BANK_REQUIRED=1 only; unset, always 'linked'): no bank yet, or a broken link past its grace period, gets the link
   // step whatever the message holds (brain/bankRequired.ts), so its pictures are never fetched.
   const standing = bankStanding(state, now).kind;

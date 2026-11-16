@@ -6,7 +6,7 @@ import { addDays, createClock, localAt, londonAt } from '../src/clock';
 import { createRecordingSender } from '../src/transport/outbox';
 import { checkMessage } from '../src/copy/format';
 import { FakeLlm } from '../src/brain/llm';
-import { handleInbound } from '../src/brain/router';
+import { handleInbound, PAUSE_PHOTO_GRACE_MS } from '../src/brain/router';
 import { refresh } from '../src/brain/context';
 import { basketTxn, receiptsOn } from '../src/brain/receiptTurn';
 import { syncBank } from '../src/bank/sync';
@@ -487,6 +487,8 @@ describe('every photo gets one reply; words beside a non-receipt are read as usu
     on();
     const w = await world();
     await w.say('pause');
+    // Past the grace for a photo sent just before "pause" (terraRun10Live2.spec.ts A8 covers the photo inside it).
+    w.clock.set(new Date(w.clock.now().getTime() + PAUSE_PHOTO_GRACE_MS + 1).toISOString());
     const out = await w.photo();
     expect(out.map((m) => m.kind)).toEqual(['system']);
     expect(w.llm!.visionCalls).toHaveLength(0);

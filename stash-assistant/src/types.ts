@@ -223,6 +223,12 @@ export interface Profile {
   dailyReminders: boolean;  // default false
   paused: boolean;          // "pause" (soft: texts RESUME to come back). STOP also sets it, so the scheduler stays quiet (brain/stop.ts)
   /**
+   * Run 10 live retest (A8): when "pause" (the text, never STOP) was handled. A photo with no words arriving within PAUSE_PHOTO_GRACE_MS of
+   * it was sent before it (LoopMessage delivers typed words before a photo sent just ahead of them), so it is still read and answered once.
+   * Cleared by RESUME and START.
+   */
+  pausedAt?: IsoTime;
+  /**
    * STOP (task 5.1): the person opted out. Nothing is sent to them again, by anything, except the answer to START, HELP or DELETE
    * (transport/index.ts refuses every other kind). START clears it. Never changes paidAt or trialEndsAt (STOP is about messages, not billing).
    */

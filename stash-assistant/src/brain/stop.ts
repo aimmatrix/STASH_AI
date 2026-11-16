@@ -154,6 +154,7 @@ export async function handleOptOut(deps: Deps, state: UserState, raw: string): P
     state.profile.stopped = false;
     state.profile.stoppedAt = undefined;
     state.profile.paused = false;
+    delete state.profile.pausedAt;
     state.flags.pausedNoticeSent = false;
     clearOwed(state, now);
     track(deps, state, 'started');

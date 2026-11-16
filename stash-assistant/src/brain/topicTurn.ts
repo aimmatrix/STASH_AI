@@ -331,3 +331,28 @@ export function costReply(t: ConversationTopic, f: WeekFigures): string {
   if (weeks && perWeek !== undefined) return afford.affordSpread({ amount, label: t.label, weeks, perWeek, weekBudget: f.weekBudget });
   return afford.afford({ amount, label: t.label, remainingWeek: f.remainingWeek, daysLeft: f.daysLeft });
 }
+
+/** "save £500 for it", "a goal towards that": the goal's name is a thing said just before. */
+const FOR_IT = /\b(?:for|towards?)\s+(?:it|that|this|that one|this one)\b/;
+
+/**
+ * Run 10 live retest (C10): "I want to buy a new phone" is answered as a find (it opens no subject), so "save £500 for it by March"
+ * asked "What's it for?". The name for a goal that says "for it": the live subject's label, else the newest of the person's own
+ * messages within TOPIC_LIVE_MS before this one that opens a subject ("I want to buy a new phone" -> "New phone"). Rules only; the
+ * text before must be the person's own (never a model's words). FAIL-SAFE: unsure, undefined, and the goal flow asks the name as before.
+ */
+export function goalNameFromBefore(state: UserState, raw: string, now: Date, today: IsoDay): string | undefined {
+  if (!FOR_IT.test(normaliseText(raw))) return undefined;
+  const live = state.topic && topicLive(state.topic, now) ? state.topic.label : undefined;
+  if (live) return live.charAt(0).toUpperCase() + live.slice(1);
+  const mine = raw.trim();
+  for (let i = state.inbox.length - 1; i >= 0; i--) {
+    const m = state.inbox[i];
+    const a = ageMs(m.at, now);
+    if (!Number.isFinite(a) || a > TOPIC_LIVE_MS) break;
+    if (m.text.trim() === mine && a <= 5_000) continue; // this message itself
+    const o = readOpening(m.text, today);
+    if (o) return o.label.charAt(0).toUpperCase() + o.label.slice(1);
+  }
+  return undefined;
+}
