@@ -20,3 +20,19 @@ export function namesOwn(text: string, ownNames: readonly string[], anyOrder = f
     return parts.length >= 2 && parts.every((w) => have.has(w));
   });
 }
+
+/**
+ * A payment whose own words say the money went to the person's OWN account somewhere Stash can't see (16 Nov 2026, Terra: a £40
+ * "MONZO TOPUP OWN ACCOUNT" was counted as spending and the model called it "sent to someone"). Two shapes only:
+ *   - the bank says so: "OWN ACCOUNT", "TO SELF", "TO MYSELF", "OWN ACC";
+ *   - a top-up of a bank or e-money app the person holds: "TOPUP"/"TOP UP"/"TOP-UP" with Monzo, Revolut, Starling, Chase, Wise,
+ *     Kroo, Chip, Plum, Moneybox, Curve, Zopa, Monese or Atom ("MONZO TOPUP", "Top up Revolut").
+ * A mobile or card top-up ("EE TOPUP", "OYSTER TOP UP", "STEAM TOP UP") names no bank, so it stays spending. FAIL-SAFE direction: a
+ * miss leaves a payment counted as spending, as before.
+ */
+const SAYS_OWN = /\b(?:own\s+acc(?:ount|t)?|to\s+(?:my)?self)\b/i;
+const TOP_UP = /\btop[\s-]?ups?\b/i;
+const OWN_APPS = /\b(?:monzo|revolut|starling|chase|wise|kroo|chip|plum|moneybox|curve|zopa|monese|atom)\b/i;
+export function saysOwnMove(text: string): boolean {
+  return SAYS_OWN.test(text) || (TOP_UP.test(text) && OWN_APPS.test(text));
+}

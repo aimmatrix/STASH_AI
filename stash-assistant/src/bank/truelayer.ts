@@ -6,7 +6,7 @@ import type { Pence, Txn, TxnType } from '../types';
 import { addDays, toIsoDay } from '../clock';
 import { looksLikePerson, REFUND_WORDS } from '../engine/normalise';
 import { lookupMerchant } from '../fixtures/merchants';
-import { namesOwn } from './own';
+import { namesOwn, saysOwnMove } from './own';
 import { consentWarnOn } from './consent';
 import { ConsentError, errorBody, errorStatus, fetchJson, LinkError, SyncError, type BankProvider, type Fetch, type LinkedAccount } from './types';
 
@@ -129,7 +129,11 @@ export function mapTrueLayerTxn(t: TlTxn, ownNames: string[] = [], account?: TlA
   const abs = Math.abs(toMinor(t.amount));
   const signed = t.transaction_type === 'DEBIT' ? -abs : t.transaction_type === 'CREDIT' ? abs : toMinor(t.amount);
   const description = (t.description ?? t.merchant_name ?? 'Unknown').trim();
-  const own = namesOwn(`${description} ${t.merchant_name ?? ''}`, ownNames);
+  // A move to the person's own account at a bank Stash can't see ("MONZO TOPUP"): only money out of a non-card account that is not
+  // a purchase (bank/own.ts saysOwnMove). A card purchase is never one.
+  const ownElsewhere = signed < 0 && account?.card !== true && (t.transaction_category ?? '').toUpperCase() !== 'PURCHASE'
+    && saysOwnMove(`${description} ${t.merchant_name ?? ''}`);
+  const own = ownElsewhere || namesOwn(`${description} ${t.merchant_name ?? ''}`, ownNames);
   // The bank's own reference for the payment, when it gives one: a pending payment and its booked copy share it.
   const ref = t.normalised_provider_transaction_id ?? t.meta?.provider_transaction_id;
   const type = own ? 'transfer_own' : typeOf(t, signed, account?.card === true);
