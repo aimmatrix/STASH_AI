@@ -1,6 +1,6 @@
 # PRIVACY POLICY
 
-Last updated November 16, 2026
+Last updated November 17, 2026
 
 This Privacy Notice for Stash AI Ltd ('we', 'us', or 'our') describes how and why we might access, collect, store, use, and/or share ('process') your personal information when you use our services ('Services'), including when you:
 
@@ -242,6 +242,7 @@ Stash Assistant is our money helper that you talk to on WhatsApp or iMessage. Th
 - **Your phone number**, so we can message you.
 - **The messages you send us** and our replies.
 - **Your bank data, if you link a bank.** TrueLayer or Plaid, regulated open banking providers, read your balances and payments for us with your consent. Your consent lasts up to 90 days, and you renew it yourself. We also keep the last 3 or 4 digits of each account you link (never the full account number), so a move to your own account is not counted as spending.
+- **Payee details, if you send money from the chat.** The name, sort code and account number of a person you pay, so the next payment to them is quicker.
 - **The words of a shopping search**, if you ask us to find something or check a price.
 - **Photos, only if you send them**, for example a photo of a receipt.
 - **Things you ask us to remember**, such as a plan, money you owe a friend, or how a friend can pay you back for a split.
@@ -249,6 +250,8 @@ Stash Assistant is our money helper that you talk to on WhatsApp or iMessage. Th
 **Why we use it.** To reply to you, to show and explain your spending, to read the receipts you send, to find prices, to remind you of things you asked about, and to keep the service working and safe.
 
 **Photos.** We send each photo to our AI model provider, xAI, to be read. We keep what a receipt says (the shop, the day, the total and the items) in your own record. We do not keep the balance shown on a banking app screen. We never keep the photo itself. It is held in memory while it is read, then it is gone.
+
+**Sending money.** If you ask Stash to send money ("send £20 to Jay"), we ask for the payee's name, sort code and account number and read the payment back to you. Only after you reply YES do we pass the payee's details, the amount and a reference to Plaid, with your name and phone number, which Plaid needs to set up a payment in your name. Plaid then shows you the payment, and you approve it yourself in your bank's app or website. Stash never moves money without your approval at your bank, never holds your money, and never sees your bank login. We keep each payee's details encrypted, and show only the last 4 digits of their account in our messages. We never send them to our AI model provider. We keep a record of each payment you set up (the amount, the day and whether it went through) in your own record.
 
 **Shopping searches.** We send Parallel only the item words, a price range you typed, the shop and your country. We never send your phone number, your bank data or who you are. Before a search is sent, we remove phone numbers, email addresses and account numbers, and we remove names where we can.
 
@@ -264,7 +267,7 @@ Stash Assistant is our money helper that you talk to on WhatsApp or iMessage. Th
 | xAI (Grok API, our AI model provider) | Your messages and recent chat, with numbers and account details removed first, and photos you send | Stored encrypted for 30 days to check for abuse, then deleted automatically. Not used to train its models. |
 | Parallel Web Systems Inc. (shopping search) | Only the item words, a price range you typed, the shop and your country. Not your phone number, your bank data or who you are, and we remove names from the words where we can | Stored encrypted in data centres in the United States. Parallel does not publish how long it keeps search requests. Under its standard terms it may use searches and results, not linked to any person, to train and improve its models. |
 | TrueLayer (open banking) | Read-only access to the bank accounts you link, with your consent | Under its own terms. Your consent lasts up to 90 days, and you renew it. |
-| Plaid (open banking) | Read-only access to the bank accounts you link, with your consent | Under its own terms. Your consent lasts up to 90 days, and you renew it. |
+| Plaid (open banking and payments) | Read-only access to the bank accounts you link, with your consent. If you send money from the chat: the payee's name, sort code and account number, the amount and reference, and your name and phone number, to set up the payment you approve at your bank | Under its own terms. Your consent to read your accounts lasts up to 90 days, and you renew it. |
 
 We have data processing agreements with xAI, Twilio and LoopMessage. Parallel, TrueLayer and Plaid work for us as processors on their standard terms; we have not signed a separate agreement with them. Some of these providers process data outside the UK. Parallel stores data in the United States.
 
@@ -272,6 +275,7 @@ We have data processing agreements with xAI, Twilio and LoopMessage. Parallel, T
 
 - **Your record** (your messages, spending, receipts and the things you asked us to remember): until you say DELETE MY DATA.
 - **Things you ask us to forget:** deleted, not hidden.
+- **Payee details and payment records:** in your record until DELETE MY DATA.
 - **Splits and money-owed notes:** a split, with your friends' names and amounts, stays in your record until DELETE MY DATA. A split's payment page works for up to 60 days. A closed money-owed note stays until you say "forget everything" or DELETE MY DATA.
 - **Prices found by a search**, if we ever store them: deleted once they are more than 30 days old.
 - **Encrypted backups:** deleted after 30 days.
