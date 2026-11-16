@@ -137,6 +137,18 @@ export function maskForModel(text: string, redact: readonly (readonly [string, s
   return out;
 }
 
+/**
+ * Every string inside a value masked on its own (maskForModel), keys and shape kept. Masking the whole JSON text at once broke it:
+ * a fact holding something that reads as bank details ("72116609 POS PURCHASE ... SC 6 721582259", a Plaid sandbox payee) made
+ * hasBankDetails swap the WHOLE text for a sentence, JSON.parse threw, and the message got no reply at all (16 Nov 2026, Terra).
+ */
+export function maskDeep<T>(value: T, mask: (s: string) => string): T {
+  if (typeof value === 'string') return mask(value) as T;
+  if (Array.isArray(value)) return value.map((v) => maskDeep(v, mask)) as T;
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, maskDeep(v, mask)])) as T;
+  return value;
+}
+
 /** The user's message as it goes to the model (the same masking as the thread). */
 export function userTextForModel(text: string, ctx: ChatContext): string {
   return maskForModel(text, (ctx as AiChatContext).ai?.redact);
@@ -244,7 +256,7 @@ export function contextForPrompt(ctx: ChatContext): Record<string, unknown> {
     : [];
   if (hints.facts) {
     // The facts carry their own figures (each with its period); listing them again as loose numbers only invites mixing them up.
-    return { ...head, moneyFacts: JSON.parse(mask(JSON.stringify(hints.facts))), allowedDates: ctx.allowedDates ?? [], recent: ctx.recent.slice(-THREAD_TURNS[topic]).map((r) => ({ from: r.from, text: mask(r.text) })) };
+    return { ...head, moneyFacts: maskDeep(hints.facts, mask), allowedDates: ctx.allowedDates ?? [], recent: ctx.recent.slice(-THREAD_TURNS[topic]).map((r) => ({ from: r.from, text: mask(r.text) })) };
   }
   return {
     ...head,

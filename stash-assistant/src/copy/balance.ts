@@ -32,7 +32,9 @@ export function balances(lines: BalanceLine[], o: { asOf?: string; missing?: boo
   const head = !oneBank ? 'Your balances:' : lines[0].bank === 'your bank' ? 'Your balance:' : `Your balance at ${lines[0].bank}:`;
   const accounts = lines.filter((l) => !l.card && l.own);
   const total = accounts.reduce((s, l) => s + l.balance, 0);
-  const sum = accounts.length > 1 ? `\nThat's ${total < 0 ? '-' : ''}${formatExact(Math.abs(total))} across your accounts.` : '';
+  // Terra 16 Nov: "£153 across your accounts" beside a USD account read as wrong. Say what the total leaves out.
+  const foreign = [...new Set(lines.filter((l) => !l.card && !l.own).map((l) => l.currency))];
+  const sum = accounts.length > 1 ? `\nThat's ${total < 0 ? '-' : ''}${formatExact(Math.abs(total))} across your accounts${foreign.length ? ` (not counting your ${foreign.join(' and ')} account${lines.filter((l) => !l.card && !l.own).length > 1 ? 's' : ''})` : ''}.` : '';
   const when = o.asOf ? `\nAs of ${o.asOf}, from your bank's last update.` : '';
   const gap = o.missing ? "\nI don't have a balance from your other bank yet. It'll show after its next update." : '';
   return `${head}\n${lines.map((l) => line(l, oneBank)).join('\n')}${sum}${when}${gap}`;

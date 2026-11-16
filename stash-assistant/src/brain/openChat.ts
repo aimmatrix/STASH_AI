@@ -418,7 +418,9 @@ export function spendListReply(raw: string, state: UserState, snap: Snapshot): s
   const byDay = new Map<IsoDay, Txn[]>();
   for (const x of [...txns].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.amount - b.amount))) (byDay.get(x.date) ?? byDay.set(x.date, []).get(x.date)!).push(x);
   const bankOf = bankOfLine(state);
-  const blocks = [...byDay.entries()].map(([d, xs]) => `${formatDayShort(d)}\n${xs.slice(0, 12).map((x) => `${formatExact(-x.amount)} ${payLabel(x).replace(/[*_`<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40)}${bankOf ? bankOf(x) : ''}`).join('\n')}`);
+  const blocks = [...byDay.entries()].map(([d, xs]) => `${formatDayShort(d)}\n${xs.slice(0, 12).map((x) => `${formatExact(-x.amount)} ${payLabel(x).replace(/[*_`<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40)}${bankOf ? bankOf(x) : ''}`).join('\n')}${
+    // Terra 16 Nov: a 13th payment (Tesco £12.50) vanished without a word. The day says how many more there are and what they come to.
+    xs.length > 12 ? `\n+ ${xs.length - 12} more (${formatExact(xs.slice(12).reduce((sum, x) => sum - x.amount, 0))})` : ''}`);
   // Owner, 15 Nov 2026: the budget reply counts everyday spending only ("£789 of £180"), this list counts everything. Say how they meet.
   const day = snap.day as Snapshot['day'] | undefined;
   const counted = !day ? null : label === 'this week' ? day.spentBeforeToday + day.spentToday : label === 'today' ? day.spentToday : null;
