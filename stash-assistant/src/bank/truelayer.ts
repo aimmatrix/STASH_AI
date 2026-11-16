@@ -6,7 +6,8 @@ import type { Pence, Txn, TxnType } from '../types';
 import { addDays, toIsoDay } from '../clock';
 import { looksLikePerson, REFUND_WORDS } from '../engine/normalise';
 import { lookupMerchant } from '../fixtures/merchants';
-import { namesOwn } from './own';
+import { namesOwn, saysOwnMove } from './own';
+import { consentWarnOn } from './consent';
 import { ConsentError, errorBody, errorStatus, fetchJson, LinkError, SyncError, type BankProvider, type Fetch, type LinkedAccount } from './types';
 
 export interface TrueLayerConfig { clientId: string; clientSecret: string; redirectUri: string; live: boolean }
@@ -42,7 +43,7 @@ export function tlOwnDetails(n: TlAccount['account_number']): { sortCode: string
   return /^\d{6}$/.test(sortCode) && /^\d{8}$/.test(accountNumber) ? { sortCode, accountNumber } : undefined;
 }
 interface TlCard { account_id: string; card_type?: string; display_name?: string; currency?: string; provider?: { display_name?: string } }
-interface TlBalance { current?: number; available?: number }
+interface TlBalance { current?: number; available?: number; currency?: string }
 export interface TlTxn {
   transaction_id: string; timestamp: string; description?: string; amount: number; currency?: string;
   transaction_type?: 'DEBIT' | 'CREDIT' | string; transaction_category?: string; merchant_name?: string;
@@ -53,11 +54,20 @@ export interface TlTxn {
 }
 
 /**
- * TrueLayer's `to` for a window that must include `day`: a date boundary, taken here as NOT including that day, so the next
- * day is asked for. UNVERIFIED against the live API (a payment on `day` is also asked for if `to` is inclusive; the
- * callers de-duplicate either way).
+ * TrueLayer's `to` for a window that must include `day`: the start of the next day, as a UTC time, so every payment on `day` is
+ * asked for. Never later than `now`: a `to` in the future can be refused with a 400 (the demo's sandbox sync failed every account
+ * on 15 Nov 2026 while `to` was tomorrow's date), so for today the window ends at this moment instead. The callers de-duplicate.
  */
-export const trueLayerTo = (day: string): string => addDays(day, 1);
+export const trueLayerTo = (day: string, now: Date): string => {
+  const next = `${addDays(day, 1)}T00:00:00Z`;
+  return Date.parse(next) > now.getTime() ? `${now.toISOString().slice(0, 19)}Z` : next;
+};
+
+/** TrueLayer's error code from a refused call, only when it is a plain short code (never a description, a token or an id). */
+function safeCode(err: unknown): string | undefined {
+  const code = (errorBody(err) as { error?: unknown } | null)?.error;
+  return typeof code === 'string' && /^[a-z_]{1,40}$/i.test(code) ? code.toLowerCase() : undefined;
+}
 
 const toMinor = (major: number): Pence => Math.round(major * 100);
 
@@ -119,7 +129,12 @@ export function mapTrueLayerTxn(t: TlTxn, ownNames: string[] = [], account?: TlA
   const abs = Math.abs(toMinor(t.amount));
   const signed = t.transaction_type === 'DEBIT' ? -abs : t.transaction_type === 'CREDIT' ? abs : toMinor(t.amount);
   const description = (t.description ?? t.merchant_name ?? 'Unknown').trim();
-  const own = namesOwn(`${description} ${t.merchant_name ?? ''}`, ownNames);
+  // A move to the person's own account at a bank Stash can't see ("MONZO TOPUP"): only money out of a non-card account that is not
+  // a purchase (bank/own.ts saysOwnMove, behind UK_OWN_WORDS_ARE_OWN; a person, shop or company payee is not one). A card purchase
+  // is never one.
+  const ownElsewhere = signed < 0 && account?.card !== true && (t.transaction_category ?? '').toUpperCase() !== 'PURCHASE'
+    && saysOwnMove(description, t.merchant_name);
+  const own = ownElsewhere || namesOwn(`${description} ${t.merchant_name ?? ''}`, ownNames);
   // The bank's own reference for the payment, when it gives one: a pending payment and its booked copy share it.
   const ref = t.normalised_provider_transaction_id ?? t.meta?.provider_transaction_id;
   const type = own ? 'transfer_own' : typeOf(t, signed, account?.card === true);
@@ -141,6 +156,20 @@ export function mapTrueLayerTxn(t: TlTxn, ownNames: string[] = [], account?: TlA
   };
 }
 
+/**
+ * Owner demo, 15 Nov 2026: TrueLayer's SANDBOX mock bank lists the same purchases (same day, amount and wording) in each of its
+ * accounts and cards, so one ASDA £32 was counted five times. In the sandbox only, a purchase is kept from the first account that lists
+ * it; the same purchase in another account is dropped. Two identical purchases in ONE account both stay. Never used with a live bank.
+ */
+export function oneCopyAcrossAccounts(txns: readonly Txn[]): Txn[] {
+  const owner = new Map<string, string | undefined>();
+  return txns.filter((t) => {
+    const key = `${t.date}|${t.amount}|${t.description}`;
+    if (!owner.has(key)) { owner.set(key, t.account); return true; }
+    return owner.get(key) === t.account;
+  });
+}
+
 /** A pending payment: the same shape, flagged. Pending items can come without an id, so one is made from what they say. */
 export function mapTrueLayerPending(t: TlTxn, accountId: string, ownNames: string[] = [], card = false, cardName?: string): Txn {
   const base = mapTrueLayerTxn(t, ownNames, { id: accountId, card, ...(cardName ? { name: cardName } : {}) });
@@ -158,7 +187,7 @@ function sortOut(err: unknown, where: 'token' | 'data'): Error {
   if (code === 'invalid_grant') return new ConsentError();
   // On a data call, 401 is an access the bank has ended; 403 sca_exceeded is the bank asking for a fresh approval.
   if (where === 'data' && (status === 401 || (status === 403 && code === 'sca_exceeded'))) return new ConsentError();
-  return new SyncError(status ? `TrueLayer answered ${status}` : 'TrueLayer could not be reached', status);
+  return new SyncError(status ? `TrueLayer answered ${status}` : 'TrueLayer could not be reached', status, safeCode(err));
 }
 
 export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, now: () => Date = () => new Date()): BankProvider {
@@ -168,6 +197,23 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, n
   async function list<T>(token: string, path: string): Promise<T[]> {
     const body = await fetchJson<{ results?: T[] }>(f, `${apiBase}${path}`, { headers: { authorization: `Bearer ${token}` } });
     return body?.results ?? [];
+  }
+
+  /**
+   * Run 9 task 21.2 (CONSENT_WARN_ENABLED=1 only; unset, never called): when this consent ends, from GET /data/v1/me
+   * ({ results: [{ consent_status, consent_created_at, consent_expires_at: '2020-08-24T14:44:40.077Z', provider: {...} }] }, as TrueLayer's
+   * public docs showed on 15 Nov 2026). UNVERIFIED until Terra T-B4 sandbox check. Any failure, or no usable date, is undefined: a failed
+   * /me call never fails the link or the sync (the end is then estimated, bank/consent.ts).
+   */
+  async function readConsentEnd(token: string): Promise<string | undefined> {
+    if (!consentWarnOn()) return undefined;
+    try {
+      const [me] = await list<{ consent_expires_at?: unknown }>(token, '/data/v1/me');
+      const end = typeof me?.consent_expires_at === 'string' ? me.consent_expires_at : undefined;
+      return end && Number.isFinite(Date.parse(end)) ? new Date(end).toISOString() : undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   return {
@@ -247,14 +293,16 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, n
       if (linked.length === 0) throw new LinkError("Your bank linked, but I couldn't see any accounts.");
 
       const seen = new Set<string>();
+      const consentEnd = await readConsentEnd(access); // run 9 task 21.2: UNVERIFIED until Terra T-B4 sandbox check
       return {
         provider: 'truelayer',
         institution: accounts[0]?.provider?.display_name ?? cards[0]?.provider?.display_name ?? 'your bank',
         currency: 'GBP',
         accounts: linked,
-        txns: txns.filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true))),
+        txns: (cfg.live ? (x: Txn[]) => x : oneCopyAcrossAccounts)(txns.filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true)))),
         ...(refresh ? { credential: refresh } : {}),
         ownNames,
+        ...(consentEnd ? { consentExpiresAt: consentEnd } : {}),
       };
     },
 
@@ -282,9 +330,10 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, n
       const get = async <T>(path: string): Promise<T[]> => {
         try { return await list<T>(access, path); } catch (err) { throw sortOut(err, 'data'); }
       };
-      const range = `from=${i.from}&to=${trueLayerTo(i.to)}`;
+      const range = `from=${i.from}&to=${encodeURIComponent(trueLayerTo(i.to, i.now ?? now()))}`;
       const txns: Txn[] = [];
       const failedAccounts: (number | undefined)[] = [];
+      const failedCodes = new Set<string>();
       let pendingComplete = true;
       for (const a of i.accounts) {
         const kind = a.type === 'CREDIT_CARD' ? 'cards' : 'accounts';
@@ -296,6 +345,7 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, n
         } catch (err) {
           if (err instanceof ConsentError) throw err;
           failedAccounts.push(err instanceof SyncError ? err.status : undefined);
+          if (err instanceof SyncError && err.code) failedCodes.add(err.code);
           pendingComplete = false;
           continue;
         }
@@ -306,13 +356,32 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, n
           pendingComplete = false; // not every bank offers pending payments: the booked ones still count
         }
       }
+      // BALANCE_ENABLED=1 only (i.balances): each account's balance, the same call the link makes (a card's is owed, so negative).
+      // FAIL-SAFE: an account whose balance cannot be read is left out; the sync itself never fails for it.
+      const balances: { id: string; balance: Pence | null; currency: string }[] = [];
+      if (i.balances) {
+        for (const a of i.accounts) {
+          const card = a.type === 'CREDIT_CARD';
+          try {
+            const [bal] = await list<TlBalance>(access, `/data/v1/${card ? 'cards' : 'accounts'}/${a.id}/balance`);
+            if (!bal) continue;
+            const minor = typeof bal.current === 'number' ? toMinor(bal.current) : null;
+            balances.push({ id: a.id, balance: minor === null ? null : card ? -Math.abs(minor) : minor, currency: bal.currency ?? 'GBP' });
+          } catch { /* left out: the held balance stays */ }
+        }
+      }
       const seen = new Set<string>();
+      const consentEnd = await readConsentEnd(access); // run 9 task 21.2: UNVERIFIED until Terra T-B4 sandbox check
       return {
-        txns: txns.filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true))),
+        ...(balances.length > 0 ? { balances } : {}),
+        txns: (cfg.live ? (x: Txn[]) => x : oneCopyAcrossAccounts)(txns.filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true)))),
+        ...(cfg.live ? {} : { sandboxMock: true as const }),
         pendingComplete,
+        ...(consentEnd ? { consentExpiresAt: consentEnd } : {}),
         currency: 'GBP',
         ...(rotated ? { credential: rotated } : {}),
         ...(failedAccounts.length > 0 ? { failedAccounts } : {}),
+        ...(failedCodes.size > 0 ? { failedCodes: [...failedCodes] } : {}),
       };
     },
 

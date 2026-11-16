@@ -22,14 +22,16 @@ const inLine = (c: PlanCategory): string => (c === 'Everything else' ? 'everythi
  */
 export function planProposal(i: {
   weeklyFigure: Pence; weeks: number; top: { category: PlanCategory; amount: Pence }[]; rest?: { amount: Pence; spare?: Pence };
-}): string {
-  const lines = [`Here's your ${money(i.weeklyFigure)} week by category, from your last ${plural(i.weeks, 'week', 'weeks')} of spending:`];
+}, mode?: 'saved' | 'replace'): string {
+  const lines = [mode === 'saved'
+    ? `Your ${money(i.weeklyFigure)} week by category, as saved:`
+    : `Here's your ${money(i.weeklyFigure)} week by category, from your last ${plural(i.weeks, 'week', 'weeks')} of spending:`];
   for (const t of i.top) lines.push(`${t.category}: ${money(t.amount)}`);
   if (i.rest && i.rest.amount > 0) {
     const spare = i.rest.spare && i.rest.spare > 0 ? ` (${money(i.rest.spare)} of it spare)` : '';
     lines.push(`Everything else: ${money(i.rest.amount)}${spare}`);
   }
-  lines.push('Use this?');
+  lines.push(mode === 'saved' ? 'It still fits your spending, so there is nothing to change.' : mode === 'replace' ? 'Use this instead of your saved one?' : 'Use this?');
   return lines.join('\n');
 }
 

@@ -1,6 +1,6 @@
 // Run 8, task 16.2 (BUILD-LOOP-RESUME-5 section 7, owner question 151): finds answered from memory. A find's checked options are kept
 // under a key made from the cleaned product words, the cap and the scope, and the same key within FIND_REUSE_HOURS is answered for
-// anyone with no Parallel request and nothing spent, while SEARCH_ENABLED=1 unless SHARE_SEARCH_PRICES=0. Every fetch and model is a
+// anyone with no Parallel request and nothing spent, while SEARCH_ENABLED=1 and SHARE_SEARCH_PRICES=1 (run 9, task 20.2: off unless both are exactly '1'). Every fetch and model is a
 // fake (test/setup.ts makes the real fetch throw); a "no request" case uses a fetch and a model that fail the test if ever called.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -31,7 +31,7 @@ const KEY = { STORE_KEY: '8f1c2d3e4a5b60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a
 const DAY = '2026-11-12';
 const NOW = Date.parse('2026-11-12T10:00:00Z');
 const HOUR = 3_600_000;
-const ON = { SEARCH_ENABLED: '1', PARALLEL_API_KEY: 'pk-test' };
+const ON = { SEARCH_ENABLED: '1', PARALLEL_API_KEY: 'pk-test', SHARE_SEARCH_PRICES: '1' };
 const OFF = { ...ON, SHARE_SEARCH_PRICES: '0' };
 
 const KETTLE_URL = 'https://www.kettleshop.co.uk/products/quest-kettle';
@@ -275,7 +275,7 @@ describe.each(STORES)('answered from memory (%s)', (_name, make) => {
 });
 
 // =====================================================================================================================
-describe('the switch off (SHARE_SEARCH_PRICES=0, or SEARCH_ENABLED unset): today exactly', () => {
+describe('the switch off (SHARE_SEARCH_PRICES not exactly 1, or SEARCH_ENABLED unset): today exactly', () => {
   it('`finds` is never read off the store (spy), every find searches and counts, byte for byte as a store without it', async () => {
     const run = async (watched: boolean, env: Record<string, string>) => {
       const base = createStore();
@@ -296,12 +296,18 @@ describe('the switch off (SHARE_SEARCH_PRICES=0, or SEARCH_ENABLED unset): today
       };
     };
     const run7 = await run(false, OFF);
-    const envs: Record<string, string>[] = [OFF, { PARALLEL_API_KEY: 'pk-test' }, { PARALLEL_API_KEY: 'pk-test', SHARE_SEARCH_PRICES: '1' }];
+    // Task 20.2: SEARCH_ENABLED=1 with SHARE_SEARCH_PRICES unset, '0', 'true' or 'yes' is off as well: `finds` is never read, nothing kept.
+    const notShared: Record<string, string>[] = [
+      { SEARCH_ENABLED: '1', PARALLEL_API_KEY: 'pk-test' },
+      { SEARCH_ENABLED: '1', PARALLEL_API_KEY: 'pk-test', SHARE_SEARCH_PRICES: 'true' },
+      { SEARCH_ENABLED: '1', PARALLEL_API_KEY: 'pk-test', SHARE_SEARCH_PRICES: 'yes' },
+    ];
+    const envs: Record<string, string>[] = [OFF, { PARALLEL_API_KEY: 'pk-test' }, { PARALLEL_API_KEY: 'pk-test', SHARE_SEARCH_PRICES: '1' }, ...notShared];
     for (const env of envs) {
       const off = await run(true, env);
       expect(off.touched, JSON.stringify(env)).toBe(0);
       expect(off.rows).toBe(0);
-      if (env === OFF) expect(off.bytes).toBe(run7.bytes);
+      if (env === OFF || notShared.includes(env)) expect(off.bytes).toBe(run7.bytes);
     }
     const parsed = JSON.parse(run7.bytes) as { u1: { finds: number }; u2: { finds: number } };
     expect([parsed.u1.finds, parsed.u2.finds]).toEqual([2, 1]);

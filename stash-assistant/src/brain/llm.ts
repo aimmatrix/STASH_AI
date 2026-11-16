@@ -10,13 +10,16 @@ import { DEFAULT_OPENAI_MODEL, createOpenAiClient } from './openai';
 
 export type { LlmClient } from '../types';
 
-export type Provider = 'claude' | 'openai' | 'gemini';
+export const XAI_URL = 'https://api.x.ai/v1/chat/completions';
+export const DEFAULT_XAI_MODEL = 'grok-4.20-0309-non-reasoning';
+
+export type Provider = 'claude' | 'openai' | 'gemini' | 'xai';
 /**
  * Preference order when LLM_PROVIDERS is unset: the FIRST of these with a key is the one provider
  * used (no fallback). OpenAI is first because the owner chose gpt-4o-mini for wording and every
  * existing setup already runs on it. A lone key always selects its own provider.
  */
-export const DEFAULT_PROVIDER_ORDER: Provider[] = ['openai', 'claude', 'gemini'];
+export const DEFAULT_PROVIDER_ORDER: Provider[] = ['openai', 'claude', 'gemini', 'xai'];
 type Env = Record<string, string | undefined>;
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -33,6 +36,11 @@ function build(p: Provider, env: Env, fetchImpl?: typeof fetch): LlmClient | nul
       ...(e && EFFORTS.includes(e) ? { effort: e } : {}),
       ...f,
     });
+  }
+  if (p === 'xai') {
+    const apiKey = env.XAI_API_KEY?.trim();
+    if (!apiKey) return null;
+    return createOpenAiClient({ apiKey, model: env.XAI_MODEL?.trim() || DEFAULT_XAI_MODEL, endpoint: XAI_URL, ...f });
   }
   if (p === 'openai') {
     const apiKey = env.OPENAI_API_KEY?.trim();
@@ -69,7 +77,7 @@ function explicitProviders(env: Env): Provider[] | null {
 /**
  * Which providers will be used, in the order they are tried (for start-up logs; no secrets).
  * LLM_PROVIDERS set: every listed provider with a key (a fallback chain). Unset: exactly ONE
- * provider, the first of openai, claude, gemini that has a key, as before the multi-model merge.
+ * provider, the first of openai, claude, gemini, xai that has a key, as before the multi-model merge.
  */
 export function configuredProviders(env: Env): Provider[] {
   const keyed = (list: Provider[]) => list.filter((p) => build(p, env) !== null);
@@ -118,7 +126,7 @@ export function withMediaGate(llm: LlmClient, env: Env): LlmClient {
 }
 
 /**
- * Unset LLM_PROVIDERS: ONE provider, OpenAI if its key is set, else Claude, else Gemini, with no
+ * Unset LLM_PROVIDERS: ONE provider, OpenAI if its key is set, else Claude, else Gemini, else Grok, with no
  * fallback (exactly what the product branch did). LLM_PROVIDERS="openai,gemini" (valid names,
  * in order) turns on the fallback chain. Null when no listed provider has a key (the router then
  * uses rules and templates only). A set but unusable LLM_PROVIDERS warns once and counts as unset.
@@ -128,7 +136,7 @@ export function createLlm(env: Env, fetchImpl?: typeof fetch, warn: (line: strin
   const explicit = raw ? explicitProviders(env) : null;
   if (raw && explicit === null) {
     // The value is echoed only as plain names (src/log.ts safeEcho): a key pasted into this variable by mistake must never reach a log.
-    warn(`LLM_PROVIDERS="${safeEcho(raw)}" has no valid provider name (use claude, openai, gemini, comma separated); using the default: one provider, OpenAI first.`);
+    warn(`LLM_PROVIDERS="${safeEcho(raw)}" has no valid provider name (use claude, openai, gemini, xai, comma separated); using the default: one provider, OpenAI first.`);
   }
   const clients = configuredProviders(env)
     .map((p) => build(p, env, fetchImpl))

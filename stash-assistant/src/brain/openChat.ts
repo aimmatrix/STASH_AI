@@ -1,0 +1,532 @@
+// Open chat (OPEN_CHAT_ENABLED=1 only, needs a model). The beta asked for: "ask it anything and it answers like it would", not
+// "I'm not sure what you mean" for every sentence the rules were not written for.
+//
+// Two pieces, both used only where the router would otherwise give up (unknown, unsure, low confidence) or give a fixed status line to
+// a question that asked something more specific ("how much on food last month", "when do I get paid", "what is my rent"):
+//   1. shopRewrite: one structured model call that says whether the text asks to find something to buy, and names the item and any
+//      price range in the person's OWN figures. The router then runs the ordinary find with a plain sentence built from those parts,
+//      so every search rule (blocked items, caps, quotas, checked prices) still applies.
+//   2. moneyFacts: the person's bills, income, payday and spending by category for this week, last week, this month and last month,
+//      worked out by the engine (never by the model). They go to the model with the open question AND to the number guard as allowed
+//      figures and dates, so the guard still rejects any figure or day the engine did not produce.
+// FAIL-SAFE: nothing here logs, saves, buys or changes anything. A missing model, a failed call or a reply the guard rejects falls back
+// to exactly what the router did before.
+
+import type { Category, IsoDay, Pence, Snapshot, Txn, UserState } from '../types';
+import { balanceOn, featureOn } from '../features';
+import { balancesOf } from '../bank/balances';
+import { bankLabel, banksOf } from '../bank/banks';
+import { saysOwnMove } from '../bank/own';
+import { formatExact, formatMoney } from '../money';
+import { addDays, formatDayShort } from '../clock';
+import { obligationTxnIds } from '../engine/analyse';
+import { isPersonToPerson, looksLikePerson, merchantName } from '../engine/normalise';
+import { dayWords } from './context';
+
+type Env = Record<string, string | undefined>;
+
+export function openChatOn(env: Env = process.env): boolean {
+  return featureOn(env, 'OPEN_CHAT_ENABLED');
+}
+
+// ---------------------------------------------------------------------------
+// 1. Shopping requests in any wording
+// ---------------------------------------------------------------------------
+
+export const SHOP_PROMPT = [
+  'Decide if a text message asks to find, see, compare or get ideas for a product to BUY (a shopping search).',
+  'Not a search: logging money already spent, questions about their own spending, bills, budget, savings or bank, and money advice.',
+  'Reply with JSON only: {"shop": boolean, "item": string, "min": number|null, "max": number|null}.',
+  'item: the product only, 1 to 6 words, plain shop-search words (e.g. "men\'s watch", "wireless headphones", "gift for mum"). Keep brand, colour and size; drop who it is for unless it is the product itself, drop dates and filler.',
+  'min/max: the price range in whole currency units, ONLY from figures the user typed ("£200-£300" -> 200, 300; "under £50" -> null, 50; "around £250" -> null, 250). Never invent a figure; none typed -> null.',
+].join(' ');
+
+export interface ShopReading { item: string; min: number | null; max: number | null }
+
+/** The figures the user typed, as whole units (commas and pence dropped): only these may be a range end. */
+function typedFigures(raw: string): Set<number> {
+  const out = new Set<number>();
+  for (const m of raw.matchAll(/(\d[\d,]*)(?:\.\d{1,2})?\s*(k)?\b/gi)) {
+    const n = Number(m[1].replace(/,/g, ''));
+    if (Number.isFinite(n)) out.add(m[2] ? n * 1000 : n);
+  }
+  return out;
+}
+
+/** Validates the model's answer. Null = not a search, or not one that can be trusted (an item too long, a figure not typed). */
+export function parseShopReading(rawText: string, out: unknown): ShopReading | null {
+  if (!out || typeof out !== 'object') return null;
+  const o = out as Record<string, unknown>;
+  if (o.shop !== true || typeof o.item !== 'string') return null;
+  const item = o.item.replace(/[^\p{L}\p{N}'&+\- ]/gu, ' ').replace(/\s+/g, ' ').trim();
+  if (!item || item.split(' ').length > 6) return null;
+  const typed = typedFigures(rawText);
+  const fig = (v: unknown): number | null | undefined => {
+    if (v === null || v === undefined) return null;
+    if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) return undefined;
+    return typed.has(Math.round(v)) ? Math.round(v) : undefined;
+  };
+  const min = fig(o.min);
+  const max = fig(o.max);
+  if (min === undefined || max === undefined) return null;
+  if (min !== null && max !== null && min > max) return null;
+  return { item, min, max };
+}
+
+/** The plain sentence the ordinary find reads: "find me men's watch between £200 and £300". */
+export function shopSentence(r: ShopReading, symbol: string): string {
+  if (r.min !== null && r.max !== null) return `find me ${r.item} between ${symbol}${r.min} and ${symbol}${r.max}`;
+  if (r.max !== null) return `find me ${r.item} under ${symbol}${r.max}`;
+  return `find me ${r.item}`;
+}
+
+/** A cheap filter before any model call: a sentence with a buying or browsing word in it. */
+const SHOP_HINT = /\b(?:show|find|looking|look|search|buy|get|gift|present|recommend|suggest|ideas?|options?|want|need|cheap|cheapest|deal|deals|best|under|between|budget|shop|order)\b/i;
+
+export function mayBeShopping(raw: string): boolean {
+  return SHOP_HINT.test(raw);
+}
+
+// ---------------------------------------------------------------------------
+// 2. The engine's facts for an open question
+// ---------------------------------------------------------------------------
+
+/** Sentences a status template cannot answer: a category, another period, pay, a named bill, a why/should/compare. */
+const NEEDS_OPEN = /\b(?:food|groceries|grocery|eating out|takeaways?|restaurants?|coffee|transport|travel|fuel|petrol|uber|shopping|clothes|entertainment|health|gym|subscriptions?|netflix|spotify|apple music|rent|council tax|mobile|phone bill|energy|last week|last month|this month|next month|next week|january|february|march|april|june|july|august|september|october|november|december|yesterday|tomorrow|today so far|shop+ing|shoping|groc[a-z]*|transprt|entertainmen?t|did i spend|have i spent|i've spent|ive spent|spent today|spend today\b(?! *\??$)|on (?:mon|tues|wednes|thurs|fri|satur|sun)day|month|monthly|year|yearly|paid|payday|pay day|salary|wages?|income|earn|earning|save|saving|savings|cancel|why|how come|should|could i|compare|compared|more than|less than|average|usually|normally|most|least|biggest|smallest|cheapest|top|which|where does|where did|break ?down|categories|category)\b/i;
+
+const SPEND_WHERE = /\b(?:spen[dt]|spending|paid|pay)\s+(?:at|on|in|for|with)\s+\p{L}/iu;
+
+/**
+ * A message about splitting a bill. Open chat never answers one: the model cannot save a split, and in the live iMessage test (15 Nov)
+ * it claimed "Sure, split it as £12 each with Sam" with nothing saved, and echoed "Who are you splitting the shift with?" for "split
+ * shift". The split flow (splitTurn) answers real splits before open chat runs; anything else here gets the router's usual reply.
+ */
+export function isSplitTalk(raw: string): boolean {
+  return /\b(?:split|splitting|splt|spilt|halves|half and half|go dutch|50\/50|fifty fifty|owes? me|paid me back|pay me back)\b/i.test(String(raw ?? ''));
+}
+
+export function needsOpenAnswer(raw: string): boolean {
+  return NEEDS_OPEN.test(raw) || SPEND_WHERE.test(raw);
+}
+
+const SPEND_CATS: readonly Category[] = ['Food', 'Transport', 'Shopping', 'Entertainment', 'Health', 'Subscriptions', 'Bills', 'Housing', 'Other'];
+
+function monthStart(day: IsoDay): IsoDay { return `${day.slice(0, 8)}01` as IsoDay; }
+function prevMonthStart(day: IsoDay): IsoDay {
+  const y = Number(day.slice(0, 4)); const m = Number(day.slice(5, 7));
+  const py = m === 1 ? y - 1 : y; const pm = m === 1 ? 12 : m - 1;
+  return `${py}-${String(pm).padStart(2, '0')}-01` as IsoDay;
+}
+
+export interface MoneyFacts {
+  /** For the prompt: plain words and formatted figures only. */
+  prompt: Record<string, unknown>;
+  /** For the guard: '£850 spent', '£2,140 earned' (both rounded and exact forms). */
+  figures: string[];
+  /** For the guard: the days the facts name, in the forms a reply may use. */
+  dates: string[];
+  /** For the guard: counts the facts give ('21 weeks', '5 months'). */
+  counts: string[];
+  /** Like-for-like totals in minor units, for comparisonReply. */
+  compare: { month: [number, number]; week: [number, number]; monthByCat: Partial<Record<Category, [number, number]>>; weekByCat: Partial<Record<Category, [number, number]>> };
+  /** Bills by month name, in date order, for billsMonthReply. */
+  billsByMonth: Record<string, { what: string; amount: string; due: string | null }[]>;
+  /** Stash's last search results, cheapest first, for cheapestReply. */
+  searchResults: { item: string; price: string; shop: string; delivery: string }[];
+}
+
+/** Money out that counts as spending (bills included), never own transfers or savings. */
+function isSpend(t: Txn): boolean {
+  return t.amount < 0 && !isOwnMove(t) && t.category !== 'Savings';
+}
+
+/**
+ * A move of the person's own money between their own accounts: typed so at the door, or (a payment stored before bank/own.ts
+ * saysOwnMove existed, 16 Nov 2026) a bank transfer whose words say so ("MONZO TOPUP OWN ACCOUNT"). Never a card purchase.
+ */
+export function isOwnMove(t: Txn): boolean {
+  if (t.type === 'transfer_own') return true;
+  return t.amount < 0 && (t.type === 'faster_payment' || t.type === 'bacs' || t.type === 'standing_order') && saysOwnMove(`${t.description ?? ''} ${t.counterparty ?? ''}`);
+}
+
+export function moneyFacts(state: UserState, snap: Snapshot): MoneyFacts {
+  const figures = new Set<string>();
+  const dates = new Set<string>();
+  const fig = (p: Pence, word: string): string => {
+    const abs = Math.abs(Math.round(p));
+    figures.add(`${formatMoney(abs)} ${word}`); figures.add(`${formatExact(abs)} ${word}`);
+    return formatMoney(abs);
+  };
+  const day = (d: IsoDay | undefined): string | null => {
+    if (!d) return null;
+    const w = dayWords(d, snap.today);
+    dates.add(w); dates.add(formatDayShort(d));
+    return formatDayShort(d);
+  };
+  const a = snap.analysis;
+  const today = snap.today;
+  const counts: string[] = [];
+  const billIds = obligationTxnIds(a);
+
+  const bills = a.obligations.filter((o) => o.status !== 'excluded' && o.kind !== 'savings').map((o) => ({
+    what: o.label, amount: fig(o.amount, 'spent'), howOften: o.cadence, perWeek: fig(o.weeklyEquivalent, 'spent'), nextDue: day(o.nextDue),
+  }));
+  const income = a.incomes.filter((s) => s.status !== 'excluded').map((s) => ({
+    from: s.label, amount: fig(s.typicalAmount, 'earned'), howOften: s.cadence, nextExpected: day(s.nextExpected),
+  }));
+
+  const txns = a.txns.length > 0 ? a.txns : state.txns;
+  const periods: [string, IsoDay, IsoDay][] = [
+    ['thisWeek', snap.plan.weekStart, today],
+    ['lastWeek', addDays(snap.plan.weekStart, -7), addDays(snap.plan.weekStart, -1)],
+    ['thisMonth', monthStart(today), today],
+    ['lastMonth', prevMonthStart(today), addDays(monthStart(today), -1)],
+    ['monthBeforeLast', prevMonthStart(prevMonthStart(today)), addDays(prevMonthStart(today), -1)],
+  ];
+  const spending: Record<string, unknown> = {};
+  for (const [name, from, to] of periods) {
+    const inRange = txns.filter((t) => isSpend(t) && t.date >= from && t.date <= to);
+    const byCat = new Map<Category, number>();
+    for (const t of inRange) {
+      const cat: Category = billIds.has(t.id) ? (t.category === 'Housing' ? 'Housing' : t.category ?? 'Bills') : (t.category ?? 'Other');
+      byCat.set(cat, (byCat.get(cat) ?? 0) - t.amount);
+    }
+    const total = [...byCat.values()].reduce((s, v) => s + v, 0);
+    const everyday = inRange.filter((t) => !billIds.has(t.id)).reduce((s, t) => s - t.amount, 0);
+    const top = inRange.filter((t) => !billIds.has(t.id)).sort((x, y) => x.amount - y.amount).slice(0, 3).map((t) => ({
+      what: merchantName(t), amount: fig(t.amount, 'spent'), on: day(t.date),
+    }));
+    spending[name] = {
+      from: day(from), to: day(to),
+      total: fig(total, 'spent'),
+      everydayOnly: fig(everyday, 'spent'),
+      byCategory: Object.fromEntries(SPEND_CATS.filter((c) => (byCat.get(c) ?? 0) > 0).map((c) => [c, fig(byCat.get(c)!, 'spent')])),
+      biggestEverydaySpends: top,
+    };
+  }
+
+  // The last 7 days, a day at a time ("what did I spend yesterday", "what did I buy on Thursday").
+  const lastSevenDays = Array.from({ length: 7 }, (_, i) => addDays(today, -i)).map((d) => {
+    const items = txns.filter((t) => isSpend(t) && t.date === d);
+    const when = d === today ? 'today' : d === addDays(today, -1) ? 'yesterday' : null;
+    if (when) dates.add(when);
+    return {
+      day: day(d), ...(when ? { is: when } : {}),
+      total: fig(items.reduce((sum, t) => sum - t.amount, 0), 'spent'),
+      items: items.slice(0, 8).map((t) => ({ what: merchantName(t), amount: fig(t.amount, 'spent') })),
+    };
+  });
+
+  // Owner, 16 Nov 2026 (Terra: the model called a top-up of their own Monzo "sent to someone", then "a savings top-up", and left out a
+  // £50 move to their own account and back). Money moved in the last 7 days, sorted by Stash, never guessed by the model: their own
+  // accounts (out and in), payments to people and from people. People are never named here (privacy, as payLabel). An own account is
+  // called savings only when its own name says so.
+  const weekAgo = addDays(today, -6);
+  const recent = txns.filter((t) => t.date >= weekAgo && t.date <= today);
+  const ownLine = (t: Txn) => {
+    // The bank's own wording, never `counterparty`: a provider's payee or payer (Plaid payment_meta) can be a person's name, and this
+    // line goes to a model (review of 993bb6cb, finding 2). A name in the wording itself is redacted by namesToRedact.
+    const words = (t.description ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    return { what: words, amount: fig(t.amount, 'amount'), on: day(t.date), way: t.amount < 0 ? 'out of this bank' : 'back in', savings: /\b(?:sav(?:er|ings?)?|isa)\b/i.test(words) };
+  };
+  const toPeople = recent.filter((t) => t.amount < 0 && !isOwnMove(t) && isPersonToPerson(t));
+  const fromPeople = recent.filter((t) => t.amount > 0 && !isOwnMove(t) && isPersonToPerson(t));
+  const moneyMovedLastSevenDays = {
+    note: 'Sorted by Stash from the bank. betweenTheirOwnAccounts is their own money moved between their own accounts: it is NOT spending, NOT sent to anyone, and is savings ONLY where savings is true. toOtherPeople / fromOtherPeople are payments to or from another person (never name them). Answer transfer questions from these lists only.',
+    betweenTheirOwnAccounts: recent.filter(isOwnMove).map(ownLine),
+    toOtherPeople: toPeople.map((t) => ({ amount: fig(t.amount, 'spent'), on: day(t.date) })),
+    fromOtherPeople: fromPeople.map((t) => ({ amount: fig(t.amount, 'earned'), on: day(t.date) })),
+  };
+
+  // Worked out here, never by the model: how the week's amount is made, like-for-like comparisons, and the bills still to come this month.
+  const plan = snap.plan;
+  const howWeekIsWorkedOut = {
+    moneyInPerWeek: fig(plan.incomeWeekly, 'earned'), billsSetAsidePerWeek: fig(plan.obligationsWeekly, 'spent'),
+    goalsSetAsidePerWeek: fig(plan.goalsWeekly, 'saved'), smallCushion: fig(plan.buffer, 'amount'), weeklyAmount: fig(plan.budget, 'amount'),
+    sum: 'weeklyAmount = moneyInPerWeek - billsSetAsidePerWeek - goalsSetAsidePerWeek - smallCushion',
+  };
+  const spendBetween = (from: IsoDay, to: IsoDay, everyday: boolean) => txns.filter((t) => isSpend(t) && t.date >= from && t.date <= to && (!everyday || !billIds.has(t.id))).reduce((sum, t) => sum - t.amount, 0);
+  const daysIn = Math.round((Date.parse(today) - Date.parse(monthStart(today))) / 86_400_000);
+  const lastSame = addDays(prevMonthStart(today), daysIn);
+  const lastMonthEnd = addDays(monthStart(today), -1);
+  const lastTo = lastSame > lastMonthEnd ? lastMonthEnd : lastSame;
+  const cmp = (now: number, before: number) => {
+    const diff = Math.abs(now - before);
+    // The difference is neither left nor spent: 'more than' reads to the checker as over, 'less than' as left. Both are allowed.
+    fig(diff, 'over'); fig(diff, 'left');
+    const n = fig(now, 'spent'); const b = fig(before, 'spent'); const d = fig(diff, 'spent');
+    const nowIs = now > before ? 'more' : now < before ? 'less' : 'the same';
+    return { now: n, before: b, nowIs, sayItLike: nowIs === 'the same' ? `${n}, the same as before` : `${n}, ${d} ${nowIs} than before (${b})` };
+  };
+  const rawCompare: MoneyFacts['compare'] = { month: [0, 0], week: [0, 0], monthByCat: {}, weekByCat: {} };
+  const weekDays = Math.round((Date.parse(today) - Date.parse(plan.weekStart)) / 86_400_000);
+  const comparisons = {
+    note: 'Like for like: the same number of days. nowIs says whether now is more or less than before; repeat it, never work it out.',
+    thisMonthSoFarVsSameDaysLastMonth: cmp(spendBetween(monthStart(today), today, false), spendBetween(prevMonthStart(today), lastTo, false)),
+    everydayThisMonthSoFarVsSameDaysLastMonth: cmp(spendBetween(monthStart(today), today, true), spendBetween(prevMonthStart(today), lastTo, true)),
+    byCategoryThisMonthSoFarVsSameDaysLastMonth: Object.fromEntries(SPEND_CATS.map((cat) => {
+      const sumCat = (from: IsoDay, to: IsoDay) => txns.filter((t) => isSpend(t) && !billIds.has(t.id) && (t.category ?? 'Other') === cat && t.date >= from && t.date <= to).reduce((x, t) => x - t.amount, 0);
+      const now = sumCat(monthStart(today), today); const before = sumCat(prevMonthStart(today), lastTo);
+      if (now !== 0 || before !== 0) rawCompare.monthByCat[cat] = [now, before];
+      const wNow = sumCat(plan.weekStart, today); const wBefore = sumCat(addDays(plan.weekStart, -7), addDays(plan.weekStart, -7 + weekDays));
+      if (wNow !== 0 || wBefore !== 0) rawCompare.weekByCat[cat] = [wNow, wBefore];
+      return [cat, now === 0 && before === 0 ? null : cmp(now, before)];
+    }).filter(([, v]) => v !== null)),
+    everydayThisWeekSoFarVsSameDaysLastWeek: cmp(spendBetween(plan.weekStart, today, true), spendBetween(addDays(plan.weekStart, -7), addDays(plan.weekStart, -7 + weekDays), true)),
+  };
+  // Each bill's dates over the next 60 days (monthly ones on their day of the month), so "what's due in December" or "tomorrow" is a lookup.
+  const horizon = addDays(today, 60);
+  const billDates: { what: string; amount: string; due: string | null; iso: IsoDay }[] = [];
+  for (const o of a.obligations.filter((x) => x.status !== 'excluded' && x.kind !== 'savings' && x.nextDue)) {
+    let d = o.nextDue as IsoDay;
+    for (let i = 0; i < 6 && d <= horizon; i++) {
+      billDates.push({ what: o.label, amount: fig(o.amount, 'spent'), due: day(d), iso: d });
+      if (o.cadence === 'monthly') {
+        const y = Number(d.slice(0, 4)); const m = Number(d.slice(5, 7)); const dom = o.dayOfMonth ?? Number(d.slice(8, 10));
+        const ny = m === 12 ? y + 1 : y; const nm = m === 12 ? 1 : m + 1;
+        const last = new Date(Date.UTC(ny, nm, 0)).getUTCDate();
+        d = `${ny}-${String(nm).padStart(2, '0')}-${String(Math.min(dom, last)).padStart(2, '0')}` as IsoDay;
+      } else if (o.cadence === 'weekly') d = addDays(d, 7);
+      else if (o.cadence === 'fortnightly') d = addDays(d, 14);
+      else if (o.cadence === 'four_weekly') d = addDays(d, 28);
+      else break;
+    }
+  }
+  billDates.sort((x, y) => (x.iso < y.iso ? -1 : 1));
+  const billsNext60Days = billDates.map(({ iso: _i, ...b }) => b);
+  const strip = (b: typeof billDates[number]) => ({ what: b.what, amount: b.amount, due: b.due });
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const billsByMonth: Record<string, { what: string; amount: string; due: string | null }[]> = {};
+  for (const b of billDates) (billsByMonth[MONTHS[Number(b.iso.slice(5, 7)) - 1]] ??= []).push(strip(b));
+  const billsDueToday = billDates.filter((b) => b.iso === today).map(strip);
+  const billsDueTomorrow = billDates.filter((b) => b.iso === addDays(today, 1)).map(strip);
+  rawCompare.month = [spendBetween(monthStart(today), today, true), spendBetween(prevMonthStart(today), lastTo, true)];
+  rawCompare.week = [spendBetween(plan.weekStart, today, true), spendBetween(addDays(plan.weekStart, -7), addDays(plan.weekStart, -7 + weekDays), true)];
+  const billsStillToComeThisMonth = a.obligations
+    .filter((o) => o.status !== 'excluded' && o.kind !== 'savings' && o.nextDue && o.nextDue >= today && o.nextDue.slice(0, 7) === today.slice(0, 7))
+    .map((o) => ({ what: o.label, amount: fig(o.amount, 'spent'), due: day(o.nextDue) }));
+
+  // The last search results Stash sent, read back from its own message, cheapest first (worked out here, not by the model).
+  const lastResults = [...state.outbox].reverse().slice(0, 6).find((m) => /^Here (?:are \d+|is one) I found/.test(m.text));
+  const lastSearchResults = lastResults ? [...lastResults.text.matchAll(/^(.+?): ([£₦])([\d,]+(?:\.\d{1,2})?) at (.+?), (free delivery|plus delivery|delivery not shown)/gm)]
+    .map((m) => ({ item: m[1].replace(/…$/, '').trim(), price: `${m[2]}${m[3]}`, value: Number(m[3].replace(/,/g, '')), shop: m[4], delivery: m[5] }))
+    .sort((x, y) => x.value - y.value)
+    .map(({ value: _v, ...r }) => r) : [];
+
+  const goals = state.goals.filter((g) => g.status === 'active' || g.status === 'paused').map((g) => {
+    const weeks = g.targetDate ? Math.max(0, Math.round((Date.parse(g.targetDate) - Date.parse(today)) / (7 * 86_400_000))) : null;
+    const months = g.targetDate ? Math.max(0, Math.round((Date.parse(g.targetDate) - Date.parse(today)) / (30.44 * 86_400_000))) : null;
+    if (weeks !== null) counts.push(`${weeks} weeks`, `${weeks} week`);
+    if (months !== null) counts.push(`${months} months`, `${months} month`);
+    return { name: g.name, target: fig(g.target, 'amount'), saved: fig(g.saved, 'saved'), stillToSave: fig(g.target - g.saved, 'left'), perWeek: fig(g.weeklyContribution, 'saved'), perMonthAverage: fig(Math.round(g.weeklyContribution * 52 / 12), 'saved'), by: day(g.targetDate), weeksLeft: weeks, monthsLeft: months, status: g.status };
+  });
+
+  // BALANCE_ENABLED=1 only: each linked account's balance as the bank last gave it, so a follow-up ("is that enough for rent?") is not
+  // told Stash can't see a balance. Cards are what is owed. Unset (or none known yet) the facts are exactly as before.
+  const known = balanceOn() ? balancesOf(state) : null;
+  const balances = known && known.rows.length > 0 ? known.rows.map((r) => ({
+    bank: r.bank, account: r.account, ...(r.card ? { owedOnCard: fig(-r.balance, 'owed') } : { balance: `${r.balance < 0 ? '-' : ''}${fig(r.balance, 'balance')}` }),
+  })) : null;
+
+  return {
+    compare: rawCompare,
+    billsByMonth,
+    searchResults: lastSearchResults,
+    counts,
+    prompt: {
+      goals,
+      note: 'Worked out from their bank by Stash. bills/income amounts are per payment; perWeek is the weekly share. everydayOnly leaves out bills. lastSevenDays lists each day (is: today/yesterday).',
+      ...(lastSearchResults.length > 0 ? { lastSearchResultsCheapestFirst: lastSearchResults } : {}),
+      ...(balances ? { bankBalancesAsLastRead: balances } : {}),
+      howWeekIsWorkedOut, comparisons, billsDueToday, billsDueTomorrow, billsStillToComeThisMonth, billsByMonth, bills, income, lastSevenDays, moneyMovedLastSevenDays, spending,
+    },
+    figures: [...figures],
+    dates: [...dates],
+  };
+}
+
+/** Added to the reply system prompt when moneyFacts are present. */
+export const OPEN_CHAT_RULES = 'moneyFacts holds their bills, income, paydays and spending by category and period: use it for questions about those, quoting its figures and days exactly as written, saying the period (this week, last month). '
+  + 'You cannot log, change, save, move or buy anything: to log a spend they text e.g. "spent £12 on lunch". '
+  + 'For "why is my budget X" use howWeekIsWorkedOut and name every part (cushion included). For more/less questions use comparisons and follow its sayItLike wording (more or less exactly as given), and never compare one category month so far with a whole month; a partial period is never compared with a whole one. For bills left this month use billsStillToComeThisMonth only; for bills today or tomorrow use billsDueToday / billsDueTomorrow exactly (an empty list means none); for a month use every entry in billsByMonth for that month. For savings per month use perMonthAverage. If today or the week is already over, say so plainly and never start with yes. Never write a field name (like nowIs or moneyFacts) in a reply. Never call them on track or doing well unless the figures say so. '
+  + 'Never guess what a payment was for (a night out, a gift) from its name; say only what the record shows. '
+  + 'Never offer to do something you cannot do here (send links, buy, set reminders). '
+  + 'The recent thread is the conversation so far: read a follow-up ("which of those", "and last month?", "why?") as being about what was just said, and answer from your own earlier messages. '
+  + 'Give a day as written (e.g. "Mon 30 Nov"), never a count of days or weeks until it. '
+  + 'For anything else (a chat, a joke, a general money tip) answer naturally and briefly, without inventing figures about them. '
+  + 'If moneyFacts does not hold the answer, say so briefly and offer what you can tell them.';
+
+/** A long reply reads as short paragraphs in a chat bubble: one sentence each once it runs past about two lines. */
+export function asParagraphs(text: string): string {
+  if (text.includes('\n') || text.length <= 110) return text;
+  // Split only at a sentence end followed by a space and a capital, figure or quote: 'ASOS.COM', '£4.50' and 'e.g.' stay whole.
+  const parts = text.split(/(?<=[.!?])\s+(?=[A-Z£₦0-9"'])/).map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 2) return text;
+  // Keep a very short sentence ("Anything else?") with the one before it.
+  const out: string[] = [];
+  for (const p of parts) {
+    if (out.length > 0 && p.length < 25) out[out.length - 1] += ` ${p}`;
+    else out.push(p);
+  }
+  return out.join('\n\n');
+}
+
+const CAT_WORDS: [RegExp, Category][] = [
+  [/\b(?:food|groc\w*|eating out|takeaways?|restaurants?|coffee|lunch|dinner)\b/i, 'Food'],
+  [/\b(?:transport|transprt|travel|uber|trains?|bus|fuel|petrol|tfl)\b/i, 'Transport'],
+  [/\b(?:shop+ing|shoping|clothes|amazon)\b/i, 'Shopping'],
+  [/\b(?:entertainment|going out|nights? out|drinks|pubs?)\b/i, 'Entertainment'],
+  [/\b(?:health|gym|pharmacy)\b/i, 'Health'],
+];
+
+/**
+ * "Am I spending more than last month?", "is food worse than usual?", "doing better than last week?": answered here, from the engine's
+ * like-for-like totals (everyday spending, the same number of days), never by the model. Null when the text is not such a question.
+ */
+export function comparisonReply(raw: string, f: MoneyFacts): string | null {
+  const t = raw.toLowerCase();
+  const asked = /\b(more|less|worse|better|higher|lower|up|down)\b(?:\s+than)?\s*(?:last|usual|normal|before|the (?:last|previous))|\b(?:more|less) than usual\b|\bcompared? (?:to|with) last\b/.exec(t);
+  if (!asked) return null;
+  const word = asked[1] ?? (/\bless\b/.test(t) ? 'less' : 'more');
+  const wantsMore = ['more', 'worse', 'higher', 'up'].includes(word ?? 'more');
+  const week = /\bweek\b/.test(t) && !/\bmonth\b/.test(t);
+  const cat = CAT_WORDS.find(([re]) => re.test(t))?.[1];
+  const pair = cat ? (week ? f.compare.weekByCat[cat] : f.compare.monthByCat[cat]) : week ? f.compare.week : f.compare.month;
+  if (!pair) return null;
+  const [now, before] = pair;
+  const label = cat ? `on ${cat.toLowerCase()}` : 'on everyday spending';
+  const period = week ? 'this week so far' : 'this month so far';
+  const same = week ? 'the same days last week' : 'the same days last month';
+  if (now === before) return `About the same: ${formatMoney(now)} ${label} ${period}, the same as ${same}.`;
+  const isMore = now > before;
+  const yes = isMore === wantsMore;
+  return `${yes ? 'Yes' : 'No'}, ${formatMoney(now)} ${label} ${period}. That's ${formatMoney(Math.abs(now - before))} ${isMore ? 'more' : 'less'} than ${same} (${formatMoney(before)}).\n\nBills aren't included.`;
+}
+
+/**
+ * "List everything I spent this week / today / yesterday": every item, by day, with the payee as the bank shows it (the person's own
+ * data, so a person's name is shown here; it is only hidden from the model). Answered by code. Null when the text is not that ask.
+ */
+/** A payment's name in a list. A payment to a person shows as "Bank transfer" (privacy: the thread a model may read never holds a
+ *  person's name; Terra round 7 saw "someone" from the model, which reads worse). */
+function payLabel(x: Txn): string {
+  if (isPersonToPerson(x) || (x.type !== 'card' && looksLikePerson(x))) return 'Bank transfer';
+  // A shop name that is a web address ("GUMTREE.COM", "AMAZON.CO.UK") becomes a link preview in Messages and splits the list: drop the ending.
+  return (merchantName(x) || x.description).replace(/\b([A-Za-z0-9-]+)\.(?:co\.uk|com|net|org|io|uk|co)\b/gi, '$1');
+}
+
+/**
+ * Owner, 16 Nov 2026 (Terra's Plaid test couldn't tell which bank a payment came from): with two or more banks linked, each line in the
+ * list ends with its bank's name, "£12.00 Tesco (Monzo)". A payment with no bankId is the first bank's (bank/banks.ts ownedBy); a cash
+ * log has no bank and gets nothing. One bank (or the multi-bank switch unset, so never more than one): null, the list is as before.
+ */
+function bankOfLine(state: UserState): ((x: Txn) => string) | null {
+  const banks = banksOf(state);
+  if (banks.length < 2) return null;
+  const byId = new Map(banks.filter((b) => b.id).map((b) => [b.id!, bankLabel(state, b)]));
+  const first = state.bank ? bankLabel(state, state.bank) : undefined;
+  const stored = new Map(state.txns.map((t) => [t.id, t.bankId]));
+  return (x) => {
+    if (x.type === 'cash_manual') return '';
+    const id = x.bankId ?? stored.get(x.id);
+    const name = (id ? byId.get(id) : first) ?? first;
+    return name && name !== 'your bank' ? ` (${name.replace(/[*_`<>]/g, ' ').replace(/\s+/g, ' ').trim()})` : '';
+  };
+}
+
+/**
+ * Owner, 16 Nov 2026 (Terra: the model answered "how much did I move to my own accounts" with one total and "to my savings" with
+ * "£0"): questions about moving money are answered by code, from the payments, never by the model.
+ *   - "did I send money to anyone today" / "who did I pay": payments to other people (never named, as payLabel);
+ *   - "how much did I move to my own accounts" / "between my accounts": every own-account move, out and back;
+ *   - "how much did I move/put into savings": own moves whose account name says savings, and what came back out.
+ * Today unless the text says yesterday or this/last week. Null when the text is none of these.
+ */
+export function transferReply(raw: string, state: UserState, snap: Snapshot): string | null {
+  const t = raw.toLowerCase().replace(/[’']/g, "'");
+  const kind = /\bsavings?\b|\bsaver\b/.test(t) && /\b(?:move|moved|put|transfer(?:red)?|sent|send|pay|paid|add(?:ed)?)\b/.test(t) ? 'savings'
+    : /\b(?:own accounts?|my accounts|between (?:my )?accounts|myself)\b/.test(t) && /\b(?:move|moved|put|transfer(?:red|s)?|sent|send)\b/.test(t) ? 'own'
+    : /\b(?:did i|have i|who did i|how much did i)\b.*\b(?:send|sent|pay|paid|transfer(?:red)?)\b.*\b(?:anyone|anybody|someone|people|friends?|person)\b|\bwho did i (?:pay|send)\b/.test(t) ? 'people'
+    : null;
+  if (!kind) return null;
+  const today = snap.today;
+  const [from, to, label] = /\byesterday\b/.test(t) ? [addDays(today, -1), addDays(today, -1), 'yesterday']
+    : /\blast week\b/.test(t) ? [addDays(snap.plan.weekStart, -7), addDays(snap.plan.weekStart, -1), 'last week']
+    : /\b(?:this )?week\b/.test(t) ? [snap.plan.weekStart, today, 'this week'] : [today, today, 'today'];
+  const all = (snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns).filter((x) => x.date >= from && x.date <= to);
+  const words = (x: Txn) => (x.description || x.counterparty || '').replace(/[*_`<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+  const saving = (x: Txn) => /\b(?:sav(?:er|ings?)?|isa)\b/i.test(`${x.description ?? ''} ${x.counterparty ?? ''}`);
+  const line = (x: Txn) => `• ${formatExact(Math.abs(x.amount))} ${x.amount < 0 ? 'out' : 'back in'}: ${words(x)}`;
+  if (kind === 'people') {
+    const out = all.filter((x) => x.amount < 0 && !isOwnMove(x) && isPersonToPerson(x));
+    if (out.length === 0) return `You didn't send money to anyone ${label}.`;
+    const total = out.reduce((s, x) => s - x.amount, 0);
+    return `You sent ${formatExact(total)} to other people ${label} (${out.length} payment${out.length > 1 ? 's' : ''}: ${out.map((x) => formatExact(-x.amount)).join(', ')}). Moves to your own accounts aren't counted here.`;
+  }
+  const own = all.filter((x) => isOwnMove(x) || (x.amount > 0 && x.type === 'transfer_own'));
+  if (kind === 'own') {
+    if (own.length === 0) return `You didn't move money between your own accounts ${label}.`;
+    const out = own.filter((x) => x.amount < 0).reduce((s, x) => s - x.amount, 0);
+    const back = own.filter((x) => x.amount > 0).reduce((s, x) => s + x.amount, 0);
+    return `Between your own accounts ${label}:\n${own.map(line).join('\n')}\n\n${formatExact(out)} went out${back ? ` and ${formatExact(back)} came back` : ''}. None of it counts as spending.`;
+  }
+  const sav = own.filter(saving);
+  if (sav.length === 0) return `Nothing went into a savings account ${label}.${own.length ? ' Your other moves were to your own accounts, not savings.' : ''}`;
+  const inn = sav.filter((x) => x.amount < 0).reduce((s, x) => s - x.amount, 0);
+  const outOf = sav.filter((x) => x.amount > 0).reduce((s, x) => s + x.amount, 0);
+  const net = inn - outOf;
+  return `Savings ${label}:\n${sav.map(line).join('\n')}\n\n${formatExact(inn)} went in${outOf ? `, ${formatExact(outOf)} came back out, so ${net > 0 ? `${formatExact(net)} stayed in savings` : net < 0 ? `you took out ${formatExact(-net)} more than you put in` : 'nothing stayed in savings'}` : ''}.`;
+}
+
+export function spendListReply(raw: string, state: UserState, snap: Snapshot): string | null {
+  const t = raw.toLowerCase().replace(/[’']/g, "'");
+  if (!/\b(?:list|show|what (?:are|were)|give me|all)\b.*\b(?:spen[dt]|spends|spending|payments|transactions|purchases|bought)\b|\bwhat did i (?:spend|buy)\b.*\b(?:all|everything|each)\b|\bwhat (?:did|have) i (?:spend|spent|buy|bought)(?: (?:money )?on)?\b.*\b(?:today|yesterday|this week|last week)\b/.test(t)) return null;
+  const today = snap.today;
+  const [from, to, label] = /\byesterday\b/.test(t) ? [addDays(today, -1), addDays(today, -1), 'yesterday']
+    : /\btoday\b/.test(t) ? [today, today, 'today']
+    : /\blast week\b/.test(t) ? [addDays(snap.plan.weekStart, -7), addDays(snap.plan.weekStart, -1), 'last week']
+    : /\bweek\b/.test(t) ? [snap.plan.weekStart, today, 'this week'] : null as unknown as [IsoDay, IsoDay, string];
+  if (!from) return null;
+  const txns = (snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns).filter((x) => isSpend(x) && x.date >= from && x.date <= to);
+  if (txns.length === 0) return `Nothing spent ${label}.`;
+  const total = txns.reduce((sum, x) => sum - x.amount, 0);
+  const byDay = new Map<IsoDay, Txn[]>();
+  for (const x of [...txns].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.amount - b.amount))) (byDay.get(x.date) ?? byDay.set(x.date, []).get(x.date)!).push(x);
+  const bankOf = bankOfLine(state);
+  const blocks = [...byDay.entries()].map(([d, xs]) => `${formatDayShort(d)}\n${xs.slice(0, 12).map((x) => `${formatExact(-x.amount)} ${payLabel(x).replace(/[*_`<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40)}${bankOf ? bankOf(x) : ''}`).join('\n')}${
+    // Terra 16 Nov: a 13th payment (Tesco £12.50) vanished without a word. The day says how many more there are and what they come to.
+    xs.length > 12 ? `\n+ ${xs.length - 12} more (${formatExact(xs.slice(12).reduce((sum, x) => sum - x.amount, 0))})` : ''}`);
+  // Owner, 15 Nov 2026: the budget reply counts everyday spending only ("£789 of £180"), this list counts everything. Say how they meet.
+  const day = snap.day as Snapshot['day'] | undefined;
+  const counted = !day ? null : label === 'this week' ? day.spentBeforeToday + day.spentToday : label === 'today' ? day.spentToday : null;
+  // Terra, 16 Nov 2026: the header is the sum of the lines below it, to the penny ("£15.20 spent today", never "£15" over "£15.20 TESCO").
+  // Whole pounds still read "£15" (formatExact). The allowance figures elsewhere keep their rounding.
+  const head = counted !== null && counted < total
+    ? `${formatExact(total)} spent ${label}. ${formatExact(counted)} of it counts towards ${label === 'today' ? "today's" : "this week's"} amount; the rest is bills and other payments that don't.`
+    : `${formatExact(total)} spent ${label}, bills included:`;
+  return `${head}\n\n${blocks.join('\n\n')}`;
+}
+
+const MONTH_RE = /\b(january|february|march|april|may|june|july|august|september|october|november|december|next month|this month)\b/i;
+
+/** "What bills are due in December": every bill that month with its amount and date, from the engine. Code, not the model. */
+export function billsMonthReply(raw: string, f: MoneyFacts, today: IsoDay): string | null {
+  if (!/\b(?:bills?|payments?|direct debits?|coming out|due|subscriptions?)\b/i.test(raw)) return null;
+  const m = MONTH_RE.exec(raw);
+  if (!m) return null;
+  const names = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const month = Number(today.slice(5, 7)) - 1;
+  const want = /next month/i.test(m[1]) ? names[(month + 1) % 12] : /this month/i.test(m[1]) ? names[month] : names.find((n) => n.toLowerCase() === m[1].toLowerCase())!;
+  const bills = f.billsByMonth[want];
+  if (!bills || bills.length === 0) return `I can't see any bills due in ${want}.`;
+  return `Due in ${want}:\n${bills.map((b) => `${b.due ?? ''}: ${b.what} ${b.amount}`).join('\n')}`;
+}
+
+/** "Which of those is cheapest?" after a search: the cheapest result Stash just sent. Code, not the model. */
+export function cheapestReply(raw: string, f: MoneyFacts): string | null {
+  if (f.searchResults.length === 0 || !/\b(?:cheapest|cheaper|lowest price|least expensive|best price)\b/i.test(raw)) return null;
+  if (!/\b(?:those|them|these|which|one|ones|of the)\b/i.test(raw)) return null;
+  const r = f.searchResults[0];
+  const delivery = r.delivery === 'free delivery' ? 'with free delivery' : r.delivery === 'plus delivery' ? 'plus delivery' : 'delivery not shown';
+  return `The cheapest is ${r.item} at ${r.price} from ${r.shop}, ${delivery}.`;
+}

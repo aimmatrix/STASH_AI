@@ -6,6 +6,9 @@
 //    as usual), sends each context to that model ONCE and prints the reply, whether the number guard passes it, and the intent for a
 //    classify call. Nothing is sent to anyone else and nothing is stored.
 // Without a key it makes no model call at all (sizes only) and exits 0. It costs 12 model calls with a key.
+// Run 10 task 28.5: with a key it then also runs the owner's Dubai conversations (DUBAI_CONVERSATIONS, CONVO_TOPIC_ENABLED=1 and
+// OPEN_CHAT_ENABLED=1 for that part only) through the real router and prints every reply. ORCHESTRATOR ONLY: never from a test or a
+// builder; about 20 more model calls. test/conversationTopic.spec.ts runs the same conversations offline with a fake model.
 // test/aiContext.spec.ts runs the same fixture offline with mocked replies (no key, no network).
 import { fileURLToPath } from 'node:url';
 import { createStore } from '../src/store/store';
@@ -19,7 +22,7 @@ import { CLASSIFY_PROMPT, buildClassifySystemPrompt, buildReplySystemPrompt } fr
 import { formatMoney } from '../src/money';
 import { formatDayMonth } from '../src/clock';
 import { PERSONA_LIST } from '../src/fixtures/personas';
-import type { ChatContext, Deps, Goal, UserState } from '../src/types';
+import type { ChatContext, Deps, Goal, LlmClient, UserState } from '../src/types';
 
 export type EvalKind = 'classify' | 'afford' | 'open';
 export interface EvalCase { id: string; personaId: string; kind: EvalKind; text: string; ctx: ChatContext }
@@ -133,6 +136,45 @@ export function sizeReport(cases: EvalCase[]): SizeReport {
   return { rows, averageSaved: rows.reduce((s, r) => s + r.saved, 0) / rows.length };
 }
 
+/** Run 10 task 28.5: the owner's Dubai conversations (16 Nov 2026), each a fresh demo person (Sam), turn by turn. */
+export const DUBAI_CONVERSATIONS: readonly { id: string; turns: readonly string[] }[] = [
+  { id: 'dubai-three-hops', turns: ['I want to go to Dubai', 'in March', 'about £1000', 'can I afford it'] },
+  { id: 'dubai-cost-first', turns: ['I want to go to Dubai', 'about £1000', 'in March'] },
+  { id: 'dubai-lower-case', turns: ['im thinking of going dubai', 'next month', 'about a grand'] },
+  { id: 'dubai-correction', turns: ['I want to go to Dubai', 'in March', '£1000', 'actually £1,200', 'June instead'] },
+  { id: 'dubai-unclear', turns: ['I want to go to Dubai', 'with my mates', 'not sure yet', 'why?'] },
+  { id: 'dubai-smart-move', turns: ['Is it a smart move for me to go to Dubai in 3 weeks?', 'It costs £1000', 'yes'] },
+];
+
+/**
+ * Runs DUBAI_CONVERSATIONS through the real router with `llm`, with CONVO_TOPIC_ENABLED=1 and OPEN_CHAT_ENABLED=1 for the run only
+ * (both put back after). Returns one line per turn ("id > text => reply"). Nothing is sent to anyone and nothing is stored.
+ */
+export async function runDubaiConversations(llm: LlmClient): Promise<string[]> {
+  const saved = { topic: process.env.CONVO_TOPIC_ENABLED, open: process.env.OPEN_CHAT_ENABLED };
+  process.env.CONVO_TOPIC_ENABLED = '1';
+  process.env.OPEN_CHAT_ENABLED = '1';
+  const lines: string[] = [];
+  try {
+    for (const conv of DUBAI_CONVERSATIONS) {
+      const store = createStore();
+      const clock = createClock(EVAL_START);
+      const deps: Deps = { store, clock, llm, send: createRecordingSender(store, clock) };
+      const { userId } = await onboardUser(deps, { name: 'Sam Taylor', phone: '+447700900123', personaId: 'sam', consent: true });
+      for (const q of store.require(userId).questions) q.status = 'skipped';
+      for (const text of conv.turns) {
+        clock.advanceMinutes(1);
+        const out = await handleInbound(deps, { userId, text, channel: 'simulator' });
+        lines.push(`${conv.id} > ${text} => ${out.map((m) => m.text).join(' | ')}`);
+      }
+    }
+  } finally {
+    if (saved.topic === undefined) delete process.env.CONVO_TOPIC_ENABLED; else process.env.CONVO_TOPIC_ENABLED = saved.topic;
+    if (saved.open === undefined) delete process.env.OPEN_CHAT_ENABLED; else process.env.OPEN_CHAT_ENABLED = saved.open;
+  }
+  return lines;
+}
+
 async function main(): Promise<number> {
   const cases = await buildEvalCases();
   const report = sizeReport(cases);
@@ -162,6 +204,8 @@ async function main(): Promise<number> {
     console.log(`  ${c.id}: ${verdict.ok ? 'PASS' : `REJECTED (${verdict.reason})`} :: ${reply}`);
   }
   console.log(`\nGuard passed ${passed} of ${replies} model replies.`);
+  console.log('\nThe Dubai conversations (run 10 task 28.5, CONVO_TOPIC_ENABLED=1):');
+  for (const line of await runDubaiConversations(llm)) console.log(`  ${line}`);
   return 0;
 }
 

@@ -207,7 +207,7 @@ describe('finish: public token -> access token, accounts, sort code, consent end
 
   it('a session that ended without a bank is "cancelled"; no link_token, a failed exchange: plain LinkErrors', async () => {
     const p = (over: Record<string, Handler>) => createPlaid(plaidConfig(KEYS), fakePlaid(over).f, { sleep: noSleep });
-    await expect(p({ '/link/token/get': () => ok('link_token_get_exit') }).finish(finishArgs)).rejects.toThrow('You cancelled at your bank.');
+    await expect(p({ '/link/token/get': () => ok('link_token_get_exit') }).finish(finishArgs)).rejects.toThrow('You left before a bank was linked.');
     await expect(p({}).finish({ ...finishArgs, meta: undefined })).rejects.toBeInstanceOf(LinkError);
     await expect(p({ '/item/public_token/exchange': () => fail('error_item_not_found') }).finish(finishArgs)).rejects.toThrow('That link expired before it finished.');
     // Plaid has not finished the session yet: asked again a few times, then a plain "didn't finish".
@@ -232,6 +232,17 @@ describe('finish: public token -> access token, accounts, sort code, consent end
 // ---------------------------------------------------------------------------
 describe('mapping a transaction', () => {
   const row = (over: Partial<PlaidTxn>): PlaidTxn => ({ transaction_id: 'x1', account_id: CURRENT, amount: 10, date: '2026-11-10', ...over });
+
+  it('no transaction_code: a TRANSFER_OUT / TRANSFER_IN row is a bank transfer, never a card purchase (16 Nov sandbox probe)', () => {
+    const acct = { id: CURRENT, card: false };
+    const out = mapPlaidTxn(row({ amount: 25, name: 'FASTER PAYMENT TO JAMIE SMITH', transaction_code: null, personal_finance_category: { primary: 'TRANSFER_OUT', detailed: 'TRANSFER_OUT_ACCOUNT_TRANSFER' } }), [], acct);
+    expect(out.type).toBe('faster_payment');
+    expect(out.amount).toBe(-2500);
+    const shop = mapPlaidTxn(row({ amount: 12.5, name: 'TESCO STORES 3492', merchant_name: 'Tesco', transaction_code: null, personal_finance_category: { primary: 'FOOD_AND_DRINK' } }), [], acct);
+    expect(shop.type).toBe('card');
+    // A code, when there is one, still wins.
+    expect(mapPlaidTxn(row({ amount: 9, name: 'NETFLIX', transaction_code: 'direct debit', personal_finance_category: { primary: 'TRANSFER_OUT' } }), [], acct).type).toBe('direct_debit');
+  });
 
   it('Plaid\'s positive amount is money OUT: the sign is flipped for Txn', () => {
     expect(mapPlaidTxn(row({ amount: 12.34, name: 'TESCO', transaction_code: 'purchase' })).amount).toBe(-1234);

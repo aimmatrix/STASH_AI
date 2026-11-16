@@ -462,7 +462,8 @@ describe('"forget it" with nothing open means never mind', () => {
     const { say, state } = await setup();
     await say('going out friday');
     expect((await say('forget the night out'))[0].text).toBe('Done, forgotten.');
-    expect(state.memories?.[0].status).toBe('forgotten');
+    // Run 9 task 24.1: forget DELETES the plan (it used to stay, marked forgotten).
+    expect(state.memories ?? []).toHaveLength(0);
   });
 
   it('the matchers: a bare "forget it" is never mind, anything naming something is a forget', () => {

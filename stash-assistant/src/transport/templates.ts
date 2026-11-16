@@ -120,7 +120,7 @@ export const TEMPLATES = T({
     vars: ['their name as stored', 'spent yesterday', 'over', "yesterday's amount"],
   },
   stash_evening_new_daily: {
-    body: 'Today: {{1}} spent. Your new daily amount is {{2}} {{3}}.',
+    body: 'Today: {{1}} spent. Your new daily amount is {{2}} {{3}}. Reply any time to see where you stand.',
     vars: ['spent today', 'the new daily amount', 'for tomorrow / for the next N days'],
   },
   stash_evening_week_left: {
@@ -136,11 +136,11 @@ export const TEMPLATES = T({
     vars: ['the bill as the bank shows it', 'amount', 'today / tomorrow / on Mon 1 Dec'],
   },
   stash_pay_landed: {
-    body: 'Your {{1}} landed: {{2}}. Your week is now {{3}}.',
+    body: 'Good news: your {{1}} just landed in your bank account, {{2}} in total. Your spending amount for this week is now {{3}}. Reply if you want the details.',
     vars: ['the pay as the bank shows it', 'amount', "this week's amount now"],
   },
   stash_subscription_reminder: {
-    body: 'Heads up, coming out {{1}}: {{2}}.',
+    body: 'Heads up, these regular payments are coming out of your account {{1}}: {{2}}. Reply here if you have any questions about them.',
     vars: ['today / tomorrow', 'one line: each subscription and its amount'],
   },
   stash_plan_tomorrow: {
@@ -247,6 +247,12 @@ export const TEMPLATES = T({
     body: "Reminder: you said you owe {{1}} {{2}}. Pay them in your own bank app, then tell me and I'll tick it off.",
     vars: ["the friend's first name as the person typed it", 'the amount owed'],
   },
+  // Run 9 task 23.1 (LARGE_PAYMENT_ENABLED=1 only): the big payment note outside the window. Draft; until a SID is set it waits for the
+  // window. The merchant is the bank's description cleaned as the engine cleans it (engine/normalise.ts merchantName); the rest are figures.
+  stash_large_payment: {
+    body: 'Big payment: {{1}} went to {{2}} {{3}}. That leaves you {{4}} for today.',
+    vars: ['the amount', 'the merchant as the bank shows it, cleaned', 'today / yesterday', "today's figure (as \"what can I spend today\" says it)"],
+  },
 });
 
 export type TemplateName = keyof typeof TEMPLATES;
@@ -324,6 +330,8 @@ export const KIND_RULES: Record<OutboundKind, KindRule> = {
   split_paid: { outside: 'template', templates: ['stash_split_paid'], fill: 'splitPaidTemplate (friend first name, amount)' },
   split_check: { outside: 'template', templates: ['stash_split_check'], fill: 'splitCheckTemplate (amount, payer as the bank shows it, friend first name)' },
   owe_reminder: { outside: 'template', templates: ['stash_owe_reminder'], fill: 'oweReminderTemplate (friend first name, amount owed; task 17.3)' },
+  // Run 9 task 23.1 (LARGE_PAYMENT_ENABLED=1): the day's one message, or (URGENT_NOTES_ENABLED=1) its own message at once (brain/urgent.ts).
+  large_payment: { outside: 'template', templates: ['stash_large_payment'], fill: 'largePaymentTemplate (amount, merchant cleaned, today / yesterday, today\'s figure)' },
 };
 
 // ---------------------------------------------------------------------------
@@ -582,6 +590,11 @@ export function splitCheckTemplate(i: { amount: string; payer: string; name: str
 /** Run 8 tasks 17.1 / 17.3: "Reminder: you said you owe Jay £20. ..." */
 export function oweReminderTemplate(i: { name: string; amount: string }): TemplateCall | null {
   return call('stash_owe_reminder', [label(i.name), i.amount]);
+}
+
+/** Run 9 task 23.1: "Big payment: £240 went to Currys today. That leaves you £31 for today." (every figure already written by the copy). */
+export function largePaymentTemplate(i: { amount: string; merchant: string; when: 'today' | 'yesterday'; left: string }): TemplateCall | null {
+  return call('stash_large_payment', [i.amount, label(i.merchant), i.when, i.left]);
 }
 
 /** Send options for a template call (none when there is no template: then the message only goes inside the WhatsApp window). */

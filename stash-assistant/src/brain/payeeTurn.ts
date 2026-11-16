@@ -90,6 +90,7 @@ export function currencyOf(state: UserState): CurrencyCode {
  */
 export function payeeUsable(state: UserState): boolean {
   const p = state.payee;
+  if ((state.payLinks ?? []).some((l) => l.confirmedAt && payLinkAllowed(l.url, currencyOf(state)) !== null)) return true;
   if (!p?.confirmedAt) return false;
   return p.kind !== 'link' || payLinkAllowed(p.url, currencyOf(state)) !== null;
 }
@@ -713,13 +714,46 @@ async function close(state: UserState, c: PayeeTurnCtx, text: string, outcome: '
   return true;
 }
 
-async function save(state: UserState, payee: PayeeDetails, c: PayeeTurnCtx): Promise<boolean> {
+/**
+ * Owner, 15 Nov 2026: bank details and pay links live side by side. A confirmed link given while bank details are saved goes into
+ * payLinks (one per app, a new one replaces the old); bank details given while a link is the main one make the link an extra.
+ */
+export function keepPayee(state: UserState, payee: PayeeDetails): void {
+  const old = state.payee;
+  const railOf = (url: string) => payLinkRail(url)?.rail ?? url;
+  const addLink = (l: Extract<PayeeDetails, { kind: 'link' }>) => {
+    state.payLinks = [...(state.payLinks ?? []).filter((x) => railOf(x.url) !== railOf(l.url)), l];
+  };
+  if (payee.kind === 'link') {
+    if (old?.confirmedAt && old.kind !== 'link') { addLink(payee); return; }
+    state.payee = payee;
+    if (state.payLinks) state.payLinks = state.payLinks.filter((x) => railOf(x.url) !== railOf(payee.url));
+    if (state.payLinks?.length === 0) delete state.payLinks;
+    return;
+  }
+  // A link the split pages can still show is kept as an extra; a retired one (Paystack, Flutterwave) is replaced, as before.
+  if (old?.confirmedAt && old.kind === 'link' && payLinkAllowed(old.url, currencyOf(state)) !== null) addLink(old);
   state.payee = payee;
+}
+
+/** What split pages show now, in words: "your account ending 5678 and your Monzo link". */
+function shownNow(state: UserState): string {
+  const p = state.payee;
+  if (!p) return '';
+  const main = shown(p);
+  const parts = ['last4' in main ? `your account ending ${main.last4}` : `your ${main.railName} link`,
+    ...(state.payLinks ?? []).map((l) => `your ${railDisplayName(payLinkRail(l.url)?.rail ?? null)} link`)];
+  return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+}
+
+async function save(state: UserState, payee: PayeeDetails, c: PayeeTurnCtx): Promise<boolean> {
+  keepPayee(state, payee);
   state.flow = undefined;
   if (payee.kind !== 'link' && payee.source === 'bank' && state.bank?.payeeOffer) delete state.bank.payeeOffer;
   settleBankAsk(state, 'answered', c.now);
   settleAsk(state, PAYEE_ASK_KEY, 'answered', c.now);
-  await c.say('reply', copy.saved(shown(payee)));
+  const hintLink = payee.kind !== 'link' && countryOf(state) === 'GB' && !state.payLinks?.length;
+  await c.say('reply', copy.saved(shownNow(state), hintLink));
   return true;
 }
 

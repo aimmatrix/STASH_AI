@@ -166,6 +166,27 @@ describe('runShoppingPipeline', () => {
         expect(result.timings.firstAcceptedMs).toBeGreaterThanOrEqual(0);
     });
 
+    it('uses the current B&M-style sale price when the model picks the wrong figure, including when excerpts omitted it', async () => {
+        const w = baseWorld();
+        w.fullPages = { [KETTLE_URL]: '# Bag\nWAS £8.00 Save £2.50 (31% OFF)\nNOW £ 5\\.50\nIn stock\nStandard delivery £3.99' };
+        const original = w.pass2!;
+        w.pass2 = (i) => {
+            const result = original(i) as { offer: Record<string, unknown> };
+            return { offer: { ...result.offer, itemPrice: 29, priceText: '£29' } };
+        };
+        const { result } = await run(w);
+        expect(result.offers[0]?.itemPriceMinor).toBe(550);
+        expect(result.offers[0]?.evidence.priceText).toBe('NOW £ 5.50');
+        expect(result.offers[0]?.totalMinor).toBe(949);
+    });
+
+    it('rejects a real price quote belonging to a related product', async () => {
+        const w = baseWorld();
+        w.pages = { [KETTLE_URL]: '# Quest Kettle\nIn stock\n£39.99\n## You may also like\n### Small cup\n£14.99\nStandard delivery £3.99' };
+        const { result } = await run(w);
+        expect([...result.offers, ...result.unconfirmedDelivery]).toHaveLength(0);
+    });
+
     it('rejects an offer whose price plus delivery breaks the cap (never shown)', async () => {
         const w = baseWorld();
         const { result } = await run(w, request({ priceMax: { minor: 1800, inclusive: true } }));

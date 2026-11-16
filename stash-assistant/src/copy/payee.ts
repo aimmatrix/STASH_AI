@@ -70,11 +70,14 @@ export function readBack(d: { last4: string; accountName?: string } | { railName
     : `Got it: the account ending ${d.last4}. Put it on your split pages?`;
 }
 
-/** After the yes. */
-export function saved(d: { last4: string } | { railName: string }): string {
-  return 'last4' in d
-    ? `Saved. Your split pages now show your account ending ${d.last4}.`
-    : `Saved. Your split pages now show your ${d.railName} link.`;
+/** Owner, 15 Nov 2026: after bank details are saved, a pay link can go beside them (a button on the split page). */
+// No domain-shaped words ("monzo.me"): Messages turns them into link previews that break the sentence up (Terra round 6).
+export const ADD_LINK_TOO = 'Send your Monzo or PayPal pay link too and I\'ll add a pay button.';
+
+/** After the yes: what split pages show now ("your account ending 5678 and your Monzo link"). `hintLink`: bank details only, on a pound
+ *  account, so the pay-link line follows. */
+export function saved(shownNow: string, hintLink = false): string {
+  return `Saved. Your split pages now show ${shownNow}.${hintLink ? ` ${ADD_LINK_TOO}` : ''}`;
 }
 
 /** "no" to the read-back: nothing saved, they can send them again. */

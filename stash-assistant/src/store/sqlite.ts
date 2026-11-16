@@ -42,6 +42,7 @@ import { contributorHashOf, createPriceBook, rowLoyalty, type PriceBookBackend, 
 import { copyKeptFind, keptFindOk, type FindMemory, type KeptFind } from './finds';
 import type { AnalyticsEvent, AnalyticsEventName, CountryCode, CurrencyCode, LoyaltyScheme, NewAnalyticsEvent, Store, StoreEvent, StoreMeta, UserState } from '../types';
 import { normalisePhone } from './store';
+import { PRUNE_EVERY_MS, retentionCutoffs, retentionNow, type PruneResult } from './retention';
 
 /** The environment variable that holds the key for the saved data. */
 export const STORE_KEY_ENV = 'STORE_KEY';
@@ -58,6 +59,13 @@ export interface SqliteStoreOptions {
   env?: Record<string, string | undefined>;
   /** Called with a plain sentence when something unexpected but harmless happens. */
   onWarn?: (message: string) => void;
+  /** The wall clock for the store's own pruning (store/retention.ts). Default: the real time. Tests pass their own. */
+  wallClock?: () => Date;
+  /**
+   * Run 9 task 24.1: prune by itself (on open, then at most once every PRUNE_EVERY_MS after a save). Default: on, except under a test
+   * runner (VITEST or NODE_ENV=test in process.env), where fixed-date fixtures would otherwise be pruned as the real date moves on.
+   */
+  autoPrune?: boolean;
 }
 
 export interface SqliteStore extends Store {
@@ -75,6 +83,11 @@ export interface SqliteStore extends Store {
   readonly keyed: boolean;
   /** Task 16.2: finds answered from memory (table searched_finds), read and written only while sharing is on. */
   readonly finds: FindMemory;
+  /**
+   * Run 9 task 24.1: deletes searched price rows and stored finds older than PRICE_ROW_DAYS and usage events older than
+   * USAGE_EVENT_MONTHS (store/retention.ts). Runs by itself when the store opens and then at most once every PRUNE_EVERY_MS.
+   */
+  pruneOld(now: Date): PruneResult;
 }
 
 // ---- node:sqlite (experimental in Node 22) ------------------------------------------------------------------------
@@ -561,6 +574,7 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
     ),
     searchedDelete: db.prepare('DELETE FROM searched_prices WHERE country = ? AND shop_key = ? AND item_key = ? AND loyalty = ?'),
     searchedCount: db.prepare('SELECT count(*) AS n FROM searched_prices'),
+    searchedDeleteBefore: db.prepare('DELETE FROM searched_prices WHERE seen_day < ?'),
   };
   const priceBackend: PriceBookBackend = {
     tx,
@@ -578,6 +592,7 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
     searchedPut: (r) => { priceStmt.searchedPut.run(r.country, r.shopKey, r.itemKey, r.loyalty, r.priceMinor, r.currency, r.url, r.seenDay, r.endsDay); },
     searchedDelete: (k) => { priceStmt.searchedDelete.run(k.country, k.shopKey, k.itemKey, k.loyalty); },
     searchedCount: () => (priceStmt.searchedCount.get() as { n: number }).n,
+    searchedDeleteBefore: (day) => Number(priceStmt.searchedDeleteBefore.run(day).changes),
   };
   const prices = createPriceBook(priceBackend, (userId, country, shopKey, itemKey) => sealer.mac('price', priceContributorInput(userId, country, shopKey, itemKey)));
 
@@ -609,6 +624,7 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
     size: () => (findStmt.count.get() as { n: number }).n,
     all: () => (findStmt.all.all() as unknown as { key: string; checked_at: string; options: string }[])
       .map(findFromDb).filter((r): r is KeptFind => r !== undefined),
+    pruneBefore: (before) => Number(findStmt.dropBefore.run(before).changes),
   };
 
   /**
@@ -645,6 +661,33 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
     }
   }
 
+  // ---- retention (run 9 task 24.1, store/retention.ts) -------------------------------------------------------------------------
+  const pruneEvents = db.prepare('DELETE FROM events WHERE at < ?');
+  /** One transaction: the searched price rows, stored finds and usage events past their keeping time. */
+  function pruneOld(now: Date): PruneResult {
+    if (closed || !Number.isFinite(now.getTime())) return { searchedPrices: 0, finds: 0, events: 0 };
+    const cut = retentionCutoffs(now);
+    return tx(() => ({
+      searchedPrices: prices.pruneSearched(cut.today),
+      finds: finds.pruneBefore?.(cut.findsBefore) ?? 0,
+      events: Number(pruneEvents.run(cut.eventsBefore).changes),
+    }));
+  }
+  const wallClock = opts.wallClock ?? (() => new Date());
+  let lastPruneWall = -Infinity;
+  /** Prunes when PRUNE_EVERY_MS of wall time has passed since the last one. FAIL-SAFE: a failed prune never fails the save around it. */
+  const autoPrune = opts.autoPrune ?? !(process.env.VITEST || process.env.NODE_ENV === 'test');
+  function pruneIfDue(): void {
+    if (!autoPrune) return;
+    const wall = wallClock();
+    if (!(wall.getTime() - lastPruneWall >= PRUNE_EVERY_MS)) return;
+    lastPruneWall = wall.getTime();
+    const at = retentionNow(meta, wall);
+    if (!at) return;
+    try { pruneOld(at); } catch { opts.onWarn?.('Old searched prices and usage events could not be cleared this time; they will be tried again later.'); }
+  }
+  pruneIfDue();
+
   function flush(): number {
     if (closed) return 0;
     const changed: [UserState, string][] = [];
@@ -676,6 +719,7 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
       written.set(id, json);
       userOfKey.set(idKeyOf(id), id);
       emit({ type: 'state', userId: id });
+      pruneIfDue();
     },
     list: () => [...users.values()],
     findByPhone(phone) {
@@ -726,6 +770,7 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
     finds,
     ping: () => (stmt.ping.get() as { ok: number } | undefined)?.ok === 1,
     flush,
+    pruneOld,
     close() {
       if (closed) return;
       try { flush(); } catch { /* closing must finish */ }

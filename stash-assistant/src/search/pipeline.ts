@@ -71,6 +71,7 @@ import { randomUUID } from 'node:crypto';
 import type { LlmClient } from '../types';
 import { maskForSearch, withoutPeople } from './intent';
 import { scopesForQuery } from './keywords';
+import { minorUnitFactor } from './money';
 import {
     ParallelError,
     capPhrase,
@@ -82,6 +83,7 @@ import {
 } from './parallel';
 import {
     copyIsTooOld,
+    currentPagePrice,
     harvestListingProducts,
     harvestedReadPriority,
     isSamePage,
@@ -91,6 +93,7 @@ import {
     normalizeOfferCandidate,
     pickListingsToRead,
     pickPagesToVerify,
+    productPageLines,
     reconcileAvailability,
     sanitizeFreeText,
     selectOffers,
@@ -408,6 +411,7 @@ export const PASS2_INSTRUCTION = [
     'A full price shown beside an optional pay-later or instalment plan (Klarna, Clearpay, "3 instalments of") is a',
     'normal price: isInstallmentOnly and conditionalPrice stay false. So is a sale price beside an RRP or "was" price.',
     'Only set them when no ordinary full price can be paid at all.',
+    'When a product shows WAS and NOW prices, use the current NOW/sale price, never the old price or the saving. Do not use a related product price.',
     'isWantedItem = true only if this product IS the kind of thing wanted: trainers are shoes, a tote is a bag;',
     'a shoe rack is not shoes, a phone case is not a phone, and a brand or product name that merely contains the',
     'wanted word does not count. isAdultProduct = true for sex toys, sex dolls and other adult novelty goods.',
@@ -631,6 +635,8 @@ async function verifyPage(
     const excerptText = rawText.slice(0, MAX_PAGE_CHARS);
     const extraLines = fullText ? stockAndDeliveryLines(fullText, excerptText, MAX_EXTRA_LINES_CHARS) : '';
     const pageText = extraLines ? `${excerptText}\n${extraLines}` : excerptText;
+    const currentPrice = currentPagePrice(fullText || rawText, req.currency);
+    if (currentPrice.kind === 'ambiguous') return null;
 
     if (budget(PASS2_FAILOVER_TIMEOUT_MS) < MIN_STAGE_MS) throw new Error('no_time');
     const prompt =
@@ -652,6 +658,10 @@ async function verifyPage(
         const text = sanitizeFreeText(v, 120);
         return text && snippetAppearsIn(text, pageText) ? text : '';
     };
+    const priceQuote = quoted(currentPrice.kind === 'price' ? currentPrice.quote : o.priceText);
+    // A real quote from a recommendation card is still the wrong product's
+    // price. Only evidence inside this product's own sections can support it.
+    const ownPriceQuote = priceQuote && snippetAppearsIn(priceQuote, productPageLines(pageText).join('\n')) ? priceQuote : '';
 
     const availability = reconcileAvailability(o.availability, stock);
     if (availability !== o.availability) timings.stockChange = `${String(o.availability)}>${availability}`;
@@ -664,8 +674,11 @@ async function verifyPage(
         productKey: o.productKey,
         condition: o.condition,
         currency: o.currency,
-        itemPrice: o.itemPrice,
-        priceText: quoted(o.priceText),
+        // Explicit current price evidence wins over a model picking a "was"
+        // figure or a price elsewhere on the page. Its quote still has to be
+        // present in the exact page text passed through this verification.
+        itemPrice: currentPrice.kind === 'price' ? currentPrice.minor / minorUnitFactor(req.currency) : o.itemPrice,
+        priceText: ownPriceQuote,
         deliveryPrice: o.deliveryPrice,
         deliveryText: quoted(o.deliveryText),
         feesPrice: o.feesPrice,

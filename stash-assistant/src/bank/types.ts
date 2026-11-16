@@ -34,6 +34,8 @@ export interface LinkedBank {
   credential?: string;
   /** The user's own account names, so a move between them is not read as spending. */
   ownNames?: string[];
+  /** Open item C1 (ACCOUNT_MASK_ENABLED=1, Plaid only): each account's last digits (Plaid's `mask`), never a full number. */
+  ownMasks?: string[];
   /**
    * Run 8 task 18.1: when the provider says this consent will end, if it says (Plaid's consent_expiration_time, TrueLayer's
    * consent_expires_at). No provider fills it yet (task 18.3 can for Plaid). Kept only with BANK_REQUIRED=1 (bank/state.ts), and then
@@ -47,15 +49,24 @@ export interface SyncInput {
   credential: string;
   accounts: { id: string; type: string; name: string; issuer?: string }[];
   ownNames: string[];
+  /** Open item C1: the linked accounts' last digits (bank state ownMasks); absent or [] reads exactly as before. */
+  ownMasks?: string[];
   /** The first and last local day to read. A re-read of days already seen is expected: the caller de-duplicates. */
   from: IsoDay;
   to: IsoDay;
+  /** The moment of this sync. A provider never asks for data later than it (TrueLayer can refuse a `to` in the future). */
+  now?: Date;
   tz: TimeZone;
   /**
    * Called with a new credential THE MOMENT the provider hands one out (TrueLayer rotates the refresh token on every
    * refresh), before any other call is made, so a later failure cannot lose it. The caller stores it sealed.
    */
   onCredential?: (next: string) => void | Promise<void>;
+  /**
+   * BALANCE_ENABLED=1 only (sync.ts passes it; unset it is absent and no provider makes an extra call): also read each account's
+   * balance, best effort. A balance that cannot be read never fails the sync.
+   */
+  balances?: true;
 }
 
 export interface SyncResult {
@@ -72,6 +83,20 @@ export interface SyncResult {
    * count: one failing card never stops the current account's payments from landing. Absent or empty: every account was read.
    */
   failedAccounts?: (number | undefined)[];
+  /** The provider's short error codes for those accounts (e.g. 'invalid_date_range'), for the operator log only. */
+  failedCodes?: string[];
+  /** TrueLayer's sandbox mock bank only: it repeats the same purchases in each of its accounts, so stored copies across accounts are taken out (bank/sync.ts). */
+  sandboxMock?: true;
+  /**
+   * Run 9 task 21.2 (CONSENT_WARN_ENABLED=1 only): when the provider says this consent will end, read again at this sync (TrueLayer
+   * /data/v1/me consent_expires_at). Absent when it was not asked or did not say. UNVERIFIED until Terra T-B4 sandbox check.
+   */
+  consentExpiresAt?: string;
+  /**
+   * Only when SyncInput.balances was asked: each account's balance in minor units (a card's owed amount negative; null = not given).
+   * Absent when the provider could not read any. bank/balances.ts applySyncBalances puts them on the record.
+   */
+  balances?: { id: string; balance: Pence | null; currency: string }[];
 }
 
 export interface StartInput {
@@ -128,7 +153,7 @@ export class ConsentError extends Error {
 
 /** A sync that did not work for a reason that may pass (the bank is down, a timeout). Never carries a token or a URL. */
 export class SyncError extends Error {
-  constructor(message: string, readonly status?: number) { super(message); }
+  constructor(message: string, readonly status?: number, readonly code?: string) { super(message); }
 }
 
 /** A linking problem in words a user can read ("You cancelled at your bank."). */

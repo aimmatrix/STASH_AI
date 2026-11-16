@@ -1,7 +1,8 @@
 // The split request page's one script (/s/<token>, task 11.3). Served only with SPLIT_ENABLED=1, from our own origin (CSP script-src 'self').
 // The page works without it: the server renders everything and "I've paid" is a plain form. This only
 //  - shows the Copy buttons (hidden in the HTML) once a clipboard is there, and copies the value on a tap;
-//  - stops a second "I've paid" submit while the first is on its way (the server ignores a repeat anyway).
+//  - stops a second "I've paid" submit while the first is on its way (the server ignores a repeat anyway); data-sent="1" also
+//    shows the button's spinner (web/split.css).
 // No data comes in or goes out: no fetch, no storage, no third party.
 
 export const COPIED_MS = 2000;
@@ -21,9 +22,10 @@ export function boot(doc, nav, timers = { setTimeout: (fn, ms) => setTimeout(fn,
           .then(() => clip.writeText(value))
           .then(() => {
             button.textContent = 'Copied';
-            timers.setTimeout(() => { button.textContent = 'Copy'; }, COPIED_MS);
+            button.setAttribute('data-copied', '1'); // web/split.css turns it green with a tick
+            timers.setTimeout(() => { button.textContent = 'Copy'; button.setAttribute('data-copied', '0'); }, COPIED_MS);
           })
-          .catch(() => { button.textContent = 'Copy'; });
+          .catch(() => { button.textContent = 'Copy'; button.setAttribute('data-copied', '0'); });
       });
     }
   }

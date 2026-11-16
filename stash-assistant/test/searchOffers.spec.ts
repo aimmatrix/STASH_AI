@@ -8,12 +8,27 @@ import { describe, expect, it } from 'vitest';
 import {
     OFFER_SCORE_POINTS,
     copyIsTooOld,
+    currentPagePrice,
     harvestListingProducts,
     listingMatchesQuery,
     offerScore,
     pickListingsToRead,
     urlIsNamedAfterQuery,
 } from '../src/search/offers';
+
+describe('current product sale price', () => {
+    it('uses the labelled sale price, with markdown-escaped decimal points, not the old price or saving', () => {
+        expect(currentPagePrice("# Women's Under Seat Bag - Cream\nWAS £8.00 Save £2.50 (31% OFF)\nNOW £ 5\\.50", 'GBP'))
+            .toEqual({ kind: 'price', minor: 550, quote: 'NOW £ 5.50' });
+    });
+    it('ignores related products and refuses conflicting variant prices', () => {
+        expect(currentPagePrice('# Bag\nNOW £5.50\n## You may also like\nNOW £29', 'GBP')).toMatchObject({ kind: 'price', minor: 550 });
+        expect(currentPagePrice('# Bag\nNOW £5.50\nNOW £29', 'GBP')).toEqual({ kind: 'ambiguous' });
+    });
+    it.each(['NOW £5.50 with Clubcard', 'NOW £5.50 per month', 'NOW from £5.50', 'Save £5.50', 'WAS £5.50', 'NOW €5.50'])('does not override an ordinary price with %s', (text) => {
+        expect(currentPagePrice(text, 'GBP')).toEqual({ kind: 'unlabelled' });
+    });
+});
 import {
     isSamePage,
     compareOffers,

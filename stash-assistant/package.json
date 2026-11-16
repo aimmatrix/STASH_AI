@@ -13,6 +13,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p .",
     "e2e": "tsx scripts/demo.ts",
+    "check:plaid": "tsx scripts/plaid-sandbox-check.ts",
     "migrate:json": "bash scripts/run.sh scripts/migrate-json.ts",
     "backup": "bash scripts/run.sh scripts/backup.ts",
     "metrics": "bash scripts/run.sh scripts/metrics.ts",
@@ -20,6 +21,7 @@
     "eval:search": "bash scripts/run.sh scripts/eval-search.ts",
     "eval:plan": "tsx scripts/eval-plan.ts",
     "waitlist:welcome": "bash scripts/run.sh scripts/waitlist-welcome.ts",
+    "templates:submit": "bash scripts/run.sh scripts/submit-templates.ts",
     "tunnel": "cloudflared tunnel --url http://localhost:4400"
   },
   "dependencies": {

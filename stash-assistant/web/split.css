@@ -1,5 +1,6 @@
-/* The split request page (/s/<token>, task 11.3). Served only with SPLIT_ENABLED=1. System fonts, no external assets.
-   Rem sizes and wrapping rows: it holds at large text and on a 320px phone. One filled button per view. */
+/* The split request page (/s/<token>, task 11.3; redesigned 2026-11-15). Served only with SPLIT_ENABLED=1. System fonts, our own
+   logo, no external assets, no inline styles (the CSP forbids them). Rem sizes and wrapping rows: it holds at large text and on a
+   320px phone. One filled button per view. Every animation and transition stops under prefers-reduced-motion. */
 
 :root {
   --bg: #f7f7f5;
@@ -7,10 +8,22 @@
   --ink: #141414;
   --muted: #5f6368;
   --line: #e4e4e0;
+  --line-soft: #ececE8;
+  --hover: #fafaf8;
   --brand: #1f6f5c;
+  --brand-hover: #1a604f;
   --brand-ink: #ffffff;
+  --brand-soft: #cfe3dc;
+  --brand-wash: #eef6f3;
   --ok-bg: #e3f4ec;
   --ok-ink: #0a5a35;
+  --muted-bg: #efefeb;
+  --shadow: 0 1px 2px rgba(20, 20, 20, 0.04);
+  --av1-bg: #e3f4ec; --av1-ink: #0a5a35;
+  --av2-bg: #fde7f1; --av2-ink: #9d1858;
+  --av3-bg: #ece8fd; --av3-ink: #5126b8;
+  --av4-bg: #fdf1d8; --av4-ink: #7a4a00;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -20,10 +33,21 @@
     --ink: #eef0ef;
     --muted: #a3aaa7;
     --line: #2f3532;
+    --line-soft: #262b29;
+    --hover: #1d2120;
     --brand: #3fb594;
+    --brand-hover: #52c4a3;
     --brand-ink: #06261d;
+    --brand-soft: #2c5a4c;
+    --brand-wash: #17302a;
     --ok-bg: #12301f;
     --ok-ink: #9fe0bd;
+    --muted-bg: #222725;
+    --shadow: none;
+    --av1-bg: #12301f; --av1-ink: #9fe0bd;
+    --av2-bg: #3a1a29; --av2-ink: #f5a9cb;
+    --av3-bg: #261f45; --av3-ink: #c4b5fd;
+    --av4-bg: #3a2a0c; --av4-ink: #fcd38a;
   }
 }
 
@@ -35,57 +59,168 @@ body {
   background: var(--bg);
   color: var(--ink);
   font: 1.0625rem/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
 
-.split { max-width: 30rem; margin: 0 auto; padding: 2rem 1rem 3rem; }
+.split { max-width: 30rem; min-height: 100vh; margin: 0 auto; padding: 1.25rem 1.25rem 2.5rem; display: flex; flex-direction: column; }
 
-h1 { font-size: 1.5rem; line-height: 1.25; margin: 0.5rem 0; overflow-wrap: anywhere; }
-h2 { font-size: 1.125rem; margin: 1.5rem 0 0.5rem; overflow-wrap: anywhere; }
+/* Everything on the page rises in, one block after another. */
+.split > * { animation: rise 0.5s var(--ease) backwards; }
+.split > :nth-child(2) { animation-delay: 40ms; }
+.split > :nth-child(3) { animation-delay: 90ms; }
+.split > :nth-child(4) { animation-delay: 140ms; }
+.split > :nth-child(5) { animation-delay: 190ms; }
+.split > :nth-child(6) { animation-delay: 240ms; }
+.split > :nth-child(n+7) { animation-delay: 290ms; }
+
+.brand { display: flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; margin-bottom: 1rem; font-size: 0.9375rem; font-weight: 700; letter-spacing: -0.01em; }
+.brand-mark { width: 1.5rem; height: 1.5rem; border-radius: 0.4rem; background: url("/assets/img/logo-128.png") center / cover no-repeat; }
+
+h1 { font-size: 2rem; line-height: 1.2; letter-spacing: -0.02em; margin: 0.25rem 0 0.5rem; overflow-wrap: anywhere; }
+/* Tight vertical rhythm (owner, 15 Nov, Terra round 8): app buttons + bank details must leave "I've paid" in view. */
+h2 { font-size: 1.125rem; margin: 1.25rem 0 0.5rem; overflow-wrap: anywhere; }
 p { margin: 0.5rem 0; }
 .lead, .hint { color: var(--muted); overflow-wrap: anywhere; }
-.safety { margin-top: 2rem; color: var(--muted); font-size: 0.9375rem; }
+.hint { font-size: 0.9375rem; }
 
-.back { display: inline-block; padding: 0.5rem 0; min-height: 2.75rem; color: var(--brand); text-decoration: none; font-weight: 600; }
+.icon { width: 1.25rem; height: 1.25rem; flex: none; }
+
+.safety { margin: auto 0 0; padding-top: 2.5rem; display: flex; align-items: flex-start; gap: 0.5rem; color: var(--muted); font-size: 0.875rem; line-height: 1.45; }
+.safety .icon { width: 1rem; height: 1rem; margin-top: 0.125rem; }
+
+.back { display: inline-flex; align-items: center; gap: 0.125rem; align-self: flex-start; min-height: 2.75rem; padding-right: 0.5rem; color: var(--brand); text-decoration: none; font-weight: 600; }
+.back:hover { color: var(--brand-hover); }
+
+/* Who asked: a small round initial before the line. */
+.eyebrow { display: flex; align-items: center; gap: 0.625rem; color: var(--muted); font-size: 0.9375rem; margin: 0.5rem 0 0; }
+
+/* A person's round initial. */
+.av { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 2.25rem; height: 2.25rem; border-radius: 50%; font-size: 0.875rem; font-weight: 700; line-height: 1; }
+.eyebrow .av { width: 1.75rem; height: 1.75rem; font-size: 0.8125rem; }
+.av-1, .av-brand { background: var(--av1-bg); color: var(--av1-ink); }
+.av-2 { background: var(--av2-bg); color: var(--av2-ink); }
+.av-3 { background: var(--av3-bg); color: var(--av3-ink); }
+.av-4 { background: var(--av4-bg); color: var(--av4-ink); }
+.av-muted { background: var(--muted-bg); color: var(--muted); }
 
 /* The list: navigation rows. A row that opens something ends in a chevron; a paid row has none and is not a link. */
-.people { list-style: none; margin: 1rem 0 0; padding: 0; border: 1px solid var(--line); border-radius: 1rem; background: var(--card); overflow: hidden; }
-.people li + li { border-top: 1px solid var(--line); }
-.row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.75rem; min-height: 3.5rem; padding: 0.75rem 1rem; color: var(--ink); text-decoration: none; }
-a.row:active, a.row:hover { background: var(--bg); }
-.row-name { flex: 1 1 8rem; font-weight: 600; overflow-wrap: anywhere; }
+.people { list-style: none; margin: 1.25rem 0 0; padding: 0; border: 1px solid var(--line); border-radius: 1.25rem; background: var(--card); overflow: hidden; box-shadow: var(--shadow); }
+.people li { animation: rise 0.5s var(--ease) backwards; }
+.people li:nth-child(1) { animation-delay: 180ms; }
+.people li:nth-child(2) { animation-delay: 235ms; }
+.people li:nth-child(3) { animation-delay: 290ms; }
+.people li:nth-child(4) { animation-delay: 345ms; }
+.people li:nth-child(5) { animation-delay: 400ms; }
+.people li:nth-child(n+6) { animation-delay: 455ms; }
+.people li + li { border-top: 1px solid var(--line-soft); }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.75rem; min-height: 4rem; padding: 0.625rem 0.75rem 0.625rem 1rem; color: var(--ink); text-decoration: none; transition: background-color 0.2s ease; }
+a.row:hover, a.row:active { background: var(--hover); }
+.row-name { flex: 1 1 6rem; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.row-done .row-name { color: var(--muted); }
 .row-amount { font-weight: 600; font-variant-numeric: tabular-nums; }
-.row-state { color: var(--muted); }
-.row-done .row-state { color: var(--ok-ink); }
-.chevron { color: var(--muted); font-size: 1.5rem; line-height: 1; }
+.row-state { display: inline-flex; align-items: center; gap: 0.375rem; color: var(--muted); font-size: 0.9375rem; }
+.row-done .row-state { color: var(--ok-ink); font-weight: 600; }
+.tick-small { width: 1rem; height: 1rem; stroke-width: 2.8; }
+.chevron { color: var(--muted); transition: transform 0.2s var(--ease); }
+a.row:hover .chevron { transform: translateX(3px); }
+
+/* A person's view: the amount is the headline. */
+.owe { display: flex; flex-direction: column; gap: 0.125rem; margin-top: 0.75rem; }
+.owe-label { font-size: 1rem; font-weight: 400; letter-spacing: 0; color: var(--muted); }
+.owe-amount { font-size: 3.25rem; line-height: 1.1; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
 
 /* The details: label over value, a quiet Copy button beside it (it wraps under on a narrow screen). */
-.fields { border: 1px solid var(--line); border-radius: 1rem; background: var(--card); }
-.field { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding: 0.75rem 1rem; }
-.field + .field { border-top: 1px solid var(--line); }
+.fields { border: 1px solid var(--line); border-radius: 1.25rem; background: var(--card); box-shadow: var(--shadow); }
+.field { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding: 0.5rem 0.75rem 0.5rem 1rem; }
+.field + .field { border-top: 1px solid var(--line-soft); }
 .field-text { flex: 1 1 10rem; min-width: 0; }
 .field-label { display: block; color: var(--muted); font-size: 0.875rem; }
-.field-value { display: block; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.field-value { display: block; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: 0.01em; overflow-wrap: anywhere; }
+.fields + .hint { margin-top: 0.625rem; }
 
 .copy, .btn-outline {
   font: inherit;
-  font-size: 1rem;
+  font-size: 0.9375rem;
   font-weight: 600;
   line-height: 1.2;
   color: var(--brand);
   background: transparent;
-  border: 1.5px solid var(--brand);
-  border-radius: 0.75rem;
+  border: 1.5px solid var(--brand-soft);
+  border-radius: 0.875rem;
   cursor: pointer;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, transform 0.16s ease;
 }
-.copy { min-height: 2.75rem; min-width: 4.5rem; padding: 0.5rem 0.875rem; }
+.copy { display: inline-flex; align-items: center; justify-content: center; gap: 0.375rem; min-height: 2.5rem; min-width: 5.5rem; padding: 0.5rem 0.875rem; }
+.copy:hover, .btn-outline:hover { background: var(--brand-wash); }
+.copy:active, .btn-outline:active { transform: scale(0.97); }
 .copy[hidden] { display: none; }
+/* Copied: the button turns green and a small tick pops in before the word. */
+.copy[data-copied="1"] { background: var(--ok-bg); border-color: var(--ok-bg); color: var(--ok-ink); }
+.copy[data-copied="1"]::before { content: ""; width: 0.375rem; height: 0.7rem; margin: -0.2rem 0.125rem 0 0; border: solid currentColor; border-width: 0 2.5px 2.5px 0; transform: rotate(45deg); animation: pop-tick 0.35s cubic-bezier(0.3, 1.6, 0.5, 1) backwards; }
 .btn-outline { display: block; width: 100%; margin: 0.5rem 0 1rem; padding: 0.875rem 1rem; text-align: center; text-decoration: none; min-height: 3rem; }
 
-.status { margin: 1rem 0; padding: 0.875rem 1rem; border-radius: 0.75rem; background: var(--ok-bg); color: var(--ok-ink); font-weight: 600; }
+/* Pay-app buttons (Monzo, PayPal…) above the bank details, with an "or" between them (owner, 15 Nov). */
+.apps { display: grid; gap: 0.5rem; margin: 0.5rem 0; }
+.apps .btn-outline { margin: 0; padding: 0.75rem 1rem; min-height: 2.75rem; }
+.or { display: flex; align-items: center; gap: 0.75rem; margin: 1.25rem 0 0; color: var(--muted); font-size: 0.9375rem; }
+.or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+
+.status { margin: 0.75rem 0; padding: 0.875rem 1rem; border-radius: 0.875rem; background: var(--ok-bg); color: var(--ok-ink); font-weight: 600; }
 
 /* The one filled button: last on the page, full width. */
-.paid { margin-top: 1.5rem; }
-.btn { display: block; width: 100%; min-height: 3.25rem; padding: 0.875rem 1rem; border: 0; border-radius: 0.75rem; background: var(--brand); color: var(--brand-ink); font: inherit; font-size: 1.0625rem; font-weight: 600; line-height: 1.2; cursor: pointer; }
-.btn:disabled { opacity: 0.6; cursor: default; }
+/* The one filled button stays in view at the bottom of the screen (owner, 15 Nov, Terra round 8). */
+.paid { position: sticky; bottom: 0; z-index: 1; margin: 1.25rem -1.25rem 0; padding: 0.75rem 1.25rem calc(0.75rem + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--line-soft); }
+.btn { display: flex; align-items: center; justify-content: center; gap: 0.625rem; width: 100%; min-height: 3.5rem; padding: 0.875rem 1rem; border: 0; border-radius: 1.125rem; background: var(--brand); color: var(--brand-ink); font: inherit; font-size: 1.0625rem; font-weight: 600; line-height: 1.2; cursor: pointer; transition: background-color 0.2s ease, box-shadow 0.2s ease, transform 0.16s ease; }
+.btn:hover { background: var(--brand-hover); box-shadow: 0 0.5rem 1.25rem rgba(31, 111, 92, 0.22); }
+.btn:active { transform: scale(0.98); }
+.btn:disabled { opacity: 0.75; cursor: default; box-shadow: none; transform: none; }
+/* While "I've paid" is on its way: a small spinner before the words. */
+.paid[data-sent="1"] .btn::before { content: ""; width: 1rem; height: 1rem; border-radius: 50%; border: 2.5px solid currentColor; border-right-color: transparent; animation: spin 0.8s linear infinite; }
 
-a:focus-visible, button:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; }
+/* After "I've paid", and when all paid: a tick that draws itself inside a circle that pops in. */
+.done { display: flex; flex-direction: column; align-items: center; text-align: center; padding-top: 2.5rem; }
+.done h1 { margin-top: 1.25rem; font-size: 1.75rem; }
+.done .status { align-self: stretch; }
+.done-mark { position: relative; width: 6rem; height: 6rem; }
+.done-halo, .done-circle { position: absolute; inset: 0; border-radius: 50%; }
+.done-halo { background: var(--brand-soft); animation: halo 1.4s ease-out 0.2s backwards; opacity: 0; }
+.done-circle { display: flex; align-items: center; justify-content: center; background: var(--brand); color: var(--brand-ink); animation: pop 0.45s cubic-bezier(0.3, 1.6, 0.5, 1) backwards; }
+.done-icon { width: 2.75rem; height: 2.75rem; stroke-width: 2.6; }
+.draw { stroke-dasharray: 48; animation: draw 0.55s cubic-bezier(0.6, 0, 0.3, 1) 0.25s backwards; }
+
+/* The payment details, folded away once the person said they paid. */
+.again { margin-top: 1.5rem; border: 1px solid var(--line); border-radius: 1.25rem; background: var(--card); }
+.again > summary { display: flex; align-items: center; justify-content: space-between; min-height: 3.25rem; padding: 0.5rem 1rem; cursor: pointer; color: var(--brand); font-weight: 600; list-style: none; }
+.again > summary::-webkit-details-marker { display: none; }
+.again > summary::after { content: ""; width: 0.5rem; height: 0.5rem; margin-right: 0.25rem; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform 0.2s var(--ease); }
+.again[open] > summary::after { transform: rotate(-135deg); }
+.again[open] > :not(summary) { animation: rise 0.35s var(--ease) backwards; }
+.again .pay-title { margin: 0.25rem 1rem 0.625rem; font-size: 1rem; }
+.again .fields { margin: 0 0.5rem; box-shadow: none; }
+.again .apps, .again .or { margin-left: 1rem; margin-right: 1rem; }
+.again .hint, .again .btn-outline { margin-left: 1rem; margin-right: 1rem; width: auto; }
+.again .apps .btn-outline { margin: 0; width: 100%; }
+.again > :last-child { margin-bottom: 1rem; }
+
+.quiet-link { display: flex; align-items: center; justify-content: center; min-height: 2.75rem; margin-top: 0.75rem; color: var(--brand); text-decoration: none; font-weight: 600; }
+.quiet-link:hover { color: var(--brand-hover); }
+
+/* A link that does not work, too many tries, a refused tap: one soft icon above the words. */
+.notice { display: flex; align-items: center; justify-content: center; width: 5.5rem; height: 5.5rem; margin: 3rem auto 1.25rem; border-radius: 50%; background: var(--muted-bg); color: var(--muted); }
+.notice-icon { width: 2.25rem; height: 2.25rem; stroke-width: 1.8; }
+.notice ~ h1, .notice ~ .lead { text-align: center; }
+.notice ~ h1 { font-size: 1.625rem; }
+
+a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; border-radius: 0.5rem; }
+
+@keyframes rise { from { opacity: 0; transform: translateY(0.75rem); } }
+@keyframes pop { from { opacity: 0; transform: scale(0.6); } }
+@keyframes pop-tick { from { opacity: 0; transform: rotate(45deg) scale(0.4); } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes draw { from { stroke-dashoffset: 48; } }
+@keyframes halo { from { transform: scale(0.6); opacity: 0.9; } to { transform: scale(1.6); opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .paid[data-sent="1"] .btn::before { display: none; }
+}

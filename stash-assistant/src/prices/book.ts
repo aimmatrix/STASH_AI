@@ -13,9 +13,10 @@
 //  - No user id, no phone, no name, no free text beyond the item label (and the label is refused when it carries an email, a phone,
 //    an account-like number or a link: hasAccountLikeText). A shop key shaped like a person's name is refused.
 //
-// RULE B (run 8, owner question 151, BUILD-LOOP-RESUME-5 section 2): a price Parallel found is stored and reused for other people
-// whenever search is on: shareSearchPrices(env) is true when SEARCH_ENABLED=1, and SHARE_SEARCH_PRICES=0 turns it off (no read, no
-// write, run 7's behaviour), with no code change. Searched prices never enter the receipt/typed rows: `add` refuses source 'search'
+// RULE B (run 8, owner question 151; made opt-in in run 9, task 20.2, question 184): a price Parallel found may be stored and reused
+// for other people ONLY when switched on: shareSearchPrices(env) is true when SEARCH_ENABLED=1 AND SHARE_SEARCH_PRICES is exactly '1'.
+// Unset, empty, '0', 'true' or anything else: off, no read and no write of the searched rows (run 7's behaviour), because Parallel
+// has not agreed to price reuse. Searched prices never enter the receipt/typed rows: `add` refuses source 'search'
 // always ('search_not_shared'); they have rows of their own (addSearched / findSearched, schema v3 `searched_prices`), one per
 // country, MAIN shop, item key and loyalty flag, holding only the price, the page address, the day seen and the offer's end date.
 // No contributor, no user key, no query text. Source 'book' is refused always (a price read from the book is never written back).
@@ -38,7 +39,7 @@
 // Money is integer minor units with its currency on every row; the currency must be the country's. Rule A: a book price is evidence
 // for a shown item price, never a plan figure. Nothing here changes the week, the day or a logged amount.
 import { COUNTRIES } from '../bank/countries';
-import { diffDays } from '../clock';
+import { addDays, diffDays } from '../clock';
 import { hasAccountLikeText } from '../engine/categoryLibrary';
 import { isFamilyKey, looksLikePerson, merchantName, titleCaseKey } from '../engine/normalise';
 import { lookupMerchant, MERCHANTS } from '../fixtures/merchants';
@@ -49,19 +50,17 @@ import type { CountryCode, CurrencyCode, IsoDay, LoyaltyScheme, Pence, PriceEvid
 export const TYPED_PRICE_MIN_PEOPLE = 2;
 /** OWNER QUESTION 12: a price is current for this many days; older ones are returned stale ("last seen"). */
 export const PRICE_FRESH_DAYS = 30;
-/** RULE B (run 8): the environment variable that turns sharing searched prices OFF. Read only by shareSearchPrices. */
+/** RULE B: the environment variable that turns sharing searched prices ON (exactly '1'). Read only by shareSearchPrices. */
 export const SHARE_SEARCH_PRICES_ENV = 'SHARE_SEARCH_PRICES';
-/** The values of SHARE_SEARCH_PRICES that turn sharing off (trimmed, any case). FAIL-SAFE: an operator's "off" is never read as on. */
-export const SHARE_SEARCH_PRICES_OFF: readonly string[] = ['0', 'false', 'off', 'no'];
 /**
- * RULE B (run 8, question 151; replaces run 7's constant SHARE_SEARCH_PRICES = false). Searched prices are stored and read back for
- * everyone whenever SEARCH_ENABLED is exactly '1', unless SHARE_SEARCH_PRICES is 0, false, off or no (trimmed, any case: the off switch
- * for the day Parallel says no). Unset, empty or any other value keeps sharing on. Off: nothing is written to or read from the searched
- * rows, exactly as run 7.
+ * RULE B (run 8, question 151; opt-in since run 9, task 20.2, question 184). Searched prices are stored and read back for everyone
+ * only when SEARCH_ENABLED is exactly '1' AND SHARE_SEARCH_PRICES is exactly '1' (no trimming, no case folding). Unset, empty, '0',
+ * 'true', ' 1' or anything else is off. FAIL-SAFE: an unclear value is read as off, because sharing a Parallel price without
+ * agreement is the failure to avoid; the cost of a wrong "off" is one more search. Off: nothing is written to or read from the
+ * searched rows, exactly as run 7.
  */
 export function shareSearchPrices(env: Record<string, string | undefined>): boolean {
-  const off = String(env[SHARE_SEARCH_PRICES_ENV] ?? '').trim().toLowerCase();
-  return env.SEARCH_ENABLED === '1' && !SHARE_SEARCH_PRICES_OFF.includes(off);
+  return env.SEARCH_ENABLED === '1' && env[SHARE_SEARCH_PRICES_ENV] === '1';
 }
 /** Task 16.1: a searched regular price is used without a new search while seen at most this many days before today. */
 export const SEARCH_PRICE_FRESH_DAYS = 7;
@@ -349,6 +348,8 @@ export interface PriceBookBackend {
   searchedPut(row: SearchedPriceRow): void;
   searchedDelete(key: Pick<SearchedPriceRow, 'country' | 'shopKey' | 'itemKey' | 'loyalty'>): void;
   searchedCount(): number;
+  /** Run 9 task 24.1: deletes every searched row seen before this day. Returns how many went. */
+  searchedDeleteBefore(day: IsoDay): number;
 }
 
 /** The keyed hash of one person for one (country, shop, item). The store supplies it (its index key). */
@@ -437,7 +438,15 @@ export interface PriceBook {
   findSearched(q: { country: CountryCode; shopKey: string; itemKey: string; today: IsoDay }): PriceEvidence | null;
   /** How many searched rows are kept. */
   searchedSize(): number;
+  /**
+   * Run 9 task 24.1 (privacy, always on): deletes every searched row seen more than PRICE_ROW_DAYS before `today` (store/retention.ts
+   * runs it). Such a row is never reused (SEARCH_PRICE_FRESH_DAYS is shorter), so this changes no reply. Returns how many went.
+   */
+  pruneSearched(today: IsoDay): number;
 }
+
+/** Run 9 task 24.1: a searched price row is deleted once it was seen more than this many days ago (privacy policy section 2). */
+export const PRICE_ROW_DAYS = 30;
 
 const isDay = (d: unknown): d is IsoDay => {
   if (typeof d !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return false;
@@ -1026,6 +1035,11 @@ export function createPriceBook(backend: PriceBookBackend, contributorHash: Cont
     },
 
     searchedSize: () => backend.searchedCount(),
+
+    pruneSearched(today) {
+      if (!isDay(today)) return 0; // FAIL-SAFE: no day we can trust, nothing deleted
+      return backend.searchedDeleteBefore(addDays(today, -PRICE_ROW_DAYS));
+    },
   };
 }
 
@@ -1062,5 +1076,10 @@ export function memoryPriceBackend(): PriceBookBackend {
     searchedPut: (r) => { searched.set(searchedId(r), { ...r }); },
     searchedDelete: (k) => { searched.delete(searchedId(k)); },
     searchedCount: () => searched.size,
+    searchedDeleteBefore(day) {
+      let n = 0;
+      for (const [id, r] of searched) if (r.seenDay < day) { searched.delete(id); n += 1; }
+      return n;
+    },
   };
 }

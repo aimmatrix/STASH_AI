@@ -134,7 +134,9 @@ describe('MEDIA_ENABLED=1: the one written line', () => {
     await twilio(w, params('', { NumMedia: '1', MediaUrl0: 'https://evil.example.test/a.jpg', MediaContentType0: 'image/jpeg' }));
     expect(w.fetched).toEqual([]);
     expect(outbox(w)).toEqual([{ kind: 'reply', text: MEDIA_FAILED_LINE }]);
-    expect(w.lines.some((l) => l.includes('evil.example.test'))).toBe(false); // the log names the reason, never the URL
+    // the log names the reason and (16 Nov 2026) the refused host only, so a provider's new media host can be added; never the path
+    expect(w.lines.some((l) => l.includes('/a.jpg'))).toBe(false);
+    expect(w.lines.some((l) => l.includes('host=evil.example.test'))).toBe(true);
     expect(w.lines.some((l) => l.includes('not read (host)'))).toBe(true);
   });
 

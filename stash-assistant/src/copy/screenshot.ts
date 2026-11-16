@@ -121,3 +121,11 @@ export const SCREENSHOT_NOT_ADDED_LINE = "Okay, I haven't added them.";
 export function screenshotUndone(i: { count: number; total: Pence; figure: string }): string {
   return `Removed the ${i.count === 1 ? 'payment' : payments(i.count)} from your screenshot, ${formatExact(i.total)}. ${i.figure}`;
 }
+
+// ---- run 10 task 26.2 (PHOTO_SPLIT_ENABLED=1): a screenshot with split words ----------------------------------------------------------
+
+/** No linked bank and one payment of several split: the rest of the screen is not added (one question per message, owner question 4). */
+export const SCREENSHOT_SPLIT_OTHERS_LINE = "I haven't added the other payments on the screen.";
+
+/** Split words beside a screen with no clear payment out in the account's currency (money in only, or too unsure). Nothing saved. */
+export const SCREENSHOT_SPLIT_NONE_LINE = 'I couldn\'t see a payment out on that screenshot to split. Say it with the amount, like "split £60 with Jay".';

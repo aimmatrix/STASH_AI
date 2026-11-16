@@ -25,6 +25,7 @@
 //   - the answer (planSuggestFlowTurn): yes applies it (targets still sum to the weekly figure exactly, saved in the read-back shape,
 //     one undo entry, old and new in one line, suggestions rest SUGGEST_SNOOZE_YES_DAYS); no changes nothing and rests them
 //     SUGGEST_SNOOZE_NO_DAYS; anything else drops the flow and the text is read fresh (FAIL-SAFE, a user's sentence: nothing saved).
+import { isLastTurn, turnMark } from './lastThing';
 import type {
   Category, CategoryPlan, CurrencyCode, FlowState, IsoDay, OutboundKind, Pence, PlanCategory, PlanSuggestion, Snapshot, Txn, UndoChange,
   UserState,
@@ -243,8 +244,17 @@ async function buildTurn(state: UserState, ctx: PlanTurnCtx): Promise<boolean> {
   // Rework 12.2 (finding 3): what is read back is exactly what a yes saves: the top named targets and one "Everything else".
   // Run 8, question 177: with this week's income and bills, so a later rebuild reason compares like with like.
   const shown = withIncomeAndBills(readBackPlan(plan), snap);
+  // Owner test, 16 Nov 2026: asked again with a budget already saved. The same budget is shown as saved (no "Use this?"); a different
+  // one is offered as a replacement, said so.
+  const saved = state.categoryPlan;
+  const sameAsSaved = !!saved && saved.weeklyFigure === shown.weeklyFigure && saved.targets.length === shown.targets.length
+    && saved.targets.every((t, i) => t.category === shown.targets[i].category && t.weeklyMinor === shown.targets[i].weeklyMinor);
+  if (saved && sameAsSaved) {
+    await ctx.say('reply', planCopy.planProposal(proposalLines(saved), 'saved'));
+    return true;
+  }
   state.flow = { type: 'plan_build', proposal: structuredClone(shown), at: ctx.now.toISOString() };
-  await ctx.say('question', planCopy.planProposal(proposalLines(shown)));
+  await ctx.say('question', planCopy.planProposal(proposalLines(shown), saved ? 'replace' : undefined));
   return true;
 }
 
@@ -254,7 +264,9 @@ async function buildTurn(state: UserState, ctx: PlanTurnCtx): Promise<boolean> {
  * targets still sum to the weekly figure exactly. A category without a target of its own is then counted in everything else.
  */
 export function readBackPlan(plan: CategoryPlan): CategoryPlan {
-  const top = plan.targets.filter((t) => t.category !== EVERYTHING_ELSE).slice(0, PLAN_TOP_CATEGORIES);
+  // Owner test, 16 Nov 2026: "Other" beside "Everything else" read as the same thing twice. Spending with no category of its own is
+  // part of everything else, never a named line.
+  const top = plan.targets.filter((t) => t.category !== EVERYTHING_ELSE && t.category !== 'Other').slice(0, PLAN_TOP_CATEGORIES);
   const folded = plan.targets.filter((t) => !top.includes(t));
   const rest = plan.weeklyFigure - top.reduce((s, t) => s + t.weeklyMinor, 0);
   const baseline = folded.reduce((s, t) => s + (t.baselineMinor ?? 0), 0);
@@ -273,7 +285,7 @@ export function withIncomeAndBills(plan: CategoryPlan, snap: Pick<Snapshot, 'pla
 
 /** The read-back's figures: the top named targets as they are, and everything else as the rest of the weekly figure (spare named). */
 export function proposalLines(plan: CategoryPlan): Parameters<typeof planCopy.planProposal>[0] {
-  const named = plan.targets.filter((t) => t.category !== EVERYTHING_ELSE);
+  const named = plan.targets.filter((t) => t.category !== EVERYTHING_ELSE && t.category !== 'Other');
   const top = named.slice(0, PLAN_TOP_CATEGORIES).map((t) => ({ category: t.category, amount: t.weeklyMinor }));
   const rest = plan.targets.filter((t) => !top.some((x) => x.category === t.category)).reduce((s, t) => s + t.weeklyMinor, 0);
   return {
@@ -670,7 +682,10 @@ function applyAutoChange(state: UserState, s: PlanSuggestion, cats: PlanCategory
   state.categoryPlan = saved;
   state.planAuto = {
     ...state.planAuto,
-    last: { at: now.toISOString(), day: today, suggestionId: s.id, categories: [...cats], changeMinor: s.changeMinor, before, after: structuredClone(saved) },
+    last: {
+      at: now.toISOString(), day: today, suggestionId: s.id, categories: [...cats], changeMinor: s.changeMinor, before, after: structuredClone(saved),
+      turn: turnMark(state), // (run 9 task 20.1: called once the review is in the outbox, so the review itself is part of the mark)
+    },
   };
 }
 
@@ -751,8 +766,8 @@ function restored(before: CategoryPlan, after: CategoryPlan, now: CategoryPlan):
 /**
  * The router's automatic-change hook (before its own undo). Returns true when it answered the text.
  *  - "stop changing my budget" / "you can change my budget": the person's switch, one line.
- *  - "undo" (or "undo the budget change"): only when the latest automatic change is the newest change Stash made (nothing newer in the
- *    router's undo list; the named sentence needs no such check) and not undone yet. Within AUTO_UNDO_DAYS: the plan goes back exactly as
+ *  - "undo" (or "undo the budget change"): only when the latest automatic change is the last thing that happened (run 9 task 20.1:
+ *    nothing from them or from Stash since the review, brain/lastThing.ts; the named sentence needs no such check) and not undone yet. Within AUTO_UNDO_DAYS: the plan goes back exactly as
  *    it was (only while it is still exactly as the change left it) and its two categories rest AUTO_BLOCK_DAYS. Later: said honestly,
  *    nothing changes (a bare "undo" only up to twice that window; after it the router reads it as before).
  * Anything else, or the flag unset: false, and the router reads the text exactly as before.
@@ -774,7 +789,11 @@ export async function planAutoTurn(state: UserState, raw: string, ctx: PlanTurnC
   }
   const last = state.planAuto?.last;
   if (!last || last.undone) return false;
-  if (said === 'undo' && (state.undo ?? []).some((r) => r.at > last.at)) return false; // the router's newer change is the one meant
+  // Run 9 task 20.1 (R1): a bare "undo" means the automatic change only while it is the LAST thing that happened for this person (the
+  // router's own rule, brain/lastThing.ts): nothing they said and nothing Stash sent since the review that made it. FAIL-SAFE: anything
+  // since (an event, a question, a newer change of the router's, any message of Stash's), or a change saved without its turn: false, and
+  // the router reads "undo" exactly as it does for anything else. Naming the budget ('undo_named') needs no such check (7 days).
+  if (said === 'undo' && (!isLastTurn(state, last.turn) || (state.undo ?? []).some((r) => r.at > last.at))) return false;
   // Rework 1: the window is the person's own day and time, 7 days on (never milliseconds, which drift across a clock change).
   const madeAt = new Date(last.at);
   if (!Number.isFinite(madeAt.getTime())) return false;

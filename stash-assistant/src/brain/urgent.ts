@@ -28,6 +28,7 @@ import { updatesStopped } from './trial';
 import { bankLocked } from './bankRequired';
 import { splitUrgentDue } from './splitPaid';
 import { oweUrgentDue } from './oweTurn';
+import { largeNoteDue } from './largePaymentTurn';
 
 /** At most this many urgent notes a person a (local) day, all kinds together. */
 export const URGENT_PER_DAY = 3;
@@ -35,7 +36,7 @@ export const URGENT_PER_DAY = 3;
 export const URGENT_RETRY_MS = 60 * 60 * 1000;
 
 export interface UrgentNote {
-  kind: Extract<OutboundKind, 'split_paid' | 'split_check' | 'owe_reminder' | 'question'>;
+  kind: Extract<OutboundKind, 'split_paid' | 'split_check' | 'owe_reminder' | 'question' | 'large_payment'>;
   text: string;
   /** Its template outside the window, or null (then it only goes inside the window). */
   template: TemplateCall | null;
@@ -45,7 +46,16 @@ export interface UrgentNote {
 
 /** Every urgent note due now, in the order they go. */
 function urgentDue(deps: Deps, state: UserState, now: Date): UrgentNote[] {
-  return [...(urgentNotesOn() ? splitUrgentDue(state, now, deps) : []), ...oweUrgentDue(state, now)];
+  return [...(urgentNotesOn() ? splitUrgentDue(state, now, deps) : []), ...oweUrgentDue(state, now), ...(urgentNotesOn() ? largeUrgentDue(state, now) : [])];
+}
+
+/**
+ * Run 9 task 23.1 (LARGE_PAYMENT_ENABLED=1 with URGENT_NOTES_ENABLED=1; either unset, nothing): the big payment note as its own message,
+ * at once, under the rules above (quiet hours, STOP, pause, the lock, the free week, the window and its template, URGENT_PER_DAY).
+ */
+function largeUrgentDue(state: UserState, now: Date): UrgentNote[] {
+  const note = largeNoteDue(state, now);
+  return note ? [{ kind: 'large_payment', text: note.text, template: note.template, sent: () => note.done() }] : [];
 }
 
 /** Sends what is due (see the top), and returns the messages it sent. The caller saves the state. */

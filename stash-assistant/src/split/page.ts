@@ -7,7 +7,8 @@
 // Design (docs/design/PRINCIPLES.md): the list is read-only navigation rows (each ends in a chevron, a paid one has none); a person's
 // view has one filled button at the bottom ("I've paid"); the copy buttons and the pay link are quiet outlined controls. Rem sizes and
 // wrapping rows, so it works at large text and on a small phone. Works with no script: only the copy buttons need it, and they stay
-// hidden until web/split.js finds a clipboard.
+// hidden until web/split.js finds a clipboard. Look (2026-11-15 redesign): a round initial per person, a big amount, a self-drawing
+// tick once paid, the payment details folded away after "I've paid"; all motion lives in web/split.css and stops with reduced motion.
 import type { CurrencyCode, Pence, PayeeDetails, SplitBill, UserState } from '../types';
 import { CURRENCY_SYMBOL } from '../money';
 import { displayName } from '../copy/format';
@@ -40,6 +41,8 @@ export interface SplitPageView {
   people: SplitPagePerson[];
   /** Only once the person said yes to them (PayeeDetails.confirmedAt). */
   payee: PublicPayee | null;
+  /** Owner, 15 Nov 2026: extra pay links shown as buttons beside the bank details (allowed ones only). */
+  links?: { url: string }[];
 }
 
 export const esc = (s: string): string =>
@@ -89,6 +92,10 @@ export function buildSplitView(state: UserState, split: SplitBill): SplitPageVie
       status: p.status === 'paid' ? 'paid' : p.status === 'claimed' ? 'claimed' : 'open',
     })),
     payee: publicPayee(state.payee, [state.profile.currency, split.currency]),
+    links: (state.payLinks ?? [])
+      .map((l) => publicPayee(l, [state.profile.currency, split.currency]))
+      .filter((l): l is Extract<PublicPayee, { kind: 'link' }> => l?.kind === 'link')
+      .map((l) => ({ url: l.url })),
   };
 }
 
@@ -97,13 +104,41 @@ const title = (v: SplitPageView) => (v.label ? capital(v.label) : 'A shared bill
 const listHref = (token: string) => `/s/${encodeURIComponent(token)}`;
 const personHref = (token: string, ref: string) => `${listHref(token)}/${encodeURIComponent(ref)}`;
 
+/** Small stroke icons, drawn inline (the CSP allows no inline style, but SVG attributes are markup). Decorative: hidden from readers. */
+const svg = (d: string, cls = 'icon') =>
+  `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${d}</svg>`;
+const ICON = {
+  chevron: svg('<path d="M9 18l6-6-6-6"/>', 'icon chevron'),
+  back: svg('<path d="M15 18l-6-6 6-6"/>'),
+  check: svg('<path d="M20 6L9 17l-5-5"/>', 'icon tick-small'),
+  shield: svg('<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>'),
+  linkOff: svg('<path d="M9 17H7a5 5 0 0 1 0-10h2"/><path d="M15 7h2a5 5 0 0 1 4 8"/><path d="M8 12h3"/><path d="M3 3l18 18"/>', 'icon notice-icon'),
+  clock: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', 'icon notice-icon'),
+  retry: svg('<path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/>', 'icon notice-icon'),
+};
+
+/** The first letter of a name, for its round badge. Escaped where written. */
+const initial = (name: string) => (Array.from(name.trim())[0] ?? '?').toLocaleUpperCase('en-GB');
+/** One of four soft colours, the same one for the same name every time. */
+const tint = (name: string) => {
+  let h = 0;
+  for (const ch of name) h = (h * 31 + (ch.codePointAt(0) ?? 0)) >>> 0;
+  return `av-${(h % 4) + 1}`;
+};
+const badge = (name: string, cls = tint(name)) => `<span class="av ${cls}" aria-hidden="true">${esc(initial(name))}</span>`;
+
+/** The big tick at the top of a "you've paid" view: a circle that pops in and a tick that draws itself. */
+const DONE_TICK = `<div class="done-mark" aria-hidden="true"><span class="done-halo"></span><span class="done-circle">${
+  svg('<path class="draw" d="M20 6L9 17l-5-5"/>', 'icon done-icon')}</span></div>`;
+
 /** The whole document. Same head on every page, the generic one included. */
 export function shell(pageTitle: string, body: string): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="same-origin">
+<meta name="color-scheme" content="light dark">
 <title>${esc(pageTitle)}</title><link rel="stylesheet" href="/assets/split.css"></head>
-<body><main class="split">${body}<p class="safety">${esc(SAFETY_LINE)}</p></main>
+<body><main class="split"><header class="brand"><span class="brand-mark" aria-hidden="true"></span>Stash</header>${body}<p class="safety">${ICON.shield}<span>${esc(SAFETY_LINE)}</span></p></main>
 <script type="module" src="/assets/split.js"></script></body></html>`;
 }
 
@@ -112,13 +147,14 @@ export function renderSplitList(v: SplitPageView): string {
   const rows = v.people.map((p) => {
     const name = `<span class="row-name">${esc(p.name)}</span>`;
     if (p.status === 'paid') {
-      return `<li><div class="row row-done">${name}<span class="row-state">Paid</span></div></li>`;
+      return `<li><div class="row row-done">${badge(p.name, 'av-muted')}${name}<span class="row-state">${ICON.check}Paid</span></div></li>`;
     }
     const right = p.status === 'claimed' ? '<span class="row-state">Marked as paid</span>' : `<span class="row-amount">${esc(pageAmount(p.leftMinor, v.currency))}</span>`;
-    return `<li><a class="row" href="${esc(personHref(v.token, p.ref))}">${name}${right}<span class="chevron" aria-hidden="true">›</span></a></li>`;
+    return `<li><a class="row" href="${esc(personHref(v.token, p.ref))}">${badge(p.name)}${name}${right}${ICON.chevron}</a></li>`;
   }).join('');
-  return shell(title(v), `<h1>${esc(title(v))}</h1>
-<p class="lead">From ${esc(v.asker)}. Tap your name to see how to pay.</p>
+  return shell(title(v), `<p class="eyebrow">${badge(v.asker, 'av-brand')}<span>${esc(capital(v.asker))} asked you to split</span></p>
+<h1>${esc(title(v))}</h1>
+<p class="lead">Tap your name to see how to pay.</p>
 <ul class="people">${rows}</ul>`);
 }
 
@@ -131,24 +167,65 @@ const sortCodeShown = (s: string) => {
   return d.length === 6 ? `${d.slice(0, 2)}-${d.slice(2, 4)}-${d.slice(4)}` : s;
 };
 
+/** One outlined button per pay app ("Pay £9 with Monzo ↗"); the amount and reference go in the link where the app allows. */
+function linkButtons(urls: string[], v: SplitPageView, p: SplitPagePerson): { html: string; hint: boolean } {
+  const amount = pageAmount(p.leftMinor, v.currency);
+  let hint = false;
+  const html = urls.map((u) => {
+    const link = payLinkFor(u, p.leftMinor, v.currency, p.ref);
+    if (!link) return '';
+    if (!link.amountFilled) hint = true;
+    return `<a class="btn-outline" href="${esc(link.url)}" rel="noopener noreferrer" target="_blank">${
+      esc(link.amountFilled ? `Pay ${amount} with ${link.railName}` : `Open ${link.railName}`)}<span aria-hidden="true"> ↗</span></a>`;
+  }).join('');
+  return { html, hint };
+}
+
 function howToPay(v: SplitPageView, p: SplitPagePerson): string {
+  const extra = (v.links ?? []).map((l) => l.url);
+  if (extra.length > 0 && v.payee?.kind !== 'link') {
+    const bank = v.payee ? bankBlock(v, p) : '';
+    const { html, hint } = linkButtons(extra, v, p);
+    if (!html) return bank || fallbackBlock(v);
+    if (!bank) return `<h2 class="pay-title">Pay ${esc(v.asker)}</h2><div class="apps">${html}</div>${hint ? `<p class="hint">Enter ${esc(pageAmount(p.leftMinor, v.currency))}. Add the reference as the note if you can.</p>` : ''}<div class="fields">${field('Reference', p.ref, p.ref)}</div>`;
+    return `<h2 class="pay-title">Pay ${esc(v.asker)} with an app</h2><div class="apps">${html}</div>${
+      hint ? `<p class="hint">Enter ${esc(pageAmount(p.leftMinor, v.currency))}. Add the reference as the note if you can.</p>` : ''}<p class="or"><span>or</span></p>${bank}`;
+  }
+  if (v.payee?.kind === 'link' && extra.length > 0) {
+    const { html, hint } = linkButtons([v.payee.url, ...extra], v, p);
+    if (html) {
+      return `<h2 class="pay-title">Pay ${esc(v.asker)}</h2><div class="apps">${html}</div>${
+        hint ? `<p class="hint">Enter ${esc(pageAmount(p.leftMinor, v.currency))}. Add the reference as the note if you can.</p>` : ''}<div class="fields">${field('Reference', p.ref, p.ref)}</div>`;
+    }
+  }
+  return v.payee && v.payee.kind !== 'link' ? bankBlock(v, p) : singleBlock(v, p);
+}
+
+function fallbackBlock(v: SplitPageView): string {
+  return `<h2 class="pay-title">How to pay</h2><p class="hint">Ask ${esc(v.asker)} how they'd like to be paid.</p>`;
+}
+
+/** The bank transfer section: each detail with its own Copy button (bank details only; see singleBlock). */
+const bankBlock = (v: SplitPageView, p: SplitPagePerson): string => singleBlock(v, p);
+
+function singleBlock(v: SplitPageView, p: SplitPagePerson): string {
   const amount = pageAmount(p.leftMinor, v.currency);
   const asker = esc(v.asker);
   const ref = field('Reference', p.ref, p.ref);
   const payee = v.payee;
   if (payee?.kind === 'gb_bank') {
-    return `<h2>Pay ${asker} by bank transfer</h2><div class="fields">${
+    return `<h2 class="pay-title">Pay ${asker} by bank transfer</h2><div class="fields">${
       field('Name', payee.accountName, payee.accountName)}${
       field('Sort code', sortCodeShown(payee.sortCode), payee.sortCode.replace(/\D/g, ''))}${
       field('Account number', payee.accountNumber, payee.accountNumber.replace(/\D/g, ''))}${
-      field('Amount', amount, null)}${ref}</div><p class="hint">Use the reference so ${asker} knows it's from you.</p>`;
+      ref}</div><p class="hint">Use the reference so ${asker} knows it's from you.</p>`;
   }
   if (payee?.kind === 'ng_bank') {
-    return `<h2>Pay ${asker} by bank transfer</h2><div class="fields">${
+    return `<h2 class="pay-title">Pay ${asker} by bank transfer</h2><div class="fields">${
       field('Bank', payee.bankName, null)}${
       field('Name', payee.accountName, payee.accountName)}${
       field('Account number', payee.nuban, payee.nuban.replace(/\D/g, ''))}${
-      field('Amount', amount, null)}${ref}</div><p class="hint">Use the reference so ${asker} knows it's from you.</p>`;
+      ref}</div><p class="hint">Use the reference so ${asker} knows it's from you.</p>`;
   }
   if (payee?.kind === 'link') {
     const link = payLinkFor(payee.url, p.leftMinor, v.currency, p.ref);
@@ -156,25 +233,27 @@ function howToPay(v: SplitPageView, p: SplitPagePerson): string {
       const button = `<a class="btn-outline" href="${esc(link.url)}" rel="noopener noreferrer" target="_blank">${
         esc(link.amountFilled ? `Pay ${amount} with ${link.railName}` : `Open ${link.railName}`)}<span aria-hidden="true"> ↗</span></a>`;
       const hint = link.amountFilled ? '' : `<p class="hint">Enter ${esc(amount)}. Add the reference as the note if you can.</p>`;
-      return `<h2>Pay ${asker} with ${esc(link.railName)}</h2>${button}${hint}<div class="fields">${ref}</div>`;
+      return `<h2 class="pay-title">Pay ${asker} with ${esc(link.railName)}</h2>${button}${hint}<div class="fields">${ref}</div>`;
     }
   }
-  return `<h2>How to pay</h2><p class="hint">Ask ${asker} how they'd like to be paid. If you pay by bank, use this reference.</p><div class="fields">${ref}</div>`;
+  return `<h2 class="pay-title">How to pay</h2><p class="hint">Ask ${asker} how they'd like to be paid. If you pay by bank, use this reference.</p><div class="fields">${ref}</div>`;
 }
 
 /** /s/<token>/<ref>: how this one person pays, and the one "I've paid" button. */
 export function renderSplitPerson(v: SplitPageView, p: SplitPagePerson): string {
-  const back = `<a class="back" href="${esc(listHref(v.token))}"><span aria-hidden="true">‹ </span>Everyone</a>`;
+  const back = `<a class="back" href="${esc(listHref(v.token))}">${ICON.back}Everyone</a>`;
   const forWhat = `<p class="lead">For ${esc(v.label || 'a shared bill')}, to ${esc(v.asker)}.</p>`;
   if (p.status === 'paid') {
-    return shell(title(v), `${back}<h1>${esc(p.name)}, you're all paid</h1>${forWhat}<p class="status" role="status">${esc(capital(v.asker))} has it. Thanks.</p>`);
+    return shell(title(v), `${back}<div class="done">${DONE_TICK}<h1>${esc(p.name)}, you're all paid</h1>${forWhat}<p class="status" role="status">${esc(capital(v.asker))} has it. Thanks.</p></div>`);
+  }
+  if (p.status === 'claimed') {
+    return shell(title(v), `${back}<div class="done">${DONE_TICK}<h1>Thanks, ${esc(p.name)}</h1><p class="status" role="status">${esc(capital(v.asker))} will check it has arrived.</p>${forWhat}</div>` +
+      `<details class="again"><summary>See the payment details again</summary>${howToPay(v, p)}</details>` +
+      `<a class="quiet-link" href="${esc(listHref(v.token))}">Back to everyone</a>`);
   }
   const partPaid = p.leftMinor < p.owedMinor
     ? `<p class="hint">You've already paid ${esc(pageAmount(p.owedMinor - p.leftMinor, v.currency))} of ${esc(pageAmount(p.owedMinor, v.currency))}.</p>` : '';
-  const head = `${back}<h1>${esc(p.name)}, you owe ${esc(pageAmount(p.leftMinor, v.currency))}</h1>${forWhat}${partPaid}`;
-  if (p.status === 'claimed') {
-    return shell(title(v), `${head}<p class="status" role="status">Thanks. ${esc(capital(v.asker))} will check it has arrived.</p>${howToPay(v, p)}`);
-  }
+  const head = `${back}<h1 class="owe"><span class="owe-label">${esc(p.name)}, you owe</span> <span class="owe-amount">${esc(pageAmount(p.leftMinor, v.currency))}</span></h1>${forWhat}${partPaid}`;
   const form = `<form class="paid" method="post" action="${esc(`${personHref(v.token, p.ref)}/paid`)}">` +
     `<input type="hidden" name="t" value="${esc(v.token)}"><button class="btn" type="submit">I've paid</button></form>`;
   return shell(title(v), `${head}${howToPay(v, p)}${form}`);
@@ -182,13 +261,13 @@ export function renderSplitPerson(v: SplitPageView, p: SplitPagePerson): string 
 
 /** The ONE page for a wrong, expired, cancelled or finished link: it says nothing about anyone. */
 export function renderSplitGone(): string {
-  return shell('Stash', `<h1>This link isn't working</h1><p class="lead">It may have ended. Ask the person who sent it for a new one.</p>`);
+  return shell('Stash', `<div class="notice">${ICON.linkOff}</div><h1>This link isn't working</h1><p class="lead">It may have ended. Ask the person who sent it for a new one.</p>`);
 }
 
 export function renderSplitBusy(): string {
-  return shell('Stash', `<h1>Too many tries</h1><p class="lead">Wait a minute, then open the link again.</p>`);
+  return shell('Stash', `<div class="notice">${ICON.clock}</div><h1>Too many tries</h1><p class="lead">Wait a minute, then open the link again.</p>`);
 }
 
 export function renderSplitRefused(): string {
-  return shell('Stash', `<h1>That didn't go through</h1><p class="lead">Open the link again and tap I've paid there.</p>`);
+  return shell('Stash', `<div class="notice">${ICON.retry}</div><h1>That didn't go through</h1><p class="lead">Open the link again and tap I've paid there.</p>`);
 }

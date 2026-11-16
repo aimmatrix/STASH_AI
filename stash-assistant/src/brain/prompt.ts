@@ -10,6 +10,8 @@ import { IntentSchema } from './intents';
 import { z } from 'zod';
 
 /** PLAN.md section 1.3, with "inside WhatsApp" widened now Stash is on iMessage too. */
+import { OPEN_CHAT_RULES } from './openChat';
+
 export const SYSTEM_PROMPT =
   'You are Stash, a friendly money assistant people text on WhatsApp or iMessage. British English, and the currency the CONTEXT figures use (£ or ₦). '
   + 'Use ONLY the figures in CONTEXT; never calculate new ones. Answer first in 1-2 short sentences, under 35 words, '
@@ -45,6 +47,13 @@ export interface PromptHints {
   redact?: [from: string, to: string][];
   /** The figures the router worked out for this message ('£60 fits', '£137 left'), as given to buildChatContext. */
   extra?: string[];
+  /** OPEN_CHAT_ENABLED only (openChat.ts moneyFacts): bills, income and spending by period, worked out by the engine. */
+  facts?: Record<string, unknown>;
+  /**
+   * Run 10 task 28.3 (CONVO_TOPIC_ENABLED=1 and a subject kept only): what the person is weighing up ("Dubai trip"), their opening
+   * sentence, when, the cost they gave and the per-week figure the engine worked out (both also in figureMeanings as amounts).
+   */
+  subject?: { label: string; opening: string; when?: string; cost?: string; perWeek?: string };
 }
 /** A ChatContext with the prompt hints. A plain ChatContext (no hints) is an 'open' question with nothing to redact by name. */
 export type AiChatContext = ChatContext & { ai?: PromptHints };
@@ -131,6 +140,18 @@ export function maskForModel(text: string, redact: readonly (readonly [string, s
     out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(from.trim()).replace(/\s+/g, '\\s+')}(?![\\p{L}\\p{N}])`, 'giu'), to);
   }
   return out;
+}
+
+/**
+ * Every string inside a value masked on its own (maskForModel), keys and shape kept. Masking the whole JSON text at once broke it:
+ * a fact holding something that reads as bank details ("72116609 POS PURCHASE ... SC 6 721582259", a Plaid sandbox payee) made
+ * hasBankDetails swap the WHOLE text for a sentence, JSON.parse threw, and the message got no reply at all (16 Nov 2026, Terra).
+ */
+export function maskDeep<T>(value: T, mask: (s: string) => string): T {
+  if (typeof value === 'string') return mask(value) as T;
+  if (Array.isArray(value)) return value.map((v) => maskDeep(v, mask)) as T;
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, maskDeep(v, mask)])) as T;
+  return value;
 }
 
 /** The user's message as it goes to the model (the same masking as the thread). */
@@ -238,8 +259,15 @@ export function contextForPrompt(ctx: ChatContext): Record<string, unknown> {
   const otherNumbers = topic === 'open'
     ? ctx.allowedNumbers.filter((n) => !inHead(n) && !listed.has(n) && !roundedTwinListed(n, listed))
     : [];
+  // Run 10 task 28.3: the kept subject goes after the stable fields, with the per-call ones (absent unless CONVO_TOPIC_ENABLED=1 kept one).
+  const subject = hints.subject ? { subject: maskDeep(hints.subject, mask) } : {};
+  if (hints.facts) {
+    // The facts carry their own figures (each with its period); listing them again as loose numbers only invites mixing them up.
+    return { ...head, ...subject, moneyFacts: maskDeep(hints.facts, mask), allowedDates: ctx.allowedDates ?? [], recent: ctx.recent.slice(-THREAD_TURNS[topic]).map((r) => ({ from: r.from, text: mask(r.text) })) };
+  }
   return {
     ...head,
+    ...subject,
     ...(Object.keys(meanings).length > 0 ? { figureMeanings: meanings } : {}),
     ...(topic === 'open' ? { allowedNumbers: otherNumbers } : {}),
     allowedDates: ctx.allowedDates ?? [],
@@ -282,8 +310,16 @@ const AVOID_WORDS = `Never use these words: ${BANNED_WORDS.join(', ')}.`;
 /** What the number guard (brain/guard.ts) also checks, said up front: a figure keeps its meaning, and a date or time must be one in CONTEXT. */
 const GUARD_RULES = 'A figure keeps the meaning in figureMeanings (left, over, spent, saved). Use only the days and times in allowedDates, and keep to three sentences.';
 
+/**
+ * Run 10 task 28.3: the one line added when a subject is kept (CONVO_TOPIC_ENABLED=1). It goes last, after the text every call shares,
+ * so the cached prefix is the same with or without it.
+ */
+export const SUBJECT_RULE = "subject is what they are weighing up: a short reply is usually an answer to your last question about it, and never ask again for something subject already holds.";
+
 export function buildReplySystemPrompt(ctx: ChatContext): string {
-  return `${SYSTEM_PROMPT} ${GUARD_RULES} ${AVOID_WORDS}\n\nCONTEXT:\n${JSON.stringify(contextForPrompt(ctx))}`;
+  const subjectLine = (ctx as AiChatContext).ai?.subject ? ` ${SUBJECT_RULE}` : '';
+  if ((ctx as AiChatContext).ai?.facts) return `${SYSTEM_PROMPT} ${OPEN_CHAT_RULES} ${GUARD_RULES} ${AVOID_WORDS}${subjectLine}\n\nCONTEXT:\n${JSON.stringify(contextForPrompt(ctx))}`;
+  return `${SYSTEM_PROMPT} ${GUARD_RULES} ${AVOID_WORDS}${subjectLine}\n\nCONTEXT:\n${JSON.stringify(contextForPrompt(ctx))}`;
 }
 
 export const CLASSIFY_PROMPT = [

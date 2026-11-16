@@ -759,8 +759,9 @@ export function forgetKnowledgeRequest(state: UserState, raw: string, now: Date)
   const at = now.toISOString();
   for (const k of items) { k.status = 'forgotten'; k.at = at; }
   let payee = false;
-  if ((everything || namedPayee) && state.payee) {
+  if ((everything || namedPayee) && (state.payee || state.payLinks)) {
     delete state.payee;
+    delete state.payLinks;
     payee = true;
   }
   if (items.length === 0 && !payee && !namedPayee) return null;
@@ -854,6 +855,7 @@ export function forgetAllNow(state: UserState, now: Date): number {
   }
   if (state.baskets?.length) { n += state.baskets.length; delete state.baskets; }
   if (state.payee) { delete state.payee; n += 1; }
+  if (state.payLinks) { delete state.payLinks; n += 1; }
   if (state.bank?.payeeOffer) { delete state.bank.payeeOffer; n += 1; }
   return n;
 }

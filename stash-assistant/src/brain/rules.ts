@@ -367,7 +367,9 @@ const PAUSE_RE = /^(?:stop|pause|unsubscribe|mute|quit|opt out|stop it)(?:\s+(?:
 const RESUME_RE = /^(?:resume|start|unpause|restart|start again|start up again|unmute|turn me back on|carry on|unstop|start messages?|resume messages?|un pause)$/;
 const YES_RE = /^(?:yes|y|yeah|yea|yep|yup|ya|aye|sure|ok|okay|k|kk|yes please|do it|go ahead|go for it|confirm|confirmed|sounds good|that'?s right|thats right|correct|right|absolutely|definitely|of course|fine|alright|agreed|start it|yes start it|yes,? start it|yes start|let'?s do it|lets do it|please do|yes i do|yeah sure|sure thing|that works|works for me)$/;
 const NO_RE = /^(?:no|n|nope|nah|no thanks|no thank you|cancel|never mind|nevermind|dont|don't|not now|keep it|leave it|nope thanks|no way|not really|i'?m good)$/;
-const GREETING_RE = /^(?:hi|hello|hey|hiya|yo|hey there|hi there|hello there|good (?:morning|afternoon|evening)|morning|evening|afternoon|sup|howdy|heya)(?: stash)?$/;
+const GREETING_RE = /^(?:hi|hello|hey|hiya|yo|hey there|hi there|hello there|good (?:morning|afternoon|evening)|morning|evening|afternoon|sup|howdy|heya|how are (?:you|u))(?: stash)?$/;
+/** "hi", "good morning", "hey stash": the whole text is a greeting (already normalised). */
+export function isGreeting(normalised: string): boolean { return GREETING_RE.test(normalised); }
 const THANKS_RE = /^(?:thanks|thank you|thx|ta|cheers|ta very much|many thanks|brilliant|great|perfect|nice|cool|lovely|awesome|amazing|good|sweet|got it|noted|cheers stash|great thanks|nice one|legend|love it)(?: stash| so much| a lot| very much| mate| a lot stash)?$/;
 const HELP_RE = /^(?:help|menu|commands|options|what can you do|what do you do|how does this work|how do i use this|how do you work|what are you|who are you|what is this|instructions)$|^help\b/;
 const NUMBER_RE = /^(?:option |number |no\.? |#|choice )?([1-9])(?:[.)])?(?: please| thanks)?$/;
@@ -1446,6 +1448,7 @@ export function parseCorrection(raw: string, today: IsoDay): Correction | null {
  * very start of the sentence after a greeting or "can you". Each lead is followed by the rest of the sentence, which is returned.
  */
 const FIND_LEADS: RegExp[] = [
+  /^i (?:want|need|would like) to buy\s+(.+)$/i,
   /^(?:find|search for|search|look for|shop for|track down|hunt down)\s+(?:(?:me|us)\s+)?(.+)$/i,
   /^(?:i'?m\s+|i am\s+|im\s+)?(?:looking|searching|shopping) for\s+(.+)$/i,
   /^where(?:'s|s| is)?\s+(?:the\s+)?cheapest(?:\s+(?:place|shop|website|site))?(?:\s+(?:for|to buy|to get))?\s+(.+)$/i,
@@ -1479,7 +1482,9 @@ export function findPhrase(raw: string): string | null {
   for (const re of FIND_LEADS) {
     const m = re.exec(t);
     if (!m) continue;
-    const rest = m[1].trim();
+    if (/^i (?:want|need|would like) to buy\b/i.test(t) && /\b(?:not yet|later|don'?t search|do not search|never mind)\b/i.test(t)) return null;
+    // A stated purchase budget is a search ceiling, never a logged expense.
+    const rest = m[1].trim().replace(/^((?:a|an|the)\s+)?([£₦$€]\d+(?:,\d{3})*(?:\.\d{1,2})?)\s+(.+)$/i, '$1$3 up to $2');
     if (!rest) return null;
     const owner = OWNER_WORD.exec(rest);
     // "find my card" names the person's own thing, not one to buy. FAIL-SAFE: only a person word after it keeps it a find.
@@ -1521,7 +1526,9 @@ export type SplitSentence =
   | { kind: 'cancel'; label?: string; name?: string };
 
 const SPLIT_LEAD = /^(?:(?:hey|hi|hiya|ok|okay|so|right|please|pls|stash|can you|could you|can we|could we|let'?s|lets|i want to|i'?d like to|id like to|i need to|we need to|help me|i wanna|wanna|need to|just)\s+)+/;
-const SPLIT_TAIL = /\s+(?:please|pls|thanks|thank you|thx|ta|mate|stash)$/;
+const SPLIT_TAIL = /\s+(?:please|pls|thanks|thank you|thx|ta|mate|stash|tonight|today|this (?:evening|afternoon|morning)|earlier|just now)$/;
+// (Run 10 open item B2: "split £60 dinner with Jay tonight" was logged as a £60 spend "on split dinner jay". Today's words at the END are
+// today's bill: read as the split, which asks before saving anything. "tonight" elsewhere is still another day, as before.)
 /** A day other than today: a split is of a bill being split now; any other day is read as before (FAIL-SAFE). */
 const SPLIT_OTHER_DAY = /\b(?:yesterday|yday|last night|the night before|tomorrow|tmrw|tonight|next (?:week|month|time)|last (?:week|month|time)|on (?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\w*)\b/;
 /** "Jay", "Priya", "O'Neill", "Anne-Marie". */

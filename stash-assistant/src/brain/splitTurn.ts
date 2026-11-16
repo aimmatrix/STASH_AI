@@ -23,19 +23,24 @@
 // never messages the people who owe: the person forwards the one message themselves.
 // PRIVACY: names are FIRST NAMES only (rules.ts keeps the first word of "Jay Smith"). Contacts are written through knowledge.ts
 // setContact, which keeps them out of every model prompt.
-import type { CurrencyCode, Deps, IsoDay, KnowledgeItem, OutboundKind, Pence, Snapshot, SplitBill, SplitDraft, SplitPerson, Txn, UndoChange, UserState } from '../types';
+import type { Basket, CurrencyCode, Deps, IsoDay, KnowledgeItem, OutboundKind, Pence, Snapshot, SplitBill, SplitDraft, SplitPerson, Txn, UndoChange, UserState } from '../types';
 import { featureOn } from '../features';
 import { addDays, diffDays } from '../clock';
 import { MANUAL_MERGE_WINDOW_DAYS } from '../bank/sync';
 import { currentCurrency } from '../money';
 import { bankName } from '../engine/questions';
-import { owedShare, splitEvenly, SPLITS_PER_DAY, type SplitRefusal, type SplitShares } from '../engine/split';
+import { resolveMoves } from '../engine/moves';
+import { owedShare, splitEvenly, splitsPerDay, type SplitRefusal, type SplitShares } from '../engine/split';
 import { newSplitToken, splitLinkFor } from '../split/token';
 import { paymentReference } from '../split/rails';
 import * as copy from '../copy/split';
 import { getKnowledge, setContact } from './knowledge';
 import { payeeAsk, payeeUsable } from './payeeTurn';
 import { basketTxn } from './receiptTurn';
+import { formatShopKeyOf, mainShopKeyOf, shopKeyOf } from '../prices/book';
+import { pickFromCandidates, type SplitCandidate } from '../receipts/screenshot';
+import { receiptShopShown } from '../receipts/receipt';
+import { SCREENSHOT_SPLIT_OTHERS_LINE as SCREEN_OTHERS_LINE } from '../copy/screenshot';
 import { normaliseText, looksLikeSplitRequest, parseSplit, parseSplitReply, splitLikeAmount, splitWaysOf, type Correction, type SplitSentence } from './rules';
 
 type Env = Record<string, string | undefined>;
@@ -47,6 +52,44 @@ export function splitOn(env: Env = process.env): boolean {
 
 /** "split that" points back at a spend logged or a receipt read this recently: the router's OPEN_QUESTION_MS (kept here to avoid an import cycle). */
 export const SPLIT_REF_MS = 30 * 60 * 1000;
+/**
+ * Open item A5: after "no" to "Split £8.75 for Boots with Sam?", a "split this with Alex" within this long means a new bill (its photo
+ * is usually on the way), not Boots again. Naming the receipt's amount ("split the £8.75 with Alex") still splits it.
+ */
+export const DECLINED_SKIP_MS = 5 * 60 * 1000;
+/** Open item A5 / live test O5: when the newest receipt whose split was just declined was read, or undefined. */
+function declinedReceiptAt(state: UserState, now: Date): string | undefined {
+  let at: string | undefined;
+  for (const b of state.baskets ?? []) if (b.source === 'receipt' && declinedJustNow(b, now) && (!at || b.at > at)) at = b.at;
+  return at;
+}
+const declinedJustNow = (b: Basket, now: Date): boolean => {
+  const t = b.splitDeclinedAt ? Date.parse(b.splitDeclinedAt) : NaN;
+  return Number.isFinite(t) && now.getTime() - t >= 0 && now.getTime() - t <= DECLINED_SKIP_MS;
+};
+
+/**
+ * Run 10 task 26 (owner, 16 Nov 2026: "when the user takes a picture of the receipt they can ask to split it; the system should be able to
+ * read both"): splitting from a photo. PHOTO_SPLIT_ENABLED exactly '1', and photos (MEDIA_ENABLED=1) and splits (SPLIT_ENABLED=1) on too.
+ * Unset: every path below is skipped and replies are exactly as before.
+ */
+export function photoSplitOn(env: Env = process.env): boolean {
+  return env.PHOTO_SPLIT_ENABLED === '1' && featureOn(env, 'MEDIA_ENABLED') && featureOn(env, 'SPLIT_ENABLED');
+}
+
+/** "half this with Jay", "halve it with Jay": the one way of pointing back rules.ts parseSplit does not read (26.1). */
+const HALF_THIS = /^\s*(?:half|halve)\s+(?=(?:this|that|it|the bill|the receipt)\b)/i;
+
+/**
+ * parseSplitFamily, plus "half this with Jay" when PHOTO_SPLIT_ENABLED=1 (read as "split this with Jay"). Unset: parseSplitFamily
+ * exactly. FAIL-SAFE (a user's sentence): only that wording is added; anything else is read as before.
+ */
+export function parseSplitWords(raw: string): SplitSentence | null {
+  const s = parseSplitFamily(raw);
+  if (s || !photoSplitOn()) return s;
+  const text = String(raw ?? '');
+  return HALF_THIS.test(text) ? parseSplitFamily(text.replace(HALF_THIS, 'split ')) : null;
+}
 
 export interface SplitTurnCtx {
   deps: Deps;
@@ -56,6 +99,16 @@ export interface SplitTurnCtx {
   say: (kind: OutboundKind, text: string) => Promise<void>;
   /** The router's undo list (UNDO_KEEP, UNDO_WINDOW_MS). */
   remember: (change: UndoChange) => void;
+  /**
+   * Run 10 task 26 (read only with PHOTO_SPLIT_ENABLED=1): may a spend go on this day (today, or yesterday when it is a counted day of
+   * this week)? The router's own rule. Absent: today only.
+   */
+  canLogOn?: (day: IsoDay) => boolean;
+  /**
+   * Live check, 16 Nov: the message came with a photo Stash could not read as a bill. "split this" means THAT photo, so nothing older
+   * (a receipt read earlier, a spend just logged, a recent card payment) is taken for it: the amount is asked for.
+   */
+  photoUnread?: boolean;
 }
 
 const currencyOf = (state: UserState): CurrencyCode => state.profile.currency ?? currentCurrency();
@@ -106,6 +159,11 @@ export function splitsToday(state: UserState, today: IsoDay): number {
 
 /** The spend just logged (the newest change Stash made, a text log) or the receipt just read and linked, whichever is newer. */
 export function justLogged(state: UserState, now: Date): Txn | null {
+  return justLoggedAt(state, now)?.txn ?? null;
+}
+
+/** justLogged, with when it was logged or read. */
+function justLoggedAt(state: UserState, now: Date): { txn: Txn; at: string } | null {
   const list = state.undo ?? [];
   const last = list[list.length - 1];
   let best: { txn: Txn; at: string } | null = null;
@@ -119,10 +177,49 @@ export function justLogged(state: UserState, now: Date): Txn | null {
     const txn = basketTxn(state, b);
     if (txn && txn.amount < 0 && (!best || b.at > best.at)) best = { txn, at: b.at };
   }
-  return best?.txn ?? null;
+  return best;
 }
 
-export type SpendLink = { spendTxnId: string } | { askTxnId: string; ask: copy.AskAbout } | { logOnYes: true };
+/**
+ * Run 10 task 26.1 (PHOTO_SPLIT_ENABLED=1): the receipt just read (within SPLIT_REF_MS) that is NOT linked to a payment yet: "Add this
+ * £36.30…?" is waiting, its cash question is, or it was kept only (an older day). The newest one. A receipt a split already stands on
+ * (saved after it was read, same total, no spend) is not offered again.
+ */
+export function justReadReceipt(state: UserState, now: Date, o: { skipDeclined?: boolean } = {}): Basket | null {
+  let best: Basket | null = null;
+  for (const b of state.baskets ?? []) {
+    if (b.source !== 'receipt' || b.txnId || !(b.totalMinor && b.totalMinor > 0) || !recent(b.at, now)) continue;
+    if (o.skipDeclined && declinedJustNow(b, now)) continue;
+    if ((state.splits ?? []).some((x) => !x.cancelledAt && !x.spendTxnId && x.totalMinor === b.totalMinor && x.createdAt >= b.at)) continue;
+    if (!best || b.at >= best.at) best = b;
+  }
+  return best;
+}
+
+/**
+ * Run 10 (found by the Part B builder; always on): the payments the ENGINE reads as a move between the person's own accounts, the same
+ * reading the spending figures use (engine/moves.ts resolveMoves, run first in analyse): savings words ("TO SAVINGS POT"), an own pair,
+ * a card payoff waiting for its card's credit, a remembered "my own account" answer. The bank adapter may have saved such a payment as a
+ * plain transfer ('faster_payment'), so the saved type alone is not enough. None of these is ever a split's spend: it is not spending.
+ * FAIL-SAFE (money out): a transfer the engine is still asking about (`unsure`) counts as spending meanwhile, so it stays a candidate and
+ * is asked about in the read-back, as before. TrueLayer, Mono and Plaid payments alike (the engine reads their ids, not the adapter).
+ */
+export function engineOwnIds(state: UserState, today: IsoDay): Set<string> {
+  return new Set(resolveMoves(state.txns, today, state.rules ?? []).filter((t) => t.type === 'transfer_own').map((t) => t.id));
+}
+
+export type SpendLink = { spendTxnId: string } | { askTxnId: string; ask: copy.AskAbout } | { logOnYes: true }
+  /** Open item A2: the same bill (same amount, its name) is already split: "That one's already split", nothing asked or saved. */
+  | { alreadySplit: true };
+
+/** Words of a payment's name that say which bill it is ("the", "and" say nothing). */
+const NAME_FILLER = new Set(['the', 'and', 'for', 'from', 'with', 'payment', 'card', 'spend']);
+const nameWords = (s: string | undefined): string[] => words(s).filter((w) => !NAME_FILLER.has(w));
+/** Open item A2: a payment whose name is the bill's ("basil table" logged, "Basil Table" on the screen). */
+const namesBill = (t: Txn, label: string | undefined): boolean => {
+  const mine = nameWords(label);
+  return mine.length > 0 && nameWords(isOwnLog(t) ? ownWords(t) : `${bankName(t)} ${t.counterparty ?? ''}`).some((w) => mine.includes(w));
+};
 
 /**
  * The payment a typed bill belongs to (see the money note at the top). Candidates: money out of exactly `totalMinor` today or
@@ -135,26 +232,39 @@ export type SpendLink = { spendTxnId: string } | { askTxnId: string; ask: copy.A
  *   - the only text log with a matching word: used;
  *   - anything else: the newest is asked about.
  */
-export function linkFor(state: UserState, totalMinor: Pence, label: string | undefined, o: { now: Date; today: IsoDay }): SpendLink {
+export function linkFor(state: UserState, totalMinor: Pence, label: string | undefined, o: { now: Date; today: IsoDay; fromPhoto?: boolean }): SpendLink {
   const yesterday = addDays(o.today, -1);
-  const same = state.txns.filter((t) => t.amount === -totalMinor && (t.date === o.today || t.date === yesterday) && t.type !== 'transfer_own');
+  // A direct debit or standing order is a bill (Three Mobile, rent), never the meal or night out being split: not a candidate. Nor is a
+  // move the engine reads as the person's own, whatever type the bank adapter saved (engineOwnIds).
+  const own = engineOwnIds(state, o.today);
+  const same = state.txns.filter((t) => t.amount === -totalMinor && (t.date === o.today || t.date === yesterday) && t.type !== 'transfer_own' && !own.has(t.id) && t.type !== 'direct_debit' && t.type !== 'standing_order');
   if (same.length === 0) return { logOnYes: true };
   const differs = (t: Txn): boolean => isOwnLog(t) && !!label && !!ownWords(t) && !shareWord(ownWords(t), label);
+  // Open item A2: a bill from a photo (a resent screenshot or receipt) whose payment of the same name is already split, with no other
+  // payment of its name free: said so straight away, never "Is this the £36 you logged for basil table?" and a second "no" (FAIL-SAFE:
+  // nothing is saved or logged). A typed bill ("split £60 dinner with Priya") may be a second dinner: still asked, as before.
+  if (o.fromPhoto && same.some((t) => heldBySplit(state, t.id) && namesBill(t, label)) && !same.some((t) => !heldBySplit(state, t.id) && namesBill(t, label))) {
+    return { alreadySplit: true };
+  }
   const just = justLogged(state, o.now);
   if (just && same.some((t) => t.id === just.id)) {
-    return differs(just) || heldBySplit(state, just.id) ? { askTxnId: just.id, ask: askAbout(just) } : { spendTxnId: just.id };
+    return differs(just) || heldBySplit(state, just.id) ? { askTxnId: just.id, ask: askAbout(just, label) } : { spendTxnId: just.id };
   }
   const candidates = same.filter((t) => !heldBySplit(state, t.id));
-  if (candidates.length === 0) return { askTxnId: same[same.length - 1].id, ask: askAbout(same[same.length - 1]) };
+  if (candidates.length === 0) return { askTxnId: same[same.length - 1].id, ask: askAbout(same[same.length - 1], label) };
   const only = candidates.length === 1 ? candidates[0] : undefined;
   if (only && isOwnLog(only) && label && shareWord(ownWords(only), label)) return { spendTxnId: only.id };
   // Not sure which (or whether): ask about the newest.
   const newest = [...candidates].sort((a, b) => (a.date === b.date ? state.txns.indexOf(b) - state.txns.indexOf(a) : a.date < b.date ? 1 : -1))[0];
-  return { askTxnId: newest.id, ask: askAbout(newest) };
+  return { askTxnId: newest.id, ask: askAbout(newest, label) };
 }
 
-function askAbout(t: Txn): copy.AskAbout {
-  return isOwnLog(t) ? { kind: 'cash', ...(ownWords(t) ? { label: ownWords(t) } : {}) } : { kind: 'bank', name: titleCase(bankName(t)) };
+function askAbout(t: Txn, label?: string): copy.AskAbout {
+  if (!isOwnLog(t)) return { kind: 'bank', name: titleCase(bankName(t)) };
+  const own = ownWords(t);
+  // Open item A2: a log kept in capitals is shown in the bill's own capitals when it is the same name ("Basil Table", not "basil table").
+  const shown = own && label && own === label.toLowerCase().trim() ? label.trim() : own;
+  return { kind: 'cash', ...(shown ? { label: shown } : {}) };
 }
 
 function titleCase(raw: string): string {
@@ -162,10 +272,34 @@ function titleCase(raw: string): string {
   return w.replace(/\b[a-z]/g, (ch) => ch.toUpperCase()) || 'bank';
 }
 
+/** Words that point at "the last thing I paid" rather than naming it: "split the last one", "my last payment", "the last bill". */
+const LAST_WORDS = /^(?:(?:my|the|that)\s+)?(?:last|latest|most recent)(?:\s+(?:one|payment|spend|bill|purchase|transaction))?$/i;
+
+/**
+ * Owner, 15 Nov 2026: with a bank linked, the bill is already in the spending ("£18 at Nando's"), so "split that bill with Jay" means
+ * that payment. When nothing was just logged or read: the card payments (and text logs) today or yesterday that no split holds, newest
+ * first. One: it is read back with its name and amount for a yes ("Split £18 for Nandos: £9 each…"). Several: Stash asks which, naming
+ * the newest two. A bill (direct debit, standing order), a move between own accounts, cash out or a refund is never one of them.
+ */
+export function recentCardSpends(state: UserState, o: { today: IsoDay }): Txn[] {
+  const yesterday = addDays(o.today, -1);
+  const hits = state.txns.filter((t) => t.amount < 0 && (t.date === o.today || t.date === yesterday)
+    && (t.type === 'card' || t.type === 'cash_manual') && !heldBySplit(state, t.id));
+  return [...hits].sort((a, b) => (a.date === b.date ? state.txns.indexOf(b) - state.txns.indexOf(a) : a.date < b.date ? 1 : -1));
+}
+
+/** A short name for a payment ("NANDOS 1234 LONDON" -> "Nandos", "ASOS.COM" -> "Asos"); a text log keeps its own words. */
+export function payName(t: Txn): string | undefined {
+  if (isOwnLog(t)) return ownWords(t);
+  const name = titleCase(bankName(t)).replace(/\s+(?:Com|Co Uk|Co|Uk|Ltd|Limited|Plc|Stores?)$/i, '').trim();
+  return name && name !== 'Bank' ? name : undefined;
+}
+
 /** A recent payment that matches a label only ("split the taxi with Sam", "Jay owes me 25 for the gig"): exactly one, or null. */
 function byLabel(state: UserState, label: string, o: { now: Date; today: IsoDay }): Txn | null {
   const yesterday = addDays(o.today, -1);
-  const hits = state.txns.filter((t) => t.amount < 0 && (t.date === o.today || t.date === yesterday) && !heldBySplit(state, t.id) && t.type !== 'transfer_own'
+  const own = engineOwnIds(state, o.today);
+  const hits = state.txns.filter((t) => t.amount < 0 && (t.date === o.today || t.date === yesterday) && !heldBySplit(state, t.id) && t.type !== 'transfer_own' && !own.has(t.id)
     && shareWord(isOwnLog(t) ? ownWords(t) : bankName(t), label));
   return hits.length === 1 ? hits[0] : null;
 }
@@ -285,6 +419,54 @@ export function parseSplitFamily(raw: string): SplitSentence | null {
   return plain ? withNames(plain) : null;
 }
 
+// ---------------------------------------------------------------------------
+// Run 10 task 26.4 (PHOTO_WAIT_ENABLED=1): words first, photo second
+// ---------------------------------------------------------------------------
+
+/**
+ * How far back a split sentence still belongs to the photo that follows it ("split this with Jay", then the receipt photo). OWNER
+ * QUESTION (build default 60 seconds).
+ */
+export const PHOTO_CONTEXT_BACK_MS = 60_000;
+
+/** The photo wait (and 26.4) is on only when PHOTO_WAIT_ENABLED is exactly '1'. server/inbound.ts reads the same switch. */
+export function photoWaitOn(env: Env = process.env): boolean {
+  return env.PHOTO_WAIT_ENABLED === '1';
+}
+
+/**
+ * Task 26.4: a photo with no words arrives, and the person's text just before it (at most PHOTO_CONTEXT_BACK_MS earlier) was a split
+ * sentence that pointed back with no amount ("split this with Jay"), and Stash's answer to it is still an open question that saved nothing
+ * (a "Which one…?"/"How much…?" asked after that text, or a split read-back made from it). Then that question is retired and the text is
+ * returned, to be read as the photo's caption. Null (nothing changed) otherwise, and always with PHOTO_WAIT_ENABLED or SPLIT_ENABLED unset.
+ * FAIL-SAFE: nothing else is ever pulled forward, and a split already saved is never touched (it is not a waiting question).
+ */
+export function textBeforePhoto(state: UserState, now: Date, out?: { replaced?: { label?: string; totalMinor: Pence } }): string | null {
+  if (!photoWaitOn() || !splitOn()) return null;
+  const inbox = state.inbox ?? [];
+  // The photo itself is the newest inbound message (recorded with no words); the one before it is the text.
+  const last = inbox[inbox.length - 1];
+  const prev = last && last.text.trim() === '' ? inbox[inbox.length - 2] : undefined;
+  if (!prev || !prev.text.trim()) return null;
+  const age = now.getTime() - Date.parse(prev.at);
+  if (!(age >= 0 && age <= PHOTO_CONTEXT_BACK_MS)) return null;
+  const s = parseSplitWords(prev.text);
+  if (s?.kind !== 'new' || s.ref !== 'that' || s.totalMinor !== undefined) return null;
+  const ask = state.splitAsk;
+  if (ask && !ask.options && ask.at >= prev.at && now.getTime() - Date.parse(ask.at) <= SPLIT_ASK_MINUTES * 60_000) {
+    state.splitAsk = undefined;
+    return prev.text;
+  }
+  const flow = state.flow;
+  if (flow?.type === 'split' && flow.at >= prev.at && !flow.draft.owed) {
+    state.flow = undefined;
+    // Open item A4 (the harder case): the words alone were read back as another bill (the coffee just logged); the photo's reply says so.
+    if (out) out.replaced = { ...(flow.draft.label ? { label: flow.draft.label } : {}), totalMinor: flow.draft.totalMinor };
+    return prev.text;
+  }
+  return null;
+}
+
 /** Returns true when the text was a split sentence and has been answered. SPLIT_ENABLED unset: false at once. */
 /** How long a "Who is it with?" / "How much was it?" waits for its short answer. */
 export const SPLIT_ASK_MINUTES = 15;
@@ -292,17 +474,20 @@ export const SPLIT_ASK_MINUTES = 15;
 type SplitAsk = NonNullable<UserState['splitAsk']>;
 
 /** Asks for what the split still needs and remembers what it already has, so a short answer finishes it. */
-async function askForRest(state: UserState, known: Omit<SplitAsk, 'at'>, c: SplitTurnCtx): Promise<true> {
+async function askForRest(state: UserState, known: Omit<SplitAsk, 'at'>, c: SplitTurnCtx, options: copy.PayOption[] = []): Promise<true> {
   // A newer question retires an older read-back: a "yes" now answers this one, never saves the split asked about before.
   if (state.flow?.type === 'split') state.flow = undefined;
   state.splitAsk = { ...known, at: c.now.toISOString() };
   const currency = currencyOf(state);
-  const needsAmount = known.totalMinor === undefined && !(known.ref === 'that' && justLogged(state, c.now));
+  // (Live recheck R1: a spend logged before a receipt whose split was just declined is not "that", so the amount is still needed.)
+  const justAt = known.ref === 'that' ? justLoggedAt(state, c.now) : null;
+  const declinedAt = justAt && photoSplitOn() ? declinedReceiptAt(state, c.now) : undefined;
+  const needsAmount = known.totalMinor === undefined && !(justAt && !(declinedAt && justAt.at < declinedAt));
   const short = known.ways !== undefined && (known.names?.length ?? 0) + 1 < known.ways ? known.ways - 1 - (known.names?.length ?? 0) : 0;
   if (known.names?.length && short > 0) {
     await c.say('question', copy.askWhoElse(known.names, known.ways ?? 0));
   } else if (known.names?.length && needsAmount) {
-    await c.say('question', known.ref === 'that' && !known.label ? copy.whichAmount(known.names) : copy.askAmount(known.names, known.label));
+    await c.say('question', known.ref === 'that' && !known.label ? copy.whichAmount(known.names, options, currency) : copy.askAmount(known.names, known.label));
   }
   else await c.say('question', copy.askWho(known.totalMinor, currency, known.label));
   return true;
@@ -317,6 +502,12 @@ async function answerAsk(state: UserState, raw: string, c: SplitTurnCtx): Promis
   if (!ask) return null;
   state.splitAsk = undefined;
   if (c.now.getTime() - Date.parse(ask.at) > SPLIT_ASK_MINUTES * 60_000) return null;
+  // Run 10 task 26.2: "Which one do you want to split with Jay: Nando's £42 or Uber £12.40?" (only ever asked with PHOTO_SPLIT_ENABLED=1).
+  // FAIL-SAFE (a user's sentence): an answer that picks neither drops the question; the text is read as usual, nothing saved.
+  if (ask.options?.length && ask.names?.length) {
+    const opt = photoSplitOn() ? pickOption(ask.options, raw) : null;
+    return opt ? splitFromRow(state, ask.names, { ...opt, merchant: opt.label }, c) : null;
+  }
   const r = parseSplitReply(raw, parseSplitFamily);
   if (!r) return null;
   // "three ways" with one name so far: the next names are added ("Sam" after "Jay"); otherwise new names replace the old ones.
@@ -339,12 +530,17 @@ async function answerAsk(state: UserState, raw: string, c: SplitTurnCtx): Promis
   if (!names?.length || (totalMinor === undefined && !(ref === 'that' && justLogged(state, c.now)))) {
     return askForRest(state, { ...(names?.length ? { names } : {}), ...(totalMinor !== undefined ? { totalMinor } : {}), ...(label ? { label } : {}), ...(ref ? { ref } : {}) }, c);
   }
-  return startSplit(state, { kind: 'new', names, ...(totalMinor !== undefined ? { totalMinor } : {}), ...(label ? { label } : {}), ...(ref ? { ref } : {}) }, c);
+  // Terra round 7: the amount answers "Which one… like "£10" for eBay or "£3.59" for Tesco Extra": the one card payment of that amount
+  // is the bill (it is not asked about again as "already in your spending?").
+  const picked = ask.ref === 'that' && totalMinor !== undefined
+    ? recentCardSpends(state, { today: c.snap.today }).filter((t) => -t.amount === totalMinor) : [];
+  return startSplit(state, { kind: 'new', names, ...(totalMinor !== undefined ? { totalMinor } : {}), ...(label ? { label } : {}), ...(ref ? { ref } : {}) }, c,
+    picked.length === 1 ? picked[0] : undefined);
 }
 
 export async function splitTurn(state: UserState, raw: string, c: SplitTurnCtx): Promise<boolean> {
   if (!splitOn()) return false;
-  const s = parseSplitFamily(raw);
+  const s = parseSplitWords(raw); // (parseSplitFamily exactly, unless PHOTO_SPLIT_ENABLED=1)
   const reply = async (text: string) => { await c.say('reply', text); return true; };
   // A whole split sentence always wins; otherwise a short answer to Stash's own question finishes the waiting split.
   const before = state.splitAsk && c.now.getTime() - Date.parse(state.splitAsk.at) <= SPLIT_ASK_MINUTES * 60_000 ? state.splitAsk : undefined;
@@ -393,11 +589,188 @@ function refusal(r: SplitRefusal, o: { currency: CurrencyCode; name?: string; to
   }
 }
 
-async function startSplit(state: UserState, s: Extract<SplitSentence, { kind: 'new' | 'owed' }>, c: SplitTurnCtx): Promise<boolean> {
+/**
+ * Owner test, 16 Nov 2026: a receipt photo sent with "split this with Jay". The receipt was read and is not in the spending yet (its "Add
+ * this £36.30…?" question is replaced): the read-back splits the receipt's total, and its yes logs that total once and links the receipt
+ * to it. `lead` is the receipt line ("Got your Nando's receipt, 6 items."). Nothing is saved or logged without the yes.
+ */
+export async function splitFromReceipt(state: UserState, names: string[], r: { totalMinor: Pence; shop?: string; basketId: string; lead: string; day?: IsoDay }, c: SplitTurnCtx): Promise<boolean> {
+  const currency = currencyOf(state);
+  // (Run 10 task 26.1 passes no lead: the receipt's line was its own message before.)
+  const lead = r.lead ? `${r.lead} ` : '';
+  if (splitsToday(state, c.snap.today) >= splitsPerDay()) { await c.say('reply', `${lead}${copy.tooManyToday()}`); return true; }
+  const shares = splitEvenly(r.totalMinor, names, currency);
+  if ('refused' in shares) { await c.say('reply', `${lead}${refusal(shares.refused, { currency })}`); return true; }
+  const draft: SplitDraft = {
+    ...(r.shop ? { label: r.shop } : {}), currency, totalMinor: shares.totalMinor, ownShareMinor: shares.ownShareMinor, people: shares.people,
+    logOnYes: true, basketId: r.basketId, ...(r.day ? { day: r.day } : {}),
+  };
+  state.flow = { type: 'split', awaiting: 'confirm', draft, at: c.now.toISOString() };
+  await c.say('question', `${lead}${copy.readBack(draft)}`);
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Run 10 task 26 (PHOTO_SPLIT_ENABLED=1): splitting from a photo
+// ---------------------------------------------------------------------------
+
+const receiptShop = receiptShopShown;
+const canLogOnOf = (c: SplitTurnCtx) => c.canLogOn ?? ((day: IsoDay) => day === c.snap.today);
+
+/**
+ * The read-back of a split from a photo, with its one question. `link` null: a split that stands alone (no spend logged, none linked),
+ * from a day Stash does not add to; `note` (that day, or that the screen's other payments were not added) goes before the question.
+ * `day`: the bill's day when not today, so a spend the yes logs goes on it. `basketId`: the receipt the yes links to its spend.
+ */
+async function offerSplit(state: UserState, names: string[], o: {
+  totalMinor: Pence; label?: string; link: SpendLink | null; day?: IsoDay; basketId?: string; note?: string;
+}, c: SplitTurnCtx): Promise<true> {
+  const currency = currencyOf(state);
+  const reply = async (text: string): Promise<true> => { await c.say('reply', text); return true; };
+  if (splitsToday(state, c.snap.today) >= splitsPerDay()) return reply(copy.tooManyToday());
+  if (o.link && 'alreadySplit' in o.link) return reply(copy.alreadySplit());
+  const shares = splitEvenly(o.totalMinor, names, currency);
+  if ('refused' in shares) return reply(refusal(shares.refused, { currency }));
+  const link = o.link;
+  const logs = !!link && ('logOnYes' in link || 'askTxnId' in link); // a "no" to "Is this the £15.20 you logged…?" logs it too
+  const draft: SplitDraft = {
+    ...(o.label ? { label: o.label } : {}), currency, totalMinor: shares.totalMinor, ownShareMinor: shares.ownShareMinor, people: shares.people,
+    ...(link && 'spendTxnId' in link ? { spendTxnId: link.spendTxnId } : {}),
+    ...(link && 'logOnYes' in link ? { logOnYes: true as const } : {}),
+    ...(link && 'askTxnId' in link ? { askTxnId: link.askTxnId } : {}),
+    ...(o.basketId ? { basketId: o.basketId } : {}),
+    ...(logs && o.day && o.day !== c.snap.today ? { day: o.day } : {}),
+  };
+  state.flow = { type: 'split', awaiting: 'confirm', draft, at: c.now.toISOString() };
+  await c.say('question', copy.beforeQuestion(copy.readBack(draft, link && 'ask' in link ? link.ask : undefined), o.note));
+  return true;
+}
+
+/**
+ * Task 26.1: "split this with Jay" right after a receipt was read and not linked to a payment (justReadReceipt). Returns false when this
+ * receipt is left to the usual reading (its tax question is waiting).
+ *  1. "Add this £15.20…?" is waiting for it: that question is replaced by the split's read-back (splitFromReceipt); the yes logs the
+ *     total once and links the receipt.
+ *  2. "Is this the £15.20 taxi you told me about?" is waiting: the read-back asks the same thing ("Is this the £15.20 you logged for
+ *     taxi?"); yes splits that log and links the receipt to it (nothing new counted); no asks once more before logging a new spend.
+ *  3. No question waiting: a receipt from a day Stash adds to is linked as a typed split's bill is (linkFor: an existing payment is used
+ *     or asked about, else the yes logs it); an older one is a split that stands alone, and the read-back says its day is not added.
+ * FAIL-SAFE (money out): nothing is logged before the yes, and a payment already in Stash is used or asked about, never logged twice.
+ */
+async function receiptSplit(state: UserState, names: string[], basket: Basket, c: SplitTurnCtx, label?: string): Promise<boolean> {
+  const flow = state.flow;
+  if (flow?.type === 'receipt_log' && flow.tax) return false;
+  const shop = label ?? receiptShop(basket);
+  const total = basket.totalMinor!;
+  if (flow?.type === 'receipt_log' && flow.basketId === basket.id) {
+    state.flow = undefined;
+    const cash = flow.cashId ? state.txns.find((t) => t.id === flow.cashId) : undefined;
+    if (cash && !heldBySplit(state, cash.id) && (state.baskets ?? []).every((b) => b.txnId !== cash.id)) {
+      return offerSplit(state, names, { totalMinor: total, ...(shop ? { label: shop } : {}), link: { askTxnId: cash.id, ask: askAbout(cash) }, day: flow.day, basketId: basket.id }, c);
+    }
+    return splitFromReceipt(state, names, { totalMinor: flow.amountMinor, ...(shop ? { shop } : {}), basketId: basket.id, lead: '', ...(flow.day !== c.snap.today ? { day: flow.day } : {}) }, c);
+  }
+  if (canLogOnOf(c)(basket.day)) {
+    return offerSplit(state, names, { totalMinor: total, ...(shop ? { label: shop } : {}), link: linkFor(state, total, shop, { now: c.now, today: c.snap.today, fromPhoto: true }), day: basket.day, basketId: basket.id }, c);
+  }
+  return offerSplit(state, names, { totalMinor: total, ...(shop ? { label: shop } : {}), link: null, note: copy.notAddedDay('receipt', basket.day) }, c);
+}
+
+/** One payment from a screenshot (or a screenshot's flow): its day, amount, tidy label and the merchant as printed. */
+export type PhotoRow = { day: IsoDay; amountMinor: Pence; label: string; merchant?: string };
+
+/** Words of a name for matching ("Nando's" and "NANDOS" are the same word). */
+const looseWords = (s: string | undefined): string[] => (s ?? '').toLowerCase().replace(/['’]/g, '').split(/[^\p{L}]+/u).filter((w) => w.length >= 3);
+
+/**
+ * Task 26.2, a linked bank: the stored payment a screenshot row is. Same amount, within a day of the row, its name sharing a word with
+ * the row's merchant (or the same shop key), held by no split, and not a move the engine reads as their own (engineOwnIds). The nearest
+ * day; two equally near: not sure which, none (linkFor then asks about one, FAIL-SAFE: never logged twice).
+ */
+export function storedPaymentFor(state: UserState, row: PhotoRow, today: IsoDay): Txn | null {
+  const own = engineOwnIds(state, today);
+  const name = row.merchant ?? row.label;
+  const shop = formatShopKeyOf(name);
+  const main = shop ? mainShopKeyOf(shop) : null;
+  const hits = state.txns.filter((t) => t.amount === -row.amountMinor && Math.abs(diffDays(t.date, row.day)) <= 1 && t.type !== 'transfer_own' && !own.has(t.id)
+    && !heldBySplit(state, t.id)
+    && (looseWords(name).some((w) => looseWords(`${bankName(t)} ${t.description} ${t.counterparty ?? ''}`).includes(w)) || (!!main && shopKeyOf(t) === main)));
+  if (hits.length === 0) return null;
+  const gap = (t: Txn) => Math.abs(diffDays(t.date, row.day));
+  const best = Math.min(...hits.map(gap));
+  const nearest = hits.filter((t) => gap(t) === best);
+  return nearest.length === 1 ? nearest[0] : null;
+}
+
+/**
+ * Task 26.2: the split of one screenshot payment. A linked bank: the stored payment is used (nothing logged); none found, a typed split's
+ * linkFor (an existing payment used or asked about, else the yes logs it). No linked bank: linkFor too. A row from a day Stash does not add
+ * to is a split that stands alone, and the read-back says so. `note`: a line for before the question (the other payments not added).
+ */
+export async function splitFromRow(state: UserState, names: string[], row: PhotoRow, c: SplitTurnCtx, o: { note?: string } = {}): Promise<true> {
+  const today = c.snap.today;
+  const canLog = canLogOnOf(c)(row.day);
+  const stored = state.bank ? storedPaymentFor(state, row, today) : null;
+  const link: SpendLink | null = stored ? { spendTxnId: stored.id }
+    : !canLog ? null
+      // Review of 89788beb (finding 1): with or without a linked bank, a payment already in Stash (a typed "spent £42 at Nando's", the
+      // same screenshot added on "Add it?") is used or asked about, never logged a second time (FAIL-SAFE: a double count is unsafe).
+      : linkFor(state, row.amountMinor, row.label, { now: c.now, today, fromPhoto: true });
+  const note = [o.note, link ? undefined : copy.notAddedDay('payment', row.day)].filter(Boolean).join(' ') || undefined;
+  return offerSplit(state, names, { totalMinor: row.amountMinor, label: row.label, link, day: row.day, ...(note ? { note } : {}) }, c);
+}
+
+/** Task 26.2: "Which one do you want to split with Jay: Nando's £42 or Uber £12.40?". The short answer is read by answerAsk (pickOption). */
+export async function askWhichRow(state: UserState, names: string[], options: PhotoRow[], c: SplitTurnCtx): Promise<true> {
+  if (state.flow?.type === 'split') state.flow = undefined;
+  const kept = options.slice(0, 2).map((r) => ({ amountMinor: r.amountMinor, label: r.label, day: r.day }));
+  state.splitAsk = { names, options: kept, at: c.now.toISOString() };
+  await c.say('question', copy.whichRow(names, kept, currencyOf(state)));
+  return true;
+}
+
+const FIRST = /^(?:the\s+)?(?:first|1st|top)(?:\s+one)?$|^1$/;
+const SECOND = /^(?:the\s+)?(?:second|2nd|other|last|bottom)(?:\s+one)?$|^2$/;
+
+/**
+ * The answer to "Which one…: Nando's £42 or Uber £12.40?": "the first one" / "2", an amount ("£42", "42"), or a word of the name
+ * ("Nando's"). Exactly one option, or null. Pure.
+ */
+export function pickOption<T extends { amountMinor: Pence; label: string }>(options: readonly T[], raw: string): T | null {
+  const t = normaliseText(raw).replace(/[.!?]+$/g, '').trim();
+  if (FIRST.test(t)) return options[0] ?? null;
+  if (SECOND.test(t)) return options[1] ?? null;
+  const amount = parseSplitReply(raw)?.totalMinor ?? splitLikeAmount(raw);
+  if (amount !== undefined) {
+    const hits = options.filter((o) => o.amountMinor === amount);
+    if (hits.length === 1) return hits[0];
+  }
+  const named = options.filter((o) => looseWords(o.label).some((w) => looseWords(raw).includes(w)));
+  return named.length === 1 ? named[0] : null;
+}
+
+/**
+ * Task 26.2 late context: "I read 6 payments… Add them?" (flow 'screenshot', no linked bank) is waiting and the split words come now
+ * ("split the Nando's with Jay"): the payment is picked from those rows by the same rules as a caption (an amount, a word of the name,
+ * the only one), strictly (a name on no row is another bill: null, read as before). The "Add them?" question is replaced.
+ */
+async function screenshotFlowSplit(state: UserState, s: Extract<SplitSentence, { kind: 'new' }>, c: SplitTurnCtx): Promise<boolean | null> {
+  const flow = state.flow;
+  if (flow?.type !== 'screenshot' || !recent(flow.at, c.now)) return null;
+  const cands: SplitCandidate[] = flow.rows.map((r) => ({ day: r.day, amountMinor: r.amountMinor, label: r.label, merchant: r.label }));
+  const label = s.label && !LAST_WORDS.test(s.label.trim()) ? s.label : undefined;
+  const pick = pickFromCandidates(cands, { ...(s.totalMinor !== undefined ? { totalMinor: s.totalMinor } : {}), ...(label ? { label } : {}) }, { strict: true });
+  if (pick.kind === 'no_match') return null;
+  state.flow = undefined;
+  if (pick.kind === 'ask') return askWhichRow(state, s.names, pick.options, c);
+  return splitFromRow(state, s.names, pick.row, c, pick.others > 0 ? { note: SCREEN_OTHERS_LINE } : {});
+}
+
+async function startSplit(state: UserState, s: Extract<SplitSentence, { kind: 'new' | 'owed' }>, c: SplitTurnCtx, pick?: Txn): Promise<boolean> {
   const today = c.snap.today;
   const currency = currencyOf(state);
   const reply = async (text: string) => { await c.say('reply', text); return true; };
-  if (splitsToday(state, today) >= SPLITS_PER_DAY) return reply(copy.tooManyToday());
+  if (splitsToday(state, today) >= splitsPerDay()) return reply(copy.tooManyToday());
 
   let shares: SplitShares | { refused: SplitRefusal };
   let link: SpendLink | null = null;
@@ -410,21 +783,57 @@ async function startSplit(state: UserState, s: Extract<SplitSentence, { kind: 'n
     if ('refused' in shares) return reply(refusal(shares.refused, { currency, name: s.name, totalMinor: paidFor ? -paidFor.amount : s.amountMinor }));
   } else {
     let total = s.totalMinor;
+    // Run 10 task 26.2 (PHOTO_SPLIT_ENABLED=1): the screenshot's "Add them?" is waiting: its rows come first.
+    if (photoSplitOn()) { const done = await screenshotFlowSplit(state, s, c); if (done !== null) return done; }
     if (total === undefined) {
-      const txn = s.ref === 'that' ? justLogged(state, c.now) : label ? byLabel(state, label, { now: c.now, today }) : null;
-      if (!txn) return askForRest(state, { names: s.names, ...(label ? { label } : {}), ...(s.ref ? { ref: s.ref } : {}) }, c);
+      const pointsBack = s.ref === 'that' || (!!label && LAST_WORDS.test(label.trim()));
+      if (pointsBack && label && LAST_WORDS.test(label.trim())) label = undefined;
+      const older = pointsBack && !c.photoUnread; // "this" with an unreadable photo is that photo, never an older payment
+      const justAt = older ? justLoggedAt(state, c.now) : null;
+      // Run 10 task 26.1 (PHOTO_SPLIT_ENABLED=1, finding A1): a receipt read and not yet linked, newer than any spend just logged, is "this".
+      if (older && photoSplitOn()) {
+        const receipt = justReadReceipt(state, c.now, { skipDeclined: true });
+        if (receipt && (!justAt || receipt.at > justAt.at) && (await receiptSplit(state, s.names, receipt, c, label))) return true;
+      }
+      // Live test O5 (16 Nov): after "no" to a receipt's split, "split this with Alex" is a new bill (its photo is on the way), never a
+      // spend logged BEFORE that receipt (the £3 tea): nothing older than the declined receipt is "this"; the amount is asked.
+      const declinedAt = older && photoSplitOn() ? declinedReceiptAt(state, c.now) : undefined;
+      const pastDecline = (at: string | undefined) => !!declinedAt && (!at || at < declinedAt);
+      const just = justAt && !pastDecline(justAt.at) ? justAt.txn : null;
+      const recentOnes = older && !just && !declinedAt ? recentCardSpends(state, { today }) : [];
+      const txn = just ?? (recentOnes.length === 1 ? recentOnes[0] : null) ?? (!pointsBack && label ? byLabel(state, label, { now: c.now, today }) : null);
+      if (!txn) {
+        const options = recentOnes.slice(0, 2).map((t) => ({ amountMinor: -t.amount, name: payName(t) }));
+        return askForRest(state, { names: s.names, ...(label ? { label } : {}), ...(older ? { ref: 'that' as const } : {}) }, c, options);
+      }
       if (heldBySplit(state, txn.id)) return reply(copy.alreadySplit());
       total = -txn.amount;
       link = { spendTxnId: txn.id };
+      // A receipt's shop name as printed ("Tesco"), not the log's lower-case words ("for the tesco"; owner test, 16 Nov 2026).
+      const kept = (state.baskets ?? []).find((b) => b.txnId === txn.id);
+      const shopName = kept ? receiptShop(kept) : undefined; // (never 'Shop', the name kept for a receipt with none: open item A1)
+      if (!label && shopName) label = shopName;
       if (!label && isOwnLog(txn)) label = ownWords(txn);
+      if (!label && !just) label = payName(txn);
+    }
+    // Run 10 task 26.1 (PHOTO_SPLIT_ENABLED=1): "split the £36.30 with Jay" with that receipt just read: the receipt is the bill.
+    if (!link && s.totalMinor !== undefined && photoSplitOn()) {
+      const receipt = justReadReceipt(state, c.now);
+      if (receipt && receipt.totalMinor === total && (await receiptSplit(state, s.names, receipt, c, label))) return true;
+    }
+    if (!link && pick && -pick.amount === total && !heldBySplit(state, pick.id)) {
+      link = { spendTxnId: pick.id };
+      if (!label) label = payName(pick);
     }
     shares = splitEvenly(total, s.names, currency);
     if ('refused' in shares) return reply(refusal(shares.refused, { currency }));
     if (!link) link = linkFor(state, total, label, { now: c.now, today });
+    if ('alreadySplit' in link) return reply(copy.alreadySplit());
   }
 
   const draft: SplitDraft = {
     ...(label ? { label } : {}), currency, totalMinor: shares.totalMinor, ownShareMinor: shares.ownShareMinor, people: shares.people,
+    ...(s.kind === 'owed' ? { owed: true as const } : {}),
     ...(link && 'spendTxnId' in link ? { spendTxnId: link.spendTxnId } : {}),
     ...(link && 'logOnYes' in link ? { logOnYes: true as const } : {}),
     ...(link && 'askTxnId' in link ? { askTxnId: link.askTxnId } : {}),
@@ -439,7 +848,10 @@ async function startSplit(state: UserState, s: Extract<SplitSentence, { kind: 'n
 // ---------------------------------------------------------------------------
 
 export type SplitAnswer = 'yes' | 'no' | 'cancel';
-export type SplitPlan = { kind: 'say'; text: string } | {
+export type SplitPlan = { kind: 'say'; text: string }
+  /** "No" to "Is this the £18 Nando's payment…?": nothing saved yet; asked once more before a new spend is logged (owner, 15 Nov). */
+  | { kind: 'ask_log'; draft: SplitDraft; text: string }
+  | {
   kind: 'save'; log: boolean; spendTxnId?: string;
   /** The person just said the new spend is NOT this payment: the same-payment check of that one log does not ask about it again. */
   notSameAs?: string;
@@ -451,22 +863,28 @@ export type SplitPlan = { kind: 'say'; text: string } | {
  * user's sentence). The day's limit is checked again (two read-backs can be open in a row).
  */
 export function splitAnswer(state: UserState, draft: SplitDraft, answer: SplitAnswer, o: { today: IsoDay }): SplitPlan {
-  if (answer === 'cancel' || (answer === 'no' && !draft.askTxnId)) return { kind: 'say', text: copy.notSaved() };
-  if (splitsToday(state, o.today) >= SPLITS_PER_DAY) return { kind: 'say', text: copy.tooManyToday() };
+  if (answer === 'cancel' || (answer === 'no' && !draft.askTxnId)) return { kind: 'say', text: copy.notSaved(draft.owed === true) };
+  if (splitsToday(state, o.today) >= splitsPerDay()) return { kind: 'say', text: copy.tooManyToday() };
   if (draft.askTxnId) {
     const there = state.txns.some((t) => t.id === draft.askTxnId);
     // Yes to a payment another split holds: it is that bill, already split; nothing saved, nothing logged.
     if (answer === 'yes' && there && heldBySplit(state, draft.askTxnId)) return { kind: 'say', text: copy.alreadySplit() };
     if (answer === 'yes' && there) return { kind: 'save', log: false, spendTxnId: draft.askTxnId };
-    // No (or the payment has gone since): a new spend, counted.
-    return { kind: 'save', log: true, ...(answer === 'no' && there ? { notSameAs: draft.askTxnId } : {}) };
+    // No: not that payment. Nothing is logged or saved without a second yes ("Add £18 for pizza to your spending and save the split?").
+    if (answer === 'no') {
+      const { askTxnId, ...rest } = draft;
+      const next: SplitDraft = { ...rest, logOnYes: true, ...(there ? { notSameAs: askTxnId } : {}) };
+      return { kind: 'ask_log', draft: next, text: copy.logInstead(next) };
+    }
+    // The payment has gone since: a new spend, counted.
+    return { kind: 'save', log: true };
   }
   if (draft.spendTxnId) {
     // The payment went (undone, or another split took it) while the question waited: say so, nothing saved.
     if (!state.txns.some((t) => t.id === draft.spendTxnId) || heldBySplit(state, draft.spendTxnId)) return { kind: 'say', text: copy.whichSpend() };
     return { kind: 'save', log: false, spendTxnId: draft.spendTxnId };
   }
-  return { kind: 'save', log: draft.logOnYes === true };
+  return { kind: 'save', log: draft.logOnYes === true, ...(draft.notSameAs ? { notSameAs: draft.notSameAs } : {}) };
 }
 
 let seq = 0;

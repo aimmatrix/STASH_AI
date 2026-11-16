@@ -1,9 +1,10 @@
 // Words for splitting a bill in the chat (task 11.1). Every figure comes from the engine (src/engine/split.ts) and is shown to the
 // penny (pageAmount: people type these amounts into a bank app, so "£33" for £33.33 would be wrong). One '?' at most per message;
 // kind, plain words (copy/format.ts checkMessage holds both). Names are first names only, as the person typed them.
-import type { CurrencyCode, Pence } from '../types';
+import type { CurrencyCode, IsoDay, Pence } from '../types';
+import { formatDayShort } from '../clock';
 import { pageAmount } from '../split/page';
-import { SPLIT_MAX_MINOR, SPLIT_MAX_PEOPLE, SPLITS_PER_DAY } from '../engine/split';
+import { SPLIT_MAX_MINOR, SPLIT_MAX_PEOPLE, splitsPerDay } from '../engine/split';
 
 const amt = (p: Pence, currency: CurrencyCode): string => pageAmount(p, currency);
 const cap = (s: string): string => (s ? s.charAt(0).toLocaleUpperCase('en-GB') + s.slice(1) : s);
@@ -16,7 +17,8 @@ export function nameList(names: string[]): string {
 
 /** Things said without "the" ("for dinner", "for drinks"); anything else gets it ("for the gig", "for the taxi"). */
 const NO_ARTICLE = /^(?:dinner|lunch|breakfast|brunch|supper|tea|drinks|food|coffee|coffees|takeaway|groceries|shopping|petrol|fuel|rent|bills)$/;
-const forLabel = (label?: string): string => (!label ? '' : NO_ARTICLE.test(label.toLowerCase()) ? ` for ${label}` : ` for the ${label}`);
+// A shop's own name ("Nandos", from the bank payment) takes no article: "for Nandos", not "for the Nandos".
+const forLabel = (label?: string): string => (!label ? '' : NO_ARTICLE.test(label.toLowerCase()) || /^\p{Lu}/u.test(label) ? ` for ${label}` : ` for the ${label}`);
 
 /** Every person owes the same (always so for an even split: the odd penny is the person's own). */
 function sameShare(people: { owedMinor: Pence }[]): Pence | null {
@@ -76,7 +78,14 @@ export function forwardText(d: { label?: string; people: { owedMinor: Pence }[];
 /** PAYEE_HOOK default (task 11.2 replaces it with its one question): no confirmed payee details yet. */
 export const PAYEE_NOT_YET = "The page doesn't show how to pay you yet.";
 
-export function notSaved(): string {
+/** "No" to "Is this the £18 … payment already in your spending?": one more yes before a new spend is logged and the split saved. */
+export function logInstead(d: { label?: string; totalMinor: Pence; currency: CurrencyCode }): string {
+  return `OK, not that one. Add ${amt(d.totalMinor, d.currency)}${forLabel(d.label)} to your spending and save the split?`;
+}
+
+export function notSaved(owed = false): string {
+  // "Jay owes me £20" is not a split: "I haven't split it" read oddly there (owner test, 16 Nov 2026).
+  if (owed) return "OK, I haven't saved it.";
   return "OK, I haven't split it. Nothing's saved.";
 }
 
@@ -106,7 +115,13 @@ export function waysClash(ways: number, names: string[]): string {
 }
 
 /** "split that with Jay" with no spend just logged: which one, by its amount. */
-export function whichAmount(names: string[]): string {
+export type PayOption = { amountMinor: Pence; name?: string };
+export function whichAmount(names: string[], options: PayOption[] = [], currency?: CurrencyCode): string {
+  const named = currency ? options.filter((o) => o.name) : [];
+  if (named.length >= 2) {
+    const [a, b] = named.map((o) => `"${amt(o.amountMinor, currency!)}" for ${o.name}`);
+    return `Which one do you want to split with ${nameList(names)}? Just say the amount, like ${a} or ${b}.`;
+  }
   return `Which one do you want to split with ${nameList(names)}? Just say the amount, like "£60".`;
 }
 
@@ -124,7 +139,7 @@ export function alreadySplit(): string {
 }
 
 export function tooManyToday(): string {
-  return `That's ${SPLITS_PER_DAY} splits today, the most I save in a day. Try again tomorrow.`;
+  return `That's ${splitsPerDay()} splits today, the most I save in a day. Try again tomorrow.`;
 }
 
 export function tooManyPeople(): string {
@@ -184,7 +199,7 @@ export function paidWhich(i: { name: string; labels: string[] }): string {
 const splitName = (label?: string): string => (label ? `the ${label} split` : 'the split');
 
 export function cancelled(label?: string): string {
-  return `Cancelled ${splitName(label)}. Its page won't work any more.`;
+  return `Cancelled ${splitName(label)}. Its page won't work any more, and the payment stays in your spending.`;
 }
 
 export function cancelNone(): string {
@@ -217,4 +232,27 @@ export function splitChangeName(kind: 'split_new' | 'split_paid' | 'split_cancel
   const who = (name ?? '').toLowerCase();
   if (kind === 'split_paid') return { what: `${name}'s payment${forLabel(label || undefined)}`, say: `undo ${name}'s payment`, text: `${who} ${who}'s payment paid ${label}` };
   return { what: `cancelling ${s}`, say: `undo cancelling ${s}`, text: `${label} split cancel cancelling` };
+}
+
+// ---- run 10 task 26 (PHOTO_SPLIT_ENABLED=1): splitting from a photo -----------------------------------------------------------------
+
+/**
+ * A split of a receipt or a screenshot payment from a day Stash does not add spending to: saved as a split that stands alone, and the
+ * read-back says so (no question of its own: the read-back's question stays the one question).
+ */
+export function notAddedDay(what: 'receipt' | 'payment', day: IsoDay): string {
+  return `That ${what} is from ${formatDayShort(day)}, so I won't add it to your spending.`;
+}
+
+/** Several payments on a screenshot and nothing in the words picks one: "Which one do you want to split with Jay: Nando's £42 or Uber £12.40?" */
+export function whichRow(names: string[], options: { amountMinor: Pence; label: string }[], currency: CurrencyCode): string {
+  const named = options.slice(0, 2).map((o) => `${o.label} ${amt(o.amountMinor, currency)}`);
+  return `Which one do you want to split with ${nameList(names)}: ${named.join(' or ')}?`;
+}
+
+/** Puts a plain line into a read-back before its closing question, so the question stays the last thing said. */
+export function beforeQuestion(text: string, line: string | undefined): string {
+  if (!line) return text;
+  const cut = text.lastIndexOf('. ');
+  return cut < 0 ? `${line} ${text}` : `${text.slice(0, cut + 1)} ${line} ${text.slice(cut + 2)}`;
 }

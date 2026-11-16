@@ -100,7 +100,7 @@ describe('the request page: what it shows', () => {
     const r = await app.inject({ method: 'GET', url: `/s/${s.splits![0].token}` });
     expect(r.statusCode).toBe(200);
     expect(r.body).toContain('<h1>Dinner</h1>');
-    expect(r.body).toContain('From Sam.');
+    expect(r.body).toContain('Sam asked you to split');
     expect(r.body).toContain('Jay');
     expect(r.body).toContain('Priya');
     expect(r.body).toContain('£20');
@@ -118,7 +118,7 @@ describe('the request page: what it shows', () => {
     const token = s.splits![0].token;
     const r = await app.inject({ method: 'GET', url: `/s/${token}/STASH-AB2C` });
     expect(r.statusCode).toBe(200);
-    expect(r.body).toContain('Jay, you owe £20');
+    expect(r.body).toContain('Jay, you owe</span> <span class="owe-amount">£20</span>');
     expect(r.body).toContain('Sam Carter'); // typed as the account name: shown
     expect(r.body).toContain('04-00-04');
     expect(r.body).toContain('data-copy="040004"');
@@ -226,7 +226,10 @@ describe('the request page: what it shows', () => {
       const r = await app.inject({ method: 'GET', url });
       expect(r.headers['x-robots-tag']).toBe('noindex, nofollow');
       expect(r.headers['cache-control']).toBe('no-store');
-      expect(r.headers['referrer-policy']).toBe('no-referrer');
+      // A native form POST needs its own Origin; external pay links still get no referrer.
+      expect(r.headers['referrer-policy']).toBe('same-origin');
+      expect(r.body).toContain('<meta name="referrer" content="same-origin">');
+      expect(r.body).not.toContain('content="no-referrer"');
       expect(String(r.headers['content-security-policy'])).toContain("script-src 'self'");
       expect(String(r.headers['content-security-policy'])).toContain("frame-ancestors 'none'");
       expect(r.body).toContain('<meta name="robots" content="noindex,nofollow">');
@@ -315,7 +318,9 @@ describe('"I\'ve paid"', () => {
     expect(seen).toEqual(['sp_1:STASH-AB2C']);
 
     const page = await app.inject({ method: 'GET', url: `/s/${token}/STASH-AB2C` });
-    expect(page.body).toContain('Thanks. Sam will check it has arrived.');
+    expect(page.body).toContain('Thanks, Jay');
+    expect(page.body).toContain('Sam will check it has arrived.');
+    expect(page.body).toContain('<details class="again">'); // the details stay one tap away
     expect(page.body).not.toContain('class="btn"');
     const list = await app.inject({ method: 'GET', url: `/s/${token}` });
     expect(list.body).toContain('Marked as paid');
@@ -331,10 +336,10 @@ describe('"I\'ve paid"', () => {
     expect((await tap(app, token, 'STASH-AB2C')).statusCode).toBe(303);
     expect(store.require('u_sam').splits![0].people[0].status).toBe('paid'); // never turned back into 'claimed'
     const priya = await app.inject({ method: 'GET', url: `/s/${token}/STASH-DE3F` });
-    expect(priya.body).toContain('Priya, you owe £10');
+    expect(priya.body).toContain('Priya, you owe</span> <span class="owe-amount">£10</span>');
     expect(priya.body).toContain('already paid £10 of £20');
     const list = await app.inject({ method: 'GET', url: `/s/${token}` });
-    expect(list.body).toMatch(/Jay<\/span><span class="row-state">Paid<\/span><\/div>/); // a paid row is not a link
+    expect(list.body).toMatch(/Jay<\/span><span class="row-state"><svg[^>]*>.*?<\/svg>Paid<\/span><\/div>/); // a paid row is not a link
   });
 
   it('refuses a tap from another site, or without this token in the body, and changes nothing', async () => {

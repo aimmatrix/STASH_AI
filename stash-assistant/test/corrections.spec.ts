@@ -620,7 +620,7 @@ describe('with a flow or a question open', () => {
 // Rework round 1
 // ---------------------------------------------------------------------------
 
-const NAMES_LUNCH = 'Do you mean the £12 on lunch? Say "undo the £12 on lunch".';
+const NAMES_LUNCH = 'Do you mean the £12 on lunch? Reply yes, or say \"undo the £12 on lunch".';
 
 describe('"that\'s wrong" is only a correction on its own or with a fix', () => {
   it.each(["that's wrong of him", "it's wrong to spend so much"])('"%s" is not a correction and the lunch stays', async (s) => {
@@ -902,7 +902,7 @@ describe('"<name> goal" names a goal that was started, never a top-up', () => {
     await w.say('put £20 in holiday');
     expect(await w.one('undo the holiday goal')).toMatch(/^You've put money in Holiday since/);
     expect(w.state.goals).toHaveLength(1);
-    expect(await w.one('undo the one before')).toBe('Do you mean your Holiday goal? Say "undo the Holiday goal".'); // (something was said since)
+    expect(await w.one('undo the one before')).toBe('Do you mean your Holiday goal? Reply yes, or say \"undo the Holiday goal".'); // (something was said since)
     expect(w.state.goals).toHaveLength(1);
     await w.say('undo the £20 in holiday');
     expect(await w.one('undo the holiday goal')).toMatch(/^Removed your .* goal\./);
@@ -963,5 +963,32 @@ describe('"that\'s wrong" then an amount correction', () => {
     w.clock.advanceMinutes(OPEN_QUESTION_MS / 60_000 + 1);
     expect(await w.one('it was £15')).toBe('Okay, the £12 on lunch stays removed.');
     expect(w.cash()).toHaveLength(0);
+  });
+});
+
+describe('owner test, 16 Nov 2026: a yes to "Do you mean the £12 on lunch?" undoes it', () => {
+  it('yes removes that one spend; no leaves it; anything else is read as usual', async () => {
+    const yes = await world();
+    await yes.say('I spent £12 on lunch');
+    await yes.say('what can I spend today?');
+    expect(await yes.one('undo')).toBe('Do you mean the £12 on lunch? Reply yes, or say "undo the £12 on lunch".');
+    expect(yes.cash()).toHaveLength(1);
+    expect(await yes.one('yes')).toMatch(/^Removed: £12 on lunch\./);
+    expect(yes.cash()).toHaveLength(0);
+
+    const no = await world();
+    await no.say('I spent £12 on lunch');
+    await no.say('what can I spend today?');
+    await no.say('undo');
+    expect(await no.one('no')).toBe("OK, I've left it as it is.");
+    expect(no.cash()).toHaveLength(1);
+    expect(no.state.flow).toBeUndefined();
+
+    const other = await world();
+    await other.say('I spent £12 on lunch');
+    await other.say('what can I spend today?');
+    await other.say('undo');
+    await other.say('I spent £3 on coffee');
+    expect(other.cash()).toHaveLength(2);
   });
 });

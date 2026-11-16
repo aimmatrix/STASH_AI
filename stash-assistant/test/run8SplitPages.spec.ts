@@ -272,7 +272,7 @@ describe('141/162: in the chat', () => {
     expect(view.payee).toBeNull(); // not shown
 
     expect(texts(await w.say('A KHAN 40-11-62 12344821'))).toEqual(['Got it: A KHAN, account ending 4821. Put it on your split pages?']);
-    expect(texts(await w.say('yes'))).toEqual(['Saved. Your split pages now show your account ending 4821.']);
+    expect(texts(await w.say('yes'))).toEqual(['Saved. Your split pages now show your account ending 4821. Send your Monzo or PayPal pay link too and I\'ll add a pay button.']);
     expect(w.s().payee).toMatchObject({ kind: 'gb_bank', accountName: 'A KHAN', accountNumber: '12344821' });
     expect(w.s().asked!.find((e) => e.key === PAYEE_BANK_ASK_KEY)?.outcome).toBe('answered');
     // Now usable: the next split asks nothing.

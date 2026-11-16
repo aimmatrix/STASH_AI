@@ -8,12 +8,13 @@
 // Each step waits for their reply, so it reads as a conversation, never a burst: at most TWO messages from Stash in a row before
 // they can reply, each at most two short sentences (test/onboardingTrim.spec.ts holds the measure).
 // Every figure comes from the engine; copy/linking.ts holds the words.
-import type { Channel, CountryCode, Deps, IsoDay, Obligation, OutboundKind, Pence, Profile, Txn, UserState } from '../types';
+import type { BankSync, Channel, CountryCode, Deps, IsoDay, Obligation, OutboundKind, Pence, Profile, Txn, UserState } from '../types';
 import * as copy from '../copy/messages';
 import * as lc from '../copy/linking';
 import { longDay } from '../copy/billing';
 import { founderIntro } from '../billing/founders';
 import { bankStateFrom } from '../bank/state';
+import { banksOf, multiBankOn, newBankId } from '../bank/banks';
 import { mergeFetched } from '../bank/sync';
 import { COUNTRIES, countryFromPhone, parseCountryReply, syncTimeZone, timeZoneFor } from '../bank/countries';
 import type { LinkedBank } from '../bank/types';
@@ -92,8 +93,7 @@ export function linkExpired(state: UserState, now: Date): boolean {
  * The link in the one re-link text (/link/<token>): valid until it is used or RELINK_TTL_MS passes. Making the text
  * replaces a token that is expired or nearly so, so the link in it always works.
  */
-export function relinkUrl(deps: Deps, state: UserState): string {
-  const bank = state.bank;
+export function relinkUrl(deps: Deps, state: UserState, bank: BankSync | undefined = state.bank): string {
   if (bank) {
     const now = deps.clock.now();
     if (!bank.relinkToken || tokenNeedsRenewal(bank.relinkTokenAt, RELINK_TTL_MS, RELINK_MIN_LIFE_MS, now)) {
@@ -106,12 +106,41 @@ export function relinkUrl(deps: Deps, state: UserState): string {
 }
 
 /** The one re-link text: the bank link ended, or (linked before live sync existed) link once more. */
-export function relinkMessage(deps: Deps, state: UserState): string {
-  const url = relinkUrl(deps, state);
+export function relinkMessage(deps: Deps, state: UserState, bank: BankSync | undefined = state.bank): string {
+  const url = relinkUrl(deps, state, bank);
   // Run 8 task 18.1 (BANK_REQUIRED=1 only; unset, null and the text is as before): the grace line, the locked line, or the re-approval ask.
-  const required = bankRequiredRelinkText(state, deps.clock.now(), url);
+  const required = bankRequiredRelinkText(state, deps.clock.now(), url, process.env, bank);
   if (required) return required;
-  return state.bank?.relinkReason === 'upgrade' ? lc.relinkUpgrade(url) : lc.relinkAsk(url);
+  return bank?.relinkReason === 'upgrade' ? lc.relinkUpgrade(url) : lc.relinkAsk(url);
+}
+
+/**
+ * Run 9 task 21.1: the bank record a re-link link belongs to. With MULTI_BANK_ENABLED unset that is state.bank (as before); with it, any
+ * of their banks whose consent ended (or whose re-approval was asked) and whose live token this is.
+ */
+export function bankByRelinkToken(state: UserState, token: string, now: Date): BankSync | undefined {
+  const t = cleanToken(token);
+  if (!t) return undefined;
+  const candidates = multiBankOn() ? banksOf(state) : state.bank ? [state.bank] : [];
+  return candidates.find((b) => (b.status === 'needs_relink' || reapproving(b)) && b.relinkToken === t && tokenLive(b.relinkTokenAt, RELINK_TTL_MS, now));
+}
+
+/**
+ * Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): the "add a bank" link page (/link/<token>). A fresh token every time it is asked for
+ * (the older page stops working), valid for LINK_TTL_MS and used once (server/linkRoutes.ts claims it before the bank is asked).
+ */
+export function addBankUrl(deps: Deps, state: UserState): string {
+  state.addBank = { token: newToken(), at: deps.clock.now().toISOString() };
+  return linkUrl(deps, state.addBank.token);
+}
+
+/** Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): the user whose "add a bank" page this is (an exact match, not expired). */
+export function findByAddToken(deps: Deps, token: string): UserState | undefined {
+  if (!multiBankOn()) return undefined;
+  const t = cleanToken(token);
+  if (!t) return undefined;
+  const now = deps.clock.now();
+  return deps.store.list().find((u) => u.addBank?.token === t && tokenLive(u.addBank.at, LINK_TTL_MS, now));
 }
 
 /** The user whose bank consent ended and whose re-link link this is (an exact match, not expired). */
@@ -120,6 +149,8 @@ export function findByRelinkToken(deps: Deps, token: string): UserState | undefi
   if (!t) return undefined;
   const now = deps.clock.now();
   // Run 8 task 18.1: with BANK_REQUIRED=1 also a re-approval asked before the provider's end date, on a link that still works.
+  // Run 9 task 21.1 (MULTI_BANK_ENABLED=1): any of their banks (bankByRelinkToken); unset, state.bank as before.
+  if (multiBankOn()) return deps.store.list().find((u) => bankByRelinkToken(u, t, now) !== undefined);
   return deps.store.list().find((u) => (u.bank?.status === 'needs_relink' || reapproving(u.bank)) && u.bank!.relinkToken === t && tokenLive(u.bank!.relinkTokenAt, RELINK_TTL_MS, now));
 }
 
@@ -397,6 +428,8 @@ export async function completeLink(deps: Deps, state: UserState, linked: LinkedB
   state.txns = [...txns, ...cash];
   // A real bank (not the demo): keep what the daily sync needs, with the credential sealed (bank/state.ts).
   const bank = bankStateFrom(linked, { vault: deps.bank?.vault, userId, today, now, log: deps.log });
+  // Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only; unset, the record is exactly as before): the record's id, the bank's name and the link time.
+  if (bank && multiBankOn()) Object.assign(bank, { id: newBankId(), institution: linked.institution, linkedAt: now.toISOString() });
   if (bank) state.bank = bank;
   else delete state.bank;
   deps.store.put(state);

@@ -36,8 +36,10 @@ export const SPLIT_HEADERS: Record<string, string> = {
   'Content-Type': 'text/html; charset=utf-8',
   'Cache-Control': 'no-store',
   'X-Robots-Tag': 'noindex, nofollow',
-  // The token is in the URL: a tap on a pay link must not carry it to the pay app's site.
-  'Referrer-Policy': 'no-referrer',
+  // Never send the token to a pay app or another site. Keep same-origin form
+  // navigation intact: no-referrer makes browsers send Origin: null on POST,
+  // which our cross-origin check must reject (including the real "I've paid" form).
+  'Referrer-Policy': 'same-origin',
   'X-Content-Type-Options': 'nosniff',
   // Our own script and styles only: no third-party script, no inline script, nothing may frame it.
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
@@ -82,6 +84,8 @@ export function registerSplitRoutes(app: FastifyInstance, o: SplitRoutesOptions)
   const log = o.log ?? (() => {});
   const byIp = createRateLimiter({ ...SPLIT_PAGE_PER_IP, now: o.now ?? Date.now });
   const ownOrigin = originOf(o.baseUrl);
+  // The forwarding site's origin (SPLIT_LINK_BASE_URL): a form on the page people opened there posts from it.
+  const linkOrigin = o.env?.SPLIT_LINK_BASE_URL?.trim() ? originOf(o.env.SPLIT_LINK_BASE_URL.trim()) : null;
   const gone = (reply: FastifyReply) => send(reply, 404, renderSplitGone());
 
   /** The live split and the one person (when a ref is given), or nothing. */
@@ -119,7 +123,7 @@ export function registerSplitRoutes(app: FastifyInstance, o: SplitRoutesOptions)
     const origin = req.headers.origin;
     const site = req.headers['sec-fetch-site'];
     // 'null' (a sandboxed or privacy-redirected form) is not our origin either, so it is refused.
-    const crossOrigin = typeof origin === 'string' && origin !== '' && origin !== ownOrigin;
+    const crossOrigin = typeof origin === 'string' && origin !== '' && origin !== ownOrigin && origin !== linkOrigin;
     const crossSite = typeof site === 'string' && site !== 'same-origin' && site !== 'none';
     if (crossOrigin || crossSite) {
       return send(reply, 403, renderSplitRefused());

@@ -138,6 +138,17 @@ describe('one account the bank cannot read does not stop the others', () => {
     expect(state(w).bank!.lastSyncDay).toBe(D(SYNC_OVERLAP_DAYS + 3));
   });
 
+  it('a refused account: the operator line names TrueLayer\'s error code, never an id or a token', async () => {
+    const w = await withCard([buy('a1', MON, 'PRET', 6)]);
+    w.bank.accountStatus.cur = 400;
+    w.bank.accountStatus.crd = 400;
+    await syncBank(w.deps, w.userId, new Date(at(MON, '13:00')));
+    const op = w.logs.filter((l) => /OPERATOR/.test(l));
+    expect(op).toHaveLength(1);
+    expect(op[0]).toMatch(/2 of 2 accounts could not be read \(400: invalid_date_range\)/);
+    expect(op[0]).not.toMatch(/crd|cur|rt-secret/);
+  });
+
   it(`never reads further back than MAX_SYNC_WINDOW_DAYS, however old the last good day is`, async () => {
     const w = await bankWorld({ clock: 'virtual', start: at(MON, '09:00') });
     state(w).bank!.lastSyncDay = D(-200);

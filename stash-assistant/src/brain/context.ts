@@ -1,7 +1,7 @@
 // Turns a user's stored state into the numbers the brain talks about: one
 // snapshot (analysis, this week's plan, today), the context handed to the LLM,
 // and the "under the hood" view for the control panel.
-import type { ChatContext, Goal, IsoDay, Pence, Snapshot, UserState, UserView } from '../types';
+import type { ChatContext, Goal, IsoDay, OutboundKind, Pence, Snapshot, UserState, UserView } from '../types';
 import { analyse, obligationTxnIds, usualWeekOf } from '../engine/analyse';
 import { planWeek } from '../engine/budget';
 import { dayState, tomorrowDaily } from '../engine/day';
@@ -15,10 +15,14 @@ import { splitMeaning } from './guard';
 import { settleSplits, splitAnalysisTxns } from './splitPaid';
 import { firstNameOf, PERSON_STAND_IN, scrubForModel, type AiChatContext, type PromptTopic } from './prompt';
 import { isFamilyKey, isPersonToPerson, looksLikePerson, merchantName, normaliseKey, titleCaseKey } from '../engine/normalise';
+import { THREAD_MAX_TURNS, THREAD_WINDOW_MS, expireTopic, perWeekOf, topicOn, type ConversationTopic } from './topicTurn';
 
 function build(state: UserState, now: Date, replan: boolean): Snapshot {
   const tz = timeZoneFor(state.profile);
   const today = toLocalIsoDay(now, tz);
+  // Run 10 task 28.1: a subject last touched more than TOPIC_KEEP_MS ago is deleted (privacy: kept 24 hours, then gone). Only ever
+  // written with CONVO_TOPIC_ENABLED=1; with none saved this changes nothing.
+  expireTopic(state, now);
   // The questions' wording (the own-account question's amount, the price-rise line) is written here, so it is written in THIS user's
   // currency whoever is calling (a panel view, a re-link and a sync run outside any withCurrency): a naira user's question says
   // ₦150,000, never £150,000 (task 2.4).
@@ -195,7 +199,56 @@ function turnSeq(id: string): number {
  * reads only dates and times from the thread, and those are kept.
  */
 function recentTurns(state: UserState): ChatContext['recent'] {
+  if (topicOn()) return windowTurns(state);
   return threadTurns(state).slice(-8).map(({ from, text }) => ({ from, text: scrubForModel(text) }));
+}
+
+/**
+ * Run 10 task 28.3: the messages Stash sends unprompted (the daily message, nudges, reminders, reviews, alerts). In the thread a model
+ * is given they are left out unless they are among the last two messages.
+ */
+export const PROACTIVE_KINDS: ReadonlySet<OutboundKind> = new Set<OutboundKind>([
+  'welcome', 'intro', 'daily_reminder', 'over_alert', 'eod_rebalance', 'weekly_review', 'bill_heads_up', 'income_landed', 'digest',
+  'budget', 'subscriptions', 'sub_reminder', 'trial', 'billing', 'event_eve', 'basket_ask', 'split_nudge', 'plan_suggest',
+  'split_paid', 'split_check', 'owe_reminder', 'large_payment',
+]);
+
+/**
+ * Run 10 task 28.3 (CONVO_TOPIC_ENABLED=1 only): the thread a model is given. The messages from THREAD_WINDOW_MS before the newest
+ * one (yesterday's chat is not today's context), proactive ones only when among the last two, at most THREAD_MAX_TURNS, oldest first;
+ * the kept subject's opening sentence is always there (first) even when it fell outside them. The same masking as recentTurns.
+ */
+function windowTurns(state: UserState): ChatContext['recent'] {
+  const turns = [
+    ...state.inbox.map((m) => ({ from: 'user' as const, text: m.text, at: m.at, seq: turnSeq(m.id), proactive: false })),
+    ...state.outbox.map((m) => ({ from: 'stash' as const, text: m.text, at: m.at, seq: turnSeq(m.id), proactive: PROACTIVE_KINDS.has(m.kind) })),
+  ].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.seq - b.seq));
+  if (turns.length === 0) return [];
+  const end = Date.parse(turns[turns.length - 1].at);
+  const kept = turns.filter((m, i) => end - Date.parse(m.at) <= THREAD_WINDOW_MS && (!m.proactive || i >= turns.length - 2));
+  const opening = state.topic?.opening;
+  const hasOpening = !!opening && kept.slice(-THREAD_MAX_TURNS).some((m) => m.from === 'user' && m.text.trim() === opening);
+  const picked = opening && !hasOpening
+    ? [{ from: 'user' as const, text: opening }, ...kept.slice(-(THREAD_MAX_TURNS - 1))]
+    : kept.slice(-THREAD_MAX_TURNS);
+  return picked.map(({ from, text }) => ({ from, text: scrubForModel(text) }));
+}
+
+/** Run 10 task 28.3: the subject's figures (its cost, and the per-week figure the engine worked out) with what each IS: an amount. */
+function topicFigures(t: ConversationTopic): Pence[] {
+  return [t.costMinor, perWeekOf(t)].filter((p): p is Pence => p !== undefined && Number.isFinite(p));
+}
+
+/** Run 10 task 28.3: the subject as the prompt gets it (prompt.ts masks the words again on the way out). */
+function subjectForPrompt(t: ConversationTopic): NonNullable<NonNullable<AiChatContext['ai']>['subject']> {
+  const perWeek = perWeekOf(t);
+  return {
+    label: scrubForModel(t.label),
+    opening: scrubForModel(t.opening),
+    ...(t.when ? { when: t.when.text } : {}),
+    ...(t.costMinor !== undefined ? { cost: `${formatMoney(t.costMinor)}${t.per ? ` a ${t.per}` : ''}` } : {}),
+    ...(perWeek !== undefined && !(t.per === 'week') ? { perWeek: `${formatMoney(perWeek)} a week` } : {}),
+  };
 }
 
 /** The whole thread, oldest first, as stored (NOT scrubbed: callers that send it to a model use recentTurns). */
@@ -207,6 +260,9 @@ export function threadTurns(state: UserState): { from: 'user' | 'stash'; text: s
   turns.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.seq - b.seq));
   return turns.map(({ from, text, at }) => ({ from, text, at }));
 }
+
+/** Run 9 task 24.1: the names on owe notes are never sent to a model (always redacted to PERSON_STAND_IN). */
+export const OWE_NAMES_TO_MODEL = false;
 
 /**
  * PERSON_NAMES_RULE (task 8.4): the bank names of the people this person pays or is paid by, each with the words a model sees
@@ -228,6 +284,14 @@ export function namesToRedact(state: UserState): [string, string][] {
     const key = normaliseKey(t);
     for (const n of [key, merchantName(t), t.counterparty, key ? titleCaseKey(key) : undefined]) add(n);
   }
+  // Review of 993bb6cb, finding 2: a counterparty shaped like a person's name on ANY payment (Plaid fills it from the bank's payee or
+  // payer, so an own move or a card payment can carry one) is redacted too, wherever it could surface (a processor's payment is
+  // named by its counterparty, engine/normalise.ts merchantName). SAFE DIRECTION: a shop that only looks like a name is replaced too.
+  for (const t of state.txns) if (t.counterparty && looksLikePerson({ description: t.counterparty })) add(t.counterparty);
+  // Run 9 task 24.1 (privacy, always on; OWE_NAMES_TO_MODEL is false): the friend named on any owe note, open or closed, is 'someone'
+  // in everything a model sees (the recent chat "I owe Jay £20 for dinner" included). The notes themselves never reach a prompt.
+  // SAFE DIRECTION: a shop or word that is also an owe name is replaced too (a reply is a little less specific); the name never goes.
+  if (!OWE_NAMES_TO_MODEL) for (const r of state.owes ?? []) add(r.name);
   const full = state.profile.name?.trim().replace(/\s+/g, ' ') ?? '';
   const first = firstNameOf(full);
   if (full && full !== first) out.set(full.toUpperCase(), first);
@@ -241,7 +305,7 @@ export function namesToRedact(state: UserState): [string, string][] {
  */
 export function buildChatContext(state: UserState, snap: Snapshot, extraNumbers: string[] = [], topic?: PromptTopic): AiChatContext {
   const pendingQuestion = state.questions.find((q) => q.status === 'asked');
-  return {
+  const ctx: AiChatContext = {
     profile: state.profile,
     week: snap.plan,
     day: snap.day,
@@ -254,6 +318,25 @@ export function buildChatContext(state: UserState, snap: Snapshot, extraNumbers:
     memory: memoryLinesForPrompt(state.memories ?? [], snap.today, knowledgeOn() ? knowledgeLinesForPrompt(state) : []),
     ai: { ...(topic ? { topic } : {}), redact: namesToRedact(state), extra: extraNumbers },
   };
+  // Run 10 task 28.3 (CONVO_TOPIC_ENABLED=1 and a subject kept only; unset, the context is exactly as before): the subject goes in the
+  // prompt, its cost and per-week figure may be said back as AMOUNTS ("the £1,000 trip"; "£1,000 left" is refused by the guard), and
+  // its day is an allowed date.
+  const subject = topicOn() ? state.topic : undefined;
+  if (subject) {
+    const numbers = new Set(ctx.allowedNumbers);
+    const meanings = new Set(ctx.figureMeanings ?? []);
+    for (const p of topicFigures(subject)) {
+      for (const f of [formatMoney(p), formatExact(p)]) { numbers.add(f); meanings.add(`${f} amount`); }
+    }
+    const dates = new Set(ctx.allowedDates ?? []);
+    if (subject.when?.day) { dates.add(formatDayShort(subject.when.day)); dates.add(dayWords(subject.when.day, snap.today)); }
+    if (subject.when?.text) dates.add(subject.when.text);
+    ctx.allowedNumbers = [...numbers];
+    ctx.figureMeanings = [...meanings];
+    ctx.allowedDates = [...dates];
+    ctx.ai = { ...ctx.ai, subject: subjectForPrompt(subject) };
+  }
+  return ctx;
 }
 
 /** The control panel's "under the hood" view. The server adds the channel blocks. */

@@ -179,3 +179,84 @@ export function matchCounted(rows: readonly Pick<ScreenRow, 'day' | 'amountMinor
     return best.how;
   });
 }
+
+// ---------------------------------------------------------------------------
+// Run 10 task 26.2 (PHOTO_SPLIT_ENABLED=1): which ONE payment on the screen a split sentence means
+// ---------------------------------------------------------------------------
+
+/**
+ * A row the model was less sure of than this is never a split's payment (blurry, cropped). Higher than MIN_ROW_CONFIDENCE: a split is
+ * read back with its amount for a yes, and a wrong amount there is a wrong request sent to a friend. OWNER QUESTION (build default 0.6).
+ */
+export const SCREEN_SPLIT_MIN_CONFIDENCE = 0.6;
+
+/** One payment a split could be of: the day, the amount, the tidy label shown back, and the merchant as printed (matching only). */
+export interface SplitCandidate { day: IsoDay; amountMinor: Pence; label: string; merchant: string }
+
+export type SplitPick =
+  /** One payment, and how many other rows the screen had (the read-back says they were not added). */
+  | { kind: 'one'; row: SplitCandidate; others: number }
+  /** Not sure which: the newest two, for "Which one…?". */
+  | { kind: 'ask'; options: SplitCandidate[] }
+  /** Nothing to split: no clear payment out in the account's currency ('currency': one row out was in another, named by `code`). */
+  | { kind: 'none'; why: 'no_expense' | 'currency'; code?: string; amountMinor?: Pence }
+  /** The words name an amount (or, `strict`, a name) that no row has: they are about another bill, read as before. */
+  | { kind: 'no_match' };
+
+/** Words of a name for matching ("Nando's" and "NANDOS" are the same word). */
+const nameWords = (s: string): string[] => s.toLowerCase().replace(/['’]/g, '').split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3);
+const sharesWord = (a: string, b: string): boolean => nameWords(a).some((w) => nameWords(b).includes(w));
+
+/**
+ * The payments on the screen a split could be of. FAIL-SAFE (bank text read by a model): only a row that is clearly money OUT, read with
+ * at least SCREEN_SPLIT_MIN_CONFIDENCE, with an amount above 0 and under the cap, a name, a real day not in the future, and in the
+ * account's currency (or none printed). Newest day first; the screen's own order within a day (banking apps list newest first).
+ */
+export function splitCandidates(read: ScreenshotRead, o: { today: IsoDay; currency: CurrencyCode; capMinor?: Pence }): SplitCandidate[] {
+  const out: SplitCandidate[] = [];
+  for (const r of read.rows) {
+    const merchant = r.merchant.replace(/\s+/g, ' ').trim().slice(0, 60);
+    const day = r.date && isValidIsoDay(r.date) && r.date <= o.today ? r.date : null;
+    if (r.direction !== 'expense' || !merchant || !day || !(r.amountMinor > 0) || !(r.confidence >= SCREEN_SPLIT_MIN_CONFIDENCE)) continue;
+    if (o.capMinor !== undefined && r.amountMinor > o.capMinor) continue;
+    if (r.currency && r.currency !== o.currency) continue;
+    out.push({ day, amountMinor: r.amountMinor, label: rowLabel(merchant), merchant });
+  }
+  return out.map((c, i) => ({ c, i })).sort((a, b) => (a.c.day === b.c.day ? a.i - b.i : a.c.day < b.c.day ? 1 : -1)).map((x) => x.c);
+}
+
+/**
+ * Which one payment a split sentence means, in order: the one row whose amount is the amount in the words; the one row whose name shares
+ * a word with the words' label; the only payment there is. Otherwise the newest two, for Stash to ask. An amount in the words that no row
+ * has means another bill (`no_match`: the words are read as before). With `strict` (the words came later, not as the photo's caption) a
+ * label that matches no row is `no_match` too. Pure.
+ */
+export function pickFromCandidates(cands: readonly SplitCandidate[], s: { totalMinor?: Pence; label?: string }, o: { strict?: boolean } = {}): Exclude<SplitPick, { kind: 'none' }> {
+  let pool = [...cands];
+  const others = (): number => Math.max(0, cands.length - 1);
+  if (s.totalMinor !== undefined) {
+    pool = pool.filter((c) => c.amountMinor === s.totalMinor);
+    if (pool.length === 0) return { kind: 'no_match' };
+    if (pool.length === 1) return { kind: 'one', row: pool[0], others: others() };
+  }
+  if (s.label) {
+    const hits = pool.filter((c) => sharesWord(c.merchant, s.label!) || sharesWord(c.label, s.label!));
+    if (hits.length === 1) return { kind: 'one', row: hits[0], others: others() };
+    if (hits.length > 1) pool = hits;
+    else if (o.strict) return { kind: 'no_match' };
+  }
+  if (pool.length === 1) return { kind: 'one', row: pool[0], others: others() };
+  if (pool.length === 0) return { kind: 'no_match' };
+  return { kind: 'ask', options: pool.slice(0, 2) };
+}
+
+/** The screen's split pick (task 26.2): the candidates (splitCandidates), then pickFromCandidates. `others` counts every other row read. */
+export function pickSplitRow(read: ScreenshotRead, s: { totalMinor?: Pence; label?: string }, o: { today: IsoDay; currency: CurrencyCode; capMinor?: Pence }): SplitPick {
+  const cands = splitCandidates(read, o);
+  if (cands.length === 0) {
+    const foreign = read.rows.find((r) => r.direction === 'expense' && r.currency && r.currency !== o.currency);
+    return foreign ? { kind: 'none', why: 'currency', code: foreign.currency!, amountMinor: foreign.amountMinor } : { kind: 'none', why: 'no_expense' };
+  }
+  const pick = pickFromCandidates(cands, s);
+  return pick.kind === 'one' ? { ...pick, others: Math.max(0, read.rows.length - 1) } : pick;
+}

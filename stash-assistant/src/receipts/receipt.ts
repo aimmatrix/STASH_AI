@@ -11,7 +11,7 @@
 // picture, the lines and the printed total, agree). Nothing here changes the week, the day or a logged amount; a receipt's total is
 // only ever logged after the person says yes to it (receiptTurn.ts), and a bank payment's amount stays the truth.
 import type { Basket, BasketItem, CurrencyCode, IsoDay, LoyaltyScheme, Pence } from '../types';
-import type { ReceiptLine, ReceiptRead } from '../media/read';
+import { noPlaceholder, type ReceiptLine, type ReceiptRead } from '../media/read';
 import { addDays } from '../clock';
 import { itemKeyOf, mainShopKeyOf, tidyOwnLabel } from '../prices/book';
 
@@ -286,6 +286,12 @@ export function basketFromReceipt(o: {
 }
 
 /** Adds the basket, newest last, keeping at most MAX_BASKETS_KEPT (the oldest go). Returns the list. */
+/** The name kept on a receipt Stash could not name. It is never shown to the person (run 10 open item A1). */
+export const UNNAMED_SHOP = 'Shop';
+/** The shop a receipt names as replies say it ('Tesco'), or none for a receipt Stash could not name ("Split £14.60: …"). */
+export const receiptShopShown = (b: Pick<Basket, 'shop' | 'shopKey'>): string | undefined =>
+  (b.shopKey || (b.shop && b.shop !== UNNAMED_SHOP && noPlaceholder(b.shop)) ? b.shop : undefined);
+
 export function keepBasket(list: Basket[] | undefined, basket: Basket): Basket[] {
   const out = [...(list ?? []), basket];
   return out.length > MAX_BASKETS_KEPT ? out.slice(out.length - MAX_BASKETS_KEPT) : out;

@@ -166,45 +166,46 @@ describe('the day a phrase names', () => {
 describe('the sentence table: texts that answer', () => {
   // [text, currency, expected reply]. Today = Tue 10 Nov 2026 (London).
   const ANSWERS: [string, CurrencyCode, string][] = [
-    ["I've got £120 until the 15th", 'GBP', "That's about £20 a day until Sun 15 Nov (6 days)."],
-    ['£80 has to last till Friday', 'GBP', "That's about £20 a day until Fri 13 Nov (4 days)."],
-    ['I have ₦20,000 to last me until payday on the 28th', 'NGN', "That's about ₦1,052 a day until Sat 28 Nov (19 days)."],
-    ["I've only got £45 left till Monday", 'GBP', "That's about £6.42 a day until Mon 16 Nov (7 days)."],
-    ['£300 needs to last until the end of the month', 'GBP', "That's about £14 a day until Mon 30 Nov (21 days)."],
-    ["I've got £60 to last till tomorrow", 'GBP', "That's about £30 a day until Wed 11 Nov (2 days)."],
-    ['we have £200 to last until 5 Dec', 'GBP', "That's about £7.69 a day until Sat 5 Dec (26 days)."],
-    ['I need £50 to last until Sunday', 'GBP', "That's about £8.33 a day until Sun 15 Nov (6 days)."],
-    ['£90 must last till 1/12', 'GBP', "That's about £4.09 a day until Tue 1 Dec (22 days)."],
-    ["I'm left with £35 until Friday", 'GBP', "That's about £8.75 a day until Fri 13 Nov (4 days)."],
-    ['£120 will have to last until next Monday', 'GBP', "That's about £17 a day until Mon 16 Nov (7 days)."],
-    ["Ok so I've got £150 until payday on Friday the 20th", 'GBP', "That's about £13 a day until Fri 20 Nov (11 days)."],
-    ["I've got £100 till the 3rd", 'GBP', "That's about £4.16 a day until Thu 3 Dec (24 days)."],
-    ['my £75 has to last me till 20th Nov, thanks', 'GBP', "That's about £6.81 a day until Fri 20 Nov (11 days)."],
-    ['I have 90 quid to last until Saturday', 'GBP', "That's about £18 a day until Sat 14 Nov (5 days)."],
-    ['Hey Stash, I only have £25.50 to get me through to Friday', 'GBP', "That's about £6.37 a day until Fri 13 Nov (4 days)."],
+    ["I've got £120 until the 15th", 'GBP', "That's about £20 a day until Sun 15 Nov (6 days). Your weekly budget stays as it is."],
+    ['£80 has to last till Friday', 'GBP', "That's about £20 a day until Fri 13 Nov (4 days). Your weekly budget stays as it is."],
+    ['I have ₦20,000 to last me until payday on the 28th', 'NGN', "That's about ₦1,052 a day until Sat 28 Nov (19 days). Your weekly budget stays as it is."],
+    ["I've only got £45 left till Monday", 'GBP', "That's about £6.42 a day until Mon 16 Nov (7 days). Your weekly budget stays as it is."],
+    ['£300 needs to last until the end of the month', 'GBP', "That's about £14 a day until Mon 30 Nov (21 days). Your weekly budget stays as it is."],
+    ["I've got £60 to last till tomorrow", 'GBP', "That's about £30 a day until Wed 11 Nov (2 days). Your weekly budget stays as it is."],
+    ['we have £200 to last until 5 Dec', 'GBP', "That's about £7.69 a day until Sat 5 Dec (26 days). Your weekly budget stays as it is."],
+    ['I need £50 to last until Sunday', 'GBP', "That's about £8.33 a day until Sun 15 Nov (6 days). Your weekly budget stays as it is."],
+    ['£90 must last till 1/12', 'GBP', "That's about £4.09 a day until Tue 1 Dec (22 days). Your weekly budget stays as it is."],
+    ["I'm left with £35 until Friday", 'GBP', "That's about £8.75 a day until Fri 13 Nov (4 days). Your weekly budget stays as it is."],
+    ['£120 will have to last until next Monday', 'GBP', "That's about £17 a day until Mon 16 Nov (7 days). Your weekly budget stays as it is."],
+    ["Ok so I've got £150 until payday on Friday the 20th", 'GBP', "That's about £13 a day until Fri 20 Nov (11 days). Your weekly budget stays as it is."],
+    ["I've got £100 till the 3rd", 'GBP', "That's about £4.16 a day until Thu 3 Dec (24 days). Your weekly budget stays as it is."],
+    ['my £75 has to last me till 20th Nov, thanks', 'GBP', "That's about £6.81 a day until Fri 20 Nov (11 days). Your weekly budget stays as it is."],
+    ['I have 90 quid to last until Saturday', 'GBP', "That's about £18 a day until Sat 14 Nov (5 days). Your weekly budget stays as it is."],
+    ['Hey Stash, I only have £25.50 to get me through to Friday', 'GBP', "That's about £6.37 a day until Fri 13 Nov (4 days). Your weekly budget stays as it is."],
     ["I've got £40 until today", 'GBP', "That's about £40 for today, Tue 10 Nov."],
-    ["i've got £500 to spend until the 28th", 'GBP', "That's about £26 a day until Sat 28 Nov (19 days)."],
-    ['I have £1,200 to last till Dec 20th', 'GBP', "That's about £29 a day until Sun 20 Dec (41 days)."],
+    ["i've got £500 to spend until the 28th", 'GBP', "That's about £26 a day until Sat 28 Nov (19 days). Your weekly budget stays as it is."],
+    ['I have £1,200 to last till Dec 20th', 'GBP', "That's about £29 a day until Sun 20 Dec (41 days). Your weekly budget stays as it is."],
   ];
   it.each(ANSWERS)('%s', (text, currency, expected) => {
     const r = turn(text, { currency, tz: currency === 'NGN' ? LAGOS : LONDON });
     expect(r).toBe(expected);
   });
 
-  it('every answer is one sentence, under the house limits, with no question mark and no banned word', () => {
+  it('every answer is the figure and the one "sum only" line, under the house limits, with no question mark and no banned word', () => {
     for (const [text, currency, expected] of ANSWERS) {
       const r = turn(text, { currency, tz: currency === 'NGN' ? LAGOS : LONDON });
       expect(r, text).toBe(expected);
       expect(checkMessage(r as string, 'reply'), text).toEqual([]);
       expect(r).not.toContain('?');
-      expect((r as string).match(/\. /g) ?? []).toHaveLength(0); // one sentence
-      expect((r as string).length).toBeLessThanOrEqual(80);
+      // the figure, then "Your weekly budget stays as it is." (16 Nov 2026); a one-day answer ("for today") is the figure alone
+      expect((r as string).match(/\. /g) ?? []).toHaveLength(/ for today, /.test(r as string) ? 0 : 1);
+      expect((r as string).length).toBeLessThanOrEqual(120);
     }
   });
 
   it('"£X left till D" is read with a subject or with "only"', () => {
-    expect(turn('I have £95 left till 28/11')).toBe("That's about £5 a day until Sat 28 Nov (19 days).");
-    expect(turn('only £95 left till the 28th')).toBe("That's about £5 a day until Sat 28 Nov (19 days).");
+    expect(turn('I have £95 left till 28/11')).toBe("That's about £5 a day until Sat 28 Nov (19 days). Your weekly budget stays as it is.");
+    expect(turn('only £95 left till the 28th')).toBe("That's about £5 a day until Sat 28 Nov (19 days). Your weekly budget stays as it is.");
   });
 
   it('a day wording reads the same however it is written', () => {
@@ -215,8 +216,8 @@ describe('the sentence table: texts that answer', () => {
   });
 
   it('a day straight after "until" is not mistaken for the end of a range of amounts', () => {
-    expect(turn("I've got £120 till 5 Dec")).toBe("That's about £4.61 a day until Sat 5 Dec (26 days).");
-    expect(turn("I've got £120 until 28th")).toBe("That's about £6.31 a day until Sat 28 Nov (19 days).");
+    expect(turn("I've got £120 till 5 Dec")).toBe("That's about £4.61 a day until Sat 5 Dec (26 days). Your weekly budget stays as it is.");
+    expect(turn("I've got £120 until 28th")).toBe("That's about £6.31 a day until Sat 28 Nov (19 days). Your weekly budget stays as it is.");
     expect(turn("I've got £120 until 5-8 Dec")).toBe(runwayAskDate(12_000)); // a range of days is not a day: ask, never pick one
   });
 
@@ -371,7 +372,7 @@ describe('every ask quotes an example the turn itself reads (a bare "£120 until
   it('the asked amount is echoed exactly (£120.50 is not £121), in the question and in the example', () => {
     const t = withCurrency('GBP', () => runwayAskDate(12_050));
     expect(t).toBe('Until which day should the £120.50 last? Say it like "I\'ve got £120.50 until the 15th".');
-    expect(turn("I've got £120.50 until the 15th")).toMatch(/^That's about £20 a day until Sun 15 Nov \(6 days\)\.$/);
+    expect(turn("I've got £120.50 until the 15th")).toMatch(/^That's about £20 a day until Sun 15 Nov \(6 days\)\. Your weekly budget stays as it is\.$/);
     expect(withCurrency('NGN', () => runwayAskPast(2_000_000))).toBe('That day has already passed. Which day should the ₦20,000 last until? Say it like "I\'ve got ₦20,000 until the 15th".');
   });
 });
@@ -380,28 +381,28 @@ describe('time zone and clock changes through the whole turn', () => {
   it('uses the person\'s own day: 23:30 UTC on Fri 6 Nov is already Saturday in Lagos', () => {
     const lateFri = new Date('2026-11-06T23:30:00Z');
     // "till Sunday": London today = Fri 6th -> Sun 8th = 3 days; Lagos today = Sat 7th -> Sun 8th = 2 days.
-    expect(turn('£90 has to last till Sunday', { now: lateFri, tz: LONDON })).toBe("That's about £30 a day until Sun 8 Nov (3 days).");
-    expect(turn('£90 has to last till Sunday', { now: lateFri, tz: LAGOS })).toBe("That's about £45 a day until Sun 8 Nov (2 days).");
+    expect(turn('£90 has to last till Sunday', { now: lateFri, tz: LONDON })).toBe("That's about £30 a day until Sun 8 Nov (3 days). Your weekly budget stays as it is.");
+    expect(turn('£90 has to last till Sunday', { now: lateFri, tz: LAGOS })).toBe("That's about £45 a day until Sun 8 Nov (2 days). Your weekly budget stays as it is.");
   });
   it('a weekday said on that weekday in Lagos but a different day in London depends on the zone', () => {
     const lateFri = new Date('2026-11-06T23:30:00Z');
     expect(turn('£90 has to last till Friday', { now: lateFri, tz: LONDON })).toBe(runwayAskDate(9_000)); // Friday in London: today or a week away
-    expect(turn('£90 has to last till Friday', { now: lateFri, tz: LAGOS })).toBe("That's about £12 a day until Fri 13 Nov (7 days)."); // Saturday in Lagos: next Friday is 6 days on, 7 counting both ends
+    expect(turn('£90 has to last till Friday', { now: lateFri, tz: LAGOS })).toBe("That's about £12 a day until Fri 13 Nov (7 days). Your weekly budget stays as it is."); // Saturday in Lagos: next Friday is 6 days on, 7 counting both ends
   });
   it('across the autumn clock change: 5 days from Sat 24 Oct to Wed 28 Oct', () => {
     const sat = new Date('2026-10-24T12:00:00Z');
-    expect(turn('£100 has to last till Wednesday', { now: sat })).toBe("That's about £20 a day until Wed 28 Oct (5 days).");
-    expect(turn('£100 has to last till the 28th', { now: sat })).toBe("That's about £20 a day until Wed 28 Oct (5 days).");
+    expect(turn('£100 has to last till Wednesday', { now: sat })).toBe("That's about £20 a day until Wed 28 Oct (5 days). Your weekly budget stays as it is.");
+    expect(turn('£100 has to last till the 28th', { now: sat })).toBe("That's about £20 a day until Wed 28 Oct (5 days). Your weekly budget stays as it is.");
   });
   it('across the spring clock change and a month end', () => {
     const fri = new Date('2027-03-26T12:00:00Z');
-    expect(turn('£100 has to last till the 30th', { now: fri })).toBe("That's about £20 a day until Tue 30 Mar (5 days).");
-    expect(turn("I've got £90 until 2 Mar", { now: new Date('2027-02-28T12:00:00Z') })).toBe("That's about £30 a day until Tue 2 Mar (3 days).");
+    expect(turn('£100 has to last till the 30th', { now: fri })).toBe("That's about £20 a day until Tue 30 Mar (5 days). Your weekly budget stays as it is.");
+    expect(turn("I've got £90 until 2 Mar", { now: new Date('2027-02-28T12:00:00Z') })).toBe("That's about £30 a day until Tue 2 Mar (3 days). Your weekly budget stays as it is.");
     // the 31st said on the 30th of a 30-day month rolls over a month end: 30 Apr -> 1 May
-    expect(turn('£40 has to last till the 1st', { now: new Date('2027-04-30T09:00:00Z') })).toBe("That's about £20 a day until Sat 1 May (2 days).");
+    expect(turn('£40 has to last till the 1st', { now: new Date('2027-04-30T09:00:00Z') })).toBe("That's about £20 a day until Sat 1 May (2 days). Your weekly budget stays as it is.");
   });
   it('a year end: 20 Dec to "3 Jan" is next January', () => {
-    expect(turn('£150 has to last until 3 Jan', { now: new Date('2026-12-20T12:00:00Z') })).toBe("That's about £10 a day until Sun 3 Jan 2027 (15 days).");
+    expect(turn('£150 has to last until 3 Jan', { now: new Date('2026-12-20T12:00:00Z') })).toBe("That's about £10 a day until Sun 3 Jan 2027 (15 days). Your weekly budget stays as it is.");
   });
   it('an unknown time zone says nothing', () => {
     expect(turn("I've got £120 until the 15th", { tz: 'Mars/Olympus' })).toBeNull();
@@ -412,7 +413,7 @@ describe('copy', () => {
   it('the answer line names today as one day (with its date, run 8), and a figure under a pound as "under"', () => {
     withCurrency('GBP', () => {
       expect(runwayLine({ perDay: 4_000, days: 1, amount: 4_000, endDay: '2026-11-10' }, '2026-11-10')).toBe("That's about £40 for today, Tue 10 Nov.");
-      expect(runwayLine({ perDay: 0, days: 40, amount: 3_000, endDay: '2026-12-20' }, '2026-11-10')).toBe("That's under £1 a day until Sun 20 Dec (40 days).");
+      expect(runwayLine({ perDay: 0, days: 40, amount: 3_000, endDay: '2026-12-20' }, '2026-11-10')).toBe("That's under £1 a day until Sun 20 Dec (40 days). Your weekly budget stays as it is.");
     });
   });
 });

@@ -16,9 +16,12 @@ export const FEATURE_FLAGS = [
   'URGENT_NOTES_ENABLED',  // run 8, 17.1 (question 147): "Max paid", "Is this from Max?" and an owed reminder go as their own message, at once
   'OWE_ENABLED',           // run 8, 17.3 (question 145): "I owe Jay £20", the best day to pay, a reminder, "paid Jay"
   'BANK_REQUIRED',         // run 8, 18.1 (question 144): Stash works only with a linked bank; the grace period for a link that stops working
+  'OPEN_CHAT_ENABLED',     // beta: questions the rules were not written for go to the guarded model with the engine's facts; any shopping wording reaches search (brain/openChat.ts)
   'PLAN_AUTO_ENABLED',     // run 8, 18.2 (question 165): small category plan moves made at the Sunday review without asking (needs CATEGORY_PLAN_ENABLED)
   'TYPING_ENABLED',        // the "Stash is typing…" bubble on iMessage and WhatsApp while a reply is worked out (transport/presence.ts)
   'REACTIONS_ENABLED',     // a tapback / emoji reaction on a few clear texts ("thanks", "lol", "got paid"): iMessage only, Twilio can't (brain/reaction.ts)
+  'ACCOUNT_MASK_ENABLED',  // run 10 open item C1 (task 27.6, owner question 7): keep each Plaid account's last digits so a transfer to an own account number is not spending (bank/plaid.ts)
+  'BALANCE_ENABLED',       // "what's my balance": each linked account's balance, kept at link and refreshed at each bank sync (bank/balances.ts, brain/balanceTurn.ts)
 ] as const;
 
 export type FeatureFlag = (typeof FEATURE_FLAGS)[number];
@@ -26,6 +29,14 @@ export type FeatureFlag = (typeof FEATURE_FLAGS)[number];
 /** True only when `env[name]` is exactly '1'. */
 export function featureOn(env: Env, name: FeatureFlag): boolean {
   return env[name] === '1';
+}
+
+/**
+ * BALANCE_ENABLED (bank/balances.ts): balances are kept on the bank record and "what's my balance" gets them. Off unless exactly '1':
+ * unset, no balance is stored, no provider is asked for one, and the words go where they always went.
+ */
+export function balanceOn(env: Env = process.env): boolean {
+  return featureOn(env, 'BALANCE_ENABLED');
 }
 
 /** Run 8 task 17.1: URGENT_NOTES_ENABLED (brain/urgent.ts). Off unless exactly '1'. */

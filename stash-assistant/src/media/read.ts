@@ -85,7 +85,7 @@ export function canReadImages(llm: LlmClient | null | undefined): boolean {
 }
 
 /** The system prompt for the one vision call. `currency` and `today` help the model read relative dates and bare amounts. */
-export function readImagePrompt(o: { currency?: CurrencyCode | null; today?: IsoDay | null } = {}): string {
+export function readImagePrompt(o: { currency?: CurrencyCode | null; today?: IsoDay | null; detailScreens?: boolean } = {}): string {
   const currency = o.currency ?? 'unknown';
   const today = o.today ?? 'unknown';
   return [
@@ -95,6 +95,8 @@ export function readImagePrompt(o: { currency?: CurrencyCode | null; today?: Iso
     '- "receipt": a shop or restaurant receipt (paper or e-receipt);',
     '- "bank_screenshot": a screenshot of a banking app or payment app transaction list;',
     '- "other": anything else (a person, a product, a bill letter, a document, unreadable).',
+    // Run 10 task 26.2 (PHOTO_SPLIT_ENABLED=1 only: receiptTurn sets detailScreens): one payment opened in a banking app is a screenshot too.
+    ...(o.detailScreens ? ['A banking or payment app screen showing ONE payment (a tapped transaction\'s detail page, an Apple Pay, Google Pay or card payment screen inside a banking app) is "bank_screenshot" with that one payment as its only transaction, never "other".'] : []),
     'Return ONLY a JSON object, no markdown fences, exactly:',
     '{"kind":"receipt"|"bank_screenshot"|"other","receipt":RECEIPT or null,"screenshot":SCREENSHOT or null}',
     // scan_receipt_items (1b789c56), plus loyalty_scheme and loyalty_discount.
@@ -125,8 +127,16 @@ const isoDay = z.unknown().optional().transform((v): IsoDay | null => (typeof v 
 const currencyCode = z.unknown().optional().transform((v) => (typeof v === 'string' && /^[A-Za-z]{3}$/.test(v.trim()) ? v.trim().toUpperCase() : null));
 const words = (max: number) => z.string().transform((s) => s.replace(/\s+/g, ' ').trim().slice(0, max));
 
+
+/**
+ * Live test, 16 Nov 2026 (open item A1): a receipt with no shop name came back as merchant "Unknown", and Stash said "Got your Unknown
+ * receipt", "£14.60 on Unknown". A model's stand-in for "no name" is no name ('' here, so the receipt is "your receipt").
+ */
+const PLACEHOLDER_MERCHANT = /^(?:unknown|unknown (?:merchant|store|shop)|n\/?a|none|null|not (?:shown|visible|available)|no name|unnamed|merchant|store|shop|receipt|-+|\?+)$/i;
+export const noPlaceholder = (s: string): string => (PLACEHOLDER_MERCHANT.test(s.trim()) ? '' : s);
+
 const ReceiptSchema = z.object({
-  merchant: z.string().nullish().transform((s) => (s ?? '').replace(/\s+/g, ' ').trim().slice(0, 80)),
+  merchant: z.string().nullish().transform((s) => noPlaceholder((s ?? '').replace(/\s+/g, ' ').trim().slice(0, 80))),
   total: minor,
   currency: currencyCode,
   date: isoDay,
@@ -215,7 +225,7 @@ export function parseImageRead(json: unknown): Exclude<ImageRead, { kind: 'unrea
 export async function readImage(
   images: readonly VisionImage[],
   llm: LlmClient | null | undefined,
-  o: { currency?: CurrencyCode | null; today?: IsoDay | null } = {},
+  o: { currency?: CurrencyCode | null; today?: IsoDay | null; detailScreens?: boolean } = {},
 ): Promise<ImageRead> {
   const usable = sendableImages(images);
   if (usable.length === 0) return { kind: 'unread', why: 'no_images', line: MEDIA_UNREAD_LINE };

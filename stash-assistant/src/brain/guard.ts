@@ -420,7 +420,10 @@ function polesAround(text: string, t: NumberToken, from: number, to: number): Po
   const by = /\b(over|short|behind|under|ahead(?:\s+of\s+[a-z' ]{1,20}?)?)\s+by\s+(?:about\s+|around\s+|roughly\s+|just\s+|only\s+|nearly\s+|almost\s+)?$/.exec(before);
   if (by) found.add(/^(?:over|short|behind)/.test(by[1]) ? 'over' : 'left');
   const did = /\b(spent|saved|earned|received|burn(?:ed|t)\s+through|(?:blew|blown|gone|went|ran|run|got)\s+through|used\s+up|used|lost|wasted|splurged|blew|blown|paid(?:\s+out)?|forked\s+out|shelled\s+out)\s+(?:a total of\s+|about\s+|around\s+|roughly\s+|just\s+|only\s+|another\s+|an extra\s+|nearly\s+|almost\s+|over\s+|up to\s+)?$/.exec(before);
-  if (did) found.add(['saved', 'earned', 'received'].includes(did[1]) ? 'saved' : 'spent');
+  // "you get paid £2,140", "your salary of £2,140", "paid in £494": money coming IN, the same as earned.
+  const paidIn = /\b(?:get|gets|getting|got|be|being|been|was|were|are|is|you're|youre)\s+paid(?:\s+in)?\s+(?:about\s+|around\s+|roughly\s+)?$|\bpaid\s+in\s+$|\b(?:salary|wages?|pay|income)\s+(?:of|is|was)\s+(?:about\s+|around\s+)?$/.exec(before);
+  if (paidIn) found.add('saved');
+  else if (did) found.add(['saved', 'earned', 'received'].includes(did[1]) ? 'saved' : 'spent');
   if (/^\s*(?:\w+\s+){0,2}?out of pocket\b/.test(after)) found.add('spent');
   if (KEPT_BEFORE.test(before) || KEPT_AFTER.test(after)) found.add('kept');
   if (GONE_WORDS.test(before) || GONE_WORDS.test(after)) found.add('gone');

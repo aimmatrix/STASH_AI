@@ -408,7 +408,11 @@ export function whichOne(i: { amount?: Pence; label?: string }): string {
 
 /** "undo" when other things have happened since: nothing changes, the likely one is named and the person says it in full. */
 export function didYouMeanUndo(i: { what: string; say: string }): string {
-  return `Do you mean ${i.what}? Say "${i.say}".`;
+  return `Do you mean ${i.what}? Reply yes, or say "${i.say}".`;
+}
+/** "no" to "Do you mean the £4 on coffee?". */
+export function undoLeft(): string {
+  return "OK, I've left it as it is.";
 }
 /** "undo the £12 lunch" when no change like that is there to undo. */
 export function noSuchChange(): string {

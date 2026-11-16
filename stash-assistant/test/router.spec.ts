@@ -401,6 +401,17 @@ describe('goals', () => {
     expect(state.flow).toMatchObject({ type: 'goal', awaiting: 'confirm', draft: { name: 'Holiday', target: 40000, targetDate: '2027-03-01' } });
   });
 
+  it('a laugh while the goal waits for 1/2/3 is chat: the proposal is not sent again, and it stays open', async () => {
+    const { say, state } = await setup({ settled: true });
+    await say('I want to save £400 for a holiday by March');
+    for (const t of ['lol', 'hahaha', '😂']) {
+      const out = await say(t);
+      expect(kinds(out), t).not.toContain('goal_confirm');
+      expect(state.flow, t).toMatchObject({ type: 'goal', awaiting: 'confirm' });
+    }
+    expect(kinds(await say('1'))).toEqual(['goal_update']);
+  });
+
   it('no date: SKIP, and Stash suggests a pace', async () => {
     const { say } = await setup();
     await say('save £400 for a holiday');
@@ -892,3 +903,71 @@ describe('more natural goal phrasings (9 Nov)', () => {
     expect(state.flow).toMatchObject({ type: 'goal', draft: { name: 'Italy', target: 50000 } });
   });
 });
+
+describe('smalltalk that is not a hello (live test 15 Nov: "lol" got "Hi Sam, text help")', () => {
+  const smalltalk: IntentResult = { intent: { type: 'smalltalk' }, confidence: 0.9, source: 'llm' };
+  const withOpenChat = async <T>(fn: () => Promise<T>): Promise<T> => {
+    const before = process.env.OPEN_CHAT_ENABLED;
+    process.env.OPEN_CHAT_ENABLED = '1';
+    try { return await fn(); } finally { if (before === undefined) delete process.env.OPEN_CHAT_ENABLED; else process.env.OPEN_CHAT_ENABLED = before; }
+  };
+
+  it('open chat on: "lol" gets the model\'s answer, not the greeting', async () => {
+    await withOpenChat(async () => {
+      const llm = new FakeLlm({ classify: smalltalk, reply: 'Haha, glad something made you smile.' });
+      const { say } = await setup({ llm, settled: true });
+      const out = await say('lol');
+      expect(texts(out)).not.toMatch(/^Hi /);
+      expect(llm.replyCalls.length).toBeGreaterThan(0);
+    });
+  });
+
+  it('open chat on: "hi" still gets the plain greeting, with no model reply', async () => {
+    await withOpenChat(async () => {
+      const llm = new FakeLlm({ classify: smalltalk, reply: 'should not be used' });
+      const { say } = await setup({ llm, settled: true });
+      expect(texts(await say('hi'))).toMatch(/^Hi Sam/);
+      expect(llm.replyCalls).toHaveLength(0);
+    });
+  });
+
+  it('open chat on but no model answer: "lol" falls back to the greeting', async () => {
+    await withOpenChat(async () => {
+      const { say } = await setup({ llm: new FakeLlm({ classify: smalltalk, reply: null }), settled: true });
+      expect(texts(await say('lol'))).toMatch(/^Hi Sam/);
+    });
+  });
+});
+
+describe('open chat never answers split talk (live iMessage test 15 Nov)', () => {
+  const unknown: IntentResult = { intent: { type: 'unknown' }, confidence: 0.3, source: 'llm' };
+  const withOpenChat = async <T>(fn: () => Promise<T>): Promise<T> => {
+    const before = { open: process.env.OPEN_CHAT_ENABLED, split: process.env.SPLIT_ENABLED };
+    process.env.OPEN_CHAT_ENABLED = '1';
+    process.env.SPLIT_ENABLED = '1';
+    try { return await fn(); } finally {
+      if (before.open === undefined) delete process.env.OPEN_CHAT_ENABLED; else process.env.OPEN_CHAT_ENABLED = before.open;
+      if (before.split === undefined) delete process.env.SPLIT_ENABLED; else process.env.SPLIT_ENABLED = before.split;
+    }
+  };
+
+  it('"split shift" and "can we split it?" never get a model reply claiming a split', async () => {
+    await withOpenChat(async () => {
+      for (const t of ['split shift', 'can we split it differently?', 'how do halves work?']) {
+        const llm = new FakeLlm({ classify: unknown, reply: 'Sure, split it as £12 each with Sam.' });
+        const { say } = await setup({ llm, settled: true });
+        expect(texts(await say(t)), t).not.toMatch(/Sure, split it/);
+      }
+    });
+  });
+
+  it('"Can we go halves on £24 for pizza with Sam?" is a real split read-back', async () => {
+    await withOpenChat(async () => {
+      const llm = new FakeLlm({ classify: unknown, reply: 'Sure, split it as £12 each with Sam.' });
+      const { say } = await setup({ llm, settled: true });
+      expect(texts(await say('Can we go halves on £24 for pizza with Sam?'))).toMatch(/Split £24 for the pizza: £12 each for you and Sam\. Shall I save it\?/);
+      expect(llm.replyCalls).toHaveLength(0);
+    });
+  });
+});
+
