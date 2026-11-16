@@ -43,7 +43,7 @@
 // the section 12 default "a reconciled receipt is shared at once"). Loyalty knowledge ("has a Clubcard") is written only when knowledge
 // is on (BASKETS_ENABLED or SPLIT_ENABLED, knowledge.ts knowledgeOn).
 import type {
-  Basket, CurrencyCode, Deps, FlowState, IsoDay, LoyaltyScheme, OutboundKind, ReceiptTaxHold, Snapshot, Txn, UndoChange, UserState, VisionImage,
+  Basket, CurrencyCode, Deps, FlowState, IsoDay, LoyaltyScheme, OutboundKind, Pence, ReceiptTaxHold, Snapshot, Txn, UndoChange, UserState, VisionImage,
 } from '../types';
 import { featureOn } from '../features';
 import { addDays, diffDays, formatDayShort } from '../clock';
@@ -55,7 +55,7 @@ import { formatShopKeyOf, mainShopKeyOf, shopKeyOf, shopLabel, smallFormatOf, ti
 import { BASKET_ANSWER_MAX } from '../engine/answers';
 import {
   basketFromReceipt, basketWords, checkReceipt, keepBasket, loyaltySchemeOf, missingTaxGap, productLines, receiptDay, RECEIPT_LINK_DAYS,
-  sameReceipt, type ProductLine,
+  receiptShopShown, sameReceipt, UNNAMED_SHOP, type ProductLine,
 } from '../receipts/receipt';
 import { knowledgeOn, loyaltyOf, setLoyalty } from './knowledge';
 import { currencyMismatch, noted } from '../copy/afford';
@@ -97,6 +97,11 @@ export interface ReceiptTurnCtx {
    * is then split (screenshotTurn.ts screenshotSplitTurn) before anything else; `done` tells the router the split answered the message.
    */
   split?: { sentence: Extract<SplitSentence, { kind: 'new' }>; remember: (change: UndoChange) => void; done: () => void };
+  /**
+   * Open item A3 (the router sets it only with PHOTO_SPLIT_ENABLED=1): the caption is a spend other than the receipt ("spent £4 on
+   * coffee"). The router logs it with the receipt's reply after it, in ONE message, and returns true; false leaves the one line as before.
+   */
+  logCaption?: (amountMinor: Pence, receiptReply: { kind: OutboundKind; text: string }) => Promise<boolean>;
 }
 
 type ReceiptLogFlow = Extract<FlowState, { type: 'receipt_log' }>;
@@ -318,6 +323,14 @@ export async function receiptTurn(state: UserState, raw: string, c: ReceiptTurnC
     case 'receipt': {
       const extra = captionSpends(raw, read.receipt.totalMinor, c.snap.today, mine);
       const line = extra.length ? copy.captionNotRead({ amounts: extra }) : null;
+      if (c.logCaption && extra.length === 1) {
+        // The receipt is answered first (its question and flow are set), then the spend is logged with that answer riding on it.
+        const held: { kind: OutboundKind; text: string }[] = [];
+        await receiptReply(state, read.receipt, { ...c, say: async (kind, text) => { held.push({ kind, text }); } }, mine);
+        if (held.length === 1 && (await c.logCaption(extra[0], held[0]))) return true;
+        for (const m of held) await c.say(m.kind, withCaption(m.text, line));
+        return true;
+      }
       await receiptReply(state, read.receipt, { ...c, say: (kind, text) => c.say(kind, withCaption(text, line)) }, mine);
       return true;
     }
@@ -345,7 +358,7 @@ async function receiptReply(state: UserState, r: ReceiptRead, c: ReceiptTurnCtx,
   const lines = productLines(r);
   const scheme = loyaltySchemeOf(r.loyaltyScheme, shopKey);
   const fresh = basketFromReceipt({
-    id: basketId(c.now), shop: shop ?? 'Shop', shopKey: shopKey ?? '', day, currency: mine, totalMinor: r.totalMinor, lines, at: c.now.toISOString(),
+    id: basketId(c.now), shop: shop ?? UNNAMED_SHOP, shopKey: shopKey ?? '', day, currency: mine, totalMinor: r.totalMinor, lines, at: c.now.toISOString(),
   });
   if (gap) {
     // A small gap in GB reads as a charge (a 10p bag), not tax: the same question's other words, kept the same way.
@@ -515,5 +528,6 @@ export function basketItemsReply(raw: string, state: UserState): string | null {
   const listed = hit.items.slice(0, 12).map((i) => `${Number.isInteger(i.quantity) && i.quantity > 1 ? `${i.quantity} x ` : ''}${i.name.toLowerCase()}`);
   const more = hit.items.length > 12 ? ` and ${hit.items.length - 12} more` : '';
   const total = hit.totalMinor !== undefined ? ` (${formatExact(hit.totalMinor)})` : '';
-  return `At ${hit.shop} on ${formatDayShort(hit.day)}${total}: ${listed.join(', ')}${more}.`;
+  const at = receiptShopShown(hit); // (never 'Shop', the name kept for a receipt with none: open item A1)
+  return `${at ? `At ${at} on` : 'On'} ${formatDayShort(hit.day)}${total}: ${listed.join(', ')}${more}.`;
 }

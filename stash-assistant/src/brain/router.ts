@@ -41,6 +41,7 @@ import {
   ASKS_AFFORD, ASKS_SAVE, TOPIC_GOAL_OFFER, askedIn, costRange, costReply, newTopic, pointsAt, readOpening, sameSubject, topicLive, topicOn, touchTopic, whenAnswer,
   type ConversationTopic,
   goalNameFromBefore,
+  TOPIC_CLOSE,
 } from './topicTurn';
 import * as topicCopy from '../copy/topic';
 import { FORGET_ALL_ASK_END, FORGET_ALL_NOT_DONE } from '../copy/knowledge';
@@ -73,6 +74,7 @@ import { planAutoTurn, planFlowTurn, planOfferDue, planOfferFlowTurn, planSugges
 import * as planCopy from '../copy/plan';
 import { guardReply } from './guard';
 import { pickReaction } from './reaction';
+import { receiptShopShown } from '../receipts/receipt';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
   amountOf, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, parseCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply,
@@ -461,7 +463,7 @@ export function weeksAway(question: string): number | undefined {
 
 /** A short reply to Stash's ask-back that the rules would read on its own ("yeah", "no", "why?"): the model reads it with the thread. */
 const THREAD_INTENTS = new Set(['confirm', 'decline', 'explain', 'smalltalk', 'unknown']);
-const CANCEL = /\b(?:never ?mind|forget it|cancel|leave it|doesn'?t matter)\b/;
+const CANCEL = TOPIC_CLOSE;
 
 /**
  * Run 8, question 122: a reply while "Reply yes to forget all of it." waits. The ask is closed whatever the reply. Returns the line to
@@ -619,6 +621,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
     deps: watch?.deps ?? c.deps, userId: c.userId, snap, now: c.now, images: c.images,
     say: (kind, text) => (splitsReceipt ? (held.push({ kind, text }), Promise.resolve()) : say(c, kind, text)),
     canLogOn, ...(photoSplit ? { split: photoSplit } : {}),
+    ...(raw && !captionSplit && photoSplitOn() ? { logCaption: (amount: Pence, reply: { kind: OutboundKind; text: string }) => logCaptionSpend(c, raw, snap.today, amount, reply) } : {}),
   }))) {
     if (screenSplit) { for (const m of held) await say(c, m.kind, m.text); return; }
     if (!splitsReceipt || captionSplit?.kind !== 'new') return;
@@ -629,7 +632,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
     if (flow?.type === 'receipt_log' && basket && asked && !flow.tax && !flow.cashId && (captionSplit.totalMinor === undefined || captionSplit.totalMinor === flow.amountMinor)) {
       const lead = asked.replace(/\s*Add this .*$/, '').trim();
       state.flow = undefined;
-      await splitFromReceipt(state, captionSplit.names, { totalMinor: flow.amountMinor, ...(basket.shop ? { shop: basket.shop } : {}), basketId: basket.id, lead }, splitCtx);
+      await splitFromReceipt(state, captionSplit.names, { totalMinor: flow.amountMinor, ...(receiptShopShown(basket) ? { shop: receiptShopShown(basket) } : {}), basketId: basket.id, lead }, splitCtx);
       return;
     }
     for (const m of held) await say(c, m.kind, m.text);
@@ -1553,6 +1556,11 @@ async function splitConfirm(c: Ctx, flow: Extract<FlowState, { type: 'split' }>,
   state.flow = undefined;
   const draft = flow.draft;
   const plan = splitAnswer(state, draft, answer, { today: snap.today });
+  if (plan.kind === 'say' && answer !== 'yes' && draft.basketId) {
+    // Open item A5: a receipt whose split was just declined is not "this" for the next few minutes (splitTurn.ts DECLINED_SKIP_MS).
+    const b = (state.baskets ?? []).find((x) => x.id === draft.basketId);
+    if (b) b.splitDeclinedAt = nowIso(c);
+  }
   if (plan.kind === 'say') return say(c, 'reply', plan.text);
   if (plan.kind === 'ask_log') {
     state.flow = { type: 'split', awaiting: 'confirm', draft: plan.draft, at: nowIso(c) };
@@ -1564,7 +1572,9 @@ async function splitConfirm(c: Ctx, flow: Extract<FlowState, { type: 'split' }>,
   let logged: Txn | undefined;
   if (plan.log) {
     const undoBefore = state.undo?.length ?? 0;
-    await withCurrency(draft.currency, () => logSpend(c, { amount: draft.totalMinor, ...(draft.label ? { label: draft.label } : {}), ...(draft.day ? { day: draft.day } : {}) }, '', {
+    // Open item A1: a receipt with no shop name is logged as 'shopping' (as "Add this £14.60…?" logs it), never as a cash spend or 'Shop'.
+    const logLabel = draft.label ?? (draft.basketId ? 'shopping' : undefined);
+    await withCurrency(draft.currency, () => logSpend(c, { amount: draft.totalMinor, ...(logLabel ? { label: logLabel } : {}), ...(draft.day ? { day: draft.day } : {}) }, '', {
       exact: true, noQuestion: true, skipBills: true, ...(plan.notSameAs ? { notSameAs: plan.notSameAs } : {}),
       tail: (asking) => { lines = splitSavedMessages(state, split, { deps: c.deps, now: c.now, asking }); return { text: lines.saved, asks: lines.asks }; },
     }));
@@ -2116,6 +2126,23 @@ function spendLabel(label: string | undefined, raw: string): string | undefined 
   DETAIL_DIGITS.lastIndex = 0;
   if (!DETAIL_DIGITS.test(l)) return l;
   return l.replace(DETAIL_DIGITS, ' ').replace(/(?:^|\s)[-.]+(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim() || undefined;
+}
+
+/**
+ * Open item A3 (PHOTO_SPLIT_ENABLED=1): a receipt with "spent £4 on coffee" beside it. The £4 is logged as the words alone would log it,
+ * and the receipt's answer goes after it in the same message: "Got it, £4 on coffee. £28 left for today. Also got your Tesco receipt, 3
+ * items. Add this £15.20 to today's spending?". Only one plain spend sentence of that amount; anything else is false (the one line, as before).
+ */
+async function logCaptionSpend(c: Ctx, raw: string, today: IsoDay, amount: Pence, reply: { kind: OutboundKind; text: string }): Promise<boolean> {
+  const rr = parseRules(raw, { today });
+  const spends = [rr.intent, ...(rr.alternatives ?? [])].filter((i): i is Extract<Intent, { type: 'log_spend' }> => i.type === 'log_spend');
+  if (rr.notSpend || spends.length !== 1 || spends[0].amount !== amount) return false;
+  const i = spends[0];
+  const also = /^Got your /.test(reply.text) ? `Also got your ${reply.text.slice('Got your '.length)}` : reply.text;
+  await logSpend(c, { amount, ...(i.label ? { label: i.label } : {}), ...(i.category ? { category: i.category } : {}), ...(i.day ? { day: i.day } : {}) }, raw, {
+    noQuestion: true, tail: () => ({ text: also, asks: reply.kind === 'question' }),
+  });
+  return true;
 }
 
 async function logSpend(
