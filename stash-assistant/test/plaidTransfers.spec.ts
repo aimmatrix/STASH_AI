@@ -823,6 +823,34 @@ describe.each(SHAPES)('27.7 review round 2 (%s)', (shape) => {
   });
 });
 
+describe('27.7 review round 3: an official name names their account only as whole words, two or more, not just a bank', () => {
+  it.each([
+    ['Monzo', 'FASTER PAYMENT TO JAMIE SMITH MONZO', true], // a bank's name: asked (UNMATCHED_TRANSFER_RULE), counted meanwhile
+    ['Nationwide', 'TO NATIONWIDE 12345678', true],
+    ['Saver', 'FASTER PAYMENT TO LIFESAVERS CLUB', true],
+    ['Barclays', 'J SMITH BARCLAYS REF RENT', false],
+  ] as const)('R5. official name "%s": "%s" is counted (asked where the usual rules ask)', async (official, text, asked) => {
+    const w = await world({ accounts: [{ ...CHECKING, name: 'Current Account', official_name: official }] });
+    w.rows.push(row('none', 'r5', TODAY, text, 40, { detailed: 'TRANSFER_OUT_ACCOUNT_TRANSFER' }));
+    await w.sync();
+    const t = w.txn('r5')!;
+    expect(t.type).not.toBe('transfer_own');
+    expect(Boolean(t.unsure)).toBe(asked);
+    expect(spentToday(w)).toBe(4000);
+  });
+
+  it('R5. such official names are never kept as own names; a two-word one is, and matches only as whole words', async () => {
+    expect(plaidOwnNames([{ name: 'Current Account', official_name: 'Monzo' }, { name: 'X1', official_name: 'Barclays Bank' }, { name: 'X2', official_name: 'Saver' }, { name: 'X3', official_name: 'Club Lloyds' }]))
+      .toEqual(['Current Account', 'X1', 'X2', 'X3', 'Club Lloyds']);
+    const w = await world({ accounts: [{ ...CHECKING, name: 'Current Account', official_name: 'Ruby Club' }] });
+    w.rows.push(row('none', 'ws', TODAY, 'TO MARUBY CLUB LTD', 40, { detailed: 'TRANSFER_OUT_ACCOUNT_TRANSFER' }));
+    w.rows.push(row('none', 'wo', TODAY, 'TRANSFER TO RUBY CLUB', 10, { detailed: 'TRANSFER_OUT_ACCOUNT_TRANSFER' }));
+    await w.sync();
+    expect(w.txn('ws')!.type).not.toBe('transfer_own');
+    expect(w.txn('wo')!.type).toBe('transfer_own');
+  });
+});
+
 describe('27.7 row 26: "sandbox transfers" end to end', () => {
   it('the six payments land once each; "what did I spend today" shows the card buy and the payment to Jamie, not the own moves', async () => {
     const w = await world({ accounts: [CHECKING, { ...SAVINGS, name: 'Plaid Saving' }], env: { PLAID_SANDBOX_TOOLS: '1', OPEN_CHAT_ENABLED: '1' } });

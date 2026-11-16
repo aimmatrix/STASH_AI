@@ -30,6 +30,7 @@ import { toLocalIsoDay } from '../clock';
 import { cardNameOf, mapTrueLayerTxn, tlOwnDetails, type TlAccountRef, type TlTxn } from './truelayer';
 import { refInText } from '../engine/splitMatch';
 import { distinctive } from './banks';
+import { namesInstitution } from '../engine/moves';
 import { ConsentError, errorBody, errorStatus, fetchJson, LinkError, SyncError, type BankProvider, type Fetch, type LinkedAccount } from './types';
 
 export interface PlaidConfig { clientId: string; secret: string; production: boolean }
@@ -243,7 +244,7 @@ export function mapPlaidTxn(t: PlaidTxn, ownNames: string[] = [], account?: TlAc
     ...(who ? { merchant_name: who } : {}),
     ...(primary.startsWith('TRANSFER_') && !plainCredit ? { transaction_classification: ['Transfers'] } : {}),
   };
-  const base = mapTrueLayerTxn(asTl, mayNameOwn(t) ? ownNames : [], account);
+  const base = mapTrueLayerTxn(asTl, mayNameOwn(t) ? wholeWordNames(`${asTl.description ?? ''} ${asTl.merchant_name ?? ''}`, ownNames) : [], account);
   const ref = t.pending ? t.transaction_id : t.pending_transaction_id ?? undefined;
   return {
     ...base,
@@ -255,12 +256,42 @@ export function mapPlaidTxn(t: PlaidTxn, ownNames: string[] = [], account?: TlAc
   };
 }
 
+/** Words a bank's name carries besides the name itself ('Barclays Bank PLC', 'Nationwide Building Society'). */
+const BANK_FILLER = new Set(['BANK', 'BANKING', 'PLC', 'LTD', 'LIMITED', 'UK', 'GB', 'BUILDING', 'SOCIETY', 'THE', 'OF', 'CO', 'GROUP']);
+
+/**
+ * Review round 3 (final review of 4ca96a36): is an account's official_name evidence that a payment naming it went to that account? Only
+ * when it has two or more words, is distinctive (not only plain words such as 'Current Account'), and is more than a bank's own name:
+ * an official name of 'Monzo', 'Nationwide' or 'Barclays Bank' is named by every payment to ANYONE at that bank ('TO NATIONWIDE
+ * 12345678' must be asked about), and 'Saver' alone is part of other words and names. FAIL-SAFE: an official name not used leaves
+ * the payment to the usual rules (counted, or asked), never hidden.
+ */
+function officialNameUsable(official: string): boolean {
+  const words = official.toUpperCase().split(/[^A-Z0-9%&']+/).filter(Boolean);
+  if (official.length <= 3 || words.length < 2 || !distinctive(official)) return false;
+  const rest = words.filter((w) => !BANK_FILLER.has(w) && !namesInstitution(w));
+  return rest.length > 0; // 'Club Lloyds' keeps 'Club'; 'Barclays Bank' keeps nothing
+}
+
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/**
+ * Review round 3: the own names this Plaid payment names as WHOLE words ('EASY SAVER' in 'TRANSFER TO EASY SAVER', never in 'TO
+ * SQUEASY SAVER CLUB'). bank/own.ts namesOwn matches a name anywhere in the text (TrueLayer and Mono keep that); for Plaid only the
+ * names that stand as whole words are passed to it. FAIL-SAFE: a name left out only leaves the payment to the usual rules.
+ */
+function wholeWordNames(text: string, ownNames: readonly string[]): string[] {
+  return ownNames.filter((n) => {
+    const name = n.replace(/\s+/g, ' ').trim();
+    if (!name) return false;
+    return new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(name).replace(/ /g, '\\s+')}(?![\\p{L}\\p{N}])`, 'iu').test(text);
+  });
+}
+
 /**
  * The person's own account names, so a payment naming one is a move between their accounts (bank/own.ts namesOwn; only on rows that
  * can be a move, mayNameOwn). Each account's `name`, as before, except a name that is one plain word ('Account', 'Card', 'Joint'),
  * which would match any text holding that word; and (run 10 task 27.6) its `official_name` ('Plaid Gold Standard 0% Interest
- * Checking') when that is distinctive (bank/banks.ts distinctive: not only plain words such as 'Current Account') and longer than
- * three letters, for used and unused accounts alike. Two-word plain names ('Current Account') stay, as before: two of their accounts
+ * Checking') only when officialNameUsable says so, for used and unused accounts alike. Two-word plain names ('Current Account') stay, as before: two of their accounts
  * may both be called that, and a standing order between them names it (review of 993bb6cb, finding 1).
  */
 export function plaidOwnNames(accounts: readonly Pick<PlaidAccount, 'name' | 'official_name'>[]): string[] {
@@ -270,7 +301,7 @@ export function plaidOwnNames(accounts: readonly Pick<PlaidAccount, 'name' | 'of
     const name = (a.name ?? '').replace(/\s+/g, ' ').trim();
     if (name && (distinctive(name) || name.includes(' '))) add(name);
     const official = (a.official_name ?? '').replace(/\s+/g, ' ').trim();
-    if (official.length > 3 && distinctive(official)) add(official);
+    if (officialNameUsable(official)) add(official);
   }
   return out;
 }
