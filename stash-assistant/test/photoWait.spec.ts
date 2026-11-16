@@ -9,7 +9,7 @@ import { createRecordingSender } from '../src/transport/outbox';
 import { FakeLlm } from '../src/brain/llm';
 import { handleInbound } from '../src/brain/router';
 import { refresh } from '../src/brain/context';
-import { flushHeldPhotos, mergePhotos, photoWaitMs, PHOTO_WAIT_LIMIT_MS, PHOTO_WAIT_MAX_MS, PHOTO_WAIT_MS, receiveInbound, type InboundPhotos } from '../src/server/inbound';
+import { flushHeldPhotos, mergePhotos, photoWaitMs, PHOTO_TEXT_WAIT_LIMIT_MS, PHOTO_TEXT_WAIT_MS, PHOTO_WAIT_LIMIT_MS, PHOTO_WAIT_MAX_MS, PHOTO_WAIT_MS, receiveInbound, textWaitMs, type InboundPhotos } from '../src/server/inbound';
 import { PHOTO_CONTEXT_BACK_MS, textBeforePhoto } from '../src/brain/splitTurn';
 import { MAX_IMAGES } from '../src/media/fetch';
 import { signUp } from './support/signUp';
@@ -62,10 +62,10 @@ function photos(n = 1) {
   return p;
 }
 
-async function world() {
+async function world(vision: unknown = TESCO) {
   const store = createStore();
   const clock = createClock('2026-11-09T09:00:00Z');
-  const llm = new FakeLlm({ vision: () => TESCO });
+  const llm = new FakeLlm({ vision: () => vision });
   const timers = fakeTimers();
   const deps: Deps = { store, clock, llm, send: createRecordingSender(store, clock), timers };
   const { userId } = await signUp(deps, { name: 'Sam', phone: '+447700900123', personaId: 'sam', consent: true });
@@ -400,6 +400,147 @@ describe('26.3 review fix: words that are not about the photo are never swallowe
     expect(v.replies()).toHaveLength(1);
     expect(v.replies()[0]).toMatch(/£4/);
     expect(v.llm.visionCalls).toHaveLength(1);
+  });
+});
+
+describe('run 10 follow-up: words first, the photo a few seconds later (live iMessage: LoopMessage delivers the text first)', () => {
+  const OTHER = { kind: 'other', receipt: null, screenshot: null };
+
+  it('"split this with Jay" then the photo 3 s later: ONE reply, the receipt split (not the coffee logged before)', async () => {
+    flags();
+    const w = await world();
+    await w.text('spent £4 on coffee');
+    const before = w.replies().length;
+    const held = w.text('split this with Jay');
+    await settle();
+    expect(w.replies()).toHaveLength(before);
+    w.timers.advance(3000);
+    await w.photo();
+    await held;
+    expect(w.replies().slice(before)).toEqual([CAPTION_SPLIT]);
+    expect(w.timers.pending()).toBe(0);
+    expect(w.s().inbox.slice(-1).map((m) => m.text)).toEqual(['split this with Jay']);
+  });
+
+  it('the same with a photo that reads as neither a receipt nor a bank screen: ONE reply (the photo line, then the split question)', async () => {
+    flags();
+    const w = await world(OTHER);
+    await w.text('spent £4 on coffee');
+    const before = w.replies().length;
+    const held = w.text('split this with Jay');
+    w.timers.advance(3000);
+    await w.photo();
+    await held;
+    const out = w.replies().slice(before);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatch(/^I couldn't read the photo\. Try a clearer one\.\nSplit £4 for coffee/);
+  });
+
+  it('no photo: the text is handled when PHOTO_TEXT_WAIT_MS is over, exactly as without the hold', async () => {
+    flags({ wait: false });
+    const b = await world();
+    await b.text('spent £4 on coffee');
+    await b.text('split this with Jay');
+    const base = b.replies();
+    vi.unstubAllEnvs();
+    flags();
+    const w = await world();
+    await w.text('spent £4 on coffee');
+    let done = false;
+    const held = w.text('split this with Jay').then(() => { done = true; });
+    w.timers.advance(PHOTO_TEXT_WAIT_MS - 1);
+    await settle();
+    expect(done).toBe(false);
+    w.timers.advance(1);
+    await held;
+    expect(w.replies()).toEqual(base);
+  });
+
+  it('a split with an amount is never held; nor a "split this" that answers an open split question', async () => {
+    flags();
+    const w = await world();
+    await w.text('split £30 dinner with Jay');
+    expect(w.timers.pending()).toBe(0);
+    expect(w.replies().at(-1)).toMatch(/^Split £30 for dinner/);
+    const v = await world();
+    await v.text('split it');
+    expect(v.s().splitAsk).toBeDefined();
+    await v.text('split this with Jay');
+    expect(v.timers.pending()).toBe(0);
+  });
+
+  it('another text during the hold: the held text first, then the new one, in order', async () => {
+    flags();
+    const w = await world();
+    await w.text('spent £4 on coffee');
+    const before = w.replies().length;
+    const held = w.text('split this with Jay');
+    await w.text('what can I spend today');
+    await held;
+    const out = w.replies().slice(before);
+    expect(out).toHaveLength(2);
+    expect(out[0]).toMatch(/^Split £4 for coffee/);
+    expect(w.timers.pending()).toBe(0);
+  });
+
+  it('a second person is not affected', async () => {
+    flags();
+    const w = await world();
+    const held = w.text('split this with Jay');
+    const { userId: other } = await signUp(w.deps, { name: 'Ali', phone: '+447700900456', personaId: 'sam', consent: true });
+    const before = w.store.require(other).outbox.length;
+    await receiveInbound(w.deps, w.send, { userId: other, text: 'what can I spend today', channel: 'simulator' });
+    expect(w.store.require(other).outbox.length).toBe(before + 1);
+    w.timers.advance(PHOTO_TEXT_WAIT_MS);
+    await held;
+  });
+
+  it('STOP during the hold: handled alone; the held split text is dropped (it saved nothing)', async () => {
+    flags();
+    const w = await world();
+    const held = w.text('split this with Jay');
+    await w.text('STOP');
+    await held;
+    w.timers.advance(PHOTO_TEXT_WAIT_MS);
+    await settle();
+    expect(w.s().profile.stopped).toBe(true);
+    expect(w.replies()).toHaveLength(1);
+    expect(w.replies()[0]).not.toMatch(/split/i);
+  });
+
+  it('shutdown handles a held text at once', async () => {
+    flags();
+    const w = await world();
+    const held = w.text('split this with Jay');
+    await flushHeldPhotos(w.store);
+    await held;
+    expect(w.replies()).toHaveLength(1);
+    expect(w.timers.pending()).toBe(0);
+  });
+
+  it('PHOTO_WAIT_ENABLED unset, or PHOTO_TEXT_WAIT_MS=0: never held', async () => {
+    flags({ wait: false });
+    const w = await world();
+    await w.text('split this with Jay');
+    expect(w.timers.pending()).toBe(0);
+    expect(w.replies()).toHaveLength(1);
+    vi.unstubAllEnvs();
+    flags();
+    vi.stubEnv('PHOTO_TEXT_WAIT_MS', '0');
+    const v = await world();
+    await v.text('split this with Jay');
+    expect(v.timers.pending()).toBe(0);
+    expect(v.replies()).toHaveLength(1);
+  });
+
+  it('PHOTO_TEXT_WAIT_MS: 6 s by default, clamped to 0..10 s, 0 unless PHOTO_WAIT_ENABLED is exactly "1"', () => {
+    expect(PHOTO_TEXT_WAIT_MS).toBe(6000);
+    expect(textWaitMs({ PHOTO_WAIT_ENABLED: '1' })).toBe(6000);
+    expect(textWaitMs({ PHOTO_WAIT_ENABLED: '1', PHOTO_TEXT_WAIT_MS: '4000' })).toBe(4000);
+    expect(textWaitMs({ PHOTO_WAIT_ENABLED: '1', PHOTO_TEXT_WAIT_MS: '60000' })).toBe(PHOTO_TEXT_WAIT_LIMIT_MS);
+    expect(PHOTO_TEXT_WAIT_LIMIT_MS).toBe(10000);
+    expect(textWaitMs({ PHOTO_WAIT_ENABLED: '1', PHOTO_TEXT_WAIT_MS: '0' })).toBe(0);
+    expect(textWaitMs({ PHOTO_WAIT_ENABLED: '' })).toBe(0);
   });
 });
 
