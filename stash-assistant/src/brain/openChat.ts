@@ -16,6 +16,7 @@ import type { Category, IsoDay, Pence, Snapshot, Txn, UserState } from '../types
 import { balanceOn, featureOn } from '../features';
 import { balancesOf } from '../bank/balances';
 import { bankLabel, banksOf } from '../bank/banks';
+import { saysOwnMove } from '../bank/own';
 import { formatExact, formatMoney } from '../money';
 import { addDays, formatDayShort } from '../clock';
 import { obligationTxnIds } from '../engine/analyse';
@@ -136,7 +137,16 @@ export interface MoneyFacts {
 
 /** Money out that counts as spending (bills included), never own transfers or savings. */
 function isSpend(t: Txn): boolean {
-  return t.amount < 0 && t.type !== 'transfer_own' && t.category !== 'Savings';
+  return t.amount < 0 && !isOwnMove(t) && t.category !== 'Savings';
+}
+
+/**
+ * A move of the person's own money between their own accounts: typed so at the door, or (a payment stored before bank/own.ts
+ * saysOwnMove existed, 16 Nov 2026) a bank transfer whose words say so ("MONZO TOPUP OWN ACCOUNT"). Never a card purchase.
+ */
+export function isOwnMove(t: Txn): boolean {
+  if (t.type === 'transfer_own') return true;
+  return t.amount < 0 && (t.type === 'faster_payment' || t.type === 'bacs' || t.type === 'standing_order') && saysOwnMove(`${t.description ?? ''} ${t.counterparty ?? ''}`);
 }
 
 export function moneyFacts(state: UserState, snap: Snapshot): MoneyFacts {
@@ -217,11 +227,11 @@ export function moneyFacts(state: UserState, snap: Snapshot): MoneyFacts {
     const words = (t.counterparty ?? t.description ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
     return { what: words, amount: fig(t.amount, 'amount'), on: day(t.date), way: t.amount < 0 ? 'out of this bank' : 'back in', savings: /\b(?:sav(?:er|ings?)?|isa)\b/i.test(words) };
   };
-  const toPeople = recent.filter((t) => t.amount < 0 && t.type !== 'transfer_own' && isPersonToPerson(t));
-  const fromPeople = recent.filter((t) => t.amount > 0 && t.type !== 'transfer_own' && isPersonToPerson(t));
+  const toPeople = recent.filter((t) => t.amount < 0 && !isOwnMove(t) && isPersonToPerson(t));
+  const fromPeople = recent.filter((t) => t.amount > 0 && !isOwnMove(t) && isPersonToPerson(t));
   const moneyMovedLastSevenDays = {
     note: 'Sorted by Stash from the bank. betweenTheirOwnAccounts is their own money moved between their own accounts: it is NOT spending, NOT sent to anyone, and is savings ONLY where savings is true. toOtherPeople / fromOtherPeople are payments to or from another person (never name them). Answer transfer questions from these lists only.',
-    betweenTheirOwnAccounts: recent.filter((t) => t.type === 'transfer_own').map(ownLine),
+    betweenTheirOwnAccounts: recent.filter(isOwnMove).map(ownLine),
     toOtherPeople: toPeople.map((t) => ({ amount: fig(t.amount, 'spent'), on: day(t.date) })),
     fromOtherPeople: fromPeople.map((t) => ({ amount: fig(t.amount, 'earned'), on: day(t.date) })),
   };
@@ -420,6 +430,50 @@ function bankOfLine(state: UserState): ((x: Txn) => string) | null {
     const name = (id ? byId.get(id) : first) ?? first;
     return name && name !== 'your bank' ? ` (${name.replace(/[*_`<>]/g, ' ').replace(/\s+/g, ' ').trim()})` : '';
   };
+}
+
+/**
+ * Owner, 16 Nov 2026 (Terra: the model answered "how much did I move to my own accounts" with one total and "to my savings" with
+ * "£0"): questions about moving money are answered by code, from the payments, never by the model.
+ *   - "did I send money to anyone today" / "who did I pay": payments to other people (never named, as payLabel);
+ *   - "how much did I move to my own accounts" / "between my accounts": every own-account move, out and back;
+ *   - "how much did I move/put into savings": own moves whose account name says savings, and what came back out.
+ * Today unless the text says yesterday or this/last week. Null when the text is none of these.
+ */
+export function transferReply(raw: string, state: UserState, snap: Snapshot): string | null {
+  const t = raw.toLowerCase().replace(/[’']/g, "'");
+  const kind = /\bsavings?\b|\bsaver\b/.test(t) && /\b(?:move|moved|put|transfer(?:red)?|sent|send|pay|paid|add(?:ed)?)\b/.test(t) ? 'savings'
+    : /\b(?:own accounts?|my accounts|between (?:my )?accounts|myself)\b/.test(t) && /\b(?:move|moved|put|transfer(?:red|s)?|sent|send)\b/.test(t) ? 'own'
+    : /\b(?:did i|have i|who did i|how much did i)\b.*\b(?:send|sent|pay|paid|transfer(?:red)?)\b.*\b(?:anyone|anybody|someone|people|friends?|person)\b|\bwho did i (?:pay|send)\b/.test(t) ? 'people'
+    : null;
+  if (!kind) return null;
+  const today = snap.today;
+  const [from, to, label] = /\byesterday\b/.test(t) ? [addDays(today, -1), addDays(today, -1), 'yesterday']
+    : /\blast week\b/.test(t) ? [addDays(snap.plan.weekStart, -7), addDays(snap.plan.weekStart, -1), 'last week']
+    : /\b(?:this )?week\b/.test(t) ? [snap.plan.weekStart, today, 'this week'] : [today, today, 'today'];
+  const all = (snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns).filter((x) => x.date >= from && x.date <= to);
+  const words = (x: Txn) => (x.counterparty ?? x.description ?? '').replace(/[*_`<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+  const saving = (x: Txn) => /\b(?:sav(?:er|ings?)?|isa)\b/i.test(`${x.description ?? ''} ${x.counterparty ?? ''}`);
+  const line = (x: Txn) => `• ${formatExact(Math.abs(x.amount))} ${x.amount < 0 ? 'out' : 'back in'}: ${words(x)}`;
+  if (kind === 'people') {
+    const out = all.filter((x) => x.amount < 0 && !isOwnMove(x) && isPersonToPerson(x));
+    if (out.length === 0) return `You didn't send money to anyone ${label}.`;
+    const total = out.reduce((s, x) => s - x.amount, 0);
+    return `You sent ${formatExact(total)} to other people ${label} (${out.length} payment${out.length > 1 ? 's' : ''}: ${out.map((x) => formatExact(-x.amount)).join(', ')}). Moves to your own accounts aren't counted here.`;
+  }
+  const own = all.filter((x) => isOwnMove(x) || (x.amount > 0 && x.type === 'transfer_own'));
+  if (kind === 'own') {
+    if (own.length === 0) return `You didn't move money between your own accounts ${label}.`;
+    const out = own.filter((x) => x.amount < 0).reduce((s, x) => s - x.amount, 0);
+    const back = own.filter((x) => x.amount > 0).reduce((s, x) => s + x.amount, 0);
+    return `Between your own accounts ${label}:\n${own.map(line).join('\n')}\n\n${formatExact(out)} went out${back ? ` and ${formatExact(back)} came back` : ''}. None of it counts as spending.`;
+  }
+  const sav = own.filter(saving);
+  if (sav.length === 0) return `Nothing went into a savings account ${label}.${own.length ? ' Your other moves were to your own accounts, not savings.' : ''}`;
+  const inn = sav.filter((x) => x.amount < 0).reduce((s, x) => s - x.amount, 0);
+  const outOf = sav.filter((x) => x.amount > 0).reduce((s, x) => s + x.amount, 0);
+  const net = inn - outOf;
+  return `Savings ${label}:\n${sav.map(line).join('\n')}\n\n${formatExact(inn)} went in${outOf ? `, ${formatExact(outOf)} came back out, so ${net > 0 ? `${formatExact(net)} stayed in savings` : net < 0 ? `you took out ${formatExact(-net)} more than you put in` : 'nothing stayed in savings'}` : ''}.`;
 }
 
 export function spendListReply(raw: string, state: UserState, snap: Snapshot): string | null {
