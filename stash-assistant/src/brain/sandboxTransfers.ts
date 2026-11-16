@@ -9,15 +9,14 @@
 // Then "what did I spend today" shows how Stash read each one. Nothing here moves money: it is Plaid's sandbox, the money is made up.
 // A bank linked with any other sandbox user (user_good) cannot take custom payments: Plaid refuses, and the reply says how to relink.
 import type { Deps, IsoDay, UserState } from '../types';
-import { plaidConfig } from '../bank/plaid';
+import { createPlaidPost, plaidConfig } from '../bank/plaid';
 import { banksOf, bankLabel } from '../bank/banks';
 import { syncBank } from '../bank/sync';
-import { errorBody, fetchJson, type Fetch } from '../bank/types';
+import { errorBody, type Fetch } from '../bank/types';
 import { toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { errorName, maskUserId } from '../log';
 
-const SANDBOX = 'https://sandbox.plaid.com';
 const ASK = /^(?:sandbox|test) (?:transfers?|payments?)$/;
 
 /** On only with PLAID_SANDBOX_TOOLS=1 and Plaid keys, and never against Plaid's production. */
@@ -62,10 +61,9 @@ export async function sandboxTransfersTurn(state: UserState, raw: string, o: San
     await o.say('There\'s no Plaid test bank linked. Text "add a bank", pick Royal Bank of Plaid and sign in as user_transactions_dynamic (any password), then try again.');
     return true;
   }
-  const f = o.fetch ?? fetch;
-  const post = <T>(path: string, body: Record<string, unknown>) => fetchJson<T>(f, `${SANDBOX}${path}`, {
-    method: 'POST', headers: { 'content-type': 'application/json', 'PLAID-CLIENT-ID': cfg.clientId, 'PLAID-SECRET': cfg.secret }, body: JSON.stringify(body),
-  });
+  // Security run S1 fix: every Plaid call goes through the read-only guard (createPlaidPost refuses a path not on PLAID_ALLOWED_PATHS
+  // before any fetch). sandboxToolsOn already refused production, so the guard's base is Plaid's sandbox.
+  const post = createPlaidPost(cfg, o.fetch ?? fetch);
   const today = toLocalIsoDay(o.now, timeZoneFor(state.profile));
   const added: string[] = [];
   const refused: string[] = [];

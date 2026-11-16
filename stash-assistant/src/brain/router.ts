@@ -63,6 +63,7 @@ import * as splitCopy from '../copy/split';
 import * as splitPaidCopy from '../copy/splitPaid';
 import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
 import { payeeTurn } from './payeeTurn';
+import { secretTurn } from './secretTurn';
 import { asParagraphs, billsMonthReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { balanceTurn } from './balanceTurn';
@@ -219,6 +220,7 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // sent just before this photo, still waiting on a question that saved nothing, is this photo's caption. That question is retired.
   if (!raw && c.images) raw = textBeforePhoto(state, c.now) ?? raw;
   const sayIt: Say = (kind, text) => say(c, kind, text);
+  if (await secretTurn(state, raw, sayIt)) return; // security S2.2 (SECRET_GUARD_ENABLED=1 only): a secret typed in chat, never read further
   // A split question ("Who are you splitting the £90 with?") is answered by the very next message only, and only through splitTurn:
   // taken off here and put back just before splitTurn, so a message answered earlier (cancel, undo, billing, a flow) retires it.
   c.splitAsk = state.splitAsk;

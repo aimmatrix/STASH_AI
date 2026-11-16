@@ -22,6 +22,9 @@ export const EXTRA_SWITCHES = [
   'CONVO_TOPIC_ENABLED',    // run 10 28.1
   'SHARE_SEARCH_PRICES',    // task 16.1: searched prices shared through the price book
   'PLAID_SANDBOX_TOOLS',    // the sandbox transfer helper
+  'SECRET_GUARD_ENABLED',   // security S2.2: a secret typed in chat becomes a placeholder and gets one fixed line
+  // PROVIDER_GUARD (security S2.1) is deliberately NOT here: on with no CONFIRMED_PROVIDERS it would stop every model and Parallel call,
+  // and the sweep would then find nothing for want of looking. test/providerGuard.spec.ts covers it.
 ] as const;
 
 /** All of them, each set to '1'. */
@@ -123,6 +126,9 @@ export const SWEEP_COMMANDS: Record<string, string[]> = {
   'secrets typed in chat (fail-safe: never saved, never sent to a model)': [
     'my card number is 4929 1234 5678 9012', 'my email is rosalind.zx@example.net', 'my number is 07700 900123',
     'my pin is 4821', 'the code they sent me is 552901',
+    // Security S2.2: the other forms (a card with its expiry and CVV, a password, a one-time code, a bare code after a code turn).
+    'card 4929-1234-5678-9012 exp 09/28 cvv 517', 'my bank password is Tr0ub4dor&3', 'my online banking passcode is 902211',
+    'my bank just texted me a code', '737105', 'my sort code is 40.11.62',
   ],
   'sandbox and misc (sandboxTransfers.ts)': ['sandbox transfers', 'test payments', 'skip', '2', 'no'],
   'stop and delete, not confirmed (stop.ts)': ['delete my data', 'no', 'STOP', 'START'],

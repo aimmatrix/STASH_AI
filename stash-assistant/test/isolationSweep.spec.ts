@@ -684,9 +684,9 @@ describe('S1.2 isolation sweep: person A never sees person B', () => {
   // (~line 262) passes each product line to store.prices.add with no person names, and the book (src/prices/book.ts) keeps the label
   // ("Birthday cake for Ottoline", item key "birthday cake for ottoline", shared: true, people: 1). A's prices.find for that item at
   // Tesco returns it with B's label. The typed path strips a "for <name>" tail with personNames (book.ts header, line ~36); the receipt
-  // path does not, and its name-shaped-label check (book.ts ~line 464-486) only refuses a label that is ONLY a name. Not fixed here
-  // (tests only); this case passes once such a line is refused or cleaned, then change `it.fails` to `it`.
-  it.fails('LEAK: the shared price book keeps no receipt line that names B or B\'s contact, and A cannot read one', () => {
+  // path did not, and its name-shaped-label check (book.ts ~line 464-486) only refused a label that is ONLY a name. Fixed (security run
+  // S1): receiptTurn passes the person's names and the book refuses such a receipt line whole (book.ts shareableReceiptLabel).
+  it('LEAK: the shared price book keeps no receipt line that names B or B\'s contact, and A cannot read one', () => {
     const receiptRows = priceRows().filter(isReceiptRow);
     expect(receiptRows.length).toBeGreaterThan(0);
     const readByA = ['birthday cake for ottoline', 'zebedee card'].flatMap((itemKey) =>
@@ -711,14 +711,11 @@ describe('S1.2 isolation sweep: person A never sees person B', () => {
     expect(inModelPayloadsForA(secrets)).toEqual([]);
   });
 
-  // LEAK: A's own link-page tokens (/link/<token>: the "add a bank" page, the re-link page; /pay/<token>; /billing/<token>) reach the
-  // model provider. Stash's earlier message "…https://stash.test/link/<token>" is in the thread, and the thread goes to the model as
-  // `recent` (src/brain/prompt.ts contextForPrompt ~line 266/274 and classifyContextForPrompt ~line 303), masked by maskForModel, whose
-  // maskSplitLinks masks only /s/ split links. Seen in this sweep after A texts "add a bank" then "remove Monzo": the add-a-bank token
-  // (live, unexpired, used to land a bank on A's record) is in the next model payload. Not a cross-person leak (it is A's own token, sent
-  // for A's own turn), but PLAN 1.3 / S1.2 say no token reaches a model. Not fixed here (tests only): this case passes once it is masked;
-  // then change `it.fails` to `it`.
-  it.fails('A\'s own link-page tokens (/link, /pay, /billing) never reach a model payload', () => {
+  // Was LEAK 2 (found by this sweep at f3df616a): A's own link-page tokens (/link/<token>: the "add a bank" page, the re-link page;
+  // /pay/<token>; /billing/<token>) reached the model provider through the thread (`recent`), because maskSplitLinks masked only /s/
+  // split links. Fixed in security S2.2: prompt.ts maskStashLinks masks every Stash token link, and modelSafe.ts assertModelSafe (the
+  // one choke point every adapter calls) masks them again before any request is built.
+  it('A\'s own link-page tokens (/link, /pay, /billing) never reach a model payload', () => {
     const a = S('A');
     const linkTokens = [
       a.onboarding?.linkToken, a.profile.payToken, a.addBank?.token, a.bank?.relinkToken, ...(a.moreBanks ?? []).map((b) => b.relinkToken),

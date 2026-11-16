@@ -7,6 +7,7 @@ import { STRUCTURED_MAX_TOKENS, VISION_MAX_TOKENS, VISION_TIMEOUT_MS, VISION_USE
 import {
   CATEGORISE_PROMPT, buildClassifySystemPrompt, buildReplySystemPrompt, parseCategorisation, parseClassification, userTextForModel,
 } from './prompt';
+import { assertModelSafe, type ModelCallKind } from './modelSafe';
 
 // The prompt text lives in prompt.ts (shared by every provider); these re-exports keep the old import path working.
 export {
@@ -29,7 +30,10 @@ export function createGeminiClient(o: {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(o.model)}:generateContent`;
 
   /** `user` is the user turn: text, or (vision, task 9.4) a list of parts with the images as inlineData base64. */
-  async function call(system: string, user: string | unknown[], json: boolean, maxOutputTokens = 300, waitMs = timeoutMs): Promise<string | null> {
+  async function call(kind: ModelCallKind, rawSystem: string, rawUser: string | unknown[], json: boolean, maxOutputTokens = 300, waitMs = timeoutMs): Promise<string | null> {
+    // Security run S2.2: the one choke point (modelSafe.ts). In strict mode (tests) an unsafe payload throws: no request, null.
+    let system: string; let user: string | unknown[];
+    try { ({ system, user } = assertModelSafe({ kind, system: rawSystem, user: rawUser })); } catch { return null; }
     const fetchImpl = o.fetchImpl ?? fetch;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -66,22 +70,22 @@ export function createGeminiClient(o: {
 
   return {
     async classify(text, ctx) {
-      const out = await call(buildClassifySystemPrompt(ctx), userTextForModel(text, ctx), true);
+      const out = await call('chat', buildClassifySystemPrompt(ctx), userTextForModel(text, ctx), true);
       return out === null ? null : parseClassification(out);
     },
     async reply(text, ctx) {
-      const out = await call(buildReplySystemPrompt(ctx), userTextForModel(text, ctx), false);
+      const out = await call('chat', buildReplySystemPrompt(ctx), userTextForModel(text, ctx), false);
       return out === null ? null : out.trim();
     },
     async categorise(items: CategoriseItem[]) {
       if (items.length === 0) return [];
       // A batch is slower than a chat reply and runs while the user waits for the digest, not mid-chat.
-      const out = await call(CATEGORISE_PROMPT, JSON.stringify({ items }), true, 60 * items.length + 200, 30_000);
+      const out = await call('categorise', CATEGORISE_PROMPT, JSON.stringify({ items }), true, 60 * items.length + 200, 30_000);
       return out === null ? null : parseCategorisation(out);
     },
     // Task 9.4: JSON out, the caller validates. Any failure (timeout, non-2xx, empty, not JSON) is null.
     async structured(system: string, user: string) {
-      const out = await call(system, user, true, STRUCTURED_MAX_TOKENS);
+      const out = await call('json', system, user, true, STRUCTURED_MAX_TOKENS);
       return out === null ? null : parseModelJson(out);
     },
     // Task 9.4: the images go as inlineData base64 inside this one request, in memory; nothing else is kept.
@@ -92,7 +96,7 @@ export function createGeminiClient(o: {
         ...usable.map((i) => ({ inlineData: { mimeType: i.contentType, data: toBase64(i.bytes) } })),
         { text: VISION_USER_TEXT },
       ];
-      const out = await call(system, parts, true, VISION_MAX_TOKENS, o.visionTimeoutMs ?? VISION_TIMEOUT_MS);
+      const out = await call('vision', system, parts, true, VISION_MAX_TOKENS, o.visionTimeoutMs ?? VISION_TIMEOUT_MS);
       return out === null ? null : parseModelJson(out);
     },
   };

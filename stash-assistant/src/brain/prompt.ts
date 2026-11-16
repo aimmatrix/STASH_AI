@@ -7,6 +7,7 @@ import { formatDayMonth } from '../clock';
 import { BANNED_WORDS } from '../copy/format';
 import { maskAccountLike } from '../engine/categoryLibrary';
 import { IntentSchema } from './intents';
+import { maskSecrets } from './secretTurn';
 import { z } from 'zod';
 
 /** PLAN.md section 1.3, with "inside WhatsApp" widened now Stash is on iMessage too. */
@@ -118,6 +119,64 @@ export function maskSplitLinks(text: string): string {
   return String(text ?? '').replace(SPLIT_LINK, SPLIT_LINK_STAND_IN).replace(BARE_SPLIT_LINK, SPLIT_LINK_STAND_IN).replace(SPLIT_REF, SPLIT_REF_STAND_IN);
 }
 
+/** What any other Stash token link (and any link to this server's own pages) becomes on its way to a model. */
+export const LINK_STAND_IN = '[link]';
+/**
+ * Stash's token pages: '/link/<token>' (sign-up and add-a-bank), '/pay/<token>', '/billing/<token>', and the ones later phases add
+ * (re-link, verify, passkey, export, connect). The token is 128 random bits (brain/identity.ts: 22 url-safe characters); 16 or more
+ * is read as one. With or without a scheme and host, any case.
+ */
+const TOKEN_PATHS = 'link|relink|re-link|pay|billing|verify|passkey|export|connect';
+const TOKEN_LINK = new RegExp(String.raw`(?:https?:\/\/)?[^\s"'<>()[\]]*\/(?:${TOKEN_PATHS})\/[A-Za-z0-9_-]{16,}(?:\/[A-Za-z0-9_-]+)*`, 'gi');
+/** The same with no slash or host before it ('link/<token>'). */
+const BARE_TOKEN_LINK = new RegExp(String.raw`(?<![\p{L}\p{N}_./-])(?:${TOKEN_PATHS})\/[A-Za-z0-9_-]{16,}(?:\/[A-Za-z0-9_-]+)*`, 'giu');
+/** Any web address with a scheme. */
+const ANY_URL = /\bhttps?:\/\/[^\s"'<>()[\]\\]+/gi;
+/**
+ * A path or query part that reads as a random token: 16 or more url-safe characters mixing capitals, small letters and digits (base64
+ * url, as identity.ts makes them), or 24 or more hex digits. A product slug ('apple-iphone-15-pro-max') is small letters and digits.
+ */
+const isTokenLike = (part: string): boolean =>
+  (/^[A-Za-z0-9_-]{16,}$/.test(part) && /\d/.test(part) && /[a-z]/.test(part) && /[A-Z]/.test(part)) || /^[0-9a-f]{24,}$/i.test(part);
+
+/** This server's own host (PUBLIC_BASE_URL), lower case, or null when it is unset or unreadable. */
+function ownHost(env: Record<string, string | undefined> = process.env): string | null {
+  const raw = env.PUBLIC_BASE_URL?.trim();
+  if (!raw) return null;
+  try { return new URL(raw).host.toLowerCase() || null; } catch { return null; }
+}
+
+/**
+ * TOKEN_LINK_PRIVACY (security run S2.2, the S1.2 sweep's "add a bank" token leak): every Stash token link masked before a model sees
+ * it: split page links first (maskSplitLinks, '[split link]'), then '/link/', '/pay/', '/billing/' and the other token pages ('[link]'),
+ * any address on this server's own host (PUBLIC_BASE_URL), and, with `anyRandom`, any address with a random-looking token in its path
+ * or query (chat text only: a search page's product address is never altered).
+ * SAFE DIRECTION (privacy): a doubt is masked; the cost is a model that sees '[link]' instead of an address it never needs.
+ */
+export function maskStashLinks(text: string, o: { anyRandom?: boolean; env?: Record<string, string | undefined> } = {}): string {
+  const host = ownHost(o.env);
+  return maskSplitLinks(text)
+    .replace(TOKEN_LINK, LINK_STAND_IN)
+    .replace(BARE_TOKEN_LINK, LINK_STAND_IN)
+    .replace(ANY_URL, (url) => {
+      let parsed: URL | null = null;
+      try { parsed = new URL(url); } catch { parsed = null; }
+      if (host && parsed && parsed.host.toLowerCase() === host) return LINK_STAND_IN;
+      if (o.anyRandom && url.split(/[/?#&=]/).some(isTokenLike)) return LINK_STAND_IN;
+      return url;
+    });
+}
+
+/**
+ * A sort code written with dots ('12.34.56', PLAN 14.4) or with mixed dots and dashes. maskAccountLike (engine/categoryLibrary.ts)
+ * already masks the space, dash and six-digit forms. SAFE DIRECTION (privacy): a date written the same way ('16.11.26') is masked too
+ * in a MODEL payload only; the engine's own reading of the message is never changed.
+ */
+const DOTTED_SORT_CODE = /(?<![\d£₦$€]|\d[.,-])\b\d{2}[.-]\d{2}[.-]\d{2}\b(?![.,-]?\d)/g;
+export function maskSortCodes(text: string): string {
+  return String(text ?? '').replace(DOTTED_SORT_CODE, (m) => (/\./.test(m) ? '[number]' : m));
+}
+
 /**
  * A message as a model may see it: split page links and payment references masked (maskSplitLinks); then a message holding bank
  * details (hasBankDetails) is replaced WHOLE by BANK_DETAILS_STAND_IN, so the account name typed beside the numbers goes with them;
@@ -134,7 +193,9 @@ export function scrubForModel(text: string): string {
  * whole words, any case). Money figures are kept.
  */
 export function maskForModel(text: string, redact: readonly (readonly [string, string])[] = []): string {
-  let out = scrubForModel(text);
+  // Security run S2.2: every Stash token link, then a secret's value, go first (before the digit patterns can read part of them); a
+  // dotted sort code after. All three change only what a model sees.
+  let out = maskSortCodes(scrubForModel(maskSecrets(maskStashLinks(text, { anyRandom: true }))));
   for (const [from, to] of [...redact].sort((a, b) => b[0].length - a[0].length)) {
     if (from.trim().length < 2) continue;
     out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(from.trim()).replace(/\s+/g, '\\s+')}(?![\\p{L}\\p{N}])`, 'giu'), to);

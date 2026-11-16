@@ -140,6 +140,59 @@ describe('S1.1 Plaid: every path and product is on a named allow-list, refused b
     const off = [...found].filter(([p]) => !PLAID_ALLOWED_PATHS.has(p)).map(([p, f]) => `${f.slice(ROOT.length + 1)}: ${p}`);
     expect(off).toEqual([]);
   });
+
+  // Security run S1 fix: brain/sandboxTransfers.ts had its own Plaid post; every Plaid call in src/ now goes through createPlaidPost.
+  it('no file in src/ but bank/plaid.ts writes a Plaid address or builds its own Plaid request (a static scan)', () => {
+    const plaidTs = join(SRC, 'bank', 'plaid.ts');
+    const own = files(SRC).filter((f) => f !== plaidTs).filter((f) => {
+      const src = code(f);
+      return /plaid\.com/i.test(src) || /['"`]PLAID-(?:CLIENT-ID|SECRET)['"`]/.test(src);
+    }).map((f) => f.slice(ROOT.length + 1));
+    expect(own).toEqual([]);
+    // The scan sees what it is meant to: plaid.ts itself holds both.
+    expect(code(plaidTs)).toMatch(/plaid\.com/);
+    expect(code(plaidTs)).toMatch(/'PLAID-SECRET'/);
+    // sandboxTransfers posts through the guard.
+    expect(code(join(SRC, 'brain', 'sandboxTransfers.ts'))).toMatch(/\bcreatePlaidPost\(/);
+  });
+
+  it('sandbox transfers go through the guard at run time: a path taken off PLAID_ALLOWED_PATHS is refused before fetch', async () => {
+    const { sandboxTransfersTurn } = await import('../src/brain/sandboxTransfers');
+    const { createVault, KEY_ENV } = await import('../src/bank/vault');
+    const { TEST_KEY } = await import('./support/fakeBank');
+    const { createClock } = await import('../src/clock');
+    const { createStore } = await import('../src/store/store');
+    const run = async () => {
+      const vault = createVault({ [KEY_ENV]: TEST_KEY });
+      const clock = createClock('2026-11-16T12:00:00Z');
+      const deps = { store: createStore(), clock, log: () => {}, bank: { providers: {}, vault } } as never;
+      const state = {
+        profile: { userId: 'u1', phone: '+447700900123', name: 'Sam' }, txns: [],
+        bank: { provider: 'plaid', credential: vault.seal('access-sandbox-1', 'u1'), accounts: [{ id: 'a', type: 'TRANSACTION', name: 'Checking' }], ownNames: ['Checking'], status: 'ok', institution: 'Royal Bank of Plaid' },
+      } as never;
+      const hosts: string[] = [];
+      const f = vi.fn(async (input: RequestInfo | URL) => { const u = new URL(String(input)); hosts.push(`${u.host}${u.pathname}`); return new Response('{}', { status: 200 }); });
+      const said: string[] = [];
+      await sandboxTransfersTurn(state, 'sandbox transfers', {
+        deps, userId: 'u1', now: clock.now(), say: async (t) => { said.push(t); }, env: { ...KEYS, PLAID_SANDBOX_TOOLS: '1' }, fetch: f as unknown as typeof fetch, onBackground: () => {},
+      });
+      return { hosts, said, f };
+    };
+    // As built: both calls are on the list and reach Plaid's sandbox.
+    const ok = await run();
+    expect(ok.hosts).toEqual(['sandbox.plaid.com/sandbox/transactions/create', 'sandbox.plaid.com/transactions/refresh']);
+    // Take the create path off the list: the guard refuses it before fetch, so nothing reaches the network.
+    const paths = PLAID_ALLOWED_PATHS as Set<string>;
+    paths.delete('/sandbox/transactions/create');
+    try {
+      const refused = await run();
+      expect(refused.f).not.toHaveBeenCalled();
+      expect(refused.said[0]).toMatch(/wouldn't add test payments/);
+    } finally {
+      paths.add('/sandbox/transactions/create');
+    }
+    expect(PLAID_ALLOWED_PATHS.has('/sandbox/transactions/create')).toBe(true);
+  });
 });
 
 // ---------------------------------------------------------------------------------------------------------------------------------
