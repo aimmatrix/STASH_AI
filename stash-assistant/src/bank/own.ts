@@ -1,5 +1,8 @@
 // Is this payment's text one of the user's OWN accounts or their own name? Shared by the TrueLayer and Mono adapters.
 // A move between a person's own accounts is neither spending nor income, so it is told apart at the door.
+import { lookupMerchant } from '../fixtures/merchants';
+import { namesInstitution } from '../engine/moves';
+import { isCompanyName, looksLikePerson } from '../engine/normalise';
 
 const words = (s: string): string[] => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 
@@ -29,10 +32,48 @@ export function namesOwn(text: string, ownNames: readonly string[], anyOrder = f
  *     Kroo, Chip, Plum, Moneybox, Curve, Zopa, Monese or Atom ("MONZO TOPUP", "Top up Revolut").
  * A mobile or card top-up ("EE TOPUP", "OYSTER TOP UP", "STEAM TOP UP") names no bank, so it stays spending. FAIL-SAFE direction: a
  * miss leaves a payment counted as spending, as before.
+ *
+ * Run 10 task 27.5 (owner question 6): the first shape is NOT read as own when the payee is someone else: a person's name before the
+ * words ("J SMITH OWN ACCOUNT", "JAMIE SMITH TO SELF"), a shop or a company ("TESCO OWN ACCOUNT", "ACME LTD OWN ACCOUNT"), or a payee
+ * the provider names (Plaid's merchant / payee / counterparty, `payee`) that is one of those. A bank's own name before the words
+ * ("HALIFAX OWN ACCOUNT", "MONZO TOPUP OWN ACCOUNT") is where their own account is, so it stays own. FAIL-SAFE: an excluded payment is
+ * read by the usual rules (a transfer is counted and, unless it plainly pays someone, asked about: engine/moves.ts
+ * UNMATCHED_TRANSFER_RULE), never hidden.
  */
 const SAYS_OWN = /\b(?:own\s+acc(?:ount|t)?|to\s+(?:my)?self)\b/i;
 const TOP_UP = /\btop[\s-]?ups?\b/i;
 const OWN_APPS = /\b(?:monzo|revolut|starling|chase|wise|kroo|chip|plum|moneybox|curve|zopa|monese|atom)\b/i;
-export function saysOwnMove(text: string): boolean {
-  return SAYS_OWN.test(text) || (TOP_UP.test(text) && OWN_APPS.test(text));
+
+/**
+ * UK_OWN_WORDS_ARE_OWN (run 10 task 27.5, owner question 6; default true = 16 Nov fix ab922740): a UK payment out whose own words say
+ * it went to the person's own account (saysOwnMove) is read as their own money moving at the door: not spending, not asked about.
+ * false: such payments are read by the usual rules instead, so a plain transfer is asked about ("Was the £40 to MONZO TOPUP OWN
+ * ACCOUNT your own account, or spending?") and counted meanwhile (engine/moves.ts UNMATCHED_TRANSFER_RULE). Read by the TrueLayer
+ * mapper, which the Plaid mapper shares; the Mono adapter has its own SELF_WORDS and is not changed by it.
+ */
+export const UK_OWN_WORDS_ARE_OWN = true;
+
+/** Bank wording around a payee's name that says nothing about who was paid ("FASTER PAYMENT TO", "ONLINE TRANSFER"). */
+const BANK_WORDING = new Set(['TO', 'FROM', 'FASTER', 'PAYMENT', 'PAYMENTS', 'FP', 'FPO', 'TRANSFER', 'TRANSFERS', 'TRF', 'TFR', 'ONLINE', 'MOBILE',
+  'INTERNET', 'BANK', 'BANKING', 'APP', 'WEB', 'BILL', 'STANDING', 'ORDER', 'SO', 'REF', 'OUTWARD', 'OUTGOING', 'SENT', 'BACS', 'CHAPS', 'CHANNEL']);
+
+/** Is this payee name someone other than the person: a person's name, a shop (the merchant library) or a company? A bank never is. */
+function someoneElse(name: string): boolean {
+  if (namesInstitution(name)) return false; // 'TESCO BANK', 'HALIFAX': where their own account may be
+  const rest = name.toUpperCase().replace(/[^A-Z0-9&.'\s-]+/g, ' ').split(/\s+/)
+    .filter((w) => w && !BANK_WORDING.has(w) && !/^[\d-]+$/.test(w)).join(' ').trim();
+  if (!rest || namesInstitution(rest) || OWN_APPS.test(rest)) return false;
+  const shop = lookupMerchant(rest);
+  return looksLikePerson({ description: rest }) || (!!shop && shop.kind !== 'savings') || isCompanyName(rest);
+}
+
+export function saysOwnMove(text: string, payee?: string, on: boolean = UK_OWN_WORDS_ARE_OWN): boolean {
+  if (!on) return false;
+  const all = payee ? `${text} ${payee}` : text;
+  if (TOP_UP.test(all) && OWN_APPS.test(all)) return true;
+  const at = SAYS_OWN.exec(all);
+  if (!at) return false;
+  // 27.5: who the words come after in the bank's text, and the payee the provider names, must not be someone else.
+  const before = at.index < text.length ? text.slice(0, at.index) : text;
+  return !someoneElse(before) && !(payee && someoneElse(payee));
 }

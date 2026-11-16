@@ -130,9 +130,10 @@ export function mapTrueLayerTxn(t: TlTxn, ownNames: string[] = [], account?: TlA
   const signed = t.transaction_type === 'DEBIT' ? -abs : t.transaction_type === 'CREDIT' ? abs : toMinor(t.amount);
   const description = (t.description ?? t.merchant_name ?? 'Unknown').trim();
   // A move to the person's own account at a bank Stash can't see ("MONZO TOPUP"): only money out of a non-card account that is not
-  // a purchase (bank/own.ts saysOwnMove). A card purchase is never one.
+  // a purchase (bank/own.ts saysOwnMove, behind UK_OWN_WORDS_ARE_OWN; a person, shop or company payee is not one). A card purchase
+  // is never one.
   const ownElsewhere = signed < 0 && account?.card !== true && (t.transaction_category ?? '').toUpperCase() !== 'PURCHASE'
-    && saysOwnMove(`${description} ${t.merchant_name ?? ''}`);
+    && saysOwnMove(description, t.merchant_name);
   const own = ownElsewhere || namesOwn(`${description} ${t.merchant_name ?? ''}`, ownNames);
   // The bank's own reference for the payment, when it gives one: a pending payment and its booked copy share it.
   const ref = t.normalised_provider_transaction_id ?? t.meta?.provider_transaction_id;

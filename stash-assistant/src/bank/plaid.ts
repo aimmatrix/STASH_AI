@@ -28,6 +28,8 @@ import { createHash } from 'node:crypto';
 import type { IsoDay, Pence, TimeZone, Txn } from '../types';
 import { toLocalIsoDay } from '../clock';
 import { cardNameOf, mapTrueLayerTxn, tlOwnDetails, type TlAccountRef, type TlTxn } from './truelayer';
+import { refInText } from '../engine/splitMatch';
+import { distinctive } from './banks';
 import { ConsentError, errorBody, errorStatus, fetchJson, LinkError, SyncError, type BankProvider, type Fetch, type LinkedAccount } from './types';
 
 export interface PlaidConfig { clientId: string; secret: string; production: boolean }
@@ -96,20 +98,92 @@ export interface PlaidTxn {
   name?: string | null; merchant_name?: string | null; original_description?: string | null;
   /** European banks: 'purchase', 'direct debit', 'standing order', 'atm', ... (null elsewhere). */
   transaction_code?: string | null;
+  /** Plaid's category, v2 (16 Nov 2026 sandbox): primary 'TRANSFER_OUT', detailed 'TRANSFER_OUT_SAVINGS'. */
   personal_finance_category?: { primary?: string | null; detailed?: string | null } | null;
+  /**
+   * Who the money went to or came from, when Plaid knows: { name, type: 'merchant' | 'financial_institution' | 'payment_app' | ... }.
+   * Empty for a payment to a person in the sandbox. Never logged.
+   */
+  counterparties?: { name?: string | null; type?: string | null }[] | null;
+  /**
+   * The bank's payment details (16 Nov 2026 sandbox: every field null; filled by some European banks). There is no `reference`:
+   * the field is `reference_number`. Never logged.
+   */
+  payment_meta?: { payee?: string | null; payer?: string | null; by_order_of?: string | null; reference_number?: string | null } | null;
 }
 
 /**
  * Plaid's European transaction_code, as the TrueLayer category the shared mapper reads (truelayer.ts typeOf). A row with no code (Plaid
- * leaves it null for some banks, and for every sandbox-made row) whose personal_finance_category is TRANSFER_IN / TRANSFER_OUT is read
- * as a 'TRANSFER' (a bank transfer, faster_payment), never a card purchase: 16 Nov 2026 sandbox probe, "FASTER PAYMENT TO JAMIE SMITH"
- * (TRANSFER_OUT_ACCOUNT_TRANSFER) was a card spend and the list showed the person's name instead of "Bank transfer".
+ * leaves it null for some banks, and for every sandbox-made row) is read from its personal_finance_category (noCodeCategory below).
  */
 const CODE_TO_CATEGORY: Record<string, string> = {
   adjustment: 'CORRECTION', atm: 'ATM', 'bank charge': 'FEE_CHARGE', 'bill payment': 'BILL_PAYMENT', cash: 'CASH',
   cashback: 'CASHBACK', cheque: 'CHEQUE', 'direct debit': 'DIRECT_DEBIT', interest: 'INTEREST', purchase: 'PURCHASE',
   'standing order': 'STANDING_ORDER', transfer: 'TRANSFER',
 };
+
+/**
+ * Plaid's v2 categories that say money in is cash or a cheque paid in, or a loan or cash advance paid out to them (Plaid's public
+ * taxonomy: TRANSFER_IN_DEPOSIT, TRANSFER_IN_CASH_ADVANCES_AND_LOANS). Not from a person: a plain credit (bacs), never "Is this from
+ * Alex?" or a split repayment by name.
+ */
+const PLAIN_CREDIT_DETAILED = new Set(['TRANSFER_IN_DEPOSIT', 'TRANSFER_IN_CASH_ADVANCES_AND_LOANS']);
+/** Wording that says how the bank sent it, at the start of the text ('STANDING ORDER TO J SMITH RENT', 'DIRECT DEBIT EE'). */
+const STANDING_ORDER_TEXT = /^\s*STANDING ORDER\b/i;
+const DIRECT_DEBIT_TEXT = /^\s*DIRECT DEBIT\b/i;
+
+/**
+ * Run 10 task 27.3 (always on, Plaid only): the category a row with NO transaction_code is read as, from Plaid's own category (v2, as
+ * the 16 Nov 2026 sandbox gave it: tests/fixtures/plaid-sandbox-transfers.json) and the bank's wording:
+ *  - a cash machine withdrawal (detailed TRANSFER_OUT_WITHDRAWAL) is 'ATM' (cash), never a transfer (B2);
+ *  - a loan or card payment (primary LOAN_PAYMENTS: LOAN_PAYMENTS_CREDIT_CARD_PAYMENT, ..._MORTGAGE_PAYMENT, ...) is 'BILL_PAYMENT'
+ *    (a faster_payment), so a card payoff pairs with and waits for its card's credit, and a loan or mortgage is spending by the lender
+ *    words (engine/moves.ts). It was a card purchase, so the payoff AND the card's purchases were both counted (B3);
+ *  - 'STANDING ORDER ...' / 'DIRECT DEBIT ...' wording is that payment type (a bill candidate, engine/recurring.ts), not a card purchase;
+ *  - a cash or cheque deposit, or a loan paid out to them, is '' here and a plain credit (mapPlaidTxn, PLAIN_CREDIT_DETAILED);
+ *  - any other TRANSFER_IN / TRANSFER_OUT is a bank transfer ('TRANSFER'), as since 16 Nov (d5c2f39c); everything else '' as before.
+ * FAIL-SAFE: every one of these still counts money out as spending (or waits for a linked card's credit, then counts); none hides it.
+ */
+function noCodeCategory(t: PlaidTxn): string {
+  const primary = String(t.personal_finance_category?.primary ?? '').toUpperCase();
+  const detailed = String(t.personal_finance_category?.detailed ?? '').toUpperCase();
+  const out = t.amount > 0;
+  const text = t.name ?? t.original_description ?? '';
+  if (out && detailed === 'TRANSFER_OUT_WITHDRAWAL') return 'ATM';
+  if (out && primary === 'LOAN_PAYMENTS') return 'BILL_PAYMENT';
+  if (out && STANDING_ORDER_TEXT.test(text)) return 'STANDING_ORDER';
+  if (out && DIRECT_DEBIT_TEXT.test(text)) return 'DIRECT_DEBIT';
+  if (PLAIN_CREDIT_DETAILED.has(detailed)) return '';
+  return primary.startsWith('TRANSFER_') ? 'TRANSFER' : '';
+}
+
+/**
+ * Run 10 task 27.4 (always on, Plaid only): who the money went to or came from, in order: Plaid's merchant_name, then the bank's
+ * payee (money out) or payer (money in) from payment_meta, then the first named counterparty. Undefined when none says. It becomes
+ * the payment's counterparty (what the engine reads beside the description). Never logged.
+ */
+export function plaidCounterparty(t: PlaidTxn): string | undefined {
+  const meta = t.amount > 0 ? t.payment_meta?.payee : t.payment_meta?.payer;
+  const first = (t.counterparties ?? []).find((c) => typeof c?.name === 'string' && c.name.trim())?.name;
+  return [t.merchant_name, meta, first].map((x) => (typeof x === 'string' ? x.replace(/\s+/g, ' ').trim() : '')).find(Boolean);
+}
+
+/** A split share's own reference as written in a bank's reference ('STASH-AB12', 'STASH AB12', 'stashab12'). */
+const STASH_REF = /(?<![A-Z0-9])STASH[\s-]?([A-Z0-9]{4})(?![A-Z0-9])/i;
+
+/**
+ * Run 10 task 27.4: a split repayment's reference ('STASH-AB12', split/rails.ts paymentReference) when it arrives only in Plaid's
+ * payment_meta.reference_number, added to the description so engine/splitMatch.ts can read it. Only a Stash reference is added: any
+ * other reference would change how the payee reads (a person's name followed by 'RENT NOV' no longer reads as a person) and the split
+ * rules read nothing else. Nothing is added when the description already carries it.
+ */
+function withStashReference(description: string | undefined, t: PlaidTxn): string | undefined {
+  const m = STASH_REF.exec(String(t.payment_meta?.reference_number ?? ''));
+  if (!m) return description;
+  const ref = `STASH-${m[1].toUpperCase()}`;
+  if (description && refInText(description, ref)) return description;
+  return description ? `${description} ${ref}` : ref;
+}
 
 const validStamp = (s: string | null | undefined): s is string => !!s && Number.isFinite(Date.parse(s));
 
@@ -132,25 +206,50 @@ export function plaidDay(t: PlaidTxn, tz: TimeZone = LONG_DAY): IsoDay {
  */
 export function mapPlaidTxn(t: PlaidTxn, ownNames: string[] = [], account?: TlAccountRef, tz: TimeZone = LONG_DAY): Txn {
   const primary = String(t.personal_finance_category?.primary ?? '').toUpperCase();
+  const detailed = String(t.personal_finance_category?.detailed ?? '').toUpperCase();
+  const code = CODE_TO_CATEGORY[String(t.transaction_code ?? '').toLowerCase()];
+  // 27.3: a deposit or a loan paid out to them, with no code: a plain credit (not a person's payment, not a transfer).
+  const plainCredit = code === undefined && t.amount < 0 && PLAIN_CREDIT_DETAILED.has(detailed);
+  const who = plaidCounterparty(t);
   const asTl: TlTxn = {
     transaction_id: t.transaction_id,
     timestamp: '1970-01-01T00:00:00Z', // unused: the day is plaidDay's
-    description: (t.name ?? t.original_description ?? t.merchant_name ?? '').trim() || undefined,
+    description: withStashReference((t.name ?? t.original_description ?? t.merchant_name ?? '').trim() || undefined, t),
     amount: Math.abs(t.amount),
     transaction_type: t.amount > 0 ? 'DEBIT' : 'CREDIT',
-    transaction_category: CODE_TO_CATEGORY[String(t.transaction_code ?? '').toLowerCase()] ?? (primary.startsWith('TRANSFER_') ? 'TRANSFER' : ''),
-    ...(t.merchant_name ? { merchant_name: t.merchant_name } : {}),
-    ...(primary.startsWith('TRANSFER_') ? { transaction_classification: ['Transfers'] } : {}),
+    transaction_category: code ?? noCodeCategory(t),
+    ...(who ? { merchant_name: who } : {}),
+    ...(primary.startsWith('TRANSFER_') && !plainCredit ? { transaction_classification: ['Transfers'] } : {}),
   };
   const base = mapTrueLayerTxn(asTl, ownNames, account);
   const ref = t.pending ? t.transaction_id : t.pending_transaction_id ?? undefined;
   return {
     ...base,
+    ...(plainCredit && base.type === 'faster_payment' ? { type: 'bacs' as const } : {}),
     id: `plaid_${t.transaction_id}`,
     date: plaidDay(t, tz),
     ...(ref ? { ref } : {}),
     ...(t.pending ? { pending: true } : {}),
   };
+}
+
+/**
+ * The person's own account names, so a payment naming one is a move between their accounts (bank/own.ts namesOwn). Run 10 task 27.6:
+ * each account's `name` and its `official_name` ('Plaid Gold Standard 0% Interest Checking'), for used and unused accounts alike, only
+ * when distinctive (bank/banks.ts distinctive: not made only of plain words such as 'Account', 'Current Account', 'Credit Card'). An
+ * account named just 'Account' was an own name before, so ANY payment whose text held "account" ('TO CURRENT ACCOUNT LTD') was read
+ * as a move between their own accounts. FAIL-SAFE: a plain name is never added, so it never hides a payment (a move to that account
+ * is then read by its wording: savings words, a linked card's payment, or asked about).
+ */
+export function plaidOwnNames(accounts: readonly Pick<PlaidAccount, 'name' | 'official_name'>[]): string[] {
+  const out: string[] = [];
+  for (const a of accounts) {
+    for (const raw of [a.name, a.official_name]) {
+      const n = (raw ?? '').replace(/\s+/g, ' ').trim();
+      if (n.length > 3 && distinctive(n) && !out.some((x) => x.toLowerCase() === n.toLowerCase())) out.push(n);
+    }
+  }
+  return out;
 }
 
 /** Which accounts feed the budget: current accounts (and the like) and credit cards; savings, ISAs, loans and investments do not. */
@@ -307,7 +406,7 @@ export function createPlaid(
         for (let n = 1; n < tries && read.notReady; n++) { await sleep(3000); read = await readAll(access); }
 
         const bankName = (item?.institution_name ?? institution ?? '').trim() || 'your bank';
-        const ownNames = accounts.map((a) => a.name ?? '').filter(Boolean);
+        const ownNames = plaidOwnNames(accounts);
         const linked: LinkedAccount[] = [];
         const refs = new Map<string, TlAccountRef>();
         for (const a of accounts) {
