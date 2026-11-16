@@ -109,6 +109,16 @@ describe('A1. a receipt with no shop name never shows "Shop"', () => {
     expect(logged).toHaveLength(1);
     expect(logged[0].description).toBe('SHOPPING');
   });
+  it('live test 16 Nov: the reader\'s "Unknown" (or "N/A") is no name, never shown', async () => {
+    on();
+    for (const placeholder of ['Unknown', 'N/A', 'unknown store']) {
+      const w = await world();
+      const r = receipt(placeholder, 14.6, [L('Milk', 4.6), L('Bread', 5), L('Ham', 5)]);
+      expect(await w.photo(r, 'split this with Jay')).toEqual(['Got your receipt, 3 items. Split £14.60: £7.30 each for you and Jay. Shall I save it?']);
+      const saved = await w.say('yes');
+      for (const l of saved) expect(l, l).not.toMatch(/unknown|N\/A/i);
+    }
+  });
   it('the receipt alone, then "split this with Jay" (and the yes): no "Shop"', async () => {
     on();
     const w = await world();

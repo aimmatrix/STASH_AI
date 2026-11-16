@@ -127,8 +127,16 @@ const isoDay = z.unknown().optional().transform((v): IsoDay | null => (typeof v 
 const currencyCode = z.unknown().optional().transform((v) => (typeof v === 'string' && /^[A-Za-z]{3}$/.test(v.trim()) ? v.trim().toUpperCase() : null));
 const words = (max: number) => z.string().transform((s) => s.replace(/\s+/g, ' ').trim().slice(0, max));
 
+
+/**
+ * Live test, 16 Nov 2026 (open item A1): a receipt with no shop name came back as merchant "Unknown", and Stash said "Got your Unknown
+ * receipt", "£14.60 on Unknown". A model's stand-in for "no name" is no name ('' here, so the receipt is "your receipt").
+ */
+const PLACEHOLDER_MERCHANT = /^(?:unknown|unknown (?:merchant|store|shop)|n\/?a|none|null|not (?:shown|visible|available)|no name|unnamed|merchant|store|shop|receipt|-+|\?+)$/i;
+export const noPlaceholder = (s: string): string => (PLACEHOLDER_MERCHANT.test(s.trim()) ? '' : s);
+
 const ReceiptSchema = z.object({
-  merchant: z.string().nullish().transform((s) => (s ?? '').replace(/\s+/g, ' ').trim().slice(0, 80)),
+  merchant: z.string().nullish().transform((s) => noPlaceholder((s ?? '').replace(/\s+/g, ' ').trim().slice(0, 80))),
   total: minor,
   currency: currencyCode,
   date: isoDay,
