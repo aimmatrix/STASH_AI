@@ -1398,3 +1398,33 @@ export interface UserFlags {
   /** "stop telling me about big payments": no note until "tell me about big payments again". */
   largePaymentOff?: boolean;
 }
+
+// (declaration merging: run 10 task 28.1, CONVO_TOPIC_ENABLED=1 only; never written with the switch unset)
+export interface UserState {
+  /**
+   * The subject the person is weighing up ("I want to go to Dubai"), opened by rules only (brain/topicTurn.ts), so a short reply ("in
+   * March", "about £1000") is read against it. Live for TOPIC_LIVE_MS after it was last touched, picked up by name for TOPIC_KEEP_MS,
+   * then deleted. Cleared by "never mind", a new subject, STOP, "forget everything" and "delete my data". Never a figure from a model.
+   */
+  topic?: {
+    id: string;
+    kind: 'trip' | 'purchase' | 'plan';
+    /** 'Dubai trip', 'new phone'. */
+    label: string;
+    /** The person's own opening sentence (masked like the thread whenever it goes to a model). */
+    opening: string;
+    at: IsoTime;
+    /** When the subject was last touched by a message either way (a reply read against it, or Stash's answer about it). */
+    lastAt: IsoTime;
+    when?: { text: string; day?: IsoDay; weeks?: number };
+    /** The cost the person gave (minor units of their currency); `per` when it is a regular cost. */
+    costMinor?: Pence;
+    per?: 'week' | 'month' | 'year';
+    /** What Stash last asked about it ('goal': "Want me to make it a savings goal?"). */
+    asked?: 'when' | 'cost' | 'goal';
+    /** The goal offer was made (once per subject). */
+    goalOffered?: boolean;
+    /** The id of Stash's last message about the subject: a bare reply joins it only straight after that message, or after one that asks nothing. */
+    outId?: string;
+  };
+}

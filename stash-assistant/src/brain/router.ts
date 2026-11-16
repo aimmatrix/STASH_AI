@@ -36,7 +36,12 @@ import { normaliseKey, slugKey } from '../engine/normalise';
 import { forgetEverythingNow, memoryTurn, touchesMemory } from './memoryTurn';
 import { findOfferFor, findTurn, withFindOffer, findOn, readFindSentence } from './findTurn';
 import { findOff } from '../copy/find';
-import { closeForgetAll, forgetAllWaiting, knowledgeOn } from './knowledge';
+import { closeForgetAll, forgetAllWaiting, isForgetEverything, knowledgeOn } from './knowledge';
+import {
+  ASKS_AFFORD, ASKS_SAVE, TOPIC_GOAL_OFFER, askedIn, costRange, costReply, newTopic, pointsAt, readOpening, sameSubject, topicLive, topicOn, touchTopic, whenAnswer,
+  type ConversationTopic,
+} from './topicTurn';
+import * as topicCopy from '../copy/topic';
 import { FORGET_ALL_ASK_END, FORGET_ALL_NOT_DONE } from '../copy/knowledge';
 import { neverMind } from '../copy/memory';
 import { photoNoteAlone, withPhotoNote, type PhotoNote } from '../copy/photo';
@@ -523,8 +528,12 @@ function watchVision(deps: Deps, images: readonly VisionImage[]): { deps: Deps; 
 async function route(c: Ctx, raw: string): Promise<void> {
   if (!raw && !c.images) return;
   const { state } = c;
-  const snap = refresh(state, c.now);
+  const snap = refresh(state, c.now); // (run 10 task 28.1: a subject older than TOPIC_KEEP_MS is deleted here, context.ts build)
   expireSamePayment(c, snap.today);
+  // Run 10 task 28.1 (a subject exists only with CONVO_TOPIC_ENABLED=1): "never mind", "forget it", "forget everything", "forget the
+  // Dubai trip" close it, whatever else answers the text. SAFE DIRECTION: a subject closed by mistake costs one question again.
+  if (state.topic && (CANCEL.test(normaliseText(raw)) || isForgetEverything(raw)
+    || (/\b(?:forget|scrap|drop|cancel)\b/.test(normaliseText(raw)) && pointsAt(raw, state.topic, false)))) state.topic = undefined;
   const open = openQuestion(state, c.now);
   const waiting = latestAsked(state, c.now, FREE_TEXT_ANSWER_MS);
   const justAsked = !waiting && !state.flow && askedJustNow(state, c.now);
@@ -602,7 +611,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
   if (await planAutoTurn(state, raw, { snap, now: c.now, say: (kind, text) => say(c, kind, text) })) return; // run 8 task 18.2 (PLAN_AUTO_ENABLED=1 only): "undo" a small plan change, "stop changing my budget"
   // 1a. Undo and correct (task 4.2): "undo", "that's wrong", "that was rent, not spending", "make that £15". They are about what Stash
   // just changed, so they come before memory and before any open flow or question (which they must not answer by accident).
-  const correction = parseCorrection(raw, snap.today) ?? splitUndoRef(raw); // (task 11.1: "undo the dinner split", SPLIT_ENABLED=1 only)
+  // Run 10 task 28.2 (CONVO_TOPIC_ENABLED=1 only): "actually £1,200" or "make that June" straight after Stash spoke about the kept subject
+  // corrects the subject (topicStep below), not a logged spend.
+  const topicOwns = topicOwnsCorrection(c, raw, snap, !!waiting || !!open);
+  const correction = topicOwns ? null : (parseCorrection(raw, snap.today) ?? splitUndoRef(raw)); // (task 11.1: "undo the dinner split", SPLIT_ENABLED=1 only)
   if (state.flow?.type === 'redo' && (await redoFlow(c, raw, correction, rr, snap))) return;
   if (correction && (await correct(c, correction, snap))) return;
 
@@ -715,7 +727,170 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // OPEN_CHAT_ENABLED: "list everything I spent this week" gets every item by day, from the records (code, not a model).
   const spendList = openChatOn() ? spendListReply(raw, state, snap) : null;
   if (spendList) return say(c, 'reply', spendList);
+  // Run 10 task 28 (CONVO_TOPIC_ENABLED=1 only; unset, topicStep returns false before reading anything): a kept subject opened, or a
+  // reply read against it. After every earlier step, so a waiting question, a flow, a split, a find, memory and balance win.
+  if (await topicStep(c, raw, rr, snap, !!waiting || !!open, topicOwns)) return;
   await dispatch(c, raw, rr, snap);
+}
+
+// ---------------------------------------------------------------------------
+// Run 10 task 28: a kept subject (CONVO_TOPIC_ENABLED=1 only)
+// ---------------------------------------------------------------------------
+
+/** Intents that are answered as themselves even mid-subject (a spend log, a goal with a figure, a status question...). */
+const TOPIC_PASS = new Set<Intent['type']>(['unknown', 'answer', 'confirm', 'decline', 'smalltalk', 'explain']);
+
+/**
+ * Opens a subject ("I want to go to Dubai") or reads a reply against the kept one ("in March", "about £1000", "can I afford it").
+ * True when it answered. FAIL-SAFE (a user's sentence): nothing here logs or saves anything (a goal only through the goal flow and its
+ * own yes); a sure request of its own, money in, owed or held, a bill, bank details and anything with a waiting question or an open flow
+ * are routed exactly as before, and the subject stays.
+ */
+async function topicStep(c: Ctx, raw: string, rr: Rules, snap: Snapshot, waiting: boolean, owned = false): Promise<boolean> {
+  if (!topicOn() || waiting || c.state.flow || c.images) return false;
+  const { state } = c;
+  // (`owned`: a correction of the subject's price or time, topicOwnsCorrection; the rules may read "actually £1,200" as a spend.)
+  if (!owned && rr.confidence >= RULES_SURE && !TOPIC_PASS.has(rr.intent.type)) return false;
+  if (hasBankDetails(raw)) return false; // never to a model, never a price: the rules answer it as before
+  const notSpend = rr.notSpend?.kind;
+  if (notSpend && notSpend !== 'answer' && notSpend !== 'plan' && notSpend !== 'regular') return false;
+  const t = normaliseText(raw);
+
+  // 1. A new subject, from rules only. A find sentence stays a find; the same subject named again ("Dubai in June") updates it.
+  const opening = readOpening(raw, snap.today);
+  if (opening && !readFindSentence(raw, { names: [], currency: currentCurrency(), country: state.profile.country ?? 'GB' })) {
+    const kept = state.topic;
+    if (kept && sameSubject(kept, opening)) {
+      if (opening.when) kept.when = opening.when;
+      return topicNext(c, kept, snap);
+    }
+    state.topic = newTopic(opening, raw, c.now);
+    const ask = state.topic.kind === 'trip' && !state.topic.when ? topicCopy.ASK_WHEN : topicCopy.ASK_COST;
+    if (c.deps.llm) await topicModel(c, raw, snap, ask);
+    else await say(c, 'reply', ask);
+    noteTopicAsked(c, state.topic);
+    return true;
+  }
+
+  // 2. A reply read against the kept subject: any reply while it is live, only one that points at it while it is kept.
+  const topic = state.topic;
+  if (!topic) return false;
+  const live = topicLive(topic, c.now);
+  const when = whenAnswer(raw, snap.today);
+  const price = priceAnswer(raw);
+  const range = !price && !when ? costRange(raw) : null;
+  const pointed = pointsAt(raw, topic, !!(when || price || range));
+  if (!live && !pointed) return false;
+  const last = lastSent(state);
+  const onTopic = !last || last.id === topic.outId;
+  // FAIL-SAFE: a bare reply joins the subject only when Stash's last message was about it, or asked nothing at all: an unrelated
+  // question Stash asked since ("How much is your rent?") keeps its own answer.
+  if (!pointed && !onTopic && !!last && /\?[\s"'”’)\p{Extended_Pictographic}]*$/u.test(last.text.trim())) return false;
+
+  // The goal offer ("Want me to make it a savings goal?"): yes starts the goal flow with the subject as its seed (it asks before saving).
+  if (topic.asked === 'goal' && onTopic && (rr.intent.type === 'confirm' || rr.intent.type === 'decline')) {
+    topic.asked = undefined;
+    touchTopic(topic, c.now);
+    if (rr.intent.type === 'decline') { await sayTopic(c, topic, topicCopy.GOAL_DECLINED); return true; }
+    await startGoal(c, snap, { name: topic.label, target: topic.costMinor, ...(topic.when?.day ? { targetDate: topic.when.day } : {}) });
+    return true;
+  }
+  if (range) {
+    topic.asked = 'cost';
+    touchTopic(topic, c.now);
+    await sayTopic(c, topic, topicCopy.whichCost(range));
+    return true;
+  }
+  // A sure spend in its own right ("£20 lunch") answering Stash's question about WHEN is not the subject's price: it goes on as before.
+  if (price && topic.asked !== 'cost' && !pointed && !owned) {
+    const plain = parseRules(raw, { today: snap.today });
+    if (plain.intent.type === 'log_spend' && plain.confidence >= RULES_SURE) return false;
+  }
+  if (price) {
+    if (price.pence > threshold('amount_cap')) { touchTopic(topic, c.now); await sayTopic(c, topic, topicCopy.COST_TOO_LARGE); return true; }
+    topic.costMinor = price.pence;
+    if (price.per) topic.per = price.per; else delete topic.per;
+  }
+  if (when) topic.when = when;
+  if (ASKS_SAVE.test(t) && topic.costMinor !== undefined) {
+    topic.asked = undefined;
+    topic.goalOffered = true;
+    touchTopic(topic, c.now);
+    await startGoal(c, snap, { name: topic.label, target: topic.costMinor, ...(topic.when?.day ? { targetDate: topic.when.day } : {}) });
+    return true;
+  }
+  if (price || when || pointed || ASKS_AFFORD.test(t) || ASKS_SAVE.test(t)) return topicNext(c, topic, snap);
+
+  // 3. A reply that fills nothing ("with my mates", "not sure yet"), straight after Stash spoke about the subject: the model answers
+  //    with the thread and the subject; with no model, one line that keeps the subject going (never the "Did you mean" menu). A reply
+  //    the rules read as something of their own ("thanks", "yes" with no model, "why") goes on as before.
+  if (!onTopic || CANCEL.test(t)) return false;
+  if (rr.intent.type === 'smalltalk' || !(rr.confidence < ACT_ABOVE || THREAD_INTENTS.has(rr.intent.type))) return false;
+  const line = topic.costMinor === undefined ? topicCopy.KEEP_GOING : topicCopy.costKnown({ label: topic.label });
+  if (c.deps.llm) {
+    await topicModel(c, raw, snap, line);
+    noteTopicAsked(c, topic);
+    return true;
+  }
+  if (rr.intent.type !== 'unknown' && rr.confidence >= ACT_ABOVE) return false;
+  touchTopic(topic, c.now);
+  await sayTopic(c, topic, line);
+  return true;
+}
+
+/** A live subject that Stash's last message was about, and a reply that gives a price or a time: the subject's correction, not a spend's. */
+function topicOwnsCorrection(c: Ctx, raw: string, snap: Snapshot, waiting: boolean): boolean {
+  const topic = c.state.topic;
+  if (!topicOn() || !topic || waiting || c.state.flow || !topicLive(topic, c.now)) return false;
+  const last = lastSent(c.state);
+  if (last && last.id !== topic.outId) return false;
+  const price = priceAnswer(raw);
+  const when = whenAnswer(raw, snap.today);
+  return (price !== null || when !== null) && (topic.asked === 'cost' || pointsAt(raw, topic, true));
+}
+
+/** The next thing about the subject: the cost answer once the cost is known; otherwise Stash asks the one missing thing itself (no model). */
+async function topicNext(c: Ctx, topic: ConversationTopic, snap: Snapshot): Promise<boolean> {
+  touchTopic(topic, c.now);
+  if (topic.costMinor === undefined) {
+    topic.asked = 'cost';
+    await sayTopic(c, topic, topicCopy.ASK_COST);
+    return true;
+  }
+  let text = costReply(topic, { weekBudget: snap.plan.budget, remainingWeek: snap.day.remainingWeek, daysLeft: snap.day.daysLeftIncludingToday });
+  topic.asked = undefined;
+  // Owner question 9 (TOPIC_GOAL_OFFER): once per subject, never for a regular cost, never on a reply that already asks something.
+  if (TOPIC_GOAL_OFFER && !topic.goalOffered && !topic.per && !text.includes('?')) {
+    const offered = `${text} ${topicCopy.GOAL_OFFER}`;
+    if (offered.length <= limitFor('reply')) { text = offered; topic.goalOffered = true; topic.asked = 'goal'; }
+  }
+  await sayTopic(c, topic, text);
+  return true;
+}
+
+/** Stash says something about the subject: the subject notes it as its last message (topic.outId). */
+async function sayTopic(c: Ctx, topic: ConversationTopic, text: string): Promise<void> {
+  await say(c, 'reply', text);
+  const said = c.sent[c.sent.length - 1];
+  if (said) topic.outId = said.id;
+}
+
+/** The model answers about the subject (guarded, with the thread and the subject in its context); a missing or refused answer sends `fallback`. */
+async function topicModel(c: Ctx, raw: string, snap: Snapshot, fallback: string): Promise<void> {
+  if (openChatOn()) {
+    if (await openAnswer(c, raw, snap)) return;
+    return say(c, 'reply', fallback);
+  }
+  return llmOrTemplate(c, raw, snap, [], fallback, 'open');
+}
+
+/** What Stash's message this turn asked about the subject (its own words or the model's), so the next reply is read against it. */
+function noteTopicAsked(c: Ctx, topic: ConversationTopic): void {
+  const said = c.sent[c.sent.length - 1];
+  const asked = said ? askedIn(said.text) : undefined;
+  if (asked) topic.asked = asked; else delete topic.asked;
+  if (said) topic.outId = said.id;
+  touchTopic(topic, c.now);
 }
 
 // ---------------------------------------------------------------------------
