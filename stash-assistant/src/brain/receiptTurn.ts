@@ -46,8 +46,8 @@ import type {
   Basket, CurrencyCode, Deps, FlowState, IsoDay, LoyaltyScheme, OutboundKind, ReceiptTaxHold, Snapshot, Txn, UserState, VisionImage,
 } from '../types';
 import { featureOn } from '../features';
-import { addDays, diffDays } from '../clock';
-import { currentCurrency, floorToPound, moneyMentions, roundToPound, threshold } from '../money';
+import { addDays, diffDays, formatDayShort } from '../clock';
+import { currentCurrency, floorToPound, formatExact, moneyMentions, roundToPound, threshold } from '../money';
 import { parseRules } from './rules';
 import { track } from '../analytics';
 import { readImage, type ReceiptRead } from '../media/read';
@@ -385,7 +385,7 @@ function keepReceipt(state: UserState, o: { fresh: Basket; lines: readonly Produ
     if (linesShared(basket)) sharePrices(k, state, scheme, basket.shopKey, basket.day, lines, k.mine);
     noteLoyalty(k, state, scheme, lines);
   }
-  const count = basket.items.length;
+  const count = itemCount(basket); // 16 Nov 2026: two pizzas are two items
   const total = basket.totalMinor ?? 0;
 
   const found = findReceiptPayment(state, basket);
@@ -408,7 +408,7 @@ const basketShop = (b: Basket): string | null => (b.shopKey ? b.shop : null);
 /** "Add this £15.20 to today's spending?" (opening the flow), or the kept-only line for a day Stash does not add to. */
 function addQuestion(state: UserState, basket: Basket, o: { today: IsoDay; canLogOn: (day: IsoDay) => boolean; now: Date; mine: CurrencyCode }): { kind: OutboundKind; text: string } {
   const shop = basketShop(basket);
-  const count = basket.items.length;
+  const count = itemCount(basket); // 16 Nov 2026: two pizzas are two items
   const total = basket.totalMinor ?? 0;
   const when = basket.day === o.today ? 'today' : basket.day === addDays(o.today, -1) ? 'yesterday' : null;
   if (!when || !o.canLogOn(basket.day) || total <= 0) return { kind: 'reply', text: copy.receiptKeptOnly({ shop, count }) };
@@ -476,4 +476,32 @@ function taxAnswer(state: UserState, flow: ReceiptLogFlow, hold: ReceiptTaxHold,
 export function linkLoggedSpend(state: UserState, basketIdToLink: string, txnId: string, o: { deps: Deps; now: Date }): void {
   const basket = (state.baskets ?? []).find((b) => b.id === basketIdToLink);
   if (basket && !basket.txnId) link(o, state, basket, txnId);
+}
+
+/** Items on a basket, counting quantities ("2 x pizza" is two). */
+export function itemCount(basket: Pick<Basket, 'items'>): number {
+  // A weight (0.87 kg of bananas) is one item; only a whole count above one adds more.
+  return basket.items.reduce((n, i) => n + (Number.isInteger(i.quantity) && i.quantity > 1 ? i.quantity : 1), 0);
+}
+
+/**
+ * Owner test, 16 Nov 2026: "what did I get at Tesco" answered with a spending total. With a saved basket at that shop it lists the
+ * newest one's items (code, not a model): "At Tesco on Mon 16 Nov (£14.70): semi skimmed milk 2L, wholemeal bread 800G, 2 x margherita
+ * pizza…". Null when the text is not that question or there is no such basket (routed as before).
+ */
+export function basketItemsReply(raw: string, state: UserState): string | null {
+  const m = raw.toLowerCase().replace(/[’']/g, "'").replace(/[?.!]+$/, '').trim()
+    .match(/^(?:what|wat)\s+(?:did|have)\s+i\s+(?:get|got|buy|bought)\s+(?:at|from|in)\s+(?:the\s+)?(.{2,30})$/);
+  if (!m) return null;
+  const want = m[1].replace(/\s+(?:today|yesterday|last time|earlier)$/, '').replace(/[^a-z0-9 ]/g, '').trim();
+  if (!want) return null;
+  const hit = [...(state.baskets ?? [])].reverse().find((b) => {
+    const name = `${b.shop} ${b.shopKey}`.toLowerCase().replace(/[^a-z0-9 ]/g, '');
+    return name.split(/\s+/).some((w) => w.length >= 3 && want.split(/\s+/).includes(w));
+  });
+  if (!hit || hit.items.length === 0) return null;
+  const listed = hit.items.slice(0, 12).map((i) => `${Number.isInteger(i.quantity) && i.quantity > 1 ? `${i.quantity} x ` : ''}${i.name.toLowerCase()}`);
+  const more = hit.items.length > 12 ? ` and ${hit.items.length - 12} more` : '';
+  const total = hit.totalMinor !== undefined ? ` (${formatExact(hit.totalMinor)})` : '';
+  return `At ${hit.shop} on ${formatDayShort(hit.day)}${total}: ${listed.join(', ')}${more}.`;
 }

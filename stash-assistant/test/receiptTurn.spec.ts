@@ -99,7 +99,7 @@ describe('a Tesco receipt with Clubcard savings', () => {
     const w = await world();
     const before = w.spent();
     const out = await w.photo();
-    expect(texts(out)).toEqual(['Got your Tesco receipt, 6 items. Add this £15.20 to today\'s spending?']);
+    expect(texts(out)).toEqual(['Got your Tesco receipt, 7 items. Add this £15.20 to today\'s spending?']);
     expect(out[0].kind).toBe('question');
     clean(out);
     expect(w.llm!.visionCalls).toHaveLength(1);
@@ -266,7 +266,7 @@ describe('linking to a payment already counted', () => {
     const before = w.spent();
     const txns = w.s().txns.length;
     const out = await w.photo(TESCO({ date: MON }));
-    expect(texts(out)).toEqual(['Got your Tesco receipt, 6 items. It matches the £15.20 in the payment from your bank, so it\'s already counted.']);
+    expect(texts(out)).toEqual(['Got your Tesco receipt, 7 items. It matches the £15.20 in the payment from your bank, so it\'s already counted.']);
     expect(w.s().flow).toBeUndefined();
     expect(w.s().baskets![0].txnId).toBe('b_tesco');
     expect(w.s().txns.length).toBe(txns);
@@ -290,7 +290,7 @@ describe('linking to a payment already counted', () => {
     await w.say('spent £15.20 at tesco');
     const after = w.spent();
     const out = await w.photo();
-    expect(texts(out)).toEqual(['Got your Tesco receipt, 6 items. It matches the £15.20 in what you told me, so it\'s already counted.']);
+    expect(texts(out)).toEqual(['Got your Tesco receipt, 7 items. It matches the £15.20 in what you told me, so it\'s already counted.']);
     expect(w.s().flow).toBeUndefined();
     expect(w.spent()).toBe(after);
     expect(w.s().txns.filter((t) => t.type === 'cash_manual' && t.amount === -1520)).toHaveLength(1);
@@ -303,12 +303,12 @@ describe('linking to a payment already counted', () => {
     await w.say('spent £15.20 on a taxi');
     const withTaxi = w.spent();
     const ask = await w.photo();
-    expect(texts(ask)).toEqual(['Got your Tesco receipt, 6 items. Is this the £15.20 taxi you told me about?']);
+    expect(texts(ask)).toEqual(['Got your Tesco receipt, 7 items. Is this the £15.20 taxi you told me about?']);
     clean(ask);
     expect(w.s().baskets![0].txnId).toBeUndefined();
     expect(w.spent()).toBe(withTaxi);
     const no = await w.say('no');
-    expect(texts(no)).toEqual(["Got your Tesco receipt, 6 items. Add this £15.20 to today's spending?"]);
+    expect(texts(no)).toEqual(["Got your Tesco receipt, 7 items. Add this £15.20 to today's spending?"]);
     expect(no[0].kind).toBe('question');
     const yes = await w.say('yes');
     expect(yes[0].text).toMatch(/^Got it, £15\.20 on Tesco\./);
@@ -319,7 +319,7 @@ describe('linking to a payment already counted', () => {
     const g = await world();
     await g.say('spent £15.20 on groceries');
     const withLog = g.spent();
-    expect(texts(await g.photo())).toEqual(['Got your Tesco receipt, 6 items. Is this the £15.20 groceries you told me about?']);
+    expect(texts(await g.photo())).toEqual(['Got your Tesco receipt, 7 items. Is this the £15.20 groceries you told me about?']);
     expect(texts(await g.say('yes'))).toEqual(["Thanks, I've put the receipt with it, so it's already counted."]);
     const log = g.s().txns.find((t) => t.type === 'cash_manual' && t.amount === -1520)!;
     expect(g.s().baskets![0].txnId).toBe(log.id);
@@ -340,7 +340,7 @@ describe('linking to a payment already counted', () => {
     w.store.put(w.s());
     const before = w.spent();
     const out = await w.photo();
-    expect(texts(out)).toEqual(["Thanks, that's your Tesco shop: 6 items for £15.20. It's already counted."]);
+    expect(texts(out)).toEqual(["Thanks, that's your Tesco shop: 7 items for £15.20. It's already counted."]);
     const answered = w.s().questions.find((x) => x.id === 'q_basket')!;
     expect(answered.status).toBe('answered');
     expect(answered.answerText).toContain('Semi Skimmed Milk 2.272L');
@@ -352,7 +352,7 @@ describe('linking to a payment already counted', () => {
     on();
     const w = await world();
     const out = await w.photo(TESCO({ date: addDays(MON, -5) }));
-    expect(texts(out)).toEqual(['Got your Tesco receipt, 6 items. I\'ve kept the items, but I only add spending from today or yesterday.']);
+    expect(texts(out)).toEqual(['Got your Tesco receipt, 7 items. I\'ve kept the items, but I only add spending from today or yesterday.']);
     expect(w.s().flow).toBeUndefined();
     expect(w.s().baskets![0].day).toBe(addDays(MON, -5));
   });
@@ -467,7 +467,7 @@ describe('every photo gets one reply; words beside a non-receipt are read as usu
       const w = await world();
       const before = w.spent();
       const out = await w.photo(TESCO(), caption);
-      expect(texts(out), caption).toEqual([`Got your Tesco receipt, 6 items. ${line} Add this £15.20 to today's spending?`]);
+      expect(texts(out), caption).toEqual([`Got your Tesco receipt, 7 items. ${line} Add this £15.20 to today's spending?`]);
       clean(out);
       expect(w.spent(), caption).toBe(before);
     }
@@ -479,7 +479,7 @@ describe('every photo gets one reply; words beside a non-receipt are read as usu
     // The receipt's own total, as "£15" or "£15.20", or words that are not a spend: no extra line.
     for (const caption of ['spent £15 at tesco', 'spent £15.20 at tesco', 'got £20 from mum', 'my tesco shop']) {
       const w = await world();
-      expect(texts(await w.photo(TESCO(), caption)), caption).toEqual(["Got your Tesco receipt, 6 items. Add this £15.20 to today's spending?"]);
+      expect(texts(await w.photo(TESCO(), caption)), caption).toEqual(["Got your Tesco receipt, 7 items. Add this £15.20 to today's spending?"]);
     }
   });
 
@@ -514,7 +514,7 @@ describe('every photo gets one reply; words beside a non-receipt are read as usu
       photos: { media: [{ url: 'simulator:1', contentType: 'image/jpeg' }], loadImages: async () => ({ images: IMAGES, refused: [] }) },
     });
     const sent = w.s().outbox.slice(before);
-    expect(sent.map((m) => m.text)).toEqual(['Got your Tesco receipt, 6 items. Add this £15.20 to today\'s spending?']);
+    expect(sent.map((m) => m.text)).toEqual(['Got your Tesco receipt, 7 items. Add this £15.20 to today\'s spending?']);
   });
 });
 
@@ -548,5 +548,21 @@ describe('privacy and the flag', () => {
     // (message ids come from one counter shared by both worlds, so they are masked; everything else must be the same)
     const masked = (st: UserState) => JSON.stringify(st).replace(/"id":"(?:in|out)_[0-9a-z_]+"/g, '"id":"…"');
     expect(masked(a.s())).toBe(masked(b.s()));
+  });
+});
+
+describe('owner test, 16 Nov 2026: item counts and "what did I get at Tesco"', async () => {
+  const { basketItemsReply, itemCount } = await import('../src/brain/receiptTurn');
+  const basket = { id: 'b', shop: 'Tesco', shopKey: 'TESCO', day: '2026-11-16', currency: 'GBP', source: 'receipt', totalMinor: 1470, at: '2026-11-16T13:42:00Z',
+    items: [{ name: 'SEMI SKIMMED MILK 2L', quantity: 1 }, { name: 'MARGHERITA PIZZA', quantity: 2 }, { name: 'BANANAS LOOSE', quantity: 0.87 }] };
+  it('two pizzas are two items; a weight is one', () => {
+    expect(itemCount(basket as never)).toBe(4);
+  });
+  it('lists the newest basket at that shop; anything else is not read here', () => {
+    const state = { baskets: [basket] } as never;
+    expect(basketItemsReply('what did I get at Tesco?', state)).toBe('At Tesco on Mon 16 Nov (£14.70): semi skimmed milk 2l, 2 x margherita pizza, bananas loose.');
+    expect(basketItemsReply('what did I buy from tesco today', state)).toMatch(/^At Tesco/);
+    expect(basketItemsReply('what did I get at Asda', state)).toBeNull();
+    expect(basketItemsReply('what did I spend at Tesco', state)).toBeNull();
   });
 });

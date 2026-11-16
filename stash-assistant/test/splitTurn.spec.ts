@@ -306,7 +306,7 @@ describe('a split never logs a spend twice', () => {
     w.s().baskets = [basket];
     w.later(2);
     const n = w.s().txns.length;
-    expect(texts(await w.say('split that with Jay'))).toEqual(['Split £15.20: £7.60 each for you and Jay. Shall I save it?']);
+    expect(texts(await w.say('split that with Jay'))).toEqual(['Split £15.20 for Tesco: £7.60 each for you and Jay. Shall I save it?']); // 16 Nov 2026: the receipt's shop is named
     await w.say('yes');
     expect(w.s().txns.length).toBe(n);
     expect(w.s().splits![0].spendTxnId).toBe('bank_tesco');

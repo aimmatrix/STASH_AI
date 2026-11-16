@@ -45,7 +45,7 @@ import { sendableImages } from '../media/vision';
 import { basketSpendCheck, basketSpendPlan, type BasketSpendCheck } from './basketAsk';
 import { basketLoyaltyAnswer, isBareBasketReply, startBasketPricing } from './basketTurn';
 import * as basketCopy from '../copy/basket';
-import { linkLoggedSpend, receiptFlowAnswer, receiptsOn, receiptTurn } from './receiptTurn';
+import { basketItemsReply, linkLoggedSpend, receiptFlowAnswer, receiptsOn, receiptTurn } from './receiptTurn';
 import { describeScreenshotBatch, screenshotFlowTurn, screenshotsOn, screenshotYes, undoScreenshotBatch } from './screenshotTurn';
 import * as receiptCopy from '../copy/receipt';
 import { handleOptOut } from './stop';
@@ -673,6 +673,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
   if (planOfferDue(state, raw, snap, c.now)) c.planOffer = true;
 
   // 5 to 8.
+  // Owner test, 16 Nov 2026: "what did I get at Tesco" lists the saved receipt's items (MEDIA_ENABLED keeps receipts; null otherwise).
+  const basketItems = basketItemsReply(raw, state);
+  if (basketItems) return say(c, 'reply', basketItems);
   const transactionAnswer = spendingQuery(raw, snap);
   if (transactionAnswer) return say(c, 'reply', transactionAnswer);
   // OPEN_CHAT_ENABLED: "list everything I spent this week" gets every item by day, from the records (code, not a model).

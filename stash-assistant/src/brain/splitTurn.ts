@@ -452,6 +452,9 @@ async function startSplit(state: UserState, s: Extract<SplitSentence, { kind: 'n
       if (heldBySplit(state, txn.id)) return reply(copy.alreadySplit());
       total = -txn.amount;
       link = { spendTxnId: txn.id };
+      // A receipt's shop name as printed ("Tesco"), not the log's lower-case words ("for the tesco"; owner test, 16 Nov 2026).
+      const receiptShop = (state.baskets ?? []).find((b) => b.txnId === txn.id)?.shop;
+      if (!label && receiptShop) label = receiptShop;
       if (!label && isOwnLog(txn)) label = ownWords(txn);
       if (!label && !just) label = payName(txn);
     }
