@@ -157,7 +157,7 @@ a token). No model writes any of it. Two languages, `en_GB` and `en`, the same w
 
 #### stash_evening_new_daily
 - **Category:** UTILITY.
-- **Body:** `Today: {{1}} spent. Your new daily amount is {{2}} {{3}}.`
+- **Body:** `Today: {{1}} spent. Your new daily amount is {{2}} {{3}}. Reply any time to see where you stand.`
 - **Variables:** 1 spent today, e.g. `£47`; 2 the new daily amount, e.g. `£30`; 3 for tomorrow / for the next N days, e.g. `for the next 6 days`
 - **Env:** `WA_TEMPLATE_EVENING_NEW_DAILY_EN_GB`, `WA_TEMPLATE_EVENING_NEW_DAILY_EN`
 - **Sent by:** `endOfDay` (20:30), `eveningTemplate`, the same branches as `copy.eodRebalance`.
@@ -185,14 +185,14 @@ a token). No model writes any of it. Two languages, `en_GB` and `en`, the same w
 
 #### stash_pay_landed
 - **Category:** UTILITY. A payment landing in their own account.
-- **Body:** `Your {{1}} landed: {{2}}. Your week is now {{3}}.`
+- **Body:** `Good news: your {{1}} just landed in your bank account, {{2}} in total. Your spending amount for this week is now {{3}}. Reply if you want the details.`
 - **Variables:** 1 the pay as the bank shows it, e.g. `Deliveroo pay`; 2 amount, e.g. `£240`; 3 this week's amount now, e.g. `£247`
 - **Env:** `WA_TEMPLATE_PAY_LANDED_EN_GB`, `WA_TEMPLATE_PAY_LANDED_EN`
 - **Sent by:** `brain/events.ts afterNewTxns` and `heldPayParts` (held for the evening message), `payLandedTemplate`. The "less or more than usual" wording is left out; it can follow in the reply.
 
 #### stash_subscription_reminder
 - **Category:** UTILITY. A reminder the person said yes to ("Want a reminder the day before each one?").
-- **Body:** `Heads up, coming out {{1}}: {{2}}.`
+- **Body:** `Heads up, these regular payments are coming out of your account {{1}}: {{2}}. Reply here if you have any questions about them.`
 - **Variables:** 1 today / tomorrow, e.g. `tomorrow`; 2 one line: each subscription and its amount, e.g. `Netflix £12.99, Spotify £10.99`
 - **Env:** `WA_TEMPLATE_SUBSCRIPTION_REMINDER_EN_GB`, `WA_TEMPLATE_SUBSCRIPTION_REMINDER_EN`
 - **Sent by:** `subReminderPart`, `subReminderTemplate(items, when)` (the bullets become one line). Reminders for today and tomorrow at once have no template and wait (they stay owed).
