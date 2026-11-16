@@ -358,7 +358,12 @@ describe('OWE_ENABLED=1: the conversation', () => {
     await w.say('no rush'); // fits: today
     await w.say('I owe Priya £7.50');
     const list = await w.reply('what do I owe');
-    expect(list).toBe('You owe: Jay £20 for dinner (today), Priya £7.50. Say "paid Jay" when one is done.');
+    // (16 Nov 2026: the bracket says when the friend needs it, not the best day to pay)
+    expect(list).toBe('You owe: Jay £20 for dinner (no rush), Priya £7.50. Say "paid Jay" when one is done.');
+    // (16 Nov 2026: with everything paid or taken off, someone who has used the list is told it is empty)
+    await w.say('paid Jay');
+    await w.say('cancel what I owe Priya');
+    expect(await w.reply('what do I owe')).toBe("You don't owe anyone right now.");
     clean(w.sent);
   });
 

@@ -82,7 +82,9 @@ export function logInstead(d: { label?: string; totalMinor: Pence; currency: Cur
   return `OK, not that one. Add ${amt(d.totalMinor, d.currency)}${forLabel(d.label)} to your spending and save the split?`;
 }
 
-export function notSaved(): string {
+export function notSaved(owed = false): string {
+  // "Jay owes me £20" is not a split: "I haven't split it" read oddly there (owner test, 16 Nov 2026).
+  if (owed) return "OK, I haven't saved it.";
   return "OK, I haven't split it. Nothing's saved.";
 }
 

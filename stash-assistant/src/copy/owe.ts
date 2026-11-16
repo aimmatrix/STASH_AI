@@ -133,11 +133,28 @@ export function which(name: string, labels: string[]): string {
   return `You owe ${name} for more than one thing. Say which, like ${eg}.`;
 }
 
-export interface OweRow { name: string; leftMinor: Pence; label?: string; payOn?: IsoDay }
+export interface OweRow { name: string; leftMinor: Pence; label?: string; payOn?: IsoDay; need?: 'today' | 'week' | 'no_rush' | 'day' }
+
+/**
+ * Owner test, 16 Nov 2026: a "no rush" debt was listed as "(today)" (the best day to pay), which read as a deadline. The bracket now
+ * says when the friend needs it; a best day later than today is named as that ("best on Friday").
+ */
+function whenWord(r: OweRow, today: IsoDay): string {
+  if (r.payOn && r.payOn > today) return r.need === 'day' ? ` (${dayWord(r.payOn, today)})` : ` (best on ${dayWord(r.payOn, today)})`;
+  if (r.need === 'today' || (r.need === 'day' && r.payOn === today)) return ' (today)';
+  if (r.need === 'week') return ' (this week)';
+  if (r.need === 'no_rush') return ' (no rush)';
+  return r.payOn && r.payOn >= today ? ` (${dayWord(r.payOn, today)})` : '';
+}
+
+/** "what do I owe" when everything owed has been paid or taken off. */
+export function nothingOwed(): string {
+  return "You don't owe anyone right now.";
+}
 
 /** "You owe: Jay £20 for dinner (Friday), Sam £5." */
 export function list(rows: OweRow[], currency: CurrencyCode, today: IsoDay): string {
-  const shown = rows.slice(0, OWE_MAX_OPEN).map((r) => `${r.name} ${amt(r.leftMinor, currency)}${forLabel(r.label)}${r.payOn && r.payOn >= today ? ` (${dayWord(r.payOn, today)})` : ''}`);
+  const shown = rows.slice(0, OWE_MAX_OPEN).map((r) => `${r.name} ${amt(r.leftMinor, currency)}${forLabel(r.label)}${whenWord(r, today)}`);
   return `You owe: ${shown.join(', ')}. Say "paid ${rows[0]?.name ?? 'Jay'}" when one is done.`;
 }
 

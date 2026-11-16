@@ -419,9 +419,11 @@ function checkTurn(state: UserState, ctx: OweCtx): OweTurnResult | null {
 
 function listTurn(state: UserState, ctx: OweCtx): OweTurnResult | null {
   const open = openOwes(state);
-  if (open.length === 0) return null;
+  // Owner test, 16 Nov 2026: with the last one just paid, "what do I owe" answered about bills and never said the list was empty.
+  // Someone who has used the list is told it is empty; someone who never has still gets the bills answer (null, as before).
+  if (open.length === 0) return (state.owes ?? []).length > 0 ? { kind: 'reply', reply: copy.nothingOwed() } : null;
   const currency = open[0].currency;
-  const rows = open.map((r) => ({ name: r.name, leftMinor: oweLeft(r), ...(r.label ? { label: r.label } : {}), ...(r.payOn ? { payOn: r.payOn } : {}) }));
+  const rows = open.map((r) => ({ name: r.name, leftMinor: oweLeft(r), ...(r.label ? { label: r.label } : {}), ...(r.payOn ? { payOn: r.payOn } : {}), ...(r.need ? { need: r.need } : {}) }));
   return { kind: 'reply', reply: copy.list(rows, currency, ctx.snap.today) };
 }
 

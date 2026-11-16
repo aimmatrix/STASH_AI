@@ -602,3 +602,14 @@ describe('Terra round 7 (15 Nov 2026)', () => {
     expect(w.s().splits![0].spendTxnId).toBe('b_tesco');
   });
 });
+
+describe('owner test, 16 Nov 2026: "no" to money owed does not talk about a split', () => {
+  it('"Jay owes me £20" then no: "OK, I haven\'t saved it."', async () => {
+    const w = await world();
+    expect(texts(await w.say('Jay owes me £20'))).toEqual(['Jay owes you £20. Shall I save it?']);
+    expect(texts(await w.say('no'))).toEqual(["OK, I haven't saved it."]);
+    expect(w.s().splits ?? []).toHaveLength(0);
+    await w.say('split £60 dinner with Jay');
+    expect(texts(await w.say('no'))).toEqual(["OK, I haven't split it. Nothing's saved."]);
+  });
+});

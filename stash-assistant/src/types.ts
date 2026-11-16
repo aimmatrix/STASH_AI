@@ -1046,6 +1046,8 @@ export interface SplitDraft {
   askTxnId?: string;
   /** Owner, 15 Nov 2026: the person said this bill is NOT that payment; the new spend's same-payment check skips it. */
   notSameAs?: string;
+  /** "Jay owes me £20" (money owed, not a bill split): only the wording of a "no" differs. */
+  owed?: true;
 }
 
 /**

@@ -466,6 +466,7 @@ async function startSplit(state: UserState, s: Extract<SplitSentence, { kind: 'n
 
   const draft: SplitDraft = {
     ...(label ? { label } : {}), currency, totalMinor: shares.totalMinor, ownShareMinor: shares.ownShareMinor, people: shares.people,
+    ...(s.kind === 'owed' ? { owed: true as const } : {}),
     ...(link && 'spendTxnId' in link ? { spendTxnId: link.spendTxnId } : {}),
     ...(link && 'logOnYes' in link ? { logOnYes: true as const } : {}),
     ...(link && 'askTxnId' in link ? { askTxnId: link.askTxnId } : {}),
@@ -495,7 +496,7 @@ export type SplitPlan = { kind: 'say'; text: string }
  * user's sentence). The day's limit is checked again (two read-backs can be open in a row).
  */
 export function splitAnswer(state: UserState, draft: SplitDraft, answer: SplitAnswer, o: { today: IsoDay }): SplitPlan {
-  if (answer === 'cancel' || (answer === 'no' && !draft.askTxnId)) return { kind: 'say', text: copy.notSaved() };
+  if (answer === 'cancel' || (answer === 'no' && !draft.askTxnId)) return { kind: 'say', text: copy.notSaved(draft.owed === true) };
   if (splitsToday(state, o.today) >= SPLITS_PER_DAY) return { kind: 'say', text: copy.tooManyToday() };
   if (draft.askTxnId) {
     const there = state.txns.some((t) => t.id === draft.askTxnId);
