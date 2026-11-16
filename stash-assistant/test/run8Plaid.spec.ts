@@ -207,7 +207,7 @@ describe('finish: public token -> access token, accounts, sort code, consent end
 
   it('a session that ended without a bank is "cancelled"; no link_token, a failed exchange: plain LinkErrors', async () => {
     const p = (over: Record<string, Handler>) => createPlaid(plaidConfig(KEYS), fakePlaid(over).f, { sleep: noSleep });
-    await expect(p({ '/link/token/get': () => ok('link_token_get_exit') }).finish(finishArgs)).rejects.toThrow('You cancelled at your bank.');
+    await expect(p({ '/link/token/get': () => ok('link_token_get_exit') }).finish(finishArgs)).rejects.toThrow('You left before a bank was linked.');
     await expect(p({}).finish({ ...finishArgs, meta: undefined })).rejects.toBeInstanceOf(LinkError);
     await expect(p({ '/item/public_token/exchange': () => fail('error_item_not_found') }).finish(finishArgs)).rejects.toThrow('That link expired before it finished.');
     // Plaid has not finished the session yet: asked again a few times, then a plain "didn't finish".
