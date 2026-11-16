@@ -74,10 +74,10 @@ function inLane(store: Store, id: string, work: () => Promise<void>): Promise<vo
   return run;
 }
 
-/** A message that is only a command (never a caption): "pause", "resume", "undo", "help", "daily off", "daily on". */
+/** A message that is only a command (never a caption): "pause", "resume", "undo", "daily off", "daily on" ("help" beside a photo stays one reply). */
 export function isCaptionCommand(text: string | undefined): boolean {
   const t = String(text ?? '').toLowerCase().replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim();
-  return /^(?:pause|resume|undo|help|daily (?:on|off))$/.test(t);
+  return /^(?:pause|resume|undo|daily (?:on|off))$/.test(t);
 }
 
 export function receiveInbound(

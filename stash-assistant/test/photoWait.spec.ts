@@ -644,7 +644,7 @@ describe('live check 16 Nov: a command word as a photo\'s caption is its own tur
     expect(w.replies().join(' ')).toMatch(/Welcome back/);
   });
   it('isCaptionCommand: only a bare command, never a split or a spend', () => {
-    for (const t of ['pause', 'Pause.', 'RESUME', 'undo', 'help', 'daily off', 'Daily on']) expect(isCaptionCommand(t)).toBe(true);
-    for (const t of ['', 'split this with Jay', 'pause my goal', 'spent £4', 'undo the coffee']) expect(isCaptionCommand(t)).toBe(false);
+    for (const t of ['pause', 'Pause.', 'RESUME', 'undo', 'daily off', 'Daily on']) expect(isCaptionCommand(t)).toBe(true);
+    for (const t of ['', 'help', 'split this with Jay', 'pause my goal', 'spent £4', 'undo the coffee']) expect(isCaptionCommand(t)).toBe(false);
   });
 });
