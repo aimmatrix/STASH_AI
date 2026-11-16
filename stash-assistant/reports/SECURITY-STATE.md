@@ -20,3 +20,8 @@
 
 Gates per commit were not recorded in this file; the full gates (vitest, e2e with `out/` compared, eval:plan) are the
 orchestrator's at S7.3. npm audit (S5.5): 3 moderate via `@fastify/static` 10.1.6, not bumped (owner question 209).
+
+## Final state (16 Nov 2026)
+- Final review (S7.3, fresh reviewer): CHANGES ×2, all fixed (6d65494c: established-passkey rule, private-mode question link, provider wording; 3f181301: trusted passkey only from first link / same-account re-link, private-mode Face ID removal needs an established passkey). Reviewer's re-check of 6d65494c passed findings 1-3.
+- Final gates at 3f181301: tsc 0; vitest 0 (199 files, 8693 passed, 2 skipped; base 177 files, 8195); e2e 0, `out/` identical to base; eval:plan 0, output identical; package.json adds only retention:report, rekey, lockdown; package-lock unchanged.
+- No deploy. No switch turned on. PR into feat/stash-assistant-product.
