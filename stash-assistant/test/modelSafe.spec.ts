@@ -93,11 +93,27 @@ describe('S2.2 secrets typed in chat never reach a model', () => {
     ['my password is Tr0ub4dor&3', 'Tr0ub4dor&3'], ["memorable word: fluffybunny", 'fluffybunny'],
     ['the code they sent me is 552901', '552901'], ['OTP 7391', '7391'], ['verification code: 123 456', '123 456'],
     ['card 4929 1234 5678 9012 exp 09/28 cvv 517', '09/28'],
+    // Review round 1: code first, password forms, card and CVV formats.
+    ['4821 is your Monzo code', '4821'], ['48210 is your one-time passcode for Barclays', '48210'],
+    ['Barclays: 552901 is your one time passcode', '552901'], ['my password is the name of my dog Rex1', 'Rex1'],
+    ['my password is my birthday 010190', '010190'], ['password hunter2', 'hunter2'], ['username sam99 password Hunter22', 'Hunter22'],
+    ['username sam99 password Hunter22', 'sam99'], ['4929.1234.5678.9012 exp 12/27', '4929.1234.5678.9012'],
+    ['4929  1234  5678  9012', '4929  1234  5678  9012'], ['4929-1234 5678-9012', '4929-1234 5678-9012'],
+    ['the 3 numbers on the back are 517', '517'], ['my pin is 4821, spent £14 on lunch', '4821'],
   ];
   for (const [text, value] of SECRETS) {
     it(text, () => {
       for (const kind of ['chat', 'json'] as const) expect(modelSafeText(text, kind)).not.toContain(value);
       expect(maskForModel(text)).not.toContain(value);
+    });
+  }
+});
+
+describe('S2.2 review round 1: a spend keeps its amount on the way to a model', () => {
+  for (const text of ['got the dress code wrong, spent 1450 on a suit', 'access code for the gym cost 3000 a year', 'pin money 200', 'my password is wrong']) {
+    it(text, () => {
+      expect(modelSafeText(text, 'chat')).toBe(text);
+      expect(maskForModel(text)).toBe(text);
     });
   }
 });

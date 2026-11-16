@@ -200,7 +200,8 @@ function turnSeq(id: string): number {
  */
 function recentTurns(state: UserState): ChatContext['recent'] {
   if (topicOn()) return windowTurns(state);
-  return threadTurns(state).slice(-8).map(({ from, text }) => ({ from, text: scrubForModel(text) }));
+  // Security S3 (RECORD_RETENTION): an entry whose text was blanked (or a picture with no words) gives a model nothing: left out.
+  return threadTurns(state).filter((t) => t.text.trim() !== '').slice(-8).map(({ from, text }) => ({ from, text: scrubForModel(text) }));
 }
 
 /**
@@ -222,7 +223,8 @@ function windowTurns(state: UserState): ChatContext['recent'] {
   const turns = [
     ...state.inbox.map((m) => ({ from: 'user' as const, text: m.text, at: m.at, seq: turnSeq(m.id), proactive: false })),
     ...state.outbox.map((m) => ({ from: 'stash' as const, text: m.text, at: m.at, seq: turnSeq(m.id), proactive: PROACTIVE_KINDS.has(m.kind) })),
-  ].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.seq - b.seq));
+  ].filter((m) => m.text.trim() !== '') // security S3: a blanked entry (or a picture with no words) is left out, as in recentTurns
+    .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.seq - b.seq));
   if (turns.length === 0) return [];
   const end = Date.parse(turns[turns.length - 1].at);
   const kept = turns.filter((m, i) => end - Date.parse(m.at) <= THREAD_WINDOW_MS && (!m.proactive || i >= turns.length - 2));
