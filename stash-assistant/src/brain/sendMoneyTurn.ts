@@ -360,8 +360,11 @@ async function execute(state: UserState, draft: Draft, c: SendMoneyCtx): Promise
     return cancel(state, c, copy.COULD_NOT);
   }
   let record: SendRecord | undefined;
+  let step = 'user';
   try {
-    const plaidUserId = await api.user({ userId: c.userId, givenName: (state.profile.name ?? '').split(/\s+/)[0] ?? '', phone: state.profile.phone });
+    step = 'user';
+    const plaidUserId = await api.user({ userId: c.userId, givenName: (state.profile.name ?? '').split(/\s+/)[0] ?? '', familyName: (state.profile.name ?? '').trim().split(/\s+/).slice(1).join(' '), phone: state.profile.phone });
+    step = 'payment';
     const paymentId = await api.createPayment({ recipientId, reference: reference(), amountMinor: draft.amountMinor, plaidUserId });
     record = { id: randomUUID(), paymentId, amountMinor: draft.amountMinor, day: dayOf(state, c.now), at: c.now.toISOString(), status: 'pending' };
     state.sends = [...(state.sends ?? []), record].slice(-SENDS_KEPT);
@@ -371,7 +374,7 @@ async function execute(state: UserState, draft: Draft, c: SendMoneyCtx): Promise
     maskInThread(c.userId, full, copy.approve(amount, draft.name, copy.LINK_STAND_IN));
     try { await c.say('reply', full); } finally { clearThreadMask(c.userId); }
   } catch (err) {
-    logFailure(c, record ? 'link' : 'payment', err);
+    logFailure(c, record ? 'link' : step, err);
     if (record) record.status = 'not_sent'; // never approved: without the link nothing can move
     return cancel(state, c, copy.COULD_NOT);
   }

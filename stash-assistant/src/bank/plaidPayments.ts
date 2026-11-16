@@ -29,7 +29,7 @@ export class PaymentError extends Error {
 
 export interface PlaidPayments {
   /** The person at Plaid ("usr_…"), made once and the same on every call for the same client_user_id. Name and phone are theirs. */
-  user(i: { userId: string; givenName: string; phone: string }): Promise<string>;
+  user(i: { userId: string; givenName: string; familyName?: string; phone: string }): Promise<string>;
   /** The payee at Plaid; its recipient_id is kept (sealed) so the next payment to them skips this. */
   createRecipient(i: { name: string; sortCode: string; accountNumber: string }): Promise<string>;
   /** A payment waiting for the person's approval at their bank. */
@@ -41,8 +41,12 @@ export interface PlaidPayments {
 }
 
 const codeOf = (err: unknown): string => {
-  const code = String((errorBody(err) as { error_code?: unknown } | null)?.error_code ?? '');
-  if (/^[A-Z_]{1,64}$/.test(code)) return code;
+  const body = errorBody(err) as { error_code?: unknown; error_message?: unknown } | null;
+  const code = String(body?.error_code ?? '');
+  // Live test 16 Nov: "INVALID_FIELD" alone did not say which field. The FIELD NAME only (letters, dots, underscores, from the start of
+  // Plaid's message, e.g. "user_id is required" -> user_id), never a value: the message can echo what was sent.
+  const field = String(body?.error_message ?? '').match(/^([a-z_][a-z0-9_.]{0,60})\b/i)?.[1];
+  if (/^[A-Z_]{1,64}$/.test(code)) return field && /^[a-z_.]+$/.test(field) ? `${code}:${field}` : code;
   const status = errorStatus(err);
   return status ? `HTTP_${status}` : 'NO_ANSWER';
 };
@@ -72,9 +76,17 @@ export function createPlaidPayments(cfg: PlaidConfig, f: Fetch = fetch): PlaidPa
       const b = await post<{ user_id?: string }>('/user/create', {
         // As the bank link: a stable hash of the internal id, never a name, phone or email.
         client_user_id: plaidUserRef(i.userId),
-        identity: { name: { given_name: i.givenName.trim() || 'Customer' }, phone_numbers: [{ data: i.phone, primary: true }] },
+        identity: { name: { given_name: i.givenName.trim() || 'Customer', ...(i.familyName?.trim() ? { family_name: i.familyName.trim() } : {}) }, phone_numbers: [{ data: i.phone, primary: true }] },
       });
-      return need(b?.user_id);
+      const userId = need(b?.user_id);
+      // Existing bank-link users may have no identity. /user/create is idempotent
+      // and does not merge these fields into an existing user; update explicitly.
+      // Fail closed: a rejected identity update must prevent payment creation.
+      await post('/user/update', {
+        user_id: userId,
+        identity: { name: { given_name: i.givenName.trim() || 'Customer', ...(i.familyName?.trim() ? { family_name: i.familyName.trim() } : {}) }, phone_numbers: [{ data: i.phone, primary: true }] },
+      });
+      return userId;
     },
     async createRecipient(i) {
       const b = await post<{ recipient_id?: string }>('/payment_initiation/recipient/create', {
