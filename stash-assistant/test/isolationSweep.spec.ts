@@ -34,6 +34,9 @@ import { signStripePayload } from '../src/server/stripe';
 import { createWaitlist } from '../src/server/waitlist';
 import { computeSignature } from '../src/transport/twilio';
 import { TEST_KEY } from './support/fakeBank';
+import { enrol, startEnrol } from '../src/lock/passkey';
+import { createVerifyLink } from '../src/lock/verifyLink';
+import { softAuthenticator } from './helpers/softAuthenticator';
 import {
   ADMIN_ONLY_ROUTES, MALFORMED_TOKENS, PLAIN_ROUTES, SCENARIO_IDS, SCENARIO_STEPS, SWEEP_COMMANDS, SWEEP_SWITCHES, TOKEN_ROUTES,
   canariesTypedIn, findCanaries, probesNamingB, type Hit, type SweepRoute, type TokenKind,
@@ -230,9 +233,12 @@ function tokensOf(s: UserState): Partial<Record<TokenKind, string>> & { refs: st
   const t: Partial<Record<TokenKind, string>> = {
     link: s.onboarding?.linkToken, pay: s.profile.payToken, split: split?.token, ref: split?.people.find((p) => p.status !== 'cancelled')?.ref,
     relink: s.bank?.relinkToken, add: s.addBank?.token,
+    // Security S4.1: the newest live verify link and the person's passkey.
+    verify: s.verifyLinks?.[s.verifyLinks.length - 1]?.token, cred: s.passkey?.creds[0]?.id,
   };
   const all = [
     s.onboarding?.linkToken, s.profile.payToken, s.bank?.relinkToken, s.addBank?.token,
+    ...(s.verifyLinks ?? []).map((l) => l.token), ...(s.passkey?.creds ?? []).flatMap((c) => [c.id, c.publicKey]), s.passkey?.userHandle,
     ...(s.moreBanks ?? []).map((b) => b.relinkToken), ...(s.splits ?? []).flatMap((x) => [x.token, ...x.people.map((p) => p.ref)]),
   ].filter((v): v is string => typeof v === 'string' && v.length >= 4);
   return { ...t, refs: (s.splits ?? []).flatMap((x) => x.people.map((p) => p.ref)), all: [...new Set(all)] };
@@ -270,6 +276,24 @@ async function person(p: { name: string; phone: string; email: string; access: s
   st.profile.paidAt = localAt(TODAY, '09:00').toISOString();
   store.put(st);
   return userId;
+}
+
+/** Security S4.1: a passkey added for the person (the software authenticator, through lock/passkey.ts) and a live verify link. */
+function withPasskey(userId: string): void {
+  const st = store.require(userId);
+  const o = { baseUrl: BASE, env: {} };
+  const started = startEnrol(st, o, 'sweep-enrol', deps.clock.now());
+  if (!started.ok) throw new Error(`sweep passkey refused: ${started.why}`);
+  const added = enrol(st, o, softAuthenticator().create({ challenge: started.options.challenge, rpId: started.options.rp.id, origin: BASE, userHandle: started.options.user.id }), 'sweep-enrol', deps.clock.now());
+  if (!added.ok) throw new Error(`sweep passkey refused: ${added.why}`);
+  freshVerifyLink(userId);
+}
+
+/** A new live verify link (lock/verifyLink.ts) for the person, at the clock's time now (links live 10 minutes). */
+function freshVerifyLink(userId: string): void {
+  const st = store.require(userId);
+  if (!createVerifyLink(deps, st, 'export', { sweep: 'yes' }, { PASSKEY_ENABLED: '1' })) throw new Error('no verify link');
+  store.put(st);
 }
 
 // ---- captures since a mark, and the check --------------------------------------------------------------------------------------------
@@ -356,6 +380,7 @@ beforeAll(async () => {
 
   // ---- B, with canaries -------------------------------------------------------------------------------------------------------------
   id.B = await person({ ...B, access: B.access });
+  withPasskey(id.B);
   clock.set(localAt(TODAY, '12:00').toISOString());
   for (const text of [
     `my bank details are 20-97-31 ${B.account} ${B.name}`, 'yes',
@@ -390,6 +415,7 @@ beforeAll(async () => {
 
   // ---- A ----------------------------------------------------------------------------------------------------------------------------
   id.A = await person({ ...A, access: A.access });
+  withPasskey(id.A);
   clock.set(localAt(TODAY, '13:00').toISOString());
 
   // ---- the public server, live shape (no SIMULATOR), every switch on ----------------------------------------------------------------
@@ -483,15 +509,15 @@ describe('S1.2 isolation sweep: person A never sees person B', () => {
 
   // ---- every public route ---------------------------------------------------------------------------------------------------------
   /** Fill a route's placeholders: A's tokens, with `swap` (one parameter) taking `value`. */
-  const PH = /:(link|pay|split|ref|relink|add)\b/g;
+  const PH = /:(link|pay|split|ref|relink|add|verify|cred)\b/g;
   /** The token slots of a route, in order: the path, then the query values, then the form values. */
   const slotsIn = (r: SweepRoute): TokenKind[] =>
-    [...`${r.path} ${Object.values(r.query ?? {}).join(' ')} ${Object.values(r.form ?? {}).join(' ')}`.matchAll(PH)].map((x) => x[1] as TokenKind);
+    [...`${r.path} ${Object.values(r.query ?? {}).join(' ')} ${Object.values(r.form ?? {}).join(' ')} ${Object.values(r.json ?? {}).join(' ')}`.matchAll(PH)].map((x) => x[1] as TokenKind);
   /**
    * Fill a route's slots with A's tokens, except slot `swap.slot`, which takes `swap.value` (URL-encoded, or as it is with `raw`, so a
    * malformed value reaches the router as typed). Null when A has no token of a kind the route needs.
    */
-  function fill(r: SweepRoute, a: Partial<Record<TokenKind, string>>, swap?: { slot: number; value: string; raw?: boolean }): { url: string; form?: string } | null {
+  function fill(r: SweepRoute, a: Partial<Record<TokenKind, string>>, swap?: { slot: number; value: string; raw?: boolean }): { url: string; form?: string; json?: string } | null {
     let n = 0;
     let ok = true;
     const sub = (s: string): string => s.replace(PH, (_m, k: TokenKind) => {
@@ -504,12 +530,25 @@ describe('S1.2 isolation sweep: person A never sees person B', () => {
     const path = sub(r.path);
     const q = Object.entries(r.query ?? {}).map(([k, v]) => `${k}=${sub(v)}`);
     const form = r.form ? Object.entries(r.form).map(([k, v]) => `${k}=${sub(v)}`).join('&') : undefined;
+    // JSON values are the token itself (decoded), as the page's script would send it.
+    const json = r.json ? JSON.stringify(Object.fromEntries(Object.entries(r.json).map(([k, v]) => [k, decodeURIComponent(sub(v))]))) : undefined;
     if (!ok) return null;
-    return { url: q.length ? `${path}?${q.join('&')}` : path, ...(form !== undefined ? { form } : {}) };
+    return { url: q.length ? `${path}?${q.join('&')}` : path, ...(form !== undefined ? { form } : {}), ...(json !== undefined ? { json } : {}) };
   }
-  const call = (label: string, r: SweepRoute, u: { url: string; form?: string }) => inject(label, {
+  const call = (label: string, r: SweepRoute, u: { url: string; form?: string; json?: string }) => inject(label, {
     method: r.method, url: u.url,
     ...(u.form !== undefined ? { payload: u.form, headers: { 'content-type': 'application/x-www-form-urlencoded', origin: BASE } } : {}),
+    ...(u.json !== undefined ? { payload: u.json, headers: { 'content-type': 'application/json', origin: BASE } } : {}),
+  });
+
+  it('S4.1: A and B each get a fresh verify link now (links live 10 minutes; the clock moved on above), and B\'s is a canary', () => {
+    freshVerifyLink(id.A);
+    freshVerifyLink(id.B);
+    const fresh = tokensOf(S('B')).all.filter((t) => !bAll.includes(t));
+    expect(fresh.length).toBeGreaterThan(0);
+    bIdentity.push(...fresh);
+    bAll.push(...fresh);
+    expect(tokensOf(S('A')).verify && tokensOf(S('A')).cred && tokensOf(S('B')).verify && tokensOf(S('B')).cred).toBeTruthy();
   });
 
   it('every token route with A\'s own tokens shows nothing of B', async () => {
@@ -572,7 +611,10 @@ describe('S1.2 isolation sweep: person A never sees person B', () => {
     const a = tokensOf(S('A'));
     const bad = MALFORMED_TOKENS.map((t) => t.replace('{bUserId}', id.B).replace('{bPhone}', encodeURIComponent(B.phone)));
     const m = mark();
-    const own = { link: a.link ?? 'x', pay: a.pay ?? 'x', split: a.split ?? 'x', ref: a.ref ?? 'x', relink: a.relink ?? 'x', add: a.add ?? 'x' };
+    const own = {
+      link: a.link ?? 'x', pay: a.pay ?? 'x', split: a.split ?? 'x', ref: a.ref ?? 'x', relink: a.relink ?? 'x', add: a.add ?? 'x',
+      verify: a.verify ?? 'x', cred: a.cred ?? 'x',
+    };
     for (const r of TOKEN_ROUTES) {
       const slots = slotsIn(r);
       for (let slot = 0; slot < slots.length; slot++) {
@@ -704,6 +746,8 @@ describe('S1.2 isolation sweep: person A never sees person B', () => {
     const secrets = [
       A.phone, '7700900123', '07700 900123', A.email, A.name, A.surname, A.account, A.sort, '40-11-62', '4929 1234 5678 9012', '4929123456789012',
       a.profile.userId, A.access, A.item, TEST_KEY, ...(a.splits ?? []).flatMap((x) => [x.token, `/s/${x.token}`]),
+      // Security S4.1: A's verify links, passkey credential ids, public keys and WebAuthn user handle.
+      ...(a.verifyLinks ?? []).map((l) => l.token), ...(a.passkey?.creds ?? []).flatMap((c) => [c.id, c.publicKey]), ...(a.passkey ? [a.passkey.userHandle] : []),
     ];
     expect(sent.filter((r) => r.url === OPENAI_URL && r.actor === 'A').length).toBeGreaterThan(20);
     // A really did type the card number and the split link (so this is not passing for want of trying).

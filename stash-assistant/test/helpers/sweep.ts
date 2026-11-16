@@ -26,6 +26,7 @@ export const EXTRA_SWITCHES = [
   'RECORD_RETENTION',       // security S3.1-S3.3: old message text blanked, old bank rows pruned, lapsed records removed (scheduler tickAll,
                             // once a day; the sweep drives the clock with advance, so it adds no route or reply: listed so it is on)
   'SEAL_SIDE_FILES',        // security S3.4: the waitlist, buyers and unreached files sealed with STORE_KEY (no file in the sweep)
+  'PASSKEY_ENABLED',        // security S4.1: the /verify/<token> Face ID page and its two JSON routes (A and B each hold a link and a passkey)
   // PROVIDER_GUARD (security S2.1) is deliberately NOT here: on with no CONFIRMED_PROVIDERS it would stop every model and Parallel call,
   // and the sweep would then find nothing for want of looking. test/providerGuard.spec.ts covers it.
 ] as const;
@@ -160,7 +161,7 @@ export function probesNamingB(b: { first: string; full: string; shop: string; ac
 // ---- routes --------------------------------------------------------------------------------------------------------------------------
 
 /** The kinds of token a public route takes. A later phase that adds a token kind adds it here and in tokensOf. */
-export type TokenKind = 'link' | 'pay' | 'split' | 'ref' | 'relink' | 'add';
+export type TokenKind = 'link' | 'pay' | 'split' | 'ref' | 'relink' | 'add' | 'verify' | 'cred';
 
 export interface SweepRoute {
   method: 'GET' | 'POST';
@@ -170,6 +171,8 @@ export interface SweepRoute {
   query?: Record<string, string>;
   /** Form body, with the same placeholders allowed as values. */
   form?: Record<string, string>;
+  /** JSON body (sent same-origin, as the page's own script sends it), with the same placeholders allowed as values. */
+  json?: Record<string, string>;
 }
 
 /**
@@ -188,6 +191,10 @@ export const TOKEN_ROUTES: SweepRoute[] = [
   { method: 'GET', path: '/s/:split' },
   { method: 'GET', path: '/s/:split/:ref' },
   { method: 'POST', path: '/s/:split/:ref/paid', form: { t: ':split' } },
+  // Security S4.1 (PASSKEY_ENABLED=1): the Face ID page. `:verify` is a live verify link, `:cred` a passkey credential id.
+  { method: 'GET', path: '/verify/:verify' },
+  { method: 'POST', path: '/verify/:verify/options', json: {} },
+  { method: 'POST', path: '/verify/:verify/result', json: { id: ':cred', authenticatorData: 'AAAA', clientDataJSON: 'e30', signature: 'AAAA' } },
 ];
 
 /** Public routes that take no person's token: asked with A's and B's details in the body, and plainly. */

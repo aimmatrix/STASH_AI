@@ -9,6 +9,8 @@
 //     POST /api/waitlist/checkout            opens Stripe Checkout (rate limited per IP and per phone)
 //     GET  /api/waitlist/checkout/:sessionId place in line for an unguessable Stripe session id
 //     GET  /link/:token, /link/:token/back, the TrueLayer redirect path, GET /pay/:token   (server/linkRoutes.ts; the token is the key)
+//     GET  /verify/:token, POST /verify/:token/options, POST /verify/:token/result      (server/verifyRoutes.ts, PASSKEY_ENABLED=1 only;
+//                                            registered from linkRoutes; the token is the key, rate limited per IP, same-origin JSON POSTs)
 //     POST /api/signup                       the public sign-up (task 8.2): rate limited per IP and per phone, SIGNUP_BODY_LIMIT,
 //     OPTIONS /api/signup                    SIGNUP_ALLOWED_ORIGINS (CORS); the same answer for everyone, never a user id
 //

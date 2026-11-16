@@ -1,0 +1,223 @@
+// Security run S4.1: the Face ID page behind a verify link, only with PASSKEY_ENABLED=1:
+//   GET  /verify/:token          -> "Confirm it's you" and one button. Nothing about the person is on it; the same bytes for every live token.
+//   POST /verify/:token/options  -> the options for navigator.credentials.create (adding one) or .get (using one), with a fresh challenge
+//   POST /verify/:token/result   -> the browser's answer, checked (lock/passkey.ts); on success the link is used up and the action's
+//                                   onVerified hooks run (lock/verifyLink.ts)
+// The page's script is the static file web/verify.js, served same-origin under /assets/ (no inline script). Registered from
+// registerLinkRoutes (server/linkRoutes.ts), so it sits wherever the other link pages are, in production and in the tests.
+//
+// Which ceremony: an 'enrol' link, or a person with no passkey yet, ADDS one (S4.3: adding one counts as the check, because the phone
+// demands the face or finger to make it); anyone else USES one of theirs.
+//
+// FAIL-SAFE, in order:
+// - PASSKEY_ENABLED not exactly '1': no route at all (the usual 404) and /assets/verify.js answers 404 too.
+// - A wrong, malformed, expired, used, failed-out or stopped person's token gets ONE page with ONE status (404): the same bytes whatever
+//   the reason. The JSON routes likewise answer one fixed 404 for all of them.
+// - POSTs must be JSON, from this origin (Origin / Sec-Fetch-Site), and are rate limited per address with every /verify request.
+// - Any check that cannot be completed is "not verified". VERIFY_MAX_FAILS failed checks kill the link.
+// - A token, challenge, credential id or key is never logged. The one operator line (a sign count that went backwards) is fixed words.
+//
+// Headers: a small local helper for now (verifyHeaders); security run S5.3 moves every page onto one shared helper.
+import { createHash } from 'node:crypto';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { Deps } from '../types';
+import { errorName } from '../log';
+import { createRateLimiter } from './rateLimit';
+import { passkeyOn } from '../lock/config';
+import { createPasskeyFactor, passkeysOf } from '../lock/passkey';
+import { consumeVerifyLink, findByVerifyToken, noteVerifyFailure, runVerifiedHooks } from '../lock/verifyLink';
+import * as copy from '../copy/verify';
+
+const MINUTE = 60 * 1000;
+/** /verify hits (page, options and result together) from one address. One check uses three. */
+export const VERIFY_PAGE_PER_IP = { limit: 30, windowMs: MINUTE };
+/** The page's own script in web/: served only with PASSKEY_ENABLED=1. */
+export const VERIFY_ASSETS = ['verify.js'];
+/** The largest body the two POSTs take (an RSA 4096 key and its data are well under this). */
+export const VERIFY_BODY_LIMIT = 32 * 1024;
+
+const STYLE = `:root{--bg:#f7f7f5;--card:#fff;--ink:#141414;--muted:#5f6368;--line:#e4e4e0;--brand:#1f6f5c;--brand-ink:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#101211;--card:#181b1a;--ink:#eef0ef;--muted:#9aa19e;--line:#2a2f2d;--brand:#3fb594;--brand-ink:#06261d}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+main{max-width:440px;margin:0 auto;padding:48px 16px}.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:24px}
+h1{font-size:24px;margin:0 0 8px}p{margin:8px 0;color:var(--muted)}[hidden]{display:none!important}
+.btn{display:block;width:100%;text-align:center;margin-top:16px;background:var(--brand);color:var(--brand-ink);padding:14px;border-radius:12px;border:0;font:600 17px/1.2 inherit;cursor:pointer}
+.btn:disabled{opacity:.6;cursor:default}`;
+/** The one inline style block, allowed by its hash: no 'unsafe-inline' anywhere. */
+const STYLE_HASH = `'sha256-${createHash('sha256').update(STYLE).digest('base64')}'`;
+
+/**
+ * The headers every /verify response carries (pages and JSON). Local for now; S5.3 brings one shared helper for every page.
+ * no-referrer: the token in the path never leaves in a Referer. The page's own fetch sets referrerPolicy 'same-origin' so its POSTs
+ * still carry this origin in Origin (a no-referrer POST would say Origin: null, which the check below refuses).
+ */
+export function verifyHeaders(baseUrl: string): Record<string, string> {
+  const h: Record<string, string> = {
+    'Cache-Control': 'no-store',
+    'X-Robots-Tag': 'noindex, nofollow',
+    'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src ${STYLE_HASH}; connect-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'`,
+  };
+  if (/^https:\/\//i.test(baseUrl)) h['Strict-Transport-Security'] = 'max-age=31536000';
+  return h;
+}
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
+
+function shell(title: string, body: string, script: boolean): string {
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
+<title>${esc(title)}</title>
+<style>${STYLE}</style></head><body><main><div class="card">${body}</div></main>${script ? '<script src="/assets/verify.js" defer></script>' : ''}</body></html>`;
+}
+
+/** The page for every live token: the same bytes for everyone (no name, no action, no figure). */
+export function renderVerifyPage(): string {
+  const line = (id: string, text: string) => `<p id="${id}" hidden>${esc(text)}</p>`;
+  return shell(copy.VERIFY_PAGE_TITLE, `<h1>${esc(copy.VERIFY_PAGE_TITLE)}</h1>
+<p id="lead">${esc(copy.VERIFY_LEAD)}</p>
+${line('msg-done', copy.VERIFY_DONE)}
+${line('msg-failed', copy.VERIFY_FAILED)}
+<div id="msg-nosupport" hidden><p>${esc(copy.VERIFY_NO_SUPPORT)}</p><p>${esc(copy.VERIFY_NO_SUPPORT_FALLBACK)}</p></div>
+${line('msg-unavailable', copy.VERIFY_UNAVAILABLE)}
+${line('msg-full', copy.VERIFY_TOO_MANY)}
+${line('msg-error', copy.VERIFY_ERROR)}
+${line('msg-dead', `${copy.VERIFY_DEAD_TITLE}. ${copy.VERIFY_DEAD_BODY}`)}
+${line('msg-busy', `${copy.VERIFY_BUSY_TITLE}. ${copy.VERIFY_BUSY_BODY}`)}
+<noscript><p>${esc(copy.VERIFY_NOSCRIPT)}</p></noscript>
+<button class="btn" id="go" type="button">${esc(copy.VERIFY_BUTTON)}</button>`, true);
+}
+
+/** The one page for every dead, used, expired or unknown token. */
+export function renderVerifyDead(): string {
+  return shell(copy.VERIFY_DEAD_TITLE, `<h1>${esc(copy.VERIFY_DEAD_TITLE)}</h1><p>${esc(copy.VERIFY_DEAD_BODY)}</p>`, false);
+}
+
+function renderVerifyBusy(): string {
+  return shell(copy.VERIFY_BUSY_TITLE, `<h1>${esc(copy.VERIFY_BUSY_TITLE)}</h1><p>${esc(copy.VERIFY_BUSY_BODY)}</p>`, false);
+}
+
+export interface VerifyRoutesOptions {
+  deps: Deps;
+  env: Record<string, string | undefined>;
+  /** The public base URL (PUBLIC_BASE_URL): its origin is the only one accepted, its host the default rp id. */
+  baseUrl: string;
+  /** Wall-clock ms for the rate limit (tests pass a fake). Default Date.now. Token and challenge ages use deps.clock. */
+  now?: () => number;
+  log?: (line: string) => void;
+}
+
+/** The /assets/ request is for one of the page's own files (decoded and normalised by the static router). */
+function isVerifyAsset(req: FastifyRequest): boolean {
+  if (req.routeOptions?.url !== '/assets/*') return false;
+  const p = String((req.params as Record<string, unknown> | undefined)?.['*'] ?? '').replace(/^\/+/, '').toLowerCase();
+  return VERIFY_ASSETS.includes(p);
+}
+
+function originOf(url: string): string | null {
+  try { return new URL(url).origin; } catch { return null; }
+}
+
+export function registerVerifyRoutes(app: FastifyInstance, o: VerifyRoutesOptions): void {
+  if (!passkeyOn(o.env)) {
+    // The script sits in web/ beside the public files; with the switch off it answers like any file that is not there.
+    app.addHook('onRequest', async (req, reply) => {
+      if (isVerifyAsset(req)) return reply.callNotFound();
+    });
+    return;
+  }
+  const { deps, env, baseUrl } = o;
+  const log = o.log ?? (() => {});
+  const byIp = createRateLimiter({ ...VERIFY_PAGE_PER_IP, now: o.now ?? Date.now });
+  const ownOrigin = originOf(baseUrl);
+  const headers = verifyHeaders(baseUrl);
+  const html = (reply: FastifyReply, status: number, body: string) =>
+    reply.code(status).headers(headers).header('Content-Type', 'text/html; charset=utf-8').send(body);
+  const json = (reply: FastifyReply, status: number, body: unknown) =>
+    reply.code(status).headers(headers).header('Content-Type', 'application/json; charset=utf-8').send(JSON.stringify(body));
+  // One answer for every dead token on the JSON routes, whatever the reason.
+  const deadJson = (reply: FastifyReply) => json(reply, 404, { error: copy.VERIFY_DEAD_TITLE });
+
+  const limited = async (req: FastifyRequest, reply: FastifyReply) => {
+    if (byIp.take(req.ip).ok) return;
+    if (req.method === 'GET') return html(reply, 429, renderVerifyBusy());
+    return json(reply, 429, { error: copy.VERIFY_BUSY_TITLE });
+  };
+
+  /** A POST from this page only: JSON, and no other origin or site (a missing header is allowed: the token is the real key). */
+  const refusedPost = (req: FastifyRequest): boolean => {
+    const type = String(req.headers['content-type'] ?? '').toLowerCase();
+    if (!type.startsWith('application/json')) return true;
+    const origin = req.headers.origin;
+    const site = req.headers['sec-fetch-site'];
+    if (typeof origin === 'string' && origin !== '' && origin !== ownOrigin) return true;
+    if (typeof site === 'string' && site !== 'same-origin' && site !== 'none') return true;
+    return false;
+  };
+
+  /** The passkey checks for this person: a credential id that is already someone else's is refused. */
+  const factorFor = (userId: string) => createPasskeyFactor({
+    baseUrl, env,
+    takenElsewhere: (id) => deps.store.list().some((s) => s.profile.userId !== userId && (s.passkey?.creds ?? []).some((c) => c.id === id)),
+  });
+
+  const page = renderVerifyPage();
+  const dead = renderVerifyDead();
+
+  app.get<{ Params: { token: string } }>('/verify/:token', { onRequest: limited }, async (req, reply) => {
+    if (!findByVerifyToken(deps, req.params.token)) return html(reply, 404, dead);
+    return html(reply, 200, page);
+  });
+
+  app.post<{ Params: { token: string } }>('/verify/:token/options', { onRequest: limited, bodyLimit: VERIFY_BODY_LIMIT }, async (req, reply) => {
+    if (refusedPost(req)) return json(reply, 403, { error: copy.VERIFY_FAILED });
+    const hit = findByVerifyToken(deps, req.params.token);
+    if (!hit) return deadJson(reply);
+    const { state, link } = hit;
+    const now = deps.clock.now();
+    const factor = factorFor(state.profile.userId);
+    const adding = link.action === 'enrol' || passkeysOf(state).length === 0;
+    if (adding) {
+      const started = factor.startEnrol(state, link.token, now);
+      if (!started.ok) return json(reply, 200, { mode: started.why === 'too_many' ? 'full' : 'unavailable' });
+      deps.store.put(state);
+      return json(reply, 200, { mode: 'create', publicKey: started.options });
+    }
+    const started = factor.startVerify(state, link.token, now);
+    if (!started.ok) return json(reply, 200, { mode: 'unavailable' });
+    deps.store.put(state);
+    return json(reply, 200, { mode: 'get', publicKey: started.options });
+  });
+
+  app.post<{ Params: { token: string }; Body: unknown }>('/verify/:token/result', { onRequest: limited, bodyLimit: VERIFY_BODY_LIMIT }, async (req, reply) => {
+    if (refusedPost(req)) return json(reply, 403, { error: copy.VERIFY_FAILED });
+    const hit = findByVerifyToken(deps, req.params.token);
+    if (!hit) return deadJson(reply);
+    const { state, link } = hit;
+    const now = deps.clock.now();
+    const factor = factorFor(state.profile.userId);
+    // The ceremony is the one the challenge was issued for (no challenge for this link: refused inside the check).
+    const ceremony = state.passkey?.challenge?.token === link.token ? state.passkey.challenge.ceremony : 'get';
+    const result = ceremony === 'create' ? factor.enrol(state, req.body, link.token, now) : factor.verify(state, req.body, link.token, now);
+    if (!result.ok) {
+      if (result.why === 'sign_count') log('passkey check refused: the sign count went backwards (the passkey may have been copied)');
+      noteVerifyFailure(state, link.token);
+      deps.store.put(state);
+      return json(reply, 400, { ok: false });
+    }
+    // Used up and saved BEFORE anything else runs: a second request, or a hook that throws, can never run the action twice.
+    consumeVerifyLink(state, link.token);
+    deps.store.put(state);
+    try {
+      await runVerifiedHooks({
+        deps, state, action: link.action as Parameters<typeof runVerifiedHooks>[0]['action'],
+        ...(link.payload ? { payload: link.payload } : {}), how: ceremony === 'create' ? 'enrolled' : 'verified',
+      });
+    } catch (err) {
+      log(`verify action failed (${errorName(err)})`);
+      return json(reply, 200, { ok: false, error: 'server' });
+    }
+    return json(reply, 200, { ok: true });
+  });
+}

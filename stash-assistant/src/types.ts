@@ -1458,3 +1458,42 @@ export interface UserState {
     outId?: string;
   };
 }
+
+// (declaration merging: security run S4.1, PASSKEY_ENABLED=1 only; never written with the switch unset)
+/** One passkey a person added (lock/passkey.ts). Only a public key: Stash never sees a face or a fingerprint. Never logged, never sent to a model. */
+export interface PasskeyCredential {
+  /** The credential id, base64url. */
+  id: string;
+  /** The public key in SPKI DER form, base64url. */
+  publicKey: string;
+  /** COSE algorithm: -7 (ES256) or -257 (RS256). */
+  alg: number;
+  /** The authenticator's signature counter as last seen (0 = the authenticator does not count). */
+  signCount: number;
+  addedAt: IsoTime;
+}
+
+/** A /verify/<token> link (lock/verifyLink.ts): single use, VERIFY_LINK_TTL_MS, bound to this person and one pending action. */
+export interface VerifyLinkRecord {
+  token: string;
+  /** One of lock/risky.ts VERIFY_ACTIONS. */
+  action: string;
+  at: IsoTime;
+  /** What the action needs once the check passes (the later phase that made the link reads it). Never logged, never sent to a model. */
+  payload?: Record<string, string>;
+  /** Failed checks on this link; at VERIFY_MAX_FAILS it is dead. */
+  fails?: number;
+}
+
+export interface UserState {
+  /** Security run S4.1 (PASSKEY_ENABLED=1 only): the person's passkeys and the one ceremony in progress. */
+  passkey?: {
+    /** The WebAuthn user handle: 16 random bytes made for this person, base64url. Never the user id or the phone. */
+    userHandle: string;
+    creds: PasskeyCredential[];
+    /** The one challenge issued (32 random bytes, base64url), single use, PASSKEY_CHALLENGE_TTL_MS. Bound to the verify link it was made for. */
+    challenge?: { value: string; ceremony: 'create' | 'get'; at: IsoTime; token: string };
+  };
+  /** Security run S4.1 (PASSKEY_ENABLED=1 only): the live /verify/<token> links, newest last (VERIFY_LINKS_MAX at most). */
+  verifyLinks?: VerifyLinkRecord[];
+}
