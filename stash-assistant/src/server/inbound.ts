@@ -276,8 +276,8 @@ export async function flushHeldPhotos(store: Store): Promise<void> {
 // The promise each webhook waits on resolves when the work its message ended up in is done. A clean shutdown handles held texts at once
 // (flushHeldPhotos). FAIL-SAFE (a user's sentence): only this one shape is held, never a split with an amount, never an answer.
 
-/** How long a split text that points back waits for its photo, in ms. OWNER QUESTION (build default 10 seconds; 6 s missed a live photo ~9 s behind its words). PHOTO_TEXT_WAIT_MS overrides. */
-export const PHOTO_TEXT_WAIT_MS = 10_000;
+/** How long a split text that points back waits for its photo, in ms. Owner, 16 Nov: 8 seconds, the same as PHOTO_WAIT_MS (10 s felt too long; 6 s missed a live photo ~9 s behind its words, which 26.4 still joins as a second reply). The typing bubble is up for the whole wait (server/routes.ts presence: a 15 s iMessage bubble re-shown every 12 s until the reply goes). PHOTO_TEXT_WAIT_MS overrides. */
+export const PHOTO_TEXT_WAIT_MS = 8_000;
 /** PHOTO_TEXT_WAIT_MS from the environment is clamped to 0..this (0: no hold). */
 export const PHOTO_TEXT_WAIT_LIMIT_MS = 20_000;
 
