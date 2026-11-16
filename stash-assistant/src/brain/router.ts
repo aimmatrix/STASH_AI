@@ -2183,7 +2183,7 @@ async function logCaptionSpend(c: Ctx, raw: string, today: IsoDay, amount: Pence
   if (rr.notSpend || i.type !== 'log_spend' || i.amount !== amount || /\?\s*$/.test(raw.trim()) || /\bafford\b/i.test(raw)) return false;
   const also = /^Got your /.test(reply.text) ? `Also got your ${reply.text.slice('Got your '.length)}` : reply.text;
   await logSpend(c, { amount, ...(i.label ? { label: i.label } : {}), ...(i.category ? { category: i.category } : {}), ...(i.day ? { day: i.day } : {}) }, raw, {
-    noQuestion: true, tail: () => ({ text: also, asks: reply.kind === 'question' }),
+    noQuestion: true, brief: true, tail: () => ({ text: also, asks: reply.kind === 'question' }),
   });
   return true;
 }
@@ -2220,6 +2220,8 @@ async function logSpend(
      * holds back step 3, "I spotted something new…"). A split's yes sets it: that reply already holds the split's own question.
      */
     noQuestion?: boolean;
+    /** Live recheck K3: only "Got it, £4 on coffee." before the tail (the figure is left for the next answer). */
+    brief?: boolean;
   } = {},
 ): Promise<void> {
   const { state, deps } = c;
@@ -2261,6 +2263,12 @@ async function logSpend(
   // A spend put on yesterday says so ("Got it, £20 on lunch yesterday."); the figure after it is today's, with yesterday's spend counted.
   const logged = copy.spendLoggedShort({ amount: intent.amount, ...(shown ? { label: shown } : {}) });
   const tail = o.tail?.(false);
+  // Live recheck K3: a log carrying another answer (o.brief: the receipt's question) says only "Got it, £4 on coffee." before it, so the
+  // reply stays short; the day's figure (and any over-budget line, not marked said) comes with the next answer that gives one.
+  if (o.brief) {
+    await say(c, tail?.asks ? 'question' : 'reply', shown$(dated ? logged.replace(/\.$/, ' yesterday.') : logged) + (tail ? ` ${tail.text}` : ''));
+    return;
+  }
   await say(c, tail?.asks ? 'question' : 'reply', shown$(dated ? `${logged.replace(/\.$/, ' yesterday.')} ${copy.spendFigure({ day: after.day, tomorrow })}`
     : copy.spendLogged({ amount: intent.amount, ...(shown ? { label: shown } : {}), day: after.day, tomorrow })) + (tail ? ` ${tail.text}` : ''));
   overSaid(state, after);
