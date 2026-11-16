@@ -1,6 +1,6 @@
 # PRIVACY POLICY
 
-Last updated November 15, 2026
+Last updated November 16, 2026
 
 This Privacy Notice for Stash AI Ltd ('we', 'us', or 'our') describes how and why we might access, collect, store, use, and/or share ('process') your personal information when you use our services ('Services'), including when you:
 
@@ -241,7 +241,7 @@ Stash Assistant is our money helper that you talk to on WhatsApp or iMessage. Th
 
 - **Your phone number**, so we can message you.
 - **The messages you send us** and our replies.
-- **Your bank data, if you link a bank.** TrueLayer, a regulated open banking provider, reads your balances and payments for us with your consent. Your consent lasts up to 90 days, and you renew it yourself.
+- **Your bank data, if you link a bank.** TrueLayer or Plaid, regulated open banking providers, read your balances and payments for us with your consent. Your consent lasts up to 90 days, and you renew it yourself. We also keep the last 3 or 4 digits of each account you link (never the full account number), so a move to your own account is not counted as spending.
 - **The words of a shopping search**, if you ask us to find something or check a price.
 - **Photos, only if you send them**, for example a photo of a receipt.
 - **Things you ask us to remember**, such as a plan, money you owe a friend, or how a friend can pay you back for a split.
@@ -264,8 +264,9 @@ Stash Assistant is our money helper that you talk to on WhatsApp or iMessage. Th
 | xAI (Grok API, our AI model provider) | Your messages and recent chat, with numbers and account details removed first, and photos you send | Stored encrypted for 30 days to check for abuse, then deleted automatically. Not used to train its models. |
 | Parallel Web Systems Inc. (shopping search) | Only the item words, a price range you typed, the shop and your country. Not your phone number, your bank data or who you are, and we remove names from the words where we can | Stored encrypted in data centres in the United States. Parallel does not publish how long it keeps search requests. Under its standard terms it may use searches and results, not linked to any person, to train and improve its models. |
 | TrueLayer (open banking) | Read-only access to the bank accounts you link, with your consent | Under its own terms. Your consent lasts up to 90 days, and you renew it. |
+| Plaid (open banking) | Read-only access to the bank accounts you link, with your consent | Under its own terms. Your consent lasts up to 90 days, and you renew it. |
 
-We have data processing agreements with xAI, Twilio and LoopMessage. Parallel and TrueLayer work for us as processors on their standard terms; we have not signed a separate agreement with them. Some of these providers process data outside the UK. Parallel stores data in the United States.
+We have data processing agreements with xAI, Twilio and LoopMessage. Parallel, TrueLayer and Plaid work for us as processors on their standard terms; we have not signed a separate agreement with them. Some of these providers process data outside the UK. Parallel stores data in the United States.
 
 **How long Stash keeps it.**
 
@@ -282,7 +283,7 @@ We have data processing agreements with xAI, Twilio and LoopMessage. Parallel an
 - **STOP:** we stop messaging you. You get one message to confirm, then nothing more until you send START. Any split payment pages you shared stop working. If you have linked a bank, we stop reading it while you are stopped, and if you stay stopped for 30 days, we disconnect it.
 - **START:** we can message you again. Split payment pages that STOP ended stay ended.
 - **DELETE MY DATA:** we ask you to confirm, then reply DELETE within 10 minutes. We then remove your record and your entries in the shared price list. It does not reach encrypted backups (deleted after 30 days), the coded usage counts (deleted after 13 months), or the copies our providers keep under their own terms (see the table above).
-- **REMOVE BANK:** we ask you to confirm, then reply REMOVE. We disconnect the bank at TrueLayer and stop reading it. The payments we already stored stay in your record until DELETE MY DATA.
+- **REMOVE BANK:** we ask you to confirm, then reply REMOVE. We disconnect the bank at TrueLayer or Plaid and stop reading it. The payments we already stored stay in your record until DELETE MY DATA.
 - **"Forget ..."** or **"forget my bank details":** we delete that item from your record.
 
 **The shared price list.** Prices from receipts, and prices people type in, go into a shared price list that helps everyone find better prices. Each entry carries a coded tag, not your name or number, so DELETE MY DATA can take your entries back out. Prices found by a search are not shared unless we switch that on, and it is off.
