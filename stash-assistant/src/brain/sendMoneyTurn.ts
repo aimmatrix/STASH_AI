@@ -29,6 +29,10 @@
 // last four digits only; the thread keeps the read-back with the nickname instead of the holder's name and the approval link as a stand-in;
 // a log line carries Plaid's error code and the masked user only. None of it ever reaches a model: this runs before parseRules and the
 // model, and every message it reads ends here.
+// A NEW PAYEE (security audit 16 Nov; PASSKEY_ENABLED=1 too, unset: exactly as above): whoever holds the unlocked phone could save "Mum"
+// pointing at their own account. So a new payee keeps the time it was saved (sendPayees[].at), the reply that goes out then ends with
+// "A new person to pay was saved. Not you? Reply NOT ME." (lock/notMe.ts removes payees younger than PASSKEY_TRUST_MS), and a new name
+// that could pass for a saved one once folded (foldPayeeName), or mixes alphabets in one word, is refused with one line.
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { Deps, OutboundKind, Pence, SendRecord, UserState } from '../types';
 import { plaidConfig } from '../bank/plaid';
@@ -39,9 +43,15 @@ import { toLocalIsoDay } from '../clock';
 import { sendMoneyMaxMinor, sendMoneyOn } from '../features';
 import { formatExact, moneyMentions, withCurrency } from '../money';
 import { clearThreadMask, maskInThread } from '../transport/outbox';
+import { deliveryNotSent } from '../transport/templates';
+import { isDormant } from '../lock/dormant';
+import { hiddenFormText } from '../lock/hiddenForm';
+import { privateProactive } from '../lock/privateMode';
+import { passkeyOn } from '../lock/config';
 import { errorName, maskUserId } from '../log';
 import * as copy from '../copy/sendMoney';
 import * as payeeCopy from '../copy/payee';
+import { NOTICE_NEW_PAYEE, PAYEE_NAME_LOOKALIKE } from '../copy/security';
 import { detailsLike, nameReply, parsePayee, scrubInbox } from './payeeTurn';
 import { normaliseText, parseBareAmount } from './rules';
 
@@ -184,14 +194,72 @@ function findPayee(state: UserState, c: SendMoneyCtx, name: string): { id: strin
   return null;
 }
 
-/** The payee saved (sealed) after the YES; one per name, a new one replaces the old. */
+/**
+ * The payee saved (sealed) after the YES; one per name, a new one replaces the old. Security audit (16 Nov, PASSKEY_ENABLED=1 only): a new
+ * payee (no `id`) keeps the time it was saved, so NOT ME can remove it while it is younger than PASSKEY_TRUST_MS (lock/notMe.ts); one
+ * re-saved under its own id keeps the time it had. PASSKEY_ENABLED unset: the entry is exactly `{ id, sealed }`, as before.
+ */
 function keepPayee(state: UserState, c: SendMoneyCtx, payee: Payee, id?: string): void {
+  const had = id ? (state.sendPayees ?? []).find((e) => e.id === id) : undefined;
   const others = (state.sendPayees ?? []).filter((e) => {
     if (e.id === id) return false;
     const p = open<Payee>(c.deps, c.userId, e.sealed);
     return !(p && keyOf(p.name) === keyOf(payee.name));
   });
-  state.sendPayees = [...others, { id: id ?? randomUUID(), sealed: seal(c, payee) }];
+  const at = !passkeyOn() ? undefined : id ? had?.at : c.now.toISOString();
+  state.sendPayees = [...others, { id: id ?? randomUUID(), sealed: seal(c, payee), ...(at ? { at } : {}) }];
+}
+
+// ---------------------------------------------------------------------------
+// Lookalike names (security audit 16 Nov, PASSKEY_ENABLED=1 only)
+// ---------------------------------------------------------------------------
+
+/**
+ * Letters of other alphabets that pass for Latin ones, mapped before lower-casing (a capital and its small letter can pass for different
+ * Latin letters: Greek Η is H, η is n). Not every confusable in Unicode: the Cyrillic and Greek ones a name could be faked with.
+ */
+const PASSES_FOR_LATIN: Record<string, string> = {
+  // Cyrillic capitals, then small letters (including the small-capital shapes к м н т в).
+  А: 'a', В: 'b', С: 'c', Е: 'e', Н: 'h', І: 'i', Ј: 'j', К: 'k', М: 'm', О: 'o', Р: 'p', Ѕ: 's', Т: 't', Х: 'x', У: 'y', Ү: 'y', Ԛ: 'q', Ԝ: 'w',
+  а: 'a', в: 'b', с: 'c', ԁ: 'd', е: 'e', һ: 'h', н: 'h', і: 'i', ј: 'j', к: 'k', ӏ: 'l', м: 'm', о: 'o', р: 'p', ԛ: 'q', ѕ: 's', т: 't',
+  х: 'x', у: 'y', ү: 'y', ԝ: 'w',
+  // Greek capitals, then small letters.
+  Α: 'a', Β: 'b', Ε: 'e', Ζ: 'z', Η: 'h', Ι: 'i', Κ: 'k', Μ: 'm', Ν: 'n', Ο: 'o', Ρ: 'p', Τ: 't', Υ: 'y', Χ: 'x',
+  α: 'a', ε: 'e', ι: 'i', κ: 'k', ν: 'v', ο: 'o', ρ: 'p', τ: 't', υ: 'u', χ: 'x', γ: 'y',
+};
+
+/**
+ * A payee name as it LOOKS: compatibility forms unfolded (full-width Ｍ is M), accents and marks removed, look-alike letters of other
+ * alphabets mapped to Latin, lower case, spaces collapsed. Only for the lookalike check: the saved-payee lookup is keyOf, as before.
+ */
+export function foldPayeeName(name: string): string {
+  const unmarked = String(name ?? '').normalize('NFKD').replace(/\p{M}+/gu, '');
+  return [...unmarked].map((ch) => PASSES_FOR_LATIN[ch] ?? ch).join('').toLowerCase().trim().replace(/\s+/g, ' ');
+}
+
+/** Scripts a name's letters are counted in. Chinese, Japanese and Korean letters mix in one name as a matter of course: one group. */
+const SCRIPTS: readonly [string, RegExp][] = [
+  ['latin', /\p{Script=Latin}/u], ['cyrillic', /\p{Script=Cyrillic}/u], ['greek', /\p{Script=Greek}/u], ['armenian', /\p{Script=Armenian}/u],
+  ['cherokee', /\p{Script=Cherokee}/u], ['cjk', /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u],
+];
+const scriptOf = (ch: string): string => SCRIPTS.find(([, re]) => re.test(ch))?.[0] ?? 'other';
+
+/** One word of the name has letters from more than one alphabet ("Jаy" with a Cyrillic а). */
+export function mixedScript(name: string): boolean {
+  return String(name ?? '').split(/\s+/).some((word) => new Set([...word].filter((ch) => /\p{L}/u.test(ch)).map(scriptOf)).size > 1);
+}
+
+/**
+ * A NEW payee's name that could pass for a saved one (the same once folded) or mixes alphabets in one word: it is not saved under that
+ * name. A saved payee the person names is found by findPayee before this (keyOf, unchanged), so it never reaches here.
+ */
+function lookalikeName(state: UserState, c: SendMoneyCtx, name: string): boolean {
+  if (mixedScript(name)) return true;
+  const folded = foldPayeeName(name);
+  return (state.sendPayees ?? []).some((e) => {
+    const p = open<Payee>(c.deps, c.userId, e.sealed);
+    return !!p && typeof p.name === 'string' && foldPayeeName(p.name) === folded;
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -208,13 +276,20 @@ function canSend(state: UserState, deps: Deps): boolean {
 const dayOf = (state: UserState, now: Date) => toLocalIsoDay(now, timeZoneFor(state.profile));
 const sendsToday = (state: UserState, now: Date): number => (state.sends ?? []).filter((s) => s.day === dayOf(state, now)).length;
 
+/**
+ * Security audit (send money x security run, 16 Nov): payments past their YES and not yet recorded (the Plaid calls take a moment). They
+ * count against the day's limit, so two YESes in flight at once can never set up more than SEND_MONEY_PER_DAY: the record is written only
+ * after Plaid answers, and before this a second send confirmed meanwhile read the old count. In this process only, like the status check.
+ */
+const settingUp = new Map<string, number>();
+
 /** The one line that stops a send before anything is asked, or null when it may go on. */
 function blocked(state: UserState, c: SendMoneyCtx, read: Pick<SendSentence, 'amountMinor' | 'currency'>): string | null {
   if (!canSend(state, c.deps)) return copy.NEEDS_BANK;
   if (read.currency !== 'GBP') return copy.NOT_POUNDS;
   const max = sendMoneyMaxMinor();
   if (read.amountMinor > max) return copy.overMax(pounds(max));
-  if (sendsToday(state, c.now) >= SEND_MONEY_PER_DAY) return copy.dailyCap(SEND_MONEY_PER_DAY);
+  if (sendsToday(state, c.now) + (settingUp.get(c.userId) ?? 0) >= SEND_MONEY_PER_DAY) return copy.dailyCap(SEND_MONEY_PER_DAY);
   return null;
 }
 
@@ -250,6 +325,8 @@ export async function sendMoneyTurn(state: UserState, raw: string, c: SendMoneyC
   const stop = blocked(state, c, read);
   if (stop) { await c.say('reply', stop); return true; }
   const saved = findPayee(state, c, read.name);
+  // Security audit (16 Nov, PASSKEY_ENABLED=1): a new name that could pass for a saved payee is refused before any detail is asked.
+  if (!saved && passkeyOn() && lookalikeName(state, c, read.name)) { await c.say('reply', PAYEE_NAME_LOOKALIKE); return true; }
   const draft: Draft = { name: read.name, amountMinor: read.amountMinor, ...(read.reason ? { reason: read.reason } : {}), ...(saved ? { payeeId: saved.id } : {}) };
   if (saved) return readBack(state, draft, { holderName: saved.payee.holderName, accountNumber: saved.payee.accountNumber }, c);
   state.flow = { type: 'send_money', awaiting: 'details', sealed: seal(c, draft), at: c.now.toISOString() };
@@ -306,6 +383,9 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
       if (CANCEL.test(t)) return cancel(state, c);
       if (detailsLike(raw)) return retry(state, flow, c, payeeCopy.JUST_NAME);
       const name = nameReply(raw);
+      // Security audit (16 Nov): the holder's name typed on its own leaves the inbox like the numbers do (payeeTurn.ts does the same at
+      // its own name question), so it never reaches a model, a later turn or the old-message text (PRIVACY above).
+      if (name) scrubInbox(state, raw);
       if (name === 'one_word') return retry(state, flow, c, payeeCopy.FULL_NAME);
       if (!name || !draft.sortCode || !draft.accountNumber) { state.flow = undefined; return false; }
       return readBack(state, { ...draft, holderName: name }, { holderName: name, accountNumber: draft.accountNumber }, c);
@@ -347,13 +427,36 @@ async function execute(state: UserState, draft: Draft, c: SendMoneyCtx): Promise
   const fromSaved = saved ? open<Payee>(c.deps, c.userId, saved.sealed) : null;
   const payee: Partial<Payee> = fromSaved ?? { name: draft.name, holderName: draft.holderName, sortCode: draft.sortCode, accountNumber: draft.accountNumber };
   if (!validDetails(payee)) return cancel(state, c, copy.COULD_NOT);
+  // Checked again at the YES for a new payee (PASSKEY_ENABLED=1): a lookalike may have been saved since the read-back. Nothing is set up.
+  if (!fromSaved && passkeyOn() && lookalikeName(state, c, draft.name)) return cancel(state, c, PAYEE_NAME_LOOKALIKE);
 
+  // Counted against the day's limit from here until the record is written (or nothing was set up): see settingUp.
+  settingUp.set(c.userId, (settingUp.get(c.userId) ?? 0) + 1);
+  let reserved = true;
+  const unreserve = (): void => {
+    if (!reserved) return;
+    reserved = false;
+    const n = (settingUp.get(c.userId) ?? 1) - 1;
+    if (n > 0) settingUp.set(c.userId, n); else settingUp.delete(c.userId);
+  };
+  try {
+    return await setUp(state, draft, payee, saved?.id, c, unreserve);
+  } finally {
+    unreserve();
+  }
+}
+
+async function setUp(state: UserState, draft: Draft, payee: Payee, savedId: string | undefined, c: SendMoneyCtx, unreserve: () => void): Promise<boolean> {
   const api = createPlaidPayments(plaidConfig(process.env)!, c.deps.payments?.fetch ?? fetch);
   let recipientId = payee.recipientId;
+  // Security audit (16 Nov, PASSKEY_ENABLED=1): a NEW payee saved here is named, as the last line of the reply that goes out next (the
+  // approval link, or "couldn't set up"), never a message of its own. Unset: '' and every reply exactly as before.
+  let notice = '';
   try {
     if (!recipientId) {
       recipientId = await api.createRecipient({ name: payee.holderName, sortCode: payee.sortCode, accountNumber: payee.accountNumber });
-      keepPayee(state, c, { ...payee, recipientId }, saved?.id); // saved only after the YES, and only once Plaid knows them
+      keepPayee(state, c, { ...payee, recipientId }, savedId); // saved only after the YES, and only once Plaid knows them
+      if (!savedId && passkeyOn()) notice = `\n${NOTICE_NEW_PAYEE}`;
     }
   } catch (err) {
     logFailure(c, 'recipient', err);
@@ -368,20 +471,39 @@ async function execute(state: UserState, draft: Draft, c: SendMoneyCtx): Promise
     const paymentId = await api.createPayment({ recipientId, reference: reference(), amountMinor: draft.amountMinor, plaidUserId });
     record = { id: randomUUID(), paymentId, amountMinor: draft.amountMinor, day: dayOf(state, c.now), at: c.now.toISOString(), status: 'pending' };
     state.sends = [...(state.sends ?? []), record].slice(-SENDS_KEPT);
+    unreserve(); // the record counts from here
     const url = await api.approvalLink({ paymentId, plaidUserId, completionUrl: `${(c.deps.baseUrl ?? 'http://localhost:4400').replace(/\/+$/, '')}/send/back` });
     const amount = pounds(draft.amountMinor);
-    const full = copy.approve(amount, draft.name, url);
-    maskInThread(c.userId, full, copy.approve(amount, draft.name, copy.LINK_STAND_IN));
+    const full = copy.approve(amount, draft.name, url) + notice;
+    maskInThread(c.userId, full, copy.approve(amount, draft.name, copy.LINK_STAND_IN) + notice);
     try { await c.say('reply', full); } finally { clearThreadMask(c.userId); }
   } catch (err) {
     logFailure(c, record ? 'link' : step, err);
     if (record) record.status = 'not_sent'; // never approved: without the link nothing can move
-    return cancel(state, c, copy.COULD_NOT);
+    return cancel(state, c, copy.COULD_NOT + notice);
   }
   const work = watchPayment(c.deps, c.userId, record.id, record.paymentId, { name: draft.name, amountMinor: draft.amountMinor }, api)
     .catch((err) => c.deps.log?.(`send money check failed (${errorName(err)})`));
   c.deps.payments?.onBackground?.(work);
   return true;
+}
+
+/**
+ * The status check's one message, sent unprompted, so under the same rule as every other proactive message (brain/events.ts, urgent.ts,
+ * scheduler.ts): a quiet number (security S4.5, DORMANT_GUARD=1) gets the hidden form only; a person in private mode (S4.4,
+ * PASSKEY_ENABLED=1) gets the hidden form and the real line is held as a locked 'payments' topic (it names a payee and an amount, like a
+ * large-payment note), released behind a link on their next text. Neither switch on: exactly the line, as before.
+ */
+async function tell(deps: Deps, state: UserState, text: string): Promise<void> {
+  const at = deps.clock.now();
+  if (isDormant(state, at)) { await deps.send(state.profile.userId, 'reply', hiddenFormText('reply')); return; }
+  const hidden = privateProactive(state, at, 'reply', { locked: text });
+  if (!hidden) { await deps.send(state.profile.userId, 'reply', text); return; }
+  const m = await deps.send(state.profile.userId, 'reply', hidden.text);
+  // Kept only when the hidden form really went, and only on the record still in the store (removed or replaced meanwhile: nothing kept).
+  if (deliveryNotSent(m) || deps.store.get(state.profile.userId) !== state) return;
+  hidden.hold();
+  deps.store.put(state);
 }
 
 /**
@@ -403,7 +525,7 @@ async function watchPayment(deps: Deps, userId: string, sendId: string, paymentI
     now.rec.status = status;
     if (now.state.profile.stopped) { deps.store.put(now.state); return; } // stopped: nothing is sent
     deps.store.put(now.state);
-    await deps.send(userId, 'reply', text);
+    await tell(deps, now.state, text);
   };
   for (let i = 0; i < POLL_TRIES; i++) {
     await sleep(POLL_MS);

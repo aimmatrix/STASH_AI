@@ -233,3 +233,13 @@ That is 106 open questions: 59 from before Phase 8 (58 from the reports and one 
 200. R10 D9: Offer once to make a subject a goal. **Answered 16 Nov 2026 (owner): keep.**
 201. R10 D10: `SPLITS_PER_DAY`. **Answered 16 Nov 2026 (owner): keep at 5.**
 202. R10 D11: One combined reply for a photo plus "spent £4 on coffee" (A3), and skipping a just-declined receipt (A5). **Answered 16 Nov 2026 (owner): keep (both built, #282 to #290).**
+
+## Security run (16 Nov 2026)
+
+Questions 203 to 234 are in `PLAN.md` section 14.1 ("Security run"), from `docs/stash-assistant/SECURITY-BUILD-BRIEF.md` section 5 and the run's builders and reviewers. The security branch numbered them 192 to 223; each moved up by 11 when it was merged with run 10 (16 Nov 2026), whose answers above keep 192 to 202.
+
+235. S P3 (after owner answer 192, sending money): With Face ID on (`PASSKEY_ENABLED=1`), should a payment to a NEW payee need a Face ID check before the approval link is sent? Default built: no; the bank's own approval is the check. (Also in `PLAN.md` 14.1.)
+236. S P4 (sending money, private mode): with private mode on, send money's own chat replies (the read-back of a saved payee: the account holder's name and last 4 digits; the approval link) go in clear, so whoever holds the phone can read them by starting a send and saying no. Should they go behind the Face ID link like other locked answers? Default built: no (they go in clear); the background "Sent: ..." status lines ARE hidden in private mode and for a quiet number.
+237. S P4 (sending money, a new payee): built with `PASSKEY_ENABLED=1` and `SEND_MONEY_ENABLED=1`: saving a new person to pay adds one notice line ("A new person to pay was saved. Not you? Reply NOT ME."), NOT ME removes people to pay saved in the last 12 hours, and a name that looks like a saved one (or mixes alphabets in one word) is refused. Is that right, and is the cost acceptable (the phone holder can also strip a payee the owner saved in the last 12 hours; the owner cannot save "Mùm" beside "Mum")?
+238. S5.2 (sending money): the emergency stop now clears every saved person to pay and any send waiting for its YES, so people type them again afterwards (a planted payee is the classic fraud after a break-in). Keep that? Default built: yes, cleared and counted.
+239. S3 (sending money): payments set up from chat are kept as the last 20 per person, with no age limit, and there is no "forget payee" or "my payees" command. Add an age limit and those commands? Default built: neither.

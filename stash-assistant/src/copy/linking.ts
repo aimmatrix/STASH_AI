@@ -9,6 +9,7 @@ import { addDays, diffDays, weekdayName } from '../clock';
 import { bold, billAmount, CATEGORY_EMOJI, day, displayName, money, plural } from './format';
 import { sym } from '../money';
 import { isRefundCredit } from '../engine/filters';
+import { featureOn } from '../features';
 
 export const TRIAL_DAYS = 7;
 
@@ -49,12 +50,16 @@ export function askCountry(): string {
   return `Which country do you bank in?\n${COUNTRY_LIST.map((c) => `${c.replyKey} ${c.name.replace(/^the /, 'The ')}`).join('\n')}`;
 }
 
-/** The link, plus the one-tap way out when the phone number guessed the wrong country. Two sentences at most. */
-export function linkAsk(country: CountryCode, url: string, guessed: boolean): string {
+/**
+ * The link, plus the one-tap way out when the phone number guessed the wrong country. Two sentences at most.
+ * P3 (owner answer 192, 16 Nov 2026): with SEND_MONEY_ENABLED=1 Stash can set a payment up when asked, so "I can't move money" alone
+ * would be false; the line then says the promise, "without your approval". Unset (the default read here), the words are as before.
+ */
+export function linkAsk(country: CountryCode, url: string, guessed: boolean, sendMoney = featureOn(process.env, 'SEND_MONEY_ENABLED')): string {
   const c = COUNTRIES[country];
   const other = COUNTRY_LIST.find((x) => x.code !== country);
   const lines = [
-    "Let's link your bank (read-only, so I can't move money):",
+    sendMoney ? "Let's link your bank (read-only, and I never move money without your approval):" : "Let's link your bank (read-only, so I can't move money):",
     url,
   ];
   if (guessed && other) {

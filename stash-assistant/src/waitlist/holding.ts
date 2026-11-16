@@ -111,6 +111,16 @@ function scrubEntry(store: Store, phone: string, now: Date): boolean {
   return true;
 }
 
+/**
+ * Security run S3.3 (RECORD_RETENTION=1 only): a lapsed record of someone who texted STOP is removed, and this keeps the one thing STOP
+ * needs never to text the number again: the number's ledger entry becomes `{ optedOutAt }` under its hashed key (the same cut-down entry
+ * a "delete my data" leaves, PLAN 10.4). Called BEFORE the record goes (a crash between keeps both, never neither). Can throw (a failed save).
+ */
+export function keepOptOut(store: Store, phone: string, at: Date): void {
+  if (!E164.test(normalisePhone(phone))) return; // no number to key: nothing could ever be sent to it anyway
+  scrubEntry(store, phone, at);
+}
+
 /** Has this number opted out: STOP in holding mode, or an account that has stopped? */
 export function waitlistOptedOut(store: Store, phone: string): boolean {
   return Boolean(waitlistEntry(store, phone)?.optedOutAt) || Boolean(store.findByPhone(phone)?.profile.stopped);

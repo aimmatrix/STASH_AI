@@ -20,7 +20,7 @@ import { addDays, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { recordInbound } from '../transport/outbox';
 import { track } from '../analytics';
-import { buildChatContext, recomputePlan, refresh, threadTurns } from './context';
+import { buildChatContext, namesToRedact, recomputePlan, refresh, threadTurns } from './context';
 import { spendingQuery } from './spendingQueries';
 import { afterNewTxns } from './events';
 import { continueAfterGoal, isLinking, linkingReply, relinkMessage, relinkUrl, reminderToggle, type LinkingHooks, type Say } from './linking';
@@ -31,7 +31,7 @@ import { asOfLine, bankRequiredHelp, samePaymentAsk, samePaymentNo, samePaymentY
 import { trialReply } from './trial';
 import { billingReply } from './billingText';
 import { learnFromUser } from '../engine/categoryLibrary';
-import { hasBankDetails, userTextForModel } from './prompt';
+import { hasBankDetails, maskForModel, userTextForModel } from './prompt';
 import { normaliseKey, slugKey } from '../engine/normalise';
 import { forgetEverythingNow, memoryTurn, touchesMemory } from './memoryTurn';
 import { findOfferFor, findTurn, withFindOffer, findOn, readFindSentence } from './findTurn';
@@ -64,6 +64,16 @@ import * as splitPaidCopy from '../copy/splitPaid';
 import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
 import { payeeTurn } from './payeeTurn';
 import { sendMoneyTurn } from './sendMoneyTurn';
+import { secretTurn } from './secretTurn';
+import { dormantTurn } from './dormantTurn';
+import { lockTurn } from './lockTurn';
+import { privateTurn } from './privateTurn';
+import { dataTurn } from './dataTurn';
+import { safetyTurn } from './safetyTurn';
+import { noteScamLine, scamLineFor } from './scamGuard';
+import { privateModeOn, revealLine, type ReplyLock } from '../lock/privateMode';
+import { helpWithNotMe } from '../lock/notMe';
+import { privateQuestion } from '../copy/security';
 import { asParagraphs, billsMonthReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { balanceTurn } from './balanceTurn';
@@ -132,6 +142,13 @@ interface Ctx {
   askedBack?: string;
   /** Run 8 task 18.1 review round 1 (finding 4): this turn is answering with Stash's own figures (FIGURE_ANSWERS): only then is asOf added. */
   figures?: boolean;
+  /**
+   * Security S4.4 (PASSKEY_ENABLED=1, a person in private mode): the NEXT message said is a locked topic (lock/privateMode.ts), set by the
+   * turn that produced it (sayLocked). say() uses it once: in private mode the message is sealed behind a verify link; otherwise ignored.
+   */
+  locked?: ReplyLock;
+  /** Security S6.3 (SCAM_GUARD_ENABLED=1): the warning line, added by say() to the first message of this turn it fits on (never its own message). */
+  scam?: string;
 }
 
 /** Run 8 task 18.1: the answers that state Stash's figures from the bank (the day, the week, the bills, how it was worked out). */
@@ -228,6 +245,15 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
     if (before.replaced) c.leadNote = `Not the ${formatExact(before.replaced.totalMinor)}${before.replaced.label ? ` ${before.replaced.label}` : ''}, then.`;
   }
   const sayIt: Say = (kind, text) => say(c, kind, text);
+  const unsecret = await secretTurn(state, raw, sayIt); // security S2.2 (SECRET_GUARD_ENABLED=1 only; unset, raw comes back untouched)
+  if (unsecret === null) return; // a secret typed in chat: never read further
+  raw = unsecret; // the same text, or (a secret beside a spend) the text with the secret masked
+  if (await dormantTurn(state, raw, { deps, now: c.now, say: sayIt, removed: () => { c.removed = true; } })) return; // security S4.5 (DORMANT_GUARD=1 only)
+  if (await privateTurn(state, raw, { deps, now: c.now, say: sayIt })) return; // security S4.4 (PASSKEY_ENABLED=1 only): release, private mode on/off
+  if (await lockTurn(state, raw, { deps, now: c.now, say: sayIt })) return; // security S4.2 / S4.3 (PASSKEY_ENABLED=1 only)
+  if (await dataTurn(state, raw, { deps, now: c.now, say: sayIt })) return; // security S6.1 (DATA_VIEW_ENABLED=1 only): what data, export
+  if (await safetyTurn(raw, sayIt)) return; // security S6.2 (SAFETY_ANSWERS_ENABLED=1 only): straight answers about safety
+  c.scam = scamLineFor(state, raw, c.now) ?? undefined; // security S6.3 (SCAM_GUARD_ENABLED=1 only; unset, always undefined)
   // A split question ("Who are you splitting the £90 with?") is answered by the very next message only, and only through splitTurn:
   // taken off here and put back just before splitTurn, so a message answered earlier (cancel, undo, billing, a flow) retires it.
   c.splitAsk = state.splitAsk;
@@ -243,7 +269,8 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   const ownWords = ownWordsTurn(state, raw); // owner question 6: "stop asking about own account transfers" / "ask me about…"
   if (ownWords) return sayIt('reply', ownWords);
   const banks = await banksTurn(state, raw, { deps, now: c.now }); // run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): my banks, add, remove
-  if (banks) return sayIt(banks.kind, banks.reply);
+  // Security S4.4: every bank answer but the add-a-bank link names their banks (the list, which one, removed): a locked topic.
+  if (banks) { if (banks.kind !== 'link') c.locked = 'bank_list'; return sayIt(banks.kind, banks.reply); }
   const gate = bankRequiredTurn(state, raw, { now: c.now, relinkUrl: (bank) => relinkUrl(deps, state, bank) });
   if (gate && 'reply' in gate) return sayIt(gate.kind, gate.reply);
   if (gate && 'linkStep' in gate) {
@@ -311,7 +338,30 @@ async function currentSnapshot(c: Ctx, snap: Snapshot): Promise<Snapshot> {
   }
 }
 
+/** Security S4.4: say a reply that is a locked topic (lock/privateMode.ts LOCKED_TOPICS). Exactly say() for anyone not in private mode. */
+function sayLocked(c: Ctx, topic: ReplyLock, kind: OutboundKind, text: string): Promise<void> {
+  c.locked = topic;
+  return say(c, kind, text);
+}
+
+/**
+ * Security S4.4 FAIL-SAFE: a model reply for a person in private mode must come from a context with the locked figures left out
+ * (context.ts buildChatContext sets ai.privateMode). One that did not cannot be classified, so it goes behind the link.
+ */
+function modelLock(c: Ctx, ctx: ReturnType<typeof buildChatContext>): void {
+  if (privateModeOn(c.state) && ctx.ai?.privateMode !== true) c.locked = 'unclassified';
+}
+
 async function say(c: Ctx, kind: OutboundKind, text: string): Promise<void> {
+  // Security S4.4 (PASSKEY_ENABLED=1, private mode on): a locked topic is one line with a verify link; what would have been said is
+  // sealed in the link and shown on the page after the check. Anyone else: c.locked is dropped and nothing changes.
+  const lock = c.locked;
+  c.locked = undefined;
+  if (lock && privateModeOn(c.state)) {
+    // A question about one of their payments stays a question: read on the page, answered here as usual.
+    text = lock === 'question' ? revealLine(c.deps, c.state, text, privateQuestion) : revealLine(c.deps, c.state, text);
+    kind = lock === 'question' ? 'question' : 'reply';
+  }
   // Run 8, question 128: the photo line rides on the first message of the turn (never a message of its own beside a reply).
   const note = c.photoNote;
   if (note) c.photoNote = undefined;
@@ -327,6 +377,12 @@ async function say(c: Ctx, kind: OutboundKind, text: string): Promise<void> {
   if (c.asOf && c.figures && kind === 'reply' && givesFigure(out) && `${out}\n${asOfLine(c.asOf)}`.length <= limitFor(kind)) {
     out = `${out}\n${asOfLine(c.asOf)}`;
     c.asOf = undefined;
+  }
+  // Security S6.3 (SCAM_GUARD_ENABLED=1): the warning rides the first message of the turn it fits on; none fits -> it is not said.
+  if (c.scam && `${out}\n${c.scam}`.length <= limitFor(kind)) {
+    out = `${out}\n${c.scam}`;
+    c.scam = undefined;
+    noteScamLine(c.state, c.now);
   }
   c.sent.push(await c.deps.send(c.userId, kind, out));
 }
@@ -782,7 +838,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // 4-balance. BALANCE_ENABLED=1 only: "what's my balance", "how much is in my account", a bare "balance" get each linked account's
   //     balance as the bank last gave it (bank/balances.ts), from stored figures, no model. A sentence with a figure ("my balance is
   //     £300") is never taken. Unset, balanceTurn returns null before reading anything and a bare "balance" is the week's status as before.
-  { const bal = balanceTurn(state, raw, { now: c.now }); if (bal) return say(c, 'reply', bal); }
+  { const bal = balanceTurn(state, raw, { now: c.now }); if (bal) return sayLocked(c, 'balance', 'reply', bal); } // (security S4.4: locked)
 
   // 4a. Task 13.2 (RUNWAY_ENABLED=1 only; run 8, question 167: its own switch): "I've got £120 until the 15th", "£80 has to last till Friday" and, here only, a bare
   //     "£120 until Friday" get the engine's daily figure in one line; nothing is logged or stored. A sentence with a spending word stays a
@@ -801,15 +857,15 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // 5 to 8.
   // Owner test, 16 Nov 2026: "what did I get at Tesco" lists the saved receipt's items (MEDIA_ENABLED keeps receipts; null otherwise).
   const basketItems = basketItemsReply(raw, state);
-  if (basketItems) return say(c, 'reply', basketItems);
+  if (basketItems) return sayLocked(c, 'payments', 'reply', basketItems); // (security S4.4: a shop's items with their amounts)
   // OPEN_CHAT_ENABLED, owner 16 Nov 2026: moving money (to people, between own accounts, into savings) is answered by code, not a model.
   const transfers = openChatOn() ? transferReply(raw, state, snap) : null;
-  if (transfers) return say(c, 'reply', transfers);
+  if (transfers) return sayLocked(c, 'payments', 'reply', transfers); // (security S4.4: single payments)
   const transactionAnswer = spendingQuery(raw, snap);
-  if (transactionAnswer) return say(c, 'reply', transactionAnswer);
+  if (transactionAnswer) return sayLocked(c, 'payments', 'reply', transactionAnswer); // (security S4.4: the biggest single payment, shop and amount)
   // OPEN_CHAT_ENABLED: "list everything I spent this week" gets every item by day, from the records (code, not a model).
   const spendList = openChatOn() ? spendListReply(raw, state, snap) : null;
-  if (spendList) return say(c, 'reply', spendList);
+  if (spendList) return sayLocked(c, 'payments', 'reply', spendList); // (security S4.4: every payment, shop and amount)
   // Run 10 task 28 (CONVO_TOPIC_ENABLED=1 only; unset, topicStep returns false before reading anything): a kept subject opened, or a
   // reply read against it. After every earlier step, so a waiting question, a flow, a split, a find, memory and balance win.
   if (await topicStep(c, raw, rr, snap, !!waiting || !!open, topicOwns)) return;
@@ -1170,7 +1226,9 @@ async function openTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
 async function shopTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
   if (!openChatOn() || !c.deps.llm || hasBankDetails(raw)) return false;
   if (findOn() && typeof c.deps.llm.structured === 'function') {
-    const out = await c.deps.llm.structured(SHOP_PROMPT, scrubOwn(raw));
+    // P1/P2 audit: masked like every chat turn (prompt.ts maskForModel: owe-note and bank payee names to 'someone', the full name to the
+    // first name, token links, secrets, account-like numbers), not only emails and long numbers. Changes only what the model sees.
+    const out = await c.deps.llm.structured(SHOP_PROMPT, maskForModel(scrubOwn(raw), namesToRedact(c.state)));
     const reading = parseShopReading(raw, out);
     if (reading) {
       const sentence = shopSentence(reading, currentCurrency() === 'NGN' ? '₦' : '£');
@@ -1192,7 +1250,7 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot): Promise<boolean>
   const fixed = cheapestReply(raw, facts) ?? billsMonthReply(raw, facts, snap.today);
   if (fixed) { await say(c, 'reply', fixed); return true; }
   const listed = spendListReply(raw, state, snap);
-  if (listed) { await say(c, 'reply', listed); return true; }
+  if (listed) { await sayLocked(c, 'payments', 'reply', listed); return true; } // (security S4.4)
   const compared = comparisonReply(raw, facts);
   if (compared) { await say(c, 'reply', compared); return true; }
   const ctx = buildChatContext(state, snap, facts.figures, 'open');
@@ -1211,7 +1269,7 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot): Promise<boolean>
     const reply = await deps.llm.reply(ask, ctx);
     if (reply === null) return false;
     const verdict = guardReply(reply, ctx);
-    if (verdict.ok) { await say(c, 'reply', asParagraphs(verdict.text)); return true; }
+    if (verdict.ok) { modelLock(c, ctx); await say(c, 'reply', asParagraphs(verdict.text)); return true; }
     reason = verdict.reason;
     const at = nowIso(c);
     state.guardLog.push({ at, reply, reason: verdict.reason });
@@ -1352,7 +1410,7 @@ async function llmOrTemplate(
     const reply = await deps.llm.reply(userTextForModel(raw, ctx), ctx);
     if (reply !== null) {
       const verdict = guardReply(reply, ctx);
-      if (verdict.ok) return say(c, 'reply', finish(verdict.text));
+      if (verdict.ok) { modelLock(c, ctx); return say(c, 'reply', finish(verdict.text)); }
       const at = nowIso(c);
       state.guardLog.push({ at, reply, reason: verdict.reason });
       // The rejected reply is model text: a live server must not keep it. Whoever builds `deps` decides where it may go: `guardLog`
@@ -1385,10 +1443,10 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
     }
     case 'upcoming_bills':
       return say(c, 'reply', copy.upcomingBills({ bills: snap.plan.billsThisWeek, today: snap.today }));
-    case 'help':
-      return say(c, 'reply', copy.help());
-    case 'explain':
-      return say(c, 'reply', copy.explain({ plan: snap.plan, incomes: snap.analysis.incomes, obligations: snap.analysis.obligations }));
+    case 'help': // (P4 audit, PASSKEY_ENABLED=1 only: one more line naming NOT ME while a security notice is recent; unset, exactly help())
+      return say(c, 'reply', helpWithNotMe(state, copy.help(), c.now));
+    case 'explain': // (security S4.4: it says the money coming in: a locked topic)
+      return sayLocked(c, 'income', 'reply', copy.explain({ plan: snap.plan, incomes: snap.analysis.incomes, obligations: snap.analysis.obligations }));
     case 'daily_on':
       state.profile.dailyReminders = true;
       return say(c, 'reply', copy.dailyOn());
@@ -1505,7 +1563,8 @@ async function answerPending(
     // Once per question (its id is the key): only the kind of question is kept, never what it was about. A skipped question is not counted.
     track(c.deps, state, 'question_answered', { kind: q.kind }, q.id);
     const change = recomputePlan(state, c.now);
-    const ack = copy.answerAck({ before: change.before, after: change.after, note: r.note });
+    // Security S4.4 (private mode only): the note names the payer or shop ("I'll count ZED QUARTERMAINE as income"): left out.
+    const ack = copy.answerAck({ before: change.before, after: change.after, note: privateModeOn(state) ? undefined : r.note });
     await say(c, 'answer_ack', mode.lead ? `${mode.lead} ${ack}` : ack);
     // Task 10.4 (BASKETS_ENABLED=1): a basket answer with words is priced after this turn, and the priced lines follow as one reply.
     if (r.question.kind === 'basket') startBasketPricing(state, r.question, { deps: c.deps, userId: c.userId });
@@ -1521,6 +1580,7 @@ async function answerPending(
   // Not understood: ask once more in simpler words, then let it go.
   if (mode.attempts < 1) {
     state.flow = { type: 'free_text_answer', questionId: q.id, attempts: 1, at: nowIso(c) };
+    if (!(mode.amountAsked || r.reason === 'need_amount')) c.locked = 'question'; // security S4.4: the question names a payment
     return say(c, 'question', mode.amountAsked || r.reason === 'need_amount' ? afford.amountAgain() : copy.askAgainSimpler(q));
   }
   return skipPending(c, q);
@@ -1694,7 +1754,7 @@ async function askNextDuringOnboarding(c: Ctx): Promise<void> {
   if (!q) return;
   const queued = state.questions.filter((x) => x.status === 'queued' && x.kind !== 'basket').length;
   const total = Math.min(3, asked + queued);
-  await say(c, 'question', copy.question(q, asked + 1, total));
+  await sayLocked(c, 'question', 'question', copy.question(q, asked + 1, total)); // (security S4.4: it names a payment)
   q.status = 'asked';
   q.askedAt = nowIso(c);
   state.flags.onboardingQuestionsAsked = asked + 1;
@@ -2561,7 +2621,9 @@ function performUndo(c: Ctx, rec: UndoRecord, ask: boolean): { kind: OutboundKin
       const week = weekChange(change.before, change.after);
       const undone = copy.undoneAnswer({ label: ch.label, week });
       // "that's wrong": ask the question again, as the one question of this message. A plain undo only says it is open again.
-      if (ask) return { kind: 'question', text: `${undone}\n\n${copy.question(reopened, 0, 0)}` };
+      // Security S4.4 (private mode only): the question names a payment, so it is a link line.
+      const askText = privateModeOn(state) ? revealLine(c.deps, state, copy.question(reopened, 0, 0), privateQuestion) : copy.question(reopened, 0, 0);
+      if (ask) return { kind: 'question', text: `${undone}\n\n${askText}` };
       return { kind: 'reply', text: `${undone} The question is open again.` };
     }
     // Task 11.1: a split saved by a yes (and the spend that yes logged), "Jay paid", "cancel the dinner split": each put back exactly.

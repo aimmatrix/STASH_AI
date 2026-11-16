@@ -100,7 +100,8 @@ const LEGACY_ID = /\bu_\+?\d{6,}\b/g;
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
 const PHONE_PLUS = /\+\d[\d ()\-.]{5,}\d/g;
 const LONG_DIGITS = /(?<![\d.])\d{9,15}(?![\d.])/g;
-const URL_TOKEN = /(\/(?:link|pay)\/)[A-Za-z0-9_-]{8,}/g;
+// P1/P2 audit (16 Nov): every Stash token page (prompt.ts TOKEN_PATHS, and the split page '/s/'), not only '/link/' and '/pay/'.
+const URL_TOKEN = /(\/(?:link|relink|re-link|pay|billing|verify|passkey|export|connect|s)\/)[A-Za-z0-9_-]{8,}/gi;
 const KEY_LIKE = /\b(?:sk|rk|pk|whsec|cs)_(?:test_|live_)?[A-Za-z0-9]{4,}\b/g;
 const AUTH_HEADER = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi;
 

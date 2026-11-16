@@ -23,6 +23,49 @@ export function monoConfig(env: Record<string, string | undefined>): MonoConfig 
 }
 
 const API = 'https://api.withmono.com';
+
+/**
+ * Security run S1.1 (P3): the only Mono calls the adapter makes (verified 16 Nov 2026, every one a read or the link itself): start a
+ * hosted link, swap a Connect code for the account id, list the customer's accounts, read one account, read its transactions, and unlink
+ * it ("delete my data"). Mono's payment products (DirectPay, /v2/payments, direct debits, mandates) are never on it. FAIL-SAFE: any other
+ * method, host or path is refused BEFORE any network call, never passed through.
+ */
+export const MONO_ALLOWED_ENDPOINTS: readonly { method: 'GET' | 'POST'; path: RegExp }[] = [
+  { method: 'POST', path: /^\/v2\/accounts\/initiate$/ },
+  { method: 'POST', path: /^\/v2\/accounts\/auth$/ },
+  { method: 'GET', path: /^\/v2\/accounts$/ },
+  { method: 'GET', path: /^\/v2\/accounts\/[^/]+$/ },
+  { method: 'GET', path: /^\/v2\/accounts\/[^/]+\/transactions$/ },
+  { method: 'POST', path: /^\/v2\/accounts\/[^/]+\/unlink$/ },
+];
+/** The only link scope Mono is asked for: `auth` is Mono's account-linking (data) scope. A `payments` scope is refused. */
+export const MONO_ALLOWED_SCOPES: readonly string[] = ['auth'];
+
+/** Why a Mono request is refused, or null when it is allowed. Pure, so the guard test can call it directly. */
+export function monoRequestProblem(url: string, method = 'GET', body?: unknown): string | null {
+  let u: URL;
+  try { u = new URL(url); } catch { return 'Mono address not allowed'; }
+  if (u.origin !== API) return 'Mono address not allowed';
+  const m = method.toUpperCase();
+  if (/payment|mandate|debit|transfer|directpay/i.test(u.pathname)) return 'Mono path not allowed';
+  if (!MONO_ALLOWED_ENDPOINTS.some((e) => e.method === m && e.path.test(u.pathname))) return 'Mono path not allowed';
+  if (u.pathname === '/v2/accounts/initiate') {
+    let scope: unknown;
+    try { scope = (JSON.parse(typeof body === 'string' ? body : '{}') as { scope?: unknown }).scope; } catch { return 'Mono scope not allowed'; }
+    if (typeof scope !== 'string' || !MONO_ALLOWED_SCOPES.includes(scope)) return 'Mono scope not allowed';
+  }
+  return null;
+}
+
+/** A fetch that runs monoRequestProblem first and throws (without calling the real fetch) when it names a problem. */
+export function monoReadOnlyFetch(f: Fetch): Fetch {
+  return ((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const problem = monoRequestProblem(url, init?.method ?? 'GET', init?.body);
+    if (problem) return Promise.reject(new Error(problem));
+    return f(input, init);
+  }) as Fetch;
+}
 /** Mono's `start` and `end` for the transactions call: DD-MM-YYYY. UNVERIFIED against the live API. */
 export const monoDate = (day: string): string => day.split('-').reverse().join('-');
 /** Most transaction pages one sync reads (100 a page): a stop against a provider that never says "last page". */
@@ -132,9 +175,11 @@ export function mapMonoTxn(t: MonoTxn, ownNames: readonly string[] = []): Txn {
 
 export function createMono(
   cfg: MonoConfig | null,
-  f: Fetch = fetch,
+  rawFetch: Fetch = fetch,
   o: { sleep?: (ms: number) => Promise<void>; pollTries?: number } = {},
 ): BankProvider {
+  // S1.1: every call below goes through the read-only guard.
+  const f = monoReadOnlyFetch(rawFetch);
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const headers = () => ({ 'mono-sec-key': cfg?.secretKey ?? '', accept: 'application/json', 'content-type': 'application/json' });
 

@@ -284,6 +284,18 @@ describe('the bank-in-chat path: two messages at most, two short sentences at mo
     expect(text).toContain('reply 2 if you bank in Nigeria');
     expect(text).not.toContain('?');
   });
+
+  it('P3 (owner answer 192): the link line follows SEND_MONEY_ENABLED; unset it is word for word as before', () => {
+    const url = 'https://stash.test/link/abc';
+    const before = "Let's link your bank (read-only, so I can't move money):";
+    expect(lc.linkAsk('GB', url, false, false).split('\n')[0]).toBe(before);
+    expect(lc.linkAsk('GB', url, false)).toBe(lc.linkAsk('GB', url, false, false)); // the env read here has the switch unset
+    const on = lc.linkAsk('GB', url, true, true);
+    expect(on.split('\n')[0]).toBe("Let's link your bank (read-only, and I never move money without your approval):");
+    expect(on).not.toContain("can't move money");
+    expect(on).toContain('reply 2 if you bank in Nigeria');
+    expect(on).not.toContain('?');
+  });
 });
 
 // ---------------------------------------------------------------------------

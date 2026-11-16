@@ -38,6 +38,11 @@ export function readKey(raw: string | undefined): Buffer | null {
   return key.length === 32 ? key : null;
 }
 
+/** Security run S5.1 (store/rekey.ts): does this text have the form of a value sealed by the vault (it may still not open)? */
+export function looksVaultSealed(value: string): boolean {
+  return value.startsWith(SEALED) && value.length > SEALED.length;
+}
+
 /** Simulator or test: the only places a credential may be kept without a key. */
 export function mayStorePlain(env: Record<string, string | undefined>): boolean {
   return env.SIMULATOR === '1' || env.NODE_ENV === 'test' || !!env.VITEST;

@@ -29,6 +29,9 @@ import { bankLocked } from './bankRequired';
 import { splitUrgentDue } from './splitPaid';
 import { oweUrgentDue } from './oweTurn';
 import { largeNoteDue } from './largePaymentTurn';
+import { isDormant } from '../lock/dormant';
+import { hiddenFormText, hiddenTemplateFor } from '../lock/hiddenForm';
+import { heldOfKind, privateModeOn, privateProactive } from '../lock/privateMode';
 
 /** At most this many urgent notes a person a (local) day, all kinds together. */
 export const URGENT_PER_DAY = 3;
@@ -78,11 +81,20 @@ export async function sendUrgent(deps: Deps, state: UserState, now: Date): Promi
     // Outside the window: only its approved template, one a day. A note that cannot go now waits for the window (not tried, nothing
     // recorded) and is skipped, so it never holds back a later note that can go (task 17.3 review round 1, finding 2: a window-only
     // "Mark it done?" held back every owed reminder; a split note without its template held back the ones behind it).
-    const canGo = (n: UrgentNote): boolean => route.via !== 'template' || (!!n.template && !route.usedToday && route.ready(n.template.name));
+    // Security S4.4 (private mode only): outside the window what goes is the hidden template, so that is the one that must be approved.
+    const hiddenName = (n: UrgentNote): string | undefined => (privateModeOn(state) ? hiddenTemplateFor(n.kind)?.name : undefined);
+    const canGo = (n: UrgentNote): boolean => route.via !== 'template' || (!!n.template && !route.usedToday && route.ready(hiddenName(n) ?? n.template.name));
     const note = urgentDue(deps, state, now).find(canGo);
     if (!note) break;
-    const opts = templateOpts(note.template);
-    const m = opts ? await deps.send(profile.userId, note.kind, note.text, opts) : await deps.send(profile.userId, note.kind, note.text);
+    // Security S4.5 (DORMANT_GUARD=1 only; unset, isDormant is false): a dormant number gets the hidden form and no template.
+    const hidden = isDormant(state, now);
+    let opts = hidden ? undefined : templateOpts(note.template);
+    let text = hidden ? hiddenFormText(note.kind) : note.text;
+    // Security S4.4 (private mode only; otherwise null): the hidden form, the real note held for the person's next text.
+    const priv = hidden ? null : privateProactive(state, now, note.kind, heldOfKind(note.kind, note.text), opts);
+    if (priv) { text = priv.text; opts = priv.opts; }
+    const m = opts ? await deps.send(profile.userId, note.kind, text, opts) : await deps.send(profile.userId, note.kind, text);
+    if (priv && !deliveryNotSent(m)) priv.hold();
     out.push(m);
     if (deliveryNotSent(m)) {
       flags.urgentWaitUntil = new Date(now.getTime() + URGENT_RETRY_MS).toISOString();

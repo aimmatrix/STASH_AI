@@ -5,6 +5,7 @@
 // Authorization header and is never logged.
 import type { CategoriseItem, LlmClient, VisionImage } from '../types';
 import { DEFAULT_TIMEOUT_MS } from './gemini';
+import { assertModelSafe, type ModelCallKind } from './modelSafe';
 import { STRUCTURED_MAX_TOKENS, VISION_MAX_TOKENS, VISION_TIMEOUT_MS, VISION_USER_TEXT, parseModelJson, sendableImages, toBase64 } from '../media/vision';
 import {
   CATEGORISE_PROMPT, buildClassifySystemPrompt, buildReplySystemPrompt, parseCategorisation, parseClassification, userTextForModel,
@@ -33,6 +34,12 @@ export interface OpenAiOptions {
   timeoutMs?: number;
   /** The wait for an image call (task 9.4). Default VISION_TIMEOUT_MS. */
   visionTimeoutMs?: number;
+  /**
+   * P1/P2 audit (PROVIDER_GUARD=1 only, set by llm.ts for OpenAI's own endpoint): send `store: false`, the per-request "do not store"
+   * field OpenAI documents for /v1/chat/completions (its documented default is false; sent so no account default can change it). Never
+   * for xAI: its chat completions endpoint documents no such field.
+   */
+  noStore?: boolean;
 }
 
 interface ChatResponse { choices?: { message?: { content?: unknown; refusal?: unknown }; finish_reason?: unknown }[] }
@@ -49,7 +56,10 @@ export function createOpenAiClient(o: OpenAiOptions): LlmClient {
   const effort = !reasoning || asked === '' ? '' : asked !== undefined && EFFORTS.includes(asked) ? asked : 'low';
 
   /** `user` is the user turn: text, or (vision, task 9.4) a list of content parts with the images as base64 data URLs. */
-  async function call(system: string, user: string | unknown[], json: boolean, maxTokens = 300, waitMs = timeoutMs): Promise<string | null> {
+  async function call(kind: ModelCallKind, rawSystem: string, rawUser: string | unknown[], json: boolean, maxTokens = 300, waitMs = timeoutMs): Promise<string | null> {
+    // Security run S2.2: the one choke point (modelSafe.ts). In strict mode (tests) an unsafe payload throws: no request, null.
+    let system: string; let user: string | unknown[];
+    try { ({ system, user } = assertModelSafe({ kind, system: rawSystem, user: rawUser })); } catch { return null; }
     const fetchImpl = o.fetchImpl ?? fetch;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -67,6 +77,7 @@ export function createOpenAiClient(o: OpenAiOptions): LlmClient {
           max_completion_tokens: reasoning ? maxTokens + REASONING_TOKEN_HEADROOM : maxTokens,
           ...(effort ? { reasoning_effort: effort } : {}),
           ...(json ? { response_format: { type: 'json_object' } } : {}),
+          ...(o.noStore ? { store: false } : {}),
         }),
         signal: controller.signal,
       });
@@ -86,22 +97,22 @@ export function createOpenAiClient(o: OpenAiOptions): LlmClient {
 
   return {
     async classify(text, ctx) {
-      const out = await call(buildClassifySystemPrompt(ctx), userTextForModel(text, ctx), true);
+      const out = await call('chat', buildClassifySystemPrompt(ctx), userTextForModel(text, ctx), true);
       return out === null ? null : parseClassification(out);
     },
     async reply(text, ctx) {
-      const out = await call(buildReplySystemPrompt(ctx), userTextForModel(text, ctx), false);
+      const out = await call('chat', buildReplySystemPrompt(ctx), userTextForModel(text, ctx), false);
       return out === null ? null : out.trim();
     },
     async categorise(items: CategoriseItem[]) {
       if (items.length === 0) return [];
       // Same prompt, token budget and 30s wait as the Gemini client: a batch runs while the user waits for the digest.
-      const out = await call(CATEGORISE_PROMPT, JSON.stringify({ items }), true, 60 * items.length + 200, 30_000);
+      const out = await call('categorise', CATEGORISE_PROMPT, JSON.stringify({ items }), true, 60 * items.length + 200, 30_000);
       return out === null ? null : parseCategorisation(out);
     },
     // Task 9.4: JSON out, the caller validates. Any failure (timeout, non-2xx, refusal, cut off, not JSON) is null.
     async structured(system: string, user: string) {
-      const out = await call(system, user, true, STRUCTURED_MAX_TOKENS);
+      const out = await call('json', system, user, true, STRUCTURED_MAX_TOKENS);
       return out === null ? null : parseModelJson(out);
     },
     // Task 9.4: the images go as base64 data URLs inside this one request, in memory; nothing else is kept.
@@ -112,7 +123,7 @@ export function createOpenAiClient(o: OpenAiOptions): LlmClient {
         ...usable.map((i) => ({ type: 'image_url', image_url: { url: `data:${i.contentType};base64,${toBase64(i.bytes)}` } })),
         { type: 'text', text: VISION_USER_TEXT },
       ];
-      const out = await call(system, parts, true, VISION_MAX_TOKENS, o.visionTimeoutMs ?? VISION_TIMEOUT_MS);
+      const out = await call('vision', system, parts, true, VISION_MAX_TOKENS, o.visionTimeoutMs ?? VISION_TIMEOUT_MS);
       return out === null ? null : parseModelJson(out);
     },
   };

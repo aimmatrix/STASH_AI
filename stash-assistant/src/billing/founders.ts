@@ -18,12 +18,13 @@
 //  - a buyers file that cannot be read keeps the last list that could (founders are never dropped by a read error);
 //  - matching is exact after normalisation (E.164 phone, lower-cased trimmed email): never a partial match, so a stranger is never
 //    taken for a founder. By phone only: FOUNDER_MATCH_BY_EMAIL is false (an email is never verified; the owner's decision of 11 Nov 2026).
-import { readFileSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { IsoDay, Profile } from '../types';
 import { localAt, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { normaliseEmail, normalisePhone } from '../store/store';
+import { readSideFile } from '../store/sealedFile';
 
 export type FounderEnv = Record<string, string | undefined>;
 export type FounderProfile = Pick<Profile, 'paidAt' | 'subscription'> & Partial<Pick<Profile, 'phone' | 'email' | 'country' | 'currency' | 'tz'>>;
@@ -160,7 +161,9 @@ export function founderList(env: FounderEnv = process.env, nowMs: number = Date.
   }
   if (cache && cache.path === path && cache.mtimeMs === mtimeMs) { cache.checkedAt = nowMs; return cache.list; }
   try {
-    const list = parseBuyersCsv(readFileSync(path, 'utf8'));
+    // Security run S3.4: the file may be sealed with STORE_KEY (SEAL_SIDE_FILES=1, store/sealedFile.ts); a plain one reads as before. A
+    // sealed one that cannot be opened is an unreadable file here: the last list that could be read is kept (a founder is never dropped).
+    const list = parseBuyersCsv(readSideFile(path, env));
     cache = { path, mtimeMs, checkedAt: nowMs, list };
     return list;
   } catch {
