@@ -1,0 +1,99 @@
+// Plaid UK Payment Initiation for "send £20 to Jay" (owner question 1, 16 Nov 2026; SEND_MONEY_ENABLED=1 only, brain/sendMoneyTurn.ts).
+//
+// SAFETY PRINCIPLE: Stash never moves money itself. These calls only SET UP a payment at Plaid and make a link for it; the money moves
+// only when the person opens that link and approves the payment in their own bank's app (strong customer authentication at the bank).
+// Nothing here can approve, change or repeat a payment, and Stash never holds money.
+//
+// Built from Plaid's public docs (Payment Initiation, UK and Europe) and checked against the shapes of their sandbox; the orchestrator
+// confirmed /payment_initiation/recipient/create answers in our sandbox on 16 Nov 2026. Production needs Plaid's approval for Payment
+// Initiation on the account (and an FCA position on payment initiation), which is not in place.
+//   recipient   POST /payment_initiation/recipient/create { name, bacs: { account, sort_code } } -> recipient_id (once per payee)
+//   payment     POST /payment_initiation/payment/create { recipient_id, reference, amount: { currency: 'GBP', value } } -> payment_id
+//   link        POST /link/token/create with products ['payment_initiation'], payment_initiation { payment_id } and hosted_link, as the
+//               bank-linking flow (bank/plaid.ts start) -> hosted_link_url, the page where the person picks their bank and approves
+//   status      POST /payment_initiation/payment/get { payment_id } -> status (PAYMENT_STATUS_...)
+// PRIVACY: the sort code, account number and holder's name go to Plaid in the body only (never a URL), and never into an error or a
+// log line: a failure carries Plaid's short error_code and the HTTP status, nothing else.
+import type { Pence } from '../types';
+import { plaidBase, plaidUserRef, type PlaidConfig } from './plaid';
+import { errorBody, errorStatus, fetchJson, type Fetch } from './types';
+
+/** A Plaid call that did not work. `code` is Plaid's error_code (letters and underscores only) or the HTTP status; never a detail. */
+export class PaymentError extends Error {
+  constructor(public readonly code: string) {
+    super(`Plaid payment call failed (${code})`);
+  }
+}
+
+export interface PlaidPayments {
+  /** The payee at Plaid; its recipient_id is kept (sealed) so the next payment to them skips this. */
+  createRecipient(i: { name: string; sortCode: string; accountNumber: string }): Promise<string>;
+  /** A payment waiting for the person's approval at their bank. */
+  createPayment(i: { recipientId: string; reference: string; amountMinor: Pence }): Promise<string>;
+  /** Plaid's hosted page where the person picks their bank and approves the payment. */
+  approvalLink(i: { paymentId: string; userId: string; completionUrl: string }): Promise<string>;
+  /** Plaid's status for the payment ('PAYMENT_STATUS_EXECUTED', ...), as given. */
+  paymentStatus(paymentId: string): Promise<string>;
+}
+
+const codeOf = (err: unknown): string => {
+  const code = String((errorBody(err) as { error_code?: unknown } | null)?.error_code ?? '');
+  if (/^[A-Z_]{1,64}$/.test(code)) return code;
+  const status = errorStatus(err);
+  return status ? `HTTP_${status}` : 'NO_ANSWER';
+};
+
+/** Pence as Plaid's amount value (pounds, two places at most): 2000 -> 20, 1250 -> 12.5. */
+export const plaidValue = (minor: Pence): number => Math.round(minor) / 100;
+
+export function createPlaidPayments(cfg: PlaidConfig, f: Fetch = fetch): PlaidPayments {
+  const base = plaidBase(cfg);
+  const post = async <T>(path: string, body: Record<string, unknown>): Promise<T> => {
+    try {
+      return await fetchJson<T>(f, `${base}${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'PLAID-CLIENT-ID': cfg.clientId, 'PLAID-SECRET': cfg.secret },
+        body: JSON.stringify(body),
+      });
+    } catch (err) {
+      throw new PaymentError(codeOf(err));
+    }
+  };
+  const need = (v: unknown): string => {
+    if (typeof v !== 'string' || !v) throw new PaymentError('EMPTY_ANSWER');
+    return v;
+  };
+  return {
+    async createRecipient(i) {
+      const b = await post<{ recipient_id?: string }>('/payment_initiation/recipient/create', {
+        name: i.name, bacs: { account: i.accountNumber, sort_code: i.sortCode },
+      });
+      return need(b?.recipient_id);
+    },
+    async createPayment(i) {
+      const b = await post<{ payment_id?: string }>('/payment_initiation/payment/create', {
+        recipient_id: i.recipientId, reference: i.reference, amount: { currency: 'GBP', value: plaidValue(i.amountMinor) },
+      });
+      return need(b?.payment_id);
+    },
+    async approvalLink(i) {
+      const b = await post<{ hosted_link_url?: string; link_token?: string }>('/link/token/create', {
+        client_name: 'Stash',
+        language: 'en',
+        country_codes: ['GB'],
+        // As the bank link (bank/plaid.ts start): a stable hash of the internal id, never a name, phone or email.
+        user: { client_user_id: plaidUserRef(i.userId) },
+        products: ['payment_initiation'],
+        payment_initiation: { payment_id: i.paymentId },
+        hosted_link: { completion_redirect_uri: i.completionUrl },
+      });
+      const url = need(b?.hosted_link_url);
+      if (!/^https:\/\//i.test(url)) throw new PaymentError('BAD_LINK');
+      return url;
+    },
+    async paymentStatus(paymentId) {
+      const b = await post<{ status?: string }>('/payment_initiation/payment/get', { payment_id: paymentId });
+      return String(b?.status ?? '');
+    },
+  };
+}

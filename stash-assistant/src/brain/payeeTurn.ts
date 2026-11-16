@@ -457,7 +457,7 @@ function fillerOnly(raw: string): boolean {
  * none of the label or stop words); 'one_word' for a single word ("Great", "Sam"), which gets one line asking for the full name; null
  * when it is not a name at all (a question, a request, a spend), which is then read as usual.
  */
-function nameReply(raw: string): string | 'one_word' | null {
+export function nameReply(raw: string): string | 'one_word' | null {
   const s = String(raw ?? '').trim().replace(/[.!]+$/, '');
   if (!s || /[?\d@/£₦$€]/.test(s) || NOT_A_NAME.test(s)) return null;
   const words = s.replace(/^(?:it'?s|its|it is|the name is|name is|name:)\s+/i, '').split(/\s+/).map(cleanWord).filter(Boolean);
