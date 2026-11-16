@@ -292,6 +292,114 @@ describe('26.3 the wait', () => {
   });
 });
 
+describe('26.3 review fix: words that are not about the photo are never swallowed as its caption', () => {
+  // The held photo is handled alone first (as a picture-only message), then the words as their own turn, in order: what the base did.
+  for (const words of ['pause', 'mute', 'pause messages']) {
+    it(`"${words}" 2 s after a receipt photo: the receipt question, then the pause (paused, as the base)`, async () => {
+      flags();
+      const w = await world();
+      const held = w.photo();
+      w.timers.advance(2000);
+      await w.text(words);
+      await held;
+      expect(w.replies()[0]).toBe(ADD_ASK);
+      expect(w.replies()).toHaveLength(2);
+      expect(w.s().profile.paused).toBe(true);
+      expect(w.timers.pending()).toBe(0);
+    });
+  }
+
+  for (const words of ['daily off', 'stop the daily message']) {
+    it(`"${words}" during the wait: the receipt question, then the daily message is turned off`, async () => {
+      flags();
+      const w = await world();
+      w.s().profile.dailyReminders = true;
+      w.store.put(w.s());
+      const held = w.photo();
+      w.timers.advance(2000);
+      await w.text(words);
+      await held;
+      expect(w.replies()[0]).toBe(ADD_ASK);
+      expect(w.replies()).toHaveLength(2);
+      expect(w.s().profile.dailyReminders).toBe(false);
+    });
+  }
+
+  /** The same messages with the wait off (the base: the photo answered at once, then the words as their own turn). */
+  async function baseRun(before: string[], words: string, topic = false) {
+    flags({ wait: false });
+    if (topic) vi.stubEnv('CONVO_TOPIC_ENABLED', '1');
+    const b = await world();
+    for (const t of before) { await b.text(t); b.later(30_000); }
+    await b.photo();
+    b.later(2000);
+    await b.text(words);
+    const out = { replies: b.replies(), txns: b.s().txns.length, topic: b.s().topic, flow: b.s().flow?.type };
+    vi.unstubAllEnvs();
+    return out;
+  }
+  async function waitRun(before: string[], words: string, topic = false) {
+    flags();
+    if (topic) vi.stubEnv('CONVO_TOPIC_ENABLED', '1');
+    const w = await world();
+    for (const t of before) { await w.text(t); w.later(30_000); }
+    const held = w.photo();
+    w.timers.advance(2000);
+    w.later(2000);
+    await w.text(words);
+    await held;
+    const out = { replies: w.replies(), txns: w.s().txns.length, topic: w.s().topic, flow: w.s().flow?.type, inbox: w.s().inbox.slice(-2).map((m) => m.text) };
+    vi.unstubAllEnvs();
+    return out;
+  }
+
+  it('"undo" during the wait: its own turn after the photo, exactly as with no wait (never swallowed as a caption)', async () => {
+    const base = await baseRun(['spent £8 on lunch'], 'undo');
+    const got = await waitRun(['spent £8 on lunch'], 'undo');
+    expect(got.inbox).toEqual(['', 'undo']);
+    expect({ ...got, inbox: undefined }).toEqual({ ...base, inbox: undefined });
+    expect(got.replies.length).toBe(3);
+  });
+
+  it('"in March" with a live subject during the wait: its own turn after the photo, exactly as with no wait', async () => {
+    const base = await baseRun(['I want to go to Dubai'], 'in March', true);
+    const got = await waitRun(['I want to go to Dubai'], 'in March', true);
+    expect(got.inbox).toEqual(['', 'in March']);
+    expect(got.replies).toEqual(base.replies);
+    // (Times differ by the 2 s the photo waited.)
+    const keep = (t: typeof got.topic) => t && { label: t.label, when: t.when, asked: t.asked, costMinor: t.costMinor };
+    expect(keep(got.topic)).toEqual(keep(base.topic));
+    expect(got.flow).toEqual(base.flow);
+    expect(got.replies).toHaveLength(3);
+  });
+
+  it('"about £1000" with a live subject that asked the cost is its own turn too (an amount answering a question is not a caption)', async () => {
+    const base = await baseRun(['I want to go to Dubai', 'in March'], 'about £1000', true);
+    const got = await waitRun(['I want to go to Dubai', 'in March'], 'about £1000', true);
+    expect(got.inbox).toEqual(['', 'about £1000']);
+    expect(got.replies).toEqual(base.replies);
+    expect(got.txns).toBe(base.txns);
+  });
+
+  it('split words and a caption amount still join the photo (one turn)', async () => {
+    flags();
+    const w = await world();
+    const held = w.photo();
+    w.timers.advance(2000);
+    await w.text('split this with Jay');
+    await held;
+    expect(w.replies()).toEqual([CAPTION_SPLIT]);
+    const v = await world();
+    const h2 = v.photo();
+    v.timers.advance(2000);
+    await v.text('also spent £4 on coffee');
+    await h2;
+    expect(v.replies()).toHaveLength(1);
+    expect(v.replies()[0]).toMatch(/£4/);
+    expect(v.llm.visionCalls).toHaveLength(1);
+  });
+});
+
 describe('26.4 words first, photo second', () => {
   async function brainWorld() {
     const w = await world();

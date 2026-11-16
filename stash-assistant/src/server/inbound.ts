@@ -19,6 +19,12 @@ import { trialPhase } from '../brain/trial';
 import { isLinking } from '../brain/linking';
 import { bankStanding } from '../brain/bankRequired';
 import { priceForUser } from '../billing/price';
+import { parseSplitWords, splitOn } from '../brain/splitTurn';
+import { looksLikeSplitRequest, parseCorrection } from '../brain/rules';
+import { topicLive } from '../brain/topicTurn';
+import { moneyMentions } from '../money';
+import { toLocalIsoDay } from '../clock';
+import { timeZoneFor } from '../bank/countries';
 
 /**
  * Task 9.4 (MEDIA_ENABLED=1 only: with the flag off the routes never set it, and a message is exactly what it was before).
@@ -188,9 +194,16 @@ function photoWait(deps: Deps, send: Pick<Sender, 'flushHeld'>, i: InboundInput,
       held.timer = timers.set(() => fireHeld(store, id, held), Math.min(waitMs, left));
       return held.done;
     }
-    // Words (with or without more pictures): one message, handled now.
-    const parts = pictures ? [...held.parts, i.photos!] : held.parts;
-    return runHeld(store, id, held, { ...i, photos: mergePhotos(parts) });
+    // Words about the picture (a split sentence, or an amount it can be a caption for): one message, handled now.
+    if (wordsJoinPhoto(state, i.text, deps.clock.now())) {
+      const parts = pictures ? [...held.parts, i.photos!] : held.parts;
+      return runHeld(store, id, held, { ...i, photos: mergePhotos(parts) });
+    }
+    // Any other words ("pause", "daily off", "undo", "yes", "in March" for a kept subject, an answer to a question): the held photo is
+    // handled alone first, as a picture-only message (what the base did, as it came first), then this message as its own turn, in order.
+    // Review of 4ca96a36: they were read as the photo's caption and dropped (a receipt reads only split words and spend amounts).
+    void runHeld(store, id, held, { ...held.input, photos: mergePhotos(held.parts) }).catch(() => {});
+    return inLane(store, id, () => handleOne(deps, send, i));
   }
   if (waitMs <= 0 || words || !pictures) return null;
   const state = store.get(id);
@@ -203,6 +216,26 @@ function photoWait(deps: Deps, send: Pick<Sender, 'flushHeld'>, i: InboundInput,
   h.timer = timers.set(() => fireHeld(store, id, h), waitMs);
   heldMap(store, true).set(id, h);
   return done;
+}
+
+/**
+ * Do these words belong to the held picture as its caption? Only what the caption paths read (router.ts route, receiptTurn.ts): a split
+ * sentence (a receipt or screenshot split, SPLIT_ENABLED=1), or words with an amount (a caption spend named back, a screenshot row, "split
+ * the £15.20"). An amount is NOT a caption when it is a correction ("make that £15") or when something is already waiting for an answer
+ * before the photo (a flow, an asked question, a split question, a kept subject that just asked when or how much): it answers that.
+ * FAIL-SAFE (a user's sentence): when unsure the words are their own turn after the photo, exactly as without the wait; a caption that
+ * does not join only costs the photo being read alone, never a text swallowed.
+ */
+function wordsJoinPhoto(state: NonNullable<ReturnType<Store['get']>>, text: string, now: Date): boolean {
+  if (splitOn()) {
+    const s = parseSplitWords(text);
+    if (s?.kind === 'new' || s?.kind === 'who' || looksLikeSplitRequest(text)) return true;
+  }
+  if (moneyMentions(text).length === 0) return false;
+  if (parseCorrection(text, toLocalIsoDay(now, timeZoneFor(state.profile)))) return false;
+  if (state.flow || state.splitAsk || state.questions.some((q) => q.status === 'asked')) return false;
+  if (state.topic && state.topic.asked && topicLive(state.topic, now)) return false;
+  return true;
 }
 
 /** The wait is over: the held message is handled as a picture-only message, as today. */
