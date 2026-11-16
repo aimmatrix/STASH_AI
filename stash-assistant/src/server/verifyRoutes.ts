@@ -25,6 +25,7 @@ import { errorName } from '../log';
 import { createRateLimiter } from './rateLimit';
 import { passkeyOn, PASSKEYS_MAX } from '../lock/config';
 import { FROM_BANK_LINK, FROM_KEY, needsStrong, strongCredential } from '../lock/strength';
+import { privateModeOn } from '../lock/privateMode';
 import { createPasskeyFactor, passkeysOf } from '../lock/passkey';
 import { consumeVerifyLink, findByVerifyToken, noteVerifyFailure, runVerifiedHooks, STEP_UP_KEY, STEP_UP_PASSED, steppedUp } from '../lock/verifyLink';
 import * as copy from '../copy/verify';
@@ -241,7 +242,9 @@ export function registerVerifyRoutes(app: FastifyInstance, o: VerifyRoutesOption
     // Used up and saved BEFORE anything else runs: a second request, or a hook that throws, can never run the action twice.
     consumeVerifyLink(state, link.token);
     deps.store.put(state);
-    if (needsStrong(link.action) && !strong) {
+    // Final-review fix: while private mode is on, removing Face ID turns it off too, so it needs the same strong check.
+    const strongNeeded = needsStrong(link.action) || (link.action === 'remove_passkey' && privateModeOn(state, env));
+    if (strongNeeded && !strong) {
       if (ceremony === 'create') {
         try { await deps.send(state.profile.userId, 'reply', sec.NOTICE_FACE_ID_ADDED); } catch { log('verify notice not sent'); }
       }

@@ -849,3 +849,111 @@ describe('S4.5 rework 1: a fresh start never removes a record that holds billing
     await w.app.close();
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// Final-review fix: only the first link and a same-account re-link make a trusted ('bank_link') passkey
+// ---------------------------------------------------------------------------------------------------------------------------------------
+
+describe('final-review fix: which link pages make a trusted passkey', () => {
+  const ENV = { PASSKEY_ENABLED: '1', SPLIT_ENABLED: '1', DATA_VIEW_ENABLED: '1', MULTI_BANK_ENABLED: '1' };
+  async function bw() {
+    for (const [k, v] of Object.entries(ENV)) vi.stubEnv(k, v);
+    const w = await bankWorld({ clock: 'virtual', start: '2026-11-16T09:00:00Z' });
+    const app = fastify();
+    await app.register(formbody);
+    registerLinkRoutes(app, { deps: w.deps, providers: w.deps.bank!.providers, env: { ...w.env, ...ENV, PUBLIC_BASE_URL: BASE } as Record<string, string>, baseUrl: BASE });
+    const say = (text: string) => handleInbound(w.deps, { userId: w.userId, text, channel: 'whatsapp' });
+    const post = (token: string, step: 'options' | 'result', body: unknown = {}) =>
+      app.inject({ method: 'POST', url: `/verify/${token}/${step}`, headers: { 'content-type': 'application/json', origin: BASE }, payload: JSON.stringify(body) });
+    const check = async (token: string, auth: SoftAuthenticator) => {
+      const o2 = (await post(token, 'options')).json() as { mode: string; publicKey: { challenge: string; rp?: { id: string }; rpId?: string; user?: { id: string } } };
+      const pk = o2.publicKey;
+      const answer = o2.mode === 'create'
+        ? auth.create({ challenge: pk.challenge, rpId: pk.rp!.id, origin: BASE, userHandle: pk.user!.id })
+        : auth.get({ challenge: pk.challenge, rpId: pk.rpId!, origin: BASE });
+      return { mode: o2.mode, body: (await post(token, 'result', answer)).json() as { ok?: boolean; wait?: string; download?: unknown } };
+    };
+    /** The bank's answer returns accounts this record has never held (someone else's bank). */
+    const otherAccounts = () => {
+      const tl = w.deps.bank!.providers.truelayer;
+      const finish = tl.finish.bind(tl);
+      tl.finish = async (o) => { const l = await finish(o); return { ...l, institution: 'Other Bank', accounts: l.accounts.map((a) => ({ ...a, id: `other-${a.id}` })) }; };
+    };
+    const relink = async () => {
+      const st = w.store.require(w.userId);
+      st.bank!.status = 'needs_relink';
+      const token = relinkUrl(w.deps, st).split('/link/')[1]!;
+      w.store.put(st);
+      expect((await app.inject({ method: 'GET', url: `/link/${token}` })).statusCode).toBe(302);
+      return (await app.inject({ method: 'GET', url: `/link/${token}/back?code=fresh&state=${token}` })).body;
+    };
+    return { w, app, say, check, otherAccounts, relink, s: () => w.store.require(w.userId) };
+  }
+
+  it('PROBE: "add a bank" with someone else\'s bank, then Face ID from that page: not trusted; a payback change holds with no link and the export waits', async () => {
+    const b = await bw();
+    await b.say(OLD); await b.say('yes');
+    b.otherAccounts();
+    const token = /\/link\/([A-Za-z0-9_-]+)/.exec((await b.say('add a bank')).map((m) => m.text).join(' '))![1]!;
+    expect((await b.app.inject({ method: 'GET', url: `/link/${token}` })).statusCode).toBe(302);
+    const page = (await b.app.inject({ method: 'GET', url: `/link/${token}/back?code=fresh&state=${token}` })).body;
+    expect(page).toContain('Bank linked');
+    const auth = softAuthenticator();
+    expect((await b.check(tokenIn(page), auth)).body.ok).toBe(true);
+    expect(b.s().passkey?.creds.map((c) => c.origin)).toEqual(['chat']);
+    await b.say(NEW);
+    const yes = await b.say('yes');
+    expect(yes[0]!.text).toMatch(/^Your payback details were changed\. They switch over at /);
+    expect(yes[0]!.text).not.toContain('/verify/');
+    expect(last4(b.s())).toBe('4321');
+    const exp = await b.say('export my data');
+    const r = await b.check(tokenIn(exp.map((m) => m.text).join(' ')), auth);
+    expect(r.body).toEqual({ ok: true, wait: 'young' });
+    await b.app.close();
+  });
+
+  it('a re-link returning an account the record already holds: trusted at once; a re-link returning a new account: not', async () => {
+    const same = await bw();
+    const page = await same.relink();
+    expect(page).toContain('Bank linked again');
+    expect((await same.check(tokenIn(page), softAuthenticator())).body.ok).toBe(true);
+    expect(same.s().passkey?.creds.map((c) => c.origin)).toEqual(['bank_link']);
+    await same.app.close();
+
+    const other = await bw();
+    other.otherAccounts();
+    const page2 = await other.relink();
+    expect(page2).toContain('Bank linked again');
+    expect((await other.check(tokenIn(page2), softAuthenticator())).body.ok).toBe(true);
+    expect(other.s().passkey?.creds.map((c) => c.origin)).toEqual(['chat']);
+    await other.app.close();
+  });
+
+  it('the first link at sign-up is still trusted at once', async () => {
+    const w = await world();
+    const { r, userId } = await linkBack(w);
+    expect((await w.check(tokenIn(r.body), softAuthenticator())).body.ok).toBe(true);
+    expect(w.store.require(userId).passkey?.creds.map((c) => c.origin)).toEqual(['bank_link']);
+    await w.app.close();
+  });
+
+  it('"remove face id" while private mode is on needs an established passkey: a young one is refused, nothing changes', async () => {
+    const w = await world();
+    const a = addPasskey(w, softAuthenticator(), { young: true });
+    const st = w.s();
+    st.lock = { ...(st.lock ?? {}), privateSince: w.clock.now().toISOString() as never };
+    w.store.put(st);
+    const rm = await w.say('remove face id');
+    expect(await w.check(tokenIn(rm[0]!.text), a)).toMatchObject({ mode: 'get', body: { ok: true, wait: 'young' } });
+    expect(w.s().passkey?.creds).toHaveLength(1);
+    expect(w.s().lock?.privateSince).toBeTruthy();
+    // Private mode off: a young passkey removes Face ID as before.
+    const st2 = w.s();
+    delete st2.lock!.privateSince;
+    w.store.put(st2);
+    const rm2 = await w.say('remove face id');
+    expect((await w.check(tokenIn(rm2[0]!.text), a)).body).toEqual({ ok: true });
+    expect(w.s().passkey).toBeUndefined();
+    await w.app.close();
+  });
+});

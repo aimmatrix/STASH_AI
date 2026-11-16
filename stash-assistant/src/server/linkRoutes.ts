@@ -109,11 +109,13 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
   // step succeeds, one button to add Face ID and a small "Not now". No chat message ever asks for it. Shown only to someone with no
   // passkey yet, on an address where one may be added (lock/config.ts tempDomainProblem). "Not now" changes nothing: it is a plain page.
   if (passkeyOn(env)) ensureLockHooks();
-  const protect = (state: UserState, userAgent: unknown): string => {
+  // `trusted` (final-review fix): only the first link at sign-up and a re-link that returned an account the record already holds prove
+  // the person, so only then is the passkey marked 'bank_link' (a strong check at once, lock/strength.ts). An added bank, or a re-link to
+  // a new account, proves nothing about who holds the phone: its passkey is an ordinary new one ('chat') and waits PASSKEY_TRUST_MS.
+  const protect = (state: UserState, userAgent: unknown, trusted: boolean): string => {
     if (!passkeyOn(env) || passkeysOf(state).length > 0 || tempDomainProblem(o.baseUrl, env)) return '';
     if (isDormant(state, deps.clock.now(), {}, env)) return ''; // rework 1: a dormant record never gains a passkey from a link page
-    // Final-review rework: marked as the bank-link page's own link, so the passkey it adds can pass a strong check at once (lock/strength.ts).
-    const url = createVerifyLink({ clock: deps.clock, baseUrl: o.baseUrl }, state, 'enrol', { [FROM_KEY]: FROM_BANK_LINK }, env);
+    const url = createVerifyLink({ clock: deps.clock, baseUrl: o.baseUrl }, state, 'enrol', trusted ? { [FROM_KEY]: FROM_BANK_LINK } : undefined, env);
     if (!url) return '';
     if (stillThere(deps, state)) deps.store.put(state);
     const token = url.slice(url.lastIndexOf('/') + 1);
@@ -182,13 +184,15 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     deps.store.put(state);
     try {
       const linked = await provider.finish({ token, callbackUrl: backUrl(token), query, meta, tz: timeZoneFor(state.profile) });
+      // Whether the sign-in returned an account this record already holds: worked out BEFORE the re-link replaces the record's accounts.
+      const vault = deps.bank?.vault;
+      const open = vault ? (sealed: string) => vault.open(sealed, state.profile.userId) : undefined;
+      const held = passkeyOn(env) || dormantOn(env) ? sameHeldAccount(state, linked, open) : false;
       // Security S4.5 rework 1 (CRITICAL; DORMANT_GUARD=1 only): for a dormant record the sign-in must return an account it already
       // holds. Any other account is refused BEFORE anything is merged: the new consent is ended at the provider, the record is unchanged
       // and stays dormant.
       if (isDormant(state, deps.clock.now(), {}, env)) {
-        const vault = deps.bank?.vault;
-        const open = vault ? (sealed: string) => vault.open(sealed, state.profile.userId) : undefined;
-        if (!sameHeldAccount(state, linked, open)) {
+        if (!held) {
           await revokeLinked(deps, linked, state.profile.userId);
           log('dormant re-link refused: not an account this record holds');
           return page(reply, 200, "Didn't link", `<h1>That didn't link</h1><p>${esc(DORMANT_OTHER_BANK)}</p>`);
@@ -196,7 +200,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
       }
       await completeRelink(deps, state, linked, recordId);
       await bankProved(state, true);
-      return page(reply, 200, 'Linked', `<h1>✅ Bank linked again</h1><p>Head back to ${appName(state)}. Stash is up to date.</p>${protect(state, ua)}`);
+      return page(reply, 200, 'Linked', `<h1>✅ Bank linked again</h1><p>Head back to ${appName(state)}. Stash is up to date.</p>${protect(state, ua, held)}`);
     } catch (err) {
       const reason = err instanceof LinkError ? err.message : 'Something went wrong on our side.';
       log(`relink finish failed, ${describeFailure(provider.id, err)}`);
@@ -245,7 +249,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
       const linked = await provider.finish({ token, callbackUrl: backUrl(token), query, meta: add.meta, tz: timeZoneFor(state.profile) });
       await landBank(deps, state, linked, { kind: 'add' });
       await bankProved(state, false);
-      return page(reply, 200, 'Linked', `<h1>✅ Bank linked</h1><p>Head back to ${appName(state)}. Stash is reading it now.</p>${protect(state, ua)}`);
+      return page(reply, 200, 'Linked', `<h1>✅ Bank linked</h1><p>Head back to ${appName(state)}. Stash is reading it now.</p>${protect(state, ua, false)}`);
     } catch (err) {
       const reason = err instanceof LinkError ? err.message : 'Something went wrong on our side.';
       log(`add bank finish failed, ${describeFailure(provider.id, err)}`);
@@ -326,7 +330,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     try {
       const linked = await provider.finish({ token, callbackUrl: backUrl(token), query, meta, tz: timeZoneFor(state.profile) });
       await bankProved(state, false);
-      const offer = protect(state, ua);
+      const offer = protect(state, ua, true); // the first link at sign-up
       background(completeLink(deps, state, linked, provider.id === 'demo' ? { personaId: query.persona } : {}));
       return page(reply, 200, 'Linked', `<h1>✅ Bank linked</h1><p>Head back to ${appName(state)}. Stash is reading your transactions and will text you in a moment.</p>${offer}`);
     } catch (err) {

@@ -45,6 +45,8 @@ const onEnrol = async (ctx: VerifiedContext): Promise<void> => {
 
 const onRemove = async (ctx: VerifiedContext): Promise<void> => {
   if (ctx.how !== 'verified') { ctx.deps.store.put(ctx.state); return; }
+  // Final-review fix: in private mode removal also turns it off, so only a strong check (lock/strength.ts) does it.
+  if (ctx.state.lock?.privateSince && ctx.strong !== true) { ctx.deps.store.put(ctx.state); return; }
   proved(ctx);
   delete ctx.state.passkey;
   // Rework 1: private mode needs Face ID, so removing the last passkey (after this passed check) turns it off too, and the line says so.
