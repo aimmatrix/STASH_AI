@@ -120,7 +120,7 @@ export const TEMPLATES = T({
     vars: ['their name as stored', 'spent yesterday', 'over', "yesterday's amount"],
   },
   stash_evening_new_daily: {
-    body: 'Today: {{1}} spent. Your new daily amount is {{2}} {{3}}.',
+    body: 'Today: {{1}} spent. Your new daily amount is {{2}} {{3}}. Reply any time to see where you stand.',
     vars: ['spent today', 'the new daily amount', 'for tomorrow / for the next N days'],
   },
   stash_evening_week_left: {
@@ -136,11 +136,11 @@ export const TEMPLATES = T({
     vars: ['the bill as the bank shows it', 'amount', 'today / tomorrow / on Mon 1 Dec'],
   },
   stash_pay_landed: {
-    body: 'Your {{1}} landed: {{2}}. Your week is now {{3}}.',
+    body: 'Good news: your {{1}} just landed in your bank account, {{2}} in total. Your spending amount for this week is now {{3}}. Reply if you want the details.',
     vars: ['the pay as the bank shows it', 'amount', "this week's amount now"],
   },
   stash_subscription_reminder: {
-    body: 'Heads up, coming out {{1}}: {{2}}.',
+    body: 'Heads up, these regular payments are coming out of your account {{1}}: {{2}}. Reply here if you have any questions about them.',
     vars: ['today / tomorrow', 'one line: each subscription and its amount'],
   },
   stash_plan_tomorrow: {
