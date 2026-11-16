@@ -20,3 +20,15 @@ export const VERIFY_DEAD_TITLE = "This link isn't working";
 export const VERIFY_DEAD_BODY = 'Head back to the chat and ask Stash for a new one.';
 export const VERIFY_BUSY_TITLE = 'Too many tries';
 export const VERIFY_BUSY_BODY = 'Wait a minute, then try again.';
+
+// ---- S4.2: adding Face ID right after the bank step (server/linkRoutes.ts), PASSKEY_ENABLED=1 only ----
+export const PROTECT_BUTTON = 'Protect your account with Face ID';
+/** The same button on Android (the user agent says Android). */
+export const PROTECT_BUTTON_ANDROID = 'Protect your account with your fingerprint or face';
+export const PROTECT_NOT_NOW = 'Not now';
+export const PROTECT_LATER_TITLE = 'No problem';
+/** The one tip line, by the app they text Stash on. */
+export const TIP_WHATSAPP = 'Tip: you can lock this chat too. In WhatsApp, press and hold the chat and choose Lock chat.';
+export const TIP_IMESSAGE = 'Tip: you can lock this chat too. In Settings you can require Face ID to open Messages.';
+/** After adding Face ID from an "add" link: what the page shows, then nothing else. */
+export const VERIFY_ENROLLED = 'Face ID is on.';

@@ -212,7 +212,8 @@ describe('S4.1 verify routes: adding and using Face ID over HTTP', () => {
     const enrolTok = w.link(s, 'enrol');
     const added = await w.check(enrolTok, auth);
     expect(added.mode).toBe('create');
-    expect(added.body).toEqual({ ok: true });
+    // S4.2: an "add" link's success also names the app whose tip line the page shows (only once the check passed).
+    expect(added.body).toEqual({ ok: true, tip: 'whatsapp' });
     const st = w.store.require(s.profile.userId);
     expect(st.passkey?.creds.map((c) => [c.id, c.alg])).toEqual([[auth.credentialId, alg]]);
     expect(st.verifyLinks ?? []).toHaveLength(0);

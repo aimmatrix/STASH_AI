@@ -74,6 +74,14 @@ function writeAtomic(file: string, text: string): void {
   }
 }
 
+/**
+ * Security run S5.1 (store/rekey.ts): the sealed form of `text` for `file` under the STORE_KEY in `env`, without writing it, so the rekey
+ * can make every new copy before it changes anything. Null when `env` has no key.
+ */
+export function sealedTextFor(file: string, text: string, env: Env): string | null {
+  return sealedFor(file, text, env);
+}
+
 /** The sealed form of `text` for `file`, or null when there is no key to seal with. */
 function sealedFor(file: string, text: string, env: Env): string | null {
   const sealer = storeSealer(env);

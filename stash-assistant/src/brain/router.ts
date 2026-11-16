@@ -64,6 +64,8 @@ import * as splitPaidCopy from '../copy/splitPaid';
 import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
 import { payeeTurn } from './payeeTurn';
 import { secretTurn } from './secretTurn';
+import { dormantTurn } from './dormantTurn';
+import { lockTurn } from './lockTurn';
 import { asParagraphs, billsMonthReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { balanceTurn } from './balanceTurn';
@@ -223,6 +225,8 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   const unsecret = await secretTurn(state, raw, sayIt); // security S2.2 (SECRET_GUARD_ENABLED=1 only; unset, raw comes back untouched)
   if (unsecret === null) return; // a secret typed in chat: never read further
   raw = unsecret; // the same text, or (a secret beside a spend) the text with the secret masked
+  if (await dormantTurn(state, raw, { deps, now: c.now, say: sayIt, removed: () => { c.removed = true; } })) return; // security S4.5 (DORMANT_GUARD=1 only)
+  if (await lockTurn(state, raw, { deps, now: c.now, say: sayIt })) return; // security S4.2 / S4.3 (PASSKEY_ENABLED=1 only)
   // A split question ("Who are you splitting the £90 with?") is answered by the very next message only, and only through splitTurn:
   // taken off here and put back just before splitTurn, so a message answered earlier (cancel, undo, billing, a flow) retires it.
   c.splitAsk = state.splitAsk;

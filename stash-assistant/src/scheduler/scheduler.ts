@@ -57,6 +57,8 @@ import { everPaid } from '../billing/subscription';
 import { adoptEarlyLink } from '../bank/state';
 import { banksOf, multiBankOn } from '../bank/banks';
 import { disconnectStopped, stoppedNoRead } from '../bank/stopped'; // run 9 task 21.3 (STOP_BANK_ENABLED=1 only)
+import { isDormant } from '../lock/dormant'; // security S4.5 (DORMANT_GUARD=1 only)
+import { hiddenFormText } from '../lock/hiddenForm';
 import { bankRequiredTick, lockedOut, reapproving } from '../brain/bankRequired'; // run 8 task 18.1, run 9 task 20.3 (BANK_REQUIRED=1 only)
 import { EOD, EVENING, FEED, HELD, lastFeedDay, planTick, recordSlotKeys, REMINDER, SLOTS } from './slots';
 import { capExempt, composeProactive, EVENT_TEXT_HOUR, MAY_CARRY_QUESTION, MESSAGE_KIND, PROMISED, proactiveAllowed, reminderImportance, templateLead, type Part, type ReminderFacts } from './proactive';
@@ -339,6 +341,9 @@ const withTemplate = tpl.templateOpts;
 // ---------------------------------------------------------------------------
 
 async function send(c: Ctx, kind: OutboundKind, text: string, opts?: SendOptions): Promise<OutboundMessage> {
+  // Security S4.5 (DORMANT_GUARD=1 only; unset, isDormant is false): a dormant number gets the hidden form, never the figures, and no
+  // template built from them (lock/hiddenForm.ts). FAIL-SAFE: outside the WhatsApp window it is then not sent at all (no_window).
+  if (isDormant(c.state, c.at)) { text = hiddenFormText(kind); opts = undefined; }
   const message = opts ? await c.deps.send(c.userId, kind, text, opts) : await c.deps.send(c.userId, kind, text);
   c.sent.push(message);
   return message;

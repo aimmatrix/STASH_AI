@@ -1,0 +1,612 @@
+// Security run S4.2 (adding Face ID where they already are), S4.3 (the risky moments: payback details) and S4.5 (a number that went
+// quiet), with the S6.4 notices. Through the real router (brain/router.ts), the real link, verify and split routes (server/linkRoutes.ts
+// registers them) and the software authenticator making real ES256 answers. Demo persona Sam, Monday 16 Nov 2026 London.
+import fastify, { type FastifyInstance } from 'fastify';
+import formbody from '@fastify/formbody';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createStore } from '../src/store/store';
+import { addDays, createClock, londonAt } from '../src/clock';
+import { createRecordingSender } from '../src/transport/outbox';
+import { onboardUser } from '../src/brain/onboard';
+import { handleInbound } from '../src/brain/router';
+import { refresh } from '../src/brain/context';
+import { relinkUrl } from '../src/brain/linking';
+import { createProviders } from '../src/bank';
+import { createCategoryLibrary } from '../src/engine/categoryLibrary';
+import { registerLinkRoutes } from '../src/server/linkRoutes';
+import { advanceTo } from '../src/scheduler/scheduler';
+import { buildSplitView } from '../src/split/page';
+import { clearVerifiedHooks } from '../src/lock/verifyLink';
+import { enrol, startEnrol } from '../src/lock/passkey';
+import { DORMANT_DAYS, isDormant, lastProvedMs } from '../src/lock/dormant';
+import { PAYEE_CHANGE_HOLD_MS } from '../src/lock/payeeChange';
+import { HIDDEN_GENERAL, HIDDEN_LINES, hiddenFormText } from '../src/lock/hiddenForm';
+import * as sec from '../src/copy/security';
+import * as vcopy from '../src/copy/verify';
+import { help } from '../src/copy/replies';
+import { checkMessage } from '../src/copy/format';
+import { signUp } from './support/signUp';
+import { ADMIN_ENV, asAdmin } from './support/admin';
+import { bankWorld } from './support/fakeBank';
+import { softAuthenticator, type SoftAuthenticator } from './helpers/softAuthenticator';
+import { SCENARIO_STEPS } from './helpers/sweep';
+import type { Deps, OutboundKind, OutboundMessage, UserState } from '../src/types';
+
+const BASE = 'https://stash.test';
+const MON = '2026-11-16';
+const DAY = 24 * 60 * 60 * 1000;
+const NAME = 'Zebedee Quartermain';
+const OLD = `my bank details are 40-11-62 87654321 ${NAME}`;
+const NEW = `my bank details are 20-97-31 73190428 ${NAME}`;
+
+afterEach(() => { vi.unstubAllEnvs(); clearVerifiedHooks(); });
+
+type Env = Record<string, string>;
+const ON: Env = { PASSKEY_ENABLED: '1', SPLIT_ENABLED: '1', DORMANT_GUARD: '1' };
+
+/** A world: one demo person (Sam), the link, verify and split routes, and helpers to text and to pass a Face ID check over HTTP. */
+async function world(env: Env = ON, o: { persona?: string } = {}) {
+  vi.unstubAllEnvs();
+  for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v);
+  const store = createStore();
+  const clock = createClock(londonAt(MON, '09:00').toISOString());
+  const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock), library: createCategoryLibrary(), baseUrl: BASE };
+  const pending: Promise<void>[] = [];
+  const app: FastifyInstance = asAdmin(fastify());
+  await app.register(formbody);
+  const routeEnv = { ...ADMIN_ENV, ...env, PUBLIC_BASE_URL: BASE };
+  registerLinkRoutes(app, {
+    deps, providers: createProviders(routeEnv, globalThis.fetch, () => clock.now()), env: routeEnv, baseUrl: BASE, onBackground: (p) => { pending.push(p); },
+  });
+  const { userId } = await signUp(deps, { name: 'Sam', phone: '+447700900123', personaId: o.persona ?? 'sam', consent: true });
+  const st = store.require(userId);
+  for (const q of st.questions) q.status = 'answered';
+  refresh(st, clock.now());
+  store.put(st);
+  clock.set(londonAt(MON, '12:00').toISOString());
+  const s = () => store.require(userId);
+  const say = (text: string) => handleInbound(deps, { userId, text, channel: 'whatsapp' });
+  const later = (ms: number) => clock.set(new Date(clock.now().getTime() + ms).toISOString());
+  const post = (token: string, step: 'options' | 'result', body: unknown = {}) =>
+    app.inject({ method: 'POST', url: `/verify/${token}/${step}`, headers: { 'content-type': 'application/json', origin: BASE }, payload: JSON.stringify(body) });
+  /** One whole check through HTTP: options, the authenticator, result. */
+  const check = async (token: string, auth: SoftAuthenticator) => {
+    const o2 = (await post(token, 'options')).json() as { mode: string; publicKey: { challenge: string; rp?: { id: string }; rpId?: string; user?: { id: string } } };
+    const pk = o2.publicKey;
+    const answer = o2.mode === 'create'
+      ? auth.create({ challenge: pk.challenge, rpId: pk.rp!.id, origin: BASE, userHandle: pk.user!.id })
+      : auth.get({ challenge: pk.challenge, rpId: pk.rpId!, origin: BASE });
+    const res = await post(token, 'result', answer);
+    return { mode: o2.mode, status: res.statusCode, body: res.json() as { ok?: boolean; tip?: string } };
+  };
+  return { store, clock, deps, app, pending, userId, s, say, later, check, post };
+}
+type World = Awaited<ReturnType<typeof world>>;
+
+/** A passkey added straight through lock/passkey.ts (no link), as the isolation sweep does. */
+function addPasskey(w: World, auth = softAuthenticator()): SoftAuthenticator {
+  const st = w.s();
+  const o = { baseUrl: BASE, env: { PASSKEY_ENABLED: '1' } };
+  const started = startEnrol(st, o, 'test-enrol', w.clock.now());
+  if (!started.ok) throw new Error(started.why);
+  const added = enrol(st, o, auth.create({ challenge: started.options.challenge, rpId: started.options.rp.id, origin: BASE, userHandle: started.options.user.id }), 'test-enrol', w.clock.now());
+  if (!added.ok) throw new Error(added.why);
+  w.store.put(st);
+  return auth;
+}
+
+const tokenIn = (text: string): string => /\/verify\/([A-Za-z0-9_-]+)/.exec(text)?.[1] ?? '';
+const texts = (out: OutboundMessage[]) => out.map((m) => m.text);
+const last4 = (s: UserState) => (s.payee && s.payee.kind === 'gb_bank' ? s.payee.accountNumber.slice(-4) : null);
+
+/** Sam's first split, so there is a split page. */
+async function withSplit(w: World): Promise<string> {
+  await w.say('split £60 dinner with Jay and Priya');
+  await w.say('yes');
+  const split = w.s().splits?.[0];
+  if (!split) throw new Error('no split');
+  return split.token;
+}
+/** Jay's own page of the split: the one that shows how to pay. */
+const pageAt = (w: World, token: string) => {
+  const ref = w.s().splits!.find((x) => x.token === token)!.people.find((p) => p.status !== 'cancelled')!.ref;
+  return w.app.inject({ method: 'GET', url: `/s/${token}/${ref}` });
+};
+
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// S4.2
+// ---------------------------------------------------------------------------------------------------------------------------------------
+
+/** The demo bank's way back, for a new person on the link page. */
+async function linkBack(w: World, ua?: string) {
+  const { userId } = await onboardUser(w.deps, { name: 'Ada', phone: '+447700900555', personaId: 'bank', consent: true, email: 'ada@example.net' });
+  const token = w.store.require(userId).onboarding!.linkToken;
+  const r = await w.app.inject({ method: 'GET', url: `/link/${token}/back?persona=sam`, ...(ua ? { headers: { 'user-agent': ua } } : {}) });
+  await Promise.all(w.pending);
+  return { r, userId };
+}
+const card = (body: string) => /<div class="card">([\s\S]*)<\/div><\/main>/.exec(body)?.[1] ?? '';
+
+describe('S4.2 adding Face ID where they already are', () => {
+  it('switch off (unset or not exactly 1): the page after the bank step is byte-identical to the base, and there is no "Not now" page', async () => {
+    const BASE_CARD = '<h1>✅ Bank linked</h1><p>Head back to WhatsApp. Stash is reading your transactions and will text you in a moment.</p>';
+    for (const env of [{}, { PASSKEY_ENABLED: '0' }, { PASSKEY_ENABLED: 'true' }] as Env[]) {
+      const w = await world(env);
+      const { r, userId } = await linkBack(w);
+      expect(card(r.body), JSON.stringify(env)).toBe(BASE_CARD);
+      expect(w.store.require(userId).verifyLinks).toBeUndefined();
+      expect((await w.app.inject({ method: 'GET', url: '/protect/later?app=whatsapp' })).statusCode).toBe(404);
+      await w.app.close();
+    }
+  });
+
+  it('on: one button and a small "Not now" right after the bank step; Android says fingerprint or face', async () => {
+    const w = await world();
+    const { r } = await linkBack(w);
+    const c = card(r.body);
+    expect(c.match(/class="btn"/g)).toHaveLength(1);
+    expect(c).toContain(`>${vcopy.PROTECT_BUTTON}</a>`);
+    expect(c).toContain(`href="/protect/later?app=whatsapp">${vcopy.PROTECT_NOT_NOW}</a>`);
+    expect(c).toMatch(/href="\/verify\/[A-Za-z0-9_-]+"/);
+    const android = await linkBack(await world(), 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/120');
+    expect(card(android.r.body)).toContain(vcopy.PROTECT_BUTTON_ANDROID);
+    await w.app.close();
+  });
+
+  it('"Not now" changes nothing and is never asked again in chat', async () => {
+    const w = await world();
+    const { r, userId } = await linkBack(w);
+    const before = JSON.stringify(w.store.require(userId));
+    const later = await w.app.inject({ method: 'GET', url: /href="(\/protect\/later\?app=whatsapp)"/.exec(r.body)![1]! });
+    expect(later.statusCode).toBe(200);
+    expect(card(later.body)).toBe(`<h1>${vcopy.PROTECT_LATER_TITLE}</h1><p>${vcopy.TIP_WHATSAPP}</p>`);
+    expect(JSON.stringify(w.store.require(userId))).toBe(before);
+    // Sam texts for a week of everyday things: nothing ever mentions Face ID or sends a verify link.
+    const out: OutboundMessage[] = [];
+    for (const t of ['hi', 'what can I spend today', 'spent £12 on lunch', "how's my week going", 'thanks']) out.push(...(await w.say(t)));
+    await advanceTo(w.deps, new Date(w.clock.now().getTime() + 3 * DAY));
+    for (const m of [...out, ...w.s().outbox]) expect(m.text, m.text).not.toMatch(/face id|fingerprint|\/verify\//i);
+    await w.app.close();
+  });
+
+  it('the button adds exactly one passkey, the page shows the one tip line, and one notice line goes (S6.4)', async () => {
+    const w = await world();
+    const { r, userId } = await linkBack(w);
+    const token = tokenIn(r.body);
+    const auth = softAuthenticator();
+    const done = await w.check(token, auth);
+    expect(done.mode).toBe('create');
+    expect(done.body).toEqual({ ok: true, tip: 'whatsapp' });
+    expect(w.store.require(userId).passkey?.creds.map((c) => c.id)).toEqual([auth.credentialId]);
+    expect(w.store.require(userId).outbox.at(-1)?.text).toBe(sec.NOTICE_FACE_ID_ADDED);
+    // Single use: the same link again adds nothing.
+    expect((await w.post(token, 'options')).statusCode).toBe(404);
+    expect(w.store.require(userId).passkey?.creds).toHaveLength(1);
+    // The page holds the tip line hidden until then, the same bytes for everyone.
+    const page = await w.app.inject({ method: 'GET', url: `/verify/${tokenIn((await w.say('add face id'))[0]!.text)}` });
+    expect(page.body).toContain(`${vcopy.VERIFY_ENROLLED} ${vcopy.TIP_WHATSAPP}`);
+    await w.app.close();
+  });
+
+  it('already has Face ID: no button on the page', async () => {
+    const w = await world();
+    const { userId } = await onboardUser(w.deps, { name: 'Ada', phone: '+447700900555', personaId: 'bank', consent: true, email: 'ada@example.net' });
+    const st = w.store.require(userId);
+    const o = { baseUrl: BASE, env: { PASSKEY_ENABLED: '1' } };
+    const started = startEnrol(st, o, 'x', w.clock.now());
+    if (!started.ok) throw new Error('no');
+    const auth = softAuthenticator();
+    expect(enrol(st, o, auth.create({ challenge: started.options.challenge, rpId: started.options.rp.id, origin: BASE, userHandle: started.options.user.id }), 'x', w.clock.now()).ok).toBe(true);
+    w.store.put(st);
+    const r = await w.app.inject({ method: 'GET', url: `/link/${st.onboarding!.linkToken}/back?persona=sam` });
+    expect(card(r.body)).not.toContain(vcopy.PROTECT_BUTTON);
+    await w.app.close();
+  });
+
+  it('"add face id" sends the link; "remove face id" needs a check first, then removes it with one notice', async () => {
+    const w = await world();
+    const add = await w.say('add face id');
+    expect(texts(add)).toEqual([sec.faceIdAddLink(`${BASE}/verify/${tokenIn(add[0]!.text)}`)]);
+    const auth = softAuthenticator();
+    expect((await w.check(tokenIn(add[0]!.text), auth)).body.ok).toBe(true);
+    expect(w.s().passkey?.creds).toHaveLength(1);
+
+    const rm = await w.say('remove face id');
+    expect(texts(rm)).toEqual([sec.faceIdRemoveLink(`${BASE}/verify/${tokenIn(rm[0]!.text)}`)]);
+    expect(w.s().passkey?.creds).toHaveLength(1); // not before the check
+    const r = await w.check(tokenIn(rm[0]!.text), auth);
+    expect(r.mode).toBe('get');
+    expect(r.body).toEqual({ ok: true });
+    expect(w.s().passkey).toBeUndefined();
+    expect(w.s().outbox.at(-1)?.text).toBe(sec.NOTICE_FACE_ID_REMOVED);
+    expect(texts(await w.say('remove face id'))).toEqual([sec.FACE_ID_NONE]);
+    await w.app.close();
+  });
+
+  it('switch off: "add face id" and "remove face id" are read exactly as before (no link)', async () => {
+    const off = await world({ SPLIT_ENABLED: '1' });
+    for (const t of ['add face id', 'remove face id', 'undo change']) {
+      for (const m of await off.say(t)) expect(m.text, t).not.toContain('/verify/');
+    }
+    expect(off.s().verifyLinks).toBeUndefined();
+    await off.app.close();
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// S4.3
+// ---------------------------------------------------------------------------------------------------------------------------------------
+
+describe('S4.3 the risky moments: replacing payback details', () => {
+  it('first-time details apply at once, with no step and no link', async () => {
+    const w = await world();
+    addPasskey(w);
+    const split = await withSplit(w);
+    await w.say(OLD);
+    const yes = await w.say('yes');
+    expect(texts(yes).join(' ')).not.toContain('/verify/');
+    expect(last4(w.s())).toBe('4321');
+    expect((await pageAt(w, split)).body).toContain('87654321');
+    expect(w.s().payeeChange).toBeUndefined();
+    await w.app.close();
+  });
+
+  it('with Face ID: the change applies at once after the check, and not before', async () => {
+    const w = await world();
+    const auth = addPasskey(w);
+    const split = await withSplit(w);
+    await w.say(OLD); await w.say('yes');
+    await w.say(NEW);
+    const yes = await w.say('yes');
+    expect(texts(yes)).toEqual([sec.payeeChangeVerify(`${BASE}/verify/${tokenIn(yes[0]!.text)}`)]);
+    // Not before: the record, the split page and a later page view all keep the old details.
+    expect(last4(w.s())).toBe('4321');
+    expect((await pageAt(w, split)).body).toContain('87654321');
+    w.later(5 * 60_000); // with Face ID there is no hold: time alone never switches it
+    await w.say('hi');
+    expect((await pageAt(w, split)).body).not.toContain('73190428');
+    expect(w.s().payeeChange?.until).toBeUndefined();
+    const r = await w.check(tokenIn(yes[0]!.text), auth);
+    expect(r).toMatchObject({ mode: 'get', body: { ok: true } });
+    expect(last4(w.s())).toBe('0428');
+    expect((await pageAt(w, split)).body).toContain('73190428');
+    expect((await pageAt(w, split)).body).not.toContain('87654321');
+    expect(w.s().outbox.at(-1)?.text).toBe(sec.NOTICE_PAYEE_CHANGED);
+    expect(w.s().payeeChange).toBeUndefined();
+    await w.app.close();
+  });
+
+  it('a failed check changes nothing (FAIL-SAFE: unsure means it did not pass)', async () => {
+    const w = await world();
+    addPasskey(w);
+    await w.say(OLD); await w.say('yes');
+    await w.say(NEW);
+    const yes = await w.say('yes');
+    const r = await w.check(tokenIn(yes[0]!.text), softAuthenticator()); // another phone's passkey
+    expect(r.body.ok).not.toBe(true);
+    expect(last4(w.s())).toBe('4321');
+    await w.app.close();
+  });
+
+  it('without Face ID: one hold line at once; a split page during the hold shows the old details, and the new after it', async () => {
+    const w = await world();
+    const split = await withSplit(w);
+    await w.say(OLD); await w.say('yes');
+    await w.say(NEW);
+    const yes = await w.say('yes');
+    expect(yes).toHaveLength(1);
+    expect(yes[0]!.text).toBe(sec.payeeChangeHeld('12am tomorrow', `${BASE}/verify/${tokenIn(yes[0]!.text)}`));
+    expect(yes[0]!.text).toContain('Not you? Reply UNDO CHANGE.');
+    w.later(PAYEE_CHANGE_HOLD_MS - 60_000);
+    expect((await pageAt(w, split)).body).toContain('87654321');
+    expect(buildSplitView(w.s(), w.s().splits![0]!, w.clock.now()).payee).toMatchObject({ accountNumber: '87654321' });
+    w.later(2 * 60_000);
+    expect((await pageAt(w, split)).body).toContain('73190428');
+    expect((await pageAt(w, split)).body).not.toContain('87654321');
+    // The next text puts it in force in the record too.
+    await w.say('hi');
+    expect(last4(w.s())).toBe('0428');
+    expect(w.s().payeeChange).toBeUndefined();
+    await w.app.close();
+  });
+
+  it('without Face ID: adding Face ID on the page counts as the check and switches them over at once', async () => {
+    const w = await world();
+    await w.say(OLD); await w.say('yes');
+    await w.say(NEW);
+    const yes = await w.say('yes');
+    const r = await w.check(tokenIn(yes[0]!.text), softAuthenticator());
+    expect(r).toMatchObject({ mode: 'create', body: { ok: true } });
+    expect(last4(w.s())).toBe('0428');
+    expect(w.s().passkey?.creds).toHaveLength(1);
+    await w.app.close();
+  });
+
+  it('UNDO CHANGE inside the hold discards the new details; the link stops working and the hold never switches', async () => {
+    const w = await world();
+    const split = await withSplit(w);
+    await w.say(OLD); await w.say('yes');
+    await w.say(NEW);
+    const yes = await w.say('yes');
+    w.later(60 * 60_000);
+    expect(texts(await w.say('UNDO CHANGE'))).toEqual([sec.PAYEE_CHANGE_UNDONE]);
+    expect(w.s().payeeChange).toBeUndefined();
+    expect((await w.post(tokenIn(yes[0]!.text), 'options')).statusCode).toBe(404);
+    w.later(PAYEE_CHANGE_HOLD_MS);
+    expect((await pageAt(w, split)).body).toContain('87654321');
+    await w.say('hi');
+    expect(last4(w.s())).toBe('4321');
+    await w.app.close();
+  });
+
+  it('forgetting the details and adding new ones is still a change (cannot skip the check)', async () => {
+    const w = await world();
+    addPasskey(w);
+    await w.say(OLD); await w.say('yes');
+    await w.say('forget my bank details');
+    expect(w.s().payee).toBeUndefined();
+    await w.say(NEW);
+    const yes = await w.say('yes');
+    expect(yes[0]!.text).toBe(sec.payeeChangeVerify(`${BASE}/verify/${tokenIn(yes[0]!.text)}`));
+    expect(w.s().payee).toBeUndefined();
+    await w.app.close();
+  });
+
+  it('the same details confirmed again are not a change', async () => {
+    const w = await world();
+    addPasskey(w);
+    await w.say(OLD); await w.say('yes');
+    await w.say(OLD);
+    expect(texts(await w.say('yes')).join(' ')).not.toContain('/verify/');
+    expect(w.s().payeeChange).toBeUndefined();
+    await w.app.close();
+  });
+
+  it('switch off: a change applies at once, exactly as before', async () => {
+    const w = await world({ SPLIT_ENABLED: '1' });
+    await w.say(OLD); await w.say('yes');
+    await w.say(NEW);
+    expect(texts(await w.say('yes')).join(' ')).not.toContain('/verify/');
+    expect(last4(w.s())).toBe('0428');
+    expect(w.s().payeeChange).toBeUndefined();
+    await w.app.close();
+  });
+
+  it('every everyday scenario text gets no link and no extra line (a person with Face ID, every new switch on, against every switch off)', async () => {
+    const run = async (env: Env, faceId: boolean) => {
+      const w = await world(env);
+      if (faceId) addPasskey(w);
+      const out: string[] = [];
+      for (const steps of Object.values(SCENARIO_STEPS)) for (const step of steps) if ('text' in step) out.push(...texts(await w.say(step.text)));
+      await w.app.close();
+      return out;
+    };
+    const on = await run(ON, true);
+    const off = await run({ SPLIT_ENABLED: '1' }, false);
+    expect(on.length).toBeGreaterThan(5);
+    expect(on).toEqual(off);
+    for (const t of on) expect(t).not.toContain('/verify/');
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// S4.5
+// ---------------------------------------------------------------------------------------------------------------------------------------
+
+/** Sam texts on day 0, then (clock moved `days` on) texts again. */
+async function quiet(days: number, env: Env = ON, o: { faceId?: boolean } = {}) {
+  const w = await world(env);
+  const auth = o.faceId ? addPasskey(w) : undefined;
+  await w.say('hi');
+  w.later(days * DAY);
+  return { w, auth };
+}
+const DORMANT_LINE = /^It's been a while\. Confirm it's you to carry on: https:\/\/stash\.test\/(?:verify|link)\/[A-Za-z0-9_-]+$/;
+
+describe('S4.5 a number that went quiet', () => {
+  it(`day ${DORMANT_DAYS - 1} is normal, day ${DORMANT_DAYS + 1} is dormant`, async () => {
+    const a = await quiet(DORMANT_DAYS - 1, ON, { faceId: true });
+    const normal = await a.w.say('what can I spend today');
+    expect(normal[0]!.text).not.toMatch(/It's been a while/);
+    expect(a.w.s().lock?.dormantSince).toBeUndefined();
+    await a.w.app.close();
+
+    const b = await quiet(DORMANT_DAYS + 1, ON, { faceId: true });
+    const dormant = await b.w.say('what can I spend today');
+    expect(texts(dormant)).toHaveLength(1);
+    expect(dormant[0]!.text).toMatch(DORMANT_LINE);
+    expect(dormant[0]!.text).toContain('/verify/');
+    expect(b.w.s().lock?.dormantSince).toBeTruthy();
+    await b.w.app.close();
+  });
+
+  it('no reply to a dormant number holds a figure until verified; HELP, STOP and START work as today; passing the check ends it', async () => {
+    const { w, auth } = await quiet(DORMANT_DAYS + 1, ON, { faceId: true });
+    const probes = [
+      'what can I spend today', "how's my week going", "what's my balance", 'my splits', 'who owes me', 'what do you know about me',
+      'spent £12 on lunch', 'billing', 'cancel', 'add face id', 'remove face id', 'undo change', 'yes', 'split £30 with Jay',
+      'can I afford a £60 jacket this week?', '1',
+    ];
+    let link = '';
+    for (const p of probes) {
+      const out = await w.say(p);
+      expect(out, p).toHaveLength(1);
+      expect(out[0]!.text, p).toMatch(DORMANT_LINE);
+      link = out[0]!.text;
+    }
+    expect(w.s().txns.some((t) => t.amount === -1200 && t.type === 'cash_manual')).toBe(false); // nothing was read as a spend
+    expect(texts(await w.say('help'))).toEqual([help()]);
+    // The scheduler: proactive messages go in the hidden form, with no figure.
+    const tick = await advanceTo(w.deps, new Date(w.clock.now().getTime() + 2 * DAY));
+    for (const m of tick) expect([HIDDEN_GENERAL, ...Object.values(HIDDEN_LINES)], m.text).toContain(m.text);
+    // The reply after the hidden form is the verify line, never the held message.
+    expect((await w.say('ok send it'))[0]!.text).toMatch(DORMANT_LINE);
+    // STOP and START work exactly as today.
+    const stop = await w.say('STOP');
+    expect(stop[0]!.kind).toBe('optout');
+    expect((await w.say('START'))[0]!.kind).toBe('optout');
+    // The check (one glance) ends it, with one notice line, and the next text is answered as usual.
+    const fresh = await w.say('hi');
+    const r = await w.check(tokenIn(fresh[0]!.text), auth!);
+    expect(r).toMatchObject({ mode: 'get', body: { ok: true } });
+    expect(w.s().lock?.dormantSince).toBeUndefined();
+    expect(w.s().outbox.at(-1)?.text).toBe(sec.NOTICE_DORMANT_VERIFIED);
+    expect((await w.say('what can I spend today'))[0]!.text).not.toMatch(/It's been a while/);
+    expect(link).toBeTruthy();
+    await w.app.close();
+  });
+
+  it('a new holder who adds a passkey of their own on a dormant link proves nothing', async () => {
+    const { w, auth } = await quiet(DORMANT_DAYS + 1, ON, { faceId: true });
+    const out = await w.say('hi');
+    const st = w.s();
+    delete st.passkey; // (as if the old owner had none left: the page would then offer to add one)
+    w.store.put(st);
+    const r = await w.check(tokenIn(out[0]!.text), softAuthenticator());
+    expect(r.mode).toBe('create');
+    expect(w.s().lock?.dormantSince).toBeTruthy();
+    expect((await w.say('what can I spend today'))[0]!.text).toMatch(DORMANT_LINE);
+    expect(auth).toBeTruthy();
+    await w.app.close();
+  });
+
+  it('no Face ID and no bank: a fresh start is offered, and YES removes the old record (owner question D2)', async () => {
+    const { w } = await quiet(DORMANT_DAYS + 1);
+    expect(texts(await w.say('hi'))).toEqual([sec.DORMANT_FRESH_START_ASK]);
+    expect(texts(await w.say('what can I spend today'))).toEqual([sec.DORMANT_FRESH_START_ASK]);
+    expect(texts(await w.say('yes'))).toEqual([sec.DORMANT_FRESH_START_DONE]);
+    expect(w.store.get(w.userId)).toBeUndefined();
+    await w.app.close();
+  });
+
+  it('"delete my data" still works while dormant', async () => {
+    const { w } = await quiet(DORMANT_DAYS + 1, ON, { faceId: true });
+    const ask = await w.say('delete my data');
+    expect(ask[0]!.kind).toBe('optout');
+    await w.say('DELETE');
+    expect(w.store.get(w.userId)).toBeUndefined();
+    await w.app.close();
+  });
+
+  it('before any text: proactive messages to a number quiet for longer than DORMANT_DAYS are in the hidden form', async () => {
+    const w = await world();
+    w.clock.set(londonAt(addDays(MON, DORMANT_DAYS + 2), '06:00').toISOString());
+    expect(isDormant(w.s(), w.clock.now())).toBe(true);
+    const sent = await advanceTo(w.deps, londonAt(addDays(MON, DORMANT_DAYS + 3), '21:00'));
+    expect(sent.length).toBeGreaterThan(0);
+    for (const m of sent) {
+      expect(m.text).toBe(hiddenFormText(m.kind as OutboundKind));
+      expect(m.text).not.toMatch(/[£₦$]|\d/);
+    }
+    await w.app.close();
+  });
+
+  it('an unreadable time counts as dormant (FAIL-SAFE)', async () => {
+    const w = await world();
+    const st = w.s();
+    st.profile.joinedAt = 'not a time' as never;
+    st.inbox = [];
+    delete st.flags.lastInboundAt;
+    delete st.onboarding;
+    expect(lastProvedMs(st)).toBeNull();
+    expect(isDormant(st, w.clock.now())).toBe(true);
+    await w.app.close();
+  });
+
+  it('switch off: day 91 is answered as before, and nothing is written', async () => {
+    const { w } = await quiet(DORMANT_DAYS + 1, { SPLIT_ENABLED: '1' });
+    const out = await w.say('what can I spend today');
+    expect(out[0]!.text).not.toMatch(/It's been a while/);
+    expect(w.s().lock).toBeUndefined();
+    await w.app.close();
+  });
+});
+
+describe('S4.5 with a working bank: the bank step is the proof', () => {
+  async function server(w: Awaited<ReturnType<typeof bankWorld>>, env: Env) {
+    const app = fastify();
+    await app.register(formbody);
+    registerLinkRoutes(app, { deps: w.deps, providers: w.deps.bank!.providers, env: { ...w.env, ...env } as Record<string, string>, baseUrl: 'https://stash.test' });
+    return app;
+  }
+  const say = (w: Awaited<ReturnType<typeof bankWorld>>, text: string) => handleInbound(w.deps, { userId: w.userId, text, channel: 'whatsapp' });
+
+  it('a dormant number with a bank gets the re-link step; signing in to the bank ends the dormancy, with one notice', async () => {
+    vi.stubEnv('DORMANT_GUARD', '1');
+    vi.stubEnv('PASSKEY_ENABLED', '1');
+    const w = await bankWorld({ clock: 'virtual', start: '2026-11-16T09:00:00Z' });
+    await say(w, 'hi');
+    w.setNow(new Date(Date.parse('2026-11-16T12:00:00Z') + (DORMANT_DAYS + 1) * DAY).toISOString());
+    const out = await say(w, "what's my balance");
+    expect(out).toHaveLength(1);
+    expect(out[0]!.text).toMatch(DORMANT_LINE);
+    const token = /\/link\/([A-Za-z0-9_-]+)/.exec(out[0]!.text)![1]!;
+    expect(w.store.require(w.userId).bank!.status).toBe('ok'); // a working bank: the re-link token is accepted only for the dormancy
+    const app = await server(w, { DORMANT_GUARD: '1', PASSKEY_ENABLED: '1' });
+    const go = await app.inject({ method: 'GET', url: `/link/${token}` });
+    expect(go.statusCode).toBe(302);
+    const back = await app.inject({ method: 'GET', url: `/link/${token}/back?code=fresh&state=${token}` });
+    expect(back.body).toContain('Bank linked again');
+    const st = w.store.require(w.userId);
+    expect(st.lock?.dormantSince).toBeUndefined();
+    expect(st.lock?.bankProvedAt).toBeTruthy();
+    expect(st.outbox.at(-1)?.text).toBe(sec.NOTICE_DORMANT_VERIFIED);
+    expect((await say(w, 'what can I spend today'))[0]!.text).not.toMatch(/It's been a while/);
+    await app.close();
+  });
+
+  it('a bank re-link on day 80 resets the clock (day 91 since the last text is then normal)', async () => {
+    vi.stubEnv('DORMANT_GUARD', '1');
+    const w = await bankWorld({ clock: 'virtual', start: '2026-11-16T09:00:00Z' });
+    await say(w, 'hi');
+    const t0 = Date.parse('2026-11-16T12:00:00Z');
+    w.setNow(new Date(t0 + 80 * DAY).toISOString());
+    const st = w.store.require(w.userId);
+    st.bank!.status = 'needs_relink';
+    const token = relinkUrl(w.deps, st).split('/link/')[1]!;
+    w.store.put(st);
+    const app = await server(w, { DORMANT_GUARD: '1' });
+    expect((await app.inject({ method: 'GET', url: `/link/${token}` })).statusCode).toBe(302);
+    expect((await app.inject({ method: 'GET', url: `/link/${token}/back?code=fresh&state=${token}` })).body).toContain('Bank linked again');
+    expect(w.store.require(w.userId).lock?.bankProvedAt).toBe(new Date(t0 + 80 * DAY).toISOString());
+    w.setNow(new Date(t0 + (DORMANT_DAYS + 1) * DAY).toISOString());
+    expect((await say(w, 'what can I spend today'))[0]!.text).not.toMatch(/It's been a while/);
+    // (the text on day 91 above is itself a proof: from it, another DORMANT_DAYS + 1)
+    w.setNow(new Date(t0 + (DORMANT_DAYS + 1 + DORMANT_DAYS + 1) * DAY).toISOString());
+    expect((await say(w, 'what can I spend today'))[0]!.text).toMatch(DORMANT_LINE);
+    await app.close();
+  });
+
+  it('switch off: a re-link records nothing new', async () => {
+    const w = await bankWorld({ clock: 'virtual', start: '2026-11-16T09:00:00Z' });
+    const st = w.store.require(w.userId);
+    st.bank!.status = 'needs_relink';
+    const token = relinkUrl(w.deps, st).split('/link/')[1]!;
+    w.store.put(st);
+    const app = await server(w, {});
+    await app.inject({ method: 'GET', url: `/link/${token}` });
+    const back = await app.inject({ method: 'GET', url: `/link/${token}/back?code=fresh&state=${token}` });
+    expect(back.body).toContain('Bank linked again');
+    expect(back.body).not.toContain(vcopy.PROTECT_NOT_NOW);
+    expect(w.store.require(w.userId).lock).toBeUndefined();
+    await app.close();
+  });
+});
+
+describe('S4 copy', () => {
+  it('every chat line is short, plain and asks at most one thing; the hidden forms carry no figure', () => {
+    const url = `${BASE}/verify/${'A'.repeat(22)}`;
+    const lines = [
+      sec.faceIdAddLink(url), sec.FACE_ID_FULL, sec.faceIdRemoveLink(url), sec.FACE_ID_NONE, sec.LOCK_UNAVAILABLE, sec.payeeChangeVerify(url),
+      sec.payeeChangeHeld('9:30pm tomorrow', url), sec.payeeChangeHeld('9pm', null), sec.PAYEE_CHANGE_UNDONE, sec.PAYEE_CHANGE_KEPT,
+      sec.dormantVerify(url), sec.DORMANT_FRESH_START_ASK, sec.DORMANT_FRESH_START_DONE, sec.DORMANT_TRY_LATER,
+      sec.NOTICE_PAYEE_CHANGED, sec.NOTICE_FACE_ID_ADDED, sec.NOTICE_FACE_ID_REMOVED, sec.NOTICE_DORMANT_VERIFIED,
+      HIDDEN_GENERAL, ...Object.values(HIDDEN_LINES),
+    ];
+    for (const l of lines) {
+      expect(checkMessage(l, 'reply'), l).toEqual([]);
+      expect((l.match(/\?/g) ?? []).length, l).toBeLessThanOrEqual(1);
+    }
+    for (const l of [HIDDEN_GENERAL, ...Object.values(HIDDEN_LINES)]) expect(l).not.toMatch(/[£₦$€]|\d/);
+  });
+});

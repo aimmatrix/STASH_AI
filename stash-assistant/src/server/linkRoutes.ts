@@ -32,6 +32,13 @@ import { stripeConfig, StripeError, stripeWhy, type Fetch } from './stripe';
 import { adminSecretProblem, createAdminAuth, simulatorOn } from './adminAuth';
 import { registerSplitRoutes, type SplitRoutesOptions } from './splitRoutes';
 import { registerVerifyRoutes } from './verifyRoutes';
+import { passkeyOn, tempDomainProblem } from '../lock/config';
+import { passkeysOf } from '../lock/passkey';
+import { createVerifyLink, verifyPath } from '../lock/verifyLink';
+import { ensureLockHooks } from '../lock/hooks';
+import { dormantOn, findByDormantRelinkToken, noteBankProved } from '../lock/dormant';
+import * as verifyCopy from '../copy/verify';
+import { NOTICE_DORMANT_VERIFIED } from '../copy/security';
 
 export interface LinkRoutesOptions {
   deps: Deps;
@@ -85,6 +92,35 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
   const backUrl = (token: string) => `${o.baseUrl}/link/${token}/back`;
   const expired = (reply: FastifyReply) => page(reply, 404, 'Link expired', '<h1>This link has expired</h1><p>Go back to the chat and reply LINK for a new one.</p>');
 
+  // Security S4.2 (PASSKEY_ENABLED=1 only; unset, protect() is '' and every page is byte-identical to before): right after the bank
+  // step succeeds, one button to add Face ID and a small "Not now". No chat message ever asks for it. Shown only to someone with no
+  // passkey yet, on an address where one may be added (lock/config.ts tempDomainProblem). "Not now" changes nothing: it is a plain page.
+  if (passkeyOn(env)) ensureLockHooks();
+  const protect = (state: UserState, userAgent: unknown): string => {
+    if (!passkeyOn(env) || passkeysOf(state).length > 0 || tempDomainProblem(o.baseUrl, env)) return '';
+    const url = createVerifyLink({ clock: deps.clock, baseUrl: o.baseUrl }, state, 'enrol', undefined, env);
+    if (!url) return '';
+    if (stillThere(deps, state)) deps.store.put(state);
+    const token = url.slice(url.lastIndexOf('/') + 1);
+    const label = /android/i.test(String(userAgent ?? '')) ? verifyCopy.PROTECT_BUTTON_ANDROID : verifyCopy.PROTECT_BUTTON;
+    const app = channelOf(state) === 'imessage' ? 'imessage' : 'whatsapp';
+    return `<a class="btn" href="${esc(verifyPath(token))}">${esc(label)}</a><a class="choice" href="/protect/later?app=${app}">${esc(verifyCopy.PROTECT_NOT_NOW)}</a>`;
+  };
+  // Security S4.5 (DORMANT_GUARD=1 only; unset, false): a bank link or re-link that succeeded is a proof, and ends a dormancy. The person
+  // is told in one line (S6.4) when it did.
+  const bankProved = async (state: UserState): Promise<void> => {
+    if (!dormantOn(env) || !stillThere(deps, state)) return;
+    const ended = noteBankProved(state, deps.clock.now(), env);
+    deps.store.put(state);
+    if (ended && passkeyOn(env)) await deps.send(state.profile.userId, 'reply', NOTICE_DORMANT_VERIFIED);
+  };
+  if (passkeyOn(env)) {
+    app.get<{ Querystring: Record<string, string> }>('/protect/later', async (req, reply) => {
+      const tip = req.query.app === 'imessage' ? verifyCopy.TIP_IMESSAGE : verifyCopy.TIP_WHATSAPP;
+      return page(reply, 200, verifyCopy.PROTECT_LATER_TITLE, `<h1>${esc(verifyCopy.PROTECT_LATER_TITLE)}</h1><p>${esc(tip)}</p>`);
+    });
+  }
+
   /** The page behind the one re-link text: the bank's own login again, for a user whose consent ended. */
   async function relinkStart(state: UserState, reply: FastifyReply, token: string): Promise<FastifyReply> {
     // Run 9 task 21.1 (MULTI_BANK_ENABLED=1): the one record whose link this is. Unset: state.bank, as before.
@@ -116,7 +152,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
    * (replaced by a new one before the bank is asked), so a second callback with the same link, even one that arrives while this
    * one is still reading, finds nothing and changes nothing.
    */
-  async function relinkBack(state: UserState, query: Record<string, string>, reply: FastifyReply, claimed: string): Promise<FastifyReply> {
+  async function relinkBack(state: UserState, query: Record<string, string>, reply: FastifyReply, claimed: string, ua?: unknown): Promise<FastifyReply> {
     const bank = bankByRelinkToken(state, claimed, deps.clock.now()) ?? state.bank!;
     const recordId = multiBankOn() ? bank.id : undefined;
     const token = bank.relinkToken!;
@@ -129,7 +165,8 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     try {
       const linked = await provider.finish({ token, callbackUrl: backUrl(token), query, meta, tz: timeZoneFor(state.profile) });
       await completeRelink(deps, state, linked, recordId);
-      return page(reply, 200, 'Linked', `<h1>✅ Bank linked again</h1><p>Head back to ${appName(state)}. Stash is up to date.</p>`);
+      await bankProved(state);
+      return page(reply, 200, 'Linked', `<h1>✅ Bank linked again</h1><p>Head back to ${appName(state)}. Stash is up to date.</p>${protect(state, ua)}`);
     } catch (err) {
       const reason = err instanceof LinkError ? err.message : 'Something went wrong on our side.';
       log(`relink finish failed, ${describeFailure(provider.id, err)}`);
@@ -168,7 +205,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
   }
 
   /** Back from the bank on an "add a bank" link: the token is CLAIMED (removed) before the bank is asked, so it lands once. */
-  async function addBack(state: UserState, token: string, query: Record<string, string>, reply: FastifyReply): Promise<FastifyReply> {
+  async function addBack(state: UserState, token: string, query: Record<string, string>, reply: FastifyReply, ua?: unknown): Promise<FastifyReply> {
     const add = state.addBank!;
     const provider = add.provider ? providers[add.provider] : null;
     if (!provider || provider.id === 'demo') return expired(reply); // a link that was never started cannot be finished
@@ -177,7 +214,8 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     try {
       const linked = await provider.finish({ token, callbackUrl: backUrl(token), query, meta: add.meta, tz: timeZoneFor(state.profile) });
       await landBank(deps, state, linked, { kind: 'add' });
-      return page(reply, 200, 'Linked', `<h1>✅ Bank linked</h1><p>Head back to ${appName(state)}. Stash is reading it now.</p>`);
+      await bankProved(state);
+      return page(reply, 200, 'Linked', `<h1>✅ Bank linked</h1><p>Head back to ${appName(state)}. Stash is reading it now.</p>${protect(state, ua)}`);
     } catch (err) {
       const reason = err instanceof LinkError ? err.message : 'Something went wrong on our side.';
       log(`add bank finish failed, ${describeFailure(provider.id, err)}`);
@@ -186,7 +224,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
   }
 
   app.get<{ Params: { token: string }; Querystring: Record<string, string> }>('/link/:token', async (req, reply) => {
-    const renew = findByRelinkToken(deps, req.params.token);
+    const renew = findByRelinkToken(deps, req.params.token) ?? findByDormantRelinkToken(deps.store.list(), cleanToken(req.params.token), deps.clock.now(), env);
     if (renew) return relinkStart(renew, reply, req.params.token);
     const adding = findByAddToken(deps, req.params.token);
     if (adding) return addStart(adding, reply);
@@ -231,14 +269,15 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
    * texted to them, not expired, and not used. It is CLAIMED (replaced by a new one) before the bank is asked, so a second
    * callback with it, even a simultaneous one, finds nothing. A wrong, missing or old token changes nothing.
    */
-  async function back(rawToken: unknown, query: Record<string, string>, reply: FastifyReply): Promise<FastifyReply> {
+  async function back(rawToken: unknown, query: Record<string, string>, reply: FastifyReply, ua?: unknown): Promise<FastifyReply> {
     const token = cleanToken(rawToken);
     // A provider that echoes `state` must echo THIS link's token: a callback carrying another link's state is not this link's.
     if (typeof query.state === 'string' && query.state !== '' && query.state !== token) return expired(reply);
-    const renew = findByRelinkToken(deps, token);
-    if (renew) return relinkBack(renew, query, reply, token);
+    // Security S4.5 (DORMANT_GUARD=1 only; unset, undefined): a dormant person's bank step is a re-link of their working bank.
+    const renew = findByRelinkToken(deps, token) ?? findByDormantRelinkToken(deps.store.list(), token, deps.clock.now(), env);
+    if (renew) return relinkBack(renew, query, reply, token, ua);
     const adding = findByAddToken(deps, token);
-    if (adding) return addBack(adding, token, query, reply);
+    if (adding) return addBack(adding, token, query, reply, ua);
     const state = findByLinkToken(deps, token);
     if (!state?.onboarding) return expired(reply);
     const ob = state.onboarding;
@@ -256,8 +295,10 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     deps.store.put(state);
     try {
       const linked = await provider.finish({ token, callbackUrl: backUrl(token), query, meta, tz: timeZoneFor(state.profile) });
+      await bankProved(state);
+      const offer = protect(state, ua);
       background(completeLink(deps, state, linked, provider.id === 'demo' ? { personaId: query.persona } : {}));
-      return page(reply, 200, 'Linked', `<h1>✅ Bank linked</h1><p>Head back to ${appName(state)}. Stash is reading your transactions and will text you in a moment.</p>`);
+      return page(reply, 200, 'Linked', `<h1>✅ Bank linked</h1><p>Head back to ${appName(state)}. Stash is reading your transactions and will text you in a moment.</p>${offer}`);
     } catch (err) {
       const reason = err instanceof LinkError ? err.message : "Something went wrong on our side.";
       log(`link finish failed, ${describeFailure(provider.id, err)}`);
@@ -266,7 +307,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     }
   }
 
-  app.get<{ Params: { token: string }; Querystring: Record<string, string> }>('/link/:token/back', async (req, reply) => back(req.params.token, req.query, reply));
+  app.get<{ Params: { token: string }; Querystring: Record<string, string> }>('/link/:token/back', async (req, reply) => back(req.params.token, req.query, reply, req.headers['user-agent']));
 
   // TrueLayer only redirects to its registered URI; `state` carries the token.
   const tlRedirect = env.TRUELAYER_REDIRECT_URI?.trim();
@@ -274,7 +315,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     let path = '';
     try { path = new URL(tlRedirect).pathname; } catch { /* not a URL: skip */ }
     if (path && path !== '/' && !path.startsWith('/link/') && !path.startsWith('/api/') && !path.startsWith('/pay/')) {
-      app.get<{ Querystring: Record<string, string> }>(path, async (req, reply) => back(req.query.state ?? '', req.query, reply));
+      app.get<{ Querystring: Record<string, string> }>(path, async (req, reply) => back(req.query.state ?? '', req.query, reply, req.headers['user-agent']));
     }
   }
 

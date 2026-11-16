@@ -14,6 +14,8 @@ import { deliveryNotSent, overAlertTemplate, payLandedTemplate, templateOpts } f
 import { basketsOn, queueBasketQuestion } from './basketAsk';
 import { categoryOverTargetFor, overAlertCategory } from './planTurn';
 import { sendUrgent } from './urgent';
+import { isDormant } from '../lock/dormant';
+import { hiddenFormText } from '../lock/hiddenForm';
 
 /** A new payment is an unusual income when it is more than 20% away from what that stream normally pays. */
 const INCOME_DIFFERENCE = 0.2;
@@ -35,6 +37,7 @@ export async function afterNewTxns(
   const quiet = isQuietHours(now, tz);
   const sent: OutboundMessage[] = [];
   const send = async (kind: OutboundKind, text: string, opts?: SendOptions) => {
+    if (isDormant(state, now)) { text = hiddenFormText(kind); opts = undefined; } // security S4.5 (DORMANT_GUARD=1 only): the hidden form
     const m = opts ? await deps.send(userId, kind, text, opts) : await deps.send(userId, kind, text);
     sent.push(m);
     return m;

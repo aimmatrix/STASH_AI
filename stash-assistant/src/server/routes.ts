@@ -4,7 +4,7 @@
 // ROUTE TABLE (Phase 3 task 3.1). Every route belongs to exactly one group; a new route must be added here.
 //
 //   PUBLIC (always on; no user data)
-//     GET  /api/health                       status flags only
+//     GET  /api/health                       status flags only (SECURITY_WATCH_ENABLED=1: plus plain counts, server/securityCounters.ts)
 //     GET  /waitlist                         the paid-waitlist page, and /assets/* (the panel's own scripts excepted)
 //     POST /api/waitlist/checkout            opens Stripe Checkout (rate limited per IP and per phone)
 //     GET  /api/waitlist/checkout/:sessionId place in line for an unguessable Stripe session id
@@ -33,7 +33,7 @@
 //     GET  /api/clock   POST /api/clock
 //     GET  /api/stream                       (server-sent events; the panel cookie carries the secret, never the URL)
 //     POST /pay/:token/test                  the "pretend I paid" button (server/linkRoutes.ts, same rule)
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import fastifyStatic from '@fastify/static';
@@ -81,6 +81,8 @@ import {
 import { createWaitlist, toWaitlistPhone, type Waitlist, type WaitlistEntry } from './waitlist';
 import { createHolding, waitlistMode, type WaitlistApp } from '../waitlist/holding';
 import { waitlistSignupNote } from '../copy/waitlist';
+import { adminPageHeaders, fallbackPageHeaders, publicBaseUrl, waitlistPageHeaders } from './pageHeaders';
+import { createSecurityCounters, useSecurityCounters } from './securityCounters';
 
 export interface AppHandlers {
   onboard(i: { name: string; phone: string; personaId: string; consent: boolean; channel: Channel; email?: string }): Promise<{ userId: string }>;
@@ -329,6 +331,10 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   }
   const admin = simulator ? createAdminAuth(env, { now }) : null;
   const replay = createReplayGuard(store, now);
+  // Security run S5.4 (SECURITY_WATCH_ENABLED=1 only; unset, these count nothing and write nothing): the server's counters, which the page
+  // routes registered from linkRoutes reach through server/securityCounters.ts.
+  const watch = createSecurityCounters({ env, now, log });
+  useSecurityCounters(watch);
   const signupByIp = createRateLimiter({ ...SIGNUP_PER_IP, now });
   const signupByPhone = createRateLimiter({ ...SIGNUP_PER_PHONE, now });
   const waitlistByIp = createRateLimiter({ ...WAITLIST_PER_IP, now });
@@ -404,6 +410,33 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   const app = fastify({ logger: false, bodyLimit: 256 * 1024, trustProxy: trustProxyFn(env.TRUST_PROXY) });
 
   await app.register(formbody);
+  // Security run S5.3 (always on; brief rule 2 names it): every HTML page carries the shared header set (server/pageHeaders.ts). A route
+  // that sets its own (split, verify, and the link pages once they use linkPageHeaders) keeps it; every other HTML answer gets the set for
+  // its page: the waitlist, the admin pages, or the strict fallback (no script at all). Never a page body, so out/ is unchanged.
+  const pagesBase = publicBaseUrl(env);
+  let waitlistFile: { mtimeMs: number; headers: Record<string, string> } | null = null;
+  /** The waitlist page's set, made from the file we ship (its inline import map and style by hash), remade when the file changes. */
+  const waitlistHeaders = (): Record<string, string> => {
+    const file = join(webDir, 'waitlist.html');
+    try {
+      const mtimeMs = statSync(file).mtimeMs;
+      if (!waitlistFile || waitlistFile.mtimeMs !== mtimeMs) waitlistFile = { mtimeMs, headers: waitlistPageHeaders(pagesBase, readFileSync(file, 'utf8')) };
+      return waitlistFile.headers;
+    } catch {
+      return fallbackPageHeaders(pagesBase); // FAIL-SAFE: a page we cannot read gets the strictest set
+    }
+  };
+  app.addHook('onSend', async (req, reply, payload) => {
+    if (!/^text\/html\b/i.test(String(reply.getHeader('content-type') ?? ''))) return payload;
+    if (reply.getHeader('content-security-policy') !== undefined) return payload;
+    const route = req.routeOptions?.url;
+    const ok = reply.statusCode === 200;
+    const set = ok && route === '/waitlist' ? waitlistHeaders()
+      : ok && admin && (route === '/' || route === '/chat') ? adminPageHeaders(pagesBase)
+        : fallbackPageHeaders(pagesBase);
+    reply.headers(set);
+    return payload;
+  });
   // JSON parser that accepts an empty body (e.g. POST /api/reset with nothing) as {}.
   app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
     const raw = typeof body === 'string' ? body : body.toString('utf8');
@@ -477,7 +510,8 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       whatsapp: twilioConfig(env) !== null, imessage: loopConfig(env) !== null, llm: o.llm === true,
       stripe: stripeConfig(env) !== null, truelayer: o.health?.bank?.truelayer === true, mono: o.health?.bank?.mono === true,
     });
-    return reply.code(h.ok ? 200 : 503).send(h);
+    // S5.4 (SECURITY_WATCH_ENABLED=1 only): plain counts for the hour, nothing about a person. Unset: the answer is exactly as before.
+    return reply.code(h.ok ? 200 : 503).send(watch.on ? { ...h, security: watch.counts() } : h);
   });
 
   // ---- paid waitlist (Stripe Checkout) ---------------------------------------
@@ -648,6 +682,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       const raw = typeof req.body === 'string' ? req.body : '';
       const sig = req.headers['stripe-signature'];
       if (!verifyStripeSignature(raw, typeof sig === 'string' ? sig : undefined, cfg.webhookSecret)) {
+        watch.webhookSignatureFailed(); // S5.4: a count, nothing from the request
         return reply.code(400).send({ error: 'This request was not signed by Stripe.' });
       }
       let event: StripeEvent;
@@ -820,6 +855,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     const base = configured
       || (simulator ? `${String(req.headers['x-forwarded-proto'] ?? 'http').split(',')[0].trim()}://${req.headers.host ?? 'localhost'}` : '');
     if (!cfg || !base || typeof sig !== 'string' || !verifySignature(cfg.authToken, base + WEBHOOK_PATH, params, sig)) {
+      if (cfg && base) watch.webhookSignatureFailed(); // S5.4: set up, and the signature was wrong or missing (a count only)
       return reply.code(403).send({ error: 'This request was not signed by Twilio.' });
     }
     const xml = (r: FastifyReply) => r.code(200).header('Content-Type', 'text/xml; charset=utf-8').send(EMPTY_TWIML);
@@ -870,6 +906,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   app.post(LOOP_WEBHOOK_PATH, async (req, reply) => {
     const cfg = loopConfig(env);
     if (!cfg || !verifyLoopWebhook(cfg.webhookSecret, req.headers.authorization)) {
+      if (cfg) watch.webhookSignatureFailed(); // S5.4: set up, and the shared secret was wrong or missing (a count only)
       return reply.code(403).send({ error: 'This request was not sent by LoopMessage.' });
     }
     const ev = parseLoopWebhook(req.body, { media: mediaOn });

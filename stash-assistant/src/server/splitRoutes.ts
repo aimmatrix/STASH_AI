@@ -22,6 +22,8 @@ import { featureOn } from '../features';
 import { errorName } from '../log';
 import { cleanToken } from '../brain/identity';
 import { createRateLimiter } from './rateLimit';
+import { splitPageHeaders } from './pageHeaders';
+import { securityCounters } from './securityCounters';
 import { findSplitByToken, markClaimed, personByRef } from '../split/token';
 import { buildSplitView, renderSplitBusy, renderSplitGone, renderSplitList, renderSplitPerson, renderSplitRefused } from '../split/page';
 
@@ -31,18 +33,16 @@ export const SPLIT_PAGE_PER_IP = { limit: 30, windowMs: MINUTE };
 /** The page's own assets in web/: served only with SPLIT_ENABLED=1. */
 export const SPLIT_ASSETS = ['split.js', 'split.css'];
 
-/** Every /s/ response carries these, the generic page included. */
+/**
+ * Every /s/ response carries these, the generic page included. Security run S5.3: the set comes from the shared helper
+ * (server/pageHeaders.ts splitPageHeaders), unchanged from the split page's own: our own script and styles only, nothing may frame it,
+ * and Referrer-Policy 'same-origin' (never sends the token to a pay app or another site, and keeps same-origin form navigation intact:
+ * no-referrer makes browsers send Origin: null on POST, which the cross-origin check below must reject, the real "I've paid" form
+ * included). Strict-Transport-Security is added per server when its public address is https (sendHeaders below).
+ */
 export const SPLIT_HEADERS: Record<string, string> = {
   'Content-Type': 'text/html; charset=utf-8',
-  'Cache-Control': 'no-store',
-  'X-Robots-Tag': 'noindex, nofollow',
-  // Never send the token to a pay app or another site. Keep same-origin form
-  // navigation intact: no-referrer makes browsers send Origin: null on POST,
-  // which our cross-origin check must reject (including the real "I've paid" form).
-  'Referrer-Policy': 'same-origin',
-  'X-Content-Type-Options': 'nosniff',
-  // Our own script and styles only: no third-party script, no inline script, nothing may frame it.
-  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+  ...splitPageHeaders(),
 };
 
 export interface SplitRoutesOptions {
@@ -57,8 +57,8 @@ export interface SplitRoutesOptions {
   onClaimed?: (state: UserState, split: SplitBill, person: SplitPerson) => void;
 }
 
-function send(reply: FastifyReply, status: number, html: string): FastifyReply {
-  return reply.code(status).headers(SPLIT_HEADERS).send(html);
+function send(reply: FastifyReply, status: number, html: string, headers: Record<string, string> = SPLIT_HEADERS): FastifyReply {
+  return reply.code(status).headers(headers).send(html);
 }
 
 /** The /assets/ request is for one of the page's own files (decoded and normalised by the static router). */
@@ -86,7 +86,12 @@ export function registerSplitRoutes(app: FastifyInstance, o: SplitRoutesOptions)
   const ownOrigin = originOf(o.baseUrl);
   // The forwarding site's origin (SPLIT_LINK_BASE_URL): a form on the page people opened there posts from it.
   const linkOrigin = o.env?.SPLIT_LINK_BASE_URL?.trim() ? originOf(o.env.SPLIT_LINK_BASE_URL.trim()) : null;
-  const gone = (reply: FastifyReply) => send(reply, 404, renderSplitGone());
+  // S5.3: the split set, plus HSTS when this server's public address is https.
+  const headers: Record<string, string> = { 'Content-Type': 'text/html; charset=utf-8', ...splitPageHeaders(o.baseUrl) };
+  const gone = (reply: FastifyReply, ip: string) => {
+    securityCounters().deadToken(ip); // S5.4: counted in memory per address, never logged with the address or the token
+    return send(reply, 404, renderSplitGone(), headers);
+  };
 
   /** The live split and the one person (when a ref is given), or nothing. */
   const lookup = (rawToken: unknown, rawRef?: unknown) => {
@@ -100,22 +105,22 @@ export function registerSplitRoutes(app: FastifyInstance, o: SplitRoutesOptions)
 
   // Every /s/ route: the limit first, so a flood is turned away before any lookup.
   const limited = async (req: FastifyRequest, reply: FastifyReply) => {
-    if (!byIp.take(req.ip).ok) return send(reply, 429, renderSplitBusy());
+    if (!byIp.take(req.ip).ok) return send(reply, 429, renderSplitBusy(), headers);
   };
 
   app.get<{ Params: { token: string } }>('/s/:token', { onRequest: limited }, async (req, reply) => {
     const hit = lookup(req.params.token);
-    if (!hit) return gone(reply);
-    return send(reply, 200, renderSplitList(buildSplitView(hit.state, hit.split)));
+    if (!hit) return gone(reply, req.ip);
+    return send(reply, 200, renderSplitList(buildSplitView(hit.state, hit.split, deps.clock.now())), headers);
   });
 
   app.get<{ Params: { token: string; ref: string } }>('/s/:token/:ref', { onRequest: limited }, async (req, reply) => {
     const hit = lookup(req.params.token, req.params.ref);
-    if (!hit?.person) return gone(reply);
-    const view = buildSplitView(hit.state, hit.split);
+    if (!hit?.person) return gone(reply, req.ip);
+    const view = buildSplitView(hit.state, hit.split, deps.clock.now()); // S4.3: the details in force now (split/payback.ts)
     const shown = view.people.find((p) => p.ref === hit.person.ref);
-    if (!shown) return gone(reply);
-    return send(reply, 200, renderSplitPerson(view, shown));
+    if (!shown) return gone(reply, req.ip);
+    return send(reply, 200, renderSplitPerson(view, shown), headers);
   });
 
   app.post<{ Params: { token: string; ref: string }; Body: unknown }>('/s/:token/:ref/paid', { onRequest: limited }, async (req, reply) => {
@@ -126,12 +131,12 @@ export function registerSplitRoutes(app: FastifyInstance, o: SplitRoutesOptions)
     const crossOrigin = typeof origin === 'string' && origin !== '' && origin !== ownOrigin && origin !== linkOrigin;
     const crossSite = typeof site === 'string' && site !== 'same-origin' && site !== 'none';
     if (crossOrigin || crossSite) {
-      return send(reply, 403, renderSplitRefused());
+      return send(reply, 403, renderSplitRefused(), headers);
     }
     const hit = lookup(req.params.token, req.params.ref);
-    if (!hit?.person) return gone(reply);
+    if (!hit?.person) return gone(reply, req.ip);
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
-    if (cleanToken(body.t) !== hit.split.token) return send(reply, 403, renderSplitRefused());
+    if (cleanToken(body.t) !== hit.split.token) return send(reply, 403, renderSplitRefused(), headers);
     const done = markClaimed(hit.state, hit.split.id, hit.person.ref, deps.clock.now());
     if (done.outcome === 'claimed') {
       deps.store.put(hit.state);
@@ -140,6 +145,6 @@ export function registerSplitRoutes(app: FastifyInstance, o: SplitRoutesOptions)
       }
     }
     // Back to the person's page (POST, then GET), so a refresh never sends the tap again.
-    return reply.code(303).headers(SPLIT_HEADERS).header('Location', `/s/${encodeURIComponent(hit.split.token)}/${encodeURIComponent(hit.person.ref)}`).send('');
+    return reply.code(303).headers(headers).header('Location', `/s/${encodeURIComponent(hit.split.token)}/${encodeURIComponent(hit.person.ref)}`).send('');
   });
 }

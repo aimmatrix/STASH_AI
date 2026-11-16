@@ -17,8 +17,7 @@
 // - Any check that cannot be completed is "not verified". VERIFY_MAX_FAILS failed checks kill the link.
 // - A token, challenge, credential id or key is never logged. The one operator line (a sign count that went backwards) is fixed words.
 //
-// Headers: a small local helper for now (verifyHeaders); security run S5.3 moves every page onto one shared helper.
-import { createHash } from 'node:crypto';
+// Headers: security run S5.3's shared helper (server/pageHeaders.ts verifyPageHeaders), on the pages and the JSON alike.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Deps } from '../types';
 import { errorName } from '../log';
@@ -27,6 +26,9 @@ import { passkeyOn } from '../lock/config';
 import { createPasskeyFactor, passkeysOf } from '../lock/passkey';
 import { consumeVerifyLink, findByVerifyToken, noteVerifyFailure, runVerifiedHooks } from '../lock/verifyLink';
 import * as copy from '../copy/verify';
+import { channelOf } from '../transport';
+import { hashSource, verifyPageHeaders } from './pageHeaders';
+import { securityCounters } from './securityCounters';
 
 const MINUTE = 60 * 1000;
 /** /verify hits (page, options and result together) from one address. One check uses three. */
@@ -44,24 +46,7 @@ h1{font-size:24px;margin:0 0 8px}p{margin:8px 0;color:var(--muted)}[hidden]{disp
 .btn{display:block;width:100%;text-align:center;margin-top:16px;background:var(--brand);color:var(--brand-ink);padding:14px;border-radius:12px;border:0;font:600 17px/1.2 inherit;cursor:pointer}
 .btn:disabled{opacity:.6;cursor:default}`;
 /** The one inline style block, allowed by its hash: no 'unsafe-inline' anywhere. */
-const STYLE_HASH = `'sha256-${createHash('sha256').update(STYLE).digest('base64')}'`;
-
-/**
- * The headers every /verify response carries (pages and JSON). Local for now; S5.3 brings one shared helper for every page.
- * no-referrer: the token in the path never leaves in a Referer. The page's own fetch sets referrerPolicy 'same-origin' so its POSTs
- * still carry this origin in Origin (a no-referrer POST would say Origin: null, which the check below refuses).
- */
-export function verifyHeaders(baseUrl: string): Record<string, string> {
-  const h: Record<string, string> = {
-    'Cache-Control': 'no-store',
-    'X-Robots-Tag': 'noindex, nofollow',
-    'Referrer-Policy': 'no-referrer',
-    'X-Content-Type-Options': 'nosniff',
-    'Content-Security-Policy': `default-src 'none'; script-src 'self'; style-src ${STYLE_HASH}; connect-src 'self'; img-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'`,
-  };
-  if (/^https:\/\//i.test(baseUrl)) h['Strict-Transport-Security'] = 'max-age=31536000';
-  return h;
-}
+const STYLE_HASH = hashSource(STYLE);
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
 
@@ -78,6 +63,8 @@ export function renderVerifyPage(): string {
   return shell(copy.VERIFY_PAGE_TITLE, `<h1>${esc(copy.VERIFY_PAGE_TITLE)}</h1>
 <p id="lead">${esc(copy.VERIFY_LEAD)}</p>
 ${line('msg-done', copy.VERIFY_DONE)}
+${line('msg-tip-whatsapp', `${copy.VERIFY_ENROLLED} ${copy.TIP_WHATSAPP}`)}
+${line('msg-tip-imessage', `${copy.VERIFY_ENROLLED} ${copy.TIP_IMESSAGE}`)}
 ${line('msg-failed', copy.VERIFY_FAILED)}
 <div id="msg-nosupport" hidden><p>${esc(copy.VERIFY_NO_SUPPORT)}</p><p>${esc(copy.VERIFY_NO_SUPPORT_FALLBACK)}</p></div>
 ${line('msg-unavailable', copy.VERIFY_UNAVAILABLE)}
@@ -131,7 +118,9 @@ export function registerVerifyRoutes(app: FastifyInstance, o: VerifyRoutesOption
   const log = o.log ?? (() => {});
   const byIp = createRateLimiter({ ...VERIFY_PAGE_PER_IP, now: o.now ?? Date.now });
   const ownOrigin = originOf(baseUrl);
-  const headers = verifyHeaders(baseUrl);
+  // no-referrer: the token in the path never leaves in a Referer. The page's own fetch sets referrerPolicy 'same-origin' so its POSTs
+  // still carry this origin in Origin (a no-referrer POST would say Origin: null, which the check below refuses).
+  const headers = verifyPageHeaders(baseUrl, STYLE_HASH);
   const html = (reply: FastifyReply, status: number, body: string) =>
     reply.code(status).headers(headers).header('Content-Type', 'text/html; charset=utf-8').send(body);
   const json = (reply: FastifyReply, status: number, body: unknown) =>
@@ -166,14 +155,17 @@ export function registerVerifyRoutes(app: FastifyInstance, o: VerifyRoutesOption
   const dead = renderVerifyDead();
 
   app.get<{ Params: { token: string } }>('/verify/:token', { onRequest: limited }, async (req, reply) => {
-    if (!findByVerifyToken(deps, req.params.token)) return html(reply, 404, dead);
+    if (!findByVerifyToken(deps, req.params.token)) {
+      securityCounters().deadToken(req.ip); // S5.4: counted in memory per address, never logged with the address or the token
+      return html(reply, 404, dead);
+    }
     return html(reply, 200, page);
   });
 
   app.post<{ Params: { token: string } }>('/verify/:token/options', { onRequest: limited, bodyLimit: VERIFY_BODY_LIMIT }, async (req, reply) => {
     if (refusedPost(req)) return json(reply, 403, { error: copy.VERIFY_FAILED });
     const hit = findByVerifyToken(deps, req.params.token);
-    if (!hit) return deadJson(reply);
+    if (!hit) { securityCounters().deadToken(req.ip); return deadJson(reply); }
     const { state, link } = hit;
     const now = deps.clock.now();
     const factor = factorFor(state.profile.userId);
@@ -193,7 +185,7 @@ export function registerVerifyRoutes(app: FastifyInstance, o: VerifyRoutesOption
   app.post<{ Params: { token: string }; Body: unknown }>('/verify/:token/result', { onRequest: limited, bodyLimit: VERIFY_BODY_LIMIT }, async (req, reply) => {
     if (refusedPost(req)) return json(reply, 403, { error: copy.VERIFY_FAILED });
     const hit = findByVerifyToken(deps, req.params.token);
-    if (!hit) return deadJson(reply);
+    if (!hit) { securityCounters().deadToken(req.ip); return deadJson(reply); }
     const { state, link } = hit;
     const now = deps.clock.now();
     const factor = factorFor(state.profile.userId);
@@ -201,6 +193,7 @@ export function registerVerifyRoutes(app: FastifyInstance, o: VerifyRoutesOption
     const ceremony = state.passkey?.challenge?.token === link.token ? state.passkey.challenge.ceremony : 'get';
     const result = ceremony === 'create' ? factor.enrol(state, req.body, link.token, now) : factor.verify(state, req.body, link.token, now);
     if (!result.ok) {
+      securityCounters().passkeyFailed(); // S5.4: one more failed check across everyone (a count, nothing about the person)
       if (result.why === 'sign_count') log('passkey check refused: the sign count went backwards (the passkey may have been copied)');
       noteVerifyFailure(state, link.token);
       deps.store.put(state);
@@ -218,6 +211,7 @@ export function registerVerifyRoutes(app: FastifyInstance, o: VerifyRoutesOption
       log(`verify action failed (${errorName(err)})`);
       return json(reply, 200, { ok: false, error: 'server' });
     }
-    return json(reply, 200, { ok: true });
+    // S4.2: after adding Face ID from an "add" link the page shows the one tip line for their app (said only once the check passed).
+    return json(reply, 200, link.action === 'enrol' ? { ok: true, tip: channelOf(state) === 'imessage' ? 'imessage' : 'whatsapp' } : { ok: true });
   });
 }

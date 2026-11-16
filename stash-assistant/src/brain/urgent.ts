@@ -29,6 +29,8 @@ import { bankLocked } from './bankRequired';
 import { splitUrgentDue } from './splitPaid';
 import { oweUrgentDue } from './oweTurn';
 import { largeNoteDue } from './largePaymentTurn';
+import { isDormant } from '../lock/dormant';
+import { hiddenFormText } from '../lock/hiddenForm';
 
 /** At most this many urgent notes a person a (local) day, all kinds together. */
 export const URGENT_PER_DAY = 3;
@@ -81,8 +83,11 @@ export async function sendUrgent(deps: Deps, state: UserState, now: Date): Promi
     const canGo = (n: UrgentNote): boolean => route.via !== 'template' || (!!n.template && !route.usedToday && route.ready(n.template.name));
     const note = urgentDue(deps, state, now).find(canGo);
     if (!note) break;
-    const opts = templateOpts(note.template);
-    const m = opts ? await deps.send(profile.userId, note.kind, note.text, opts) : await deps.send(profile.userId, note.kind, note.text);
+    // Security S4.5 (DORMANT_GUARD=1 only; unset, isDormant is false): a dormant number gets the hidden form and no template.
+    const hidden = isDormant(state, now);
+    const opts = hidden ? undefined : templateOpts(note.template);
+    const text = hidden ? hiddenFormText(note.kind) : note.text;
+    const m = opts ? await deps.send(profile.userId, note.kind, text, opts) : await deps.send(profile.userId, note.kind, text);
     out.push(m);
     if (deliveryNotSent(m)) {
       flags.urgentWaitUntil = new Date(now.getTime() + URGENT_RETRY_MS).toISOString();

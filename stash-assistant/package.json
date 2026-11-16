@@ -22,6 +22,8 @@
     "eval:plan": "tsx scripts/eval-plan.ts",
     "waitlist:welcome": "bash scripts/run.sh scripts/waitlist-welcome.ts",
     "retention:report": "bash scripts/run.sh scripts/retention-report.ts",
+    "rekey": "bash scripts/run.sh scripts/rekey.ts",
+    "lockdown": "bash scripts/run.sh scripts/lockdown.ts",
     "templates:submit": "bash scripts/run.sh scripts/submit-templates.ts",
     "tunnel": "cloudflared tunnel --url http://localhost:4400"
   },

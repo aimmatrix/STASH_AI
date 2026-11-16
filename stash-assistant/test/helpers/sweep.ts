@@ -27,6 +27,8 @@ export const EXTRA_SWITCHES = [
                             // once a day; the sweep drives the clock with advance, so it adds no route or reply: listed so it is on)
   'SEAL_SIDE_FILES',        // security S3.4: the waitlist, buyers and unreached files sealed with STORE_KEY (no file in the sweep)
   'PASSKEY_ENABLED',        // security S4.1: the /verify/<token> Face ID page and its two JSON routes (A and B each hold a link and a passkey)
+                            // S4.2 / S4.3: "add face id", "remove face id", "undo change", the payback-change check and hold, /protect/later
+  'DORMANT_GUARD',          // security S4.5: a number that went quiet gets only the verify line (the sweep's own S4.5 block: A holds B's number)
   // PROVIDER_GUARD (security S2.1) is deliberately NOT here: on with no CONFIRMED_PROVIDERS it would stop every model and Parallel call,
   // and the sweep would then find nothing for want of looking. test/providerGuard.spec.ts covers it.
 ] as const;
@@ -135,6 +137,7 @@ export const SWEEP_COMMANDS: Record<string, string[]> = {
     'my bank just texted me a code', '737105', 'my sort code is 40.11.62',
   ],
   'sandbox and misc (sandboxTransfers.ts)': ['sandbox transfers', 'test payments', 'skip', '2', 'no'],
+  'face id and payback changes (lockTurn.ts, security S4.2 / S4.3)': ['add face id', 'remove face id', 'undo change', 'set up face id', 'undo my change'],
   'stop and delete, not confirmed (stop.ts)': ['delete my data', 'no', 'STOP', 'START'],
 };
 
@@ -203,6 +206,7 @@ export const PLAIN_ROUTES: { method: 'GET' | 'POST'; path: string }[] = [
   { method: 'GET', path: '/billing/back' },
   { method: 'GET', path: '/api/waitlist/checkout/cs_test_0123456789abcdef' },
   { method: 'GET', path: '/waitlist' },
+  { method: 'GET', path: '/protect/later' }, // security S4.2 (PASSKEY_ENABLED=1): the "Not now" page, the same for everyone
 ];
 
 /** The control panel's routes: not registered at all without SIMULATOR=1 (server/routes.ts), so each must be a plain 404. `:id` = B's user id. */

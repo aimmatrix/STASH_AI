@@ -45,6 +45,8 @@ import { knownPayHost, payLinkAllowed, payLinkRail, payLinkRailsFor, payLinkToSa
 import * as copy from '../copy/payee';
 import { settleAsk, recordAsk, shouldAsk } from './knowledge';
 import { normaliseText } from './rules';
+import { holdPayeeChange } from '../lock/payeeChange';
+import type { Payback } from '../split/payback';
 
 type Env = Record<string, string | undefined>;
 type PayeeFlow = Extract<FlowState, { type: 'payee' }>;
@@ -736,6 +738,13 @@ export function keepPayee(state: UserState, payee: PayeeDetails): void {
   state.payee = payee;
 }
 
+/** Security S4.3: what keepPayee would leave, worked out on a copy (the record itself is not touched). */
+function afterKeep(state: UserState, payee: PayeeDetails): Payback {
+  const copyOf = { payee: state.payee, payLinks: state.payLinks, profile: state.profile } as UserState;
+  keepPayee(copyOf, payee);
+  return { payee: copyOf.payee, payLinks: copyOf.payLinks };
+}
+
 /** What split pages show now, in words: "your account ending 5678 and your Monzo link". */
 function shownNow(state: UserState): string {
   const p = state.payee;
@@ -747,11 +756,15 @@ function shownNow(state: UserState): string {
 }
 
 async function save(state: UserState, payee: PayeeDetails, c: PayeeTurnCtx): Promise<boolean> {
-  keepPayee(state, payee);
+  // Security S4.3 (PASSKEY_ENABLED=1 only; unset, held is null and this is exactly as before): replacing confirmed details or a pay link
+  // waits for a Face ID check or the hold (lock/payeeChange.ts); first-time details apply at once.
+  const held = holdPayeeChange(c.deps, state, afterKeep(state, payee), c.now);
+  if (!held) keepPayee(state, payee);
   state.flow = undefined;
   if (payee.kind !== 'link' && payee.source === 'bank' && state.bank?.payeeOffer) delete state.bank.payeeOffer;
   settleBankAsk(state, 'answered', c.now);
   settleAsk(state, PAYEE_ASK_KEY, 'answered', c.now);
+  if (held) { await c.say('reply', held); return true; }
   const hintLink = payee.kind !== 'link' && countryOf(state) === 'GB' && !state.payLinks?.length;
   await c.say('reply', copy.saved(shownNow(state), hintLink));
   return true;

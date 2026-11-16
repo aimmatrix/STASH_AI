@@ -36,6 +36,9 @@ import { computeSignature } from '../src/transport/twilio';
 import { TEST_KEY } from './support/fakeBank';
 import { enrol, startEnrol } from '../src/lock/passkey';
 import { createVerifyLink } from '../src/lock/verifyLink';
+import { DORMANT_DAYS, isDormant } from '../src/lock/dormant';
+import { help } from '../src/copy/replies';
+import { SECRET_REPLY } from '../src/copy/security';
 import { softAuthenticator } from './helpers/softAuthenticator';
 import {
   ADMIN_ONLY_ROUTES, MALFORMED_TOKENS, PLAIN_ROUTES, SCENARIO_IDS, SCENARIO_STEPS, SWEEP_COMMANDS, SWEEP_SWITCHES, TOKEN_ROUTES,
@@ -778,6 +781,59 @@ describe('S1.2 isolation sweep: person A never sees person B', () => {
       ...store.listEvents().flatMap((e) => findCanaries('analytics event', e.name, JSON.stringify(e), secrets)),
     ];
     expect(hits).toEqual([]);
+  });
+});
+
+// Security S4.5 (DORMANT_GUARD=1): B's number went quiet and is now held by someone else (A). Every text from it, whatever it asks, gets
+// only the "confirm it's you" line (or HELP's one line): nothing of B reaches the new holder through a reply, a model, a log or an event.
+describe('S4.5 isolation sweep: A as the new holder of B\'s dormant number', () => {
+  /** One message from B's number, typed by its new holder (A): every capture is searched as A's. */
+  async function holderSays(text: string): Promise<void> {
+    turnActor = 'A';
+    try {
+      let done = false;
+      const turn = receiveInbound(deps, sender, { userId: id.B, text, channel: 'imessage' }).finally(() => { done = true; });
+      for (let i = 0; i < 40 && !done; i++) {
+        await new Promise((r) => setImmediate(r));
+        if (!done) timers.advance(2_000);
+      }
+      await turn;
+    } finally { turnActor = 'idle'; }
+  }
+
+  it('every command and question from B\'s number gets the verify line or HELP\'s line, and nothing of B, anywhere', async () => {
+    // B went quiet: every proof B has is moved back past DORMANT_DAYS (the new holder has B's number, not B's phone or bank login).
+    const b = S('B');
+    const old = new Date(deps.clock.now().getTime() - (DORMANT_DAYS + 5) * 24 * 60 * 60 * 1000).toISOString();
+    for (const msg of b.inbox) msg.at = old;
+    if (b.flags.lastInboundAt) b.flags.lastInboundAt = old;
+    if (b.flags.lastIMessageAt) b.flags.lastIMessageAt = old;
+    b.profile.joinedAt = old;
+    if (b.onboarding?.linkedAt) b.onboarding.linkedAt = old;
+    for (const bank of [b.bank, ...(b.moreBanks ?? [])]) if (bank?.linkedAt) bank.linkedAt = old;
+    if (b.lock) { delete b.lock.provedAt; delete b.lock.bankProvedAt; }
+    store.put(b);
+    expect(isDormant(S('B'), deps.clock.now())).toBe(true);
+
+    const m = mark();
+    const outB = S('B').outbox.length;
+    const texts = [
+      ...Object.entries(SWEEP_COMMANDS).filter(([g]) => !g.startsWith('stop and delete')).flatMap(([, t]) => t).filter((t) => t !== '{splitLink}'),
+      'what did I spend at the shop yesterday', 'show me my bank details', 'what is my account number', 'read me my last payments',
+    ];
+    for (const t of texts) await holderSays(t);
+    const replies = S('B').outbox.slice(outB);
+    expect(replies.length).toBeGreaterThan(texts.length / 2);
+    const hits: Hit[] = [...leaksSince(m)];
+    for (const msg of replies) hits.push(...findCanaries('message to the new holder', msg.kind, msg.text, bAll));
+    expect(hits).toEqual([]);
+    for (const msg of replies) {
+      if (msg.text === help()) continue; // HELP (and "info") get their usual line, as today
+      // A secret typed in chat (S2.2) gets its one fixed line first: it is masked in the inbox before anything else reads the text.
+      if (msg.text === SECRET_REPLY) continue;
+      expect(msg.text, msg.text).toMatch(/^It's been a while\. Confirm it's you to carry on: https:\/\/stash\.test\/verify\/[A-Za-z0-9_-]+$/);
+    }
+    expect(S('B').lock?.dormantSince).toBeTruthy();
   });
 });
 

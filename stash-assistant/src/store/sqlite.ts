@@ -127,9 +127,11 @@ const TAG_BYTES = 16;
 const PLAIN_INDEX_KEY = Buffer.from('stash-store-plain-index');
 const plainMac = (label: string, value: string): string => createHmac('sha256', PLAIN_INDEX_KEY).update(`${label}:${value}`).digest('hex');
 /** What a price-book contributor hash is made from: the person and the row's item (so one person's rows cannot be joined). */
-const priceContributorInput = (userId: string, country: string, shopKey: string, itemKey: string): string => JSON.stringify([userId, country, shopKey, itemKey]);
+export const priceContributorInput = (userId: string, country: string, shopKey: string, itemKey: string): string => JSON.stringify([userId, country, shopKey, itemKey]);
+/** The authenticated data a user row is sealed with (its hashed id), so a value cannot be moved to another row. */
+export const userRowAad = (idKey: string): string => `stash-store/user/${idKey}`;
 
-interface Sealer {
+export interface Sealer {
   readonly keyed: boolean;
   seal(text: string, aad: string): string;
   open(stored: string, aad: string): string;
@@ -182,6 +184,20 @@ function createSealer(env: Record<string, string | undefined>, onWarn?: (message
     },
     mac: (label, value) => createHmac('sha256', indexKey).update(`${label}:${value}`).digest('hex'),
   };
+}
+
+/**
+ * Security run S5.1 (store/rekey.ts, `npm run rekey`): the store's whole sealer for one set of keys (sealing, the keyed hashes and the
+ * analytics key), so the rekey can open every value with the old keys and make it again with the new. Throws StoreError as opening the
+ * store does (no key outside the simulator or a test, or a key that is not 32 bytes).
+ */
+export function storeSealerFor(env: Record<string, string | undefined>): Sealer {
+  return createSealer(env);
+}
+
+/** Security run S5.1: the store's one-writer lock (<file>.lock), so the rekey refuses while a server holds the database. Returns the release. */
+export function takeStoreLock(file: string): () => void {
+  return takeLock(file);
 }
 
 /**
@@ -402,7 +418,7 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
   let userOfKey = new Map<string, string>();
   const idKeyOf = (userId: string): string => sealer.mac('id', userId);
   const phoneHashOf = (phone: unknown): string => sealer.mac('phone', normalisePhone(String(phone ?? '')));
-  const rowAad = (idKey: string): string => `stash-store/user/${idKey}`;
+  const rowAad = userRowAad;
   const listeners = new Set<(e: StoreEvent) => void>();
   let closed = false;
 

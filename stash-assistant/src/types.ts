@@ -1497,3 +1497,43 @@ export interface UserState {
   /** Security run S4.1 (PASSKEY_ENABLED=1 only): the live /verify/<token> links, newest last (VERIFY_LINKS_MAX at most). */
   verifyLinks?: VerifyLinkRecord[];
 }
+
+// (declaration merging: security run S4.2, S4.3 and S4.5; written only with PASSKEY_ENABLED=1 or DORMANT_GUARD=1, never with both unset)
+/**
+ * New payback details waiting to apply (security run S4.3, lock/payeeChange.ts). Replacing CONFIRMED details or a pay link applies at once
+ * only after a Face ID check; with no Face ID, after PAYEE_CHANGE_HOLD_MS (`until`). Until then every split page shows the OLD details
+ * (split/payback.ts currentPayback). Never logged, never sent to a model.
+ */
+export interface PayeeChangePending {
+  /** A short random id, carried by the verify link's payload. */
+  id: string;
+  /** The whole set of details once applied: the main one and the extra pay links (absent = none). */
+  payee?: PayeeDetails;
+  payLinks?: Extract<PayeeDetails, { kind: 'link' }>[];
+  at: IsoTime;
+  /** No Face ID: the time the new details switch over by themselves. Absent: they wait for the Face ID check only. */
+  until?: IsoTime;
+  /** A hash of the details in force when it was made: if they changed since (forgotten, replaced), this is dropped, never applied. */
+  base: string;
+}
+
+/** Security run S4.2 / S4.3 / S4.5: the person's own proof times and the open security steps. */
+export interface LockState {
+  /** The last passed Face ID check (a passkey used, not one added). */
+  provedAt?: IsoTime;
+  /** The last bank link or re-link that succeeded (server/linkRoutes.ts), with DORMANT_GUARD=1. */
+  bankProvedAt?: IsoTime;
+  /** S4.5: the number went quiet and has not proved itself since. Set by the first text after the quiet; cleared by a passed check. */
+  dormantSince?: IsoTime;
+  /** S4.5: the fresh-start offer went (no Face ID and no bank); a YES within DORMANT_FRESH_START_MS removes the old record. */
+  freshStartAskedAt?: IsoTime;
+  /** S4.3: confirmed payback details existed while PASSKEY_ENABLED=1 (forgetting them and adding new ones is still a change). */
+  payeeSetAt?: IsoTime;
+}
+
+export interface UserState {
+  /** Security run S4.3 (PASSKEY_ENABLED=1 only): new payback details waiting for a check or the hold. */
+  payeeChange?: PayeeChangePending;
+  /** Security run S4.2 / S4.3 / S4.5 (PASSKEY_ENABLED=1 or DORMANT_GUARD=1 only). */
+  lock?: LockState;
+}

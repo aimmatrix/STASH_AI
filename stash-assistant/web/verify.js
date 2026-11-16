@@ -6,7 +6,7 @@
   var token = (location.pathname.split('/')[2] || '');
   var go = document.getElementById('go');
   var lead = document.getElementById('lead');
-  var MSGS = ['msg-done', 'msg-failed', 'msg-nosupport', 'msg-unavailable', 'msg-full', 'msg-error', 'msg-dead', 'msg-busy'];
+  var MSGS = ['msg-done', 'msg-tip-whatsapp', 'msg-tip-imessage', 'msg-failed', 'msg-nosupport', 'msg-unavailable', 'msg-full', 'msg-error', 'msg-dead', 'msg-busy'];
 
   function show(id) {
     for (var i = 0; i < MSGS.length; i++) {
@@ -123,7 +123,8 @@
         return post('/result', answer).then(function (res) {
           if (res.status === 404) return finish('msg-dead');
           if (res.status === 429) return retry('msg-busy');
-          if (res.body.ok === true) return finish('msg-done');
+          // S4.2: Face ID added from an "add" link: the one tip line for their app instead of the plain done line.
+          if (res.body.ok === true) return finish(res.body.tip === 'imessage' ? 'msg-tip-imessage' : res.body.tip === 'whatsapp' ? 'msg-tip-whatsapp' : 'msg-done');
           if (res.body.error === 'server') return finish('msg-error');
           return retry('msg-failed');
         });
