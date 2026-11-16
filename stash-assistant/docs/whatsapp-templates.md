@@ -420,6 +420,34 @@ variables: there is nothing in them to fill.
 - **Env:** `WA_TEMPLATE_HIDDEN_UPDATE_EN_GB`, `WA_TEMPLATE_HIDDEN_UPDATE_EN`
 - **Sent by:** `scheduler.ts send`, `brain/events.ts afterNewTxns`, `brain/urgent.ts sendUrgent` (private mode only), `lock/hiddenForm.ts hiddenTemplateFor`.
 
+### Security run messages that need no template (replies inside the window)
+
+Checked 16 Nov 2026 (security run S7.1). The hidden-form templates above (S4.4) are the only security-run messages that can go outside
+the window. Everything below is a reply to the person's own action: a text they just sent, or a check they just passed on a verify page
+that was opened from a link sent in reply to their text (a verify link lives 10 minutes, so the window is open). They go as free text,
+kind `reply` (a bank added: `bank_linked`; a bank removed: `reply` or `link`), and need no template or approval. If the window has
+somehow closed, they follow the usual rule for their kind (not sent, `no_window`); nothing is retried.
+
+- **Sensitive-change notices** (S6.4, `PASSKEY_ENABLED=1`; `src/copy/security.ts`, sent by `src/lock/hooks.ts`, `src/lock/export.ts`,
+  `src/server/linkRoutes.ts`):
+  - `Face ID was added to your Stash. Not you? Reply HELP.`
+  - `Face ID was removed from your Stash. Not you? Reply HELP.` (when private mode was on too: `Face ID was removed and private mode is off. Not you? Reply HELP.`)
+  - `Your payback details were changed. Not you? Reply HELP.` (after a Face ID check)
+  - `Private mode is on. Not you? Reply HELP.` / `Private mode is off. Not you? Reply HELP.`
+  - `A copy of your data was downloaded. Not you? Reply HELP.`
+  - `Thanks, you're confirmed. Not you? Reply HELP.` (a quiet number proved itself, S4.5; also with `DORMANT_GUARD=1`)
+  - A bank added or removed (`MULTI_BANK_ENABLED=1`): the existing confirmation gains a last line `Not you? Reply HELP.` on the same
+    message, never a second message. The first link at sign-up and a re-link get no notice (owner question).
+- **The payback hold line** (S4.3, without Face ID): `Your payback details were changed. They switch over at {time}. Not you? Reply UNDO CHANGE.`
+  (with `, or now if you confirm it's you: {link}` when a link can be made). Said at once, in reply to the person confirming new details.
+  Nothing is sent when the hold ends.
+- **Verify-link lines** (S4.2 to S4.5, S6.1): `Here's your link to add Face ID: {link}`, `To remove Face ID, confirm it's you: {link}`,
+  `To change your payback details, confirm it's you: {link}`, `To turn on private mode, confirm it's you: {link}`, `To turn off private
+  mode, confirm it's you: {link}`, `That's private. See it here: {link}`, `To get a copy of your data, confirm it's you: {link}`, and the
+  only line a quiet number gets: `It's been a while. Confirm it's you to carry on: {link}`. Replies only.
+- **Safety answers, the secret line and the scam line** (S6.2, S2.2, S6.3): fixed replies, or one line added to a reply. Replies only.
+- **Private mode release**: the held message is sent as the reply to the person's next text (within 12 hours). Reply only.
+
 ### Run 9 messages that need no template (replies inside the window)
 
 These are new in run 9 but are only ever replies to the person's own text, so they go inside the 24-hour window as free text and

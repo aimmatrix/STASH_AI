@@ -6,3 +6,17 @@
 
 | Phase | Task | Commit | Gates | Review | Notes |
 |---|---|---|---|---|---|
+| S1 | S1.1-S1.4 read-only banks, live-credential refusal, isolation sweep, Auth only with splits | f3df616a | not recorded | before review | sweep found 2 leaks, fixed in 49bfe828 |
+| S2 | S2.1-S2.2 provider guard, model choke point, secret guard; price-book and token-link leak fixes | 49bfe828 | not recorded | before review | no single choke point existed: 3 adapters now call assertModelSafe |
+| S3 | S3.0-S3.4 retention report, record retention, sealed side files | 57d5871b | not recorded | before review | shape: blank words, keep entries; bank rows only when figures are identical |
+| S2 | S2.2 rework: secret detection gaps, never drop a spend, skip blanked thread entries | 259d72e5 | not recorded | review round 1 fix | loose vs unambiguous secrets |
+| S4 | S4.1 passkeys (node:crypto) and the verify page | 19ba95e5 | not recorded | before review | owner decision D1 |
+| S4/S5 | S4.2, S4.3, S4.5 Face ID at risky moments, payee hold, quiet numbers; S5.1 rekey, S5.2 lockdown, S5.3 headers, S5.4 counters | 30ae7cc0 | not recorded | before review | linkRoutes records lock.bankProvedAt; no Plaid script on the link page |
+| S4/S5 | S4.4 private mode; S5.3 link-page headers; dormant failure counter | b73fd3dc | not recorded | before review | hidden-form templates drafted |
+| S6 | S6.1-S6.4 data view and export, safety answers, scam line, change notices | 702d7831 | not recorded | before review | |
+| S6 | S6.2 'take my money' is not a money-movement question | 957641f9 | not recorded | review fix | |
+| S4 | review: step-up before a second passkey, forget-then-replace is a change, dormant re-link must be a held account, fresh start never removes a billed record | 6f59b16f | not recorded | review fix | |
+| S7 | S7.1 documents, S7.2 claims test | (uncommitted) | tsc 0; 7 specs 467 passed | pending S7.3 | numbered questions 192-218 |
+
+Gates per commit were not recorded in this file; the full gates (vitest, e2e with `out/` compared, eval:plan) are the
+orchestrator's at S7.3. npm audit (S5.5): 3 moderate via `@fastify/static` 10.1.6, not bumped (owner question 209).

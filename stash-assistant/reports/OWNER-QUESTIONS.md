@@ -220,3 +220,7 @@ Every open question, once. The numbers are stable because other files cite them:
 191. R8 18.1: What should billing and the free week do while a person's bank link is broken? Listed only if the code does nothing about it; check `reports/PHASE-18.md` before asking.
 
 That is 106 open questions: 59 from before Phase 8 (58 from the reports and one found while writing this file, number 68), 30 from Phase 8 (73 to 107, less 82, 85, 86, 105 and 106), 2 from the final review (108 and 110), 7 from building the owner's decisions of 11 Nov 2026 (111 to 117) and 8 added by run 8 (184 to 191). All 66 of run 7's questions (118 to 183) were answered on 12 Nov 2026, 40 by the owner and 26 by the orchestrator on the owner's "do what makes sense"; they keep their lines, each marked **Answered**, and are not counted as open. Ten questions (69, 70, 71, 72, 82, 85, 86, 105, 106 and 109) were settled by the owner on 11 Nov 2026, nine from before Phase 8 (2, 43, 46, 48, 49, 51, 53, 66 and 67) were dropped as settled by the owner's earlier answers, and eleven earlier ones before that (section 14.5).
+
+## Security run (16 Nov 2026)
+
+Questions 192 to 218 are in `PLAN.md` section 14.1 ("Security run"), from `docs/stash-assistant/SECURITY-BUILD-BRIEF.md` section 5 and the run's builders and reviewers.

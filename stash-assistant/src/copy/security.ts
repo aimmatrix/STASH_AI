@@ -119,7 +119,7 @@ export const EXPORT_PAGE_LIMIT = "You've had a copy of your data twice today. Tr
 export const SAFETY_MOVE_MONEY = "No. I can only read your bank, never move money. Your bank's own consent screen says the same.";
 export const SAFETY_DATA_SAFE = "Only you. It's encrypted, never sold, and you can delete it any time by texting DELETE MY DATA.";
 /** Sent only while it is true (brain/safetyTurn.ts trainingLineTrue): PROVIDER_GUARD=1 and every callable provider confirmed. */
-export const SAFETY_AI_TRAINING = "No. Your messages and bank data aren't used to train AI.";
+export const SAFETY_AI_TRAINING = "No. We don't use your messages or bank data to train AI, and the AI service we use doesn't either.";
 export const SAFETY_REALLY_STASH = "Yes, this is Stash. I'll never ask for a card number, password, PIN or code, and never ask you to move money.";
 
 // ---- S6.3 the scam warning (SCAM_GUARD_ENABLED=1): one line added to the normal reply, at most SCAM_LINE_PER_DAY a day. ----

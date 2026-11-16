@@ -26,6 +26,8 @@ Sections:
 13. What is measured
 14. What is still open
 15. Current features (run 7 and run 8)
+16. Run 10: photos with context, Plaid transfers, follow-ups
+17. Security run: switches, constants and the order to turn them on
 
 ---
 
@@ -625,6 +627,7 @@ The bank link is ended at the provider first (best effort; if it fails, the conf
 - **Rate limits** (`src/server/rateLimit.ts`; per process, reset on restart): sign-up (public and admin) 10 an hour per address and 3 an hour per phone; waitlist 10 an hour per address and 5 an hour per phone; inbound 30 a minute per sender (dropped with no reply); the one-line answer to a number that is not let in 1 a day per number and 500 a day in all (`DOOR_LINE_PER_PHONE`, `DOOR_LINES_PER_DAY`; with `*` this is in memory); admin wrong secrets 10 a minute per address. Behind a proxy, `TRUST_PROXY` is a hop count (1 to 5; `true` = 1; anything else = none) so the limits see the caller's real address and a forged `X-Forwarded-For` cannot dodge them.
 - **Logs** (`src/log.ts`). Every line is one JSON object `{time, level, area, user?, msg}` on stdout. Phone numbers, emails, link and pay tokens, keys and `Bearer` headers are masked; phone-built user ids are masked (`u_•••123`) and random ids are shown as they are (they mean nothing without the database); error lines carry the error name, code or HTTP status only, never Stripe's own text, session ids, amounts, message bodies, model replies, bank descriptions or tokens. A line is capped at `LINE_MAX` (300). The `LLM_PROVIDERS` warning echoes only plain names of up to 20 characters. A live server never writes `out/guard.log`.
 - **Other.** Mono never falls back to "the newest account of any customer" when the customer id is missing. The request body limit is 256 KB.
+- **Security run additions (16 Nov 2026; section 17 has every switch).** Always on: every bank adapter refuses, before any network call, a path, product or scope that is not on its read-only allow-list (`PLAID_ALLOWED_PATHS`, `PLAID_ALLOWED_PRODUCTS`, `TRUELAYER_ALLOWED_SCOPES`, `MONO_ALLOWED_ENDPOINTS`); Plaid's Auth (account number and sort code) is asked for only with `SPLIT_ENABLED=1`; `SIMULATOR=1` beside any live setting (`PLAID_ENV` or `TRUELAYER_ENV` not sandbox, a Stripe or Mono key that is not a test key) refuses to start (`src/server/liveGuard.ts`); every model request passes one choke point that masks token links, secrets, account-like numbers and dotted sort codes (`src/brain/modelSafe.ts`); every HTML page gets one header set (`src/server/pageHeaders.ts`: `no-store`, `noindex, nofollow`, `nosniff`, a per-page CSP with `frame-ancestors 'none'`, HSTS on https, `no-referrer` on token pages). With `PASSKEY_ENABLED=1`: `/verify/<token>` (128-bit, single use, `VERIFY_LINK_TTL_MS` 10 minutes, dead after `VERIFY_MAX_FAILS` 5 failed checks, one identical 404 for every dead token, JSON POSTs same-origin only, `VERIFY_PAGE_PER_IP` 30 a minute per address). Emergency tools (CLI, do nothing until run): `npm run lockdown` and `npm run rekey` (`docs/security-runbook.md`). With `SECURITY_WATCH_ENABLED=1`: in-memory counters, operator lines with fixed words and counts, and plain counts under `security` in `/api/health`.
 
 ---
 
@@ -910,7 +913,42 @@ Every open question, once. The numbers are stable because other files cite them:
 182. R7 13.1: Screenshots add only today's and yesterday's rows (yesterday when it is a counted day). Allow earlier counted days of this week?
 183. R7 13.1: A typed log of the same amount within 3 days that names no shop leaves a screenshot row out as "may already be counted", so a real second spend can be lost unless typed. Ask instead?
 
-That is 164 open questions: 59 from before Phase 8 (58 from the reports and one found while writing this file, number 68), 30 from Phase 8 (73 to 107, less 82, 85, 86, 105 and 106), 2 from the final review (108 and 110), 7 from building the owner's decisions of 11 Nov 2026 (111 to 117) and 66 from run 7 (118 to 183). Ten questions (69, 70, 71, 72, 82, 85, 86, 105, 106 and 109) were settled by the owner on 11 Nov 2026, nine from before Phase 8 (2, 43, 46, 48, 49, 51, 53, 66 and 67) were dropped as settled by the owner's earlier answers, and eleven earlier ones before that (section 14.5).
+**Security run (16 Nov 2026).** Numbered from 192: 184 to 191 are already used in `reports/OWNER-QUESTIONS.md` (run 8). Brief: `docs/stash-assistant/SECURITY-BUILD-BRIEF.md` section 5 (letters in brackets). The default is what is built.
+
+192. S A1: Parallel's standard terms let it train on search words that are not linked to a person. Keep search with honest wording ("your messages and bank data are never used to train AI"), or hold search until Parallel signs a no-training agreement? Default: keep, with that wording.
+193. S A2: Which providers go on `CONFIRMED_PROVIDERS`? The brief's default is `xai` only (`parallel` only after 192). In code the list is EMPTY until you set it: with `PROVIDER_GUARD=1` and nothing set, no model and no search is called (replies come from rules and templates). Set `CONFIRMED_PROVIDERS=xai` before turning the guard on.
+194. S B1: Move the keys to a key service later? Needs a cloud account and one approved dependency. Default: not built.
+195. S B2: Where do off-server backups go? Today they stay on the server's disk for 30 days unless copied by hand. Default: unchanged; the runbook says to copy them.
+196. S C1: The wording of the safety replies (S6.2), the scam line (S6.3), the change notices (S6.4), the Face ID, private-mode and quiet-number lines (`src/copy/security.ts`). Default: the brief's wording.
+197. S D2: A quiet number with no Face ID and no bank is offered a fresh start, and YES removes the old record. Built: the YES must come within 10 minutes (`DORMANT_FRESH_START_MS`), and the offer is never made to anyone with billing (a payment on file, a subscription record or founder months: they get "try again later" and the record is kept). Right?
+198. S D3: Add an email sender so notices also go to a second channel? Default: no.
+199. S D4: Pay for SIM-swap checks on quiet numbers? Default: no.
+200. S D5: Is the risky list right (`RISKY_ACTIONS`: replacing payback details, export, removing Face ID, private mode off, a quiet number coming back)? Balances stay in chat unless the person turns private mode on. Default: yes.
+201. S D6: The "Protect your account with Face ID" button on the bank-link page, with "Not now". Right place and wording? Default: yes.
+202. S D7 (deferred by the owner, not open): the final web address must be settled before `WAITLIST_MODE` is turned off, because passkeys are tied to it (`docs/security-runbook.md` section 10). Built and tested on the demo address with `PASSKEY_ALLOW_TEMP_DOMAIN=1`; the refusal on temporary addresses stays.
+203. S E1: Keeping times: message words 30 days, bank rows 400 days, lapsed people 90 days (`MESSAGE_TEXT_KEEP_DAYS`, `BANK_ROW_KEEP_DAYS`, `LAPSED_DELETE_DAYS`). Confirm each.
+204. S E2: Should `STOP_BANK_ENABLED` become the only behaviour (a stopped person's bank is never read)? Default: left as a switch.
+205. S4.5: Plaid and TrueLayer may give the same bank account a new id after a new consent, so a quiet number proving itself by signing in to its bank again can stay quiet (the safe direction: refused, nothing shown). Accept the same sort code and account number as proof? Default: no, the account id must match one the record holds.
+206. S2.2: A secret and a spend in one message ("pin is 4821, spent 12 on lunch") gets two lines: the fixed "don't send me that" line and the spend reply. The spend is still logged. Right?
+207. S2.2: "code" followed by digits counts as a secret, so a voucher or discount code typed with its number gets the fixed line and is not kept. Right? (Fail-safe direction.)
+208. S2.2: A receipt line with an unknown capitalised word (which might be a person's name) is not shared to the price book, so fewer shared prices. Right?
+209. S5.5: `npm audit --omit=dev` shows 3 moderate findings through `@fastify/static` 10.1.6 (glob GHSA-3g3m-2fjr-6pw4, minimatch GHSA-g3hv-75wg-m249). 10.1.11 clears them. Not bumped (no version bumps in this run). Bump?
+210. S5.3: `WAITLIST_NOINDEX` (true) hides the waitlist page from search engines, as the brief puts `noindex` on every page. The waitlist page is the public landing page: should search engines see it? Default: hidden.
+211. S1.3: With `SIMULATOR=1`, every bank and Stripe value must be a sandbox or test value or the server refuses to start. The Railway demo must keep sandbox/test values (it does today). OK?
+212. S6.4: The first bank link at sign-up and a re-link get no change notice (only a second bank added or a bank removed, with `MULTI_BANK_ENABLED=1`). Add one?
+213. S6.3: Scam line false alarms, accepted by default: "I moved my savings to a secure account at Monzo", "my nan asked me to buy gift cards for the grandkids", "the amazon driver asked for my code", "my bank told me to move my money into a fixed saver", "the police called about the burglary and I need to pay for a new lock" all get the line. Ordinary sentences with the words alone ("I keep my savings in a safe account", "I bought a gift card", "the shop asked for my discount code") do not. Narrow any pattern?
+214. S6.1: `EXPORTS_PER_DAY` is 2 in a rolling 24 hours, counted at the ask and again at delivery. Right?
+215. S4.3/S6.1: The export fallback for phones without passkeys (the bank re-link step, or the single-use link alone when no bank is linked) is not built: without Face ID there is no export. Build it?
+216. Pre-existing bug, not fixed in this run: "show my transactions" throws in `spendListReply` (`src/brain/openChat.ts` near line 482, it destructures a null). It fails the same way at the base (44ac324c). Fix in a later run?
+217. S5.4: Alert thresholds: `PASSKEY_ALERT_PER_HOUR` 20 failed Face ID checks across everyone, `DORMANT_FAIL_ALERT` 5 per quiet number, `WEBHOOK_SIG_ALERT_PER_HOUR` 20, `DEAD_TOKEN_ALERT_PER_ADDRESS` 30. Right?
+218. S7.1 (found writing the runbook): there is no support tool on the live server. A person who lost Face ID while private mode is on can only "delete my data" and start again; a quiet number whose bank gives a new account id and who has billing can never prove itself. Build a support reset (owner-run, logged)? Default: not built.
+219. S2.3 (provider terms read 16 Nov 2026): xAI's data processing addendum says personal data may only be sent through its zero-data-retention API. Is ZDR switched on for our xAI team? If not, either switch it on before real people, or the "xAI keeps 30 days" wording stays and we are outside xAI's DPA. Default: wording unchanged, flagged in docs/privacy-additions.md.
+220. S2.3: Plaid's own end-user policy lists training AI systems and Plaid acts as an independent controller. The training promise is therefore worded "we never use your messages or bank data to train AI, and the AI service we send them to does not either" (not "nobody does"). Ask Plaid in the contract for a no-training term? Default: honest wording, no contract change.
+221. S2.3: LoopMessage publishes no training statement and no self-serve DPA (US hosting). Ask LoopMessage for a DPA before iMessage goes to real people? Default: yes, an owner action.
+
+The security run adds 27 questions (192 to 218), of which 202 is a deferred decision, not an open one.
+
+Up to number 183, that is 164 open questions: 59 from before Phase 8 (58 from the reports and one found while writing this file, number 68), 30 from Phase 8 (73 to 107, less 82, 85, 86, 105 and 106), 2 from the final review (108 and 110), 7 from building the owner's decisions of 11 Nov 2026 (111 to 117) and 66 from run 7 (118 to 183). Ten questions (69, 70, 71, 72, 82, 85, 86, 105, 106 and 109) were settled by the owner on 11 Nov 2026, nine from before Phase 8 (2, 43, 46, 48, 49, 51, 53, 66 and 67) were dropped as settled by the owner's earlier answers, and eleven earlier ones before that (section 14.5).
 
 ### 14.2 Not verified against the real providers
 
@@ -1118,3 +1156,78 @@ Brief: `docs/stash-assistant/BUILD-LOOP-RESUME-7.md` (main checkout). Every new 
 
 ### 16.3 Always-on split fix
 A payment the engine reads as the person's own (savings words, an own pair, a card payoff waiting, a remembered "my own account") is never offered as a split's payment.
+
+## 17. Security run (16 Nov 2026): switches, constants and the order to turn them on
+
+Brief: `docs/stash-assistant/SECURITY-BUILD-BRIEF.md` (main checkout). Branch `feat/assistant-security` from 44ac324c. Every new behaviour is off unless its switch is exactly `'1'`; with every switch off, replies and `out/` are as at the base. Owner documents: `docs/security-page.md` (public page, draft, every claim tied to a test by `test/securityClaims.spec.ts`), `docs/security-runbook.md`, `docs/privacy-additions.md` ("Security run additions"). Reports: `reports/SECURITY-PHASE-1.md` to `SECURITY-PHASE-7.md`, `reports/SECURITY-STATE.md`.
+
+### 17.1 Always on (no switch)
+| What | Where | Test that pins it |
+|---|---|---|
+| Read-only banks: a Plaid path, a Plaid product, a TrueLayer scope or address, a Mono endpoint or scope not on its allow-list is refused before any network call; a static scan finds no payment URL in `src/` | `src/bank/plaid.ts` `PLAID_ALLOWED_PATHS`, `PLAID_ALLOWED_PRODUCTS`; `src/bank/truelayer.ts` `TRUELAYER_ALLOWED_SCOPES`; `src/bank/mono.ts` `MONO_ALLOWED_ENDPOINTS`, `MONO_ALLOWED_SCOPES` | `test/readOnlyBank.spec.ts` |
+| Plaid's Auth (account number, sort code) only with `SPLIT_ENABLED=1` (follows that switch) | `src/bank/plaid.ts` `plaidAsksForAuth` | `test/readOnlyBank.spec.ts`, `test/run8Plaid.spec.ts` |
+| `SIMULATOR=1` beside a live setting refuses to start (Plaid or TrueLayer not sandbox, a Stripe or Mono key that is not a test key; unsure = live) | `src/server/liveGuard.ts` | `test/simulatorLiveGuard.spec.ts` |
+| Isolation sweep: person A never sees person B on any reply, route, log, event, model or Parallel payload, or shared table | `test/helpers/sweep.ts` | `test/isolationSweep.spec.ts` |
+| One choke point for every model request: token links, secrets, account-like numbers and dotted sort codes masked | `src/brain/modelSafe.ts` `assertModelSafe` | `test/modelSafe.spec.ts` |
+| A receipt line that names a person is not shared to the price book; Stash token links never reach a model | `src/prices/book.ts`, `src/brain/prompt.ts` | `test/priceBookNames.spec.ts`, `test/isolationSweep.spec.ts` |
+| Page headers on every HTML page (`no-store`, `noindex`, `nosniff`, per-page CSP, `frame-ancestors 'none'`, HSTS on https, `no-referrer` on token pages); `WAITLIST_NOINDEX` true (question 210) | `src/server/pageHeaders.ts` | `test/pageHeaders.spec.ts` (every page `noindex, nofollow`) |
+| `npm run retention:report` (read-only, counts only) | `scripts/retention-report.ts` | `test/retentionReport.spec.ts` |
+| `npm run rekey -- <db>` (server stopped; backup first; one transaction; `STORE_KEY_NEXT`, `BANK_TOKEN_KEY_NEXT`, `ANALYTICS_KEY_NEXT`) | `src/store/rekey.ts`, `scripts/rekey.ts` | `test/rekey.spec.ts` |
+| `npm run lockdown -- <db> [--yes] [--notify]` (dry run without `--yes`; `LOCKDOWN_REVOKE_TIMEOUT_MS` 15 s per provider call, `LOCKDOWN_CONCURRENCY` 4) | `src/server/lockdown.ts`, `scripts/lockdown.ts` | `test/lockdownCli.spec.ts` |
+| The public claims and their guards | `docs/security-page.md` | `test/securityClaims.spec.ts` |
+
+### 17.2 Switches and constants
+| Switch / constant | Default | What it does | Test that pins it |
+|---|---|---|---|
+| `PROVIDER_GUARD` | off | Only providers on `CONFIRMED_PROVIDERS` are called; a keyed one not on it is left out (text and vision), one start-up line names it. | `test/providerGuard.spec.ts` |
+| `CONFIRMED_PROVIDERS` | empty (= none) | Comma list from `claude`, `openai`, `gemini`, `xai`, `parallel` (`GUARDED_PROVIDERS`). Unreadable or empty with the guard on: nothing confirmed. | `test/providerGuard.spec.ts` |
+| `SECRET_GUARD_ENABLED` | off | A card number, CVV, PIN, password or one-time code typed in chat becomes `[private details removed]` in the inbox, gets one fixed line, never logged; a spend beside it is still logged. | `test/secretTurn.spec.ts` |
+| `RECORD_RETENTION` | off | Daily (`RECORD_RETENTION_EVERY_MS` 24 h): blanks old message words, removes old bank rows (never one that changes a figure), removes lapsed records after revoking their banks. | `test/recordRetention.spec.ts` |
+| `MESSAGE_TEXT_KEEP_DAYS` | 30 (min 2) | Message words kept this long; the entry (id, time, kind) stays. | `test/recordRetention.spec.ts` |
+| `BANK_ROW_KEEP_DAYS` | 400 (min 366) | Bank rows kept this long; quarterly, termly and yearly bill and pay rows kept. | `test/recordRetention.spec.ts` |
+| `LAPSED_DELETE_DAYS` | 90 (min 30) | Silence after which a non-customer (free week ended unpaid, subscription ended, STOP) is removed; paying, free-week, founder or unsure records are kept. | `test/recordRetention.spec.ts`, `test/retentionReport.spec.ts` |
+| `SEAL_SIDE_FILES` | off | Seals `data/waitlist.json`, `data/early-access-buyers.csv`, `data/waitlist-unreached.csv` with `STORE_KEY`, mode 600, plain copies kept as `*.migrated` (`SIDE_MIGRATED_SUFFIX`). The category library holds no personal data and is left alone. | `test/sealedSideFiles.spec.ts` |
+| `PASSKEY_ENABLED` | off | Face ID (WebAuthn passkeys, `node:crypto` only) at the risky moments (`RISKY_ACTIONS`), the `/verify` page, the bank-page offer, "add/remove face id", the payback hold, private mode, the S6.4 notices. | `test/passkey.spec.ts`, `test/verifyRoutes.spec.ts`, `test/securityS4.spec.ts`, `test/privateMode.spec.ts` |
+| `PASSKEY_RP_ID` | unset (= host of `PUBLIC_BASE_URL`) | The rp id passkeys are tied to. | `test/passkey.spec.ts` |
+| `PASSKEY_ALLOW_TEMP_DOMAIN` | off | Lets a passkey be added on a temporary address (not https, `localhost`, `*.up.railway.app`). Demo and tests only. | `test/passkey.spec.ts`, `test/verifyRoutes.spec.ts` |
+| `PASSKEY_CHALLENGE_TTL_MS` | 5 min (code) | A challenge's life; single use. | `test/passkey.spec.ts` |
+| `VERIFY_LINK_TTL_MS` / `VERIFY_MAX_FAILS` | 10 min / 5 (code) | A verify link's life; failed checks before it dies. | `test/verifyRoutes.spec.ts` |
+| `VERIFY_LINKS_MAX` | 5 (code) | Live verify links per person; a new one past it drops the oldest. | not pinned by name |
+| `PASSKEYS_MAX` | 5 (code) | Passkeys per person. | `test/passkey.spec.ts` |
+| `PASSKEY_ALGS` | ES256 (-7), RS256 (-257) (code) | The only algorithms accepted. | `test/passkey.spec.ts` (refuses -8, -35 and a key that is not the algorithm it claims) |
+| `PAYEE_CHANGE_HOLD_MS` | 12 h (code) | Without a Face ID check, new payback details wait this long; split pages show the old ones; UNDO CHANGE discards. | `test/securityS4.spec.ts` |
+| `LOCKED_TOPICS` | balance, payments, income, payee_details, bank_list (code) | Private mode: these go behind a verify link. | `test/privateMode.spec.ts` |
+| `HIDDEN_REPLY_WINDOW_MS` | 12 h (code) | Private mode: the next text within this window releases the held message. | `test/privateMode.spec.ts` |
+| `PRIVATE_HELD_MAX` / `REVEAL_LINKS_MAX` | 5 / 3 (code) | Most held messages; most live reveal links (so a burst of locked questions never pushes out a risky action's link). | not pinned by name |
+| `DORMANT_GUARD` | off | A number with no text, bank sign-in or Face ID check for `DORMANT_DAYS` gets only the verify line; proactive messages in the hidden form. | `test/securityS4.spec.ts`, `test/isolationSweep.spec.ts` |
+| `DORMANT_DAYS` | 90 days (code) | Quiet days before dormant (day 89 normal, day 91 dormant). | `test/securityS4.spec.ts` |
+| `DORMANT_FRESH_START_MS` | 10 min (code) | How long the fresh-start YES is awaited. | `test/securityS4.spec.ts` (the offer and YES; the 10 minutes not by name) |
+| `SECURITY_WATCH_ENABLED` | off | In-memory counters, one operator line an hour per kind, plain counts in `/api/health`. | `test/securityCounters.spec.ts` |
+| `PASSKEY_ALERT_PER_HOUR` | 20 (1 to 100000) | Failed Face ID checks across everyone in an hour before the line. | `test/securityCounters.spec.ts` |
+| `DORMANT_FAIL_ALERT` | 5 (1 to 100000) | Failed verifies on one quiet number before the line. | `test/securityCounters.spec.ts` |
+| `WEBHOOK_SIG_ALERT_PER_HOUR` / `DEAD_TOKEN_ALERT_PER_ADDRESS` | 20 / 30 (code) | Bad webhook signatures an hour; dead-link hits per address an hour (kept equal to the page limiters). | `test/securityCounters.spec.ts` |
+| `MAX_WATCHED_KEYS` | 10,000 (code) | Memory bound for the per-address and per-number tables. | not pinned by name |
+| `DATA_VIEW_ENABLED` | off | "what data do you have" (counts and dates only) and "export my data" (a risky action; one JSON download from an allow-list, scrubbed). The export also needs `PASSKEY_ENABLED=1`. | `test/dataView.spec.ts`, `test/isolationSweep.spec.ts` |
+| `EXPORTS_PER_DAY` | 2, rolling 24 h (code) | Counted at the ask and again at delivery. | `test/dataView.spec.ts` |
+| `SAFETY_ANSWERS_ENABLED` | off | Fixed answers to four safety questions (whole message); the AI-training answer only while `PROVIDER_GUARD=1` and every keyed provider is confirmed. | `test/safetyAnswers.spec.ts` |
+| `SCAM_GUARD_ENABLED` | off | One warning line added to the reply for a well-known scam shape (`SCAM_PATTERNS`), at most `SCAM_LINE_PER_DAY` (1) a day. | `test/scamGuard.spec.ts` |
+| `STORE_KEY_NEXT` / `BANK_TOKEN_KEY_NEXT` / `ANALYTICS_KEY_NEXT` | unset | Read by `npm run rekey` only. | `test/rekey.spec.ts` |
+| `WA_TEMPLATE_HIDDEN_*` | unset | The four hidden-form templates (private mode and quiet numbers outside the window); unset = not sent (`no_template`). | `test/whatsappWindow.spec.ts` |
+
+### 17.3 The order to turn them on
+One at a time, each after a backup and a day of watching the log (`docs/security-runbook.md` section 11):
+1. `PROVIDER_GUARD`, with `CONFIRMED_PROVIDERS` set first (question 193)
+2. `SECRET_GUARD_ENABLED`
+3. `SECURITY_WATCH_ENABLED`
+4. `PASSKEY_ENABLED`, after the final web address is settled (question 202)
+5. `DORMANT_GUARD`
+6. `DATA_VIEW_ENABLED`
+7. `SAFETY_ANSWERS_ENABLED`
+8. `SCAM_GUARD_ENABLED`
+9. `SEAL_SIDE_FILES`
+10. `RECORD_RETENTION`, last, after `npm run retention:report` and a backup
+
+This is the brief's order (S7.3: `PROVIDER_GUARD`, `PASSKEY_ENABLED`, `DORMANT_GUARD`, `DATA_VIEW_ENABLED`, `SCAM_GUARD_ENABLED`, `RECORD_RETENTION` last) with the switches it does not name placed by what the code needs: `SECRET_GUARD_ENABLED` and `SECURITY_WATCH_ENABLED` are invisible and depend on nothing, so they go early, and the watch then counts failed Face ID checks from the first day `PASSKEY_ENABLED` is on; `DATA_VIEW_ENABLED`'s export needs `PASSKEY_ENABLED`; `SAFETY_ANSWERS_ENABLED`'s AI answer needs `PROVIDER_GUARD`; `SEAL_SIDE_FILES` changes files on disk and goes just before retention.
+
+### 17.4 Accepted limits (said on the security page)
+Chat is not end-to-end encrypted to us (Twilio and Meta, or LoopMessage, carry it; the server reads it; the model sees what is sent). Delivered messages stay on the phone. The store loads everyone into memory, so a break-in to the running server can read live data. Face ID does not stop someone who knows the phone's passcode. With private mode off, figures already sent can be read by anyone who opens the chat.

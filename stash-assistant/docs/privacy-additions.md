@@ -162,3 +162,53 @@ Provider terms (checked 15 Nov 2026 by the orchestrator; owner answers 15 Nov 20
 
 **Bank transfers read through Plaid.** When your bank is linked through Plaid, we read the name of the person or company a payment went to or came from, if your bank gives it, to tell your own transfers from spending and to match money a friend pays back. We never send these names to our AI model provider.
 *(Code note: `src/brain/topicTurn.ts`, `TOPIC_KEEP_MS`; `src/bank/plaid.ts` `plaidCounterparty`; `src/brain/context.ts` `namesToRedact`; `src/brain/openChat.ts` `ownLine`; `src/server/inbound.ts` photo wait.)*
+
+## Security run additions (draft)
+
+*Written 16 Nov 2026 from the security run's code (branch `feat/assistant-security`). Each part names the switch it depends on; with the switch off, that part does not apply and stays out of the live policy. No security-run switch is on today.*
+
+**Face ID sign-in (only when `PASSKEY_ENABLED=1`).** At a few risky moments (changing the bank details your friends use to pay you back, getting a copy of your data, removing Face ID, turning private mode off, and coming back after your number has been quiet for a long time) we ask you to confirm it's you with Face ID or your fingerprint. Your phone does the check. We never see your face or your fingerprint. We keep only a public key that your phone made for Stash, an ID for it, a counter and the day you added it, inside your encrypted record. A public key cannot be used to sign in to anything. The name your phone shows for it is "Stash"; nothing personal. Removing Face ID deletes them; "delete my data" deletes them with everything else.
+
+**When you change payback details without Face ID (only when `PASSKEY_ENABLED=1`).** The new details wait 12 hours before your friends' request pages show them, so you can reply UNDO CHANGE if it wasn't you. We keep both sets during those 12 hours.
+
+**Notices when something changes (only when `PASSKEY_ENABLED=1`).** When Face ID is added or removed, your payback details change, private mode is turned on or off, a copy of your data is downloaded, a second bank is added or a bank is removed (with `MULTI_BANK_ENABLED=1`), or you confirm it's you after a quiet spell, we send you one line at once. It is a reply to what you just did, not a marketing message.
+
+**Private mode (opt-in; only when `PASSKEY_ENABLED=1`).** If you text PRIVATE MODE ON, your balance, single payments, pay, stored payback details and list of banks are shown only on a page after a Face ID check. Our daily messages then say only that an update is ready; the full message waits in your encrypted record and is sent when you next reply (within 12 hours, otherwise it is dropped). The answer behind a private link is kept in your encrypted record only until the link is used or expires (10 minutes).
+
+**A number that went quiet (only when `DORMANT_GUARD=1`).** If we hear nothing from your number and see no bank sign-in or Face ID check for 90 days, we treat the number as possibly passed to someone else. We show nothing until you confirm it's you with Face ID or by signing in to your bank. If neither is possible and you have nothing billed with us, we can start you fresh after you reply YES: your old record is deleted.
+
+**How long we keep your own record (only when `RECORD_RETENTION=1`).**
+- The words of your messages: 30 days (`MESSAGE_TEXT_KEEP_DAYS`). After that we keep only that a message was sent, its kind and when, so features like undo keep working. A message still waiting to go out keeps its words until it is sent.
+- Bank payments: 400 days (`BANK_ROW_KEEP_DAYS`). Older ones are deleted, except payments of a bill or income that comes quarterly, termly or yearly, which we keep while they are needed to work out that bill or income. If deleting an old payment would change any figure Stash gives you, we keep it.
+- Lapsed accounts: 90 days (`LAPSED_DELETE_DAYS`). If your free week ended without payment, your subscription ended, or you sent STOP, and we have had no text from you for 90 days, we end your bank connection and delete your record. We never do this while you are paying, in your free week, a founder, or while a payment is going through; if we are unsure, we keep it. If you sent STOP, we keep only your coded opt-out so we never text you again.
+- Until then (and for anything not listed), the rules in section 6 apply.
+
+**Waitlist and early-access lists (only when `SEAL_SIDE_FILES=1`).** The waitlist and early-access lists (phone numbers and emails) are stored encrypted, like your record.
+
+**What data we hold, and a copy (only when `DATA_VIEW_ENABLED=1`; the copy also needs `PASSKEY_ENABLED=1`).** Text WHAT DATA DO YOU HAVE for a short list of the kinds of data we hold and since when (counts and dates, no figures). Text EXPORT MY DATA, confirm it's you with Face ID, and you can download one file (JSON) with your record: your profile, the messages we still hold, your banks and balances, bank payments and logged spends, what you asked us to remember, goals, plan, splits, money-owed notes, receipts and payback details. It leaves out your bank sign-in, every private link and code, your Face ID data and our internal IDs. Up to 2 copies in 24 hours. The file is made when you download it and is not kept or sent anywhere else.
+
+**Card numbers, passwords, PINs and codes typed in chat.** We never ask for them. Whatever the settings, they are hidden before anything reaches our AI model provider. With `SECRET_GUARD_ENABLED=1`, such a message is also replaced in your chat history by "[private details removed]" as soon as it is read, it is never logged, and we reply asking you not to send it. If the same message also logs a spend, the spend is still logged.
+
+**AI providers we have checked (only when `PROVIDER_GUARD=1`).** We only send anything to model and search providers we have checked and listed (`CONFIRMED_PROVIDERS`). A provider with a key but not on the list is never used. `[OWNER: the list today is expected to be xai only; Parallel only after owner question A1.]`
+
+### Outside providers: what each keeps
+
+Checked 16 Nov 2026 from each provider's own public pages (search excerpts; LoopMessage and Mono pages read in full). "Not published" means we could not find it. `[OWNER: …]` marks what only you can confirm.
+
+| Provider | What we send | May it train on it? | How long it keeps it | Data processing agreement | Source |
+|---|---|---|---|---|---|
+| xAI (model, the one we use) | The cleaned chat context, photos when `MEDIA_ENABLED=1` | No, not without our explicit permission | 30 days for abuse checks, then deleted | Part of the Enterprise terms. **Its DPA says personal data may only be sent through the zero-data-retention API.** `[OWNER: confirm ZDR is on for our team, or this is a breach of xAI's terms]` | docs.x.ai/developers/faq/security; x.ai/legal/data-processing-addendum |
+| OpenAI (only if its key is set and confirmed) | Same | No (API data is not used for training unless we opt in) | Up to 30 days of abuse-monitoring logs | Part of the Services Agreement | developers.openai.com/api/docs/guides/your-data; openai.com/policies/services-agreement |
+| Anthropic (only if its key is set and confirmed) | Same | No | Deleted within 30 days (flagged content longer) | Part of the Commercial Terms | anthropic.com/legal/commercial-terms; anthropic.com/legal/data-processing-addendum |
+| Google Gemini (only if its key is set and confirmed) | Same | Unpaid tier: yes, outside the UK/EEA/Switzerland; paid tier: no | Paid tier: 55 days for abuse checks | Paid tier: automatic | ai.google.dev/gemini-api/terms; ai.google.dev/gemini-api/docs/usage-policies |
+| Parallel (search, `SEARCH_ENABLED=1`) | Cleaned product words, a price cap you typed, shop and country | Yes, on standard terms, if not linked to a person | Not published for standard plans (Scale plan offers zero retention) | Must be signed separately; **not signed** | parallel.ai/customer-terms §4; parallel.ai/legal/dpa |
+| Twilio + Meta (WhatsApp) | Message text and your number | Twilio: not stated in standard terms; Meta: no, processor only | Twilio message logs 13 months unless deleted (redaction on request); Meta Cloud API up to 30 days | Automatic for both | help.twilio.com/articles/223181008; developers.facebook.com/docs/whatsapp/cloud-api/overview/data-privacy-and-security |
+| LoopMessage (iMessage) | Message text and your number | Not published | Messages up to 6 months (can be set to 1 day), API logs 14 days; US hosting | Not self-serve `[OWNER: ask for one]` | loopmessage.com/server-privacy; loopmessage.com/helpdesk/data-retention |
+| Plaid (bank link) | You sign in to your bank through Plaid; it reads your accounts and payments for us | Its own end-user policy lists training AI systems; Plaid acts as an independent controller under your consent with it | As long as needed; deleted when the connection is removed, with exceptions | Plaid says it is a controller, not our processor `[OWNER: check the signed contract]` | plaid.com/legal |
+| TrueLayer (bank link, if used) | Same as Plaid | Its end-user terms say it may use data to improve its AI models | Up to 7 years after last use (anti-fraud law) | Included in customer terms | truelayer.com/legal/enduser_tos |
+| Mono (bank link, if used) | Same as Plaid | Only in anonymised form | For the contract, then blocked for the legal period | Annex to the services agreement | mono.co/legal |
+| Stripe (payments) | Your email and subscription; your card goes to Stripe, never to us | Yes, for fraud models and its own AI | As needed for law, fraud and finance | Part of the Services Agreement | stripe.com/legal/dpa; stripe.com/privacy |
+
+What this means for the "not used to train AI" promise: **Stash** never uses your messages or bank data to train AI, and the **AI model provider we send them to** (xAI) does not either. The companies that connect your bank (Plaid) and take payments (Stripe) are under their own terms with you and say they may use data to improve their own systems. The security page says this plainly.
+
+*(Code notes: `src/lock/passkey.ts`, `src/lock/config.ts`; `src/lock/payeeChange.ts` `PAYEE_CHANGE_HOLD_MS`; `src/lock/hooks.ts`, `src/copy/security.ts` notices; `src/lock/privateMode.ts` `LOCKED_TOPICS`, `HIDDEN_REPLY_WINDOW_MS`; `src/lock/dormant.ts` `DORMANT_DAYS`; `src/store/recordRetention.ts`; `src/store/sealedFile.ts`; `src/lock/export.ts` `buildExport`, `EXPORTS_PER_DAY`; `src/brain/secretTurn.ts`, `src/brain/modelSafe.ts`; `src/features.ts` `confirmedProviders`.)*
