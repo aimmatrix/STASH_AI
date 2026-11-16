@@ -36,6 +36,7 @@ describe('featureOn: every run 7 flag is off unless it is exactly "1"', () => {
     expect([...FEATURE_FLAGS]).toEqual([
       'SEARCH_ENABLED', 'MEDIA_ENABLED', 'BASKETS_ENABLED', 'SPLIT_ENABLED', 'CATEGORY_PLAN_ENABLED', 'SCREENSHOT_ENABLED', 'RUNWAY_ENABLED',
       'URGENT_NOTES_ENABLED', 'OWE_ENABLED', 'BANK_REQUIRED', 'OPEN_CHAT_ENABLED', 'PLAN_AUTO_ENABLED', 'TYPING_ENABLED', 'REACTIONS_ENABLED',
+      'BALANCE_ENABLED',
     ]);
   });
 
