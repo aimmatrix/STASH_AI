@@ -86,3 +86,13 @@ describe('transfer questions are answered by code (16 Nov retest)', () => {
     expect(await ask('I paid Jay £20')).toBeNull();
   });
 });
+
+describe('a transfer line shows the bank\'s own words, not the shortened shop name (Terra 16 Nov: "£40 out: Monzo")', () => {
+  it('uses the description first', async () => {
+    const today = '2026-11-16';
+    const txns = [{ id: 'm', date: today, amount: -4000, description: 'MONZO TOPUP OWN ACCOUNT', counterparty: 'Monzo', type: 'transfer_own' }];
+    const snap = { today, plan: { weekStart: today }, analysis: { txns } } as never;
+    const out = (await import('../src/brain/openChat')).transferReply('how much did I move to my own accounts', { txns } as never, snap)!;
+    expect(out).toContain('• £40 out: MONZO TOPUP OWN ACCOUNT');
+  });
+});

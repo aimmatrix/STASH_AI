@@ -452,7 +452,7 @@ export function transferReply(raw: string, state: UserState, snap: Snapshot): st
     : /\blast week\b/.test(t) ? [addDays(snap.plan.weekStart, -7), addDays(snap.plan.weekStart, -1), 'last week']
     : /\b(?:this )?week\b/.test(t) ? [snap.plan.weekStart, today, 'this week'] : [today, today, 'today'];
   const all = (snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns).filter((x) => x.date >= from && x.date <= to);
-  const words = (x: Txn) => (x.counterparty ?? x.description ?? '').replace(/[*_`<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+  const words = (x: Txn) => (x.description || x.counterparty || '').replace(/[*_`<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
   const saving = (x: Txn) => /\b(?:sav(?:er|ings?)?|isa)\b/i.test(`${x.description ?? ''} ${x.counterparty ?? ''}`);
   const line = (x: Txn) => `• ${formatExact(Math.abs(x.amount))} ${x.amount < 0 ? 'out' : 'back in'}: ${words(x)}`;
   if (kind === 'people') {
