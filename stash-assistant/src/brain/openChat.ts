@@ -499,9 +499,11 @@ export function spendListReply(raw: string, state: UserState, snap: Snapshot): s
   // Owner, 15 Nov 2026: the budget reply counts everyday spending only ("£789 of £180"), this list counts everything. Say how they meet.
   const day = snap.day as Snapshot['day'] | undefined;
   const counted = !day ? null : label === 'this week' ? day.spentBeforeToday + day.spentToday : label === 'today' ? day.spentToday : null;
+  // Terra, 16 Nov 2026: the header is the sum of the lines below it, to the penny ("£15.20 spent today", never "£15" over "£15.20 TESCO").
+  // Whole pounds still read "£15" (formatExact). The allowance figures elsewhere keep their rounding.
   const head = counted !== null && counted < total
-    ? `${formatMoney(total)} spent ${label}. ${formatMoney(counted)} of it counts towards ${label === 'today' ? "today's" : "this week's"} amount; the rest is bills and other payments that don't.`
-    : `${formatMoney(total)} spent ${label}, bills included:`;
+    ? `${formatExact(total)} spent ${label}. ${formatExact(counted)} of it counts towards ${label === 'today' ? "today's" : "this week's"} amount; the rest is bills and other payments that don't.`
+    : `${formatExact(total)} spent ${label}, bills included:`;
   return `${head}\n\n${blocks.join('\n\n')}`;
 }
 

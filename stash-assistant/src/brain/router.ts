@@ -497,7 +497,7 @@ function forgetAllReply(c: Ctx, raw: string): string | null {
  * answer off the schema). The client is wrapped, never changed: every other property is the real client's. A photo receiptTurn did
  * not try to read at all (with a model there) is not called unread: only what was actually tried is spoken about.
  */
-function watchVision(deps: Deps, images: readonly VisionImage[]): { deps: Deps; unread: () => PhotoNote | null } {
+function watchVision(deps: Deps, images: readonly VisionImage[]): { deps: Deps; unread: () => PhotoNote | null; other: () => boolean } {
   const llm = deps.llm;
   const seen: { called: boolean; answer: unknown } = { called: false, answer: null };
   // Run 8 review (finding 4): in readImage's order, no usable picture is 'unread'; no model that reads images is 'no_model' (a clearer
@@ -508,7 +508,9 @@ function watchVision(deps: Deps, images: readonly VisionImage[]): { deps: Deps; 
     if (!seen.called) return null;
     return seen.answer === null || seen.answer === undefined || parseImageRead(seen.answer) === null ? 'unread' : null;
   };
-  if (!llm || typeof llm.vision !== 'function') return { deps, unread };
+  // Terra, 16 Nov 2026: the read said "not a receipt or a bank screen" ('other').
+  const other = (): boolean => seen.called && parseImageRead(seen.answer)?.kind === 'other';
+  if (!llm || typeof llm.vision !== 'function') return { deps, unread, other };
   const vision = llm.vision.bind(llm);
   const watched = new Proxy(llm, {
     get(target, prop) {
@@ -525,7 +527,7 @@ function watchVision(deps: Deps, images: readonly VisionImage[]): { deps: Deps; 
       return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(target) : v;
     },
   }) as LlmClient;
-  return { deps: { ...deps, llm: watched }, unread };
+  return { deps: { ...deps, llm: watched }, unread, other };
 }
 
 async function route(c: Ctx, raw: string): Promise<void> {
@@ -620,7 +622,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
     if (!state.flow && sameTotal) await splitTurn(state, raw, splitCtx);
     return;
   }
-  const why = watch?.unread();
+  // Terra, 16 Nov 2026 (run 10 task 26.2, PHOTO_SPLIT_ENABLED=1 only): a photo sent with split words that reads as neither a receipt
+  // nor a bank screen ('other') was ignored without a word; the photo line now rides on the split's question, as for one not read.
+  const otherWithSplit = !!watch?.other() && photoSplitOn() && (captionSplit?.kind === 'new' || captionSplit?.kind === 'who');
+  const why = watch?.unread() ?? (otherWithSplit ? 'unread' : null);
   if (why) c.photoNote = why;
   if (!raw) return;
 
@@ -2236,7 +2241,10 @@ const isOwnEntry = (t: Txn): boolean => t.id.startsWith('cash_') && t.account ==
 /** What to call an item in a reply: the person's own words for a log ('a haircut'; "cash spend" has no name), the bank's cleaned name for a bank payment. */
 function itemLabel(c: Ctx, t: Txn): string | undefined {
   if (isOwnEntry(t)) {
-    const said = (c.state.undo ?? []).find((r) => r.change.kind === 'spend' && r.change.txn.id === t.id)?.change;
+    // Terra, 16 Nov 2026: on a clock that does not move (the simulator's virtual clock) a new log can carry the id of one undone before
+    // it ("cash_<time>_<n>"), so the NEWEST record not yet undone names it ("the £5 on coffee", never the old "lunch").
+    const records = [...(c.state.undo ?? [])].reverse().filter((r) => r.change.kind === 'spend' && r.change.txn.id === t.id);
+    const said = (records.find((r) => !r.undone) ?? records[0])?.change;
     if (said && said.kind === 'spend' && said.shown) return said.shown;
     const d = t.description.toLowerCase();
     return d === 'cash spend' ? undefined : d;
