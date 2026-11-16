@@ -717,7 +717,8 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // 2-split. Splitting a bill (task 11.1): "split £60 dinner with Jay and Priya", "who owes me", "Jay paid me", "cancel the dinner split".
   //     SPLIT_ENABLED=1 only: unset, splitTurn returns false before reading anything.
   if (c.splitAsk) { state.splitAsk = c.splitAsk; c.splitAsk = undefined; }
-  if (await splitTurn(state, raw, { deps: c.deps, userId: c.userId, snap, now: c.now, say: (kind, text) => say(c, kind, text), remember: (change) => remember(c, change), canLogOn })) return;
+  // Live check, 16 Nov: "split this" with a photo that could not be read means that photo, never an older receipt (photoUnread).
+  if (await splitTurn(state, raw, { deps: c.deps, userId: c.userId, snap, now: c.now, say: (kind, text) => say(c, kind, text), remember: (change) => remember(c, change), canLogOn, photoUnread: !!c.photoNote })) return;
 
   // 2a. Atlas search (task 10.1): a find sentence, or a yes to "Want me to find some?". SEARCH_ENABLED=1 only: unset, findTurn returns
   //     false before reading anything.

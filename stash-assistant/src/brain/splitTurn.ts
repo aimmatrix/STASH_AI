@@ -88,6 +88,11 @@ export interface SplitTurnCtx {
    * this week)? The router's own rule. Absent: today only.
    */
   canLogOn?: (day: IsoDay) => boolean;
+  /**
+   * Live check, 16 Nov: the message came with a photo Stash could not read as a bill. "split this" means THAT photo, so nothing older
+   * (a receipt read earlier, a spend just logged, a recent card payment) is taken for it: the amount is asked for.
+   */
+  photoUnread?: boolean;
 }
 
 const currencyOf = (state: UserState): CurrencyCode => state.profile.currency ?? currentCurrency();
@@ -740,18 +745,19 @@ async function startSplit(state: UserState, s: Extract<SplitSentence, { kind: 'n
     if (total === undefined) {
       const pointsBack = s.ref === 'that' || (!!label && LAST_WORDS.test(label.trim()));
       if (pointsBack && label && LAST_WORDS.test(label.trim())) label = undefined;
-      const justAt = pointsBack ? justLoggedAt(state, c.now) : null;
+      const older = pointsBack && !c.photoUnread; // "this" with an unreadable photo is that photo, never an older payment
+      const justAt = older ? justLoggedAt(state, c.now) : null;
       // Run 10 task 26.1 (PHOTO_SPLIT_ENABLED=1, finding A1): a receipt read and not yet linked, newer than any spend just logged, is "this".
-      if (pointsBack && photoSplitOn()) {
+      if (older && photoSplitOn()) {
         const receipt = justReadReceipt(state, c.now);
         if (receipt && (!justAt || receipt.at > justAt.at) && (await receiptSplit(state, s.names, receipt, c, label))) return true;
       }
       const just = justAt?.txn ?? null;
-      const recentOnes = pointsBack && !just ? recentCardSpends(state, { today }) : [];
+      const recentOnes = older && !just ? recentCardSpends(state, { today }) : [];
       const txn = just ?? (recentOnes.length === 1 ? recentOnes[0] : null) ?? (!pointsBack && label ? byLabel(state, label, { now: c.now, today }) : null);
       if (!txn) {
         const options = recentOnes.slice(0, 2).map((t) => ({ amountMinor: -t.amount, name: payName(t) }));
-        return askForRest(state, { names: s.names, ...(label ? { label } : {}), ...(pointsBack ? { ref: 'that' as const } : {}) }, c, options);
+        return askForRest(state, { names: s.names, ...(label ? { label } : {}), ...(older ? { ref: 'that' as const } : {}) }, c, options);
       }
       if (heldBySplit(state, txn.id)) return reply(copy.alreadySplit());
       total = -txn.amount;

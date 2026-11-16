@@ -247,7 +247,7 @@ describe('a photo the model cannot read, with split words', () => {
     const out = await w.photo({ nonsense: true }, 'split this with Jay');
     expect(out).toHaveLength(1);
     expect(out[0].text).toMatch(/photo/i);
-    expect(out[0].text).toMatch(/Which one do you want to split with Jay\?/);
+    expect(out[0].text).toMatch(/How much was it, to split with Jay\?/); // the unreadable photo is "this" (live check 16 Nov)
     clean(out);
   });
 });
