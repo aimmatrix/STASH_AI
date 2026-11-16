@@ -370,7 +370,10 @@ describe('26.3 review fix: words that are not about the photo are never swallowe
     const keep = (t: typeof got.topic) => t && { label: t.label, when: t.when, asked: t.asked, costMinor: t.costMinor };
     expect(keep(got.topic)).toEqual(keep(base.topic));
     expect(got.flow).toEqual(base.flow);
-    expect(got.replies).toHaveLength(3);
+    // Opening reply, the receipt question, then "in March" answered beside it with the receipt question asked again (final
+    // review fix 3), so 4 messages, the same as with no wait.
+    expect(got.replies).toHaveLength(4);
+    expect(keep(got.topic)?.when).toBeTruthy();
   });
 
   it('"about £1000" with a live subject that asked the cost is its own turn too (an amount answering a question is not a caption)', async () => {
