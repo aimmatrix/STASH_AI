@@ -64,6 +64,7 @@ import * as tpl from '../transport/templates';
 import { planOn, reviewAutoChange, reviewPlanOf, reviewSuggestion, suggestionOffered } from '../brain/planTurn';
 import { priceForUser } from '../billing/price';
 import { accessOf, restartAllowed } from '../billing/subscription';
+import { recordRetentionTick } from '../store/recordRetention'; // security run S3 (RECORD_RETENTION=1 only)
 
 export interface TickOptions extends AdvanceOptions {
   /** Real clock only: how late a message slot may still go (default SLOT_GRACE_MINUTES). Tests only. */
@@ -295,6 +296,7 @@ export async function tickAll(deps: Deps, now: Date = deps.clock.now(), opts: Ti
       deps.log?.(`tick failed for ${maskUserId(profile.userId)}: ${safeError(err)}`);
     }
   }
+  await recordRetentionTick(deps, now); // security run S3: RECORD_RETENTION=1 only, at most once a day; unset it returns at once
   return sent;
 }
 

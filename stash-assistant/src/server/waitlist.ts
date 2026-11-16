@@ -7,9 +7,10 @@
 // line once Stripe says it's paid (the webhook, or the success page asking
 // Stripe directly). A full refund takes it back off the list.
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { normalisePhone } from '../store/store';
+import { readSideFile, SealedFileError, sealSideFile, sealsWrites, writeSideFile } from '../store/sealedFile';
 
 export type EntryStatus = 'pending' | 'paid' | 'refunded';
 export type Channel = 'whatsapp' | 'imessage';
@@ -52,16 +53,23 @@ export function toWaitlistPhone(raw: string): string | null {
   return E164.test(p) ? p : null;
 }
 
-export function createWaitlist(opts: { file?: string; onWarn?: (m: string) => void } = {}): Waitlist {
+export function createWaitlist(opts: { file?: string; onWarn?: (m: string) => void; env?: Record<string, string | undefined> } = {}): Waitlist {
   const file = opts.file ?? null;
+  const env = opts.env ?? (process.env as Record<string, string | undefined>);
   let entries: WaitlistEntry[] = [];
 
+  // Security run S3.4 (SEAL_SIDE_FILES=1 only): the file holds phone numbers and emails, so a plain one is sealed with STORE_KEY once,
+  // here at start (store/sealedFile.ts; the plain copy is kept as waitlist.json.migrated). Unset: nothing here runs.
+  if (file) sealSideFile(file, env);
   if (file && existsSync(file)) {
     try {
-      const parsed = JSON.parse(readFileSync(file, 'utf8')) as { entries?: WaitlistEntry[] };
+      const parsed = JSON.parse(readSideFile(file, env)) as { entries?: WaitlistEntry[] };
       // Entries from the free waitlist (no status) are dropped: they never paid.
       if (Array.isArray(parsed.entries)) entries = parsed.entries.filter((e) => e && typeof e.status === 'string');
-    } catch {
+    } catch (err) {
+      // FAIL-SAFE (S3.4): a SEALED file that cannot be opened (no key, a wrong key) is never moved aside or overwritten with an empty
+      // list: the waitlist refuses to start, with one plain line and no value in it.
+      if (err instanceof SealedFileError) throw err;
       // Keep the unreadable file for a human to look at rather than overwrite it.
       const aside = `${file}.unreadable-${Date.now()}`;
       renameSync(file, aside);
@@ -71,6 +79,7 @@ export function createWaitlist(opts: { file?: string; onWarn?: (m: string) => vo
 
   const save = () => {
     if (!file) return;
+    if (sealsWrites(env)) { writeSideFile(file, JSON.stringify({ entries }, null, 2), env); return; } // S3.4: sealed, atomic, mode 600
     mkdirSync(dirname(file), { recursive: true });
     const tmp = `${file}.tmp`;
     writeFileSync(tmp, JSON.stringify({ entries }, null, 2));

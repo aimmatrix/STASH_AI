@@ -15,6 +15,7 @@ import { createRealClock } from '../src/clock';
 import { listBuyers } from '../src/server/earlyAccessBuyers';
 import { createSqliteStore, DATA_DB_ENV, StoreError, type SqliteStore } from '../src/store/sqlite';
 import { runWelcome, unreachedCsv, welcomeReport } from '../src/waitlist/holding';
+import { sealsWrites, writeSideFile } from '../src/store/sealedFile';
 
 const env = process.env as Record<string, string | undefined>;
 const args = process.argv.slice(2);
@@ -46,9 +47,15 @@ try {
   const run = await runWelcome({ buyers, store, clock: createRealClock(), env, send });
   console.log(welcomeReport(run));
   const out = join(ROOT, 'data', 'waitlist-unreached.csv');
-  mkdirSync(dirname(out), { recursive: true });
-  writeFileSync(out, unreachedCsv(run));
-  console.log(`Buyers not reached (email only, to email them instead): ${out}`);
+  if (sealsWrites(env)) {
+    // Security run S3.4 (SEAL_SIDE_FILES=1): the list holds emails, so it is sealed with STORE_KEY (store/sealedFile.ts), mode 600.
+    writeSideFile(out, unreachedCsv(run), env);
+    console.log(`Buyers not reached (email only, to email them instead): ${out} (sealed with STORE_KEY)`);
+  } else {
+    mkdirSync(dirname(out), { recursive: true });
+    writeFileSync(out, unreachedCsv(run));
+    console.log(`Buyers not reached (email only, to email them instead): ${out}`);
+  }
 } catch (e) {
   console.error(e instanceof Error ? e.message : 'The welcome run stopped.');
   code = 1;

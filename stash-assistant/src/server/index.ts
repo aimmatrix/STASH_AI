@@ -28,7 +28,8 @@ import { createBilling } from '../billing/portal';
 import { createCategoryLibrary } from '../engine/categoryLibrary';
 import { registerLinkRoutes } from './linkRoutes';
 import { splitClaimedHook } from '../brain/splitPaid';
-import { FOUNDERS_REFRESH_MS, startFoundersRefresh } from './foundersRefresh';
+import { buyersFile, FOUNDERS_REFRESH_MS, startFoundersRefresh } from './foundersRefresh';
+import { sealSideFiles } from '../store/sealedFile';
 import { adminSecretProblem, simulatorOn } from './adminAuth';
 import { simulatorLiveProblem } from './liveGuard';
 import { createLogSinks, safeEcho, safeError, structuredLine, type LogLevel } from '../log';
@@ -72,6 +73,8 @@ try {
   say('error', 'startup', err instanceof StoreError ? err.message : 'The database could not be started, so Stash did not start.');
   process.exit(1);
 }
+// Security run S3.4 (SEAL_SIDE_FILES=1 only; unset, nothing happens): the side files holding numbers, emails or names are sealed with STORE_KEY.
+sealSideFiles([join(ROOT, 'data', 'waitlist.json'), buyersFile(env), join(ROOT, 'data', 'waitlist-unreached.csv')], env, (m) => say('info', 'store', m));
 // Anything changed in memory that no put has saved yet is saved about once a minute, and at shutdown.
 const flushTimer = setInterval(() => { try { store.flush(); } catch (err) { say('warn', 'store', `The periodic save failed: ${safeError(err)}`); } }, 60_000);
 flushTimer.unref();

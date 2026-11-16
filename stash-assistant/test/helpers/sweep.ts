@@ -23,6 +23,9 @@ export const EXTRA_SWITCHES = [
   'SHARE_SEARCH_PRICES',    // task 16.1: searched prices shared through the price book
   'PLAID_SANDBOX_TOOLS',    // the sandbox transfer helper
   'SECRET_GUARD_ENABLED',   // security S2.2: a secret typed in chat becomes a placeholder and gets one fixed line
+  'RECORD_RETENTION',       // security S3.1-S3.3: old message text blanked, old bank rows pruned, lapsed records removed (scheduler tickAll,
+                            // once a day; the sweep drives the clock with advance, so it adds no route or reply: listed so it is on)
+  'SEAL_SIDE_FILES',        // security S3.4: the waitlist, buyers and unreached files sealed with STORE_KEY (no file in the sweep)
   // PROVIDER_GUARD (security S2.1) is deliberately NOT here: on with no CONFIRMED_PROVIDERS it would stop every model and Parallel call,
   // and the sweep would then find nothing for want of looking. test/providerGuard.spec.ts covers it.
 ] as const;
