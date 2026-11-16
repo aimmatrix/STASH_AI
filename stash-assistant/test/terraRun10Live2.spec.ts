@@ -96,6 +96,15 @@ describe('C10. "save £500 for it" names the thing just said', () => {
     w.wait(31 * 60 * 1000);
     expect((await w.say('save £500 for it by March')).join(' ')).toMatch(/What's it for/);
   });
+  it('the NEWEST thing named wins over an older live subject (live check: a Paris trip named the phone goal)', async () => {
+    const w = await world();
+    await w.say('im thinking of going to paris');
+    w.wait(25 * 60 * 1000);
+    await w.say('I want to buy a new phone');
+    w.wait(20_000);
+    await w.say('save £500 for it by March');
+    expect((w.s().flow as { draft: { name?: string } } | undefined)?.draft.name).toMatch(/^New phone$/i);
+  });
   it('goalNameFromBefore: only "for it / that / this"; a named goal keeps its own name', () => {
     const now = new Date('2026-11-09T12:00:00Z');
     const state = { inbox: [{ text: 'I want to buy a new phone', at: '2026-11-09T11:59:00Z' }] } as never;
