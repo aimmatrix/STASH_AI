@@ -2,7 +2,7 @@
 // the limits; and the port of the app's computeSplit (lib/splitMath.ts at 1b789c56) in minor units, with its invariants.
 import { describe, expect, it } from 'vitest';
 import {
-  computeSplit, evenShares, owedShare, splitEvenly, SPLIT_MAX_MINOR, SPLIT_MAX_PEOPLE, SPLIT_STEP, SPLITS_PER_DAY, type SplitLineItem,
+  computeSplit, evenShares, owedShare, splitEvenly, SPLIT_MAX_MINOR, SPLIT_MAX_PEOPLE, SPLIT_STEP, SPLITS_PER_DAY, splitsPerDay, type SplitLineItem,
 } from '../src/engine/split';
 
 describe('evenShares (ported from lib/splitBreakdown.ts, in minor units)', () => {
@@ -95,6 +95,11 @@ describe('splitEvenly and owedShare: the chat\'s two splits, and the limits', ()
 
   it('the day limit is 5', () => {
     expect(SPLITS_PER_DAY).toBe(5);
+    expect(splitsPerDay({})).toBe(5);
+    expect(splitsPerDay({ SPLITS_PER_DAY: '20' })).toBe(20);
+    expect(splitsPerDay({ SPLITS_PER_DAY: '999' })).toBe(50);
+    expect(splitsPerDay({ SPLITS_PER_DAY: '0' })).toBe(1);
+    expect(splitsPerDay({ SPLITS_PER_DAY: 'lots' })).toBe(5);
   });
 });
 

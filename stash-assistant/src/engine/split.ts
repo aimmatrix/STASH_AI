@@ -17,6 +17,13 @@ import type { CurrencyCode, Pence } from '../types';
 
 /** OWNER QUESTION (default): at most this many splits saved per person per local day. */
 export const SPLITS_PER_DAY = 5;
+/** SPLITS_PER_DAY from the environment (whole number 1..SPLITS_PER_DAY_LIMIT), else the default. For testing on the demo account. */
+export const SPLITS_PER_DAY_LIMIT = 50;
+export function splitsPerDay(env: Record<string, string | undefined> = process.env): number {
+  const raw = env.SPLITS_PER_DAY?.trim();
+  if (!raw || !/^\d+$/.test(raw)) return SPLITS_PER_DAY;
+  return Math.min(SPLITS_PER_DAY_LIMIT, Math.max(1, Number(raw)));
+}
 /** OWNER QUESTION (default): at most this many people on one split, the person included ("split with Jay and Priya" is 3). */
 export const SPLIT_MAX_PEOPLE = 10;
 /** OWNER QUESTION (default): the largest bill Stash splits, per currency, in minor units: £2,000 / ₦2,000,000. */
