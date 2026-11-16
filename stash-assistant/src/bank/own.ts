@@ -11,6 +11,18 @@ const words = (s: string): string[] => s.toLowerCase().split(/[^a-z0-9]+/).filte
  * With `anyOrder` (a person's own name, which banks write in either order) the words may come in any order, so 'OLAMIDE SAMUEL'
  * is 'Samuel Olamide'; one word alone never counts as a name.
  */
+/**
+ * Bugbot on #284 (high): the names in `ownNames` that `text` holds as WHOLE words ("Monzo" in "MONZOFLEX" or inside another word is no
+ * match), for a move between two linked banks. Pure.
+ */
+export function wholeNamesIn(text: string, ownNames: readonly string[]): string[] {
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return ownNames.filter((n) => {
+    const name = n.trim();
+    return name.length > 3 && new RegExp(`(?<![\\p{L}\\p{N}])${esc(name).replace(/\s+/g, '\\s+')}(?![\\p{L}\\p{N}])`, 'iu').test(text);
+  });
+}
+
 export function namesOwn(text: string, ownNames: readonly string[], anyOrder = false): boolean {
   if (ownNames.length === 0) return false;
   const lower = text.toLowerCase();
@@ -58,7 +70,7 @@ const BANK_WORDING = new Set(['TO', 'FROM', 'FASTER', 'PAYMENT', 'PAYMENTS', 'FP
   'INTERNET', 'BANK', 'BANKING', 'APP', 'WEB', 'BILL', 'STANDING', 'ORDER', 'SO', 'REF', 'OUTWARD', 'OUTGOING', 'SENT', 'BACS', 'CHAPS', 'CHANNEL']);
 
 /** Is this payee name someone other than the person: a person's name, a shop (the merchant library) or a company? A bank never is. */
-function someoneElse(name: string): boolean {
+export function someoneElse(name: string): boolean {
   if (namesInstitution(name)) return false; // 'TESCO BANK', 'HALIFAX': where their own account may be
   const rest = name.toUpperCase().replace(/[^A-Z0-9&.'\s-]+/g, ' ').split(/\s+/)
     .filter((w) => w && !BANK_WORDING.has(w) && !/^[\d-]+$/.test(w)).join(' ').trim();

@@ -20,7 +20,7 @@ import { isLinking } from '../brain/linking';
 import { bankStanding } from '../brain/bankRequired';
 import { priceForUser } from '../billing/price';
 import { parseSplitWords, splitOn } from '../brain/splitTurn';
-import { looksLikeSplitRequest, parseCorrection } from '../brain/rules';
+import { looksLikeSplitRequest, parseCorrection, parseRules } from '../brain/rules';
 import { topicLive } from '../brain/topicTurn';
 import { moneyMentions } from '../money';
 import { toLocalIsoDay } from '../clock';
@@ -91,6 +91,14 @@ export function receiveInbound(
   // for split words and amounts, so "pause" was dropped and the person was never paused. A command word as a caption is its own turn:
   // the picture alone first (no wait: the words are already here), then the command, in order, in the person's lane.
   if (i.photos && i.photos.media.length > 0 && isCaptionCommand(i.text)) {
+    // Bugbot on #284: a photo already held for its words goes with this one (one picture-only turn, read before the command), so a
+    // "pause" caption never leaves the first photo on its timer, to be dropped unread once paused.
+    const held = heldMap(deps.store, false)?.get(id);
+    if (held) {
+      const photoOnly = runHeld(deps.store, id, held, { ...held.input, text: '', channel: i.channel, photos: mergePhotos([...held.parts, i.photos]) });
+      const words = inLane(deps.store, id, () => handleOne(deps, send, { ...i, photos: undefined }));
+      return Promise.all([photoOnly, words]).then(() => {});
+    }
     const photoOnly = inLane(deps.store, id, () => handleOne(deps, send, { ...i, text: '' }));
     const words = inLane(deps.store, id, () => handleOne(deps, send, { ...i, photos: undefined }));
     return Promise.all([photoOnly, words]).then(() => {});
@@ -253,7 +261,12 @@ function wordsJoinPhoto(state: NonNullable<ReturnType<Store['get']>>, text: stri
     if (s?.kind === 'new' || s?.kind === 'who' || looksLikeSplitRequest(text)) return true;
   }
   if (moneyMentions(text).length === 0) return false;
-  if (parseCorrection(text, toLocalIsoDay(now, timeZoneFor(state.profile)))) return false;
+  const today = toLocalIsoDay(now, timeZoneFor(state.profile));
+  if (parseCorrection(text, today)) return false;
+  // Bugbot on #284: only a SPEND sentence with an amount is a caption ("spent £4 on coffee"). A question with a figure ("can I afford a
+  // £60 jacket", "is £40 a lot for this") is its own turn after the photo, never swallowed by the photo's reply.
+  const rr = parseRules(text, { today });
+  if (rr.notSpend || /\?\s*$/.test(text.trim()) || ![rr.intent, ...(rr.alternatives ?? [])].some((x) => x.type === 'log_spend')) return false;
   if (state.flow || state.splitAsk || state.questions.some((q) => q.status === 'asked')) return false;
   if (state.topic && state.topic.asked && topicLive(state.topic, now)) return false;
   return true;
@@ -396,8 +409,8 @@ export function mergePhotos(parts: readonly InboundPhotos[]): InboundPhotos {
       const out: MediaFetchResult = { images: [], refused: [] };
       let offset = 0;
       for (const p of parts) {
-        const room = Math.max(0, MAX_IMAGES - offset);
-        if (room === 0) {
+        // Bugbot on #284: the limit counts pictures READ, not attachment positions: a refused file before a good one never uses a slot.
+        if (out.images.length >= MAX_IMAGES) {
           p.media.forEach((_m, k) => out.refused.push({ index: offset + k, why: 'too_many' }));
         } else {
           let r: MediaFetchResult;
@@ -406,9 +419,9 @@ export function mergePhotos(parts: readonly InboundPhotos[]): InboundPhotos {
           const readAt = p.media.map((_m, k) => k).filter((k) => !refusedAt.has(k));
           r.images.forEach((img, n) => {
             const k = readAt[n] ?? n;
-            if (k < room) out.images.push(img); else out.refused.push({ index: offset + k, why: 'too_many' });
+            if (out.images.length < MAX_IMAGES) out.images.push(img); else out.refused.push({ index: offset + k, why: 'too_many' });
           });
-          for (const x of r.refused) out.refused.push({ index: offset + x.index, why: x.index >= room ? 'too_many' : x.why });
+          for (const x of r.refused) out.refused.push({ index: offset + x.index, why: x.why });
         }
         offset += p.media.length;
       }
