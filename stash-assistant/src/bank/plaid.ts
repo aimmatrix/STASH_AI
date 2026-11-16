@@ -244,7 +244,10 @@ export function mapPlaidTxn(t: PlaidTxn, ownNames: string[] = [], account?: TlAc
     ...(who ? { merchant_name: who } : {}),
     ...(primary.startsWith('TRANSFER_') && !plainCredit ? { transaction_classification: ['Transfers'] } : {}),
   };
-  const base = mapTrueLayerTxn(asTl, mayNameOwn(t) ? wholeWordNames(`${asTl.description ?? ''} ${asTl.merchant_name ?? ''}`, ownNames) : [], account);
+  // Money out: only own names that stand as whole words (a miss leaves it counted, the safe way). Money in keeps matching a name
+  // anywhere in its text, as before (review round 4: 'FROM EASYSAVER' read past 'Saver' became counted income, the unsafe way).
+  const names = !mayNameOwn(t) ? [] : t.amount > 0 ? wholeWordNames(`${asTl.description ?? ''} ${asTl.merchant_name ?? ''}`, ownNames) : ownNames;
+  const base = mapTrueLayerTxn(asTl, names, account);
   const ref = t.pending ? t.transaction_id : t.pending_transaction_id ?? undefined;
   return {
     ...base,
@@ -275,7 +278,7 @@ function officialNameUsable(official: string): boolean {
 
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /**
- * Review round 3: the own names this Plaid payment names as WHOLE words ('EASY SAVER' in 'TRANSFER TO EASY SAVER', never in 'TO
+ * Review round 3 (money OUT only, review round 4): the own names this Plaid payment names as WHOLE words ('EASY SAVER' in 'TRANSFER TO EASY SAVER', never in 'TO
  * SQUEASY SAVER CLUB'). bank/own.ts namesOwn matches a name anywhere in the text (TrueLayer and Mono keep that); for Plaid only the
  * names that stand as whole words are passed to it. FAIL-SAFE: a name left out only leaves the payment to the usual rules.
  */

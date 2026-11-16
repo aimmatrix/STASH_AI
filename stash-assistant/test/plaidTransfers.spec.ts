@@ -851,6 +851,25 @@ describe('27.7 review round 3: an official name names their account only as whol
   });
 });
 
+describe('27.7 review round 4: money in keeps matching an own account name anywhere in its text', () => {
+  it.each([
+    ['Saver', 'FROM EASYSAVER'],
+    ['Holiday', 'FROM HOLIDAYS'],
+    ['Bills', 'FROM BILLSPOT'],
+    ['Saver', 'FROM ISASAVER 123'],
+  ] as const)('R6. account "%s": three monthly £200 credits "%s" stay their own money, weekly income unchanged', async (name, text) => {
+    const credit = (id: string, day: IsoDay) => row('none', id, day, text, -200, { detailed: 'TRANSFER_IN_ACCOUNT_TRANSFER' });
+    // Baseline: the same person and pay, without the credits.
+    const before = incomeWeekly(await world({ accounts: [CHECKING, { ...SAVINGS, name, official_name: null }] }));
+    // The first two come with the link's history; the third lands at the sync.
+    const w = await world({ accounts: [CHECKING, { ...SAVINGS, name, official_name: null }], history: [credit('r6a', '2026-09-14'), credit('r6b', '2026-10-14')] });
+    w.rows.push(credit('r6c', '2026-11-14'));
+    await w.sync();
+    expect(['r6a', 'r6b', 'r6c'].map((id) => w.txn(id)!.type)).toEqual(['transfer_own', 'transfer_own', 'transfer_own']);
+    expect(incomeWeekly(w)).toBe(before);
+  });
+});
+
 describe('27.7 row 26: "sandbox transfers" end to end', () => {
   it('the six payments land once each; "what did I spend today" shows the card buy and the payment to Jamie, not the own moves', async () => {
     const w = await world({ accounts: [CHECKING, { ...SAVINGS, name: 'Plaid Saving' }], env: { PLAID_SANDBOX_TOOLS: '1', OPEN_CHAT_ENABLED: '1' } });
