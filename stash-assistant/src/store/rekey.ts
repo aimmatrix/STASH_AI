@@ -320,7 +320,10 @@ export function rekeyDatabase(o: RekeyOptions): RekeyResult {
     let vacuumed = true;
     try {
       d.exec('VACUUM');
-      d.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+      // Audit 16 Nov: a checkpoint that another connection holds up (a backup or a report reading the file: neither takes the store's lock)
+      // does not throw, it answers busy, and the main file still holds every old-key page. Then this is not "cleared" (FAIL-SAFE: say so).
+      const cp = d.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get() as { busy?: number } | undefined;
+      if (!cp || cp.busy !== 0) vacuumed = false;
     } catch {
       vacuumed = false;
     }

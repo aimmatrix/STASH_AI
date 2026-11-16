@@ -17,6 +17,7 @@
 // FAIL-SAFE: watching never changes an answer. A counter that cannot count (bad input) counts nothing and throws nothing. Memory is
 // bounded: per-address and per-number tables are trimmed at MAX_WATCHED_KEYS (the oldest go first).
 import { createHash } from 'node:crypto';
+import { addressKey } from './rateLimit';
 
 type Env = Record<string, string | undefined>;
 
@@ -166,7 +167,7 @@ export function createSecurityCounters(o: SecurityCountersOptions = {}): Securit
     deadToken(address) {
       if (!on || typeof address !== 'string') return;
       dead.add();
-      if (deadByAddress.add(address) > DEAD_TOKEN_ALERT_PER_ADDRESS) alert('deadToken', WATCH_LINES.deadToken(DEAD_TOKEN_ALERT_PER_ADDRESS), true);
+      if (deadByAddress.add(addressKey(address)) > DEAD_TOKEN_ALERT_PER_ADDRESS) alert('deadToken', WATCH_LINES.deadToken(DEAD_TOKEN_ALERT_PER_ADDRESS), true);
     },
     webhookSignatureFailed() {
       if (!on) return;

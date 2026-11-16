@@ -8,7 +8,7 @@
 //   GET /billing/:token       -> a fresh Stripe customer-portal session (update the card, cancel), for the link in a billing text
 //   GET /billing/back         -> where the portal sends them back to: "head back to the chat"
 // Small server-rendered pages: one message, one action, nothing to fill in.
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Deps, UserState } from '../types';
 import type { Providers } from '../bank';
 import { demoChoices, providerForCountry } from '../bank';
@@ -29,6 +29,7 @@ import { createBilling } from '../billing/portal';
 import { longDay } from '../copy/billing';
 import { channelOf } from '../transport';
 import { stripeConfig, StripeError, stripeWhy, type Fetch } from './stripe';
+import { createRateLimiter, LINK_PAGE_PER_IP } from './rateLimit';
 import { adminSecretProblem, createAdminAuth, simulatorOn } from './adminAuth';
 import { registerSplitRoutes, type SplitRoutesOptions } from './splitRoutes';
 import { registerVerifyRoutes } from './verifyRoutes';
@@ -37,7 +38,7 @@ import { securityCounters } from './securityCounters';
 import { passkeyOn, tempDomainProblem } from '../lock/config';
 import { passkeysOf } from '../lock/passkey';
 import { FROM_BANK_LINK, FROM_KEY } from '../lock/strength';
-import { createVerifyLink, verifyPath } from '../lock/verifyLink';
+import { consumeVerifyLink, createVerifyLink, findByVerifyToken, verifyPath } from '../lock/verifyLink';
 import { ensureLockHooks } from '../lock/hooks';
 import { dormantOn, findByDormantRelinkToken, isDormant, noteBankProved, sameHeldAccount } from '../lock/dormant';
 import * as verifyCopy from '../copy/verify';
@@ -90,6 +91,14 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
   const page = (reply: FastifyReply, status: number, title: string, body: string) => pageWith(linkHeaders, reply, status, title, body);
   const { deps, providers, env } = o;
   const log = o.log ?? (() => {});
+  // Security audit (HTTP edge; always on, changes no normal answer): one per-address limit over every page here together
+  // (LINK_PAGE_PER_IP), checked before any token lookup or provider call. Past it: one plain 429 page, nothing looked up, nothing logged.
+  const byIp = createRateLimiter({ ...LINK_PAGE_PER_IP, now: o.now ?? Date.now, byAddress: true });
+  const limited = async (req: FastifyRequest, reply: FastifyReply) => {
+    if (byIp.take(req.ip).ok) return;
+    reply.header('Retry-After', '60');
+    return page(reply, 429, 'Too many tries', '<h1>Too many tries</h1><p>Wait a minute, then open the link again.</p>');
+  };
   // "Pretend I paid" exists only with SIMULATOR=1 (and ALLOW_TEST_PAY not 0), and then needs the admin secret.
   // With the simulator off the route is not registered at all (404), and the button is not drawn.
   const simulator = simulatorOn(env);
@@ -121,7 +130,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     const token = url.slice(url.lastIndexOf('/') + 1);
     const label = /android/i.test(String(userAgent ?? '')) ? verifyCopy.PROTECT_BUTTON_ANDROID : verifyCopy.PROTECT_BUTTON;
     const app = channelOf(state) === 'imessage' ? 'imessage' : 'whatsapp';
-    return `<a class="btn" href="${esc(verifyPath(token))}">${esc(label)}</a><a class="choice" href="/protect/later?app=${app}">${esc(verifyCopy.PROTECT_NOT_NOW)}</a>`;
+    return `<a class="btn" href="${esc(verifyPath(token))}">${esc(label)}</a><a class="choice" href="/protect/later?app=${app}&amp;t=${esc(token)}">${esc(verifyCopy.PROTECT_NOT_NOW)}</a>`;
   };
   // Security S4.5 (DORMANT_GUARD=1 only; unset, false): a bank link or re-link that succeeded is a proof, and ends a dormancy. The person
   // is told in one line (S6.4) when it did.
@@ -135,7 +144,16 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     if (ended && passkeyOn(env)) await deps.send(state.profile.userId, 'reply', NOTICE_DORMANT_VERIFIED);
   };
   if (passkeyOn(env)) {
-    app.get<{ Querystring: Record<string, string> }>('/protect/later', async (req, reply) => {
+    app.get<{ Querystring: Record<string, string> }>('/protect/later', { onRequest: limited }, async (req, reply) => {
+      // Audit 16 Nov: "Not now" ENDS the add link this page offered. That link gives a passkey trusted at once ('bank_link',
+      // lock/strength.ts), so left live it let whoever reopened the page inside VERIFY_LINK_TTL_MS (Back, the history, a forwarded
+      // address) add a trusted one after the person had said no. It only ever cancels an 'enrol' link; a wrong, missing or other token
+      // changes nothing, and the page is the same bytes either way (FAIL-SAFE: nothing about the token is shown).
+      const declined = findByVerifyToken(deps, req.query.t);
+      if (declined && declined.link.action === 'enrol') {
+        consumeVerifyLink(declined.state, declined.link.token);
+        if (stillThere(deps, declined.state)) deps.store.put(declined.state);
+      }
       const tip = req.query.app === 'imessage' ? verifyCopy.TIP_IMESSAGE : verifyCopy.TIP_WHATSAPP;
       return page(reply, 200, verifyCopy.PROTECT_LATER_TITLE, `<h1>${esc(verifyCopy.PROTECT_LATER_TITLE)}</h1><p>${esc(tip)}</p>`);
     });
@@ -257,7 +275,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     }
   }
 
-  app.get<{ Params: { token: string }; Querystring: Record<string, string> }>('/link/:token', async (req, reply) => {
+  app.get<{ Params: { token: string }; Querystring: Record<string, string> }>('/link/:token', { onRequest: limited }, async (req, reply) => {
     const renew = findByRelinkToken(deps, req.params.token) ?? findByDormantRelinkToken(deps.store.list(), cleanToken(req.params.token), deps.clock.now(), env);
     if (renew) return relinkStart(renew, reply, req.params.token);
     const adding = findByAddToken(deps, req.params.token);
@@ -341,7 +359,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     }
   }
 
-  app.get<{ Params: { token: string }; Querystring: Record<string, string> }>('/link/:token/back', async (req, reply) => back(req.params.token, req.query, reply, req.headers['user-agent']));
+  app.get<{ Params: { token: string }; Querystring: Record<string, string> }>('/link/:token/back', { onRequest: limited }, async (req, reply) => back(req.params.token, req.query, reply, req.headers['user-agent']));
 
   // TrueLayer only redirects to its registered URI; `state` carries the token.
   const tlRedirect = env.TRUELAYER_REDIRECT_URI?.trim();
@@ -349,7 +367,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     let path = '';
     try { path = new URL(tlRedirect).pathname; } catch { /* not a URL: skip */ }
     if (path && path !== '/' && !path.startsWith('/link/') && !path.startsWith('/api/') && !path.startsWith('/pay/')) {
-      app.get<{ Querystring: Record<string, string> }>(path, async (req, reply) => back(req.query.state ?? '', req.query, reply, req.headers['user-agent']));
+      app.get<{ Querystring: Record<string, string> }>(path, { onRequest: limited }, async (req, reply) => back(req.query.state ?? '', req.query, reply, req.headers['user-agent']));
     }
   }
 
@@ -358,7 +376,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
   // The one payment provider (billing/provider.ts): checkout, the return check and the portal all go through it. undefined = no Stripe key.
   const payments = createBilling({ env, baseUrl: o.baseUrl, fetch: stripeFetch });
 
-  app.get<{ Params: { token: string }; Querystring: Record<string, string> }>('/pay/:token', async (req, reply) => {
+  app.get<{ Params: { token: string }; Querystring: Record<string, string> }>('/pay/:token', { onRequest: limited }, async (req, reply) => {
     // A pay link expires (PAY_TOKEN_TTL_MS). The one exception is the way back from Stripe: a customer who opened the page in time
     // may finish paying after it, and Stripe itself (not the token) vouches for that session below.
     const returning = typeof req.query.session_id === 'string' && req.query.session_id !== '';
@@ -433,8 +451,8 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
 
   // ---- billing: the link in a billing text ------------------------------------------------------------------------------
   const billing = payments;
-  app.get('/billing/back', async (_req, reply) => page(reply, 200, 'Done', '<h1>All done</h1><p>Head back to your chat with Stash.</p>'));
-  app.get<{ Params: { token: string } }>('/billing/:token', async (req, reply) => {
+  app.get('/billing/back', { onRequest: limited }, async (_req, reply) => page(reply, 200, 'Done', '<h1>All done</h1><p>Head back to your chat with Stash.</p>'));
+  app.get<{ Params: { token: string } }>('/billing/:token', { onRequest: limited }, async (req, reply) => {
     const state = findByPayToken(deps, req.params.token);
     if (!state) {
       securityCounters().deadToken(req.ip); // S5.4: a count, never the token or address

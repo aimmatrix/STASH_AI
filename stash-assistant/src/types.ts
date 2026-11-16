@@ -1563,6 +1563,8 @@ export interface UserState {
 export interface LockState {
   /** S6.1: when each export was handed over (lock/export.ts), newest last; only the last 24 hours are kept (EXPORTS_PER_DAY). */
   exportsAt?: IsoTime[];
+  /** P4 audit (PASSKEY_ENABLED=1 only): when NOT ME was read (lock/notMe.ts), newest last, at most NOT_ME_REPLIES_PER_DAY kept. */
+  notMeAt?: IsoTime[];
 }
 
 export interface UserFlags {

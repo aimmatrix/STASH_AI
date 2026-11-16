@@ -20,7 +20,7 @@ import { addDays, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { recordInbound } from '../transport/outbox';
 import { track } from '../analytics';
-import { buildChatContext, recomputePlan, refresh, threadTurns } from './context';
+import { buildChatContext, namesToRedact, recomputePlan, refresh, threadTurns } from './context';
 import { spendingQuery } from './spendingQueries';
 import { afterNewTxns } from './events';
 import { continueAfterGoal, isLinking, linkingReply, relinkMessage, relinkUrl, reminderToggle, type LinkingHooks, type Say } from './linking';
@@ -31,7 +31,7 @@ import { asOfLine, bankRequiredHelp, samePaymentAsk, samePaymentNo, samePaymentY
 import { trialReply } from './trial';
 import { billingReply } from './billingText';
 import { learnFromUser } from '../engine/categoryLibrary';
-import { hasBankDetails, userTextForModel } from './prompt';
+import { hasBankDetails, maskForModel, userTextForModel } from './prompt';
 import { normaliseKey, slugKey } from '../engine/normalise';
 import { forgetEverythingNow, memoryTurn, touchesMemory } from './memoryTurn';
 import { findOfferFor, findTurn, withFindOffer, findOn, readFindSentence } from './findTurn';
@@ -71,6 +71,7 @@ import { dataTurn } from './dataTurn';
 import { safetyTurn } from './safetyTurn';
 import { noteScamLine, scamLineFor } from './scamGuard';
 import { privateModeOn, revealLine, type ReplyLock } from '../lock/privateMode';
+import { helpWithNotMe } from '../lock/notMe';
 import { privateQuestion } from '../copy/security';
 import { asParagraphs, billsMonthReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
@@ -1175,7 +1176,9 @@ async function openTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
 async function shopTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
   if (!openChatOn() || !c.deps.llm || hasBankDetails(raw)) return false;
   if (findOn() && typeof c.deps.llm.structured === 'function') {
-    const out = await c.deps.llm.structured(SHOP_PROMPT, scrubOwn(raw));
+    // P1/P2 audit: masked like every chat turn (prompt.ts maskForModel: owe-note and bank payee names to 'someone', the full name to the
+    // first name, token links, secrets, account-like numbers), not only emails and long numbers. Changes only what the model sees.
+    const out = await c.deps.llm.structured(SHOP_PROMPT, maskForModel(scrubOwn(raw), namesToRedact(c.state)));
     const reading = parseShopReading(raw, out);
     if (reading) {
       const sentence = shopSentence(reading, currentCurrency() === 'NGN' ? '₦' : '£');
@@ -1390,8 +1393,8 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
     }
     case 'upcoming_bills':
       return say(c, 'reply', copy.upcomingBills({ bills: snap.plan.billsThisWeek, today: snap.today }));
-    case 'help':
-      return say(c, 'reply', copy.help());
+    case 'help': // (P4 audit, PASSKEY_ENABLED=1 only: one more line naming NOT ME while a security notice is recent; unset, exactly help())
+      return say(c, 'reply', helpWithNotMe(state, copy.help(), c.now));
     case 'explain': // (security S4.4: it says the money coming in: a locked topic)
       return sayLocked(c, 'income', 'reply', copy.explain({ plan: snap.plan, incomes: snap.analysis.incomes, obligations: snap.analysis.obligations }));
     case 'daily_on':

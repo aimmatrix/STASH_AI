@@ -150,21 +150,46 @@ describe('S4.2 adding Face ID where they already are', () => {
     const c = card(r.body);
     expect(c.match(/class="btn"/g)).toHaveLength(1);
     expect(c).toContain(`>${vcopy.PROTECT_BUTTON}</a>`);
-    expect(c).toContain(`href="/protect/later?app=whatsapp">${vcopy.PROTECT_NOT_NOW}</a>`);
+    expect(c).toMatch(new RegExp(`href="/protect/later\\?app=whatsapp&amp;t=[A-Za-z0-9_-]+">${vcopy.PROTECT_NOT_NOW}</a>`));
     expect(c).toMatch(/href="\/verify\/[A-Za-z0-9_-]+"/);
     const android = await linkBack(await world(), 'Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/120');
     expect(card(android.r.body)).toContain(vcopy.PROTECT_BUTTON_ANDROID);
     await w.app.close();
   });
 
+  // Audit 16 Nov: the add link made on the bank-link page gives a passkey that is trusted at once ('bank_link'). "Not now" used to leave
+  // it live for VERIFY_LINK_TTL_MS, so whoever reopened the page (Back, the history, a forwarded address) could still add a trusted one.
+  it('"Not now" ends the bank-link page\'s add link; a wrong or missing token changes nothing', async () => {
+    const w = await world();
+    const { r } = await linkBack(w);
+    const c = card(r.body);
+    const token = /href="\/verify\/([A-Za-z0-9_-]+)"/.exec(c)![1];
+    const later = /href="(\/protect\/later\?[^"]+)"/.exec(c)![1].replace(/&amp;/g, '&');
+    const open = async () => (await w.app.inject({ method: 'GET', url: `/verify/${token}` })).statusCode;
+    expect(await open()).toBe(200);
+    const plain = await w.app.inject({ method: 'GET', url: '/protect/later?app=whatsapp' });
+    const wrong = await w.app.inject({ method: 'GET', url: '/protect/later?app=whatsapp&t=AAAAAAAAAAAAAAAAAAAAAA' });
+    expect(await open()).toBe(200);
+    const done = await w.app.inject({ method: 'GET', url: later });
+    expect(done.statusCode).toBe(200);
+    expect(done.body).toBe(plain.body); // the same page whatever the token did
+    expect(wrong.body).toBe(plain.body);
+    expect(await open()).toBe(404);
+    await w.app.close();
+  });
+
   it('"Not now" changes nothing and is never asked again in chat', async () => {
     const w = await world();
     const { r, userId } = await linkBack(w);
-    const before = JSON.stringify(w.store.require(userId));
-    const later = await w.app.inject({ method: 'GET', url: /href="(\/protect\/later\?app=whatsapp)"/.exec(r.body)![1]! });
+    // Audit 16 Nov: the one thing "Not now" does is end the add link the page offered; everything else in the record is as it was.
+    const without = () => JSON.stringify({ ...w.store.require(userId), verifyLinks: undefined });
+    const before = without();
+    expect(w.store.require(userId).verifyLinks).toHaveLength(1);
+    const later = await w.app.inject({ method: 'GET', url: /href="(\/protect\/later\?app=whatsapp[^"]*)"/.exec(r.body)![1]!.replace(/&amp;/g, '&') });
     expect(later.statusCode).toBe(200);
     expect(card(later.body)).toBe(`<h1>${vcopy.PROTECT_LATER_TITLE}</h1><p>${vcopy.TIP_WHATSAPP}</p>`);
-    expect(JSON.stringify(w.store.require(userId))).toBe(before);
+    expect(without()).toBe(before);
+    expect(w.store.require(userId).verifyLinks).toBeUndefined();
     // Sam texts for a week of everyday things: nothing ever mentions Face ID or sends a verify link.
     const out: OutboundMessage[] = [];
     for (const t of ['hi', 'what can I spend today', 'spent £12 on lunch', "how's my week going", 'thanks']) out.push(...(await w.say(t)));
@@ -535,12 +560,16 @@ describe('S4.5 a number that went quiet', () => {
     const { w, auth } = await quiet(DORMANT_DAYS + 1, ON, { faceId: true });
     const out = await w.say('hi');
     const st = w.s();
-    delete st.passkey; // (as if the old owner had none left: the page would then offer to add one)
+    delete st.passkey; // (as if the old owner had none left)
     w.store.put(st);
-    const r = await w.check(tokenIn(out[0]!.text), softAuthenticator());
-    expect(r.mode).toBe('create');
+    // P4 audit: a dormant link can only be passed by USING a passkey, so with none left it is a dead link: nothing is added at all
+    // (before, the page offered to add one and saved the new holder's passkey on the old owner's record).
+    const options = await w.post(tokenIn(out[0]!.text), 'options');
+    expect(options.statusCode).toBe(404);
+    expect(w.s().passkey).toBeUndefined();
     expect(w.s().lock?.dormantSince).toBeTruthy();
-    expect((await w.say('what can I spend today'))[0]!.text).toMatch(DORMANT_LINE);
+    // Still dormant, and (no Face ID, no bank on this persona) the next text gets the fresh-start offer: no figure either way.
+    expect(texts(await w.say('what can I spend today'))).toEqual([sec.DORMANT_FRESH_START_ASK]);
     expect(auth).toBeTruthy();
     await w.app.close();
   });

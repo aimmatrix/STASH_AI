@@ -5,6 +5,7 @@
 //   "remove face id"   -> risky (lock/risky.ts): a check first; the passkeys go only after it passes (lock/hooks.ts).
 //   "undo change"      -> while new payback details wait for their check or hold (lock/payeeChange.ts), they are discarded. With
 //                         nothing waiting the text is read as usual (the general "undo").
+//   "not me"           -> P4 audit (notMeTurn, called from brain/privateTurn.ts): cancels what is not yet in force (lock/notMe.ts).
 // Every text first settles a payback hold that has run out (split/payback.ts settlePayeeHold), so the chat and the pages agree.
 // Whole-message commands only: "add face id" inside a sentence is read as usual.
 import type { Deps, OutboundKind, UserState } from '../types';
@@ -14,6 +15,7 @@ import { createVerifyLink } from '../lock/verifyLink';
 import { ensureLockHooks } from '../lock/hooks';
 import { undoPayeeChange } from '../lock/payeeChange';
 import { settlePayeeHold } from '../split/payback';
+import { notMe } from '../lock/notMe';
 import { normaliseText } from './rules';
 import * as copy from '../copy/security';
 
@@ -28,6 +30,19 @@ export interface LockTurnCtx {
   deps: Deps;
   now: Date;
   say: (kind: OutboundKind, text: string) => Promise<void>;
+}
+
+/**
+ * P4 audit: NOT ME, the reply every S6.4 notice names (lock/notMe.ts says what it cancels, what it never touches, and the trade-off).
+ * Called by brain/privateTurn.ts FIRST (after the dormancy check, before a held message is released, so the release's fresh links are not
+ * ended by it). True when the text was NOT ME for this person; a reply past the rate limit is handled with no line.
+ */
+export async function notMeTurn(state: UserState, raw: string, c: LockTurnCtx, env: Env = process.env): Promise<boolean> {
+  if (!passkeyOn(env) || !raw) return false;
+  const r = notMe(state, normaliseText(raw), c.now, env);
+  if (!r.handled) return false;
+  if (r.reply) await c.say('reply', r.reply);
+  return true;
 }
 
 export async function lockTurn(state: UserState, raw: string, c: LockTurnCtx, env: Env = process.env): Promise<boolean> {

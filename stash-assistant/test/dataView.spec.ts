@@ -260,7 +260,7 @@ describe('S6.1 "export my data": a risky action, then one JSON download', () => 
 describe('S6.4 notices: a bank removed, a bank added (PASSKEY_ENABLED=1), on the action\'s own reply', () => {
   const MB: Env = { PASSKEY_ENABLED: '1', MULTI_BANK_ENABLED: '1' };
 
-  it('removing a bank: the confirmation gains "Not you? Reply HELP." as its last line; off, exactly as before', async () => {
+  it('removing a bank: the confirmation gains "Not you? Reply NOT ME." as its last line; off, exactly as before', async () => {
     for (const env of [MB, { MULTI_BANK_ENABLED: '1' }]) {
       const w = await world(env);
       const ask = texts(await w.say('remove bank'))[0]!;

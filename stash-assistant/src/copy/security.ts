@@ -47,15 +47,23 @@ export const DORMANT_OTHER_BANK = "That isn't the bank account on this Stash, so
 /** S4.5: a proof exists but no link could be made just now (rework 1: also a record that may not be removed by a fresh start). */
 export const DORMANT_TRY_LATER = "It's been a while. I can't confirm it's you just now, so try again later.";
 
-// S6.4: one line, sent at once as the reply to the person's own action (never the day's proactive message).
-export const NOTICE_PAYEE_CHANGED = 'Your payback details were changed. Not you? Reply HELP.';
-export const NOTICE_FACE_ID_ADDED = 'Face ID was added to your Stash. Not you? Reply HELP.';
-export const NOTICE_FACE_ID_REMOVED = 'Face ID was removed from your Stash. Not you? Reply HELP.';
+// S6.4: one line, sent at once as the reply to the person's own action (never the day's proactive message). P4 audit: each ends with
+// NOTICE_NOT_YOU's words, naming the NOT ME reply (brain/lockTurn.ts notMeTurn), which can only cancel or undo (lock/notMe.ts).
+export const NOTICE_PAYEE_CHANGED = 'Your payback details were changed. Not you? Reply NOT ME.';
+export const NOTICE_FACE_ID_ADDED = 'Face ID was added to your Stash. Not you? Reply NOT ME.';
+export const NOTICE_FACE_ID_REMOVED = 'Face ID was removed from your Stash. Not you? Reply NOT ME.';
 /** Rework 1: the last passkey removed while private mode was on (private mode needs Face ID, so it is off too). */
-export const NOTICE_FACE_ID_REMOVED_PRIVATE_OFF = 'Face ID was removed and private mode is off. Not you? Reply HELP.';
-export const NOTICE_DORMANT_VERIFIED = "Thanks, you're confirmed. Not you? Reply HELP.";
-export const NOTICE_PRIVATE_ON = 'Private mode is on. Not you? Reply HELP.';
-export const NOTICE_PRIVATE_OFF = 'Private mode is off. Not you? Reply HELP.';
+export const NOTICE_FACE_ID_REMOVED_PRIVATE_OFF = 'Face ID was removed and private mode is off. Not you? Reply NOT ME.';
+export const NOTICE_DORMANT_VERIFIED = "Thanks, you're confirmed. Not you? Reply NOT ME.";
+export const NOTICE_PRIVATE_ON = 'Private mode is on. Not you? Reply NOT ME.';
+export const NOTICE_PRIVATE_OFF = 'Private mode is off. Not you? Reply NOT ME.';
+/**
+ * P4 audit (PASSKEY_ENABLED=1): the one reply to NOT ME (lock/notMe.ts), whatever it found to cancel. It names nothing of the record, so
+ * it is safe whoever holds the phone. Never a strong passkey and never confirmed payback details are touched, so it does not claim to.
+ */
+export const NOT_ME_DONE = "Done. I've cancelled anything not yet in force: a waiting payback change, open links and Face ID added in the last 12 hours.";
+/** P4 audit: added as one last line to HELP's usual reply while a notice above went out in the last NOT_ME_WINDOW_MS. */
+export const NOT_ME_HELP_LINE = 'If a change I told you about wasn\'t you, reply NOT ME.';
 
 // ---- S4.4 private mode (PASSKEY_ENABLED=1, opt-in). Owner question C1 covers the wording. A link is always last on its line. ----
 
@@ -111,7 +119,7 @@ export const exportLink = (url: string): string => `To get a copy of your data, 
 /** EXPORTS_PER_DAY reached. */
 export const EXPORT_LIMIT = "You've had a copy of your data twice today. Try again tomorrow.";
 /** S6.4: an export was made (sent at once as the reply to their own check). */
-export const NOTICE_EXPORTED = 'A copy of your data was downloaded. Not you? Reply HELP.';
+export const NOTICE_EXPORTED = 'A copy of your data was downloaded. Not you? Reply NOT ME.';
 /** The verify page, after the check passed: the one download. */
 export const EXPORT_PAGE_READY = 'Your data is ready.';
 export const EXPORT_PAGE_BUTTON = 'Download your data';
@@ -131,4 +139,4 @@ export const SCAM_LINE = "That sounds like a common scam. A real bank never asks
 
 // ---- S6.4 (PASSKEY_ENABLED=1): the bank notices ride on the bank's own confirmation (it already names what happened). ----
 /** Added as its own line to "Monzo is linked too." / "Done, Monzo is disconnected." (the reply to their own action, never a new message). */
-export const NOTICE_NOT_YOU = 'Not you? Reply HELP.';
+export const NOTICE_NOT_YOU = 'Not you? Reply NOT ME.';

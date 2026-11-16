@@ -483,7 +483,7 @@ describe('S4.4 copy', () => {
       expect((l.match(/\?/g) ?? []).length, l).toBeLessThanOrEqual(1);
       expect(l.replace(url, ''), l).not.toMatch(/[£₦$€]|\d/);
     }
-    for (const l of [sec.NOTICE_PRIVATE_ON, sec.NOTICE_PRIVATE_OFF]) expect(l).toMatch(/Not you\? Reply HELP\.$/);
+    for (const l of [sec.NOTICE_PRIVATE_ON, sec.NOTICE_PRIVATE_OFF]) expect(l).toMatch(/Not you\? Reply NOT ME\.$/); // P4 audit: the NOT ME reply
   });
 });
 

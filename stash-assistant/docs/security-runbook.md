@@ -23,7 +23,9 @@ odd, a person reporting something only Stash could know, or any doubt about who 
    On Railway, set the variable
    `RUN_BEFORE_START=npm run lockdown -- /app/data/stash.sqlite --yes && exit 1`
    and let it redeploy. The container runs the stop, then `exit 1` keeps the server from starting (the deploy shows "Stash did not start":
-   that is what you want). Read the counts in the deploy log. Railway may retry the start a few times; each run is harmless (links
+   that is what you want). "Stash did not start" alone does not prove the stop ran: look for "Lockdown done for N people" and the
+   counts in the deploy log. If the stop was refused because another process held the database lock, the server does not start either,
+   and the log shows the lock message with no counts: stop that process and run it again. Railway may retry the start a few times; each run is harmless (links
    already ended stay ended). If many people are linked, raise `RUN_BEFORE_START_SECONDS` (default 240).
    What it does: ends every bank link at its provider and clears every stored bank credential (even when the provider does not answer),
    marks each bank as needing to link again, and ends every link, re-link, pay, billing, split and Face ID verify link. **It sends no
@@ -51,7 +53,13 @@ Keys: `STORE_KEY` (every person's record), `BANK_TOKEN_KEY` (bank credentials), 
 3. With the server stopped: `RUN_BEFORE_START=npm run rekey -- /app/data/stash.sqlite && exit 1` and let it redeploy. (After a
    break-in you can run it in the same step as the stop: `npm run lockdown -- /app/data/stash.sqlite --yes && npm run rekey -- /app/data/stash.sqlite && exit 1`.)
    It takes a backup first and refuses if it cannot, checks every record opens with the old keys, re-seals everything in one
-   transaction, checks it opens with the new keys, and prints counts. A failure leaves the file as it was, still opening with the old keys.
+   transaction, checks it opens with the new keys, and prints counts. A failure before the commit leaves the file as it was, still opening with the old keys.
+   **If the rekey was cut off after the commit** (for example by the `RUN_BEFORE_START_SECONDS` limit, default 240: raise it for a big
+   store), the database is already under the NEW keys and the sealed side files may still be under the old one. The sign: the server
+   says the database cannot be opened with this `STORE_KEY`. Then use the new keys and rename each `*.rekey-tmp` file over its file.
+   Until that is done, record retention removes nobody as lapsed (it cannot read the founders list, so it keeps everyone and says so).
+   If the output says old-key pages may remain, something else was reading the file during the rebuild: they are cleared the next time
+   the server opens and closes the file cleanly.
 4. Move the new values into `STORE_KEY` / `BANK_TOKEN_KEY` / `ANALYTICS_KEY`, delete the `*_NEXT` variables, delete `RUN_BEFORE_START`,
    deploy. Check the start.
 5. The backup the rekey made opens only with the OLD keys. Keep the old keys with it until the new start is confirmed, then delete both.
@@ -110,7 +118,9 @@ It deletes things that cannot be brought back except from a backup. Do it once, 
 
 1. `npm run retention:report -- /app/data/stash.sqlite` (read-only, safe while the server runs). It prints counts only: records with old
    message words, records with old bank rows, lapsed records by reason, and records kept because something was unsure.
-2. Read the counts. If the number of lapsed records surprises you, stop and look into it before going on.
+2. Read the counts. If the number of lapsed records surprises you, stop and look into it before going on. If the report prints the
+   line about the founders list being unreadable, fix the buyers file first (section 7, or the cut-off rekey in section 2): while it
+   cannot be read nobody is removed as lapsed.
 3. `npm run backup -- /app/data/backups/before-retention-YYYY-MM-DD.sqlite`, then copy it off the server. The backup folder deletes its own
    files after 30 days, so the off-server copy is the one that lasts.
 4. Set `RECORD_RETENTION=1` on Railway and deploy. It runs at most once a day; the log has one line with the counts.
@@ -160,6 +170,11 @@ Keep every key in a password manager, with a second copy somewhere safe offline.
 There is no support tool on the live server (the control panel exists only with `SIMULATOR=1`, which never runs beside real data).
 What the person can do:
 
+- **Face ID was added, or something changed, and it was not them.** Every change notice says "Not you? Reply NOT ME." That reply
+  (with `PASSKEY_ENABLED=1`) cancels what is not yet in force: a waiting payback change, every open verify link, and any Face ID added
+  in the last 12 hours that did not come from the bank-link page. It never removes an established Face ID, never changes confirmed
+  payback details and never shows anything. A Face ID that someone else added more than 12 hours ago cannot be removed this way
+  `[OWNER: decide whether the bank's own sign-in should be able to remove it; it would need code.]`
 - **No Face ID any more (a new or lost phone).** Passkeys move with the person's Apple or Google account (iCloud Keychain, Google
   Password Manager): signing in to the same account on the new phone usually brings it back. Otherwise:
   - payback details can still be changed: the change waits 12 hours, then switches over;

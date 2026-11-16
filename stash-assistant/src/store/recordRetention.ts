@@ -35,11 +35,13 @@ import { timeZoneFor } from '../bank/countries';
 import { recomputePlan } from '../brain/context';
 import { trialPhase } from '../brain/trial';
 import { accessOf, restartAllowed, subscriptionAccess } from '../billing/subscription';
-import { isFounder } from '../billing/founders';
+import { BUYERS_FILE_DEFAULT, isFounder } from '../billing/founders';
 import { PAY_TOKEN_TTL_MS, removeUser, tokenLive } from '../brain/identity';
 import { banksOf, revokeRecord } from '../bank/banks';
 import { keepOptOut } from '../waitlist/holding';
+import { HIDDEN_REPLY_WINDOW_MS } from '../lock/privateMode';
 import { withCurrency } from '../money';
+import { readSideFile } from './sealedFile';
 
 type Env = Record<string, string | undefined>;
 
@@ -93,7 +95,21 @@ export function oldTextCount(state: UserState, now: Date, days: number): number 
     const t = timeOf(m.at);
     if (Number.isFinite(t) && t < cutoff && m.text !== '' && !NOT_SENT_YET.has(m.delivery?.status ?? '')) n += 1;
   }
+  n += oldHeld(state, cutoff, now).length;
   return n;
+}
+
+/**
+ * Audit 16 Nov: the private-mode hold (lock.privateHeld, S4.4) keeps a proactive message's words (figures, a payer's name) until the person's
+ * next text, which releases only those inside HIDDEN_REPLY_WINDOW_MS and drops the rest. Someone who goes quiet keeps them for ever. These
+ * are the held entries older than the limit AND past that window (the limit's floor of 2 days is always past it): never released again.
+ * FAIL-SAFE: an entry whose time cannot be read is kept as it is.
+ */
+function oldHeld(state: UserState, cutoff: number, now: Date): NonNullable<NonNullable<UserState['lock']>['privateHeld']> {
+  return (state.lock?.privateHeld ?? []).filter((h) => {
+    const t = timeOf(h.at);
+    return Number.isFinite(t) && t < cutoff && now.getTime() - t > HIDDEN_REPLY_WINDOW_MS;
+  });
 }
 
 /**
@@ -119,6 +135,19 @@ export function pruneMessageText(state: UserState, now: Date, days: number): num
     const kept = state.guardLog.filter((g) => { const t = timeOf(g.at); return !Number.isFinite(t) || t >= cutoff; });
     n += state.guardLog.length - kept.length;
     if (kept.length !== state.guardLog.length) state.guardLog = kept;
+  }
+  // Held private-mode messages past the limit (oldHeld): dropped exactly as the next text would drop them (lock/privateMode.ts takeHeld),
+  // so the next reply is the same: a question one carried, marked asked when the hidden form went but never seen, goes back to the queue.
+  const stale = oldHeld(state, cutoff, now);
+  if (stale.length > 0 && state.lock?.privateHeld) {
+    for (const h of stale) {
+      if (!h.question) continue;
+      for (const q of state.questions ?? []) if (q.status === 'asked' && q.askedAt === h.at) { q.status = 'queued'; delete q.askedAt; }
+    }
+    const left = state.lock.privateHeld.filter((h) => !stale.includes(h));
+    if (left.length > 0) state.lock.privateHeld = left;
+    else delete state.lock.privateHeld;
+    n += stale.length;
   }
   return n;
 }
@@ -235,8 +264,35 @@ export function lastInboundMs(state: UserState): number | null {
  * never someone in their free week, never a founder, never anyone who texted within the window; an unreadable date, a billing state it
  * does not know, a payment in progress (an incomplete subscription, a live pay link), a paused or unpaid subscription, or a refund whose
  * subscription may still be live, all keep the record as 'unsure'.
+ * Audit 16 Nov: `o.foundersUnreadable` (foundersUnreadable below, worked out once per run): a record that would be lapsed is kept as
+ * 'unsure', because a founder cannot then be told apart from anyone else.
  */
-export function lapsedVerdict(state: UserState, now: Date, days: number, env: Env = process.env): Verdict {
+export function lapsedVerdict(state: UserState, now: Date, days: number, env: Env = process.env, o: { foundersUnreadable?: boolean } = {}): Verdict {
+  const v = verdictOf(state, now, days, env);
+  return v.lapsed && o.foundersUnreadable ? keep('unsure') : v;
+}
+
+/**
+ * Audit 16 Nov (FAIL-SAFE, a founder is never removed): the founders list is read from the buyers file (billing/founders.ts founderList),
+ * and a file that cannot be read gives the last list read in this process, or NONE at all after a start. That happens for real when a
+ * rekey stopped before its side files moved (the file is still sealed with the old STORE_KEY), or the file is damaged or not readable.
+ * Every founder would then look like an ended free week. True when the file is there but cannot be read now, for the env given or
+ * process.env (founderList is read with both). No file at all is "nobody from the waitlist yet", as founderList reads it.
+ */
+export function foundersUnreadable(env: Env = process.env): boolean {
+  const envs = env === process.env ? [env] : [env, process.env as Env];
+  for (const e of envs) {
+    const file = e.EARLY_ACCESS_BUYERS_FILE?.trim() || BUYERS_FILE_DEFAULT;
+    try {
+      readSideFile(file, e);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') return true;
+    }
+  }
+  return false;
+}
+
+function verdictOf(state: UserState, now: Date, days: number, env: Env): Verdict {
   try {
     const p = state.profile;
     const nowMs = now.getTime();
@@ -292,6 +348,8 @@ export interface RetentionReport {
   lapsed: Record<LapsedReason, number>;
   kept: Record<KeptWhy, number>;
   days: { message: number; bank: number; lapsed: number };
+  /** Audit 16 Nov: present (true) only when the founders list could not be read: nobody would be removed as lapsed (all counted unsure). */
+  foundersUnreadable?: true;
 }
 
 /** S3.0: what a run WOULD remove, counted. Reads only; changes nothing; runs with the switch off. No name, number or id in it. */
@@ -303,6 +361,8 @@ export function retentionReport(users: readonly UserState[], now: Date, env: Env
     kept: { recent: 0, paying: 0, free_week: 0, founder: 0, customer: 0, unsure: 0 },
     days,
   };
+  const foundersBad = foundersUnreadable(env);
+  if (foundersBad) r.foundersUnreadable = true;
   for (const u of users) {
     r.people += 1;
     let text = 0;
@@ -311,7 +371,7 @@ export function retentionReport(users: readonly UserState[], now: Date, env: Env
     try { rows = oldRowCount(u, now, days.bank); } catch { /* counted as none */ }
     if (text > 0) { r.peopleWithOldText += 1; r.oldTextMessages += text; }
     if (rows > 0) { r.peopleWithOldBankRows += 1; r.oldBankRows += rows; }
-    const v = lapsedVerdict(u, now, days.lapsed, env);
+    const v = lapsedVerdict(u, now, days.lapsed, env, { foundersUnreadable: foundersBad });
     if (v.lapsed) r.lapsed[v.reason] += 1;
     else r.kept[v.why] += 1;
   }
@@ -326,6 +386,7 @@ export function formatRetentionReport(r: RetentionReport): string {
     `Bank rows older than ${r.days.bank} days: ${r.oldBankRows} row(s) in ${r.peopleWithOldBankRows} record(s) (a row is only removed when every figure stays the same)`,
     `Lapsed after ${r.days.lapsed} days, would be removed: free week ended ${r.lapsed.free_week_ended}, subscription ended ${r.lapsed.subscription_ended}, stopped ${r.lapsed.stopped}`,
     `Kept: texted within the window ${r.kept.recent}, paying ${r.kept.paying}, in their free week ${r.kept.free_week}, founder ${r.kept.founder}, still a customer ${r.kept.customer}, kept, unsure ${r.kept.unsure}`,
+    ...(r.foundersUnreadable ? ['The founders list (the early-access buyers file) could not be read, so nobody would be removed as lapsed: fix it first.'] : []),
   ].join('\n');
 }
 
@@ -349,6 +410,7 @@ export async function runRecordRetention(deps: Pick<Deps, 'store' | 'library' | 
   if (!recordRetentionOn(env) || !Number.isFinite(now.getTime())) return null;
   const days = keepDays(env);
   const run: RetentionRun = { textPruned: 0, rowsRemoved: 0, rowsKeptForFigures: 0, removed: { free_week_ended: 0, subscription_ended: 0, stopped: 0 }, keptUnsure: 0, revokeFailed: 0, failed: 0 };
+  const foundersBad = foundersUnreadable(env); // once per run (audit 16 Nov): unreadable -> nobody is removed as lapsed
   for (const state of [...deps.store.list()]) {
     try {
       if (deps.store.get(state.profile.userId) !== state) continue; // removed or replaced meanwhile
@@ -358,9 +420,9 @@ export async function runRecordRetention(deps: Pick<Deps, 'store' | 'library' | 
       run.rowsRemoved += rows.removed;
       run.rowsKeptForFigures += rows.keptForFigures;
       if (text > 0 || rows.removed > 0) deps.store.put(state);
-      const v = lapsedVerdict(state, now, days.lapsed, env);
+      const v = lapsedVerdict(state, now, days.lapsed, env, { foundersUnreadable: foundersBad });
       if (!v.lapsed) { if (v.why === 'unsure') run.keptUnsure += 1; continue; }
-      await removeLapsed(deps, state, now, days.lapsed, env, run);
+      await removeLapsed(deps, state, now, days.lapsed, env, run, foundersBad);
     } catch {
       run.failed += 1;
     }
@@ -368,19 +430,20 @@ export async function runRecordRetention(deps: Pick<Deps, 'store' | 'library' | 
   const removed = run.removed.free_week_ended + run.removed.subscription_ended + run.removed.stopped;
   deps.log?.(`record retention: ${run.textPruned} old message text(s) cleared, ${run.rowsRemoved} old bank row(s) removed (${run.rowsKeptForFigures} kept for figures), `
     + `${removed} lapsed record(s) removed (free week ${run.removed.free_week_ended}, subscription ${run.removed.subscription_ended}, stopped ${run.removed.stopped}), `
-    + `${run.keptUnsure} kept unsure${run.revokeFailed ? `, ${run.revokeFailed} bank revoke(s) failed: remove Stash at the provider by hand` : ''}${run.failed ? `, ${run.failed} record(s) skipped after an error` : ''}`);
+    + `${run.keptUnsure} kept unsure${foundersBad ? ' (the founders list could not be read, so nobody was removed as lapsed)' : ''}`
+    + `${run.revokeFailed ? `, ${run.revokeFailed} bank revoke(s) failed: remove Stash at the provider by hand` : ''}${run.failed ? `, ${run.failed} record(s) skipped after an error` : ''}`);
   return run;
 }
 
 /** Ends every bank link at the provider (each on its own; a failure never stops the removal), then removes the record. Sends nothing. */
-async function removeLapsed(deps: Pick<Deps, 'store' | 'library' | 'bank' | 'log'>, state: UserState, now: Date, days: number, env: Env, run: RetentionRun): Promise<void> {
+async function removeLapsed(deps: Pick<Deps, 'store' | 'library' | 'bank' | 'log'>, state: UserState, now: Date, days: number, env: Env, run: RetentionRun, foundersBad: boolean): Promise<void> {
   const userId = state.profile.userId;
   for (const bank of banksOf(state)) {
     if ((await revokeRecord(deps as Deps, userId, bank)) === 'failed') run.revokeFailed += 1;
   }
   // FAIL-SAFE: they may have texted (or been removed) while the provider was asked. Only the same record, still lapsed, goes.
   if (deps.store.get(userId) !== state) return;
-  const again = lapsedVerdict(state, now, days, env);
+  const again = lapsedVerdict(state, now, days, env, { foundersUnreadable: foundersBad });
   if (!again.lapsed) { if (again.why === 'unsure') run.keptUnsure += 1; return; }
   if (again.reason === 'stopped') keepOptOut(deps.store, state.profile.phone, new Date(timeOf(state.profile.stoppedAt)));
   removeUser(deps, userId);

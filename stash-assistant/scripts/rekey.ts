@@ -39,7 +39,7 @@ try {
   }
   if (r.storeKeyChanged) console.log(`Side files re-sealed: ${r.sideFilesResealed}.`);
   if (r.sideFilesLeft.length) console.log(`Side files still sealed with the OLD key (their new copy is beside them as *.rekey-tmp; rename it over the file): ${r.sideFilesLeft.join(', ')}`);
-  if (!r.vacuumed) console.log('The database could not be rebuilt after the rekey (old pages may remain until the next rebuild). The data itself is rekeyed.');
+  if (!r.vacuumed) console.log('The database could not be rebuilt after the rekey, or another program was reading it: pages sealed with the OLD keys may remain in the file until the server next opens and closes it cleanly. The data itself is rekeyed.');
   console.log('Next: put the new keys in STORE_KEY / BANK_TOKEN_KEY / ANALYTICS_KEY, remove the *_NEXT values, start the server, then delete the backup and the old keys.');
 } catch (e) {
   console.error(e instanceof RekeyError || e instanceof StoreError ? e.message : 'The rekey failed unexpectedly. Check the database still opens with the old keys; the backup is beside it.');

@@ -82,7 +82,7 @@ export function registerSplitRoutes(app: FastifyInstance, o: SplitRoutesOptions)
   }
   const { deps } = o;
   const log = o.log ?? (() => {});
-  const byIp = createRateLimiter({ ...SPLIT_PAGE_PER_IP, now: o.now ?? Date.now });
+  const byIp = createRateLimiter({ ...SPLIT_PAGE_PER_IP, now: o.now ?? Date.now, byAddress: true });
   const ownOrigin = originOf(o.baseUrl);
   // The forwarding site's origin (SPLIT_LINK_BASE_URL): a form on the page people opened there posts from it.
   const linkOrigin = o.env?.SPLIT_LINK_BASE_URL?.trim() ? originOf(o.env.SPLIT_LINK_BASE_URL.trim()) : null;

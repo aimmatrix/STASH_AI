@@ -32,13 +32,26 @@ const OTP_STRONG = new RegExp(String.raw`\b${NOT_A_SECRET_CODE}(${STRONG_CODE_WO
 const OTP_LOOSE = new RegExp(String.raw`\b${NOT_A_SECRET_CODE}(${LOOSE_CODE_WORDS})\b(${GAP(30)})${CODE_VALUE}`, 'gi');
 /** The code first, as a bank's text puts it: '4821 is your Monzo code', 'Barclays: 552901 is your one time passcode'. */
 const OTP_CODE_FIRST = new RegExp(String.raw`(?<![\d£₦$€.,])(\d(?:[ -]?\d){3,7})(?!\d)(\s+is\s+your\b[^\d\n"]{0,40}?\b(?:${STRONG_CODE_WORDS}|${LOOSE_CODE_WORDS}|pin|password)\b)`, 'gi');
+/** P1/P2 audit (16 Nov): a bank's one-time-code text worded 'Use 552901 to log in to Barclays', 'use code 4821 to verify'. */
+const OTP_USE = /\b(use\s+(?:code\s+)?)(\d(?:[ -]?\d){3,7})(?!\d)(\s+(?:to|as)\s+(?:log\s?-?\s?in|sign\s?-?\s?in|verify|confirm|authori[sz]e|approve|complete|continue)\b)/gi;
+/**
+ * SPEND_AMOUNT_GAP (P1/P2 audit, 16 Nov): a code word followed later by a spend word and then the number ('security code for the alarm
+ * cost 3000', 'verification code fee 1500 paid'): the number is what was spent, never a secret, so it is neither counted nor masked.
+ * Before this the amount was masked and the spend lost its figure (SPEND_FIRST broken) while the fixed secret line was sent.
+ */
+const SPEND_AMOUNT_GAP = /\b(?:spent|spend|cost|costs|costing|paid|pay|paying|bought|charged|price|priced|fee|bill|rent)\s*$/i;
+const notAnAmount = (m: RegExpMatchArray): boolean => !SPEND_AMOUNT_GAP.test(m[2] ?? '');
 /** 'my pin is 4821', 'PIN number: 0937', "pin's 1234": unambiguous. */
 const PIN_STRONG = /\b(pin(?:\s*(?:number|no\.?|code))?)\b(\s*(?:\bis\b|\bwas\b|=|:|'s\b)\s*)(\d{3,8})(?!\d)/gi;
 /** 'pin 123', 'pin for the card 4821'. Loose; never 'pin money'. */
 const PIN_LOOSE = new RegExp(String.raw`\b(pin(?:\s*(?:number|no\.?|code))?)\b(?!\s+money)(${GAP(20)})(\d{3,8})(?!\d)`, 'gi');
 /** 'cvv 123', 'the 3 numbers on the back are 517', 'security code is 789'. */
 const CVV_STATEMENT = new RegExp(String.raw`\b(cvv2?|cvc2?|cv2|csc|security\s+(?:code|number|digits)|(?:last\s+)?(?:3|three)\s+(?:digits?|numbers?|nums?)\s+on\s+the\s+back(?:\s+of\s+(?:my|the)\s+card)?)\b(${GAP(20)})(\d{3,4})(?!\d)`, 'gi');
-const PASSWORD_WORDS = String.raw`(?:password|passcode|passwd|pwd|passphrase|pass\s+word|memorable\s+(?:word|information|info|answer))`;
+/**
+ * P1/P2 audit (16 Nov): 'pw' (the usual short form), and the online-banking security answers: a secret word or answer, a security
+ * answer, a (mother's) maiden name. FAIL-SAFE (a secret typed in chat): these only ever name a sign-in secret.
+ */
+const PASSWORD_WORDS = String.raw`(?:password|passcode|passwd|pwd|pw|passphrase|pass\s+word|memorable\s+(?:word|information|info|answer)|secret\s+(?:word|answer)|security\s+answer|(?:mother'?s\s+)?maiden\s+name)`;
 /** 'password is hunter2', 'my password is the name of my dog Rex1', 'memorable word: fluffy': the rest of the clause is the value. */
 const PASSWORD_JOINED = new RegExp(String.raw`\b(${PASSWORD_WORDS})\b(\s*(?:\bis\b|=|:|'s\b)\s*)([^\n".,;!?]{1,60})`, 'gi');
 /** 'password hunter2', 'username sam99 password Hunter22': no joining word, so the next word must look like a password. */
@@ -104,14 +117,15 @@ const hits = (re: RegExp, s: string): RegExpExecArray[] => { re.lastIndex = 0; r
 /** An unambiguous secret: a card number, a CVV, 'pin is NNNN', a password statement, a one-time code statement (either order). */
 function strongSecret(s: string): boolean {
   if (hasCardNumber(s)) return true;
-  if (hits(OTP_STRONG, s).length > 0 || hits(OTP_CODE_FIRST, s).length > 0 || hits(PIN_STRONG, s).length > 0 || hits(CVV_STATEMENT, s).length > 0) return true;
+  if (hits(OTP_STRONG, s).some(notAnAmount) || hits(CVV_STATEMENT, s).some(notAnAmount)) return true;
+  if (hits(OTP_CODE_FIRST, s).length > 0 || hits(OTP_USE, s).length > 0 || hits(PIN_STRONG, s).length > 0) return true;
   if (hits(PASSWORD_JOINED, s).some((m) => passwordClause(m[3]))) return true;
   return hits(PASSWORD_BARE, s).some((m) => passwordLike(m[3]));
 }
 
 /** A loose secret: 'code' or 'access code' with a number, 'pin 123', or a bare number right after a turn about a code. */
 function looseSecret(s: string, recent: readonly string[]): boolean {
-  if (hits(OTP_LOOSE, s).length > 0 || hits(PIN_LOOSE, s).length > 0) return true;
+  if (hits(OTP_LOOSE, s).some(notAnAmount) || hits(PIN_LOOSE, s).some(notAnAmount)) return true;
   return BARE_CODE.test(s) && recent.slice(-2).some((t) => CODE_CONTEXT.test(String(t ?? '')));
 }
 
@@ -135,6 +149,8 @@ export function looksLikeSecret(text: string, recent: readonly string[] = []): b
 }
 
 const keepWord = (_m: string, w: string, gap: string) => `${w}${gap}${SECRET_STAND_IN}`;
+/** keepWord, except a number that follows a spend word is an amount and stays (SPEND_AMOUNT_GAP). */
+const keepWordUnlessAmount = (m: string, w: string, gap: string) => (SPEND_AMOUNT_GAP.test(gap) ? m : keepWord(m, w, gap));
 
 /** One piece of text (one JSON string, one line) with each secret's value masked. Loose forms are left in a piece that reads as a spend. */
 function maskPiece(piece: string): string {
@@ -142,17 +158,18 @@ function maskPiece(piece: string): string {
   let out = piece
     .replace(CARD_GROUPED, SECRET_STAND_IN)
     .replace(CARD_RUN, (m) => (isCardRun(m) ? SECRET_STAND_IN : m))
-    .replace(CVV_STATEMENT, keepWord)
+    .replace(CVV_STATEMENT, keepWordUnlessAmount)
     .replace(PIN_STRONG, keepWord)
-    .replace(OTP_STRONG, keepWord)
+    .replace(OTP_STRONG, keepWordUnlessAmount)
     .replace(OTP_CODE_FIRST, (_m, _code: string, rest: string) => `${SECRET_STAND_IN}${rest}`)
+    .replace(OTP_USE, (_m, lead: string, _code: string, rest: string) => `${lead}${SECRET_STAND_IN}${rest}`)
     .replace(EXPIRY_STATEMENT, keepWord);
   let password = false;
   out = out
     .replace(PASSWORD_JOINED, (m, w: string, gap: string, value: string) => (passwordClause(value) ? ((password = true), `${w}${gap}${SECRET_STAND_IN}`) : m))
     .replace(PASSWORD_BARE, (m, w: string, gap: string, value: string) => (value !== SECRET_STAND_IN && passwordLike(value) ? ((password = true), `${w}${gap}${SECRET_STAND_IN}`) : m));
   if (password) out = out.replace(USERNAME, keepWord);
-  if (!spend) out = out.replace(PIN_LOOSE, keepWord).replace(OTP_LOOSE, keepWord);
+  if (!spend) out = out.replace(PIN_LOOSE, keepWordUnlessAmount).replace(OTP_LOOSE, keepWordUnlessAmount);
   return out;
 }
 
@@ -166,14 +183,29 @@ export function maskSecrets(text: string): string {
 }
 
 /** The person's last two turns before this message (theirs and Stash's, newest last), for the bare-code check. */
-function turnsBefore(state: UserState, raw: string): string[] {
+function turnsBefore(state: UserState, raw: string, recorded = true): string[] {
   const inbox = [...state.inbox];
   const last = inbox[inbox.length - 1];
-  if (last && last.text.trim() === raw.trim()) inbox.pop();
+  // `recorded`: this message is already the newest inbox entry, as sent or as inboundTextToKeep left it (the placeholder, the masked text).
+  const kept = last?.text.trim();
+  if (recorded && last && (kept === raw.trim() || kept === securityCopy.SECRET_INBOX_PLACEHOLDER || kept === maskSecrets(raw).trim())) inbox.pop();
   return [
     ...inbox.slice(-2).map((m) => ({ at: m.at, text: m.text })),
     ...state.outbox.slice(-2).map((m) => ({ at: m.at, text: m.text })),
   ].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)).slice(-2).map((t) => t.text);
+}
+
+/**
+ * Audit 16 Nov (SECRET_GUARD_ENABLED=1 only; unset, the text comes back untouched): what transport/outbox.ts recordInbound KEEPS of a
+ * message, decided before it is first written or emitted. The secret used to be saved once (and sent to the event stream) before
+ * secretTurn replaced it; "never save it" means not even for one write. Called with the inbox as it is BEFORE this message is added,
+ * so it reads the same earlier turns secretTurn does and the two always agree. FAIL-SAFE: unsure = a secret = the placeholder.
+ */
+export function inboundTextToKeep(state: UserState, raw: string): string {
+  if (!secretGuardOn()) return raw;
+  const text = String(raw ?? '');
+  const kind = classifySecret(text, turnsBefore(state, text, false));
+  return kind === 'none' ? raw : kind === 'secret_and_spend' ? maskSecrets(text) : securityCopy.SECRET_INBOX_PLACEHOLDER;
 }
 
 /**

@@ -141,7 +141,9 @@ export const SWEEP_COMMANDS: Record<string, string[]> = {
     'my bank just texted me a code', '737105', 'my sort code is 40.11.62',
   ],
   'sandbox and misc (sandboxTransfers.ts)': ['sandbox transfers', 'test payments', 'skip', '2', 'no'],
-  'face id and payback changes (lockTurn.ts, security S4.2 / S4.3)': ['add face id', 'remove face id', 'undo change', 'set up face id', 'undo my change'],
+  'face id and payback changes (lockTurn.ts, security S4.2 / S4.3)': [
+    'add face id', 'remove face id', 'undo change', 'set up face id', 'undo my change', 'not me', "that wasn't me", // P4 audit: NOT ME
+  ],
   'private mode and locked topics (privateTurn.ts, security S4.4)': [
     'private mode on', 'private mode off', 'turn on private mode', "what's my balance", 'my banks', 'how did you work that out',
     'list everything I spent this week', 'what was my biggest purchase this month', 'ok', 'send it',

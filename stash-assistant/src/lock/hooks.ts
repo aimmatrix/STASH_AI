@@ -1,7 +1,7 @@
 // Security run S4.2, S4.3, S4.5: what happens once a verify link passes its check (lock/verifyLink.ts onVerified), and the S6.4 notice
 // that says so in one line, sent at once as the reply to the person's own action (kind 'reply': never the day's proactive message).
 //
-//   enrol          -> (the passkey was added by the check itself) "Face ID was added to your Stash. Not you? Reply HELP."
+//   enrol          -> (the passkey was added by the check itself) "Face ID was added to your Stash. Not you? Reply NOT ME."
 //   remove_passkey -> every passkey removed, only after a USED passkey ('verified'), then the notice
 //   payee_change   -> the waiting details applied at once (a passkey used, or one added: S4.3 "adding it counts as the check"), the notice
 //   dormant        -> the dormancy ends, only after a USED passkey: adding one proves nothing about who holds the number now

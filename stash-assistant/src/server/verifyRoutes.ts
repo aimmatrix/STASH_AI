@@ -41,6 +41,11 @@ const MINUTE = 60 * 1000;
 export const VERIFY_PAGE_PER_IP = { limit: 30, windowMs: MINUTE };
 /** The page's own script in web/: served only with PASSKEY_ENABLED=1. */
 export const VERIFY_ASSETS = ['verify.js'];
+/**
+ * P4 audit: links whose action can only be passed by USING an existing passkey (lock/hooks.ts onRemove and onDormant ignore one that was
+ * added). With no passkey left they are dead, never an "add one" page.
+ */
+export const USE_ONLY_ACTIONS: readonly string[] = ['remove_passkey', 'dormant'];
 /** The largest body the two POSTs take (an RSA 4096 key and its data are well under this). */
 export const VERIFY_BODY_LIMIT = 32 * 1024;
 
@@ -131,7 +136,7 @@ export function registerVerifyRoutes(app: FastifyInstance, o: VerifyRoutesOption
   }
   const { deps, env, baseUrl } = o;
   const log = o.log ?? (() => {});
-  const byIp = createRateLimiter({ ...VERIFY_PAGE_PER_IP, now: o.now ?? Date.now });
+  const byIp = createRateLimiter({ ...VERIFY_PAGE_PER_IP, now: o.now ?? Date.now, byAddress: true }); // an IPv6 caller counts by its /64
   const ownOrigin = originOf(baseUrl);
   // no-referrer: the token in the path never leaves in a Referer. The page's own fetch sets referrerPolicy 'same-origin' so its POSTs
   // still carry this origin in Origin (a no-referrer POST would say Origin: null, which the check below refuses).
@@ -187,6 +192,10 @@ export function registerVerifyRoutes(app: FastifyInstance, o: VerifyRoutesOption
     // Rework 1 (CRITICAL): a person who already has a passkey can add another ONLY after using one of theirs on this same link (the
     // 'enrol' link's step-up). Every other link for such a person only ever USES one: holding the phone is not enough to add a key.
     const have = passkeysOf(state).length;
+    // P4 audit: a link that can only USE a passkey (removing Face ID, a quiet number proving itself) has nothing to check once every
+    // passkey is gone (removed on another link, or by NOT ME). It used to fall through to ADDING one, silently, for whoever opened it.
+    // FAIL-SAFE: it answers as a dead link and nothing is added.
+    if (have === 0 && USE_ONLY_ACTIONS.includes(link.action)) return deadJson(reply);
     if (link.action === 'enrol' && have >= PASSKEYS_MAX) return json(reply, 200, { mode: 'full' });
     const adding = have === 0 || (link.action === 'enrol' && steppedUp(link));
     if (adding) {
@@ -211,7 +220,8 @@ export function registerVerifyRoutes(app: FastifyInstance, o: VerifyRoutesOption
     // The ceremony is the one the challenge was issued for (no challenge for this link: refused inside the check).
     const ceremony = state.passkey?.challenge?.token === link.token ? state.passkey.challenge.ceremony : 'get';
     // Rework 1: FAIL-SAFE, adding a passkey for someone who already has one needs the step-up first (refused here as a failed check).
-    const addRefused = ceremony === 'create' && passkeysOf(state).length > 0 && !(link.action === 'enrol' && steppedUp(link));
+    const addRefused = (ceremony === 'create' && passkeysOf(state).length > 0 && !(link.action === 'enrol' && steppedUp(link)))
+      || (ceremony === 'create' && USE_ONLY_ACTIONS.includes(link.action)); // P4 audit: these links never add one
     const result = addRefused ? { ok: false as const, why: 'challenge' as const }
       : ceremony === 'create' ? factor.enrol(state, req.body, link.token, now) : factor.verify(state, req.body, link.token, now);
     if (!result.ok) {

@@ -34,6 +34,12 @@ export interface OpenAiOptions {
   timeoutMs?: number;
   /** The wait for an image call (task 9.4). Default VISION_TIMEOUT_MS. */
   visionTimeoutMs?: number;
+  /**
+   * P1/P2 audit (PROVIDER_GUARD=1 only, set by llm.ts for OpenAI's own endpoint): send `store: false`, the per-request "do not store"
+   * field OpenAI documents for /v1/chat/completions (its documented default is false; sent so no account default can change it). Never
+   * for xAI: its chat completions endpoint documents no such field.
+   */
+  noStore?: boolean;
 }
 
 interface ChatResponse { choices?: { message?: { content?: unknown; refusal?: unknown }; finish_reason?: unknown }[] }
@@ -71,6 +77,7 @@ export function createOpenAiClient(o: OpenAiOptions): LlmClient {
           max_completion_tokens: reasoning ? maxTokens + REASONING_TOKEN_HEADROOM : maxTokens,
           ...(effort ? { reasoning_effort: effort } : {}),
           ...(json ? { response_format: { type: 'json_object' } } : {}),
+          ...(o.noStore ? { store: false } : {}),
         }),
         signal: controller.signal,
       });

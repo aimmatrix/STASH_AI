@@ -49,12 +49,14 @@ function build(p: Provider, env: Env, fetchImpl?: typeof fetch): LlmClient | nul
       apiKey,
       model: env.OPENAI_MODEL?.trim() || DEFAULT_OPENAI_MODEL,
       ...(env.OPENAI_REASONING_EFFORT !== undefined ? { reasoningEffort: env.OPENAI_REASONING_EFFORT.trim() } : {}),
+      // P1/P2 audit (PROVIDER_GUARD=1 only): the documented per-request "do not store" field. Guard off: the body is as before.
+      ...(providerGuardOn(env) ? { noStore: true } : {}),
       ...f,
     });
   }
   const apiKey = env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;
-  return createGeminiClient({ apiKey, model: env.GEMINI_MODEL?.trim() || DEFAULT_MODEL, ...f });
+  return createGeminiClient({ apiKey, model: env.GEMINI_MODEL?.trim() || DEFAULT_MODEL, ...(providerGuardOn(env) ? { noStore: true } : {}), ...f });
 }
 
 /**

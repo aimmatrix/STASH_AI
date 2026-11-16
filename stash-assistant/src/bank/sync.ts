@@ -754,7 +754,7 @@ export async function landBank(
   const withNotice = (t: string) => (passkeyOn() ? `${t}\n${NOTICE_NOT_YOU}` : t);
   const done = mode.kind === 'relink'
     ? await deps.send(userId, 'reply', lc.relinkDone(payments), { template: bankRelinkedTemplate() ?? undefined })
-    // Security S6.4 (PASSKEY_ENABLED=1 only): "Not you? Reply HELP." as its own line on this very confirmation (it already names the bank
+    // Security S6.4 (PASSKEY_ENABLED=1 only): "Not you? Reply NOT ME." as its own line on this very confirmation (it already names the bank
     // that was linked): the answer to their own finished bank page, never a message of its own. Unset: exactly as before.
     : await deps.send(userId, 'bank_linked', withNotice(withPay(target ? bc.bankReplaced(label) : bc.bankAdded(label))));
   if (deliveryNotSent(done)) deps.log?.(`bank landed ${maskUserId(userId)}: the confirmation was not sent (${done.delivery?.status})`);

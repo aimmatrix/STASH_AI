@@ -430,13 +430,13 @@ somehow closed, they follow the usual rule for their kind (not sent, `no_window`
 
 - **Sensitive-change notices** (S6.4, `PASSKEY_ENABLED=1`; `src/copy/security.ts`, sent by `src/lock/hooks.ts`, `src/lock/export.ts`,
   `src/server/linkRoutes.ts`):
-  - `Face ID was added to your Stash. Not you? Reply HELP.`
-  - `Face ID was removed from your Stash. Not you? Reply HELP.` (when private mode was on too: `Face ID was removed and private mode is off. Not you? Reply HELP.`)
-  - `Your payback details were changed. Not you? Reply HELP.` (after a Face ID check)
-  - `Private mode is on. Not you? Reply HELP.` / `Private mode is off. Not you? Reply HELP.`
-  - `A copy of your data was downloaded. Not you? Reply HELP.`
-  - `Thanks, you're confirmed. Not you? Reply HELP.` (a quiet number proved itself, S4.5; also with `DORMANT_GUARD=1`)
-  - A bank added or removed (`MULTI_BANK_ENABLED=1`): the existing confirmation gains a last line `Not you? Reply HELP.` on the same
+  - `Face ID was added to your Stash. Not you? Reply NOT ME.`
+  - `Face ID was removed from your Stash. Not you? Reply NOT ME.` (when private mode was on too: `Face ID was removed and private mode is off. Not you? Reply NOT ME.`)
+  - `Your payback details were changed. Not you? Reply NOT ME.` (after a Face ID check)
+  - `Private mode is on. Not you? Reply NOT ME.` / `Private mode is off. Not you? Reply NOT ME.`
+  - `A copy of your data was downloaded. Not you? Reply NOT ME.`
+  - `Thanks, you're confirmed. Not you? Reply NOT ME.` (a quiet number proved itself, S4.5; also with `DORMANT_GUARD=1`)
+  - A bank added or removed (`MULTI_BANK_ENABLED=1`): the existing confirmation gains a last line `Not you? Reply NOT ME.` on the same
     message, never a second message. The first link at sign-up and a re-link get no notice (owner question).
 - **The payback hold line** (S4.3, without Face ID): `Your payback details were changed. They switch over at {time}. Not you? Reply UNDO CHANGE.`
   (with `, or now if you confirm it's you: {link}` when a link can be made). Said at once, in reply to the person confirming new details.

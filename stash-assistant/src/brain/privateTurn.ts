@@ -15,6 +15,7 @@ import { createVerifyLink, pruneVerifyLinks } from '../lock/verifyLink';
 import { ensureLockHooks } from '../lock/hooks';
 import { privateModeOn, revealLine, takeHeld } from '../lock/privateMode';
 import { settlePayeeHold } from '../split/payback';
+import { notMeTurn } from './lockTurn';
 import { normaliseText } from './rules';
 import * as copy from '../copy/security';
 
@@ -35,6 +36,9 @@ export async function privateTurn(state: UserState, raw: string, c: PrivateTurnC
   if (!passkeyOn(env)) return false;
   settlePayeeHold(state, c.now, env); // as lockTurn does: the chat and the split pages agree even when this turn ends here
   pruneVerifyLinks(state, c.now); // a dead link (and any answer sealed in it) leaves the record at the next text, not only at the next link
+  // P4 audit: NOT ME first (it only cancels: lock/notMe.ts). Before the release, so it neither ends the release's own fresh links nor
+  // uses up the held message: the next text still releases it.
+  if (await notMeTurn(state, String(raw ?? ''), c, env)) return true;
   const t = normaliseText(String(raw ?? ''));
 
   // 1. The person's next text releases what the hidden form held back (any text, inside HIDDEN_REPLY_WINDOW_MS).

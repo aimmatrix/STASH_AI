@@ -25,6 +25,11 @@ export function createGeminiClient(o: {
   apiKey: string; model: string; fetchImpl?: typeof fetch; timeoutMs?: number;
   /** The wait for an image call (task 9.4). Default VISION_TIMEOUT_MS. */
   visionTimeoutMs?: number;
+  /**
+   * P1/P2 audit (PROVIDER_GUARD=1 only, set by llm.ts): send `store: false`, the request-body field generateContent documents as taking
+   * precedence over the project's logging setting (a paid-tier project made since 26 Oct 2026 stores requests 55 days by default).
+   */
+  noStore?: boolean;
 }): LlmClient {
   const timeoutMs = o.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(o.model)}:generateContent`;
@@ -53,6 +58,7 @@ export function createGeminiClient(o: {
             thinkingConfig: { thinkingBudget: 0 },
             ...(json ? { responseMimeType: 'application/json' } : {}),
           },
+          ...(o.noStore ? { store: false } : {}),
         }),
         signal: controller.signal,
       });

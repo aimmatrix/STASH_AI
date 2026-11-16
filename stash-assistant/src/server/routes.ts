@@ -8,7 +8,10 @@
 //     GET  /waitlist                         the paid-waitlist page, and /assets/* (the panel's own scripts excepted)
 //     POST /api/waitlist/checkout            opens Stripe Checkout (rate limited per IP and per phone)
 //     GET  /api/waitlist/checkout/:sessionId place in line for an unguessable Stripe session id
-//     GET  /link/:token, /link/:token/back, the TrueLayer redirect path, GET /pay/:token   (server/linkRoutes.ts; the token is the key)
+//     GET  /link/:token, /link/:token/back, the TrueLayer redirect path, GET /pay/:token   (server/linkRoutes.ts; the token is the key;
+//          /billing/:token, /billing/back, /protect/later   with these, rate limited per address together: LINK_PAGE_PER_IP)
+//     Every answer that is not HTML carries nosniff and Cache-Control no-store unless its route set its own (the onSend hook below).
+//     Per-address limits count an IPv6 caller by its /64 (server/rateLimit.ts addressKey).
 //     GET  /verify/:token, POST /verify/:token/options, POST /verify/:token/result      (server/verifyRoutes.ts, PASSKEY_ENABLED=1 only;
 //                                            registered from linkRoutes; the token is the key, rate limited per IP, same-origin JSON POSTs)
 //     POST /api/signup                       the public sign-up (task 8.2): rate limited per IP and per phone, SIGNUP_BODY_LIMIT,
@@ -22,7 +25,8 @@
 //                                            memory by media/fetch.ts. Unset: pictures are not read, a picture-only message is dropped.
 //     POST /webhooks/stripe                  Stripe-Signature, HMAC-SHA256 over `t.rawBody`, 5 minute tolerance
 //
-//   ADMIN (NOT REGISTERED unless SIMULATOR=1; even then the admin secret is needed; see server/adminAuth.ts)
+//   ADMIN (NOT REGISTERED unless SIMULATOR=1; even then the admin secret is needed; see server/adminAuth.ts. A POST a browser says came
+//          from another page, a sibling site included, is refused: fromAnotherSite)
 //     GET  /  and  GET /chat                 the sign-up simulator page and the control panel
 //     GET  /assets/app.js, /assets/onboard.js   the panel's scripts (cookie or header)
 //     POST /admin/login                      trades the secret for the panel cookie (the one admin route that is not behind the guard)
@@ -279,6 +283,19 @@ export function signupOrigins(env: Record<string, string | undefined>): Set<stri
   add(env.PUBLIC_BASE_URL); // this server's own pages
   return out;
 }
+/**
+ * True when a browser says this request was sent by a page on another origin: Sec-Fetch-Site anything but same-origin / none (every
+ * current browser sends it, and a page cannot set it), else, for an older browser, an Origin whose host is not the one asked (the
+ * address the panel was opened at; never PUBLIC_BASE_URL, so a demo opened at its host's own address still works). No header at all
+ * (a script, curl) is not a browser page and is not refused here.
+ */
+export function fromAnotherSite(req: FastifyRequest): boolean {
+  const site = req.headers['sec-fetch-site'];
+  if (typeof site === 'string' && site !== '') return site !== 'same-origin' && site !== 'none';
+  const origin = req.headers.origin;
+  if (typeof origin !== 'string' || origin === '') return false;
+  try { return new URL(origin).host !== String(req.headers.host ?? ''); } catch { return true; } // 'null' or junk: not this page
+}
 const clockBody = z.object({
   set: z.string({ error: 'That time is not valid.' }).optional(),
   advanceMinutes: z.number({ error: 'Minutes must be a number.' }).optional(),
@@ -335,9 +352,9 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   // routes registered from linkRoutes reach through server/securityCounters.ts.
   const watch = createSecurityCounters({ env, now, log });
   useSecurityCounters(watch);
-  const signupByIp = createRateLimiter({ ...SIGNUP_PER_IP, now });
+  const signupByIp = createRateLimiter({ ...SIGNUP_PER_IP, now, byAddress: true });
   const signupByPhone = createRateLimiter({ ...SIGNUP_PER_PHONE, now });
-  const waitlistByIp = createRateLimiter({ ...WAITLIST_PER_IP, now });
+  const waitlistByIp = createRateLimiter({ ...WAITLIST_PER_IP, now, byAddress: true });
   const waitlistByPhone = createRateLimiter({ ...WAITLIST_PER_PHONE, now });
   const inboundBySender = createRateLimiter({ ...INBOUND_PER_SENDER, now });
   const doorLineByPhone = createRateLimiter({ ...DOOR_LINE_PER_PHONE, now });
@@ -427,7 +444,14 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     }
   };
   app.addHook('onSend', async (req, reply, payload) => {
-    if (!/^text\/html\b/i.test(String(reply.getHeader('content-type') ?? ''))) return payload;
+    if (!/^text\/html\b/i.test(String(reply.getHeader('content-type') ?? ''))) {
+      // Security audit (HTTP edge; always on, never a body): every answer that is not HTML (JSON, TwiML, a redirect) is never cached and
+      // never sniffed as something else. Some carry a person's data or a token: the admin API, the place in line for a session id, a
+      // redirect to a bank or to Stripe. A header the route set itself is kept (/assets/* keeps its 'no-cache').
+      if (reply.getHeader('x-content-type-options') === undefined) reply.header('X-Content-Type-Options', 'nosniff');
+      if (reply.getHeader('cache-control') === undefined) reply.header('Cache-Control', 'no-store');
+      return payload;
+    }
     if (reply.getHeader('content-security-policy') !== undefined) return payload;
     const route = req.routeOptions?.url;
     const ok = reply.statusCode === 200;
@@ -722,6 +746,14 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   if (admin) {
     await app.register(async (sub) => {
       sub.addHook('onRequest', admin.guard);
+      // Security audit (HTTP edge; a refusal that changes no normal answer): the panel cookie is SameSite=Strict, which still goes with a
+      // form posted from a sibling site (another *.stashai.co.uk page is "same-site"), and formbody reads such a form: one page there
+      // could wipe everyone (/api/reset). A browser says where a request came from, so a change from anywhere but this page is refused.
+      // A script with the secret header and no browser headers is not a browser page and passes, as before.
+      sub.addHook('onRequest', async (req, reply) => {
+        if (req.method === 'GET' || req.method === 'HEAD') return;
+        if (fromAnotherSite(req)) return reply.code(403).send({ error: 'Use the control panel on this site.' });
+      });
 
     // The "Text Stash to start" buttons on the sign-up page: one per app that is set up.
     sub.get('/api/start-links', async () => ({ whatsapp: startLink(env, 'whatsapp'), imessage: startLink(env, 'imessage') }));

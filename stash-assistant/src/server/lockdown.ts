@@ -140,7 +140,9 @@ export async function runLockdown(o: LockdownOptions): Promise<LockdownCounts> {
     add(counts.tokens, tokensOf(state));
     endTokens(state);
     for (const bank of banksOf(state)) {
-      if (!bank.credential) continue;
+      // Audit 16 Nov: a bank with no credential (already needing a re-link, or none was ever stored) can still hold a sealed payee offer
+      // (the person's own sort code and account number): it goes too. No provider is asked: there is nothing to end there.
+      if (!bank.credential) { delete bank.payeeOffer; continue; }
       counts.banks += 1;
       const r = await withTimeout(revokeRecord(deps, state.profile.userId, bank), timeoutMs, 'failed' as const);
       if (r === 'done') counts.ended += 1;

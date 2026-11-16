@@ -105,7 +105,7 @@ function removeAskTurn(state: UserState, t: string, banks: BankSync[], ctx: Bank
 }
 
 /**
- * Security S6.4 (PASSKEY_ENABLED=1 only): "Not you? Reply HELP." as its own line on the removal's own confirmation (which already says
+ * Security S6.4 (PASSKEY_ENABLED=1 only): "Not you? Reply NOT ME." as its own line on the removal's own confirmation (which already says
  * which bank was disconnected): the reply to their own REMOVE, never a message of its own. Unset: the reply exactly as before.
  */
 const withNotice = (reply: string): string => (passkeyOn() ? `${reply}\n${NOTICE_NOT_YOU}` : reply);
