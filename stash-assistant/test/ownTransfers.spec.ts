@@ -48,3 +48,51 @@ describe('moneyMovedLastSevenDays in the model\'s facts', () => {
     expect(JSON.stringify(f)).not.toMatch(/JAMIE|ALEX/);
   });
 });
+
+describe('transfer questions are answered by code (16 Nov retest)', () => {
+  const today = '2026-11-16';
+  const txns = [
+    { id: '1', date: today, amount: -5000, description: 'TRANSFER TO Plaid Saving', type: 'transfer_own' },
+    { id: '2', date: today, amount: 5000, description: 'TRANSFER FROM Plaid Saving', type: 'transfer_own' },
+    { id: '3', date: today, amount: -4000, description: 'MONZO TOPUP OWN ACCOUNT', type: 'faster_payment' }, // stored before the fix
+    { id: '4', date: today, amount: -2500, description: 'JAMIE SMITH', counterparty: 'JAMIE SMITH', type: 'faster_payment' },
+    { id: '5', date: today, amount: 3000, description: 'ALEX JONES', counterparty: 'ALEX JONES', type: 'faster_payment' },
+    { id: '6', date: today, amount: -1250, description: 'TESCO STORES', type: 'card' },
+  ];
+  const snap = { today, plan: { weekStart: '2026-11-16' }, analysis: { txns } } as never;
+  const ask = async (q: string) => (await import('../src/brain/openChat')).transferReply(q, { txns } as never, snap);
+
+  it('"did I send money to anyone today": only the £25 to a person, nobody named', async () => {
+    const out = (await ask('did I send money to anyone today'))!;
+    expect(out).toMatch(/^You sent £25 to other people today \(1 payment: £25\)/);
+    expect(out).not.toMatch(/JAMIE|£40|£50/);
+  });
+  it('"how much did I move to my own accounts today": every move, out and back, and the Monzo top-up stored before the fix', async () => {
+    const out = (await ask('how much did I move to my own accounts today'))!;
+    expect(out).toContain('• £50 out: TRANSFER TO Plaid Saving');
+    expect(out).toContain('• £50 back in: TRANSFER FROM Plaid Saving');
+    expect(out).toContain('• £40 out: MONZO TOPUP OWN ACCOUNT');
+    expect(out).toMatch(/£90 went out and £50 came back\. None of it counts as spending\./);
+  });
+  it('"how much did I move to my savings": the Plaid Saving moves only, and that it came back', async () => {
+    const out = (await ask('how much did I move to my savings'))!;
+    expect(out).not.toContain('MONZO');
+    expect(out).toMatch(/£50 went in, £50 came back out, so nothing stayed in savings\./);
+  });
+  it('a stored "MONZO TOPUP OWN ACCOUNT" is not in the spend list; other questions are not taken', async () => {
+    const { spendListReply } = await import('../src/brain/openChat');
+    expect(spendListReply('what did I spend today', { txns } as never, snap)).not.toContain('MONZO');
+    expect(await ask('what did I spend today')).toBeNull();
+    expect(await ask('I paid Jay £20')).toBeNull();
+  });
+});
+
+describe('a transfer line shows the bank\'s own words, not the shortened shop name (Terra 16 Nov: "£40 out: Monzo")', () => {
+  it('uses the description first', async () => {
+    const today = '2026-11-16';
+    const txns = [{ id: 'm', date: today, amount: -4000, description: 'MONZO TOPUP OWN ACCOUNT', counterparty: 'Monzo', type: 'transfer_own' }];
+    const snap = { today, plan: { weekStart: today }, analysis: { txns } } as never;
+    const out = (await import('../src/brain/openChat')).transferReply('how much did I move to my own accounts', { txns } as never, snap)!;
+    expect(out).toContain('• £40 out: MONZO TOPUP OWN ACCOUNT');
+  });
+});
