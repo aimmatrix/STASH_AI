@@ -12,8 +12,9 @@ import { refresh } from '../src/brain/context';
 import { flushHeldPhotos, mergePhotos, photoWaitMs, PHOTO_TEXT_WAIT_LIMIT_MS, PHOTO_TEXT_WAIT_MS, PHOTO_WAIT_LIMIT_MS, PHOTO_WAIT_MAX_MS, PHOTO_WAIT_MS, receiveInbound, textWaitMs, isCaptionCommand, type InboundPhotos } from '../src/server/inbound';
 import { PHOTO_CONTEXT_BACK_MS, textBeforePhoto } from '../src/brain/splitTurn';
 import { MAX_IMAGES } from '../src/media/fetch';
+import { landAs } from '../src/bank/banks';
 import { signUp } from './support/signUp';
-import type { Deps, VisionImage, WaitTimers } from '../src/types';
+import type { BankSync, Deps, Txn, VisionImage, WaitTimers } from '../src/types';
 
 const MON = '2026-11-09';
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 0xff, 0xd9]);
@@ -647,5 +648,83 @@ describe('live check 16 Nov: a command word as a photo\'s caption is its own tur
   it('isCaptionCommand: only a bare command, never a split or a spend', () => {
     for (const t of ['pause', 'Pause.', 'RESUME', 'undo', 'daily off', 'Daily on']) expect(isCaptionCommand(t)).toBe(true);
     for (const t of ['', 'help', 'split this with Jay', 'pause my goal', 'spent £4', 'undo the coffee']) expect(isCaptionCommand(t)).toBe(false);
+  });
+});
+
+// ---- Bugbot review of #284 (16 Nov 2026), each with its failing test first ----------------------------------------------------------
+describe('Bugbot #284', () => {
+  it('a question with a figure while a photo is held is its own turn (not swallowed as the caption)', async () => {
+    flags();
+    const w = await world();
+    const first = w.photo();
+    await settle();
+    w.timers.advance(3000);
+    await w.text('can I afford a £60 jacket?');
+    await first;
+    await settle();
+    const r = w.replies();
+    expect(r).toHaveLength(2);
+    expect(r[0]).toBe(ADD_ASK);
+    expect(r[1]).toMatch(/£60/);
+  });
+  it('a spend sentence while a photo is held still joins it (one reply)', async () => {
+    flags();
+    const w = await world();
+    const first = w.photo();
+    await settle();
+    w.timers.advance(3000);
+    await w.text('spent £4 on coffee');
+    await first;
+    await settle();
+    expect(w.replies()).toHaveLength(1);
+  });
+  it('a held photo, then a photo captioned "pause": both photos are read before the pause, none left on a timer', async () => {
+    flags();
+    const w = await world();
+    const a = photos();
+    const first = w.photo(a);
+    await settle();
+    w.timers.advance(2000);
+    const b = photos();
+    await receiveInbound(w.deps, w.send, { userId: w.userId, text: 'pause', channel: 'simulator', photos: b.value });
+    await first;
+    await settle();
+    expect(a.loads).toBe(1);
+    expect(b.loads).toBe(1);
+    const r = w.replies();
+    expect(r[0]).toMatch(/receipt/i);
+    expect(r[r.length - 1]).toMatch(/^Paused/);
+    w.timers.advance(30_000);
+    await settle();
+    expect(w.replies()).toHaveLength(r.length);
+  });
+  it('mergePhotos: a refused file at the start of a later message never takes a picture\'s slot', async () => {
+    const part = (n: number, refusedFirst: boolean): InboundPhotos => ({
+      media: Array.from({ length: n }, (_v, k) => ({ url: `x:${k}`, contentType: 'image/jpeg' })),
+      loadImages: async () => ({ images: Array.from({ length: refusedFirst ? n - 1 : n }, () => IMG), refused: refusedFirst ? [{ index: 0, why: 'type' as const }] : [] }),
+    });
+    const out = await mergePhotos([part(2, false), part(2, true)]).loadImages();
+    expect(MAX_IMAGES).toBe(3);
+    expect(out.images).toHaveLength(3);
+    expect(out.refused).toEqual([{ index: 2, why: 'type' }]);
+  });
+});
+
+describe('Bugbot #284: another bank\'s names never hide a payment to someone else', () => {
+  const pay = (description: string, counterparty?: string): Txn => ({ id: `t_${description}`, date: '2026-11-16', amount: -2500, description, type: 'faster_payment', ...(counterparty ? { counterparty } : {}) });
+  const land = (t: Txn, names: string[]) => landAs([t], { id: 'b2' } as BankSync, { otherNames: names, heldIds: new Set() })[0].type;
+  it('a bank\'s name alone ("Monzo") is no own account', () => {
+    expect(land(pay('FASTER PAYMENT TO J SMITH MONZO'), ['Monzo'])).toBe('faster_payment');
+  });
+  it('a person named beside an own account name is not own', () => {
+    expect(land(pay('JAMIE SMITH EASY SAVER'), ['Easy Saver'])).toBe('faster_payment');
+    expect(land(pay('TO EASY SAVER', 'Jamie Smith'), ['Easy Saver'])).toBe('faster_payment');
+  });
+  it('a name only inside another word is no match', () => {
+    expect(land(pay('TO MYEASY SAVERS CLUB'), ['Easy Saver'])).toBe('faster_payment');
+  });
+  it('a payment to the other bank\'s own account is still own', () => {
+    expect(land(pay('TO EASY SAVER'), ['Easy Saver'])).toBe('transfer_own');
+    expect(land(pay('MONZO SAVINGS POT TRANSFER'), ['Monzo Savings Pot'])).toBe('transfer_own');
   });
 });

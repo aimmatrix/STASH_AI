@@ -19,7 +19,8 @@ import { randomBytes } from 'node:crypto';
 import type { BankProviderId, BankSync, Deps, Txn, UserState } from '../types';
 import { maskUserId } from '../log';
 import type { LinkedBank } from './types';
-import { namesOwn } from './own';
+import { someoneElse, wholeNamesIn } from './own';
+import { namesInstitution } from '../engine/moves';
 
 type Env = Record<string, string | undefined>;
 
@@ -149,6 +150,24 @@ export function otherOwnNames(state: UserState, exclude: readonly BankSync[]): s
   return [...out];
 }
 
+/**
+ * Bugbot on #284 (high): does this transfer go to one of the person's accounts at another linked bank? The account's name must stand as
+ * whole words; a name that is only a bank's ("Monzo", "Barclays") never counts, since anyone can bank there; and the payee, with that
+ * name taken out, must not be someone else (a person, a shop, a company: "J SMITH MONZO"). FAIL-SAFE: unsure, it stays a transfer,
+ * counted and asked about by the usual rules, never hidden.
+ */
+function namesOtherOwn(t: Pick<Txn, 'description' | 'counterparty'>, otherNames: readonly string[]): boolean {
+  const text = `${t.description} ${t.counterparty ?? ''}`;
+  const hits = wholeNamesIn(text, otherNames).filter((n) => !onlyABank(n));
+  if (hits.length === 0) return false;
+  let rest = t.description;
+  for (const n of hits) rest = rest.replace(new RegExp(n.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+'), 'ig'), ' ');
+  return !someoneElse(rest) && !(t.counterparty && wholeNamesIn(t.counterparty, hits).length === 0 && someoneElse(t.counterparty));
+}
+
+/** A name that is just a bank's ("Monzo", "Barclays Bank"): every word is the bank's name or bank filler. */
+const onlyABank = (n: string): boolean => namesInstitution(n) && n.trim().split(/\s+/).length <= 2 && !/\b(?:saver|savings|isa|pot|account|current|joint|bills|flex|reserve|vault)\b/i.test(n);
+
 /** Payment types a move between two banks arrives as (never a card purchase, a refund or cash). */
 const MOVE_TYPES = new Set(['faster_payment', 'bacs', 'standing_order', 'transfer_own']);
 
@@ -172,7 +191,7 @@ export function landAs(txns: readonly Txn[], rec: BankSync, o: { otherNames: rea
     return !(h && sameFacts(h, t) && ((!!h.account && h.account === t.account) || (!!h.bankId && !!o.sameBankIds?.has(h.bankId))));
   }) : txns;
   return kept.map((t) => {
-    const own = MOVE_TYPES.has(t.type) && t.type !== 'transfer_own' && namesOwn(`${t.description} ${t.counterparty ?? ''}`, o.otherNames);
+    const own = MOVE_TYPES.has(t.type) && t.type !== 'transfer_own' && namesOtherOwn(t, o.otherNames);
     return {
       ...t,
       ...(o.heldIds.has(t.id) ? { id: `${t.id}~${id}` } : {}),
