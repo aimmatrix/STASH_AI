@@ -142,6 +142,9 @@ describe('choosing the provider: BANK_PROVIDER_GB unset or not plaid is today (T
 // ---------------------------------------------------------------------------
 describe('start: hosted Link for a UK bank', () => {
   it('asks for GB, transactions (365 days) and Auth where supported, with the way back, and sends nothing personal', async () => {
+    // Security run S1.4: Auth (the sort code and number) is asked for only with SPLIT_ENABLED=1; the splits-off body is pinned in
+    // test/readOnlyBank.spec.ts. Every assertion below is unchanged.
+    vi.stubEnv('SPLIT_ENABLED', '1');
     const plaid = fakePlaid();
     const p = createPlaid(plaidConfig(KEYS), plaid.f);
     const got = await p.start({ token: 'tok', callbackUrl: 'https://stash.test/link/tok/back', userId: 'u_123', name: 'Sam Smith', email: 'sam@example.com', country: 'GB' });
@@ -170,6 +173,9 @@ describe('start: hosted Link for a UK bank', () => {
 // ---------------------------------------------------------------------------
 describe('finish: public token -> access token, accounts, sort code, consent end, history', () => {
   it('maps the recorded answers into a LinkedBank', async () => {
+    // Security run S1.4: Auth (the sort code and number) is asked for only with SPLIT_ENABLED=1; the splits-off body is pinned in
+    // test/readOnlyBank.spec.ts. Every assertion below is unchanged.
+    vi.stubEnv('SPLIT_ENABLED', '1');
     const plaid = fakePlaid();
     const linked = await createPlaid(plaidConfig(KEYS), plaid.f).finish(finishArgs);
     expect(plaid.paths()).toEqual(['/link/token/get', '/item/public_token/exchange', '/accounts/balance/get', '/auth/get', '/transactions/sync', '/transactions/sync']);

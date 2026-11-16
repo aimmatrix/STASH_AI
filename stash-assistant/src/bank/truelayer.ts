@@ -20,7 +20,42 @@ export function trueLayerConfig(env: Record<string, string | undefined>): TrueLa
   return { clientId, clientSecret, redirectUri, live: env.TRUELAYER_ENV?.trim() === 'live' };
 }
 
+/**
+ * Security run S1.1 (P3): the scopes TrueLayer is asked for, all Data API reads (verified 16 Nov 2026: these six are exactly what start()
+ * asked for before this list existed). Nothing that starts `payments` or `mandates` is ever on it. FAIL-SAFE: createTrueLayer refuses to
+ * build a link with any scope not on this list, and test/readOnlyBank.spec.ts pins it.
+ */
+export const TRUELAYER_ALLOWED_SCOPES: readonly string[] = ['info', 'accounts', 'balance', 'cards', 'transactions', 'offline_access'];
 const SCOPES = 'info accounts balance cards transactions offline_access';
+
+/**
+ * Security run S1.1: the only TrueLayer addresses the adapter may call: the token exchange and refresh (/connect/token), the credential
+ * delete ("delete my data", /api/delete) and Data API reads (/data/v1/...). Anything else (Payments API /v3/payments, mandates,
+ * single-immediate-payments, a payouts host) is refused BEFORE any network call. FAIL-SAFE: refused, never passed through.
+ */
+export function trueLayerRequestProblem(url: string, method = 'GET'): string | null {
+  let u: URL;
+  try { u = new URL(url); } catch { return 'TrueLayer address not allowed'; }
+  const host = u.hostname;
+  const authHost = host === 'auth.truelayer.com' || host === 'auth.truelayer-sandbox.com';
+  const apiHost = host === 'api.truelayer.com' || host === 'api.truelayer-sandbox.com';
+  if (/payment|mandate|payout/i.test(u.pathname)) return 'TrueLayer path not allowed';
+  const m = method.toUpperCase();
+  if (authHost && u.pathname === '/connect/token' && m === 'POST') return null;
+  if (authHost && u.pathname === '/api/delete' && m === 'DELETE') return null;
+  if (apiHost && u.pathname.startsWith('/data/v1/') && m === 'GET') return null;
+  return 'TrueLayer path not allowed';
+}
+
+/** A fetch that runs trueLayerRequestProblem first and throws (without calling the real fetch) when it names a problem. */
+export function trueLayerReadOnlyFetch(f: Fetch): Fetch {
+  return ((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const problem = trueLayerRequestProblem(url, init?.method ?? 'GET');
+    if (problem) return Promise.reject(new Error(problem));
+    return f(input, init);
+  }) as Fetch;
+}
 const HISTORY_DAYS = 365;
 
 interface TlAccount {
@@ -190,7 +225,9 @@ function sortOut(err: unknown, where: 'token' | 'data'): Error {
   return new SyncError(status ? `TrueLayer answered ${status}` : 'TrueLayer could not be reached', status, safeCode(err));
 }
 
-export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, now: () => Date = () => new Date()): BankProvider {
+export function createTrueLayer(cfg: TrueLayerConfig | null, rawFetch: Fetch = fetch, now: () => Date = () => new Date()): BankProvider {
+  // S1.1: every call below goes through the read-only guard.
+  const f = trueLayerReadOnlyFetch(rawFetch);
   const authBase = cfg?.live ? 'https://auth.truelayer.com' : 'https://auth.truelayer-sandbox.com';
   const apiBase = cfg?.live ? 'https://api.truelayer.com' : 'https://api.truelayer-sandbox.com';
 
@@ -223,6 +260,8 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, n
 
     async start(i) {
       if (!cfg) throw new LinkError('UK bank linking is not set up yet.', false);
+      // S1.1 FAIL-SAFE: a scope not on the read-only list is refused, never sent to the bank login.
+      if (SCOPES.split(' ').some((sc) => !TRUELAYER_ALLOWED_SCOPES.includes(sc))) throw new LinkError('UK bank linking is not set up yet.', false);
       const params = new URLSearchParams({
         response_type: 'code',
         client_id: cfg.clientId,

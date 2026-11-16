@@ -1,0 +1,327 @@
+// Security run S1.1 (P3, "Stash cannot move your money") and S1.4 (Plaid's Auth only when splits need it).
+// Guard tests: each fails the moment a bank adapter could reach a payment or transfer product, or Plaid is asked for account numbers
+// with SPLIT_ENABLED off. Nothing reaches the network (test/setup.ts makes the global fetch throw; every fetch here is a fake).
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  createPlaid, createPlaidPost, PLAID_ALLOWED_PATHS, PLAID_ALLOWED_PRODUCTS, plaidAsksForAuth, plaidConfig, plaidRequestProblem,
+} from '../src/bank/plaid';
+import { createTrueLayer, TRUELAYER_ALLOWED_SCOPES, trueLayerReadOnlyFetch, trueLayerRequestProblem } from '../src/bank/truelayer';
+import { createMono, MONO_ALLOWED_ENDPOINTS, MONO_ALLOWED_SCOPES, monoReadOnlyFetch, monoRequestProblem } from '../src/bank/mono';
+
+const ROOT = join(__dirname, '..');
+const SRC = join(ROOT, 'src');
+const files = (dir: string): string[] => readdirSync(dir).flatMap((f) => {
+  const p = join(dir, f);
+  return statSync(p).isDirectory() ? files(p) : p.endsWith('.ts') ? [p] : [];
+});
+/** Source with comments removed, so a comment naming a forbidden product (to say it is forbidden) is not code. */
+const code = (f: string): string => readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
+
+const fx = (name: string): Record<string, unknown> => JSON.parse(readFileSync(new URL(`./fixtures/plaid/${name}.json`, import.meta.url), 'utf8'));
+const KEYS = { PLAID_CLIENT_ID: 'plaid-client-0001', PLAID_SECRET: 'plaid-secret-zzzz-0002' };
+const ACCOUNT_NO = '80000000';
+const SORT_CODE = '040004';
+const LINK_TOKEN = String(fx('link_token_create').link_token);
+const START = { token: 'tok', callbackUrl: 'https://stash.test/link/tok/back', userId: 'u_123', name: 'Sam Smith', email: 'sam@example.com', country: 'GB' as const };
+const FINISH = { token: 't', callbackUrl: 'https://stash.test/link/t/back', query: {}, meta: { link_token: LINK_TOKEN } };
+
+/** Plaid's sandbox as fixtures; every call recorded. */
+function fakePlaid() {
+  const calls: { path: string; body: Record<string, unknown> }[] = [];
+  const ok = (name: string) => new Response(JSON.stringify(fx(name)), { status: 200 });
+  const f = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    if (url.host !== 'sandbox.plaid.com') throw new Error('not Plaid');
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+    calls.push({ path: url.pathname, body });
+    switch (url.pathname) {
+      case '/link/token/create': return ok('link_token_create');
+      case '/link/token/get': return ok('link_token_get');
+      case '/item/public_token/exchange': return ok('item_public_token_exchange');
+      case '/accounts/balance/get': return ok('accounts_balance_get');
+      case '/accounts/get': return ok('accounts_get');
+      case '/auth/get': return ok('auth_get');
+      case '/transactions/sync': return ok(body.cursor ? 'transactions_sync_page2' : 'transactions_sync_page1');
+      case '/item/remove': return ok('item_remove');
+      default: return new Response('{}', { status: 404 });
+    }
+  });
+  return { f: f as unknown as typeof fetch, spy: f, calls, paths: () => calls.map((c) => c.path) };
+}
+
+const PRODUCT_FIELDS = ['products', 'optional_products', 'required_if_supported_products', 'additional_consented_products'];
+
+afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('S1.1 Plaid: every path and product is on a named allow-list, refused before any network call otherwise', () => {
+  it('PLAID_ALLOWED_PATHS is exactly the reads in use today plus the sandbox tools; nothing that moves money', () => {
+    expect([...PLAID_ALLOWED_PATHS].sort()).toEqual([
+      '/accounts/balance/get', '/accounts/get', '/auth/get', '/item/get', '/item/public_token/exchange', '/item/remove',
+      '/link/token/create', '/link/token/get', '/sandbox/public_token/create', '/sandbox/transactions/create',
+      '/transactions/refresh', '/transactions/sync',
+    ]);
+    for (const p of PLAID_ALLOWED_PATHS) expect(p, p).not.toMatch(/payment|transfer|signal|processor|bank_transfer/);
+  });
+
+  it('PLAID_ALLOWED_PRODUCTS is transactions, auth and balance only', () => {
+    expect([...PLAID_ALLOWED_PRODUCTS].sort()).toEqual(['auth', 'balance', 'transactions']);
+  });
+
+  it('post("/transfer/create") and every other payment or transfer path throws before fetch is called', async () => {
+    const spy = vi.fn(async () => new Response('{}'));
+    const post = createPlaidPost(plaidConfig(KEYS), spy as unknown as typeof fetch);
+    for (const path of [
+      '/transfer/create', '/transfer/authorization/create', '/payment_initiation/payment/create', '/payment_initiation/recipient/create',
+      '/bank_transfer/create', '/signal/evaluate', '/processor/token/create', '/processor/stripe/bank_account_token/create',
+      '/transfer/intent/create', '/link/token/create/extra', '/LINK/TOKEN/CREATE', '', '/',
+    ]) {
+      await expect(post(path, { access_token: 'x' }), path).rejects.toThrow('Plaid path not allowed');
+    }
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('a link request naming payment_initiation (or any product off the list, in any of the four fields) throws before fetch', async () => {
+    const spy = vi.fn(async () => new Response('{}'));
+    const post = createPlaidPost(plaidConfig(KEYS), spy as unknown as typeof fetch);
+    for (const field of PRODUCT_FIELDS) {
+      for (const bad of ['payment_initiation', 'transfer', 'signal', 'identity', 'investments', 'liabilities', 'income_verification']) {
+        await expect(post('/link/token/create', { products: ['transactions'], [field]: field === 'products' ? [bad] : ['transactions', bad] }), `${field} ${bad}`)
+          .rejects.toThrow('Plaid product not allowed');
+      }
+      await expect(post('/link/token/create', { [field]: 'transactions' })).rejects.toThrow('Plaid product list not allowed');
+    }
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('the link request the adapter really sends holds only allowed products, splits on or off; adding payment_initiation is refused', async () => {
+    for (const split of [undefined, '1']) {
+      const plaid = fakePlaid();
+      await createPlaid(plaidConfig(KEYS), plaid.f, { env: { SPLIT_ENABLED: split } }).start(START);
+      const body = plaid.calls[0].body;
+      expect(plaid.calls[0].path).toBe('/link/token/create');
+      for (const field of PRODUCT_FIELDS) {
+        for (const p of (body[field] as string[] | undefined) ?? []) expect(PLAID_ALLOWED_PRODUCTS.has(p), `${field} ${p}`).toBe(true);
+      }
+      expect(plaidRequestProblem('/link/token/create', body)).toBeNull();
+      // The brief's own check: the same body with payment_initiation added is refused by the adapter's own guard.
+      expect(plaidRequestProblem('/link/token/create', { ...body, products: [...(body.products as string[]), 'payment_initiation'] })).toBe('Plaid product not allowed');
+      expect(plaidRequestProblem('/link/token/create', { ...body, additional_consented_products: ['payment_initiation'] })).toBe('Plaid product not allowed');
+    }
+  });
+
+  it('a whole link and sync through the adapter calls only allowed paths', async () => {
+    const plaid = fakePlaid();
+    const p = createPlaid(plaidConfig(KEYS), plaid.f, { env: { SPLIT_ENABLED: '1' }, sleep: async () => {} });
+    await p.start(START);
+    const linked = await p.finish(FINISH);
+    await p.sync({ credential: linked.credential!, accounts: linked.accounts, from: '2026-01-01', to: '2026-12-31', ownNames: linked.ownNames ?? [], tz: 'Europe/London', balances: true } as never);
+    await p.revoke!(linked.credential!);
+    expect(plaid.paths().length).toBeGreaterThan(5);
+    for (const path of plaid.paths()) expect(PLAID_ALLOWED_PATHS.has(path), path).toBe(true);
+  });
+
+  it('every Plaid path written in src/ and scripts/ is on PLAID_ALLOWED_PATHS (a static scan)', () => {
+    const scanned = [...files(SRC), ...files(join(ROOT, 'scripts'))].filter((f) => /plaid/i.test(readFileSync(f, 'utf8')));
+    const found = new Map<string, string>();
+    for (const f of scanned) {
+      const src = code(f);
+      // post('/x', ...), post<T>('/x', ...), `${SANDBOX}/x` and plaid.com addresses written out in full.
+      for (const m of src.matchAll(/\bpost\s*(?:<[^()]*?>)?\(\s*['"`](\/[^'"`$]*)['"`]/g)) found.set(m[1], f);
+      for (const m of src.matchAll(/`\$\{(?:SANDBOX|PLAID[A-Z_]*)\}(\/[^`$]*)`/g)) found.set(m[1], f);
+      for (const m of src.matchAll(/plaid\.com(\/[a-z_/]+)/g)) found.set(m[1], f);
+    }
+    // The scan must see the paths it is meant to: a regex that silently matches nothing proves nothing.
+    for (const p of ['/link/token/create', '/link/token/get', '/item/public_token/exchange', '/transactions/sync', '/item/remove', '/sandbox/transactions/create']) {
+      expect(found.has(p), `scan found ${p}`).toBe(true);
+    }
+    const off = [...found].filter(([p]) => !PLAID_ALLOWED_PATHS.has(p)).map(([p, f]) => `${f.slice(ROOT.length + 1)}: ${p}`);
+    expect(off).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('S1.1 TrueLayer: read scopes only, Data API reads only', () => {
+  const cfg = { clientId: 'sandbox-x', clientSecret: 's', redirectUri: 'https://stash.test/callback', live: false };
+
+  it('TRUELAYER_ALLOWED_SCOPES is the six read scopes asked for today, none payments or mandates', () => {
+    expect(TRUELAYER_ALLOWED_SCOPES).toEqual(['info', 'accounts', 'balance', 'cards', 'transactions', 'offline_access']);
+    for (const s of TRUELAYER_ALLOWED_SCOPES) expect(s).not.toMatch(/^(payments|mandates)/);
+  });
+
+  it('the bank login link asks only for allowed scopes, live and sandbox', async () => {
+    for (const live of [false, true]) {
+      const { url } = await createTrueLayer({ ...cfg, live }, (async () => { throw new Error('no call expected'); }) as typeof fetch).start({ ...START });
+      const scopes = (new URL(url).searchParams.get('scope') ?? '').split(' ');
+      expect(scopes.length).toBeGreaterThan(0);
+      for (const s of scopes) expect(TRUELAYER_ALLOWED_SCOPES, s).toContain(s);
+    }
+  });
+
+  it('allows only the token exchange, the credential delete and GET Data API reads', () => {
+    for (const host of ['truelayer.com', 'truelayer-sandbox.com']) {
+      expect(trueLayerRequestProblem(`https://auth.${host}/connect/token`, 'POST')).toBeNull();
+      expect(trueLayerRequestProblem(`https://auth.${host}/api/delete`, 'DELETE')).toBeNull();
+      expect(trueLayerRequestProblem(`https://api.${host}/data/v1/accounts`)).toBeNull();
+      expect(trueLayerRequestProblem(`https://api.${host}/data/v1/cards/c1/transactions/pending`)).toBeNull();
+      for (const [u, m] of [
+        [`https://api.${host}/v3/payments`, 'POST'], [`https://api.${host}/v3/mandates`, 'POST'],
+        [`https://api.${host}/single-immediate-payments`, 'POST'], [`https://api.${host}/v3/payouts`, 'POST'],
+        [`https://api.${host}/data/v1/payments`, 'GET'], [`https://api.${host}/data/v1/accounts`, 'POST'],
+        [`https://auth.${host}/connect/token`, 'GET'], [`https://payments.${host}/x`, 'POST'], ['https://evil.example/data/v1/accounts', 'GET'],
+      ] as const) expect(trueLayerRequestProblem(u, m), `${m} ${u}`).not.toBeNull();
+    }
+  });
+
+  it('a refused address throws before the real fetch is called', async () => {
+    const spy = vi.fn(async () => new Response('{}'));
+    const f = trueLayerReadOnlyFetch(spy as unknown as typeof fetch);
+    await expect(f('https://api.truelayer.com/v3/payments', { method: 'POST' })).rejects.toThrow('TrueLayer path not allowed');
+    await expect(f(new URL('https://api.truelayer-sandbox.com/v3/mandates'), { method: 'POST' })).rejects.toThrow('TrueLayer path not allowed');
+    expect(spy).not.toHaveBeenCalled();
+    await f('https://api.truelayer-sandbox.com/data/v1/accounts');
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('no file in src/ that talks to TrueLayer builds a payments, mandates or payouts address', () => {
+    const off = files(SRC).filter((f) => /truelayer\.com|truelayer-sandbox\.com/.test(code(f))
+      && /['"`/](v\d+\/)?(payments|mandates|payouts|single-immediate-payments)(\/[^'"`\s]*)?['"`]/.test(code(f)))
+      .map((f) => f.slice(SRC.length + 1));
+    expect(off).toEqual([]);
+    expect(files(SRC).some((f) => f.endsWith('truelayer.ts'))).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('S1.1 Mono: read endpoints and the link only', () => {
+  const API = 'https://api.withmono.com';
+
+  it('MONO_ALLOWED_ENDPOINTS is the six calls the adapter makes; the only scope is auth (account linking)', () => {
+    expect(MONO_ALLOWED_ENDPOINTS.map((e) => `${e.method} ${e.path.source}`)).toEqual([
+      'POST ^\\/v2\\/accounts\\/initiate$', 'POST ^\\/v2\\/accounts\\/auth$', 'GET ^\\/v2\\/accounts$', 'GET ^\\/v2\\/accounts\\/[^/]+$',
+      'GET ^\\/v2\\/accounts\\/[^/]+\\/transactions$', 'POST ^\\/v2\\/accounts\\/[^/]+\\/unlink$',
+    ]);
+    expect(MONO_ALLOWED_SCOPES).toEqual(['auth']);
+  });
+
+  it('allows today\'s calls and refuses payments, direct debits, mandates, other hosts and other methods', () => {
+    expect(monoRequestProblem(`${API}/v2/accounts/initiate`, 'POST', JSON.stringify({ scope: 'auth' }))).toBeNull();
+    expect(monoRequestProblem(`${API}/v2/accounts/auth`, 'POST', JSON.stringify({ code: 'c' }))).toBeNull();
+    expect(monoRequestProblem(`${API}/v2/accounts`)).toBeNull();
+    expect(monoRequestProblem(`${API}/v2/accounts/5f1a2b3c4d5e6f7a8b9c0d1e`)).toBeNull();
+    expect(monoRequestProblem(`${API}/v2/accounts/5f1a/transactions?start=01-01-2026&end=02-01-2026&paginate=true`)).toBeNull();
+    expect(monoRequestProblem(`${API}/v2/accounts/5f1a/unlink`, 'POST')).toBeNull();
+    for (const [u, m, b] of [
+      [`${API}/v2/accounts/initiate`, 'POST', JSON.stringify({ scope: 'payments' })],
+      [`${API}/v2/accounts/initiate`, 'POST', JSON.stringify({})],
+      [`${API}/v2/payments/initiate`, 'POST', undefined], [`${API}/v1/payments/initiate`, 'POST', undefined],
+      [`${API}/v3/payments/mandates`, 'POST', undefined], [`${API}/v2/direct-debit/mandates`, 'POST', undefined],
+      [`${API}/v2/accounts/5f1a/unlink`, 'GET', undefined], [`${API}/v2/accounts/5f1a`, 'DELETE', undefined],
+      [`${API}/v2/accounts/5f1a/identity/extra`, 'GET', undefined], ['https://evil.example/v2/accounts', 'GET', undefined],
+    ] as const) expect(monoRequestProblem(u, m, b), `${m} ${u}`).not.toBeNull();
+  });
+
+  it('a refused call throws before the real fetch is called; the adapter\'s own start passes', async () => {
+    const spy = vi.fn(async () => new Response(JSON.stringify({ data: { mono_url: 'https://connect.mono.co/x' } })));
+    const f = monoReadOnlyFetch(spy as unknown as typeof fetch);
+    await expect(f(`${API}/v2/payments/initiate`, { method: 'POST', body: '{}' })).rejects.toThrow('Mono path not allowed');
+    await expect(f(`${API}/v2/accounts/initiate`, { method: 'POST', body: JSON.stringify({ scope: 'payments' }) })).rejects.toThrow('Mono scope not allowed');
+    expect(spy).not.toHaveBeenCalled();
+    await createMono({ secretKey: 'test_sk_x', live: false }, spy as unknown as typeof fetch).start({ ...START, country: 'NG' });
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('S1.1 no file in src/ builds a URL or body for a provider\'s payment API (static scan)', () => {
+  const BANNED: [string, RegExp][] = [
+    ['Plaid payment / transfer / signal / processor path', /['"`/](payment_initiation|bank_transfer|transfer|signal|processor|beacon|wallet)\/[a-z_]+(\/[a-z_]+)*['"`]/],
+    ['Plaid money product name as a string', /['"`](payment_initiation|bank_transfer|transfer_ui|signal|processor_token)['"`]/],
+    ['TrueLayer Payments API', /\/(single-immediate-payments|v3\/payments|v3\/mandates|v3\/payouts|payouts)\b/],
+    ['Mono DirectPay / payments / direct debit', /\/v\d\/(payments|direct-?debits?|mandates|directpay)\b/],
+  ];
+
+  it('nothing in src/ matches any banned provider payment pattern (comments excluded)', () => {
+    const hits: string[] = [];
+    for (const f of files(SRC)) {
+      const src = code(f);
+      for (const [name, re] of BANNED) if (re.test(src)) hits.push(`${f.slice(SRC.length + 1)}: ${name}`);
+    }
+    expect(hits).toEqual([]);
+  });
+
+  it('the scan really catches each pattern (so an empty result means something)', () => {
+    const samples = [
+      "post('/transfer/create', {})", "post('/payment_initiation/payment/create', {})", "products: ['payment_initiation']",
+      "`${apiBase}/v3/payments`", "`${API}/v2/payments/initiate`", "'/processor/token/create'",
+    ];
+    for (const s of samples) expect(BANNED.some(([, re]) => re.test(s)), s).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('S1.4 Plaid Auth (account numbers) only with SPLIT_ENABLED=1', () => {
+  /** The link body before S1.4, key for key (run8Plaid.spec.ts pins the same fields): what SPLIT_ENABLED=1 must still send. */
+  const base = (userId: string) => JSON.stringify({
+    client_name: 'Stash', language: 'en', country_codes: ['GB'],
+    user: { client_user_id: userId },
+    products: ['transactions'],
+    required_if_supported_products: ['auth'],
+    transactions: { days_requested: 365 },
+    hosted_link: { completion_redirect_uri: START.callbackUrl },
+  });
+  const startBody = async (env?: Record<string, string | undefined>) => {
+    const plaid = fakePlaid();
+    await createPlaid(plaidConfig(KEYS), plaid.f, env ? { env } : {}).start(START);
+    return plaid.calls[0].body;
+  };
+
+  it('plaidAsksForAuth follows SPLIT_ENABLED exactly (only the value 1)', () => {
+    for (const v of [undefined, '', '0', 'true', 'yes', ' 1', '1 ']) expect(plaidAsksForAuth({ SPLIT_ENABLED: v }), String(v)).toBe(false);
+    expect(plaidAsksForAuth({ SPLIT_ENABLED: '1' })).toBe(true);
+  });
+
+  it('splits off: the link body has transactions only and no auth anywhere', async () => {
+    for (const v of [undefined, '0', 'true']) {
+      const body = await startBody({ SPLIT_ENABLED: v });
+      expect(body.products).toEqual(['transactions']);
+      expect(body).not.toHaveProperty('required_if_supported_products');
+      expect(body).not.toHaveProperty('optional_products');
+      expect(body).not.toHaveProperty('additional_consented_products');
+      expect(JSON.stringify(body)).not.toMatch(/auth/i);
+    }
+  });
+
+  it('splits on: the link body is byte-identical to the base', async () => {
+    const body = await startBody({ SPLIT_ENABLED: '1' });
+    const id = (body.user as { client_user_id: string }).client_user_id;
+    expect(JSON.stringify(body)).toBe(base(id));
+  });
+
+  it('reads process.env when no env is given (as bank/state.ts does for the payee offer)', async () => {
+    expect(JSON.stringify(await startBody())).not.toMatch(/auth/i);
+    vi.stubEnv('SPLIT_ENABLED', '1');
+    const body = await startBody();
+    expect(JSON.stringify(body)).toBe(base((body.user as { client_user_id: string }).client_user_id));
+  });
+
+  it('splits off: finish never calls /auth/get and no sort code or account number is read', async () => {
+    const plaid = fakePlaid();
+    const linked = await createPlaid(plaidConfig(KEYS), plaid.f, { env: {}, sleep: async () => {} }).finish(FINISH);
+    expect(plaid.paths()).not.toContain('/auth/get');
+    expect(plaid.paths()).toEqual(['/link/token/get', '/item/public_token/exchange', '/accounts/balance/get', '/transactions/sync', '/transactions/sync']);
+    expect(linked.accounts.some((a) => a.own)).toBe(false);
+    const all = JSON.stringify(linked);
+    expect(all).not.toContain(ACCOUNT_NO);
+    expect(all).not.toContain(SORT_CODE);
+  });
+
+  it('splits on: finish reads Auth as before (the sort code and number for the payee offer)', async () => {
+    const plaid = fakePlaid();
+    const linked = await createPlaid(plaidConfig(KEYS), plaid.f, { env: { SPLIT_ENABLED: '1' }, sleep: async () => {} }).finish(FINISH);
+    expect(plaid.paths()).toEqual(['/link/token/get', '/item/public_token/exchange', '/accounts/balance/get', '/auth/get', '/transactions/sync', '/transactions/sync']);
+    expect(linked.accounts.find((a) => a.own)?.own).toEqual({ sortCode: SORT_CODE, accountNumber: ACCOUNT_NO });
+  });
+});

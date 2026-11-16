@@ -30,6 +30,7 @@ import { registerLinkRoutes } from './linkRoutes';
 import { splitClaimedHook } from '../brain/splitPaid';
 import { FOUNDERS_REFRESH_MS, startFoundersRefresh } from './foundersRefresh';
 import { adminSecretProblem, simulatorOn } from './adminAuth';
+import { simulatorLiveProblem } from './liveGuard';
 import { createLogSinks, safeEcho, safeError, structuredLine, type LogLevel } from '../log';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -47,6 +48,12 @@ function say(level: LogLevel, area: string, msg: string): void {
 const adminProblem = simulatorOn(env) ? adminSecretProblem(env) : null;
 if (adminProblem) {
   say('error', 'startup', adminProblem);
+  process.exit(1);
+}
+// Security run S1.3: the control panel never sits beside a live bank, Stripe or real bank data (server/liveGuard.ts). One line, no values.
+const liveProblem = simulatorLiveProblem(env);
+if (liveProblem) {
+  say('error', 'startup', liveProblem);
   process.exit(1);
 }
 

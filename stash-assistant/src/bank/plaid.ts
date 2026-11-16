@@ -32,6 +32,73 @@ import { refInText } from '../engine/splitMatch';
 import { distinctive } from './banks';
 import { namesInstitution } from '../engine/moves';
 import { ConsentError, errorBody, errorStatus, fetchJson, LinkError, SyncError, type BankProvider, type Fetch, type LinkedAccount } from './types';
+import { featureOn } from '../features';
+
+// Security run S1.1 (P3, "Stash cannot move your money"): read-only by construction. Every Plaid request goes through `post` below
+// (createPlaidPost), which refuses, BEFORE any network call, a path that is not on PLAID_ALLOWED_PATHS or a link request whose product
+// lists hold anything not on PLAID_ALLOWED_PRODUCTS. FAIL-SAFE: a path or product not on the list is refused, never passed through.
+// There is no "unsure" for money movement: Plaid's payment_initiation, transfer, bank_transfer, signal and processor products are never
+// on either list (test/readOnlyBank.spec.ts pins both lists and scans src/ for any other Plaid path).
+/** Every Plaid path the code calls today. The /sandbox/* tools and /transactions/refresh are used only by brain/sandboxTransfers.ts and
+ * scripts/plaid-sandbox-check.ts, against Plaid's sandbox. /item/get is read-only and named by the security brief. */
+export const PLAID_ALLOWED_PATHS: ReadonlySet<string> = new Set([
+  '/link/token/create',
+  '/link/token/get',
+  '/item/public_token/exchange',
+  '/item/get',
+  '/item/remove',
+  '/accounts/get',
+  '/accounts/balance/get',
+  '/auth/get',
+  '/transactions/sync',
+  '/transactions/refresh',
+  '/sandbox/public_token/create',
+  '/sandbox/transactions/create',
+]);
+/** The only products a link request may name (products, optional_products, required_if_supported_products,
+ * additional_consented_products). All three are reads. */
+export const PLAID_ALLOWED_PRODUCTS: ReadonlySet<string> = new Set(['transactions', 'auth', 'balance']);
+/** Words that mark a Plaid money-movement or third-party product. Refused even if one were ever added to the allow-list by mistake. */
+const PLAID_MONEY_WORDS = /payment|transfer|signal|processor/i;
+const PRODUCT_FIELDS = ['products', 'optional_products', 'required_if_supported_products', 'additional_consented_products'] as const;
+
+/** Why a Plaid request is refused, or null when it is allowed. Pure, so the guard test can call it directly. */
+export function plaidRequestProblem(path: string, body: Record<string, unknown>): string | null {
+  if (!PLAID_ALLOWED_PATHS.has(path) || PLAID_MONEY_WORDS.test(path)) return 'Plaid path not allowed';
+  for (const field of PRODUCT_FIELDS) {
+    const v = body[field];
+    if (v === undefined) continue;
+    if (!Array.isArray(v)) return 'Plaid product list not allowed';
+    for (const p of v) if (typeof p !== 'string' || !PLAID_ALLOWED_PRODUCTS.has(p) || PLAID_MONEY_WORDS.test(p)) return 'Plaid product not allowed';
+  }
+  return null;
+}
+
+/**
+ * The one way the adapter talks to Plaid: a JSON POST, the keys in Plaid's headers, the access token in the body (never in a URL).
+ * Refuses (throws, without calling fetch) anything plaidRequestProblem names. The refusal text never carries the body or a key.
+ */
+export function createPlaidPost(cfg: PlaidConfig | null, f: Fetch = fetch) {
+  const base = cfg?.production ? 'https://production.plaid.com' : 'https://sandbox.plaid.com';
+  return <T>(path: string, body: Record<string, unknown>): Promise<T> => {
+    const problem = plaidRequestProblem(path, body);
+    if (problem) return Promise.reject(new Error(problem));
+    return fetchJson<T>(f, `${base}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'PLAID-CLIENT-ID': cfg?.clientId ?? '', 'PLAID-SECRET': cfg?.secret ?? '' },
+      body: JSON.stringify(body),
+    });
+  };
+}
+
+/**
+ * Security run S1.4: Plaid's Auth product (the account's sort code and number) is asked for, and /auth/get called, only with
+ * SPLIT_ENABLED=1, the one feature that uses those numbers ("Use your Monzo account ending 4821?" for a split). Not a new switch: it
+ * follows SPLIT_ENABLED. FAIL-SAFE: unset (or anything but '1'), the link asks for transactions only and no account number is read.
+ */
+export function plaidAsksForAuth(env: Record<string, string | undefined> = process.env): boolean {
+  return featureOn(env, 'SPLIT_ENABLED');
+}
 
 export interface PlaidConfig { clientId: string; secret: string; production: boolean }
 
@@ -331,17 +398,14 @@ export function plaidBalance(a: PlaidAccount): Pence | null {
 export function createPlaid(
   cfg: PlaidConfig | null,
   f: Fetch = fetch,
-  o: { sleep?: (ms: number) => Promise<void>; pollTries?: number } = {},
+  o: { sleep?: (ms: number) => Promise<void>; pollTries?: number; env?: Record<string, string | undefined> } = {},
 ): BankProvider {
-  const base = cfg?.production ? 'https://production.plaid.com' : 'https://sandbox.plaid.com';
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const tries = Math.max(1, o.pollTries ?? 5);
-  /** Every Plaid call is a JSON POST; the keys go in Plaid's headers, the access token in the body (never in a URL). */
-  const post = <T>(path: string, body: Record<string, unknown>): Promise<T> => fetchJson<T>(f, `${base}${path}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'PLAID-CLIENT-ID': cfg?.clientId ?? '', 'PLAID-SECRET': cfg?.secret ?? '' },
-    body: JSON.stringify(body),
-  });
+  /** Read at each call, as bank/state.ts reads SPLIT_ENABLED for the payee offer, so the two can never disagree. */
+  const asksForAuth = () => plaidAsksForAuth(o.env ?? process.env);
+  /** Every Plaid call is a JSON POST through the read-only guard (createPlaidPost). */
+  const post = createPlaidPost(cfg, f);
 
   /**
    * The Item's whole transaction list (no cursor): every page, restarted from the top when Plaid says the list changed mid-way.
@@ -392,7 +456,8 @@ export function createPlaid(
         // Plaid asks for no personal data here: a stable hash of the internal id, never a name, phone or email.
         user: { client_user_id: createHash('sha256').update(`stash-plaid|${i.userId}`).digest('hex').slice(0, 32) },
         products: ['transactions'],
-        required_if_supported_products: ['auth'],
+        // S1.4: Auth only when splits can use it (same key order as before, so with SPLIT_ENABLED=1 the body is unchanged).
+        ...(asksForAuth() ? { required_if_supported_products: ['auth'] } : {}),
         transactions: { days_requested: HISTORY_DAYS },
         hosted_link: { completion_redirect_uri: i.callbackUrl },
       });
@@ -455,9 +520,11 @@ export function createPlaid(
           item = b?.item ?? null;
         }
         // Task 11.2: the account's own sort code and number (Auth, where the bank supports it). Nothing else depends on it.
-        const bacs = await post<{ numbers?: { bacs?: { account_id?: string; account?: string; sort_code?: string }[] } }>('/auth/get', { access_token: access })
+        // S1.4: read only with SPLIT_ENABLED=1; unset, /auth/get is never called and no account number is read.
+        type Bacs = { account_id?: string; account?: string; sort_code?: string };
+        const bacs: Bacs[] = !asksForAuth() ? [] : await post<{ numbers?: { bacs?: Bacs[] } }>('/auth/get', { access_token: access })
           .then((b) => b?.numbers?.bacs ?? [])
-          .catch(() => [] as { account_id?: string; account?: string; sort_code?: string }[]);
+          .catch(() => [] as Bacs[]);
 
         let read = await readAll(access);
         for (let n = 1; n < tries && read.notReady; n++) { await sleep(3000); read = await readAll(access); }
