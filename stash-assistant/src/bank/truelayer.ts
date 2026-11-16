@@ -43,7 +43,7 @@ export function tlOwnDetails(n: TlAccount['account_number']): { sortCode: string
   return /^\d{6}$/.test(sortCode) && /^\d{8}$/.test(accountNumber) ? { sortCode, accountNumber } : undefined;
 }
 interface TlCard { account_id: string; card_type?: string; display_name?: string; currency?: string; provider?: { display_name?: string } }
-interface TlBalance { current?: number; available?: number }
+interface TlBalance { current?: number; available?: number; currency?: string }
 export interface TlTxn {
   transaction_id: string; timestamp: string; description?: string; amount: number; currency?: string;
   transaction_type?: 'DEBIT' | 'CREDIT' | string; transaction_category?: string; merchant_name?: string;
@@ -351,9 +351,24 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, f: Fetch = fetch, n
           pendingComplete = false; // not every bank offers pending payments: the booked ones still count
         }
       }
+      // BALANCE_ENABLED=1 only (i.balances): each account's balance, the same call the link makes (a card's is owed, so negative).
+      // FAIL-SAFE: an account whose balance cannot be read is left out; the sync itself never fails for it.
+      const balances: { id: string; balance: Pence | null; currency: string }[] = [];
+      if (i.balances) {
+        for (const a of i.accounts) {
+          const card = a.type === 'CREDIT_CARD';
+          try {
+            const [bal] = await list<TlBalance>(access, `/data/v1/${card ? 'cards' : 'accounts'}/${a.id}/balance`);
+            if (!bal) continue;
+            const minor = typeof bal.current === 'number' ? toMinor(bal.current) : null;
+            balances.push({ id: a.id, balance: minor === null ? null : card ? -Math.abs(minor) : minor, currency: bal.currency ?? 'GBP' });
+          } catch { /* left out: the held balance stays */ }
+        }
+      }
       const seen = new Set<string>();
       const consentEnd = await readConsentEnd(access); // run 9 task 21.2: UNVERIFIED until Terra T-B4 sandbox check
       return {
+        ...(balances.length > 0 ? { balances } : {}),
         txns: (cfg.live ? (x: Txn[]) => x : oneCopyAcrossAccounts)(txns.filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true)))),
         ...(cfg.live ? {} : { sandboxMock: true as const }),
         pendingComplete,

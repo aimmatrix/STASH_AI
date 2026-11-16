@@ -338,8 +338,12 @@ export interface BankSync {
   provider: BankProviderId;
   /** The sealed refresh token (TrueLayer) or account id (Mono). Absent when no key was set to seal it: then there is no sync. */
   credential?: string;
-  /** The accounts and cards whose transactions feed the budget. */
-  accounts: { id: string; type: string; name: string; issuer?: string }[];
+  /**
+   * The accounts and cards whose transactions feed the budget. BALANCE_ENABLED=1 only (bank/balances.ts): `balance` is the account's
+   * balance in minor units as the provider last gave it (a card's is what is owed, so negative; null = the bank did not say) and
+   * `currency` its currency. Unset, neither is written.
+   */
+  accounts: { id: string; type: string; name: string; issuer?: string; balance?: Pence | null; currency?: string }[];
   /** The user's own account names (a move between them is not spending). */
   ownNames: string[];
   /** 'needs_relink': the bank said the consent ended. Syncing stops until they link again. */
@@ -394,6 +398,8 @@ export interface BankSync {
    * revoked at the provider and its credential dropped (status 'needs_relink', no token until START asks them to link again).
    */
   stoppedDisconnectedAt?: IsoTime;
+  /** BALANCE_ENABLED=1 only (bank/balances.ts): when the balances in `accounts` were read (at the link, then each sync that gave them). */
+  balanceAt?: IsoTime;
 }
 
 /** A real messaging app Stash can text on. The simulator is always on beside it. */

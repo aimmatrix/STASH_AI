@@ -13,7 +13,8 @@
 // to exactly what the router did before.
 
 import type { Category, IsoDay, Pence, Snapshot, Txn, UserState } from '../types';
-import { featureOn } from '../features';
+import { balanceOn, featureOn } from '../features';
+import { balancesOf } from '../bank/balances';
 import { formatExact, formatMoney } from '../money';
 import { addDays, formatDayShort } from '../clock';
 import { obligationTxnIds } from '../engine/analyse';
@@ -288,6 +289,13 @@ export function moneyFacts(state: UserState, snap: Snapshot): MoneyFacts {
     return { name: g.name, target: fig(g.target, 'amount'), saved: fig(g.saved, 'saved'), stillToSave: fig(g.target - g.saved, 'left'), perWeek: fig(g.weeklyContribution, 'saved'), perMonthAverage: fig(Math.round(g.weeklyContribution * 52 / 12), 'saved'), by: day(g.targetDate), weeksLeft: weeks, monthsLeft: months, status: g.status };
   });
 
+  // BALANCE_ENABLED=1 only: each linked account's balance as the bank last gave it, so a follow-up ("is that enough for rent?") is not
+  // told Stash can't see a balance. Cards are what is owed. Unset (or none known yet) the facts are exactly as before.
+  const known = balanceOn() ? balancesOf(state) : null;
+  const balances = known && known.rows.length > 0 ? known.rows.map((r) => ({
+    bank: r.bank, account: r.account, ...(r.card ? { owedOnCard: fig(-r.balance, 'owed') } : { balance: `${r.balance < 0 ? '-' : ''}${fig(r.balance, 'balance')}` }),
+  })) : null;
+
   return {
     compare: rawCompare,
     billsByMonth,
@@ -297,6 +305,7 @@ export function moneyFacts(state: UserState, snap: Snapshot): MoneyFacts {
       goals,
       note: 'Worked out from their bank by Stash. bills/income amounts are per payment; perWeek is the weekly share. everydayOnly leaves out bills. lastSevenDays lists each day (is: today/yesterday).',
       ...(lastSearchResults.length > 0 ? { lastSearchResultsCheapestFirst: lastSearchResults } : {}),
+      ...(balances ? { bankBalancesAsLastRead: balances } : {}),
       howWeekIsWorkedOut, comparisons, billsDueToday, billsDueTomorrow, billsStillToComeThisMonth, billsByMonth, bills, income, lastSevenDays, spending,
     },
     figures: [...figures],
