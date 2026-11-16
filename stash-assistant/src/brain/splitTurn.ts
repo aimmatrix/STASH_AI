@@ -226,7 +226,7 @@ const namesBill = (t: Txn, label: string | undefined): boolean => {
  *   - the only text log with a matching word: used;
  *   - anything else: the newest is asked about.
  */
-export function linkFor(state: UserState, totalMinor: Pence, label: string | undefined, o: { now: Date; today: IsoDay }): SpendLink {
+export function linkFor(state: UserState, totalMinor: Pence, label: string | undefined, o: { now: Date; today: IsoDay; fromPhoto?: boolean }): SpendLink {
   const yesterday = addDays(o.today, -1);
   // A direct debit or standing order is a bill (Three Mobile, rent), never the meal or night out being split: not a candidate. Nor is a
   // move the engine reads as the person's own, whatever type the bank adapter saved (engineOwnIds).
@@ -234,9 +234,10 @@ export function linkFor(state: UserState, totalMinor: Pence, label: string | und
   const same = state.txns.filter((t) => t.amount === -totalMinor && (t.date === o.today || t.date === yesterday) && t.type !== 'transfer_own' && !own.has(t.id) && t.type !== 'direct_debit' && t.type !== 'standing_order');
   if (same.length === 0) return { logOnYes: true };
   const differs = (t: Txn): boolean => isOwnLog(t) && !!label && !!ownWords(t) && !shareWord(ownWords(t), label);
-  // Open item A2: the bill named is already split (a resent screenshot or receipt), and no other payment of its name is free: said so
-  // straight away, never "Is this the £36 you logged for basil table?" and a second "no" (FAIL-SAFE: nothing is saved or logged).
-  if (same.some((t) => heldBySplit(state, t.id) && namesBill(t, label)) && !same.some((t) => !heldBySplit(state, t.id) && namesBill(t, label))) {
+  // Open item A2: a bill from a photo (a resent screenshot or receipt) whose payment of the same name is already split, with no other
+  // payment of its name free: said so straight away, never "Is this the £36 you logged for basil table?" and a second "no" (FAIL-SAFE:
+  // nothing is saved or logged). A typed bill ("split £60 dinner with Priya") may be a second dinner: still asked, as before.
+  if (o.fromPhoto && same.some((t) => heldBySplit(state, t.id) && namesBill(t, label)) && !same.some((t) => !heldBySplit(state, t.id) && namesBill(t, label))) {
     return { alreadySplit: true };
   }
   const just = justLogged(state, o.now);
@@ -659,7 +660,7 @@ async function receiptSplit(state: UserState, names: string[], basket: Basket, c
     return splitFromReceipt(state, names, { totalMinor: flow.amountMinor, ...(shop ? { shop } : {}), basketId: basket.id, lead: '', ...(flow.day !== c.snap.today ? { day: flow.day } : {}) }, c);
   }
   if (canLogOnOf(c)(basket.day)) {
-    return offerSplit(state, names, { totalMinor: total, ...(shop ? { label: shop } : {}), link: linkFor(state, total, shop, { now: c.now, today: c.snap.today }), day: basket.day, basketId: basket.id }, c);
+    return offerSplit(state, names, { totalMinor: total, ...(shop ? { label: shop } : {}), link: linkFor(state, total, shop, { now: c.now, today: c.snap.today, fromPhoto: true }), day: basket.day, basketId: basket.id }, c);
   }
   return offerSplit(state, names, { totalMinor: total, ...(shop ? { label: shop } : {}), link: null, note: copy.notAddedDay('receipt', basket.day) }, c);
 }
@@ -703,7 +704,7 @@ export async function splitFromRow(state: UserState, names: string[], row: Photo
     : !canLog ? null
       // Review of 89788beb (finding 1): with or without a linked bank, a payment already in Stash (a typed "spent £42 at Nando's", the
       // same screenshot added on "Add it?") is used or asked about, never logged a second time (FAIL-SAFE: a double count is unsafe).
-      : linkFor(state, row.amountMinor, row.label, { now: c.now, today });
+      : linkFor(state, row.amountMinor, row.label, { now: c.now, today, fromPhoto: true });
   const note = [o.note, link ? undefined : copy.notAddedDay('payment', row.day)].filter(Boolean).join(' ') || undefined;
   return offerSplit(state, names, { totalMinor: row.amountMinor, label: row.label, link, day: row.day, ...(note ? { note } : {}) }, c);
 }
