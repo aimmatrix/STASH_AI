@@ -13,6 +13,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p .",
     "e2e": "tsx scripts/demo.ts",
+    "check:plaid": "tsx scripts/plaid-sandbox-check.ts",
     "migrate:json": "bash scripts/run.sh scripts/migrate-json.ts",
     "backup": "bash scripts/run.sh scripts/backup.ts",
     "metrics": "bash scripts/run.sh scripts/metrics.ts",

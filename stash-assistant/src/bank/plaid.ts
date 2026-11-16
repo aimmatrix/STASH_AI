@@ -1,7 +1,10 @@
 // Plaid (UK), run 8 task 18.3: chosen only with BANK_PROVIDER_GB=plaid (bank/countries.ts providerFor); TrueLayer stays the UK
 // default and Mono stays for Nigeria. Built from Plaid's public docs (read 14 Nov 2026, pages listed in
-// reports/PHASE-18-notes-18.3.md) and proven on recorded-shape fixtures only: there are no Plaid keys yet. NOT VERIFIED against the
-// live API.
+// reports/PHASE-18-notes-18.3.md) and tested on recorded-shape fixtures. 16 Nov 2026: run for real against Plaid's SANDBOX with the
+// demo's keys (scripts/plaid-sandbox-check.ts, `npm run check:plaid`): start, exchange, accounts, Auth sort codes, history, sync and
+// /item/remove all work at Royal Bank of Plaid. The per-link completion_redirect_uri (/link/<token>/back) is accepted as is: Hosted
+// Link's completion address does not need to be on the dashboard's Allowed redirect URIs (that list is for `redirect_uri`, unused
+// here). Production (real UK banks) is not tried yet: it needs Plaid's production approval.
 //
 // The flow, polling only (no webhooks, so there is nothing unverified to accept):
 //   start   POST /link/token/create with `hosted_link` (Plaid's hosted Link page, opened from the chat), GB, transactions (365 days)
