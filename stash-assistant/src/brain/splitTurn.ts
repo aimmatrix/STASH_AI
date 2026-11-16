@@ -656,7 +656,7 @@ export function storedPaymentFor(state: UserState, row: PhotoRow, today: IsoDay)
 
 /**
  * Task 26.2: the split of one screenshot payment. A linked bank: the stored payment is used (nothing logged); none found, a typed split's
- * linkFor (an existing payment asked about, else the yes logs it). No linked bank: the yes logs it. A row from a day Stash does not add
+ * linkFor (an existing payment used or asked about, else the yes logs it). No linked bank: linkFor too. A row from a day Stash does not add
  * to is a split that stands alone, and the read-back says so. `note`: a line for before the question (the other payments not added).
  */
 export async function splitFromRow(state: UserState, names: string[], row: PhotoRow, c: SplitTurnCtx, o: { note?: string } = {}): Promise<true> {
@@ -665,7 +665,9 @@ export async function splitFromRow(state: UserState, names: string[], row: Photo
   const stored = state.bank ? storedPaymentFor(state, row, today) : null;
   const link: SpendLink | null = stored ? { spendTxnId: stored.id }
     : !canLog ? null
-      : state.bank ? linkFor(state, row.amountMinor, row.label, { now: c.now, today }) : { logOnYes: true };
+      // Review of 89788beb (finding 1): with or without a linked bank, a payment already in Stash (a typed "spent £42 at Nando's", the
+      // same screenshot added on "Add it?") is used or asked about, never logged a second time (FAIL-SAFE: a double count is unsafe).
+      : linkFor(state, row.amountMinor, row.label, { now: c.now, today });
   const note = [o.note, link ? undefined : copy.notAddedDay('payment', row.day)].filter(Boolean).join(' ') || undefined;
   return offerSplit(state, names, { totalMinor: row.amountMinor, label: row.label, link, day: row.day, ...(note ? { note } : {}) }, c);
 }

@@ -108,6 +108,7 @@ applied, not only cost an extra question; they are rare, and the reviewers judge
 - A squatter's name stays on a never-texted number if the number's real owner never signs up themselves; a second, different sign-up clears it only on an account with nothing at stake (`CLEAR_DISPUTED_SIGN_UP`, question 87).
 - Waitlist holding mode: `npm run waitlist:welcome` needs the server stopped (one database lock); START gets no reply; the ledger key is an unsalted SHA-256 of the number (questions 101, 103, 107). Since 11 Nov 2026 the public sign-up makes no accounts in that mode and "delete my data" is actioned there; what is left: a number whose ledger entry is already only its opt-out gets no confirmation, a refused confirmation is not retried, and a delete outside holding mode leaves the ledger entry (questions 115 and 116).
 - The founders list is refreshed from Stripe every ten minutes, so a new buyer can wait about that long; an empty answer from Stripe never replaces a list that has buyers (question 113).
+- Run 10 task 26.3 (`PHOTO_WAIT_ENABLED=1`): a photo with no words is held in memory for `PHOTO_WAIT_MS` (8 s) in case words follow. If the server crashes during that wait the photo is lost and never answered (it was never recorded); a clean shutdown handles every held photo at once.
 
 **Fixed in Phase 8** (no longer limits; listed so nobody looks for them)
 - WhatsApp's 24-hour window: outside it only an approved template goes, one a day, and a refused send leaves the day free (`PLAN.md` 3.7, 4.1).

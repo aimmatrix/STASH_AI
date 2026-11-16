@@ -100,6 +100,33 @@ describe('no linked bank', () => {
     expect(w.s().splits![0].spendTxnId).toBeDefined();
   });
 
+  it('review fix: a spend already logged ("spent £42 at Nando\'s") is the split\'s payment, never logged a second time', async () => {
+    on();
+    const w = await world();
+    const before = w.week();
+    await w.say("spent £42 at Nando's");
+    expect(w.week() - before).toBe(4200);
+    await w.photo(ONE, 'split this with Jay');
+    await w.say('yes');
+    expect(w.s().splits).toHaveLength(1);
+    expect(w.week() - before).toBe(4200);
+    expect(w.s().txns.filter((t) => t.amount === -4200)).toHaveLength(1);
+  });
+
+  it('review fix: the same screenshot added on "Add it?" and then sent again with split words is not counted twice', async () => {
+    on();
+    const w = await world();
+    const before = w.week();
+    expect(texts(await w.photo(ONE))[0]).toMatch(/\?$/);
+    await w.say('yes');
+    expect(w.week() - before).toBe(4200);
+    await w.photo(ONE, 'split this with Jay');
+    await w.say('yes');
+    expect(w.s().splits).toHaveLength(1);
+    expect(w.week() - before).toBe(4200);
+    expect(w.s().txns.filter((t) => t.amount === -4200)).toHaveLength(1);
+  });
+
   it('an amount in the words picks that row; the other payments are not added and one line says so', async () => {
     on();
     const w = await world();
