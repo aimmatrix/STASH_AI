@@ -1529,6 +1529,23 @@ export interface LockState {
   freshStartAskedAt?: IsoTime;
   /** S4.3: confirmed payback details existed while PASSKEY_ENABLED=1 (forgetting them and adding new ones is still a change). */
   payeeSetAt?: IsoTime;
+  /** S4.4 (PASSKEY_ENABLED=1 only): private mode is on, since this time (set only after a Face ID check, lock/privateMode.ts). */
+  privateSince?: IsoTime;
+  /**
+   * S4.4: proactive messages that went in the hidden form while private mode was on, kept (inside the sealed record only) until the
+   * person's next text releases them as a reply, or HIDDEN_REPLY_WINDOW_MS passes. Never logged, never sent to a model, never in the outbox.
+   */
+  privateHeld?: PrivateHeld[];
+}
+
+/** S4.4: one hidden-form message, as it would have gone. `open` is said in chat on release; `locked` only on the verify page. */
+export interface PrivateHeld {
+  at: IsoTime;
+  kind: OutboundKind;
+  /** The parts that are not a locked topic (absent: none). */
+  open?: string;
+  /** The parts that are a locked topic (lock/privateMode.ts LOCKED_KINDS / LOCKED_PARTS): released only as a verify link line. */
+  locked?: string;
 }
 
 export interface UserState {

@@ -28,6 +28,7 @@ export const EXTRA_SWITCHES = [
   'SEAL_SIDE_FILES',        // security S3.4: the waitlist, buyers and unreached files sealed with STORE_KEY (no file in the sweep)
   'PASSKEY_ENABLED',        // security S4.1: the /verify/<token> Face ID page and its two JSON routes (A and B each hold a link and a passkey)
                             // S4.2 / S4.3: "add face id", "remove face id", "undo change", the payback-change check and hold, /protect/later
+                            // S4.4: "private mode on / off", locked topics behind a reveal link (the sweep's own S4.4 block: B in private mode)
   'DORMANT_GUARD',          // security S4.5: a number that went quiet gets only the verify line (the sweep's own S4.5 block: A holds B's number)
   // PROVIDER_GUARD (security S2.1) is deliberately NOT here: on with no CONFIRMED_PROVIDERS it would stop every model and Parallel call,
   // and the sweep would then find nothing for want of looking. test/providerGuard.spec.ts covers it.
@@ -138,6 +139,10 @@ export const SWEEP_COMMANDS: Record<string, string[]> = {
   ],
   'sandbox and misc (sandboxTransfers.ts)': ['sandbox transfers', 'test payments', 'skip', '2', 'no'],
   'face id and payback changes (lockTurn.ts, security S4.2 / S4.3)': ['add face id', 'remove face id', 'undo change', 'set up face id', 'undo my change'],
+  'private mode and locked topics (privateTurn.ts, security S4.4)': [
+    'private mode on', 'private mode off', 'turn on private mode', "what's my balance", 'my banks', 'how did you work that out',
+    'list everything I spent this week', 'what was my biggest purchase this month', 'ok', 'send it',
+  ],
   'stop and delete, not confirmed (stop.ts)': ['delete my data', 'no', 'STOP', 'START'],
 };
 

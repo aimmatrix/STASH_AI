@@ -16,6 +16,8 @@
 //
 // FAIL-SAFE: watching never changes an answer. A counter that cannot count (bad input) counts nothing and throws nothing. Memory is
 // bounded: per-address and per-number tables are trimmed at MAX_WATCHED_KEYS (the oldest go first).
+import { createHash } from 'node:crypto';
+
 type Env = Record<string, string | undefined>;
 
 const HOUR = 60 * 60 * 1000;
@@ -209,4 +211,9 @@ export function useSecurityCounters(c: SecurityCounters): void {
  */
 export function noteDormantVerifyFailure(key: string): void {
   securityCounters().dormantVerifyFailed(key);
+}
+
+/** The key a person is counted under for the dormant watch: a one-way hash of their user id (never a phone, never the id itself). */
+export function watchKeyOf(userId: string): string {
+  return createHash('sha256').update(`stash-watch/dormant/${userId}`).digest('hex').slice(0, 32);
 }

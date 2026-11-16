@@ -6,7 +6,7 @@
   var token = (location.pathname.split('/')[2] || '');
   var go = document.getElementById('go');
   var lead = document.getElementById('lead');
-  var MSGS = ['msg-done', 'msg-tip-whatsapp', 'msg-tip-imessage', 'msg-failed', 'msg-nosupport', 'msg-unavailable', 'msg-full', 'msg-error', 'msg-dead', 'msg-busy'];
+  var MSGS = ['msg-done', 'msg-tip-whatsapp', 'msg-tip-imessage', 'msg-failed', 'msg-nosupport', 'msg-unavailable', 'msg-full', 'msg-error', 'msg-dead', 'msg-busy', 'msg-reveal'];
 
   function show(id) {
     for (var i = 0; i < MSGS.length; i++) {
@@ -18,6 +18,18 @@
     show(id);
     if (go) go.hidden = true;
     if (lead) lead.hidden = true;
+  }
+  // Security S4.4: a locked topic's answer, shown only after the check passed. Text only (never parsed as HTML), one paragraph per line.
+  function reveal(text) {
+    var box = document.getElementById('msg-reveal');
+    if (!box) return finish('msg-done');
+    while (box.firstChild) box.removeChild(box.firstChild);
+    String(text).split('\n').forEach(function (line) {
+      var p = document.createElement('p');
+      p.textContent = line;
+      box.appendChild(p);
+    });
+    finish('msg-reveal');
   }
   function retry(id) {
     show(id);
@@ -124,6 +136,7 @@
           if (res.status === 404) return finish('msg-dead');
           if (res.status === 429) return retry('msg-busy');
           // S4.2: Face ID added from an "add" link: the one tip line for their app instead of the plain done line.
+          if (res.body.ok === true && typeof res.body.reveal === 'string') return reveal(res.body.reveal);
           if (res.body.ok === true) return finish(res.body.tip === 'imessage' ? 'msg-tip-imessage' : res.body.tip === 'whatsapp' ? 'msg-tip-whatsapp' : 'msg-done');
           if (res.body.error === 'server') return finish('msg-error');
           return retry('msg-failed');

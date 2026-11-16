@@ -16,6 +16,7 @@ import { categoryOverTargetFor, overAlertCategory } from './planTurn';
 import { sendUrgent } from './urgent';
 import { isDormant } from '../lock/dormant';
 import { hiddenFormText } from '../lock/hiddenForm';
+import { heldOfKind, privateProactive } from '../lock/privateMode';
 
 /** A new payment is an unusual income when it is more than 20% away from what that stream normally pays. */
 const INCOME_DIFFERENCE = 0.2;
@@ -37,8 +38,15 @@ export async function afterNewTxns(
   const quiet = isQuietHours(now, tz);
   const sent: OutboundMessage[] = [];
   const send = async (kind: OutboundKind, text: string, opts?: SendOptions) => {
+    let hold: (() => void) | undefined;
     if (isDormant(state, now)) { text = hiddenFormText(kind); opts = undefined; } // security S4.5 (DORMANT_GUARD=1 only): the hidden form
+    else {
+      // Security S4.4 (private mode only; otherwise null): the hidden form, the real message held for the person's next text.
+      const hidden = privateProactive(state, now, kind, heldOfKind(kind, text), opts);
+      if (hidden) { text = hidden.text; opts = hidden.opts; hold = hidden.hold; }
+    }
     const m = opts ? await deps.send(userId, kind, text, opts) : await deps.send(userId, kind, text);
+    if (hold && !deliveryNotSent(m)) hold();
     sent.push(m);
     return m;
   };

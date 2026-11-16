@@ -16,6 +16,8 @@ import {
   PASSKEY_ALERT_PER_HOUR_DEFAULT, passkeyAlertPerHour, securityCounters, useSecurityCounters, WATCH_LINES, WEBHOOK_SIG_ALERT_PER_HOUR,
 } from '../src/server/securityCounters';
 import type { Deps } from '../src/types';
+import { onboardUser } from '../src/brain/onboard';
+import { createVerifyLink } from '../src/lock/verifyLink';
 
 const ON = { SECURITY_WATCH_ENABLED: '1' };
 const HOUR = 60 * 60 * 1000;
@@ -118,7 +120,7 @@ describe('S5.4 through the server', () => {
       handlers: {} as AppHandlers,
       register: (a) => registerLinkRoutes(a, { deps, providers: createProviders(env, globalThis.fetch, () => clock.now()), env, baseUrl: BASE, now: () => wall }),
     });
-    return { app, logs, advance: (ms: number) => { wall += ms; } };
+    return { app, logs, deps, store, env, advance: (ms: number) => { wall += ms; } };
   }
 
   it('switch off: /api/health is exactly as before (no security block) and bad webhooks write no watch line', async () => {
@@ -153,6 +155,29 @@ describe('S5.4 through the server', () => {
     expect(Object.values(body.security).every((v) => typeof v === 'number')).toBe(true);
     // Nothing about anyone: no address, no token guess.
     expect(r.body).not.toMatch(/127\.0\.0\.1|guess|AAAAAAAA/);
+    await w.app.close();
+  });
+
+  it('a dormant number\'s failed verify is counted under a hash, never the phone or the id, and one line past DORMANT_FAIL_ALERT', async () => {
+    const w = await boot({ ...ON, PASSKEY_ENABLED: '1', PASSKEY_ALLOW_TEMP_DOMAIN: '1', DORMANT_GUARD: '1', DORMANT_FAIL_ALERT: '2', PUBLIC_BASE_URL: BASE });
+    const { userId } = await onboardUser(w.deps, { name: 'Dee', phone: '+447700900321', personaId: 'bank', consent: true, email: 'dee@example.net' });
+    const fail = async (action: 'dormant' | 'enrol') => {
+      const state = w.store.require(userId);
+      const url = createVerifyLink(w.deps, state, action, undefined, w.env);
+      w.store.put(state);
+      const token = url!.slice(`${BASE}/verify/`.length);
+      const r = await w.app.inject({ method: 'POST', url: `/verify/${token}/result`, headers: { 'content-type': 'application/json', origin: BASE }, payload: '{}' });
+      expect(r.statusCode).toBe(400);
+    };
+    await fail('enrol'); // not a dormant check: Face ID count only
+    for (let i = 0; i < 3; i++) await fail('dormant');
+    const h = (await w.app.inject({ method: 'GET', url: '/api/health' })).json() as { security: Record<string, number> };
+    expect(h.security.dormantVerifyFailuresThisHour).toBe(3);
+    expect(h.security.failedFaceIdChecksThisHour).toBe(4);
+    const watch = w.logs.filter((l) => l.startsWith('security:'));
+    expect(watch).toEqual([WATCH_LINES.dormant(2)]);
+    expect(w.logs.join('\n')).not.toContain(userId);
+    expect(w.logs.join('\n')).not.toContain('+447700900321');
     await w.app.close();
   });
 

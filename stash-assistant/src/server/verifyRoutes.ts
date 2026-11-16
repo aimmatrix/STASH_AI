@@ -26,9 +26,10 @@ import { passkeyOn } from '../lock/config';
 import { createPasskeyFactor, passkeysOf } from '../lock/passkey';
 import { consumeVerifyLink, findByVerifyToken, noteVerifyFailure, runVerifiedHooks } from '../lock/verifyLink';
 import * as copy from '../copy/verify';
+import { revealTextOf } from '../lock/privateMode';
 import { channelOf } from '../transport';
 import { hashSource, verifyPageHeaders } from './pageHeaders';
-import { securityCounters } from './securityCounters';
+import { noteDormantVerifyFailure, securityCounters, watchKeyOf } from './securityCounters';
 
 const MINUTE = 60 * 1000;
 /** /verify hits (page, options and result together) from one address. One check uses three. */
@@ -72,6 +73,7 @@ ${line('msg-full', copy.VERIFY_TOO_MANY)}
 ${line('msg-error', copy.VERIFY_ERROR)}
 ${line('msg-dead', `${copy.VERIFY_DEAD_TITLE}. ${copy.VERIFY_DEAD_BODY}`)}
 ${line('msg-busy', `${copy.VERIFY_BUSY_TITLE}. ${copy.VERIFY_BUSY_BODY}`)}
+<div id="msg-reveal" hidden></div>
 <noscript><p>${esc(copy.VERIFY_NOSCRIPT)}</p></noscript>
 <button class="btn" id="go" type="button">${esc(copy.VERIFY_BUTTON)}</button>`, true);
 }
@@ -194,6 +196,8 @@ export function registerVerifyRoutes(app: FastifyInstance, o: VerifyRoutesOption
     const result = ceremony === 'create' ? factor.enrol(state, req.body, link.token, now) : factor.verify(state, req.body, link.token, now);
     if (!result.ok) {
       securityCounters().passkeyFailed(); // S5.4: one more failed check across everyone (a count, nothing about the person)
+      // S5.4: a dormant number's verify that failed (S4.5), counted under a one-way hash of the user id (never the phone or the id).
+      if (link.action === 'dormant') noteDormantVerifyFailure(watchKeyOf(state.profile.userId));
       if (result.why === 'sign_count') log('passkey check refused: the sign count went backwards (the passkey may have been copied)');
       noteVerifyFailure(state, link.token);
       deps.store.put(state);
@@ -212,6 +216,9 @@ export function registerVerifyRoutes(app: FastifyInstance, o: VerifyRoutesOption
       return json(reply, 200, { ok: false, error: 'server' });
     }
     // S4.2: after adding Face ID from an "add" link the page shows the one tip line for their app (said only once the check passed).
-    return json(reply, 200, link.action === 'enrol' ? { ok: true, tip: channelOf(state) === 'imessage' ? 'imessage' : 'whatsapp' } : { ok: true });
+    if (link.action === 'enrol') return json(reply, 200, { ok: true, tip: channelOf(state) === 'imessage' ? 'imessage' : 'whatsapp' });
+    // S4.4: a locked topic's answer, sealed in the (now used up) link, is shown on the page only now that the check passed. Never logged.
+    const reveal = revealTextOf(link);
+    return json(reply, 200, reveal ? { ok: true, reveal } : { ok: true });
   });
 }

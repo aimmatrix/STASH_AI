@@ -5,6 +5,9 @@
 //   remove_passkey -> every passkey removed, only after a USED passkey ('verified'), then the notice
 //   payee_change   -> the waiting details applied at once (a passkey used, or one added: S4.3 "adding it counts as the check"), the notice
 //   dormant        -> the dormancy ends, only after a USED passkey: adding one proves nothing about who holds the number now
+//   private_on     -> S4.4: private mode on (a passkey used, or one added on the spot: S4.3 "adding it counts"), then the notice
+//   private_off    -> S4.4: private mode off (a risky action; the page USES a passkey whenever the person has one), then the notice
+//   reveal         -> S4.4: nothing to change: the route shows the sealed answer on the page (lock/privateMode.ts revealTextOf)
 //
 // ensureLockHooks registers them; calling it again changes nothing (onVerified keeps each hook once). Every link maker in this run
 // calls it before making a link, and server/linkRoutes.ts calls it at start-up, so a link can never pass with no hook behind it.
@@ -14,6 +17,7 @@ import type { IsoTime, UserState } from '../types';
 import { onVerified, type VerifiedContext } from './verifyLink';
 import { applyPayeeChange } from '../split/payback';
 import { endDormancy } from './dormant';
+import { turnPrivateOff, turnPrivateOn } from './privateMode';
 import * as copy from '../copy/security';
 
 /** A passkey was USED (not added): the person's proof time, for S4.5. Mutates `state`. */
@@ -57,10 +61,31 @@ const onDormant = async (ctx: VerifiedContext): Promise<void> => {
   await notice(ctx, copy.NOTICE_DORMANT_VERIFIED);
 };
 
+const onPrivateOn = async (ctx: VerifiedContext): Promise<void> => {
+  proved(ctx);
+  turnPrivateOn(ctx.state, ctx.deps.clock.now());
+  await notice(ctx, copy.NOTICE_PRIVATE_ON);
+};
+
+const onPrivateOff = async (ctx: VerifiedContext): Promise<void> => {
+  proved(ctx);
+  if (!ctx.state.lock?.privateSince) { ctx.deps.store.put(ctx.state); return; } // already off: nothing to say
+  turnPrivateOff(ctx.state);
+  await notice(ctx, copy.NOTICE_PRIVATE_OFF);
+};
+
+const onReveal = async (ctx: VerifiedContext): Promise<void> => {
+  proved(ctx);
+  ctx.deps.store.put(ctx.state);
+};
+
 /** Registers this run's hooks (idempotent). */
 export function ensureLockHooks(): void {
   onVerified('enrol', onEnrol);
   onVerified('remove_passkey', onRemove);
   onVerified('payee_change', onPayeeChange);
   onVerified('dormant', onDormant);
+  onVerified('private_on', onPrivateOn);
+  onVerified('private_off', onPrivateOff);
+  onVerified('reveal', onReveal);
 }

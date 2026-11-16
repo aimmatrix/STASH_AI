@@ -32,6 +32,8 @@ import { stripeConfig, StripeError, stripeWhy, type Fetch } from './stripe';
 import { adminSecretProblem, createAdminAuth, simulatorOn } from './adminAuth';
 import { registerSplitRoutes, type SplitRoutesOptions } from './splitRoutes';
 import { registerVerifyRoutes } from './verifyRoutes';
+import { linkPageHeaders } from './pageHeaders';
+import { securityCounters } from './securityCounters';
 import { passkeyOn, tempDomainProblem } from '../lock/config';
 import { passkeysOf } from '../lock/passkey';
 import { createVerifyLink, verifyPath } from '../lock/verifyLink';
@@ -57,11 +59,11 @@ export interface LinkRoutesOptions {
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
 
-function page(reply: FastifyReply, status: number, title: string, body: string): FastifyReply {
-  return reply.code(status).header('Content-Type', 'text/html; charset=utf-8').header('Cache-Control', 'no-store').send(`<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)}</title>
-<style>
+/**
+ * The link pages' one inline style. Security run S5.3: allowed by its hash in linkPageHeaders (server/pageHeaders.ts), never 'unsafe-inline'.
+ * The pages load no script: the Face ID button (S4.2) is a plain link to /verify/<token>, whose own page loads verify.js under its own CSP.
+ */
+const LINK_STYLE = `
 :root{--bg:#f7f7f5;--card:#fff;--ink:#141414;--muted:#5f6368;--line:#e4e4e0;--brand:#1f6f5c;--brand-ink:#fff}
 @media (prefers-color-scheme:dark){:root{--bg:#101211;--card:#181b1a;--ink:#eef0ef;--muted:#9aa19e;--line:#2a2f2d;--brand:#3fb594;--brand-ink:#06261d}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
@@ -69,12 +71,22 @@ main{max-width:440px;margin:0 auto;padding:48px 16px}.card{background:var(--card
 h1{font-size:24px;margin:0 0 8px}p{margin:8px 0;color:var(--muted)}
 .btn{display:block;width:100%;text-align:center;margin-top:16px;background:var(--brand);color:var(--brand-ink);padding:14px;border-radius:12px;border:0;font:600 17px/1.2 inherit;text-decoration:none;cursor:pointer}
 .choice{display:block;margin-top:10px;padding:14px;border:1px solid var(--line);border-radius:12px;color:var(--ink);text-decoration:none}.choice span{display:block;color:var(--muted);font-size:15px}
-</style></head><body><main><div class="card">${body}</div></main></body></html>`);
+`;
+
+function pageWith(headers: Record<string, string>, reply: FastifyReply, status: number, title: string, body: string): FastifyReply {
+  return reply.code(status).headers(headers).header('Content-Type', 'text/html; charset=utf-8').send(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)}</title>
+<style>${LINK_STYLE}</style></head><body><main><div class="card">${body}</div></main></body></html>`);
 }
 
 const appName = (state: UserState) => (channelOf(state) === 'imessage' ? 'iMessage' : 'WhatsApp');
 
 export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): void {
+  // Security run S5.3: every link, re-link, pay, billing and /protect page carries the shared set (no script, its style by hash,
+  // no-referrer, HSTS on an https address). Every page() below is this one.
+  const linkHeaders = linkPageHeaders(o.baseUrl, LINK_STYLE);
+  const page = (reply: FastifyReply, status: number, title: string, body: string) => pageWith(linkHeaders, reply, status, title, body);
   const { deps, providers, env } = o;
   const log = o.log ?? (() => {});
   // "Pretend I paid" exists only with SIMULATOR=1 (and ALLOW_TEST_PAY not 0), and then needs the admin secret.
@@ -229,7 +241,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     const adding = findByAddToken(deps, req.params.token);
     if (adding) return addStart(adding, reply);
     const state = findByLinkToken(deps, req.params.token);
-    if (!state?.onboarding) return expired(reply);
+    if (!state?.onboarding) { securityCounters().deadToken(req.ip); return expired(reply); } // S5.4: a count, never the token or address
     const ob = state.onboarding;
     if (ob.step !== 'link' && ob.step !== 'country') {
       return page(reply, 200, 'Already linked', `<h1>You're already linked</h1><p>Head back to ${appName(state)}, Stash is there.</p>`);
@@ -330,7 +342,10 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     const returning = typeof req.query.session_id === 'string' && req.query.session_id !== '';
     const live = findByPayToken(deps, req.params.token);
     const state = live ?? (returning ? findByPayToken(deps, req.params.token, { anyAge: true }) : undefined);
-    if (!state) return page(reply, 404, 'Not found', "<h1>We couldn't find that</h1><p>Use the link Stash texted you. If it has expired, text Stash and I'll send you a new one.</p>");
+    if (!state) {
+      securityCounters().deadToken(req.ip); // S5.4: a count, never the token or address
+      return page(reply, 404, 'Not found', "<h1>We couldn't find that</h1><p>Use the link Stash texted you. If it has expired, text Stash and I'll send you a new one.</p>");
+    }
     // Access follows the subscription (billing/subscription.ts): someone whose paid period is over can start again here.
     const access = accessOf(state.profile, deps.clock.now(), env);
     // A founder inside their free months is never charged (task 8.3): no checkout until their last free day.
@@ -399,7 +414,10 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
   app.get('/billing/back', async (_req, reply) => page(reply, 200, 'Done', '<h1>All done</h1><p>Head back to your chat with Stash.</p>'));
   app.get<{ Params: { token: string } }>('/billing/:token', async (req, reply) => {
     const state = findByPayToken(deps, req.params.token);
-    if (!state) return page(reply, 404, 'Not found', "<h1>This link has expired</h1><p>Text BILLING to Stash and I'll send you a new one.</p>");
+    if (!state) {
+      securityCounters().deadToken(req.ip); // S5.4: a count, never the token or address
+      return page(reply, 404, 'Not found', "<h1>This link has expired</h1><p>Text BILLING to Stash and I'll send you a new one.</p>");
+    }
     const customerId = state.profile.subscription?.customerId;
     if (!customerId) return page(reply, 404, 'Nothing to manage', "<h1>There's nothing to manage yet</h1><p>You haven't subscribed to Stash.</p>");
     if (!billing) return page(reply, 503, 'Billing', "<h1>Billing isn't switched on in this test build</h1>");

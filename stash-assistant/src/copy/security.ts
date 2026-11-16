@@ -50,3 +50,20 @@ export const NOTICE_PAYEE_CHANGED = 'Your payback details were changed. Not you?
 export const NOTICE_FACE_ID_ADDED = 'Face ID was added to your Stash. Not you? Reply HELP.';
 export const NOTICE_FACE_ID_REMOVED = 'Face ID was removed from your Stash. Not you? Reply HELP.';
 export const NOTICE_DORMANT_VERIFIED = "Thanks, you're confirmed. Not you? Reply HELP.";
+export const NOTICE_PRIVATE_ON = 'Private mode is on. Not you? Reply HELP.';
+export const NOTICE_PRIVATE_OFF = 'Private mode is off. Not you? Reply HELP.';
+
+// ---- S4.4 private mode (PASSKEY_ENABLED=1, opt-in). Owner question C1 covers the wording. A link is always last on its line. ----
+
+/** "private mode on": one glance first (Face ID is added on the spot when they have none). */
+export const privateOnLink = (url: string): string => `To turn on private mode, confirm it's you: ${url}`;
+/** "private mode off": a risky action (S4.3), so a check first. */
+export const privateOffLink = (url: string): string => `To turn off private mode, confirm it's you: ${url}`;
+export const PRIVATE_ALREADY_ON = 'Private mode is already on.';
+export const PRIVATE_ALREADY_OFF = 'Private mode is already off.';
+/** A locked topic while private mode is on: one line and the link; the answer is shown on the page after the check. */
+export const privateLocked = (url: string): string => `That's private. See it here: ${url}`;
+/** A held message's locked part, released after the hidden form: the rest of it went in chat. */
+export const privateLockedRest = (url: string): string => `The rest is private. See it here: ${url}`;
+/** FAIL-SAFE: a locked topic and no link could be made just now. Nothing of the answer is said. */
+export const PRIVATE_LOCKED_LATER = "That's private, and I can't open it just now. Try again later.";

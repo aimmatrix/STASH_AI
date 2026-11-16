@@ -62,6 +62,8 @@ function pages(w: Awaited<ReturnType<typeof boot>>): { name: string; url: string
     { name: 'admin sign-in page', url: '/chat', kind: 'token', headers: { 'x-admin-secret': '', accept: 'text/html' } },
     { name: 'link page (demo bank list)', url: `/link/${w.linkToken}?demo=1`, kind: 'token' },
     { name: 'link page, dead token', url: '/link/not-a-token', kind: 'token' },
+    { name: 'linked page with the Face ID button (S4.2)', url: `/link/${w.linkToken}/back?persona=sam`, kind: 'token' },
+    { name: 'Face ID "Not now" page (S4.2)', url: '/protect/later?app=whatsapp', kind: 'token' },
     { name: 'link back, dead token', url: '/link/not-a-token/back', kind: 'token' },
     { name: 'pay page (payments off)', url: `/pay/${w.payToken}`, kind: 'token' },
     { name: 'pay page, dead token', url: '/pay/not-a-token', kind: 'token' },
@@ -110,6 +112,24 @@ describe('S5.3 headers on every HTML page', () => {
       for (const h of inline.scripts) expect(dir('script-src'), `${p.name}: inline <script>`).toContain(h);
       if (/<script\b[^>]*\bsrc=/i.test(r.body)) expect(dir('script-src'), `${p.name}: <script src>`).toContain("'self'");
     }
+    await w.app.close();
+  });
+
+  it('the link pages (link, re-link, pay, billing, Face ID offer) use linkPageHeaders: no script, the style by hash', async () => {
+    const w = await boot(HTTPS);
+    const linkUrls = [`/link/${w.linkToken}?demo=1`, '/link/not-a-token', `/pay/${w.payToken}`, '/pay/not-a-token', '/billing/not-a-token', '/billing/back',
+      '/protect/later?app=whatsapp', `/link/${w.linkToken}/back?persona=sam`];
+    let sawButton = false;
+    for (const url of linkUrls) {
+      const r = await w.app.inject({ method: 'GET', url });
+      const csp = String(r.headers['content-security-policy']);
+      expect(csp, url).not.toContain('script-src');
+      expect(csp, url).not.toContain('unsafe-inline');
+      expect(csp, url).toMatch(/style-src 'sha256-/);
+      expect(r.body, url).not.toMatch(/<script/i);
+      if (r.body.includes('href="/verify/')) sawButton = true;
+    }
+    expect(sawButton).toBe(true); // the Face ID button is a plain link: the verify page loads its own script under its own CSP
     await w.app.close();
   });
 

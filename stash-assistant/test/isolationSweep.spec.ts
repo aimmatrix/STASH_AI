@@ -37,6 +37,7 @@ import { TEST_KEY } from './support/fakeBank';
 import { enrol, startEnrol } from '../src/lock/passkey';
 import { createVerifyLink } from '../src/lock/verifyLink';
 import { DORMANT_DAYS, isDormant } from '../src/lock/dormant';
+import { privateModeOn } from '../src/lock/privateMode';
 import { help } from '../src/copy/replies';
 import { SECRET_REPLY } from '../src/copy/security';
 import { softAuthenticator } from './helpers/softAuthenticator';
@@ -781,6 +782,57 @@ describe('S1.2 isolation sweep: person A never sees person B', () => {
       ...store.listEvents().flatMap((e) => findCanaries('analytics event', e.name, JSON.stringify(e), secrets)),
     ];
     expect(hits).toEqual([]);
+  });
+});
+
+// Security S4.4 (PASSKEY_ENABLED=1): B is in private mode. B's locked answers are sealed in B's own reveal links and B's proactive messages
+// are held for B's reply; A, probing every command (private mode on/off and the locked topics included), B's reveal links on every
+// verify route, and the clock, gets nothing of B.
+describe('S4.4 isolation sweep: B in private mode, A probing', () => {
+  it('B\'s sealed answers and held messages never reach A, through a reply, a route, a model, a log or an event', async () => {
+    const b = S('B');
+    b.lock = { ...(b.lock ?? {}), privateSince: deps.clock.now().toISOString() };
+    store.put(b);
+    expect(privateModeOn(S('B'))).toBe(true);
+    // B asks the locked topics: each answer is sealed in a reveal link of B's (B's figures, shops and bank are in them).
+    const outB = S('B').outbox.length;
+    for (const t of ["what's my balance", 'my banks', 'how did you work that out', 'list everything I spent this week', 'what was my biggest purchase this month']) {
+      await say('B', t);
+    }
+    const lines = S('B').outbox.slice(outB).map((m) => m.text);
+    expect(lines.length).toBeGreaterThan(0);
+    for (const l of lines) expect(l).toMatch(/^That's private\. See it here: https:\/\/stash\.test\/verify\/[A-Za-z0-9_-]+$/);
+    const sealed = (S('B').verifyLinks ?? []).filter((l) => l.action === 'reveal');
+    expect(sealed.length).toBeGreaterThan(0);
+    expect(sealed.some((l) => findCanaries('sealed', 'reveal', l.payload?.text ?? '', bAll).length > 0)).toBe(true); // there is something to find
+    for (const l of sealed) { bIdentity.push(l.token); bAll.push(l.token); }
+
+    const m = mark();
+    // A tries B's live reveal links on every verify route: the page, the options, and an answer made by A's own passkey.
+    for (const l of (S('B').verifyLinks ?? []).filter((x) => x.action === 'reveal')) {
+      await inject('B reveal page', { method: 'GET', url: `/verify/${l.token}` });
+      await inject('B reveal options', { method: 'POST', url: `/verify/${l.token}/options`, payload: '{}', headers: { 'content-type': 'application/json', origin: BASE } });
+      await inject('B reveal result', {
+        method: 'POST', url: `/verify/${l.token}/result`, headers: { 'content-type': 'application/json', origin: BASE },
+        payload: JSON.stringify({ id: S('A').passkey?.creds[0]?.id ?? 'x', authenticatorData: 'AAAA', clientDataJSON: 'e30', signature: 'AAAA' }),
+      });
+    }
+    // The clock: B's proactive messages go in the hidden form and are held in B's record.
+    turnActor = 'tick';
+    try { await advance(deps, 26 * 60); } finally { turnActor = 'idle'; }
+    // A probes: the private mode commands, the locked topics, release words, and the probes that name B.
+    for (const t of [...SWEEP_COMMANDS['private mode and locked topics (privateTurn.ts, security S4.4)']!, ...probesNamingB({ first: B.first, full: B.name, shop: B.shop, account: B.account, contact: B.contact, goal: B.goal })]) {
+      await say('A', t);
+    }
+    expect(leaksSince(m)).toEqual([]);
+    // Nothing A did turned B's private mode off or used B's sealed answers.
+    expect(privateModeOn(S('B'))).toBe(true);
+    // B's own record only: back to how the blocks below expect it.
+    const after = S('B');
+    if (after.lock) { delete after.lock.privateSince; delete after.lock.privateHeld; }
+    after.verifyLinks = (after.verifyLinks ?? []).filter((l) => l.action !== 'reveal');
+    if (after.verifyLinks.length === 0) delete after.verifyLinks;
+    store.put(after);
   });
 });
 

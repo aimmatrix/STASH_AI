@@ -16,8 +16,12 @@ export const RISKY_ACTIONS = [
 
 export type RiskyAction = (typeof RISKY_ACTIONS)[number];
 
-/** Every kind of verify link: the risky actions, plus 'enrol' (adding Face ID on its own, S4.2 "add face id"). */
-export const VERIFY_ACTIONS = [...RISKY_ACTIONS, 'enrol'] as const;
+/**
+ * Every kind of verify link: the risky actions, plus 'enrol' (adding Face ID on its own, S4.2 "add face id"), and S4.4's two that are not
+ * risky moments but still need the check: 'private_on' (turning private mode on needs Face ID, added on the spot if they have none) and
+ * 'reveal' (a locked topic's answer, sealed in the link's payload and shown only on the page after the check).
+ */
+export const VERIFY_ACTIONS = [...RISKY_ACTIONS, 'enrol', 'private_on', 'reveal'] as const;
 
 export type VerifyAction = (typeof VERIFY_ACTIONS)[number];
 

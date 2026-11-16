@@ -55,6 +55,11 @@ export interface PromptHints {
    * sentence, when, the cost they gave and the per-week figure the engine worked out (both also in figureMeanings as amounts).
    */
   subject?: { label: string; opening: string; when?: string; cost?: string; perWeek?: string };
+  /**
+   * Security S4.4 (private mode, set by context.ts buildChatContext only): the locked topics are left out of what the model sees (money
+   * in, balances, single payments, money moved, bank names), so a reply cannot state them; the number guard still checks every figure.
+   */
+  privateMode?: true;
 }
 /** A ChatContext with the prompt hints. A plain ChatContext (no hints) is an 'open' question with nothing to redact by name. */
 export type AiChatContext = ChatContext & { ai?: PromptHints };
@@ -294,7 +299,7 @@ export function contextForPrompt(ctx: ChatContext): Record<string, unknown> {
       from: w.weekStart,
       to: w.weekEnd,
       canSpendThisWeek: money(w.available),
-      ...(topic === 'open' ? { moneyInPerWeek: money(w.incomeWeekly) } : {}),
+      ...(topic === 'open' && !hints.privateMode ? { moneyInPerWeek: money(w.incomeWeekly) } : {}),
       setAsideForBillsPerWeek: money(w.obligationsWeekly),
       setAsideForGoalsPerWeek: money(w.goalsWeekly),
       billsThisWeek: w.billsThisWeek.map((b) => ({ what: mask(b.label), amount: money(b.amount), due: b.due })),
@@ -324,7 +329,8 @@ export function contextForPrompt(ctx: ChatContext): Record<string, unknown> {
   const subject = hints.subject ? { subject: maskDeep(hints.subject, mask) } : {};
   if (hints.facts) {
     // The facts carry their own figures (each with its period); listing them again as loose numbers only invites mixing them up.
-    return { ...head, ...subject, moneyFacts: maskDeep(hints.facts, mask), allowedDates: ctx.allowedDates ?? [], recent: ctx.recent.slice(-THREAD_TURNS[topic]).map((r) => ({ from: r.from, text: mask(r.text) })) };
+    const facts = hints.privateMode ? privateFacts(hints.facts) : hints.facts; // security S4.4: no locked topic reaches the model
+    return { ...head, ...subject, moneyFacts: maskDeep(facts, mask), allowedDates: ctx.allowedDates ?? [], recent: ctx.recent.slice(-THREAD_TURNS[topic]).map((r) => ({ from: r.from, text: mask(r.text) })) };
   }
   return {
     ...head,
@@ -334,6 +340,25 @@ export function contextForPrompt(ctx: ChatContext): Record<string, unknown> {
     allowedDates: ctx.allowedDates ?? [],
     recent: ctx.recent.slice(-THREAD_TURNS[topic]).map((r) => ({ from: r.from, text: mask(r.text) })),
   };
+}
+
+/**
+ * Security S4.4: openChat.ts moneyFacts with every locked topic left out (lock/privateMode.ts LOCKED_TOPICS): money in (income, the
+ * week's money-in line), each bank balance, single payments (the day-by-day items, the biggest spends) and money moved between people
+ * and accounts. Totals, categories, comparisons, bills, goals and search results stay. FAIL-SAFE: built from a copy, keys only removed.
+ */
+export function privateFacts(facts: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = JSON.parse(JSON.stringify(facts));
+  for (const k of ['income', 'bankBalancesAsLastRead', 'moneyMovedLastSevenDays']) delete out[k];
+  const how = out.howWeekIsWorkedOut as Record<string, unknown> | undefined;
+  if (how && typeof how === 'object') { delete how.moneyInPerWeek; delete how.sum; }
+  const days = out.lastSevenDays;
+  if (Array.isArray(days)) for (const d of days) if (d && typeof d === 'object') delete (d as Record<string, unknown>).items;
+  const spending = out.spending as Record<string, unknown> | undefined;
+  if (spending && typeof spending === 'object') {
+    for (const p of Object.values(spending)) if (p && typeof p === 'object') delete (p as Record<string, unknown>).biggestEverydaySpends;
+  }
+  return out;
 }
 
 /** '£493.85' when '£494' is already listed: the model has the figure in the form it should say. */

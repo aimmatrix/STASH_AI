@@ -16,6 +16,7 @@ import { settleSplits, splitAnalysisTxns } from './splitPaid';
 import { firstNameOf, PERSON_STAND_IN, scrubForModel, type AiChatContext, type PromptTopic } from './prompt';
 import { isFamilyKey, isPersonToPerson, looksLikePerson, merchantName, normaliseKey, titleCaseKey } from '../engine/normalise';
 import { THREAD_MAX_TURNS, THREAD_WINDOW_MS, expireTopic, perWeekOf, topicOn, type ConversationTopic } from './topicTurn';
+import { privateModeOn } from '../lock/privateMode';
 
 function build(state: UserState, now: Date, replan: boolean): Snapshot {
   const tz = timeZoneFor(state.profile);
@@ -306,6 +307,8 @@ export function namesToRedact(state: UserState): [string, string][] {
  * complete and unchanged whatever the topic (the number guard reads it); only the prompt built from it is cut down.
  */
 export function buildChatContext(state: UserState, snap: Snapshot, extraNumbers: string[] = [], topic?: PromptTopic): AiChatContext {
+  // Security S4.4 (PASSKEY_ENABLED=1, the person turned private mode on; otherwise exactly as before): built without the locked topics.
+  if (privateModeOn(state)) return privateChatContext(state, snap, extraNumbers, topic);
   const pendingQuestion = state.questions.find((q) => q.status === 'asked');
   const ctx: AiChatContext = {
     profile: state.profile,
@@ -335,6 +338,57 @@ export function buildChatContext(state: UserState, snap: Snapshot, extraNumbers:
     if (subject.when?.text) dates.add(subject.when.text);
     ctx.allowedNumbers = [...numbers];
     ctx.figureMeanings = [...meanings];
+    ctx.allowedDates = [...dates];
+    ctx.ai = { ...ctx.ai, subject: subjectForPrompt(subject) };
+  }
+  return ctx;
+}
+
+/** Words a figure from moneyFacts (openChat.ts) carries when it is a locked topic: money in, a balance, a card owed. */
+const LOCKED_FIGURE_WORDS = new Set(['earned', 'balance', 'owed']);
+
+/**
+ * Security S4.4: the chat context for a person in private mode. The same as buildChatContext minus every locked topic
+ * (lock/privateMode.ts LOCKED_TOPICS): no money-in figures (incomes, the week's money in, money not counted yet) among the figures a reply
+ * may use or their meanings, the thread only from when private mode went on (older messages may hold a balance or a payment), and
+ * ai.privateMode so prompt.ts leaves the same out of the money facts. The number guard then refuses a reply that states an income
+ * figure. Bank details, split links and names are masked as for everyone.
+ */
+function privateChatContext(state: UserState, snap: Snapshot, extraNumbers: string[], topic?: PromptTopic): AiChatContext {
+  const extra = extraNumbers.filter((e) => !LOCKED_FIGURE_WORDS.has(e.trim().split(/\s+/).pop() ?? ''));
+  const lean: Snapshot = { ...snap, analysis: { ...snap.analysis, incomes: [] }, plan: { ...snap.plan, notCounted: [] } };
+  const meanings = figureMeanings(lean, state.goals, extra).filter((m) => !m.endsWith(' earned'));
+  const kept = new Set(meanings.map((m) => m.split(' ')[0]));
+  // The week's money in is in the plan itself: its figure goes unless something else (not money in) has the same value.
+  const incomeForms = new Set([formatMoney(Math.abs(snap.plan.incomeWeekly)), formatExact(Math.abs(snap.plan.incomeWeekly))]);
+  const numbers = allowedNumbers(lean, state.goals, extra).filter((n) => !incomeForms.has(n) || kept.has(n));
+  const pendingQuestion = state.questions.find((q) => q.status === 'asked');
+  const since = state.lock?.privateSince ?? '';
+  const ctx: AiChatContext = {
+    profile: state.profile,
+    week: snap.plan,
+    day: snap.day,
+    goals: state.goals,
+    ...(pendingQuestion ? { pendingQuestion } : {}),
+    allowedNumbers: numbers,
+    figureMeanings: meanings,
+    allowedDates: allowedDates(snap, state.goals, state.memories ?? []),
+    recent: threadTurns(state).filter((t) => t.at > since && t.text.trim() !== '').slice(-8).map(({ from, text }) => ({ from, text: scrubForModel(text) })),
+    memory: memoryLinesForPrompt(state.memories ?? [], snap.today, knowledgeOn() ? knowledgeLinesForPrompt(state) : []),
+    ai: { ...(topic ? { topic } : {}), redact: namesToRedact(state), extra, privateMode: true },
+  };
+  const subject = topicOn() ? state.topic : undefined;
+  if (subject) {
+    const numbersSet = new Set(ctx.allowedNumbers);
+    const meaningSet = new Set(ctx.figureMeanings ?? []);
+    for (const p of topicFigures(subject)) {
+      for (const f of [formatMoney(p), formatExact(p)]) { numbersSet.add(f); meaningSet.add(`${f} amount`); }
+    }
+    const dates = new Set(ctx.allowedDates ?? []);
+    if (subject.when?.day) { dates.add(formatDayShort(subject.when.day)); dates.add(dayWords(subject.when.day, snap.today)); }
+    if (subject.when?.text) dates.add(subject.when.text);
+    ctx.allowedNumbers = [...numbersSet];
+    ctx.figureMeanings = [...meaningSet];
     ctx.allowedDates = [...dates];
     ctx.ai = { ...ctx.ai, subject: subjectForPrompt(subject) };
   }
