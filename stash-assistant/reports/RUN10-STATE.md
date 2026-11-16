@@ -36,5 +36,9 @@ Corrections to the brief (it was written from memory):
 |---|---|---|---|
 | 27.2 | done | (this commit) | fixture + transfers mode |
 | 27.1, 27.3-27.7 | PASS (review round 2) | 993bb6cb, 3fbfee06, 1cc3989b | gates 1cc3989b: typecheck 0, vitest 8024 passed, e2e out/ identical, eval 0. 27.6 mask not built (owner Q7) |
-| 28.1-28.5 | CHANGES round 1 pending | e7684d27 | spends/goals/splits/balance questions swallowed by a live subject (router.ts topicOwnsCorrection); rework waits for Part A to leave router.ts |
-| 26.1-26.4 + linkFor fix | building | | |
+| 28.1-28.5 | PASS (review round 2) | e7684d27, 957e189e, 225d7b81 | round 1: a live subject swallowed spends/goals/splits/balance questions; round 2: a cost reply naming what it covers was logged as spending |
+| 26.1-26.4 + linkFor fix | PASS (review round 1) | 89788beb, 6a170919 | round 1: screenshot split with no bank double-counted a typed spend; crash limit added to REPORT.md |
+| 29 docs | done | (this commit) | PLAN.md section 16, privacy-additions run 10 |
+
+Gates on 6a170919: typecheck 0; vitest 8112 passed (test/e2e.spec.ts scenario-buttons timed out at 5 s under load, passes alone 52/52); e2e out/ identical to base; eval:plan 0.
+Note: the Part A builder hit the weekly Opus limit once mid-task (16 Nov ~08:40) and was resumed.
