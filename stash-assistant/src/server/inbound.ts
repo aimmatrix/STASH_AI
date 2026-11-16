@@ -203,7 +203,11 @@ async function toBrain(deps: Deps, message: Parameters<typeof handleInbound>[1],
   }
   let loaded: MediaFetchResult;
   try { loaded = await photos.loadImages(); } catch { loaded = { images: [], refused: photos.media.map((_m, index) => ({ index, why: 'failed' as const })) }; }
-  if (loaded.refused.length > 0) deps.log?.(`media: ${loaded.refused.length} of ${photos.media.length} picture(s) not read (${[...new Set(loaded.refused.map((r) => r.why))].join(', ')})`);
+  if (loaded.refused.length > 0) {
+    // A host refusal names the host only (never the path or query, which can carry a token), so a provider's new media host can be added.
+    const hosts = [...new Set(loaded.refused.filter((r) => r.why === 'host').map((r) => { try { return new URL(photos.media[r.index]?.url ?? '').hostname; } catch { return '?'; } }))];
+    deps.log?.(`media: ${loaded.refused.length} of ${photos.media.length} picture(s) not read (${[...new Set(loaded.refused.map((r) => r.why))].join(', ')})${hosts.length ? ` host=${hosts.join(',')}` : ''}`);
+  }
   const input: BrainInbound = { ...message, media: photos.media, images: loaded.images };
   const sent = await handleInbound(deps, input);
   if (message.text.trim() !== '' || sent.length > 0) return;
