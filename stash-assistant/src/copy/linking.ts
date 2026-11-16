@@ -54,7 +54,7 @@ export function linkAsk(country: CountryCode, url: string, guessed: boolean): st
   const c = COUNTRIES[country];
   const other = COUNTRY_LIST.find((x) => x.code !== country);
   const lines = [
-    "Let's link your bank (read-only, so I can't move money):",
+    "Let's link your bank (read-only: no money ever moves without your OK in your bank):",
     url,
   ];
   if (guessed && other) {
