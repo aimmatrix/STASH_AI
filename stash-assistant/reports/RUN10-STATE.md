@@ -35,3 +35,6 @@ Corrections to the brief (it was written from memory):
 | Task | State | Commit | Notes |
 |---|---|---|---|
 | 27.2 | done | (this commit) | fixture + transfers mode |
+| 27.1, 27.3-27.7 | PASS (review round 2) | 993bb6cb, 3fbfee06, 1cc3989b | gates 1cc3989b: typecheck 0, vitest 8024 passed, e2e out/ identical, eval 0. 27.6 mask not built (owner Q7) |
+| 28.1-28.5 | CHANGES round 1 pending | e7684d27 | spends/goals/splits/balance questions swallowed by a live subject (router.ts topicOwnsCorrection); rework waits for Part A to leave router.ts |
+| 26.1-26.4 + linkFor fix | building | | |
