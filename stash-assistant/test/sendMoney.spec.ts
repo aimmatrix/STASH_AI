@@ -76,6 +76,7 @@ async function world(o: { env?: Record<string, string>; link?: 'plaid' | 'none';
       case '/accounts/balance/get': case '/accounts/get': return json({ accounts: [{ account_id: 'chk', name: 'Current Account', type: 'depository', subtype: 'checking', balances: { current: 1000, iso_currency_code: 'GBP' } }], item: { institution_name: 'Royal Bank of Plaid' } });
       case '/auth/get': return json({ numbers: { bacs: [] } });
       case '/transactions/sync': return json({ added: [], modified: [], removed: [], has_more: false, next_cursor: 'c1', transactions_update_status: 'HISTORICAL_UPDATE_COMPLETE' });
+      case '/user/create': return json({ user_id: 'usr_sandbox1', request_id: 'r' });
       case '/payment_initiation/recipient/create': return json({ recipient_id: RECIPIENT, request_id: 'r' });
       case '/payment_initiation/payment/create': payments += 1; return json({ payment_id: `payment-id-sandbox-${payments}`, status: 'PAYMENT_STATUS_INPUT_NEEDED', request_id: 'r' });
       case '/link/token/create': return json({ link_token: 'link-sandbox-pay-0001', hosted_link_url: LINK_URL, expiration: '2026-11-16T13:00:00Z', request_id: 'r' });
@@ -112,7 +113,7 @@ async function world(o: { env?: Record<string, string>; link?: 'plaid' | 'none';
     say: async (text) => (await handleInbound(deps, { userId, text, channel: 'simulator' })).map((m) => m.text).join('\n'),
     flush: async () => { while (background.length) await background.shift(); },
     sent: () => store.require(userId).outbox.map((m) => m.text),
-    paths: (prefix = '/') => calls.slice(linkCalls).map((c) => c.path).filter((p) => p.startsWith(prefix) && (p.startsWith('/payment_initiation') || p === '/link/token/create')),
+    paths: (prefix = '/') => calls.slice(linkCalls).map((c) => c.path).filter((p) => p.startsWith(prefix) && (p.startsWith('/payment_initiation') || p === '/link/token/create' || p === '/user/create')),
     at: (day, hhmm = '13:00') => clock.set(localAt(day, hhmm).toISOString()),
   };
   w.at(TODAY, '12:00');
@@ -199,21 +200,23 @@ describe('the happy path', () => {
     // Nothing is created at Plaid before the yes.
     expect(w.paths()).toEqual([]);
     expect(await w.say('YES')).toBe(`Tap to approve the £20 to Jay in your bank: ${LINK_URL}`);
-    expect(w.paths().slice(0, 3)).toEqual(['/payment_initiation/recipient/create', '/payment_initiation/payment/create', '/link/token/create']);
+    expect(w.paths().slice(0, 4)).toEqual(['/payment_initiation/recipient/create', '/user/create', '/payment_initiation/payment/create', '/link/token/create']);
     await w.flush();
-    expect(w.paths().slice(3).every((p) => p === '/payment_initiation/payment/get')).toBe(true);
+    expect(w.paths().slice(4).every((p) => p === '/payment_initiation/payment/get')).toBe(true);
     expect(w.sent().at(-1)).toBe('Sent: £20 to Jay.');
 
     const body = (p: string) => w.calls.find((c) => c.path === p)!.body;
     expect(body('/payment_initiation/recipient/create')).toEqual({ name: 'Jay Smith', bacs: { account: ACCOUNT, sort_code: SORT } });
     const pay = body('/payment_initiation/payment/create');
-    expect(pay).toMatchObject({ recipient_id: RECIPIENT, amount: { currency: 'GBP', value: 20 } });
+    expect(pay).toMatchObject({ recipient_id: RECIPIENT, user_id: 'usr_sandbox1', amount: { currency: 'GBP', value: 20 } });
+    // Live test 16 Nov: Plaid needs the person as a Plaid user (name + phone), keyed by the hashed id, never a name in client_user_id.
+    expect(body('/user/create')).toEqual({ client_user_id: createHash('sha256').update(`stash-plaid|${w.userId}`).digest('hex').slice(0, 32), identity: { name: { given_name: 'Sam' }, phone_numbers: [{ data: '+447700900123', primary: true }] } });
     expect(String(pay.reference)).toMatch(/^STASH[A-Z0-9]+$/);
     expect(String(pay.reference).length).toBeLessThanOrEqual(18);
     const link = w.calls.filter((c) => c.path === '/link/token/create').at(-1)!.body;
     expect(link).toMatchObject({
       products: ['payment_initiation'], payment_initiation: { payment_id: 'payment-id-sandbox-1' }, country_codes: ['GB'], language: 'en',
-      user: { client_user_id: createHash('sha256').update(`stash-plaid|${w.userId}`).digest('hex').slice(0, 32) },
+      user_id: 'usr_sandbox1',
       hosted_link: { completion_redirect_uri: 'https://stash.test/send/back' },
     });
     // Status read in the background until it ended; the poll stopped there.

@@ -7,6 +7,8 @@
 // Built from Plaid's public docs (Payment Initiation, UK and Europe) and checked against the shapes of their sandbox; the orchestrator
 // confirmed /payment_initiation/recipient/create answers in our sandbox on 16 Nov 2026. Production needs Plaid's approval for Payment
 // Initiation on the account (and an FCA position on payment initiation), which is not in place.
+//   user        POST /user/create { client_user_id, identity: { name, phone_numbers } } -> user_id (live test 16 Nov 2026: Plaid
+//               answers INVALID_FIELD "user_id is required" to a payment without it; idempotent per client_user_id)
 //   recipient   POST /payment_initiation/recipient/create { name, bacs: { account, sort_code } } -> recipient_id (once per payee)
 //   payment     POST /payment_initiation/payment/create { recipient_id, reference, amount: { currency: 'GBP', value } } -> payment_id
 //   link        POST /link/token/create with products ['payment_initiation'], payment_initiation { payment_id } and hosted_link, as the
@@ -26,12 +28,14 @@ export class PaymentError extends Error {
 }
 
 export interface PlaidPayments {
+  /** The person at Plaid ("usr_…"), made once and the same on every call for the same client_user_id. Name and phone are theirs. */
+  user(i: { userId: string; givenName: string; phone: string }): Promise<string>;
   /** The payee at Plaid; its recipient_id is kept (sealed) so the next payment to them skips this. */
   createRecipient(i: { name: string; sortCode: string; accountNumber: string }): Promise<string>;
   /** A payment waiting for the person's approval at their bank. */
-  createPayment(i: { recipientId: string; reference: string; amountMinor: Pence }): Promise<string>;
+  createPayment(i: { recipientId: string; reference: string; amountMinor: Pence; plaidUserId: string }): Promise<string>;
   /** Plaid's hosted page where the person picks their bank and approves the payment. */
-  approvalLink(i: { paymentId: string; userId: string; completionUrl: string }): Promise<string>;
+  approvalLink(i: { paymentId: string; plaidUserId: string; completionUrl: string }): Promise<string>;
   /** Plaid's status for the payment ('PAYMENT_STATUS_EXECUTED', ...), as given. */
   paymentStatus(paymentId: string): Promise<string>;
 }
@@ -64,6 +68,14 @@ export function createPlaidPayments(cfg: PlaidConfig, f: Fetch = fetch): PlaidPa
     return v;
   };
   return {
+    async user(i) {
+      const b = await post<{ user_id?: string }>('/user/create', {
+        // As the bank link: a stable hash of the internal id, never a name, phone or email.
+        client_user_id: plaidUserRef(i.userId),
+        identity: { name: { given_name: i.givenName.trim() || 'Customer' }, phone_numbers: [{ data: i.phone, primary: true }] },
+      });
+      return need(b?.user_id);
+    },
     async createRecipient(i) {
       const b = await post<{ recipient_id?: string }>('/payment_initiation/recipient/create', {
         name: i.name, bacs: { account: i.accountNumber, sort_code: i.sortCode },
@@ -72,7 +84,7 @@ export function createPlaidPayments(cfg: PlaidConfig, f: Fetch = fetch): PlaidPa
     },
     async createPayment(i) {
       const b = await post<{ payment_id?: string }>('/payment_initiation/payment/create', {
-        recipient_id: i.recipientId, reference: i.reference, amount: { currency: 'GBP', value: plaidValue(i.amountMinor) },
+        recipient_id: i.recipientId, user_id: i.plaidUserId, reference: i.reference, amount: { currency: 'GBP', value: plaidValue(i.amountMinor) },
       });
       return need(b?.payment_id);
     },
@@ -81,8 +93,7 @@ export function createPlaidPayments(cfg: PlaidConfig, f: Fetch = fetch): PlaidPa
         client_name: 'Stash',
         language: 'en',
         country_codes: ['GB'],
-        // As the bank link (bank/plaid.ts start): a stable hash of the internal id, never a name, phone or email.
-        user: { client_user_id: plaidUserRef(i.userId) },
+        user_id: i.plaidUserId, // Plaid: required for Payment Initiation on new integrations (instead of `user`)
         products: ['payment_initiation'],
         payment_initiation: { payment_id: i.paymentId },
         hosted_link: { completion_redirect_uri: i.completionUrl },
