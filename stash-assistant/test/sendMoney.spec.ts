@@ -64,6 +64,7 @@ async function world(o: { env?: Record<string, string>; link?: 'plaid' | 'none';
   const statuses = [...(o.statuses ?? ['PAYMENT_STATUS_INPUT_NEEDED', 'PAYMENT_STATUS_EXECUTED'])];
   const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200 });
   let payments = 0;
+  let identityUpdated = false; // Existing Link user: create returns its id but leaves identity empty.
   const f = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     if (url.host !== 'sandbox.plaid.com') throw new Error(`not Plaid: ${url.host}`);
@@ -76,9 +77,12 @@ async function world(o: { env?: Record<string, string>; link?: 'plaid' | 'none';
       case '/accounts/balance/get': case '/accounts/get': return json({ accounts: [{ account_id: 'chk', name: 'Current Account', type: 'depository', subtype: 'checking', balances: { current: 1000, iso_currency_code: 'GBP' } }], item: { institution_name: 'Royal Bank of Plaid' } });
       case '/auth/get': return json({ numbers: { bacs: [] } });
       case '/transactions/sync': return json({ added: [], modified: [], removed: [], has_more: false, next_cursor: 'c1', transactions_update_status: 'HISTORICAL_UPDATE_COMPLETE' });
+      case '/user/update': identityUpdated = true; return json({ request_id: 'r' });
       case '/user/create': return json({ user_id: 'usr_sandbox1', request_id: 'r' });
       case '/payment_initiation/recipient/create': return json({ recipient_id: RECIPIENT, request_id: 'r' });
-      case '/payment_initiation/payment/create': payments += 1; return json({ payment_id: `payment-id-sandbox-${payments}`, status: 'PAYMENT_STATUS_INPUT_NEEDED', request_id: 'r' });
+      case '/payment_initiation/payment/create':
+        if (!identityUpdated) return new Response(JSON.stringify({ error_code: 'INVALID_FIELD', error_message: 'the user must have a name' }), { status: 400 });
+        payments += 1; return json({ payment_id: `payment-id-sandbox-${payments}`, status: 'PAYMENT_STATUS_INPUT_NEEDED', request_id: 'r' });
       case '/link/token/create': return json({ link_token: 'link-sandbox-pay-0001', hosted_link_url: LINK_URL, expiration: '2026-11-16T13:00:00Z', request_id: 'r' });
       case '/payment_initiation/payment/get': {
         const status = statuses.length > 1 ? statuses.shift()! : statuses[0];
@@ -96,7 +100,7 @@ async function world(o: { env?: Record<string, string>; link?: 'plaid' | 'none';
     bank: { providers: createProviders(env, f, () => clock.now()), vault: createVault({ [KEY_ENV]: TEST_KEY }) },
     payments: { fetch: f, sleep: o.sleep ?? (async () => {}), onBackground: (p) => { background.push(p); } },
   };
-  const { userId } = await onboardUser(deps, { name: 'Sam', phone: '+447700900123', personaId: 'bank', consent: true, email: 'sam@example.com' });
+  const { userId } = await onboardUser(deps, { name: 'Sam Test', phone: '+447700900123', personaId: 'bank', consent: true, email: 'sam@example.com' });
   if ((o.link ?? 'plaid') === 'plaid') {
     const linked = await deps.bank!.providers.plaid.finish({ token: 't', callbackUrl: 'https://stash.test/link/t/back', query: {}, meta: { link_token: String(fx('link_token_get').link_token) } });
     await completeLink(deps, store.require(userId), linked);
@@ -113,7 +117,7 @@ async function world(o: { env?: Record<string, string>; link?: 'plaid' | 'none';
     say: async (text) => (await handleInbound(deps, { userId, text, channel: 'simulator' })).map((m) => m.text).join('\n'),
     flush: async () => { while (background.length) await background.shift(); },
     sent: () => store.require(userId).outbox.map((m) => m.text),
-    paths: (prefix = '/') => calls.slice(linkCalls).map((c) => c.path).filter((p) => p.startsWith(prefix) && (p.startsWith('/payment_initiation') || p === '/link/token/create' || p === '/user/create')),
+    paths: (prefix = '/') => calls.slice(linkCalls).map((c) => c.path).filter((p) => p.startsWith(prefix) && (p.startsWith('/payment_initiation') || p === '/link/token/create' || p === '/user/create' || p === '/user/update')),
     at: (day, hhmm = '13:00') => clock.set(localAt(day, hhmm).toISOString()),
   };
   w.at(TODAY, '12:00');
@@ -200,9 +204,9 @@ describe('the happy path', () => {
     // Nothing is created at Plaid before the yes.
     expect(w.paths()).toEqual([]);
     expect(await w.say('YES')).toBe(`Tap to approve the £20 to Jay in your bank: ${LINK_URL}`);
-    expect(w.paths().slice(0, 4)).toEqual(['/payment_initiation/recipient/create', '/user/create', '/payment_initiation/payment/create', '/link/token/create']);
+    expect(w.paths().slice(0, 5)).toEqual(['/payment_initiation/recipient/create', '/user/create', '/user/update', '/payment_initiation/payment/create', '/link/token/create']);
     await w.flush();
-    expect(w.paths().slice(4).every((p) => p === '/payment_initiation/payment/get')).toBe(true);
+    expect(w.paths().slice(5).every((p) => p === '/payment_initiation/payment/get')).toBe(true);
     expect(w.sent().at(-1)).toBe('Sent: £20 to Jay.');
 
     const body = (p: string) => w.calls.find((c) => c.path === p)!.body;
@@ -210,7 +214,8 @@ describe('the happy path', () => {
     const pay = body('/payment_initiation/payment/create');
     expect(pay).toMatchObject({ recipient_id: RECIPIENT, user_id: 'usr_sandbox1', amount: { currency: 'GBP', value: 20 } });
     // Live test 16 Nov: Plaid needs the person as a Plaid user (name + phone), keyed by the hashed id, never a name in client_user_id.
-    expect(body('/user/create')).toEqual({ client_user_id: createHash('sha256').update(`stash-plaid|${w.userId}`).digest('hex').slice(0, 32), identity: { name: { given_name: 'Sam' }, phone_numbers: [{ data: '+447700900123', primary: true }] } });
+    expect(body('/user/create')).toEqual({ client_user_id: createHash('sha256').update(`stash-plaid|${w.userId}`).digest('hex').slice(0, 32), identity: { name: { given_name: 'Sam', family_name: 'Test' }, phone_numbers: [{ data: '+447700900123', primary: true }] } });
+    expect(body('/user/update')).toEqual({ user_id: 'usr_sandbox1', identity: { name: { given_name: 'Sam', family_name: 'Test' }, phone_numbers: [{ data: '+447700900123', primary: true }] } });
     expect(String(pay.reference)).toMatch(/^STASH[A-Z0-9]+$/);
     expect(String(pay.reference).length).toBeLessThanOrEqual(18);
     const link = w.calls.filter((c) => c.path === '/link/token/create').at(-1)!.body;
@@ -269,6 +274,15 @@ describe('when it does not go through', () => {
     await sendJay(w);
     expect(w.sent().at(-1)).toBe("I haven't seen the £20 to Jay go through yet. Your bank app will show it if it does.");
     expect(w.paths('/payment_initiation/payment/get').length).toBe(40);
+  });
+
+  it('identity update failure prevents creating a payment or approval link', async () => {
+    const w = await world({ failAt: '/user/update' });
+    await w.say('send £20 to Jay');
+    await w.say(DETAILS);
+    expect(await w.say('YES')).toBe("I couldn't set up that payment just now. Nothing was sent.");
+    expect(w.paths('/payment_initiation/payment/create')).toEqual([]);
+    expect(w.paths('/link/token/create')).toEqual([]);
   });
 
   it('Plaid refuses the payment: one line, nothing sent, no details in the log', async () => {
