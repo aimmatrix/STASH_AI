@@ -381,7 +381,7 @@ describe('OWE_ENABLED=1: the conversation', () => {
     const w = await world({ owe: '1' });
     await w.say('I owe Jay £20');
     await w.say('today');
-    expect(await w.reply('undo')).toBe('Do you mean the £20 you owe Jay? Say "undo the £20 I owe Jay".');
+    expect(await w.reply('undo')).toBe('Do you mean the £20 you owe Jay? Reply yes, or say \"undo the £20 I owe Jay".');
     expect(await w.reply('undo the £20 I owe Jay')).toBe('Removed the £20 you owe Jay.');
     expect(w.s().owes).toBeUndefined();
   });

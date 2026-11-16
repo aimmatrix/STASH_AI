@@ -1346,6 +1346,20 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
       return true;
     }
 
+    case 'undo_confirm': {
+      state.flow = undefined;
+      if (!yes && !no) return false; // anything else is a fresh message; nothing changes
+      if (no) { await say(c, 'reply', copy.undoLeft()); return true; }
+      const rec = (state.undo ?? []).find((r) => r.at === flow.recAt && !r.undone);
+      const limit = rec ? recordLimit(c, rec) : 'old';
+      if (!rec || limit === 'old') { await say(c, 'reply', copy.nothingToUndo()); return true; }
+      if (limit === 'review') { await say(c, 'reply', copy.beforeReview()); return true; }
+      const out = performUndo(c, rec, false);
+      if (!out.blocked) { rec.undone = true; c.stamp = true; }
+      await say(c, out.kind, out.text);
+      return true;
+    }
+
     case 'same_payment': {
       if (!yes && !no) { state.flow = undefined; return false; } // anything else is a fresh message; both stay as they are
       await resolveSamePayment(c, flow, yes);
@@ -1984,7 +1998,12 @@ async function undoLast(c: Ctx, o: { older: boolean; ask: boolean }): Promise<vo
   // "that" may be anything: nothing changes, the likely one is named, and the person says it in full.
   if (!isLastThing(c)) {
     const d = describeChange(c, rec);
-    return say(c, 'reply', copy.didYouMeanUndo({ what: d.what, say: d.say }));
+    // A yes to this question undoes that one change (never anything else); with another question already waiting, it is said in full.
+    if (!c.state.flow && !askedQuestion(c.state)) {
+      c.state.flow = { type: 'undo_confirm', recAt: rec.at, at: nowIso(c) };
+      return say(c, 'question', copy.didYouMeanUndo({ what: d.what, say: d.say }));
+    }
+    return say(c, 'reply', copy.didYouMeanUndo({ what: d.what, say: d.say }).replace('Reply yes, or say', 'Say'));
   }
   const out = performUndo(c, rec, o.ask);
   if (!out.blocked) { rec.undone = true; c.stamp = true; }

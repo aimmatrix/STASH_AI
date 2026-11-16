@@ -623,6 +623,8 @@ export type FlowState =
   | { type: 'goal'; awaiting: 'name' | 'target' | 'date' | 'confirm'; draft: { name?: string; target?: Pence; targetDate?: IsoDay | null }; proposal?: GoalProposal; at?: IsoTime }
   | { type: 'clarify'; originalText: string; options: Intent[]; attempts: number; at?: IsoTime }
   | { type: 'leftover'; amount: Pence; goalId: string; at?: IsoTime }
+  /** Owner test, 16 Nov 2026: "undo" with something in between asked "Do you mean the £4 on coffee?"; a yes undoes that one change (UndoRecord.at). */
+  | { type: 'undo_confirm'; recAt: IsoTime; at: IsoTime }
   | { type: 'free_text_answer'; questionId: string; attempts: number; at?: IsoTime }
   /** "Is that the £12 Pret from the bank?" asked after a cash log that looks like a payment already synced (yes: keep one, no: keep both). */
   | { type: 'same_payment'; cashId: string; bankId: string; at: IsoTime; day: IsoDay }
