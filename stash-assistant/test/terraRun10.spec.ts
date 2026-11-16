@@ -87,10 +87,10 @@ describe('2. a photo read as "other" (not a bill) with "split this with Jay": th
     on();
     const w = await world();
     const out = await w.photo('split this with Jay');
-    expect(out).toEqual(["I couldn't read the photo. Try a clearer one.\nWhich one do you want to split with Jay? Just say the amount, like \"£60\"."]);
+    expect(out).toEqual(["I couldn't read the photo. Try a clearer one.\nHow much was it, to split with Jay? Just the amount is fine, like \"£60\"."]);
   });
 
-  it('recent payments: the photo line, then "Which one…" naming them', async () => {
+  it('recent payments: "this" is the unreadable photo, so they are NOT offered: the amount is asked (live check 16 Nov)', async () => {
     on();
     const w = await world();
     const s = w.s();
@@ -98,7 +98,18 @@ describe('2. a photo read as "other" (not a bill) with "split this with Jay": th
     w.store.put(s);
     const out = await w.photo('split this with Jay');
     expect(out).toHaveLength(1);
-    expect(out[0]).toMatch(/^I couldn't read the photo\. Try a clearer one\.\nWhich one do you want to split with Jay\? Just say the amount, like "£3\.59" for Tesco Extra or "£13\.87" for Boots\.$/);
+    expect(out).toEqual(["I couldn't read the photo. Try a clearer one.\nHow much was it, to split with Jay? Just the amount is fine, like \"£60\"."]);
+  });
+
+  it('a receipt read a few minutes before (its split declined) is not taken for the unreadable photo (live check S6)', async () => {
+    on();
+    const w = await world();
+    const s = w.s();
+    (s.baskets ??= []).push({ id: 'b_orchard', source: 'receipt', shop: 'Orchard Market', totalMinor: 940, at: new Date(w.clock.now().getTime() - 5 * 60_000).toISOString(), items: [] } as never);
+    w.store.put(s);
+    const out = await w.photo('split this with Jay');
+    expect(out).toEqual(["I couldn't read the photo. Try a clearer one.\nHow much was it, to split with Jay? Just the amount is fine, like \"£60\"."]);
+    expect(out.join(' ')).not.toMatch(/Orchard|£9\.40/);
   });
 
   it('PHOTO_SPLIT_ENABLED unset: as before (no photo line for a photo read as "other")', async () => {
