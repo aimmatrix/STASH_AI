@@ -160,6 +160,13 @@ export function plaidAccountKind(a: Pick<PlaidAccount, 'type' | 'subtype'>): { u
 
 const toMinor = (major: number): Pence => Math.round(major * 100);
 
+/** An account's current balance in minor units as Stash keeps it: a credit account's positive balance is what is owed, so negative. */
+export function plaidBalance(a: PlaidAccount): Pence | null {
+  const current = a.balances?.current;
+  if (typeof current !== 'number' || !Number.isFinite(current)) return null;
+  return plaidAccountKind(a).type === 'CREDIT_CARD' ? -Math.abs(toMinor(current)) : toMinor(current);
+}
+
 export function createPlaid(
   cfg: PlaidConfig | null,
   f: Fetch = fetch,
@@ -301,9 +308,8 @@ export function createPlaid(
         for (const a of accounts) {
           const kind = plaidAccountKind(a);
           const card = kind.type === 'CREDIT_CARD';
-          const current = a.balances?.current;
           // Plaid: a credit account's positive balance is what is owed, so it is money the person owes (negative), as TrueLayer's cards.
-          const balance = typeof current === 'number' ? (card ? -Math.abs(toMinor(current)) : toMinor(current)) : null;
+          const balance = plaidBalance(a);
           const n = bacs.find((x) => x.account_id === a.account_id);
           const own = kind.used && !card && n ? tlOwnDetails({ number: n.account, sort_code: n.sort_code }) : undefined;
           linked.push({
@@ -356,7 +362,17 @@ export function createPlaid(
         .map((t) => mapPlaidTxn(t, i.ownNames, refs.get(t.account_id), i.tz))
         .filter((t) => t.date >= i.from && t.date <= i.to)
         .filter((t) => (seen.has(t.id) ? false : (seen.add(t.id), true)));
-      return { txns, pendingComplete: read.complete, currency: 'GBP' };
+      // BALANCE_ENABLED=1 only (i.balances): /accounts/get's cached balances, free with Transactions. /accounts/balance/get is a live
+      // read Plaid bills per call in production, so it is never used here. FAIL-SAFE: no balances is never a failed sync.
+      let balances: { id: string; balance: Pence | null; currency: string }[] | undefined;
+      if (i.balances) {
+        try {
+          const b = await post<{ accounts?: PlaidAccount[] }>('/accounts/get', { access_token: i.credential });
+          balances = (b?.accounts ?? []).filter((a) => refs.has(a.account_id))
+            .map((a) => ({ id: a.account_id, balance: plaidBalance(a), currency: a.balances?.iso_currency_code ?? 'GBP' }));
+        } catch { balances = undefined; }
+      }
+      return { txns, pendingComplete: read.complete, currency: 'GBP', ...(balances && balances.length > 0 ? { balances } : {}) };
     },
 
     /**

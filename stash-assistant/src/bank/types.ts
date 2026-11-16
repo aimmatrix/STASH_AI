@@ -58,6 +58,11 @@ export interface SyncInput {
    * refresh), before any other call is made, so a later failure cannot lose it. The caller stores it sealed.
    */
   onCredential?: (next: string) => void | Promise<void>;
+  /**
+   * BALANCE_ENABLED=1 only (sync.ts passes it; unset it is absent and no provider makes an extra call): also read each account's
+   * balance, best effort. A balance that cannot be read never fails the sync.
+   */
+  balances?: true;
 }
 
 export interface SyncResult {
@@ -83,6 +88,11 @@ export interface SyncResult {
    * /data/v1/me consent_expires_at). Absent when it was not asked or did not say. UNVERIFIED until Terra T-B4 sandbox check.
    */
   consentExpiresAt?: string;
+  /**
+   * Only when SyncInput.balances was asked: each account's balance in minor units (a card's owed amount negative; null = not given).
+   * Absent when the provider could not read any. bank/balances.ts applySyncBalances puts them on the record.
+   */
+  balances?: { id: string; balance: Pence | null; currency: string }[];
 }
 
 export interface StartInput {
