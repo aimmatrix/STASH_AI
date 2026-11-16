@@ -566,3 +566,27 @@ describe('owner test, 16 Nov 2026: item counts and "what did I get at Tesco"', a
     expect(basketItemsReply('what did I spend at Tesco', state)).toBeNull();
   });
 });
+
+describe('owner test, 16 Nov 2026: a receipt photo with "split this with Jay"', () => {
+  it('splits the receipt in one question; yes logs its total once and links the receipt; no saves nothing', async () => {
+    on();
+    vi.stubEnv('SPLIT_ENABLED', '1');
+    const w = await world();
+    const before = w.spent();
+    const out = await w.photo(TESCO(), 'split this with Jay');
+    expect(texts(out)).toEqual(['Got your Tesco receipt, 7 items. Split £15.20 for Tesco: £7.60 each for you and Jay. Shall I save it?']);
+    expect(w.spent()).toBe(before);
+    await w.say('yes');
+    expect(w.spent() - before).toBe(1520);
+    const split = w.s().splits![0];
+    const basket = w.s().baskets!.at(-1)!;
+    expect(basket.txnId).toBe(split.spendTxnId);
+
+    const v = await world();
+    const vb = v.spent();
+    await v.photo(TESCO(), 'split this with Jay');
+    await v.say('no');
+    expect(v.spent()).toBe(vb);
+    expect(v.s().splits ?? []).toHaveLength(0);
+  });
+});

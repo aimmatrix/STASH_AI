@@ -422,6 +422,25 @@ function refusal(r: SplitRefusal, o: { currency: CurrencyCode; name?: string; to
   }
 }
 
+/**
+ * Owner test, 16 Nov 2026: a receipt photo sent with "split this with Jay". The receipt was read and is not in the spending yet (its "Add
+ * this £36.30…?" question is replaced): the read-back splits the receipt's total, and its yes logs that total once and links the receipt
+ * to it. `lead` is the receipt line ("Got your Nando's receipt, 6 items."). Nothing is saved or logged without the yes.
+ */
+export async function splitFromReceipt(state: UserState, names: string[], r: { totalMinor: Pence; shop?: string; basketId: string; lead: string }, c: SplitTurnCtx): Promise<boolean> {
+  const currency = currencyOf(state);
+  if (splitsToday(state, c.snap.today) >= SPLITS_PER_DAY) { await c.say('reply', `${r.lead} ${copy.tooManyToday()}`); return true; }
+  const shares = splitEvenly(r.totalMinor, names, currency);
+  if ('refused' in shares) { await c.say('reply', `${r.lead} ${refusal(shares.refused, { currency })}`); return true; }
+  const draft: SplitDraft = {
+    ...(r.shop ? { label: r.shop } : {}), currency, totalMinor: shares.totalMinor, ownShareMinor: shares.ownShareMinor, people: shares.people,
+    logOnYes: true, basketId: r.basketId,
+  };
+  state.flow = { type: 'split', awaiting: 'confirm', draft, at: c.now.toISOString() };
+  await c.say('question', `${r.lead} ${copy.readBack(draft)}`);
+  return true;
+}
+
 async function startSplit(state: UserState, s: Extract<SplitSentence, { kind: 'new' | 'owed' }>, c: SplitTurnCtx, pick?: Txn): Promise<boolean> {
   const today = c.snap.today;
   const currency = currencyOf(state);

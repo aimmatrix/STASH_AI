@@ -51,7 +51,7 @@ import * as receiptCopy from '../copy/receipt';
 import { handleOptOut } from './stop';
 import { banksTurn } from './banksTurn';
 import { banksOf, multiBankOn } from '../bank/banks';
-import { createSplit, parseSplitFamily, splitAnswer, splitOn, splitSavedMessages, splitTurn, splitUndoRef, undoSplitCancel, undoSplitNew, undoSplitPaid, splitLeft, type SplitAnswer } from './splitTurn';
+import { createSplit, parseSplitFamily, splitAnswer, splitFromReceipt, splitOn, splitSavedMessages, splitTurn, splitUndoRef, undoSplitCancel, undoSplitNew, undoSplitPaid, splitLeft, type SplitAnswer } from './splitTurn';
 import * as splitCopy from '../copy/split';
 import * as splitPaidCopy from '../copy/splitPaid';
 import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
@@ -567,10 +567,33 @@ async function route(c: Ctx, raw: string): Promise<void> {
   //     the words are routed as usual. Unset, or no picture, receiptTurn returns false before reading anything.
   //     Run 8, question 128: with words, the one vision call is watched, so a photo that could not be read adds one line to the reply.
   const watch = c.images && raw ? watchVision(c.deps, c.images) : null;
+  // Owner test, 16 Nov 2026: a receipt with "split this with Jay" as its caption is split, not only asked about. The receipt's own reply is
+  // held until it is known whether it asked "Add this £36.30…?" (then the split read-back replaces that question) or linked it to a
+  // payment already counted (then the split reads it as "that").
+  const captionSplit = c.images && raw && splitOn() ? parseSplitFamily(raw) : null;
+  const splitsReceipt = captionSplit?.kind === 'new' && captionSplit.totalMinor === undefined;
+  const held: { kind: OutboundKind; text: string }[] = [];
   if (c.images && (await receiptTurn(state, raw, {
-    deps: watch?.deps ?? c.deps, userId: c.userId, snap, now: c.now, images: c.images, say: (kind, text) => say(c, kind, text),
+    deps: watch?.deps ?? c.deps, userId: c.userId, snap, now: c.now, images: c.images,
+    say: (kind, text) => (splitsReceipt ? (held.push({ kind, text }), Promise.resolve()) : say(c, kind, text)),
     canLogOn: (day) => day === snap.today || (day === addDays(snap.today, -1) && datedSpendAllowed(c, day, snap)),
-  }))) return;
+  }))) {
+    if (!splitsReceipt || captionSplit?.kind !== 'new') return;
+    const splitCtx = { deps: c.deps, userId: c.userId, snap, now: c.now, say: (kind: OutboundKind, text: string) => say(c, kind, text), remember: (change: UndoChange) => remember(c, change) };
+    const flow = state.flow;
+    const basket = flow?.type === 'receipt_log' ? (state.baskets ?? []).find((b) => b.id === flow.basketId) : undefined;
+    const asked = held.length === 1 && held[0].kind === 'question' ? held[0].text : null;
+    if (flow?.type === 'receipt_log' && basket && asked && !flow.tax && !flow.cashId) {
+      const lead = asked.replace(/\s*Add this .*$/, '').trim();
+      state.flow = undefined;
+      await splitFromReceipt(state, captionSplit.names, { totalMinor: flow.amountMinor, ...(basket.shop ? { shop: basket.shop } : {}), basketId: basket.id, lead }, splitCtx);
+      return;
+    }
+    for (const m of held) await say(c, m.kind, m.text);
+    // Linked to a payment already counted (no question): "split this" now points at it.
+    if (!state.flow) await splitTurn(state, raw, splitCtx);
+    return;
+  }
   const why = watch?.unread();
   if (why) c.photoNote = why;
   if (!raw) return;
@@ -1243,6 +1266,8 @@ async function splitConfirm(c: Ctx, flow: Extract<FlowState, { type: 'split' }>,
       logged = rec.change.txn;
       state.undo!.pop();
       split.spendTxnId = logged.id;
+      // A split made from a receipt photo: the receipt belongs to the spend just logged.
+      if (draft.basketId) { const b = (state.baskets ?? []).find((x) => x.id === draft.basketId); if (b && !b.txnId) b.txnId = logged.id; }
       skipOneOffAsk(state, logged.id, c.now);
     }
   }
