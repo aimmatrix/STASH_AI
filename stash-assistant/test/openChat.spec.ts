@@ -66,7 +66,8 @@ describe('Terra round 7: "what did I spend today" lists items, people as Bank tr
     const snap = { today, plan: { weekStart: '2026-11-09' }, analysis: { txns }, day: { spentBeforeToday: 0, spentToday: 420 } } as never;
     const out = spendListReply('what did I spend today', { txns } as never, snap)!;
     // Owner, 15 Nov 2026: the list total and the budget figure are explained side by side.
-    expect(out).toMatch(/^£54 spent today\. £4\.20 of it counts towards today's amount; the rest is bills and other payments that don't\./);
+    // (Terra, 16 Nov 2026: the header is the exact sum of the lines, £50 + £4.20; it read "£54" before.)
+    expect(out).toMatch(/^£54\.20 spent today\. £4\.20 of it counts towards today's amount; the rest is bills and other payments that don't\./);
     expect(out).toContain('Bank transfer');
     expect(out).not.toMatch(/SMITH|Smith|someone/);
   });
