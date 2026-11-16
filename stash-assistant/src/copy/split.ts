@@ -1,7 +1,8 @@
 // Words for splitting a bill in the chat (task 11.1). Every figure comes from the engine (src/engine/split.ts) and is shown to the
 // penny (pageAmount: people type these amounts into a bank app, so "£33" for £33.33 would be wrong). One '?' at most per message;
 // kind, plain words (copy/format.ts checkMessage holds both). Names are first names only, as the person typed them.
-import type { CurrencyCode, Pence } from '../types';
+import type { CurrencyCode, IsoDay, Pence } from '../types';
+import { formatDayShort } from '../clock';
 import { pageAmount } from '../split/page';
 import { SPLIT_MAX_MINOR, SPLIT_MAX_PEOPLE, SPLITS_PER_DAY } from '../engine/split';
 
@@ -231,4 +232,27 @@ export function splitChangeName(kind: 'split_new' | 'split_paid' | 'split_cancel
   const who = (name ?? '').toLowerCase();
   if (kind === 'split_paid') return { what: `${name}'s payment${forLabel(label || undefined)}`, say: `undo ${name}'s payment`, text: `${who} ${who}'s payment paid ${label}` };
   return { what: `cancelling ${s}`, say: `undo cancelling ${s}`, text: `${label} split cancel cancelling` };
+}
+
+// ---- run 10 task 26 (PHOTO_SPLIT_ENABLED=1): splitting from a photo -----------------------------------------------------------------
+
+/**
+ * A split of a receipt or a screenshot payment from a day Stash does not add spending to: saved as a split that stands alone, and the
+ * read-back says so (no question of its own: the read-back's question stays the one question).
+ */
+export function notAddedDay(what: 'receipt' | 'payment', day: IsoDay): string {
+  return `That ${what} is from ${formatDayShort(day)}, so I won't add it to your spending.`;
+}
+
+/** Several payments on a screenshot and nothing in the words picks one: "Which one do you want to split with Jay: Nando's £42 or Uber £12.40?" */
+export function whichRow(names: string[], options: { amountMinor: Pence; label: string }[], currency: CurrencyCode): string {
+  const named = options.slice(0, 2).map((o) => `${o.label} ${amt(o.amountMinor, currency)}`);
+  return `Which one do you want to split with ${nameList(names)}: ${named.join(' or ')}?`;
+}
+
+/** Puts a plain line into a read-back before its closing question, so the question stays the last thing said. */
+export function beforeQuestion(text: string, line: string | undefined): string {
+  if (!line) return text;
+  const cut = text.lastIndexOf('. ');
+  return cut < 0 ? `${line} ${text}` : `${text.slice(0, cut + 1)} ${line} ${text.slice(cut + 2)}`;
 }

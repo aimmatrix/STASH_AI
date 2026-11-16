@@ -1056,6 +1056,11 @@ export interface SplitDraft {
   basketId?: string;
   /** "Jay owes me £20" (money owed, not a bill split): only the wording of a "no" differs. */
   owed?: true;
+  /**
+   * Run 10 task 26 (PHOTO_SPLIT_ENABLED=1 only): the day the bill was paid when it is not today (yesterday's receipt or screenshot row):
+   * a spend the yes logs goes on that day, never today. Absent: today, as before.
+   */
+  day?: IsoDay;
 }
 
 /**
@@ -1267,6 +1272,18 @@ export interface Deps {
   };
   /** Live bank data: the providers and the vault for their credentials. Absent = no sync (demo personas only). */
   bank?: { providers: import('./bank').Providers; vault: import('./bank/vault').Vault };
+  /**
+   * Run 10 task 26.3 (PHOTO_WAIT_ENABLED=1): the timers the photo wait uses (server/inbound.ts). Absent: the real setTimeout,
+   * clearTimeout and Date.now. Tests pass fake ones and never sleep.
+   */
+  timers?: WaitTimers;
+}
+
+/** Timers for a wait (Deps.timers): start one, cancel one, and the time now in ms. */
+export interface WaitTimers {
+  set(fn: () => void, ms: number): unknown;
+  clear(handle: unknown): void;
+  now(): number;
 }
 
 /** Current numbers for a user at a moment (brain/context.ts snapshot()). */
@@ -1380,7 +1397,12 @@ export interface UserState {
    * A split Stash could not finish and just asked about ("Who is it with?", "How much was it?"): what it already knows, so a short
    * answer ("Jay and Sam", "£60") finishes it. Read only within SPLIT_ASK_MINUTES; any other reply clears it (SPLIT_ENABLED=1 only).
    */
-  splitAsk?: { totalMinor?: Pence; names?: string[]; label?: string; ref?: 'that'; /** "three ways": how many people with the person */ ways?: number; at: IsoTime };
+  splitAsk?: { totalMinor?: Pence; names?: string[]; label?: string; ref?: 'that'; /** "three ways": how many people with the person */ ways?: number; at: IsoTime;
+    /**
+     * Run 10 task 26.2 (PHOTO_SPLIT_ENABLED=1 only): the payments of a bank screenshot Stash asked about ("Which one do you want to split
+     * with Jay: Nando's £42.00 or Uber £12.40?"), newest first. The short answer ("£42", "Nando's", "the first one") picks one.
+     */
+    options?: { amountMinor: Pence; label: string; day: IsoDay }[] };
   /** Run 8 task 18.2: automatic plan changes (PLAN_AUTO_ENABLED=1 only). */
   planAuto?: PlanAutoState;
 }

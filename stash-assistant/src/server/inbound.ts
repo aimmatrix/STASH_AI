@@ -10,9 +10,9 @@ import { allowList, sendWhatsApp, twilioConfig } from '../transport/twilio';
 import { allowListAdmits, type AllowList } from '../transport/trust';
 import { maskUserId } from '../log';
 import { normalisePhone } from '../store/store';
-import type { Deps, InboundMedia, InboundMessage, OutboundKind, OutboundMessage, Store, VisionImage } from '../types';
+import type { Deps, InboundMedia, InboundMessage, OutboundKind, OutboundMessage, Store, VisionImage, WaitTimers } from '../types';
 import { waitlistMode } from '../waitlist/holding';
-import type { MediaFetchResult } from '../media/fetch';
+import { MAX_IMAGES, type MediaFetchResult } from '../media/fetch';
 import { MEDIA_FAILED_LINE, MEDIA_NO_MODEL_LINE, refusedLine } from '../media/lines';
 import { canReadImages } from '../media/read';
 import { trialPhase } from '../brain/trial';
@@ -75,7 +75,186 @@ export function receiveInbound(
 ): Promise<void> {
   const id = i.userId ?? (i.phone ? deps.store.findByPhone(i.phone)?.profile.userId : undefined);
   if (!id) return handleOne(deps, send, i);
+  // Run 10 task 26.3 (PHOTO_WAIT_ENABLED=1 only; unset, photoWaitMs is 0, nothing is ever held and this is exactly as before).
+  const waiting = heldMap(deps.store, false)?.get(id);
+  const waitMs = photoWaitMs();
+  if (waiting || waitMs > 0) {
+    const held = photoWait(deps, send, i, id, waitMs, waiting);
+    if (held) return held;
+  }
   return inLane(deps.store, id, () => handleOne(deps, send, i));
+}
+
+// ---- run 10 task 26.3: the wait after a photo with no words ------------------------------------------------------------------------
+//
+// Owner, 16 Nov 2026: "maybe a bit of delay so we can see if the user will add context, if not just go through the image". A message that
+// is pictures only, from a known person whose pictures would be read (photosRead), is held for PHOTO_WAIT_MS before it goes into the
+// person's lane. While it is held, the person's next message:
+//  - words only: the timer stops and ONE message is handled, the held pictures with these words as their caption (so every caption path
+//    works: a receipt and its split, caption spends, a screenshot and its split);
+//  - pictures only: they join the held message (never more than MAX_IMAGES; the rest are counted in the 'too_many' refusal) and the timer
+//    starts again, never past PHOTO_WAIT_MAX_MS from the first held picture (two photos of one long receipt read as one);
+//  - pictures with words: they join, and the merged message is handled now;
+//  - STOP, START, "delete my data" (isOptOutInput): handled alone; the held pictures are dropped unread and never fetched.
+// The timer firing handles the held message as a picture-only message, as today. The promise each webhook waits on resolves when the work
+// of its message is done (the merged work for the photo's and the text's webhook alike), so the webhook's own cap still applies. The replay
+// check and the rate limit run before this (server/routes.ts), as before. Timers come from Deps.timers (tests pass fake ones).
+// PRIVACY: what is held is the provider's media list and its loader (as before the wait, inside the lane): the pictures are fetched only
+// when the merged message is handled, into memory, never stored or logged. KNOWN LIMIT: a crash during the wait loses the held photo (it was
+// never recorded); a clean shutdown handles every held message at once (flushHeldPhotos, an onClose hook in server/index.ts).
+
+/** The wait after a photo with no words, in ms. OWNER QUESTION (section 9 q2; build default 8 seconds). PHOTO_WAIT_MS overrides it. */
+export const PHOTO_WAIT_MS = 8_000;
+/** PHOTO_WAIT_MS from the environment is clamped to 0..this (0: no wait). */
+export const PHOTO_WAIT_LIMIT_MS = 20_000;
+/** The longest a held message waits in all, from its first picture, while more pictures keep coming. */
+export const PHOTO_WAIT_MAX_MS = 20_000;
+
+type Env = Record<string, string | undefined>;
+
+/** The wait in ms: 0 (no wait) unless PHOTO_WAIT_ENABLED is exactly '1'; then PHOTO_WAIT_MS from the env, clamped, else the default. */
+export function photoWaitMs(env: Env = process.env): number {
+  if (env.PHOTO_WAIT_ENABLED !== '1') return 0;
+  const raw = env.PHOTO_WAIT_MS?.trim();
+  if (!raw || !/^\d+$/.test(raw)) return PHOTO_WAIT_MS;
+  return Math.min(PHOTO_WAIT_LIMIT_MS, Math.max(0, Number(raw)));
+}
+
+const REAL_TIMERS: WaitTimers = { set: (fn, ms) => setTimeout(fn, ms), clear: (h) => clearTimeout(h as ReturnType<typeof setTimeout>), now: () => Date.now() };
+
+interface HeldPhoto {
+  deps: Deps;
+  send: Pick<Sender, 'flushHeld'>;
+  /** The message as it will be handled (the first picture message; its channel follows the latest message). */
+  input: InboundInput;
+  /** Each held message's pictures, in the order they came. */
+  parts: InboundPhotos[];
+  firstAt: number;
+  timer: unknown;
+  /** Resolves (or rejects) with the work the held message ends up in. */
+  settle: (work: Promise<void>) => void;
+  done: Promise<void>;
+}
+
+/** At most one held photo message per person, per store. */
+const heldPhotos = new Map<Store, Map<string, HeldPhoto>>();
+
+function heldMap(store: Store, make: true): Map<string, HeldPhoto>;
+function heldMap(store: Store, make: false): Map<string, HeldPhoto> | undefined;
+function heldMap(store: Store, make: boolean): Map<string, HeldPhoto> | undefined {
+  let m = heldPhotos.get(store);
+  if (!m && make) { m = new Map(); heldPhotos.set(store, m); }
+  return m;
+}
+
+function release(store: Store, id: string, h: HeldPhoto): void {
+  const m = heldPhotos.get(store);
+  if (m?.get(id) === h) m.delete(id);
+  if (m && m.size === 0) heldPhotos.delete(store);
+  (h.deps.timers ?? REAL_TIMERS).clear(h.timer);
+}
+
+/** The work for a held message (with `extra` merged in, or alone), in the person's lane; the held message's own waiter gets it too. */
+function runHeld(store: Store, id: string, h: HeldPhoto, message: InboundInput): Promise<void> {
+  release(store, id, h);
+  const work = inLane(store, id, () => handleOne(h.deps, h.send, message));
+  h.settle(work);
+  return work;
+}
+
+/**
+ * One message while the wait is on. Returns the promise its webhook waits on, or null when the message is not held or merged (it is
+ * then handled exactly as before).
+ */
+function photoWait(deps: Deps, send: Pick<Sender, 'flushHeld'>, i: InboundInput, id: string, waitMs: number, held: HeldPhoto | undefined): Promise<void> | null {
+  const store = deps.store;
+  const timers = deps.timers ?? REAL_TIMERS;
+  const words = String(i.text ?? '').trim() !== '';
+  const pictures = !!i.photos && i.photos.media.length > 0;
+  if (held) {
+    const state = store.get(id);
+    // FAIL-SAFE: STOP, START, "delete my data" (or anything once they have stopped) is handled alone; the held pictures are never read.
+    if (!state || isOptOutInput(state, i.text)) {
+      release(store, id, held);
+      const work = inLane(store, id, () => handleOne(deps, send, i));
+      held.settle(work);
+      return work;
+    }
+    if (!words && pictures) {
+      held.parts.push(i.photos!);
+      held.input = { ...held.input, channel: i.channel };
+      timers.clear(held.timer);
+      const left = Math.max(0, held.firstAt + PHOTO_WAIT_MAX_MS - timers.now());
+      held.timer = timers.set(() => fireHeld(store, id, held), Math.min(waitMs, left));
+      return held.done;
+    }
+    // Words (with or without more pictures): one message, handled now.
+    const parts = pictures ? [...held.parts, i.photos!] : held.parts;
+    return runHeld(store, id, held, { ...i, photos: mergePhotos(parts) });
+  }
+  if (waitMs <= 0 || words || !pictures) return null;
+  const state = store.get(id);
+  // Only a person whose pictures would be read: a stopped or paused person, an ended free week, someone signing up (or with held sign-up
+  // messages to release), and BANK_REQUIRED's link step are handled exactly as today.
+  if (!state || hasHeld(state) || !photosRead(state, i.text, deps.clock.now())) return null;
+  let settle: (work: Promise<void>) => void = () => {};
+  const done = new Promise<void>((resolve, reject) => { settle = (work) => { work.then(resolve, reject); }; });
+  const h: HeldPhoto = { deps, send, input: i, parts: [i.photos!], firstAt: timers.now(), timer: undefined, settle, done };
+  h.timer = timers.set(() => fireHeld(store, id, h), waitMs);
+  heldMap(store, true).set(id, h);
+  return done;
+}
+
+/** The wait is over: the held message is handled as a picture-only message, as today. */
+function fireHeld(store: Store, id: string, h: HeldPhoto): void {
+  if (heldPhotos.get(store)?.get(id) !== h) return;
+  void runHeld(store, id, h, { ...h.input, photos: mergePhotos(h.parts) }).catch(() => {});
+}
+
+/**
+ * Shutdown (server/index.ts onClose): every held message is handled now, as when its wait ends, and this resolves when they are done.
+ * (Nothing is held with PHOTO_WAIT_ENABLED unset.)
+ */
+export async function flushHeldPhotos(store: Store): Promise<void> {
+  const m = heldPhotos.get(store);
+  if (!m) return;
+  const work = [...m.entries()].map(([id, h]) => runHeld(store, id, h, { ...h.input, photos: mergePhotos(h.parts) }));
+  await Promise.allSettled(work);
+}
+
+/**
+ * The pictures of several held messages as one message's: in order, at most MAX_IMAGES in all; a picture past that is refused as
+ * 'too_many' (and a message whose pictures all fall past it is never fetched). Each loader runs only when the merged message is read.
+ */
+export function mergePhotos(parts: readonly InboundPhotos[]): InboundPhotos {
+  if (parts.length === 1) return parts[0];
+  const media = parts.flatMap((p) => p.media);
+  return {
+    media,
+    loadImages: async () => {
+      const out: MediaFetchResult = { images: [], refused: [] };
+      let offset = 0;
+      for (const p of parts) {
+        const room = Math.max(0, MAX_IMAGES - offset);
+        if (room === 0) {
+          p.media.forEach((_m, k) => out.refused.push({ index: offset + k, why: 'too_many' }));
+        } else {
+          let r: MediaFetchResult;
+          try { r = await p.loadImages(); } catch { r = { images: [], refused: p.media.map((_m, index) => ({ index, why: 'failed' as const })) }; }
+          const refusedAt = new Set(r.refused.map((x) => x.index));
+          const readAt = p.media.map((_m, k) => k).filter((k) => !refusedAt.has(k));
+          r.images.forEach((img, n) => {
+            const k = readAt[n] ?? n;
+            if (k < room) out.images.push(img); else out.refused.push({ index: offset + k, why: 'too_many' });
+          });
+          for (const x of r.refused) out.refused.push({ index: offset + x.index, why: x.index >= room ? 'too_many' : x.why });
+        }
+        offset += p.media.length;
+      }
+      out.refused.sort((a, b) => a.index - b.index);
+      return out;
+    },
+  };
 }
 
 /** What became of a holding-mode text handed to the delete step: the person was removed, or they are still there. */

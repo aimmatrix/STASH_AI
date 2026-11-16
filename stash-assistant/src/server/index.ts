@@ -17,7 +17,7 @@ import { channelOf, createSender, imessageStatus, whatsappStatus } from '../tran
 import { imessageAllowList, loopConfig } from '../transport/loopmessage';
 import { allowList, twilioConfig } from '../transport/twilio';
 import type { Deps } from '../types';
-import { receiveHoldingDelete, receiveInbound } from './inbound';
+import { flushHeldPhotos, receiveHoldingDelete, receiveInbound } from './inbound';
 import { buildServer, type AppHandlers } from './routes';
 import { versionFrom } from './health';
 import { createProviders } from '../bank';
@@ -157,6 +157,8 @@ const app = await buildServer({
   onStripeEvent: (event) => handleStripeEvent(deps, env, event),
 });
 if (ticker) app.addHook('onClose', async () => { await ticker.stop(); });
+// Run 10 task 26.3 (PHOTO_WAIT_ENABLED=1): a photo held for its words is handled at once on shutdown, before the store closes.
+app.addHook('onClose', async () => { await flushHeldPhotos(store); });
 // The founders list (the early-access buyers CSV) refreshes itself from Stripe: once now, then about every ten minutes (foundersRefresh.ts).
 // Started, never awaited: it cannot hold start-up or a request. No STRIPE_SECRET_KEY: nothing runs, the file is the by-hand script's.
 const foundersRefresh = startFoundersRefresh({ env, log });

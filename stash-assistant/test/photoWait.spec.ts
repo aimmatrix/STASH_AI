@@ -1,0 +1,365 @@
+// Run 10 tasks 26.3 and 26.4 (PHOTO_WAIT_ENABLED=1): the wait after a photo with no words, and words sent just before a photo.
+// The inbound path is driven through server/inbound.ts receiveInbound (the lane, the wait, the merge) with FAKE timers (Deps.timers):
+// no test sleeps. The image read is mocked at the vision boundary (FakeLlm). PHOTO_SPLIT_ENABLED and SPLIT_ENABLED are on where a test
+// splits a receipt.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createStore } from '../src/store/store';
+import { addDays, createClock, londonAt } from '../src/clock';
+import { createRecordingSender } from '../src/transport/outbox';
+import { FakeLlm } from '../src/brain/llm';
+import { handleInbound } from '../src/brain/router';
+import { refresh } from '../src/brain/context';
+import { flushHeldPhotos, mergePhotos, photoWaitMs, PHOTO_WAIT_LIMIT_MS, PHOTO_WAIT_MAX_MS, PHOTO_WAIT_MS, receiveInbound, type InboundPhotos } from '../src/server/inbound';
+import { PHOTO_CONTEXT_BACK_MS, textBeforePhoto } from '../src/brain/splitTurn';
+import { MAX_IMAGES } from '../src/media/fetch';
+import { signUp } from './support/signUp';
+import type { Deps, VisionImage, WaitTimers } from '../src/types';
+
+const MON = '2026-11-09';
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 0xff, 0xd9]);
+const IMG: VisionImage = { bytes: JPEG, contentType: 'image/jpeg' };
+
+type Line = { name: string; qty: number; unit_price: number | null; line_total: number; loyalty_discount: number };
+const L = (name: string, line_total: number): Line => ({ name, qty: 1, unit_price: line_total, line_total, loyalty_discount: 0 });
+const TESCO = { kind: 'receipt', screenshot: null, receipt: { merchant: 'Tesco', total: 15.2, currency: 'GBP', date: MON, line_items: [L('Milk', 1.65), L('Bread', 1.4), L('Chicken', 12.15)], tax: 0, service: 0, discount: 0, loyalty_scheme: null } };
+
+const ADD_ASK = "Got your Tesco receipt, 3 items. Add this £15.20 to today's spending?";
+const CAPTION_SPLIT = 'Got your Tesco receipt, 3 items. Split £15.20 for Tesco: £7.60 each for you and Jay. Shall I save it?';
+const LATE_SPLIT = 'Split £15.20 for Tesco: £7.60 each for you and Jay. Shall I save it?';
+
+const flags = (o: { wait?: boolean; photoSplit?: boolean } = {}) => {
+  vi.stubEnv('MEDIA_ENABLED', '1');
+  vi.stubEnv('SPLIT_ENABLED', '1');
+  if (o.wait !== false) vi.stubEnv('PHOTO_WAIT_ENABLED', '1');
+  if (o.photoSplit !== false) vi.stubEnv('PHOTO_SPLIT_ENABLED', '1');
+};
+afterEach(() => vi.unstubAllEnvs());
+
+/** Fake timers: nothing fires until `advance`. */
+function fakeTimers(): WaitTimers & { advance(ms: number): void; pending(): number } {
+  let now = 0;
+  let id = 0;
+  const list = new Map<number, { at: number; fn: () => void }>();
+  return {
+    set: (fn, ms) => { id += 1; list.set(id, { at: now + ms, fn }); return id; },
+    clear: (h) => { list.delete(h as number); },
+    now: () => now,
+    advance(ms) {
+      now += ms;
+      for (const [h, t] of [...list.entries()].sort((a, b) => a[1].at - b[1].at)) if (t.at <= now) { list.delete(h); t.fn(); }
+    },
+    pending: () => list.size,
+  };
+}
+
+/** A picture message as a route hands it over; `loads` counts each time its pictures are fetched. */
+function photos(n = 1) {
+  const p = { loads: 0, value: undefined as unknown as InboundPhotos };
+  p.value = {
+    media: Array.from({ length: n }, (_v, k) => ({ url: `simulator:${k + 1}`, contentType: 'image/jpeg' })),
+    loadImages: async () => { p.loads += 1; return { images: Array.from({ length: n }, () => IMG), refused: [] }; },
+  };
+  return p;
+}
+
+async function world() {
+  const store = createStore();
+  const clock = createClock('2026-11-09T09:00:00Z');
+  const llm = new FakeLlm({ vision: () => TESCO });
+  const timers = fakeTimers();
+  const deps: Deps = { store, clock, llm, send: createRecordingSender(store, clock), timers };
+  const { userId } = await signUp(deps, { name: 'Sam', phone: '+447700900123', personaId: 'sam', consent: true });
+  const state = store.require(userId);
+  for (const q of state.questions) q.status = 'answered';
+  state.txns = state.txns.filter((t) => t.date < addDays(MON, -7));
+  refresh(state, clock.now());
+  store.put(state);
+  clock.set(londonAt(MON, '12:00').toISOString());
+  const s = () => store.require(userId);
+  const sent = () => s().outbox.length;
+  const start = sent();
+  const replies = () => s().outbox.slice(start).map((m) => m.text);
+  const send = { flushHeld: async () => 0 };
+  const photo = (p = photos()) => receiveInbound(deps, send, { userId, text: '', channel: 'simulator', photos: p.value });
+  const text = (t: string) => receiveInbound(deps, send, { userId, text: t, channel: 'simulator' });
+  const later = (ms: number) => clock.set(new Date(clock.now().getTime() + ms).toISOString());
+  return { store, clock, deps, llm, timers, userId, s, replies, photo, text, later, send };
+}
+
+/** Lets queued promise work run (the lane, the brain), without any timer. */
+const settle = async () => { for (let k = 0; k < 20; k += 1) await Promise.resolve(); await new Promise((r) => setImmediate(r)); };
+
+describe('settings', () => {
+  it('PHOTO_WAIT_MS: 8 s by default, overridable, clamped to 0..20 s; 0 unless PHOTO_WAIT_ENABLED is exactly "1"', () => {
+    expect(PHOTO_WAIT_MS).toBe(8000);
+    expect(PHOTO_WAIT_MAX_MS).toBe(20000);
+    expect(photoWaitMs({ PHOTO_WAIT_ENABLED: '1' })).toBe(8000);
+    expect(photoWaitMs({ PHOTO_WAIT_ENABLED: '1', PHOTO_WAIT_MS: '5000' })).toBe(5000);
+    expect(photoWaitMs({ PHOTO_WAIT_ENABLED: '1', PHOTO_WAIT_MS: '90000' })).toBe(PHOTO_WAIT_LIMIT_MS);
+    expect(photoWaitMs({ PHOTO_WAIT_ENABLED: '1', PHOTO_WAIT_MS: '0' })).toBe(0);
+    expect(photoWaitMs({ PHOTO_WAIT_ENABLED: '1', PHOTO_WAIT_MS: '-5' })).toBe(8000);
+    for (const v of ['0', 'true', ' 1', '', undefined]) expect(photoWaitMs({ PHOTO_WAIT_ENABLED: v, PHOTO_WAIT_MS: '5000' })).toBe(0);
+    expect(PHOTO_CONTEXT_BACK_MS).toBe(60_000);
+  });
+});
+
+describe('26.3 the wait', () => {
+  it('a photo then words inside the window: ONE turn, one reply (the caption path: receipt and its split), one fetch, one read', async () => {
+    flags();
+    const w = await world();
+    const p = photos();
+    let photoDone = false;
+    const first = w.photo(p).then(() => { photoDone = true; });
+    await settle();
+    expect(w.replies()).toEqual([]);
+    expect(p.loads).toBe(0);
+    w.timers.advance(5000);
+    await w.text('split this with Jay');
+    await first;
+    expect(photoDone).toBe(true);
+    expect(w.replies()).toEqual([CAPTION_SPLIT]);
+    expect(p.loads).toBe(1);
+    expect(w.llm.visionCalls).toHaveLength(1);
+    expect(w.timers.pending()).toBe(0);
+    // One inbound message in the thread: the words (the photo is part of it).
+    expect(w.s().inbox.filter((m) => m.at >= londonAt(MON, '12:00').toISOString()).map((m) => m.text)).toEqual(['split this with Jay']);
+  });
+
+  it('a photo alone is handled once the wait is over, as today', async () => {
+    flags();
+    const w = await world();
+    let done = false;
+    const run = w.photo().then(() => { done = true; });
+    await settle();
+    w.timers.advance(PHOTO_WAIT_MS - 1);
+    await settle();
+    expect(done).toBe(false);
+    expect(w.replies()).toEqual([]);
+    w.timers.advance(1);
+    await run;
+    expect(w.replies()).toEqual([ADD_ASK]);
+  });
+
+  it('two photos then words: one message with both pictures; the timer restarts but never past PHOTO_WAIT_MAX_MS', async () => {
+    flags();
+    const w = await world();
+    const a = photos();
+    const b = photos();
+    const one = w.photo(a);
+    w.timers.advance(7000);
+    const two = w.photo(b);
+    w.timers.advance(7000); // 14 s: still held (the timer restarted at 7 s)
+    await settle();
+    expect(w.replies()).toEqual([]);
+    await w.text('split this with Jay');
+    await Promise.all([one, two]);
+    expect(w.llm.visionCalls).toHaveLength(1);
+    expect(w.llm.visionCalls[0].images).toHaveLength(2);
+    expect(w.replies()).toEqual([CAPTION_SPLIT]);
+
+    // Pictures that keep coming: handled 20 s after the first, whatever.
+    const v = await world();
+    const runs = [v.photo()];
+    v.timers.advance(7000); runs.push(v.photo());
+    v.timers.advance(7000); runs.push(v.photo());
+    v.timers.advance(5999);
+    await settle();
+    expect(v.replies()).toEqual([]);
+    v.timers.advance(1);
+    await Promise.all(runs);
+    expect(v.replies()).toEqual(['Got your Tesco receipt, 3 items. Add this £15.20 to today\'s spending?']);
+    expect(v.llm.visionCalls[0].images).toHaveLength(3);
+  });
+
+  it('never more than MAX_IMAGES pictures in a merged message; the rest are refused as too_many', async () => {
+    const merged = mergePhotos([photos(2).value, photos(2).value]);
+    expect(merged.media).toHaveLength(4);
+    const r = await merged.loadImages();
+    expect(r.images).toHaveLength(MAX_IMAGES);
+    expect(r.refused).toEqual([{ index: 3, why: 'too_many' }]);
+    // A message whose pictures all fall past the cap is never fetched.
+    const late = photos(1);
+    const r2 = await mergePhotos([photos(3).value, late.value]).loadImages();
+    expect(late.loads).toBe(0);
+    expect(r2.refused).toEqual([{ index: 3, why: 'too_many' }]);
+  });
+
+  it('words after the window: two turns, and "split this" then covers the receipt (26.1)', async () => {
+    flags();
+    const w = await world();
+    const run = w.photo();
+    w.timers.advance(PHOTO_WAIT_MS);
+    await run;
+    expect(w.replies()).toEqual([ADD_ASK]);
+    w.later(30_000);
+    await w.text('split this with Jay');
+    expect(w.replies()).toEqual([ADD_ASK, LATE_SPLIT]);
+  });
+
+  it('STOP during the wait: handled alone; the held pictures are dropped, never fetched or read', async () => {
+    flags();
+    const w = await world();
+    const p = photos();
+    const held = w.photo(p);
+    await w.text('STOP');
+    await held;
+    w.timers.advance(PHOTO_WAIT_MAX_MS);
+    await settle();
+    expect(p.loads).toBe(0);
+    expect(w.llm.visionCalls).toHaveLength(0);
+    expect(w.s().profile.stopped).toBe(true);
+    expect(w.replies()).toHaveLength(1);
+    expect(w.replies()[0]).not.toMatch(/receipt/i);
+  });
+
+  it('"delete my data" during the wait: handled alone, pictures never fetched', async () => {
+    flags();
+    const w = await world();
+    const p = photos();
+    const held = w.photo(p);
+    await w.text('delete my data');
+    await held;
+    w.timers.advance(PHOTO_WAIT_MAX_MS);
+    await settle();
+    expect(p.loads).toBe(0);
+    expect(w.llm.visionCalls).toHaveLength(0);
+  });
+
+  it('a second person is not affected by the first one\'s held photo', async () => {
+    flags();
+    const w = await world();
+    const held = w.photo();
+    // Another person in the same store.
+    const { userId: other } = await signUp(w.deps, { name: 'Ali', phone: '+447700900456', personaId: 'sam', consent: true });
+    const before = w.store.require(other).outbox.length;
+    await receiveInbound(w.deps, w.send, { userId: other, text: 'what can I spend today', channel: 'simulator' });
+    expect(w.store.require(other).outbox.length).toBe(before + 1);
+    expect(w.replies()).toEqual([]);
+    w.timers.advance(PHOTO_WAIT_MS);
+    await held;
+    expect(w.replies()).toEqual([ADD_ASK]);
+  });
+
+  it('order is kept: a text sent BEFORE the photo is answered first', async () => {
+    flags();
+    const w = await world();
+    const t = w.text('what can I spend today');
+    const p = w.photo();
+    await t;
+    w.timers.advance(PHOTO_WAIT_MS);
+    await p;
+    const r = w.replies();
+    expect(r).toHaveLength(2);
+    expect(r[1]).toBe(ADD_ASK);
+  });
+
+  it('shutdown handles every held photo at once (the onClose hook)', async () => {
+    flags();
+    const w = await world();
+    const held = w.photo();
+    await flushHeldPhotos(w.store);
+    await held;
+    expect(w.replies()).toEqual([ADD_ASK]);
+    expect(w.timers.pending()).toBe(0);
+  });
+
+  it('PHOTO_WAIT_ENABLED unset: nothing is held (the photo is answered at once, as before)', async () => {
+    flags({ wait: false });
+    const w = await world();
+    await w.photo();
+    expect(w.replies()).toEqual([ADD_ASK]);
+    expect(w.timers.pending()).toBe(0);
+  });
+
+  it('PHOTO_WAIT_MS=0: nothing is held', async () => {
+    flags();
+    vi.stubEnv('PHOTO_WAIT_MS', '0');
+    const w = await world();
+    await w.photo();
+    expect(w.replies()).toEqual([ADD_ASK]);
+    expect(w.timers.pending()).toBe(0);
+  });
+
+  it('a stopped or paused person\'s photo is not held (handled exactly as today)', async () => {
+    flags();
+    const w = await world();
+    w.s().profile.paused = true;
+    w.store.put(w.s());
+    const p = photos();
+    await w.photo(p);
+    expect(w.timers.pending()).toBe(0);
+    expect(p.loads).toBe(0);
+  });
+});
+
+describe('26.4 words first, photo second', () => {
+  async function brainWorld() {
+    const w = await world();
+    const photoNow = () => handleInbound(w.deps, { userId: w.userId, text: '', channel: 'simulator', images: [IMG] });
+    const say = (t: string) => handleInbound(w.deps, { userId: w.userId, text: t, channel: 'simulator' });
+    return { ...w, photoNow, say };
+  }
+
+  it('"split this with Jay", then a receipt photo 10 s later: the photo is read with those words (the waiting question retired)', async () => {
+    flags();
+    const w = await brainWorld();
+    const ask = await w.say('split this with Jay');
+    expect(ask.map((m) => m.text)).toEqual(['Which one do you want to split with Jay? Just say the amount, like "£60".']);
+    w.later(10_000);
+    const out = await w.photoNow();
+    expect(out.map((m) => m.text)).toEqual([CAPTION_SPLIT]);
+    expect(w.s().splitAsk).toBeUndefined();
+    await w.say('yes');
+    expect(w.s().splits).toHaveLength(1);
+  });
+
+  it('a split read-back made from those words (a card payment today) is retired too; nothing saved', async () => {
+    flags();
+    const w = await brainWorld();
+    w.s().txns.push({ id: 'tl_x', date: MON, amount: -1800, description: 'NANDOS 1234', type: 'card' });
+    const first = await w.say('split this with Jay');
+    expect(first[0].text).toMatch(/^Split £18/);
+    w.later(10_000);
+    expect((await w.photoNow()).map((m) => m.text)).toEqual([CAPTION_SPLIT]);
+    expect(w.s().splits ?? []).toHaveLength(0);
+  });
+
+  it('the same 2 minutes later is not joined', async () => {
+    flags();
+    const w = await brainWorld();
+    await w.say('split this with Jay');
+    w.later(120_000);
+    expect((await w.photoNow()).map((m) => m.text)).toEqual([ADD_ASK]);
+  });
+
+  it('a text that is not a split, then a photo: not joined', async () => {
+    flags();
+    const w = await brainWorld();
+    await w.say('what can I spend today');
+    w.later(10_000);
+    expect((await w.photoNow()).map((m) => m.text)).toEqual([ADD_ASK]);
+  });
+
+  it('a split with an amount, or one already saved, is never pulled forward', async () => {
+    flags();
+    const w = await brainWorld();
+    await w.say('split £60 dinner with Jay');
+    w.later(10_000);
+    expect(textBeforePhoto(w.s(), w.clock.now())).toBeNull();
+    const v = await brainWorld();
+    v.s().txns.push({ id: 'tl_x', date: MON, amount: -1800, description: 'NANDOS 1234', type: 'card' });
+    await v.say('split this with Jay');
+    await v.say('yes');
+    v.later(5_000);
+    expect((await v.photoNow()).map((m) => m.text)).toEqual([ADD_ASK]);
+    expect(v.s().splits).toHaveLength(1);
+  });
+
+  it('PHOTO_WAIT_ENABLED unset: not joined (as before)', async () => {
+    flags({ wait: false });
+    const w = await brainWorld();
+    await w.say('split this with Jay');
+    w.later(10_000);
+    expect((await w.photoNow()).map((m) => m.text)).toEqual([ADD_ASK]);
+  });
+});

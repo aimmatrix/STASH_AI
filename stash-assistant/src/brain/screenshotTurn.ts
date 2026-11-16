@@ -26,7 +26,9 @@ import { refresh } from './context';
 import { afterNewTxns } from './events';
 import { guessCategory } from './intents';
 import { normaliseText } from './rules';
-import { matchCounted, screenCurrency, screenRows } from '../receipts/screenshot';
+import { matchCounted, pickSplitRow, screenCurrency, screenRows } from '../receipts/screenshot';
+import type { SplitSentence } from './rules';
+import { askWhichRow, splitFromRow, type SplitTurnCtx } from './splitTurn';
 import { currencyMismatch } from '../copy/afford';
 import { spendFigure, todayLine } from '../copy/replies';
 import * as copy from '../copy/screenshot';
@@ -216,4 +218,34 @@ export function undoScreenshotBatch(state: UserState, ch: ScreenshotBatchChange,
   if (state.flow?.type === 'same_payment' && ids.has(state.flow.cashId)) state.flow = undefined;
   const day = refresh(state, now).day;
   return copy.screenshotUndone({ count: here.length, total: here.reduce((s, t) => s - t.amount, 0), figure: todayLine(day) });
+}
+
+// ---------------------------------------------------------------------------
+// Run 10 task 26.2 (PHOTO_SPLIT_ENABLED=1): a bank screenshot with split words ("split this with Jay", "split the Nando's with Sam")
+// ---------------------------------------------------------------------------
+
+/**
+ * The screenshot's split. receiptTurn calls this first for a 'bank_screenshot' read whose caption is a split sentence with names, before
+ * the screenshot branch (so it works with SCREENSHOT_ENABLED unset too: one row is read back for a yes, nothing else on the screen is
+ * offered). Returns false when the words name an amount (or nothing on the screen fits): they are read as before.
+ *  - One payment picked (receipts/screenshot.ts pickSplitRow): splitTurn.ts splitFromRow (a linked bank's stored payment is used, else the
+ *    yes logs it; an older day stands alone). With no linked bank and other rows on the screen, one line says they were not added.
+ *  - Not sure which: "Which one do you want to split with Jay: Nando's £42 or Uber £12.40?" (splitAsk.options).
+ *  - No payment out in the account's currency: one line, nothing saved (the currency line for another currency).
+ * FAIL-SAFE (bank text read by a model): only a clear payment out is used, and only after the read-back's yes. PRIVACY: the image bytes are
+ * never seen here; the rows asked about (day, amount, tidy label) are kept in splitAsk until answered.
+ */
+export async function screenshotSplitTurn(state: UserState, s: Extract<SplitSentence, { kind: 'new' }>, read: ScreenshotRead, c: SplitTurnCtx): Promise<boolean> {
+  const mine: CurrencyCode = state.profile.currency ?? currentCurrency();
+  const label = s.label && !/^(?:(?:my|the|that)\s+)?(?:last|latest|most recent)(?:\s+\w+)?$/i.test(s.label.trim()) ? s.label : undefined;
+  const pick = pickSplitRow(read, { ...(s.totalMinor !== undefined ? { totalMinor: s.totalMinor } : {}), ...(label ? { label } : {}) },
+    { today: c.snap.today, currency: mine, capMinor: threshold('amount_cap', mine) });
+  switch (pick.kind) {
+    case 'no_match': return false;
+    case 'none':
+      await c.say('reply', pick.why === 'currency' ? currencyLine(pick.code!, mine, pick.amountMinor ?? 0) : copy.SCREENSHOT_SPLIT_NONE_LINE);
+      return true;
+    case 'ask': return askWhichRow(state, s.names, pick.options, c);
+    case 'one': return splitFromRow(state, s.names, pick.row, c, !state.bank && pick.others > 0 ? { note: copy.SCREENSHOT_SPLIT_OTHERS_LINE } : {});
+  }
 }
