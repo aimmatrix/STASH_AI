@@ -533,12 +533,12 @@ describe('run 10 follow-up: words first, the photo a few seconds later (live iMe
     expect(v.replies()).toHaveLength(1);
   });
 
-  it('PHOTO_TEXT_WAIT_MS: 6 s by default, clamped to 0..10 s, 0 unless PHOTO_WAIT_ENABLED is exactly "1"', () => {
-    expect(PHOTO_TEXT_WAIT_MS).toBe(6000);
-    expect(textWaitMs({ PHOTO_WAIT_ENABLED: '1' })).toBe(6000);
+  it('PHOTO_TEXT_WAIT_MS: 10 s by default, clamped to 0..20 s, 0 unless PHOTO_WAIT_ENABLED is exactly "1"', () => {
+    expect(PHOTO_TEXT_WAIT_MS).toBe(10000);
+    expect(textWaitMs({ PHOTO_WAIT_ENABLED: '1' })).toBe(10000);
     expect(textWaitMs({ PHOTO_WAIT_ENABLED: '1', PHOTO_TEXT_WAIT_MS: '4000' })).toBe(4000);
     expect(textWaitMs({ PHOTO_WAIT_ENABLED: '1', PHOTO_TEXT_WAIT_MS: '60000' })).toBe(PHOTO_TEXT_WAIT_LIMIT_MS);
-    expect(PHOTO_TEXT_WAIT_LIMIT_MS).toBe(10000);
+    expect(PHOTO_TEXT_WAIT_LIMIT_MS).toBe(20000);
     expect(textWaitMs({ PHOTO_WAIT_ENABLED: '1', PHOTO_TEXT_WAIT_MS: '0' })).toBe(0);
     expect(textWaitMs({ PHOTO_WAIT_ENABLED: '' })).toBe(0);
   });
