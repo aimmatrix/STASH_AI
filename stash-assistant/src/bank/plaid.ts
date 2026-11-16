@@ -99,7 +99,12 @@ export interface PlaidTxn {
   personal_finance_category?: { primary?: string | null; detailed?: string | null } | null;
 }
 
-/** Plaid's European transaction_code, as the TrueLayer category the shared mapper reads (truelayer.ts typeOf). */
+/**
+ * Plaid's European transaction_code, as the TrueLayer category the shared mapper reads (truelayer.ts typeOf). A row with no code (Plaid
+ * leaves it null for some banks, and for every sandbox-made row) whose personal_finance_category is TRANSFER_IN / TRANSFER_OUT is read
+ * as a 'TRANSFER' (a bank transfer, faster_payment), never a card purchase: 16 Nov 2026 sandbox probe, "FASTER PAYMENT TO JAMIE SMITH"
+ * (TRANSFER_OUT_ACCOUNT_TRANSFER) was a card spend and the list showed the person's name instead of "Bank transfer".
+ */
 const CODE_TO_CATEGORY: Record<string, string> = {
   adjustment: 'CORRECTION', atm: 'ATM', 'bank charge': 'FEE_CHARGE', 'bill payment': 'BILL_PAYMENT', cash: 'CASH',
   cashback: 'CASHBACK', cheque: 'CHEQUE', 'direct debit': 'DIRECT_DEBIT', interest: 'INTEREST', purchase: 'PURCHASE',
@@ -133,7 +138,7 @@ export function mapPlaidTxn(t: PlaidTxn, ownNames: string[] = [], account?: TlAc
     description: (t.name ?? t.original_description ?? t.merchant_name ?? '').trim() || undefined,
     amount: Math.abs(t.amount),
     transaction_type: t.amount > 0 ? 'DEBIT' : 'CREDIT',
-    transaction_category: CODE_TO_CATEGORY[String(t.transaction_code ?? '').toLowerCase()] ?? '',
+    transaction_category: CODE_TO_CATEGORY[String(t.transaction_code ?? '').toLowerCase()] ?? (primary.startsWith('TRANSFER_') ? 'TRANSFER' : ''),
     ...(t.merchant_name ? { merchant_name: t.merchant_name } : {}),
     ...(primary.startsWith('TRANSFER_') ? { transaction_classification: ['Transfers'] } : {}),
   };

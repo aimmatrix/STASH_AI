@@ -233,6 +233,17 @@ describe('finish: public token -> access token, accounts, sort code, consent end
 describe('mapping a transaction', () => {
   const row = (over: Partial<PlaidTxn>): PlaidTxn => ({ transaction_id: 'x1', account_id: CURRENT, amount: 10, date: '2026-11-10', ...over });
 
+  it('no transaction_code: a TRANSFER_OUT / TRANSFER_IN row is a bank transfer, never a card purchase (16 Nov sandbox probe)', () => {
+    const acct = { id: CURRENT, card: false };
+    const out = mapPlaidTxn(row({ amount: 25, name: 'FASTER PAYMENT TO JAMIE SMITH', transaction_code: null, personal_finance_category: { primary: 'TRANSFER_OUT', detailed: 'TRANSFER_OUT_ACCOUNT_TRANSFER' } }), [], acct);
+    expect(out.type).toBe('faster_payment');
+    expect(out.amount).toBe(-2500);
+    const shop = mapPlaidTxn(row({ amount: 12.5, name: 'TESCO STORES 3492', merchant_name: 'Tesco', transaction_code: null, personal_finance_category: { primary: 'FOOD_AND_DRINK' } }), [], acct);
+    expect(shop.type).toBe('card');
+    // A code, when there is one, still wins.
+    expect(mapPlaidTxn(row({ amount: 9, name: 'NETFLIX', transaction_code: 'direct debit', personal_finance_category: { primary: 'TRANSFER_OUT' } }), [], acct).type).toBe('direct_debit');
+  });
+
   it('Plaid\'s positive amount is money OUT: the sign is flipped for Txn', () => {
     expect(mapPlaidTxn(row({ amount: 12.34, name: 'TESCO', transaction_code: 'purchase' })).amount).toBe(-1234);
     expect(mapPlaidTxn(row({ amount: -1500, name: 'ACME SALARY' })).amount).toBe(150000);
