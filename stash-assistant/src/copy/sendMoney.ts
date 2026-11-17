@@ -114,6 +114,11 @@ export function notSeen(amount: string, name: string): string {
   return `I haven't seen the ${amount} to ${name} go through yet. Your bank app will show it if it does.`;
 }
 
+/** Hardening B6 (UX-12): a shop, brand, bill or category named as the payee. */
+export function notAPerson(name: string, amount: string): string {
+  return `${name} isn't someone I can pay. If you spent ${amount} there, say "spent ${amount} at ${name}".`;
+}
+
 export const NEEDS_BANK = 'Sending money needs a linked UK bank first.';
 export const NOT_POUNDS = 'I can only send pounds, from a linked UK bank.';
 /** NORTH_AMERICA_BANKS_ENABLED: someone banking in Canada or the US ('Canadian banks', 'US banks'). */

@@ -70,6 +70,7 @@ import { PAYEE_NAME_LOOKALIKE } from '../copy/security';
 import { isNotMeText, youngPayee } from '../lock/notMe';
 import { detailsLike, nameReply, parsePayee, scrubInbox } from './payeeTurn';
 import { normaliseText, parseBareAmount } from './rules';
+import { guessCategory } from './intents';
 
 type Flow = Extract<NonNullable<UserState['flow']>, { type: 'send_money' }>;
 
@@ -129,6 +130,31 @@ const NOT_A_PERSON = new Set([
   'monzo', 'revolut', 'starling', 'barclays', 'hsbc', 'lloyds', 'natwest', 'santander', 'nationwide', 'halifax', 'chase', 'paypal', 'wise',
   'everyone', 'everybody', 'someone', 'somebody', 'people', 'all', 'both', 'each', 'money', 'cash', 'goal', 'goals', 'please', 'pls',
 ]);
+
+/**
+ * Hardening B6 (UX-12): a short backstop of very common UK shops, brands and services, for a person whose bank feed has not shown them yet.
+ * The main readings are the person's own bank feed and the category guesser (looksLikeAShop). Whole name only, case aside.
+ */
+const COMMON_SHOPS = new Set([
+  'tesco', 'sainsburys', "sainsbury's", 'asda', 'aldi', 'lidl', 'morrisons', 'waitrose', 'ocado', 'iceland', 'boots', 'superdrug', 'argos',
+  'primark', 'ikea', 'currys', 'asos', 'shein', 'ebay', 'netflix', 'spotify', 'disney', 'disney plus', 'youtube', 'deliveroo', 'just eat',
+  'justeat', 'uber eats', 'greggs', 'mcdonalds', "mcdonald's", 'kfc', 'nandos', "nando's", 'starbucks', 'pret', 'subway', 'dominos',
+  "domino's", 'vodafone', 'tfl', 'trainline', 'klarna', 'clearpay', 'google', 'microsoft', 'playstation', 'xbox', 'steam',
+]);
+
+/**
+ * Hardening B6 (UX-12): the name is a shop, brand, bill or spending category, not a person: one the person's own bank feed paid by card or
+ * direct debit (its cleaned name, or the first words of the bank text), a word the category guesser reads as spending ("lunch", "uber",
+ * "gym"), or one of COMMON_SHOPS. A name seen only as a bank transfer (a person) is never one.
+ */
+function looksLikeAShop(state: UserState, name: string): boolean {
+  const n = name.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (COMMON_SHOPS.has(n) || guessCategory(n) !== 'Other') return true;
+  const words = n.split(' ').length;
+  const lead = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}' ]+/gu, ' ').trim().split(/\s+/).slice(0, words).join(' ');
+  return state.txns.some((t) => t.amount < 0 && (t.type === 'card' || t.type === 'direct_debit') && t.cardProven !== false
+    && ((t.counterparty ?? '').trim().toLowerCase().replace(/\s+/g, ' ') === n || lead(t.description) === n));
+}
 
 const titled = (w: string): string => (w === w.toLowerCase() ? w.charAt(0).toUpperCase() + w.slice(1) : w);
 
@@ -448,6 +474,11 @@ export async function sendMoneyTurn(state: UserState, raw: string, c: SendMoneyC
   if (flow) return flowTurn(state, flow, raw, c);
   const read = readSendSentence(raw);
   if (!read) return false;
+  // Hardening B6 (UX-12): a shop, brand or bill is never a person to pay (unless the person saved someone under exactly that name).
+  if (read.currency === 'GBP' && looksLikeAShop(state, read.name) && !(c.deps.bank?.vault && findPayees(state, c, read.name).length > 0)) {
+    await c.say('reply', copy.notAPerson(read.name, pounds(read.amountMinor)));
+    return true;
+  }
   const stop = blocked(state, c, read);
   if (stop) { await c.say('reply', stop); return true; }
   const saved = findPayees(state, c, read.name);
