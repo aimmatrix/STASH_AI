@@ -227,6 +227,17 @@ function findPayees(state: UserState, c: SendMoneyCtx, name: string): Saved[] {
   return savedPayees(state, c).filter((s) => keyOf(s.payee.name) === keyOf(name));
 }
 
+/**
+ * Hardening B3 (DAT-3): the basic UK sort-code check that needs no data file: six digits, and not one digit six times (00-00-00,
+ * 99-99-99 and the like are never a bank's). Not a modulus check: an account number with a wrong digit still reads as fine here, which is
+ * why a new payee's read-back shows the sort code and says the name cannot be checked.
+ */
+export function sortCodeProblem(sortCode: string): 'not_six' | 'same_digit' | null {
+  if (!/^\d{6}$/.test(sortCode)) return 'not_six';
+  if (/^(\d)\1{5}$/.test(sortCode)) return 'same_digit';
+  return null;
+}
+
 const sameAccount = (a: Pick<Payee, 'sortCode' | 'accountNumber'>, b: Pick<Payee, 'sortCode' | 'accountNumber'>): boolean =>
   a.sortCode === b.sortCode && a.accountNumber === b.accountNumber;
 
@@ -469,7 +480,7 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
       if (name) scrubInbox(state, raw);
       if (name === 'one_word') return retry(state, flow, c, payeeCopy.FULL_NAME);
       if (!name || !draft.sortCode || !draft.accountNumber) { state.flow = undefined; return false; }
-      return readBack(state, { ...draft, holderName: name }, { holderName: name, accountNumber: draft.accountNumber, bank: payeeBank({ sortCode: draft.sortCode, bankName: draft.bankName }) }, c);
+      return readBack(state, { ...draft, holderName: name }, { holderName: name, accountNumber: draft.accountNumber, sortCode: draft.sortCode, bank: payeeBank({ sortCode: draft.sortCode, bankName: draft.bankName }) }, c);
     }
     case 'confirm':
       if (draft.remove) return removeAnswer(state, draft, t, c);
@@ -509,6 +520,7 @@ async function takeDetails(state: UserState, flow: Flow, draft: Draft, raw: stri
   const p = parsePayee(raw, 'GB', 'GBP');
   if ('refused' in p) return retry(state, flow, c, payeeCopy.refused(p.refused === 'link_host' || p.refused === 'link_https' || p.refused === 'link_naira' ? 'unclear' : p.refused, 'GB'));
   if (p.kind !== 'gb_bank') return retry(state, flow, c, copy.notALink(draft.name));
+  if (sortCodeProblem(p.sortCode)) return retry(state, flow, c, copy.badSortCode(p.sortCode));
   const already = findPayees(state, c, draft.name).find((s) => sameAccount(s.payee, p));
   if (already) {
     const { another: _another, ...rest } = draft;
@@ -523,7 +535,7 @@ async function takeDetails(state: UserState, flow: Flow, draft: Draft, raw: stri
     await c.say('question', copy.askHolder(draft.name));
     return true;
   }
-  return readBack(state, next, { holderName: p.accountName, accountNumber: p.accountNumber, bank: payeeBank({ sortCode: p.sortCode, bankName: typedBank }) }, c);
+  return readBack(state, next, { holderName: p.accountName, accountNumber: p.accountNumber, sortCode: p.sortCode, bank: payeeBank({ sortCode: p.sortCode, bankName: typedBank }) }, c);
 }
 
 /** What a read-back shows of a saved account. */
@@ -620,7 +632,8 @@ async function listPayees(state: UserState, c: SendMoneyCtx): Promise<void> {
   try { await (c.sayPayeeDetails ?? c.say)('reply', full); } finally { clearThreadMask(c.userId); }
 }
 
-type Shown = { holderName: string; accountNumber: string; bank?: string };
+/** `sortCode`: only for a NEW payee (hardening B3): its read-back shows it and says the name is unchecked. Never in the thread. */
+type Shown = { holderName: string; accountNumber: string; bank?: string; sortCode?: string };
 
 /**
  * The read-back: the holder's name (and the bank, when sure) to the person, the nickname without the bank in the thread (never the
@@ -629,7 +642,7 @@ type Shown = { holderName: string; accountNumber: string; bank?: string };
 async function readBack(state: UserState, draft: Draft, shown: Shown, c: SendMoneyCtx, o: { otherAccount?: boolean } = {}): Promise<boolean> {
   state.flow = { type: 'send_money', awaiting: 'confirm', sealed: seal(c, draft), at: c.now.toISOString() };
   const base = { amount: pounds(draft.amountMinor), last4: shown.accountNumber.slice(-4), ...(draft.reason ? { reason: draft.reason } : {}), ...(o.otherAccount ? { otherAccount: true } : {}) };
-  const full = copy.readBack({ ...base, who: shown.holderName, ...(shown.bank ? { bank: shown.bank } : {}) });
+  const full = copy.readBack({ ...base, who: shown.holderName, ...(shown.bank ? { bank: shown.bank } : {}), ...(shown.sortCode ? { sortCode: shown.sortCode } : {}) });
   maskInThread(c.userId, full, copy.readBack({ ...base, who: draft.name }));
   try { await c.say('question', full); } finally { clearThreadMask(c.userId); }
   return true;

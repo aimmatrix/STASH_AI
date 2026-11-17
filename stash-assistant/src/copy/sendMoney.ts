@@ -1,5 +1,6 @@
 // Words for "send £20 to Jay" (owner question 1; SEND_MONEY_ENABLED=1 only, brain/sendMoneyTurn.ts).
-// PRIVACY: no line holds a sort code or a full account number: an account shows as "ending 7729". The read-back names the holder as
+// PRIVACY: no line holds a full account number: an account shows as "ending 7729". Only a NEW payee's read-back (hardening B3, DAT-3) shows
+// the sort code too, to the person only (the thread keeps the short form). The read-back names the holder as
 // the person typed it so they can check it; that message goes to them only and the thread keeps it with the nickname instead
 // (brain/sendMoneyTurn.ts, transport/outbox.ts maskInThread). One '?' at most per message; short, plain, UK English.
 // Amounts arrive already written by the money helpers (money.ts formatExact).
@@ -17,10 +18,21 @@ export function askHolder(name: string): string {
  * when Stash is sure of it (bank/payeeBank.ts). `otherAccount`: a saved account was used without a choice, so the person is told how to
  * pay a different one of theirs instead.
  */
-export function readBack(d: { amount: string; who: string; last4: string; reason?: string; bank?: string; otherAccount?: boolean }): string {
+export function readBack(d: { amount: string; who: string; last4: string; reason?: string; bank?: string; otherAccount?: boolean; sortCode?: string }): string {
   const reason = d.reason ? ` for ${d.reason}` : '';
   const other = d.otherAccount ? '\nTo pay a different account, send me its details instead.' : '';
-  return `Send ${d.amount} to ${d.who} (${accountWords(d.last4, d.bank)})${reason}? Reply YES and I'll send you a link to approve it in your bank.${other}`;
+  // Hardening B3 (DAT-3): a new payee (sortCode given) shows the sort code and says the name is only the one the person gave.
+  const account = d.sortCode ? `${d.bank ? `${d.bank}, ` : ''}sort code ${sortCodeWords(d.sortCode)}, account ending ${d.last4}` : accountWords(d.last4, d.bank);
+  const unchecked = d.sortCode ? " That's the name you gave me; I can't check it with their bank." : '';
+  return `Send ${d.amount} to ${d.who} (${account})${reason}?${unchecked} Reply YES and I'll send you a link to approve it in your bank.${other}`;
+}
+
+/** "404784" as "40-47-84". */
+export const sortCodeWords = (six: string): string => six.replace(/^(\d{2})(\d{2})(\d{2})$/, '$1-$2-$3');
+
+/** Hardening B3: a sort code that cannot be a UK one (the same digit six times). */
+export function badSortCode(six: string): string {
+  return `${sortCodeWords(six)} isn't a real UK sort code: no bank uses one digit six times. Check it and send the details again.`;
 }
 
 /** "Chase account ending 1234", or "account ending 1234" when the bank is not sure. */

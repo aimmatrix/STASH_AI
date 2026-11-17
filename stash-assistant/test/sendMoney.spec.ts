@@ -35,9 +35,11 @@ const LINK_URL = 'https://secure.plaid.com/hl/pay-0001';
 const RECIPIENT = 'recipient-id-sandbox-0001';
 
 const ASK_DETAILS = "What's Jay's sort code, account number and the name on their account?";
-const readBack = (amount: string, reason = '') => `Send ${amount} to Jay Smith (account ending 7729)${reason}? Reply YES and I'll send you a link to approve it in your bank.`;
+/** Hardening B3: a NEW payee's read-back shows the sort code and says the name is unchecked; a saved one keeps the short form. */
+const readBack = (amount: string, reason = '') => `Send ${amount} to Jay Smith (sort code 40-47-84, account ending 7729)${reason}? That's the name you gave me; I can't check it with their bank. Reply YES and I'll send you a link to approve it in your bank.`;
+const readBackShort = (amount: string, reason = '') => `Send ${amount} to Jay Smith (account ending 7729)${reason}? Reply YES and I'll send you a link to approve it in your bank.`;
 /** A saved payee read back without a choice: the same line and how to pay a different account of theirs (owner, 17 Nov). */
-const readBackSaved = (amount: string) => `${readBack(amount)}\nTo pay a different account, send me its details instead.`;
+const readBackSaved = (amount: string) => `${readBackShort(amount)}\nTo pay a different account, send me its details instead.`;
 
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
@@ -519,20 +521,22 @@ describe('one name, more than one account', () => {
   const ASK_MU = "What's Muhammad Usman's sort code, account number and the name on their account?";
   const OTHER = '\nTo pay a different account, send me its details instead.';
   const back = (amount: string, account: string) => `Send ${amount} to Muhammad Usman (${account})? Reply YES and I'll send you a link to approve it in your bank.`;
+  /** Hardening B3: a NEW account's read-back: bank, sort code, last four, and the unchecked-name line. */
+  const backNew = (amount: string, bank: string, sort: string, last4: string) => `Send ${amount} to Muhammad Usman (${bank}, sort code ${sort}, account ending ${last4})? That's the name you gave me; I can't check it with their bank. Reply YES and I'll send you a link to approve it in your bank.`;
   const WHICH = 'Which Muhammad Usman? Reply with a number:\n1. Chase account ending 5678\n2. Monzo account ending 4321\n3. Santander account ending 3344\nOr send me new details to pay a different account.';
 
   /** Chase saved first; Monzo added the same day from the read-back; Santander the next day. Three recipients at Plaid. */
   async function threeAccounts(w: World): Promise<void> {
     expect(await w.say('send £20 to Muhammad Usman')).toBe(ASK_MU);
-    expect(await w.say(MU_CHASE)).toBe(back('£20', 'Chase account ending 5678'));
+    expect(await w.say(MU_CHASE)).toBe(backNew('£20', 'Chase', '60-84-07', '5678'));
     expect(await w.say('YES')).toBe(`Tap to approve the £20 to Muhammad Usman in your bank: ${LINK_URL}${notice('Muhammad Usman')}`);
     expect(await w.say('send £10 to Muhammad Usman')).toBe(back('£10', 'Chase account ending 5678') + OTHER);
-    expect(await w.say(MU_MONZO)).toBe(back('£10', 'Monzo account ending 4321'));
+    expect(await w.say(MU_MONZO)).toBe(backNew('£10', 'Monzo', '04-00-04', '4321'));
     expect(await w.say('yes')).toContain('Tap to approve the £10 to Muhammad Usman');
     w.at('2026-11-17', '10:00');
     const ask = await w.say('send £5 to Muhammad Usman');
     expect(ask.startsWith('Which Muhammad Usman? Reply with a number:\n1. Chase account ending 5678\n2. Monzo account ending 4321\nOr send me')).toBe(true);
-    expect(await w.say(MU_SANTANDER)).toBe(back('£5', 'Santander account ending 3344'));
+    expect(await w.say(MU_SANTANDER)).toBe(backNew('£5', 'Santander', '09-01-28', '3344'));
     expect(await w.say('YES')).toContain('Tap to approve the £5 to Muhammad Usman');
     await w.flush();
   }
@@ -594,7 +598,7 @@ describe('one name, more than one account', () => {
     expect(w.s().sendPayees).toHaveLength(3);
     // A Barclays account is new.
     expect(await w.say('send £3 to Muhammad Usman')).toBe(WHICH);
-    expect(await w.say('20-00-00 55556666 Muhammad Usman')).toBe(back('£3', 'Barclays account ending 6666'));
+    expect(await w.say('20-00-00 55556666 Muhammad Usman')).toBe(backNew('£3', 'Barclays', '20-00-00', '6666'));
     expect(await w.say('YES')).toContain('Tap to approve');
     expect(w.s().sendPayees).toHaveLength(4);
   });
@@ -614,10 +618,10 @@ describe('one name, more than one account', () => {
   it('a bank typed beside the details names the account; a bank word inside the holder name does not', async () => {
     const w = await world();
     expect(await w.say('send £20 to Jay')).toBe(ASK_DETAILS);
-    expect(await w.say(`${DETAILS}, HSBC`)).toBe(`Send £20 to Jay Smith (HSBC account ending 7729)? Reply YES and I'll send you a link to approve it in your bank.`);
+    expect(await w.say(`${DETAILS}, HSBC`)).toBe(`Send £20 to Jay Smith (HSBC, sort code 40-47-84, account ending 7729)? That's the name you gave me; I can't check it with their bank. Reply YES and I'll send you a link to approve it in your bank.`);
     expect(await w.say('cancel')).toBe('OK, nothing sent.');
     expect(await w.say('send £20 to Jay')).toBe(ASK_DETAILS);
-    expect(await w.say(`40-47-84 ${ACCOUNT} Jay Chase`)).toBe(`Send £20 to Jay Chase (account ending 7729)? Reply YES and I'll send you a link to approve it in your bank.`);
+    expect(await w.say(`40-47-84 ${ACCOUNT} Jay Chase`)).toBe(`Send £20 to Jay Chase (sort code 40-47-84, account ending 7729)? That's the name you gave me; I can't check it with their bank. Reply YES and I'll send you a link to approve it in your bank.`);
   });
 });
 

@@ -49,9 +49,11 @@ const LINK_URL = 'https://secure.plaid.com/hl/pay-0001';
 const RECIPIENT = 'recipient-id-sandbox-0001';
 const PLAID_USER = 'usr_sandbox1';
 const ASK_DETAILS = "What's Jay's sort code, account number and the name on their account?";
-const readBack = (amount: string) => `Send ${amount} to Jay Smith (account ending 7729)? Reply YES and I'll send you a link to approve it in your bank.`;
+/** Hardening B3: a NEW payee's read-back shows the sort code and says the name is unchecked; a saved one keeps the short form. */
+const readBack = (amount: string) => `Send ${amount} to Jay Smith (sort code 40-47-84, account ending 7729)? That's the name you gave me; I can't check it with their bank. Reply YES and I'll send you a link to approve it in your bank.`;
+const readBackShort = (amount: string) => `Send ${amount} to Jay Smith (account ending 7729)? Reply YES and I'll send you a link to approve it in your bank.`;
 /** A saved payee read back without a choice: the same line and how to pay a different account of theirs (owner, 17 Nov). */
-const readBackSaved = (amount: string) => `${readBack(amount)}\nTo pay a different account, send me its details instead.`;
+const readBackSaved = (amount: string) => `${readBackShort(amount)}\nTo pay a different account, send me its details instead.`;
 
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
@@ -614,7 +616,7 @@ describe('a payee saved by whoever holds the phone: notice, NOT ME, lookalike na
     const w = await world({ env: BOTH });
     await sendNew(w, 'Mum');
     expect(await w.say('send £5 to Mum')).toBe(readBackSaved('£5'));
-    expect(await w.say('60-84-07 12345678 Ann Other')).toBe(`Send £5 to Ann Other (Chase account ending 5678)? Reply YES and I'll send you a link to approve it in your bank.`);
+    expect(await w.say('60-84-07 12345678 Ann Other')).toBe(`Send £5 to Ann Other (Chase, sort code 60-84-07, account ending 5678)? That's the name you gave me; I can't check it with their bank. Reply YES and I'll send you a link to approve it in your bank.`);
     expect(await yes(w)).toEqual([`${approveLine('£5', 'Mum')}\n${NOTICE_NEW_PAYEE}`]);
     expect(w.s().sendPayees).toHaveLength(2);
     // A name that only folds to "Mum" is still a lookalike, saved accounts or not.
