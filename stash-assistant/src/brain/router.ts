@@ -1662,6 +1662,10 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
     const alone = parseRules(raw, { today: snap.today });
     if (!alone.notSpend && alone.intent.type === 'log_spend') { first = alone; rr = alone; }
   }
+  // Fix round 1 (review finding 3): a negative spend the rules do not read as one ("i won't spend £20 on shoes", "can't spend £20
+  // today") gets the plain "haven't logged anything" line, as the rules' own log_spend did before, never "not sure what you mean".
+  // (A question, "can't I spend £20 on shoes", and anything about affording, keep their own answers.)
+  if (first.intent.type === 'unknown' && !first.notSpend && !isOpenQuestion(raw) && !/\bafford\b/i.test(raw) && moneyMentions(raw).length > 0 && spendNegated(raw)) return say(c, 'reply', copy.NOTHING_LOGGED);
   // Hardening round 5 (rig R4-T1 GOAL-9, GOAL-10): "buy a new phone", "I want a new phone, around £600": a wish, not a goal's name, a
   // plan to spend or a model's guess. Answered by rule with the way to save for it; nothing logged, no goal started. A goal being set up
   // waits (routeParked: the reply asks something, so the draft is kept as it was).
