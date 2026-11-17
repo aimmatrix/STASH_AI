@@ -8,7 +8,8 @@ import { signUpFirst, waitlistFirst } from '../copy/replies';
 import { imessageAllowList, loopConfig, sendIMessage } from '../transport/loopmessage';
 import { allowList, sendWhatsApp, twilioConfig } from '../transport/twilio';
 import { allowListAdmits, type AllowList } from '../transport/trust';
-import { maskUserId } from '../log';
+import { errorName, maskUserId } from '../log';
+import { TURN_FAILED } from '../copy/turn';
 import { normalisePhone } from '../store/store';
 import type { Deps, InboundMedia, InboundMessage, OutboundKind, OutboundMessage, Store, VisionImage, WaitTimers } from '../types';
 import { waitlistMode } from '../waitlist/holding';
@@ -231,7 +232,7 @@ function photoWait(deps: Deps, send: Pick<Sender, 'flushHeld'>, i: InboundInput,
     // Any other words ("pause", "daily off", "undo", "yes", "in March" for a kept subject, an answer to a question): the held photo is
     // handled alone first, as a picture-only message (what the base did, as it came first), then this message as its own turn, in order.
     // Review of 4ca96a36: they were read as the photo's caption and dropped (a receipt reads only split words and spend amounts).
-    void runHeld(store, id, held, { ...held.input, photos: mergePhotos(held.parts) }).catch(() => {});
+    void runHeld(store, id, held, { ...held.input, photos: mergePhotos(held.parts) }).catch(logged(deps));
     return inLane(store, id, () => handleOne(deps, send, i));
   }
   if (waitMs <= 0 || words || !pictures) return null;
@@ -275,7 +276,7 @@ function wordsJoinPhoto(state: NonNullable<ReturnType<Store['get']>>, text: stri
 /** The wait is over: the held message is handled as a picture-only message, as today. */
 function fireHeld(store: Store, id: string, h: HeldPhoto): void {
   if (heldPhotos.get(store)?.get(id) !== h) return;
-  void runHeld(store, id, h, { ...h.input, photos: mergePhotos(h.parts) }).catch(() => {});
+  void runHeld(store, id, h, { ...h.input, photos: mergePhotos(h.parts) }).catch(logged(h.deps));
 }
 
 /**
@@ -355,7 +356,7 @@ function holdSplitText(deps: Deps, send: Pick<Sender, 'flushHeld'>, i: InboundIn
   const h: HeldText = { deps, send, input: i, timer: undefined, settle, done };
   h.timer = timers.set(() => {
     if (heldTexts.get(deps.store)?.get(id) !== h) return;
-    void runText(deps.store, id, h).catch(() => {});
+    void runText(deps.store, id, h).catch(logged(deps));
   }, textWaitMs());
   let m = heldTexts.get(deps.store);
   if (!m) { m = new Map(); heldTexts.set(deps.store, m); }
@@ -392,7 +393,7 @@ function afterHeldText(deps: Deps, send: Pick<Sender, 'flushHeld'>, i: InboundIn
     return work;
   }
   // Anything else: the held text first, then this message, in order.
-  void runText(store, id, h).catch(() => {});
+  void runText(store, id, h).catch(logged(deps));
   return inLane(store, id, () => handleOne(deps, send, i));
 }
 
@@ -483,7 +484,36 @@ export function receiveHoldingDelete(
   }).then(() => result);
 }
 
+/**
+ * Hardening A1 (OPS-1, LLM-12): one message, never silent. The brain answers its own errors (router.ts turnFailed); anything that throws
+ * around it here (releasing held sign-up messages, loading pictures) is logged by name with the masked user id, and the person gets the
+ * one fixed line, once. FAIL-SAFE: this never throws back to the webhook, and an apology that cannot be sent is only logged.
+ */
 async function handleOne(
+  deps: Deps,
+  send: Pick<Sender, 'flushHeld'>,
+  i: InboundInput,
+): Promise<void> {
+  try {
+    await handleOneInner(deps, send, i);
+  } catch (err) {
+    const who = i.userId ? deps.store.get(i.userId) : i.phone ? deps.store.findByPhone(i.phone) : undefined;
+    deps.log?.(`inbound failed (${errorName(err)})${who ? ` for ${maskUserId(who.profile.userId)}` : ''}`);
+    if (!who) return;
+    try {
+      await deps.send(who.profile.userId, 'reply', TURN_FAILED);
+    } catch (sendErr) {
+      deps.log?.(`inbound failed: the apology could not be sent (${errorName(sendErr)}) for ${maskUserId(who.profile.userId)}`);
+    }
+  }
+}
+
+/** A swallowed promise from a held message (its own webhook already has its answer): logged by name, never silent. */
+function logged(deps: Deps): (err: unknown) => void {
+  return (err) => { deps.log?.(`held inbound failed (${errorName(err)})`); };
+}
+
+async function handleOneInner(
   deps: Deps,
   send: Pick<Sender, 'flushHeld'>,
   i: InboundInput,

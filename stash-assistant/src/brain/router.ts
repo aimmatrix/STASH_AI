@@ -85,6 +85,8 @@ import { isLastTurn, turnMark } from './lastThing';
 import { planAutoTurn, planFlowTurn, planOfferDue, planOfferFlowTurn, planSuggestFlowTurn, planSuggestTurn, planTurn, undoCategoryPlan, withPlanOffer } from './planTurn';
 import * as planCopy from '../copy/plan';
 import { guardReply } from './guard';
+import { errorName, maskUserId } from '../log';
+import { TURN_FAILED } from '../copy/turn';
 import { pickReaction } from './reaction';
 import { receiptShopShown } from '../receipts/receipt';
 import { ownWordsTurn } from './ownWordsTurn';
@@ -205,6 +207,9 @@ export async function handleInbound(
   // Pictures are read only with MEDIA_ENABLED=1 (receiptsOn): unset, the message is exactly its text, as before task 10.3.
   const c: Ctx = { deps, state, userId, now: deps.clock.now(), sent: [], ...(i.images?.length && receiptsOn() ? { images: i.images } : {}),
     ...(i.unreadPhotos && receiptsOn() ? { unreadPhotos: true } : {}) };
+  // Hardening A1 (OPS-1): the state as it was before this turn, so a turn that throws half way never saves half its changes.
+  const before = structuredClone(state);
+  let failure: { err: unknown } | undefined;
   try {
     // STOP, START and "delete my data" come first, in every state (task 5.1, brain/stop.ts): before the trial reply, the bank-link
     // reply, pause, undo, questions and memory. A stopped person's other texts end here too, with no reply.
@@ -220,12 +225,40 @@ export async function handleInbound(
         await say(c, 'reply', line);
       }
     }
+  } catch (err) {
+    failure = { err };
   } finally {
-    if (c.stamp) state.undoTurn = turnMark(state);
-    // A person removed during this turn (DELETE) must not be saved back: put() would bring them back.
-    if (!c.removed && deps.store.get(userId) === state) deps.store.put(state);
+    if (!failure) {
+      if (c.stamp) state.undoTurn = turnMark(state);
+      // A person removed during this turn (DELETE) must not be saved back: put() would bring them back.
+      if (!c.removed && deps.store.get(userId) === state) deps.store.put(state);
+    }
   }
+  if (failure) await turnFailed(c, before, failure.err);
   return c.sent;
+}
+
+/**
+ * Hardening A1 (OPS-1, LLM-12): a turn threw. The error's name and the masked user id are logged (never the message or the text); the
+ * person's record goes back to how it was before the turn, keeping only the messages in and out (they happened); and one fixed line is
+ * sent, once. FAIL-SAFE: nothing here can throw back to the webhook or send a second apology; a person removed this turn is left alone.
+ */
+async function turnFailed(c: Ctx, before: UserState, err: unknown): Promise<void> {
+  const { deps, userId } = c;
+  deps.log?.(`turn failed (${errorName(err)}) for ${maskUserId(userId)}`);
+  if (c.removed) return;
+  const live = deps.store.get(userId);
+  if (!live) return;
+  try {
+    deps.store.put({ ...before, inbox: live.inbox, outbox: live.outbox });
+  } catch (saveErr) {
+    deps.log?.(`turn failed: the earlier record could not be put back (${errorName(saveErr)}) for ${maskUserId(userId)}`);
+  }
+  try {
+    c.sent.push(await deps.send(userId, 'reply', TURN_FAILED));
+  } catch (sendErr) {
+    deps.log?.(`turn failed: the apology could not be sent (${errorName(sendErr)}) for ${maskUserId(userId)}`);
+  }
 }
 
 /**
