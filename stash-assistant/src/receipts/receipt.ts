@@ -144,6 +144,22 @@ export function checkReceipt(r: ReceiptRead, o: { amountCapMinor: Pence }): Rece
 }
 
 /** A receipt the lines fall short of by a tax-shaped gap (question 132): the gap, and what the lines come to without it. */
+/**
+ * Hardening round 4 (rig R3-T3 PHOTO-6: a blurred Tesco £15.20 receipt was offered as "Morrisons £14.85"): rules, before any read is
+ * offered. The shop's name must not be reported illegible (nor the read unclear); with no item lines the total must be labelled as
+ * the total; and the total must be the largest money figure on the receipt (its lines and the largest amount the model saw), unless it
+ * is labelled as the total. The item lines adding up to the total is checkReceipt's (within RECONCILE_TOLERANCE_MINOR, or the one tax
+ * question). False: "I couldn't read that clearly…" and nothing is offered or kept.
+ */
+export function receiptLegible(r: ReceiptRead): boolean {
+  if (r.clear === false || r.shopLegible === false) return false;
+  const labelled = r.totalLabelled === true;
+  // (Nothing read at all, the prompt's own "unreadable" answer, is checkReceipt's 'empty' refusal, as before.)
+  if (r.lines.length === 0) return r.totalMinor <= 0 || labelled;
+  const largest = Math.max(r.largestMinor ?? 0, ...r.lines.map((l) => l.lineTotalMinor));
+  return labelled || largest <= r.totalMinor;
+}
+
 export interface MissingTax {
   /** The tax-shaped shortfall (detectMissingTax). */
   gapMinor: Pence;

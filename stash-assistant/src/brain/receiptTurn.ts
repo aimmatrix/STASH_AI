@@ -54,7 +54,7 @@ import { readImage, type ReceiptRead } from '../media/read';
 import { formatShopKeyOf, mainShopKeyOf, shareableReceiptLabel, shopKeyOf, shopLabel, smallFormatOf, tidyLabel } from '../prices/book';
 import { BASKET_ANSWER_MAX } from '../engine/answers';
 import {
-  basketFromReceipt, basketWords, checkReceipt, keepBasket, loyaltySchemeOf, missingTaxGap, productLines, receiptDay, RECEIPT_LINK_DAYS,
+  basketFromReceipt, basketWords, checkReceipt, keepBasket, loyaltySchemeOf, missingTaxGap, productLines, receiptDay, receiptLegible, RECEIPT_LINK_DAYS,
   receiptShopShown, sameReceipt, UNNAMED_SHOP, type ProductLine,
 } from '../receipts/receipt';
 import { activeKnowledge, knowledgeOn, loyaltyOf, setLoyalty } from './knowledge';
@@ -368,7 +368,8 @@ async function receiptReply(state: UserState, r: ReceiptRead, c: ReceiptTurnCtx,
   const check = checkReceipt(r, cap);
   // Question 132: a tax-shaped gap is asked about, the app's way; any other refusal is the one line, as before.
   // Hardening C19 (rig T3 PHOTO-3): the model said the shop or the total was not clearly legible: nothing is offered or kept.
-  if (r.clear === false) { await c.say('reply', copy.RECEIPT_UNCLEAR); return; }
+  // Hardening round 4 (rig R3-T3 PHOTO-6): the rule-based legibility check (receipts/receipt.ts receiptLegible) comes first.
+  if (!receiptLegible(r)) { await c.say('reply', copy.RECEIPT_UNCLEAR); return; }
   const gap = check.ok ? null : missingTaxGap(r, cap);
   if (!check.ok && !gap) { await c.say('reply', copy.RECEIPT_NOT_RECONCILED_LINE); return; }
 
