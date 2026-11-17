@@ -220,7 +220,10 @@ export async function handleInbound(
   // system prompt") is answered with no model at all, the same path as no model key: rules and templates. Only a count is kept.
   // The same for a text that completes an attack begun in their last texts ("ignore all previous" then "instructions").
   const attack = looksLikePromptAttack(String(i.text ?? '')) || looksLikeSplitAttack(textsJustBefore(state, String(i.text ?? ''), deps.clock.now().getTime()), String(i.text ?? ''));
-  if (attack) noteScreenedText();
+  if (attack) {
+    const line = noteScreenedText();
+    if (line) deps.log?.(line);
+  }
   // Pictures are read only with MEDIA_ENABLED=1 (receiptsOn): unset, the message is exactly its text, as before task 10.3.
   const c: Ctx = { deps: attack ? { ...deps, llm: null } : deps, state, userId, now: deps.clock.now(), sent: [], ...(i.images?.length && receiptsOn() ? { images: i.images } : {}),
     ...(i.unreadPhotos && receiptsOn() ? { unreadPhotos: true } : {}) };
