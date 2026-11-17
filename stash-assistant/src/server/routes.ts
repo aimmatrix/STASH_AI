@@ -87,6 +87,7 @@ import { createWaitlist, toWaitlistPhone, type Waitlist, type WaitlistEntry } fr
 import { createHolding, waitlistMode, type WaitlistApp } from '../waitlist/holding';
 import { waitlistSignupNote } from '../copy/waitlist';
 import { adminPageHeaders, fallbackPageHeaders, HSTS_VALUE, hstsOn, publicBaseUrl, waitlistPageHeaders } from './pageHeaders';
+import { sendDeadLink } from './deadLink';
 import { HEALTH_SECRET_HEADER, healthDetailAllowed } from './health';
 import { createSecurityCounters, useSecurityCounters } from './securityCounters';
 import { countOp } from '../opsCounters';
@@ -505,7 +506,11 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     log(`server error: ${errorName(err)}`);
     return reply.code(500).send({ error: 'Something went wrong on our side.' });
   });
-  app.setNotFoundHandler((_req, reply) => reply.code(404).send({ error: 'That page does not exist.' }));
+  // Hardening round 3 (rig T2 WEB-13): a token page that has no route on this server (/verify/... with PASSKEY_ENABLED off) gets the one
+  // shared dead-link page and its no-referrer headers (server/deadLink.ts), never raw JSON.
+  app.setNotFoundHandler((req, reply) => (req.method === 'GET' && /^\/(?:verify|link|pay|billing|s)\//.test(req.url)
+    ? sendDeadLink(reply, pagesBase)
+    : reply.code(404).send({ error: 'That page does not exist.' })));
 
   // ---- pages and assets ---------------------------------------------------
   if (existsSync(webDir)) {

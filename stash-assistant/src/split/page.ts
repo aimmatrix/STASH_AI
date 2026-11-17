@@ -140,7 +140,7 @@ const DONE_TICK = `<div class="done-mark" aria-hidden="true"><span class="done-h
 export function shell(pageTitle: string, body: string): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="same-origin">
+<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
 <title>${esc(pageTitle)}</title><link rel="stylesheet" href="/assets/split.css"></head>
 <body><main class="split"><header class="brand"><span class="brand-mark" aria-hidden="true"></span>Stash</header>${body}<p class="safety">${ICON.shield}<span>${esc(SAFETY_LINE)}</span></p></main>

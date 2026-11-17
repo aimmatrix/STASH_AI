@@ -227,10 +227,10 @@ describe('the request page: what it shows', () => {
       const r = await app.inject({ method: 'GET', url });
       expect(r.headers['x-robots-tag']).toBe('noindex, nofollow');
       expect(r.headers['cache-control']).toBe('no-store');
-      // A native form POST needs its own Origin; external pay links still get no referrer.
-      expect(r.headers['referrer-policy']).toBe('same-origin');
-      expect(r.body).toContain('<meta name="referrer" content="same-origin">');
-      expect(r.body).not.toContain('content="no-referrer"');
+      // Hardening round 3 (rig T2 SECPAGE-4) changed these lines: the token never leaves in a Referer, not even to our own origin.
+      expect(r.headers['referrer-policy']).toBe('no-referrer');
+      expect(r.body).toContain('<meta name="referrer" content="no-referrer">');
+      expect(r.body).not.toContain('content="same-origin"');
       expect(String(r.headers['content-security-policy'])).toContain("script-src 'self'");
       expect(String(r.headers['content-security-policy'])).toContain("frame-ancestors 'none'");
       expect(r.body).toContain('<meta name="robots" content="noindex,nofollow">');
@@ -294,6 +294,25 @@ describe('the request page: a link that does not work says nothing about anyone'
     store.put(s);
     const r = await tap(app, sp.token, 'STASH-AB2C');
     expect(r.statusCode).toBe(404);
+    expect(store.require('u_sam').splits![0].people[0].status).toBe('open');
+  });
+});
+
+describe('"I\'ve paid" from a no-referrer page (hardening round 3, rig T2 SECPAGE-4)', () => {
+  it('Origin: null with Sec-Fetch-Site: same-origin (the real form on a no-referrer page) is taken', async () => {
+    const { app, store } = await boot(ON);
+    const s = owner({ payee: GB_PAYEE });
+    store.put(s);
+    const r = await tap(app, s.splits![0].token, 'STASH-AB2C', { headers: { origin: 'null', 'sec-fetch-site': 'same-origin' } });
+    expect(r.statusCode).toBe(303);
+    expect(store.require('u_sam').splits![0].people[0].status).toBe('claimed');
+  });
+  it.each([[{ origin: 'null' }], [{ origin: 'null', 'sec-fetch-site': 'cross-site' }], [{ origin: 'https://evil.example', 'sec-fetch-site': 'same-origin' }]])('%o is refused', async (headers) => {
+    const { app, store } = await boot(ON);
+    const s = owner({ payee: GB_PAYEE });
+    store.put(s);
+    const r = await tap(app, s.splits![0].token, 'STASH-AB2C', { headers });
+    expect(r.statusCode).toBe(403);
     expect(store.require('u_sam').splits![0].people[0].status).toBe('open');
   });
 });
