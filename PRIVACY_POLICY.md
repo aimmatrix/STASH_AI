@@ -244,6 +244,7 @@ Stash Assistant is our money helper that you talk to on WhatsApp or iMessage. Th
 - **Your bank data, if you link a bank.** TrueLayer or Plaid, regulated open banking providers, read your balances and payments for us with your consent. Your consent lasts up to 90 days, and you renew it yourself. We also keep the last 3 or 4 digits of each account you link (never the full account number), so a move to your own account is not counted as spending.
 - **Payee details, if you send money from the chat.** The name, sort code and account number of a person you pay, so the next payment to them is quicker.
 - **The words of a shopping search**, if you ask us to find something or check a price.
+- **The country you live in**, so we search shops there. Until you tell us, we assume it from your bank, and we ask you once to check.
 - **Photos, only if you send them**, for example a photo of a receipt.
 - **Things you ask us to remember**, such as a plan, money you owe a friend, or how a friend can pay you back for a split.
 
@@ -253,7 +254,7 @@ Stash Assistant is our money helper that you talk to on WhatsApp or iMessage. Th
 
 **Sending money.** If you ask Stash to send money ("send £20 to Jay"), we ask for the payee's name, sort code and account number and read the payment back to you. Only after you reply YES do we pass the payee's details, the amount and a reference to Plaid, with your name and phone number, which Plaid needs to set up a payment in your name. Plaid then shows you the payment, and you approve it yourself in your bank's app or website. Stash never moves money without your approval at your bank, never holds your money, and never sees your bank login. We keep each payee's details encrypted, and show only the last 4 digits of their account in our messages. We never send them to our AI model provider. We keep a record of each payment you set up (the amount, the day and whether it went through) in your own record.
 
-**Shopping searches.** We send Parallel only the item words, a price range you typed, the shop and your country. We never send your phone number, your bank data or who you are. Before a search is sent, we remove phone numbers, email addresses and account numbers, and we remove names where we can.
+**Shopping searches.** We send Parallel only the item words, a price range you typed, the shop and your country (the country you live in, or until you tell us, the country your bank is in). We never send your phone number, your bank data or who you are. Before a search is sent, we remove phone numbers, email addresses and account numbers, and we remove names where we can.
 
 **Our AI model provider.** Our AI model provider is xAI. Our software can also work with other providers, but we would update this notice before switching to any of them.
 
@@ -276,6 +277,7 @@ We have data processing agreements with xAI, Twilio and LoopMessage. Parallel, T
 - **Your record** (your messages, spending, receipts and the things you asked us to remember): until you say DELETE MY DATA.
 - **Things you ask us to forget:** deleted, not hidden.
 - **Payee details and payment records:** in your record until DELETE MY DATA.
+- **The country you live in:** in your record until you change it ("I live in Canada") or say DELETE MY DATA. We use it only to choose where to search. It does not change your bank, your currency or your price.
 - **Splits and money-owed notes:** a split, with your friends' names and amounts, stays in your record until DELETE MY DATA. A split's payment page works for up to 60 days. A closed money-owed note stays until you say "forget everything" or DELETE MY DATA.
 - **Prices found by a search**, if we ever store them: deleted once they are more than 30 days old.
 - **Encrypted backups:** deleted after 30 days.
