@@ -110,10 +110,10 @@ export function refused(why: PayeeRefusal, country: CountryCode): string {
     case 'link_host': return `I can only use a pay link from ${PAY_LINK_NAMES}, so I haven't saved that.`;
     case 'link_https': return 'A pay link has to start with https, so I haven\'t saved that.';
     case 'link_naira': return NAIRA_LINK;
-    case 'sort_code': return "That sort code doesn't look right. It's 6 digits, like 12-34-56.";
+    case 'sort_code': return "That sort code doesn't look right. UK sort codes are 6 digits, like 12-34-56. Can you check it?";
     case 'sort_code_same': return "That sort code isn't a real one: no bank uses one digit six times. Check it and send it again.";
-    case 'account_number': return "That account number doesn't look right. It's 8 digits.";
-    case 'nuban': return "That account number doesn't look right. It's 10 digits.";
+    case 'account_number': return "That account number doesn't look right. UK account numbers are 8 digits. Can you check it?";
+    case 'nuban': return "That account number doesn't look right. Nigerian account numbers are 10 digits. Can you check it?";
     case 'name': return 'I also need the name on the account. Send them again with the name.';
     case 'bank_name': return 'Which bank is it? Send the bank, account number and name together.';
     case 'unclear': return `I couldn't read those. ${allTogether(country)}`;

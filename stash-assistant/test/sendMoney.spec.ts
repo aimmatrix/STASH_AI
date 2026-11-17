@@ -469,7 +469,7 @@ describe('payee details stay private', () => {
   it('a bad sort code is refused in one line and nothing is kept', async () => {
     const w = await world();
     await w.say('send £20 to Jay');
-    expect(await w.say(`40-47 ${ACCOUNT} Jay Smith`)).toBe("That sort code doesn't look right. It's 6 digits, like 12-34-56.");
+    expect(await w.say(`40-47 ${ACCOUNT} Jay Smith`)).toBe("That sort code doesn't look right. UK sort codes are 6 digits, like 12-34-56. Can you check it?");
     expect(JSON.stringify(w.s())).not.toContain(ACCOUNT);
   });
 

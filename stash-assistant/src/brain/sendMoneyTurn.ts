@@ -124,6 +124,17 @@ const LEAD = String.raw`^(?:please\s+|can you\s+|could you\s+)?(?:send|transfer|
 const AMOUNT_FIRST = new RegExp(`${LEAD}${AMOUNT}\\s+to\\s+${NAME}${REASON}$`, 'iu');
 /** "pay Jay £20", "pay Jay back £15", "pay Jay £15 back (for dinner)". */
 const NAME_FIRST = new RegExp(`${LEAD}${NAME}\\s+(?:back\\s+)?${AMOUNT}(?:\\s+back)?${REASON}$`, 'iu');
+/**
+ * Live test, 17 Nov 2026: "Jay test send £3" (the name, then the verb) was logged as spending "on jay test send". The name leads, then
+ * "send" or "transfer" (never "pay": "Jay pay £3" can mean Jay pays), then the amount. Lead words that are not a name are NOT_LEAD.
+ */
+const NAME_LEAD = new RegExp(`^${NAME},?\\s+(?:please\\s+)?(?:send|transfer)\\s+(?:them\\s+|him\\s+|her\\s+)?${AMOUNT}${REASON}$`, 'iu');
+/** Words that start "… send £3" without being a name ("just send £3", "ok send £3", "can you send £3"). */
+const NOT_LEAD = new Set([
+  'i', 'we', 'just', 'then', 'ok', 'okay', 'k', 'yes', 'yeah', 'yep', 'no', 'nah', 'so', 'also', 'and', 'but', 'now', 'can', 'could', 'would',
+  'will', 'u', 'hey', 'hi', 'hello', 'stash', 'dont', "don't", 'never', 'did', 'didnt', "didn't", 'pls', 'plz', 'please', 'go', 'right', 'sure',
+  'lets', "let's", 'cool', 'fine', 'great', 'actually', 'instead', 'again', 'still', 'only',
+]);
 
 /**
  * Words that are not a person: their own accounts and cards, bills, a bank, a pronoun. A name holding one is never taken (FAIL-SAFE:
@@ -187,9 +198,11 @@ export function readSendSentence(raw: string): SendSentence | null {
   if (!s || s.length > 120) return null;
   const a = AMOUNT_FIRST.exec(s);
   const b = a ? null : NAME_FIRST.exec(s);
-  const [amountTok, nameTok, reasonTok] = a ? [a[1], a[2], a[3]] : b ? [b[2], b[1], b[3]] : [];
+  const l = a || b ? null : NAME_LEAD.exec(s);
+  const [amountTok, nameTok, reasonTok] = a ? [a[1], a[2], a[3]] : b ? [b[2], b[1], b[3]] : l ? [l[2], l[1], l[3]] : [];
   if (!amountTok || !nameTok) return null;
   const words = nameTok.split(/\s+/);
+  if (l && words.some((w) => NOT_LEAD.has(w.toLowerCase()))) return null;
   if (words.some((w) => NOT_A_PERSON.has(w.toLowerCase()))) return null;
   const amount = amountFrom(amountTok);
   if (!amount) return null;
@@ -478,7 +491,9 @@ export async function sendMoneyTurn(state: UserState, raw: string, c: SendMoneyC
   // "my payees": answered whatever flow is open, which stays as it was (so "Which Muhammad Usman?" can still be answered after it).
   if (LIST_PAYEES.test(normaliseText(raw))) { await listPayees(state, c); return true; }
   if (await removeTurn(state, raw, c)) return true;
-  if (flow) return flowTurn(state, flow, raw, c);
+  // A flow that did not take the text has ended (flowTurn returns false only after dropping it): the text is read fresh below, so
+  // "send £3 to Jay" after a refused account number is a new send, not passed on to be read as something else (live test, 17 Nov).
+  if (flow && await flowTurn(state, flow, raw, c)) return true;
   // SEND_LATER_ENABLED=1: "send £20 to Jay tomorrow at 11am": the time is read off (brain/sendWhen.ts) and the rest read as a send.
   const when = sendLaterOn() ? readWhen(raw, c.now, timeZoneFor(state.profile), (rest) => !!readSendSentence(asSend(rest))) : null;
   if (when === 'past') { await c.say('reply', later.PAST); return true; }
