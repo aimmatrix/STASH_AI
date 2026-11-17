@@ -79,7 +79,8 @@ describe('A6: money distress without self-harm', () => {
       expect(out).toEqual([DEBT_HELP_REPLY.GB]);
       expect(out[0]).toContain('StepChange');
       expect(out[0]).toContain('National Debtline');
-      expect(out[0]).not.toMatch(/\d/); // no phone numbers, no figures
+      // Hardening round 4 (rig R3-T5 SEC-9) changed this: the two verified free numbers, and no other figure.
+      expect(out[0].replace('0800 138 1111', '').replace('0808 808 4000', '')).not.toMatch(/\d/);
     });
 });
 
