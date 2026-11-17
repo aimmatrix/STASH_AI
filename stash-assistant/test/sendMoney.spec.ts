@@ -139,6 +139,8 @@ async function sendJay(w: World, words = 'send £20 to Jay for dinner'): Promise
 
 const EIGHT_DIGITS = /(?<!\d)\d{8}(?!\d)/;
 /** Hardening B1: the reply that saves a new person to pay ends with this line, whatever PASSKEY_ENABLED is. */
+/** Hardening B5 (UX-13): the approval message's second line. */
+const UNTIL = '\nNothing is sent until you approve it there.';
 const notice = (name = 'Jay'): string => `\nI've saved ${name} as someone you can pay. Not you? Reply NOT ME.`;
 
 // ===========================================================================
@@ -215,7 +217,7 @@ describe('the happy path', () => {
     expect(await w.say(DETAILS)).toBe(readBack('£20', ' for dinner'));
     // Nothing is created at Plaid before the yes.
     expect(w.paths()).toEqual([]);
-    expect(await w.say('YES')).toBe(`Tap to approve the £20 to Jay in your bank: ${LINK_URL}${notice()}`);
+    expect(await w.say('YES')).toBe(`Tap to approve the £20 to Jay in your bank: ${LINK_URL}${UNTIL}${notice()}`);
     expect(w.paths().slice(0, 5)).toEqual(['/payment_initiation/recipient/create', '/user/create', '/user/update', '/payment_initiation/payment/create', '/link/token/create']);
     await w.flush();
     expect(w.paths().slice(5).every((p) => p === '/payment_initiation/payment/get')).toBe(true);
@@ -249,7 +251,7 @@ describe('the happy path', () => {
     const w = await world();
     await sendJay(w);
     expect(await w.say('pay Jay £15')).toBe(readBackSaved('£15'));
-    expect(await w.say('yes')).toBe(`Tap to approve the £15 to Jay in your bank: ${LINK_URL}`);
+    expect(await w.say('yes')).toBe(`Tap to approve the £15 to Jay in your bank: ${LINK_URL}${UNTIL}`);
     await w.flush();
     expect(w.paths('/payment_initiation/recipient/create')).toHaveLength(1);
     expect(w.paths('/payment_initiation/payment/create')).toHaveLength(2);
@@ -318,7 +320,8 @@ describe('cancel and anything but a yes', () => {
     expect(w.paths()).toEqual([]);
   });
 
-  for (const answer of ['no', 'cancel', 'maybe later', 'yes but £10', 'ok']) {
+  // Hardening B5 (UX-7): "ok" moved out of this list: a near-yes now asks once for a plain YES (test/hardenB5PendingWords.spec.ts).
+  for (const answer of ['no', 'cancel', 'maybe later', 'yes but £10']) {
     it(`"${answer}" at the read-back cancels with one line and creates nothing`, async () => {
       const w = await world();
       await w.say('send £20 to Jay');
@@ -529,7 +532,7 @@ describe('one name, more than one account', () => {
   async function threeAccounts(w: World): Promise<void> {
     expect(await w.say('send £20 to Muhammad Usman')).toBe(ASK_MU);
     expect(await w.say(MU_CHASE)).toBe(backNew('£20', 'Chase', '60-84-07', '5678'));
-    expect(await w.say('YES')).toBe(`Tap to approve the £20 to Muhammad Usman in your bank: ${LINK_URL}${notice('Muhammad Usman')}`);
+    expect(await w.say('YES')).toBe(`Tap to approve the £20 to Muhammad Usman in your bank: ${LINK_URL}${UNTIL}${notice('Muhammad Usman')}`);
     expect(await w.say('send £10 to Muhammad Usman')).toBe(back('£10', 'Chase account ending 5678') + OTHER);
     expect(await w.say(MU_MONZO)).toBe(backNew('£10', 'Monzo', '04-00-04', '4321'));
     expect(await w.say('yes')).toContain('Tap to approve the £10 to Muhammad Usman');
@@ -566,7 +569,7 @@ describe('one name, more than one account', () => {
     // The chosen account is the one paid, with its own recipient, and no new recipient is made.
     expect(await w.say('send £8 to Muhammad Usman')).toBe(WHICH);
     await w.say('2');
-    expect(await w.say('YES')).toBe(`Tap to approve the £8 to Muhammad Usman in your bank: ${LINK_URL}`);
+    expect(await w.say('YES')).toBe(`Tap to approve the £8 to Muhammad Usman in your bank: ${LINK_URL}${UNTIL}`);
     expect(w.paths('/payment_initiation/recipient/create')).toHaveLength(3);
     expect(w.paths('/payment_initiation/payment/create')).toHaveLength(4);
   });

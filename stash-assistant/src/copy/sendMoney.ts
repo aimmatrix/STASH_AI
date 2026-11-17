@@ -81,8 +81,21 @@ export const NO_PAYEES = 'You haven\'t saved anyone to pay yet. Try "send £20 t
 
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
+/** Hardening B5 (UX-13): the second line of the approval message. */
+export const NOTHING_UNTIL_APPROVED = 'Nothing is sent until you approve it there.';
+
 export function approve(amount: string, name: string, url: string): string {
-  return `Tap to approve the ${amount} to ${name} in your bank: ${url}`;
+  return `Tap to approve the ${amount} to ${name} in your bank: ${url}\n${NOTHING_UNTIL_APPROVED}`;
+}
+
+/** Hardening B5 (UX-7): a near-yes ("ok", "sure") at the read-back: asked once for a plain YES, the amount and payee stated again. */
+export function plainYes(amount: string, who: string, last4: string): string {
+  return `To send it I need a plain YES. Reply YES to send ${amount} to ${who} (account ending ${last4}), or CANCEL.`;
+}
+
+/** Hardening B5 (UX-7): a second answer that was not YES ends the read-back. */
+export function cancelledReadAsNo(amount: string, name: string): string {
+  return `OK, nothing sent. Say "send ${amount} to ${name}" to start again.`;
 }
 
 /** What the thread keeps in place of the approval link (it is the person's own one-time link, never a model's business). */

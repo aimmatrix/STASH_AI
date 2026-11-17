@@ -44,7 +44,7 @@ describe('B1: NOT ME as a rule, PASSKEY_ENABLED off', () => {
   });
 
   it('a payment already handed to the bank stays as it is, and the reply says nothing moves without approval', async () => {
-    const w = await world({ statuses: ['PAYMENT_STATUS_INPUT_NEEDED'] });
+    const w = await world({ statuses: ['PAYMENT_STATUS_INPUT_NEEDED'], sleep: () => new Promise<void>(() => {}) });
     await w.say('send £20 to Jay');
     await w.say(DETAILS);
     await w.say('YES'); // not flushed: the payment is still pending

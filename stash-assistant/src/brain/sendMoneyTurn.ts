@@ -18,6 +18,9 @@
 //        -> then in the background, every 15 s for up to 10 minutes, ONE message: "Sent: £20 to Jay." / "That payment to Jay didn't go
 //           through. Nothing was sent." / (no answer either way) "I haven't seen the £20 to Jay go through yet. …"
 //   anything else at the read-back, "cancel" or "no" at any step -> "OK, nothing sent." and the flow is gone.
+//   (hardening B5, UX-7: "ok", "sure", "go ahead" at the read-back ask once for a plain YES; a second answer that is not YES ends it.
+//   UX-6: after the YES, while the payment is pending, "cancel", "don't send it", "stop it" get "I can't pull the link back, but nothing
+//   leaves your account unless you approve it in your bank." from brain/stop.ts, before billing or the opt-out read them.)
 // STOP and "delete my data" are answered before this (router.ts handleInbound, brain/stop.ts): STOP clears the flow; a deleted or
 // stopped person's background check ends without a word.
 //
@@ -394,6 +397,27 @@ const CANCEL = /^(?:no|n|nope|nah|no thanks|no thank you|cancel|cancel it|cancel
 /** Only a bare yes sends: no "ok", no "sure", no "yes but…". */
 const YES = /^(?:yes|y|yeah|yea|yep|yup|yes please|yes send it|send it)$/;
 /**
+ * Hardening B5 (UX-7): words that most likely mean yes but are not a plain one. At the read-back they keep it open ONCE and ask for a
+ * plain YES (never read as one: the strict YES above stays the only way to send).
+ */
+const NEAR_YES = /^(?:ok|okay|k|kk|okey|sure|sure thing|go ahead|go on|go for it|confirm|confirmed|do it|yes pls|yes plz|yess+|ok send it|okay send it|ok go|approve|approved|alright|all right|fine|please do|yep go ahead|ye)$/;
+/**
+ * Hardening B5 (UX-6): while a payment is pending (pendingSend), these whole messages (brain/stop.ts plain(): lower case, no apostrophes
+ * or punctuation) get the truth instead of the billing reply or the opt-out. A bare "stop" is NOT here: it stays the carrier opt-out.
+ */
+const PENDING_CANCEL = /^(?:please |pls )?(?:cancel(?: it| that| this| the payment| my payment| payment| the transfer| the send| the money)?|stop it|stop that|stop the payment|stop payment|stop the transfer|dont send(?: it| that| the money)?|do not send(?: it| that)?|dont pay(?: it| them| him| her)?|undo(?: it| that| the payment)?|i changed my mind|ive changed my mind)(?: please| pls| now)?$/;
+
+/**
+ * Hardening B5 (UX-6): the reply to "cancel", "don't send it", "stop it" while a payment is pending and no send question is open (brain/
+ * stop.ts handleOptOut asks this FIRST, before STOP and billing read the text). `plainText` is brain/stop.ts plain(raw). Null: not ours.
+ * Never for a stopped person or one answering "Reply DELETE to confirm" (their "cancel" keeps their data).
+ */
+export function pendingCancelReply(state: UserState, plainText: string, now: Date): string | null {
+  if (!sendMoneyOn() || state.profile.stopped || state.flags.deleteAskedAt || state.flow?.type === 'send_money') return null;
+  if (!PENDING_CANCEL.test(plainText) || !pendingSend(state, now)) return null;
+  return copy.PENDING_NOTHING_MOVES;
+}
+/**
  * Hardening B2 (DAT-2): "remove Jay", "forget Jay", "delete payee Jay", "remove Jay from my payees" (normaliseText). Group 1: the payee
  * word ("delete payee Jay"); group 2: the name; group 3: "from my payees". Without a payee word it is taken only for a saved name.
  */
@@ -523,8 +547,14 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
       if (draft.remove) return removeAnswer(state, draft, t, c);
       // A saved account read back: details instead of the YES are a different account under the same name (owner, 17 Nov).
       if (draft.payeeId && detailsLike(raw)) return takeDetails(state, flow, anotherAccount(draft), raw, c);
-      // Only a bare yes sends; anything else (no, cancel, "ok", "yes but £10", another question) cancels with one line.
-      if (!YES.test(t)) return cancel(state, c);
+      // Only a bare yes sends. Hardening B5 (UX-7): a near-yes ("ok", "sure") the first time keeps the read-back and asks for a plain YES;
+      // any later answer that is not YES ends it with a line that says nothing was sent. Anything else (no, cancel, "yes but £10", another
+      // question) cancels with one line, as before.
+      if (!YES.test(t)) {
+        if ((flow.attempts ?? 0) > 0) return cancel(state, c, copy.cancelledReadAsNo(pounds(draft.amountMinor), draft.name));
+        if (NEAR_YES.test(t)) return askPlainYes(state, flow, draft, c);
+        return cancel(state, c);
+      }
       state.flow = undefined; // before anything at Plaid: a second YES can never set up a second payment
       return execute(state, draft, c);
     case 'pick': {
@@ -543,6 +573,22 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
       return readBack(state, { ...rest, payeeId: pick.id }, shownOf(pick.payee), c);
     }
   }
+}
+
+/** Hardening B5 (UX-7): "To send it I need a plain YES…", the amount and payee stated again; the thread keeps the nickname. */
+async function askPlainYes(state: UserState, flow: Flow, draft: Draft, c: SendMoneyCtx): Promise<boolean> {
+  const saved = draft.payeeId ? (state.sendPayees ?? []).find((e) => e.id === draft.payeeId) : undefined;
+  const fromSaved = saved ? open<Payee>(c.deps, c.userId, saved.sealed) : null;
+  const who = fromSaved?.holderName ?? draft.holderName;
+  const account = fromSaved?.accountNumber ?? draft.accountNumber;
+  if (!who || !account) return cancel(state, c, copy.COULD_NOT); // FAIL-SAFE: nothing readable to read back
+  flow.attempts = 1;
+  flow.at = c.now.toISOString();
+  const amount = pounds(draft.amountMinor);
+  const full = copy.plainYes(amount, who, account.slice(-4));
+  maskInThread(c.userId, full, copy.plainYes(amount, draft.name, account.slice(-4)));
+  try { await c.say('question', full); } finally { clearThreadMask(c.userId); }
+  return true;
 }
 
 /** The same name, amount and reason, for a different account the person is about to type. */

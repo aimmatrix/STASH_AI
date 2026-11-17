@@ -35,6 +35,7 @@ import { disconnectStopped, disconnectedByStop, readableBanks, stopBankOn } from
 import { ON_DEMAND_WAIT_MS, syncBank } from '../bank/sync';
 import { banksTurn } from './banksTurn';
 import { relinkUrl } from './linking';
+import { pendingCancelReply } from './sendMoneyTurn';
 
 /** How long after "delete my data" a DELETE still counts. After it the request is gone and a bare DELETE is just a word. */
 export const DELETE_CONFIRM_WINDOW_MS = 10 * 60 * 1000;
@@ -132,6 +133,11 @@ export async function handleOptOut(deps: Deps, state: UserState, raw: string): P
   const done = (): OptOutResult => ({ handled: true, sent });
   const t = plain(raw);
   const now = deps.clock.now();
+
+  // Hardening B5 (UX-6, SEND_MONEY_ENABLED=1 only): "cancel", "don't send it", "stop it" while a payment waits for the person's approval
+  // get the truth (nothing moves unless they approve it at their bank), never the billing reply or the opt-out. A bare "stop" is not one.
+  const pendingLine = pendingCancelReply(state, t, now);
+  if (pendingLine) { sent.push(await deps.send(userId, 'reply', pendingLine)); return done(); }
 
   // 1. STOP, from any state. Pending numbers, mid-link, mid-question, paused, trial, paid, unpaid: all the same.
   if (STOP_RE.test(t)) {

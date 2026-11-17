@@ -499,7 +499,7 @@ describe('logs, models: a payee\'s holder name typed on its own never stays wher
 describe('a payee saved by whoever holds the phone: notice, NOT ME, lookalike names (both switches on)', () => {
   const BOTH = { PASSKEY_ENABLED: '1' };
   const askFor = (name: string) => `What's ${name}'s sort code, account number and the name on their account?`;
-  const approveLine = (amount: string, name: string) => `Tap to approve the ${amount} to ${name} in your bank: ${LINK_URL}`;
+  const approveLine = (amount: string, name: string) => `Tap to approve the ${amount} to ${name} in your bank: ${LINK_URL}\nNothing is sent until you approve it there.`; // + hardening B5 (UX-13)
   const yes = async (w: World): Promise<string[]> => (await handleInbound(w.deps, { userId: w.userId, text: 'YES', channel: 'simulator' })).map((m) => m.text);
   /** A send to a new name, from the sentence to the background check's end. */
   async function sendNew(w: World, name: string, amount = '£20'): Promise<string[]> {
