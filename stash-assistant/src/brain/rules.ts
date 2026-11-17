@@ -356,7 +356,7 @@ const DETAIL_ITEM_WORDS = new Set([
   'no', 'sort', 'code', 'sortcode', 'nuban', 'iban', 'bank', 'details', 'detail', 'is', 'and', 'pin', 'long',
 ]);
 /** A card or bank detail named in the message: "card ends 4821", "card ending in 4821", "sort code", "account number", "NUBAN". */
-const DETAIL_PHRASE = /(?:card (?:ends?|ending|number|no)|sort ?code|account (?:number|no)|acc(?:ount)? no|nuban|iban|bank details)/;
+const DETAIL_PHRASE = /\b(?:card (?:ends?|ending|number|no)|sort ?code|account (?:number|no)|acc(?:ount)? no|nuban|iban|bank details)\b/;
 
 /**
  * Run 7 tester (cosmetic): an afford "item" that is only card or account words ("my card ends"), or any item in a message naming a
