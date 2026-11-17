@@ -201,6 +201,30 @@ describe('with a model: the question read comes first, and costs one call', () =
     expect(llm.classifyCalls).toHaveLength(1);
   });
 
+  it('"is that bad" with the model\'s answer refused or missing: the code judges it, never "not sure what you mean"', async () => {
+    const llm = new FakeLlm({ classify: read('facts'), reply: null });
+    const w = await person(llm);
+    await w.ask('spent 4.50 on a coffee');
+    const out = await w.ask('is that bad');
+    expect(out).toMatch(/^\*(?:No, you're fine:|A bit:|It's not great:)\*/);
+    expect(out).toMatch(/£4\.50 spent today/);
+  });
+
+  it('"how are my savings goals doing": goals, plural, is every goal even when the model picks one', async () => {
+    const llm = new FakeLlm({ classify: read('command', 'how is my Italy holiday goal doing'), reply: null });
+    const w = await person(llm);
+    expect(await w.ask('how r my savings goals looking rn?')).toMatch(/^Your goals:/);
+  });
+
+  it('a read of "other" (not a money question) leaves the text to the classifier, which may still name a command', async () => {
+    let n = 0;
+    const llm = new FakeLlm({ classify: () => (n++ === 0 ? read('other') : read('command', 'what do you remember about me', 0.9)), reply: null });
+    const w = await person(llm);
+    const out = await w.ask('what do u know about me?');
+    expect(llm.classifyCalls).toHaveLength(2);
+    expect(out).not.toMatch(/Did you mean/);
+  });
+
   it('"can u explain that a bit more" keeps "more detail" and asks the model to explain, never re-runs the same answer', async () => {
     const llm = new FakeLlm({ classify: read('facts'), reply: (t: string) => (/explain/.test(t) ? 'The £230 is your money in less bills and a cushion.' : 'You are fine this week.') });
     const w = await person(llm);

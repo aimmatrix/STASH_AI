@@ -107,7 +107,7 @@ import { privateQuestion } from '../copy/security';
 import { asParagraphs, billsMonthReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { accountsAsk, accountsReply } from './balanceTurn';
-import { correctionShape, followUpShape, plainForCode, questionShape, rulesOwnQuestion } from './askRead';
+import { correctionShape, followUpShape, goalsNamedIn, plainForCode, questionShape, rulesOwnQuestion } from './askRead';
 import { accountCompareReply, codeAnswer, gotLead } from './askAnswers';
 import * as askCopy from '../copy/ask';
 import { sandboxTransfersTurn } from './sandboxTransfers';
@@ -634,7 +634,8 @@ async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOption
   }
   // Conversation push (tester D: "no, this month" got the same weekly answer again): to a follow-up or a correction, the turn's first
   // message is never Stash's last message again word for word; it says plainly there is nothing more to add.
-  if (c.noRepeat && c.sent.length === 0 && kind === 'reply' && sameAsLastSent(c.state, text)) text = askCopy.NOTHING_MORE;
+  // (Only an answer with a figure: "I'm not sure what you mean" said twice is not "nothing has changed".)
+  if (c.noRepeat && c.sent.length === 0 && kind === 'reply' && /[£₦$€]\s?\d/.test(text) && sameAsLastSent(c.state, text)) text = askCopy.NOTHING_MORE;
   // Run 8, question 128: the photo line rides on the first message of the turn (never a message of its own beside a reply).
   const note = c.photoNote;
   if (note) c.photoNote = undefined;
@@ -1229,7 +1230,8 @@ async function route(c: Ctx, raw: string): Promise<void> {
   const plainAsk = !c.images && plainForCode(raw);
   if (plainAsk && (await askedAnswerTurn(c, raw, snap))) return;
   if (!c.images && (await questionTurn(c, raw, rr, snap, !!waiting || !!open))) return;
-  if (!c.images && !plainAsk && (await askedAnswerTurn(c, raw, snap))) return;
+  // (After the model: whatever it gave was not usable, so the code's own judgement of "is that bad?" may answer too.)
+  if (!c.images && !plainAsk && (await askedAnswerTurn(c, raw, snap, { modelTried: !!c.classified || c.openTried === raw }))) return;
 
   // 4-balance. BALANCE_ENABLED=1 only: "what's my balance", "how much is in my account", a bare "balance" get each linked account's
   //     balance as the bank last gave it (bank/balances.ts), from stored figures, no model. A sentence with a figure ("my balance is
@@ -1679,7 +1681,8 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
       // Owner phone test, 17 Nov 2026: the names of their banks and accounts (no figure), so "my Chase" can be read; never in private mode.
       if (!ctx.ai?.privateMode) ctx.ai = { ...(ctx.ai ?? {}), accountNames: accountNamesOf(state) };
       // (Conversation push: a question questionTurn already had read is not sent to the model again; its read is used here.)
-      const result = c.classified !== undefined ? c.classified : await deps.llm.classify(userTextForModel(raw, ctx), ctx);
+      // (Not when the read said "other", not a money question: the classifier, which knows the intents, reads it as before.)
+      const result = c.classified !== undefined && !c.classified?.other ? c.classified : await deps.llm.classify(userTextForModel(raw, ctx), ctx);
       // Owner phone test, 17 Nov 2026 (brain/commands.ts): "they meant this" from Stash's own catalogue, run through the rules once.
       // Review fix (17 Nov 2026, findings 4 and 5): only a 'show' command runs on the model's word, and only for a text that carries
       // nothing else (no amount, no request the rules read, no second request); anything else is at most offered ("Did you mean…?").
@@ -1889,7 +1892,9 @@ async function questionTurn(c: Ctx, raw: string, rr: Rules, snap: Snapshot, wait
   if (!read) return false;
   if (read.command) {
     c.questionRead = 'command';
-    const sentence = checkCommand(read.command, raw, state);
+    let sentence = checkCommand(read.command, raw, state);
+    // ("how are my savings goals doing": goals, plural, naming none, is every goal, never one the model picked.)
+    if (sentence && /^(?:how is my .+ goal doing|is my .+ goal on track)$/.test(sentence) && /\bgoals\b/.test(normaliseText(raw)) && goalsNamedIn(raw, state.goals).length === 0) sentence = 'show my goals';
     // (An 'offer' command, a change, is never run from here: dispatch offers it in "Did you mean…?" exactly as before.)
     if (sentence && commandRun(sentence) === 'offer') return false;
     if (sentence && read.confidence >= COMMAND_MAYBE && (await runCommand(c, sentence))) return true;
@@ -1910,10 +1915,10 @@ function goalCancelAsked(raw: string): boolean {
  * Conversation push: the code answers for what a question names (brain/askAnswers.ts), each leading with exactly what was asked. The
  * catalogue's new sentences land here, and so does a question no model read. Reads only; false when none fits.
  */
-async function askedAnswerTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
+async function askedAnswerTurn(c: Ctx, raw: string, snap: Snapshot, o: { modelTried?: boolean } = {}): Promise<boolean> {
   const { state } = c;
   if (state.flow || hasBankDetails(raw)) return false;
-  const withModel = !!c.deps.llm && !c.screened;
+  const withModel = !!c.deps.llm && !c.screened && !o.modelTried;
   // (The bank is read again on demand, currentSnapshot, only once a code answer fits: never for a text this step does not answer.)
   if (codeAnswer(raw, state, snap, c.now, withModel)) {
     const now = await currentSnapshot(c, snap);

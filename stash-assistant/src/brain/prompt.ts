@@ -528,11 +528,11 @@ export const QUESTION_PROMPT = [
     + ' {goal} a whole name from goalNames, {account} a name from accountNames (or savings, current account, credit card), {category} the kind of spending in their words (food, eating out, groceries, transport, shopping, going out, drinks, subscriptions, health),'
     + ' {period} one of today, yesterday, this week, last week, this month, last month.',
   '{"answer": "facts", "confidence": 0 to 1} when no COMMANDS sentence answers exactly that: another period or a mix of periods, why / how come / should I / what can I do / is that bad or ok, a comparison, money in against spending, a judgement, an explanation of Stash\'s last answer, or a command that would answer only part of it. Stash then answers from their figures.',
-  '{"answer": "other", "confidence": 0 to 1} when it is not a question about their money or about Stash: thanks, small talk, a spend or payment to log, something to change, or a reply to a question Stash asked.',
+  '{"answer": "other", "confidence": 0 to 1} when it does not ask about their money: thanks, small talk, a spend or payment to log, something to change, a reply to a question Stash asked, taking something back ("never mind, leave it"), or a question about Stash itself (what it can do, what it remembers).',
   'Read the recent messages: a follow-up keeps the subject of the last question and answer and changes only what it names (after shopping this month, "and last week?" is shopping last week; after Chase\'s balances, "and plaid?" is the Plaid bank; after one goal, "the other one" is the other name in goalNames; after a pay day, "before then" means before that pay day).'
     + ' A correction ("no, this month", "I meant the Italy holiday goal") replaces what Stash got wrong in its last answer. A question about one goal is never "show my goals".'
     + ' When they name only a bank ("plaid", "chase"), {account} is that bank\'s name from accountNames (every account there), never one of its accounts. {category} is a kind of spending, never a shop or a person: a question about a shop ("at tesco") or a payee is facts.'
-    + ' Which account, goal or kind has more, less, the most or the least is facts.',
+    + ' Which account, goal or kind has more, less, the most or the least is facts. "my goals" (plural, none named) is "show my goals".',
   'COMMANDS:',
   QUESTION_COMMANDS_FOR_PROMPT,
   'Never invent anything. If you are not sure, answer facts with a low confidence.',

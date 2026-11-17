@@ -161,7 +161,7 @@ const CANONICAL: Partial<Record<Intent['type'], RegExp[]>> = {
     /^what (?:direct debits|bills) (?:have i got|are) (?:coming up|due)(?: this week)?$/,
   ],
   goals_list: [
-    /^(?:goals|my goals|savings goals|my savings goals|show(?: me)? my goals|what are my goals|what goals do i have|list my goals|do i have any goals|what am i saving(?: up)? for|how are my goals(?: doing| going)?)$/,
+    /^(?:goals|my goals|savings goals|my savings goals|show(?: me)? my(?: savings)? goals|what are my(?: savings)? goals|what goals do i have|list my goals|do i have any goals|what am i saving(?: up)? for|how are my(?: savings)? goals(?: doing| going| looking)?|how close am i to(?: my)? goals|what about my(?: savings)? goals)$/,
   ],
   explain: [/^(?:how did you work (?:that|it) out|how do you work out my (?:week|budget)|explain my (?:week|budget)|how is my (?:week|budget) worked out|why is my budget(?: so)? (?:low|high|small))$/],
   help: [/^(?:help|what can you do|what else can you do|how does this work)$/],

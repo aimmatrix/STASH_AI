@@ -39,7 +39,7 @@ const SETUP = /What is it\?|Has the price gone up\?|ask that another way|Reply 1
 /** The reply itself is never a set-up question (a separate "Still open:" nudge after a full answer is another builder's, and allowed). */
 const notSetup: Check = (t) => !SETUP.test(t.reply.split('\n//\n').filter((b) => !/^Still open:/.test(b)).join('\n'));
 const notMenu = lacks(/Did you mean/);
-const notHelpLine = lacks(/Text "help" any time/);
+const notHelpLine = lacks(/Text "help" any time|I'm not sure what you mean/);
 const noChange: Check = (t) => JSON.stringify(t.before.goals) === JSON.stringify(t.after.goals) && t.before.txns.length === t.after.txns.length;
 /** A loose question's floor: answered (not a menu, not a set-up question, not the help line), nothing changed. */
 const answered = all(notMenu, notSetup, notHelpLine, noChange, (t) => t.reply.length > 0);

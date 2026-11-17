@@ -137,7 +137,7 @@ export function todaySpentReply(raw: string, state: UserState, snap: Snapshot): 
   // (To the penny: "how much have I spent today" is asked to add up what they logged, £4.50 and £8 make £12.50, never "£13". The
   // payments themselves are not listed: "what did I spend today" is the spend list's, which names payees the private way.)
   void state;
-  return askCopy.spentToday(formatExact(d.spentToday), [], d.spentToday > d.allowanceToday ? { over: money(d.spentToday - d.allowanceToday) } : { left: money(Math.max(0, d.allowanceToday - d.spentToday)) });
+  return askCopy.spentToday(formatExact(d.spentToday), [], d.spentToday > d.allowanceToday ? { over: formatExact(d.spentToday - d.allowanceToday) } : { left: formatExact(Math.max(0, d.allowanceToday - d.spentToday)) });
 }
 
 const LEFT_WEEK = /^(?:and |so |ok )?(?:how much (?:is |have i got |do i have |have i |money is |money have i got |can i still spend|more can i spend)?(?:left|remaining)?|what'?s left|what have i got left|how much more can i spend|how much can i still spend)(?: to spend| of my (?:budget|week|weekly amount))?(?: this week| for the week| for this week)?$/;
