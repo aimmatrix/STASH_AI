@@ -184,8 +184,8 @@ export const FIND_MAX_PARALLEL_REQUESTS = SEARCH_SCOPES.length + MAX_LISTINGS_TO
 
 // ── A find in the chat waits longer (task 15.2, owner question 136, 12 Nov 2026) ──
 // The run 7 live check lost 9 of 12 product pages to the read limit. A find's answer already comes as a second message, so a find
-// (search/service.ts findOptions) runs with the three limits below. The defaults above stay for every other caller, and a grocery
-// lookup (grocery.ts) keeps OVERALL_DEADLINE_MS and FRESH_READ_TIMEOUT_MS exactly as before.
+// (search/service.ts findOptions) runs with the three limits below. The defaults above stay for every other caller; a grocery
+// lookup (grocery.ts) has its own two, below.
 
 /** Longest one product page read may take in a find (Parallel is told a second less). Still capped by the deadline. */
 export const FIND_PAGE_READ_TIMEOUT_MS = 25_000;
@@ -194,6 +194,15 @@ export const FIND_DEADLINE_MS = 40_000;
 /** With an offer in hand but not yet a choice, a find stops waiting here (OPTIONS_RESPONSE_MS for a find): long enough for a page
  *  picked a few seconds in to finish its 25 s read, and still inside FIND_DEADLINE_MS. */
 export const FIND_OPTIONS_RESPONSE_MS = 32_000;
+
+// ── A basket's grocery lookups wait longer too (17 Nov 2026) ──
+// The live check lost about half of Tesco's product page reads to the 5 s read limit (Parallel answered "timeout"; Aldi, Asda, Lidl,
+// Sainsbury's and Waitrose never did). A basket's prices already come as a second message, after the webhook, and its lines are
+// looked up side by side, so a basket waits once for the slowest line: grocery.ts groceryLookup runs with these two.
+/** Longest one grocery page read may take (Parallel is told a second less). Still capped by the deadline. */
+export const GROCERY_PAGE_READ_TIMEOUT_MS = 12_000;
+/** One grocery lookup's whole deadline (search, page read, model). */
+export const GROCERY_DEADLINE_MS = 25_000;
 
 /**
  * Task 15.2 (owner question 127): a cap the person typed goes to Parallel as part of the search's objective ("under £50"). This

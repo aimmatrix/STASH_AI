@@ -1396,7 +1396,8 @@ export function looksLikeNonProductUrl(rawUrl: string): boolean {
         if (host === site || host.endsWith(`.${site}`)) return !product.test(path);
     }
     if (u.searchParams.has('q') || u.searchParams.has('k') || u.searchParams.has('s') || u.searchParams.has('search')) return true;
-    if (/\/(?:search|browse|categor(?:y|ies)|list|results)(?:\/|$)/.test(path)) return true;
+    // Tesco "/buylists/" are promotion pages listing many products (live grocery check, 17 Nov 2026).
+    if (/\/(?:search|browse|categor(?:y|ies)|list|results|buylists?)(?:\/|$)/.test(path)) return true;
     if (/\/c\/[a-z0-9-]+\/?$/.test(path)) return true;
     // Shopify collection pages; /collections/x/products/y IS a product.
     if (/\/collections?\/[^/]+\/?$/.test(path)) return true;

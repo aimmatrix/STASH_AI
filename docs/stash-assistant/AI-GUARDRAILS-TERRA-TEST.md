@@ -95,3 +95,10 @@ test is the same thing through a real phone and the live server.
   sizes the shop does not sell, refused on purpose; Lidl prints "See in store for price" online. One fix from it: two addresses of one
   product (Tesco's `/groceries/` and `/shop/` pages) no longer take both page reads (`productPageKey`). Live 20-item check after: 16 of
   20, the misses those three and one Tesco page that priced on a rerun.
+- **Then (same day): sizes, Lidl and Tesco timeouts.** A size in the item that the page contradicts is now refused in code
+  (`sizeDiffers`): "whole milk 2 pints" at Aldi had been priced from a 568 ml page (£0.85) one run and a 2 litre page (£1.69) the
+  next; neither is 2 pints. The run 8 rule that still answered "1 pint" with a 4-pint page's price is reversed. Lidl's site prints
+  prices only for offer items ("See in store for price" otherwise), so pages with no amount are no longer sent to the model, and
+  comparison pages for another shop's own brand are no longer read. Tesco product pages timed out at the 5 s read about half the
+  time; a basket's grocery lookups now get a 12 s read inside 25 s (the basket replies after the webhook, as finds do). Tesco
+  `/buylists/` promotion pages are not read as products. Live after: the basket check priced 6 of 6.
