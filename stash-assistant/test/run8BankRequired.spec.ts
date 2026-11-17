@@ -151,9 +151,12 @@ describe('before a bank is linked (BANK_REQUIRED=1): every message gets the link
     expect(w.store.require(userId).profile.stopped).toBeTruthy();
   });
 
-  it('flag unset: HELP while linking gets the link nudge, as before', async () => {
+  // Hardening C9 (UX-2) changed this test: HELP at the link step used to get the same nudge as anything else; it now gets one line that
+  // says what Stash does and the next step. Any other text still gets the nudge.
+  it('flag unset: HELP while linking gets the link step\'s help line; other text the nudge', async () => {
     const { w, userId } = await prelink();
-    expect((await sayAs(w, userId, 'help')).map((m) => m.text)).toEqual([lc.linkNudge()]);
+    expect((await sayAs(w, userId, 'help')).map((m) => m.text)).toEqual([lc.LINK_HELP]);
+    expect((await sayAs(w, userId, 'hello there')).map((m) => m.text)).toEqual([lc.linkNudge()]);
   });
 });
 

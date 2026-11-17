@@ -80,6 +80,7 @@ import { parseGoalCancel } from './goalCancel';
 import { standsAlone, type OpenItem } from './standsAlone';
 import { plainSetupAnswer, SETUP_CANCEL } from './setupAnswer';
 import * as interruptCopy from '../copy/interrupt';
+import * as linkingCopy from '../copy/linking';
 import * as notSpendCopy from '../copy/notSpend';
 import * as homeUnknownCopy from '../copy/homeUnknown';
 import { moneyWords, negativeAmount, otherCurrency } from './moneyWords';
@@ -422,8 +423,15 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   if (!raw && isLinking(state)) return receiptsOn() ? sayIt('reply', receiptCopy.PHOTO_DURING_SIGNUP_LINE) : undefined;
   if (!raw && !c.images) return;
   if (isLinking(state)) {
+    const sentBefore = c.sent.length;
     const used = await linkingReply(deps, state, raw, c.now, hooks);
-    if (!used) await route(c, raw);
+    if (!used) {
+      await route(c, raw);
+      // Hardening C9 (UX-3): a text that was not a goal, at the sign-up goal question, was answered as itself; the goal question is
+      // offered again in one line, unless that answer asked something or opened something of its own.
+      const asked = c.sent.slice(sentBefore).some((m) => m.kind === 'question' || /\?/.test(m.text));
+      if (state.onboarding?.step === 'goal' && !state.flow && !asked && !state.profile.paused) await say(c, 'question', linkingCopy.GOAL_STILL);
+    }
   } else if (!(await reminderToggle(state, raw, sayIt)) && !(await relinkRequest(c, raw))) {
     await route(c, raw);
   }
