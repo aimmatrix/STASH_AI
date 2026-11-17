@@ -10,7 +10,7 @@
 // the very next message only (readGoalPick): a number, "the first", a name, or one of the goals' figures. Never a loop: the question
 // is gone after one reply, whatever it is.
 import type { Goal, Pence } from '../types';
-import { amountOf, normaliseText } from './rules';
+import { amountOf, normaliseText, parseBareAmount } from './rules';
 
 /** Words that never tell two goals apart. */
 const STOP = new Set(['the', 'my', 'our', 'a', 'an', 'one', 'ones', 'goal', 'goals', 'pot', 'pots', 'fund', 'savings', 'saving', 'for', 'that',
@@ -100,7 +100,8 @@ export function readGoalPick(raw: string, goals: readonly Goal[]): Goal | 'none'
   const ord = /^(?:the )?(first|1st|top|second|2nd|third|3rd|fourth|4th|last|bottom)(?: one| goal)?(?: please| pls)?$/.exec(t);
   if (ord) return ord[1] === 'last' || ord[1] === 'bottom' ? goals[goals.length - 1] ?? null : goals[ORDINAL[ord[1]] - 1] ?? null;
   // "the £200 one": a figure of exactly one of them (target, saved so far, or a week's amount).
-  const amount: Pence | null = /\d/.test(t) && t.split(' ').length <= 5 ? amountOf(t) : null;
+  const figure = /[£₦$]?\d[\d,]*(?:\.\d{1,2})?(?:k)?/.exec(t)?.[0];
+  const amount: Pence | null = figure && t.split(' ').length <= 5 ? amountOf(t) ?? parseBareAmount(figure) : null;
   if (amount !== null) {
     const by = goals.filter((g) => g.target === amount || g.saved === amount || g.weeklyContribution === amount);
     return by.length === 1 ? by[0] : null;

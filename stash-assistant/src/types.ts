@@ -1445,6 +1445,7 @@ export const SCENARIOS = [
   { id: 'resume', label: 'Resume', hint: 'Texts RESUME' },
   { id: 'plus_day', label: '+1 day', hint: 'Advance the clock a day, firing what is due' },
   { id: 'plus_week', label: '+1 week', hint: 'Advance the clock a week, firing what is due' },
+  { id: 'two_banks_goals', label: 'Two banks and goals', hint: 'Links Chase and Royal Bank of Plaid (4 accounts, one a card) and adds the goals Italy holiday and Holiday' },
   { id: 'reset', label: 'Reset', hint: 'Wipe this user' },
 ] as const;
 export type ScenarioId = (typeof SCENARIOS)[number]['id'];

@@ -97,17 +97,22 @@ function slotFits(slot: Slot, value: string, state: UserState, goals: readonly G
 /** The goals named (whole name, any case) in the last few messages of the thread, the text being read left out. */
 function goalsInThread(state: UserState, goals: readonly Goal[]): Goal[] {
   const inbox = state.inbox ?? [];
-  const texts = [...inbox.slice(-3, -1), ...(state.outbox ?? []).slice(-2)].map((m) => tidy(String(m.text ?? '')));
-  return goals.filter((g) => texts.some((t) => new RegExp(`(?:^|\\s)${escapeRe(tidy(g.name))}(?:\\s|$)`).test(t)));
+  let texts = [...inbox.slice(-3, -1), ...(state.outbox ?? []).slice(-2)].map((m) => ` ${tidy(String(m.text ?? '')).replace(/[^\p{L}\p{N}' ]+/gu, ' ')} `);
+  // Longest names first, each found one blanked out, so "Holiday" counts only where it is said on its own (not inside "Italy holiday").
+  const found: Goal[] = [];
+  for (const g of [...goals].sort((a, b) => b.name.length - a.name.length)) {
+    const source = `(?<=\\s)${escapeRe(tidy(g.name))}(?=\\s)`;
+    if (texts.some((t) => new RegExp(source).test(t))) found.push(g);
+    texts = texts.map((t) => t.replace(new RegExp(source, 'g'), ' '));
+  }
+  return found;
 }
 
 /** What an unfilled slot becomes: a value, a whole sentence instead, or null (not used). */
 function unfilled(slot: Slot, state: UserState, goals: readonly Goal[]): { value?: string; whole?: string } | null {
   switch (slot) {
     case 'goal': {
-      const named = goalsInThread(state, goals);
-      // (Both "Italy holiday" and "Holiday" match a text saying "Italy holiday": a name inside another name found is not counted.)
-      const said = named.filter((g) => !named.some((o) => o !== g && tidy(o.name).includes(tidy(g.name))));
+      const said = goalsInThread(state, goals);
       return said.length === 1 ? { value: said[0].name } : { whole: 'cancel my goal' };
     }
     case 'account': return { whole: 'show my accounts' };
