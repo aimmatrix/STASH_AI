@@ -32,9 +32,27 @@ export function accountWords(last4: string, bank?: string): string {
 export interface AccountLine { last4: string; bank?: string }
 
 /** Two or more saved accounts under the name: which one. One '?' only. */
-export function whichAccount(name: string, accounts: AccountLine[]): string {
+export function whichAccount(name: string, accounts: AccountLine[], o: { removing?: boolean } = {}): string {
   const lines = accounts.map((a, i) => `${i + 1}. ${cap(accountWords(a.last4, a.bank))}`);
-  return `Which ${name}? Reply with a number:\n${lines.join('\n')}\nOr send me new details to pay a different account.`;
+  return `Which ${name}? Reply with a number:\n${lines.join('\n')}${o.removing ? '' : '\nOr send me new details to pay a different account.'}`;
+}
+
+// Hardening B2 (DAT-2): removing a saved person to pay ("remove Jay", "forget Jay", "delete payee Jay"). `who` is the holder's name to the
+// person, the nickname in the thread (brain/sendMoneyTurn.ts askRemove).
+export function removeAsk(who: string, last4: string, bank?: string): string {
+  return `Remove ${who} (${accountWords(last4, bank)}) from the people you can pay? Reply YES.`;
+}
+
+export function payeeRemoved(name: string, last4: string): string {
+  return `Done. ${name} (account ending ${last4}) is no longer someone you can pay.`;
+}
+
+export function payeeKept(name: string): string {
+  return `OK, I've kept ${name}.`;
+}
+
+export function noSuchPayee(name: string): string {
+  return `You haven't saved anyone called ${name} to pay. Say "my payees" to see who you can pay.`;
 }
 
 export function pickAgain(n: number): string {

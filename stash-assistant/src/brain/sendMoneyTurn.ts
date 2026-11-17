@@ -191,6 +191,8 @@ interface Payee { name: string; holderName: string; sortCode: string; accountNum
 interface Draft {
   name: string; amountMinor: Pence; reason?: string; payeeId?: string; holderName?: string; sortCode?: string; accountNumber?: string;
   bankName?: string; choices?: string[]; another?: boolean;
+  /** Hardening B2: removing the payee `payeeId` (at 'confirm') or one of `choices` (at 'pick'); never a payment (amountMinor 0). */
+  remove?: boolean;
 }
 type Saved = { id: string; payee: Payee };
 
@@ -346,6 +348,11 @@ function blocked(state: UserState, c: SendMoneyCtx, read: Pick<SendSentence, 'am
 const CANCEL = /^(?:no|n|nope|nah|no thanks|no thank you|cancel|cancel it|cancel that|don'?t|dont|don'?t send it|never ?mind|nevermind|forget it|not now|leave it|stop that)$/;
 /** Only a bare yes sends: no "ok", no "sure", no "yes but…". */
 const YES = /^(?:yes|y|yeah|yea|yep|yup|yes please|yes send it|send it)$/;
+/**
+ * Hardening B2 (DAT-2): "remove Jay", "forget Jay", "delete payee Jay", "remove Jay from my payees" (normaliseText). Group 1: the payee
+ * word ("delete payee Jay"); group 2: the name; group 3: "from my payees". Without a payee word it is taken only for a saved name.
+ */
+const REMOVE_PAYEE = /^(?:please |can you |could you )?(?:remove|forget|delete)( (?:the )?payee)? (\p{L}[\p{L}'-]*(?: \p{L}[\p{L}'-]*){0,2}?)( (?:from|off) (?:my|the) (?:saved )?(?:payees|payee list|people (?:i can pay|to pay))| as (?:a )?payee)?(?: please| pls)?$/u;
 /** "my payees", "list all the current payees I have", "who can I pay" (normaliseText: lower case, no '?'). */
 const LIST_PAYEES = /^(?:(?:can you |could you |please )?(?:show|list|see|view|give|tell)(?: me)?(?: all)?(?: of)? )?(?:all )?(?:my |the )?(?:saved |current )?(?:payees|people (?:i can pay|to pay|i pay|i(?:'ve| have) saved))(?: i have| i've got| ive got| saved| please| pls)*$|^(?:who|what) (?:are my payees|can i (?:pay|send money to))$/;
 
@@ -368,6 +375,7 @@ export async function sendMoneyTurn(state: UserState, raw: string, c: SendMoneyC
   }
   // "my payees": answered whatever flow is open, which stays as it was (so "Which Muhammad Usman?" can still be answered after it).
   if (LIST_PAYEES.test(normaliseText(raw))) { await listPayees(state, c); return true; }
+  if (await removeTurn(state, raw, c)) return true;
   if (flow) return flowTurn(state, flow, raw, c);
   const read = readSendSentence(raw);
   if (!read) return false;
@@ -437,7 +445,7 @@ async function retry(state: UserState, flow: Flow, c: SendMoneyCtx, line: string
 async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyCtx): Promise<boolean> {
   const t = normaliseText(raw);
   const draft = open<Draft>(c.deps, c.userId, flow.sealed);
-  if (!draft || typeof draft.name !== 'string' || !(draft.amountMinor > 0)) {
+  if (!draft || typeof draft.name !== 'string' || !(draft.amountMinor > 0 || draft.remove)) {
     // FAIL-SAFE: a flow that cannot be read is dropped and the message read as usual; nothing is sent.
     state.flow = undefined;
     return false;
@@ -464,6 +472,7 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
       return readBack(state, { ...draft, holderName: name }, { holderName: name, accountNumber: draft.accountNumber, bank: payeeBank({ sortCode: draft.sortCode, bankName: draft.bankName }) }, c);
     }
     case 'confirm':
+      if (draft.remove) return removeAnswer(state, draft, t, c);
       // A saved account read back: details instead of the YES are a different account under the same name (owner, 17 Nov).
       if (draft.payeeId && detailsLike(raw)) return takeDetails(state, flow, anotherAccount(draft), raw, c);
       // Only a bare yes sends; anything else (no, cancel, "ok", "yes but £10", another question) cancels with one line.
@@ -471,8 +480,8 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
       state.flow = undefined; // before anything at Plaid: a second YES can never set up a second payment
       return execute(state, draft, c);
     case 'pick': {
-      if (CANCEL.test(t)) return cancel(state, c);
-      if (detailsLike(raw)) return takeDetails(state, flow, anotherAccount(draft), raw, c);
+      if (CANCEL.test(t)) return draft.remove ? cancel(state, c, copy.payeeKept(draft.name)) : cancel(state, c);
+      if (detailsLike(raw)) return draft.remove ? retry(state, flow, c, copy.pickAgain(draft.choices?.length ?? 2)) : takeDetails(state, flow, anotherAccount(draft), raw, c);
       const ids = draft.choices ?? [];
       const saved = savedPayees(state, c);
       const options = ids.map((id) => saved.find((s) => s.id === id));
@@ -482,6 +491,7 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
       if (pick === 'unclear') return retry(state, flow, c, copy.pickAgain(options.length));
       if (!pick) { state.flow = undefined; return false; } // a fresh message, read as usual; nothing was set up
       const { choices: _offered, ...rest } = draft;
+      if (draft.remove) return askRemove(state, { ...rest, payeeId: pick.id }, pick.payee, c);
       return readBack(state, { ...rest, payeeId: pick.id }, shownOf(pick.payee), c);
     }
   }
@@ -548,9 +558,55 @@ function pickFrom(t: string, options: Saved[]): Saved | 'unclear' | null {
 async function askWhich(state: UserState, draft: Draft, saved: Saved[], c: SendMoneyCtx): Promise<boolean> {
   state.flow = { type: 'send_money', awaiting: 'pick', sealed: seal(c, { ...draft, choices: saved.map((s) => s.id) }), at: c.now.toISOString() };
   const lines = saved.map((s) => ({ last4: s.payee.accountNumber.slice(-4), bank: payeeBank(s.payee) }));
-  const full = copy.whichAccount(draft.name, lines);
-  maskInThread(c.userId, full, copy.whichAccount(draft.name, lines.map(({ last4 }) => ({ last4 }))));
+  const o = { removing: !!draft.remove };
+  const full = copy.whichAccount(draft.name, lines, o);
+  maskInThread(c.userId, full, copy.whichAccount(draft.name, lines.map(({ last4 }) => ({ last4 })), o));
   try { await c.say('question', full); } finally { clearThreadMask(c.userId); }
+  return true;
+}
+
+/**
+ * Hardening B2 (DAT-2): "remove Jay" and the like. A saved name: one account is asked about at once, several get "Which Jay?" first. No
+ * saved name: with a payee word ("delete payee Jay") one line says so; without one (just "forget Jay") it is not ours and is read as usual.
+ * Nothing at Plaid: the payee's recipient stays there (no removal call exists in bank/plaidPayments.ts), unused.
+ */
+async function removeTurn(state: UserState, raw: string, c: SendMoneyCtx): Promise<boolean> {
+  const m = REMOVE_PAYEE.exec(normaliseText(raw).replace(/[.!]+$/, '').trim());
+  if (!m) return false;
+  const name = m[2].split(' ').map(titled).join(' ');
+  if (name.split(' ').some((w) => NOT_A_PERSON.has(w.toLowerCase()))) return false;
+  const saved = findPayees(state, c, name);
+  if (saved.length === 0) {
+    if (!m[1] && !m[3]) return false;
+    await c.say('reply', copy.noSuchPayee(name));
+    return true;
+  }
+  const draft: Draft = { name: saved[0].payee.name, amountMinor: 0, remove: true };
+  if (saved.length > 1) return askWhich(state, draft, saved, c);
+  return askRemove(state, { ...draft, payeeId: saved[0].id }, saved[0].payee, c);
+}
+
+/** "Remove Jay Smith (account ending 7729) from the people you can pay? Reply YES." The thread keeps the nickname, never the holder's name. */
+async function askRemove(state: UserState, draft: Draft, payee: Payee, c: SendMoneyCtx): Promise<boolean> {
+  state.flow = { type: 'send_money', awaiting: 'confirm', sealed: seal(c, draft), at: c.now.toISOString() };
+  const last4 = payee.accountNumber.slice(-4);
+  const full = copy.removeAsk(payee.holderName, last4, payeeBank(payee));
+  maskInThread(c.userId, full, copy.removeAsk(draft.name, last4));
+  try { await c.say('question', full); } finally { clearThreadMask(c.userId); }
+  return true;
+}
+
+/** The answer to the removal question: a bare YES removes, a no keeps (and says so), anything else is read as usual. */
+async function removeAnswer(state: UserState, draft: Draft, t: string, c: SendMoneyCtx): Promise<boolean> {
+  if (CANCEL.test(t)) return cancel(state, c, copy.payeeKept(draft.name));
+  if (!YES.test(t)) { state.flow = undefined; return false; }
+  state.flow = undefined;
+  const entry = (state.sendPayees ?? []).find((e) => e.id === draft.payeeId);
+  const payee = entry ? open<Payee>(c.deps, c.userId, entry.sealed) : null;
+  if (!entry || !validDetails(payee)) return cancel(state, c, copy.payeeKept(draft.name)); // already gone or unreadable: nothing changed
+  state.sendPayees = (state.sendPayees ?? []).filter((e) => e.id !== entry.id);
+  if (state.sendPayees.length === 0) delete state.sendPayees;
+  await c.say('reply', copy.payeeRemoved(draft.name, payee.accountNumber.slice(-4)));
   return true;
 }
 
