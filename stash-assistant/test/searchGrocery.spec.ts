@@ -12,6 +12,7 @@ import {
     groceryPrice,
     groceryQuery,
     withoutContainer,
+    PLAIN_GROCERY_BRANDS,
     namesShopBeside,
     offerNotCurrent,
     plainShelfPrice,
@@ -443,6 +444,25 @@ describe('a known brand written with a possessive is part of the product (found 
         expect(await read('Fox\'s Digestives 400G')).toBeNull();
         expect(await read("McVitie's Digestives The Original 400G")).not.toBeNull();
         expect(await read('Mcvities Digestives 400G')).not.toBeNull(); // the brand written without its apostrophe
+    });
+
+    it('a brand written without a possessive (Heinz, Lurpak) is required in the product\'s name too', async () => {
+        const read = (item: string, title: string) => world({ found: ['tesco-clubcard'], readable: ['tesco-clubcard'], readings: () => [reading({ title })] }).run(item, 'Tesco');
+        expect(await read('heinz baked beans', 'Tesco Baked Beans In Tomato Sauce 4X420g')).toBeNull();
+        expect(await read('heinz baked beans', 'Branston Baked Beans 4X410g')).toBeNull();
+        expect(await read('heinz baked beans', 'Heinz Baked Beanz 4 X 415G')).not.toBeNull();
+        expect(await read('lurpak spreadable', 'Tesco Spreadable Slightly Salted 500G')).toBeNull();
+        expect(await read('lurpak spreadable', 'Lurpak Spreadable Slightly Salted Butter 500G')).not.toBeNull();
+        expect(await read('coca cola zero', 'Coca-Cola Zero Sugar 8 X 330Ml')).not.toBeNull(); // written with or without the hyphen
+        expect(await read('pg tips tea bags', 'Yorkshire Tea 160 Tea Bags')).toBeNull();
+    });
+
+    it('a brand word never stands for a kind of food: a plain item still matches any brand\'s product', async () => {
+        const read = (item: string, title: string) => world({ found: ['tesco-clubcard'], readable: ['tesco-clubcard'], readings: () => [reading({ title })] }).run(item, 'Tesco');
+        expect(await read('baked beans', 'Heinz Baked Beanz 4 X 415G')).not.toBeNull();
+        expect(await read('spreadable butter', 'Lurpak Spreadable Slightly Salted Butter 500G')).not.toBeNull();
+        for (const w of ['plenty', 'finish', 'comfort', 'kettle', 'birds', 'velvet', 'clover']) expect(PLAIN_GROCERY_BRANDS, w).not.toContain(w);
+        for (const b of PLAIN_GROCERY_BRANDS) expect(['milk', 'bread', 'eggs', 'butter', 'cheese', 'tea', 'coffee', 'beans', 'rice', 'pasta', 'sugar', 'water', 'juice', 'crisps', 'chocolate', 'cereal'], b).not.toContain(b);
     });
 
     it('an item with no brand is matched as before', async () => {
