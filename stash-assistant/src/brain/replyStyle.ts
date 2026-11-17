@@ -23,6 +23,7 @@ import { weeksUntil } from '../engine/goals';
 import { normaliseText } from './rules';
 import { looksLikePromptAttack } from './promptGuard';
 import { asksWhatIRemember, noteRequest } from './memory';
+import { firstNameOf } from './prompt';
 
 export type { ReplyDetail } from '../types';
 export { stripEmoji } from '../copy/format';
@@ -91,7 +92,7 @@ export function detailOf(state: Pick<UserState, 'replyStyle'>): ReplyDetail {
 /** The name Stash addresses them by: the one they asked for ("call me Sam"), else their own. Code passes it in; it never replaces text. */
 export function addressName(state: Pick<UserState, 'replyStyle' | 'profile'>): string {
   // (Polish run, rig A: "Hey Alex Carter 👋": Stash calls them by their first name, never their full name, unless they chose one.)
-  return styleOf(state).callMe ?? ((state.profile.name ?? '').trim().split(/\s+/)[0] ?? '');
+  return styleOf(state).callMe ?? firstNameOf(state.profile.name ?? '');
 }
 
 /** True when nothing is set (every field at its default). */

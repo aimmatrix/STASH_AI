@@ -80,21 +80,34 @@ export function moneyish(raw: string): boolean {
   return MONEYISH.test(normaliseText(raw));
 }
 
-/** Rows of the keyboard: four or more letters in a row along one ("asdf", "qwer", "hjkl") is mashing, not a word. */
+/** Rows of the keyboard. */
 const KEY_ROWS = ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
+/** Sounds people type that have no vowel but are words: "hmm", "mmm", "shh", "brr", "grr", "pfft", "psst", "tsk", "zzz", "xxx". */
+const VOWELLESS_WORD = /^(?:h+m+|m+|s+h+|b+r+|g+r+|p+f+t+|p+s+t+|t+s+k+(?:t+s+k+)?|z+|x+|n+t+h|c+w+m|w+t+f|o+m+g|l+m+a+o|b+r+b|t+t+y+l|f+f+s|s+m+h|i+d+k)$/;
 
 /**
- * Polish run (rig A row 38): "asdfgh", "jjjjj", "xkcdq": no word at all. Each word (one or two of them) is a keyboard run, has no vowel,
- * or has five consonants in a row. SAFE DIRECTION: a real word read as gibberish only gets "I didn't get that" with two things to try.
+ * Fix round 1 (review finding 7): one word that cannot be a word: the WHOLE word is a run along one keyboard row (either way: "asdfgh",
+ * "qwertyuiop", "lkjh"), the same letter four times or more ("jjjjj"), no vowel at all and no known vowel-less sound ("xkcdq", but never
+ * "hmmm"), or five consonants in a row. "property" and "liberty" hold "erty" but are not a row run; names and non-English words have a
+ * vowel pattern. Words under four letters never count.
+ */
+function mashedWord(w: string): boolean {
+  if (!/^[a-z]{4,}$/.test(w)) return false;
+  if (VOWELLESS_WORD.test(w)) return false;
+  const back = [...w].reverse().join('');
+  if (KEY_ROWS.some((row) => row.includes(w) || row.includes(back))) return true;
+  if (/^(.)\1{3,}$/.test(w)) return true;
+  if (!/[aeiouy]/.test(w)) return true;
+  return /[bcdfghjklmnpqrstvwxz]{5,}/.test(w);
+}
+
+/**
+ * Polish run (rig A row 38): "asdfgh", "jjjjj", "xkcdq": no word at all. One or two words, each mashed (mashedWord). The router asks it
+ * only of a text the rules read nothing in (fix round 1: "not in what the rules can read"). SAFE DIRECTION: a text taken for gibberish
+ * only gets "I didn't get that" with two things to try.
  */
 export function gibberish(raw: string): boolean {
   const words = normaliseText(raw).replace(/[.!?]+$/, '').split(' ').filter(Boolean);
   if (words.length === 0 || words.length > 2) return false;
-  return words.every((w) => {
-    if (!/^[a-z]{4,}$/.test(w)) return false;
-    if (KEY_ROWS.some((row) => [...Array(w.length - 3).keys()].some((i) => row.includes(w.slice(i, i + 4))))) return true;
-    if (!/[aeiouy]/.test(w)) return true;
-    if (/(.)\1\1\1/.test(w)) return true;
-    return /[bcdfghjklmnpqrstvwxz]{5,}/.test(w);
-  });
+  return words.every(mashedWord);
 }

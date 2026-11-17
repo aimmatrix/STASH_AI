@@ -348,3 +348,84 @@ describe('fix 6: a payer is named back only when one line fits exactly one payer
     expect(payerNamesBack(text, p.s(), snap)).toBe(text);
   });
 });
+
+describe('fix 7: one-bill answers, gibberish and first names', () => {
+  it.each([
+    ['how much is my energy bill', /^I can't see an energy bill going out of your bank\./],
+    ['when is my electric bill due', /^I can't see an energy bill going out of your bank\./],
+    ['how much is my insurance', /^I can't see an insurance payment going out of your bank\./],
+  ])('"%s": a / an right', async (text, want) => {
+    const p = await person({ goals: TWO });
+    expect((await p.run(text)).out).toMatch(want);
+  });
+  it('rent with no rent: no article', async () => {
+    const { billReply } = await import('../src/brain/billTurn');
+    const { refresh } = await import('../src/brain/context');
+    const p = await person({ goals: TWO });
+    const snap = refresh(p.s(), p.clock.now());
+    snap.analysis.obligations = snap.analysis.obligations.filter((o) => o.kind !== 'housing');
+    const st = { ...p.s(), txns: p.s().txns.filter((t) => !/rent/i.test(t.description)) };
+    expect(billReply('when is rent due', p.s(), snap)).toBeNull(); // (they do pay rent: never "can't see")
+    expect(billReply('when is rent due', st, snap)).toMatch(/^I can't see rent going out of your bank\./);
+  });
+  it('"how much does spotify cost" with a Spotify payment the engine found (even one set aside) is not "can\'t see"', async () => {
+    const { billReply } = await import('../src/brain/billTurn');
+    const { refresh } = await import('../src/brain/context');
+    const p = await person({ goals: TWO });
+    const snap = refresh(p.s(), p.clock.now());
+    const nf = snap.analysis.obligations.find((o) => o.label === 'Netflix')!;
+    snap.analysis.obligations.push({ ...nf, key: 'SPOTIFY', label: 'Spotify', status: 'excluded' });
+    expect(billReply('how much does spotify cost', p.s(), snap) ?? '').not.toMatch(/can't see/);
+    const bare = refresh(p.s(), p.clock.now());
+    expect(billReply('how much does spotify cost', p.s(), bare)).toBe("I can't see Spotify going out of your bank.");
+  });
+  it('"how much does spotify cost" with Spotify payments in their spending lets the question go on', async () => {
+    const { billReply } = await import('../src/brain/billTurn');
+    const { refresh } = await import('../src/brain/context');
+    const p = await person({ goals: TWO });
+    const st = p.s();
+    st.txns.push({ ...st.txns.find((t) => t.amount < 0)!, id: 'sp1', description: 'SPOTIFY P1234', counterparty: 'Spotify', amount: -1199 } as never);
+    expect(billReply('how much does spotify cost', st, refresh(st, p.clock.now()))).toBeNull();
+  });
+  it.each(['how much is my phone', 'how much is three', 'how much is my phone worth'])('"%s" is not answered as the Three bill', async (text) => {
+    const { billReply } = await import('../src/brain/billTurn');
+    const { refresh } = await import('../src/brain/context');
+    const p = await person({ goals: TWO });
+    expect(billReply(text, p.s(), refresh(p.s(), p.clock.now()))).toBeNull();
+  });
+  it.each(['how much is my phone bill', 'how much is my phone contract', 'how much is my three bill', 'how much is three mobile'])('"%s" is the Three bill', async (text) => {
+    const { billReply } = await import('../src/brain/billTurn');
+    const { refresh } = await import('../src/brain/context');
+    const p = await person({ goals: TWO });
+    expect(billReply(text, p.s(), refresh(p.s(), p.clock.now()))).toMatch(/^Three is £18/);
+  });
+  it('a person with only "phone insurance" is never told it is their phone bill', async () => {
+    const { billReply } = await import('../src/brain/billTurn');
+    const { refresh } = await import('../src/brain/context');
+    const p = await person({ goals: TWO });
+    const snap = refresh(p.s(), p.clock.now());
+    const three = snap.analysis.obligations.find((o) => o.label === 'Three')!;
+    Object.assign(three, { label: 'Phone insurance', key: 'PHONE INSURANCE LTD' });
+    const out = billReply('how much is my phone bill', p.s(), snap) ?? '';
+    expect(out).not.toMatch(/Phone insurance is/);
+  });
+  it.each(['property', 'liberty', 'hmmm', 'hmm', 'Krzysztof', 'Nguyen', 'Siobhan', 'przyjaciel', 'schwarz', 'merci beaucoup', 'qwerty123'])('"%s" is not gibberish', async (text) => {
+    const { gibberish } = await import('../src/brain/deflect');
+    expect(gibberish(text)).toBe(false);
+  });
+  it.each(['asdfgh', 'jjjjj', 'xkcdq', 'sdfghj', 'qwertyuiop', 'zxcvb', 'asdf ghjk'])('"%s" is gibberish', async (text) => {
+    const { gibberish } = await import('../src/brain/deflect');
+    expect(gibberish(text)).toBe(true);
+  });
+  it.each([['Dr John Smith', 'John'], ['Mr. Alex Carter', 'Alex'], ['Prof Jane Doe', 'Jane'], ['Dr Smith', 'Dr Smith'], ['Alex Carter', 'Alex'], ['Sir Elton', 'Sir Elton'], ['Ms', 'Ms']])('first name of "%s" is "%s"', async (full, first) => {
+    const { firstNameOf } = await import('../src/brain/prompt');
+    expect(firstNameOf(full)).toBe(first);
+  });
+  it('Stash greets "Dr John Smith" as John', async () => {
+    const { addressName } = await import('../src/brain/replyStyle');
+    const w = await chat();
+    const st = w.s();
+    st.profile.name = 'Dr John Smith';
+    expect(addressName(st)).toBe('John');
+  });
+});
