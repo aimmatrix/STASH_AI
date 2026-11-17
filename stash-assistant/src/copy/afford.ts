@@ -26,7 +26,10 @@ export function afford(i: { amount: Pence; label?: string; remainingWeek: Pence;
   const left = i.remainingWeek - i.amount;
   const item = thing(i.amount, i.label);
   if (i.remainingWeek <= 0) {
-    return `You've already used this week's amount, so ${i.label ? `${item.charAt(0).toLowerCase()}${item.slice(1)}` : item} would be on top. ${NEXT_WEEK}`;
+    // Live 17 Nov (round 6 check): the figure is always said, over or exactly used up.
+    const what = i.label ? `${item.charAt(0).toLowerCase()}${item.slice(1)}` : item;
+    const where = i.remainingWeek < 0 ? `You're already ${money(-i.remainingWeek)} over this week's amount` : `You've used all of this week's amount`;
+    return `${where}, so ${what} would be on top. ${NEXT_WEEK}`;
   }
   if (left < 0) {
     return `That's more than the ${moneyLeft(i.remainingWeek)} you've got left this week. It's your call. ${NEXT_WEEK}`;

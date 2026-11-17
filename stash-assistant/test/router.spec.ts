@@ -781,7 +781,7 @@ describe('open questions: can I afford...', () => {
     const { say } = await setup();
     await say('spent £300 on a coat');
     const out = await say('can I afford £20 this week?');
-    expect(out[0].text).toContain("You've already used this week's amount");
+    expect(out[0].text).toMatch(/^You're already £\d[\d,]* over this week's amount, so £20 would be on top\./); // live 17 Nov: the figure is said
   });
 
   it('uses what is left after today\'s spending, not the full week', async () => {
@@ -861,8 +861,8 @@ describe('copy/afford wording', () => {
     [afford.afford({ amount: 6000, label: 'jacket', remainingWeek: 18300, daysLeft: 1 }), 'A £60 jacket would leave you *£123* for the rest of the week.'],
     [afford.afford({ amount: 6000, label: 'jacket', remainingWeek: 6000, daysLeft: 3 }), "A £60 jacket would use up everything you've got left this week."],
     [afford.afford({ amount: 6000, label: 'jacket', remainingWeek: 4500, daysLeft: 3 }), "That's more than the £45 you've got left this week. It's your call. Next week starts fresh on Monday."],
-    [afford.afford({ amount: 6000, label: 'jacket', remainingWeek: 0, daysLeft: 3 }), "You've already used this week's amount, so a £60 jacket would be on top. Next week starts fresh on Monday."],
-    [afford.afford({ amount: 6000, label: 'jacket', remainingWeek: -500, daysLeft: 3 }), "You've already used this week's amount, so a £60 jacket would be on top. Next week starts fresh on Monday."],
+    [afford.afford({ amount: 6000, label: 'jacket', remainingWeek: 0, daysLeft: 3 }), "You've used all of this week's amount, so a £60 jacket would be on top. Next week starts fresh on Monday."],
+    [afford.afford({ amount: 6000, label: 'jacket', remainingWeek: -500, daysLeft: 3 }), "You're already £5 over this week's amount, so a £60 jacket would be on top. Next week starts fresh on Monday."],
     [afford.afford({ amount: 450, label: 'coffee', remainingWeek: 18300, daysLeft: 5 }), 'A £4.50 coffee would leave you *£178* for the rest of the week, about £35 a day.'],
     [afford.askWeeklyAmount(), 'How much a week should I plan on?'],
     [afford.amountAgain(), 'I need an amount, like £150. How much a week should I plan on?'],
