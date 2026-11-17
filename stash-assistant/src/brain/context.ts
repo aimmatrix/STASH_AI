@@ -19,6 +19,7 @@ import { MODEL_TURN_MAX_CHARS } from './promptGuard';
 import { isFamilyKey, isPersonToPerson, looksLikePerson, merchantName, normaliseKey, titleCaseKey } from '../engine/normalise';
 import { THREAD_MAX_TURNS, THREAD_WINDOW_MS, expireTopic, perWeekOf, topicOn, type ConversationTopic } from './topicTurn';
 import { privateModeOn } from '../lock/privateMode';
+import { replyingToFor } from './replyingTo'; // transport quality push (D3)
 
 function build(state: UserState, now: Date, replan: boolean): Snapshot {
   const tz = timeZoneFor(state.profile);
@@ -265,7 +266,8 @@ function subjectForPrompt(t: ConversationTopic): NonNullable<NonNullable<AiChatC
 export function threadTurns(state: UserState): { from: 'user' | 'stash'; text: string; at: string }[] {
   const turns = [
     ...state.inbox.map((m) => ({ from: 'user' as const, text: m.text, at: m.at, seq: turnSeq(m.id) })),
-    ...state.outbox.map((m) => ({ from: 'stash' as const, text: m.text, at: m.at, seq: turnSeq(m.id) })),
+    // (Transport part B: a message held back as the same as the one before was never sent: not part of the conversation.)
+    ...state.outbox.filter((m) => m.delivery?.status !== 'duplicate').map((m) => ({ from: 'stash' as const, text: m.text, at: m.at, seq: turnSeq(m.id) })),
   ];
   turns.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.seq - b.seq));
   return turns.map(({ from, text, at }) => ({ from, text, at }));
@@ -330,6 +332,8 @@ export function buildChatContext(state: UserState, snap: Snapshot, extraNumbers:
     memory: memoryLinesForPrompt(state.memories ?? [], snap.today, knowledgeOn() ? knowledgeLinesForPrompt(state) : []),
     ai: { ...(topic ? { topic } : {}), redact: namesToRedact(state), extra: extraNumbers },
   };
+  const replyingTo = replyingToFor(state); // transport (D3): the message their text is an inline reply to
+  if (replyingTo) ctx.replyingTo = replyingTo;
   // Run 10 task 28.3 (CONVO_TOPIC_ENABLED=1 and a subject kept only; unset, the context is exactly as before): the subject goes in the
   // prompt, its cost and per-week figure may be said back as AMOUNTS ("the £1,000 trip"; "£1,000 left" is refused by the guard), and
   // its day is an allowed date.
@@ -384,6 +388,8 @@ function privateChatContext(state: UserState, snap: Snapshot, extraNumbers: stri
     memory: memoryLinesForPrompt(state.memories ?? [], snap.today, knowledgeOn() ? knowledgeLinesForPrompt(state) : []),
     ai: { ...(topic ? { topic } : {}), redact: namesToRedact(state), extra, privateMode: true },
   };
+  const replyingTo = replyingToFor(state, since); // transport (D3): only a message from after private mode went on
+  if (replyingTo) ctx.replyingTo = replyingTo;
   const subject = topicOn() ? state.topic : undefined;
   if (subject) {
     const numbersSet = new Set(ctx.allowedNumbers);

@@ -41,7 +41,10 @@ function threadText(text: string, mask: ThreadMask | undefined): string {
  */
 export function recordOutbound(store: Store, clock: Clock, userId: string, kind: OutboundKind, text: string, mask?: ThreadMask): OutboundMessage {
   const state = store.require(userId);
-  const message: OutboundMessage = { id: nextId('out', clock), userId, kind, text: threadText(text, mask), at: clock.now().toISOString() };
+  const message: OutboundMessage = {
+    id: nextId('out', clock), userId, kind, text: threadText(text, mask), at: clock.now().toISOString(),
+    inMark: threadLength(state).inbox, // transport: what the person had sent by now (the sender's duplicate-reply check reads it)
+  };
   state.outbox.push(message);
   trimThread(state);
   store.put(state);
@@ -64,12 +67,20 @@ export function recordDelivery(store: Store, userId: string, messageId: string, 
  * message also stamps when they last texted on it, and makes it the app Stash
  * answers on (the last one they used wins).
  */
-export function recordInbound(store: Store, clock: Clock, userId: string, text: string, channel: InboundMessage['channel']): InboundMessage {
+export function recordInbound(
+  store: Store, clock: Clock, userId: string, text: string, channel: InboundMessage['channel'],
+  /** Transport: the provider's id for the text, and the earlier message it is an inline reply to (server/inbound.ts). */
+  extra: Pick<InboundMessage, 'providerId' | 'replyTo' | 'thread'> = {},
+): InboundMessage {
   const state = store.require(userId);
   // Security audit (SECRET_GUARD_ENABLED=1 only; unset, `text` exactly): a secret typed in chat is never written or emitted, not even
   // once. What is kept is the placeholder (or, beside a spend, the masked text); the router still reads the message as it was sent.
   text = inboundTextToKeep(state, text);
-  const message: InboundMessage = { id: nextId('in', clock), userId, text, at: clock.now().toISOString(), channel };
+  const message: InboundMessage = {
+    id: nextId('in', clock), userId, text, at: clock.now().toISOString(), channel,
+    ...(extra.providerId ? { providerId: extra.providerId } : {}), ...(extra.replyTo ? { replyTo: extra.replyTo } : {}),
+    ...(extra.thread ? { thread: extra.thread } : {}),
+  };
   state.inbox.push(message);
   trimThread(state);
   if (channel === 'whatsapp') state.flags.lastInboundAt = message.at;

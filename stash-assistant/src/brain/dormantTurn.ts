@@ -37,6 +37,11 @@ export interface DormantTurnCtx {
   say: (kind: OutboundKind, text: string) => Promise<void>;
   /** The old record was removed this turn (the router must not save it back). */
   removed: () => void;
+  /**
+   * Review finding 5: the text is a bare answer EXACTLY inline-replying to an older Stash message, not the fresh-start offer: its "yes"
+   * belongs to that message and never starts fresh (removeUser). The offer is let go and the usual dormant line goes instead.
+   */
+  yesElsewhere?: boolean;
 }
 
 export async function dormantTurn(state: UserState, raw: string, c: DormantTurnCtx, env: Env = process.env): Promise<boolean> {
@@ -51,8 +56,9 @@ export async function dormantTurn(state: UserState, raw: string, c: DormantTurnC
   const asked = Date.parse(lock.freshStartAskedAt ?? '');
   // Rework 1: a record with any billing (a subscription record, a payment on file, or founder months) is never removed by a fresh start:
   // unsure counts as keep (FAIL-SAFE, deleting to save keeping). It gets the try-later line instead; nothing of it is shown.
-  if (Number.isFinite(asked) && YES_RE.test(t) && billingHeld(state, c.now)) { delete lock.freshStartAskedAt; await c.say('reply', copy.DORMANT_TRY_LATER); return true; }
-  if (Number.isFinite(asked) && c.now.getTime() - asked >= 0 && c.now.getTime() - asked <= DORMANT_FRESH_START_MS && YES_RE.test(t)) {
+  const yes = YES_RE.test(t) && !c.yesElsewhere;
+  if (Number.isFinite(asked) && yes && billingHeld(state, c.now)) { delete lock.freshStartAskedAt; await c.say('reply', copy.DORMANT_TRY_LATER); return true; }
+  if (Number.isFinite(asked) && c.now.getTime() - asked >= 0 && c.now.getTime() - asked <= DORMANT_FRESH_START_MS && yes) {
     await c.say('reply', copy.DORMANT_FRESH_START_DONE);
     removeUser(c.deps, state.profile.userId);
     c.removed();

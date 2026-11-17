@@ -31,6 +31,8 @@ export interface PrivateTurnCtx {
   deps: Deps;
   now: Date;
   say: (kind: OutboundKind, text: string) => Promise<void>;
+  /** Review finding 5: a bare answer EXACTLY inline-replying to an older Stash message. It still releases what was held, and then is read on. */
+  answerElsewhere?: boolean;
 }
 
 export async function privateTurn(state: UserState, raw: string, c: PrivateTurnCtx, env: Env = process.env): Promise<boolean> {
@@ -60,7 +62,7 @@ export async function privateTurn(state: UserState, raw: string, c: PrivateTurnC
       await c.say('question', revealLine(c.deps, state, h.question, copy.privateQuestion, env));
     }
   }
-  if (held.length > 0 && RELEASE_ONLY_RE.test(t)) return true;
+  if (held.length > 0 && RELEASE_ONLY_RE.test(t) && !c.answerElsewhere) return true;
 
   // 2. The two commands, whole message only.
   const on = ON_RE.test(t);

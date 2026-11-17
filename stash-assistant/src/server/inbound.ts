@@ -12,7 +12,9 @@ import { allowListAdmits, type AllowList } from '../transport/trust';
 import { errorName, maskUserId } from '../log';
 import { SLOW_DOWN, TURN_FAILED } from '../copy/turn';
 import { normalisePhone } from '../store/store';
-import type { Deps, InboundMedia, InboundMessage, OutboundKind, OutboundMessage, Store, VisionImage, WaitTimers } from '../types';
+import type { Deps, InboundMedia, InboundMessage, OutboundKind, OutboundMessage, SendFn, Store, VisionImage, WaitTimers } from '../types';
+import { claimText, finishedText } from './dedupe';
+import { resolveReplyTo, replyToView, type ReplyToView } from '../transport/replyTo';
 import { waitlistMode } from '../waitlist/holding';
 import { MAX_IMAGES, type MediaFetchResult } from '../media/fetch';
 import { MEDIA_FAILED_LINE, MEDIA_NO_MODEL_LINE, refusedLine } from '../media/lines';
@@ -43,6 +45,42 @@ export interface InboundPhotos {
 export interface InboundInput {
   userId?: string; phone?: string; text: string; channel: InboundMessage['channel'];
   photos?: InboundPhotos;
+  /** Transport: the provider's id for this text (LoopMessage message_id, Twilio MessageSid); stored on the inbound message. */
+  providerId?: string;
+  /**
+   * Transport: the provider says this text is an inline reply to the message with this id (LoopMessage `thread`, Twilio
+   * OriginalRepliedMessageSid). `exact`: that id is the very message replied to (not only the first message of a reply thread).
+   */
+  replyToRef?: { providerId: string; exact: boolean; /** LoopMessage's thread_id, when given. */ threadId?: string };
+  /** Transport: the route already ran the duplicate check (server/dedupe.ts) for this text and holds its token. */
+  claimed?: string;
+  /** Transport (internal): this text's place in the person's arrivals (an answer to an older one goes as an inline reply). */
+  arrival?: number;
+  /** Transport (internal): what became of this text's turn, for the duplicate check (server/dedupe.ts finishedText). */
+  report?: TurnReport;
+}
+
+/**
+ * What became of one inbound text's turn, for the duplicate check (server/dedupe.ts rule 1). `ran`: a turn was handled for it; `failed`:
+ * it threw (router.ts turnFailed sent TURN_FAILED and put the record back, or handleOne's own catch). KEPT = ran and not failed, whether or
+ * not its replies were delivered. A text merged into another message's turn gets that turn's report (shareReport).
+ */
+export interface TurnReport { ran: boolean; failed: boolean }
+
+/** A text whose words went into another message's turn: once that turn is over, it reports what that turn did. */
+function shareReport(work: Promise<void>, from: TurnReport | undefined, to: readonly (TurnReport | undefined)[]): Promise<void> {
+  const copy = () => { for (const r of to) if (r && from && r !== from) { r.ran = from.ran; r.failed = from.failed; } };
+  return work.then(copy, (err) => { copy(); throw err; });
+}
+
+/** The sender for one turn: asking for the fixed TURN_FAILED line (router.ts turnFailed: the turn was rolled back) marks it failed. */
+function reportingSender(base: SendFn, report: TurnReport): SendFn {
+  const wrapped = ((userId, kind, text, opts) => {
+    if (text === TURN_FAILED) report.failed = true;
+    return base(userId, kind, text, opts);
+  }) as SendFn;
+  if (base.route) wrapped.route = base.route;
+  return wrapped;
 }
 
 /**
@@ -50,7 +88,11 @@ export interface InboundInput {
  * (tasks 10.3 and 13.1 hook in and call media/read.ts readImage(images, llm)). recordInbound stores only the text, so neither reaches
  * the saved inbox.
  */
-export type BrainInbound = Parameters<typeof handleInbound>[1] & { media?: InboundMedia[]; images?: VisionImage[] };
+export type BrainInbound = Parameters<typeof handleInbound>[1] & {
+  media?: InboundMedia[]; images?: VisionImage[];
+  /** Transport: the earlier message this text is an inline reply to (also stored on the inbound message as `replyTo`). */
+  replyTo?: Pick<ReplyToView, 'from' | 'text' | 'at'>;
+};
 
 /**
  * Someone's first text ("Hi Stash") releases the sign-up messages held for them since sign-up (the welcome and first
@@ -88,9 +130,59 @@ export function receiveInbound(
   input: InboundInput,
 ): Promise<void> {
   // Guardrails: every way in (both webhooks, the simulator) passes here; the text is cut once more (promptGuard.ts MAX_INBOUND_CHARS).
-  const i: InboundInput = { ...input, text: capInboundText(input.text) };
-  const id = i.userId ?? (i.phone ? deps.store.findByPhone(i.phone)?.profile.userId : undefined);
-  if (!id) return handleOne(deps, send, i);
+  const capped: InboundInput = { ...input, text: capInboundText(input.text) };
+  const id = capped.userId ?? (capped.phone ? deps.store.findByPhone(capped.phone)?.profile.userId : undefined);
+  if (!id) return handleOne(deps, send, capped);
+  // Transport part A (server/dedupe.ts): the same text again moments after the first was answered is dropped; while the first is still
+  // being answered it waits for it. The webhooks claim it at their door (claimed); every other way in (the simulator) claims it here.
+  const go = (token: string): Promise<void> => {
+    const report: TurnReport = { ran: false, failed: false };
+    const i: InboundInput = { ...capped, arrival: noteArrival(deps.store, id), report };
+    return routeKnown(deps, send, i, id).finally(() => finishedText(deps.store, id, token, report.ran && !report.failed));
+  };
+  if (capped.claimed) return go(capped.claimed);
+  const c = claimText({
+    store: deps.store, userId: id, text: capped.text, channel: capped.channel, media: capped.photos?.media,
+    ...(capped.replyToRef ? { replyTo: capped.replyToRef.providerId } : {}), now: deps.clock.now(), log: deps.log,
+  });
+  if (typeof c === 'string') return go(c);
+  return Promise.resolve(c).then((t) => (t ? go(t) : undefined));
+}
+
+/**
+ * Transport part D4: how many texts each person has sent in this process, in arrival order (counted at the door, duplicates not counted).
+ * A turn whose text is no longer the newest (another came in, answered or still waiting) sends its answer as an inline reply to its text.
+ */
+const arrivals = new WeakMap<Store, Map<string, number>>();
+function noteArrival(store: Store, id: string): number {
+  let m = arrivals.get(store);
+  if (!m) { m = new Map(); arrivals.set(store, m); }
+  const n = (m.get(id) ?? 0) + 1;
+  m.set(id, n);
+  return n;
+}
+function newerArrived(store: Store, id: string, mine: number | undefined): boolean {
+  return mine !== undefined && (arrivals.get(store)?.get(id) ?? 0) > mine;
+}
+
+/**
+ * Part D4: the sender for one inbound turn on iMessage. A message to the person whose text this turn answers goes as an inline reply to that
+ * text (LoopMessage reply_to_id) when, at the moment it goes, a newer text from them has come in. Anything else is sent exactly as before:
+ * another person, WhatsApp, the simulator, a text with no provider id, and every proactive message (they never use this sender).
+ */
+function answerSender(deps: Deps, id: string, i: InboundInput): SendFn {
+  if (i.channel !== 'imessage' || !i.providerId) return deps.send;
+  const base = deps.send;
+  const providerId = i.providerId;
+  const wrapped = ((userId, kind, text, opts) => {
+    const late = userId === id && !opts?.replyToId && newerArrived(deps.store, id, i.arrival);
+    return base(userId, kind, text, late ? { ...(opts ?? {}), replyToId: providerId } : opts);
+  }) as SendFn;
+  if (base.route) wrapped.route = base.route;
+  return wrapped;
+}
+
+function routeKnown(deps: Deps, send: Pick<Sender, 'flushHeld'>, i: InboundInput, id: string): Promise<void> {
   // Live check, 16 Nov: a photo and "pause" sent together came in as ONE message (the word as the photo's caption). A caption is read only
   // for split words and amounts, so "pause" was dropped and the person was never paused. A command word as a caption is its own turn:
   // the picture alone first (no wait: the words are already here), then the command, in order, in the person's lane.
@@ -168,6 +260,8 @@ interface HeldPhoto {
   input: InboundInput;
   /** Each held message's pictures, in the order they came. */
   parts: InboundPhotos[];
+  /** Each held message's turn report: they all report what the merged turn did (server/dedupe.ts consequence ii). */
+  reports: (TurnReport | undefined)[];
   firstAt: number;
   timer: unknown;
   /** Resolves (or rejects) with the work the held message ends up in. */
@@ -196,7 +290,7 @@ function release(store: Store, id: string, h: HeldPhoto): void {
 /** The work for a held message (with `extra` merged in, or alone), in the person's lane; the held message's own waiter gets it too. */
 function runHeld(store: Store, id: string, h: HeldPhoto, message: InboundInput): Promise<void> {
   release(store, id, h);
-  const work = inLane(store, id, () => handleOne(h.deps, h.send, message));
+  const work = shareReport(inLane(store, id, () => handleOne(h.deps, h.send, message)), message.report, h.reports);
   h.settle(work);
   return work;
 }
@@ -221,6 +315,7 @@ function photoWait(deps: Deps, send: Pick<Sender, 'flushHeld'>, i: InboundInput,
     }
     if (!words && pictures) {
       held.parts.push(i.photos!);
+      held.reports.push(i.report);
       held.input = { ...held.input, channel: i.channel };
       timers.clear(held.timer);
       const left = Math.max(0, held.firstAt + PHOTO_WAIT_MAX_MS - timers.now());
@@ -245,7 +340,7 @@ function photoWait(deps: Deps, send: Pick<Sender, 'flushHeld'>, i: InboundInput,
   if (!state || hasHeld(state) || !photosRead(state, i.text, deps.clock.now())) return null;
   let settle: (work: Promise<void>) => void = () => {};
   const done = new Promise<void>((resolve, reject) => { settle = (work) => { work.then(resolve, reject); }; });
-  const h: HeldPhoto = { deps, send, input: i, parts: [i.photos!], firstAt: timers.now(), timer: undefined, settle, done };
+  const h: HeldPhoto = { deps, send, input: i, parts: [i.photos!], reports: [i.report], firstAt: timers.now(), timer: undefined, settle, done };
   h.timer = timers.set(() => fireHeld(store, id, h), waitMs);
   heldMap(store, true).set(id, h);
   return done;
@@ -405,7 +500,8 @@ function afterHeldText(deps: Deps, send: Pick<Sender, 'flushHeld'>, i: InboundIn
   // The photo the words were about: ONE message, the picture with those words as its caption.
   if (pictures && !words) {
     releaseText(store, id, h);
-    const work = inLane(store, id, () => handleOne(deps, send, { ...i, text: h.input.text }));
+    // (The held text's words were used: it reports what this turn did, so a copy of it that waited is dropped when that was kept.)
+    const work = shareReport(inLane(store, id, () => handleOne(deps, send, { ...i, text: h.input.text })), i.report, [h.input.report]);
     h.settle(work);
     return work;
   }
@@ -507,13 +603,18 @@ export function receiveHoldingDelete(
  * one fixed line, once. FAIL-SAFE: this never throws back to the webhook, and an apology that cannot be sent is only logged.
  */
 async function handleOne(
-  deps: Deps,
+  baseDeps: Deps,
   send: Pick<Sender, 'flushHeld'>,
   i: InboundInput,
 ): Promise<void> {
+  const known = i.userId ? baseDeps.store.get(i.userId) : i.phone ? baseDeps.store.findByPhone(i.phone) : undefined;
+  const answer = known ? answerSender(baseDeps, known.profile.userId, i) : baseDeps.send;
+  const deps = known || i.report ? { ...baseDeps, send: i.report ? reportingSender(answer, i.report) : answer } : baseDeps;
   try {
     await handleOneInner(deps, send, i);
+    if (i.report) i.report.ran = true;
   } catch (err) {
+    if (i.report) { i.report.ran = true; i.report.failed = true; }
     const who = i.userId ? deps.store.get(i.userId) : i.phone ? deps.store.findByPhone(i.phone) : undefined;
     deps.log?.(`inbound failed (${errorName(err)})${who ? ` for ${maskUserId(who.profile.userId)}` : ''}`);
     if (!who) return;
@@ -554,18 +655,37 @@ async function handleOneInner(
   send: Pick<Sender, 'flushHeld'>,
   i: InboundInput,
 ): Promise<void> {
-  const { photos, ...message } = i;
+  const { photos, providerId, replyToRef, claimed: _claimed, arrival: _arrival, report, ...message } = i;
   const real = message.channel === 'imessage' || message.channel === 'whatsapp';
   const held = real && message.phone ? deps.store.findByPhone(message.phone) : undefined;
+  // Transport parts C and D1: the provider's id is kept on the text, and an inline reply is linked to the message it answers (found by its
+  // provider id among what the thread still keeps). Recorded here, before the brain, so the brain reads it on the newest inbox message.
+  const who = message.userId ? deps.store.get(message.userId) : message.phone ? deps.store.findByPhone(message.phone) : undefined;
+  const ref = who && replyToRef ? resolveReplyTo(who, replyToRef) : null;
+  const view = who && ref ? replyToView(who, ref) : null;
+  // (A LoopMessage thread is kept on the text, found or not, so the next text in it knows the thread has been joined.)
+  const thread = replyToRef && !replyToRef.exact ? { root: replyToRef.providerId, ...(replyToRef.threadId ? { id: replyToRef.threadId } : {}) } : undefined;
+  const extra = { ...(providerId ? { providerId } : {}), ...(ref ? { replyTo: ref } : {}), ...(thread ? { thread } : {}) };
+  const brainExtra = view ? { replyTo: { from: view.from, text: view.text, at: view.at } } : {};
   // STOP and "delete my data" (and everything from someone who has stopped) are never the "first text" that releases held sign-up
   // messages: they go to the brain's first step, which drops the held messages instead (task 5.1).
   if (held && hasHeld(held) && !isOptOutInput(held, message.text)) {
-    recordInbound(deps.store, deps.clock, held.profile.userId, message.text, message.channel);
-    if ((await send.flushHeld(held.profile.userId)) > 0) return;
-    await toBrain(deps, { ...message, alreadyRecorded: true }, photos);
+    recordInbound(deps.store, deps.clock, held.profile.userId, message.text, message.channel, extra);
+    const released = await send.flushHeld(held.profile.userId);
+    if (released > 0) {
+      // (The held sign-up messages are this text's answer: they went through the sender's own flush, not deps.send.)
+      if (report) report.ran = true;
+      return;
+    }
+    await toBrain(deps, { ...message, ...brainExtra, alreadyRecorded: true }, photos);
     return;
   }
-  await toBrain(deps, message, photos);
+  if (who && (providerId || ref || thread)) {
+    recordInbound(deps.store, deps.clock, who.profile.userId, message.text, message.channel, extra);
+    await toBrain(deps, { ...message, ...brainExtra, alreadyRecorded: true }, photos);
+    return;
+  }
+  await toBrain(deps, { ...message, ...brainExtra }, photos);
 }
 
 /**

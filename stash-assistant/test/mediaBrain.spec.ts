@@ -125,7 +125,8 @@ describe('MEDIA_ENABLED unset: exactly as before', () => {
     expect((await twilio(app, twilioParams(''))).statusCode).toBe(200);
     expect(brain.calls).toHaveLength(0);
     await twilio(app, twilioParams('my lunch'));
-    expect(brain.calls).toEqual([{ phone: PHONE, text: 'my lunch', channel: 'whatsapp' }]);
+    // (alreadyRecorded: server/inbound.ts records the text with its provider id before the brain; transport quality push, part C.)
+    expect(brain.calls).toEqual([{ phone: PHONE, text: 'my lunch', channel: 'whatsapp', alreadyRecorded: true }]);
     expect(fetched).toEqual([]);
   });
 
@@ -134,7 +135,7 @@ describe('MEDIA_ENABLED unset: exactly as before', () => {
     await loop(app, { text: '', attachments: [LOOP_MEDIA] });
     expect(brain.calls).toHaveLength(0);
     await loop(app, { text: 'hi', attachments: [LOOP_MEDIA] });
-    expect(brain.calls).toEqual([{ phone: PHONE, text: 'hi', channel: 'imessage' }]);
+    expect(brain.calls).toEqual([{ phone: PHONE, text: 'hi', channel: 'imessage', alreadyRecorded: true }]);
     expect(fetched).toEqual([]);
   });
 

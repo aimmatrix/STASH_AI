@@ -2,6 +2,8 @@
 // rules parser, LLM classifier when the rules are unsure, "Did you mean...", execute.
 // Numbers come from the engine, words from copy/ (or a guarded LLM reply).
 import { loggedLlm } from './llmUsage';
+import { INLINE_NOT_CURRENT_LINE, closedInlineAnswer, inlineAgainstOpen, inlineElsewhere, inlineNotForOpenFlow, tagAskingMessage } from './inlineReply'; // transport quality push (D2)
+import { DORMANT_FRESH_START_ASK } from '../copy/security';
 import { countOp, maxOp } from '../opsCounters';
 import { dropSandboxCopies } from '../bank/sandboxCopies';
 import type {
@@ -295,6 +297,7 @@ export async function handleInbound(
       if (c.stamp) state.undoTurn = turnMark(state);
       // Hardening round 4 (item 1): whose question this turn's last asking message was.
       if (!c.removed && c.askBy) state.lastAsk = { by: c.askBy.flow ?? (state.flow && state.flow !== c.flowAtStart ? flowKey(state.flow) : askOwner(state, c.askBy.text)), mark: turnMark(state), asked: state.questions.filter((q) => q.status === 'asked').map((q) => q.id) };
+      if (!c.removed && c.askBy && state.lastAsk) tagAskingMessage(state, c.sent, c.askBy.text, state.lastAsk.by); // transport (D2)
       // A person removed during this turn (DELETE) must not be saved back: put() would bring them back.
       if (!c.removed && deps.store.get(userId) === state) deps.store.put(state);
     }
@@ -336,7 +339,7 @@ async function turnFailed(c: Ctx, before: UserState, err: unknown): Promise<void
 const BILLING_PROFILE_KEYS = ['trialEndsAt', 'paidAt', 'subscription', 'endedSubscriptionIds', 'payToken', 'payTokenAt', 'billingToken', 'billingTokenAt'] as const;
 /** Record fields owned by bank sync, the scheduler or billing, which can change while a turn is waiting on a model or a provider. */
 const BACKGROUND_KEYS = ['bank', 'moreBanks', 'removedBanks', 'bankRemovedAt', 'addBank', 'analysis', 'largePaymentFresh', 'largePaymentLandedAt',
-  'largePaymentNoted', 'searchUse', 'passkey', 'verifyLinks'] as const;
+  'largePaymentNoted', 'searchUse', 'passkey', 'verifyLinks', 'textSeen'] as const;
 
 /**
  * Hardening A1, narrowed after the PR #333 review: what a failed turn puts back. Only what the turn itself owns goes back to how it was
@@ -392,8 +395,22 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // open question, owe, split, send money, a find, a model). Nothing is saved; no model is called.
   const crisis = crisisReply(state, raw);
   if (crisis) { state.flow = undefined; return sayIt('reply', crisis); }
-  if (await dormantTurn(state, raw, { deps, now: c.now, say: sayIt, removed: () => { c.removed = true; } })) return; // security S4.5 (DORMANT_GUARD=1 only)
-  if (await privateTurn(state, raw, { deps, now: c.now, say: sayIt })) return; // security S4.4 (PASSKEY_ENABLED=1 only): release, private mode on/off
+  // Transport (D2), review finding 5: an inline reply is read against the message it EXACTLY points at before any handler that takes a bare
+  // yes, no or number (dormant's fresh start, the private-mode release, a bank's "Reply REMOVE", send money, payee details, the flows).
+  //  - a bare answer to a question that has closed: one fixed line, nothing changes (a send-money confirmation replaced or expired among them);
+  //  - a bare answer to an older Stash message (not the latest) KNOWN not to ask the open flow (tagged for another item, or untagged while
+  //    another message is tagged as asking the flow): never that flow's answer (one fixed line, nothing changes: a stale "yes" can never
+  //    confirm a payment, a sort code is never read elsewhere). Review N4: an untagged message nobody else is known to ask the flow with
+  //    (a question sent before tagging existed) is read as a plain reply;
+  //  - otherwise each early handler below is told when the answer points elsewhere, and leaves it alone.
+  const closedInline = closedInlineAnswer(state, raw);
+  if (closedInline) return sayIt('reply', closedInline);
+  if (inlineNotForOpenFlow(state, raw)) return sayIt('reply', INLINE_NOT_CURRENT_LINE); // review N4: only when known not to ask the open flow
+  const elsewhere = inlineElsewhere(state, raw);
+  // (Dormant: only an inline "yes" to the fresh-start offer itself, or to Stash's latest message, can start fresh.)
+  const freshStartElsewhere = inlineElsewhere(state, raw, (m) => m.text === DORMANT_FRESH_START_ASK);
+  if (await dormantTurn(state, raw, { deps, now: c.now, say: sayIt, removed: () => { c.removed = true; }, ...(freshStartElsewhere ? { yesElsewhere: true } : {}) })) return; // security S4.5 (DORMANT_GUARD=1 only)
+  if (await privateTurn(state, raw, { deps, now: c.now, say: sayIt, ...(elsewhere ? { answerElsewhere: true } : {}) })) return; // security S4.4 (PASSKEY_ENABLED=1 only): release, private mode on/off
   if (await lockTurn(state, raw, { deps, now: c.now, say: sayIt })) return; // security S4.2 / S4.3 (PASSKEY_ENABLED=1 only)
   if (await notMeSendTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt })) return; // hardening B1: NOT ME, a rule
   if (await dataTurn(state, raw, { deps, now: c.now, say: sayIt })) return; // security S6.1 (DATA_VIEW_ENABLED=1 only): what data, export
@@ -448,7 +465,7 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // HELP gets one line. In the grace period everything works, and a figure says its day.
   const ownWords = ownWordsTurn(state, raw); // owner question 6: "stop asking about own account transfers" / "ask me about…"
   if (ownWords) return sayIt('reply', ownWords);
-  const banks = await banksTurn(state, raw, { deps, now: c.now }); // run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): my banks, add, remove
+  const banks = await banksTurn(state, raw, { deps, now: c.now, ...(elsewhere ? { answerElsewhere: true } : {}) }); // run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): my banks, add, remove
   // Security S4.4: every bank answer but the add-a-bank link names their banks (the list, which one, removed): a locked topic.
   if (banks) { if (banks.kind !== 'link') c.locked = 'bank_list'; return sayIt(banks.kind, banks.reply); }
   const gate = bankRequiredTurn(state, raw, { now: c.now, relinkUrl: (bank) => relinkUrl(deps, state, bank) });
@@ -465,6 +482,7 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // Owner question 1 (SEND_MONEY_ENABLED=1 only; unset, sendMoneyTurn returns false before reading anything): "send £20 to Jay" and its
   // flow. Before payeeTurn, so a payee's sort code and account number are never read as the person's own details, a spend, or sent to a
   // model; Stash only sets the payment up and the person approves it at their bank (brain/sendMoneyTurn.ts).
+  // (Transport D2: an inline bare answer to a closed question, or to an older message while a flow is open, was answered at the top.)
   // SEND_LATER_ENABLED=1 only: "scheduled payments" lists what is booked (payees and amounts: a locked topic in private mode).
   if (!isLinking(state) && await scheduledListTurn(deps, state, raw, c.now, (kind, text) => sayLocked(c, 'payee_details', kind, text))) return;
   if (await sendMoneyTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt, sayPayeeDetails: (kind, text, o) => sayLocked(c, 'payee_details', kind, text, o) })) return;
@@ -888,7 +906,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
       const last = state.lastAsk;
       const lastKnown = !!last && turnMark(state).inbox - 1 === last.mark.inbox && turnMark(state).outbox - c.sent.length === last.mark.outbox
         && state.questions.every((q) => q.status !== 'asked' || last.asked.includes(q.id));
-      const newer = open1.own && bareReply(raw) && lastKnown && last!.by !== open1.key;
+      // Transport (D2): an inline reply to this very question answers it even when Stash asked something newer; one to another open item does not.
+      const inline = inlineAgainstOpen(state, open1.key, raw);
+      if (inline === 'older') return say(c, 'reply', INLINE_NOT_CURRENT_LINE);
+      const newer = open1.own && bareReply(raw) && lastKnown && last!.by !== open1.key && inline !== 'answer';
       if (ask?.kind === 'setup') {
         const ft = state.flow?.type === 'free_text_answer' && state.flow.questionId === ask.q.id ? state.flow : undefined;
         // Round 3 (group 1): a set-up question takes a text only when it plainly answers it; anything else is handled as itself and
