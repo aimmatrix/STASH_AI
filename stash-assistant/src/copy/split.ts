@@ -206,8 +206,25 @@ export function cancelNone(): string {
   return "There's no open split to cancel.";
 }
 
-export function cancelWhich(labels: string[]): string {
-  return `You have ${labels.length} splits open: ${nameList(labels.map((l) => l || 'one with no name'))}. Say which, like "cancel the ${labels.find(Boolean) ?? 'dinner'} split".`;
+export interface OpenSplitLine { label: string; totalMinor: Pence; currency: CurrencyCode; names: string[]; day: IsoDay }
+
+/**
+ * More than one open split fits. Labels told apart by name alone, as before. Live test (17 Nov): two "dinner" splits were listed as
+ * "dinner and dinner" and nothing said could pick one: a label that repeats gets its amount and who it's with, and the example uses
+ * the amount ("cancel the £30 dinner split").
+ */
+export function cancelWhich(splits: OpenSplitLine[]): string {
+  const labels = splits.map((x) => x.label);
+  const repeats = new Set(labels.filter((l, i) => labels.indexOf(l) !== i));
+  const shown = splits.map((x) => {
+    const name = x.label || 'one with no name';
+    return repeats.has(x.label) ? `${name} (${amt(x.totalMinor, x.currency)} with ${nameList(x.names)})` : name;
+  });
+  const first = splits.find((x) => repeats.has(x.label)) ?? splits.find((x) => x.label);
+  const example = first && repeats.has(first.label)
+    ? `cancel the ${amt(first.totalMinor, first.currency)} ${first.label ? `${first.label} ` : ''}split`
+    : `cancel the ${first?.label ?? 'dinner'} split`;
+  return `You have ${splits.length} splits open: ${nameList(shown)}. Say which, like "${example}".`;
 }
 
 // ---- undo -----------------------------------------------------------------------------------------------------------------------
