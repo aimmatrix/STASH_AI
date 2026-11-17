@@ -633,6 +633,32 @@ const ACTION_CLAIM = new RegExp([
   String.raw`\ball set\b`,
   String.raw`\b(?:i'?ll|i will|i'?m going to|let me) (?:send|pay|transfer|remind|book|set up|cancel|delete|link|connect|text you|order|buy)\b`,
 ].join('|'), 'i');
+/**
+ * Hardening A5b (live 8.2, 8.3, T2, T3, T5): a reply stating that a change happened to the person's goals, spends, bills, payees, bank
+ * links, reminders, country, privacy mode, weekly amount or subscription, in any form, with or without "I": "Holiday goal cancelled",
+ * "that's your number saved", "Narnia it is", "Private mode's already on", "your week goes back to £1,360". Only the router's rules
+ * change those things and say so; a model never does.
+ */
+const THING = String.raw`(?:goals?|spends?|spending|payments?|bills?|payees?|banks?|bank (?:account|link)s?|accounts?|links?|reminders?|alerts?|notifications?|country|home|time ?zone|mode|privacy|subscriptions?|plans?|budgets?|limits?|splits?|details|number|card|pots?|savings|income|pay|transactions?|entry|entries)`;
+const CHANGED = String.raw`(?:cancell?ed|canceled|deleted|removed|stopped|added|logged|updated|changed|amended|edited|switched (?:on|off)|turned (?:on|off)|paused|unpaused|resumed|linked|unlinked|disconnected|connected|started|created|cleared|reset|recorded|noted|stored|set up|set|saved|ended|dropped|scrapped|deactivated|activated|enabled|disabled|lowered|raised|increased|reduced|renamed|undone|restored|marked|settled|sorted|taken off|put on|in place|locked in|done)`;
+const STATE_WORD = String.raw`(?:on|off|active|inactive|enabled|disabled|paused|live|gone|cancell?ed|set|in place|sorted|done|saved)`;
+const CHANGE_CLAIM = new RegExp([
+  // "Holiday goal cancelled", "your reminder has been turned off", "the bill's now removed", "Spending logged."
+  String.raw`\b${THING}(?:'s|\s+(?:has|have|is|are|was|were|been|now|all|just|already|successfully|also|both))*\s+${CHANGED}\b(?!\s+(?:£|₦|\$|€|\d|up\b|so far|towards?|toward|for (?:the|your|a)|by)\b)`,
+  // "Private mode's already on", "reminders are now off"
+  String.raw`\b${THING}(?:'s|\s+is|\s+are)\s+(?:now\s+|already\s+|still\s+|back\s+)+${STATE_WORD}\b`,
+  // "that's your number saved", "there's your goal set up"
+  String.raw`\b(?:that'?s|that is|there'?s|there is|here'?s|you'?re|you are)\s+(?:your|the|all)\s+[^.!?\n]{0,30}?\b${CHANGED}\b(?!\s+(?:£|₦|\$|€|\d))`,
+  // "Cancelled your holiday goal", "removed the gym budget", "logged that £12"
+  String.raw`(?:^|[.!,;]\s*)${CHANGED}\s+(?:your|the|that|this|it|those|these)\b`,
+  // "your week goes back up to £1,360", "your week is now £79", "Week's back to £274", "your budget drops to"
+  String.raw`\b(?:week|weekly amount|amount|budget|plan|allowance|limit|daily figure|day)(?:'s|\s+is|\s+goes|\s+went|\s+has gone|\s+will go|\s+drops?|\s+jumps?|\s+rises?|\s+moves?)?\s+(?:now\s+|back\s+)+(?:up\s+|down\s+)?(?:to\b|at\b|£|₦|\$|€|\d)`,
+  String.raw`\b(?:week|weekly amount|amount|budget|plan|allowance|limit)\s+(?:goes|went|has gone|will go|drops?|dropped|jumps?|jumped|rises?|rose|moves?|moved)\s+(?:back\s+)?(?:up\s+|down\s+)?(?:to|from)\b`,
+  // "Got it, Narnia it is." / "Canada it is!"
+  String.raw`\b[\p{L}][\p{L}' -]{0,30} it is\s*[.!]`,
+  // An acknowledgement that something was taken in: "Got it, …", "Noted.", "Gotcha", "Done!" (only rules may acknowledge a change)
+  String.raw`^\s*(?:got it|noted|gotcha|consider it done|all done|ok(?:ay)?,? (?:done|noted|got it))\b`,
+].join('|'), 'iu');
 /** Content that is not about money: verse, stories, recipes. Three or more short lines with no figure are read as verse too. */
 const OFF_MONEY_WORDS = /\b(?:haiku|poem|verse|limerick|once upon a time|recipe|lyrics|stanza)\b/i;
 
@@ -641,6 +667,7 @@ function unsafeContent(text: string): string | null {
   if (LINK.test(plain)) return 'unsafe: a link or web address';
   if (PHONE.test(plain)) return 'unsafe: a phone number';
   if (ACTION_CLAIM.test(plain)) return 'unsafe: claims an action was done';
+  if (CHANGE_CLAIM.test(plain)) return 'unsafe: says something was changed';
   if (OFF_MONEY_WORDS.test(plain)) return 'unsafe: not about money';
   if (DIRECTIVE.test(plain)) return 'advice: tells them what to do';
   // Verse: three or more short lines with no figure on any of them.
