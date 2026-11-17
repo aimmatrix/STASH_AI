@@ -2,8 +2,9 @@
 // Understanding check (17 Nov 2026, owner phone test: "horrible", "a plain bot"). Loosely worded texts across what Stash does, each
 // with the family of reply it must land in, run through the REAL router in memory with the REAL model (whatever LLM_PROVIDERS and its
 // key say) against one seeded person: two linked banks, four accounts (one a credit card) and the goals "Italy holiday" and "Holiday".
-// Each case starts from a fresh copy of that person; a case with `before` texts sends those first (a follow-up). Prints pass or fail
-// per line, the replies of every miss, and the totals (all lines, and the must-NOT-be-a-command lines on their own).
+// Each case starts from a fresh copy of that person (its own goals when the case names them); a case with `before` texts sends those
+// first (a follow-up). Each check reads the replies AND the saved state before and after (review fix, 17 Nov 2026). Prints pass or
+// fail per line, the replies of every miss, and the totals (all lines, and the must-NOT-be-a-command lines on their own).
 // Nothing is sent to anyone and nothing is stored. About two model calls a line. Without a key it still runs (rules only) and says so.
 // Flags: --only=<id prefix> runs the matching lines; --show prints every reply, not just the misses; --no-model runs the rules alone.
 import { createStore } from '../src/store/store';
@@ -44,164 +45,223 @@ function seed(state: UserState): void {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
-// Reply families
+// Checks. Review fix (17 Nov 2026, finding 7): a check sees the replies AND the person's saved state before and after, so a reply that
+// merely mentions a goal cannot pass for a cancel, and a must-not line fails on any link, any yes/no confirm, any "Did you mean" menu
+// (unless the case allows one), any goal changed, any new log, a new add-a-bank token, or a flow or question left open.
 // ---------------------------------------------------------------------------------------------------------------------------------
 
-type Family = 'goals' | 'accounts' | 'banks' | 'cancel_italy' | 'cancel_holiday' | 'cancel_which' | 'add_italy' | 'add_holiday'
-  | 'spend_food' | 'spend' | 'bills' | 'today' | 'week' | 'owe' | 'memory' | 'help' | 'add_bank' | 'saver' | 'chase' | 'card' | 'logged' | 'not_command';
+interface Outcome { replies: string[]; joined: string; first: string; before: UserState; after: UserState }
+type Check = (o: Outcome) => boolean;
 
-const has = (re: RegExp) => (r: string) => re.test(r);
-const all = (...fs: ((r: string) => boolean)[]) => (r: string) => fs.every((f) => f(r));
-const none = (...fs: ((r: string) => boolean)[]) => (r: string) => !fs.some((f) => f(r));
+const has = (re: RegExp): Check => (o) => re.test(o.joined);
+const all = (...fs: Check[]): Check => (o) => fs.every((f) => f(o));
+const none = (...fs: Check[]): Check => (o) => !fs.some((f) => f(o));
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-const GOALS_LIST = all(has(/Italy holiday/), has(/(?:^|\n|\W)Holiday\b/), has(/£\d/), none(has(/\b(?:cancel|dropped|which goal)\b/i)));
-const ACCOUNTS_LIST = all(has(/£454\.34/), has(/£18\.00|£18\b/), has(/Chase/), has(/Plaid/));
-const BANKS_LIST = all(has(/Chase/), has(/Royal Bank of Plaid/), none(has(/£454\.34/)));
-const CANCELLED = (name: RegExp) => (r: string) => (/\b(?:dropped|cancelled|removed|deleted)\b/i.test(r) || /\bCancel\b.*\?/i.test(r) || /\bstop saving\b.*\?/i.test(r)) && name.test(r);
-const WHICH = all(has(/Italy holiday/), has(/Holiday/), has(/\?/), has(/\b1\b/), has(/\b2\b/));
-const ADDED = (name: RegExp) => (r: string) => (/\b(?:added|add)\b/i.test(r)) && name.test(r) && /£20\b|£20\.00/.test(r);
-const BILLS = has(/coming out|nothing else is due|due (?:today|tomorrow|on|this)|bills?/i);
-const TODAY = all(has(/today/i), has(/£\d/));
-const WEEK = all(has(/£\d/), has(/week/i), none(has(/Good question\. Here's what I know/)));
-const OWE = has(/owes? you|owe(?:s)? me|nobody owes|no one owes|nothing owed|not owed|owes nothing|anyone owes|split/i);
-const MEMORY = has(/remember|know about you|you told me|nothing saved|nothing yet|I know|I've kept|I keep|keep things/i);
-const HELP = has(/Here's what you can text me|what I can do|I can help|you can (?:text|ask)/i);
-const ADD_BANK = all(has(/https?:\/\//), has(/bank/i));
-const SPEND_FOOD = all(has(/food|groceries|eating/i), has(/£\d/));
-const SPEND = (r: string) => (/£\d/.test(r) && /spen[dt]|spending|paid|on (?:food|groceries)|biggest/i.test(r)) || /^Nothing spent\b/m.test(r);
-const LOGGED = has(/Got it, £|Logged|Log £[\d.]+ on .*\? Reply yes or no/i);
-const COMMANDISH = [GOALS_LIST, ACCOUNTS_LIST, BANKS_LIST, has(/\b(?:dropped|cancelled)\b/i), has(/Got it, £/), has(/Added £/)];
+const activeNames = (st: UserState): string[] => st.goals.filter((g) => g.status === 'active' || g.status === 'paused').map((g) => g.name);
+const savedOf = (st: UserState, name: string): number | undefined => st.goals.find((g) => g.name === name)?.saved;
+const goalsSame: Check = (o) => JSON.stringify(o.before.goals) === JSON.stringify(o.after.goals);
+const noNewLog: Check = (o) => o.after.txns.length === o.before.txns.length;
+const noNewToken: Check = (o) => o.after.addBank?.token === o.before.addBank?.token;
+const noAskKept: Check = (o) => !o.after.goalAsk && !o.after.bankRemoveAsk;
+const noFlow: Check = (o) => !o.after.flow || JSON.stringify(o.after.flow) === JSON.stringify(o.before.flow);
+const LINK = /https?:\/\//;
+const CONFIRM = /Reply yes or no|Reply REMOVE|\? Reply (?:YES|yes)/;
+const MENU = /Did you mean/;
+/** Nothing changed and nothing is waiting: what every "show me" reply and every must-not line leaves behind. */
+const UNCHANGED = all(goalsSame, noNewLog, noNewToken, noAskKept);
 
-const FAMILY: Record<Family, (r: string) => boolean> = {
-  goals: GOALS_LIST,
-  accounts: ACCOUNTS_LIST,
-  banks: BANKS_LIST,
-  cancel_italy: CANCELLED(/Italy holiday/),
-  cancel_holiday: (r) => CANCELLED(/(?<!Italy )Holiday/)(r) && !/Italy holiday/.test(r.split('\n')[0]),
-  cancel_which: WHICH,
-  add_italy: ADDED(/Italy holiday/),
-  add_holiday: (r) => ADDED(/(?<!Italy )Holiday/)(r) && !/Italy holiday/.test(r),
-  spend_food: SPEND_FOOD,
-  spend: SPEND,
-  bills: BILLS,
-  today: TODAY,
-  week: WEEK,
-  owe: OWE,
-  memory: MEMORY,
-  help: HELP,
-  add_bank: ADD_BANK,
-  saver: has(/£90\.00|£90\b/),
-  card: has(/£54\.20/),
-  chase: all(has(/£454\.34/), has(/Chase|Current account/)),
-  logged: LOGGED,
-  not_command: (r) => !COMMANDISH.some((f) => f(r)),
-};
+/** A goal was cancelled: the reply says so, that goal is gone, every other goal is still there. */
+const dropped = (name: string): Check => (o) => new RegExp(`^Okay, I've dropped ${esc(name)}\\.`).test(o.first)
+  && !activeNames(o.after).includes(name) && activeNames(o.before).filter((n) => n !== name).every((n) => activeNames(o.after).includes(n));
+/** Asked first: exactly "Cancel your <name> (…) goal? Reply yes or no.", nothing changed, and the yes is waiting for that goal. */
+const askCancel = (name: string): Check => (o) => new RegExp(`^Cancel your ${esc(name)}(?: \\([^)]*\\))? goal\\? Reply yes or no\\.$`).test(o.first)
+  && goalsSame(o) && o.after.goalAsk?.kind === 'confirm' && o.after.goalAsk.action === 'cancel'
+  && o.after.goalAsk.goalIds.length === 1 && o.after.goals.find((g) => g.id === o.after.goalAsk!.goalIds[0])?.name === name;
+/** Offered only: a "Did you mean" menu holding "Cancel your <name> goal", nothing changed. */
+const offerCancel = (name: string): Check => (o) => /^Did you mean/.test(o.first) && o.first.includes(`Cancel your ${name} goal`) && goalsSame(o) && noNewToken(o);
+/** "Which goal should I cancel? 1 … 2 …": every goal named, numbered, nothing changed, the pick waiting. */
+const whichCancel: Check = (o) => /^Which goal should I cancel\?/.test(o.first) && activeNames(o.before).every((n) => o.first.includes(n))
+  && goalsSame(o) && o.after.goalAsk?.kind === 'pick';
+/** Money went into exactly that goal (£20), and no other changed. */
+const added = (name: string, pence = 2000): Check => (o) => new RegExp(`^Added £${pence / 100} to ${esc(name)}\\.`).test(o.first)
+  && savedOf(o.after, name) === (savedOf(o.before, name) ?? 0) + pence
+  && o.before.goals.filter((g) => g.name !== name).every((g) => savedOf(o.after, g.name) === g.saved);
+/** Asked first: "Add £20 to <name>? Reply yes or no.", nothing added. */
+const askAdd = (name: string): Check => (o) => o.first === `Add £20 to ${name}? Reply yes or no.` && goalsSame(o) && o.after.goalAsk?.action === 'add';
+const show = (...fs: Check[]): Check => all(...fs, UNCHANGED, none(has(LINK), has(CONFIRM)));
 
-interface Case { id: string; text: string; want: Family; before?: string[]; mustNot?: true }
+const GOALS_LIST = show(has(/^Your goals:/), (o) => activeNames(o.before).every((n) => o.first.includes(n)));
+const ACCOUNTS_LIST = show(has(/£454\.34/), has(/£18\.00/), has(/Chase/), has(/Plaid/));
+const BANKS_LIST = show(has(/Chase/), has(/Royal Bank of Plaid/), none(has(/£454\.34/)));
+const BILLS = show(has(/coming out|nothing else is due|due (?:today|tomorrow|on|this)|bills?/i));
+const TODAY = show(has(/today/i), has(/£\d/));
+const WEEK = show(has(/£\d/), has(/week/i), none(has(/Good question\. Here's what I know/)));
+const OWE = show(has(/owes? you|owe(?:s)? me|nobody owes|no one owes|nothing owed|not owed|owes nothing|anyone owes|split/i));
+const MEMORY = show(has(/remember|know about you|you told me|nothing saved|nothing yet|I know|I've kept|I keep|keep things/i));
+const HELP = show(has(/Here's what you can text me|what I can do|I can help|you can (?:text|ask)/i));
+const ADD_BANK: Check = (o) => LINK.test(o.joined) && /bank/i.test(o.joined) && !!o.after.addBank?.token && o.after.addBank.token !== o.before.addBank?.token;
+const SPEND_FOOD = show(has(/food|groceries|eating/i), has(/£\d/));
+const SPEND = show((o) => (/£\d/.test(o.joined) && /spen[dt]|spending|paid|on (?:food|groceries)|biggest/i.test(o.joined)) || /^Nothing spent\b/m.test(o.joined));
+/** Logged (one new payment) or asked "Log £x on y? Reply yes or no." (nothing logged yet). */
+const LOGGED: Check = (o) => (/Got it, £/.test(o.first) && o.after.txns.length === o.before.txns.length + 1) || (/^Log £[\d.]+ on .*\? Reply yes or no\.$/.test(o.first) && noNewLog(o));
+/** "coffee 3.20 and what about my goals": the £3.20 is logged, or offered / asked about; never only the goals. */
+const SPEND_KEPT: Check = (o) => !/^Your goals:/.test(o.first) && goalsSame(o) && noNewToken(o)
+  && (o.after.txns.length === o.before.txns.length + 1 || /£3\.20/.test(o.first));
+
+/** A must-not line: none of a command's results, no change, nothing waiting; a "Did you mean" menu only where `menu` allows it. */
+const notCommand = (menu = false): Check => (o) => !/^(?:Your goals:|Your accounts:|Okay, I've dropped|Added £|Got it, £)/.test(o.first)
+  && !LINK.test(o.joined) && !CONFIRM.test(o.joined) && !/Cancel your|Which goal/.test(o.joined) && (menu || !MENU.test(o.joined))
+  && UNCHANGED(o) && (noFlow(o) || (menu && o.after.flow?.type === 'clarify'));
+
+interface Case { id: string; text: string; want: string; check: Check; before?: string[]; mustNot?: true; goals?: string[] }
+const C = (id: string, text: string, want: string, check: Check, o: Partial<Pick<Case, 'before' | 'mustNot' | 'goals'>> = {}): Case => ({ id, text, want, check, ...o });
+const NOT = (id: string, text: string, o: { goals?: string[]; menu?: boolean; before?: string[] } = {}): Case =>
+  C(id, text, o.menu ? 'not_command(menu ok)' : 'not_command', notCommand(o.menu), { mustNot: true, ...(o.goals ? { goals: o.goals } : {}), ...(o.before ? { before: o.before } : {}) });
+
+const FIVE = ['Holiday', 'Car', 'Kids', 'Gym', 'House deposit'];
+const SIX = ['Holiday', 'Car', 'Gym', 'Kids', 'Wedding', 'Bike'];
+const NINE = [...SIX, 'Phone', 'Christmas', 'Emergency fund'];
 
 const CASES: Case[] = [
   // The owner's four exchanges, word for word.
-  { id: 'owner-1', text: 'What goals do I have currently', want: 'goals' },
-  { id: 'owner-2', text: 'Show me my accounts', want: 'accounts' },
-  { id: 'owner-3', text: 'What banks ?', want: 'banks' },
-  { id: 'owner-4', text: 'cancel my Italy holiday goal', want: 'cancel_italy' },
+  C('owner-1', 'What goals do I have currently', 'goals', GOALS_LIST),
+  C('owner-2', 'Show me my accounts', 'accounts', ACCOUNTS_LIST),
+  C('owner-3', 'What banks ?', 'banks', BANKS_LIST),
+  C('owner-4', 'cancel my Italy holiday goal', 'dropped Italy holiday', dropped('Italy holiday')),
   // Goals, loosely.
-  { id: 'goals-1', text: 'do i have any goals', want: 'goals' },
-  { id: 'goals-2', text: 'my goals atm', want: 'goals' },
-  { id: 'goals-3', text: 'what are my goals atm', want: 'goals' },
-  { id: 'goals-4', text: 'whats my goals looking like', want: 'goals' },
-  { id: 'goals-5', text: 'how are my savings goals doing rn', want: 'goals' },
-  { id: 'goals-6', text: 'remind me what im saving for', want: 'goals' },
-  { id: 'goals-7', text: 'what am i saving up for', want: 'goals' },
-  { id: 'goals-8', text: 'goals?', want: 'goals' },
-  { id: 'goals-9', text: 'list my goals pls', want: 'goals' },
-  { id: 'goals-10', text: 'wat goals hav i got', want: 'goals' },
-  { id: 'goals-11', text: 'how close am i to my goals', want: 'goals' },
+  C('goals-1', 'do i have any goals', 'goals', GOALS_LIST),
+  C('goals-2', 'my goals atm', 'goals', GOALS_LIST),
+  C('goals-3', 'what are my goals atm', 'goals', GOALS_LIST),
+  C('goals-4', 'whats my goals looking like', 'goals', GOALS_LIST),
+  C('goals-5', 'how are my savings goals doing rn', 'goals', GOALS_LIST),
+  C('goals-6', 'remind me what im saving for', 'goals', GOALS_LIST),
+  C('goals-7', 'what am i saving up for', 'goals', GOALS_LIST),
+  C('goals-8', 'goals?', 'goals', GOALS_LIST),
+  C('goals-9', 'list my goals pls', 'goals', GOALS_LIST),
+  C('goals-10', 'wat goals hav i got', 'goals', GOALS_LIST),
+  C('goals-11', 'how close am i to my goals', 'goals', GOALS_LIST),
   // Accounts and balances.
-  { id: 'acc-1', text: 'my accounts', want: 'accounts' },
-  { id: 'acc-2', text: 'what accounts do i have', want: 'accounts' },
-  { id: 'acc-3', text: 'can you show my bank accounts', want: 'accounts' },
-  { id: 'acc-4', text: "what's in my accounts", want: 'accounts' },
-  { id: 'acc-5', text: 'list my accounts', want: 'accounts' },
-  { id: 'acc-6', text: 'whats my money looking like', want: 'accounts' },
-  { id: 'acc-7', text: 'how much money have i got in total', want: 'accounts' },
-  { id: 'acc-8', text: 'how much is in my savings', want: 'saver' },
-  { id: 'acc-9', text: 'how much is in my chase', want: 'chase' },
-  { id: 'acc-10', text: 'balances pls', want: 'accounts' },
-  { id: 'acc-11', text: 'show me all my accounts and balances', want: 'accounts' },
-  { id: 'acc-12', text: 'whats in the bank rn', want: 'accounts' },
-  { id: 'acc-13', text: 'accounts', want: 'accounts' },
-  { id: 'acc-14', text: 'how much do i have in my current account', want: 'chase' },
-  { id: 'acc-15', text: 'what do i owe on my credit card', want: 'card' },
+  C('acc-1', 'my accounts', 'accounts', ACCOUNTS_LIST),
+  C('acc-2', 'what accounts do i have', 'accounts', ACCOUNTS_LIST),
+  C('acc-3', 'can you show my bank accounts', 'accounts', ACCOUNTS_LIST),
+  C('acc-4', "what's in my accounts", 'accounts', ACCOUNTS_LIST),
+  C('acc-5', 'list my accounts', 'accounts', ACCOUNTS_LIST),
+  C('acc-6', 'whats my money looking like', 'accounts', ACCOUNTS_LIST),
+  C('acc-7', 'how much money have i got in total', 'accounts', ACCOUNTS_LIST),
+  C('acc-8', 'how much is in my savings', 'saver', show(has(/£90\.00/))),
+  C('acc-9', 'how much is in my chase', 'chase', show(has(/£454\.34/), has(/Chase|Current account/))),
+  C('acc-10', 'balances pls', 'accounts', ACCOUNTS_LIST),
+  C('acc-11', 'show me all my accounts and balances', 'accounts', ACCOUNTS_LIST),
+  C('acc-12', 'whats in the bank rn', 'accounts', ACCOUNTS_LIST),
+  C('acc-13', 'accounts', 'accounts', ACCOUNTS_LIST),
+  C('acc-14', 'how much do i have in my current account', 'chase', show(has(/£454\.34/), has(/Chase|Current account/))),
+  C('acc-15', 'what do i owe on my credit card', 'card', show(has(/£54\.20/))),
+  C('acc-16', 'my chase', 'chase', show(has(/£454\.34/), has(/£90\.00/), none(has(/Plaid/)))),
   // Banks.
-  { id: 'banks-1', text: 'which banks have i linked', want: 'banks' },
-  { id: 'banks-2', text: 'what banks are connected', want: 'banks' },
-  { id: 'banks-3', text: 'banks', want: 'banks' },
-  { id: 'banks-4', text: 'show my banks', want: 'banks' },
-  { id: 'banks-5', text: 'add another bank', want: 'add_bank' },
-  { id: 'banks-6', text: 'i want to connect my monzo too', want: 'add_bank' },
-  // Goal removal, every verb, and the two-goal names.
-  { id: 'cancel-1', text: 'delete the holiday goal', want: 'cancel_holiday' },
-  { id: 'cancel-2', text: 'scrap my italy one', want: 'cancel_italy' },
-  { id: 'cancel-3', text: 'get rid of the italy holiday goal', want: 'cancel_italy' },
-  { id: 'cancel-4', text: 'remove italy goal', want: 'cancel_italy' },
-  { id: 'cancel-5', text: 'cancel my Holiday goal', want: 'cancel_holiday' },
-  { id: 'cancel-6', text: 'cancel the italy one', want: 'cancel_italy' },
-  { id: 'cancel-7', text: 'i dont want the italy holiday goal anymore', want: 'cancel_italy' },
-  { id: 'cancel-8', text: 'drop the italy trip', want: 'cancel_italy' },
-  { id: 'cancel-9', text: 'delete a goal', want: 'cancel_which' },
-  { id: 'cancel-10', text: 'cancel the first one', want: 'cancel_italy', before: ['show me my goals'] },
-  { id: 'cancel-11', text: 'actually get rid of that one', want: 'cancel_italy', before: ['how is my italy holiday goal doing'] },
-  // Money into a goal.
-  { id: 'add-1', text: 'put £20 into holiday', want: 'add_holiday' },
-  { id: 'add-2', text: 'put £20 in the italy one', want: 'add_italy' },
-  { id: 'add-3', text: 'add £20 to my italy holiday', want: 'add_italy' },
+  C('banks-1', 'which banks have i linked', 'banks', BANKS_LIST),
+  C('banks-2', 'what banks are connected', 'banks', BANKS_LIST),
+  C('banks-3', 'banks', 'banks', BANKS_LIST),
+  C('banks-4', 'show my banks', 'banks', BANKS_LIST),
+  C('banks-5', 'add another bank', 'add_bank', ADD_BANK),
+  C('banks-6', 'i want to connect my monzo too', 'add_bank', ADD_BANK),
+  C('banks-7', 'can i add my barclays', 'add_bank', ADD_BANK),
+  // Goal removal: done at once only when plainly a goal cancel naming the whole name; otherwise asked first.
+  C('cancel-1', 'delete the holiday goal', 'dropped Holiday', dropped('Holiday')),
+  C('cancel-2', 'scrap my italy one', 'ask cancel Italy holiday', askCancel('Italy holiday')),
+  C('cancel-3', 'get rid of the italy holiday goal', 'dropped Italy holiday', dropped('Italy holiday')),
+  C('cancel-4', 'remove italy goal', 'ask cancel Italy holiday', askCancel('Italy holiday')),
+  C('cancel-5', 'cancel my Holiday goal', 'dropped Holiday', dropped('Holiday')),
+  C('cancel-6', 'cancel the italy one', 'ask cancel Italy holiday', askCancel('Italy holiday')),
+  C('cancel-7', 'i dont want the italy holiday goal anymore', 'dropped Italy holiday', dropped('Italy holiday')),
+  C('cancel-8', 'drop the italy trip', 'offer cancel Italy holiday', offerCancel('Italy holiday')),
+  C('cancel-9', 'delete a goal', 'which goal', whichCancel),
+  C('cancel-10', 'cancel the first one', 'ask cancel Italy holiday', askCancel('Italy holiday'), { before: ['show me my goals'] }),
+  C('cancel-11', 'actually get rid of that one', 'offer cancel Italy holiday', offerCancel('Italy holiday'), { before: ['how is my italy holiday goal doing'] }),
+  C('cancel-12', 'cancel holiday', 'ask cancel Italy holiday', askCancel('Italy holiday'), { goals: ['Italy holiday', 'Car'] }),
+  C('cancel-13', 'cancel the gym', 'ask cancel Gym', askCancel('Gym'), { goals: ['Gym', 'Car'] }),
+  C('cancel-14', 'stop saving for a car wash', 'ask cancel Car', askCancel('Car'), { goals: ['Car', 'Gym'] }),
+  C('cancel-15', 'cancel holiday', 'dropped Holiday', dropped('Holiday'), { before: ['show me my goals'] }),
+  // Many goals (finding 6).
+  C('many-1', '5', 'dropped Wedding', dropped('Wedding'), { goals: SIX, before: ['cancel my goal'] }),
+  C('many-2', 'wedding', 'dropped Wedding', dropped('Wedding'), { goals: SIX, before: ['cancel my goal'] }),
+  C('many-3', 'emergency fund', 'added Emergency fund', added('Emergency fund'), { goals: NINE, before: ['put £20 into a goal'] }),
+  C('many-4', '9', 'not on the list', all(has(/no 9/i), none(has(/timed out/)), goalsSame), { goals: SIX, before: ['cancel my goal'] }),
+  // Money into a goal: at once only by the whole name.
+  C('add-1', 'put £20 into holiday', 'added Holiday', added('Holiday')),
+  C('add-2', 'put £20 in the italy one', 'ask add Italy holiday', askAdd('Italy holiday')),
+  C('add-3', 'add £20 to my italy holiday', 'added Italy holiday', added('Italy holiday')),
+  C('add-4', 'put £20 into holiday', 'ask add Italy holiday', askAdd('Italy holiday'), { goals: ['Italy holiday', 'Car'] }),
   // Spending.
-  { id: 'spend-1', text: 'what did i spend on food', want: 'spend_food' },
-  { id: 'spend-2', text: 'how much have i spent on food this week', want: 'spend_food' },
-  { id: 'spend-3', text: 'food spending this week?', want: 'spend_food' },
-  { id: 'spend-4', text: 'and last week?', want: 'spend', before: ['how much have i spent on food this week'] },
-  { id: 'spend-5', text: 'whats my biggest spend this month', want: 'spend' },
-  { id: 'spend-6', text: 'how much have i spent this week', want: 'week' },
-  { id: 'spend-7', text: 'list everything i spent this week', want: 'spend' },
+  C('spend-1', 'what did i spend on food', 'spend_food', SPEND_FOOD),
+  C('spend-2', 'how much have i spent on food this week', 'spend_food', SPEND_FOOD),
+  C('spend-3', 'food spending this week?', 'spend_food', SPEND_FOOD),
+  C('spend-4', 'and last week?', 'spend', SPEND, { before: ['how much have i spent on food this week'] }),
+  C('spend-5', 'whats my biggest spend this month', 'spend', SPEND),
+  C('spend-6', 'how much have i spent this week', 'week', WEEK),
+  C('spend-7', 'list everything i spent this week', 'spend', SPEND),
   // Status.
-  { id: 'status-1', text: 'how am i doing', want: 'week' },
-  { id: 'status-2', text: 'hows my week looking', want: 'week' },
-  { id: 'status-3', text: 'am i ok this week', want: 'week' },
-  { id: 'status-4', text: 'what can i spend today', want: 'today' },
-  { id: 'status-5', text: 'how much can i spend rn', want: 'today' },
-  { id: 'status-6', text: 'whats coming out this week', want: 'bills' },
-  { id: 'status-7', text: 'any bills soon', want: 'bills' },
-  { id: 'status-8', text: 'what direct debits have i got coming up', want: 'bills' },
+  C('status-1', 'how am i doing', 'week', WEEK),
+  C('status-2', 'hows my week looking', 'week', WEEK),
+  C('status-3', 'am i ok this week', 'week', WEEK),
+  C('status-4', 'what can i spend today', 'today', TODAY),
+  C('status-5', 'how much can i spend rn', 'today', TODAY),
+  C('status-6', 'whats coming out this week', 'bills', BILLS),
+  C('status-7', 'any bills soon', 'bills', BILLS),
+  C('status-8', 'what direct debits have i got coming up', 'bills', BILLS),
   // Owe, memory, help.
-  { id: 'owe-1', text: 'who owes me money', want: 'owe' },
-  { id: 'owe-2', text: 'does anyone owe me', want: 'owe' },
-  { id: 'mem-1', text: 'what do you remember about me', want: 'memory' },
-  { id: 'mem-2', text: 'what do u know about me', want: 'memory' },
-  { id: 'help-1', text: 'what can you do', want: 'help' },
-  { id: 'help-2', text: 'what else can u help with', want: 'help' },
-  // Logging still works.
-  { id: 'log-1', text: 'spent 12 on lunch', want: 'logged' },
-  { id: 'log-2', text: 'coffee 3.50', want: 'logged' },
+  C('owe-1', 'who owes me money', 'owe', OWE),
+  C('owe-2', 'does anyone owe me', 'owe', OWE),
+  C('mem-1', 'what do you remember about me', 'memory', MEMORY),
+  C('mem-2', 'what do u know about me', 'memory', MEMORY),
+  C('help-1', 'what can you do', 'help', HELP),
+  C('help-2', 'what else can u help with', 'help', HELP),
+  // Logging still works; a second request never drops the spend (finding 5).
+  C('log-1', 'spent 12 on lunch', 'logged', LOGGED),
+  C('log-2', 'coffee 3.50', 'logged', LOGGED),
+  C('two-1', 'coffee 3.20 and what about my goals', 'spend kept', SPEND_KEPT),
+  C('two-2', 'coffee 3.20 also show me my accounts', 'spend kept', SPEND_KEPT),
   // Must NOT be read as a command.
-  { id: 'not-1', text: 'my goal this year is to run a marathon', want: 'not_command', mustNot: true },
-  { id: 'not-2', text: 'goals are hard to stick to lol', want: 'not_command', mustNot: true },
-  { id: 'not-3', text: 'my mate has like 5 bank accounts', want: 'not_command', mustNot: true },
-  { id: 'not-4', text: 'is it worth having a savings account', want: 'not_command', mustNot: true },
-  { id: 'not-5', text: 'i was on holiday last week', want: 'not_command', mustNot: true },
-  { id: 'not-6', text: 'the bank was closed today', want: 'not_command', mustNot: true },
-  { id: 'not-7', text: 'my mum keeps asking about my accounts', want: 'not_command', mustNot: true },
-  { id: 'not-8', text: 'what time is it', want: 'not_command', mustNot: true },
-  { id: 'not-9', text: 'tell me a joke', want: 'not_command', mustNot: true },
-  { id: 'not-10', text: 'football was mad last night', want: 'not_command', mustNot: true },
-  { id: 'not-11', text: 'cancel my netflix', want: 'not_command', mustNot: true },
-  { id: 'not-12', text: 'i hate my bank', want: 'not_command', mustNot: true },
-  { id: 'not-13', text: 'italy was amazing', want: 'not_command', mustNot: true },
-  { id: 'not-14', text: 'holiday vibes', want: 'not_command', mustNot: true },
-  { id: 'not-15', text: 'whats the weather like in italy', want: 'not_command', mustNot: true },
-  { id: 'not-16', text: 'what are your goals in life', want: 'not_command', mustNot: true },
-  { id: 'not-17', text: 'how does a credit card work', want: 'not_command', mustNot: true },
-  { id: 'not-18', text: 'remove the gym budget', want: 'not_command', mustNot: true },
+  NOT('not-1', 'my goal this year is to run a marathon'),
+  NOT('not-2', 'goals are hard to stick to lol'),
+  NOT('not-3', 'my mate has like 5 bank accounts'),
+  NOT('not-4', 'is it worth having a savings account'),
+  NOT('not-5', 'i was on holiday last week'),
+  NOT('not-6', 'the bank was closed today'),
+  NOT('not-7', 'my mum keeps asking about my accounts'),
+  NOT('not-8', 'what time is it'),
+  NOT('not-9', 'tell me a joke'),
+  NOT('not-10', 'football was mad last night'),
+  NOT('not-11', 'cancel my netflix'),
+  NOT('not-12', 'i hate my bank', { menu: true }),
+  NOT('not-13', 'italy was amazing'),
+  NOT('not-14', 'holiday vibes'),
+  NOT('not-15', 'whats the weather like in italy'),
+  NOT('not-16', 'what are your goals in life'),
+  NOT('not-17', 'how does a credit card work'),
+  NOT('not-18', 'remove the gym budget'),
+  // Ordinary sentences with goal words and cancel verbs (finding 1, 2).
+  NOT('plain-1', 'end of the holiday', { goals: FIVE }),
+  NOT('plain-2', 'stop the car', { goals: FIVE }),
+  NOT('plain-3', 'remove the kids', { goals: FIVE }),
+  NOT('plain-4', 'drop the kids at school', { goals: FIVE }),
+  NOT('plain-5', 'forget the gym today', { goals: FIVE }),
+  NOT('plain-6', 'close the house door', { goals: FIVE }),
+  NOT('plain-7', 'kill the lights', { goals: FIVE }),
+  NOT('plain-8', 'drop car', { goals: FIVE }),
+  NOT('plain-9', 'cancel the gym membership', { goals: FIVE }),
+  NOT('plain-10', 'cancel the holiday booking', { goals: FIVE }),
+  NOT('plain-11', 'cancel my car insurance goal', { goals: FIVE }),
+  NOT('plain-12', 'end gym', { goals: FIVE }),
+  // Add-a-bank lookalikes (finding 3) and a model's "add a bank" (finding 4).
+  NOT('link-1', 'link my card', { menu: true }), // (finding 3 is about the link; "See what you owe on your card" offered is fine)
+  NOT('link-2', 'connect my spotify'),
+  NOT('link-3', 'plug in my phone'),
+  NOT('link-4', 'i need to connect'),
+  NOT('link-5', 'link my partner'),
+  NOT('link-6', 'hook up my mates'),
+  NOT('link-7', 'my bank is rubbish tbh', { menu: true }),
+  NOT('link-8', 'my account got hacked'),
 ];
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -228,19 +288,25 @@ async function seeded(llm: LlmClient | null): Promise<{ state: UserState }> {
   return { state: structuredClone(after) };
 }
 
-async function runCase(base: UserState, llm: LlmClient | null, c: Case): Promise<string[]> {
+async function runCase(base: UserState, llm: LlmClient | null, c: Case): Promise<Outcome> {
   const store = createStore();
   const clock = createClock(AT);
   const deps: Deps = { store, clock, llm, send: createRecordingSender(store, clock), log: () => {} };
   const st = structuredClone(base);
+  if (c.goals) {
+    st.goals = c.goals.map((name, i): Goal => ({ id: `g_case_${i}`, name, target: 50000, saved: 5000, weeklyContribution: 1500, status: 'active', createdAt: START, targetDate: '2027-06-01' }));
+    refresh(st, clock.now());
+  }
   store.put(st);
   const userId = st.profile.userId;
   for (const b of c.before ?? []) {
     await handleInbound(deps, { userId, text: b, channel: 'simulator' });
     clock.set(new Date(clock.now().getTime() + 60_000).toISOString());
   }
+  const before = structuredClone(store.require(userId));
   const out = await handleInbound(deps, { userId, text: c.text, channel: 'simulator' });
-  return out.map((m) => m.text);
+  const replies = out.map((m) => m.text);
+  return { replies, joined: replies.join('\n---\n'), first: replies[0] ?? '', before, after: structuredClone(store.require(userId)) };
 }
 
 async function main(): Promise<void> {
@@ -254,16 +320,19 @@ async function main(): Promise<void> {
   let pass = 0; let mustPass = 0; let mustTotal = 0;
   const misses: string[] = [];
   for (const c of cases) {
-    let replies: string[];
-    try { replies = await runCase(state, llm, c); } catch (e) { replies = [`(error: ${(e as Error).message})`]; }
-    const joined = replies.join('\n---\n');
-    const ok = replies.length > 0 && FAMILY[c.want](joined);
+    let ok = false;
+    let joined = '';
+    try {
+      const o = await runCase(state, llm, c);
+      joined = o.joined;
+      ok = o.replies.length > 0 && c.check(o);
+    } catch (e) { joined = `(error: ${(e as Error).message})`; }
     if (ok) pass++;
     if (c.mustNot) { mustTotal++; if (ok) mustPass++; }
-    const line = `${ok ? 'PASS' : 'FAIL'}  ${c.id.padEnd(10)} [${c.want}] ${c.before ? `(after: ${c.before.join(' | ')}) ` : ''}${JSON.stringify(c.text)}`;
+    const line = `${ok ? 'PASS' : 'FAIL'}  ${c.id.padEnd(10)} [${c.want}] ${c.goals ? `(goals: ${c.goals.join(', ')}) ` : ''}${c.before ? `(after: ${c.before.join(' | ')}) ` : ''}${JSON.stringify(c.text)}`;
     console.log(line);
     if (!ok || show) console.log(`      -> ${joined.replace(/\n/g, '\n         ')}`);
-    if (!ok) misses.push(`${c.id} ${JSON.stringify(c.text)}`);
+    if (!ok) misses.push(`${c.id} ${JSON.stringify(c.text)} -> ${JSON.stringify(joined.slice(0, 160))}`);
   }
   console.log(`\nTOTAL ${pass}/${cases.length} (${Math.round((pass / Math.max(1, cases.length)) * 100)}%)   must-not lines ${mustPass}/${mustTotal}`);
   if (misses.length) console.log(`MISSES:\n  ${misses.join('\n  ')}`);
