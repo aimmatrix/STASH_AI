@@ -51,7 +51,7 @@ import { banksOf } from '../bank/banks';
 import { bankNamedIn, payeeBank } from '../bank/payeeBank';
 import { timeZoneFor } from '../bank/countries';
 import { toLocalIsoDay } from '../clock';
-import { sendMoneyMaxMinor, sendMoneyOn } from '../features';
+import { SEND_MONEY_PER_DAY_DEFAULT, sendMoneyMaxMinor, sendMoneyOn, sendMoneyPerDay } from '../features';
 import { formatExact, moneyMentions, withCurrency } from '../money';
 import { clearThreadMask, maskInThread } from '../transport/outbox';
 import { deliveryNotSent } from '../transport/templates';
@@ -69,7 +69,7 @@ import { normaliseText, parseBareAmount } from './rules';
 type Flow = Extract<NonNullable<UserState['flow']>, { type: 'send_money' }>;
 
 /** At most this many payments a person may set up from the chat in one local day (every one set up counts, whatever came of it). */
-export const SEND_MONEY_PER_DAY = 3;
+export const SEND_MONEY_PER_DAY = SEND_MONEY_PER_DAY_DEFAULT; // SEND_MONEY_PER_DAY in the environment may change it (features.ts)
 /** A send flow takes the person's next messages for this long; older, it is dropped and the message read as usual. */
 export const SEND_FLOW_MS = 30 * 60 * 1000;
 /** Refused tries for the details in one flow before Stash leaves it. */
@@ -327,7 +327,8 @@ function blocked(state: UserState, c: SendMoneyCtx, read: Pick<SendSentence, 'am
   if (read.currency !== 'GBP') return copy.NOT_POUNDS;
   const max = sendMoneyMaxMinor();
   if (read.amountMinor > max) return copy.overMax(pounds(max));
-  if (sendsToday(state, c.now) + (settingUp.get(c.userId) ?? 0) >= SEND_MONEY_PER_DAY) return copy.dailyCap(SEND_MONEY_PER_DAY);
+  const perDay = sendMoneyPerDay();
+  if (sendsToday(state, c.now) + (settingUp.get(c.userId) ?? 0) >= perDay) return copy.dailyCap(perDay);
   return null;
 }
 
