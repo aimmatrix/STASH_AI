@@ -136,6 +136,17 @@ Features / Atlas / Pricing / Trust / Support / About standalone pages. `404.html
 
 Self-hosted at `/privacy` and `/terms`, on the same tokens: floating nav (Privacy / Terms / Support + Download), eyebrow + display h1 with serif accent, a `doc-meta` strip (last updated, company no.), a sticky "On this page" sidebar (≥901px) that highlights the section in view, the article column, and the funnel-page footer. Headings are sentence-cased with `id`s; the in-document Table of Contents is a grid of anchor cards. **The legal wording was byte-identical to the previous versions** (verified by diffing the extracted paragraph text) — only headings were re-cased and `<hr>` separators replaced by section spacing. The one addition is §13 "Website money check" on `/privacy` (section, sidebar link, TOC item), finalised by the owner on 1 Oct 2026 with its legal basis stated in the section. To update the legal text, edit the `<article>` content only and keep the h2 `id`s in step with the sidebar links.
 
+## Home page (2026-11-17): the sprout look, Stash Assistant waitlist
+
+`index.html` is a self-contained page (no framework) whose one job is the Stash Assistant waitlist; the app is no longer promoted on it. It has its own look, taken from the new sprout logo (`img/sprout.svg`, `img/sprout-180.png`), and does NOT use the dark tokens above: cream `#F5EFE4` page, paper `#FFFDF8` cards, forest `#24453A`/`#2B4D3F`, leaf `#3E7A55`, sage `#AEC8A4`, highlight `#D3E4C8`. Headlines Bricolage Grotesque 800 (no italics; the accent phrase is leaf green on a sage highlighter stripe, `.mark`), body DM Sans. Design canvas: https://claude.ai/artifact/DU8KSea2jaWMVseYsquG23.
+
+Structure: nav (logo + section links, links hidden under 720px) → hero (headline, the waitlist card, and the example chat phone) → How it works (3 cards, growth-stage icons) → "Grow your money plant" (slider £5–£50 a week × 3/6/12 months; a potted plant grows up to six leaves) → FAQ (one open at a time) → final CTA → footer.
+
+- **Waitlist contract = /early-access's.** The form (`#join`) imports `/early-access/phone.js`, validates the number, and goes to the same Stripe Payment Link with `client_reference_id=<app>_<E.164 digits>`, where `<app>` is the WhatsApp/iMessage switch above the phone. Stripe returns to `/early-access?paid=…` ("You're in."). `__tests__/siteRedesignAssets.test.ts` fails if the two pages' Stripe links differ.
+- **The example chat is local and scripted.** Four suggested messages under the phone; tapping one types it into the composer, sends it (WhatsApp ticks sent → delivered → blue read; iMessage "Delivered" → "Read hh:mm"), shows typing dots, then streams the reply word by word. Skins switch by class on `#screen` (`.wa` / `.im`). A visually hidden `#sr-log` announces each finished message; the phone itself is `aria-hidden`.
+- Blurred leaves fall behind the phone (`.fall`, transform-only, masked top and bottom); all motion stops under `prefers-reduced-motion`.
+- The previous Preact home page's files are still in `redesign/` (unused) so the `/redesign` redirects and the Preact pin test keep working.
+
 ## Exception: `/redesign` preview (2026-10-26)
 
 `redesign/` is the next home page, ported from its Design canvas and served at `/redesign` (noindex, nothing links to it). It deliberately breaks two rules above, pending the owner's sign-off before it replaces `index.html`:
