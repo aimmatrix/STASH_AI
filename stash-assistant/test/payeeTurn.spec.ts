@@ -8,6 +8,7 @@ import { createClock, londonAt } from '../src/clock';
 import { createRecordingSender } from '../src/transport/outbox';
 import { checkMessage } from '../src/copy/format';
 import { handleInbound } from '../src/brain/router';
+import { FakeLlm } from '../src/brain/llm';
 import { refresh } from '../src/brain/context';
 import { createOpenAiClient } from '../src/brain/openai';
 import { afterSplitSaved, splitSavedMessages } from '../src/brain/splitTurn';
@@ -749,5 +750,46 @@ describe('with SPLIT_ENABLED unset nothing changes', () => {
     expect(w.s().payee).toBeUndefined();
     expect(w.s().flow?.type).not.toBe('payee');
     expect(w.s().asked).toBeUndefined();
+  });
+});
+
+// =====================================================================================================================
+describe('hardening C17 (rig T2 PAYEE-5): pay-back details typed in chat are checked by rule; bad ones are refused with the reason', () => {
+  const texts = (out: { text: string }[]) => out.map((m) => m.text);
+
+  it('"12-34 1234567" with no question open: refused with a reason (the parse names the account number first), nothing saved, no model', async () => {
+    const llm = new FakeLlm({ classify: null });
+    const w = await world({ llm });
+    expect(texts(await w.say('12-34 1234567'))).toEqual(["That account number doesn't look right. It's 8 digits."]);
+    expect(w.s().payee).toBeUndefined();
+    expect(llm.classifyCalls).toHaveLength(0);
+    expect(w.s().inbox.at(-1)?.text).not.toContain('1234567');
+  });
+
+  it('a six-digit sort code with a 7-digit account: refused (account number)', async () => {
+    const w = await world();
+    expect(texts(await w.say('12-34-56 1234567'))).toEqual(["That account number doesn't look right. It's 8 digits."]);
+    expect(texts(await w.say('12-34 12345678'))).toEqual(["That sort code doesn't look right. It's 6 digits, like 12-34-56."]);
+    expect(w.s().payee).toBeUndefined();
+  });
+
+  it('one digit repeated six times is not a sort code: refused, with no question open and inside the flow', async () => {
+    const w = await world();
+    expect(texts(await w.say('sort code 11-11-11 account 12345678 Sam Lee'))).toEqual([
+      "That sort code isn't a real one: no bank uses one digit six times. Check it and send it again.",
+    ]);
+    expect(w.s().payee).toBeUndefined();
+    await w.say('add my bank details');
+    expect(texts(await w.say('00-00-00 12345678 Sam Lee'))).toEqual([
+      "That sort code isn't a real one: no bank uses one digit six times. Check it and send it again.",
+    ]);
+    expect(w.s().payee).toBeUndefined();
+  });
+
+  it('good details still read back as before, and a question about the sort code is not refused', async () => {
+    const w = await world();
+    expect(texts(await w.say('40-47-84 12345678 Sam Lee')).join(' ')).toMatch(/ending 5678/);
+    const q = await world();
+    expect(texts(await q.say('what is a sort code?')).join(' ')).not.toMatch(/doesn't look right|isn't a real one/);
   });
 });

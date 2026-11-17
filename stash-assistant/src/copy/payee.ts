@@ -102,7 +102,7 @@ export function allTogether(country: CountryCode): string {
     : 'Send the sort code, account number and the name on the account together in one message.';
 }
 
-export type PayeeRefusal = 'link_host' | 'link_https' | 'link_naira' | 'sort_code' | 'account_number' | 'nuban' | 'name' | 'bank_name' | 'unclear';
+export type PayeeRefusal = 'link_host' | 'link_https' | 'link_naira' | 'sort_code' | 'sort_code_same' | 'account_number' | 'nuban' | 'name' | 'bank_name' | 'unclear';
 
 /** One line for each thing Stash refuses (nothing is saved). */
 export function refused(why: PayeeRefusal, country: CountryCode): string {
@@ -111,6 +111,7 @@ export function refused(why: PayeeRefusal, country: CountryCode): string {
     case 'link_https': return 'A pay link has to start with https, so I haven\'t saved that.';
     case 'link_naira': return NAIRA_LINK;
     case 'sort_code': return "That sort code doesn't look right. It's 6 digits, like 12-34-56.";
+    case 'sort_code_same': return "That sort code isn't a real one: no bank uses one digit six times. Check it and send it again.";
     case 'account_number': return "That account number doesn't look right. It's 8 digits.";
     case 'nuban': return "That account number doesn't look right. It's 10 digits.";
     case 'name': return 'I also need the name on the account. Send them again with the name.';

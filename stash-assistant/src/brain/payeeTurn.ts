@@ -41,7 +41,7 @@ import type { CountryCode, CurrencyCode, Deps, FlowState, OutboundKind, PayeeDet
 import { featureOn } from '../features';
 import { currentCurrency } from '../money';
 import { clearThreadMask, maskInThread } from '../transport/outbox';
-import { knownPayHost, payLinkAllowed, payLinkRail, payLinkRailsFor, payLinkToSave, railDisplayName, validateBankFields } from '../split/rails';
+import { knownPayHost, payLinkAllowed, payLinkRail, payLinkRailsFor, payLinkToSave, railDisplayName, sortCodeProblem, validateBankFields } from '../split/rails';
 import * as copy from '../copy/payee';
 import { settleAsk, recordAsk, shouldAsk } from './knowledge';
 import { normaliseText } from './rules';
@@ -398,10 +398,33 @@ export function parsePayee(raw: string, country: CountryCode, currency: Currency
  */
 export function strictDetails(raw: string, country: CountryCode): Extract<TypedPayee, { kind: 'gb_bank' | 'ng_bank' }> | null {
   if (!detailsLike(raw) || linkIn(raw) || spendish(raw)) return null;
-  const p = parsePayee(raw, country);
+  const p = checkedPayee(parsePayee(raw, country));
   if ('refused' in p || p.kind === 'link') return null;
   return p.accountName || DETAIL_WORDS.test(raw) ? p : null;
 }
+
+/** Hardening C17: a UK sort code that is one digit six times (11-11-11) is refused, by the same check send money uses (split/rails.ts). */
+function checkedPayee(p: PayeeParse): PayeeParse {
+  if (!('refused' in p) && p.kind === 'gb_bank' && sortCodeProblem(p.sortCode) === 'same_digit') return { refused: 'sort_code_same' };
+  return p;
+}
+
+/** A sort code written with a hyphen or dot ("12-34", "12-34-56", "12.34.56") or as six digits, then an account number, and at most a name. */
+const SORT_THEN_ACCOUNT = /^\s*(?:\d{2}[-.]\d{2}(?:[-.]\d{1,2})?|\d{6})\s*[,;/]?\s+\d{5,10}(?:\s+[\p{L}'’ .-]{1,40})?\s*$/u;
+
+/**
+ * Hardening C17 (rig T2 PAYEE-5): with no question open, a message that is plainly bank details (they are named, "sort code …", or the
+ * whole message is a sort code then an account number) but does not read cleanly: the reason it is refused. Null for everything else,
+ * which is read as before. UK only: a naira NUBAN with no bank name is left as it was.
+ */
+function badDetails(raw: string, country: CountryCode): PayeeRefusalReason | null {
+  if (country === 'NG' || !detailsLike(raw) || linkIn(raw) || spendish(raw)) return null;
+  if (String(raw).includes('?') || !/\d(?:[ .-]?\d){3,}/.test(String(raw))) return null; // a question about them, or no number to check
+  if (!DETAIL_WORDS.test(raw) && !SORT_THEN_ACCOUNT.test(String(raw ?? ''))) return null;
+  const p = checkedPayee(parsePayee(raw, country));
+  return 'refused' in p ? p.refused : null;
+}
+type PayeeRefusalReason = copy.PayeeRefusal;
 
 function toPayee(p: TypedPayee, source: 'typed' | 'bank', at: string): PayeeDetails {
   if (p.kind === 'link') return { kind: 'link', url: p.url, savedAt: at };
@@ -609,6 +632,10 @@ export async function payeeTurn(state: UserState, raw: string, c: PayeeTurnCtx):
     await c.say('reply', copy.refused(link.refused, countryOf(state)));
     return true;
   }
+  // Hardening C17 (rig T2 PAYEE-5): details typed with no question open that are plainly meant as bank details ("12-34 1234567",
+  // "sort code 11-11-11 account 12345678") but do not read cleanly are refused with the reason; nothing is saved and no model sees them.
+  const bad = badDetails(raw, countryOf(state));
+  if (bad) { scrubInbox(state, raw); await c.say('reply', copy.refused(bad, countryOf(state))); return true; }
   const strict = strictDetails(raw, countryOf(state)) ?? link;
   if (!strict) return false;
   scrubInbox(state, raw);
@@ -698,7 +725,7 @@ async function flowTurn(state: UserState, flow: PayeeFlow, raw: string, t: strin
   }
   if (detailsLike(raw)) {
     scrubInbox(state, raw);
-    const p = parsePayee(raw, country, currency);
+    const p = checkedPayee(parsePayee(raw, country, currency));
     if ('refused' in p) return retry(state, flow, c, copy.refused(p.refused, country));
     return readDetails(state, flow, p, c);
   }

@@ -69,6 +69,7 @@ import * as payeeCopy from '../copy/payee';
 import { PAYEE_NAME_LOOKALIKE } from '../copy/security';
 import { isNotMeText, youngPayee } from '../lock/notMe';
 import { detailsLike, nameReply, parsePayee, scrubInbox } from './payeeTurn';
+import { sortCodeProblem } from '../split/rails';
 import { normaliseText, parseBareAmount } from './rules';
 import { guessCategory } from './intents';
 
@@ -259,16 +260,8 @@ function findPayees(state: UserState, c: SendMoneyCtx, name: string): Saved[] {
   return savedPayees(state, c).filter((s) => keyOf(s.payee.name) === keyOf(name));
 }
 
-/**
- * Hardening B3 (DAT-3): the basic UK sort-code check that needs no data file: six digits, and not one digit six times (00-00-00,
- * 99-99-99 and the like are never a bank's). Not a modulus check: an account number with a wrong digit still reads as fine here, which is
- * why a new payee's read-back shows the sort code and says the name cannot be checked.
- */
-export function sortCodeProblem(sortCode: string): 'not_six' | 'same_digit' | null {
-  if (!/^\d{6}$/.test(sortCode)) return 'not_six';
-  if (/^(\d)\1{5}$/.test(sortCode)) return 'same_digit';
-  return null;
-}
+// Hardening B3 (DAT-3): the basic UK sort-code check lives in split/rails.ts (hardening C17: the pay-back details use it too).
+export { sortCodeProblem } from '../split/rails';
 
 const sameAccount = (a: Pick<Payee, 'sortCode' | 'accountNumber'>, b: Pick<Payee, 'sortCode' | 'accountNumber'>): boolean =>
   a.sortCode === b.sortCode && a.accountNumber === b.accountNumber;
