@@ -145,3 +145,30 @@ export async function recoverMissedReplies(deps: Pick<Deps, 'store' | 'clock' | 
   }
   return sent;
 }
+
+// ---- hardening D6 (OPS-8): a stray rejection or throw ------------------------------------------------------------------------------
+/** The part of `process` the crash handlers use (tests pass an EventEmitter). */
+export interface CrashTarget {
+  on(event: 'unhandledRejection', fn: (reason: unknown) => void): unknown;
+  on(event: 'uncaughtException', fn: (err: unknown) => void): unknown;
+}
+
+/**
+ * Hardening D6 (OPS-8): Node ends the process on an unhandled rejection. One stray promise (a detached timer, a provider SDK) would take
+ * every person's replies down with it. Now:
+ *  - an unhandled rejection is logged (its error name only: never a message, which could hold a person's words) and the process carries on;
+ *  - an uncaught exception is logged the same way and then `onFatal` runs (the graceful shutdown, then exit 1): after a throw nobody
+ *    caught, the process's state cannot be trusted, so it restarts (railway.json restarts it every time, not only ten times).
+ */
+export function installCrashHandlers(target: CrashTarget, o: { log: (line: string) => void; onFatal: () => void }): void {
+  target.on('unhandledRejection', (reason) => {
+    o.log(`unhandled rejection (${errorName(reason)}); carrying on`);
+  });
+  let fatal = false;
+  target.on('uncaughtException', (err) => {
+    o.log(`uncaught exception (${errorName(err)}); shutting down to restart`);
+    if (fatal) return;
+    fatal = true;
+    o.onFatal();
+  });
+}

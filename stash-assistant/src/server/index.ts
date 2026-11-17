@@ -34,7 +34,7 @@ import { adminSecretProblem, simulatorOn } from './adminAuth';
 import { simulatorLiveProblem } from './liveGuard';
 import { createLogSinks, safeEcho, safeError, structuredLine, type LogLevel } from '../log';
 import { createDailyBackup } from '../store/dailyBackup';
-import { bounded, createInflight, recoverMissedReplies, shutDownGracefully, sweepQueuedSends } from './lifecycle';
+import { bounded, createInflight, installCrashHandlers, recoverMissedReplies, shutDownGracefully, sweepQueuedSends } from './lifecycle';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const env = process.env as Record<string, string | undefined>;
@@ -186,14 +186,16 @@ const foundersRefresh = startFoundersRefresh({ env, log });
 if (foundersRefresh) app.addHook('onClose', async () => { await foundersRefresh.stop(); });
 let closing = false;
 // Hardening D3 (OPS-2): stop taking requests, wait for the turns still running (SHUTDOWN_BUDGET_MS in all), then close the store.
-const shutDown = () => {
+const shutDown = (code?: number) => {
   if (closing) return;
   closing = true;
   void shutDownGracefully({ closeHttp: () => app.close(), inflight, closeStore: () => store.close(), log: (m) => say('warn', 'shutdown', m) })
-    .then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1));
+    .then((r) => process.exit(code ?? (r.ok ? 0 : 1)), () => process.exit(1));
 };
-process.on('SIGINT', shutDown);
-process.on('SIGTERM', shutDown);
+process.on('SIGINT', () => shutDown());
+process.on('SIGTERM', () => shutDown());
+// Hardening D6 (OPS-8): a stray rejection is logged and the process carries on; an uncaught throw is logged, then the same shutdown, exit 1.
+installCrashHandlers(process, { log: (m) => say('error', 'process', m), onFatal: () => shutDown(1) });
 const host = env.HOST || '127.0.0.1';
 // Hardening D3 (OPS-2): someone whose text died with the old process (no reply after it, under 10 minutes ago) gets the fixed line once.
 // Started before listen: who gets it is decided before any new text can arrive; the sends themselves run in the background.
