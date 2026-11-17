@@ -422,13 +422,14 @@ describe('review findings 1 and 4: a price is kept only under a key the page its
     expect(pageTitleOf({ title: null, text: 'no heading' })).toBe('');
   });
 
-  it.each(STORES)('%s: "semi skimmed milk 1 pint" matched to a 4-pint page is answered for that person and never stored', async (_name, make) => {
+  it.each(STORES)('%s: "semi skimmed milk 1 pint" matched to a 4-pint page is refused and never stored', async (_name, make) => {
     const s = make();
     s.put(person('u1'));
     s.put(person('u2'));
     const w = world();
     const one = await lookupGroceryPrice('u1', { ...milk, item: 'semi skimmed milk 1 pint' }, deps(s, w));
-    expect(one.evidence).toEqual(searched()); // the person still gets their answer, as before
+    // 17 Nov 2026: was answered with the 4-pint price for that person. The page says 2.272L, so it is another size (grocery.ts sizeDiffers).
+    expect(one.evidence ?? null).toBeNull();
     expect(s.prices.searchedSize()).toBe(0);
     const before = w.bodies.length;
     await lookupGroceryPrice('u2', { ...milk, item: 'semi skimmed milk 1 pint' }, deps(s, w));

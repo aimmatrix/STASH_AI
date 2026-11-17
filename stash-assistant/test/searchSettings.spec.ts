@@ -23,7 +23,7 @@ import { FIND_OFFER_LINE, findBlocked, lookingNow } from '../src/copy/find';
 import { BLOCKED_FIND_RE, isBlockedFind } from '../src/search/blocked';
 import { capPhrase } from '../src/search/parallel';
 import {
-  FIND_DEADLINE_MS, FIND_OPTIONS_RESPONSE_MS, FIND_PAGE_READ_TIMEOUT_MS, FRESH_READ_TIMEOUT_MS, OVERALL_DEADLINE_MS, PASS1_INSTRUCTION,
+  FIND_DEADLINE_MS, FIND_OPTIONS_RESPONSE_MS, FIND_PAGE_READ_TIMEOUT_MS, FRESH_READ_TIMEOUT_MS, GROCERY_DEADLINE_MS, GROCERY_PAGE_READ_TIMEOUT_MS, OVERALL_DEADLINE_MS, PASS1_INSTRUCTION,
   SEND_CAP_TO_SEARCH, capsForSearch,
 } from '../src/search/pipeline';
 import { findOptions, lookupGroceryPrice, type SearchDeps } from '../src/search/service';
@@ -428,7 +428,7 @@ function hangingExtract(o: { searchUrl: string; honourAbort: boolean }) {
   return { impl, extractBodies, abortedAt };
 }
 
-describe('136: a find waits longer for pages; a grocery lookup does not', () => {
+describe('136: a find waits longer for pages; so does a basket\'s grocery lookup (17 Nov 2026)', () => {
   const T0 = Date.parse('2026-11-12T10:00:00Z');
   beforeEach(() => { vi.useFakeTimers({ now: T0 }); });
   afterEach(() => { vi.useRealTimers(); });
@@ -475,7 +475,7 @@ describe('136: a find waits longer for pages; a grocery lookup does not', () => 
     expect(store.require('u1').searchUse?.finds).toBe(0);
   });
 
-  it('a grocery lookup keeps its 6 s read (Parallel is told 5) and its 15 s deadline', async () => {
+  it('a grocery lookup has its own 12 s read (Parallel is told 11) inside a 25 s deadline (Tesco pages timed out at 5 s)', async () => {
     const store = createStore();
     store.put(person());
     const tesco = fixture.pages['tesco-clubcard'].url;
@@ -483,13 +483,14 @@ describe('136: a find waits longer for pages; a grocery lookup does not', () => 
     let status: string | null = null;
     void lookupGroceryPrice('u1', { item: 'semi skimmed milk', shop: 'Tesco', country: 'GB', today: DAY }, searchDeps(store, f.impl, pageModel()))
       .then((r) => { status = r.status; });
-    await vi.advanceTimersByTimeAsync(FRESH_READ_TIMEOUT_MS + 500);
+    await vi.advanceTimersByTimeAsync(GROCERY_PAGE_READ_TIMEOUT_MS + 500);
     expect(f.extractBodies).toHaveLength(1);
-    expect((f.extractBodies[0].advanced_settings as { fetch_policy: { timeout_seconds: number } }).fetch_policy.timeout_seconds).toBe(5);
+    expect((f.extractBodies[0].advanced_settings as { fetch_policy: { timeout_seconds: number } }).fetch_policy.timeout_seconds).toBe(11);
     expect(f.abortedAt).toHaveLength(1);
-    expect(f.abortedAt[0] - T0).toBeGreaterThanOrEqual(FRESH_READ_TIMEOUT_MS);
-    expect(f.abortedAt[0] - T0).toBeLessThan(FRESH_READ_TIMEOUT_MS + 500);
+    expect(f.abortedAt[0] - T0).toBeGreaterThanOrEqual(GROCERY_PAGE_READ_TIMEOUT_MS);
+    expect(f.abortedAt[0] - T0).toBeLessThan(GROCERY_PAGE_READ_TIMEOUT_MS + 500);
     expect(status).toBe('error');
+    expect(GROCERY_DEADLINE_MS).toBe(25_000);
   });
 });
 

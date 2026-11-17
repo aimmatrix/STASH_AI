@@ -55,10 +55,10 @@ import {
 import { MAX_QUERY_WORDS } from './queryGuard';
 import {
     COMMON_RULES,
-    FRESH_READ_TIMEOUT_MS,
+    GROCERY_DEADLINE_MS,
+    GROCERY_PAGE_READ_TIMEOUT_MS,
     MAX_COPY_AGE_DAYS,
     MIN_STAGE_MS,
-    OVERALL_DEADLINE_MS,
     PASS2_FAILOVER_TIMEOUT_MS,
     PASS2_RESERVE_MS,
     PRICE_MAX_AGE_SECONDS,
@@ -492,6 +492,50 @@ function titleFits(title: string, item: string): boolean {
     return hits >= Math.max(1, Math.ceil(want.length / 2));
 }
 
+/**
+ * Pack sizes, in millilitres or grams, written in `text` ("2.272L", "568 ml", "4 Pints", "4X415g", "800G"). A unit price ("£0.85/1 L",
+ * "per 100g") is not a size. Live check 17 Nov 2026: for "whole milk 2 pints" at Aldi the model took a 568 ml page (£0.85) in one run
+ * and a 2 litre page (£1.69) in another; neither is 2 pints, and both pages say so.
+ */
+export function packSizes(text: string): { volume: number[]; weight: number[] } {
+    const out = { volume: [] as number[], weight: [] as number[] };
+    const re = /(\d{1,4}(?:\.\d{1,3})?)\s*(ml|cl|ltrs?|litres?|liters?|l|pints?|pts?|kgs?|kilos?|kilograms?|g|grams?)(?![a-z])/gi;
+    for (const m of text.matchAll(re)) {
+        const before = text.slice(Math.max(0, (m.index ?? 0) - 6), m.index ?? 0);
+        if (/(?:\/|per)\s*$/i.test(before)) continue; // "£0.85/1 L", "£0.09 per 100g"
+        const n = Number(m[1]);
+        if (!(n > 0)) continue;
+        const u = m[2].toLowerCase();
+        if (u === 'ml') out.volume.push(n);
+        else if (u === 'cl') out.volume.push(n * 10);
+        else if (/^(?:l|ltrs?|litres?|liters?)$/.test(u)) out.volume.push(n * 1000);
+        else if (/^(?:pints?|pts?)$/.test(u)) out.volume.push(Math.round(n * 568.26));
+        else if (/^(?:kgs?|kilos?|kilograms?)$/.test(u)) out.weight.push(n * 1000);
+        else out.weight.push(n);
+    }
+    return out;
+}
+
+/** Sizes within 3% are one size ("2.27L" and "4 pints"). */
+const sameSize = (a: number, b: number) => Math.abs(a - b) <= 0.03 * Math.max(a, b);
+
+/**
+ * True when the wanted item names a size and the page states sizes of the same kind (volume or weight), none of them that size.
+ * The page's sizes are read from its own title and heading, else from the lines just above the shelf price (Aldi prints "568 ml"
+ * there). A page that states no size is not refused for it.
+ */
+export function sizeDiffers(item: string, pageTitle: string, pageText: string, shelfIndex: number): boolean {
+    const want = packSizes(item);
+    if (want.volume.length === 0 && want.weight.length === 0) return false;
+    let have = packSizes(pageTitle);
+    if (have.volume.length === 0 && have.weight.length === 0) {
+        const lines = pageText.split('\n').map((l) => l.trim()).filter(Boolean);
+        have = packSizes(lines.slice(Math.max(0, shelfIndex - 3), shelfIndex + 1).join('\n'));
+    }
+    const differs = (w: number[], h: number[]) => w.length > 0 && h.length > 0 && !w.some((x) => h.some((y) => sameSize(x, y)));
+    return differs(want.volume, have.volume) || differs(want.weight, have.weight);
+}
+
 export interface GroceryReading {
     sourceIndex?: unknown;
     isProductPage?: unknown;
@@ -533,6 +577,8 @@ export function checkGroceryReading(
     if (!shelf) return { ok: false, reason: 'missing_price' };
     const shelfLine = shelf.line;
     if (src.kind === 'comparison' && !namesShopBeside(shelfLine, shop, amountMinor)) return { ok: false, reason: 'not_beside_shop' };
+    // A size named in the item that the page contradicts is another product, whatever the model said.
+    if (sizeDiffers(item, pageTitleOf(src), src.text, shelf.index)) return { ok: false, reason: 'wrong_item' };
 
     const evidence: PriceEvidence = {
         amountMinor,
@@ -594,7 +640,7 @@ export interface GroceryPriceDeps {
     llm: Pick<LlmClient, 'structured'>;
     fetchImpl?: typeof fetch;
     now?: () => number;
-    /** Overall deadline; defaults to OVERALL_DEADLINE_MS (15 s). */
+    /** Overall deadline; defaults to GROCERY_DEADLINE_MS (25 s). */
     deadlineMs?: number;
     /** Coarse, non-sensitive trace (no item, no page text). */
     trace?: (event: GroceryTraceEvent) => void;
@@ -711,6 +757,16 @@ export function productPageKey(url: string): string {
     }
 }
 
+/**
+ * A comparison page for another shop's own-brand product ("ASDA British Whole Milk (6pts)" when the shop is Lidl): it cannot carry the
+ * wanted shop's price for the item, so it is not read. Live check 17 Nov 2026: every Lidl milk and bread lookup spent its comparison
+ * reads on Asda, Morrisons and Sainsbury's own brands.
+ */
+export function anotherShopsOwn(title: string | null, shop: GroceryShop): boolean {
+    const t = (title ?? '').toLowerCase().replace(/[’`]/g, "'").trim();
+    return GROCERY_SHOPS.some((g) => g.key !== shop.key && g.aliases.some((a) => t.startsWith(`${a} `)));
+}
+
 /** The search results in order, a product already listed under another address left out. */
 function onePerProduct(pages: readonly ParallelPage[]): ParallelPage[] {
     const seen = new Set<string>();
@@ -771,7 +827,7 @@ export async function groceryLookup(input: GroceryPriceInput, deps: GroceryPrice
     if (!sendWords) return null;
 
     const startedAt = now();
-    const deadlineAt = startedAt + (deps.deadlineMs ?? OVERALL_DEADLINE_MS);
+    const deadlineAt = startedAt + (deps.deadlineMs ?? GROCERY_DEADLINE_MS);
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), Math.max(1, deadlineAt - now()));
     const left = () => deadlineAt - now();
@@ -792,12 +848,13 @@ export async function groceryLookup(input: GroceryPriceInput, deps: GroceryPrice
         }
         const usable = (p: ParallelPage) => !looksLikeNonProductUrl(p.url) && !urlIsNamedAfterQuery(p.url, item);
         const own = onePerProduct(found.filter((p) => onDomain(p.url, shop.domains) && usable(p))).slice(0, OWN_PAGES_TO_READ);
-        const comparison = onePerProduct(found.filter((p) => onDomain(p.url, GROCERY_COMPARISON_DOMAINS) && usable(p))).slice(0, COMPARISON_PAGES_TO_READ);
+        const comparison = onePerProduct(found.filter((p) => onDomain(p.url, GROCERY_COMPARISON_DOMAINS) && usable(p) && !anotherShopsOwn(p.title, shop)))
+            .slice(0, COMPARISON_PAGES_TO_READ);
         const wanted = [...own.map((p) => ({ url: p.url, kind: 'own' as const })), ...comparison.map((p) => ({ url: p.url, kind: 'comparison' as const }))];
         if (wanted.length === 0) return null;
 
         // 2. One extract call for those pages: a copy at most a day old, no cached fallback.
-        const readMs = Math.min(FRESH_READ_TIMEOUT_MS, left() - PASS2_RESERVE_MS);
+        const readMs = Math.min(GROCERY_PAGE_READ_TIMEOUT_MS, left() - PASS2_RESERVE_MS);
         if (readMs < MIN_STAGE_MS) return null;
         let pages: ParallelPage[];
         try {
@@ -822,6 +879,8 @@ export async function groceryLookup(input: GroceryPriceInput, deps: GroceryPrice
             sources.push({ url: w.url, title: page.title, text, kind: w.kind, copyDay: page.acquiredDay });
         }
         if (sources.length === 0) return null;
+        // No amount on any page (Lidl's "See in store for price"): nothing the model could quote, so it is not asked.
+        if (!sources.some((src) => new RegExp(AMOUNT).test(src.text))) return null;
 
         // 3. One model call: which product, and the quotes. Everything it says is checked below.
         const modelMs = Math.min(PASS2_FAILOVER_TIMEOUT_MS, left());
