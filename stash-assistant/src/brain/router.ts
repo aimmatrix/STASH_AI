@@ -77,6 +77,7 @@ import { parseGoalCancel } from './goalCancel';
 import { standsAlone, type OpenItem } from './standsAlone';
 import * as interruptCopy from '../copy/interrupt';
 import * as notSpendCopy from '../copy/notSpend';
+import * as homeUnknownCopy from '../copy/homeUnknown';
 import { moneyWords, negativeAmount, otherCurrency } from './moneyWords';
 import * as goalCancelCopy from '../copy/goalCancel';
 import { dataViewOn } from '../lock/export';
@@ -864,6 +865,13 @@ async function route(c: Ctx, raw: string): Promise<void> {
   //     none of those older ones can take its "yes" or "no" first. "I live in Canada" / "where do you think I live?" are read only when
   //     nothing else waits on the text (busy) and never while linking. A paused person never gets here (step 1 above).
   if (!c.images && (await homeTurn(state, raw, { now: c.now, say: (kind, text) => say(c, kind, text), busy: !!state.flow || !!open }))) return;
+  // Hardening C20 (rig T3 HOME-3): "I live in Narnia" (a place homeTurn does not know, or the switch is off) is answered by rule, so no
+  // model can say "Narnia it is" while the saved country stays the same.
+  if (!c.images) {
+    // (Only a place written with a capital, "I live in Narnia": never "I live in hope" or "I moved to a new flat".)
+    const place = /^(?:i |we )?(?:live|am living|'m living|m living|moved|have moved|'ve moved|ve moved|now live|am based|'m based|m based) (?:in|to) (?:the )?([A-Z][\p{L} .'-]{1,40})$/u.exec(raw.trim().replace(/[.!]+$/, '').replace(/^I /, 'i ').replace(/^We /, 'we ').replace(/[’]/g, "'"));
+    if (place) return say(c, 'reply', homeUnknownCopy.HOME_NOT_CHANGED);
+  }
 
   if (await planAutoTurn(state, raw, { snap, now: c.now, say: (kind, text) => say(c, kind, text) })) return; // run 8 task 18.2 (PLAN_AUTO_ENABLED=1 only): "undo" a small plan change, "stop changing my budget"
   // 1a. Undo and correct (task 4.2): "undo", "that's wrong", "that was rent, not spending", "make that £15". They are about what Stash
