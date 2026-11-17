@@ -201,7 +201,7 @@ describe('asked once when a split is saved, then read back masked and saved on a
     expect(w.spent()).toBe(spent);
     expect(w.s().txns.length).toBe(txns);
     // "what do you remember" shows them masked.
-    expect(texts(await w.say('what do you remember')).join(' ')).toContain('Your bank details ending 4321');
+    expect(texts(await w.say('what do you remember')).join(' ')).toContain('Your pay-back details ending 4321');
   });
 
   it('asked once only: the next split says one plain line, no question', async () => {
@@ -212,7 +212,7 @@ describe('asked once when a split is saved, then read back masked and saved on a
     const second = await w.say('yes');
     clean(second);
     expect(second[0].kind).toBe('reply');
-    expect(second[0].text).toMatch(/Split saved: .*\. The page doesn't show how to pay you yet\. Say "add my bank details" to put them on\.$/);
+    expect(second[0].text).toMatch(/Split saved: .*\. The page doesn't show how to pay you yet\. Say "add my pay-back details" to put them on\.$/);
     expect(second[0].text).not.toMatch(/\?/);
     // Even once it has run out (ignored), it is not asked again.
     w.later(25 * 60);
@@ -791,5 +791,19 @@ describe('hardening C17 (rig T2 PAYEE-5): pay-back details typed in chat are che
     expect(texts(await w.say('40-47-84 12345678 Sam Lee')).join(' ')).toMatch(/ending 5678/);
     const q = await world();
     expect(texts(await q.say('what is a sort code?')).join(' ')).not.toMatch(/doesn't look right|isn't a real one/);
+  });
+});
+
+describe('hardening C11 (UX-19, UX-11): one name for each thing, and the photo line gives a way forward', () => {
+  it('"add my pay-back details" opens the question, as "add my bank details" does; the hints use the same name', async () => {
+    const w = await world();
+    const out = await w.say('add my pay-back details');
+    expect(out.map((m) => m.text).join(' ')).toMatch(/How should people pay you back\?/);
+    expect((await w.say('not now')).map((m) => m.text)).toEqual(['OK, nothing saved. Say "add my pay-back details" any time.']);
+  });
+
+  it('a file Stash cannot open: what to do instead', async () => {
+    const { MEDIA_TYPES_LINE } = await import('../src/media/lines');
+    expect(MEDIA_TYPES_LINE).toBe("I can't open that kind of file. Try a screenshot of it, or type what it says.");
   });
 });

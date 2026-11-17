@@ -93,7 +93,7 @@ const texts = (out: OutboundMessage[]) => out.map((m) => m.text);
 const credIds = (s: UserState) => (s.passkey?.creds ?? []).map((c) => c.id);
 const last4 = (s: UserState) => (s.payee && s.payee.kind === 'gb_bank' ? s.payee.accountNumber.slice(-4) : null);
 
-/** Sam's confirmed payback details (first time: applied at once). */
+/** Sam's confirmed pay-back details (first time: applied at once). */
 async function confirmedPayee(w: World): Promise<void> {
   await w.say(OLD);
   await w.say('yes');
@@ -116,12 +116,12 @@ describe('P4 gap: a phone holder enrols their own passkey on an account that has
     const out = await w.say('NOT ME');
     expect(texts(out)).toEqual([sec.NOT_ME_DONE]);
     expect(w.s().passkey?.creds ?? []).toEqual([]);
-    // Past PASSKEY_TRUST_MS the holder's passkey would have been strong: now there is none, so a change of payback details only holds.
+    // Past PASSKEY_TRUST_MS the holder's passkey would have been strong: now there is none, so a change of pay-back details only holds.
     w.later(PASSKEY_TRUST_MS);
     const change = await w.say(NEW);
     expect(change[0]!.text).toMatch(/Put it on your split pages/);
     const held = await w.say('yes');
-    expect(held[0]!.text).toMatch(/^Your payback details were changed\. They switch over at /);
+    expect(held[0]!.text).toMatch(/^Your pay-back details were changed\. They switch over at /);
     expect(held[0]!.text).not.toMatch(/\/verify\//);
     expect(last4(w.s())).toBe('4321');
     await w.app.close();
@@ -195,7 +195,7 @@ describe('P4 NOT ME: it only cancels or undoes', () => {
     const owner = addPasskey(w);
     await w.say(NEW);
     const verify = await w.say('yes');
-    expect(verify[0]!.text).toMatch(/^To change your payback details, confirm it's you: /);
+    expect(verify[0]!.text).toMatch(/^To change your pay-back details, confirm it's you: /);
     expect(texts(await w.say('not me'))).toEqual([sec.NOT_ME_DONE]);
     expect(credIds(w.s())).toEqual([owner.credentialId]);
     expect(w.s().payeeChange).toBeUndefined();

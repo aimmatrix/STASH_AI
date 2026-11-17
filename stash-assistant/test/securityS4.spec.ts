@@ -1,4 +1,4 @@
-// Security run S4.2 (adding Face ID where they already are), S4.3 (the risky moments: payback details) and S4.5 (a number that went
+// Security run S4.2 (adding Face ID where they already are), S4.3 (the risky moments: pay-back details) and S4.5 (a number that went
 // quiet), with the S6.4 notices. Through the real router (brain/router.ts), the real link, verify and split routes (server/linkRoutes.ts
 // registers them) and the software authenticator making real ES256 answers. Demo persona Sam, Monday 16 Nov 2026 London.
 import fastify, { type FastifyInstance } from 'fastify';
@@ -266,7 +266,7 @@ describe('S4.2 adding Face ID where they already are', () => {
 // S4.3
 // ---------------------------------------------------------------------------------------------------------------------------------------
 
-describe('S4.3 the risky moments: replacing payback details', () => {
+describe('S4.3 the risky moments: replacing pay-back details', () => {
   it('first-time details apply at once, with no step and no link', async () => {
     const w = await world();
     addPasskey(w);
@@ -373,7 +373,7 @@ describe('S4.3 the risky moments: replacing payback details', () => {
     expect(w.s().passkey?.creds.map((c) => c.origin)).toEqual(['chat']);
     await w.say(NEW);
     const yes = await w.say('yes');
-    expect(yes[0]!.text).toMatch(/^Your payback details were changed\. They switch over at /);
+    expect(yes[0]!.text).toMatch(/^Your pay-back details were changed\. They switch over at /);
     expect(yes[0]!.text).not.toContain('/verify/');
     // Even a link made by hand for it is not passed by the young passkey.
     const st = w.s();
@@ -803,7 +803,7 @@ describe('S4.3 rework 1: forget, then new details, for details saved before the 
     expect(w.s().lock?.payeeSetAt).toBeTruthy();
     await w.say(NEW);
     const yes = await w.say('yes');
-    expect(yes[0]!.text).toMatch(/^Your payback details were changed\. They switch over at /);
+    expect(yes[0]!.text).toMatch(/^Your pay-back details were changed\. They switch over at /);
     expect(w.s().payee).toBeUndefined();
     const page = (await pageAt(w, split)).body;
     expect(page).not.toContain('73190428');
@@ -932,7 +932,7 @@ describe('final-review fix: which link pages make a trusted passkey', () => {
     expect(b.s().passkey?.creds.map((c) => c.origin)).toEqual(['chat']);
     await b.say(NEW);
     const yes = await b.say('yes');
-    expect(yes[0]!.text).toMatch(/^Your payback details were changed\. They switch over at /);
+    expect(yes[0]!.text).toMatch(/^Your pay-back details were changed\. They switch over at /);
     expect(yes[0]!.text).not.toContain('/verify/');
     expect(last4(b.s())).toBe('4321');
     const exp = await b.say('export my data');

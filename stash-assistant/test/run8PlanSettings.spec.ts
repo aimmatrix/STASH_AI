@@ -170,7 +170,7 @@ describe('167: runway has its own switch; 168: every answer names the full date'
     const runway = await world({ plan: false, runway: true });
     const a = await runway.say("I've got £120 until the 15th");
     clean(a);
-    expect(a.map((m) => m.text)).toEqual(["That's about £24 a day until Sun 15 Nov (5 days). Your weekly budget stays as it is."]);
+    expect(a.map((m) => m.text)).toEqual(["That's about £24 a day until Sun 15 Nov (5 days). Your weekly amount stays as it is."]);
     const planOnly = await world({ plan: true, runway: false });
     const neither = await world({ plan: false, runway: false });
     const b = (await planOnly.say("I've got £120 until the 15th")).map((m) => m.text);
@@ -182,8 +182,8 @@ describe('167: runway has its own switch; 168: every answer names the full date'
   it('"until the 5th" said on the 11th rolls to next month and says so in full; the same month shows its month too', async () => {
     const w = await world({ plan: false, runway: true });
     const n = w.s().txns.length;
-    expect((await w.say("I've got £120 until the 5th"))[0].text).toBe("That's about £4.80 a day until Sat 5 Dec (25 days). Your weekly budget stays as it is.");
-    expect((await w.say('£80 has to last till Friday'))[0].text).toBe("That's about £26 a day until Fri 13 Nov (3 days). Your weekly budget stays as it is.");
+    expect((await w.say("I've got £120 until the 5th"))[0].text).toBe("That's about £4.80 a day until Sat 5 Dec (25 days). Your weekly amount stays as it is.");
+    expect((await w.say('£80 has to last till Friday'))[0].text).toBe("That's about £26 a day until Fri 13 Nov (3 days). Your weekly amount stays as it is.");
     expect((await w.say("I've got £40 until today"))[0].text).toBe("That's about £40 for today, Wed 11 Nov.");
     expect(w.s().txns.length).toBe(n); // nothing stored or logged
   });

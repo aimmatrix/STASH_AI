@@ -189,7 +189,7 @@ describe('S6.1 "export my data": a risky action, then one JSON download', () => 
     // It is A's record.
     expect((file.profile as Record<string, unknown>).name).toBe('Sam');
     expect((file.payments as unknown[]).length).toBe(w.s().txns.length);
-    expect(JSON.stringify(file.paybackDetails)).toContain('51627384'); // their own payback details, theirs to have
+    expect(JSON.stringify(file.paybackDetails)).toContain('51627384'); // their own pay-back details, theirs to have
     // None of B's canaries.
     expect(findCanaries('export', 'A', dl.json, B_CANARIES)).toEqual([]);
     // No credential, token, passkey data, internal id, hash, sealed reveal answer or held private message.

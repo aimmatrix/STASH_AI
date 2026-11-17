@@ -83,11 +83,11 @@ export function saved(shownNow: string, hintLink = false): string {
 /** "no" to the read-back: nothing saved, they can send them again. */
 export const NOT_SAVED_AGAIN = 'OK, not saved. Send them again, or say "not now".';
 /** "not now" / "never mind": the flow closes. */
-export const LEFT_FOR_NOW = 'OK, nothing saved. Say "add my bank details" any time.';
+export const LEFT_FOR_NOW = 'OK, nothing saved. Say "add my pay-back details" any time.';
 /** Too many tries in one go: the flow closes. */
-export const GAVE_UP = 'I\'ll leave it for now. Say "add my bank details" when you\'re ready.';
+export const GAVE_UP = 'I\'ll leave it for now. Say "add my pay-back details" when you\'re ready.';
 /** The split is saved but the question cannot be asked now (the message already asks one, or it was asked before). */
-export const LATER = `${PAYEE_NOT_YET} Say "add my bank details" to put them on.`;
+export const LATER = `${PAYEE_NOT_YET} Say "add my pay-back details" to put them on.`;
 /** NORTH_AMERICA_BANKS_ENABLED: someone banking in Canada or the US. Pay-back details are UK sort codes and Nigerian accounts only. */
 export const NOT_HERE = "I can't add pay-back details for Canadian or US banks yet, so tell people how to pay you back yourself.";
 /** "Use your Monzo account…?" yes, but the sealed details could not be opened. */

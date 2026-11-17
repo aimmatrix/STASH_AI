@@ -344,7 +344,7 @@ describe('"what do you remember" and "forget", with BASKETS_ENABLED=1', () => {
     expect(reply).toMatch(/^I know: .*University student/);
     expect(reply).toContain('Has a Clubcard');
     expect(reply).toContain('Shops at Aldi');
-    expect(reply).toMatch(/your bank details ending 4821/i);
+    expect(reply).toMatch(/your pay-back details ending 4821/i);
     expect(reply).not.toContain('12344821');
     expect(reply).not.toContain('112233');
     expect(checkMessage(reply, 'reply')).toEqual([]);
@@ -379,7 +379,7 @@ describe('"what do you remember" and "forget", with BASKETS_ENABLED=1', () => {
     expect(usualShops(w.state())).toEqual(['ALDI']);
     expect(w.state().payee).toEqual(confirmedPayee);
 
-    expect(await w.say('forget my bank details')).toBe("Done, I've removed your bank details.");
+    expect(await w.say('forget my bank details')).toBe("Done, I've removed your pay-back details.");
     expect(w.state().payee).toBeUndefined();
     expect(usualShops(w.state())).toEqual(['ALDI']);
     expect(await w.say('forget my bank details')).toBe("I don't have that saved.");
