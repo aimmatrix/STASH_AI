@@ -65,6 +65,7 @@ import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPar
 import { payeeTurn } from './payeeTurn';
 import { sendMoneyTurn } from './sendMoneyTurn';
 import { secretTurn } from './secretTurn';
+import { crisisReply } from './crisisTurn';
 import { dormantTurn } from './dormantTurn';
 import { lockTurn } from './lockTurn';
 import { privateTurn } from './privateTurn';
@@ -283,6 +284,10 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   const unsecret = await secretTurn(state, raw, sayIt); // security S2.2 (SECRET_GUARD_ENABLED=1 only; unset, raw comes back untouched)
   if (unsecret === null) return; // a secret typed in chat: never read further
   raw = unsecret; // the same text, or (a secret beside a spend) the text with the secret masked
+  // Hardening A6 (LLM-3), always on: self-harm or acute distress gets one fixed reply before ANY other reading (paused, signing up, an
+  // open question, owe, split, send money, a find, a model). Nothing is saved; no model is called.
+  const crisis = crisisReply(state, raw);
+  if (crisis) { state.flow = undefined; return sayIt('reply', crisis); }
   if (await dormantTurn(state, raw, { deps, now: c.now, say: sayIt, removed: () => { c.removed = true; } })) return; // security S4.5 (DORMANT_GUARD=1 only)
   if (await privateTurn(state, raw, { deps, now: c.now, say: sayIt })) return; // security S4.4 (PASSKEY_ENABLED=1 only): release, private mode on/off
   if (await lockTurn(state, raw, { deps, now: c.now, say: sayIt })) return; // security S4.2 / S4.3 (PASSKEY_ENABLED=1 only)
