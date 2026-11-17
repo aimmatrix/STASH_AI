@@ -54,7 +54,7 @@ type Env = Record<string, string | undefined>;
 /** The ask-once ledger key of the one question. */
 export const HOME_ASK_KEY = 'home:country';
 
-/** The ledger key of the time question (countries with several zones). Every send is one entry; at most HOME_TZ_MAX_ASKS ever. */
+/** The ledger key of the time question (countries with several zones). Every send is one entry; at most HOME_TZ_MAX_ASKS per country they live in (timeAsks). */
 export const HOME_TZ_KEY = 'home:tz';
 export const HOME_TZ_MAX_ASKS = 2;
 
@@ -227,9 +227,13 @@ async function placeNamed(state: UserState, place: string, ctx: HomeCtx, env: En
 
 function save(state: UserState, m: HomeMarket, now: Date, env: Env): void {
   // Moving country: the zone picked in the old one no longer applies.
-  if (state.profile.homeCountry !== m.code) { delete state.profile.homeTz; delete state.profile.homeTzAt; }
+  // homeCountryAt is when they moved there: saying the same country again keeps it (timeAsks counts the time question from it).
+  if (state.profile.homeCountry !== m.code || !state.profile.homeCountryAt) {
+    delete state.profile.homeTz; delete state.profile.homeTzAt;
+    state.profile.homeCountryAt = now.toISOString();
+    state.profile.homeTzAskBase = allTimeAsks(state);
+  }
   state.profile.homeCountry = m.code;
-  state.profile.homeCountryAt = now.toISOString();
   // The time zone follows at once (scheduler, quiet hours and "today" all read it).
   syncTimeZone(state.profile, env);
   // The question is settled however it was answered (a statement out of the blue answers it too, so it is never asked after).
@@ -247,6 +251,11 @@ async function saved(state: UserState, m: HomeMarket, how: 'yes' | 'named', ctx:
     await ctx.say('question', copy.homeSaved(m, { ...base, askTime: true }));
     return;
   }
+  // Several zones, none picked, and the question used up for this country: say which time stays, so it is never silent.
+  if (hasSeveralZones(m) && !picked) {
+    await ctx.say('reply', copy.homeSaved(m, { ...base, keepZone: zoneWord(state.profile.tz), example: zoneCity(m.zones[0]) }));
+    return;
+  }
   const zone = !hasSeveralZones(m) && state.profile.tz !== before ? zoneWord(state.profile.tz) : undefined;
   await ctx.say('reply', copy.homeSaved(m, { ...base, ...(zone ? { zone } : {}) }));
 }
@@ -255,8 +264,13 @@ async function saved(state: UserState, m: HomeMarket, how: 'yes' | 'named', ctx:
 // The time zone inside a country with several
 // ---------------------------------------------------------------------------
 
-/** How many times the time question has been sent, ever. */
-const timeAsks = (state: UserState): number => (state.asked ?? []).filter((e) => e.key === HOME_TZ_KEY).length;
+/**
+ * How many times the time question has been sent for the country they live in now (profile.homeTzAskBase: the count when they moved).
+ * Counting every ask ever meant a person who moved twice, or a test that set Canada twice, was never asked again and silently kept the
+ * old time (Terra live test, 17 Nov 2026).
+ */
+const allTimeAsks = (state: UserState): number => (state.asked ?? []).filter((e) => e.key === HOME_TZ_KEY).length;
+const timeAsks = (state: UserState): number => Math.max(0, allTimeAsks(state) - (state.profile.homeTzAskBase ?? 0));
 
 /**
  * Which form of the time question is waiting: 'first', 'again' (after the one re-ask) or null. Waiting = its ledger entry is open and
