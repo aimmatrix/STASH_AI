@@ -33,6 +33,7 @@ import { sealSideFiles } from '../store/sealedFile';
 import { adminSecretProblem, simulatorOn } from './adminAuth';
 import { simulatorLiveProblem } from './liveGuard';
 import { createLogSinks, safeEcho, safeError, structuredLine, type LogLevel } from '../log';
+import { createDailyBackup } from '../store/dailyBackup';
 import { bounded, createInflight, recoverMissedReplies, shutDownGracefully, sweepQueuedSends } from './lifecycle';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -160,7 +161,9 @@ const handlers: AppHandlers = {
 };
 
 // Real clock: tick the scheduler for everyone. Closing the server stops the timer and waits for a tick in flight.
-const ticker = realClock ? createTicker({ deps, onError: (err) => log(`tick failed: ${safeError(err)}`) }) : null;
+// Hardening D5 (OPS-4): one checked backup a day beside the database (data/backups), old ones deleted, run after a tick (store/dailyBackup.ts).
+const dailyBackup = createDailyBackup({ source: store.file ?? null, dir: join(dirname(store.file ?? join(ROOT, 'data', 'stash.sqlite')), 'backups'), log });
+const ticker = realClock ? createTicker({ deps, onError: (err) => log(`tick failed: ${safeError(err)}`), afterTick: (at) => { dailyBackup.run(at); } }) : null;
 /** The git commit the host built from, else the package version: shown on /api/health. */
 const packageVersion = (() => { try { return String((JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version?: unknown }).version ?? ''); } catch { return ''; } })();
 

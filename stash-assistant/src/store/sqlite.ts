@@ -31,9 +31,9 @@
 // damaged) is NEVER treated as empty: the store refuses to start with one plain line and touches nothing, so the owner
 // restores a backup. (The JSON store set a bad file aside and started empty; for a database that would lose everyone.)
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, unlinkSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { syncTimeZone } from '../bank/countries';
 import { mayStorePlain, readKey } from '../bank/vault';
@@ -66,6 +66,12 @@ export interface SqliteStoreOptions {
    * runner (VITEST or NODE_ENV=test in process.env), where fixed-date fixtures would otherwise be pruned as the real date moves on.
    */
   autoPrune?: boolean;
+  /**
+   * Hardening D5 (OPS-4): where the copy taken before a schema upgrade goes. Default: a `backups` folder beside the database file. A copy is
+   * taken only when an existing file is about to be upgraded (version 1 or 2 opened by this version-3 code), never for a new file or one
+   * already current. If the copy cannot be made, the database is not opened and not changed.
+   */
+  upgradeBackupDir?: string;
 }
 
 export interface SqliteStore extends Store {
@@ -354,7 +360,35 @@ const hasTable = (db: DatabaseSync, name: string): boolean => !!db.prepare("SELE
  * Opens the file and checks it. Any failure releases the lock first and refuses with one plain line; the file is never changed on a refusal.
  * Returns the version the file had: a new file is made at SCHEMA_VERSION in one transaction; a version-1 file is upgraded later (upgradeToV2).
  */
-function openDatabase(Db: SqliteModule['DatabaseSync'], file: string | null, release: () => void): { db: DatabaseSync; version: number } {
+/**
+ * Hardening D5 (OPS-4): a checked copy of the database as it is, taken before an upgrade changes it (VACUUM INTO from this connection, then
+ * an integrity check of the copy). Returns the copy's path; throws StoreError (and leaves no half copy) when it cannot be made.
+ */
+function backupBeforeUpgrade(Db: SqliteModule['DatabaseSync'], db: DatabaseSync, dir: string, version: number, now: Date): string {
+  const stamp = now.toISOString().replace(/[:.]/g, '-');
+  const dest = join(dir, `pre-upgrade-v${version}-${stamp}.sqlite`);
+  try {
+    mkdirSync(dir, { recursive: true });
+    if (existsSync(dest)) throw new Error('exists');
+    db.prepare('VACUUM INTO ?').run(dest);
+    try { chmodSync(dest, 0o600); } catch { /* best effort */ }
+    const copy = new Db(dest, { readOnly: true });
+    try {
+      const check = copy.prepare('PRAGMA integrity_check').all() as { integrity_check: string }[];
+      if (check.length !== 1 || check[0].integrity_check !== 'ok') throw new Error('integrity');
+    } finally {
+      copy.close();
+    }
+    return dest;
+  } catch {
+    try { unlinkSync(dest); } catch { /* none was made */ }
+    throw new StoreError('A backup could not be taken before upgrading the database (is the disk full?), so it was not opened and was not changed.');
+  }
+}
+
+function openDatabase(
+  Db: SqliteModule['DatabaseSync'], file: string | null, release: () => void, o: { upgradeBackupDir?: string; now?: () => Date; onWarn?: (m: string) => void } = {},
+): { db: DatabaseSync; version: number } {
   let db: DatabaseSync | undefined;
   try {
     db = new Db(file ?? ':memory:');
@@ -369,6 +403,11 @@ function openDatabase(Db: SqliteModule['DatabaseSync'], file: string | null, rel
     if (version > SCHEMA_VERSION) throw new StoreError('This database was made by a newer Stash than this one, so it was not opened.');
     const check = db.prepare('PRAGMA quick_check').all() as { quick_check: string }[];
     if (check.length !== 1 || check[0].quick_check !== 'ok') throw new StoreError('The database failed its integrity check, so it was not opened and was not changed. Restore a backup.');
+    // Hardening D5 (OPS-4): an existing file that this code is about to upgrade is copied first (nothing has been written to it yet).
+    if (file && version >= 1 && version < SCHEMA_VERSION) {
+      const copy = backupBeforeUpgrade(Db, db, o.upgradeBackupDir ?? join(dirname(file), 'backups'), version, o.now?.() ?? new Date());
+      o.onWarn?.(`The database is being upgraded from version ${version}; a copy was saved first (${copy}).`);
+    }
     if (version === 0) {
       // A new database: every table and the version in one transaction.
       const d = db;
@@ -408,7 +447,7 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
 
   if (file) mkdirSync(dirname(file), { recursive: true });
   const release = file ? takeLock(file) : () => {};
-  const { db, version: openedVersion } = openDatabase(Db, file, release);
+  const { db, version: openedVersion } = openDatabase(Db, file, release, { upgradeBackupDir: opts.upgradeBackupDir, now: opts.wallClock, onWarn: opts.onWarn });
 
   let meta: StoreMeta = {};
   let users = new Map<string, UserState>();

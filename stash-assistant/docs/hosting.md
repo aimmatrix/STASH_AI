@@ -61,6 +61,9 @@ Keep a copy of `STORE_KEY` and `BANK_TOKEN_KEY` somewhere safe outside Railway. 
 
 ## 6. Volume backups
 
+The server makes its own backup once a day, at the first scheduler tick after 03:00 UTC: `/app/data/backups/daily-YYYY-MM-DD.sqlite`, checked after it is made, and deletes Stash backups in that folder older than 30 days (the by-hand backups there included). The deploy log has one line a day, `daily backup made in N ms`, or `daily backup failed: ...`. The copy holds the database for ~1.3 s at 285 MB (measured on a laptop) and a few milliseconds for a small one, so a text arriving then is answered a moment late. Before the server upgrades an older database file it saves `/app/data/backups/pre-upgrade-v<old version>-<time>.sqlite`; if that copy cannot be made it does not start, and the file is left as it was. These copies are on the same volume, so they do not replace the Railway backups below or a copy kept outside Railway.
+
+
 Service, **Backups** tab: turn on Daily (kept 6 days), Weekly (27 days) and Monthly (89 days). To restore: Backups tab, Restore, review the staged change, Deploy. Railway mounts a new volume made from the backup and keeps the old one, unmounted. Wiping a volume deletes its backups, so also keep a copy outside Railway now and then (section 5).
 
 ## 7. Roll back
