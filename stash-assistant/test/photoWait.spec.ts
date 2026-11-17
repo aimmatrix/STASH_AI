@@ -193,7 +193,11 @@ describe('26.3 the wait', () => {
     await run;
     expect(w.replies()).toEqual([ADD_ASK]);
     w.later(30_000);
-    await w.text('split this with Jay');
+    // Hardening round 4 (rig R3-T3 PHOTO-10) changed this: with the receipt's question waiting, the split text is now held for a photo
+    // too; with none, it is answered when the hold ends, as before.
+    const held = w.text('split this with Jay');
+    w.timers.advance(PHOTO_TEXT_WAIT_MS);
+    await held;
     expect(w.replies()).toEqual([ADD_ASK, LATE_SPLIT]);
   });
 

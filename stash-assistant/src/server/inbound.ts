@@ -273,7 +273,12 @@ function wordsJoinPhoto(state: NonNullable<ReturnType<Store['get']>>, text: stri
   if (rr.notSpend || /\?\s*$/.test(text.trim()) || /\bafford\b/i.test(text) || rr.intent.type !== 'log_spend') return false;
   // (Hardening round 3, rig T5 EDGE-10: a set-up question left asked can never take a split text (brain/setupAnswer.ts), so it no longer
   // stops the hold; only the questions that read texts themselves do: a basket's "What did you get?" and a split's "Has Jay paid?".)
-  if (state.flow || state.splitAsk || state.questions.some((q) => q.status === 'asked' && (q.kind === 'basket' || q.kind === 'split_paid'))) return false;
+  // Hardening round 4 (rig R3-T3 PHOTO-10, R3-T5 EDGE-10): an earlier receipt's "Add this £14.85…?" waiting no longer stops the hold. A
+  // split text is never its answer (brain/setupAnswer.ts), and answering at once used that OLDER receipt, then the new photo a few
+  // seconds later was read back a second time. Held, the photo that follows within the wait is the split's one bill, asked about once.
+  // (No photo: the text is read alone when the wait ends, exactly as before.)
+  const flowStops = !!state.flow && state.flow.type !== 'receipt_log';
+  if (flowStops || state.splitAsk || state.questions.some((q) => q.status === 'asked' && (q.kind === 'basket' || q.kind === 'split_paid'))) return false;
   if (state.topic && state.topic.asked && topicLive(state.topic, now)) return false;
   return true;
 }
@@ -350,7 +355,12 @@ function holdableSplitText(state: NonNullable<ReturnType<Store['get']>>, i: Inbo
   // Something it could be the answer to: never held (it is read now, as without the wait).
   // (Hardening round 3, rig T5 EDGE-10: a set-up question left asked can never take a split text (brain/setupAnswer.ts), so it no longer
   // stops the hold; only the questions that read texts themselves do: a basket's "What did you get?" and a split's "Has Jay paid?".)
-  if (state.flow || state.splitAsk || state.questions.some((q) => q.status === 'asked' && (q.kind === 'basket' || q.kind === 'split_paid'))) return false;
+  // Hardening round 4 (rig R3-T3 PHOTO-10, R3-T5 EDGE-10): an earlier receipt's "Add this £14.85…?" waiting no longer stops the hold. A
+  // split text is never its answer (brain/setupAnswer.ts), and answering at once used that OLDER receipt, then the new photo a few
+  // seconds later was read back a second time. Held, the photo that follows within the wait is the split's one bill, asked about once.
+  // (No photo: the text is read alone when the wait ends, exactly as before.)
+  const flowStops = !!state.flow && state.flow.type !== 'receipt_log';
+  if (flowStops || state.splitAsk || state.questions.some((q) => q.status === 'asked' && (q.kind === 'basket' || q.kind === 'split_paid'))) return false;
   return !hasHeld(state) && photosRead(state, '', now);
 }
 
