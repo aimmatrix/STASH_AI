@@ -40,3 +40,36 @@ describe('C4 / MON-2: a repayment carried forward inside the week', () => {
     expect(spentBetween([dinner, back] as unknown as Parameters<typeof spentBetween>[0], new Set(), '2026-11-16', '2026-11-22')).toBe(0);
   });
 });
+
+describe('C5 / MON-4: with a known balance, the day and week are never more than the money in current accounts', () => {
+  const withBalance = async (current: number, card = -50000, switches: string[] = ['BALANCE_ENABLED']) => {
+    const { chat } = await import('./support/chat');
+    const w = await chat({ switches });
+    const st = w.s();
+    st.bank = {
+      provider: 'truelayer', status: 'ok', ownNames: [], lastSyncAt: w.clock.now().toISOString(), balanceAt: w.clock.now().toISOString(),
+      accounts: [{ id: 'a1', type: 'TRANSACTION', name: 'Current', balance: current, currency: 'GBP' }, { id: 'c1', type: 'CREDIT_CARD', name: 'Card', balance: card, currency: 'GBP' }],
+    } as unknown as UserState['bank'];
+    w.store.put(st);
+    return w;
+  };
+  it('£7 in the current account (and a card): today is £7, the week £7, and the reply says why', async () => {
+    const w = await withBalance(700);
+    expect(await w.say('what can I spend today')).toEqual(["*£7 to spend today.* £7 left this week.\nYour current accounts have £7, so I've kept to that."]);
+    const week = (await w.say('how am I doing'))[0];
+    expect(week).toMatch(/ £7 left/);
+    expect(week).toMatch(/Your current accounts have £7, so I've kept to that\.$/);
+  });
+  it('a big balance never raises the figure; the card is not spendable money', async () => {
+    const plain = await (await import('./support/chat')).chat({});
+    const base = await plain.say('what can I spend today');
+    const w = await withBalance(500000, 900000);
+    expect(await w.say('what can I spend today')).toEqual(base);
+  });
+  it('with the switch off nothing changes', async () => {
+    const plain = await (await import('./support/chat')).chat({});
+    const base = await plain.say('what can I spend today');
+    const w = await withBalance(700, -50000, []);
+    expect(await w.say('what can I spend today')).toEqual(base);
+  });
+});

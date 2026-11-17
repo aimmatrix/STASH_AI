@@ -80,6 +80,8 @@ import { parseGoalCancel } from './goalCancel';
 import { standsAlone, type OpenItem } from './standsAlone';
 import { plainSetupAnswer, SETUP_CANCEL } from './setupAnswer';
 import * as interruptCopy from '../copy/interrupt';
+import * as balanceCopy from '../copy/balance';
+import { capByBalance } from '../engine/balanceCap';
 import * as linkingCopy from '../copy/linking';
 import * as notSpendCopy from '../copy/notSpend';
 import * as homeUnknownCopy from '../copy/homeUnknown';
@@ -1805,10 +1807,15 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
   switch (intent.type) {
     case 'spend_today': {
       const now = await currentSnapshot(c, snap);
+      // Hardening C5 (MON-4, BALANCE_ENABLED=1): never more than the money in their current accounts, and said (a locked topic).
+      const capped = capByBalance(state, now.day);
+      if (capped.cap !== undefined) return sayLocked(c, 'balance', 'reply', `${copy.spendToday({ day: capped.day })}\n${balanceCopy.balanceCapLine(capped.cap)}`);
       return say(c, 'reply', copy.spendToday({ day: now.day }));
     }
     case 'week_status': {
       const now = await currentSnapshot(c, snap);
+      const capped = capByBalance(state, now.day);
+      if (capped.cap !== undefined) return sayLocked(c, 'balance', 'reply', `${copy.weekStatus({ day: capped.day, plan: now.plan })}\n${balanceCopy.balanceCapLine(capped.cap)}`);
       return say(c, 'reply', copy.weekStatus({ day: now.day, plan: now.plan }));
     }
     case 'upcoming_bills':
