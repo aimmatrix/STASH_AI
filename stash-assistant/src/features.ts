@@ -168,9 +168,10 @@ export function searchLimits(env: Env): SearchLimits {
  *  - PARALLEL_PER_PERSON_DAY: Parallel requests one person's searches may make in a UTC day, never given back (a refund gives the
  *    search back, not the requests it spent). 150 = five heavy finds (24 requests each) and thirty lookup requests: more than a full
  *    ordinary day, and less than a third of PARALLEL_DAILY_CEILING, so no one person can use the service's day up.
- *  - PARALLEL_PER_NEW_PERSON_DAY: the same, for an account in its first 24 hours (search/quota.ts NEW_ACCOUNT_HOURS). 60 = seven
- *    ordinary finds (about 8 requests each), more than the 5 finds a day anyone has, so a new person never meets it; a batch of
- *    accounts made to use the service's day up gets far less out of each one.
+ *  - PARALLEL_PER_NEW_PERSON_DAY: the same, for an account in its first 24 hours (search/quota.ts NEW_ACCOUNT_HOURS). 90 = the 5
+ *    finds a day anyone has at what a find really uses (11 to 15 requests each, measured live: run 8's 100 for 9 finds and the
+ *    17 Nov 2026 check's 58 for 4) with a basket of lookups on top, so a new person never meets it; a batch of accounts made to
+ *    use the service's day up still gets far less out of each one. (60, the first value, would have cut a new person's fifth find.)
  */
 export const SEARCH_GUARD_DEFAULTS = {
   PARALLEL_PER_FIND_MAX: 27,
@@ -180,7 +181,7 @@ export const SEARCH_GUARD_DEFAULTS = {
   FIND_REFUNDS_PER_PERSON_DAY: 3,
   LOOKUP_REFUNDS_PER_PERSON_DAY: 6,
   PARALLEL_PER_PERSON_DAY: 150,
-  PARALLEL_PER_NEW_PERSON_DAY: 60,
+  PARALLEL_PER_NEW_PERSON_DAY: 90,
 } as const;
 
 export type SearchGuardName = keyof typeof SEARCH_GUARD_DEFAULTS;
