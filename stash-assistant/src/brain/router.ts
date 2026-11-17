@@ -173,6 +173,13 @@ interface Ctx {
    * saying the goal was left goes BEFORE the new question (said once, by say), so the new question is the last thing they read.
    */
   letGo?: { held: FlowState; line: string; said?: true };
+  /**
+   * Fix round 1 (review finding 2): this turn's text was read-only (a show or status answer, a code-built answer, small talk): it keeps
+   * a bare "undo" able to act at once (state.undoQuiet). Set only on the READ_ONLY list of answers; anything else clears undoQuiet.
+   */
+  readOnly?: boolean;
+  /** Fix round 1: the goal being set up was stopped by "undo" while routeParked held it: it is not put back. */
+  heldDropped?: boolean;
   /** Set while answering the "yes" of "yes, and also…", so the next question waits until the rest is handled. */
   holdNextQuestion?: boolean;
   /** This turn added to or used the undo list: the conversation's length is noted at its end (state.undoTurn). */
@@ -245,6 +252,15 @@ export const UNDO_WINDOW_MS = 24 * 60 * 60 * 1000;
  * one yes/no question naming it.
  */
 export const UNDO_DIRECT_MS = OPEN_QUESTION_MS;
+/**
+ * Fix round 1 (review finding 2): the POSITIVE list of read-only answers a bare "undo" may look past (state.undoQuiet): the show and
+ * status intents and small talk here; the code-built answers (afford, one bill, spending lists, recap, "what do you remember", a model's
+ * answer to an open question) set Ctx.readOnly where they answer. Anything not on it (a setting, a skip, an unknown text, a "yes" to
+ * nothing, a name to remove) breaks it.
+ */
+const READ_ONLY_INTENTS: ReadonlySet<Intent['type']> = new Set(['spend_today', 'week_status', 'upcoming_bills', 'help', 'explain', 'goals_list', 'smalltalk']);
+/** Fix round 1: a reply that says something was done or changed: the turn was never read-only, whatever it was read as. */
+const DID_SOMETHING = /^(?:done\b|ok(?:ay)?,? i'?ve\b|removed\b|added\b|got it\b|saved\b|undone\b|took\b|deleted\b|cancelled\b|split saved\b)/i;
 /** How many changes are kept to undo: the newest, and "the one before" a few times over. */
 const UNDO_KEEP = 6;
 
@@ -330,7 +346,9 @@ export async function handleInbound(
     failure = { err };
   } finally {
     if (!failure) {
-      if (c.stamp) { state.undoTurn = turnMark(state); state.undoChange = changeMark(state); }
+      if (c.stamp) { state.undoTurn = turnMark(state); state.undoChange = changeMark(state); state.undoQuiet = true; }
+      // Fix round 1 (review finding 2): any text that was not read-only, or whose reply says something was done, ends "undo at once".
+      else if (state.undoQuiet && !(c.readOnly && !c.sent.some((m) => DID_SOMETHING.test(m.text)))) delete state.undoQuiet;
       // Hardening round 4 (item 1): whose question this turn's last asking message was.
       if (!c.removed && c.askBy) state.lastAsk = { by: c.askBy.flow ?? (state.flow && state.flow !== c.flowAtStart ? flowKey(state.flow) : askOwner(state, c.askBy.text)), mark: turnMark(state), asked: state.questions.filter((q) => q.status === 'asked').map((q) => q.id) };
       if (!c.removed && c.askBy && state.lastAsk) tagAskingMessage(state, c.sent, c.askBy.text, state.lastAsk.by); // transport (D2)
@@ -342,6 +360,7 @@ export async function handleInbound(
       if (!c.removed && deps.store.get(userId) === state) deps.store.put(state);
     }
   }
+  if (failure) delete state.undoQuiet;
   if (failure) await turnFailed(c, before, failure.err);
   // Hardening D7 (OPS-9): turns, failed turns and how long they took (wall time, model and bank calls included).
   const turnMs = Date.now() - turnStarted;
@@ -865,11 +884,13 @@ function forgetAllReply(c: Ctx, raw: string): string | null {
   if (!ask) return null;
   const t = normaliseText(raw);
   const last = lastSent(state);
-  // Polish run (rig B row 37): a read-only question in between ("what do you remember about me") keeps the ask open for
-  // FORGET_ALL_HOLD_MS; anything else closes it, as before.
+  // Polish run (rig B row 37): a question about what Stash remembers in between ("what do you remember about me") keeps the ask open
+  // for FORGET_ALL_HOLD_MS. Fix round 1 (review finding 1): only while that was the one text since and every message Stash sent since
+  // is a plain reply that asks nothing (forgetAskStillLast): the moment Stash asks anything else, or says anything of its own, the ask
+  // is closed and a later "yes" answers the newer question (or gets the closed-question line), never this one.
   const lastIsAsk = !!last && last.text.trim().endsWith(FORGET_ALL_ASK_END);
-  const held = recent(ask.at, c.now, FORGET_ALL_HOLD_MS) && (lastIsAsk || ask.kept === true);
-  if (held && !c.images && t !== 'yes' && readOnlyAsk(raw)) { ask.kept = true; return null; }
+  const held = recent(ask.at, c.now, FORGET_ALL_HOLD_MS) && (lastIsAsk || forgetAskStillLast(state, ask.keptMark));
+  if (held && !c.images && t !== 'yes' && readOnlyAsk(raw)) { ask.keptMark = turnMark(state); return null; }
   const live = recent(ask.at, c.now) && !c.images && (lastIsAsk || held);
   if (live && t === 'yes') {
     closeForgetAll(state, 'answered');
@@ -895,11 +916,28 @@ function retagSameFlow(state: UserState, start: FlowState | undefined): void {
 /** Polish run: how long "Reply yes to forget all of it." stays open across read-only questions asked in between. */
 const FORGET_ALL_HOLD_MS = 5 * 60 * 1000;
 
-/** A question that only reads ("what do you remember about me", "what did we talk about", "what's my balance?"): it changes nothing. */
+/**
+ * A question about what would be forgotten ("what do you remember about me", "what did we talk about today"): it changes nothing.
+ * Fix round 1 (review finding 1): no longer any question at all ("can I afford a £30 jacket?" then "yes" is about the jacket).
+ */
 function readOnlyAsk(text: string): boolean {
   const t = normaliseText(text);
   if (/\b(?:forget|delete|remove|cancel|change|add|put|split|send|pay|log|stop|start|undo|save|remember that|set)\b/.test(t)) return false;
-  return asksWhatIRemember(text) || recapAsked(text) || isOpenQuestion(text);
+  return asksWhatIRemember(text) || recapAsked(text);
+}
+
+/**
+ * Fix round 1: the forget ask kept across a question at `mark` is still the last thing Stash asked: that question was the only text
+ * since (the one being read now is the next), and every message Stash sent since is a plain reply that asks nothing.
+ */
+function forgetAskStillLast(state: UserState, mark: { inbox: number; outbox: number } | undefined): boolean {
+  if (!mark) return false;
+  const now = turnMark(state);
+  if (now.inbox !== mark.inbox + 1) return false;
+  const from = mark.outbox - (state.threadTrimmed?.outbox ?? 0);
+  if (from < 0) return false;
+  const since = state.outbox.slice(from);
+  return since.length > 0 && since.every((m) => m.kind === 'reply' && !asksSomething(m.text));
 }
 
 /**
@@ -1262,7 +1300,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // 3. Memory: every other text is read for plans and lasting facts. It answers only when the text
   //    was about memory itself or just told Stash about a plan.
   const remembered = memoryTurn(state, raw, { snap, now: c.now, flowActive: !!state.flow, rulesSure: rr.confidence >= RULES_SURE, intent: rr.intent.type, knowledge: knowledgeOn() });
-  if (remembered) return sayMemory(c, raw, remembered);
+  if (remembered) {
+    if (asksWhatIRemember(raw)) c.readOnly = true; // (fix round 1: "what do you remember" only shows)
+    return sayMemory(c, raw, remembered);
+  }
 
   // 4-topic. Run 10 (CONVO_TOPIC_ENABLED=1 only): the subject asked its cost or time just before a receipt question ("Add this £15.20…?")
   //     and this text is only that price or time: it fills the subject and the receipt question is asked again (never dropped).
@@ -1313,12 +1354,12 @@ async function route(c: Ctx, raw: string): Promise<void> {
   if (transfers) return sayLocked(c, 'payments', 'reply', transfers); // (security S4.4: single payments)
   // Polish run (rig B row 31): "when is rent due", "how much is my phone bill", "is rent paid yet": that one bill, from the engine.
   const oneBill = billReply(raw, state, snap);
-  if (oneBill) return say(c, 'reply', withNoteLine(oneBill, noteLineFor(state, raw, c.now)));
+  if (oneBill) { c.readOnly = true; return say(c, 'reply', withNoteLine(oneBill, noteLineFor(state, raw, c.now))); }
   const transactionAnswer = spendingQuery(raw, snap);
-  if (transactionAnswer) return sayLocked(c, 'payments', 'reply', transactionAnswer); // (security S4.4: the biggest single payment, shop and amount)
+  if (transactionAnswer) { c.readOnly = true; return sayLocked(c, 'payments', 'reply', transactionAnswer); } // (security S4.4: the biggest single payment, shop and amount)
   // OPEN_CHAT_ENABLED: "list everything I spent this week" gets every item by day, from the records (code, not a model).
   const spendList = openChatOn() ? spendListReply(raw, state, snap) : null;
-  if (spendList) return sayLocked(c, 'payments', 'reply', spendList); // (security S4.4: every payment, shop and amount)
+  if (spendList) { c.readOnly = true; return sayLocked(c, 'payments', 'reply', spendList); } // (security S4.4: every payment, shop and amount)
   // Hardening A5 (LLM-1, LLM-5), always on: a request no feature took to pay someone, link a bank or set a reminder, or one that is not
   // about money (a poem, a joke, a website), gets one fixed line here, before any model can claim it was done or write it.
   // (Polish run, rig A row 38: "asdfgh" is no words at all: the plain not-sure line by rule, never a model's money-only reply.)
@@ -1926,7 +1967,7 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot, o: { redo?: boole
   const listed = spendListReply(raw, state, snap);
   if (listed) { if (o.redo) return false; await sayLocked(c, 'payments', 'reply', listed); return true; } // (security S4.4)
   const compared = comparisonReply(raw, facts);
-  if (compared) { if (o.redo) return false; await say(c, 'reply', compared); return true; }
+  if (compared) { if (o.redo) return false; c.readOnly = true; await say(c, 'reply', compared); return true; }
   // Quality push (live rig, 17 Nov 2026): "what did we talk about yesterday?" is answered from their own messages by code (the model
   // mixed up the days). The answer and its closing question go as two messages. (Polish run: route reads it first, recapTurn.)
   if (recapAsked(raw)) { if (o.redo) return false; if (await recapTurn(c, raw, snap)) return true; }
@@ -1955,6 +1996,7 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot, o: { redo?: boole
     if (verdict.ok) {
       const shown = privateModeOn(state) ? verdict.text : payerNamesBack(verdict.text, state, snap);
       if (!shown.trim()) return false;
+      c.readOnly = true; // (fix round 1: a model's answer to an open question changes nothing)
       modelLock(c, ctx);
       await sayBubbles(c, withNoteLine(asParagraphs(shown), noteLineFor(state, raw, c.now)));
       return true;
@@ -2086,6 +2128,7 @@ async function recapTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> 
   const { state } = c;
   const recap = recapReply(raw, recapTurns(state), snap.today, (d) => dayWords(d as IsoDay, snap.today));
   if (!recap) return false;
+  c.readOnly = true; // (fix round 1: a recap changes nothing)
   // Review fix 2 (finding 3): the recap lists their own old texts (any locked topic can be in them): in private mode it goes behind
   // the verify step like the locked topics (FAIL-SAFE: 'unclassified').
   if (privateModeOn(state)) { await sayLocked(c, 'unclassified', 'reply', recap); return true; }
@@ -2456,6 +2499,7 @@ async function handleTopic(c: Ctx, raw: string, topic: Topic, snap: Snapshot): P
     // STRUCTURAL FAIL-SAFE (task 4.3, fixer round 2): when the engine says it does NOT fit, the model is not asked at all. No list of
     // words can catch every way a reply takes "no" back ("...but you're sorted", "said nobody", "get it anyway"), and the one unsafe
     // answer here is a yes, so the rules' own afford reply goes out. A fitting ask still goes to the model and the guard.
+    c.readOnly = true; // (fix round 1: an afford answer changes nothing)
     if (!fit) return say(c, 'reply', template);
     // Task 10.1 (SEARCH_ENABLED=1 only): an item that fits may get "Want me to find some?" on the end, asked once per item.
     const findKey = findOfferFor(c.state, topic, { deps: c.deps, snap, now: c.now });
@@ -2515,6 +2559,7 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
   const typed = intent.type === 'log_spend' || intent.type === 'goal_add_money' ? intent.amount : intent.type === 'set_goal' ? intent.target : undefined;
   if (typed !== undefined && typed > threshold('amount_cap')) return say(c, 'reply', intent.type === 'set_goal' ? afford.goalTooLarge() : afford.amountTooLarge());
   if (c.asOf && FIGURE_ANSWERS.has(intent.type)) c.figures = true; // run 8 18.1 (BANK_REQUIRED=1, grace period only)
+  if (READ_ONLY_INTENTS.has(intent.type)) c.readOnly = true; // fix round 1 (review finding 2): a show or status answer
   switch (intent.type) {
     case 'spend_today': {
       const now = await currentSnapshot(c, snap);
@@ -2957,18 +3002,38 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
     }
 
     case 'undo_confirm': {
-      // (The flow the question was asked over is open again, with a fresh clock, whatever the reply.)
-      state.flow = flow.held ? { ...flow.held, at: nowIso(c) } as FlowState : undefined;
-      if (!yes && !no) return false; // anything else is a fresh message; nothing changes
-      if (no) { await say(c, 'reply', copy.undoLeft()); return true; }
-      // (The newest change made at that time and named that way: on the simulator's clock several share one time, live rig.)
-      const rec = [...(state.undo ?? [])].reverse().find((r) => r.at === flow.recAt && !r.undone && (!flow.recSay || describeChange(c, r).say === flow.recSay));
-      const limit = rec ? recordLimit(c, rec) : 'old';
-      if (!rec || limit === 'old') { await say(c, 'reply', copy.nothingToUndo()); return true; }
-      if (limit === 'review') { await say(c, 'reply', copy.beforeReview()); return true; }
-      const out = performUndo(c, rec, false);
-      if (!out.blocked) { rec.undone = true; c.stamp = true; }
-      await say(c, out.kind, out.text);
+      // Fix round 1 (review finding 4): the flow the question was asked over keeps its OWN clock. It is open again only when this
+      // reply asks it again, in the same message, while it is still open on that clock; otherwise it is let go in one line. A bare
+      // "yes" later can never save it without being asked.
+      state.flow = undefined;
+      const held = flow.held;
+      if (!yes && !no) { // anything else is a fresh message; nothing changes
+        if (held) await say(c, 'reply', heldLetGoLine(held));
+        return false;
+      }
+      let kind: OutboundKind = 'reply';
+      let text: string;
+      if (no) text = copy.undoLeft();
+      else {
+        // (The record the question named, by its own id; an older save without ids: the newest made at that time and named that way.)
+        const rec = flow.recId ? (state.undo ?? []).find((r) => r.id === flow.recId && !r.undone)
+          : [...(state.undo ?? [])].reverse().find((r) => r.at === flow.recAt && !r.undone && (!flow.recSay || describeChange(c, r).say === flow.recSay));
+        const limit = rec ? recordLimit(c, rec) : 'old';
+        if (!rec || limit === 'old') text = copy.nothingToUndo();
+        else if (limit === 'review') text = copy.beforeReview();
+        else {
+          const out = performUndo(c, rec, false);
+          if (!out.blocked) { rec.undone = true; c.stamp = true; }
+          kind = out.kind;
+          text = out.text;
+        }
+      }
+      if (held) {
+        const again = heldStillOpen(state, held, c.now) ? heldQuestionText(state, held) : undefined;
+        if (again) { state.flow = held; await say(c, 'question', `${text}\n\n${again}`); return true; }
+        text = `${text}\n\n${heldLetGoLine(held)}`;
+      }
+      await say(c, kind, text);
       return true;
     }
 
@@ -3230,6 +3295,32 @@ function flowKey(flow: FlowState): string {
 }
 
 /**
+ * Fix round 1 (review finding 4): a flow held under another question is still open on its OWN clock (never a fresh one): asked under
+ * OPEN_QUESTION_MS ago, and no set-up question asked after it.
+ */
+function heldStillOpen(state: UserState, held: FlowState, now: Date): boolean {
+  if (!held.at || !recent(held.at, now)) return false;
+  return !state.questions.some((q) => q.status === 'asked' && !!q.askedAt && q.askedAt > held.at!);
+}
+
+/** The question a held flow asked, exactly as Stash sent it (the message tagged as asking it at its own time), or undefined. */
+function heldQuestionText(state: UserState, held: FlowState): string | undefined {
+  const key = flowKey(held);
+  for (let i = state.outbox.length - 1; i >= 0; i -= 1) {
+    const m = state.outbox[i];
+    if (m.asks?.key === key && !!held.at && m.asks.flowAt === held.at) return m.text;
+  }
+  if (held.type === 'goal') return interruptCopy.goalStill(held.awaiting, held.draft.name ?? held.proposal?.name, !!held.proposal && copy.goalTakesWholeWeek(held.proposal));
+  return undefined;
+}
+
+/** Fix round 1: the one line saying a held flow was let go (nothing was saved from it). */
+function heldLetGoLine(held: FlowState): string {
+  if (held.type === 'goal') return interruptCopy.heldLetGo('goal', held.draft.name ?? held.proposal?.name);
+  return interruptCopy.heldLetGo(held.type === 'split' ? 'split' : 'other');
+}
+
+/**
  * Hardening round 4 (item 1): whose question the turn's last asking message was, when no flow was open as it was said: a set-up
  * question still asked whose own words it carries (read at the end of the turn, once the question is marked asked), or 'other' ("How
  * much did Bill pay you?").
@@ -3315,16 +3406,23 @@ async function routeParked(c: Ctx, raw: string, item: OpenItem, setup?: { q: Que
   try { await route(c, raw); } finally { c.parked = false; }
   const letGoSaid = !!c.letGo?.said;
   c.letGo = undefined;
-  if (setup) return setupStill(c, setup.q, held, sentBefore, setup.reask, raw);
-  if (!held) return;
+  const dropped = !!c.heldDropped;
+  c.heldDropped = undefined;
+  if (setup) return setupStill(c, setup.q, dropped ? undefined : held, sentBefore, setup.reask, raw);
+  if (!held || dropped) return;
   const goalsChanged = JSON.stringify(state.goals.map((g) => [g.id, g.status, g.weeklyContribution])) !== goalsBefore;
   if (!state.flow) {
     // Hardening round 4 (item 1): one question per message. When the text's own reply asked something ("Reply yes to forget all of
     // it."), the open item just waits, with its own time kept, so a bare yes next answers that newer question, never this one.
     const asked = c.sent.slice(sentBefore).some((m) => m.kind === 'question' || asksSomething(m.text));
     if (asked) { state.flow = held; return; }
+    // Fix round 1 (review finding 4): any other flow is open again only when it is asked again now, on its own clock; else let go.
+    if (held.type !== 'goal') {
+      const again = heldStillOpen(state, held, c.now) ? heldQuestionText(state, held) : undefined;
+      if (again) { state.flow = held; await say(c, 'question', again); } else await say(c, 'reply', heldLetGoLine(held));
+      return;
+    }
     state.flow = { ...held, at: nowIso(c) };
-    if (held.type !== 'goal') return;
     // A goal was cancelled in between (live 8.2): the proposal's "your week goes from…" is stale, so it is worked out again.
     if (held.awaiting === 'confirm' && held.proposal && goalsChanged) { (state.flow as GoalFlow).proposal = undefined; return advanceGoal(c, refresh(state, c.now)); }
     await say(c, 'question', interruptCopy.goalStill(held.awaiting, held.draft.name ?? held.proposal?.name, !!held.proposal && copy.goalTakesWholeWeek(held.proposal)));
@@ -3881,7 +3979,10 @@ async function logSpend(
 /** Add the change to what can be undone; the oldest fall off. */
 function remember(c: Ctx, change: UndoChange): void {
   const list = c.state.undo ?? (c.state.undo = []);
-  list.push({ at: nowIso(c), change });
+  // (Fix round 1: an id of its own, so the undo question names exactly this record even when others share its time.)
+  const stem = `u_${c.now.getTime().toString(36)}_`;
+  const n = 1 + Math.max(0, ...list.map((r) => (r.id?.startsWith(stem) ? Number(r.id.slice(stem.length)) || 0 : 0)));
+  list.push({ id: `${stem}${n}`, at: nowIso(c), change });
   c.stamp = true;
   if (list.length > UNDO_KEEP) list.splice(0, list.length - UNDO_KEEP);
 }
@@ -4010,7 +4111,34 @@ function describeChange(c: Ctx, rec: UndoRecord): { what: string; say: string; a
   }
 }
 
+/**
+ * Fix round 1 (review finding 2): a bare "undo" may act at once on the newest change, with things said since, only when ALL hold:
+ *  - it is the newest change, not undone, made under UNDO_DIRECT_MS ago;
+ *  - nothing of any kind is open: no flow or menu (now or when the turn began), no set-up question, no "forget everything" ask, and
+ *    Stash's last message before this text asks nothing;
+ *  - every text from the person since that change was read-only (state.undoQuiet: the READ_ONLY answers, none of which did anything)
+ *    and Stash sent only answers to them (lastThing.ts onlyAnswersSince);
+ *  - and, as one more reason to ask, what they keep is the same as when the change was made (lastThing.ts changeMark).
+ * Anything else asks one yes/no naming the change.
+ */
+function undoCertain(c: Ctx, rec: UndoRecord, newest: UndoRecord, o: { older: boolean; ask: boolean }): boolean {
+  const { state } = c;
+  if (o.older || o.ask || rec !== newest || rec.undone || !recent(rec.at, c.now, UNDO_DIRECT_MS)) return false;
+  if (c.flowAtStart || state.flow || c.parked || openQuestion(state, c.now) || forgetAllWaiting(state)) return false;
+  const lastBefore = state.outbox[state.outbox.length - 1 - c.sent.length];
+  if (!lastBefore || asksSomething(lastBefore.text)) return false;
+  return state.undoQuiet === true && onlyAnswersSince(state, state.undoTurn) && !!state.undoChange && state.undoChange === changeMark(state);
+}
+
 async function undoLast(c: Ctx, o: { older: boolean; ask: boolean }): Promise<void> {
+  // Fix round 1 (review finding 2): "undo" while a goal is being set up stops setting it up, the thing they are in the middle of, and
+  // says so. It never reaches back to an older change ("undo the £12 on lunch" still does, by name).
+  const goalFlow = !o.older && !o.ask ? (c.state.flow?.type === 'goal' ? c.state.flow : c.parked && c.letGo?.held.type === 'goal' ? c.letGo.held : undefined) : undefined;
+  if (goalFlow?.type === 'goal') {
+    if (c.state.flow === goalFlow) c.state.flow = undefined;
+    else { c.heldDropped = true; if (c.letGo) c.letGo.said = true; }
+    return say(c, 'reply', goalCancelCopy.draftUndone(goalFlow.draft.name ?? goalFlow.proposal?.name));
+  }
   const list = c.state.undo ?? [];
   const nothing = () => say(c, 'reply', o.ask ? copy.wrongNothing() : copy.nothingToUndo());
   const newest = list[list.length - 1];
@@ -4027,14 +4155,15 @@ async function undoLast(c: Ctx, o: { older: boolean; ask: boolean }): Promise<vo
   if (recordLimit(c, rec) === 'review') return say(c, 'reply', copy.beforeReview());
   // FAIL-SAFE: only the last thing that happened is undone on "undo" / "that's wrong". With a text or a message of Stash's in between,
   // "that" may be anything: nothing changes and ONE yes/no question names the likely one (a yes undoes exactly that change).
-  // Polish run: a bare "undo" with only read-only messages since a change made in the last UNDO_DIRECT_MS is certain, and acts.
-  const direct = !o.older && !o.ask && rec === newest && recent(rec.at, c.now, UNDO_DIRECT_MS)
-    && !!c.state.undoChange && c.state.undoChange === changeMark(c.state) && onlyAnswersSince(c.state, c.state.undoTurn);
-  if (!isLastThing(c) && !direct) {
+  // Fix round 1 (review finding 2): a bare "undo" acts at once otherwise only when there is no doubt (undoCertain).
+  if (!isLastThing(c) && !undoCertain(c, rec, newest, o)) {
     const d = describeChange(c, rec);
-    // (An open flow, a goal being set up or a "did you mean" menu, waits under the question and is open again once it is answered.)
-    const held = c.state.flow && c.state.flow.type !== 'undo_confirm' ? c.state.flow : undefined;
-    c.state.flow = { type: 'undo_confirm', recAt: rec.at, recSay: d.say, at: nowIso(c), ...(held ? { held } : {}) };
+    // (An open flow, a goal being set up or a "did you mean" menu, waits under the question with its own clock: handleFlow
+    // 'undo_confirm' asks it again in the same message while it is still open, or lets it go in one line. A second "undo" while the
+    // undo question is open keeps what that one held.)
+    const now = c.state.flow;
+    const held = now?.type === 'undo_confirm' ? now.held : now;
+    c.state.flow = { type: 'undo_confirm', recAt: rec.at, recSay: d.say, ...(rec.id ? { recId: rec.id } : {}), at: nowIso(c), ...(held ? { held } : {}) };
     return say(c, 'question', o.ask ? copy.didYouMeanUndo({ what: d.what }) : copy.undoAsk({ what: d.what }));
   }
   const out = performUndo(c, rec, o.ask);

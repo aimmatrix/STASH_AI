@@ -69,15 +69,15 @@ describe('2. a bare "undo" undoes the most recent change when it is recent, and 
     expect((await w.say('yes')).join(' ')).toMatch(/Removed: £40 on dinner/);
     expect(w.s().txns.filter((t) => t.id.startsWith('cash_'))).toHaveLength(0);
   });
-  it('with a goal being set up, the ask is a yes/no and the goal question is still open after it', async () => {
+  it('with a goal being set up, "undo" stops setting up that goal (fix round 1); the lunch is untouched', async () => {
     const w = await chat();
     await w.say('spent £12 on lunch');
     w.clock.advanceMinutes(40);
     await w.say('I want to save for a holiday');
     expect(w.s().flow?.type).toBe('goal');
-    expect(await w.say('undo')).toEqual(['Undo the £12 on lunch? Reply yes or no.']);
-    expect((await w.say('yes')).join(' ')).toMatch(/Removed: £12 on lunch/);
-    expect(w.s().flow?.type).toBe('goal');
+    expect((await w.say('undo')).join('\n')).toMatch(/^Okay, I've stopped setting up/);
+    expect(w.s().flow).toBeUndefined();
+    expect(w.s().txns.filter((t) => t.id.startsWith('cash_'))).toHaveLength(1);
   });
 });
 

@@ -24,6 +24,16 @@ export const TIMED_OUT = "That question timed out, so I haven't saved anything. 
 /** Polish run (rig B row 37): a bare yes or number after Stash's question closed (something else was said since). Nothing changed. */
 export const QUESTION_CLOSED = "That question has closed, so I haven't changed anything. Ask me again if you still want it.";
 
+/**
+ * Fix round 1 (review finding 4): a question that waited under "Undo …? Reply yes or no." and is not asked again (it timed out on its
+ * own clock, or the reply was a message of its own) is let go, in one line. Nothing was saved from it.
+ */
+export function heldLetGo(kind: 'goal' | 'split' | 'other', name?: string): string {
+  if (kind === 'goal') return goalLetGo(name);
+  if (kind === 'split') return "I've let the split question go, so that split isn't saved. Say it again if you still want it.";
+  return "I've let the earlier question go, so nothing was saved from it.";
+}
+
 /** Hardening C8 (UX-5): "cancel" while a question waited (a split's "who with?", a set-up question). The question is closed. */
 export const DROPPED = 'Okay, dropped that.';
 

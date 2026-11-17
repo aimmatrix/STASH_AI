@@ -739,7 +739,8 @@ export type FlowState =
   | { type: 'leftover'; amount: Pence; goalId: string; at?: IsoTime }
   /** Owner test, 16 Nov 2026: "undo" with something in between asked "Do you mean the £4 on coffee?"; a yes undoes that one change (UndoRecord.at). */
   | { type: 'undo_confirm'; recAt: IsoTime; at: IsoTime; /** Polish run: the flow that was open when "undo" asked; open again once the undo question is answered. */ held?: FlowState;
-      /** Polish run (live rig): the words naming the change asked about; several changes can share one time on a clock that stands still. */ recSay?: string }
+      /** Polish run (live rig): the words naming the change asked about; several changes can share one time on a clock that stands still. */ recSay?: string;
+      /** Fix round 1: the id of the record asked about (UndoRecord.id): a yes removes exactly that one. */ recId?: string }
   | { type: 'free_text_answer'; questionId: string; attempts: number; at?: IsoTime; /** Hardening round 3: "How much a week should I plan on?" was asked. */ amount?: true }
   /** "Is that the £12 Pret from the bank?" asked after a cash log that looks like a payment already synced (yes: keep one, no: keep both). */
   | { type: 'same_payment'; cashId: string; bankId: string; at: IsoTime; day: IsoDay }
@@ -833,6 +834,8 @@ export type UndoChange =
   | { kind: 'owe'; oweId: string; name: string; what: 'new' | 'paid' | 'cancel'; before: OweRecord | null; noOwesBefore?: true };
 
 export interface UndoRecord {
+  /** Fix round 1: the record's own id (absent on older saves): the undo question names exactly this one, whatever shares its time. */
+  id?: string;
   at: IsoTime;
   change: UndoChange;
   /** Set once it has been undone: "undo" never goes past it to an older change unless the person asks for "the one before". */
@@ -939,6 +942,12 @@ export interface UserState {
    */
   undoChange?: string;
   /**
+   * Fix round 1 (review finding 2): every text from the person since that turn was a read-only question or small talk (router.ts
+   * READ_ONLY: the show and status answers and the code-built answers), and every reply to them changed nothing. Anything else clears it.
+   * A bare "undo" acts at once only while it is set (with the change under UNDO_DIRECT_MS old and nothing open). Absent on older saves.
+   */
+  undoQuiet?: true;
+  /**
    * Hardening round 4 (item 1): what Stash's most recent question in a reply was for: the open item it (re)asked (`q:<id>` a set-up
    * question, `flow:<type>` a flow), or 'other' (anything else that asked something: "How much did Bill pay you?"). A bare yes, no or
    * number answers an open item only when its question is that most recent one (brain/router.ts route). Absent on older saves.
@@ -1037,8 +1046,12 @@ export interface AskedEntry {
   at: IsoTime;
   /** Absent while the question is still waiting. Answered or declined: never asked again. Ignored IGNORES_TO_STOP times: stops. */
   outcome?: 'answered' | 'declined' | 'ignored';
-  /** Polish run: "Reply yes to forget all of it." was kept open across a read-only question asked in between (router.ts forgetAllReply). */
-  kept?: true;
+  /**
+   * Polish run, fix round 1: "Reply yes to forget all of it." was kept open across ONE question about what Stash remembers (router.ts
+   * forgetAllReply): the conversation's length when that question came in. It stays open only while nothing else came in and every
+   * message Stash sent since is a plain reply that asks nothing.
+   */
+  keptMark?: { inbox: number; outbox: number };
 }
 
 /** Where a shown price came from (rule A). Only 'receipt' and 'typed' may enter the shared price book; 'search' stays with the person. */

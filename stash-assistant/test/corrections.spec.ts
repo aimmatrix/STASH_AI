@@ -591,24 +591,26 @@ describe('with a flow or a question open', () => {
     expect(w.state.flow?.type).toBe('goal');
   });
 
-  it('undo with a goal flow open (nothing kept changed since, polish run): takes the spend back at once and leaves the flow', async () => {
+  it('undo with a goal flow open stops setting up the goal and says so; it never reaches back to the spend; saying it in full takes it back', async () => {
     const w = await world();
     await w.say('I spent £12 on lunch');
     await w.say('I want to save for a holiday');
-    expect(await w.one('undo')).toMatch(/^Removed: £12 on lunch/);
+    expect(await w.one('undo')).toMatch(/^Okay, I've stopped setting up (?:the \w+ |that )goal\. Nothing was saved\.$/);
+    expect(w.cash()).toHaveLength(1);
+    expect(w.state.flow).toBeUndefined();
+    expect(w.state.goals).toHaveLength(0);
+    expect(await w.one('undo the £12 on lunch')).toMatch(/^Removed: £12 on lunch/);
     expect(w.cash()).toHaveLength(0);
-    expect(w.state.flow?.type).toBe('goal');
   });
 
-  it('undo with a goal flow open after a while asks yes/no over it; yes takes it back and the goal flow is open again', async () => {
+  it('undo with a goal flow open after a while: the same (the goal being set up is what "undo" means)', async () => {
     const w = await world();
     await w.say('I spent £12 on lunch');
     w.clock.advanceMinutes(45);
-    await w.say('I want to save for a holiday');
-    expect(await w.one('undo')).toBe('Undo the £12 on lunch? Reply yes or no.');
+    await w.say('I want to save £500 for a bike');
+    expect(await w.one('undo')).toBe("Okay, I've stopped setting up the Bike goal. Nothing was saved.");
     expect(w.cash()).toHaveLength(1);
-    expect(await w.one('yes')).toMatch(/^Removed: £12 on lunch/);
-    expect(w.state.flow?.type).toBe('goal');
+    expect(w.state.flow).toBeUndefined();
   });
 
   it('undoing a log that a "same payment" question is about drops the question', async () => {
@@ -661,7 +663,8 @@ describe('only the last thing that happened is undone or corrected without being
   };
 
   it('a plan told to Stash in between', async () => { await sequence(async (w) => { await w.say("I'm going out for drinks on Friday"); }, 'undo'); });
-  it('a setting changed in between', async () => { await sequence(async (w) => { await w.say('daily on'); }, 'undo'); });
+  it('a setting changed in between', async () => { await sequence(async (w) => { await w.say('daily off'); }, 'undo'); });
+  it('a setting turned on in between', async () => { await sequence(async (w) => { await w.say('daily on'); }, 'undo'); });
   it('a skipped question in between', async () => {
     await sequence(async (w) => { expect(w.state.questions.some((q) => q.status === 'asked')).toBe(true); await w.say('skip'); }, 'undo', NAMES_LUNCH, { keepQuestions: true });
   });

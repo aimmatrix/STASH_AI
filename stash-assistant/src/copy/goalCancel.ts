@@ -91,3 +91,8 @@ export const goalStays = (name?: string): string => (name ? `Okay, ${name} stays
 /** Polish run (rig D row 13): a goal's target cannot be changed by text: the way, in one line. */
 export const targetChangeWay = (i: { name: string; amount: string; by?: string }): string =>
   `You can't change a goal's target by text yet. Cancel it and set it again: "save ${i.amount} for ${i.name}${i.by ? ` by ${i.by}` : ''}".`;
+
+/** Fix round 1 (review finding 2): "undo" while a goal is being set up stops setting it up; nothing older is touched. */
+export const draftUndone = (name?: string): string => (name
+  ? `Okay, I've stopped setting up the ${name} goal. Nothing was saved.`
+  : "Okay, I've stopped setting up that goal. Nothing was saved.");

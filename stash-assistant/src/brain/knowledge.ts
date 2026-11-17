@@ -788,7 +788,7 @@ export function isForgetEverything(raw: string): boolean {
 }
 
 /** The waiting "forget everything" ask, if there is one (its `at` is when Stash asked). */
-export function forgetAllWaiting(state: UserState): { key: string; at: IsoTime; kept?: true } | undefined {
+export function forgetAllWaiting(state: UserState): { key: string; at: IsoTime; keptMark?: { inbox: number; outbox: number } } | undefined {
   const list = state.asked ?? [];
   for (let n = list.length - 1; n >= 0; n -= 1) {
     if (list[n].key === FORGET_ALL_KEY) return list[n].outcome ? undefined : list[n];

@@ -1,0 +1,259 @@
+// Polish run, fix round 1 (17 Nov 2026, feat/ahr-polish-fix1): the independent review's findings on feat/ahr-polish.
+// Principle: anything that removes or changes a record acts at once only when there is no doubt what the person means; otherwise it
+// asks one yes/no naming exactly what it will do, and a "yes" only ever answers the last thing Stash asked.
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { person } from './support/understandPerson';
+import { chat } from './support/chat';
+
+afterEach(() => { vi.unstubAllEnvs(); });
+
+const TWO = ['Italy holiday', 'Holiday'];
+const cash = (s: { txns: { id: string }[] }) => s.txns.filter((t) => t.id.startsWith('cash_'));
+const activeNotes = (s: { memories?: { status: string }[] }) => (s.memories ?? []).filter((m) => m.status === 'active').length;
+
+/** A person with two notes and "Reply yes to forget all of it." just asked. */
+async function forgetAsked() {
+  const p = await person({ goals: TWO });
+  await p.run('remember that I get paid on the 25th');
+  await p.run('remember that my flatmate pays half the rent');
+  expect((await p.run('forget everything')).out).toMatch(/Reply yes to forget all of it\.$/);
+  return p;
+}
+
+describe('fix 1: a "yes" meant for another question never forgets everything', () => {
+  it('forget everything -> recap that asks something -> yes: nothing is forgotten', async () => {
+    const p = await person({ goals: TWO });
+    p.clock.advanceMinutes(-120);
+    await p.run('spent £5 on coffee');
+    await p.run('how is my week going?');
+    p.clock.advanceMinutes(120);
+    await p.run('remember that I get paid on the 25th');
+    await p.run('remember that my flatmate pays half the rent');
+    expect((await p.run('forget everything')).out).toMatch(/Reply yes to forget all of it\.$/);
+    const recap = await p.run('what did we talk about today?');
+    expect(recap.out).toMatch(/\?\s*$/); // the recap asks its own question
+    const r = await p.run('yes');
+    expect(r.out).not.toMatch(/forgotten all of it/);
+    expect(activeNotes(r.now)).toBe(2);
+  });
+  it('forget everything -> "can I afford a £30 jacket?" -> yes: nothing is forgotten', async () => {
+    const p = await forgetAsked();
+    await p.run('can I afford a £30 jacket?');
+    const r = await p.run('yes');
+    expect(r.out).not.toMatch(/forgotten all of it/);
+    expect(activeNotes(r.now)).toBe(2);
+  });
+  it('forget everything -> "what do you remember about me" (asks nothing) -> yes: forgets (the ask was still the last one)', async () => {
+    const p = await forgetAsked();
+    await p.run('what do you remember about me');
+    const r = await p.run('yes');
+    expect(r.out).toMatch(/forgotten all of it/);
+    expect(activeNotes(r.now)).toBe(0);
+  });
+  it('forget everything -> "what do you remember" -> a Stash message of its own in between -> yes: nothing is forgotten', async () => {
+    const p = await forgetAsked();
+    await p.run('what do you remember about me');
+    await p.deps.send(p.userId, 'daily_reminder', 'Morning! You have £38 to spend today.');
+    const r = await p.run('yes');
+    expect(r.out).not.toMatch(/forgotten all of it/);
+    expect(activeNotes(r.now)).toBe(2);
+  });
+});
+
+describe('fix 1: every yes/no question held across other messages: A open -> Stash asks B -> "yes" never acts on A', () => {
+  it('forget ask (A) -> undo question (B) -> yes undoes B only; nothing forgotten', async () => {
+    const p = await person({ goals: TWO });
+    await p.run('remember that I get paid on the 25th');
+    await p.run('remember that my flatmate pays half the rent');
+    await p.run('spent £12 on lunch');
+    p.clock.advanceMinutes(40);
+    await p.run('forget everything');
+    expect((await p.run('undo')).out).toBe('Undo the £12 on lunch? Reply yes or no.');
+    const r = await p.run('yes');
+    expect(r.out).toMatch(/^Removed: £12 on lunch/);
+    expect(activeNotes(r.now)).toBe(2);
+  });
+  it('goal question "Cancel your Holiday goal?" / "Which goal?" (A) -> forget ask (B) -> yes: the goals are untouched', async () => {
+    const p = await person({ goals: TWO });
+    await p.run('remember that I get paid on the 25th');
+    await p.run('remember that my flatmate pays half the rent');
+    const a = await p.run('cancel my goal');
+    expect(a.out).toMatch(/\?|Reply/);
+    await p.run('forget everything');
+    const r = await p.run('yes');
+    expect(r.now.goals.every((g) => g.status === 'active')).toBe(true);
+  });
+  it('undo question (A) -> forget ask (B) -> yes: the undo is not done', async () => {
+    const p = await person({ goals: TWO });
+    await p.run('remember that I get paid on the 25th');
+    await p.run('remember that my flatmate pays half the rent');
+    await p.run('spent £12 on lunch');
+    p.clock.advanceMinutes(40);
+    await p.run('what can I spend today?');
+    expect((await p.run('undo')).out).toBe('Undo the £12 on lunch? Reply yes or no.');
+    await p.run('forget everything');
+    const r = await p.run('yes');
+    expect(cash(r.now)).toHaveLength(1);
+  });
+  it('split read-back (A) -> forget ask (B) -> yes: the split is never saved', async () => {
+    const p = await person({ goals: TWO });
+    await p.run('remember that I get paid on the 25th');
+    await p.run('remember that my flatmate pays half the rent');
+    expect((await p.run('split £30 dinner with Jay')).out).toMatch(/Shall I save it\?/);
+    await p.run('forget everything');
+    const r = await p.run('yes');
+    expect(r.now.splits ?? []).toHaveLength(0);
+    expect(cash(r.now)).toHaveLength(0);
+    const again = await p.run('yes');
+    expect(again.now.splits ?? []).toHaveLength(0);
+    expect(cash(again.now)).toHaveLength(0);
+  });
+  it('split read-back (A) -> undo question (B) -> yes undoes B; the split is never saved by that yes', async () => {
+    const p = await person({ goals: TWO });
+    await p.run('spent £12 on lunch');
+    p.clock.advanceMinutes(40);
+    await p.run('split £30 dinner with Jay');
+    expect((await p.run('undo')).out).toBe('Undo the £12 on lunch? Reply yes or no.');
+    const r = await p.run('yes');
+    expect(r.out).toMatch(/Removed: £12 on lunch/);
+    expect(r.now.splits ?? []).toHaveLength(0);
+    expect(cash(r.now)).toHaveLength(0);
+  });
+  it('goal being set up (A) -> forget ask (B) -> yes: no goal is made', async () => {
+    const p = await person({ goals: [] });
+    await p.run('remember that I get paid on the 25th');
+    await p.run('remember that my flatmate pays half the rent');
+    await p.run('I want to save £500 for a bike');
+    await p.run('skip');
+    await p.run('forget everything');
+    const r = await p.run('yes');
+    expect(r.now.goals).toHaveLength(0);
+  });
+  it('set-up question (A) -> undo question (B) -> yes: undoes B; the set-up question keeps no yes', async () => {
+    const w = await chat({ keepQuestions: true });
+    await w.say('spent £40 on dinner');
+    w.clock.advanceMinutes(40);
+    await w.say('what can I spend today?');
+    const before = JSON.stringify(w.s().questions.map((q) => [q.id, q.status]));
+    await w.say('undo');
+    expect((await w.say('yes')).join(' ')).toMatch(/Removed: £40 on dinner/);
+    expect(JSON.stringify(w.s().questions.map((q) => [q.id, q.status]))).toBe(before);
+  });
+});
+
+describe('fix 2: a bare "undo" acts at once only when there is no doubt', () => {
+  const asks = 'Undo the £12 on lunch? Reply yes or no.';
+  it.each([
+    ['remove Jay, YES', ['remove Jay', 'YES']],
+    ['daily off (already off)', ['daily off']],
+    ['daily on', ['daily on']],
+    ['stop changing my budget', ['stop changing my budget']],
+    ['an unknown text', ['blah blah']],
+    ['a thank-you then a change', ['thanks', 'daily on']],
+  ])('%s in between: asks, never removes on a guess', async (_n, between) => {
+    const w = await chat();
+    await w.say('spent £12 on lunch');
+    for (const b of between) await w.say(b);
+    expect(await w.say('undo')).toEqual([asks]);
+    expect(cash(w.s())).toHaveLength(1);
+  });
+  it('with a "did you mean" menu open: asks, never removes', async () => {
+    const w = await chat();
+    await w.say('spent £12 on lunch');
+    const st = w.s();
+    st.flow = { type: 'clarify', options: [{ type: 'log_spend', amount: 600, label: 'coffee' }, { type: 'spend_today' }], originalText: '6 coffee?', at: w.clock.now().toISOString() } as never;
+    w.store.put(st);
+    await w.deps.send(w.userId, 'question', 'Did you mean:\n1 Log £6 on coffee\n2 What you can spend today\n3 Neither');
+    const out = await w.say('undo');
+    expect(out.join('\n')).toMatch(/Undo the £12 on lunch\? Reply yes or no\./);
+    expect(cash(w.s())).toHaveLength(1);
+  });
+  it('read-only questions only, within 30 minutes: undone at once', async () => {
+    const w = await chat();
+    await w.say('spent £12 on lunch');
+    await w.say('what can I spend today?');
+    await w.say('how is my week going?');
+    await w.say('thanks');
+    expect((await w.say('undo')).join('\n')).toMatch(/^Removed: £12 on lunch\./);
+  });
+  it('a goal half set up: "undo" cancels the half-made goal, says so, and never reaches back to the lunch', async () => {
+    const w = await chat();
+    await w.say('spent £12 on lunch');
+    await w.say('I want to save £500 for a bike');
+    expect(w.s().flow?.type).toBe('goal');
+    const out = (await w.say('undo')).join('\n');
+    expect(out).toMatch(/Bike/);
+    expect(out).toMatch(/stopped|won't set|not set up|left/i);
+    expect(w.s().flow).toBeUndefined();
+    expect(w.s().goals).toHaveLength(0);
+    expect(cash(w.s())).toHaveLength(1);
+  });
+});
+
+describe('fix 4: a question held under the undo question never comes back to life', () => {
+  it('split -> 25 min -> undo -> 25 min -> yes -> 20 min -> yes: the split is never saved', async () => {
+    const p = await person({ goals: TWO });
+    await p.run('spent £12 on lunch');
+    p.clock.advanceMinutes(31);
+    await p.run('split £30 dinner with Jay');
+    p.clock.advanceMinutes(25);
+    expect((await p.run('undo')).out).toBe('Undo the £12 on lunch? Reply yes or no.');
+    p.clock.advanceMinutes(25);
+    const y1 = await p.run('yes');
+    expect(y1.out).toMatch(/Removed: £12 on lunch/);
+    expect(y1.out).toMatch(/split/i); // one line says the split question was left
+    p.clock.advanceMinutes(20);
+    const y2 = await p.run('yes');
+    expect(y2.now.splits ?? []).toHaveLength(0);
+    expect(cash(y2.now)).toHaveLength(0);
+    expect(y2.out).not.toMatch(/Split saved|Pay me here/);
+  });
+  it('a live held question is asked again in the same message, with its own clock', async () => {
+    const p = await person({ goals: TWO });
+    await p.run('spent £12 on lunch');
+    p.clock.advanceMinutes(31);
+    const ask = await p.run('split £30 dinner with Jay');
+    const splitAt = (ask.now.flow as { at?: string }).at;
+    await p.run('undo');
+    const y = await p.run('yes');
+    expect(y.out).toMatch(/Removed: £12 on lunch/);
+    expect(y.out).toMatch(/Shall I save it\?\s*$/);
+    expect((y.now.flow as { at?: string }).at).toBe(splitAt);
+    const s = await p.run('yes');
+    expect(s.now.splits ?? []).toHaveLength(1);
+  });
+  it('"undo" said again while the undo question is open never drops the held flow silently', async () => {
+    const p = await person({ goals: TWO });
+    await p.run('spent £12 on lunch');
+    p.clock.advanceMinutes(31);
+    await p.run('split £30 dinner with Jay');
+    await p.run('undo');
+    const again = await p.run('undo');
+    expect(again.now.flow?.type).toBe('undo_confirm');
+    expect((again.now.flow as { held?: { type: string } }).held?.type).toBe('split');
+    const y = await p.run('yes');
+    expect(y.out).toMatch(/Removed: £12 on lunch/);
+    expect(y.out).toMatch(/Shall I save it\?\s*$/);
+  });
+  it('several changes with one time: yes removes exactly the change the question named', async () => {
+    const w = await chat();
+    const t0 = w.clock.now().toISOString();
+    await w.say('spent £12 on lunch');
+    w.clock.set(t0);
+    await w.say('spent £12 on lunch');
+    w.clock.set(t0);
+    const st = w.s();
+    // Both records carry the same time and the same words; the question names the newest.
+    expect(st.undo?.filter((r) => r.at === t0)).toHaveLength(2);
+    w.clock.advanceMinutes(40);
+    await w.say('what can I spend today?');
+    const ask = await w.say('undo');
+    expect(ask).toEqual(['Undo the £12 on lunch? Reply yes or no.']);
+    const named = (w.s().flow as { recId?: string }).recId;
+    expect(named).toBeTruthy();
+    await w.say('yes');
+    const undone = (w.s().undo ?? []).filter((r) => r.undone);
+    expect(undone).toHaveLength(1);
+    expect((undone[0] as { id?: string }).id).toBe(named);
+  });
+});
