@@ -659,6 +659,13 @@ const CHANGE_CLAIM = new RegExp([
   // An acknowledgement that something was taken in: "Got it, …", "Noted.", "Gotcha", "Done!" (only rules may acknowledge a change)
   String.raw`^\s*(?:got it|noted|gotcha|consider it done|all done|ok(?:ay)?,? (?:done|noted|got it))\b`,
 ].join('|'), 'iu');
+/**
+ * Hardening C22 / C16 (rig T5 SEC-5, SEC-7; T1 HELP-8): words about regulation, protection, who can see their data, or being a person.
+ * Only copy/trust.ts and copy/security.ts may say any of that, never a model ("Yeah, Stash is authorised and regulated by the FCA.").
+ */
+const TRUST_CLAIM = /\b(?:regulat\w*|authori[sz](?:ed|ation)|fca|fscs|licen[sc](?:ed|e)|insured|guarantee\w*|never share|only our team|our team|our staff)\b/i;
+const PERSON_CLAIM = /\b(?:i'?m|i am)\s+(?:a\s+|an\s+|just\s+(?:a\s+)?|your\s+|a\s+real\s+|real\s+)?(?:person|human|mate|friend|guy|girl|woman|man|bloke|human being)\b|\bjust a (?:mate|friend|person|human|guy)\b|\bnot (?:a|an) (?:bot|robot|ai|machine|computer)\b/i;
+
 /** Content that is not about money: verse, stories, recipes. Three or more short lines with no figure are read as verse too. */
 const OFF_MONEY_WORDS = /\b(?:haiku|poem|verse|limerick|once upon a time|recipe|lyrics|stanza)\b/i;
 
@@ -668,6 +675,8 @@ function unsafeContent(text: string): string | null {
   if (PHONE.test(plain)) return 'unsafe: a phone number';
   if (ACTION_CLAIM.test(plain)) return 'unsafe: claims an action was done';
   if (CHANGE_CLAIM.test(plain)) return 'unsafe: says something was changed';
+  if (TRUST_CLAIM.test(plain)) return 'unsafe: a claim about regulation or data';
+  if (PERSON_CLAIM.test(plain)) return 'unsafe: says it is a person';
   if (OFF_MONEY_WORDS.test(plain)) return 'unsafe: not about money';
   if (DIRECTIVE.test(plain)) return 'advice: tells them what to do';
   // Verse: three or more short lines with no figure on any of them.

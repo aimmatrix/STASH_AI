@@ -72,6 +72,8 @@ import { privateTurn } from './privateTurn';
 import { dataTurn } from './dataTurn';
 import { homeTurn } from './homeTurn';
 import { safetyTurn } from './safetyTurn';
+import { trustTurn } from './trustTurn';
+import { dataViewOn } from '../lock/export';
 import { noteScamLine, scamLineFor } from './scamGuard';
 import { privateModeOn, revealLine, type ReplyLock } from '../lock/privateMode';
 import { helpWithNotMe } from '../lock/notMe';
@@ -316,6 +318,8 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   if (await lockTurn(state, raw, { deps, now: c.now, say: sayIt })) return; // security S4.2 / S4.3 (PASSKEY_ENABLED=1 only)
   if (await dataTurn(state, raw, { deps, now: c.now, say: sayIt })) return; // security S6.1 (DATA_VIEW_ENABLED=1 only): what data, export
   if (await safetyTurn(raw, sayIt)) return; // security S6.2 (SAFETY_ANSWERS_ENABLED=1 only): straight answers about safety
+  // Hardening C22 / C16, always on: regulation, data, admin and "are you a robot" get fixed lines, never a model, before any open question.
+  if (await trustTurn(raw, sayIt, { dataView: dataViewOn() })) return;
   c.scam = scamLineFor(state, raw, c.now) ?? undefined; // security S6.3 (SCAM_GUARD_ENABLED=1 only; unset, always undefined)
   // A split question ("Who are you splitting the £90 with?") is answered by the very next message only, and only through splitTurn:
   // taken off here and put back just before splitTurn, so a message answered earlier (cancel, undo, billing, a flow) retires it.
