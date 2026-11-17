@@ -9,14 +9,15 @@ describe('C10: help', () => {
   it('the demo switches: photos, split, send and find are named, and it fits one message', async () => {
     const w = await chat({ switches: DEMO_SWITCHES });
     const [out] = await w.say('help');
-    for (const bit of ['receipt photo', '"split £12 lunch with Jay"', '"send £12 to Jay"', '"find cheap trainers"', '"undo"']) expect(out).toContain(bit);
+    // (Review fix 1, finding 8a: the help reply groups what Stash does in about six lines; "undo" is no longer listed.)
+    for (const bit of ['receipt photo', '"split £12 lunch with Jay"', '"send £12 to Jay"', '"find cheap trainers"']) expect(out).toContain(bit);
     expect(checkMessage(out, 'reply')).toEqual([]);
   });
   it('all off: none of the switched features is named', async () => {
     const w = await chat();
     const [out] = await w.say('help');
     for (const bit of ['receipt', 'split', 'send £', 'find']) expect(out).not.toContain(bit);
-    expect(out).toContain('"undo"');
+    expect(out).toContain('Ask me anything about your money.');
   });
 });
 

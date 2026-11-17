@@ -2,6 +2,7 @@
 // Written by the orchestrator so brain tests and the real sender share it.
 import { track } from '../analytics';
 import { inboundTextToKeep } from '../brain/secretTurn';
+import { stripEmoji } from '../copy/format';
 import type { Clock, InboundMessage, OutboundKind, OutboundMessage, Store, UserState } from '../types';
 
 let seq = 0;
@@ -52,6 +53,10 @@ function threadText(userId: string, text: string): string {
  */
 export function recordOutbound(store: Store, clock: Clock, userId: string, kind: OutboundKind, text: string): OutboundMessage {
   const state = store.require(userId);
+  // Review fix 1 (finding 8d): "no emojis" (brain/replyStyle.ts) applies to EVERY message Stash sends them, proactive ones (scheduler,
+  // nudges) as much as replies: this is the one place they all pass. Not the answer to STOP/START/HELP/DELETE ('optout', fixed legal
+  // text), and never a WhatsApp template (its body is the approved one; only this thread copy is styled). Nothing else is changed.
+  if (state.replyStyle?.emoji === false && kind !== 'optout') text = stripEmoji(text);
   const message: OutboundMessage = { id: nextId('out', clock), userId, kind, text: threadText(userId, text), at: clock.now().toISOString() };
   state.outbox.push(message);
   trimThread(state);

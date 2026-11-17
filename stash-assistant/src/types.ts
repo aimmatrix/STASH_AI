@@ -505,7 +505,7 @@ export type Intent =
   | { type: 'daily_on' } | { type: 'daily_off' } | { type: 'pause' } | { type: 'resume' }
   | { type: 'explain' } | { type: 'help' } | { type: 'smalltalk' } | { type: 'unknown' }
   /** Quality push (17 Nov 2026), from the classifier only: how they want replies, for wording the rules (brain/replyStyle.ts) do not read. */
-  | { type: 'style_pref'; detail?: ReplyDetail; emoji?: boolean; callMe?: string; note?: string }
+  | { type: 'style_pref'; detail?: ReplyDetail; emoji?: boolean; callMe?: string; pence?: boolean; bullets?: boolean; tone?: 'casual' | 'blunt' | 'formal' | 'gentle'; simple?: boolean }
   // Run 7 (task 9.1): declared only. Neither the rules (brain/rules.ts) nor a model (brain/intents.ts IntentSchema) produce these yet;
   // the router treats one exactly as 'unknown' until the task that owns it wires it in. Every amount and day here is read by the rules
   // from the person's own words, never by a model (rule 9: no model produces a figure).

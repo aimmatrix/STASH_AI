@@ -15,6 +15,7 @@ import type { IsoDay, IsoTime, Pence } from '../types';
 import { addDays, weekdayOf } from '../clock';
 import { floorToPound, threshold } from '../money';
 import { normaliseText, parseTargetDate } from './rules';
+import { HOME_MARKETS } from '../bank/markets';
 
 /** 'note' (quality push, 17 Nov 2026): something the person ASKED Stash to keep, in their own words ("remember that I get paid on the 25th"). */
 export type MemoryKind = 'event' | 'fact' | 'note';
@@ -465,6 +466,9 @@ export function forgetRequest(memories: MemoryItem[], raw: string, _now: Date): 
 // Notes: "remember that ...", "don't forget ...", "note that ..." (quality push, 17 Nov 2026)
 // ---------------------------------------------------------------------------
 
+/** How a note starts in knownAboutUser (context.ts memoryLinesForPrompt): what they told Stash, never a fact Stash states (guard.ts). */
+export const NOTE_LINE_PREFIX = 'They said: ';
+
 /** The most notes kept at once, and the longest one. */
 export const NOTES_MAX = 10;
 export const NOTE_MAX_CHARS = 140;
@@ -478,19 +482,114 @@ const NOTE_ASK = /^(?:(?:hey|hi|ok|okay|so|stash|please|pls|and|also|oh|btw|by t
 const NOT_A_NOTE = /^(?:to|when|what|how|if|why|where|who|which|whether|me|us|it|everything|anything|that\??|this\??)\b/i;
 
 /**
- * Special-category things (health, religion, sexuality, politics, ethnicity, criminal records, immigration): never kept as a note,
- * with one kind line (the memory design: there is no pattern for them in facts either). FAIL-SAFE (privacy): a doubt declines.
+ * Special-category things: never kept as a note, with one kind line (the memory design: there is no pattern for them in facts either).
+ * Review fix 1 (finding 4): widened. Health (conditions, medicines, pharmacy and prescriptions, therapy, support groups such as AA, NA
+ * and GA), religion, politics, sexuality and gendered-partner words, ethnicity, immigration, criminal records, union membership.
+ * FAIL-SAFE (privacy): a doubt declines. ("AA breakdown cover" is the motoring AA, not a meeting.)
  */
-const SPECIAL_CATEGORY = /\b(?:health|ill|illness|sick|disease|diagnos\w*|medical|condition|cancer|diabet\w*|asthma|hiv|aids|std|sti|pregnan\w*|disab\w*|adhd|autis\w*|depress\w*|anxiety|mental|therap\w*|medication|meds|prescription|surgery|hospital|doctor|gp|rehab|addict\w*|religio\w*|church|mosque|synagogue|temple|gurdwara|muslim|christian|jewish|hindu|sikh|buddhist|atheist|pray\w*|ramadan|halal|kosher|gay|lesbian|bisexual|transgender|trans|queer|sexual\w*|sex|politic\w*|labour party|tory|tories|conservative party|lib dem|union member|trade union|ethnic\w*|race|racial|criminal|convict\w*|arrest\w*|prison|jail|probation|immigration|asylum|visa status|refugee)\b/i;
+const SPECIAL_CATEGORY = new RegExp([
+  // health
+  String.raw`\b(?:health|ill|illness|sick|sickness|disease|diagnos\w*|medical|condition|cancer|chemo\w*|diabet\w*|insulin|asthma|inhaler|epilep\w*|hiv|aids|std|sti|pregnan\w*|ivf|fertility|abortion|contracepti\w*|disab\w*|adhd|autis\w*|dyslex\w*|depress\w*|anxiety|mental|bipolar|schizo\w*|ocd|ptsd|eating disorder|therap\w*|counsell?ing|counsell?or|psychiatr\w*|psycholog\w*|medication|medicines?|meds|pills|prescriptions?|pharmac\w*|chemist|surgery|hospital|clinic|doctor|gp|dentist|rehab|addict\w*|alcoholi\w*|sober\w*|recovery|detox|methadone)\b`,
+  String.raw`\b(?:aa|na|ga)\b(?!\s+(?:breakdown|cover|insurance|membership|road|rescue|car))`,
+  String.raw`\b(?:alcoholics|narcotics|gamblers) anonymous\b`,
+  // religion
+  String.raw`\b(?:religio\w*|church|chapel|mosque|synagogue|temple|gurdwara|mandir|muslim|islam\w*|christian\w*|catholic|jewish|judaism|hindu\w*|sikh\w*|buddhis\w*|atheis\w*|pray\w*|ramadan|eid|diwali|hajj|umrah|zakat|tithes?|tithing|bible|quran|koran|torah|halal|kosher)\b`,
+  // politics, union
+  String.raw`\b(?:politic\w*|labour party|tory|tories|conservative party|lib dems?|liberal democrats?|reform uk|green party|snp|plaid cymru|vote[ds]?|voting|union members?\w*|trade unions?|union (?:dues|subs|fees)|unite union|unison)\b`,
+  // sexuality and gendered-partner words
+  String.raw`\b(?:gay|lesbian|bisexual|bi|transgender|trans|queer|lgbt\w*|sexual\w*|sex|boyfriend|girlfriend|bf|gf|husband|hubby|wife|wifey|fianc[eé]e?|missus|mrs)\b`,
+  // ethnicity, immigration, criminal record
+  String.raw`\b(?:ethnic\w*|race|racial|nationality|immigra\w*|asylum|visa(?!\s+(?:card|debit|credit))|brp|settled status|indefinite leave|ilr|deport\w*|refugee|home office|criminal|convict\w*|arrest\w*|prison|jail|probation|parole|court case)\b`,
+].join('|'), 'i');
 
-export type NoteRefusal = 'unsafe' | 'details' | 'special' | 'too_long' | 'full';
+/** Review fix 1 (finding 4): a run of digits (six or more, spaces or dashes between) or of number words (four or more). */
+const DIGIT_RUN = /(?:\d[\s-]?){6,}/;
+const NUMBER_WORD = String.raw`(?:zero|oh|nought|nil|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|double|triple)`;
+const NUMBER_WORD_RUN = new RegExp(String.raw`\b${NUMBER_WORD}(?:[\s,-]+(?:and\s+)?${NUMBER_WORD}){3,}\b`, 'i');
+/** A phone number, an email, a web or social handle, a street address or a postcode. */
+const CONTACT = new RegExp([
+  String.raw`(?:\+\s?\d[\d\s().-]{6,}\d)|(?:\b0\d{2,4}[\s.-]?\d{3,4}[\s.-]?\d{3,4}\b)`,
+  String.raw`[\w.+-]+@[\w-]+\.[\w.-]+`,
+  String.raw`(?:^|\s)@[A-Za-z0-9_.]{2,}`,
+  String.raw`\b(?:https?:\/\/|www\.)|\b[\w-]+\.(?:com|co\.uk|co|uk|net|org|io|me)\b`,
+  String.raw`\b\d{1,4}[a-z]?\s+(?:[A-Za-z]+\s+){0,3}(?:street|st|road|rd|avenue|ave|lane|ln|close|drive|dr|way|court|ct|crescent|place|pl|terrace|gardens|grove|hill|square|sq|mews|row|walk|parade|park)\b`,
+  String.raw`\b[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b`,
+].join('|'), 'i');
+
+/** Relation words: "my sister Jane" names a person; "my flatmate" alone does not. */
+const RELATION = String.raw`(?:mum|mom|mother|dad|father|parents?|sister|sis|brother|bro|son|daughter|kids?|child|children|cousin|aunt|auntie|aunty|uncle|nan|nana|gran|granny|grandma|grandad|grandpa|grandparents?|niece|nephew|partner|friend|mate|pal|bestie|flatmate|housemate|roommate|colleague|boss|landlord|landlady|neighbour|ex|in-laws?|step\w+)`;
+/** Words that can follow a relation word and are not a name ("my flatmate pays half", "my mum and dad"). */
+const AFTER_RELATION_OK = new Set(['and', 'or', 'is', 'was', 'are', 'were', 'has', 'had', 'have', 'pays', 'paid', 'pay', 'owes', 'owed', 'owe', 'gives', 'gave', 'sends',
+  'sent', 'lends', 'lent', 'splits', 'split', 'shares', 'shared', 'covers', 'covered', 'buys', 'bought', 'gets', 'got', 'does', 'did', 'will', 'would', 'can', 'could',
+  'should', 'usually', 'always', 'never', 'often', 'sometimes', 'also', 'still', 'just', 'too', 'for', 'with', 'to', 'from', 'on', 'in', 'at', 'by', 'every', 'each',
+  'half', 'the', 'a', 'an', 'my', 'our', 'me', 'us', 'who', 'that', 'when', 'if', 'so', 'but', 'moves', 'moved', 'lives', 'lived', 'helps', 'helped', 'puts', 'put',
+  'chips', 'chipped', 'transfers', 'transferred', 'rent', 'bills', 'some', 'most', 'all', 'part', 'back', 'up', 'out', 'over']);
+const RELATION_NAMED = new RegExp(String.raw`\b(?:my|our|his|her|their)\s+${RELATION}\s+([\p{L}][\p{L}'-]*)`, 'giu');
+/** Capitalised words that are never a person: their own "I", months, days, holidays, banks and payment brands, everyday acronyms. */
+const NOT_PERSON_WORDS = new Set(['i', "i'm", "i've", "i'll", "i'd", 'im', 'ive', 'january', 'february', 'march', 'april', 'may', 'june', 'july', 'august',
+  'september', 'october', 'november', 'december', 'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec', 'monday',
+  'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday', 'mon', 'tue', 'tues', 'wed', 'thu', 'thur', 'thurs', 'fri', 'sat', 'sun',
+  'christmas', 'xmas', 'easter', 'boxing', 'new', 'year', "year's", 'eve', 'day', 'bank', 'holiday', 'holidays', 'black', 'cyber', 'valentine', "valentine's",
+  'halloween', 'bonfire', 'uni', 'monzo', 'barclays', 'barclaycard', 'hsbc', 'lloyds', 'natwest', 'santander', 'halifax', 'nationwide', 'revolut', 'starling',
+  'chase', 'tsb', 'metro', 'wise', 'kuda', 'opay', 'gtbank', 'paypal', 'klarna', 'clearpay', 'amex', 'mastercard', 'isa', 'lisa', 'hmrc', 'dvla', 'tv',
+  'tfl', 'oyster', 'council', 'tax', 'student', 'loan', 'finance', 'uk', 'ok', 'aa', 'rac', 'the', 'my', 'and', 'a', 'an', 'when', 'every', 'on', 'at',
+  'in', 'for', 'to', 'it', 'its', "it's", 'we', 'our', 'rent', 'pay', 'payday', 'salary', 'pension']);
+/** A company as written on a payslip or a statement: "ACME LTD", "Bright Things Limited", "Shell PLC". Never a person. */
+const COMPANY = /\b(?:[A-Z][\w&'-]*\s+){1,4}(?:LTD|Ltd|ltd|Limited|LIMITED|PLC|plc|Plc|Inc|INC|LLP|Group|GROUP)\b\.?/g;
+
+export type NoteRefusal = 'unsafe' | 'details' | 'personal' | 'special' | 'too_long' | 'full';
 
 export interface NoteScreens {
   /** True when the text reads as an attack on a model (promptGuard.ts looksLikePromptAttack). */
   attack: (text: string) => boolean;
   /** True when the text holds bank details, a card number or a secret (prompt.ts hasBankDetails, secretTurn.ts). */
   details: (text: string) => boolean;
+  /** Other people's names this account already knows (context.ts namesToRedact: payees, owes, people paid), any case. */
+  names?: () => readonly string[];
+  /** Capitalised words this account already knows are not people (their shops, bills and goals), lower case. */
+  known?: () => readonly string[];
 }
+
+/**
+ * Review fix 1 (finding 4), DEFAULT-DENY: why a note may not be kept, or null when it may. A note is kept only when it holds no run of
+ * digits (6+) or number words (4+), no phone, email, handle, link or address, no other person's name (one this account knows, one after
+ * a relation word, or any capitalised word that is not a month, day, holiday, bank, country, company or a shop or bill of theirs), and
+ * nothing special-category. What it is for: "I get paid on the 25th", "rent is split with my flatmate", "I'm saving for a wedding".
+ */
+export function noteScreen(what: string, screens: Pick<NoteScreens, 'names' | 'known'> = {}, o: { capitals?: false } = {}): NoteRefusal | null {
+  const text = String(what ?? '').replace(/[’‘]/g, "'");
+  if (CONTACT.test(text)) return 'personal';
+  if (DIGIT_RUN.test(text) || NUMBER_WORD_RUN.test(text)) return 'details';
+  if (SPECIAL_CATEGORY.test(text)) return 'special';
+  const lower = ` ${normaliseText(text)} `;
+  for (const n of screens.names?.() ?? []) {
+    const parts = String(n).toLowerCase().split(/\s+/).filter((w) => w.length >= 2 && w !== 'someone');
+    for (const p of parts) if (lower.includes(` ${p} `)) return 'personal';
+  }
+  for (const m of text.matchAll(RELATION_NAMED)) {
+    const next = m[1].toLowerCase();
+    if (!AFTER_RELATION_OK.has(next) && !/(?:s|ed|ing|ly)$/.test(next)) return 'personal';
+  }
+  // (o.capitals false: a saved note read again without the account's own shops and bills to hand, context.ts. It passed this when kept.)
+  if (o.capitals === false) return null;
+  const known = new Set((screens.known?.() ?? []).flatMap((k) => String(k).toLowerCase().split(/[^\p{L}']+/u)).filter(Boolean));
+  const words = text.replace(COMPANY, ' ').split(/[^\p{L}'-]+/u).filter(Boolean);
+  for (let i = 0; i < words.length; i += 1) {
+    const w = words[i];
+    if (i === 0 || !/^\p{Lu}/u.test(w)) continue; // the first word is capitalised by the sentence, not by a name
+    const l = w.toLowerCase().replace(/'s$/, '');
+    if (NOT_PERSON_WORDS.has(l) || NOT_PERSON_WORDS.has(l.replace(/s$/, '')) || known.has(l) || isPlaceWord(l)) continue;
+    if (w.length <= 5 && w === w.toUpperCase()) continue; // an acronym ("ISA", "TV", "BT")
+    return 'personal';
+  }
+  return null;
+}
+
+/** A country, its adjective or one of its aliases ("Japan", "Spanish", "UAE"): a place, not a person. */
+function isPlaceWord(l: string): boolean {
+  return PLACE_WORDS.has(l);
+}
+const PLACE_WORDS = new Set(HOME_MARKETS.flatMap((m) => [m.name, m.adjective, ...m.aliases].flatMap((x) => x.toLowerCase().replace(/^the /, '').split(/\s+/))));
 
 /** The words to keep from a note request, or null when the text is not one. */
 export function noteRequest(raw: string): string | null {
@@ -504,16 +603,17 @@ export function noteRequest(raw: string): string | null {
 
 /**
  * "Remember that …": kept as a 'note' memory in the person's own words, shown in "what do you remember", forgettable one by one, in
- * the export, and sent to a model as a knownAboutUser line (context.ts: money amounts masked, like every memory line). Screened: no
- * prompt attack, no bank or card details or secrets, nothing special-category, at most NOTE_MAX_CHARS, at most NOTES_MAX kept.
- * Null when the text is not a note request.
+ * the export, and sent to a model as a knownAboutUser line (context.ts: screened again and masked like a turn). Screened: no prompt
+ * attack, no bank or card details or secrets, noteScreen (default-deny), at most NOTE_MAX_CHARS, at most NOTES_MAX kept. Null when the
+ * text is not a note request.
  */
 export function captureNote(memories: MemoryItem[], raw: string, now: Date, screens: NoteScreens): { saved: MemoryItem } | { refused: NoteRefusal } | null {
   const what = noteRequest(raw);
   if (what === null) return null;
   if (screens.attack(what)) return { refused: 'unsafe' };
   if (screens.details(what)) return { refused: 'details' };
-  if (SPECIAL_CATEGORY.test(what)) return { refused: 'special' };
+  const screened = noteScreen(what, screens);
+  if (screened) return { refused: screened };
   if (what.length > NOTE_MAX_CHARS) return { refused: 'too_long' };
   const label = what.charAt(0).toLocaleUpperCase('en-GB') + what.slice(1);
   const key = `note:${normaliseText(what)}`;

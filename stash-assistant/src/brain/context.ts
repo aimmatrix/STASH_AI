@@ -9,7 +9,7 @@ import { weeksUntil } from '../engine/goals';
 import { addDays, diffDays, formatDayShort, localParts, toLocalIsoDay, weekStartOf } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { currentCurrency, floorToPound, formatExact, formatMoney, withCurrency } from '../money';
-import { activeMemories, type MemoryItem } from './memory';
+import { activeMemories, NOTE_LINE_PREFIX, noteRequest, noteScreen, type MemoryItem } from './memory';
 import { knowledgeLinesForPrompt, knowledgeOn } from './knowledge';
 import { splitMeaning } from './guard';
 import { settleSplits, splitAnalysisTxns } from './splitPaid';
@@ -191,10 +191,12 @@ const NOTE_MONEY = /[£₦$€]\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:k|m|bn)\b)?|\b\d[\d
 
 /** One line per memory for the model: what they told Stash, never figures, and a day in words ('Night out on Fri'). */
 export function memoryLinesForPrompt(memories: MemoryItem[], today: IsoDay, knowledge: string[] = []): string[] {
-  const lines = activeMemories(memories, today).slice(0, MEMORY_LINES_MAX).map((m) => (m.kind === 'event' && m.day
+  const lines = activeMemories(memories, today).filter((m) => m.kind !== 'note' || noteScreen(m.label, {}, { capitals: false }) === null).slice(0, MEMORY_LINES_MAX).map((m) => (m.kind === 'event' && m.day
     ? `${m.label} on ${dayWords(m.day, today)}`
-    // Quality push: a note they asked Stash to keep, said as theirs ("They said: I get paid on the 25th"), its money masked.
-    : m.kind === 'note' ? `They said: ${m.label.replace(NOTE_MONEY, '[amount]')}` : m.label));
+    // Quality push: a note they asked Stash to keep, said as theirs ("They said: I get paid on the 25th"), its money masked. Review fix 1
+    // (finding 4): masked like a conversation turn (scrubForModel) too, and a note kept before the screens tightened that fails them
+    // now (a name, a number, a health word) is left out.
+    : m.kind === 'note' ? `${NOTE_LINE_PREFIX}${scrubForModel(m.label).replace(NOTE_MONEY, '[amount]')}` : m.label));
   // Task 9.3: then what Stash knows (loyalty schemes, usual shops, household only: knowledge.ts knowledgeLinesForPrompt), inside the same cap.
   return [...lines, ...knowledge].slice(0, MEMORY_LINES_MAX);
 }
@@ -268,13 +270,13 @@ export const PROACTIVE_KINDS: ReadonlySet<OutboundKind> = new Set<OutboundKind>(
  * what was said after that time. PRIVACY (run 7 tester, defect 4): each text is as a model may see it (prompt.ts scrubForModel): a
  * message holding bank details is '[bank details]' whole, and any other account-like number is masked; prompt.ts masks again.
  */
-function threadForModel(state: UserState, today: IsoDay, o: { since?: string } = {}): ChatContext['recent'] {
+function threadForModel(state: UserState, today: IsoDay, o: { since?: string; notes?: false } = {}): ChatContext['recent'] {
   const tz = timeZoneFor(state.profile);
   const since = o.since ?? '';
   const turns = [
     ...state.inbox.map((m) => ({ from: 'user' as const, text: m.text, at: m.at, seq: turnSeq(m.id), proactive: false })),
     ...state.outbox.map((m) => ({ from: 'stash' as const, text: m.text, at: m.at, seq: turnSeq(m.id), proactive: PROACTIVE_KINDS.has(m.kind) })),
-  ].filter((m) => m.text.trim() !== '' && m.at > since)
+  ].filter((m) => m.text.trim() !== '' && m.at > since && (o.notes !== false || m.from !== 'user' || noteRequest(m.text) === null))
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.seq - b.seq));
   if (turns.length === 0) return [];
   const end = Date.parse(turns[turns.length - 1].at);
@@ -435,8 +437,10 @@ function privateChatContext(state: UserState, snap: Snapshot, extraNumbers: stri
     allowedNumbers: numbers,
     figureMeanings: meanings,
     allowedDates: allowedDates(snap, state.goals, state.memories ?? []),
-    recent: threadForModel(state, snap.today, { since }),
-    memory: memoryLinesForPrompt(state.memories ?? [], snap.today, knowledgeOn() ? knowledgeLinesForPrompt(state) : []),
+    // Review fix 1 (finding 5): notes ("my salary from ACME lands in my Monzo") can hold any locked topic, so in private mode they are
+    // left out of what a model sees, and so are the "remember that …" messages that made them.
+    recent: threadForModel(state, snap.today, { since, notes: false }),
+    memory: memoryLinesForPrompt((state.memories ?? []).filter((m) => m.kind !== 'note'), snap.today, knowledgeOn() ? knowledgeLinesForPrompt(state) : []),
     replyDetail: replyDetailFor(state, topic),
     ai: { ...(topic ? { topic } : {}), redact: namesToRedact(state), extra, privateMode: true, ...styleHints(state, topic) },
   };

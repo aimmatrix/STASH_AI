@@ -86,9 +86,10 @@ export const NOTHING_KEPT = `Nothing yet. I only keep things that help with your
  */
 export function rememberedList(parts: string[], style: string[] = []): string {
   if (parts.length === 0 && style.length === 0) return NOTHING_KEPT;
-  const ending = style.length > 0
-    ? `To remove one, say forget and what it is. "Forget how I like replies" resets the second list.`
-    : `To remove one, say forget and what it is.`;
+  // (Review fix 1, finding 8g: "the second list" only when two lists are shown.)
+  const ending = style.length === 0 ? `To remove one, say forget and what it is.`
+    : parts.length > 0 ? `To remove one, say forget and what it is. "Forget how I like replies" resets the second list.`
+      : `To remove one, say forget and what it is. "Forget how I like replies" resets them all.`;
   const build = (shown: string[]) => {
     const left = parts.length - shown.length;
     const known = shown.length > 0 ? listBlock(`Here's what I know:`, shown, left > 0 ? `(and ${left} more)` : null) : null;

@@ -35,11 +35,12 @@ import { trialReply } from './trial';
 import { billingReply } from './billingText';
 import { learnFromUser } from '../engine/categoryLibrary';
 import { hasBankDetails, maskForModel, preCut, userTextForModel } from './prompt';
-import { applyStyleChange, changeFromIntent, detailOf, readStylePref, recapReply, styleAnswer, styleOf, styleText, type MainAnswer, type StyleRead } from './replyStyle';
+import { addressName, applyStyleChange, changeFromIntent, detailOf, migrateStyle, readStylePref, recapReply, styleAnswer, styleOf, type MainAnswer, type StyleRead } from './replyStyle';
 import * as styleCopy from '../copy/style';
 import { replyBubbles } from '../copy/format';
 import { normaliseKey, slugKey } from '../engine/normalise';
 import { forgetEverythingNow, memoryTurn, touchesMemory } from './memoryTurn';
+import { asksWhatIRemember } from './memory';
 import { findLimitSign, findOfferFor, findTurn, withFindOffer, findOn, readFindSentence } from './findTurn';
 import { findNotYet } from '../copy/find';
 import { closeForgetAll, forgetAllWaiting, isForgetEverything, knowledgeOn } from './knowledge';
@@ -534,6 +535,21 @@ async function currentSnapshot(c: Ctx, snap: Snapshot): Promise<Snapshot> {
   }
 }
 
+/**
+ * Review fix 1 (finding 5): a memory reply. Notes ("remember that my salary from ACME lands in my Monzo") can touch any locked topic, so
+ * in private mode a reply that lists them ("what do you remember", the "forget everything" ask naming what goes) goes behind the
+ * verify link like the topics themselves (FAIL-SAFE: 'unclassified'; the ask stays a question they can answer here). Anyone else, and
+ * any other memory reply: exactly say().
+ */
+function sayMemory(c: Ctx, raw: string, text: string): Promise<void> {
+  const notes = (c.state.memories ?? []).some((m) => m.kind === 'note' && m.status === 'active');
+  if (notes && privateModeOn(c.state)) {
+    if (asksWhatIRemember(raw)) return sayLocked(c, 'unclassified', 'reply', text);
+    if (isForgetEverything(raw)) return sayLocked(c, 'question', 'reply', text);
+  }
+  return say(c, 'reply', text);
+}
+
 /** Security S4.4: say a reply that is a locked topic (lock/privateMode.ts LOCKED_TOPICS). Exactly say() for anyone not in private mode. */
 function sayLocked(c: Ctx, topic: ReplyLock, kind: OutboundKind, text: string): Promise<void> {
   c.locked = topic;
@@ -587,9 +603,8 @@ async function say(c: Ctx, kind: OutboundKind, text: string): Promise<void> {
     out = `${out}\n${MODEL_CAP}`;
     c.state.modelCapNoticed = capDay;
   }
-  // Quality push (brain/replyStyle.ts): "no emojis" takes them out of everything Stash sends; "call me Sam" puts that name in place of
-  // their own. Layout and figures are never touched. With nothing set this changes nothing.
-  out = styleText(out, styleOf(c.state), c.state.profile.name ?? '');
+  // Quality push: "no emojis" is applied where every message is recorded (transport/outbox.ts recordOutbound), proactive ones included.
+  // Review fix 1 (finding 2): nothing here rewrites a name; code passes the preferred name in where it addresses them (addressName).
   c.sent.push(await c.deps.send(c.userId, kind, out));
   // Hardening round 4 (item 1): the turn's last asking message, and the flow open as it was said (a flow is set before its question).
   if (asksSomething(out)) c.askBy = { text: out, ...(c.state.flow ? { flow: flowKey(c.state.flow) } : {}) };
@@ -1082,7 +1097,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
       c.holdNextQuestion = false;
       const after = refresh(state, c.now);
       const remembered = memoryTurn(state, split.rest, { snap: after, now: c.now, flowActive: !!state.flow, rulesSure: rest.confidence >= RULES_SURE, intent: rest.intent.type, knowledge: knowledgeOn() });
-      if (remembered) return say(c, 'reply', remembered);
+      if (remembered) return sayMemory(c, split.rest, remembered);
       // Memory had nothing to say: a request or a question in the rest ("can I afford drinks
       // tomorrow?") still gets its normal answer. A rest that only told Stash something ("I'm at
       // uni") was noted quietly and the yes was the whole reply.
@@ -1114,12 +1129,13 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // 3-style. Quality push (17 Nov 2026): "keep it short", "can you go into more detail", "no emojis", "call me Sam" are kept against the
   //     person and used for every later reply (brain/replyStyle.ts). Clear phrasings only, read by rules; a looser one comes back from the
   //     classifier as style_pref (execute). Before memory, so "forget how I like replies" is not read as forgetting a plan.
-  if (await styleTurn(c, raw, snap)) return;
+  //     Review fix 1 (finding 6): while a flow or a recent Stash question is open, only a text plainly about replies is read here.
+  if (await styleTurn(c, raw, snap, !!state.flow || !!open || !!waiting || (!c.parked && askedJustNow(state, c.now)))) return;
 
   // 3. Memory: every other text is read for plans and lasting facts. It answers only when the text
   //    was about memory itself or just told Stash about a plan.
   const remembered = memoryTurn(state, raw, { snap, now: c.now, flowActive: !!state.flow, rulesSure: rr.confidence >= RULES_SURE, intent: rr.intent.type, knowledge: knowledgeOn() });
-  if (remembered) return say(c, 'reply', remembered);
+  if (remembered) return sayMemory(c, raw, remembered);
 
   // 4-topic. Run 10 (CONVO_TOPIC_ENABLED=1 only): the subject asked its cost or time just before a receipt question ("Add this £15.20…?")
   //     and this text is only that price or time: it fills the subject and the receipt question is asked again (never dropped).
@@ -1710,7 +1726,20 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot, o: { redo?: boole
  */
 async function sayBubbles(c: Ctx, text: string): Promise<void> {
   const bubbles = c.locked ? [text] : replyBubbles(text, undefined, { questionSentence: true });
-  for (const b of bubbles) await say(c, 'reply', b);
+  // Review fix 1 (finding 8f): the plan offer rides the first plain message (say). When the reply ends on its own question, the offer
+  // would sit on bubble 1 and a "yes" meant for the question would answer the offer: no offer this turn (it is asked another time).
+  if (bubbles.length > 1 && /\?/.test(bubbles[bubbles.length - 1])) c.planOffer = false;
+  for (let i = 0; i < bubbles.length; i += 1) {
+    if (i === 0) { await say(c, 'reply', bubbles[i]); continue; }
+    // Review fix 1 (finding 8e): the answer went; a later bubble that cannot be sent is logged and the rest dropped, never followed by
+    // the "something went wrong" line (the turn did not fail: they have their answer).
+    try {
+      await say(c, 'reply', bubbles[i]);
+    } catch (err) {
+      c.deps.log?.(`reply bubble ${i + 1} of ${bubbles.length} not sent (${errorName(err)}) for ${maskUserId(c.userId)}`);
+      return;
+    }
+  }
 }
 
 /** Their own messages before this one, oldest first, each with its day in their time zone (for recapReply). Blank ones left out. */
@@ -1719,10 +1748,14 @@ function recapTurns(state: UserState): { text: string; day: string }[] {
   return state.inbox.slice(0, -1).filter((m) => m.text.trim() !== '').map((m) => ({ text: m.text.trim(), day: toLocalIsoDay(new Date(m.at), tz) }));
 }
 
-/** Quality push: "keep it short", "more detail please", "no emojis", "call me Sam" (brain/replyStyle.ts). True when it answered. */
-async function styleTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
+/**
+ * Quality push: "keep it short", "more detail please", "no emojis", "call me Sam" (brain/replyStyle.ts). True when it answered. `open`:
+ * a flow or a recent question of Stash's is waiting (review fix 1, finding 6): then only a text plainly about replies is read.
+ */
+async function styleTurn(c: Ctx, raw: string, snap: Snapshot, open: boolean): Promise<boolean> {
+  migrateStyle(c.state); // review fix 1 (finding 3): an older save's free-text notes are dropped (saved with the turn)
   if (c.images?.length) return false;
-  const read = readStylePref(raw, styleOf(c.state));
+  const read = readStylePref(raw, styleOf(c.state), { open });
   if (!read) return false;
   await applyStyleRead(c, read, raw, snap);
   return true;
@@ -1746,8 +1779,15 @@ async function applyStyleRead(c: Ctx, read: NonNullable<StyleRead>, raw: string,
 
 /** A re-answer is only for a question asked this recently, and answered by Stash since. */
 const REDO_WINDOW_MS = 2 * 60 * 60 * 1000;
-/** The fixed answers that may be given again: they only read, never change anything. */
-const REDO_INTENTS = new Set<Intent['type']>(['spend_today', 'week_status', 'upcoming_bills', 'goals_list', 'explain']);
+/**
+ * The fixed answers that may be given again: they only read, never change anything, and their text changes with the length (copy is
+ * never sent twice the same). Review fix 1: "keep it short" after a list (bills, goals) only saves the preference: the short form of a
+ * list is the same list, so it is not sent again.
+ */
+const REDO_INTENTS: Record<'short' | 'detailed', ReadonlySet<Intent['type']>> = {
+  detailed: new Set<Intent['type']>(['spend_today', 'week_status', 'upcoming_bills', 'goals_list']),
+  short: new Set<Intent['type']>(['spend_today', 'week_status']),
+};
 
 /**
  * Their question just before this text, answered again (now at the new length). FAIL-SAFE: only a question that only reads (one of
@@ -1763,7 +1803,11 @@ async function redoLastAnswer(c: Ctx, raw: string, snap: Snapshot): Promise<bool
   if (!state.outbox.some((m) => m.at >= prev.at)) return false;
   if (readStylePref(prev.text) !== null || hasBankDetails(prev.text)) return false;
   const rr = parseRules(prev.text, { today: snap.today });
-  const fixed = rr.confidence >= RULES_SURE && REDO_INTENTS.has(rr.intent.type);
+  const after = detailOf(state);
+  const redoable = REDO_INTENTS[after === 'short' ? 'short' : 'detailed'];
+  const fixed = rr.confidence >= RULES_SURE && redoable.has(rr.intent.type);
+  // A list asked just before "keep it short": nothing to give again (see REDO_INTENTS).
+  if (rr.confidence >= RULES_SURE && !fixed && REDO_INTENTS.detailed.has(rr.intent.type)) return false;
   if (rr.confidence >= RULES_SURE && !fixed && rr.intent.type !== 'unknown' && rr.intent.type !== 'smalltalk') return false;
   // As the first answer was made: a question more specific than a status line ("what are my biggest bills") went to the model.
   if ((!fixed || needsOpenAnswer(prev.text)) && isOpenQuestion(prev.text) && (await openAnswer(c, prev.text, snap, { redo: true }))) return true;
@@ -2044,7 +2088,7 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
     case 'upcoming_bills':
       return say(c, 'reply', styled(c, 'upcoming_bills', copy.upcomingBills({ bills: snap.plan.billsThisWeek, today: snap.today }), snap));
     case 'help': // (P4 audit, PASSKEY_ENABLED=1 only: one more line naming NOT ME while a security notice is recent; unset, exactly help())
-      return say(c, 'reply', helpWithNotMe(state, copy.help(helpExtras()), c.now));
+      return say(c, 'reply', helpWithNotMe(state, copy.help(helpFeatures()), c.now));
     case 'explain': // (security S4.4: it says the money coming in: a locked topic)
       return sayLocked(c, 'income', 'reply', copy.explain({ plan: snap.plan, incomes: snap.analysis.incomes, obligations: snap.analysis.obligations }));
     case 'daily_on':
@@ -2067,13 +2111,17 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
       // "lol", "haha that's mad": not a hello, so the "Hi Sam, text help" greeting reads as a bot (live test 15 Nov). With open chat on,
       // the model answers it like a person would; a refused or missing answer still gets the greeting.
       if (!isGreeting(said) && await openAnswer(c, raw, snap)) return;
-      return say(c, 'reply', copy.smalltalk({ name: state.profile.name }));
+      return say(c, 'reply', copy.smalltalk({ name: addressName(state) }));
     }
     case 'goals_list':
       return say(c, 'reply', styled(c, 'goals_list', copy.goalsList({ goals: state.goals }), snap));
     case 'style_pref': { // quality push: the classifier's reading of a looser "how to answer me" (rules read the clear ones, styleTurn)
-      const read = changeFromIntent(intent, styleOf(state));
-      if (!read) return clarify(c, raw, { intent: { type: 'unknown' }, confidence: 0, source: 'rules' });
+      const read = changeFromIntent(intent);
+      // Review fix 1 (finding 3): nothing usable in it (only fixed fields and values are): the text is an ordinary message.
+      if (!read) {
+        if (await openTurn(c, raw, snap)) return;
+        return clarify(c, raw, { intent: { type: 'unknown' }, confidence: 0, source: 'rules' });
+      }
       await applyStyleRead(c, read, raw, snap);
       return;
     }
@@ -2636,15 +2684,9 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
 
 type GoalFlow = Extract<FlowState, { type: 'goal' }>;
 
-/** Hardening C10 (UX-9, live 8.2): the help list names each feature that is switched on, with one example. Nothing when all are off. */
-function helpExtras(): string[] {
-  const out: string[] = [];
-  if (receiptsOn()) out.push('a receipt photo to log it');
-  if (splitOn()) out.push(`"split ${exampleMoney('lunch')} lunch with Jay"`);
-  if (sendMoneyOn()) out.push(`"send ${exampleMoney('lunch')} to Jay" (you approve it in your bank)`);
-  if (findOn()) out.push('"find cheap trainers"');
-  out.push('"undo" to take back my last change');
-  return out;
+/** Hardening C10 (UX-9, live 8.2): the help list names each feature that is switched on (copy/replies.ts help groups them). */
+function helpFeatures(): copy.HelpFeatures {
+  return { receipts: receiptsOn(), split: splitOn(), send: sendMoneyOn(), find: findOn() };
 }
 
 /** Hardening C12: what is open that a standing-alone text must not be read into: a goal being set up, or a set-up question. */

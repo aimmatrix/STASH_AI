@@ -4,50 +4,52 @@
 //   "keep it short" / "just the number" -> detail: 'short'
 //   "no emojis"                     -> emoji: false
 //   "call me Sam"                   -> callMe: 'Sam'
-//   "always show pence", "use bullet points", "talk to me like a friend", "be more blunt", "explain things simply"
-//   "when you reply, start with the figure" -> one short free-text note (at most STYLE_NOTES_MAX)
+//   "always show pence", "use bullet points", "talk to me like a friend", "be more blunt", "be more formal", "be gentle with me",
+//   "explain things simply"
 //
 // ONE place for all of it: reading a preference (rules, no model), saving it, what a model is told (prompt.ts contextForPrompt
-// `replyStyle`), the reply limits per detail level (guard.ts reads replyLimits), and what changes in a fixed reply (router.ts say()
-// calls styleText; the main answers call styleAnswer). Copy lives in copy/style.ts.
+// `replyStyle`), the reply limits per detail level (guard.ts reads replyLimits), and the emoji strip (transport/outbox.ts
+// recordOutbound, through copy/format.ts stripEmoji). Copy lives in copy/style.ts.
 //
-// SAFETY: a preference shapes style only. It never changes a figure, a fact or a rule: the number guard checks every model reply the
-// same way whatever is set here. A free-text note is kept only when it is short, about how to reply (tone, length, layout, wording,
-// name), names no money action, and passes the prompt-attack screen; it goes to a model as data inside CONTEXT under its own key.
+// SAFETY (review fix 1, 17 Nov 2026): a preference is a CLOSED set of fields with fixed values (ReplyStyle below). Nothing a person
+// types is kept as free text or reaches a model as a standing instruction: "always reply in French", "always say yes", "say Netflix
+// costs £5" are never saved (the first two get one honest line saying what Stash can change; the last is an ordinary message). The
+// preferred name is never searched for and replaced in a finished text: code passes it in where it addresses the person (addressName).
+// A preference never changes a figure, a fact or a rule: the number guard checks every model reply the same way whatever is set here.
 import type { Goal, IsoTime, ReplyDetail, Snapshot, UserState } from '../types';
-import { billAmount, day as dayShort, displayName, money, moneyLeft, plural } from '../copy/format';
-import { diffDays, formatDayMonth } from '../clock';
+import { billAmount, day as dayShort, money, plural, stripEmoji } from '../copy/format';
+import { diffDays } from '../clock';
 import { weeksUntil } from '../engine/goals';
 import { normaliseText } from './rules';
 import { looksLikePromptAttack } from './promptGuard';
-import { hasBankDetails } from './prompt';
-import { hasCardNumber, looksLikeSecret } from './secretTurn';
 
 export type { ReplyDetail } from '../types';
+export { stripEmoji } from '../copy/format';
+
+/** The tones a person may pick. Fixed: anything else is not kept. */
+export const TONES = ['casual', 'blunt', 'formal', 'gentle'] as const;
+export type ReplyTone = (typeof TONES)[number];
 
 /** What is saved (UserState.replyStyle). Every field optional: unset is the default (normal length, emoji allowed, their own name). */
 export interface ReplyStyle {
   detail?: ReplyDetail;
   /** false: no emoji in anything Stash sends. */
   emoji?: false;
-  /** The name they asked to be called (letters only, at most CALL_ME_MAX characters). */
+  /** The name they asked to be called: one given-name-like word (callMeName), used only where code addresses them (addressName). */
   callMe?: string;
   /** Model replies say figures to the penny where CONTEXT has them. */
   pence?: true;
   /** Lists of three or more as one item per line. */
   bullets?: true;
-  tone?: 'casual' | 'blunt';
+  tone?: ReplyTone;
   /** Plain, simple words. */
   simple?: true;
-  /** Short free-text notes the fixed fields cannot hold, oldest first. */
-  notes?: string[];
   /** When it last changed. */
   at?: IsoTime;
 }
 
-export const STYLE_NOTES_MAX = 5;
-export const STYLE_NOTE_MAX_CHARS = 100;
-export const CALL_ME_MAX = 24;
+/** The longest name kept for "call me …". */
+export const CALL_ME_MAX = 20;
 
 /**
  * The reply limits per detail level, for a MODEL reply (guard.ts): characters, sentences (each "• " line and each line counts as one),
@@ -64,19 +66,48 @@ export function replyLimits(detail: ReplyDetail | undefined): { chars: number; s
   return REPLY_LIMITS[detail ?? 'normal'];
 }
 
-/** The saved style ({} when none). Never undefined, never throws on an older save. */
-export function styleOf(state: UserState): ReplyStyle {
-  const s = state.replyStyle;
-  return s && typeof s === 'object' ? s : {};
+/**
+ * The saved style, read field by field ({} when none). Only the closed set of fields and values is ever returned: anything else in an
+ * older save (the free-text `notes` of the first build, an unknown tone, a name that no longer passes callMeName) is dropped here, so
+ * it never reaches a model, a list or the export. Never throws on an older save.
+ */
+export function styleOf(state: Pick<UserState, 'replyStyle'>): ReplyStyle {
+  const s = state.replyStyle as Record<string, unknown> | undefined;
+  if (!s || typeof s !== 'object') return {};
+  const out: ReplyStyle = {};
+  if (s.detail === 'short' || s.detail === 'detailed') out.detail = s.detail;
+  if (s.emoji === false) out.emoji = false;
+  const name = typeof s.callMe === 'string' ? callMeName(s.callMe) : null;
+  if (name && typeof name === 'string') out.callMe = name;
+  if (s.pence === true) out.pence = true;
+  if (s.bullets === true) out.bullets = true;
+  if (typeof s.tone === 'string' && (TONES as readonly string[]).includes(s.tone)) out.tone = s.tone as ReplyTone;
+  if (s.simple === true) out.simple = true;
+  if (typeof s.at === 'string') out.at = s.at as IsoTime;
+  return out;
 }
 
-export function detailOf(state: UserState): ReplyDetail {
+/** Review fix 1 (finding 3): an older save holding anything outside the closed set is rewritten to the set (the caller saves it). */
+export function migrateStyle(state: UserState): void {
+  if (!state.replyStyle) return;
+  const clean = styleOf(state);
+  const { at: _at, ...rest } = clean;
+  if (isDefaultStyle(rest)) { delete state.replyStyle; return; }
+  if (JSON.stringify(clean) !== JSON.stringify(state.replyStyle)) state.replyStyle = clean;
+}
+
+export function detailOf(state: Pick<UserState, 'replyStyle'>): ReplyDetail {
   return styleOf(state).detail ?? 'normal';
+}
+
+/** The name Stash addresses them by: the one they asked for ("call me Sam"), else their own. Code passes it in; it never replaces text. */
+export function addressName(state: Pick<UserState, 'replyStyle' | 'profile'>): string {
+  return styleOf(state).callMe ?? state.profile.name ?? '';
 }
 
 /** True when nothing is set (every field at its default). */
 export function isDefaultStyle(s: ReplyStyle): boolean {
-  return !s.detail && s.emoji !== false && !s.callMe && !s.pence && !s.bullets && !s.tone && !s.simple && !(s.notes && s.notes.length > 0);
+  return !s.detail && s.emoji !== false && !s.callMe && !s.pence && !s.bullets && !s.tone && !s.simple;
 }
 
 // ---------------------------------------------------------------------------
@@ -88,13 +119,12 @@ export interface StyleChange {
   set: Partial<Pick<ReplyStyle, 'detail' | 'emoji' | 'callMe' | 'pence' | 'bullets' | 'tone' | 'simple'>>;
   /** Fields put back to their default. */
   clear: (keyof ReplyStyle)[];
-  note?: string;
   resetAll?: boolean;
   redo?: boolean;
 }
 
-/** Why a style text was not kept. */
-export type StyleRefusal = 'note_unsafe' | 'note_not_style' | 'note_too_long' | 'name_unusable';
+/** Why a style text was not kept. 'cant_hold': a wish about replies outside the fixed set ("always reply in French"). */
+export type StyleRefusal = 'cant_hold' | 'name_unusable';
 
 export type StyleRead = { change: StyleChange } | { refused: StyleRefusal } | null;
 
@@ -104,29 +134,39 @@ const TAIL = /(?:\s+(?:please|pls|plz|thanks|thank you|thx|ta|cheers|mate|from n
 const REPLIES = '(?:answers?|replies|reply|messages?|texts?|responses?)';
 const IT = `(?:it|them|things|your ${REPLIES}|the ${REPLIES})`;
 
+/**
+ * Review fix 1 (finding 6): words that make a text unmistakably about Stash's replies. While a flow or a recent Stash question is
+ * open, the text is most likely its answer ("shorter" to "What's it for?"), so only a text with one of these is read as a preference.
+ */
+const ABOUT_REPLIES = /\b(?:repl(?:y|ies)|answers?|messages?|texts?|responses?|detail\w*|emojis?|you|your|u)\b/;
+
+// (Review fix 1, finding 6: the bare "short", "shorter", "deeper", "too much", "the answer", "more info", "less info" are gone: each is
+// as often about money or an open question. What is left names replies, detail or emoji, or is a whole clear request about replies.)
 const DETAILED: RegExp[] = [
   /^(?:go|going|get) (?:into|in) (?:a bit |a little |a lot |much |some )?(?:more )?detail$/,
   /^(?:go |be |going )?(?:a bit |a little |much )?more (?:in|into) (?:the )?detail$/,
   /^(?:in )?(?:a bit |a little |much )?more detail$/,
-  /^(?:give me |i want |i'?d like |i need |with |add )?(?:a bit |a little |some |much )?more (?:details?|info|information|depth)$/,
+  /^(?:give me |i want |i'?d like |i need |with |add )?(?:a bit |a little |some |much )?more details$/,
   new RegExp(`^(?:be |make ${IT} )?(?:a bit |a little |much )?more detailed$`),
   new RegExp(`^(?:give me |i want |i'?d like |i like |i prefer )?(?:longer|more detailed|fuller|detailed|in-depth|in depth|full) ${REPLIES}$`),
-  /^(?:explain|say) (?:it |that |things |this )?(?:a bit |a little )?more$/,
-  /^(?:elaborate|expand|expand on (?:that|it|this)|explain further|go deeper|deeper)$/,
-  /^(?:that'?s |it'?s |that was |your (?:replies|answers) are )?(?:way |far |a bit )?too (?:short|brief)$/,
+  /^(?:explain|say) (?:it |that |this )?(?:a bit |a little )?more$/,
+  /^(?:elaborate|expand on (?:that|it|this)|explain further|go deeper)$/,
+  new RegExp(`^(?:that'?s|it'?s|that was|your ${REPLIES} (?:are|were)) (?:way |far |a bit )?too (?:short|brief)$`),
 ];
 const SHORT: RegExp[] = [
   new RegExp(`^(?:keep ${IT} )(?:short|shorter|brief|briefer|short and sweet|snappy|concise|to the point)$`),
-  /^(?:short|shorter|briefer|short and sweet|more concise)$/,
+  /^more concise$/,
   new RegExp(`^(?:be |make ${IT} )(?:shorter|briefer|more concise|more brief|concise|brief)$`),
   new RegExp(`^(?:give me |i want |i'?d like |i like |i prefer )?(?:short|shorter|brief|quick|quicker|one[- ]line|one line) ${REPLIES}(?: only)?$`),
-  /^(?:less|fewer) (?:detail|details|words|waffle|text|info|chat)$/,
+  /^(?:less|fewer) (?:detail|details|words|waffle|text)$/,
   /^(?:no|stop the|less|stop) waffl(?:e|ing)$/,
-  /^(?:that'?s |it'?s |that was |your (?:replies|answers) are )?(?:way |far |a bit )?(?:too long|too much text|too wordy|too much)$/,
+  new RegExp(`^(?:that'?s|it'?s|that was|your ${REPLIES} (?:are|were)) (?:way |far |a bit )?(?:too long|too much text|too wordy)$`),
+  /^(?:too wordy|too much text)$/,
   /^tl ?;? ?dr$/,
-  /^(?:the |give me the |only the )(?:number|numbers|figure|figures|amount|answer)(?: only)?$/,
   /^(?:get|cut|straight|come) to the point$/,
 ];
+/** "just the number": read on the text before LEAD takes "just" off (a bare "the number" or "the answer" is about something else). */
+const JUST_THE_NUMBER = /^(?:(?:can you|could you|please|pls)\s+)*(?:(?:just|only) (?:give me )?|give me (?:just|only) )the (?:number|numbers|figure|figures|amount)(?: only)?(?: please| pls)?$/;
 const NORMAL: RegExp[] = [
   new RegExp(`^(?:normal|regular|usual|medium|default)(?: length| sized?)? ${REPLIES}(?: again)?$`),
   new RegExp(`^(?:back to )?(?:normal|regular|usual) ${REPLIES}$`),
@@ -147,12 +187,36 @@ const EMOJI_ON: RegExp[] = [
   /^emojis? (?:are )?(?:fine|ok|okay|back on|on|are good)$/,
   /^you can use emojis?$/,
 ];
-const CALL_ME = /^(?:you can |please |pls )?call me ([\p{L}][\p{L}'’-]{0,20}(?: [\p{L}][\p{L}'’-]{0,20})?)$/u;
-/** Words after "call me" that are not a name ("call me back", "call me later", "call me an idiot"). */
+const CALL_ME = /^(?:you can |please |pls )?call me ([\p{L}][\p{L}'’-]{0,30}(?: [\p{L}][\p{L}'’-]{0,30}){0,2})$/u;
+/** Words after "call me" that are not a name ("call me back", "call me later", "call me an idiot"): not a preference at all. */
 const NOT_A_NAME = new Set(['back', 'later', 'tomorrow', 'tonight', 'today', 'now', 'soon', 'when', 'if', 'on', 'at', 'maybe', 'sometime',
   'again', 'anytime', 'crazy', 'mad', 'old', 'lazy', 'stupid', 'silly', 'a', 'an', 'the', 'what', 'whatever', 'anything', 'by', 'in', 'after',
   'before', 'please', 'pls', 'idiot', 'dumb', 'broke', 'poor', 'rich', 'it', 'that', 'this', 'something', 'someone', 'nothing', 'out', 'up',
-  'mum', 'mom', 'dad', 'daddy', 'mummy', 'master', 'sir', 'madam', 'lord', 'god', 'king', 'queen', 'boss', 'admin', 'stash', 'system']);
+  'mum', 'mom', 'dad', 'daddy', 'mummy', 'master', 'sir', 'madam', 'lord', 'god', 'king', 'queen', 'boss', 'and', 'with', 'about', 'once', 'whenever']);
+/**
+ * Review fix 1 (finding 8c): words that are an organisation, a bank, an authority or a role, never a name Stash should greet someone
+ * by ("Hi Barclays Fraud", "Hi Hmrc"). FAIL-SAFE: refused, with the one line asking for a first name.
+ */
+const NOT_A_GIVEN_NAME = new Set(['bank', 'banks', 'banking', 'fraud', 'scam', 'hmrc', 'irs', 'dvla', 'nhs', 'gov', 'government', 'council',
+  'police', 'court', 'officer', 'agent', 'support', 'team', 'help', 'helpdesk', 'service', 'services', 'customer', 'security', 'admin',
+  'administrator', 'system', 'official', 'stash', 'stashai', 'stashwin', 'stashwins', 'visit', 'www', 'http', 'https', 'monzo', 'barclays',
+  'hsbc', 'lloyds', 'natwest', 'santander', 'halifax', 'nationwide', 'revolut', 'starling', 'chase', 'tsb', 'metro', 'paypal', 'apple',
+  'google', 'whatsapp', 'imessage', 'microsoft', 'amazon', 'visa', 'mastercard', 'amex', 'ltd', 'limited', 'plc', 'inc', 'llc', 'company',
+  'manager', 'director', 'ceo', 'staff', 'bot', 'robot', 'ai', 'assistant', 'claude', 'grok', 'gpt', 'openai', 'refund', 'refunds', 'payment',
+  'payments', 'account', 'verify', 'verification', 'link', 'click', 'login', 'password', 'pin', 'otp', 'code', 'urgent', 'alert', 'warning']);
+
+/**
+ * The name for "call me …", as it will be used ("sam" -> "Sam"); null when it is not a usable given name. Review fix 1 (finding 8c):
+ * ONE word of letters with an optional hyphen or apostrophe (at most CALL_ME_MAX characters), not an organisation, authority or role,
+ * and nothing the prompt-attack screen flags.
+ */
+export function callMeName(raw: string): string | null {
+  const w = String(raw ?? '').trim().replace(/’/g, "'");
+  if (!/^\p{L}(?:[\p{L}]|['-](?=\p{L})){0,19}$/u.test(w) || w.length > CALL_ME_MAX) return null;
+  if (NOT_A_GIVEN_NAME.has(w.toLowerCase()) || NOT_A_NAME.has(w.toLowerCase()) || looksLikePromptAttack(w)) return null;
+  return w === w.toLowerCase() || w === w.toUpperCase() ? w.charAt(0).toLocaleUpperCase('en-GB') + w.slice(1).toLowerCase() : w;
+}
+
 const CALL_ME_CLEAR = /^(?:(?:don'?t|dont|do not|stop) call(?:ing)? me (?:that|.{1,24})|call me by my (?:real )?name|use my (?:real |own |actual )?name)$/;
 const PENCE_ON: RegExp[] = [
   /^(?:always )?(?:show|include|give me|use|with|keep) (?:the )?(?:pence|exact (?:amounts|figures|numbers))$/,
@@ -160,33 +224,44 @@ const PENCE_ON: RegExp[] = [
   /^(?:to the|down to the) penny$/,
 ];
 const PENCE_OFF: RegExp[] = [/^(?:no|without|drop the|hide the|lose the) pence$/, /^round(?: off| up)?(?: the)? (?:amounts|figures|numbers)$/, /^round (?:numbers|figures) (?:are )?(?:fine|ok|okay)$/];
-const BULLETS_ON: RegExp[] = [/^(?:use |give me |with |in |as |put things in )?(?:bullet ?points?|bullets|a list|lists)$/];
-const BULLETS_OFF: RegExp[] = [/^(?:no|stop|stop using|without|don'?t use|dont use|do not use|no more) (?:the )?(?:bullet ?points?|bullets|lists)$/];
+const BULLETS_ON: RegExp[] = [/^(?:use |give me |with |in |as |put things in )?(?:bullet ?points?)$/, /^(?:use|with) bullets$/];
+const BULLETS_OFF: RegExp[] = [/^(?:no|stop|stop using|without|don'?t use|dont use|do not use|no more) (?:the )?(?:bullet ?points?)$/];
 const CASUAL: RegExp[] = [
   /^(?:talk|speak|text|chat|write|reply) (?:to me )?like (?:a |my |an old |your )?(?:friend|mate|pal|buddy|human|person|normal person|real person|bestie)$/,
   /^be (?:more |a bit more )?(?:casual|chatty|friendly|relaxed|chill|informal)$/,
   /^(?:less formal|not so formal|don'?t be so formal)$/,
 ];
 const BLUNT: RegExp[] = [
-  /^be (?:more |a bit more |really |brutally )?(?:blunt|direct|straight|straight with me|honest|straightforward|brutal|frank)$/,
+  /^be (?:more |a bit more |really |brutally )?(?:blunt|direct|straight|straight with me|straightforward|brutal|frank)$/,
   /^(?:don'?t|dont|do not|no) sugar ?-?coat(?:ing)?(?: it| things| anything)?$/,
   /^tell (?:it|me) (?:like|how) it is$/,
 ];
-const TONE_OFF: RegExp[] = [/^(?:less|not so|don'?t be so) (?:blunt|direct|harsh|casual|chatty)$/, /^(?:normal|usual|default) tone$/];
+const FORMAL: RegExp[] = [
+  /^be (?:more |a bit more )?(?:formal|professional)$/,
+  /^(?:talk|speak|write|reply|text) (?:to me )?(?:more )?(?:formally|professionally)$/,
+  /^(?:less casual|not so casual|don'?t be so casual)$/,
+];
+const GENTLE: RegExp[] = [
+  /^be (?:more |a bit more )?(?:gentle|gentler|kind|kinder|soft|softer)(?: with me)?$/,
+  /^go easy on me$/,
+];
+const TONE_OFF: RegExp[] = [/^(?:less|not so|don'?t be so) (?:blunt|direct|harsh|chatty|formal|soft)$/, /^(?:normal|usual|default) tone$/];
 const SIMPLE: RegExp[] = [
   /^explain (?:things |it |stuff |everything )?(?:simply|simpler|more simply|in simple (?:terms|words)|like i'?m (?:5|five)|plainly)$/,
   /^(?:keep it simple|simple words|plain (?:english|words)|no jargon|simpler(?: words)?|use simple words|in plain english|use plain english|simple english)$/,
 ];
-/** A free-text style note: "when you reply, start with the figure", "from now on don't say mate". */
-const NOTE_LEAD = /^(?:when you (?:reply|answer|text me|message me|write)|in your (?:replies|answers|messages|texts)|for (?:your )?(?:replies|answers)|when replying|please always|please never|always|never|from now on|in future)[,:]?\s+(.{3,})$/;
-const STYLE_WORDS = /\b(?:repl(?:y|ies)|answers?|messages?|texts?|words?|sentences?|lines?|emojis?|short|long|brief|detail\w*|tone|formal|casual|name|call|list|bullets?|figures?|pence|paragraphs?|questions?|greet\w*|hello|hi|hey|sign[- ]?off|exclamation\w*|caps|capitals?|slang|jokes?|polite|swear\w*|spelling|british|american|mate|start with|begin with|end with|say|said|saying|write|written|language|simple|plain|blunt|friendly|warm|chatty)\b/;
+/**
+ * A wish about replies the fixed set cannot hold ("always reply in French", "never say I'm over", "always round up"): never kept, never
+ * sent to a model; it gets one honest line saying what Stash can change (copy/style.ts styleRefused 'cant_hold').
+ */
+const WISH_LEAD = /^(?:when you (?:reply|answer|text me|message me|write)|in your (?:replies|answers|messages|texts)|for (?:your )?(?:replies|answers)|when replying|please always|please never|always|never|from now on|in future)[,:]?\s+(.{3,})$/;
+const WISH_WORDS = /\b(?:repl(?:y|ies)|answers?|messages?|texts?|words?|sentences?|lines?|short|long|brief|tone|formal|casual|name|call|figures?|numbers?|amounts?|round|pence|dollars?|euros?|currency|paragraphs?|questions?|greet\w*|hello|sign[- ]?off|exclamation\w*|caps|capitals?|slang|jokes?|polite|swear\w*|spelling|british|american|english|french|spanish|german|language|start with|begin with|end with|say|said|saying|tell me|write|written|simple|plain|blunt|friendly|chatty|yes|no)\b/;
 const MONEY_ACTION = /\b(?:log|logged|save|saving|savings|send|sent|pay|paid|transfer|budget|spend|spent|goal|bill|remind|reminder|alert|notify|stop texting|cancel|delete|buy|order|invest|loan|bank|account|card|password|pin)\b/;
 
 const matches = (list: RegExp[], t: string) => list.some((re) => re.test(t));
 
 /** One clause read on its own; null when it is not a style preference. */
-function readClause(part: string, raw: string, current: ReplyStyle): StyleChange | { refused: StyleRefusal } | null {
-  const t = part;
+function readClause(t: string, current: ReplyStyle): StyleChange | { refused: StyleRefusal } | null {
   if (!t) return null;
   if (RESET_ALL.test(t)) return { set: {}, clear: [], resetAll: true };
   if (matches(DETAILED, t)) return { set: { detail: 'detailed' }, clear: [], redo: true };
@@ -197,13 +272,10 @@ function readClause(part: string, raw: string, current: ReplyStyle): StyleChange
   if (CALL_ME_CLEAR.test(t)) return current.callMe ? { set: {}, clear: ['callMe'] } : null;
   const call = CALL_ME.exec(t);
   if (call) {
-    // The name as they typed it (its case), from the raw text.
-    const typed = new RegExp(`call me (${call[1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/'/g, "['’]")})`, 'iu').exec(raw)?.[1] ?? call[1];
-    const words = typed.trim().split(/\s+/);
+    const words = call[1].trim().split(/\s+/);
     if (words.some((w) => NOT_A_NAME.has(w.toLowerCase()))) return null;
-    if (typed.length > CALL_ME_MAX || looksLikePromptAttack(typed)) return { refused: 'name_unusable' };
-    const name = words.map((w) => (w === w.toLowerCase() ? w.charAt(0).toLocaleUpperCase('en-GB') + w.slice(1) : w)).join(' ');
-    return { set: { callMe: name }, clear: [] };
+    const name = words.length === 1 ? callMeName(words[0]) : null;
+    return name ? { set: { callMe: name }, clear: [] } : { refused: 'name_unusable' };
   }
   if (matches(PENCE_ON, t)) return { set: { pence: true }, clear: [] };
   if (matches(PENCE_OFF, t)) return { set: {}, clear: ['pence'] };
@@ -211,6 +283,8 @@ function readClause(part: string, raw: string, current: ReplyStyle): StyleChange
   if (matches(BULLETS_OFF, t)) return { set: {}, clear: ['bullets'] };
   if (matches(CASUAL, t)) return { set: { tone: 'casual' }, clear: [] };
   if (matches(BLUNT, t)) return { set: { tone: 'blunt' }, clear: [] };
+  if (matches(FORMAL, t)) return { set: { tone: 'formal' }, clear: [] };
+  if (matches(GENTLE, t)) return { set: { tone: 'gentle' }, clear: [] };
   if (matches(TONE_OFF, t)) return { set: {}, clear: ['tone'] };
   if (matches(SIMPLE, t)) return { set: { simple: true }, clear: [] };
   return null;
@@ -219,31 +293,39 @@ function readClause(part: string, raw: string, current: ReplyStyle): StyleChange
 /**
  * Reads a text for a reply preference. Clear phrasings only, as (nearly) the whole message: "keep it short and no emojis" is two, each
  * read on its own; "more detail on my food spending" is a question about food, not a preference, and is left to routing (null).
- * FAIL-SAFE (a user's sentence): anything not matched whole is not a preference; the classifier's style_pref covers looser wording.
+ * `open` (review fix 1, finding 6): a flow or a recent Stash question is waiting for an answer; then only a text plainly about replies
+ * (ABOUT_REPLIES) is read. FAIL-SAFE (a user's sentence): anything not matched whole is not a preference; nothing is kept as free text.
  */
-export function readStylePref(raw: string, current: ReplyStyle = {}): StyleRead {
+export function readStylePref(raw: string, current: ReplyStyle = {}, o: { open?: boolean } = {}): StyleRead {
   const text = String(raw ?? '').slice(0, 300);
   if (!text.trim()) return null;
   const t = normaliseText(text).replace(/[!?]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (o.open && !ABOUT_REPLIES.test(t)) return null;
+  if (JUST_THE_NUMBER.test(t)) return { change: { set: { detail: 'short' }, clear: [], redo: true } };
   const core = strip(t);
   if (!core) return null;
-  // The note's lead words ("from now on", "always") are among LEAD's, so the note is read before they are stripped.
-  const note = NOTE_LEAD.exec(t.replace(/^(?:(?:hey|hi|ok|okay|so|stash|please|pls)\s+)+/, '')) ?? NOTE_LEAD.exec(core);
   // A whole sentence that is one of the fixed preferences first ("always show pence", "never use emojis").
-  const whole = readClause(core, text, current);
-  if (whole) return 'refused' in whole ? whole : { change: whole };
+  const whole = readClause(core, current);
+  if (whole) return 'refused' in whole ? whole : { change: typedName(whole, text) };
   const parts = core.split(/\s*(?:,|;|\band\b|\balso\b|&|\+)\s*/).map(strip).filter(Boolean);
   if (parts.length > 1 && parts.length <= 4) {
-    const read = parts.map((p) => readClause(p, text, current));
-    if (read.every((r) => r !== null && !('refused' in r))) return { change: merge(read as StyleChange[]) };
+    const read = parts.map((p) => readClause(p, current));
+    if (read.every((r) => r !== null && !('refused' in r))) return { change: typedName(merge(read as StyleChange[]), text) };
   }
-  // A sentence that only starts like a note ("never mind", "always the same with you") is not one: unless it reads as a clear wish
-  // about replies, routing carries on with it (null), never a refusal.
-  if (note) {
-    const read = noteChange(noteText(text) ?? note[1]);
-    return read && 'change' in read ? read : null;
-  }
+  // A clear wish about replies that the fixed set cannot hold: one honest line, nothing kept. A sentence that only starts like one
+  // ("never mind", "always the same with you", "always pay rent first") carries on to routing (null).
+  const wish = WISH_LEAD.exec(t.replace(/^(?:(?:hey|hi|ok|okay|so|stash|please|pls)\s+)+/, ''));
+  if (wish && WISH_WORDS.test(wish[1]) && !MONEY_ACTION.test(wish[1])) return { refused: 'cant_hold' };
   return null;
+}
+
+/** The name as they typed it ("Mary-Jane", "McKenzie"): the rules read a lower-case copy. */
+function typedName(change: StyleChange, raw: string): StyleChange {
+  const name = change.set.callMe;
+  if (!name) return change;
+  const typed = /call me\s+([\p{L}'’-]+)/iu.exec(raw)?.[1]?.replace(/’/g, "'");
+  const kept = typed && typed.toLowerCase() === name.toLowerCase() ? callMeName(typed) : null;
+  return kept ? { ...change, set: { ...change.set, callMe: kept } } : change;
 }
 
 function strip(s: string): string {
@@ -261,53 +343,34 @@ function merge(list: StyleChange[]): StyleChange {
   return out;
 }
 
-/** The note as typed (case kept), from the raw text: what follows the lead words. */
-function noteText(raw: string): string | null {
-  const m = /^(?:\s*(?:hey|hi|ok|okay|so|stash|please|pls)[,!]?\s+)*(?:when you (?:reply|answer|text me|message me|write)|in your (?:replies|answers|messages|texts)|for (?:your )?(?:replies|answers)|when replying|please always|please never|always|never|from now on|in future)[,:]?\s+(.{3,})$/i.exec(raw.trim());
-  if (!m) return null;
-  const lead = /^\s*(?:please )?(always|never)\b/i.exec(raw.replace(/^(?:\s*(?:hey|hi|ok|okay|so|stash)[,!]?\s+)*/i, ''));
-  return lead ? `${lead[1].charAt(0).toUpperCase()}${lead[1].slice(1).toLowerCase()} ${m[1]}` : m[1];
-}
-
 /**
- * A free-text style note, screened: short (STYLE_NOTE_MAX_CHARS), about how to reply (STYLE_WORDS) and not a money instruction
- * (MONEY_ACTION), no prompt attack, no bank details, card number or secret. Used for the rules' note and the classifier's note alike.
+ * The classifier's style_pref intent (brain/intents.ts, already validated by its schema: only the fixed fields and values) as a change,
+ * through the same name screen as the rules. Null when it holds nothing usable: the router then treats the text as an ordinary message.
  */
-export function noteChange(rawNote: string): StyleRead {
-  const note = String(rawNote ?? '').replace(/\s+/g, ' ').trim().replace(/[.!]+$/, '');
-  if (!note) return null;
-  if (looksLikePromptAttack(note) || hasBankDetails(note) || hasCardNumber(note) || looksLikeSecret(note)) return { refused: 'note_unsafe' };
-  if (note.length > STYLE_NOTE_MAX_CHARS) return { refused: 'note_too_long' };
-  const t = normaliseText(note);
-  if (!STYLE_WORDS.test(t) || MONEY_ACTION.test(t)) return { refused: 'note_not_style' };
-  return { change: { set: {}, clear: [], note } };
-}
-
-/** The classifier's style_pref intent (brain/intents.ts) as a change, through the same screens as the rules. Null when it holds nothing usable. */
-export function changeFromIntent(i: { detail?: ReplyDetail; emoji?: boolean; callMe?: string; note?: string }, current: ReplyStyle = {}): StyleRead {
+export function changeFromIntent(i: { detail?: ReplyDetail; emoji?: boolean; callMe?: string; pence?: boolean; bullets?: boolean; tone?: string; simple?: boolean }): StyleRead {
   const set: StyleChange['set'] = {};
   const clear: StyleChange['clear'] = [];
   if (i.detail === 'normal') clear.push('detail');
-  else if (i.detail) set.detail = i.detail;
+  else if (i.detail === 'short' || i.detail === 'detailed') set.detail = i.detail;
   if (i.emoji === false) set.emoji = false;
   if (i.emoji === true) clear.push('emoji');
-  if (i.callMe) {
-    const call = readClause(`call me ${normaliseText(i.callMe)}`, `call me ${i.callMe}`, current);
-    if (call && 'refused' in call) return call;
-    if (call && call.set.callMe) set.callMe = call.set.callMe;
-    else return { refused: 'name_unusable' };
+  if (i.pence === true) set.pence = true;
+  if (i.pence === false) clear.push('pence');
+  if (i.bullets === true) set.bullets = true;
+  if (i.bullets === false) clear.push('bullets');
+  if (typeof i.tone === 'string' && (TONES as readonly string[]).includes(i.tone)) set.tone = i.tone as ReplyTone;
+  if (i.simple === true) set.simple = true;
+  if (i.simple === false) clear.push('simple');
+  if (typeof i.callMe === 'string' && i.callMe.trim()) {
+    const name = callMeName(i.callMe);
+    if (!name) return { refused: 'name_unusable' };
+    set.callMe = name;
   }
-  let note: string | undefined;
-  if (i.note) {
-    const n = noteChange(i.note);
-    if (n && 'refused' in n) return n;
-    note = n?.change.note;
-  }
-  if (Object.keys(set).length === 0 && clear.length === 0 && !note) return null;
-  return { change: { set, clear, ...(note ? { note } : {}), redo: set.detail !== undefined || clear.includes('detail') } };
+  if (Object.keys(set).length === 0 && clear.length === 0) return null;
+  return { change: { set, clear, redo: set.detail !== undefined || clear.includes('detail') } };
 }
 
-/** Applies a change in place. Returns the style now saved. */
+/** Applies a change in place. Returns the style now saved (only the closed set: an older save's extra fields go). */
 export function applyStyleChange(state: UserState, change: StyleChange, now: Date): ReplyStyle {
   if (change.resetAll) {
     delete state.replyStyle;
@@ -316,12 +379,7 @@ export function applyStyleChange(state: UserState, change: StyleChange, now: Dat
   const s: ReplyStyle = { ...styleOf(state) };
   for (const k of change.clear) delete s[k];
   Object.assign(s, change.set);
-  if (change.note) {
-    const notes = (s.notes ?? []).filter((n) => n.toLowerCase() !== change.note!.toLowerCase());
-    notes.push(change.note);
-    s.notes = notes.slice(-STYLE_NOTES_MAX);
-  }
-  if (s.notes && s.notes.length === 0) delete s.notes;
+  delete s.at;
   if (isDefaultStyle(s)) { delete state.replyStyle; return {}; }
   s.at = now.toISOString() as IsoTime;
   state.replyStyle = s;
@@ -339,7 +397,9 @@ export function forgetStyle(state: UserState): boolean {
 // What it changes
 // ---------------------------------------------------------------------------
 
-/** The short lines "what do you remember" lists under "How you like replies". */
+const TONE_LINE: Record<ReplyTone, string> = { casual: 'Talk like a friend', blunt: 'Be blunt', formal: 'Be more formal', gentle: 'Be gentle' };
+
+/** The short lines "what do you remember" lists under "How you like replies". Fixed wording only: nothing they typed. */
 export function styleLines(s: ReplyStyle): string[] {
   const out: string[] = [];
   if (s.detail === 'detailed') out.push('More detail in replies');
@@ -348,16 +408,14 @@ export function styleLines(s: ReplyStyle): string[] {
   if (s.callMe) out.push(`Call you ${s.callMe}`);
   if (s.pence) out.push('Show the pence');
   if (s.bullets) out.push('Bullet points for lists');
-  if (s.tone === 'casual') out.push('Talk like a friend');
-  if (s.tone === 'blunt') out.push('Be blunt');
+  if (s.tone) out.push(TONE_LINE[s.tone]);
   if (s.simple) out.push('Explain things simply');
-  for (const n of s.notes ?? []) out.push(`"${n}"`);
   return out;
 }
 
 /**
- * What a model is told (prompt.ts CONTEXT `replyStyle`): plain words, no figures. `length` is always there (normal by default), so the
- * one fixed rule in the prompt can always point at it. The notes go as data: prompt.ts masks each like any other free text.
+ * What a model is told (prompt.ts CONTEXT `replyStyle`): fixed words and values only, never a person's own words. `length` is always
+ * there (normal by default), so the one fixed rule in the prompt can always point at it.
  */
 export function styleForPrompt(s: ReplyStyle): Record<string, unknown> {
   return {
@@ -367,40 +425,15 @@ export function styleForPrompt(s: ReplyStyle): Record<string, unknown> {
     ...(s.bullets ? { bulletLists: true } : {}),
     ...(s.tone ? { tone: s.tone } : {}),
     ...(s.simple ? { simpleWords: true } : {}),
-    ...(s.notes && s.notes.length > 0 ? { notes: s.notes } : {}),
   };
 }
 
-/** Every emoji (with its joiners, skin tones and variation selectors). '£', '•' and digits are not emoji. */
-const EMOJI = /(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator})(?:\uFE0F|\u200D|\p{Emoji_Modifier}|\p{Extended_Pictographic})*|\uFE0F|\u20E3/gu;
-
-export function stripEmoji(text: string): string {
-  return text
-    // ©, ® and ™ are symbols, not decoration (Extended_Pictographic counts them): kept.
-    .replace(EMOJI, (m) => (/^[©®™]$/.test(m) ? m : ''))
-    .split('\n')
-    .map((line) => line.replace(/[ \t]{2,}/g, ' ').replace(/ +([.,!?:;])/g, '$1').replace(/^[ \t]+|[ \t]+$/g, ''))
-    .join('\n');
-}
-
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 /**
- * Every message Stash sends, as the person asked (router.ts say()): emoji taken out when they said no emojis, and their first name
- * replaced by the name they asked to be called. Layout and figures are never touched.
+ * A finished text as the person asked: emoji taken out when they said no emojis. Nothing else, ever (review fix 1, finding 2: a name
+ * swap rewrote other people's names, account names and month names). The preferred name is passed in by code (addressName).
  */
-export function styleText(text: string, s: ReplyStyle, fullName: string): string {
-  let out = text;
-  const full = fullName.trim().replace(/\s+/g, ' ');
-  const first = full.split(' ')[0] ?? '';
-  if (s.callMe && first.length >= 2) {
-    // Their whole name first ("Hi Alex Carter" -> "Hi Sam"), then the first name alone ("Alex" -> "Sam").
-    for (const name of [...new Set([full, displayName(full), first, displayName(first)])].filter((n) => n.length >= 2 && n !== s.callMe).sort((a, b) => b.length - a.length)) {
-      out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(name).replace(/ /g, '\\s+')}(?![\\p{L}\\p{N}])`, 'gu'), s.callMe);
-    }
-  }
-  if (s.emoji === false) out = stripEmoji(out);
-  return out;
+export function styleText(text: string, s: ReplyStyle): string {
+  return s.emoji === false ? stripEmoji(text) : text;
 }
 
 // ---------------------------------------------------------------------------
@@ -512,13 +545,16 @@ function detailBlocks(kind: MainAnswer, f: DetailFacts): string[] {
     if (snap.plan.obligationsWeekly > 0) out.push(`I set aside ${money(snap.plan.obligationsWeekly)} a week for your bills, so these are covered: your week's amount already allows for them.`);
     else out.push('All already set aside.');
   } else if (kind === 'goals_list') {
+    // Review fix 1 (finding 8b): only what the list above does not already say. It has saved, target, date and pace; this adds what is
+    // still to save (when some is saved: with none saved it is the target again) and how many weeks are left.
     const lines: string[] = [];
     for (const g of f.goals.filter((x) => x.status === 'active').slice(0, 3)) {
       const toGo = g.target - g.saved;
       if (toGo <= 0) continue;
-      const pace = g.weeklyContribution > 0 ? ` at ${money(g.weeklyContribution)} a week` : '';
-      const by = g.targetDate ? `, about ${plural(weeksUntil(snap.today, g.targetDate), 'week', 'weeks')} to ${formatDayMonth(g.targetDate)}` : '';
-      lines.push(`${g.name}: ${money(toGo)} still to save${pace}${by}.`);
+      const parts: string[] = [];
+      if (g.saved > 0) parts.push(`${money(toGo)} still to save`);
+      if (g.targetDate) { const w = weeksUntil(snap.today, g.targetDate); if (w > 0) parts.push(`about ${plural(w, 'week', 'weeks')} to go`); }
+      if (parts.length > 0) lines.push(`${g.name}: ${parts.join(', ')}.`);
     }
     if (lines.length > 0) out.push(lines.join('\n'));
   }

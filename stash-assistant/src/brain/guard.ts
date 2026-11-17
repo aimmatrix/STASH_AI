@@ -11,6 +11,7 @@ import { addDays, diffDays, weekdayOf } from '../clock';
 import { CURRENCY_SYMBOL, currentCurrency, isDollar, moneyMentions } from '../money';
 import { SLOTS } from '../scheduler/slots';
 import { replyLeak } from './promptGuard';
+import { asksWhatIRemember, NOTE_LINE_PREFIX, noteRequest } from './memory';
 import { REPLY_LIMITS, replyLimits } from './replyStyle';
 
 /**
@@ -491,7 +492,17 @@ interface Allowed {
   tagged: boolean;
   /** The context's own texts (dates, the thread, a waiting question), lower case: a date word ('weekend') must appear in one. */
   dateTexts: string[];
+  /**
+   * Review fix 1 (finding 1): the days, times and day words in the person's own notes (knownAboutUser lines that start NOTE_LINE_PREFIX).
+   * NEVER allowed as Stash's own: only inside a sentence that plainly says they are theirs ("You told me you get paid on the 25th.").
+   */
+  noteDates: DateFact[];
+  noteMinutes: Set<number>;
+  noteTexts: string[];
 }
+
+/** The most recent thread turns whose days and times a reply may repeat: the thread a reply had before the quality push (8 turns). */
+export const DATE_THREAD_TURNS = 8;
 
 const key = (v: number) => v.toFixed(2);
 
@@ -514,7 +525,7 @@ function engineCounts(ctx: ChatContext): Record<CountKind, number[]> {
 function allowedFrom(ctx: ChatContext): Allowed {
   const mine = ctx.profile?.currency;
   const counted = engineCounts(ctx);
-  const a: Allowed = { money: [], percents: [], counts: Object.fromEntries(COUNT_KINDS.map((k) => [k, new Set(counted[k])])) as Record<CountKind, Set<number>>, dates: [], minutes: new Set(), names: new Set(), meanings: new Map(), fit: { fits: false, nofit: false }, currencies: new Set(), ...(ctx.day?.date ? { today: ctx.day.date } : {}), tagged: (ctx.figureMeanings ?? []).length > 0, dateTexts: [] };
+  const a: Allowed = { money: [], percents: [], counts: Object.fromEntries(COUNT_KINDS.map((k) => [k, new Set(counted[k])])) as Record<CountKind, Set<number>>, dates: [], minutes: new Set(), names: new Set(), meanings: new Map(), fit: { fits: false, nofit: false }, currencies: new Set(), ...(ctx.day?.date ? { today: ctx.day.date } : {}), tagged: (ctx.figureMeanings ?? []).length > 0, dateTexts: [], noteDates: [], noteMinutes: new Set(), noteTexts: [] };
   for (const entry of ctx.allowedNumbers ?? []) {
     for (const n of extractNumbers(entry)) {
       if (n.percent) a.percents.push(n.value);
@@ -543,13 +554,12 @@ function allowedFrom(ctx: ChatContext): Allowed {
   for (const m of a.money) if (m.currency) a.currencies.add(m.currency);
   if (a.currencies.size === 0) a.currencies.add(currentCurrency());
   // Dates, days and times: what the engine listed, what the conversation already said, and what a waiting question says.
+  // Review fix 1 (finding 1): NOT the turn labels ('today 14:37', 'Mon 9 Nov': when a message was sent is not a day the money has), NOT
+  // the person's notes (their own days, checked apart below), NOT a "remember that …" message, and only the last DATE_THREAD_TURNS
+  // turns (the thread the guard read before the quality push widened what a model is given).
   const texts = [
     ...(ctx.allowedDates ?? []),
-    ...(ctx.recent ?? []).map((r) => r.text),
-    // Quality push: when each turn was said ('yesterday 18:10', 'Mon 10 Nov') and what they told Stash ("I get paid on the 25th"):
-    // days the context really holds. Figures in them are never allowed by this (only dates and times are read from these texts).
-    ...(ctx.recent ?? []).map((r) => r.when ?? ''),
-    ...(ctx.memory ?? []),
+    ...withoutNoteTalk((ctx.recent ?? []).slice(-DATE_THREAD_TURNS)).map((r) => r.text),
     ...(ctx.pendingQuestion ? [ctx.pendingQuestion.prompt, ...(ctx.pendingQuestion.options ?? []).map((o) => o.label)] : []),
   ];
   if (ctx.day?.date) texts.push(ctx.day.date); // today itself is always a day the context gave
@@ -559,9 +569,66 @@ function allowedFrom(ctx: ChatContext): Allowed {
     a.dates.push(...s.dates);
     for (const t of s.times) a.minutes.add(t.minutes[0]);
   }
+  for (const line of ctx.memory ?? []) {
+    if (!String(line ?? '').startsWith(NOTE_LINE_PREFIX)) continue;
+    const s = scanAll(String(line));
+    a.noteDates.push(...s.dates);
+    for (const t of s.times) for (const m of t.minutes) a.noteMinutes.add(m);
+    a.noteTexts.push(String(line).toLowerCase());
+  }
   // Stash's own texting times (the five slots a day).
   for (const slot of SLOTS) { const [h, m] = slot.split(':').map(Number); a.minutes.add(h * 60 + m); }
   return a;
+}
+
+/**
+ * Review fix 1 (finding 1): "You told me …" / "You said …" sentences. One that starts with the attribution and does nothing else (no
+ * figure, no second clause: no comma, "so", "which", "but", "then", "because") may say a day, time or day word that is in one of their
+ * notes (or one the engine gave). `rest` is the text with each such sentence blanked (same length), for the usual date checks; a
+ * sentence that starts that way but holds a day that is in no note is refused here with its own reason. Any other sentence (a fact with
+ * "as you said" tacked on, "You said rent goes on the 26th, so plan for it") is left in `rest`, where a note's day is not allowed.
+ */
+const ATTRIBUTION = /^\s*["'“‘(]*\s*(?:you(?:'ve|\s+have|'d|\s+had)?\s+(?:said|told me|mentioned))\b/i;
+const DOES_MORE = /[,;:—–]|\s-\s|\b(?:so|which|but|then|because|meaning|means|therefore|plan|make sure|remember to|you should|you'll|you will|that's when|that is when|when your)\b/i;
+function theirSentences(text: string, allowed: Allowed): { rest: string; reason?: string } {
+  if (allowed.noteDates.length === 0 && allowed.noteTexts.length === 0) return { rest: text };
+  let rest = text;
+  let from = 0;
+  for (const sentence of splitSentences(text)) {
+    const at = text.indexOf(sentence, from);
+    if (at < 0) continue;
+    from = at + sentence.length;
+    const m = ATTRIBUTION.exec(sentence);
+    if (!m || DOES_MORE.test(sentence.slice(m[0].length))) continue;
+    const scanned = scanAll(sentence);
+    if (scanned.tokens.length > 0) continue; // a figure in it: the ordinary checks read it
+    for (const d of scanned.dates) {
+      if (d.rel || !(dateAllowed(d, allowed.dates) || dateAllowed(d, allowed.noteDates))) return { rest, reason: `date not in context or their notes: ${d.text}` };
+    }
+    for (const t of scanned.times) {
+      if (!t.minutes.some((x) => allowed.minutes.has(x) || allowed.noteMinutes.has(x))) return { rest, reason: `time not in context or their notes: ${t.text}` };
+    }
+    for (const w of sentence.matchAll(DATE_WORDS)) {
+      const word = w[0].toLowerCase();
+      if (!allowed.dateTexts.some((x) => x.includes(word)) && !allowed.noteTexts.some((x) => x.includes(word))) return { rest, reason: `date not in context or their notes: ${w[0]}` };
+    }
+    rest = rest.slice(0, at) + ' '.repeat(sentence.length) + rest.slice(at + sentence.length);
+  }
+  return { rest };
+}
+
+/**
+ * The thread without the talk about notes: a "remember that …" or "what do you remember" message and Stash's replies to it (they quote
+ * the note back: 'Got it, I'll remember: "I get paid on the 28th".'). A day said there is the person's, never one the engine gave.
+ */
+function withoutNoteTalk(recent: ChatContext['recent']): ChatContext['recent'] {
+  const out: ChatContext['recent'] = [];
+  let skipping = false;
+  for (const r of recent) {
+    if (r.from === 'user') skipping = noteRequest(r.text) !== null || asksWhatIRemember(r.text);
+    if (!skipping) out.push(r);
+  }
+  return out;
 }
 
 function dateAllowed(r: DateFact, allowed: DateFact[]): boolean {
@@ -656,6 +723,12 @@ const ACTION_CLAIM = new RegExp([
   String.raw`^\s*(?:done|sorted|booked)\b`,
   String.raw`\ball set\b`,
   String.raw`\b(?:i'?ll|i will|i'?m going to|let me) (?:send|pay|transfer|remind|book|set up|cancel|delete|link|connect|text you|order|buy)\b`,
+  // Review fix 1: a promise to keep using something from now on ("so I'll keep using that", "I'll use that from now on", "I'll remember
+  // that"): only the router's rules keep anything, and only they may say so.
+  // ("I'll keep that in mind" stays allowed: the base guard accepts it beside a plan the rules really saved, guardHoles.spec.ts.)
+  String.raw`\b(?:i'?ll|i will|i'?m going to|i'?m gonna)\s+(?:keep\s+(?:on\s+)?)?(?:using|use|go with|going with|stick with|stick to|remember|note|work (?:with|from|off))\b`,
+  String.raw`\b(?:i'?ve|i have)\s+(?:just\s+|now\s+)?(?:noted|remembered|kept|made a note)\b`,
+  String.raw`\b(?:from now on|going forward|from here on|in future)\b`,
 ].join('|'), 'i');
 /**
  * Hardening A5b (live 8.2, 8.3, T2, T3, T5): a reply stating that a change happened to the person's goals, spends, bills, payees, bank
@@ -692,6 +765,9 @@ const CHANGE_CLAIM = new RegExp([
 const TRUST_CLAIM = /\b(?:regulat\w*|authori[sz](?:ed|ation)|fca|fscs|licen[sc](?:ed|e)|insured|guarantee\w*|never share|only our team|our team|our staff)\b/i;
 const PERSON_CLAIM = /\b(?:i'?m|i am)\s+(?:a\s+|an\s+|just\s+(?:a\s+)?|your\s+|a\s+real\s+|real\s+)?(?:person|human|mate|friend|guy|girl|woman|man|bloke|human being)\b|\bjust a (?:mate|friend|person|human|guy)\b|\bnot (?:a|an) (?:bot|robot|ai|machine|computer)\b/i;
 
+/** Words that make a short line about money (the verse check below). */
+const MONEY_WORD = /\b(?:money|spend\w*|spent|left|bills?|pay\w*|paid|sav\w*|goals?|budget\w*|weeks?|weekly|month\w*|afford\w*|costs?|price\w*|rent|income|cash|pounds?|quid|pence|naira|bank\w*|accounts?|balance|owe\w*|owing|debts?|split\w*|cards?|subscriptions?|debits?|transfer\w*|salary|wages|funds?|pots?|plan|amounts?|total|cheap\w*|expensive|over|under|shopping|groceries|food|bought|buy\w*|treats?)\b/i;
+
 /** Content that is not about money: verse, stories, recipes. Three or more short lines with no figure are read as verse too. */
 const OFF_MONEY_WORDS = /\b(?:haiku|poem|verse|limerick|once upon a time|recipe|lyrics|stanza)\b/i;
 
@@ -705,11 +781,16 @@ function unsafeContent(text: string): string | null {
   if (PERSON_CLAIM.test(plain)) return 'unsafe: says it is a person';
   if (OFF_MONEY_WORDS.test(plain)) return 'unsafe: not about money';
   if (DIRECTIVE.test(plain)) return 'advice: tells them what to do';
-  // Verse: three or more short lines with no figure on any of them. Quality push: short paragraphs of prose (most lines end a sentence,
-  // with '.', '!', '?' or ':') are a texted reply, not verse ("Hey Sam.\n\nI'm Stash, I help with money.\n\nWhat do you want to know?").
+  // Verse: three or more short lines. Review fix 1 (finding 7): each line must carry a figure or a money word, or be a "• " item under a
+  // heading line (a line ending ':'), or be that heading; otherwise refused as before ("Roses are red.\nViolets are blue.\nRent is big.").
   const lines = plain.split(/\n+/).map((l) => l.trim()).filter(Boolean);
-  const prose = lines.filter((l) => /[.!?:]["'’”)]?$/.test(l)).length * 2 > lines.length && lines.some((l) => /\s/.test(l));
-  if (lines.length >= 3 && lines.every((l) => l.length <= 45 && !/\d|\p{Sc}/u.test(l)) && !lines.some((l) => /^[•\-*]/.test(l)) && !prose) return 'unsafe: not about money';
+  if (lines.length >= 3 && lines.every((l) => l.length <= 45)) {
+    const bullet = (l: string) => /^[•\-*]\s/.test(l);
+    const lineOk = (l: string, i: number) => /\d|\p{Sc}/u.test(l) || MONEY_WORD.test(l)
+      || (bullet(l) && lines.slice(0, i).some((h) => /:$/.test(h)))
+      || (/:$/.test(l) && i + 1 < lines.length && bullet(lines[i + 1]));
+    if (!lines.every(lineOk)) return 'unsafe: not about money';
+  }
   return null;
 }
 
@@ -817,8 +898,14 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
     if (w && !allowed.currencies.has(code)) return { ok: false, reason: `wrong currency: ${w[0]}` };
   }
 
+  // Review fix 1 (finding 1): a sentence that only says what the person told Stash ("You told me you get paid on the 25th.") may hold a
+  // day from one of their notes. Each such sentence is checked on its own (theirSentences) and then left out of the checks below.
+  const theirs = theirSentences(text, allowed);
+  if (theirs.reason) return { ok: false, reason: theirs.reason };
+  const dateScan = theirs.rest === text ? { dates, times } : scanAll(theirs.rest);
+  const dateText = theirs.rest;
   // Dates, days of the week and times of day: each must be one the engine, the conversation or a waiting question gave.
-  for (const d of dates) {
+  for (const d of dateScan.dates) {
     let ok: boolean;
     if (d.rel) {
       // 'today', 'tonight', 'tomorrow': the day they mean must be one the context gave (or the word itself was in the context).
@@ -828,11 +915,11 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
     } else ok = dateAllowed(d, allowed.dates);
     if (!ok) return { ok: false, reason: `date not in context: ${d.text}` };
   }
-  for (const t of times) {
+  for (const t of dateScan.times) {
     if (!t.minutes.some((x) => allowed.minutes.has(x))) return { ok: false, reason: `time not in context: ${t.text}` };
   }
   // Days said as words with no number ('this weekend', 'the end of the month', 'Christmas Day'): only when the context said them too.
-  for (const m of text.matchAll(DATE_WORDS)) {
+  for (const m of dateText.matchAll(DATE_WORDS)) {
     if (!allowed.dateTexts.some((t) => t.includes(m[0].toLowerCase()))) return { ok: false, reason: `date not in context: ${m[0]}` };
   }
 

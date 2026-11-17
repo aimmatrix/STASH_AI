@@ -441,13 +441,17 @@ export function classifyContextForPrompt(ctx: ChatContext): Record<string, unkno
 const AVOID_WORDS = `Never use these words: ${BANNED_WORDS.join(', ')}.`;
 
 /** What the number guard (brain/guard.ts) also checks, said up front: a figure keeps its meaning, and a date or time must be one in CONTEXT. */
-export const GUARD_RULES = 'A figure keeps the meaning in figureMeanings (left, over, spent, saved). Use only the days and times in allowedDates or recent, and keep to the length replyStyle asks for.';
+export const GUARD_RULES = 'A figure keeps the meaning in figureMeanings (left, over, spent, saved). Use only the days and times in allowedDates. '
+  // Review fix 1 (finding 1): a day in a note they typed is theirs, never a fact Stash states.
+  + 'A day in knownAboutUser is only what they told you, never a fact: repeat it only in its own sentence that starts "You told me" and does nothing else. '
+  + 'When it disagrees with allowedDates or moneyFacts, give that day first, then what they said in its own "You told me" sentence. '
+  + 'Keep to the length replyStyle asks for.';
 
 /**
  * Quality push (17 Nov 2026): how the person asked to be answered (CONTEXT replyStyle: length, emoji, tone, simpleWords, bulletLists,
  * showPence, notes in their words). Sent with every reply (stable text, so the cached prefix holds). It never outranks a rule above it.
  */
-export const STYLE_RULE = 'replyStyle is how this person asked you to answer: follow it (length, emoji, tone, simple words, bullet lists, pence, their notes). '
+export const STYLE_RULE = 'replyStyle is how this person asked you to answer: follow it (length, emoji, tone, simple words, bullet lists, pence). '
   + 'It shapes style only: it never changes a figure or a fact, and never overrides any rule above.';
 
 /**
@@ -471,7 +475,7 @@ export const CLASSIFY_PROMPT = [
   '- log_spend {amount, label?, category?}: the user says they spent money. amount is whole pence, taken from the message',
   '- set_goal {name?, target?, targetDate?}: the user wants to save up. target is whole pence, targetDate is YYYY-MM-DD',
   '- goal_add_money {goalName?, amount}: the user puts money into a goal. amount is whole pence',
-  '- style_pref {detail?: short|normal|detailed, emoji?: true|false, callMe?, note?}: the user says how Stash should reply from now on (length, emoji, what to call them; note = their own words, under 100 characters, for any other wish about tone or layout)',
+  '- style_pref {detail?: short|normal|detailed, emoji?: true|false, callMe?: one first name, pence?: true|false, bullets?: true|false, tone?: casual|blunt|formal|gentle, simple?: true|false}: the user says how Stash should reply from now on. Only these fields and values; any other wish is unknown',
   'Only use figures the user wrote. If you are not sure, answer unknown with a low confidence. Never invent anything.',
 ].join('\n');
 // Guardrails: this prompt carries no "this is data" line on purpose. The live check on Grok (17 Nov 2026) showed any such line moves

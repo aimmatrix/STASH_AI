@@ -197,19 +197,25 @@ export function pausedNotice(): string {
 
 /** No '?' anywhere: the quoted examples are plain phrases. */
 /** `extra`: hardening C10 (UX-9), one example line for each switched-on feature (brain/router.ts helpExtras), before the Sunday line. */
-export function help(extra: string[] = []): string {
-  // Quality push (17 Nov 2026): a short intro line, then one thing per line with what to text (copy/format.ts listBlock).
-  return listBlock("I track your money and tell you what you can spend. Text me like a mate, e.g.", [
-    '"what can I spend today"',
-    '"how am I doing" for your week',
-    '"what\'s coming out" for bills',
-    '"how did you work that out"',
-    `"spent ${exampleMoney('lunch')} on lunch" to log cash`,
-    `"save ${exampleMoney('goal')} for a holiday by March"`,
-    '"remember that…", "keep it short", "more detail"',
-    '"daily on" for a morning text, "pause" to stop',
-    ...extra,
-  ], 'I send a recap of your week every Sunday.');
+/** What is switched on, for the help reply's grouped lines (router.ts helpFeatures). */
+export interface HelpFeatures { receipts?: boolean; split?: boolean; send?: boolean; find?: boolean }
+
+/**
+ * "help" / "what can you do". Review fix 1 (finding 8a): one intro line, about six lines that group what Stash does (each with one
+ * example), and one closing line that says there is more. (Was 13 lines and 583 characters with the demo switches on: a full screen.)
+ */
+export function help(f: HelpFeatures = {}): string {
+  const lunch = exampleMoney('lunch');
+  const friends = [f.split && `"split ${lunch} lunch with Jay"`, f.send && `"send ${lunch} to Jay"`].filter(Boolean).join(' or ');
+  return listBlock('I track your money and tell you what you can spend. Text me like a mate:', [
+    'Your week: "how am I doing", "what\'s coming out"',
+    `Log cash: "spent ${lunch} on lunch"${f.receipts ? ' or a receipt photo' : ''}`,
+    `Goals: "save ${exampleMoney('goal')} for a holiday by March"`,
+    ...(friends ? [`Friends: ${friends}`] : []),
+    ...(f.find ? ['Deals: "find cheap trainers"'] : []),
+    'Morning text: "daily on"',
+    'Your figure: "how did you work that out"',
+  ], 'I send a recap every Sunday. Ask me anything about your money.');
 }
 
 function cleanLabel(label: string): string {

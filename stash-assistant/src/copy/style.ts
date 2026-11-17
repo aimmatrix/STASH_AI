@@ -24,11 +24,12 @@ export function styleSaved(change: StyleChange): string {
   if (change.clear.includes('bullets')) lines.push(`No more bullet points.`);
   if (s.tone === 'casual') lines.push(`Sure, I'll keep it casual, like a mate.`);
   if (s.tone === 'blunt') lines.push(`Got it, straight to it, no sugar-coating.`);
+  if (s.tone === 'formal') lines.push(`Of course, I'll keep things more formal.`);
+  if (s.tone === 'gentle') lines.push(`Sure, I'll go gently.`);
   if (change.clear.includes('tone')) lines.push(`Back to my usual tone.`);
   if (s.simple) lines.push(`I'll keep things simple and plain.`);
-  if (change.note) lines.push(`Got it, I'll keep that in mind when I reply.`);
   // How to undo it: only after something was set (a "back to normal" needs no way back).
-  const tail = s.detail ? BACK_TO_NORMAL : Object.keys(s).length > 0 || change.note ? UNDO_ALL : '';
+  const tail = s.detail ? BACK_TO_NORMAL : Object.keys(s).length > 0 ? UNDO_ALL : '';
   return [lines.join(' '), tail].filter(Boolean).join(' ');
 }
 
@@ -39,11 +40,12 @@ export function styleKept(detail: 'short' | 'detailed'): string {
     : `I'll keep it short like this. Say "normal replies" to change it back.`;
 }
 
+/** Review fix 1 (finding 3): what Stash CAN change, said when a wish is outside the fixed set ("always reply in French"). */
+export const STYLE_CAN = `I can change how I reply: shorter or more detail, no emojis, what to call you, pence, bullet points, a casual, blunt, formal or gentle tone, or simpler words. That one I can't keep, sorry.`;
+
 export function styleRefused(why: StyleRefusal): string {
   if (why === 'name_unusable') return `I can't use that as a name, sorry. Try just a first name, like "call me Sam".`;
-  if (why === 'note_too_long') return `That's a bit long for me to keep. Can you say it in a few words?`;
-  if (why === 'note_not_style') return `I can change how I reply: shorter, more detail, no emojis, or what to call you. That one I can't keep, sorry.`;
-  return `I can't keep that one, sorry.`;
+  return STYLE_CAN;
 }
 
 /**
@@ -55,9 +57,13 @@ export function noteSaved(label: string): string {
   return `Got it, I'll remember: "${label}". Say "what do you remember" to see everything I keep.`;
 }
 
+/** What a note is for, said in every refusal (review fix 1, finding 4). */
+const NOTES_ARE_FOR = `I keep notes about your money, like when you get paid or what you're saving for.`;
+
 export function noteRefused(why: NoteRefusal): string {
-  if (why === 'details') return `I won't keep bank or card details in a note, to keep them safe.`;
-  if (why === 'special') return `I'd rather not keep notes about health, religion or other personal things like that. Anything about your money is fine.`;
+  if (why === 'details') return `I won't keep numbers like account or card details in a note, to keep them safe. ${NOTES_ARE_FOR}`;
+  if (why === 'personal') return `I'd rather not keep other people's names or anyone's contact details. ${NOTES_ARE_FOR}`;
+  if (why === 'special') return `I'd rather not keep notes about health, religion or other personal things like that. ${NOTES_ARE_FOR}`;
   if (why === 'too_long') return `That's a bit long for me to keep. Can you say it in a few words?`;
   if (why === 'full') return `I'm keeping 10 notes already. Say forget and one of them to make room.`;
   return `I can't keep that one, sorry.`;

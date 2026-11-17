@@ -149,6 +149,18 @@ export function bold(s: string): string {
  * A letter after an apostrophe is left as typed ("o'brien" -> "O'brien"), and a name is never lower-cased or re-cased otherwise.
  * Idempotent, so a name already stored in lower case reads the same as one cleaned at sign-up.
  */
+/** Every emoji (with its joiners, skin tones and variation selectors). '£', '•' and digits are not emoji. */
+const EMOJI = /(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator})(?:\uFE0F|\u200D|\p{Emoji_Modifier}|\p{Extended_Pictographic})*|\uFE0F|\u20E3/gu;
+
+/** A text with its emoji taken out ("no emojis", brain/replyStyle.ts), spaces tidied. ©, ® and ™ are symbols, not decoration: kept. */
+export function stripEmoji(text: string): string {
+  return text
+    .replace(EMOJI, (m) => (/^[©®™]$/.test(m) ? m : ''))
+    .split('\n')
+    .map((line) => line.replace(/[ \t]{2,}/g, ' ').replace(/ +([.,!?:;])/g, '$1').replace(/^[ \t]+|[ \t]+$/g, ''))
+    .join('\n');
+}
+
 export function displayName(raw: string): string {
   const name = String(raw ?? '').replace(/\s+/g, ' ').trim();
   if (name !== name.toLowerCase()) return name;
