@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildView } from '../brain/context';
 import { configuredProviders, createLlm } from '../brain/llm';
+import { createModelGuard } from '../brain/modelQuota';
 import { onboardUser } from '../brain/onboard';
 import { clockModeFrom, createClock, createRealClock, liveClockWarning } from '../clock';
 import { runScenario } from '../scheduler/scenarios';
@@ -86,8 +87,12 @@ const realClock = clockMode.mode === 'real';
 const clockWarning = liveClockWarning(clockMode.mode, simulatorOn(env));
 if (clockWarning) say('warn', 'startup', clockWarning);
 const clock = realClock ? createRealClock() : createClock(store.getMeta().clockIso || env.START_AT || undefined);
-const llm = createLlm(env);
+// Guardrails B5 (brain/modelQuota.ts): every provider request passes the service ceiling and the provider pause (the gate), and every
+// call made for a person passes their daily and per-minute limits (wrap). Lines carry names, statuses and counts only.
+const modelGuard = createModelGuard({ store, env, now: () => Date.now(), log: (line) => say('warn', 'llm', line) });
+const llm = modelGuard.wrap(createLlm(env, undefined, undefined, modelGuard.gate));
 say('info', 'startup', `LLM: ${configuredProviders(env).join(' -> ') || 'none (rules and templates only)'}`);
+if (llm) say('info', 'startup', modelGuard.startupLine());
 
 // Every log line goes to stdout, redacted (src/log.ts). With SIMULATOR=1 (the demo and the control panel) the lines, and the full text of
 // any model reply the guard rejected, are also appended to out/guard.log. A live server (no SIMULATOR) never writes message text to disk.

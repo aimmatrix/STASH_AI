@@ -29,6 +29,7 @@
 // Pure: no globals, no network.
 
 import { currencyDecimals, formatMoney, minorUnitFactor } from './money';
+import { withoutWebAddresses } from './queryGuard';
 import {
     SHOPPING_CONTRACT_VERSION,
     withinBounds,
@@ -871,7 +872,9 @@ export function normalizeOfferCandidate(
         return reject(overMax ? 'over_max' : 'under_min');
     }
 
-    const title = sanitizeFreeText(c.title, MAX_TITLE_CHARS);
+    // Security run A3: the model wrote this from an untrusted page and it is shown to the person, so a web address or a bare host
+    // name in it ("cheap-deals.example.com") is taken out; the checked product link is the only address a reply carries.
+    const title = withoutWebAddresses(sanitizeFreeText(c.title, MAX_TITLE_CHARS));
     if (!title) return reject('not_product_page');
     const merchant = merchantFor(c.merchant, url);
 

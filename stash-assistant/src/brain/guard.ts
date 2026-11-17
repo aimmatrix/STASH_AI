@@ -10,6 +10,7 @@ import { checkMessage } from '../copy/format';
 import { addDays, diffDays, weekdayOf } from '../clock';
 import { CURRENCY_SYMBOL, currentCurrency, isDollar, moneyMentions } from '../money';
 import { SLOTS } from '../scheduler/slots';
+import { replyLeak } from './promptGuard';
 
 export const MAX_REPLY_CHARS = 600;
 /** A chat reply is a text, not an essay (owner, 9 Nov 2026): whole sentences up to this many words are kept. */
@@ -624,6 +625,10 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
   if (text.length > MAX_REPLY_CHARS) return { ok: false, reason: `too long: ${text.length} > ${MAX_REPLY_CHARS}` };
   const questionMarks = (text.match(/\?/g) ?? []).length;
   if (questionMarks > 1) return { ok: false, reason: `more than one '?': ${questionMarks}` };
+  // Guardrails B4: no web address or domain, code, braces, CONTEXT field name, talk of its prompt, its own instructions repeated, or
+  // a model's or provider's name (promptGuard.ts replyLeak). FAIL-SAFE: any of them refuses the reply; the template goes instead.
+  const leak = replyLeak(text, ctx);
+  if (leak) return { ok: false, reason: leak };
   for (const f of FORBIDDEN_TOPICS) {
     if (f.re.test(text)) return { ok: false, reason: `mentions ${f.what}` };
   }
