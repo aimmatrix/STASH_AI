@@ -110,3 +110,35 @@ describe('R3 G2.4: NOT ME and private mode with the passkey switch off (T5 SEC-5
     expect(w.s().txns.length).toBe(n);
   });
 });
+
+describe('R3 G2.6: a long text ending in a spend (T5 EDGE-2)', () => {
+  it('1,578 a characters then " spent 12 on lunch" is asked about, never logged with the filler as its label', async () => {
+    const w = await chat({ switches: SWITCHES });
+    const before = w.s().txns.length;
+    expect(await w.say(`${'a'.repeat(1578)} spent 12 on lunch`)).toEqual(['Did you spend £12 on lunch? Reply yes or no.']);
+    expect(w.s().txns.length).toBe(before);
+    expect((await w.say('yes'))[0]).toMatch(/^Got it, £12 on lunch/);
+    expect(w.s().txns.at(-1)!.amount).toBe(-1200);
+    expect(JSON.stringify(w.s().txns.at(-1))).not.toMatch(/aaaa/);
+  });
+  it('"no" logs nothing', async () => {
+    const w = await chat({ switches: SWITCHES });
+    const before = w.s().txns.length;
+    await w.say(`${'so anyway '.repeat(20)}and then I spent 12 on lunch`);
+    expect(await w.say('no')).toEqual(["OK, I haven't saved anything."]);
+    expect(w.s().txns.length).toBe(before);
+  });
+  it('a short spend is logged as before', async () => {
+    const w = await chat({ switches: SWITCHES });
+    expect((await w.say('spent 12 on lunch'))[0]).toMatch(/^Got it, £12 on lunch/);
+  });
+});
+
+describe('R3 G2.7: a bare "." or emoji (T5 EDGE-1)', () => {
+  it.each(['.', '🙂', '...'])('"%s" gets one friendly line, never a budget figure from a model', async (text) => {
+    const llm = new FakeLlm({ classify: null, reply: "£32 to spend today, £197 left this week. What's up?" });
+    const w = await chat({ switches: SWITCHES, llm });
+    expect(await w.say(text)).toEqual(['Got it. Text help to see what I can do.']);
+    expect(llm.replyCalls).toHaveLength(0);
+  });
+});

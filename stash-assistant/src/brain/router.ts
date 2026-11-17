@@ -1364,6 +1364,20 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
   // Hardening round 3 (rig T5 EDGE-26): "Bill paid me" with no amount, and no split or IOU for Bill: how much is asked; nothing saved.
   { const who = /^([A-Z][a-z'-]{1,20}) (?:paid|sent|gave|transferred|repaid) me(?: back)?$/.exec(raw.trim().replace(/[.!]+$/, '')); if (who && !/^(?:I|It|He|She|They|We|You|Someone|Somebody|Mum|Dad)$/.test(who[1])) return say(c, 'reply', notSpendCopy.paidHowMuch(who[1])); }
 
+  // Hardening round 3 (rig T5 EDGE-2): a long text (over 30 words, or over 200 characters) that ends in a spend ("…spent 12 on lunch") is
+  // never logged from the whole text (its label was made of the filler): the spend is read from its last sentence alone and asked about.
+  {
+    const norm = normaliseText(raw);
+    if (norm.length > 200 || norm.split(' ').length > 30) {
+      const tail = /\b(?:i |i've |ive )?(?:spent|paid|bought)\b[^.!?\n]{0,60}$/.exec(norm.slice(-120).trim().replace(/[.!]+$/, ''));
+      const read = tail ? parseRules(tail[0], { today: snap.today }) : null;
+      if (read && read.intent.type === 'log_spend' && read.confidence >= RULES_SURE) {
+        c.state.flow = { type: 'clarify', originalText: tail![0], options: [read.intent], attempts: 0, at: nowIso(c), confirm: true };
+        return say(c, 'question', notSpendCopy.longSpendAsk(read.intent.amount, read.intent.label));
+      }
+      if (first.intent.type === 'log_spend') return say(c, 'reply', copy.notSure());
+    }
+  }
   // A shopping request must never be interpreted as money already spent, even
   // when search is temporarily disabled or no search key has been configured.
   if (!findOn() && readFindSentence(raw, { names: [], state })) {
