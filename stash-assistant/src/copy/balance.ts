@@ -25,9 +25,12 @@ const pence = (p: number): string => {
 };
 const exactAmount = (l: BalanceLine): string => (l.own ? pence(l.balance) : `${l.currency} ${(Math.abs(l.balance) / 100).toFixed(2)}`);
 
+// Review fix (17 Nov 2026, finding 8a). The sign convention, from the bank code: a card's balance is stored NEGATIVE when owed
+// (bank/truelayer.ts and bank/plaid.ts plaidBalance turn the provider's positive "owed" figure into a negative one), so a POSITIVE
+// card balance is money the card company owes them (in credit). Shown as credit, never as owed.
 function accountLine(l: BalanceLine): string {
   const name = safeAccountName(l.account);
-  if (l.card) return l.balance === 0 ? `• ${name}: nothing owed` : `• ${name}: ${exactAmount(l)} owed`;
+  if (l.card) return l.balance === 0 ? `• ${name}: nothing owed` : l.balance > 0 ? `• ${name}: ${exactAmount(l)} in credit` : `• ${name}: ${exactAmount(l)} owed`;
   return `• ${name}: ${l.balance < 0 ? '-' : ''}${exactAmount(l)}`;
 }
 
@@ -38,6 +41,12 @@ function accountLine(l: BalanceLine): string {
  * with no balance yet. A person glances once and is done.
  */
 export function balances(lines: BalanceLine[], o: { asOf?: string; missing?: boolean; missingBanks?: string[] } = {}): string {
+  const p = balanceParts(lines, o);
+  return [p.head, ...p.blocks, p.foot].filter(Boolean).join('\n\n');
+}
+
+/** The accounts list's pieces: the head line, one block per bank, and the foot (total, card owed, as of, a bank with no balance). */
+function balanceParts(lines: BalanceLine[], o: { asOf?: string; missing?: boolean; missingBanks?: string[] }): { head: string; blocks: string[]; foot: string } {
   const banks = [...new Set(lines.map((l) => l.bank))];
   const blocks = banks.map((b) => `${b === 'your bank' ? 'Your bank' : b}\n${lines.filter((l) => l.bank === b).map(accountLine).join('\n')}`);
   const accounts = lines.filter((l) => !l.card && l.own);
@@ -55,7 +64,35 @@ export function balances(lines: BalanceLine[], o: { asOf?: string; missing?: boo
   const gap = o.missingBanks?.length
     ? `I don't have a balance from ${o.missingBanks.join(' or ')} yet. It'll show after its next update.`
     : o.missing ? "I don't have a balance from your other bank yet. It'll show after its next update." : '';
-  return [`Your accounts:`, ...blocks, [foot.join('\n'), gap].filter(Boolean).join('\n')].filter(Boolean).join('\n\n');
+  return { head: 'Your accounts:', blocks, foot: [foot.join('\n'), gap].filter(Boolean).join('\n') };
+}
+
+/** Review fix (17 Nov 2026, finding 8d): the accounts list's own limit for one message. Each bubble is a 'reply' (copy/format.ts limitFor). */
+export const ACCOUNTS_LIMIT = 600;
+
+/**
+ * The accounts list as the messages to send: one message when it fits ACCOUNTS_LIMIT; otherwise one bubble per bank ("Your accounts:"
+ * leading the first, the total and "as of" ending the last, or a bubble of their own when they do not fit), never cut and never
+ * refused. A bank with more lines than fit in one bubble goes on in the next, under its name again.
+ */
+export function balanceBubbles(lines: BalanceLine[], o: { asOf?: string; missing?: boolean; missingBanks?: string[] } = {}, limit = ACCOUNTS_LIMIT): string[] {
+  const whole = balances(lines, o);
+  if (whole.length <= limit) return [whole];
+  const { head, blocks, foot } = balanceParts(lines, o);
+  const out: string[] = [];
+  for (const block of blocks) {
+    const [bank, ...rows] = block.split('\n');
+    let cur = bank;
+    for (const row of rows) {
+      if (`${cur}\n${row}`.length > limit) { out.push(cur); cur = `${bank}\n${row}`; } else cur = `${cur}\n${row}`;
+    }
+    out.push(cur);
+  }
+  if (out.length > 0 && `${head}\n\n${out[0]}`.length <= limit) out[0] = `${head}\n\n${out[0]}`; else out.unshift(head);
+  if (foot) {
+    if (`${out[out.length - 1]}\n\n${foot}`.length <= limit) out[out.length - 1] = `${out[out.length - 1]}\n\n${foot}`; else out.push(foot);
+  }
+  return out;
 }
 
 /**
@@ -70,7 +107,7 @@ export function someBalances(lines: BalanceLine[], o: { asOf?: string } = {}): s
     const bankWords = new Set(l.bank.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 3));
     const named = safeAccountName(l.account);
     const where = l.bank === 'your bank' || named.toLowerCase().split(/[^a-z0-9]+/).some((w) => bankWords.has(w)) ? named : `${l.bank} ${named}`;
-    if (l.card) return l.balance === 0 ? `Nothing owed on your ${where}${when}.` : `You owe ${exactAmount(l)} on your ${where}${when}.`;
+    if (l.card) return l.balance === 0 ? `Nothing owed on your ${where}${when}.` : l.balance > 0 ? `Your ${where} is ${exactAmount(l)} in credit${when}.` : `You owe ${exactAmount(l)} on your ${where}${when}.`;
     return `Your ${where} has ${l.balance < 0 ? '-' : ''}${exactAmount(l)}${when}.`;
   }
   return balances(lines, o);

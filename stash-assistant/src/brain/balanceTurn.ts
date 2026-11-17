@@ -40,7 +40,7 @@ function tidy(raw: string): string {
 /** The everyday ways of asking to see every account (owner phone test, 17 Nov 2026). Matched against the tidied text. */
 const ALL_SHAPES: RegExp[] = [
   /^(?:my |all my |all of my )?(?:bank )?accounts?(?: and (?:their |the )?balances?)?$/,
-  /^(?:(?:can|could|will|would) (?:you|u) |can i |could i |i want to |i wanna |let me )?(?:show|list|see|check|give|tell|view|pull up|send)(?: me| us)?(?: all| all of| both)? (?:my|the|me my) (?:bank )?(?:accounts?|balances?)(?: and (?:their |the |my )?balances?)?$/,
+  /^(?:(?:can|could|will|would) (?:you|u) |can i |could i |i want to |i wanna |let me )?(?:show|list|see|check|give|tell|view|pull up|send)(?: me| us)?(?: all| all of| both)? (?:(?:my|the|me my) (?:bank )?accounts?|(?:my|me my) (?:bank )?balances?)(?: and (?:their |the |my )?balances?)?$/,
   /^(?:what|which|wat|wot) (?:bank )?accounts? (?:do i have|have i got|i have|i got|have i|are (?:linked|connected|there)|r linked|do i have linked)$/,
   /^(?:what'?s|whats|what is|wats) in (?:my|the) (?:bank |bank accounts|accounts?|banks?)(?: accounts?)?$/,
   /^(?:what'?s|whats|what is|wats|how'?s|hows|how is) my money(?: looking(?: like)?| at| doing)?$/,
@@ -49,7 +49,7 @@ const ALL_SHAPES: RegExp[] = [
   /^(?:all )?(?:my )?balances$/,
 ];
 
-export type AccountsAsk = { scope: 'all' } | { scope: 'some'; words: string[] } | { scope: 'cards' };
+export type AccountsAsk = { scope: 'all' } | { scope: 'some'; words: string[]; /** "my chase": only a bank's or account's own name. */ bare?: true } | { scope: 'cards' };
 
 /** Words that say which account, as they say it ("savings", "chase", "current account"). */
 const FILLER_WORD = new Set(['my', 'the', 'a', 'in', 'on', 'of', 'account', 'accounts', 'acct', 'acc', 'balance', 'balances', 'bank', 'money', 'all', 'and', 'with', 'at']);
@@ -82,15 +82,24 @@ export function accountsAsk(raw: string): AccountsAsk | null {
   if (CARD_SHAPES.some((re) => re.test(t))) return { scope: 'cards' };
   if (/^(?:my |bank |account |current |the )?balances?$/.test(t) || /^(?:my )?(?:bank|account) balances?$/.test(t)) return { scope: 'all' };
   if (ALL_SHAPES.some((re) => re.test(t))) return { scope: 'all' };
+  // Review fix (finding 8e): "my chase", "my saver": one or two words after "my" and nothing else. Read only when the words name one of
+  // their linked banks or accounts by its own name (balanceTurn: bare), never a kind of account and never a goal of theirs.
+  const bare = /^my ([a-z][a-z&'-]*(?: [a-z][a-z&'-]*)?)$/.exec(t);
+  if (bare && !BUDGET_WORDS.test(bare[1])) return { scope: 'some', words: bare[1].split(' '), bare: true };
   for (const re of SOME_SHAPES) {
     const m = re.exec(t);
     if (!m) continue;
     const words = m[1].split(' ').filter((w) => w && !FILLER_WORD.has(w));
-    if (words.length === 0) return { scope: 'all' };
+    if (words.some((w) => /^(?:check|show|tell|give|see|what|whats|what's|is|of|power|nature|trade|payments|life|work)$/.test(w))) return null;
+    // ("check the balance": nothing says whose, or of what: not this question.)
+    if (words.length === 0) return /\b(?:my|bank|banks|account|accounts|money)\b/.test(m[0]) ? { scope: 'all' } : null;
     if (words.length <= 3 && !words.some((w) => BUDGET_WORDS.test(w))) return { scope: 'some', words };
   }
+  // Review fix (17 Nov 2026, finding 8b): "balance" only as THEIR balance, said last: "what's my balance", "tell me my bank balance".
+  // Never "what is the balance of power", "check the balance" (of what?), "balance of trade".
   if (/\bbalances?\b/.test(t)) {
-    return /^(?:what|whats|what's|how|show|check|tell|give|can|could|do|is|any|and|so|ok|okay|hey|hi|please|stash)\b/.test(t) || /\?\s*$/.test(raw.trim()) ? { scope: 'all' } : null;
+    const asks = /^(?:what|whats|what's|how|show|check|tell|give|can|could|do|is|any|and|so|ok|okay|hey|hi|please|stash)\b/.test(t) || /\?\s*$/.test(raw.trim());
+    return asks && /\b(?:my|bank|account|accounts|current account) balances?$/.test(t) ? { scope: 'all' } : null;
   }
   // No "balance" word: only the plain "how much is in my account" / "how much money do I have" shapes, never a budget question.
   if (BUDGET_WORDS.test(t)) return null;
@@ -103,18 +112,32 @@ export function accountsAsk(raw: string): AccountsAsk | null {
 const stem = (w: string): string => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w);
 const wordsOf = (s: string): string[] => s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).map(stem);
 
-/** The kinds of account a word can mean, beside the names the bank gave. */
+/**
+ * The kinds of account a word can mean, beside the names the bank gave. Review fix (17 Nov 2026, finding 8c): by the account's TYPE
+ * when the bank gave one ("SAVINGS", "TRANSACTION"), its name only when the type says nothing, so "what's in my pot" is never a current
+ * account that happens to be called "Bills pot".
+ */
+const SAVINGS_TYPE = /SAV|ISA|POT|DEPOSIT/i;
+const CURRENT_TYPE = /TRANSACTION|CURRENT|CHECKING/i;
 const KIND_WORDS: [RegExp, (r: BalanceRow) => boolean][] = [
-  [/^(?:saving|saver|isa|save|pot)$/, (r) => !r.card && /sav|isa|pot|reserve/i.test(r.account)],
-  [/^(?:current|checking|everyday|main|spending|daily)$/, (r) => !r.card && /current|checking|everyday|main|spending/i.test(r.account)],
+  [/^(?:saving|saver|isa|save|pot)$/, (r) => !r.card && (SAVINGS_TYPE.test(r.type ?? '') || (!CURRENT_TYPE.test(r.type ?? '') && /sav|isa|pot|reserve/i.test(r.account)))],
+  [/^(?:current|checking|everyday|main|spending|daily)$/, (r) => !r.card && (CURRENT_TYPE.test(r.type ?? '') || (!SAVINGS_TYPE.test(r.type ?? '') && /current|checking|everyday|main|spending/i.test(r.account)))],
   [/^(?:card|credit|creditcard|amex|visa|mastercard)$/, (r) => r.card],
 ];
 
-/** The rows a few words point at: each word is the bank's name, the account's name, or the kind of account. */
-function rowsNamed(rows: BalanceRow[], words: string[]): BalanceRow[] {
+/**
+ * The rows a few words point at: each word is the bank's name, the account's name, or the kind of account. A word that is a kind of
+ * account and the only word typed ("pot", "savings") is read as the kind alone (finding 8c). `bare` ("my chase"): names only.
+ */
+function rowsNamed(rows: BalanceRow[], words: string[], bare = false): BalanceRow[] {
   const want = words.map(stem);
+  const kindOnly = want.length === 1 && KIND_WORDS.some(([re]) => re.test(want[0]));
+  // ("pot" with a savings account called "Holiday pot": that one, not every savings account. A pot is one kind of savings.)
+  const named = kindOnly && want[0] === 'pot' && rows.some((r) => KIND_WORDS.some(([re, fits]) => re.test(want[0]) && fits(r)) && new Set([...wordsOf(r.bank), ...wordsOf(r.account)]).has(want[0]));
   return rows.filter((r) => {
     const have = new Set([...wordsOf(r.bank), ...wordsOf(r.account)]);
+    if (bare) return want.every((w) => have.has(w));
+    if (kindOnly) return KIND_WORDS.some(([re, fits]) => re.test(want[0]) && fits(r)) && (!named || have.has(want[0]));
     return want.every((w) => have.has(w) || KIND_WORDS.some(([re, fits]) => re.test(w) && fits(r)));
   });
 }
@@ -128,27 +151,41 @@ function whenRead(at: Date, now: Date, tz: string): string {
   return day === toLocalIsoDay(now, tz) ? time : `${time} ${formatDayShort(day)}`;
 }
 
-/** The reply, or null when the switch is off or the text is not an accounts question. Reads only; nothing is written. */
+/** The reply as one text (the bubbles of a long list joined), or null. Kept for callers and tests; the router sends accountsReply's bubbles. */
 export function balanceTurn(state: UserState, raw: string, o: { now: Date }): string | null {
+  return accountsReply(state, raw, o)?.join('\n\n') ?? null;
+}
+
+/**
+ * The reply's messages, or null when the switch is off or the text is not an accounts question. Reads only; nothing is written. A long
+ * list is one bubble per bank (copy/balance.ts balanceBubbles, review fix finding 8d), each within its limit.
+ */
+export function accountsReply(state: UserState, raw: string, o: { now: Date }): string[] | null {
   if (!balanceOn()) return null;
   const ask = accountsAsk(raw);
   if (!ask) return null;
   const b = balancesOf(state);
-  if (!b.linked) return copy.balanceNoBank(multiBankOn());
-  if (b.rows.length === 0) return copy.balanceNotYet();
+  if (ask.scope === 'some' && ask.bare) {
+    // "my chase": only when it names a linked bank or account, and no goal of theirs has that name (a better reading).
+    const goalWords = new Set(state.goals.flatMap((g) => wordsOf(g.name)));
+    if (ask.words.some((w) => goalWords.has(stem(w))) || rowsNamed(b.rows, ask.words, true).length === 0) return null;
+  }
+  if (!b.linked) return [copy.balanceNoBank(multiBankOn())];
+  if (b.rows.length === 0) return [copy.balanceNotYet()];
   const own = state.profile.currency ?? 'GBP';
   const at = b.oldestAt ? new Date(b.oldestAt) : null;
   const asOf = at ? whenRead(at, o.now, timeZoneFor(state.profile)) : undefined;
   const lines = (rows: BalanceRow[]) => rows.map((r) => ({ bank: r.bank, account: r.account, balance: r.balance, own: r.currency === own, currency: r.currency, card: r.card }));
+  const some = (rows: BalanceRow[]): string[] => (rows.length === 1 ? [copy.someBalances(lines(rows), { ...(asOf ? { asOf } : {}) })] : copy.balanceBubbles(lines(rows), { ...(asOf ? { asOf } : {}) }));
   if (ask.scope === 'cards') {
     const cards = b.rows.filter((r) => r.card);
-    if (cards.length === 0) return copy.noCards();
-    return copy.someBalances(lines(cards), { ...(asOf ? { asOf } : {}) });
+    if (cards.length === 0) return [copy.noCards()];
+    return some(cards);
   }
   if (ask.scope === 'some') {
-    const rows = rowsNamed(b.rows, ask.words);
+    const rows = rowsNamed(b.rows, ask.words, ask.bare === true);
     if (rows.length === 0) return null; // none of their accounts: not this question ("how much is in my wallet")
-    return copy.someBalances(lines(rows), { ...(asOf ? { asOf } : {}) });
+    return some(rows);
   }
-  return copy.balances(lines(b.rows), { ...(asOf ? { asOf } : {}), missing: b.missing, ...(b.missingBanks ? { missingBanks: b.missingBanks } : {}) });
+  return copy.balanceBubbles(lines(b.rows), { ...(asOf ? { asOf } : {}), missing: b.missing, ...(b.missingBanks ? { missingBanks: b.missingBanks } : {}) });
 }

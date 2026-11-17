@@ -33,12 +33,12 @@ describe('resolveGoal: which goal a name means', () => {
     expect(resolveGoal([ITALY, HOL], 'the holiday one')).toMatchObject({ kind: 'one', goal: HOL });
     expect(resolveGoal([ITALY, HOL], 'Italy holiday')).toMatchObject({ kind: 'one', goal: ITALY, how: 'name' });
   });
-  it('a word only one goal has picks it', () => {
-    expect(resolveGoal([ITALY, HOL], 'italy')).toMatchObject({ kind: 'one', goal: ITALY, how: 'name' });
+  it('a word only one goal has picks it (part of the name: never acted on without a yes)', () => {
+    expect(resolveGoal([ITALY, HOL], 'italy')).toMatchObject({ kind: 'one', goal: ITALY, how: 'part' });
     expect(resolveGoal([ITALY, HOL], 'the italy one')).toMatchObject({ kind: 'one', goal: ITALY });
   });
-  it('a name inside what they typed: the longest whole name', () => {
-    expect(resolveGoal([ITALY, HOL], 'my italy holiday trip')).toMatchObject({ kind: 'one', goal: ITALY, how: 'name' });
+  it('a name inside what they typed: the longest whole name (extra words: loose)', () => {
+    expect(resolveGoal([ITALY, HOL], 'my italy holiday trip')).toMatchObject({ kind: 'one', goal: ITALY, how: 'loose' });
   });
   it('a shared word or a near spelling is a LOOSE match (asked about before a change)', () => {
     expect(resolveGoal([ITALY, HOL], 'italy trip')).toMatchObject({ kind: 'one', goal: ITALY, how: 'loose' });
@@ -62,16 +62,18 @@ describe('readGoalPick: the reply to "Which goal…? 1 … 2 …"', () => {
     ['italy', ITALY], ['Holiday', HOL], ['the £200 one', ITALY], ['the 500 one', HOL], ['italy holiday', ITALY],
   ])('"%s"', (text, want) => { expect(readGoalPick(text, offered)).toBe(want); });
   it.each(['never mind', 'neither', 'no', 'cancel', 'forget it'])('"%s" is the way out', (t) => { expect(readGoalPick(t, offered)).toBe('none'); });
-  it.each(['what can I spend today', '3', 'the £999 one', 'show me my accounts please'])('"%s" is not an answer', (t) => { expect(readGoalPick(t, offered)).toBeNull(); });
+  it.each(['what can I spend today', 'the £999 one', 'show me my accounts please'])('"%s" is not an answer', (t) => { expect(readGoalPick(t, offered)).toBeNull(); });
+  it('"3" is a number not on the list', () => { expect(readGoalPick('3', offered)).toEqual({ outOfRange: 3 }); });
 });
 
 describe('parseGoalCancel: wider removal wording, never an ordinary sentence', () => {
   const names = ['Italy holiday', 'Holiday'];
   it.each([
-    ['cancel the italy one', 'italy'], ['scrap my italy one', 'italy'], ['delete the holiday pot', 'holiday'], ['get rid of the italy holiday goal', 'italy holiday'],
-    ['remove italy goal', 'italy'], ['scrap holiday', 'holiday'], ['cancel my italy holiday', 'italy holiday'], ['drop the italy holiday', 'italy holiday'],
-  ])('"%s"', (t, name) => { expect(parseGoalCancel(t, names)).toEqual({ name, all: false }); });
-  it.each(['cancel my netflix', 'stop the messages', 'drop it', 'remove the gym budget', 'cancel my subscription', 'end the call', 'italy was amazing', 'holiday vibes'])(
+    ['cancel the italy one', 'italy', false], ['scrap my italy one', 'italy', false], ['delete the holiday pot', 'holiday', false], ['get rid of the italy holiday goal', 'italy holiday', true],
+    ['remove italy goal', 'italy', true], ['scrap holiday', 'holiday', false], ['cancel my italy holiday', 'italy holiday', false],
+  ] as const)('"%s"', (t, name, explicit) => { expect(parseGoalCancel(t, names)).toEqual({ name, all: false, explicit }); });
+  // (Review fix, 17 Nov 2026: without "goal", only cancel / delete / scrap make a command; "drop the kids" is ordinary English.)
+  it.each(['cancel my netflix', 'stop the messages', 'drop it', 'remove the gym budget', 'cancel my subscription', 'end the call', 'italy was amazing', 'holiday vibes', 'drop the italy holiday'])(
     '"%s" is not a goal cancel', (t) => { expect(parseGoalCancel(t, names)).toBeNull(); },
   );
   it('"cancel the first one" is a place in a list, never a name', () => {
@@ -93,7 +95,9 @@ describe('the router: cancel and money in by name', () => {
   it('"put £20 into holiday" goes into Holiday, never Italy holiday; "the italy one" into Italy holiday', async () => {
     const w = await seeded();
     expect(await w.say('put £20 into holiday')).toMatch(/^Added £20 to Holiday\./);
-    expect(await w.say('put £20 in the italy one')).toMatch(/^Added £20 to Italy holiday\./);
+    // (Review fix: "the italy one" is part of a name: asked first, then added.)
+    expect(await w.say('put £20 in the italy one')).toBe('Add £20 to Italy holiday? Reply yes or no.');
+    expect(await w.say('yes')).toMatch(/^Added £20 to Italy holiday\./);
     expect(w.s().goals.map((x) => [x.name, x.saved])).toEqual([['Italy holiday', 22000], ['Holiday', 7000]]);
   });
 

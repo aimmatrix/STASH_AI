@@ -11,6 +11,11 @@
 //     is in it (those stay rules-only, exactly as before); FORBIDDEN is checked again on every sentence, belt and braces.
 //  3. The one change it holds (cancel a goal) goes through a yes/no first (router.ts goalCancelTurn, c.rewritten), and its {goal} must
 //     be one of the person's real goals, by its whole name.
+//  3b. Review fix (17 Nov 2026, finding 4): every entry is 'show' or 'offer' (commandList.ts `run`). Only a 'show' command (a pure
+//     "show me": no flow, no question kept, no link or token) is run on the model's word. An 'offer' command ("add a bank", "cancel my
+//     {goal} goal") is only offered in "Did you mean…?" and runs when the person picks it (then still with its own yes/no or link).
+//  3c. Review fix (finding 5): a command never replaces a text that carries something else: an amount, a request the rules read, or a
+//     second request ("coffee 3.20 and what about my goals"). That text is handled as before this step existed (router.ts carriesMore).
 //  4. A text the prompt-attack screen flagged never reaches a model (router.ts handleInbound gives it no model), so never this step.
 //  5. A figure in a command must be one the person typed (none of the shapes takes one today; the check stays for any added later).
 //  6. One rewrite per message: the rewritten text is routed with no model at all (no second classify, no model answer), so it cannot loop.
@@ -174,6 +179,42 @@ export function checkCommand(said: unknown, typed: string, state: UserState): st
   return null;
 }
 
+/** 'show' (may run on the model's word) or 'offer' (only offered, runs when picked) for a sentence checkCommand passed; 'offer' if unknown. */
+export function commandRun(sentence: string): 'show' | 'offer' {
+  const t = tidy(sentence);
+  return COMPILED.find(({ re }) => re.test(t))?.command.run ?? 'offer';
+}
+
+const CANCEL_WORD = /\b(?:cancel|delete|remove|drop|scrap|stop|end|bin|ditch|get rid|forget|close|kill|quit|give up|done with|goal|goals)\b/;
+
+/**
+ * Review fix (17 Nov 2026, live eval): may a sure 'offer' command be offered BEFORE the open-chat answer? The live model reads "stop
+ * the car", "remove the kids", "end gym" as "cancel my <goal> goal" when a goal has that everyday name, so only when the words point at
+ * the thing loosely and plainly:
+ *   - "cancel my <goal> goal": the goal was named in the last few messages ("actually get rid of that one"), or the text holds a word
+ *     of the goal's name but never its whole name ("drop the italy trip" for Italy holiday) next to a cancelling word. A text holding
+ *     the goal's whole name as an everyday word ("stop the car" for Car) is not: the open answer goes first, as before.
+ *   - "cancel my goal" (no goal named): the text says "goal".
+ *   - "add a bank": the text says bank or account.
+ * Otherwise the command is still offered if nothing else answers (clarify / notUnderstood), never ahead of the open answer.
+ */
+export function offerFirstFits(sentence: string, raw: string, state: UserState): boolean {
+  const t = ` ${tidy(raw).replace(/[^\p{L}\p{N}' ]+/gu, ' ')} `;
+  const s = tidy(sentence);
+  if (s === 'add a bank') return /\b(?:banks?|accounts?)\b/.test(t);
+  if (s === 'cancel my goal') return /\bgoals?\b/.test(t);
+  const m = /^cancel my (.+) goal$/.exec(s);
+  if (!m) return false;
+  const goals = state.goals.filter((g) => g.status === 'active' || g.status === 'paused');
+  const goal = goals.find((g) => tidy(g.name) === m[1]);
+  if (!goal) return false;
+  if (goalsInThread(state, goals).some((g) => g.id === goal.id)) return true;
+  const name = tidy(goal.name);
+  if (new RegExp(`(?<=\\s)${escapeRe(name)}s?(?=\\s)`).test(t)) return false;
+  const words = name.split(' ').filter((w) => w.length > 2);
+  return CANCEL_WORD.test(t) && words.some((w) => new RegExp(`(?<=\\s)${escapeRe(w)}s?(?=\\s)`).test(t));
+}
+
 /** The plain words a "Did you mean…?" menu shows for a catalogue sentence (already checked by checkCommand). */
 export function commandLabel(sentence: string): string {
   const t = tidy(sentence);
@@ -185,6 +226,7 @@ export function commandLabel(sentence: string): string {
   if (t === 'what do i owe on my credit card') return 'See what you owe on your card';
   if (t === 'show my banks') return 'See your linked banks';
   if (t === 'add a bank') return 'Link another bank';
+  if (t === 'cancel my goal') return 'Cancel one of your goals';
   if ((x = /^cancel my (.+) goal$/i.exec(sentence.trim()))) return `Cancel your ${x[1]} goal`;
   if ((x = m(/^how much have i spent on (.+)$/))) return `What you've spent on ${x[1]}`;
   if ((x = m(/^what was my biggest spend (.+)$/))) return `Your biggest spend ${x[1]}`;
@@ -207,6 +249,14 @@ export function commandLabel(sentence: string): string {
 export function suggestFor(raw: string, state: UserState, max = 3, o: { strongOnly?: boolean } = {}): string[] {
   const t = normaliseText(String(raw ?? ''));
   const out: string[] = [];
+  // Review fix (17 Nov 2026, finding 9): "my account got hacked", "my card was stolen" is a worry, never a menu of things to look at.
+  if (/\b(?:hack|hacked|hacking|hacker|stolen|steal|stole|fraud|fraudulent|scam|scammed|compromised|breach|breached|phish|phished|phishing|cloned|someone (?:used|took|got into))\b/.test(t)) return [];
+  // Review fix (finding 7's stricter eval): a plain statement ("my goal this year is to run a marathon", "i hate my bank", "the bank was
+  // closed today", "my mate has like 5 bank accounts") or a question about Stash itself ("what are your goals in life") is ordinary
+  // English, never a menu. Only a question, or a few words naming a thing ("my accounts thing", "anyone owe me"), is offered one.
+  const asked = /\?/.test(String(raw ?? '')) || /^(?:who|what|whats|what's|which|where|when|why|does|do|did|is|are|am|any|anyone|anybody|how|can|could|show|list|tell|see|give|check)\b/.test(t);
+  if (/\b(?:your|ur|yours)\b/.test(t)) return [];
+  if (!asked && /\b(?:is|was|were|are|been|has|had|have|keeps?|kept|hate|hates|love|loves|like|likes|went|gets|said|says|told|asking|asked|closed|opened)\b/.test(t)) return [];
   // (strongOnly: only a thing the words NAME, goals, accounts, banks, who owes, a card, a kind of spending, bills, memory; never the
   // week, today or help, which almost any money sentence could be read as: "I worked 20 hours last week" is not "how is my week".)
   const WEAK = new Set(['how am i doing this week', 'what can i spend today', 'help', 'what was my biggest spend this month']);

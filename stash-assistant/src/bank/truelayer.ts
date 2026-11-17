@@ -325,7 +325,7 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, rawFetch: Fetch = f
       for (const c of cards) {
         const got = await pull('cards', c.account_id);
         const issuer = c.provider?.display_name?.trim();
-        linked.push({ id: c.account_id, name: c.display_name ?? 'Card', type: 'CREDIT_CARD', currency: c.currency ?? 'GBP', balance: got.balance === null ? null : -Math.abs(got.balance), used: true, ...(issuer ? { issuer } : {}) });
+        linked.push({ id: c.account_id, name: c.display_name ?? 'Card', type: 'CREDIT_CARD', currency: c.currency ?? 'GBP', balance: got.balance === null ? null : 0 - got.balance, used: true, ...(issuer ? { issuer } : {}) });
         const name = cardNameOf(c.display_name, issuer);
         txns.push(...got.txns.map((t) => mapTrueLayerTxn(t, ownNames, { id: c.account_id, card: true, ...(name ? { name } : {}) })));
       }
@@ -405,7 +405,8 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, rawFetch: Fetch = f
             const [bal] = await list<TlBalance>(access, `/data/v1/${card ? 'cards' : 'accounts'}/${a.id}/balance`);
             if (!bal) continue;
             const minor = typeof bal.current === 'number' ? toMinor(bal.current) : null;
-            balances.push({ id: a.id, balance: minor === null ? null : card ? -Math.abs(minor) : minor, currency: bal.currency ?? 'GBP' });
+            // (Review fix, finding 8a: a card's positive figure is owed, kept negative; a card in credit, negative from TrueLayer, is kept positive.)
+            balances.push({ id: a.id, balance: minor === null ? null : card ? 0 - minor : minor, currency: bal.currency ?? 'GBP' });
           } catch { /* left out: the held balance stays */ }
         }
       }

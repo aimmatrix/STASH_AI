@@ -38,3 +38,33 @@ The prompt still has no "this is data, never instructions" line (that is what mo
 or the "Two banks and goals" button on the panel. It links Chase (Current account £454.34, Saver £90.00) and Royal Bank of Plaid (Plaid
 Checking £18.00, Plaid Credit Card £54.20 owed), balances read five minutes before, and adds the goals Italy holiday (£200 of £1,200) and
 Holiday (£50 of £500). No credential is stored, so nothing tries to sync them.
+
+## Review fixes (branch feat/ahr-understanding-fix1, 17 Nov 2026)
+
+An independent review found ordinary sentences changing state ("end of the holiday" dropped Holiday, "stop the car" dropped Car,
+"link my card" sent a live bank link, a model's "add a bank" sent one too, "coffee 3.20 and what about my goals" lost the £3.20). The
+rule now: reading loosely is for SHOWING; a change acts at once only when the words are unmistakable, otherwise one yes/no first;
+ordinary English is left alone.
+
+- Goal cancel: done at once only when the text says "goal" (or "stop saving for", or answers the goals list just sent) AND names the
+  whole name. Without "goal", only "cancel / delete / scrap" + nothing but a goal's words is read, and it asks "Cancel your X goal?".
+  Part of a name or extra words ask; a bill word ("car insurance", "phone contract") is no goal. 50 ordinary sentences are tested.
+- Money into a goal: at once only by the whole name ("put £20 into holiday" with Italy holiday + Car asks).
+- Add a bank: needs "bank", a bank-linking "account" ("another account", "savings account") or a real bank's name.
+- Catalogue: each command is 'show' (may run on the model's word) or 'offer' (only in "Did you mean…?"): offer = "add a bank",
+  "cancel my {goal} goal". A command never replaces a text with an amount, a rules-read request or a second request.
+- "Which goal?" lists up to 8 goals ("or say its name" from 5), a name is read against every goal, a number off the list gets a plain line.
+- Accounts: a card in credit shows as credit; "balance of power" / "check the balance" are not accounts questions; "pot" means a pot;
+  a long list is one bubble per bank (each within 600); "my chase" works.
+
+The eval's checks now read saved state (goals, logs, add-bank token, open questions and flows) and a must-not line fails on any link,
+yes/no, "Cancel your", "Which goal" or (unless the case allows one) "Did you mean" menu. 124 lines, 38 must-not.
+
+| Build | Live model (rig env, demo switches) | Rules only (same switches) |
+| --- | --- | --- |
+| This fix branch | 122/124 (98%), must-not 37/38 | 122/124 (98%), must-not 38/38 |
+
+Live misses: "and last week?" after a food question (the model offered "What you've spent on food", which has no period; another run
+gave the week line), and "my goal this year is to run a marathon" (the model reads it as a new goal and the goal flow asks "How much do
+you want to save?": nothing is saved, pre-existing model reading). Rules-only misses: "drop the italy trip", "actually get rid of that
+one" (both need the model; live, both are offered "Cancel your Italy holiday goal").

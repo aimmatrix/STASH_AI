@@ -58,10 +58,11 @@ describe('C13: cancel and delete by rule', () => {
     expect(w.s().goals).toEqual([]);
   });
   it('parse', () => {
-    expect(parseGoalCancel('cancel my holiday goal')).toEqual({ name: 'holiday', all: false });
-    expect(parseGoalCancel('delete my goal')).toEqual({ all: false });
-    expect(parseGoalCancel('delete all my goals')).toEqual({ all: true });
-    expect(parseGoalCancel('stop saving for a car')).toEqual({ name: 'car', all: false });
+    // (Review fix, 17 Nov 2026: each says whether it is plainly a goal cancel; these all are.)
+    expect(parseGoalCancel('cancel my holiday goal')).toEqual({ name: 'holiday', all: false, explicit: true });
+    expect(parseGoalCancel('delete my goal')).toEqual({ all: false, explicit: true });
+    expect(parseGoalCancel('delete all my goals')).toEqual({ all: true, explicit: true });
+    expect(parseGoalCancel('stop saving for a car')).toEqual({ name: 'car', all: false, explicit: true });
     expect(parseGoalCancel('cancel my subscription')).toBeNull();
     expect(parseGoalCancel('spent £12 on lunch')).toBeNull();
   });

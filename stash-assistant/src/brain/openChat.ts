@@ -325,10 +325,10 @@ export function moneyFacts(state: UserState, snap: Snapshot): MoneyFacts {
   });
 
   // BALANCE_ENABLED=1 only: each linked account's balance as the bank last gave it, so a follow-up ("is that enough for rent?") is not
-  // told Stash can't see a balance. Cards are what is owed. Unset (or none known yet) the facts are exactly as before.
+  // told Stash can't see a balance. Cards are what is owed (or, a positive card balance, what is in credit: review fix finding 8a). Unset (or none known yet) the facts are exactly as before.
   const known = balanceOn() ? balancesOf(state) : null;
   const balances = known && known.rows.length > 0 ? known.rows.map((r) => ({
-    bank: r.bank, account: r.account, ...(r.card ? { owedOnCard: fig(-r.balance, 'owed') } : { balance: `${r.balance < 0 ? '-' : ''}${fig(r.balance, 'balance')}` }),
+    bank: r.bank, account: r.account, ...(r.card ? (r.balance > 0 ? { cardInCredit: fig(r.balance, 'balance') } : { owedOnCard: fig(-r.balance, 'owed') }) : { balance: `${r.balance < 0 ? '-' : ''}${fig(r.balance, 'balance')}` }),
   })) : null;
 
   return {

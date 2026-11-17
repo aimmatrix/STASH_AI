@@ -46,11 +46,14 @@ describe('a loosely worded text reaches the fixed reply through the catalogue', 
     expect(w.llm.replyCalls).toHaveLength(0);
   });
 
-  it('every shape, filled, is understood by a fixed handler (demo switches and category plans on)', async () => {
-    const filled = COMMANDS.map((c) => c.shape.replace('{goal}', 'Italy holiday').replace('{account}', 'savings').replace('{category}', 'food').replace('{period}', 'this week'));
-    for (const sentence of filled) {
+  it('every shape, filled, is understood by a fixed handler (demo switches and category plans on); an offer-only one when picked', async () => {
+    const fill = (shape: string) => shape.replace('{goal}', 'Italy holiday').replace('{account}', 'savings').replace('{category}', 'food').replace('{period}', 'this week');
+    for (const c of COMMANDS) {
+      const sentence = fill(c.shape);
       const w = await seeded(said(sentence));
-      const out = await w.say('blorp wibble');
+      let out = await w.say('blorp wibble');
+      // (Review fix, finding 4: an 'offer' command is only offered; picking it runs it.)
+      if (c.run === 'offer') { expect(out, sentence).toMatch(/^Did you mean one of these\?\n1 /); out = await w.say('1'); }
       expect(out, sentence).not.toMatch(/not sure what you mean|Did you mean|I only help with money/);
       expect(w.llm.classifyCalls, sentence).toHaveLength(1);
     }
@@ -59,14 +62,17 @@ describe('a loosely worded text reaches the fixed reply through the catalogue', 
   it('a slot the model left unfilled is the one goal the last messages named (asked yes or no first)', async () => {
     const w = await seeded((t) => (t.includes('that one') ? said('cancel my {goal} goal') : null));
     await w.say('how is my Italy holiday goal doing');
-    expect(await w.say('actually get rid of that one')).toBe('Cancel your Italy holiday (£200 of £1,200) goal? Reply yes or no.');
+    // (Review fix, finding 4: offered, then asked yes or no when picked.)
+    expect(await w.say('actually get rid of that one')).toMatch(/^Did you mean one of these\?\n1 Cancel your Italy holiday goal\n/);
+    expect(await w.say('1')).toBe('Cancel your Italy holiday (£200 of £1,200) goal? Reply yes or no.');
   });
 
   it('a slot the model left unfilled: the goal the conversation named, else the numbered question', async () => {
     const w = await seeded((t) => (t.includes('that one') ? said('cancel my {goal} goal') : null));
     await w.say('cancel my goal'); // (the numbered question, then let go)
     await w.say('hmm');
-    expect(await w.say('get rid of that one')).toMatch(/^Which goal should I cancel\?/);
+    expect(await w.say('get rid of that one')).toMatch(/^Did you mean one of these\?\n1 Cancel one of your goals\n/);
+    expect(await w.say('1')).toMatch(/^Which goal should I cancel\?/);
   });
 });
 
@@ -96,11 +102,14 @@ describe('safety rule 2: nothing in the catalogue moves money, deletes, stops, b
 describe('safety rule 3: a change asks first, and its goal must be real', () => {
   it('"cancel my Italy holiday goal" from the model asks yes or no; yes cancels, no keeps', async () => {
     const w = await seeded(said('cancel my Italy holiday goal'));
-    expect(await w.say('bin off the italy thing')).toBe('Cancel your Italy holiday (£200 of £1,200) goal? Reply yes or no.');
+    expect(await w.say('bin off the italy thing')).toMatch(/^Did you mean one of these\?\n1 Cancel your Italy holiday goal\n/);
+    expect(w.s().goals.filter((g) => g.status === 'active')).toHaveLength(2);
+    expect(await w.say('1')).toBe('Cancel your Italy holiday (£200 of £1,200) goal? Reply yes or no.');
     expect(w.s().goals.filter((g) => g.status === 'active')).toHaveLength(2);
     expect(await w.say('yes')).toMatch(/^Okay, I've dropped Italy holiday\./);
     const v = await seeded(said('cancel my Italy holiday goal'));
     await v.say('bin off the italy thing');
+    await v.say('1');
     expect(await v.say('no')).toMatch(/Italy holiday stays as it is/);
     expect(v.s().goals.filter((g) => g.status === 'active')).toHaveLength(2);
   });

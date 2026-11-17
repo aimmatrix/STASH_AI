@@ -12,16 +12,42 @@ const replyNumbers = (n: number): string => {
   return nums.length <= 2 ? nums.join(' or ') : `${nums.slice(0, -1).join(', ')} or ${nums[nums.length - 1]}`;
 };
 
+/** The most goals a "Which goal?" lists (review fix, finding 6: was 4, so the 5th of 6 could not be picked). */
+export const WHICH_MAX = 8;
+
+/** "Reply 1 or 2", "Reply 1, 2 or 3", and from 5 "Reply 1 to 6". */
+const replyRange = (n: number): string => (n <= 4 ? replyNumbers(n) : `1 to ${n}`);
+
 /**
  * Owner phone test, 17 Nov 2026: several goals could be the one meant. ONE question, the goals as numbered lines, answered by a number,
  * "the first", a name or a figure (brain/goalResolve.ts readGoalPick), with a way out. It never suggests a phrase to type (the old
- * "Say "cancel my Italy holiday goal"" was itself ambiguous and looped). At most 4 goals are offered.
+ * "Say "cancel my Italy holiday goal"" was itself ambiguous and looped). Review fix (finding 6): as many goals as fit in one message (at
+ * most WHICH_MAX), and from 5 goals, or when some are left out, "or say its name" (a name is read against every goal).
+ * `shownCount` (out) is how many were listed, for the numbers the answer may use.
  */
-export function whichGoal(goals: Pick<Goal, 'name' | 'saved' | 'target'>[], o: { action: 'cancel' | 'add'; amount?: Pence } = { action: 'cancel' }): string {
-  const shown = goals.slice(0, 4);
+export function whichGoal(goals: Pick<Goal, 'name' | 'saved' | 'target'>[], o: { action: 'cancel' | 'add'; amount?: Pence; limit?: number } = { action: 'cancel' }): string {
   const head = o.action === 'cancel' ? 'Which goal should I cancel?' : o.amount !== undefined ? `Which goal should the ${money(o.amount)} go into?` : 'Which goal should it go into?';
-  return `${head}\n${shown.map((g, i) => `${i + 1} ${goalChoice(g)}`).join('\n')}\nReply ${replyNumbers(shown.length)}, or "never mind".`;
+  const limit = o.limit ?? 600;
+  for (let n = Math.min(goals.length, WHICH_MAX); n >= 1; n--) {
+    const shown = goals.slice(0, n);
+    const hidden = goals.length - n;
+    const named = n > 4 || hidden > 0 ? ' or say its name' : '';
+    const more = hidden > 0 ? `\n(and ${hidden} more)` : '';
+    const text = `${head}\n${shown.map((g, i) => `${i + 1} ${goalChoice(g)}`).join('\n')}${more}\nReply ${replyRange(n)}${named}, or "never mind".`;
+    if (text.length <= limit) return text;
+  }
+  return `${head}\nSay its name, or "never mind".`;
 }
+
+/** How many goals whichGoal lists for these (the numbers 1..n pick among the first n). */
+export function whichGoalShown(goals: Pick<Goal, 'name' | 'saved' | 'target'>[], o: { action: 'cancel' | 'add'; amount?: Pence } = { action: 'cancel' }): number {
+  const text = whichGoal(goals, o);
+  return (text.match(/^\d+ /gm) ?? []).length;
+}
+
+/** A number that is not on the "Which goal?" list (review fix, finding 6: was "That question timed out", which was false). */
+export const notOnList = (k: number, shown: number): string =>
+  `There's no ${k} on that list. Reply ${replyRange(shown)}${shown > 4 ? ' or say its name' : ''}, or "never mind".`;
 
 /** Several goals and none named, while another is still being set up (a draft has no number to pick): which, by name. */
 export const whichGoalDraft = (names: string[], draftName: string): string =>
