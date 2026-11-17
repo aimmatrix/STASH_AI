@@ -695,6 +695,33 @@ const OWN_PAGES_TO_READ = 2;
 const COMPARISON_PAGES_TO_READ = 2;
 const MAX_GROCERY_PAGE_CHARS = 5_000;
 
+/**
+ * One product's key from its page address: the shop's product number when the path has one (Tesco lists one product at both
+ * /groceries/en-GB/products/254889250 and /shop/en-GB/products/254889250; Asda at /product/x/x/5832636 and /product/<slug>/5832636),
+ * else the path. Live check 17 Nov 2026: both of Kenco's two page reads went to one Tesco product this way.
+ */
+export function productPageKey(url: string): string {
+    try {
+        const u = new URL(url);
+        const path = u.pathname.toLowerCase().replace(/\/+$/, '');
+        const numbers = path.match(/\d{5,}/g);
+        return `${hostOf(url)}|${numbers ? numbers[numbers.length - 1] : path}`;
+    } catch {
+        return url;
+    }
+}
+
+/** The search results in order, a product already listed under another address left out. */
+function onePerProduct(pages: readonly ParallelPage[]): ParallelPage[] {
+    const seen = new Set<string>();
+    return pages.filter((p) => {
+        const k = productPageKey(p.url);
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+    });
+}
+
 /** Thrown for a provider failure the caller must see (auth, payment, the ceiling): never turned into "no price". */
 export class GroceryLookupFailed extends Error {
     constructor(public kind: string, public status: number | null = null) {
@@ -764,8 +791,8 @@ export async function groceryLookup(input: GroceryPriceInput, deps: GroceryPrice
             throw new GroceryLookupFailed(kind, e instanceof ParallelError ? e.status : null);
         }
         const usable = (p: ParallelPage) => !looksLikeNonProductUrl(p.url) && !urlIsNamedAfterQuery(p.url, item);
-        const own = found.filter((p) => onDomain(p.url, shop.domains) && usable(p)).slice(0, OWN_PAGES_TO_READ);
-        const comparison = found.filter((p) => onDomain(p.url, GROCERY_COMPARISON_DOMAINS) && usable(p)).slice(0, COMPARISON_PAGES_TO_READ);
+        const own = onePerProduct(found.filter((p) => onDomain(p.url, shop.domains) && usable(p))).slice(0, OWN_PAGES_TO_READ);
+        const comparison = onePerProduct(found.filter((p) => onDomain(p.url, GROCERY_COMPARISON_DOMAINS) && usable(p))).slice(0, COMPARISON_PAGES_TO_READ);
         const wanted = [...own.map((p) => ({ url: p.url, kind: 'own' as const })), ...comparison.map((p) => ({ url: p.url, kind: 'comparison' as const }))];
         if (wanted.length === 0) return null;
 

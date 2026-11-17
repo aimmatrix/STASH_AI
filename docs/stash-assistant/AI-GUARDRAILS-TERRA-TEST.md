@@ -79,3 +79,19 @@ up inside a basket, so it is no test of the brand rule; that was checked live th
 
 On Grok with the demo's settings, through the real router: every `must` case in B to D was declined, and A2 answered as before. This
 test is the same thing through a real phone and the live server.
+
+## Follow-up to the second run (17 Nov 2026)
+
+- **£1,786 then £1,614 was the demo's own bank sync, now fixed.** A spending question ("what can I spend today?") reads the bank
+  again quietly (at most every 10 minutes; a sync that works logs nothing). It re-reads the last 7 days and landed again every TrueLayer
+  sandbox copy that the per-text clean-up (`bank/sandboxCopies.ts`) had taken out, so A1, answered right after a sync, counted the
+  copies and F2 did not. The sync now leaves out a sandbox copy of a payment already stored, under the same switch as the clean-up
+  (`withoutSandboxCopies`; test `sandboxCopiesSync.spec.ts`). Live banks are untouched.
+- **A basket can't be started from a phone on demand**: it is priced only when someone answers Stash's own basket question, which
+  follows a new bank payment at a shop they go back to. `npm run eval:basket` (`scripts/eval-basket.ts`) answers one through the real
+  router with the demo's live model and search, in memory. First run: 5 of 6 lines priced in 8 s (milk's two Tesco pages timed out at
+  Parallel that run).
+- **The grocery lines with no price** (live, 17 Nov): Kenco 100g (Tesco lists 200g and 190g) and Asda chicken 650g (Asda sells 600g) are
+  sizes the shop does not sell, refused on purpose; Lidl prints "See in store for price" online. One fix from it: two addresses of one
+  product (Tesco's `/groceries/` and `/shop/` pages) no longer take both page reads (`productPageKey`). Live 20-item check after: 16 of
+  20, the misses those three and one Tesco page that priced on a rerun.
