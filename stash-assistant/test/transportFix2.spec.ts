@@ -1,5 +1,5 @@
-// Second review of the transport push (branch feat/ahr-transport-fix1): a text whose turn KEPT its changes is answered as far as state
-// goes, even when its reply did not go (N1); a text that waited on the same text decides from THAT turn's outcome (N2); "Stash moved on"
+// Second review of the transport push (branch feat/ahr-transport-fix1), updated to the final rule (third round): a text whose turn KEPT
+// its changes is answered, even when its reply did not go: a copy within 30 s is dropped and nothing is re-sent (N1); a text that waited on the same text decides from THAT turn's outcome (N2); "Stash moved on"
 // counts only what had reached the person before the copy arrived (N3); the not-current inline-reply guard never refuses a real answer to
 // an untagged question (N4); same words inside one LoopMessage thread (a). Through the real webhook routes with a fake provider fetch.
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -89,28 +89,27 @@ function failedReply(w: World): string {
   return failed[0].text;
 }
 
-describe('N1. a turn that kept its changes but whose reply did not go: the re-send gets the reply, never a second turn', () => {
-  it('iMessage, reply refused (400), re-sent 5 s later: one cash row, and the reply is delivered on the re-send', async () => {
+describe('N1. a turn that kept its changes but whose reply did not go: a copy within 30 s is dropped, never a second turn, nothing re-sent', () => {
+  it('iMessage, reply refused (400), copy 5 s later: one cash row, the copy is dropped and the reply is never sent again', async () => {
     const w = await transportWorld();
     failSends(w, 1, 400);
     await w.loop('spent £3 on coffee', 'm1');
     expect(cash(w)).toBe(1);
     const reply = failedReply(w);
+    const n = w.imSent().length;
     sec(w, 5);
     await w.loop('spent £3 on coffee', 'm2');
     expect(cash(w)).toBe(1);
-    expect(deliveries(w, reply).went).toBe(1);
-    expect(lastSent(w)).toBe(reply);
+    expect(w.imSent().length).toBe(n);
+    expect(deliveries(w, reply)).toEqual({ tried: 1, went: 0 });
     expect(opsCounts().duplicateTexts).toBe(1);
-    // Once: a third copy moments later sends nothing more and logs nothing.
     sec(w, 3);
-    const n = w.imSent().length;
     await w.loop('spent £3 on coffee', 'm3');
     expect(cash(w)).toBe(1);
     expect(w.imSent().length).toBe(n);
   });
 
-  it('iMessage, 503 after every retry: one cash row, and the reply is delivered on the re-send', async () => {
+  it('iMessage, 503 after every retry: one cash row, the copy is dropped', async () => {
     const w = await transportWorld();
     failSends(w, Infinity, 503); // every try, retries included
     await w.loop('spent £3 on coffee', 'm1');
@@ -120,23 +119,24 @@ describe('N1. a turn that kept its changes but whose reply did not go: the re-se
     sec(w, 5);
     await w.loop('spent £3 on coffee', 'm2');
     expect(cash(w)).toBe(1);
-    expect(deliveries(w, reply).went).toBe(1);
+    expect(deliveries(w, reply)).toEqual({ tried: 1, went: 0 });
   });
 
-  it('WhatsApp, reply refused: one cash row, and the reply is delivered on the re-send', async () => {
+  it('WhatsApp, reply refused: one cash row, the copy is dropped', async () => {
     const w = await transportWorld();
     failSends(w, 1, 400);
     await w.twilio('spent £3 on coffee', 'SMa1');
     expect(cash(w)).toBe(1);
     const reply = failedReply(w);
+    const n = w.waSent().length;
     sec(w, 5);
     await w.twilio('spent £3 on coffee', 'SMa2');
     expect(cash(w)).toBe(1);
-    expect(deliveries(w, reply).went).toBe(1);
-    expect(String(w.waSent().at(-1)?.Body)).toBe(reply);
+    expect(w.waSent().length).toBe(n);
+    expect(deliveries(w, reply).went).toBe(0);
   });
 
-  it('"put £20 in my holiday goal", reply refused, re-sent: the goal is at £20 (not £40) and the reply is delivered', async () => {
+  it('"put £20 in my holiday goal", reply refused, copy: the goal is at £20 (not £40)', async () => {
     const w = await transportWorld();
     const st = w.s();
     st.goals.push({ id: 'g1', name: 'Holiday', target: 50000, saved: 0, weeklyContribution: 5000, status: 'active', createdAt: nowIso(w) });
@@ -144,14 +144,13 @@ describe('N1. a turn that kept its changes but whose reply did not go: the re-se
     failSends(w, 1, 400);
     await w.loop('put £20 in my holiday goal', 'm1');
     expect(w.s().goals.find((g) => g.id === 'g1')?.saved).toBe(2000);
-    const reply = failedReply(w);
     sec(w, 5);
     await w.loop('put £20 in my holiday goal', 'm2');
     expect(w.s().goals.find((g) => g.id === 'g1')?.saved).toBe(2000);
-    expect(deliveries(w, reply).went).toBe(1);
+    expect(opsCounts().duplicateTexts).toBe(1);
   });
 
-  it('a re-send that WAITED on a first turn whose reply is refused: one cash row, and the reply is delivered', async () => {
+  it('a copy that WAITED on a first turn whose reply is refused: one cash row, the copy is dropped', async () => {
     const w = await transportWorld({ webhookWaitMs: 20 });
     const held = holdNextSend(w);
     failSends(w, 1, 400);
@@ -160,34 +159,13 @@ describe('N1. a turn that kept its changes but whose reply did not go: the re-se
     sec(w, 2);
     await w.loop('spent £3 on coffee', 'm2'); // the first is still being answered: this one waits
     held.release();
-    await vi.waitFor(() => expect(w.s().outbox.some((m) => m.delivery?.ok === true && /coffee/i.test(m.text))).toBe(true));
+    await vi.waitFor(() => expect(opsCounts().duplicateTexts).toBe(1));
     await pause();
     expect(cash(w)).toBe(1);
-    const reply = failedReply(w);
-    expect(deliveries(w, reply).went).toBe(1);
-    expect(opsCounts().duplicateTexts).toBe(1);
+    expect(deliveries(w, failedReply(w)).went).toBe(0);
   });
 
-  it('a third copy that arrives while the undelivered reply is being re-sent waits for it, and is dropped', async () => {
-    const w = await transportWorld({ webhookWaitMs: 20 });
-    failSends(w, 1, 400);
-    await w.loop('spent £3 on coffee', 'm1');
-    const reply = failedReply(w);
-    const held = holdNextSend(w);
-    sec(w, 3);
-    await w.loop('spent £3 on coffee', 'm2'); // the re-send of the reply is held in flight
-    await held.reached;
-    sec(w, 1);
-    await w.loop('spent £3 on coffee', 'm3');
-    held.release();
-    await vi.waitFor(() => expect(deliveries(w, reply).went).toBe(1));
-    await pause();
-    expect(cash(w)).toBe(1);
-    expect(deliveries(w, reply).went).toBe(1);
-    expect(opsCounts().duplicateTexts).toBe(2);
-  });
-
-  it('after the 30 s window a re-send is a new text, as before this feature: the spend is logged again', async () => {
+  it('after the 30 s window a copy is a new text, as before this feature: the spend is logged again', async () => {
     const w = await transportWorld();
     failSends(w, 1, 400);
     await w.loop('spent £3 on coffee', 'm1');
@@ -290,7 +268,7 @@ describe('N2. a text that waited decides from the outcome of the turn it waited 
   });
 });
 
-describe('N3. "Stash moved on" counts only what had reached the person BEFORE the copy arrived', () => {
+describe('N3. an asking message counts only once it had been DELIVERED before the copy arrived', () => {
   async function setUp() {
     const w = await transportWorld({ keepQuestions: true, webhookWaitMs: 20 });
     const st = w.s();

@@ -27,7 +27,6 @@ import { toLocalIsoDay } from '../clock';
 import { SIGN_UP_KINDS, allowListAdmits, hasTextedFirst, type AllowList } from './trust';
 import { LINK_TTL_MS, newToken, tokenLive } from '../brain/identity';
 import { countOp } from '../opsCounters';
-import { doneSending, markSending } from './inFlight';
 
 /**
  * Hardening D4 (OPS-3): a reply the provider provably did not accept (a 5xx, or no connection at all; never a timeout or a 4xx) is tried
@@ -279,16 +278,6 @@ export function createSender(o: {
       return { ...skipped, delivery: d };
     }
     const message = recordOutbound(store, clock, userId, kind, text); // always: the simulator mirrors everything
-    // (In flight until the provider has answered: the duplicate-text check never counts it as read meanwhile, server/dedupe.ts.)
-    markSending(store, message.id);
-    try {
-      return await deliver(message, userId, kind, opts);
-    } finally {
-      doneSending(store, message.id);
-    }
-  }) as Sender;
-
-  const deliver = async (message: OutboundMessage, userId: string, kind: OutboundKind, opts: SendOptions | undefined): Promise<OutboundMessage> => {
     const state = store.require(userId);
     const phone = normalisePhone(state.profile.phone);
     const channel = channelOf(state);
@@ -318,7 +307,7 @@ export function createSender(o: {
     const current = store.get(userId)?.outbox.find((m) => m.id === message.id)?.delivery;
     if (!current) record(userId, message.id, delivery);
     return { ...message, delivery: current ?? delivery };
-  };
+  }) as Sender;
 
   /**
    * The pre-flight the scheduler asks before it decides what goes (SendFn.route): 'template' only when a message would really go to

@@ -58,7 +58,7 @@ import {
 } from '../transport/loopmessage';
 import { recordFailureByProviderId, threadLength } from '../transport/outbox';
 import { recordReaction } from '../transport/replyTo';
-import { claimText, finishedResend, finishedText, settleClaim, type ResendClaim } from './dedupe';
+import { claimText, finishedText } from './dedupe';
 import { maskUserId } from '../log';
 import { sendWhatsApp, twilioConfig, twilioMedia, twilioMediaAuth, verifySignature } from '../transport/twilio';
 import { featureOn } from '../features';
@@ -448,53 +448,35 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   };
 
   /**
-   * Transport part A at the webhook door, before the typing bubble: claims this text for its person (server/dedupe.ts), or says it is the
-   * same as their text just before, answered moments ago ('duplicate'). `token` resolves to this text's own claim (run it), or to
-   * `{ resend }` / `{}` when it turned out to be a duplicate: of a text answered moments ago whose replies did not go (`resend`: they are
-   * re-sent once, review N1), or of the same text still being answered when it came (it waited for that turn, and that turn kept its
-   * changes). `replyTo`: the provider id of the message it is an inline reply to (part of the fingerprint). Null for a number with no
-   * account (the brain answers as before).
+   * Transport part A at the webhook door, before the typing bubble (server/dedupe.ts claimText): 'duplicate' to drop it now, or this
+   * text's claim: `token` resolves to the claim to run, or null when it waited for the same text's turn and that turn was answered.
+   * `replyTo`: the provider id of the message it is an inline reply to (part of the fingerprint). Null for a number with no account.
    */
-  type DoorToken = string | { resend?: ResendClaim };
-  const claimAtDoor = (phone: string, text: string, media: InboundMessage['media'], channel: Channel, replyTo: string | undefined): { userId: string; token: Promise<DoorToken> } | 'duplicate' | null => {
+  const claimAtDoor = (phone: string, text: string, media: InboundMessage['media'], channel: Channel, replyTo: string | undefined): { userId: string; token: Promise<string | null> } | 'duplicate' | null => {
     const who = store.findByPhone(phone);
     if (!who) return null;
-    const userId = who.profile.userId;
-    const input = { store, userId, text, channel, media: media ?? [], ...(replyTo ? { replyTo } : {}), now: clock.now(), log };
-    const c = claimText(input);
-    if (c.duplicate === true) return c.resend ? { userId, token: Promise.resolve({ resend: c.resend }) } : 'duplicate';
-    if (c.duplicate === false) return { userId, token: Promise.resolve(c.token) };
-    return { userId, token: settleClaim(input, c).then((c2) => (c2.duplicate === false ? c2.token : c2.resend ? { resend: c2.resend } : {})) };
+    const c = claimText({ store, userId: who.profile.userId, text, channel, media: media ?? [], ...(replyTo ? { replyTo } : {}), now: clock.now(), log });
+    return c === null ? 'duplicate' : { userId: who.profile.userId, token: Promise.resolve(c) };
   };
 
   /**
    * The work for one webhook text once it is through the door: (for the brain) wait out a claim on the same text, show the typing bubble,
-   * run it, and give back a claim its turn never finished (as not kept: the same words again then run). A duplicate whose first turn's
-   * replies did not go re-sends them (no typing bubble, no turn). The promise never rejects.
+   * run it, and release a claim its turn never finished (as not kept: the same words again then run). finishedText acts only on this
+   * text's own claim, and only if nothing finished it already. The promise never rejects.
    */
   const doorWork = (o2: {
-    claim: { userId: string; token: Promise<DoorToken> } | null; viaBrain: boolean; app: 'whatsapp' | 'imessage'; phone: string; messageId: string; text: string;
+    claim: { userId: string; token: Promise<string | null> } | null; viaBrain: boolean; app: 'whatsapp' | 'imessage'; phone: string; messageId: string; text: string;
     run: (claimed: string | undefined) => Promise<unknown>; failed: string;
   }): Promise<void> => (o2.claim?.token ?? Promise.resolve(undefined))
     .then(async (token) => {
-      if (token !== undefined && typeof token !== 'string') {
-        // The same text, answered: nothing more, or its undelivered replies once more (server/inbound.ts resendUndelivered).
-        const r = token.resend;
-        if (!r) return;
-        try {
-          await handlers.inbound({ phone: o2.phone, text: o2.text, channel: o2.app, resend: r });
-        } finally {
-          if (o2.claim) finishedResend(store, o2.claim.userId, r.token, clock.now()); // (a no-op once the re-send finished it)
-        }
-        return;
-      }
+      if (token === null) return; // the same text, answered while this one waited
       const pres = o2.viaBrain ? presence({ app: o2.app, phone: o2.phone, messageId: o2.messageId, text: o2.text }) : { ready: Promise.resolve(), finish: () => {} };
       try {
         await pres.ready;
         await o2.run(token);
       } finally {
         pres.finish();
-        if (o2.claim && token) finishedText(store, o2.claim.userId, token, clock.now(), false); // (a no-op once the turn finished it)
+        if (o2.claim && token) finishedText(store, o2.claim.userId, token, false);
       }
     })
     .catch((err) => { log(`${o2.failed} (${errorName(err)})`); });

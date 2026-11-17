@@ -920,14 +920,11 @@ export interface UserState {
   };
   /**
    * Transport (duplicate texts, server/dedupe.ts): the last text that came in from the person, as a fingerprint (a hash of its normalised
-   * words and attachments; never the words), when it came in, and when its turn finished (absent while it is being answered, or when the
-   * process stopped before it was). Kept on the record so a restart still knows it; a failed turn's rollback keeps it (router BACKGROUND_KEYS).
+   * words, attachments, inline-reply target and app; never the words), when it came in, its claim token, Stash's last outbox message id
+   * then (`mark`), and `kept` once its turn kept its changes without telling them to try again. Kept on the record so a restart still knows it; a failed turn's rollback keeps it (router
+   * BACKGROUND_KEYS).
    */
-  textSeen?: {
-    fp: string; at: IsoTime; token: string; doneAt?: IsoTime;
-    /** Transport (review N1): its turn kept its changes but these replies (outbox ids, in order) did not go; a copy re-sends them once. */
-    unsent?: string[];
-  };
+  textSeen?: { fp: string; at: IsoTime; token: string; mark?: string; kept?: true };
   /** What Stash noticed in their texts: plans with a day, lasting facts (brain/memory.ts). Absent on older saves. */
   memories?: MemoryItem[];
   /** Present once a real bank is linked: the encrypted credential and the sync state (bank/sync.ts). Absent for demo personas. */

@@ -146,16 +146,17 @@ describe('A. the same text twice from the same person', () => {
   it('a restart: an answered text is still known (on the record), so its double is dropped; a text the old process never finished is answered', async () => {
     const w = await transportWorld();
     await w.loop('how much can I spend today?', 'm1');
-    expect(w.s().textSeen).toMatchObject({ doneAt: expect.any(String) });
+    expect(w.s().textSeen).toMatchObject({ kept: true });
     forgetRunning(w.store);
     const w2 = await transportWorld({ store: w.store });
     w2.clock.set(w.clock.now().toISOString());
     sec(w2, 5);
     await w2.loop('how much can I spend today?', 'm2');
     expect(w2.imSent()).toHaveLength(0);
-    // The old process stopped mid-turn (no doneAt): after a restart the same text is answered.
+    // The old process stopped mid-turn (no outcome on the record): after a restart the same text is answered.
     const st = w2.s();
-    st.textSeen = { ...st.textSeen!, doneAt: undefined, token: 'gone' };
+    const { kept: _kept, ...unfinished } = st.textSeen!;
+    st.textSeen = { ...unfinished, token: 'gone' };
     w2.store.put(st);
     forgetRunning(w2.store);
     sec(w2, 2);
@@ -166,10 +167,10 @@ describe('A. the same text twice from the same person', () => {
   it('claimText keeps a hash on the record, never the words', async () => {
     const w = await transportWorld();
     const c = claimText({ store: w.store, userId: w.userId, text: 'my secret plan', channel: 'imessage', now: w.clock.now() });
-    expect(c.duplicate).toBe(false);
+    expect(typeof c).toBe('string');
     expect(JSON.stringify(w.s().textSeen)).not.toContain('secret');
-    if (c.duplicate === false) finishedText(w.store, w.userId, c.token, w.clock.now(), true);
-    expect(w.s().textSeen?.doneAt).toBeDefined();
+    finishedText(w.store, w.userId, c as string, true);
+    expect(w.s().textSeen?.kept).toBe(true);
   });
 
   it('the simulator rig: POST /api/sim/loopmessage runs the webhook path (SIMULATOR=1 and the admin secret only)', async () => {

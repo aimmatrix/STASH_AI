@@ -57,24 +57,24 @@ describe('1. a text re-sent after a failed turn or an undelivered reply is answe
     expect(opsCounts().duplicateTexts).toBe(0);
   });
 
-  // Second review (N1): a turn that ran and kept its changes is answered as far as state goes, even when its reply did not go: the re-send
-  // gets that reply (re-sent once), never a second turn (which would log a spend twice). See test/transportFix2.spec.ts N1.
-  it('the reply was refused by the provider: the re-send gets that reply again, not a second turn', async () => {
+  // Third round (final rule): a turn that ran and kept its changes is answered, whether or not its reply went. A copy within 30 s is
+  // dropped and NOTHING is re-sent (consequence i in server/dedupe.ts); after 30 s it runs like any new text.
+  it('the reply was refused by the provider: a copy within 30 s is dropped, nothing is re-sent, no second turn', async () => {
     const w = await transportWorld();
     let refuse = true;
     w.provider.fail = (url) => (refuse && url.includes('/message/send/') ? new Response(JSON.stringify({ success: false, message: 'nope' }), { status: 400 }) : undefined);
     await w.loop('how much can I spend today?', 'm1');
     expect(w.s().outbox.at(-1)?.delivery?.ok).toBe(false);
-    const reply = w.s().outbox.at(-1)!.text;
     refuse = false;
+    const sends = w.imSent().length;
     sec(w, 5);
     await w.loop('how much can I spend today?', 'm2');
-    expect(w.s().outbox.at(-1)).toMatchObject({ text: reply, delivery: { ok: true } });
+    expect(w.imSent().length).toBe(sends);
     expect(inboxTexts(w).filter((t) => /spend today/.test(t))).toHaveLength(1);
     expect(opsCounts().duplicateTexts).toBe(1);
   });
 
-  it('a re-send that arrives WHILE the first is still being answered waits; the first reply failing re-sends that reply (no second turn)', async () => {
+  it('a copy that arrives WHILE the first is still being answered waits; the first kept its changes (reply refused): dropped, nothing re-sent', async () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((r) => { release = r; });
     const llm: LlmClient = { classify: async () => null, reply: async () => { await gate; return 'Planning ahead is smart. Tell me the cost and I can check it fits.'; } };
@@ -90,10 +90,11 @@ describe('1. a text re-sent after a failed turn or an undelivered reply is answe
     await w.loop('what do you think about saving for a car', 'm2'); // the first is still waiting on the model
     expect(w.s().inbox.filter((m) => /car/.test(m.text))).toHaveLength(1); // the second waits: not yet a turn
     release();
-    await vi.waitFor(() => expect(w.s().outbox.filter((m) => m.delivery?.ok === true && /cost/i.test(m.text)).length).toBe(1));
+    await vi.waitFor(() => expect(opsCounts().duplicateTexts).toBe(1));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(w.s().outbox.filter((m) => /cost/i.test(m.text))).toHaveLength(1);
     expect(w.s().outbox.filter((m) => m.delivery?.status === 'refused')).toHaveLength(1);
     expect(w.s().inbox.filter((m) => /car/.test(m.text))).toHaveLength(1);
-    expect(opsCounts().duplicateTexts).toBe(1);
   });
 
   it('a re-send that arrives while the first is being answered is still dropped when the first IS answered', async () => {
@@ -139,13 +140,13 @@ describe('2. the same answer to a NEW question is never a duplicate', () => {
     it(`"${answer}" twice, with a new question from Stash in between (asked in the first answer's own turn)`, async () => {
       const w = await transportWorld();
       const c1 = claimText({ store: w.store, userId: w.userId, text: answer, channel: 'imessage', now: w.clock.now() });
-      expect(c1.duplicate).toBe(false);
+      expect(typeof c1).toBe('string');
       sec(w, 1);
       stashSaid(w, 'Got it. And who paid for it?', 'LMq2');
-      if (c1.duplicate === false) finishedText(w.store, w.userId, c1.token, w.clock.now(), true);
+      finishedText(w.store, w.userId, c1 as string, true);
       sec(w, 3);
       const c2 = claimText({ store: w.store, userId: w.userId, text: answer, channel: 'imessage', now: w.clock.now() });
-      expect(c2.duplicate).toBe(false);
+      expect(typeof c2).toBe('string');
     });
   }
 
@@ -159,14 +160,15 @@ describe('2. the same answer to a NEW question is never a duplicate', () => {
     expect(inboxTexts(w).filter((t) => t === 'Jay')).toHaveLength(2);
   });
 
-  it('any message from Stash after the first was answered (a nudge, no question) also lets the same words through', async () => {
+  it('a statement from Stash after the first was answered (a nudge, no question) does NOT let the same words through (rule 3)', async () => {
     const w = await transportWorld();
     await w.loop('how much can I spend today?', 'm1');
     sec(w, 2);
     stashSaid(w, 'Your rent went out: £650.', 'LMnudge');
     sec(w, 2);
     await w.loop('how much can I spend today?', 'm2');
-    expect(inboxTexts(w).filter((t) => /spend today/.test(t))).toHaveLength(2);
+    expect(inboxTexts(w).filter((t) => /spend today/.test(t))).toHaveLength(1);
+    expect(opsCounts().duplicateTexts).toBe(1);
   });
 });
 
