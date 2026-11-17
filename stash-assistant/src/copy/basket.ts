@@ -106,9 +106,23 @@ export interface BasketLineView {
   fallback?: { main: string; format: string };
 }
 
+/**
+ * Brands spelt with a capital inside the word. The basket keeps the person's words in lower case, so without these "McVitie's
+ * digestives" came back as "Mcvitie's digestives" (live basket check, 17 Nov 2026). Keyed by the word's letters only.
+ */
+const BRAND_SPELLINGS: Readonly<Record<string, string>> = {
+  mcvities: "McVitie's", mccoys: "McCoy's", kitkat: 'KitKat', 'm&s': 'M&S', pg: 'PG',
+};
+
 /** 'Pizzas', 'Warburtons toastie': the person's words with a capital, nothing that would read as a question or as formatting. */
 export function shownItem(name: string): string {
-  const s = name.replace(/[?*#|_`<>]/g, '').replace(/\s+/g, ' ').trim();
+  const s = name.replace(/[?*#|_`<>]/g, '').replace(/\s+/g, ' ').trim()
+    .split(' ').map((w, i, all) => {
+      const key = w.toLowerCase().replace(/[^\p{L}\p{N}&]/gu, '');
+      // "PG" only as PG Tips: "pg" alone could be anything.
+      if (key === 'pg' && (all[i + 1] ?? '').toLowerCase() !== 'tips') return w;
+      return BRAND_SPELLINGS[key] ?? w;
+    }).join(' ');
   return s ? s.charAt(0).toLocaleUpperCase('en-GB') + s.slice(1) : s;
 }
 

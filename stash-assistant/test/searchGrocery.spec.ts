@@ -16,6 +16,7 @@ import {
     namesShopBeside,
     offerNotCurrent,
     plainShelfPrice,
+    productPageKey,
     type GroceryReading,
     type GroceryTraceEvent,
 } from '../src/search/grocery';
@@ -499,3 +500,22 @@ describe('rework round 1: a person\'s name never leaves', () => {
     });
 });
 
+
+describe('one product is read once, whatever address the search gives it (found by the live check, 17 Nov 2026)', () => {
+    it('Tesco\'s /groceries/ and /shop/ copies of one product take one page slot, so the second slot reads another product', async () => {
+        const milk = fixture.pages['tesco-clubcard'];
+        const shopCopy = milk.url.replace('/groceries/en-GB/', '/shop/en-GB/');
+        const w = world({ found: ['tesco-clubcard', { url: shopCopy }, 'tesco-multibuy'], readable: ['tesco-clubcard'], readings: () => [reading()] });
+        await w.run('semi skimmed milk', 'Tesco');
+        const extract = w.bodies.find((b) => b.url.endsWith('/v1/extract'))!;
+        expect(extract.body.urls).toEqual([milk.url, fixture.pages['tesco-multibuy'].url]);
+    });
+
+    it('the key is the product number when there is one, else the path', () => {
+        expect(productPageKey('https://www.tesco.com/groceries/en-GB/products/254889250')).toBe(productPageKey('https://www.tesco.com/shop/en-GB/products/254889250/'));
+        expect(productPageKey('https://www.asda.com/groceries/product/x/x/5832636')).toBe(productPageKey('https://www.asda.com/groceries/product/undefined/asda-chicken-breast-fillets-600g/5832636'));
+        expect(productPageKey('https://www.tesco.com/groceries/en-GB/products/254889250')).not.toBe(productPageKey('https://www.tesco.com/groceries/en-GB/products/323643868'));
+        expect(productPageKey('https://www.sainsburys.co.uk/gol-ui/product/lurpak-500g')).not.toBe(productPageKey('https://www.sainsburys.co.uk/gol-ui/product/lurpak-250g'));
+        expect(productPageKey('https://www.lidl.co.uk/p/woodcote-6-large-free-range-eggs/p10006472')).not.toBe(productPageKey('https://www.lidl.co.uk/p/woodcote-6-very-large-free-range-eggs/p10006473'));
+    });
+});
