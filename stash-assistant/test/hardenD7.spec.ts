@@ -5,6 +5,7 @@ import { createClock } from '../src/clock';
 import { createStore, newUserState } from '../src/store/store';
 import { createRecordingSender } from '../src/transport/outbox';
 import { FakeLlm } from '../src/brain/llm';
+import { maskUserId } from '../src/log';
 import { countedLlm, loggedLlm } from '../src/brain/llmUsage';
 import { handleInbound } from '../src/brain/router';
 import { onboardUser } from '../src/brain/onboard';
@@ -48,7 +49,7 @@ describe('D7 (OPS-9): what is counted', () => {
     // One line per model call in the turn, with the masked user id and nothing the person wrote.
     const calls = lines.filter((l) => l.startsWith('model call:'));
     expect(calls.length).toBe(c.modelCalls);
-    for (const l of calls) expect(l).toMatch(new RegExp(`^model call: (classify|reply|categorise|structured|vision) \\d+ ms, no answer, for ${userId}$`));
+    for (const l of calls) expect(l).toMatch(new RegExp(`^model call: (classify|reply|categorise|structured|vision) \\d+ ms, no answer, for ${maskUserId(userId)}$`)); // hardening round 2: ids are masked
     expect(calls.join(' ')).not.toContain('jacket');
   });
 

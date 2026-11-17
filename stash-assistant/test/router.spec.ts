@@ -6,6 +6,7 @@ import { checkMessage } from '../src/copy/format';
 import { signUp } from './support/signUp';
 import { handleInbound } from '../src/brain/router';
 import { FakeLlm } from '../src/brain/llm';
+import { maskUserId } from '../src/log';
 import * as afford from '../src/copy/afford';
 import type { Deps, IntentResult, LlmClient, OutboundMessage } from '../src/types';
 
@@ -757,7 +758,7 @@ describe('open questions: can I afford...', () => {
     const guardLines = logs.filter((l) => !l.startsWith('model call:'));
     expect(guardLines).toHaveLength(1);
     expect(guardLines[0]).toBe(`2026-11-09T09:00:00.000Z ${state.profile.userId} ${state.guardLog[0].reason} :: ${state.guardLog[0].reply}`);
-    expect(logs.filter((l) => l.startsWith('model call:'))).toEqual([`model call: reply ${logs.find((l) => l.startsWith('model call:'))!.match(/reply (\d+) ms/)![1]} ms, answered, for ${state.profile.userId}`]);
+    expect(logs.filter((l) => l.startsWith('model call:'))).toEqual([`model call: reply ${logs.find((l) => l.startsWith('model call:'))!.match(/reply (\d+) ms/)![1]} ms, answered, for ${maskUserId(state.profile.userId)}`]); // hardening round 2: masked
   });
 
   it('with the LLM giving nothing (timeout): the template, no guard log', async () => {
