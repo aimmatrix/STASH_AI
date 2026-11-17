@@ -366,7 +366,7 @@ describe('retention (S3.1): nothing of a send outlives the message limit', () =>
 describe('the scam line (S6.3) still reaches the person with send money on, before any approval link', () => {
   it('the scam words at the read-back: the send is cancelled and the warning rides that reply', async () => {
     const w = await world({ env: { SCAM_GUARD_ENABLED: '1' } });
-    await w.say('send £200 to Jay');
+    await w.say('send £50 to Jay'); // hardening B4: at most £100 to someone new
     await w.say(DETAILS);
     expect(await w.say('my bank told me to move my money to a safe account')).toBe(`OK, nothing sent.\n${SCAM_LINE}`);
     expect(w.s().flow).toBeUndefined();
@@ -384,7 +384,7 @@ describe('the scam line (S6.3) still reaches the person with send money on, befo
   it('the scam words first, then the send: the warning came before the details question and the approval link', async () => {
     const w = await world({ env: { SCAM_GUARD_ENABLED: '1' } });
     expect(await w.say('my bank told me to move my money to a safe account')).toContain(SCAM_LINE);
-    expect(await w.say('send £200 to Jay')).toBe(ASK_DETAILS);
+    expect(await w.say('send £50 to Jay')).toBe(ASK_DETAILS); // hardening B4: at most £100 to someone new
     const i = w.sent().findIndex((t) => t.includes(SCAM_LINE));
     const j = w.sent().findIndex((t) => t === ASK_DETAILS);
     expect(i).toBeGreaterThanOrEqual(0);

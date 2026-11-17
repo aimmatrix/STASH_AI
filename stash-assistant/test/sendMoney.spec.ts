@@ -380,25 +380,25 @@ describe('limits', () => {
     expect(await w.say('send £300 to Jay')).toBe('I can only send up to £250 at a time.');
     expect(w.s().flow).toBeUndefined();
     vi.unstubAllEnvs();
-    const more = await world({ env: { SEND_MONEY_MAX: '500' } });
+    const more = await world({ env: { SEND_MONEY_MAX: '500', SEND_MONEY_NEW_PAYEE_MAX: '500', SEND_MONEY_DAY_MAX: '1000' } }); // hardening B4: the new-payee cap too
     expect(await more.say('send £300 to Jay')).toBe(ASK_DETAILS);
   });
 
-  it('three sends a day at most; the fourth gets one line; the next day works again', async () => {
+  it('three sends in 24 hours at most; the fourth gets one line; 24 hours on it works again (hardening B4: rolling, not a calendar day)', async () => {
     const w = await world();
     await sendJay(w);
     await sendJay(w, 'send £5 to Jay');
     await sendJay(w, 'send £6 to Jay');
-    expect(await w.say('send £7 to Jay')).toBe("That's 3 payments today, the most I can send in a day. Try again tomorrow.");
+    expect(await w.say('send £7 to Jay')).toBe("That's 3 payments in the last 24 hours, the most I can send. Try again later.");
     expect(w.paths('/payment_initiation/payment/create')).toHaveLength(3);
-    w.at('2026-11-17', '09:00');
+    w.at('2026-11-17', '12:00');
     expect(await w.say('send £7 to Jay')).toBe(readBackSaved('£7'));
   });
 
   it('SEND_MONEY_PER_DAY=4 lets a fourth through and stops the fifth', async () => {
     const w = await world({ env: { SEND_MONEY_PER_DAY: '4' } });
     for (const a of ['£1', '£2', '£3', '£4']) await sendJay(w, `send ${a} to Jay`);
-    expect(await w.say('send £5 to Jay')).toBe("That's 4 payments today, the most I can send in a day. Try again tomorrow.");
+    expect(await w.say('send £5 to Jay')).toBe("That's 4 payments in the last 24 hours, the most I can send. Try again later.");
     expect(w.paths('/payment_initiation/payment/create')).toHaveLength(4);
   });
 
@@ -542,7 +542,7 @@ describe('one name, more than one account', () => {
   }
 
   it('each account is kept beside the others; "Which Muhammad Usman?" lists them all and a number, bank or last four picks one', async () => {
-    const w = await world();
+    const w = await world({ env: { SEND_MONEY_PER_DAY: '20' } }); // hardening B4: the count is a rolling 24 hours
     await threeAccounts(w);
     expect(w.s().sendPayees).toHaveLength(3);
     expect(w.paths('/payment_initiation/recipient/create')).toHaveLength(3);
@@ -572,7 +572,7 @@ describe('one name, more than one account', () => {
   });
 
   it('an unclear pick gets one line (then gives up); cancel ends it; anything else is read as usual', async () => {
-    const w = await world();
+    const w = await world({ env: { SEND_MONEY_PER_DAY: '20' } }); // hardening B4: the count is a rolling 24 hours
     await threeAccounts(w);
     expect(await w.say('send £8 to Muhammad Usman')).toBe(WHICH);
     expect(await w.say('4')).toBe('Reply with a number from 1 to 3, or cancel.');
@@ -587,7 +587,7 @@ describe('one name, more than one account', () => {
   });
 
   it('new details from the list are a fourth account; the same account again reuses the saved one', async () => {
-    const w = await world();
+    const w = await world({ env: { SEND_MONEY_PER_DAY: '20' } }); // hardening B4: the count is a rolling 24 hours
     await threeAccounts(w);
     w.at('2026-11-18', '10:00');
     expect(await w.say('send £8 to Muhammad Usman')).toBe(WHICH);
@@ -604,7 +604,7 @@ describe('one name, more than one account', () => {
   });
 
   it('the thread keeps the list and the read-back without any bank; numbers never in a reply or the store', async () => {
-    const w = await world();
+    const w = await world({ env: { SEND_MONEY_PER_DAY: '20' } }); // hardening B4: the count is a rolling 24 hours
     await threeAccounts(w);
     await w.say('send £8 to Muhammad Usman');
     const kept = w.sent().at(-1)!;
@@ -616,7 +616,7 @@ describe('one name, more than one account', () => {
   });
 
   it('a bank typed beside the details names the account; a bank word inside the holder name does not', async () => {
-    const w = await world();
+    const w = await world({ env: { SEND_MONEY_PER_DAY: '20' } }); // hardening B4: the count is a rolling 24 hours
     expect(await w.say('send £20 to Jay')).toBe(ASK_DETAILS);
     expect(await w.say(`${DETAILS}, HSBC`)).toBe(`Send £20 to Jay Smith (HSBC, sort code 40-47-84, account ending 7729)? That's the name you gave me; I can't check it with their bank. Reply YES and I'll send you a link to approve it in your bank.`);
     expect(await w.say('cancel')).toBe('OK, nothing sent.');
@@ -627,7 +627,7 @@ describe('one name, more than one account', () => {
 
 describe('"my payees": everyone saved, one line each', () => {
   it('lists every account by name, with the bank when sure; none saved: one line; the switch off: never answered', async () => {
-    const w = await world();
+    const w = await world({ env: { SEND_MONEY_PER_DAY: '20' } }); // hardening B4: the count is a rolling 24 hours
     expect(await w.say('my payees')).toBe('You haven\'t saved anyone to pay yet. Try "send £20 to Jay".');
     await sendJay(w);
     await w.say('send £10 to Muhammad Usman');

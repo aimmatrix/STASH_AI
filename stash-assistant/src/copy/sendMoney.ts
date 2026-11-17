@@ -112,8 +112,20 @@ export function overMax(max: string): string {
   return `I can only send up to ${max} at a time.`;
 }
 
+/** Hardening B4 (DAT-12): the count is over a rolling 24 hours, not a calendar day. */
 export function dailyCap(n: number): string {
-  return `That's ${n} payments today, the most I can send in a day. Try again tomorrow.`;
+  return `That's ${n} payments in the last 24 hours, the most I can send. Try again later.`;
+}
+
+/** Hardening B4 (DAT-4): the total over a rolling 24 hours. `left` is what may still go now ("£0" when none). */
+export function dayTotalCap(max: string, left: string): string {
+  if (/^\D*0(?:\.00)?$/.test(left)) return `You've sent ${max} in the last 24 hours, the most I can send. Try again later.`;
+  return `That would take you past ${max} in 24 hours, the most I can send. You can send up to ${left} more for now.`;
+}
+
+/** Hardening B4 (DAT-1, DAT-4): a payee saved under 24 hours ago (or being saved now). */
+export function newPayeeCap(max: string): string {
+  return `For someone new, the most I can send in their first 24 hours is ${max} in total. Try a smaller amount.`;
 }
 
 export const CANCELLED = 'OK, nothing sent.';

@@ -1526,6 +1526,8 @@ export interface SendRecord {
   at: IsoTime;
   /** pending: waiting for the bank; sent / not_sent: Plaid said so; unknown: the check ended (or stopped) with no answer either way. */
   status: 'pending' | 'sent' | 'not_sent' | 'unknown';
+  /** Hardening B4: the saved payee it went to (an id, no detail), for the new-payee cap. Absent on records made before. */
+  payeeId?: string;
 }
 
 // (declaration merging: security run S4.1, PASSKEY_ENABLED=1 only; never written with the switch unset)

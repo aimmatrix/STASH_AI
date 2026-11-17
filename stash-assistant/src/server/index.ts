@@ -33,6 +33,7 @@ import { sealSideFiles } from '../store/sealedFile';
 import { adminSecretProblem, simulatorOn } from './adminAuth';
 import { simulatorLiveProblem } from './liveGuard';
 import { createLogSinks, safeEcho, safeError, structuredLine, type LogLevel } from '../log';
+import { sendMoneyLimitNote } from '../features';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const env = process.env as Record<string, string | undefined>;
@@ -88,6 +89,8 @@ if (clockWarning) say('warn', 'startup', clockWarning);
 const clock = realClock ? createRealClock() : createClock(store.getMeta().clockIso || env.START_AT || undefined);
 const llm = createLlm(env);
 say('info', 'startup', `LLM: ${configuredProviders(env).join(' -> ') || 'none (rules and templates only)'}`);
+const sendLimits = sendMoneyLimitNote(env); // hardening B4 (DAT-4): names and values of any send-money limit not at its default
+if (sendLimits) say('warn', 'startup', sendLimits);
 
 // Every log line goes to stdout, redacted (src/log.ts). With SIMULATOR=1 (the demo and the control panel) the lines, and the full text of
 // any model reply the guard rejected, are also appended to out/guard.log. A live server (no SIMULATOR) never writes message text to disk.

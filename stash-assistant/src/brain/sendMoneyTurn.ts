@@ -52,7 +52,7 @@ import { banksOf } from '../bank/banks';
 import { bankNamedIn, payeeBank } from '../bank/payeeBank';
 import { COUNTRIES, timeZoneFor } from '../bank/countries';
 import { toLocalIsoDay } from '../clock';
-import { SEND_MONEY_PER_DAY_DEFAULT, sendMoneyMaxMinor, sendMoneyOn, sendMoneyPerDay } from '../features';
+import { SEND_MONEY_PER_DAY_DEFAULT, sendMoneyDayMaxMinor, sendMoneyMaxMinor, sendMoneyNewPayeeMaxMinor, sendMoneyOn, sendMoneyPerDay } from '../features';
 import { formatExact, moneyMentions, withCurrency } from '../money';
 import { clearThreadMask, maskInThread } from '../transport/outbox';
 import { deliveryNotSent } from '../transport/templates';
@@ -70,7 +70,7 @@ import { normaliseText, parseBareAmount } from './rules';
 
 type Flow = Extract<NonNullable<UserState['flow']>, { type: 'send_money' }>;
 
-/** At most this many payments a person may set up from the chat in one local day (every one set up counts, whatever came of it). */
+/** At most this many payments a person may set up from the chat in a rolling 24 hours (every one set up counts, whatever came of it). */
 export const SEND_MONEY_PER_DAY = SEND_MONEY_PER_DAY_DEFAULT; // SEND_MONEY_PER_DAY in the environment may change it (features.ts)
 /** A send flow takes the person's next messages for this long; older, it is dropped and the message read as usual. */
 export const SEND_FLOW_MS = 30 * 60 * 1000;
@@ -248,7 +248,7 @@ const sameAccount = (a: Pick<Payee, 'sortCode' | 'accountNumber'>, b: Pick<Payee
  * PASSKEY_TRUST_MS (lock/notMe.ts); one re-saved under its own id keeps the time it had. PASSKEY_ENABLED unset: the entry is exactly
  * `{ id, sealed }`, as before.
  */
-function keepPayee(state: UserState, c: SendMoneyCtx, payee: Payee, id?: string): void {
+function keepPayee(state: UserState, c: SendMoneyCtx, payee: Payee, id?: string): string {
   const had = id ? (state.sendPayees ?? []).find((e) => e.id === id) : undefined;
   const others = (state.sendPayees ?? []).filter((e) => {
     if (e.id === id) return false;
@@ -257,7 +257,9 @@ function keepPayee(state: UserState, c: SendMoneyCtx, payee: Payee, id?: string)
   });
   // Hardening B1 (DAT-1, DAT-7): the time is kept whatever PASSKEY_ENABLED is, so NOT ME (notMeSendTurn) can always remove a new one.
   const at = id ? had?.at : c.now.toISOString();
-  state.sendPayees = [...others, { id: id ?? randomUUID(), sealed: seal(c, payee), ...(at ? { at } : {}) }];
+  const kept = id ?? randomUUID();
+  state.sendPayees = [...others, { id: kept, sealed: seal(c, payee), ...(at ? { at } : {}) }];
+  return kept;
 }
 
 // ---------------------------------------------------------------------------
@@ -328,14 +330,23 @@ function canSend(state: UserState, deps: Deps): boolean {
 }
 
 const dayOf = (state: UserState, now: Date) => toLocalIsoDay(now, timeZoneFor(state.profile));
-const sendsToday = (state: UserState, now: Date): number => (state.sends ?? []).filter((s) => s.day === dayOf(state, now)).length;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/**
+ * Hardening B4 (DAT-12): the limits read a rolling 24 hours from each record's own time, never a calendar day in the person's time zone
+ * (which they can move by saying where they live). A record whose time does not read counts (FAIL-SAFE: never a fresh allowance).
+ */
+const inLastDay = (at: string, now: Date): boolean => { const t = Date.parse(at); return !Number.isFinite(t) || now.getTime() - t < DAY_MS; };
+const recentSends = (state: UserState, now: Date): SendRecord[] => (state.sends ?? []).filter((s) => inLastDay(s.at, now));
+/** Hardening B4 (DAT-4): what counts toward the totals: every payment set up in the last 24 hours except one that plainly did not go. */
+const countsToward = (s: SendRecord): boolean => s.status !== 'not_sent';
 
 /**
  * Security audit (send money x security run, 16 Nov): payments past their YES and not yet recorded (the Plaid calls take a moment). They
- * count against the day's limit, so two YESes in flight at once can never set up more than SEND_MONEY_PER_DAY: the record is written only
- * after Plaid answers, and before this a second send confirmed meanwhile read the old count. In this process only, like the status check.
+ * count against the limits (hardening B4: their pounds too), so two YESes in flight at once can never set up more than the limits allow:
+ * the record is written only after Plaid answers, and before this a second send confirmed meanwhile read the old count. In this process
+ * only, like the status check.
  */
-const settingUp = new Map<string, number>();
+const settingUp = new Map<string, { n: number; minor: number; byPayee: Map<string, number> }>();
 
 /** The one line that stops a send before anything is asked, or null when it may go on. */
 function blocked(state: UserState, c: SendMoneyCtx, read: Pick<SendSentence, 'amountMinor' | 'currency'>): string | null {
@@ -346,9 +357,32 @@ function blocked(state: UserState, c: SendMoneyCtx, read: Pick<SendSentence, 'am
   if (read.currency !== 'GBP') return copy.NOT_POUNDS;
   const max = sendMoneyMaxMinor();
   if (read.amountMinor > max) return copy.overMax(pounds(max));
+  const inFlight = settingUp.get(c.userId);
+  const recent = recentSends(state, c.now);
   const perDay = sendMoneyPerDay();
-  if (sendsToday(state, c.now) + (settingUp.get(c.userId) ?? 0) >= perDay) return copy.dailyCap(perDay);
+  if (recent.length + (inFlight?.n ?? 0) >= perDay) return copy.dailyCap(perDay);
+  // Hardening B4 (DAT-4): the total in pounds over the same 24 hours.
+  const dayMax = sendMoneyDayMaxMinor();
+  const used = recent.filter(countsToward).reduce((sum, s) => sum + s.amountMinor, 0) + (inFlight?.minor ?? 0);
+  if (used + read.amountMinor > dayMax) return copy.dayTotalCap(pounds(dayMax), pounds(Math.max(0, dayMax - used)));
   return null;
+}
+
+/**
+ * Hardening B4 (DAT-1, DAT-4): a payee saved under 24 hours ago, or being saved now (no `payeeId`), may be sent at most
+ * SEND_MONEY_NEW_PAYEE_MAX in total in that time, this payment included. Null when it may go on.
+ */
+function newPayeeBlocked(state: UserState, c: SendMoneyCtx, amountMinor: Pence, payeeId?: string): string | null {
+  const max = sendMoneyNewPayeeMaxMinor();
+  if (payeeId) {
+    const entry = (state.sendPayees ?? []).find((e) => e.id === payeeId);
+    if (!entry?.at || !inLastDay(entry.at, c.now)) return null; // older, or saved before times were kept: the usual limits only
+  }
+  const sentTo = payeeId
+    ? recentSends(state, c.now).filter((s) => s.payeeId === payeeId && countsToward(s)).reduce((sum, s) => sum + s.amountMinor, 0)
+      + (settingUp.get(c.userId)?.byPayee.get(payeeId) ?? 0)
+    : 0;
+  return sentTo + amountMinor > max ? copy.newPayeeCap(pounds(max)) : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -395,6 +429,9 @@ export async function sendMoneyTurn(state: UserState, raw: string, c: SendMoneyC
   const saved = findPayees(state, c, read.name);
   // Security audit (16 Nov, PASSKEY_ENABLED=1): a new name that could pass for a saved payee is refused before any detail is asked.
   if (saved.length === 0 && passkeyOn() && lookalikeName(state, c, read.name)) { await c.say('reply', PAYEE_NAME_LOOKALIKE); return true; }
+  // Hardening B4: someone new over the new-payee cap is refused before any detail is asked.
+  const newStop = saved.length === 0 ? newPayeeBlocked(state, c, read.amountMinor) : null;
+  if (newStop) { await c.say('reply', newStop); return true; }
   const draft: Draft = { name: read.name, amountMinor: read.amountMinor, ...(read.reason ? { reason: read.reason } : {}) };
   if (saved.length === 1) return readBack(state, { ...draft, payeeId: saved[0].id }, shownOf(saved[0].payee), c, { otherAccount: true });
   if (saved.length > 1) return askWhich(state, draft, saved, c);
@@ -640,6 +677,9 @@ type Shown = { holderName: string; accountNumber: string; bank?: string; sortCod
  * holder's name where a model may read it). `otherAccount`: a saved account used without a choice, so the line says how to pay another.
  */
 async function readBack(state: UserState, draft: Draft, shown: Shown, c: SendMoneyCtx, o: { otherAccount?: boolean } = {}): Promise<boolean> {
+  // Hardening B4: a payee saved under 24 hours ago (or a new one) over the new-payee cap is never read back.
+  const capped = newPayeeBlocked(state, c, draft.amountMinor, draft.payeeId);
+  if (capped) return cancel(state, c, capped);
   state.flow = { type: 'send_money', awaiting: 'confirm', sealed: seal(c, draft), at: c.now.toISOString() };
   const base = { amount: pounds(draft.amountMinor), last4: shown.accountNumber.slice(-4), ...(draft.reason ? { reason: draft.reason } : {}), ...(o.otherAccount ? { otherAccount: true } : {}) };
   const full = copy.readBack({ ...base, who: shown.holderName, ...(shown.bank ? { bank: shown.bank } : {}), ...(shown.sortCode ? { sortCode: shown.sortCode } : {}) });
@@ -669,15 +709,24 @@ async function execute(state: UserState, draft: Draft, c: SendMoneyCtx): Promise
   if (!validDetails(payee)) return cancel(state, c, copy.COULD_NOT);
   // Checked again at the YES for a new payee (PASSKEY_ENABLED=1): a lookalike may have been saved since the read-back. Nothing is set up.
   if (!fromSaved && passkeyOn() && lookalikeName(state, c, draft.name, draft.another)) return cancel(state, c, PAYEE_NAME_LOOKALIKE);
+  const capped = newPayeeBlocked(state, c, draft.amountMinor, fromSaved ? draft.payeeId : undefined);
+  if (capped) return cancel(state, c, capped);
 
   // Counted against the day's limit from here until the record is written (or nothing was set up): see settingUp.
-  settingUp.set(c.userId, (settingUp.get(c.userId) ?? 0) + 1);
+  const slot = settingUp.get(c.userId) ?? { n: 0, minor: 0, byPayee: new Map<string, number>() };
+  const payeeKey = fromSaved ? draft.payeeId : undefined;
+  slot.n += 1;
+  slot.minor += draft.amountMinor;
+  if (payeeKey) slot.byPayee.set(payeeKey, (slot.byPayee.get(payeeKey) ?? 0) + draft.amountMinor);
+  settingUp.set(c.userId, slot);
   let reserved = true;
   const unreserve = (): void => {
     if (!reserved) return;
     reserved = false;
-    const n = (settingUp.get(c.userId) ?? 1) - 1;
-    if (n > 0) settingUp.set(c.userId, n); else settingUp.delete(c.userId);
+    slot.n -= 1;
+    slot.minor -= draft.amountMinor;
+    if (payeeKey) { const left = (slot.byPayee.get(payeeKey) ?? 0) - draft.amountMinor; if (left > 0) slot.byPayee.set(payeeKey, left); else slot.byPayee.delete(payeeKey); }
+    if (slot.n <= 0) settingUp.delete(c.userId);
   };
   try {
     return await setUp(state, draft, payee, saved?.id, c, unreserve);
@@ -689,13 +738,14 @@ async function execute(state: UserState, draft: Draft, c: SendMoneyCtx): Promise
 async function setUp(state: UserState, draft: Draft, payee: Payee, savedId: string | undefined, c: SendMoneyCtx, unreserve: () => void): Promise<boolean> {
   const api = createPlaidPayments(plaidConfig(process.env)!, c.deps.payments?.fetch ?? fetch);
   let recipientId = payee.recipientId;
+  let payeeId = savedId;
   // A NEW payee saved here is named, as the last line of the reply that goes out next (the approval link, or "couldn't set up"), never
   // a message of its own. Hardening B1 (DAT-1, DAT-7): always, whatever PASSKEY_ENABLED is.
   let notice = '';
   try {
     if (!recipientId) {
       recipientId = await api.createRecipient({ name: payee.holderName, sortCode: payee.sortCode, accountNumber: payee.accountNumber });
-      keepPayee(state, c, { ...payee, recipientId }, savedId); // saved only after the YES, and only once Plaid knows them
+      payeeId = keepPayee(state, c, { ...payee, recipientId }, savedId); // saved only after the YES, and only once Plaid knows them
       if (!savedId) notice = `\n${copy.newPayeeNotice(draft.name)}`;
     }
   } catch (err) {
@@ -709,7 +759,7 @@ async function setUp(state: UserState, draft: Draft, payee: Payee, savedId: stri
     const plaidUserId = await api.user({ userId: c.userId, givenName: (state.profile.name ?? '').split(/\s+/)[0] ?? '', familyName: (state.profile.name ?? '').trim().split(/\s+/).slice(1).join(' '), phone: state.profile.phone });
     step = 'payment';
     const paymentId = await api.createPayment({ recipientId, reference: reference(), amountMinor: draft.amountMinor, plaidUserId });
-    record = { id: randomUUID(), paymentId, amountMinor: draft.amountMinor, day: dayOf(state, c.now), at: c.now.toISOString(), status: 'pending' };
+    record = { id: randomUUID(), paymentId, amountMinor: draft.amountMinor, day: dayOf(state, c.now), at: c.now.toISOString(), status: 'pending', ...(payeeId ? { payeeId } : {}) };
     state.sends = [...(state.sends ?? []), record].slice(-SENDS_KEPT);
     unreserve(); // the record counts from here
     const url = await api.approvalLink({ paymentId, plaidUserId, completionUrl: `${(c.deps.baseUrl ?? 'http://localhost:4400').replace(/\/+$/, '')}/send/back` });
