@@ -61,6 +61,21 @@ export function sendMoneyMaxMinor(env: Env = process.env): number {
   return pounds * 100;
 }
 
+/** The most payments one person may set up from the chat in a local day when no valid SEND_MONEY_PER_DAY is set. */
+export const SEND_MONEY_PER_DAY_DEFAULT = 3;
+/** The highest SEND_MONEY_PER_DAY the environment may set; above it the default applies. */
+export const SEND_MONEY_PER_DAY_CEILING = 20;
+
+/**
+ * SEND_MONEY_PER_DAY: the day's limit of payments set up from the chat, a whole number 1 to SEND_MONEY_PER_DAY_CEILING, for testing on
+ * the demo account (like SPLITS_PER_DAY). FAIL-SAFE: anything else (unset, '', '0', '3.5', 'lots', too large) keeps the default.
+ */
+export function sendMoneyPerDay(env: Env = process.env): number {
+  const raw = env.SEND_MONEY_PER_DAY?.trim();
+  const n = raw && /^\d{1,2}$/.test(raw) ? Number(raw) : NaN;
+  return n >= 1 && n <= SEND_MONEY_PER_DAY_CEILING ? n : SEND_MONEY_PER_DAY_DEFAULT;
+}
+
 /** Run 8 task 17.1: URGENT_NOTES_ENABLED (brain/urgent.ts). Off unless exactly '1'. */
 export function urgentNotesOn(env: Env = process.env): boolean {
   return featureOn(env, 'URGENT_NOTES_ENABLED');

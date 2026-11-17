@@ -19,7 +19,7 @@ import { createProviders } from '../src/bank';
 import { createVault, KEY_ENV } from '../src/bank/vault';
 import { registerLinkRoutes } from '../src/server/linkRoutes';
 import { paymentOutcome, readSendSentence } from '../src/brain/sendMoneyTurn';
-import { sendMoneyMaxMinor } from '../src/features';
+import { sendMoneyMaxMinor, sendMoneyPerDay } from '../src/features';
 import type { Deps, FlowState, UserState } from '../src/types';
 import { ADMIN_ENV, asAdmin } from './support/admin';
 import { TEST_KEY } from './support/fakeBank';
@@ -186,6 +186,12 @@ describe('reading the sentence (rules only)', () => {
     expect(sendMoneyMaxMinor({})).toBe(25000);
     expect(sendMoneyMaxMinor({ SEND_MONEY_MAX: '500' })).toBe(50000);
     for (const v of ['', '0', '250.50', '-1', 'lots', '10001', '1e3']) expect(sendMoneyMaxMinor({ SEND_MONEY_MAX: v }), v).toBe(25000);
+  });
+
+  it('SEND_MONEY_PER_DAY: whole numbers from 1 to 20 override 3; anything else keeps it', () => {
+    expect(sendMoneyPerDay({})).toBe(3);
+    expect(sendMoneyPerDay({ SEND_MONEY_PER_DAY: '10' })).toBe(10);
+    for (const v of ['', '0', '3.5', '-1', 'lots', '21', '100']) expect(sendMoneyPerDay({ SEND_MONEY_PER_DAY: v }), v).toBe(3);
   });
 
   it("Plaid's statuses: executed/settled are sent, initiated is sent once it settles, failed ones are not, the rest wait", () => {
@@ -383,6 +389,13 @@ describe('limits', () => {
     expect(w.paths('/payment_initiation/payment/create')).toHaveLength(3);
     w.at('2026-11-17', '09:00');
     expect(await w.say('send £7 to Jay')).toBe(readBackSaved('£7'));
+  });
+
+  it('SEND_MONEY_PER_DAY=4 lets a fourth through and stops the fifth', async () => {
+    const w = await world({ env: { SEND_MONEY_PER_DAY: '4' } });
+    for (const a of ['£1', '£2', '£3', '£4']) await sendJay(w, `send ${a} to Jay`);
+    expect(await w.say('send £5 to Jay')).toBe("That's 4 payments today, the most I can send in a day. Try again tomorrow.");
+    expect(w.paths('/payment_initiation/payment/create')).toHaveLength(4);
   });
 
   it('not pounds: one line, nothing asked', async () => {
