@@ -84,6 +84,7 @@ import { largePaymentTurn } from './largePaymentTurn';
 import { isLastTurn, turnMark } from './lastThing';
 import { planAutoTurn, planFlowTurn, planOfferDue, planOfferFlowTurn, planSuggestFlowTurn, planSuggestTurn, planTurn, undoCategoryPlan, withPlanOffer } from './planTurn';
 import * as planCopy from '../copy/plan';
+import * as modelRead from '../copy/modelRead';
 import { guardReply } from './guard';
 import { errorName, maskUserId } from '../log';
 import { TURN_FAILED } from '../copy/turn';
@@ -1248,7 +1249,31 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
   if (!acts && QUESTIONISH.test(raw) && (first.confidence < RULES_SURE || strayAnswer || (rr.intent.type === 'set_goal' && rr.intent.target === undefined)) && await openTurn(c, raw, snap)) return;
   // OPEN_CHAT_ENABLED: a status question that asked something the fixed line cannot answer ("food last month", "when do I get paid").
   if (OPEN_STATUS.has(rr.intent.type) && needsOpenAnswer(raw) && await openAnswer(c, raw, snap)) return;
+  // Hardening A4 (LLM-10): a spend or goal top-up that only the model read is asked about first; the rules' own reads act as before.
+  if (rr.source === 'llm' && (rr.intent.type === 'log_spend' || rr.intent.type === 'goal_add_money') && (await askBeforeSaving(c, raw, rr.intent))) return;
   return execute(c, rr.intent, raw, snap);
+}
+
+/**
+ * Hardening A4 (LLM-10): "Log £50 on lunch? Reply yes or no." / "Add £50 to Holiday? Reply yes or no." for a model's reading. False (and
+ * execute answers as before, saving nothing) for an amount over the cap, no open goal, a goal it cannot name, or several goals (execute
+ * then asks which, and the pick is the person's own yes).
+ */
+async function askBeforeSaving(c: Ctx, raw: string, intent: Extract<Intent, { type: 'log_spend' | 'goal_add_money' }>): Promise<boolean> {
+  if (intent.amount > threshold('amount_cap')) return false;
+  const amount = formatExact(intent.amount);
+  let ask: string;
+  if (intent.type === 'goal_add_money') {
+    const open = c.state.goals.filter((g) => g.status === 'active' || g.status === 'paused');
+    const goal = intent.goalName ? open.find((g) => nameMatches(g, intent.goalName!)) : open.length === 1 ? open[0] : undefined;
+    if (!goal) return false;
+    ask = modelRead.goalAddAsk(amount, goal.name);
+  } else {
+    ask = modelRead.logAsk(amount, spendLabel(intent.label, raw));
+  }
+  c.state.flow = { type: 'clarify', originalText: raw, options: [intent], attempts: 0, at: nowIso(c), confirm: true };
+  await say(c, 'question', ask);
+  return true;
 }
 
 const QUESTIONISH = /\?|^(?:what|whats|what's|when|where|which|who|why|how|can|could|should|would|is|are|am|do|does|did|will|tell|show|give|any)\b/i;
@@ -1393,10 +1418,34 @@ export function verifyLlm(r: IntentResult, raw: string, today: IsoDay, pending?:
     intent = { ...intent, ...(when.day ? { day: when.day } : {}) };
   }
   if (intent.type === 'set_goal' && intent.target !== undefined && intent.target !== typed) return null;
+  // Hardening A4 (LLM-11): words and dates the model gives are kept only when the text holds them. A label or goal name not typed is
+  // dropped (the reply then has none, or the goal flow asks for it); a goal date the rules do not read the same from the text is dropped.
+  if (intent.type === 'log_spend' && intent.label !== undefined && !typedWords(intent.label, raw)) {
+    const { label: _drop, ...rest } = intent;
+    intent = rest;
+  }
+  if (intent.type === 'goal_add_money' && intent.goalName !== undefined && !typedWords(intent.goalName, raw)) {
+    const { goalName: _drop, ...rest } = intent;
+    intent = rest;
+  }
+  if (intent.type === 'set_goal') {
+    const goal = intent;
+    const next: typeof goal = { ...goal };
+    if (goal.name !== undefined && !typedWords(goal.name, raw)) delete next.name;
+    if (goal.targetDate !== undefined && goal.targetDate !== parseTargetDate(raw, today)) delete next.targetDate;
+    intent = next;
+  }
   let confidence = Math.max(0, Math.min(1, r.confidence));
   // Pausing someone's messages on a guess would be a bad surprise.
   if (intent.type === 'pause' && confidence < 0.9) confidence = Math.min(confidence, 0.55);
   return { intent, confidence, source: 'llm' };
+}
+
+/** Hardening A4 (LLM-11): every word of `words` (letters and digits, two or more) is in the person's text. */
+function typedWords(words: string, raw: string): boolean {
+  const said = new Set(normaliseText(raw).split(/[^\p{L}\p{N}']+/u).filter(Boolean));
+  const want = normaliseText(words).split(/[^\p{L}\p{N}']+/u).filter((w) => w.length > 1);
+  return want.length > 0 && want.every((w) => said.has(w));
 }
 
 const DEFAULT_OPTIONS: Intent[] = [{ type: 'spend_today' }, { type: 'week_status' }, { type: 'upcoming_bills' }];
@@ -1840,6 +1889,12 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
     case 'clarify': {
       const n = optionKey ? Number(optionKey) : 0;
       state.flow = undefined;
+      // Hardening A4 (LLM-10): "Log £50 on lunch? Reply yes or no." Yes saves it; no saves nothing; anything else is a fresh message.
+      if (flow.confirm) {
+        if (yes || n === 1) { await execute(c, flow.options[0], flow.originalText, snap); return true; }
+        if (no) { await say(c, 'reply', modelRead.NOTHING_SAVED); return true; }
+        return false;
+      }
       if (n >= 1 && n <= flow.options.length) {
         await execute(c, flow.options[n - 1], flow.originalText, snap);
         return true;

@@ -655,7 +655,9 @@ export interface Persona {
  */
 export type FlowState =
   | { type: 'goal'; awaiting: 'name' | 'target' | 'date' | 'confirm'; draft: { name?: string; target?: Pence; targetDate?: IsoDay | null }; proposal?: GoalProposal; at?: IsoTime }
-  | { type: 'clarify'; originalText: string; options: Intent[]; attempts: number; at?: IsoTime }
+  | { type: 'clarify'; originalText: string; options: Intent[]; attempts: number; at?: IsoTime;
+    /** Hardening A4 (LLM-10): one option only the model read ("Log £50 on lunch? Reply yes or no."): yes runs it, no saves nothing. */
+    confirm?: true }
   | { type: 'leftover'; amount: Pence; goalId: string; at?: IsoTime }
   /** Owner test, 16 Nov 2026: "undo" with something in between asked "Do you mean the £4 on coffee?"; a yes undoes that one change (UndoRecord.at). */
   | { type: 'undo_confirm'; recAt: IsoTime; at: IsoTime }

@@ -700,7 +700,10 @@ describe('8.6 rework round 1: a model\'s log never picks a day or one of two fig
   ])('%s: the model\'s figure goes on yesterday, never today', async (text, amount) => {
     const w = await world('GBP', { llm: firstFigure() });
     w.clock.set(WED);
-    await w.say(text);
+    // Hardening A4 (LLM-10): a log only the model read is asked about first; nothing is saved before the yes.
+    expect((await w.say(text))[0].text).toMatch(/^Log £[\d.]+.*\? Reply yes or no\.$/);
+    expect(cash(w)).toHaveLength(0);
+    await w.say('yes');
     expect(cash(w)).toEqual([expect.objectContaining({ amount: -amount, date: '2026-11-10' })]);
   });
   it.each([['lunch 8.99 on monday'], ['lunch 8.99 and coffee 3.50'], ['spent 12 on lunch and 5 on coffee'], ['8.99 yesterday and 3.50 today']])(
