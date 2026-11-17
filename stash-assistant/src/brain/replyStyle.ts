@@ -497,10 +497,8 @@ function detailBlocks(kind: MainAnswer, f: DetailFacts): string[] {
   const para = (...lines: (string | null | false)[]) => lines.filter((l): l is string => !!l).join(' ');
   const out: string[] = [];
   if (kind === 'spend_today') {
-    out.push(para(
-      snap.plan.available > 0 && `This week: ${money(spentWeek)} spent of ${money(snap.plan.available)}.`,
-      d.remainingWeek > 0 && days > 1 && `${moneyLeft(d.remainingWeek)} left for the ${days} days to go, today included.`,
-    ));
+    // (The answer itself already says what is left this week: the detail adds what was spent and the days it covers.)
+    out.push(para(snap.plan.available > 0 && `This week: ${money(spentWeek)} spent of ${money(snap.plan.available)}${days > 1 ? `, with ${days} days to go, today included` : ''}.`));
     out.push(para(topSpends(f.weekByCat, spentWeek), billsToCome(snap)));
   } else if (kind === 'week_status') {
     out.push(para(topSpends(f.weekByCat, spentWeek), days > 1 && d.remainingWeek > 0 && `${plural(days, 'day', 'days')} to go, today included.`));
@@ -537,6 +535,9 @@ const WEEKDAY_OF: Record<string, number> = { monday: 1, tuesday: 2, wednesday: 3
 
 export interface RecapTurn { text: string; day: string }
 
+/** Texts about Stash itself rather than their money: left out of a recap. */
+const COMMAND = /^(?:what do you (?:remember|know)(?: about me)?|forget\b.*|daily (?:on|off)|pause|resume|stop|start|help|undo|what can you do|who are you|thanks?|thank you|cheers|hi|hello|hey)$/;
+
 /**
  * "what did we talk about yesterday?": the questions and things the person said that day, as a list, worked out by code from their
  * own messages (never a model's memory of the chat, which mixed up days on the live rig). Null when the text is not that question.
@@ -546,7 +547,16 @@ export function recapReply(raw: string, turns: RecapTurn[], today: string, words
   const m = RECAP_ASK.exec(normaliseText(raw).replace(/\s+/g, ' ').trim());
   if (!m) return null;
   const which = m[1];
-  const said = turns.filter((t) => t.text.split(/\s+/).length >= 2 || /\?$/.test(t.text.trim()));
+  // What they asked or told Stash about: not the "keep it short" / "call me Sam" kind, a recap question, a bare "skip" or "yes", or the
+  // same words twice that day.
+  const seen = new Set<string>();
+  const said = turns.filter((t) => {
+    const n = normaliseText(t.text);
+    const key = `${t.day}|${n}`;
+    if (n.split(' ').length < 2 || RECAP_ASK.test(n) || readStylePref(t.text) !== null || COMMAND.test(n) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
   let wanted: string | null = null;
   if (which === 'yesterday' || which === 'last night') wanted = addDaysIso(today, -1);
   else if (which === 'today' || which === 'earlier' || which === 'earlier today' || which === 'this morning') wanted = today;

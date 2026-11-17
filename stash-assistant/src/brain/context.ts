@@ -1,7 +1,7 @@
 // Turns a user's stored state into the numbers the brain talks about: one
 // snapshot (analysis, this week's plan, today), the context handed to the LLM,
 // and the "under the hood" view for the control panel.
-import type { ChatContext, Goal, IsoDay, OutboundKind, Pence, Snapshot, UserState, UserView } from '../types';
+import type { ChatContext, Goal, IsoDay, OutboundKind, Pence, ReplyDetail, Snapshot, UserState, UserView } from '../types';
 import { analyse, obligationTxnIds, usualWeekOf } from '../engine/analyse';
 import { planWeek } from '../engine/budget';
 import { dayState, tomorrowDaily } from '../engine/day';
@@ -20,10 +20,20 @@ import { isFamilyKey, isPersonToPerson, looksLikePerson, merchantName, normalise
 import { THREAD_WINDOW_MS, expireTopic, perWeekOf, topicOn, type ConversationTopic } from './topicTurn';
 import { detailOf, styleForPrompt, styleOf } from './replyStyle';
 
+/**
+ * Quality push: the length a model reply may take. An afford answer is a yes or no with its figure, so at the default length it is
+ * kept short (more room only invited figures worked out by the model, which the guard then refused); a person who asked for detail
+ * gets it there too.
+ */
+function replyDetailFor(state: UserState, topic?: PromptTopic): ReplyDetail {
+  const d = detailOf(state);
+  return topic === 'afford' && d === 'normal' ? 'short' : d;
+}
+
 /** Quality push: how they asked Stash to reply, for the prompt (prompt.ts CONTEXT replyStyle, and the name they asked to be called). */
-function styleHints(state: UserState): { style: Record<string, unknown>; callMe?: string } {
+function styleHints(state: UserState, topic?: PromptTopic): { style: Record<string, unknown>; callMe?: string } {
   const s = styleOf(state);
-  return { style: styleForPrompt(s), ...(s.callMe ? { callMe: s.callMe } : {}) };
+  return { style: { ...styleForPrompt(s), length: replyDetailFor(state, topic) }, ...(s.callMe ? { callMe: s.callMe } : {}) };
 }
 import { privateModeOn } from '../lock/privateMode';
 
@@ -372,8 +382,8 @@ export function buildChatContext(state: UserState, snap: Snapshot, extraNumbers:
     allowedDates: allowedDates(snap, state.goals, state.memories ?? []),
     recent: threadForModel(state, snap.today),
     memory: memoryLinesForPrompt(state.memories ?? [], snap.today, knowledgeOn() ? knowledgeLinesForPrompt(state) : []),
-    replyDetail: detailOf(state),
-    ai: { ...(topic ? { topic } : {}), redact: namesToRedact(state), extra: extraNumbers, ...styleHints(state) },
+    replyDetail: replyDetailFor(state, topic),
+    ai: { ...(topic ? { topic } : {}), redact: namesToRedact(state), extra: extraNumbers, ...styleHints(state, topic) },
   };
   // Run 10 task 28.3 (CONVO_TOPIC_ENABLED=1 and a subject kept only; unset, the context is exactly as before): the subject goes in the
   // prompt, its cost and per-week figure may be said back as AMOUNTS ("the £1,000 trip"; "£1,000 left" is refused by the guard), and
@@ -427,8 +437,8 @@ function privateChatContext(state: UserState, snap: Snapshot, extraNumbers: stri
     allowedDates: allowedDates(snap, state.goals, state.memories ?? []),
     recent: threadForModel(state, snap.today, { since }),
     memory: memoryLinesForPrompt(state.memories ?? [], snap.today, knowledgeOn() ? knowledgeLinesForPrompt(state) : []),
-    replyDetail: detailOf(state),
-    ai: { ...(topic ? { topic } : {}), redact: namesToRedact(state), extra, privateMode: true, ...styleHints(state) },
+    replyDetail: replyDetailFor(state, topic),
+    ai: { ...(topic ? { topic } : {}), redact: namesToRedact(state), extra, privateMode: true, ...styleHints(state, topic) },
   };
   const subject = topicOn() ? state.topic : undefined;
   if (subject) {

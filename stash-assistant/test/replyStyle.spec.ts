@@ -466,6 +466,14 @@ describe('"what did we talk about yesterday?" is answered by code from their own
     expect(recapReply('what did we talk about yesterday', turns, '2026-11-20', words)).toMatch(/^Yesterday you asked me about:\n\n• what's coming out/);
     expect(recapReply('what did I ask you earlier today?', turns, '2026-11-21', words)).toMatch(/^Earlier today you asked me about:\n\n• how am I doing this week\?/);
   });
+  it('leaves out commands, "keep it short" and repeats', () => {
+    const day = [
+      { text: 'is rent my biggest bill?', day: '2026-11-20' }, { text: 'keep it short', day: '2026-11-20' },
+      { text: 'call me Sam', day: '2026-11-20' }, { text: 'what do you remember about me', day: '2026-11-20' },
+      { text: 'is rent my biggest bill?', day: '2026-11-20' }, { text: 'what did we talk about yesterday?', day: '2026-11-20' },
+    ];
+    expect(recapReply('what did we talk about earlier today?', day, '2026-11-20', words)).toBe('Earlier today you asked me about:\n\n• is rent my biggest bill?\n\nWant me to go back over any of them?');
+  });
   it('only that question: "what did you say yesterday about rent" goes to the model', () => {
     expect(recapReply('what did you say yesterday about rent', turns, '2026-11-21', words)).toBeNull();
     expect(recapReply('what did I spend yesterday', turns, '2026-11-21', words)).toBeNull();
@@ -490,5 +498,18 @@ describe('a re-answer is only for an answer that changes with length', () => {
     const calls = llm.replyCalls.length;
     expect(await w.say('keep it short')).toEqual(['Short answers from now on. Say "normal replies" any time to change it back.']);
     expect(llm.replyCalls.length).toBe(calls);
+  });
+});
+
+describe('an afford answer is short at the default length', () => {
+  it('afford: short unless they asked for detail; an open question: their length', async () => {
+    const w = await chat({ switches: DEMO_SWITCHES });
+    const s = w.s();
+    const snap = refresh(s, w.clock.now());
+    expect(buildChatContext(s, snap, [], 'afford').replyDetail).toBe('short');
+    expect(contextJson(buildReplySystemPrompt(buildChatContext(s, snap, [], 'afford'))).replyStyle).toEqual({ length: 'short' });
+    expect(buildChatContext(s, snap, [], 'open').replyDetail).toBe('normal');
+    s.replyStyle = { detail: 'detailed' };
+    expect(buildChatContext(s, snap, [], 'afford').replyDetail).toBe('detailed');
   });
 });
