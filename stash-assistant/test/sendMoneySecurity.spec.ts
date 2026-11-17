@@ -25,8 +25,12 @@ import { rekeyDatabase } from '../src/store/rekey';
 import { createSqliteStore } from '../src/store/sqlite';
 import { PERSONA_LIST } from '../src/fixtures/personas';
 import { HIDDEN_GENERAL } from '../src/lock/hiddenForm';
-import { NOT_ME_DONE, NOT_ME_DONE_SEND, NOTICE_FACE_ID_ADDED, NOTICE_NEW_PAYEE, NOTICE_NOT_YOU, PAYEE_NAME_LOOKALIKE, SCAM_LINE } from '../src/copy/security';
+import { NOT_ME_DONE, NOT_ME_DONE_SEND, NOTICE_FACE_ID_ADDED, NOTICE_NOT_YOU, PAYEE_NAME_LOOKALIKE, SCAM_LINE } from '../src/copy/security';
 import { foldPayeeName, mixedScript } from '../src/brain/sendMoneyTurn';
+import { newPayeeNotice } from '../src/copy/sendMoney';
+
+/** Hardening B1: the new-payee notice names the payee and goes whatever PASSKEY_ENABLED is (was copy/security.ts NOTICE_NEW_PAYEE). */
+const NOTICE_NEW_PAYEE = newPayeeNotice('Mum');
 import { recentNotice, somethingToCancel } from '../src/lock/notMe';
 import { PASSKEY_TRUST_MS } from '../src/lock/strength';
 import { checkMessage } from '../src/copy/format';
@@ -532,10 +536,10 @@ describe('a payee saved by whoever holds the phone: notice, NOT ME, lookalike na
     expect(w.s().sendPayees).toHaveLength(1);
   });
 
-  it('PASSKEY_ENABLED unset: no time kept, no notice, the record exactly as before', async () => {
+  it('PASSKEY_ENABLED unset: hardening B1, the time is kept and the notice goes all the same', async () => {
     const w = await world();
-    expect(await sendNew(w, 'Mum')).toEqual([approveLine('£20', 'Mum')]);
-    expect(Object.keys(w.s().sendPayees![0]).sort()).toEqual(['id', 'sealed']);
+    expect(await sendNew(w, 'Mum')).toEqual([`${approveLine('£20', 'Mum')}\n${NOTICE_NEW_PAYEE}`]);
+    expect(Object.keys(w.s().sendPayees![0]).sort()).toEqual(['at', 'id', 'sealed']);
   });
 
   it('NOT ME removes the payee saved in the last 12 hours; the payment already at the bank is untouched; the next send asks again', async () => {

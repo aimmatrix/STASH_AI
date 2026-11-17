@@ -87,6 +87,30 @@ export function dailyCap(n: number): string {
 }
 
 export const CANCELLED = 'OK, nothing sent.';
+
+// Hardening B1 (DAT-1, DAT-7): the new-payee notice and the NOT ME rule (brain/sendMoneyTurn.ts notMeSendTurn), whatever PASSKEY_ENABLED
+// is. The notice ends with copy/security.ts NOTICE_NOT_YOU's words, so lock/notMe.ts recentNotice still sees it.
+
+/** The last line of the reply that goes out when a new person to pay is saved (the approval link, or "couldn't set up"). */
+export function newPayeeNotice(name: string): string {
+  return `I've saved ${name} as someone you can pay. Not you? Reply NOT ME.`;
+}
+
+const andList = (names: string[]): string => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+
+/** NOT ME removed the people to pay saved in the last 12 hours (by the name the person uses). */
+export function notMeRemoved(names: string[]): string {
+  return `Done. I've removed ${names.length ? andList(names) : 'the person you just saved'} from the people you can pay.`;
+}
+
+/** NOT ME with no one new to remove, but a read-back waiting for its YES: that is dropped. */
+export const NOT_ME_FLOW_ONLY = "Done. I've cancelled the payment waiting for your YES. Nothing was sent.";
+/** NOT ME with nothing recent to remove (send money on). */
+export const NOT_ME_NOTHING = 'There\'s nothing new to undo: no one has been saved to pay in the last 12 hours. To see who you can pay, say "my payees".';
+/** NOT ME with send money off: nothing NOT ME can undo exists. */
+export const NOT_ME_NOTHING_GENERAL = "There's nothing recent on your Stash to undo. Say HELP to see what I can do.";
+/** A payment link already sent cannot be pulled back; the money still moves only with the person's approval at their bank. */
+export const PENDING_NOTHING_MOVES = "I can't pull the link back, but nothing leaves your account unless you approve it in your bank. Just don't tap it.";
 export const COULD_NOT = "I couldn't set up that payment just now. Nothing was sent.";
 export const GAVE_UP = "I'll leave it for now. Nothing was sent.";
 

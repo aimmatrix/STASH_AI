@@ -29,10 +29,11 @@
 // last four digits only; the thread keeps the read-back with the nickname instead of the holder's name and the approval link as a stand-in;
 // a log line carries Plaid's error code and the masked user only. None of it ever reaches a model: this runs before parseRules and the
 // model, and every message it reads ends here.
-// A NEW PAYEE (security audit 16 Nov; PASSKEY_ENABLED=1 too, unset: exactly as above): whoever holds the unlocked phone could save "Mum"
-// pointing at their own account. So a new payee keeps the time it was saved (sendPayees[].at), the reply that goes out then ends with
-// "A new person to pay was saved. Not you? Reply NOT ME." (lock/notMe.ts removes payees younger than PASSKEY_TRUST_MS), and a new name
-// that could pass for a saved one once folded (foldPayeeName), or mixes alphabets in one word, is refused with one line.
+// A NEW PAYEE: whoever holds the unlocked phone could save "Mum" pointing at their own account. So a new payee keeps the time it was saved
+// (sendPayees[].at) and the reply that goes out then ends with "I've saved Mum as someone you can pay. Not you? Reply NOT ME." (hardening
+// B1: whatever PASSKEY_ENABLED is; NOT ME, a rule here (notMeSendTurn) or lock/notMe.ts with the switch on, removes payees younger than
+// PASSKEY_TRUST_MS). With PASSKEY_ENABLED=1 too (security audit 16 Nov), a new name that could pass for a saved one once folded
+// (foldPayeeName), or mixes alphabets in one word, is refused with one line.
 //
 // ONE NAME, MORE THAN ONE ACCOUNT (owner, 17 Nov): "Muhammad Usman" may be saved with a Chase, a Monzo and a Santander account. Payees are
 // one per name AND account, so a new account under a saved name sits beside the old ones:
@@ -62,7 +63,8 @@ import { passkeyOn } from '../lock/config';
 import { errorName, maskUserId } from '../log';
 import * as copy from '../copy/sendMoney';
 import * as payeeCopy from '../copy/payee';
-import { NOTICE_NEW_PAYEE, PAYEE_NAME_LOOKALIKE } from '../copy/security';
+import { PAYEE_NAME_LOOKALIKE } from '../copy/security';
+import { isNotMeText, youngPayee } from '../lock/notMe';
 import { detailsLike, nameReply, parsePayee, scrubInbox } from './payeeTurn';
 import { normaliseText, parseBareAmount } from './rules';
 
@@ -240,7 +242,8 @@ function keepPayee(state: UserState, c: SendMoneyCtx, payee: Payee, id?: string)
     const p = open<Payee>(c.deps, c.userId, e.sealed);
     return !(p && keyOf(p.name) === keyOf(payee.name) && sameAccount(p, payee));
   });
-  const at = !passkeyOn() ? undefined : id ? had?.at : c.now.toISOString();
+  // Hardening B1 (DAT-1, DAT-7): the time is kept whatever PASSKEY_ENABLED is, so NOT ME (notMeSendTurn) can always remove a new one.
+  const at = id ? had?.at : c.now.toISOString();
   state.sendPayees = [...others, { id: id ?? randomUUID(), sealed: seal(c, payee), ...(at ? { at } : {}) }];
 }
 
@@ -378,6 +381,42 @@ export async function sendMoneyTurn(state: UserState, raw: string, c: SendMoneyC
   if (saved.length > 1) return askWhich(state, draft, saved, c);
   state.flow = { type: 'send_money', awaiting: 'details', sealed: seal(c, draft), at: c.now.toISOString() };
   await c.say('question', copy.askDetails(draft.name));
+  return true;
+}
+
+/** A payment handed to the bank and not yet final (a link may be out, waiting for the person's approval). */
+export function pendingSend(state: UserState, now: Date): boolean {
+  return (state.sends ?? []).some((s) => s.status === 'pending' && now.getTime() - Date.parse(s.at) < PENDING_MS);
+}
+/** Past this a record still 'pending' is not read as waiting for the person (the status check gives up long before). */
+const PENDING_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Hardening B1 (DAT-1, DAT-7): NOT ME as a rule, whatever PASSKEY_ENABLED is (router.ts: after lockTurn, so with the switch on the passkey
+ * NOT ME of lock/notMe.ts answers first whenever it finds something; this answers when it did not). Never a model. It removes every person
+ * to pay saved in the last PASSKEY_TRUST_MS (the same young-payee test as lock/notMe.ts), drops a send waiting for its YES, and says what it
+ * removed. A payment already handed to the bank is never touched or claimed stopped: only the person's approval at their bank moves it.
+ * With nothing to undo it says so plainly. Signing up: not read (nothing to pay can exist yet).
+ */
+export async function notMeSendTurn(state: UserState, raw: string, c: Omit<SendMoneyCtx, 'sayPayeeDetails'>): Promise<boolean> {
+  if (!raw || c.linking || !isNotMeText(normaliseText(raw))) return false;
+  if (!sendMoneyOn()) { await c.say('reply', copy.NOT_ME_NOTHING_GENERAL); return true; }
+  const flowGone = state.flow?.type === 'send_money';
+  if (flowGone) state.flow = undefined;
+  const young = (state.sendPayees ?? []).filter((p) => youngPayee(p, c.now));
+  const names: string[] = [];
+  for (const e of young) {
+    const p = c.deps.bank?.vault ? open<Payee>(c.deps, c.userId, e.sealed) : null;
+    if (p && typeof p.name === 'string' && !names.some((n) => keyOf(n) === keyOf(p.name))) names.push(p.name);
+  }
+  if (young.length > 0) {
+    state.sendPayees = (state.sendPayees ?? []).filter((p) => !young.includes(p));
+    if (state.sendPayees.length === 0) delete state.sendPayees;
+  }
+  const pending = pendingSend(state, c.now) ? `\n${copy.PENDING_NOTHING_MOVES}` : '';
+  if (young.length > 0) await c.say('reply', copy.notMeRemoved(names) + pending);
+  else if (flowGone) await c.say('reply', copy.NOT_ME_FLOW_ONLY + pending);
+  else await c.say('reply', copy.NOT_ME_NOTHING + pending);
   return true;
 }
 
@@ -581,14 +620,14 @@ async function execute(state: UserState, draft: Draft, c: SendMoneyCtx): Promise
 async function setUp(state: UserState, draft: Draft, payee: Payee, savedId: string | undefined, c: SendMoneyCtx, unreserve: () => void): Promise<boolean> {
   const api = createPlaidPayments(plaidConfig(process.env)!, c.deps.payments?.fetch ?? fetch);
   let recipientId = payee.recipientId;
-  // Security audit (16 Nov, PASSKEY_ENABLED=1): a NEW payee saved here is named, as the last line of the reply that goes out next (the
-  // approval link, or "couldn't set up"), never a message of its own. Unset: '' and every reply exactly as before.
+  // A NEW payee saved here is named, as the last line of the reply that goes out next (the approval link, or "couldn't set up"), never
+  // a message of its own. Hardening B1 (DAT-1, DAT-7): always, whatever PASSKEY_ENABLED is.
   let notice = '';
   try {
     if (!recipientId) {
       recipientId = await api.createRecipient({ name: payee.holderName, sortCode: payee.sortCode, accountNumber: payee.accountNumber });
       keepPayee(state, c, { ...payee, recipientId }, savedId); // saved only after the YES, and only once Plaid knows them
-      if (!savedId && passkeyOn()) notice = `\n${NOTICE_NEW_PAYEE}`;
+      if (!savedId) notice = `\n${copy.newPayeeNotice(draft.name)}`;
     }
   } catch (err) {
     logFailure(c, 'recipient', err);

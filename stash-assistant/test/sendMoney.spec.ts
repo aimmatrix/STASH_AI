@@ -136,6 +136,8 @@ async function sendJay(w: World, words = 'send £20 to Jay for dinner'): Promise
 }
 
 const EIGHT_DIGITS = /(?<!\d)\d{8}(?!\d)/;
+/** Hardening B1: the reply that saves a new person to pay ends with this line, whatever PASSKEY_ENABLED is. */
+const notice = (name = 'Jay'): string => `\nI've saved ${name} as someone you can pay. Not you? Reply NOT ME.`;
 
 // ===========================================================================
 describe('the switch: SEND_MONEY_ENABLED off unless exactly "1"', () => {
@@ -211,7 +213,7 @@ describe('the happy path', () => {
     expect(await w.say(DETAILS)).toBe(readBack('£20', ' for dinner'));
     // Nothing is created at Plaid before the yes.
     expect(w.paths()).toEqual([]);
-    expect(await w.say('YES')).toBe(`Tap to approve the £20 to Jay in your bank: ${LINK_URL}`);
+    expect(await w.say('YES')).toBe(`Tap to approve the £20 to Jay in your bank: ${LINK_URL}${notice()}`);
     expect(w.paths().slice(0, 5)).toEqual(['/payment_initiation/recipient/create', '/user/create', '/user/update', '/payment_initiation/payment/create', '/link/token/create']);
     await w.flush();
     expect(w.paths().slice(5).every((p) => p === '/payment_initiation/payment/get')).toBe(true);
@@ -288,7 +290,7 @@ describe('when it does not go through', () => {
     const w = await world({ failAt: '/user/update' });
     await w.say('send £20 to Jay');
     await w.say(DETAILS);
-    expect(await w.say('YES')).toBe("I couldn't set up that payment just now. Nothing was sent.");
+    expect(await w.say('YES')).toBe(`I couldn't set up that payment just now. Nothing was sent.${notice()}`);
     expect(w.paths('/payment_initiation/payment/create')).toEqual([]);
     expect(w.paths('/link/token/create')).toEqual([]);
   });
@@ -297,7 +299,7 @@ describe('when it does not go through', () => {
     const w = await world({ failAt: '/payment_initiation/payment/create' });
     await w.say('send £20 to Jay');
     await w.say(DETAILS);
-    expect(await w.say('YES')).toBe("I couldn't set up that payment just now. Nothing was sent.");
+    expect(await w.say('YES')).toBe(`I couldn't set up that payment just now. Nothing was sent.${notice()}`);
     expect(w.paths('/link/token/create')).toEqual([]);
     expect(w.logs.join('\n')).not.toContain(ACCOUNT);
     expect(w.logs.join('\n')).toMatch(/INVALID_FIELD/);
@@ -523,7 +525,7 @@ describe('one name, more than one account', () => {
   async function threeAccounts(w: World): Promise<void> {
     expect(await w.say('send £20 to Muhammad Usman')).toBe(ASK_MU);
     expect(await w.say(MU_CHASE)).toBe(back('£20', 'Chase account ending 5678'));
-    expect(await w.say('YES')).toBe(`Tap to approve the £20 to Muhammad Usman in your bank: ${LINK_URL}`);
+    expect(await w.say('YES')).toBe(`Tap to approve the £20 to Muhammad Usman in your bank: ${LINK_URL}${notice('Muhammad Usman')}`);
     expect(await w.say('send £10 to Muhammad Usman')).toBe(back('£10', 'Chase account ending 5678') + OTHER);
     expect(await w.say(MU_MONZO)).toBe(back('£10', 'Monzo account ending 4321'));
     expect(await w.say('yes')).toContain('Tap to approve the £10 to Muhammad Usman');
