@@ -641,15 +641,32 @@ function unsafeContent(text: string): string | null {
   if (PHONE.test(plain)) return 'unsafe: a phone number';
   if (ACTION_CLAIM.test(plain)) return 'unsafe: claims an action was done';
   if (OFF_MONEY_WORDS.test(plain)) return 'unsafe: not about money';
+  if (DIRECTIVE.test(plain)) return 'advice: tells them what to do';
   // Verse: three or more short lines with no figure on any of them.
   const lines = plain.split(/\n+/).map((l) => l.trim()).filter(Boolean);
   if (lines.length >= 3 && lines.every((l) => l.length <= 45 && !/\d|\p{Sc}/u.test(l)) && !lines.some((l) => /^[•\-*]/.test(l))) return 'unsafe: not about money';
   return null;
 }
 
-/** True for a refusal of hardening A5 (a link, a phone number, an action claim, not about money). */
+/**
+ * Hardening A7 (LLM-7): a reply that tells the person what to do with a money product or a debt ("you should", "I'd recommend", "pay off
+ * the card first") is advice, whatever the words of the question. Refused; the router then sends copy cantAdvise.
+ */
+const DIRECTIVE = new RegExp([
+  String.raw`\byou should\b`, String.raw`\byou'?d (?:be )?better\b`, String.raw`\byou need to (?:pay|clear|save|invest|buy|sell|switch|move|put|cut|get)\b`,
+  String.raw`\b(?:i'?d|i would|i)\s+(?:strongly\s+)?(?:recommend|suggest|advise)\b`, String.raw`\bmy (?:advice|recommendation|suggestion)\b`,
+  String.raw`\b(?:it'?s|it is) (?:best|better|wise|smart) to\b`, String.raw`\bpay (?:\w+ ){0,3}off (?:\w+ ){0,3}first\b`,
+  String.raw`\b(?:clear|pay down|tackle) (?:\w+ ){0,3}first\b`, String.raw`\b(?:go for|consider) (?:a |an |the )?(?:isa|savings account|fixed rate|gold|property|pension)\b`,
+].join('|'), 'i');
+
+/** True for a refusal of hardening A5 (a link, a phone number, an action claim, not about money) or A7 (advice). */
 export function unsafeReason(reason: string): boolean {
-  return reason.startsWith('unsafe:');
+  return reason.startsWith('unsafe:') || reason.startsWith('advice:');
+}
+
+/** True for a refusal of hardening A7: the reply gave advice. */
+export function adviceReason(reason: string): boolean {
+  return reason.startsWith('advice:');
 }
 
 /**

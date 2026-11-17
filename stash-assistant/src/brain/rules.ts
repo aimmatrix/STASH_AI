@@ -293,10 +293,24 @@ export function parseGoalPhrase(raw: string, today: IsoDay, original: string = r
 
 const ADVICE_RE = /\b(invest\w*|crypto\w*|bitcoin|btc|ethereum|loans?|credit cards?|mortgages?|pensions?|tax(?:es)?|isas?|stocks?|shares|etfs?|trading|forex|savings accounts?|interest rates?|remortgag\w*)\b/;
 
+/**
+ * Hardening A7 (LLM-7): a money-product question asked as advice ("should i pay off my overdraft or build savings first?", "is gold a good
+ * buy right now", "which bank is best", "should i buy a house"). Both a framing word (should I, is it worth, a good buy, best,
+ * recommend) and a product or debt word are needed, so "what's my overdraft" and "which card did I use most" are still questions about
+ * their own money, answered as before.
+ */
+const ADVICE_TOPIC = /\b(?:overdraft|overdrawn|debts?|gold|silver|propert(?:y|ies)|houses?|home|flat|mortgages?|deposit|insurance|annuit\w*|premium bonds|savings|bank|banks|card|cards|account|accounts|car finance|finance|bnpl|klarna|clearpay|loans?|credit|pensions?|isas?|stocks?|shares|crypto\w*|bitcoin|invest\w*|pay (?:it |this |that |them |my |the )?(?:\w+ )?off|clear (?:it|my|the)|overpay\w*|remortgag\w*|switch(?:ing)? (?:bank|banks|account|energy|provider))\b/;
+const ADVICE_FRAME = /\b(?:should i|shall i|should we|do i need to|would you|do you think|what would you|is it (?:better|worth|wise|smart|a good idea|a bad idea|a good time)|good idea|bad idea|best|worth (?:it|buying|getting)|good (?:buy|investment|time|deal|move)|bad (?:buy|investment|time)|recommend\w*|advise|advice)\b/;
+
+export function isAdviceAsk(raw: string): boolean {
+  const t = normaliseText(raw);
+  return ADVICE_FRAME.test(t) && ADVICE_TOPIC.test(t);
+}
+
 /** True when the text asks about investing, borrowing, tax and the like. Council tax and student loan bills are not advice. */
 export function isAdviceRequest(raw: string): boolean {
   const t = normaliseText(raw).replace(/\bcouncil tax\b/g, ' ').replace(/\bstudent loan\b/g, ' ');
-  return ADVICE_RE.test(t);
+  return ADVICE_RE.test(t) || isAdviceAsk(raw);
 }
 
 // "is £12 ok for lunch?", "would £40 be too much?": asking, never logging (task 4.1).

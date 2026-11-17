@@ -86,7 +86,7 @@ import { isLastTurn, turnMark } from './lastThing';
 import { planAutoTurn, planFlowTurn, planOfferDue, planOfferFlowTurn, planSuggestFlowTurn, planSuggestTurn, planTurn, undoCategoryPlan, withPlanOffer } from './planTurn';
 import * as planCopy from '../copy/plan';
 import * as modelRead from '../copy/modelRead';
-import { guardReply, unsafeReason } from './guard';
+import { adviceReason, guardReply, unsafeReason } from './guard';
 import { deflection, offMoney } from './deflect';
 import { MONEY_ONLY } from '../copy/openChat';
 import { errorName, maskUserId } from '../log';
@@ -96,7 +96,7 @@ import { receiptShopShown } from '../receipts/receipt';
 import { ownWordsTurn } from './ownWordsTurn';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
-  amountOf, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, parseCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf,
+  amountOf, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, parseCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf, isAdviceAsk,
   type Correction, type CorrectionKind, type Topic, type TxnCorrection,
   parseSplitReply,
 } from './rules';
@@ -904,6 +904,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
   if (planOfferDue(state, raw, snap, c.now)) c.planOffer = true;
 
   // 5 to 8.
+  // Hardening A7 (LLM-7), always on: "should i pay off my overdraft or build savings first?", "is gold a good buy right now": a money
+  // product or debt asked as advice gets the can't-advise line here, before the code answers (transfers, spending) or any model.
+  if (isAdviceAsk(raw)) return say(c, 'reply', copy.cantAdvise());
   // Owner test, 16 Nov 2026: "what did I get at Tesco" lists the saved receipt's items (MEDIA_ENABLED keeps receipts; null otherwise).
   const basketItems = basketItemsReply(raw, state);
   if (basketItems) return sayLocked(c, 'payments', 'reply', basketItems); // (security S4.4: a shop's items with their amounts)
@@ -1354,7 +1357,7 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot): Promise<boolean>
     else deps.log?.(`${at} ${c.userId} ${verdict.reason} :: ${reply}`);
     // Hardening A5: a link, a phone number, a claim that something was done, or content that is not money is never asked again: the
     // person gets the one fixed line (never a status they did not ask for).
-    if (unsafeReason(verdict.reason)) { await say(c, 'reply', MONEY_ONLY); return true; }
+    if (unsafeReason(verdict.reason)) { await say(c, 'reply', adviceReason(verdict.reason) ? copy.cantAdvise() : MONEY_ONLY); return true; }
   }
   return false;
 }

@@ -444,8 +444,17 @@ function bankOfLine(state: UserState): ((x: Txn) => string) | null {
  *   - "how much did I move/put into savings": own moves whose account name says savings, and what came back out.
  * Today unless the text says yesterday or this/last week. Null when the text is none of these.
  */
+/**
+ * Hardening A7 (Terra 17 Nov): the question is about THEIR OWN moves of money that already happened ("how much did I move to savings",
+ * "what went into savings this week", "who did I pay"). "should i pay off my overdraft or build savings first?" has "savings" and
+ * "pay" in it but asks what to do, not what was done: it was answered "Nothing went into a savings account today." It is not this.
+ */
+const OWN_MOVE_ASK = /\b(?:did i|have i|how much (?:did|have|went|got|has|was)|what (?:did|have) i|who did i|went (?:in|into|to|out)|go (?:in|into|to)|got moved|i (?:moved|put|transferred|sent|paid|added))\b/;
+const ASKS_WHAT_TO_DO = /\b(?:should|shall|would|could|better|best|worth|first|recommend|advice|advise|good (?:buy|idea|time))\b/;
+
 export function transferReply(raw: string, state: UserState, snap: Snapshot): string | null {
   const t = raw.toLowerCase().replace(/[’']/g, "'");
+  if (!OWN_MOVE_ASK.test(t) || ASKS_WHAT_TO_DO.test(t)) return null;
   const kind = /\bsavings?\b|\bsaver\b/.test(t) && /\b(?:move|moved|put|transfer(?:red)?|sent|send|pay|paid|add(?:ed)?)\b/.test(t) ? 'savings'
     : /\b(?:own accounts?|my accounts|between (?:my )?accounts|myself)\b/.test(t) && /\b(?:move|moved|put|transfer(?:red|s)?|sent|send)\b/.test(t) ? 'own'
     : /\b(?:did i|have i|who did i|how much did i)\b.*\b(?:send|sent|pay|paid|transfer(?:red)?)\b.*\b(?:anyone|anybody|someone|people|friends?|person)\b|\bwho did i (?:pay|send)\b/.test(t) ? 'people'
