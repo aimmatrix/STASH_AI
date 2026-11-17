@@ -106,6 +106,7 @@ describe('S5.4 counters', () => {
 });
 
 describe('S5.4 through the server', () => {
+  const HEALTH_SECRET = 'health-secret-0123456789';
   const BASE = 'https://stash.test';
   const STRIPE = { STRIPE_SECRET_KEY: 'sk_test_x', STRIPE_WEBHOOK_SECRET: 'whsec_test_secret' };
 
@@ -116,7 +117,8 @@ describe('S5.4 through the server', () => {
     let wall = 1_800_000_000_000;
     const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock), baseUrl: BASE };
     const app = await buildServer({
-      store, clock, env, webDir: join(__dirname, '..', 'web'), waitlist: createWaitlist(), now: () => wall, log: (l) => { logs.push(l); },
+      // D2 (SRV-9): the counts are on the detailed health view, which needs HEALTH_SECRET.
+      store, clock, env: { ...env, HEALTH_SECRET }, webDir: join(__dirname, '..', 'web'), waitlist: createWaitlist(), now: () => wall, log: (l) => { logs.push(l); },
       handlers: {} as AppHandlers,
       register: (a) => registerLinkRoutes(a, { deps, providers: createProviders(env, globalThis.fetch, () => clock.now()), env, baseUrl: BASE, now: () => wall }),
     });
@@ -128,7 +130,7 @@ describe('S5.4 through the server', () => {
     for (let i = 0; i < WEBHOOK_SIG_ALERT_PER_HOUR + 5; i++) {
       await w.app.inject({ method: 'POST', url: '/webhooks/stripe', headers: { 'content-type': 'application/json', 'stripe-signature': 't=1,v1=bad' }, payload: '{}' });
     }
-    const h = (await w.app.inject({ method: 'GET', url: '/api/health' })).json() as Record<string, unknown>;
+    const h = (await w.app.inject({ method: 'GET', url: '/api/health', headers: { 'x-health-secret': HEALTH_SECRET } })).json() as Record<string, unknown>;
     expect('security' in h).toBe(false);
     expect(w.logs.filter((l) => l.startsWith('security:'))).toEqual([]);
     await w.app.close();
@@ -146,7 +148,7 @@ describe('S5.4 through the server', () => {
     for (let i = 0; i < 11; i++) expect((await w.app.inject({ method: 'GET', url: `/s/AAAAAAAAAAAAAAAAAAAA${String(i).padStart(2, '0')}` })).statusCode).toBe(404);
     const watch = w.logs.filter((l) => l.startsWith('security:'));
     expect(watch).toEqual([WATCH_LINES.webhook(WEBHOOK_SIG_ALERT_PER_HOUR), WATCH_LINES.deadToken(DEAD_TOKEN_ALERT_PER_ADDRESS)]);
-    const r = await w.app.inject({ method: 'GET', url: '/api/health' });
+    const r = await w.app.inject({ method: 'GET', url: '/api/health', headers: { 'x-health-secret': HEALTH_SECRET } });
     const body = r.json() as { security: Record<string, unknown> };
     expect(body.security).toEqual({
       failedFaceIdChecksThisHour: 0, deadLinkHitsThisHour: 31, badWebhookSignaturesThisHour: WEBHOOK_SIG_ALERT_PER_HOUR + 5,
@@ -171,7 +173,7 @@ describe('S5.4 through the server', () => {
     };
     await fail('enrol'); // not a dormant check: Face ID count only
     for (let i = 0; i < 3; i++) await fail('dormant');
-    const h = (await w.app.inject({ method: 'GET', url: '/api/health' })).json() as { security: Record<string, number> };
+    const h = (await w.app.inject({ method: 'GET', url: '/api/health', headers: { 'x-health-secret': HEALTH_SECRET } })).json() as { security: Record<string, number> };
     expect(h.security.dormantVerifyFailuresThisHour).toBe(3);
     expect(h.security.failedFaceIdChecksThisHour).toBe(4);
     const watch = w.logs.filter((l) => l.startsWith('security:'));
@@ -189,13 +191,13 @@ describe('S5.4 through the server', () => {
     const w = await boot(env);
     await w.app.inject({ method: 'POST', url: '/webhooks/twilio', headers: { 'x-twilio-signature': 'bad' }, payload: { From: 'whatsapp:+447700900123', Body: 'hi' } });
     await w.app.inject({ method: 'POST', url: '/webhooks/loopmessage', headers: { authorization: 'wrong' }, payload: {} });
-    const h = (await w.app.inject({ method: 'GET', url: '/api/health' })).json() as { security: { badWebhookSignaturesThisHour: number } };
+    const h = (await w.app.inject({ method: 'GET', url: '/api/health', headers: { 'x-health-secret': HEALTH_SECRET } })).json() as { security: { badWebhookSignaturesThisHour: number } };
     expect(h.security.badWebhookSignaturesThisHour).toBe(2);
     await w.app.close();
     const bare = await boot({ ...ON });
     await bare.app.inject({ method: 'POST', url: '/webhooks/twilio', headers: { 'x-twilio-signature': 'bad' }, payload: {} });
     await bare.app.inject({ method: 'POST', url: '/webhooks/loopmessage', headers: { authorization: 'wrong' }, payload: {} });
-    const h2 = (await bare.app.inject({ method: 'GET', url: '/api/health' })).json() as { security: { badWebhookSignaturesThisHour: number } };
+    const h2 = (await bare.app.inject({ method: 'GET', url: '/api/health', headers: { 'x-health-secret': HEALTH_SECRET } })).json() as { security: { badWebhookSignaturesThisHour: number } };
     expect(h2.security.badWebhookSignaturesThisHour).toBe(0);
     await bare.app.close();
   });

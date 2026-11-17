@@ -108,7 +108,16 @@ describe('pages and assets', () => {
 
 describe('read-only routes', () => {
   it('health shows no secrets', async () => {
+    // Hardening D2 (SRV-9): the public answer is ok, status and version only; no HEALTH_SECRET is set here, so nothing more is served.
     const r = await app.inject({ method: 'GET', url: '/api/health' });
+    expect(r.json()).toEqual({ ok: true, status: 'ok', version: 'unknown' });
+    expect(r.body).not.toContain(TOKEN);
+  });
+  it('health shows no secrets on the detailed view either (HEALTH_SECRET)', async () => {
+    await app.close();
+    const HEALTH_SECRET = 'health-secret-0123456789';
+    await boot({ env: { ...env, HEALTH_SECRET } });
+    const r = await app.inject({ method: 'GET', url: '/api/health', headers: { 'x-health-secret': HEALTH_SECRET } });
     expect(r.json()).toEqual({
       ok: true, status: 'ok', version: 'unknown', uptimeSeconds: 0, store: { ok: true }, clock: 'virtual', ticker: { on: false },
       whatsapp: { configured: true }, imessage: { configured: false }, llm: true,

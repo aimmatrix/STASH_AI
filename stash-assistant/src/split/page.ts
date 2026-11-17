@@ -265,10 +265,6 @@ export function renderSplitPerson(v: SplitPageView, p: SplitPagePerson): string 
 }
 
 /** The ONE page for a wrong, expired, cancelled or finished link: it says nothing about anyone. */
-export function renderSplitGone(): string {
-  return shell('Stash', `<div class="notice">${ICON.linkOff}</div><h1>This link isn't working</h1><p class="lead">It may have ended. Ask the person who sent it for a new one.</p>`);
-}
-
 export function renderSplitBusy(): string {
   return shell('Stash', `<div class="notice">${ICON.clock}</div><h1>Too many tries</h1><p class="lead">Wait a minute, then open the link again.</p>`);
 }

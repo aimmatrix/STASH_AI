@@ -1241,7 +1241,7 @@ describe('5. CANCEL and BILLING', () => {
     expect((await app.inject({ method: 'GET', url: link })).statusCode).toBe(303);
     const again = await app.inject({ method: 'GET', url: link });
     expect(again.statusCode).toBe(404);
-    expect(again.body).toContain('Text BILLING');
+    expect(again.body).toContain("This link isn&#39;t working"); // D2: the shared dead-link page
     expect(w.stripe.portalCalls()).toHaveLength(1);
     // A fresh billing link not opened within 15 minutes is dead too.
     const fresh = billingUrl(w.deps, w.state()).slice(BASE.length);

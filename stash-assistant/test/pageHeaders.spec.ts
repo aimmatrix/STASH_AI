@@ -70,8 +70,9 @@ function pages(w: Awaited<ReturnType<typeof boot>>): { name: string; url: string
     { name: 'billing page, dead token', url: '/billing/not-a-token', kind: 'token' },
     { name: 'billing back', url: '/billing/back', kind: 'token' },
     { name: 'send money back (SEND_MONEY_ENABLED=1)', url: '/send/back', kind: 'token' },
-    { name: 'split page, dead token', url: '/s/AAAAAAAAAAAAAAAAAAAAAA', kind: 'split' },
-    { name: 'split person page, dead token', url: '/s/AAAAAAAAAAAAAAAAAAAAAA/ref', kind: 'split' },
+    // D2: a dead split token gets the one shared dead-link page (no form on it, so no-referrer like every other token page).
+    { name: 'split page, dead token', url: '/s/AAAAAAAAAAAAAAAAAAAAAA', kind: 'token' },
+    { name: 'split person page, dead token', url: '/s/AAAAAAAAAAAAAAAAAAAAAA/ref', kind: 'token' },
     { name: 'verify page', url: `/verify/${w.verifyToken}`, kind: 'token' },
     { name: 'verify page, dead token', url: '/verify/not-a-token', kind: 'token' },
   ];

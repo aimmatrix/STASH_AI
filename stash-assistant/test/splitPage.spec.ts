@@ -222,7 +222,8 @@ describe('the request page: what it shows', () => {
     const { app, store } = await boot();
     const s = owner();
     store.put(s);
-    for (const url of [`/s/${s.splits![0].token}`, '/s/AAAAAAAAAAAAAAAAAAAAAA']) {
+    // D2: a dead token gets the shared dead-link page (tested in hardenD2.spec.ts), so only the live page is checked here.
+    for (const url of [`/s/${s.splits![0].token}`]) {
       const r = await app.inject({ method: 'GET', url });
       expect(r.headers['x-robots-tag']).toBe('noindex, nofollow');
       expect(r.headers['cache-control']).toBe('no-store');

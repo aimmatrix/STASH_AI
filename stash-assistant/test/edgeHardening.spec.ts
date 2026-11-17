@@ -69,7 +69,7 @@ describe('edge: one per-address limit over the link, pay and billing pages', () 
     // Someone else is answered as before.
     const other = await w.app.inject({ method: 'GET', url: '/link/not-a-token', remoteAddress: '198.51.100.9' });
     expect(other.statusCode).toBe(404);
-    expect(other.body).toContain('This link has expired');
+    expect(other.body).toContain("This link isn&#39;t working"); // D2: the one shared dead-link page
     await w.app.close();
   });
 

@@ -4,7 +4,7 @@
 // ROUTE TABLE (Phase 3 task 3.1). Every route belongs to exactly one group; a new route must be added here.
 //
 //   PUBLIC (always on; no user data)
-//     GET  /api/health                       status flags only (SECURITY_WATCH_ENABLED=1: plus plain counts, server/securityCounters.ts)
+//     GET  /api/health                       ok, status, version; the detail only with the HEALTH_SECRET header (hardening D2)
 //     GET  /waitlist                         the paid-waitlist page, and /assets/* (the panel's own scripts excepted)
 //     POST /api/waitlist/checkout            opens Stripe Checkout (rate limited per IP and per phone)
 //     GET  /api/waitlist/checkout/:sessionId place in line for an unguessable Stripe session id
@@ -85,7 +85,8 @@ import {
 import { createWaitlist, toWaitlistPhone, type Waitlist, type WaitlistEntry } from './waitlist';
 import { createHolding, waitlistMode, type WaitlistApp } from '../waitlist/holding';
 import { waitlistSignupNote } from '../copy/waitlist';
-import { adminPageHeaders, fallbackPageHeaders, publicBaseUrl, waitlistPageHeaders } from './pageHeaders';
+import { adminPageHeaders, fallbackPageHeaders, HSTS_VALUE, hstsOn, publicBaseUrl, waitlistPageHeaders } from './pageHeaders';
+import { HEALTH_SECRET_HEADER, healthDetailAllowed } from './health';
 import { createSecurityCounters, useSecurityCounters } from './securityCounters';
 
 export interface AppHandlers {
@@ -130,6 +131,8 @@ export interface BuildServerOptions {
     ticker?: TickerStatus | null;
     /** Which bank providers are configured (booleans only). */
     bank?: { truelayer: boolean; mono: boolean };
+    /** Hardening D7: the in-process counters, shown only on the detailed view (HEALTH_SECRET). */
+    counters?: () => Record<string, number>;
   };
   /** Longest a messaging webhook waits for the brain before answering (Twilio and LoopMessage give up at 15s). */
   webhookWaitMs?: number;
@@ -439,7 +442,9 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   const waitlist = o.waitlist ?? createWaitlist({ file: join(dirname(webDir), 'data', 'waitlist.json'), onWarn: log });
   // Behind a tunnel or proxy every request comes from one address; TRUST_PROXY=<hops> makes the rate limits use the address the
   // last trusted proxy saw (server/proxy.ts). Never the left-most X-Forwarded-For: the caller writes that one. Off by default.
-  const app = fastify({ logger: false, bodyLimit: 256 * 1024, trustProxy: trustProxyFn(env.TRUST_PROXY) });
+  // Hardening D2 (live probe 8.1): a token far longer than any real one reaches its route (which answers the one dead-link page) instead of
+  // the framework's own 414. Node's header limit (16 KB) still caps the whole request line.
+  const app = fastify({ logger: false, bodyLimit: 256 * 1024, trustProxy: trustProxyFn(env.TRUST_PROXY), maxParamLength: 16 * 1024 });
 
   await app.register(formbody);
   // Security run S5.3 (always on; brief rule 2 names it): every HTML page carries the shared header set (server/pageHeaders.ts). A route
@@ -459,6 +464,8 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     }
   };
   app.addHook('onSend', async (req, reply, payload) => {
+    // Hardening D2 (live probe 8.1): HSTS on EVERY answer from an https server (JSON 404s and redirects included), not only HTML pages.
+    if (hstsOn(pagesBase) && reply.getHeader('strict-transport-security') === undefined) reply.header('Strict-Transport-Security', HSTS_VALUE);
     if (!/^text\/html\b/i.test(String(reply.getHeader('content-type') ?? ''))) {
       // Security audit (HTTP edge; always on, never a body): every answer that is not HTML (JSON, TwiML, a redirect) is never cached and
       // never sniffed as something else. Some carry a person's data or a token: the admin API, the place in line for a session id, a
@@ -537,10 +544,11 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     return { now: now.toISOString(), today: toIsoDay(now), quiet: isQuietHours(now) };
   };
 
-  // Public: flags, a version, an uptime and ages, nothing about anyone (src/server/health.ts). It reads settings and asks the store one
-  // cheap question; it never calls a provider.
+  // Public: ok, status and version only (hardening D2, SRV-9). The detail (uptime, which providers are set up, the ticker, the counters)
+  // only with the HEALTH_SECRET header (server/health.ts healthDetailAllowed); unset, the detail is never served. It reads settings and
+  // asks the store one cheap question; it never calls a provider. 503 when the store or the ticker is unhealthy, either way.
   const startedAt = now();
-  app.get('/api/health', async (_req, reply) => {
+  app.get('/api/health', async (req, reply) => {
     let storeOk = false;
     try { storeOk = store.ping ? store.ping() === true : true; } catch { storeOk = false; }
     const h = buildHealth({
@@ -549,8 +557,10 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       whatsapp: twilioConfig(env) !== null, imessage: loopConfig(env) !== null, llm: o.llm === true,
       stripe: stripeConfig(env) !== null, truelayer: o.health?.bank?.truelayer === true, mono: o.health?.bank?.mono === true,
     });
-    // S5.4 (SECURITY_WATCH_ENABLED=1 only): plain counts for the hour, nothing about a person. Unset: the answer is exactly as before.
-    return reply.code(h.ok ? 200 : 503).send(watch.on ? { ...h, security: watch.counts() } : h);
+    if (!healthDetailAllowed(env, req.headers[HEALTH_SECRET_HEADER])) return reply.code(h.ok ? 200 : 503).send({ ok: h.ok, status: h.status, version: h.version });
+    // S5.4 (SECURITY_WATCH_ENABLED=1 only): plain counts for the hour, nothing about a person.
+    const counters = o.health?.counters?.();
+    return reply.code(h.ok ? 200 : 503).send({ ...h, ...(watch.on ? { security: watch.counts() } : {}), ...(counters ? { counters } : {}) });
   });
 
   // ---- paid waitlist (Stripe Checkout) ---------------------------------------
@@ -966,6 +976,10 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       return { ok: true };
     }
     if (ev.type === 'ignore') return { ok: true };
+    // Hardening D2 (SRV-2): LoopMessage puts a message_id on every inbound text; one without it is not LoopMessage's and could dodge the
+    // replay guard, so it is answered 200 and nothing else (a 4xx would only make a real sender retry). LoopMessage's webhook carries no
+    // send time, so there is no age check to make here.
+    if (!ev.messageId) { log('imessage inbound refused: no message id'); return { ok: true }; }
     // Not on the allow-list: ignored. With `*`, a number not let in gets at most the one line (inbound.ts admitInbound).
     const door = admitInbound({ env, store, now: clock.now(), app: 'imessage', phone: ev.phone, text: ev.text });
     if (door === 'ignore') return { ok: true };

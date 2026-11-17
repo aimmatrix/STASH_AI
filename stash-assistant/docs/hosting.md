@@ -17,7 +17,7 @@ Before deployment, run `docker build -t stash-assistant:readiness .` and `node s
 
 Names and meanings are in `.env.example`. Set them in the service's Variables tab, never in a file in git.
 
-- **Always:** `STORE_KEY`, `BANK_TOKEN_KEY`, `ANALYTICS_KEY`, `PUBLIC_BASE_URL`, `TRUST_PROXY`, `RAILWAY_RUN_UID`.
+- **Always:** `STORE_KEY`, `BANK_TOKEN_KEY`, `ANALYTICS_KEY`, `PUBLIC_BASE_URL`, `TRUST_PROXY`, `RAILWAY_RUN_UID`, `HEALTH_SECRET`.
 - **Sign-up and launch:** `SIGNUP_ALLOWED_ORIGINS`, `SIGNUP_PAGE_URL`, `WAITLIST_PAGE_URL`, `ALLOWED_WHATSAPP_NUMBERS`, `ALLOWED_IMESSAGE_NUMBERS`, `LAUNCH_DATE`, `WAITLIST_MODE`.
 - **Providers you use:** `TWILIO_*`, `WA_TEMPLATE_*`, `LOOPMESSAGE_*`, `TRUELAYER_*`, `MONO_SECRET_KEY`, `STRIPE_*`, and a model key if wanted.
 - **Do not set:** `SIMULATOR`, `ADMIN_SECRET`, `HOST`, `CLOCK_MODE`, `PORT`, `DATA_DB`, `GIT_SHA`. The image sets `HOST=0.0.0.0`, `CLOCK_MODE=real` and the commit; Railway provides `PORT`.
@@ -26,6 +26,7 @@ Values that are the same for everyone:
 
 - `PUBLIC_BASE_URL=https://assistant.stashai.co.uk` (no trailing slash; Twilio signatures and every link use it).
 - `SIGNUP_ALLOWED_ORIGINS=https://stashai.co.uk` (the marketing site, where the sign-up page `/start` lives; add `https://www.stashai.co.uk` too if the site also answers there).
+- `HEALTH_SECRET`: 24 random bytes (`openssl rand -hex 24`), kept with your other keys. The public `GET /api/health` answers only `ok`, `status` and `version` (and 503 when the database or the scheduler is unhealthy); the detail (uptime, which providers are set up, the scheduler, the counters, and with `SECURITY_WATCH_ENABLED=1` the security counts) is served only when the request carries the header `X-Health-Secret: <value>`. Unset, or shorter than 16 characters, the detail is never served. Railway's deploy check needs only the status code.
 - `RAILWAY_RUN_UID=0`. Railway mounts a volume owned by root, and the image runs as the non-root user `node`. With this set the container starts as root, hands `/app/data` to `node` and drops to `node` before the server starts. Without it the server stops with a line that says so.
 - `TRUST_PROXY=2` **(not verified)**. Railway's edge throws away any `X-Forwarded-For` a caller sends and writes its own: the caller first, then sometimes one Railway address. `2` finds the caller in both shapes. Railway says the number of entries is not fixed and recommends its `X-Real-IP` header, which this server does not read yet. Section 4 has a two-minute check.
 
@@ -40,7 +41,7 @@ Keep a copy of `STORE_KEY` and `BANK_TOKEN_KEY` somewhere safe outside Railway. 
 
 ## 4. Check it is healthy
 
-- `curl https://assistant.stashai.co.uk/api/health` shows `"status":"ok"`, `"clock":"real"` and the commit as `version`.
+- `curl https://assistant.stashai.co.uk/api/health` shows `"status":"ok"` and the commit as `version`. The detail: `curl -H "X-Health-Secret: $HEALTH_SECRET" https://assistant.stashai.co.uk/api/health` also shows `"clock":"real"`, the scheduler's last tick and the counters.
 - A missing Railway volume stops startup; the deploy log must have no `Stash did not start` line and says "Simulator and control panel: off".
 - `TRUST_PROXY`: run this once. It sends 11 empty sign-ups, which create nothing: `for i in $(seq 11); do curl -s -o /dev/null -w '%{http_code} ' -X POST https://assistant.stashai.co.uk/api/signup -H 'content-type: application/json' -d '{}'; done`. It should print `400` ten times, then `429`. Then sign up on the page from a phone on mobile data (Wi-Fi off). If the phone is told "too many tries", every caller looks the same to the server: raise `TRUST_PROXY` by one and try again. (The limit clears after an hour, or at a redeploy.)
 - Railway calls the health check only while deploying, not afterwards. Put an uptime monitor on the health address.

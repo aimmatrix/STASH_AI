@@ -23,9 +23,10 @@ import { errorName } from '../log';
 import { cleanToken } from '../brain/identity';
 import { createRateLimiter } from './rateLimit';
 import { splitPageHeaders } from './pageHeaders';
+import { sendDeadLink } from './deadLink';
 import { securityCounters } from './securityCounters';
 import { findSplitByToken, markClaimed, personByRef } from '../split/token';
-import { buildSplitView, renderSplitBusy, renderSplitGone, renderSplitList, renderSplitPerson, renderSplitRefused } from '../split/page';
+import { buildSplitView, renderSplitBusy, renderSplitList, renderSplitPerson, renderSplitRefused } from '../split/page';
 
 const MINUTE = 60 * 1000;
 /** Request-page hits (views and taps together) from one address. A person opening the page and tapping "I've paid" uses about four. */
@@ -90,7 +91,7 @@ export function registerSplitRoutes(app: FastifyInstance, o: SplitRoutesOptions)
   const headers: Record<string, string> = { 'Content-Type': 'text/html; charset=utf-8', ...splitPageHeaders(o.baseUrl) };
   const gone = (reply: FastifyReply, ip: string) => {
     securityCounters().deadToken(ip); // S5.4: counted in memory per address, never logged with the address or the token
-    return send(reply, 404, renderSplitGone(), headers);
+    return sendDeadLink(reply, o.baseUrl); // hardening D2: the one dead-link page every token route shares
   };
 
   /** The live split and the one person (when a ref is given), or nothing. */
