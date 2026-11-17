@@ -20,6 +20,7 @@ import { saysOwnMove } from '../bank/own';
 import { formatExact, formatMoney } from '../money';
 import { addDays, diffDays, formatDayShort } from '../clock';
 import { obligationTxnIds } from '../engine/analyse';
+import { isRefundCredit, spendEffect } from '../engine/filters';
 import { isPersonToPerson, looksLikePerson, merchantName } from '../engine/normalise';
 import { dayWords } from './context';
 import * as listCopy from '../copy/spendList';
@@ -155,22 +156,48 @@ export function isOwnMove(t: Txn): boolean {
 }
 
 /**
- * Conversation push (17 Nov 2026, tester D): money out that counts as spending between two days (both included), by category, the way
- * moneyFacts counts it (a bill under Housing for rent, else its own category or Bills). Shared with brain/askAnswers.ts so a code answer
- * and the model's facts give the same figure for the same period. Reads only.
+ * Conversation push (17 Nov 2026, tester D): money out that counts as spending between two days (both included), by category. Shared
+ * with brain/askAnswers.ts so a code answer and the model's facts give the same figure for the same period. Reads only.
+ * Review fix 1 (finding 5): EVERYDAY spending is the engine's own (engine/filters.ts spendEffect, as engine/day.ts and the week use it):
+ * a matched refund takes off the kind it was bought under, the day it lands; own moves, savings and a card's own payments (engine/moves.ts
+ * reads them as own moves) are not spending; the sandbox copies are gone from the record before this runs (router.ts). `everyday` is
+ * exactly the engine's figure for the range (engine/day.ts spentBetween), so "this week" here is the week reply's figure. Bills (the
+ * engine's obligation payments, under Housing for rent, else their own kind or Bills) are added on top, as the bills they are.
+ * `txns`: the payments out counted (bills included, refunds not), for the biggest payments.
  */
-export function spendingBetween(state: UserState, snap: Snapshot, from: IsoDay, to: IsoDay): { byCat: Map<Category, number>; txns: Txn[]; total: number; everyday: number } {
+export function spendingBetween(state: UserState, snap: Snapshot, from: IsoDay, to: IsoDay): { byCat: Map<Category, number>; everydayByCat: Map<Category, number>; txns: Txn[]; total: number; everyday: number } {
   const a = snap.analysis;
   const billIds = obligationTxnIds(a);
-  const txns = (a.txns.length > 0 ? a.txns : state.txns).filter((t) => isSpend(t) && t.date >= from && t.date <= to);
+  const all = a.txns.length > 0 ? a.txns : state.txns;
+  const byId = new Map(all.map((t) => [t.id, t]));
+  const inRange = all.filter((t) => t.date >= from && t.date <= to);
   const byCat = new Map<Category, number>();
-  for (const t of txns) {
-    const cat: Category = billIds.has(t.id) ? (t.category === 'Housing' ? 'Housing' : t.category ?? 'Bills') : (t.category ?? 'Other');
-    byCat.set(cat, (byCat.get(cat) ?? 0) - t.amount);
+  const everydayByCat = new Map<Category, number>();
+  const txns: Txn[] = [];
+  let everyday = 0;
+  let bills = 0;
+  for (const t of inRange) {
+    if (billIds.has(t.id)) {
+      if (t.amount >= 0 || t.type === 'transfer_own' || t.category === 'Savings') continue;
+      const cat: Category = t.category === 'Housing' ? 'Housing' : t.category ?? 'Bills';
+      byCat.set(cat, (byCat.get(cat) ?? 0) - t.amount);
+      bills -= t.amount;
+      txns.push(t);
+      continue;
+    }
+    const effect = spendEffect(t, billIds);
+    if (effect === 0) continue;
+    // (A refund takes off the kind its purchase was bought under: the engine matched it, engine/refunds.ts.)
+    const cat: Category = (effect < 0 && t.refundOf ? byId.get(t.refundOf)?.category : undefined) ?? t.category ?? 'Other';
+    byCat.set(cat, (byCat.get(cat) ?? 0) + effect);
+    everydayByCat.set(cat, (everydayByCat.get(cat) ?? 0) + effect);
+    everyday += effect;
+    if (effect > 0) txns.push(t);
   }
-  const total = [...byCat.values()].reduce((s, v) => s + v, 0);
-  const everyday = txns.filter((t) => !billIds.has(t.id)).reduce((s, t) => s - t.amount, 0);
-  return { byCat, txns, total, everyday };
+  // (A refund can leave a kind below nothing in a range: that kind counts as nothing, never as negative spending, as the week's review.)
+  for (const m of [byCat, everydayByCat]) for (const [c, v] of m) if (v <= 0) m.delete(c);
+  everyday = Math.max(0, everyday);
+  return { byCat, everydayByCat, txns, total: everyday + bills, everyday };
 }
 
 /** Each bill's due days from today to `horizon` (monthly ones on their day of the month), soonest first. Reads only. */
@@ -204,11 +231,12 @@ export function nextPayOf(snap: Snapshot): { label: string; on: IsoDay; amount: 
 
 /**
  * Money in between two days: payments in that are not their own money moved between their accounts and not into savings. Reads only.
- * (A refund is money in too; the engine has no surer split, so the prompt calls it "money in", never "pay".)
+ * (A refund matched to its purchase is not: it lowers spending instead. Any other money in is, so the prompt says "money in", never "pay".)
  */
 export function moneyInBetween(state: UserState, snap: Snapshot, from: IsoDay, to: IsoDay): number {
   const txns = snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns;
-  return txns.filter((t) => t.amount > 0 && t.date >= from && t.date <= to && t.type !== 'transfer_own' && t.category !== 'Savings').reduce((s, t) => s + t.amount, 0);
+  // (Review fix 1, finding 5: a refund matched to a purchase already takes that purchase off spending, so it is never money in as well.)
+  return txns.filter((t) => t.amount > 0 && t.date >= from && t.date <= to && t.type !== 'transfer_own' && t.category !== 'Savings' && !isRefundCredit(t)).reduce((s, t) => s + t.amount, 0);
 }
 
 /** Whole weeks from `today` to `day` (rounded, never below 0): the same count moneyFacts gives a goal. */
@@ -278,15 +306,12 @@ export function moneyFacts(state: UserState, snap: Snapshot, o: { ask?: string }
   ];
   const spending: Record<string, unknown> = {};
   for (const [name, from, to] of periods) {
-    const inRange = txns.filter((t) => isSpend(t) && t.date >= from && t.date <= to);
-    const byCat = new Map<Category, number>();
-    for (const t of inRange) {
-      const cat: Category = billIds.has(t.id) ? (t.category === 'Housing' ? 'Housing' : t.category ?? 'Bills') : (t.category ?? 'Other');
-      byCat.set(cat, (byCat.get(cat) ?? 0) - t.amount);
-    }
-    const total = [...byCat.values()].reduce((s, v) => s + v, 0);
-    const everyday = inRange.filter((t) => !billIds.has(t.id)).reduce((s, t) => s - t.amount, 0);
-    const top = inRange.filter((t) => !billIds.has(t.id)).sort((x, y) => x.amount - y.amount).slice(0, 3).map((t) => ({
+    // (Review fix 1, finding 5: the same count as the code answers, spendingBetween: net of matched refunds, as the engine.)
+    const sp = spendingBetween(state, snap, from, to);
+    const byCat = sp.byCat;
+    const total = sp.total;
+    const everyday = sp.everyday;
+    const top = sp.txns.filter((t) => !billIds.has(t.id)).sort((x, y) => x.amount - y.amount).slice(0, 3).map((t) => ({
       what: merchantName(t), amount: fig(t.amount, 'spent'), on: day(t.date),
     }));
     spending[name] = {
@@ -338,7 +363,7 @@ export function moneyFacts(state: UserState, snap: Snapshot, o: { ask?: string }
     goalsSetAsidePerWeek: fig(plan.goalsWeekly, 'saved'), smallCushion: fig(plan.buffer, 'amount'), weeklyAmount: fig(plan.budget, 'amount'),
     sum: 'weeklyAmount = moneyInPerWeek - billsSetAsidePerWeek - goalsSetAsidePerWeek - smallCushion',
   };
-  const spendBetween = (from: IsoDay, to: IsoDay, everyday: boolean) => txns.filter((t) => isSpend(t) && t.date >= from && t.date <= to && (!everyday || !billIds.has(t.id))).reduce((sum, t) => sum - t.amount, 0);
+  const spendBetween = (from: IsoDay, to: IsoDay, everyday: boolean) => { const sp = spendingBetween(state, snap, from, to); return everyday ? sp.everyday : sp.total; };
   const daysIn = Math.round((Date.parse(today) - Date.parse(monthStart(today))) / 86_400_000);
   const lastSame = addDays(prevMonthStart(today), daysIn);
   const lastMonthEnd = addDays(monthStart(today), -1);
@@ -358,7 +383,7 @@ export function moneyFacts(state: UserState, snap: Snapshot, o: { ask?: string }
     thisMonthSoFarVsSameDaysLastMonth: cmp(spendBetween(monthStart(today), today, false), spendBetween(prevMonthStart(today), lastTo, false)),
     everydayThisMonthSoFarVsSameDaysLastMonth: cmp(spendBetween(monthStart(today), today, true), spendBetween(prevMonthStart(today), lastTo, true)),
     byCategoryThisMonthSoFarVsSameDaysLastMonth: Object.fromEntries(SPEND_CATS.map((cat) => {
-      const sumCat = (from: IsoDay, to: IsoDay) => txns.filter((t) => isSpend(t) && !billIds.has(t.id) && (t.category ?? 'Other') === cat && t.date >= from && t.date <= to).reduce((x, t) => x - t.amount, 0);
+      const sumCat = (from: IsoDay, to: IsoDay) => spendingBetween(state, snap, from, to).everydayByCat.get(cat) ?? 0; // (review fix 1: net of refunds)
       const now = sumCat(monthStart(today), today); const before = sumCat(prevMonthStart(today), lastTo);
       if (now !== 0 || before !== 0) rawCompare.monthByCat[cat] = [now, before];
       const wNow = sumCat(plan.weekStart, today); const wBefore = sumCat(addDays(plan.weekStart, -7), addDays(plan.weekStart, -7 + weekDays));

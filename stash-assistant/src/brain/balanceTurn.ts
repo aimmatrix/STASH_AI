@@ -151,6 +151,15 @@ function whenRead(at: Date, now: Date, tz: string): string {
   return day === toLocalIsoDay(now, tz) ? time : `${time} ${formatDayShort(day)}`;
 }
 
+/**
+ * Review fix 1 (finding 3): when the bank last gave the balances, said exactly as the accounts reply says it ("5:50pm", "9:14am Fri 14
+ * Nov"), for another reply that states a balance (brain/askAnswers.ts accountCompareReply). Undefined when no bank says.
+ */
+export function balancesAsOf(state: UserState, now: Date): string | undefined {
+  const at = balancesOf(state).oldestAt;
+  return at ? whenRead(new Date(at), now, timeZoneFor(state.profile)) : undefined;
+}
+
 /** The reply as one text (the bubbles of a long list joined), or null. Kept for callers and tests; the router sends accountsReply's bubbles. */
 export function balanceTurn(state: UserState, raw: string, o: { now: Date }): string | null {
   return accountsReply(state, raw, o)?.join('\n\n') ?? null;

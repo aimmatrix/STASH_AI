@@ -24,6 +24,8 @@ const pence = (p: number): string => {
   return /[.]\d{2}$/.test(whole) || /₦/.test(whole) ? whole : `${whole}.00`;
 };
 const exactAmount = (l: BalanceLine): string => (l.own ? pence(l.balance) : `${l.currency} ${(Math.abs(l.balance) / 100).toFixed(2)}`);
+/** An account's balance as the accounts list says it (own currency to the penny, another as "USD 1000.00"), no sign. Review fix 1 (finding 3). */
+export const accountAmount = (l: Pick<BalanceLine, 'balance' | 'own' | 'currency'>): string => exactAmount(l as BalanceLine);
 
 // Review fix (17 Nov 2026, finding 8a). The sign convention, from the bank code: a card's balance is stored NEGATIVE when owed
 // (bank/truelayer.ts and bank/plaid.ts plaidBalance turn the provider's positive "owed" figure into a negative one), so a POSITIVE

@@ -107,8 +107,8 @@ import { privateQuestion } from '../copy/security';
 import { asParagraphs, billsMonthReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { accountsAsk, accountsReply } from './balanceTurn';
-import { correctionShape, followUpShape, goalsNamedIn, plainForCode, questionShape, rulesOwnQuestion } from './askRead';
-import { accountCompareReply, codeAnswer, gotLead } from './askAnswers';
+import { correctionShape, correctsLast, followUpShape, goalsNamedIn, plainForCode, questionShape, rulesOwnQuestion } from './askRead';
+import { accountCompareReply, codeAnswer, gotLead, type CodeReply } from './askAnswers';
 import * as askCopy from '../copy/ask';
 import { sandboxTransfersTurn } from './sandboxTransfers';
 import { describeOwe, oweTurn, undoOwe } from './oweTurn';
@@ -222,7 +222,7 @@ interface Ctx {
    * asked for, or it is not a money question. Dispatch then never asks the classifier again for a 'command' or 'facts' read.
    */
   questionRead?: 'command' | 'facts' | 'other';
-  /** Conversation push: this text is a follow-up or a correction: a first message word for word the same as Stash's last one is not sent. */
+  /** Conversation push: this text is a follow-up or a correction: a MODEL answer word for word the same as Stash's last one is not sent (openAnswer). */
   noRepeat?: boolean;
   /** Conversation push: the open answer was already tried for this text this turn (never asked twice for one text). */
   openTried?: string;
@@ -632,10 +632,8 @@ async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOption
     text = lock === 'question' ? revealLine(c.deps, c.state, text, privateQuestion) : revealLine(c.deps, c.state, text);
     kind = lock === 'question' ? 'question' : 'reply';
   }
-  // Conversation push (tester D: "no, this month" got the same weekly answer again): to a follow-up or a correction, the turn's first
-  // message is never Stash's last message again word for word; it says plainly there is nothing more to add.
-  // (Only an answer with a figure: "I'm not sure what you mean" said twice is not "nothing has changed".)
-  if (c.noRepeat && c.sent.length === 0 && kind === 'reply' && /[£₦$€]\s?\d/.test(text) && sameAsLastSent(c.state, text)) text = askCopy.NOTHING_MORE;
+  // (Review fix 1, finding 11: the "nothing more to add" rule is for a MODEL's answer only, openAnswer. A fixed or code answer always goes,
+  // however alike: "what can I spend today" asked twice gets its figure twice.)
   // Run 8, question 128: the photo line rides on the first message of the turn (never a message of its own beside a reply).
   const note = c.photoNote;
   if (note) c.photoNote = undefined;
@@ -1162,6 +1160,20 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // own, the usual routing. The next question waits its turn. Only for yes/no questions: a "yes"
   // to "what is this payment?" would just be asked again.
   const pending = open;
+  // Review fix 1 (finding 6): "no where did my money go last week" with "Has the price gone up?" open: the "no" is applied exactly as
+  // before (it answers the question), then the rest, a question a code answer takes, is answered as its own message. Before, the code
+  // answer took the whole text and the "no" was lost with the question left open.
+  if (!state.flow && pending && YES_NO_KINDS.has(pending.kind) && !c.images) {
+    const lead = splitLeadingReply(raw);
+    if (lead && !correctsLast(raw) && codeFits(c, lead.rest, refresh(state, c.now))) {
+      c.holdNextQuestion = true;
+      await answerOrStray(c, { type: lead.reply });
+      c.holdNextQuestion = false;
+      const after = refresh(state, c.now);
+      if (await askedAnswerTurn(c, lead.rest, parseRules(lead.rest, { today: after.today }), after)) return;
+      return;
+    }
+  }
   const split = !state.flow && pending && YES_NO_KINDS.has(pending.kind) && rr.intent.type !== 'confirm' && rr.intent.type !== 'decline'
     ? splitLeadingReply(raw) : null;
   if (split) {
@@ -1228,10 +1240,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
   //     the rules' own: answered by code with no model call. A follow-up, a correction or anything looser is read by the model first.
   if ((followUpShape(raw) && normaliseText(raw).split(' ').length >= 2) || correctionShape(raw)) c.noRepeat = true;
   const plainAsk = !c.images && plainForCode(raw);
-  if (plainAsk && (await askedAnswerTurn(c, raw, snap))) return;
+  if (plainAsk && (await askedAnswerTurn(c, raw, rr, snap, { waiting: !!waiting || !!open }))) return;
   if (!c.images && (await questionTurn(c, raw, rr, snap, !!waiting || !!open))) return;
   // (After the model: whatever it gave was not usable, so the code's own judgement of "is that bad?" may answer too.)
-  if (!c.images && !plainAsk && (await askedAnswerTurn(c, raw, snap, { modelTried: !!c.classified || c.openTried === raw }))) return;
+  if (!c.images && !plainAsk && (await askedAnswerTurn(c, raw, rr, snap, { modelTried: !!c.classified || c.openTried === raw, waiting: !!waiting || !!open }))) return;
 
   // 4-balance. BALANCE_ENABLED=1 only: "what's my balance", "how much is in my account", a bare "balance" get each linked account's
   //     balance as the bank last gave it (bank/balances.ts), from stored figures, no model. A sentence with a figure ("my balance is
@@ -1868,19 +1880,8 @@ const QUESTION_HANDS_OFF = new Set<Intent['type']>(['log_spend', 'goal_add_money
 async function questionTurn(c: Ctx, raw: string, rr: Rules, snap: Snapshot, waiting: boolean): Promise<boolean> {
   const { deps, state } = c;
   if (c.rewritten || !deps.llm || c.askedBack || c.screened) return false;
-  const correction = correctionShape(raw);
-  if (!questionShape(raw) && !followUpShape(raw) && !correction) return false;
-  if (/\d/.test(raw) || hasBankDetails(raw) || isSplitTalk(raw) || isAdviceAsk(raw) || deflection(raw) !== null || offMoney(raw) !== null) return false;
-  if (rr.notSpend || rr.unsure) return false;
-  // (A bare "no" or "yes" with nothing open is the rules' to read; "no, this month" with nothing open is a correction.)
-  if (QUESTION_HANDS_OFF.has(rr.intent.type) && rr.confidence >= ACT_ABOVE && !(correction && !waiting && !state.flow && (rr.intent.type === 'decline' || rr.intent.type === 'confirm'))) return false;
-  if (state.flow) return false;
-  const topic = detectTopic(raw);
-  if (topic && topic.kind !== 'open') return false;
-  if (openChatOn() && transferReply(raw, state, snap)) return false;
-  if (readStylePref(raw, styleOf(state)) !== null || recapAsked(raw) || goalCancelAsked(raw)) return false;
-  if (topicOn() && !topicHandsOff(raw, state.topic, snap.today, costJustAsked(c))
-    && (readOpening(raw, snap.today) || (state.topic && (topicLive(state.topic, c.now) || pointsAt(raw, state.topic, false))))) return false;
+  if (!questionShape(raw) && !followUpShape(raw) && !correctionShape(raw)) return false;
+  if (/\d/.test(raw) || askHandsOff(c, raw, rr, snap, waiting)) return false;
   const handler = accountsAsk(raw) ? 'accounts' : readPlanSentence(raw)?.kind === 'status' ? 'plan' : undefined;
   if (rulesOwnQuestion(raw, rr.confidence >= RULES_SURE ? rr.intent.type : 'unknown', handler ? { handler } : {})) return false;
 
@@ -1906,6 +1907,34 @@ async function questionTurn(c: Ctx, raw: string, rr: Rules, snap: Snapshot, wait
   return false;
 }
 
+/**
+ * Review fix 1 (findings 6 and 7): THE never-read list, the same for the model's question read (questionTurn) and the code answers
+ * (askedAnswerTurn), so neither runs first on a text that is not theirs: bank details, split talk, an advice ask or a fixed refusal, a
+ * text the rules read as unsure or as not a spend, a change or an answer to an open question read surely (QUESTION_HANDS_OFF; a bare
+ * "no, this month" correction with nothing open is still a question), a yes or no leading the text while a question is open or waiting
+ * (step 2 applies it first, then answers the rest), a flow, an afford or advice topic, a move of money, a style change, a recap, a goal
+ * cancel, a subject being talked over.
+ */
+function askHandsOff(c: Ctx, raw: string, rr: Rules, snap: Snapshot, waiting: boolean): boolean {
+  const { state } = c;
+  const correction = correctionShape(raw);
+  if (hasBankDetails(raw) || isSplitTalk(raw) || isAdviceAsk(raw) || deflection(raw) !== null || offMoney(raw) !== null) return true;
+  if (rr.notSpend || rr.unsure) return true;
+  // (A bare "no" or "yes" with nothing open is the rules' to read; "no, this month" with nothing open is a correction.)
+  // ("no i meant the italy holiday goal" while a set-up question waits: a correction of Stash's last answer, never that question's answer.)
+  const corrects = correctsLast(raw) && (rr.intent.type === 'answer' || rr.intent.type === 'decline' || rr.intent.type === 'confirm');
+  if (QUESTION_HANDS_OFF.has(rr.intent.type) && rr.confidence >= ACT_ABOVE && !corrects && !(correction && !waiting && !state.flow && (rr.intent.type === 'decline' || rr.intent.type === 'confirm'))) return true;
+  if (waiting && leadsWithYesNo(raw) && !correctsLast(raw)) return true;
+  if (state.flow) return true;
+  const topic = detectTopic(raw);
+  if (topic && topic.kind !== 'open') return true;
+  if (openChatOn() && transferReply(raw, state, snap)) return true;
+  if (readStylePref(raw, styleOf(state)) !== null || recapAsked(raw) || goalCancelAsked(raw)) return true;
+  if (topicOn() && !topicHandsOff(raw, state.topic, snap.today, costJustAsked(c))
+    && (readOpening(raw, snap.today) || (state.topic && (topicLive(state.topic, c.now) || pointsAt(raw, state.topic, false))))) return true;
+  return false;
+}
+
 /** "cancel my holiday goal" and the like: goalCancelTurn's, read before this step; never a question here. */
 function goalCancelAsked(raw: string): boolean {
   return parseGoalCancel(raw) !== null;
@@ -1915,28 +1944,41 @@ function goalCancelAsked(raw: string): boolean {
  * Conversation push: the code answers for what a question names (brain/askAnswers.ts), each leading with exactly what was asked. The
  * catalogue's new sentences land here, and so does a question no model read. Reads only; false when none fits.
  */
-async function askedAnswerTurn(c: Ctx, raw: string, snap: Snapshot, o: { modelTried?: boolean } = {}): Promise<boolean> {
+async function askedAnswerTurn(c: Ctx, raw: string, rr: Rules, snap: Snapshot, o: { modelTried?: boolean; waiting?: boolean } = {}): Promise<boolean> {
   const { state } = c;
-  if (state.flow || hasBankDetails(raw)) return false;
+  // (Review fix 1, findings 6 and 7: the same never-read list as the model's question read, before any code answer.)
+  if (askHandsOff(c, raw, rr, snap, !!o.waiting)) return false;
   const withModel = !!c.deps.llm && !c.screened && !o.modelTried;
   // (The bank is read again on demand, currentSnapshot, only once a code answer fits: never for a text this step does not answer.)
   if (codeAnswer(raw, state, snap, c.now, withModel)) {
     const now = await currentSnapshot(c, snap);
     const code = codeAnswer(raw, state, now, c.now, withModel);
-    if (code) { await say(c, 'reply', code); return true; }
+    if (code) { await sayCode(c, code); return true; }
   }
-  const compared = accountCompareReply(raw, state);
-  if (compared) { await sayLocked(c, 'balance', 'reply', compared); return true; } // (security S4.4: balances are a locked topic)
-  const got = gotLead(raw, snap) ? gotLead(raw, await currentSnapshot(c, snap)) : null;
+  const compared = accountCompareReply(raw, state, c.now);
+  if (compared) { await sayCode(c, compared); return true; } // (security S4.4: balances are a locked topic)
+  const got = gotLead(raw, state, snap) ? gotLead(raw, state, await currentSnapshot(c, snap)) : null;
   if (got) {
-    // (With balances on, what is in the accounts follows, as the accounts reply gives it: a locked topic, security S4.4.)
+    // What is left to spend is open (its own lock only when the balance capped it); what is in the accounts follows exactly as the
+    // accounts reply sends it (step 4-balance): a locked topic, security S4.4 (review fix 1, finding 1: it was sent with plain say()).
+    await sayCode(c, got);
     const bal = accountsReply(state, 'show my accounts', { now: c.now });
-    if (!bal || privateModeOn(state)) { await say(c, 'reply', bal ? `${got}\n\n${bal.join('\n\n')}` : got); return true; }
-    await say(c, 'reply', got);
+    if (!bal) return true;
+    if (privateModeOn(state) || bal.length === 1) { await sayLocked(c, 'balance', 'reply', bal.join('\n\n')); return true; }
     for (const bubble of bal) await sayLocked(c, 'balance', 'reply', bubble);
     return true;
   }
   return false;
+}
+
+/** A code answer would take this text (reads only: nothing is said or changed). */
+function codeFits(c: Ctx, text: string, snap: Snapshot): boolean {
+  return !!codeAnswer(text, c.state, snap, c.now, true) || !!accountCompareReply(text, c.state, c.now) || !!gotLead(text, c.state, snap);
+}
+
+/** A code answer (brain/askAnswers.ts), under its own private-mode lock exactly as the fixed reply for that topic (security S4.4). */
+function sayCode(c: Ctx, code: CodeReply): Promise<void> {
+  return code.lock ? sayLocked(c, code.lock, 'reply', code.text) : say(c, 'reply', code.text);
 }
 
 /** OPEN_CHAT_ENABLED with a model: a shopping request in any wording goes to the ordinary find; anything else gets a guarded answer. */
@@ -2254,9 +2296,10 @@ async function redoLastAnswer(c: Ctx, raw: string, snap: Snapshot): Promise<bool
   // Conversation push: an answer made by code (brain/askAnswers.ts) is short as its first paragraph; at more detail it is already whole.
   const code = codeAnswer(prev.text, state, snap, c.now, true);
   if (code) {
-    const short = code.split(/\n\s*\n/)[0];
-    if (after !== 'short' || short === code) return false;
-    await say(c, 'reply', short);
+    const short = code.text.split(/\n\s*\n/)[0];
+    if (after !== 'short' || short === code.text) return false;
+    // (Under the answer's own lock, review fix 1: the short form of a locked answer is still that topic.)
+    await sayCode(c, { ...code, text: short });
     return true;
   }
   const rr = parseRules(prev.text, { today: snap.today });

@@ -43,6 +43,16 @@ export function correctionShape(raw: string): boolean {
     && t.split(' ').length >= 2;
 }
 
+/**
+ * Review fix 1 (finding 6): a correction of Stash's last ANSWER ("no i meant last week", "no, this month", "actually the other one"), as
+ * opposed to a "no" answering a question followed by a new request ("no where did my money go last week"), whose "no" is the answer.
+ */
+export function correctsLast(raw: string): boolean {
+  const t = normaliseText(String(raw ?? '')).replace(/[?!.,]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return /^(?:(?:no|nah|nope|sorry)\s+)?(?:i (?:meant|mean|was asking|asked)|what i meant|not that|actually)\b/.test(t)
+    || /^(?:no|nah|nope)\s+(?:(?:for|in|about|on) )?(?:this|last|the other|today|yesterday|that one|the (?:\w+ )?one)\b(?:\s+\w+){0,3}$/.test(t);
+}
+
 export function questionShape(raw: string): boolean {
   return QUESTION.test(String(raw ?? '').trim());
 }
@@ -51,18 +61,31 @@ export function questionShape(raw: string): boolean {
 // What a question names
 // ---------------------------------------------------------------------------------------------------------------------------------
 
-export type PeriodKey = 'today' | 'yesterday' | 'this_week' | 'last_week' | 'this_month' | 'last_month' | 'same_days_last_month' | 'before_pay';
+export type PeriodKey = 'today' | 'yesterday' | 'this_week' | 'last_week' | 'this_month' | 'last_month' | 'same_days_last_month' | 'before_pay'
+  | 'last_7_days' | 'last_30_days' | 'typical';
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+
+/**
+ * A typical amount, not a period (review fix 1, finding 9): "what do I spend on food a month", "my monthly spend", "per week", "usually",
+ * "on average". Never "this month": the code has no stated average for it, so it is the model's (or the rules'), never a code answer.
+ * ("my weekly budget / amount" is the week's own amount, a noun, and stays this week.)
+ */
+const TYPICAL = / (?:a|per|each|every) (?:month|week) | monthly | weekly | usually | usual | normally | typically | typical | on average | average | avg /;
+const WEEK_AMOUNT = / weekly (?:budget|amount|allowance|limit) /g;
 
 /** The period a text names, first found; a month by name as { month: 1..12 }. Null when none. */
 export function periodOf(raw: string): { key: PeriodKey } | { month: number } | null {
-  const t = ` ${tidyAsk(raw)} `;
+  const t = ` ${tidyAsk(raw)} `.replace(/ (?:7|seven) days /g, ' 7 days ').replace(/ (?:30|thirty) days /g, ' 30 days ');
   if (/ (?:same days|same time|this point|so far) last month /.test(t)) return { key: 'same_days_last_month' };
   if (/ (?:before|till|until|til|up to) (?:then|payday|pay day|i get paid|i'm paid|my pay|my salary|salary|pay) /.test(t)) return { key: 'before_pay' };
-  if (/ (?:last|previous|past) month /.test(t)) return { key: 'last_month' };
-  if (/ (?:this|the) month | (?:so far )?this month | monthly | a month /.test(t) && !/ last month /.test(t)) return { key: 'this_month' };
-  if (/ (?:last|previous|past) week /.test(t)) return { key: 'last_week' };
-  if (/ (?:this|the) week | weekly /.test(t)) return { key: 'this_week' };
+  // ("in the past week", "the last 7 days": the seven days to today, said as such; never the Monday-to-Sunday week before this one.)
+  if (/ (?:past|last) 7 days | past week /.test(t)) return { key: 'last_7_days' };
+  if (/ (?:past|last) 30 days | past month /.test(t)) return { key: 'last_30_days' };
+  if (TYPICAL.test(t.replace(WEEK_AMOUNT, ' '))) return { key: 'typical' };
+  if (/ (?:last|previous) month /.test(t)) return { key: 'last_month' };
+  if (/ (?:this|the) month | (?:so far )?this month /.test(t) && !/ last month /.test(t)) return { key: 'this_month' };
+  if (/ (?:last|previous) week /.test(t)) return { key: 'last_week' };
+  if (/ (?:this|the) week | weekly (?:budget|amount|allowance|limit) /.test(t)) return { key: 'this_week' };
   if (/ yesterday | yday /.test(t)) return { key: 'yesterday' };
   if (/ today | so far today | tonight /.test(t)) return { key: 'today' };
   for (let i = 0; i < MONTHS.length; i++) if (new RegExp(` (?:in |for |during )?${MONTHS[i]} `).test(t) && !(MONTHS[i] === 'may' && !/ (?:in|for|during) may /.test(t))) return { month: i + 1 };

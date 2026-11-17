@@ -14,6 +14,15 @@ export function nothingSpent(period: string): string {
   return `Nothing spent ${period}.`;
 }
 
+/** Review fix 1 (finding 4): a period that ends before the oldest payment Stash holds. Never "Nothing" or "£0" for days it cannot see. */
+export function notHeld(from: string, period: string): string {
+  return `I only have your payments from ${from}, so I can't tell you about ${period.replace(/^in /, '')}.`;
+}
+/** A period Stash sees only part of: said once beside the figure, which carries "(from …)". */
+export function heldNote(from: string): string {
+  return `I only have your payments from ${from}.`;
+}
+
 export function breakdown(period: string, lines: string[], total: string, top: { what: string; amount: string } | null): string {
   return paragraphs(`Where your money went ${period}:`, bulletLines(lines), `${total} in all.${top ? ` Leaving out bills, the most went on ${top.what} (${top.amount}).` : ''}`);
 }
@@ -42,6 +51,10 @@ export function goalLeft(name: string, toGo: string): string { return bold(`${to
 export function goalSaved(name: string, saved: string, target: string): string { return bold(`${saved} saved for ${name} so far, of ${target}.`); }
 export function goalStatus(name: string, saved: string, target: string, toGo: string): string { return bold(`${name}: ${saved} of ${target} saved, ${toGo} to go.`); }
 export function goalDone(name: string, saved: string, target: string): string { return `${bold(`${name} is done:`)} ${saved} saved of ${target}.`; }
+/** Review fix 1 (finding 10): a paused goal is not being added to, so there is no pace to be on. */
+export function goalPaused(name: string, toGo: string): string { return `${bold(`${name} is paused,`)} so nothing is going in each week. ${toGo} still to save.`; }
+/** A goal whose day has passed: no track left to be on, only what is still to save. */
+export function goalPast(name: string, by: string, toGo: string): string { return `${bold(`${name}'s date, ${by}, has passed.`)} ${toGo} still to save.`; }
 export function goalNoDate(name: string, toGo: string): string { return `${name} has no end date, so there's no track to be on. ${toGo} still to save.`; }
 export function goalOnPace(perWeek: string, by: string): string { return `At ${perWeek} a week you're on track for ${by}.`; }
 export function goalOffPace(perWeek: string, projected: string, need: string | null): string {
@@ -75,12 +88,31 @@ export function judgeOverWeek(over: string): string { return `${bold("It's not g
 export function judgeOverToday(over: string, leftWeek: string): string {
   return `${bold('A bit:')} you're ${over} over today's amount, but you've still got ${leftWeek} left this week.`;
 }
+/** Review fix 1 (finding 8): Stash's last message was not a today or week figure: no verdict about something else. */
+export const CANT_JUDGE = 'I can\'t tell you if that\'s good or bad on its own. I can tell you how today and this week are going: ask "how am I doing this week".';
+export function judgeWeekFine(spent: string, of: string, left: string): string {
+  return `${bold("No, the week's fine:")} ${spent} of ${of} spent, ${left} still left.`;
+}
 export function judgeFine(spentToday: string, leftToday: string, leftWeek: string): string {
   return `${bold("No, you're fine:")} ${spentToday} spent today and ${leftToday} still left for today (${leftWeek} left this week).`;
 }
 
-export function accountCompare(top: string, amount: string, most: boolean, rest: string[], hasCard: boolean): string {
-  return paragraphs(bold(`${top} has the ${most ? 'most' : 'least'}: ${amount}.`), rest.length ? `Then ${rest.join(', ')}.` : null, hasCard ? 'Your card is money owed, so it isn\'t in this.' : null);
+/**
+ * Review fix 1 (finding 3): the accounts in their own currency that hold money, most (or least) first, with when the bank last gave
+ * the figures; an overdrawn one said as overdrawn (for "least", first); another currency named apart in its own; cards left out.
+ */
+export function accountCompare(o: {
+  top: string; amount: string; most: boolean; asOf: string | null; rest: string[]; overdrawn: { name: string; amount: string }[];
+  foreign: string[]; foreignCurrencies: string[]; hasCard: boolean;
+}): string {
+  const when = o.asOf ? ` (as of ${o.asOf})` : '';
+  const over = o.overdrawn.map((x) => `${x.name} is overdrawn by ${x.amount}.`).join(' ');
+  const lead = !o.most && o.overdrawn.length > 0
+    ? `${bold(over)} Of the rest, ${o.top} has the least: ${o.amount}${when}.`
+    : `${bold(`${o.top} has the ${o.most ? 'most' : 'least'}: ${o.amount}${when}.`)}${o.overdrawn.length > 0 ? ` ${over}` : ''}`;
+  return paragraphs(lead, o.rest.length ? `Then ${o.rest.join(', ')}.` : null,
+    o.foreign.length ? `Not counting your ${o.foreignCurrencies.join(' and ')} account${o.foreign.length > 1 ? 's' : ''}: ${o.foreign.join(', ')}.` : null,
+    o.hasCard ? 'Your card is money owed, so it isn\'t in this.' : null);
 }
 
 export function inOutRow(month: string, moneyIn: string, spent: string, over: boolean, soFar = false): string {
