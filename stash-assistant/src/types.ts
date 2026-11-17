@@ -1242,7 +1242,15 @@ export interface StoreMeta {
   waitlist?: Record<string, import('./waitlist/holding').WaitlistEntry>;
   /** Task 9.5: Parallel requests today and the auth/payment pause (src/search/quota.ts). */
   search?: SearchMeta;
+  /**
+   * Hardening B9 (DAT-6): bank consents of people already deleted whose revoke failed, tried again once a day (brain/stop.ts
+   * pendingRevokeTick). The credential only, re-sealed under a fixed label (never the person's id), and its provider: nothing of the person.
+   */
+  pendingRevokes?: PendingRevoke[];
 }
+
+/** Hardening B9: one bank consent still to end at its provider. `since`: the day of the delete; `triedOn`: the last day it was tried. */
+export interface PendingRevoke { id: string; provider: BankProviderId; sealed: string; since: IsoDay; triedOn: IsoDay; tries: number }
 
 export type StoreEvent =
   | { type: 'message'; userId: string; message: OutboundMessage }
@@ -1558,8 +1566,16 @@ export interface SendRecord {
   /** The person's local day it was set up on (the day limit counts these). */
   day: IsoDay;
   at: IsoTime;
-  /** pending: waiting for the bank; sent / not_sent: Plaid said so; unknown: the check ended (or stopped) with no answer either way. */
-  status: 'pending' | 'sent' | 'not_sent' | 'unknown';
+  /**
+   * pending: waiting for the bank; sent / not_sent: Plaid said so; unknown: the check ended (or stopped) with no answer either way.
+   * Hardening B7: creating: recorded BEFORE Plaid was asked to create it (no payment id yet); initiated: the bank accepted it and is
+   * sending it (Plaid's INITIATED, which is not yet "sent").
+   */
+  status: 'pending' | 'sent' | 'not_sent' | 'unknown' | 'creating' | 'initiated';
+  /** Hardening B7 (OPS-11): the request's own reference (also the payment reference given to Plaid): one payment per request. */
+  requestRef?: string;
+  /** Hardening B4: the saved payee it went to (an id, no detail), for the new-payee cap. Absent on records made before. */
+  payeeId?: string;
 }
 
 // (declaration merging: security run S4.1, PASSKEY_ENABLED=1 only; never written with the switch unset)

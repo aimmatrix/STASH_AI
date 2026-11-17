@@ -21,13 +21,16 @@
 // read; REMOVE BANK or DELETE MY DATA). While stopped, REMOVE BANK and its REMOVE answer still work (brain/banksTurn.ts, which needs
 // MULTI_BANK_ENABLED=1: without it the line names only DELETE MY DATA). START reads the missed days silently; after
 // STOPPED_DISCONNECT_DAYS the banks were disconnected, and START's confirmation asks them to link again with the link.
-import type { BankProviderId, Deps, IsoTime, OutboundMessage, SplitBill, UserState } from '../types';
+import { randomUUID } from 'node:crypto';
+import type { BankProviderId, BankSync, Deps, IsoDay, IsoTime, OutboundMessage, PendingRevoke, SplitBill, UserState } from '../types';
 import { removeUser } from './identity';
 import { banksOf, multiBankOn, revokeRecord } from '../bank/banks';
 import { maskUserId } from '../log';
 import { track } from '../analytics';
 import { billingRuns, settleBillingNotes } from '../billing/subscription';
-import { cancellable, cancelNow } from '../billing/provider';
+import { cancellable, cancelNow, deleteCustomerNow } from '../billing/provider';
+import { DELETE_BACKUPS_LINE } from '../copy/privacy';
+import { errorName } from '../log';
 import * as bc from '../copy/billing';
 import { deleteAsk, deleteCancelled, deleteDone, optedBackIn, optedOut, stoppedHelp } from '../copy/replies';
 import * as bk from '../copy/banks';
@@ -35,6 +38,7 @@ import { disconnectStopped, disconnectedByStop, readableBanks, stopBankOn } from
 import { ON_DEMAND_WAIT_MS, syncBank } from '../bank/sync';
 import { banksTurn } from './banksTurn';
 import { relinkUrl } from './linking';
+import { pendingCancelReply } from './sendMoneyTurn';
 
 /** How long after "delete my data" a DELETE still counts. After it the request is gone and a bare DELETE is just a word. */
 export const DELETE_CONFIRM_WINDOW_MS = 10 * 60 * 1000;
@@ -132,6 +136,11 @@ export async function handleOptOut(deps: Deps, state: UserState, raw: string): P
   const done = (): OptOutResult => ({ handled: true, sent });
   const t = plain(raw);
   const now = deps.clock.now();
+
+  // Hardening B5 (UX-6, SEND_MONEY_ENABLED=1 only): "cancel", "don't send it", "stop it" while a payment waits for the person's approval
+  // get the truth (nothing moves unless they approve it at their bank), never the billing reply or the opt-out. A bare "stop" is not one.
+  const pendingLine = pendingCancelReply(state, t, now);
+  if (pendingLine) { sent.push(await deps.send(userId, 'reply', pendingLine)); return done(); }
 
   // 1. STOP, from any state. Pending numbers, mid-link, mid-question, paused, trial, paid, unpaid: all the same.
   if (STOP_RE.test(t)) {
@@ -277,8 +286,12 @@ async function erase(deps: Deps, state: UserState, sent: OutboundMessage[]): Pro
   const bank = await revokeBank(deps, state);
   const billing = await cancelNow(deps, state, 'delete');
   const billingLine = bc.deleteBillingLine(billing);
+  await deleteCustomerNow(deps, state); // hardening B9 (DAT-6): the Stripe customer (email, card) goes too; a failure is an operator line
+  // TODO(hardening B9, DAT-6): Plaid keeps the person's Plaid user (name, phone: /user/create) and each payee's recipient (name, sort
+  // code, account number: /payment_initiation/recipient/create). bank/plaidPayments.ts has no call that removes either, and none is
+  // added here without checking Plaid's API; docs/privacy-additions.md section 6 says so.
   try {
-    sent.push(await deps.send(userId, 'optout', `${deleteDone({ paid: false, bank })}${billingLine ? ` ${billingLine}` : ''}`));
+    sent.push(await deps.send(userId, 'optout', `${deleteDone({ paid: false, bank })}${billingLine ? ` ${billingLine}` : ''} ${DELETE_BACKUPS_LINE}`));
   } catch {
     deps.log?.(`delete confirmation to ${maskUserId(userId)} was not sent`);
   } finally {
@@ -311,7 +324,11 @@ async function revokeBank(deps: Deps, state: UserState): Promise<'none' | 'done'
   // its credential goes with the record, so it must be ended at its provider now or never. With no second bank this is exactly as before.
   if (multiBankOn() || (state.moreBanks?.length ?? 0) > 0) {
     const results: ('none' | 'done' | 'failed')[] = [];
-    for (const b of banksOf(state)) results.push(await revokeRecord(deps, state.profile.userId, b));
+    for (const b of banksOf(state)) {
+      const r = await revokeRecord(deps, state.profile.userId, b);
+      if (r === 'failed') keepForRetry(deps, state.profile.userId, b, now()); // hardening B9 (DAT-6)
+      results.push(r);
+    }
     return results.includes('failed') ? 'failed' : results.includes('done') ? 'done' : 'none';
   }
   const bank = state.bank;
@@ -325,6 +342,65 @@ async function revokeBank(deps: Deps, state: UserState): Promise<'none' | 'done'
   } catch {
     // Never the error text: it could carry a URL. The link may still stand at the bank; the confirmation says so.
     deps.log?.(`bank revoke for ${maskUserId(userId)} did not work`);
+    keepForRetry(deps, userId, bank, now()); // hardening B9 (DAT-6): tried again daily
     return 'failed';
   }
+  function now(): Date { return deps.clock.now(); }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Hardening B9 (DAT-6): a bank revoke that failed at "delete my data" is kept and tried again daily
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** The label pending revokes are sealed under in place of the person's id (which is gone with them). */
+const PENDING_REVOKE_AAD = 'stash-pending-revoke';
+/** At most this many are kept (oldest dropped first, with an operator line). */
+const PENDING_REVOKES_KEPT = 500;
+/** Past this a consent has lapsed at every provider Stash uses (TrueLayer's is 90 days): the entry is dropped with an operator line. */
+const PENDING_REVOKE_DAYS = 90;
+
+const utcDay = (d: Date): IsoDay => d.toISOString().slice(0, 10) as IsoDay;
+
+/**
+ * The person is being deleted and their bank's revoke failed: the credential (opened with their id, sealed again under a fixed label) and
+ * its provider are kept in the store's meta, nothing else of them, so the consent can still be ended later. No vault or a credential that
+ * does not open: nothing can be kept (logged).
+ */
+function keepForRetry(deps: Deps, userId: string, rec: Pick<BankSync, 'provider' | 'credential'>, now: Date): void {
+  if (!rec.credential || !deps.bank?.vault) return;
+  try {
+    const clear = deps.bank.vault.open(rec.credential, userId);
+    const entry: PendingRevoke = { id: randomUUID(), provider: rec.provider, sealed: deps.bank.vault.seal(clear, PENDING_REVOKE_AAD), since: utcDay(now), triedOn: utcDay(now), tries: 1 };
+    const all = [...(deps.store.getMeta().pendingRevokes ?? []), entry];
+    if (all.length > PENDING_REVOKES_KEPT) deps.log?.(`OPERATOR: ${all.length - PENDING_REVOKES_KEPT} bank revoke(s) dropped unretried (list full)`);
+    deps.store.setMeta({ pendingRevokes: all.slice(-PENDING_REVOKES_KEPT) });
+  } catch (err) {
+    deps.log?.(`bank revoke for ${maskUserId(userId)} could not be kept for a retry (${errorName(err)})`);
+  }
+}
+
+/**
+ * Hardening B9 (DAT-6): from the scheduler's tick (scheduler.ts tickAll). Each kept revoke is tried at most once a UTC day; one that works
+ * is dropped, one older than PENDING_REVOKE_DAYS is dropped with an operator line. Never logs the credential or the provider's words.
+ */
+export async function pendingRevokeTick(deps: Deps, now: Date = deps.clock.now()): Promise<void> {
+  const list = deps.store.getMeta().pendingRevokes;
+  if (!list?.length) return;
+  const today = utcDay(now);
+  const keep: PendingRevoke[] = [];
+  for (const e of list) {
+    if (Date.parse(today) - Date.parse(e.since) > PENDING_REVOKE_DAYS * 86_400_000) { deps.log?.(`OPERATOR: a ${e.provider} bank revoke never worked in ${PENDING_REVOKE_DAYS} days and was dropped`); continue; }
+    if (e.triedOn === today) { keep.push(e); continue; }
+    try {
+      const provider = deps.bank?.providers[e.provider];
+      if (!provider?.revoke || !deps.bank) throw new Error('no way to revoke');
+      await provider.revoke(deps.bank.vault.open(e.sealed, PENDING_REVOKE_AAD));
+    } catch {
+      deps.log?.(`kept ${e.provider} bank revoke did not work (try ${e.tries + 1})`);
+      keep.push({ ...e, triedOn: today, tries: e.tries + 1 });
+    }
+  }
+  // Entries added while this ran (a delete meanwhile) are kept as they are.
+  const added = (deps.store.getMeta().pendingRevokes ?? []).filter((x) => !list.some((y) => y.id === x.id));
+  deps.store.setMeta({ pendingRevokes: [...keep, ...added] });
 }

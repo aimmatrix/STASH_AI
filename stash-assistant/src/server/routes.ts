@@ -46,7 +46,7 @@ import { ZodError, z } from 'zod';
 import { isQuietHours, toIsoDay } from '../clock';
 import { errorName } from '../log';
 import { PERSONA_LIST } from '../fixtures/personas';
-import { normaliseEmail, normalisePhone } from '../store/store';
+import { dropTrunkZero, normaliseEmail, normalisePhone } from '../store/store';
 import { TEXT_FIRST_LINE } from '../copy/linking';
 import { betaSignupNote } from '../copy/replies';
 import { displayName } from '../copy/format';
@@ -273,8 +273,8 @@ const signupBody = z.object({
  */
 export function signupPhone(raw: string, country: CountryCode): string {
   const s = raw.trim().replace(/^whatsapp:/i, '').replace(/[\s().-]/g, '');
-  if (s.startsWith('+')) return s;
-  if (s.startsWith('00')) return `+${s.slice(2)}`;
+  if (s.startsWith('+')) return dropTrunkZero(s); // hardening B10 (DAT-10): '+44 (0)7700…' is '+447700…'
+  if (s.startsWith('00')) return dropTrunkZero(`+${s.slice(2)}`);
   // Canada and the US (NORTH_AMERICA_BANKS_ENABLED): ten digits, or eleven starting 1 ('(416) 555-0123', '1 416 555 0123').
   if ((country === 'CA' || country === 'US') && /^1?\d{10}$/.test(s)) return `+1${s.slice(-10)}`;
   if (/^0\d+$/.test(s)) return `+${COUNTRIES[country].dial}${s.slice(1)}`;

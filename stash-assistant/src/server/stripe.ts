@@ -148,6 +148,20 @@ export async function cancelSubscriptionNow(cfg: StripeConfig, subscriptionId: s
 }
 
 /**
+ * Hardening B9 (DAT-6): deletes a customer (DELETE /v1/customers/{id}) after "delete my data". A customer Stripe does not have (404) is
+ * already gone. UNVERIFIED against real Stripe (written from its documentation, like cancelSubscriptionNow).
+ */
+export async function deleteCustomerAtStripe(cfg: StripeConfig, customerId: string, f: Fetch = fetch): Promise<void> {
+  if (!/^[A-Za-z0-9_]{3,100}$/.test(customerId)) throw new StripeError('bad customer id');
+  try {
+    await call<{ deleted?: boolean }>(cfg, f, 'DELETE', `/customers/${encodeURIComponent(customerId)}`);
+  } catch (err) {
+    if (err instanceof StripeError && err.status === 404) return;
+    throw err;
+  }
+}
+
+/**
  * Pauses collection on a subscription (a founder's, for the founder period: billing/founderPause.ts). POST /v1/subscriptions/{id} with
  * `pause_collection[behavior]=void` (invoices made while paused are voided: nothing is charged, nothing is owed later) and, when the end
  * is known, `pause_collection[resumes_at]` (Unix seconds): Stripe then resumes by itself. With no `resumesAtS` the pause has no end until

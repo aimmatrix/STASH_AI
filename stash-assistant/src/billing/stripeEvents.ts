@@ -30,7 +30,7 @@ import { markPaid } from '../brain/trial';
 import { stillThere } from '../brain/stop';
 import { priceForUser, type Price, type PriceEnv } from './price';
 import { subscriptionAccess } from './subscription';
-import { cancelNow } from './provider';
+import { cancelNow, paymentProvider } from './provider';
 import { track } from '../analytics';
 
 export interface StripeEvent { id?: string; type?: string; created?: number; data?: { object?: Record<string, unknown> } }
@@ -137,7 +137,10 @@ export async function applyCheckoutSession(deps: Deps, env: PriceEnv, session: O
     return { outcome: 'applied', state };
   }
   // Another LIVE subscription (a founder's free months are not one: a founder who pays is granted like anyone else).
-  if (have && subscriptionAccess(state.profile, deps.clock.now()).access) return { outcome: 'another subscription is live', state };
+  if (have && subscriptionAccess(state.profile, deps.clock.now()).access) {
+    await secondSubscription(deps, state, subscriptionId); // hardening B8 (DAT-5): never left charging beside the first
+    return { outcome: 'another subscription is live', state };
+  }
   const next: SubscriptionRecord = {
     customerId, subscriptionId, status: session.payment_status === 'paid' ? 'active' : 'trialing', cancelAtPeriodEnd: false, eventAt: created,
     ...(idOf(session.invoice) ? { lastInvoiceId: idOf(session.invoice) } : {}),
@@ -205,7 +208,10 @@ async function onSubscription(deps: Deps, env: PriceEnv, type: string, sub: Obj,
   const have = state.profile.subscription;
   if (have?.customerId && customerId && have.customerId !== customerId) return { outcome: 'two people named', state };
   // Another LIVE subscription (a founder's free months are not one: a founder who pays is granted like anyone else).
-  if (have && subscriptionAccess(state.profile, deps.clock.now()).access) return { outcome: 'another subscription is live', state };
+  if (have && subscriptionAccess(state.profile, deps.clock.now()).access) {
+    if (status === 'active' || status === 'trialing') await secondSubscription(deps, state, id); // hardening B8 (DAT-5)
+    return { outcome: 'another subscription is live', state };
+  }
   if (status !== 'active' && status !== 'trialing') return { outcome: 'not paid', state };
   const price = priceForUser(state.profile, env);
   if (!price) return { outcome: 'no price here', state };
@@ -320,6 +326,31 @@ async function onRefund(deps: Deps, charge: Obj): Promise<{ outcome: Outcome; st
     save(deps, state);
   }
   return { outcome: 'applied', state };
+}
+
+/**
+ * Hardening B8 (DAT-5): a second paid subscription for a person whose first is live (the pay link opened twice and paid twice). Stash
+ * never tracks it, so left alone it would charge every month beside the first. It is cancelled at once and ONE operator line asks the owner
+ * to refund its first payment (a refund is the owner's call; nothing here refunds). When the first is already ending (cancel at period end)
+ * the new one is the person starting again, so it is never cancelled: the operator line asks the owner to check. The log names the
+ * subscription id (the only handle left to find it by) and a masked user, never the customer, an email or a phone.
+ */
+async function secondSubscription(deps: Deps, state: UserState, subscriptionId: string): Promise<void> {
+  const have = state.profile.subscription;
+  const who = maskUserId(state.profile.userId);
+  const safeId = /^[A-Za-z0-9_]{1,80}$/.test(subscriptionId) ? subscriptionId : 'unreadable';
+  if (have?.cancelAtPeriodEnd || have?.subscriptionId === subscriptionId) {
+    deps.log?.(`OPERATOR: a second subscription ${safeId} for ${who} started while the first is ending: check it by hand`);
+    return;
+  }
+  const provider = paymentProvider(deps);
+  if (!provider) { deps.log?.(`billing needs a manual cancel: second subscription, subscription ${safeId}, payments not set up`); return; }
+  try {
+    await provider.cancelSubscription(subscriptionId);
+    deps.log?.(`OPERATOR: a second subscription ${safeId} for ${who} was cancelled; refund its first payment by hand`);
+  } catch (err) {
+    deps.log?.(`billing needs a manual cancel: second subscription, subscription ${safeId}, ${errorName(err)}${stripeWhy(err)}`);
+  }
 }
 
 /** A safe word for the log: only a plain event type is ever printed. */

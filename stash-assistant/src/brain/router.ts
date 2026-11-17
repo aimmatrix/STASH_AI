@@ -66,7 +66,7 @@ import * as splitCopy from '../copy/split';
 import * as splitPaidCopy from '../copy/splitPaid';
 import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
 import { payeeTurn } from './payeeTurn';
-import { sendMoneyTurn } from './sendMoneyTurn';
+import { notMeSendTurn, sendMoneyTurn } from './sendMoneyTurn';
 import { secretTurn } from './secretTurn';
 import { crisisReply } from './crisisTurn';
 import { dormantTurn } from './dormantTurn';
@@ -299,7 +299,9 @@ async function turnFailed(c: Ctx, before: UserState, err: unknown): Promise<void
   if (!live) return;
   try {
     // (The day's model calls stay counted: guardrails B5, brain/modelQuota.ts.)
-    deps.store.put({ ...before, inbox: live.inbox, outbox: live.outbox, ...(live.threadTrimmed ? { threadTrimmed: live.threadTrimmed } : {}), ...(live.modelUse ? { modelUse: live.modelUse } : {}) });
+    // Hardening B7 (OPS-11): payments recorded this turn stay recorded (they may exist at Plaid), so a read-back put back can never
+    // set the same request up twice and the limits still count them.
+    deps.store.put({ ...before, inbox: live.inbox, outbox: live.outbox, ...(live.threadTrimmed ? { threadTrimmed: live.threadTrimmed } : {}), ...(live.modelUse ? { modelUse: live.modelUse } : {}), ...(live.sends ? { sends: live.sends } : {}) });
   } catch (saveErr) {
     deps.log?.(`turn failed: the earlier record could not be put back (${errorName(saveErr)}) for ${maskUserId(userId)}`);
   }
@@ -338,6 +340,7 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   if (await dormantTurn(state, raw, { deps, now: c.now, say: sayIt, removed: () => { c.removed = true; } })) return; // security S4.5 (DORMANT_GUARD=1 only)
   if (await privateTurn(state, raw, { deps, now: c.now, say: sayIt })) return; // security S4.4 (PASSKEY_ENABLED=1 only): release, private mode on/off
   if (await lockTurn(state, raw, { deps, now: c.now, say: sayIt })) return; // security S4.2 / S4.3 (PASSKEY_ENABLED=1 only)
+  if (await notMeSendTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt })) return; // hardening B1: NOT ME, a rule
   if (await dataTurn(state, raw, { deps, now: c.now, say: sayIt })) return; // security S6.1 (DATA_VIEW_ENABLED=1 only): what data, export
   if (await safetyTurn(raw, sayIt)) return; // security S6.2 (SAFETY_ANSWERS_ENABLED=1 only): straight answers about safety
   // Hardening C22 / C16, always on: regulation, data, admin and "are you a robot" get fixed lines, never a model, before any open question.

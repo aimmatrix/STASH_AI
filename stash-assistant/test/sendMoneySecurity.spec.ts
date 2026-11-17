@@ -25,8 +25,12 @@ import { rekeyDatabase } from '../src/store/rekey';
 import { createSqliteStore } from '../src/store/sqlite';
 import { PERSONA_LIST } from '../src/fixtures/personas';
 import { HIDDEN_GENERAL } from '../src/lock/hiddenForm';
-import { NOT_ME_DONE, NOT_ME_DONE_SEND, NOTICE_FACE_ID_ADDED, NOTICE_NEW_PAYEE, NOTICE_NOT_YOU, PAYEE_NAME_LOOKALIKE, SCAM_LINE } from '../src/copy/security';
+import { NOT_ME_DONE, NOT_ME_DONE_SEND, NOTICE_FACE_ID_ADDED, NOTICE_NOT_YOU, PAYEE_NAME_LOOKALIKE, SCAM_LINE } from '../src/copy/security';
 import { foldPayeeName, mixedScript } from '../src/brain/sendMoneyTurn';
+import { newPayeeNotice } from '../src/copy/sendMoney';
+
+/** Hardening B1: the new-payee notice names the payee and goes whatever PASSKEY_ENABLED is (was copy/security.ts NOTICE_NEW_PAYEE). */
+const NOTICE_NEW_PAYEE = newPayeeNotice('Mum');
 import { recentNotice, somethingToCancel } from '../src/lock/notMe';
 import { PASSKEY_TRUST_MS } from '../src/lock/strength';
 import { checkMessage } from '../src/copy/format';
@@ -45,9 +49,11 @@ const LINK_URL = 'https://secure.plaid.com/hl/pay-0001';
 const RECIPIENT = 'recipient-id-sandbox-0001';
 const PLAID_USER = 'usr_sandbox1';
 const ASK_DETAILS = "What's Jay's sort code, account number and the name on their account?";
-const readBack = (amount: string) => `Send ${amount} to Jay Smith (account ending 7729)? Reply YES and I'll send you a link to approve it in your bank.`;
+/** Hardening B3: a NEW payee's read-back shows the sort code and says the name is unchecked; a saved one keeps the short form. */
+const readBack = (amount: string) => `Send ${amount} to Jay Smith (sort code 40-47-84, account ending 7729)? That's the name you gave me; I can't check it with their bank. Reply YES and I'll send you a link to approve it in your bank.`;
+const readBackShort = (amount: string) => `Send ${amount} to Jay Smith (account ending 7729)? Reply YES and I'll send you a link to approve it in your bank.`;
 /** A saved payee read back without a choice: the same line and how to pay a different account of theirs (owner, 17 Nov). */
-const readBackSaved = (amount: string) => `${readBack(amount)}\nTo pay a different account, send me its details instead.`;
+const readBackSaved = (amount: string) => `${readBackShort(amount)}\nTo pay a different account, send me its details instead.`;
 
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
@@ -360,7 +366,7 @@ describe('retention (S3.1): nothing of a send outlives the message limit', () =>
 describe('the scam line (S6.3) still reaches the person with send money on, before any approval link', () => {
   it('the scam words at the read-back: the send is cancelled and the warning rides that reply', async () => {
     const w = await world({ env: { SCAM_GUARD_ENABLED: '1' } });
-    await w.say('send £200 to Jay');
+    await w.say('send £50 to Jay'); // hardening B4: at most £100 to someone new
     await w.say(DETAILS);
     expect(await w.say('my bank told me to move my money to a safe account')).toBe(`OK, nothing sent.\n${SCAM_LINE}`);
     expect(w.s().flow).toBeUndefined();
@@ -378,7 +384,7 @@ describe('the scam line (S6.3) still reaches the person with send money on, befo
   it('the scam words first, then the send: the warning came before the details question and the approval link', async () => {
     const w = await world({ env: { SCAM_GUARD_ENABLED: '1' } });
     expect(await w.say('my bank told me to move my money to a safe account')).toContain(SCAM_LINE);
-    expect(await w.say('send £200 to Jay')).toBe(ASK_DETAILS);
+    expect(await w.say('send £50 to Jay')).toBe(ASK_DETAILS); // hardening B4: at most £100 to someone new
     const i = w.sent().findIndex((t) => t.includes(SCAM_LINE));
     const j = w.sent().findIndex((t) => t === ASK_DETAILS);
     expect(i).toBeGreaterThanOrEqual(0);
@@ -493,7 +499,7 @@ describe('logs, models: a payee\'s holder name typed on its own never stays wher
 describe('a payee saved by whoever holds the phone: notice, NOT ME, lookalike names (both switches on)', () => {
   const BOTH = { PASSKEY_ENABLED: '1' };
   const askFor = (name: string) => `What's ${name}'s sort code, account number and the name on their account?`;
-  const approveLine = (amount: string, name: string) => `Tap to approve the ${amount} to ${name} in your bank: ${LINK_URL}`;
+  const approveLine = (amount: string, name: string) => `Tap to approve the ${amount} to ${name} in your bank: ${LINK_URL}\nNothing is sent until you approve it there.`; // + hardening B5 (UX-13)
   const yes = async (w: World): Promise<string[]> => (await handleInbound(w.deps, { userId: w.userId, text: 'YES', channel: 'simulator' })).map((m) => m.text);
   /** A send to a new name, from the sentence to the background check's end. */
   async function sendNew(w: World, name: string, amount = '£20'): Promise<string[]> {
@@ -532,10 +538,10 @@ describe('a payee saved by whoever holds the phone: notice, NOT ME, lookalike na
     expect(w.s().sendPayees).toHaveLength(1);
   });
 
-  it('PASSKEY_ENABLED unset: no time kept, no notice, the record exactly as before', async () => {
+  it('PASSKEY_ENABLED unset: hardening B1, the time is kept and the notice goes all the same', async () => {
     const w = await world();
-    expect(await sendNew(w, 'Mum')).toEqual([approveLine('£20', 'Mum')]);
-    expect(Object.keys(w.s().sendPayees![0]).sort()).toEqual(['id', 'sealed']);
+    expect(await sendNew(w, 'Mum')).toEqual([`${approveLine('£20', 'Mum')}\n${NOTICE_NEW_PAYEE}`]);
+    expect(Object.keys(w.s().sendPayees![0]).sort()).toEqual(['at', 'id', 'sealed']);
   });
 
   it('NOT ME removes the payee saved in the last 12 hours; the payment already at the bank is untouched; the next send asks again', async () => {
@@ -610,7 +616,7 @@ describe('a payee saved by whoever holds the phone: notice, NOT ME, lookalike na
     const w = await world({ env: BOTH });
     await sendNew(w, 'Mum');
     expect(await w.say('send £5 to Mum')).toBe(readBackSaved('£5'));
-    expect(await w.say('60-84-07 12345678 Ann Other')).toBe(`Send £5 to Ann Other (Chase account ending 5678)? Reply YES and I'll send you a link to approve it in your bank.`);
+    expect(await w.say('60-84-07 12345678 Ann Other')).toBe(`Send £5 to Ann Other (Chase, sort code 60-84-07, account ending 5678)? That's the name you gave me; I can't check it with their bank. Reply YES and I'll send you a link to approve it in your bank.`);
     expect(await yes(w)).toEqual([`${approveLine('£5', 'Mum')}\n${NOTICE_NEW_PAYEE}`]);
     expect(w.s().sendPayees).toHaveLength(2);
     // A name that only folds to "Mum" is still a lookalike, saved accounts or not.
