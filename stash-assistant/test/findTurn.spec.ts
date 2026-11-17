@@ -563,7 +563,7 @@ describe('flag off: today\'s replies, no fetch', () => {
       expect(findReply.some((m) => m.text === lookingNow())).toBe(false);
       const a = await w.text('can I afford a £20 kettle?');
       const snap = withCurrency('GBP', () => refresh(w.state(), w.deps.clock.now()));
-      expect(a.map((m) => m.text)).toEqual([withCurrency('GBP', () => afford.afford({ amount: 2000, label: 'kettle', remainingWeek: snap.day.remainingWeek, daysLeft: snap.day.daysLeftIncludingToday }))]);
+      expect(a.map((m) => m.text)).toEqual([withCurrency('GBP', () => afford.afford({ amount: 2000, label: 'kettle', remainingWeek: snap.day.remainingWeek, daysLeft: snap.day.daysLeftIncludingToday, leftToday: Math.max(0, snap.day.allowanceToday - snap.day.spentToday) }))]); // (hardening round 4: today's figure too)
       expect(await w.text('yes')).not.toContainEqual(expect.objectContaining({ text: lookingNow() }));
       expect(w.parallel.calls).toEqual([]);
       expect(w.state().asked ?? []).toEqual([]);

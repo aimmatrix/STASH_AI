@@ -104,7 +104,7 @@ _Ask a question_
 > can I afford a £60 jacket this week?
 
 **08:30 Stash · reply**
-> A £60 jacket would leave you *£90* for the rest of the week, about £18 a day.
+> A £60 jacket is more than the £30 you've got left today, but it fits this week: it would leave you *£90* for the rest of the week, about £18 a day.
 
 _Under-budget week, then Sunday 18:00_
 

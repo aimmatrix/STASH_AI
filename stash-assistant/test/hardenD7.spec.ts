@@ -39,7 +39,7 @@ describe('D7 (OPS-9): what is counted', () => {
     store.put(((s) => { s.onboarding = undefined; for (const q of s.questions) q.status = 'answered'; return s; })(store.require(userId)));
     resetOpsCounts();
     lines.length = 0;
-    await handleInbound(deps, { userId, text: 'can I afford a £60 jacket this week?', channel: 'simulator' });
+    await handleInbound(deps, { userId, text: 'is it normal to want a takeaway tonight?', channel: 'simulator' }); // (hardening round 4: an afford answer no longer calls a model, so an open question reaches it)
     const c = opsCounts();
     expect(c.turns).toBe(1);
     expect(c.turnsFailed).toBe(0);

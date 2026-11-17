@@ -514,7 +514,7 @@ describe('no marker reaches a log: the guard rejects a model reply', () => {
     const deps: Deps = { store, clock, llm, send: createRecordingSender(store, clock), log: c.rawLog, guardLog: c.guardLog };
     const { userId } = await onboardUser(deps, { name: 'Sam', phone: M.phoneE164, personaId: 'sam', consent: true });
     store.put(((s) => { s.onboarding = undefined; for (const q of s.questions) q.status = 'answered'; return s; })(store.require(userId)));
-    const out = await handleInbound(deps, { userId, text: `can I afford a £60 jacket this week? ${M.body}`, channel: 'simulator' });
+    const out = await handleInbound(deps, { userId, text: `is it normal to want a takeaway tonight? ${M.body}`, channel: 'simulator' }); // (hardening round 4: an afford answer no longer calls a model, so an open question reaches it)
     return { c, out, store, userId };
   }
 
@@ -542,7 +542,7 @@ describe('no marker reaches a log: the guard rejects a model reply', () => {
     const deps: Deps = { store, clock, llm: new FakeLlm({ reply: 'Sure, you will still have £999 spare.' }), send: createRecordingSender(store, clock), log: (l) => { if (!l.startsWith('model call:')) lines.push(l); } };
     const { userId } = await onboardUser(deps, { name: 'Sam', phone: '+447700900123', personaId: 'sam', consent: true });
     store.put(((s) => { s.onboarding = undefined; for (const q of s.questions) q.status = 'answered'; return s; })(store.require(userId)));
-    await handleInbound(deps, { userId, text: 'can I afford a £60 jacket this week?', channel: 'simulator' });
+    await handleInbound(deps, { userId, text: 'is it normal to want a takeaway tonight?', channel: 'simulator' }); // (hardening round 4: an afford answer no longer calls a model, so an open question reaches it)
     expect(lines).toHaveLength(1);
     expect(lines[0]).toBe(`2026-11-09T09:00:00.000Z ${userId} number not in context: £999 :: Sure, you will still have £999 spare.`);
   });

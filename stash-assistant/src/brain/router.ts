@@ -1795,8 +1795,10 @@ async function handleTopic(c: Ctx, raw: string, topic: Topic, snap: Snapshot): P
     const remaining = snap.day.remainingWeek;
     const left = remaining - topic.amount;
     const days = snap.day.daysLeftIncludingToday;
-    const perDay = left > 0 && days > 1 ? floorToPound(Math.floor(left / days)) : 0;
-    const template = afford.afford({ amount: topic.amount, label: topic.label, remainingWeek: remaining, daysLeft: days });
+    // Hardening round 4 (rig R3-T3 PHOTO-12, R3-T1 SPEND-20): the answer is the code's, from what is left today and this week, and always
+    // says the figures. The model never says whether something fits ("fits your £40 daily spend" for £60 was the model's).
+    const leftToday = Math.max(0, snap.day.allowanceToday - snap.day.spentToday);
+    const template = afford.afford({ amount: topic.amount, label: topic.label, remainingWeek: remaining, daysLeft: days, leftToday });
     // Each figure goes in with what it IS (task 4.3): the number guard then rejects a reply that says "yes, you can afford the £60 jacket"
     // when the engine says it does not fit, or calls the amount over "left". Both forms of each figure ('£60' and '£60.00'-style exact).
     const fit = remaining > 0 && left >= 0;
@@ -1804,16 +1806,9 @@ async function handleTopic(c: Ctx, raw: string, topic: Topic, snap: Snapshot): P
     // words can catch every way a reply takes "no" back ("...but you're sorted", "said nobody", "get it anyway"), and the one unsafe
     // answer here is a yes, so the rules' own afford reply goes out. A fitting ask still goes to the model and the guard.
     if (!fit) return say(c, 'reply', template);
-    const tagged = (p: Pence, word: string) => [formatMoney(p), formatExact(p)].map((f) => `${f} ${word}`);
-    const extra = [
-      ...tagged(topic.amount, fit ? 'fits' : "doesn't fit"),
-      ...tagged(Math.abs(left), left >= 0 ? 'left' : 'over'),
-      ...tagged(perDay, 'left'),
-      ...tagged(Math.max(0, remaining), 'left'),
-    ];
     // Task 10.1 (SEARCH_ENABLED=1 only): an item that fits may get "Want me to find some?" on the end, asked once per item.
     const findKey = findOfferFor(c.state, topic, { deps: c.deps, snap, now: c.now });
-    return llmOrTemplate(c, raw, snap, extra, template, 'afford', findKey ? (text) => withFindOffer(c.state, findKey, text, c.now) : undefined);
+    return say(c, 'reply', findKey ? withFindOffer(c.state, findKey, template, c.now) : template);
   }
 
   // Any other open question: the LLM may answer from the context, otherwise what we know.

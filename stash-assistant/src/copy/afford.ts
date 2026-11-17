@@ -22,7 +22,7 @@ function thing(amount: Pence, label?: string): string {
  * The deterministic answer to "can I afford a £60 jacket this week?".
  * Works from what is left this week and the days left (today included).
  */
-export function afford(i: { amount: Pence; label?: string; remainingWeek: Pence; daysLeft: number }): string {
+export function afford(i: { amount: Pence; label?: string; remainingWeek: Pence; daysLeft: number; leftToday?: Pence }): string {
   const left = i.remainingWeek - i.amount;
   const item = thing(i.amount, i.label);
   if (i.remainingWeek <= 0) {
@@ -36,6 +36,12 @@ export function afford(i: { amount: Pence; label?: string; remainingWeek: Pence;
   }
   const perDay = i.daysLeft > 1 ? floorToPound(Math.floor(left / i.daysLeft)) : 0;
   const lead = i.label ? item : `Spending ${item}`;
+  // Hardening round 4 (rig R3-T3 PHOTO-12, R3-T1 SPEND-20): checked against what is left today too, and the figures are always said.
+  if (i.leftToday !== undefined) {
+    const rest = perDay > 0 ? `${bold(moneyLeft(left))} for the rest of the week, about ${money(perDay)} a day` : `${bold(moneyLeft(left))} for the rest of the week`;
+    if (i.amount > i.leftToday) return `${lead} is more than the ${moneyLeft(Math.max(0, i.leftToday))} you've got left today, but it fits this week: it would leave you ${rest}.`;
+    return `${lead} fits: you've got ${moneyLeft(i.leftToday)} left today. It would leave you ${rest}.`;
+  }
   if (perDay > 0) {
     return `${lead} would leave you ${bold(moneyLeft(left))} for the rest of the week, about ${money(perDay)} a day.`;
   }

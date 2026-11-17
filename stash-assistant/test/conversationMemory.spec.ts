@@ -47,16 +47,18 @@ describe('a price given after Stash asks back about the person\'s question', () 
     expect((await w.say('about £1000'))[0].text).toMatch(AFFORD);
   });
 
-  it('a fitting price goes to the model with the earlier question in the thread', async () => {
+  // Hardening round 4 (rig R3-T3 PHOTO-12, R3-T1 SPEND-20) changed this: whether a price fits is the code's answer, with its figures; the
+  // model is never asked it ("That fits this week." with no figure was a model reply).
+  it('a fitting price is answered by the code with its figures; the model is not asked', async () => {
     const llm = new FakeLlm({ reply: 'That fits this week.' });
     const w = await world(llm);
     await w.say('Can I go to Brighton this weekend?');
     await w.ask('How much is it?');
+    const calls = llm.replyCalls.length;
     const out = await w.say("it's £5");
-    expect(out[0].text).toContain('That fits this week.');
-    const ctx = llm.replyCalls.at(-1)!.ctx;
-    expect(ctx.recent.map((r) => r.text)).toContain('Can I go to Brighton this weekend?');
-    expect(ctx.recent.at(-1)!.text).toBe("it's £5");
+    expect(out[0].text).not.toContain('That fits this week.');
+    expect(out[0].text).toMatch(/£5 .*left today.*\*£[\d,]+\* for the rest of the week/);
+    expect(llm.replyCalls).toHaveLength(calls);
   });
 
   it('money they HAVE ("I\'ve got £1000 saved") is not taken as the price', async () => {

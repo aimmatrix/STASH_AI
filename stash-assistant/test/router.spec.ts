@@ -6,7 +6,6 @@ import { checkMessage } from '../src/copy/format';
 import { signUp } from './support/signUp';
 import { handleInbound } from '../src/brain/router';
 import { FakeLlm } from '../src/brain/llm';
-import { maskUserId } from '../src/log';
 import * as afford from '../src/copy/afford';
 import type { Deps, IntentResult, LlmClient, OutboundMessage } from '../src/types';
 
@@ -725,55 +724,50 @@ describe('cash spends', () => {
 });
 
 describe('open questions: can I afford...', () => {
-  const LLM_OK = 'A £60 jacket would leave you £170 for the rest of the week.';
+  // Hardening round 4 (rig R3-T3 PHOTO-12, R3-T1 SPEND-20) changed the next three: an afford answer is the code's, against what is left
+  // today and this week, with its figures. The model is never asked whether something fits, so its reply is never sent and never logged.
+  const JACKET = "A £60 jacket is more than the £32 you've got left today, but it fits this week: it would leave you *£170* for the rest of the week, about £24 a day.";
 
-  it('via the LLM, accepted: the guarded reply is sent as is', async () => {
-    const llm = new FakeLlm({ reply: LLM_OK });
+  it('with a model: the model is never asked; the code\'s answer goes, with today\'s and the week\'s figures', async () => {
+    const llm = new FakeLlm({ reply: 'Yeah, that £60 jacket fits your week. Go for it if you want.' });
     const { say, state } = await setup({ llm });
     const out = await say('can I afford a £60 jacket this week?');
     expect(out).toHaveLength(1);
     expect(out[0].kind).toBe('reply');
-    expect(out[0].text).toBe(LLM_OK);
-    expect(llm.replyCalls).toHaveLength(1);
+    expect(out[0].text).toBe(JACKET);
+    expect(llm.replyCalls).toHaveLength(0);
     expect(llm.classifyCalls).toHaveLength(0);
-    const ctx = llm.replyCalls[0].ctx;
-    expect(ctx.allowedNumbers).toContain('£60');
-    expect(ctx.allowedNumbers).toContain('£170'); // what it would leave, worked out by the router
-    expect(ctx.allowedNumbers).toContain('£24'); // per day over the 7 days left
     expect(state.guardLog).toEqual([]);
   });
 
-  it('via the LLM, rejected by the guard: falls back to the template and logs it', async () => {
+  it('a model that would invent a figure is never asked, so nothing is logged', async () => {
     const llm = new FakeLlm({ reply: 'A £60 jacket would leave you £999 for the rest of the week.' });
     const { say, state, logs } = await setup({ llm });
     const out = await say('can I afford a £60 jacket this week?');
-    expect(out[0].text).toBe('A £60 jacket would leave you *£170* for the rest of the week, about £24 a day.');
-    expect(state.guardLog).toHaveLength(1);
-    expect(state.guardLog[0]).toMatchObject({
-      at: '2026-11-09T09:00:00.000Z',
-      reply: 'A £60 jacket would leave you £999 for the rest of the week.',
-    });
-    expect(state.guardLog[0].reason).toContain('£999');
-    // D7 (OPS-9): each model call also writes one 'model call:' line; this test is about the guard's line.
-    const guardLines = logs.filter((l) => !l.startsWith('model call:'));
-    expect(guardLines).toHaveLength(1);
-    expect(guardLines[0]).toBe(`2026-11-09T09:00:00.000Z ${state.profile.userId} ${state.guardLog[0].reason} :: ${state.guardLog[0].reply}`);
-    expect(logs.filter((l) => l.startsWith('model call:'))).toEqual([`model call: reply ${logs.find((l) => l.startsWith('model call:'))!.match(/reply (\d+) ms/)![1]} ms, answered, for ${maskUserId(state.profile.userId)}`]); // hardening round 2: masked
+    expect(out[0].text).toBe(JACKET);
+    expect(state.guardLog).toEqual([]);
+    expect(logs.filter((l) => l.startsWith('model call:'))).toEqual([]);
   });
 
-  it('with the LLM giving nothing (timeout): the template, no guard log', async () => {
+  it('with the LLM giving nothing (timeout): the same answer', async () => {
     const llm = new FakeLlm({ reply: null });
     const { say, state } = await setup({ llm });
     const out = await say('can I afford a £60 jacket this week?');
-    expect(out[0].text).toContain('A £60 jacket would leave you *£170*');
+    expect(out[0].text).toBe(JACKET);
     expect(state.guardLog).toEqual([]);
   });
 
-  it('with llm null: the template', async () => {
+  it('with llm null: the same answer', async () => {
     const { say } = await setup({ llm: null });
     const out = await say('can I afford a £60 jacket this week?');
     expect(kinds(out)).toEqual(['reply']);
-    expect(out[0].text).toBe('A £60 jacket would leave you *£170* for the rest of the week, about £24 a day.');
+    expect(out[0].text).toBe(JACKET);
+  });
+
+  it('within what is left today: says so, with today\'s figure and the week\'s', async () => {
+    const { say } = await setup({ llm: null });
+    const out = await say('can I afford a £20 jacket?');
+    expect(out[0].text).toBe("A £20 jacket fits: you've got £32 left today. It would leave you *£210* for the rest of the week, about £30 a day.");
   });
 
   it('when it does not fit: kind, no shame, says what is left', async () => {

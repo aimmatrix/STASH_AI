@@ -1402,7 +1402,7 @@ describe('"can I afford it?": every figure goes to the guard with what it is', (
     expect(llm.replyCalls).toHaveLength(0);
     expect(w.store.require(w.userId).guardLog).toEqual([]);
     expect(out).toHaveLength(1);
-    expect(out[0].text).toBe(affordCopy.afford({ amount: 6000, label: 'jacket', remainingWeek: remaining, daysLeft: snap.day.daysLeftIncludingToday }));
+    expect(out[0].text).toBe(affordCopy.afford({ amount: 6000, label: 'jacket', remainingWeek: remaining, daysLeft: snap.day.daysLeftIncludingToday, leftToday: Math.max(0, snap.day.allowanceToday - snap.day.spentToday) }));
     // The plain line names what is LEFT (£10) as left, and says the £60 is more than that: never a yes, never the £60 or the £50 over as "left".
     expect(out[0].text).toBe(`That's more than the ${formatMoney(remaining)} you've got left this week. It's your call. Next week starts fresh on Monday.`);
     expect(out[0].text).not.toMatch(/\byes\b|can afford|£60 left|£50 left/i);
@@ -1410,15 +1410,17 @@ describe('"can I afford it?": every figure goes to the guard with what it is', (
     expect(splitMeaning("£60 doesn't fit")).toEqual({ figure: '£60', meaning: "£60 doesn't fit" });
   });
 
-  it('a jacket that fits is tagged "fits", and what is left "left"', async () => {
+  // Hardening round 4 (rig R3-T3 PHOTO-12, R3-T1 SPEND-20) changed this: a jacket that fits is no longer handed to the model at all ("Yes,
+  // it fits." with no figure was the model's). The code says it, with the figures; nothing is tagged because nothing is asked.
+  it('a jacket that fits is answered by the code with its figures; the model is never asked', async () => {
     const llm = new FakeLlm({ reply: 'Yes, it fits.' });
     const w = await world('GBP', { llm });
-    await w.say('can I afford a £60 jacket this week?');
-    const meanings = llm.replyCalls[0].ctx.figureMeanings ?? [];
-    expect(meanings).toContain('£60 fits');
-    expect(meanings.some((m) => m.endsWith(' left'))).toBe(true);
+    const out = await w.say('can I afford a £60 jacket this week?');
+    expect(llm.replyCalls).toHaveLength(0);
+    expect(out[0].text).not.toBe('Yes, it fits.');
+    expect(out[0].text).toMatch(/£60 jacket .*left today.*\*£[\d,]+\* for the rest of the week/);
     const ctx = buildChatContext(w.store.require(w.userId), refresh(w.store.require(w.userId), w.clock.now()));
-    expect(ctx.figureMeanings).not.toContain('£60 fits'); // only a question about it tags it
+    expect(ctx.figureMeanings).not.toContain('£60 fits');
   });
 });
 
