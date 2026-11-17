@@ -94,3 +94,37 @@ describe('R5 item 3 (GOAL-9): buying wording is never a goal name; the draft wai
     expect(buyingWish(text)).toEqual(want);
   });
 });
+
+describe('R5 item 4 (GOAL-10): a wish to buy gets the way to save for it', () => {
+  it('"I want a new phone, around £600": nothing logged, no goal, the way forward in two short sentences', async () => {
+    const w = await chat({ persona: 'alex', switches: SWITCHES });
+    const txns = w.s().txns.length;
+    expect(await w.say('I want a new phone, around £600')).toEqual(['Want to save for it? Say "save £600 for a phone".']);
+    expect(w.s().txns).toHaveLength(txns);
+    expect(w.s().flow).toBeUndefined();
+    expect(w.s().goals.some((g) => /phone/i.test(g.name))).toBe(false);
+  });
+
+  it('no amount: an example amount', async () => {
+    const w = await chat({ persona: 'alex', switches: SWITCHES });
+    expect(await say(w, 'I want a new phone')).toBe('Want to save for it? Say "save £300 for a phone".');
+  });
+
+  it('"yes" next starts that goal with the price said; "no" or anything else starts nothing', async () => {
+    const w = await chat({ persona: 'alex', switches: SWITCHES });
+    await w.say('I want a new phone, around £600');
+    expect(await say(w, 'yes')).toBe('£600 for Phone, got it. By when? Reply with a month, like "March", or SKIP.');
+    const v = await chat({ persona: 'alex', switches: SWITCHES });
+    await v.say('I want a new phone, around £600');
+    await v.say('no');
+    expect(v.s().flow).toBeUndefined();
+  });
+
+  it('a Holiday draft waits: the wish is answered and the draft is kept as it was', async () => {
+    const w = await chat({ persona: 'alex', switches: SWITCHES });
+    await w.say('save for a holiday');
+    expect(await w.say('I want a new phone, around £600')).toEqual(['Want to save for it? Say "save £600 for a phone".']);
+    expect(w.s().flow).toMatchObject({ type: 'goal', awaiting: 'target', draft: { name: 'Holiday' } });
+    expect((w.s().flow as { draft: { target?: number } }).draft.target).toBeUndefined();
+  });
+});

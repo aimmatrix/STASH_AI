@@ -46,8 +46,9 @@ describe('R4 item 1: the goal being set up takes only a plain answer', () => {
     const out = await say(w, 'I want a new phone, around £600');
     expect(out).not.toMatch(/£600 for Holiday/);
     expect((w.s().flow as { draft?: { target?: number } } | undefined)?.draft?.target).toBeUndefined();
-    // A plain amount then answers it.
-    expect(await say(w, '£400')).toMatch(/^£400 for Holiday, got it\. By when\?/);
+    // (Round 5, rig R4-T1 GOAL-10: the wish is now answered with "Want to save for it?", the newest question, so a bare amount answers
+    // THAT question, as the round 4 bare-reply rule says; the Holiday draft is let go with its one line.)
+    expect(await say(w, '£400')).toMatch(/^£400 for Phone, got it\. By when\?[\s\S]*I've left the Holiday goal for now/);
   });
 
   it('HELP-5: "info" at "By when?" gets the help list, not "I didn\'t catch a date"; the date question waits', async () => {

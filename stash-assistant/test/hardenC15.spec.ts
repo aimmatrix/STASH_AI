@@ -7,8 +7,9 @@ afterEach(() => vi.unstubAllEnvs());
 
 describe('C15 / C17: never a spend', () => {
   it.each([
-    ['I want a new phone, around £600', /^That sounds like a plan, so I haven't counted £600 yet/],
-    ['thinking of buying a bike for £300', /^That sounds like a plan/],
+    // (Round 5, rig R4-T1 GOAL-10: a wish to buy is answered with the way to save for it; still never a spend.)
+    ['I want a new phone, around £600', /^Want to save for it\? Say "save £600 for a phone"\.$/],
+    ['thinking of buying a bike for £300', /^Want to save for it\? Say "save £300 for a bike"\.$/],
     ['might get a coat, £80', /^That sounds like a plan/],
     ['I sent Jay £20 for dinner', /^That's money between you and someone else, so I haven't counted £20/],
     ['transferred £20 to Jay', /^That's money between you and someone else/],

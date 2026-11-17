@@ -53,8 +53,10 @@ describe('R3 group 1: texts that are not the answer are handled as themselves', 
     const out = await w.say('I want a new phone, around £600');
     expect(out.join('\n')).not.toMatch(/£600 a week/);
     expect(w.snapshot()).toEqual(before);
-    // Offered again in one line; an amount then answers it.
-    expect(out.at(-1)).toBe('Still open: how much a week should I plan on? Reply with an amount like £150, or SKIP.');
+    // (Round 5, rig R4-T1 GOAL-10 and R4-T3 MEM-2: the wish is answered with its own question, "Want to save for it?", so the older
+    // question is not offered again in the same reply; it waits, unchanged, and a plain amount after the next turn answers it.)
+    expect(out).toEqual(['Want to save for it? Say "save £600 for a phone".']);
+    await w.say('what can I spend today');
     expect((await w.say('£150')).join('\n')).toMatch(/^Got it, I'll plan on £150 a week from BEAN THERE CAFE LTD/);
   });
 

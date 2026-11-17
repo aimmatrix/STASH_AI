@@ -129,6 +129,8 @@ interface Ctx {
   channel?: InboundMessage['channel'];
   /** The split question waiting at the start of this message (see routeAll); handed back only to splitTurn. */
   splitAsk?: UserState['splitAsk'];
+  /** Hardening round 5 (rig R4-T1 GOAL-10): the wish Stash just asked about, for this message only. */
+  wishAsk?: UserState['wishAsk'];
   userId: string;
   now: Date;
   sent: OutboundMessage[];
@@ -365,6 +367,9 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // taken off here and put back just before splitTurn, so a message answered earlier (cancel, undo, billing, a flow) retires it.
   c.splitAsk = state.splitAsk;
   state.splitAsk = undefined;
+  // Hardening round 5 (rig R4-T1 GOAL-10): "Want to save for it?" is answered by the very next message only (route, step 1-wish).
+  c.wishAsk = state.wishAsk;
+  state.wishAsk = undefined;
   // CANCEL / BILLING (task 5.2): the whole message only; after STOP (a stopped person never gets here) and before the ended-trial reply, so a
   // person who never paid is told there is nothing to cancel rather than just being sent the pay link.
   // Hardening C8 (UX-5, rig T2): a bare "cancel" while Stash's split question or another question is waiting closes that question; it is
@@ -859,6 +864,21 @@ async function route(c: Ctx, raw: string): Promise<void> {
       } else if (ask && !parseGoalCancel(raw) && !parseCorrection(raw, snap.today) ? (newer || !flowTakes(state, raw, ask, rr, snap.today) || standsAlone(raw, parseRules(raw, { today: snap.today }), item)) : standsAlone(raw, parseRules(raw, { today: snap.today }), item)) {
         return routeParked(c, raw, item);
       }
+    }
+  }
+
+  // 1-wish. Hardening round 5 (rig R4-T1 GOAL-10): "Want to save for it? Say "save £600 for a phone"." was Stash's last question. A plain
+  // yes, or just an amount, starts that goal; the goal flow asks for what it still needs. Anything else is read as itself.
+  if (c.wishAsk && !c.images && recent(c.wishAsk.at, c.now)) {
+    const wish = c.wishAsk;
+    c.wishAsk = undefined;
+    const t = normaliseText(raw).replace(/[.!]+$/, '').trim();
+    const amount = /^[£$€₦]?\s?\d[\d,]*(?:\.\d{1,2})?$/.test(t) ? parseBareAmount(raw) : null;
+    const yes = yesNoOf(t) === 'confirm' && plainYesNo(t);
+    if ((yes || (amount !== null && amount > 0 && amount <= threshold('amount_cap')))) {
+      const name = parseGoalPhrase(`save for a ${wish.item}`, snap.today).name ?? cleanGoalName(wish.item);
+      const target = amount ?? wish.amount;
+      return startGoal(c, snap, { ...(name ? { name } : {}), ...(target ? { target } : {}) });
     }
   }
 
@@ -1396,7 +1416,10 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
   // waits (routeParked: the reply asks something, so the draft is kept as it was).
   {
     const w = rr.intent.type === 'unknown' || rr.confidence < ACT_ABOVE || first.notSpend?.kind === 'plan' ? buyingWish(raw) : null;
-    if (w && w.amount === undefined) return say(c, 'question', notSpendCopy.wish(w.item, money(30000)));
+    if (w) {
+      state.wishAsk = { item: w.item, ...(w.amount !== undefined ? { amount: w.amount } : {}), at: nowIso(c) };
+      return say(c, 'question', notSpendCopy.wish(w.item, money(w.amount ?? 30000)));
+    }
   }
   // Hardening C17 (rig T2 SPLIT-3): "split £60 dinner" (nobody named) is never a £60 spend: who with, or with splitting off the can't-split
   // line. Nothing logged. A sentence naming people ("with Jay", "between us") is splitTurn's, or read as before with splitting off.

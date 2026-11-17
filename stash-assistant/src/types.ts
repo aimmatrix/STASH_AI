@@ -1507,6 +1507,11 @@ export interface UserState {
    * A split Stash could not finish and just asked about ("Who is it with?", "How much was it?"): what it already knows, so a short
    * answer ("Jay and Sam", "£60") finishes it. Read only within SPLIT_ASK_MINUTES; any other reply clears it (SPLIT_ENABLED=1 only).
    */
+  /**
+   * Hardening round 5 (rig R4-T1 GOAL-10): Stash just answered a wish to buy something with "Want to save for it? Say "save £600 for a
+   * phone"." The very next message only: a plain yes, or just an amount, starts that goal (the goal flow then asks what it still needs).
+   */
+  wishAsk?: { item: string; amount?: Pence; at: IsoTime };
   splitAsk?: { totalMinor?: Pence; names?: string[]; label?: string; ref?: 'that'; /** "three ways": how many people with the person */ ways?: number; at: IsoTime;
     /**
      * Run 10 task 26.2 (PHOTO_SPLIT_ENABLED=1 only): the payments of a bank screenshot Stash asked about ("Which one do you want to split
