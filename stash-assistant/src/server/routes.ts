@@ -888,14 +888,14 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
         const b = parse(simInboundMediaBody, req.body);
         userOr404(b.userId);
         const photos = simPhotos(b.image ? [b.image, ...(b.images ?? [])].slice(0, MAX_IMAGES) : (b.images ?? []));
-        await run(() => handlers.inbound({ userId: b.userId, text: b.text ?? '', channel: 'simulator', ...(photos ? { photos } : {}) }));
+        await run(() => handlers.inbound({ userId: b.userId, text: b.text ?? '', channel: 'simulator', noDuplicateCheck: true, ...(photos ? { photos } : {}) }));
         return { ok: true };
       });
     } else {
       sub.post('/api/sim/inbound', async (req) => {
         const b = parse(simInboundBody, req.body);
         userOr404(b.userId);
-        await run(() => handlers.inbound({ userId: b.userId, text: b.text, channel: 'simulator' }));
+        await run(() => handlers.inbound({ userId: b.userId, text: b.text, channel: 'simulator', noDuplicateCheck: true }));
         return { ok: true };
       });
     }

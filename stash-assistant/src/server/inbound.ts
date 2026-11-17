@@ -54,6 +54,12 @@ export interface InboundInput {
   replyToRef?: { providerId: string; exact: boolean; /** LoopMessage's thread_id, when given. */ threadId?: string };
   /** Transport: the route already ran the duplicate check (server/dedupe.ts) for this text and holds its token. */
   claimed?: string;
+  /**
+   * The simulator page and the local test rig (POST /api/sim/inbound) only: skip the duplicate check. Their clock is virtual and stands
+   * still, so every repeat would look like "within 30 seconds" for ever and a second "skip" to the next question would be dropped. The
+   * duplicate check is exercised through the webhooks (and POST /api/sim/loopmessage on a rig).
+   */
+  noDuplicateCheck?: boolean;
   /** Transport (internal): this text's place in the person's arrivals (an answer to an older one goes as an inline reply). */
   arrival?: number;
   /** Transport (internal): what became of this text's turn, for the duplicate check (server/dedupe.ts finishedText). */
@@ -141,6 +147,7 @@ export function receiveInbound(
     return routeKnown(deps, send, i, id).finally(() => finishedText(deps.store, id, token, report.ran && !report.failed));
   };
   if (capped.claimed) return go(capped.claimed);
+  if (capped.noDuplicateCheck) return routeKnown(deps, send, { ...capped, arrival: noteArrival(deps.store, id), report: { ran: false, failed: false } }, id);
   const c = claimText({
     store: deps.store, userId: id, text: capped.text, channel: capped.channel, media: capped.photos?.media,
     ...(capped.replyToRef ? { replyTo: capped.replyToRef.providerId } : {}), now: deps.clock.now(), log: deps.log,
@@ -655,7 +662,7 @@ async function handleOneInner(
   send: Pick<Sender, 'flushHeld'>,
   i: InboundInput,
 ): Promise<void> {
-  const { photos, providerId, replyToRef, claimed: _claimed, arrival: _arrival, report, ...message } = i;
+  const { photos, providerId, replyToRef, claimed: _claimed, noDuplicateCheck: _noDup, arrival: _arrival, report, ...message } = i;
   const real = message.channel === 'imessage' || message.channel === 'whatsapp';
   const held = real && message.phone ? deps.store.findByPhone(message.phone) : undefined;
   // Transport parts C and D1: the provider's id is kept on the text, and an inline reply is linked to the message it answers (found by its

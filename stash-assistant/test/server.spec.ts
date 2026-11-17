@@ -220,7 +220,7 @@ describe('POST /api/sim/inbound', () => {
   it('sends the text as the user on the simulator channel', async () => {
     const r = await post('/api/sim/inbound', { userId: 'u1', text: 'what can I spend today?' });
     expect(r.json()).toEqual({ ok: true });
-    expect(calls.inbound[0][0]).toEqual({ userId: 'u1', text: 'what can I spend today?', channel: 'simulator' });
+    expect(calls.inbound[0][0]).toEqual({ userId: 'u1', text: 'what can I spend today?', channel: 'simulator', noDuplicateCheck: true }); // the simulator page never drops a repeat (its clock stands still)
   });
   it('validates and 404s', async () => {
     expect((await post('/api/sim/inbound', { userId: 'u1', text: '   ' })).statusCode).toBe(400);
