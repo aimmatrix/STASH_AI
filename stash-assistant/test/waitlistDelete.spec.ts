@@ -17,7 +17,7 @@ import { createBilling } from '../src/billing/portal';
 import { DELETE_CONFIRM_WINDOW_MS } from '../src/brain/stop';
 import { deleteAskSubscribed, deleteBillingLine } from '../src/copy/billing';
 import { checkMessage } from '../src/copy/format';
-import { deleteAsk, deleteCancelled, deleteDone } from '../src/copy/replies';
+import { deleteAsk, deleteCancelled, deleteDone, optedOut } from '../src/copy/replies';
 import { WAITLIST_DELETED, WAITLIST_HOLDING } from '../src/copy/waitlist';
 import { receiveHoldingDelete, receiveInbound } from '../src/server/inbound';
 import { buildServer, type AppHandlers } from '../src/server/routes';
@@ -271,15 +271,16 @@ describe('holding mode, a number with NO account: "delete my data" is actioned',
     await t.later(60_000);
     await say(t, STRANGER, 'delete my data');
     expect(waitlistEntry(t.store, STRANGER)).toEqual({ optedOutAt: NOW }); // the STOP's time, not the later one
-    expect(whatsapps(t)).toEqual([[`whatsapp:${STRANGER}`, WAITLIST_HOLDING], [`whatsapp:${STRANGER}`, WAITLIST_DELETED]]);
+    // Hardening R6: the STOP now gets its one opt-out confirmation, as in normal mode.
+    expect(whatsapps(t)).toEqual([[`whatsapp:${STRANGER}`, WAITLIST_HOLDING], [`whatsapp:${STRANGER}`, optedOut()], [`whatsapp:${STRANGER}`, WAITLIST_DELETED]]);
     await t.app.close();
   });
 
-  it('a number whose entry is already only the opt-out (STOP and nothing else) has nothing left to delete: nothing is sent', async () => {
+  it('a number whose entry is already only the opt-out (STOP and nothing else) has nothing left to delete: nothing is sent for the delete', async () => {
     const t = await boot(HOLD);
     await say(t, OTHER, 'STOP');
     await say(t, OTHER, 'delete my data');
-    expect(t.calls).toHaveLength(0);
+    expect(whatsapps(t)).toEqual([[`whatsapp:${OTHER}`, optedOut()]]); // hardening R6: the STOP's own confirmation only
     expect(waitlistEntry(t.store, OTHER)).toEqual({ optedOutAt: NOW });
     await t.app.close();
   });

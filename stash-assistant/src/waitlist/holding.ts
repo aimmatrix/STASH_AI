@@ -15,7 +15,9 @@
 //     re-run never sends twice.
 //   - A definite refusal (the provider answered 4xx: certainly not sent) gives the claim back. A timeout, a 5xx or no answer KEEPS the
 //     claim: the message may have reached the person, and a second one is worse than a lost one ('unsure', never retried).
-//   - A user's sentence: STOP gets nothing back and marks the number opted out; when unsure, nothing is sent.
+//   - A user's sentence: STOP marks the number opted out and gets the ONE opt-out confirmation normal mode sends (hardening R6: carrier
+//     rules expect it), with the split-link line when the person had a split page working; a number already opted out gets nothing.
+//     The opt-out is saved before the provider is asked, and is itself the claim: a second STOP finds it opted out and gets nothing.
 //   - "Delete my data" (owner decision, 11 Nov 2026) is ACTIONED in this mode, and a number that asked for it is opted out from that
 //     moment, so it never gets a holding reply or a welcome afterwards:
 //       a number with an account     the normal delete flow, and only that (server/inbound.ts receiveHoldingDelete -> brain/stop.ts): the
@@ -33,6 +35,8 @@ import { maskPhone } from '../log';
 import { isQuietHours } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { WAITLIST_DELETED, WAITLIST_HOLDING } from '../copy/waitlist';
+import { optedOut, stopSplitLinksLine } from '../copy/replies';
+import { splitLinkLive } from '../split/token';
 import { createPacer, loopConfig, sendIMessage } from '../transport/loopmessage';
 import { sendWhatsApp, sendWhatsAppTemplate, twilioConfig, type SendResult } from '../transport/twilio';
 import { templateLanguage, WAITLIST_WELCOME_TEMPLATE } from '../transport/templates';
@@ -169,15 +173,20 @@ export function createHolding(o: {
   };
 
   /** Everything up to the claim is synchronous: no await may come before the claim is saved. */
-  const decide = (i: { app: WaitlistApp; phone: string; text: string }): HoldingOutcome | 'go' | 'confirm_delete' | 'account_delete' => {
+  /** Hardening R6: the STOP confirmation to send, set by decide (the split line only when a page of theirs was still working). */
+  let stopLine = '';
+  const decide = (i: { app: WaitlistApp; phone: string; text: string }): HoldingOutcome | 'go' | 'confirm_delete' | 'account_delete' | 'confirm_stop' => {
     const phone = normalisePhone(i.phone);
     if (!E164.test(phone)) return 'ignored';
     const account: UserState | undefined = store.findByPhone(phone);
-    // A user's sentence. FAIL-SAFE: STOP is never answered here, and the number is never texted from here again.
+    // A user's sentence. The number is never texted from here again after the one confirmation (hardening R6: as normal mode, one line).
     if (isStopText(i.text)) {
-      optOut(phone);
+      // Already opted out (a second STOP, or a stopped account): nothing, as normal mode sends no second confirmation.
+      const already = waitlistOptedOut(store, phone);
+      const hadSplitLinks = (account?.splits ?? []).some((s) => splitLinkLive(s, clock.now()));
+      optOut(phone); // THE CLAIM for the one confirmation: saved before anything is awaited
       if (account) {
-        // An account made before holding mode: stopped as brain/stop.ts would, without the confirmation (STOP gets nothing in this mode).
+        // An account made before holding mode: stopped as brain/stop.ts would.
         // STOP also ends a "delete my data" still waiting for its DELETE, as it does in the brain: nothing is deleted after a STOP.
         const awaited = account.flags.deleteAskedAt !== undefined;
         account.flags.deleteAskedAt = undefined;
@@ -194,7 +203,9 @@ export function createHolding(o: {
           store.put(account);
         }
       }
-      return 'opted_out';
+      if (already || (i.app === 'whatsapp' ? !twilioConfig(env) : !loopConfig(env))) return 'opted_out';
+      stopLine = hadSplitLinks ? `${optedOut()} ${stopSplitLinksLine()}` : optedOut();
+      return 'confirm_stop';
     }
     // "Delete my data" (see the top of this file). A number that asks is opted out from here on, whatever happens next (FAIL-SAFE: never
     // a holding reply or a welcome to a number that asked for deletion). The opt-out is saved before anything is awaited.
@@ -227,6 +238,18 @@ export function createHolding(o: {
         return Promise.resolve('ignored'); // FAIL-SAFE: no claim saved, nothing sent
       }
       const phone = normalisePhone(i.phone);
+      if (d === 'confirm_stop') {
+        // Hardening R6: the one STOP confirmation. The opt-out (the claim) is already saved; whatever the provider answers, it is never
+        // sent again, and nothing else ever goes to the number from here.
+        const line = stopLine;
+        return (async (): Promise<HoldingOutcome> => {
+          const r = i.app === 'whatsapp'
+            ? await sendWhatsApp(twilioConfig(env)!, phone, line, fetchImpl)
+            : await sendIMessage(loopConfig(env)!, phone, line, fetchImpl);
+          say(i.app, phone, `opted out, confirmation ${r.ok ? 'sent' : `not sent (${r.code ?? 'error'})`}`);
+          return 'opted_out';
+        })();
+      }
       if (d === 'account_delete') {
         // The brain's delete step only (never the rest of the brain, never a model). Its replies are its own; nothing else goes.
         return (async (): Promise<HoldingOutcome> => {
