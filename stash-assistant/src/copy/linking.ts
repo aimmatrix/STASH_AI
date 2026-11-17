@@ -76,7 +76,7 @@ export function linkNudge(): string {
 export const LINK_HELP = 'Stash reads your bank payments to work out what you can spend each day. Tap the link above to connect your bank, or reply STOP to leave.';
 
 /** Hardening C9 (UX-2): "is this safe?" at the link step. Only what is true of the link: the person approves it at their bank, and can leave. */
-export const LINK_SAFE = "You approve the link in your own bank, and Stash only reads your payments: it can't move money. Text STOP any time to leave.";
+export const LINK_SAFE = "You approve the link in your own bank. Stash reads your payments, and no money moves without your approval at your bank. Text STOP any time to leave.";
 
 /** Hardening C9 (UX-2): reading the bank is taking longer than READING_SLOW_MS. */
 export const READING_SLOW = "This is taking longer than usual. I'll text you as soon as it's done.";

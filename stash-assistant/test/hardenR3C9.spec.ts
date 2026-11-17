@@ -39,7 +39,7 @@ describe('C9 / UX-2: the bank-link step', () => {
   });
   it.each(['is this safe?', 'is it secure', 'can you take my money'])('"%s" gets the safety line', async (text) => {
     const w = await signUp();
-    expect(await w.say(text)).toEqual(["You approve the link in your own bank, and Stash only reads your payments: it can't move money. Text STOP any time to leave."]);
+    expect(await w.say(text)).toEqual(["You approve the link in your own bank. Stash reads your payments, and no money moves without your approval at your bank. Text STOP any time to leave."]);
   });
   it('anything else still gets the nudge', async () => {
     const w = await signUp();
