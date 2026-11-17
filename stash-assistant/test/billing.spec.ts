@@ -1204,7 +1204,7 @@ describe('5. CANCEL and BILLING', () => {
     await w.tick('2026-11-10T09:00:00Z');
     await w.tick('2026-11-10T18:00:00Z');
     const link = /\/billing\/[^\s]+/.exec(failedNote(w)[0].text)![0];
-    w.at('2026-11-10T09:05:00Z'); // D1: tapped soon after the 09:00 note (the link lives 15 minutes)
+    w.at('2026-11-10T09:05:00Z'); // D1: tapped soon after the 09:00 note (the link lives a day)
     const app = fastify();
     await app.register(formbody);
     registerLinkRoutes(app, {
@@ -1220,7 +1220,7 @@ describe('5. CANCEL and BILLING', () => {
   });
 
   // Hardening D1 (SRV-1): the portal link is its own short-lived, single-use key; the pay token never opens it.
-  it('D1: the billing link works once, the pay token never opens the portal, and a billing link dies after 15 minutes', async () => {
+  it('D1: the billing link works once, the pay token never opens the portal, and a billing link lives a day', async () => {
     const w = await world();
     const { post } = await paid(w);
     await post(ev('invoice.payment_failed', invoice({ id: 'in_5' }), unix('2026-11-10T10:00:00Z')));
@@ -1243,11 +1243,16 @@ describe('5. CANCEL and BILLING', () => {
     expect(again.statusCode).toBe(404);
     expect(again.body).toContain("This link isn&#39;t working"); // D2: the shared dead-link page
     expect(w.stripe.portalCalls()).toHaveLength(1);
-    // A fresh billing link not opened within 15 minutes is dead too.
+    // A fresh billing link opened three hours later still works (owner, 17 Nov: a day, for less friction)...
     const fresh = billingUrl(w.deps, w.state()).slice(BASE.length);
-    w.at('2026-11-10T09:21:00Z');
-    expect((await app.inject({ method: 'GET', url: fresh })).statusCode).toBe(404);
-    expect(w.stripe.portalCalls()).toHaveLength(1);
+    w.at('2026-11-10T12:05:00Z');
+    expect((await app.inject({ method: 'GET', url: fresh })).statusCode).toBe(303);
+    expect(w.stripe.portalCalls()).toHaveLength(2);
+    // ...and one not opened within a day is dead.
+    const later = billingUrl(w.deps, w.state()).slice(BASE.length);
+    w.at('2026-11-11T12:06:00Z');
+    expect((await app.inject({ method: 'GET', url: later })).statusCode).toBe(404);
+    expect(w.stripe.portalCalls()).toHaveLength(2);
     await app.close();
   });
 });
