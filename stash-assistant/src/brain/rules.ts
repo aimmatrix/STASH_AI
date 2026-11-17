@@ -1693,7 +1693,7 @@ export type SplitSentence =
   | { kind: 'i_owe' }
   | { kind: 'list' }
   | { kind: 'paid'; name: string; amountMinor?: Pence; label?: string }
-  | { kind: 'cancel'; label?: string; name?: string };
+  | { kind: 'cancel'; label?: string; name?: string; totalMinor?: Pence; ref?: 'that' };
 
 const SPLIT_LEAD = /^(?:(?:hey|hi|hiya|ok|okay|so|right|please|pls|stash|can you|could you|can we|could we|let'?s|lets|i want to|i'?d like to|id like to|i need to|we need to|help me|i wanna|wanna|need to|just)\s+)+/;
 const SPLIT_TAIL = /\s+(?:please|pls|thanks|thank you|thx|ta|mate|stash|tonight|today|this (?:evening|afternoon|morning)|earlier|just now)$/;
@@ -1951,14 +1951,20 @@ export function parseSplit(raw: string): SplitSentence | null {
   if (/^i (?:still )?owe\b/.test(t) && amounts.length === 1) return { kind: 'i_owe' };
 
   // "cancel the dinner split", "delete the split with Jay", "cancel the split for dinner"
-  const cancel = t.match(/^(?:cancel|delete|remove|scrap|drop|close|forget(?: about)?)\s+(?:the |my |that |this |our )?(?:(?<label>\p{L}[\p{L}' ]{0,29}?) )?split(?: (?:with (?<name>\p{L}[\p{L}'-]{0,29})|for (?:the |my |our )?(?<label2>\p{L}[\p{L}' ]{0,29})))?$/du);
+  // Live test (17 Nov, Terra R7): "cancel the £30 dinner split with Jay" was read as a NEW £30 split "for the cancel the dinner". The
+  // amount may now come before the label (it narrows which split), and "that split" / "this split" points at the one just made.
+  const cancel = t.match(/^(?:cancel|delete|remove|scrap|drop|close|forget(?: about)?)\s+(?<det>the |my |that |this |our )?(?:(?<amt>§) )?(?:(?<label>\p{L}[\p{L}' ]{0,29}?) )?split(?: (?:with (?<name>\p{L}[\p{L}'-]{0,29})|for (?:the |my |our )?(?<label2>\p{L}[\p{L}' ]{0,29})))?$/du);
   if (cancel) {
     const label = cancel.groups?.label ?? cancel.groups?.label2;
     const name = cancel.groups?.name ? firstNameOf(at(cancel, 'name')) : undefined;
     if (cancel.groups?.name && !name) return null;
     if (label && (NOT_A_SPLIT_LABEL.test(label) || labelOf(label) === null)) return null;
-    return { kind: 'cancel', ...(label ? { label: labelOf(label) ?? undefined } : {}), ...(name ? { name } : {}) };
+    const totalMinor = cancel.groups?.amt && amounts.length === 1 ? amounts[0] : undefined;
+    const ref = /^(?:that|this) $/.test(cancel.groups?.det ?? '') && !label && !name && totalMinor === undefined ? 'that' as const : undefined;
+    return { kind: 'cancel', ...(label ? { label: labelOf(label) ?? undefined } : {}), ...(name ? { name } : {}), ...(totalMinor !== undefined ? { totalMinor } : {}), ...(ref ? { ref } : {}) };
   }
+  // FAIL-SAFE: a message that starts by cancelling and names a split is never read as a new split (nor as a spend) when not read above.
+  if (/^(?:cancel|delete|remove|scrap|drop|close)\b/.test(t) && /\bsplit\b/.test(t)) return null;
 
   // "Jay owes me 25 for the gig"
   const owed = t.match(/^(?<name>\p{L}[\p{L}'-]{0,29}(?: \p{L}[\p{L}'-]{0,29})?) (?:still )?owes me (?:another )?§(?: (?:for|from) (?<label>.+))?$/du);
