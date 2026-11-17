@@ -8,7 +8,7 @@
 // Each step waits for their reply, so it reads as a conversation, never a burst: at most TWO messages from Stash in a row before
 // they can reply, each at most two short sentences (test/onboardingTrim.spec.ts holds the measure).
 // Every figure comes from the engine; copy/linking.ts holds the words.
-import type { BankSync, Channel, CountryCode, Deps, IsoDay, Obligation, OutboundKind, Pence, Profile, Txn, UserState } from '../types';
+import type { BankSync, Channel, CountryCode, Deps, IsoDay, Obligation, OutboundKind, Pence, Profile, SendOptions, Txn, UserState } from '../types';
 import * as copy from '../copy/messages';
 import * as lc from '../copy/linking';
 import { longDay } from '../copy/billing';
@@ -39,7 +39,8 @@ import { homeQuestionFor } from './homeTurn';
 const FIRST_QUESTIONS = 3;
 export { LINK_TTL_MS, newToken };
 
-export type Say = (kind: OutboundKind, text: string) => Promise<void>;
+/** `o.threadMask` (round 6 X item 8): words the person gets that the thread keeps masked, carried by this one message. */
+export type Say = (kind: OutboundKind, text: string, o?: Pick<SendOptions, 'threadMask'>) => Promise<void>;
 
 function base(deps: Deps): string {
   return (deps.baseUrl ?? 'http://localhost:4400').replace(/\/+$/, '');

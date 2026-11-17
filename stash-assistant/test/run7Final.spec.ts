@@ -33,7 +33,7 @@ async function makeWorld(flags: Record<string, string>, o: { llm?: FakeLlm } = {
   const llm = o.llm ?? new FakeLlm({ reply: () => 'Okay.' });
   const recorder = createRecordingSender(store, clock);
   const all: OutboundMessage[] = [];
-  const deps: Deps = { store, clock, llm, send: async (u, k, t) => { const m = await recorder(u, k, t); all.push(m); return m; }, baseUrl: 'https://stash.example' };
+  const deps: Deps = { store, clock, llm, send: async (u, k, t, opts) => { const m = await recorder(u, k, t, opts); all.push(m); return m; }, baseUrl: 'https://stash.example' };
   const { userId } = await signUp(deps, { name: 'Sam', phone: '+447700900123', personaId: 'sam', consent: true });
   const st = store.require(userId);
   for (const q of st.questions) q.status = 'answered';

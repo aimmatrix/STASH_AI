@@ -2,8 +2,16 @@
 // each says only what docs/security-page.md already promises with no switch (never-without-approval, only-you, delete). No claim about
 // Stash's own regulatory status: the page makes none.
 
-/** "are you FCA regulated", "are you authorised", "are you a bank", "is my money protected". */
+/** "are you a bank", "is my money protected", "are you FSCS covered". */
 export const TRUST_REGULATED = "Stash isn't a bank and doesn't hold your money. Linking your bank lets me read it, and no money moves without your approval at your bank.";
+
+/**
+ * Hardening round 6 X item 1 (owner decision 17 Nov): "are you regulated by the FCA", "are you FCA authorised", "is this regulated".
+ * Stash itself has no FCA status; Plaid does, verified 17 Nov on plaid.com and the FCA register: "Plaid Financial Ltd is authorised by
+ * the Financial Conduct Authority under the Payment Services Regulations 2017, firm reference number 804718." Fixed copy only: guard.ts
+ * still refuses any MODEL reply with these words (TRUST_CLAIM).
+ */
+export const TRUST_FCA = "Stash itself isn't authorised by the FCA. Your bank connection and any payment you approve go through Plaid, which is authorised by the FCA (firm reference 804718). Stash can't move money without your approval at your bank.";
 
 /** "is my data safe", "who can see my bank details", "do you sell my data", "what data do you have" (when the security answers are off). */
 export const TRUST_DATA = 'I keep your name and number, our messages, the payments your bank shares, and your goals and plan. Nobody else using Stash can see them. To delete it all, text DELETE MY DATA.';

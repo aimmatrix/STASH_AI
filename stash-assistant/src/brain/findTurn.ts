@@ -44,7 +44,6 @@ import { globalLeft, personLeft, searchKey, searchPaused } from '../search/quota
 import { FIND_CHECKED_NOTE_HOURS, checkedOffer, findOptions, keptFind, offerSeenDay, type FindResult } from '../search/service';
 import type { KeptFindOption } from '../store/finds';
 import { WRAPPED_REPLY_MAX, affiliateOn, wrapFindReply } from '../search/affiliate';
-import { clearThreadMask, maskInThread } from '../transport/outbox';
 import * as copy from '../copy/find';
 import { LIMITS } from '../copy/format';
 import { refresh } from './context';
@@ -494,13 +493,8 @@ async function sendWithAffiliate(
     await deps.send(userId, 'reply', text);
     return;
   }
-  maskInThread(userId, out.sent, out.kept);
-  let sent;
-  try {
-    sent = await deps.send(userId, 'reply', out.sent);
-  } finally {
-    clearThreadMask(userId);
-  }
+  // Round 6 X item 8 (review DAT-11): the raw links are kept in the thread by a mask that travels with this message.
+  const sent = await deps.send(userId, 'reply', out.sent, { threadMask: { full: out.sent, kept: out.kept } });
   if (!out.disclosed || sent?.delivery?.status === 'stopped') return;
   const now = deps.store.get(userId);
   if (!now) return;

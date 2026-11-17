@@ -335,7 +335,7 @@ describe('the reply: when the prices were checked, by the person\'s calendar day
       expect(head(11, NOW)).toBe(`Here is one I found${FIND_CHECKED_YESTERDAY}:`);
       expect(head(13, NOW)).toBe('Here is one I found, prices checked yesterday:');
       const old = resultText(kept(13, NOW), kettle(), 10_000, NOW, 'Europe/London');
-      expect(old).toContain('Quest 1.7 Litre Electric Kettle: £14.99 at Kettle Shop, plus delivery (seen 12 Nov)');
+      expect(old).toContain('Quest 1.7 Litre Electric Kettle: £14.99 at Kettle Shop (check this shop before paying), plus delivery (seen 12 Nov)');
       expect(old.split('\n').at(-1)).toBe(findLeaves({ left: 10_000 - 1898, single: true }));
       expect(resultText(kept(13, NOW), kettle(), 1_000, NOW, 'Europe/London')).not.toContain('would leave you');
     });

@@ -326,6 +326,53 @@ function factsIn(t: string, question: boolean): { key: string; label: string }[]
 }
 
 // ---------------------------------------------------------------------------
+// Trips and plans with a time (hardening round 6 X item 4)
+// ---------------------------------------------------------------------------
+//
+// Rig R5-T3 MEM-1: "I'm going to Dubai in March", then "what do you remember" said "Nothing yet". A trip or a plan the person states
+// for themselves, with a time ("in March", "next month", "in the summer"), is kept as a fact, by rule (never a model), and listed. It
+// is only saved and listed: no reminder is sent for it. FAIL-SAFE (a user's sentence): a question, a "not", the past, someone else's
+// plan, or "going to" + a doing word ("going to buy a car next month") saves nothing.
+
+const MONTH = '(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)';
+const PLAN_WHEN = `((?:in|next|this|by) (?:${MONTH}|(?:the )?(?:spring|summer|autumn|fall|winter|new year)|christmas|easter|week|month|year)`
+  + `|in (?:a|one|two|three|four|five|six|a few|\\d{1,2}) (?:weeks?|months?))`;
+const ME_DOING = String.raw`(?:i'?m|i am|we'?re|we are)`;
+/** "I'm going to Dubai in March", "we're flying to New York next month", "off to Spain in the summer". */
+const TRIP_RE = new RegExp(String.raw`(?:^|\b${ME_DOING} )(?:(?:going|heading|flying|travelling|traveling|off|jetting off)(?: off)? to) ((?:the )?[a-z][a-z'-]+(?: [a-z][a-z'-]+){0,2}?) ${PLAN_WHEN}$`);
+/** "my wedding is in June". */
+const MY_EVENT_RE = new RegExp(String.raw`\bmy (wedding|graduation|honeymoon|hen do|stag do|holiday|trip|move|house move) is ${PLAN_WHEN}$`);
+/** "I'm moving house in May", "we're getting married next year". */
+const ME_EVENT_RE = new RegExp(String.raw`\b${ME_DOING} (moving(?: house| flat| home| out)?|getting married|graduating|having a baby) ${PLAN_WHEN}$`);
+/** "going to" + a doing word or an everyday place is not a trip. */
+const NOT_A_PLACE = /^(?:the )?(?:buy|get|spend|save|pay|need|have|be|try|start|stop|do|make|go|see|take|put|move|book|cancel|sell|look|ask|send|use|call|text|eat|cook|order|switch|change|apply|quit|leave|join|open|close|work|bed|school|uni|college|class|gym|shops?|pub|cinema|doctors?|dentist|hospital|bank|office|party|wedding|match|game|need|treat|keep|cut|budget|sort|check|tell|give|lend|borrow|pick|drop|visit|meet|stay|sleep|watch|play|clear|fix|find|learn|live|rent|own|earn|invest|transfer|top|spend|splurge)\b/;
+const PLAN_NOT = /\b(?:not|never|no longer|isn'?t|aren'?t|cancelled|canceled|called off|might|maybe|thinking (?:of|about)|hoping|wish)\b|n't\b/;
+
+const titleCase = (s: string): string => s.replace(/(^|[\s-])([a-z])/g, (_, a: string, b: string) => a + b.toUpperCase());
+const whenLabel = (w: string): string => w.replace(new RegExp(`\\b${MONTH}\\b`), (m) => m.charAt(0).toUpperCase() + m.slice(1))
+  .replace(/\b(christmas|easter)\b/, (m) => m.charAt(0).toUpperCase() + m.slice(1));
+const upFirst = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** The person's own trip or plan with a time, as a fact to keep: key 'plan:<what>' (a new date replaces the old), label as listed. */
+export function planIn(t: string, question: boolean): { key: string; label: string } | null {
+  if (question || PLAN_NOT.test(t) || PAST.test(t) || PAST_RE.test(t)) return null;
+  const said = t.replace(/\s+(?:please|pls|lol|haha|!+)$/, '').trim();
+  const trip = TRIP_RE.exec(said);
+  if (trip) {
+    const where = trip[1];
+    if (NOT_A_PLACE.test(where) || THIRD_PARTY.test(said)) return null;
+    // "I'm going to ..." must be the person's own: a bare "off to spain in the summer" is theirs; "Jo's going to" is not (no "i'm").
+    if (!/^(?:going|heading|flying|travelling|traveling|off|jetting)\b/.test(said) && !new RegExp(`\\b${ME_DOING} `).test(said)) return null;
+    return { key: `plan:trip:${where.replace(/^the /, '')}`, label: `Going to ${titleCase(where.replace(/^the /, 'the '))} ${whenLabel(trip[2])}` };
+  }
+  const mine = MY_EVENT_RE.exec(said);
+  if (mine) return { key: `plan:${mine[1]}`, label: `${upFirst(mine[1])} ${whenLabel(mine[2])}` };
+  const me = ME_EVENT_RE.exec(said);
+  if (me) return { key: `plan:${me[1].split(' ')[0]}`, label: `${upFirst(me[1])} ${whenLabel(me[2])}` };
+  return null;
+}
+
+// ---------------------------------------------------------------------------
 // Capture
 // ---------------------------------------------------------------------------
 
@@ -423,6 +470,21 @@ export function captureMemories(memories: MemoryItem[], raw: string, today: IsoD
     const item: MemoryItem = { id: newId(now, memories.length), kind: 'fact', key, label: f.label, at, status: 'active' };
     memories.push(item);
     result.saved.push(item);
+  }
+  // Hardening round 6 X item 4: a trip or plan with a time. A new time for the same plan replaces the old one.
+  const plan = planIn(t, question);
+  if (plan) {
+    const key = `fact:${plan.key}`;
+    const existing = memories.find((m) => m.key === key && m.status === 'active');
+    if (existing) {
+      existing.at = at;
+      existing.label = plan.label;
+      result.saved.push(existing);
+    } else {
+      const item: MemoryItem = { id: newId(now, memories.length), kind: 'fact', key, label: plan.label, at, status: 'active' };
+      memories.push(item);
+      result.saved.push(item);
+    }
   }
   return result;
 }

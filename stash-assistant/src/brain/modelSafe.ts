@@ -17,6 +17,7 @@
 import { maskAccountLike } from '../engine/categoryLibrary';
 import { BANK_DETAILS_STAND_IN, hasBankDetails, maskSortCodes, maskStashLinks } from './prompt';
 import { cleanModelText } from './promptGuard';
+import { maskAddressesAndNames } from './addressMask';
 import { maskSecrets } from './secretTurn';
 
 /**
@@ -92,7 +93,8 @@ export function modelSafeText(text: string, kind: ModelCallKind, wholeMessage = 
   const linked = maskStashLinks(cleanModelText(String(text ?? '')), { anyRandom: kind === 'chat' });
   if (wholeMessage && hasBankDetails(linked)) return BANK_DETAILS_STAND_IN;
   const secretFree = maskSecrets(linked);
-  return kind === 'chat' ? maskSortCodes(maskAccountLike(secretFree)) : maskOutsideUrls(secretFree);
+  // Hardening round 6 X item 6 (review LLM-8): on a chat request, addresses and a full name after for/to/from (addressMask.ts) too.
+  return kind === 'chat' ? maskAddressesAndNames(maskSortCodes(maskAccountLike(secretFree))) : maskOutsideUrls(secretFree);
 }
 
 function safeUser(user: string | unknown[], kind: ModelCallKind): string | unknown[] {

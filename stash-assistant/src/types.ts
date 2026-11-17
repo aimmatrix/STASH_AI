@@ -1347,7 +1347,15 @@ export interface TemplateCall { name: string; vars: string[] }
 export interface SendOptions {
   /** What goes when the person is on WhatsApp and their 24-hour window has closed. Built from engine figures only (transport/templates.ts). */
   template?: TemplateCall;
+  /** Words sent but never kept in the thread (transport/outbox.ts recordOutbound): travels with THIS message only. */
+  threadMask?: ThreadMask;
 }
+
+/**
+ * Hardening round 6 X item 8 (review DAT-11): the person gets `full`; the thread (outbox, disk, a model's context) keeps `kept` in its
+ * place. Carried by the one message it belongs to, never held per person, so two sends in flight cannot clear each other's mask.
+ */
+export interface ThreadMask { full: string; kept: string }
 
 /**
  * How a message to this person would go right now, asked before anything is sent (transport/templates.ts whatsappRoute):

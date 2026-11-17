@@ -57,7 +57,7 @@ import { COUNTRIES, timeZoneFor } from '../bank/countries';
 import { toLocalIsoDay } from '../clock';
 import { SEND_MONEY_PER_DAY_DEFAULT, sendMoneyDayMaxMinor, sendMoneyMaxMinor, sendMoneyNewPayeeMaxMinor, sendMoneyOn, sendMoneyPerDay } from '../features';
 import { formatExact, moneyMentions, withCurrency } from '../money';
-import { clearThreadMask, maskInThread } from '../transport/outbox';
+import type { Say } from './linking';
 import { deliveryNotSent } from '../transport/templates';
 import { isDormant } from '../lock/dormant';
 import { hiddenFormText } from '../lock/hiddenForm';
@@ -99,9 +99,10 @@ export interface SendMoneyCtx {
   now: Date;
   /** Signing up (brain/linking.ts isLinking): nothing is read here then. */
   linking: boolean;
-  say: (kind: OutboundKind, text: string) => Promise<void>;
+  /** `o.threadMask`: the account holder's name goes to the person, the thread keeps the masked words (round 6 X item 8). */
+  say: Say;
   /** Security S4.4: the list of saved payees is a locked topic in private mode (router.ts sayLocked). Left out: said as usual. */
-  sayPayeeDetails?: (kind: OutboundKind, text: string) => Promise<void>;
+  sayPayeeDetails?: Say;
 }
 
 // ---------------------------------------------------------------------------
@@ -615,8 +616,7 @@ async function askPlainYes(state: UserState, flow: Flow, draft: Draft, c: SendMo
   flow.at = c.now.toISOString();
   const amount = pounds(draft.amountMinor);
   const full = copy.plainYes(amount, who, account.slice(-4));
-  maskInThread(c.userId, full, copy.plainYes(amount, draft.name, account.slice(-4)));
-  try { await c.say('question', full); } finally { clearThreadMask(c.userId); }
+  await c.say('question', full, { threadMask: { full, kept: copy.plainYes(amount, draft.name, account.slice(-4)) } });
   return true;
 }
 
@@ -684,8 +684,7 @@ async function askWhich(state: UserState, draft: Draft, saved: Saved[], c: SendM
   const lines = saved.map((s) => ({ last4: s.payee.accountNumber.slice(-4), bank: payeeBank(s.payee) }));
   const o = { removing: !!draft.remove };
   const full = copy.whichAccount(draft.name, lines, o);
-  maskInThread(c.userId, full, copy.whichAccount(draft.name, lines.map(({ last4 }) => ({ last4 })), o));
-  try { await c.say('question', full); } finally { clearThreadMask(c.userId); }
+  await c.say('question', full, { threadMask: { full, kept: copy.whichAccount(draft.name, lines.map(({ last4 }) => ({ last4 })), o) } });
   return true;
 }
 
@@ -715,8 +714,7 @@ async function askRemove(state: UserState, draft: Draft, payee: Payee, c: SendMo
   state.flow = { type: 'send_money', awaiting: 'confirm', sealed: seal(c, draft), at: c.now.toISOString() };
   const last4 = payee.accountNumber.slice(-4);
   const full = copy.removeAsk(payee.holderName, last4, payeeBank(payee));
-  maskInThread(c.userId, full, copy.removeAsk(draft.name, last4));
-  try { await c.say('question', full); } finally { clearThreadMask(c.userId); }
+  await c.say('question', full, { threadMask: { full, kept: copy.removeAsk(draft.name, last4) } });
   return true;
 }
 
@@ -740,8 +738,7 @@ async function listPayees(state: UserState, c: SendMoneyCtx): Promise<void> {
     .map((s) => ({ name: s.payee.name, account: { last4: s.payee.accountNumber.slice(-4), bank: payeeBank(s.payee) } }))
     .sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
   const full = copy.payeeList(people);
-  maskInThread(c.userId, full, copy.payeeList(people.map((p) => ({ name: p.name, account: { last4: p.account.last4 } }))));
-  try { await (c.sayPayeeDetails ?? c.say)('reply', full); } finally { clearThreadMask(c.userId); }
+  await (c.sayPayeeDetails ?? c.say)('reply', full, { threadMask: { full, kept: copy.payeeList(people.map((p) => ({ name: p.name, account: { last4: p.account.last4 } }))) } });
 }
 
 /** `sortCode`: only for a NEW payee (hardening B3): its read-back shows it and says the name is unchecked. Never in the thread. */
@@ -760,8 +757,7 @@ async function readBack(state: UserState, read: Draft, shown: Shown, c: SendMone
   state.flow = { type: 'send_money', awaiting: 'confirm', sealed: seal(c, draft), at: c.now.toISOString() };
   const base = { amount: pounds(draft.amountMinor), last4: shown.accountNumber.slice(-4), ...(draft.reason ? { reason: draft.reason } : {}), ...(o.otherAccount ? { otherAccount: true } : {}) };
   const full = copy.readBack({ ...base, who: shown.holderName, ...(shown.bank ? { bank: shown.bank } : {}), ...(shown.sortCode ? { sortCode: shown.sortCode } : {}) });
-  maskInThread(c.userId, full, copy.readBack({ ...base, who: draft.name }));
-  try { await c.say('question', full); } finally { clearThreadMask(c.userId); }
+  await c.say('question', full, { threadMask: { full, kept: copy.readBack({ ...base, who: draft.name }) } });
   return true;
 }
 
@@ -870,8 +866,7 @@ async function setUp(state: UserState, draft: Draft, payee: Payee, savedId: stri
     const url = await api.approvalLink({ paymentId, plaidUserId, completionUrl: `${(c.deps.baseUrl ?? 'http://localhost:4400').replace(/\/+$/, '')}/send/back` });
     const amount = pounds(draft.amountMinor);
     const full = copy.approve(amount, draft.name, url) + notice;
-    maskInThread(c.userId, full, copy.approve(amount, draft.name, copy.LINK_STAND_IN) + notice);
-    try { await c.say('reply', full); } finally { clearThreadMask(c.userId); }
+    await c.say('reply', full, { threadMask: { full, kept: copy.approve(amount, draft.name, copy.LINK_STAND_IN) + notice } });
   } catch (err) {
     logFailure(c, step, err);
     if (record && step === 'link') record.status = 'not_sent'; // never approved: without the link nothing can move

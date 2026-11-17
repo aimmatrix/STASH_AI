@@ -40,7 +40,7 @@
 import type { CountryCode, CurrencyCode, Deps, FlowState, OutboundKind, PayeeDetails, UserState } from '../types';
 import { featureOn } from '../features';
 import { currentCurrency } from '../money';
-import { clearThreadMask, maskInThread } from '../transport/outbox';
+import type { Say } from './linking';
 import { knownPayHost, payLinkAllowed, payLinkRail, payLinkRailsFor, payLinkToSave, railDisplayName, sortCodeProblem, validateBankFields } from '../split/rails';
 import * as copy from '../copy/payee';
 import { settleAsk, recordAsk, shouldAsk } from './knowledge';
@@ -71,7 +71,7 @@ export interface PayeeTurnCtx {
   now: Date;
   /** Signing up (brain/linking.ts isLinking): nothing is asked or saved here then. */
   linking: boolean;
-  say: (kind: OutboundKind, text: string) => Promise<void>;
+  say: Say;
 }
 
 /**
@@ -450,12 +450,8 @@ function shown(p: PayeeDetails | TypedPayee, withName = false): { last4: string;
  */
 async function sayReadBack(state: UserState, p: PayeeDetails | TypedPayee, c: PayeeTurnCtx, lead = ''): Promise<void> {
   const full = `${lead}${copy.readBack(shown(p, true))}`;
-  maskInThread(c.userId, full, `${lead}${copy.readBack(shown(p))}`);
-  try {
-    await c.say('question', full);
-  } finally {
-    clearThreadMask(c.userId); // not recorded (a stopped number): nothing is left waiting for a later message
-  }
+  // Round 6 X item 8 (review DAT-11): the mask travels with this message, never left waiting per person.
+  await c.say('question', full, { threadMask: { full, kept: `${lead}${copy.readBack(shown(p))}` } });
 }
 
 // ---------------------------------------------------------------------------

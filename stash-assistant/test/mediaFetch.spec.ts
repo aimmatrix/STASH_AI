@@ -38,8 +38,9 @@ describe('sniffImageType: the bytes decide, not the header', () => {
     expect(sniffImageType(new Uint8Array([0xff, 0xd8]))).toBeNull();
   });
   it('a declared type that is plainly something else is refused before any download; unknown ones are left to the bytes', () => {
-    for (const t of ['video/mp4', 'audio/ogg', 'application/pdf', 'image/heic', 'image/gif', 'text/vcard']) expect(declaredUnsupported(t)).toBe(true);
-    for (const t of ['', 'unknown', 'application/octet-stream', 'image/jpeg', 'image/png; charset=x', 'IMAGE/WEBP', undefined]) expect(declaredUnsupported(t)).toBe(false);
+    for (const t of ['video/mp4', 'audio/ogg', 'application/pdf', 'image/gif', 'text/vcard']) expect(declaredUnsupported(t)).toBe(true);
+    // Round 6 X item 7: a HEIC is now fetched and converted (media/heic.ts), so 'image/heic' and 'image/heif' are left to the bytes.
+    for (const t of ['', 'unknown', 'application/octet-stream', 'image/jpeg', 'image/png; charset=x', 'IMAGE/WEBP', 'image/heic', 'image/heif', undefined]) expect(declaredUnsupported(t)).toBe(false);
   });
 });
 

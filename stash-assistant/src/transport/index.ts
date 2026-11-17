@@ -227,7 +227,7 @@ export function createSender(o: {
       log?.(`${kind} to ${maskUserId(userId)}: not sent, they have opted out`);
       return { id: 'stopped', userId, kind, text, at: clock.now().toISOString(), delivery: { channel: 'simulator', ok: false, status: 'stopped' } };
     }
-    const message = recordOutbound(store, clock, userId, kind, text); // always: the simulator mirrors everything
+    const message = recordOutbound(store, clock, userId, kind, text, opts?.threadMask); // always: the simulator mirrors everything (round 6 X item 8: the mask is this message's own)
     const state = store.require(userId);
     const phone = normalisePhone(state.profile.phone);
     const channel = channelOf(state);
