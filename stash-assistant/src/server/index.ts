@@ -5,6 +5,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildView } from '../brain/context';
 import { configuredProviders, createLlm } from '../brain/llm';
+import { countedLlm } from '../brain/llmUsage';
+import { createDailySummary, opsCounts } from '../opsCounters';
 import { onboardUser } from '../brain/onboard';
 import { clockModeFrom, createClock, createRealClock, liveClockWarning } from '../clock';
 import { runScenario } from '../scheduler/scenarios';
@@ -88,7 +90,9 @@ const realClock = clockMode.mode === 'real';
 const clockWarning = liveClockWarning(clockMode.mode, simulatorOn(env));
 if (clockWarning) say('warn', 'startup', clockWarning);
 const clock = realClock ? createRealClock() : createClock(store.getMeta().clockIso || env.START_AT || undefined);
-const llm = createLlm(env);
+// Hardening D7 (OPS-9): every model call is counted (calls, no answers), for the detailed health view and the daily summary line.
+const baseLlm = createLlm(env);
+const llm = baseLlm ? countedLlm(baseLlm) : null;
 say('info', 'startup', `LLM: ${configuredProviders(env).join(' -> ') || 'none (rules and templates only)'}`);
 
 // Every log line goes to stdout, redacted (src/log.ts). With SIMULATOR=1 (the demo and the control panel) the lines, and the full text of
@@ -162,14 +166,16 @@ const handlers: AppHandlers = {
 
 // Real clock: tick the scheduler for everyone. Closing the server stops the timer and waits for a tick in flight.
 // Hardening D5 (OPS-4): one checked backup a day beside the database (data/backups), old ones deleted, run after a tick (store/dailyBackup.ts).
+// Hardening D7 (OPS-9): one summary line of the counters a day (08:00 UTC), counts only.
+const dailySummary = createDailySummary((line) => say('info', 'summary', line));
 const dailyBackup = createDailyBackup({ source: store.file ?? null, dir: join(dirname(store.file ?? join(ROOT, 'data', 'stash.sqlite')), 'backups'), log });
-const ticker = realClock ? createTicker({ deps, onError: (err) => log(`tick failed: ${safeError(err)}`), afterTick: (at) => { dailyBackup.run(at); } }) : null;
+const ticker = realClock ? createTicker({ deps, onError: (err) => log(`tick failed: ${safeError(err)}`), afterTick: (at) => { dailyBackup.run(at); dailySummary.run(at); } }) : null;
 /** The git commit the host built from, else the package version: shown on /api/health. */
 const packageVersion = (() => { try { return String((JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version?: unknown }).version ?? ''); } catch { return ''; } })();
 
 const app = await buildServer({
   store, clock, handlers, env, webDir: join(ROOT, 'web'), llm: llm !== null, log,
-  health: { version: versionFrom(env, packageVersion), clock: clockMode.mode, ticker, bank: { truelayer: providers.truelayer.configured, mono: providers.mono.configured } },
+  health: { version: versionFrom(env, packageVersion), clock: clockMode.mode, ticker, bank: { truelayer: providers.truelayer.configured, mono: providers.mono.configured }, counters: () => opsCounts() },
   // Task 11.4: the request page's first "I've paid" queues "Jay says they've paid the £20. Has it arrived?" (SPLIT_ENABLED=1 only).
   register: (a) => registerLinkRoutes(a, { deps, providers, env, baseUrl, log, onSplitClaimed: splitClaimedHook(deps), onBackground: (p) => { void inflight.track(p); } }),
   // Every signed subscription event: what each one means is decided in billing/stripeEvents.ts (checks the payment, never grants on a mismatch).

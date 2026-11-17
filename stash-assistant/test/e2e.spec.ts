@@ -107,7 +107,8 @@ describe.each(PERSONA_LIST.map((p) => [p.id, p] as const))('scripted week: %s', 
   it('the guard turns a made-up number into the engine\'s own answer, and says so in the log', async () => {
     const lines: string[] = [];
     const inventor = new FakeLlm({ reply: 'Yes, go for it: you will still have £12,345 left this week.' });
-    const withModel = await runWeek(id, { askLlm: inventor, log: (l) => lines.push(l) });
+    // D7 (OPS-9): each model call also writes one 'model call:' line; this test is about the guard's line.
+    const withModel = await runWeek(id, { askLlm: inventor, log: (l) => { if (!l.startsWith('model call:')) lines.push(l); } });
     expect(inventor.replyCalls).toHaveLength(1);
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain('£12,345');

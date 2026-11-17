@@ -666,8 +666,11 @@ describe('open questions: can I afford...', () => {
       reply: 'A £60 jacket would leave you £999 for the rest of the week.',
     });
     expect(state.guardLog[0].reason).toContain('£999');
-    expect(logs).toHaveLength(1);
-    expect(logs[0]).toBe(`2026-11-09T09:00:00.000Z ${state.profile.userId} ${state.guardLog[0].reason} :: ${state.guardLog[0].reply}`);
+    // D7 (OPS-9): each model call also writes one 'model call:' line; this test is about the guard's line.
+    const guardLines = logs.filter((l) => !l.startsWith('model call:'));
+    expect(guardLines).toHaveLength(1);
+    expect(guardLines[0]).toBe(`2026-11-09T09:00:00.000Z ${state.profile.userId} ${state.guardLog[0].reason} :: ${state.guardLog[0].reply}`);
+    expect(logs.filter((l) => l.startsWith('model call:'))).toEqual([`model call: reply ${logs.find((l) => l.startsWith('model call:'))!.match(/reply (\d+) ms/)![1]} ms, answered, for ${state.profile.userId}`]);
   });
 
   it('with the LLM giving nothing (timeout): the template, no guard log', async () => {

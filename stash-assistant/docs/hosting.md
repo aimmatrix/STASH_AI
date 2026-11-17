@@ -47,6 +47,7 @@ Keep a copy of `STORE_KEY` and `BANK_TOKEN_KEY` somewhere safe outside Railway. 
 - A missing Railway volume stops startup; the deploy log must have no `Stash did not start` line and says "Simulator and control panel: off".
 - `TRUST_PROXY`: run this once. It sends 11 empty sign-ups, which create nothing: `for i in $(seq 11); do curl -s -o /dev/null -w '%{http_code} ' -X POST https://assistant.stashai.co.uk/api/signup -H 'content-type: application/json' -d '{}'; done`. It should print `400` ten times, then `429`. Then sign up on the page from a phone on mobile data (Wi-Fi off). If the phone is told "too many tries", every caller looks the same to the server: raise `TRUST_PROXY` by one and try again. (The limit clears after an hour, or at a redeploy.)
 - Railway calls the health check only while deploying, not afterwards. Put an uptime monitor on the health address.
+- The counters on the detailed health view (since the last start): turns and failed turns with their time, model calls and how many gave no answer (or were skipped by the breaker), sends, failed sends and retries, rate-limited texts, scheduler ticks with their time, and backups. The same numbers go to the log once a day at 08:00 UTC as one `daily summary` line, and every model call in a turn writes one `model call:` line (kind, milliseconds, answered or not, masked user id). Worth an alert: `model calls` rising with `no answer` near it (the model key or provider is down), or `sendFailures` rising.
 
 ## 5. One-off commands
 

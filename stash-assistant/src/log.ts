@@ -36,6 +36,11 @@
 //   analytics.ts          an event could not be saved                                       the error's name only
 //   search/quota.ts       Parallel answered 401/402/403: search off for an hour (OPERATOR)  the HTTP status and fixed words only; never
 //                                                                                          a query, item, shop, person or key
+//   brain/llmUsage.ts     hardening D7: one line per model call in a turn                 the call kind, milliseconds, answered or not,
+//                                                                                          the masked user id; never a prompt or answer
+//   opsCounters.ts        hardening D7: the daily summary line                             counts and milliseconds only
+//   server/lifecycle.ts   hardening D3/D6: shutdown, start-up recovery, crash handlers     counts, masked user ids, error names only
+//   store/dailyBackup.ts  hardening D5: daily backup made / failed                         milliseconds, a user count, StoreError's plain line
 //   scripts/demo.ts       one line per demo persona; guard.log (rejected demo replies)      synthetic personas only (simulator artefact)
 //   scripts/*.ts          owner CLI tools (report to the terminal, not a log)               not server logs
 export const MASK = '•••';

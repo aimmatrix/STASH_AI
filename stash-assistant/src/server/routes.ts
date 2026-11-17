@@ -88,6 +88,7 @@ import { waitlistSignupNote } from '../copy/waitlist';
 import { adminPageHeaders, fallbackPageHeaders, HSTS_VALUE, hstsOn, publicBaseUrl, waitlistPageHeaders } from './pageHeaders';
 import { HEALTH_SECRET_HEADER, healthDetailAllowed } from './health';
 import { createSecurityCounters, useSecurityCounters } from './securityCounters';
+import { countOp } from '../opsCounters';
 
 export interface AppHandlers {
   onboard(i: { name: string; phone: string; personaId: string; consent: boolean; channel: Channel; email?: string }): Promise<{ userId: string }>;
@@ -372,6 +373,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   const slowDownBySender = createRateLimiter({ limit: 1, windowMs: INBOUND_PER_SENDER.windowMs, now });
   const tooFast = (door: InboundDoor, app: 'whatsapp' | 'imessage', phone: string): void => {
     log(`inbound rate limit: dropped ${app === 'whatsapp' ? 'a whatsapp' : 'an imessage'} text`);
+    countOp('rateLimited'); // hardening D7
     if (door !== 'brain' || !handlers.slowDown || !slowDownBySender.take(phone).ok) return;
     void handlers.slowDown({ phone, channel: app }).catch((err) => { log(`slow down line failed (${errorName(err)})`); });
   };

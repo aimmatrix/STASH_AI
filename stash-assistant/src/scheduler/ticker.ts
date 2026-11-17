@@ -4,6 +4,7 @@
 // stop() clears the timer and waits for a tick in flight, so closing the server never cuts a send.
 import type { TickOptions } from './scheduler';
 import { tickAll } from './scheduler';
+import { countOp, maxOp } from '../opsCounters';
 import type { Deps, OutboundMessage } from '../types';
 
 export const TICK_INTERVAL_MS = 60_000;
@@ -55,6 +56,7 @@ export function createTicker(o: TickerOptions): Ticker {
     running = true;
     current = (async () => {
       let at: Date | null = null;
+      const started = wall();
       try {
         at = o.now ? o.now() : o.deps.clock.now();
         return await tickAll(o.deps, at, o.opts);
@@ -62,6 +64,11 @@ export function createTicker(o: TickerOptions): Ticker {
         o.onError?.(err);
         return [];
       } finally {
+        // Hardening D7 (OPS-9): ticks and how long they took.
+        const ms = wall() - started;
+        countOp('ticks');
+        countOp('tickMsTotal', ms);
+        maxOp('tickMsMax', ms);
         if (o.afterTick && at) { try { await o.afterTick(at); } catch (err) { o.onError?.(err); } }
         running = false;
         lastFinished = wall();

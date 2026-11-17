@@ -531,7 +531,8 @@ describe('no marker reaches a log: the guard rejects a model reply', () => {
     const store = createStore();
     const clock = createClock(NOW.toISOString());
     const lines: string[] = [];
-    const deps: Deps = { store, clock, llm: new FakeLlm({ reply: 'Sure, you will still have £999 spare.' }), send: createRecordingSender(store, clock), log: (l) => lines.push(l) };
+    // D7 (OPS-9): each model call also writes one 'model call:' line; this test is about the guard's line.
+    const deps: Deps = { store, clock, llm: new FakeLlm({ reply: 'Sure, you will still have £999 spare.' }), send: createRecordingSender(store, clock), log: (l) => { if (!l.startsWith('model call:')) lines.push(l); } };
     const { userId } = await onboardUser(deps, { name: 'Sam', phone: '+447700900123', personaId: 'sam', consent: true });
     store.put(((s) => { s.onboarding = undefined; for (const q of s.questions) q.status = 'answered'; return s; })(store.require(userId)));
     await handleInbound(deps, { userId, text: 'can I afford a £60 jacket this week?', channel: 'simulator' });

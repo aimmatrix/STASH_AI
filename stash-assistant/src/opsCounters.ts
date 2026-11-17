@@ -34,3 +34,30 @@ export function opsCounts(): Record<OpsCounter, number> {
 export function resetOpsCounts(): void {
   counts = zero();
 }
+
+/** Hardening D7: the hour (UTC) of the one summary line a day. */
+export const DAILY_SUMMARY_HOUR_UTC = 8;
+
+/** The counters as one plain line (counts and milliseconds only). */
+export function summaryLine(c: Record<OpsCounter, number> = opsCounts()): string {
+  const avg = (total: number, n: number) => (n > 0 ? Math.round(total / n) : 0);
+  return `daily summary (since start): turns ${c.turns} (${c.turnsFailed} failed, avg ${avg(c.turnMsTotal, c.turns)} ms, max ${c.turnMsMax} ms), `
+    + `model calls ${c.modelCalls} (${c.modelNulls} no answer, ${c.modelBreakerSkips} skipped by the breaker), `
+    + `sends ${c.sends} (${c.sendFailures} failed, ${c.sendRetries} retried), rate-limited ${c.rateLimited}, `
+    + `ticks ${c.ticks} (avg ${avg(c.tickMsTotal, c.ticks)} ms, max ${c.tickMsMax} ms), backups ${c.backups} (${c.backupFailures} failed)`;
+}
+
+/** Hardening D7 (OPS-9): logs summaryLine() once a UTC day, at the first call at or after DAILY_SUMMARY_HOUR_UTC. */
+export function createDailySummary(log: (line: string) => void): { run(now: Date): boolean } {
+  let lastDay: string | null = null;
+  return {
+    run(now) {
+      if (now.getUTCHours() < DAILY_SUMMARY_HOUR_UTC) return false;
+      const day = now.toISOString().slice(0, 10);
+      if (day === lastDay) return false;
+      lastDay = day;
+      log(summaryLine());
+      return true;
+    },
+  };
+}

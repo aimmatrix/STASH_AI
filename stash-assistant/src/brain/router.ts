@@ -1,6 +1,8 @@
 // Routes one inbound text (PLAN.md sections 8.1 and 8.7). Order: paused, active flow,
 // rules parser, LLM classifier when the rules are unsure, "Did you mean...", execute.
 // Numbers come from the engine, words from copy/ (or a guarded LLM reply).
+import { loggedLlm } from './llmUsage';
+import { countOp, maxOp } from '../opsCounters';
 import { dropSandboxCopies } from '../bank/sandboxCopies';
 import type {
   AnswerRule, Category, Deps, FlowState, Goal, GoalProposal, InboundMessage, Intent, IntentResult, IsoDay, OutboundKind, OutboundMessage, Pence, Question, Snapshot,
@@ -218,7 +220,9 @@ export async function handleInbound(
   const before = structuredClone(state);
   // Hardening A9 (LLM-6): every model call this turn makes is counted against the person's day and everyone's; over either, none is made.
   const budget = deps.llm ? budgetedLlm(deps.llm, deps.store, state, c.now, () => { c.capped = true; }) : null;
-  if (budget) c.deps = { ...deps, llm: budget.llm };
+  // Hardening D7 (OPS-9): one log line per model call this turn makes (kind, time, answered or not, masked id).
+  if (budget) c.deps = { ...deps, llm: loggedLlm(budget.llm, userId, deps.log) };
+  const turnStarted = Date.now();
   let failure: { err: unknown } | undefined;
   try {
     // STOP, START and "delete my data" come first, in every state (task 5.1, brain/stop.ts): before the trial reply, the bank-link
@@ -245,6 +249,12 @@ export async function handleInbound(
     }
   }
   if (failure) await turnFailed(c, before, failure.err);
+  // Hardening D7 (OPS-9): turns, failed turns and how long they took (wall time, model and bank calls included).
+  const turnMs = Date.now() - turnStarted;
+  countOp('turns');
+  countOp('turnMsTotal', turnMs);
+  maxOp('turnMsMax', turnMs);
+  if (failure) countOp('turnsFailed');
   try { budget?.flush(); } catch (err) { deps.log?.(`model call count not saved (${errorName(err)})`); }
   return c.sent;
 }
