@@ -15,7 +15,7 @@ import { createClock } from '../src/clock';
 import { setFounderList } from '../src/billing/founders';
 import { checkMessage } from '../src/copy/format';
 import { WAITLIST_DELETED, WAITLIST_HOLDING, WAITLIST_WELCOME } from '../src/copy/waitlist';
-import { optedOut, stopSplitLinksLine } from '../src/copy/replies';
+import { optedOutHolding, stopSplitLinksLine } from '../src/copy/replies';
 import { newSplitToken } from '../src/split/token';
 import { admitInbound, receiveInbound } from '../src/server/inbound';
 import { buildServer, type AppHandlers } from '../src/server/routes';
@@ -315,7 +315,7 @@ describe('the holding reply (WAITLIST_MODE=1)', () => {
     await twilio(t.app, STRANGER, 'hi', 'SM_st2');
     await twilio(t.app, STRANGER, 'STOP', 'SM_st3'); // a second STOP: no second confirmation (as normal mode)
     await settled();
-    expect(twilioBodies(t.calls).map((p) => [p.get('To'), p.get('Body')])).toEqual([[`whatsapp:${STRANGER}`, optedOut()]]);
+    expect(twilioBodies(t.calls).map((p) => [p.get('To'), p.get('Body')])).toEqual([[`whatsapp:${STRANGER}`, optedOutHolding()]]);
     expect(waitlistOptedOut(t.store, STRANGER)).toBe(true);
     const run = await runWelcome({
       buyers: [buyer({ phone: STRANGER })], store: t.store, clock: createClock(NOW), env: { ...PROVIDERS, WA_TEMPLATE_WAITLIST_WELCOME_EN_GB: SID_GB },
@@ -337,7 +337,7 @@ describe('the holding reply (WAITLIST_MODE=1)', () => {
     const sent = twilioBodies(t.calls);
     expect(sent.map((p) => [p.get('To'), p.get('Body')]).sort()).toEqual([
       [`whatsapp:${STRANGER}`, WAITLIST_HOLDING],
-      [`whatsapp:${STRANGER}`, optedOut()], // hardening R6
+      [`whatsapp:${STRANGER}`, optedOutHolding()], // hardening R6
       [`whatsapp:${OTHER}`, WAITLIST_DELETED],
     ].sort());
     expect(waitlistOptedOut(t.store, STRANGER)).toBe(true);
@@ -352,7 +352,7 @@ describe('the holding reply (WAITLIST_MODE=1)', () => {
     await twilio(t.app, OTHER, 'STOP', 'SM_a1');
     await twilio(t.app, BUYER, 'hi', 'SM_a2');
     await settled();
-    expect(twilioBodies(t.calls).map((p) => [p.get('To'), p.get('Body')])).toEqual([[`whatsapp:${OTHER}`, optedOut()]]); // hardening R6
+    expect(twilioBodies(t.calls).map((p) => [p.get('To'), p.get('Body')])).toEqual([[`whatsapp:${OTHER}`, optedOutHolding()]]); // hardening R6
     expect(t.store.findByPhone(OTHER)?.profile.stopped).toBe(true);
     expect(t.store.findByPhone(OTHER)?.outbox).toHaveLength(0);
     await t.app.close();
@@ -371,7 +371,7 @@ describe('the holding reply (WAITLIST_MODE=1)', () => {
     await settled();
     const [only] = twilioBodies(t.calls).map((p) => p.get('Body'));
     expect(twilioBodies(t.calls)).toHaveLength(1);
-    expect(only).toBe(`${optedOut()} ${stopSplitLinksLine()}`);
+    expect(only).toBe(`${optedOutHolding()} ${stopSplitLinksLine()}`);
     expect(checkMessage(only!, 'optout')).toEqual([]);
     expect(t.store.findByPhone(OTHER)?.profile.stopped).toBe(true);
     expect(Date.parse(t.store.findByPhone(OTHER)!.splits![0].tokenAt)).toBeLessThan(Date.parse('2000-01-01'));

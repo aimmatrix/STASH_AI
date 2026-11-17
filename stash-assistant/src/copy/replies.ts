@@ -152,6 +152,11 @@ export function optedOut(): string {
   return "You're opted out. I won't message you again. Text START to turn me back on.";
 }
 
+/** STOP in waitlist holding mode: START is silent there (owner question 103), so the line does not offer it. */
+export function optedOutHolding(): string {
+  return "You're opted out. I won't message you again.";
+}
+
 /** Hardening C10 (UX-8): added to the STOP confirmation when the person had split links still working. */
 export function stopSplitLinksLine(): string {
   return "Your split links have stopped working too, and START won't bring them back.";

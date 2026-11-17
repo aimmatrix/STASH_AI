@@ -35,7 +35,7 @@ import { maskPhone } from '../log';
 import { isQuietHours } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { WAITLIST_DELETED, WAITLIST_HOLDING } from '../copy/waitlist';
-import { optedOut, stopSplitLinksLine } from '../copy/replies';
+import { optedOutHolding, stopSplitLinksLine } from '../copy/replies';
 import { splitLinkLive } from '../split/token';
 import { createPacer, loopConfig, sendIMessage } from '../transport/loopmessage';
 import { sendWhatsApp, sendWhatsAppTemplate, twilioConfig, type SendResult } from '../transport/twilio';
@@ -204,7 +204,7 @@ export function createHolding(o: {
         }
       }
       if (already || (i.app === 'whatsapp' ? !twilioConfig(env) : !loopConfig(env))) return 'opted_out';
-      stopLine = hadSplitLinks ? `${optedOut()} ${stopSplitLinksLine()}` : optedOut();
+      stopLine = hadSplitLinks ? `${optedOutHolding()} ${stopSplitLinksLine()}` : optedOutHolding(); // no "Text START": START is silent here
       return 'confirm_stop';
     }
     // "Delete my data" (see the top of this file). A number that asks is opted out from here on, whatever happens next (FAIL-SAFE: never
