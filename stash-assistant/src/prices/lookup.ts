@@ -34,7 +34,7 @@ export const BASKET_SEARCH_MAX = 6;
 /** "Cheaper elsewhere" needs the other shop at least this share cheaper per unit... */
 export const CHEAPER_SHARE_MIN = 0.15;
 /** ...and at least this much cheaper for the line, per currency (£1; ₦2,000, the THRESHOLDS ratio). */
-export const CHEAPER_MIN_MINOR: Record<CurrencyCode, Pence> = { GBP: 100, NGN: 200_000 };
+export const CHEAPER_MIN_MINOR: Record<CurrencyCode, Pence> = { GBP: 100, NGN: 200_000, USD: 100, CAD: 200 };
 
 /** The shop each loyalty scheme belongs to, by price-book shop key (the same table as brain/knowledge.ts LOYALTY_SHOP). */
 const SCHEME_OF_SHOP: Record<string, LoyaltyScheme> = {

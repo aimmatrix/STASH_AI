@@ -4,7 +4,7 @@
 // (so it reads £ or ₦ for the user being served).
 import type { Analysis, CountryCode, Goal, IsoDay, Obligation, Pence, WeekPlan } from '../types';
 import { OCCURRENCES_PER_YEAR } from '../types';
-import { COUNTRIES, COUNTRY_LIST } from '../bank/countries';
+import { COUNTRIES, COUNTRY_LIST, countryList } from '../bank/countries';
 import { addDays, diffDays, weekdayName } from '../clock';
 import { bold, billAmount, CATEGORY_EMOJI, day, displayName, money, plural } from './format';
 import { sym } from '../money';
@@ -45,8 +45,9 @@ export function introFounderLine(until: string | null): string {
     : 'You have early access, so Stash is free until three months after launch, no card needed.';
 }
 
-export function askCountry(): string {
-  return `Which country do you bank in?\n${COUNTRY_LIST.map((c) => `${c.replyKey} ${c.name.replace(/^the /, 'The ')}`).join('\n')}`;
+/** The options NORTH_AMERICA_BANKS_ENABLED allows: off, exactly the UK and Nigeria as before; on, Canada (3) and the US (4) too. */
+export function askCountry(env: Record<string, string | undefined> = process.env): string {
+  return `Which country do you bank in?\n${countryList(env).map((c) => `${c.replyKey} ${c.name.replace(/^the /, 'The ')}`).join('\n')}`;
 }
 
 /** The link, plus the one-tap way out when the phone number guessed the wrong country. Two sentences at most. */

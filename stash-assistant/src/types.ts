@@ -6,8 +6,8 @@
 import type { MemoryItem } from './brain/memory';
 
 export type Pence = number;     // minor units: pence for GBP, kobo for NGN
-export type CurrencyCode = 'GBP' | 'NGN';
-export type CountryCode = 'GB' | 'NG';
+export type CurrencyCode = 'GBP' | 'NGN' | 'CAD' | 'USD';
+export type CountryCode = 'GB' | 'NG' | 'CA' | 'US';
 /**
  * An IANA zone name ('Europe/London', 'Africa/Lagos', 'America/Toronto'). Every zone stored on a profile comes from
  * bank/countries.ts timeZoneFor, which only returns names that Intl accepts (an unknown or unreadable one falls back to London).
@@ -246,12 +246,21 @@ export interface Profile {
   currency?: CurrencyCode;
   /**
    * HOME_COUNTRY_ENABLED=1 only (bank/markets.ts): the country they LIVE in, as they told us (ISO 3166-1 alpha-2, any country in
-   * HOME_MARKETS), which may differ from `country` (where they bank). It decides only where Stash searches for things to buy: never
-   * the bank provider, the currency, the time zone or the price. Unset = assumed from the bank (markets.ts homeCountryOf).
+   * HOME_MARKETS), which may differ from `country` (where they bank). It decides where Stash searches for things to buy and, once
+   * known, the time zone (bank/countries.ts timeZoneFor); never the bank provider, the currency or the price. Unset = assumed from the
+   * bank (markets.ts homeCountryOf).
    */
   homeCountry?: string;
   /** When they told us where they live (a "yes" to the assumption, or a country they named). */
   homeCountryAt?: IsoTime;
+  /**
+   * HOME_COUNTRY_ENABLED=1 only: the zone they chose inside a country with several (an IANA name from that country's HOME_MARKETS
+   * zones, e.g. 'America/Vancouver'), from "what time is it there?" or "my time zone is Pacific". Cleared when homeCountry changes.
+   * Ignored unless it belongs to homeCountry (bank/markets.ts homeZoneOf).
+   */
+  homeTz?: string;
+  /** When they chose homeTz. */
+  homeTzAt?: IsoTime;
   /** Free trial: ends 7 days after joining. */
   trialEndsAt?: IsoTime;
   /**

@@ -18,7 +18,7 @@ import { HOME_ASK_KEY, homeQuestionFor, homeTurn, homeWaiting } from '../src/bra
 import { buildExport } from '../src/lock/export';
 import { dataSummaryOf } from '../src/brain/dataTurn';
 import { removeUser } from '../src/brain/identity';
-import { homeMarket } from '../src/bank/markets';
+import { homeMarket, zoneWord } from '../src/bank/markets';
 import { isSupportedMarket } from '../src/search/offers';
 import { checkMessage } from '../src/copy/format';
 import * as hc from '../src/copy/home';
@@ -89,7 +89,13 @@ async function askOnResult(w: World): Promise<string> {
 const sentences = (text: string): number => text.split('\n').reduce((n, l) => n + l.trim().split(/(?<=[.!?])\s+/).filter((s) => /\p{L}/u.test(s)).length, 0);
 const homeEntries = (s: UserState) => (s.asked ?? []).filter((e) => e.key === HOME_ASK_KEY);
 const searchable = (code: string) => isSupportedMarket(code, homeMarket(code)!.currency);
-const savedLine = (code: string, how: 'yes' | 'named') => hc.homeSaved(homeMarket(code)!, { how, searchable: searchable(code), searchOn: true });
+/** The saved line for a person on London time: a country with several zones asks the time; one zone other than London is named. */
+const savedLine = (code: string, how: 'yes' | 'named') => {
+  const m = homeMarket(code)!;
+  const several = m.zones.length > 1;
+  const zone = !several && m.zones[0] !== 'Europe/London' ? zoneWord(m.zones[0]) : undefined;
+  return hc.homeSaved(m, { how, searchable: searchable(code), searchOn: true, askTime: several, ...(zone ? { zone } : {}) });
+};
 
 // ---------------------------------------------------------------------------
 
@@ -258,7 +264,7 @@ describe('the answer', () => {
     const w = await demoWorld();
     await askOnResult(w);
     const out = await w.say('India');
-    expect(out.map((m) => m.text)).toEqual([searchable('IN') ? "Got it. I'll search shops in India from now on." : "Got it, you live in India. I can't search shops there yet."]);
+    expect(out.map((m) => m.text)).toEqual([searchable('IN') ? "Got it. I'll search shops in India and use Indian time from now on." : "Got it, you live in India, so I'll use Indian time. I can't search shops there yet."]);
     expect(w.state().profile.homeCountry).toBe('IN');
   });
 
@@ -459,11 +465,16 @@ describe('kept, shown, exported and deleted', () => {
 
 describe('copy', () => {
   it('every line keeps the copy rules: one question at most, two short sentences at most', () => {
-    const lines: string[] = [hc.HOME_WHICH, hc.homeNotKnown('Peru', homeMarket('GB')!, { searchOn: true }), hc.homeNotKnown('Peru', homeMarket('GB')!, { searchOn: false })];
+    const lines: string[] = [hc.HOME_WHICH, hc.HOME_TIME_Q, hc.HOME_TIME_AGAIN, hc.homeZoneSet('Vancouver'), hc.homeTimeSkipped('UK'),
+      hc.homeTimeDropped('UK', 'Toronto'), hc.homeTimeIs('St John\'s', '11:45pm'), hc.homeZoneNeedCountry('UK'), hc.homeNotKnown('Peru', homeMarket('GB')!, { searchOn: true }), hc.homeNotKnown('Peru', homeMarket('GB')!, { searchOn: false })];
     for (const code of ['GB', 'NG', 'CA', 'IE', 'NL', 'AE', 'NZ']) {
       const m = homeMarket(code)!;
       for (const fromBank of [true, false]) lines.push(hc.homeQuestion(m, fromBank), hc.homeAssumed(m, fromBank));
-      for (const how of ['yes', 'named'] as const) for (const s of [true, false]) for (const on of [true, false]) lines.push(hc.homeSaved(m, { how, searchable: s, searchOn: on }));
+      for (const how of ['yes', 'named'] as const) for (const s of [true, false]) for (const on of [true, false]) {
+        lines.push(hc.homeSaved(m, { how, searchable: s, searchOn: on }), hc.homeSaved(m, { how, searchable: s, searchOn: on, askTime: true }));
+        lines.push(hc.homeSaved(m, { how, searchable: s, searchOn: on, zone: m.adjective }));
+      }
+      lines.push(hc.homeZoneNotHere(m, 'Toronto'), hc.homeZoneFixed(m, m.adjective));
       for (const s of [true, false]) for (const on of [true, false]) lines.push(hc.homeToldMe(m, { searchable: s, searchOn: on }));
     }
     for (const l of lines) {

@@ -41,7 +41,7 @@ export function largePaymentOn(env: Env = process.env): boolean {
 }
 
 /** OWNER DEFAULT (question 189, settled 15 Nov 2026): a payment out at or above this gets the note, unless the person set their own. */
-export const LARGE_PAYMENT_DEFAULT: Record<CurrencyCode, Pence> = { GBP: 10_000, NGN: 5_000_000 };
+export const LARGE_PAYMENT_DEFAULT: Record<CurrencyCode, Pence> = { GBP: 10_000, NGN: 5_000_000, USD: 12_500, CAD: 17_500 };
 /** A noted payment is remembered this many days (only today's and yesterday's payments can be noted, so a few days is plenty). */
 export const LARGE_PAYMENT_KEEP_DAYS = 7;
 /** A payment seen again under a new id (its booked copy, another bank, a re-link) within this many days of the noted one is the same. */

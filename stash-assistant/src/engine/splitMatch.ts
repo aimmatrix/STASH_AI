@@ -19,7 +19,7 @@
 // off is not a share at all, and the credit goes to the normal money-in rules. FAIL-SAFE (money in): a business-shaped payer is never
 // SURE except by its own reference (run 7 tester defect 1); a business word wrongly on a person's name only costs a question. An amount
 // alone never marks anything paid.
-import type { IsoDay, Pence } from '../types';
+import type { CurrencyCode, IsoDay, Pence } from '../types';
 import { addDays } from '../clock';
 
 /** A credit is only matched to shares made in the last this many days. */
@@ -429,7 +429,7 @@ export interface SplitAsk {
   r: string;
   name: string;
   label?: string;
-  cur: 'GBP' | 'NGN';
+  cur: CurrencyCode;
   owed: Pence;
   /** What was left to pay when it was asked (an undo puts the share back to this). */
   left: Pence;

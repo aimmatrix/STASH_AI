@@ -68,7 +68,7 @@ export const MATTERS_SHARE = 0.05;
  * ...and at least this much (per currency, minor units; the money.ts THRESHOLDS pattern, a naira about 1/2,000 of a pound).
  * OWNER QUESTION: £5 / ₦10,000 is a default.
  */
-export const SUGGEST_MIN_CHANGE: Record<CurrencyCode, Pence> = { GBP: 500, NGN: 1_000_000 };
+export const SUGGEST_MIN_CHANGE: Record<CurrencyCode, Pence> = { GBP: 500, NGN: 1_000_000, USD: 600, CAD: 900 };
 /** A repeat shop "now" costs what its visits since the plan's basis cost: at least this many of them. */
 export const REPEAT_SHOP_RECENT_VISITS = 3;
 /** ...and its category went over its target in at least this many of the weeks (else the person already made room for it). */
@@ -583,7 +583,7 @@ export function applyPlanSuggestion(plan: CategoryPlan, s: PlanSuggestion): Cate
 /** A small change is at most this share of the plan's weekly figure... */
 export const AUTO_MAX_SHARE = 0.1;
 /** ...or this much (per currency, minor units), whichever is larger. */
-export const AUTO_MAX_CHANGE: Record<CurrencyCode, Pence> = { GBP: 1000, NGN: 2_000_000 };
+export const AUTO_MAX_CHANGE: Record<CurrencyCode, Pence> = { GBP: 1000, NGN: 2_000_000, USD: 1250, CAD: 1750 };
 /** "undo" puts an automatic change back within this many days of it. */
 export const AUTO_UNDO_DAYS = 7;
 /** An undone automatic change stops automatic changes to its two categories for this many days. */

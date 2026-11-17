@@ -34,13 +34,14 @@ export const NG_MONTHLY_DEFAULT_KOBO = 600_000;
 /** The largest Nigerian price accepted, in kobo (N1,000,000 a month): anything above it is taken for a slip (naira typed as kobo and so on). */
 export const NG_MONTHLY_MAX_KOBO = 100_000_000;
 
-const CURRENCY: Record<CountryCode, CurrencyCode> = { GB: 'GBP', NG: 'NGN' };
+const CURRENCY: Record<CountryCode, CurrencyCode> = { GB: 'GBP', NG: 'NGN', CA: 'CAD', US: 'USD' };
 
 /**
  * Each country's monthly price in minor units when nothing overrides it. null = that country has no price at all (the "price coming
  * soon" path). Mutable only so a test can stand in for a future unpriced country; production code never writes it.
  */
-export const DEFAULT_MONTHLY_MINOR: Record<CountryCode, number | null> = { GB: GB_MONTHLY_PENCE, NG: NG_MONTHLY_DEFAULT_KOBO };
+// CA and US (NORTH_AMERICA_BANKS_ENABLED): no price is set yet, so they take the "price coming soon" path (OWNER QUESTION: their price).
+export const DEFAULT_MONTHLY_MINOR: Record<CountryCode, number | null> = { GB: GB_MONTHLY_PENCE, NG: NG_MONTHLY_DEFAULT_KOBO, CA: null, US: null };
 
 function make(country: CountryCode, currency: CurrencyCode, amountMinor: number): Price {
   return { country, currency, amountMinor, line: `${formatIn(currency, amountMinor)} a month` };

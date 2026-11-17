@@ -73,6 +73,10 @@ export function notSeen(amount: string, name: string): string {
 
 export const NEEDS_BANK = 'Sending money needs a linked UK bank first.';
 export const NOT_POUNDS = 'I can only send pounds, from a linked UK bank.';
+/** NORTH_AMERICA_BANKS_ENABLED: someone banking in Canada or the US ('Canadian banks', 'US banks'). */
+export function notHere(banks: string): string {
+  return `I can't send money from ${banks} yet. Sending money works with UK banks only for now.`;
+}
 
 export function overMax(max: string): string {
   return `I can only send up to ${max} at a time.`;

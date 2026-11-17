@@ -8,7 +8,7 @@
 import type { ChatContext, CurrencyCode } from '../types';
 import { checkMessage } from '../copy/format';
 import { addDays, diffDays, weekdayOf } from '../clock';
-import { CURRENCY_SYMBOL, currentCurrency, moneyMentions } from '../money';
+import { CURRENCY_SYMBOL, currentCurrency, isDollar, moneyMentions } from '../money';
 import { SLOTS } from '../scheduler/slots';
 
 export const MAX_REPLY_CHARS = 600;
@@ -568,7 +568,17 @@ const DATE_WORDS = /\b(?:week-?end|end of (?:the |this |next )?(?:month|week)|mo
 
 const FOREIGN_CURRENCY = /[$€¥₹₩₽₺₱฿₫₴₪]|\b(?:usd|eur|cad|aud|inr|jpy|zar|ghs|kes)\s*\d|\d\s*(?:k\s*)?(?:dollars?|bucks?|euros?|cents?|usd|eur|cad|aud|inr|jpy|rupees?|yen|rand|zar|cedis?|ghs|kes|shillings?|pesos?|francs?|d[oó]lar(?:es)?|libras?|rupias?|reais|reales|yuan|rmb|liras?|dirhams?|riyals?|rials?|won|baht|ringgit|zlot(?:y|ys|e)|kron(?:a|e|er|or)|forints?|centavos?|c[eé]ntimos?|eurocents?)(?![\p{L}])/iu;
 // The words for the two account currencies: a word for the one this account does not use ('230 sterling' on a naira account) is refused.
-const CURRENCY_WORDS: Record<CurrencyCode, RegExp> = { GBP: /\b(?:sterling|stg|quid|pounds?|pence|gbp)\b/i, NGN: /\b(?:naira|kobo|ngn)\b/i };
+// CAD and USD (NORTH_AMERICA_BANKS_ENABLED) are only ever their country-marked forms: a pound or naira reply that holds one is already
+// refused by FOREIGN_CURRENCY, so these entries change nothing for a pound or naira account.
+const CURRENCY_WORDS: Record<CurrencyCode, RegExp> = {
+  GBP: /\b(?:sterling|stg|quid|pounds?|pence|gbp)\b/i, NGN: /\b(?:naira|kobo|ngn)\b/i,
+  CAD: /(?:\b(?:ca|c)\$|\bcad\s*\d|\bcanadian dollars?\b)/i, USD: /(?:\bus\$|\busd\s*\d|\b(?:us|american) dollars?\b)/i,
+};
+/**
+ * FOREIGN_CURRENCY for a dollar account (CAD or USD): '$', 'dollars', 'bucks' and 'cents' are its own money; the other dollar is caught by
+ * CURRENCY_WORDS (a Canadian's reply saying 'US$20' is refused). Every other foreign mark is refused exactly as for a pound account.
+ */
+const FOREIGN_CURRENCY_DOLLAR = /[€¥₹₩₽₺₱฿₫₴₪]|\b(?:eur|aud|inr|jpy|zar|ghs|kes)\s*\d|\d\s*(?:k\s*)?(?:euros?|eur|aud|inr|jpy|rupees?|yen|rand|zar|cedis?|ghs|kes|shillings?|pesos?|francs?|d[oó]lar(?:es)?|libras?|rupias?|reais|reales|yuan|rmb|liras?|dirhams?|riyals?|rials?|won|baht|ringgit|zlot(?:y|ys|e)|kron(?:a|e|er|or)|forints?|centavos?|c[eé]ntimos?|eurocents?)(?![\p{L}])/iu;
 
 // Things that say it does not fit without the words afford or fit; a negation before them ('not too much') turns them round into a 'fits'.
 const DOES_NOT_FIT_PHRASE = /\b(?:too much|too expensive|too pricey|out of reach|more than you have)\b/gi;
@@ -649,7 +659,7 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
   const multiplier = MULTIPLIER.exec(text.replace(MULTIPLIER_EXEMPT, ' '));
   if (multiplier) return { ok: false, reason: `spelled-out change in money: ${multiplier[0]}` };
 
-  const foreign = FOREIGN_CURRENCY.exec(text);
+  const foreign = ([...allowed.currencies].some(isDollar) ? FOREIGN_CURRENCY_DOLLAR : FOREIGN_CURRENCY).exec(text);
   if (foreign) return { ok: false, reason: `wrong currency: ${foreign[0].trim()}` };
 
   const counts = new Set<NumberToken>();

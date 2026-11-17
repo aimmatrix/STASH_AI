@@ -2,8 +2,19 @@
 // only (features.ts homeCountryOn): with the flag unset both entries here return at once (null / false) and nothing is asked or kept.
 //
 // The table of places and what the bank says about the country live in bank/markets.ts. What is kept is profile.homeCountry (and
-// homeCountryAt). It decides only where Stash searches (brain/findTurn.ts): never profile.country, the currency, the time zone, the bank
-// provider or the price, and nothing in billing, analytics or the scheduler reads it.
+// homeCountryAt). It decides where Stash searches (brain/findTurn.ts) and, once said, the time zone (bank/countries.ts timeZoneFor reads
+// markets.ts homeZoneOf; profile.tz is re-derived here the moment it is saved): never profile.country, the currency, the bank provider
+// or the price.
+//
+//   TIME ZONE. A country with one zone: the zone simply follows it, said once in the saved line ("... and use German time from now on.").
+//   A country with several (US, Canada, Australia, Brazil, Mexico): the saved line ends with ONE question, "What time is it there right
+//   now?" (copy HOME_TIME_Q, ledger key HOME_TZ_KEY). The answer ("3pm", "15:20", "quarter past 3") picks the zone whose clock reads that
+//   now (markets.ts zoneAtTime, within 20 minutes, DST-correct; ties: table order); a zone or city word ("Pacific", "Perth") picks it
+//   directly (markets.ts zoneNamed). Kept as profile.homeTz (+ homeTzAt). A reply that looks like a time but matches no zone gets one
+//   re-ask (HOME_TIME_AGAIN), then is dropped; anything else lapses and is routed as usual. The time question is sent at most twice EVER
+//   (every send is one ledger entry). Until a zone is picked the bank's zone stands. Moving country clears homeTz.
+//   Any time: "my time zone is Pacific", "I'm on Vancouver time" set it; "what time zone am I in" / "what time do you think it is here"
+//   say it. "what time is it", "I don't have time", "time to save" are not read here.
 //
 //   THE QUESTION (homeQuestionFor), asked once ever: at the end of sign-up when that turn asks nothing else (brain/linking.ts
 //   finishOnboarding), otherwise on the person's first search result (brain/findTurn.ts). Also needs SEARCH_ENABLED=1: it is about where
@@ -26,7 +37,12 @@
 // CONTRACT (brain/findTurn.ts and the router import these two; their signatures are fixed):
 import type { OutboundKind, UserState } from '../types';
 import { featureOn, homeCountryOn } from '../features';
-import { bankCountryOf, countryNamed, homeCountryKnown, homeMarket, marketCurrency, type HomeMarket } from '../bank/markets';
+import {
+  HOME_MARKETS, bankCountryOf, countryNamed, hasSeveralZones, homeCountryKnown, homeMarket, marketCurrency, zoneAtTime, zoneCity, zoneNamed, zoneWord,
+  type HomeMarket,
+} from '../bank/markets';
+import { syncTimeZone } from '../bank/countries';
+import { localParts } from '../clock';
 import { banksOf } from '../bank/banks';
 import { isSupportedMarket } from '../search/offers';
 import { forgetAllWaiting, recordAsk, shouldAsk } from './knowledge';
@@ -37,6 +53,10 @@ type Env = Record<string, string | undefined>;
 
 /** The ask-once ledger key of the one question. */
 export const HOME_ASK_KEY = 'home:country';
+
+/** The ledger key of the time question (countries with several zones). Every send is one entry; at most HOME_TZ_MAX_ASKS ever. */
+export const HOME_TZ_KEY = 'home:tz';
+export const HOME_TZ_MAX_ASKS = 2;
 
 /**
  * How long after the question a reply still answers it: the router's OPEN_QUESTION_MS and findTurn.ts FIND_OFFER_MS (30 minutes), kept
@@ -91,6 +111,13 @@ export async function homeTurn(state: UserState, raw: string, ctx: HomeCtx): Pro
   const text = cleaned(raw);
   if (!text) return false;
 
+  const tzWaiting = homeTimeWaiting(state, ctx.now);
+  if (tzWaiting) {
+    if (await timeAnswer(state, text, tzWaiting, ctx, env)) return true;
+    // Not an answer: the question lapses (a later "my time zone is ..." still works) and the text is routed as usual.
+    recordAsk(state, HOME_TZ_KEY, 'ignored', ctx.now);
+  }
+
   const waiting = homeWaiting(state, ctx.now);
   if (waiting) {
     if (await answer(state, text, waiting, ctx, env)) return true;
@@ -99,6 +126,7 @@ export async function homeTurn(state: UserState, raw: string, ctx: HomeCtx): Pro
   }
 
   if (linking(state) || ctx.busy) return false;
+  if (await zoneTurn(state, text, ctx, env)) return true;
   if (WHERE_RE.test(text)) {
     await ctx.say('reply', whereAnswer(state, env));
     return true;
@@ -136,8 +164,7 @@ async function answer(state: UserState, text: string, waiting: 'ask' | 'which', 
   if (waiting === 'ask' && YES_RE.test(text)) {
     const m = homeMarket(bankCountryOf(state));
     if (!m) return false;
-    save(state, m, ctx.now);
-    await ctx.say('reply', copy.homeSaved(m, { how: 'yes', searchable: searchable(m, env), searchOn: searchOn(env) }));
+    await saved(state, m, 'yes', ctx, env);
     return true;
   }
   if (NO_RE.test(text)) {
@@ -182,8 +209,7 @@ async function placeNamed(state: UserState, place: string, ctx: HomeCtx, env: En
   const p = place.replace(/\s+(?:now|these days|actually)$/, '').trim();
   const m = homeMarket(countryNamed(p));
   if (m) {
-    save(state, m, ctx.now);
-    await ctx.say('reply', copy.homeSaved(m, { how: 'named', searchable: searchable(m, env), searchOn: searchOn(env) }));
+    await saved(state, m, 'named', ctx, env);
     return true;
   }
   const other = worldCountry(p);
@@ -195,12 +221,184 @@ async function placeNamed(state: UserState, place: string, ctx: HomeCtx, env: En
   return true;
 }
 
-function save(state: UserState, m: HomeMarket, now: Date): void {
+function save(state: UserState, m: HomeMarket, now: Date, env: Env): void {
+  // Moving country: the zone picked in the old one no longer applies.
+  if (state.profile.homeCountry !== m.code) { delete state.profile.homeTz; delete state.profile.homeTzAt; }
   state.profile.homeCountry = m.code;
   state.profile.homeCountryAt = now.toISOString();
+  // The time zone follows at once (scheduler, quiet hours and "today" all read it).
+  syncTimeZone(state.profile, env);
   // The question is settled however it was answered (a statement out of the blue answers it too, so it is never asked after).
   if ((state.asked ?? []).some((e) => e.key === HOME_ASK_KEY && !e.outcome)) recordAsk(state, HOME_ASK_KEY, 'answered', now);
 }
+
+/** Saves the country and sends the one saved line: with the time question (several zones, none picked) or the new zone named (one zone). */
+async function saved(state: UserState, m: HomeMarket, how: 'yes' | 'named', ctx: HomeCtx, env: Env): Promise<void> {
+  const before = state.profile.tz;
+  save(state, m, ctx.now, env);
+  const base = { how, searchable: searchable(m, env), searchOn: searchOn(env) };
+  const picked = !!state.profile.homeTz && m.zones.includes(state.profile.homeTz);
+  if (hasSeveralZones(m) && !picked && timeAsks(state) < HOME_TZ_MAX_ASKS) {
+    recordAsk(state, HOME_TZ_KEY, 'asked', ctx.now);
+    await ctx.say('question', copy.homeSaved(m, { ...base, askTime: true }));
+    return;
+  }
+  const zone = !hasSeveralZones(m) && state.profile.tz !== before ? zoneWord(state.profile.tz) : undefined;
+  await ctx.say('reply', copy.homeSaved(m, { ...base, ...(zone ? { zone } : {}) }));
+}
+
+// ---------------------------------------------------------------------------
+// The time zone inside a country with several
+// ---------------------------------------------------------------------------
+
+/** How many times the time question has been sent, ever. */
+const timeAsks = (state: UserState): number => (state.asked ?? []).filter((e) => e.key === HOME_TZ_KEY).length;
+
+/**
+ * Which form of the time question is waiting: 'first', 'again' (after the one re-ask) or null. Waiting = its ledger entry is open and
+ * Stash's LAST message holds it, sent within HOME_ANSWER_MS (the home question's rule: the newest question owns the reply).
+ */
+export function homeTimeWaiting(state: UserState, now: Date): 'first' | 'again' | null {
+  if (!(state.asked ?? []).some((e) => e.key === HOME_TZ_KEY && !e.outcome)) return null;
+  if (!homeMarket(state.profile.homeCountry)) return null;
+  const last = state.outbox[state.outbox.length - 1];
+  if (!last) return null;
+  const sent = Date.parse(last.at);
+  if (!Number.isFinite(sent) || now.getTime() - sent < 0 || now.getTime() - sent > HOME_ANSWER_MS) return null;
+  if (last.text.trim() === copy.HOME_TIME_AGAIN) return 'again';
+  if (last.text.trim().endsWith(copy.HOME_TIME_Q)) return 'first';
+  return null;
+}
+
+const SKIP_RE = /^(?:no|nope|nah|skip|not sure|no idea|idk|i don't know|i dont know|dunno|don't know|dont know|later|never mind|nevermind|leave it)$/;
+/** Looks like an attempt at a time or a zone (so a miss gets the one re-ask rather than being routed elsewhere). */
+const TIMEISH_RE = /\d|(?:am|pm|a\.m|p\.m|o'?clock|noon|midday|midnight|morning|afternoon|evening|night|time|zone|quarter|half past)/;
+
+async function timeAnswer(state: UserState, text: string, waiting: 'first' | 'again', ctx: HomeCtx, env: Env): Promise<boolean> {
+  const m = homeMarket(state.profile.homeCountry)!;
+  const t = text.replace(/^(?:it's|its|it is|here it's|here its|here it is|i'm on|im on|i am on|i'm in|im in|i am in)\s+/, '');
+  const zone = zoneNamed(m.code, t) ?? zoneAtTime(m.code, clockCandidates(t), ctx.now);
+  if (zone) {
+    setZone(state, zone, ctx.now, env);
+    recordAsk(state, HOME_TZ_KEY, 'answered', ctx.now);
+    await ctx.say('reply', copy.homeZoneSet(zoneWord(zone)));
+    return true;
+  }
+  if (SKIP_RE.test(text)) {
+    recordAsk(state, HOME_TZ_KEY, 'declined', ctx.now);
+    await ctx.say('reply', copy.homeTimeSkipped(zoneWord(state.profile.tz)));
+    return true;
+  }
+  if (!TIMEISH_RE.test(text)) return false;
+  if (waiting === 'first' && timeAsks(state) < HOME_TZ_MAX_ASKS) {
+    recordAsk(state, HOME_TZ_KEY, 'ignored', ctx.now);
+    recordAsk(state, HOME_TZ_KEY, 'asked', ctx.now);
+    await ctx.say('question', copy.HOME_TIME_AGAIN);
+    return true;
+  }
+  // Second miss (or no re-ask left): dropped, never looped. The bank's zone stands.
+  recordAsk(state, HOME_TZ_KEY, 'ignored', ctx.now);
+  await ctx.say('reply', copy.homeTimeDropped(zoneWord(state.profile.tz), zoneCity(m.zones[0])));
+  return true;
+}
+
+function setZone(state: UserState, zone: string, now: Date, env: Env): void {
+  state.profile.homeTz = zone;
+  state.profile.homeTzAt = now.toISOString();
+  syncTimeZone(state.profile, env);
+}
+
+const WORD_HOURS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
+
+/**
+ * A stated time of day -> every reading of it in minutes past midnight: '3pm' -> [900]; '3' and '3:20' -> both am and pm; '15:20' ->
+ * [920]; 'quarter past 3', 'half 3', 'quarter to 4', 'noon', 'midnight'. Anything else -> [].
+ */
+export function clockCandidates(raw: string): number[] {
+  let t = raw.trim();
+  for (let i = 0; i < 3; i++) {
+    const before = t;
+    t = t.replace(/^(?:about|around|roughly|nearly|almost|just after|just gone|gone|like|exactly)\s+/, '')
+      .replace(/\s+(?:here|now|right now|there|at the moment|atm|ish|or so|already)$/, '').replace(/ish$/, '').trim();
+    if (t === before) break;
+  }
+  if (/^(?:noon|midday|12 noon)$/.test(t)) return [720];
+  if (/^midnight$/.test(t)) return [0];
+  const hourOf = (w: string): number | undefined => (/^\d{1,2}$/.test(w) ? Number(w) : WORD_HOURS[w]);
+  const both = (h: number, min: number, mer?: string): number[] => {
+    if (!(h >= 0 && h <= 23 && min >= 0 && min <= 59)) return [];
+    if (mer) {
+      if (h < 1 || h > 12) return [];
+      return [((h % 12) + (mer.startsWith('p') ? 12 : 0)) * 60 + min];
+    }
+    if (h === 0 || h > 12) return [h * 60 + min];
+    return [(h % 12) * 60 + min, ((h % 12) + 12) * 60 + min];
+  };
+  const MER = String.raw`(?:\s*(am|pm|a\.?m\.?|p\.?m\.?)|\s+in the (morning|afternoon|evening|night))?`;
+  const merOf = (a?: string, b?: string): string | undefined => a ? a[0] : b ? (b === 'morning' ? 'a' : 'p') : undefined;
+  let mm = t.match(new RegExp(String.raw`^(\d{1,2})(?:[:.](\d{2}))?` + MER + '$'));
+  if (mm) return both(Number(mm[1]), Number(mm[2] ?? 0), merOf(mm[3], mm[4]));
+  mm = t.match(new RegExp(String.raw`^(\w+) o'?clock` + MER + '$'));
+  if (mm && hourOf(mm[1]) !== undefined) return both(hourOf(mm[1])!, 0, merOf(mm[2], mm[3]));
+  mm = t.match(new RegExp(String.raw`^(quarter|half|ten|twenty|five|\d{1,2}) past (\w+)` + MER + '$'));
+  if (mm && hourOf(mm[2]) !== undefined) {
+    const add = ({ quarter: 15, half: 30, ten: 10, twenty: 20, five: 5 } as Record<string, number>)[mm[1]] ?? Number(mm[1]);
+    return both(hourOf(mm[2])!, add, merOf(mm[3], mm[4]));
+  }
+  mm = t.match(new RegExp(String.raw`^half (\w+)` + MER + '$'));
+  if (mm && hourOf(mm[1]) !== undefined) return both(hourOf(mm[1])!, 30, merOf(mm[2], mm[3]));
+  mm = t.match(new RegExp(String.raw`^(quarter|ten|twenty|five|\d{1,2}) to (\w+)` + MER + '$'));
+  if (mm && hourOf(mm[2]) !== undefined) {
+    const sub = ({ quarter: 15, ten: 10, twenty: 20, five: 5 } as Record<string, number>)[mm[1]] ?? Number(mm[1]);
+    const h = hourOf(mm[2])!;
+    return both(h, 0, merOf(mm[3], mm[4])).map((x) => (x - sub + 1440) % 1440);
+  }
+  return [];
+}
+
+/** "My time zone is X", "set my time zone to X": about the time zone in so many words, so it is answered even when X is unknown. */
+const ZONE_SAY_RE = /^(?:my (?:time ?zone|timezone)(?: is|'s| should be)?|(?:set|change|switch|put|make) my (?:time ?zone|timezone|time|clock) (?:to|on)|(?:time ?zone|timezone)(?: is)?) (.+)$/;
+/** "I'm on Vancouver time", "I'm in the Pacific time zone", "use Pacific time": answered only when X is a zone. */
+const ZONE_ON_RE = /^(?:i'm on|im on|i am on|i'm in|im in|i am in|i live in|i'm living in|use|go by|i go by|i use) (?:the )?(.+?) (?:time ?zone|timezone|time)$/;
+/** "What time zone am I in?", "what time do you think it is here?". */
+const ZONE_ASK_RE = new RegExp([
+  String.raw`^(?:what|which) (?:time ?zone|timezone) (?:am i in|am i on|do you have me in|do you have me on|have you got me in|have you got me on|are you using|do you use|do you think i'm in|do you think i am in|is mine|are you on)$`,
+  String.raw`^what(?:'s| is) my (?:time ?zone|timezone)$`,
+  String.raw`^what time do you think it is(?: here| for me| where i am| where i live)?$`,
+  String.raw`^what time is it (?:for me|where i am) do you think$`,
+].join('|'));
+
+/** Any time: set or say the time zone. True when answered here. */
+async function zoneTurn(state: UserState, text: string, ctx: HomeCtx, env: Env): Promise<boolean> {
+  if (ZONE_ASK_RE.test(text)) {
+    const tz = state.profile.tz;
+    const p = localParts(ctx.now, tz);
+    const clock = `${p.hour % 12 || 12}:${String(p.minute).padStart(2, '0')}${p.hour < 12 ? 'am' : 'pm'}`;
+    await ctx.say('reply', copy.homeTimeIs(zoneWord(tz), clock));
+    return true;
+  }
+  const said = text.match(ZONE_SAY_RE);
+  const on = said ? undefined : text.match(ZONE_ON_RE);
+  const word = (said ?? on)?.[1];
+  if (!word) return false;
+  const m = homeCountryKnown(state) ? homeMarket(state.profile.homeCountry)! : undefined;
+  const zone = m ? zoneNamed(m.code, word) : undefined;
+  if (zone) {
+    setZone(state, zone, ctx.now, env);
+    if ((state.asked ?? []).some((e) => e.key === HOME_TZ_KEY && !e.outcome)) recordAsk(state, HOME_TZ_KEY, 'answered', ctx.now);
+    await ctx.say('reply', copy.homeZoneSet(zoneWord(zone)));
+    return true;
+  }
+  // "I'm on X time" with an X that is no zone anywhere ("I'm on borrowed time") is not about time zones: not ours.
+  if (!said && !zoneAnywhere(word)) return false;
+  if (!m) await ctx.say('reply', copy.homeZoneNeedCountry(zoneWord(state.profile.tz)));
+  else if (hasSeveralZones(m)) await ctx.say('reply', copy.homeZoneNotHere(m, zoneCity(m.zones[0])));
+  else await ctx.say('reply', copy.homeZoneFixed(m, zoneWord(m.zones[0])));
+  return true;
+}
+
+/** A zone or city word of any country with several zones. */
+const zoneAnywhere = (word: string): boolean => HOME_MARKETS.some((x) => zoneNamed(x.code, word) !== undefined);
 
 /** Search is on and covers that country (search/offers.ts isSupportedMarket, with the country's own currency). */
 function searchable(m: HomeMarket, env: Env): boolean {

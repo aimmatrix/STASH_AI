@@ -44,6 +44,7 @@ import { syncBankPause } from '../billing/bankPause';
 import { applyConsentEnd } from './consent';
 import { applySyncBalances } from './balances';
 import { balanceOn } from '../features';
+import { isDollar } from '../money';
 import { passkeyOn } from '../lock/config';
 import { NOTICE_NOT_YOU } from '../copy/security';
 import { bankRelinkedTemplate, deliveryNotSent } from '../transport/templates';
@@ -490,6 +491,7 @@ async function runSync(
       credential: clear, accounts: bank.accounts, ownNames: bank.ownNames, ...(bank.ownMasks?.length ? { ownMasks: bank.ownMasks } : {}),
       from: from < earliest ? earliest : from, to: today, now, tz, onCredential: keep,
       ...(balanceOn() ? { balances: true as const } : {}), // BALANCE_ENABLED=1 only: the balances too (bank/balances.ts)
+      ...(state.profile.currency && isDollar(state.profile.currency) ? { currency: state.profile.currency } : {}), // CA/US only
     });
   } catch (err) {
     if (err instanceof ConsentError) {

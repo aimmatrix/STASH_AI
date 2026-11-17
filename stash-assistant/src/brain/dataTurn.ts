@@ -74,6 +74,7 @@ export function dataSummaryOf(state: UserState, now: Date, env: Env = process.en
     state.sendPayees?.length ? copy.dataSendPayees(state.sendPayees.length) : '',
     // HOME_COUNTRY_ENABLED: only once they have said where they live (kept even if the switch is later turned off, so it is still listed).
     homeCountryKnown(state) ? homeCopy.DATA_HOME : '',
+    state.profile.homeTz ? homeCopy.DATA_HOME_TZ : '',
     copy.dataBanks(banks),
   ];
   return copy.dataSummary(parts, { removeBank: multiBankOn(env), hasBank: banks > 0, export: passkeyOn(env) });

@@ -19,11 +19,11 @@ export function billAmount(p: Pence): string {
  * naira figure for the same thing (a naira user must never be told to text "£400"). Minor units; show it with money().
  */
 const EXAMPLE_AMOUNTS = {
-  weekly: { GBP: 15_000, NGN: 7_500_000 },
-  goal: { GBP: 40_000, NGN: 20_000_000 },
-  lunch: { GBP: 1_200, NGN: 500_000 },
-  haircut: { GBP: 800, NGN: 400_000 },
-  jacket: { GBP: 6_000, NGN: 3_000_000 },
+  weekly: { GBP: 15_000, NGN: 7_500_000, USD: 20_000, CAD: 25_000 },
+  goal: { GBP: 40_000, NGN: 20_000_000, USD: 50_000, CAD: 70_000 },
+  lunch: { GBP: 1_200, NGN: 500_000, USD: 1_500, CAD: 2_000 },
+  haircut: { GBP: 800, NGN: 400_000, USD: 1_000, CAD: 1_500 },
+  jacket: { GBP: 6_000, NGN: 3_000_000, USD: 7_500, CAD: 10_000 },
 } as const satisfies Record<string, Record<CurrencyCode, Pence>>;
 export function exampleMoney(name: keyof typeof EXAMPLE_AMOUNTS): string {
   return formatMoney(EXAMPLE_AMOUNTS[name][currentCurrency()]);

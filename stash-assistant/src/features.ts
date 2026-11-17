@@ -24,6 +24,7 @@ export const FEATURE_FLAGS = [
   'BALANCE_ENABLED',       // "what's my balance": each linked account's balance, kept at link and refreshed at each bank sync (bank/balances.ts, brain/balanceTurn.ts)
   'SEND_MONEY_ENABLED',    // owner question 1 (16 Nov 2026): "send £20 to Jay" from the chat, approved by the person at their own bank through Plaid Payment Initiation (brain/sendMoneyTurn.ts)
   'HOME_COUNTRY_ENABLED',  // owner request (17 Nov 2026): the country a person lives in (assumed from their bank's currency, asked once, saved) decides where Stash searches (bank/markets.ts, brain/homeTurn.ts)
+  'NORTH_AMERICA_BANKS_ENABLED', // owner request (17 Nov 2026): Canadian and US banks through Plaid; Canada and the US can be picked at signup and in the chat (bank/countries.ts countryList)
 ] as const;
 
 export type FeatureFlag = (typeof FEATURE_FLAGS)[number];
@@ -47,6 +48,15 @@ export function balanceOn(env: Env = process.env): boolean {
  */
 export function homeCountryOn(env: Env = process.env): boolean {
   return featureOn(env, 'HOME_COUNTRY_ENABLED');
+}
+
+/**
+ * NORTH_AMERICA_BANKS_ENABLED (bank/countries.ts countryList, bank/plaid.ts): Canada and the US can be picked, and their banks link
+ * through Plaid in dollars. Off unless exactly '1': unset, the country question, the signup page and every Plaid request are exactly as
+ * before (the UK and Nigeria only) and the server refuses CA and US.
+ */
+export function northAmericaBanksOn(env: Env = process.env): boolean {
+  return featureOn(env, 'NORTH_AMERICA_BANKS_ENABLED');
 }
 
 /** SEND_MONEY_ENABLED (brain/sendMoneyTurn.ts). Off unless exactly '1'. */
