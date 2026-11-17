@@ -1,0 +1,16 @@
+// Hardening C12: after a text that stood alone while a goal was being set up (brain/router.ts routeParked), the goal is offered again in
+// one line, with a way out. One question each.
+
+/** The goal set aside, by what it waits for. `name` absent: "your goal". */
+export function goalStill(awaiting: 'name' | 'target' | 'date' | 'confirm', name?: string): string {
+  const goal = name ? `the ${name} goal` : 'your goal';
+  if (awaiting === 'confirm') return `Still want ${goal}? Reply 1 to start it, or 3 to cancel.`;
+  if (awaiting === 'date') return `Still setting up ${goal}: by when? Reply with a month like "March", SKIP, or CANCEL.`;
+  if (awaiting === 'target') return `Still setting up ${goal}: how much? Or reply CANCEL.`;
+  return 'Still setting up a goal: what is it for? Or reply CANCEL.';
+}
+
+/** Something new was opened instead, so the goal being set up is let go. */
+export function goalLetGo(name?: string): string {
+  return name ? `I've left the ${name} goal for now. Start it again any time.` : "I've left that goal for now. Start it again any time.";
+}

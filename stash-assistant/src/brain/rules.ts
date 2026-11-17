@@ -176,6 +176,36 @@ function nextOccurrence(month: number, dayOfMonth: number, today: IsoDay, year?:
   return tryYear(ty + 1);
 }
 
+const GOAL_WEEKDAYS: Record<string, number> = { monday: 1, mon: 1, tuesday: 2, tue: 2, tues: 2, wednesday: 3, wed: 3, thursday: 4, thu: 4, thur: 4, thurs: 4, friday: 5, fri: 5, saturday: 6, sat: 6, sunday: 7, sun: 7 };
+
+/**
+ * Hardening C14 (live 8.3 "save £5000 for a car by tomorrow"): near dates a goal question can be answered with. Only whole phrases a
+ * person uses for a deadline; anything else stays undefined (the question is asked again, as before).
+ */
+function nearDate(t: string, today: IsoDay): IsoDay | undefined {
+  const [y, mo, d] = parts(today);
+  let m: RegExpMatchArray | null;
+  if (/(?:^|\b(?:by|before|until|till|for|on)\s+)tomorrow\b/.test(t)) return addDays(today, 1);
+  if (/\b(?:in a fortnight|in two weeks' time|a fortnight)\b/.test(t)) return addDays(today, 14);
+  if (/(?:^|\b(?:by|before|until|till|for|in|from)\s+)next week\b/.test(t)) return addDays(today, 7);
+  if (/(?:^|\b(?:by|before|until|till|for|in|from)\s+)next month\b/.test(t)) return addMonthsTo(today, 1);
+  if (/\bend of (?:the |this )?month\b|\bmonth end\b/.test(t)) return iso(y, mo, daysInMonth(y, mo));
+  if ((m = t.match(/(?:^|\b(?:by|before|until|till|for|on)\s+)(?:this\s+|next\s+)?(monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\b/))) {
+    const wd = GOAL_WEEKDAYS[m[1]];
+    const now = new Date(`${today}T12:00:00Z`).getUTCDay() || 7;
+    return addDays(today, ((wd - now + 7) % 7) || 7); // the next one strictly after today
+  }
+  if ((m = t.match(/(?:^|\b(?:by|before|until|till|for|on)\s+)the\s+(\d{1,2})(?:st|nd|rd|th)\b/))) {
+    const day = Number(m[1]);
+    if (day < 1 || day > 31) return undefined;
+    if (day > d && day <= daysInMonth(y, mo)) return iso(y, mo, day);
+    const next = addMonthsTo(iso(y, mo, 1), 1);
+    const [ny, nm] = parts(next);
+    return day <= daysInMonth(ny, nm) ? iso(ny, nm, day) : undefined;
+  }
+  return undefined;
+}
+
 /**
  * A goal date from words. 'by March' = before March starts (the 1st of the next March after today);
  * '14 March' = that day; 'christmas' = 25 Dec; 'in 3 months' = today + 3 months; 'summer' = 1 Jun;
@@ -209,6 +239,8 @@ export function parseTargetDate(raw: string, today: IsoDay): IsoDay | undefined 
     const month = MONTHS[m[1]];
     if (m[2]) result = iso(Number(m[2]), month, 1);
     else result = nextOccurrence(month, 1, today);
+  } else {
+    result = nearDate(t, today); // hardening C14: "by tomorrow", "by Friday", "by the 31st", "next month", "in a fortnight"
   }
   return result && result > today ? result : undefined;
 }

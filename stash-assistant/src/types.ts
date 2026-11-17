@@ -730,6 +730,8 @@ export type UndoChange =
   | { kind: 'goal_add'; goalId: string; goalName: string; amount: Pence; wasStatus: Goal['status'] }
   /** A goal started from a text: undo removes it. */
   | { kind: 'goal_new'; goalId: string; goalName: string }
+  /** Hardening C13: a goal cancelled from a text ("cancel my holiday goal"): undo puts it back exactly as it was. */
+  | { kind: 'goal_cancel'; goal: Goal }
   /** An answer to a question: undo takes out the rules it added, puts back the ones it replaced (and no others), and the question is open again. */
   | { kind: 'answer'; question: Question; added: AnswerRule[]; displaced: AnswerRule[]; label: string }
   // Task 11.1 (SPLIT_ENABLED=1 only; nothing writes these with the flag unset).

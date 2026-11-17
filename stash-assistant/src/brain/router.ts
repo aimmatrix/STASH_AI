@@ -73,6 +73,10 @@ import { dataTurn } from './dataTurn';
 import { homeTurn } from './homeTurn';
 import { safetyTurn } from './safetyTurn';
 import { trustTurn } from './trustTurn';
+import { parseGoalCancel } from './goalCancel';
+import { standsAlone, type OpenItem } from './standsAlone';
+import * as interruptCopy from '../copy/interrupt';
+import * as goalCancelCopy from '../copy/goalCancel';
 import { dataViewOn } from '../lock/export';
 import { noteScamLine, scamLineFor } from './scamGuard';
 import { privateModeOn, revealLine, type ReplyLock } from '../lock/privateMode';
@@ -115,6 +119,8 @@ interface Ctx {
   userId: string;
   now: Date;
   sent: OutboundMessage[];
+  /** Hardening C12: this text stands alone while something was open; it is being routed with that open item set aside. */
+  parked?: boolean;
   /** Set while answering the "yes" of "yes, and also…", so the next question waits until the rest is handled. */
   holdNextQuestion?: boolean;
   /** This turn added to or used the undo list: the conversation's length is noted at its end (state.undoTurn). */
@@ -703,9 +709,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // Dubai trip" close it, whatever else answers the text. SAFE DIRECTION: a subject closed by mistake costs one question again.
   if (state.topic && (CANCEL.test(normaliseText(raw)) || isForgetEverything(raw)
     || (/\b(?:forget|scrap|drop|cancel)\b/.test(normaliseText(raw)) && pointsAt(raw, state.topic, false)))) state.topic = undefined;
-  const open = openQuestion(state, c.now);
-  const waiting = latestAsked(state, c.now, FREE_TEXT_ANSWER_MS);
-  const justAsked = !waiting && !state.flow && askedJustNow(state, c.now);
+  // Hardening C12: a text routed with its open item set aside (parked) sees no waiting question.
+  const open = c.parked ? undefined : openQuestion(state, c.now);
+  const waiting = c.parked ? undefined : latestAsked(state, c.now, FREE_TEXT_ANSWER_MS);
+  const justAsked = !c.parked && !waiting && !state.flow && askedJustNow(state, c.now);
   const rr = parseRules(raw, { pendingQuestion: waiting, flow: state.flow, today: snap.today, justAsked });
   // Conversation memory (15 Nov): the one-hop ask-back. With CONVO_TOPIC_ENABLED=1 the kept subject is read first (topicStep, before
   // dispatch); this stays as the fallback for a reply the subject does not take (review round 1: turning it off changed 34 of the 53
@@ -729,6 +736,17 @@ async function route(c: Ctx, raw: string): Promise<void> {
     }
     return;
   }
+
+  // 1-alone. Hardening C12: while a goal is being set up or a set-up question waits, a text that plainly stands alone (a spend, a status
+  // question, help, a command naming something else) is handled as itself; the open item is set aside and offered again (standsAlone.ts).
+  if (!c.parked && !c.images) {
+    const item = openItemOf(state, waiting ?? open);
+    // ("yes, and I also spent 5 on coffee": a reply first, then the rest, is the existing step 2 below, never parked.)
+    if (item && !splitLeadingReply(raw) && standsAlone(raw, parseRules(raw, { today: snap.today }), item)) return routeParked(c, raw, item);
+  }
+
+  // 1-goal-cancel. Hardening C13: "cancel my holiday goal" is read by rule, before any open question or flow can take it as an answer.
+  if (!c.images && (await goalCancelTurn(c, raw))) return;
 
   // 1-forget. Run 8, question 122 (knowledge on only: BASKETS_ENABLED or SPLIT_ENABLED): "Reply yes to forget all of it." is waiting.
   //     Only an exact "yes" inside OPEN_QUESTION_MS, with nothing said by Stash since, forgets; anything else closes the ask and
@@ -2179,6 +2197,77 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
 
 type GoalFlow = Extract<FlowState, { type: 'goal' }>;
 
+/** Hardening C12: what is open that a standing-alone text must not be read into: a goal being set up, or a set-up question. */
+function openItemOf(state: UserState, q: Question | undefined): OpenItem | null {
+  const flow = state.flow;
+  if (flow?.type === 'goal') return { kind: 'goal', awaiting: flow.awaiting, ...(flow.draft.name ? { draftName: flow.draft.name } : {}) };
+  // A basket question ("What did you get?") and a split repayment question ("Has Jay paid?") read spends and amounts themselves.
+  const own = (x: Question) => x.kind === 'basket' || x.kind === 'split_paid';
+  if (flow?.type === 'free_text_answer') {
+    const fq = state.questions.find((x) => x.id === flow.questionId);
+    return fq && !own(fq) ? { kind: 'question' } : null;
+  }
+  // (A "did you mean" menu lets go of anything that is not one of its numbers, so the question behind it is still the one to protect.)
+  if ((!flow || flow.type === 'clarify') && q && !own(q)) return { kind: 'question' };
+  return null;
+}
+
+/**
+ * Hardening C12: route `raw` as its own message with the open item set aside, then put it back. A goal being set up is offered again
+ * in one line; a set-up question simply waits (still asked, so the next bare answer reaches it). When the text opened something new,
+ * that wins: a goal set aside is let go with one line saying so.
+ */
+async function routeParked(c: Ctx, raw: string, item: OpenItem): Promise<void> {
+  const { state } = c;
+  const held = state.flow;
+  const goalsBefore = JSON.stringify(state.goals.map((g) => [g.id, g.status, g.weeklyContribution]));
+  state.flow = undefined;
+  c.parked = true;
+  try { await route(c, raw); } finally { c.parked = false; }
+  if (!held) return;
+  const goalsChanged = JSON.stringify(state.goals.map((g) => [g.id, g.status, g.weeklyContribution])) !== goalsBefore;
+  if (!state.flow) {
+    state.flow = { ...held, at: nowIso(c) };
+    if (held.type !== 'goal') return;
+    // A goal was cancelled in between (live 8.2): the proposal's "your week goes from…" is stale, so it is worked out again.
+    if (held.awaiting === 'confirm' && held.proposal && goalsChanged) { (state.flow as GoalFlow).proposal = undefined; return advanceGoal(c, refresh(state, c.now)); }
+    await say(c, 'question', interruptCopy.goalStill(held.awaiting, held.draft.name ?? held.proposal?.name));
+    return;
+  }
+  if (held.type === 'goal' && item.kind === 'goal') await say(c, 'reply', interruptCopy.goalLetGo(held.draft.name ?? held.proposal?.name));
+}
+
+/**
+ * Hardening C13: "cancel my holiday goal", "delete my goal", "stop saving for the car". Cancels the named goal (or the only one), says
+ * so with the week as the engine now has it, and keeps an undo. A goal being set up (the goal flow) is dropped when it is the one named,
+ * or when nothing is named and no goal is running. Several goals and none named: asks which, changes nothing.
+ */
+async function goalCancelTurn(c: Ctx, raw: string): Promise<boolean> {
+  const ask = parseGoalCancel(raw);
+  if (!ask) return false;
+  const { state } = c;
+  const draft = state.flow?.type === 'goal' ? state.flow : undefined;
+  const open = state.goals.filter((g) => g.status === 'active' || g.status === 'paused' || g.status === 'pending_confirm');
+  const named = ask.name ? open.filter((g) => nameMatches(g, ask.name!)) : open;
+  const draftNamed = !!draft && (!ask.name || (!!draft.draft.name && nameMatches({ name: draft.draft.name } as Goal, ask.name)));
+  if (draft && draftNamed && (ask.name ? named.length === 0 : true)) return cancelGoalFlow(c);
+  if (open.length === 0) { await say(c, 'reply', goalCancelCopy.NO_GOALS); return true; }
+  if (ask.name && named.length === 0) { await say(c, 'reply', goalCancelCopy.noSuchGoal(open.map((g) => g.name))); return true; }
+  if (named.length > 1) { await say(c, 'reply', goalCancelCopy.whichGoal(named.map((g) => g.name))); return true; }
+  const goal = named[0];
+  state.goals = state.goals.filter((g) => g.id !== goal.id);
+  remember(c, { kind: 'goal_cancel', goal: { ...goal } });
+  const change = recomputePlan(state, c.now);
+  await say(c, 'goal_update', copy.goalUpdate({ kind: 'cancelled', goal, budgetNow: change.snapshot.plan.budget }));
+  // Hardening C12 / live 8.2: another goal was being set up. Its proposal was worked out with the cancelled goal still taking its share,
+  // so it is worked out again from the week as it is now ("Your week goes from £1,224…" was stale live) and offered again.
+  if (draft && state.flow === draft && !c.parked) {
+    if (draft.awaiting === 'confirm') { draft.proposal = undefined; await advanceGoal(c, refresh(state, c.now)); }
+    else { draft.at = nowIso(c); await say(c, 'question', interruptCopy.goalStill(draft.awaiting, draft.draft.name)); }
+  }
+  return true;
+}
+
 async function startGoal(
   c: Ctx, snap: Snapshot, seed: { name?: string; target?: Pence; targetDate?: IsoDay },
 ): Promise<void> {
@@ -2222,6 +2311,9 @@ async function goalInput(c: Ctx, raw: string, flow: GoalFlow, snap: Snapshot): P
     if (!target || target > threshold('amount_cap')) return say(c, 'reply', afford.goalTargetAgain());
     flow.draft.target = target;
   } else if (flow.awaiting === 'date') {
+    // Hardening C14 (live 8.3): a way out. "3" (the proposal's Cancel), "cancel", "never mind" leave the goal; a bare number is never
+    // read as a date or an amount here.
+    if (/^(?:3|cancel|cancel it|cancel that|never ?mind|nevermind|forget it|drop it|leave it|no goal|scrap it|scrap that)$/.test(norm)) return void (await cancelGoalFlow(c));
     if (/^(?:skip|no rush|none|no date|not sure|dont know|don't know|later|whenever|no|nope|n\/a)$/.test(norm)) {
       flow.draft.targetDate = null;
     } else {
@@ -2241,8 +2333,9 @@ async function goalInput(c: Ctx, raw: string, flow: GoalFlow, snap: Snapshot): P
 const linkingGoal = (c: Ctx): boolean => c.state.onboarding?.step === 'goal_flow';
 
 async function cancelGoalFlow(c: Ctx): Promise<boolean> {
+  const name = c.state.flow?.type === 'goal' ? c.state.flow.draft.name : undefined;
   c.state.flow = undefined;
-  if (!linkingGoal(c)) await say(c, 'goal_update', copy.goalUpdate({ kind: 'cancelled' }));
+  if (!linkingGoal(c)) await say(c, 'goal_update', copy.goalUpdate({ kind: 'cancelled', ...(name ? { goal: { name } as Goal } : {}) }));
   return true;
 }
 
@@ -2648,6 +2741,7 @@ function describeChange(c: Ctx, rec: UndoRecord): { what: string; say: string; a
     }
     case 'goal_add': return goalLine(ch.goalName, ch.amount);
     case 'goal_new': return { what: `your ${ch.goalName} goal`, say: `undo the ${ch.goalName} goal`, text: `${ch.goalName} goal`.toLowerCase() };
+    case 'goal_cancel': return { what: `cancelling ${ch.goal.name}`, say: `undo cancelling ${ch.goal.name}`, text: `${ch.goal.name} goal cancel`.toLowerCase() };
     case 'answer': return { what: `your answer "${ch.label}"`, say: 'undo my answer', text: `answer ${ch.label}`.toLowerCase() };
     case 'split_new': case 'split_cancel': return splitCopy.splitChangeName(ch.kind, ch.label);
     case 'split_paid': return splitCopy.splitChangeName(ch.kind, ch.label, ch.before.name);
@@ -2774,6 +2868,13 @@ function performUndo(c: Ctx, rec: UndoRecord, ask: boolean): { kind: OutboundKin
       state.goals = state.goals.filter((g) => g.id !== ch.goalId);
       recomputePlan(state, c.now);
       return reply(copy.undoneGoalNew({ name: ch.goalName }));
+    }
+    case 'goal_cancel': {
+      // Hardening C13: the cancelled goal comes back exactly as it was (unless one with its id is somehow there already).
+      if (state.goals.some((g) => g.id === ch.goal.id)) return { kind: 'reply', text: copy.alreadyGone() };
+      state.goals = [...state.goals, { ...ch.goal }];
+      recomputePlan(state, c.now);
+      return reply(goalCancelCopy.goalBack(ch.goal.name));
     }
     case 'answer': {
       // The rules and the question go back exactly as they were: the question is open again (asked now, so a "1" can answer it).

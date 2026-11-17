@@ -873,17 +873,19 @@ async function holidayGoal(w: World) {
 }
 
 describe('"<name> goal" names a goal that was started, never a top-up', () => {
-  it.each(['delete my holiday goal', 'remove the holiday goal'])('"%s" after a top-up changes nothing', async (phrase) => {
+  // Hardening C13 changed this: "delete my holiday goal" / "remove the holiday goal" are now a cancel by rule (brain/goalCancel.ts), even
+  // with money put in; nothing is lost, because undo puts the goal back exactly as it was, top-up included. ("undo the holiday goal",
+  // the correction, still refuses while money is in it: the test below.)
+  it.each(['delete my holiday goal', 'remove the holiday goal'])('"%s" after a top-up cancels it, and undo brings it back with its money', async (phrase) => {
     const w = await world();
     await holidayGoal(w);
     await w.say('put £20 in holiday');
-    const saved = w.state.goals[0].saved;
     const goals = JSON.stringify(w.state.goals);
     const out = await w.say(phrase);
     expect(out).toHaveLength(1);
-    expect(out[0].text).not.toMatch(/Took|back out of/);
-    expect(out[0].text).toMatch(/^You've put money in Holiday since/);
-    expect(w.state.goals[0].saved).toBe(saved);
+    expect(out[0].text).toMatch(/^Okay, I've dropped Holiday\./);
+    expect(w.state.goals).toEqual([]);
+    expect(await w.one('undo')).toBe('Holiday is back, as it was.');
     expect(JSON.stringify(w.state.goals)).toBe(goals);
   });
 
