@@ -222,6 +222,18 @@ describe('6. "forget everything": a read-only question in between keeps the ask;
     expect(r.out.split('\n')).toHaveLength(1);
     expect((r.now.memories ?? []).filter((m) => m.status === 'active').length).toBeGreaterThan(0);
   });
+  it('the same with a set-up question open (it takes no yes): the yes still gets the closed line (live rig)', async () => {
+    const { DEMO_SWITCHES } = await import('./support/chat');
+    const { seedTwoBanksAndGoals } = await import('../src/fixtures/twoBanks');
+    const w = await chat({ keepQuestions: true, switches: [...DEMO_SWITCHES, 'CATEGORY_PLAN_ENABLED'] });
+    const st = w.s(); seedTwoBanksAndGoals(st, w.clock.now());
+    for (const q of st.questions) if (q.status === 'asked') q.askedAt = w.clock.now().toISOString();
+    w.store.put(st);
+    await w.say('remember that I get paid on the 25th');
+    await w.say('forget everything');
+    await w.say('spent £3 on coffee');
+    expect((await w.say('yes')).join('\n')).toMatch(/^That question has closed/);
+  });
   it('a read-only question then "yes" after the hold (over 5 minutes): closed line, nothing forgotten', async () => {
     const p = await notes();
     await p.run('what do you remember about me');
@@ -418,5 +430,37 @@ describe('9e. Stash addresses the person by first name', () => {
     expect(welcome).not.toMatch(/Carter/);
     const hi = (await handleInbound(deps as never, { userId, text: 'hi', channel: 'simulator' })).map((m) => m.text).join(' ');
     expect(hi).not.toMatch(/Carter/);
+  });
+});
+
+describe('live rig follow-ups (polish run)', () => {
+  it('"yes" to "Undo the £40 on dinner?" undoes the dinner, even when other changes share its time (a clock that stands still)', async () => {
+    const w = await chat();
+    await w.say('spent £12 on lunch');
+    await w.say('spent £40 on dinner');
+    const s = w.s(); const at = s.undo![0].at; for (const r of s.undo!) r.at = at; w.store.put(s); // (as on the simulator's clock)
+    w.clock.advanceMinutes(40);
+    await w.say('what can I spend today?');
+    expect(await w.say('undo')).toEqual(['Undo the £40 on dinner? Reply yes or no.']);
+    expect((await w.say('yes')).join(' ')).toMatch(/^Removed: £40 on dinner\./);
+    expect(w.s().txns.some((t) => t.id.startsWith('cash_') && t.amount === -1200)).toBe(true);
+  });
+  it('"no" to "Log £3.20 on coffee? Reply yes or no." is its answer, never a set-up question\'s (which takes no yes/no)', async () => {
+    const { DEMO_SWITCHES } = await import('./support/chat');
+    const { seedTwoBanksAndGoals } = await import('../src/fixtures/twoBanks');
+    const { FakeLlm } = await import('../src/brain/llm');
+    const llm = new FakeLlm({ classify: { intent: { type: 'log_spend', amount: 320, label: 'coffee' }, confidence: 0.9, source: 'llm' } as never, reply: null, structured: null });
+    const w = await chat({ keepQuestions: true, switches: [...DEMO_SWITCHES, 'CATEGORY_PLAN_ENABLED'], llm });
+    const st = w.s(); seedTwoBanksAndGoals(st, w.clock.now());
+    for (const q of st.questions) if (q.status === 'asked') q.askedAt = w.clock.now().toISOString();
+    w.store.put(st);
+    expect((await w.say('coffee 3.20 and what are my goals')).join('\n')).toMatch(/Log £3\.20 on coffee\? Reply yes or no\./);
+    w.clock.advanceMinutes(1);
+    await w.say('what can I spend today?'); // (a read-only text in between, as "undo" was on the rig: the set-up question waits quietly)
+    w.clock.advanceMinutes(1);
+    const out = (await w.say('no')).join('\n');
+    expect(out).not.toMatch(/ask that another way|J SMITH/);
+    expect(w.s().questions.find((q) => q.id === 'q_p2p_in_j_smith')?.status).toBe('asked');
+    expect(w.s().txns.some((t) => t.id.startsWith('cash_'))).toBe(false);
   });
 });

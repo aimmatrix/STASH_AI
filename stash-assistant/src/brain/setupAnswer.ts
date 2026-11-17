@@ -5,7 +5,7 @@
 // Pure: rules only, no model. FAIL-SAFE direction: when in doubt the text is NOT the answer (a set-up answer changes the week's figure;
 // a text handled as itself changes nothing it did not plainly ask for, and the question is still there to answer).
 import type { IsoDay, Question } from '../types';
-import { matchFreeText } from '../engine/answers';
+import { YES_NO_KINDS, matchFreeText } from '../engine/answers';
 import { buyingWish, normaliseText, parseTargetDate, yesNoOf } from './rules';
 import { readNeed } from './oweTurn';
 
@@ -69,7 +69,8 @@ export function plainSetupAnswer(raw: string, q: Question, o: { amountAsked?: bo
   if (opt) return true;
   if (SKIP.test(t)) return true;
   // A yes or no, said as one ("yes", "yeah go on then", "no thanks"): never one that carries a figure, a spend, a split or a question.
-  if (yesNoOf(t) !== null && t.split(' ').length <= 4 && !/\d|\?|\bsplit|\b(?:spent|bought|paid)\b/.test(t)) return true;
+  // (Polish run, item 8: only where the question takes a yes or no; "no" to "What is it? 1 Part of my income…" is not its answer.)
+  if (yesNoOf(t) !== null && t.split(' ').length <= 4 && !/\d|\?|\bsplit|\b(?:spent|bought|paid)\b/.test(t)) return YES_NO_KINDS.has(q.kind) || matchFreeText(q, t) !== null;
   // An amount: one the question takes, or the question's own figure said back ("£650" to "What's the £650 to R JONES…?", asked again).
   // Any other amount said as money ("£650") is still a reply to the question waiting, as before (asked again in simpler words, never fed
   // to anything else); a bare number ("12") is not, it is read as itself.

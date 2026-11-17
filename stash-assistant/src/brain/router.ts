@@ -2601,8 +2601,14 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
 
 /** A number, yes, no or free text with a question waiting. With nothing waiting it is just acknowledged. */
 async function answerOrStray(c: Ctx, intent: Intent, raw?: string): Promise<void> {
-  // Hardening round 3: a text handled as itself while a set-up question waits never answers it.
-  if (c.parked) return say(c, 'reply', afford.noted());
+  // Hardening round 3: a text handled as itself while a set-up question waits never answers it. (Polish run, live rig: a yes after a
+  // closed ask still says that question closed.)
+  if (c.parked) {
+    if (intent.type === 'confirm' && closedAskRecently(c.state, c.now)) return say(c, 'reply', interruptCopy.QUESTION_CLOSED);
+    // (A bare yes or number set aside by a set-up question that takes no yes, asked long ago: that question timed out, as before.)
+    if (intent.type !== 'decline' && staleQuestion(c.state) && !openQuestion(c.state, c.now)) return say(c, 'reply', interruptCopy.TIMED_OUT);
+    return say(c, 'reply', afford.noted());
+  }
   // "1", "yes" and "no" need the question to be open and recent; a sentence in the person's own words is taken for up to a day.
   const q = intent.type === 'answer' && !intent.optionKey ? latestAsked(c.state, c.now, FREE_TEXT_ANSWER_MS) : openQuestion(c.state, c.now);
   if (!q) {
@@ -2955,7 +2961,8 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
       state.flow = flow.held ? { ...flow.held, at: nowIso(c) } as FlowState : undefined;
       if (!yes && !no) return false; // anything else is a fresh message; nothing changes
       if (no) { await say(c, 'reply', copy.undoLeft()); return true; }
-      const rec = (state.undo ?? []).find((r) => r.at === flow.recAt && !r.undone);
+      // (The newest change made at that time and named that way: on the simulator's clock several share one time, live rig.)
+      const rec = [...(state.undo ?? [])].reverse().find((r) => r.at === flow.recAt && !r.undone && (!flow.recSay || describeChange(c, r).say === flow.recSay));
       const limit = rec ? recordLimit(c, rec) : 'old';
       if (!rec || limit === 'old') { await say(c, 'reply', copy.nothingToUndo()); return true; }
       if (limit === 'review') { await say(c, 'reply', copy.beforeReview()); return true; }
@@ -3206,6 +3213,8 @@ function openAskOf(state: UserState, q: Question | undefined): { item: OpenItem;
   }
   const options = flow ? YES_NO_FLOWS[flow.type] : undefined;
   if (flow && options !== undefined) return { item: { kind: 'flow' }, ask: { kind: 'yes_no', options }, key: `flow:${flow.type}`, own: true };
+  // (Polish run, live rig: "Log £3.20 on coffee? Reply yes or no." is a yes/no of its own: its "no" is never a set-up question's.)
+  if (flow?.type === 'clarify' && flow.confirm) return { item: { kind: 'flow' }, ask: { kind: 'yes_no', options: 0 }, key: 'flow:clarify', own: true };
   if (flow?.type === 'owe' && oweOn()) return { item: { kind: 'flow' }, ask: flow.awaiting === 'when' ? { kind: 'owe_when' } : { kind: 'yes_no', options: 0 }, key: 'flow:owe', own: true };
   const item = openItemOf(state, q);
   if (!item) return null;
@@ -4025,7 +4034,7 @@ async function undoLast(c: Ctx, o: { older: boolean; ask: boolean }): Promise<vo
     const d = describeChange(c, rec);
     // (An open flow, a goal being set up or a "did you mean" menu, waits under the question and is open again once it is answered.)
     const held = c.state.flow && c.state.flow.type !== 'undo_confirm' ? c.state.flow : undefined;
-    c.state.flow = { type: 'undo_confirm', recAt: rec.at, at: nowIso(c), ...(held ? { held } : {}) };
+    c.state.flow = { type: 'undo_confirm', recAt: rec.at, recSay: d.say, at: nowIso(c), ...(held ? { held } : {}) };
     return say(c, 'question', o.ask ? copy.didYouMeanUndo({ what: d.what }) : copy.undoAsk({ what: d.what }));
   }
   const out = performUndo(c, rec, o.ask);
