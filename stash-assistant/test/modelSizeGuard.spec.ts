@@ -166,9 +166,14 @@ describe('B2: the caps sit above the largest request the code makes today', () =
     process.env.OPEN_CHAT_ENABLED = '1';
     const llm = new FakeLlm({ classify: null, reply: null });
     const w = await world(llm);
-    await w.say('when do I get paid?'); // (conversation push: a kind in a period is now answered by code, brain/askAnswers.ts)
+    // (Conversation push: the fact groups added for questions go only when a question needs them, openChat.ts NEEDS. Review fix 1,
+    // finding 13: this question needs every group, so the largest request is measured, as before the push.)
+    await w.say('how am i doing money wise this month, where does it go and when do i get paid?');
     const ctx = llm.replyCalls.at(-1)!.ctx;
-    expect((ctx as { ai?: { facts?: unknown } }).ai?.facts).toBeDefined();
+    const facts = (ctx as { ai?: { facts?: Record<string, unknown> } }).ai?.facts;
+    expect(facts).toBeDefined();
+    for (const group of ['nextPay', 'moneyInAndSpendingByMonth', 'biggestPayments']) expect(facts, group).toHaveProperty(group);
+    expect((facts as { spending: Record<string, unknown> }).spending).toHaveProperty('sameDaysLastMonth');
     const full: ChatContext = { ...ctx, recent: Array.from({ length: 8 }, (_, i) => ({ from: i % 2 ? 'stash' as const : 'user' as const, text: x(5_000) })) };
     record('chat open+facts', buildReplySystemPrompt(full).length + userTextForModel(x(5_000), full).length);
     expect(sizes['chat open+facts']).toBeLessThan(MODEL_PAYLOAD_MAX_CHARS.chat / 2);

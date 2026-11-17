@@ -206,6 +206,8 @@ describe('what each call carries', () => {
   // Quality push (17 Nov 2026): an open question now gets the whole recent chat (THREAD_TURNS.open, 30, within context.ts
   // THREAD_CHAR_BUDGET) so a follow-up can lean on it; afford, classify and a likely spend log keep 4, 4 and 2.
   it('the thread is cut to what the call needs: all of it (up to 30) for an open question, 4 for afford and classify, 2 for a likely spend log', async () => {
+    const turns0 = (system: string) => (contextJson(system).recent as unknown[]).length;
+    const turns = turns0;
     const llm = new FakeLlm({ classify: null, reply: null });
     const w = await world({ llm, settle: true });
     for (let i = 0; i < 6; i++) { recordInbound(w.store, w.clock, w.userId, `note ${i}`, 'simulator'); await w.deps.send(w.userId, 'reply', `ok ${i}`); }
@@ -215,13 +217,17 @@ describe('what each call carries', () => {
     await w.say('can I afford a £20 dinner tonight?');
     const affordReply = { ctx: buildChatContext(w.store.require(w.userId), refresh(w.store.require(w.userId), w.clock.now()), [], 'afford') };
     await w.say('4.50 somewhere');
-    expect(llm.classifyCalls.map((c) => c.text)).toEqual(['is it normal to spend this much on food?', '4.50 somewhere']);
-    const [openClassify, logClassify] = llm.classifyCalls;
+    // (Review fix 1, finding 13: a text that is not a question still goes to the classifier itself, with ITS turn limit, 4.)
+    await w.say('been a weird week with food');
+    expect(llm.classifyCalls.map((c) => c.text)).toEqual(['is it normal to spend this much on food?', '4.50 somewhere', 'been a weird week with food']);
+    const [openClassify, logClassify, plainClassify] = llm.classifyCalls;
+    expect(plainClassify.ctx).toMatchObject({ ai: { topic: 'classify' } });
+    expect(turns0(buildClassifySystemPrompt(plainClassify.ctx))).toBe(THREAD_TURNS.classify);
+    expect(THREAD_TURNS.classify).toBe(4);
     const [openReply] = llm.replyCalls;
     expect(llm.replyCalls).toHaveLength(1);
     expect(openClassify.ctx.recent.length).toBeGreaterThan(8); // the guard gets every turn the model may see
     expect(openClassify.ctx.recent.length).toBeLessThanOrEqual(THREAD_TURNS.open);
-    const turns = (system: string) => (contextJson(system).recent as unknown[]).length;
     // (Conversation push: a question is read first by the question read, which carries the last 6 turns, THREAD_TURNS.question.)
     expect(turns(buildClassifySystemPrompt(openClassify.ctx))).toBe(THREAD_TURNS.question);
     expect(turns(buildReplySystemPrompt(openReply.ctx))).toBe(openReply.ctx.recent.length);
