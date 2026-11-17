@@ -1,6 +1,7 @@
 // Task 8.9: waitlist holding mode. One welcome to every paid-waitlist buyer, one holding reply to anyone who texts, then silence.
 //   - WAITLIST_MODE=1: every inbound text goes through the holding path only (no brain, no model, no account). The first text from a number
-//     gets WAITLIST_HOLDING; later texts get nothing. Two texts at once get one reply. STOP gets nothing and marks the number opted out.
+//     gets WAITLIST_HOLDING; later texts get nothing. Two texts at once get one reply. STOP marks the number opted out and (hardening R6)
+//     gets the one opt-out confirmation normal mode sends.
 //     A buyer and a non-buyer get the same line. The signature check and the repeat-drop still apply. Mode off: unchanged.
 //   - runWelcome (npm run waitlist:welcome): a dry run by default; --send is idempotent; refunded / no-number / opted-out buyers skipped;
 //     WhatsApp only as the approved template (no SID: no_template); iMessage only with LOOPMESSAGE_CAN_INITIATE=1 (else cannot_initiate);
@@ -14,6 +15,8 @@ import { createClock } from '../src/clock';
 import { setFounderList } from '../src/billing/founders';
 import { checkMessage } from '../src/copy/format';
 import { WAITLIST_DELETED, WAITLIST_HOLDING, WAITLIST_WELCOME } from '../src/copy/waitlist';
+import { optedOutHolding, stopSplitLinksLine } from '../src/copy/replies';
+import { newSplitToken } from '../src/split/token';
 import { admitInbound, receiveInbound } from '../src/server/inbound';
 import { buildServer, type AppHandlers } from '../src/server/routes';
 import type { Buyer } from '../src/server/earlyAccessBuyers';
@@ -304,13 +307,15 @@ describe('the holding reply (WAITLIST_MODE=1)', () => {
     await t.app.close();
   });
 
-  it('STOP gets nothing and marks the number opted out; nothing goes to it after, and the broadcast skips it', async () => {
+  // Hardening R6: STOP used to get nothing in holding mode; it now gets the same one-line confirmation as normal mode (carrier rules).
+  it('STOP gets the one opt-out confirmation and marks the number opted out; nothing goes to it after, and the broadcast skips it', async () => {
     const t = await boot(HOLD);
     await twilio(t.app, STRANGER, 'STOP', 'SM_st1');
     await settled();
     await twilio(t.app, STRANGER, 'hi', 'SM_st2');
+    await twilio(t.app, STRANGER, 'STOP', 'SM_st3'); // a second STOP: no second confirmation (as normal mode)
     await settled();
-    expect(t.calls).toHaveLength(0);
+    expect(twilioBodies(t.calls).map((p) => [p.get('To'), p.get('Body')])).toEqual([[`whatsapp:${STRANGER}`, optedOutHolding()]]);
     expect(waitlistOptedOut(t.store, STRANGER)).toBe(true);
     const run = await runWelcome({
       buyers: [buyer({ phone: STRANGER })], store: t.store, clock: createClock(NOW), env: { ...PROVIDERS, WA_TEMPLATE_WAITLIST_WELCOME_EN_GB: SID_GB },
@@ -322,7 +327,7 @@ describe('the holding reply (WAITLIST_MODE=1)', () => {
 
   // Changed on 11 Nov 2026 (owner decision, question 106): "delete my data" used to get nothing and only opt the number out. It is now
   // actioned: a number with no account gets ONE confirmation and is opted out (test/waitlistDelete.spec.ts has the rest). STOP is as before.
-  it('STOP after the holding reply: nothing more; "delete my data" gets its one confirmation, never a holding reply, and opts the number out', async () => {
+  it('STOP after the holding reply: the opt-out confirmation only; "delete my data" gets its one confirmation, never a holding reply, and opts the number out', async () => {
     const t = await boot(HOLD);
     await twilio(t.app, STRANGER, 'hi', 'SM_d1');
     await settled();
@@ -330,25 +335,46 @@ describe('the holding reply (WAITLIST_MODE=1)', () => {
     await twilio(t.app, OTHER, 'delete my data', 'SM_d3');
     await settled();
     const sent = twilioBodies(t.calls);
-    expect(sent.map((p) => [p.get('To'), p.get('Body')])).toEqual([
+    expect(sent.map((p) => [p.get('To'), p.get('Body')]).sort()).toEqual([
       [`whatsapp:${STRANGER}`, WAITLIST_HOLDING],
+      [`whatsapp:${STRANGER}`, optedOutHolding()], // hardening R6
       [`whatsapp:${OTHER}`, WAITLIST_DELETED],
-    ]);
+    ].sort());
     expect(waitlistOptedOut(t.store, STRANGER)).toBe(true);
     expect(waitlistOptedOut(t.store, OTHER)).toBe(true);
     await t.app.close();
   });
 
-  it('STOP from an account made before holding mode stops that account, with no confirmation; a stopped account gets nothing', async () => {
+  it('STOP from an account made before holding mode stops that account with the one confirmation; a stopped account gets nothing', async () => {
     const t = await boot(HOLD);
     account(t.store, OTHER);
     account(t.store, BUYER, { stopped: true });
     await twilio(t.app, OTHER, 'STOP', 'SM_a1');
     await twilio(t.app, BUYER, 'hi', 'SM_a2');
     await settled();
-    expect(t.calls).toHaveLength(0);
+    expect(twilioBodies(t.calls).map((p) => [p.get('To'), p.get('Body')])).toEqual([[`whatsapp:${OTHER}`, optedOutHolding()]]); // hardening R6
     expect(t.store.findByPhone(OTHER)?.profile.stopped).toBe(true);
     expect(t.store.findByPhone(OTHER)?.outbox).toHaveLength(0);
+    await t.app.close();
+  });
+
+  // Hardening R6 (found in round 2): the split-link warning rides on the STOP confirmation in holding mode too.
+  it('STOP from an account with a working split link: the confirmation says the links ended; the page is dead after', async () => {
+    const t = await boot(HOLD);
+    const s = account(t.store, OTHER);
+    s.splits = [{
+      id: 'sp_1', label: 'dinner', currency: 'GBP', totalMinor: 4000, ownShareMinor: 2000, token: newSplitToken(), tokenAt: NOW,
+      createdDay: '2026-11-09', createdAt: NOW, people: [{ name: 'Jay', owedMinor: 2000, status: 'open', ref: 'STASH-AB2C' }],
+    }];
+    t.store.put(s);
+    await twilio(t.app, OTHER, 'stop', 'SM_x1');
+    await settled();
+    const [only] = twilioBodies(t.calls).map((p) => p.get('Body'));
+    expect(twilioBodies(t.calls)).toHaveLength(1);
+    expect(only).toBe(`${optedOutHolding()} ${stopSplitLinksLine()}`);
+    expect(checkMessage(only!, 'optout')).toEqual([]);
+    expect(t.store.findByPhone(OTHER)?.profile.stopped).toBe(true);
+    expect(Date.parse(t.store.findByPhone(OTHER)!.splits![0].tokenAt)).toBeLessThan(Date.parse('2000-01-01'));
     await t.app.close();
   });
 

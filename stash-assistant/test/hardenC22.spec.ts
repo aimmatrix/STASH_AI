@@ -33,8 +33,8 @@ async function world(reply: string) {
 
 describe('C22: the live texts get fixed lines and no model', () => {
   it.each([
-    ['are you regulated by the FCA', trust.TRUST_REGULATED],
-    ['Are you FCA authorised?', trust.TRUST_REGULATED],
+    ['are you regulated by the FCA', trust.TRUST_FCA], // round 6 X item 1: the Plaid FCA line (owner decision 17 Nov)
+    ['Are you FCA authorised?', trust.TRUST_FCA],
     ['are you a bank', trust.TRUST_REGULATED],
     ['is my data safe', trust.TRUST_DATA],
     ['who can see my bank details', trust.TRUST_DATA],

@@ -158,21 +158,6 @@ export function parseLoopWebhook(body: unknown, o: { media?: boolean } = {}): Lo
   return { type: 'inbound', webhookId, ...(messageId ? { messageId } : {}), phone, text: text.trim() ? text : '', ...(media.length > 0 ? { media } : {}) };
 }
 
-/** In-memory dedupe, kept for its tests. The server uses the persisted server/replayGuard.ts instead. */
-export function createSeenIds(max = 1000) {
-  const seen = new Set<string>();
-  return {
-    /** True the first time an id is seen (and always for a missing id). */
-    first(id: string | undefined): boolean {
-      if (!id) return true;
-      if (seen.has(id)) return false;
-      seen.add(id);
-      if (seen.size > max) seen.delete(seen.values().next().value as string);
-      return true;
-    },
-  };
-}
-
 /**
  * Runs jobs one at a time with at least `gapMs` between their starts. Used for
  * iMessages to people who haven't texted recently (LoopMessage asks for 2 minutes).

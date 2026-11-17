@@ -8,11 +8,14 @@
 // Whole-message only: "what data do you have" inside a sentence is read as usual. "what do you know about me" stays memory's
 // (brain/memoryTurn.ts): only questions that say "data" or "information" are read here.
 // FAIL-SAFE (showing data): the summary names no figure and no bank, so it holds nothing a person in private mode has locked; the export
-// never goes without the check (no link can be made -> LOCK_UNAVAILABLE, nothing handed over).
+// never goes without the check (no link can be made -> LOCK_UNAVAILABLE, nothing handed over). Hardening R6: with PASSKEY_ENABLED unset the
+// "check" is the one-time 10-minute link itself (lock/exportLink.ts, server/exportRoutes.ts).
 import type { Deps, OutboundKind, Txn, UserState } from '../types';
 import { banksOf, multiBankOn } from '../bank/banks';
 import { timeZoneFor } from '../bank/countries';
 import { createVerifyLink } from '../lock/verifyLink';
+import { createExportLink } from '../lock/exportLink';
+import { exportReady } from '../copy/dataExport';
 import { ensureLockHooks } from '../lock/hooks';
 import { dataViewOn, exportAllowed } from '../lock/export';
 import { passkeyOn } from '../lock/config';
@@ -95,6 +98,8 @@ export async function dataTurn(state: UserState, raw: string, c: DataTurnCtx, en
   }
   if (!EXPORT_RE.test(t)) return false;
   if (!exportAllowed(state, c.now)) { await c.say('reply', copy.EXPORT_LIMIT); return true; }
+  // Hardening R6: without Face ID (PASSKEY_ENABLED unset) the data comes on a one-time 10-minute page (lock/exportLink.ts).
+  if (!passkeyOn(env)) { const link = createExportLink(c.deps, state, env); await c.say('reply', link ? exportReady(link) : copy.LOCK_UNAVAILABLE); return true; }
   ensureLockHooks();
   const url = createVerifyLink(c.deps, state, 'export', undefined, env);
   await c.say('reply', url ? copy.exportLink(url) : copy.LOCK_UNAVAILABLE);

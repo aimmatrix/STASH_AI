@@ -31,12 +31,20 @@ function fakeStripe() {
   const calls: { method: string; url: string; body: URLSearchParams; headers: Record<string, string> }[] = [];
   let n = 0;
   let failNext = false;
+  let failRefunds = false;
+  const refunds: { pi: string; key: string }[] = [];
   const f: Fetch = async (input, init) => {
     const url = String(input);
     const method = init?.method ?? 'GET';
     calls.push({ method, url, body: new URLSearchParams(String(init?.body ?? '')), headers: init?.headers as Record<string, string> });
     const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
     if (failNext) { failNext = false; return json(401, { error: { message: 'Invalid API Key provided' } }); }
+    if (method === 'POST' && url.endsWith('/refunds')) {
+      if (failRefunds) return json(500, { error: { message: 'boom' } });
+      const body = new URLSearchParams(String(init?.body));
+      refunds.push({ pi: String(body.get('payment_intent')), key: (init?.headers as Record<string, string>)['Idempotency-Key'] });
+      return json(200, { id: `re_${refunds.length}`, status: 'succeeded' });
+    }
     if (method === 'POST' && url.endsWith('/checkout/sessions')) {
       const body = new URLSearchParams(String(init?.body));
       const id = `cs_test_fakeSession${String(++n).padStart(4, '0')}`;
@@ -60,7 +68,7 @@ function fakeStripe() {
     Object.assign(s, { status: 'complete', payment_status: 'paid', payment_intent: `pi_${id.slice(-8)}`, customer_details: { email } });
     return s;
   };
-  return { f, sessions, calls, pay, fail: () => { failNext = true; } };
+  return { f, sessions, calls, pay, refunds, fail: () => { failNext = true; }, failRefunds: (on: boolean) => { failRefunds = on; } };
 }
 
 describe('toWaitlistPhone', () => {
@@ -216,14 +224,68 @@ describe('paid waitlist API', () => {
     expect(b?.channel).toBeUndefined();
   });
 
-  it("doesn't charge a number twice", async () => {
+  it("answers every number the same way: a paid number gets a checkout too (SRV-3)", async () => {
     await checkout('07700 900123');
     const id = [...s.sessions.keys()][0];
     s.pay(id);
     await confirm(id);
     const again = await checkout('+44 7700 900123');
-    expect(again.json()).toEqual({ already: true });
-    expect(s.sessions.size).toBe(1);
+    const fresh = await checkout('07700 900456');
+    expect(again.statusCode).toBe(200);
+    expect(Object.keys(again.json())).toEqual(['url']);
+    expect(Object.keys(again.json())).toEqual(Object.keys(fresh.json()));
+    expect(again.body).not.toContain('already');
+    expect(s.sessions.size).toBe(3);
+  });
+
+  it('a repeat payment on a paid number is refunded automatically and the entry is left as it was (SRV-3)', async () => {
+    await checkout('07700 900123');
+    const first = [...s.sessions.keys()][0];
+    const paid = s.pay(first);
+    await webhook({ id: 'evt_first', type: 'checkout.session.completed', data: { object: paid } });
+    const before = structuredClone(w.bySession(first));
+    expect(before).toMatchObject({ status: 'paid', position: 1, paymentIntent: paid.payment_intent });
+
+    await checkout('07700 900123');
+    const second = [...s.sessions.keys()][1];
+    // The fresh link's success page answers from Stripe, not from the entry: holding the link tells nobody the number already paid.
+    expect((await confirm(second)).json()).toEqual({ status: 'pending' });
+
+    const repeat = s.pay(second, 'other@example.com');
+    await webhook({ id: 'evt_second', type: 'checkout.session.completed', data: { object: repeat } });
+    expect(s.refunds).toEqual([{ pi: repeat.payment_intent, key: `waitlist-repeat-refund-${repeat.payment_intent}` }]);
+    const refundCall = s.calls.find((c) => c.url.endsWith('/refunds'))!;
+    expect(refundCall.body.get('reason')).toBe('duplicate');
+    expect(logs.some((l) => /^OPERATOR: waitlist entry .+ paid a second time; the second payment was refunded automatically$/.test(l))).toBe(true);
+
+    // Same page as a first payment; the entry keeps its place, email and payment.
+    expect((await confirm(second)).json()).toEqual({ status: 'paid', position: 1 });
+    const after = w.bySession(first)!;
+    expect({ ...after, repeatSessions: undefined, repeatRefunds: undefined }).toEqual({ ...before, repeatSessions: undefined, repeatRefunds: undefined });
+    expect(after.email).toBe('sam@example.com');
+    expect(w.paidCount()).toBe(1);
+    expect(s.refunds).toHaveLength(1); // the success page asking again does not refund twice
+
+    // Our own refund coming back as charge.refunded does not take the real place away.
+    await webhook({ id: 'evt_refund', type: 'charge.refunded', data: { object: { refunded: true, payment_intent: repeat.payment_intent } } });
+    expect(w.bySession(first)?.status).toBe('paid');
+  });
+
+  it('a failed repeat refund is an OPERATOR line and is tried again when asked again (SRV-3)', async () => {
+    await checkout('07700 900123');
+    const first = [...s.sessions.keys()][0];
+    await webhook({ id: 'evt_a', type: 'checkout.session.completed', data: { object: s.pay(first) } });
+    await checkout('07700 900123');
+    const second = [...s.sessions.keys()][1];
+    const repeat = s.pay(second);
+    s.failRefunds(true);
+    const res = await webhook({ id: 'evt_b', type: 'checkout.session.completed', data: { object: repeat } });
+    expect(res.statusCode).toBe(200);
+    expect(logs.some((l) => /^OPERATOR: .+ automatic refund failed .+refund it in the Stripe dashboard$/.test(l))).toBe(true);
+    expect(s.refunds).toHaveLength(0);
+    s.failRefunds(false);
+    expect((await confirm(second)).json()).toEqual({ status: 'paid', position: 1 });
+    expect(s.refunds.map((r) => r.pi)).toEqual([repeat.payment_intent]);
   });
 
   it('a second try before paying reuses the entry with a fresh session', async () => {

@@ -162,6 +162,21 @@ export async function deleteCustomerAtStripe(cfg: StripeConfig, customerId: stri
 }
 
 /**
+ * SRV-3: refunds one payment in full (POST /v1/refunds with `payment_intent`), used when a number that already holds a paid early-access
+ * place pays again (the checkout answers every number the same, so a second payment can happen). `reason=duplicate` is Stripe's own
+ * word for this. The idempotency key is fixed per payment, so a retry (webhook and success page both asking) never refunds twice.
+ * UNVERIFIED against real Stripe (written from its documentation). Throws StripeError on a Stripe error.
+ */
+export async function refundPaymentAtStripe(cfg: StripeConfig, paymentIntentId: string, f: Fetch = fetch): Promise<{ id?: string; status?: string }> {
+  if (!/^[A-Za-z0-9_]{3,100}$/.test(paymentIntentId)) throw new StripeError('bad payment id');
+  return call<{ id?: string; status?: string }>(cfg, f, 'POST', '/refunds', {
+    payment_intent: paymentIntentId,
+    reason: 'duplicate',
+    'metadata[stash_reason]': 'waitlist_repeat_payment',
+  }, `waitlist-repeat-refund-${paymentIntentId}`);
+}
+
+/**
  * Pauses collection on a subscription (a founder's, for the founder period: billing/founderPause.ts). POST /v1/subscriptions/{id} with
  * `pause_collection[behavior]=void` (invoices made while paused are voided: nothing is charged, nothing is owed later) and, when the end
  * is known, `pause_collection[resumes_at]` (Unix seconds): Stripe then resumes by itself. With no `resumesAtS` the pause has no end until

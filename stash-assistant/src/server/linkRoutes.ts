@@ -35,6 +35,7 @@ import { adminSecretProblem, createAdminAuth, simulatorOn } from './adminAuth';
 import { registerSplitRoutes, type SplitRoutesOptions } from './splitRoutes';
 import { featureOn } from '../features';
 import { registerVerifyRoutes } from './verifyRoutes';
+import { registerExportRoutes } from './exportRoutes';
 import { linkPageHeaders } from './pageHeaders';
 import { securityCounters } from './securityCounters';
 import { sendDeadLink } from './deadLink';
@@ -502,4 +503,8 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
   // ---- security run S4.1: the Face ID page (/verify/<token>) ----------------------------------------------------------------
   // Nothing at all unless PASSKEY_ENABLED=1 (server/verifyRoutes.ts).
   registerVerifyRoutes(app, { deps, env, baseUrl: o.baseUrl, ...(o.now ? { now: o.now } : {}), log });
+
+  // ---- hardening R6: the one-time export page (/export/<token>) -------------------------------------------------------------
+  // Nothing at all unless DATA_VIEW_ENABLED=1 and PASSKEY_ENABLED is unset (with it, the Face ID page above hands the export over).
+  registerExportRoutes(app, { deps, env, baseUrl: o.baseUrl, ...(o.now ? { now: o.now } : {}), log });
 }

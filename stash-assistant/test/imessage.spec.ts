@@ -10,7 +10,7 @@ import { createStore, newUserState } from '../src/store/store';
 import { ADMIN_ENV, asAdmin } from './support/admin';
 import { createSender, hasHeld, imessageStatus } from '../src/transport';
 import {
-  createPacer, createSeenIds, imessageAllowList, imessageStartHref, loopConfig, parseLoopWebhook, sendIMessage, verifyLoopWebhook,
+  createPacer, imessageAllowList, imessageStartHref, loopConfig, parseLoopWebhook, sendIMessage, verifyLoopWebhook,
 } from '../src/transport/loopmessage';
 import { recordInbound } from '../src/transport/outbox';
 import type { Store, UserView } from '../src/types';
@@ -85,14 +85,11 @@ describe('loopmessage client', () => {
     expect(parseLoopWebhook(null).type).toBe('ignore');
   });
 
-  it('remembers webhook ids so retries count once', () => {
-    const seen = createSeenIds(2);
-    expect(seen.first('a')).toBe(true);
-    expect(seen.first('a')).toBe(false);
-    expect(seen.first(undefined)).toBe(true);
-    seen.first('b');
-    seen.first('c'); // 'a' drops out
-    expect(seen.first('a')).toBe(true);
+  // Hardening R6 (review OPS section c): the in-memory dedupe createSeenIds had no production caller (the server uses the persisted
+  // server/replayGuard.ts, tested in its own spec) and was removed with its test.
+  it('the transport keeps no in-memory dedupe of its own (retries are counted once by server/replayGuard.ts)', async () => {
+    const mod = await import('../src/transport/loopmessage');
+    expect('createSeenIds' in mod).toBe(false);
   });
 
   it('spaces paced jobs at least the gap apart', async () => {

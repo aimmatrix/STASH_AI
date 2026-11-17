@@ -13,9 +13,11 @@ import * as copy from '../copy/trust';
 const MAX_WORDS = 20;
 
 const ME = String.raw`(?:you|u|stash|this|this app|it|the app)`;
+/** Round 6 X item 1: the regulator questions get the Plaid FCA line (copy.TRUST_FCA). */
+const FCA = /\b(?:fca|pra|regulated|regulation|regulator|authori[sz]ed|authori[sz]ation|licen[sc]ed)\b/;
 const REGULATED = new RegExp([
-  String.raw`\b(?:fca|fscs|pra)\b`,
-  String.raw`\b(?:regulated|regulation|authori[sz]ed|licen[sc]ed|insured)\b`,
+  String.raw`\b(?:fscs)\b`,
+  String.raw`\b(?:insured)\b`,
   String.raw`^(?:are|r) ${ME} (?:a |an |actually a |really a )?(?:bank|building society|lender|financial adviser|financial advisor)$`,
   String.raw`^is (?:stash|this|this app|it) (?:a |an )?(?:bank|building society|lender)$`,
   String.raw`^is my money (?:safe|protected|covered|insured)(?: with (?:you|stash))?$`,
@@ -64,6 +66,7 @@ export function trustAnswer(raw: string, o: { dataView: boolean } = { dataView: 
   if (!t || t.split(/\s+/).length > MAX_WORDS) return null;
   if (BOT.test(t)) return copy.TRUST_BOT;
   if (ADMIN.test(t)) return copy.TRUST_NO_ADMIN;
+  if (FCA.test(t)) return copy.TRUST_FCA;
   if (REGULATED.test(t)) return copy.TRUST_REGULATED;
   if (EXPORT.test(t)) return o.dataView ? null : copy.TRUST_EXPORT_OFF;
   if (SELL.test(t)) return copy.TRUST_NO_SELL;

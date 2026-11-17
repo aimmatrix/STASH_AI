@@ -2,7 +2,7 @@
 // Written by the orchestrator so brain tests and the real sender share it.
 import { track } from '../analytics';
 import { inboundTextToKeep } from '../brain/secretTurn';
-import type { Clock, InboundMessage, OutboundKind, OutboundMessage, Store, UserState } from '../types';
+import type { Clock, InboundMessage, OutboundKind, OutboundMessage, SendOptions, Store, ThreadMask, UserState } from '../types';
 
 let seq = 0;
 function nextId(prefix: string, clock: Clock): string {
@@ -24,35 +24,24 @@ export function recordFailureByProviderId(store: Store, providerId: string, erro
 
 /**
  * Run 8 (task 17.2, owner question 149): words that go to the person but must never be kept in their thread (the payee read-back with
- * the account name, "A KHAN, account ending 4821"). brain/payeeTurn.ts registers them right before it sends; the next message recorded
- * for that person that holds `full` is written to the outbox (and so to disk, and to the thread a model may read) with `kept` in its
- * place FROM THE START, while the person (and the simulator stream) get the full words. In memory only, one use, per person. Empty
- * unless the payee read-back registered something, so every other message is recorded exactly as before.
+ * the account name, "A KHAN, account ending 4821"). The sender passes them WITH the message (SendOptions.threadMask); the message is
+ * written to the outbox (and so to disk, and to the thread a model may read) with `kept` in place of `full` FROM THE START, while the
+ * person (and the simulator stream) get the full words. No mask, and the message is recorded exactly as before.
+ * Hardening round 6 X item 8 (review DAT-11): this was one slot per person, set before a send and cleared after it, so two sends in
+ * flight for one person could clear each other's mask and a holder's name could be kept unmasked. Now the mask is the message's own.
  */
-const threadMasks = new Map<string, { full: string; kept: string }>();
-
-export function maskInThread(userId: string, full: string, kept: string): void {
-  if (full && full !== kept) threadMasks.set(userId, { full, kept });
-}
-
-export function clearThreadMask(userId: string): void {
-  threadMasks.delete(userId);
-}
-
-function threadText(userId: string, text: string): string {
-  const m = threadMasks.get(userId);
-  if (!m || !text.includes(m.full)) return text;
-  threadMasks.delete(userId);
-  return text.split(m.full).join(m.kept);
+function threadText(text: string, mask: ThreadMask | undefined): string {
+  if (!mask || !mask.full || mask.full === mask.kept || !text.includes(mask.full)) return text;
+  return text.split(mask.full).join(mask.kept);
 }
 
 /**
  * Append an outbound message (virtual time) to the user's outbox and emit it. The returned message holds what is SENT; the outbox holds
  * the thread's form (the same words, except a masked read-back: see maskInThread). The simulator stream mirrors what is sent.
  */
-export function recordOutbound(store: Store, clock: Clock, userId: string, kind: OutboundKind, text: string): OutboundMessage {
+export function recordOutbound(store: Store, clock: Clock, userId: string, kind: OutboundKind, text: string, mask?: ThreadMask): OutboundMessage {
   const state = store.require(userId);
-  const message: OutboundMessage = { id: nextId('out', clock), userId, kind, text: threadText(userId, text), at: clock.now().toISOString() };
+  const message: OutboundMessage = { id: nextId('out', clock), userId, kind, text: threadText(text, mask), at: clock.now().toISOString() };
   state.outbox.push(message);
   trimThread(state);
   store.put(state);
@@ -94,8 +83,8 @@ export function recordInbound(store: Store, clock: Clock, userId: string, text: 
 
 /** A SendFn for tests and the simulator-only mode: records, never leaves the process. */
 export function createRecordingSender(store: Store, clock: Clock) {
-  return async (userId: string, kind: OutboundKind, text: string): Promise<OutboundMessage> => {
-    const m = recordOutbound(store, clock, userId, kind, text);
+  return async (userId: string, kind: OutboundKind, text: string, opts?: SendOptions): Promise<OutboundMessage> => {
+    const m = recordOutbound(store, clock, userId, kind, text, opts?.threadMask);
     const kept = store.get(userId)?.outbox.find((x) => x.id === m.id);
     if (kept && kept !== m) kept.delivery = { channel: 'simulator', ok: true }; // a masked read-back: the thread's copy is a separate object
     m.delivery = { channel: 'simulator', ok: true };

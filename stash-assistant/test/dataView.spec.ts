@@ -230,9 +230,14 @@ describe('S6.1 "export my data": a risky action, then one JSON download', () => 
     expect(w.s().lock?.exportsAt).toBeUndefined();
   });
 
-  it('without PASSKEY_ENABLED no link can be made: nothing is exported (fail-safe), one line', async () => {
+  // Hardening R6: without PASSKEY_ENABLED there is no Face ID to check, so the data comes on a one-time 10-minute page instead
+  // (test/exportPage.spec.ts covers the page). Never a verify link, and nothing is handed over in the chat itself.
+  it('without PASSKEY_ENABLED: a one-time export page link (no verify link), and nothing of the data in the chat', async () => {
     const w = await world({ DATA_VIEW_ENABLED: '1' });
-    expect(texts(await w.say('export my data'))).toEqual([sec.LOCK_UNAVAILABLE]);
+    const out = texts(await w.say('export my data'));
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatch(/^Here's your data\. The link works once, for 10 minutes: https:\/\/stash\.test\/export\/[A-Za-z0-9_-]{22}$/);
+    expect(w.s().verifyLinks?.some((l) => l.action === 'export') ?? false).toBe(false);
   });
 
   it('the export is on the risky list; the page carries the hidden download block only with DATA_VIEW_ENABLED=1, and its script offers it', () => {

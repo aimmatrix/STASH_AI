@@ -1267,7 +1267,12 @@ export interface StoreMeta {
 }
 
 /** Hardening B9: one bank consent still to end at its provider. `since`: the day of the delete; `triedOn`: the last day it was tried. */
-export interface PendingRevoke { id: string; provider: BankProviderId; sealed: string; since: IsoDay; triedOn: IsoDay; tries: number }
+export interface PendingRevoke { id: string; provider: BankProviderId; sealed: string; since: IsoDay; triedOn: IsoDay; tries: number;
+  /**
+   * Hardening R6 (DAT-6): 'plaid_user' = not a bank consent but the Plaid user send money made for the person, still to remove at Plaid
+   * (`sealed` then holds the client_user_id, bank/plaid.ts plaidUserRef: a hash, nothing of the person). Absent = a bank consent.
+   */
+  kind?: 'plaid_user' }
 
 export type StoreEvent =
   | { type: 'message'; userId: string; message: OutboundMessage }
@@ -1336,7 +1341,15 @@ export interface TemplateCall { name: string; vars: string[] }
 export interface SendOptions {
   /** What goes when the person is on WhatsApp and their 24-hour window has closed. Built from engine figures only (transport/templates.ts). */
   template?: TemplateCall;
+  /** Words sent but never kept in the thread (transport/outbox.ts recordOutbound): travels with THIS message only. */
+  threadMask?: ThreadMask;
 }
+
+/**
+ * Hardening round 6 X item 8 (review DAT-11): the person gets `full`; the thread (outbox, disk, a model's context) keeps `kept` in its
+ * place. Carried by the one message it belongs to, never held per person, so two sends in flight cannot clear each other's mask.
+ */
+export interface ThreadMask { full: string; kept: string }
 
 /**
  * How a message to this person would go right now, asked before anything is sent (transport/templates.ts whatsappRoute):
@@ -1663,6 +1676,11 @@ export interface UserState {
   };
   /** Security run S4.1 (PASSKEY_ENABLED=1 only): the live /verify/<token> links, newest last (VERIFY_LINKS_MAX at most). */
   verifyLinks?: VerifyLinkRecord[];
+  /**
+   * Hardening R6 (DATA_VIEW_ENABLED=1 with PASSKEY_ENABLED unset only): the live /export/<token> links for "export my data", newest last
+   * (lock/exportLink.ts). 10 minutes, single use, dead after VERIFY_MAX_FAILS failed taps. Never logged, never sent to a model.
+   */
+  exportLinks?: { token: string; at: IsoTime; fails?: number }[];
 }
 
 // (declaration merging: security run S4.2, S4.3 and S4.5; written only with PASSKEY_ENABLED=1 or DORMANT_GUARD=1, never with both unset)

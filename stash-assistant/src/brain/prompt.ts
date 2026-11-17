@@ -1,6 +1,7 @@
 // Prompts, context and output parsing shared by every LLM provider (PLAN.md section 1.3).
 // ONE copy of the text: the Gemini, OpenAI and Claude clients all build their system
 // prompts here, so a wording change reaches every provider at once. Never fork it.
+import { maskAddressesAndNames } from './addressMask';
 import type { CategoriseResult, ChatContext, IntentResult } from '../types';
 import { formatMoney } from '../money';
 import { formatDayMonth } from '../clock';
@@ -213,7 +214,8 @@ export function maskForModel(text: string, redact: readonly (readonly [string, s
   // Security run S2.2: every Stash token link, then a secret's value, go first (before the digit patterns can read part of them); a
   // dotted sort code after. All three change only what a model sees.
   // Guardrails B2: invisible and control characters out first (cleanModelText), so no masking pattern can be split by one.
-  let out = maskSortCodes(scrubForModel(maskSecrets(maskStashLinks(cleanModelText(text), { anyRandom: true }))));
+  let out = maskAddressesAndNames(maskSortCodes(scrubForModel(maskSecrets(maskStashLinks(cleanModelText(text), { anyRandom: true })))));
+  // (Hardening round 6 X item 6, review LLM-8: addresses and a full name after for/to/from/my landlord/my boss: addressMask.ts.)
   for (const [from, to] of [...redact].sort((a, b) => b[0].length - a[0].length)) {
     if (from.trim().length < 2) continue;
     out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(from.trim()).replace(/\s+/g, '\\s+')}(?![\\p{L}\\p{N}])`, 'giu'), to);

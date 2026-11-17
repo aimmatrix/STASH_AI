@@ -254,8 +254,8 @@ describe('HOME_COUNTRY_ENABLED on: living in Canada with a UK bank', () => {
     expect(sent[0].text).toBe(lookingNow());
     expect(sent).toHaveLength(2);
     const reply = sent[1].text;
-    expect(reply).toContain('Swan 1.7L Kettle: CA$39.49 at Homeware, free delivery');
-    expect(reply).toContain('Quest 1.7 Litre Electric Kettle: CA$49.99 at Kettles, plus delivery');
+    expect(reply).toContain('Swan 1.7L Kettle: CA$39.49 at Homeware (check this shop before paying), free delivery');
+    expect(reply).toContain('Quest 1.7 Litre Electric Kettle: CA$49.99 at Kettles (check this shop before paying), plus delivery');
     // Rule A: the US-dollar page never shows, whatever the model claimed.
     expect(reply).not.toContain('Breville');
     expect(reply).not.toContain('29.99');
@@ -317,8 +317,8 @@ describe('HOME_COUNTRY_ENABLED on: a Nigerian bank', () => {
     const sent = await w.text('find me an electric kettle');
     expect(sent[0].text).toBe(lookingNow());
     const reply = sent[1].text;
-    expect(reply).toContain('Quest 1.7 Litre Electric Kettle: ₦99 at Kettles, free delivery');
-    expect(reply).toContain('Swan 1.7L Kettle: ₦120 at Homeware, free delivery');
+    expect(reply).toContain('Quest 1.7 Litre Electric Kettle: ₦99 at Kettles (check this shop before paying), free delivery');
+    expect(reply).toContain('Swan 1.7L Kettle: ₦120 at Homeware (check this shop before paying), free delivery');
     expect(reply.split('\n').at(-1)).toBe(`The cheapest, with delivery, would leave you *${withCurrency('NGN', () => money(remaining - 9900))}* for the rest of the week.`);
     expect(reply).not.toContain(findPricesIn('NGN'));
     pricesOnPages(reply, NIGERIA, 'NGN');
@@ -367,7 +367,7 @@ describe('the one-time home question rides on the first result', () => {
     const w = await world(CANADA, { homeCountry: 'CA' });
     const wire: string[] = [];
     const send = w.deps.send;
-    w.deps.send = async (userId, kind, text) => { wire.push(text); return send(userId, kind, text); };
+    w.deps.send = async (userId, kind, text, opts) => { wire.push(text); return send(userId, kind, text, opts); };
     const sent = await w.text('find me an electric kettle under $60');
     for (const reply of [wire.at(-1)!, sent[1].text]) {
       expect(reply.endsWith(`\n\n${HOME_QUESTION}`)).toBe(true);

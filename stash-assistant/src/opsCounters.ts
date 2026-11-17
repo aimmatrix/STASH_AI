@@ -7,7 +7,7 @@ export const OPS_COUNTERS = [
   'modelCalls', 'modelNulls', 'modelBreakerSkips',
   'sends', 'sendFailures', 'sendRetries',
   'rateLimited',
-  'ticks', 'tickMsTotal', 'tickMsMax',
+  'ticks', 'tickMsTotal', 'tickMsMax', 'tickUserTimeouts',
   'backups', 'backupFailures',
 ] as const;
 export type OpsCounter = typeof OPS_COUNTERS[number];
