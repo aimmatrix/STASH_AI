@@ -227,7 +227,8 @@ export function readStylePref(raw: string, current: ReplyStyle = {}): StyleRead 
   const t = normaliseText(text).replace(/[!?]+/g, ' ').replace(/\s+/g, ' ').trim();
   const core = strip(t);
   if (!core) return null;
-  const note = NOTE_LEAD.exec(core);
+  // The note's lead words ("from now on", "always") are among LEAD's, so the note is read before they are stripped.
+  const note = NOTE_LEAD.exec(t.replace(/^(?:(?:hey|hi|ok|okay|so|stash|please|pls)\s+)+/, '')) ?? NOTE_LEAD.exec(core);
   // A whole sentence that is one of the fixed preferences first ("always show pence", "never use emojis").
   const whole = readClause(core, text, current);
   if (whole) return 'refused' in whole ? whole : { change: whole };

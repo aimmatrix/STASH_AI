@@ -46,8 +46,12 @@ export function styleRefused(why: StyleRefusal): string {
   return `I can't keep that one, sorry.`;
 }
 
-/** "remember that …" kept. */
+/**
+ * "remember that …" kept. A note holding an amount is not quoted back: Stash's own recent figures may be said again by a model
+ * (router.ts openAnswer), and an amount the person typed is never one the engine gave.
+ */
 export function noteSaved(label: string): string {
+  if (/[£₦$€]\s?\d|\d\s?(?:p|pence|pounds?|quid|naira|k|grand)\b|\d{3,}/i.test(label)) return `Got it, I'll remember that. Say "what do you remember" to see everything I keep.`;
   return `Got it, I'll remember: "${label}". Say "what do you remember" to see everything I keep.`;
 }
 

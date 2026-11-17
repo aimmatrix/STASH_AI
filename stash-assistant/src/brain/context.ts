@@ -177,7 +177,7 @@ export function dayWords(day: IsoDay, today: IsoDay): string {
  * Money written in a note ("my rent goes up to £900"): never sent to a model (memory to a model is words only, never figures). A day
  * ("on the 25th") stays: it is theirs, and the guard reads it as a day the context gave.
  */
-const NOTE_MONEY = /[£₦$€]\s?\d[\d,]*(?:\.\d+)?\s?(?:k|m|bn)?\b|\b\d[\d,]*(?:\.\d+)?\s?(?:p|pence|pounds?|quid|naira|kobo|k|grand)\b|\b(?!(?:19|20)\d{2}\b)\d[\d,]{2,}(?:\.\d+)?\b(?!\s?(?:st|nd|rd|th)\b)/gi;
+const NOTE_MONEY = /[£₦$€]\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:k|m|bn)\b)?|\b\d[\d,]*(?:\.\d+)?\s?(?:p|pence|pounds?|quid|naira|kobo|k|grand)\b|\b(?!(?:19|20)\d{2}\b)\d[\d,]{2,}(?:\.\d+)?\b(?!\s?(?:st|nd|rd|th)\b)/gi;
 
 /** One line per memory for the model: what they told Stash, never figures, and a day in words ('Night out on Fri'). */
 export function memoryLinesForPrompt(memories: MemoryItem[], today: IsoDay, knowledge: string[] = []): string[] {

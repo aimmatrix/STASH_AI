@@ -1666,7 +1666,10 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot): Promise<boolean>
   ctx.allowedDates = [...new Set([...(ctx.allowedDates ?? []), ...facts.dates])];
   // Follow-ups ("which of those is cheapest?", "and last month?"): the figures Stash itself said in its last few messages may be said
   // again. They were Stash's own checked replies or search results, never the person's or a model's guess.
-  const said = state.outbox.slice(-6).flatMap((m) => m.text.match(/[£₦]\s?\d[\d,]*(?:\.\d{1,2})?/g) ?? []);
+  // Quality push: an amount in a note they asked Stash to keep ("remember my rent goes up to £900") is theirs, not the engine's: shown
+  // back in "what do you remember", it is still never a figure a model may say.
+  const typed = new Set((state.memories ?? []).filter((m) => m.kind === 'note').flatMap((m) => m.label.match(/[£₦]\s?\d[\d,]*(?:\.\d{1,2})?/g) ?? []));
+  const said = state.outbox.slice(-6).flatMap((m) => m.text.match(/[£₦]\s?\d[\d,]*(?:\.\d{1,2})?/g) ?? []).filter((f) => !typed.has(f));
   ctx.allowedNumbers = [...new Set([...ctx.allowedNumbers, ...facts.counts.map((n) => n.split(' ')[0]), ...said])];
   ctx.ai = { ...(ctx.ai ?? {}), facts: facts.prompt };
   const text = userTextForModel(raw, ctx);
@@ -1748,13 +1751,13 @@ async function redoLastAnswer(c: Ctx, raw: string, snap: Snapshot): Promise<bool
   if (!state.outbox.some((m) => m.at >= prev.at)) return false;
   if (readStylePref(prev.text) !== null || hasBankDetails(prev.text)) return false;
   const rr = parseRules(prev.text, { today: snap.today });
-  if (rr.confidence >= RULES_SURE && REDO_INTENTS.has(rr.intent.type)) {
-    await execute(c, rr.intent, prev.text, snap);
-    return true;
-  }
-  if (rr.confidence >= RULES_SURE && rr.intent.type !== 'unknown' && rr.intent.type !== 'smalltalk') return false;
-  if (!isOpenQuestion(prev.text)) return false;
-  return openAnswer(c, prev.text, snap);
+  const fixed = rr.confidence >= RULES_SURE && REDO_INTENTS.has(rr.intent.type);
+  if (rr.confidence >= RULES_SURE && !fixed && rr.intent.type !== 'unknown' && rr.intent.type !== 'smalltalk') return false;
+  // As the first answer was made: a question more specific than a status line ("what are my biggest bills") went to the model.
+  if ((!fixed || needsOpenAnswer(prev.text)) && isOpenQuestion(prev.text) && (await openAnswer(c, prev.text, snap))) return true;
+  if (!fixed) return false;
+  await execute(c, rr.intent, prev.text, snap);
+  return true;
 }
 
 /** A main fixed answer at the person's length (brain/replyStyle.ts styleAnswer). Unchanged for the default length. */

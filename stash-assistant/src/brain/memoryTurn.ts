@@ -95,6 +95,8 @@ export function memoryTurn(
     } else if (forgot !== null) {
       if (isForgetEverything(raw)) { dropClosedOwes(state); forgetStyle(state); }
       return copy.forgotten(forgot);
+    } else if (isForgetEverything(raw) && forgetStyle(state)) {
+      return copy.forgotten(1); // quality push: only how they like replies was kept, and it goes
     }
   }
   if (asksWhatIRemember(raw)) {
@@ -155,7 +157,7 @@ export function memoryTurn(
 function forgetAllAsk(state: UserState, today: IsoDay): string | null {
   const memories = memoriesOf(state);
   const scope = forgetAllScope(state);
-  const remembered = copy.rememberedParts(activeMemories(memories, today), today);
+  const remembered = [...copy.rememberedParts(activeMemories(memories, today), today), ...styleLines(styleOf(state))];
   // Plans that are past their day are not listed by "what do you remember" but still go: they are named as old plans.
   if (remembered.length === 0 && memories.some((m) => m.status === 'active')) remembered.push('old plans');
   if (remembered.length === 0 && scope.knowledge.length === 0 && scope.basketCount === 0 && !scope.payee) return null;

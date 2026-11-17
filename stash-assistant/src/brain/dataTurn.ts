@@ -9,6 +9,7 @@
 // (brain/memoryTurn.ts): only questions that say "data" or "information" are read here.
 // FAIL-SAFE (showing data): the summary names no figure and no bank, so it holds nothing a person in private mode has locked; the export
 // never goes without the check (no link can be made -> LOCK_UNAVAILABLE, nothing handed over).
+import { styleLines } from './replyStyle';
 import type { Deps, OutboundKind, Txn, UserState } from '../types';
 import { banksOf, multiBankOn } from '../bank/banks';
 import { timeZoneFor } from '../bank/countries';
@@ -57,7 +58,8 @@ export function dataSummaryOf(state: UserState, now: Date, env: Env = process.en
   const bank = state.txns.filter(isBankTxn);
   const cash = state.txns.length - bank.length;
   const remembered = (state.memories ?? []).filter((m) => m.status !== 'forgotten').length
-    + (state.knowledge ?? []).filter((k) => k.status !== 'forgotten').length;
+    + (state.knowledge ?? []).filter((k) => k.status !== 'forgotten').length
+    + (state.replyStyle ? styleLines(state.replyStyle).length : 0); // quality push: how they like replies counts as something kept
   const goals = state.goals.filter((g) => g.status !== 'done').length;
   const banks = banksOf(state).length;
   const splits = (state.splits ?? []).length;

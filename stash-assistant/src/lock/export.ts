@@ -13,6 +13,7 @@
 //
 // EXPORTS_PER_DAY: counted per person over the last 24 hours, at the ask (dataTurn.ts) and again at delivery (two links made earlier
 // cannot both be used past the limit).
+import { styleLines } from '../brain/replyStyle';
 import type { Deps, IsoTime, UserState } from '../types';
 import { banksOf } from '../bank/banks';
 import { timeZoneFor } from '../bank/countries';
@@ -156,6 +157,8 @@ export function buildExport(state: UserState, o: { now: Date; baseUrl?: string; 
       ...(state.memories ?? []).map((m) => compact({ what: m.label, kind: m.kind, day: m.day, endDay: m.endDay, at: m.at, status: m.status })),
       ...(state.knowledge ?? []).map((k) => compact({ what: k.value ? `${k.key}: ${k.value}` : k.key, kind: k.kind, at: k.at, status: k.status })),
     ],
+    // Quality push (17 Nov 2026): how they asked Stash to reply ("more detail", "no emojis", "call me Sam", their notes). Absent when none.
+    howYouLikeReplies: state.replyStyle ? compact({ asked: styleLines(state.replyStyle), changedAt: state.replyStyle.at }) : undefined,
     splits: (state.splits ?? []).map((s) => compact({
       what: s.label, currency: s.currency, total: pounds(s.totalMinor), yourShare: pounds(s.ownShareMinor), day: s.createdDay, cancelledAt: s.cancelledAt,
       people: s.people.map((x) => compact({ name: x.name, owes: pounds(x.owedMinor), paid: pounds(x.paidMinor), status: x.status, paidAt: x.paidAt })),

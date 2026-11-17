@@ -34,7 +34,7 @@ We keep:
 - your name, phone number and email
 - your messages with Stash
 - the payments and balances your bank shares with us, with your consent
-- what you ask Stash to remember, your goals, your plan, and any bills you split
+- what you ask Stash to remember, how you like it to reply (for example "keep it short" or "call me Sam"), your goals, your plan, and any bills you split
 
 It is stored on our server, and it is encrypted there. Your bank sign-in is encrypted again on its own. <!-- claim: encrypted -->
 `[OWNER: name the country or region the server is in, once paid hosting in the UK or EU is set up.]`
