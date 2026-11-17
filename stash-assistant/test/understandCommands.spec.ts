@@ -39,9 +39,9 @@ describe('the classifier\'s answer', () => {
 });
 
 describe('a loosely worded text reaches the fixed reply through the catalogue', () => {
-  it('"yo wheres all my dosh" -> "show my accounts": the accounts reply, and the model is asked once only', async () => {
+  it('"gimme the lowdown on my dosh" -> "show my accounts": the accounts reply, and the model is asked once only', async () => {
     const w = await seeded(said('show my accounts'));
-    expect(await w.say('yo wheres all my dosh')).toMatch(/^Your accounts:\n\nChase\n• Current account: £454\.34/);
+    expect(await w.say('gimme the lowdown on my dosh')).toMatch(/^Your accounts:\n\nChase\n• Current account: £454\.34/);
     expect(w.llm.classifyCalls).toHaveLength(1);
     expect(w.llm.replyCalls).toHaveLength(0);
   });

@@ -35,7 +35,7 @@ describe('every everyday way of asking for the accounts reaches the fixed reply'
   it.each([
     'Show me my accounts', 'my accounts', 'what accounts do i have', 'can you show my bank accounts', "what's in my accounts", 'list my accounts',
     'accounts', 'balances pls', 'show me all my accounts and balances', 'whats in the bank rn', 'how much money have i got in total',
-    "what's my balance", 'my accounts atm',
+    "what's my balance", 'my accounts atm', 'yo wheres all my dosh',
   ])('"%s"', async (text) => {
     const w = await seeded();
     expect(await w.say(text)).toBe(ACCOUNTS);
@@ -88,7 +88,7 @@ describe('never read as an accounts question', () => {
   it.each([
     'my balance is £300', "I've got £20 in my account", 'my balance is low', 'how much have I got left', 'how much can I spend today',
     'my mate has like 5 bank accounts', 'my mum keeps asking about my accounts', 'is it worth having a savings account', 'i hate my bank',
-    'how much is left in my food budget', 'how much do I have left this week', 'spent £5 on a balance bike',
+    'how much is left in my food budget', 'how much do I have left this week', 'spent £5 on a balance bike', 'wheres all my money gone',
   ])('"%s"', (t) => { expect(accountsAsk(t)).toBeNull(); });
 
   it('a name that is none of their accounts is not taken ("how much is in my wallet")', async () => {

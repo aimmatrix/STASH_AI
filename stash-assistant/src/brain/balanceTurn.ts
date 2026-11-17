@@ -29,7 +29,7 @@ const BUDGET_WORDS = /\b(?:left|spend|spent|spending|remaining|spare|budget|allo
 const BANK_WORDS = /\b(?:balances?|account|accounts|bank|banks|current account)\b/;
 /** Words a question about the accounts may end with ("my accounts atm", "balances pls"). */
 const TAIL = /(?:\s+(?:atm|rn|right now|now|currently|at the moment|at the min|please|pls|plz|thanks|ta|mate|again|then|lol|today|for me))+$/;
-const LEAD = /^(?:(?:hey|hi|ok|okay|so|and|stash|please|pls|quick one|right|um|erm)\s+)+/;
+const LEAD = /^(?:(?:hey|hi|yo|oi|ok|okay|so|and|stash|please|pls|quick one|right|um|erm)\s+)+/;
 
 /** Lower case, no punctuation, no filler at either end. */
 function tidy(raw: string): string {
@@ -44,7 +44,7 @@ const ALL_SHAPES: RegExp[] = [
   /^(?:what|which|wat|wot) (?:bank )?accounts? (?:do i have|have i got|i have|i got|have i|are (?:linked|connected|there)|r linked|do i have linked)$/,
   /^(?:what'?s|whats|what is|wats) in (?:my|the) (?:bank |bank accounts|accounts?|banks?)(?: accounts?)?$/,
   /^(?:what'?s|whats|what is|wats|how'?s|hows|how is) my money(?: looking(?: like)?| at| doing)?$/,
-  /^where(?:'s| is|s) my money(?: at)?$/,
+  /^where(?:'s| is|s|) (?:all )?my (?:money|dosh|cash|funds)(?: at| kept)?$/,
   /^how much (?:money )?(?:have i got|do i have|i have|i got|is there|have i)(?: got)? (?:in total|altogether|overall|across (?:my|all my) accounts|in all my accounts|in (?:my|the) (?:bank|banks|accounts))$/,
   /^(?:all )?(?:my )?balances$/,
 ];
