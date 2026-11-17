@@ -385,11 +385,11 @@ describe('OWE_ENABLED=1: the conversation', () => {
     expect(v.s().flow).toBeUndefined();
   });
 
-  it('a named undo: the "Do you mean" line gives words that work when typed', async () => {
+  it('a named undo still works; a bare undo after another change asks one yes/no (polish run)', async () => {
     const w = await world({ owe: '1' });
     await w.say('I owe Jay £20');
     await w.say('today');
-    expect(await w.reply('undo')).toBe('Do you mean the £20 you owe Jay? Reply yes, or say \"undo the £20 I owe Jay".');
+    expect(await w.reply('undo')).toBe('Undo the £20 you owe Jay? Reply yes or no.');
     expect(await w.reply('undo the £20 I owe Jay')).toBe('Removed the £20 you owe Jay.');
     expect(w.s().owes).toBeUndefined();
   });

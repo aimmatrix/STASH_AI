@@ -467,8 +467,12 @@ export function whichOne(i: { amount?: Pence; label?: string }): string {
 // Task 4.2, rework round 1.
 
 /** "undo" when other things have happened since: nothing changes, the likely one is named and the person says it in full. */
-export function didYouMeanUndo(i: { what: string; say: string }): string {
-  return `Do you mean ${i.what}? Reply yes, or say "${i.say}".`;
+export function didYouMeanUndo(i: { what: string }): string {
+  return `Do you mean ${i.what}? Reply yes or no.`;
+}
+/** Polish run: a bare "undo" with something changed since, or after a while: one yes/no question naming the newest change. */
+export function undoAsk(i: { what: string }): string {
+  return `Undo ${i.what}? Reply yes or no.`;
 }
 /** "no" to "Do you mean the £4 on coffee?". */
 export function undoLeft(): string {

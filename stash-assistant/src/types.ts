@@ -738,7 +738,7 @@ export type FlowState =
     commands?: string[] }
   | { type: 'leftover'; amount: Pence; goalId: string; at?: IsoTime }
   /** Owner test, 16 Nov 2026: "undo" with something in between asked "Do you mean the £4 on coffee?"; a yes undoes that one change (UndoRecord.at). */
-  | { type: 'undo_confirm'; recAt: IsoTime; at: IsoTime }
+  | { type: 'undo_confirm'; recAt: IsoTime; at: IsoTime; /** Polish run: the flow that was open when "undo" asked; open again once the undo question is answered. */ held?: FlowState }
   | { type: 'free_text_answer'; questionId: string; attempts: number; at?: IsoTime; /** Hardening round 3: "How much a week should I plan on?" was asked. */ amount?: true }
   /** "Is that the £12 Pret from the bank?" asked after a cash log that looks like a payment already synced (yes: keep one, no: keep both). */
   | { type: 'same_payment'; cashId: string; bankId: string; at: IsoTime; day: IsoDay }
@@ -932,6 +932,11 @@ export interface UserState {
    * thing that happened. Anything since (a text from them, a message from Stash of any kind) and Stash asks which one first.
    */
   undoTurn?: { inbox: number; outbox: number };
+  /**
+   * Polish run (17 Nov 2026): what the person's own data looked like (brain/lastThing.ts changeMark) at the end of that turn. A bare "undo"
+   * within UNDO_DIRECT_MS acts directly while it is still the same: only read-only messages came in between. Absent on older saves.
+   */
+  undoChange?: string;
   /**
    * Hardening round 4 (item 1): what Stash's most recent question in a reply was for: the open item it (re)asked (`q:<id>` a set-up
    * question, `flow:<type>` a flow), or 'other' (anything else that asked something: "How much did Bill pay you?"). A bare yes, no or

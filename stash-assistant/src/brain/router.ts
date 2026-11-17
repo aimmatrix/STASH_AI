@@ -110,7 +110,7 @@ import { accountsReply } from './balanceTurn';
 import { sandboxTransfersTurn } from './sandboxTransfers';
 import { describeOwe, oweTurn, undoOwe } from './oweTurn';
 import { largePaymentTurn } from './largePaymentTurn';
-import { isLastTurn, turnMark } from './lastThing';
+import { changeMark, isLastTurn, onlyAnswersSince, turnMark } from './lastThing';
 import { budgetRemoveReply, planAutoTurn, planFlowTurn, planOfferDue, planOfferFlowTurn, planSuggestFlowTurn, planSuggestTurn, planTurn, undoCategoryPlan, withPlanOffer } from './planTurn';
 import * as planCopy from '../copy/plan';
 import * as modelRead from '../copy/modelRead';
@@ -231,6 +231,14 @@ export const OPEN_QUESTION_MS = 30 * 60 * 1000;
  * before the last Sunday review, is left alone and the person is told. OWNER QUESTION: 24 hours is the build default; change it here.
  */
 export const UNDO_WINDOW_MS = 24 * 60 * 60 * 1000;
+/**
+ * Polish run (17 Nov 2026, rig A rows 27 and 35): a bare "undo" acts at once on the newest change when it was made in the last 30 minutes
+ * and nothing the person keeps has changed since (brain/lastThing.ts changeMark): only read-only messages ("show my goals", "what can I
+ * spend today") came in between, so "the last thing Stash did for me" is certain. 30 minutes matches how long a question stays open
+ * (OPEN_QUESTION_MS): within it the change is still what the conversation is about. Older, or with any other change since, Stash asks
+ * one yes/no question naming it.
+ */
+export const UNDO_DIRECT_MS = OPEN_QUESTION_MS;
 /** How many changes are kept to undo: the newest, and "the one before" a few times over. */
 const UNDO_KEEP = 6;
 
@@ -316,7 +324,7 @@ export async function handleInbound(
     failure = { err };
   } finally {
     if (!failure) {
-      if (c.stamp) state.undoTurn = turnMark(state);
+      if (c.stamp) { state.undoTurn = turnMark(state); state.undoChange = changeMark(state); }
       // Hardening round 4 (item 1): whose question this turn's last asking message was.
       if (!c.removed && c.askBy) state.lastAsk = { by: c.askBy.flow ?? (state.flow && state.flow !== c.flowAtStart ? flowKey(state.flow) : askOwner(state, c.askBy.text)), mark: turnMark(state), asked: state.questions.filter((q) => q.status === 'asked').map((q) => q.id) };
       if (!c.removed && c.askBy && state.lastAsk) tagAskingMessage(state, c.sent, c.askBy.text, state.lastAsk.by); // transport (D2)
@@ -751,6 +759,11 @@ function tripLabel(question: string): string | undefined {
   return m ? `${m[1]} trip` : undefined;
 }
 
+/**
+ * Polish run (rig A row 18): money put into something ("put £20 into holiday", "chuck 20 quid towards italy", "add £15 to the pot") is
+ * a goal top-up for the rules (goal_add_money), never the price of what they asked about before.
+ */
+const INTO_GOAL = /\b(?:put|putting|add|adding|move|moving|stick|chuck|pop|bung|throw|transfer)\b.*\d.*\b(?:in|into|to|towards|toward|onto)\b/;
 /** A spending doing word: an answer with one is a spend, never the price of what they asked about. */
 const SPEND_WORDS = /\b(?:spent|spend|paid|pay|bought|buy|ordered|grabbed|treated|splashed|cost me)\b/;
 /** A bill, rent or pay named outright: its own line, never the price of what they asked about. */
@@ -770,7 +783,7 @@ export interface PriceAnswer { pence: Pence; per?: 'week' | 'month' | 'year' }
 export function priceAnswer(raw: string): PriceAnswer | null {
   if (hasBankDetails(raw)) return null;
   const t = normaliseText(raw);
-  if (HELD_MONEY.test(t) || SPEND_WORDS.test(t) || OWN_LINE.test(t)) return null;
+  if (HELD_MONEY.test(t) || SPEND_WORDS.test(t) || OWN_LINE.test(t) || INTO_GOAL.test(t)) return null;
   const s = t
     .replace(/\b(?:a|one) grand\b/g, '£1000')
     .replace(/\b(\d+(?:\.\d+)?)\s*(?:grand|k)\b/g, (_m, n: string) => `£${Math.round(Number(n) * 1000)}`)
@@ -1533,7 +1546,8 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
   // Conversation memory: "It costs £1000" answering Stash's "What's the plan cost-wise?" about the person's own question is the price
   // of THAT thing: it gets an afford answer, not the stand-alone "haven't counted" line. Nothing is logged either way. Only when the
   // rules did not read it as money in, money owed, or a spend with a doing word (a regular cost is allowed: "£40 a month").
-  if (c.askedBack) {
+  // (Polish run, rig A row 18: a goal top-up the rules read, "put £20 into holiday", is never the price of the question asked back about.)
+  if (c.askedBack && first.intent.type !== 'goal_add_money') {
     const kind = first.notSpend?.kind;
     const rulesAllow = !kind || kind === 'answer' || kind === 'plan' || kind === 'regular';
     // Open item B1: "£20 lunch" is the person's lunch, never the price of the thing asked about (topicHandsOff's own rule).
@@ -2849,7 +2863,8 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
     }
 
     case 'undo_confirm': {
-      state.flow = undefined;
+      // (The flow the question was asked over is open again, with a fresh clock, whatever the reply.)
+      state.flow = flow.held ? { ...flow.held, at: nowIso(c) } as FlowState : undefined;
       if (!yes && !no) return false; // anything else is a fresh message; nothing changes
       if (no) { await say(c, 'reply', copy.undoLeft()); return true; }
       const rec = (state.undo ?? []).find((r) => r.at === flow.recAt && !r.undone);
@@ -3889,15 +3904,16 @@ async function undoLast(c: Ctx, o: { older: boolean; ask: boolean }): Promise<vo
   }
   if (recordLimit(c, rec) === 'review') return say(c, 'reply', copy.beforeReview());
   // FAIL-SAFE: only the last thing that happened is undone on "undo" / "that's wrong". With a text or a message of Stash's in between,
-  // "that" may be anything: nothing changes, the likely one is named, and the person says it in full.
-  if (!isLastThing(c)) {
+  // "that" may be anything: nothing changes and ONE yes/no question names the likely one (a yes undoes exactly that change).
+  // Polish run: a bare "undo" with only read-only messages since a change made in the last UNDO_DIRECT_MS is certain, and acts.
+  const direct = !o.older && !o.ask && rec === newest && recent(rec.at, c.now, UNDO_DIRECT_MS)
+    && !!c.state.undoChange && c.state.undoChange === changeMark(c.state) && onlyAnswersSince(c.state, c.state.undoTurn);
+  if (!isLastThing(c) && !direct) {
     const d = describeChange(c, rec);
-    // A yes to this question undoes that one change (never anything else); with another question already waiting, it is said in full.
-    if (!c.state.flow && !askedQuestion(c.state)) {
-      c.state.flow = { type: 'undo_confirm', recAt: rec.at, at: nowIso(c) };
-      return say(c, 'question', copy.didYouMeanUndo({ what: d.what, say: d.say }));
-    }
-    return say(c, 'reply', copy.didYouMeanUndo({ what: d.what, say: d.say }).replace('Reply yes, or say', 'Say'));
+    // (An open flow, a goal being set up or a "did you mean" menu, waits under the question and is open again once it is answered.)
+    const held = c.state.flow && c.state.flow.type !== 'undo_confirm' ? c.state.flow : undefined;
+    c.state.flow = { type: 'undo_confirm', recAt: rec.at, at: nowIso(c), ...(held ? { held } : {}) };
+    return say(c, 'question', o.ask ? copy.didYouMeanUndo({ what: d.what }) : copy.undoAsk({ what: d.what }));
   }
   const out = performUndo(c, rec, o.ask);
   if (!out.blocked) { rec.undone = true; c.stamp = true; }

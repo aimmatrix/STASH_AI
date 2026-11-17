@@ -53,7 +53,8 @@ const NUMBER_WORDS: Record<string, number> = {
   a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
 };
 
-const QUESTION_START = /^(?:what|whats|what's|why|how|hows|how's|when|where|which|who|can|could|should|would|will|is|are|am|do|does|did|any)\b/;
+// (Polish run: "can't believe I spent £40" is no question: "can" followed by 't is a negative, never a question's start.)
+const QUESTION_START = /^(?:what|whats|what's|why|how|hows|how's|when|where|which|who|can|could|should|would|will|is|are|am|do|does|did|any)\b(?!'t\b)/;
 
 /** True when the text reads as a question rather than a statement or command. */
 export function isOpenQuestion(raw: string): boolean {
@@ -129,13 +130,106 @@ const LABEL_STOP = new Set([
   'picked', 'up', 'grabbed', 'treated', 'myself', 'log', 'add', 'put', 'down', 'were', 'is', 'are',
 ]);
 
-function labelFrom(t: string): string | undefined {
-  // An '&' inside a name stays ('m&s'); one standing alone or left at a word's edge once the amount is gone ('£20&£10 on lunch',
-  // '£12&change') is not part of the label.
-  const words = t.replace(AMOUNT_TOKEN(), ' ').replace(SIGNS(), ' ').replace(/(?<!\p{L})&|&(?!\p{L})/gu, ' ').split(/\s+/).filter((w) => w && !LABEL_STOP.has(w));
+/** Where a clause ends in what they typed: a comma or full stop not inside a figure, ; ! ?, or an emoji. */
+const CLAUSE_BREAK = /,(?!\d)|\.(?!\d)|[;!?]|\p{Extended_Pictographic}/gu;
+/** Polish run (rig A rows 31, 33; D 15): words that end the thing bought ("coffee btw", "a taxi lol never again", "lunch, not bad"). */
+const SPEND_LABEL_END = new Set(['lol', 'lmao', 'haha', 'hahaha', 'btw', 'tbh', 'smh', 'again', 'though', 'tho', 'but', 'which', 'so', 'because', 'cos', 'coz', 'cause', 'never', 'x', 'xx']);
+/** The spending word a label comes after ("didnt have breakfast so SPENT £6 on a sandwich"). */
+const LABEL_VERB = /^(?:spent|spend|spending|paid|pay|paying|bought|buy|got|grabbed|had|treated|splashed|ordered|cost|costs|blew|dropped)$/;
+const LABEL_PREP = new Set(['on', 'at', 'for', 'in']);
+const AMOUNT_TAIL = /^(?:naira|grand|k|thousand|million|billion|quid|pounds?|bucks|dollars?|p|pence)$/;
+/** Words that are not spending but start the part a label follows ("found a £15 top", "they sold me a £30 ticket"). */
+const LABEL_ANCHOR = /^(?:found|made|sold|sent|took|won)$/;
+/** How long a label may be: cut at a word, never inside one. */
+const LABEL_MAX = 30;
+
+/** How many words the text holds beyond the amount and filler (LABEL_STOP): a short text with no spending word is still a spend. */
+function wordsAround(t: string): number {
+  return t.replace(AMOUNT_TOKEN(), ' ').replace(SIGNS(), ' ').replace(/(?<!\p{L})&|&(?!\p{L})/gu, ' ').split(/\s+/).filter((w) => w && !LABEL_STOP.has(w)).join(' ').slice(0, 30).trim().split(' ').filter(Boolean).length;
+}
+
+/** For each word of `t` (normalised, maybe with filler or a day taken out), which clause of `raw` it came from. */
+function clausesOf(t: string[], raw: string | undefined): number[] {
+  if (!raw) return t.map(() => 0);
+  const src = raw.split(CLAUSE_BREAK).flatMap((part, k) => normaliseText(part).split(' ').filter(Boolean).map((w) => ({ w, k })));
+  let j = 0;
+  let last = 0;
+  return t.map((w) => {
+    let i = j;
+    while (i < src.length && src[i].w !== w) i++;
+    if (i >= src.length) return last; // (a word not found as typed stays in the clause before it)
+    j = i + 1;
+    last = src[i].k;
+    return last;
+  });
+}
+
+/** How a payment was made, never the thing bought ("window cleaner £15 cash in hand", "£12 lunch on my card"). */
+const PAID_BY = /\b(?:cash in hand|in cash|with cash|by cash|by card|with (?:my |the )?card|on (?:my |the )?(?:debit |credit )?card)\b/g;
+
+/**
+ * Polish run (17 Nov 2026, rig A rows 31 and 33, D row 15): the label is the thing bought or the shop, read in the clause that holds the
+ * amount logged (`pence`; a clause ends at a comma, a full stop or an emoji): the words straight after the amount ("a £15 top"), else
+ * the words after on / at / for / in, up to a word like lol, btw, tbh, again, though, but, which, so, because or "and then"; else the
+ * words between the spending word and the amount ("bought a coffee for £3"); else the words before the spending word ("lunch paid £12").
+ * Words before the spending word are never part of it when the thing comes after it ("cant believe i spent £40 on dinner" -> "dinner").
+ * Never cut inside a word (LABEL_MAX at a word).
+ */
+function labelFrom(t: string, raw?: string, pence?: Pence): string | undefined {
+  const all = t.replace(PAID_BY, ' ').split(/\s+/).filter(Boolean);
+  const clause = clausesOf(all, raw);
+  const valueOf = (w: string): Pence | null => parseMoney(w) ?? (/^\d[\d,]*(?:\.\d{1,2})?$/.test(w) ? parseBareAmount(w) : null);
+  let amountAt = pence !== undefined ? all.findIndex((w) => valueOf(w) === pence) : -1;
+  if (amountAt < 0) amountAt = all.findIndex((w) => valueOf(w) !== null);
+  const k = amountAt >= 0 ? clause[amountAt] : clause[0];
+  const inK = (i: number) => clause[i] === k;
+  // The spending word nearest before the amount, in its clause.
+  let verb = -1;
+  for (let i = 0; i < (amountAt >= 0 ? amountAt : all.length); i++) {
+    if (!inK(i)) continue;
+    if (LABEL_VERB.test(all[i]) || LABEL_ANCHOR.test(all[i])) verb = i;
+    else if (all[i] === 'up' && all[i - 1] === 'picked') verb = i;
+  }
+  const clauseStart = clause.findIndex((c) => c === k);
+  const start = verb >= 0 ? verb + 1 : Math.max(0, clauseStart);
+  const clean = (ws: string[]): string[] => ws.join(' ').replace(AMOUNT_TOKEN(), ' ').replace(SIGNS(), ' ')
+    // An '&' inside a name stays ('m&s'); one standing alone or left at a word's edge once the amount is gone ('£20&£10 on lunch') is not.
+    .replace(/(?<!\p{L})&|&(?!\p{L})/gu, ' ').split(/\s+/).filter((w) => w && !LABEL_STOP.has(w));
+  /** Words from `from` while still in the amount's clause, until an end word (or a preposition, with `toPrep`). */
+  const run = (from: number, o: { toPrep?: boolean; to?: number } = {}): string[] => {
+    const out: string[] = [];
+    for (let i = from; i < (o.to ?? all.length) && inK(i); i++) {
+      if (SPEND_LABEL_END.has(all[i]) || (all[i] === 'and' && all[i + 1] === 'then')) break;
+      if (o.toPrep && LABEL_PREP.has(all[i])) break;
+      out.push(all[i]);
+    }
+    return out;
+  };
+  // (The rest of a figure written in words, "3000 naira", "£3 grand", "₦5 thousand", is part of the amount.)
+  let past = amountAt + 1;
+  while (past < all.length && AMOUNT_TAIL.test(all[past])) past++;
+  const afterAmount = () => (amountAt >= start ? clean(run(past, { toPrep: true })) : []);
+  const afterPrep = () => {
+    for (let i = start; i < all.length && inK(i); i++) {
+      if (!LABEL_PREP.has(all[i])) continue;
+      const after = clean(run(i + 1));
+      if (after.length) return after;
+    }
+    return [];
+  };
+  const between = () => clean(run(start, { to: amountAt >= start ? amountAt : all.length }));
+  // With a spending word the thing follows it ("got a £6 sandwich", "spent £5 on coffee"); with none it is usually first ("taxi £12 back
+  // home", "lunch £8"), else after the amount ("£12 lunch").
+  const tries: (() => string[])[] = verb >= 0
+    ? [afterAmount, afterPrep, between, () => clean(all.slice(Math.max(0, clauseStart), verb))]
+    : [between, afterAmount, afterPrep];
+  tries.push(() => clean(all.slice(0, amountAt >= 0 ? amountAt : all.length)));
+  let words: string[] = [];
+  for (const f of tries) { words = f(); if (words.length) break; }
   if (words.length === 0) return undefined;
-  const label = words.join(' ').slice(0, 30).trim();
-  return label.length > 0 ? label : undefined;
+  let label = words[0];
+  for (const w of words.slice(1)) { if (label.length + 1 + w.length > LABEL_MAX) break; label += ` ${w}`; }
+  return label;
 }
 
 // ---------------------------------------------------------------------------
@@ -1400,8 +1494,10 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
   if (loggable !== null && !questionish && t.split(' ').length > 30) return { ...res({ type: 'unknown' }, 0.2), unsure: true };
   if (loggable !== null && !questionish) {
     const on = yesterdayIn(t, ctx.today);
-    const label = labelFrom(on ? withoutYesterday(t) : withoutYesterdayRef(t));
-    const labelWords = label ? label.split(' ').length : 0;
+    const label = labelFrom(on ? withoutYesterday(t) : withoutYesterdayRef(t), raw, loggable);
+    // (How sure a spend with no spending word is still goes by every word left around the amount, as before the polish run: a long
+    // sentence with no "spent" is asked about, whatever its label now is.)
+    const labelWords = wordsAround(on ? withoutYesterday(t) : withoutYesterdayRef(t));
     const intent: Intent = { type: 'log_spend', amount: loggable, ...(label ? { label, category: guessCategory(label) as Category } : {}), ...(on ? { day: on } : {}) };
     if (SPEND_VERB.test(t)) return res(intent, 0.9);
     if (labelWords >= 1 && labelWords <= 3) return res(intent, 0.85);

@@ -74,7 +74,7 @@ describe('3. undo names the item it removes', () => {
     }
     expect(out[4].join(' ')).not.toMatch(/lunch/);
     expect(out[5].join(' ')).not.toMatch(/lunch/);
-    expect(out[4]).toEqual(['Do you mean the £5 on coffee? Reply yes, or say "undo the £5 on coffee".']);
+    expect(out[4]).toEqual(['Undo the £5 on coffee? Reply yes or no.']);
     expect(out[5][0]).toMatch(/^Removed: £5 on coffee\./);
     expect(w.s().txns.some((t) => t.description === 'COFFEE')).toBe(false);
   });
