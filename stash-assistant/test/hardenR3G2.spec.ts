@@ -61,3 +61,24 @@ describe('R3 G2.1: the off-money line never answers a money text (T1 SPEND-8/9, 
     expect(w.s().txns.length).toBe(before);
   });
 });
+
+describe('R3 G2.2: "split £90 dinner" keeps its "who with?" open (T2 SPLIT-4/5/7, T4 LEAVE-8)', () => {
+  it.each([['Jay', /^Split £90 for dinner: £45 each for you and Jay\./], ['Jay and Sam', /^Split £90 for dinner: £30 each for you, Jay and Sam\./]])('"%s" next finishes the read-back', async (names, want) => {
+    const w = await chat({ switches: SWITCHES });
+    expect(await w.say('split £90 dinner')).toEqual(['Who are you splitting the £90 with? Say "split £90 dinner with Jay".']);
+    expect((await w.say(names))[0]).toMatch(want);
+  });
+  it.each(['cancel', 'never mind'])('"%s" closes it, never billing', async (text) => {
+    const w = await chat({ switches: SWITCHES });
+    await w.say('split £90 dinner');
+    expect(await w.say(text)).toEqual(['Okay, dropped that.']);
+    expect(w.s().splitAsk).toBeUndefined();
+  });
+  it('with a set-up question waiting (jay), "Jay" still finishes the split, never the set-up question', async () => {
+    const w = await chat({ persona: 'jay', keepQuestions: true, switches: SWITCHES });
+    const rules = JSON.stringify(w.s().rules);
+    await w.say('split £60 dinner');
+    expect((await w.say('Jay'))[0]).toMatch(/^Split £60 for dinner: £30 each for you and Jay\./);
+    expect(JSON.stringify(w.s().rules)).toBe(rules);
+  });
+});

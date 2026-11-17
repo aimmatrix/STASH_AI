@@ -1339,7 +1339,10 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
     const amount = m ? amountOf(raw) : null;
     if (m && amount !== null && !/\b(?:with|between|ways|each|shift|pea|banana)\b/.test(m[1])) {
       const what = m[1].replace(/[£₦$€]?\s?\d[\d,]*(?:\.\d{1,2})?(?:p|k| quid| pounds?)?/g, ' ').replace(/\b(?:on|for|the|a|bill|with|between|and|me)\b.*$|\b(?:on|for|the|a|bill)\b/g, ' ').replace(/\s+/g, ' ').trim();
-      return say(c, 'reply', splitOn() ? notSpendCopy.splitWho(amount, what) : notSpendCopy.splitOff(amount, what));
+      // Hardening round 3 (rig T2 SPLIT-4/5/7, T4 LEAVE-8): the "who with?" stays open for a short while (state.splitAsk, read only by
+      // splitTurn), so a bare name next ("Jay", "Jay and Sam") finishes the split read-back and "cancel" closes it.
+      if (splitOn()) state.splitAsk = { totalMinor: amount, ...(what ? { label: what } : {}), at: nowIso(c) };
+      return say(c, splitOn() ? 'question' : 'reply', splitOn() ? notSpendCopy.splitWho(amount, what) : notSpendCopy.splitOff(amount, what));
     }
   // Hardening C17 (rig T2 SPLIT-5): "Jay paid 10" with no split or IOU for Jay: paid back, or bought something? Asked; nothing logged.
   { const paid = someonePaid(raw); if (paid) return say(c, 'reply', notSpendCopy.whoPaid(paid.name, paid.amount)); }
