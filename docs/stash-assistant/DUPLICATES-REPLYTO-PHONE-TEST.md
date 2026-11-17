@@ -1,6 +1,6 @@
 # Phone test: duplicate texts, duplicate replies, inline replies and tapbacks
 
-Branch `feat/ahr-transport-fix2` (transport quality push, after both review fix rounds). Run from a real iPhone in the Messages app, texting the deployed demo Stash on
+Branch `feat/ahr-transport-fix3` (transport quality push, after the third review: the final duplicate rule, nothing is ever re-sent). Run from a real iPhone in the Messages app, texting the deployed demo Stash on
 iMessage. Steps 13–14 need a phone on the WhatsApp sandbox. Ask the operator to set `LOOP_SHAPE_LOG=1` for the run; it logs the keys and
 ids of every inline-reply and tapback webhook (never the words) so the real payload shape can be checked afterwards (step 18).
 
@@ -32,13 +32,20 @@ set-up question waiting; do it when one comes up.
 
 Notes for the tester
 
-- "Within 5 seconds": the duplicate window is 30 seconds after your first text, and any time while Stash is still working on it. After 30
-  seconds (and Stash answered) the same words are answered again on purpose: a spend sent again after 30 seconds is logged again.
-- A copy sent while Stash is still working on the first WAITS for it. If the first worked (even if its answer did not reach you), the copy
-  is dropped; only if the first failed ("Something went wrong… try again") does the copy run. If the first worked but its answer was
-  refused by Apple or WhatsApp, the copy gets that same answer sent again, once (log: `duplicate text dropped … re-sending 1 undelivered
-  reply`), and nothing is logged twice. You cannot cause a refused answer by hand; if you ever send the same thing twice because no answer
-  came, note whether the answer then arrived exactly once.
+- The rule. The same text as your text just before is DROPPED (no answer, nothing logged) only when ALL hold: Stash's turn for the first
+  one worked (saved what it did; whether its answer reached you does not matter); the copy came within 30 seconds of the first, or while
+  Stash was still working on it (then it waits for it); Stash had not DELIVERED you a message that asks something (a question, a numbered
+  menu, a next step) in between (a plain statement in between, like "Your bank synced", does not count; neither does a question still
+  being sent or one Apple/WhatsApp refused); it is not STOP, START, HELP, DELETE, a crisis text or NOT ME; and the first did not end with
+  a "try again" line ("Something went wrong… try that again", "I couldn't reach the shops just now. Try again in a bit."). Anything else
+  runs as a new text.
+- What that means for you, plainly: (i) if Stash's answer to your first text failed to reach you, sending the same text again within
+  30 seconds gets NOTHING; after 30 seconds it is answered like any new text (a spend sent again after 30 seconds is logged again). Nothing
+  is ever logged twice inside the 30 seconds, and an old answer is never sent again. (ii) Words that went into a photo's turn (a split
+  text and the photo after it) count as used: the same words again within 30 seconds are dropped. (iii) The check runs in one server
+  process (the demo runs one); see below.
+- After a "try again" line, sending the same text again runs at once (you are retrying). You cannot cause one by hand reliably; if you
+  see one, retry and check you get an answer.
 - The same words typed twice INSIDE one reply thread are compared like two plain texts: a double tap there is answered once.
 - The duplicate check runs in one server process (the demo runs one). If the service is ever scaled to two or more, step 2 can give two
   answers; report it.
