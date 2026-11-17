@@ -28,3 +28,9 @@ export const NEGATIVE = "I can't log a negative amount. If you got money back, s
 
 /** Hardening C1 (live 8.3): "spent €20 on lunch" on a pound account. Nothing logged. `mine` is the account's money in words ("pounds"). */
 export const otherCurrency = (typed: string, mine: string): string => `I only count ${mine}, so I haven't counted ${typed}. Tell me the amount in ${mine}.`;
+
+/**
+ * Hardening round 5 (rig R4-T1 GOAL-9, GOAL-10): a wish to buy something ("buy a new phone", "I want a new phone, around £600"). Nothing
+ * logged, no goal started: the way to save for it, with their price, or an example one. `example` is the example price's text ("£300").
+ */
+export const wish = (item: string, price: string): string => `Want to save for it? Say "save ${price} for ${/^[aeiou]/.test(item) ? 'an' : /[^s]s$/.test(item) ? 'some' : 'a'} ${item}".`;

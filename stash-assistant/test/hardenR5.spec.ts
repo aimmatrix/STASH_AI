@@ -54,3 +54,43 @@ describe('R5 item 2 (SPEND-21): a cost weeks away keeps a clean label and says w
     expect(detectTopic(text)).toMatchObject({ kind: 'afford', label });
   });
 });
+
+describe('R5 item 3 (GOAL-9): buying wording is never a goal name; the draft waits', () => {
+  const PHONE = 'Want to save for it? Say "save £300 for a phone".';
+
+  it('rig sequence: a running Holiday goal, a Holiday draft at "How much?", then "buy a new phone" (the model said: a goal)', async () => {
+    const llm = new FakeLlm({ classify: { intent: { type: 'set_goal', name: 'buy a new phone' }, confidence: 0.9, source: 'llm' }, reply: null, structured: null });
+    const w = await chat({ persona: 'alex', switches: SWITCHES, llm });
+    await w.say('save £400 for a holiday by March');
+    await w.say('1');
+    await w.say('save for a holiday');
+    const out = await w.say('buy a new phone');
+    expect(out.join('\n')).not.toMatch(/buy a new phone, got it|left the Holiday goal/);
+    expect(out).toEqual([PHONE]);
+    expect(w.s().flow).toMatchObject({ type: 'goal', awaiting: 'target', draft: { name: 'Holiday' } });
+  });
+
+  it('at "What\'s it for?", "buy a new phone" is not the name; the unnamed draft waits', async () => {
+    const w = await chat({ persona: 'alex', switches: SWITCHES });
+    expect(await say(w, 'new goal')).toBe("What's it for?");
+    expect(await say(w, 'buy a new phone')).toBe(PHONE);
+    expect(w.s().flow).toMatchObject({ type: 'goal', awaiting: 'name' });
+    expect((w.s().flow as { draft: { name?: string } }).draft.name).toBeUndefined();
+    expect(w.s().goals.some((g) => /phone/i.test(g.name))).toBe(false);
+  });
+
+  it('saving words still make it a goal: "save for a new phone"', async () => {
+    const w = await chat({ persona: 'alex', switches: SWITCHES });
+    expect(await say(w, 'save for a new phone')).toMatch(/phone, got it\. How much do you want to save\?$/i);
+  });
+
+  it.each([
+    ['buy a new phone', { item: 'phone' }], ['get new trainers', { item: 'trainers' }], ["I'm looking for a laptop", { item: 'laptop' }],
+    ['thinking of getting a bike', { item: 'bike' }], ['I need a new coat', { item: 'coat' }],
+    ['save for a new phone', null], ['I want to save', null], ['I need a minute', null], ['I want to go to Dubai', null], ['can I buy a phone?', null],
+    ['I bought a phone', null], ['find a cheap phone', null],
+  ] as const)('buyingWish("%s")', async (text, want) => {
+    const { buyingWish } = await import('../src/brain/rules');
+    expect(buyingWish(text)).toEqual(want);
+  });
+});

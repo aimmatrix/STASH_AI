@@ -6,7 +6,7 @@
 // a text handled as itself changes nothing it did not plainly ask for, and the question is still there to answer).
 import type { IsoDay, Question } from '../types';
 import { matchFreeText } from '../engine/answers';
-import { normaliseText, parseTargetDate, yesNoOf } from './rules';
+import { buyingWish, normaliseText, parseTargetDate, yesNoOf } from './rules';
 import { readNeed } from './oweTurn';
 
 /** "cancel", "never mind" and the like: with a set-up question open, that question is skipped (router.ts routeAll). */
@@ -174,7 +174,8 @@ export function plainAnswer(raw: string, ask: OpenAsk, today: IsoDay): boolean {
       // 'name': a few words that could be what the goal is for ("a new phone", "Dubai trip", "it's for a car").
       // (A bare amount, "£650", is the goal's too: it is asked again for what the goal is for.)
       if (AMOUNT_REPLY.test(t)) return true;
-      return words <= 6 && !/\d/.test(t) && !NOT_A_NAME.test(t) && yesNoOf(t) === null && !plainYesNo(t);
+      // (Round 5, rig R4-T1 GOAL-9: buying wording, "buy a new phone", is a wish of its own, never the goal's name.)
+      return words <= 6 && !/\d/.test(t) && !NOT_A_NAME.test(t) && yesNoOf(t) === null && !plainYesNo(t) && buyingWish(raw) === null;
     }
   }
 }

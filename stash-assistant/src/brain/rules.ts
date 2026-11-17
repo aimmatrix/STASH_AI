@@ -2007,3 +2007,39 @@ export function parseSplit(raw: string): SplitSentence | null {
   if (waysCount !== undefined && waysCount !== names.length + 1) return null; // "3 ways with Jay" does not add up: not read
   return { kind: 'new', names, ...what };
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Hardening round 5 (rig R4-T1 GOAL-9, GOAL-10): a wish to buy something ("buy a new phone", "I want a new phone, around £600", "looking
+// for new trainers") is never a goal's name and never a spend: it is answered as itself, with the way to save for it. Saving words
+// ("save", "goal", "towards", "put aside") make it a goal instead, read as before. Rules only.
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+/** Saving words: with these, buying wording is a goal ("save for a new phone"), never a wish. */
+export const SAVING_WORDS = /\b(?:save|saving|savings|saved|put aside|set aside|put away|goal|goals|towards?)\b/;
+
+const WISH_LEAD = /^(?:(?:i|i'm|im|i am)\s+)?(?:(?:really|kind of|kinda|so|also|just)\s+)?(?:want(?: to (?:buy|get))?|wanna(?: (?:buy|get))?|need(?: to (?:buy|get))?|would like(?: to (?:buy|get))?|'d like(?: to (?:buy|get))?|d like(?: to (?:buy|get))?|looking for|looking at|after|thinking of (?:buying|getting)|thinking about (?:buying|getting)|gonna (?:buy|get)|going to (?:buy|get)|planning (?:on|to) (?:buy|get)(?:ing)?|plan to (?:buy|get)|buy|get)\s+/;
+const WISH_ARTICLE = /^(?:(?:myself|me)\s+)?(?:a|an|some|new)\s+/;
+/** Things wanted that are not things to buy ("I need a minute", "I want a refund"). */
+const NOT_AN_ITEM = /^(?:help|hand|minute|min|sec|second|moment|word|chat|hug|refund|receipt|reminder|budget|plan|split|goal|bank|link|loan|break from|rest|nap|lie in|answer|reply|recap|list|look|go|try|job|raise|pay rise)\b/;
+/** "around £600", ", about 600", "for £600", "£600ish" at the end of a wish: the price said. */
+const WISH_PRICE = /\s*(?:[,-]\s*)?(?:(?:for|at|around|about|roughly|maybe|costing|that costs|which costs|it's|its|it is|like|probably|approx|approximately)\s+)*[£$€₦]?\s?\d[\d,]*(?:\.\d{1,2})?\s?(?:k|quid|pounds?)?(?:\s?ish)?$/;
+
+export interface BuyingWish { item: string; amount?: Pence }
+
+/** "buy a new phone" → { item: 'phone' }; "I want a new phone, around £600" → { item: 'phone', amount: 60000 }. Null when it is not one. */
+export function buyingWish(raw: string): BuyingWish | null {
+  const t = normaliseText(String(raw ?? '')).replace(/[.!]+$/, '').trim();
+  if (!t || t.length > 80 || /\?/.test(String(raw ?? '')) || SAVING_WORDS.test(t)) return null;
+  if (/\b(?:spent|spend|spending|bought|paid|pay|cost me|afford|split|owe|owed|lent|send|transfer|find|search|cheap|cheapest|deal|deals|price|prices)\b/.test(t)) return null;
+  const lead = WISH_LEAD.exec(t);
+  if (!lead) return null;
+  let rest = t.slice(lead[0].length);
+  const priced = WISH_PRICE.exec(rest);
+  const amount = priced ? amountOf(priced[0]) : null;
+  if (priced) rest = rest.slice(0, priced.index).trim();
+  if (!WISH_ARTICLE.test(rest)) return null;
+  const item = rest.replace(WISH_ARTICLE, '').replace(/^new\s+/, '').trim();
+  if (!item || /\d/.test(item) || item.split(' ').length > 4 || NOT_AN_ITEM.test(item) || /\b(?:in|by|for|to|with|on|at|this|next|today|tomorrow)\b/.test(item)) return null;
+  if (!/^[a-z][a-z' -]*$/.test(item)) return null;
+  return { item, ...(amount !== null && amount > 0 ? { amount } : {}) };
+}

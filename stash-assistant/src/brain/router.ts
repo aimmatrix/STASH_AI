@@ -10,7 +10,7 @@ import type {
 } from '../types';
 import * as copy from '../copy/messages';
 import * as afford from '../copy/afford';
-import { exampleMoney, limitFor, weekChange } from '../copy/format';
+import { exampleMoney, limitFor, money, weekChange } from '../copy/format';
 import { featureOn, oweOn, sendMoneyOn } from '../features';
 import { tomorrowDaily } from '../engine/day';
 import { obligationTxnIds } from '../engine/analyse';
@@ -115,7 +115,7 @@ import { receiptShopShown } from '../receipts/receipt';
 import { ownWordsTurn } from './ownWordsTurn';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
-  amountOf, someonePaid, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, parseCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf, isAdviceAsk,
+  amountOf, buyingWish, someonePaid, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, parseCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf, isAdviceAsk,
   type Correction, type CorrectionKind, type Topic, type TxnCorrection,
   parseSplitReply,
 } from './rules';
@@ -1391,6 +1391,13 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
     const alone = parseRules(raw, { today: snap.today });
     if (!alone.notSpend && alone.intent.type === 'log_spend') { first = alone; rr = alone; }
   }
+  // Hardening round 5 (rig R4-T1 GOAL-9, GOAL-10): "buy a new phone", "I want a new phone, around £600": a wish, not a goal's name, a
+  // plan to spend or a model's guess. Answered by rule with the way to save for it; nothing logged, no goal started. A goal being set up
+  // waits (routeParked: the reply asks something, so the draft is kept as it was).
+  {
+    const w = rr.intent.type === 'unknown' || rr.confidence < ACT_ABOVE || first.notSpend?.kind === 'plan' ? buyingWish(raw) : null;
+    if (w && w.amount === undefined) return say(c, 'question', notSpendCopy.wish(w.item, money(30000)));
+  }
   // Hardening C17 (rig T2 SPLIT-3): "split £60 dinner" (nobody named) is never a £60 spend: who with, or with splitting off the can't-split
   // line. Nothing logged. A sentence naming people ("with Jay", "between us") is splitTurn's, or read as before with splitting off.
   {
@@ -1693,6 +1700,8 @@ export function verifyLlm(r: IntentResult, raw: string, today: IsoDay, pending?:
     intent = { ...intent, ...(when.day ? { day: when.day } : {}) };
   }
   if (intent.type === 'set_goal' && intent.target !== undefined && intent.target !== typed) return null;
+  // Hardening round 5 (rig R4-T1 GOAL-9): buying wording with no saving words ("buy a new phone") is never a goal, whatever the model says.
+  if (intent.type === 'set_goal' && buyingWish(raw)) return null;
   // Hardening A4 (LLM-11): words and dates the model gives are kept only when the text holds them. A label or goal name not typed is
   // dropped (the reply then has none, or the goal flow asks for it); a goal date the rules do not read the same from the text is dropped.
   if (intent.type === 'log_spend' && intent.label !== undefined && !typedWords(intent.label, raw)) {

@@ -35,7 +35,8 @@ describe('R4 item 1: the goal being set up takes only a plain answer', () => {
     await w.say('save for a holiday');
     const out = await w.say('buy a new phone');
     expect(out.join('\n')).not.toMatch(/I need an amount/);
-    expect(out.at(-1)).toBe('Still setting up the Holiday goal: how much? Or reply CANCEL.');
+    // (Round 5, rig R4-T1 GOAL-9: it is now answered as a wish, which asks its own question, so the draft waits without a second line.)
+    expect(out.at(-1)).toBe('Want to save for it? Say "save £300 for a phone".');
     expect(w.s().flow).toMatchObject({ type: 'goal', awaiting: 'target', draft: { name: 'Holiday' } });
   });
 
