@@ -15,8 +15,8 @@
 // same way whatever is set here. A free-text note is kept only when it is short, about how to reply (tone, length, layout, wording,
 // name), names no money action, and passes the prompt-attack screen; it goes to a model as data inside CONTEXT under its own key.
 import type { Goal, IsoTime, ReplyDetail, Snapshot, UserState } from '../types';
-import { money, moneyLeft, plural } from '../copy/format';
-import { formatDayMonth } from '../clock';
+import { billAmount, day as dayShort, displayName, money, moneyLeft, plural } from '../copy/format';
+import { diffDays, formatDayMonth } from '../clock';
 import { weeksUntil } from '../engine/goals';
 import { normaliseText } from './rules';
 import { looksLikePromptAttack } from './promptGuard';
@@ -389,10 +389,15 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
  * Every message Stash sends, as the person asked (router.ts say()): emoji taken out when they said no emojis, and their first name
  * replaced by the name they asked to be called. Layout and figures are never touched.
  */
-export function styleText(text: string, s: ReplyStyle, firstName: string): string {
+export function styleText(text: string, s: ReplyStyle, fullName: string): string {
   let out = text;
-  if (s.callMe && firstName.trim().length >= 2 && firstName !== s.callMe) {
-    out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(firstName.trim())}(?![\\p{L}\\p{N}])`, 'gu'), s.callMe);
+  const full = fullName.trim().replace(/\s+/g, ' ');
+  const first = full.split(' ')[0] ?? '';
+  if (s.callMe && first.length >= 2) {
+    // Their whole name first ("Hi Alex Carter" -> "Hi Sam"), then the first name alone ("Alex" -> "Sam").
+    for (const name of [...new Set([full, displayName(full), first, displayName(first)])].filter((n) => n.length >= 2 && n !== s.callMe).sort((a, b) => b.length - a.length)) {
+      out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(name).replace(/ /g, '\\s+')}(?![\\p{L}\\p{N}])`, 'gu'), s.callMe);
+    }
   }
   if (s.emoji === false) out = stripEmoji(out);
   return out;
@@ -429,18 +434,16 @@ export function styleAnswer(kind: MainAnswer, text: string, detail: ReplyDetail,
     if (kind === 'upcoming_bills') return text.replace(/\n+All already set aside\.$/, '');
     return text;
   }
-  const extra = detailLines(kind, facts);
-  if (extra.length === 0) return text;
-  // Whole lines only, while the message stays within its limit.
-  let out = text;
-  let block = '';
-  for (const line of extra) {
-    const next = block ? `${block}\n${line}` : line;
-    if (`${text}\n\n${next}`.length > limit) break;
-    block = next;
+  const blocks = detailBlocks(kind, facts);
+  if (blocks.length === 0) return text;
+  // The bills answer's closing line is said better by the detail ("I set aside £239 a week…"): it goes.
+  let out = kind === 'upcoming_bills' ? text.replace(/\n+All already set aside\.$/, '') : text;
+  // Whole paragraphs only, in order, while the message stays within its limit.
+  for (const b of blocks) {
+    if (`${out}\n\n${b}`.length > limit) break;
+    out = `${out}\n\n${b}`;
   }
-  if (block) out = `${text}\n\n${block}`;
-  return out;
+  return out === text.replace(/\n+All already set aside\.$/, '') ? text : out;
 }
 
 const CAT_WORD: Record<string, string> = {
@@ -448,45 +451,70 @@ const CAT_WORD: Record<string, string> = {
   Bills: 'bills', Housing: 'housing', Other: 'other things',
 };
 
-function topSpends(weekByCat: DetailFacts['weekByCat']): string | null {
+/**
+ * "Most of it went on food (£33) …", only when the categories add up to what the week's own line says was spent (FAIL-SAFE: a week
+ * that started before they joined, or bills counted differently, would make two figures that disagree; then it is left out).
+ */
+function topSpends(weekByCat: DetailFacts['weekByCat'], spentWeek: number): string | null {
+  const values = Object.values(weekByCat ?? {}).filter((v): v is number => typeof v === 'number' && v > 0);
+  if (Math.abs(values.reduce((s, v) => s + v, 0) - spentWeek) > 100) return null;
   const top = Object.entries(weekByCat ?? {}).filter(([, v]) => typeof v === 'number' && v > 0).sort((a, b) => b[1]! - a[1]!).slice(0, 3);
   if (top.length === 0) return null;
   return `Most of it went on ${top.map(([c, v]) => `${CAT_WORD[c] ?? c.toLowerCase()} (${money(v!)})`).join(', ').replace(/, ([^,]*)$/, ' and $1')}.`;
 }
 
-function billsToCome(snap: Snapshot, after: boolean): string | null {
-  const bills = snap.plan.billsThisWeek.filter((b) => (after ? b.due > snap.today : b.due >= snap.today));
+function billsToCome(snap: Snapshot): string | null {
+  const bills = snap.plan.billsThisWeek.filter((b) => b.due > snap.today);
   if (bills.length === 0) return null;
   const total = bills.reduce((s, b) => s + b.amount, 0);
   return `${plural(bills.length, 'bill', 'bills')} still to come this week (${money(total)}), already set aside.`;
 }
 
-/** The extra lines a detailed answer gets. Every figure comes from the engine's snapshot, the goals or moneyFacts. */
-function detailLines(kind: MainAnswer, f: DetailFacts): string[] {
+/** The bills due after this week and before the month ends (the engine's own obligations and their next due day). */
+function laterThisMonth(snap: Snapshot): string[] {
+  const end = `${snap.today.slice(0, 7)}-31`;
+  return snap.analysis.obligations
+    .filter((o) => o.status !== 'excluded' && o.kind !== 'savings' && o.nextDue && o.nextDue > snap.plan.weekEnd && o.nextDue <= end && o.nextDue.slice(0, 7) === snap.today.slice(0, 7))
+    .sort((a, b) => (a.nextDue! < b.nextDue! ? -1 : a.nextDue! > b.nextDue! ? 1 : b.amount - a.amount))
+    .slice(0, 6)
+    .map((o) => `${o.label} ${billAmount(o.amount)}, ${dayShort(o.nextDue!)}`);
+}
+
+/** The first bill due after this week (within five weeks), when none is left this month. */
+function nextAfterWeek(snap: Snapshot): string | null {
+  const o = snap.analysis.obligations
+    .filter((x) => x.status !== 'excluded' && x.kind !== 'savings' && x.nextDue && x.nextDue > snap.plan.weekEnd && diffDays(snap.today, x.nextDue) <= 35)
+    .sort((a, b) => (a.nextDue! < b.nextDue! ? -1 : a.nextDue! > b.nextDue! ? 1 : b.amount - a.amount))[0];
+  return o ? `${o.label} ${billAmount(o.amount)}, ${dayShort(o.nextDue!)}` : null;
+}
+
+/** The paragraphs a detailed answer adds. Every figure comes from the engine's snapshot, the goals or moneyFacts. */
+function detailBlocks(kind: MainAnswer, f: DetailFacts): string[] {
   const { snap } = f;
   const d = snap.day;
   const spentWeek = d.spentBeforeToday + d.spentToday;
   const days = d.daysLeftIncludingToday;
-  const lines: string[] = [];
+  const para = (...lines: (string | null | false)[]) => lines.filter((l): l is string => !!l).join(' ');
+  const out: string[] = [];
   if (kind === 'spend_today') {
-    if (snap.plan.available > 0) lines.push(`This week: ${money(spentWeek)} spent of ${money(snap.plan.available)}.`);
-    if (d.remainingWeek > 0 && days > 1) lines.push(`${moneyLeft(d.remainingWeek)} left for the ${days} days to go, today included.`);
-    const top = topSpends(f.weekByCat);
-    if (top) lines.push(top);
-    const bills = billsToCome(snap, true);
-    if (bills) lines.push(bills);
+    out.push(para(
+      snap.plan.available > 0 && `This week: ${money(spentWeek)} spent of ${money(snap.plan.available)}.`,
+      d.remainingWeek > 0 && days > 1 && `${moneyLeft(d.remainingWeek)} left for the ${days} days to go, today included.`,
+    ));
+    out.push(para(topSpends(f.weekByCat, spentWeek), billsToCome(snap)));
   } else if (kind === 'week_status') {
-    const top = topSpends(f.weekByCat);
-    if (top) lines.push(top);
-    if (days > 1 && d.remainingWeek > 0) lines.push(`${plural(days, 'day', 'days')} to go, today included.`);
-    const bills = billsToCome(snap, true);
-    if (bills) lines.push(bills);
-    if (snap.plan.goalsWeekly > 0) lines.push(`${money(snap.plan.goalsWeekly)} a week is going to your goals.`);
+    out.push(para(topSpends(f.weekByCat, spentWeek), days > 1 && d.remainingWeek > 0 && `${plural(days, 'day', 'days')} to go, today included.`));
+    out.push(para(billsToCome(snap), snap.plan.goalsWeekly > 0 && `${money(snap.plan.goalsWeekly)} a week is going to your goals.`));
   } else if (kind === 'upcoming_bills') {
     const bills = snap.plan.billsThisWeek.filter((b) => b.due >= snap.today);
-    if (bills.length > 1) lines.push(`That's ${money(bills.reduce((s, b) => s + b.amount, 0))} in all.`);
-    if (snap.plan.obligationsWeekly > 0) lines.push(`I set aside ${money(snap.plan.obligationsWeekly)} a week for your bills, so these are covered and your week's amount already allows for them.`);
+    if (bills.length > 1) out.push(`That's ${money(bills.reduce((s, b) => s + b.amount, 0))} in all this week.`);
+    const later = laterThisMonth(snap);
+    if (later.length > 0) out.push(`Later this month:\n${later.map((l) => `• ${l}`).join('\n')}`);
+    else { const next = nextAfterWeek(snap); if (next) out.push(`Next after this week: ${next}.`); }
+    if (snap.plan.obligationsWeekly > 0) out.push(`I set aside ${money(snap.plan.obligationsWeekly)} a week for your bills, so these are covered: your week's amount already allows for them.`);
+    else out.push('All already set aside.');
   } else if (kind === 'goals_list') {
+    const lines: string[] = [];
     for (const g of f.goals.filter((x) => x.status === 'active').slice(0, 3)) {
       const toGo = g.target - g.saved;
       if (toGo <= 0) continue;
@@ -494,6 +522,59 @@ function detailLines(kind: MainAnswer, f: DetailFacts): string[] {
       const by = g.targetDate ? `, about ${plural(weeksUntil(snap.today, g.targetDate), 'week', 'weeks')} to ${formatDayMonth(g.targetDate)}` : '';
       lines.push(`${g.name}: ${money(toGo)} still to save${pace}${by}.`);
     }
+    if (lines.length > 0) out.push(lines.join('\n'));
   }
-  return lines;
+  return out.filter((b) => b.trim() !== '');
 }
+
+// ---------------------------------------------------------------------------
+// "What did we talk about yesterday?" (quality push, live rig 17 Nov 2026)
+// ---------------------------------------------------------------------------
+
+/** The day a recap asks about: 'yesterday', 'today', a weekday ("on Monday"), or null for "last time". */
+const RECAP_ASK = /^(?:(?:so|and|hey|hi|ok|okay|remind me|can you remind me|tell me)[, ]+)*(?:what (?:did|have) (?:we|i) (?:talk(?:ed)? about|chat(?:ted)? about|discuss(?:ed)?|ask(?:ed)?(?: you)?(?: about)?|say|said)|what were we talking about)(?: (yesterday|today|earlier|earlier today|this morning|last night|last time|before|on (monday|tuesday|wednesday|thursday|friday|saturday|sunday)))?\s*\??$/;
+const WEEKDAY_OF: Record<string, number> = { monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6, sunday: 7 };
+
+export interface RecapTurn { text: string; day: string }
+
+/**
+ * "what did we talk about yesterday?": the questions and things the person said that day, as a list, worked out by code from their
+ * own messages (never a model's memory of the chat, which mixed up days on the live rig). Null when the text is not that question.
+ * `turns` are their own messages, oldest first, each with its local day, the current message left out.
+ */
+export function recapReply(raw: string, turns: RecapTurn[], today: string, words: (day: string) => string): string | null {
+  const m = RECAP_ASK.exec(normaliseText(raw).replace(/\s+/g, ' ').trim());
+  if (!m) return null;
+  const which = m[1];
+  const said = turns.filter((t) => t.text.split(/\s+/).length >= 2 || /\?$/.test(t.text.trim()));
+  let wanted: string | null = null;
+  if (which === 'yesterday' || which === 'last night') wanted = addDaysIso(today, -1);
+  else if (which === 'today' || which === 'earlier' || which === 'earlier today' || which === 'this morning') wanted = today;
+  else if (m[2]) {
+    for (let back = 1; back <= 7; back += 1) { const d = addDaysIso(today, -back); if (isoWeekday(d) === WEEKDAY_OF[m[2]]) { wanted = d; break; } }
+  }
+  const onDay = (d: string) => said.filter((t) => t.day === d);
+  let day = wanted;
+  let lead = '';
+  if (day === null || onDay(day).length === 0) {
+    const before = [...said].reverse().find((t) => (day === null ? true : t.day < day!))?.day ?? null;
+    if (day !== null) lead = `We didn't talk ${which === 'today' || which === 'earlier' || which === 'earlier today' || which === 'this morning' ? 'earlier today' : day === addDaysIso(today, -1) ? 'yesterday' : `on ${words(day)}`}.`;
+    if (!before) return paragraphsOf(lead || `We haven't talked about anything yet.`, 'Ask me anything about your money.');
+    day = before;
+  }
+  const items = onDay(day).map((t) => (t.text.length > 70 ? `${t.text.slice(0, 69).trimEnd()}…` : t.text));
+  const label = day === today ? 'Earlier today' : day === addDaysIso(today, -1) ? 'Yesterday' : `On ${words(day)}`;
+  const heading = `${lead ? `${lead} ` : ''}${label} you asked me about:`;
+  const shown: string[] = [];
+  for (const i of items) {
+    const next = [...shown, i];
+    if (paragraphsOf(heading, next.map((x) => `• ${x}`).join('\n'), `(and ${items.length - next.length} more)`).length > 560) break;
+    shown.push(i);
+  }
+  const more = items.length - shown.length;
+  return paragraphsOf(heading, shown.map((x) => `• ${x}`).join('\n'), more > 0 && `(and ${more} more)`, 'Want me to go back over any of them?');
+}
+
+const paragraphsOf = (...parts: (string | false | null | undefined)[]) => parts.filter((p): p is string => !!p && p.trim() !== '').join('\n\n');
+const addDaysIso = (d: string, n: number): string => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+const isoWeekday = (d: string): number => { const w = new Date(`${d}T12:00:00Z`).getUTCDay(); return w === 0 ? 7 : w; };

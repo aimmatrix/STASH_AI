@@ -223,8 +223,15 @@ export const MAX_BUBBLES = 3;
  * A question that is the last paragraph goes on its own, after the rest; the rest stays one message unless it is over `max` characters,
  * then it is split between paragraphs (a list is never split). Never more than MAX_BUBBLES; one paragraph is one message.
  */
-export function replyBubbles(text: string, max: number = LIMITS.default): string[] {
-  const paras = text.split(/\n[ \t]*\n/).map((p) => p.trim()).filter(Boolean);
+export function replyBubbles(text: string, max: number = LIMITS.default, o: { questionSentence?: boolean } = {}): string[] {
+  let paras = text.split(/\n[ \t]*\n/).map((p) => p.trim()).filter(Boolean);
+  // `questionSentence` (model replies): a closing question written on the end of the last paragraph ("Sure, with your money. What is
+  // it?") is its own paragraph too, so it goes as its own message. Only a whole last sentence, never a list line.
+  if (o.questionSentence && paras.length > 0) {
+    const last = paras[paras.length - 1];
+    const m = /^([\s\S]*?[.!])\s+([A-Z][^.!?\n]{2,140}\?)\s*$/.exec(last);
+    if (m && !/^\s*(?:•|-|\*|\d+[.)])\s/m.test(last)) paras = [...paras.slice(0, -1), m[1].trim(), m[2].trim()];
+  }
   if (paras.length <= 1) return [text.trim()].filter(Boolean);
   const last = paras[paras.length - 1];
   const askAlone = /\?\s*$/.test(last) && !isList(last) && last.length <= 200 && !last.includes('\n');

@@ -23,7 +23,7 @@ import { addDays, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { recordInbound } from '../transport/outbox';
 import { track } from '../analytics';
-import { buildChatContext, namesToRedact, recomputePlan, refresh, threadTurns } from './context';
+import { buildChatContext, dayWords, namesToRedact, recomputePlan, refresh, threadTurns } from './context';
 import { spendingQuery } from './spendingQueries';
 import { afterNewTxns } from './events';
 import { continueAfterGoal, isLinking, linkingReply, relinkMessage, relinkUrl, reminderToggle, type LinkingHooks, type Say } from './linking';
@@ -34,8 +34,8 @@ import { asOfLine, bankRequiredHelp, samePaymentAsk, samePaymentNearAsk, samePay
 import { trialReply } from './trial';
 import { billingReply } from './billingText';
 import { learnFromUser } from '../engine/categoryLibrary';
-import { firstNameOf, hasBankDetails, maskForModel, preCut, userTextForModel } from './prompt';
-import { applyStyleChange, changeFromIntent, detailOf, readStylePref, styleAnswer, styleOf, styleText, type MainAnswer, type StyleRead } from './replyStyle';
+import { hasBankDetails, maskForModel, preCut, userTextForModel } from './prompt';
+import { applyStyleChange, changeFromIntent, detailOf, readStylePref, recapReply, styleAnswer, styleOf, styleText, type MainAnswer, type StyleRead } from './replyStyle';
 import * as styleCopy from '../copy/style';
 import { replyBubbles } from '../copy/format';
 import { normaliseKey, slugKey } from '../engine/normalise';
@@ -589,7 +589,7 @@ async function say(c: Ctx, kind: OutboundKind, text: string): Promise<void> {
   }
   // Quality push (brain/replyStyle.ts): "no emojis" takes them out of everything Stash sends; "call me Sam" puts that name in place of
   // their own. Layout and figures are never touched. With nothing set this changes nothing.
-  out = styleText(out, styleOf(c.state), firstNameOf(c.state.profile.name ?? ''));
+  out = styleText(out, styleOf(c.state), c.state.profile.name ?? '');
   c.sent.push(await c.deps.send(c.userId, kind, out));
   // Hardening round 4 (item 1): the turn's last asking message, and the flow open as it was said (a flow is set before its question).
   if (asksSomething(out)) c.askBy = { text: out, ...(c.state.flow ? { flow: flowKey(c.state.flow) } : {}) };
@@ -1652,16 +1652,22 @@ function scrubOwn(raw: string): string {
 }
 
 /** A guarded model answer with the engine's facts. False (nothing said) when there is no model or the guard rejects the reply. */
-async function openAnswer(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
+async function openAnswer(c: Ctx, raw: string, snap: Snapshot, o: { redo?: boolean } = {}): Promise<boolean> {
   const { deps, state } = c;
   if (!openChatOn() || !deps.llm || hasBankDetails(raw) || isSplitTalk(raw)) return false;
   const facts = moneyFacts(state, snap);
+  // Quality push: `redo` (styleTurn: "more detail" / "keep it short" after this question) gives a MODEL answer again at the new length.
+  // An answer made by code below is the same at every length, so it is not sent twice: nothing is said (false).
   const fixed = cheapestReply(raw, facts) ?? billsMonthReply(raw, facts, snap.today);
-  if (fixed) { await say(c, 'reply', fixed); return true; }
+  if (fixed) { if (o.redo) return false; await say(c, 'reply', fixed); return true; }
   const listed = spendListReply(raw, state, snap);
-  if (listed) { await sayLocked(c, 'payments', 'reply', listed); return true; } // (security S4.4)
+  if (listed) { if (o.redo) return false; await sayLocked(c, 'payments', 'reply', listed); return true; } // (security S4.4)
   const compared = comparisonReply(raw, facts);
-  if (compared) { await say(c, 'reply', compared); return true; }
+  if (compared) { if (o.redo) return false; await say(c, 'reply', compared); return true; }
+  // Quality push (live rig, 17 Nov 2026): "what did we talk about yesterday?" is answered from their own messages by code (the model
+  // mixed up the days). The answer and its closing question go as two messages.
+  const recap = recapReply(raw, recapTurns(state), snap.today, (d) => dayWords(d as IsoDay, snap.today));
+  if (recap) { if (o.redo) return false; await sayBubbles(c, recap); return true; }
   const ctx = buildChatContext(state, snap, facts.figures, 'open');
   ctx.allowedDates = [...new Set([...(ctx.allowedDates ?? []), ...facts.dates])];
   // Follow-ups ("which of those is cheapest?", "and last month?"): the figures Stash itself said in its last few messages may be said
@@ -1703,8 +1709,14 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot): Promise<boolean>
  * it goes behind the one verify link.
  */
 async function sayBubbles(c: Ctx, text: string): Promise<void> {
-  const bubbles = c.locked ? [text] : replyBubbles(text);
+  const bubbles = c.locked ? [text] : replyBubbles(text, undefined, { questionSentence: true });
   for (const b of bubbles) await say(c, 'reply', b);
+}
+
+/** Their own messages before this one, oldest first, each with its day in their time zone (for recapReply). Blank ones left out. */
+function recapTurns(state: UserState): { text: string; day: string }[] {
+  const tz = timeZoneFor(state.profile);
+  return state.inbox.slice(0, -1).filter((m) => m.text.trim() !== '').map((m) => ({ text: m.text.trim(), day: toLocalIsoDay(new Date(m.at), tz) }));
 }
 
 /** Quality push: "keep it short", "more detail please", "no emojis", "call me Sam" (brain/replyStyle.ts). True when it answered. */
@@ -1754,7 +1766,7 @@ async function redoLastAnswer(c: Ctx, raw: string, snap: Snapshot): Promise<bool
   const fixed = rr.confidence >= RULES_SURE && REDO_INTENTS.has(rr.intent.type);
   if (rr.confidence >= RULES_SURE && !fixed && rr.intent.type !== 'unknown' && rr.intent.type !== 'smalltalk') return false;
   // As the first answer was made: a question more specific than a status line ("what are my biggest bills") went to the model.
-  if ((!fixed || needsOpenAnswer(prev.text)) && isOpenQuestion(prev.text) && (await openAnswer(c, prev.text, snap))) return true;
+  if ((!fixed || needsOpenAnswer(prev.text)) && isOpenQuestion(prev.text) && (await openAnswer(c, prev.text, snap, { redo: true }))) return true;
   if (!fixed) return false;
   await execute(c, rr.intent, prev.text, snap);
   return true;

@@ -668,7 +668,9 @@ const CHANGED = String.raw`(?:cancell?ed|canceled|deleted|removed|stopped|added|
 const STATE_WORD = String.raw`(?:on|off|active|inactive|enabled|disabled|paused|live|gone|cancell?ed|set|in place|sorted|done|saved)`;
 const CHANGE_CLAIM = new RegExp([
   // "Holiday goal cancelled", "your reminder has been turned off", "the bill's now removed", "Spending logged."
-  String.raw`\b${THING}(?:'s|\s+(?:has|have|is|are|was|were|been|now|all|just|already|successfully|also|both))*\s+${CHANGED}\b(?!\s+(?:£|₦|\$|€|\d|up\b|so far|towards?|toward|for (?:the|your|a)|by)\b)`,
+  // (Quality push, 17 Nov 2026: "your bills are already set aside" is the plan's own standing wording, setAsideForBillsPerWeek, not a
+  // change: "set aside" is not read as one. Every figure in it is still checked.)
+  String.raw`\b${THING}(?:'s|\s+(?:has|have|is|are|was|were|been|now|all|just|already|successfully|also|both))*\s+${CHANGED}\b(?!\s+(?:£|₦|\$|€|\d|up\b|so far|towards?|toward|for (?:the|your|a)|by|aside)\b)`,
   // "Private mode's already on", "reminders are now off"
   String.raw`\b${THING}(?:'s|\s+is|\s+are)\s+(?:now\s+|already\s+|still\s+|back\s+)+${STATE_WORD}\b`,
   // "that's your number saved", "there's your goal set up"

@@ -333,7 +333,8 @@ describe('28.2 readings that are not the price', () => {
     const llm = new FakeLlm({ classify: null, reply: 'Sounds fun. Who are you going with?' });
     const w = await world(llm);
     await w.say('I want to go to Dubai');
-    expect(await w.say('not sure yet')).toBe('Sounds fun. Who are you going with?');
+    // Quality push (17 Nov 2026): a model reply's closing question goes as its own message (the owner's two-bubble example).
+    expect(await w.say('not sure yet')).toBe('Sounds fun. | Who are you going with?');
     const ctx = llm.replyCalls.at(-1)!.ctx as AiChatContext;
     expect(ctx.ai?.subject).toMatchObject({ label: 'Dubai trip', opening: 'I want to go to Dubai' });
     expect(ctx.recent.map((r) => r.text)).toContain('I want to go to Dubai');

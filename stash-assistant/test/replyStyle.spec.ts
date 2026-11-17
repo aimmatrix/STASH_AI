@@ -14,7 +14,7 @@ import { handleInbound } from '../src/brain/router';
 import { buildChatContext, memoryLinesForPrompt, OLDER_TURN_MAX_CHARS, refresh, THREAD_CHAR_BUDGET, THREAD_MODEL_TURNS } from '../src/brain/context';
 import { buildReplySystemPrompt, CLASSIFY_PROMPT } from '../src/brain/prompt';
 import { guardReply, shortenReply } from '../src/brain/guard';
-import { changeFromIntent, noteChange, readStylePref, REPLY_LIMITS, styleText, type ReplyStyle } from '../src/brain/replyStyle';
+import { changeFromIntent, noteChange, readStylePref, recapReply, REPLY_LIMITS, styleText, type ReplyStyle } from '../src/brain/replyStyle';
 import { captureNote, NOTES_MAX, type MemoryItem } from '../src/brain/memory';
 import { replyBubbles, listBlock, checkMessage } from '../src/copy/format';
 import { buildExport } from '../src/lock/export';
@@ -166,6 +166,8 @@ describe('fixed replies follow the style in one place (say)', () => {
   it('styleText leaves figures and layout alone', () => {
     expect(styleText('Nice, night out on Fri 🎉 *£28* left.\n\n• Rent £850', { emoji: false }, 'Sam')).toBe('Nice, night out on Fri *£28* left.\n\n• Rent £850');
     expect(styleText('Hi Sam, Samantha is not you', { callMe: 'Jo' }, 'Sam')).toBe('Hi Jo, Samantha is not you');
+    expect(styleText('Hi Alex Carter 😊', { callMe: 'Sam' }, 'Alex Carter')).toBe('Hi Sam 😊'); // the whole name first (live rig, 17 Nov)
+    expect(styleText('Alex, your week', { callMe: 'Sam' }, 'alex carter')).toBe('Sam, your week');
   });
   it('the model is told the name and the style; the guard follows the length', async () => {
     const llm = new FakeLlm({ classify: null, reply: 'Rent is your biggest bill at £850.' });
@@ -316,11 +318,11 @@ describe('the thread a model is given', () => {
     const w = await chat({ switches: [...DEMO_SWITCHES, 'CONVO_TOPIC_ENABLED'], llm });
     await w.say('is rent my biggest bill?');
     w.clock.advanceMinutes(26 * 60);
-    await w.say('what did we talk about yesterday?');
+    await w.say('what did you say yesterday about rent?');
     const ctx = llm.replyCalls.at(-1)!.ctx;
     const old = ctx.recent.find((r) => r.text === 'is rent my biggest bill?');
     expect(old?.when).toBe('yesterday 12:00');
-    expect(ctx.recent.at(-1)).toMatchObject({ text: 'what did we talk about yesterday?', when: expect.stringMatching(/^today \d\d:\d\d$/) });
+    expect(ctx.recent.at(-1)).toMatchObject({ text: 'what did you say yesterday about rent?', when: expect.stringMatching(/^today \d\d:\d\d$/) });
     const sent = contextJson(buildReplySystemPrompt(ctx)).recent as { text: string; when?: string }[];
     expect(sent.find((r) => r.text === 'is rent my biggest bill?')?.when).toBe('yesterday 12:00');
     // The guard reads the day labels as days the context gave: "yesterday" may be said.
@@ -410,6 +412,10 @@ describe('two bubbles: the answer, then the question', () => {
   it('replyBubbles', () => {
     expect(replyBubbles('Rent is £850.\n\nWant the rest?')).toEqual(['Rent is £850.', 'Want the rest?']);
     expect(replyBubbles('Rent is £850. Want the rest?')).toEqual(['Rent is £850. Want the rest?']);
+    // A model reply: a closing question sentence goes on its own too (live rig: the model wrote "…bills. What is it?" on one line).
+    expect(replyBubbles('Yes, with your money, spending or bills. What is it?', 600, { questionSentence: true })).toEqual(['Yes, with your money, spending or bills.', 'What is it?']);
+    expect(replyBubbles('What is it?', 600, { questionSentence: true })).toEqual(['What is it?']);
+    expect(replyBubbles('Your bills:\n• Rent £850. Gym?', 600, { questionSentence: true })).toEqual(['Your bills:\n• Rent £850. Gym?']);
     expect(replyBubbles('Rent is £850.\n\nThe gym is next.')).toEqual(['Rent is £850.\n\nThe gym is next.']);
     expect(replyBubbles('Bills:\n\n• Rent\n• Gym\n\nAny of these?')).toEqual(['Bills:\n\n• Rent\n• Gym', 'Any of these?']);
     const long = Array.from({ length: 6 }, (_, i) => `Paragraph ${i} ${'word '.repeat(30)}.`).join('\n\n');
@@ -440,5 +446,49 @@ describe('the list layout and the help reply', () => {
     expect(intro).toMatch(/^I track your money/);
     expect(list.split('\n').every((l) => l.startsWith('• '))).toBe(true);
     expect(checkMessage(help, 'reply')).toEqual([]);
+  });
+});
+
+describe('"what did we talk about yesterday?" is answered by code from their own messages', () => {
+  const words = (d: string) => ({ '2026-11-19': 'Thu 19 Nov' } as Record<string, string>)[d] ?? d;
+  const turns = [
+    { text: "what's coming out this week?", day: '2026-11-19' },
+    { text: 'skip', day: '2026-11-19' },
+    { text: 'remember that I get paid on the 25th', day: '2026-11-19' },
+    { text: 'how am I doing this week?', day: '2026-11-21' },
+  ];
+  it('yesterday, with a day that had none: says so and gives the last time', () => {
+    expect(recapReply('what did we talk about yesterday?', turns, '2026-11-21', words)).toBe(
+      "We didn't talk yesterday. On Thu 19 Nov you asked me about:\n\n• what's coming out this week?\n• remember that I get paid on the 25th\n\nWant me to go back over any of them?",
+    );
+  });
+  it('yesterday with messages, and earlier today', () => {
+    expect(recapReply('what did we talk about yesterday', turns, '2026-11-20', words)).toMatch(/^Yesterday you asked me about:\n\n• what's coming out/);
+    expect(recapReply('what did I ask you earlier today?', turns, '2026-11-21', words)).toMatch(/^Earlier today you asked me about:\n\n• how am I doing this week\?/);
+  });
+  it('only that question: "what did you say yesterday about rent" goes to the model', () => {
+    expect(recapReply('what did you say yesterday about rent', turns, '2026-11-21', words)).toBeNull();
+    expect(recapReply('what did I spend yesterday', turns, '2026-11-21', words)).toBeNull();
+  });
+  it('in the chat: the list, then its question as a second message', async () => {
+    const llm = new FakeLlm({ classify: null, reply: 'model should not be asked' });
+    const w = await chat({ switches: DEMO_SWITCHES, llm });
+    await w.say('is rent my biggest bill?');
+    w.clock.advanceMinutes(24 * 60);
+    const out = await w.say('what did we talk about yesterday?');
+    expect(out).toEqual(['Yesterday you asked me about:\n\n• is rent my biggest bill?', 'Want me to go back over any of them?']);
+  });
+});
+
+describe('a re-answer is only for an answer that changes with length', () => {
+  it('"keep it short" after a recap (made by code) only saves the preference', async () => {
+    const llm = new FakeLlm({ classify: null, reply: 'x' });
+    const w = await chat({ switches: DEMO_SWITCHES, llm });
+    await w.say('is rent my biggest bill?');
+    w.clock.advanceMinutes(24 * 60);
+    await w.say('what did we talk about yesterday?');
+    const calls = llm.replyCalls.length;
+    expect(await w.say('keep it short')).toEqual(['Short answers from now on. Say "normal replies" any time to change it back.']);
+    expect(llm.replyCalls.length).toBe(calls);
   });
 });
