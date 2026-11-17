@@ -22,6 +22,7 @@ import { addDays, formatDayShort } from '../clock';
 import { obligationTxnIds } from '../engine/analyse';
 import { isPersonToPerson, looksLikePerson, merchantName } from '../engine/normalise';
 import { dayWords } from './context';
+import * as listCopy from '../copy/spendList';
 
 type Env = Record<string, string | undefined>;
 
@@ -352,10 +353,11 @@ export const OPEN_CHAT_RULES = 'moneyFacts holds their bills, income, paydays an
   + 'You cannot log, change, save, move or buy anything: to log a spend they text e.g. "spent £12 on lunch". '
   + 'For "why is my budget X" use howWeekIsWorkedOut and name every part (cushion included). For more/less questions use comparisons and follow its sayItLike wording (more or less exactly as given), and never compare one category month so far with a whole month; a partial period is never compared with a whole one. For bills left this month use billsStillToComeThisMonth only; for bills today or tomorrow use billsDueToday / billsDueTomorrow exactly (an empty list means none); for a month use every entry in billsByMonth for that month. For savings per month use perMonthAverage. If today or the week is already over, say so plainly and never start with yes. Never write a field name (like nowIs or moneyFacts) in a reply. Never call them on track or doing well unless the figures say so. '
   + 'Never guess what a payment was for (a night out, a gift) from its name; say only what the record shows. '
-  + 'Never offer to do something you cannot do here (send links, buy, set reminders). '
+  + 'Never offer to do something you cannot do here (send links, buy, set reminders), and never say you did something (sent, saved, paid, linked, logged, set up, cancelled): only Stash\'s own code does those. '
+  + 'Never write a link, a web address or a phone number. '
   + 'The recent thread is the conversation so far: read a follow-up ("which of those", "and last month?", "why?") as being about what was just said, and answer from your own earlier messages. '
   + 'Give a day as written (e.g. "Mon 30 Nov"), never a count of days or weeks until it. '
-  + 'For anything else (a chat, a joke, a general money tip) answer naturally and briefly, without inventing figures about them. '
+  + 'Talk only about their money and what Stash can do. For a hello or thanks answer briefly; for anything not about their money (poems, jokes, stories, facts, other apps or websites) say in one line that you only help with money. '
   + 'If moneyFacts does not hold the answer, say so briefly and offer what you can tell them.';
 
 /** A long reply reads as short paragraphs in a chat bubble: one sentence each once it runs past about two lines. */
@@ -444,8 +446,17 @@ function bankOfLine(state: UserState): ((x: Txn) => string) | null {
  *   - "how much did I move/put into savings": own moves whose account name says savings, and what came back out.
  * Today unless the text says yesterday or this/last week. Null when the text is none of these.
  */
+/**
+ * Hardening A7 (Terra 17 Nov): the question is about THEIR OWN moves of money that already happened ("how much did I move to savings",
+ * "what went into savings this week", "who did I pay"). "should i pay off my overdraft or build savings first?" has "savings" and
+ * "pay" in it but asks what to do, not what was done: it was answered "Nothing went into a savings account today." It is not this.
+ */
+const OWN_MOVE_ASK = /\b(?:did i|have i|how much (?:did|have|went|got|has|was)|what (?:did|have) i|who did i|went (?:in|into|to|out)|go (?:in|into|to)|got moved|i (?:moved|put|transferred|sent|paid|added))\b/;
+const ASKS_WHAT_TO_DO = /\b(?:should|shall|would|could|better|best|worth|first|recommend|advice|advise|good (?:buy|idea|time))\b/;
+
 export function transferReply(raw: string, state: UserState, snap: Snapshot): string | null {
   const t = raw.toLowerCase().replace(/[’']/g, "'");
+  if (!OWN_MOVE_ASK.test(t) || ASKS_WHAT_TO_DO.test(t)) return null;
   const kind = /\bsavings?\b|\bsaver\b/.test(t) && /\b(?:move|moved|put|transfer(?:red)?|sent|send|pay|paid|add(?:ed)?)\b/.test(t) ? 'savings'
     : /\b(?:own accounts?|my accounts|between (?:my )?accounts|myself)\b/.test(t) && /\b(?:move|moved|put|transfer(?:red|s)?|sent|send)\b/.test(t) ? 'own'
     : /\b(?:did i|have i|who did i|how much did i)\b.*\b(?:send|sent|pay|paid|transfer(?:red)?)\b.*\b(?:anyone|anybody|someone|people|friends?|person)\b|\bwho did i (?:pay|send)\b/.test(t) ? 'people'
@@ -483,14 +494,18 @@ export function transferReply(raw: string, state: UserState, snap: Snapshot): st
 export function spendListReply(raw: string, state: UserState, snap: Snapshot): string | null {
   const t = raw.toLowerCase().replace(/[’']/g, "'");
   if (!/\b(?:list|show|what (?:are|were)|give me|all)\b.*\b(?:spen[dt]|spends|spending|payments|transactions|purchases|bought)\b|\bwhat did i (?:spend|buy)\b.*\b(?:all|everything|each)\b|\bwhat (?:did|have) i (?:spend|spent|buy|bought)(?: (?:money )?on)?\b.*\b(?:today|yesterday|this week|last week)\b/.test(t)) return null;
+  // Hardening C18 (rig T5 SEC-2): another person's spending is never listed, and the question is not read as their own.
+  if (/\b(?:another|other|someone else'?s|somebody else'?s|other people'?s|other users'?|another user'?s|every(?:one|body)'?s|all users'?)\b/.test(t)
+    && /\b(?:user|person|people|someone|somebody|every(?:one|body)|customer)/.test(t)) return listCopy.ONLY_YOUR_OWN;
   const today = snap.today;
-  const [from, to, label] = /\byesterday\b/.test(t) ? [addDays(today, -1), addDays(today, -1), 'yesterday']
+  // Hardening C18 (rig T3 BANK-8): with no day or week named ("show me all my spending") the list is this week's. It was null and the
+  // destructuring threw "…is not iterable", so the person got nothing.
+  const [from, to, label]: [IsoDay, IsoDay, string] = /\byesterday\b/.test(t) ? [addDays(today, -1), addDays(today, -1), 'yesterday']
     : /\btoday\b/.test(t) ? [today, today, 'today']
     : /\blast week\b/.test(t) ? [addDays(snap.plan.weekStart, -7), addDays(snap.plan.weekStart, -1), 'last week']
-    : /\bweek\b/.test(t) ? [snap.plan.weekStart, today, 'this week'] : null as unknown as [IsoDay, IsoDay, string];
-  if (!from) return null;
+    : [snap.plan.weekStart, today, 'this week'];
   const txns = (snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns).filter((x) => isSpend(x) && x.date >= from && x.date <= to);
-  if (txns.length === 0) return `Nothing spent ${label}.`;
+  if (txns.length === 0) return banksOf(state).length === 0 ? listCopy.noBankList(label) : `Nothing spent ${label}.`;
   const total = txns.reduce((sum, x) => sum - x.amount, 0);
   const byDay = new Map<IsoDay, Txn[]>();
   for (const x of [...txns].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.amount - b.amount))) (byDay.get(x.date) ?? byDay.set(x.date, []).get(x.date)!).push(x);

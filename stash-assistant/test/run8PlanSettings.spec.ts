@@ -170,7 +170,7 @@ describe('167: runway has its own switch; 168: every answer names the full date'
     const runway = await world({ plan: false, runway: true });
     const a = await runway.say("I've got £120 until the 15th");
     clean(a);
-    expect(a.map((m) => m.text)).toEqual(["That's about £24 a day until Sun 15 Nov (5 days). Your weekly budget stays as it is."]);
+    expect(a.map((m) => m.text)).toEqual(["That's about £24 a day until Sun 15 Nov (5 days). Your weekly amount stays as it is."]);
     const planOnly = await world({ plan: true, runway: false });
     const neither = await world({ plan: false, runway: false });
     const b = (await planOnly.say("I've got £120 until the 15th")).map((m) => m.text);
@@ -182,8 +182,8 @@ describe('167: runway has its own switch; 168: every answer names the full date'
   it('"until the 5th" said on the 11th rolls to next month and says so in full; the same month shows its month too', async () => {
     const w = await world({ plan: false, runway: true });
     const n = w.s().txns.length;
-    expect((await w.say("I've got £120 until the 5th"))[0].text).toBe("That's about £4.80 a day until Sat 5 Dec (25 days). Your weekly budget stays as it is.");
-    expect((await w.say('£80 has to last till Friday'))[0].text).toBe("That's about £26 a day until Fri 13 Nov (3 days). Your weekly budget stays as it is.");
+    expect((await w.say("I've got £120 until the 5th"))[0].text).toBe("That's about £4.80 a day until Sat 5 Dec (25 days). Your weekly amount stays as it is.");
+    expect((await w.say('£80 has to last till Friday'))[0].text).toBe("That's about £26 a day until Fri 13 Nov (3 days). Your weekly amount stays as it is.");
     expect((await w.say("I've got £40 until today"))[0].text).toBe("That's about £40 for today, Wed 11 Nov.");
     expect(w.s().txns.length).toBe(n); // nothing stored or logged
   });
@@ -192,15 +192,14 @@ describe('167: runway has its own switch; 168: every answer names the full date'
 // ---- 175: the one offer ----------------------------------------------------------------------------------------------------------
 
 describe('175: with no plan saved, "how\'s food" is answered as before plus one offer, asked once', () => {
-  it('the answer is the same as before, with the offer as its last line; the flow and the ledger record it', async () => {
-    const off = await world({ plan: false });
-    const before = (await off.say("how's food")).map((m) => m.text);
-    expect(before).toHaveLength(1);
+  // Hardening round 4 (rig R3-T3 PLAN-3) changed the answer itself: with no plan it is this week's food from the records, not the
+  // week's status line; the offer still rides it as its last line.
+  it('the answer is this week\'s food, with the offer as its last line; the flow and the ledger record it', async () => {
     const w = await world();
     const out = await w.say("how's food");
     clean(out);
     expect(out).toHaveLength(1);
-    expect(out[0].text).toBe(`${before[0]}\n\n${planCopy.planOffer()}`);
+    expect(out[0].text).toMatch(new RegExp(`^£[\\d,.]+ on food so far this week\\.[\\s\\S]*\\n\\n${planCopy.planOffer().replace(/[?]/g, '\\?')}$`));
     expect(out[0].text.endsWith('Want a budget built from your spending?')).toBe(true);
     expect(out[0].kind).toBe('question');
     expect(w.s().flow?.type).toBe('plan_offer');

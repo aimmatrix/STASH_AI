@@ -104,11 +104,11 @@ describe('shorter replies never let a model-made number through', () => {
   });
 
   it('a wordy model answer in the chat is cut to whole sentences and still passes the guard', async () => {
-    const llm = new FakeLlm({ reply: `A £60 jacket fits. ${'Treat yourself and enjoy it a lot, you have plenty of room for it this week without worrying. '.repeat(2)}`.trim() });
+    const llm = new FakeLlm({ reply: `You have £230 this week. ${'Treat yourself and enjoy it a lot, you have plenty of room for it this week without worrying. '.repeat(2)}`.trim() });
     const { say } = await setup(llm);
-    const out = await say('can I afford a £60 jacket this week?');
+    const out = await say('is it normal to want a takeaway tonight?'); // (hardening round 4: an afford answer no longer calls a model, so an open question reaches it)
     expect(out).toHaveLength(1);
     expect(out[0].text.split(/\s+/).length).toBeLessThanOrEqual(40);
-    expect(out[0].text.startsWith('A £60 jacket fits.')).toBe(true);
+    expect(out[0].text.startsWith('You have £230 this week.')).toBe(true);
   });
 });

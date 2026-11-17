@@ -272,7 +272,9 @@ describe('130 through the router: one line, no fetch; a near-miss is searched', 
     const without = await off.text(t);
     expect(withSearch).toEqual(without);
     expect(withSearch).not.toContain(findBlocked());
-    expect(withSearch[0]).toMatch(/^Did you mean one of these\?/);
+    // Hardening C10 (UX-10): was always the "Did you mean" menu; a text that pointed nowhere now gets the one not-sure line instead of
+    // a menu of two stock guesses.
+    expect(withSearch[0]).toMatch(/^(?:Did you mean one of these\?|I'm not sure what you mean)/);
   });
 
   it('"can I afford a £20 bottle of vodka?" never ends with the find offer (the label is checked, not only "bottle")', async () => {

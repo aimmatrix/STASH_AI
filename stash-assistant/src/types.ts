@@ -278,6 +278,12 @@ export interface Profile {
   payToken?: string;
   /** When payToken was made. The page refuses a token older than PAY_TOKEN_TTL_MS (brain/identity.ts); with no time it counts as expired. */
   payTokenAt?: IsoTime;
+  /**
+   * Hardening D1 (SRV-1): the billing-portal link's own token (/billing/<token>). A new one each time a billing link is made, good for
+   * BILLING_TOKEN_TTL_MS and used once (the page removes it before Stripe is asked). The pay token never opens the portal.
+   */
+  billingToken?: string;
+  billingTokenAt?: IsoTime;
 }
 
 /** The statuses Stripe gives a subscription (the ones we place; any other word is left alone and logged). */
@@ -663,11 +669,13 @@ export interface Persona {
  */
 export type FlowState =
   | { type: 'goal'; awaiting: 'name' | 'target' | 'date' | 'confirm'; draft: { name?: string; target?: Pence; targetDate?: IsoDay | null }; proposal?: GoalProposal; at?: IsoTime }
-  | { type: 'clarify'; originalText: string; options: Intent[]; attempts: number; at?: IsoTime }
+  | { type: 'clarify'; originalText: string; options: Intent[]; attempts: number; at?: IsoTime;
+    /** Hardening A4 (LLM-10): one option only the model read ("Log £50 on lunch? Reply yes or no."): yes runs it, no saves nothing. */
+    confirm?: true }
   | { type: 'leftover'; amount: Pence; goalId: string; at?: IsoTime }
   /** Owner test, 16 Nov 2026: "undo" with something in between asked "Do you mean the £4 on coffee?"; a yes undoes that one change (UndoRecord.at). */
   | { type: 'undo_confirm'; recAt: IsoTime; at: IsoTime }
-  | { type: 'free_text_answer'; questionId: string; attempts: number; at?: IsoTime }
+  | { type: 'free_text_answer'; questionId: string; attempts: number; at?: IsoTime; /** Hardening round 3: "How much a week should I plan on?" was asked. */ amount?: true }
   /** "Is that the £12 Pret from the bank?" asked after a cash log that looks like a payment already synced (yes: keep one, no: keep both). */
   | { type: 'same_payment'; cashId: string; bankId: string; at: IsoTime; day: IsoDay }
   /** "Your bills come to more than I can see coming in. Is there money I'm missing? 1 Yes 2 No" asked once at sign-up when bills and goals come to more than the money Stash can see (PLAN.md section 2, "The week"). */
@@ -730,6 +738,8 @@ export type UndoChange =
   | { kind: 'goal_add'; goalId: string; goalName: string; amount: Pence; wasStatus: Goal['status'] }
   /** A goal started from a text: undo removes it. */
   | { kind: 'goal_new'; goalId: string; goalName: string }
+  /** Hardening C13: a goal cancelled from a text ("cancel my holiday goal"): undo puts it back exactly as it was. */
+  | { kind: 'goal_cancel'; goal: Goal }
   /** An answer to a question: undo takes out the rules it added, puts back the ones it replaced (and no others), and the question is open again. */
   | { kind: 'answer'; question: Question; added: AnswerRule[]; displaced: AnswerRule[]; label: string }
   // Task 11.1 (SPLIT_ENABLED=1 only; nothing writes these with the flag unset).
@@ -767,6 +777,8 @@ export interface UndoRecord {
 export interface UserFlags {
   sendToWhatsApp: boolean;        // control panel toggle; WhatsApp still needs the allow-list
   lastInboundAt?: IsoTime;        // for the 24h WhatsApp session window
+  /** Hardening D3 (OPS-2): the inbound text the start-up recovery already answered with the fixed line (never twice for one text). */
+  recoveredInboundId?: string;
   channel?: Channel;              // the app they text Stash on (last one used wins); undefined = WhatsApp
   sendToIMessage?: boolean;       // control panel toggle; iMessage still needs the allow-list
   lastIMessageAt?: IsoTime;       // their last iMessage to us; undefined = they haven't texted yet
@@ -797,8 +809,12 @@ export interface UserFlags {
   headsUpSent: string[];          // `${obligationId}:${due}`
   streak: number;                 // weeks in a row under budget
   pausedNoticeSent?: boolean;     // "I'm paused" sent once while paused
+  /** Hardening C10 (UX-14): when the "I'm paused" line last went (it goes again after a day). */
+  pausedNoticeAt?: IsoTime;
   /** "Delete my data" was asked and Stash is waiting for DELETE; when it was asked (brain/stop.ts DELETE_CONFIRM_WINDOW_MS). */
   deleteAskedAt?: IsoTime;
+  /** Hardening C7 (UX-15): when the last "delete my data" ask was made, kept after it ends so a late bare DELETE is told it timed out (cleared by a no, or after that line). */
+  deleteLastAskedAt?: IsoTime;
   subReminders?: boolean;         // a reminder the day before each subscription (asked after linking)
   subRemindersSent?: string[];    // `${obligationId}:${due}`
   trialNoticeSent?: boolean;      // "your trial ends tomorrow"
@@ -834,6 +850,11 @@ export interface UserState {
   analysis?: Analysis;            // last analyse() result (cache for the panel)
   outbox: OutboundMessage[];
   inbox: InboundMessage[];
+  /**
+   * Hardening D10 (OPS-5): how many of the oldest messages have been dropped from each list (transport/outbox.ts THREAD_KEEP). The
+   * conversation's length is this plus the list's length, so a mark made before a trim (undo, the typing bubble) still compares right.
+   */
+  threadTrimmed?: { inbox: number; outbox: number };
   flow?: FlowState;
   /** Present for users linking a real bank in the chat; absent for demo personas. */
   onboarding?: OnboardingState;
@@ -847,6 +868,17 @@ export interface UserState {
    * thing that happened. Anything since (a text from them, a message from Stash of any kind) and Stash asks which one first.
    */
   undoTurn?: { inbox: number; outbox: number };
+  /**
+   * Hardening round 4 (item 1): what Stash's most recent question in a reply was for: the open item it (re)asked (`q:<id>` a set-up
+   * question, `flow:<type>` a flow), or 'other' (anything else that asked something: "How much did Bill pay you?"). A bare yes, no or
+   * number answers an open item only when its question is that most recent one (brain/router.ts route). Absent on older saves.
+   */
+  lastAsk?: {
+    by: string;
+    /** The thread's length after that turn, and the set-up questions then asked: anything sent or asked since (the scheduler) voids it. */
+    mark: { inbox: number; outbox: number };
+    asked: string[];
+  };
   /** What Stash noticed in their texts: plans with a day, lasting facts (brain/memory.ts). Absent on older saves. */
   memories?: MemoryItem[];
   /** Present once a real bank is linked: the encrypted credential and the sync state (bank/sync.ts). Absent for demo personas. */
@@ -885,6 +917,8 @@ export interface UserState {
   categoryPlan?: CategoryPlan;
   /** Task 9.5: today's search and price-lookup counts (quota.ts). */
   searchUse?: SearchUse;
+  /** The UTC day the "quick answers only" line (copy/turn.ts MODEL_CAP) was said, once a model limit in brain/modelQuota.ts was reached. */
+  modelCapNoticed?: IsoDay;
   /** Run 8 task 17.3 (OWE_ENABLED=1 only): money the person says they owe someone ("I owe Jay £20"). Absent until the first one. */
   owes?: OweRecord[];
 }
@@ -1225,7 +1259,20 @@ export interface StoreMeta {
   waitlist?: Record<string, import('./waitlist/holding').WaitlistEntry>;
   /** Task 9.5: Parallel requests today and the auth/payment pause (src/search/quota.ts). */
   search?: SearchMeta;
+  /**
+   * Hardening B9 (DAT-6): bank consents of people already deleted whose revoke failed, tried again once a day (brain/stop.ts
+   * pendingRevokeTick). The credential only, re-sealed under a fixed label (never the person's id), and its provider: nothing of the person.
+   */
+  pendingRevokes?: PendingRevoke[];
 }
+
+/** Hardening B9: one bank consent still to end at its provider. `since`: the day of the delete; `triedOn`: the last day it was tried. */
+export interface PendingRevoke { id: string; provider: BankProviderId; sealed: string; since: IsoDay; triedOn: IsoDay; tries: number;
+  /**
+   * Hardening R6 (DAT-6): 'plaid_user' = not a bank consent but the Plaid user send money made for the person, still to remove at Plaid
+   * (`sealed` then holds the client_user_id, bank/plaid.ts plaidUserRef: a hash, nothing of the person). Absent = a bank consent.
+   */
+  kind?: 'plaid_user' }
 
 export type StoreEvent =
   | { type: 'message'; userId: string; message: OutboundMessage }
@@ -1277,6 +1324,12 @@ export interface Store {
   prices: import('./prices/book').PriceBook;
   /** A cheap check that the store can be read (the health route). Absent = nothing to check. */
   ping?(): boolean;
+  /**
+   * Hardening D10 (OPS-12): records a provider's webhook / message id once, in its own table (one small INSERT OR IGNORE, never a rewrite
+   * of every id). True the first time `key` is seen within `ttlMs` of `at` (it is recorded), false for a repeat. Absent (the in-memory
+   * store): server/replayGuard.ts keeps the ids in the store's meta, as before.
+   */
+  seenOnce?(key: string, at: number, ttlMs: number): boolean;
 }
 
 /** A WhatsApp template language. One set of templates in each (transport/templates.ts templateLanguage). */
@@ -1288,7 +1341,15 @@ export interface TemplateCall { name: string; vars: string[] }
 export interface SendOptions {
   /** What goes when the person is on WhatsApp and their 24-hour window has closed. Built from engine figures only (transport/templates.ts). */
   template?: TemplateCall;
+  /** Words sent but never kept in the thread (transport/outbox.ts recordOutbound): travels with THIS message only. */
+  threadMask?: ThreadMask;
 }
+
+/**
+ * Hardening round 6 X item 8 (review DAT-11): the person gets `full`; the thread (outbox, disk, a model's context) keeps `kept` in its
+ * place. Carried by the one message it belongs to, never held per person, so two sends in flight cannot clear each other's mask.
+ */
+export interface ThreadMask { full: string; kept: string }
 
 /**
  * How a message to this person would go right now, asked before anything is sent (transport/templates.ts whatsappRoute):
@@ -1459,6 +1520,17 @@ export interface UserState {
    * A split Stash could not finish and just asked about ("Who is it with?", "How much was it?"): what it already knows, so a short
    * answer ("Jay and Sam", "£60") finishes it. Read only within SPLIT_ASK_MINUTES; any other reply clears it (SPLIT_ENABLED=1 only).
    */
+  /**
+   * Hardening round 5 (rig R4-T1 GOAL-10): Stash just answered a wish to buy something with "Want to save for it? Say "save £600 for a
+   * phone"." The very next message only: a plain yes, or just an amount, starts that goal (the goal flow then asks what it still needs).
+   */
+  wishAsk?: { item: string; amount?: Pence; at: IsoTime };
+  /**
+   * Live test, 17 Nov 2026: the last find's item words (names and amounts taken out), so "my limit is £80" or "under £50" right after
+   * it searches that item again with the new limit. `askedLimit`: Stash asked for the limit ("I couldn't read that limit"), so a bare
+   * "£80" is the answer too. Read for FIND_FOLLOW_MS only (brain/findTurn.ts).
+   */
+  findFollow?: { phrase: string; at: IsoTime; askedLimit?: boolean };
   splitAsk?: { totalMinor?: Pence; names?: string[]; label?: string; ref?: 'that'; /** "three ways": how many people with the person */ ways?: number; at: IsoTime;
     /**
      * Run 10 task 26.2 (PHOTO_SPLIT_ENABLED=1 only): the payments of a bank screenshot Stash asked about ("Which one do you want to split
@@ -1524,6 +1596,30 @@ export interface UserState {
   sendPayees?: { id: string; sealed: string; at?: IsoTime }[];
   /** Payments set up from the chat (newest last, a few kept): the day limit and the background status check read them. */
   sends?: SendRecord[];
+  /**
+   * SEND_LATER_ENABLED=1 (brain/sendLater.ts): payments the person asked for at a later time ("send £20 to Jay tomorrow at 11am"). Nothing
+   * is set up at Plaid until the time comes; then the approval link is texted. The payee and amount live only in `sealed`.
+   */
+  scheduledSends?: ScheduledSend[];
+}
+
+/** One payment booked for later (brain/sendLater.ts). The draft (payee, amount, reason, reference) is sealed; the rest is plain. */
+export interface ScheduledSend {
+  id: string;
+  /** When the approval link goes (already 15 minutes early for "by 11am"). */
+  dueAt: IsoTime;
+  /** The time the person named, when it differs from dueAt ("by 11am": 11:00). */
+  targetAt?: IsoTime;
+  amountMinor: Pence;
+  /** The sealed send draft (brain/sendMoneyTurn.ts Draft), opened only at the due time or to list/cancel it. */
+  sealed: string;
+  at: IsoTime;
+  /**
+   * waiting: not yet due; firing: saved BEFORE anything is asked of Plaid (at most once, like a scheduler slot); done: the link step ran
+   * (whatever came of it); cancelled: the person cancelled it; missed: it could not go (stopped, paused, WhatsApp window closed).
+   */
+  status: 'waiting' | 'firing' | 'done' | 'cancelled' | 'missed';
+  firedAt?: IsoTime;
 }
 
 /** One payment set up from the chat. No name and no bank details: the status message's words live only in the running check. */
@@ -1535,8 +1631,16 @@ export interface SendRecord {
   /** The person's local day it was set up on (the day limit counts these). */
   day: IsoDay;
   at: IsoTime;
-  /** pending: waiting for the bank; sent / not_sent: Plaid said so; unknown: the check ended (or stopped) with no answer either way. */
-  status: 'pending' | 'sent' | 'not_sent' | 'unknown';
+  /**
+   * pending: waiting for the bank; sent / not_sent: Plaid said so; unknown: the check ended (or stopped) with no answer either way.
+   * Hardening B7: creating: recorded BEFORE Plaid was asked to create it (no payment id yet); initiated: the bank accepted it and is
+   * sending it (Plaid's INITIATED, which is not yet "sent").
+   */
+  status: 'pending' | 'sent' | 'not_sent' | 'unknown' | 'creating' | 'initiated';
+  /** Hardening B7 (OPS-11): the request's own reference (also the payment reference given to Plaid): one payment per request. */
+  requestRef?: string;
+  /** Hardening B4: the saved payee it went to (an id, no detail), for the new-payee cap. Absent on records made before. */
+  payeeId?: string;
 }
 
 // (declaration merging: security run S4.1, PASSKEY_ENABLED=1 only; never written with the switch unset)
@@ -1578,6 +1682,11 @@ export interface UserState {
   };
   /** Security run S4.1 (PASSKEY_ENABLED=1 only): the live /verify/<token> links, newest last (VERIFY_LINKS_MAX at most). */
   verifyLinks?: VerifyLinkRecord[];
+  /**
+   * Hardening R6 (DATA_VIEW_ENABLED=1 with PASSKEY_ENABLED unset only): the live /export/<token> links for "export my data", newest last
+   * (lock/exportLink.ts). 10 minutes, single use, dead after VERIFY_MAX_FAILS failed taps. Never logged, never sent to a model.
+   */
+  exportLinks?: { token: string; at: IsoTime; fails?: number }[];
 }
 
 // (declaration merging: security run S4.2, S4.3 and S4.5; written only with PASSKEY_ENABLED=1 or DORMANT_GUARD=1, never with both unset)

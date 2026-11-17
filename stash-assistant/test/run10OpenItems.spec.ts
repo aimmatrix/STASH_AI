@@ -332,7 +332,8 @@ describe('B2. "split £60 dinner with Jay tonight"', () => {
 });
 
 describe('A4 (harder case). the words first pointed at another payment', () => {
-  it('the late photo\'s read-back starts "Not the £4 coffee, then."', async () => {
+  // (Round 5, rig R4-T5 EDGE-10: the one line is now "Using the photo you just sent instead.")
+  it('the late photo\'s read-back starts "Using the photo you just sent instead."', async () => {
     on(); vi.stubEnv('PHOTO_WAIT_ENABLED', '1');
     const w = await world();
     await w.inText('spent £4 on coffee');
@@ -349,7 +350,7 @@ describe('A4 (harder case). the words first pointed at another payment', () => {
     w.timers.advance(9_000);
     await p;
     await settle();
-    expect(w.replies().at(-1)).toBe('Not the £4 coffee, then. Got your Tesco receipt, 3 items. Split £15.20 for Tesco: £7.60 each for you and Jay. Shall I save it?');
+    expect(w.replies().at(-1)).toBe('Using the photo you just sent instead. Got your Tesco receipt, 3 items. Split £15.20 for Tesco: £7.60 each for you and Jay. Shall I save it?');
   });
 });
 

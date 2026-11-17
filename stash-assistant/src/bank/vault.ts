@@ -71,6 +71,8 @@ export function createVault(env: Record<string, string | undefined>): Vault {
     open(stored, userId) {
       if (stored.startsWith(PLAIN)) {
         if (!plainOk) throw new VaultError('A plain bank credential cannot be read outside the simulator.');
+        // Hardening B10 (DAT-8): once a key is set, a plain value is never read (anyone who can write the database could plant one).
+        if (key) throw new VaultError('A plain bank credential cannot be read once a key is set.');
         return Buffer.from(stored.slice(PLAIN.length), 'base64url').toString('utf8');
       }
       if (!stored.startsWith(SEALED)) throw new VaultError('The stored bank credential is not in a known format.');

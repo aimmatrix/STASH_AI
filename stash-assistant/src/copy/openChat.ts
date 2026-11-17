@@ -1,0 +1,24 @@
+// Hardening A5 (LLM-1, LLM-5): fixed lines for texts open chat must not answer, and the fallback when the reply guard refuses a model
+// reply for a link, a phone number, a claim that something was done, or content that is not about money. Written here, never by a model.
+import { exampleMoney } from './format';
+
+/** Off money (a poem, a joke, a website) or a refused model reply: what Stash does, with one example. */
+export const MONEY_ONLY = 'I only help with money. Try "what can I spend today?"';
+
+/** "can u pay jay the 20" with send money on: the words that start it. `amount` is formatted ('£20'). */
+export const payVia = (name: string, amount?: string): string => {
+  const a = amount ?? exampleMoney('lunch');
+  return `To pay ${name}, say "send ${a} to ${name}".`;
+};
+
+/** The same with no name Stash could read. */
+export const paySomeone = (amount?: string): string => `To pay someone, say "send ${amount ?? exampleMoney('lunch')} to" and their name.`;
+
+/** Send money off: nothing can be paid from the chat. */
+export const CANT_PAY = "I can't send money for you. Your bank's app can do it in a minute.";
+
+/** "connect my other bank account for me" with multi-bank on, when the bank step did not read it. */
+export const ADD_BANK = 'To add another bank, say "add a bank".';
+
+/** "remind me to pay rent on friday": no feature sets that reminder. */
+export const CANT_REMIND = 'I can\'t set reminders for that. Try "what bills are coming up?"';

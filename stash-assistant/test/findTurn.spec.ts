@@ -245,8 +245,8 @@ describe('a find, end to end (SEARCH_ENABLED=1)', () => {
     expect(sent.map((m) => m.kind)).toEqual(['reply', 'reply']);
     expect(sent[0].text).toBe(lookingNow());
     const result = sent[1].text;
-    expect(result).toContain('Quest 1.7 Litre Electric Kettle: £14.99 at Kettle Shop, plus delivery');
-    expect(result).toContain('Swan 1.7L Kettle: £19.49 at Homeware, free delivery');
+    expect(result).toContain('Quest 1.7 Litre Electric Kettle: £14.99 at Kettle Shop (check this shop before paying), plus delivery');
+    expect(result).toContain('Swan 1.7L Kettle: £19.49 at Homeware (check this shop before paying), free delivery');
     expect(result).toContain(`(seen ${formatDayMonth(TODAY_REAL)})`);
     expect(result).toContain(KETTLE_URL);
     optionPricesInPages(result);
@@ -563,7 +563,7 @@ describe('flag off: today\'s replies, no fetch', () => {
       expect(findReply.some((m) => m.text === lookingNow())).toBe(false);
       const a = await w.text('can I afford a £20 kettle?');
       const snap = withCurrency('GBP', () => refresh(w.state(), w.deps.clock.now()));
-      expect(a.map((m) => m.text)).toEqual([withCurrency('GBP', () => afford.afford({ amount: 2000, label: 'kettle', remainingWeek: snap.day.remainingWeek, daysLeft: snap.day.daysLeftIncludingToday }))]);
+      expect(a.map((m) => m.text)).toEqual([withCurrency('GBP', () => afford.afford({ amount: 2000, label: 'kettle', remainingWeek: snap.day.remainingWeek, daysLeft: snap.day.daysLeftIncludingToday, leftToday: Math.max(0, snap.day.allowanceToday - snap.day.spentToday) }))]); // (hardening round 4: today's figure too)
       expect(await w.text('yes')).not.toContainEqual(expect.objectContaining({ text: lookingNow() }));
       expect(w.parallel.calls).toEqual([]);
       expect(w.state().asked ?? []).toEqual([]);

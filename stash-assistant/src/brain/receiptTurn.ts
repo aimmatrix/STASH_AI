@@ -54,7 +54,7 @@ import { readImage, type ReceiptRead } from '../media/read';
 import { formatShopKeyOf, mainShopKeyOf, shareableReceiptLabel, shopKeyOf, shopLabel, smallFormatOf, tidyLabel } from '../prices/book';
 import { BASKET_ANSWER_MAX } from '../engine/answers';
 import {
-  basketFromReceipt, basketWords, checkReceipt, keepBasket, loyaltySchemeOf, missingTaxGap, productLines, receiptDay, RECEIPT_LINK_DAYS,
+  basketFromReceipt, basketWords, checkReceipt, keepBasket, loyaltySchemeOf, missingTaxGap, productLines, receiptDay, receiptLegible, RECEIPT_LINK_DAYS,
   receiptShopShown, sameReceipt, UNNAMED_SHOP, type ProductLine,
 } from '../receipts/receipt';
 import { activeKnowledge, knowledgeOn, loyaltyOf, setLoyalty } from './knowledge';
@@ -367,6 +367,9 @@ async function receiptReply(state: UserState, r: ReceiptRead, c: ReceiptTurnCtx,
   const cap = { amountCapMinor: threshold('amount_cap', mine) };
   const check = checkReceipt(r, cap);
   // Question 132: a tax-shaped gap is asked about, the app's way; any other refusal is the one line, as before.
+  // Hardening C19 (rig T3 PHOTO-3): the model said the shop or the total was not clearly legible: nothing is offered or kept.
+  // Hardening round 4 (rig R3-T3 PHOTO-6): the rule-based legibility check (receipts/receipt.ts receiptLegible) comes first.
+  if (!receiptLegible(r)) { await c.say('reply', copy.RECEIPT_UNCLEAR); return; }
   const gap = check.ok ? null : missingTaxGap(r, cap);
   if (!check.ok && !gap) { await c.say('reply', copy.RECEIPT_NOT_RECONCILED_LINE); return; }
 
@@ -418,6 +421,8 @@ function keepReceipt(state: UserState, o: { fresh: Basket; lines: readonly Produ
   const shopKey = fresh.shopKey || null;
   const again = (state.baskets ?? []).find((b) => sameReceipt(b, fresh));
   if (again?.txnId) return { kind: 'reply', text: copy.receiptAlreadyHave({ shop }) };
+  // Hardening C19 (rig T5 EDGE-11): the same receipt sent while its "Add this…?" still waits is said once; the question stays open.
+  if (again && state.flow?.type === 'receipt_log' && state.flow.basketId === again.id) return { kind: 'reply', text: copy.receiptAlreadyHave({ shop }) };
   const basket = again ?? fresh;
   if (!again) {
     // Question 118 rework: a payment that names the format is found BEFORE the lines are shared, so they go to the format's key.

@@ -44,7 +44,7 @@ _Go over today_
 
 **12:00 Stash · over_alert**
 > Heads up: today's £42 is £15 over your £27 for today. No stress.
-> You've got £122 left for the week, about £24 a day from tomorrow.
+> You've got £121 left for the week, about £24 a day from tomorrow.
 
 _End of day_
 
@@ -92,7 +92,7 @@ _Ask a question_
 > can I afford a £60 jacket this week?
 
 **08:30 Stash · reply**
-> A £60 jacket would leave you *£25* for the rest of the week, about £5 a day.
+> A £60 jacket is more than the £17 you've got left today, but it fits this week: it would leave you *£25* for the rest of the week, about £5 a day.
 
 _Under-budget week, then Sunday 18:00_
 
@@ -103,7 +103,7 @@ _Under-budget week, then Sunday 18:00_
 
 **08:30 Stash · daily_reminder**
 > Morning Priya ☀️ Spotify £5.99 goes out today.
-> *£19 to spend today.* £79 left this week.
+> *£19 to spend today.* £78 left this week.
 
 **20:30 Stash · eod_rebalance**
 > Today: £7.60. Your new daily amount is *£23* for the next 3 days.
@@ -116,7 +116,7 @@ _Under-budget week, then Sunday 18:00_
 ## Sat 14 Nov 2026
 
 **08:30 Stash · daily_reminder**
-> Morning Priya ☀️ *£30 to spend today.* £62 left this week.
+> Morning Priya ☀️ *£30 to spend today.* £61 left this week.
 
 ## Sun 15 Nov 2026
 

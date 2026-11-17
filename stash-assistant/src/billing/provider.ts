@@ -40,6 +40,11 @@ export interface PaymentProvider {
   pauseCollection?(subscriptionId: string, resumesAt: Date | null): Promise<void>;
   /** Ends a pause set by pauseCollection, so the next payment is collected as normal. */
   resumeCollection?(subscriptionId: string): Promise<void>;
+  /**
+   * Hardening B9 (DAT-6): deletes the customer (their email and card details) at the provider, after "delete my data". Resolves when the
+   * provider has no such customer either. Optional: without it the caller logs the operator line.
+   */
+  deleteCustomer?(customerId: string): Promise<void>;
 }
 
 /** The full provider behind deps.billing, or undefined when there is none (no key) or it is not a full one. */
@@ -80,6 +85,29 @@ export async function cancelNow(deps: Pick<Deps, 'billing' | 'log'>, state: User
     return 'done';
   } catch (err) {
     deps.log?.(`billing needs a manual cancel: ${why}, subscription ${subscriptionId}, ${errorName(err)}${stripeWhy(err)}`);
+    return 'failed';
+  }
+}
+
+/**
+ * Hardening B9 (DAT-6): after "delete my data" (and the cancel), the person's customer at the provider (email, card) is deleted too. A
+ * made-up simulator customer is never asked about. FAIL-SAFE: a failure never stops the delete; ONE operator line names the customer id
+ * (the only handle left) so the owner can delete it by hand, never an email, a phone or the provider's own words.
+ */
+export async function deleteCustomerNow(deps: Pick<Deps, 'billing' | 'log'>, state: UserState): Promise<'none' | 'done' | 'failed'> {
+  const customerId = state.profile.subscription?.customerId;
+  if (!customerId || customerId.startsWith('cus_sim_')) return 'none';
+  const safe = /^[A-Za-z0-9_]{1,100}$/.test(customerId) ? customerId : 'unreadable';
+  const provider = paymentProvider(deps);
+  if (!provider?.deleteCustomer) {
+    deps.log?.(`billing needs a manual customer delete: customer ${safe}, payments not set up`);
+    return 'failed';
+  }
+  try {
+    await provider.deleteCustomer(customerId);
+    return 'done';
+  } catch (err) {
+    deps.log?.(`billing needs a manual customer delete: customer ${safe}, ${errorName(err)}${stripeWhy(err)}`);
     return 'failed';
   }
 }

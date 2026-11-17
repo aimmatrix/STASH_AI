@@ -5,9 +5,10 @@ import type { DayState, IsoDay, Pence, Txn, WeekPlan } from '../types';
 import { spendEffect } from './filters';
 
 /**
- * Discretionary spend (positive pence) on days from..to inclusive, net of refunds (REFUND_RULE). Day by day: each day's spending
- * adds and each day's refunds take off, but the running total never goes below £0, so a refund before any spending is not
- * carried forward and the answer for a day is the same whether it is read alone or inside a week. Empty range is 0.
+ * Discretionary spend (positive pence) on days from..to inclusive, net of refunds (REFUND_RULE). Every day's spending adds and every
+ * day's refunds take off; the total is never below £0. Hardening C4 (MON-2): a refund (a friend's split repayment included) that lands
+ * before any spending is carried forward inside the range (always one week, from its countFrom) and takes off what is spent later,
+ * instead of being lost on an empty day. Empty range is 0.
  */
 export function spentBetween(
   txns: Txn[], obligationTxnIds: ReadonlySet<string>, from: IsoDay, to: IsoDay,
@@ -20,8 +21,8 @@ export function spentBetween(
     if (effect !== 0) byDay.set(t.date, (byDay.get(t.date) ?? 0) + effect);
   }
   let total = 0;
-  for (const day of [...byDay.keys()].sort()) total = Math.max(0, total + (byDay.get(day) as number));
-  return total;
+  for (const effect of byDay.values()) total += effect;
+  return Math.max(0, total);
 }
 
 export function dayState(i: {

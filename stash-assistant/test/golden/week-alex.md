@@ -105,7 +105,7 @@ _Ask a question_
 > can I afford a £60 jacket this week?
 
 **08:30 Stash · reply**
-> A £60 jacket would leave you *£79* for the rest of the week, about £15 a day.
+> A £60 jacket is more than the £27 you've got left today, but it fits this week: it would leave you *£79* for the rest of the week, about £15 a day.
 
 _Under-budget week, then Sunday 18:00_
 
@@ -118,7 +118,7 @@ _Under-budget week, then Sunday 18:00_
 
 **08:30 Stash · daily_reminder**
 > Morning Alex ☀️ Energy £110 goes out tomorrow.
-> *£38 to spend today.* £116 left this week.
+> *£38 to spend today.* £115 left this week.
 
 **20:30 Stash · eod_rebalance**
 > Today: £15. Your new daily amount is *£50* for the next 2 days.

@@ -173,7 +173,7 @@ describe('readImage', () => {
       kind: 'receipt',
       receipt: {
         merchant: 'Tesco', currency: 'GBP', date: '2026-11-11', totalMinor: 1520, taxMinor: 0, serviceMinor: 0, discountMinor: 40,
-        loyaltyScheme: 'Clubcard',
+        loyaltyScheme: 'Clubcard', clear: true, // (hardening C19: the model's legibility word; absent reads as clear)
         lines: [
           { name: 'Semi Skimmed Milk 2.272L', qty: 1, unitMinor: 165, lineTotalMinor: 165, loyaltyDiscountMinor: 40 },
           { name: 'Bread', qty: 2, unitMinor: 140, lineTotalMinor: 280, loyaltyDiscountMinor: 0 },

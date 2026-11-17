@@ -77,7 +77,7 @@ _Morning_
 ## Wed 11 Nov 2026
 
 **08:30 Stash · daily_reminder**
-> Morning Jay ☀️ *£35 to spend today.* £176 left this week.
+> Morning Jay ☀️ *£35 to spend today.* £175 left this week.
 
 _Set a goal_
 
@@ -104,14 +104,14 @@ _Ask a question_
 > can I afford a £60 jacket this week?
 
 **08:30 Stash · reply**
-> A £60 jacket would leave you *£91* for the rest of the week, about £18 a day.
+> A £60 jacket is more than the £30 you've got left today, but it fits this week: it would leave you *£90* for the rest of the week, about £18 a day.
 
 _Under-budget week, then Sunday 18:00_
 
 ## Thu 12 Nov 2026
 
 **08:30 Stash · daily_reminder**
-> Morning Jay ☀️ *£34 to spend today.* £139 left this week.
+> Morning Jay ☀️ *£34 to spend today.* £138 left this week.
 >
 > Your Uber pay landed: £347, more than usual (about £258). I've left your week at *£222* so the extra stays with you.
 
@@ -123,7 +123,7 @@ _Under-budget week, then Sunday 18:00_
 ## Sat 14 Nov 2026
 
 **08:30 Stash · daily_reminder**
-> Morning Jay ☀️ *£54 to spend today.* £109 left this week.
+> Morning Jay ☀️ *£54 to spend today.* £108 left this week.
 
 ## Sun 15 Nov 2026
 

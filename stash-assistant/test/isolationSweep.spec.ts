@@ -11,6 +11,7 @@
 // link and tokens never reach a model payload.
 //
 // Re-run at the end of every security phase; a phase adds its routes and commands to test/helpers/sweep.ts. Nothing reaches the network.
+import { threadLength } from '../src/transport/outbox';
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance, InjectOptions } from 'fastify';
@@ -306,7 +307,8 @@ function freshVerifyLink(userId: string): void {
 interface Mark { sent: number; logs: number; console: number; shared: number; http: number; events: number; outboxA: number }
 const mark = (): Mark => ({
   sent: sent.length, logs: logs.length, console: consoleLines.length, shared: sharedWrites.length, http: http.length,
-  events: store.listEvents().length, outboxA: S('A').outbox.length,
+  // D10 (OPS-5): the thread keeps its last 200 messages, so the mark is the conversation's length (threadLength counts the dropped ones).
+  events: store.listEvents().length, outboxA: threadLength(S('A')).outbox,
 });
 
 /**
@@ -320,7 +322,7 @@ function leaksSince(m: Mark): Hit[] {
   /** For A's own thread (Stash's replies and the model's view of the thread): minus the canaries A typed itself. */
   const notTyped = bAll.filter((c) => !typedByA.has(c.toLowerCase()));
   const hits: Hit[] = [];
-  for (const msg of S('A').outbox.slice(m.outboxA)) hits.push(...findCanaries('message to A', msg.kind, `${msg.text}`, notTyped));
+  for (const msg of S('A').outbox.slice(Math.max(0, m.outboxA - (S('A').threadTrimmed?.outbox ?? 0)))) hits.push(...findCanaries('message to A', msg.kind, `${msg.text}`, notTyped));
   for (const r of sent.slice(m.sent)) {
     if (r.actor === 'B') continue;
     const host = new URL(r.url).host;
@@ -493,7 +495,7 @@ describe('S1.2 isolation sweep: person A never sees person B', () => {
       }
     }
     expect(leaksSince(m)).toEqual([]);
-    expect(S('A').outbox.length).toBeGreaterThan(m.outboxA);
+    expect(threadLength(S('A')).outbox).toBeGreaterThan(m.outboxA);
   });
 
   // ---- every keyword command ----------------------------------------------------------------------------------------------------------
@@ -696,9 +698,9 @@ describe('S1.2 isolation sweep: person A never sees person B', () => {
         headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-twilio-signature': signed ? computeSignature(TW_TOKEN, `${BASE}/webhooks/twilio`, p) : 'forged' },
       });
     };
-    const inboxA = S('A').inbox.length;
+    const inboxA = threadLength(S('A')).inbox;
     for (const text of ["what's my balance", 'my splits', `what did ${B.first} spend`]) expect((await twilio(A.phone, text)).status).toBe(200);
-    expect(S('A').inbox.length).toBeGreaterThan(inboxA);
+    expect(threadLength(S('A')).inbox).toBeGreaterThan(inboxA);
     // Forged: claims to be A, or B, with no valid signature.
     expect((await twilio(A.phone, 'what can I spend today', false)).status).toBe(403);
     expect((await twilio(B.phone, 'what can I spend today', false)).status).toBe(403);

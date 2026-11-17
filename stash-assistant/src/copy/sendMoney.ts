@@ -1,5 +1,6 @@
 // Words for "send £20 to Jay" (owner question 1; SEND_MONEY_ENABLED=1 only, brain/sendMoneyTurn.ts).
-// PRIVACY: no line holds a sort code or a full account number: an account shows as "ending 7729". The read-back names the holder as
+// PRIVACY: no line holds a full account number: an account shows as "ending 7729". Only a NEW payee's read-back (hardening B3, DAT-3) shows
+// the sort code too, to the person only (the thread keeps the short form). The read-back names the holder as
 // the person typed it so they can check it; that message goes to them only and the thread keeps it with the nickname instead
 // (brain/sendMoneyTurn.ts, transport/outbox.ts maskInThread). One '?' at most per message; short, plain, UK English.
 // Amounts arrive already written by the money helpers (money.ts formatExact).
@@ -17,10 +18,23 @@ export function askHolder(name: string): string {
  * when Stash is sure of it (bank/payeeBank.ts). `otherAccount`: a saved account was used without a choice, so the person is told how to
  * pay a different one of theirs instead.
  */
-export function readBack(d: { amount: string; who: string; last4: string; reason?: string; bank?: string; otherAccount?: boolean }): string {
+export function readBack(d: { amount: string; who: string; last4: string; reason?: string; bank?: string; otherAccount?: boolean; sortCode?: string; later?: { when: string; ending: string } }): string {
   const reason = d.reason ? ` for ${d.reason}` : '';
   const other = d.otherAccount ? '\nTo pay a different account, send me its details instead.' : '';
-  return `Send ${d.amount} to ${d.who} (${accountWords(d.last4, d.bank)})${reason}? Reply YES and I'll send you a link to approve it in your bank.${other}`;
+  // Hardening B3 (DAT-3): a new payee (sortCode given) shows the sort code and says the name is only the one the person gave.
+  const account = d.sortCode ? `${d.bank ? `${d.bank}, ` : ''}sort code ${sortCodeWords(d.sortCode)}, account ending ${d.last4}` : accountWords(d.last4, d.bank);
+  const unchecked = d.sortCode ? " That's the name you gave me; I can't check it with their bank." : '';
+  // SEND_LATER_ENABLED=1: a booked payment says when ("tomorrow at 11am") and that the link comes then (copy/sendLater.ts laterEnding).
+  if (d.later) return `Send ${d.amount} to ${d.who} (${account})${reason} ${d.later.when}?${unchecked} ${d.later.ending}${other}`;
+  return `Send ${d.amount} to ${d.who} (${account})${reason}?${unchecked} Reply YES and I'll send you a link to approve it in your bank.${other}`;
+}
+
+/** "404784" as "40-47-84". */
+export const sortCodeWords = (six: string): string => six.replace(/^(\d{2})(\d{2})(\d{2})$/, '$1-$2-$3');
+
+/** Hardening B3: a sort code that cannot be a UK one (the same digit six times). */
+export function badSortCode(six: string): string {
+  return `${sortCodeWords(six)} isn't a real UK sort code: no bank uses one digit six times. Check it and send the details again.`;
 }
 
 /** "Chase account ending 1234", or "account ending 1234" when the bank is not sure. */
@@ -32,9 +46,27 @@ export function accountWords(last4: string, bank?: string): string {
 export interface AccountLine { last4: string; bank?: string }
 
 /** Two or more saved accounts under the name: which one. One '?' only. */
-export function whichAccount(name: string, accounts: AccountLine[]): string {
+export function whichAccount(name: string, accounts: AccountLine[], o: { removing?: boolean } = {}): string {
   const lines = accounts.map((a, i) => `${i + 1}. ${cap(accountWords(a.last4, a.bank))}`);
-  return `Which ${name}? Reply with a number:\n${lines.join('\n')}\nOr send me new details to pay a different account.`;
+  return `Which ${name}? Reply with a number:\n${lines.join('\n')}${o.removing ? '' : '\nOr send me new details to pay a different account.'}`;
+}
+
+// Hardening B2 (DAT-2): removing a saved person to pay ("remove Jay", "forget Jay", "delete payee Jay"). `who` is the holder's name to the
+// person, the nickname in the thread (brain/sendMoneyTurn.ts askRemove).
+export function removeAsk(who: string, last4: string, bank?: string): string {
+  return `Remove ${who} (${accountWords(last4, bank)}) from the people you can pay? Reply YES.`;
+}
+
+export function payeeRemoved(name: string, last4: string): string {
+  return `Done. ${name} (account ending ${last4}) is no longer someone you can pay.`;
+}
+
+export function payeeKept(name: string): string {
+  return `OK, I've kept ${name}.`;
+}
+
+export function noSuchPayee(name: string): string {
+  return `You haven't saved anyone called ${name} to pay. Say "my payees" to see who you can pay.`;
 }
 
 export function pickAgain(n: number): string {
@@ -51,8 +83,21 @@ export const NO_PAYEES = 'You haven\'t saved anyone to pay yet. Try "send £20 t
 
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
+/** Hardening B5 (UX-13): the second line of the approval message. */
+export const NOTHING_UNTIL_APPROVED = 'Nothing is sent until you approve it there.';
+
 export function approve(amount: string, name: string, url: string): string {
-  return `Tap to approve the ${amount} to ${name} in your bank: ${url}`;
+  return `Tap to approve the ${amount} to ${name} in your bank: ${url}\n${NOTHING_UNTIL_APPROVED}`;
+}
+
+/** Hardening B5 (UX-7): a near-yes ("ok", "sure") at the read-back: asked once for a plain YES, the amount and payee stated again. */
+export function plainYes(amount: string, who: string, last4: string): string {
+  return `To send it I need a plain YES. Reply YES to send ${amount} to ${who} (account ending ${last4}), or CANCEL.`;
+}
+
+/** Hardening B5 (UX-7): a second answer that was not YES ends the read-back. */
+export function cancelledReadAsNo(amount: string, name: string): string {
+  return `OK, nothing sent. Say "send ${amount} to ${name}" to start again.`;
 }
 
 /** What the thread keeps in place of the approval link (it is the person's own one-time link, never a model's business). */
@@ -62,6 +107,19 @@ export function sent(amount: string, name: string): string {
   return `Sent: ${amount} to ${name}.`;
 }
 
+/** Hardening B7 (DAT-9): Plaid's INITIATED: the bank accepted it, and it can still fail, so never "Sent". */
+export function accepted(amount: string, name: string): string {
+  return `Your bank has accepted the ${amount} to ${name} and is sending it.`;
+}
+
+/** Hardening B7 (OPS-11): the same request reached its YES again (a turn put back after a failure): never a second payment. */
+export function alreadyTried(amount: string, name: string): string {
+  return `I've already tried to set up that ${amount} to ${name}, so I won't make a second one. Check your bank app, or say "send ${amount} to ${name}" to start again.`;
+}
+
+/** Hardening B7: a status message for a payment whose payee was removed since (or cannot be read). */
+export const SOMEONE = 'your payee';
+
 export function notSent(name: string): string {
   return `That payment to ${name} didn't go through. Nothing was sent.`;
 }
@@ -69,6 +127,23 @@ export function notSent(name: string): string {
 /** The checking window ended with no answer from the bank either way: never "sent", never "nothing was sent". */
 export function notSeen(amount: string, name: string): string {
   return `I haven't seen the ${amount} to ${name} go through yet. Your bank app will show it if it does.`;
+}
+
+/**
+ * 17 Nov fix: several payments ended unseen at once (a restart picks every pending one up on the same tick): ONE message, never the same
+ * line once per payment. The same amount to the same payee is counted ("2 of £1 to Jay").
+ */
+export function notSeenMany(items: { amount: string; name: string }[]): string {
+  if (items.length === 1) return notSeen(items[0].amount, items[0].name);
+  const groups = new Map<string, number>();
+  for (const it of items) { const k = `${it.amount} to ${it.name}`; groups.set(k, (groups.get(k) ?? 0) + 1); }
+  const parts = [...groups].map(([k, n]) => (n > 1 ? `${n} of ${k}` : k));
+  return `I haven't seen ${items.length} payments go through yet: ${andList(parts)}. Your bank app will show them if they do.`;
+}
+
+/** Hardening B6 (UX-12): a shop, brand, bill or category named as the payee. */
+export function notAPerson(name: string, amount: string): string {
+  return `${name} isn't someone I can pay. If you spent ${amount} there, say "spent ${amount} at ${name}".`;
 }
 
 export const NEEDS_BANK = 'Sending money needs a linked UK bank first.';
@@ -82,11 +157,47 @@ export function overMax(max: string): string {
   return `I can only send up to ${max} at a time.`;
 }
 
+/** Hardening B4 (DAT-12): the count is over a rolling 24 hours, not a calendar day. */
 export function dailyCap(n: number): string {
-  return `That's ${n} payments today, the most I can send in a day. Try again tomorrow.`;
+  return `That's ${n} payments in the last 24 hours, the most I can send. Try again later.`;
+}
+
+/** Hardening B4 (DAT-4): the total over a rolling 24 hours. `left` is what may still go now ("£0" when none). */
+export function dayTotalCap(max: string, left: string): string {
+  if (/^\D*0(?:\.00)?$/.test(left)) return `You've sent ${max} in the last 24 hours, the most I can send. Try again later.`;
+  return `That would take you past ${max} in 24 hours, the most I can send. You can send up to ${left} more for now.`;
+}
+
+/** Hardening B4 (DAT-1, DAT-4): a payee saved under 24 hours ago (or being saved now). */
+export function newPayeeCap(max: string): string {
+  return `For someone new, the most I can send in their first 24 hours is ${max} in total. Try a smaller amount.`;
 }
 
 export const CANCELLED = 'OK, nothing sent.';
+
+// Hardening B1 (DAT-1, DAT-7): the new-payee notice and the NOT ME rule (brain/sendMoneyTurn.ts notMeSendTurn), whatever PASSKEY_ENABLED
+// is. The notice ends with copy/security.ts NOTICE_NOT_YOU's words, so lock/notMe.ts recentNotice still sees it.
+
+/** The last line of the reply that goes out when a new person to pay is saved (the approval link, or "couldn't set up"). */
+export function newPayeeNotice(name: string): string {
+  return `I've saved ${name} as someone you can pay. Not you? Reply NOT ME.`;
+}
+
+const andList = (names: string[]): string => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+
+/** NOT ME removed the people to pay saved in the last 12 hours (by the name the person uses). */
+export function notMeRemoved(names: string[]): string {
+  return `Done. I've removed ${names.length ? andList(names) : 'the person you just saved'} from the people you can pay.`;
+}
+
+/** NOT ME with no one new to remove, but a read-back waiting for its YES: that is dropped. */
+export const NOT_ME_FLOW_ONLY = "Done. I've cancelled the payment waiting for your YES. Nothing was sent.";
+/** NOT ME with nothing recent to remove (send money on). */
+export const NOT_ME_NOTHING = 'There\'s nothing new to undo: no one has been saved to pay in the last 12 hours. To see who you can pay, say "my payees".';
+/** NOT ME with send money off: nothing NOT ME can undo exists. */
+export const NOT_ME_NOTHING_GENERAL = "There's nothing recent on your Stash to undo. Say HELP to see what I can do.";
+/** A payment link already sent cannot be pulled back; the money still moves only with the person's approval at their bank. */
+export const PENDING_NOTHING_MOVES = "I can't pull the link back, but nothing leaves your account unless you approve it in your bank. Just don't tap it.";
 export const COULD_NOT = "I couldn't set up that payment just now. Nothing was sent.";
 export const GAVE_UP = "I'll leave it for now. Nothing was sent.";
 

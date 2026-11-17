@@ -167,8 +167,20 @@ describe('S2.2 review round 1: a real spend is never dropped', () => {
   });
 });
 
-describe('S2.2 SECRET_GUARD_ENABLED unset: the base behaviour', () => {
-  for (const flag of [null, '0', 'true', ' 1']) {
+// Hardening C23: the guard is ON by default; only '0' turns it off (was: off unless exactly '1').
+describe('C23: SECRET_GUARD_ENABLED unset or anything but 0: the guard is on', () => {
+  for (const flag of [null, '', 'true', ' 1', '1']) {
+    it(`flag ${String(flag)}: the fixed line, and the inbox keeps the placeholder`, async () => {
+      const w = await world(flag);
+      const out = await w.say('my pin is 4821');
+      expect(out.map((m) => m.text)).toContain(SECRET_REPLY);
+      expect(w.s().inbox[w.s().inbox.length - 1].text).not.toContain('4821');
+    });
+  }
+});
+
+describe('S2.2 SECRET_GUARD_ENABLED=0: the base behaviour', () => {
+  for (const flag of ['0', ' 0 ']) {
     it(`flag ${String(flag)}: no fixed line, the inbox keeps the message as before`, async () => {
       const w = await world(flag);
       const out = await w.say('my pin is 4821');

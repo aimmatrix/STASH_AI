@@ -233,7 +233,7 @@ describe('122: "forget everything" asks first and acts only on an exact yes', ()
     const text = out[0].text;
     expect(text).toBe(
       'This will forget what I remember (University student, Has a Clubcard, Shops at Tesco), your 2 saved baskets (Tesco and Lidl) and '
-      + `your bank details ending 4821 for splits. ${FORGET_ALL_ASK_END}`,
+      + `your pay-back details ending 4821 for splits. ${FORGET_ALL_ASK_END}`,
     );
     expect(checkMessage(text, out[0].kind)).toEqual([]);
     // PRIVACY: never the whole account number, the sort code or the account name.

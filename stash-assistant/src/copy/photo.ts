@@ -31,3 +31,6 @@ export function withPhotoNote(text: string, why: PhotoNote = 'unread'): string {
   if (why === 'no_model') return asks ? `${PHOTO_NO_MODEL_NOTE}\n${text}` : `${text}\n${PHOTO_NO_MODEL_NOTE}`;
   return asks ? `${PHOTO_NOT_READ_NOTE_PLAIN}\n${text}` : `${text}\n${PHOTO_NOT_READ_NOTE}`;
 }
+
+/** Hardening round 5 (rig R4-T5 EDGE-10): a waiting split read-back of an older receipt or payment is replaced by the photo just sent. */
+export const PHOTO_INSTEAD = 'Using the photo you just sent instead.';

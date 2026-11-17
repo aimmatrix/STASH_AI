@@ -72,6 +72,18 @@ export function linkNudge(): string {
   return 'Tap the link above to connect your bank. If it has stopped working, reply LINK and I\'ll send a new one.';
 }
 
+/** Hardening C9 (UX-2): "help" at the link step. One line, the next step in it. */
+export const LINK_HELP = 'Stash reads your bank payments to work out what you can spend each day. Tap the link above to connect your bank, or reply STOP to leave.';
+
+/** Hardening C9 (UX-2): "is this safe?" at the link step. Only what is true of the link: the person approves it at their bank, and can leave. */
+export const LINK_SAFE = "You approve the link in your own bank. Stash reads your payments, and no money moves without your approval at your bank. Text STOP any time to leave.";
+
+/** Hardening C9 (UX-2): reading the bank is taking longer than READING_SLOW_MS. */
+export const READING_SLOW = "This is taking longer than usual. I'll text you as soon as it's done.";
+
+/** Hardening C9 (UX-3): the sign-up goal question, offered again after a text that was not a goal. */
+export const GOAL_STILL = 'Still want to set a goal? Reply with something like "£400 for a holiday", or SKIP.';
+
 export function readingNudge(): string {
   return "I'm still reading your transactions. It won't be long.";
 }
@@ -151,6 +163,11 @@ export function samePaymentAsk(i: { amount: string; what: string }): string {
   return `Is that the ${i.amount} ${i.what} from your bank?`;
 }
 
+/** Hardening C3 (MON-3): the bank's payment is close to the typed amount but not the same: "Is the £4.20 Pret payment your £4 coffee?" */
+export function samePaymentNearAsk(i: { bankAmount: string; what: string; typed: string; label?: string }): string {
+  return `Is the ${i.bankAmount} ${i.what} payment your ${i.typed}${i.label ? ` ${i.label}` : ' spend'}?`;
+}
+
 export function samePaymentYes(): string {
   return "Got it, I'll count it once.";
 }
@@ -194,6 +211,8 @@ export function monthlyOf(o: Obligation): Pence {
 }
 
 export interface DigestFigures {
+  /** Hardening C9: the week's figure, shown before the goal question. Absent or 0: no line. */
+  weekly?: Pence;
   out: Pence;
   in: Pence;
   top: { category: string; amount: Pence }[];
@@ -247,6 +266,8 @@ export function digest(f: DigestFigures): string {
   lines.push(f.subs > 0
     ? `• ${plural(f.subs, 'subscription', 'subscriptions')}, about ${money(f.subsMonthly)} a month`
     : "• No subscriptions that I can see");
+  // Hardening C9 (UX-4): the first figure they want comes with the digest, before the goal question (never behind it).
+  if (f.weekly !== undefined && f.weekly > 0) lines.push(`• You can spend about ${bold(money(f.weekly))} this week`);
   lines.push('', `Is there something you're saving for? Tell me like "${sym()}${sym() === '₦' ? '200,000' : '400'} for a holiday by March", or reply skip.`);
   return lines.join('\n');
 }

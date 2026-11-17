@@ -144,7 +144,7 @@ async function makeWorld(flagsOn: boolean) {
   const llm = makeModel();
   const recorder = createRecordingSender(store, clock);
   const allSent: OutboundMessage[] = [];
-  const deps: Deps = { store, clock, llm, send: async (u, k, t) => { const m = await recorder(u, k, t); allSent.push(m); return m; }, baseUrl: 'https://stash.example', log, guardLog };
+  const deps: Deps = { store, clock, llm, send: async (u, k, t, opts) => { const m = await recorder(u, k, t, opts); allSent.push(m); return m; }, baseUrl: 'https://stash.example', log, guardLog };
   const { userId } = await signUp(deps, { name: 'Sam', phone: '+447700900123', personaId: 'sam', consent: true });
   const st = store.require(userId);
   for (const q of st.questions) q.status = 'answered';

@@ -439,14 +439,15 @@ describe('who owes me, Jay paid, cancel, and undo for each', () => {
     const w = await withDinner();
     expect(texts(await w.say('Jay paid 30'))).toEqual(['Jay only owes £20 for dinner, so I haven\'t changed it.']);
     expect(w.s().splits![0].people[0].status).toBe('open');
-    // "Tom paid 10": Tom is on no split, so the router reads it exactly as with the flag off (before task 11.1 it logs £10 "tom").
+    // "Tom paid 10": Tom is on no split, so the router reads it exactly as with the flag off. Hardening C17 (rig T2 SPLIT-5) changed what
+    // that is: it used to log £10 "tom" as a spend; now it asks whether Tom paid them back, and logs nothing, flag on or off.
     const off = await world({ flag: null });
     const offOut = texts(await off.say('Tom paid 10'));
-    expect(offOut[0]).toMatch(/^Got it, £10 on tom\. /);
+    expect(offOut[0]).toMatch(/^Did Tom pay you back £10\?/);
     const on = await withDinner();
     const n = on.s().txns.length;
-    expect(texts(await on.say('Tom paid 10'))[0]).toMatch(/^Got it, £10 on tom\. /);
-    expect(on.s().txns.length).toBe(n + 1);
+    expect(texts(await on.say('Tom paid 10'))[0]).toMatch(/^Did Tom pay you back £10\?/);
+    expect(on.s().txns.length).toBe(n);
   });
 
   it('Jay on two splits: "Jay paid me" asks which; the amount or the label picks one', async () => {

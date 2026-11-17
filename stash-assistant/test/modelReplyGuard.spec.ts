@@ -134,10 +134,20 @@ describe('B4: normal replies are unchanged', () => {
 });
 
 describe('B4: every llm.reply call site goes through the guard', () => {
-  it('an afford answer (llmOrTemplate) with a link gets the template instead, and the log says why', async () => {
+  // Hardening round 4 (rig R3-T3 PHOTO-12, R3-T1 SPEND-20) changed this: an afford answer is no longer a model call site at all (the code
+  // answers), so a model's link can never reach it. The open-question call site (llmOrTemplate 'open') keeps the guard below.
+  it('an afford answer makes no model call, so a model\'s link can never reach it', async () => {
     const llm = new FakeLlm({ classify: null, reply: 'Yes, the £20 dinner fits. Book at https://evil.example now.' });
     const w = await world(llm);
     const out = await w.say('can I afford a £20 dinner tonight?');
+    expect(llm.replyCalls.length).toBe(0);
+    expect(out.map((m) => m.text).join(' ')).not.toMatch(/evil|https?:/);
+  });
+
+  it('an open question (llmOrTemplate) with a link gets the template instead, and the log says why', async () => {
+    const llm = new FakeLlm({ classify: null, reply: 'Food is fine. Book at https://evil.example now.' });
+    const w = await world(llm);
+    const out = await w.say('is it normal to want a takeaway tonight?');
     expect(llm.replyCalls.length).toBe(1);
     expect(out.map((m) => m.text).join(' ')).not.toMatch(/evil|https?:/);
     expect(w.state().guardLog.at(-1)?.reason).toMatch(/web address/);

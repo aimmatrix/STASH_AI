@@ -2,6 +2,7 @@
 // it injects transactions, moves the clock or sends a text as the user, and the normal
 // engine, brain and scheduler produce whatever follows. Nothing here writes Stash's
 // words. When a scenario does not apply it throws one plain sentence for the panel.
+import { threadLength } from '../transport/outbox';
 import type { Deps, IsoDay, TimeZone, Obligation, Pence, Persona, QuestionKind, ScenarioId, Snapshot, Txn, UserState } from '../types';
 import { refresh } from '../brain/context';
 import { afterNewTxns } from '../brain/events';
@@ -108,10 +109,11 @@ const SAFE_ANSWER: Record<QuestionKind, string> = {
 
 export async function runScenario(deps: Deps, userId: string, id: ScenarioId): Promise<string | void> {
   if (id === 'new_subscription' || id === 'price_rise' || id === 'mystery_money') {
-    const sentBefore = deps.store.get(userId)?.outbox.length ?? 0;
+    const was = deps.store.get(userId);
+    const sentBefore = was ? threadLength(was).outbox : 0; // hardening D10: trimmed messages counted
     await runScenarioInner(deps, userId, id);
     const after = deps.store.get(userId);
-    if (after && after.outbox.length === sentBefore) {
+    if (after && threadLength(after).outbox === sentBefore) {
       if (after.questions.some((q) => q.status === 'asked')) return 'Added. Stash will ask about it once the question it already asked is answered (or after a day).';
       if (after.profile.paused) return 'Added. Stash is paused, so it stays quiet.';
       return 'Added. Stash will ask about it with its next message (one question a day, never in quiet hours).';

@@ -1,0 +1,14 @@
+{
+  // Hardening R6 (OPS-16): the server precompiled for the Docker image (npm run build -> dist/). The type check (tsconfig.json) is
+  // unchanged; this only emits src/ as plain JavaScript, kept in the same folder layout so paths taken from import.meta.url still work.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "outDir": "dist",
+    "rootDir": "src",
+    "sourceMap": false,
+    "declaration": false,
+    "removeComments": true
+  },
+  "include": ["src/**/*.ts"]
+}

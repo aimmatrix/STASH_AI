@@ -63,6 +63,9 @@ export function forgotten(n: number): string {
   return n > 0 ? `Done, forgotten.` : `I don't have that saved.`;
 }
 
+/** Hardening round 6 X item 3: "forget everything" with nothing saved (the live reply "Forgotten. What about your money?" was a model's). */
+export const NOTHING_TO_FORGET = `There's nothing saved to forget.`;
+
 /** A bare "forget it": never mind, nothing was removed. */
 export function neverMind(): string {
   return `No problem, I've left everything as it is.`;

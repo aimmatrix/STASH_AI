@@ -23,9 +23,10 @@ import { errorName } from '../log';
 import { cleanToken } from '../brain/identity';
 import { createRateLimiter } from './rateLimit';
 import { splitPageHeaders } from './pageHeaders';
+import { sendDeadLink } from './deadLink';
 import { securityCounters } from './securityCounters';
 import { findSplitByToken, markClaimed, personByRef } from '../split/token';
-import { buildSplitView, renderSplitBusy, renderSplitGone, renderSplitList, renderSplitPerson, renderSplitRefused } from '../split/page';
+import { buildSplitView, renderSplitBusy, renderSplitList, renderSplitPerson, renderSplitRefused } from '../split/page';
 
 const MINUTE = 60 * 1000;
 /** Request-page hits (views and taps together) from one address. A person opening the page and tapping "I've paid" uses about four. */
@@ -36,9 +37,8 @@ export const SPLIT_ASSETS = ['split.js', 'split.css'];
 /**
  * Every /s/ response carries these, the generic page included. Security run S5.3: the set comes from the shared helper
  * (server/pageHeaders.ts splitPageHeaders), unchanged from the split page's own: our own script and styles only, nothing may frame it,
- * and Referrer-Policy 'same-origin' (never sends the token to a pay app or another site, and keeps same-origin form navigation intact:
- * no-referrer makes browsers send Origin: null on POST, which the cross-origin check below must reject, the real "I've paid" form
- * included). Strict-Transport-Security is added per server when its public address is https (sendHeaders below).
+ * and Referrer-Policy no-referrer (hardening round 3: the token never leaves in a Referer; the "I've paid" POST then says Origin: null, and
+ * the check below takes that only with Sec-Fetch-Site: same-origin). Strict-Transport-Security is added per server when its public address is https (sendHeaders below).
  */
 export const SPLIT_HEADERS: Record<string, string> = {
   'Content-Type': 'text/html; charset=utf-8',
@@ -90,7 +90,7 @@ export function registerSplitRoutes(app: FastifyInstance, o: SplitRoutesOptions)
   const headers: Record<string, string> = { 'Content-Type': 'text/html; charset=utf-8', ...splitPageHeaders(o.baseUrl) };
   const gone = (reply: FastifyReply, ip: string) => {
     securityCounters().deadToken(ip); // S5.4: counted in memory per address, never logged with the address or the token
-    return send(reply, 404, renderSplitGone(), headers);
+    return sendDeadLink(reply, o.baseUrl); // hardening D2: the one dead-link page every token route shares
   };
 
   /** The live split and the one person (when a ref is given), or nothing. */
@@ -127,10 +127,12 @@ export function registerSplitRoutes(app: FastifyInstance, o: SplitRoutesOptions)
     // Same-origin only: a browser says where a form came from. No header at all is allowed (the token in the body is the real check).
     const origin = req.headers.origin;
     const site = req.headers['sec-fetch-site'];
-    // 'null' (a sandboxed or privacy-redirected form) is not our origin either, so it is refused.
-    const crossOrigin = typeof origin === 'string' && origin !== '' && origin !== ownOrigin && origin !== linkOrigin;
+    // Hardening round 3: the page is no-referrer now, so the real "I've paid" form says Origin: null. 'null' is taken only when the browser
+    // also says the form was on this site (Sec-Fetch-Site: same-origin); a sandboxed or other-site form with 'null' is still refused.
+    const nullOrigin = origin === 'null';
+    const crossOrigin = typeof origin === 'string' && origin !== '' && !nullOrigin && origin !== ownOrigin && origin !== linkOrigin;
     const crossSite = typeof site === 'string' && site !== 'same-origin' && site !== 'none';
-    if (crossOrigin || crossSite) {
+    if (crossOrigin || crossSite || (nullOrigin && site !== 'same-origin')) {
       return send(reply, 403, renderSplitRefused(), headers);
     }
     const hit = lookup(req.params.token, req.params.ref);

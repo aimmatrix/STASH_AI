@@ -42,7 +42,7 @@ import {
   AUTO_BLOCK_DAYS, AUTO_UNDO_DAYS, autoBlocked, autoCategories, autoChangeAllowed, smallPlanChange,
 } from '../engine/planSuggest';
 import { addDays, localMinutes, toLocalIsoDay } from '../clock';
-import { parseCorrection } from './rules';
+import { normaliseText, parseCorrection } from './rules';
 import { timeZoneFor } from '../bank/countries';
 import { recordAsk, settleAsk, shouldAsk } from './knowledge';
 import { checkMessage } from '../copy/format';
@@ -298,7 +298,7 @@ async function statusTurn(state: UserState, read: Extract<PlanSentence, { kind: 
   // No plan saved, or this week has no figure to scale it to: the text is routed exactly as before (FAIL-SAFE: no new reply to an old
   // sentence without a plan).
   const plan = weekPlanOf(state, ctx.snap);
-  if (!plan) return false;
+  if (!plan) return noPlanStatus(read, ctx);
   const asked = read.category;
   const category = asked === EVERYTHING_ELSE ? EVERYTHING_ELSE : planCategoryOf(plan, asked as Category);
   const byCategory = spentThisWeek(plan, ctx.snap);
@@ -307,9 +307,31 @@ async function statusTurn(state: UserState, read: Extract<PlanSentence, { kind: 
   const own = category === asked;
   const askedName = own ? undefined : (asked as string);
   const spare = category === EVERYTHING_ELSE ? spareThisWeek(plan, byCategory, ctx.snap.day.remainingWeek) : 0;
+  // Hardening round 5 (rig R4-T3, food figure): the plan said "£107 for food" and "how's food" said £91: this is a part week (joined
+  // mid-week), so its target is scaled. The full week's figure is said beside it, in the same line.
+  const saved = ctx.snap.plan.prorated ? reviewPlanOf(state) : undefined;
+  const fullWeek = saved ? limitOf(saved, category) : undefined;
   await ctx.say('reply', planCopy.categoryStatus({
     category, spent, limit, ...(askedName ? { asked: askedName } : {}), ...(spare > 0 ? { spare } : {}),
+    ...(fullWeek !== undefined && fullWeek > limit ? { fullWeek } : {}),
   }));
+  return true;
+}
+
+/**
+ * Hardening round 4 (rig R3-T3 PLAN-3): "how's food" with no budget by category in use. Answered from the records for THIS week (the
+ * model said "Food's £196 this month so far"): the week so far, then the same days last week as a second line when there was any.
+ * "everything else" has no meaning without a plan, so it is routed as before.
+ */
+async function noPlanStatus(read: Extract<PlanSentence, { kind: 'status' }>, ctx: PlanTurnCtx): Promise<boolean> {
+  const category = read.category;
+  if (category === EVERYTHING_ELSE) return false;
+  const { snap } = ctx;
+  const only = { targets: [{ category, weeklyMinor: 0 }] } as unknown as Pick<CategoryPlan, 'targets'>;
+  const bills = obligationTxnIds(snap.analysis);
+  const spent = spentByPlanCategory(only, snap.analysis.txns, bills, snap.plan.countFrom, snap.today, snap.analysis.rules).get(category) ?? 0;
+  const before = spentByPlanCategory(only, snap.analysis.txns, bills, addDays(snap.plan.countFrom, -7), addDays(snap.today, -7), snap.analysis.rules).get(category) ?? 0;
+  await ctx.say('reply', planCopy.categoryWeekNoPlan({ category, spent, ...(before > 0 ? { lastWeek: before } : {}) }));
   return true;
 }
 
@@ -817,4 +839,20 @@ export async function planAutoTurn(state: UserState, raw: string, ctx: PlanTurnC
   state.planAuto = { ...state.planAuto, last: { ...last, undone: true }, blockedUntil };
   await ctx.say('reply', planCopy.autoUndone(last.categories));
   return true;
+}
+
+/**
+ * Hardening round 3 (rig T3 BANK-4): "remove the gym budget". There is no way to remove one budget from the chat, and a menu of guesses
+ * was the reply. Now one plain line: no such budget (and the ones there are, or how to make some), or that one budget cannot be removed
+ * on its own yet. Nothing changes. Null for any other text.
+ */
+export function budgetRemoveReply(state: UserState, raw: string, env: Env = process.env): string | null {
+  const m = /^(?:please |can you |could you )?(?:remove|delete|cancel|drop|get rid of|scrap|stop|turn off) (?:the |my |our |that )?([a-z][a-z &'-]{0,24}?) budget$/.exec(normaliseText(raw).replace(/[.!]+$/, '').trim());
+  if (!m) return null;
+  const asked = m[1].trim();
+  const plan = planOn(env) ? state.categoryPlan : undefined;
+  const targets = plan?.targets.map((t) => t.category) ?? [];
+  const hit = targets.find((c) => c.toLowerCase() === asked);
+  if (hit) return planCopy.budgetCannotRemove(hit);
+  return planCopy.noSuchBudget(asked, targets, planOn(env));
 }

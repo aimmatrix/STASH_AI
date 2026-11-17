@@ -28,6 +28,9 @@ import { splitMeaning } from '../src/brain/guard';
 import { formatMoney, moneyMentions, parseMoney } from '../src/money';
 import * as copy from '../src/copy/messages';
 import * as affordCopy from '../src/copy/afford';
+import { TIMED_OUT } from '../src/copy/interrupt';
+// Hardening C7 (UX-1): a bare "yes" or number after Stash's question has timed out now says so; a plain "no" is still just noted.
+const lateLine = (text: string): string => (text === 'no' ? 'Okay. Text "help" any time to see what I can do.' : TIMED_OUT);
 import type { CurrencyCode, Deps, OutboundMessage } from '../src/types';
 
 const START = '2026-11-09T10:00:00Z'; // a Monday
@@ -700,7 +703,10 @@ describe('8.6 rework round 1: a model\'s log never picks a day or one of two fig
   ])('%s: the model\'s figure goes on yesterday, never today', async (text, amount) => {
     const w = await world('GBP', { llm: firstFigure() });
     w.clock.set(WED);
-    await w.say(text);
+    // Hardening A4 (LLM-10): a log only the model read is asked about first; nothing is saved before the yes.
+    expect((await w.say(text))[0].text).toMatch(/^Log £[\d.]+.*\? Reply yes or no\.$/);
+    expect(cash(w)).toHaveLength(0);
+    await w.say('yes');
     expect(cash(w)).toEqual([expect.objectContaining({ amount: -amount, date: '2026-11-10' })]);
   });
   it.each([['lunch 8.99 on monday'], ['lunch 8.99 and coffee 3.50'], ['spent 12 on lunch and 5 on coffee'], ['8.99 yesterday and 3.50 today']])(
@@ -1000,7 +1006,7 @@ describe('"1", "2", "yes" and "no" only answer a question that is open and recen
     w.clock.advanceMinutes(OPEN_QUESTION_MS / 60_000 + 1);
     const out = await w.say('1');
     expect(out).toHaveLength(1);
-    expect(out[0].text).toBe('Okay. Text "help" any time to see what I can do.');
+    expect(out[0].text).toBe(TIMED_OUT);
     const after = w.store.require(w.userId);
     expect(after.questions.find((x) => x.id === q.id)?.status).toBe('asked');
     expect(after.rules).toEqual(w.state.rules);
@@ -1022,7 +1028,7 @@ describe('"1", "2", "yes" and "no" only answer a question that is open and recen
     w.clock.advanceMinutes(24 * 60);
     for (const text of ['yes', 'no', '2', '3']) {
       const out = await w.say(text);
-      expect(out.map((m) => m.text), text).toEqual(['Okay. Text "help" any time to see what I can do.']);
+      expect(out.map((m) => m.text), text).toEqual([text === 'yes' ? lateLine(text) : lateLine('no')]); // (once said, it is not a question any more)
     }
     expect(w.store.require(w.userId).questions.some((q) => q.status === 'answered')).toBe(false);
   });
@@ -1045,7 +1051,7 @@ describe('"1", "2", "yes" and "no" only answer a question that is open and recen
     const before = w.state.txns.length;
     for (const text of ['1', '2', 'yes', 'no']) {
       const out = await w.say(text);
-      expect(out.map((m) => m.text), text).toEqual(['Okay. Text "help" any time to see what I can do.']);
+      expect(out.map((m) => m.text), text).toEqual([text === '1' ? lateLine(text) : lateLine('no')]); // (once said, it is not a question any more)
     }
     expect(w.store.require(w.userId).txns).toHaveLength(before);
   });
@@ -1057,7 +1063,7 @@ describe('"1", "2", "yes" and "no" only answer a question that is open and recen
     expect(w.state.flow?.type).toBe('clarify');
     w.clock.advanceMinutes(OPEN_QUESTION_MS / 60_000 + 1);
     const out = await w.say('1');
-    expect(out[0].text).toBe('Okay. Text "help" any time to see what I can do.');
+    expect(out[0].text).toBe(TIMED_OUT);
     expect(w.store.require(w.userId).flow).toBeUndefined();
     expect(w.store.require(w.userId).txns).toHaveLength(before);
   });
@@ -1074,7 +1080,7 @@ describe('"1", "2", "yes" and "no" only answer a question that is open and recen
     await stale.say('save £400 for a holiday by march');
     expect(stale.state.flow).toMatchObject({ type: 'goal', awaiting: 'confirm' });
     stale.clock.advanceMinutes(OPEN_QUESTION_MS / 60_000 + 1);
-    expect((await stale.say('yes'))[0].text).toBe('Okay. Text "help" any time to see what I can do.');
+    expect((await stale.say('yes'))[0].text).toBe(TIMED_OUT);
     expect(stale.store.require(stale.userId).goals).toHaveLength(0);
 
     const fresh = await world();
@@ -1134,9 +1140,10 @@ describe('with no model, text the rules cannot read gets a useful short reply', 
     expect(w.store.require(w.userId).txns).toHaveLength(before);
   });
 
-  it('with a model that finds nothing, the menu is still the fallback (a model can help; no model cannot)', async () => {
+  // Hardening C10 (UX-10): was "the menu is still the fallback"; gibberish no longer gets a menu of unrelated guesses.
+  it('with a model that finds nothing, gibberish gets the one not-sure line, not a menu', async () => {
     const w = await world('GBP', { llm: new FakeLlm({ classify: null }) });
-    expect((await w.say('asdfgh'))[0].text).toContain('Did you mean');
+    expect((await w.say('asdfgh'))[0].text).toMatch(/^I'm not sure what you mean/);
   });
 
   it('a model is never asked about a sentence the rules know is not a spend, and its figure is not logged', async () => {
@@ -1225,7 +1232,7 @@ describe('the shortfall question: bills and goals come to more than the money St
       const s = await signUpSam();
       s.clock.advanceMinutes(OPEN_QUESTION_MS / 60_000 + 1);
       const out = await s.say('1');
-      expect(out[0].text).toBe('Okay. Text "help" any time to see what I can do.');
+      expect(out[0].text).toBe(TIMED_OUT);
       expect(s.state().flow).toBeUndefined();
     } finally {
       spy.mockRestore();
@@ -1395,7 +1402,7 @@ describe('"can I afford it?": every figure goes to the guard with what it is', (
     expect(llm.replyCalls).toHaveLength(0);
     expect(w.store.require(w.userId).guardLog).toEqual([]);
     expect(out).toHaveLength(1);
-    expect(out[0].text).toBe(affordCopy.afford({ amount: 6000, label: 'jacket', remainingWeek: remaining, daysLeft: snap.day.daysLeftIncludingToday }));
+    expect(out[0].text).toBe(affordCopy.afford({ amount: 6000, label: 'jacket', remainingWeek: remaining, daysLeft: snap.day.daysLeftIncludingToday, leftToday: Math.max(0, snap.day.allowanceToday - snap.day.spentToday) }));
     // The plain line names what is LEFT (£10) as left, and says the £60 is more than that: never a yes, never the £60 or the £50 over as "left".
     expect(out[0].text).toBe(`That's more than the ${formatMoney(remaining)} you've got left this week. It's your call. Next week starts fresh on Monday.`);
     expect(out[0].text).not.toMatch(/\byes\b|can afford|£60 left|£50 left/i);
@@ -1403,15 +1410,17 @@ describe('"can I afford it?": every figure goes to the guard with what it is', (
     expect(splitMeaning("£60 doesn't fit")).toEqual({ figure: '£60', meaning: "£60 doesn't fit" });
   });
 
-  it('a jacket that fits is tagged "fits", and what is left "left"', async () => {
+  // Hardening round 4 (rig R3-T3 PHOTO-12, R3-T1 SPEND-20) changed this: a jacket that fits is no longer handed to the model at all ("Yes,
+  // it fits." with no figure was the model's). The code says it, with the figures; nothing is tagged because nothing is asked.
+  it('a jacket that fits is answered by the code with its figures; the model is never asked', async () => {
     const llm = new FakeLlm({ reply: 'Yes, it fits.' });
     const w = await world('GBP', { llm });
-    await w.say('can I afford a £60 jacket this week?');
-    const meanings = llm.replyCalls[0].ctx.figureMeanings ?? [];
-    expect(meanings).toContain('£60 fits');
-    expect(meanings.some((m) => m.endsWith(' left'))).toBe(true);
+    const out = await w.say('can I afford a £60 jacket this week?');
+    expect(llm.replyCalls).toHaveLength(0);
+    expect(out[0].text).not.toBe('Yes, it fits.');
+    expect(out[0].text).toMatch(/£60 jacket .*left today.*\*£[\d,]+\* for the rest of the week/);
     const ctx = buildChatContext(w.store.require(w.userId), refresh(w.store.require(w.userId), w.clock.now()));
-    expect(ctx.figureMeanings).not.toContain('£60 fits'); // only a question about it tags it
+    expect(ctx.figureMeanings).not.toContain('£60 fits');
   });
 });
 

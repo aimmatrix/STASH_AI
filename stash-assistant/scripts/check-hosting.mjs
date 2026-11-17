@@ -9,7 +9,8 @@ const name = `stash-hosting-check-${process.pid}`;
 const volume = `${name}-data`;
 const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const key = randomBytes(32).toString('hex');
-const base = ['--user', '0', '-e', `STORE_KEY=${key}`, '-e', 'PORT=8080', '-e', 'WAITLIST_MODE=1', '-e', 'PUBLIC_BASE_URL=https://stash.example.test'];
+const healthSecret = 'check-hosting-health-secret';
+const base = ['--user', '0', '-e', `STORE_KEY=${key}`, '-e', 'PORT=8080', '-e', 'WAITLIST_MODE=1', '-e', 'PUBLIC_BASE_URL=https://stash.example.test', '-e', `HEALTH_SECRET=${healthSecret}`];
 
 function refused(env, pattern) {
   let output = '';
@@ -20,7 +21,7 @@ function refused(env, pattern) {
 async function health() {
   for (let i = 0; i < 50; i++) {
     try {
-      return JSON.parse(docker('exec', name, 'node', '-e', "fetch('http://127.0.0.1:8080/api/health').then(r=>r.text()).then(t=>process.stdout.write(t)).catch(()=>process.exit(1))"));
+      return JSON.parse(docker('exec', name, 'node', '-e', "fetch('http://127.0.0.1:8080/api/health',{headers:{'x-health-secret':process.env.HEALTH_SECRET}}).then(r=>r.text()).then(t=>process.stdout.write(t)).catch(()=>process.exit(1))"));
     } catch { await new Promise((resolve) => setTimeout(resolve, 100)); }
   }
   throw new Error('Container did not become healthy');

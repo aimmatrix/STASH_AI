@@ -49,3 +49,8 @@ export function balanceNotYet(): string {
 export function balanceNoBank(): string {
   return "I can't see a balance without a linked bank. Once it's linked, ask me again.";
 }
+
+/** Hardening C5 (MON-4): the day's or week's figure was lowered to the money in their current accounts. */
+export function balanceCapLine(cap: number): string {
+  return `Your current accounts have ${formatExact(cap)}, so I've kept to that.`;
+}

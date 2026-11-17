@@ -1,0 +1,59 @@
+# Stash Assistant (stash-assistant/): type-check and the full test suite on every push and pull request that touches it, plus the
+# tests once more in a time zone far from UTC (Pacific/Auckland), so a test or a date sum that only works in UTC is caught.
+# Hardening D9 (review finding OPS-15). Nothing here deploys anything.
+name: assistant
+
+on:
+  push:
+    paths:
+      - 'stash-assistant/**'
+      - '.github/workflows/assistant.yml'
+  pull_request:
+    paths:
+      - 'stash-assistant/**'
+      - '.github/workflows/assistant.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: assistant-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: stash-assistant
+
+jobs:
+  test:
+    name: typecheck and tests (UTC)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: stash-assistant/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+        env:
+          TZ: UTC
+
+  test-far-time-zone:
+    name: tests (Pacific/Auckland)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: stash-assistant/package-lock.json
+      - run: npm ci
+      - run: npm test
+        env:
+          TZ: Pacific/Auckland

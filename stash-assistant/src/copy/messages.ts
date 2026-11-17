@@ -4,7 +4,7 @@ import type { DayState, Goal, GoalProposal, IsoDay, Pence, Question, WeekPlan, W
 import { ceilToPound, floorToPound, threshold } from '../money';
 import { formatDayMonth } from '../clock';
 import {
-  LIMITS, billAmount, bold, displayName, dueWhen, money, optionLines, shortWeekday,
+  LIMITS, billAmount, bold, displayName, dueWhen, money, moneyLeft, optionLines, shortWeekday,
   singleQuestionMark, weekChange, day as fmtDay,
 } from './format';
 import { todayLine } from './replies';
@@ -161,7 +161,7 @@ export function overAlert(i: { day: DayState; tomorrow: { amount: Pence; days: n
   }
   const over = Math.max(0, d.spentToday - d.allowanceToday);
   const first = `Heads up: today's ${money(d.spentToday)} is ${money(over)} over your ${money(d.allowanceToday)} for today. No stress.`;
-  const left = `You've got ${money(Math.max(0, d.remainingWeek))} left for the week`;
+  const left = `You've got ${moneyLeft(Math.max(0, d.remainingWeek))} left for the week`;
   if (i.tomorrow && i.tomorrow.amount > 0) {
     const per = i.tomorrow.days === 1 ? `about ${money(i.tomorrow.amount)} tomorrow` : `about ${money(i.tomorrow.amount)} a day from tomorrow`;
     return `${first}\n${left}, ${per}.${tail}`;
@@ -180,7 +180,7 @@ export function eodRebalance(i: {
     return `${today} That's all of this week's amount. Next week starts fresh on Monday.`;
   }
   if (!i.tomorrow || i.tomorrow.days <= 0) {
-    return `${today} That's your week done, with ${bold(money(i.remainingWeek))} left.`;
+    return `${today} That's your week done, with ${bold(moneyLeft(i.remainingWeek))} left.`;
   }
   const span = i.tomorrow.days === 1 ? 'for tomorrow' : `for the next ${i.tomorrow.days} days`;
   return `${today} Your new daily amount is ${bold(money(i.tomorrow.amount))} ${span}.`;
@@ -265,22 +265,33 @@ export function weeklyReview(r: WeekReview, limit: number = LIMITS.weekly_review
 // Goals
 // ---------------------------------------------------------------------------
 
-export function goalConfirm(p: GoalProposal): string {
+/** Hardening C2 (MON-8): the goal leaves nothing of the week to spend. */
+export function goalTakesWholeWeek(p: GoalProposal): boolean {
+  return p.budgetBefore > 0 && p.budgetAfter <= 0;
+}
+
+/** `signUp`: a goal named while linking, where the budget message that follows explains a £0 week, so it may still be started. */
+export function goalConfirm(p: GoalProposal, o: { signUp?: boolean } = {}): string {
   const change = `Your week goes from ${money(p.budgetBefore)} to ${money(p.budgetAfter)}.`;
   const already = p.saved > 0 ? ` You've already got ${money(p.saved)}.` : '';
   const named = `${p.name}: `; // say which goal, so "£500 by 1 Jun" isn't a mystery in a busy chat
   let first: string;
   if (p.suggested || !p.targetDate) {
-    const weeks = p.weeks === 1 ? 'about 1 week' : `about ${p.weeks} weeks`;
+    // Hardening C2 (MON-7): over two years is said in years ("about 16 years", never "about 814 weeks").
+    const weeks = p.weeks > 104 ? `about ${Math.round(p.weeks / 52)} years` : p.weeks === 1 ? 'about 1 week' : `about ${p.weeks} weeks`;
     first = `${named}${money(p.target)} at ${bold(`${money(p.weeklyContribution)} a week`)} takes ${weeks}. ${change}${already}`;
   } else {
     first = `${named}${money(p.target)} by ${formatDayMonth(p.targetDate)} is ${bold(`${money(p.weeklyContribution)} a week`)}. ${change}${already}`;
   }
+  // Hardening C2 (MON-8): a goal that takes the whole weekly amount is never offered as "Yes, start it".
+  const start = goalTakesWholeWeek(p) && !o.signUp ? '' : '1 Yes, start it\n';
   if (p.tooTight && p.laterDate && p.laterWeekly !== undefined) {
     const later = formatDayMonth(p.laterDate);
-    return `${first}\nThat leaves less than half what you usually spend. ${later} at ${money(p.laterWeekly)} a week is easier.\n`
-      + `1 Yes, start it\n2 Use ${later} instead\n3 Cancel`;
+    const lead = start ? 'That leaves less than half what you usually spend.' : 'That takes your whole weekly amount.';
+    return `${first}\n${lead} ${later} at ${money(p.laterWeekly)} a week is easier.\n`
+      + `${start}2 Use ${later} instead\n3 Cancel`;
   }
+  if (!start) return `${first}\nThat takes your whole weekly amount.\n2 Make it smaller\n3 Cancel`;
   const tight = p.tooTight ? '\nThat leaves less than half what you usually spend.' : '';
   return `${first}${tight}\n1 Yes, start it\n2 Make it smaller\n3 Cancel`;
 }

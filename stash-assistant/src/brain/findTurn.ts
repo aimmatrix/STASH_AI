@@ -44,7 +44,6 @@ import { globalLeft, personLeft, searchKey, searchPaused } from '../search/quota
 import { FIND_CHECKED_NOTE_HOURS, checkedOffer, findOptions, keptFind, offerSeenDay, type FindResult } from '../search/service';
 import type { KeptFindOption } from '../store/finds';
 import { WRAPPED_REPLY_MAX, affiliateOn, wrapFindReply } from '../search/affiliate';
-import { clearThreadMask, maskInThread } from '../transport/outbox';
 import * as copy from '../copy/find';
 import { LIMITS } from '../copy/format';
 import { refresh } from './context';
@@ -307,8 +306,11 @@ export async function findTurn(state: UserState, raw: string, ctx: FindCtx): Pro
   }
 
   const market = findMarket(state, env);
-  const reading = readFindSentence(raw, { names: ownNames(state), ...market });
+  // "my limit is £80", "under £50", "£30 to £50" just after a find: the same item again with that limit (live test, 17 Nov 2026).
+  const followed = followUpFind(state, raw, ctx.now);
+  const reading = readFindSentence(followed ?? raw, { names: ownNames(state), ...market });
   if (!reading) return false;
+  rememberFind(state, followed ?? raw, reading, ctx.now);
   if (reading.kind === 'blocked') { await ctx.say('reply', copy.findBlocked()); return true; }
   const wide = homeCountryOn(env);
   // HOME_COUNTRY_ENABLED=1: a place Stash cannot search yet gets its one line before anything else about the sentence. No fetch.
@@ -322,6 +324,52 @@ export async function findTurn(state: UserState, raw: string, ctx: FindCtx): Pro
   // SEND_CAP_TO_SEARCH, task 15.2).
   await runFind(state, reading.request, ctx, env, true);
   return true;
+}
+
+/** How long after a find a limit on its own ("my limit is £80") still refines it. */
+export const FIND_FOLLOW_MS = 30 * 60 * 1000;
+
+const AMT_FOLLOW = String.raw`[£₦$€]\s?\d[\d,]*(?:\.\d{1,2})?(?:\s?k)?`;
+/** "my limit is £80", "budget £80", "max £80", "£80 max", "£80 tops", "no more than £80": the most, inclusive. */
+const FOLLOW_MAX_RE = new RegExp(String.raw`^(?:(?:my|the|our|a)\s+)?(?:(?:price\s+)?limit|budget|max(?:imum)?|top\s+price)(?:\s+(?:is|of|would\s+be|will\s+be|=|:))?\s*(?:about\s+|around\s+)?(${AMT_FOLLOW})(?:\s+(?:max|tops))?$|^(?:max(?:imum)?|no\s+more\s+than|at\s+most|up\s*to)\s+(${AMT_FOLLOW})$|^(${AMT_FOLLOW})\s+(?:max|tops|or\s+less|or\s+under|limit|budget)$`, 'i');
+/** "under £50", "below £50", "less than £50", "around £50", "£30 to £50", "between £30 and £50": read as typed. */
+const FOLLOW_AS_TYPED_RE = new RegExp(String.raw`^(?:(?:under|below|less\s+than|cheaper\s+than|around|about|roughly)\s+${AMT_FOLLOW}|(?:between\s+)?${AMT_FOLLOW}\s*(?:-|–|to|and)\s*${AMT_FOLLOW})$`, 'i');
+const FOLLOW_BARE_RE = new RegExp(String.raw`^(${AMT_FOLLOW})$`, 'i');
+
+/**
+ * The find sentence a limit on its own stands for, just after a find (state.findFollow, within FIND_FOLLOW_MS): "find <item> up to £80".
+ * A bare "£80" only when Stash asked for the limit. Null: not a limit on its own, or no find to refine. Pure.
+ */
+export function followUpFind(state: UserState, raw: string, now: Date): string | null {
+  const f = state.findFollow;
+  if (!f) return null;
+  const at = Date.parse(f.at);
+  if (!Number.isFinite(at) || now.getTime() - at > FIND_FOLLOW_MS || now.getTime() < at) return null;
+  const t = String(raw ?? '').replace(/[’‘`]/g, "'").replace(/\s+/g, ' ').trim().replace(/[\s?.!]+$/, '').replace(/^(?:ok(?:ay)?|so|and|well|hmm|actually|sorry)[,!.]?\s+/i, '');
+  const max = FOLLOW_MAX_RE.exec(t);
+  if (max) return `find ${f.phrase} up to ${(max[1] ?? max[2] ?? max[3]).replace(/\s+/g, '')}`;
+  if (FOLLOW_AS_TYPED_RE.test(t)) return `find ${f.phrase} ${t}`;
+  const bare = FOLLOW_BARE_RE.exec(t);
+  if (bare && f.askedLimit) return `find ${f.phrase} up to ${bare[1].replace(/\s+/g, '')}`;
+  return null;
+}
+
+/** Amount phrases taken out of a find's words before they are kept: the kept words are the item only. */
+const KEPT_AMOUNT_RE = /\b(?:under|below|less than|cheaper than|up to|upto|around|about|roughly|within|max(?:imum)?|no more than|at most|between|for|budget(?: of| is)?)?\s*[£₦$€]\s?\d[\d,]*(?:\.\d+)?(?:\s?k)?(?:\s*(?:-|–|to|and)\s*[£₦$€]?\s?\d[\d,]*(?:\.\d+)?(?:\s?k)?)?/gi;
+
+/**
+ * Keeps the item words of a find just read (state.findFollow), or clears them when the text was not a search Stash could refine. The
+ * person's own and their contacts' first names are taken out (as before any search); a blocked item is never kept.
+ */
+function rememberFind(state: UserState, text: string, reading: FindReading, now: Date): void {
+  if (reading.kind === 'blocked' || (reading.kind === 'skip' && reading.reason !== 'unclear_amount' && reading.reason !== 'foreign_currency')) {
+    delete state.findFollow;
+    return;
+  }
+  const phrase = findPhrase(text);
+  const item = phrase ? withoutNames(phrase, ownNames(state)).replace(KEPT_AMOUNT_RE, ' ').replace(/\s+/g, ' ').replace(/[\s,:-]+$/, '').trim() : '';
+  if (!item) { delete state.findFollow; return; }
+  state.findFollow = { phrase: item, at: now.toISOString(), ...(reading.kind === 'skip' ? { askedLimit: true } : {}) };
 }
 
 /** Searches still running, so a test (or a clean shutdown) can wait for their second reply. */
@@ -494,13 +542,8 @@ async function sendWithAffiliate(
     await deps.send(userId, 'reply', text);
     return;
   }
-  maskInThread(userId, out.sent, out.kept);
-  let sent;
-  try {
-    sent = await deps.send(userId, 'reply', out.sent);
-  } finally {
-    clearThreadMask(userId);
-  }
+  // Round 6 X item 8 (review DAT-11): the raw links are kept in the thread by a mask that travels with this message.
+  const sent = await deps.send(userId, 'reply', out.sent, { threadMask: { full: out.sent, kept: out.kept } });
   if (!out.disclosed || sent?.delivery?.status === 'stopped') return;
   const now = deps.store.get(userId);
   if (!now) return;

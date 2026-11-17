@@ -134,11 +134,17 @@ describe('the flag', () => {
     const on = await world();
     const outOn: string[][] = [];
     for (const t of texts) outOn.push((await on.say(t)).map((m) => m.text));
-    // Run 8, question 175 (changes a default under the flag): the first category sentence ("what's left for going out") is answered
-    // exactly as before, plus the one offer as its last line. Asked once: every later reply is byte-identical.
-    const expected = outOff.map((x) => [...x]);
-    expected[0][0] = `${outOff[0][0]}\n\n${planCopy.planOffer()}`;
-    expect(outOn).toEqual(expected);
+    // Run 8, question 175 (changes a default under the flag): the first category sentence ("what's left for going out") carries the one
+    // offer as its last line. Hardening round 4 (rig R3-T3 PLAN-3) changed the rest of this: a category sentence with no plan is
+    // answered for this week from the records ("£24 on food so far this week."), never the model's month. Every other reply is
+    // byte-identical.
+    const category = [0, 6, 7, 9];
+    for (const [i, out] of outOn.entries()) {
+      if (!category.includes(i)) { expect(out, texts[i]).toEqual(outOff[i]); continue; }
+      expect(out, texts[i]).toHaveLength(1);
+      expect(out[0], texts[i]).toMatch(/^£[\d,.]+ on (?:entertainment|food|transport) so far this week\./);
+      expect(out[0].endsWith(planCopy.planOffer()), texts[i]).toBe(i === 0);
+    }
     expect(on.s().txns).toEqual(off.s().txns);
   });
 });
@@ -353,7 +359,10 @@ describe('not enough history, no history, over', () => {
     const w = await world();
     // A goal that takes most of the week: the usual spending no longer fits even after trims.
     await w.say('save £5000 for a car by 1 Jan');
+    // (Hardening C2: a goal taking the whole week is no longer started by a yes; "2" takes the later date the proposal offers, which
+    // still leaves the week too tight for the usual spending.)
     await w.say('yes');
+    if (w.s().goals.length === 0) await w.say('2');
     const engine = enginePlan(w);
     expect(engine.plan.status).toBe('over');
     const out = await w.say('build my budget from my spending');
@@ -597,7 +606,7 @@ describe('the runway hook (task 13.2) through the router', () => {
     const spentBefore = w.snap().day.spentToday;
     const out = await w.say("I've got £120 until the 15th");
     clean(out);
-    expect(out[0].text).toBe("That's about £24 a day until Sun 15 Nov (5 days). Your weekly budget stays as it is.");
+    expect(out[0].text).toBe("That's about £24 a day until Sun 15 Nov (5 days). Your weekly amount stays as it is.");
     expect(txnCount(w)).toBe(n);
     expect(w.snap().day.spentToday).toBe(spentBefore);
     expect(w.s().flow).toBeUndefined();
@@ -606,9 +615,9 @@ describe('the runway hook (task 13.2) through the router', () => {
   it('flag on: a bare "£120 until Friday" / "£150 till the 15th" is a runway, not a £120 spend', async () => {
     const w = await world();
     const n = txnCount(w);
-    expect((await w.say('£120 until Friday'))[0].text).toBe("That's about £40 a day until Fri 13 Nov (3 days). Your weekly budget stays as it is.");
-    expect((await w.say('£150 till the 15th'))[0].text).toBe("That's about £30 a day until Sun 15 Nov (5 days). Your weekly budget stays as it is.");
-    expect((await w.say('only £60 until tomorrow'))[0].text).toBe("That's about £30 a day until Thu 12 Nov (2 days). Your weekly budget stays as it is.");
+    expect((await w.say('£120 until Friday'))[0].text).toBe("That's about £40 a day until Fri 13 Nov (3 days). Your weekly amount stays as it is.");
+    expect((await w.say('£150 till the 15th'))[0].text).toBe("That's about £30 a day until Sun 15 Nov (5 days). Your weekly amount stays as it is.");
+    expect((await w.say('only £60 until tomorrow'))[0].text).toBe("That's about £30 a day until Thu 12 Nov (2 days). Your weekly amount stays as it is.");
     expect(txnCount(w)).toBe(n);
   });
 
@@ -660,12 +669,17 @@ describe('the runway hook (task 13.2) through the router', () => {
     }
   });
 
-  it('an open flow still gets first go: a goal being set up reads the sentence, not the runway', async () => {
+  // Hardening round 4 (item 1) changed this: an open flow takes only a plain answer to what it asked. "I've got £120 until the 15th" is
+  // not an answer to "How much do you want to save?": it gets the runway answer, the goal is never given £120, and it is offered again.
+  it('an open goal never takes the runway sentence as its amount: the runway answers, the goal waits and is offered again', async () => {
     const w = await world();
     await w.say('I want to save for a holiday');
     expect(w.s().flow?.type).toBe('goal');
     const out = await w.say("I've got £120 until the 15th");
-    for (const m of out) expect(m.text).not.toMatch(/a day until/);
+    expect(out[0].text).toMatch(/a day until/);
+    expect(out.at(-1)!.text).toBe('Still setting up the Holiday goal: how much? Or reply CANCEL.');
+    expect(w.s().flow).toMatchObject({ type: 'goal', awaiting: 'target', draft: { name: 'Holiday' } });
+    expect((w.s().flow as { draft: { target?: number } }).draft.target).toBeUndefined();
   });
 });
 
@@ -780,15 +794,18 @@ describe('finding 2: a week whose figure is not the plan\'s scales every target 
 
     await w.say('spent £20 on groceries');
     const status = (await w.say("how's food"))[0].text;
-    expect(status).toBe(gbp(() => planCopy.categoryStatus({ category: 'Food', spent: 2000, limit: food })));
-    expect(status).not.toContain('£52');
+    // (Round 5, rig R4-T3 food figure: a part week also says the full week's target, £52, in the same line.)
+    expect(status).toBe(gbp(() => planCopy.categoryStatus({ category: 'Food', spent: 2000, limit: food, fullWeek: 5200 })));
+    expect(status).toMatch(/\(a part week\), £52 in a full week/);
+    expect(status.replace('£52 in a full week', '')).not.toContain('£52');
 
     const ee = (await w.say("how's everything else"))[0].text;
     expect(ee).not.toContain('£84');
     const after = w.snap();
     const spare = spareThisWeek(week, engineSpent(w, week), after.day.remainingWeek);
     expect(spare).toBeLessThanOrEqual(week.spareMinor ?? 0);
-    expect(ee).toBe(gbp(() => planCopy.categoryStatus({ category: EVERYTHING_ELSE, spent: 0, limit: limitOf(week, EVERYTHING_ELSE), ...(spare > 0 ? { spare } : {}) })));
+    // (Round 5: the part week's full-week figure, everything else's own £36, is said beside it.)
+    expect(ee).toBe(gbp(() => planCopy.categoryStatus({ category: EVERYTHING_ELSE, spent: 0, limit: limitOf(week, EVERYTHING_ELSE), ...(spare > 0 ? { spare } : {}), fullWeek: limitOf(saved, EVERYTHING_ELSE) })));
 
     const sent = await afterNewTxns(w.deps, w.userId, [{ id: 'bank_p1', date: WED, amount: -9000, description: 'TESCO STORES 3317', type: 'card', category: 'Food' }]);
     expect(sent[0].kind).toBe('over_alert');

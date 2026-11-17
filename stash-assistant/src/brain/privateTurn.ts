@@ -1,4 +1,4 @@
-// Security run S4.4, in the chat: private mode. PASSKEY_ENABLED=1 only: unset, privateTurn returns false before reading anything.
+// Security run S4.4, in the chat: private mode. PASSKEY_ENABLED=1 only: unset, privateTurn reads only its two commands (one fixed line).
 //
 //   the next text after a hidden-form message  -> the held message, released as a reply (never a second proactive message): the open
 //                                                parts as they would have gone, a locked part as one link line (lock/privateMode.ts).
@@ -18,6 +18,7 @@ import { settlePayeeHold } from '../split/payback';
 import { notMeTurn } from './lockTurn';
 import { normaliseText } from './rules';
 import * as copy from '../copy/security';
+import { PRIVATE_MODE_NOT_YET } from '../copy/privacy';
 
 type Env = Record<string, string | undefined>;
 
@@ -33,7 +34,13 @@ export interface PrivateTurnCtx {
 }
 
 export async function privateTurn(state: UserState, raw: string, c: PrivateTurnCtx, env: Env = process.env): Promise<boolean> {
-  if (!passkeyOn(env)) return false;
+  // Hardening round 3 (rig T5 SEC-5): with the switch off, "private mode on" was answered by a model ("Private mode's on now"), a claim
+  // that was not true. The two commands now get one fixed line; nothing else is read.
+  if (!passkeyOn(env)) {
+    const t0 = normaliseText(String(raw ?? '')).replace(/[.!]+$/, '');
+    if (ON_RE.test(t0) || OFF_RE.test(t0)) { await c.say('reply', PRIVATE_MODE_NOT_YET); return true; }
+    return false;
+  }
   settlePayeeHold(state, c.now, env); // as lockTurn does: the chat and the split pages agree even when this turn ends here
   pruneVerifyLinks(state, c.now); // a dead link (and any answer sealed in it) leaves the record at the next text, not only at the next link
   // P4 audit: NOT ME first (it only cancels: lock/notMe.ts). Before the release, so it neither ends the release's own fresh links nor

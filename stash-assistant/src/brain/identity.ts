@@ -39,6 +39,11 @@ export const PAY_TOKEN_TTL_MS = 14 * DAY;
 /** A text that carries a pay or re-link link always has at least this much life left on it: a nearly-expired token is replaced when the text is made. */
 export const PAY_TOKEN_MIN_LIFE_MS = 7 * DAY;
 export const RELINK_MIN_LIFE_MS = DAY;
+/**
+ * Hardening D1 (SRV-1): the billing-portal link (/billing/<token>) works this long after it was made, and once. A day, not 15 minutes
+ * (owner, 17 Nov: least friction): a past-due note opened later the same day still works; single use keeps a forwarded copy dead.
+ */
+export const BILLING_TOKEN_TTL_MS = DAY;
 
 /** Milliseconds since the token was issued, or null when the time is missing or unreadable (= treat as expired). */
 function ageMs(issuedAt: IsoTime | undefined, now: Date): number | null {

@@ -10,7 +10,7 @@ import { createStore, newUserState } from '../src/store/store';
 import { ADMIN_ENV, asAdmin } from './support/admin';
 import { createSender, hasHeld, imessageStatus } from '../src/transport';
 import {
-  createPacer, createSeenIds, imessageAllowList, imessageStartHref, loopConfig, parseLoopWebhook, sendIMessage, verifyLoopWebhook,
+  createPacer, imessageAllowList, imessageStartHref, loopConfig, parseLoopWebhook, sendIMessage, verifyLoopWebhook,
 } from '../src/transport/loopmessage';
 import { recordInbound } from '../src/transport/outbox';
 import type { Store, UserView } from '../src/types';
@@ -85,14 +85,11 @@ describe('loopmessage client', () => {
     expect(parseLoopWebhook(null).type).toBe('ignore');
   });
 
-  it('remembers webhook ids so retries count once', () => {
-    const seen = createSeenIds(2);
-    expect(seen.first('a')).toBe(true);
-    expect(seen.first('a')).toBe(false);
-    expect(seen.first(undefined)).toBe(true);
-    seen.first('b');
-    seen.first('c'); // 'a' drops out
-    expect(seen.first('a')).toBe(true);
+  // Hardening R6 (review OPS section c): the in-memory dedupe createSeenIds had no production caller (the server uses the persisted
+  // server/replayGuard.ts, tested in its own spec) and was removed with its test.
+  it('the transport keeps no in-memory dedupe of its own (retries are counted once by server/replayGuard.ts)', async () => {
+    const mod = await import('../src/transport/loopmessage');
+    expect('createSeenIds' in mod).toBe(false);
   });
 
   it('spaces paced jobs at least the gap apart', async () => {
@@ -248,7 +245,8 @@ describe('POST /webhooks/loopmessage', () => {
 
   it('passes an allow-listed text to the brain as iMessage, once per webhook id', async () => {
     const s = await server();
-    const body = { event: 'message_inbound', contact: ALLOWED, text: 'how much today?', webhook_id: 'w1' };
+    // D2 (SRV-2): a real LoopMessage text always carries a message_id; one without is refused (separate test in hardenD2.spec.ts).
+    const body = { event: 'message_inbound', contact: ALLOWED, text: 'how much today?', webhook_id: 'w1', message_id: 'm1' };
     expect((await hook(s.app, body)).json()).toEqual({ ok: true });
     await hook(s.app, body); // LoopMessage retry
     expect(s.inbound).toEqual([{ phone: ALLOWED, text: 'how much today?', channel: 'imessage' }]);

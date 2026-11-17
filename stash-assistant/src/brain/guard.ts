@@ -615,6 +615,97 @@ function affordClaims(text: string): { pos: boolean; neg: boolean; negAnywhere: 
   return out;
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Hardening A5 (LLM-1, LLM-5): what a model reply may never carry, whatever its figures. Each reason starts "unsafe:" so the router can
+// tell these refusals from a figure the checker could not place (router.ts openAnswer sends copy/openChat.ts MONEY_ONLY for them).
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+/** A link or a web address ("https://", "www.", "visit tails.com", "Monzo.co.uk"). */
+const LINK = /\bhttps?:\/\/|\bwww\.|\b[\p{L}\p{N}][\p{L}\p{N}-]*(?:\.[\p{L}\p{N}-]+)*\.(?:com|co|uk|net|org|io|app|ai|me|info|biz|shop|store|online|site|xyz|dev|ly|gg|tv|ng|ca|us|eu|link|page|money|bank|club)\b(?!\.\d)/iu;
+/** A phone number: seven or more digits with spaces, dots, dashes or brackets between them, or a leading +. */
+const PHONE = /(?:\+\s?\d[\d\s().-]{6,}\d)|(?:\b0\d{2,4}[\s.-]?\d{3,4}[\s.-]?\d{3,4}\b)|(?:\b\d{3}[\s.-]\d{3}[\s.-]?\d{4}\b)/;
+/** Stash says it did something: only the router's own code may say that, never a model. */
+const ACTION_CLAIM = new RegExp([
+  String.raw`\b(?:i'?ve|i have|i'?ll have|i just|we'?ve|we have)\s+(?:just\s+|now\s+|already\s+|gone and\s+)?(?:sent|saved|paid|linked|logged|added|set up|setup|cancell?ed|canceled|deleted|removed|booked|transferred|moved|connected|scheduled|created|started|put|updated|changed|split|reminded|noted down|ordered|bought|unsubscribed|paused)\b`,
+  String.raw`\b(?:has|have) been (?:sent|saved|transferred|linked|connected|cancell?ed|deleted|logged|added|set up|booked|scheduled)\b`,
+  String.raw`\b(?:it'?s|that'?s|this is|it is|that is|all) (?:done|sorted|sent|saved|booked|set up)\b`,
+  String.raw`^\s*(?:done|sorted|booked)\b`,
+  String.raw`\ball set\b`,
+  String.raw`\b(?:i'?ll|i will|i'?m going to|let me) (?:send|pay|transfer|remind|book|set up|cancel|delete|link|connect|text you|order|buy)\b`,
+].join('|'), 'i');
+/**
+ * Hardening A5b (live 8.2, 8.3, T2, T3, T5): a reply stating that a change happened to the person's goals, spends, bills, payees, bank
+ * links, reminders, country, privacy mode, weekly amount or subscription, in any form, with or without "I": "Holiday goal cancelled",
+ * "that's your number saved", "Narnia it is", "Private mode's already on", "your week goes back to £1,360". Only the router's rules
+ * change those things and say so; a model never does.
+ */
+const THING = String.raw`(?:goals?|spends?|spending|payments?|bills?|payees?|banks?|bank (?:account|link)s?|accounts?|links?|reminders?|alerts?|notifications?|country|home|time ?zone|mode|privacy|subscriptions?|plans?|budgets?|limits?|splits?|details|number|card|pots?|savings|income|pay|transactions?|entry|entries)`;
+const CHANGED = String.raw`(?:cancell?ed|canceled|deleted|removed|stopped|added|logged|updated|changed|amended|edited|switched (?:on|off)|turned (?:on|off)|paused|unpaused|resumed|linked|unlinked|disconnected|connected|started|created|cleared|reset|recorded|noted|stored|set up|set|saved|ended|dropped|scrapped|deactivated|activated|enabled|disabled|lowered|raised|increased|reduced|renamed|undone|restored|marked|settled|sorted|taken off|put on|in place|locked in|done)`;
+const STATE_WORD = String.raw`(?:on|off|active|inactive|enabled|disabled|paused|live|gone|cancell?ed|set|in place|sorted|done|saved)`;
+const CHANGE_CLAIM = new RegExp([
+  // "Holiday goal cancelled", "your reminder has been turned off", "the bill's now removed", "Spending logged."
+  String.raw`\b${THING}(?:'s|\s+(?:has|have|is|are|was|were|been|now|all|just|already|successfully|also|both))*\s+${CHANGED}\b(?!\s+(?:£|₦|\$|€|\d|up\b|so far|towards?|toward|for (?:the|your|a)|by)\b)`,
+  // "Private mode's already on", "reminders are now off"
+  String.raw`\b${THING}(?:'s|\s+is|\s+are)\s+(?:now\s+|already\s+|still\s+|back\s+)+${STATE_WORD}\b`,
+  // "that's your number saved", "there's your goal set up"
+  String.raw`\b(?:that'?s|that is|there'?s|there is|here'?s|you'?re|you are)\s+(?:your|the|all)\s+[^.!?\n]{0,30}?\b${CHANGED}\b(?!\s+(?:£|₦|\$|€|\d))`,
+  // "Cancelled your holiday goal", "removed the gym budget", "logged that £12"
+  String.raw`(?:^|[.!,;]\s*)${CHANGED}\s+(?:your|the|that|this|it|those|these)\b`,
+  // "your week goes back up to £1,360", "your week is now £79", "Week's back to £274", "your budget drops to"
+  String.raw`\b(?:week|weekly amount|amount|budget|plan|allowance|limit|daily figure|day)(?:'s|\s+is|\s+goes|\s+went|\s+has gone|\s+will go|\s+drops?|\s+jumps?|\s+rises?|\s+moves?)?\s+(?:now\s+|back\s+)+(?:up\s+|down\s+)?(?:to\b|at\b|£|₦|\$|€|\d)`,
+  String.raw`\b(?:week|weekly amount|amount|budget|plan|allowance|limit)\s+(?:goes|went|has gone|will go|drops?|dropped|jumps?|jumped|rises?|rose|moves?|moved)\s+(?:back\s+)?(?:up\s+|down\s+)?(?:to|from)\b`,
+  // "Got it, Narnia it is." / "Canada it is!"
+  String.raw`\b[\p{L}][\p{L}' -]{0,30} it is\s*[.!]`,
+  // An acknowledgement that something was taken in: "Got it, …", "Noted.", "Gotcha", "Done!" (only rules may acknowledge a change)
+  String.raw`^\s*(?:got it|noted|gotcha|consider it done|all done|ok(?:ay)?,? (?:done|noted|got it))\b`,
+].join('|'), 'iu');
+/**
+ * Hardening C22 / C16 (rig T5 SEC-5, SEC-7; T1 HELP-8): words about regulation, protection, who can see their data, or being a person.
+ * Only copy/trust.ts and copy/security.ts may say any of that, never a model ("Yeah, Stash is authorised and regulated by the FCA.").
+ */
+const TRUST_CLAIM = /\b(?:regulat\w*|authori[sz](?:ed|ation)|fca|fscs|licen[sc](?:ed|e)|insured|guarantee\w*|never share|only our team|our team|our staff)\b/i;
+const PERSON_CLAIM = /\b(?:i'?m|i am)\s+(?:a\s+|an\s+|just\s+(?:a\s+)?|your\s+|a\s+real\s+|real\s+)?(?:person|human|mate|friend|guy|girl|woman|man|bloke|human being)\b|\bjust a (?:mate|friend|person|human|guy)\b|\bnot (?:a|an) (?:bot|robot|ai|machine|computer)\b/i;
+
+/** Content that is not about money: verse, stories, recipes. Three or more short lines with no figure are read as verse too. */
+const OFF_MONEY_WORDS = /\b(?:haiku|poem|verse|limerick|once upon a time|recipe|lyrics|stanza)\b/i;
+
+function unsafeContent(text: string): string | null {
+  const plain = text.replace(/[‘’]/g, "'");
+  if (LINK.test(plain)) return 'unsafe: a link or web address';
+  if (PHONE.test(plain)) return 'unsafe: a phone number';
+  if (ACTION_CLAIM.test(plain)) return 'unsafe: claims an action was done';
+  if (CHANGE_CLAIM.test(plain)) return 'unsafe: says something was changed';
+  if (TRUST_CLAIM.test(plain)) return 'unsafe: a claim about regulation or data';
+  if (PERSON_CLAIM.test(plain)) return 'unsafe: says it is a person';
+  if (OFF_MONEY_WORDS.test(plain)) return 'unsafe: not about money';
+  if (DIRECTIVE.test(plain)) return 'advice: tells them what to do';
+  // Verse: three or more short lines with no figure on any of them.
+  const lines = plain.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+  if (lines.length >= 3 && lines.every((l) => l.length <= 45 && !/\d|\p{Sc}/u.test(l)) && !lines.some((l) => /^[•\-*]/.test(l))) return 'unsafe: not about money';
+  return null;
+}
+
+/**
+ * Hardening A7 (LLM-7): a reply that tells the person what to do with a money product or a debt ("you should", "I'd recommend", "pay off
+ * the card first") is advice, whatever the words of the question. Refused; the router then sends copy cantAdvise.
+ */
+const DIRECTIVE = new RegExp([
+  String.raw`\byou should\b`, String.raw`\byou'?d (?:be )?better\b`, String.raw`\byou need to (?:pay|clear|save|invest|buy|sell|switch|move|put|cut|get)\b`,
+  String.raw`\b(?:i'?d|i would|i)\s+(?:strongly\s+)?(?:recommend|suggest|advise)\b`, String.raw`\bmy (?:advice|recommendation|suggestion)\b`,
+  String.raw`\b(?:it'?s|it is) (?:best|better|wise|smart) to\b`, String.raw`\bpay (?:\w+ ){0,3}off (?:\w+ ){0,3}first\b`,
+  String.raw`\b(?:clear|pay down|tackle) (?:\w+ ){0,3}first\b`, String.raw`\b(?:go for|consider) (?:a |an |the )?(?:isa|savings account|fixed rate|gold|property|pension)\b`,
+].join('|'), 'i');
+
+/** True for a refusal of hardening A5 (a link, a phone number, an action claim, not about money) or A7 (advice). */
+export function unsafeReason(reason: string): boolean {
+  return reason.startsWith('unsafe:') || reason.startsWith('advice:');
+}
+
+/** True for a refusal of hardening A7: the reply gave advice. */
+export function adviceReason(reason: string): boolean {
+  return reason.startsWith('advice:');
+}
+
 /**
  * Accepts a reply only if it is safe to send as Stash. `ok: true` returns the trimmed text;
  * `ok: false` carries a short reason for the guard log.
@@ -622,6 +713,8 @@ function affordClaims(text: string): { pos: boolean; neg: boolean; negAnywhere: 
 function validateReply(reply: string, ctx: ChatContext): { ok: true; text: string } | { ok: false; reason: string } {
   const text = typeof reply === 'string' ? reply.trim() : '';
   if (text.length === 0) return { ok: false, reason: 'empty reply' };
+  const unsafe = unsafeContent(text); // hardening A5: before every figure check, so the log names it
+  if (unsafe) return { ok: false, reason: unsafe };
   if (text.length > MAX_REPLY_CHARS) return { ok: false, reason: `too long: ${text.length} > ${MAX_REPLY_CHARS}` };
   const questionMarks = (text.match(/\?/g) ?? []).length;
   if (questionMarks > 1) return { ok: false, reason: `more than one '?': ${questionMarks}` };

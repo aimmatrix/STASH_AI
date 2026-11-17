@@ -19,7 +19,7 @@ export function runwayDayLabel(endDay: IsoDay, today: IsoDay): string {
 }
 
 /** Said after the daily amount: nothing was saved and the week's budget is as it was. */
-export const SUM_ONLY = 'Your weekly budget stays as it is.';
+export const SUM_ONLY = 'Your weekly amount stays as it is.';
 
 /**
  * The one-line answer: "That's about £20 a day until Sun 15 Nov (6 days)."

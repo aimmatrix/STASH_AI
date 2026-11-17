@@ -24,7 +24,10 @@ import type { Deps, OutboundMessage, Txn, UserState } from '../src/types';
 
 const PHONE = '+447700900123';
 const ON = { HOME_COUNTRY_ENABLED: '1', SEARCH_ENABLED: '1' };
-const WINTER = '2026-11-17T23:00:00Z'; // Toronto 18:00, Winnipeg/Regina 17:00, Edmonton 16:00, Vancouver 15:00 (all standard time)
+const WINTER = '2026-11-17T23:00:00Z'; // Toronto 18:00, Regina 17:00, Halifax 19:00, St John's 19:30
+// Winnipeg, Edmonton and Vancouver in winter depend on the time zone data: up to tzdata 2026a they go to standard time on 1 Nov 2026
+// (17:00, 16:00, 15:00 here); from 2026e they stay on daylight time all year (18:00, 17:00, 16:00). Node 22.23.1 ships 2026a, 22.23.4
+// (CI) 2026e. No test relies on either: winter clock answers use Toronto, Halifax, St John's or the US.
 const SUMMER = '2026-07-15T22:00:00Z'; // Toronto 18:00, Winnipeg 17:00, Edmonton/Regina 16:00, Vancouver 15:00 (daylight time; Regina has none)
 
 function env(o: Record<string, string>) {
@@ -84,14 +87,16 @@ describe('the zone table', () => {
 });
 
 describe('clock helpers work for any IANA zone, across a DST change', () => {
-  it('America/Vancouver: PDT until 1 Nov 2026, PST after', () => {
-    expect(localAt('2026-10-31', '08:00', 'America/Vancouver').toISOString()).toBe('2026-10-31T15:00:00.000Z');
-    expect(localAt('2026-11-01', '08:00', 'America/Vancouver').toISOString()).toBe('2026-11-01T16:00:00.000Z');
-    expect(toLocalIsoDay(new Date('2026-11-18T07:30:00Z'), 'America/Vancouver')).toBe('2026-11-17');
-    expect(localMinutes(new Date('2026-11-01T08:30:00Z'), 'America/Vancouver')).toBe(1 * 60 + 30); // 01:30 PDT
-    expect(localMinutes(new Date('2026-11-01T09:30:00Z'), 'America/Vancouver')).toBe(1 * 60 + 30); // 01:30 PST, the hour again
-    expect(isQuietHours(new Date('2026-11-17T16:30:00Z'), 'America/Vancouver')).toBe(false); // 08:30
-    expect(isQuietHours(new Date('2026-11-18T06:00:00Z'), 'America/Vancouver')).toBe(true); // 22:00
+  // America/Los_Angeles, not Vancouver: British Columbia's clocks stopped changing in tzdata 2026e, so only LA has this switch in every
+  // copy of the data (Node 22.23.1 ships 2026a, 22.23.4 ships 2026e).
+  it('America/Los_Angeles: PDT until 1 Nov 2026, PST after', () => {
+    expect(localAt('2026-10-31', '08:00', 'America/Los_Angeles').toISOString()).toBe('2026-10-31T15:00:00.000Z');
+    expect(localAt('2026-11-01', '08:00', 'America/Los_Angeles').toISOString()).toBe('2026-11-01T16:00:00.000Z');
+    expect(toLocalIsoDay(new Date('2026-11-18T07:30:00Z'), 'America/Los_Angeles')).toBe('2026-11-17');
+    expect(localMinutes(new Date('2026-11-01T08:30:00Z'), 'America/Los_Angeles')).toBe(1 * 60 + 30); // 01:30 PDT
+    expect(localMinutes(new Date('2026-11-01T09:30:00Z'), 'America/Los_Angeles')).toBe(1 * 60 + 30); // 01:30 PST, the hour again
+    expect(isQuietHours(new Date('2026-11-17T16:30:00Z'), 'America/Los_Angeles')).toBe(false); // 08:30
+    expect(isQuietHours(new Date('2026-11-18T06:00:00Z'), 'America/Los_Angeles')).toBe(true); // 22:00
   });
 
   it('Australia/Perth has no DST (Sydney does: 4 Oct 2026), so the gap between them moves', () => {
@@ -147,17 +152,17 @@ describe('reading the answer', () => {
   it('picks the zone whose clock reads it now, winter and summer (DST from Intl), ties to the first in table order', () => {
     const w = new Date(WINTER);
     const s = new Date(SUMMER);
-    expect(zoneAtTime('CA', [900], w)).toBe('America/Vancouver');
-    expect(zoneAtTime('CA', [900], s)).toBe('America/Vancouver');
-    expect(zoneAtTime('CA', [1020], w)).toBe('America/Winnipeg'); // Regina is the same now: Winnipeg comes first
+    expect(zoneAtTime('US', [900], w)).toBe('America/Los_Angeles');
+    expect(zoneAtTime('CA', [900], s)).toBe('America/Vancouver'); // PDT in every copy of the data
+    expect(zoneAtTime('US', [1020], w)).toBe('America/Chicago');
     expect(zoneAtTime('CA', [960], s)).toBe('America/Edmonton'); // Regina is the same now: Edmonton comes first
     expect(zoneAtTime('CA', [1170], w)).toBe('America/St_Johns'); // 19:30
     expect(zoneAtTime('CA', [1140], w)).toBe('America/Halifax');
     expect(zoneAtTime('US', [960], w)).toBe('America/Denver'); // Denver and Phoenix both 16:00 in winter
     expect(zoneAtTime('US', [900], s)).toBe('America/Los_Angeles'); // LA and Phoenix both 15:00 in summer
     expect(zoneAtTime('US', [960], s)).toBe('America/Denver');
-    expect(zoneAtTime('CA', [900 + 20], w)).toBe('America/Vancouver');
-    expect(zoneAtTime('CA', [900 + 21], w)).toBeUndefined(); // 15:21 is nobody's clock in Canada at 23:00Z (Edmonton is 16:00)
+    expect(zoneAtTime('US', [900 + 20], w)).toBe('America/Los_Angeles');
+    expect(zoneAtTime('US', [900 + 21], w)).toBeUndefined(); // 15:21 is nobody's clock in the US at 23:00Z (Denver is 16:00)
     expect(zoneAtTime('CA', [9 * 60], w)).toBeUndefined();
     // Southern winter (July): Sydney and Brisbane both AEST -> Sydney; November: Sydney is on AEDT, Brisbane is not.
     expect(zoneAtTime('AU', [8 * 60], s)).toBe('Australia/Sydney');
@@ -213,7 +218,7 @@ describe('one zone: the time zone follows at once, said once', () => {
 });
 
 describe('several zones: one question, and the answer picks the zone', () => {
-  it('winter: "I live in Canada" asks the time; "3pm" -> Vancouver', async () => {
+  it('winter: "I live in Canada" asks the time; "6pm" -> Toronto', async () => {
     env(ON);
     const w = await world(WINTER);
     const ask = await w.say('I live in Canada');
@@ -223,9 +228,9 @@ describe('several zones: one question, and the answer picks the zone', () => {
     expect(sentences(ask[0].text)).toBeLessThanOrEqual(2);
     expect(w.state().profile.tz).toBe('Europe/London'); // the bank's zone stands until they answer
     expect(homeTimeWaiting(w.state(), w.clock.now())).toBe('first');
-    expect(texts(await w.say("It's 3pm"))).toEqual(["Got it, I'll use Vancouver time."]);
+    expect(texts(await w.say("It's 6pm"))).toEqual(["Got it, I'll use Toronto time."]);
     const p = w.state().profile;
-    expect([p.homeTz, p.tz, p.homeTzAt]).toEqual(['America/Vancouver', 'America/Vancouver', w.clock.now().toISOString()]);
+    expect([p.homeTz, p.tz, p.homeTzAt]).toEqual(['America/Toronto', 'America/Toronto', w.clock.now().toISOString()]);
     expect(tzAsks(w.state()).map((e) => e.outcome)).toEqual(['answered']);
   });
 
@@ -303,8 +308,8 @@ describe('several zones: one question, and the answer picks the zone', () => {
     const back = await w.say('I live in Canada');
     expect(back.map((m) => m.kind)).toEqual(['question']);
     expect(back[0].text).toContain(hc.HOME_TIME_Q);
-    expect(texts(await w.say('3pm'))).toEqual(["Got it, I'll use Vancouver time."]);
-    expect(w.state().profile.tz).toBe('America/Vancouver');
+    expect(texts(await w.say('6pm'))).toEqual(["Got it, I'll use Toronto time."]);
+    expect(w.state().profile.tz).toBe('America/Toronto');
   });
 
   it('"not sure" closes it politely, bank zone stays', async () => {
@@ -335,7 +340,7 @@ describe('several zones: one question, and the answer picks the zone', () => {
     env(ON);
     const w = await world(WINTER);
     await w.say('I live in Canada');
-    await w.say('3pm');
+    await w.say('6pm');
     const moved = await w.say('I moved to the US');
     expect(moved.map((m) => m.kind)).toEqual(['question']);
     expect(w.state().profile.homeTz).toBeUndefined(); // moving clears the old zone
@@ -428,7 +433,7 @@ describe('scheduler safety across the switch', () => {
       if (!switched && t >= new Date('2026-11-17T10:00:00Z').getTime()) {
         switched = true;
         await say('I live in Canada');
-        expect(texts(await say('2am'))).toEqual(["Got it, I'll use Vancouver time."]); // 10:00 UTC = 02:00 in Vancouver
+        expect(texts(await say('Pacific'))).toEqual(["Got it, I'll use Vancouver time."]); // named: Vancouver's winter clock depends on the tz data
         expect(store.require(userId).profile.tz).toBe('America/Vancouver');
       }
       await tickUser(deps, userId, new Date(t), { everyday: false });
@@ -441,16 +446,18 @@ describe('scheduler safety across the switch', () => {
     // Before the switch, 17 Nov ran on London time.
     expect(at('held', '2026-11-17')).toBe('2026-11-17T08:00:00.000Z');
     expect(at('reminder', '2026-11-17')).toBe('2026-11-17T08:30:00.000Z');
-    // After: the rest of 17 Nov (Vancouver's 17 Nov, already begun) at Vancouver times, the morning ones not again.
-    expect(at('feed', '2026-11-17')).toBe('2026-11-17T21:00:00.000Z'); // 13:00 PST
-    expect(at('evening', '2026-11-17')).toBe('2026-11-18T02:00:00.000Z'); // 18:00 PST
-    expect(at('eod', '2026-11-17')).toBe('2026-11-18T04:30:00.000Z'); // 20:30 PST
+    // After: the rest of 17 Nov (Vancouver's 17 Nov, already begun) at Vancouver times, the morning ones not again. The UTC times come
+    // from the time zone data (PST up to tzdata 2026a, UTC-7 all year from 2026e).
+    const van = (day: string, hhmm: string) => localAt(day, hhmm, 'America/Vancouver').toISOString();
+    expect(at('feed', '2026-11-17')).toBe(van('2026-11-17', '13:00'));
+    expect(at('evening', '2026-11-17')).toBe(van('2026-11-17', '18:00'));
+    expect(at('eod', '2026-11-17')).toBe(van('2026-11-17', '20:30'));
     // 18 Nov: every slot, at Vancouver times.
-    expect(at('held', '2026-11-18')).toBe('2026-11-18T16:00:00.000Z');
-    expect(at('reminder', '2026-11-18')).toBe('2026-11-18T16:30:00.000Z');
-    expect(at('feed', '2026-11-18')).toBe('2026-11-18T21:00:00.000Z');
-    expect(at('evening', '2026-11-18')).toBe('2026-11-19T02:00:00.000Z');
-    expect(at('eod', '2026-11-18')).toBe('2026-11-19T04:30:00.000Z');
+    expect(at('held', '2026-11-18')).toBe(van('2026-11-18', '08:00'));
+    expect(at('reminder', '2026-11-18')).toBe(van('2026-11-18', '08:30'));
+    expect(at('feed', '2026-11-18')).toBe(van('2026-11-18', '13:00'));
+    expect(at('evening', '2026-11-18')).toBe(van('2026-11-18', '18:00'));
+    expect(at('eod', '2026-11-18')).toBe(van('2026-11-18', '20:30'));
 
     // Nothing proactive went out in Vancouver's quiet hours after the switch, and no text was sent twice in one local day.
     const after = store.require(userId).outbox.filter((m) => m.at > '2026-11-17T10:00:00.000Z' && m.kind !== 'reply' && m.kind !== 'question');

@@ -1,0 +1,99 @@
+// Hardening D7 (OPS-9, OPS-13): what the model is asked, counted and logged, so a dead or slow provider shows up in the counters and the
+// logs instead of only as quieter replies. Never the text, the prompt or the answer: the kind of call, how long it took, whether it
+// answered, and (per turn) the masked user id. The provider clients do not return token counts through LlmClient, so none are logged.
+import { countOp } from '../opsCounters';
+import { maskUserId } from '../log';
+import type { LlmClient } from '../types';
+
+export type LlmCallKind = 'classify' | 'reply' | 'categorise' | 'structured' | 'vision';
+type Around = <T>(kind: LlmCallKind, call: () => Promise<T | null>) => Promise<T | null>;
+
+/** The same client with every call passed through `around` (the optional methods only where the client has them). */
+export function wrapLlm(llm: LlmClient, around: Around): LlmClient {
+  const out: LlmClient = {
+    classify: (text, ctx) => around('classify', () => llm.classify(text, ctx)),
+    reply: (text, ctx) => around('reply', () => llm.reply(text, ctx)),
+  };
+  if (typeof llm.categorise === 'function') out.categorise = (items) => around('categorise', () => llm.categorise!(items));
+  if (typeof llm.structured === 'function') out.structured = (system, user) => around('structured', () => llm.structured!(system, user));
+  if (typeof llm.vision === 'function') out.vision = (images, system) => around('vision', () => llm.vision!(images, system));
+  return out;
+}
+
+/** Counts every call (modelCalls) and every one that gave nothing or threw (modelNulls). A throw is passed on unchanged. */
+export function countedLlm(llm: LlmClient): LlmClient {
+  return wrapLlm(llm, async (_kind, call) => {
+    countOp('modelCalls');
+    try {
+      const out = await call();
+      if (out === null) countOp('modelNulls');
+      return out;
+    } catch (err) {
+      countOp('modelNulls');
+      throw err;
+    }
+  });
+}
+
+/** One log line per call made during a person's turn: kind, time, answered or not, the masked user id. */
+export function loggedLlm(llm: LlmClient, userId: string, log: ((line: string) => void) | undefined, wallNow: () => number = Date.now): LlmClient {
+  if (!log) return llm;
+  return wrapLlm(llm, async (kind, call) => {
+    const started = wallNow();
+    let answered = false;
+    try {
+      const out = await call();
+      answered = out !== null;
+      return out;
+    } finally {
+      log(`model call: ${kind} ${wallNow() - started} ms, ${answered ? 'answered' : 'no answer'}, for ${maskUserId(userId)}`);
+    }
+  });
+}
+
+// ---- hardening D8 (OPS-10): a breaker per model provider -----------------------------------------------------------------------------
+/** After this many failures in a row (no answer, or a throw), a provider is skipped... */
+export const BREAKER_FAILURES = 5;
+/** ...for this long. Then one call is let through as a test: an answer closes the breaker, a failure opens it again. */
+export const BREAKER_OPEN_MS = 60_000;
+
+/**
+ * Hardening D8 (OPS-10): during a provider outage every call waited the provider's full timeout (8 to 25 s) before the rules answered,
+ * every time. With the breaker, after BREAKER_FAILURES failures in a row the provider is skipped at once for BREAKER_OPEN_MS (the next
+ * provider in LLM_PROVIDERS answers, or the rules), then a single call tests it again. A skipped call answers null, as a failed one did,
+ * and is counted (modelBreakerSkips). The provider's clients answer null for any failure, so a run of real "nothing useful" answers counts
+ * too; five in a row from a healthy provider is rare, and the cost is one minute on the rules.
+ */
+export function breakerLlm(llm: LlmClient, o: { name?: string; failures?: number; openMs?: number; now?: () => number; log?: (line: string) => void } = {}): LlmClient {
+  const limit = o.failures ?? BREAKER_FAILURES;
+  const openMs = o.openMs ?? BREAKER_OPEN_MS;
+  const now = o.now ?? Date.now;
+  let failures = 0;
+  let openUntil = 0;
+  let probing = false;
+  return wrapLlm(llm, async (_kind, call) => {
+    const t = now();
+    const open = failures >= limit;
+    if (open && (t < openUntil || probing)) { countOp('modelBreakerSkips'); return null; }
+    const probe = open;
+    if (probe) probing = true;
+    let ok = false;
+    try {
+      const out = await call();
+      ok = out !== null;
+      return out;
+    } finally {
+      if (probe) probing = false;
+      if (ok) {
+        if (failures >= limit) o.log?.(`model ${o.name ?? 'provider'}: answering again, breaker closed`);
+        failures = 0;
+      } else {
+        failures += 1;
+        if (failures >= limit) {
+          if (failures === limit || probe) o.log?.(`model ${o.name ?? 'provider'}: ${limit} failures in a row, skipped for ${Math.round(openMs / 1000)} s`);
+          openUntil = now() + openMs;
+        }
+      }
+    }
+  });
+}

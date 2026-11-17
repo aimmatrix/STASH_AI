@@ -79,7 +79,8 @@ function fakeStripe(o: { cancel?: 'ok' | 'down' | 'hang'; onCancel?: () => void 
     if (url.endsWith('/billing_portal/sessions')) return new Response(JSON.stringify({ url: 'https://billing.stripe.com/p/session/x' }), { status: 200 });
     return new Response(JSON.stringify({ error: { message: 'nope' } }), { status: 404 });
   }) as typeof fetch;
-  return { f, calls, cancels: () => calls.filter((c) => c.method === 'DELETE') };
+  // Hardening B9: a delete also deletes the Stripe customer (DELETE /v1/customers/…); a cancel is a DELETE of a subscription only.
+  return { f, calls, cancels: () => calls.filter((c) => c.method === 'DELETE' && c.url.includes('/subscriptions/')) };
 }
 
 const SUB = (over: Partial<SubscriptionRecord> = {}): SubscriptionRecord => ({

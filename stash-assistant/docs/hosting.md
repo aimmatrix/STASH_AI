@@ -11,13 +11,15 @@ Before deployment, run `docker build -t stash-assistant:readiness .` and `node s
 3. Add a **volume** (right-click the canvas, or Cmd+K, "Volume"), attach it to the service, mount path `/app/data`.
 4. Set the variables in section 2, then deploy.
 
-`railway.json` gives: the Dockerfile build, a health check on `/api/health` (Railway waits up to 5 minutes for it), one replica (a volume allows only one), restart on failure (10 tries), 30 seconds between "stop" and "kill" so the shutdown save finishes, and a rebuild only when `stash-assistant/` changes.
+`railway.json` gives: the Dockerfile build, a health check on `/api/health` (Railway waits up to 5 minutes for it), one replica (a volume allows only one), restart whenever it stops (never giving up after a number of tries), 30 seconds between "stop" and "kill" so the shutdown save finishes, and a rebuild only when `stash-assistant/` changes.
+
+On "stop" the server stops taking requests, waits up to 25 seconds in all for the replies still being worked on (and at most 15 of those for a scheduler tick), then closes the database. On start, anyone whose last text (under 10 minutes old) got no reply because of the restart gets "Something went wrong on my side. Try that again in a minute." once (never someone paused or stopped), and iMessages the old process was still spacing out are marked not sent (one log line with the count).
 
 ## 2. Variables
 
 Names and meanings are in `.env.example`. Set them in the service's Variables tab, never in a file in git.
 
-- **Always:** `STORE_KEY`, `BANK_TOKEN_KEY`, `ANALYTICS_KEY`, `PUBLIC_BASE_URL`, `TRUST_PROXY`, `RAILWAY_RUN_UID`.
+- **Always:** `STORE_KEY`, `BANK_TOKEN_KEY`, `ANALYTICS_KEY`, `PUBLIC_BASE_URL`, `TRUST_PROXY`, `RAILWAY_RUN_UID`, `HEALTH_SECRET`.
 - **Sign-up and launch:** `SIGNUP_ALLOWED_ORIGINS`, `SIGNUP_PAGE_URL`, `WAITLIST_PAGE_URL`, `ALLOWED_WHATSAPP_NUMBERS`, `ALLOWED_IMESSAGE_NUMBERS`, `LAUNCH_DATE`, `WAITLIST_MODE`.
 - **Providers you use:** `TWILIO_*`, `WA_TEMPLATE_*`, `LOOPMESSAGE_*`, `TRUELAYER_*`, `MONO_SECRET_KEY`, `STRIPE_*`, and a model key if wanted.
 - **Do not set:** `SIMULATOR`, `ADMIN_SECRET`, `HOST`, `CLOCK_MODE`, `PORT`, `DATA_DB`, `GIT_SHA`. The image sets `HOST=0.0.0.0`, `CLOCK_MODE=real` and the commit; Railway provides `PORT`.
@@ -26,6 +28,7 @@ Values that are the same for everyone:
 
 - `PUBLIC_BASE_URL=https://assistant.stashai.co.uk` (no trailing slash; Twilio signatures and every link use it).
 - `SIGNUP_ALLOWED_ORIGINS=https://stashai.co.uk` (the marketing site, where the sign-up page `/start` lives; add `https://www.stashai.co.uk` too if the site also answers there).
+- `HEALTH_SECRET`: 24 random bytes (`openssl rand -hex 24`), kept with your other keys. The public `GET /api/health` answers only `ok`, `status` and `version` (and 503 when the database or the scheduler is unhealthy); the detail (uptime, which providers are set up, the scheduler, the counters, and with `SECURITY_WATCH_ENABLED=1` the security counts) is served only when the request carries the header `X-Health-Secret: <value>`. Unset, or shorter than 16 characters, the detail is never served. Railway's deploy check needs only the status code.
 - `RAILWAY_RUN_UID=0`. Railway mounts a volume owned by root, and the image runs as the non-root user `node`. With this set the container starts as root, hands `/app/data` to `node` and drops to `node` before the server starts. Without it the server stops with a line that says so.
 - `TRUST_PROXY=2` **(not verified)**. Railway's edge throws away any `X-Forwarded-For` a caller sends and writes its own: the caller first, then sometimes one Railway address. `2` finds the caller in both shapes. Railway says the number of entries is not fixed and recommends its `X-Real-IP` header, which this server does not read yet. Section 4 has a two-minute check.
 
@@ -40,10 +43,11 @@ Keep a copy of `STORE_KEY` and `BANK_TOKEN_KEY` somewhere safe outside Railway. 
 
 ## 4. Check it is healthy
 
-- `curl https://assistant.stashai.co.uk/api/health` shows `"status":"ok"`, `"clock":"real"` and the commit as `version`.
+- `curl https://assistant.stashai.co.uk/api/health` shows `"status":"ok"` and the commit as `version`. The detail: `curl -H "X-Health-Secret: $HEALTH_SECRET" https://assistant.stashai.co.uk/api/health` also shows `"clock":"real"`, the scheduler's last tick and the counters.
 - A missing Railway volume stops startup; the deploy log must have no `Stash did not start` line and says "Simulator and control panel: off".
 - `TRUST_PROXY`: run this once. It sends 11 empty sign-ups, which create nothing: `for i in $(seq 11); do curl -s -o /dev/null -w '%{http_code} ' -X POST https://assistant.stashai.co.uk/api/signup -H 'content-type: application/json' -d '{}'; done`. It should print `400` ten times, then `429`. Then sign up on the page from a phone on mobile data (Wi-Fi off). If the phone is told "too many tries", every caller looks the same to the server: raise `TRUST_PROXY` by one and try again. (The limit clears after an hour, or at a redeploy.)
 - Railway calls the health check only while deploying, not afterwards. Put an uptime monitor on the health address.
+- The counters on the detailed health view (since the last start): turns and failed turns with their time, model calls and how many gave no answer (or were skipped by the breaker), sends, failed sends and retries, rate-limited texts, scheduler ticks with their time, and backups. The same numbers go to the log once a day at 08:00 UTC as one `daily summary` line, and every model call in a turn writes one `model call:` line (kind, milliseconds, answered or not, masked user id). Worth an alert: `model calls` rising with `no answer` near it (the model key or provider is down), or `sendFailures` rising.
 
 ## 5. One-off commands
 
@@ -57,6 +61,9 @@ Keep a copy of `STORE_KEY` and `BANK_TOKEN_KEY` somewhere safe outside Railway. 
 - Files made from the shell may belong to root **(not verified)**; the next start hands them back to `node`.
 
 ## 6. Volume backups
+
+The server makes its own backup once a day, at the first scheduler tick after 03:00 UTC: `/app/data/backups/daily-YYYY-MM-DD.sqlite`, checked after it is made, and deletes Stash backups in that folder older than 30 days (the by-hand backups there included). The deploy log has one line a day, `daily backup made in N ms`, or `daily backup failed: ...`. The copy holds the database for ~1.3 s at 285 MB (measured on a laptop) and a few milliseconds for a small one, so a text arriving then is answered a moment late. Before the server upgrades an older database file it saves `/app/data/backups/pre-upgrade-v<old version>-<time>.sqlite`; if that copy cannot be made it does not start, and the file is left as it was. These copies are on the same volume, so they do not replace the Railway backups below or a copy kept outside Railway.
+
 
 Service, **Backups** tab: turn on Daily (kept 6 days), Weekly (27 days) and Monthly (89 days). To restore: Backups tab, Restore, review the staged change, Deploy. Railway mounts a new volume made from the backup and keeps the old one, unmounted. Wiping a volume deletes its backups, so also keep a copy outside Railway now and then (section 5).
 

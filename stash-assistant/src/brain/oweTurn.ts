@@ -459,7 +459,9 @@ function paidTurn(state: UserState, s: Extract<OweSentence, { kind: 'paid' }>, c
 
 function cancelTurn(state: UserState, s: Extract<OweSentence, { kind: 'cancel' }>, ctx: OweCtx): OweTurnResult | null {
   const hits = matching(state, s.name, s.label);
-  if (hits.length === 0) return null;
+  // Hardening round 5 (rig R4-T3 OWE-4): nothing owed to that name at all: said plainly, never "I can't cancel or change anything".
+  // (Something owed to them for another thing is left to be read as before.)
+  if (hits.length === 0) return matching(state, s.name, undefined).length === 0 ? { kind: 'reply', reply: copy.nothingOwedTo(s.name) } : null;
   if (hits.length > 1) return { kind: 'reply', reply: copy.which(hits[0].name, hits.map((r) => r.label ?? '')).replace(/"paid /, '"cancel what I owe ') };
   const r = hits[0];
   const before = undoCopy(r);

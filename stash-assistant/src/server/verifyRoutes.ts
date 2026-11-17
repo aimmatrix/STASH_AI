@@ -34,6 +34,7 @@ import { dataViewOn, deliverExport } from '../lock/export';
 import * as sec from '../copy/security';
 import { channelOf } from '../transport';
 import { hashSource, verifyPageHeaders } from './pageHeaders';
+import { sendDeadLink } from './deadLink';
 import { noteDormantVerifyFailure, securityCounters, watchKeyOf } from './securityCounters';
 
 const MINUTE = 60 * 1000;
@@ -94,11 +95,6 @@ ${withExport ? `<div id="msg-export" hidden><p>${esc(sec.EXPORT_PAGE_READY)}</p>
 ${line('msg-export-limit', sec.EXPORT_PAGE_LIMIT)}
 ` : ''}<noscript><p>${esc(copy.VERIFY_NOSCRIPT)}</p></noscript>
 <button class="btn" id="go" type="button">${esc(copy.VERIFY_BUTTON)}</button>`, true);
-}
-
-/** The one page for every dead, used, expired or unknown token. */
-export function renderVerifyDead(): string {
-  return shell(copy.VERIFY_DEAD_TITLE, `<h1>${esc(copy.VERIFY_DEAD_TITLE)}</h1><p>${esc(copy.VERIFY_DEAD_BODY)}</p>`, false);
 }
 
 function renderVerifyBusy(): string {
@@ -172,12 +168,11 @@ export function registerVerifyRoutes(app: FastifyInstance, o: VerifyRoutesOption
   });
 
   const page = renderVerifyPage(dataViewOn(env));
-  const dead = renderVerifyDead();
 
   app.get<{ Params: { token: string } }>('/verify/:token', { onRequest: limited }, async (req, reply) => {
     if (!findByVerifyToken(deps, req.params.token)) {
       securityCounters().deadToken(req.ip); // S5.4: counted in memory per address, never logged with the address or the token
-      return html(reply, 404, dead);
+      return sendDeadLink(reply, baseUrl); // hardening D2: the one dead-link page every token route shares
     }
     return html(reply, 200, page);
   });

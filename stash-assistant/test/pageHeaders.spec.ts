@@ -70,12 +70,38 @@ function pages(w: Awaited<ReturnType<typeof boot>>): { name: string; url: string
     { name: 'billing page, dead token', url: '/billing/not-a-token', kind: 'token' },
     { name: 'billing back', url: '/billing/back', kind: 'token' },
     { name: 'send money back (SEND_MONEY_ENABLED=1)', url: '/send/back', kind: 'token' },
-    { name: 'split page, dead token', url: '/s/AAAAAAAAAAAAAAAAAAAAAA', kind: 'split' },
-    { name: 'split person page, dead token', url: '/s/AAAAAAAAAAAAAAAAAAAAAA/ref', kind: 'split' },
+    // D2: a dead split token gets the one shared dead-link page (no form on it, so no-referrer like every other token page).
+    { name: 'split page, dead token', url: '/s/AAAAAAAAAAAAAAAAAAAAAA', kind: 'token' },
+    { name: 'split person page, dead token', url: '/s/AAAAAAAAAAAAAAAAAAAAAA/ref', kind: 'token' },
     { name: 'verify page', url: `/verify/${w.verifyToken}`, kind: 'token' },
     { name: 'verify page, dead token', url: '/verify/not-a-token', kind: 'token' },
   ];
 }
+
+describe('hardening round 3 (rig T2 WEB-13): /verify/<bad> with private mode switched off', () => {
+  it('gets the shared dead-link page with no-referrer, never raw JSON', async () => {
+    const env: Record<string, string | undefined> = { ...ADMIN_ENV, SPLIT_ENABLED: '1' };
+    const store = createStore();
+    const clock = createClock('2026-11-16T10:00:00Z');
+    const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock), baseUrl: 'http://localhost:4441' };
+    const app: FastifyInstance = asAdmin(await buildServer({
+      store, clock, env, webDir: WEB, waitlist: createWaitlist(),
+      handlers: { onboard: async () => ({ userId: 'nobody' }), inbound: async () => {} } as unknown as AppHandlers,
+      register: (a) => registerLinkRoutes(a, { deps, providers: createProviders(env, globalThis.fetch, () => clock.now()), env, baseUrl: 'http://localhost:4441' }),
+    }));
+    const dead = await app.inject({ method: 'GET', url: '/pay/not-a-token' });
+    for (const url of ['/verify/not-a-token', '/verify/not-a-token/options']) {
+      const r = await app.inject({ method: 'GET', url });
+      expect(r.statusCode, url).toBe(404);
+      expect(r.headers['referrer-policy'], url).toBe('no-referrer');
+      expect(String(r.headers['content-type']), url).toMatch(/^text\/html/);
+      expect(r.body, url).toBe(dead.body);
+    }
+    // Anything else unknown is still the JSON 404.
+    expect((await app.inject({ method: 'GET', url: '/nothing-here' })).json()).toEqual({ error: 'That page does not exist.' });
+    await app.close();
+  });
+});
 
 describe('S5.3 headers on every HTML page', () => {
   it('every HTML route carries the set, HSTS on an https address', async () => {
@@ -191,11 +217,12 @@ describe('S5.3 headers on every HTML page', () => {
     await w.app.close();
   });
 
-  it('the split pages keep their own strict set (same-origin referrer for the "I\'ve paid" Origin check)', () => {
+  // Hardening round 3 (rig T2 SECPAGE-4) changed this test: the split pages are no-referrer now (was same-origin).
+  it('the split pages keep their own strict set, no-referrer', () => {
     const { 'Content-Type': _type, ...rest } = SPLIT_HEADERS;
     expect(rest).toEqual(splitPageHeaders());
     expect(SPLIT_HEADERS['Content-Security-Policy']).toBe("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
-    expect(SPLIT_HEADERS['Referrer-Policy']).toBe('same-origin');
+    expect(SPLIT_HEADERS['Referrer-Policy']).toBe('no-referrer');
     expect(splitPageHeaders(HTTPS)['Strict-Transport-Security']).toBe(HSTS_VALUE);
   });
 

@@ -15,7 +15,11 @@ DATA_DIR=/app/data
 
 if [ "$(id -u)" = "0" ]; then
   mkdir -p "$DATA_DIR"
-  chown -R node:node "$DATA_DIR"
+  # Hardening R6 (OPS-16): only when the folder itself is root-owned (a fresh disk). Once it is node's, a restart does not walk the
+  # whole volume (the database and every backup) again.
+  if [ "$(stat -c %u "$DATA_DIR")" = "0" ]; then
+    chown -R node:node "$DATA_DIR"
+  fi
   export HOME=/home/node
   exec setpriv --reuid=node --regid=node --init-groups "$0" "$@"
 fi

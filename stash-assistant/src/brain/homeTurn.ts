@@ -398,7 +398,7 @@ async function zoneTurn(state: UserState, text: string, ctx: HomeCtx, env: Env):
   const said = text.match(ZONE_SAY_RE);
   const on = said ? undefined : text.match(ZONE_ON_RE);
   const word = (said ?? on)?.[1];
-  if (!word) return false;
+  if (!word) return cityTurn(state, text, ctx, env);
   const m = homeCountryKnown(state) ? homeMarket(state.profile.homeCountry)! : undefined;
   const zone = m ? zoneNamed(m.code, word) : undefined;
   if (zone) {
@@ -412,6 +412,28 @@ async function zoneTurn(state: UserState, text: string, ctx: HomeCtx, env: Env):
   if (!m) await ctx.say('reply', copy.homeZoneNeedCountry(zoneWord(state.profile.tz)));
   else if (hasSeveralZones(m)) await ctx.say('reply', copy.homeZoneNotHere(m, zoneCity(m.zones[0])));
   else await ctx.say('reply', copy.homeZoneFixed(m, zoneWord(m.zones[0])));
+  return true;
+}
+
+/** "I'm in Vancouver", "I'm based in Denver", "I live in Perth" (no "time" said): a city or zone word, read only below. */
+const CITY_RE = /^(?:i'm|im|i am|we're|we are) (?:in|based in|living in|staying in|over in|out in) (?:the )?([\p{L} .'-]{2,30})$|^(?:i|we) (?:live|am living) in (?:the )?([\p{L} .'-]{2,30})$/u;
+
+/**
+ * Hardening round 3 (rig T3 HOME-3): "I'm in Vancouver" sets the zone for a person whose country has several zones, when the word is
+ * one of that country's own zones or cities. Anything else ("I'm in a meeting", "I'm in debt", a city of another country) is not read
+ * here. (A rule of its own: TIMEISH_RE above is left as it is.)
+ */
+async function cityTurn(state: UserState, text: string, ctx: HomeCtx, env: Env): Promise<boolean> {
+  const hit = CITY_RE.exec(text);
+  const word = (hit?.[1] ?? hit?.[2])?.trim();
+  if (!word || !homeCountryKnown(state)) return false;
+  const m = homeMarket(state.profile.homeCountry);
+  if (!m || !hasSeveralZones(m)) return false;
+  const zone = zoneNamed(m.code, word);
+  if (!zone) return false;
+  setZone(state, zone, ctx.now, env);
+  if ((state.asked ?? []).some((e) => e.key === HOME_TZ_KEY && !e.outcome)) recordAsk(state, HOME_TZ_KEY, 'answered', ctx.now);
+  await ctx.say('reply', copy.homeZoneSet(zoneWord(zone)));
   return true;
 }
 

@@ -7,8 +7,9 @@
 // Strict-Transport-Security when PUBLIC_BASE_URL is https.
 //
 // Which set (verified 16 Nov, S5.3):
-//   split pages   /s/...          our own script and styles only. Referrer 'same-origin' (kept from the split page: its "I've paid" form is
-//                                 checked by Origin, and a no-referrer POST says Origin: null; same-origin never sends the token to another site)
+//   split pages   /s/...          our own script and styles only. Referrer no-referrer (hardening round 3, rig T2 SECPAGE-4): the token in
+//                                 the path never leaves in a Referer, not even to our own origin. Its "I've paid" POST then says Origin:
+//                                 null, which splitRoutes.ts accepts only with Sec-Fetch-Site: same-origin.
 //   verify page   /verify/...     our own script, its one inline style by hash, same-origin fetch. Referrer no-referrer
 //   link pages    /link, /pay, /billing (server/linkRoutes.ts): no script at all, its one inline style by hash, forms to this origin only.
 //                                 Referrer no-referrer. VERIFIED: the link page does NOT load Plaid Link's script. Plaid is opened with
@@ -94,7 +95,7 @@ export const SPLIT_CSP = cspOf([
   ['default-src', NONE], ['script-src', SELF], ['style-src', SELF], ['img-src', SELF], ['form-action', SELF], ['base-uri', NONE], ['frame-ancestors', NONE],
 ]);
 export function splitPageHeaders(baseUrl?: string): Headers {
-  return headersOf({ baseUrl, referrer: 'same-origin', csp: SPLIT_CSP });
+  return headersOf({ baseUrl, referrer: 'no-referrer', csp: SPLIT_CSP });
 }
 
 /**

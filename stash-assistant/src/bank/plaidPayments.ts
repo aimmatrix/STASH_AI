@@ -144,3 +144,52 @@ export function createPlaidPayments(cfg: PlaidConfig, f: Fetch = fetch, env: Rec
     },
   };
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Hardening R6 (DAT-6): "delete my data" removes the person's Plaid user
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+/**
+ * The ONLY Plaid paths the delete path may call, kept apart from PLAID_PAYMENT_PATHS on purpose: `/user/remove` is never reachable from
+ * send money. Plaid (docs, checked 17 Nov 2026): `/user/remove` "deletes a user_id or user_token and associated information, including
+ * any Items associated with the user". `/user/create` is used here ONLY as a lookup: with the same client_user_id it gives back the
+ * user_id send money made (it is idempotent per client_user_id, live test 16 Nov 2026), and nothing else is sent (no name, no phone).
+ * Plaid has NO call to delete a payment-initiation recipient: those stay at Plaid under Plaid's own retention (docs/privacy-additions.md).
+ * Removing a user moves no money, so this does not need SEND_MONEY_ENABLED: someone who sent money while it was on is still removed after.
+ */
+export const PLAID_DELETE_PATHS: ReadonlySet<string> = new Set(['/user/create', '/user/remove']);
+
+/** Why a delete-path call is refused, or null when it may go. Pure. A lookup may carry the client_user_id and nothing else. */
+export function deleteRequestProblem(path: string, body: Record<string, unknown>): string | null {
+  if (!PLAID_DELETE_PATHS.has(path)) return 'Plaid path not allowed';
+  const keys = Object.keys(body).sort().join(',');
+  if (path === '/user/create' && keys !== 'client_user_id') return 'a lookup sends the client_user_id only';
+  if (path === '/user/remove' && keys !== 'user_id') return 'a removal sends the user_id only';
+  return null;
+}
+
+/**
+ * Removes the Plaid user that send money made for this person (bank/plaid.ts plaidUserRef is the client_user_id; the caller keeps
+ * nothing else). Throws PaymentError (Plaid's code only) when either call fails, so the caller can keep it for the daily retry.
+ * UNVERIFIED against Plaid's sandbox for /user/remove (written from Plaid's documentation).
+ */
+export async function removePlaidUser(cfg: PlaidConfig, clientUserId: string, f: Fetch = fetch): Promise<void> {
+  const base = plaidBase(cfg);
+  const post = async <T>(path: string, body: Record<string, unknown>): Promise<T> => {
+    if (deleteRequestProblem(path, body)) throw new PaymentError('REFUSED');
+    try {
+      return await fetchJson<T>(f, `${base}${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'PLAID-CLIENT-ID': cfg.clientId, 'PLAID-SECRET': cfg.secret },
+        body: JSON.stringify(body),
+      });
+    } catch (err) {
+      throw new PaymentError(codeOf(err));
+    }
+  };
+  if (!/^[a-f0-9]{32}$/.test(clientUserId)) throw new PaymentError('BAD_REF');
+  const found = await post<{ user_id?: string }>('/user/create', { client_user_id: clientUserId });
+  const userId = found?.user_id;
+  if (typeof userId !== 'string' || !userId) throw new PaymentError('EMPTY_ANSWER');
+  await post('/user/remove', { user_id: userId });
+}

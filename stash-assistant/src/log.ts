@@ -36,6 +36,11 @@
 //   analytics.ts          an event could not be saved                                       the error's name only
 //   search/quota.ts       Parallel answered 401/402/403: search off for an hour (OPERATOR)  the HTTP status and fixed words only; never
 //                                                                                          a query, item, shop, person or key
+//   brain/llmUsage.ts     hardening D7: one line per model call in a turn                 the call kind, milliseconds, answered or not,
+//                                                                                          the masked user id; never a prompt or answer
+//   opsCounters.ts        hardening D7: the daily summary line                             counts and milliseconds only
+//   server/lifecycle.ts   hardening D3/D6: shutdown, start-up recovery, crash handlers     counts, masked user ids, error names only
+//   store/dailyBackup.ts  hardening D5: daily backup made / failed                         milliseconds, a user count, StoreError's plain line
 //   scripts/demo.ts       one line per demo persona; guard.log (rejected demo replies)      synthetic personas only (simulator artefact)
 //   scripts/*.ts          owner CLI tools (report to the terminal, not a log)               not server logs
 export const MASK = '•••';
@@ -50,15 +55,20 @@ export function maskPhone(value: unknown): string {
 }
 
 /**
- * A user id for a log. Ids made before task 3.2 were built from the phone number (`u_447700900123`): those count as a phone
- * number and are masked. A random id (`u_` + 22 characters) is not personal and stays, so an operator can follow one account.
+ * A user id for a log. Hardening (round 2): EVERY id is masked the same way, its prefix and its last few characters kept so lines about
+ * one account still line up: `u_Qm3x0pR2s9wYkLmN4oP8aA` -> `u_•••P8aA`. Ids made before task 3.2 were built from the phone number
+ * (`u_447700900123`): those keep only their last 3 digits, as a phone number does (maskPhone). Anything odd is masked whole.
  */
 export function maskUserId(id: unknown): string {
   if (typeof id !== 'string') return MASK;
   const legacy = /^u_\+?(\d{6,})$/.exec(id);
   if (legacy) return `u_${MASK}${legacy[1].slice(-3)}`;
-  return /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : MASK;
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return MASK;
+  const prefix = id.startsWith('u_') ? 'u_' : '';
+  return `${prefix}${MASK}${id.slice(prefix.length).slice(-USER_ID_KEPT)}`;
 }
+/** How many of a random id's last characters a log keeps: enough to tell accounts apart in a day's lines, too few to be the id. */
+const USER_ID_KEPT = 4;
 
 const NAME = /^[A-Za-z][A-Za-z0-9_]{0,40}$/;
 const CODE = /^[A-Za-z0-9_.-]{1,30}$/;
@@ -97,6 +107,8 @@ export function safeError(err: unknown): string {
 
 // ---- redaction: the last line of defence, applied to every line the server sink writes ----------------------------
 const LEGACY_ID = /\bu_\+?\d{6,}\b/g;
+/** Hardening round 2: a random user id (`u_` + 22 url-safe characters) written into a line as it is (router's guard line, for one). */
+const RANDOM_ID = /\bu_[A-Za-z0-9_-]{16,64}(?![A-Za-z0-9_-])/g;
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
 const PHONE_PLUS = /\+\d[\d ()\-.]{5,}\d/g;
 const LONG_DIGITS = /(?<![\d.])\d{9,15}(?![\d.])/g;
@@ -105,10 +117,11 @@ const URL_TOKEN = /(\/(?:link|relink|re-link|pay|billing|verify|passkey|export|c
 const KEY_LIKE = /\b(?:sk|rk|pk|whsec|cs)_(?:test_|live_)?[A-Za-z0-9]{4,}\b/g;
 const AUTH_HEADER = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi;
 
-/** A line with every phone number, legacy id, email, link token, key and auth header masked. */
+/** A line with every phone number, user id, email, link token, key and auth header masked. */
 export function redactLine(line: string): string {
   return line
     .replace(LEGACY_ID, (m) => maskUserId(m))
+    .replace(RANDOM_ID, (m) => maskUserId(m))
     .replace(EMAIL, '[email]')
     .replace(URL_TOKEN, `$1[token]`)
     .replace(AUTH_HEADER, '$1 [hidden]')

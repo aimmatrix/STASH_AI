@@ -1,0 +1,11 @@
+// Hardening phase A (A1, A2): the fixed lines for a turn that could not be finished and for texts sent faster than Stash reads them.
+// Written here, never by a model. One line each, no question, always a next step.
+
+/** A1 (OPS-1, LLM-12): anything inside a turn threw. Nothing from that message was saved. */
+export const TURN_FAILED = 'Something went wrong on my side. Try that again in a minute.';
+
+/** A2 (LLM-12): the per-sender inbound limit was reached. Said once per window; the extra texts are not read. */
+export const SLOW_DOWN = "You're sending faster than I can read. Give me a minute.";
+
+/** A9 (LLM-6): the day's model calls are used up (theirs or everyone's). Said once that day, on the first reply it fits on. */
+export const MODEL_CAP = 'Quick answers only for the rest of today. Fuller ones are back tomorrow.';

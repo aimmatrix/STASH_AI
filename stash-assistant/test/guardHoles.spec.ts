@@ -191,14 +191,16 @@ describe('hole 5: a figure keeps the meaning the engine gave it', () => {
     expect(fits.allowedNumbers.every((n) => !/fits/.test(n))).toBe(true);
   });
 
-  it('a rejection of a flipped reply goes in the guard log, and the rules\' plain reply is sent', async () => {
-    // Fixer round 2: an ask that does NOT fit never reaches the model, so the flip is shown on one that fits (£170 left, said as over).
+  // Hardening round 4 (rig R3-T3 PHOTO-12, R3-T1 SPEND-20) changed this: an afford ask that fits no longer reaches the model either, so a
+  // flipped reply cannot be written; the rules' plain reply is sent. (The meaning check itself is the unit test above.)
+  it('a flipped reply is never written: the model is not asked, and the rules\' plain reply is sent', async () => {
     const llm = new FakeLlm({ reply: 'A £60 jacket is fine, you are £170 over.' });
     const { say, state } = await plainSam(llm);
     const out = await say('can I afford a £60 jacket this week?');
     expect(out[0].text).not.toContain('£170 over');
-    expect(state.guardLog).toHaveLength(1);
-    expect(state.guardLog[0].reason).toContain('meaning does not match: £170 over');
+    expect(out[0].text).toContain('*£170* for the rest of the week');
+    expect(llm.replyCalls).toHaveLength(0);
+    expect(state.guardLog).toHaveLength(0);
   });
 });
 
@@ -403,7 +405,8 @@ describe('rework 1, fix 7: tomorrow, tonight, midnight and noon are read', () =>
     expect(c.allowedDates).toContain('today');
   });
   it('a time said as a word: midnight is 00:00 and noon 12:00, allowed only when given', () => {
-    accepts(hand({ allowedNumbers: [], allowedDates: ['00:00', '12:00'] }), ["I'll text you at midnight.", "I'll text you at noon."]);
+    // Hardening A5: "I'll text you at…" is now refused as a promise to act, so the time words are checked in a plain statement.
+    accepts(hand({ allowedNumbers: [], allowedDates: ['00:00', '12:00'] }), ['Your rent goes out at midnight.', 'Your rent goes out at noon.']);
   });
 });
 
@@ -653,18 +656,21 @@ describe('fixer round 2, finding 6: when the item does not fit, the model is not
     expect(llm.replyCalls).toHaveLength(0);
     expect(state.guardLog).toHaveLength(0);
   });
-  it('an item that fits still goes to the model, and through the guard', async () => {
+  // Hardening round 4 (rig R3-T3 PHOTO-12, R3-T1 SPEND-20) changed this: an item that fits does not go to the model either. The code says
+  // it fits, with the figures, so no model reply can say "fits" without them or with made-up ones.
+  it('an item that fits does not go to the model either: the code\'s answer, with its figures', async () => {
     const good = 'Yes, the £60 jacket fits, you would still have £170 left.';
     const llm = new FakeLlm({ reply: good });
     const { say, state } = await plainSam(llm);
-    expect((await say('can I afford a £60 jacket this week?'))[0].text).toBe(good);
-    expect(llm.replyCalls).toHaveLength(1);
+    const out = (await say('can I afford a £60 jacket this week?'))[0].text;
+    expect(out).not.toBe(good);
+    expect(out).toContain('*£170* for the rest of the week');
+    expect(llm.replyCalls).toHaveLength(0);
     expect(state.guardLog).toHaveLength(0);
     const bad = new FakeLlm({ reply: 'Yes, the £60 jacket fits, you would still have £999 left.' });
     const b = await plainSam(bad);
     expect((await b.say('can I afford a £60 jacket this week?'))[0].text).not.toContain('£999');
-    expect(bad.replyCalls).toHaveLength(1);
-    expect(b.state.guardLog).toHaveLength(1);
+    expect(bad.replyCalls).toHaveLength(0);
   });
 });
 

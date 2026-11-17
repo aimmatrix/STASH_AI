@@ -3,7 +3,7 @@
 // Every call has the STRIPE_TIMEOUT_MS limit (server/stripe.ts).
 import type { PaymentProvider } from './provider';
 import {
-  cancelSubscriptionNow, createPortalSession, createSubscriptionCheckout, invoiceOfPayment, pauseSubscriptionCollection, resumeSubscriptionCollection,
+  cancelSubscriptionNow, createPortalSession, deleteCustomerAtStripe, createSubscriptionCheckout, invoiceOfPayment, pauseSubscriptionCollection, resumeSubscriptionCollection,
   retrieveSubscriptionCheckout, stripeConfig, type Fetch,
 } from '../server/stripe';
 
@@ -30,6 +30,7 @@ export function createBilling(o: { env: Record<string, string | undefined>; base
     checkoutSession: (sessionId) => retrieveSubscriptionCheckout(cfg, sessionId, f()),
     portalUrl: (customerId) => createPortalSession(cfg, { customerId, returnUrl }, f()),
     cancelSubscription: (subscriptionId) => cancelSubscriptionNow(cfg, subscriptionId, f()),
+    deleteCustomer: (customerId) => deleteCustomerAtStripe(cfg, customerId, f()), // hardening B9 (DAT-6)
     invoiceOfPayment: (paymentIntentId) => invoiceOfPayment(cfg, paymentIntentId, f()),
     pauseCollection: (subscriptionId, resumesAt) =>
       pauseSubscriptionCollection(cfg, subscriptionId, resumesAt ? Math.floor(resumesAt.getTime() / 1000) : null, f()),

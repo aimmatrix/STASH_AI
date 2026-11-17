@@ -5,12 +5,15 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildView } from '../brain/context';
 import { configuredProviders, createLlm } from '../brain/llm';
+import { countedLlm } from '../brain/llmUsage';
 import { createModelGuard } from '../brain/modelQuota';
+import { createDailySummary, opsCounts } from '../opsCounters';
 import { onboardUser } from '../brain/onboard';
 import { clockModeFrom, createClock, createRealClock, liveClockWarning } from '../clock';
 import { runScenario } from '../scheduler/scenarios';
 import { advance, setTime } from '../scheduler/scheduler';
 import { createTicker } from '../scheduler/ticker';
+import { startSendLaterTimer, stopSendLaterTimer } from '../brain/sendLater';
 import { migrateJsonToSqlite } from '../store/migrate';
 import { createSqliteStore, DATA_DB_ENV, StoreError, type SqliteStore } from '../store/sqlite';
 import { normalisePhone } from '../store/store';
@@ -18,7 +21,7 @@ import { channelOf, createSender, imessageStatus, whatsappStatus } from '../tran
 import { imessageAllowList, loopConfig } from '../transport/loopmessage';
 import { allowList, twilioConfig } from '../transport/twilio';
 import type { Deps } from '../types';
-import { flushHeldPhotos, receiveHoldingDelete, receiveInbound } from './inbound';
+import { flushHeldPhotos, receiveHoldingDelete, receiveInbound, receiveSlowDown } from './inbound';
 import { buildServer, type AppHandlers } from './routes';
 import { versionFrom } from './health';
 import { createProviders } from '../bank';
@@ -34,6 +37,9 @@ import { sealSideFiles } from '../store/sealedFile';
 import { adminSecretProblem, simulatorOn } from './adminAuth';
 import { simulatorLiveProblem } from './liveGuard';
 import { createLogSinks, safeEcho, safeError, structuredLine, type LogLevel } from '../log';
+import { createDailyBackup } from '../store/dailyBackup';
+import { bounded, createInflight, installCrashHandlers, recoverMissedReplies, shutDownGracefully, sweepQueuedSends } from './lifecycle';
+import { sendMoneyLimitNote } from '../features';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const env = process.env as Record<string, string | undefined>;
@@ -90,9 +96,13 @@ const clock = realClock ? createRealClock() : createClock(store.getMeta().clockI
 // Guardrails B5 (brain/modelQuota.ts): every provider request passes the service ceiling and the provider pause (the gate), and every
 // call made for a person passes their daily and per-minute limits (wrap). Lines carry names, statuses and counts only.
 const modelGuard = createModelGuard({ store, env, now: () => Date.now(), log: (line) => say('warn', 'llm', line) });
-const llm = modelGuard.wrap(createLlm(env, undefined, undefined, modelGuard.gate));
+const guardedLlm = modelGuard.wrap(createLlm(env, undefined, undefined, modelGuard.gate));
+// Hardening D7 (OPS-9): every model call is counted (calls, no answers), for the detailed health view and the daily summary line.
+const llm = guardedLlm ? countedLlm(guardedLlm) : null;
 say('info', 'startup', `LLM: ${configuredProviders(env).join(' -> ') || 'none (rules and templates only)'}`);
 if (llm) say('info', 'startup', modelGuard.startupLine());
+const sendLimits = sendMoneyLimitNote(env); // hardening B4 (DAT-4): names and values of any send-money limit not at its default
+if (sendLimits) say('warn', 'startup', sendLimits);
 
 // Every log line goes to stdout, redacted (src/log.ts). With SIMULATOR=1 (the demo and the control panel) the lines, and the full text of
 // any model reply the guard rejected, are also appended to out/guard.log. A live server (no SIMULATOR) never writes message text to disk.
@@ -108,6 +118,10 @@ const { log, guardLog } = createLogSinks({
 });
 
 const send = createSender({ store, clock, env, log });
+// Hardening D3 (OPS-6): iMessages the old process left 'queued' (its pacer is gone) are marked not sent, before anything new can queue.
+sweepQueuedSends(store, log);
+// Hardening D3 (OPS-2): every turn and background job a request starts is tracked, so shutdown can wait for it before closing the store.
+const inflight = createInflight();
 const port = Number(env.PORT) || 4400;
 const baseUrl = (env.PUBLIC_BASE_URL?.trim() || `http://localhost:${port}`).replace(/\/+$/, '');
 const library = createCategoryLibrary({ file: join(ROOT, 'data', 'category-library.json') });
@@ -128,9 +142,10 @@ const handlers: AppHandlers = {
     sendToIMessage: i.channel === 'imessage' && i.consent
       && imessageAllowList(env).includes(normalisePhone(i.phone)) && loopConfig(env) !== null,
   }),
-  inbound: (i) => receiveInbound(deps, send, i),
+  inbound: (i) => inflight.track(receiveInbound(deps, send, i)),
+  slowDown: (i) => inflight.track(receiveSlowDown(deps, i)), // hardening A2
   // Waitlist holding mode: a "delete my data" from a number with an account still runs the normal delete flow (and only that).
-  holdingDelete: (i) => receiveHoldingDelete(deps, { env }, i),
+  holdingDelete: (i) => inflight.track(receiveHoldingDelete(deps, { env }, i)),
   view: (userId) => {
     const state = store.require(userId);
     const now = clock.now();
@@ -159,19 +174,27 @@ const handlers: AppHandlers = {
 };
 
 // Real clock: tick the scheduler for everyone. Closing the server stops the timer and waits for a tick in flight.
-const ticker = realClock ? createTicker({ deps, onError: (err) => log(`tick failed: ${safeError(err)}`) }) : null;
+// Hardening D5 (OPS-4): one checked backup a day beside the database (data/backups), old ones deleted, run after a tick (store/dailyBackup.ts).
+// Hardening D7 (OPS-9): one summary line of the counters a day (08:00 UTC), counts only.
+const dailySummary = createDailySummary((line) => say('info', 'summary', line));
+const dailyBackup = createDailyBackup({ source: store.file ?? null, dir: join(dirname(store.file ?? join(ROOT, 'data', 'stash.sqlite')), 'backups'), log });
+const ticker = realClock ? createTicker({ deps, onError: (err) => log(`tick failed: ${safeError(err)}`), afterTick: (at) => { dailyBackup.run(at); dailySummary.run(at); } }) : null;
 /** The git commit the host built from, else the package version: shown on /api/health. */
 const packageVersion = (() => { try { return String((JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version?: unknown }).version ?? ''); } catch { return ''; } })();
 
 const app = await buildServer({
   store, clock, handlers, env, webDir: join(ROOT, 'web'), llm: llm !== null, log,
-  health: { version: versionFrom(env, packageVersion), clock: clockMode.mode, ticker, bank: { truelayer: providers.truelayer.configured, mono: providers.mono.configured } },
+  health: { version: versionFrom(env, packageVersion), clock: clockMode.mode, ticker, bank: { truelayer: providers.truelayer.configured, mono: providers.mono.configured }, counters: () => opsCounts() },
   // Task 11.4: the request page's first "I've paid" queues "Jay says they've paid the £20. Has it arrived?" (SPLIT_ENABLED=1 only).
-  register: (a) => registerLinkRoutes(a, { deps, providers, env, baseUrl, log, onSplitClaimed: splitClaimedHook(deps) }),
+  register: (a) => registerLinkRoutes(a, { deps, providers, env, baseUrl, log, onSplitClaimed: splitClaimedHook(deps), onBackground: (p) => { void inflight.track(p); } }),
   // Every signed subscription event: what each one means is decided in billing/stripeEvents.ts (checks the payment, never grants on a mismatch).
   onStripeEvent: (event) => handleStripeEvent(deps, env, event),
 });
-if (ticker) app.addHook('onClose', async () => { await ticker.stop(); });
+// OPS-17: a tick can run for minutes (slow banks); shutdown waits for it at most TICKER_STOP_MS, inside the shutdown budget.
+const TICKER_STOP_MS = 15_000;
+// SEND_LATER_ENABLED=1: booked payments fire on a timer of their own, to the second (the tick catches up after a restart). Real clock only.
+if (realClock) { startSendLaterTimer(deps); app.addHook('onClose', async () => { stopSendLaterTimer(); }); }
+if (ticker) app.addHook('onClose', async () => { if (!(await bounded(() => ticker.stop(), TICKER_STOP_MS))) say('warn', 'shutdown', 'a scheduler tick was still running'); });
 // Run 10 task 26.3 (PHOTO_WAIT_ENABLED=1): a photo held for its words is handled at once on shutdown, before the store closes.
 app.addHook('onClose', async () => { await flushHeldPhotos(store); });
 // The founders list (the early-access buyers CSV) refreshes itself from Stripe: once now, then about every ten minutes (foundersRefresh.ts).
@@ -179,14 +202,21 @@ app.addHook('onClose', async () => { await flushHeldPhotos(store); });
 const foundersRefresh = startFoundersRefresh({ env, log });
 if (foundersRefresh) app.addHook('onClose', async () => { await foundersRefresh.stop(); });
 let closing = false;
-const shutDown = () => {
+// Hardening D3 (OPS-2): stop taking requests, wait for the turns still running (SHUTDOWN_BUDGET_MS in all), then close the store.
+const shutDown = (code?: number) => {
   if (closing) return;
   closing = true;
-  app.close().then(() => { store.close(); process.exit(0); }, () => { try { store.close(); } catch { /* exiting anyway */ } process.exit(1); });
+  void shutDownGracefully({ closeHttp: () => app.close(), inflight, closeStore: () => store.close(), log: (m) => say('warn', 'shutdown', m) })
+    .then((r) => process.exit(code ?? (r.ok ? 0 : 1)), () => process.exit(1));
 };
-process.on('SIGINT', shutDown);
-process.on('SIGTERM', shutDown);
+process.on('SIGINT', () => shutDown());
+process.on('SIGTERM', () => shutDown());
+// Hardening D6 (OPS-8): a stray rejection is logged and the process carries on; an uncaught throw is logged, then the same shutdown, exit 1.
+installCrashHandlers(process, { log: (m) => say('error', 'process', m), onFatal: () => shutDown(1) });
 const host = env.HOST || '127.0.0.1';
+// Hardening D3 (OPS-2): someone whose text died with the old process (no reply after it, under 10 minutes ago) gets the fixed line once.
+// Started before listen: who gets it is decided before any new text can arrive; the sends themselves run in the background.
+void inflight.track(recoverMissedReplies(deps).catch((err) => { say('warn', 'startup', `missed-reply check failed: ${safeError(err)}`); return 0; }));
 await app.listen({ port, host });
 say('info', 'startup', `Stash Assistant on http://localhost:${port} (WhatsApp: ${twilioConfig(env) ? 'on' : 'off'}, iMessage: ${loopConfig(env) ? 'on' : 'off'}, LLM: ${llm ? 'on' : 'off'})`);
 if (ticker) {

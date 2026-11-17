@@ -17,7 +17,7 @@
 //    UNVERIFIED: this scheme is assumed, not confirmed against LoopMessage's current docs.
 import { timingSafeEqual } from 'node:crypto';
 import { normalisePhone } from '../store/store';
-import { SEND_TIMEOUT_MS, isTimeout, withSendTimeout } from './timeout';
+import { SEND_TIMEOUT_MS, isTimeout, neverReached, withSendTimeout } from './timeout';
 import type { SendResult } from './twilio';
 import { parseAllowList, type AllowList } from './trust';
 import type { InboundMedia } from '../types';
@@ -89,7 +89,9 @@ export async function sendIMessage(
   } catch (err) {
     const timedOut = isTimeout(err);
     const message = timedOut ? `timed out after ${SEND_TIMEOUT_MS / 1000} seconds` : err instanceof Error ? err.message : 'unknown error';
-    return { ok: false, error: scrub(`Could not reach LoopMessage: ${message}`), code: timedOut ? 'timed out' : 'no answer' };
+    const r: SendResult = { ok: false, error: scrub(`Could not reach LoopMessage: ${message}`), code: timedOut ? 'timed out' : 'no answer' };
+    if (!timedOut && neverReached(err)) r.retryable = true; // only a send that never reached LoopMessage (PR #333 review); a 5xx, reset or timeout may have gone
+    return r;
   }
 }
 
@@ -154,21 +156,6 @@ export function parseLoopWebhook(body: unknown, o: { media?: boolean } = {}): Lo
   if (!text.trim() && media.length === 0) return { type: 'ignore', webhookId, reason: 'nothing to read' };
   const messageId = typeof b.message_id === 'string' && b.message_id ? b.message_id : undefined;
   return { type: 'inbound', webhookId, ...(messageId ? { messageId } : {}), phone, text: text.trim() ? text : '', ...(media.length > 0 ? { media } : {}) };
-}
-
-/** In-memory dedupe, kept for its tests. The server uses the persisted server/replayGuard.ts instead. */
-export function createSeenIds(max = 1000) {
-  const seen = new Set<string>();
-  return {
-    /** True the first time an id is seen (and always for a missing id). */
-    first(id: string | undefined): boolean {
-      if (!id) return true;
-      if (seen.has(id)) return false;
-      seen.add(id);
-      if (seen.size > max) seen.delete(seen.values().next().value as string);
-      return true;
-    },
-  };
 }
 
 /**

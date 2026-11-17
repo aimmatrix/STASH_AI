@@ -23,19 +23,19 @@ export const FACE_ID_NONE = "You don't have Face ID set up with Stash.";
 /** No link could be made (no web address): nothing changes. */
 export const LOCK_UNAVAILABLE = "I can't do that just now. Try again later.";
 
-/** S4.3, with Face ID: replacing confirmed payback details waits for one glance on the page. */
-export const payeeChangeVerify = (url: string): string => `To change your payback details, confirm it's you: ${url}`;
+/** S4.3, with Face ID: replacing confirmed pay-back details waits for one glance on the page. */
+export const payeeChangeVerify = (url: string): string => `To change your pay-back details, confirm it's you: ${url}`;
 /**
  * S4.3, without a Face ID that can pass the check: the hold line, said at once. `when` is the person's own local time ("9pm", "9:30am
  * tomorrow"). Final-review rework: lock/payeeChange.ts passes no link (a link alone is not proof), so the second form is the one said.
  */
 export const payeeChangeHeld = (when: string, url: string | null): string => (url
-  ? `Your payback details were changed. They switch over at ${when}, or now if you confirm it's you: ${url}. Not you? Reply UNDO CHANGE.`
-  : `Your payback details were changed. They switch over at ${when}. Not you? Reply UNDO CHANGE.`);
+  ? `Your pay-back details were changed. They switch over at ${when}, or now if you confirm it's you: ${url}. Not you? Reply UNDO CHANGE.`
+  : `Your pay-back details were changed. They switch over at ${when}. Not you? Reply UNDO CHANGE.`);
 /** "undo change" while a change waits: it is discarded. */
-export const PAYEE_CHANGE_UNDONE = 'Done. Your payback details stay as they were.';
+export const PAYEE_CHANGE_UNDONE = 'Done. Your pay-back details stay as they were.';
 /** With Face ID but no link could be made: FAIL-SAFE, nothing changes. */
-export const PAYEE_CHANGE_KEPT = "I can't confirm that just now, so your payback details stay as they were.";
+export const PAYEE_CHANGE_KEPT = "I can't confirm that just now, so your pay-back details stay as they were.";
 
 /** S4.5: the ONLY thing a number that went quiet is sent, whatever it texts (STOP, START, HELP and "delete my data" excepted). */
 export const dormantVerify = (url: string): string => `It's been a while. Confirm it's you to carry on: ${url}`;
@@ -49,7 +49,7 @@ export const DORMANT_TRY_LATER = "It's been a while. I can't confirm it's you ju
 
 // S6.4: one line, sent at once as the reply to the person's own action (never the day's proactive message). P4 audit: each ends with
 // NOTICE_NOT_YOU's words, naming the NOT ME reply (brain/lockTurn.ts notMeTurn), which can only cancel or undo (lock/notMe.ts).
-export const NOTICE_PAYEE_CHANGED = 'Your payback details were changed. Not you? Reply NOT ME.';
+export const NOTICE_PAYEE_CHANGED = 'Your pay-back details were changed. Not you? Reply NOT ME.';
 export const NOTICE_FACE_ID_ADDED = 'Face ID was added to your Stash. Not you? Reply NOT ME.';
 export const NOTICE_FACE_ID_REMOVED = 'Face ID was removed from your Stash. Not you? Reply NOT ME.';
 /** Rework 1: the last passkey removed while private mode was on (private mode needs Face ID, so it is off too). */
@@ -59,7 +59,7 @@ export const NOTICE_PRIVATE_ON = 'Private mode is on. Not you? Reply NOT ME.';
 export const NOTICE_PRIVATE_OFF = 'Private mode is off. Not you? Reply NOT ME.';
 /**
  * P4 audit (PASSKEY_ENABLED=1): the one reply to NOT ME (lock/notMe.ts), whatever it found to cancel. It names nothing of the record, so
- * it is safe whoever holds the phone. Never a strong passkey and never confirmed payback details are touched, so it does not claim to.
+ * it is safe whoever holds the phone. Never a strong passkey and never confirmed pay-back details are touched, so it does not claim to.
  */
 export const NOT_ME_DONE = "Done. I've cancelled anything not yet in force: a waiting payback change, open links and Face ID added in the last 12 hours.";
 /**
@@ -111,7 +111,7 @@ export const dataGoals = (count: number, plan: boolean): string => {
   if (goals && plan) return `${goals} and your plan`;
   return goals || (plan ? 'your plan' : '');
 };
-export const DATA_PAYBACK = 'your payback details';
+export const DATA_PAYBACK = 'your pay-back details';
 export const dataSplits = (count: number): string => `${count} split${count === 1 ? '' : 's'}`;
 export const dataBanks = (count: number): string => (count === 0 ? 'no bank linked' : count === 1 ? 'a bank linked' : `${count} banks linked`);
 /** Send money (security audit 16 Nov): the payments set up from the chat, and the payees saved for them. Said only when there are any. */

@@ -17,7 +17,7 @@ import { createBilling } from '../src/billing/portal';
 import { DELETE_CONFIRM_WINDOW_MS } from '../src/brain/stop';
 import { deleteAskSubscribed, deleteBillingLine } from '../src/copy/billing';
 import { checkMessage } from '../src/copy/format';
-import { deleteAsk, deleteCancelled, deleteDone } from '../src/copy/replies';
+import { deleteAsk, deleteCancelled, deleteDone, optedOutHolding } from '../src/copy/replies';
 import { WAITLIST_DELETED, WAITLIST_HOLDING } from '../src/copy/waitlist';
 import { receiveHoldingDelete, receiveInbound } from '../src/server/inbound';
 import { buildServer, type AppHandlers } from '../src/server/routes';
@@ -28,6 +28,7 @@ import { createSender } from '../src/transport';
 import { computeSignature } from '../src/transport/twilio';
 import { numberKey, runWelcome, waitlistEntry, waitlistOptedOut } from '../src/waitlist/holding';
 import type { Deps, LlmClient, Store, SubscriptionRecord, UserState, UserView } from '../src/types';
+import { DELETE_BACKUPS_LINE } from '../src/copy/privacy';
 
 const BASE = 'https://stash.example.test';
 const TWILIO_TOKEN = 'twilio-test-token';
@@ -136,7 +137,10 @@ const say = async (t: World, from: string, body: string) => { await twilio(t, fr
 
 const whatsapps = (t: World) => t.calls.filter((c) => c.url.includes('api.twilio.com')).map((c) => { const p = new URLSearchParams(c.body); return [p.get('To'), p.get('Body')]; });
 const imessages = (t: World) => t.calls.filter((c) => c.url.includes('loopmessage.com')).map((c) => JSON.parse(c.body) as { contact: string; text: string });
-const stripeCancels = (t: World) => t.calls.filter((c) => c.url.includes('api.stripe.com') && c.method === 'DELETE').map((c) => c.url);
+// Hardening B9: a delete also deletes the Stripe customer (DELETE /v1/customers/…), so a cancel is a DELETE of a subscription only.
+const stripeCancels = (t: World) => t.calls.filter((c) => c.url.includes('api.stripe.com/v1/subscriptions/') && c.method === 'DELETE').map((c) => c.url);
+/** Hardening B9 (DAT-6): the delete confirmation ends with how long backups keep a copy. */
+const withBackups = (text: string): string => `${text} ${DELETE_BACKUPS_LINE}`;
 
 const SUB = (over: Partial<SubscriptionRecord> = {}): SubscriptionRecord => ({
   customerId: 'cus_1', subscriptionId: 'sub_live_1', status: 'active', cancelAtPeriodEnd: false, eventAt: 0,
@@ -267,15 +271,16 @@ describe('holding mode, a number with NO account: "delete my data" is actioned',
     await t.later(60_000);
     await say(t, STRANGER, 'delete my data');
     expect(waitlistEntry(t.store, STRANGER)).toEqual({ optedOutAt: NOW }); // the STOP's time, not the later one
-    expect(whatsapps(t)).toEqual([[`whatsapp:${STRANGER}`, WAITLIST_HOLDING], [`whatsapp:${STRANGER}`, WAITLIST_DELETED]]);
+    // Hardening R6: the STOP now gets its one opt-out confirmation, as in normal mode.
+    expect(whatsapps(t)).toEqual([[`whatsapp:${STRANGER}`, WAITLIST_HOLDING], [`whatsapp:${STRANGER}`, optedOutHolding()], [`whatsapp:${STRANGER}`, WAITLIST_DELETED]]);
     await t.app.close();
   });
 
-  it('a number whose entry is already only the opt-out (STOP and nothing else) has nothing left to delete: nothing is sent', async () => {
+  it('a number whose entry is already only the opt-out (STOP and nothing else) has nothing left to delete: nothing is sent for the delete', async () => {
     const t = await boot(HOLD);
     await say(t, OTHER, 'STOP');
     await say(t, OTHER, 'delete my data');
-    expect(t.calls).toHaveLength(0);
+    expect(whatsapps(t)).toEqual([[`whatsapp:${OTHER}`, optedOutHolding()]]); // hardening R6: the STOP's own confirmation only
     expect(waitlistEntry(t.store, OTHER)).toEqual({ optedOutAt: NOW });
     await t.app.close();
   });
@@ -320,7 +325,7 @@ describe('holding mode, a number WITH an account: the normal delete flow, and on
     expect(stripeCancels(t)).toEqual(['https://api.stripe.com/v1/subscriptions/sub_live_1']);
     expect(whatsapps(t)).toEqual([
       [`whatsapp:${MEMBER}`, deleteAskSubscribed()],
-      [`whatsapp:${MEMBER}`, `${deleteDone({ paid: false, bank: 'done' })} ${deleteBillingLine('done')}`],
+      [`whatsapp:${MEMBER}`, withBackups(`${deleteDone({ paid: false, bank: 'done' })} ${deleteBillingLine('done')}`)],
     ]);
     expect(t.llm.calls).toBe(0);
     expect(t.counts.inbound).toBe(0); // the brain's own entry was never used
@@ -337,7 +342,7 @@ describe('holding mode, a number WITH an account: the normal delete flow, and on
     account(t.store, MEMBER);
     await say(t, MEMBER, 'erase my data');
     await say(t, MEMBER, 'delete');
-    expect(whatsapps(t)).toEqual([[`whatsapp:${MEMBER}`, deleteAsk({ paid: false })], [`whatsapp:${MEMBER}`, deleteDone({ paid: false, bank: 'none' })]]);
+    expect(whatsapps(t)).toEqual([[`whatsapp:${MEMBER}`, deleteAsk({ paid: false })], [`whatsapp:${MEMBER}`, withBackups(deleteDone({ paid: false, bank: 'none' }))]]);
     expect(t.store.findByPhone(MEMBER)).toBeUndefined();
     expect(stripeCancels(t)).toHaveLength(0);
     await t.app.close();
@@ -359,7 +364,7 @@ describe('holding mode, a number WITH an account: the normal delete flow, and on
     await t.app.close();
   });
 
-  it('DELETE after the confirm window deletes nothing and sends nothing', async () => {
+  it('DELETE after the confirm window deletes nothing; it is told the request timed out (hardening C7)', async () => {
     const t = await boot(HOLD);
     account(t.store, MEMBER, { bank: true, sub: SUB() });
     await say(t, MEMBER, 'delete my data');
@@ -368,7 +373,9 @@ describe('holding mode, a number WITH an account: the normal delete flow, and on
     expect(t.store.findByPhone(MEMBER)).toBeDefined();
     expect(t.revoked).toEqual([]);
     expect(stripeCancels(t)).toHaveLength(0);
-    expect(whatsapps(t)).toHaveLength(1); // only the ask
+    // Hardening C7 (UX-15): was "sends nothing"; the late DELETE now gets the one timed-out line.
+    expect(whatsapps(t)).toHaveLength(2);
+    expect(whatsapps(t)[1][1]).toBe('That request timed out. Say "delete my data" to start again.');
     await t.app.close();
   });
 
@@ -406,7 +413,7 @@ describe('holding mode, a number WITH an account: the normal delete flow, and on
     expect(t.calls).toHaveLength(0);
     await say(t, MEMBER, 'delete my data');
     await say(t, MEMBER, 'DELETE');
-    expect(whatsapps(t).map((m) => m[1])).toEqual([deleteAsk({ paid: false }), deleteDone({ paid: false, bank: 'none' })]);
+    expect(whatsapps(t).map((m) => m[1])).toEqual([deleteAsk({ paid: false }), withBackups(deleteDone({ paid: false, bank: 'none' }))]);
     expect(t.store.findByPhone(MEMBER)).toBeUndefined();
     await t.app.close();
   });
@@ -418,7 +425,7 @@ describe('holding mode, a number WITH an account: the normal delete flow, and on
     await say(t, MEMBER, 'DELETE');
     expect(t.store.findByPhone(MEMBER)).toBeUndefined();
     expect(t.logs.filter((l) => l.includes('billing needs a manual cancel'))).toEqual(['billing needs a manual cancel: delete, subscription sub_live_1, payments not set up']);
-    expect(whatsapps(t).at(-1)?.[1]).toBe(`${deleteDone({ paid: false, bank: 'none' })} ${deleteBillingLine('failed')}`);
+    expect(whatsapps(t).at(-1)?.[1]).toBe(withBackups(`${deleteDone({ paid: false, bank: 'none' })} ${deleteBillingLine('failed')}`));
     await t.app.close();
   });
 
@@ -429,7 +436,7 @@ describe('holding mode, a number WITH an account: the normal delete flow, and on
     await settled();
     await loop(t, MEMBER, 'DELETE');
     await settled();
-    expect(imessages(t)).toEqual([{ contact: MEMBER, text: deleteAsk({ paid: false }) }, { contact: MEMBER, text: deleteDone({ paid: false, bank: 'none' }) }]);
+    expect(imessages(t)).toEqual([{ contact: MEMBER, text: deleteAsk({ paid: false }) }, { contact: MEMBER, text: withBackups(deleteDone({ paid: false, bank: 'none' })) }]);
     expect(whatsapps(t)).toHaveLength(0);
     expect(t.store.findByPhone(MEMBER)).toBeUndefined();
     await t.app.close();

@@ -98,7 +98,7 @@ type World = Awaited<ReturnType<typeof world>>;
 const since = (w: World, n: number) => w.s().outbox.slice(n);
 
 // The locked topics, each with a probe whose normal answer states it (lock/privateMode.ts LOCKED_TOPICS). payee_details: verify-first
-// finding, no chat answer shows stored payback details in full (payeeTurn and "what do you know" show the last four digits only).
+// finding, no chat answer shows stored pay-back details in full (payeeTurn and "what do you know" show the last four digits only).
 const LOCKED_PROBES: [topic: string, probe: string][] = [
   ['balance', "what's my balance"],
   ['bank_list', 'my banks'],

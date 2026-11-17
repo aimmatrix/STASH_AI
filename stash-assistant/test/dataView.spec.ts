@@ -189,7 +189,7 @@ describe('S6.1 "export my data": a risky action, then one JSON download', () => 
     // It is A's record.
     expect((file.profile as Record<string, unknown>).name).toBe('Sam');
     expect((file.payments as unknown[]).length).toBe(w.s().txns.length);
-    expect(JSON.stringify(file.paybackDetails)).toContain('51627384'); // their own payback details, theirs to have
+    expect(JSON.stringify(file.paybackDetails)).toContain('51627384'); // their own pay-back details, theirs to have
     // None of B's canaries.
     expect(findCanaries('export', 'A', dl.json, B_CANARIES)).toEqual([]);
     // No credential, token, passkey data, internal id, hash, sealed reveal answer or held private message.
@@ -230,9 +230,14 @@ describe('S6.1 "export my data": a risky action, then one JSON download', () => 
     expect(w.s().lock?.exportsAt).toBeUndefined();
   });
 
-  it('without PASSKEY_ENABLED no link can be made: nothing is exported (fail-safe), one line', async () => {
+  // Hardening R6: without PASSKEY_ENABLED there is no Face ID to check, so the data comes on a one-time 10-minute page instead
+  // (test/exportPage.spec.ts covers the page). Never a verify link, and nothing is handed over in the chat itself.
+  it('without PASSKEY_ENABLED: a one-time export page link (no verify link), and nothing of the data in the chat', async () => {
     const w = await world({ DATA_VIEW_ENABLED: '1' });
-    expect(texts(await w.say('export my data'))).toEqual([sec.LOCK_UNAVAILABLE]);
+    const out = texts(await w.say('export my data'));
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatch(/^Here's your data\. The link works once, for 10 minutes: https:\/\/stash\.test\/export\/[A-Za-z0-9_-]{22}$/);
+    expect(w.s().verifyLinks?.some((l) => l.action === 'export') ?? false).toBe(false);
   });
 
   it('the export is on the risky list; the page carries the hidden download block only with DATA_VIEW_ENABLED=1, and its script offers it', () => {

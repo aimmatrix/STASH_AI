@@ -19,7 +19,7 @@ import { chainLlm } from '../src/brain/llm';
 import type { Deps, LlmClient, UserState } from '../src/types';
 
 const NOW = new Date('2026-11-09T10:00:00Z');
-const REPLY = 'You have £230 this week, so a £60 jacket fits.';
+const REPLY = 'You have £230 this week, so a normal week is fine.'; // (hardening round 4: an open question carries it, not an afford one)
 
 type Maker = (fetchImpl: typeof fetch) => LlmClient;
 const PROVIDERS: [string, Maker, (body: any) => string][] = [
@@ -104,7 +104,7 @@ describe.each(PROVIDERS)('memory reaches %s', (provider, make, systemOf) => {
   it('through the router: a real question reaches the client with the memory in its system prompt', async () => {
     const { fn, bodies } = recorder(provider);
     const { deps, userId } = await userWithMemory(make(fn));
-    const out = await handleInbound(deps, { userId, text: 'can I afford a £60 jacket this week?', channel: 'simulator' });
+    const out = await handleInbound(deps, { userId, text: 'is it normal to want a takeaway tonight?', channel: 'simulator' }); // (hardening round 4: an afford answer no longer calls a model, so an open question reaches it)
     expect(out.map((m) => m.text)).toEqual([REPLY]);
     const replyCall = bodies.map(systemOf).find((s) => s.startsWith(SYSTEM_PROMPT));
     expect(replyCall).toBeDefined();
@@ -119,7 +119,7 @@ describe('memory with the provider chain', () => {
     const { deps, userId } = await userWithMemory(
       chainLlm([createOpenAiClient({ apiKey: 'k', model: 'gpt-4o-mini', fetchImpl: failing }), createClaudeClient({ apiKey: 'k', model: 'claude-opus-5-5', fetchImpl: second.fn })]),
     );
-    const out = await handleInbound(deps, { userId, text: 'can I afford a £60 jacket this week?', channel: 'simulator' });
+    const out = await handleInbound(deps, { userId, text: 'is it normal to want a takeaway tonight?', channel: 'simulator' }); // (hardening round 4: an afford answer no longer calls a model, so an open question reaches it)
     expect(out.map((m) => m.text)).toEqual([REPLY]);
     expect(second.bodies.at(-1).system).toContain('"knownAboutUser":["Night out on Fri","University student"]');
   });

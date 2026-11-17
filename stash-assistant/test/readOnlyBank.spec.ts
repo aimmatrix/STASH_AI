@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createPlaid, createPlaidPost, PLAID_ALLOWED_PATHS, PLAID_ALLOWED_PRODUCTS, plaidAsksForAuth, plaidConfig, plaidRequestProblem,
 } from '../src/bank/plaid';
-import { createPlaidPayments, PaymentError, PLAID_PAYMENT_PATHS, paymentRequestProblem } from '../src/bank/plaidPayments';
+import { createPlaidPayments, PaymentError, PLAID_DELETE_PATHS, PLAID_PAYMENT_PATHS, paymentRequestProblem } from '../src/bank/plaidPayments';
 import { createTrueLayer, TRUELAYER_ALLOWED_SCOPES, trueLayerReadOnlyFetch, trueLayerRequestProblem } from '../src/bank/truelayer';
 import { createMono, MONO_ALLOWED_ENDPOINTS, MONO_ALLOWED_SCOPES, monoReadOnlyFetch, monoRequestProblem } from '../src/bank/mono';
 
@@ -500,19 +500,26 @@ describe('S1.1 the one named payments exception (bank/plaidPayments.ts): its own
     expect(new Set(paths)).toEqual(PLAID_PAYMENT_PATHS);
   });
 
-  it('the paths written in plaidPayments.ts are exactly PLAID_PAYMENT_PATHS (a static scan of the one exception)', () => {
+  it('the paths written in plaidPayments.ts are exactly PLAID_PAYMENT_PATHS plus the delete path\'s /user/remove (a static scan of the one exception)', () => {
     const src = code(PAYMENTS_TS);
     const written = new Set<string>();
     for (const m of src.matchAll(/\bpost\s*(?:<[^()]*?>)?\(\s*['"`](\/[^'"`$]*)['"`]/g)) written.add(m[1]!);
     expect(written.size).toBeGreaterThan(0);
-    for (const p of written) expect(PLAID_PAYMENT_PATHS.has(p), p).toBe(true);
+    // Hardening R6 (DAT-6), added deliberately: "delete my data" removes the person's Plaid user with /user/remove (after a /user/create
+    // lookup by client_user_id only). It is on PLAID_DELETE_PATHS, its own list with its own guard, and NEVER on PLAID_PAYMENT_PATHS.
+    expect([...PLAID_DELETE_PATHS].sort()).toEqual(['/user/create', '/user/remove']);
+    expect(PLAID_PAYMENT_PATHS.has('/user/remove')).toBe(false);
+    expect(paymentRequestProblem('/user/remove', {}, ON)).toBe('Plaid path not allowed');
+    for (const p of written) expect(PLAID_PAYMENT_PATHS.has(p) || PLAID_DELETE_PATHS.has(p), p).toBe(true);
+    expect([...written].filter((p) => !PLAID_PAYMENT_PATHS.has(p))).toEqual(['/user/remove']);
     // The set itself lists them as literals; every one is written somewhere in the file's calls.
     for (const p of PLAID_PAYMENT_PATHS) expect(written.has(p), p).toBe(true);
   });
 
   // The request helper is not exported for general use: only the send-money turn may ask for it. A new importer must be added here on
   // purpose, with a reason, in the same change that adds it.
-  const PAYMENT_HELPER_IMPORTERS = ['src/brain/sendMoneyTurn.ts'];
+  // Hardening R6 (DAT-6): src/brain/stop.ts imports removePlaidUser ONLY (the delete path's /user/remove; it builds no payment).
+  const PAYMENT_HELPER_IMPORTERS = ['src/brain/sendMoneyTurn.ts', 'src/brain/stop.ts'];
   it('no file in src/ or scripts/ other than plaidPayments.ts itself imports its request helper except ' + PAYMENT_HELPER_IMPORTERS.join(', '), () => {
     const users = [...files(SRC), ...files(join(ROOT, 'scripts'))]
       .filter((f) => f !== PAYMENTS_TS)
@@ -522,6 +529,10 @@ describe('S1.1 the one named payments exception (bank/plaidPayments.ts): its own
     expect(users).toEqual(PAYMENT_HELPER_IMPORTERS);
     // The scan sees what it is meant to: the one allowed importer really imports it.
     expect(code(join(SRC, 'brain', 'sendMoneyTurn.ts'))).toMatch(/from '\.\.\/bank\/plaidPayments'/);
+    // stop.ts takes the delete helper and the error type only, never the payment helper.
+    const stopSrc = code(join(SRC, 'brain', 'stop.ts'));
+    expect(stopSrc).toMatch(/import \{ PaymentError, removePlaidUser \} from '\.\.\/bank\/plaidPayments'/);
+    expect(stopSrc).not.toMatch(/createPlaidPayments/);
   });
 
   it('TrueLayer and Mono are untouched by send money: no payments helper or payment path in their adapters, and their allow-lists still pin the same reads', () => {

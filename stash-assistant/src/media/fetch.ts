@@ -8,11 +8,14 @@
 //  - At most MAX_IMAGES per message; at most MAX_IMAGE_BYTES each, counted WHILE the body streams (a stream that passes the cap is
 //    cancelled at once, whatever Content-Length said); MEDIA_FETCH_TIMEOUT_MS for the whole message.
 //  - JPEG, PNG and WebP only, decided by the file's first bytes (its magic number), not by any header. A type a header names that is
-//    plainly something else (video, audio, PDF, HEIC) is refused before anything is downloaded.
+//    plainly something else (video, audio, PDF) is refused before anything is downloaded. Hardening round 6 X item 7: a HEIC (an
+//    iPhone photo, told by its bytes too) is downloaded under the same cap and turned into a PNG in memory (heic.ts); one that cannot
+//    be is refused as 'type'.
 //  - The bytes stay in memory (a Uint8Array handed to the caller). Nothing here writes them anywhere.
 // FAIL-SAFE: anything unsure is refused; a refused picture is never read and never sent to a model.
 import type { InboundMedia, VisionImage } from '../types';
 import type { VisionType } from './vision';
+import { heicToPng, isHeic } from './heic';
 
 export const MAX_IMAGES = 3;
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
@@ -45,7 +48,7 @@ export type MediaRefusal =
   | 'host'       // not on the provider's allow-list
   | 'redirect'   // a redirect to a host off the list, to http, with no Location, or too many
   | 'too_big'    // past MAX_IMAGE_BYTES (by Content-Length or while streaming)
-  | 'type'       // not JPEG, PNG or WebP (HEIC, video, voice note, PDF, anything else)
+  | 'type'       // not JPEG, PNG, WebP or a HEIC that converts (video, voice note, PDF, anything else)
   | 'timeout'    // MEDIA_FETCH_TIMEOUT_MS passed
   | 'failed';    // the provider said no (non-2xx), an empty body, or a network error
 
@@ -87,7 +90,7 @@ const SNIFF_BYTES = 12;
 export function declaredUnsupported(contentType: string | undefined): boolean {
   const t = (contentType ?? '').split(';')[0].trim().toLowerCase();
   if (!t || t === 'unknown' || t === 'application/octet-stream' || t === 'binary/octet-stream') return false;
-  return !['image/jpeg', 'image/jpg', 'image/pjpeg', 'image/png', 'image/webp'].includes(t);
+  return !['image/jpeg', 'image/jpg', 'image/pjpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'image/heic-sequence', 'image/heif-sequence'].includes(t);
 }
 
 /** Is this URL https and on the provider's list? */
@@ -107,7 +110,7 @@ class Refused extends Error {
 }
 
 /** Read a body into memory, stopping the moment it passes `max` bytes or turns out not to be an image Stash reads. */
-async function readCapped(res: Response, max: number): Promise<{ bytes: Uint8Array; type: VisionType }> {
+async function readCapped(res: Response, max: number): Promise<{ bytes: Uint8Array; type: VisionType | 'heic' }> {
   const length = Number(res.headers.get('content-length'));
   if (Number.isFinite(length) && length > max) {
     await res.body?.cancel().catch(() => {});
@@ -117,7 +120,7 @@ async function readCapped(res: Response, max: number): Promise<{ bytes: Uint8Arr
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
-  let sniffed: VisionType | null = null;
+  let sniffed: VisionType | 'heic' | null = null;
   try {
     for (;;) {
       const { done, value } = await reader.read();
@@ -127,8 +130,9 @@ async function readCapped(res: Response, max: number): Promise<{ bytes: Uint8Arr
       if (total > max) throw new Refused('too_big');
       chunks.push(value);
       if (!sniffed && total >= SNIFF_BYTES) {
-        sniffed = sniffImageType(concat(chunks, total));
-        if (!sniffed) throw new Refused('type'); // a HEIC or a video is not downloaded to the end
+        const head = concat(chunks, total);
+        sniffed = sniffImageType(head) ?? (isHeic(head) ? 'heic' : null);
+        if (!sniffed) throw new Refused('type'); // a video or a PDF is not downloaded to the end
       }
     }
   } catch (err) {
@@ -137,7 +141,7 @@ async function readCapped(res: Response, max: number): Promise<{ bytes: Uint8Arr
   }
   if (total === 0) throw new Refused('failed');
   const bytes = concat(chunks, total);
-  const type = sniffed ?? sniffImageType(bytes);
+  const type = sniffed ?? sniffImageType(bytes) ?? (isHeic(bytes) ? 'heic' : null);
   if (!type) throw new Refused('type');
   return { bytes, type };
 }
@@ -164,7 +168,7 @@ async function fetchOne(item: InboundMedia, o: MediaFetchOptions, signal: AbortS
       res = await o.fetchImpl(url.toString(), {
         method: 'GET',
         redirect: 'manual',
-        headers: { ...(sendAuth ? { Authorization: o.auth! } : {}), Accept: 'image/jpeg, image/png, image/webp' },
+        headers: { ...(sendAuth ? { Authorization: o.auth! } : {}), Accept: 'image/jpeg, image/png, image/webp, image/heic' },
         signal,
       });
     } catch {
@@ -193,7 +197,11 @@ async function fetchOne(item: InboundMedia, o: MediaFetchOptions, signal: AbortS
     }
     try {
       const { bytes, type } = await readCapped(res, max);
-      return { bytes, contentType: type };
+      if (type !== 'heic') return { bytes, contentType: type };
+      // Round 6 X item 7: an iPhone's HEIC, as a PNG under the same byte cap. FAIL-SAFE: one that will not convert is refused.
+      const png = await heicToPng(bytes, { maxBytes: max });
+      if (!png) throw new Refused('type');
+      return { bytes: png, contentType: 'image/png' };
     } catch (err) {
       if (err instanceof Refused) throw err;
       throw new Refused(signal.aborted ? 'timeout' : 'failed');
