@@ -1,6 +1,6 @@
 // NORTH_AMERICA_BANKS_ENABLED (owner request, 17 Nov 2026): Canadian and US banks through Plaid. Off, everything is exactly as before
 // (the UK and Nigeria only, the server refuses CA and US, Plaid refuses them); on, a +1 number is asked which country, Plaid links the
-// bank in that country's dollars, money shows as "$", there is no price yet ("coming soon"), and what only works in the UK or Nigeria
+// bank in that country's dollars, money shows as "$", the price is $8.99 CAD / $6.99 USD a month, and what only works in the UK or Nigeria
 // (send money, pay-back details, basket prices) says so in one line. Plaid is a fake fetch here: nothing reaches the network.
 import { readFileSync } from 'node:fs';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -299,32 +299,31 @@ describe('switch on: what does not work there yet', () => {
     return { ...w, userId };
   }
 
-  it('no price yet: priceFor is null, the trial never sends a pay link (only the day-before notice), the pay page says coming soon', async () => {
-    expect(priceFor('CA')).toBeNull();
-    expect(priceFor('US')).toBeNull();
-    expect(priceForUser({ phone: TORONTO, country: 'CA' })).toBeNull();
-    expect(priceForUser({ phone: '+12015550123', currency: 'USD' })).toBeNull();
+  it('priced: $8.99 CAD / $6.99 USD a month, the trial ends with a pay link, the pay page shows the price and checks out in their currency', async () => {
+    expect(priceFor('CA')).toMatchObject({ currency: 'CAD', amountMinor: 899, line: '$8.99 a month' });
+    expect(priceFor('US')).toMatchObject({ currency: 'USD', amountMinor: 699, line: '$6.99 a month' });
+    expect(priceForUser({ phone: TORONTO, country: 'CA' })?.currency).toBe('CAD');
+    expect(priceForUser({ phone: '+12015550123', currency: 'USD' })?.currency).toBe('USD');
     const w = await canadian();
     const s = w.store.require(w.userId);
     s.profile.trialEndsAt = '2026-11-18T17:00:00.000Z';
     delete s.profile.paidAt;
-    expect(trialStepToday(s, '2026-11-15', { review: true })).toBeNull();
-    expect(trialStepToday(s, '2026-11-17')).toBe('notice');
-    expect(trialStepToday(s, '2026-11-18')).toBeNull();
-    expect(trialStepToday(s, '2026-11-19')).toBeNull();
+    expect(trialStepToday(s, '2026-11-18')).not.toBeNull();
 
     const app = asAdmin(fastify());
     await app.register(formbody);
     const stripe: string[] = [];
     registerLinkRoutes(app, {
       deps: w.deps, providers: w.deps.bank!.providers, env: { ...ADMIN_ENV, ...ON, STRIPE_SECRET_KEY: 'sk_test_x' }, baseUrl: 'https://stash.test',
-      onBackground: () => {}, stripeFetch: (async (_u: RequestInfo | URL, init?: RequestInit) => { stripe.push(String(init?.body)); return ok({}); }) as typeof fetch,
+      onBackground: () => {}, stripeFetch: (async (_u: RequestInfo | URL, init?: RequestInit) => {
+        stripe.push(String(init?.body)); return ok({ id: 'cs_1', url: 'https://checkout.stripe.test/cs_1' });
+      }) as typeof fetch,
     });
     const r = await app.inject({ method: 'GET', url: `/pay/${s.profile.payToken}` });
-    expect(r.statusCode).toBe(503);
-    expect(r.body).toContain('The price is coming soon');
-    expect(r.body).toContain('Canada');
-    expect(stripe).toEqual([]);
+    expect(r.statusCode).toBe(303);
+    expect(r.body).not.toContain('coming soon');
+    expect(stripe.join('&')).toMatch(/currency[^=]*=cad/i);
+    expect(stripe.join('&')).toMatch(/unit_amount[^=]*=899/);
   });
 
   it('send money: one honest line, nothing set up at Plaid', async () => {
