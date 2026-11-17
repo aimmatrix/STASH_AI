@@ -395,7 +395,9 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
     // that question; it is never read as cancelling a subscription. Nothing was saved by the question, so nothing changes.
     const lastOut = lastSent(state);
     // (A kept subject that question was about closes too, as "never mind" always closes it: route, run 10 task 28.1.)
-    if (lastOut && recent(lastOut.at, c.now) && asksSomething(lastOut.text) && state.lastAsk?.by === 'other' && !billingAsked(state)) {
+    if (lastOut && recent(lastOut.at, c.now) && asksSomething(lastOut.text) && state.lastAsk?.by === 'other' && !billingAsked(state)
+      // (Round 5: "Reply yes to forget all of it." now counts as asking; its own "never mind" line is said by route, forgetAllReply.)
+      && !(knowledgeOn() && forgetAllWaiting(state))) {
       state.topic = undefined;
       return sayIt('reply', interruptCopy.DROPPED);
     }
@@ -452,7 +454,7 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
       await route(c, raw);
       // Hardening C9 (UX-3): a text that was not a goal, at the sign-up goal question, was answered as itself; the goal question is
       // offered again in one line, unless that answer asked something or opened something of its own.
-      const asked = c.sent.slice(sentBefore).some((m) => m.kind === 'question' || /\?/.test(m.text));
+      const asked = c.sent.slice(sentBefore).some((m) => m.kind === 'question' || asksSomething(m.text));
       if (state.onboarding?.step === 'goal' && !state.flow && !asked && !state.profile.paused) await say(c, 'question', linkingCopy.GOAL_STILL);
     }
   } else if (!(await reminderToggle(state, raw, sayIt)) && !(await relinkRequest(c, raw))) {
@@ -2601,7 +2603,7 @@ async function setupStill(c: Ctx, sq: Question, held: FlowState | undefined, sen
   const { state } = c;
   const q = state.questions.find((x) => x.id === sq.id);
   if (!q || q.status !== 'asked') return;
-  const asked = c.sent.slice(sentBefore).some((m) => m.kind === 'question' || /\?/.test(m.text));
+  const asked = c.sent.slice(sentBefore).some((m) => m.kind === 'question' || asksSomething(m.text));
   // Only a question still live (shown in the last 30 minutes, or its "How much a week…?" open) is offered again: an older one has been
   // moved on from, and the 24-hour release in context.ts retires it.
   const live = recent(q.askedAt, c.now) || (held?.type === 'free_text_answer' && held.questionId === q.id && recent(held.at, c.now));

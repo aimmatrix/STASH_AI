@@ -128,3 +128,64 @@ describe('R5 item 4 (GOAL-10): a wish to buy gets the way to save for it', () =>
     expect((w.s().flow as { draft: { target?: number } }).draft.target).toBeUndefined();
   });
 });
+
+/** A person whose first set-up question was shown just now (as on the rig). alex: "What's the £650 to R JONES each month?". */
+async function withSetup(persona: 'alex' | 'jay', first: string[] = []) {
+  const { refresh } = await import('../src/brain/context');
+  const { question } = await import('../src/copy/messages');
+  const w = await chat({ persona, keepQuestions: true, switches: SWITCHES });
+  for (const q of w.s().questions) if (q.status === 'asked') q.status = 'queued';
+  for (const t of first) await w.say(t);
+  const st = w.s();
+  refresh(st, w.clock.now());
+  const q = st.questions.find((x) => x.status === 'asked') ?? st.questions.find((x) => x.kind === 'variable_income' || /R JONES/.test(x.prompt))!;
+  q.status = 'asked';
+  q.askedAt = w.clock.now().toISOString();
+  w.store.put(st);
+  await w.deps.send(w.userId, 'question', question(q, 1, 2));
+  const snapshot = () => ({ rules: JSON.stringify(w.s().rules), budget: w.s().plan!.budget, status: w.s().questions.find((x) => x.id === q.id)?.status });
+  return { ...w, q, snapshot };
+}
+
+describe('R5 item 5 (MEM-2): a reply that asks a question never re-offers an older one; lastAsk is the question just seen', () => {
+  it('rig: "forget everything" with a bill question open, then "yes", forgets (never answers the bill question)', async () => {
+    const w = await withSetup('alex', ["I'm at uni"]);
+    expect(w.q.prompt).toMatch(/£650 to R JONES/);
+    const before = w.snapshot();
+    const out = await w.say('forget everything');
+    expect(out.join('\n')).not.toMatch(/Still open/);
+    expect(out.at(-1)).toMatch(/Reply yes to forget all of it\.$/);
+    expect(await say(w, 'yes')).toBe("Done, I've forgotten all of it.");
+    expect(w.snapshot()).toEqual(before);
+  });
+});
+
+describe('R5 item 5: general rule, with a set-up question open', () => {
+  it.each([
+    ['forget everything', /Reply yes to forget all of it\.$/],
+    ['Bill paid me', /^How much did Bill pay you\?/],
+    ['I split a pizza', /^How much was it, and who with\?/],
+    ['I want a new phone', /^Want to save for it\?/],
+    ['lunch 12', /^Log £12 on lunch\? Reply yes or no\.$/],
+    ['save for a holiday', /How much do you want to save\?$/],
+  ])('"%s": the reply asks, no "Still open" line follows, and lastAsk is that question', async (text, asked) => {
+    const { asksSomething } = await import('../src/brain/setupAnswer');
+    const { turnMark } = await import('../src/brain/lastThing');
+    const w = await withSetup('alex', ["I'm at uni"]);
+    const out = await w.say(text);
+    expect(out.join('\n')).not.toMatch(/Still open/);
+    expect(out.at(-1)).toMatch(asked);
+    expect(asksSomething(out.at(-1)!)).toBe(true);
+    const last = w.s().lastAsk!;
+    expect(last.by).not.toBe(`q:${w.q.id}`);
+    expect(last.mark).toEqual(turnMark(w.s()));
+  });
+
+  it('asksSomething: a reply asked for in words is a question; quoted examples are not', async () => {
+    const { asksSomething } = await import('../src/brain/setupAnswer');
+    expect(asksSomething('This will forget your 3 saved baskets (Tesco and Asda). Reply yes to forget all of it.')).toBe(true);
+    expect(asksSomething('Got it, £12 on lunch. £14 left for today.')).toBe(false);
+    expect(asksSomething('Done. Text "daily off" to stop them.')).toBe(false);
+    expect(asksSomething('Say "what do I owe" to see your list.')).toBe(false);
+  });
+});

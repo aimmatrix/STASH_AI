@@ -200,7 +200,12 @@ export function leadsWithYesNo(raw: string): boolean {
   return /^(?:yes|yeah|yep|yup|ya|ok|okay|sure|no|nope|nah)\b/.test(normaliseText(String(raw ?? '')));
 }
 
-/** Stash's message asks something: a question mark outside the quoted examples ("How much did Bill pay you? Say "…""). */
+/**
+ * Stash's message asks something: a question mark outside the quoted examples ("How much did Bill pay you? Say "…""), or a reply it asks
+ * for in so many words ("Reply yes to forget all of it.", "Reply 1 or 2", "Just reply with the number"). Hardening round 5 (rig R4-T3
+ * MEM-2): "Reply yes to forget all of it." has no question mark, so the older set-up question was offered again after it and took the yes.
+ */
 export function asksSomething(text: string): boolean {
-  return /\?/.test(String(text ?? '').replace(/"[^"]*"|“[^”]*”/g, ''));
+  const t = String(text ?? '').replace(/"[^"]*"|“[^”]*”/g, '');
+  return /\?/.test(t) || /\breply (?:yes|no|y|n|[1-9]|with|to|if|and)\b/i.test(t);
 }
