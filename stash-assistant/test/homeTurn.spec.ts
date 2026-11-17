@@ -88,7 +88,7 @@ async function askOnResult(w: World): Promise<string> {
 
 const sentences = (text: string): number => text.split('\n').reduce((n, l) => n + l.trim().split(/(?<=[.!?])\s+/).filter((s) => /\p{L}/u.test(s)).length, 0);
 const homeEntries = (s: UserState) => (s.asked ?? []).filter((e) => e.key === HOME_ASK_KEY);
-const searchable = (code: string) => isSupportedMarket(code, homeMarket(code)!.currency);
+const searchable = (code: string) => isSupportedMarket(code, homeMarket(code)!.currency, true);
 /** The saved line for a person on London time: a country with several zones asks the time; one zone other than London is named. */
 const savedLine = (code: string, how: 'yes' | 'named') => {
   const m = homeMarket(code)!;
@@ -374,6 +374,17 @@ describe('any time', () => {
     await demo.say('I live in Canada');
     expect((await demo.say('what country do you think I live in')).map((m) => m.text)).toEqual([hc.homeToldMe(homeMarket('CA')!, { searchable: searchable('CA'), searchOn: true })]);
     expect(hc.homeToldMe(homeMarket('GB')!, { searchable: true, searchOn: true })).toBe('You told me you live in the UK, so I search shops there.');
+  });
+
+  it('Canada and Germany are searchable with the flag on: never "I can\'t search shops there yet" (Terra live test 17 Nov)', async () => {
+    env(ON);
+    const demo = await demoWorld();
+    const ca = (await demo.say('I live in Canada')).map((m) => m.text).join(' ');
+    expect(ca).not.toContain("can't search shops");
+    expect((await demo.say('what country do you think I live in')).map((m) => m.text)).toEqual(['You told me you live in Canada, so I search shops there.']);
+    const de = (await demo.say('I live in Germany')).map((m) => m.text).join(' ');
+    expect(de).not.toContain("can't search shops");
+    expect(de).toContain('Germany');
   });
 
   // Each of these must get exactly the reply it gets with the flag off, and keep nothing.
