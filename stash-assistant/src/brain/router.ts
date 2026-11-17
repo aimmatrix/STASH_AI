@@ -285,7 +285,7 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // Owner question 1 (SEND_MONEY_ENABLED=1 only; unset, sendMoneyTurn returns false before reading anything): "send £20 to Jay" and its
   // flow. Before payeeTurn, so a payee's sort code and account number are never read as the person's own details, a spend, or sent to a
   // model; Stash only sets the payment up and the person approves it at their bank (brain/sendMoneyTurn.ts).
-  if (await sendMoneyTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt })) return;
+  if (await sendMoneyTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt, sayPayeeDetails: (kind, text) => sayLocked(c, 'payee_details', kind, text) })) return;
   if (await payeeTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt })) return;
   // CURRENCY_FOLLOWS_ACCOUNT (task 2.4): an amount typed in the other currency ('₦500,000' on a pound Stash, '£20' on a naira one)
   // is never logged, saved as a goal or shown back with the wrong sign. FAIL-SAFE: a sentence we cannot place logs nothing and

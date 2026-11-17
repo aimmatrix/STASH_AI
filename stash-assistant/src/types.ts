@@ -666,10 +666,11 @@ export type FlowState =
       attempts?: number }
   /**
    * Owner question 1 (SEND_MONEY_ENABLED=1 only, brain/sendMoneyTurn.ts): "send £20 to Jay". 'details' waits for Jay's sort code,
-   * account number and holder name; 'holder' for the name alone; 'confirm' for a bare YES to the read-back. Everything it knows (the
-   * name, amount, reason and any details) is in `sealed` (bank/vault.ts), never plain. Never sent to a model.
+   * account number and holder name; 'holder' for the name alone; 'confirm' for a bare YES to the read-back; 'pick' for which of two or
+   * more saved accounts under the name ("Which Muhammad Usman? Reply with a number"). Everything it knows (the name, amount, reason, any
+   * details and the accounts offered) is in `sealed` (bank/vault.ts), never plain. Never sent to a model.
    */
-  | { type: 'send_money'; awaiting: 'details' | 'holder' | 'confirm'; sealed: string; attempts?: number; at: IsoTime }
+  | { type: 'send_money'; awaiting: 'details' | 'holder' | 'confirm' | 'pick'; sealed: string; attempts?: number; at: IsoTime }
   /** 12.2: a category plan read back, waiting for "Use this?". */
   | { type: 'plan_build'; proposal: CategoryPlan; at: IsoTime }
   /** 12.3: a suggestion offered as the review's one prompt, waiting for a yes or a no. */
