@@ -105,6 +105,19 @@ export function sent(amount: string, name: string): string {
   return `Sent: ${amount} to ${name}.`;
 }
 
+/** Hardening B7 (DAT-9): Plaid's INITIATED: the bank accepted it, and it can still fail, so never "Sent". */
+export function accepted(amount: string, name: string): string {
+  return `Your bank has accepted the ${amount} to ${name} and is sending it.`;
+}
+
+/** Hardening B7 (OPS-11): the same request reached its YES again (a turn put back after a failure): never a second payment. */
+export function alreadyTried(amount: string, name: string): string {
+  return `I've already tried to set up that ${amount} to ${name}, so I won't make a second one. Check your bank app, or say "send ${amount} to ${name}" to start again.`;
+}
+
+/** Hardening B7: a status message for a payment whose payee was removed since (or cannot be read). */
+export const SOMEONE = 'your payee';
+
 export function notSent(name: string): string {
   return `That payment to ${name} didn't go through. Nothing was sent.`;
 }

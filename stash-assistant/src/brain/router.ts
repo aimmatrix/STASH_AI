@@ -262,7 +262,9 @@ async function turnFailed(c: Ctx, before: UserState, err: unknown): Promise<void
   if (!live) return;
   try {
     // (The day's model calls stay counted: hardening A9.)
-    deps.store.put({ ...before, inbox: live.inbox, outbox: live.outbox, ...(live.modelUse ? { modelUse: live.modelUse } : {}) });
+    // Hardening B7 (OPS-11): payments recorded this turn stay recorded (they may exist at Plaid), so a read-back put back can never
+    // set the same request up twice and the limits still count them.
+    deps.store.put({ ...before, inbox: live.inbox, outbox: live.outbox, ...(live.modelUse ? { modelUse: live.modelUse } : {}), ...(live.sends ? { sends: live.sends } : {}) });
   } catch (saveErr) {
     deps.log?.(`turn failed: the earlier record could not be put back (${errorName(saveErr)}) for ${maskUserId(userId)}`);
   }

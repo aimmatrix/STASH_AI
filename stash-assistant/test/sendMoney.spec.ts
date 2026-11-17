@@ -259,11 +259,13 @@ describe('the happy path', () => {
     expect(w.sent().at(-1)).toBe('Sent: £15 to Jay.');
   });
 
-  it('INITIATED is sent once Plaid keeps saying it (the bank accepted it)', async () => {
+  // Hardening B7 (DAT-9): INITIATED is "accepted and sending", never "Sent".
+  it('INITIATED, once Plaid keeps saying it, is told once as accepted and sending (the bank accepted it)', async () => {
     const w = await world({ statuses: ['PAYMENT_STATUS_AUTHORISING', 'PAYMENT_STATUS_INITIATED'] });
     await sendJay(w);
-    expect(w.sent().at(-1)).toBe('Sent: £20 to Jay.');
-    expect(w.sent().filter((t) => t.startsWith('Sent:'))).toHaveLength(1);
+    expect(w.sent().at(-1)).toBe('Your bank has accepted the £20 to Jay and is sending it.');
+    expect(w.sent().filter((t) => t.startsWith('Your bank has accepted'))).toHaveLength(1);
+    expect(w.sent().filter((t) => t.startsWith('Sent:'))).toHaveLength(0);
   });
 
   it('"pay Jay back £15" after a split works the same way', async () => {

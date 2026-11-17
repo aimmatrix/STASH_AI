@@ -84,8 +84,9 @@ export const SEND_TRIES = 3;
 export const POLL_MS = 15_000;
 export const POLL_TRIES = 40;
 /**
- * Plaid's INITIATED: the bank accepted the payment. Some UK banks never move past it, and it can still turn into REJECTED, so it is
- * reported as sent once it has been read this many times in a row (about a minute), or when the window ends on it.
+ * Plaid's INITIATED: the bank accepted the payment. Some UK banks never move past it, and it can still turn into REJECTED, so once it has
+ * been read this many times in a row (about a minute), or when the window ends on it, the person is told the bank accepted it and is
+ * sending it (hardening B7, DAT-9: never "Sent").
  */
 export const INITIATED_READS = 4;
 /** How many payment records are kept (the day limit only needs today's). */
@@ -222,6 +223,8 @@ interface Draft {
   bankName?: string; choices?: string[]; another?: boolean;
   /** Hardening B2: removing the payee `payeeId` (at 'confirm') or one of `choices` (at 'pick'); never a payment (amountMinor 0). */
   remove?: boolean;
+  /** Hardening B7 (OPS-11): the request's reference, made at the read-back: one payment per request (SendRecord.requestRef). */
+  ref?: string;
 }
 type Saved = { id: string; payee: Payee };
 
@@ -368,6 +371,8 @@ const inLastDay = (at: string, now: Date): boolean => { const t = Date.parse(at)
 const recentSends = (state: UserState, now: Date): SendRecord[] => (state.sends ?? []).filter((s) => inLastDay(s.at, now));
 /** Hardening B4 (DAT-4): what counts toward the totals: every payment set up in the last 24 hours except one that plainly did not go. */
 const countsToward = (s: SendRecord): boolean => s.status !== 'not_sent';
+/** The status check's window (10 minutes). Hardening B7: a payment left pending past it with no answer gets the honest line. */
+const POLL_WINDOW_MS = POLL_MS * POLL_TRIES;
 
 /**
  * Security audit (send money x security run, 16 Nov): payments past their YES and not yet recorded (the Plaid calls take a moment). They
@@ -753,10 +758,12 @@ type Shown = { holderName: string; accountNumber: string; bank?: string; sortCod
  * The read-back: the holder's name (and the bank, when sure) to the person, the nickname without the bank in the thread (never the
  * holder's name where a model may read it). `otherAccount`: a saved account used without a choice, so the line says how to pay another.
  */
-async function readBack(state: UserState, draft: Draft, shown: Shown, c: SendMoneyCtx, o: { otherAccount?: boolean } = {}): Promise<boolean> {
+async function readBack(state: UserState, read: Draft, shown: Shown, c: SendMoneyCtx, o: { otherAccount?: boolean } = {}): Promise<boolean> {
   // Hardening B4: a payee saved under 24 hours ago (or a new one) over the new-payee cap is never read back.
-  const capped = newPayeeBlocked(state, c, draft.amountMinor, draft.payeeId);
+  const capped = newPayeeBlocked(state, c, read.amountMinor, read.payeeId);
   if (capped) return cancel(state, c, capped);
+  // Hardening B7 (OPS-11): each read-back is one request, with its own reference: a YES to it can set up at most one payment.
+  const draft: Draft = { ...read, ref: reference() };
   state.flow = { type: 'send_money', awaiting: 'confirm', sealed: seal(c, draft), at: c.now.toISOString() };
   const base = { amount: pounds(draft.amountMinor), last4: shown.accountNumber.slice(-4), ...(draft.reason ? { reason: draft.reason } : {}), ...(o.otherAccount ? { otherAccount: true } : {}) };
   const full = copy.readBack({ ...base, who: shown.holderName, ...(shown.bank ? { bank: shown.bank } : {}), ...(shown.sortCode ? { sortCode: shown.sortCode } : {}) });
@@ -771,12 +778,24 @@ function reference(): string {
   return `STASH${[...randomBytes(8)].map((b) => alphabet[b % alphabet.length]).join('')}`;
 }
 
+/**
+ * Hardening B7: Plaid plainly refused (its own error code, an HTTP 4xx, or our guard before any call), so nothing was made. No answer, a
+ * timeout or a 5xx is NOT a clear refusal: the payment may exist at Plaid.
+ */
+function clearRefusal(err: unknown): boolean {
+  if (!(err instanceof PaymentError)) return false;
+  if (err.code === 'NO_ANSWER' || err.code === 'EMPTY_ANSWER' || /^HTTP_(?:5|408|429)/.test(err.code)) return false;
+  return /^HTTP_4/.test(err.code) || /^[A-Z_]{1,64}(?::[a-z_.]+)?$/.test(err.code);
+}
+
 function logFailure(c: SendMoneyCtx, step: string, err: unknown): void {
   const code = err instanceof PaymentError ? err.code : errorName(err);
   c.deps.log?.(`send money ${maskUserId(c.userId)}: ${step} ${code.slice(0, 64)}`);
 }
 
 async function execute(state: UserState, draft: Draft, c: SendMoneyCtx): Promise<boolean> {
+  // Hardening B7 (OPS-11): this request was already tried (a turn that failed after it put the read-back back): never a second payment.
+  if (draft.ref && (state.sends ?? []).some((s) => s.requestRef === draft.ref)) return cancel(state, c, copy.alreadyTried(pounds(draft.amountMinor), draft.name));
   // Checked again at the yes (another send may have gone through since the read-back).
   const stop = blocked(state, c, { amountMinor: draft.amountMinor, currency: 'GBP' });
   if (stop) return cancel(state, c, stop);
@@ -835,18 +854,34 @@ async function setUp(state: UserState, draft: Draft, payee: Payee, savedId: stri
     step = 'user';
     const plaidUserId = await api.user({ userId: c.userId, givenName: (state.profile.name ?? '').split(/\s+/)[0] ?? '', familyName: (state.profile.name ?? '').trim().split(/\s+/).slice(1).join(' '), phone: state.profile.phone });
     step = 'payment';
-    const paymentId = await api.createPayment({ recipientId, reference: reference(), amountMinor: draft.amountMinor, plaidUserId });
-    record = { id: randomUUID(), paymentId, amountMinor: draft.amountMinor, day: dayOf(state, c.now), at: c.now.toISOString(), status: 'pending', ...(payeeId ? { payeeId } : {}) };
+    // Hardening B7 (OPS-11): Plaid's /payment_initiation/payment/create takes no idempotency key (bank/plaidPayments.ts), so the request
+    // is recorded, under its stable reference, and SAVED before Plaid is asked: whatever happens next (an answer lost on the way back, a
+    // turn that fails and puts the read-back back, a restart), a second create for this request is refused (execute) and the record
+    // counts toward the limits.
+    const requestRef = draft.ref ?? reference();
+    record = { id: randomUUID(), paymentId: '', amountMinor: draft.amountMinor, day: dayOf(state, c.now), at: c.now.toISOString(), status: 'creating', requestRef, ...(payeeId ? { payeeId } : {}) };
     state.sends = [...(state.sends ?? []), record].slice(-SENDS_KEPT);
     unreserve(); // the record counts from here
+    if (c.deps.store.get(c.userId) === state) c.deps.store.put(state);
+    try {
+      record.paymentId = await api.createPayment({ recipientId, reference: requestRef, amountMinor: draft.amountMinor, plaidUserId });
+    } catch (err) {
+      // A clear refusal from Plaid made nothing; no answer (a timeout, a dropped connection, a 5xx) may have made one. Either way no link
+      // was made, so nothing can move: the person is told nothing was sent, and an unsure one stays 'unknown' (counted, never re-tried).
+      record.status = clearRefusal(err) ? 'not_sent' : 'unknown';
+      throw err;
+    }
+    record.status = 'pending';
+    step = 'link';
+    const paymentId = record.paymentId;
     const url = await api.approvalLink({ paymentId, plaidUserId, completionUrl: `${(c.deps.baseUrl ?? 'http://localhost:4400').replace(/\/+$/, '')}/send/back` });
     const amount = pounds(draft.amountMinor);
     const full = copy.approve(amount, draft.name, url) + notice;
     maskInThread(c.userId, full, copy.approve(amount, draft.name, copy.LINK_STAND_IN) + notice);
     try { await c.say('reply', full); } finally { clearThreadMask(c.userId); }
   } catch (err) {
-    logFailure(c, record ? 'link' : step, err);
-    if (record) record.status = 'not_sent'; // never approved: without the link nothing can move
+    logFailure(c, step, err);
+    if (record && step === 'link') record.status = 'not_sent'; // never approved: without the link nothing can move
     return cancel(state, c, copy.COULD_NOT + notice);
   }
   const work = watchPayment(c.deps, c.userId, record.id, record.paymentId, { name: draft.name, amountMinor: draft.amountMinor }, api)
@@ -876,27 +911,51 @@ async function tell(deps: Deps, state: UserState, text: string): Promise<void> {
 /**
  * The background status check: Plaid is asked every POLL_MS, up to POLL_TRIES times, and ONE message goes when it ends. A deleted or
  * stopped person, or a record no longer pending, ends it without a word. A failed read just waits for the next one. It lives in this
- * process only: a restart ends it (the payment itself is untouched, and the person's bank shows what happened).
+ * process only; hardening B7 (DAT-14): after a restart the scheduler's tick picks a still-pending payment up again (sendMoneyTick).
  */
+/** Hardening B7 (DAT-14): the payments a status check in THIS process is watching, so the scheduler's tick leaves them to it. */
+const watching = new Set<string>();
+
+/** The record, while it is still pending. */
+function livePending(deps: Deps, userId: string, sendId: string): { state: UserState; rec: SendRecord } | null {
+  const state = deps.store.get(userId);
+  const rec = state?.sends?.find((s) => s.id === sendId);
+  return state && rec && rec.status === 'pending' ? { state, rec } : null;
+}
+
+/** The one message of a status check: the record is settled (once) and the line told, unless the person is stopped. */
+async function settle(deps: Deps, userId: string, sendId: string, status: SendRecord['status'], text: string): Promise<void> {
+  const now = livePending(deps, userId, sendId);
+  if (!now) return;
+  now.rec.status = status;
+  deps.store.put(now.state);
+  if (now.state.profile.stopped) return; // stopped: nothing is sent
+  await tell(deps, now.state, text);
+}
+
+/** Plaid's answer as the one message (or null: still waiting). INITIATED is "accepted and sending", never "Sent" (hardening B7). */
+function outcomeLine(outcome: Exclude<PaymentOutcome, 'waiting'>, about: { name: string; amountMinor: Pence }): { status: SendRecord['status']; text: string } {
+  if (outcome === 'sent') return { status: 'sent', text: copy.sent(pounds(about.amountMinor), about.name) };
+  if (outcome === 'initiated') return { status: 'initiated', text: copy.accepted(pounds(about.amountMinor), about.name) };
+  return { status: 'not_sent', text: copy.notSent(about.name) };
+}
+
 async function watchPayment(deps: Deps, userId: string, sendId: string, paymentId: string, about: { name: string; amountMinor: Pence }, api: PlaidPayments): Promise<void> {
+  watching.add(sendId);
+  try {
+    await watchLoop(deps, userId, sendId, paymentId, about, api);
+  } finally {
+    watching.delete(sendId);
+  }
+}
+
+async function watchLoop(deps: Deps, userId: string, sendId: string, paymentId: string, about: { name: string; amountMinor: Pence }, api: PlaidPayments): Promise<void> {
   const sleep = deps.payments?.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   let initiated = 0;
-  const live = (): { state: UserState; rec: SendRecord } | null => {
-    const state = deps.store.get(userId);
-    const rec = state?.sends?.find((s) => s.id === sendId);
-    return state && rec && rec.status === 'pending' ? { state, rec } : null;
-  };
-  const finish = async (status: SendRecord['status'], text: string): Promise<void> => {
-    const now = live();
-    if (!now) return;
-    now.rec.status = status;
-    if (now.state.profile.stopped) { deps.store.put(now.state); return; } // stopped: nothing is sent
-    deps.store.put(now.state);
-    await tell(deps, now.state, text);
-  };
+  const finish = (o: { status: SendRecord['status']; text: string }) => settle(deps, userId, sendId, o.status, o.text);
   for (let i = 0; i < POLL_TRIES; i++) {
     await sleep(POLL_MS);
-    const now = live();
+    const now = livePending(deps, userId, sendId);
     if (!now) return;
     if (now.state.profile.stopped) { now.rec.status = 'unknown'; deps.store.put(now.state); return; }
     let outcome: PaymentOutcome;
@@ -906,10 +965,61 @@ async function watchPayment(deps: Deps, userId: string, sendId: string, paymentI
       deps.log?.(`send money ${maskUserId(userId)}: status ${(err instanceof PaymentError ? err.code : errorName(err)).slice(0, 64)}`);
       continue;
     }
-    if (outcome === 'initiated') { initiated += 1; if (initiated < INITIATED_READS) continue; outcome = 'sent'; }
-    if (outcome === 'sent') return finish('sent', copy.sent(pounds(about.amountMinor), about.name));
-    if (outcome === 'not_sent') return finish('not_sent', copy.notSent(about.name));
+    if (outcome === 'initiated') { initiated += 1; if (initiated < INITIATED_READS) continue; }
+    if (outcome !== 'waiting') return finish(outcomeLine(outcome, about));
   }
-  if (initiated > 0) return finish('sent', copy.sent(pounds(about.amountMinor), about.name));
-  return finish('unknown', copy.notSeen(pounds(about.amountMinor), about.name));
+  if (initiated > 0) return finish(outcomeLine('initiated', about));
+  return finish({ status: 'unknown', text: copy.notSeen(pounds(about.amountMinor), about.name) });
+}
+
+/** The name a status message uses for a record: its saved payee's, or a plain stand-in when that payee is gone or unreadable. */
+function payeeNameOf(deps: Deps, state: UserState, rec: SendRecord): string {
+  const e = rec.payeeId && deps.bank?.vault ? (state.sendPayees ?? []).find((p) => p.id === rec.payeeId) : undefined;
+  const p = e ? open<Payee>(deps, state.profile.userId, e.sealed) : null;
+  return p && typeof p.name === 'string' ? p.name : copy.SOMEONE;
+}
+
+/**
+ * Hardening B7 (DAT-14): run from the scheduler's own tick (scheduler.ts tickAll, about once a minute; no timer per payment). A payment
+ * still pending that no check in this process watches (the process restarted, or its check died) is read ONCE per tick: a final answer
+ * settles it with its one message, as the in-process check would; still waiting past the check's window gets the honest "haven't seen it"
+ * line. A request recorded before Plaid was asked and never answered ('creating', no payment id) is never re-tried: past the window it
+ * is 'unknown' (no link was made, so nothing can move), silently. SEND_MONEY_ENABLED unset or Plaid not set up: nothing is read.
+ * FAIL-SAFE: one person's failure never stops the next, and an unsure answer is never "sent" or "nothing was sent".
+ */
+export async function sendMoneyTick(deps: Deps, now: Date = deps.clock.now()): Promise<void> {
+  if (!sendMoneyOn()) return;
+  const cfg = plaidConfig(process.env);
+  if (!cfg) return;
+  let api: PlaidPayments | undefined;
+  for (const { profile } of deps.store.list()) {
+    const userId = profile.userId;
+    try {
+      const state = deps.store.get(userId);
+      const due = (state?.sends ?? []).filter((r) => (r.status === 'pending' || r.status === 'creating') && !watching.has(r.id));
+      for (const rec of due) {
+        const current = deps.store.get(userId);
+        if (!current) break;
+        const age = now.getTime() - Date.parse(rec.at);
+        const late = !Number.isFinite(age) || age > POLL_WINDOW_MS;
+        if (rec.status === 'creating' || !rec.paymentId) {
+          if (late) { rec.status = 'unknown'; deps.store.put(current); }
+          continue;
+        }
+        if (current.profile.stopped) { rec.status = 'unknown'; deps.store.put(current); continue; }
+        const about = { name: payeeNameOf(deps, current, rec), amountMinor: rec.amountMinor };
+        api ??= createPlaidPayments(cfg, deps.payments?.fetch ?? fetch);
+        let outcome: PaymentOutcome = 'waiting';
+        try {
+          outcome = paymentOutcome(await api.paymentStatus(rec.paymentId));
+        } catch (err) {
+          deps.log?.(`send money ${maskUserId(userId)}: status ${(err instanceof PaymentError ? err.code : errorName(err)).slice(0, 64)}`);
+        }
+        if (outcome !== 'waiting') { const o = outcomeLine(outcome, about); await settle(deps, userId, rec.id, o.status, o.text); }
+        else if (late) await settle(deps, userId, rec.id, 'unknown', copy.notSeen(pounds(rec.amountMinor), about.name));
+      }
+    } catch (err) {
+      deps.log?.(`send money tick failed for ${maskUserId(userId)} (${errorName(err)})`);
+    }
+  }
 }

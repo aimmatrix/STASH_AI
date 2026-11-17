@@ -1524,8 +1524,14 @@ export interface SendRecord {
   /** The person's local day it was set up on (the day limit counts these). */
   day: IsoDay;
   at: IsoTime;
-  /** pending: waiting for the bank; sent / not_sent: Plaid said so; unknown: the check ended (or stopped) with no answer either way. */
-  status: 'pending' | 'sent' | 'not_sent' | 'unknown';
+  /**
+   * pending: waiting for the bank; sent / not_sent: Plaid said so; unknown: the check ended (or stopped) with no answer either way.
+   * Hardening B7: creating: recorded BEFORE Plaid was asked to create it (no payment id yet); initiated: the bank accepted it and is
+   * sending it (Plaid's INITIATED, which is not yet "sent").
+   */
+  status: 'pending' | 'sent' | 'not_sent' | 'unknown' | 'creating' | 'initiated';
+  /** Hardening B7 (OPS-11): the request's own reference (also the payment reference given to Plaid): one payment per request. */
+  requestRef?: string;
   /** Hardening B4: the saved payee it went to (an id, no detail), for the new-payee cap. Absent on records made before. */
   payeeId?: string;
 }
