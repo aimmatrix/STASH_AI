@@ -9,15 +9,14 @@
 // Then "what did I spend today" shows how Stash read each one. Nothing here moves money: it is Plaid's sandbox, the money is made up.
 // A bank linked with any other sandbox user (user_good) cannot take custom payments: Plaid refuses, and the reply says how to relink.
 import type { Deps, IsoDay, UserState } from '../types';
-import { plaidConfig } from '../bank/plaid';
+import { createPlaidPost, plaidConfig } from '../bank/plaid';
 import { banksOf, bankLabel } from '../bank/banks';
 import { syncBank } from '../bank/sync';
-import { errorBody, fetchJson, type Fetch } from '../bank/types';
+import { errorBody, type Fetch } from '../bank/types';
 import { toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { errorName, maskUserId } from '../log';
 
-const SANDBOX = 'https://sandbox.plaid.com';
 const ASK = /^(?:sandbox|test) (?:transfers?|payments?)$/;
 
 /** On only with PLAID_SANDBOX_TOOLS=1 and Plaid keys, and never against Plaid's production. */
@@ -26,8 +25,12 @@ export function sandboxToolsOn(env: Record<string, string | undefined> = process
   return env.PLAID_SANDBOX_TOOLS === '1' && !!cfg && !cfg.production;
 }
 
-/** The six test payments for one bank (Plaid: a positive amount is money OUT). `own` is another of the person's own account names. */
-export function sandboxPayments(today: IsoDay, own: string): { amount: number; description: string }[] {
+/**
+ * The six test payments for one bank (Plaid: a positive amount is money OUT). `own` is another of the person's own account names.
+ * Open item C1 (ACCOUNT_MASK_ENABLED=1 and the bank linked with masks): a seventh, £15 to an 8-digit account number ending with one of
+ * their own accounts' last digits ("FASTER PAYMENT TO 87651111"), which Stash should read as their own move, not spending.
+ */
+export function sandboxPayments(today: IsoDay, own: string, mask?: string): { amount: number; description: string }[] {
   return [
     { amount: 50, description: `TRANSFER TO ${own}` },
     { amount: -50, description: `TRANSFER FROM ${own}` },
@@ -35,6 +38,7 @@ export function sandboxPayments(today: IsoDay, own: string): { amount: number; d
     { amount: -30, description: 'FASTER PAYMENT FROM ALEX JONES' },
     { amount: 40, description: 'MONZO TOPUP OWN ACCOUNT' },
     { amount: 12.5, description: 'TESCO STORES 3492' },
+    ...(mask ? [{ amount: 15, description: `FASTER PAYMENT TO ${'87650000'.slice(0, 8 - mask.length)}${mask}` }] : []),
   ].map((p) => ({ ...p, date_transacted: today, date_posted: today, iso_currency_code: 'GBP' }));
 }
 
@@ -62,19 +66,21 @@ export async function sandboxTransfersTurn(state: UserState, raw: string, o: San
     await o.say('There\'s no Plaid test bank linked. Text "add a bank", pick Royal Bank of Plaid and sign in as user_transactions_dynamic (any password), then try again.');
     return true;
   }
-  const f = o.fetch ?? fetch;
-  const post = <T>(path: string, body: Record<string, unknown>) => fetchJson<T>(f, `${SANDBOX}${path}`, {
-    method: 'POST', headers: { 'content-type': 'application/json', 'PLAID-CLIENT-ID': cfg.clientId, 'PLAID-SECRET': cfg.secret }, body: JSON.stringify(body),
-  });
+  // Security run S1 fix: every Plaid call goes through the read-only guard (createPlaidPost refuses a path not on PLAID_ALLOWED_PATHS
+  // before any fetch). sandboxToolsOn already refused production, so the guard's base is Plaid's sandbox.
+  const post = createPlaidPost(cfg, o.fetch ?? fetch);
   const today = toLocalIsoDay(o.now, timeZoneFor(state.profile));
   const added: string[] = [];
+  let masked = false;
   const refused: string[] = [];
   for (const b of plaidBanks) {
     const name = bankLabel(state, b);
     try {
       const access = vault.open(b.credential!, state.profile.userId);
       const own = b.ownNames.find((n) => /sav|isa/i.test(n)) ?? b.ownNames.find((n) => !b.accounts.some((a) => a.name === n && !/CREDIT|CARD/i.test(a.type))) ?? 'Savings';
-      await post('/sandbox/transactions/create', { access_token: access, transactions: sandboxPayments(today, own) });
+      const mask = b.ownMasks?.[b.ownMasks.length - 1];
+      if (mask) masked = true;
+      await post('/sandbox/transactions/create', { access_token: access, transactions: sandboxPayments(today, own, mask) });
       await post('/transactions/refresh', { access_token: access }).catch(() => undefined);
       added.push(name);
     } catch (err) {
@@ -87,7 +93,7 @@ export async function sandboxTransfersTurn(state: UserState, raw: string, o: San
     await o.say('Plaid wouldn\'t add test payments to that bank. It only takes them for a bank linked as user_transactions_dynamic: text "add a bank", pick Royal Bank of Plaid and sign in with that username.');
     return true;
   }
-  await o.say(`Added 6 test payments dated today to ${added.join(' and ')}: £50 to your own account and back, £25 to Jamie Smith, £30 from Alex Jones, a £40 Monzo top-up and £12.50 at Tesco. They'll land in about a minute, then ask me "what did I spend today".${refused.length ? ` (${refused.join(' and ')} can't take test payments.)` : ''}`);
+  await o.say(`Added ${masked ? 7 : 6} test payments dated today to ${added.join(' and ')}: £50 to your own account and back, £25 to Jamie Smith, £30 from Alex Jones, a £40 Monzo top-up${masked ? ', £15 to your own account by its number' : ''} and £12.50 at Tesco. They'll land in about a minute, then ask me "what did I spend today".${refused.length ? ` (${refused.join(' and ')} can't take test payments.)` : ''}`);
 
   // Read the bank again quietly until Plaid has them (it takes a few seconds to a minute); a failed read just tries again.
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));

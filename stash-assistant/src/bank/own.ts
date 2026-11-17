@@ -63,7 +63,7 @@ const OWN_APPS = /\b(?:monzo|revolut|starling|chase|wise|kroo|chip|plum|moneybox
  * ACCOUNT your own account, or spending?") and counted meanwhile (engine/moves.ts UNMATCHED_TRANSFER_RULE). Read by the TrueLayer
  * mapper, which the Plaid mapper shares; the Mono adapter has its own SELF_WORDS and is not changed by it.
  */
-export const UK_OWN_WORDS_ARE_OWN = true;
+export const UK_OWN_WORDS_ARE_OWN = false; // owner, 16 Nov 2026: always ask by default (brain/ownWordsTurn.ts lets a person opt in)
 
 /** Bank wording around a payee's name that says nothing about who was paid ("FASTER PAYMENT TO", "ONLINE TRANSFER"). */
 const BANK_WORDING = new Set(['TO', 'FROM', 'FASTER', 'PAYMENT', 'PAYMENTS', 'FP', 'FPO', 'TRANSFER', 'TRANSFERS', 'TRF', 'TFR', 'ONLINE', 'MOBILE',

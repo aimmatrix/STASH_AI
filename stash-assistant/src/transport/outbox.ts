@@ -1,6 +1,7 @@
 // Records messages in the user's thread and tells listeners (SSE) about them.
 // Written by the orchestrator so brain tests and the real sender share it.
 import { track } from '../analytics';
+import { inboundTextToKeep } from '../brain/secretTurn';
 import type { Clock, InboundMessage, OutboundKind, OutboundMessage, Store } from '../types';
 
 let seq = 0;
@@ -75,6 +76,9 @@ export function recordDelivery(store: Store, userId: string, messageId: string, 
  */
 export function recordInbound(store: Store, clock: Clock, userId: string, text: string, channel: InboundMessage['channel']): InboundMessage {
   const state = store.require(userId);
+  // Security audit (SECRET_GUARD_ENABLED=1 only; unset, `text` exactly): a secret typed in chat is never written or emitted, not even
+  // once. What is kept is the placeholder (or, beside a spend, the masked text); the router still reads the message as it was sent.
+  text = inboundTextToKeep(state, text);
   const message: InboundMessage = { id: nextId('in', clock), userId, text, at: clock.now().toISOString(), channel };
   state.inbox.push(message);
   if (channel === 'whatsapp') state.flags.lastInboundAt = message.at;

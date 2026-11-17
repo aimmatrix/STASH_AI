@@ -14,6 +14,7 @@ import { CURRENCY_SYMBOL } from '../money';
 import { displayName } from '../copy/format';
 import { payLinkAllowed, payLinkFor } from './rails';
 import { leftToPay, shownPeople } from './token';
+import { currentPayback } from './payback';
 
 export const SAFETY_LINE = 'Only pay people you know. Stash does not handle the money.';
 const NAME_MAX = 40;
@@ -76,8 +77,12 @@ function publicPayee(p: PayeeDetails | undefined, currencies: readonly (Currency
   return currencies.every((c) => !c || payLinkAllowed(p.url, c)) ? { kind: 'link', url: p.url } : null;
 }
 
-/** The only data the page gets. */
-export function buildSplitView(state: UserState, split: SplitBill): SplitPageView {
+/**
+ * The only data the page gets. Security run S4.3: the payback details come through split/payback.ts currentPayback (the old ones while a
+ * change waits for its check or hold; with PASSKEY_ENABLED unset exactly state.payee and state.payLinks, as before).
+ */
+export function buildSplitView(state: UserState, split: SplitBill, now: Date = new Date()): SplitPageView {
+  const shown = currentPayback(state, now);
   const label = String(split.label ?? '').replace(/\s+/g, ' ').trim();
   return {
     token: split.token,
@@ -91,8 +96,8 @@ export function buildSplitView(state: UserState, split: SplitBill): SplitPageVie
       leftMinor: leftToPay(p),
       status: p.status === 'paid' ? 'paid' : p.status === 'claimed' ? 'claimed' : 'open',
     })),
-    payee: publicPayee(state.payee, [state.profile.currency, split.currency]),
-    links: (state.payLinks ?? [])
+    payee: publicPayee(shown.payee, [state.profile.currency, split.currency]),
+    links: (shown.payLinks ?? [])
       .map((l) => publicPayee(l, [state.profile.currency, split.currency]))
       .filter((l): l is Extract<PublicPayee, { kind: 'link' }> => l?.kind === 'link')
       .map((l) => ({ url: l.url })),

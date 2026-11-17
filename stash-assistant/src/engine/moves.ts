@@ -42,6 +42,9 @@ import { lookupMerchant } from '../fixtures/merchants';
 import type { AnswerRule, IsoDay, Pence, Txn, TxnType } from '../types';
 import { BILL_REFERENCE_WORDS, isCompanyName, isMonth, looksLikePerson, merchantName, REFUND_WORDS, slugKey } from './normalise';
 import { provisionalTreatment } from './uncertain';
+import { saysOwnMove } from '../bank/own';
+/** brain/ownWordsTurn.ts OWN_WORDS_AUTO_KEY (kept here as a string so the engine does not import the brain). */
+const OWN_WORDS_AUTO_KEY = '__own_account_words__';
 
 /** A move between two of the user's accounts shows on both within this many days. */
 export const OWN_PAIR_WINDOW_DAYS = 3;
@@ -469,6 +472,14 @@ export function resolveMoves(txns: readonly Txn[], asOf?: IsoDay, rules: readonl
     const answer = transferAnswer(t, rules);
     if (answer === 'spending') continue;
     if (answer === 'own') { retype.set(t.id, 'transfer_own'); continue; }
+    // Owner question 6 (16 Nov 2026): the bank's own words say it went to their own account. Automatic only if the person chose it;
+    // otherwise always asked (never quietly counted as spending, never quietly hidden).
+    if (saysOwnMove(t.description, t.counterparty, true)) {
+      if (rules.some((r) => r.key === OWN_WORDS_AUTO_KEY)) { retype.set(t.id, 'transfer_own'); continue; }
+      unsure.add(t.id);
+      if (provisionalTreatment('out') === 'hold') retype.set(t.id, 'transfer_own');
+      continue;
+    }
     const outcome = unmatchedTransferOut(t);
     if (outcome === 'spend') continue;
     if (outcome === 'own') { retype.set(t.id, 'transfer_own'); continue; }

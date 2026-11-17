@@ -146,6 +146,7 @@ function isSpend(t: Txn): boolean {
  */
 export function isOwnMove(t: Txn): boolean {
   if (t.type === 'transfer_own') return true;
+  // (Owner question 6: saysOwnMove is off by default, so an unanswered own-words transfer is not one; the engine asks about it.)
   return t.amount < 0 && (t.type === 'faster_payment' || t.type === 'bacs' || t.type === 'standing_order') && saysOwnMove(`${t.description ?? ''} ${t.counterparty ?? ''}`);
 }
 

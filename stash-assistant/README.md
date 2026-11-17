@@ -4,7 +4,9 @@ Stash as an assistant you text instead of an app you open. A person signs up, li
 (read-only), and then talks to Stash on WhatsApp (Twilio) or iMessage (LoopMessage). Stash works out
 what they can spend this week and about a day, sends a recap every Sunday, warns when a day goes over,
 and answers short texts ("what can I spend today?", "spent 12 on lunch", "undo"). When it is not sure
-what a payment is, it asks. It never moves money.
+what a payment is, it asks. It never moves money without the person's approval at their bank: with
+`SEND_MONEY_ENABLED=1` it can set a payment up when asked in chat ("send £20 to Jay"), and the person
+approves it in their own bank's app; unset, it makes no payment request at all (PLAN.md section 17).
 
 It is one Node process (Fastify web server, one SQLite file, one timer) in this folder. Nothing in it
 imports the app. A model (OpenAI, Claude or Gemini) is optional; with no key the rules and the written

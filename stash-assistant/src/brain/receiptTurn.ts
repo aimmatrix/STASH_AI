@@ -51,13 +51,13 @@ import { currentCurrency, floorToPound, formatExact, moneyMentions, roundToPound
 import { parseRules } from './rules';
 import { track } from '../analytics';
 import { readImage, type ReceiptRead } from '../media/read';
-import { formatShopKeyOf, mainShopKeyOf, shopKeyOf, shopLabel, smallFormatOf, tidyLabel } from '../prices/book';
+import { formatShopKeyOf, mainShopKeyOf, shareableReceiptLabel, shopKeyOf, shopLabel, smallFormatOf, tidyLabel } from '../prices/book';
 import { BASKET_ANSWER_MAX } from '../engine/answers';
 import {
   basketFromReceipt, basketWords, checkReceipt, keepBasket, loyaltySchemeOf, missingTaxGap, productLines, receiptDay, RECEIPT_LINK_DAYS,
   receiptShopShown, sameReceipt, UNNAMED_SHOP, type ProductLine,
 } from '../receipts/receipt';
-import { knowledgeOn, loyaltyOf, setLoyalty } from './knowledge';
+import { activeKnowledge, knowledgeOn, loyaltyOf, setLoyalty } from './knowledge';
 import { currencyMismatch, noted } from '../copy/afford';
 import * as copy from '../copy/receipt';
 import { screenshotSplitTurn, screenshotsOn, screenshotTurn } from './screenshotTurn';
@@ -255,14 +255,32 @@ function linkPayment(c: { deps: Deps; now: Date; today: IsoDay }, state: UserSta
 }
 
 /**
+ * Security run S1 fix (always on): the names a receipt line might carry, so such a line is never shared (prices/book.ts
+ * shareableReceiptLabel): every word of the person's own name, their contacts, and the people on their splits. Read for that check only,
+ * never stored or sent. FAIL-SAFE: a name here only ever refuses a line (one shared price fewer).
+ */
+function receiptPersonNames(state: UserState): string[] {
+  const out = [
+    ...String(state.profile.name ?? '').split(/\s+/),
+    ...activeKnowledge(state, 'contact').flatMap((c) => String(c.key ?? '').split(/\s+/)),
+    ...(state.splits ?? []).flatMap((b) => (b.people ?? []).flatMap((p) => String(p.name ?? '').split(/\s+/))),
+  ];
+  return [...new Set(out.map((n) => n.trim()).filter((n) => /^\p{L}[\p{L}'’-]*$/u.test(n)))];
+}
+
+/**
  * The product lines to the shared price book (rule B: receipts only; rule A: evidence only). Refused lines are simply not kept. Only
  * product lines are ever passed here: a receipt's tax line (question 132) is never one, so it never reaches the book.
  */
 function sharePrices(k: KeepCtx, state: UserState, scheme: LoyaltyScheme | null, shopKey: string, day: IsoDay, lines: readonly ProductLine[], currency: CurrencyCode): void {
   if (!RECEIPT_PRICES_SHARED) return;
   const country = state.profile.country ?? 'GB';
+  const personNames = receiptPersonNames(state);
   for (const l of lines) {
     if (l.unitMinor === null) continue; // a weighed item or a line that does not divide: no price for one
+    // Security run S1 fix: a line naming the person, a contact or a split friend is never offered to the book (it stays in their own
+    // basket). Checked here so the names never leave this turn; the book checks again without them (shareableReceiptLabel).
+    if (shareableReceiptLabel(l.label, personNames) === null || (l.itemKey && shareableReceiptLabel(l.itemKey, personNames) === null)) continue;
     try {
       k.deps.store.prices.add({
         country, currency, shopKey, label: l.label, itemKey: l.itemKey, amountMinor: l.unitMinor,

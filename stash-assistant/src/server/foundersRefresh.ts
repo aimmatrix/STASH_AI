@@ -14,10 +14,11 @@
 //  - it never blocks start-up or a request: the first refresh is started, not awaited, and the timer does not keep the process alive;
 //  - refreshes never overlap (one still running makes the next one skip itself);
 //  - no key: nothing here runs, and the file is whatever the by-hand script last wrote, as before.
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { BUYERS_FILE_DEFAULT, parseBuyersCsv, type FounderEnv } from '../billing/founders';
 import { errorName } from '../log';
+import { readSideFile, sealsWrites, writeSideFile } from '../store/sealedFile';
 import { listBuyers, toCsv, type Buyer } from './earlyAccessBuyers';
 import type { Fetch } from './stripe';
 
@@ -33,7 +34,9 @@ export function buyersFile(env: FounderEnv): string {
  * Writes the buyers CSV atomically: the whole text goes to a temp file beside it, which is then renamed over the file, so a reader never
  * sees half a list. The file holds emails and numbers, so it is made readable by its owner only. Throws when it cannot be written.
  */
-export function writeBuyersFile(file: string, csv: string): void {
+export function writeBuyersFile(file: string, csv: string, env: FounderEnv = process.env): void {
+  // Security run S3.4 (SEAL_SIDE_FILES=1 with STORE_KEY set): sealed with STORE_KEY, atomically, mode 600 (store/sealedFile.ts). Unset: as before.
+  if (sealsWrites(env)) { writeSideFile(file, csv, env); return; }
   mkdirSync(dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   try {
@@ -48,7 +51,7 @@ export function writeBuyersFile(file: string, csv: string): void {
 /** How many buyers with a usable phone or email the file holds now (0 when there is no file or it cannot be read). */
 function buyersInFile(file: string): { text: string | null; count: number } {
   try {
-    const text = readFileSync(file, 'utf8');
+    const text = readSideFile(file); // S3.4: sealed or plain (a plain file reads exactly as before)
     const list = parseBuyersCsv(text);
     return { text, count: Math.max(list.phones.size, list.emails.size) };
   } catch {

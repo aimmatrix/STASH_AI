@@ -1,7 +1,7 @@
 // LLM entry points: createLlm (null without any key, so the rules-only path is the
 // default) and a scripted FakeLlm for tests. Nothing here touches the network
 // unless a provider client is built with a real fetch.
-import { featureOn } from '../features';
+import { featureOn, providerAllowed, providerGuardOn } from '../features';
 import { safeEcho, structuredLine } from '../log';
 import type { CategoriseItem, ChatContext, IntentResult, LlmClient, VisionImage } from '../types';
 import { DEFAULT_CLAUDE_MODEL, createClaudeClient } from './claude';
@@ -49,12 +49,14 @@ function build(p: Provider, env: Env, fetchImpl?: typeof fetch): LlmClient | nul
       apiKey,
       model: env.OPENAI_MODEL?.trim() || DEFAULT_OPENAI_MODEL,
       ...(env.OPENAI_REASONING_EFFORT !== undefined ? { reasoningEffort: env.OPENAI_REASONING_EFFORT.trim() } : {}),
+      // P1/P2 audit (PROVIDER_GUARD=1 only): the documented per-request "do not store" field. Guard off: the body is as before.
+      ...(providerGuardOn(env) ? { noStore: true } : {}),
       ...f,
     });
   }
   const apiKey = env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;
-  return createGeminiClient({ apiKey, model: env.GEMINI_MODEL?.trim() || DEFAULT_MODEL, ...f });
+  return createGeminiClient({ apiKey, model: env.GEMINI_MODEL?.trim() || DEFAULT_MODEL, ...(providerGuardOn(env) ? { noStore: true } : {}), ...f });
 }
 
 /**
@@ -80,9 +82,21 @@ function explicitProviders(env: Env): Provider[] | null {
  * provider, the first of openai, claude, gemini, xai that has a key, as before the multi-model merge.
  */
 export function configuredProviders(env: Env): Provider[] {
-  const keyed = (list: Provider[]) => list.filter((p) => build(p, env) !== null);
+  // Security run S2.1 (PROVIDER_GUARD=1 only): a provider not on CONFIRMED_PROVIDERS is left out as if it had no key, for text and
+  // for vision, and the fallback order skips it. Guard off: providerAllowed is always true (the base behaviour).
+  // FAIL-SAFE (calling a provider): unsure = not confirmed = never built.
+  const keyed = (list: Provider[]) => list.filter((p) => providerAllowed(env, p) && build(p, env) !== null);
   const explicit = explicitProviders(env);
   return explicit ? keyed(explicit) : keyed(DEFAULT_PROVIDER_ORDER).slice(0, 1);
+}
+
+/**
+ * Security run S2.1: the providers that have a key but are not on CONFIRMED_PROVIDERS (empty with PROVIDER_GUARD off). Names only,
+ * for the one start-up line; never a key.
+ */
+export function unconfirmedProviders(env: Env): Provider[] {
+  if (!providerGuardOn(env)) return [];
+  return DEFAULT_PROVIDER_ORDER.filter((p) => !providerAllowed(env, p) && build(p, env) !== null);
 }
 
 /** Tries each client in turn; the first non-null answer wins. A client that throws counts as null. */
@@ -141,7 +155,12 @@ export function createLlm(env: Env, fetchImpl?: typeof fetch, warn: (line: strin
   const clients = configuredProviders(env)
     .map((p) => build(p, env, fetchImpl))
     .filter((c): c is LlmClient => c !== null);
-  if (explicit && clients.length === 0) {
+  const unconfirmed = unconfirmedProviders(env);
+  if (unconfirmed.length > 0) {
+    // One line, names only (safeEcho): a key is never echoed. With no confirmed provider left, rules and templates answer everything.
+    warn(`Model provider ${safeEcho(unconfirmed.join(', '))}: not confirmed, not used (PROVIDER_GUARD=1, CONFIRMED_PROVIDERS).${clients.length === 0 ? ' No model is used (rules and templates only).' : ''}`);
+  }
+  if (explicit && clients.length === 0 && !explicit.some((p) => unconfirmed.includes(p))) {
     // A valid list whose providers have no key: the model is off, and the rules and templates answer everything.
     warn(`LLM_PROVIDERS lists only ${explicit.join(', ')}, and no key is set for ${explicit.length === 1 ? 'it' : 'them'}, so no model is used (rules and templates only). Set the key, or change LLM_PROVIDERS.`);
   }

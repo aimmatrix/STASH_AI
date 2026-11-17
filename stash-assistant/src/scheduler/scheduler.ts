@@ -57,6 +57,9 @@ import { everPaid } from '../billing/subscription';
 import { adoptEarlyLink } from '../bank/state';
 import { banksOf, multiBankOn } from '../bank/banks';
 import { disconnectStopped, stoppedNoRead } from '../bank/stopped'; // run 9 task 21.3 (STOP_BANK_ENABLED=1 only)
+import { isDormant } from '../lock/dormant'; // security S4.5 (DORMANT_GUARD=1 only)
+import { hiddenFormText, hiddenTemplateFor } from '../lock/hiddenForm';
+import { heldOfKind, LOCKED_PARTS, privateModeOn, privateProactive, type HeldParts } from '../lock/privateMode'; // security S4.4 (PASSKEY_ENABLED=1 only)
 import { bankRequiredTick, lockedOut, reapproving } from '../brain/bankRequired'; // run 8 task 18.1, run 9 task 20.3 (BANK_REQUIRED=1 only)
 import { EOD, EVENING, FEED, HELD, lastFeedDay, planTick, recordSlotKeys, REMINDER, SLOTS } from './slots';
 import { capExempt, composeProactive, EVENT_TEXT_HOUR, MAY_CARRY_QUESTION, MESSAGE_KIND, PROMISED, proactiveAllowed, reminderImportance, templateLead, type Part, type ReminderFacts } from './proactive';
@@ -64,6 +67,7 @@ import * as tpl from '../transport/templates';
 import { planOn, reviewAutoChange, reviewPlanOf, reviewSuggestion, suggestionOffered } from '../brain/planTurn';
 import { priceForUser } from '../billing/price';
 import { accessOf, restartAllowed } from '../billing/subscription';
+import { recordRetentionTick } from '../store/recordRetention'; // security run S3 (RECORD_RETENTION=1 only)
 
 export interface TickOptions extends AdvanceOptions {
   /** Real clock only: how late a message slot may still go (default SLOT_GRACE_MINUTES). Tests only. */
@@ -167,6 +171,10 @@ interface Ctx {
   reviewToday?: boolean;
   /** Run 8 review finding 2: the split_paid question withQuestion just put on the message being sent (its id is recorded after the send). */
   carried?: Question;
+  /** Security S4.4 (private mode only): the message about to go, split into its open and locked parts (heldFromParts). Used once by send. */
+  held?: HeldParts;
+  /** Security S4.4: the queued question withQuestion just put at the end of the message (its exact words), so private mode holds it apart. */
+  question?: string;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -295,6 +303,7 @@ export async function tickAll(deps: Deps, now: Date = deps.clock.now(), opts: Ti
       deps.log?.(`tick failed for ${maskUserId(profile.userId)}: ${safeError(err)}`);
     }
   }
+  await recordRetentionTick(deps, now); // security run S3: RECORD_RETENTION=1 only, at most once a day; unset it returns at once
   return sent;
 }
 
@@ -337,9 +346,42 @@ const withTemplate = tpl.templateOpts;
 // ---------------------------------------------------------------------------
 
 async function send(c: Ctx, kind: OutboundKind, text: string, opts?: SendOptions): Promise<OutboundMessage> {
+  // Security S4.5 (DORMANT_GUARD=1 only; unset, isDormant is false): a dormant number gets the hidden form, never the figures, and no
+  // template built from them (lock/hiddenForm.ts). FAIL-SAFE: outside the WhatsApp window it is then not sent at all (no_window).
+  const held = c.held;
+  delete c.held;
+  let hold: (() => void) | undefined;
+  if (isDormant(c.state, c.at)) { text = hiddenFormText(kind); opts = undefined; }
+  else {
+    // Security S4.4 (PASSKEY_ENABLED=1 and the person turned private mode on; otherwise null and nothing changes): the hidden form, and
+    // the real message is held for their next text. Outside the window only the hidden template (no SID yet: no_template, not sent).
+    const hidden = privateProactive(c.state, c.at, kind, held ?? heldOfKind(kind, text), opts);
+    if (hidden) { text = hidden.text; opts = hidden.opts; hold = hidden.hold; }
+  }
   const message = opts ? await c.deps.send(c.userId, kind, text, opts) : await c.deps.send(c.userId, kind, text);
+  if (hold && !wasRefused(message)) hold(); // held only when the hidden form really went (FAIL-SAFE: nothing to release otherwise)
   c.sent.push(message);
   return message;
+}
+
+/**
+ * Security S4.4: the day's composed message split for private mode. `text` is what would go (composed, plus split notes and a question);
+ * locked parts (lock/privateMode.ts LOCKED_PARTS) are composed apart, so the release says the rest in chat and the locked part only on
+ * the verify page.
+ */
+function heldFromParts(composedText: string, carried: readonly Part[], full: string, question?: string): HeldParts {
+  // The carried question (withQuestion) names a payer or shop and an amount: held apart, released as a link line it can be answered from.
+  // FAIL-SAFE: a question that is not where withQuestion puts it (the end) cannot be separated, so the whole message is locked.
+  if (question && !full.endsWith(question)) return { locked: full };
+  const text = question ? full.slice(0, full.length - question.length).trimEnd() : full;
+  const asked = question ? { question: question.trim() } : {};
+  const locked = carried.filter((p) => LOCKED_PARTS[p.kind]);
+  if (locked.length === 0) return { ...(text ? { open: text } : {}), ...asked };
+  const open = carried.filter((p) => !LOCKED_PARTS[p.kind]);
+  const tail = text.startsWith(composedText) ? text.slice(composedText.length).trim() : '';
+  const openText = [open.length > 0 ? composeProactive(open)?.text ?? '' : '', tail].filter((x) => x !== '').join('\n\n');
+  const lockedText = composeProactive(locked)?.text;
+  return { ...(openText ? { open: openText } : {}), ...(lockedText ? { locked: lockedText } : {}), ...asked };
 }
 
 /**
@@ -403,6 +445,9 @@ async function sendProactive(c: Ctx, parts: Part[]): Promise<boolean> {
   if (MAY_CARRY_QUESTION.has(composed.lead.kind) && !composed.lead.noQueuedQuestion) text = withQuestion(c, composed.kind, text);
   for (const p of composed.carried) p.done?.();
   for (const p of composed.left) p.unsent?.();
+  const question = c.question;
+  delete c.question;
+  if (privateModeOn(state)) c.held = heldFromParts(composed.text, composed.carried, text, question); // security S4.4 (private mode only)
   const message = await claimDayAndSend(c, exempt, () => send(c, composed.kind, text));
   if (c.carried) { splitQuestionCarriedBy(c.carried, message.id); delete c.carried; }
   if (second && !wasRefused(message)) delete state.flags.plainReminderDay;
@@ -463,8 +508,12 @@ async function sendTemplate(c: Ctx, parts: Part[], route: Extract<SendRoute, { v
   const kind = MESSAGE_KIND[lead.kind];
   const template = lead.template;
   const text = tpl.renderTemplate(template);
-  if (!route.ready(template.name)) {
-    keep(`no approved template id for ${template.name} (${route.lang})`);
+  // Security S4.4 (private mode only): what goes is the hidden template, so it is the one that must be approved; the real message held
+  // is the lead's own text (the template carries the lead only).
+  const hiddenTpl = privateModeOn(state) ? hiddenTemplateFor(kind) : null;
+  const goesAs = hiddenTpl ?? template;
+  if (!route.ready(goesAs.name)) {
+    keep(`no approved template id for ${goesAs.name} (${route.lang})`);
     await send(c, kind, text, { template }); // recorded as no_template; nothing leaves the process
     return false;
   }
@@ -472,6 +521,8 @@ async function sendTemplate(c: Ctx, parts: Part[], route: Extract<SendRoute, { v
   const others = parts.filter((p) => p !== lead);
   for (const p of others) p.unsent?.();
   if (others.length > 0) deps.log?.(`whatsapp ${maskUserId(c.userId)}: template ${template.name} carries its lead only; ${others.length} other part(s) wait or stay owed`);
+  // (A lead that keeps its full text for after their reply, the weekly review, is not held as well: it would be said twice.)
+  if (hiddenTpl) c.held = lead.templateDone ? {} : heldFromParts(lead.lead, [lead], lead.lead);
   const message = await claimDayAndSend(c, exempt, () => send(c, kind, text, { template }));
   if (second && !wasRefused(message)) delete state.flags.plainReminderDay;
   lead.afterSend?.(message);
@@ -825,6 +876,7 @@ function withQuestion(c: Ctx, kind: OutboundKind, text: string): string {
   q.askedAt = c.at.toISOString();
   state.flags.lastQueuedQuestionDay = c.day;
   if (q.kind === 'split_paid') { splitQuestionAsked(state, q, c.at, c.deps); c.carried = q; }
+  c.question = withIt.slice(text.length); // security S4.4: what was added, so private mode can hold it apart (nothing else reads it)
   return withIt;
 }
 

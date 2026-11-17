@@ -69,4 +69,10 @@ describe('sandbox transfers', () => {
     const rows = sandboxPayments('2026-11-16', 'Savings');
     expect(rows.map((r) => r.amount)).toEqual([50, -50, 25, -30, 40, 12.5]);
   });
+  it('open item C1: with an own mask, a seventh: £15 to an 8-digit number ending with it, read as their own move', () => {
+    const rows = sandboxPayments('2026-11-16', 'Savings', '1111');
+    expect(rows).toHaveLength(7);
+    expect(rows[6]).toMatchObject({ amount: 15, description: 'FASTER PAYMENT TO 87651111' });
+    expect(sandboxPayments('2026-11-16', 'Savings', '042').at(-1)?.description).toBe('FASTER PAYMENT TO 87650042');
+  });
 });

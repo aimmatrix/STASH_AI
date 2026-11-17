@@ -71,7 +71,7 @@ export interface AdminAuth {
 export function createAdminAuth(env: Env, o: { now: () => number }): AdminAuth {
   const secret = env.ADMIN_SECRET as string;
   const want = cookieValue(secret);
-  const failures = createRateLimiter({ ...ADMIN_FAILURES_PER_IP, now: o.now });
+  const failures = createRateLimiter({ ...ADMIN_FAILURES_PER_IP, now: o.now, byAddress: true });
   const secure = /^https:/i.test(env.PUBLIC_BASE_URL?.trim() ?? '');
 
   const header = (req: FastifyRequest): string | undefined => {

@@ -59,34 +59,34 @@ waits until the person next texts.
 | `welcome` | none | Only inside the 24-hour window (held until the person's first text, which opens it) |
 | `question` | none | Only inside the 24-hour window. A queued question waits for the next time they text; it is never sent as a template |
 | `answer_ack` | none | Only inside the 24-hour window (a reply to their answer) |
-| `daily_reminder` | `stash_daily_morning`, `stash_daily_morning_why`, `stash_over_week`, `stash_over_today`, `stash_over_yesterday`, `stash_over_on_day` | Template (they asked for it with "daily on"); when it is important (task 8.5, `reminderImportance`) the one that says why first (`stash_daily_morning_why`); with an over-alert held, the alert's own template instead (the alert is cleared only when it really went); it never takes the day's template from a promised message due later that day, and it is never a second template that day, important or not |
-| `over_alert` | `stash_over_today`, `stash_over_week`, `stash_over_yesterday`, `stash_over_on_day` | Template (after a bank feed, `brain/events.ts`, or the 08:00 held alert). Not when a promised message is due later that day: then it is held. One that cannot go is not marked told: it stays held, with its own figures, and is tried each morning for two days (`HELD_OVER_DAYS`); after a day it names the day (`stash_over_on_day`) |
-| `eod_rebalance` | `stash_evening_new_daily`, `stash_evening_week_left`, `stash_evening_week_over` | Template |
-| `weekly_review` | `stash_weekly_recap`, `stash_weekly_recap_late` | Template with the headline and next week; the full review (category, bills, goals, leftover offer) waits and goes inside the window after their reply |
+| `daily_reminder` | `stash_daily_morning`, `stash_daily_morning_why`, `stash_over_week`, `stash_over_today`, `stash_over_yesterday`, `stash_over_on_day`, `stash_hidden_morning` in private mode (S4.4) | Template (they asked for it with "daily on"); when it is important (task 8.5, `reminderImportance`) the one that says why first (`stash_daily_morning_why`); with an over-alert held, the alert's own template instead (the alert is cleared only when it really went); it never takes the day's template from a promised message due later that day, and it is never a second template that day, important or not |
+| `over_alert` | `stash_over_today`, `stash_over_week`, `stash_over_yesterday`, `stash_over_on_day`, `stash_hidden_update` in private mode (S4.4) | Template (after a bank feed, `brain/events.ts`, or the 08:00 held alert). Not when a promised message is due later that day: then it is held. One that cannot go is not marked told: it stays held, with its own figures, and is tried each morning for two days (`HELD_OVER_DAYS`); after a day it names the day (`stash_over_on_day`) |
+| `eod_rebalance` | `stash_evening_new_daily`, `stash_evening_week_left`, `stash_evening_week_over`, `stash_hidden_evening` in private mode (S4.4) | Template |
+| `weekly_review` | `stash_weekly_recap`, `stash_weekly_recap_late`, `stash_hidden_weekly` in private mode (S4.4) | Template with the headline and next week; the full review (category, bills, goals, leftover offer) waits and goes inside the window after their reply |
 | `goal_confirm` | none | Only inside the 24-hour window (answers their own goal text) |
 | `goal_update` | none | Only inside the 24-hour window |
-| `bill_heads_up` | `stash_bill_heads_up` | Template (one bill: the lead) |
-| `income_landed` | `stash_pay_landed` | Template (after a bank feed, or held for the evening message). One that cannot go does not use the day and is held for the next message (two days at most) |
+| `bill_heads_up` | `stash_bill_heads_up`, `stash_hidden_update` in private mode (S4.4) | Template (one bill: the lead) |
+| `income_landed` | `stash_pay_landed`, `stash_hidden_update` in private mode (S4.4) | Template (after a bank feed, or held for the evening message). One that cannot go does not use the day and is held for the next message (two days at most) |
 | `reply` | `stash_bank_relinked` for the one text sent after the bank page; every other `reply` is an answer | Template for the re-link confirmation only (`bank/sync.ts`); all other replies only inside the window |
 | `system` | none | Only inside the 24-hour window (paused notices answer a text) |
 | `intro` | none | Only inside the 24-hour window (held until their first text) |
-| `link` | `stash_bank_link_ended`, `stash_bank_link_upgrade` for the re-link text | Template for the re-link text; the sign-up link and "fresh link" texts are only inside the window |
+| `link` | `stash_bank_link_ended`, `stash_bank_link_upgrade` for the re-link text, `stash_hidden_update` in private mode (S4.4) | Template for the re-link text; the sign-up link and "fresh link" texts are only inside the window |
 | `bank_linked` | none | Only inside the 24-hour window (the bank page opens from a link sent in reply to their text, and the link lives 24 hours) |
 | `digest` | none | Only inside the 24-hour window (same) |
 | `budget` | none | Only inside the 24-hour window (same: part of the linking chat) |
 | `subscriptions` | none | Only inside the 24-hour window (same) |
-| `sub_reminder` | `stash_subscription_reminder` | Template (one day's subscriptions; reminders for today and tomorrow together wait for the window) |
-| `trial` | `stash_trial_ends_tomorrow`, `stash_trial_ends_tomorrow_link_sent`, `stash_trial_pay_link`, `stash_trial_ended_link`, `stash_payment_check`, `stash_trial_price_pending`, `stash_paid_thanks`, `stash_founder_ends_tomorrow`, `stash_founder_pay_link`, `stash_founder_ended_link` | Template for every free-week and founder free-period note the scheduler sends, and for the thanks after a payment on the web page (`brain/trial.ts markPaid`, `paidThanksTemplate`) |
-| `billing` | `stash_payment_failed`, `stash_subscription_ended`, `stash_refund_ended`, `stash_refund_ended_no_restart` | Template for the notes Stash sends by itself (a refund with no restart allowed has no pay button); the answers to CANCEL and BILLING are only inside the window |
-| `event_eve` | `stash_plan_tomorrow`, `stash_plan_today` | Template with the figures only (a plan's name can come from a model, so it is never a variable); no figures, no template |
+| `sub_reminder` | `stash_subscription_reminder`, `stash_hidden_update` in private mode (S4.4) | Template (one day's subscriptions; reminders for today and tomorrow together wait for the window) |
+| `trial` | `stash_trial_ends_tomorrow`, `stash_trial_ends_tomorrow_link_sent`, `stash_trial_pay_link`, `stash_trial_ended_link`, `stash_payment_check`, `stash_trial_price_pending`, `stash_paid_thanks`, `stash_founder_ends_tomorrow`, `stash_founder_pay_link`, `stash_founder_ended_link`, `stash_hidden_update` in private mode (S4.4) | Template for every free-week and founder free-period note the scheduler sends, and for the thanks after a payment on the web page (`brain/trial.ts markPaid`, `paidThanksTemplate`) |
+| `billing` | `stash_payment_failed`, `stash_subscription_ended`, `stash_refund_ended`, `stash_refund_ended_no_restart`, `stash_hidden_update` in private mode (S4.4) | Template for the notes Stash sends by itself (a refund with no restart allowed has no pay button); the answers to CANCEL and BILLING are only inside the window |
+| `event_eve` | `stash_plan_tomorrow`, `stash_plan_today`, `stash_hidden_update` in private mode (S4.4) | Template with the figures only (a plan's name can come from a model, so it is never a variable); no figures, no template |
 | `optout` | none | Only inside the 24-hour window (every one answers a STOP, START, HELP or DELETE text) |
 | `basket_ask` | none | Only inside the 24-hour window (run 7, not sent by anything yet: the basket question rides a reply or that day's message) |
 | `split_nudge` | none | Only inside the 24-hour window (run 7, not sent by anything yet: a "has Jay paid?" nudge rides a message under the daily rules) |
 | `plan_suggest` | none | Only inside the 24-hour window (run 7, not sent by anything yet: the Sunday review's one prompt, which waits with the full review) |
-| `split_paid` | `stash_split_paid` | Run 8, task 17.1, `URGENT_NOTES_ENABLED=1` only: "Max paid £30 for dinner." as its own message (`src/brain/urgent.ts`). Outside the window only as this template; with no SID (or today's template gone) it waits and goes first thing the next time the window opens. Never dropped; at most 3 urgent notes a person a day |
-| `split_check` | `stash_split_check` | Run 8, task 17.1, `URGENT_NOTES_ENABLED=1` only: "£30 came in from A SMITH. Is this from Max? I'll mark it paid." as its own message, one at a time. Same rules as `split_paid`; a yes or no is read for 24 hours or until Stash's next question |
-| `owe_reminder` | `stash_owe_reminder` | Run 8, tasks 17.1 / 17.3: the reminder for money the person owes ("I owe Jay £20"). Same rules as `split_paid`; task 17.3 sends it |
-| `large_payment` | `stash_large_payment` | Run 9, task 23.1, `LARGE_PAYMENT_ENABLED=1` only: the big payment note ("£240 went to Currys today. That leaves you £31 for today."). The day's one message (a part, `scheduler.ts largePart`), or with `URGENT_NOTES_ENABLED=1` its own message at once (same rules as `split_paid`). Outside the window only as this template, carrying the largest payment; with no SID it waits for the window |
+| `split_paid` | `stash_split_paid`, `stash_hidden_update` in private mode (S4.4) | Run 8, task 17.1, `URGENT_NOTES_ENABLED=1` only: "Max paid £30 for dinner." as its own message (`src/brain/urgent.ts`). Outside the window only as this template; with no SID (or today's template gone) it waits and goes first thing the next time the window opens. Never dropped; at most 3 urgent notes a person a day |
+| `split_check` | `stash_split_check`, `stash_hidden_update` in private mode (S4.4) | Run 8, task 17.1, `URGENT_NOTES_ENABLED=1` only: "£30 came in from A SMITH. Is this from Max? I'll mark it paid." as its own message, one at a time. Same rules as `split_paid`; a yes or no is read for 24 hours or until Stash's next question |
+| `owe_reminder` | `stash_owe_reminder`, `stash_hidden_update` in private mode (S4.4) | Run 8, tasks 17.1 / 17.3: the reminder for money the person owes ("I owe Jay £20"). Same rules as `split_paid`; task 17.3 sends it |
+| `large_payment` | `stash_large_payment`, `stash_hidden_update` in private mode (S4.4) | Run 9, task 23.1, `LARGE_PAYMENT_ENABLED=1` only: the big payment note ("£240 went to Currys today. That leaves you £31 for today."). The day's one message (a part, `scheduler.ts largePart`), or with `URGENT_NOTES_ENABLED=1` its own message at once (same rules as `split_paid`). Outside the window only as this template, carrying the largest payment; with no SID it waits for the window |
 
 ## 4. The templates
 
@@ -383,6 +383,73 @@ outside it only as this template, which carries the largest payment. Until a SID
 - **Variables:** 1 the amount, e.g. `£240`; 2 the merchant as the bank shows it, cleaned, e.g. `Currys`; 3 `today` or `yesterday`; 4 today's figure as "what can I spend today" says it, e.g. `£31`
 - **Env:** `WA_TEMPLATE_LARGE_PAYMENT_EN_GB`, `WA_TEMPLATE_LARGE_PAYMENT_EN`
 - **Sent by:** `scheduler.ts largePart` (kind `large_payment`, the day's one message) or `brain/urgent.ts sendUrgent` (with `URGENT_NOTES_ENABLED=1`), `largePaymentTemplate`.
+
+### Private mode: the hidden form (security run S4.4; drafts)
+
+A person who turned private mode on (`PASSKEY_ENABLED=1`, "private mode on" and one Face ID glance) gets every proactive message in
+the hidden form: no figure, no shop, no bank, no name, only that an update is ready (`src/lock/hiddenForm.ts`). Their next text releases
+the real message as a reply, inside the window. Outside the window only these templates can go, in place of the kind's own; until a
+SID is set they are not sent (`no_template`) and what the message carried stays owed, exactly as for any template with no SID. No
+variables: there is nothing in them to fill.
+
+#### stash_hidden_morning
+- **Category:** UTILITY. The morning message is ready; the person asked for it to be hidden.
+- **Body:** `Your morning update is ready. Reply and I'll send it.`
+- **Variables:** none.
+- **Env:** `WA_TEMPLATE_HIDDEN_MORNING_EN_GB`, `WA_TEMPLATE_HIDDEN_MORNING_EN`
+- **Sent by:** `scheduler.ts send` (kind `daily_reminder`, private mode only), `lock/hiddenForm.ts hiddenTemplateFor`.
+
+#### stash_hidden_evening
+- **Category:** UTILITY. The evening message is ready; the person asked for it to be hidden.
+- **Body:** `Your evening update is ready. Reply and I'll send it.`
+- **Variables:** none.
+- **Env:** `WA_TEMPLATE_HIDDEN_EVENING_EN_GB`, `WA_TEMPLATE_HIDDEN_EVENING_EN`
+- **Sent by:** `scheduler.ts send` (kind `eod_rebalance`, private mode only), `lock/hiddenForm.ts hiddenTemplateFor`.
+
+#### stash_hidden_weekly
+- **Category:** UTILITY. The weekly review is ready; the person asked for it to be hidden.
+- **Body:** `Your weekly review is ready. Reply and I'll send it.`
+- **Variables:** none.
+- **Env:** `WA_TEMPLATE_HIDDEN_WEEKLY_EN_GB`, `WA_TEMPLATE_HIDDEN_WEEKLY_EN`
+- **Sent by:** `scheduler.ts send` (kind `weekly_review`, private mode only), `lock/hiddenForm.ts hiddenTemplateFor`.
+
+#### stash_hidden_update
+- **Category:** UTILITY. Any other update is ready (an alert, a bill or plan heads-up, a trial or billing note, a split or owe note); the person asked for it to be hidden.
+- **Body:** `You have a new update from Stash. Reply and I'll send it.`
+- **Variables:** none.
+- **Env:** `WA_TEMPLATE_HIDDEN_UPDATE_EN_GB`, `WA_TEMPLATE_HIDDEN_UPDATE_EN`
+- **Sent by:** `scheduler.ts send`, `brain/events.ts afterNewTxns`, `brain/urgent.ts sendUrgent` (private mode only), `lock/hiddenForm.ts hiddenTemplateFor`.
+
+### Security run messages that need no template (replies inside the window)
+
+Checked 16 Nov 2026 (security run S7.1). The hidden-form templates above (S4.4) are the only security-run messages that can go outside
+the window. Everything below is a reply to the person's own action: a text they just sent, or a check they just passed on a verify page
+that was opened from a link sent in reply to their text (a verify link lives 10 minutes, so the window is open). They go as free text,
+kind `reply` (a bank added: `bank_linked`; a bank removed: `reply` or `link`), and need no template or approval. If the window has
+somehow closed, they follow the usual rule for their kind (not sent, `no_window`); nothing is retried.
+
+- **Sensitive-change notices** (S6.4, `PASSKEY_ENABLED=1`; `src/copy/security.ts`, sent by `src/lock/hooks.ts`, `src/lock/export.ts`,
+  `src/server/linkRoutes.ts`):
+  - `Face ID was added to your Stash. Not you? Reply NOT ME.`
+  - `Face ID was removed from your Stash. Not you? Reply NOT ME.` (when private mode was on too: `Face ID was removed and private mode is off. Not you? Reply NOT ME.`)
+  - `Your payback details were changed. Not you? Reply NOT ME.` (after a Face ID check)
+  - `Private mode is on. Not you? Reply NOT ME.` / `Private mode is off. Not you? Reply NOT ME.`
+  - `A copy of your data was downloaded. Not you? Reply NOT ME.`
+  - `Thanks, you're confirmed. Not you? Reply NOT ME.` (a quiet number proved itself, S4.5; also with `DORMANT_GUARD=1`)
+  - A bank added or removed (`MULTI_BANK_ENABLED=1`): the existing confirmation gains a last line `Not you? Reply NOT ME.` on the same
+    message, never a second message. The first link at sign-up and a re-link get no notice (owner question).
+  - A new person to pay saved (`SEND_MONEY_ENABLED=1` with `PASSKEY_ENABLED=1`): the reply that goes out then (the approval link, or
+    "I couldn't set up that payment just now. Nothing was sent.") gains a last line `A new person to pay was saved. Not you? Reply NOT ME.`
+    on the same message, never a second message.
+- **The payback hold line** (S4.3, without Face ID): `Your payback details were changed. They switch over at {time}. Not you? Reply UNDO CHANGE.`
+  (with `, or now if you confirm it's you: {link}` when a link can be made). Said at once, in reply to the person confirming new details.
+  Nothing is sent when the hold ends.
+- **Verify-link lines** (S4.2 to S4.5, S6.1): `Here's your link to add Face ID: {link}`, `To remove Face ID, confirm it's you: {link}`,
+  `To change your payback details, confirm it's you: {link}`, `To turn on private mode, confirm it's you: {link}`, `To turn off private
+  mode, confirm it's you: {link}`, `That's private. See it here: {link}`, `To get a copy of your data, confirm it's you: {link}`, and the
+  only line a quiet number gets: `It's been a while. Confirm it's you to carry on: {link}`. Replies only.
+- **Safety answers, the secret line and the scam line** (S6.2, S2.2, S6.3): fixed replies, or one line added to a reply. Replies only.
+- **Private mode release**: the held message is sent as the reply to the person's next text (within 12 hours). Reply only.
 
 ### Run 9 messages that need no template (replies inside the window)
 
