@@ -168,12 +168,13 @@ describe('A. the same text twice from the same person', () => {
     const c = claimText({ store: w.store, userId: w.userId, text: 'my secret plan', channel: 'imessage', now: w.clock.now() });
     expect(c.duplicate).toBe(false);
     expect(JSON.stringify(w.s().textSeen)).not.toContain('secret');
-    if (!c.duplicate) finishedText(w.store, w.userId, c.token, w.clock.now());
+    if (c.duplicate === false) finishedText(w.store, w.userId, c.token, w.clock.now(), true);
     expect(w.s().textSeen?.doneAt).toBeDefined();
   });
 
   it('the simulator rig: POST /api/sim/loopmessage runs the webhook path (SIMULATOR=1 and the admin secret only)', async () => {
-    const w = await transportWorld({ simulator: true });
+    // (The rig has no LoopMessage key: with one set the route refuses, test/transportFix1.spec.ts section 8.)
+    const w = await transportWorld({ simulator: true, env: { LOOPMESSAGE_API_KEY: '' } });
     const { ADMIN_HEADERS } = await import('./support/admin');
     const post = (payload: object, headers: Record<string, string> = ADMIN_HEADERS) =>
       w.app.inject({ method: 'POST', url: '/api/sim/loopmessage', headers: { ...headers, 'content-type': 'application/json' }, payload });

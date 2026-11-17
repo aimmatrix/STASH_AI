@@ -56,6 +56,11 @@ export interface BanksCtx {
    * bank then never sends a link.
    */
   stopped?: boolean;
+  /**
+   * Review finding 5: a bare answer EXACTLY inline-replying to an older Stash message: never the answer to "Reply REMOVE" (the request
+   * lets go, as for any other text, and the text is read on).
+   */
+  answerElsewhere?: boolean;
 }
 
 /** The router's hook. Null = not a bank command (always, with the switch unset). It may write the state. */
@@ -72,8 +77,8 @@ export async function banksTurn(state: UserState, raw: string, ctx: BanksCtx): P
     const at = Date.parse(ask.at);
     const live = Number.isFinite(at) && ctx.now.getTime() - at >= 0 && ctx.now.getTime() - at <= BANK_REMOVE_CONFIRM_MS;
     const rec = bankById(state, ask.id);
-    if (rec && t === CONFIRM && live) return remove(state, rec, ctx);
-    if (rec && NO_RE.test(t)) return { reply: bc.removeKept(bankLabel(state, rec)), kind: 'reply' };
+    if (rec && t === CONFIRM && live && !ctx.answerElsewhere) return remove(state, rec, ctx);
+    if (rec && NO_RE.test(t) && !ctx.answerElsewhere) return { reply: bc.removeKept(bankLabel(state, rec)), kind: 'reply' };
     // Anything else: the request is over and the text is read as usual (below, then the rest of the router).
   }
 

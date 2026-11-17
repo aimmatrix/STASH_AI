@@ -2,7 +2,8 @@
 // rules parser, LLM classifier when the rules are unsure, "Did you mean...", execute.
 // Numbers come from the engine, words from copy/ (or a guarded LLM reply).
 import { loggedLlm } from './llmUsage';
-import { INLINE_NOT_CURRENT_LINE, closedInlineAnswer, inlineAgainstOpen, tagAskingMessage } from './inlineReply'; // transport quality push (D2)
+import { INLINE_NOT_CURRENT_LINE, asksOpenFlow, closedInlineAnswer, inlineAgainstOpen, inlineElsewhere, tagAskingMessage } from './inlineReply'; // transport quality push (D2)
+import { DORMANT_FRESH_START_ASK } from '../copy/security';
 import { countOp, maxOp } from '../opsCounters';
 import { dropSandboxCopies } from '../bank/sandboxCopies';
 import type {
@@ -392,8 +393,20 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // open question, owe, split, send money, a find, a model). Nothing is saved; no model is called.
   const crisis = crisisReply(state, raw);
   if (crisis) { state.flow = undefined; return sayIt('reply', crisis); }
-  if (await dormantTurn(state, raw, { deps, now: c.now, say: sayIt, removed: () => { c.removed = true; } })) return; // security S4.5 (DORMANT_GUARD=1 only)
-  if (await privateTurn(state, raw, { deps, now: c.now, say: sayIt })) return; // security S4.4 (PASSKEY_ENABLED=1 only): release, private mode on/off
+  // Transport (D2), review finding 5: an inline reply is read against the message it EXACTLY points at before any handler that takes a bare
+  // yes, no or number (dormant's fresh start, the private-mode release, a bank's "Reply REMOVE", send money, payee details, the flows).
+  //  - a bare answer to a question that has closed: one fixed line, nothing changes (a send-money confirmation replaced or expired among them);
+  //  - a bare answer to an older Stash message (not the latest, and not the one asking the open flow) while a flow is open: never that
+  //    flow's answer (one fixed line, nothing changes: a stale "yes" can never confirm a payment, a sort code is never read elsewhere);
+  //  - otherwise each early handler below is told when the answer points elsewhere, and leaves it alone.
+  const closedInline = closedInlineAnswer(state, raw);
+  if (closedInline) return sayIt('reply', closedInline);
+  if (state.flow && inlineElsewhere(state, raw, (m) => asksOpenFlow(state, m))) return sayIt('reply', INLINE_NOT_CURRENT_LINE);
+  const elsewhere = inlineElsewhere(state, raw);
+  // (Dormant: only an inline "yes" to the fresh-start offer itself, or to Stash's latest message, can start fresh.)
+  const freshStartElsewhere = inlineElsewhere(state, raw, (m) => m.text === DORMANT_FRESH_START_ASK);
+  if (await dormantTurn(state, raw, { deps, now: c.now, say: sayIt, removed: () => { c.removed = true; }, ...(freshStartElsewhere ? { yesElsewhere: true } : {}) })) return; // security S4.5 (DORMANT_GUARD=1 only)
+  if (await privateTurn(state, raw, { deps, now: c.now, say: sayIt, ...(elsewhere ? { answerElsewhere: true } : {}) })) return; // security S4.4 (PASSKEY_ENABLED=1 only): release, private mode on/off
   if (await lockTurn(state, raw, { deps, now: c.now, say: sayIt })) return; // security S4.2 / S4.3 (PASSKEY_ENABLED=1 only)
   if (await notMeSendTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt })) return; // hardening B1: NOT ME, a rule
   if (await dataTurn(state, raw, { deps, now: c.now, say: sayIt })) return; // security S6.1 (DATA_VIEW_ENABLED=1 only): what data, export
@@ -448,7 +461,7 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // HELP gets one line. In the grace period everything works, and a figure says its day.
   const ownWords = ownWordsTurn(state, raw); // owner question 6: "stop asking about own account transfers" / "ask me about…"
   if (ownWords) return sayIt('reply', ownWords);
-  const banks = await banksTurn(state, raw, { deps, now: c.now }); // run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): my banks, add, remove
+  const banks = await banksTurn(state, raw, { deps, now: c.now, ...(elsewhere ? { answerElsewhere: true } : {}) }); // run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): my banks, add, remove
   // Security S4.4: every bank answer but the add-a-bank link names their banks (the list, which one, removed): a locked topic.
   if (banks) { if (banks.kind !== 'link') c.locked = 'bank_list'; return sayIt(banks.kind, banks.reply); }
   const gate = bankRequiredTurn(state, raw, { now: c.now, relinkUrl: (bank) => relinkUrl(deps, state, bank) });
@@ -465,10 +478,7 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // Owner question 1 (SEND_MONEY_ENABLED=1 only; unset, sendMoneyTurn returns false before reading anything): "send £20 to Jay" and its
   // flow. Before payeeTurn, so a payee's sort code and account number are never read as the person's own details, a spend, or sent to a
   // model; Stash only sets the payment up and the person approves it at their bank (brain/sendMoneyTurn.ts).
-  // Transport (D2): a bare answer inline-replying to a question that has closed (a send-money confirmation replaced or expired among them)
-  // is never used for whatever is open now (brain/inlineReply.ts).
-  const closedInline = closedInlineAnswer(state, raw);
-  if (closedInline) return sayIt('reply', closedInline);
+  // (Transport D2: an inline bare answer to a closed question, or to an older message while a flow is open, was answered at the top.)
   if (await sendMoneyTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt, sayPayeeDetails: (kind, text) => sayLocked(c, 'payee_details', kind, text) })) return;
   if (await payeeTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt })) return;
   // CURRENCY_FOLLOWS_ACCOUNT (task 2.4): an amount typed in the other currency ('₦500,000' on a pound Stash, '£20' on a naira one)

@@ -520,6 +520,12 @@ export interface InboundMessage {
   providerId?: string;
   /** Transport: the earlier message this text is an inline reply to, when the provider said so and it was found. */
   replyTo?: MessageRef;
+  /**
+   * Transport (LoopMessage only): the reply thread this text was sent in, as the provider named it: `root` its first message's id
+   * (`thread.initial_message_id`), `id` the thread's own id when given. Kept so a later text in the same thread knows it is not the first
+   * to join it (transport/replyTo.ts resolveReplyTo: a thread's root names the message tapped only while nothing else has joined it).
+   */
+  thread?: { root: string; id?: string };
 }
 
 /** One picture (or other file) attached to an inbound message: the provider's URL and the content type it declared. */

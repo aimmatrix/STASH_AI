@@ -25,23 +25,32 @@ export function findMessage(state: Pick<UserState, 'inbox' | 'outbox'>, id: stri
 
 /**
  * The message an inline reply points at. `exact`: the provider named the very message (Twilio's OriginalRepliedMessageSid; a direct
- * reply_to id). Not exact (LoopMessage's `thread.initial_message_id`, the thread's FIRST message): when that first message is the person's
- * own text and Stash has answered it inline since (part D4), the reply is taken to be to Stash's latest message in that thread, marked
- * `inferred` (the model may use it; no rule ever does). Null when nothing stored matches.
+ * reply_to id). Not exact (LoopMessage's `thread.initial_message_id`): DOCUMENTED as the thread's FIRST message, which is the bubble the
+ * person tapped only while nothing else has joined that thread. So it is exact for the rules ONLY when the first message is Stash's and no
+ * earlier text of the person's carries the same thread (its root or thread id) and no Stash message went into it (reply_to_id one of its
+ * texts). Otherwise the reply is taken to be to Stash's latest message in that thread (or, with none, the root itself) and marked
+ * `inferred`: the model may use it; no rule ever does (brain/inlineReply.ts), so the text is read exactly as a plain message.
+ * A root that is the person's own text with no Stash answer in its thread links to that text, as before. Null when nothing stored matches.
  */
-export function resolveReplyTo(state: Pick<UserState, 'inbox' | 'outbox'>, ref: { providerId: string; exact?: boolean }): MessageRef | null {
+export function resolveReplyTo(state: Pick<UserState, 'inbox' | 'outbox'>, ref: { providerId: string; exact?: boolean; threadId?: string }): MessageRef | null {
   const found = findMessage(state, ref.providerId);
   if (!found) return null;
   const pid = found.from === 'stash' ? found.message.delivery?.providerId : (found.message as InboundMessage).providerId;
-  if (found.from === 'user' && ref.exact === false && pid) {
-    for (let i = state.outbox.length - 1; i >= 0; i -= 1) {
-      const m = state.outbox[i];
-      if (m.delivery?.replyToId === pid && m.delivery.status !== 'duplicate') {
-        return { from: 'stash', id: m.id, ...(m.delivery.providerId ? { providerId: m.delivery.providerId } : {}), at: m.at, inferred: true };
-      }
-    }
+  const plain: MessageRef = { from: found.from, id: found.message.id, ...(pid ? { providerId: pid } : {}), at: found.message.at };
+  if (ref.exact !== false) return plain;
+  // The person's earlier texts in this thread (the current text is not recorded yet), and their provider ids.
+  const inThread = state.inbox.filter((m) => m.thread && (m.thread.root === ref.providerId || (!!ref.threadId && m.thread.id === ref.threadId)));
+  const ids = new Set<string>([ref.providerId, ...(pid ? [pid] : []), ...inThread.map((m) => m.providerId).filter((x): x is string => !!x)]);
+  let latest: OutboundMessage | undefined;
+  for (let i = state.outbox.length - 1; i >= 0; i -= 1) {
+    const m = state.outbox[i];
+    if (m.delivery?.replyToId && ids.has(m.delivery.replyToId) && m.delivery.status !== 'duplicate') { latest = m; break; }
   }
-  return { from: found.from, id: found.message.id, ...(pid ? { providerId: pid } : {}), at: found.message.at };
+  if (latest) {
+    return { from: 'stash', id: latest.id, ...(latest.delivery?.providerId ? { providerId: latest.delivery.providerId } : {}), at: latest.at, inferred: true };
+  }
+  if (found.from === 'stash' && inThread.length > 0) return { ...plain, inferred: true };
+  return plain;
 }
 
 /** What the brain is handed about the message replied to: who said it, its words (may be '' after retention), when. */

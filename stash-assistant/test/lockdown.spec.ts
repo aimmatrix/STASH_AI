@@ -26,7 +26,7 @@ import { createWaitlist } from '../src/server/waitlist';
 import { createStore, newUserState } from '../src/store/store';
 import { createRecordingSender } from '../src/transport/outbox';
 import { computeSignature, sendWhatsApp } from '../src/transport/twilio';
-import type { Deps, Store, UserView } from '../src/types';
+import type { Clock, Deps, Store, UserView } from '../src/types';
 import { ADMIN_SECRET } from './support/admin';
 
 const BASE = 'https://stash.example.test';
@@ -83,12 +83,12 @@ function wall(start = 1_800_000_000_000) {
   return { now: () => t, advance: (ms: number) => { t += ms; } };
 }
 
-async function boot(env: Env, o: { store?: Store; now?: () => number; logs?: string[]; onSubscriptionPaid?: (t: string) => Promise<void> } = {}) {
+async function boot(env: Env, o: { store?: Store; now?: () => number; logs?: string[]; onSubscriptionPaid?: (t: string) => Promise<void>; clock?: Clock } = {}) {
   const store = o.store ?? createStore();
   if (!o.store) seed(store);
   const rec = recorder();
   const app = await buildServer({
-    store, clock: createClock('2026-11-09T09:00:00.000Z'), handlers: rec.handlers, env, webDir,
+    store, clock: o.clock ?? createClock('2026-11-09T09:00:00.000Z'), handlers: rec.handlers, env, webDir,
     waitlist: createWaitlist(), now: o.now, log: (l) => o.logs?.push(l),
     stripeFetch: (async () => new Response(JSON.stringify({ id: 'cs_test_abcdefghijkl', url: 'https://checkout.stripe.com/x' }), { status: 200 })) as typeof fetch,
     ...(o.onSubscriptionPaid ? { onSubscriptionPaid: o.onSubscriptionPaid } : {}),
@@ -352,11 +352,18 @@ describe('Twilio webhook', () => {
   });
   it('forgets a MessageSid after the age limit', async () => {
     const w = wall();
-    const t = await boot(PROVIDERS, { now: w.now });
+    // The server's clock moves with the wall clock: the identical request a week later is far outside the duplicate-text window too, so
+    // only the replay guard could refuse it (and it has forgotten the MessageSid).
+    const clock = createClock(new Date(w.now()).toISOString());
+    const t = await boot(PROVIDERS, { now: w.now, clock });
     const p = twilioParams('SMold');
     await twilio(t.app, p);
+    expect(t.count('inbound')).toBe(1);
+    await twilio(t.app, p); // still remembered: refused
+    expect(t.count('inbound')).toBe(1);
     w.advance(SEEN_ID_TTL_MS + 1000);
-    await twilio(t.app, { ...p, Body: 'and my bills?' }); // (A different text: the same words again within 30 seconds are a duplicate, server/dedupe.ts.)
+    clock.set(new Date(w.now()).toISOString());
+    await twilio(t.app, p); // the very same request, replayed
     expect(t.count('inbound')).toBe(2);
   });
   it('drops texts past 30 a minute from one number, says "slow down" once (hardening A2), and other numbers are unaffected', async () => {

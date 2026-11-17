@@ -194,6 +194,21 @@ export function parseLoopWebhook(body: unknown, o: { media?: boolean } = {}): Lo
     const text = typeof b.text === 'string' && b.text.trim() ? b.text : undefined;
     return { type: 'reaction', webhookId, ...(messageId ? { messageId } : {}), phone, reaction: reaction.slice(0, 32), ...(text ? { text } : {}) };
   }
+  // Review finding 6: `message_type` on a message_inbound (DOCUMENTED: text, reaction, sticker, location, audio, attachments). A reaction
+  // is a tapback whatever event carries it: it goes to the reaction path (recorded, never a turn, never read as an answer), never to the
+  // brain. Its own message_id is the reaction's, not the message reacted to (ASSUMED), so the message is found by the reply reference it
+  // carries (thread / reply_to_id), else by the words in `text`. With no reaction value it is ignored: its text ("Loved "…"") is never read.
+  // Sticker, location, audio and attachments go on exactly as before: words (or LoopMessage's transcription of a voice note) are read; with
+  // MEDIA_ENABLED=1 a sticker's or location's attachment is read as a picture or refused with the line that says what Stash can read
+  // (media/lines.ts); with nothing readable the message is ignored ('nothing to read').
+  const messageType = str(b.message_type)?.toLowerCase();
+  if (messageType === 'reaction') {
+    const reaction = str(b.reaction);
+    if (!reaction) return { type: 'ignore', webhookId, reason: 'reaction without a reaction' };
+    const target = loopReplyTo(b).replyTo?.providerId;
+    const text = typeof b.text === 'string' && b.text.trim() ? b.text : undefined;
+    return { type: 'reaction', webhookId, ...(target ? { messageId: target } : {}), phone, reaction: reaction.slice(0, 32), ...(text ? { text } : {}) };
+  }
   const speech = b.speech && typeof b.speech === 'object' ? (b.speech as Record<string, unknown>).text : undefined;
   const text = typeof b.text === 'string' && b.text.trim() ? b.text : typeof speech === 'string' ? speech : '';
   const media = o.media ? loopAttachments(b) : [];

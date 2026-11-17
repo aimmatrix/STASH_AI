@@ -68,8 +68,40 @@ export function inlineReplyTarget(state: Pick<UserState, 'inbox' | 'outbox' | 'q
 }
 
 /**
- * Router, before send money and every flow: a bare answer inline-replying to a question that has CLOSED gets INLINE_CLOSED_LINE and nothing
- * else. Null: route as usual.
+ * The Stash message the newest text is an EXACT inline reply to (never an inferred one), when the text is a bare answer (answerOnly);
+ * null otherwise.
+ */
+export function exactInlineBareTarget(state: Pick<UserState, 'inbox' | 'outbox'>, raw: string): OutboundMessage | null {
+  const ref = state.inbox.at(-1)?.replyTo;
+  if (!ref || ref.from !== 'stash' || ref.inferred || !ref.id || !answerOnly(raw)) return null;
+  return state.outbox.find((x) => x.id === ref.id) ?? null;
+}
+
+/** Does this Stash message ask the item open now in state.flow (the same flow, or the set-up question a free-text flow waits on)? */
+export function asksOpenFlow(state: Pick<UserState, 'questions' | 'flow'>, m: OutboundMessage): boolean {
+  const a = askedBy(state, m);
+  const f = state.flow;
+  if (!a || !f) return false;
+  if (a.key === `flow:${f.type}`) return a.flowAt === undefined || a.flowAt === f.at;
+  return f.type === 'free_text_answer' && a.key === `q:${f.questionId}`;
+}
+
+/**
+ * Review finding 5: is the newest text a bare answer EXACTLY inline-replying to a Stash message other than the latest one Stash sent (an
+ * inline reply to the latest is the same as a plain reply) and other than the one `own` accepts? Such an answer points at a different
+ * message: no handler may take it for its own waiting question. Read at the start of the turn (before this turn says anything).
+ */
+export function inlineElsewhere(state: Pick<UserState, 'inbox' | 'outbox'>, raw: string, own: (m: OutboundMessage) => boolean = () => false): boolean {
+  const target = exactInlineBareTarget(state, raw);
+  if (!target) return false;
+  let latest: OutboundMessage | undefined;
+  for (let i = state.outbox.length - 1; i >= 0 && !latest; i -= 1) if (state.outbox[i].delivery?.status !== 'duplicate') latest = state.outbox[i];
+  return target.id !== latest?.id && !own(target);
+}
+
+/**
+ * Router, first thing after the secret and crisis checks (review finding 5: before every handler that takes a bare yes, no or number): a
+ * bare answer inline-replying to a question that has CLOSED gets INLINE_CLOSED_LINE and nothing else. Null: route as usual.
  */
 export function closedInlineAnswer(state: Pick<UserState, 'inbox' | 'outbox' | 'questions' | 'flow'>, raw: string): string | null {
   const t = inlineReplyTarget(state);

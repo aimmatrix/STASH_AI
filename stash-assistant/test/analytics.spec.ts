@@ -338,7 +338,13 @@ describe('4. events fire once each in a simulated week', () => {
     await w.tick(day(11, '08:00'));
     w.at(day(11, '10:00'));
     await w.text('b', 'STOP');
+    const optouts = () => store.require(w.id('b')).outbox.filter((m) => m.kind === 'optout').length;
+    expect(optouts()).toBe(1);
+    // (A minute later, well outside the duplicate-text window: and STOP is never a duplicate anyway, server/dedupe.ts neverDuplicate.)
+    w.at(day(11, '10:01'));
     await w.text('b', 'stop');
+    expect(optouts()).toBe(1); // already stopped: no second confirmation
+    expect(store.require(w.id('b')).inbox.filter((m) => /^stop$/i.test(m.text))).toHaveLength(2); // but the text was read (one inbound event each)
     for (const iso of slots(11, ['13:00', '18:00', '20:30'])) await w.tick(iso);
 
     // Thu: Cat pays (Stripe's checkout webhook).
@@ -418,9 +424,8 @@ describe('4. events fire once each in a simulated week', () => {
     expect(acks).toBeGreaterThanOrEqual(4);
     expect(total.question_answered).toBe(acks);
     // Every text that reached a person who was there is one inbound event.
-    // (Transport quality push: Ben's second STOP, the same text a moment after the first, is a duplicate: no turn, not recorded.)
-    expect(total.inbound_message).toBe(w.sent.inbound - 1);
-    expect(total.inbound_message).toBe(14); // Ana 4, Ben 5 (6 sent), Cat 3, Dan 2
+    expect(total.inbound_message).toBe(w.sent.inbound);
+    expect(total.inbound_message).toBe(15); // Ana 4, Ben 6, Cat 3, Dan 2
     expect(Object.keys(total).sort()).toEqual([...EVENT_NAMES].sort()); // and nothing else
 
     // The events say nothing about anyone: a keyed hash for the user, a country, an app, and plain properties.

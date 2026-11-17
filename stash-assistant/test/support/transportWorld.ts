@@ -30,20 +30,26 @@ export const TRANSPORT_ENV: Record<string, string> = {
 
 export interface Call { url: string; body: Record<string, unknown>; at: number }
 
-/** A fetch that answers LoopMessage and Twilio sends with fresh ids; `gate` (when set) holds each send until released. */
+/**
+ * A fetch that answers LoopMessage and Twilio sends with fresh ids. `fail` (set it on the returned object any time): when it returns a
+ * Response for a call, that is the provider's answer instead (a refusal, an error).
+ */
 export function providerFetch() {
   const calls: Call[] = [];
   let n = 0;
+  const ctl: { fail?: (url: string, body: Record<string, unknown>) => Response | undefined } = {};
   const fetchImpl = (async (url: string, init: RequestInit) => {
     const raw = String(init.body ?? '');
     let body: Record<string, unknown>;
     try { body = JSON.parse(raw) as Record<string, unknown>; } catch { body = Object.fromEntries(new URLSearchParams(raw)); }
     calls.push({ url: String(url), body, at: Date.now() });
     n += 1;
+    const failed = ctl.fail?.(String(url), body);
+    if (failed) return failed;
     if (String(url).includes('loopmessage')) return new Response(JSON.stringify({ message_id: `LMout${n}`, success: true }), { status: 200 });
     return new Response(JSON.stringify({ sid: `SMout${n}` }), { status: 201 });
   }) as unknown as typeof fetch;
-  return { calls, fetchImpl };
+  return { calls, fetchImpl, ctl };
 }
 
 export async function transportWorld(o: {
@@ -59,7 +65,7 @@ export async function transportWorld(o: {
   const logs: string[] = [];
   const log = (l: string) => logs.push(l);
   const env = { ...TRANSPORT_ENV, ...(o.simulator ? ADMIN_ENV : {}), ...(o.env ?? {}) };
-  const { calls, fetchImpl } = providerFetch();
+  const { calls, fetchImpl, ctl } = providerFetch();
   let userId = store.list()[0]?.profile.userId;
   if (!userId) {
     const signDeps: Deps = { store, clock, llm, send: createRecordingSender(store, clock), log };
@@ -107,5 +113,5 @@ export async function transportWorld(o: {
   /** The WhatsApp texts that went to Twilio, in order. */
   const waSent = () => calls.filter((c) => c.url.includes('Messages.json')).map((c) => c.body);
   const s = () => store.require(userId!);
-  return { store, clock, llm, logs, deps, send, app, userId: userId!, loop, loopRaw, twilio, calls, imSent, waSent, s, env };
+  return { store, clock, llm, logs, deps, send, app, userId: userId!, loop, loopRaw, twilio, calls, imSent, waSent, s, env, provider: ctl };
 }

@@ -81,7 +81,7 @@ export function recordDelivery(store: Store, userId: string, messageId: string, 
 export function recordInbound(
   store: Store, clock: Clock, userId: string, text: string, channel: InboundMessage['channel'],
   /** Transport: the provider's id for the text, and the earlier message it is an inline reply to (server/inbound.ts). */
-  extra: Pick<InboundMessage, 'providerId' | 'replyTo'> = {},
+  extra: Pick<InboundMessage, 'providerId' | 'replyTo' | 'thread'> = {},
 ): InboundMessage {
   const state = store.require(userId);
   // Security audit (SECRET_GUARD_ENABLED=1 only; unset, `text` exactly): a secret typed in chat is never written or emitted, not even
@@ -90,6 +90,7 @@ export function recordInbound(
   const message: InboundMessage = {
     id: nextId('in', clock), userId, text, at: clock.now().toISOString(), channel,
     ...(extra.providerId ? { providerId: extra.providerId } : {}), ...(extra.replyTo ? { replyTo: extra.replyTo } : {}),
+    ...(extra.thread ? { thread: extra.thread } : {}),
   };
   state.inbox.push(message);
   trimThread(state);
