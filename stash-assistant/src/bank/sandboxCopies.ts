@@ -36,3 +36,21 @@ export function dropSandboxCopies(state: UserState, env: Env = process.env): num
   });
   return before - state.txns.length;
 }
+
+/**
+ * Owner demo, 17 Nov 2026: of the payments a SANDBOX sync is about to land, the ones that are not a copy of a payment already stored
+ * (or of one earlier in the same batch), by the same day, amount and shop as dropSandboxCopies. Without this, every copy that
+ * dropSandboxCopies took out came back with the next sync (the sync re-reads the last 7 days and lands any id it does not hold), so a
+ * "what can I spend" answered right after a sync counted the copies (£1,786 over) and the next text, with them gone again, did not
+ * (£1,614). Pending payments are left to the sync's own matching; a payment a cash log was just merged into is kept, or the log is lost.
+ */
+export function withoutSandboxCopies(stored: readonly Txn[], fresh: readonly Txn[]): Txn[] {
+  const seen = new Set(stored.filter((t) => t.type !== 'cash_manual' && !t.pending).map(keyOf));
+  return fresh.filter((t) => {
+    if (t.type === 'cash_manual' || t.pending || t.cashMatched) return true;
+    const k = keyOf(t);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}

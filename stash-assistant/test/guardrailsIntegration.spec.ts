@@ -3,7 +3,7 @@
 // when the model that must read its pages has no room left.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStore, newUserState } from '../src/store/store';
-import { MAX_INBOUND_CHARS, MODEL_MESSAGE_MAX_CHARS, capInboundText } from '../src/brain/promptGuard';
+import { MAX_INBOUND_CHARS, MODEL_MESSAGE_MAX_CHARS, capInboundText, replyLeak } from '../src/brain/promptGuard';
 import { SHOP_PROMPT } from '../src/brain/openChat';
 import { maskStashLinks } from '../src/brain/prompt';
 import { FakeLlm } from '../src/brain/llm';
@@ -14,6 +14,10 @@ import { createClock } from '../src/clock';
 import { createRecordingSender } from '../src/transport/outbox';
 import { onboardUser } from '../src/brain/onboard';
 import { handleInbound } from '../src/brain/router';
+import { buildChatContext, refresh } from '../src/brain/context';
+import { buildReplySystemPrompt } from '../src/brain/prompt';
+import { guardReply } from '../src/brain/guard';
+import { formatMoney } from '../src/money';
 import { createCategoryLibrary } from '../src/engine/categoryLibrary';
 import type { Deps, LlmClient, UserState } from '../src/types';
 
@@ -216,5 +220,49 @@ describe('the shop reading is sent at most MODEL_MESSAGE_MAX_CHARS (brain/router
     it('an ordinary one is sent whole', async () => {
         const text = 'I need a present for my sister, around £40';
         expect(await shopReadings(text)).toEqual([text]);
+    });
+});
+
+describe('what is left today is given to the model as its own figure (brain/prompt.ts, brain/context.ts)', () => {
+    async function world(spendFirst: string | null) {
+        const store = createStore();
+        const clock = createClock('2026-11-10T10:00:00Z');
+        const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock), library: createCategoryLibrary() };
+        const { userId } = await onboardUser(deps, { name: 'Sam Taylor', phone: '+447700900123', personaId: 'sam', consent: true });
+        for (const q of store.require(userId).questions) q.status = 'answered';
+        store.put(store.require(userId));
+        if (spendFirst) await handleInbound(deps, { userId, text: spendFirst, channel: 'simulator' });
+        const state = store.require(userId);
+        const ctx = buildChatContext(state, refresh(state, clock.now()), [], 'open');
+        const today = (JSON.parse(buildReplySystemPrompt(ctx).split('CONTEXT:\n')[1]) as { today: Record<string, unknown> }).today;
+        return { ctx, today };
+    }
+
+    it('after a spend: leftToday is today\'s amount less what was spent, and a reply may call it left; today\'s amount may not be', async () => {
+        const { ctx, today } = await world('spent £4.50 on coffee');
+        const left = formatMoney(ctx.day.allowanceToday - ctx.day.spentToday);
+        const amount = formatMoney(ctx.day.allowanceToday);
+        expect(ctx.day.spentToday).toBe(450);
+        expect(today.leftToday).toBe(left);
+        expect(today.todaysAmount).toBe(amount);
+        expect(guardReply(`You've got ${left} left for today.`, ctx)).toMatchObject({ ok: true });
+        // The reply Grok gave before this figure was there: today's whole amount said as what they have. Still refused.
+        expect(guardReply(`You've got ${amount} for today.`, ctx)).toMatchObject({ ok: false });
+        // The new field's name is a CONTEXT field name like the others: a reply that writes it is refused.
+        expect(replyLeak(`Your leftToday is ${left}.`, ctx)).toBe('a field name: leftToday');
+    });
+
+    it('before any spend there is no leftToday: today\'s amount is itself what is left (the prompt is unchanged)', async () => {
+        const { ctx, today } = await world(null);
+        expect(ctx.day.spentToday).toBe(0);
+        expect(today).not.toHaveProperty('leftToday');
+        expect(guardReply(`You've got ${formatMoney(ctx.day.allowanceToday)} left for today.`, ctx)).toMatchObject({ ok: true });
+    });
+
+    it('over today\'s amount there is no leftToday (the over figure is said instead)', async () => {
+        const { ctx, today } = await world('spent £200 on a coat');
+        expect(ctx.day.spentToday).toBeGreaterThan(ctx.day.allowanceToday);
+        expect(today).not.toHaveProperty('leftToday');
+        expect(today.overToday).toBe(true);
     });
 });

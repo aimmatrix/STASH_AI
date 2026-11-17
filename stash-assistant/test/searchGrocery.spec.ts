@@ -11,13 +11,19 @@ import {
     findGroceryShop,
     groceryPrice,
     groceryQuery,
+    withoutContainer,
+    PLAIN_GROCERY_BRANDS,
     namesShopBeside,
     offerNotCurrent,
     plainShelfPrice,
+    productPageKey,
+    packSizes,
+    sizeDiffers,
+    anotherShopsOwn,
     type GroceryReading,
     type GroceryTraceEvent,
 } from '../src/search/grocery';
-import { OVERALL_DEADLINE_MS, PRICE_MAX_AGE_SECONDS } from '../src/search/pipeline';
+import { GROCERY_DEADLINE_MS, GROCERY_PAGE_READ_TIMEOUT_MS, OVERALL_DEADLINE_MS, PRICE_MAX_AGE_SECONDS } from '../src/search/pipeline';
 
 type FixturePage = (typeof fixture.pages)['tesco-clubcard'];
 /** Pages made in a test from a fixture page (rework round 1), by name. */
@@ -295,6 +301,15 @@ describe('groceryPrice: what it will not do', () => {
         await expect(world({ found: [], hangSearch: true }).run('milk', 'Tesco', { deadlineMs: 200 })).rejects.toMatchObject({ kind: 'timeout' });
         expect(Date.now() - t0).toBeLessThan(2_000);
         expect(OVERALL_DEADLINE_MS).toBe(15_000);
+        expect(GROCERY_DEADLINE_MS).toBe(25_000);
+    });
+
+    it('a page read is given GROCERY_PAGE_READ_TIMEOUT_MS (Parallel is told a second less), not the 5 s that lost Tesco pages', async () => {
+        const w = world({ found: ['tesco-clubcard'], readable: ['tesco-clubcard'], readings: () => [reading()] });
+        await w.run('semi skimmed milk', 'Tesco', { nowMs: Date.now() });
+        const extract = w.bodies.find((b) => b.url.endsWith('/v1/extract'))!;
+        expect(GROCERY_PAGE_READ_TIMEOUT_MS).toBe(12_000);
+        expect(extract.body.advanced_settings.fetch_policy.timeout_seconds).toBe(11);
     });
 });
 
@@ -421,6 +436,71 @@ describe('rework round 1: offer dates and where the loyalty line sits', () => {
     });
 });
 
+describe('a known brand written with a possessive is part of the product (found by the live check, 17 Nov 2026)', () => {
+    it('groceryQuery keeps the brand, and still takes any other leading possessive off as a person\'s', () => {
+        expect(groceryQuery("McVitie's digestives 400g")).toBe("McVitie's digestives 400g");
+        expect(groceryQuery("some Kellogg's cornflakes")).toBe("Kellogg's cornflakes");
+        expect(groceryQuery("Ben & Jerry's ice cream")).toBe("Ben & Jerry's ice cream");
+        expect(groceryQuery("Jacob's cream crackers")).toBe("Jacob's cream crackers");
+        // Not brands: a person's, as before.
+        expect(groceryQuery("Tom's yoghurts")).toBe('yoghurts');
+        expect(groceryQuery("Jacob's cake")).toBe('cake'); // "Jacob's" is the brand only before its own products
+        expect(groceryQuery("Siobhan's cake")).toBe('cake');
+        // A brand alone names no product.
+        expect(groceryQuery("Kellogg's")).toBe('');
+    });
+
+    it('a branded item is never priced from another brand\'s product, or the shop\'s own', async () => {
+        const read = (title: string) => world({ found: ['tesco-clubcard'], readable: ['tesco-clubcard'], readings: () => [reading({ title })] }).run("McVitie's digestives 400g", 'Tesco');
+        // The live case: Tesco's own digestives at 65p answered a McVitie's line.
+        expect(await read('Tesco Digestive Biscuits 400G')).toBeNull();
+        expect(await read('Fox\'s Digestives 400G')).toBeNull();
+        expect(await read("McVitie's Digestives The Original 400G")).not.toBeNull();
+        expect(await read('Mcvities Digestives 400G')).not.toBeNull(); // the brand written without its apostrophe
+    });
+
+    it('a brand written without a possessive (Heinz, Lurpak) is required in the product\'s name too', async () => {
+        const read = (item: string, title: string) => world({ found: ['tesco-clubcard'], readable: ['tesco-clubcard'], readings: () => [reading({ title })] }).run(item, 'Tesco');
+        expect(await read('heinz baked beans', 'Tesco Baked Beans In Tomato Sauce 4X420g')).toBeNull();
+        expect(await read('heinz baked beans', 'Branston Baked Beans 4X410g')).toBeNull();
+        expect(await read('heinz baked beans', 'Heinz Baked Beanz 4 X 415G')).not.toBeNull();
+        expect(await read('lurpak spreadable', 'Tesco Spreadable Slightly Salted 500G')).toBeNull();
+        expect(await read('lurpak spreadable', 'Lurpak Spreadable Slightly Salted Butter 500G')).not.toBeNull();
+        expect(await read('coca cola zero', 'Coca-Cola Zero Sugar 8 X 330Ml')).not.toBeNull(); // written with or without the hyphen
+        expect(await read('pg tips tea bags', 'Yorkshire Tea 160 Tea Bags')).toBeNull();
+    });
+
+    it('a brand word never stands for a kind of food: a plain item still matches any brand\'s product', async () => {
+        const read = (item: string, title: string) => world({ found: ['tesco-clubcard'], readable: ['tesco-clubcard'], readings: () => [reading({ title })] }).run(item, 'Tesco');
+        expect(await read('baked beans', 'Heinz Baked Beanz 4 X 415G')).not.toBeNull();
+        expect(await read('spreadable butter', 'Lurpak Spreadable Slightly Salted Butter 500G')).not.toBeNull();
+        for (const w of ['plenty', 'finish', 'comfort', 'kettle', 'birds', 'velvet', 'clover']) expect(PLAIN_GROCERY_BRANDS, w).not.toContain(w);
+        for (const b of PLAIN_GROCERY_BRANDS) expect(['milk', 'bread', 'eggs', 'butter', 'cheese', 'tea', 'coffee', 'beans', 'rice', 'pasta', 'sugar', 'water', 'juice', 'crisps', 'chocolate', 'cereal'], b).not.toContain(b);
+    });
+
+    it('an item with no brand is matched as before', async () => {
+        const read = (title: string) => world({ found: ['tesco-clubcard'], readable: ['tesco-clubcard'], readings: () => [reading({ title })] }).run('digestives 400g', 'Tesco');
+        expect(await read('Tesco Digestive Biscuits 400G')).not.toBeNull();
+    });
+});
+
+describe('a container or measure is never searched in place of the thing (found by the live check, 17 Nov 2026)', () => {
+    it('"a loaf of bread" is bread; "2 pints of milk" is milk, with its size', () => {
+        for (const [typed, searched] of [
+            ['a loaf of bread', 'bread'], ['tin of heinz beans', 'heinz beans'], ['bottle of coke', 'coke'], ['a pack of bananas', 'bananas'],
+            ['bag of sugar', 'sugar'], ['big bag of rice', 'rice'], ['two tins of tomatoes', 'tomatoes'], ['box of eggs', 'eggs'],
+            ["tin of McVitie's biscuits", "McVitie's biscuits"],
+            ['2 pints of milk', 'milk 2 pints'], ['a pint of milk', 'milk 1 pint'], ['2 litres of coke', 'coke 2 litres'], ['500g of mince', 'mince 500g'],
+        ] as const) expect(groceryQuery(typed), typed).toBe(searched);
+        expect(withoutContainer('half a pint of cream')).toBe('cream 0.5 pint');
+    });
+
+    it('a thing that only looks like one is left alone', () => {
+        for (const same of ['milk', 'pot noodle', 'semi skimmed milk 2.272l', 'free range eggs 12 pack', 'bag']) expect(groceryQuery(same), same).toBe(same);
+        expect(withoutContainer('a bag of')).toBe('a bag of'); // nothing after "of"
+    });
+});
+
 describe('rework round 1: a person\'s name never leaves', () => {
     it('groceryQuery("Tom\'s yoghurts") searches "yoghurts", and no name reaches Parallel or the model', async () => {
         expect(groceryQuery("Tom's yoghurts")).toBe('yoghurts');
@@ -432,3 +512,85 @@ describe('rework round 1: a person\'s name never leaves', () => {
     });
 });
 
+
+describe('one product is read once, whatever address the search gives it (found by the live check, 17 Nov 2026)', () => {
+    it('Tesco\'s /groceries/ and /shop/ copies of one product take one page slot, so the second slot reads another product', async () => {
+        const milk = fixture.pages['tesco-clubcard'];
+        const shopCopy = milk.url.replace('/groceries/en-GB/', '/shop/en-GB/');
+        const w = world({ found: ['tesco-clubcard', { url: shopCopy }, 'tesco-multibuy'], readable: ['tesco-clubcard'], readings: () => [reading()] });
+        await w.run('semi skimmed milk', 'Tesco');
+        const extract = w.bodies.find((b) => b.url.endsWith('/v1/extract'))!;
+        expect(extract.body.urls).toEqual([milk.url, fixture.pages['tesco-multibuy'].url]);
+    });
+
+    it('the key is the product number when there is one, else the path', () => {
+        expect(productPageKey('https://www.tesco.com/groceries/en-GB/products/254889250')).toBe(productPageKey('https://www.tesco.com/shop/en-GB/products/254889250/'));
+        expect(productPageKey('https://www.asda.com/groceries/product/x/x/5832636')).toBe(productPageKey('https://www.asda.com/groceries/product/undefined/asda-chicken-breast-fillets-600g/5832636'));
+        expect(productPageKey('https://www.tesco.com/groceries/en-GB/products/254889250')).not.toBe(productPageKey('https://www.tesco.com/groceries/en-GB/products/323643868'));
+        expect(productPageKey('https://www.sainsburys.co.uk/gol-ui/product/lurpak-500g')).not.toBe(productPageKey('https://www.sainsburys.co.uk/gol-ui/product/lurpak-250g'));
+        expect(productPageKey('https://www.lidl.co.uk/p/woodcote-6-large-free-range-eggs/p10006472')).not.toBe(productPageKey('https://www.lidl.co.uk/p/woodcote-6-very-large-free-range-eggs/p10006473'));
+    });
+});
+
+describe('a size the page contradicts is another product (found by the live check, 17 Nov 2026)', () => {
+    const ALDI_PINT = ['# British Whole Milk 3.7% Fat', '568 ml (£1.50/1 L)', '(£1.50/1 L)', '£0.85', '## Product Details'].join('\n');
+    const ALDI_2L = ['# Filtered British Whole Milk', '2 l (£0.85/1 L)', '(£0.85/1 L)', '£1.69'].join('\n');
+
+    it('reads pack sizes, never a unit price', () => {
+        expect(packSizes('Tesco British Semi Skimmed Milk 2.272L, 4 Pints')).toEqual({ volume: [2272, 2273], weight: [] });
+        expect(packSizes('Heinz Baked Beans 4X415g')).toEqual({ volume: [], weight: [415] });
+        expect(packSizes('568 ml (£1.50/1 L)')).toEqual({ volume: [568], weight: [] });
+        expect(packSizes('£0.74 £0.09 per 100g')).toEqual({ volume: [], weight: [] });
+        expect(packSizes('Coca-Cola Zero Sugar 8 X 330Ml')).toEqual({ volume: [330], weight: [] });
+        expect(packSizes('PG Tips 160 tea bags')).toEqual({ volume: [], weight: [] });
+    });
+
+    it('"whole milk 2 pints": a 568 ml page and a 2 litre page are refused; a 1.136L page is not', () => {
+        expect(sizeDiffers('whole milk 2 pints', 'British Whole Milk 3.7% Fat', ALDI_PINT, 3)).toBe(true);
+        expect(sizeDiffers('whole milk 2 pints', 'Filtered British Whole Milk', ALDI_2L, 3)).toBe(true);
+        expect(sizeDiffers('whole milk 2 pints', 'Tesco British Whole Milk 1.136L, 2 Pints', '£1.30', 0)).toBe(false);
+        expect(sizeDiffers('semi skimmed milk 2.272l', 'Tesco British Semi Skimmed Milk 2.272L, 4 Pints', '£1.75', 0)).toBe(false);
+    });
+
+    it('no size in the item, or none on the page, or another kind of size: not refused for it', () => {
+        expect(sizeDiffers('whole milk', 'British Whole Milk', ALDI_PINT, 3)).toBe(false);
+        expect(sizeDiffers('whole milk 2 pints', 'British Whole Milk', 'Fresh and tasty\n£0.85', 1)).toBe(false);
+        expect(sizeDiffers('cheddar 400g', 'Mature Cheddar 1L', '£3.20', 0)).toBe(false);
+        expect(sizeDiffers('chicken breast fillets 650g', 'ASDA Chicken Breast Fillets 600g', '£4.60', 0)).toBe(true);
+    });
+
+    it('through groceryPrice: the model calling the 568 ml page "2 pints" gets no price', async () => {
+        const page = tescoMilk('pint', ['# Tesco British Whole Milk 568Ml, 1 Pint', '£0.85', '£1.50/litre'].join('\n'));
+        const w = world({
+            found: [page], readable: [page],
+            readings: () => [reading({ title: 'Tesco British Whole Milk 2 Pints', price: 0.85, priceText: '£0.85', loyaltyPrice: null, loyaltyText: null })],
+        });
+        expect(await w.run('whole milk 2 pints', 'Tesco')).toBeNull();
+        expect(w.events.some((e) => e.stage === 'reading' && e.outcome === 'wrong_item')).toBe(true);
+    });
+});
+
+describe('Lidl and other shops (found by the live check, 17 Nov 2026)', () => {
+    it('a comparison page for another shop\'s own brand is not read', () => {
+        const lidl = findGroceryShop('Lidl')!;
+        expect(anotherShopsOwn('ASDA British Whole Milk (6pts) - Compare Prices', lidl)).toBe(true);
+        expect(anotherShopsOwn("Sainsbury's Soft Medium Sliced White Bread (800g)", lidl)).toBe(true);
+        expect(anotherShopsOwn('Warburtons Medium Sliced White Bread Loaf (400g)', lidl)).toBe(false);
+        expect(anotherShopsOwn('Tesco British Whole Milk (568ml, 1pt)', findGroceryShop('Tesco')!)).toBe(false);
+    });
+
+    it('pages with no amount at all ("See in store for price") are not sent to the model', async () => {
+        const page = tescoMilk('instore', ['# Woodcote 6 Large Free Range Eggs', 'See in store for price'].join('\n'));
+        const w = world({ found: [page], readable: [page], readings: () => [reading()] });
+        expect(await w.run('free range eggs', 'Tesco')).toBeNull();
+        expect(w.modelCalls).toHaveLength(0);
+    });
+});
+
+describe('Tesco buylists are not product pages (found by the live check, 17 Nov 2026)', () => {
+    it('a /buylists/ promotion page is not read as the product', async () => {
+        const w = world({ found: [{ url: 'https://www.tesco.com/shop/en-GB/buylists/arla-lurpak-spreadable-21tw48/arla' }], readings: () => [reading()] });
+        expect(await w.run('Lurpak spreadable 500g', 'Tesco')).toBeNull();
+        expect(w.bodies.some((b) => b.url.endsWith('/v1/extract'))).toBe(false);
+    });
+});

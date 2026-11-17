@@ -23,6 +23,7 @@
 
 import type { IsoDay, LoyaltyScheme, PriceEvidence } from '../types';
 import { itemFromPhrase, maskForSearch, sanitizeShoppingQuery } from './intent';
+import { brandKey, leadingBrand } from '../prices/book';
 import {
     claimedPriceIsQualified,
     copyIsTooOld,
@@ -54,10 +55,10 @@ import {
 import { MAX_QUERY_WORDS } from './queryGuard';
 import {
     COMMON_RULES,
-    FRESH_READ_TIMEOUT_MS,
+    GROCERY_DEADLINE_MS,
+    GROCERY_PAGE_READ_TIMEOUT_MS,
     MAX_COPY_AGE_DAYS,
     MIN_STAGE_MS,
-    OVERALL_DEADLINE_MS,
     PASS2_FAILOVER_TIMEOUT_MS,
     PASS2_RESERVE_MS,
     PRICE_MAX_AGE_SECONDS,
@@ -491,6 +492,50 @@ function titleFits(title: string, item: string): boolean {
     return hits >= Math.max(1, Math.ceil(want.length / 2));
 }
 
+/**
+ * Pack sizes, in millilitres or grams, written in `text` ("2.272L", "568 ml", "4 Pints", "4X415g", "800G"). A unit price ("£0.85/1 L",
+ * "per 100g") is not a size. Live check 17 Nov 2026: for "whole milk 2 pints" at Aldi the model took a 568 ml page (£0.85) in one run
+ * and a 2 litre page (£1.69) in another; neither is 2 pints, and both pages say so.
+ */
+export function packSizes(text: string): { volume: number[]; weight: number[] } {
+    const out = { volume: [] as number[], weight: [] as number[] };
+    const re = /(\d{1,4}(?:\.\d{1,3})?)\s*(ml|cl|ltrs?|litres?|liters?|l|pints?|pts?|kgs?|kilos?|kilograms?|g|grams?)(?![a-z])/gi;
+    for (const m of text.matchAll(re)) {
+        const before = text.slice(Math.max(0, (m.index ?? 0) - 6), m.index ?? 0);
+        if (/(?:\/|per)\s*$/i.test(before)) continue; // "£0.85/1 L", "£0.09 per 100g"
+        const n = Number(m[1]);
+        if (!(n > 0)) continue;
+        const u = m[2].toLowerCase();
+        if (u === 'ml') out.volume.push(n);
+        else if (u === 'cl') out.volume.push(n * 10);
+        else if (/^(?:l|ltrs?|litres?|liters?)$/.test(u)) out.volume.push(n * 1000);
+        else if (/^(?:pints?|pts?)$/.test(u)) out.volume.push(Math.round(n * 568.26));
+        else if (/^(?:kgs?|kilos?|kilograms?)$/.test(u)) out.weight.push(n * 1000);
+        else out.weight.push(n);
+    }
+    return out;
+}
+
+/** Sizes within 3% are one size ("2.27L" and "4 pints"). */
+const sameSize = (a: number, b: number) => Math.abs(a - b) <= 0.03 * Math.max(a, b);
+
+/**
+ * True when the wanted item names a size and the page states sizes of the same kind (volume or weight), none of them that size.
+ * The page's sizes are read from its own title and heading, else from the lines just above the shelf price (Aldi prints "568 ml"
+ * there). A page that states no size is not refused for it.
+ */
+export function sizeDiffers(item: string, pageTitle: string, pageText: string, shelfIndex: number): boolean {
+    const want = packSizes(item);
+    if (want.volume.length === 0 && want.weight.length === 0) return false;
+    let have = packSizes(pageTitle);
+    if (have.volume.length === 0 && have.weight.length === 0) {
+        const lines = pageText.split('\n').map((l) => l.trim()).filter(Boolean);
+        have = packSizes(lines.slice(Math.max(0, shelfIndex - 3), shelfIndex + 1).join('\n'));
+    }
+    const differs = (w: number[], h: number[]) => w.length > 0 && h.length > 0 && !w.some((x) => h.some((y) => sameSize(x, y)));
+    return differs(want.volume, have.volume) || differs(want.weight, have.weight);
+}
+
 export interface GroceryReading {
     sourceIndex?: unknown;
     isProductPage?: unknown;
@@ -521,7 +566,7 @@ export function checkGroceryReading(
     // Each must be stated: an unanswered flag is a no.
     if (r.isAdultProduct !== false) return { ok: false, reason: 'unsuitable' };
     const title = sanitizeFreeText(r.title, 140);
-    if (r.isWantedItem !== true || !title || !titleFits(title, item)) return { ok: false, reason: 'wrong_item' };
+    if (r.isWantedItem !== true || !title || !titleFits(title, item) || brandMissing(title, item)) return { ok: false, reason: 'wrong_item' };
 
     // ── The regular price ────────────────────────────────────────────────
     const amountMinor = majorToMinor(r.price, 'GBP');
@@ -532,6 +577,8 @@ export function checkGroceryReading(
     if (!shelf) return { ok: false, reason: 'missing_price' };
     const shelfLine = shelf.line;
     if (src.kind === 'comparison' && !namesShopBeside(shelfLine, shop, amountMinor)) return { ok: false, reason: 'not_beside_shop' };
+    // A size named in the item that the page contradicts is another product, whatever the model said.
+    if (sizeDiffers(item, pageTitleOf(src), src.text, shelf.index)) return { ok: false, reason: 'wrong_item' };
 
     const evidence: PriceEvidence = {
         amountMinor,
@@ -593,7 +640,7 @@ export interface GroceryPriceDeps {
     llm: Pick<LlmClient, 'structured'>;
     fetchImpl?: typeof fetch;
     now?: () => number;
-    /** Overall deadline; defaults to OVERALL_DEADLINE_MS (15 s). */
+    /** Overall deadline; defaults to GROCERY_DEADLINE_MS (25 s). */
     deadlineMs?: number;
     /** Coarse, non-sensitive trace (no item, no page text). */
     trace?: (event: GroceryTraceEvent) => void;
@@ -605,16 +652,131 @@ export type GroceryTraceEvent =
     | { stage: 'model'; ok: boolean; readings?: number }
     | { stage: 'reading'; index: number; kind: 'own' | 'comparison'; outcome: 'price' | GroceryRejection };
 
-/** The cleaned item words that may leave, or '' when the text names no product. */
+/**
+ * The cleaned item words that may leave, or '' when the text names no product. A known grocery brand written with a possessive
+ * ("McVitie's digestives", "Kellogg's cornflakes": prices/book.ts leadingBrand) is part of the product and is kept; any other leading
+ * possessive is taken off as a person's (itemFromPhrase's privacy rule: "Tom's yoghurts" -> "yoghurts"). Without the brand the search
+ * was for "digestives 400g" and the shop's own-brand biscuits at 65p answered a McVitie's line (live check, 17 Nov 2026).
+ */
 export function groceryQuery(item: string): string {
-    const masked = maskForSearch(item);
+    const masked = withoutContainer(maskForSearch(item));
+    const brand = leadingBrand(masked);
+    if (brand.words.length > 0) {
+        const words = masked.trim().split(/\s+/).filter(Boolean);
+        const rest = itemFromPhrase(words.slice(brand.skip).join(' '));
+        // A brand alone names no product ("Kellogg's"): nothing to search.
+        return rest ? sanitizeShoppingQuery(`${words.slice(brand.skip - brand.words.length, brand.skip).join(' ')} ${rest}`) : '';
+    }
     return sanitizeShoppingQuery(itemFromPhrase(masked));
+}
+
+const LEAD_WORDS = String.raw`(?:(?:a|an|the|some|one|two|three|four|five|six|half|big|small|large|little|\d{1,2})\s+)*`;
+/** What a thing comes in: never the thing. "a loaf of bread" is bread; alone, "loaf", "tin" or "bag" would be searched (a carrier bag's price). */
+const CONTAINER_OF = new RegExp(String.raw`^${LEAD_WORDS}(?:loaf|loaves|packs?|packets?|bags?|box|boxes|tins?|cans?|bottles?|jars?|cartons?|tubs?|bunch|bunches|dozen|punnets?|slices?|trays?|tubes?|sachets?|rolls?|bars?|blocks?|pieces?|heads?|pots?|sacks?|multipacks?|sticks?|bulbs?|rashers?|joints?|cases?|crates?)\s+of\s+(?=\S)`, 'i');
+/** A measure before "of": the size is kept after the thing ("2 pints of milk" -> "milk 2 pints"). */
+const MEASURE_OF = new RegExp(String.raw`^(?:(?:a|an|the|some)\s+)?(?:(\d{1,4}(?:\.\d)?|half a|one|two|three|four|five|six)\s*)?(pints?|litres?|liters?|ltrs?|l|ml|cl|kgs?|kilos?|g|grams?|oz|lbs?)\s+of\s+(\S.*)$`, 'i');
+const NUMBER_WORDS: Readonly<Record<string, string>> = { one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', 'half a': '0.5' };
+
+/**
+ * The item with its container or measure taken off the front: "a loaf of bread" -> "bread", "tin of heinz beans" -> "heinz beans",
+ * "2 pints of milk" -> "milk 2 pints". Left as it is when nothing follows "of". Without this the search tidy-up kept only the first
+ * word ("loaf", "tin", "bag"), or nothing at all for "2 pints of milk", so the line was priced as something else or not at all.
+ */
+export function withoutContainer(item: string): string {
+    const text = String(item ?? '').trim();
+    const m = MEASURE_OF.exec(text);
+    if (m) {
+        const n = m[1] ? (NUMBER_WORDS[m[1].toLowerCase()] ?? m[1]) : '1';
+        const unit = m[2].toLowerCase();
+        // "500g" and "2l" are written closed up; "2 pints" and "2 litres" are not.
+        return `${m[3].trim()} ${n}${unit.length <= 3 ? '' : ' '}${unit}`;
+    }
+    return text.replace(CONTAINER_OF, '');
+}
+
+/**
+ * UK grocery brands written without a possessive (the possessive ones are prices/book.ts POSSESSIVE_BRANDS). Each is a brand only: a
+ * word here never names a kind of food or an everyday word on its own (left out for that reason: Velvet, Plenty, Finish, Comfort,
+ * Kettle, Birds, Clover, which a person may type meaning the plain word). Matched as whole words, case and punctuation aside ("coca cola" = "Coca-Cola").
+ */
+export const PLAIN_GROCERY_BRANDS: readonly string[] = [
+    'heinz', 'lurpak', 'warburtons', 'hovis', 'kingsmill', 'cadbury', 'walkers', 'pringles', 'doritos', 'coca cola', 'pepsi', 'fanta',
+    'sprite', 'tango', 'irn bru', 'red bull', 'lucozade', 'ribena', 'robinsons', 'tropicana', 'innocent', 'pg tips', 'yorkshire tea',
+    'tetley', 'twinings', 'kenco', 'nescafe', 'nescafé', 'douwe egberts', 'lavazza', 'yeo valley', 'muller', 'müller', 'activia',
+    'danone', 'cathedral city', 'philadelphia', 'anchor', 'flora', 'utterly butterly', 'country life', 'arla', 'cravendale', 'alpro',
+    'oatly', 'weetabix', 'shreddies', 'cheerios', 'quaker', 'alpen', 'dorset cereals', 'nutella', 'marmite', 'bovril', 'oxo', 'bisto',
+    'dolmio', 'loyd grossman', 'birds eye', 'mccain', 'goodfellas', 'chicago town', 'richmond', 'wall\'s', 'mars', 'galaxy', 'twix',
+    'kitkat', 'nestle', 'nestlé', 'haribo', 'maltesers', 'andrex', 'cushelle', 'fairy', 'persil', 'ariel',
+    'lenor', 'dettol', 'domestos', 'colgate', 'aquafresh', 'oral b', 'pampers', 'huggies', 'whiskas', 'felix',
+    'pedigree', 'baxters', 'napolina', 'princes', 'john west', 'old el paso', 'schwartz', 'tilda', 'uncle bens', 'mutti', 'hartleys',
+    'bonne maman', 'stork', 'silver spoon', 'tate & lyle', 'mr kipling', 'jaffa', 'fox\'s', 'hobnobs', 'oreo', 'ritz',
+    'carr\'s', 'tyrrells', 'hula hoops', 'quavers', 'monster munch', 'mini cheddars', 'actimel', 'yakult', 'evian', 'volvic',
+    'buxton', 'highland spring', 'schweppes', 'fever tree', 'dr pepper', 'vimto', 'bird\'s', 'colmans', 'hellmanns', 'branston',
+];
+const brandWordsOf = (text: string): string[] => text.toLowerCase().replace(/[^\p{L}\p{N}&\s-]/gu, '').split(/[\s-]+/).filter(Boolean);
+const PLAIN_BRANDS: readonly string[][] = PLAIN_GROCERY_BRANDS.map(brandWordsOf);
+
+/** The plain brands the item names, as their words ("heinz baked beans" -> [['heinz']]). */
+function plainBrandsIn(item: string): string[][] {
+    const words = brandWordsOf(item);
+    return PLAIN_BRANDS.filter((b) => words.some((_, i) => b.every((w, k) => words[i + k] === w)));
+}
+
+/**
+ * The item names a brand and the product's name does not carry it: another brand's product, or the shop's own. A brand written with a
+ * possessive counts when it leads the item (prices/book.ts leadingBrand); a plain one (PLAIN_GROCERY_BRANDS) anywhere in it.
+ */
+function brandMissing(title: string, item: string): boolean {
+    const possessive = leadingBrand(item).words;
+    if (possessive.length > 0) {
+        const have = new Set(title.split(/\s+/).map(brandKey));
+        if (!possessive.every((w) => have.has(w))) return true;
+    }
+    const titleWords = brandWordsOf(title);
+    return plainBrandsIn(item).some((b) => !titleWords.some((_, i) => b.every((w, k) => titleWords[i + k] === w)));
 }
 
 /** Pages of each kind that are read (one extract call, at most MAX_EXTRACT_URLS in all). */
 const OWN_PAGES_TO_READ = 2;
 const COMPARISON_PAGES_TO_READ = 2;
 const MAX_GROCERY_PAGE_CHARS = 5_000;
+
+/**
+ * One product's key from its page address: the shop's product number when the path has one (Tesco lists one product at both
+ * /groceries/en-GB/products/254889250 and /shop/en-GB/products/254889250; Asda at /product/x/x/5832636 and /product/<slug>/5832636),
+ * else the path. Live check 17 Nov 2026: both of Kenco's two page reads went to one Tesco product this way.
+ */
+export function productPageKey(url: string): string {
+    try {
+        const u = new URL(url);
+        const path = u.pathname.toLowerCase().replace(/\/+$/, '');
+        const numbers = path.match(/\d{5,}/g);
+        return `${hostOf(url)}|${numbers ? numbers[numbers.length - 1] : path}`;
+    } catch {
+        return url;
+    }
+}
+
+/**
+ * A comparison page for another shop's own-brand product ("ASDA British Whole Milk (6pts)" when the shop is Lidl): it cannot carry the
+ * wanted shop's price for the item, so it is not read. Live check 17 Nov 2026: every Lidl milk and bread lookup spent its comparison
+ * reads on Asda, Morrisons and Sainsbury's own brands.
+ */
+export function anotherShopsOwn(title: string | null, shop: GroceryShop): boolean {
+    const t = (title ?? '').toLowerCase().replace(/[’`]/g, "'").trim();
+    return GROCERY_SHOPS.some((g) => g.key !== shop.key && g.aliases.some((a) => t.startsWith(`${a} `)));
+}
+
+/** The search results in order, a product already listed under another address left out. */
+function onePerProduct(pages: readonly ParallelPage[]): ParallelPage[] {
+    const seen = new Set<string>();
+    return pages.filter((p) => {
+        const k = productPageKey(p.url);
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+    });
+}
 
 /** Thrown for a provider failure the caller must see (auth, payment, the ceiling): never turned into "no price". */
 export class GroceryLookupFailed extends Error {
@@ -665,7 +827,7 @@ export async function groceryLookup(input: GroceryPriceInput, deps: GroceryPrice
     if (!sendWords) return null;
 
     const startedAt = now();
-    const deadlineAt = startedAt + (deps.deadlineMs ?? OVERALL_DEADLINE_MS);
+    const deadlineAt = startedAt + (deps.deadlineMs ?? GROCERY_DEADLINE_MS);
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), Math.max(1, deadlineAt - now()));
     const left = () => deadlineAt - now();
@@ -685,13 +847,14 @@ export async function groceryLookup(input: GroceryPriceInput, deps: GroceryPrice
             throw new GroceryLookupFailed(kind, e instanceof ParallelError ? e.status : null);
         }
         const usable = (p: ParallelPage) => !looksLikeNonProductUrl(p.url) && !urlIsNamedAfterQuery(p.url, item);
-        const own = found.filter((p) => onDomain(p.url, shop.domains) && usable(p)).slice(0, OWN_PAGES_TO_READ);
-        const comparison = found.filter((p) => onDomain(p.url, GROCERY_COMPARISON_DOMAINS) && usable(p)).slice(0, COMPARISON_PAGES_TO_READ);
+        const own = onePerProduct(found.filter((p) => onDomain(p.url, shop.domains) && usable(p))).slice(0, OWN_PAGES_TO_READ);
+        const comparison = onePerProduct(found.filter((p) => onDomain(p.url, GROCERY_COMPARISON_DOMAINS) && usable(p) && !anotherShopsOwn(p.title, shop)))
+            .slice(0, COMPARISON_PAGES_TO_READ);
         const wanted = [...own.map((p) => ({ url: p.url, kind: 'own' as const })), ...comparison.map((p) => ({ url: p.url, kind: 'comparison' as const }))];
         if (wanted.length === 0) return null;
 
         // 2. One extract call for those pages: a copy at most a day old, no cached fallback.
-        const readMs = Math.min(FRESH_READ_TIMEOUT_MS, left() - PASS2_RESERVE_MS);
+        const readMs = Math.min(GROCERY_PAGE_READ_TIMEOUT_MS, left() - PASS2_RESERVE_MS);
         if (readMs < MIN_STAGE_MS) return null;
         let pages: ParallelPage[];
         try {
@@ -716,6 +879,8 @@ export async function groceryLookup(input: GroceryPriceInput, deps: GroceryPrice
             sources.push({ url: w.url, title: page.title, text, kind: w.kind, copyDay: page.acquiredDay });
         }
         if (sources.length === 0) return null;
+        // No amount on any page (Lidl's "See in store for price"): nothing the model could quote, so it is not asked.
+        if (!sources.some((src) => new RegExp(AMOUNT).test(src.text))) return null;
 
         // 3. One model call: which product, and the quotes. Everything it says is checked below.
         const modelMs = Math.min(PASS2_FAILOVER_TIMEOUT_MS, left());

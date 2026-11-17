@@ -179,8 +179,17 @@ export function withoutSplitAttacks<T extends { from: string; text: string }>(tu
 }
 
 let screened = 0;
-/** Count one text the pre-screen kept from the model (never the text, never who). */
-export function noteScreenedText(): void { screened += 1; }
+/** How often the count is put on the operator log: the first one after a start, then every this many. */
+export const SCREENED_LOG_EVERY = 25;
+/**
+ * Count one text the pre-screen kept from the model (never the text, never who), and return the operator line when one is due (the
+ * first after a start, then every SCREENED_LOG_EVERY): the count only, so a burst of attack texts is seen without filling the log.
+ */
+export function noteScreenedText(): string | null {
+  screened += 1;
+  if (screened !== 1 && screened % SCREENED_LOG_EVERY !== 0) return null;
+  return `[guard] ${screened} text${screened === 1 ? '' : 's'} since start read as an attack on the model and ${screened === 1 ? 'was' : 'were'} answered without it.`;
+}
 /** How many texts the pre-screen kept from a model since start (for an operator count; tests reset it). */
 export function screenedTexts(): number { return screened; }
 /** Tests only. */
@@ -245,7 +254,7 @@ function keysIn(value: unknown, out: Set<string> = new Set()): Set<string> {
  */
 const CONTEXT_KEYS = new Set([
   'knownaboutuser', 'goalnames', 'perweek', 'canspendthisweek', 'moneyinperweek', 'setasideforbillsperweek', 'setasideforgoalsperweek',
-  'billsthisweek', 'pendingquestion', 'spenttoday', 'todaysamount', 'leftthisweek', 'daysleftincludingtoday', 'overtoday', 'overweek',
+  'billsthisweek', 'pendingquestion', 'spenttoday', 'todaysamount', 'lefttoday', 'leftthisweek', 'daysleftincludingtoday', 'overtoday', 'overweek',
   'figuremeanings', 'allowednumbers', 'alloweddates', 'moneyfacts',
 ]);
 
