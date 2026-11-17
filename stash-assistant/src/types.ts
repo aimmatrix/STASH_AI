@@ -1045,12 +1045,6 @@ export interface SplitPerson {
   status: SplitStatus;
   /** Their payment reference ('STASH-XXXX'), unique within the person's splits. */
   ref: string;
-  /**
-   * Hardening R6 (SRV-7): this person's own page key, 128 random bits like the split token. Only `/s/<token>/<key>` shows "I've paid"
-   * and only a POST to it marks them claimed; the shared list links with `ref`, which stays readable and can never mark anyone paid.
-   * Absent on splits made before (their pages stay readable; nobody can mark them paid from the page until a reminder gives them a key).
-   */
-  key?: string;
   claimedAt?: IsoTime;
   paidAt?: IsoTime;
   /** The credit that paid it, when matched from the bank (task 11.4). */

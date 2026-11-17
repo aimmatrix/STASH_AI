@@ -39,7 +39,7 @@ import {
   aliasLearned, decodeSplitAsk, fold, encodeSplitAsk, heldFit, isCheckAsk, matchCredit, normalPayer, payerAgrees, refInText, MAX_NUDGES, nudgeDue,
   SPLIT_CLAIM_WAIT_HOURS, SPLIT_MATCH_DAYS, SPLIT_NOTE_DAYS, type NudgeShare, type OpenShare, type SplitAsk,
 } from '../engine/splitMatch';
-import { ensurePersonKey, leftToPay, personByRef, splitLinkLive, splitPersonLinkFor } from '../split/token';
+import { leftToPay, personByRef, splitLinkLive, splitPersonLinkFor } from '../split/token';
 import { pageAmount } from '../split/page';
 import * as copy from '../copy/splitPaid';
 import { optionLines, singleQuestionMark } from '../copy/format';
@@ -425,7 +425,7 @@ export function splitQuestionAsked(state: UserState, q: Question, now: Date, dep
   if (!hit) return;
   hit.person.nudges = Math.min(MAX_NUDGES, (hit.person.nudges ?? 0) + 1);
   hit.person.lastNudgeAt = now.toISOString();
-  const link = splitPersonLinkFor(deps.baseUrl ?? 'http://localhost:4400', hit.split.token, ensurePersonKey(hit.person)); // R6 SRV-7: their own page
+  const link = splitPersonLinkFor(deps.baseUrl ?? 'http://localhost:4400', hit.split.token, hit.person.ref);
   q.subjectId = encodeSplitAsk({ ...a, fwd: copy.reminderText({ ...(hit.split.label ? { label: hit.split.label } : {}), left: a.left, currency: a.cur, link }) });
 }
 

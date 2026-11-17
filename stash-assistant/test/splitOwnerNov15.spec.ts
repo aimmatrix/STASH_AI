@@ -68,7 +68,7 @@ describe('bank details and pay links side by side', () => {
     keepPayee(s, paypal);
     const split = { id: 'sp', token: 'tok', label: 'pizza', currency: 'GBP', totalMinor: 1800, people: [{ name: 'Jay', ref: 'JAY123', owedMinor: 900, status: 'open' }] } as unknown as SplitBill;
     const v = buildSplitView(s, split);
-    const html = renderSplitPerson(v, { ...v.people[0], claimKey: 'K'.repeat(22) }); // R6 SRV-7: Jay's own page (the button is only there)
+    const html = renderSplitPerson(v, v.people[0]);
     expect(html).toContain('Pay £9 with Monzo');
     expect(html).toContain('Pay £9 with PayPal');
     expect(html).toContain('https://monzo.me/samcarter?amount=9&amp;description=JAY123');

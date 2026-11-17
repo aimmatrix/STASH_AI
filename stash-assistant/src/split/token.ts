@@ -71,32 +71,6 @@ export function findSplitByToken(store: Pick<Store, 'list'>, token: string, now:
   return found;
 }
 
-/**
- * Hardening R6 (SRV-7): the one person whose own page key this is (split/token.ts newSplitToken shape only; a duplicate finds nobody).
- * The STASH-XXXX ref is never a key: it is printed on the shared page and used as a bank reference.
- */
-export function personByKey(split: SplitBill, key: string): SplitPerson | undefined {
-  if (typeof key !== 'string' || !SPLIT_TOKEN_RE.test(key)) return undefined;
-  const hits = split.people.filter((p) => typeof p.key === 'string' && p.key === key);
-  return hits.length === 1 ? hits[0] : undefined;
-}
-
-/** Hardening R6 (SRV-7): gives a person their own page key if they have none (a split made before keys). Returns it. Changes `p`. */
-export function ensurePersonKey(p: SplitPerson): string {
-  if (!p.key || !SPLIT_TOKEN_RE.test(p.key)) p.key = newSplitToken();
-  return p.key;
-}
-
-/**
- * Hardening R6 (SRV-7): the link the "Split saved" forward carries. With one person to pay it is that person's own page (they can tap
- * "I've paid" there); with more it is the shared list, where anyone in the group can read but nobody can mark anyone paid.
- */
-export function splitShareLinkFor(publicBaseUrl: string, split: SplitBill): string {
-  const people = shownPeople(split);
-  const only = people.length === 1 ? people[0] : undefined;
-  return only?.key && SPLIT_TOKEN_RE.test(only.key) ? splitPersonLinkFor(publicBaseUrl, split.token, only.key) : splitLinkFor(publicBaseUrl, split.token);
-}
-
 /** The one person on a split with this exact ref (a duplicated ref finds nobody), or undefined. */
 export function personByRef(split: SplitBill, ref: string): SplitPerson | undefined {
   const hits = split.people.filter((p) => p.ref === ref);
@@ -113,7 +87,6 @@ export type ClaimOutcome = 'claimed' | 'unchanged' | 'not_found';
 export function markClaimed(state: UserState, splitId: string, personRef: string, now: Date): { outcome: ClaimOutcome; split?: SplitBill; person?: SplitPerson } {
   const split = (state.splits ?? []).find((s) => s.id === splitId);
   if (!split) return { outcome: 'not_found' };
-  // (Hardening R6, SRV-7: the page route finds the person by their own key first, server/splitRoutes.ts; this helper is past that.)
   const person = personByRef(split, personRef);
   if (!person) return { outcome: 'not_found', split };
   if (person.status !== 'open' || split.cancelledAt) return { outcome: 'unchanged', split, person };

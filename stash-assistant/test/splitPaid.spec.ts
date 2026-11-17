@@ -14,7 +14,7 @@ import { afterNewTxns } from '../src/brain/events';
 import { readSplitPaidReply, settleSplits, splitAnalysisTxns, splitClaimedHook } from '../src/brain/splitPaid';
 import { advanceTo } from '../src/scheduler/scheduler';
 import { decodeSplitAsk, MAX_NUDGES } from '../src/engine/splitMatch';
-import { ensurePersonKey, markClaimed, newSplitToken } from '../src/split/token';
+import { markClaimed, newSplitToken } from '../src/split/token';
 import { registerLinkRoutes } from '../src/server/linkRoutes';
 import { createProviders } from '../src/bank';
 import { signUp } from './support/signUp';
@@ -305,10 +305,7 @@ describe('"I\'ve paid" on the page', () => {
       env: { SPLIT_ENABLED: '1' }, baseUrl: BASE, onSplitClaimed: splitClaimedHook(w.deps),
     });
     const token = w.s().splits![0].token;
-    // Hardening R6 (SRV-7): a tap is taken only on Jay's own key (this fixture split predates keys, so Jay is given one, as a nudge would).
-    const jayKey = ensurePersonKey(w.person(JAY));
-    w.deps.store.put(w.s());
-    const tap = () => app.inject({ method: 'POST', url: `/s/${token}/${jayKey}/paid`, headers: { 'content-type': 'application/x-www-form-urlencoded' }, payload: new URLSearchParams({ t: token }).toString() });
+    const tap = () => app.inject({ method: 'POST', url: `/s/${token}/${JAY}/paid`, headers: { 'content-type': 'application/x-www-form-urlencoded' }, payload: new URLSearchParams({ t: token }).toString() });
     expect((await tap()).statusCode).toBe(303);
     expect(w.waiting().map((q) => q.prompt)).toEqual(["Jay says they've paid the £20 for dinner. Has it arrived?"]);
     await tap();
@@ -333,10 +330,7 @@ describe('nudges: after 3 days, then every 7, at most 3, riding messages', () =>
       asked.push({ ref: who === 'Jay' ? JAY : PRIYA, day });
       const ack = await w.say('not yet');
       all.push(...ack);
-      // Hardening R6 (SRV-7): the reminder carries that person's own page (their key, given at the first nudge), never the shared reference.
-      const key = w.person(who === 'Jay' ? JAY : PRIYA).key!;
-      expect(key).toMatch(/^[A-Za-z0-9_-]{22}$/);
-      expect(ack[0].text).toContain(`To remind ${who}, forward this: Dinner, £20. Pay me here: ${BASE}/s/${token}/${key}`);
+      expect(ack[0].text).toContain(`To remind ${who}, forward this: Dinner, £20. Pay me here: ${BASE}/s/${token}/${who === 'Jay' ? JAY : PRIYA}`);
     }
     clean(all);
     for (const m of all) expect(isQuietHours(new Date(m.at), 'Europe/London'), `${m.at} ${m.text}`).toBe(false);

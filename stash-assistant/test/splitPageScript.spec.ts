@@ -117,7 +117,7 @@ describe('web/split.js on the rendered page', () => {
 
   it('"I\'ve paid": the first submit goes through and the button greys out; a second submit is stopped', () => {
     const v = view(GB);
-    const { doc, form, submit } = docFrom(renderSplitPerson(v, { ...v.people[0], claimKey: 'K'.repeat(22) })); // R6 SRV-7: own page
+    const { doc, form, submit } = docFrom(renderSplitPerson(v, v.people[0]));
     expect(form && submit).toBeTruthy();
     boot(doc, {});
     expect(form!.fire('submit').prevented).toBe(false);
