@@ -80,7 +80,7 @@ import { BILLING_EVENT_TYPES, type StripeEvent } from '../billing/stripeEvents';
 import { attachSse, inboundToItem, outboundToItem } from './sse';
 import { buildHealth, type TickerStatus } from './health';
 import {
-  CHECKOUT_SESSION_ID, EARLY_ACCESS_CURRENCY, EARLY_ACCESS_PENCE, createCheckoutSession, retrieveCheckoutSession,
+  CHECKOUT_SESSION_ID, EARLY_ACCESS_CURRENCY, EARLY_ACCESS_PENCE, createCheckoutSession, refundPaymentAtStripe, retrieveCheckoutSession,
   stripeConfig, stripeWhy, verifyStripeSignature, type CheckoutSession, type Fetch,
 } from './stripe';
 import { createWaitlist, toWaitlistPhone, type Waitlist, type WaitlistEntry } from './waitlist';
@@ -585,14 +585,36 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   const baseUrlOf = (req: FastifyRequest) => env.PUBLIC_BASE_URL?.trim()
     ? env.PUBLIC_BASE_URL.trim().replace(/\/+$/, '')
     : `${String(req.headers['x-forwarded-proto'] ?? 'http').split(',')[0].trim()}://${req.headers.host ?? 'localhost'}`;
-  /** Record a paid session against its entry. Only the full early-access price counts. */
-  const settle = (s: CheckoutSession): WaitlistEntry | undefined => {
+  /**
+   * SRV-3: a payment on a session opened for a number that already held a paid place (or a second session of the same entry paid with a
+   * different payment), refunded in full through Stripe. The entry is left exactly as it was. Never throws: a refund Stripe refuses or that
+   * times out is an OPERATOR line (refund it by hand), and it is asked for again the next time the success page or Stripe asks.
+   */
+  const refundRepeat = async (entry: WaitlistEntry, s: CheckoutSession): Promise<void> => {
+    const pi = s.payment_intent;
+    if (!pi) { log(`OPERATOR: waitlist entry ${entry.id} was paid a second time with no payment id: refund it in the Stripe dashboard`); return; }
+    if (entry.repeatRefunds?.includes(pi)) return;
+    const cfg = stripeConfig(env);
+    if (!cfg) { log(`OPERATOR: waitlist entry ${entry.id} was paid a second time and payments are off: refund it in the Stripe dashboard`); return; }
+    try {
+      await refundPaymentAtStripe(cfg, pi, stripeFetch);
+      waitlist.markRepeatRefunded(entry.id, pi);
+      log(`OPERATOR: waitlist entry ${entry.id} was paid a second time; the second payment was refunded automatically`);
+    } catch (err) {
+      log(`OPERATOR: waitlist entry ${entry.id} was paid a second time and the automatic refund failed (${errorName(err)}${stripeWhy(err)}): refund it in the Stripe dashboard`);
+    }
+  };
+  /** Record a paid session against its entry. Only the full early-access price counts. A repeat payment is refunded (SRV-3). */
+  const settle = async (s: CheckoutSession): Promise<WaitlistEntry | undefined> => {
     const entry = waitlist.bySession(s.id) ?? (s.client_reference_id ? waitlist.byId(s.client_reference_id) : undefined);
     if (!entry) { log('stripe: a paid session matches no waitlist entry'); return undefined; }
     if (s.payment_status !== 'paid' || (s.amount_total ?? 0) < EARLY_ACCESS_PENCE || s.currency !== EARLY_ACCESS_CURRENCY) {
       log(`stripe: a session was not counted (${s.payment_status === 'paid' ? 'amount or currency differs' : 'not paid'})`);
       return undefined;
     }
+    const repeat = entry.status === 'paid' && (waitlist.isRepeatSession(entry.id, s.id)
+      || (!!entry.paymentIntent && !!s.payment_intent && s.payment_intent !== entry.paymentIntent));
+    if (repeat) { await refundRepeat(entry, s); return entry; }
     waitlist.attachSession(entry.id, s.id);
     return waitlist.markPaid(entry.id, {
       email: s.customer_details?.email, amount: s.amount_total, currency: s.currency, paymentIntent: s.payment_intent,
@@ -608,12 +630,14 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     const phone = toWaitlistPhone(b.phone);
     if (!phone) throw new HttpError(400, 'Enter your mobile number, like 07700 900123.');
     if (!waitlistByPhone.take(phone).ok) throw tooManyTries();
+    // SRV-3: the answer is the same for every number, so nobody can learn from it whether a number paid for early access. A number that
+    // already holds a paid place gets a checkout too; a payment on it is refunded automatically when Stripe confirms it (settle).
     const { entry, alreadyPaid } = waitlist.start(phone, new Date(), b.channel);
-    if (alreadyPaid) return { already: true };
-    const session = await stripeCall(() =>
-      createCheckoutSession(cfg, { entryId: entry.id, baseUrl: baseUrlOf(req), attempt: entry.sessionIds.length }, stripeFetch));
+    const attempt = entry.sessionIds.length + (entry.repeatSessions?.length ?? 0);
+    const session = await stripeCall(() => createCheckoutSession(cfg, { entryId: entry.id, baseUrl: baseUrlOf(req), attempt }, stripeFetch));
     if (!session.url) throw paymentsDown();
-    waitlist.attachSession(entry.id, session.id);
+    if (alreadyPaid) waitlist.attachRepeatSession(entry.id, session.id);
+    else waitlist.attachSession(entry.id, session.id);
     return { url: session.url };
   });
 
@@ -623,12 +647,16 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     if (!CHECKOUT_SESSION_ID.test(sessionId)) throw noPayment();
     const entry = waitlist.bySession(sessionId);
     if (!entry) throw noPayment();
-    if (entry.status === 'paid') return { status: 'paid', position: entry.position };
-    if (entry.status === 'refunded') return { status: 'refunded' };
+    // SRV-3: a session opened after the entry was paid answers from Stripe like any unpaid entry's session (never from the entry, which
+    // would tell the holder of a fresh checkout link that the number already paid). Once Stripe says it is paid, the page shows the
+    // same "You're in" as a first payment; the repeat payment is refunded in settle.
+    const repeatSession = waitlist.isRepeatSession(entry.id, sessionId);
+    if (!repeatSession && entry.status === 'paid') return { status: 'paid', position: entry.position };
+    if (!repeatSession && entry.status === 'refunded') return { status: 'refunded' };
     const cfg = stripeConfig(env);
     if (!cfg) throw new HttpError(503, "Payments aren't switched on yet.");
     const s = await stripeCall(() => retrieveCheckoutSession(cfg, sessionId, stripeFetch));
-    const paid = settle(s);
+    const paid = await settle(s);
     if (paid?.status === 'paid') return { status: 'paid', position: paid.position };
     return { status: s.status === 'expired' ? 'expired' : 'pending' };
   });
@@ -764,7 +792,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       } else if (BILLING_EVENT_TYPES.has(type) && !sessionEvent && type !== 'charge.refunded') {
         await billing();
       } else if (sessionEvent) {
-        const e = settle(obj as unknown as CheckoutSession);
+        const e = await settle(obj as unknown as CheckoutSession);
         if (e) log(`stripe: waitlist entry ${e.id} paid, place ${e.position}`);
       } else if (type === 'charge.refunded') {
         // A refund is for the paid waitlist (an early-access entry) or for a subscriber: each looks its own up and the other finds nothing.

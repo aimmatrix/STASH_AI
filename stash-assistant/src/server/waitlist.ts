@@ -29,14 +29,27 @@ export interface WaitlistEntry {
   currency?: string;
   paymentIntent?: string;
   channel?: Channel;      // the app they had on screen when they paid
+  /** SRV-3: Checkout Sessions opened AFTER this entry was paid (the checkout answers every number the same). A payment on one is refunded. */
+  repeatSessions?: string[];
+  /** SRV-3: payment ids of repeat payments already refunded, so a refund is asked for once. */
+  repeatRefunds?: string[];
 }
 
 export interface PaidDetails { email?: string | null; amount?: number | null; currency?: string | null; paymentIntent?: string | null }
 
 export interface Waitlist {
-  /** The entry checkout should be opened for. `alreadyPaid` means don't charge again. */
+  /**
+   * The entry checkout should be opened for. `alreadyPaid` means the number already holds a paid place: checkout still opens (SRV-3: the
+   * answer is the same for every number) but the session goes in with attachRepeatSession, and a payment on it is refunded.
+   */
   start(phone: string, now?: Date, channel?: Channel): { entry: WaitlistEntry; alreadyPaid: boolean };
   attachSession(entryId: string, sessionId: string): void;
+  /** SRV-3: a session opened for an entry that is already paid. Nothing else on the entry changes. */
+  attachRepeatSession(entryId: string, sessionId: string): void;
+  /** SRV-3: true when this session was opened after the entry was paid. */
+  isRepeatSession(entryId: string, sessionId: string): boolean;
+  /** SRV-3: remember that a repeat payment was refunded (idempotent). */
+  markRepeatRefunded(entryId: string, paymentIntent: string): void;
   bySession(sessionId: string): WaitlistEntry | undefined;
   byId(entryId: string): WaitlistEntry | undefined;
   /** Mark paid (idempotent: a second call keeps the first position). */
@@ -106,7 +119,22 @@ export function createWaitlist(opts: { file?: string; onWarn?: (m: string) => vo
       e.sessionIds.push(sessionId);
       save();
     },
-    bySession: (sessionId) => entries.find((e) => e.sessionIds.includes(sessionId)),
+    attachRepeatSession(entryId, sessionId) {
+      const e = byId(entryId);
+      if (!e) return;
+      const list = e.repeatSessions ?? [];
+      if (list.includes(sessionId)) return;
+      e.repeatSessions = [...list, sessionId];
+      save();
+    },
+    isRepeatSession: (entryId, sessionId) => byId(entryId)?.repeatSessions?.includes(sessionId) ?? false,
+    markRepeatRefunded(entryId, paymentIntent) {
+      const e = byId(entryId);
+      if (!e || e.repeatRefunds?.includes(paymentIntent)) return;
+      e.repeatRefunds = [...(e.repeatRefunds ?? []), paymentIntent];
+      save();
+    },
+    bySession: (sessionId) => entries.find((e) => e.sessionIds.includes(sessionId) || (e.repeatSessions?.includes(sessionId) ?? false)),
     byId,
     markPaid(entryId, d, now = new Date()) {
       const e = byId(entryId);

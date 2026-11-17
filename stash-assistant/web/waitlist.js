@@ -82,10 +82,6 @@ form.addEventListener('submit', async (event) => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ phone, channel: app }),
     });
-    if (body.already) {
-      setBusy(false);
-      return showNote('This number already has early access. Nothing more to pay.');
-    }
     // Come back from Stripe to the same app on the phone.
     try { sessionStorage.setItem('stash-waitlist-app', app); } catch { /* private mode: falls back to the default */ }
     window.location.assign(body.url);
