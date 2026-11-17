@@ -4,6 +4,7 @@
 // Times (IsoTime) are UTC ISO strings, e.g. Date#toISOString().
 
 import type { MemoryItem } from './brain/memory';
+import type { ReplyStyle } from './brain/replyStyle';
 
 export type Pence = number;     // minor units: pence for GBP, kobo for NGN
 export type CurrencyCode = 'GBP' | 'NGN' | 'CAD' | 'USD';
@@ -503,6 +504,8 @@ export type Intent =
   | { type: 'goals_list' } | { type: 'goal_add_money'; goalName?: string; amount: Pence }
   | { type: 'daily_on' } | { type: 'daily_off' } | { type: 'pause' } | { type: 'resume' }
   | { type: 'explain' } | { type: 'help' } | { type: 'smalltalk' } | { type: 'unknown' }
+  /** Quality push (17 Nov 2026), from the classifier only: how they want replies, for wording the rules (brain/replyStyle.ts) do not read. */
+  | { type: 'style_pref'; detail?: ReplyDetail; emoji?: boolean; callMe?: string; note?: string }
   // Run 7 (task 9.1): declared only. Neither the rules (brain/rules.ts) nor a model (brain/intents.ts IntentSchema) produce these yet;
   // the router treats one exactly as 'unknown' until the task that owns it wires it in. Every amount and day here is read by the rules
   // from the person's own words, never by a model (rule 9: no model produces a figure).
@@ -565,6 +568,9 @@ export interface CategoriseItem { key: string; example: string; direction: 'in' 
 export type DescriptionKind = 'merchant' | 'person' | 'own_transfer' | 'fee' | 'cash' | 'other';
 export interface CategoriseResult { key: string; category: Category; kind: DescriptionKind; confidence: number }
 
+/** How long the person wants replies (brain/replyStyle.ts): short, normal (the default) or detailed. */
+export type ReplyDetail = 'short' | 'normal' | 'detailed';
+
 export interface ChatContext {
   profile: Profile;
   week: WeekPlan;
@@ -572,7 +578,11 @@ export interface ChatContext {
   goals: Goal[];
   pendingQuestion?: Question;
   allowedNumbers: string[]; // every formatted figure the reply may mention
-  recent: { from: 'user' | 'stash'; text: string }[]; // last 8 turns
+  /** The conversation, oldest first (context.ts threadForModel: up to THREAD_TURNS.open turns within a character budget). `when` is when it
+   *  was said, in words ('today 14:02', 'yesterday 18:10', 'Mon 10 Nov'); the guard reads its days as days the context gave. */
+  recent: { from: 'user' | 'stash'; text: string; when?: string }[];
+  /** How long a model reply may be (brain/replyStyle.ts REPLY_LIMITS; the person's own "keep it short" / "more detail"). Unset: normal. */
+  replyDetail?: ReplyDetail;
   memory?: string[];        // what they told Stash ('University student', 'Night out on Fri'); words only, never figures, dates as words
   /** What each allowed figure IS, as the engine said it ('£14 over', '£230 left', '£18 spent'). The guard rejects a reply that gives a figure another meaning. */
   figureMeanings?: string[];
@@ -881,6 +891,8 @@ export interface UserState {
   };
   /** What Stash noticed in their texts: plans with a day, lasting facts (brain/memory.ts). Absent on older saves. */
   memories?: MemoryItem[];
+  /** How they asked Stash to reply ("more detail", "no emojis", "call me Sam"): brain/replyStyle.ts. Absent = every default. */
+  replyStyle?: ReplyStyle;
   /** Present once a real bank is linked: the encrypted credential and the sync state (bank/sync.ts). Absent for demo personas. */
   bank?: BankSync;
   /**

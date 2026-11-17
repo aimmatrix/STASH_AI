@@ -448,20 +448,23 @@ describe('28.3 what the model is given', () => {
     expect(await w.say('with my mates')).toBe(topicCopy.costKnown({ label: 'Dubai trip' }));
   });
 
-  it('thread: only the last THREAD_WINDOW_MS, proactive messages only when among the last two, the opening always', async () => {
+  // Quality push (17 Nov 2026): the chat from before THREAD_WINDOW_MS is no longer hidden (yesterday's chat is how a follow-up across
+  // days works); it comes with when it was said. Proactive messages still only when among the last two; the opening still always there.
+  it('thread: older chat kept with its day, proactive messages only when among the last two, the opening always', async () => {
     const llm = new FakeLlm({ classify: null, reply: null });
     const w = await world(llm);
-    await w.say('yesterday chat that should be left out');
+    await w.say('yesterday chat that is now kept');
     w.clock.advanceMinutes(minutes(THREAD_WINDOW_MS) + 10);
     await w.deps.send(w.userId, 'daily_reminder', 'Morning Sam, the daily message.');
     await w.say('I want to go to Dubai');
     for (const s of ['one', 'two', 'three', 'four', 'five']) { w.clock.advanceMinutes(1); await w.say(`I spent £${s.length} on snack ${s}`); }
     const ctx = await ctxAfter(w, 'with my mates', llm);
     const texts = ctx.recent.map((r) => r.text);
-    expect(texts).not.toContain('yesterday chat that should be left out');
+    expect(texts).toContain('yesterday chat that is now kept');
+    expect(ctx.recent.find((r) => r.text === 'yesterday chat that is now kept')?.when).toMatch(/^today \d\d:\d\d$/);
     expect(texts).not.toContain('Morning Sam, the daily message.');
-    expect(texts[0]).toBe('I want to go to Dubai');
-    expect(texts.length).toBeLessThanOrEqual(8);
+    expect(texts.indexOf('I want to go to Dubai')).toBeLessThan(texts.indexOf('I spent £3 on snack one'));
+    expect(texts.length).toBeLessThanOrEqual(30);
     expect(texts.at(-1)).toBe('with my mates');
   });
 

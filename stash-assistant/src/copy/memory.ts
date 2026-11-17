@@ -2,7 +2,7 @@
 // a figure only when it decides something. Pure functions.
 import type { IsoDay } from '../types';
 import type { EventRoom, MemoryItem } from '../brain/memory';
-import { day as dayShort, money, shortWeekday } from './format';
+import { day as dayShort, LIMITS, listBlock, money, paragraphs, shortWeekday } from './format';
 import { addDays, diffDays } from '../clock';
 
 /** 'tomorrow', 'on Fri', 'on Fri 21 Nov' (more than a week away). */
@@ -68,14 +68,33 @@ export function neverMind(): string {
   return `No problem, I've left everything as it is.`;
 }
 
-/** 'what do you remember about me?' */
-export function remembered(items: MemoryItem[], today: IsoDay): string {
-  if (items.length === 0) return `Nothing yet. I only keep things that help with your money, like plans coming up.`;
-  const parts = rememberedParts(items, today);
-  return `I know: ${parts.join(' · ')}. To remove one, say forget and what it is.`;
+/** 'what do you remember about me?' (knowledge off). `style`: the "How you like replies" lines (brain/replyStyle.ts styleLines). */
+export function remembered(items: MemoryItem[], today: IsoDay, style: string[] = []): string {
+  return rememberedList(rememberedParts(items, today), style);
 }
 
-/** The plans and facts "what do you remember" lists (at most 6), each as shown: 'Night out on Fri', 'Student'. */
+/** The plans, facts and notes "what do you remember" lists, each as shown: 'Night out on Fri', 'Student', 'I get paid on the 25th'. */
 export function rememberedParts(items: MemoryItem[], today: IsoDay): string[] {
-  return items.slice(0, 6).map((m) => (m.kind === 'event' && m.day ? `${m.label} ${when(m.day, today)}` : m.label));
+  return items.slice(0, 16).map((m) => (m.kind === 'event' && m.day ? `${m.label} ${when(m.day, today)}` : m.label));
+}
+
+export const NOTHING_KEPT = `Nothing yet. I only keep things that help with your money, like plans coming up. Say "remember that…" and I'll keep it.`;
+
+/**
+ * THE "what do you remember" layout (knowledge on or off): what Stash knows as a list, then how they like replies as a second list,
+ * then how to remove one. Always inside the 600-character reply limit: items that do not fit are left off and it says how many more.
+ */
+export function rememberedList(parts: string[], style: string[] = []): string {
+  if (parts.length === 0 && style.length === 0) return NOTHING_KEPT;
+  const ending = style.length > 0
+    ? `To remove one, say forget and what it is. "Forget how I like replies" resets the second list.`
+    : `To remove one, say forget and what it is.`;
+  const build = (shown: string[]) => {
+    const left = parts.length - shown.length;
+    const known = shown.length > 0 ? listBlock(`Here's what I know:`, shown, left > 0 ? `(and ${left} more)` : null) : null;
+    return paragraphs(known, style.length > 0 && listBlock('How you like replies:', style), ending);
+  };
+  let shown = parts.slice();
+  while (shown.length > 0 && build(shown).length > LIMITS.default) shown = shown.slice(0, -1);
+  return build(shown);
 }

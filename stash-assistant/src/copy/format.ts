@@ -181,3 +181,60 @@ export function weekChange(before: Pence, after: Pence): string {
   if (after < before) return `Your week is now ${bold(money(after))}, down ${money(before - after)}.`;
   return `Your week stays ${bold(money(after))}.`;
 }
+
+// ---------------------------------------------------------------------------
+// Layout (quality push, 17 Nov 2026): one look for every list and every multi-part reply
+// ---------------------------------------------------------------------------
+
+/** The bullet every list uses. */
+export const BULLET = '• ';
+
+/**
+ * Paragraphs with a blank line between them (chat apps show it as space to breathe). Empty parts are dropped, so a part that is only
+ * there sometimes can be passed as `cond && text`.
+ */
+export function paragraphs(...parts: (string | false | null | undefined)[]): string {
+  return parts.filter((p): p is string => typeof p === 'string' && p.trim() !== '').map((p) => p.trim()).join('\n\n');
+}
+
+/** A list as one item per line, each with the bullet. */
+export function bulletLines(items: readonly string[]): string {
+  return items.filter((i) => i.trim() !== '').map((i) => `${BULLET}${i.trim()}`).join('\n');
+}
+
+/**
+ * THE list layout for fixed replies: a heading line, a blank line, one item per line, then (optional) a closing line after a blank
+ * line. `listBlock("Coming out this week:", ["Netflix £12.99, Fri"], "All already set aside.")`.
+ */
+export function listBlock(heading: string, items: readonly string[], closing?: string | false | null): string {
+  return paragraphs(heading, bulletLines(items), closing);
+}
+
+/** Is this paragraph a list (two or more lines starting with a bullet, '-' or '*' then a space, or a number and a dot)? */
+function isList(paragraph: string): boolean {
+  return paragraph.split('\n').filter((l) => /^\s*(?:•|-|\*|\d+[.)])\s/.test(l)).length >= 2;
+}
+
+/** The most messages one reply is sent as. */
+export const MAX_BUBBLES = 3;
+
+/**
+ * A reply as the chat messages it is sent as (owner, 17 Nov 2026: the answer, then "Is there something specific…?" on its own).
+ * A question that is the last paragraph goes on its own, after the rest; the rest stays one message unless it is over `max` characters,
+ * then it is split between paragraphs (a list is never split). Never more than MAX_BUBBLES; one paragraph is one message.
+ */
+export function replyBubbles(text: string, max: number = LIMITS.default): string[] {
+  const paras = text.split(/\n[ \t]*\n/).map((p) => p.trim()).filter(Boolean);
+  if (paras.length <= 1) return [text.trim()].filter(Boolean);
+  const last = paras[paras.length - 1];
+  const askAlone = /\?\s*$/.test(last) && !isList(last) && last.length <= 200 && !last.includes('\n');
+  const body = askAlone ? paras.slice(0, -1) : paras;
+  const room = MAX_BUBBLES - (askAlone ? 1 : 0);
+  const groups: string[] = [];
+  for (const p of body) {
+    const cur = groups[groups.length - 1];
+    if (cur !== undefined && (`${cur}\n\n${p}`.length <= max || groups.length >= room)) groups[groups.length - 1] = `${cur}\n\n${p}`;
+    else groups.push(p);
+  }
+  return askAlone ? [...groups, last] : groups;
+}

@@ -7,7 +7,18 @@ import { addDays, localParts } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { normaliseText } from './rules';
 import * as copy from '../copy/memory';
-import { activeMemories, asksWhatIRemember, captureMemories, eventRoom, forgetRequest, isNeverMind, type Captured, type EventRoom, type MemoryItem } from './memory';
+import { activeMemories, asksWhatIRemember, captureMemories, captureNote, noteRequest, eventRoom, forgetRequest, isNeverMind, type Captured, type EventRoom, type MemoryItem, type NoteScreens } from './memory';
+import * as styleCopy from '../copy/style';
+import { forgetStyle, styleLines, styleOf } from './replyStyle';
+import { looksLikePromptAttack } from './promptGuard';
+import { hasBankDetails } from './prompt';
+import { hasCardNumber, looksLikeSecret } from './secretTurn';
+
+/** The screens a note passes (memory.ts captureNote): the same ones every other text to a model passes. */
+const NOTE_SCREENS: NoteScreens = {
+  attack: looksLikePromptAttack,
+  details: (t) => hasBankDetails(t) || hasCardNumber(t) || looksLikeSecret(t),
+};
 import * as knowledgeCopy from '../copy/knowledge';
 import {
   askForgetAll, captureKnowledge, forgetAllNow, forgetAllScope, forgetKnowledgeRequest, isForgetEverything, knowledgeLinesShown, payeeLineShown,
@@ -82,18 +93,26 @@ export function memoryTurn(
         });
       }
     } else if (forgot !== null) {
-      if (isForgetEverything(raw)) dropClosedOwes(state);
+      if (isForgetEverything(raw)) { dropClosedOwes(state); forgetStyle(state); }
       return copy.forgotten(forgot);
     }
   }
   if (asksWhatIRemember(raw)) {
-    if (!o.knowledge) return copy.remembered(activeMemories(memories, today), today);
+    // Quality push: how they like replies is its own short list (brain/replyStyle.ts).
+    const style = styleLines(styleOf(state));
+    if (!o.knowledge) return copy.remembered(activeMemories(memories, today), today, style);
     const payee = payeeLineShown(state.payee);
     return knowledgeCopy.rememberedAll([
       ...copy.rememberedParts(activeMemories(memories, today), today),
       ...knowledgeLinesShown(state),
       ...(payee ? [payee.charAt(0).toUpperCase() + payee.slice(1)] : []),
-    ]);
+    ], style);
+  }
+  // Quality push: "remember that I get paid on the 25th" is kept in their own words (memory.ts captureNote). While a flow waits for its
+  // answer the text is that answer (as for plans below), so it is not read as a note.
+  if (!(o.flowActive && state.flow?.type !== 'clarify')) {
+    const note = captureNote(memories, raw, o.now, NOTE_SCREENS);
+    if (note) return 'saved' in note ? styleCopy.noteSaved(note.saved.label) : styleCopy.noteRefused(note.refused);
   }
 
   // FAIL-SAFE (a user's sentence): while a flow is waiting for its answer ("What's it for?"), the text IS that answer, so nothing
@@ -152,6 +171,7 @@ export function forgetEverythingNow(state: UserState, now: Date): string {
   forgetAllNow(state, now);
   dropForgotten(state);
   dropClosedOwes(state);
+  forgetStyle(state); // quality push: how they like replies goes too
   return knowledgeCopy.FORGET_ALL_DONE;
 }
 
@@ -205,7 +225,7 @@ export function dropClosedOwes(state: UserState): void {
  */
 export function touchesMemory(state: UserState, raw: string, today: IsoDay, now: Date): boolean {
   const copyOf: MemoryItem[] = structuredClone(memoriesOf(state));
-  if (forgetRequest(copyOf, raw, now) !== null || asksWhatIRemember(raw)) return true;
+  if (forgetRequest(copyOf, raw, now) !== null || asksWhatIRemember(raw) || noteRequest(raw) !== null) return true;
   const got = captureMemories(copyOf, raw, today, now);
   return got.saved.length > 0 || got.cancelled.length > 0;
 }

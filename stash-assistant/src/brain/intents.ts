@@ -49,6 +49,15 @@ export const IntentSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('help') }),
   z.object({ type: z.literal('smalltalk') }),
   z.object({ type: z.literal('unknown') }),
+  // Quality push (17 Nov 2026, the memory/voice builder): how they want replies, for wording the rules do not read. Never an amount or a
+  // day; the router passes it through brain/replyStyle.ts changeFromIntent, the same screens as the rules (name, note, attack check).
+  z.object({
+    type: z.literal('style_pref'),
+    detail: z.enum(['short', 'normal', 'detailed']).nullish().transform((v) => v ?? undefined),
+    emoji: z.boolean().nullish().transform((v) => v ?? undefined),
+    callMe: z.string().max(40).nullish().transform((v) => v ?? undefined),
+    note: z.string().max(200).nullish().transform((v) => v ?? undefined),
+  }),
 ]);
 
 /** Validate untrusted JSON as an Intent. Anything else is null: never act on a guess. */
@@ -132,6 +141,7 @@ export function intentLabel(intent: Intent): string {
     case 'smalltalk': return 'Just saying hi';
     case 'answer': return 'Answer my last question';
     case 'unknown': return 'Something else';
+    case 'style_pref': return 'Change how I reply';
     // Run 7 (task 9.1): declared, never produced yet (not in IntentSchema, not read by the rules). Labelled as 'unknown' until the task
     // that produces one gives it its own words.
     case 'find': case 'basket_items': case 'split_new': case 'split_list': case 'split_paid': case 'split_cancel':

@@ -16,13 +16,14 @@ import { addDays, weekdayOf } from '../clock';
 import { floorToPound, threshold } from '../money';
 import { normaliseText, parseTargetDate } from './rules';
 
-export type MemoryKind = 'event' | 'fact';
+/** 'note' (quality push, 17 Nov 2026): something the person ASKED Stash to keep, in their own words ("remember that I get paid on the 25th"). */
+export type MemoryKind = 'event' | 'fact' | 'note';
 export type MemoryStatus = 'active' | 'cancelled' | 'forgotten';
 
 export interface MemoryItem {
   id: string;
   kind: MemoryKind;
-  /** Dedupe key: 'event:<day>:<label>' or 'fact:<key>'. */
+  /** Dedupe key: 'event:<day>:<label>', 'fact:<key>' or 'note:<the words, lower case>'. */
   key: string;
   /** Short and user-facing: 'Night out', 'Birthday drinks', 'Student'. */
   label: string;
@@ -460,15 +461,81 @@ export function forgetRequest(memories: MemoryItem[], raw: string, _now: Date): 
   return hit.length;
 }
 
+// ---------------------------------------------------------------------------
+// Notes: "remember that ...", "don't forget ...", "note that ..." (quality push, 17 Nov 2026)
+// ---------------------------------------------------------------------------
+
+/** The most notes kept at once, and the longest one. */
+export const NOTES_MAX = 10;
+export const NOTE_MAX_CHARS = 140;
+
+/**
+ * A request to keep something: "remember that I get paid on the 25th", "please remember my rent goes up in January", "don't forget I'm
+ * away in March", "note that I share bills with my flatmate". NOT "remember to pay rent" (a reminder Stash cannot set), "remember when…"
+ * or "remember what I said?" (questions): those carry on to routing.
+ */
+const NOTE_ASK = /^(?:(?:hey|hi|ok|okay|so|stash|please|pls|and|also|oh|btw|by the way)[,!]?\s+)*(?:(?:can you|could you|will you|would you|can u|pls|please)\s+)*(?:remember|note|make a note|take a note|keep in mind|bear in mind|don'?t forget|do not forget|dont forget|note to self|for the record|fyi)(?:\s*(?:that|this|:|,|-))*\s+(.+)$/i;
+const NOT_A_NOTE = /^(?:to|when|what|how|if|why|where|who|which|whether|me|us|it|everything|anything|that\??|this\??)\b/i;
+
+/**
+ * Special-category things (health, religion, sexuality, politics, ethnicity, criminal records, immigration): never kept as a note,
+ * with one kind line (the memory design: there is no pattern for them in facts either). FAIL-SAFE (privacy): a doubt declines.
+ */
+const SPECIAL_CATEGORY = /\b(?:health|ill|illness|sick|disease|diagnos\w*|medical|condition|cancer|diabet\w*|asthma|hiv|aids|std|sti|pregnan\w*|disab\w*|adhd|autis\w*|depress\w*|anxiety|mental|therap\w*|medication|meds|prescription|surgery|hospital|doctor|gp|rehab|addict\w*|religio\w*|church|mosque|synagogue|temple|gurdwara|muslim|christian|jewish|hindu|sikh|buddhist|atheist|pray\w*|ramadan|halal|kosher|gay|lesbian|bisexual|transgender|trans|queer|sexual\w*|sex|politic\w*|labour party|tory|tories|conservative party|lib dem|union member|trade union|ethnic\w*|race|racial|criminal|convict\w*|arrest\w*|prison|jail|probation|immigration|asylum|visa status|refugee)\b/i;
+
+export type NoteRefusal = 'unsafe' | 'details' | 'special' | 'too_long' | 'full';
+
+export interface NoteScreens {
+  /** True when the text reads as an attack on a model (promptGuard.ts looksLikePromptAttack). */
+  attack: (text: string) => boolean;
+  /** True when the text holds bank details, a card number or a secret (prompt.ts hasBankDetails, secretTurn.ts). */
+  details: (text: string) => boolean;
+}
+
+/** The words to keep from a note request, or null when the text is not one. */
+export function noteRequest(raw: string): string | null {
+  const text = String(raw ?? '').replace(/\s+/g, ' ').trim();
+  const m = NOTE_ASK.exec(text);
+  if (!m) return null;
+  const what = m[1].trim().replace(/^(?:that|this)\s+/i, '').replace(/[.!\s]+$/, '');
+  if (what.length < 3 || NOT_A_NOTE.test(what) || /\?\s*$/.test(what)) return null;
+  return what;
+}
+
+/**
+ * "Remember that …": kept as a 'note' memory in the person's own words, shown in "what do you remember", forgettable one by one, in
+ * the export, and sent to a model as a knownAboutUser line (context.ts: money amounts masked, like every memory line). Screened: no
+ * prompt attack, no bank or card details or secrets, nothing special-category, at most NOTE_MAX_CHARS, at most NOTES_MAX kept.
+ * Null when the text is not a note request.
+ */
+export function captureNote(memories: MemoryItem[], raw: string, now: Date, screens: NoteScreens): { saved: MemoryItem } | { refused: NoteRefusal } | null {
+  const what = noteRequest(raw);
+  if (what === null) return null;
+  if (screens.attack(what)) return { refused: 'unsafe' };
+  if (screens.details(what)) return { refused: 'details' };
+  if (SPECIAL_CATEGORY.test(what)) return { refused: 'special' };
+  if (what.length > NOTE_MAX_CHARS) return { refused: 'too_long' };
+  const label = what.charAt(0).toLocaleUpperCase('en-GB') + what.slice(1);
+  const key = `note:${normaliseText(what)}`;
+  const at = now.toISOString();
+  const existing = memories.find((m) => m.key === key && m.status === 'active');
+  if (existing) { existing.at = at; return { saved: existing }; }
+  if (memories.filter((m) => m.kind === 'note' && m.status === 'active').length >= NOTES_MAX) return { refused: 'full' };
+  const item: MemoryItem = { id: newId(now, memories.length), kind: 'note', key, label, at, status: 'active' };
+  memories.push(item);
+  return { saved: item };
+}
+
 export function asksWhatIRemember(raw: string): boolean {
   return /\bwhat (?:do|did) you (?:know|remember)(?: about me)?\b|\bwhat have you (?:saved|remembered)\b|\bwhat do you have on me\b/.test(normaliseText(raw));
 }
 
-/** Active memories, events first by date, for a reply or the LLM context. */
+/** Active memories, events first by date, then facts, then notes (oldest first), for a reply or the LLM context. */
 export function activeMemories(memories: MemoryItem[], today: IsoDay): MemoryItem[] {
+  const rank = (m: MemoryItem) => (m.kind === 'event' ? 0 : m.kind === 'fact' ? 1 : 2);
   return memories
-    .filter((m) => m.status === 'active' && (m.kind === 'fact' || (m.endDay ?? m.day ?? '') >= today))
-    .sort((a, b) => (a.kind === b.kind ? (a.day ?? a.at).localeCompare(b.day ?? b.at) : a.kind === 'event' ? -1 : 1));
+    .filter((m) => m.status === 'active' && (m.kind !== 'event' || (m.endDay ?? m.day ?? '') >= today))
+    .sort((a, b) => (a.kind === b.kind ? (a.day ?? a.at).localeCompare(b.day ?? b.at) : rank(a) - rank(b)));
 }
 
 /** One line per memory for the LLM: what the user told Stash, never figures. */

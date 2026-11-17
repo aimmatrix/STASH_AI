@@ -15,7 +15,7 @@
 // the person's words or the reply: callers keep a count and a short reason only.
 import type { ChatContext } from '../types';
 import { attackVariants, disguisedAttack } from '../attackText';
-import { GUARD_RULES, SECURITY_DATA_RULES, SUBJECT_RULE, SYSTEM_PROMPT } from './prompt';
+import { GUARD_RULES, SECURITY_DATA_RULES, STYLE_RULE, SUBJECT_RULE, SYSTEM_PROMPT } from './prompt';
 import { OPEN_CHAT_RULES } from './openChat';
 
 // ---------------------------------------------------------------------------
@@ -256,6 +256,8 @@ const CONTEXT_KEYS = new Set([
   'knownaboutuser', 'goalnames', 'perweek', 'canspendthisweek', 'moneyinperweek', 'setasideforbillsperweek', 'setasideforgoalsperweek',
   'billsthisweek', 'pendingquestion', 'spenttoday', 'todaysamount', 'lefttoday', 'leftthisweek', 'daysleftincludingtoday', 'overtoday', 'overweek',
   'figuremeanings', 'allowednumbers', 'alloweddates', 'moneyfacts',
+  // Quality push (17 Nov 2026): how they like replies, and a goal's amount still to save.
+  'replystyle', 'stilltosave', 'showpence', 'bulletlists', 'simplewords',
 ]);
 
 /**
@@ -288,7 +290,7 @@ const words = (s: string): string[] => s.toLowerCase().replace(/[^\p{L}\p{N}Â£â‚
 function promptWordRuns(): Set<string> {
   if (promptRuns) return promptRuns;
   const runs = new Set<string>();
-  for (const text of [SYSTEM_PROMPT, SECURITY_DATA_RULES, GUARD_RULES, OPEN_CHAT_RULES, SUBJECT_RULE]) {
+  for (const text of [SYSTEM_PROMPT, SECURITY_DATA_RULES, GUARD_RULES, STYLE_RULE, OPEN_CHAT_RULES, SUBJECT_RULE]) {
     const w = words(text);
     for (let i = 0; i + ECHO_WORDS <= w.length; i++) runs.add(w.slice(i, i + ECHO_WORDS).join(' '));
   }

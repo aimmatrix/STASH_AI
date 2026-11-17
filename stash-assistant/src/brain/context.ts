@@ -6,7 +6,7 @@ import { analyse, obligationTxnIds, usualWeekOf } from '../engine/analyse';
 import { planWeek } from '../engine/budget';
 import { dayState, tomorrowDaily } from '../engine/day';
 import { weeksUntil } from '../engine/goals';
-import { addDays, diffDays, formatDayShort, toLocalIsoDay, weekStartOf } from '../clock';
+import { addDays, diffDays, formatDayShort, localParts, toLocalIsoDay, weekStartOf } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { currentCurrency, floorToPound, formatExact, formatMoney, withCurrency } from '../money';
 import { activeMemories, type MemoryItem } from './memory';
@@ -17,7 +17,14 @@ import { firstNameOf, PERSON_STAND_IN, preCut, scrubForModel, type AiChatContext
 // Guardrails B2: a thread turn is cut (preCut, twice MODEL_TURN_MAX_CHARS) before it is masked: the masks read very long unbroken text slowly.
 import { MODEL_TURN_MAX_CHARS } from './promptGuard';
 import { isFamilyKey, isPersonToPerson, looksLikePerson, merchantName, normaliseKey, titleCaseKey } from '../engine/normalise';
-import { THREAD_MAX_TURNS, THREAD_WINDOW_MS, expireTopic, perWeekOf, topicOn, type ConversationTopic } from './topicTurn';
+import { THREAD_WINDOW_MS, expireTopic, perWeekOf, topicOn, type ConversationTopic } from './topicTurn';
+import { detailOf, styleForPrompt, styleOf } from './replyStyle';
+
+/** Quality push: how they asked Stash to reply, for the prompt (prompt.ts CONTEXT replyStyle, and the name they asked to be called). */
+function styleHints(state: UserState): { style: Record<string, unknown>; callMe?: string } {
+  const s = styleOf(state);
+  return { style: styleForPrompt(s), ...(s.callMe ? { callMe: s.callMe } : {}) };
+}
 import { privateModeOn } from '../lock/privateMode';
 
 function build(state: UserState, now: Date, replan: boolean): Snapshot {
@@ -166,15 +173,24 @@ export function dayWords(day: IsoDay, today: IsoDay): string {
   return formatDayShort(day);
 }
 
+/**
+ * Money written in a note ("my rent goes up to £900"): never sent to a model (memory to a model is words only, never figures). A day
+ * ("on the 25th") stays: it is theirs, and the guard reads it as a day the context gave.
+ */
+const NOTE_MONEY = /[£₦$€]\s?\d[\d,]*(?:\.\d+)?\s?(?:k|m|bn)?\b|\b\d[\d,]*(?:\.\d+)?\s?(?:p|pence|pounds?|quid|naira|kobo|k|grand)\b|\b(?!(?:19|20)\d{2}\b)\d[\d,]{2,}(?:\.\d+)?\b(?!\s?(?:st|nd|rd|th)\b)/gi;
+
 /** One line per memory for the model: what they told Stash, never figures, and a day in words ('Night out on Fri'). */
 export function memoryLinesForPrompt(memories: MemoryItem[], today: IsoDay, knowledge: string[] = []): string[] {
-  const lines = activeMemories(memories, today).slice(0, MEMORY_LINES_MAX).map((m) => (m.kind === 'event' && m.day ? `${m.label} on ${dayWords(m.day, today)}` : m.label));
+  const lines = activeMemories(memories, today).slice(0, MEMORY_LINES_MAX).map((m) => (m.kind === 'event' && m.day
+    ? `${m.label} on ${dayWords(m.day, today)}`
+    // Quality push: a note they asked Stash to keep, said as theirs ("They said: I get paid on the 25th"), its money masked.
+    : m.kind === 'note' ? `They said: ${m.label.replace(NOTE_MONEY, '[amount]')}` : m.label));
   // Task 9.3: then what Stash knows (loyalty schemes, usual shops, household only: knowledge.ts knowledgeLinesForPrompt), inside the same cap.
   return [...lines, ...knowledge].slice(0, MEMORY_LINES_MAX);
 }
 
-/** The most lines of what the person told Stash (knownAboutUser) a model sees: plans and facts first, then knowledge. */
-export const MEMORY_LINES_MAX = 8;
+/** The most lines of what the person told Stash (knownAboutUser) a model sees: plans, facts and notes first, then knowledge. */
+export const MEMORY_LINES_MAX = 14;
 
 /**
  * Every date, day and time of day a reply may use, as words. The days are the ones the engine itself talks about: today, this
@@ -201,15 +217,25 @@ function turnSeq(id: string): number {
 }
 
 /**
- * The last 8 turns of the thread, oldest first. Same-time messages keep the order they were recorded in. PRIVACY (run 7 tester,
- * defect 4): each text is as a model may see it (prompt.ts scrubForModel): a message holding a sort code with an account number,
- * or a NUBAN, is '[bank details]' whole (its account name goes with it), and any other account-like number is masked. The guard
- * reads only dates and times from the thread, and those are kept.
+ * Quality push (17 Nov 2026, owner: "it should remember what was said in the chat"): the most turns (both sides) a model is given,
+ * and the characters they may take in all. A turn older than THREAD_WINDOW_MS (the live part of the chat) is background, not the
+ * question, so it is cut to OLDER_TURN_MAX_CHARS. Measured (eval:replies, sam-open): see the hand-back note in docs/stash-assistant.
  */
-function recentTurns(state: UserState): ChatContext['recent'] {
-  if (topicOn()) return windowTurns(state);
-  // Security S3 (RECORD_RETENTION): an entry whose text was blanked (or a picture with no words) gives a model nothing: left out.
-  return threadTurns(state).filter((t) => t.text.trim() !== '').slice(-8).map(({ from, text }) => ({ from, text: scrubForModel(preCut(text, MODEL_TURN_MAX_CHARS)) }));
+export const THREAD_MODEL_TURNS = 30;
+export const THREAD_CHAR_BUDGET = 6_000;
+export const OLDER_TURN_MAX_CHARS = 280;
+
+/** When a turn was said, in words a model and a person read the same way: 'today 14:02', 'yesterday 18:10', 'Mon 10 Nov'. */
+export function whenWords(at: string, today: IsoDay, tz: string): string | undefined {
+  const d = new Date(at);
+  if (!Number.isFinite(d.getTime())) return undefined;
+  const day = toLocalIsoDay(d, tz);
+  const ago = diffDays(day, today);
+  const p = localParts(d, tz);
+  const hm = `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
+  if (ago === 0) return `today ${hm}`;
+  if (ago === 1) return `yesterday ${hm}`;
+  return formatDayShort(day);
 }
 
 /**
@@ -223,25 +249,43 @@ export const PROACTIVE_KINDS: ReadonlySet<OutboundKind> = new Set<OutboundKind>(
 ]);
 
 /**
- * Run 10 task 28.3 (CONVO_TOPIC_ENABLED=1 only): the thread a model is given. The messages from THREAD_WINDOW_MS before the newest
- * one (yesterday's chat is not today's context), proactive ones only when among the last two, at most THREAD_MAX_TURNS, oldest first;
- * the kept subject's opening sentence is always there (first) even when it fell outside them. The same masking as recentTurns.
+ * The thread a model is given, oldest first, each turn with when it was said (whenWords). Quality push (17 Nov 2026): no longer only
+ * the last 6 hours (yesterday's chat was invisible, so "what did you say yesterday about rent" had nothing to go on): the newest turns,
+ * both sides, back across days, up to THREAD_MODEL_TURNS and THREAD_CHAR_BUDGET. The live part (THREAD_WINDOW_MS) is kept whole;
+ * older turns are cut to OLDER_TURN_MAX_CHARS. Messages Stash sent unprompted only when among the last two (run 10 task 28.3). With
+ * CONVO_TOPIC_ENABLED=1 the kept subject's opening sentence is always there (first) even when it fell outside them.
+ * Security S3: a blanked entry (or a picture with no words) gives a model nothing and is left out; `since` (private mode) keeps only
+ * what was said after that time. PRIVACY (run 7 tester, defect 4): each text is as a model may see it (prompt.ts scrubForModel): a
+ * message holding bank details is '[bank details]' whole, and any other account-like number is masked; prompt.ts masks again.
  */
-function windowTurns(state: UserState): ChatContext['recent'] {
+function threadForModel(state: UserState, today: IsoDay, o: { since?: string } = {}): ChatContext['recent'] {
+  const tz = timeZoneFor(state.profile);
+  const since = o.since ?? '';
   const turns = [
     ...state.inbox.map((m) => ({ from: 'user' as const, text: m.text, at: m.at, seq: turnSeq(m.id), proactive: false })),
     ...state.outbox.map((m) => ({ from: 'stash' as const, text: m.text, at: m.at, seq: turnSeq(m.id), proactive: PROACTIVE_KINDS.has(m.kind) })),
-  ].filter((m) => m.text.trim() !== '') // security S3: a blanked entry (or a picture with no words) is left out, as in recentTurns
+  ].filter((m) => m.text.trim() !== '' && m.at > since)
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.seq - b.seq));
   if (turns.length === 0) return [];
   const end = Date.parse(turns[turns.length - 1].at);
-  const kept = turns.filter((m, i) => end - Date.parse(m.at) <= THREAD_WINDOW_MS && (!m.proactive || i >= turns.length - 2));
-  const opening = state.topic?.opening;
-  const hasOpening = !!opening && kept.slice(-THREAD_MAX_TURNS).some((m) => m.from === 'user' && m.text.trim() === opening);
-  const picked = opening && !hasOpening
-    ? [{ from: 'user' as const, text: opening }, ...kept.slice(-(THREAD_MAX_TURNS - 1))]
-    : kept.slice(-THREAD_MAX_TURNS);
-  return picked.map(({ from, text }) => ({ from, text: scrubForModel(preCut(text, MODEL_TURN_MAX_CHARS)) }));
+  const kept = turns.filter((m, i) => !m.proactive || i >= turns.length - 2);
+  const picked: ChatContext['recent'] = [];
+  let chars = 0;
+  for (let i = kept.length - 1; i >= 0 && picked.length < THREAD_MODEL_TURNS; i -= 1) {
+    const m = kept[i];
+    const live = end - Date.parse(m.at) <= THREAD_WINDOW_MS;
+    let text = scrubForModel(preCut(m.text, MODEL_TURN_MAX_CHARS));
+    if (!live && text.length > OLDER_TURN_MAX_CHARS) text = `${text.slice(0, OLDER_TURN_MAX_CHARS - 1).trimEnd()}…`;
+    if (picked.length >= 2 && chars + text.length > THREAD_CHAR_BUDGET) break;
+    chars += text.length;
+    const when = whenWords(m.at, today, tz);
+    picked.unshift({ from: m.from, text, ...(when ? { when } : {}) });
+  }
+  const opening = topicOn() ? state.topic?.opening : undefined;
+  if (opening && !picked.some((m) => m.from === 'user' && m.text.trim() === scrubForModel(opening).trim())) {
+    return [{ from: 'user', text: scrubForModel(preCut(opening, MODEL_TURN_MAX_CHARS)) }, ...picked.slice(-(THREAD_MODEL_TURNS - 1))];
+  }
+  return picked;
 }
 
 /** Run 10 task 28.3: the subject's figures (its cost, and the per-week figure the engine worked out) with what each IS: an amount. */
@@ -326,9 +370,10 @@ export function buildChatContext(state: UserState, snap: Snapshot, extraNumbers:
     allowedNumbers: allowedNumbers(snap, state.goals, extraNumbers),
     figureMeanings: figureMeanings(snap, state.goals, extraNumbers),
     allowedDates: allowedDates(snap, state.goals, state.memories ?? []),
-    recent: recentTurns(state),
+    recent: threadForModel(state, snap.today),
     memory: memoryLinesForPrompt(state.memories ?? [], snap.today, knowledgeOn() ? knowledgeLinesForPrompt(state) : []),
-    ai: { ...(topic ? { topic } : {}), redact: namesToRedact(state), extra: extraNumbers },
+    replyDetail: detailOf(state),
+    ai: { ...(topic ? { topic } : {}), redact: namesToRedact(state), extra: extraNumbers, ...styleHints(state) },
   };
   // Run 10 task 28.3 (CONVO_TOPIC_ENABLED=1 and a subject kept only; unset, the context is exactly as before): the subject goes in the
   // prompt, its cost and per-week figure may be said back as AMOUNTS ("the £1,000 trip"; "£1,000 left" is refused by the guard), and
@@ -380,9 +425,10 @@ function privateChatContext(state: UserState, snap: Snapshot, extraNumbers: stri
     allowedNumbers: numbers,
     figureMeanings: meanings,
     allowedDates: allowedDates(snap, state.goals, state.memories ?? []),
-    recent: threadTurns(state).filter((t) => t.at > since && t.text.trim() !== '').slice(-8).map(({ from, text }) => ({ from, text: scrubForModel(preCut(text, MODEL_TURN_MAX_CHARS)) })),
+    recent: threadForModel(state, snap.today, { since }),
     memory: memoryLinesForPrompt(state.memories ?? [], snap.today, knowledgeOn() ? knowledgeLinesForPrompt(state) : []),
-    ai: { ...(topic ? { topic } : {}), redact: namesToRedact(state), extra, privateMode: true },
+    replyDetail: detailOf(state),
+    ai: { ...(topic ? { topic } : {}), redact: namesToRedact(state), extra, privateMode: true, ...styleHints(state) },
   };
   const subject = topicOn() ? state.topic : undefined;
   if (subject) {

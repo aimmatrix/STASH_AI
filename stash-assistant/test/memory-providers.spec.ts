@@ -73,7 +73,8 @@ describe('memory in the shared prompt', () => {
 
   it('the one system prompt explains knownAboutUser and keeps replies short, in the user\'s currency', () => {
     expect(SYSTEM_PROMPT).toContain('knownAboutUser is what they told you before');
-    expect(SYSTEM_PROMPT).toContain('1-2 short sentences, under 35 words');
+    // Quality push (17 Nov 2026): length now follows the person's replyStyle (short / normal / detailed), normal about 60 words.
+    expect(SYSTEM_PROMPT).toContain('Length follows replyStyle.length: short = one line; normal = up to about 60 words');
     expect(SYSTEM_PROMPT).toContain('WhatsApp or iMessage');
     expect(SYSTEM_PROMPT).toContain('(£ or ₦)');
   });

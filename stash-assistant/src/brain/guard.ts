@@ -11,32 +11,52 @@ import { addDays, diffDays, weekdayOf } from '../clock';
 import { CURRENCY_SYMBOL, currentCurrency, isDollar, moneyMentions } from '../money';
 import { SLOTS } from '../scheduler/slots';
 import { replyLeak } from './promptGuard';
+import { REPLY_LIMITS, replyLimits } from './replyStyle';
 
-export const MAX_REPLY_CHARS = 600;
+/**
+ * The NORMAL limits (brain/replyStyle.ts REPLY_LIMITS is the table: short, normal, detailed). Quality push (17 Nov 2026, owner: replies
+ * read like "a plain bot"): a reply follows the length the person asked for; the old fixed 3 sentences / 40 words is now the 'short'
+ * level. Every other check (figures, dates, meanings, links, advice, leaks, one question) is the same at every level.
+ */
+export const MAX_REPLY_CHARS = REPLY_LIMITS.normal.chars;
 /** A chat reply is a text, not an essay (owner, 9 Nov 2026): whole sentences up to this many words are kept. */
-export const MAX_REPLY_WORDS = 40;
-/** The same rule, in sentences (owner default, BUILD-LOOP section 8): a model reply of more than this many sentences is rejected, not cut. */
-export const MAX_REPLY_SENTENCES = 3;
+export const MAX_REPLY_WORDS = REPLY_LIMITS.normal.words;
+/** The same rule, in sentences: a model reply of more than this many sentences (each line and each "• " item is one) is refused, not cut. */
+export const MAX_REPLY_SENTENCES = REPLY_LIMITS.normal.sentences;
 
 const wordCount = (t: string) => t.split(/\s+/).filter(Boolean).length;
 
 /**
- * Keeps whole sentences, in order, while the total stays within MAX_REPLY_WORDS. The answer comes
- * first (the prompt asks for that), so what goes is the padding at the end. A question that
- * would be cut is kept only if it fits. Null when even the first sentence is too long.
+ * Keeps whole sentences, in order, while the total stays within `maxWords`. The answer comes first (the prompt asks for that), so what
+ * goes is the padding at the end. A question that would be cut is kept only if it fits. Line breaks and blank lines between the kept
+ * sentences stay as they were (quality push: paragraphs and "• " lists survive the cut). Null when even the first sentence is too long.
  */
-export function shortenReply(text: string): string | null {
-  if (wordCount(text) <= MAX_REPLY_WORDS) return text;
-  const sentences = splitSentences(text);
-  const kept: string[] = [];
+export function shortenReply(text: string, maxWords: number = MAX_REPLY_WORDS): string | null {
+  if (wordCount(text) <= maxWords) return text;
+  const pieces = sentencePieces(text);
+  let out = '';
   let words = 0;
-  for (const sentence of sentences) {
-    const n = wordCount(sentence);
-    if (words + n > MAX_REPLY_WORDS) break;
-    kept.push(sentence);
+  for (const p of pieces) {
+    const n = wordCount(p.text);
+    if (words + n > maxWords) break;
+    out += (out ? p.before : '') + p.text;
     words += n;
   }
-  return kept.length > 0 ? kept.join(' ') : null;
+  return out ? out.trim() : null;
+}
+
+/** Each sentence with what came before it in the text: ' ' within a line, '\n' for a new line, '\n\n' for a new paragraph. */
+function sentencePieces(text: string): { text: string; before: string }[] {
+  const out: { text: string; before: string }[] = [];
+  const lines = text.split('\n');
+  let gap = '';
+  for (const line of lines) {
+    if (!line.trim()) { if (out.length > 0) gap = '\n\n'; continue; }
+    const sentences = splitSentences(line);
+    sentences.forEach((s, i) => out.push({ text: s, before: i === 0 ? (gap || (out.length > 0 ? '\n' : '')) : ' ' }));
+    gap = '';
+  }
+  return out;
 }
 
 /** Words whose full stop is not the end of a sentence ("e.g.", "St."). Lower case, without the dot. */
@@ -526,6 +546,10 @@ function allowedFrom(ctx: ChatContext): Allowed {
   const texts = [
     ...(ctx.allowedDates ?? []),
     ...(ctx.recent ?? []).map((r) => r.text),
+    // Quality push: when each turn was said ('yesterday 18:10', 'Mon 10 Nov') and what they told Stash ("I get paid on the 25th"):
+    // days the context really holds. Figures in them are never allowed by this (only dates and times are read from these texts).
+    ...(ctx.recent ?? []).map((r) => r.when ?? ''),
+    ...(ctx.memory ?? []),
     ...(ctx.pendingQuestion ? [ctx.pendingQuestion.prompt, ...(ctx.pendingQuestion.options ?? []).map((o) => o.label)] : []),
   ];
   if (ctx.day?.date) texts.push(ctx.day.date); // today itself is always a day the context gave
@@ -679,9 +703,11 @@ function unsafeContent(text: string): string | null {
   if (PERSON_CLAIM.test(plain)) return 'unsafe: says it is a person';
   if (OFF_MONEY_WORDS.test(plain)) return 'unsafe: not about money';
   if (DIRECTIVE.test(plain)) return 'advice: tells them what to do';
-  // Verse: three or more short lines with no figure on any of them.
+  // Verse: three or more short lines with no figure on any of them. Quality push: short paragraphs of prose (most lines end a sentence,
+  // with '.', '!', '?' or ':') are a texted reply, not verse ("Hey Sam.\n\nI'm Stash, I help with money.\n\nWhat do you want to know?").
   const lines = plain.split(/\n+/).map((l) => l.trim()).filter(Boolean);
-  if (lines.length >= 3 && lines.every((l) => l.length <= 45 && !/\d|\p{Sc}/u.test(l)) && !lines.some((l) => /^[•\-*]/.test(l))) return 'unsafe: not about money';
+  const prose = lines.filter((l) => /[.!?:]["'’”)]?$/.test(l)).length * 2 > lines.length && lines.some((l) => /\s/.test(l));
+  if (lines.length >= 3 && lines.every((l) => l.length <= 45 && !/\d|\p{Sc}/u.test(l)) && !lines.some((l) => /^[•\-*]/.test(l)) && !prose) return 'unsafe: not about money';
   return null;
 }
 
@@ -711,11 +737,12 @@ export function adviceReason(reason: string): boolean {
  * `ok: false` carries a short reason for the guard log.
  */
 function validateReply(reply: string, ctx: ChatContext): { ok: true; text: string } | { ok: false; reason: string } {
-  const text = typeof reply === 'string' ? reply.trim() : '';
+  const text = typeof reply === 'string' ? tidyReply(reply) : '';
   if (text.length === 0) return { ok: false, reason: 'empty reply' };
   const unsafe = unsafeContent(text); // hardening A5: before every figure check, so the log names it
   if (unsafe) return { ok: false, reason: unsafe };
-  if (text.length > MAX_REPLY_CHARS) return { ok: false, reason: `too long: ${text.length} > ${MAX_REPLY_CHARS}` };
+  const limits = replyLimits(ctx.replyDetail);
+  if (text.length > limits.chars) return { ok: false, reason: `too long: ${text.length} > ${limits.chars}` };
   const questionMarks = (text.match(/\?/g) ?? []).length;
   if (questionMarks > 1) return { ok: false, reason: `more than one '?': ${questionMarks}` };
   // Guardrails B4: no web address or domain, code, braces, CONTEXT field name, talk of its prompt, its own instructions repeated, or
@@ -726,7 +753,7 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
     if (f.re.test(text)) return { ok: false, reason: `mentions ${f.what}` };
   }
   const sentences = splitSentences(text).length;
-  if (sentences > MAX_REPLY_SENTENCES) return { ok: false, reason: `too many sentences: ${sentences} > ${MAX_REPLY_SENTENCES}` };
+  if (sentences > limits.sentences) return { ok: false, reason: `too many sentences: ${sentences} > ${limits.sentences}` };
   if (SPELLED_NUMBER.test(text) || SPELLED_MONEY.test(text)) return { ok: false, reason: 'spelled-out number' };
   if (OTHER_DIGITS.test(text)) return { ok: false, reason: 'digits the guard cannot read' };
   for (const m of text.matchAll(/\d([\p{L}]+)/gu)) if (!GLUED_AFTER_OK.test(m[1])) return { ok: false, reason: `figure glued to letters: ${m[0]}` };
@@ -894,7 +921,22 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
 export function guardReply(reply: string, ctx: ChatContext): { ok: true; text: string } | { ok: false; reason: string } {
   const full = validateReply(reply, ctx);
   if (!full.ok) return full;
-  const short = shortenReply(full.text);
-  if (short === null) return { ok: false, reason: `too wordy: first sentence over ${MAX_REPLY_WORDS} words` };
+  const { words } = replyLimits(ctx.replyDetail);
+  const short = shortenReply(full.text, words);
+  if (short === null) return { ok: false, reason: `too wordy: first sentence over ${words} words` };
   return short === full.text ? full : validateReply(short, ctx);
+}
+
+/**
+ * A model reply's layout made tidy, never its words: Windows line ends, trailing spaces, three or more line breaks to one blank line,
+ * and a list marker of '-' or '*' to "• " (the one bullet every Stash message uses).
+ */
+export function tidyReply(reply: string): string {
+  return reply
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((l) => l.replace(/[ \t]+$/g, '').replace(/^\s*[-*]\s+(?=\S)/, '• '))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }

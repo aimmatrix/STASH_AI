@@ -9,7 +9,8 @@ import { signUp } from './support/signUp';
 import { handleInbound } from '../src/brain/router';
 import { advanceTo } from '../src/scheduler/scheduler';
 import { buildChatContext, refresh } from '../src/brain/context';
-import { guardReply, shortenReply, MAX_REPLY_WORDS } from '../src/brain/guard';
+import { guardReply, shortenReply } from '../src/brain/guard';
+import { REPLY_LIMITS } from '../src/brain/replyStyle';
 import { YES_NO_KINDS } from '../src/engine/answers';
 import type { ChatContext, Deps, OutboundMessage } from '../src/types';
 
@@ -74,23 +75,24 @@ describe('shortening keeps figures whole', () => {
   // (still over 40 words, so the cut to whole sentences still happens).
   const tail = ' That is plenty for a quiet one so enjoy it and do not worry about the rest of the week at all.';
   const longTail = tail.repeat(2);
+  // Quality push (17 Nov 2026): the 40-word cut is now the 'short' length (a person who asked for short replies); the default is longer.
   function ctx(allowed: string[]): ChatContext {
-    return { ...({} as ChatContext), allowedNumbers: allowed };
+    return { ...({} as ChatContext), allowedNumbers: allowed, replyDetail: 'short' };
   }
   it('a £ decimal and a ₦ decimal in a long reply are kept exactly', () => {
     const gbp = guardReply(`You have £493.85 this week.${longTail}`, ctx(['£493.85']));
     expect(gbp.ok && gbp.text).toBe('You have £493.85 this week. That is plenty for a quiet one so enjoy it and do not worry about the rest of the week at all.');
     const ngn = guardReply(`You have ₦1,250.50 left.${longTail}`, ctx(['₦1,250.50']));
     expect(ngn.ok && ngn.text.startsWith('You have ₦1,250.50 left. ')).toBe(true);
-    expect(ngn.ok && ngn.text.split(/\s+/).length).toBeLessThanOrEqual(MAX_REPLY_WORDS);
+    expect(ngn.ok && ngn.text.split(/\s+/).length).toBeLessThanOrEqual(REPLY_LIMITS.short.words);
   });
   it('shortenReply never splits inside a figure or after an abbreviation', () => {
     const t = `Your rent is £493.85 a month, e.g. the flat on St. James Road costs ₦1,250.50 a day.${tail.repeat(3)}`;
-    const out = shortenReply(t)!;
+    const out = shortenReply(t, REPLY_LIMITS.short.words)!;
     expect(out).toContain('£493.85');
     expect(out).toContain('₦1,250.50');
     expect(out.startsWith('Your rent is £493.85 a month, e.g. the flat on St. James Road costs ₦1,250.50 a day.')).toBe(true);
-    expect(shortenReply(`Try e.g. a coffee.${tail.repeat(3)}`)!.startsWith('Try e.g. a coffee. That is plenty')).toBe(true);
+    expect(shortenReply(`Try e.g. a coffee.${tail.repeat(3)}`, REPLY_LIMITS.short.words)!.startsWith('Try e.g. a coffee. That is plenty')).toBe(true);
   });
   it('a made-up figure is still rejected, before and after the cut', () => {
     expect(guardReply(`You have £493.85 this week.${longTail}`, ctx(['£493.80'])).ok).toBe(false);

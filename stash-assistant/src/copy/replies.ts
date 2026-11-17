@@ -3,7 +3,7 @@
 import type { DayState, Goal, IncomeStream, IsoDay, Obligation, Pence, Question, WeekPlan } from '../types';
 import { floorToPound, formatExact } from '../money';
 import { formatDayMonth } from '../clock';
-import { bold, billAmount, displayName, dueWhen, exampleMoney, money, moneyLeft, optionLines, singleQuestionMark } from './format';
+import { bold, billAmount, displayName, dueWhen, exampleMoney, listBlock, money, moneyLeft, optionLines, paragraphs, singleQuestionMark } from './format';
 
 const NEXT_WEEK = 'Next week starts fresh on Monday.';
 
@@ -63,7 +63,7 @@ export function upcomingBills(i: { bills: { label: string; amount: Pence; due: I
   const shown = bills.slice(0, 8);
   const lines = shown.map((b) => `${b.label} ${billAmount(b.amount)}, ${dueWhen(b.due, i.today, false)}`);
   if (bills.length > shown.length) lines.push(`and ${bills.length - shown.length} more`);
-  return `Coming out this week:\n${lines.join('\n')}\nAll already set aside.`;
+  return listBlock('Coming out this week:', lines, 'All already set aside.');
 }
 
 /** Just the acknowledgement: "Got it, £12 on lunch." (when a question follows in the same message). */
@@ -111,7 +111,7 @@ export function goalsList(i: { goals: Goal[] }): string {
   const shown = goals.slice(0, 5);
   const lines = shown.map(goalLine);
   if (goals.length > shown.length) lines.push(`and ${goals.length - shown.length} more`);
-  return `Your goals:\n${lines.join('\n')}`;
+  return listBlock('Your goals:', lines);
 }
 
 /**
@@ -198,18 +198,18 @@ export function pausedNotice(): string {
 /** No '?' anywhere: the quoted examples are plain phrases. */
 /** `extra`: hardening C10 (UX-9), one example line for each switched-on feature (brain/router.ts helpExtras), before the Sunday line. */
 export function help(extra: string[] = []): string {
-  return [
-    "Here's what you can text me:",
-    '"what can I spend today" for today\'s amount',
-    '"how am I doing" for your week so far',
-    '"what\'s coming out" for bills due this week',
-    '"how did you work that out" for the money in and the bills set aside',
-    `"I spent ${exampleMoney('lunch')} on lunch" to log cash`,
-    `"save ${exampleMoney('goal')} for a holiday by March" to start a goal`,
-    '"daily on" for a morning text, or "pause" to stop messages',
+  // Quality push (17 Nov 2026): a short intro line, then one thing per line with what to text (copy/format.ts listBlock).
+  return listBlock("I track your money and tell you what you can spend. Text me like a mate, e.g.", [
+    '"what can I spend today"',
+    '"how am I doing" for your week',
+    '"what\'s coming out" for bills',
+    '"how did you work that out"',
+    `"spent ${exampleMoney('lunch')} on lunch" to log cash`,
+    `"save ${exampleMoney('goal')} for a holiday by March"`,
+    '"remember that…", "keep it short", "more detail"',
+    '"daily on" for a morning text, "pause" to stop',
     ...extra,
-    'I send a recap of your week every Sunday.',
-  ].join('\n');
+  ], 'I send a recap of your week every Sunday.');
 }
 
 function cleanLabel(label: string): string {
@@ -221,20 +221,21 @@ export function explain(i: { plan: WeekPlan; incomes: IncomeStream[]; obligation
   const p = i.plan;
   const counted = i.incomes.filter((s) => s.counted).map((s) => cleanLabel(s.label));
   const from = counted.length > 0 ? ` (${counted.slice(0, 2).join(' and ')}${counted.length > 2 ? ' and more' : ''})` : '';
-  const lines: string[] = [`Here's how I got ${bold(money(p.budget))} for your week:`];
-  lines.push(`💼 Money in: about ${money(p.incomeWeekly)} a week${from}`);
-  lines.push(`🏠 Set aside for bills: ${money(p.obligationsWeekly)} a week`);
-  if (p.goalsWeekly > 0) lines.push(`🎯 Set aside for goals: ${money(p.goalsWeekly)} a week`);
-  lines.push(`🛟 Small cushion: ${money(p.buffer)}`);
+  // Quality push (17 Nov 2026): the heading, a blank line, the parts one per line, then any notes after a blank line.
+  const parts: string[] = [`💼 Money in: about ${money(p.incomeWeekly)} a week${from}`];
+  parts.push(`🏠 Set aside for bills: ${money(p.obligationsWeekly)} a week`);
+  if (p.goalsWeekly > 0) parts.push(`🎯 Set aside for goals: ${money(p.goalsWeekly)} a week`);
+  parts.push(`🛟 Small cushion: ${money(p.buffer)}`);
+  const notes: string[] = [];
   if (p.shortfall || p.budget <= 0) {
-    lines.push(`Your bills come to more than I can see coming in, so I've set your week at ${money(0)} for now.`);
+    notes.push(`Your bills come to more than I can see coming in, so I've set your week at ${money(0)} for now.`);
   }
   if (p.prorated) {
-    lines.push(`You joined part way through the week, so ${money(p.available)} is left of it.`);
+    notes.push(`You joined part way through the week, so ${money(p.available)} is left of it.`);
   }
   const first = p.notCounted[0];
-  if (first) lines.push(`I haven't counted the ${money(first.amount)} from ${first.label} yet.`);
-  return lines.join('\n');
+  if (first) notes.push(`I haven't counted the ${money(first.amount)} from ${first.label} yet.`);
+  return paragraphs(`Here's how I got ${bold(money(p.budget))} for your week:`, parts.join('\n'), notes.join('\n'));
 }
 
 export function smalltalk(i: { name: string }): string {

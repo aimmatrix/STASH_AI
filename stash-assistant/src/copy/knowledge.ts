@@ -4,6 +4,7 @@ import type { ForgetAllScope, KnowledgeFind } from '../brain/knowledge';
 import { LOYALTY_NAME } from '../brain/knowledge';
 import { shopLabel } from '../prices/book';
 import { LIMITS } from './format';
+import { rememberedList } from './memory';
 
 const COUNT_WORD: Record<string, string> = { two: 'two', three: 'three', four: 'four', five: 'five', six: 'six' };
 
@@ -33,26 +34,13 @@ export function knowledgeForgotten(o: { removed: number; namedPayee: boolean; pa
   return o.removed > 0 || o.payeeRemoved ? `Done, forgotten.` : `I don't have that saved.`;
 }
 
-const ENDING = ` To remove one, say forget and what it is.`;
-
 /**
- * "what do you remember", with knowledge on: plans and facts first (as before), then what Stash knows, then the payee line. Always
- * inside the 600-character reply limit: items that do not fit are left off and the line says how many more there are.
+ * "what do you remember", with knowledge on: plans, facts and notes first (as before), then what Stash knows, then the payee line, as
+ * one list (copy/memory.ts rememberedList: the shared layout), with how they like replies as a second list. Always inside the
+ * 600-character reply limit: items that do not fit are left off and it says how many more there are.
  */
-export function rememberedAll(parts: string[]): string {
-  if (parts.length === 0) return `Nothing yet. I only keep things that help with your money, like plans coming up.`;
-  const limit = LIMITS.default;
-  const shown: string[] = [];
-  for (let i = 0; i < parts.length; i += 1) {
-    const next = [...shown, parts[i]];
-    const left = parts.length - next.length;
-    const more = left > 0 ? ` (and ${left} more)` : '';
-    const text = `I know: ${next.join(' · ')}${more}.${ENDING}`;
-    if (text.length > limit) break;
-    shown.push(parts[i]);
-  }
-  const left = parts.length - shown.length;
-  return `I know: ${shown.join(' · ')}${left > 0 ? ` (and ${left} more)` : ''}.${ENDING}`;
+export function rememberedAll(parts: string[], style: string[] = []): string {
+  return rememberedList(parts, style);
 }
 
 /**

@@ -1,0 +1,60 @@
+// Copy for "how to answer me" (brain/replyStyle.ts) and for notes ("remember that …", brain/memory.ts captureNote). Short on purpose:
+// one line that says what changed and, the first time, how to change it back. No emoji (they may just have asked for none).
+import type { StyleChange, StyleRefusal } from '../brain/replyStyle';
+import type { NoteRefusal } from '../brain/memory';
+
+const BACK_TO_NORMAL = 'Say "normal replies" any time to change it back.';
+const UNDO_ALL = 'Say "forget how I like replies" any time to undo it.';
+
+/** What one change says. */
+export function styleSaved(change: StyleChange): string {
+  if (change.resetAll) return `Done, I've forgotten how you like replies. Back to my usual way.`;
+  const lines: string[] = [];
+  const s = change.set;
+  if (s.detail === 'detailed') lines.push(`I'll go into more detail from now on.`);
+  if (s.detail === 'short') lines.push(`Short answers from now on.`);
+  if (change.clear.includes('detail')) lines.push(`Back to normal replies.`);
+  if (s.emoji === false) lines.push(`No more emojis.`);
+  if (change.clear.includes('emoji')) lines.push(`Emojis are back.`);
+  if (s.callMe) lines.push(`Sure, I'll call you ${s.callMe}.`);
+  if (change.clear.includes('callMe')) lines.push(`OK, I'll use your own name again.`);
+  if (s.pence) lines.push(`I'll show the pence where I have them.`);
+  if (change.clear.includes('pence')) lines.push(`Round figures again.`);
+  if (s.bullets) lines.push(`I'll put lists as bullet points.`);
+  if (change.clear.includes('bullets')) lines.push(`No more bullet points.`);
+  if (s.tone === 'casual') lines.push(`Sure, I'll keep it casual, like a mate.`);
+  if (s.tone === 'blunt') lines.push(`Got it, straight to it, no sugar-coating.`);
+  if (change.clear.includes('tone')) lines.push(`Back to my usual tone.`);
+  if (s.simple) lines.push(`I'll keep things simple and plain.`);
+  if (change.note) lines.push(`Got it, I'll keep that in mind when I reply.`);
+  // How to undo it: only after something was set (a "back to normal" needs no way back).
+  const tail = s.detail ? BACK_TO_NORMAL : Object.keys(s).length > 0 || change.note ? UNDO_ALL : '';
+  return [lines.join(' '), tail].filter(Boolean).join(' ');
+}
+
+/** The one line after a detailed (or shorter) re-answer of their last question: it stays this way, and how to change it. */
+export function styleKept(detail: 'short' | 'detailed'): string {
+  return detail === 'detailed'
+    ? `I'll keep going into detail like this. Say "shorter replies" to change it back.`
+    : `I'll keep it short like this. Say "normal replies" to change it back.`;
+}
+
+export function styleRefused(why: StyleRefusal): string {
+  if (why === 'name_unusable') return `I can't use that as a name, sorry. Try just a first name, like "call me Sam".`;
+  if (why === 'note_too_long') return `That's a bit long for me to keep. Can you say it in a few words?`;
+  if (why === 'note_not_style') return `I can change how I reply: shorter, more detail, no emojis, or what to call you. That one I can't keep, sorry.`;
+  return `I can't keep that one, sorry.`;
+}
+
+/** "remember that …" kept. */
+export function noteSaved(label: string): string {
+  return `Got it, I'll remember: "${label}". Say "what do you remember" to see everything I keep.`;
+}
+
+export function noteRefused(why: NoteRefusal): string {
+  if (why === 'details') return `I won't keep bank or card details in a note, to keep them safe.`;
+  if (why === 'special') return `I'd rather not keep notes about health, religion or other personal things like that. Anything about your money is fine.`;
+  if (why === 'too_long') return `That's a bit long for me to keep. Can you say it in a few words?`;
+  if (why === 'full') return `I'm keeping 10 notes already. Say forget and one of them to make room.`;
+  return `I can't keep that one, sorry.`;
+}

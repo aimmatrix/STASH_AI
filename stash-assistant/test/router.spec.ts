@@ -65,7 +65,7 @@ describe('inbound plumbing', () => {
     const { say } = await setup();
     expect(texts(await say('how am I doing'))).toContain('£0 of £230 spent');
     expect(texts(await say("what's coming out"))).toContain('Coming out this week');
-    expect(texts(await say('help'))).toContain('what you can text me');
+    expect(texts(await say('help'))).toContain('what you can spend. Text me like a mate'); // (quality push: the help reply rewritten)
     expect(texts(await say('why'))).toContain('how I got');
     expect(texts(await say('hi'))).toContain('Hi Sam');
     expect(texts(await say('thanks'))).toContain('Any time');
