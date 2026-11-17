@@ -60,7 +60,7 @@ function compact<T extends Record<string, unknown>>(o: T): Partial<T> {
 /** Every value in the record that must never be in the file: tokens, credentials, passkey data, ids, hashes, sealed and held texts. */
 export function secretsOf(state: UserState): string[] {
   const out: (string | undefined)[] = [
-    state.profile.userId, state.profile.payToken,
+    state.profile.userId, state.profile.payToken, state.profile.billingToken,
     state.profile.subscription?.customerId, state.profile.subscription?.subscriptionId, state.profile.subscription?.lastInvoiceId,
     ...(state.profile.subscription?.paymentIds ?? []), ...(state.profile.endedSubscriptionIds ?? []),
     state.onboarding?.linkToken, ...Object.values(state.onboarding?.linkMeta ?? {}),

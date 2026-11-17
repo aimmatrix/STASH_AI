@@ -626,7 +626,8 @@ function billingPart(c: Ctx): Part | null {
   const { profile } = c.state;
   const template = tpl.billingTemplate({
     kind: b.kind, refunded: accessOf(profile, c.at).how === 'refunded', restartAllowed: restartAllowed(profile.subscription),
-    price: priceForUser(profile)?.line ?? null, payToken: profile.payToken,
+    // D1 (SRV-1): the past-due button opens the portal, so it carries the billing token billingDue just made, never the pay token.
+    price: priceForUser(profile)?.line ?? null, payToken: b.kind === 'past_due' ? profile.billingToken : profile.payToken,
   });
   return { kind: 'billing', lead: b.text, template, done: b.done };
 }

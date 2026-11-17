@@ -276,6 +276,12 @@ export interface Profile {
   payToken?: string;
   /** When payToken was made. The page refuses a token older than PAY_TOKEN_TTL_MS (brain/identity.ts); with no time it counts as expired. */
   payTokenAt?: IsoTime;
+  /**
+   * Hardening D1 (SRV-1): the billing-portal link's own token (/billing/<token>). A new one each time a billing link is made, good for
+   * BILLING_TOKEN_TTL_MS and used once (the page removes it before Stripe is asked). The pay token never opens the portal.
+   */
+  billingToken?: string;
+  billingTokenAt?: IsoTime;
 }
 
 /** The statuses Stripe gives a subscription (the ones we place; any other word is left alone and logged). */

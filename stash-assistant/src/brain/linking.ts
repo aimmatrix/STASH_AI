@@ -30,7 +30,7 @@ import { track } from '../analytics';
 import { revokeLinked, stillThere } from './stop';
 import { bankRequiredRelinkText, reapproving } from './bankRequired';
 import {
-  LINK_TTL_MS, PAY_TOKEN_MIN_LIFE_MS, PAY_TOKEN_TTL_MS, RELINK_MIN_LIFE_MS, RELINK_TTL_MS, cleanToken, newToken, tokenLive, tokenNeedsRenewal,
+  BILLING_TOKEN_TTL_MS, LINK_TTL_MS, PAY_TOKEN_MIN_LIFE_MS, PAY_TOKEN_TTL_MS, RELINK_MIN_LIFE_MS, RELINK_TTL_MS, cleanToken, newToken, tokenLive, tokenNeedsRenewal,
 } from './identity';
 import { amountOf, cleanGoalName, normaliseText, parseRules } from './rules';
 import { homeQuestionFor } from './homeTurn';
@@ -58,11 +58,24 @@ export function payUrl(deps: Deps, state: UserState): string {
 }
 
 /**
- * The link in a billing text that has to outlive Stripe's own short-lived portal link (task 5.2): /billing/<token> opens a fresh portal
- * session when it is tapped (server/linkRoutes.ts). It carries the same token as the pay link, with the same renewal.
+ * The link in a billing text (task 5.2): /billing/<token> opens a fresh Stripe portal session when it is tapped (server/linkRoutes.ts).
+ * Hardening D1 (SRV-1): it has its own token, never the pay token: a new one each time this is called (the older link stops working),
+ * good for BILLING_TOKEN_TTL_MS and used once. After that the page says to text BILLING, which answers with a portal link of its own.
  */
 export function billingUrl(deps: Deps, state: UserState): string {
-  return `${base(deps)}/billing/${liveToken(deps, state)}`;
+  const p = state.profile;
+  p.billingToken = newToken();
+  p.billingTokenAt = deps.clock.now().toISOString();
+  if (deps.store.get(p.userId) === state) deps.store.put(state);
+  return `${base(deps)}/billing/${p.billingToken}`;
+}
+
+/** Hardening D1 (SRV-1): the user whose billing-portal link this is: an exact match on a billing token made in the last BILLING_TOKEN_TTL_MS. */
+export function findByBillingToken(deps: Deps, token: string): UserState | undefined {
+  const t = cleanToken(token);
+  if (!t) return undefined;
+  const now = deps.clock.now();
+  return deps.store.list().find((u) => u.profile.billingToken === t && tokenLive(u.profile.billingTokenAt, BILLING_TOKEN_TTL_MS, now));
 }
 
 function liveToken(deps: Deps, state: UserState): string {

@@ -16,7 +16,7 @@ import { demoChoices, providerForCountry } from '../bank';
 import { describeFailure, LinkError } from '../bank/types';
 import { COUNTRIES, countryFor, timeZoneFor } from '../bank/countries';
 import { errorName } from '../log';
-import { bankByRelinkToken, completeLink, failLink, findByAddToken, findByLinkToken, findByPayToken, findByRelinkToken } from '../brain/linking';
+import { bankByRelinkToken, completeLink, failLink, findByAddToken, findByBillingToken, findByLinkToken, findByPayToken, findByRelinkToken } from '../brain/linking';
 import { MAX_BANKS, banksOf, multiBankOn } from '../bank/banks';
 import { cleanToken, newToken } from '../brain/identity';
 import { completeRelink, landBank } from '../bank/sync';
@@ -455,11 +455,16 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
   const billing = payments;
   app.get('/billing/back', { onRequest: limited }, async (_req, reply) => page(reply, 200, 'Done', '<h1>All done</h1><p>Head back to your chat with Stash.</p>'));
   app.get<{ Params: { token: string } }>('/billing/:token', { onRequest: limited }, async (req, reply) => {
-    const state = findByPayToken(deps, req.params.token);
+    // Hardening D1 (SRV-1): only a billing token opens the portal (never the pay token), and only once: it is removed before Stripe is
+    // asked, so a forwarded or copied link is dead after the first tap and after BILLING_TOKEN_TTL_MS.
+    const state = findByBillingToken(deps, req.params.token);
     if (!state) {
       securityCounters().deadToken(req.ip); // S5.4: a count, never the token or address
       return page(reply, 404, 'Not found', "<h1>This link has expired</h1><p>Text BILLING to Stash and I'll send you a new one.</p>");
     }
+    delete state.profile.billingToken;
+    delete state.profile.billingTokenAt;
+    deps.store.put(state);
     const customerId = state.profile.subscription?.customerId;
     if (!customerId) return page(reply, 404, 'Nothing to manage', "<h1>There's nothing to manage yet</h1><p>You haven't subscribed to Stash.</p>");
     if (!billing) return page(reply, 503, 'Billing', "<h1>Billing isn't switched on in this test build</h1>");
@@ -467,7 +472,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
       return reply.redirect(await billing.portalUrl(customerId), 303);
     } catch (err) {
       log(`stripe portal failed: ${errorName(err)}${stripeWhy(err)}`);
-      return page(reply, 502, 'Try again', `<h1>That didn't open</h1><p>Try again in a minute.</p><a class="btn" href="/billing/${esc(req.params.token)}">Try again</a>`);
+      return page(reply, 502, 'Try again', "<h1>That didn't open</h1><p>Text BILLING to Stash and I'll send you a new link.</p>");
     }
   });
 

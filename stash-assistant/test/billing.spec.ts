@@ -24,7 +24,7 @@ import { signUp } from './support/signUp';
 import { handleInbound } from '../src/brain/router';
 import { tickAll } from '../src/scheduler/scheduler';
 import { onboardUser } from '../src/brain/onboard';
-import { findPayer, payUrl } from '../src/brain/linking';
+import { billingUrl, findPayer, payUrl } from '../src/brain/linking';
 import { markPaid, trialPhase } from '../src/brain/trial';
 import { newToken } from '../src/brain/identity';
 import { buildServer, type AppHandlers } from '../src/server/routes';
@@ -947,7 +947,9 @@ describe('4. access through the scheduler', () => {
     const evening = await w.tick('2026-11-10T18:00:00Z');
     expect(failedNote(w)).toHaveLength(1);
     const note = failedNote(w)[0];
-    expect(note.text).toContain(`${BASE}/billing/${w.token()}`);
+    // D1 (SRV-1): the billing link carries its own token, never the pay token.
+    expect(note.text).toContain(`${BASE}/billing/${w.state().profile.billingToken}`);
+    expect(note.text).not.toContain(w.token());
     expect(note.text).not.toContain('/pay/');
     expect(evening.filter((m) => m.text.includes("didn't go through"))).toHaveLength(1);
     expect(w.phase()).toBe('paid');
@@ -1202,6 +1204,7 @@ describe('5. CANCEL and BILLING', () => {
     await w.tick('2026-11-10T09:00:00Z');
     await w.tick('2026-11-10T18:00:00Z');
     const link = /\/billing\/[^\s]+/.exec(failedNote(w)[0].text)![0];
+    w.at('2026-11-10T09:05:00Z'); // D1: tapped soon after the 09:00 note (the link lives 15 minutes)
     const app = fastify();
     await app.register(formbody);
     registerLinkRoutes(app, {
@@ -1214,6 +1217,38 @@ describe('5. CANCEL and BILLING', () => {
     expect(w.stripe.portalCalls()).toHaveLength(1);
     expect((await app.inject({ method: 'GET', url: '/billing/not-a-real-token' })).statusCode).toBe(404);
     expect((await app.inject({ method: 'GET', url: '/billing/back' })).statusCode).toBe(200);
+  });
+
+  // Hardening D1 (SRV-1): the portal link is its own short-lived, single-use key; the pay token never opens it.
+  it('D1: the billing link works once, the pay token never opens the portal, and a billing link dies after 15 minutes', async () => {
+    const w = await world();
+    const { post } = await paid(w);
+    await post(ev('invoice.payment_failed', invoice({ id: 'in_5' }), unix('2026-11-10T10:00:00Z')));
+    await w.tick('2026-11-10T09:00:00Z');
+    await w.tick('2026-11-10T18:00:00Z');
+    const link = /\/billing\/[^\s]+/.exec(failedNote(w)[0].text)![0];
+    w.at('2026-11-10T09:05:00Z'); // D1: tapped soon after the 09:00 note (the link lives 15 minutes)
+    const app = fastify();
+    await app.register(formbody);
+    registerLinkRoutes(app, {
+      deps: w.deps, providers: createProviders({}, globalThis.fetch as typeof fetch, () => w.deps.clock.now()), env: { STRIPE_SECRET_KEY: 'sk_test_x' },
+      baseUrl: BASE, onBackground: () => {}, stripeFetch: w.stripe.f, log: (l) => { w.logs.push(l); },
+    });
+    // The pay token, live for 14 days, is refused on /billing.
+    expect((await app.inject({ method: 'GET', url: `/billing/${w.token()}` })).statusCode).toBe(404);
+    expect(w.stripe.portalCalls()).toHaveLength(0);
+    // First tap opens the portal; the same URL a second time is dead.
+    expect((await app.inject({ method: 'GET', url: link })).statusCode).toBe(303);
+    const again = await app.inject({ method: 'GET', url: link });
+    expect(again.statusCode).toBe(404);
+    expect(again.body).toContain('Text BILLING');
+    expect(w.stripe.portalCalls()).toHaveLength(1);
+    // A fresh billing link not opened within 15 minutes is dead too.
+    const fresh = billingUrl(w.deps, w.state()).slice(BASE.length);
+    w.at('2026-11-10T09:21:00Z');
+    expect((await app.inject({ method: 'GET', url: fresh })).statusCode).toBe(404);
+    expect(w.stripe.portalCalls()).toHaveLength(1);
+    await app.close();
   });
 });
 

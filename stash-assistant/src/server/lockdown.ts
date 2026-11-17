@@ -63,6 +63,7 @@ function tokensOf(state: UserState): TokenCounts {
   if (state.addBank) t.addBank += 1;
   for (const b of banksOf(state)) if (b.relinkToken) t.relink += 1;
   if (state.profile.payToken) t.pay += 1;
+  if (state.profile.billingToken) t.pay += 1; // D1: the billing link's own token counts with the pay link's
   t.split += (state.splits ?? []).filter((s) => !!s.token).length;
   t.verify += (state.verifyLinks ?? []).length;
   return t;
@@ -107,6 +108,8 @@ export function endTokens(state: UserState): void {
   }
   delete state.profile.payToken;
   delete state.profile.payTokenAt;
+  delete state.profile.billingToken;
+  delete state.profile.billingTokenAt;
   for (const s of state.splits ?? []) if (s.token) s.token = newToken();
   delete state.verifyLinks;
   if (state.passkey?.challenge) delete state.passkey.challenge;
