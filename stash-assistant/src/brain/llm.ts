@@ -5,6 +5,7 @@ import { featureOn, providerAllowed, providerGuardOn } from '../features';
 import { safeEcho, structuredLine } from '../log';
 import type { CategoriseItem, ChatContext, IntentResult, LlmClient, VisionImage } from '../types';
 import { DEFAULT_CLAUDE_MODEL, createClaudeClient } from './claude';
+import { breakerLlm } from './llmUsage';
 import { DEFAULT_MODEL, createGeminiClient } from './gemini';
 import { DEFAULT_OPENAI_MODEL, createOpenAiClient } from './openai';
 
@@ -152,8 +153,10 @@ export function createLlm(env: Env, fetchImpl?: typeof fetch, warn: (line: strin
     // The value is echoed only as plain names (src/log.ts safeEcho): a key pasted into this variable by mistake must never reach a log.
     warn(`LLM_PROVIDERS="${safeEcho(raw)}" has no valid provider name (use claude, openai, gemini, xai, comma separated); using the default: one provider, OpenAI first.`);
   }
+  // Hardening D8 (OPS-10): each provider has its own breaker (brain/llmUsage.ts breakerLlm), so an outage costs one minute on the next
+  // provider or the rules instead of a full timeout on every message.
   const clients = configuredProviders(env)
-    .map((p) => build(p, env, fetchImpl))
+    .map((p) => { const c = build(p, env, fetchImpl); return c ? breakerLlm(c, { name: p, log: warn }) : null; })
     .filter((c): c is LlmClient => c !== null);
   const unconfirmed = unconfirmedProviders(env);
   if (unconfirmed.length > 0) {

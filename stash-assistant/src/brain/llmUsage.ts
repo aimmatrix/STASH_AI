@@ -50,3 +50,50 @@ export function loggedLlm(llm: LlmClient, userId: string, log: ((line: string) =
     }
   });
 }
+
+// ---- hardening D8 (OPS-10): a breaker per model provider -----------------------------------------------------------------------------
+/** After this many failures in a row (no answer, or a throw), a provider is skipped... */
+export const BREAKER_FAILURES = 5;
+/** ...for this long. Then one call is let through as a test: an answer closes the breaker, a failure opens it again. */
+export const BREAKER_OPEN_MS = 60_000;
+
+/**
+ * Hardening D8 (OPS-10): during a provider outage every call waited the provider's full timeout (8 to 25 s) before the rules answered,
+ * every time. With the breaker, after BREAKER_FAILURES failures in a row the provider is skipped at once for BREAKER_OPEN_MS (the next
+ * provider in LLM_PROVIDERS answers, or the rules), then a single call tests it again. A skipped call answers null, as a failed one did,
+ * and is counted (modelBreakerSkips). The provider's clients answer null for any failure, so a run of real "nothing useful" answers counts
+ * too; five in a row from a healthy provider is rare, and the cost is one minute on the rules.
+ */
+export function breakerLlm(llm: LlmClient, o: { name?: string; failures?: number; openMs?: number; now?: () => number; log?: (line: string) => void } = {}): LlmClient {
+  const limit = o.failures ?? BREAKER_FAILURES;
+  const openMs = o.openMs ?? BREAKER_OPEN_MS;
+  const now = o.now ?? Date.now;
+  let failures = 0;
+  let openUntil = 0;
+  let probing = false;
+  return wrapLlm(llm, async (_kind, call) => {
+    const t = now();
+    const open = failures >= limit;
+    if (open && (t < openUntil || probing)) { countOp('modelBreakerSkips'); return null; }
+    const probe = open;
+    if (probe) probing = true;
+    let ok = false;
+    try {
+      const out = await call();
+      ok = out !== null;
+      return out;
+    } finally {
+      if (probe) probing = false;
+      if (ok) {
+        if (failures >= limit) o.log?.(`model ${o.name ?? 'provider'}: answering again, breaker closed`);
+        failures = 0;
+      } else {
+        failures += 1;
+        if (failures >= limit) {
+          if (failures === limit || probe) o.log?.(`model ${o.name ?? 'provider'}: ${limit} failures in a row, skipped for ${Math.round(openMs / 1000)} s`);
+          openUntil = now() + openMs;
+        }
+      }
+    }
+  });
+}
