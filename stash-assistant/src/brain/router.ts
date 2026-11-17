@@ -102,6 +102,7 @@ import * as modelRead from '../copy/modelRead';
 import { adviceReason, guardReply, unsafeReason } from './guard';
 import { deflection, offMoney } from './deflect';
 import { MONEY_ONLY } from '../copy/openChat';
+import { moneyish } from './deflect';
 import { errorName, maskUserId } from '../log';
 import { MODEL_CAP, TURN_FAILED } from '../copy/turn';
 import { MODEL_MESSAGE_MAX_CHARS, SPLIT_TURNS, SPLIT_WINDOW_MS, capInboundText, cleanModelText, looksLikePromptAttack, looksLikeSplitAttack, noteScreenedText } from './promptGuard';
@@ -1345,6 +1346,21 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
   if (first.notSpend) return say(c, 'reply', copy.notASpend(first.notSpend.kind, { amount: first.notSpend.amount }));
   }
 
+  // Hardening round 3 (rig T1 SPEND-8): "lunch 12" (a thing bought day to day and a bare figure, nothing else) is asked about, never
+  // logged on a guess and never lost: "Log £12 on lunch? Reply yes or no."
+  if (rr.intent.type === 'unknown' || rr.confidence < ACT_ABOVE) {
+    // (Only the thing then the figure, and the thing is nothing but an everyday buy: "3 pints" is a count, "lunch yesterday 8.99" is a day.)
+    const short = /^([a-z][a-z ]{1,24}?) (\d{1,4}(?:\.\d{1,2})?)$/.exec(normaliseText(raw).replace(/[.!]+$/, '').trim());
+    const label = short?.[1];
+    const figure = short?.[2];
+    if (label && figure && EVERYDAY_BUY.test(label) && label.replace(new RegExp(EVERYDAY_BUY.source, 'g'), '').trim() === '' && Number(figure) > 0) {
+      const amount = Math.round(Number(figure) * 100);
+      if (await askBeforeSaving(c, raw, { type: 'log_spend', amount, label, category: guessCategory(label) as Category })) return;
+    }
+  }
+  // Hardening round 3 (rig T5 EDGE-26): "Bill paid me" with no amount, and no split or IOU for Bill: how much is asked; nothing saved.
+  { const who = /^([A-Z][a-z'-]{1,20}) (?:paid|sent|gave|transferred|repaid) me(?: back)?$/.exec(raw.trim().replace(/[.!]+$/, '')); if (who && !/^(?:I|It|He|She|They|We|You|Someone|Somebody|Mum|Dad)$/.test(who[1])) return say(c, 'reply', notSpendCopy.paidHowMuch(who[1])); }
+
   // A shopping request must never be interpreted as money already spent, even
   // when search is temporarily disabled or no search key has been configured.
   if (!findOn() && readFindSentence(raw, { names: [], state })) {
@@ -1511,6 +1527,9 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot): Promise<boolean>
     else deps.log?.(`${at} ${c.userId} ${verdict.reason} :: ${reply}`);
     // Hardening A5: a link, a phone number, a claim that something was done, or content that is not money is never asked again: the
     // person gets the one fixed line (never a status they did not ask for).
+    // Hardening round 3: a text about money ("lunch 12", "Bill paid me", "stop the reminders") never gets the off-money line because a
+    // model's reply to it was refused: the router's own reply goes instead.
+    if (unsafeReason(verdict.reason) && !adviceReason(verdict.reason) && moneyish(raw)) return false;
     if (unsafeReason(verdict.reason)) { await say(c, 'reply', adviceReason(verdict.reason) ? copy.cantAdvise() : MONEY_ONLY); return true; }
   }
   return false;

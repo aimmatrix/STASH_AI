@@ -908,6 +908,9 @@ const LISTED_BARE = /(?:\b(?:and|plus|then|also)\s+(?:another\s+)?|(?<=[a-z] ))(
 function readAmount(t: string, parts: number[] = []): Reading | null {
   // U1: an amount we cannot read whole. Nothing else in the sentence is read either: a part of it would be a smaller figure than written.
   if (hasUnclearMoney(t)) return { pence: 0, signed: false, at: 0, end: 0, unclear: true };
+  // Hardening round 3 (rig T5 EDGE-18): "spent 12.505" (three places after the point) and "spent 2,50" (a comma used as the point) are
+  // figures that cannot be read whole: never £12.50 or £250, and never an off-money line.
+  if (/(?<![\d.,])\d+\.\d{3,}(?![\d])|(?<![\d.,])\d{1,3},\d{1,2}(?![\d,])/.test(t)) return { pence: 0, signed: false, at: 0, end: 0, unclear: true };
   // Every amount, left to right: a money mention, or a bare number straight after a doing word ('spent 20', 'bought 4').
   const mentions = moneyMentions(t);
   const amounts: Amount[] = mentions.map((x) => ({ pence: x.pence, index: x.index, end: x.end, signed: x.currency !== undefined, unsigned: x.currency === undefined, afterDoing: false }));

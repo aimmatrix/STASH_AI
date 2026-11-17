@@ -69,3 +69,12 @@ export function deflection(raw: string): string | null {
 export function offMoney(raw: string): string | null {
   return OFF_MONEY.test(normaliseText(raw)) ? MONEY_ONLY : null;
 }
+
+/**
+ * Hardening round 3 (rig R2 T1 SPEND-8/9, T4 LEAVE-T5, T5 EDGE-18/26): a text with an amount, a money word or a feature word is about
+ * money, whatever a model made of it: it never gets the "I only help with money" line.
+ */
+const MONEYISH = /\d|[£$€₦]|\b(?:money|cash|spent|spend|spending|paid|pay|pays|paying|bought|buy|cost|costs|owe|owes|owed|lent|split|budget|budgets|goal|goals|save|saving|savings|remind|reminder|reminders|daily|bank|banks|bill|bills|rent|salary|wages|income|week|weekly|left|afford|lunch|dinner|coffee|food|groceries|subscription|subscriptions|quid|pounds?|fiver|tenner|grand)\b/i;
+export function moneyish(raw: string): boolean {
+  return MONEYISH.test(normaliseText(raw));
+}

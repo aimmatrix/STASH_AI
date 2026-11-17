@@ -14,6 +14,9 @@ export const splitOff = (amount: Pence, what: string): string =>
 export const whoPaid = (name: string, amount: Pence): string =>
   `Did ${name} pay you back ${formatExact(amount)}? Say "${name} paid me back ${formatExact(amount)}". If you spent it, say "spent ${formatExact(amount)} on…".`;
 
+/** Hardening round 3 (rig T5 EDGE-26): "Bill paid me" with no amount and nothing Bill owes. Nothing saved. */
+export const paidHowMuch = (name: string): string => `How much did ${name} pay you? Say "${name} paid me back £10".`;
+
 /** Hardening C1 (rig T5): "spent -£5 on lunch". Nothing logged. */
 export const NEGATIVE = "I can't log a negative amount. If you got money back, say \"got £5 back from Tesco\".";
 

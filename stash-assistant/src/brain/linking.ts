@@ -346,7 +346,8 @@ export async function linkingReply(deps: Deps, state: UserState, raw: string, no
 export async function reminderToggle(state: UserState, raw: string, say: Say): Promise<boolean> {
   const norm = normaliseText(raw);
   const on = /^(?:(?:sub(?:scription)?s? )?reminders? on|remind me|turn (?:on )?reminders(?: on)?)$/.test(norm);
-  const off = /^(?:(?:sub(?:scription)?s? )?reminders? off|stop reminders|no more reminders|turn (?:off )?reminders(?: off)?)$/.test(norm);
+  // Hardening round 3 (rig T4 LEAVE-T5): "stop the reminders", "turn off my reminders", "no more reminders please" too.
+  const off = /^(?:please )?(?:(?:sub(?:scription)?s? )?reminders? off|(?:stop|cancel|end|disable|turn off|switch off|mute) (?:the |my |all |all the |all my |these |those |your )?(?:sub(?:scription)? )?reminders?(?: off)?|no more (?:sub(?:scription)? )?reminders?|turn (?:the |my )?reminders off|(?:stop|quit) (?:sending|texting) (?:me )?(?:the |my )?reminders?)(?: please| pls| thanks)?$/.test(norm);
   if (!on && !off) return false;
   state.flags.subReminders = on;
   await say('reply', on ? lc.remindersOn() : lc.remindersOff());
