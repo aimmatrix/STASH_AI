@@ -1648,7 +1648,13 @@ export function findPhrase(raw: string): string | null {
     if (!m) continue;
     if (/^i (?:want|need|would like) to buy\b/i.test(t) && /\b(?:not yet|later|don'?t search|do not search|never mind)\b/i.test(t)) return null;
     // A stated purchase budget is a search ceiling, never a logged expense.
-    const rest = m[1].trim().replace(/^((?:a|an|the)\s+)?([£₦$€]\d+(?:,\d{3})*(?:\.\d{1,2})?)\s+(.+)$/i, '$1$3 up to $2');
+    let rest = m[1].trim().replace(/^((?:a|an|the)\s+)?([£₦$€]\d+(?:,\d{3})*(?:\.\d{1,2})?)\s+(.+)$/i, '$1$3 up to $2');
+    // Live test, 17 Nov 2026: "buy my mom a handbag £30" got "I couldn't read that limit". One bare amount at the end, with no limit
+    // word before it, is the budget: "handbag up to £30". Anything else (two amounts, "£30-ish") is left to the limit reader.
+    const tail = /^(.*\p{L}.*?)[\s,:-]+([£₦$€]\d+(?:,\d{3})*(?:\.\d{1,2})?)$/u.exec(rest);
+    if (tail && !/[£₦$€]\s?\d|\b(?:under|below|less than|up to|upto|max|maximum|for|around|about|roughly|from|over|above|than|between|to|and|of|is|within|budget|at|most|cost|costs|costing|priced|price)\s*$/i.test(tail[1])) {
+      rest = `${tail[1]} up to ${tail[2]}`;
+    }
     if (!rest) return null;
     const owner = OWNER_WORD.exec(rest);
     // "find my card" names the person's own thing, not one to buy. FAIL-SAFE: only a person word after it keeps it a find.

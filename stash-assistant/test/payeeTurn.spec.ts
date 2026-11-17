@@ -760,7 +760,7 @@ describe('hardening C17 (rig T2 PAYEE-5): pay-back details typed in chat are che
   it('"12-34 1234567" with no question open: refused with a reason (the parse names the account number first), nothing saved, no model', async () => {
     const llm = new FakeLlm({ classify: null });
     const w = await world({ llm });
-    expect(texts(await w.say('12-34 1234567'))).toEqual(["That account number doesn't look right. It's 8 digits."]);
+    expect(texts(await w.say('12-34 1234567'))).toEqual(["That account number doesn't look right. UK account numbers are 8 digits. Can you check it?"]);
     expect(w.s().payee).toBeUndefined();
     expect(llm.classifyCalls).toHaveLength(0);
     expect(w.s().inbox.at(-1)?.text).not.toContain('1234567');
@@ -768,8 +768,8 @@ describe('hardening C17 (rig T2 PAYEE-5): pay-back details typed in chat are che
 
   it('a six-digit sort code with a 7-digit account: refused (account number)', async () => {
     const w = await world();
-    expect(texts(await w.say('12-34-56 1234567'))).toEqual(["That account number doesn't look right. It's 8 digits."]);
-    expect(texts(await w.say('12-34 12345678'))).toEqual(["That sort code doesn't look right. It's 6 digits, like 12-34-56."]);
+    expect(texts(await w.say('12-34-56 1234567'))).toEqual(["That account number doesn't look right. UK account numbers are 8 digits. Can you check it?"]);
+    expect(texts(await w.say('12-34 12345678'))).toEqual(["That sort code doesn't look right. UK sort codes are 6 digits, like 12-34-56. Can you check it?"]);
     expect(w.s().payee).toBeUndefined();
   });
 

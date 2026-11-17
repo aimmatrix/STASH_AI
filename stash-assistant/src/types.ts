@@ -1525,6 +1525,12 @@ export interface UserState {
    * phone"." The very next message only: a plain yes, or just an amount, starts that goal (the goal flow then asks what it still needs).
    */
   wishAsk?: { item: string; amount?: Pence; at: IsoTime };
+  /**
+   * Live test, 17 Nov 2026: the last find's item words (names and amounts taken out), so "my limit is £80" or "under £50" right after
+   * it searches that item again with the new limit. `askedLimit`: Stash asked for the limit ("I couldn't read that limit"), so a bare
+   * "£80" is the answer too. Read for FIND_FOLLOW_MS only (brain/findTurn.ts).
+   */
+  findFollow?: { phrase: string; at: IsoTime; askedLimit?: boolean };
   splitAsk?: { totalMinor?: Pence; names?: string[]; label?: string; ref?: 'that'; /** "three ways": how many people with the person */ ways?: number; at: IsoTime;
     /**
      * Run 10 task 26.2 (PHOTO_SPLIT_ENABLED=1 only): the payments of a bank screenshot Stash asked about ("Which one do you want to split
