@@ -44,10 +44,12 @@ export interface BalanceRow {
   bank: string;
   /** The account's own name ('Current Account', 'Amex Gold'). */
   account: string;
-  /** Minor units; a card's is negative (owed). */
+  /** Minor units; a card's is negative when owed, positive when in credit. */
   balance: Pence;
   currency: string;
   card: boolean;
+  /** The account's type as the bank gave it ('SAVINGS', 'TRANSACTION', 'CREDIT_CARD'), for "what's in my pot" (review fix, finding 8c). */
+  type?: string;
 }
 
 export interface Balances {
@@ -56,6 +58,8 @@ export interface Balances {
   oldestAt?: string;
   /** True when a bank is linked and working but has no balance yet (an old record, or the bank never said). */
   missing: boolean;
+  /** The names of those banks (owner phone test, 17 Nov 2026: the accounts reply says which). */
+  missingBanks?: string[];
   /** True when at least one bank record exists. */
   linked: boolean;
 }
@@ -66,15 +70,16 @@ export function balancesOf(state: UserState): Balances {
   const rows: BalanceRow[] = [];
   let oldest: number | undefined;
   let missing = false;
+  const missingBanks: string[] = [];
   for (const rec of banks) {
     const known = rec.accounts.filter((a) => typeof a.balance === 'number');
-    if (known.length === 0) { missing = true; continue; }
     const label = bankLabel(state, rec);
+    if (known.length === 0) { missing = true; missingBanks.push(label); continue; }
     for (const a of known) {
-      rows.push({ bank: label, account: a.name || (isCardType(a.type) ? 'Card' : 'Account'), balance: a.balance as Pence, currency: a.currency ?? state.profile.currency ?? 'GBP', card: isCardType(a.type) });
+      rows.push({ bank: label, account: a.name || (isCardType(a.type) ? 'Card' : 'Account'), balance: a.balance as Pence, currency: a.currency ?? state.profile.currency ?? 'GBP', card: isCardType(a.type), type: a.type });
     }
     const at = rec.balanceAt ? Date.parse(rec.balanceAt) : NaN;
     if (Number.isFinite(at)) oldest = oldest === undefined ? at : Math.min(oldest, at);
   }
-  return { rows, ...(oldest !== undefined ? { oldestAt: new Date(oldest).toISOString() } : {}), missing, linked: banks.length > 0 };
+  return { rows, ...(oldest !== undefined ? { oldestAt: new Date(oldest).toISOString() } : {}), missing, ...(missingBanks.length ? { missingBanks } : {}), linked: banks.length > 0 };
 }

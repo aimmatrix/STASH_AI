@@ -568,7 +568,15 @@ export type IntentRun7 =
   /** 13.2: "I've got £120 until the 15th". An answer only: it never replaces the week. */
   | { type: 'runway'; amountMinor?: Pence; until?: IsoDay };
 
-export interface IntentResult { intent: Intent; confidence: number; source: 'rules' | 'llm' }
+export interface IntentResult {
+  intent: Intent; confidence: number; source: 'rules' | 'llm';
+  /**
+   * Owner phone test, 17 Nov 2026 (brain/commands.ts): the classifier's "they meant this", a sentence from Stash's own catalogue
+   * ("show my accounts", "cancel my Italy holiday goal"), set only with intent 'unknown'. The router checks it against the catalogue and
+   * runs it through the rules once; it is never acted on by itself.
+   */
+  command?: string;
+}
 
 export interface Clock { now(): Date; set(iso: IsoTime): void; advanceMinutes(n: number): void }
 export interface Transport { send(msg: OutboundMessage, to: Profile): Promise<OutboundMessage['delivery']> }
@@ -710,7 +718,12 @@ export type FlowState =
   | { type: 'goal'; awaiting: 'name' | 'target' | 'date' | 'confirm'; draft: { name?: string; target?: Pence; targetDate?: IsoDay | null }; proposal?: GoalProposal; at?: IsoTime }
   | { type: 'clarify'; originalText: string; options: Intent[]; attempts: number; at?: IsoTime;
     /** Hardening A4 (LLM-10): one option only the model read ("Log £50 on lunch? Reply yes or no."): yes runs it, no saves nothing. */
-    confirm?: true }
+    confirm?: true;
+    /**
+     * Owner phone test, 17 Nov 2026: a choice that is a catalogue sentence (brain/commands.ts), by position; '' where the choice is
+     * options[i] instead. Picked, it is run through the rules once like the classifier's rewrite (router.ts runCommand).
+     */
+    commands?: string[] }
   | { type: 'leftover'; amount: Pence; goalId: string; at?: IsoTime }
   /** Owner test, 16 Nov 2026: "undo" with something in between asked "Do you mean the £4 on coffee?"; a yes undoes that one change (UndoRecord.at). */
   | { type: 'undo_confirm'; recAt: IsoTime; at: IsoTime }
@@ -1496,6 +1509,7 @@ export const SCENARIOS = [
   { id: 'resume', label: 'Resume', hint: 'Texts RESUME' },
   { id: 'plus_day', label: '+1 day', hint: 'Advance the clock a day, firing what is due' },
   { id: 'plus_week', label: '+1 week', hint: 'Advance the clock a week, firing what is due' },
+  { id: 'two_banks_goals', label: 'Two banks and goals', hint: 'Links Chase and Royal Bank of Plaid (4 accounts, one a card) and adds the goals Italy holiday and Holiday' },
   { id: 'reset', label: 'Reset', hint: 'Wipe this user' },
 ] as const;
 export type ScenarioId = (typeof SCENARIOS)[number]['id'];
@@ -1576,6 +1590,13 @@ export interface UserState {
    * phone"." The very next message only: a plain yes, or just an amount, starts that goal (the goal flow then asks what it still needs).
    */
   wishAsk?: { item: string; amount?: Pence; at: IsoTime };
+  /**
+   * Owner phone test, 17 Nov 2026 (brain/goalResolve.ts): Stash just asked which goal ("Which goal should I cancel? 1 Italy holiday
+   * 2 Holiday", kind 'pick') or for a yes before a change only a model or a loose name read ("Cancel your Italy holiday goal? Reply yes
+   * or no.", kind 'confirm'). The very next message only, and only while that ask is still Stash's last message (`mark`, the outbox
+   * length just after it): any other reply drops it and is read as itself, so it can never loop. `goalIds` in the order offered.
+   */
+  goalAsk?: { kind: 'pick' | 'confirm'; action: 'cancel' | 'add'; goalIds: string[]; amount?: Pence; at: IsoTime; mark: number };
   splitAsk?: { totalMinor?: Pence; names?: string[]; label?: string; ref?: 'that'; /** "three ways": how many people with the person */ ways?: number; at: IsoTime;
     /**
      * Run 10 task 26.2 (PHOTO_SPLIT_ENABLED=1 only): the payments of a bank screenshot Stash asked about ("Which one do you want to split

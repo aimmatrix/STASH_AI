@@ -25,10 +25,15 @@ export function bankReplaced(label: string): string {
   return `${label} was already linked, so I've swapped in the new connection.`;
 }
 
-/** "my banks": one line per bank with its state. */
-export function banksList(rows: { label: string; working: boolean }[]): string {
+/**
+ * "my banks": one line per bank with how many accounts it reads and its state. Owner phone test, 17 Nov 2026 ("• MOCK: working" said
+ * nothing useful): the accounts are counted, and with balances on, the last line points at "my accounts" for each one's balance.
+ */
+export function banksList(rows: { label: string; working: boolean; accounts?: number }[], o: { accountsAnswer?: boolean } = {}): string {
   if (rows.length === 0) return 'You have no bank linked right now. Reply "add a bank" to link one.';
-  return `Your banks:\n${rows.map((r) => `• ${r.label}: ${r.working ? 'working' : 'needs reconnecting'}`).join('\n')}`;
+  const count = (n?: number): string => (n === undefined ? '' : n === 1 ? '1 account, ' : `${n} accounts, `);
+  const lines = rows.map((r) => `• ${r.label}: ${count(r.accounts)}${r.working ? 'working' : 'needs reconnecting'}`);
+  return `Your banks:\n${lines.join('\n')}${o.accountsAnswer ? '\nText "my accounts" to see each balance.' : ''}`;
 }
 
 /** "remove Monzo": the one confirmation question. */

@@ -18,6 +18,7 @@ import { MERCHANTS, lookupMerchant } from '../fixtures/merchants';
 import { advance, advanceTo } from './scheduler';
 import { threshold, withCurrency } from '../money';
 import { exampleMoney } from '../copy/format';
+import { seedTwoBanksAndGoals } from '../fixtures/twoBanks';
 
 type Everyday = Persona['everyday'][number];
 
@@ -168,6 +169,14 @@ async function runScenarioInner(deps: Deps, userId: string, id: ScenarioId): Pro
     case 'resume': load(deps, userId); return say(deps, userId, 'RESUME');
     case 'plus_day': load(deps, userId); await advance(deps, 1440); return;
     case 'plus_week': load(deps, userId); await advance(deps, 10080); return;
+    // Owner phone test, 17 Nov 2026 (simulator only, like every scenario: the route exists only with SIMULATOR=1).
+    case 'two_banks_goals': {
+      const { state } = load(deps, userId);
+      seedTwoBanksAndGoals(state, deps.clock.now());
+      refresh(state, deps.clock.now());
+      deps.store.put(state);
+      return;
+    }
   }
 }
 

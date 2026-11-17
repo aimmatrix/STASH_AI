@@ -1,0 +1,40 @@
+// The classifier's command catalogue (brain/commands.ts reads and checks the model's answer against it). Its own file with no imports,
+// so prompt.ts can carry it in CLASSIFY_PROMPT without an import cycle.
+export interface Command {
+  /** The sentence, with {slot}s; this exact wording is what the rules read. */
+  shape: string;
+  /** What the classifier is told it is for (in the prompt, after the shape). */
+  for: string;
+  /**
+   * Review fix (17 Nov 2026, finding 4). 'show': a pure "show me" (reads and says figures; opens no flow, keeps no question, makes no
+   * link or token, changes nothing), so the model's pick may run directly. 'offer': it starts something (a yes/no question, a link, a
+   * token), so it is only ever offered in "Did you mean…?" and runs only when the person picks it. Required: a new entry must be
+   * classified (test/understandFix1.spec.ts checks every entry and runs every 'show' one to prove it changes nothing).
+   */
+  run: 'show' | 'offer';
+}
+
+/** The catalogue. Each shape is checked by a test to be understood by the rules (with the switches it needs) and to change nothing unasked. */
+export const COMMANDS: readonly Command[] = [
+  { shape: 'show my goals', for: 'see their savings goals', run: 'show' },
+  { shape: 'show my accounts', for: 'see every account and its balance', run: 'show' },
+  { shape: 'how much is in my {account}', for: 'the balance of one account or bank', run: 'show' },
+  { shape: 'what do I owe on my credit card', for: 'what is owed on their card', run: 'show' },
+  { shape: 'show my banks', for: 'see which banks are linked', run: 'show' },
+  { shape: 'add a bank', for: 'link another bank', run: 'offer' },
+  { shape: 'cancel my {goal} goal', for: 'stop or delete one of their goals', run: 'offer' },
+  { shape: 'how much have I spent on {category}', for: 'spending on one kind of thing this week', run: 'show' },
+  { shape: 'what was my biggest spend {period}', for: 'their largest single payment', run: 'show' },
+  { shape: 'list everything I spent {period}', for: 'every payment, day by day', run: 'show' },
+  { shape: 'what were my top {count} spends {period}', for: 'their few largest payments ({count} 2 to 10, only a number they typed)', run: 'show' },
+  { shape: "what's coming out this week", for: 'bills and payments due', run: 'show' },
+  { shape: 'what can I spend today', for: "today's amount", run: 'show' },
+  { shape: 'how am I doing this week', for: 'the week so far', run: 'show' },
+  { shape: 'how did you work that out', for: 'how the week was worked out', run: 'show' },
+  { shape: 'who owes me', for: 'people who owe them from splits', run: 'show' },
+  { shape: 'what do you remember about me', for: 'what Stash has kept about them', run: 'show' },
+  { shape: 'help', for: 'what Stash can do', run: 'show' },
+];
+
+/** The catalogue as the classifier sees it: one line each. Stable text, so the prompt's cached prefix does not change. */
+export const COMMANDS_FOR_PROMPT = COMMANDS.map((c) => `  "${c.shape}" (${c.for})`).join('\n');

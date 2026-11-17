@@ -619,10 +619,11 @@ describe('goals', () => {
     await say('save £50 for a bike by march');
     await say('1');
     expect(state.goals).toHaveLength(2);
+    // (Owner phone test, 17 Nov 2026: one numbered question naming the goals, answered by the next message.)
     const ask = await say('add £5 to my goal');
-    expect(ask[0].text).toContain('Did you mean');
-    expect(ask[0].text).toContain('1 Add £5 to Gift');
-    expect(ask[0].text).toContain('2 Add £5 to Bike');
+    expect(ask[0].text).toContain('Which goal should the £5 go into?');
+    expect(ask[0].text).toContain('1 Gift (');
+    expect(ask[0].text).toContain('2 Bike (');
     const before = state.goals.map((g) => g.saved);
     expect(state.goals.map((g) => g.saved)).toEqual(before); // nothing moved yet
     await say('2');
@@ -798,19 +799,20 @@ describe('open questions: can I afford...', () => {
 
     const bad = new FakeLlm({ reply: 'You have £777 this week.' });
     const b = await setup({ llm: bad });
+    // Owner phone test, 17 Nov 2026: never "Good question. Here's what I know:"; a spending question gets the week, said plainly as not exact.
     const out = await b.say('is it normal to want a takeaway tonight?');
-    expect(out[0].text).toContain("Good question. Here's what I know:");
+    expect(out[0].text).toContain("I can't answer that exactly, but here's your week:");
     expect(b.state.guardLog).toHaveLength(1);
 
     const c = await setup({ llm: null });
-    expect((await c.say('is it normal to want a takeaway tonight?'))[0].text).toContain("Good question. Here's what I know:");
+    expect((await c.say('is it normal to want a takeaway tonight?'))[0].text).toContain("I can't answer that exactly, but here's your week:");
   });
 
   it('an LLM reply with two questions is rejected', async () => {
     const llm = new FakeLlm({ reply: 'You have £230. Want to save some? Or spend it?' });
     const { say, state } = await setup({ llm });
     const out = await say('is it normal to want a takeaway tonight?');
-    expect(out[0].text).toContain('Good question');
+    expect(out[0].text).toContain("here's your week"); // (owner phone test, 17 Nov 2026: was "Good question")
     expect(state.guardLog[0].reason).toContain("more than one '?'");
   });
 });

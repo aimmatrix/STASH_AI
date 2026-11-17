@@ -35,6 +35,7 @@ describe('the balance total says what it leaves out', () => {
       { bank: 'Monzo', account: 'Joint', balance: 5100, own: true, currency: 'GBP', card: false },
       { bank: 'Royal Bank of Plaid', account: 'Checking', balance: 50000, own: false, currency: 'USD', card: false },
     ]);
-    expect(out).toMatch(/That's £68 across your accounts \(not counting your USD account\)\./);
+    expect(out).toMatch(/£68\.00 in total \(not counting your USD account\)\./); // (owner phone test, 17 Nov 2026: the accounts layout)
+    expect(out).toContain('• Checking: USD 500.00');
   });
 });

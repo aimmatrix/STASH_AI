@@ -291,7 +291,8 @@ describe('MULTI_BANK_ENABLED=1: linking more than one bank', () => {
     const w = await world();
     await addViaPage(w, 'barclays');
     named(w, 'Barclays')!.status = 'needs_relink';
-    expect(texts(await say(w, 'my banks'))).toBe('Your banks:\n• Monzo: working\n• Barclays: needs reconnecting');
+    // (Owner phone test, 17 Nov 2026: each bank says how many accounts it reads.)
+    expect(texts(await say(w, 'my banks'))).toMatch(/^Your banks:\n• Monzo: \d+ accounts?, working\n• Barclays: \d+ accounts?, needs reconnecting$/);
   });
 });
 
@@ -505,7 +506,7 @@ describe('MULTI_BANK_ENABLED=1 with BANK_REQUIRED=1', () => {
     w.setNow(at(D(7), '12:00'));
     expect(bankStanding(st(w), now()).kind).toBe('locked'); // Barclays' 7 days are over
     // While locked the bank commands still answer, and the remove goes through.
-    expect(texts(await say(w, 'my banks'))).toContain('Barclays: needs reconnecting');
+    expect(texts(await say(w, 'my banks'))).toMatch(/Barclays: \d+ accounts?, needs reconnecting/);
     await say(w, 'remove Barclays');
     await say(w, 'REMOVE');
     const s = bankStanding(st(w), now());

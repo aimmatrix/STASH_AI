@@ -325,10 +325,10 @@ export function moneyFacts(state: UserState, snap: Snapshot): MoneyFacts {
   });
 
   // BALANCE_ENABLED=1 only: each linked account's balance as the bank last gave it, so a follow-up ("is that enough for rent?") is not
-  // told Stash can't see a balance. Cards are what is owed. Unset (or none known yet) the facts are exactly as before.
+  // told Stash can't see a balance. Cards are what is owed (or, a positive card balance, what is in credit: review fix finding 8a). Unset (or none known yet) the facts are exactly as before.
   const known = balanceOn() ? balancesOf(state) : null;
   const balances = known && known.rows.length > 0 ? known.rows.map((r) => ({
-    bank: r.bank, account: r.account, ...(r.card ? { owedOnCard: fig(-r.balance, 'owed') } : { balance: `${r.balance < 0 ? '-' : ''}${fig(r.balance, 'balance')}` }),
+    bank: r.bank, account: r.account, ...(r.card ? (r.balance > 0 ? { cardInCredit: fig(r.balance, 'balance') } : { owedOnCard: fig(-r.balance, 'owed') }) : { balance: `${r.balance < 0 ? '-' : ''}${fig(r.balance, 'balance')}` }),
   })) : null;
 
   return {
@@ -500,7 +500,11 @@ export function spendListReply(raw: string, state: UserState, snap: Snapshot): s
   const today = snap.today;
   // Hardening C18 (rig T3 BANK-8): with no day or week named ("show me all my spending") the list is this week's. It was null and the
   // destructuring threw "…is not iterable", so the person got nothing.
-  const [from, to, label]: [IsoDay, IsoDay, string] = /\byesterday\b/.test(t) ? [addDays(today, -1), addDays(today, -1), 'yesterday']
+  // Second review (17 Nov 2026, finding 6d): "in the last 30 days" (1 to 90), counted back from today.
+  const lastDays = /\b(?:last|past) (\d{1,2}) days\b/.exec(t);
+  const n = lastDays ? Number(lastDays[1]) : 0;
+  const [from, to, label]: [IsoDay, IsoDay, string] = n >= 1 && n <= 90 ? [addDays(today, -(n - 1)), today, `in the last ${n} days`]
+    : /\byesterday\b/.test(t) ? [addDays(today, -1), addDays(today, -1), 'yesterday']
     : /\btoday\b/.test(t) ? [today, today, 'today']
     : /\blast week\b/.test(t) ? [addDays(snap.plan.weekStart, -7), addDays(snap.plan.weekStart, -1), 'last week']
     : [snap.plan.weekStart, today, 'this week'];

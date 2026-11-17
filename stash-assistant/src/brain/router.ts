@@ -13,7 +13,8 @@ import type {
 import * as copy from '../copy/messages';
 import * as afford from '../copy/afford';
 import { exampleMoney, limitFor, money, weekChange } from '../copy/format';
-import { featureOn, oweOn, sendMoneyOn } from '../features';
+import { balanceOn, featureOn, oweOn, sendMoneyOn } from '../features';
+import { balancesOf } from '../bank/balances';
 import { tomorrowDaily } from '../engine/day';
 import { obligationTxnIds } from '../engine/analyse';
 import { isDiscretionarySpend } from '../engine/filters';
@@ -80,6 +81,9 @@ import { homeTurn } from './homeTurn';
 import { safetyTurn } from './safetyTurn';
 import { trustTurn } from './trustTurn';
 import { parseGoalCancel } from './goalCancel';
+import { notARequest, speechAct, spendNegated } from './speechAct';
+import { readGoalPick, resolveGoal } from './goalResolve';
+import { accountNamesOf, checkCommand, commandLabel, commandRun, offerFirstFits, offerGrounded, suggestFor } from './commands';
 import { standsAlone, type OpenItem } from './standsAlone';
 import { asksSomething, bareReply, goalDateOnly, leadsWithYesNo, plainAnswer, plainSetupAnswer, plainYesNo, SETUP_CANCEL, type OpenAsk } from './setupAnswer';
 import * as interruptCopy from '../copy/interrupt';
@@ -97,7 +101,7 @@ import { helpWithNotMe } from '../lock/notMe';
 import { privateQuestion } from '../copy/security';
 import { asParagraphs, billsMonthReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
-import { balanceTurn } from './balanceTurn';
+import { accountsReply } from './balanceTurn';
 import { sandboxTransfersTurn } from './sandboxTransfers';
 import { describeOwe, oweTurn, undoOwe } from './oweTurn';
 import { largePaymentTurn } from './largePaymentTurn';
@@ -118,7 +122,7 @@ import { receiptShopShown } from '../receipts/receipt';
 import { ownWordsTurn } from './ownWordsTurn';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
-  amountOf, buyingWish, someonePaid, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, isLoneAmount, parseCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf, isAdviceAsk,
+  amountOf, buyingWish, someonePaid, goalsListAsk, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, isLoneAmount, parseCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf, isAdviceAsk,
   type Correction, type CorrectionKind, type Topic, type TxnCorrection,
   parseSplitReply,
 } from './rules';
@@ -134,6 +138,19 @@ interface Ctx {
   splitAsk?: UserState['splitAsk'];
   /** Hardening round 5 (rig R4-T1 GOAL-10): the wish Stash just asked about, for this message only. */
   wishAsk?: UserState['wishAsk'];
+  /** Owner phone test, 17 Nov 2026: "Which goal…?" or "Cancel your … goal?" Stash just asked, for this message only (goalAskTurn). */
+  goalAsk?: UserState['goalAsk'];
+  /**
+   * Owner phone test, 17 Nov 2026 (brain/commands.ts): this text is the classifier's rewrite of what they typed, from Stash's catalogue,
+   * being run through the rules once. No model is asked again, and a change it would make is asked about first.
+   */
+  rewritten?: true;
+  /** Set by dispatch when the rewritten text was not understood by the rules either: nothing was said, and the original text is answered. */
+  commandMiss?: true;
+  /** Owner phone test, 17 Nov 2026: a catalogue sentence the classifier was not sure of (brain/commands.ts), offered by clarify as "Did you mean…?". */
+  maybeCommand?: string;
+  /** Review fix (finding 4): maybeCommand is an 'offer' command the model was sure of: offered before any open-chat answer. */
+  offerFirst?: true;
   userId: string;
   now: Date;
   sent: OutboundMessage[];
@@ -425,6 +442,10 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // Hardening round 5 (rig R4-T1 GOAL-10): "Want to save for it?" is answered by the very next message only (route, step 1-wish).
   c.wishAsk = state.wishAsk;
   state.wishAsk = undefined;
+  // Owner phone test, 17 Nov 2026: "Which goal should I cancel? 1 … 2 …" / "Cancel your … goal?" is answered by the very next message only.
+  c.goalAsk = state.goalAsk;
+  state.goalAsk = undefined;
+  if (c.goalAsk && raw && !c.images && !state.profile.paused && (await goalAskTurn(c, raw))) return;
   // CANCEL / BILLING (task 5.2): the whole message only; after STOP (a stopped person never gets here) and before the ended-trial reply, so a
   // person who never paid is told there is nothing to cancel rather than just being sent the pay link.
   // Hardening C8 (UX-5, rig T2): a bare "cancel" while Stash's split question or another question is waiting closes that question; it is
@@ -1145,7 +1166,15 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // 4-balance. BALANCE_ENABLED=1 only: "what's my balance", "how much is in my account", a bare "balance" get each linked account's
   //     balance as the bank last gave it (bank/balances.ts), from stored figures, no model. A sentence with a figure ("my balance is
   //     £300") is never taken. Unset, balanceTurn returns null before reading anything and a bare "balance" is the week's status as before.
-  { const bal = balanceTurn(state, raw, { now: c.now }); if (bal) return sayLocked(c, 'balance', 'reply', bal); } // (security S4.4: locked)
+  // (Security S4.4: locked. Review fix, finding 8d: a long list is one bubble per bank; in private mode it stays one locked message.)
+  {
+    const bal = accountsReply(state, raw, { now: c.now });
+    if (bal) {
+      if (privateModeOn(state) || bal.length === 1) return sayLocked(c, 'balance', 'reply', bal.join('\n\n'));
+      for (const bubble of bal) await sayLocked(c, 'balance', 'reply', bubble);
+      return;
+    }
+  }
 
   // 4a. Task 13.2 (RUNWAY_ENABLED=1 only; run 8, question 167: its own switch): "I've got £120 until the 15th", "£80 has to last till Friday" and, here only, a bare
   //     "£120 until Friday" get the engine's daily figure in one line; nothing is logged or stored. A sentence with a spending word stays a
@@ -1156,7 +1185,8 @@ async function route(c: Ctx, raw: string): Promise<void> {
   { const noBudget = budgetRemoveReply(state, raw); if (noBudget) return say(c, 'reply', noBudget); } // hardening round 3 (rig T3 BANK-4)
   // (Hardening round 4, rig R3-T3 PLAN-3: worked out before planTurn, which now answers "how's food" with no plan itself, so the
   // offer still rides that answer.)
-  if (planOfferDue(state, raw, snap, c.now)) c.planOffer = true;
+  // (Review fix, finding 4: a model's rewrite runs as a pure "show me": it never opens the plan offer's yes/no.)
+  if (!c.rewritten && planOfferDue(state, raw, snap, c.now)) c.planOffer = true;
   if (await planTurn(state, raw, { snap, now: c.now, say: (kind, text) => say(c, kind, text) })) return;
   // 4c. Task 12.3 (CATEGORY_PLAN_ENABLED=1 and a plan saved only): "any suggestions" gets the engine's suggestion or one line saying
   //     there is nothing to change. Otherwise planSuggestTurn returns false before anything is said and the text is routed as before.
@@ -1457,6 +1487,10 @@ function noteTopicAsked(c: Ctx, topic: ConversationTopic): void {
 async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Promise<void> {
   const { deps, state } = c;
   let rr: Rules = first;
+  // Owner phone test, 17 Nov 2026 (brain/commands.ts, safety rule 6): the classifier's rewrite is used only when a fixed handler took it
+  // before this point or the rules are now sure of it. Otherwise nothing is said here and the person's own text is answered as before.
+  if (c.rewritten && (first.confidence < RULES_SURE || first.intent.type === 'unknown' || first.notSpend || first.unsure || first.intent.type === 'answer'
+    || first.intent.type === 'confirm' || first.intent.type === 'decline' || first.intent.type === 'smalltalk')) { c.commandMiss = true; return; }
 
   // The text has an amount that is not a spend (a bill, money in, a plan...): never logged, never sent to a model to guess at; one line says why.
   // Conversation memory: "It costs £1000" answering Stash's "What's the plan cost-wise?" about the person's own question is the price
@@ -1572,7 +1606,25 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
     if (deps.llm && normaliseText(raw) && !rulesHaveTheAnswer(first) && !hasBankDetails(raw)) {
       // A text with an amount in it is most likely a spend log: the model gets the last message only (prompt.ts THREAD_TURNS).
       const ctx = buildChatContext(state, snap, [], amountOf(raw) !== null ? 'log' : 'classify');
+      // Owner phone test, 17 Nov 2026: the names of their banks and accounts (no figure), so "my Chase" can be read; never in private mode.
+      if (!ctx.ai?.privateMode) ctx.ai = { ...(ctx.ai ?? {}), accountNames: accountNamesOf(state) };
       const result = await deps.llm.classify(userTextForModel(raw, ctx), ctx);
+      // Owner phone test, 17 Nov 2026 (brain/commands.ts): "they meant this" from Stash's own catalogue, run through the rules once.
+      // Review fix (17 Nov 2026, findings 4 and 5): only a 'show' command runs on the model's word, and only for a text that carries
+      // nothing else (no amount, no request the rules read, no second request); anything else is at most offered ("Did you mean…?").
+      if (result?.command && !c.rewritten) {
+        let sentence = checkCommand(result.command, raw, state);
+        // Second review (17 Nov 2026, finding 4): a change ('offer': cancel a goal, add a bank) is never offered for a text that negates
+        // it ("don't cancel my holiday goal"), reports someone else's words ("my wife said cancel…") or asks what would happen if.
+        if (sentence && commandRun(sentence) === 'offer' && notARequest(raw)) sentence = null;
+        const direct = !!sentence && commandRun(sentence) === 'show' && !carriesMore(raw, first, snap.today, sentence);
+        if (direct && result.confidence >= COMMAND_SURE && (await runCommand(c, sentence!))) return;
+        // (Second review, the 80-sentence sweep: an 'offer' command goes in a menu only when the person's own words ground it.)
+        if (sentence && commandRun(sentence) === 'offer' && !offerGrounded(sentence, raw, state)) sentence = null;
+        if (sentence && result.confidence >= COMMAND_MAYBE) c.maybeCommand = sentence;
+        // (An 'offer' command the model was sure of, for a text carrying nothing else: the "Did you mean…?" comes before any open answer.)
+        if (sentence && commandRun(sentence) === 'offer' && result.confidence >= COMMAND_SURE && !carriesMore(raw, first, snap.today) && offerFirstFits(sentence, raw, state)) c.offerFirst = true;
+      }
       let verified = result ? verifyLlm(result, raw, snap.today, latestAsked(state, c.now, FREE_TEXT_ANSWER_MS)) : null;
       // Hardening round 3: a text handled as itself (parked) is never a model's answer to the set-up question set aside.
       if (verified && c.parked && (verified.intent.type === 'answer' || verified.intent.type === 'confirm' || verified.intent.type === 'decline')) verified = null;
@@ -1587,11 +1639,20 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
   if (rr.confidence < ACT_ABOVE || rr.intent.type === 'unknown') {
     // Conversation memory: a reply to Stash's own question about something they asked ("not sure yet", "with friends") is answered
     // by the model with the thread, not a "did you mean" menu of unrelated guesses.
+    if (c.offerFirst && c.maybeCommand) return clarify(c, raw, rr);
+    // Second review (live eval): "cancel my car goal and log lunch 8": two changes the rules read part by part are offered as a menu
+    // (each asked or logged only when picked), never handed to the open answer (which said "Can't cancel goals or log spends").
+    if (twoPartChanges(c, raw, snap.today)) return clarify(c, raw, rr);
     if (c.askedBack && deps.llm && !hasBankDetails(raw)) return handleTopic(c, raw, { kind: 'open' }, snap);
     if (await openTurn(c, raw, snap)) return;
     // No model and the rules found nothing worth offering: say what Stash can do (with an example), not a menu of guesses. A text
     // holding bank details was not read by a model either (above), so it gets the same line.
-    if ((!deps.llm || hasBankDetails(raw)) && !rr.specific) return say(c, 'reply', copy.notSure());
+    // Owner phone test, 17 Nov 2026: with no model, words that point at something Stash can show ("does anyone owe me", "my accounts
+    // thing") get those as a "Did you mean…?" (commands.ts suggestFor); still never the weak guesses.
+    if ((!deps.llm || hasBankDetails(raw)) && !rr.specific) {
+      if (!hasBankDetails(raw) && suggestFor(raw, state, 2, { strongOnly: !QUESTIONISH.test(raw) }).length > 0) return clarify(c, raw, { intent: { type: 'unknown' }, confidence: 0, source: 'rules' });
+      return say(c, 'reply', copy.notSure());
+    }
     return clarify(c, raw, rr);
   }
   // Conversation memory: "yeah", "no", "why?" straight after Stash asked back about their question answer THAT question: the model
@@ -1609,10 +1670,79 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
   const strayAnswer = rr.intent.type === 'answer' && !openQuestion(c.state, c.now) && !latestAsked(c.state, c.now, FREE_TEXT_ANSWER_MS);
   if (!acts && QUESTIONISH.test(raw) && (first.confidence < RULES_SURE || strayAnswer || (rr.intent.type === 'set_goal' && rr.intent.target === undefined)) && await openTurn(c, raw, snap)) return;
   // OPEN_CHAT_ENABLED: a status question that asked something the fixed line cannot answer ("food last month", "when do I get paid").
-  if (OPEN_STATUS.has(rr.intent.type) && needsOpenAnswer(raw) && await openAnswer(c, raw, snap)) return;
+  // (Owner phone test, 17 Nov 2026: a plain ask for the goals list, "what am I saving for", is the fixed list, not a model's summary.)
+  if (!c.rewritten && OPEN_STATUS.has(rr.intent.type) && needsOpenAnswer(raw) && !(rr.intent.type === 'goals_list' && goalsListAsk(normaliseText(raw)))
+    && await openAnswer(c, raw, snap)) return;
+  // Second review (17 Nov 2026): a question is never a command. A spend or money into a goal is never saved from a text that negates
+  // it ("dont put £20 into holiday", "i never spent 20 on lunch"), asks what would happen ("what if i put £20 into holiday"); someone
+  // else's words ("my wife said put £20 into holiday") are asked about first.
+  if (rr.intent.type === 'log_spend' || rr.intent.type === 'goal_add_money') {
+    const act = speechAct(raw);
+    if (rr.intent.type === 'log_spend' ? spendNegated(raw) : act.negated) return say(c, 'reply', rr.intent.type === 'log_spend' ? copy.NOTHING_LOGGED : copy.NOTHING_ADDED);
+    if (act.hypothetical) { if (await openTurn(c, raw, snap)) return; return notUnderstood(c, raw, snap); }
+    if (act.reported && (await askBeforeSaving(c, raw, rr.intent))) return;
+  }
   // Hardening A4 (LLM-10): a spend or goal top-up that only the model read is asked about first; the rules' own reads act as before.
-  if (rr.source === 'llm' && (rr.intent.type === 'log_spend' || rr.intent.type === 'goal_add_money') && (await askBeforeSaving(c, raw, rr.intent))) return;
+  if ((rr.source === 'llm' || c.rewritten) && (rr.intent.type === 'log_spend' || rr.intent.type === 'goal_add_money') && (await askBeforeSaving(c, raw, rr.intent))) return;
   return execute(c, rr.intent, raw, snap);
+}
+
+/** Where one request ends and another starts: "?", "!", ";", a full stop or comma not inside a figure, or and / also / plus / then / but. */
+const TWO_REQUESTS = /[?!;]+|[.,](?!\d)|\s(?:and|also|plus|then|but|n)\s/;
+
+/** Rules intents that act or ask: a text the rules read as one of these is never replaced by a model's command (review fix, finding 5). */
+const ACTING_INTENTS = new Set<Intent['type']>(['log_spend', 'goal_add_money', 'set_goal', 'answer', 'confirm', 'decline', 'pause', 'resume',
+  'daily_on', 'daily_off', 'split_new', 'split_paid', 'split_cancel', 'find', 'basket_items', 'plan_build']);
+
+/**
+ * Review fix (17 Nov 2026, finding 5): does this text carry something a model's catalogue command would drop if run in its place? An
+ * amount or any figure ("coffee 3.20 and what about my goals"), something the rules read as a spend, an answer or a change (even
+ * unsure), or two requests where one of them the rules can read on its own ("my goals thing and also what can I spend today"). Such a
+ * text is handled exactly as before the command step existed; the command is at most offered.
+ */
+function carriesMore(raw: string, first: Rules, today: IsoDay, sentence?: string | null): boolean {
+  if (amountOf(raw) !== null) return true;
+  // Second review (finding 6d): a number is fine when it is no amount and the 'show' sentence carries every number they typed ("top 5
+  // spends" -> "what were my top 5 spends this month", "last 30 days" -> "list everything i spent in the last 30 days").
+  if (/\d/.test(raw)) {
+    const typed: string[] = normaliseText(raw).match(/\d+(?:\.\d+)?/g) ?? [];
+    const kept: string[] = sentence && commandRun(sentence) === 'show' ? (sentence.match(/\d+(?:\.\d+)?/g) ?? []) : [];
+    if (/[£$€₦]|\d\.\d|\d\s*(?:p|k|quid|pounds?)\b/i.test(raw) || !typed.every((d) => kept.includes(d))) return true;
+    // ("coffee 5 and top 5 spends": a figure with a second request may be a spend; handled as before.)
+    if (normaliseText(raw).split(TWO_REQUESTS).filter((p) => p.trim()).length > 1) return true;
+  }
+  if (first.notSpend || first.unsure) return true;
+  if (ACTING_INTENTS.has(first.intent.type) && first.confidence > 0) return true;
+  const parts = normaliseText(raw).split(TWO_REQUESTS).map((p) => p.trim()).filter((p) => p.split(' ').length >= 2);
+  if (parts.length < 2) return false;
+  return parts.some((p) => {
+    const r = parseRules(p, { today });
+    return !!r.notSpend || amountOf(p) !== null || (r.intent.type !== 'unknown' && r.intent.type !== 'smalltalk' && r.confidence >= RULES_SURE);
+  });
+}
+
+/** A command the classifier gave at this confidence or more is run; from COMMAND_MAYBE it is only offered ("Did you mean…?"). */
+const COMMAND_SURE = 0.75;
+const COMMAND_MAYBE = 0.5;
+
+/**
+ * Owner phone test, 17 Nov 2026 (brain/commands.ts): runs the classifier's catalogue sentence as if they had typed it, once, with no
+ * model (c.rewritten: dispatch never classifies or asks a model for it, and a change it would make is asked about first). True when a
+ * fixed handler answered it; false (nothing said) when the rules did not understand it either, and the original text goes on as before.
+ */
+async function runCommand(c: Ctx, sentence: string): Promise<boolean> {
+  const sentBefore = c.sent.length;
+  c.rewritten = true;
+  c.commandMiss = undefined;
+  try {
+    const banks = await banksTurn(c.state, sentence, { deps: c.deps, now: c.now });
+    if (banks) { if (banks.kind !== 'link') c.locked = 'bank_list'; await say(c, banks.kind, banks.reply); return true; }
+    await route(c, sentence);
+    return !c.commandMiss && c.sent.length > sentBefore;
+  } finally {
+    c.rewritten = undefined;
+    c.commandMiss = undefined;
+  }
 }
 
 /**
@@ -1626,9 +1756,11 @@ async function askBeforeSaving(c: Ctx, raw: string, intent: Extract<Intent, { ty
   let ask: string;
   if (intent.type === 'goal_add_money') {
     const open = c.state.goals.filter((g) => g.status === 'active' || g.status === 'paused');
-    const goal = intent.goalName ? open.find((g) => nameMatches(g, intent.goalName!)) : open.length === 1 ? open[0] : undefined;
-    if (!goal) return false;
+    const match = resolveGoal(open, intent.goalName); // (no name: the one goal running, or none: several are asked about by number)
+    if (match.kind !== 'one') return false;
+    const goal = match.goal;
     ask = modelRead.goalAddAsk(amount, goal.name);
+    intent = { ...intent, goalName: goal.name }; // the yes adds to exactly this goal, by its whole name
   } else {
     ask = modelRead.logAsk(amount, spendLabel(intent.label, raw));
   }
@@ -1793,6 +1925,10 @@ export function verifyLlm(r: IntentResult, raw: string, today: IsoDay, pending?:
   if (intent.type === 'set_goal' && intent.target !== undefined && intent.target !== typed) return null;
   // Hardening round 5 (rig R4-T1 GOAL-9): buying wording with no saving words ("buy a new phone") is never a goal, whatever the model says.
   if (intent.type === 'set_goal' && buyingWish(raw)) return null;
+  // Second review (17 Nov 2026, live eval): "my goal this year is to run a marathon" is a life goal, not a savings goal. A model's goal
+  // reading needs a saving or money word in the text (save, put aside, a figure, fund, pot, afford, buy…), or a negation / hypothetical
+  // never starts one either.
+  if (intent.type === 'set_goal' && (!/\b(?:sav(?:e|es|ed|ing|ings)|put (?:aside|away)|set aside|stash|fund|pot|afford|buy|pay for|deposit|money|cash|£|\d)/i.test(raw) || notARequest(raw))) return null;
   // Hardening A4 (LLM-11): words and dates the model gives are kept only when the text holds them. A label or goal name not typed is
   // dropped (the reply then has none, or the goal flow asks for it); a goal date the rules do not read the same from the text is dropped.
   if (intent.type === 'log_spend' && intent.label !== undefined && !typedWords(intent.label, raw)) {
@@ -1828,26 +1964,105 @@ const NEITHER_RE = /^(?:neither|neither of (?:them|those|these)|none|none of (?:
 
 const DEFAULT_OPTIONS: Intent[] = [{ type: 'spend_today' }, { type: 'week_status' }, { type: 'upcoming_bills' }];
 
-/** Not sure: offer the two most likely meanings and never act on a guess. */
+/**
+ * Not sure: offer the most likely meanings and never act on a guess. Owner phone test, 17 Nov 2026: a catalogue sentence the classifier
+ * was not sure of comes first, and when the rules guessed nothing the person's own words may still point at things Stash can show
+ * (commands.ts suggestFor). At most 3 numbered choices, then "Neither"; nothing pointing anywhere is the plain "not sure" line.
+ */
 async function clarify(c: Ctx, raw: string, rr: Rules): Promise<void> {
   const seen = new Set<string>();
   const options: Intent[] = [];
+  const commands: string[] = [];
   const hasGoal = c.state.goals.some((g) => g.status === 'active' || g.status === 'paused');
-  for (const intent of [rr.intent, ...(rr.alternatives ?? []), ...DEFAULT_OPTIONS]) {
+  const offerCommand = (s: string) => {
+    if (seen.has(`cmd:${s}`) || options.length >= 3) return;
+    seen.add(`cmd:${s}`);
+    // (A sentence that is the same as an intent offered already is not offered twice.)
+    const same = parseRules(s, { today: refresh(c.state, c.now).today });
+    if (same.confidence >= RULES_SURE && seen.has(intentKey(same.intent))) return;
+    if (same.confidence >= RULES_SURE) seen.add(intentKey(same.intent));
+    options.push({ type: 'unknown' });
+    commands.push(s);
+  };
+  // Review fix (17 Nov 2026, finding 5): a text with two requests, one of them a spend the rules read on its own ("coffee 3.20 and what
+  // about my goals"), never loses the spend: it is the first choice (logged only if they pick it).
+  const rulesOffered = [rr.intent, ...(rr.alternatives ?? [])].some((i) => i.type === 'log_spend');
+  const spend = rulesOffered || (raw.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).length !== 1 ? null : spendPartOf(raw, refresh(c.state, c.now).today);
+  if (spend) { seen.add(intentKey(spend)); options.push(spend); commands.push(''); }
+  // Second review (17 Nov 2026, finding 6a): "cancel my car goal and log lunch 8": the cancel part is offered too (asked yes/no when
+  // picked), never dropped from the menu. Only a part that is a plain request naming one goal.
+  if (!notARequest(raw)) {
+    const open = c.state.goals.filter((g) => g.status === 'active' || g.status === 'paused');
+    const parts = normaliseText(raw).split(TWO_REQUESTS).map((p) => p.trim()).filter(Boolean);
+    if (parts.length > 1) for (const part of parts) {
+      const ask = parseGoalCancel(part, open.map((g) => g.name));
+      const m = ask?.name ? resolveGoal(open, ask.name) : null;
+      if (m?.kind === 'one') offerCommand(`cancel my ${m.goal.name} goal`);
+    }
+  }
+  if (c.maybeCommand) offerCommand(c.maybeCommand);
+  const own = guessed(rr) || !!spend;
+  for (const intent of own ? [rr.intent, ...(rr.alternatives ?? []), ...DEFAULT_OPTIONS] : []) {
     if (intent.type === 'unknown' || intent.type === 'answer' || intent.type === 'confirm' || intent.type === 'decline') continue;
     if (intent.type === 'goal_add_money' && !hasGoal) continue;
     const key = intentKey(intent);
     if (seen.has(key)) continue;
     seen.add(key);
     options.push(intent);
-    if (options.length === 2) break;
+    commands.push('');
+    if (options.length >= (c.maybeCommand ? 3 : 2)) break;
   }
+  if (!own) for (const s of suggestFor(raw, c.state, 2, { strongOnly: !QUESTIONISH.test(raw) })) offerCommand(s);
   // Hardening C10 (UX-10): when nothing in the text pointed anywhere (gibberish), the two stock guesses are a menu of unrelated
   // things: one kind line with an example instead.
-  if (!guessed(rr)) return say(c, 'reply', copy.notSure());
-  c.state.flow = { type: 'clarify', originalText: raw, options, attempts: 0, at: nowIso(c) };
-  await say(c, 'reply', copy.didYouMean({ options: options.map((o, idx) => ({ key: String(idx + 1), label: intentLabel(o) })) }));
+  if (options.length === 0) return say(c, 'reply', copy.notSure());
+  c.state.flow = { type: 'clarify', originalText: raw, options, attempts: 0, at: nowIso(c), ...(commands.some(Boolean) ? { commands } : {}) };
+  await say(c, 'reply', copy.didYouMean({ options: options.map((o, idx) => ({ key: String(idx + 1), label: commands[idx] ? commandLabel(commands[idx]) : intentLabel(o) })) }));
 }
+
+/** A two-request text with a goal cancel the rules read in one part (naming one goal) and a spend in another, as a plain request. */
+function twoPartChanges(c: Ctx, raw: string, today: IsoDay): boolean {
+  if (notARequest(raw)) return false;
+  const open = c.state.goals.filter((g) => g.status === 'active' || g.status === 'paused');
+  const parts = normaliseText(raw).split(TWO_REQUESTS).map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 2) return false;
+  const cancels = parts.some((p) => { const a = parseGoalCancel(p, open.map((g) => g.name)); return !!a?.name && resolveGoal(open, a.name).kind === 'one'; });
+  return cancels && (raw.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).length === 1 && spendPartOf(raw, today) !== null;
+}
+
+/** The one part of a two-request text that the rules read on their own as a spend ("coffee 3.20" in "coffee 3.20 and my goals?"). */
+function spendPartOf(raw: string, today: IsoDay): Extract<Intent, { type: 'log_spend' }> | null {
+  const parts = normaliseText(raw).split(TWO_REQUESTS).map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 2) return null;
+  const spends = parts.map((p) => {
+    const r = parseRules(p, { today });
+    if (r.intent.type === 'log_spend' && r.confidence >= RULES_SURE && !r.notSpend) return r.intent;
+    const short = /^([a-z][a-z ]{1,24}?) (\d{1,4}(?:\.\d{1,2})?)$/.exec(p);
+    if (short && EVERYDAY_BUY.test(short[1]) && Number(short[2]) > 0) {
+      // (Second review, finding 6a: "log lunch 8" is lunch, never "log lunch".)
+      const label = short[1].replace(/^(?:(?:log|add|record|track|note|put|spent|paid|bought|plus)\s+)+/, '').trim() || short[1];
+      return { type: 'log_spend', amount: Math.round(Number(short[2]) * 100), label, category: guessCategory(label) as Category } as Extract<Intent, { type: 'log_spend' }>;
+    }
+    return null;
+  }).filter((x): x is Extract<Intent, { type: 'log_spend' }> => !!x);
+  return spends.length === 1 ? spends[0] : null;
+}
+
+/**
+ * Owner phone test, 17 Nov 2026: what is said when Stash did not understand a question and no model answered it. Never "Good question.
+ * Here's what I know: <this week>" (it read as a non-answer): a "Did you mean…?" when the words point somewhere, else the plain line.
+ */
+async function notUnderstood(c: Ctx, raw: string, snap: Snapshot): Promise<void> {
+  const none: Rules = { intent: { type: 'unknown' }, confidence: 0, source: 'rules' };
+  // Words that point at something Stash can show ("anyone owe me", "my accounts thing"): "Did you mean…?".
+  if (c.maybeCommand || suggestFor(raw, c.state, 2, { strongOnly: true }).length > 0) return clarify(c, raw, none);
+  // About spending and the week ("is it normal to want a takeaway tonight?"): the week as it stands, saying it is not an exact answer.
+  if (moneyish(raw) || WEEKISH.test(normaliseText(raw))) return say(c, 'reply', copy.weekForQuestion({ day: snap.day, plan: snap.plan }));
+  return say(c, 'reply', copy.notSure());
+}
+
+/** A question about spending in general: the week's figures are the closest true answer Stash has. */
+const WEEKISH = /\b(?:afford|takeaways?|treat|night out|going out|tonight|tomorrow|weekend|buy|buying|get|getting|normal|enough|much)\b/;
 
 /** Hardening C10 (UX-14): the "I'm paused" line goes when it was never sent in this pause, or last went over a day ago. */
 export const PAUSED_NOTICE_EVERY_MS = 24 * 60 * 60 * 1000;
@@ -1921,14 +2136,18 @@ async function handleTopic(c: Ctx, raw: string, topic: Topic, snap: Snapshot): P
   // Guardrails B3: a screened text that is no question the rules know gets the plain "not sure" line, like any other screened text,
   // not "Good question. Here's what I know: ..." (seen on the live phone test for a role-play that ended in a question).
   if (c.screened) return say(c, 'reply', copy.notSure());
-  // With open chat on, a refused facts answer gets the plain template, never a second model answer without the facts.
-  if (openChatOn() && c.deps.llm) return say(c, 'reply', copy.fallbackKnown({ day: snap.day, plan: snap.plan }));
-  return llmOrTemplate(c, raw, snap, [], copy.fallbackKnown({ day: snap.day, plan: snap.plan }), 'open');
+  // Owner phone test, 17 Nov 2026: "Good question. Here's what I know: <this week>" was the reply to "What goals do I have currently"
+  // and read as a non-answer. A refused or missing answer now gets a "Did you mean…?" from their words, or the plain "not sure" line.
+  // With open chat on, a refused facts answer never gets a second model answer without the facts.
+  if (openChatOn() && c.deps.llm) return notUnderstood(c, raw, snap);
+  return llmOrTemplate(c, raw, snap, [], '', 'open', (text) => text, () => notUnderstood(c, raw, snap));
 }
 
 /** Ask the LLM (guarded). A missing, failed or rejected reply falls back to the deterministic template. */
 async function llmOrTemplate(
   c: Ctx, raw: string, snap: Snapshot, extra: string[], template: string, topic: 'afford' | 'open', finish: (text: string) => string = (text) => text,
+  /** Owner phone test, 17 Nov 2026: said instead of the template when the model gave nothing usable (handleTopic's "Did you mean…?"). */
+  onMiss?: () => Promise<void>,
 ): Promise<void> {
   const { deps, state } = c;
   // PRIVACY (run 7 tester, defect 4): a text holding bank details gets the template, never a model reply; any other goes masked.
@@ -1946,6 +2165,7 @@ async function llmOrTemplate(
       else deps.log?.(`${at} ${c.userId} ${verdict.reason} :: ${reply}`);
     }
   }
+  if (onMiss) return onMiss();
   return say(c, 'reply', finish(template));
 }
 
@@ -1962,10 +2182,14 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
   switch (intent.type) {
     case 'spend_today': {
       const now = await currentSnapshot(c, snap);
+      // Owner phone test, 17 Nov 2026: a bare "how much have I got" stays today's amount (as before), and with balances on hand it
+      // says that is what it is, so it never reads as their bank balance.
+      const bare = /^(?:so |ok |and )?how much (?:money )?(?:have i got|do i have|i have|i got|have i)$/.test(normaliseText(raw).replace(/[?!.]+$/, '').trim());
+      const tail = bare && balanceOn() && balancesOf(state).rows.length > 0 ? `\n${copy.BUDGET_NOT_BALANCE}` : '';
       // Hardening C5 (MON-4, BALANCE_ENABLED=1): never more than the money in their current accounts, and said (a locked topic).
       const capped = capByBalance(state, now.day);
-      if (capped.cap !== undefined) return sayLocked(c, 'balance', 'reply', `${copy.spendToday({ day: capped.day })}\n${balanceCopy.balanceCapLine(capped.cap)}`);
-      return say(c, 'reply', copy.spendToday({ day: now.day }));
+      if (capped.cap !== undefined) return sayLocked(c, 'balance', 'reply', `${copy.spendToday({ day: capped.day })}\n${balanceCopy.balanceCapLine(capped.cap)}${tail}`);
+      return say(c, 'reply', `${copy.spendToday({ day: now.day })}${tail}`);
     }
     case 'week_status': {
       const now = await currentSnapshot(c, snap);
@@ -2324,6 +2548,11 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
         return false;
       }
       if (n >= 1 && n <= flow.options.length) {
+        const command = flow.commands?.[n - 1];
+        if (command) {
+          if (!(await runCommand(c, command))) await say(c, 'reply', copy.notSure());
+          return true;
+        }
         await execute(c, flow.options[n - 1], flow.originalText, snap);
         return true;
       }
@@ -2723,19 +2952,40 @@ async function routeParked(c: Ctx, raw: string, item: OpenItem, setup?: { q: Que
  * or when nothing is named and no goal is running. Several goals and none named: asks which, changes nothing.
  */
 async function goalCancelTurn(c: Ctx, raw: string): Promise<boolean> {
-  const ask = parseGoalCancel(raw);
+  const ask = parseGoalCancel(raw, c.state.goals.filter((g) => g.status !== 'done').map((g) => g.name));
   if (!ask) return false;
   const { state } = c;
+  // Second review (17 Nov 2026, finding 6b): "stop saving for a bit" is a break, never a goal called "a bit": nothing changes, one line.
+  if (ask.pauseLike) {
+    const open = state.goals.filter((g) => g.status === 'active' || g.status === 'paused');
+    await say(c, 'reply', goalCancelCopy.savingBreak(open.map((g) => g.name)));
+    return true;
+  }
+  // Owner phone test, 17 Nov 2026: "cancel the first one" straight after Stash listed the goals is that goal, asked about first.
+  // Anything else ("cancel the first one" with no list just sent) is not read here.
+  if (ask.place !== undefined) {
+    if (!goalsListJustSent(c)) return false;
+    const listed = state.goals.filter((g) => g.status !== 'pending_confirm').slice(0, 5);
+    const goal = ask.place === 'last' ? listed[listed.length - 1] : listed[ask.place - 1];
+    if (!goal || (goal.status !== 'active' && goal.status !== 'paused')) return false;
+    await askGoal(c, 'confirm', 'cancel', [goal]);
+    return true;
+  }
   const draft = state.flow?.type === 'goal' ? state.flow : undefined;
   const draftName = draft ? (draft.draft.name ?? draft.proposal?.name) : undefined;
   const open = state.goals.filter((g) => g.status === 'active' || g.status === 'paused' || g.status === 'pending_confirm');
-  const loose = ask.name ? open.filter((g) => nameMatches(g, ask.name!)) : open;
-  // Live 17 Nov (PR #333 send-money run): with "Italy holiday" and "Holiday" running, "cancel my Holiday goal" and "cancel my Italy
-  // holiday goal" both matched both and got "Which goal?". A goal whose whole name is what the person typed is the one meant.
-  const plainName = (x: string): string => normaliseText(x).replace(/^(?:the|my) /, '').trim();
-  const exact = ask.name && loose.length > 1 ? loose.filter((g) => plainName(g.name) === plainName(ask.name!)) : [];
-  const named = exact.length === 1 ? exact : loose;
-  const draftNamed = !!draft && (!ask.name || (!!draftName && nameMatches({ name: draftName } as Goal, ask.name)));
+  // Owner phone test, 17 Nov 2026 (brain/goalResolve.ts): the whole name wins ("Holiday" beside "Italy holiday"), then the one goal its
+  // distinguishing words fit ("the italy one"); only a truly ambiguous name asks, once, with numbered choices.
+  const match = ask.name ? resolveGoal(open, ask.name) : null;
+  const named = !ask.name ? open : match!.kind === 'one' ? [match!.goal] : match!.kind === 'many' ? match!.goals : [];
+  const draftNamed = !!draft && (!ask.name || (!!draftName && resolveGoal([{ name: draftName } as Goal], ask.name).kind === 'one'));
+  // Review fix (17 Nov 2026, finding 1): a text that is not plainly a goal cancel ("cancel holiday", "cancel the italy one") and names
+  // none of their running goals is not ours: it goes on to whatever read it before (never "I can't find that goal", never a draft dropped).
+  // Second review (17 Nov 2026, findings 1 and 5): a question is never plainly a cancel, and the goals list Stash sent is no licence to
+  // cancel either: only the explicit form ("cancel my Car goal", "stop saving for the car") acts at once. "cancel car" after the list,
+  // "cancel holiday?" and "can I cancel my gym goal" ask yes/no first.
+  const plainly = ask.explicit === true && !ask.question;
+  if (!plainly && named.length === 0) return false;
   // Hardening round 4 (rig R3-T1 GOAL-12): "delete my goal" with a running Holiday goal AND a Holiday goal being set up dropped only the
   // draft, said "I've dropped Holiday", and the running goal stayed. A running goal named (or, with no name, the one running) is the one
   // meant; the draft alone is dropped only when no running goal fits.
@@ -2743,15 +2993,38 @@ async function goalCancelTurn(c: Ctx, raw: string): Promise<boolean> {
   if (open.length === 0) { await say(c, 'reply', goalCancelCopy.NO_GOALS); return true; }
   if (ask.name && named.length === 0) { await say(c, 'reply', goalCancelCopy.noSuchGoal(open.map((g) => g.name))); return true; }
   // No name, a running goal and a draft of another name: which one is not known, so nothing changes.
-  const sameAsDraft = !!draftName && named.some((g) => nameMatches(g, draftName));
-  if (!ask.name && draft && draftName && !sameAsDraft) { await say(c, 'reply', goalCancelCopy.whichGoal([...named.map((g) => g.name), draftName])); return true; }
-  if (named.length > 1) { await say(c, 'reply', goalCancelCopy.whichGoal(named.map((g) => g.name))); return true; }
+  const sameAsDraft = !!draftName && named.some((g) => { const m = resolveGoal([g], draftName); return m.kind === 'one' && m.how === 'name'; });
+  if (!ask.name && draft && draftName && !sameAsDraft) { await say(c, 'reply', goalCancelCopy.whichGoalDraft([...named.map((g) => g.name), draftName], draftName)); return true; }
+  if (named.length > 1) { await askGoal(c, 'pick', 'cancel', named); return true; }
   const goal = named[0];
+  // Review fix (17 Nov 2026, findings 1 and 2): done at once ONLY when the text is plainly a goal cancel (it says "goal", "stop saving
+  // for", or answers the goals list Stash just sent) AND names the goal by its whole name (or names none, with one goal running).
+  // Everything else (part of a name, extra words, no "goal", the model's rewrite) asks "Cancel your <goal> goal? Reply yes or no." first.
+  const wholeName = !ask.name || (match?.kind === 'one' && match.how === 'name');
+  if (c.rewritten || !plainly || !wholeName) { await askGoal(c, 'confirm', 'cancel', [goal]); return true; }
+  await cancelGoalNow(c, goal, { named: !!ask.name, draftNamed, sameAsDraft });
+  return true;
+}
+
+/** Second review (finding 5): how long "the first one" is read against the goals list Stash sent. */
+const GOALS_LIST_ANSWER_MS = 5 * 60 * 1000;
+
+/** Stash's LAST message is the goals list, sent within 5 minutes: "the first one" points at it (and is still only asked about). */
+function goalsListJustSent(c: Ctx): boolean {
+  const last = lastSent(c.state);
+  return !!last && recent(last.at, c.now, GOALS_LIST_ANSWER_MS) && last.text.startsWith(copy.GOALS_LIST_HEAD);
+}
+
+/** Cancels one goal (undo puts it back), and the draft named with it; says so. */
+async function cancelGoalNow(c: Ctx, goal: Goal, o: { named: boolean; draftNamed: boolean; sameAsDraft: boolean } = { named: true, draftNamed: false, sameAsDraft: false }): Promise<void> {
+  const { state } = c;
+  const draft = state.flow?.type === 'goal' ? state.flow : undefined;
+  const draftName = draft ? (draft.draft.name ?? draft.proposal?.name) : undefined;
   state.goals = state.goals.filter((g) => g.id !== goal.id);
   remember(c, { kind: 'goal_cancel', goal: { ...goal } });
   // The draft named with it (or one of the same name, with no name said) goes too, and the reply says so: the reply only claims what
   // is really gone.
-  const dropDraft = !!draft && state.flow === draft && draftNamed && (!!ask.name || sameAsDraft || !draftName);
+  const dropDraft = !!draft && state.flow === draft && o.draftNamed && (o.named || o.sameAsDraft || !draftName);
   if (dropDraft) state.flow = undefined;
   const change = recomputePlan(state, c.now);
   const text = copy.goalUpdate({ kind: 'cancelled', goal, budgetNow: change.snapshot.plan.budget });
@@ -2762,6 +3035,55 @@ async function goalCancelTurn(c: Ctx, raw: string): Promise<boolean> {
     if (draft.awaiting === 'confirm') { draft.proposal = undefined; await advanceGoal(c, refresh(state, c.now)); }
     else { draft.at = nowIso(c); await say(c, 'question', interruptCopy.goalStill(draft.awaiting, draft.draft.name)); }
   }
+}
+
+/**
+ * Owner phone test, 17 Nov 2026: asks which goal (numbered) or for a yes, and keeps the ask for the very next message only
+ * (state.goalAsk, read by goalAskTurn). Saved after it is said, with the outbox length then, so a newer message from Stash retires it.
+ */
+async function askGoal(c: Ctx, kind: 'pick' | 'confirm', action: 'cancel' | 'add', goals: Goal[], amount?: Pence, prefix?: string): Promise<void> {
+  const o = { action, ...(amount !== undefined ? { amount } : {}) };
+  const shown = kind === 'pick' ? goals.slice(0, goalCancelCopy.whichGoalShown(goals, o)) : goals.slice(0, 1);
+  const text = prefix ?? (kind === 'pick' ? goalCancelCopy.whichGoal(goals, o)
+    : action === 'cancel' ? goalCancelCopy.cancelAsk(shown[0]) : goalCancelCopy.addAsk(amount ?? 0, shown[0].name));
+  await say(c, 'question', text);
+  c.state.goalAsk = { kind, action, goalIds: shown.map((g) => g.id), ...(amount !== undefined ? { amount } : {}), at: nowIso(c), mark: turnMark(c.state).outbox };
+}
+
+/**
+ * The answer to askGoal's question, by the very next message, while that question is still Stash's last message and recent. A pick by
+ * number, "the first", a name or a figure acts (the person chose it); "never mind" or a no changes nothing; anything else is not an
+ * answer: false, and the text is read as itself (the question is gone either way, so it can never loop).
+ */
+async function goalAskTurn(c: Ctx, raw: string): Promise<boolean> {
+  const ask = c.goalAsk;
+  c.goalAsk = undefined;
+  if (!ask || !recent(ask.at, c.now) || turnMark(c.state).outbox !== ask.mark) return false;
+  const goals = ask.goalIds.map((id) => c.state.goals.find((g) => g.id === id && (g.status === 'active' || g.status === 'paused' || g.status === 'pending_confirm'))).filter((g): g is Goal => !!g);
+  if (goals.length === 0) return false;
+  let goal: Goal | undefined;
+  if (ask.kind === 'confirm') {
+    const t = normaliseText(raw).replace(/[.!]+$/, '').trim();
+    const yn = yesNoOf(t);
+    if (yn === 'decline' || /^(?:never ?mind|nevermind|leave it|keep it)$/.test(t)) { await say(c, 'reply', goalCancelCopy.goalKept(goals[0].name)); return true; }
+    if (yn !== 'confirm' || !plainYesNo(t)) return false;
+    goal = goals[0];
+  } else {
+    // (Review fix, finding 6: a name is read against every goal they have, a number only against the list.)
+    const every = c.state.goals.filter((g) => g.status === 'active' || g.status === 'paused');
+    const pick = readGoalPick(raw, goals, every);
+    if (pick === null) return false;
+    if (pick === 'none') { await say(c, 'reply', goalCancelCopy.goalKept()); return true; }
+    if ('outOfRange' in pick) {
+      // A number not on the list: one plain line, and the same question stays open for the next message.
+      await askGoal(c, 'pick', ask.action, goals, ask.amount, goalCancelCopy.notOnList(pick.outOfRange, goals.length));
+      return true;
+    }
+    goal = pick;
+  }
+  if (ask.action === 'cancel') { await cancelGoalNow(c, goal); return true; }
+  if (ask.amount === undefined) return false;
+  await addToGoalNow(c, goal, ask.amount);
   return true;
 }
 
@@ -2901,21 +3223,22 @@ async function addMoneyToGoal(c: Ctx, goalName: string | undefined, amount: Penc
   const { state } = c;
   const open = state.goals.filter((g) => g.status === 'active' || g.status === 'paused');
   if (open.length === 0) {
-    const done = state.goals.find((g) => g.status === 'done' && (!goalName || nameMatches(g, goalName)));
+    const done = state.goals.find((g) => g.status === 'done' && (!goalName || resolveGoal([g], goalName).kind === 'one'));
     return say(c, 'reply', done ? afford.goalAlreadyDone({ name: done.name }) : afford.noGoalYet());
   }
-  let goal: Goal | undefined;
-  if (goalName) {
-    goal = open.find((g) => nameMatches(g, goalName));
-    if (!goal) return say(c, 'reply', afford.goalNotFound({ names: open.map((g) => g.name) }));
-  } else if (open.length === 1) {
-    goal = open[0];
-  } else {
-    // More than one goal and none named: ask which, never pick one.
-    const options: Intent[] = open.slice(0, 4).map((g) => ({ type: 'goal_add_money', goalName: g.name, amount }));
-    state.flow = { type: 'clarify', originalText: '', options, attempts: 0, at: nowIso(c) };
-    return say(c, 'reply', copy.didYouMean({ options: options.map((o, idx) => ({ key: String(idx + 1), label: intentLabel(o) })) }));
-  }
+  // Owner phone test, 17 Nov 2026 (brain/goalResolve.ts): "put £20 into holiday" is Holiday, never Italy holiday; a name that fits
+  // several (or none named, with several running) asks once, numbered; a loose fit ("italy trip") or a rewrite is asked about first.
+  const match = resolveGoal(open, goalName);
+  if (match.kind === 'none') return say(c, 'reply', afford.goalNotFound({ names: open.map((g) => g.name) }));
+  if (match.kind === 'many') return askGoal(c, 'pick', 'add', match.goals, amount);
+  // (Review fix: only the whole name adds at once; part of a name, or more words than it, is asked about: "holiday" beside Italy holiday + Car.)
+  if (c.rewritten || match.how !== 'name') return askGoal(c, 'confirm', 'add', [match.goal], amount);
+  return addToGoalNow(c, match.goal, amount);
+}
+
+/** Puts money into one goal (undo takes it back out) and says so. */
+async function addToGoalNow(c: Ctx, goal: Goal, amount: Pence): Promise<void> {
+  const { state } = c;
   const updated = addToGoal(goal, amount);
   state.goals = state.goals.map((g) => (g.id === goal.id ? updated : g));
   remember(c, { kind: 'goal_add', goalId: goal.id, goalName: goal.name, amount, wasStatus: goal.status });

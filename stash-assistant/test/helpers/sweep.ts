@@ -77,6 +77,7 @@ export const SCENARIO_STEPS: Record<ScenarioId, ScenarioStep[]> = {
   resume: [{ text: 'RESUME' }],
   plus_day: [{ minutes: 1440 }],
   plus_week: [{ minutes: 10080 }],
+  two_banks_goals: [],   // seeds banks and goals (owner phone test, 17 Nov 2026): nothing is sent
 };
 /** The scenario ids as the panel lists them (types.ts SCENARIOS): the spec checks SCENARIO_STEPS names each one. */
 export const SCENARIO_IDS: ScenarioId[] = SCENARIOS.map((s) => s.id);

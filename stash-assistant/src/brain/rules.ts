@@ -484,7 +484,8 @@ const GREETING_RE = /^(?:hi|hello|hey|hiya|yo|hey there|hi there|hello there|goo
 /** "hi", "good morning", "hey stash": the whole text is a greeting (already normalised). */
 export function isGreeting(normalised: string): boolean { return GREETING_RE.test(normalised); }
 const THANKS_RE = /^(?:thanks|thank you|thx|ta|cheers|ta very much|many thanks|brilliant|great|perfect|nice|cool|lovely|awesome|amazing|good|sweet|got it|noted|cheers stash|great thanks|nice one|legend|love it)(?: stash| so much| a lot| very much| mate| a lot stash)?$/;
-const HELP_RE = /^(?:help|info|information|menu|commands|options|what can you do|what do you do|how does this work|how do i use this|how do you work|what are you|who are you|what is this|instructions)$|^help\b/;
+// (Owner phone test, 17 Nov 2026: "what else can u help with", "what can you help me with", "how can you help".)
+const HELP_RE = /^(?:help|info|information|menu|commands|options|what can you do|what do you do|how does this work|how do i use this|how do you work|what are you|who are you|what is this|instructions|what (?:else )?can (?:you|u) (?:do|help(?: me)?(?: with)?)(?: for me)?|how (?:else )?can (?:you|u) help(?: me)?|what (?:else )?do (?:you|u) do|what are (?:you|u) for|what (?:are|r) (?:you|u) able to do)$|^help\b/;
 const NUMBER_RE = /^(?:option |number |no\.? |#|choice )?([1-9])(?:[.)])?(?: please| thanks)?$/;
 const NUMBER_WORD_RE = /^(one|two|three|four|first|second|third|fourth)$/;
 const NUMBER_WORD_KEY: Record<string, string> = { one: '1', two: '2', three: '3', four: '4', first: '1', second: '2', third: '3', fourth: '4' };
@@ -1199,6 +1200,31 @@ function weakSignals(t: string, amount: Pence | null): Intent[] {
   return out;
 }
 
+/** Words a goals question may end with ("my goals atm", "what goals do I have currently"). */
+const GOALS_TAIL = String.raw`(?:\s+(?:atm|rn|right now|now|currently|at the moment|at the min|so far|then|again|pls|please|thanks|lol|going|doing|looking|looking like|coming along|status|update|progress|list|please))*`;
+const GOALS_ASK: RegExp[] = [
+  // "what are my goals atm", "whats my goals looking like", "what r my savings goals", "which goals have i got"
+  new RegExp(String.raw`^(?:what|which|wat|wot|whats|what's|wats)(?:\s+(?:are|r|is|were))?(?:\s+(?:my|me|all my|all of my))?\s+(?:current\s+|savings?\s+)?goals?(?:\s+(?:do|have|did|hav)\s+i(?:\s+(?:have|got|hav|set|set up|got going))?(?:\s+got)?)?${GOALS_TAIL}$`),
+  // "do i have any goals", "have i got any goals", "have i set any goals"
+  new RegExp(String.raw`^(?:do|have|did)\s+i(?:\s+(?:have|got|hav|set|set up|still have))?(?:\s+got)?\s+(?:any|some|my)?\s*(?:savings?\s+)?goals?(?:\s+(?:set|set up|on|going|running))?${GOALS_TAIL}$`),
+  // "my goals atm", "my savings goals please"
+  new RegExp(String.raw`^(?:my|me)\s+(?:savings?\s+)?goals?${GOALS_TAIL}$`),
+  // "show me my goals", "can i see my goals", "list my goals pls", "give me my goals"
+  new RegExp(String.raw`^(?:(?:can|could|may)\s+i\s+)?(?:show|list|see|check|view|give|send|pull up)(?:\s+(?:me|us))?(?:\s+(?:all|all of|both of))?\s+(?:my|the|me my)\s+(?:current\s+|savings?\s+)?goals?${GOALS_TAIL}$`),
+  // "how are my goals looking", "hows my savings goals"
+  new RegExp(String.raw`^(?:how|hows|how's)(?:\s+(?:are|is|r))?\s+(?:my|all my)\s+(?:savings?\s+)?goals?${GOALS_TAIL}$`),
+  // "how close am i to my goals", "how far off my goals am i", "where am i with my goals", "how am i doing on my goals"
+  /^(?:how close am i to|how far am i from|where am i (?:with|at with|on)|how am i (?:doing|getting on) (?:on|with)) (?:my|all my) (?:savings? )?goals?$/,
+  // "what am i saving for", "what am i saving up for", "remind me what im saving for", "what's my saving for"
+  /^(?:remind me )?what (?:am i|i'?m|im|are we) sav(?:ing|in) (?:up )?(?:for|towards?)(?: again| atm| rn| right now| now)?$/,
+];
+
+/** Owner phone test, 17 Nov 2026: a plain ask to see their goals, in everyday words. Never with "your", an amount or a doing word. */
+export function goalsListAsk(t: string): boolean {
+  if (/\b(?:your|ur|you)\b/.test(t) || /\b(?:set|start|new|create|add|make|cancel|delete|remove|drop|scrap|stop)\s+(?:a|an|another|my|the)?\s*(?:new\s+)?goal/.test(t)) return false;
+  return GOALS_ASK.some((re) => re.test(t));
+}
+
 /** Does this text clearly ask for one of the "other" intents (not an answer to a question)? */
 export function parseRules(raw: string, ctx: RulesContext): Res {
   const base = normaliseText(raw ?? '');
@@ -1268,7 +1294,7 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
 
   // Goals
   if (/^(?:my )?goals?$|^(?:show|list|see|check|view|what are|how are|how'?s|hows|how is)(?: me)?(?: all)?(?: of)? (?:my )?(?:savings? )?goals?(?: going| doing)?$/.test(t)
-    || /\bhow much (?:have i|did i|i'?ve) (?:saved|put (?:away|aside))\b/.test(t) || /^(?:my )?savings$/.test(t)) {
+    || /\bhow much (?:have i|did i|i'?ve) (?:saved|put (?:away|aside))\b/.test(t) || /^(?:my )?savings$/.test(t) || (amount === null && goalsListAsk(t))) {
     return res({ type: 'goals_list' }, t === 'goal' ? 0.6 : 0.92, t === 'goal' ? [{ type: 'set_goal' }] : undefined);
   }
 
@@ -1285,6 +1311,7 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
     || /\bhow much (?:have i|did i|i'?ve|i have) (?:spent|spend|used)\b/.test(t)
     || /\bhow much\b.*\b(?:left|remaining|spare)\b/.test(t)
     || /^(?:status|my week|this week|week|my status|summary|balance|my balance|progress|how much left|what'?s left|whats left)$/.test(t)
+    || /^(?:what'?s|whats|what is|show me|how is|how'?s|hows) (?:my|the) week(?: (?:looking|like|looking like|at|so far|been))?$/.test(t)
     || /\bwhat'?s (?:left|remaining)\b/.test(t) || /\bam i (?:on track|ok|okay|over|under|doing ok|overspending)\b/.test(t) || /\bweek so far\b/.test(t)) {
     if (/\btoday\b/.test(t) && /\b(left|remaining|spare)\b/.test(t)) return res({ type: 'spend_today' }, 0.85);
     return res({ type: 'week_status' }, 0.92);
@@ -1938,7 +1965,8 @@ export function parseSplit(raw: string): SplitSentence | null {
   };
 
   // "who owes me", "who hasn't paid me back"
-  if (/^(?:who owes me(?: money| anything)?|who still owes me(?: money| anything)?|who(?:'s| has|s)? (?:not |n't )?paid(?: me)?(?: back)?(?: yet)?|who hasn'?t paid(?: me)?(?: back)?(?: yet)?|what am i owed|what'?s owed to me|what do people owe me|(?:show |see |list )?(?:me )?my splits|my open splits|open splits|splits)$/.test(t)) {
+  // (Owner phone test, 17 Nov 2026: "does anyone owe me", "anyone owe me money", "how much am I owed", "who owes me what".)
+  if (/^(?:(?:does |do )?(?:any ?one|anybody|people|someone|somebody) (?:still )?owes? me(?: money| anything)?|is (?:any ?one|anybody) owing me(?: money| anything)?|who owes me what|how much (?:am i owed|do people owe me|is owed to me)|who (?:do i|should i) (?:need to )?chase(?: for money)?|who owes me(?: money| anything)?|who still owes me(?: money| anything)?|who(?:'s| has|s)? (?:not |n't )?paid(?: me)?(?: back)?(?: yet)?|who hasn'?t paid(?: me)?(?: back)?(?: yet)?|what am i owed|what'?s owed to me|what do people owe me|(?:show |see |list )?(?:me )?my splits|my open splits|open splits|splits)$/.test(t)) {
     return { kind: 'list' };
   }
   // "I owe Jay £20", "I still owe £20 to Jay": money the person owes (out of scope, owner question).

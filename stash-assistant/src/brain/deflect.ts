@@ -26,7 +26,8 @@ const NOT_A_NAME = /^(?:the|a|an|some|money|cash|them|him|her|us|someone|somebod
 const BANK_ASK = /\b(?:link|connect|add|hook up|sync)\b.*\b(?:other|another|second|new|different)\b.*\bbank\b|\b(?:link|connect|add)\b (?:up )?(?:my |another |a )?(?:\w+ )?bank(?: account)?s? (?:for me|please|too|as well)\b/;
 
 /** "remind me to …", "set a reminder", any wording no feature handled. */
-const REMIND_ASK = /\b(?:remind me|set (?:a |me a |up a )?reminder|can you remind|could you remind|reminder (?:for|to|about))\b/;
+// (Owner phone test, 17 Nov 2026: "remind me what I'm saving for" asks to be told, not reminded later: never this line.)
+const REMIND_ASK = /\b(?:remind me(?! (?:what|which|how much|how many|who|of my|about my (?:goals?|accounts?|balance|banks?)))|set (?:a |me a |up a )?reminder|can you remind(?! me (?:what|which|how much|how many|who))|could you remind(?! me (?:what|which|how much|how many|who))|reminder (?:for|to|about))\b/;
 
 /** The person's name in a pay request ("jay the 20 for the pizza" -> "Jay"), or undefined. */
 function nameIn(rest: string): string | undefined {
@@ -74,7 +75,7 @@ export function offMoney(raw: string): string | null {
  * Hardening round 3 (rig R2 T1 SPEND-8/9, T4 LEAVE-T5, T5 EDGE-18/26): a text with an amount, a money word or a feature word is about
  * money, whatever a model made of it: it never gets the "I only help with money" line.
  */
-const MONEYISH = /\d|[£$€₦]|\b(?:money|cash|spent|spend|spending|paid|pay|pays|paying|bought|buy|cost|costs|owe|owes|owed|lent|split|budget|budgets|goal|goals|save|saving|savings|remind|reminder|reminders|daily|bank|banks|bill|bills|rent|salary|wages|income|week|weekly|left|afford|lunch|dinner|coffee|food|groceries|subscription|subscriptions|quid|pounds?|fiver|tenner|grand)\b/i;
+const MONEYISH = /\d|[£$€₦]|\b(?:account|accounts|balance|balances|card|cards|saver|isa|pot|pots|money|cash|spent|spend|spending|paid|pay|pays|paying|bought|buy|cost|costs|owe|owes|owed|lent|split|budget|budgets|goal|goals|save|saving|savings|remind|reminder|reminders|daily|bank|banks|bill|bills|rent|salary|wages|income|week|weekly|left|afford|lunch|dinner|coffee|food|groceries|subscription|subscriptions|quid|pounds?|fiver|tenner|grand)\b/i;
 export function moneyish(raw: string): boolean {
   return MONEYISH.test(normaliseText(raw));
 }
