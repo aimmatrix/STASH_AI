@@ -30,8 +30,13 @@ function wall(start = 1_800_000_000_000) {
   return { now: () => t, advance: (ms: number) => { t += ms; } };
 }
 
+/** Hardening R6 (SRV-7): each person's own page key (22 url-safe characters, like a token), fixed per reference for the tests. */
+const keyOf = (ref: string): string => `K${ref.replace(/[^A-Za-z0-9]/g, '')}${'x'.repeat(22)}`.slice(0, 22);
+const JAY_KEY = keyOf('STASH-AB2C');
+const PRIYA_KEY = keyOf('STASH-DE3F');
+
 function person(name: string, ref: string, owedMinor: number, extra: Partial<SplitPerson> = {}): SplitPerson {
-  return { name, owedMinor, status: 'open', ref, ...extra };
+  return { name, owedMinor, status: 'open', ref, key: keyOf(ref), ...extra };
 }
 
 function split(o: Partial<SplitBill> = {}): SplitBill {
@@ -116,7 +121,7 @@ describe('the request page: what it shows', () => {
     const s = owner({ payee: GB_PAYEE });
     store.put(s);
     const token = s.splits![0].token;
-    const r = await app.inject({ method: 'GET', url: `/s/${token}/STASH-AB2C` });
+    const r = await app.inject({ method: 'GET', url: `/s/${token}/${JAY_KEY}` }); // R6 SRV-7: Jay's own page
     expect(r.statusCode).toBe(200);
     expect(r.body).toContain('Jay, you owe</span> <span class="owe-amount">£20</span>');
     expect(r.body).toContain('Sam Carter'); // typed as the account name: shown
@@ -126,7 +131,7 @@ describe('the request page: what it shows', () => {
     expect(r.body).toContain('data-copy="STASH-AB2C"');
     expect(r.body).not.toContain('STASH-DE3F'); // not Priya's reference
     expect(r.body.match(/class="btn"/g)).toHaveLength(1);
-    expect(r.body).toContain(`action="/s/${token}/STASH-AB2C/paid"`);
+    expect(r.body).toContain(`action="/s/${token}/${JAY_KEY}/paid"`);
     expect(r.body).toContain(`name="t" value="${token}"`);
     expect(r.body).toContain(SAFETY_LINE);
   });
@@ -148,7 +153,7 @@ describe('the request page: what it shows', () => {
     const { app, store } = await boot();
     const s = owner({ payee: { kind: 'link', url: 'https://monzo.me/samc', savedAt: NOW, confirmedAt: NOW } });
     store.put(s);
-    const r = await app.inject({ method: 'GET', url: `/s/${s.splits![0].token}/STASH-AB2C` });
+    const r = await app.inject({ method: 'GET', url: `/s/${s.splits![0].token}/${JAY_KEY}` });
     expect(r.body).toContain('href="https://monzo.me/samc?amount=20&amp;description=STASH-AB2C"');
     expect(r.body).toContain('Pay £20 with Monzo');
     expect(r.body).toContain('rel="noopener noreferrer"');
@@ -186,10 +191,10 @@ describe('the request page: what it shows', () => {
     const offList = owner({ userId: 'u_b', phone: '+447700900999', payee: { kind: 'link', url: 'https://evil.example/pay', savedAt: NOW, confirmedAt: NOW } });
     store.put(unconfirmed);
     store.put(offList);
-    const a = await app.inject({ method: 'GET', url: `/s/${unconfirmed.splits![0].token}/STASH-AB2C` });
+    const a = await app.inject({ method: 'GET', url: `/s/${unconfirmed.splits![0].token}/${JAY_KEY}` });
     expect(a.body).not.toContain('12345678');
     expect(a.body).toContain("Ask Sam how they'd like to be paid.");
-    const b = await app.inject({ method: 'GET', url: `/s/${offList.splits![0].token}/STASH-AB2C` });
+    const b = await app.inject({ method: 'GET', url: `/s/${offList.splits![0].token}/${JAY_KEY}` });
     expect(b.body).not.toContain('evil.example');
     expect(b.body.match(/class="btn"/g)).toHaveLength(1); // still "I've paid"
   });
@@ -292,7 +297,7 @@ describe('the request page: a link that does not work says nothing about anyone'
     const sp = split({ cancelledAt: NOW });
     const s = owner({ splits: [sp] });
     store.put(s);
-    const r = await tap(app, sp.token, 'STASH-AB2C');
+    const r = await tap(app, sp.token, JAY_KEY);
     expect(r.statusCode).toBe(404);
     expect(store.require('u_sam').splits![0].people[0].status).toBe('open');
   });
@@ -303,7 +308,7 @@ describe('"I\'ve paid" from a no-referrer page (hardening round 3, rig T2 SECPAG
     const { app, store } = await boot(ON);
     const s = owner({ payee: GB_PAYEE });
     store.put(s);
-    const r = await tap(app, s.splits![0].token, 'STASH-AB2C', { headers: { origin: 'null', 'sec-fetch-site': 'same-origin' } });
+    const r = await tap(app, s.splits![0].token, JAY_KEY, { headers: { origin: 'null', 'sec-fetch-site': 'same-origin' } });
     expect(r.statusCode).toBe(303);
     expect(store.require('u_sam').splits![0].people[0].status).toBe('claimed');
   });
@@ -311,7 +316,7 @@ describe('"I\'ve paid" from a no-referrer page (hardening round 3, rig T2 SECPAG
     const { app, store } = await boot(ON);
     const s = owner({ payee: GB_PAYEE });
     store.put(s);
-    const r = await tap(app, s.splits![0].token, 'STASH-AB2C', { headers });
+    const r = await tap(app, s.splits![0].token, JAY_KEY, { headers });
     expect(r.statusCode).toBe(403);
     expect(store.require('u_sam').splits![0].people[0].status).toBe('open');
   });
@@ -324,20 +329,20 @@ describe('"I\'ve paid"', () => {
     const s = owner({ payee: GB_PAYEE });
     store.put(s);
     const token = s.splits![0].token;
-    const first = await tap(app, token, 'STASH-AB2C', { headers: { origin: BASE, 'sec-fetch-site': 'same-origin' } });
+    const first = await tap(app, token, JAY_KEY, { headers: { origin: BASE, 'sec-fetch-site': 'same-origin' } });
     expect(first.statusCode).toBe(303);
-    expect(first.headers.location).toBe(`/s/${token}/STASH-AB2C`);
+    expect(first.headers.location).toBe(`/s/${token}/${JAY_KEY}`);
     const after1 = structuredClone(store.require('u_sam').splits);
     expect(after1![0].people[0]).toMatchObject({ status: 'claimed', claimedAt: NOW });
     expect(after1![0].people[1].status).toBe('open'); // Priya untouched
 
     clock.advanceMinutes(5);
-    const second = await tap(app, token, 'STASH-AB2C');
+    const second = await tap(app, token, JAY_KEY);
     expect(second.statusCode).toBe(303);
     expect(store.require('u_sam').splits).toEqual(after1); // byte-for-byte the same (claimedAt not moved)
     expect(seen).toEqual(['sp_1:STASH-AB2C']);
 
-    const page = await app.inject({ method: 'GET', url: `/s/${token}/STASH-AB2C` });
+    const page = await app.inject({ method: 'GET', url: `/s/${token}/${JAY_KEY}` });
     expect(page.body).toContain('Thanks, Jay');
     expect(page.body).toContain('Sam will check it has arrived.');
     expect(page.body).toContain('<details class="again">'); // the details stay one tap away
@@ -353,9 +358,9 @@ describe('"I\'ve paid"', () => {
     const token = s.splits![0].token;
     const jay = await app.inject({ method: 'GET', url: `/s/${token}/STASH-AB2C` });
     expect(jay.body).not.toContain('class="btn"');
-    expect((await tap(app, token, 'STASH-AB2C')).statusCode).toBe(303);
+    expect((await tap(app, token, JAY_KEY)).statusCode).toBe(303);
     expect(store.require('u_sam').splits![0].people[0].status).toBe('paid'); // never turned back into 'claimed'
-    const priya = await app.inject({ method: 'GET', url: `/s/${token}/STASH-DE3F` });
+    const priya = await app.inject({ method: 'GET', url: `/s/${token}/${PRIYA_KEY}` });
     expect(priya.body).toContain('Priya, you owe</span> <span class="owe-amount">£10</span>');
     expect(priya.body).toContain('already paid £10 of £20');
     const list = await app.inject({ method: 'GET', url: `/s/${token}` });
@@ -377,14 +382,14 @@ describe('"I\'ve paid"', () => {
       { t: other.splits![0].token },
     ];
     for (const c of cases) {
-      const r = await tap(app, token, 'STASH-AB2C', c);
+      const r = await tap(app, token, JAY_KEY, c);
       expect(r.statusCode, JSON.stringify(c)).toBe(403);
     }
-    const json = await app.inject({ method: 'POST', url: `/s/${token}/STASH-AB2C/paid`, headers: { 'content-type': 'application/json' }, payload: '{}' });
+    const json = await app.inject({ method: 'POST', url: `/s/${token}/${JAY_KEY}/paid`, headers: { 'content-type': 'application/json' }, payload: '{}' });
     expect(json.statusCode).toBe(403);
     expect(store.require('u_sam').splits![0].people.every((p) => p.status === 'open')).toBe(true);
     // A GET never changes anything.
-    await app.inject({ method: 'GET', url: `/s/${token}/STASH-AB2C/paid` });
+    await app.inject({ method: 'GET', url: `/s/${token}/${JAY_KEY}/paid` });
     expect(store.require('u_sam').splits![0].people[0].status).toBe('open');
   });
 
@@ -394,7 +399,7 @@ describe('"I\'ve paid"', () => {
     const b = owner({ userId: 'u_b', phone: '+447700900456', name: 'Bea' });
     store.put(a);
     store.put(b);
-    const r = await tap(app, a.splits![0].token, 'STASH-AB2C');
+    const r = await tap(app, a.splits![0].token, JAY_KEY);
     expect(r.statusCode).toBe(303);
     expect(store.require('u_sam').splits![0].people[0].status).toBe('claimed');
     expect(store.require('u_b').splits![0].people[0].status).toBe('open');
@@ -412,7 +417,7 @@ describe('rate limit and the flag', () => {
     const busy = await app.inject({ method: 'GET', url });
     expect(busy.statusCode).toBe(429);
     expect(busy.body).not.toContain('Jay');
-    expect((await tap(app, s.splits![0].token, 'STASH-AB2C')).statusCode).toBe(429);
+    expect((await tap(app, s.splits![0].token, JAY_KEY)).statusCode).toBe(429);
     expect(store.require('u_sam').splits![0].people[0].status).toBe('open');
     // Another address is not affected.
     expect((await app.inject({ method: 'GET', url, remoteAddress: '10.0.0.9' })).statusCode).toBe(200);
@@ -431,7 +436,7 @@ describe('rate limit and the flag', () => {
       for (const r of [
         await app.inject({ method: 'GET', url: `/s/${token}` }),
         await app.inject({ method: 'GET', url: `/s/${token}/STASH-AB2C` }),
-        await tap(app, token, 'STASH-AB2C'),
+        await tap(app, token, JAY_KEY),
       ]) {
         expect(r.statusCode).toBe(404);
         expect(r.body).toBe(unknown.body);
@@ -487,7 +492,72 @@ describe('the page\'s own assets', () => {
     store.put(s);
     const token = s.splits![0].token;
     expect((await app.inject({ method: 'GET', url: `/s/${token}` })).statusCode).toBe(200);
-    expect((await tap(app, token, 'STASH-AB2C', { headers: { origin: BASE } })).statusCode).toBe(303);
+    expect((await tap(app, token, JAY_KEY, { headers: { origin: BASE } })).statusCode).toBe(303);
     expect(store.require('u_sam').splits![0].people[0].status).toBe('claimed');
+  });
+});
+
+// Hardening R6 (SRV-7): anyone holding the shared link could mark another person's share as paid. Each person now has their own 128-bit
+// key; only a tap on it is taken. The shared list stays readable by the group and never shows a key.
+describe('R6 SRV-7: only a person\'s own key marks them paid', () => {
+  const same = { origin: BASE, 'sec-fetch-site': 'same-origin' };
+
+  it('another person\'s reference (shown on the shared list) cannot mark them paid: the generic page, nothing changes, nobody is told', async () => {
+    const seen: string[] = [];
+    const { app, store } = await boot(ON, { onSplitClaimed: (_s, sp, p) => seen.push(`${sp.id}:${p.ref}`) });
+    const s = owner();
+    store.put(s);
+    const token = s.splits![0].token;
+    const list = await app.inject({ method: 'GET', url: `/s/${token}` });
+    expect(list.body).toContain(`/s/${token}/STASH-AB2C`); // the group can still read Jay's row
+    const r = await tap(app, token, 'STASH-AB2C', { headers: same });
+    expect(r.statusCode).toBe(404);
+    expect((await tap(app, token, 'STASH-AB2C')).statusCode).toBe(404);
+    // Priya's own key marks Priya, never Jay.
+    expect((await tap(app, token, PRIYA_KEY, { headers: same })).headers.location).toBe(`/s/${token}/${PRIYA_KEY}`);
+    const people = store.get('u_sam')!.splits![0].people;
+    expect(people.find((p) => p.name === 'Jay')?.status).toBe('open');
+    expect(people.find((p) => p.name === 'Priya')?.status).toBe('claimed');
+    expect(seen).toEqual(['sp_1:STASH-DE3F']);
+  });
+
+  it('the shared list and a page opened from it never show anyone\'s key; that page has no "I\'ve paid", just who to tell', async () => {
+    const { app, store } = await boot();
+    const s = owner({ payee: GB_PAYEE });
+    store.put(s);
+    const token = s.splits![0].token;
+    const list = await app.inject({ method: 'GET', url: `/s/${token}` });
+    const shared = await app.inject({ method: 'GET', url: `/s/${token}/STASH-AB2C` });
+    for (const r of [list, shared]) for (const k of [JAY_KEY, PRIYA_KEY]) expect(r.body).not.toContain(k);
+    expect(shared.statusCode).toBe(200);
+    expect(shared.body).toContain('12345678'); // still says how to pay
+    expect(shared.body).not.toContain('<form');
+    expect(shared.body).toContain('Paid? Let Sam know, and they&#39;ll tick you off.');
+    const own = await app.inject({ method: 'GET', url: `/s/${token}/${JAY_KEY}` });
+    expect(own.body).toContain(`action="/s/${token}/${JAY_KEY}/paid"`);
+    expect(own.body).not.toContain(PRIYA_KEY);
+  });
+
+  it('a split made before keys: still readable by reference, but a tap on it gets the generic page', async () => {
+    const { app, store } = await boot();
+    const old = split({ people: [person('Jay', 'STASH-AB2C', 2000, { key: undefined }), person('Priya', 'STASH-DE3F', 2000, { key: undefined })] });
+    const s = owner({ splits: [old] });
+    store.put(s);
+    expect((await app.inject({ method: 'GET', url: `/s/${old.token}` })).statusCode).toBe(200);
+    const page = await app.inject({ method: 'GET', url: `/s/${old.token}/STASH-AB2C` });
+    expect(page.statusCode).toBe(200);
+    expect(page.body).not.toContain('<form');
+    const r = await tap(app, old.token, 'STASH-AB2C', { headers: same });
+    expect(r.statusCode).toBe(404);
+    expect(store.get('u_sam')!.splits![0].people[0].status).toBe('open');
+  });
+
+  it('a key from one split never works on another split', async () => {
+    const { app, store } = await boot();
+    const a = split();
+    const b = split({ id: 'sp_2', people: [person('Zed', 'STASH-ZZ9Z', 1000)] });
+    store.put(owner({ splits: [a, b] }));
+    expect((await tap(app, b.token, JAY_KEY, { headers: same })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'GET', url: `/s/${b.token}/${JAY_KEY}` })).statusCode).toBe(404);
   });
 });

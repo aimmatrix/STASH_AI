@@ -371,7 +371,10 @@ describe('money owed to the person, and money they owe', () => {
     const out = await w.say('yes');
     expect(w.s().txns.length).toBe(n);
     expect(w.s().splits![0]).toMatchObject({ label: 'gig', totalMinor: 2500, ownShareMinor: 0, people: [{ name: 'Jay', owedMinor: 2500, status: 'open' }] });
-    expect(out[1].text).toBe(`Gig, £25. Pay me here: ${BASE}/s/${w.s().splits![0].token}`);
+    // Hardening R6 (SRV-7): with one person to pay, the forward is that person's own page (their key), where "I've paid" works.
+    const jay = w.s().splits![0].people[0];
+    expect(jay.key).toMatch(/^[A-Za-z0-9_-]{22}$/);
+    expect(out[1].text).toBe(`Gig, £25. Pay me here: ${BASE}/s/${w.s().splits![0].token}/${jay.key}`);
   });
 
   it('owed against a logged spend: linked when it fits, refused when the share is more than the spend', async () => {

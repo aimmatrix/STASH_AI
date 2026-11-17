@@ -15,6 +15,7 @@ import { displayName } from '../copy/format';
 import { payLinkAllowed, payLinkFor } from './rails';
 import { leftToPay, shownPeople } from './token';
 import { currentPayback } from './payback';
+import { tellAskerWhenPaid } from '../copy/splitPage';
 
 export const SAFETY_LINE = 'Only pay people you know. Stash does not handle the money.';
 const NAME_MAX = 40;
@@ -31,6 +32,11 @@ export interface SplitPagePerson {
   owedMinor: Pence;
   leftMinor: Pence;
   status: 'open' | 'claimed' | 'paid';
+  /**
+   * Hardening R6 (SRV-7): set only when the page was opened with this person's OWN key (/s/<token>/<key>): the "I've paid" form posts
+   * there. Absent (opened from the shared list by the STASH ref): no form, one line to tell the asker instead. Never in the list page.
+   */
+  claimKey?: string;
 }
 
 export interface SplitPageView {
@@ -259,8 +265,11 @@ export function renderSplitPerson(v: SplitPageView, p: SplitPagePerson): string 
   const partPaid = p.leftMinor < p.owedMinor
     ? `<p class="hint">You've already paid ${esc(pageAmount(p.owedMinor - p.leftMinor, v.currency))} of ${esc(pageAmount(p.owedMinor, v.currency))}.</p>` : '';
   const head = `${back}<h1 class="owe"><span class="owe-label">${esc(p.name)}, you owe</span> <span class="owe-amount">${esc(pageAmount(p.leftMinor, v.currency))}</span></h1>${forWhat}${partPaid}`;
-  const form = `<form class="paid" method="post" action="${esc(`${personHref(v.token, p.ref)}/paid`)}">` +
-    `<input type="hidden" name="t" value="${esc(v.token)}"><button class="btn" type="submit">I've paid</button></form>`;
+  // Hardening R6 (SRV-7): the button only on the person's own page; from the shared list, one line instead (nothing to tap).
+  const form = p.claimKey
+    ? `<form class="paid" method="post" action="${esc(`${personHref(v.token, p.claimKey)}/paid`)}">` +
+      `<input type="hidden" name="t" value="${esc(v.token)}"><button class="btn" type="submit">I've paid</button></form>`
+    : `<p class="hint">${esc(tellAskerWhenPaid(v.asker))}</p>`;
   return shell(title(v), `${head}${howToPay(v, p)}${form}`);
 }
 

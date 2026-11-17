@@ -1,7 +1,10 @@
 // The request page behind a split (task 11.3), only with SPLIT_ENABLED=1:
 //   GET  /s/:token             -> what it is for, who asked (first name), each person and what they owe
 //   GET  /s/:token/:ref        -> how that one person pays (bank details with copy buttons and their reference, or their pay link)
-//   POST /s/:token/:ref/paid   -> "I've paid": that person becomes 'claimed' (once; a second tap changes nothing), then back to the GET
+//   POST /s/:token/:key/paid   -> "I've paid": that person becomes 'claimed' (once; a second tap changes nothing), then back to the GET
+// Hardening R6 (SRV-7): `:ref` is either the person's STASH-XXXX reference (the shared list links with it: readable by the group, no
+// "I've paid") or their OWN 128-bit key (sent to them alone: the only page with "I've paid", and the only path a tap is accepted on).
+// A tap on a STASH-XXXX path, or on a split made before keys, gets the generic dead-link page.
 // Registered from registerLinkRoutes (server/linkRoutes.ts), so it sits wherever the other link pages are.
 //
 // Run 7 rule C: Stash never moves or holds money. The page only shows how to pay the person who asked.
@@ -25,7 +28,7 @@ import { createRateLimiter } from './rateLimit';
 import { splitPageHeaders } from './pageHeaders';
 import { sendDeadLink } from './deadLink';
 import { securityCounters } from './securityCounters';
-import { findSplitByToken, markClaimed, personByRef } from '../split/token';
+import { findSplitByToken, markClaimed, personByKey, personByRef } from '../split/token';
 import { buildSplitView, renderSplitBusy, renderSplitList, renderSplitPerson, renderSplitRefused } from '../split/page';
 
 const MINUTE = 60 * 1000;
@@ -97,10 +100,12 @@ export function registerSplitRoutes(app: FastifyInstance, o: SplitRoutesOptions)
   const lookup = (rawToken: unknown, rawRef?: unknown) => {
     const found = findSplitByToken(deps.store, cleanToken(rawToken), deps.clock.now());
     if (!found || found.state.profile.stopped) return undefined;
-    if (rawRef === undefined) return { ...found, person: undefined };
-    const person = personByRef(found.split, cleanToken(rawRef));
+    if (rawRef === undefined) return { ...found, person: undefined, byKey: false };
+    const ref = cleanToken(rawRef);
+    const own = personByKey(found.split, ref); // SRV-7: the person's own key first; a STASH-XXXX ref never matches a key
+    const person = own ?? personByRef(found.split, ref);
     if (!person || person.status === 'cancelled') return undefined;
-    return { ...found, person };
+    return { ...found, person, byKey: !!own };
   };
 
   // Every /s/ route: the limit first, so a flood is turned away before any lookup.
@@ -120,7 +125,7 @@ export function registerSplitRoutes(app: FastifyInstance, o: SplitRoutesOptions)
     const view = buildSplitView(hit.state, hit.split, deps.clock.now()); // S4.3: the details in force now (split/payback.ts)
     const shown = view.people.find((p) => p.ref === hit.person.ref);
     if (!shown) return gone(reply, req.ip);
-    return send(reply, 200, renderSplitPerson(view, shown), headers);
+    return send(reply, 200, renderSplitPerson(view, hit.byKey && hit.person.key ? { ...shown, claimKey: hit.person.key } : shown), headers);
   });
 
   app.post<{ Params: { token: string; ref: string }; Body: unknown }>('/s/:token/:ref/paid', { onRequest: limited }, async (req, reply) => {
@@ -136,7 +141,8 @@ export function registerSplitRoutes(app: FastifyInstance, o: SplitRoutesOptions)
       return send(reply, 403, renderSplitRefused(), headers);
     }
     const hit = lookup(req.params.token, req.params.ref);
-    if (!hit?.person) return gone(reply, req.ip);
+    // SRV-7: only the person's own key may mark them paid. Their STASH-XXXX ref (printed on the shared list) gets the generic page.
+    if (!hit?.person || !hit.byKey || !hit.person.key) return gone(reply, req.ip);
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
     if (cleanToken(body.t) !== hit.split.token) return send(reply, 403, renderSplitRefused(), headers);
     const done = markClaimed(hit.state, hit.split.id, hit.person.ref, deps.clock.now());
@@ -147,6 +153,6 @@ export function registerSplitRoutes(app: FastifyInstance, o: SplitRoutesOptions)
       }
     }
     // Back to the person's page (POST, then GET), so a refresh never sends the tap again.
-    return reply.code(303).headers(headers).header('Location', `/s/${encodeURIComponent(hit.split.token)}/${encodeURIComponent(hit.person.ref)}`).send('');
+    return reply.code(303).headers(headers).header('Location', `/s/${encodeURIComponent(hit.split.token)}/${encodeURIComponent(hit.person.key)}`).send('');
   });
 }

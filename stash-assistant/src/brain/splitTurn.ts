@@ -31,7 +31,7 @@ import { currentCurrency } from '../money';
 import { bankName } from '../engine/questions';
 import { resolveMoves } from '../engine/moves';
 import { owedShare, splitEvenly, splitsPerDay, type SplitRefusal, type SplitShares } from '../engine/split';
-import { newSplitToken, splitLinkFor } from '../split/token';
+import { newSplitToken, splitShareLinkFor } from '../split/token';
 import { paymentReference } from '../split/rails';
 import * as copy from '../copy/split';
 import { getKnowledge, setContact } from './knowledge';
@@ -921,7 +921,7 @@ export function createSplit(state: UserState, draft: SplitDraft, o: { now: Date;
   seq = (seq + 1) % 1_000_000;
   const id = `sp_${o.now.getTime().toString(36)}_${seq.toString(36)}`;
   const taken = new Set((state.splits ?? []).flatMap((s) => s.people.map((p) => p.ref)));
-  const people: SplitPerson[] = draft.people.map((p, i) => ({ name: p.name, owedMinor: p.owedMinor, status: 'open', ref: uniqueRef(id, i, p.name, taken) }));
+  const people: SplitPerson[] = draft.people.map((p, i) => ({ name: p.name, owedMinor: p.owedMinor, status: 'open', ref: uniqueRef(id, i, p.name, taken), key: newSplitToken() })); // key: R6 SRV-7
   const at = o.now.toISOString();
   const split: SplitBill = {
     id, label: draft.label ?? '', currency: draft.currency, totalMinor: draft.totalMinor, ownShareMinor: draft.ownShareMinor, people,
@@ -956,7 +956,7 @@ export function afterSplitSaved(state: UserState, split: SplitBill, o: { now: Da
 
 /** "https://…/s/<token>" from the configured public address (Deps.baseUrl, PUBLIC_BASE_URL on the server; as linking.ts reads it). */
 export function splitLink(deps: Deps, split: SplitBill): string {
-  return splitLinkFor(deps.baseUrl ?? 'http://localhost:4400', split.token);
+  return splitShareLinkFor(deps.baseUrl ?? 'http://localhost:4400', split); // R6 SRV-7: one person = their own page
 }
 
 /** The "Split saved" line (with the payee hook's line) and the one message to forward. */
