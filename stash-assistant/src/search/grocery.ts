@@ -648,12 +648,46 @@ export function withoutContainer(item: string): string {
     return text.replace(CONTAINER_OF, '');
 }
 
-/** The item names a known brand first and the product's name does not carry it: another brand's product, or the shop's own. */
+/**
+ * UK grocery brands written without a possessive (the possessive ones are prices/book.ts POSSESSIVE_BRANDS). Each is a brand only: a
+ * word here never names a kind of food or an everyday word on its own (left out for that reason: Velvet, Plenty, Finish, Comfort,
+ * Kettle, Birds, Clover, which a person may type meaning the plain word). Matched as whole words, case and punctuation aside ("coca cola" = "Coca-Cola").
+ */
+export const PLAIN_GROCERY_BRANDS: readonly string[] = [
+    'heinz', 'lurpak', 'warburtons', 'hovis', 'kingsmill', 'cadbury', 'walkers', 'pringles', 'doritos', 'coca cola', 'pepsi', 'fanta',
+    'sprite', 'tango', 'irn bru', 'red bull', 'lucozade', 'ribena', 'robinsons', 'tropicana', 'innocent', 'pg tips', 'yorkshire tea',
+    'tetley', 'twinings', 'kenco', 'nescafe', 'nescafé', 'douwe egberts', 'lavazza', 'yeo valley', 'muller', 'müller', 'activia',
+    'danone', 'cathedral city', 'philadelphia', 'anchor', 'flora', 'utterly butterly', 'country life', 'arla', 'cravendale', 'alpro',
+    'oatly', 'weetabix', 'shreddies', 'cheerios', 'quaker', 'alpen', 'dorset cereals', 'nutella', 'marmite', 'bovril', 'oxo', 'bisto',
+    'dolmio', 'loyd grossman', 'birds eye', 'mccain', 'goodfellas', 'chicago town', 'richmond', 'wall\'s', 'mars', 'galaxy', 'twix',
+    'kitkat', 'nestle', 'nestlé', 'haribo', 'maltesers', 'andrex', 'cushelle', 'fairy', 'persil', 'ariel',
+    'lenor', 'dettol', 'domestos', 'colgate', 'aquafresh', 'oral b', 'pampers', 'huggies', 'whiskas', 'felix',
+    'pedigree', 'baxters', 'napolina', 'princes', 'john west', 'old el paso', 'schwartz', 'tilda', 'uncle bens', 'mutti', 'hartleys',
+    'bonne maman', 'stork', 'silver spoon', 'tate & lyle', 'mr kipling', 'jaffa', 'fox\'s', 'hobnobs', 'oreo', 'ritz',
+    'carr\'s', 'tyrrells', 'hula hoops', 'quavers', 'monster munch', 'mini cheddars', 'actimel', 'yakult', 'evian', 'volvic',
+    'buxton', 'highland spring', 'schweppes', 'fever tree', 'dr pepper', 'vimto', 'bird\'s', 'colmans', 'hellmanns', 'branston',
+];
+const brandWordsOf = (text: string): string[] => text.toLowerCase().replace(/[^\p{L}\p{N}&\s-]/gu, '').split(/[\s-]+/).filter(Boolean);
+const PLAIN_BRANDS: readonly string[][] = PLAIN_GROCERY_BRANDS.map(brandWordsOf);
+
+/** The plain brands the item names, as their words ("heinz baked beans" -> [['heinz']]). */
+function plainBrandsIn(item: string): string[][] {
+    const words = brandWordsOf(item);
+    return PLAIN_BRANDS.filter((b) => words.some((_, i) => b.every((w, k) => words[i + k] === w)));
+}
+
+/**
+ * The item names a brand and the product's name does not carry it: another brand's product, or the shop's own. A brand written with a
+ * possessive counts when it leads the item (prices/book.ts leadingBrand); a plain one (PLAIN_GROCERY_BRANDS) anywhere in it.
+ */
 function brandMissing(title: string, item: string): boolean {
-    const brand = leadingBrand(item).words;
-    if (brand.length === 0) return false;
-    const have = new Set(title.split(/\s+/).map(brandKey));
-    return !brand.every((w) => have.has(w));
+    const possessive = leadingBrand(item).words;
+    if (possessive.length > 0) {
+        const have = new Set(title.split(/\s+/).map(brandKey));
+        if (!possessive.every((w) => have.has(w))) return true;
+    }
+    const titleWords = brandWordsOf(title);
+    return plainBrandsIn(item).some((b) => !titleWords.some((_, i) => b.every((w, k) => titleWords[i + k] === w)));
 }
 
 /** Pages of each kind that are read (one extract call, at most MAX_EXTRACT_URLS in all). */
