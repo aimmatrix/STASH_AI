@@ -56,10 +56,10 @@ import { minorUnitFactor } from './minorUnits.ts';
 import { currencyDecimals, formatMoney } from './moneyFormat.ts';
 import {
     MAX_MUST_HAVES,
-    MAX_MUST_HAVE_CHARS,
-    MAX_QUERY_CHARS,
+    looksLikeInstruction,
+    mustHaveWords,
     parseProviderTimestamp,
-    sanitizeFreeText,
+    queryWords,
     validateOfferUrl,
 } from './shoppingOffers.ts';
 import type { ConditionPreference, PriceBound } from './shoppingContract.ts';
@@ -148,12 +148,14 @@ function cleanBound(b: unknown): PriceBound | null {
     return { minor, inclusive: inclusive === true };
 }
 
-/** Re-read ONLY the allowed fields, re-sanitizing text. Extra keys are never looked at. */
+/** Re-read ONLY the allowed fields, cleaning text down to product words (the query is quoted in the
+ *  objective, so a quote mark must never reach it). An instruction-like must-have is dropped; an
+ *  instruction-like query is refused by the public calls below. Extra keys are never looked at. */
 function cleanInput(input: ParallelQueryInput): CleanInput {
     const mustHaves: string[] = [];
     if (Array.isArray(input.mustHaves)) {
         for (const m of input.mustHaves) {
-            const clean = sanitizeFreeText(m, MAX_MUST_HAVE_CHARS);
+            const clean = looksLikeInstruction(m) ? '' : mustHaveWords(m);
             if (clean) mustHaves.push(clean);
             if (mustHaves.length >= MAX_MUST_HAVES) break;
         }
@@ -163,7 +165,7 @@ function cleanInput(input: ParallelQueryInput): CleanInput {
     const currency = typeof input.currency === 'string' ? input.currency.trim().toUpperCase() : '';
     const country = typeof input.country === 'string' ? input.country.trim().toUpperCase() : '';
     return {
-        query: sanitizeFreeText(input.query, MAX_QUERY_CHARS),
+        query: looksLikeInstruction(input.query) ? '' : queryWords(input.query),
         mustHaves,
         condition,
         priceMin: cleanBound(input.priceMin),
@@ -321,12 +323,56 @@ export interface ParallelClientOptions {
     /** Injected for tests; defaults to the global fetch. */
     fetchImpl?: typeof fetch;
     baseUrl?: string;
+    /** Called once per request actually sent, just before the fetch (shopping-search counts what a search cost). */
+    onRequest?: () => void;
 }
 
 export interface CallOptions {
     timeoutMs: number;
     /** Aborting this (e.g. the overall deadline) aborts the call too. */
     signal?: AbortSignal;
+}
+
+/** Largest response body read from Parallel. A search answer is ~15 KB and an extract ~50 KB; anything
+ *  near this is not an answer we asked for, and reading it unbounded could exhaust the function's memory. */
+export const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+
+/**
+ * The response body as text, never more than `maxBytes`. A larger declared Content-Length is refused
+ * before reading; a streamed body is cancelled (and the call aborted) the moment it passes the cap.
+ * Over the cap is invalid_response: a failed call, never a partial parse.
+ */
+async function readBoundedText(res: Response, maxBytes: number, controller: AbortController): Promise<string> {
+    const tooLarge = () => new ParallelError('invalid_response', res.status);
+    const declared = Number(res.headers?.get?.('content-length') ?? NaN);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+        controller.abort();
+        throw tooLarge();
+    }
+    const body = res.body;
+    if (body && typeof body.getReader === 'function') {
+        const reader = body.getReader();
+        const decoder = new TextDecoder();
+        let bytes = 0;
+        let text = '';
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            bytes += value.byteLength;
+            if (bytes > maxBytes) {
+                await reader.cancel().catch(() => {});
+                controller.abort();
+                throw tooLarge();
+            }
+            text += decoder.decode(value, { stream: true });
+        }
+        return text + decoder.decode();
+    }
+    // No stream (an empty body): text() is bounded by the body it does not have, but check anyway.
+    if (typeof res.text !== 'function') throw tooLarge();
+    const text = await res.text();
+    if (new TextEncoder().encode(text).byteLength > maxBytes) throw tooLarge();
+    return text;
 }
 
 async function postJson(
@@ -349,6 +395,7 @@ async function postJson(
     try {
         let res: Response;
         try {
+            opts.onRequest?.();
             res = await doFetch(`${opts.baseUrl ?? PARALLEL_BASE_URL}${path}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'x-api-key': opts.apiKey },
@@ -362,11 +409,18 @@ async function postJson(
             throw new ParallelError('network');
         }
         if (!res.ok) throw new ParallelError(kindForStatus(res.status), res.status);
+        let text: string;
         try {
-            return await res.json();
-        } catch {
+            text = await readBoundedText(res, MAX_RESPONSE_BYTES, controller);
+        } catch (e) {
+            if (e instanceof ParallelError) throw e;
             // The body can stall after headers; that is still our timeout.
             throw new ParallelError(timedOut || controller.signal.aborted ? 'timeout' : 'invalid_response', res.status);
+        }
+        try {
+            return JSON.parse(text);
+        } catch {
+            throw new ParallelError('invalid_response', res.status);
         }
     } finally {
         clearTimeout(timer);
@@ -441,7 +495,7 @@ export async function parallelSearch(
     call: SearchCallOptions,
 ): Promise<ParallelPage[]> {
     const payload = buildSearchPayload(input, call.scope ?? 'open');
-    if (!payload.search_queries.length || !sanitizeFreeText(input.query, MAX_QUERY_CHARS)) throw new ParallelError('bad_request');
+    if (!payload.search_queries.length || !cleanInput(input).query) throw new ParallelError('bad_request');
     const raw = await postJson(opts, '/v1/search', payload, call);
     return parsePages(raw, MAX_SEARCH_EXCERPT_CHARS).slice(0, MAX_SEARCH_RESULTS);
 }
@@ -469,6 +523,7 @@ export async function parallelExtract(
         urls, input, Math.max(1, Math.floor(call.timeoutMs / 1000) - 1), call.allowCacheFallback === true, call.maxAgeSeconds,
     );
     if (payload.urls.length === 0) return { pages: [], failures: [] };
+    if (!cleanInput(input).query) throw new ParallelError('bad_request');
     const raw = await postJson(opts, '/v1/extract', payload, call);
     const body = asRecord(raw);
     const failures: ParallelExtractFailure[] = [];
