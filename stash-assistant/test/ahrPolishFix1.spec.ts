@@ -257,3 +257,63 @@ describe('fix 4: a question held under the undo question never comes back to lif
     expect((undone[0] as { id?: string }).id).toBe(named);
   });
 });
+
+describe('fix 3: "can\'t / won\'t / shouldn\'t …" sentences never log a spend that did not happen', () => {
+  const T = '2026-11-10' as never;
+  /** Thirty sentences with a negative before the amount: none is a spend. */
+  const NOT_SPENT = [
+    "can't I afford a £30 jacket", "can't afford £50 trainers", "can't spend £20 today", "can't wait to spend £100 on the trip",
+    "can't justify £60 on shoes", "can't i spend £20 on shoes", "can't I just spend £15 on lunch", 'cant afford £50 trainers',
+    'cant spend £20 today', 'cannot afford £40 on a gym', 'cannot spend £25 on takeaway this week', "i can't spend £30 on a dress",
+    'i cant justify £60 on shoes', "couldn't afford £80 boots", "couldn't spend £20 at the pub", "i couldn't pay £45 for that",
+    "won't spend £20 on shoes", 'wont buy the £30 jacket', "i won't pay £50 for a haircut", "wouldn't spend £100 on trainers",
+    'i wouldnt pay £12 for lunch', "shouldn't spend £40 on dinner", 'shouldnt buy £25 of sweets', "mustn't spend £30 today",
+    "can't believe she spent £50 on me", 'cant even spend £10 without feeling bad', "can't really afford £70 on a coat rn",
+    "i can't go over £40 on food this week", "we cannot pay £300 for a hotel", "you can't spend £5 on a coffee every day",
+    "can't believe how they charge £8 for a pint", "couldn't find anything under £20",
+  ];
+  /** Reports of a spend already made: logged, with the amount and the thing. */
+  const SPENT: [string, number, string][] = [
+    ["can't believe I spent £40 on dinner", 4000, 'dinner'],
+    ['cant believe i just spent £12 on a sandwich', 1200, 'sandwich'],
+    ['cannot believe we paid £90 for the tickets', 9000, 'tickets'],
+    ["couldn't believe i actually spent £200 on clothes", 20000, 'clothes'],
+    ["can't believe i just paid £25 for parking", 2500, 'parking'],
+    ['cannot believe i spent £18 on a takeaway', 1800, 'takeaway'],
+    ["i shouldn't have spent £60 on shoes", 6000, 'shoes'],
+    ["couldn't resist, £15 on cake", 1500, 'cake'],
+  ];
+  // ("blew", "dropped", "forked out" are no spending words to the rules even on their own, before and after this branch: "can't believe
+  // I dropped £35 at the pub" is not logged, and never with another figure.)
+  it.each(["couldn't believe i actually blew £200 on clothes", "can't believe I dropped £35 at the pub", "can't believe I forked out £60 for a haircut"])('"%s" is never logged wrongly', async (text) => {
+    const w = await chat();
+    await w.say(text);
+    expect(cash(w.s())).toHaveLength(0);
+  });
+  it('there are at least thirty of them', () => { expect(NOT_SPENT.length).toBeGreaterThanOrEqual(30); });
+  it.each(NOT_SPENT)('"%s": the rules never read a spend', async (text) => {
+    const { parseRules } = await import('../src/brain/rules');
+    expect(parseRules(text, { today: T }).intent.type).not.toBe('log_spend');
+  });
+  it.each(NOT_SPENT)('"%s": nothing is logged, with no model', async (text) => {
+    const w = await chat();
+    await w.say(text);
+    expect(cash(w.s())).toHaveLength(0);
+  });
+  it.each(NOT_SPENT)('"%s": a model reading it as a spend still logs nothing', async (text) => {
+    const { spendNegated } = await import('../src/brain/speechAct');
+    const { parseRules } = await import('../src/brain/rules');
+    // (The router's net for a model's log_spend: a negative before a spending word, or the rules not reading it as a spend at all.)
+    expect(spendNegated(text) || parseRules(text, { today: T }).intent.type !== 'log_spend').toBe(true);
+  });
+  it.each(SPENT)('"%s" is logged: %d, %s', async (text, amount, label) => {
+    const { parseRules } = await import('../src/brain/rules');
+    const r = parseRules(text, { today: T });
+    expect(r.intent.type).toBe('log_spend');
+    expect((r.intent as { amount: number }).amount).toBe(amount);
+    expect((r.intent as { label?: string }).label).toBe(label);
+    const w = await chat();
+    await w.say(text);
+    expect(cash(w.s()).map((t) => -(t as unknown as { amount: number }).amount)).toEqual([amount]);
+  });
+});

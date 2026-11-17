@@ -53,14 +53,31 @@ const NUMBER_WORDS: Record<string, number> = {
   a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
 };
 
-// (Polish run: "can't believe I spent £40" is no question: "can" followed by 't is a negative, never a question's start.)
-const QUESTION_START = /^(?:what|whats|what's|why|how|hows|how's|when|where|which|who|can|could|should|would|will|is|are|am|do|does|did|any)\b(?!'t\b)/;
+const QUESTION_START = /^(?:what|whats|what's|why|how|hows|how's|when|where|which|who|can|could|should|would|will|is|are|am|do|does|did|any)\b/;
+
+/**
+ * Fix round 1 (review finding 3): the only sentences with a "can't"-type start that report a spend already made: "can't believe I
+ * (just) spent £40", "couldn't believe we paid £90" (I or we, then a spending word), "I shouldn't have spent £60" and "couldn't
+ * resist, £15 on cake" (the last two were logged before the polish run too). Nothing else that starts with or holds a negative before
+ * its amount is ever a spend: "can't afford £50 trainers", "can't wait to spend £100", "can't justify £60 on shoes".
+ */
+const SPEND_REPORT = /^(?:(?:honestly|omg|ugh|wow|seriously|i|i just|i still) )?(?:can'?t|cannot|can not|couldn'?t|could not) (?:even )?believe (?:i|we) (?:just |actually |really )?(?:spent|paid|blew|dropped|forked out)\b|^(?:i |we )?(?:really |honestly )?(?:shouldn'?t|should not) have (?:spent|paid|bought|blown|dropped)\b|^(?:i |we )?(?:couldn'?t|could not) resist\b/;
+/** A negative before the amount ("can't", "won't", "shouldn't", "mustn't", "cannot", with or without the apostrophe). */
+const NEGATIVE_MODAL = /\b(?:can'?t|cannot|can not|couldn'?t|could not|won'?t|will not|wouldn'?t|would not|shouldn'?t|should not|mustn'?t|must not)\b/;
+
+/** Fix round 1: starts like a question, or holds a negative before its first figure, and is no report of a spend made (SPEND_REPORT). */
+function questionOrNegative(t: string): boolean {
+  if (SPEND_REPORT.test(t)) return false;
+  if (QUESTION_START.test(t)) return true;
+  const figure = t.search(/[£₦$€]?\d/);
+  return NEGATIVE_MODAL.test(figure >= 0 ? t.slice(0, figure) : t);
+}
 
 /** True when the text reads as a question rather than a statement or command. */
 export function isOpenQuestion(raw: string): boolean {
   const t = stripFiller(normaliseText(raw));
   if (t.split(' ').length < 2) return false;
-  return raw.includes('?') || QUESTION_START.test(t);
+  return raw.includes('?') || (QUESTION_START.test(t) && !SPEND_REPORT.test(t));
 }
 
 // ---------------------------------------------------------------------------
@@ -1369,7 +1386,7 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
     const paid = SOMEONE_PAID.exec(String(raw ?? '').trim().replace(/[.!]+$/, ''));
     if (paid && !NOT_A_PERSON.test(paid[1]) && /\b(?:me|back)\b/.test(t)) return notSpendRes('money_in', parseBareAmount(t.replace(/^.*\s/, '')) ?? amount ?? undefined);
   }
-  if (amount !== null && !hasQ && !QUESTION_START.test(t)) {
+  if (amount !== null && !hasQ && !questionOrNegative(t)) {
     const told = notSpendWords(t, raw);
     if (told === 'unsure') return { ...res({ type: 'unknown' }, 0.2), unsure: true }; // "Jay paid 10": paid you back, or for something? ask
     if (told) return notSpendRes(told, amount);
@@ -1417,7 +1434,7 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
   }
 
   // Starting a goal
-  const questionish = hasQ || QUESTION_START.test(t);
+  const questionish = hasQ || questionOrNegative(t);
   if (/^(?:new|start|set|create|add|make)(?: me)?(?: a| another| my)?(?: new)?(?: savings?)? goal$|^(?:i )?(?:want|need|would like|'?d like) (?:to )?(?:set|start|make|create) (?:a )?(?:new )?(?:savings? )?goal$/.test(t)) {
     return res({ type: 'set_goal' }, 0.92);
   }

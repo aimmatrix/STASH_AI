@@ -57,7 +57,9 @@ export function notARequest(raw: string): boolean {
  * change word, which held back real spends whose negation sits in another clause: "didn't have breakfast so spent £6 on a sandwich"
  * got "OK, I haven't logged anything". (Money into a goal keeps the general test: "dont put £20 into holiday".)
  */
-const SPEND_NEGATED = /\b(?:didn'?t|didnt|did not|never|haven'?t|havent|have not|hasn'?t|hasnt|has not|not|won'?t|wont|will not|wouldn'?t|wouldnt|would not|don'?t|dont|do not)\s+(?:(?:really|actually|even|just|ever|yet)\s+)?(?:spend|spent|spending|buy|bought|buying|pay|paid|paying|log|logged|count|counted)\b/;
+// (Fix round 1, review finding 3: "can't", "cannot", "couldn't", "shouldn't", "mustn't" before a spending word too, and "afford" and
+// "justify" after one of them: "can't afford £50 trainers" read as a spend by a model logs nothing.)
+const SPEND_NEGATED = /\b(?:didn'?t|didnt|did not|never|haven'?t|havent|have not|hasn'?t|hasnt|has not|not|won'?t|wont|will not|wouldn'?t|wouldnt|would not|don'?t|dont|do not|can'?t|cannot|can not|couldn'?t|could not|shouldn'?t|should not|mustn'?t|must not)\s+(?:(?:really|actually|even|just|ever|yet|i|we|go|have to)\s+)?(?:spend|spent|spending|buy|bought|buying|pay|paid|paying|log|logged|count|counted|afford|justify)\b/;
 export function spendNegated(raw: string): boolean {
   return SPEND_NEGATED.test(normaliseText(String(raw ?? '')).replace(/[“”"]/g, ''));
 }
