@@ -280,11 +280,31 @@ describe('several zones: one question, and the answer picks the zone', () => {
     expect(w.state().profile.tz).toBe('Europe/London');
     expect(w.state().profile.homeTz).toBeUndefined();
     expect(tzAsks(w.state())).toHaveLength(2);
-    // Moving to another several-zone country now does not ask again: asked twice ever.
-    const out = await w.say('I moved to the US');
-    expect(out.map((m) => m.kind)).toEqual(['reply']);
-    expect(out[0].text).not.toContain('?');
+    // Saying Canada again: the question is used up for Canada, so one line says which time stays (never silent, no question).
+    const again = await w.say('I live in Canada');
+    expect(again.map((m) => m.kind)).toEqual(['reply']);
+    expect(again[0].text).toBe(`Got it, I'll search shops in Canada. I'm still on UK time, so tell me your time zone if that's wrong, like "my time zone is ${'Toronto'}".`);
+    expect(sentences(again[0].text)).toBeLessThanOrEqual(2);
     expect(tzAsks(w.state())).toHaveLength(2);
+    // Moving to another several-zone country asks again: the limit is per country they live in.
+    const out = await w.say('I moved to the US');
+    expect(out.map((m) => m.kind)).toEqual(['question']);
+    expect(tzAsks(w.state())).toHaveLength(3);
+  });
+
+  it('Canada, then the UK, then Canada again: asked again, never stuck on UK time in silence (Terra live test 17 Nov)', async () => {
+    env(ON);
+    const w = await world(WINTER);
+    await w.say('I live in Canada');
+    await w.say('what can I spend today'); // the question lapses
+    await w.say('I live in Australia');
+    await w.say('not sure');
+    await w.say('I live in the UK');
+    const back = await w.say('I live in Canada');
+    expect(back.map((m) => m.kind)).toEqual(['question']);
+    expect(back[0].text).toContain(hc.HOME_TIME_Q);
+    expect(texts(await w.say('3pm'))).toEqual(["Got it, I'll use Vancouver time."]);
+    expect(w.state().profile.tz).toBe('America/Vancouver');
   });
 
   it('"not sure" closes it politely, bank zone stays', async () => {
@@ -311,7 +331,7 @@ describe('several zones: one question, and the answer picks the zone', () => {
     expect(on.state().profile.homeTz).toBeUndefined();
   });
 
-  it('asked at most twice ever: answered in Canada, then moved to the US: asked once more, a miss is dropped with no re-ask', async () => {
+  it('asked at most twice per country: answered in Canada, then moved to the US: asked again, one re-ask, then dropped', async () => {
     env(ON);
     const w = await world(WINTER);
     await w.say('I live in Canada');
@@ -320,8 +340,10 @@ describe('several zones: one question, and the answer picks the zone', () => {
     expect(moved.map((m) => m.kind)).toEqual(['question']);
     expect(w.state().profile.homeTz).toBeUndefined(); // moving clears the old zone
     expect(w.state().profile.tz).toBe('Europe/London');
-    expect(texts(await w.say('9am'))[0]).toMatch(/^I'll keep using UK time for now\./);
-    expect(tzAsks(w.state())).toHaveLength(2);
+    // A new country gets its own one re-ask, then the miss is dropped.
+    expect(texts(await w.say('9am'))).toEqual([hc.HOME_TIME_AGAIN]);
+    expect(texts(await w.say('about 7 in the morning'))[0]).toMatch(/^I'll keep using UK time for now\./);
+    expect(tzAsks(w.state())).toHaveLength(3);
   });
 
   it('saying the same country again keeps the zone and does not ask', async () => {
