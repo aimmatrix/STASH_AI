@@ -159,7 +159,7 @@ const SHOULD_LOG: LogRow[] = [
   ['paid £10 in tips', 1000, 'tips'],
   ['found a £15 top in the sale', 1500, 'top'],
   ['made a £50 payment on my credit card', 5000, 'payment'],
-  ['made a £20 donation to charity', 2000, 'donation charity'],
+  ['made a £20 donation to charity', 2000, 'donation'],
   ['landed at Heathrow, taxi £60', 6000, 'taxi'],
   ['returned to work, lunch £8', 800, 'lunch'],
   ['came in on the train, £12', 1200, 'came train'],

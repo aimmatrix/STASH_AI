@@ -160,10 +160,28 @@ const LABEL_ANCHOR = /^(?:found|made|sold|sent|took|won)$/;
 /** How long a label may be: cut at a word, never inside one. */
 const LABEL_MAX = 30;
 
+/**
+ * Every word around the amount but filler (LABEL_STOP), as the label was before the polish run (6328dd37). Fix round 1 (review
+ * finding 5): a spend's CATEGORY is still guessed from exactly these words, so a cleaner label never moves a spend to another category
+ * ("bought petrol for £50 at shell" stays Transport though its label is now "petrol"), and how sure a spend with no spending word is
+ * still goes by how many there are (wordsAround).
+ */
+function wordsLabel(t: string): string {
+  return t.replace(AMOUNT_TOKEN(), ' ').replace(SIGNS(), ' ').replace(/(?<!\p{L})&|&(?!\p{L})/gu, ' ').split(/\s+/).filter((w) => w && !LABEL_STOP.has(w)).join(' ').slice(0, 30).trim();
+}
+
 /** How many words the text holds beyond the amount and filler (LABEL_STOP): a short text with no spending word is still a spend. */
 function wordsAround(t: string): number {
-  return t.replace(AMOUNT_TOKEN(), ' ').replace(SIGNS(), ' ').replace(/(?<!\p{L})&|&(?!\p{L})/gu, ' ').split(/\s+/).filter((w) => w && !LABEL_STOP.has(w)).join(' ').slice(0, 30).trim().split(' ').filter(Boolean).length;
+  return wordsLabel(t).split(' ').filter(Boolean).length;
 }
+
+/** Fix round 1 (review finding 5): words that end the run of words that names the thing: never part of it ("lunch from pret"). */
+const RUN_END = new Set(['from', 'with', 'off', 'to', 'at', 'via']);
+/** Words after on / for / in that name the thing bought ("on lunch", "for parking", "in tips"); at / from name the shop. */
+const THING_PREP = new Set(['on', 'for', 'in']);
+const SHOP_PREP = new Set(['at', 'from']);
+const PERSON_WORD = /^(?:me|him|her|them|us|you|myself|himself|herself|themselves|everyone|everybody)$/;
+const RELATION = /^(?:mum|mom|mam|mother|dad|father|parents?|sister|sis|brother|bro|wife|husband|partner|boyfriend|girlfriend|bf|gf|sons?|daughters?|kids?|children|child|baby|nan|nana|gran|grandma|grandad|grandpa|grandparents|aunt|auntie|uncle|cousins?|niece|nephew|friends?|mates?|colleagues?|boss|flatmates?|housemates?|neighbours?|family|fiance|fiancee)$/;
 
 /** For each word of `t` (normalised, maybe with filler or a day taken out), which clause of `raw` it came from. */
 function clausesOf(t: string[], raw: string | undefined): number[] {
@@ -212,11 +230,17 @@ function labelFrom(t: string, raw?: string, pence?: Pence): string | undefined {
   const clean = (ws: string[]): string[] => ws.join(' ').replace(AMOUNT_TOKEN(), ' ').replace(SIGNS(), ' ')
     // An '&' inside a name stays ('m&s'); one standing alone or left at a word's edge once the amount is gone ('£20&£10 on lunch') is not.
     .replace(/(?<!\p{L})&|&(?!\p{L})/gu, ' ').split(/\s+/).filter((w) => w && !LABEL_STOP.has(w));
-  /** Words from `from` while still in the amount's clause, until an end word (or a preposition, with `toPrep`). */
+  /** "for my sister", "for him", "for mum": a person the thing was for, never the thing (fix round 1). */
+  const forPerson = (i: number): boolean => all[i] === 'for' && (PERSON_WORD.test(all[i + 1] ?? '') || RELATION.test(all[i + 1] ?? '')
+    || (/^(?:my|his|her|our|their|your|the)$/.test(all[i + 1] ?? '') && RELATION.test(all[i + 2] ?? '')));
+  /**
+   * Words from `from` while still in the amount's clause, until an end word, "and then", a word that never belongs to the thing
+   * (RUN_END: from / with / off / to / at) or "for <a person>" (fix round 1); with `toPrep`, at on / for / in too.
+   */
   const run = (from: number, o: { toPrep?: boolean; to?: number } = {}): string[] => {
     const out: string[] = [];
     for (let i = from; i < (o.to ?? all.length) && inK(i); i++) {
-      if (SPEND_LABEL_END.has(all[i]) || (all[i] === 'and' && all[i + 1] === 'then')) break;
+      if (SPEND_LABEL_END.has(all[i]) || (all[i] === 'and' && all[i + 1] === 'then') || RUN_END.has(all[i]) || forPerson(i)) break;
       if (o.toPrep && LABEL_PREP.has(all[i])) break;
       out.push(all[i]);
     }
@@ -226,20 +250,35 @@ function labelFrom(t: string, raw?: string, pence?: Pence): string | undefined {
   let past = amountAt + 1;
   while (past < all.length && AMOUNT_TAIL.test(all[past])) past++;
   const afterAmount = () => (amountAt >= start ? clean(run(past, { toPrep: true })) : []);
-  const afterPrep = () => {
+  /** The words after the first of `preps` (from the spending word on) that give any. */
+  const afterPrep = (preps: ReadonlySet<string>) => () => {
     for (let i = start; i < all.length && inK(i); i++) {
-      if (!LABEL_PREP.has(all[i])) continue;
+      if (!preps.has(all[i]) || forPerson(i)) continue;
       const after = clean(run(i + 1));
       if (after.length) return after;
     }
     return [];
   };
   const between = () => clean(run(start, { to: amountAt >= start ? amountAt : all.length }));
-  // With a spending word the thing follows it ("got a £6 sandwich", "spent £5 on coffee"); with none it is usually first ("taxi £12 back
-  // home", "lunch £8"), else after the amount ("£12 lunch").
+  /**
+   * Fix round 1: nothing in the amount's clause, and the next clause only says what it was ("spent £12. lunch", "i spent £12, it was
+   * on lunch"): its words. A next clause that says something else ("paid £12, will pay 20 tomorrow") gives none.
+   */
+  const nextClause = () => {
+    const words = all.filter((_, i) => clause[i] === k + 1);
+    const m = /^(?:(?:it|that|this) (?:was|is)|it'?s|was) (?:on |for |at |in )?(.+)$/.exec(words.join(' '));
+    if (m) return clean(m[1].split(' ').filter((w, i, ws) => !ws.slice(0, i + 1).some((x) => RUN_END.has(x) || SPEND_LABEL_END.has(x))));
+    const plain = clean(words);
+    return words.length >= 1 && words.length <= 3 && plain.length >= 1 && !/\d/.test(words.join(' '))
+      && !/^(?:will|going|gonna|might|should|could|would|need|want|only|not|never|still|and|but|so|then|now|tomorrow|today|yesterday)$/.test(words[0]) ? plain : [];
+  };
+  // Fix round 1 (review finding 5): the THING bought when one is named, before or after the amount; the shop (at / from) only when no
+  // thing is named. With a spending word: straight after the amount ("got a £6 sandwich"), after on / for / in ("spent £5 on coffee"),
+  // between the spending word and the amount ("bought petrol for £50 at shell"), the shop, then the words before the spending word
+  // ("lunch paid £12"). With none: before the amount ("taxi £12 back home"), after it ("£12 lunch"), then the shop.
   const tries: (() => string[])[] = verb >= 0
-    ? [afterAmount, afterPrep, between, () => clean(all.slice(Math.max(0, clauseStart), verb))]
-    : [between, afterAmount, afterPrep];
+    ? [afterAmount, afterPrep(THING_PREP), between, afterPrep(SHOP_PREP), () => clean(all.slice(Math.max(0, clauseStart), verb)), nextClause]
+    : [between, afterAmount, afterPrep(THING_PREP), afterPrep(SHOP_PREP), nextClause];
   // (Last, a word glued to the amount itself: "£12&change" -> "change".)
   tries.push(() => clean(all.slice(0, amountAt >= 0 ? amountAt : all.length)), () => (amountAt >= 0 ? clean([all[amountAt]]) : []));
   let words: string[] = [];
@@ -1516,7 +1555,9 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
     // (How sure a spend with no spending word is still goes by every word left around the amount, as before the polish run: a long
     // sentence with no "spent" is asked about, whatever its label now is.)
     const labelWords = wordsAround(on ? withoutYesterday(t) : withoutYesterdayRef(t));
-    const intent: Intent = { type: 'log_spend', amount: loggable, ...(label ? { label, category: guessCategory(label) as Category } : {}), ...(on ? { day: on } : {}) };
+    // (Fix round 1, review finding 5: the category from every word around the amount, as before the label rewrite: never moved by it.)
+    const basis = wordsLabel(on ? withoutYesterday(t) : withoutYesterdayRef(t));
+    const intent: Intent = { type: 'log_spend', amount: loggable, ...(label ? { label } : {}), ...(basis ? { category: guessCategory(basis) as Category } : {}), ...(on ? { day: on } : {}) };
     if (SPEND_VERB.test(t)) return res(intent, 0.9);
     if (labelWords >= 1 && labelWords <= 3) return res(intent, 0.85);
     if (labelWords === 0) {
