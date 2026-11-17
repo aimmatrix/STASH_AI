@@ -67,15 +67,23 @@ export function planKept(): string {
  *  - `spare`: said for everything else only (it is held in that target, never shown as part of its limit); the caller passes only
  *    what is really free this week (brain/planTurn.ts spareThisWeek), and nothing when that is 0.
  */
-export function categoryStatus(i: { category: PlanCategory; asked?: string; spent: Pence; limit: Pence; spare?: Pence }): string {
+export function categoryStatus(i: {
+  category: PlanCategory; asked?: string; spent: Pence; limit: Pence; spare?: Pence;
+  /** Hardening round 5 (rig R4-T3, food figure): this is a part week (joined mid-week); the target in a full week, said beside it. */
+  fullWeek?: Pence;
+}): string {
   const spareLine = i.spare && i.spare > 0 ? ` Your week also has ${money(i.spare)} spare.` : '';
   const name = i.asked ?? i.category;
   if (i.limit <= 0) return `${name} has no target of its own: ${money(i.spent)} so far this week.${spareLine}`;
   const lead = i.asked ? `${i.asked} is part of ${inLine(i.category)}` : `${i.category}`;
-  const of = `${money(i.spent)} of ${money(i.limit)} this week`;
-  if (i.spent < i.limit) return `${lead}: ${of}, ${money(i.limit - i.spent)} left.${spareLine}`;
-  if (i.spent === i.limit) return `${lead}: ${of}, all of it used.${spareLine}`;
-  return `${lead}: ${of}, ${money(i.spent - i.limit)} over. No stress.${spareLine}`;
+  const part = i.fullWeek !== undefined && i.fullWeek > i.limit;
+  const of = `${money(i.spent)} of ${money(i.limit)} this week${part ? ` (a part week), ${money(i.fullWeek!)} in a full week` : ''}`;
+  // (A part week: the figure is a sentence of its own, so the "left" that follows is not read as the full week's.)
+  const sep = part ? '. ' : ', ';
+  const cap = (x: string) => (part ? x.charAt(0).toUpperCase() + x.slice(1) : x);
+  if (i.spent < i.limit) return `${lead}: ${of}${sep}${part ? `${money(i.limit - i.spent)} left this week` : `${money(i.limit - i.spent)} left`}.${spareLine}`;
+  if (i.spent === i.limit) return `${lead}: ${of}${sep}${cap('all of it used')}.${spareLine}`;
+  return `${lead}: ${of}${sep}${money(i.spent - i.limit)} over. No stress.${spareLine}`;
 }
 
 /**

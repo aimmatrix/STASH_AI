@@ -2,6 +2,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { chat, DEMO_SWITCHES } from './support/chat';
 import { FakeLlm } from '../src/brain/llm';
+import { createStore } from '../src/store/store';
+import { createClock } from '../src/clock';
+import { createRecordingSender } from '../src/transport/outbox';
+import { handleInbound } from '../src/brain/router';
+import { refresh } from '../src/brain/context';
+import { signUp } from './support/signUp';
+import type { Deps } from '../src/types';
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -198,5 +205,36 @@ describe('R5 item 6 (OWE-4): cancelling a debt that is not there', () => {
     await w.say('no rush');
     expect(await say(w, 'cancel what I owe Jay')).toBe("Done, I've taken the £20 you owe Jay off your list.");
     expect(await say(w, 'cancel what I owe Jay')).toBe('You don\'t owe Jay anything that I know of. Say "what do I owe" to see your list.');
+  });
+});
+
+describe('R5 item 7 (food figure): a part-week target says so, with the full week beside it', () => {
+  /** Joined on a Wednesday (a part week), as on the rig. */
+  async function midWeek() {
+    vi.unstubAllEnvs();
+    for (const f of SWITCHES) vi.stubEnv(f, '1');
+    const store = createStore();
+    const clock = createClock('2026-11-11T09:00:00Z');
+    const deps: Deps = { store, clock, llm: new FakeLlm({ classify: null, reply: null, structured: null }), send: createRecordingSender(store, clock), log: () => {} };
+    const { userId } = await signUp(deps, { name: 'Sam', phone: '+447700900123', personaId: 'alex' as never, consent: true });
+    const st = store.require(userId);
+    for (const q of st.questions) q.status = 'answered';
+    refresh(st, clock.now());
+    store.put(st);
+    return async (text: string) => (await handleInbound(deps, { userId, text, channel: 'simulator' })).map((m) => m.text).join('\n');
+  }
+
+  it('the accepted plan says £105 for food; "how\'s food" says the part week\'s £74 and the full week\'s £105 in one line', async () => {
+    const ask = await midWeek();
+    expect(await ask('build my budget from my spending')).toMatch(/^Food: £105$/m);
+    await ask('yes');
+    expect(await ask("how's food")).toBe('Food: £0 of £74 this week (a part week), £105 in a full week. £74 left this week.');
+  });
+
+  it('a full week is said as before', async () => {
+    const w = await chat({ persona: 'alex', switches: SWITCHES });
+    await w.say('build my budget from my spending');
+    await w.say('yes');
+    expect(await say(w, "how's food")).toMatch(/^Food: £0 of £\d+ this week, £\d+ left\.$/);
   });
 });

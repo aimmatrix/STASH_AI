@@ -794,15 +794,18 @@ describe('finding 2: a week whose figure is not the plan\'s scales every target 
 
     await w.say('spent £20 on groceries');
     const status = (await w.say("how's food"))[0].text;
-    expect(status).toBe(gbp(() => planCopy.categoryStatus({ category: 'Food', spent: 2000, limit: food })));
-    expect(status).not.toContain('£52');
+    // (Round 5, rig R4-T3 food figure: a part week also says the full week's target, £52, in the same line.)
+    expect(status).toBe(gbp(() => planCopy.categoryStatus({ category: 'Food', spent: 2000, limit: food, fullWeek: 5200 })));
+    expect(status).toMatch(/\(a part week\), £52 in a full week/);
+    expect(status.replace('£52 in a full week', '')).not.toContain('£52');
 
     const ee = (await w.say("how's everything else"))[0].text;
     expect(ee).not.toContain('£84');
     const after = w.snap();
     const spare = spareThisWeek(week, engineSpent(w, week), after.day.remainingWeek);
     expect(spare).toBeLessThanOrEqual(week.spareMinor ?? 0);
-    expect(ee).toBe(gbp(() => planCopy.categoryStatus({ category: EVERYTHING_ELSE, spent: 0, limit: limitOf(week, EVERYTHING_ELSE), ...(spare > 0 ? { spare } : {}) })));
+    // (Round 5: the part week's full-week figure, everything else's own £36, is said beside it.)
+    expect(ee).toBe(gbp(() => planCopy.categoryStatus({ category: EVERYTHING_ELSE, spent: 0, limit: limitOf(week, EVERYTHING_ELSE), ...(spare > 0 ? { spare } : {}), fullWeek: limitOf(saved, EVERYTHING_ELSE) })));
 
     const sent = await afterNewTxns(w.deps, w.userId, [{ id: 'bank_p1', date: WED, amount: -9000, description: 'TESCO STORES 3317', type: 'card', category: 'Food' }]);
     expect(sent[0].kind).toBe('over_alert');

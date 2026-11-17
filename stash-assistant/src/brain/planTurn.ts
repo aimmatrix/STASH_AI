@@ -307,8 +307,13 @@ async function statusTurn(state: UserState, read: Extract<PlanSentence, { kind: 
   const own = category === asked;
   const askedName = own ? undefined : (asked as string);
   const spare = category === EVERYTHING_ELSE ? spareThisWeek(plan, byCategory, ctx.snap.day.remainingWeek) : 0;
+  // Hardening round 5 (rig R4-T3, food figure): the plan said "£107 for food" and "how's food" said £91: this is a part week (joined
+  // mid-week), so its target is scaled. The full week's figure is said beside it, in the same line.
+  const saved = ctx.snap.plan.prorated ? reviewPlanOf(state) : undefined;
+  const fullWeek = saved ? limitOf(saved, category) : undefined;
   await ctx.say('reply', planCopy.categoryStatus({
     category, spent, limit, ...(askedName ? { asked: askedName } : {}), ...(spare > 0 ? { spare } : {}),
+    ...(fullWeek !== undefined && fullWeek > limit ? { fullWeek } : {}),
   }));
   return true;
 }
