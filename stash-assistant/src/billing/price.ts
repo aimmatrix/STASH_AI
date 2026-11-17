@@ -3,6 +3,7 @@
 // (server/linkRoutes.ts). Nothing else writes an amount.
 //
 //   GB  GBP 4.99 a month, fixed (the text "£4.99 a month" is the same as before).
+//   CA  CAD 8.99 a month and US  USD 6.99 a month, fixed (NORTH_AMERICA_BANKS_ENABLED=1 only; no one else banks there).
 //   NG  NGN 6,000 a month by default (NG_MONTHLY_DEFAULT_KOBO, OWNER ASSUMPTION A), through Stripe. PRICE_NG_MONTHLY (in kobo, an
 //       integer: 600000 = ₦6,000) overrides it. A malformed override falls back to the DEFAULT, never to "no price".
 //
@@ -40,8 +41,11 @@ const CURRENCY: Record<CountryCode, CurrencyCode> = { GB: 'GBP', NG: 'NGN', CA: 
  * Each country's monthly price in minor units when nothing overrides it. null = that country has no price at all (the "price coming
  * soon" path). Mutable only so a test can stand in for a future unpriced country; production code never writes it.
  */
-// CA and US (NORTH_AMERICA_BANKS_ENABLED): no price is set yet, so they take the "price coming soon" path (OWNER QUESTION: their price).
-export const DEFAULT_MONTHLY_MINOR: Record<CountryCode, number | null> = { GB: GB_MONTHLY_PENCE, NG: NG_MONTHLY_DEFAULT_KOBO, CA: null, US: null };
+// CA and US (NORTH_AMERICA_BANKS_ENABLED): $8.99 CAD and $6.99 USD a month, the UK's £4.99 scaled like the money thresholds (money.ts:
+// x about 1.75 for CAD, x about 1.25 for USD) and rounded up to a .99 price.
+export const CA_MONTHLY_CENTS = 899;
+export const US_MONTHLY_CENTS = 699;
+export const DEFAULT_MONTHLY_MINOR: Record<CountryCode, number | null> = { GB: GB_MONTHLY_PENCE, NG: NG_MONTHLY_DEFAULT_KOBO, CA: CA_MONTHLY_CENTS, US: US_MONTHLY_CENTS };
 
 function make(country: CountryCode, currency: CurrencyCode, amountMinor: number): Price {
   return { country, currency, amountMinor, line: `${formatIn(currency, amountMinor)} a month` };
