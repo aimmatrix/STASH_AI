@@ -23,6 +23,7 @@
 
 import type { IsoDay, LoyaltyScheme, PriceEvidence } from '../types';
 import { itemFromPhrase, maskForSearch, sanitizeShoppingQuery } from './intent';
+import { brandKey, leadingBrand } from '../prices/book';
 import {
     claimedPriceIsQualified,
     copyIsTooOld,
@@ -521,7 +522,7 @@ export function checkGroceryReading(
     // Each must be stated: an unanswered flag is a no.
     if (r.isAdultProduct !== false) return { ok: false, reason: 'unsuitable' };
     const title = sanitizeFreeText(r.title, 140);
-    if (r.isWantedItem !== true || !title || !titleFits(title, item)) return { ok: false, reason: 'wrong_item' };
+    if (r.isWantedItem !== true || !title || !titleFits(title, item) || brandMissing(title, item)) return { ok: false, reason: 'wrong_item' };
 
     // ── The regular price ────────────────────────────────────────────────
     const amountMinor = majorToMinor(r.price, 'GBP');
@@ -605,10 +606,54 @@ export type GroceryTraceEvent =
     | { stage: 'model'; ok: boolean; readings?: number }
     | { stage: 'reading'; index: number; kind: 'own' | 'comparison'; outcome: 'price' | GroceryRejection };
 
-/** The cleaned item words that may leave, or '' when the text names no product. */
+/**
+ * The cleaned item words that may leave, or '' when the text names no product. A known grocery brand written with a possessive
+ * ("McVitie's digestives", "Kellogg's cornflakes": prices/book.ts leadingBrand) is part of the product and is kept; any other leading
+ * possessive is taken off as a person's (itemFromPhrase's privacy rule: "Tom's yoghurts" -> "yoghurts"). Without the brand the search
+ * was for "digestives 400g" and the shop's own-brand biscuits at 65p answered a McVitie's line (live check, 17 Nov 2026).
+ */
 export function groceryQuery(item: string): string {
-    const masked = maskForSearch(item);
+    const masked = withoutContainer(maskForSearch(item));
+    const brand = leadingBrand(masked);
+    if (brand.words.length > 0) {
+        const words = masked.trim().split(/\s+/).filter(Boolean);
+        const rest = itemFromPhrase(words.slice(brand.skip).join(' '));
+        // A brand alone names no product ("Kellogg's"): nothing to search.
+        return rest ? sanitizeShoppingQuery(`${words.slice(brand.skip - brand.words.length, brand.skip).join(' ')} ${rest}`) : '';
+    }
     return sanitizeShoppingQuery(itemFromPhrase(masked));
+}
+
+const LEAD_WORDS = String.raw`(?:(?:a|an|the|some|one|two|three|four|five|six|half|big|small|large|little|\d{1,2})\s+)*`;
+/** What a thing comes in: never the thing. "a loaf of bread" is bread; alone, "loaf", "tin" or "bag" would be searched (a carrier bag's price). */
+const CONTAINER_OF = new RegExp(String.raw`^${LEAD_WORDS}(?:loaf|loaves|packs?|packets?|bags?|box|boxes|tins?|cans?|bottles?|jars?|cartons?|tubs?|bunch|bunches|dozen|punnets?|slices?|trays?|tubes?|sachets?|rolls?|bars?|blocks?|pieces?|heads?|pots?|sacks?|multipacks?|sticks?|bulbs?|rashers?|joints?|cases?|crates?)\s+of\s+(?=\S)`, 'i');
+/** A measure before "of": the size is kept after the thing ("2 pints of milk" -> "milk 2 pints"). */
+const MEASURE_OF = new RegExp(String.raw`^(?:(?:a|an|the|some)\s+)?(?:(\d{1,4}(?:\.\d)?|half a|one|two|three|four|five|six)\s*)?(pints?|litres?|liters?|ltrs?|l|ml|cl|kgs?|kilos?|g|grams?|oz|lbs?)\s+of\s+(\S.*)$`, 'i');
+const NUMBER_WORDS: Readonly<Record<string, string>> = { one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', 'half a': '0.5' };
+
+/**
+ * The item with its container or measure taken off the front: "a loaf of bread" -> "bread", "tin of heinz beans" -> "heinz beans",
+ * "2 pints of milk" -> "milk 2 pints". Left as it is when nothing follows "of". Without this the search tidy-up kept only the first
+ * word ("loaf", "tin", "bag"), or nothing at all for "2 pints of milk", so the line was priced as something else or not at all.
+ */
+export function withoutContainer(item: string): string {
+    const text = String(item ?? '').trim();
+    const m = MEASURE_OF.exec(text);
+    if (m) {
+        const n = m[1] ? (NUMBER_WORDS[m[1].toLowerCase()] ?? m[1]) : '1';
+        const unit = m[2].toLowerCase();
+        // "500g" and "2l" are written closed up; "2 pints" and "2 litres" are not.
+        return `${m[3].trim()} ${n}${unit.length <= 3 ? '' : ' '}${unit}`;
+    }
+    return text.replace(CONTAINER_OF, '');
+}
+
+/** The item names a known brand first and the product's name does not carry it: another brand's product, or the shop's own. */
+function brandMissing(title: string, item: string): boolean {
+    const brand = leadingBrand(item).words;
+    if (brand.length === 0) return false;
+    const have = new Set(title.split(/\s+/).map(brandKey));
+    return !brand.every((w) => have.has(w));
 }
 
 /** Pages of each kind that are read (one extract call, at most MAX_EXTRACT_URLS in all). */
