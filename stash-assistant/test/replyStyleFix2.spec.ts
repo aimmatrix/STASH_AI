@@ -392,6 +392,18 @@ describe('finding 6: the set-up question nudge', () => {
     expect(nudges(all)).toBe(1);
   });
 
+  it('"more detail" with a set-up question open still gives the last answer again in detail (live rig)', async () => {
+    const { w, q } = await newPerson();
+    const st = w.s();
+    st.flow = undefined;
+    w.store.put(st);
+    await w.say("what's coming out this week?");
+    const out = await w.say('can you go more in detail');
+    expect(out.at(-1)).toMatch(/keep going into detail/);
+    expect(out.length).toBe(2);
+    expect(w.s().questions.find((x) => x.id === q.id)?.status).toBe('asked');
+  });
+
   it('"any questions for me?" with nothing open: one line', async () => {
     const w = await chat({ switches: DEMO_SWITCHES });
     expect(await w.say('any questions for me?')).toEqual(["Nothing's waiting on you right now. Ask me anything about your money."]);

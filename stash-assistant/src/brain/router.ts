@@ -1817,15 +1817,15 @@ function refusedTopic(raw: string, state: UserState): Intent['type'] | null {
 
 /**
  * Review fix 2 (findings 4, 5): an ALWAYS style form or a role-play wish, read before any open question or flow. A flow or set-up
- * question that was open stays open, untouched, and is not asked again this turn; the last answer is given again at the new length only
- * when nothing was open (as styleTurn does).
+ * question that was open stays open, untouched, and is not asked again this turn; the last answer is given again at the new length
+ * (as styleTurn does) unless a flow is open.
  */
 async function styleAlwaysTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
   const read: StyleRead = roleplayWish(raw) ? { refused: 'cant_hold' } : alwaysStyle(raw);
   if (!read) return false;
   migrateStyle(c.state);
-  const busy = !!c.state.flow || !!openQuestion(c.state, c.now) || !!latestAsked(c.state, c.now, FREE_TEXT_ANSWER_MS);
-  await applyStyleRead(c, read, raw, snap, { noRedo: busy });
+  // (Only an open flow stops the re-answer: a set-up question is open for nearly every new person, and the re-answer never touches it.)
+  await applyStyleRead(c, read, raw, snap, { noRedo: !!c.state.flow });
   return true;
 }
 
