@@ -1,0 +1,99 @@
+// Transport quality push (part D2): an inline reply ("reply" on one of Stash's messages) to a question, read by rules, no model.
+//
+// Each turn's last asking message is tagged with the open item it asked about (OutboundMessage.asks: the key state.lastAsk uses, 'q:<id>' or
+// 'flow:<type>', and that flow's own `at`). When the person's text is an inline reply to a tagged message, we know exactly which question
+// they mean:
+//  - that question is still the open one: a bare "1", "yes", "the second one" answers IT, even when Stash has asked something newer since
+//    (router.ts route, step 1-alone: it is never parked as "a reply to a newer question");
+//  - that question has closed (answered, skipped, expired, or its flow replaced by a newer one of the same kind, such as a second send-money
+//    confirmation): a bare answer is NOT used for whatever is open now. One fixed line says so and nothing changes (router.ts routeAll,
+//    before send money and every flow). SAFE DIRECTION: a stale "yes" can never confirm a newer or expired money movement;
+//  - still open but not the one a bare reply would answer now (a flow opened since): the same, with its own line.
+// Only exact references count: a LoopMessage reference inferred from a reply thread (transport/replyTo.ts `inferred`) is for the model only.
+// A Stash message that asked nothing tracked (an 'other' question, a statement, a proactive nudge with no set-up question) gives no rule:
+// the text is read as it is today, and the model is told what it replies to (part D3).
+import type { OutboundMessage, UserState } from '../types';
+import { bareReply, plainYesNo } from './setupAnswer';
+
+/** A closed question's bare answer, not used. */
+export const INLINE_CLOSED_LINE = "That question has closed, so I haven't used that answer. Tell me in words what you'd like and I'll sort it.";
+/** An older question's bare answer while a newer one waits, not used. */
+export const INLINE_NOT_CURRENT_LINE = "I've asked you something newer since, so I haven't used that for the older question. Answer my latest message first.";
+
+const PICK_WORDS = /^(?:the )?(?:first|second|third|fourth|1st|2nd|3rd|4th|last|top|bottom)(?: one)?$/;
+
+/** A reply that only answers something: a yes, no, number, amount, option or "the second one". */
+export function answerOnly(raw: string): boolean {
+  const t = String(raw ?? '').toLowerCase().replace(/[.!]+$/, '').trim();
+  return bareReply(raw) || plainYesNo(raw) || PICK_WORDS.test(t);
+}
+
+/** The open item a Stash message asked about: its tag, else a set-up question whose words it carries (one sent by the scheduler). */
+export function askedBy(state: Pick<UserState, 'questions'>, m: OutboundMessage): { key: string; flowAt?: string } | null {
+  if (m.asks) return m.asks;
+  const q = state.questions.find((x) => x.prompt && m.text.includes(x.prompt.replace(/\?[\s\S]*$/, '').slice(0, 40)) && (!x.askedAt || x.askedAt <= m.at));
+  return q ? { key: `q:${q.id}` } : null;
+}
+
+/** Is the item still open, as the same question (a flow of the same kind started again since is a different one)? */
+function stillOpen(state: Pick<UserState, 'questions' | 'flow'>, key: string, flowAt: string | undefined): boolean {
+  if (key.startsWith('q:')) {
+    const id = key.slice(2);
+    const q = state.questions.find((x) => x.id === id);
+    if (q?.status === 'asked') return true;
+    // (A set-up question answered in words is waiting in its own free-text flow, keyed the same.)
+    return state.flow?.type === 'free_text_answer' && state.flow.questionId === id;
+  }
+  if (key.startsWith('flow:')) {
+    const f = state.flow;
+    if (!f || `flow:${f.type}` !== key) return false;
+    return flowAt === undefined || f.at === flowAt;
+  }
+  return false;
+}
+
+/**
+ * The question the person's newest text inline-replies to, by rule: its key and whether it is still open. Null when the text is not an
+ * exact inline reply to a Stash message that asked a tracked question.
+ */
+export function inlineReplyTarget(state: Pick<UserState, 'inbox' | 'outbox' | 'questions' | 'flow'>): { key: string; open: boolean } | null {
+  const ref = state.inbox.at(-1)?.replyTo;
+  if (!ref || ref.from !== 'stash' || ref.inferred || !ref.id) return null;
+  const m = state.outbox.find((x) => x.id === ref.id);
+  if (!m) return null;
+  const asked = askedBy(state, m);
+  if (!asked) return null;
+  return { key: asked.key, open: stillOpen(state, asked.key, asked.flowAt) };
+}
+
+/**
+ * Router, before send money and every flow: a bare answer inline-replying to a question that has CLOSED gets INLINE_CLOSED_LINE and nothing
+ * else. Null: route as usual.
+ */
+export function closedInlineAnswer(state: Pick<UserState, 'inbox' | 'outbox' | 'questions' | 'flow'>, raw: string): string | null {
+  const t = inlineReplyTarget(state);
+  return t && !t.open && answerOnly(raw) ? INLINE_CLOSED_LINE : null;
+}
+
+/**
+ * Router, step 1-alone (open item `openKey`): 'answer' when the inline reply is to that very item (it answers it, even if Stash asked
+ * something newer since); 'older' when it is to another item still open (a bare answer is not used for this one); null otherwise.
+ */
+export function inlineAgainstOpen(state: Pick<UserState, 'inbox' | 'outbox' | 'questions' | 'flow'>, openKey: string, raw: string): 'answer' | 'older' | null {
+  const t = inlineReplyTarget(state);
+  if (!t || !t.open) return null;
+  if (t.key === openKey) return 'answer';
+  return answerOnly(raw) ? 'older' : null;
+}
+
+/** End of turn: tags this turn's last asking message (the one state.lastAsk was made from) with the item it asked about. */
+export function tagAskingMessage(state: UserState, sent: readonly OutboundMessage[], askText: string, key: string): void {
+  if (key === 'other') return;
+  const flowAt = key.startsWith('flow:') && state.flow && `flow:${state.flow.type}` === key ? state.flow.at : undefined;
+  for (let i = sent.length - 1; i >= 0; i -= 1) {
+    if (sent[i].text !== askText) continue;
+    const m = state.outbox.find((x) => x.id === sent[i].id);
+    if (m) m.asks = { key, ...(flowAt ? { flowAt } : {}) };
+    return;
+  }
+}

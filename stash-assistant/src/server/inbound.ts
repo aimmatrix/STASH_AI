@@ -12,7 +12,9 @@ import { allowListAdmits, type AllowList } from '../transport/trust';
 import { errorName, maskUserId } from '../log';
 import { SLOW_DOWN, TURN_FAILED } from '../copy/turn';
 import { normalisePhone } from '../store/store';
-import type { Deps, InboundMedia, InboundMessage, OutboundKind, OutboundMessage, Store, VisionImage, WaitTimers } from '../types';
+import type { Deps, InboundMedia, InboundMessage, OutboundKind, OutboundMessage, SendFn, Store, VisionImage, WaitTimers } from '../types';
+import { claimText, finishedText } from './dedupe';
+import { resolveReplyTo, replyToView, type ReplyToView } from '../transport/replyTo';
 import { waitlistMode } from '../waitlist/holding';
 import { MAX_IMAGES, type MediaFetchResult } from '../media/fetch';
 import { MEDIA_FAILED_LINE, MEDIA_NO_MODEL_LINE, refusedLine } from '../media/lines';
@@ -43,6 +45,17 @@ export interface InboundPhotos {
 export interface InboundInput {
   userId?: string; phone?: string; text: string; channel: InboundMessage['channel'];
   photos?: InboundPhotos;
+  /** Transport: the provider's id for this text (LoopMessage message_id, Twilio MessageSid); stored on the inbound message. */
+  providerId?: string;
+  /**
+   * Transport: the provider says this text is an inline reply to the message with this id (LoopMessage `thread`, Twilio
+   * OriginalRepliedMessageSid). `exact`: that id is the very message replied to (not only the first message of a reply thread).
+   */
+  replyToRef?: { providerId: string; exact: boolean };
+  /** Transport: the route already ran the duplicate check (server/dedupe.ts) for this text and holds its token. */
+  claimed?: string;
+  /** Transport (internal): this text's place in the person's arrivals (an answer to an older one goes as an inline reply). */
+  arrival?: number;
 }
 
 /**
@@ -50,7 +63,11 @@ export interface InboundInput {
  * (tasks 10.3 and 13.1 hook in and call media/read.ts readImage(images, llm)). recordInbound stores only the text, so neither reaches
  * the saved inbox.
  */
-export type BrainInbound = Parameters<typeof handleInbound>[1] & { media?: InboundMedia[]; images?: VisionImage[] };
+export type BrainInbound = Parameters<typeof handleInbound>[1] & {
+  media?: InboundMedia[]; images?: VisionImage[];
+  /** Transport: the earlier message this text is an inline reply to (also stored on the inbound message as `replyTo`). */
+  replyTo?: Pick<ReplyToView, 'from' | 'text' | 'at'>;
+};
 
 /**
  * Someone's first text ("Hi Stash") releases the sign-up messages held for them since sign-up (the welcome and first
@@ -88,9 +105,56 @@ export function receiveInbound(
   input: InboundInput,
 ): Promise<void> {
   // Guardrails: every way in (both webhooks, the simulator) passes here; the text is cut once more (promptGuard.ts MAX_INBOUND_CHARS).
-  const i: InboundInput = { ...input, text: capInboundText(input.text) };
-  const id = i.userId ?? (i.phone ? deps.store.findByPhone(i.phone)?.profile.userId : undefined);
-  if (!id) return handleOne(deps, send, i);
+  const capped: InboundInput = { ...input, text: capInboundText(input.text) };
+  const id = capped.userId ?? (capped.phone ? deps.store.findByPhone(capped.phone)?.profile.userId : undefined);
+  if (!id) return handleOne(deps, send, capped);
+  // Transport part A: the same text again while the first is still being answered, or moments after: no turn, no reply (server/dedupe.ts).
+  // The webhooks claim it before the typing bubble (claimed); every other way in (the simulator) claims it here.
+  let token = capped.claimed;
+  if (!token) {
+    const c = claimText({ store: deps.store, userId: id, text: capped.text, channel: capped.channel, media: capped.photos?.media, now: deps.clock.now(), log: deps.log });
+    if (c.duplicate) return Promise.resolve();
+    token = c.token;
+  }
+  const claim = token;
+  const i: InboundInput = { ...capped, arrival: noteArrival(deps.store, id) };
+  return routeKnown(deps, send, i, id).finally(() => finishedText(deps.store, id, claim, deps.clock.now()));
+}
+
+/**
+ * Transport part D4: how many texts each person has sent in this process, in arrival order (counted at the door, duplicates not counted).
+ * A turn whose text is no longer the newest (another came in, answered or still waiting) sends its answer as an inline reply to its text.
+ */
+const arrivals = new WeakMap<Store, Map<string, number>>();
+function noteArrival(store: Store, id: string): number {
+  let m = arrivals.get(store);
+  if (!m) { m = new Map(); arrivals.set(store, m); }
+  const n = (m.get(id) ?? 0) + 1;
+  m.set(id, n);
+  return n;
+}
+function newerArrived(store: Store, id: string, mine: number | undefined): boolean {
+  return mine !== undefined && (arrivals.get(store)?.get(id) ?? 0) > mine;
+}
+
+/**
+ * Part D4: the sender for one inbound turn on iMessage. A message to the person whose text this turn answers goes as an inline reply to that
+ * text (LoopMessage reply_to_id) when, at the moment it goes, a newer text from them has come in. Anything else is sent exactly as before:
+ * another person, WhatsApp, the simulator, a text with no provider id, and every proactive message (they never use this sender).
+ */
+function answerSender(deps: Deps, id: string, i: InboundInput): SendFn {
+  if (i.channel !== 'imessage' || !i.providerId) return deps.send;
+  const base = deps.send;
+  const providerId = i.providerId;
+  const wrapped = ((userId, kind, text, opts) => {
+    const late = userId === id && !opts?.replyToId && newerArrived(deps.store, id, i.arrival);
+    return base(userId, kind, text, late ? { ...(opts ?? {}), replyToId: providerId } : opts);
+  }) as SendFn;
+  if (base.route) wrapped.route = base.route;
+  return wrapped;
+}
+
+function routeKnown(deps: Deps, send: Pick<Sender, 'flushHeld'>, i: InboundInput, id: string): Promise<void> {
   // Live check, 16 Nov: a photo and "pause" sent together came in as ONE message (the word as the photo's caption). A caption is read only
   // for split words and amounts, so "pause" was dropped and the person was never paused. A command word as a caption is its own turn:
   // the picture alone first (no wait: the words are already here), then the command, in order, in the person's lane.
@@ -507,10 +571,12 @@ export function receiveHoldingDelete(
  * one fixed line, once. FAIL-SAFE: this never throws back to the webhook, and an apology that cannot be sent is only logged.
  */
 async function handleOne(
-  deps: Deps,
+  baseDeps: Deps,
   send: Pick<Sender, 'flushHeld'>,
   i: InboundInput,
 ): Promise<void> {
+  const known = i.userId ? baseDeps.store.get(i.userId) : i.phone ? baseDeps.store.findByPhone(i.phone) : undefined;
+  const deps = known ? { ...baseDeps, send: answerSender(baseDeps, known.profile.userId, i) } : baseDeps;
   try {
     await handleOneInner(deps, send, i);
   } catch (err) {
@@ -554,18 +620,30 @@ async function handleOneInner(
   send: Pick<Sender, 'flushHeld'>,
   i: InboundInput,
 ): Promise<void> {
-  const { photos, ...message } = i;
+  const { photos, providerId, replyToRef, claimed: _claimed, arrival: _arrival, ...message } = i;
   const real = message.channel === 'imessage' || message.channel === 'whatsapp';
   const held = real && message.phone ? deps.store.findByPhone(message.phone) : undefined;
+  // Transport parts C and D1: the provider's id is kept on the text, and an inline reply is linked to the message it answers (found by its
+  // provider id among what the thread still keeps). Recorded here, before the brain, so the brain reads it on the newest inbox message.
+  const who = message.userId ? deps.store.get(message.userId) : message.phone ? deps.store.findByPhone(message.phone) : undefined;
+  const ref = who && replyToRef ? resolveReplyTo(who, replyToRef) : null;
+  const view = who && ref ? replyToView(who, ref) : null;
+  const extra = { ...(providerId ? { providerId } : {}), ...(ref ? { replyTo: ref } : {}) };
+  const brainExtra = view ? { replyTo: { from: view.from, text: view.text, at: view.at } } : {};
   // STOP and "delete my data" (and everything from someone who has stopped) are never the "first text" that releases held sign-up
   // messages: they go to the brain's first step, which drops the held messages instead (task 5.1).
   if (held && hasHeld(held) && !isOptOutInput(held, message.text)) {
-    recordInbound(deps.store, deps.clock, held.profile.userId, message.text, message.channel);
+    recordInbound(deps.store, deps.clock, held.profile.userId, message.text, message.channel, extra);
     if ((await send.flushHeld(held.profile.userId)) > 0) return;
-    await toBrain(deps, { ...message, alreadyRecorded: true }, photos);
+    await toBrain(deps, { ...message, ...brainExtra, alreadyRecorded: true }, photos);
     return;
   }
-  await toBrain(deps, message, photos);
+  if (who && (providerId || ref)) {
+    recordInbound(deps.store, deps.clock, who.profile.userId, message.text, message.channel, extra);
+    await toBrain(deps, { ...message, ...brainExtra, alreadyRecorded: true }, photos);
+    return;
+  }
+  await toBrain(deps, { ...message, ...brainExtra }, photos);
 }
 
 /**

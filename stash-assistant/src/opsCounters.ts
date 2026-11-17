@@ -9,6 +9,9 @@ export const OPS_COUNTERS = [
   'rateLimited',
   'ticks', 'tickMsTotal', 'tickMsMax',
   'backups', 'backupFailures',
+  // Transport quality push: a text dropped as the same as the one before (server/dedupe.ts), a reply not sent twice (transport/index.ts),
+  // a person's tapback on a Stash message recorded (server/routes.ts). Counts only.
+  'duplicateTexts', 'duplicateReplies', 'tapbacksIn',
 ] as const;
 export type OpsCounter = typeof OPS_COUNTERS[number];
 
@@ -44,7 +47,8 @@ export function summaryLine(c: Record<OpsCounter, number> = opsCounts()): string
   return `daily summary (since start): turns ${c.turns} (${c.turnsFailed} failed, avg ${avg(c.turnMsTotal, c.turns)} ms, max ${c.turnMsMax} ms), `
     + `model calls ${c.modelCalls} (${c.modelNulls} no answer, ${c.modelBreakerSkips} skipped by the breaker), `
     + `sends ${c.sends} (${c.sendFailures} failed, ${c.sendRetries} retried), rate-limited ${c.rateLimited}, `
-    + `ticks ${c.ticks} (avg ${avg(c.tickMsTotal, c.ticks)} ms, max ${c.tickMsMax} ms), backups ${c.backups} (${c.backupFailures} failed)`;
+    + `ticks ${c.ticks} (avg ${avg(c.tickMsTotal, c.ticks)} ms, max ${c.tickMsMax} ms), backups ${c.backups} (${c.backupFailures} failed), `
+    + `duplicate texts ${c.duplicateTexts}, duplicate replies held back ${c.duplicateReplies}, tapbacks ${c.tapbacksIn}`;
 }
 
 /** Hardening D7 (OPS-9): logs summaryLine() once a UTC day, at the first call at or after DAILY_SUMMARY_HOUR_UTC. */

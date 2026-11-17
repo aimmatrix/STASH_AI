@@ -19,7 +19,7 @@ import type { Channel, Clock, OutboundKind, OutboundMessage, SendFn, SendOptions
 import { normalisePhone } from '../store/store';
 import { maskUserId, safeError } from '../log';
 import { createPacer, imessageAllowList, loopConfig, sendIMessage } from './loopmessage';
-import { recordDelivery, recordOutbound } from './outbox';
+import { recordDelivery, recordOutbound, threadLength } from './outbox';
 import { allowList, sendWhatsApp, sendWhatsAppTemplate, twilioConfig, type SendResult } from './twilio';
 import { templateLanguage, templateSid, validCall, windowOpen } from './templates';
 import { timeZoneFor } from '../bank/countries';
@@ -35,6 +35,21 @@ import { countOp } from '../opsCounters';
 export const SEND_RETRY_DELAYS_MS = [2_000, 10_000];
 
 const SESSION_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Transport quality push (part B): the same words as the last message sent to this person, with nothing from them in between, within
+ * this long, are not sent again (recorded as 'duplicate'). 10 minutes: a turn run twice, a retry or two code paths saying the same line
+ * all land within seconds; a scheduled message that repeats yesterday's words is a day apart; and anything the person says in between
+ * (asking the same thing again) lets the same answer go again at once.
+ */
+export const DUPLICATE_REPLY_WINDOW_MS = 10 * 60 * 1000;
+
+/**
+ * Transport quality push (part E): two messages to one person start at least this far apart (server/index.ts passes it; tests 0).
+ * Each send already waits for the provider's answer before the next starts, but neither LoopMessage nor Twilio promises that two
+ * near-simultaneous messages arrive in order, so a two-part reply is spaced by a little more than a typing beat.
+ */
+export const SEND_ORDER_GAP_MS = 600;
 /** LoopMessage's spacing for messages to people who haven't texted recently. */
 export const IMESSAGE_COLD_GAP_MS = 2 * 60 * 1000;
 
@@ -71,6 +86,8 @@ export function createSender(o: {
   pacer?: ReturnType<typeof createPacer>;
   /** Waits before each retry of a send that was not accepted (default SEND_RETRY_DELAYS_MS; tests pass zeros). */
   retryDelaysMs?: number[];
+  /** Least time between the starts of two sends to one person (part E). Default 0; the live server passes SEND_ORDER_GAP_MS. */
+  orderGapMs?: number;
 }): Sender {
   const { store, clock, env, fetchImpl, log } = o;
   const retryDelays = o.retryDelaysMs ?? SEND_RETRY_DELAYS_MS;
@@ -94,6 +111,25 @@ export function createSender(o: {
     return r;
   };
   const pacer = o.pacer ?? createPacer(IMESSAGE_COLD_GAP_MS);
+
+  /**
+   * Part E: sends to one person start in the order they were asked for, at least orderGapMs apart (a chain per person; nothing waits when
+   * the gap is 0). Each caller awaits its turn in the chain, then calls the provider.
+   */
+  const orderGap = Math.max(0, o.orderGapMs ?? 0);
+  const chains = new Map<string, Promise<void>>();
+  const startedAt = new Map<string, number>();
+  const inOrder = (userId: string): Promise<void> => {
+    if (orderGap === 0) return Promise.resolve();
+    const turn = (chains.get(userId) ?? Promise.resolve()).then(async () => {
+      const left = (startedAt.get(userId) ?? -Infinity) + orderGap - Date.now();
+      if (left > 0) await new Promise((r) => setTimeout(r, left));
+      startedAt.set(userId, Date.now());
+    });
+    chains.set(userId, turn);
+    void turn.then(() => { if (chains.get(userId) === turn) chains.delete(userId); });
+    return turn;
+  };
 
   /**
    * The LAST gate before anything leaves the process (task 5.1): called right before the provider is asked, so it also covers a message
@@ -121,13 +157,15 @@ export function createSender(o: {
     return d;
   };
 
-  const deliverIMessage = async (userId: string, kind: string, messageId: string, phone: string, text: string): Promise<Delivery> => {
+  const deliverIMessage = async (userId: string, kind: string, messageId: string, phone: string, text: string, replyToId?: string): Promise<Delivery> => {
     const cfg = loopConfig(env);
     if (!cfg) return { channel: 'simulator', ok: true };
+    if (orderGap > 0) await inOrder(userId); // (no await at all with no gap: a send starts exactly as before)
     const stop = blocked(userId, kind, messageId, 'imessage');
     if (stop) return stop;
-    const r = await withRetry(userId, 'imessage', kind, () => sendIMessage(cfg, phone, text, fetchImpl));
+    const r = await withRetry(userId, 'imessage', kind, () => sendIMessage(cfg, phone, text, fetchImpl, replyToId ? { replyToId } : {}));
     const d = deliveryOf('imessage', r);
+    if (replyToId && r.ok) d.replyToId = replyToId;
     log?.(`imessage ${kind} to ${maskUserId(userId)}: ${r.ok ? 'sent' : `failed (${r.code ?? 'error'})`}`);
     record(userId, messageId, d);
     return d;
@@ -136,6 +174,7 @@ export function createSender(o: {
   const deliverWhatsApp = async (userId: string, kind: string, messageId: string, phone: string, text: string): Promise<Delivery> => {
     const cfg = twilioConfig(env);
     if (!cfg) return { channel: 'simulator', ok: true };
+    if (orderGap > 0) await inOrder(userId); // (no await at all with no gap: a send starts exactly as before)
     const stop = blocked(userId, kind, messageId, 'whatsapp');
     if (stop) return stop;
     const r = await withRetry(userId, 'whatsapp', kind, () => sendWhatsApp(cfg, phone, text, fetchImpl));
@@ -183,6 +222,7 @@ export function createSender(o: {
     const cur = store.require(userId);
     cur.flags.lastTemplateDay = today;
     store.put(cur);
+    if (orderGap > 0) await inOrder(userId); // (no await at all with no gap: a send starts exactly as before)
     const r = await sendWhatsAppTemplate(cfg, phone, sid, tpl.vars, fetchImpl);
     countOp('sends'); // hardening D4: counted, never retried (a template is the day's one, claimed above)
     if (!r.ok) countOp('sendFailures');
@@ -206,11 +246,11 @@ export function createSender(o: {
     return { channel, ok: false, status: 'unverified' };
   };
 
-  const viaIMessage = async (state: UserState, message: OutboundMessage, phone: string): Promise<Delivery> => {
+  const viaIMessage = async (state: UserState, message: OutboundMessage, phone: string, replyToId?: string): Promise<Delivery> => {
     const { userId } = state.profile;
     if (!hasTextedFirst(state, 'imessage')) return untrusted(userId, 'imessage', message.kind);
     if (within24h(state.flags.lastIMessageAt, clock.now())) {
-      return deliverIMessage(userId, message.kind, message.id, phone, message.text);
+      return deliverIMessage(userId, message.kind, message.id, phone, message.text, replyToId);
     }
     // Not texted recently: LoopMessage wants these spaced out. Don't make the
     // scheduler wait; the delivery is filled in when the pacer sends it.
@@ -227,6 +267,16 @@ export function createSender(o: {
       log?.(`${kind} to ${maskUserId(userId)}: not sent, they have opted out`);
       return { id: 'stopped', userId, kind, text, at: clock.now().toISOString(), delivery: { channel: 'simulator', ok: false, status: 'stopped' } };
     }
+    // Part B: the same words as the last message, with nothing from the person since, a moment ago: recorded as 'duplicate', not sent.
+    const dupOf = duplicateOfLast(store.require(userId), text, clock.now());
+    if (dupOf) {
+      const skipped = recordOutbound(store, clock, userId, kind, text);
+      const d: Delivery = { channel: channelOf(store.require(userId)), ok: false, status: 'duplicate' };
+      record(userId, skipped.id, d);
+      countOp('duplicateReplies');
+      log?.(`${kind} to ${maskUserId(userId)}: not sent, the same words went ${Math.round(dupOf.ageMs / 1000)}s ago with nothing from them since (duplicate)`);
+      return { ...skipped, delivery: d };
+    }
     const message = recordOutbound(store, clock, userId, kind, text); // always: the simulator mirrors everything
     const state = store.require(userId);
     const phone = normalisePhone(state.profile.phone);
@@ -240,7 +290,7 @@ export function createSender(o: {
       const cfg = loopConfig(env);
       const allowed = admits(imessageAllowList(env));
       if (state.flags.sendToIMessage && cfg && allowed) {
-        delivery = await viaIMessage(state, message, phone);
+        delivery = await viaIMessage(state, message, phone, opts?.replyToId);
       } else if (state.flags.sendToIMessage) {
         log?.(`imessage ${kind} to ${maskUserId(userId)}: suppressed (${cfg ? 'number not in allow-list' : 'LoopMessage not configured'})`);
       }
@@ -315,6 +365,28 @@ export function createSender(o: {
   };
 
   return send;
+}
+
+/**
+ * Part B: is `text` the same as the last message recorded for this person (the last one not itself held back as a duplicate), with
+ * nothing from them since, within DUPLICATE_REPLY_WINDOW_MS, and that message went (or is on its way)? Returns how old it is, or null.
+ * A message that failed or was never sent (refused, no window, not trusted, stopped) does not block the same words going again.
+ * An older save's message has no inMark: never a duplicate.
+ */
+export function duplicateOfLast(state: UserState, text: string, now: Date, windowMs = DUPLICATE_REPLY_WINDOW_MS): { ageMs: number } | null {
+  let prev: OutboundMessage | undefined;
+  for (let i = state.outbox.length - 1; i >= 0; i -= 1) {
+    if (state.outbox[i].delivery?.status === 'duplicate') continue;
+    prev = state.outbox[i];
+    break;
+  }
+  if (!prev || prev.inMark === undefined || prev.text.trim() !== String(text ?? '').trim() || !prev.text.trim()) return null;
+  if (prev.inMark !== threadLength(state).inbox) return null;
+  const ageMs = now.getTime() - Date.parse(prev.at);
+  if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > windowMs) return null;
+  const d = prev.delivery;
+  const went = !d || d.ok || d.status === 'queued' || d.status === 'sending' || d.status === 'held';
+  return went ? { ageMs } : null;
 }
 
 /** What the control panel shows about the WhatsApp channel for one user. */

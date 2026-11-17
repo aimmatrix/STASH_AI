@@ -61,10 +61,13 @@ export async function sendIMessage(
   toE164: string,
   text: string,
   fetchImpl: typeof fetch = fetch,
+  /** Transport (inline replies): `replyToId` sends it as an inline reply to that inbound message_id (LoopMessage `reply_to_id`, documented). */
+  o: { replyToId?: string } = {},
 ): Promise<SendResult> {
   const scrub = (s: string) => s.split(cfg.apiKey).join('[hidden]');
   const body: Record<string, string> = { contact: normalisePhone(toE164), text };
   if (cfg.sender) body.sender = cfg.sender;
+  if (o.replyToId) body.reply_to_id = o.replyToId;
   try {
     return await withSendTimeout(async (signal) => {
       const res = await fetchImpl(SEND_URL, {
@@ -105,9 +108,43 @@ export function verifyLoopWebhook(secret: string | undefined, header: unknown): 
 }
 
 export type LoopEvent =
-  | { type: 'inbound'; webhookId?: string; messageId?: string; phone: string; text: string; /** Task 9.4, only with `media: true`. */ media?: InboundMedia[] }
+  | {
+    type: 'inbound'; webhookId?: string; messageId?: string; phone: string; text: string; /** Task 9.4, only with `media: true`. */ media?: InboundMedia[];
+    /**
+     * Transport (inline replies): the message this text is an inline reply to, as LoopMessage names it. DOCUMENTED: a `thread` object with
+     * `thread_id` and `initial_message_id` ("the first message ID to which reply-to was applied"), so in a thread with several replies it is
+     * the thread's FIRST message, not always the one tapped. ASSUMED (tolerated, never seen documented): a plain `reply_to_id` /
+     * `reply_to_message_id` field, or `thread.reply_to_id` / `thread.message_id`. `exact` says the id names the very message replied to.
+     */
+    replyTo?: { providerId: string; threadId?: string; exact: boolean };
+    /** The keys of a `thread` object that did not hold a readable id (for one operator line: keys only, never values). */
+    oddThreadKeys?: string[];
+  }
   | { type: 'failed'; webhookId?: string; messageId: string; errorCode?: number }
+  /**
+   * Transport (tapbacks): a person's reaction on a message. DOCUMENTED: event `message_reaction` with `contact`, `reaction` (love, like,
+   * dislike, laugh, emphasize, question, or an emoji) and `message_id`; the docs' example also carries `text`. ASSUMED: `message_id` is the
+   * id of the message reacted to (Stash's send response gave it), and a removal comes as the reaction with a leading '-' (as on sends).
+   */
+  | { type: 'reaction'; webhookId?: string; messageId?: string; phone: string; reaction: string; text?: string }
   | { type: 'ignore'; webhookId?: string; reason: string };
+
+const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+
+/** The inline-reply reference on one inbound body (see LoopEvent 'inbound'.replyTo). */
+export function loopReplyTo(b: Record<string, unknown>): { replyTo?: { providerId: string; threadId?: string; exact: boolean }; oddThreadKeys?: string[] } {
+  const direct = str(b.reply_to_id) ?? str(b.reply_to_message_id);
+  if (direct) return { replyTo: { providerId: direct, exact: true } };
+  const t = b.thread;
+  if (!t || typeof t !== 'object' || Array.isArray(t)) return {};
+  const o = t as Record<string, unknown>;
+  const exactId = str(o.reply_to_id) ?? str(o.reply_to_message_id);
+  const root = str(o.initial_message_id) ?? str(o.message_id);
+  const threadId = str(o.thread_id) ?? str(o.id);
+  if (exactId) return { replyTo: { providerId: exactId, exact: true, ...(threadId ? { threadId } : {}) } };
+  if (root) return { replyTo: { providerId: root, exact: false, ...(threadId ? { threadId } : {}) } };
+  return { oddThreadKeys: Object.keys(o).slice(0, 12) };
+}
 
 /**
  * The attachments on one inbound LoopMessage webhook (task 9.4).
@@ -130,8 +167,8 @@ export function loopAttachments(b: Record<string, unknown>): InboundMedia[] {
 
 /**
  * What one webhook body means for Stash. Only one-to-one texts (or voice notes
- * LoopMessage transcribed) from a phone number count; groups, reactions and
- * iMessage email addresses are ignored, because Stash knows people by number.
+ * LoopMessage transcribed) from a phone number count; groups and iMessage email addresses are ignored, because Stash knows people by
+ * number. A one-to-one tapback (message_reaction) is returned as a 'reaction' (recorded, never answered: server/routes.ts).
  * With `o.media` (MEDIA_ENABLED=1, task 9.4) the attachments are read too, and a message with pictures but no text counts; without
  * it the result is exactly as before (no `media`, a message with no text is ignored).
  */
@@ -145,17 +182,28 @@ export function parseLoopWebhook(body: unknown, o: { media?: boolean } = {}): Lo
     if (typeof b.error_code === 'number') out.errorCode = b.error_code;
     return out;
   }
-  if (event !== 'message_inbound') return { type: 'ignore', webhookId, reason: `event ${event || 'unknown'}` };
+  if (event !== 'message_inbound' && event !== 'message_reaction') return { type: 'ignore', webhookId, reason: `event ${event || 'unknown'}` };
   if (b.group && typeof b.group === 'object') return { type: 'ignore', webhookId, reason: 'group chat' };
   const contact = typeof b.contact === 'string' ? b.contact : '';
   const phone = normalisePhone(contact);
   if (!/^\+[1-9]\d{7,14}$/.test(phone)) return { type: 'ignore', webhookId, reason: 'not a phone number' };
+  if (event === 'message_reaction') {
+    const reaction = str(b.reaction);
+    if (!reaction) return { type: 'ignore', webhookId, reason: 'reaction without a reaction' };
+    const messageId = str(b.message_id);
+    const text = typeof b.text === 'string' && b.text.trim() ? b.text : undefined;
+    return { type: 'reaction', webhookId, ...(messageId ? { messageId } : {}), phone, reaction: reaction.slice(0, 32), ...(text ? { text } : {}) };
+  }
   const speech = b.speech && typeof b.speech === 'object' ? (b.speech as Record<string, unknown>).text : undefined;
   const text = typeof b.text === 'string' && b.text.trim() ? b.text : typeof speech === 'string' ? speech : '';
   const media = o.media ? loopAttachments(b) : [];
   if (!text.trim() && media.length === 0) return { type: 'ignore', webhookId, reason: 'nothing to read' };
   const messageId = typeof b.message_id === 'string' && b.message_id ? b.message_id : undefined;
-  return { type: 'inbound', webhookId, ...(messageId ? { messageId } : {}), phone, text: text.trim() ? text : '', ...(media.length > 0 ? { media } : {}) };
+  const ref = loopReplyTo(b);
+  return {
+    type: 'inbound', webhookId, ...(messageId ? { messageId } : {}), phone, text: text.trim() ? text : '', ...(media.length > 0 ? { media } : {}),
+    ...(ref.replyTo && ref.replyTo.providerId !== messageId ? { replyTo: ref.replyTo } : {}), ...(ref.oddThreadKeys ? { oddThreadKeys: ref.oddThreadKeys } : {}),
+  };
 }
 
 /** In-memory dedupe, kept for its tests. The server uses the persisted server/replayGuard.ts instead. */

@@ -350,7 +350,7 @@ describe('POST /webhooks/twilio', () => {
     expect(r.headers['content-type']).toContain('text/xml');
     expect(r.body).toBe(EMPTY);
     expect(calls.inbound).toHaveLength(1);
-    expect(calls.inbound[0][0]).toEqual({ phone: ALLOWED, text: 'what can I spend today?', channel: 'whatsapp' });
+    expect(calls.inbound[0][0]).toEqual({ phone: ALLOWED, text: 'what can I spend today?', channel: 'whatsapp', providerId: 'SM1', claimed: expect.any(String) });
   });
 
   it('builds the signed URL from the forwarded proto and host when PUBLIC_BASE_URL is unset', async () => {

@@ -418,8 +418,9 @@ describe('4. events fire once each in a simulated week', () => {
     expect(acks).toBeGreaterThanOrEqual(4);
     expect(total.question_answered).toBe(acks);
     // Every text that reached a person who was there is one inbound event.
-    expect(total.inbound_message).toBe(w.sent.inbound);
-    expect(total.inbound_message).toBe(15); // Ana 4, Ben 6, Cat 3, Dan 2
+    // (Transport quality push: Ben's second STOP, the same text a moment after the first, is a duplicate: no turn, not recorded.)
+    expect(total.inbound_message).toBe(w.sent.inbound - 1);
+    expect(total.inbound_message).toBe(14); // Ana 4, Ben 5 (6 sent), Cat 3, Dan 2
     expect(Object.keys(total).sort()).toEqual([...EVENT_NAMES].sort()); // and nothing else
 
     // The events say nothing about anyone: a keyed hash for the user, a country, an app, and plain properties.

@@ -2,6 +2,7 @@
 // rules parser, LLM classifier when the rules are unsure, "Did you mean...", execute.
 // Numbers come from the engine, words from copy/ (or a guarded LLM reply).
 import { loggedLlm } from './llmUsage';
+import { INLINE_NOT_CURRENT_LINE, closedInlineAnswer, inlineAgainstOpen, tagAskingMessage } from './inlineReply'; // transport quality push (D2)
 import { countOp, maxOp } from '../opsCounters';
 import { dropSandboxCopies } from '../bank/sandboxCopies';
 import type {
@@ -294,6 +295,7 @@ export async function handleInbound(
       if (c.stamp) state.undoTurn = turnMark(state);
       // Hardening round 4 (item 1): whose question this turn's last asking message was.
       if (!c.removed && c.askBy) state.lastAsk = { by: c.askBy.flow ?? (state.flow && state.flow !== c.flowAtStart ? flowKey(state.flow) : askOwner(state, c.askBy.text)), mark: turnMark(state), asked: state.questions.filter((q) => q.status === 'asked').map((q) => q.id) };
+      if (!c.removed && c.askBy && state.lastAsk) tagAskingMessage(state, c.sent, c.askBy.text, state.lastAsk.by); // transport (D2)
       // A person removed during this turn (DELETE) must not be saved back: put() would bring them back.
       if (!c.removed && deps.store.get(userId) === state) deps.store.put(state);
     }
@@ -335,7 +337,7 @@ async function turnFailed(c: Ctx, before: UserState, err: unknown): Promise<void
 const BILLING_PROFILE_KEYS = ['trialEndsAt', 'paidAt', 'subscription', 'endedSubscriptionIds', 'payToken', 'payTokenAt', 'billingToken', 'billingTokenAt'] as const;
 /** Record fields owned by bank sync, the scheduler or billing, which can change while a turn is waiting on a model or a provider. */
 const BACKGROUND_KEYS = ['bank', 'moreBanks', 'removedBanks', 'bankRemovedAt', 'addBank', 'analysis', 'largePaymentFresh', 'largePaymentLandedAt',
-  'largePaymentNoted', 'searchUse', 'passkey', 'verifyLinks'] as const;
+  'largePaymentNoted', 'searchUse', 'passkey', 'verifyLinks', 'textSeen'] as const;
 
 /**
  * Hardening A1, narrowed after the PR #333 review: what a failed turn puts back. Only what the turn itself owns goes back to how it was
@@ -463,6 +465,10 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // Owner question 1 (SEND_MONEY_ENABLED=1 only; unset, sendMoneyTurn returns false before reading anything): "send £20 to Jay" and its
   // flow. Before payeeTurn, so a payee's sort code and account number are never read as the person's own details, a spend, or sent to a
   // model; Stash only sets the payment up and the person approves it at their bank (brain/sendMoneyTurn.ts).
+  // Transport (D2): a bare answer inline-replying to a question that has closed (a send-money confirmation replaced or expired among them)
+  // is never used for whatever is open now (brain/inlineReply.ts).
+  const closedInline = closedInlineAnswer(state, raw);
+  if (closedInline) return sayIt('reply', closedInline);
   if (await sendMoneyTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt, sayPayeeDetails: (kind, text) => sayLocked(c, 'payee_details', kind, text) })) return;
   if (await payeeTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt })) return;
   // CURRENCY_FOLLOWS_ACCOUNT (task 2.4): an amount typed in the other currency ('₦500,000' on a pound Stash, '£20' on a naira one)
@@ -883,7 +889,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
       const last = state.lastAsk;
       const lastKnown = !!last && turnMark(state).inbox - 1 === last.mark.inbox && turnMark(state).outbox - c.sent.length === last.mark.outbox
         && state.questions.every((q) => q.status !== 'asked' || last.asked.includes(q.id));
-      const newer = open1.own && bareReply(raw) && lastKnown && last!.by !== open1.key;
+      // Transport (D2): an inline reply to this very question answers it even when Stash asked something newer; one to another open item does not.
+      const inline = inlineAgainstOpen(state, open1.key, raw);
+      if (inline === 'older') return say(c, 'reply', INLINE_NOT_CURRENT_LINE);
+      const newer = open1.own && bareReply(raw) && lastKnown && last!.by !== open1.key && inline !== 'answer';
       if (ask?.kind === 'setup') {
         const ft = state.flow?.type === 'free_text_answer' && state.flow.questionId === ask.q.id ? state.flow : undefined;
         // Round 3 (group 1): a set-up question takes a text only when it plainly answers it; anything else is handled as itself and

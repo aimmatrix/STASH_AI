@@ -10,6 +10,7 @@ import { IntentSchema } from './intents';
 import { maskSecrets } from './secretTurn';
 import { MODEL_MEMORY_MAX_CHARS, MODEL_MESSAGE_MAX_CHARS, MODEL_TURN_MAX_CHARS, cleanModelText, contextLine, withoutSplitAttacks } from './promptGuard';
 import { z } from 'zod';
+import { REPLYING_TO_MAX_CHARS, REPLYING_TO_RULE } from '../transport/replyTo'; // transport quality push (D3)
 
 /** PLAN.md section 1.3, with "inside WhatsApp" widened now Stash is on iMessage too. */
 import { OPEN_CHAT_RULES } from './openChat';
@@ -357,7 +358,7 @@ export function contextForPrompt(ctx: ChatContext): Record<string, unknown> {
   if (hints.facts) {
     // The facts carry their own figures (each with its period); listing them again as loose numbers only invites mixing them up.
     const facts = hints.privateMode ? privateFacts(hints.facts) : hints.facts; // security S4.4: no locked topic reaches the model
-    return { ...head, ...subject, moneyFacts: maskDeep(facts, mask), allowedDates: ctx.allowedDates ?? [], recent: withoutSplitAttacks(ctx.recent.map((r) => ({ from: r.from, text: mask(r.text) }))).slice(-THREAD_TURNS[topic]) };
+    return { ...head, ...subject, moneyFacts: maskDeep(facts, mask), allowedDates: ctx.allowedDates ?? [], recent: withoutSplitAttacks(ctx.recent.map((r) => ({ from: r.from, text: mask(r.text) }))).slice(-THREAD_TURNS[topic]), ...replyingToField(ctx) };
   }
   return {
     ...head,
@@ -366,7 +367,15 @@ export function contextForPrompt(ctx: ChatContext): Record<string, unknown> {
     ...(topic === 'open' ? { allowedNumbers: otherNumbers } : {}),
     allowedDates: ctx.allowedDates ?? [],
     recent: withoutSplitAttacks(ctx.recent.map((r) => ({ from: r.from, text: mask(r.text) }))).slice(-THREAD_TURNS[topic]),
+    ...replyingToField(ctx),
   };
+}
+
+/** Transport (D3): `replyingTo`, masked as a turn is and cut to REPLYING_TO_MAX_CHARS, last in CONTEXT (it changes every message). */
+function replyingToField(ctx: ChatContext): { replyingTo?: { from: 'user' | 'stash'; text: string } } {
+  if (!ctx.replyingTo) return {};
+  const redact = (ctx as AiChatContext).ai?.redact;
+  return { replyingTo: { from: ctx.replyingTo.from, text: contextLine(maskForModel(preCut(ctx.replyingTo.text, REPLYING_TO_MAX_CHARS), redact), REPLYING_TO_MAX_CHARS) } };
 }
 
 /**
@@ -416,6 +425,7 @@ export function classifyContextForPrompt(ctx: ChatContext): Record<string, unkno
     today: ctx.day.date,
     ...(question ? { pendingQuestion: question } : {}),
     recent: withoutSplitAttacks(ctx.recent.map((r) => ({ from: r.from, text: mask(r.text) }))).slice(-THREAD_TURNS[topic]),
+    ...replyingToField(ctx),
   };
 }
 
@@ -432,7 +442,7 @@ export const GUARD_RULES = 'A figure keeps the meaning in figureMeanings (left, 
 export const SUBJECT_RULE = "subject is what they are weighing up: a short reply is usually an answer to your last question about it, and never ask again for something subject already holds.";
 
 export function buildReplySystemPrompt(ctx: ChatContext): string {
-  const subjectLine = (ctx as AiChatContext).ai?.subject ? ` ${SUBJECT_RULE}` : '';
+  const subjectLine = ((ctx as AiChatContext).ai?.subject ? ` ${SUBJECT_RULE}` : '') + (ctx.replyingTo ? ` ${REPLYING_TO_RULE}` : ''); // transport (D3)
   if ((ctx as AiChatContext).ai?.facts) return `${SYSTEM_PROMPT} ${SECURITY_RULES} ${OPEN_CHAT_RULES} ${GUARD_RULES} ${AVOID_WORDS}${subjectLine}\n\nCONTEXT:\n${JSON.stringify(contextForPrompt(ctx))}`;
   return `${SYSTEM_PROMPT} ${SECURITY_RULES} ${GUARD_RULES} ${AVOID_WORDS}${subjectLine}\n\nCONTEXT:\n${JSON.stringify(contextForPrompt(ctx))}`;
 }
@@ -517,5 +527,5 @@ export function parseCategorisation(raw: string): CategoriseResult[] | null {
 
 /** The classify call's system prompt: the fixed instructions first, then the classify CONTEXT (no figures). */
 export function buildClassifySystemPrompt(ctx: ChatContext): string {
-  return `${CLASSIFY_PROMPT}\n\nCONTEXT:\n${JSON.stringify(classifyContextForPrompt(ctx))}`;
+  return `${CLASSIFY_PROMPT}${ctx.replyingTo ? ` ${REPLYING_TO_RULE}` : ''}\n\nCONTEXT:\n${JSON.stringify(classifyContextForPrompt(ctx))}`; // transport (D3)
 }

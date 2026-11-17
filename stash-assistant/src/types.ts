@@ -476,10 +476,37 @@ export interface OutboundMessage {
      * template_cap: not sent, WhatsApp only: outside the window, and today's one template has already gone (MAX_TEMPLATES_A_DAY);
      * refused: the provider answered and said no (an HTTP 4xx, or LoopMessage's success: false). Not sent. A timeout or no answer is NOT this.
      */
-    status?: 'held' | 'sending' | 'queued' | 'unverified' | 'dropped' | 'stopped' | 'no_window' | 'no_template' | 'template_cap' | 'refused';
+    status?: 'held' | 'sending' | 'queued' | 'unverified' | 'dropped' | 'stopped' | 'no_window' | 'no_template' | 'template_cap' | 'refused' | 'duplicate';
     /** WhatsApp outside the 24-hour window: the approved template this went (or would have gone) as, and its language. */
     template?: { name: string; lang: TemplateLang };
+    /** iMessage only: it went as an inline reply to the person's text with this provider id (LoopMessage reply_to_id; transport/replyTo.ts). */
+    replyToId?: string;
   };
+  /**
+   * Transport (duplicate replies): how many messages the person had sent when this one was recorded (threadLength inbox). The sender's
+   * last check compares it: the same words again with nothing from the person in between is not sent twice (transport/index.ts).
+   */
+  inMark?: number;
+  /**
+   * Transport (inline replies, rule step): the open item this message asked about, as the router names it in state.lastAsk ('q:<id>',
+   * 'flow:<type>'), and that flow's own `at` (a newer flow of the same type is a different question). Set once the turn ends.
+   */
+  asks?: { key: string; flowAt?: IsoTime };
+  /** Transport: the person's tapbacks on this message (LoopMessage message_reaction), newest last, at most a few. Never read as an answer. */
+  reactions?: { reaction: string; at: IsoTime }[];
+}
+
+/**
+ * Transport: the earlier message an inbound text is an inline reply to ("reply" on a message in iMessage, a quoted reply on WhatsApp).
+ * `id` is the stored message's own id when it was found; `providerId` the provider's id it came with. `inferred`: LoopMessage only names
+ * the first message of a reply thread, and this one was taken to be Stash's latest message in that thread (never used by a rule).
+ */
+export interface MessageRef {
+  from: 'stash' | 'user';
+  id?: string;
+  providerId?: string;
+  at?: IsoTime;
+  inferred?: true;
 }
 
 export interface InboundMessage {
@@ -489,6 +516,10 @@ export interface InboundMessage {
    * Where they are, never the bytes: image bytes are never written to the store, the outbox or a log (BUILD-LOOP-RESUME-4 privacy lines).
    */
   media?: InboundMedia[];
+  /** Transport: the provider's id for this text (LoopMessage message_id, Twilio MessageSid). Absent for the simulator. */
+  providerId?: string;
+  /** Transport: the earlier message this text is an inline reply to, when the provider said so and it was found. */
+  replyTo?: MessageRef;
 }
 
 /** One picture (or other file) attached to an inbound message: the provider's URL and the content type it declared. */
@@ -578,6 +609,8 @@ export interface ChatContext {
   figureMeanings?: string[];
   /** The dates, days and times a reply may use, as words ('Fri', 'Sat 15 Nov'). The guard rejects any other date, day or time. */
   allowedDates?: string[];
+  /** Transport: the person's message is an inline reply to this earlier message (masked and cut to a few hundred characters for a prompt). */
+  replyingTo?: { from: 'user' | 'stash'; text: string };
 }
 
 // ===========================================================================
@@ -879,6 +912,12 @@ export interface UserState {
     mark: { inbox: number; outbox: number };
     asked: string[];
   };
+  /**
+   * Transport (duplicate texts, server/dedupe.ts): the last text that came in from the person, as a fingerprint (a hash of its normalised
+   * words and attachments; never the words), when it came in, and when its turn finished (absent while it is being answered, or when the
+   * process stopped before it was). Kept on the record so a restart still knows it; a failed turn's rollback keeps it (router BACKGROUND_KEYS).
+   */
+  textSeen?: { fp: string; at: IsoTime; token: string; doneAt?: IsoTime };
   /** What Stash noticed in their texts: plans with a day, lasting facts (brain/memory.ts). Absent on older saves. */
   memories?: MemoryItem[];
   /** Present once a real bank is linked: the encrypted credential and the sync state (bank/sync.ts). Absent for demo personas. */
@@ -1336,6 +1375,11 @@ export interface TemplateCall { name: string; vars: string[] }
 export interface SendOptions {
   /** What goes when the person is on WhatsApp and their 24-hour window has closed. Built from engine figures only (transport/templates.ts). */
   template?: TemplateCall;
+  /**
+   * Transport: iMessage only, an answer within an inbound turn: send it as an inline reply to the person's text with this provider id
+   * (LoopMessage reply_to_id). Set only by server/inbound.ts when the text answered is no longer the person's newest; never proactive.
+   */
+  replyToId?: string;
 }
 
 /**
