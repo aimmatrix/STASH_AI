@@ -451,7 +451,7 @@ describe('5. "delete my data"', () => {
       w.sent.length = 0;
       await w.text(t);
       expect(w.sent).toHaveLength(1);
-      expect(w.sent[0].text).toBe("This deletes everything Stash knows about you and can't be undone. Reply DELETE to confirm.");
+      expect(w.sent[0].text).toBe("This deletes everything Stash knows about you and can't be undone. Reply DELETE within 10 minutes to confirm.");
       expect(w.store.get(id)).toBeDefined();
     });
   }
@@ -503,6 +503,35 @@ describe('5. "delete my data"', () => {
     expect(w.store.get(id)).toBeDefined();
     const { DELETE_CONFIRM_WINDOW_MS } = await import('../src/brain/stop');
     expect(DELETE_CONFIRM_WINDOW_MS).toBe(10 * 60_000);
+  });
+
+  it('hardening C7 (UX-15): a DELETE after the window, or after another text, is told the request timed out; nothing is deleted', async () => {
+    const w = world();
+    const id = await w.signUp('sam');
+    await w.text('Hi Stash');
+    w.settle(id);
+    await w.text('delete my data');
+    w.clock.advanceMinutes(11);
+    w.sent.length = 0;
+    await w.text('DELETE');
+    expect(w.sent.map((m) => m.text)).toEqual(['That request timed out. Say "delete my data" to start again.']);
+    expect(w.store.get(id)).toBeDefined();
+    await w.text('delete my data');
+    await w.text('what can I spend today');
+    w.sent.length = 0;
+    await w.text('DELETE');
+    expect(w.sent.map((m) => m.text)).toEqual(['That request timed out. Say "delete my data" to start again.']);
+    expect(w.store.get(id)).toBeDefined();
+    // said once: a further bare DELETE is just a word, and a plain no ends the request without the timed-out line later
+    w.sent.length = 0;
+    await w.text('DELETE');
+    expect(w.sent.map((m) => m.text)).not.toContain('That request timed out. Say "delete my data" to start again.');
+    await w.text('delete my data');
+    await w.text('no');
+    w.sent.length = 0;
+    await w.text('DELETE');
+    expect(w.sent.map((m) => m.text)).not.toContain('That request timed out. Say "delete my data" to start again.');
+    expect(w.store.get(id)).toBeDefined();
   });
 
   it('from a pending number (never texted, messages held): asks, then deletes, and the held messages never go', async () => {

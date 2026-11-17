@@ -70,7 +70,9 @@ const WEEKDAY_WORDS = 'mon(?:day)?|tue(?:s|sday)?|wed(?:s|nesday)?|thu(?:r|rs|rs
 const NOT_A_STATEMENT = new RegExp(
   "n't\\b|\\b(?:not|no|never|none|spent|bought|buy|cost|costs|sent|owe|owes|owed|saved|earned|received|won|lost|"
   + 'withdrew|lent|borrowed|gave|had|was|were|did|lasted|lasts|ago|if|when|whether|might|could|would|can|cannot|maybe|wish|hope)\\b'
-  + `|\\blast\\s+(?:week|month|night|year|weekend|${WEEKDAY_WORDS})\\b`,
+  // (Hardening round 3, rig T3 RUN-3: "until last Friday" is a runway with a past day, asked again by readRunwayDay; "last Friday" alone
+  // is still a past statement.)
+  + `|\\b(?<!\\b(?:until|till|til|'til)\\s+)last\\s+(?:week|month|night|year|weekend|${WEEKDAY_WORDS})\\b`,
   'i',
 );
 
@@ -164,7 +166,8 @@ function weekday(today: IsoDay, word: string, modifier: string | undefined): Day
 }
 
 /** The day a phrase names ("the 15th", "Friday", "5 Dec", "28/11", "the end of the month", "tomorrow"), relative to `today`. Exported for tests. */
-export function readRunwayDay(phrase: string, today: IsoDay): DayRead {
+/** `monthFirst` (hardening C6, MON-5): a person in the US or Canada writes 12/05 for 5 December. */
+export function readRunwayDay(phrase: string, today: IsoDay, monthFirst = false): DayRead {
   let s = phrase.trim().replace(/[,;:.]+$/, '').trim();
   s = s.replace(PAYDAY_PREFIX, '').trim();
   s = s.replace(/^(?:on|the\s+day\s+of)\s+/, '').trim();
@@ -174,6 +177,8 @@ export function readRunwayDay(phrase: string, today: IsoDay): DayRead {
   if (s === 'today' || s === 'tonight') return { kind: 'day', day: today };
   if (s === 'tomorrow') return { kind: 'day', day: addDays(today, 1) };
   if (s === 'yesterday') return { kind: 'past' };
+  // Hardening round 3 (rig T3 RUN-3): "until last Friday", "till last week" are past days: asked again, never read as a past spend.
+  if (new RegExp(`^last\\s+(?:${WEEKDAY_WORDS}|week|weekend|month|night)$`).test(s)) return { kind: 'past' };
   if (/^(?:the\s+)?(?:end\s+of\s+(?:the|this)\s+month|month\s*end|end\s+of\s+month)$/.test(s)) {
     const y = Number(today.slice(0, 4));
     const m = Number(today.slice(5, 7));
@@ -199,12 +204,13 @@ export function readRunwayDay(phrase: string, today: IsoDay): DayRead {
   // "Dec 5", "December 5th 2026"
   m = new RegExp(`^(?:(${WEEKDAY_WORDS})\\s+)?(${MONTH_WORDS})\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:\\s+(\\d{4}))?$`).exec(s);
   if (m) return checkWd(monthDay(today, Number(m[3]), MONTHS[m[2]], m[4] ? Number(m[4]) : undefined), m[1]);
-  // "28/11", "28/11/26", "28/11/2026" (day first: the UK and Nigerian way)
+  // "28/11", "28/11/26", "28/11/2026" (day first: the UK and Nigerian way); "11/28" month first in the US and Canada (hardening C6).
   m = /^(\d{1,2})\/(\d{1,2})(?:\/(\d{2}|\d{4}))?$/.exec(s);
   if (m) {
     const year = m[3] ? (m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])) : undefined;
-    if (Number(m[2]) < 1 || Number(m[2]) > 12) return { kind: 'none' };
-    return monthDay(today, Number(m[1]), Number(m[2]), year);
+    const [day, month] = monthFirst ? [Number(m[2]), Number(m[1])] : [Number(m[1]), Number(m[2])];
+    if (month < 1 || month > 12) return { kind: 'none' };
+    return monthDay(today, day, month, year);
   }
   return { kind: 'none' };
 }
@@ -240,7 +246,7 @@ function restAfterShape(t: string, bare = false): { rest: string; lastForm: bool
  * calendar day. `currency`, when given, is the account's: an amount written in the other currency is not read here (the router has
  * its own line for that), so it is null. `bare` (task 12.2, the router's hook): also read a bare "£120 until Friday" (FORM_BARE_UNTIL).
  */
-export function readRunwaySentence(raw: string, today: IsoDay, currency?: CurrencyCode, o: { bare?: boolean } = {}): RunwayRead | null {
+export function readRunwaySentence(raw: string, today: IsoDay, currency?: CurrencyCode, o: { bare?: boolean; monthFirst?: boolean } = {}): RunwayRead | null {
   if (typeof raw !== 'string' || raw.length === 0 || raw.length > 240 || raw.includes('?')) return null;
   const mentions = moneyMentions(raw);
   let unclear = hasUnclearMoney(raw);
@@ -272,7 +278,7 @@ export function readRunwaySentence(raw: string, today: IsoDay, currency?: Curren
   const amount = mention.pence;
   if (shape.bare) {
     // FAIL-SAFE (FORM_BARE_UNTIL): only a tail that is a day (or plainly a past or two-way one) makes a bare amount a runway.
-    const read = readRunwayDay(shape.rest.trim(), today);
+    const read = readRunwayDay(shape.rest.trim(), today, o.monthFirst === true);
     if (read.kind === 'day') return { kind: 'ok', amount, endDay: read.day };
     if (read.kind === 'past') return { kind: 'ask_past', amount };
     if (read.kind === 'ambiguous') return { kind: 'ask_date', amount };
@@ -288,7 +294,7 @@ export function readRunwaySentence(raw: string, today: IsoDay, currency?: Curren
     phrase = tail ? restTrim.slice(tail[0].length) : null;
   }
   if (phrase === null || phrase === '') return { kind: 'ask_date', amount }; // "has to last the week", "to last 10 days": no day given
-  const read = readRunwayDay(phrase, today);
+  const read = readRunwayDay(phrase, today, o.monthFirst === true);
   if (read.kind === 'day') return { kind: 'ok', amount, endDay: read.day };
   if (read.kind === 'past') return { kind: 'ask_past', amount };
   if (read.kind === 'ambiguous') return { kind: 'ask_date', amount };
@@ -312,7 +318,9 @@ export function runwayTurn(
     return null; // an unknown time zone: no day to count from, so no figure
   }
   if (!isRealDay(today)) return null;
-  const read = readRunwaySentence(raw, today, ctx.currency, { bare: ctx.bare === true });
+  // Hardening C6 (MON-5): a person in the US or Canada (the country they live in, else their bank's) writes dates month first.
+  const country = (_state.profile?.homeCountry ?? _state.profile?.country ?? '').toUpperCase();
+  const read = withCurrency(ctx.currency, () => readRunwaySentence(raw, today, ctx.currency, { bare: ctx.bare === true, monthFirst: country === 'US' || country === 'CA' }));
   if (!read) return null;
   const reply = withCurrency(ctx.currency, () => {
     if (read.kind === 'ask_amount') return runwayAskAmount();

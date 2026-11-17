@@ -84,7 +84,12 @@ describe('S4.1 verify routes: the switch', () => {
       ]) {
         const r = await w.app.inject({ ...req, ...(req.method === 'POST' ? { headers: JSON_HEADERS, payload: '{}' } : {}) });
         expect(r.statusCode, `${String(v)} ${req.url}`).toBe(404);
-        expect(r.body).toBe(notThere.body);
+        // Hardening round 3 (rig T2 WEB-13) changed this line: a GET of a /verify/ page gets the shared dead-link page (no-referrer),
+        // like every other token route; the POSTs and the script are still the plain 404.
+        if (req.method === 'GET' && req.url.startsWith('/verify/')) {
+          expect(r.body).toContain("This link isn&#39;t working");
+          expect(r.headers['referrer-policy']).toBe('no-referrer');
+        } else expect(r.body).toBe(notThere.body);
       }
       expect(w.app.hasRoute({ method: 'GET', url: '/verify/:token' })).toBe(false);
       await w.app.close();

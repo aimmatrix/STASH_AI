@@ -15,6 +15,7 @@ const SECRETS = {
   STRIPE_SECRET_KEY: 'sk_test_secretstripekey123', STRIPE_WEBHOOK_SECRET: 'whsec_secretwebhook123',
 };
 const T = Date.parse('2026-11-10T12:00:00.000Z');
+const HEALTH_SECRET = 'health-secret-0123456789';
 /** How many tick intervals without a finished tick make it degraded (src/server/health.ts STALE_TICKS; checked below). */
 const STALE_TICKS = 5;
 // The pure parts are loaded when a test needs them, so on a commit without src/server/health.ts the route tests above still fail on what they see.
@@ -23,10 +24,11 @@ const health = () => import('../src/server/health');
 async function boot(o: { store?: Store; env?: Record<string, string | undefined>; now?: () => number; health?: Parameters<typeof buildServer>[0]['health']; stripeFetch?: typeof fetch } = {}) {
   const store = o.store ?? createStore();
   const app = await buildServer({
-    store, clock: createClock('2026-11-10T12:00:00Z'), handlers: {} as AppHandlers, env: o.env ?? {}, webDir: '/nonexistent', waitlist: createWaitlist(),
+    store, clock: createClock('2026-11-10T12:00:00Z'), handlers: {} as AppHandlers, env: { ...(o.env ?? {}), HEALTH_SECRET }, webDir: '/nonexistent', waitlist: createWaitlist(),
     llm: true, now: o.now, health: o.health, stripeFetch: o.stripeFetch,
   });
-  return { app, store, get: () => app.inject({ method: 'GET', url: '/api/health' }) };
+  // Hardening D2 (SRV-9): the detail below is the protected view, so these tests ask with the secret (the public view: hardenD2.spec.ts).
+  return { app, store, get: () => app.inject({ method: 'GET', url: '/api/health', headers: { 'x-health-secret': HEALTH_SECRET } }) };
 }
 
 describe('GET /api/health', () => {

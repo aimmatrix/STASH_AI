@@ -493,6 +493,10 @@ describe('replies', () => {
   it('spendToday', () => {
     expect(copy.spendToday({ day: dayState({ allowanceToday: 3200, remainingWeek: 18300 }) })).toBe('*£32 to spend today.* £183 left this week.');
     expect(copy.spendToday({ day: dayState({ allowanceToday: 3200, spentToday: 800, remainingWeek: 17500 }) })).toBe('*£24 left to spend today.* £175 left this week.');
+    // Hardening C2 (MON-10): "left" rounds down, never up (was £45 and £341).
+    expect(copy.spendToday({ day: dayState({ allowanceToday: 4800, spentToday: 350, remainingWeek: 34050 }) })).toBe('*£44 left to spend today.* £340 left this week.');
+    expect(copy.spendLogged({ amount: 350, day: dayState({ allowanceToday: 4800, spentToday: 350, remainingWeek: 34050 }), tomorrow: null })).toBe('Got it, £3.50. £44 left for today.');
+    expect(copy.spendToday({ day: dayState({ allowanceToday: 950, spentToday: 0, remainingWeek: 950, daysLeftIncludingToday: 1 }) })).toBe("*£9.50 to spend today.* It's the last day of your week.");
     expect(copy.spendToday({ day: dayState({ allowanceToday: 3200, spentToday: 4700, remainingWeek: 18300, overToday: true }) })).toBe(
       "You've spent £47 today, £15 over today's £32. You've got *£183 for the rest of the week*.",
     );
@@ -553,7 +557,7 @@ describe('replies', () => {
     expect(copy.cantAdvise()).toBe("I can't advise on that, but I can show you what you've got to spend.");
     expect(copy.shortfallQuestion()).toBe("Your bills come to more than I can see coming in. Is there money I'm missing?\n1 Yes\n2 No, it's tight right now");
     expect(copy.didYouMean({ options: [{ key: '1', label: 'What you can spend today' }, { key: '2', label: 'How your week is going' }] })).toBe(
-      'Did you mean one of these?\n1 What you can spend today\n2 How your week is going',
+      'Did you mean one of these?\n1 What you can spend today\n2 How your week is going\n3 Neither', // hardening C10: "Neither" added
     );
   });
 

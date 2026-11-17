@@ -420,3 +420,14 @@ export function payLinkToSave(raw: string): string | null {
   const bare = railUrl(parts.rail, parts.handle, 0);
   return bare && payLinkRail(bare) ? bare : null;
 }
+
+/**
+ * Hardening B3 (DAT-3): the basic UK sort-code check that needs no data file: six digits, and not one digit six times (00-00-00,
+ * 99-99-99 and the like are never a bank's). Not a modulus check: an account number with a wrong digit still reads as fine here, which is
+ * why a new payee's read-back shows the sort code and says the name cannot be checked. Hardening C17: pay-back details use it too.
+ */
+export function sortCodeProblem(sortCode: string): 'not_six' | 'same_digit' | null {
+  if (!/^\d{6}$/.test(sortCode)) return 'not_six';
+  if (/^(\d)\1{5}$/.test(sortCode)) return 'same_digit';
+  return null;
+}

@@ -697,7 +697,7 @@ export function captureKnowledge(state: UserState, raw: string, now: Date, o: { 
 // ---------------------------------------------------------------------------
 
 /** The bank details, named as the WHOLE target of a forget ("forget my bank details"), after FORGET_FILLER is taken out. */
-const BANK_DETAILS_RE = /^(?:bank details|bank account(?: details)?|account details|sort code(?: and account number)?|account number|pay(?:ment)? link|payment details|bank info|nuban|payee details)$/;
+const BANK_DETAILS_RE = /^(?:bank details|pay-? ?back details|bank account(?: details)?|account details|sort code(?: and account number)?|account number|pay(?:ment)? link|payment details|bank info|nuban|payee details)$/;
 /** "forget everything", "forget it all", "forget all of it" (optionally "about me" / "you know"), as the WHOLE target. */
 const EVERYTHING_RE = /^(?:everything|it all|all of it)(?: (?:about me|you know(?: about me)?))?$/;
 /** Words taken out of a forget target before it is compared whole ("forget that I usually shop at Tesco" -> "tesco"). */
@@ -832,7 +832,7 @@ function payeeForgetLine(state: UserState): string | null {
   if (p) {
     if (p.kind === 'link') return 'your pay link for splits';
     const digits = p.kind === 'gb_bank' ? p.accountNumber : p.nuban;
-    return p.confirmedAt && last4(digits).length === 4 ? `your bank details ending ${last4(digits)} for splits` : 'your bank details for splits';
+    return p.confirmedAt && last4(digits).length === 4 ? `your pay-back details ending ${last4(digits)} for splits` : 'your pay-back details for splits';
   }
   const offer = state.bank?.payeeOffer;
   if (offer) {
@@ -905,8 +905,8 @@ function noAskLabel(key: string): string {
  */
 export function payeeLineShown(payee: PayeeDetails | undefined): string | null {
   if (!payee || !payee.confirmedAt) return null;
-  if (payee.kind === 'gb_bank') return `your bank details ending ${last4(payee.accountNumber)}`;
-  if (payee.kind === 'ng_bank') return `your bank details ending ${last4(payee.nuban)}`;
+  if (payee.kind === 'gb_bank') return `your pay-back details ending ${last4(payee.accountNumber)}`;
+  if (payee.kind === 'ng_bank') return `your pay-back details ending ${last4(payee.nuban)}`;
   return 'your pay link';
 }
 const last4 = (digits: string): string => String(digits ?? '').replace(/\D/g, '').slice(-4);

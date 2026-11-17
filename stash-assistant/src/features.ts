@@ -80,7 +80,7 @@ export function sendMoneyMaxMinor(env: Env = process.env): number {
   return pounds * 100;
 }
 
-/** The most payments one person may set up from the chat in a local day when no valid SEND_MONEY_PER_DAY is set. */
+/** The most payments one person may set up from the chat in a rolling 24 hours (hardening B4) when no valid SEND_MONEY_PER_DAY is set. */
 export const SEND_MONEY_PER_DAY_DEFAULT = 3;
 /** The highest SEND_MONEY_PER_DAY the environment may set; above it the default applies. */
 export const SEND_MONEY_PER_DAY_CEILING = 20;
@@ -93,6 +93,44 @@ export function sendMoneyPerDay(env: Env = process.env): number {
   const raw = env.SEND_MONEY_PER_DAY?.trim();
   const n = raw && /^\d{1,2}$/.test(raw) ? Number(raw) : NaN;
   return n >= 1 && n <= SEND_MONEY_PER_DAY_CEILING ? n : SEND_MONEY_PER_DAY_DEFAULT;
+}
+
+// Hardening B4 (DAT-4): a total in pounds over a rolling 24 hours, and a lower cap for a payee saved under 24 hours ago. The same style
+// as SEND_MONEY_MAX: whole pounds, 1 to the ceiling; FAIL-SAFE: anything else keeps the default, so a typo never lifts a cap.
+/** The most the chat may send in total in a rolling 24 hours, in pounds, when no valid SEND_MONEY_DAY_MAX is set. */
+export const SEND_MONEY_DAY_MAX_DEFAULT_POUNDS = 500;
+/** The most a payee saved under 24 hours ago may be sent in total in that time, in pounds, when no valid SEND_MONEY_NEW_PAYEE_MAX is set. */
+export const SEND_MONEY_NEW_PAYEE_MAX_DEFAULT_POUNDS = 100;
+/** The highest SEND_MONEY_DAY_MAX / SEND_MONEY_NEW_PAYEE_MAX the environment may set, in pounds; above it the default applies. */
+export const SEND_MONEY_LIMIT_CEILING_POUNDS = 10_000;
+
+function wholePoundsMinor(raw: string | undefined, fallback: number): number {
+  const v = raw?.trim();
+  const n = v && /^\d{1,5}$/.test(v) ? Number(v) : NaN;
+  return (n >= 1 && n <= SEND_MONEY_LIMIT_CEILING_POUNDS ? n : fallback) * 100;
+}
+
+/** SEND_MONEY_DAY_MAX in pence (rolling 24 hours, every payment set up that did not fail counts). */
+export function sendMoneyDayMaxMinor(env: Env = process.env): number {
+  return wholePoundsMinor(env.SEND_MONEY_DAY_MAX, SEND_MONEY_DAY_MAX_DEFAULT_POUNDS);
+}
+
+/** SEND_MONEY_NEW_PAYEE_MAX in pence: the total to a payee saved under 24 hours ago (their first payment included). */
+export function sendMoneyNewPayeeMaxMinor(env: Env = process.env): number {
+  return wholePoundsMinor(env.SEND_MONEY_NEW_PAYEE_MAX, SEND_MONEY_NEW_PAYEE_MAX_DEFAULT_POUNDS);
+}
+
+/**
+ * Hardening B4 (DAT-4): one start-up line naming every send-money limit whose value in force is not the default (names and the value
+ * in force only; a setting that does not read keeps its default and so is not named). Null when every one is the default.
+ */
+export function sendMoneyLimitNote(env: Env = process.env): string | null {
+  const odd: string[] = [];
+  if (sendMoneyMaxMinor(env) !== SEND_MONEY_MAX_DEFAULT_POUNDS * 100) odd.push(`SEND_MONEY_MAX=${sendMoneyMaxMinor(env) / 100}`);
+  if (sendMoneyPerDay(env) !== SEND_MONEY_PER_DAY_DEFAULT) odd.push(`SEND_MONEY_PER_DAY=${sendMoneyPerDay(env)}`);
+  if (sendMoneyDayMaxMinor(env) !== SEND_MONEY_DAY_MAX_DEFAULT_POUNDS * 100) odd.push(`SEND_MONEY_DAY_MAX=${sendMoneyDayMaxMinor(env) / 100}`);
+  if (sendMoneyNewPayeeMaxMinor(env) !== SEND_MONEY_NEW_PAYEE_MAX_DEFAULT_POUNDS * 100) odd.push(`SEND_MONEY_NEW_PAYEE_MAX=${sendMoneyNewPayeeMaxMinor(env) / 100}`);
+  return odd.length ? `Send money limits not at their defaults: ${odd.join(', ')}` : null;
 }
 
 /** Run 8 task 17.1: URGENT_NOTES_ENABLED (brain/urgent.ts). Off unless exactly '1'. */
@@ -235,11 +273,11 @@ export function providerAllowed(env: Env, provider: GuardedProvider): boolean {
 
 /**
  * SECRET_GUARD_ENABLED (security run S2.2): a card number, PIN, password or one-time code typed in chat is replaced in the inbox by a
- * placeholder and answered with one fixed line (brain/secretTurn.ts). Off unless exactly '1'. The masking of such text in every model
- * payload (brain/modelSafe.ts) is always on: it changes only what a model sees.
+ * placeholder and answered with one fixed line (brain/secretTurn.ts). Hardening C23 (rig T5 SEC-1, SEC-3, SEC-4): ON by default; only
+ * exactly '0' turns it off. The masking of such text in every model payload (brain/modelSafe.ts) is always on.
  */
 export function secretGuardOn(env: Env = process.env): boolean {
-  return env.SECRET_GUARD_ENABLED === '1';
+  return env['SECRET_GUARD_ENABLED']?.trim() !== '0';
 }
 
 // ---------------------------------------------------------------------------

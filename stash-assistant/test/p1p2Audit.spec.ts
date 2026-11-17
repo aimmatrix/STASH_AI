@@ -51,7 +51,7 @@ describe('P1/P2 audit: a number after a spend word is the amount, not a secret',
       expect(maskSecrets(text)).toBe(text);
     });
     it(`"${text}": SECRET_GUARD_ENABLED=1 gives exactly the replies and record of the guard off`, async () => {
-      const off = await world();
+      const off = await world({ SECRET_GUARD_ENABLED: "0" });
       const on = await world({ SECRET_GUARD_ENABLED: '1' });
       const a = (await off.say(text)).map((m) => m.text);
       const b = (await on.say(text)).map((m) => m.text);
@@ -253,7 +253,7 @@ describe('P1/P2 audit: a secret typed in chat is never written to the store or e
   });
 
   it('SECRET_GUARD_ENABLED=1: a secret beside a spend keeps the masked text from the first write, and the spend is still logged', async () => {
-    const off = await world();
+    const off = await world({ SECRET_GUARD_ENABLED: "0" });
     const w = await world({ SECRET_GUARD_ENABLED: '1' });
     const before = w.s().txns.length;
     const seen = spy(w);
@@ -274,7 +274,7 @@ describe('P1/P2 audit: a secret typed in chat is never written to the store or e
   });
 
   it('guard off: the message is recorded exactly as sent (the base behaviour)', async () => {
-    const w = await world();
+    const w = await world({ SECRET_GUARD_ENABLED: '0' }); // hardening C23: on by default, so off is now '0'
     await w.say('my pin is 4821');
     expect(w.s().inbox[w.s().inbox.length - 1].text).toBe('my pin is 4821');
   });

@@ -458,6 +458,13 @@ const ClassifySchema = z.object({
   confidence: z.number().min(0).max(1).nullish().transform((v) => v ?? undefined),
 });
 
+/**
+ * Hardening A3 (LLM-2): intents that change something (log, add to a goal, start a goal, pause, reminders, a yes, a no, an answer). When
+ * the model gives no confidence for one of these, it is taken as none at all (0), never the 0.7 a plain question gets, so it cannot act.
+ */
+const ACTING_INTENTS = new Set(['log_spend', 'goal_add_money', 'set_goal', 'pause', 'resume', 'daily_on', 'daily_off', 'confirm', 'decline', 'answer']);
+const missingConfidence = (type: string): number => (ACTING_INTENTS.has(type) ? 0 : 0.7);
+
 /** Parse the model's JSON (tolerating code fences, or a bare intent). Null when it is not a valid intent. */
 export function parseClassification(raw: string): IntentResult | null {
   let text = raw.trim();
@@ -467,10 +474,10 @@ export function parseClassification(raw: string): IntentResult | null {
   try { json = JSON.parse(text); } catch { return null; }
   const wrapped = ClassifySchema.safeParse(json);
   if (wrapped.success) {
-    return { intent: wrapped.data.intent, confidence: wrapped.data.confidence ?? 0.7, source: 'llm' };
+    return { intent: wrapped.data.intent, confidence: wrapped.data.confidence ?? missingConfidence(wrapped.data.intent.type), source: 'llm' };
   }
   const bare = IntentSchema.safeParse(json);
-  if (bare.success) return { intent: bare.data, confidence: 0.7, source: 'llm' };
+  if (bare.success) return { intent: bare.data, confidence: missingConfidence(bare.data.type), source: 'llm' };
   return null;
 }
 

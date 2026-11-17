@@ -167,6 +167,23 @@ describe('139: after STOP every request page of that person is the dead page, an
     await app.close();
   });
 
+  it('hardening C10 (UX-8): STOP with a working split link says the links ended and START will not bring them back; still one text, opted out at once', async () => {
+    const w = await world();
+    await w.split();
+    const out = texts(await w.say('STOP'));
+    expect(out).toEqual(["You're opted out. I won't message you again. Text START to turn me back on. Your split links have stopped working too, and START won't bring them back."]);
+    expect(w.s().profile.stopped).toBe(true);
+    // a second STOP: no second confirmation
+    expect(texts(await w.say('STOP'))).toEqual([]);
+  });
+
+  it('hardening C10 (UX-8): STOP with no working split link is the plain confirmation', async () => {
+    const w = await world();
+    await w.split();
+    await w.say('cancel the dinner split');
+    expect(texts(await w.say('STOP'))).toEqual(["You're opted out. I won't message you again. Text START to turn me back on."]);
+  });
+
   it('STOP with no splits writes nothing about splits (every switch off, the record is as before)', async () => {
     const w = await world({ flag: null });
     await w.say('STOP');

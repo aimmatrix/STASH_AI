@@ -5,6 +5,7 @@
 // `ok` is false (and the route answers 503) when the store cannot be read, or when the real-time ticker is on and has not finished a tick for
 // STALE_TICKS intervals (or never has, that long after start-up): the scheduler is the part that fails silently, so this is how it is noticed.
 
+import { createHash, timingSafeEqual } from 'node:crypto';
 /** How many tick intervals without a finished tick make the service "degraded". */
 export const STALE_TICKS = 5;
 
@@ -78,4 +79,21 @@ export function versionFrom(env: Record<string, string | undefined>, packageVers
     if (v && /^[0-9a-f]{7,40}$/i.test(v)) return v.slice(0, 12).toLowerCase();
   }
   return /^[0-9A-Za-z.+-]{1,30}$/.test(packageVersion) ? packageVersion : 'unknown';
+}
+
+/** Hardening D2 (SRV-9): the header that carries HEALTH_SECRET for the detailed health view. */
+export const HEALTH_SECRET_HEADER = 'x-health-secret';
+/** A HEALTH_SECRET shorter than this is treated as unset (the detail is never served). */
+export const HEALTH_SECRET_MIN_LENGTH = 16;
+
+/**
+ * Hardening D2 (SRV-9): may this request see the detailed health view? Only when HEALTH_SECRET is set (16+ characters) and the request's
+ * X-Health-Secret header equals it (constant time). Unset or short: never. The public view is ok, status and version only.
+ */
+export function healthDetailAllowed(env: Record<string, string | undefined>, header: unknown): boolean {
+  const secret = env.HEALTH_SECRET?.trim() ?? '';
+  if (secret.length < HEALTH_SECRET_MIN_LENGTH || typeof header !== 'string' || header.length === 0) return false;
+  const want = createHash('sha256').update(secret).digest();
+  const got = createHash('sha256').update(header).digest();
+  return timingSafeEqual(want, got);
 }

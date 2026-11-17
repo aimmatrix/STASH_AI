@@ -248,7 +248,8 @@ describe('POST /webhooks/loopmessage', () => {
 
   it('passes an allow-listed text to the brain as iMessage, once per webhook id', async () => {
     const s = await server();
-    const body = { event: 'message_inbound', contact: ALLOWED, text: 'how much today?', webhook_id: 'w1' };
+    // D2 (SRV-2): a real LoopMessage text always carries a message_id; one without is refused (separate test in hardenD2.spec.ts).
+    const body = { event: 'message_inbound', contact: ALLOWED, text: 'how much today?', webhook_id: 'w1', message_id: 'm1' };
     expect((await hook(s.app, body)).json()).toEqual({ ok: true });
     await hook(s.app, body); // LoopMessage retry
     expect(s.inbound).toEqual([{ phone: ALLOWED, text: 'how much today?', channel: 'imessage' }]);

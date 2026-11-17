@@ -141,6 +141,10 @@ describe('activateGoal', () => {
       weeklyContribution: 2500, status: 'active', createdAt: '2026-11-09T09:00:00.000Z',
     });
   });
+  it('hardening C2 (MON-7): a target already saved in full is done, never active', () => {
+    const p = proposeGoal({ ...sam, name: 'Car', target: 500000, saved: 600000, today });
+    expect(activateGoal(p, 'g3', '2026-11-09T09:00:00.000Z').status).toBe('done');
+  });
   it('has no targetDate when the proposal had none', () => {
     const p = proposeGoal({ ...sam, name: 'Laptop', target: 80000, today });
     expect('targetDate' in activateGoal(p, 'g2', '2026-11-09T09:00:00.000Z')).toBe(false);

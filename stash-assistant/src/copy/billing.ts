@@ -45,7 +45,7 @@ export function refundedEndedNoLink(): string {
 
 /** "Delete my data" asked by someone with a live subscription: deleting cancels it too (task 8.3). */
 export function deleteAskSubscribed(): string {
-  return "This deletes everything Stash knows about you, cancels your subscription, and can't be undone. Reply DELETE to confirm.";
+  return "This deletes everything Stash knows about you, cancels your subscription, and can't be undone. Reply DELETE within 10 minutes to confirm.";
 }
 
 /** What happened to their subscription, added to the delete confirmation. 'none': nothing is added. Never points to a command. */

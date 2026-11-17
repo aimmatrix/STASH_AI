@@ -3,7 +3,7 @@
 // every figure comes in as an argument, one '?' at most, kind tone, no shame words.
 import type { Pence } from '../types';
 import { floorToPound } from '../money';
-import { bold, exampleMoney, money } from './format';
+import { bold, exampleMoney, money, moneyLeft } from './format';
 import { CURRENCY_SYMBOL, formatIn, isDollar } from '../money';
 import type { CurrencyCode } from '../types';
 
@@ -22,24 +22,30 @@ function thing(amount: Pence, label?: string): string {
  * The deterministic answer to "can I afford a £60 jacket this week?".
  * Works from what is left this week and the days left (today included).
  */
-export function afford(i: { amount: Pence; label?: string; remainingWeek: Pence; daysLeft: number }): string {
+export function afford(i: { amount: Pence; label?: string; remainingWeek: Pence; daysLeft: number; leftToday?: Pence }): string {
   const left = i.remainingWeek - i.amount;
   const item = thing(i.amount, i.label);
   if (i.remainingWeek <= 0) {
     return `You've already used this week's amount, so ${i.label ? `${item.charAt(0).toLowerCase()}${item.slice(1)}` : item} would be on top. ${NEXT_WEEK}`;
   }
   if (left < 0) {
-    return `That's more than the ${money(i.remainingWeek)} you've got left this week. It's your call. ${NEXT_WEEK}`;
+    return `That's more than the ${moneyLeft(i.remainingWeek)} you've got left this week. It's your call. ${NEXT_WEEK}`;
   }
   if (left === 0) {
     return `${i.label ? item : `Spending ${item}`} would use up everything you've got left this week.`;
   }
   const perDay = i.daysLeft > 1 ? floorToPound(Math.floor(left / i.daysLeft)) : 0;
   const lead = i.label ? item : `Spending ${item}`;
-  if (perDay > 0) {
-    return `${lead} would leave you ${bold(money(left))} for the rest of the week, about ${money(perDay)} a day.`;
+  // Hardening round 4 (rig R3-T3 PHOTO-12, R3-T1 SPEND-20): checked against what is left today too, and the figures are always said.
+  if (i.leftToday !== undefined) {
+    const rest = perDay > 0 ? `${bold(moneyLeft(left))} for the rest of the week, about ${money(perDay)} a day` : `${bold(moneyLeft(left))} for the rest of the week`;
+    if (i.amount > i.leftToday) return `${lead} is more than the ${moneyLeft(Math.max(0, i.leftToday))} you've got left today, but it fits this week: it would leave you ${rest}.`;
+    return `${lead} fits: you've got ${moneyLeft(i.leftToday)} left today. It would leave you ${rest}.`;
   }
-  return `${lead} would leave you ${bold(money(left))} for the rest of the week.`;
+  if (perDay > 0) {
+    return `${lead} would leave you ${bold(moneyLeft(left))} for the rest of the week, about ${money(perDay)} a day.`;
+  }
+  return `${lead} would leave you ${bold(moneyLeft(left))} for the rest of the week.`;
 }
 
 /**
@@ -53,20 +59,25 @@ export function affordRegular(i: { amount: Pence; per: 'week' | 'month' | 'year'
   if (i.weekBudget <= 0 || left < 0) {
     return `${lead}, more than the ${money(Math.max(0, i.weekBudget))} you have to spend each week. It's your call.`;
   }
-  return `${lead}, which would leave you ${bold(money(left))} a week to spend.`;
+  return `${lead}, which would leave you ${bold(moneyLeft(left))} a week to spend.`;
 }
 
 /**
  * 15 Nov (conversation use cases): something weeks away ("Dubai in 3 weeks" -> "£1000"), spread over the weeks until then and
  * checked against the full week they have to spend, not just what is left of this one.
  */
-export function affordSpread(i: { amount: Pence; label?: string; weeks: number; perWeek: Pence; weekBudget: Pence }): string {
+export function affordSpread(i: {
+  amount: Pence; label?: string; weeks: number; perWeek: Pence; weekBudget: Pence;
+  /** Hardening round 5 (rig R4-T1 SPEND-21): what is left today and this week, said as the other afford answers say them. */
+  now?: { leftToday: Pence; leftWeek: Pence };
+}): string {
   const lead = `${i.label ? thing(i.amount, i.label) : `Spending ${money(i.amount)}`} in ${i.weeks} weeks is about ${money(i.perWeek)} a week`;
   const left = i.weekBudget - i.perWeek;
+  const now = i.now ? ` You've got ${moneyLeft(Math.max(0, i.now.leftToday))} left today and ${moneyLeft(Math.max(0, i.now.leftWeek))} this week.` : '';
   if (i.weekBudget <= 0 || left < 0) {
-    return `${lead}, more than the ${money(Math.max(0, i.weekBudget))} you have to spend each week. It's your call.`;
+    return `${lead}, more than the ${money(Math.max(0, i.weekBudget))} you have to spend each week.${now} It's your call.`;
   }
-  return `${lead}, which would leave you ${bold(money(left))} a week to spend.`;
+  return `${lead}, which would leave you ${bold(moneyLeft(left))} a week to spend.${now}`;
 }
 
 const CURRENCY_NAME: Record<CurrencyCode, string> = { GBP: 'pounds', NGN: 'naira', CAD: 'Canadian dollars', USD: 'US dollars' };

@@ -5,6 +5,7 @@ import { featureOn, providerAllowed, providerGuardOn } from '../features';
 import { safeEcho, structuredLine } from '../log';
 import type { CategoriseItem, ChatContext, IntentResult, LlmClient, VisionImage } from '../types';
 import { DEFAULT_CLAUDE_MODEL, createClaudeClient } from './claude';
+import { breakerLlm } from './llmUsage';
 import { DEFAULT_MODEL, createGeminiClient } from './gemini';
 import { DEFAULT_OPENAI_MODEL, createOpenAiClient } from './openai';
 import { gatedClient, type ProviderGate } from './modelQuota';
@@ -158,8 +159,17 @@ export function createLlm(
     // The value is echoed only as plain names (src/log.ts safeEcho): a key pasted into this variable by mistake must never reach a log.
     warn(`LLM_PROVIDERS="${safeEcho(raw)}" has no valid provider name (use claude, openai, gemini, xai, comma separated); using the default: one provider, OpenAI first.`);
   }
+  // Hardening D8 (OPS-10): each provider has its own breaker (brain/llmUsage.ts breakerLlm), so an outage costs one minute on the next
+  // provider or the rules instead of a full timeout on every message.
   const clients = configuredProviders(env)
-    .map((p) => { const c = build(p, env, fetchImpl, gate); return c && gate ? gatedClient(c, p, gate) : c; })
+    .map((p) => {
+      const c = build(p, env, fetchImpl, gate);
+      if (!c) return null;
+      // With a gate (the live server), guardrails B5 owns pausing a provider: it reads the status (401/402 an hour; 403/429 a minute,
+      // only from two senders), so one person's refused texts never switch a provider off for everyone. Hardening D8's breaker counts
+      // every empty answer whoever caused it, so it is used only where there is no gate. (Hardening round 2: the gate now also counts 5xx and no answer.)
+      return gate ? gatedClient(c, p, gate) : breakerLlm(c, { name: p, log: warn });
+    })
     .filter((c): c is LlmClient => c !== null);
   const unconfirmed = unconfirmedProviders(env);
   if (unconfirmed.length > 0) {

@@ -68,6 +68,8 @@ import { planOn, reviewAutoChange, reviewPlanOf, reviewSuggestion, suggestionOff
 import { priceForUser } from '../billing/price';
 import { accessOf, restartAllowed } from '../billing/subscription';
 import { recordRetentionTick } from '../store/recordRetention'; // security run S3 (RECORD_RETENTION=1 only)
+import { sendMoneyTick } from '../brain/sendMoneyTurn';
+import { pendingRevokeTick } from '../brain/stop';
 
 export interface TickOptions extends AdvanceOptions {
   /** Real clock only: how late a message slot may still go (default SLOT_GRACE_MINUTES). Tests only. */
@@ -304,6 +306,8 @@ export async function tickAll(deps: Deps, now: Date = deps.clock.now(), opts: Ti
     }
   }
   await recordRetentionTick(deps, now); // security run S3: RECORD_RETENTION=1 only, at most once a day; unset it returns at once
+  await sendMoneyTick(deps, now); // hardening B7 (DAT-14): pending payments no check in this process watches; SEND_MONEY_ENABLED=1 only
+  try { await pendingRevokeTick(deps, now); } catch (err) { deps.log?.(`kept bank revokes not tried (${safeError(err)})`); } // hardening B9 (DAT-6)
   return sent;
 }
 
@@ -626,7 +630,8 @@ function billingPart(c: Ctx): Part | null {
   const { profile } = c.state;
   const template = tpl.billingTemplate({
     kind: b.kind, refunded: accessOf(profile, c.at).how === 'refunded', restartAllowed: restartAllowed(profile.subscription),
-    price: priceForUser(profile)?.line ?? null, payToken: profile.payToken,
+    // D1 (SRV-1): the past-due button opens the portal, so it carries the billing token billingDue just made, never the pay token.
+    price: priceForUser(profile)?.line ?? null, payToken: b.kind === 'past_due' ? profile.billingToken : profile.payToken,
   });
   return { kind: 'billing', lead: b.text, template, done: b.done };
 }

@@ -48,13 +48,14 @@ describe('one JSON object per line', () => {
     });
   });
 
-  it('a random user id stays readable (it is not personal), a legacy one is masked, and a line with no user has no user key', () => {
+  // Hardening round 2: was "a random user id stays readable"; every id is now masked, keeping its last 4 characters to line up.
+  it('a random user id is masked to its last 4 characters, a legacy one to 3 digits, and a line with no user has no user key', () => {
     const s = sink();
     s.log('tick failed for u_Xk3j9Qa-Lm2PzRt7vYwB1c: Error');
     s.log('stripe invoice.paid for u_447700912345: applied');
     s.log('Stash Assistant on http://localhost:4400');
     const [a, b, c] = assertJsonLines(s.out);
-    expect(a).toMatchObject({ area: 'scheduler', level: 'error', user: 'u_Xk3j9Qa-Lm2PzRt7vYwB1c' });
+    expect(a).toMatchObject({ area: 'scheduler', level: 'error', user: 'u_•••wB1c' });
     expect(b).toMatchObject({ area: 'stripe', level: 'info', user: 'u_•••345' });
     expect('user' in c).toBe(false);
   });
@@ -64,7 +65,7 @@ describe('one JSON object per line', () => {
     s.log('bank sync u_Xk3j9Qa-Lm2PzRt7vYwB1c (truelayer): said "no" and\nthen \\ stopped\r\nagain');
     assertJsonLines(s.out);
     assertJsonLines(s.file);
-    expect(JSON.parse(s.out[0]).msg).toBe('bank sync u_Xk3j9Qa-Lm2PzRt7vYwB1c (truelayer): said "no" and then \\ stopped again');
+    expect(JSON.parse(s.out[0]).msg).toBe('bank sync u_•••wB1c (truelayer): said "no" and then \\ stopped again'); // hardening round 2: id masked
   });
 
   it('a long line is cut to a short message; the cut is marked', () => {

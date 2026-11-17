@@ -141,12 +141,26 @@ export function createStore(opts: StoreOptions = {}): JsonStore {
   };
 }
 
-/** '+44 7700 900123' / 'whatsapp:+447700900123' -> '+447700900123'. */
+/**
+ * Hardening B10 (DAT-10): country codes whose numbers are written at home with a leading 0 that is dropped after the code ("+44 (0)7700
+ * 900123" is "+447700900123"). Only these: in some countries (Italy) the 0 is part of the number and stays.
+ */
+const TRUNK_ZERO_DIALS = ['44', '234'];
+
+/** '+4407700900123' -> '+447700900123' (and '+23408031234567' -> '+2348031234567'); anything else as it was. */
+export function dropTrunkZero(e164: string): string {
+  for (const dial of TRUNK_ZERO_DIALS) {
+    if (e164.startsWith(`+${dial}0`)) return `+${dial}${e164.slice(dial.length + 2)}`;
+  }
+  return e164;
+}
+
+/** '+44 7700 900123' / 'whatsapp:+447700900123' / '+44 (0)7700 900123' -> '+447700900123'. */
 export function normalisePhone(phone: string): string {
   const s = phone.replace(/^whatsapp:/i, '').replace(/[\s()-]/g, '');
-  if (s.startsWith('00')) return `+${s.slice(2)}`;
+  if (s.startsWith('00')) return dropTrunkZero(`+${s.slice(2)}`);
   if (s.startsWith('07') && s.length === 11) return `+44${s.slice(1)}`;
-  return s;
+  return dropTrunkZero(s);
 }
 
 /** 'Sam@Example.com ' -> 'sam@example.com'; null when it isn't an email address. */

@@ -9,7 +9,8 @@ import { signUpFirst, waitlistFirst } from '../copy/replies';
 import { imessageAllowList, loopConfig, sendIMessage } from '../transport/loopmessage';
 import { allowList, sendWhatsApp, twilioConfig } from '../transport/twilio';
 import { allowListAdmits, type AllowList } from '../transport/trust';
-import { maskUserId } from '../log';
+import { errorName, maskUserId } from '../log';
+import { SLOW_DOWN, TURN_FAILED } from '../copy/turn';
 import { normalisePhone } from '../store/store';
 import type { Deps, InboundMedia, InboundMessage, OutboundKind, OutboundMessage, Store, VisionImage, WaitTimers } from '../types';
 import { waitlistMode } from '../waitlist/holding';
@@ -234,7 +235,7 @@ function photoWait(deps: Deps, send: Pick<Sender, 'flushHeld'>, i: InboundInput,
     // Any other words ("pause", "daily off", "undo", "yes", "in March" for a kept subject, an answer to a question): the held photo is
     // handled alone first, as a picture-only message (what the base did, as it came first), then this message as its own turn, in order.
     // Review of 4ca96a36: they were read as the photo's caption and dropped (a receipt reads only split words and spend amounts).
-    void runHeld(store, id, held, { ...held.input, photos: mergePhotos(held.parts) }).catch(() => {});
+    void runHeld(store, id, held, { ...held.input, photos: mergePhotos(held.parts) }).catch(logged(deps));
     return inLane(store, id, () => handleOne(deps, send, i));
   }
   if (waitMs <= 0 || words || !pictures) return null;
@@ -270,7 +271,14 @@ function wordsJoinPhoto(state: NonNullable<ReturnType<Store['get']>>, text: stri
   // £60 jacket", "is £40 a lot for this") is its own turn after the photo, never swallowed by the photo's reply.
   const rr = parseRules(text, { today });
   if (rr.notSpend || /\?\s*$/.test(text.trim()) || /\bafford\b/i.test(text) || rr.intent.type !== 'log_spend') return false;
-  if (state.flow || state.splitAsk || state.questions.some((q) => q.status === 'asked')) return false;
+  // (Hardening round 3, rig T5 EDGE-10: a set-up question left asked can never take a split text (brain/setupAnswer.ts), so it no longer
+  // stops the hold; only the questions that read texts themselves do: a basket's "What did you get?" and a split's "Has Jay paid?".)
+  // Hardening round 4 (rig R3-T3 PHOTO-10, R3-T5 EDGE-10): an earlier receipt's "Add this £14.85…?" waiting no longer stops the hold. A
+  // split text is never its answer (brain/setupAnswer.ts), and answering at once used that OLDER receipt, then the new photo a few
+  // seconds later was read back a second time. Held, the photo that follows within the wait is the split's one bill, asked about once.
+  // (No photo: the text is read alone when the wait ends, exactly as before.)
+  const flowStops = !!state.flow && state.flow.type !== 'receipt_log';
+  if (flowStops || state.splitAsk || state.questions.some((q) => q.status === 'asked' && (q.kind === 'basket' || q.kind === 'split_paid'))) return false;
   if (state.topic && state.topic.asked && topicLive(state.topic, now)) return false;
   return true;
 }
@@ -278,7 +286,7 @@ function wordsJoinPhoto(state: NonNullable<ReturnType<Store['get']>>, text: stri
 /** The wait is over: the held message is handled as a picture-only message, as today. */
 function fireHeld(store: Store, id: string, h: HeldPhoto): void {
   if (heldPhotos.get(store)?.get(id) !== h) return;
-  void runHeld(store, id, h, { ...h.input, photos: mergePhotos(h.parts) }).catch(() => {});
+  void runHeld(store, id, h, { ...h.input, photos: mergePhotos(h.parts) }).catch(logged(h.deps));
 }
 
 /**
@@ -345,7 +353,14 @@ function holdableSplitText(state: NonNullable<ReturnType<Store['get']>>, i: Inbo
   const s = parseSplitWords(text);
   if (s?.kind !== 'new' || s.ref !== 'that' || s.totalMinor !== undefined) return false;
   // Something it could be the answer to: never held (it is read now, as without the wait).
-  if (state.flow || state.splitAsk || state.questions.some((q) => q.status === 'asked')) return false;
+  // (Hardening round 3, rig T5 EDGE-10: a set-up question left asked can never take a split text (brain/setupAnswer.ts), so it no longer
+  // stops the hold; only the questions that read texts themselves do: a basket's "What did you get?" and a split's "Has Jay paid?".)
+  // Hardening round 4 (rig R3-T3 PHOTO-10, R3-T5 EDGE-10): an earlier receipt's "Add this £14.85…?" waiting no longer stops the hold. A
+  // split text is never its answer (brain/setupAnswer.ts), and answering at once used that OLDER receipt, then the new photo a few
+  // seconds later was read back a second time. Held, the photo that follows within the wait is the split's one bill, asked about once.
+  // (No photo: the text is read alone when the wait ends, exactly as before.)
+  const flowStops = !!state.flow && state.flow.type !== 'receipt_log';
+  if (flowStops || state.splitAsk || state.questions.some((q) => q.status === 'asked' && (q.kind === 'basket' || q.kind === 'split_paid'))) return false;
   return !hasHeld(state) && photosRead(state, '', now);
 }
 
@@ -358,7 +373,7 @@ function holdSplitText(deps: Deps, send: Pick<Sender, 'flushHeld'>, i: InboundIn
   const h: HeldText = { deps, send, input: i, timer: undefined, settle, done };
   h.timer = timers.set(() => {
     if (heldTexts.get(deps.store)?.get(id) !== h) return;
-    void runText(deps.store, id, h).catch(() => {});
+    void runText(deps.store, id, h).catch(logged(deps));
   }, textWaitMs());
   let m = heldTexts.get(deps.store);
   if (!m) { m = new Map(); heldTexts.set(deps.store, m); }
@@ -395,7 +410,7 @@ function afterHeldText(deps: Deps, send: Pick<Sender, 'flushHeld'>, i: InboundIn
     return work;
   }
   // Anything else: the held text first, then this message, in order.
-  void runText(store, id, h).catch(() => {});
+  void runText(store, id, h).catch(logged(deps));
   return inLane(store, id, () => handleOne(deps, send, i));
 }
 
@@ -486,7 +501,55 @@ export function receiveHoldingDelete(
   }).then(() => result);
 }
 
+/**
+ * Hardening A1 (OPS-1, LLM-12): one message, never silent. The brain answers its own errors (router.ts turnFailed); anything that throws
+ * around it here (releasing held sign-up messages, loading pictures) is logged by name with the masked user id, and the person gets the
+ * one fixed line, once. FAIL-SAFE: this never throws back to the webhook, and an apology that cannot be sent is only logged.
+ */
 async function handleOne(
+  deps: Deps,
+  send: Pick<Sender, 'flushHeld'>,
+  i: InboundInput,
+): Promise<void> {
+  try {
+    await handleOneInner(deps, send, i);
+  } catch (err) {
+    const who = i.userId ? deps.store.get(i.userId) : i.phone ? deps.store.findByPhone(i.phone) : undefined;
+    deps.log?.(`inbound failed (${errorName(err)})${who ? ` for ${maskUserId(who.profile.userId)}` : ''}`);
+    if (!who) return;
+    try {
+      await deps.send(who.profile.userId, 'reply', TURN_FAILED);
+    } catch (sendErr) {
+      deps.log?.(`inbound failed: the apology could not be sent (${errorName(sendErr)}) for ${maskUserId(who.profile.userId)}`);
+    }
+  }
+}
+
+/**
+ * Hardening A2 (LLM-12): the "slow down" line for a person past the inbound limit, in their lane (after the replies already on their way).
+ * FAIL-SAFE: nobody with no account, a stopped or paused person, or one removed meanwhile gets nothing; a failed send is only logged.
+ */
+export function receiveSlowDown(deps: Deps, i: { phone: string }): Promise<void> {
+  const first = deps.store.findByPhone(i.phone);
+  if (!first) return Promise.resolve();
+  const id = first.profile.userId;
+  return inLane(deps.store, id, async () => {
+    const state = deps.store.get(id);
+    if (!state || state.profile.stopped || state.profile.paused) return;
+    try {
+      await deps.send(id, 'reply', SLOW_DOWN);
+    } catch (err) {
+      deps.log?.(`slow down line not sent (${errorName(err)}) for ${maskUserId(id)}`);
+    }
+  });
+}
+
+/** A swallowed promise from a held message (its own webhook already has its answer): logged by name, never silent. */
+function logged(deps: Deps): (err: unknown) => void {
+  return (err) => { deps.log?.(`held inbound failed (${errorName(err)})`); };
+}
+
+async function handleOneInner(
   deps: Deps,
   send: Pick<Sender, 'flushHeld'>,
   i: InboundInput,

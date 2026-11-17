@@ -11,7 +11,7 @@
 //  - Sandbox membership expires after a few days; the person must re-join.
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { normalisePhone } from '../store/store';
-import { SEND_TIMEOUT_MS, isTimeout, withSendTimeout } from './timeout';
+import { SEND_TIMEOUT_MS, isTimeout, neverReached, withSendTimeout } from './timeout';
 import { contentVariables } from './templates';
 import { parseAllowList, type AllowList } from './trust';
 import type { InboundMedia } from '../types';
@@ -44,7 +44,15 @@ export function allowList(env: Env): AllowList {
  * `refused`: the provider answered and said no (an HTTP 4xx), so the message certainly did not go. A 5xx, a timeout or no answer is NOT
  * refused: it may have gone (FAIL-SAFE: the scheduler then counts the day as used, task 8.1).
  */
-export interface SendResult { ok: boolean; providerId?: string; error?: string; code?: string; refused?: true }
+export interface SendResult {
+  ok: boolean; providerId?: string; error?: string; code?: string; refused?: true;
+  /**
+   * Hardening D4 (OPS-3), narrowed after the PR #333 review: the provider could not be reached at all (timeout.ts neverReached: DNS,
+   * refused, no route), so nothing was sent and it may be tried again (transport/index.ts SEND_RETRY_DELAYS_MS). A 5xx, a reset or a
+   * timeout is never this: the provider may have created the message, and a second text is worse than a lost one.
+   */
+  retryable?: true;
+}
 
 /** POST one WhatsApp message through Twilio's REST API. Never throws; never puts the token in `error`. */
 export async function sendWhatsApp(
@@ -113,7 +121,9 @@ async function postMessage(
   } catch (err) {
     const timedOut = isTimeout(err);
     const message = timedOut ? `timed out after ${SEND_TIMEOUT_MS / 1000} seconds` : err instanceof Error ? err.message : 'unknown error';
-    return { ok: false, error: scrub(`Could not reach Twilio: ${message}`), code: timedOut ? 'timed out' : 'no answer' };
+    const r: SendResult = { ok: false, error: scrub(`Could not reach Twilio: ${message}`), code: timedOut ? 'timed out' : 'no answer' };
+    if (!timedOut && neverReached(err)) r.retryable = true; // PR #333 review: only a send that never reached Twilio is tried again
+    return r;
   }
 }
 

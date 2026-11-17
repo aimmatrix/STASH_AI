@@ -160,6 +160,11 @@ export function list(rows: OweRow[], currency: CurrencyCode, today: IsoDay): str
   return `You owe: ${shown.join(', ')}. Say "paid ${rows[0]?.name ?? 'Jay'}" when one is done.`;
 }
 
+/** Hardening round 5 (rig R4-T3 OWE-4): "cancel what I owe Jay" with nothing owed to Jay on the list. Nothing changes. */
+export function nothingOwedTo(name: string): string {
+  return `You don't owe ${name} anything that I know of. Say "what do I owe" to see your list.`;
+}
+
 export function cancelled(i: { name: string; amount: Pence; currency: CurrencyCode }): string {
   return `Done, I've taken the ${amt(i.amount, i.currency)} you owe ${i.name} off your list.`;
 }

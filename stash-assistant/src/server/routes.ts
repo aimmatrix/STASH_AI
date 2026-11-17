@@ -4,7 +4,7 @@
 // ROUTE TABLE (Phase 3 task 3.1). Every route belongs to exactly one group; a new route must be added here.
 //
 //   PUBLIC (always on; no user data)
-//     GET  /api/health                       status flags only (SECURITY_WATCH_ENABLED=1: plus plain counts, server/securityCounters.ts)
+//     GET  /api/health                       ok, status, version; the detail only with the HEALTH_SECRET header (hardening D2)
 //     GET  /waitlist                         the paid-waitlist page, and /assets/* (the panel's own scripts excepted)
 //     POST /api/waitlist/checkout            opens Stripe Checkout (rate limited per IP and per phone)
 //     GET  /api/waitlist/checkout/:sessionId place in line for an unguessable Stripe session id
@@ -46,7 +46,7 @@ import { ZodError, z } from 'zod';
 import { isQuietHours, toIsoDay } from '../clock';
 import { errorName } from '../log';
 import { PERSONA_LIST } from '../fixtures/personas';
-import { normaliseEmail, normalisePhone } from '../store/store';
+import { dropTrunkZero, normaliseEmail, normalisePhone } from '../store/store';
 import { TEXT_FIRST_LINE } from '../copy/linking';
 import { betaSignupNote } from '../copy/replies';
 import { displayName } from '../copy/format';
@@ -56,7 +56,7 @@ import { COUNTRIES, countryOpen } from '../bank/countries';
 import {
   imessageStartHref, loopConfig, parseLoopWebhook, sendIMessage, verifyLoopWebhook,
 } from '../transport/loopmessage';
-import { recordFailureByProviderId } from '../transport/outbox';
+import { recordFailureByProviderId, threadLength } from '../transport/outbox';
 import { sendWhatsApp, twilioConfig, twilioMedia, twilioMediaAuth, verifySignature } from '../transport/twilio';
 import { featureOn } from '../features';
 import { IMESSAGE_READY_CAP_MS, IMESSAGE_TYPING_HOLD_MS, LOOP_NO_RECENT_CHAT, reactIMessage, reactWhatsApp, typingIMessage, typingWhatsApp, typingWhile, WHATSAPP_TYPING_MS, type CallOpts } from '../transport/presence';
@@ -86,8 +86,11 @@ import {
 import { createWaitlist, toWaitlistPhone, type Waitlist, type WaitlistEntry } from './waitlist';
 import { createHolding, waitlistMode, type WaitlistApp } from '../waitlist/holding';
 import { waitlistSignupNote } from '../copy/waitlist';
-import { adminPageHeaders, fallbackPageHeaders, publicBaseUrl, waitlistPageHeaders } from './pageHeaders';
+import { adminPageHeaders, fallbackPageHeaders, HSTS_VALUE, hstsOn, publicBaseUrl, waitlistPageHeaders } from './pageHeaders';
+import { sendDeadLink } from './deadLink';
+import { HEALTH_SECRET_HEADER, healthDetailAllowed } from './health';
 import { createSecurityCounters, useSecurityCounters } from './securityCounters';
+import { countOp } from '../opsCounters';
 
 export interface AppHandlers {
   onboard(i: { name: string; phone: string; personaId: string; consent: boolean; channel: Channel; email?: string }): Promise<{ userId: string }>;
@@ -106,6 +109,11 @@ export interface AppHandlers {
    * request only opts the number out and nothing is sent (waitlist/holding.ts).
    */
   holdingDelete?(i: { phone: string; text: string; channel: 'whatsapp' | 'imessage' }): Promise<'deleted' | 'kept'>;
+  /**
+   * Hardening A2 (LLM-12): a person with an account went past INBOUND_PER_SENDER. Sends the one "slow down" line (server/inbound.ts
+   * receiveSlowDown), at most once per window per number (the route decides that). Absent: the extra texts are dropped silently, as before.
+   */
+  slowDown?(i: { phone: string; channel: 'whatsapp' | 'imessage' }): Promise<void>;
 }
 
 export interface BuildServerOptions {
@@ -126,6 +134,8 @@ export interface BuildServerOptions {
     ticker?: TickerStatus | null;
     /** Which bank providers are configured (booleans only). */
     bank?: { truelayer: boolean; mono: boolean };
+    /** Hardening D7: the in-process counters, shown only on the detailed view (HEALTH_SECRET). */
+    counters?: () => Record<string, number>;
   };
   /** Longest a messaging webhook waits for the brain before answering (Twilio and LoopMessage give up at 15s). */
   webhookWaitMs?: number;
@@ -264,8 +274,8 @@ const signupBody = z.object({
  */
 export function signupPhone(raw: string, country: CountryCode): string {
   const s = raw.trim().replace(/^whatsapp:/i, '').replace(/[\s().-]/g, '');
-  if (s.startsWith('+')) return s;
-  if (s.startsWith('00')) return `+${s.slice(2)}`;
+  if (s.startsWith('+')) return dropTrunkZero(s); // hardening B10 (DAT-10): '+44 (0)7700…' is '+447700…'
+  if (s.startsWith('00')) return dropTrunkZero(`+${s.slice(2)}`);
   // Canada and the US (NORTH_AMERICA_BANKS_ENABLED): ten digits, or eleven starting 1 ('(416) 555-0123', '1 416 555 0123').
   if ((country === 'CA' || country === 'US') && /^1?\d{10}$/.test(s)) return `+1${s.slice(-10)}`;
   if (/^0\d+$/.test(s)) return `+${COUNTRIES[country].dial}${s.slice(1)}`;
@@ -361,6 +371,14 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   const waitlistByIp = createRateLimiter({ ...WAITLIST_PER_IP, now, byAddress: true });
   const waitlistByPhone = createRateLimiter({ ...WAITLIST_PER_PHONE, now });
   const inboundBySender = createRateLimiter({ ...INBOUND_PER_SENDER, now });
+  // Hardening A2 (LLM-12): one "slow down" line per number per window, never one per dropped text.
+  const slowDownBySender = createRateLimiter({ limit: 1, windowMs: INBOUND_PER_SENDER.windowMs, now });
+  const tooFast = (door: InboundDoor, app: 'whatsapp' | 'imessage', phone: string): void => {
+    log(`inbound rate limit: dropped ${app === 'whatsapp' ? 'a whatsapp' : 'an imessage'} text`);
+    countOp('rateLimited'); // hardening D7
+    if (door !== 'brain' || !handlers.slowDown || !slowDownBySender.take(phone).ok) return;
+    void handlers.slowDown({ phone, channel: app }).catch((err) => { log(`slow down line failed (${errorName(err)})`); });
+  };
   const doorLineByPhone = createRateLimiter({ ...DOOR_LINE_PER_PHONE, now });
   const doorLinesAll = createRateLimiter({ ...DOOR_LINES_PER_DAY, now });
   const providerFetch = o.providerFetch ?? fetch;
@@ -391,9 +409,10 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     const state = store.findByPhone(p.phone);
     if (!state || state.profile.stopped || isOptOutInput(state, p.text) || isCommandText(p.text)) return none;
     const userId = state.profile.userId;
-    const sentBefore = state.outbox.length;
+    // Hardening D10: the thread's length counts trimmed messages (threadLength), so a trim at the reply never hides that it went.
+    const sentBefore = threadLength(state).outbox;
     // A message has gone to them since this text came in (the reply, or the first of several): no more bubbles after it.
-    const replied = () => (store.get(userId)?.outbox.length ?? sentBefore) !== sentBefore;
+    const replied = () => { const now = store.get(userId); return (now ? threadLength(now).outbox : sentBefore) !== sentBefore; };
     let finish: () => void = () => {};
     const ended = new Promise<void>((resolve) => { finish = resolve; });
     const fail = (what: string) => (r: { error?: string }) => { log(`${p.app} ${what}: not shown (${r.error ?? 'error'})`); };
@@ -428,7 +447,9 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   const waitlist = o.waitlist ?? createWaitlist({ file: join(dirname(webDir), 'data', 'waitlist.json'), onWarn: log });
   // Behind a tunnel or proxy every request comes from one address; TRUST_PROXY=<hops> makes the rate limits use the address the
   // last trusted proxy saw (server/proxy.ts). Never the left-most X-Forwarded-For: the caller writes that one. Off by default.
-  const app = fastify({ logger: false, bodyLimit: 256 * 1024, trustProxy: trustProxyFn(env.TRUST_PROXY) });
+  // Hardening D2 (live probe 8.1): a token far longer than any real one reaches its route (which answers the one dead-link page) instead of
+  // the framework's own 414. Node's header limit (16 KB) still caps the whole request line.
+  const app = fastify({ logger: false, bodyLimit: 256 * 1024, trustProxy: trustProxyFn(env.TRUST_PROXY), maxParamLength: 16 * 1024 });
 
   await app.register(formbody);
   // Security run S5.3 (always on; brief rule 2 names it): every HTML page carries the shared header set (server/pageHeaders.ts). A route
@@ -448,6 +469,8 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     }
   };
   app.addHook('onSend', async (req, reply, payload) => {
+    // Hardening D2 (live probe 8.1): HSTS on EVERY answer from an https server (JSON 404s and redirects included), not only HTML pages.
+    if (hstsOn(pagesBase) && reply.getHeader('strict-transport-security') === undefined) reply.header('Strict-Transport-Security', HSTS_VALUE);
     if (!/^text\/html\b/i.test(String(reply.getHeader('content-type') ?? ''))) {
       // Security audit (HTTP edge; always on, never a body): every answer that is not HTML (JSON, TwiML, a redirect) is never cached and
       // never sniffed as something else. Some carry a person's data or a token: the admin API, the place in line for a session id, a
@@ -483,7 +506,11 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     log(`server error: ${errorName(err)}`);
     return reply.code(500).send({ error: 'Something went wrong on our side.' });
   });
-  app.setNotFoundHandler((_req, reply) => reply.code(404).send({ error: 'That page does not exist.' }));
+  // Hardening round 3 (rig T2 WEB-13): a token page that has no route on this server (/verify/... with PASSKEY_ENABLED off) gets the one
+  // shared dead-link page and its no-referrer headers (server/deadLink.ts), never raw JSON.
+  app.setNotFoundHandler((req, reply) => (req.method === 'GET' && /^\/(?:verify|link|pay|billing|s)\//.test(req.url)
+    ? sendDeadLink(reply, pagesBase)
+    : reply.code(404).send({ error: 'That page does not exist.' })));
 
   // ---- pages and assets ---------------------------------------------------
   if (existsSync(webDir)) {
@@ -526,10 +553,11 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     return { now: now.toISOString(), today: toIsoDay(now), quiet: isQuietHours(now) };
   };
 
-  // Public: flags, a version, an uptime and ages, nothing about anyone (src/server/health.ts). It reads settings and asks the store one
-  // cheap question; it never calls a provider.
+  // Public: ok, status and version only (hardening D2, SRV-9). The detail (uptime, which providers are set up, the ticker, the counters)
+  // only with the HEALTH_SECRET header (server/health.ts healthDetailAllowed); unset, the detail is never served. It reads settings and
+  // asks the store one cheap question; it never calls a provider. 503 when the store or the ticker is unhealthy, either way.
   const startedAt = now();
-  app.get('/api/health', async (_req, reply) => {
+  app.get('/api/health', async (req, reply) => {
     let storeOk = false;
     try { storeOk = store.ping ? store.ping() === true : true; } catch { storeOk = false; }
     const h = buildHealth({
@@ -538,8 +566,10 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       whatsapp: twilioConfig(env) !== null, imessage: loopConfig(env) !== null, llm: o.llm === true,
       stripe: stripeConfig(env) !== null, truelayer: o.health?.bank?.truelayer === true, mono: o.health?.bank?.mono === true,
     });
-    // S5.4 (SECURITY_WATCH_ENABLED=1 only): plain counts for the hour, nothing about a person. Unset: the answer is exactly as before.
-    return reply.code(h.ok ? 200 : 503).send(watch.on ? { ...h, security: watch.counts() } : h);
+    if (!healthDetailAllowed(env, req.headers[HEALTH_SECRET_HEADER])) return reply.code(h.ok ? 200 : 503).send({ ok: h.ok, status: h.status, version: h.version });
+    // S5.4 (SECURITY_WATCH_ENABLED=1 only): plain counts for the hour, nothing about a person.
+    const counters = o.health?.counters?.();
+    return reply.code(h.ok ? 200 : 503).send({ ...h, ...(watch.on ? { security: watch.counts() } : {}), ...(counters ? { counters } : {}) });
   });
 
   // ---- paid waitlist (Stripe Checkout) ---------------------------------------
@@ -913,7 +943,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     const sid = typeof params.MessageSid === 'string' ? params.MessageSid : '';
     if (sid && !replay.firstTime('twilio', sid)) return xml(reply);
     // Too many texts from one number in a minute: dropped, no reply (a "slow down" text could itself be a loop or land in quiet hours).
-    if (!inboundBySender.take(from).ok) { log('inbound rate limit: dropped a whatsapp text'); return xml(reply); }
+    if (!inboundBySender.take(from).ok) { tooFast(door, 'whatsapp', from); return xml(reply); }
     if (door === 'holding') { runHolding('whatsapp', from, body); return xml(reply); } // task 8.9: never the brain
 
     // Replies go out through the REST API (so they land in the outbox), not TwiML.
@@ -956,6 +986,10 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       return { ok: true };
     }
     if (ev.type === 'ignore') return { ok: true };
+    // Hardening D2 (SRV-2): LoopMessage puts a message_id on every inbound text; one without it is not LoopMessage's and could dodge the
+    // replay guard, so it is answered 200 and nothing else (a 4xx would only make a real sender retry). LoopMessage's webhook carries no
+    // send time, so there is no age check to make here.
+    if (!ev.messageId) { log('imessage inbound refused: no message id'); return { ok: true }; }
     ev.text = capInboundText(ev.text); // guardrails: cut at the door (promptGuard.ts MAX_INBOUND_CHARS), before anything reads it
     // Not on the allow-list: ignored. With `*`, a number not let in gets at most the one line (inbound.ts admitInbound).
     const door = admitInbound({ env, store, now: clock.now(), app: 'imessage', phone: ev.phone, text: ev.text });
@@ -965,7 +999,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     const media = ev.media ?? [];
     if (!ev.text.trim() && (media.length === 0 || door !== 'brain')) return { ok: true };
     if (ev.messageId && !replay.firstTime('loopmessage', `msg:${ev.messageId}`)) return { ok: true }; // same text, new webhook id
-    if (!inboundBySender.take(ev.phone).ok) { log('inbound rate limit: dropped an imessage text'); return { ok: true }; }
+    if (!inboundBySender.take(ev.phone).ok) { tooFast(door, 'imessage', ev.phone); return { ok: true }; }
     if (door === 'holding') { runHolding('imessage', ev.phone, ev.text); return { ok: true }; } // task 8.9: never the brain
 
     const pres = door === 'brain' ? presence({ app: 'imessage', phone: ev.phone, messageId: ev.messageId ?? '', text: ev.text }) : { ready: Promise.resolve(), finish: () => {} };

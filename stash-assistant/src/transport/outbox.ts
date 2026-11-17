@@ -2,7 +2,7 @@
 // Written by the orchestrator so brain tests and the real sender share it.
 import { track } from '../analytics';
 import { inboundTextToKeep } from '../brain/secretTurn';
-import type { Clock, InboundMessage, OutboundKind, OutboundMessage, Store } from '../types';
+import type { Clock, InboundMessage, OutboundKind, OutboundMessage, Store, UserState } from '../types';
 
 let seq = 0;
 function nextId(prefix: string, clock: Clock): string {
@@ -54,6 +54,7 @@ export function recordOutbound(store: Store, clock: Clock, userId: string, kind:
   const state = store.require(userId);
   const message: OutboundMessage = { id: nextId('out', clock), userId, kind, text: threadText(userId, text), at: clock.now().toISOString() };
   state.outbox.push(message);
+  trimThread(state);
   store.put(state);
   const sent = message.text === text ? message : { ...message, text };
   store.emit({ type: 'message', userId, message: sent });
@@ -81,6 +82,7 @@ export function recordInbound(store: Store, clock: Clock, userId: string, text: 
   text = inboundTextToKeep(state, text);
   const message: InboundMessage = { id: nextId('in', clock), userId, text, at: clock.now().toISOString(), channel };
   state.inbox.push(message);
+  trimThread(state);
   if (channel === 'whatsapp') state.flags.lastInboundAt = message.at;
   if (channel === 'imessage') state.flags.lastIMessageAt = message.at;
   if (channel !== 'simulator') state.flags.channel = channel;
@@ -99,4 +101,52 @@ export function createRecordingSender(store: Store, clock: Clock) {
     m.delivery = { channel: 'simulator', ok: true };
     return m;
   };
+}
+
+// ---- hardening D10 (OPS-5): the thread is kept to its last THREAD_KEEP messages each way ------------------------------------------
+//
+// Every save writes the whole record, so a thread that grows for ever makes every save slower. What reads the thread, and why 200 is
+// enough (checked 17 Nov):
+//  - the model's context and "what was just said" (brain/context.ts) use the last few hours (THREAD_WINDOW_MS) and the last few turns;
+//  - undo (brain/lastThing.ts) and the typing bubble (server/routes.ts) compare the conversation's LENGTH: threadLength() adds the dropped
+//    count, so a trim never breaks them;
+//  - questions and answers matched by message id (owe, split, topic, NOT ME, find results) are about the last few messages or minutes;
+//  - dedupe of a provider's retries is server/replayGuard.ts, not the thread; a late delivery result for a dropped message is ignored;
+//  - "my data" (brain/dataTurn.ts) and the export show what is kept, which is what is held.
+// Never dropped: a sign-up message still waiting for the person to text ('held', 'sending'), and the newest weekly review (it marks which
+// weeks are reviewed, brain/router.ts lastReviewAt).
+
+/** How many messages each way a person's thread keeps. */
+export const THREAD_KEEP = 200;
+
+/** The conversation's length each way, counting the messages dropped by trimThread. */
+export function threadLength(state: Pick<UserState, 'inbox' | 'outbox' | 'threadTrimmed'>): { inbox: number; outbox: number } {
+  return { inbox: state.inbox.length + (state.threadTrimmed?.inbox ?? 0), outbox: state.outbox.length + (state.threadTrimmed?.outbox ?? 0) };
+}
+
+/** Drops the oldest messages beyond THREAD_KEEP each way (never a held sign-up message or the newest weekly review). */
+export function trimThread(state: UserState, keep = THREAD_KEEP): void {
+  if (state.inbox.length <= keep && state.outbox.length <= keep) return;
+  const trimmed = state.threadTrimmed ?? { inbox: 0, outbox: 0 };
+  if (state.inbox.length > keep) {
+    const drop = state.inbox.length - keep;
+    state.inbox.splice(0, drop);
+    trimmed.inbox += drop;
+  }
+  if (state.outbox.length > keep) {
+    let lastReview = -1;
+    for (let i = state.outbox.length - 1; i >= 0; i -= 1) if (state.outbox[i].kind === 'weekly_review') { lastReview = i; break; }
+    let excess = state.outbox.length - keep;
+    const drop: number[] = [];
+    for (let i = 0; i < state.outbox.length && excess > 0; i += 1) {
+      const m = state.outbox[i];
+      if (i === lastReview || m.delivery?.status === 'held' || m.delivery?.status === 'sending') continue;
+      drop.push(i);
+      excess -= 1;
+    }
+    // In place (from the end), so anyone holding this array still sees the live thread.
+    for (let j = drop.length - 1; j >= 0; j -= 1) state.outbox.splice(drop[j], 1);
+    trimmed.outbox += drop.length;
+  }
+  state.threadTrimmed = trimmed;
 }

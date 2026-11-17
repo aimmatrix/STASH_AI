@@ -18,6 +18,9 @@
 //        -> then in the background, every 15 s for up to 10 minutes, ONE message: "Sent: £20 to Jay." / "That payment to Jay didn't go
 //           through. Nothing was sent." / (no answer either way) "I haven't seen the £20 to Jay go through yet. …"
 //   anything else at the read-back, "cancel" or "no" at any step -> "OK, nothing sent." and the flow is gone.
+//   (hardening B5, UX-7: "ok", "sure", "go ahead" at the read-back ask once for a plain YES; a second answer that is not YES ends it.
+//   UX-6: after the YES, while the payment is pending, "cancel", "don't send it", "stop it" get "I can't pull the link back, but nothing
+//   leaves your account unless you approve it in your bank." from brain/stop.ts, before billing or the opt-out read them.)
 // STOP and "delete my data" are answered before this (router.ts handleInbound, brain/stop.ts): STOP clears the flow; a deleted or
 // stopped person's background check ends without a word.
 //
@@ -29,10 +32,11 @@
 // last four digits only; the thread keeps the read-back with the nickname instead of the holder's name and the approval link as a stand-in;
 // a log line carries Plaid's error code and the masked user only. None of it ever reaches a model: this runs before parseRules and the
 // model, and every message it reads ends here.
-// A NEW PAYEE (security audit 16 Nov; PASSKEY_ENABLED=1 too, unset: exactly as above): whoever holds the unlocked phone could save "Mum"
-// pointing at their own account. So a new payee keeps the time it was saved (sendPayees[].at), the reply that goes out then ends with
-// "A new person to pay was saved. Not you? Reply NOT ME." (lock/notMe.ts removes payees younger than PASSKEY_TRUST_MS), and a new name
-// that could pass for a saved one once folded (foldPayeeName), or mixes alphabets in one word, is refused with one line.
+// A NEW PAYEE: whoever holds the unlocked phone could save "Mum" pointing at their own account. So a new payee keeps the time it was saved
+// (sendPayees[].at) and the reply that goes out then ends with "I've saved Mum as someone you can pay. Not you? Reply NOT ME." (hardening
+// B1: whatever PASSKEY_ENABLED is; NOT ME, a rule here (notMeSendTurn) or lock/notMe.ts with the switch on, removes payees younger than
+// PASSKEY_TRUST_MS). With PASSKEY_ENABLED=1 too (security audit 16 Nov), a new name that could pass for a saved one once folded
+// (foldPayeeName), or mixes alphabets in one word, is refused with one line.
 //
 // ONE NAME, MORE THAN ONE ACCOUNT (owner, 17 Nov): "Muhammad Usman" may be saved with a Chase, a Monzo and a Santander account. Payees are
 // one per name AND account, so a new account under a saved name sits beside the old ones:
@@ -51,7 +55,7 @@ import { banksOf } from '../bank/banks';
 import { bankNamedIn, payeeBank } from '../bank/payeeBank';
 import { COUNTRIES, timeZoneFor } from '../bank/countries';
 import { toLocalIsoDay } from '../clock';
-import { SEND_MONEY_PER_DAY_DEFAULT, sendMoneyMaxMinor, sendMoneyOn, sendMoneyPerDay } from '../features';
+import { SEND_MONEY_PER_DAY_DEFAULT, sendMoneyDayMaxMinor, sendMoneyMaxMinor, sendMoneyNewPayeeMaxMinor, sendMoneyOn, sendMoneyPerDay } from '../features';
 import { formatExact, moneyMentions, withCurrency } from '../money';
 import { clearThreadMask, maskInThread } from '../transport/outbox';
 import { deliveryNotSent } from '../transport/templates';
@@ -62,13 +66,16 @@ import { passkeyOn } from '../lock/config';
 import { errorName, maskUserId } from '../log';
 import * as copy from '../copy/sendMoney';
 import * as payeeCopy from '../copy/payee';
-import { NOTICE_NEW_PAYEE, PAYEE_NAME_LOOKALIKE } from '../copy/security';
+import { PAYEE_NAME_LOOKALIKE } from '../copy/security';
+import { isNotMeText, youngPayee } from '../lock/notMe';
 import { detailsLike, nameReply, parsePayee, scrubInbox } from './payeeTurn';
+import { sortCodeProblem } from '../split/rails';
 import { normaliseText, parseBareAmount } from './rules';
+import { guessCategory } from './intents';
 
 type Flow = Extract<NonNullable<UserState['flow']>, { type: 'send_money' }>;
 
-/** At most this many payments a person may set up from the chat in one local day (every one set up counts, whatever came of it). */
+/** At most this many payments a person may set up from the chat in a rolling 24 hours (every one set up counts, whatever came of it). */
 export const SEND_MONEY_PER_DAY = SEND_MONEY_PER_DAY_DEFAULT; // SEND_MONEY_PER_DAY in the environment may change it (features.ts)
 /** A send flow takes the person's next messages for this long; older, it is dropped and the message read as usual. */
 export const SEND_FLOW_MS = 30 * 60 * 1000;
@@ -78,8 +85,9 @@ export const SEND_TRIES = 3;
 export const POLL_MS = 15_000;
 export const POLL_TRIES = 40;
 /**
- * Plaid's INITIATED: the bank accepted the payment. Some UK banks never move past it, and it can still turn into REJECTED, so it is
- * reported as sent once it has been read this many times in a row (about a minute), or when the window ends on it.
+ * Plaid's INITIATED: the bank accepted the payment. Some UK banks never move past it, and it can still turn into REJECTED, so once it has
+ * been read this many times in a row (about a minute), or when the window ends on it, the person is told the bank accepted it and is
+ * sending it (hardening B7, DAT-9: never "Sent").
  */
 export const INITIATED_READS = 4;
 /** How many payment records are kept (the day limit only needs today's). */
@@ -124,6 +132,31 @@ const NOT_A_PERSON = new Set([
   'monzo', 'revolut', 'starling', 'barclays', 'hsbc', 'lloyds', 'natwest', 'santander', 'nationwide', 'halifax', 'chase', 'paypal', 'wise',
   'everyone', 'everybody', 'someone', 'somebody', 'people', 'all', 'both', 'each', 'money', 'cash', 'goal', 'goals', 'please', 'pls',
 ]);
+
+/**
+ * Hardening B6 (UX-12): a short backstop of very common UK shops, brands and services, for a person whose bank feed has not shown them yet.
+ * The main readings are the person's own bank feed and the category guesser (looksLikeAShop). Whole name only, case aside.
+ */
+const COMMON_SHOPS = new Set([
+  'tesco', 'sainsburys', "sainsbury's", 'asda', 'aldi', 'lidl', 'morrisons', 'waitrose', 'ocado', 'iceland', 'boots', 'superdrug', 'argos',
+  'primark', 'ikea', 'currys', 'asos', 'shein', 'ebay', 'netflix', 'spotify', 'disney', 'disney plus', 'youtube', 'deliveroo', 'just eat',
+  'justeat', 'uber eats', 'greggs', 'mcdonalds', "mcdonald's", 'kfc', 'nandos', "nando's", 'starbucks', 'pret', 'subway', 'dominos',
+  "domino's", 'vodafone', 'tfl', 'trainline', 'klarna', 'clearpay', 'google', 'microsoft', 'playstation', 'xbox', 'steam',
+]);
+
+/**
+ * Hardening B6 (UX-12): the name is a shop, brand, bill or spending category, not a person: one the person's own bank feed paid by card or
+ * direct debit (its cleaned name, or the first words of the bank text), a word the category guesser reads as spending ("lunch", "uber",
+ * "gym"), or one of COMMON_SHOPS. A name seen only as a bank transfer (a person) is never one.
+ */
+function looksLikeAShop(state: UserState, name: string): boolean {
+  const n = name.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (COMMON_SHOPS.has(n) || guessCategory(n) !== 'Other') return true;
+  const words = n.split(' ').length;
+  const lead = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}' ]+/gu, ' ').trim().split(/\s+/).slice(0, words).join(' ');
+  return state.txns.some((t) => t.amount < 0 && (t.type === 'card' || t.type === 'direct_debit') && t.cardProven !== false
+    && ((t.counterparty ?? '').trim().toLowerCase().replace(/\s+/g, ' ') === n || lead(t.description) === n));
+}
 
 const titled = (w: string): string => (w === w.toLowerCase() ? w.charAt(0).toUpperCase() + w.slice(1) : w);
 
@@ -189,6 +222,10 @@ interface Payee { name: string; holderName: string; sortCode: string; accountNum
 interface Draft {
   name: string; amountMinor: Pence; reason?: string; payeeId?: string; holderName?: string; sortCode?: string; accountNumber?: string;
   bankName?: string; choices?: string[]; another?: boolean;
+  /** Hardening B2: removing the payee `payeeId` (at 'confirm') or one of `choices` (at 'pick'); never a payment (amountMinor 0). */
+  remove?: boolean;
+  /** Hardening B7 (OPS-11): the request's reference, made at the read-back: one payment per request (SendRecord.requestRef). */
+  ref?: string;
 }
 type Saved = { id: string; payee: Payee };
 
@@ -223,6 +260,9 @@ function findPayees(state: UserState, c: SendMoneyCtx, name: string): Saved[] {
   return savedPayees(state, c).filter((s) => keyOf(s.payee.name) === keyOf(name));
 }
 
+// Hardening B3 (DAT-3): the basic UK sort-code check lives in split/rails.ts (hardening C17: the pay-back details use it too).
+export { sortCodeProblem } from '../split/rails';
+
 const sameAccount = (a: Pick<Payee, 'sortCode' | 'accountNumber'>, b: Pick<Payee, 'sortCode' | 'accountNumber'>): boolean =>
   a.sortCode === b.sortCode && a.accountNumber === b.accountNumber;
 
@@ -233,15 +273,18 @@ const sameAccount = (a: Pick<Payee, 'sortCode' | 'accountNumber'>, b: Pick<Payee
  * PASSKEY_TRUST_MS (lock/notMe.ts); one re-saved under its own id keeps the time it had. PASSKEY_ENABLED unset: the entry is exactly
  * `{ id, sealed }`, as before.
  */
-function keepPayee(state: UserState, c: SendMoneyCtx, payee: Payee, id?: string): void {
+function keepPayee(state: UserState, c: SendMoneyCtx, payee: Payee, id?: string): string {
   const had = id ? (state.sendPayees ?? []).find((e) => e.id === id) : undefined;
   const others = (state.sendPayees ?? []).filter((e) => {
     if (e.id === id) return false;
     const p = open<Payee>(c.deps, c.userId, e.sealed);
     return !(p && keyOf(p.name) === keyOf(payee.name) && sameAccount(p, payee));
   });
-  const at = !passkeyOn() ? undefined : id ? had?.at : c.now.toISOString();
-  state.sendPayees = [...others, { id: id ?? randomUUID(), sealed: seal(c, payee), ...(at ? { at } : {}) }];
+  // Hardening B1 (DAT-1, DAT-7): the time is kept whatever PASSKEY_ENABLED is, so NOT ME (notMeSendTurn) can always remove a new one.
+  const at = id ? had?.at : c.now.toISOString();
+  const kept = id ?? randomUUID();
+  state.sendPayees = [...others, { id: kept, sealed: seal(c, payee), ...(at ? { at } : {}) }];
+  return kept;
 }
 
 // ---------------------------------------------------------------------------
@@ -312,14 +355,25 @@ function canSend(state: UserState, deps: Deps): boolean {
 }
 
 const dayOf = (state: UserState, now: Date) => toLocalIsoDay(now, timeZoneFor(state.profile));
-const sendsToday = (state: UserState, now: Date): number => (state.sends ?? []).filter((s) => s.day === dayOf(state, now)).length;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/**
+ * Hardening B4 (DAT-12): the limits read a rolling 24 hours from each record's own time, never a calendar day in the person's time zone
+ * (which they can move by saying where they live). A record whose time does not read counts (FAIL-SAFE: never a fresh allowance).
+ */
+const inLastDay = (at: string, now: Date): boolean => { const t = Date.parse(at); return !Number.isFinite(t) || now.getTime() - t < DAY_MS; };
+const recentSends = (state: UserState, now: Date): SendRecord[] => (state.sends ?? []).filter((s) => inLastDay(s.at, now));
+/** Hardening B4 (DAT-4): what counts toward the totals: every payment set up in the last 24 hours except one that plainly did not go. */
+const countsToward = (s: SendRecord): boolean => s.status !== 'not_sent';
+/** The status check's window (10 minutes). Hardening B7: a payment left pending past it with no answer gets the honest line. */
+const POLL_WINDOW_MS = POLL_MS * POLL_TRIES;
 
 /**
  * Security audit (send money x security run, 16 Nov): payments past their YES and not yet recorded (the Plaid calls take a moment). They
- * count against the day's limit, so two YESes in flight at once can never set up more than SEND_MONEY_PER_DAY: the record is written only
- * after Plaid answers, and before this a second send confirmed meanwhile read the old count. In this process only, like the status check.
+ * count against the limits (hardening B4: their pounds too), so two YESes in flight at once can never set up more than the limits allow:
+ * the record is written only after Plaid answers, and before this a second send confirmed meanwhile read the old count. In this process
+ * only, like the status check.
  */
-const settingUp = new Map<string, number>();
+const settingUp = new Map<string, { n: number; minor: number; byPayee: Map<string, number> }>();
 
 /** The one line that stops a send before anything is asked, or null when it may go on. */
 function blocked(state: UserState, c: SendMoneyCtx, read: Pick<SendSentence, 'amountMinor' | 'currency'>): string | null {
@@ -330,9 +384,32 @@ function blocked(state: UserState, c: SendMoneyCtx, read: Pick<SendSentence, 'am
   if (read.currency !== 'GBP') return copy.NOT_POUNDS;
   const max = sendMoneyMaxMinor();
   if (read.amountMinor > max) return copy.overMax(pounds(max));
+  const inFlight = settingUp.get(c.userId);
+  const recent = recentSends(state, c.now);
   const perDay = sendMoneyPerDay();
-  if (sendsToday(state, c.now) + (settingUp.get(c.userId) ?? 0) >= perDay) return copy.dailyCap(perDay);
+  if (recent.length + (inFlight?.n ?? 0) >= perDay) return copy.dailyCap(perDay);
+  // Hardening B4 (DAT-4): the total in pounds over the same 24 hours.
+  const dayMax = sendMoneyDayMaxMinor();
+  const used = recent.filter(countsToward).reduce((sum, s) => sum + s.amountMinor, 0) + (inFlight?.minor ?? 0);
+  if (used + read.amountMinor > dayMax) return copy.dayTotalCap(pounds(dayMax), pounds(Math.max(0, dayMax - used)));
   return null;
+}
+
+/**
+ * Hardening B4 (DAT-1, DAT-4): a payee saved under 24 hours ago, or being saved now (no `payeeId`), may be sent at most
+ * SEND_MONEY_NEW_PAYEE_MAX in total in that time, this payment included. Null when it may go on.
+ */
+function newPayeeBlocked(state: UserState, c: SendMoneyCtx, amountMinor: Pence, payeeId?: string): string | null {
+  const max = sendMoneyNewPayeeMaxMinor();
+  if (payeeId) {
+    const entry = (state.sendPayees ?? []).find((e) => e.id === payeeId);
+    if (!entry?.at || !inLastDay(entry.at, c.now)) return null; // older, or saved before times were kept: the usual limits only
+  }
+  const sentTo = payeeId
+    ? recentSends(state, c.now).filter((s) => s.payeeId === payeeId && countsToward(s)).reduce((sum, s) => sum + s.amountMinor, 0)
+      + (settingUp.get(c.userId)?.byPayee.get(payeeId) ?? 0)
+    : 0;
+  return sentTo + amountMinor > max ? copy.newPayeeCap(pounds(max)) : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -343,6 +420,32 @@ function blocked(state: UserState, c: SendMoneyCtx, read: Pick<SendSentence, 'am
 const CANCEL = /^(?:no|n|nope|nah|no thanks|no thank you|cancel|cancel it|cancel that|don'?t|dont|don'?t send it|never ?mind|nevermind|forget it|not now|leave it|stop that)$/;
 /** Only a bare yes sends: no "ok", no "sure", no "yes but…". */
 const YES = /^(?:yes|y|yeah|yea|yep|yup|yes please|yes send it|send it)$/;
+/**
+ * Hardening B5 (UX-7): words that most likely mean yes but are not a plain one. At the read-back they keep it open ONCE and ask for a
+ * plain YES (never read as one: the strict YES above stays the only way to send).
+ */
+const NEAR_YES = /^(?:ok|okay|k|kk|okey|sure|sure thing|go ahead|go on|go for it|confirm|confirmed|do it|yes pls|yes plz|yess+|ok send it|okay send it|ok go|approve|approved|alright|all right|fine|please do|yep go ahead|ye)$/;
+/**
+ * Hardening B5 (UX-6): while a payment is pending (pendingSend), these whole messages (brain/stop.ts plain(): lower case, no apostrophes
+ * or punctuation) get the truth instead of the billing reply or the opt-out. A bare "stop" is NOT here: it stays the carrier opt-out.
+ */
+const PENDING_CANCEL = /^(?:please |pls )?(?:cancel(?: it| that| this| the payment| my payment| payment| the transfer| the send| the money)?|stop it|stop that|stop the payment|stop payment|stop the transfer|dont send(?: it| that| the money)?|do not send(?: it| that)?|dont pay(?: it| them| him| her)?|undo(?: it| that| the payment)?|i changed my mind|ive changed my mind)(?: please| pls| now)?$/;
+
+/**
+ * Hardening B5 (UX-6): the reply to "cancel", "don't send it", "stop it" while a payment is pending and no send question is open (brain/
+ * stop.ts handleOptOut asks this FIRST, before STOP and billing read the text). `plainText` is brain/stop.ts plain(raw). Null: not ours.
+ * Never for a stopped person or one answering "Reply DELETE to confirm" (their "cancel" keeps their data).
+ */
+export function pendingCancelReply(state: UserState, plainText: string, now: Date): string | null {
+  if (!sendMoneyOn() || state.profile.stopped || state.flags.deleteAskedAt || state.flow?.type === 'send_money') return null;
+  if (!PENDING_CANCEL.test(plainText) || !pendingSend(state, now)) return null;
+  return copy.PENDING_NOTHING_MOVES;
+}
+/**
+ * Hardening B2 (DAT-2): "remove Jay", "forget Jay", "delete payee Jay", "remove Jay from my payees" (normaliseText). Group 1: the payee
+ * word ("delete payee Jay"); group 2: the name; group 3: "from my payees". Without a payee word it is taken only for a saved name.
+ */
+const REMOVE_PAYEE = /^(?:please |can you |could you )?(?:remove|forget|delete)( (?:the )?payee)? (\p{L}[\p{L}'-]*(?: \p{L}[\p{L}'-]*){0,2}?)( (?:from|off) (?:my|the) (?:saved )?(?:payees|payee list|people (?:i can pay|to pay))| as (?:a )?payee)?(?: please| pls)?$/u;
 /** "my payees", "list all the current payees I have", "who can I pay" (normaliseText: lower case, no '?'). */
 const LIST_PAYEES = /^(?:(?:can you |could you |please )?(?:show|list|see|view|give|tell)(?: me)?(?: all)?(?: of)? )?(?:all )?(?:my |the )?(?:saved |current )?(?:payees|people (?:i can pay|to pay|i pay|i(?:'ve| have) saved))(?: i have| i've got| ive got| saved| please| pls)*$|^(?:who|what) (?:are my payees|can i (?:pay|send money to))$/;
 
@@ -365,19 +468,64 @@ export async function sendMoneyTurn(state: UserState, raw: string, c: SendMoneyC
   }
   // "my payees": answered whatever flow is open, which stays as it was (so "Which Muhammad Usman?" can still be answered after it).
   if (LIST_PAYEES.test(normaliseText(raw))) { await listPayees(state, c); return true; }
+  if (await removeTurn(state, raw, c)) return true;
   if (flow) return flowTurn(state, flow, raw, c);
   const read = readSendSentence(raw);
   if (!read) return false;
+  // Hardening B6 (UX-12): a shop, brand or bill is never a person to pay (unless the person saved someone under exactly that name).
+  if (read.currency === 'GBP' && looksLikeAShop(state, read.name) && !(c.deps.bank?.vault && findPayees(state, c, read.name).length > 0)) {
+    await c.say('reply', copy.notAPerson(read.name, pounds(read.amountMinor)));
+    return true;
+  }
   const stop = blocked(state, c, read);
   if (stop) { await c.say('reply', stop); return true; }
   const saved = findPayees(state, c, read.name);
   // Security audit (16 Nov, PASSKEY_ENABLED=1): a new name that could pass for a saved payee is refused before any detail is asked.
   if (saved.length === 0 && passkeyOn() && lookalikeName(state, c, read.name)) { await c.say('reply', PAYEE_NAME_LOOKALIKE); return true; }
+  // Hardening B4: someone new over the new-payee cap is refused before any detail is asked.
+  const newStop = saved.length === 0 ? newPayeeBlocked(state, c, read.amountMinor) : null;
+  if (newStop) { await c.say('reply', newStop); return true; }
   const draft: Draft = { name: read.name, amountMinor: read.amountMinor, ...(read.reason ? { reason: read.reason } : {}) };
   if (saved.length === 1) return readBack(state, { ...draft, payeeId: saved[0].id }, shownOf(saved[0].payee), c, { otherAccount: true });
   if (saved.length > 1) return askWhich(state, draft, saved, c);
   state.flow = { type: 'send_money', awaiting: 'details', sealed: seal(c, draft), at: c.now.toISOString() };
   await c.say('question', copy.askDetails(draft.name));
+  return true;
+}
+
+/** A payment handed to the bank and not yet final (a link may be out, waiting for the person's approval). */
+export function pendingSend(state: UserState, now: Date): boolean {
+  return (state.sends ?? []).some((s) => s.status === 'pending' && now.getTime() - Date.parse(s.at) < PENDING_MS);
+}
+/** Past this a record still 'pending' is not read as waiting for the person (the status check gives up long before). */
+const PENDING_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Hardening B1 (DAT-1, DAT-7): NOT ME as a rule, whatever PASSKEY_ENABLED is (router.ts: after lockTurn, so with the switch on the passkey
+ * NOT ME of lock/notMe.ts answers first whenever it finds something; this answers when it did not). Never a model. It removes every person
+ * to pay saved in the last PASSKEY_TRUST_MS (the same young-payee test as lock/notMe.ts), drops a send waiting for its YES, and says what it
+ * removed. A payment already handed to the bank is never touched or claimed stopped: only the person's approval at their bank moves it.
+ * With nothing to undo it says so plainly. Signing up: not read (nothing to pay can exist yet).
+ */
+export async function notMeSendTurn(state: UserState, raw: string, c: Omit<SendMoneyCtx, 'sayPayeeDetails'>): Promise<boolean> {
+  if (!raw || c.linking || !isNotMeText(normaliseText(raw))) return false;
+  if (!sendMoneyOn()) { await c.say('reply', copy.NOT_ME_NOTHING_GENERAL); return true; }
+  const flowGone = state.flow?.type === 'send_money';
+  if (flowGone) state.flow = undefined;
+  const young = (state.sendPayees ?? []).filter((p) => youngPayee(p, c.now));
+  const names: string[] = [];
+  for (const e of young) {
+    const p = c.deps.bank?.vault ? open<Payee>(c.deps, c.userId, e.sealed) : null;
+    if (p && typeof p.name === 'string' && !names.some((n) => keyOf(n) === keyOf(p.name))) names.push(p.name);
+  }
+  if (young.length > 0) {
+    state.sendPayees = (state.sendPayees ?? []).filter((p) => !young.includes(p));
+    if (state.sendPayees.length === 0) delete state.sendPayees;
+  }
+  const pending = pendingSend(state, c.now) ? `\n${copy.PENDING_NOTHING_MOVES}` : '';
+  if (young.length > 0) await c.say('reply', copy.notMeRemoved(names) + pending);
+  else if (flowGone) await c.say('reply', copy.NOT_ME_FLOW_ONLY + pending);
+  else await c.say('reply', copy.NOT_ME_NOTHING + pending);
   return true;
 }
 
@@ -398,7 +546,7 @@ async function retry(state: UserState, flow: Flow, c: SendMoneyCtx, line: string
 async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyCtx): Promise<boolean> {
   const t = normaliseText(raw);
   const draft = open<Draft>(c.deps, c.userId, flow.sealed);
-  if (!draft || typeof draft.name !== 'string' || !(draft.amountMinor > 0)) {
+  if (!draft || typeof draft.name !== 'string' || !(draft.amountMinor > 0 || draft.remove)) {
     // FAIL-SAFE: a flow that cannot be read is dropped and the message read as usual; nothing is sent.
     state.flow = undefined;
     return false;
@@ -422,18 +570,25 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
       if (name) scrubInbox(state, raw);
       if (name === 'one_word') return retry(state, flow, c, payeeCopy.FULL_NAME);
       if (!name || !draft.sortCode || !draft.accountNumber) { state.flow = undefined; return false; }
-      return readBack(state, { ...draft, holderName: name }, { holderName: name, accountNumber: draft.accountNumber, bank: payeeBank({ sortCode: draft.sortCode, bankName: draft.bankName }) }, c);
+      return readBack(state, { ...draft, holderName: name }, { holderName: name, accountNumber: draft.accountNumber, sortCode: draft.sortCode, bank: payeeBank({ sortCode: draft.sortCode, bankName: draft.bankName }) }, c);
     }
     case 'confirm':
+      if (draft.remove) return removeAnswer(state, draft, t, c);
       // A saved account read back: details instead of the YES are a different account under the same name (owner, 17 Nov).
       if (draft.payeeId && detailsLike(raw)) return takeDetails(state, flow, anotherAccount(draft), raw, c);
-      // Only a bare yes sends; anything else (no, cancel, "ok", "yes but £10", another question) cancels with one line.
-      if (!YES.test(t)) return cancel(state, c);
+      // Only a bare yes sends. Hardening B5 (UX-7): a near-yes ("ok", "sure") the first time keeps the read-back and asks for a plain YES;
+      // any later answer that is not YES ends it with a line that says nothing was sent. Anything else (no, cancel, "yes but £10", another
+      // question) cancels with one line, as before.
+      if (!YES.test(t)) {
+        if ((flow.attempts ?? 0) > 0) return cancel(state, c, copy.cancelledReadAsNo(pounds(draft.amountMinor), draft.name));
+        if (NEAR_YES.test(t)) return askPlainYes(state, flow, draft, c);
+        return cancel(state, c);
+      }
       state.flow = undefined; // before anything at Plaid: a second YES can never set up a second payment
       return execute(state, draft, c);
     case 'pick': {
-      if (CANCEL.test(t)) return cancel(state, c);
-      if (detailsLike(raw)) return takeDetails(state, flow, anotherAccount(draft), raw, c);
+      if (CANCEL.test(t)) return draft.remove ? cancel(state, c, copy.payeeKept(draft.name)) : cancel(state, c);
+      if (detailsLike(raw)) return draft.remove ? retry(state, flow, c, copy.pickAgain(draft.choices?.length ?? 2)) : takeDetails(state, flow, anotherAccount(draft), raw, c);
       const ids = draft.choices ?? [];
       const saved = savedPayees(state, c);
       const options = ids.map((id) => saved.find((s) => s.id === id));
@@ -443,9 +598,26 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
       if (pick === 'unclear') return retry(state, flow, c, copy.pickAgain(options.length));
       if (!pick) { state.flow = undefined; return false; } // a fresh message, read as usual; nothing was set up
       const { choices: _offered, ...rest } = draft;
+      if (draft.remove) return askRemove(state, { ...rest, payeeId: pick.id }, pick.payee, c);
       return readBack(state, { ...rest, payeeId: pick.id }, shownOf(pick.payee), c);
     }
   }
+}
+
+/** Hardening B5 (UX-7): "To send it I need a plain YES…", the amount and payee stated again; the thread keeps the nickname. */
+async function askPlainYes(state: UserState, flow: Flow, draft: Draft, c: SendMoneyCtx): Promise<boolean> {
+  const saved = draft.payeeId ? (state.sendPayees ?? []).find((e) => e.id === draft.payeeId) : undefined;
+  const fromSaved = saved ? open<Payee>(c.deps, c.userId, saved.sealed) : null;
+  const who = fromSaved?.holderName ?? draft.holderName;
+  const account = fromSaved?.accountNumber ?? draft.accountNumber;
+  if (!who || !account) return cancel(state, c, copy.COULD_NOT); // FAIL-SAFE: nothing readable to read back
+  flow.attempts = 1;
+  flow.at = c.now.toISOString();
+  const amount = pounds(draft.amountMinor);
+  const full = copy.plainYes(amount, who, account.slice(-4));
+  maskInThread(c.userId, full, copy.plainYes(amount, draft.name, account.slice(-4)));
+  try { await c.say('question', full); } finally { clearThreadMask(c.userId); }
+  return true;
 }
 
 /** The same name, amount and reason, for a different account the person is about to type. */
@@ -460,6 +632,7 @@ async function takeDetails(state: UserState, flow: Flow, draft: Draft, raw: stri
   const p = parsePayee(raw, 'GB', 'GBP');
   if ('refused' in p) return retry(state, flow, c, payeeCopy.refused(p.refused === 'link_host' || p.refused === 'link_https' || p.refused === 'link_naira' ? 'unclear' : p.refused, 'GB'));
   if (p.kind !== 'gb_bank') return retry(state, flow, c, copy.notALink(draft.name));
+  if (sortCodeProblem(p.sortCode)) return retry(state, flow, c, copy.badSortCode(p.sortCode));
   const already = findPayees(state, c, draft.name).find((s) => sameAccount(s.payee, p));
   if (already) {
     const { another: _another, ...rest } = draft;
@@ -474,7 +647,7 @@ async function takeDetails(state: UserState, flow: Flow, draft: Draft, raw: stri
     await c.say('question', copy.askHolder(draft.name));
     return true;
   }
-  return readBack(state, next, { holderName: p.accountName, accountNumber: p.accountNumber, bank: payeeBank({ sortCode: p.sortCode, bankName: typedBank }) }, c);
+  return readBack(state, next, { holderName: p.accountName, accountNumber: p.accountNumber, sortCode: p.sortCode, bank: payeeBank({ sortCode: p.sortCode, bankName: typedBank }) }, c);
 }
 
 /** What a read-back shows of a saved account. */
@@ -509,9 +682,55 @@ function pickFrom(t: string, options: Saved[]): Saved | 'unclear' | null {
 async function askWhich(state: UserState, draft: Draft, saved: Saved[], c: SendMoneyCtx): Promise<boolean> {
   state.flow = { type: 'send_money', awaiting: 'pick', sealed: seal(c, { ...draft, choices: saved.map((s) => s.id) }), at: c.now.toISOString() };
   const lines = saved.map((s) => ({ last4: s.payee.accountNumber.slice(-4), bank: payeeBank(s.payee) }));
-  const full = copy.whichAccount(draft.name, lines);
-  maskInThread(c.userId, full, copy.whichAccount(draft.name, lines.map(({ last4 }) => ({ last4 }))));
+  const o = { removing: !!draft.remove };
+  const full = copy.whichAccount(draft.name, lines, o);
+  maskInThread(c.userId, full, copy.whichAccount(draft.name, lines.map(({ last4 }) => ({ last4 })), o));
   try { await c.say('question', full); } finally { clearThreadMask(c.userId); }
+  return true;
+}
+
+/**
+ * Hardening B2 (DAT-2): "remove Jay" and the like. A saved name: one account is asked about at once, several get "Which Jay?" first. No
+ * saved name: with a payee word ("delete payee Jay") one line says so; without one (just "forget Jay") it is not ours and is read as usual.
+ * Nothing at Plaid: the payee's recipient stays there (no removal call exists in bank/plaidPayments.ts), unused.
+ */
+async function removeTurn(state: UserState, raw: string, c: SendMoneyCtx): Promise<boolean> {
+  const m = REMOVE_PAYEE.exec(normaliseText(raw).replace(/[.!]+$/, '').trim());
+  if (!m) return false;
+  const name = m[2].split(' ').map(titled).join(' ');
+  if (name.split(' ').some((w) => NOT_A_PERSON.has(w.toLowerCase()))) return false;
+  const saved = findPayees(state, c, name);
+  if (saved.length === 0) {
+    if (!m[1] && !m[3]) return false;
+    await c.say('reply', copy.noSuchPayee(name));
+    return true;
+  }
+  const draft: Draft = { name: saved[0].payee.name, amountMinor: 0, remove: true };
+  if (saved.length > 1) return askWhich(state, draft, saved, c);
+  return askRemove(state, { ...draft, payeeId: saved[0].id }, saved[0].payee, c);
+}
+
+/** "Remove Jay Smith (account ending 7729) from the people you can pay? Reply YES." The thread keeps the nickname, never the holder's name. */
+async function askRemove(state: UserState, draft: Draft, payee: Payee, c: SendMoneyCtx): Promise<boolean> {
+  state.flow = { type: 'send_money', awaiting: 'confirm', sealed: seal(c, draft), at: c.now.toISOString() };
+  const last4 = payee.accountNumber.slice(-4);
+  const full = copy.removeAsk(payee.holderName, last4, payeeBank(payee));
+  maskInThread(c.userId, full, copy.removeAsk(draft.name, last4));
+  try { await c.say('question', full); } finally { clearThreadMask(c.userId); }
+  return true;
+}
+
+/** The answer to the removal question: a bare YES removes, a no keeps (and says so), anything else is read as usual. */
+async function removeAnswer(state: UserState, draft: Draft, t: string, c: SendMoneyCtx): Promise<boolean> {
+  if (CANCEL.test(t)) return cancel(state, c, copy.payeeKept(draft.name));
+  if (!YES.test(t)) { state.flow = undefined; return false; }
+  state.flow = undefined;
+  const entry = (state.sendPayees ?? []).find((e) => e.id === draft.payeeId);
+  const payee = entry ? open<Payee>(c.deps, c.userId, entry.sealed) : null;
+  if (!entry || !validDetails(payee)) return cancel(state, c, copy.payeeKept(draft.name)); // already gone or unreadable: nothing changed
+  state.sendPayees = (state.sendPayees ?? []).filter((e) => e.id !== entry.id);
+  if (state.sendPayees.length === 0) delete state.sendPayees;
+  await c.say('reply', copy.payeeRemoved(draft.name, payee.accountNumber.slice(-4)));
   return true;
 }
 
@@ -525,16 +744,22 @@ async function listPayees(state: UserState, c: SendMoneyCtx): Promise<void> {
   try { await (c.sayPayeeDetails ?? c.say)('reply', full); } finally { clearThreadMask(c.userId); }
 }
 
-type Shown = { holderName: string; accountNumber: string; bank?: string };
+/** `sortCode`: only for a NEW payee (hardening B3): its read-back shows it and says the name is unchecked. Never in the thread. */
+type Shown = { holderName: string; accountNumber: string; bank?: string; sortCode?: string };
 
 /**
  * The read-back: the holder's name (and the bank, when sure) to the person, the nickname without the bank in the thread (never the
  * holder's name where a model may read it). `otherAccount`: a saved account used without a choice, so the line says how to pay another.
  */
-async function readBack(state: UserState, draft: Draft, shown: Shown, c: SendMoneyCtx, o: { otherAccount?: boolean } = {}): Promise<boolean> {
+async function readBack(state: UserState, read: Draft, shown: Shown, c: SendMoneyCtx, o: { otherAccount?: boolean } = {}): Promise<boolean> {
+  // Hardening B4: a payee saved under 24 hours ago (or a new one) over the new-payee cap is never read back.
+  const capped = newPayeeBlocked(state, c, read.amountMinor, read.payeeId);
+  if (capped) return cancel(state, c, capped);
+  // Hardening B7 (OPS-11): each read-back is one request, with its own reference: a YES to it can set up at most one payment.
+  const draft: Draft = { ...read, ref: reference() };
   state.flow = { type: 'send_money', awaiting: 'confirm', sealed: seal(c, draft), at: c.now.toISOString() };
   const base = { amount: pounds(draft.amountMinor), last4: shown.accountNumber.slice(-4), ...(draft.reason ? { reason: draft.reason } : {}), ...(o.otherAccount ? { otherAccount: true } : {}) };
-  const full = copy.readBack({ ...base, who: shown.holderName, ...(shown.bank ? { bank: shown.bank } : {}) });
+  const full = copy.readBack({ ...base, who: shown.holderName, ...(shown.bank ? { bank: shown.bank } : {}), ...(shown.sortCode ? { sortCode: shown.sortCode } : {}) });
   maskInThread(c.userId, full, copy.readBack({ ...base, who: draft.name }));
   try { await c.say('question', full); } finally { clearThreadMask(c.userId); }
   return true;
@@ -546,12 +771,24 @@ function reference(): string {
   return `STASH${[...randomBytes(8)].map((b) => alphabet[b % alphabet.length]).join('')}`;
 }
 
+/**
+ * Hardening B7: Plaid plainly refused (its own error code, an HTTP 4xx, or our guard before any call), so nothing was made. No answer, a
+ * timeout or a 5xx is NOT a clear refusal: the payment may exist at Plaid.
+ */
+function clearRefusal(err: unknown): boolean {
+  if (!(err instanceof PaymentError)) return false;
+  if (err.code === 'NO_ANSWER' || err.code === 'EMPTY_ANSWER' || /^HTTP_(?:5|408|429)/.test(err.code)) return false;
+  return /^HTTP_4/.test(err.code) || /^[A-Z_]{1,64}(?::[a-z_.]+)?$/.test(err.code);
+}
+
 function logFailure(c: SendMoneyCtx, step: string, err: unknown): void {
   const code = err instanceof PaymentError ? err.code : errorName(err);
   c.deps.log?.(`send money ${maskUserId(c.userId)}: ${step} ${code.slice(0, 64)}`);
 }
 
 async function execute(state: UserState, draft: Draft, c: SendMoneyCtx): Promise<boolean> {
+  // Hardening B7 (OPS-11): this request was already tried (a turn that failed after it put the read-back back): never a second payment.
+  if (draft.ref && (state.sends ?? []).some((s) => s.requestRef === draft.ref)) return cancel(state, c, copy.alreadyTried(pounds(draft.amountMinor), draft.name));
   // Checked again at the yes (another send may have gone through since the read-back).
   const stop = blocked(state, c, { amountMinor: draft.amountMinor, currency: 'GBP' });
   if (stop) return cancel(state, c, stop);
@@ -561,15 +798,24 @@ async function execute(state: UserState, draft: Draft, c: SendMoneyCtx): Promise
   if (!validDetails(payee)) return cancel(state, c, copy.COULD_NOT);
   // Checked again at the YES for a new payee (PASSKEY_ENABLED=1): a lookalike may have been saved since the read-back. Nothing is set up.
   if (!fromSaved && passkeyOn() && lookalikeName(state, c, draft.name, draft.another)) return cancel(state, c, PAYEE_NAME_LOOKALIKE);
+  const capped = newPayeeBlocked(state, c, draft.amountMinor, fromSaved ? draft.payeeId : undefined);
+  if (capped) return cancel(state, c, capped);
 
   // Counted against the day's limit from here until the record is written (or nothing was set up): see settingUp.
-  settingUp.set(c.userId, (settingUp.get(c.userId) ?? 0) + 1);
+  const slot = settingUp.get(c.userId) ?? { n: 0, minor: 0, byPayee: new Map<string, number>() };
+  const payeeKey = fromSaved ? draft.payeeId : undefined;
+  slot.n += 1;
+  slot.minor += draft.amountMinor;
+  if (payeeKey) slot.byPayee.set(payeeKey, (slot.byPayee.get(payeeKey) ?? 0) + draft.amountMinor);
+  settingUp.set(c.userId, slot);
   let reserved = true;
   const unreserve = (): void => {
     if (!reserved) return;
     reserved = false;
-    const n = (settingUp.get(c.userId) ?? 1) - 1;
-    if (n > 0) settingUp.set(c.userId, n); else settingUp.delete(c.userId);
+    slot.n -= 1;
+    slot.minor -= draft.amountMinor;
+    if (payeeKey) { const left = (slot.byPayee.get(payeeKey) ?? 0) - draft.amountMinor; if (left > 0) slot.byPayee.set(payeeKey, left); else slot.byPayee.delete(payeeKey); }
+    if (slot.n <= 0) settingUp.delete(c.userId);
   };
   try {
     return await setUp(state, draft, payee, saved?.id, c, unreserve);
@@ -581,14 +827,15 @@ async function execute(state: UserState, draft: Draft, c: SendMoneyCtx): Promise
 async function setUp(state: UserState, draft: Draft, payee: Payee, savedId: string | undefined, c: SendMoneyCtx, unreserve: () => void): Promise<boolean> {
   const api = createPlaidPayments(plaidConfig(process.env)!, c.deps.payments?.fetch ?? fetch);
   let recipientId = payee.recipientId;
-  // Security audit (16 Nov, PASSKEY_ENABLED=1): a NEW payee saved here is named, as the last line of the reply that goes out next (the
-  // approval link, or "couldn't set up"), never a message of its own. Unset: '' and every reply exactly as before.
+  let payeeId = savedId;
+  // A NEW payee saved here is named, as the last line of the reply that goes out next (the approval link, or "couldn't set up"), never
+  // a message of its own. Hardening B1 (DAT-1, DAT-7): always, whatever PASSKEY_ENABLED is.
   let notice = '';
   try {
     if (!recipientId) {
       recipientId = await api.createRecipient({ name: payee.holderName, sortCode: payee.sortCode, accountNumber: payee.accountNumber });
-      keepPayee(state, c, { ...payee, recipientId }, savedId); // saved only after the YES, and only once Plaid knows them
-      if (!savedId && passkeyOn()) notice = `\n${NOTICE_NEW_PAYEE}`;
+      payeeId = keepPayee(state, c, { ...payee, recipientId }, savedId); // saved only after the YES, and only once Plaid knows them
+      if (!savedId) notice = `\n${copy.newPayeeNotice(draft.name)}`;
     }
   } catch (err) {
     logFailure(c, 'recipient', err);
@@ -600,18 +847,34 @@ async function setUp(state: UserState, draft: Draft, payee: Payee, savedId: stri
     step = 'user';
     const plaidUserId = await api.user({ userId: c.userId, givenName: (state.profile.name ?? '').split(/\s+/)[0] ?? '', familyName: (state.profile.name ?? '').trim().split(/\s+/).slice(1).join(' '), phone: state.profile.phone });
     step = 'payment';
-    const paymentId = await api.createPayment({ recipientId, reference: reference(), amountMinor: draft.amountMinor, plaidUserId });
-    record = { id: randomUUID(), paymentId, amountMinor: draft.amountMinor, day: dayOf(state, c.now), at: c.now.toISOString(), status: 'pending' };
+    // Hardening B7 (OPS-11): Plaid's /payment_initiation/payment/create takes no idempotency key (bank/plaidPayments.ts), so the request
+    // is recorded, under its stable reference, and SAVED before Plaid is asked: whatever happens next (an answer lost on the way back, a
+    // turn that fails and puts the read-back back, a restart), a second create for this request is refused (execute) and the record
+    // counts toward the limits.
+    const requestRef = draft.ref ?? reference();
+    record = { id: randomUUID(), paymentId: '', amountMinor: draft.amountMinor, day: dayOf(state, c.now), at: c.now.toISOString(), status: 'creating', requestRef, ...(payeeId ? { payeeId } : {}) };
     state.sends = [...(state.sends ?? []), record].slice(-SENDS_KEPT);
     unreserve(); // the record counts from here
+    if (c.deps.store.get(c.userId) === state) c.deps.store.put(state);
+    try {
+      record.paymentId = await api.createPayment({ recipientId, reference: requestRef, amountMinor: draft.amountMinor, plaidUserId });
+    } catch (err) {
+      // A clear refusal from Plaid made nothing; no answer (a timeout, a dropped connection, a 5xx) may have made one. Either way no link
+      // was made, so nothing can move: the person is told nothing was sent, and an unsure one stays 'unknown' (counted, never re-tried).
+      record.status = clearRefusal(err) ? 'not_sent' : 'unknown';
+      throw err;
+    }
+    record.status = 'pending';
+    step = 'link';
+    const paymentId = record.paymentId;
     const url = await api.approvalLink({ paymentId, plaidUserId, completionUrl: `${(c.deps.baseUrl ?? 'http://localhost:4400').replace(/\/+$/, '')}/send/back` });
     const amount = pounds(draft.amountMinor);
     const full = copy.approve(amount, draft.name, url) + notice;
     maskInThread(c.userId, full, copy.approve(amount, draft.name, copy.LINK_STAND_IN) + notice);
     try { await c.say('reply', full); } finally { clearThreadMask(c.userId); }
   } catch (err) {
-    logFailure(c, record ? 'link' : step, err);
-    if (record) record.status = 'not_sent'; // never approved: without the link nothing can move
+    logFailure(c, step, err);
+    if (record && step === 'link') record.status = 'not_sent'; // never approved: without the link nothing can move
     return cancel(state, c, copy.COULD_NOT + notice);
   }
   const work = watchPayment(c.deps, c.userId, record.id, record.paymentId, { name: draft.name, amountMinor: draft.amountMinor }, api)
@@ -641,27 +904,51 @@ async function tell(deps: Deps, state: UserState, text: string): Promise<void> {
 /**
  * The background status check: Plaid is asked every POLL_MS, up to POLL_TRIES times, and ONE message goes when it ends. A deleted or
  * stopped person, or a record no longer pending, ends it without a word. A failed read just waits for the next one. It lives in this
- * process only: a restart ends it (the payment itself is untouched, and the person's bank shows what happened).
+ * process only; hardening B7 (DAT-14): after a restart the scheduler's tick picks a still-pending payment up again (sendMoneyTick).
  */
+/** Hardening B7 (DAT-14): the payments a status check in THIS process is watching, so the scheduler's tick leaves them to it. */
+const watching = new Set<string>();
+
+/** The record, while it is still pending. */
+function livePending(deps: Deps, userId: string, sendId: string): { state: UserState; rec: SendRecord } | null {
+  const state = deps.store.get(userId);
+  const rec = state?.sends?.find((s) => s.id === sendId);
+  return state && rec && rec.status === 'pending' ? { state, rec } : null;
+}
+
+/** The one message of a status check: the record is settled (once) and the line told, unless the person is stopped. */
+async function settle(deps: Deps, userId: string, sendId: string, status: SendRecord['status'], text: string): Promise<void> {
+  const now = livePending(deps, userId, sendId);
+  if (!now) return;
+  now.rec.status = status;
+  deps.store.put(now.state);
+  if (now.state.profile.stopped) return; // stopped: nothing is sent
+  await tell(deps, now.state, text);
+}
+
+/** Plaid's answer as the one message (or null: still waiting). INITIATED is "accepted and sending", never "Sent" (hardening B7). */
+function outcomeLine(outcome: Exclude<PaymentOutcome, 'waiting'>, about: { name: string; amountMinor: Pence }): { status: SendRecord['status']; text: string } {
+  if (outcome === 'sent') return { status: 'sent', text: copy.sent(pounds(about.amountMinor), about.name) };
+  if (outcome === 'initiated') return { status: 'initiated', text: copy.accepted(pounds(about.amountMinor), about.name) };
+  return { status: 'not_sent', text: copy.notSent(about.name) };
+}
+
 async function watchPayment(deps: Deps, userId: string, sendId: string, paymentId: string, about: { name: string; amountMinor: Pence }, api: PlaidPayments): Promise<void> {
+  watching.add(sendId);
+  try {
+    await watchLoop(deps, userId, sendId, paymentId, about, api);
+  } finally {
+    watching.delete(sendId);
+  }
+}
+
+async function watchLoop(deps: Deps, userId: string, sendId: string, paymentId: string, about: { name: string; amountMinor: Pence }, api: PlaidPayments): Promise<void> {
   const sleep = deps.payments?.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   let initiated = 0;
-  const live = (): { state: UserState; rec: SendRecord } | null => {
-    const state = deps.store.get(userId);
-    const rec = state?.sends?.find((s) => s.id === sendId);
-    return state && rec && rec.status === 'pending' ? { state, rec } : null;
-  };
-  const finish = async (status: SendRecord['status'], text: string): Promise<void> => {
-    const now = live();
-    if (!now) return;
-    now.rec.status = status;
-    if (now.state.profile.stopped) { deps.store.put(now.state); return; } // stopped: nothing is sent
-    deps.store.put(now.state);
-    await tell(deps, now.state, text);
-  };
+  const finish = (o: { status: SendRecord['status']; text: string }) => settle(deps, userId, sendId, o.status, o.text);
   for (let i = 0; i < POLL_TRIES; i++) {
     await sleep(POLL_MS);
-    const now = live();
+    const now = livePending(deps, userId, sendId);
     if (!now) return;
     if (now.state.profile.stopped) { now.rec.status = 'unknown'; deps.store.put(now.state); return; }
     let outcome: PaymentOutcome;
@@ -671,10 +958,61 @@ async function watchPayment(deps: Deps, userId: string, sendId: string, paymentI
       deps.log?.(`send money ${maskUserId(userId)}: status ${(err instanceof PaymentError ? err.code : errorName(err)).slice(0, 64)}`);
       continue;
     }
-    if (outcome === 'initiated') { initiated += 1; if (initiated < INITIATED_READS) continue; outcome = 'sent'; }
-    if (outcome === 'sent') return finish('sent', copy.sent(pounds(about.amountMinor), about.name));
-    if (outcome === 'not_sent') return finish('not_sent', copy.notSent(about.name));
+    if (outcome === 'initiated') { initiated += 1; if (initiated < INITIATED_READS) continue; }
+    if (outcome !== 'waiting') return finish(outcomeLine(outcome, about));
   }
-  if (initiated > 0) return finish('sent', copy.sent(pounds(about.amountMinor), about.name));
-  return finish('unknown', copy.notSeen(pounds(about.amountMinor), about.name));
+  if (initiated > 0) return finish(outcomeLine('initiated', about));
+  return finish({ status: 'unknown', text: copy.notSeen(pounds(about.amountMinor), about.name) });
+}
+
+/** The name a status message uses for a record: its saved payee's, or a plain stand-in when that payee is gone or unreadable. */
+function payeeNameOf(deps: Deps, state: UserState, rec: SendRecord): string {
+  const e = rec.payeeId && deps.bank?.vault ? (state.sendPayees ?? []).find((p) => p.id === rec.payeeId) : undefined;
+  const p = e ? open<Payee>(deps, state.profile.userId, e.sealed) : null;
+  return p && typeof p.name === 'string' ? p.name : copy.SOMEONE;
+}
+
+/**
+ * Hardening B7 (DAT-14): run from the scheduler's own tick (scheduler.ts tickAll, about once a minute; no timer per payment). A payment
+ * still pending that no check in this process watches (the process restarted, or its check died) is read ONCE per tick: a final answer
+ * settles it with its one message, as the in-process check would; still waiting past the check's window gets the honest "haven't seen it"
+ * line. A request recorded before Plaid was asked and never answered ('creating', no payment id) is never re-tried: past the window it
+ * is 'unknown' (no link was made, so nothing can move), silently. SEND_MONEY_ENABLED unset or Plaid not set up: nothing is read.
+ * FAIL-SAFE: one person's failure never stops the next, and an unsure answer is never "sent" or "nothing was sent".
+ */
+export async function sendMoneyTick(deps: Deps, now: Date = deps.clock.now()): Promise<void> {
+  if (!sendMoneyOn()) return;
+  const cfg = plaidConfig(process.env);
+  if (!cfg) return;
+  let api: PlaidPayments | undefined;
+  for (const { profile } of deps.store.list()) {
+    const userId = profile.userId;
+    try {
+      const state = deps.store.get(userId);
+      const due = (state?.sends ?? []).filter((r) => (r.status === 'pending' || r.status === 'creating') && !watching.has(r.id));
+      for (const rec of due) {
+        const current = deps.store.get(userId);
+        if (!current) break;
+        const age = now.getTime() - Date.parse(rec.at);
+        const late = !Number.isFinite(age) || age > POLL_WINDOW_MS;
+        if (rec.status === 'creating' || !rec.paymentId) {
+          if (late) { rec.status = 'unknown'; deps.store.put(current); }
+          continue;
+        }
+        if (current.profile.stopped) { rec.status = 'unknown'; deps.store.put(current); continue; }
+        const about = { name: payeeNameOf(deps, current, rec), amountMinor: rec.amountMinor };
+        api ??= createPlaidPayments(cfg, deps.payments?.fetch ?? fetch);
+        let outcome: PaymentOutcome = 'waiting';
+        try {
+          outcome = paymentOutcome(await api.paymentStatus(rec.paymentId));
+        } catch (err) {
+          deps.log?.(`send money ${maskUserId(userId)}: status ${(err instanceof PaymentError ? err.code : errorName(err)).slice(0, 64)}`);
+        }
+        if (outcome !== 'waiting') { const o = outcomeLine(outcome, about); await settle(deps, userId, rec.id, o.status, o.text); }
+        else if (late) await settle(deps, userId, rec.id, 'unknown', copy.notSeen(pounds(rec.amountMinor), about.name));
+      }
+    } catch (err) {
+      deps.log?.(`send money tick failed for ${maskUserId(userId)} (${errorName(err)})`);
+    }
+  }
 }

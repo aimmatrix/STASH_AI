@@ -517,17 +517,18 @@ describe('things the user texts', () => {
     const w = await world();
     const sent = await w.run('ask_question');
     expect(sent.map((m) => m.kind)).toEqual(['reply']);
-    expect(sent[0].text).toContain('£60 jacket would leave you *£170*');
+    expect(sent[0].text).toContain('it would leave you *£170*');
   });
 
-  it('ask a question: a model that invents a number is rejected by the guard and logged, the template is used', async () => {
+  // Hardening round 4 (rig R3-T3 PHOTO-12, R3-T1 SPEND-20) changed this: an afford answer is the code's, so the model is never asked and
+  // a made-up figure never reaches the person. (The guard's own log is covered through open questions, router.spec.ts.)
+  it('ask a question: the model is never asked for an afford answer; the engine\'s figures go out', async () => {
     const llm = new FakeLlm({ reply: 'Sure, you will still have £999 spare.' });
     const w = await world({ llm });
     const sent = await w.run('ask_question');
-    expect(llm.replyCalls).toHaveLength(1);
-    expect(sent[0].text).toContain('£60 jacket would leave you *£170*');
-    expect(w.state().guardLog).toHaveLength(1);
-    expect(w.logs.join('\n')).toContain('£999');
+    expect(llm.replyCalls).toHaveLength(0);
+    expect(sent[0].text).toContain('it would leave you *£170*');
+    expect(sent[0].text).not.toContain('£999');
   });
 
   it('pause and resume', async () => {

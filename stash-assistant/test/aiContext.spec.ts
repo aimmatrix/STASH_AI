@@ -206,11 +206,15 @@ describe('what each call carries', () => {
     const w = await world({ llm, settle: true });
     for (let i = 0; i < 6; i++) { recordInbound(w.store, w.clock, w.userId, `note ${i}`, 'simulator'); await w.deps.send(w.userId, 'reply', `ok ${i}`); }
     await w.say('is it normal to spend this much on food?');
+    // Hardening round 4 (rig R3-T3 PHOTO-12): "can I afford" no longer asks a model; its prompt shape is checked on a context built the
+    // way the router built it (scripts/eval-replies.ts affordContext does the same).
     await w.say('can I afford a £20 dinner tonight?');
+    const affordReply = { ctx: buildChatContext(w.store.require(w.userId), refresh(w.store.require(w.userId), w.clock.now()), [], 'afford') };
     await w.say('4.50 somewhere');
     expect(llm.classifyCalls.map((c) => c.text)).toEqual(['is it normal to spend this much on food?', '4.50 somewhere']);
     const [openClassify, logClassify] = llm.classifyCalls;
-    const [openReply, affordReply] = llm.replyCalls;
+    const [openReply] = llm.replyCalls;
+    expect(llm.replyCalls).toHaveLength(1);
     expect(openClassify.ctx.recent.length).toBe(8); // the guard still gets all 8
     const turns = (system: string) => (contextJson(system).recent as unknown[]).length;
     expect(turns(buildClassifySystemPrompt(openClassify.ctx))).toBe(4);

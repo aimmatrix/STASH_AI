@@ -83,11 +83,11 @@ export function saved(shownNow: string, hintLink = false): string {
 /** "no" to the read-back: nothing saved, they can send them again. */
 export const NOT_SAVED_AGAIN = 'OK, not saved. Send them again, or say "not now".';
 /** "not now" / "never mind": the flow closes. */
-export const LEFT_FOR_NOW = 'OK, nothing saved. Say "add my bank details" any time.';
+export const LEFT_FOR_NOW = 'OK, nothing saved. Say "add my pay-back details" any time.';
 /** Too many tries in one go: the flow closes. */
-export const GAVE_UP = 'I\'ll leave it for now. Say "add my bank details" when you\'re ready.';
+export const GAVE_UP = 'I\'ll leave it for now. Say "add my pay-back details" when you\'re ready.';
 /** The split is saved but the question cannot be asked now (the message already asks one, or it was asked before). */
-export const LATER = `${PAYEE_NOT_YET} Say "add my bank details" to put them on.`;
+export const LATER = `${PAYEE_NOT_YET} Say "add my pay-back details" to put them on.`;
 /** NORTH_AMERICA_BANKS_ENABLED: someone banking in Canada or the US. Pay-back details are UK sort codes and Nigerian accounts only. */
 export const NOT_HERE = "I can't add pay-back details for Canadian or US banks yet, so tell people how to pay you back yourself.";
 /** "Use your Monzo account…?" yes, but the sealed details could not be opened. */
@@ -102,7 +102,7 @@ export function allTogether(country: CountryCode): string {
     : 'Send the sort code, account number and the name on the account together in one message.';
 }
 
-export type PayeeRefusal = 'link_host' | 'link_https' | 'link_naira' | 'sort_code' | 'account_number' | 'nuban' | 'name' | 'bank_name' | 'unclear';
+export type PayeeRefusal = 'link_host' | 'link_https' | 'link_naira' | 'sort_code' | 'sort_code_same' | 'account_number' | 'nuban' | 'name' | 'bank_name' | 'unclear';
 
 /** One line for each thing Stash refuses (nothing is saved). */
 export function refused(why: PayeeRefusal, country: CountryCode): string {
@@ -111,6 +111,7 @@ export function refused(why: PayeeRefusal, country: CountryCode): string {
     case 'link_https': return 'A pay link has to start with https, so I haven\'t saved that.';
     case 'link_naira': return NAIRA_LINK;
     case 'sort_code': return "That sort code doesn't look right. It's 6 digits, like 12-34-56.";
+    case 'sort_code_same': return "That sort code isn't a real one: no bank uses one digit six times. Check it and send it again.";
     case 'account_number': return "That account number doesn't look right. It's 8 digits.";
     case 'nuban': return "That account number doesn't look right. It's 10 digits.";
     case 'name': return 'I also need the name on the account. Send them again with the name.';

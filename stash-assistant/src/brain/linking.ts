@@ -30,7 +30,7 @@ import { track } from '../analytics';
 import { revokeLinked, stillThere } from './stop';
 import { bankRequiredRelinkText, reapproving } from './bankRequired';
 import {
-  LINK_TTL_MS, PAY_TOKEN_MIN_LIFE_MS, PAY_TOKEN_TTL_MS, RELINK_MIN_LIFE_MS, RELINK_TTL_MS, cleanToken, newToken, tokenLive, tokenNeedsRenewal,
+  BILLING_TOKEN_TTL_MS, LINK_TTL_MS, PAY_TOKEN_MIN_LIFE_MS, PAY_TOKEN_TTL_MS, RELINK_MIN_LIFE_MS, RELINK_TTL_MS, cleanToken, newToken, tokenLive, tokenNeedsRenewal,
 } from './identity';
 import { amountOf, cleanGoalName, normaliseText, parseRules } from './rules';
 import { homeQuestionFor } from './homeTurn';
@@ -58,11 +58,24 @@ export function payUrl(deps: Deps, state: UserState): string {
 }
 
 /**
- * The link in a billing text that has to outlive Stripe's own short-lived portal link (task 5.2): /billing/<token> opens a fresh portal
- * session when it is tapped (server/linkRoutes.ts). It carries the same token as the pay link, with the same renewal.
+ * The link in a billing text (task 5.2): /billing/<token> opens a fresh Stripe portal session when it is tapped (server/linkRoutes.ts).
+ * Hardening D1 (SRV-1): it has its own token, never the pay token: a new one each time this is called (the older link stops working),
+ * good for BILLING_TOKEN_TTL_MS and used once. After that the page says to text BILLING, which answers with a portal link of its own.
  */
 export function billingUrl(deps: Deps, state: UserState): string {
-  return `${base(deps)}/billing/${liveToken(deps, state)}`;
+  const p = state.profile;
+  p.billingToken = newToken();
+  p.billingTokenAt = deps.clock.now().toISOString();
+  if (deps.store.get(p.userId) === state) deps.store.put(state);
+  return `${base(deps)}/billing/${p.billingToken}`;
+}
+
+/** Hardening D1 (SRV-1): the user whose billing-portal link this is: an exact match on a billing token made in the last BILLING_TOKEN_TTL_MS. */
+export function findByBillingToken(deps: Deps, token: string): UserState | undefined {
+  const t = cleanToken(token);
+  if (!t) return undefined;
+  const now = deps.clock.now();
+  return deps.store.list().find((u) => u.profile.billingToken === t && tokenLive(u.profile.billingTokenAt, BILLING_TOKEN_TTL_MS, now));
 }
 
 function liveToken(deps: Deps, state: UserState): string {
@@ -251,6 +264,14 @@ export async function startBankOnboarding(
 const SKIP = /^(?:skip|no|nope|nah|not really|not right now|not now|nothing|none|no thanks|maybe later|later|not yet|n)$/;
 const YES = /^(?:yes|y|yeah|yep|yup|sure|ok|okay|please|yes please|go on|1)$/;
 const NO = /^(?:no|n|nope|nah|no thanks|no thank you|not now|2)$/;
+/** Hardening C9 (UX-16): the reminders question also takes these as a no. */
+const REMIND_LATER = /^(?:skip|skip it|later|maybe later|not now|not yet|not right now|stop asking|no reminders|none)$/;
+/** Hardening C9 (UX-2): help at the link step. */
+const LINK_HELP_RE = /^(?:help|info|what is this|whats this|what's this|what is stash|how does this work|how does it work|what do i do|what now|menu|\?)$/;
+/** Hardening C9 (UX-2): safety at the link step ("is this safe", "is it secure", "can you take my money"). */
+const LINK_SAFE_RE = /\b(?:safe|secure|security|scam|trust|legit|take my money|move my money|steal|see my password|my password|my login)\b/;
+/** Hardening C9: how long reading the bank may take before the reply says it is slow. */
+export const READING_SLOW_MS = 2 * 60 * 1000;
 
 export interface LinkingHooks {
   say: Say;
@@ -286,21 +307,30 @@ export async function linkingReply(deps: Deps, state: UserState, raw: string, no
         await h.say('link', lc.linkAsk(ob.country ?? 'GB', linkUrl(deps, freshToken(state, now)), false));
         return true;
       }
+      // Hardening C9 (UX-2): help and safety get a straight answer here, not the same nudge every time.
+      if (norm && LINK_HELP_RE.test(norm.replace(/[?!.]+$/, '').trim() || '?')) { await h.say('reply', lc.LINK_HELP); return true; }
+      if (LINK_SAFE_RE.test(norm)) { await h.say('reply', lc.LINK_SAFE); return true; }
       await h.say('reply', lc.linkNudge());
       return true;
     }
-    case 'reading':
-      await h.say('reply', lc.readingNudge());
+    case 'reading': {
+      // Hardening C9 (UX-2): reading that is taking long says so, once it has been READING_SLOW_MS.
+      const since = ob.linkedAt ? now.getTime() - Date.parse(ob.linkedAt) : 0;
+      await h.say('reply', since > READING_SLOW_MS ? lc.READING_SLOW : lc.readingNudge());
       return true;
+    }
     case 'goal': {
       if (SKIP.test(norm)) {
         // No separate "no problem" text: the budget follows at once, and a turn is never more than two messages (test/onboardingTrim.spec.ts).
         await continueAfterGoal(deps, state, now, h.say);
         return true;
       }
+      // Hardening C9 (UX-3): only goal-like text starts a goal ("£400 for a holiday", "a new car", "save for Italy"). A question, help, a
+      // command or a spend is answered as itself (the router), and the goal question is offered again after it (router.ts routeAll).
+      const today = toLocalIsoDay(now, timeZoneFor(state.profile));
+      if (!goalLike(raw, today)) return false;
       ob.step = 'goal_flow';
       // "£400 for a holiday by March" reads as a goal once it starts with "save".
-      const today = toLocalIsoDay(now, timeZoneFor(state.profile));
       let rr = parseRules(raw, { today });
       if (rr.intent.type !== 'set_goal') rr = parseRules(`save ${raw}`, { today });
       if (rr.intent.type === 'set_goal') {
@@ -315,7 +345,7 @@ export async function linkingReply(deps: Deps, state: UserState, raw: string, no
       if (YES.test(norm)) {
         state.flags.subReminders = true;
         await h.say('reply', lc.remindersOn());
-      } else if (NO.test(norm)) {
+      } else if (NO.test(norm) || REMIND_LATER.test(norm.replace(/[.!]+$/, ''))) {
         state.flags.subReminders = false;
         await h.say('reply', lc.remindersOff());
       } else {
@@ -329,11 +359,28 @@ export async function linkingReply(deps: Deps, state: UserState, raw: string, no
   return false;
 }
 
+/**
+ * Hardening C9 (UX-3): text that can be a goal at the sign-up goal question: a goal sentence the rules read, an amount (not a spend), or a
+ * short name (four words at most) that is not a question, a greeting, help or a command.
+ */
+export function goalLike(raw: string, today: IsoDay): boolean {
+  const t = normaliseText(raw).replace(/[.!]+$/, '').trim();
+  if (!t || t.includes('?') || /\b(?:spent|bought|paid)\b/.test(t)) return false;
+  if (/^(?:hi|hiya|hello|hey|thanks|thank you|cheers|ok|okay|yes|yeah|help|menu|info|what|whats|how|why|when|where|who|which|can|could|should|is|are|do|does|did|will|stop|cancel|undo|delete|remove|show|tell|split|send|pay|link|pause|resume)\b/.test(t)) return false;
+  const rr = parseRules(raw, { today });
+  if (rr.intent.type === 'set_goal') return true;
+  if (rr.confidence >= 0.85 && rr.intent.type !== 'unknown' && rr.intent.type !== 'answer' && rr.intent.type !== 'log_spend') return false; // help, status, pause...
+  // ("£400 for a holiday by March" reads as a goal once it starts with "save", as the step always read it.)
+  if (amountOf(raw) !== null) return parseRules(`save ${raw}`, { today }).intent.type === 'set_goal' || rr.intent.type !== 'log_spend';
+  return t.split(' ').length <= 4;
+}
+
 /** "reminders on/off" at any time after linking. */
 export async function reminderToggle(state: UserState, raw: string, say: Say): Promise<boolean> {
   const norm = normaliseText(raw);
   const on = /^(?:(?:sub(?:scription)?s? )?reminders? on|remind me|turn (?:on )?reminders(?: on)?)$/.test(norm);
-  const off = /^(?:(?:sub(?:scription)?s? )?reminders? off|stop reminders|no more reminders|turn (?:off )?reminders(?: off)?)$/.test(norm);
+  // Hardening round 3 (rig T4 LEAVE-T5): "stop the reminders", "turn off my reminders", "no more reminders please" too.
+  const off = /^(?:please )?(?:(?:sub(?:scription)?s? )?reminders? off|(?:stop|cancel|end|disable|turn off|switch off|mute) (?:the |my |all |all the |all my |these |those |your )?(?:sub(?:scription)? )?reminders?(?: off)?|no more (?:sub(?:scription)? )?reminders?|turn (?:the |my )?reminders off|(?:stop|quit) (?:sending|texting) (?:me )?(?:the |my )?reminders?)(?: please| pls| thanks)?$/.test(norm);
   if (!on && !off) return false;
   state.flags.subReminders = on;
   await say('reply', on ? lc.remindersOn() : lc.remindersOff());
@@ -456,7 +503,9 @@ export async function completeLink(deps: Deps, state: UserState, linked: LinkedB
     if (!stillThere(deps, state)) return;
     const snap = refresh(state, now);
     ob.step = 'goal';
-    await say('digest', lc.digest(lc.digestFigures(snap.analysis, snap.today)));
+    // Hardening C9 (UX-4): the week's figure rides on the digest, before the goal question.
+    const weekly = snap.plan.shortfall || snap.plan.budget <= 0 ? undefined : snap.plan.available;
+    await say('digest', lc.digest({ ...lc.digestFigures(snap.analysis, snap.today), ...(weekly !== undefined ? { weekly } : {}) }));
   });
   // Deleted at any point while the bank was being read: nothing is saved back, and the bank is told to let go.
   if (!stillThere(deps, state)) { await revokeLinked(deps, linked, userId); return; }

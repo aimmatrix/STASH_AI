@@ -274,8 +274,17 @@ describe('a cash log made AFTER the bank payment is already in: Stash asks, neve
     expect(state(w).txns.filter(recent(1200))).toHaveLength(2);
   });
 
+  it('hardening C3 (MON-3): a same-day card payment close to the typed amount is asked about; yes counts the bank\'s amount once', async () => {
+    const w = await world([buy('p1', MON, 'PRET', 12.5)]);
+    expect((await say(w, 'I spent £12 on lunch')).map((m) => m.text)).toEqual(['Got it, £12 on lunch. Is the £12.50 Pret payment your £12 lunch?']);
+    expect(state(w).flow?.type).toBe('same_payment');
+    await say(w, 'yes');
+    expect(state(w).txns.filter((t) => t.date === MON && (t.amount === -1200 || t.amount === -1250)).map((t) => t.amount)).toEqual([-1250]);
+  });
+
   it('does not ask when there is nothing to ask about: another amount, outside the window, two candidates, or no bank linked', async () => {
-    const other = await world([buy('p1', MON, 'PRET', 12.5)]);
+    // (Hardening C3 changed this line: £12.50 against a typed £12 is now close enough to ask about; £14 is another amount.)
+    const other = await world([buy('p1', MON, 'PRET', 14)]);
     expect((await say(other, 'I spent £12 on lunch')).map((m) => m.kind)).toEqual(['reply']);
 
     const far = await world([buy('p1', D(-5), 'PRET', 12)]);

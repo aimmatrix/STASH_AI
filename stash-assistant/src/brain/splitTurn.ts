@@ -429,6 +429,12 @@ export function parseSplitFamily(raw: string): SplitSentence | null {
  */
 export const PHOTO_CONTEXT_BACK_MS = 60_000;
 
+/**
+ * Hardening round 5 (rig R4-T5 EDGE-10): a split read-back made from those words (an older receipt or payment) still waiting is replaced
+ * by the photo that follows within this long, so two split questions are never open. The person sends the photo after the first reply.
+ */
+export const PHOTO_REPLACE_MS = 5 * 60_000;
+
 /** The photo wait (and 26.4) is on only when PHOTO_WAIT_ENABLED is exactly '1'. server/inbound.ts reads the same switch. */
 export function photoWaitOn(env: Env = process.env): boolean {
   return env.PHOTO_WAIT_ENABLED === '1';
@@ -449,11 +455,11 @@ export function textBeforePhoto(state: UserState, now: Date, out?: { replaced?: 
   const prev = last && last.text.trim() === '' ? inbox[inbox.length - 2] : undefined;
   if (!prev || !prev.text.trim()) return null;
   const age = now.getTime() - Date.parse(prev.at);
-  if (!(age >= 0 && age <= PHOTO_CONTEXT_BACK_MS)) return null;
+  if (!(age >= 0 && age <= PHOTO_REPLACE_MS)) return null;
   const s = parseSplitWords(prev.text);
   if (s?.kind !== 'new' || s.ref !== 'that' || s.totalMinor !== undefined) return null;
   const ask = state.splitAsk;
-  if (ask && !ask.options && ask.at >= prev.at && now.getTime() - Date.parse(ask.at) <= SPLIT_ASK_MINUTES * 60_000) {
+  if (age <= PHOTO_CONTEXT_BACK_MS && ask && !ask.options && ask.at >= prev.at && now.getTime() - Date.parse(ask.at) <= SPLIT_ASK_MINUTES * 60_000) {
     state.splitAsk = undefined;
     return prev.text;
   }

@@ -193,7 +193,11 @@ describe('26.3 the wait', () => {
     await run;
     expect(w.replies()).toEqual([ADD_ASK]);
     w.later(30_000);
-    await w.text('split this with Jay');
+    // Hardening round 4 (rig R3-T3 PHOTO-10) changed this: with the receipt's question waiting, the split text is now held for a photo
+    // too; with none, it is answered when the hold ends, as before.
+    const held = w.text('split this with Jay');
+    w.timers.advance(PHOTO_TEXT_WAIT_MS);
+    await held;
     expect(w.replies()).toEqual([ADD_ASK, LATE_SPLIT]);
   });
 
@@ -423,6 +427,24 @@ describe('run 10 follow-up: words first, the photo a few seconds later (live iMe
     expect(w.s().inbox.slice(-1).map((m) => m.text)).toEqual(['split this with Jay']);
   });
 
+  it('hardening round 3 (rig T5 EDGE-10): a set-up question left asked does not stop the hold: ONE reply, the new photo split', async () => {
+    flags();
+    const w = await world();
+    const st = w.s();
+    st.questions[0].status = 'asked';
+    st.questions[0].askedAt = w.clock.now().toISOString();
+    w.store.put(st);
+    await w.text('spent £4 on coffee');
+    const before = w.replies().length;
+    const held = w.text('split this with Jay');
+    await settle();
+    expect(w.replies()).toHaveLength(before);
+    w.timers.advance(3000);
+    await w.photo();
+    await held;
+    expect(w.replies().slice(before)).toEqual([CAPTION_SPLIT]);
+  });
+
   it('the same with a photo that reads as neither a receipt nor a bank screen: ONE reply (the photo line, then the split question; "this" is the photo, not the coffee, live check 16 Nov)', async () => {
     flags();
     const w = await world(OTHER);
@@ -581,7 +603,8 @@ describe('26.4 words first, photo second', () => {
     expect(first[0].text).toMatch(/^Split £18/);
     w.later(10_000);
     // Open item A4 (harder case): the reply first lets go of the payment the words alone were read back as.
-    expect((await w.photoNow()).map((m) => m.text)).toEqual([`Not the £18 Nandos, then. ${CAPTION_SPLIT}`]);
+    // (Round 5, rig R4-T5 EDGE-10: the one line is now "Using the photo you just sent instead.")
+    expect((await w.photoNow()).map((m) => m.text)).toEqual([`Using the photo you just sent instead. ${CAPTION_SPLIT}`]);
     expect(w.s().splits ?? []).toHaveLength(0);
   });
 

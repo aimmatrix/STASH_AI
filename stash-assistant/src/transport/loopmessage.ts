@@ -17,7 +17,7 @@
 //    UNVERIFIED: this scheme is assumed, not confirmed against LoopMessage's current docs.
 import { timingSafeEqual } from 'node:crypto';
 import { normalisePhone } from '../store/store';
-import { SEND_TIMEOUT_MS, isTimeout, withSendTimeout } from './timeout';
+import { SEND_TIMEOUT_MS, isTimeout, neverReached, withSendTimeout } from './timeout';
 import type { SendResult } from './twilio';
 import { parseAllowList, type AllowList } from './trust';
 import type { InboundMedia } from '../types';
@@ -89,7 +89,9 @@ export async function sendIMessage(
   } catch (err) {
     const timedOut = isTimeout(err);
     const message = timedOut ? `timed out after ${SEND_TIMEOUT_MS / 1000} seconds` : err instanceof Error ? err.message : 'unknown error';
-    return { ok: false, error: scrub(`Could not reach LoopMessage: ${message}`), code: timedOut ? 'timed out' : 'no answer' };
+    const r: SendResult = { ok: false, error: scrub(`Could not reach LoopMessage: ${message}`), code: timedOut ? 'timed out' : 'no answer' };
+    if (!timedOut && neverReached(err)) r.retryable = true; // only a send that never reached LoopMessage (PR #333 review); a 5xx, reset or timeout may have gone
+    return r;
   }
 }
 

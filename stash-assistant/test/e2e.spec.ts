@@ -104,13 +104,14 @@ describe.each(PERSONA_LIST.map((p) => [p.id, p] as const))('scripted week: %s', 
     expect(acks.every((m) => /Your week (is now|stays) \*£[\d,]+\*/.test(m.text))).toBe(true);
   });
 
-  it('the guard turns a made-up number into the engine\'s own answer, and says so in the log', async () => {
+  // Hardening round 4 (rig R3-T3 PHOTO-12, R3-T1 SPEND-20) changed this: the week's one question is a "can I afford", which the code now
+  // answers itself, so a model that would invent a number is never asked and nothing reaches the guard's log.
+  it('a model that would make up a number is never asked the week\'s afford question: the engine\'s own answer, nothing logged', async () => {
     const lines: string[] = [];
     const inventor = new FakeLlm({ reply: 'Yes, go for it: you will still have £12,345 left this week.' });
-    const withModel = await runWeek(id, { askLlm: inventor, log: (l) => lines.push(l) });
-    expect(inventor.replyCalls).toHaveLength(1);
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain('£12,345');
+    const withModel = await runWeek(id, { askLlm: inventor, log: (l) => { if (!l.startsWith('model call:')) lines.push(l); } });
+    expect(inventor.replyCalls).toHaveLength(0);
+    expect(lines).toHaveLength(0);
     expect(withModel.messages.map((m) => m.text)).toEqual(run.messages.map((m) => m.text)); // same chat as with no model
     expect(withModel.messages.some((m) => m.text.includes('12,345'))).toBe(false);
   });

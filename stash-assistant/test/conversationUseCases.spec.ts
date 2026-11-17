@@ -63,13 +63,17 @@ describe('use-case conversations: amounts', () => {
 });
 
 describe('worded answers with a model', () => {
-  it('affordable price reaches the model with the thread', async () => {
+  // Hardening round 4 (rig R3-T3 PHOTO-12, R3-T1 SPEND-20) changed this: an affordable price gets the code's answer with its figures; the
+  // model is never asked whether it fits.
+  it('affordable price gets the code\'s answer with its figures, never the model\'s', async () => {
     const llm = new FakeLlm({ reply: 'That fits this week.' });
     const w = await world(llm); const q = 'Can I go to Brighton this weekend?';
     await start(w, q, 'How much is it?');
+    const calls = llm.replyCalls.length;
     const out = await w.say("it's £5"); observed('affordable price', out);
-    expect(out.map(m => m.text).join(' ')).toContain('That fits this week.');
-    expect(llm.replyCalls.at(-1)!.ctx.recent.map(t => t.text)).toEqual(expect.arrayContaining([q, 'How much is it?', "it's £5"]));
+    expect(out.map(m => m.text).join(' ')).not.toContain('That fits this week.');
+    expect(out.map(m => m.text).join(' ')).toMatch(/£5 .*for the rest of the week/);
+    expect(llm.replyCalls).toHaveLength(calls);
   });
 
   for (const reply of ['not sure yet', 'with my mates', 'next month', 'yeah', 'no', 'why?']) it(reply, async () => {

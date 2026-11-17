@@ -2,7 +2,8 @@
 import type { MediaRefusal } from './fetch';
 
 /** A file Stash cannot read (HEIC, a video, a voice note, a PDF): what it CAN read. */
-export const MEDIA_TYPES_LINE = "I can read photos of receipts and banking app screens (JPEG, PNG or WebP). I can't open videos, voice notes, PDFs or HEIC photos yet.";
+// Hardening C11 (UX-11): the line now gives a way forward (a screenshot, or the words typed).
+export const MEDIA_TYPES_LINE = "I can't open that kind of file. Try a screenshot of it, or type what it says.";
 /** A photo over the size cap. */
 export const MEDIA_TOO_BIG_LINE = 'That photo is too big for me to open. Could you send a smaller one?';
 /** A photo that could not be fetched (a host off the list, a redirect, a timeout, the provider said no). */

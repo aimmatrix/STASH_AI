@@ -29,7 +29,7 @@ export function knowledgeNoted(finds: KnowledgeFind[]): string {
 
 /** "forget my bank details" with none saved, or any forget that named something Stash keeps. */
 export function knowledgeForgotten(o: { removed: number; namedPayee: boolean; payeeRemoved: boolean }): string {
-  if (o.namedPayee && o.payeeRemoved && o.removed === 0) return `Done, I've removed your bank details.`;
+  if (o.namedPayee && o.payeeRemoved && o.removed === 0) return `Done, I've removed your pay-back details.`;
   return o.removed > 0 || o.payeeRemoved ? `Done, forgotten.` : `I don't have that saved.`;
 }
 

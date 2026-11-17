@@ -19,7 +19,8 @@ import { handleInbound } from '../src/brain/router';
 import { FakeLlm, createLlm } from '../src/brain/llm';
 import { guardReply } from '../src/brain/guard';
 import { CLASSIFY_PROMPT, buildClassifySystemPrompt, buildReplySystemPrompt } from '../src/brain/prompt';
-import { formatMoney } from '../src/money';
+import { floorToPound, formatExact, formatMoney } from '../src/money';
+import { buildChatContext, refresh } from '../src/brain/context';
 import { formatDayMonth } from '../src/clock';
 import { PERSONA_LIST } from '../src/fixtures/personas';
 import type { ChatContext, Deps, Goal, LlmClient, UserState } from '../src/types';
@@ -55,8 +56,31 @@ async function personaState(personaId: string, withGoal: boolean): Promise<UserS
   return structuredClone(state);
 }
 
+/**
+ * Hardening round 4 (rig R3-T3 PHOTO-12): the router no longer asks a model about "can I afford" (the code answers, with its figures).
+ * The 'afford' prompt shape is still measured here, built as the router built it before: the text in the thread, the purchase's
+ * figures tagged with what they are.
+ */
+function affordContext(state: UserState): ChatContext {
+  const store = createStore();
+  store.put(structuredClone(state));
+  const clock = createClock(EVAL_START);
+  recordInbound(store, clock, state.profile.userId, EVAL_TEXTS.afford, 'simulator');
+  const st = store.require(state.profile.userId);
+  const snap = refresh(st, clock.now());
+  const amount = 2000; // the £20 dinner
+  const remaining = snap.day.remainingWeek;
+  const left = remaining - amount;
+  const days = snap.day.daysLeftIncludingToday;
+  const perDay = left > 0 && days > 1 ? floorToPound(Math.floor(left / days)) : 0;
+  const tagged = (p: number, word: string) => [formatMoney(p), formatExact(p)].map((f) => `${f} ${word}`);
+  const extra = [...tagged(amount, 'fits'), ...tagged(Math.abs(left), left >= 0 ? 'left' : 'over'), ...tagged(perDay, 'left'), ...tagged(Math.max(0, remaining), 'left')];
+  return buildChatContext(st, snap, extra, 'afford');
+}
+
 /** Runs one text through the real router with a recording model that answers nothing, and returns the context it was asked with. */
 async function contextFor(state: UserState, kind: EvalKind): Promise<ChatContext> {
+  if (kind === 'afford') return affordContext(state);
   const store = createStore();
   store.put(structuredClone(state));
   const clock = createClock(EVAL_START);

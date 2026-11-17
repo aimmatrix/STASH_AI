@@ -16,7 +16,7 @@ import { demoChoices, providerForCountry } from '../bank';
 import { describeFailure, LinkError } from '../bank/types';
 import { COUNTRIES, countryFor, timeZoneFor } from '../bank/countries';
 import { errorName } from '../log';
-import { bankByRelinkToken, completeLink, failLink, findByAddToken, findByLinkToken, findByPayToken, findByRelinkToken } from '../brain/linking';
+import { bankByRelinkToken, completeLink, failLink, findByAddToken, findByBillingToken, findByLinkToken, findByPayToken, findByRelinkToken } from '../brain/linking';
 import { MAX_BANKS, banksOf, multiBankOn } from '../bank/banks';
 import { cleanToken, newToken } from '../brain/identity';
 import { completeRelink, landBank } from '../bank/sync';
@@ -37,6 +37,7 @@ import { featureOn } from '../features';
 import { registerVerifyRoutes } from './verifyRoutes';
 import { linkPageHeaders } from './pageHeaders';
 import { securityCounters } from './securityCounters';
+import { sendDeadLink } from './deadLink';
 import { passkeyOn, tempDomainProblem } from '../lock/config';
 import { passkeysOf } from '../lock/passkey';
 import { FROM_BANK_LINK, FROM_KEY } from '../lock/strength';
@@ -114,7 +115,8 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     o.onBackground?.(safe);
   };
   const backUrl = (token: string) => `${o.baseUrl}/link/${token}/back`;
-  const expired = (reply: FastifyReply) => page(reply, 404, 'Link expired', '<h1>This link has expired</h1><p>Go back to the chat and reply LINK for a new one.</p>');
+  // Hardening D2 (live probe 8.1): every dead token on /link, /pay and /billing answers the one shared page (server/deadLink.ts).
+  const expired = (reply: FastifyReply) => sendDeadLink(reply, o.baseUrl);
 
   // Security S4.2 (PASSKEY_ENABLED=1 only; unset, protect() is '' and every page is byte-identical to before): right after the bank
   // step succeeds, one button to add Face ID and a small "Not now". No chat message ever asks for it. Shown only to someone with no
@@ -198,7 +200,9 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     const token = bank.relinkToken!;
     const meta = bank.relinkMeta;
     const provider = providers[bank.provider];
-    bank.relinkToken = newToken();
+    const claimedAt = bank.relinkTokenAt;
+    const claimedAs = newToken();
+    bank.relinkToken = claimedAs;
     bank.relinkTokenAt = deps.clock.now().toISOString();
     bank.relinkMeta = undefined;
     deps.store.put(state);
@@ -224,8 +228,15 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     } catch (err) {
       const reason = err instanceof LinkError ? err.message : 'Something went wrong on our side.';
       log(`relink finish failed, ${describeFailure(provider.id, err)}`);
-      const again = multiBankOn() ? bank.relinkToken : deps.store.get(state.profile.userId)?.bank?.relinkToken;
-      return page(reply, 200, "Didn't link", `<h1>That didn't link</h1><p>${esc(reason)}</p>${again ? `<a class="btn" href="/link/${esc(again)}">Try again</a>` : ''}`);
+      // Hardening D2 (SRV-10): the bank gave no good answer for this link, so the claim is undone: the link the person was texted works
+      // again (a caller with no bank code cannot burn it), and no new token is ever shown to the caller.
+      if (bank.relinkToken === claimedAs && stillThere(deps, state)) {
+        bank.relinkToken = token;
+        bank.relinkTokenAt = claimedAt;
+        bank.relinkMeta = meta;
+        deps.store.put(state);
+      }
+      return page(reply, 200, "Didn't link", `<h1>That didn't link</h1><p>${esc(reason)}</p><p>Open the link Stash texted you to try again.</p>`);
     }
   }
 
@@ -273,6 +284,8 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     } catch (err) {
       const reason = err instanceof LinkError ? err.message : 'Something went wrong on our side.';
       log(`add bank finish failed, ${describeFailure(provider.id, err)}`);
+      // Hardening D2 (SRV-10): no good answer from the bank, so the claim is undone and the same link works again (unless a newer one was made).
+      if (!state.addBank && stillThere(deps, state)) { state.addBank = add; deps.store.put(state); }
       return page(reply, 200, "Didn't link", `<h1>That didn't link</h1><p>${esc(reason)}</p><p>Reply "add a bank" in the chat for a new link.</p>`);
     }
   }
@@ -386,7 +399,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     const state = live ?? (returning ? findByPayToken(deps, req.params.token, { anyAge: true }) : undefined);
     if (!state) {
       securityCounters().deadToken(req.ip); // S5.4: a count, never the token or address
-      return page(reply, 404, 'Not found', "<h1>We couldn't find that</h1><p>Use the link Stash texted you. If it has expired, text Stash and I'll send you a new one.</p>");
+      return expired(reply);
     }
     // Access follows the subscription (billing/subscription.ts): someone whose paid period is over can start again here.
     const access = accessOf(state.profile, deps.clock.now(), env);
@@ -416,7 +429,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
         }
       } catch (err) { log(`stripe pay check failed: ${errorName(err)}${stripeWhy(err)}`); }
     }
-    if (!live) return page(reply, 404, 'Not found', "<h1>This link has expired</h1><p>Text Stash and I'll send you a new one.</p>");
+    if (!live) return expired(reply);
 
     // The one price for this person's country. None (a country with no price at all): no price on the page, no checkout.
     const price = priceForUser(state.profile, env);
@@ -455,11 +468,16 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
   const billing = payments;
   app.get('/billing/back', { onRequest: limited }, async (_req, reply) => page(reply, 200, 'Done', '<h1>All done</h1><p>Head back to your chat with Stash.</p>'));
   app.get<{ Params: { token: string } }>('/billing/:token', { onRequest: limited }, async (req, reply) => {
-    const state = findByPayToken(deps, req.params.token);
+    // Hardening D1 (SRV-1): only a billing token opens the portal (never the pay token), and only once: it is removed before Stripe is
+    // asked, so a forwarded or copied link is dead after the first tap and after BILLING_TOKEN_TTL_MS.
+    const state = findByBillingToken(deps, req.params.token);
     if (!state) {
       securityCounters().deadToken(req.ip); // S5.4: a count, never the token or address
-      return page(reply, 404, 'Not found', "<h1>This link has expired</h1><p>Text BILLING to Stash and I'll send you a new one.</p>");
+      return expired(reply);
     }
+    delete state.profile.billingToken;
+    delete state.profile.billingTokenAt;
+    deps.store.put(state);
     const customerId = state.profile.subscription?.customerId;
     if (!customerId) return page(reply, 404, 'Nothing to manage', "<h1>There's nothing to manage yet</h1><p>You haven't subscribed to Stash.</p>");
     if (!billing) return page(reply, 503, 'Billing', "<h1>Billing isn't switched on in this test build</h1>");
@@ -467,7 +485,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
       return reply.redirect(await billing.portalUrl(customerId), 303);
     } catch (err) {
       log(`stripe portal failed: ${errorName(err)}${stripeWhy(err)}`);
-      return page(reply, 502, 'Try again', `<h1>That didn't open</h1><p>Try again in a minute.</p><a class="btn" href="/billing/${esc(req.params.token)}">Try again</a>`);
+      return page(reply, 502, 'Try again', "<h1>That didn't open</h1><p>Text BILLING to Stash and I'll send you a new link.</p>");
     }
   });
 

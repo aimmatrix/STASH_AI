@@ -4,6 +4,7 @@
 // stop() clears the timer and waits for a tick in flight, so closing the server never cuts a send.
 import type { TickOptions } from './scheduler';
 import { tickAll } from './scheduler';
+import { countOp, maxOp } from '../opsCounters';
 import type { Deps, OutboundMessage } from '../types';
 
 export const TICK_INTERVAL_MS = 60_000;
@@ -20,6 +21,11 @@ export interface TickerOptions {
   onError?: (err: unknown) => void;
   /** Wall-clock milliseconds, for "when did the last tick finish" (the health route). Default Date.now. */
   wallNow?: () => number;
+  /**
+   * Hardening D5 (OPS-4): housekeeping run after each tick (the daily backup), with the tick's time. A throw is passed to onError and never
+   * stops the ticker.
+   */
+  afterTick?: (at: Date) => void | Promise<void>;
 }
 
 export interface Ticker {
@@ -49,12 +55,21 @@ export function createTicker(o: TickerOptions): Ticker {
     if (running) return Promise.resolve(null);
     running = true;
     current = (async () => {
+      let at: Date | null = null;
+      const started = wall();
       try {
-        return await tickAll(o.deps, o.now ? o.now() : o.deps.clock.now(), o.opts);
+        at = o.now ? o.now() : o.deps.clock.now();
+        return await tickAll(o.deps, at, o.opts);
       } catch (err) {
         o.onError?.(err);
         return [];
       } finally {
+        // Hardening D7 (OPS-9): ticks and how long they took.
+        const ms = wall() - started;
+        countOp('ticks');
+        countOp('tickMsTotal', ms);
+        maxOp('tickMsMax', ms);
+        if (o.afterTick && at) { try { await o.afterTick(at); } catch (err) { o.onError?.(err); } }
         running = false;
         lastFinished = wall();
       }

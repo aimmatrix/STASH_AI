@@ -67,15 +67,35 @@ export function planKept(): string {
  *  - `spare`: said for everything else only (it is held in that target, never shown as part of its limit); the caller passes only
  *    what is really free this week (brain/planTurn.ts spareThisWeek), and nothing when that is 0.
  */
-export function categoryStatus(i: { category: PlanCategory; asked?: string; spent: Pence; limit: Pence; spare?: Pence }): string {
+export function categoryStatus(i: {
+  category: PlanCategory; asked?: string; spent: Pence; limit: Pence; spare?: Pence;
+  /** Hardening round 5 (rig R4-T3, food figure): this is a part week (joined mid-week); the target in a full week, said beside it. */
+  fullWeek?: Pence;
+}): string {
   const spareLine = i.spare && i.spare > 0 ? ` Your week also has ${money(i.spare)} spare.` : '';
   const name = i.asked ?? i.category;
   if (i.limit <= 0) return `${name} has no target of its own: ${money(i.spent)} so far this week.${spareLine}`;
   const lead = i.asked ? `${i.asked} is part of ${inLine(i.category)}` : `${i.category}`;
-  const of = `${money(i.spent)} of ${money(i.limit)} this week`;
-  if (i.spent < i.limit) return `${lead}: ${of}, ${money(i.limit - i.spent)} left.${spareLine}`;
-  if (i.spent === i.limit) return `${lead}: ${of}, all of it used.${spareLine}`;
-  return `${lead}: ${of}, ${money(i.spent - i.limit)} over. No stress.${spareLine}`;
+  const part = i.fullWeek !== undefined && i.fullWeek > i.limit;
+  const of = `${money(i.spent)} of ${money(i.limit)} this week${part ? ` (a part week), ${money(i.fullWeek!)} in a full week` : ''}`;
+  // (A part week: the figure is a sentence of its own, so the "left" that follows is not read as the full week's.)
+  const sep = part ? '. ' : ', ';
+  const cap = (x: string) => (part ? x.charAt(0).toUpperCase() + x.slice(1) : x);
+  if (i.spent < i.limit) return `${lead}: ${of}${sep}${part ? `${money(i.limit - i.spent)} left this week` : `${money(i.limit - i.spent)} left`}.${spareLine}`;
+  if (i.spent === i.limit) return `${lead}: ${of}${sep}${cap('all of it used')}.${spareLine}`;
+  return `${lead}: ${of}${sep}${money(i.spent - i.limit)} over. No stress.${spareLine}`;
+}
+
+/**
+ * Hardening round 4 (rig R3-T3 PLAN-3): "how's food" with no budget by category. This week so far; then, when there was any, the same
+ * days last week.
+ */
+export function categoryWeekNoPlan(i: { category: PlanCategory; spent: Pence; lastWeek?: Pence }): string {
+  const lead = `${money(i.spent)} on ${i.category.toLowerCase()} so far this week.`;
+  if (i.lastWeek === undefined) return lead;
+  const diff = i.spent - i.lastWeek;
+  const vs = diff === 0 ? `The same as these days last week.` : `That's ${money(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than these days last week (${money(i.lastWeek)}).`;
+  return `${lead}\n${vs}`;
 }
 
 /** Undo of a saved plan. */
@@ -233,4 +253,16 @@ export function autoOff(): string {
 /** "you can change my budget". */
 export function autoOn(): string {
   return 'Okay, I\'ll make small changes to your budget by category myself and tell you each time. Say "stop changing my budget" to stop.';
+}
+
+/** Hardening round 3 (rig T3 BANK-4): "remove the gym budget" and there is no gym budget. Says what there is, and one next step. */
+export function noSuchBudget(asked: string, budgets: readonly string[], plans: boolean): string {
+  if (budgets.length > 0) return `There's no ${asked} budget. Your budgets are ${budgets.map((b) => b.toLowerCase()).join(', ')}. Text "how's ${budgets[0].toLowerCase()}" to see one.`;
+  if (plans) return `There's no ${asked} budget. Text "build my budget from my spending" to make budgets.`;
+  return `There's no ${asked} budget. I keep one amount for your week: text "how am I doing" to see it.`;
+}
+
+/** Hardening round 3: "remove the food budget" when there is one. One budget cannot be taken out on its own yet; nothing changes. */
+export function budgetCannotRemove(category: string): string {
+  return `I can't remove just the ${category.toLowerCase()} budget yet, so it stays. Text "how's ${category.toLowerCase()}" to see it.`;
 }

@@ -86,11 +86,16 @@ describe('log helpers', () => {
     expect(maskPhone(undefined)).toBe('•••');
     expect(maskPhone('12')).toBe('•••');
   });
-  it('maskUserId masks ids built from a phone number, and keeps a random id readable', () => {
+  // Hardening round 2: was "keeps a random id readable" (a random id was printed in full); every id is now masked the same way.
+  it('maskUserId masks every id the same way: ids built from a phone number keep 3 digits, a random id its last 4 characters', () => {
     expect(maskUserId(M.legacyId)).toBe('u_•••345');
     expect(maskUserId('u_+447700912345')).toBe('u_•••345');
-    expect(maskUserId('u_Qm3x0pR2s9wYkLmN4oP8aA')).toBe('u_Qm3x0pR2s9wYkLmN4oP8aA');
-    expect(maskUserId('u1')).toBe('u1');
+    expect(maskUserId('u_Qm3x0pR2s9wYkLmN4oP8aA')).toBe('u_•••P8aA');
+    expect(maskUserId('u_Qm3x0pR2s9wYkLmN4oP8aA')).not.toContain('Qm3x0pR2');
+    expect(maskUserId('u_Zz9x0pR2s9wYkLmN4oP8aB')).not.toBe(maskUserId('u_Qm3x0pR2s9wYkLmN4oP8aA')); // two accounts still tell apart
+    expect(maskUserId('u1')).toBe('•••u1');
+    // and a raw id written into a line is masked by the sink's last line of defence
+    expect(redactLine('2026-11-09T09:00:00.000Z u_Qm3x0pR2s9wYkLmN4oP8aA number not in context')).toBe('2026-11-09T09:00:00.000Z u_•••P8aA number not in context');
     expect(maskUserId('someone@example.test')).toBe('•••'); // anything odd is masked
     expect(maskUserId(undefined)).toBe('•••');
   });
@@ -114,7 +119,8 @@ describe('log helpers', () => {
     expect(leaks(out)).toEqual([]);
     expect(out).toContain('+44•••345');
     expect(out).toContain('/link/[token]');
-    expect(redactLine('2026-11-09T09:00:00.000Z u_Qm3x0pR2s9wYkLmN4oP8aA 3 txns £12.50')).toBe('2026-11-09T09:00:00.000Z u_Qm3x0pR2s9wYkLmN4oP8aA 3 txns £12.50');
+    // Hardening round 2: was kept in full; a random id is now masked like every other id.
+    expect(redactLine('2026-11-09T09:00:00.000Z u_Qm3x0pR2s9wYkLmN4oP8aA 3 txns £12.50')).toBe('2026-11-09T09:00:00.000Z u_•••P8aA 3 txns £12.50');
   });
   it('safeText redacts, flattens and caps an authored message', () => {
     expect(safeText(`TrueLayer answered 401\nfor ${M.phoneE164}`)).toBe('TrueLayer answered 401 for +44•••345');
@@ -458,7 +464,8 @@ describe('no marker reaches a log: a bank sync that fails', () => {
     expect(text).toContain('bank sync');
     expect(text).toMatch(/sync failed/);
     expect(leaks(text)).toEqual([]);
-    expect(text).toContain(w.userId); // a random user id stays readable
+    expect(text).toContain(maskUserId(w.userId)); // hardening round 2: was the id in full; now masked, still the same in every line
+    expect(text).not.toContain(w.userId);
   });
 
   it('a user id built from a phone number is masked in the sync line', async () => {
@@ -507,14 +514,14 @@ describe('no marker reaches a log: the guard rejects a model reply', () => {
     const deps: Deps = { store, clock, llm, send: createRecordingSender(store, clock), log: c.rawLog, guardLog: c.guardLog };
     const { userId } = await onboardUser(deps, { name: 'Sam', phone: M.phoneE164, personaId: 'sam', consent: true });
     store.put(((s) => { s.onboarding = undefined; for (const q of s.questions) q.status = 'answered'; return s; })(store.require(userId)));
-    const out = await handleInbound(deps, { userId, text: `can I afford a £60 jacket this week? ${M.body}`, channel: 'simulator' });
+    const out = await handleInbound(deps, { userId, text: `is it normal to want a takeaway tonight? ${M.body}`, channel: 'simulator' }); // (hardening round 4: an afford answer no longer calls a model, so an open question reaches it)
     return { c, out, store, userId };
   }
 
   it('a live server writes a safe line and keeps the reply text nowhere', async () => {
     const { c, out } = await ask(false);
     expect(out[0].text).not.toContain(M.reply); // the user got the engine's own answer
-    expect(c.out.join('\n')).toMatch(/guard rejected a reply for u_[A-Za-z0-9_-]+: /);
+    expect(c.out.join('\n')).toMatch(/guard rejected a reply for u_•••[A-Za-z0-9_-]{4}: /); // hardening round 2: the id is masked
     expect(c.file).toEqual([]);
     expect(leaks(c.all())).toEqual([]);
     expect(c.all()).not.toContain('9,999');
@@ -531,10 +538,11 @@ describe('no marker reaches a log: the guard rejects a model reply', () => {
     const store = createStore();
     const clock = createClock(NOW.toISOString());
     const lines: string[] = [];
-    const deps: Deps = { store, clock, llm: new FakeLlm({ reply: 'Sure, you will still have £999 spare.' }), send: createRecordingSender(store, clock), log: (l) => lines.push(l) };
+    // D7 (OPS-9): each model call also writes one 'model call:' line; this test is about the guard's line.
+    const deps: Deps = { store, clock, llm: new FakeLlm({ reply: 'Sure, you will still have £999 spare.' }), send: createRecordingSender(store, clock), log: (l) => { if (!l.startsWith('model call:')) lines.push(l); } };
     const { userId } = await onboardUser(deps, { name: 'Sam', phone: '+447700900123', personaId: 'sam', consent: true });
     store.put(((s) => { s.onboarding = undefined; for (const q of s.questions) q.status = 'answered'; return s; })(store.require(userId)));
-    await handleInbound(deps, { userId, text: 'can I afford a £60 jacket this week?', channel: 'simulator' });
+    await handleInbound(deps, { userId, text: 'is it normal to want a takeaway tonight?', channel: 'simulator' }); // (hardening round 4: an afford answer no longer calls a model, so an open question reaches it)
     expect(lines).toHaveLength(1);
     expect(lines[0]).toBe(`2026-11-09T09:00:00.000Z ${userId} number not in context: £999 :: Sure, you will still have £999 spare.`);
   });

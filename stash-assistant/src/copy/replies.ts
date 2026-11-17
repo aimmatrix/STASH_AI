@@ -3,7 +3,7 @@
 import type { DayState, Goal, IncomeStream, IsoDay, Obligation, Pence, Question, WeekPlan } from '../types';
 import { floorToPound, formatExact } from '../money';
 import { formatDayMonth } from '../clock';
-import { bold, billAmount, displayName, dueWhen, exampleMoney, money, optionLines, singleQuestionMark } from './format';
+import { bold, billAmount, displayName, dueWhen, exampleMoney, money, moneyLeft, optionLines, singleQuestionMark } from './format';
 
 const NEXT_WEEK = 'Next week starts fresh on Monday.';
 
@@ -17,15 +17,15 @@ export function todayLine(d: DayState): string {
   }
   if (d.overToday) {
     return `You've spent ${money(d.spentToday)} today, ${money(d.spentToday - d.allowanceToday)} over today's ${money(d.allowanceToday)}. `
-      + `You've got ${bold(`${money(d.remainingWeek)} for the rest of the week`)}.`;
+      + `You've got ${bold(`${moneyLeft(d.remainingWeek)} for the rest of the week`)}.`;
   }
   const left = d.allowanceToday - d.spentToday;
   const head = d.spentToday === 0
-    ? bold(`${money(left)} to spend today.`)
-    : bold(`${money(left)} left to spend today.`);
+    ? bold(`${moneyLeft(left)} to spend today.`)
+    : bold(`${moneyLeft(left)} left to spend today.`);
   if (d.daysLeftIncludingToday <= 1) return `${head} It's the last day of your week.`;
-  if (d.allowanceToday <= 0) return `${head} ${money(d.remainingWeek)} left this week, so a light day helps.`;
-  return `${head} ${money(d.remainingWeek)} left this week.`;
+  if (d.allowanceToday <= 0) return `${head} ${moneyLeft(d.remainingWeek)} left this week, so a light day helps.`;
+  return `${head} ${moneyLeft(d.remainingWeek)} left this week.`;
 }
 
 /** 'what can I spend today' */
@@ -38,7 +38,11 @@ export function weekStatus(i: { day: DayState; plan: WeekPlan }): string {
   const d = i.day;
   const spent = d.spentBeforeToday + d.spentToday;
   const budget = i.plan.available;
-  const head = bold(`${money(spent)} of ${money(budget)} spent`);
+  // Hardening C2 (live 8.2: "of £630" beside goal proposals saying "your week goes from £1,360"): in the week they joined, the status
+  // counts only the days since they joined, and now says so, so it never reads as a second weekly amount.
+  const head = bold(`${money(spent)} of ${money(budget)} spent`) + (i.plan.prorated ? ' since you joined' : '');
+  // Hardening C2 (MON-10): a £0 week with nothing spent is explained, never "you've used all of this week's amount".
+  if (budget <= 0 && spent === 0) return `Your week is ${money(0)} for now: your bills come to more than I can see coming in. Text "why" to see how I worked it out.`;
   if (d.remainingWeek < 0) {
     return `${head} this week. That's ${money(-d.remainingWeek)} over, no stress. ${NEXT_WEEK}`;
   }
@@ -46,8 +50,8 @@ export function weekStatus(i: { day: DayState; plan: WeekPlan }): string {
     return `${head} this week. That's all of this week's amount. ${NEXT_WEEK}`;
   }
   const perDay = floorToPound(Math.floor(d.remainingWeek / Math.max(1, d.daysLeftIncludingToday)));
-  if (perDay <= 0) return `${head} this week. ${money(d.remainingWeek)} left.`;
-  return `${head} this week. ${money(d.remainingWeek)} left, about ${money(perDay)} a day.`;
+  if (perDay <= 0) return `${head} this week. ${moneyLeft(d.remainingWeek)} left.`;
+  return `${head} this week. ${moneyLeft(d.remainingWeek)} left, about ${money(perDay)} a day.`;
 }
 
 /** 'what's coming out' */
@@ -82,7 +86,7 @@ export function spendFigure(i: { day: DayState; tomorrow: { amount: Pence; days:
     }
     return over;
   }
-  return `${money(Math.max(0, d.allowanceToday - d.spentToday))} left for today.`;
+  return `${moneyLeft(Math.max(0, d.allowanceToday - d.spentToday))} left for today.`;
 }
 
 /** After 'I spent £8 on a haircut'. */
@@ -114,9 +118,10 @@ export function goalsList(i: { goals: Goal[] }): string {
  * The one question each missing goal piece needs. With `known`, it first says back
  * what was understood ("£500 for Italy, got it."), so the user can see they were heard.
  */
-export function goalAsk(field: 'name' | 'target' | 'date', known: { name?: string; target?: number } = {}): string {
+export function goalAsk(field: 'name' | 'target' | 'date', known: { name?: string; target?: number; /** a date said before the amount */ by?: IsoDay } = {}): string {
+  const by = known.by ? ` by ${formatDayMonth(known.by)}` : '';
   const heard = known.name && known.target ? `${money(known.target)} for ${known.name}`
-    : known.target ? money(known.target) : known.name ?? '';
+    : known.target ? money(known.target) : known.name ? `${known.name}${by}` : '';
   const lead = heard ? `${heard}, got it. ` : '';
   if (field === 'name') return `${lead}What's it for?`;
   if (field === 'target') return `${lead}How much do you want to save?`;
@@ -147,6 +152,11 @@ export function optedOut(): string {
   return "You're opted out. I won't message you again. Text START to turn me back on.";
 }
 
+/** Hardening C10 (UX-8): added to the STOP confirmation when the person had split links still working. */
+export function stopSplitLinksLine(): string {
+  return "Your split links have stopped working too, and START won't bring them back.";
+}
+
 /** After START: one line, nothing missed is replayed. */
 export function optedBackIn(): string {
   return "You're back on. I'll text you again from now.";
@@ -159,7 +169,12 @@ export function stoppedHelp(): string {
 
 /** "Delete my data" asked: the one confirmation. A paying person is told first that billing is separate. */
 export function deleteAsk(i: { paid: boolean }): string {
-  return `This deletes everything Stash knows about you and can't be undone.${i.paid ? ' Billing continues until you cancel it: text BILLING.' : ''} Reply DELETE to confirm.`;
+  return `This deletes everything Stash knows about you and can't be undone.${i.paid ? ' Billing continues until you cancel it: text BILLING.' : ''} Reply DELETE within 10 minutes to confirm.`;
+}
+
+/** Hardening C7 (UX-15): a bare DELETE after the 10 minutes ran out, or after another text ended the request. Nothing was deleted. */
+export function deleteTimedOut(): string {
+  return 'That request timed out. Say "delete my data" to start again.';
 }
 
 /** The last message a deleted person is ever sent. `bank` says what happened at the bank when they had one linked. */
@@ -181,7 +196,8 @@ export function pausedNotice(): string {
 }
 
 /** No '?' anywhere: the quoted examples are plain phrases. */
-export function help(): string {
+/** `extra`: hardening C10 (UX-9), one example line for each switched-on feature (brain/router.ts helpExtras), before the Sunday line. */
+export function help(extra: string[] = []): string {
   return [
     "Here's what you can text me:",
     '"what can I spend today" for today\'s amount',
@@ -191,6 +207,7 @@ export function help(): string {
     `"I spent ${exampleMoney('lunch')} on lunch" to log cash`,
     `"save ${exampleMoney('goal')} for a holiday by March" to start a goal`,
     '"daily on" for a morning text, or "pause" to stop messages',
+    ...extra,
     'I send a recap of your week every Sunday.',
   ].join('\n');
 }
@@ -226,7 +243,23 @@ export function smalltalk(i: { name: string }): string {
 
 /** Exactly one '?'. */
 export function didYouMean(i: { options: { key: string; label: string }[] }): string {
-  return `Did you mean one of these?\n${i.options.map((o) => `${o.key} ${o.label}`).join('\n')}`;
+  // Hardening C10 (UX-10): the last line is always a way out.
+  return `Did you mean one of these?\n${i.options.map((o) => `${o.key} ${o.label}`).join('\n')}\n${i.options.length + 1} Neither`;
+}
+
+/** Hardening C10 (UX-10): "Neither" to the menu above. */
+export function neitherPicked(): string {
+  return 'OK. Tell me what you were after in your own words, or text help.';
+}
+
+/** Hardening C10 (UX-10): a message of emoji only, when no tapback answered it. */
+export function emojiOnly(): string {
+  return 'Got it. Text help to see what I can do.';
+}
+
+/** Hardening C10 (UX-10): a short rude message. One kind line, nothing else. */
+export function rudeReply(): string {
+  return 'Sorry I got that wrong. Tell me what you were after, or text help.';
 }
 
 /** Second try at a question, in simpler words. */

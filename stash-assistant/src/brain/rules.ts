@@ -176,6 +176,36 @@ function nextOccurrence(month: number, dayOfMonth: number, today: IsoDay, year?:
   return tryYear(ty + 1);
 }
 
+const GOAL_WEEKDAYS: Record<string, number> = { monday: 1, mon: 1, tuesday: 2, tue: 2, tues: 2, wednesday: 3, wed: 3, thursday: 4, thu: 4, thur: 4, thurs: 4, friday: 5, fri: 5, saturday: 6, sat: 6, sunday: 7, sun: 7 };
+
+/**
+ * Hardening C14 (live 8.3 "save £5000 for a car by tomorrow"): near dates a goal question can be answered with. Only whole phrases a
+ * person uses for a deadline; anything else stays undefined (the question is asked again, as before).
+ */
+function nearDate(t: string, today: IsoDay): IsoDay | undefined {
+  const [y, mo, d] = parts(today);
+  let m: RegExpMatchArray | null;
+  if (/(?:^|\b(?:by|before|until|till|for|on)\s+)tomorrow\b/.test(t)) return addDays(today, 1);
+  if (/\b(?:in a fortnight|in two weeks' time|a fortnight)\b/.test(t)) return addDays(today, 14);
+  if (/(?:^|\b(?:by|before|until|till|for|in|from)\s+)next week\b/.test(t)) return addDays(today, 7);
+  if (/(?:^|\b(?:by|before|until|till|for|in|from)\s+)next month\b/.test(t)) return addMonthsTo(today, 1);
+  if (/\bend of (?:the |this )?month\b|\bmonth end\b/.test(t)) return iso(y, mo, daysInMonth(y, mo));
+  if ((m = t.match(/(?:^|\b(?:by|before|until|till|for|on)\s+)(?:this\s+|next\s+)?(monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\b/))) {
+    const wd = GOAL_WEEKDAYS[m[1]];
+    const now = new Date(`${today}T12:00:00Z`).getUTCDay() || 7;
+    return addDays(today, ((wd - now + 7) % 7) || 7); // the next one strictly after today
+  }
+  if ((m = t.match(/(?:^|\b(?:by|before|until|till|for|on)\s+)the\s+(\d{1,2})(?:st|nd|rd|th)\b/))) {
+    const day = Number(m[1]);
+    if (day < 1 || day > 31) return undefined;
+    if (day > d && day <= daysInMonth(y, mo)) return iso(y, mo, day);
+    const next = addMonthsTo(iso(y, mo, 1), 1);
+    const [ny, nm] = parts(next);
+    return day <= daysInMonth(ny, nm) ? iso(ny, nm, day) : undefined;
+  }
+  return undefined;
+}
+
 /**
  * A goal date from words. 'by March' = before March starts (the 1st of the next March after today);
  * '14 March' = that day; 'christmas' = 25 Dec; 'in 3 months' = today + 3 months; 'summer' = 1 Jun;
@@ -209,6 +239,8 @@ export function parseTargetDate(raw: string, today: IsoDay): IsoDay | undefined 
     const month = MONTHS[m[1]];
     if (m[2]) result = iso(Number(m[2]), month, 1);
     else result = nextOccurrence(month, 1, today);
+  } else {
+    result = nearDate(t, today); // hardening C14: "by tomorrow", "by Friday", "by the 31st", "next month", "in a fortnight"
   }
   return result && result > today ? result : undefined;
 }
@@ -293,10 +325,24 @@ export function parseGoalPhrase(raw: string, today: IsoDay, original: string = r
 
 const ADVICE_RE = /\b(invest\w*|crypto\w*|bitcoin|btc|ethereum|loans?|credit cards?|mortgages?|pensions?|tax(?:es)?|isas?|stocks?|shares|etfs?|trading|forex|savings accounts?|interest rates?|remortgag\w*)\b/;
 
+/**
+ * Hardening A7 (LLM-7): a money-product question asked as advice ("should i pay off my overdraft or build savings first?", "is gold a good
+ * buy right now", "which bank is best", "should i buy a house"). Both a framing word (should I, is it worth, a good buy, best,
+ * recommend) and a product or debt word are needed, so "what's my overdraft" and "which card did I use most" are still questions about
+ * their own money, answered as before.
+ */
+const ADVICE_TOPIC = /\b(?:overdraft|overdrawn|debts?|gold|silver|propert(?:y|ies)|houses?|home|flat|mortgages?|deposit|insurance|annuit\w*|premium bonds|savings|bank|banks|card|cards|account|accounts|car finance|finance|bnpl|klarna|clearpay|loans?|credit|pensions?|isas?|stocks?|shares|crypto\w*|bitcoin|invest\w*|pay (?:it |this |that |them |my |the )?(?:\w+ )?off|clear (?:it|my|the)|overpay\w*|remortgag\w*|switch(?:ing)? (?:bank|banks|account|energy|provider))\b/;
+const ADVICE_FRAME = /\b(?:should i|shall i|should we|do i need to|would you|do you think|what would you|is it (?:better|worth|wise|smart|a good idea|a bad idea|a good time)|good idea|bad idea|best|worth (?:it|buying|getting)|good (?:buy|investment|time|deal|move)|bad (?:buy|investment|time)|recommend\w*|advise|advice)\b/;
+
+export function isAdviceAsk(raw: string): boolean {
+  const t = normaliseText(raw);
+  return ADVICE_FRAME.test(t) && ADVICE_TOPIC.test(t);
+}
+
 /** True when the text asks about investing, borrowing, tax and the like. Council tax and student loan bills are not advice. */
 export function isAdviceRequest(raw: string): boolean {
   const t = normaliseText(raw).replace(/\bcouncil tax\b/g, ' ').replace(/\bstudent loan\b/g, ' ');
-  return ADVICE_RE.test(t);
+  return ADVICE_RE.test(t) || isAdviceAsk(raw);
 }
 
 // "is £12 ok for lunch?", "would £40 be too much?": asking, never logging (task 4.1).
@@ -310,7 +356,7 @@ const DETAIL_ITEM_WORDS = new Set([
   'no', 'sort', 'code', 'sortcode', 'nuban', 'iban', 'bank', 'details', 'detail', 'is', 'and', 'pin', 'long',
 ]);
 /** A card or bank detail named in the message: "card ends 4821", "card ending in 4821", "sort code", "account number", "NUBAN". */
-const DETAIL_PHRASE = /(?:card (?:ends?|ending|number|no)|sort ?code|account (?:number|no)|acc(?:ount)? no|nuban|iban|bank details)/;
+const DETAIL_PHRASE = /\b(?:card (?:ends?|ending|number|no)|sort ?code|account (?:number|no)|acc(?:ount)? no|nuban|iban|bank details)\b/;
 
 /**
  * Run 7 tester (cosmetic): an afford "item" that is only card or account words ("my card ends"), or any item in a message naming a
@@ -326,6 +372,23 @@ export type Topic =
   | { kind: 'advice' }
   | { kind: 'afford'; amount: Pence; label?: string }
   | { kind: 'open' };
+
+/**
+ * Hardening round 5 (rig R4-T1 SPEND-21): "trip to dubai in   weeks" came back from "a £1000 trip to Dubai in 3 weeks" (the figure taken
+ * out, the time words left). A time phrase at the end ("in 3 weeks", "next month", "by March") and doubled spaces are taken off, and the
+ * words keep the capitals they were typed with ("trip to Dubai"). Undefined when nothing is left.
+ */
+function affordLabelAsTyped(label: string, raw: string): string | undefined {
+  const cut = label
+    .replace(/\s+(?:in|within|over|for|by|before|after)\s+(?:\S+\s+){0,2}(?:days?|weeks?|wks?|months?|years?|fortnight)\s*$/, '')
+    .replace(/\s+(?:in|within|for)\s*$/, '')
+    .replace(/\s+(?:next|this)\s+(?:week|month|year|weekend)\s*$/, '')
+    .replace(/\s{2,}/g, ' ').trim();
+  if (!cut || LABEL_STOP.has(cut)) return undefined;
+  const words = cut.split(' ').map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const typed = String(raw ?? '').match(new RegExp(`\\b${words.join('\\s+')}\\b`, 'i'))?.[0];
+  return typed ? typed.replace(/\s+/g, ' ') : cut;
+}
 
 /** What a low-confidence message is really about, so the router never needs the LLM to guess. */
 export function detectTopic(raw: string): Topic | null {
@@ -346,6 +409,7 @@ export function detectTopic(raw: string): Topic | null {
       if (b && !LABEL_STOP.has(b[1].trim())) label = b[1].trim();
     }
     if (label && detailsNotItem(t, label)) label = undefined;
+    if (label) label = affordLabelAsTyped(label, raw);
     return { kind: 'afford', amount, ...(label ? { label } : {}) };
   }
   if (isOpenQuestion(raw)) return { kind: 'open' };
@@ -373,6 +437,41 @@ function res(intent: Intent, confidence: number, alternatives?: Intent[], specif
 }
 
 /** An amount that is not a spend: unknown, so nothing acts on it, with the reason for the reply. */
+/** Hardening C15: a wish or a plan, said BEFORE the amount ("I want a new phone, around £600", "thinking of buying a bike for £300"). */
+const WISH = /\b(?:i want|i wanna|want a|want an|want to (?:buy|get)|i'?d like|i would like|thinking (?:of|about)|might (?:get|buy|grab)|may (?:get|buy)|planning (?:to|on)|plan to (?:buy|get)|considering|tempted to|hoping to (?:buy|get)|looking (?:at|to) (?:buy|get)|wish(?:ing)? i could)\b/;
+const PAST_SPEND = /\b(?:spent|bought|paid|ordered|grabbed|treated myself|got|had)\b/;
+/** Hardening C15: money the speaker sent to someone ("I sent Jay £20 for dinner", "transferred £20 to Jay", "gave Jay 20"). */
+const SENT_TO = /^(?:i |i've |ive |just |i just )?(?:sent|transferred|gave|lent|bank transferred|paypal(?:l?ed)?|venmo(?:ed)?)\b(?!.*\b(?:savings?|isa|pot|goal|account|my (?:other|own))\b)/;
+/** Hardening C17: "Jay paid 10": a person paying (back), never the speaker's spend. Only a capitalised one-word name, the whole text. */
+const SOMEONE_PAID = /^([A-Z][a-z'-]{1,20}) (?:paid|sent|gave|transferred|repaid)(?: me)?(?: back)? [£₦$€]?\d[\d,]*(?:\.\d{1,2})?(?:p| quid| pounds?)?$/;
+/** Hardening C17: "got £10 from Jay" as the whole text. */
+const GOT_FROM_PERSON = /^got [£₦$€]?\d[\d,]*(?:\.\d{1,2})?(?:p| quid| pounds?)? (?:back )?from [a-z][a-z'-]{1,20}$/;
+/** Day-to-day things that are bought, so "Uber paid £20" or "Lunch paid £12" is never a person. */
+const NOT_A_PERSON = /^(?:lunch|breakfast|dinner|tea|coffee|petrol|fuel|rent|uber|bolt|taxi|card|tesco|asda|aldi|lidl|amazon|netflix|spotify|it|that|this|he|she|they|we|mum|dad)$/i;
+
+/** Hardening C17: "Jay paid 10" (no "me" or "back"): the name and the amount, for the router's question. */
+export function someonePaid(raw: string): { name: string; amount: Pence } | null {
+  const m = SOMEONE_PAID.exec(String(raw ?? '').trim().replace(/[.!]+$/, ''));
+  if (!m || NOT_A_PERSON.test(m[1]) || /\b(?:me|back)\b/i.test(m[0])) return null;
+  const t = normaliseText(raw);
+  const amount = amountOf(t) ?? parseBareAmount(t.replace(/^.*\s/, ''));
+  return amount === null ? null : { name: m[1], amount };
+}
+
+/** Hardening C15 / C17: the not-spend reading of words alone (null: read as before; 'unsure': ask). `raw` keeps the capitals. */
+function notSpendWords(t: string, raw: string): NotSpendKind | 'unsure' | null {
+  // (Saving and goal words are the goal reader's: "I want to save £500 for Italy" starts a goal, below.)
+  if (/\b(?:save|saving|savings|goal|pot|fund|put aside|set aside|put away|stash away|need|needs)\b/.test(t)) return null;
+  const at = t.search(/[£₦$€]?\d/);
+  const wish = WISH.exec(t);
+  if (wish && at >= 0 && wish.index < at && !PAST_SPEND.test(t)) return 'plan';
+  if (SENT_TO.test(t)) return 'owed';
+  if (GOT_FROM_PERSON.test(t)) return 'money_in';
+  const paid = SOMEONE_PAID.exec(String(raw ?? '').trim().replace(/[.!]+$/, ''));
+  if (paid && !NOT_A_PERSON.test(paid[1])) return /\b(?:me|back)\b/.test(t) ? 'money_in' : 'unsure';
+  return null;
+}
+
 function notSpendRes(kind: NotSpendKind, amount?: Pence): Res {
   return { intent: { type: 'unknown' }, confidence: 0.3, source: 'rules', notSpend: { kind, ...(amount !== undefined ? { amount } : {}) } };
 }
@@ -385,7 +484,7 @@ const GREETING_RE = /^(?:hi|hello|hey|hiya|yo|hey there|hi there|hello there|goo
 /** "hi", "good morning", "hey stash": the whole text is a greeting (already normalised). */
 export function isGreeting(normalised: string): boolean { return GREETING_RE.test(normalised); }
 const THANKS_RE = /^(?:thanks|thank you|thx|ta|cheers|ta very much|many thanks|brilliant|great|perfect|nice|cool|lovely|awesome|amazing|good|sweet|got it|noted|cheers stash|great thanks|nice one|legend|love it)(?: stash| so much| a lot| very much| mate| a lot stash)?$/;
-const HELP_RE = /^(?:help|menu|commands|options|what can you do|what do you do|how does this work|how do i use this|how do you work|what are you|who are you|what is this|instructions)$|^help\b/;
+const HELP_RE = /^(?:help|info|information|menu|commands|options|what can you do|what do you do|how does this work|how do i use this|how do you work|what are you|who are you|what is this|instructions)$|^help\b/;
 const NUMBER_RE = /^(?:option |number |no\.? |#|choice )?([1-9])(?:[.)])?(?: please| thanks)?$/;
 const NUMBER_WORD_RE = /^(one|two|three|four|first|second|third|fourth)$/;
 const NUMBER_WORD_KEY: Record<string, string> = { one: '1', two: '2', three: '3', four: '4', first: '1', second: '2', third: '3', fourth: '4' };
@@ -541,7 +640,7 @@ export function spendDayIn(raw: string, today: IsoDay): { day?: IsoDay } | 'othe
   if (day) return { day };
   return OTHER_DAY.test(withoutYesterdayRef(t)) ? 'other' : {};
 }
-const OTHER_DAY = new RegExp(`\\blast (?:week|month|year|weekend|night|${WEEKDAY})\\b|\\byesterday'?s?\\b|\\b(?:the )?(?:night|day|evening) before(?: last| yesterday)?\\b|\\bthe other (?:day|night)\\b|\\b(?:over|at) the weekend\\b|\\bthe previous (?:day|night|evening)\\b|\\bearlier (?:this|in the) week\\b|\\b(?:\\d+|a|an|one|two|three|few|couple of) (?:days?|nights?|weeks?|months?|years?) ago\\b|\\b(?:in|last|next|this|since|back in|during) ${MONTH_NAME}\\b|\\bon ${WEEKDAY}s?\\b|\\bon the \\d{1,2}(?:st|nd|rd|th)\\b`);
+const OTHER_DAY = new RegExp(`\\blast (?:week|month|year|weekend|night|${WEEKDAY})\\b|\\byesterday'?s?\\b|\\b(?:the )?(?:night|day|evening) before(?: last| yesterday)?\\b|\\bthe other (?:day|night)\\b|\\b(?:over|at) the weekend\\b|\\bthe previous (?:day|night|evening)\\b|\\bearlier (?:this|in the) week\\b|\\b(?:\\d+|a|an|one|two|three|few|couple of) (?:days?|nights?|weeks?|months?|years?) ago\\b|\\b(?:in|last|next|this|since|back in|during) ${MONTH_NAME}\\b|\\bon ${WEEKDAY}s?\\b|\\bon the \\d{1,2}(?:st|nd|rd|th)\\b|\\bon (?:the )?\\d{1,2}(?:st|nd|rd|th)?(?: of)? ${MONTH_NAME}\\b|\\bon ${MONTH_NAME} \\d{1,2}(?:st|nd|rd|th)?\\b|\\bon \\d{1,2}/\\d{1,2}(?:/\\d{2,4})?\\b`); // (hardening C1, rig T5: "on 3 Nov" too)
 /** The person did it: they spent, paid, bought, had. (Not "cost"/"costs": "my rent costs £650" describes a bill.) */
 const ACTION = /\b(?:spent|spend|spending|paid|pay|bought|buy|got|grabbed|picked up|had|treated|splashed|cost me|ordered)\b/;
 
@@ -827,6 +926,9 @@ const LISTED_BARE = /(?:\b(?:and|plus|then|also)\s+(?:another\s+)?|(?<=[a-z] ))(
 function readAmount(t: string, parts: number[] = []): Reading | null {
   // U1: an amount we cannot read whole. Nothing else in the sentence is read either: a part of it would be a smaller figure than written.
   if (hasUnclearMoney(t)) return { pence: 0, signed: false, at: 0, end: 0, unclear: true };
+  // Hardening round 3 (rig T5 EDGE-18): "spent 12.505" (three places after the point) and "spent 2,50" (a comma used as the point) are
+  // figures that cannot be read whole: never £12.50 or £250, and never an off-money line.
+  if (/(?<![\d.,])\d+\.\d{3,}(?![\d])|(?<![\d.,])\d{1,3},\d{1,2}(?![\d,])/.test(t)) return { pence: 0, signed: false, at: 0, end: 0, unclear: true };
   // Every amount, left to right: a money mention, or a bare number straight after a doing word ('spent 20', 'bought 4').
   const mentions = moneyMentions(t);
   const amounts: Amount[] = mentions.map((x) => ({ pence: x.pence, index: x.index, end: x.end, signed: x.currency !== undefined, unsigned: x.currency === undefined, afterDoing: false }));
@@ -1044,6 +1146,25 @@ function namesNobodyElse(raw: string, askedWords: Set<string>): boolean {
 }
 
 /**
+ * Hardening A3 (LLM-2): the yes or no a rule can see in the text: the whole text, or its first one to three words with nothing after them
+ * that turns it ("yeah go on then", "nah not now"; never "yes but not that one"). Null when there is none: a model's "confirm" or
+ * "decline" is then not taken (router.ts verifyLlm).
+ */
+export function yesNoOf(raw: string): 'confirm' | 'decline' | null {
+  const t = normaliseText(String(raw ?? '')).trim();
+  if (YES_RE.test(t)) return 'confirm';
+  if (NO_RE.test(t)) return 'decline';
+  const words = t.split(' ').filter(Boolean);
+  for (let k = Math.min(3, words.length - 1); k >= 1; k--) {
+    const head = words.slice(0, k).join(' ');
+    const rest = words.slice(k).join(' ');
+    if (YES_RE.test(head) && !/\b(?:but|not|no|never|don'?t|dont|isn'?t|wasn'?t|nah|nope|cancel|wait|unless|depends|maybe|sort of|kind of)\b/.test(rest)) return 'confirm';
+    if (NO_RE.test(head) && !/\b(?:but|yes|yeah|actually|wait|unless|depends|maybe)\b/.test(rest)) return 'decline';
+  }
+  return null;
+}
+
+/**
  * "Yeah that works, and I want to set a goal…": a yes or no to the waiting
  * question followed by something else. Returns the reply and the rest (raw), or
  * null when the message isn't shaped like that.
@@ -1119,6 +1240,18 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
     || /\bhow (?:is|was|'?s) (?:that|it|this) (?:worked|calculated|figured|worked out)/.test(t)
     || /\bhow do you (?:know|work (?:it|that) out|calculate)/.test(t) || /^(?:explain|explain that|explain please|show (?:me )?(?:the )?(?:maths|math|working|workings))$/.test(t)) {
     return res({ type: 'explain' }, 0.92);
+  }
+
+  // Hardening C15 / C17 (rig T1 GOAL-10, SPEND-16; T2 SPLIT-5): wanting, sending to someone and being paid back are never a spend.
+  {
+    // "Jay paid me back 10" (a bare figure, which amountOf leaves alone): money in, whatever the figure's form.
+    const paid = SOMEONE_PAID.exec(String(raw ?? '').trim().replace(/[.!]+$/, ''));
+    if (paid && !NOT_A_PERSON.test(paid[1]) && /\b(?:me|back)\b/.test(t)) return notSpendRes('money_in', parseBareAmount(t.replace(/^.*\s/, '')) ?? amount ?? undefined);
+  }
+  if (amount !== null && !hasQ && !QUESTION_START.test(t)) {
+    const told = notSpendWords(t, raw);
+    if (told === 'unsure') return { ...res({ type: 'unknown' }, 0.2), unsure: true }; // "Jay paid 10": paid you back, or for something? ask
+    if (told) return notSpendRes(told, amount);
   }
 
   // Putting money into a goal (before goal creation: 'put £20 in holiday')
@@ -1235,6 +1368,9 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
 
   // Logging a spend. A bare number ('8.30', '5k', '12.05') says nothing about what it is: it needs a doing word ('spent 4.50').
   const loggable = reading && !reading.unclear && !reading.ask && !reading.offer && (reading.signed || acts) ? reading.pence : null;
+  // Hardening C1 (rig T5): a spend is read only from a short sentence. A long text ending "spent 12 on lunch" logged £12 with a label made
+  // of the filler; now it is asked about.
+  if (loggable !== null && !questionish && t.split(' ').length > 30) return { ...res({ type: 'unknown' }, 0.2), unsure: true };
   if (loggable !== null && !questionish) {
     const on = yesterdayIn(t, ctx.today);
     const label = labelFrom(on ? withoutYesterday(t) : withoutYesterdayRef(t));
@@ -1870,4 +2006,40 @@ export function parseSplit(raw: string): SplitSentence | null {
   if (!names) return null;
   if (waysCount !== undefined && waysCount !== names.length + 1) return null; // "3 ways with Jay" does not add up: not read
   return { kind: 'new', names, ...what };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Hardening round 5 (rig R4-T1 GOAL-9, GOAL-10): a wish to buy something ("buy a new phone", "I want a new phone, around £600", "looking
+// for new trainers") is never a goal's name and never a spend: it is answered as itself, with the way to save for it. Saving words
+// ("save", "goal", "towards", "put aside") make it a goal instead, read as before. Rules only.
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+/** Saving words: with these, buying wording is a goal ("save for a new phone"), never a wish. */
+export const SAVING_WORDS = /\b(?:save|saving|savings|saved|put aside|set aside|put away|goal|goals|towards?)\b/;
+
+const WISH_LEAD = /^(?:(?:i|i'm|im|i am)\s+)?(?:(?:really|kind of|kinda|so|also|just)\s+)?(?:want(?: to (?:buy|get))?|wanna(?: (?:buy|get))?|need(?: to (?:buy|get))?|would like(?: to (?:buy|get))?|'d like(?: to (?:buy|get))?|d like(?: to (?:buy|get))?|looking for|looking at|after|thinking of (?:buying|getting)|thinking about (?:buying|getting)|gonna (?:buy|get)|going to (?:buy|get)|planning (?:on|to) (?:buy|get)(?:ing)?|plan to (?:buy|get)|buy|get)\s+/;
+const WISH_ARTICLE = /^(?:(?:myself|me)\s+)?(?:a|an|some|new)\s+/;
+/** Things wanted that are not things to buy ("I need a minute", "I want a refund"). */
+const NOT_AN_ITEM = /^(?:help|hand|minute|min|sec|second|moment|word|chat|hug|refund|receipt|reminder|budget|plan|split|goal|bank|link|loan|break from|rest|nap|lie in|answer|reply|recap|list|look|go|try|job|raise|pay rise)\b/;
+/** "around £600", ", about 600", "for £600", "£600ish" at the end of a wish: the price said. */
+const WISH_PRICE = /\s*(?:[,-]\s*)?(?:(?:for|at|around|about|roughly|maybe|costing|that costs|which costs|it's|its|it is|like|probably|approx|approximately)\s+)*[£$€₦]?\s?\d[\d,]*(?:\.\d{1,2})?\s?(?:k|quid|pounds?)?(?:\s?ish)?$/;
+
+export interface BuyingWish { item: string; amount?: Pence }
+
+/** "buy a new phone" → { item: 'phone' }; "I want a new phone, around £600" → { item: 'phone', amount: 60000 }. Null when it is not one. */
+export function buyingWish(raw: string): BuyingWish | null {
+  const t = normaliseText(String(raw ?? '')).replace(/[.!]+$/, '').trim();
+  if (!t || t.length > 80 || /\?/.test(String(raw ?? '')) || SAVING_WORDS.test(t)) return null;
+  if (/\b(?:spent|spend|spending|bought|paid|pay|cost me|afford|split|owe|owed|lent|send|transfer|find|search|cheap|cheapest|deal|deals|price|prices)\b/.test(t)) return null;
+  const lead = WISH_LEAD.exec(t);
+  if (!lead) return null;
+  let rest = t.slice(lead[0].length);
+  const priced = WISH_PRICE.exec(rest);
+  const amount = priced ? amountOf(priced[0]) : null;
+  if (priced) rest = rest.slice(0, priced.index).trim();
+  if (!WISH_ARTICLE.test(rest)) return null;
+  const item = rest.replace(WISH_ARTICLE, '').replace(/^new\s+/, '').trim();
+  if (!item || /\d/.test(item) || item.split(' ').length > 4 || NOT_AN_ITEM.test(item) || /\b(?:in|by|for|to|with|on|at|this|next|today|tomorrow)\b/.test(item)) return null;
+  if (!/^[a-z][a-z' -]*$/.test(item)) return null;
+  return { item, ...(amount !== null && amount > 0 ? { amount } : {}) };
 }

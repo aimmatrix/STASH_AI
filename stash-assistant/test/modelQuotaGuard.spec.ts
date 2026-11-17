@@ -11,8 +11,10 @@ import { onboardUser } from '../src/brain/onboard';
 import { handleInbound } from '../src/brain/router';
 import { FakeLlm, createLlm, XAI_URL } from '../src/brain/llm';
 import { createClaudeClient } from '../src/brain/claude';
+import { createOpenAiClient } from '../src/brain/openai';
+import { createGeminiClient } from '../src/brain/gemini';
 import { createCategoryLibrary } from '../src/engine/categoryLibrary';
-import { AUTH_PAUSE_MS, RATE_PAUSE_MS, SOFT_FAIL_STREAK, asPerson, createModelGuard, currentPerson, type ModelStore } from '../src/brain/modelQuota';
+import { AUTH_PAUSE_MS, NO_ANSWER_STATUS, RATE_PAUSE_MS, SOFT_FAIL_STREAK, asPerson, createModelGuard, currentPerson, type ModelStore } from '../src/brain/modelQuota';
 import { MODEL_LIMIT_DEFAULTS, modelLimits } from '../src/features';
 import type { ChatContext, Deps, LlmClient, Store, UserState } from '../src/types';
 
@@ -373,5 +375,75 @@ describe('B6: the xAI request carries only fields xAI documents, and nothing tha
       const text = JSON.stringify(c.body);
       for (const personal of [userId, ctx.profile.userId, ctx.profile.phone, '7700900123']) expect(text).not.toContain(personal);
     }
+  });
+});
+
+describe('hardening round 2: a provider that times out or answers 5xx is paused by the gate, by the 403 / 429 rules', () => {
+  it('five 503s in a row from two senders pause it for a minute; from one sender alone, never', async () => {
+    const { store, userId } = memoryStore();
+    const lines: string[] = [];
+    let now = T0;
+    const status: Record<string, number> = { 'api.x.ai': 503 };
+    const guard = createModelGuard({ store, now: () => now, log: (l) => lines.push(l) });
+    const p = providers(status);
+    const llm = guard.wrap(createLlm({ LLM_PROVIDERS: 'xai', XAI_API_KEY: 'xai-test' }, p.fetchImpl, () => {}, guard.gate))!;
+    for (let i = 0; i < SOFT_FAIL_STREAK * 2; i++) await asPerson(userId, () => llm.reply('hi', ctx));
+    expect(lines).toEqual([]); // one person alone
+    expect(p.count('api.x.ai')).toBe(SOFT_FAIL_STREAK * 2);
+    const before = p.count('api.x.ai');
+    expect(await llm.reply('hi', ctx)).toBeNull(); // a second sender (the service) on the same run
+    expect(lines).toEqual(['[model] xai answered 503: xai is skipped for a minute.']);
+    await llm.reply('hi', ctx);
+    expect(p.count('api.x.ai')).toBe(before + 1);
+    now += RATE_PAUSE_MS + 1;
+    status['api.x.ai'] = 200;
+    expect(await llm.reply('hi', ctx)).toBe('From the model.');
+  });
+
+  it('no answer (status 0) counts the same way, and a good answer between ends the run', () => {
+    const { store } = memoryStore();
+    const lines: string[] = [];
+    const guard = createModelGuard({ store, now: () => T0, log: (l) => lines.push(l) });
+    for (let i = 0; i < SOFT_FAIL_STREAK - 1; i++) asPerson(`u_${i % 2}`, () => guard.gate.status('openai', NO_ANSWER_STATUS));
+    guard.gate.status('openai', 200);
+    for (let i = 0; i < SOFT_FAIL_STREAK - 1; i++) asPerson(`u_${i % 2}`, () => guard.gate.status('openai', NO_ANSWER_STATUS));
+    expect(lines).toEqual([]);
+    asPerson('u_0', () => guard.gate.status('openai', NO_ANSWER_STATUS));
+    expect(lines).toEqual(['[model] openai did not answer: openai is skipped for a minute.']);
+    expect(guard.gate.allow('openai')).toBe(false);
+  });
+
+  it('the OpenAI-shaped adapter (Grok, OpenAI) reports a timeout as 0, once; an answer is reported as its status', async () => {
+    const seen: number[] = [];
+    const hang = ((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+      init.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+    })) as unknown as typeof fetch;
+    const slow = createOpenAiClient({ apiKey: 'sk-test', model: 'gpt-test', fetchImpl: hang, timeoutMs: 20, onStatus: (s) => seen.push(s) });
+    expect(await slow.reply('hi', ctx)).toBeNull();
+    expect(seen).toEqual([0]);
+    const down = createOpenAiClient({ apiKey: 'sk-test', model: 'gpt-test', fetchImpl: (async () => { throw new Error('ECONNRESET'); }) as unknown as typeof fetch, onStatus: (s) => seen.push(s) });
+    expect(await down.reply('hi', ctx)).toBeNull();
+    expect(seen).toEqual([0, 0]);
+    const ok = createOpenAiClient({ apiKey: 'sk-test', model: 'gpt-test', fetchImpl: providers({ 'api.openai.com': 502 }).fetchImpl, onStatus: (s) => seen.push(s) });
+    expect(await ok.reply('hi', ctx)).toBeNull();
+    expect(seen).toEqual([0, 0, 502]);
+  });
+
+  it('Gemini reports a timeout as 0 too', async () => {
+    const seen: number[] = [];
+    const hang = ((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+      init.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+    })) as unknown as typeof fetch;
+    const g = createGeminiClient({ apiKey: 'g-test', model: 'gemini-test', fetchImpl: hang, timeoutMs: 20, onStatus: (s) => seen.push(s) });
+    expect(await g.reply('hi', ctx)).toBeNull();
+    expect(seen).toEqual([0]);
+  });
+
+  it('Claude: a connection error (no status) is reported as 0', async () => {
+    const seen: number[] = [];
+    const fetchImpl = (async () => { throw new Error('ECONNRESET'); }) as unknown as typeof fetch;
+    const claude = createClaudeClient({ apiKey: 'sk-ant-test', model: 'claude-opus-5-5', fetchImpl, onStatus: (s) => seen.push(s) });
+    expect(await claude.reply('hi', ctx)).toBeNull();
+    expect(seen.at(-1)).toBe(0);
   });
 });
