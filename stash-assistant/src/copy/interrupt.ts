@@ -2,9 +2,10 @@
 // one line, with a way out. One question each.
 
 /** The goal set aside, by what it waits for. `name` absent: "your goal". */
-export function goalStill(awaiting: 'name' | 'target' | 'date' | 'confirm', name?: string): string {
+export function goalStill(awaiting: 'name' | 'target' | 'date' | 'confirm', name?: string, wholeWeek = false): string {
   const goal = name ? `the ${name} goal` : 'your goal';
-  if (awaiting === 'confirm') return `Still want ${goal}? Reply 1 to start it, or 3 to cancel.`;
+  // (wholeWeek, hardening C2: a goal that would take the whole week has no "start it" option.)
+  if (awaiting === 'confirm') return wholeWeek ? `Still want ${goal}? Reply 2 to change it, or 3 to cancel.` : `Still want ${goal}? Reply 1 to start it, or 3 to cancel.`;
   if (awaiting === 'date') return `Still setting up ${goal}: by when? Reply with a month like "March", SKIP, or CANCEL.`;
   if (awaiting === 'target') return `Still setting up ${goal}: how much? Or reply CANCEL.`;
   return 'Still setting up a goal: what is it for? Or reply CANCEL.';

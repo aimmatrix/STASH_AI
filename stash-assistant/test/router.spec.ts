@@ -477,7 +477,9 @@ describe('goals', () => {
   it('when the goal is too tight, 2 uses the later date', async () => {
     const { say, state } = await setup();
     const out = await say('save £5,000 for a house by december');
-    expect(out[0].text).toContain('less than half what you usually spend');
+    // (Hardening C2: this goal takes the whole week, so it says that, and offers no "Yes, start it"; 2 still uses the later date.)
+    expect(out[0].text).toContain('That takes your whole weekly amount');
+    expect(out[0].text).not.toContain('1 Yes, start it');
     expect(out[0].text).toContain('2 Use ');
     const flow = state.flow as { proposal?: { laterDate?: string; laterWeekly?: number } };
     expect(flow.proposal?.laterDate).toBeDefined();

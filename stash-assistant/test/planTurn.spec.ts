@@ -353,7 +353,10 @@ describe('not enough history, no history, over', () => {
     const w = await world();
     // A goal that takes most of the week: the usual spending no longer fits even after trims.
     await w.say('save £5000 for a car by 1 Jan');
+    // (Hardening C2: a goal taking the whole week is no longer started by a yes; "2" takes the later date the proposal offers, which
+    // still leaves the week too tight for the usual spending.)
     await w.say('yes');
+    if (w.s().goals.length === 0) await w.say('2');
     const engine = enginePlan(w);
     expect(engine.plan.status).toBe('over');
     const out = await w.say('build my budget from my spending');

@@ -2078,7 +2078,7 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
         if (optionKey === '2') return confirmGoal(c, snap, 'smaller');
         if (no || optionKey === '3') return confirmGoal(c, snap, 'cancel');
         if (side) return false;
-        if (flow.proposal) { flow.at = nowIso(c); await say(c, 'goal_confirm', copy.goalConfirm(flow.proposal)); }
+        if (flow.proposal) { flow.at = nowIso(c); await say(c, 'goal_confirm', copy.goalConfirm(flow.proposal, { signUp: linkingGoal(c) })); }
         return true;
       }
       if (side) return false;
@@ -2272,7 +2272,7 @@ async function routeParked(c: Ctx, raw: string, item: OpenItem): Promise<void> {
     if (held.type !== 'goal') return;
     // A goal was cancelled in between (live 8.2): the proposal's "your week goes from…" is stale, so it is worked out again.
     if (held.awaiting === 'confirm' && held.proposal && goalsChanged) { (state.flow as GoalFlow).proposal = undefined; return advanceGoal(c, refresh(state, c.now)); }
-    await say(c, 'question', interruptCopy.goalStill(held.awaiting, held.draft.name ?? held.proposal?.name));
+    await say(c, 'question', interruptCopy.goalStill(held.awaiting, held.draft.name ?? held.proposal?.name, !!held.proposal && copy.goalTakesWholeWeek(held.proposal)));
     return;
   }
   if (held.type === 'goal' && item.kind === 'goal') await say(c, 'reply', interruptCopy.goalLetGo(held.draft.name ?? held.proposal?.name));
@@ -2336,7 +2336,7 @@ async function advanceGoal(c: Ctx, snap: Snapshot): Promise<void> {
   });
   flow.awaiting = 'confirm';
   flow.proposal = proposal;
-  return say(c, 'goal_confirm', copy.goalConfirm(proposal));
+  return say(c, 'goal_confirm', copy.goalConfirm(proposal, { signUp: linkingGoal(c) }));
 }
 
 async function goalInput(c: Ctx, raw: string, flow: GoalFlow, snap: Snapshot): Promise<void> {
@@ -2387,6 +2387,8 @@ async function confirmGoal(c: Ctx, snap: Snapshot, choice: 'start' | 'smaller' |
   if (choice === 'cancel' || !proposal) return cancelGoalFlow(c);
 
   if (choice === 'start') {
+    // Hardening C2 (MON-8): a goal that would take the whole week is not started by a yes; the proposal is shown again.
+    if (copy.goalTakesWholeWeek(proposal) && !linkingGoal(c)) { flow.at = nowIso(c); await say(c, 'goal_confirm', copy.goalConfirm(proposal)); return true; }
     await activate(c, proposal);
     return true;
   }
