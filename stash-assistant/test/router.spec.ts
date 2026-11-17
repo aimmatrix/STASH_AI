@@ -363,6 +363,24 @@ describe('hardening C10 (UX-10): emoji, rude and gibberish texts, and "neither"'
   });
 });
 
+describe('hardening C16 (rig T1 SPEND-21): afford over the weeks named', () => {
+  it('"can I afford a £1000 trip to Dubai in 3 weeks" is spread over 3 weeks, against the full week, with no model', async () => {
+    const llm = new FakeLlm({ classify: null });
+    const { say, state } = await setup({ settled: true, llm });
+    const out = await say('can I afford a £1000 trip to Dubai in 3 weeks');
+    expect(out).toHaveLength(1);
+    expect(out[0].text).toMatch(/in 3 weeks is about £334 a week/);
+    expect(out[0].text).not.toMatch(/left this week/);
+    expect(llm.replyCalls).toHaveLength(0);
+    expect(state.txns.filter((t) => t.type === 'cash_manual')).toHaveLength(0);
+  });
+
+  it('with no weeks named it is still this week\'s answer', async () => {
+    const { say } = await setup({ settled: true });
+    expect((await say('can I afford a £1000 trip to Dubai'))[0].text).not.toMatch(/a week/);
+  });
+});
+
 describe('pause and resume', () => {
   it('pause pauses, one notice after that, then quiet until resume', async () => {
     // (STOP is no longer a pause: it is the full opt-out, task 5.1, test/stop.spec.ts. The soft pause is "pause".)

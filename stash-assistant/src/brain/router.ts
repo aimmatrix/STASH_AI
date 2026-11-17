@@ -1664,6 +1664,12 @@ async function handleTopic(c: Ctx, raw: string, topic: Topic, snap: Snapshot): P
   if (topic.kind === 'afford') {
     // Run 7 tester (cosmetic): a message holding bank details names no item (rules.ts detailsNotItem reads the card and account words).
     if (topic.label && hasBankDetails(raw)) topic = { kind: 'afford', amount: topic.amount };
+    // Hardening C16 (rig T1 SPEND-21): "can I afford a £1,000 trip in 3 weeks" is spread over the weeks named and checked against the
+    // full week they have to spend, as a price given later already is (answerPrice), not against what is left of this one.
+    const weeks = weeksAway(raw);
+    if (weeks) {
+      return say(c, 'reply', afford.affordSpread({ amount: topic.amount, ...(topic.label ? { label: topic.label } : {}), weeks, perWeek: Math.ceil(topic.amount / weeks / 100) * 100, weekBudget: snap.plan.budget }));
+    }
     const remaining = snap.day.remainingWeek;
     const left = remaining - topic.amount;
     const days = snap.day.daysLeftIncludingToday;
