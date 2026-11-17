@@ -66,13 +66,18 @@ export function affordRegular(i: { amount: Pence; per: 'week' | 'month' | 'year'
  * 15 Nov (conversation use cases): something weeks away ("Dubai in 3 weeks" -> "£1000"), spread over the weeks until then and
  * checked against the full week they have to spend, not just what is left of this one.
  */
-export function affordSpread(i: { amount: Pence; label?: string; weeks: number; perWeek: Pence; weekBudget: Pence }): string {
+export function affordSpread(i: {
+  amount: Pence; label?: string; weeks: number; perWeek: Pence; weekBudget: Pence;
+  /** Hardening round 5 (rig R4-T1 SPEND-21): what is left today and this week, said as the other afford answers say them. */
+  now?: { leftToday: Pence; leftWeek: Pence };
+}): string {
   const lead = `${i.label ? thing(i.amount, i.label) : `Spending ${money(i.amount)}`} in ${i.weeks} weeks is about ${money(i.perWeek)} a week`;
   const left = i.weekBudget - i.perWeek;
+  const now = i.now ? ` You've got ${moneyLeft(Math.max(0, i.now.leftToday))} left today and ${moneyLeft(Math.max(0, i.now.leftWeek))} this week.` : '';
   if (i.weekBudget <= 0 || left < 0) {
-    return `${lead}, more than the ${money(Math.max(0, i.weekBudget))} you have to spend each week. It's your call.`;
+    return `${lead}, more than the ${money(Math.max(0, i.weekBudget))} you have to spend each week.${now} It's your call.`;
   }
-  return `${lead}, which would leave you ${bold(moneyLeft(left))} a week to spend.`;
+  return `${lead}, which would leave you ${bold(moneyLeft(left))} a week to spend.${now}`;
 }
 
 const CURRENCY_NAME: Record<CurrencyCode, string> = { GBP: 'pounds', NGN: 'naira', CAD: 'Canadian dollars', USD: 'US dollars' };

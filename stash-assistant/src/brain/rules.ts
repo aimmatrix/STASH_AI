@@ -373,6 +373,23 @@ export type Topic =
   | { kind: 'afford'; amount: Pence; label?: string }
   | { kind: 'open' };
 
+/**
+ * Hardening round 5 (rig R4-T1 SPEND-21): "trip to dubai in   weeks" came back from "a £1000 trip to Dubai in 3 weeks" (the figure taken
+ * out, the time words left). A time phrase at the end ("in 3 weeks", "next month", "by March") and doubled spaces are taken off, and the
+ * words keep the capitals they were typed with ("trip to Dubai"). Undefined when nothing is left.
+ */
+function affordLabelAsTyped(label: string, raw: string): string | undefined {
+  const cut = label
+    .replace(/\s+(?:in|within|over|for|by|before|after)\s+(?:\S+\s+){0,2}(?:days?|weeks?|wks?|months?|years?|fortnight)\s*$/, '')
+    .replace(/\s+(?:in|within|for)\s*$/, '')
+    .replace(/\s+(?:next|this)\s+(?:week|month|year|weekend)\s*$/, '')
+    .replace(/\s{2,}/g, ' ').trim();
+  if (!cut || LABEL_STOP.has(cut)) return undefined;
+  const words = cut.split(' ').map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const typed = String(raw ?? '').match(new RegExp(`\\b${words.join('\\s+')}\\b`, 'i'))?.[0];
+  return typed ? typed.replace(/\s+/g, ' ') : cut;
+}
+
 /** What a low-confidence message is really about, so the router never needs the LLM to guess. */
 export function detectTopic(raw: string): Topic | null {
   if (isAdviceRequest(raw)) return { kind: 'advice' };
@@ -392,6 +409,7 @@ export function detectTopic(raw: string): Topic | null {
       if (b && !LABEL_STOP.has(b[1].trim())) label = b[1].trim();
     }
     if (label && detailsNotItem(t, label)) label = undefined;
+    if (label) label = affordLabelAsTyped(label, raw);
     return { kind: 'afford', amount, ...(label ? { label } : {}) };
   }
   if (isOpenQuestion(raw)) return { kind: 'open' };

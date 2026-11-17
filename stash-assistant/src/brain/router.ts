@@ -1619,6 +1619,11 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot): Promise<boolean>
  * The price they gave for what they asked about. A regular cost is checked against the week they have to spend each week; something
  * weeks away is spread over those weeks; anything else is the usual afford answer for this week (handleTopic).
  */
+/** Hardening round 5 (rig R4-T1 SPEND-21): what is left today and this week, for an answer about a cost weeks away. */
+function leftNow(snap: Snapshot): { leftToday: Pence; leftWeek: Pence } {
+  return { leftToday: Math.max(0, snap.day.allowanceToday - snap.day.spentToday), leftWeek: snap.day.remainingWeek };
+}
+
 async function answerPrice(c: Ctx, raw: string, price: PriceAnswer, question: string, snap: Snapshot): Promise<void> {
   if (price.pence > threshold('amount_cap')) return say(c, 'reply', afford.amountTooLarge());
   const earlier = detectTopic(question);
@@ -1632,7 +1637,7 @@ async function answerPrice(c: Ctx, raw: string, price: PriceAnswer, question: st
   }
   const weeks = weeksAway(question);
   if (weeks) {
-    return say(c, 'reply', afford.affordSpread({ amount: price.pence, ...(label ? { label } : {}), weeks, perWeek: Math.ceil(price.pence / weeks / 100) * 100, weekBudget }));
+    return say(c, 'reply', afford.affordSpread({ amount: price.pence, ...(label ? { label } : {}), weeks, perWeek: Math.ceil(price.pence / weeks / 100) * 100, weekBudget, now: leftNow(snap) }));
   }
   return handleTopic(c, raw, { kind: 'afford', amount: price.pence, ...(label ? { label } : {}) }, snap);
 }
@@ -1790,7 +1795,7 @@ async function handleTopic(c: Ctx, raw: string, topic: Topic, snap: Snapshot): P
     // full week they have to spend, as a price given later already is (answerPrice), not against what is left of this one.
     const weeks = weeksAway(raw);
     if (weeks) {
-      return say(c, 'reply', afford.affordSpread({ amount: topic.amount, ...(topic.label ? { label: topic.label } : {}), weeks, perWeek: Math.ceil(topic.amount / weeks / 100) * 100, weekBudget: snap.plan.budget }));
+      return say(c, 'reply', afford.affordSpread({ amount: topic.amount, ...(topic.label ? { label: topic.label } : {}), weeks, perWeek: Math.ceil(topic.amount / weeks / 100) * 100, weekBudget: snap.plan.budget, now: leftNow(snap) }));
     }
     const remaining = snap.day.remainingWeek;
     const left = remaining - topic.amount;

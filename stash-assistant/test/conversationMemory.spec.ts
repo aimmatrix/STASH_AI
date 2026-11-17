@@ -36,7 +36,7 @@ describe('a price given after Stash asks back about the person\'s question', () 
     expect(out).toHaveLength(1);
     expect(out[0].text).not.toMatch(/haven't counted/);
     expect(out[0].text).toMatch(AFFORD);
-    expect(out[0].text).toMatch(/^A £1,000 Dubai trip in 3 weeks is about £334 a week, more than the £\d+ you have to spend each week\. It's your call\.$/);
+    expect(out[0].text).toMatch(/^A £1,000 Dubai trip in 3 weeks is about £334 a week, more than the £\d+ you have to spend each week\. You've got £\d+ left today and £\d+ this week\. It's your call\.$/); // (round 5, R4-T1 SPEND-21: what is left now is said too)
     expect(w.txns()).toBe(before);
   });
 
@@ -117,7 +117,7 @@ describe('15 Nov fixes from the use-case run', () => {
     const w = await world();
     await w.say('Can I go to Paris in 4 weeks?');
     await w.ask('How much is it?');
-    expect((await w.say('£200'))[0].text).toMatch(/^A £200 Paris trip in 4 weeks is about £50 a week, which would leave you \*?£\d+\*? a week to spend\.$/);
+    expect((await w.say('£200'))[0].text).toMatch(/^A £200 Paris trip in 4 weeks is about £50 a week, which would leave you \*?£\d+\*? a week to spend\. You've got £\d+ left today and £\d+ this week\.$/); // (round 5, R4-T1 SPEND-21)
   });
 
   it('a monthly cost is checked against each week', async () => {

@@ -35,3 +35,22 @@ describe('R5 item 1 (GOAL-5): a goal target is only ever a figure typed for this
     expect((w.s().flow as { draft: { target?: number } }).draft.target).toBeUndefined();
   });
 });
+
+describe('R5 item 2 (SPEND-21): a cost weeks away keeps a clean label and says what is left now', () => {
+  it('"can I afford a £1000 trip to Dubai in 3 weeks"', async () => {
+    const w = await chat({ persona: 'alex', switches: SWITCHES });
+    const out = await say(w, 'can I afford a £1000 trip to Dubai in 3 weeks');
+    expect(out).toMatch(/^A £1,000 trip to Dubai in 3 weeks is about £334 a week, /);
+    expect(out).not.toMatch(/ {2}|weeks in|dubai/);
+    expect(out).toMatch(/You've got £\d[\d,]* left today and £\d[\d,]* this week\./);
+  });
+
+  it.each([
+    ['can I afford a £1000 trip to Dubai in 3 weeks', 'trip to Dubai'],
+    ['can I afford a £600 new laptop in 2 months', 'new laptop'],
+    ['can I afford a £60 jacket', 'jacket'],
+  ])('label of "%s" is "%s"', async (text, label) => {
+    const { detectTopic } = await import('../src/brain/rules');
+    expect(detectTopic(text)).toMatchObject({ kind: 'afford', label });
+  });
+});
