@@ -70,7 +70,9 @@ const WEEKDAY_WORDS = 'mon(?:day)?|tue(?:s|sday)?|wed(?:s|nesday)?|thu(?:r|rs|rs
 const NOT_A_STATEMENT = new RegExp(
   "n't\\b|\\b(?:not|no|never|none|spent|bought|buy|cost|costs|sent|owe|owes|owed|saved|earned|received|won|lost|"
   + 'withdrew|lent|borrowed|gave|had|was|were|did|lasted|lasts|ago|if|when|whether|might|could|would|can|cannot|maybe|wish|hope)\\b'
-  + `|\\blast\\s+(?:week|month|night|year|weekend|${WEEKDAY_WORDS})\\b`,
+  // (Hardening round 3, rig T3 RUN-3: "until last Friday" is a runway with a past day, asked again by readRunwayDay; "last Friday" alone
+  // is still a past statement.)
+  + `|\\b(?<!\\b(?:until|till|til|'til)\\s+)last\\s+(?:week|month|night|year|weekend|${WEEKDAY_WORDS})\\b`,
   'i',
 );
 
@@ -174,6 +176,8 @@ export function readRunwayDay(phrase: string, today: IsoDay): DayRead {
   if (s === 'today' || s === 'tonight') return { kind: 'day', day: today };
   if (s === 'tomorrow') return { kind: 'day', day: addDays(today, 1) };
   if (s === 'yesterday') return { kind: 'past' };
+  // Hardening round 3 (rig T3 RUN-3): "until last Friday", "till last week" are past days: asked again, never read as a past spend.
+  if (new RegExp(`^last\\s+(?:${WEEKDAY_WORDS}|week|weekend|month|night)$`).test(s)) return { kind: 'past' };
   if (/^(?:the\s+)?(?:end\s+of\s+(?:the|this)\s+month|month\s*end|end\s+of\s+month)$/.test(s)) {
     const y = Number(today.slice(0, 4));
     const m = Number(today.slice(5, 7));

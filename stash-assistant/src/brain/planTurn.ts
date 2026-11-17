@@ -42,7 +42,7 @@ import {
   AUTO_BLOCK_DAYS, AUTO_UNDO_DAYS, autoBlocked, autoCategories, autoChangeAllowed, smallPlanChange,
 } from '../engine/planSuggest';
 import { addDays, localMinutes, toLocalIsoDay } from '../clock';
-import { parseCorrection } from './rules';
+import { normaliseText, parseCorrection } from './rules';
 import { timeZoneFor } from '../bank/countries';
 import { recordAsk, settleAsk, shouldAsk } from './knowledge';
 import { checkMessage } from '../copy/format';
@@ -817,4 +817,20 @@ export async function planAutoTurn(state: UserState, raw: string, ctx: PlanTurnC
   state.planAuto = { ...state.planAuto, last: { ...last, undone: true }, blockedUntil };
   await ctx.say('reply', planCopy.autoUndone(last.categories));
   return true;
+}
+
+/**
+ * Hardening round 3 (rig T3 BANK-4): "remove the gym budget". There is no way to remove one budget from the chat, and a menu of guesses
+ * was the reply. Now one plain line: no such budget (and the ones there are, or how to make some), or that one budget cannot be removed
+ * on its own yet. Nothing changes. Null for any other text.
+ */
+export function budgetRemoveReply(state: UserState, raw: string, env: Env = process.env): string | null {
+  const m = /^(?:please |can you |could you )?(?:remove|delete|cancel|drop|get rid of|scrap|stop|turn off) (?:the |my |our |that )?([a-z][a-z &'-]{0,24}?) budget$/.exec(normaliseText(raw).replace(/[.!]+$/, '').trim());
+  if (!m) return null;
+  const asked = m[1].trim();
+  const plan = planOn(env) ? state.categoryPlan : undefined;
+  const targets = plan?.targets.map((t) => t.category) ?? [];
+  const hit = targets.find((c) => c.toLowerCase() === asked);
+  if (hit) return planCopy.budgetCannotRemove(hit);
+  return planCopy.noSuchBudget(asked, targets, planOn(env));
 }

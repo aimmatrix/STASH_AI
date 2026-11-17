@@ -166,3 +166,36 @@ describe('R3 G2.8: the time zone for a person in a country with several zones (T
     expect(w.s().profile.homeTz).toBeUndefined();
   });
 });
+
+describe('R3 G2.9: "until" a day that has passed (T3 RUN-3)', () => {
+  it.each(["I've got £120 until last Friday", "I've got £120 till last week"])('"%s" asks for a future day, never a past spend', async (text) => {
+    const w = await chat({ switches: SWITCHES });
+    const before = w.s().txns.length;
+    const out = await w.say(text);
+    expect(out).toEqual(['That day has already passed. Which day should the £120 last until? Say it like "I\'ve got £120 until the 15th".']);
+    expect(w.s().txns.length).toBe(before);
+  });
+  it('"I spent £120 last Friday" is still not counted as today', async () => {
+    const w = await chat({ switches: SWITCHES });
+    expect((await w.say('I spent £120 last Friday'))[0]).not.toMatch(/last until/);
+  });
+});
+
+describe('R3 G2.10: removing a budget that is not there (T3 BANK-4)', () => {
+  it('"remove the gym budget" with no plan says so plainly, never a menu', async () => {
+    const w = await chat({ switches: SWITCHES });
+    expect(await w.say('remove the gym budget')).toEqual(['There\'s no gym budget. Text "build my budget from my spending" to make budgets.']);
+  });
+  it('with a plan saved, it names the budgets there are', async () => {
+    const w = await chat({ switches: SWITCHES });
+    await w.say('build my budget from my spending'); await w.say('yes');
+    const names = w.s().categoryPlan!.targets.map((t) => t.category.toLowerCase());
+    expect(await w.say('remove the gym budget')).toEqual([`There's no gym budget. Your budgets are ${names.join(', ')}. Text "how's ${names[0]}" to see one.`]);
+    expect(await w.say(`delete the ${names[0]} budget`)).toEqual([`I can't remove just the ${names[0]} budget yet, so it stays. Text "how's ${names[0]}" to see it.`]);
+    expect(w.s().categoryPlan!.targets.length).toBe(names.length);
+  });
+  it('with budgets off, it points to the week', async () => {
+    const w = await chat({ switches: DEMO_SWITCHES });
+    expect(await w.say('remove the gym budget')).toEqual(['There\'s no gym budget. I keep one amount for your week: text "how am I doing" to see it.']);
+  });
+});

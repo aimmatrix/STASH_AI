@@ -234,3 +234,15 @@ export function autoOff(): string {
 export function autoOn(): string {
   return 'Okay, I\'ll make small changes to your budget by category myself and tell you each time. Say "stop changing my budget" to stop.';
 }
+
+/** Hardening round 3 (rig T3 BANK-4): "remove the gym budget" and there is no gym budget. Says what there is, and one next step. */
+export function noSuchBudget(asked: string, budgets: readonly string[], plans: boolean): string {
+  if (budgets.length > 0) return `There's no ${asked} budget. Your budgets are ${budgets.map((b) => b.toLowerCase()).join(', ')}. Text "how's ${budgets[0].toLowerCase()}" to see one.`;
+  if (plans) return `There's no ${asked} budget. Text "build my budget from my spending" to make budgets.`;
+  return `There's no ${asked} budget. I keep one amount for your week: text "how am I doing" to see it.`;
+}
+
+/** Hardening round 3: "remove the food budget" when there is one. One budget cannot be taken out on its own yet; nothing changes. */
+export function budgetCannotRemove(category: string): string {
+  return `I can't remove just the ${category.toLowerCase()} budget yet, so it stays. Text "how's ${category.toLowerCase()}" to see it.`;
+}
