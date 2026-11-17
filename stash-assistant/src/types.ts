@@ -1650,6 +1650,11 @@ export interface UserState {
   };
   /** Security run S4.1 (PASSKEY_ENABLED=1 only): the live /verify/<token> links, newest last (VERIFY_LINKS_MAX at most). */
   verifyLinks?: VerifyLinkRecord[];
+  /**
+   * Hardening R6 (DATA_VIEW_ENABLED=1 with PASSKEY_ENABLED unset only): the live /export/<token> links for "export my data", newest last
+   * (lock/exportLink.ts). 10 minutes, single use, dead after VERIFY_MAX_FAILS failed taps. Never logged, never sent to a model.
+   */
+  exportLinks?: { token: string; at: IsoTime; fails?: number }[];
 }
 
 // (declaration merging: security run S4.2, S4.3 and S4.5; written only with PASSKEY_ENABLED=1 or DORMANT_GUARD=1, never with both unset)

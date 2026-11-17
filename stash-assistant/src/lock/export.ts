@@ -68,6 +68,7 @@ export function secretsOf(state: UserState): string[] {
     ...(state.removedBanks ?? []).flatMap((r) => [r.id, ...r.accountIds]),
     ...(state.splits ?? []).flatMap((s) => [s.id, s.token, s.spendTxnId, ...s.people.flatMap((p) => [p.ref, p.paidTxnId])]),
     ...(state.verifyLinks ?? []).flatMap((l) => [l.token, ...Object.values(l.payload ?? {})]),
+    ...(state.exportLinks ?? []).map((l) => l.token), // hardening R6: the export page's own links
     state.passkey?.userHandle, state.passkey?.challenge?.value, state.passkey?.challenge?.token,
     ...(state.passkey?.creds ?? []).flatMap((c) => [c.id, c.publicKey]),
     state.payeeChange?.id, state.payeeChange?.base,
@@ -88,7 +89,7 @@ export function secretsOf(state: UserState): string[] {
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** A Stash link with a token in it (any host: a demo or an old address too). */
-const TOKEN_LINK_RE = /https?:\/\/[^\s"'<>]+\/(?:verify|link|pay|billing|s|protect)\/[A-Za-z0-9_-]{6,}[^\s"'<>]*/g;
+const TOKEN_LINK_RE = /https?:\/\/[^\s"'<>]+\/(?:verify|link|pay|billing|s|protect|export)\/[A-Za-z0-9_-]{6,}[^\s"'<>]*/g;
 /** Send money: a Plaid page (a payment's approval link is one): never handed over, wherever it found its way in. */
 const PLAID_LINK_RE = /https?:\/\/(?:[A-Za-z0-9-]+\.)*plaid\.com(?:[/?#][^\s"'<>]*)?/gi;
 
@@ -212,15 +213,25 @@ export type ExportResult = { ok: true; file: { name: string; json: string } } | 
  */
 export async function deliverExport(deps: Deps, state: UserState, env: Env = process.env): Promise<ExportResult> {
   if (!dataViewOn(env)) return { ok: false, why: 'off' };
+  const taken = takeExport(deps, state);
+  if (!taken) return { ok: false, why: 'limit' };
+  if (passkeyOn(env)) await deps.send(state.profile.userId, 'reply', copy.NOTICE_EXPORTED);
+  return { ok: true, file: { name: exportFileName(state, deps.clock.now()), json: JSON.stringify(taken, null, 2) } };
+}
+
+/**
+ * The export, built and counted (EXPORTS_PER_DAY) and the record saved: shared by the Face ID download (deliverExport) and the one-time
+ * export page (hardening R6, server/exportRoutes.ts). Null when the day's limit is reached (nothing built, nothing counted).
+ */
+export function takeExport(deps: Deps, state: UserState): Record<string, unknown> | null {
   const now = deps.clock.now();
-  if (!exportAllowed(state, now)) return { ok: false, why: 'limit' };
+  if (!exportAllowed(state, now)) return null;
   const vault = deps.bank?.vault;
   const userId = state.profile.userId;
   const open = vault ? (sealed: string): string | null => { try { return vault.open(sealed, userId); } catch { return null; } } : undefined;
-  const json = JSON.stringify(buildExport(state, { now, baseUrl: deps.baseUrl, ...(open ? { open } : {}) }), null, 2);
+  const file = buildExport(state, { now, baseUrl: deps.baseUrl, ...(open ? { open } : {}) });
   const lock = (state.lock ??= {});
   lock.exportsAt = [...(lock.exportsAt ?? []).filter((a) => recent(a, now)), now.toISOString() as IsoTime];
   deps.store.put(state);
-  if (passkeyOn(env)) await deps.send(state.profile.userId, 'reply', copy.NOTICE_EXPORTED);
-  return { ok: true, file: { name: exportFileName(state, now), json } };
+  return file;
 }
