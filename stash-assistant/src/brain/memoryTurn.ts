@@ -85,6 +85,13 @@ export function memoryTurn(
       if (isForgetEverything(raw)) dropClosedOwes(state);
       return copy.forgotten(forgot);
     }
+    // Hardening round 6 X item 3: "forget everything" and nothing above was saved. Answered here, by rule and truthfully, never by a
+    // model. Closed owe notes (paid or cancelled) still go, as with every "forget everything"; then it says it forgot them.
+    if (isForgetEverything(raw)) {
+      const closed = (state.owes ?? []).filter((r) => r.status !== 'open').length;
+      if (closed > 0) { dropClosedOwes(state); return knowledgeCopy.FORGET_ALL_DONE; }
+      return copy.NOTHING_TO_FORGET;
+    }
   }
   if (asksWhatIRemember(raw)) {
     if (!o.knowledge) return copy.remembered(activeMemories(memories, today), today);

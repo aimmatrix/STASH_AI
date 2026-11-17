@@ -699,7 +699,7 @@ export function captureKnowledge(state: UserState, raw: string, now: Date, o: { 
 /** The bank details, named as the WHOLE target of a forget ("forget my bank details"), after FORGET_FILLER is taken out. */
 const BANK_DETAILS_RE = /^(?:bank details|pay-? ?back details|bank account(?: details)?|account details|sort code(?: and account number)?|account number|pay(?:ment)? link|payment details|bank info|nuban|payee details)$/;
 /** "forget everything", "forget it all", "forget all of it" (optionally "about me" / "you know"), as the WHOLE target. */
-const EVERYTHING_RE = /^(?:everything|it all|all of it)(?: (?:about me|you know(?: about me)?))?$/;
+const EVERYTHING_RE = /^(?:everything|it all|all of it)(?: (?:about me|you know(?: about me)?|you remember(?: about me)?|you(?:'ve| have)? saved))?$/; // (round 6 X item 3: "everything you remember")
 /** Words taken out of a forget target before it is compared whole ("forget that I usually shop at Tesco" -> "tesco"). */
 const FORGET_FILLER = /\b(?:about|the|my|our|that|this|please|pls|plz|thanks|thank you|now|i|i'm|im|i've|ive|it's|its|have|has|had|a|an|usually|normally|usual|shop|shops|shopping|at|go|to|got|use|stuff|details? about)\b/g;
 
