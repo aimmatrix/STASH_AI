@@ -27,7 +27,7 @@
 //
 // Tokens are never logged: this file logs a user id, a provider and a status, nothing else.
 import { oneCopyAcrossAccounts } from './truelayer';
-import type { BankSync, Deps, IsoDay, OutboundMessage, Txn, UserState } from '../types';
+import type { BankSync, Deps, IsoDay, OutboundMessage, Pence, Txn, UserState } from '../types';
 import { addDays, diffDays, toLocalIsoDay } from '../clock';
 import { categoriseWithLibrary } from '../engine/categoryLibrary';
 import { merchantName, normaliseKey } from '../engine/normalise';
@@ -272,7 +272,7 @@ export function mergeFetched(existing: readonly Txn[], fetched: readonly Txn[], 
     const bank = [...kept.filter((t) => !isCash(t) && t.amount < 0 && !t.cashMatched), ...added.filter((t) => t.amount < 0),
       ...(o.others ?? []).filter((t) => !isCash(t) && t.amount < 0 && !t.cashMatched)]
       .filter((t) => t.type !== 'transfer_own');
-    const fits = (c: Txn, n: Txn) => c.amount === n.amount && within(c.date, n.date, MANUAL_MERGE_WINDOW_DAYS);
+    const fits = (c: Txn, n: Txn) => c.amount === n.amount && within(c.date, n.date, mergeWindowDays(c.amount));
     const gone = new Set<string>();
     for (const c of cash) {
       const hits = bank.filter((n) => fits(c, n));
@@ -301,7 +301,26 @@ export function mergeFetched(existing: readonly Txn[], fetched: readonly Txn[], 
  */
 export function lookalikeFor(cash: Txn, txns: readonly Txn[]): Txn | undefined {
   const hits = txns.filter((t) => !isCash(t) && !t.cashMatched && !t.pending && t.type !== 'transfer_own'
-    && t.amount === cash.amount && within(t.date, cash.date, MANUAL_MERGE_WINDOW_DAYS));
+    && t.amount === cash.amount && within(t.date, cash.date, mergeWindowDays(cash.amount)));
+  return hits.length === 1 ? hits[0] : undefined;
+}
+
+/** Hardening C3 (MON-9): under this amount a cash log and a bank payment of the same amount are only the same within a day either side. */
+export const SMALL_MERGE_UNDER: Pence = 3000;
+/** Hardening C3 (MON-9): the merge window for this amount: a day either side under SMALL_MERGE_UNDER, else MANUAL_MERGE_WINDOW_DAYS. */
+export function mergeWindowDays(amount: Pence): number {
+  return Math.abs(amount) < SMALL_MERGE_UNDER ? 1 : MANUAL_MERGE_WINDOW_DAYS;
+}
+
+/**
+ * Hardening C3 (MON-3): a cash log just made and the one CARD payment on the same day whose amount is close but not equal (within 50p or
+ * 10%, whichever is more): "spent 4 on coffee" and the £4.20 Pret. Exactly one, or none. Never merged here: the caller asks.
+ */
+export function nearLookalikeFor(cash: Txn, txns: readonly Txn[]): Txn | undefined {
+  const typed = Math.abs(cash.amount);
+  const room = Math.max(50, Math.round(typed / 10));
+  const hits = txns.filter((t) => !isCash(t) && !t.cashMatched && !t.pending && t.type === 'card' && t.amount < 0
+    && t.date === cash.date && t.amount !== cash.amount && Math.abs(Math.abs(t.amount) - typed) <= room);
   return hits.length === 1 ? hits[0] : undefined;
 }
 

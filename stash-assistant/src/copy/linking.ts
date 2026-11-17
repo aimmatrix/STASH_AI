@@ -163,6 +163,11 @@ export function samePaymentAsk(i: { amount: string; what: string }): string {
   return `Is that the ${i.amount} ${i.what} from your bank?`;
 }
 
+/** Hardening C3 (MON-3): the bank's payment is close to the typed amount but not the same: "Is the £4.20 Pret payment your £4 coffee?" */
+export function samePaymentNearAsk(i: { bankAmount: string; what: string; typed: string; label?: string }): string {
+  return `Is the ${i.bankAmount} ${i.what} payment your ${i.typed}${i.label ? ` ${i.label}` : ' spend'}?`;
+}
+
 export function samePaymentYes(): string {
   return "Got it, I'll count it once.";
 }

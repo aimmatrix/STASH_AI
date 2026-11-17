@@ -282,12 +282,16 @@ describe('mergeFetched: de-duplication and merging (pure)', () => {
 
   it(`a cash log merges into the bank payment of the same amount within ${MANUAL_MERGE_WINDOW_DAYS} days, either side, and the bank payment is the one kept`, () => {
     expect(MANUAL_MERGE_WINDOW_DAYS).toBe(3);
-    for (const offset of [0, 1, 3, -1, -3]) {
-      const r = mergeFetched([cash('cash_1', D(2), 1200)], [tx('tl_1', D(2 + offset), -1200, 'CAFE NERO')], opts);
+    // Hardening C3 (MON-9) changed this test: under £30 only a day either side merges (£12 at 3 days apart is kept apart, below); £45
+    // keeps the 3 days.
+    for (const [offset, pence] of [[0, 1200], [1, 1200], [-1, 1200], [3, 4500], [-3, 4500]] as const) {
+      const r = mergeFetched([cash('cash_1', D(2), pence)], [tx('tl_1', D(2 + offset), -pence, 'CAFE NERO')], opts);
       expect(r.merged, `offset ${offset}`).toBe(1);
       expect(r.kept).toEqual([]);
       expect(r.added.map((t) => t.id)).toEqual(['tl_1']);
     }
+    expect(mergeFetched([cash('cash_1', D(2), 1200)], [tx('tl_1', D(5), -1200, 'CAFE NERO')], opts).merged).toBe(0);
+    expect(mergeFetched([cash('cash_1', D(2), 1200)], [tx('tl_1', D(4), -1200, 'CAFE NERO')], opts).merged).toBe(0);
     // Four days apart, another amount, or a pound of difference: kept apart.
     expect(mergeFetched([cash('cash_1', D(2), 1200)], [tx('tl_1', D(6), -1200, 'X')], opts).merged).toBe(0);
     expect(mergeFetched([cash('cash_1', D(2), 1200)], [tx('tl_1', D(2), -1300, 'X')], opts).merged).toBe(0);

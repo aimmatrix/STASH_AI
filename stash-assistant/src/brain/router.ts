@@ -29,8 +29,8 @@ import { afterNewTxns } from './events';
 import { continueAfterGoal, isLinking, linkingReply, relinkMessage, relinkUrl, reminderToggle, type LinkingHooks, type Say } from './linking';
 import { bankRequiredTurn, givesFigure } from './bankRequired';
 import { adoptEarlyLink } from '../bank/state';
-import { lookalikeFor, ON_DEMAND_WAIT_MS, syncBank } from '../bank/sync';
-import { asOfLine, bankRequiredHelp, samePaymentAsk, samePaymentNo, samePaymentYes } from '../copy/linking';
+import { lookalikeFor, nearLookalikeFor, ON_DEMAND_WAIT_MS, syncBank } from '../bank/sync';
+import { asOfLine, bankRequiredHelp, samePaymentAsk, samePaymentNearAsk, samePaymentNo, samePaymentYes } from '../copy/linking';
 import { trialReply } from './trial';
 import { billingReply } from './billingText';
 import { learnFromUser } from '../engine/categoryLibrary';
@@ -2849,11 +2849,16 @@ async function logSpend(
   remember(c, { kind: 'spend', txn: { ...txn }, ...(shown ? { shown } : {}) });
   // A real bank is linked and the same payment is already there: one message, the short acknowledgement and the one question
   // (yes keeps one, no keeps both). Never assumed; until they answer both count.
-  const same = state.bank && !state.flow && !askedQuestion(state) ? lookalikeFor(txn, state.txns.filter((t) => t.id !== txn.id && t.id !== o.notSameAs && !(o.skipBills && (t.type === 'direct_debit' || t.type === 'standing_order')))) : undefined;
+  const others = state.bank && !state.flow && !askedQuestion(state) ? state.txns.filter((t) => t.id !== txn.id && t.id !== o.notSameAs && !(o.skipBills && (t.type === 'direct_debit' || t.type === 'standing_order'))) : undefined;
+  // Hardening C3 (MON-3): a same-day card payment close to the typed amount ("spent 4 on coffee", the £4.20 Pret) is asked about too.
+  const same = others ? (lookalikeFor(txn, others) ?? nearLookalikeFor(txn, others)) : undefined;
   if (same) {
     // The figure (and any over-budget line) waits for the answer, which changes it: the yes or no reply says it.
     state.flow = { type: 'same_payment', cashId: txn.id, bankId: same.id, at: nowIso(c), day: after.today };
-    const ask = samePaymentAsk({ amount: formatMoney(intent.amount), what: sentenceCase(same.counterparty ?? same.description) });
+    const what = sentenceCase(same.counterparty ?? same.description);
+    const ask = same.amount === txn.amount
+      ? samePaymentAsk({ amount: formatMoney(intent.amount), what })
+      : samePaymentNearAsk({ bankAmount: formatExact(-same.amount), what, typed: formatExact(intent.amount), ...(shown ? { label: shown } : {}) });
     const tail = o.tail ? ` ${o.tail(true).text}` : '';
     await say(c, 'question', shown$(`${copy.spendLoggedShort({ amount: intent.amount, ...(shown ? { label: shown } : {}) })}${tail} ${ask}`));
     return;
