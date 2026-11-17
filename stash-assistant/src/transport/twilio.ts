@@ -11,7 +11,7 @@
 //  - Sandbox membership expires after a few days; the person must re-join.
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { normalisePhone } from '../store/store';
-import { SEND_TIMEOUT_MS, isTimeout, withSendTimeout } from './timeout';
+import { SEND_TIMEOUT_MS, isTimeout, neverReached, withSendTimeout } from './timeout';
 import { contentVariables } from './templates';
 import { parseAllowList, type AllowList } from './trust';
 import type { InboundMedia } from '../types';
@@ -47,8 +47,9 @@ export function allowList(env: Env): AllowList {
 export interface SendResult {
   ok: boolean; providerId?: string; error?: string; code?: string; refused?: true;
   /**
-   * Hardening D4 (OPS-3): the provider answered with a 5xx, or could not be reached at all (not a timeout): the send was not accepted and
-   * may be tried again (transport/index.ts SEND_RETRY_DELAYS_MS). A timeout is never this: it may have gone, and a second text is worse.
+   * Hardening D4 (OPS-3), narrowed after the PR #333 review: the provider could not be reached at all (timeout.ts neverReached: DNS,
+   * refused, no route), so nothing was sent and it may be tried again (transport/index.ts SEND_RETRY_DELAYS_MS). A 5xx, a reset or a
+   * timeout is never this: the provider may have created the message, and a second text is worse than a lost one.
    */
   retryable?: true;
 }
@@ -115,14 +116,13 @@ async function postMessage(
       const short = typeof json.code === 'number' || (typeof json.code === 'string' && /^\d{1,6}$/.test(json.code)) ? `Twilio ${json.code}` : `HTTP ${res.status}`;
       const r: SendResult = { ok: false, error: scrub(`Twilio rejected the message${code}: ${message}`), code: short };
       if (res.status >= 400 && res.status < 500) r.refused = true;
-      if (res.status >= 500) r.retryable = true;
       return r;
     });
   } catch (err) {
     const timedOut = isTimeout(err);
     const message = timedOut ? `timed out after ${SEND_TIMEOUT_MS / 1000} seconds` : err instanceof Error ? err.message : 'unknown error';
     const r: SendResult = { ok: false, error: scrub(`Could not reach Twilio: ${message}`), code: timedOut ? 'timed out' : 'no answer' };
-    if (!timedOut) r.retryable = true;
+    if (!timedOut && neverReached(err)) r.retryable = true; // PR #333 review: only a send that never reached Twilio is tried again
     return r;
   }
 }

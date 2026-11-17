@@ -35,3 +35,19 @@ export async function withSendTimeout<T>(work: (signal: AbortSignal) => Promise<
     clearTimeout(timer);
   }
 }
+
+/** Error codes that mean the request never reached the provider: no connection was made, so nothing can have been sent. */
+const NEVER_REACHED = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
+
+/**
+ * True only when the send provably never reached the provider (DNS failure, connection refused, no route, connect timeout). A reset or
+ * an aborted request mid-way, and any HTTP answer at all (a 5xx included: the provider may have created the message before failing), are
+ * NOT this, because the message may have gone and a second POST would send it twice (PR #333 review). Only this is ever retried.
+ */
+export function neverReached(err: unknown): boolean {
+  for (let e: unknown = err, depth = 0; e && depth < 4; e = (e as { cause?: unknown }).cause, depth += 1) {
+    const code = (e as { code?: unknown }).code;
+    if (typeof code === 'string' && NEVER_REACHED.has(code)) return true;
+  }
+  return false;
+}
