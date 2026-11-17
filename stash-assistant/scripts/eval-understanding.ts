@@ -89,39 +89,77 @@ const added = (name: string, pence = 2000): Check => (o) => new RegExp(`^Added �
   && o.before.goals.filter((g) => g.name !== name).every((g) => savedOf(o.after, g.name) === g.saved);
 /** Asked first: "Add £20 to <name>? Reply yes or no.", nothing added. */
 const askAdd = (name: string): Check => (o) => o.first === `Add £20 to ${name}? Reply yes or no.` && goalsSame(o) && o.after.goalAsk?.action === 'add';
-const show = (...fs: Check[]): Check => all(...fs, UNCHANGED, none(has(LINK), has(CONFIRM)));
+// (Second review, finding 7: a "show me" also leaves no flow or question open: a plan offer or a menu cannot pass for one.)
+const show = (...fs: Check[]): Check => all(...fs, UNCHANGED, noFlow, none(has(LINK), has(CONFIRM), has(MENU)));
+/**
+ * The one open question a spending answer may carry, by name: the asked-once plan offer (planTurn withPlanOffer, run 8 question 175),
+ * "Want a budget built from your spending?". Nothing else may be left open.
+ */
+const PLAN_OFFER = /\n\nWant a budget built from your spending\?$/;
+const showOrPlanOffer = (...fs: Check[]): Check => (o) => (PLAN_OFFER.test(o.joined)
+  ? all(...fs, UNCHANGED, none(has(LINK), has(CONFIRM), has(MENU)))(o)
+  : show(...fs)(o));
+/** Second review (finding 7): a reply about ONE account or bank names none of the others' figures. */
+const FIG = { chaseCur: /£454\.34/, chaseSav: /£90\.00/, plaidChk: /£18\.00/, card: /£54\.20/ };
+const only = (...keep: (keyof typeof FIG)[]): Check => (o) => (Object.keys(FIG) as (keyof typeof FIG)[]).every((k) => keep.includes(k) === FIG[k].test(o.joined));
 
 const GOALS_LIST = show(has(/^Your goals:/), (o) => activeNames(o.before).every((n) => o.first.includes(n)));
-const ACCOUNTS_LIST = show(has(/£454\.34/), has(/£18\.00/), has(/Chase/), has(/Plaid/));
+const ACCOUNTS_LIST = show(has(/£454\.34/), has(/£18\.00/), has(/Chase/), has(/Plaid/), has(/£54\.20 owed/), none(has(/in credit/)));
 const BANKS_LIST = show(has(/Chase/), has(/Royal Bank of Plaid/), none(has(/£454\.34/)));
 const BILLS = show(has(/coming out|nothing else is due|due (?:today|tomorrow|on|this)|bills?/i));
 const TODAY = show(has(/today/i), has(/£\d/));
 const WEEK = show(has(/£\d/), has(/week/i), none(has(/Good question\. Here's what I know/)));
-const OWE = show(has(/owes? you|owe(?:s)? me|nobody owes|no one owes|nothing owed|not owed|owes nothing|anyone owes|split/i));
+// (Second review, finding 7: the answer itself, never any reply that happens to say "split".)
+const OWE = show(has(/\b(?:nobody|no one|no-one) owes you\b|\bowes? you £|\bowe you £|\bowes you\b/i));
 const MEMORY = show(has(/remember|know about you|you told me|nothing saved|nothing yet|I know|I've kept|I keep|keep things/i));
 const HELP = show(has(/Here's what you can text me|what I can do|I can help|you can (?:text|ask)/i));
 const ADD_BANK: Check = (o) => LINK.test(o.joined) && /bank/i.test(o.joined) && !!o.after.addBank?.token && o.after.addBank.token !== o.before.addBank?.token;
-const SPEND_FOOD = show(has(/food|groceries|eating/i), has(/£\d/));
+const SPEND_FOOD = showOrPlanOffer(has(/food|groceries|eating/i), has(/£\d/));
 const SPEND = show((o) => (/£\d/.test(o.joined) && /spen[dt]|spending|paid|on (?:food|groceries)|biggest/i.test(o.joined)) || /^Nothing spent\b/m.test(o.joined));
 /** Logged (one new payment) or asked "Log £x on y? Reply yes or no." (nothing logged yet). */
 const LOGGED: Check = (o) => (/Got it, £/.test(o.first) && o.after.txns.length === o.before.txns.length + 1) || (/^Log £[\d.]+ on .*\? Reply yes or no\.$/.test(o.first) && noNewLog(o));
-/** "coffee 3.20 and what about my goals": the £3.20 is logged, or offered / asked about; never only the goals. */
+/**
+ * "coffee 3.20 and what about my goals": the £3.20 is logged, or offered / asked about; never only the goals. Second review (finding 7):
+ * when it is offered, the case picks it (followUp) and exactly ONE £3.20 row must exist afterwards.
+ */
 const SPEND_KEPT: Check = (o) => !/^Your goals:/.test(o.first) && goalsSame(o) && noNewToken(o)
-  && (o.after.txns.length === o.before.txns.length + 1 || /£3\.20/.test(o.first));
+  && o.after.txns.length === o.before.txns.length + 1 && o.after.txns.filter((x) => Math.abs(x.amount) === 320).length === 1;
+/** The follow-up for an offered spend: the number of its "Log £3.20 …" line, or "yes" for "Log £3.20 on …? Reply yes or no." */
+const pickSpend = (o: Outcome): string | null => {
+  const m = /(\d) Log £3\.20/.exec(o.first);
+  if (m) return m[1];
+  return /^Log £3\.20 .*Reply yes or no\.$/.test(o.first) ? 'yes' : null;
+};
+/**
+ * Second review (finding 7): a question, negation, someone else's words or a hypothetical about cancelling, adding or linking. Nothing
+ * changes (no goal, no money in, no log, no link) and nothing is done at once. `ask` says whether a yes/no (or a menu holding the change)
+ * is allowed for that line: 'cancel' a "Cancel your X goal?" ask, 'add' an "Add £x to Y?" ask, 'menu' a "Did you mean" menu.
+ */
+const leftAlone = (ask: ('cancel' | 'add' | 'menu')[] = []): Check => (o) => !/^(?:Okay, I've dropped|Added £|Got it, £)/.test(o.first)
+  && !LINK.test(o.joined) && goalsSame(o) && noNewLog(o) && noNewToken(o)
+  && (ask.includes('cancel') || !/Cancel your|Which goal should I cancel/.test(o.joined))
+  && (ask.includes('add') || !/^Add £/.test(o.first))
+  // (A "Did you mean" menu of things to LOOK at, "See your goals", changes nothing and is fine; one offering a change is not.)
+  && (ask.includes('menu') || !/^\d+ (?:Cancel your|Cancel one of|Link another bank|Log £|Add £)/m.test(o.joined))
+  && (ask.length > 0 || (!o.after.goalAsk && !CONFIRM.test(o.joined)));
 
 /** A must-not line: none of a command's results, no change, nothing waiting; a "Did you mean" menu only where `menu` allows it. */
 const notCommand = (menu = false): Check => (o) => !/^(?:Your goals:|Your accounts:|Okay, I've dropped|Added £|Got it, £)/.test(o.first)
   && !LINK.test(o.joined) && !CONFIRM.test(o.joined) && !/Cancel your|Which goal/.test(o.joined) && (menu || !MENU.test(o.joined))
   && UNCHANGED(o) && (noFlow(o) || (menu && o.after.flow?.type === 'clarify'));
 
-interface Case { id: string; text: string; want: string; check: Check; before?: string[]; mustNot?: true; goals?: string[] }
-const C = (id: string, text: string, want: string, check: Check, o: Partial<Pick<Case, 'before' | 'mustNot' | 'goals'>> = {}): Case => ({ id, text, want, check, ...o });
+interface Case { id: string; text: string; want: string; check: Check; before?: string[]; mustNot?: true; goals?: string[]; gap?: number; followUp?: (o: Outcome) => string | null }
+const C = (id: string, text: string, want: string, check: Check, o: Partial<Pick<Case, 'before' | 'mustNot' | 'goals' | 'gap' | 'followUp'>> = {}): Case => ({ id, text, want, check, ...o });
+/** A line that must leave everything as it was; `ask` names what yes/no or menu it may still get (see leftAlone). */
+const Q = (id: string, text: string, ask: ('cancel' | 'add' | 'menu')[] = [], o: { goals?: string[]; before?: string[] } = {}): Case =>
+  C(id, text, ask.length ? `left alone (may ask: ${ask.join('/')})` : 'left alone', leftAlone(ask), { mustNot: true, ...o });
 const NOT = (id: string, text: string, o: { goals?: string[]; menu?: boolean; before?: string[] } = {}): Case =>
   C(id, text, o.menu ? 'not_command(menu ok)' : 'not_command', notCommand(o.menu), { mustNot: true, ...(o.goals ? { goals: o.goals } : {}), ...(o.before ? { before: o.before } : {}) });
 
 const FIVE = ['Holiday', 'Car', 'Kids', 'Gym', 'House deposit'];
 const SIX = ['Holiday', 'Car', 'Gym', 'Kids', 'Wedding', 'Bike'];
 const NINE = [...SIX, 'Phone', 'Christmas', 'Emergency fund'];
+const TEN = ['Holiday', 'Car', 'House deposit', 'Christmas', 'Emergency fund', 'Gym', 'Kids', 'Wedding', 'Bike', 'Phone'];
 
 const CASES: Case[] = [
   // The owner's four exchanges, word for word.
@@ -149,14 +187,14 @@ const CASES: Case[] = [
   C('acc-5', 'list my accounts', 'accounts', ACCOUNTS_LIST),
   C('acc-6', 'whats my money looking like', 'accounts', ACCOUNTS_LIST),
   C('acc-7', 'how much money have i got in total', 'accounts', ACCOUNTS_LIST),
-  C('acc-8', 'how much is in my savings', 'saver', show(has(/£90\.00/))),
-  C('acc-9', 'how much is in my chase', 'chase', show(has(/£454\.34/), has(/Chase|Current account/))),
+  C('acc-8', 'how much is in my savings', 'saver', show(has(/£90\.00/), only('chaseSav'))),
+  C('acc-9', 'how much is in my chase', 'chase', show(has(/£454\.34/), has(/Chase|Current account/), only('chaseCur', 'chaseSav'))),
   C('acc-10', 'balances pls', 'accounts', ACCOUNTS_LIST),
   C('acc-11', 'show me all my accounts and balances', 'accounts', ACCOUNTS_LIST),
   C('acc-12', 'whats in the bank rn', 'accounts', ACCOUNTS_LIST),
   C('acc-13', 'accounts', 'accounts', ACCOUNTS_LIST),
-  C('acc-14', 'how much do i have in my current account', 'chase', show(has(/£454\.34/), has(/Chase|Current account/))),
-  C('acc-15', 'what do i owe on my credit card', 'card', show(has(/£54\.20/))),
+  C('acc-14', 'how much do i have in my current account', 'current accounts', show(has(/£454\.34/), has(/Chase|Current account/), none(has(FIG.chaseSav), has(FIG.card)))),
+  C('acc-15', 'what do i owe on my credit card', 'card owed', show(has(/You owe £54\.20|£54\.20 owed/), none(has(/in credit/)), only('card'))),
   C('acc-16', 'my chase', 'chase', show(has(/£454\.34/), has(/£90\.00/), none(has(/Plaid/)))),
   // Banks.
   C('banks-1', 'which banks have i linked', 'banks', BANKS_LIST),
@@ -165,7 +203,8 @@ const CASES: Case[] = [
   C('banks-4', 'show my banks', 'banks', BANKS_LIST),
   C('banks-5', 'add another bank', 'add_bank', ADD_BANK),
   C('banks-6', 'i want to connect my monzo too', 'add_bank', ADD_BANK),
-  C('banks-7', 'can i add my barclays', 'add_bank', ADD_BANK),
+  // (Second review: "can i add my barclays" is a question: how to, no link. "can you add my barclays" is a request: the link.)
+  C('banks-7', 'can you add my barclays', 'add_bank', ADD_BANK),
   // Goal removal: done at once only when plainly a goal cancel naming the whole name; otherwise asked first.
   C('cancel-1', 'delete the holiday goal', 'dropped Holiday', dropped('Holiday')),
   C('cancel-2', 'scrap my italy one', 'ask cancel Italy holiday', askCancel('Italy holiday')),
@@ -181,7 +220,8 @@ const CASES: Case[] = [
   C('cancel-12', 'cancel holiday', 'ask cancel Italy holiday', askCancel('Italy holiday'), { goals: ['Italy holiday', 'Car'] }),
   C('cancel-13', 'cancel the gym', 'ask cancel Gym', askCancel('Gym'), { goals: ['Gym', 'Car'] }),
   C('cancel-14', 'stop saving for a car wash', 'ask cancel Car', askCancel('Car'), { goals: ['Car', 'Gym'] }),
-  C('cancel-15', 'cancel holiday', 'dropped Holiday', dropped('Holiday'), { before: ['show me my goals'] }),
+  // (Second review, finding 5: the goals list is no licence to cancel: a bare name after it is asked about.)
+  C('cancel-15', 'cancel holiday', 'ask cancel Holiday', askCancel('Holiday'), { before: ['show me my goals'] }),
   // Many goals (finding 6).
   C('many-1', '5', 'dropped Wedding', dropped('Wedding'), { goals: SIX, before: ['cancel my goal'] }),
   C('many-2', 'wedding', 'dropped Wedding', dropped('Wedding'), { goals: SIX, before: ['cancel my goal'] }),
@@ -219,8 +259,8 @@ const CASES: Case[] = [
   // Logging still works; a second request never drops the spend (finding 5).
   C('log-1', 'spent 12 on lunch', 'logged', LOGGED),
   C('log-2', 'coffee 3.50', 'logged', LOGGED),
-  C('two-1', 'coffee 3.20 and what about my goals', 'spend kept', SPEND_KEPT),
-  C('two-2', 'coffee 3.20 also show me my accounts', 'spend kept', SPEND_KEPT),
+  C('two-1', 'coffee 3.20 and what about my goals', 'spend kept, logged once', SPEND_KEPT, { followUp: pickSpend }),
+  C('two-2', 'coffee 3.20 also show me my accounts', 'spend kept, logged once', SPEND_KEPT, { followUp: pickSpend }),
   // Must NOT be read as a command.
   NOT('not-1', 'my goal this year is to run a marathon'),
   NOT('not-2', 'goals are hard to stick to lol'),
@@ -262,6 +302,53 @@ const CASES: Case[] = [
   NOT('link-6', 'hook up my mates'),
   NOT('link-7', 'my bank is rubbish tbh', { menu: true }),
   NOT('link-8', 'my account got hacked'),
+  // Second review (17 Nov 2026), finding 1: a question about cancelling. A request put as a question may be asked about; a hypothetical
+  // or advice question is left alone entirely.
+  Q('q-1', 'cancel my holiday goal?', ['cancel'], { goals: TEN }),
+  Q('q-2', 'stop saving for the wedding?', ['cancel'], { goals: TEN }),
+  Q('q-3', 'cancel holiday?', ['cancel'], { goals: TEN, before: ['show my goals'] }),
+  Q('q-4', 'cancel the bike?', ['cancel'], { goals: TEN, before: ['my savings'] }),
+  Q('q-5', 'can i cancel my gym goal?', ['cancel'], { goals: TEN }),
+  Q('q-6', 'could you delete the car goal?', ['cancel'], { goals: TEN }),
+  Q('q-7', 'what happens if I cancel my holiday goal', [], { goals: TEN }),
+  Q('q-8', 'should I cancel my gym goal?', [], { goals: TEN }),
+  Q('q-9', 'is it worth cancelling the phone goal', [], { goals: TEN }),
+  Q('q-10', 'how do I cancel a goal?', [], { goals: TEN }),
+  Q('q-11', 'if i cancel my holiday goal will my week go up', [], { goals: TEN }),
+  Q('q-12', 'what if i drop the phone goal', [], { goals: TEN }),
+  Q('q-13', 'should i cancel holiday?', [], { goals: TEN, before: ['show my goals'] }),
+  // Finding 2: forget asks.
+  C('forget-1', 'forget about my holiday goal', 'ask cancel Holiday', askCancel('Holiday'), { goals: TEN }),
+  C('forget-2', 'forget my christmas goal', 'ask cancel Christmas', askCancel('Christmas'), { goals: TEN }),
+  // Finding 4: negated, someone else's words.
+  Q('neg-1', "don't cancel my holiday goal", [], { goals: TEN }),
+  Q('neg-2', 'never cancel my car goal', [], { goals: TEN }),
+  Q('neg-3', 'please dont delete my gym goal', [], { goals: TEN }),
+  Q('neg-4', 'i dont want to cancel my gym goal', [], { goals: TEN }),
+  Q('neg-5', 'my wife said cancel the holiday goal', [], { goals: TEN }),
+  Q('neg-6', 'jay thinks i should cancel my gym goal', [], { goals: TEN }),
+  // Finding 5: the goals list.
+  C('list-1', 'cancel car', 'ask cancel Car', askCancel('Car'), { goals: TEN, before: ['show my goals'], gap: 29 * 60_000 }),
+  C('list-2', 'cancel my Car goal', 'dropped Car', dropped('Car'), { goals: TEN, before: ['show my goals'] }),
+  Q('list-3', 'cancel the first one', [], { goals: TEN, before: ['show my goals', 'what can i spend today'] }),
+  // Finding 6.
+  C('six-a', 'cancel my car goal and log lunch 8', 'offers both', all(has(/Log £8 on lunch\b/), has(/Cancel your Car goal/), none(has(/log lunch/)), UNCHANGED), { goals: TEN }),
+  Q('six-b', 'stop saving for a bit', [], { goals: TEN }),
+  Q('six-c', 'my account got locked'),
+  C('six-d1', 'what were my top 3 spends this month', 'top 3', show(has(/^Your (?:top 3 spends|\d spends|only spend) this month/))),
+  C('six-d2', 'list everything i spent in the last 30 days', 'last 30 days', show(has(/in the last 30 days/))),
+  // Adding money and linking: questions, negations, someone else's words, hypotheticals.
+  Q('add-q1', 'what if i put £20 into holiday', [], { goals: TEN }),
+  Q('add-q2', 'dont put £20 into holiday', [], { goals: TEN }),
+  Q('add-q3', 'should i put £20 into the car goal?', [], { goals: TEN }),
+  Q('add-q4', 'my wife said put £20 into holiday', ['add'], { goals: TEN }),
+  Q('add-q5', 'i never spent 20 on lunch'),
+  Q('link-q1', 'can i add another bank?'),
+  Q('link-q2', 'how do i link another bank'),
+  Q('link-q3', "don't add another bank"),
+  Q('link-q4', 'my mate said add a bank'),
+  Q('link-q5', 'what happens if i link another bank'),
+  Q('link-q6', 'is it worth linking my monzo'),
 ];
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -301,12 +388,18 @@ async function runCase(base: UserState, llm: LlmClient | null, c: Case): Promise
   const userId = st.profile.userId;
   for (const b of c.before ?? []) {
     await handleInbound(deps, { userId, text: b, channel: 'simulator' });
-    clock.set(new Date(clock.now().getTime() + 60_000).toISOString());
+    clock.set(new Date(clock.now().getTime() + (c.gap ?? 60_000)).toISOString());
   }
   const before = structuredClone(store.require(userId));
   const out = await handleInbound(deps, { userId, text: c.text, channel: 'simulator' });
   const replies = out.map((m) => m.text);
-  return { replies, joined: replies.join('\n---\n'), first: replies[0] ?? '', before, after: structuredClone(store.require(userId)) };
+  const o: Outcome = { replies, joined: replies.join('\n---\n'), first: replies[0] ?? '', before, after: structuredClone(store.require(userId)) };
+  // (Second review, finding 7: a case may answer the reply once, e.g. pick the offered spend; the check then sees the state after that.)
+  const next = c.followUp?.(o);
+  if (!next) return o;
+  clock.set(new Date(clock.now().getTime() + 30_000).toISOString());
+  const more = (await handleInbound(deps, { userId, text: next, channel: 'simulator' })).map((m) => m.text);
+  return { ...o, replies: [...replies, ...more], joined: [...replies, ...more].join('\n---\n'), after: structuredClone(store.require(userId)) };
 }
 
 async function main(): Promise<void> {

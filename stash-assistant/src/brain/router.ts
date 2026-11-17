@@ -80,7 +80,7 @@ import { trustTurn } from './trustTurn';
 import { parseGoalCancel } from './goalCancel';
 import { notARequest, speechAct } from './speechAct';
 import { readGoalPick, resolveGoal } from './goalResolve';
-import { accountNamesOf, checkCommand, commandLabel, commandRun, offerFirstFits, suggestFor } from './commands';
+import { accountNamesOf, checkCommand, commandLabel, commandRun, offerFirstFits, offerGrounded, suggestFor } from './commands';
 import { standsAlone, type OpenItem } from './standsAlone';
 import { asksSomething, bareReply, goalDateOnly, leadsWithYesNo, plainAnswer, plainSetupAnswer, plainYesNo, SETUP_CANCEL, type OpenAsk } from './setupAnswer';
 import * as interruptCopy from '../copy/interrupt';
@@ -1589,6 +1589,8 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
         if (sentence && commandRun(sentence) === 'offer' && notARequest(raw)) sentence = null;
         const direct = !!sentence && commandRun(sentence) === 'show' && !carriesMore(raw, first, snap.today, sentence);
         if (direct && result.confidence >= COMMAND_SURE && (await runCommand(c, sentence!))) return;
+        // (Second review, the 80-sentence sweep: an 'offer' command goes in a menu only when the person's own words ground it.)
+        if (sentence && commandRun(sentence) === 'offer' && !offerGrounded(sentence, raw, state)) sentence = null;
         if (sentence && result.confidence >= COMMAND_MAYBE) c.maybeCommand = sentence;
         // (An 'offer' command the model was sure of, for a text carrying nothing else: the "Did you mean…?" comes before any open answer.)
         if (sentence && commandRun(sentence) === 'offer' && result.confidence >= COMMAND_SURE && !carriesMore(raw, first, snap.today) && offerFirstFits(sentence, raw, state)) c.offerFirst = true;
@@ -1608,6 +1610,9 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
     // Conversation memory: a reply to Stash's own question about something they asked ("not sure yet", "with friends") is answered
     // by the model with the thread, not a "did you mean" menu of unrelated guesses.
     if (c.offerFirst && c.maybeCommand) return clarify(c, raw, rr);
+    // Second review (live eval): "cancel my car goal and log lunch 8": two changes the rules read part by part are offered as a menu
+    // (each asked or logged only when picked), never handed to the open answer (which said "Can't cancel goals or log spends").
+    if (twoPartChanges(c, raw, snap.today)) return clarify(c, raw, rr);
     if (c.askedBack && deps.llm && !hasBankDetails(raw)) return handleTopic(c, raw, { kind: 'open' }, snap);
     if (await openTurn(c, raw, snap)) return;
     // No model and the rules found nothing worth offering: say what Stash can do (with an example), not a menu of guesses. A text
@@ -1890,6 +1895,10 @@ export function verifyLlm(r: IntentResult, raw: string, today: IsoDay, pending?:
   if (intent.type === 'set_goal' && intent.target !== undefined && intent.target !== typed) return null;
   // Hardening round 5 (rig R4-T1 GOAL-9): buying wording with no saving words ("buy a new phone") is never a goal, whatever the model says.
   if (intent.type === 'set_goal' && buyingWish(raw)) return null;
+  // Second review (17 Nov 2026, live eval): "my goal this year is to run a marathon" is a life goal, not a savings goal. A model's goal
+  // reading needs a saving or money word in the text (save, put aside, a figure, fund, pot, afford, buy…), or a negation / hypothetical
+  // never starts one either.
+  if (intent.type === 'set_goal' && (!/\b(?:sav(?:e|es|ed|ing|ings)|put (?:aside|away)|set aside|stash|fund|pot|afford|buy|pay for|deposit|money|cash|£|\d)/i.test(raw) || notARequest(raw))) return null;
   // Hardening A4 (LLM-11): words and dates the model gives are kept only when the text holds them. A label or goal name not typed is
   // dropped (the reply then has none, or the goal flow asks for it); a goal date the rules do not read the same from the text is dropped.
   if (intent.type === 'log_spend' && intent.label !== undefined && !typedWords(intent.label, raw)) {
@@ -1979,6 +1988,16 @@ async function clarify(c: Ctx, raw: string, rr: Rules): Promise<void> {
   if (options.length === 0) return say(c, 'reply', copy.notSure());
   c.state.flow = { type: 'clarify', originalText: raw, options, attempts: 0, at: nowIso(c), ...(commands.some(Boolean) ? { commands } : {}) };
   await say(c, 'reply', copy.didYouMean({ options: options.map((o, idx) => ({ key: String(idx + 1), label: commands[idx] ? commandLabel(commands[idx]) : intentLabel(o) })) }));
+}
+
+/** A two-request text with a goal cancel the rules read in one part (naming one goal) and a spend in another, as a plain request. */
+function twoPartChanges(c: Ctx, raw: string, today: IsoDay): boolean {
+  if (notARequest(raw)) return false;
+  const open = c.state.goals.filter((g) => g.status === 'active' || g.status === 'paused');
+  const parts = normaliseText(raw).split(TWO_REQUESTS).map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 2) return false;
+  const cancels = parts.some((p) => { const a = parseGoalCancel(p, open.map((g) => g.name)); return !!a?.name && resolveGoal(open, a.name).kind === 'one'; });
+  return cancels && (raw.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).length === 1 && spendPartOf(raw, today) !== null;
 }
 
 /** The one part of a two-request text that the rules read on their own as a spend ("coffee 3.20" in "coffee 3.20 and my goals?"). */

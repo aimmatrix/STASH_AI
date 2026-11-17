@@ -3,56 +3,19 @@
 // hypothetical ("what happens if I cancel…", "should I…") is not even asked about: it goes on to whatever answers questions. A negated
 // or reported sentence ("don't cancel my holiday goal", "my wife said cancel the car goal") is never offered as a cancel.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { chat, DEMO_SWITCHES } from './support/chat';
+import { hostile, person, TEN } from './support/understandPerson';
 import { FakeLlm } from '../src/brain/llm';
 import { parseGoalCancel } from '../src/brain/goalCancel';
 import { speechAct } from '../src/brain/speechAct';
 import { checkCommand, commandRun } from '../src/brain/commands';
-import { seedTwoBanksAndGoals } from '../src/fixtures/twoBanks';
 import { createTrueLayer, trueLayerConfig, trueLayerCardBalance } from '../src/bank/truelayer';
 import { plaidBalance } from '../src/bank/plaid';
 import { balancesOf } from '../src/bank/balances';
 import { moneyFacts } from '../src/brain/openChat';
-import type { Goal, IntentResult, UserState } from '../src/types';
+import type { UserState } from '../src/types';
 import type { SyncInput } from '../src/bank/types';
 
 afterEach(() => { vi.unstubAllEnvs(); });
-
-const SWITCHES = [...DEMO_SWITCHES, 'CATEGORY_PLAN_ENABLED'];
-export const TEN = ['Holiday', 'Car', 'House deposit', 'Christmas', 'Emergency fund', 'Gym', 'Kids', 'Wedding', 'Bike', 'Phone'];
-
-const goalOf = (name: string, i: number): Goal => ({ id: `g${i}`, name, target: 50000, saved: 5000, weeklyContribution: 1500, status: 'active', createdAt: '2026-11-01T00:00:00Z' });
-
-/** A model that always reads the text as this catalogue command, sure of it (0.95), and never answers in words. */
-export const hostile = (command: string | ((t: string) => string)) => new FakeLlm({
-  classify: ((t: string): IntentResult => ({ intent: { type: 'unknown' }, confidence: 0.95, source: 'llm', command: typeof command === 'function' ? command(t) : command })) as never,
-  reply: null, structured: null,
-});
-
-export async function person(o: { goals?: string[]; llm?: FakeLlm | null } = {}) {
-  const w = await chat({ switches: SWITCHES, llm: o.llm ?? null });
-  const st = w.s();
-  seedTwoBanksAndGoals(st, w.clock.now());
-  st.goals = (o.goals ?? TEN).map(goalOf);
-  w.store.put(st);
-  const step = (ms = 60_000) => w.clock.set(new Date(w.clock.now().getTime() + ms).toISOString());
-  /** Sends the texts (a minute apart), then `text`; returns the reply and what the last text changed. */
-  const run = async (text: string, before: string[] = [], gap = 60_000) => {
-    for (const b of before) { await w.say(b); step(gap); }
-    const was: UserState = structuredClone(w.s());
-    const out = (await w.say(text)).join('\n');
-    const now = w.s();
-    return {
-      out, was, now,
-      goalsSame: JSON.stringify(now.goals) === JSON.stringify(was.goals),
-      txnsSame: now.txns.length === was.txns.length,
-      tokenSame: now.addBank?.token === was.addBank?.token,
-      asked: now.goalAsk,
-      flow: now.flow,
-    };
-  };
-  return { ...w, run, step };
-}
 
 type Run = Awaited<ReturnType<Awaited<ReturnType<typeof person>>['run']>>;
 const CANCEL_TALK = /Cancel your|Which goal should I cancel|I've dropped|Cancel one of your goals/;
@@ -455,5 +418,35 @@ describe('adding and logging: a question, a negation or a hypothetical never act
   it('"put £20 into holiday" still adds at once', async () => {
     const p = await person();
     expect((await p.run('put £20 into holiday')).out).toMatch(/^Added £20 to Holiday\./);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Found by the live eval run (second review).
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+describe('live eval misses', () => {
+  it('"my goal this year is to run a marathon": a model\'s goal reading with no saving word starts nothing', async () => {
+    const llm = new FakeLlm({ classify: { intent: { type: 'set_goal', name: 'run a marathon' }, confidence: 0.9, source: 'llm' } as never, reply: 'Good luck with the marathon!', structured: null });
+    const p = await person({ llm });
+    const r = await p.run('my goal this year is to run a marathon');
+    leftAlone(r);
+    expect(r.out).not.toMatch(/How much do you want to save/);
+  });
+  it('a model reading "save for a car" still starts the goal flow', async () => {
+    const llm = new FakeLlm({ classify: { intent: { type: 'set_goal', name: 'car' }, confidence: 0.9, source: 'llm' } as never, reply: null, structured: null });
+    const p = await person({ llm });
+    expect((await p.run('wanna start putting money away for a new car')).flow?.type).toBe('goal');
+  });
+  it('"cancel the first one" after the list went stale: a model never offers the first goal', async () => {
+    const p = await person({ llm: hostile('cancel my Holiday goal') });
+    leftAlone(await p.run('cancel the first one', ['show my goals', 'what can i spend today']));
+  });
+  it('"cancel my car goal and log lunch 8" with a model: the two-part menu, never the open answer', async () => {
+    const llm = new FakeLlm({ classify: { intent: { type: 'unknown' }, confidence: 0.3, source: 'llm' } as never, reply: "Can't cancel goals or log spends.", structured: null });
+    const p = await person({ llm });
+    const r = await p.run('cancel my car goal and log lunch 8');
+    expect(r.out).toMatch(/^Did you mean[\s\S]*Log £8 on lunch[\s\S]*Cancel your Car goal/);
+    expect(r.goalsSame && r.txnsSame).toBe(true);
   });
 });

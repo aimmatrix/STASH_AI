@@ -52,7 +52,9 @@ describe('a loosely worded text reaches the fixed reply through the catalogue', 
       const sentence = fill(c.shape);
       const w = await seeded(said(sentence));
       // (A {count} must be a number the person typed: second review, finding 6d.)
-      let out = await w.say(c.shape.includes('{count}') ? 'blorp 3 wibble' : 'blorp wibble');
+      // (Second review: an 'offer' is put in a menu only when the person's words ground it, so those get grounded texts.)
+      const typed = c.shape.includes('{count}') ? 'blorp 3 wibble' : c.run !== 'offer' ? 'blorp wibble' : c.shape.includes('{goal}') ? 'bin off the italy thing' : 'need another bank on here';
+      let out = await w.say(typed);
       // (Review fix, finding 4: an 'offer' command is only offered; picking it runs it.)
       if (c.run === 'offer') { expect(out, sentence).toMatch(/^Did you mean one of these\?\n1 /); out = await w.say('1'); }
       expect(out, sentence).not.toMatch(/not sure what you mean|Did you mean|I only help with money/);
@@ -72,7 +74,8 @@ describe('a loosely worded text reaches the fixed reply through the catalogue', 
     const w = await seeded((t) => (t.includes('that one') ? said('cancel my {goal} goal') : null));
     await w.say('cancel my goal'); // (the numbered question, then let go)
     await w.say('hmm');
-    expect(await w.say('get rid of that one')).toMatch(/^Did you mean one of these\?\n1 Cancel one of your goals\n/);
+    // (Second review: "cancel my goal" is offered only when the text says "goal".)
+    expect(await w.say('that one goal, get rid of it')).toMatch(/^Did you mean one of these\?\n1 Cancel one of your goals\n/);
     expect(await w.say('1')).toMatch(/^Which goal should I cancel\?/);
   });
 });

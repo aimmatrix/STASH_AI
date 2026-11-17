@@ -68,3 +68,55 @@ Live misses: "and last week?" after a food question (the model offered "What you
 gave the week line), and "my goal this year is to run a marathon" (the model reads it as a new goal and the goal flow asks "How much do
 you want to save?": nothing is saved, pre-existing model reading). Rules-only misses: "drop the italy trip", "actually get rid of that
 one" (both need the model; live, both are offered "Cancel your Italy holiday goal").
+
+## Second review fixes (branch feat/ahr-understanding-fix2, 17 Nov 2026)
+
+A second independent review ran 116 fresh sentences through the real router. The rule now: **a question is never a command**, and
+nothing changes or is removed on a loose reading. `src/brain/speechAct.ts` says what kind of sentence a text is before anything that
+changes state acts on it: a *question* (ends in "?", or "can I / could I / can you / would you / may I…"), a *hypothetical* ("what
+happens if", "what if", "should I", "is it worth", "how do I", "if I…", "imagine", "suppose", "what do you think"), *negated* (don't / do
+not / never / not / no need to / wouldn't / shouldn't / didn't… within three words of a change word), *reported* ("said", "told me",
+"thinks", "reckons", "wants me to") or *taken back* ("actually no", "jk", "scratch that").
+
+- **Goal cancel.** A request put as a question asks "Cancel your X goal? Reply yes or no." at most; a hypothetical is not read at all and
+  goes to whatever answers questions (the model, with the goal facts). "forget (about) my X goal" asks first. Negated / reported /
+  hypothetical texts never cancel, ask or get a cancel offered. "I don't want to cancel my gym goal" is no longer read as a cancel.
+- **The goals list** is no licence to cancel. Chosen: a bare "cancel car" after the list ASKS (two words are not enough); only the full
+  explicit form ("cancel my Car goal", "stop saving for the car") acts at once, list or no list. "The first one" is read only when the list
+  is the last thing Stash sent, within 5 minutes, and it asks.
+- **Offers.** A model's 'offer' command (cancel a goal, add a bank) goes in a "Did you mean…?" menu only when the person's own words
+  ground it: a cancelling word right before a word of the goal's name ("cancle my holiday goal?", "bin off the italy thing"), or the goal
+  named in the last messages plus a cancelling word (never an ordinal, which only the list rule reads); a linking word plus bank/account
+  or a bank's name. "phone died", "bike got nicked", "is the gym goal worth keeping?" no longer offer "Cancel your X goal".
+- **Money in / spends.** A negated text saves nothing ("dont put £20 into holiday", "i never spent 20 on lunch"); a hypothetical goes to the
+  model; someone else's words ask "Add £20 to Holiday? Reply yes or no." first.
+- **Bank link.** A question ("can I add another bank?", "how do I link another bank", "add another bank?") gets 'To add another bank, say
+  "add a bank".' and no link; a request to Stash ("add another bank", "can you add my barclays") still gets the link.
+- **TrueLayer cards** are in credit only when the data proves it (`available` > `credit_limit`, by that difference); otherwise owed as
+  before (-|current|). Plaid unchanged (it documents the sign).
+- Two-part "cancel my car goal and log lunch 8" offers both ("Log £8 on lunch", "Cancel your Car goal"), with or without a model.
+  "stop saving for a bit / for now / stop saving" says goals can't be paused by text yet (nothing changes, no goal flow). "my account got
+  locked / frozen / blocked" gets no accounts menu. A 'show' command may carry a number the person typed: new shape "what were my top
+  {count} spends {period}" (2-10) and the period "in the last N days" (1-90), read by the rules too.
+- A model's goal reading needs a saving or money word ("my goal this year is to run a marathon" starts nothing).
+
+The eval: 164 lines, 71 must-not. Stricter checks: one account or bank asked about means the others' figures are absent; the card line
+must say owed; the accounts list must say "£54.20 owed" and never "in credit"; a "show me" leaves no flow, yes/no or menu open (the one
+named exception is the asked-once plan offer after a spending answer); the owe lines need the answer itself; the two-part spend lines pick
+the offered spend and need exactly one £3.20 row. 30 new lines are questions, negations, reported speech or hypotheticals about
+cancelling, adding or linking (each says whether a yes/no is allowed), plus the sentences from findings 1-6.
+
+| Build | Live model (rig env, demo switches) | Rules only (same switches) |
+| --- | --- | --- |
+| fix2, final code | 164/164 (100%), must-not 71/71 (also 164/164 on two earlier runs) | 161/164 (98%), must-not 71/71 |
+
+Rules-only misses: "drop the italy trip" and "actually get rid of that one" (both need the model by design; live, both are offered
+"Cancel your Italy holiday goal"), and "what do u know about me" (the rules offer "What I remember about you" in a menu; it passed before
+only because the old check did not look for a menu). The first live run of the new eval missed three lines, all fixed and now tested:
+"my goal this year is to run a marathon" (goal flow opened), "cancel the first one" after the list went stale (the model offered the
+first goal), "cancel my car goal and log lunch 8" (the open answer said "Can't cancel goals or log spends").
+
+The 80-sentence sweep (`test/support/sweep80.ts`, `test/understandSweep80.spec.ts`): 80 fresh sentences for a person with ten goals and
+two banks, each run with no model, with a model that always says "cancel my <goal> goal" at 0.95 and with one that always says "add a
+bank" at 0.95, each against what it may do. Before the fixes, no model was clean except "ad another bank?" (menu) while the hostile models
+offered a cancel or a link for 33 of the 80 (idioms, typos, questions); after, all 240 pass.

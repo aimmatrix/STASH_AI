@@ -28,6 +28,7 @@ import { splitOn } from './splitTurn';
 import { balanceOn } from '../features';
 import { multiBankOn } from '../bank/banks';
 import { notARequest } from './speechAct';
+import { bankNamedIn } from '../bank/payeeBank';
 import { safeAccountName } from '../copy/balance';
 
 import { COMMANDS } from './commandList';
@@ -223,6 +224,44 @@ export function offerFirstFits(sentence: string, raw: string, state: UserState):
   if (new RegExp(`(?<=\\s)${escapeRe(name)}s?(?=\\s)`).test(t)) return false;
   const words = name.split(' ').filter((w) => w.length > 2);
   return CANCEL_WORD.test(t) && words.some((w) => new RegExp(`(?<=\\s)${escapeRe(w)}s?(?=\\s)`).test(t));
+}
+
+/** A cancelling word as typed, typos included ("cancle", "delte"). */
+const CANCEL_ISH = String.raw`(?:canc\w*|cansel\w*|delet\w*|delt\w*|remov\w*|drop\w*|scrap\w*|stop\w*|end|bin(?: off)?|ditch\w*|get rid of|forget(?: about)?|close|kill|quit|give up(?: on)?|done with|axe|pack in)`;
+const LINK_ISH = /\b(?:add|ad|link|lnk|connect|conect|hook up|another|new|second|other)\b/;
+
+/**
+ * Second review (17 Nov 2026, the 80-sentence sweep): may the model's 'offer' command go in a "Did you mean…?" menu at all? Only when
+ * the person's own words ground it, and the text is a plain request (never negated, taken back, someone else's words or a hypothetical):
+ *   - "cancel my <goal> goal": a cancelling word, then at most a "my"/"the", then a word of that goal's name ("cancle my holiday goal?",
+ *     "done with the gym"); or the goal was named in the last few messages and the text has a cancelling word. "phone died", "bike got
+ *     nicked", "kill me now, the car broke down", "drop it", "is the gym goal worth keeping?" are not.
+ *   - "cancel my goal": a cancelling word and the word goal.
+ *   - "add a bank": a linking word and a bank or account ("ad another bank?", "lnk my monzo").
+ */
+export function offerGrounded(sentence: string, raw: string, state: UserState): boolean {
+  if (notARequest(raw)) return false;
+  const t = ` ${tidy(raw).replace(/[^\p{L}\p{N}' ]+/gu, ' ').replace(/\s+/g, ' ')} `;
+  const s = tidy(sentence);
+  if (s === 'add a bank') return LINK_ISH.test(t) && (/\b(?:banks?|accounts?)\b/.test(t) || t.trim().split(' ').some((w) => isBankName(w)));
+  if (s === 'cancel my goal') return new RegExp(`\\b${CANCEL_ISH}\\b`).test(t) && /\bgoals?\b/.test(t);
+  const m = /^cancel my (.+) goal$/.exec(s);
+  if (!m) return false;
+  const goals = state.goals.filter((g) => g.status === 'active' || g.status === 'paused');
+  const goal = goals.find((g) => tidy(g.name) === m[1]);
+  if (!goal) return false;
+  // ("cancel the first one" is a place on the goals list: the rules read it, only straight after the list (router.ts). A model never
+  // turns a stale list into a named goal.)
+  const ordinal = /\b(?:first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th|last|top|bottom)\b/.test(t);
+  if (!ordinal && goalsInThread(state, goals).some((g) => g.id === goal.id) && new RegExp(`\\b${CANCEL_ISH}\\b`).test(t)) return true;
+  const words = tidy(goal.name).split(' ').filter((w) => w.length > 2).map(escapeRe);
+  if (words.length === 0) return false;
+  return new RegExp(`\\b${CANCEL_ISH}\\s+(?:(?:my|the|our|that|this|a|an)\\s+)?(?:(?:my|the|our|that|this|a|an|\\w+ing|\\w+)\\s+)?(?:${words.join('|')})s?\\b`).test(t);
+}
+
+/** A real bank's name the code knows ("monzo", "barclays"). */
+function isBankName(w: string): boolean {
+  return w.length > 2 && bankNamedIn(w) !== undefined;
 }
 
 /** The plain words a "Did you mean…?" menu shows for a catalogue sentence (already checked by checkCommand). */

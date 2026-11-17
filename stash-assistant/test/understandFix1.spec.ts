@@ -221,9 +221,18 @@ describe('finding 4: run-directly vs offer-only', () => {
     }
   });
 
-  it('"my bank is rubbish tbh" + the model says "add a bank" at 0.95: offered only, no link, no token', async () => {
+  // (Second review, 17 Nov 2026, the 80-sentence sweep: a model's 'offer' goes in a menu only when the person's own words ground it.
+  // "my bank is rubbish tbh" has no linking word, so it is not offered at all; "need another bank on here" is.)
+  it('"my bank is rubbish tbh" + the model says "add a bank" at 0.95: not even offered', async () => {
     const w = await world(undefined, { classify: said('add a bank', 0.95) });
     const out = await w.say('my bank is rubbish tbh');
+    expect(out).not.toMatch(/https?:\/\/|Link another bank/);
+    expect(w.s().addBank).toBeUndefined();
+  });
+
+  it('"need another bank on here" + the model says "add a bank" at 0.95: offered only, no link, no token', async () => {
+    const w = await world(undefined, { classify: said('add a bank', 0.95) });
+    const out = await w.say('need another bank on here');
     expect(out).not.toMatch(/https?:\/\//);
     expect(w.s().addBank).toBeUndefined();
     expect(out).toMatch(/Did you mean[\s\S]*Link another bank/);
@@ -233,7 +242,7 @@ describe('finding 4: run-directly vs offer-only', () => {
 
   it('a model "cancel my Holiday goal goal" at 0.95 is offered, and picking it still asks yes or no', async () => {
     const w = await world(['Italy holiday', 'Holiday'], { classify: said('cancel my Holiday goal', 0.95) });
-    const out = await w.say('meh not bothered about that beach trip now');
+    const out = await w.say('ditch the holiday thing'); // (second review: an offer needs grounding words; "meh not bothered about that beach trip" is not offered now)
     expect(out).toMatch(/Did you mean[\s\S]*Cancel your Holiday goal/);
     expect(w.active()).toEqual(['Italy holiday', 'Holiday']);
     expect(await w.say('1')).toMatch(/^Cancel your Holiday .*goal\? Reply yes or no\.$/);
