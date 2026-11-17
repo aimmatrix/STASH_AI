@@ -82,3 +82,31 @@ describe('R3 G2.2: "split £90 dinner" keeps its "who with?" open (T2 SPLIT-4/5/
     expect(JSON.stringify(w.s().rules)).toBe(rules);
   });
 });
+
+describe('R3 G2.3: undo straight after a repayment takes the repayment back (T2 SPLIT-16)', () => {
+  it.each(['Jay paid me', 'Jay paid me back £10'])('"%s" then "undo": what Jay owes is back, the lunch stays', async (paid) => {
+    const w = await chat({ switches: SWITCHES });
+    await w.say('split £60 dinner with Jay and Priya'); await w.say('yes');
+    await w.say('spent £12 on lunch');
+    const lunch = w.s().txns.length;
+    await w.say(paid);
+    expect(await w.say('undo')).toEqual(['Jay owes £20 for dinner again.']);
+    expect(w.s().txns.length).toBe(lunch);
+    expect(await w.say('who owes me')).toEqual(['Owed to you: Jay £20 for dinner, Priya £20 for dinner.']);
+  });
+});
+
+describe('R3 G2.4: NOT ME and private mode with the passkey switch off (T5 SEC-5)', () => {
+  it('"private mode on" gets one fixed line, never a claim it was done', async () => {
+    const w = await chat({ switches: SWITCHES, llm: new FakeLlm({ classify: null, reply: "Private mode's on now. What about your money?" }) });
+    expect(await w.say('private mode on')).toEqual(["Private mode isn't available yet, so nothing has changed. Text help to see what I can do."]);
+  });
+  it('then "NOT ME" gives the Phase B rule reply and undoes nothing', async () => {
+    const w = await chat({ switches: SWITCHES.filter((f) => f !== 'SEND_MONEY_ENABLED') });
+    await w.say('spent £12 on lunch');
+    const n = w.s().txns.length;
+    await w.say('private mode on');
+    expect(await w.say('NOT ME')).toEqual(["There's nothing recent on your Stash to undo. Say HELP to see what I can do."]);
+    expect(w.s().txns.length).toBe(n);
+  });
+});

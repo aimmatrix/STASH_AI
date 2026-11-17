@@ -3,3 +3,6 @@
 import { BACKUP_KEEP_DAYS } from '../store/retention';
 
 export const DELETE_BACKUPS_LINE = `Copies in our backups are deleted within ${BACKUP_KEEP_DAYS} days.`;
+
+/** Hardening round 3 (rig T5 SEC-5): "private mode on" or "off" while private mode is not switched on for Stash. Nothing changes. */
+export const PRIVATE_MODE_NOT_YET = "Private mode isn't available yet, so nothing has changed. Text help to see what I can do.";
