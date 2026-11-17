@@ -8,8 +8,11 @@ import type { MemoryItem } from './brain/memory';
 export type Pence = number;     // minor units: pence for GBP, kobo for NGN
 export type CurrencyCode = 'GBP' | 'NGN';
 export type CountryCode = 'GB' | 'NG';
-/** The IANA zones a user can be in (UK: Europe/London, Nigeria: Africa/Lagos). */
-export type TimeZone = 'Europe/London' | 'Africa/Lagos';
+/**
+ * An IANA zone name ('Europe/London', 'Africa/Lagos', 'America/Toronto'). Every zone stored on a profile comes from
+ * bank/countries.ts timeZoneFor, which only returns names that Intl accepts (an unknown or unreadable one falls back to London).
+ */
+export type TimeZone = string;
 /** Who links a bank: real providers by country, or 'demo' (the test personas). */
 export type BankProviderId = 'truelayer' | 'mono' | 'plaid' | 'demo';
 export type IsoDay = string;   // 'YYYY-MM-DD'
