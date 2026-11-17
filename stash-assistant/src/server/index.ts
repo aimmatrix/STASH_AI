@@ -17,7 +17,7 @@ import { channelOf, createSender, imessageStatus, whatsappStatus } from '../tran
 import { imessageAllowList, loopConfig } from '../transport/loopmessage';
 import { allowList, twilioConfig } from '../transport/twilio';
 import type { Deps } from '../types';
-import { flushHeldPhotos, receiveHoldingDelete, receiveInbound } from './inbound';
+import { flushHeldPhotos, receiveHoldingDelete, receiveInbound, receiveSlowDown } from './inbound';
 import { buildServer, type AppHandlers } from './routes';
 import { versionFrom } from './health';
 import { createProviders } from '../bank';
@@ -124,6 +124,7 @@ const handlers: AppHandlers = {
       && imessageAllowList(env).includes(normalisePhone(i.phone)) && loopConfig(env) !== null,
   }),
   inbound: (i) => receiveInbound(deps, send, i),
+  slowDown: (i) => receiveSlowDown(deps, i), // hardening A2
   // Waitlist holding mode: a "delete my data" from a number with an account still runs the normal delete flow (and only that).
   holdingDelete: (i) => receiveHoldingDelete(deps, { env }, i),
   view: (userId) => {

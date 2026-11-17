@@ -105,6 +105,11 @@ export interface AppHandlers {
    * request only opts the number out and nothing is sent (waitlist/holding.ts).
    */
   holdingDelete?(i: { phone: string; text: string; channel: 'whatsapp' | 'imessage' }): Promise<'deleted' | 'kept'>;
+  /**
+   * Hardening A2 (LLM-12): a person with an account went past INBOUND_PER_SENDER. Sends the one "slow down" line (server/inbound.ts
+   * receiveSlowDown), at most once per window per number (the route decides that). Absent: the extra texts are dropped silently, as before.
+   */
+  slowDown?(i: { phone: string; channel: 'whatsapp' | 'imessage' }): Promise<void>;
 }
 
 export interface BuildServerOptions {
@@ -360,6 +365,13 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   const waitlistByIp = createRateLimiter({ ...WAITLIST_PER_IP, now, byAddress: true });
   const waitlistByPhone = createRateLimiter({ ...WAITLIST_PER_PHONE, now });
   const inboundBySender = createRateLimiter({ ...INBOUND_PER_SENDER, now });
+  // Hardening A2 (LLM-12): one "slow down" line per number per window, never one per dropped text.
+  const slowDownBySender = createRateLimiter({ limit: 1, windowMs: INBOUND_PER_SENDER.windowMs, now });
+  const tooFast = (door: InboundDoor, app: 'whatsapp' | 'imessage', phone: string): void => {
+    log(`inbound rate limit: dropped ${app === 'whatsapp' ? 'a whatsapp' : 'an imessage'} text`);
+    if (door !== 'brain' || !handlers.slowDown || !slowDownBySender.take(phone).ok) return;
+    void handlers.slowDown({ phone, channel: app }).catch((err) => { log(`slow down line failed (${errorName(err)})`); });
+  };
   const doorLineByPhone = createRateLimiter({ ...DOOR_LINE_PER_PHONE, now });
   const doorLinesAll = createRateLimiter({ ...DOOR_LINES_PER_DAY, now });
   const providerFetch = o.providerFetch ?? fetch;
@@ -911,7 +923,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     const sid = typeof params.MessageSid === 'string' ? params.MessageSid : '';
     if (sid && !replay.firstTime('twilio', sid)) return xml(reply);
     // Too many texts from one number in a minute: dropped, no reply (a "slow down" text could itself be a loop or land in quiet hours).
-    if (!inboundBySender.take(from).ok) { log('inbound rate limit: dropped a whatsapp text'); return xml(reply); }
+    if (!inboundBySender.take(from).ok) { tooFast(door, 'whatsapp', from); return xml(reply); }
     if (door === 'holding') { runHolding('whatsapp', from, body); return xml(reply); } // task 8.9: never the brain
 
     // Replies go out through the REST API (so they land in the outbox), not TwiML.
@@ -962,7 +974,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     const media = ev.media ?? [];
     if (!ev.text.trim() && (media.length === 0 || door !== 'brain')) return { ok: true };
     if (ev.messageId && !replay.firstTime('loopmessage', `msg:${ev.messageId}`)) return { ok: true }; // same text, new webhook id
-    if (!inboundBySender.take(ev.phone).ok) { log('inbound rate limit: dropped an imessage text'); return { ok: true }; }
+    if (!inboundBySender.take(ev.phone).ok) { tooFast(door, 'imessage', ev.phone); return { ok: true }; }
     if (door === 'holding') { runHolding('imessage', ev.phone, ev.text); return { ok: true }; } // task 8.9: never the brain
 
     const pres = door === 'brain' ? presence({ app: 'imessage', phone: ev.phone, messageId: ev.messageId ?? '', text: ev.text }) : { ready: Promise.resolve(), finish: () => {} };

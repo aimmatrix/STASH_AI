@@ -64,6 +64,7 @@ function recorder() {
     reset: async (u) => { rec('reset')(u); },
     setWhatsApp: (...a) => { rec('setWhatsApp')(...a); },
     setIMessage: (...a) => { rec('setIMessage')(...a); },
+    slowDown: async (i) => { rec('slowDown')(i); },
   };
   return { calls, handlers, count: (name: string) => calls.filter((c) => c.name === name).length };
 }
@@ -358,7 +359,7 @@ describe('Twilio webhook', () => {
     await twilio(t.app, p);
     expect(t.count('inbound')).toBe(2);
   });
-  it('drops texts past 30 a minute from one number, with no reply, and other numbers are unaffected', async () => {
+  it('drops texts past 30 a minute from one number, says "slow down" once (hardening A2), and other numbers are unaffected', async () => {
     const w = wall();
     const logs: string[] = [];
     const t = await boot(PROVIDERS, { now: w.now, logs });
@@ -368,13 +369,17 @@ describe('Twilio webhook', () => {
       expect(r.body).toBe('<?xml version="1.0" encoding="UTF-8"?><Response></Response>');
     }
     expect(t.count('inbound')).toBe(INBOUND_PER_SENDER.limit);
+    // Hardening A2 (LLM-12): five texts were dropped, and the person is told once, not five times.
+    expect(t.calls.filter((c) => c.name === 'slowDown').map((c) => c.args[0])).toEqual([{ phone: ALLOWED, channel: 'whatsapp' }]);
     await twilio(t.app, twilioParams('SMother', OTHER));
     expect(t.count('inbound')).toBe(INBOUND_PER_SENDER.limit + 1);
+    expect(t.count('slowDown')).toBe(1);
     expect(logs.some((l) => l.includes('rate limit'))).toBe(true);
     expect(logs.join('\n')).not.toContain('what can I spend');
     w.advance(61_000);
     await twilio(t.app, twilioParams('SMlater'));
     expect(t.count('inbound')).toBe(INBOUND_PER_SENDER.limit + 2);
+    expect(t.count('slowDown')).toBe(1);
   });
 });
 
@@ -415,9 +420,13 @@ describe('LoopMessage webhook', () => {
       expect((await loop(t.app, loopText({ webhook_id: `wf${i}`, message_id: `mf${i}` }))).statusCode).toBe(200);
     }
     expect(t.count('inbound')).toBe(INBOUND_PER_SENDER.limit);
+    expect(t.calls.filter((c) => c.name === 'slowDown').map((c) => c.args[0])).toEqual([{ phone: ALLOWED, channel: 'imessage' }]);
     w.advance(61_000);
     await loop(t.app, loopText({ webhook_id: 'wlater', message_id: 'mlater' }));
     expect(t.count('inbound')).toBe(INBOUND_PER_SENDER.limit + 1);
+    // A new window, a new flood: one more line.
+    for (let i = 0; i < INBOUND_PER_SENDER.limit + 2; i++) await loop(t.app, loopText({ webhook_id: `wg${i}`, message_id: `mg${i}` }));
+    expect(t.count('slowDown')).toBe(2);
   });
 });
 

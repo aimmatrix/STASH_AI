@@ -9,7 +9,7 @@ import { imessageAllowList, loopConfig, sendIMessage } from '../transport/loopme
 import { allowList, sendWhatsApp, twilioConfig } from '../transport/twilio';
 import { allowListAdmits, type AllowList } from '../transport/trust';
 import { errorName, maskUserId } from '../log';
-import { TURN_FAILED } from '../copy/turn';
+import { SLOW_DOWN, TURN_FAILED } from '../copy/turn';
 import { normalisePhone } from '../store/store';
 import type { Deps, InboundMedia, InboundMessage, OutboundKind, OutboundMessage, Store, VisionImage, WaitTimers } from '../types';
 import { waitlistMode } from '../waitlist/holding';
@@ -506,6 +506,25 @@ async function handleOne(
       deps.log?.(`inbound failed: the apology could not be sent (${errorName(sendErr)}) for ${maskUserId(who.profile.userId)}`);
     }
   }
+}
+
+/**
+ * Hardening A2 (LLM-12): the "slow down" line for a person past the inbound limit, in their lane (after the replies already on their way).
+ * FAIL-SAFE: nobody with no account, a stopped or paused person, or one removed meanwhile gets nothing; a failed send is only logged.
+ */
+export function receiveSlowDown(deps: Deps, i: { phone: string }): Promise<void> {
+  const first = deps.store.findByPhone(i.phone);
+  if (!first) return Promise.resolve();
+  const id = first.profile.userId;
+  return inLane(deps.store, id, async () => {
+    const state = deps.store.get(id);
+    if (!state || state.profile.stopped || state.profile.paused) return;
+    try {
+      await deps.send(id, 'reply', SLOW_DOWN);
+    } catch (err) {
+      deps.log?.(`slow down line not sent (${errorName(err)}) for ${maskUserId(id)}`);
+    }
+  });
 }
 
 /** A swallowed promise from a held message (its own webhook already has its answer): logged by name, never silent. */
