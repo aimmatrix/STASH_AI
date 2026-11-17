@@ -49,6 +49,9 @@ No name, phone number, user ID or message is in either, and neither carries a ta
 
 **Switch.** Off by default. Found prices and finds are stored and reused only when `SEARCH_ENABLED=1` and `SHARE_SEARCH_PRICES=1` (exactly `1`; unset, `0`, `true`, `yes` or anything else is off), because Parallel has not agreed to price reuse. Off, nothing is read from or written to the stored rows, and each search belongs only to the person who asked.
 
+**The country you live in (only when `HOME_COUNTRY_ENABLED=1`).** We search shops in the country you live in. Until you tell us, we assume it from your linked bank (the currency of your accounts, or the country you bank in). We ask you once whether that is right. If you say yes, or tell us the country ("I live in Canada"), we keep that country and the time you told us in your own record. We use it only to choose where to search. It does not change your bank, your currency, your time zone or your price, and it is not used for billing or analytics. The only part of it that leaves Stash is the two-letter country code sent with each search to Parallel, which is the same country field every search already carries. It is in your data export ("export my data") and in "what data do you have", it goes with "delete my data", and you can change it at any time by telling us where you live.
+*(Code note: `src/brain/homeTurn.ts`, `src/bank/markets.ts`; kept as `profile.homeCountry` and `profile.homeCountryAt`; the one question is a ledger entry `home:country` in `state.asked`; export field `livesIn`.)*
+
 ## 3. Bank details and pay links for splits
 *Only when `SPLIT_ENABLED=1`.*
 

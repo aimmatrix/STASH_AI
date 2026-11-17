@@ -77,6 +77,7 @@ import {
     capPhrase,
     parallelExtract,
     parallelSearch,
+    retailerListsApply,
     type ParallelPage,
     type ParallelQueryInput,
     type SearchScope,
@@ -708,10 +709,21 @@ async function verifyPage(
  * runShoppingPipeline cleans them before Parallel (masked, and who it is for taken off the front), and the shop lists the query
  * picks (its scope). Pure.
  */
-export function findWords(request: Pick<ShoppingRequestV1, 'query' | 'mustHaves'>): { query: string; mustHaves: string[]; scopes: readonly SearchScope[] } {
+export function findWords(
+    request: Pick<ShoppingRequestV1, 'query' | 'mustHaves'> & Partial<Pick<ShoppingRequestV1, 'country'>>,
+): { query: string; mustHaves: string[]; scopes: readonly SearchScope[] } {
     const query = withoutPeople(maskForSearch(request.query));
-    return { query, mustHaves: request.mustHaves.map(maskForSearch).filter(Boolean), scopes: scopesForQuery(query, SEARCH_SCOPES) };
+    return { query, mustHaves: request.mustHaves.map(maskForSearch).filter(Boolean), scopes: scopesFor(query, request.country) };
 }
+
+/**
+ * The shop lists a search uses: the query's own (keywords.ts scopesForQuery) for a UK search, exactly as before; the open web alone
+ * for any other market (HOME_COUNTRY_ENABLED=1), because every list is UK shops (parallel.ts RETAILER_DOMAINS).
+ */
+export function scopesFor(query: string, country: string | undefined): readonly SearchScope[] {
+    return country === undefined || retailerListsApply(country) ? scopesForQuery(query, SEARCH_SCOPES) : OPEN_ONLY;
+}
+const OPEN_ONLY: readonly SearchScope[] = ['open'];
 
 /**
  * Run one search. `request` must already be validated (sanitizeShoppingRequest)
@@ -774,7 +786,7 @@ export async function runShoppingPipeline(
         // 1. Parallel search, every scope at once. One scope failing costs recall,
         // not the search; all of them failing is an error.
         let t = now();
-        const settled = await Promise.allSettled((deps.searchScopes ?? scopesForQuery(request.query, SEARCH_SCOPES)).map((scope) =>
+        const settled = await Promise.allSettled((deps.searchScopes ?? scopesFor(request.query, request.country)).map((scope) =>
             parallelSearch(parallel, queryInput, { timeoutMs: budget(SEARCH_TIMEOUT_MS), signal: abort.signal, scope })));
         timings.searchMs = now() - t;
         const answered = settled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));

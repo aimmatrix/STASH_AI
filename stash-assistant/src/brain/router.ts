@@ -34,7 +34,7 @@ import { learnFromUser } from '../engine/categoryLibrary';
 import { hasBankDetails, maskForModel, userTextForModel } from './prompt';
 import { normaliseKey, slugKey } from '../engine/normalise';
 import { forgetEverythingNow, memoryTurn, touchesMemory } from './memoryTurn';
-import { findOfferFor, findTurn, withFindOffer, findOn, readFindSentence } from './findTurn';
+import { findLimitSign, findOfferFor, findTurn, withFindOffer, findOn, readFindSentence } from './findTurn';
 import { findOff } from '../copy/find';
 import { closeForgetAll, forgetAllWaiting, isForgetEverything, knowledgeOn } from './knowledge';
 import {
@@ -69,6 +69,7 @@ import { dormantTurn } from './dormantTurn';
 import { lockTurn } from './lockTurn';
 import { privateTurn } from './privateTurn';
 import { dataTurn } from './dataTurn';
+import { homeTurn } from './homeTurn';
 import { safetyTurn } from './safetyTurn';
 import { noteScamLine, scamLineFor } from './scamGuard';
 import { privateModeOn, revealLine, type ReplyLock } from '../lock/privateMode';
@@ -740,6 +741,13 @@ async function route(c: Ctx, raw: string): Promise<void> {
   if (why) c.photoNote = why;
   if (!raw) return;
 
+  // 1-home. Owner request, 17 Nov 2026 (HOME_COUNTRY_ENABLED=1 only; unset, homeTurn returns false before reading anything): an answer to
+  //     "…which country do you live in?" is taken only while that question is Stash's LAST message (so it is newer than any other open
+  //     question or flow, and their "yes" cannot be stolen from one asked after it); here, before undo, owe, split_paid and the flows, so
+  //     none of those older ones can take its "yes" or "no" first. "I live in Canada" / "where do you think I live?" are read only when
+  //     nothing else waits on the text (busy) and never while linking. A paused person never gets here (step 1 above).
+  if (!c.images && (await homeTurn(state, raw, { now: c.now, say: (kind, text) => say(c, kind, text), busy: !!state.flow || !!open }))) return;
+
   if (await planAutoTurn(state, raw, { snap, now: c.now, say: (kind, text) => say(c, kind, text) })) return; // run 8 task 18.2 (PLAN_AUTO_ENABLED=1 only): "undo" a small plan change, "stop changing my budget"
   // 1a. Undo and correct (task 4.2): "undo", "that's wrong", "that was rent, not spending", "make that £15". They are about what Stash
   // just changed, so they come before memory and before any open flow or question (which they must not answer by accident).
@@ -898,7 +906,7 @@ async function topicStep(c: Ctx, raw: string, rr: Rules, snap: Snapshot, waiting
 
   // 1. A new subject, from rules only. A find sentence stays a find; the same subject named again ("Dubai in June") updates it.
   const opening = readOpening(raw, snap.today);
-  if (opening && !readFindSentence(raw, { names: [], currency: currentCurrency(), country: state.profile.country ?? 'GB' })) {
+  if (opening && !readFindSentence(raw, { names: [], state })) {
     const kept = state.topic;
     if (kept && sameSubject(kept, opening)) {
       if (opening.when) kept.when = opening.when;
@@ -1148,7 +1156,7 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
 
   // A shopping request must never be interpreted as money already spent, even
   // when search is temporarily disabled or no search key has been configured.
-  if (!findOn() && readFindSentence(raw, { names: [], currency: currentCurrency(), country: state.profile.country ?? 'GB' })) {
+  if (!findOn() && readFindSentence(raw, { names: [], state })) {
     return say(c, 'reply', findOff());
   }
 
@@ -1231,7 +1239,7 @@ async function shopTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
     const out = await c.deps.llm.structured(SHOP_PROMPT, maskForModel(scrubOwn(raw), namesToRedact(c.state)));
     const reading = parseShopReading(raw, out);
     if (reading) {
-      const sentence = shopSentence(reading, currentCurrency() === 'NGN' ? '₦' : '£');
+      const sentence = shopSentence(reading, findLimitSign(c.state));
       if (await findTurn(c.state, sentence, { deps: c.deps, userId: c.userId, snap, now: c.now, intent: 'unknown', say: (kind, text) => say(c, kind, text) })) return true;
     }
   }

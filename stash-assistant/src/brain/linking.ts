@@ -33,6 +33,7 @@ import {
   LINK_TTL_MS, PAY_TOKEN_MIN_LIFE_MS, PAY_TOKEN_TTL_MS, RELINK_MIN_LIFE_MS, RELINK_TTL_MS, cleanToken, newToken, tokenLive, tokenNeedsRenewal,
 } from './identity';
 import { amountOf, cleanGoalName, normaliseText, parseRules } from './rules';
+import { homeQuestionFor } from './homeTurn';
 
 /** How many clarifying questions the first chat may ask, one per answer (same as onboard.ts). */
 const FIRST_QUESTIONS = 3;
@@ -381,7 +382,13 @@ async function finishOnboarding(state: UserState, now: Date, say: Say): Promise<
     first.status = 'asked';
     first.askedAt = now.toISOString();
     state.flags.onboardingQuestionsAsked = 1;
+    return;
   }
+  // Owner request, 17 Nov 2026 (HOME_COUNTRY_ENABLED=1 and SEARCH_ENABLED=1 only; otherwise null and the turn ends as before): with no
+  // other question in this turn, the one question about where they live takes the free slot (still two messages at most: the answer
+  // or budget before it, then this). Asked once ever; otherwise it rides the first search result (brain/findTurn.ts).
+  const home = homeQuestionFor(state, now);
+  if (home) await say('question', home);
 }
 
 // ---------------------------------------------------------------------------

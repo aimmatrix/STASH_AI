@@ -3,8 +3,9 @@
 // the checked offers and the engine's own figure (rule A, BUILD-LOOP-RESUME-4).
 import type { Pence } from '../types';
 import { formatDayMonth, formatDayShort } from '../clock';
-import { formatExact } from '../money';
+import { currentCurrency, formatExact } from '../money';
 import { maskAccountLike } from '../engine/categoryLibrary';
+import { formatMoney as formatAnyCurrency, minorUnitFactor } from '../search/money';
 import { moneyTokens } from '../search/offers';
 import { FIND_LIMIT, bold, checkMessage, money } from './format';
 
@@ -28,14 +29,69 @@ export function findBlocked(): string {
   return "That's not something I can look for, sorry.";
 }
 
-/** The sentence asked for a search but named nothing to search for. */
-export function findWhat(): string {
-  return 'What should I look for? Try "find me running shoes under £60".';
+/**
+ * HOME_COUNTRY_ENABLED markets: how an example limit is typed in each search currency (as search/intent.ts reads it on that search:
+ * "$60" is the market's own dollar). Pounds are the run 7 examples, so a UK search reads exactly as before.
+ */
+const EXAMPLE_LIMITS: Readonly<Record<string, { one: string; lo: string; hi: string }>> = {
+  GBP: { one: '£60', lo: '£30', hi: '£50' },
+  NGN: { one: '₦60,000', lo: '₦30,000', hi: '₦50,000' },
+  USD: { one: '$60', lo: '$30', hi: '$50' },
+  CAD: { one: '$60', lo: '$30', hi: '$50' },
+  AUD: { one: '$60', lo: '$30', hi: '$50' },
+  NZD: { one: '$60', lo: '$30', hi: '$50' },
+  EUR: { one: '€60', lo: '€30', hi: '€50' },
+  CHF: { one: 'CHF 60', lo: 'CHF 30', hi: 'CHF 50' },
+};
+const exampleLimits = (currency: string) => EXAMPLE_LIMITS[currency] ?? EXAMPLE_LIMITS.GBP;
+
+/** The search currencies in words, for the lines that name one ("Prices are in Canadian dollars"). Unknown: its ISO code. */
+const CURRENCY_WORDS: Readonly<Record<string, string>> = {
+  GBP: 'pounds', NGN: 'naira', USD: 'US dollars', CAD: 'Canadian dollars', AUD: 'Australian dollars', NZD: 'New Zealand dollars',
+  EUR: 'euros', CHF: 'Swiss francs',
+};
+export const currencyWords = (currency: string): string => CURRENCY_WORDS[currency] ?? currency;
+
+/** The sentence asked for a search but named nothing to search for. `currency` = the search's (pounds when not given, as before). */
+export function findWhat(currency = 'GBP'): string {
+  return `What should I look for? Try "find me running shoes under ${exampleLimits(currency).one}".`;
 }
 
-/** A typed limit that could not be read whole ("under £ 1 500", "£10-ish"). No limit is guessed. */
-export function findUnclearAmount(): string {
-  return 'I couldn\'t read that limit. Try "under £60" or "£30 to £50".';
+/** A typed limit that could not be read whole ("under £ 1 500", "£10-ish"). No limit is guessed. `currency` as findWhat. */
+export function findUnclearAmount(currency = 'GBP'): string {
+  const e = exampleLimits(currency);
+  return `I couldn't read that limit. Try "under ${e.one}" or "${e.lo} to ${e.hi}".`;
+}
+
+/**
+ * HOME_COUNTRY_ENABLED=1: a limit typed in another currency than the shops where they live price in ("under £50" on a Canadian
+ * search). Nothing is converted and nothing is fetched. `place` reads after "in" ('Canada', 'the US').
+ */
+export function findLimitIn(place: string, currency: string): string {
+  return `Shops in ${place} price in ${currencyWords(currency)}, so send your limit in those, like "under ${exampleLimits(currency).one}".`;
+}
+
+/** HOME_COUNTRY_ENABLED=1: they live where Stash cannot search yet. `place` reads after "in" ('India', 'the UAE'). No fetch. */
+export function findNotThere(place: string): string {
+  return `I can't search shops in ${place} yet.`;
+}
+
+/**
+ * HOME_COUNTRY_ENABLED=1: the result's prices are in another currency than the person's own week, so there is no leave line (Stash
+ * never converts or guesses a rate) and this note stands in its place.
+ */
+export function findPricesIn(currency: string): string {
+  return `Prices are in ${currencyWords(currency)}, so I can't say what it leaves in your week.`;
+}
+
+/**
+ * A price in the search's currency. The person's own currency (or none given): the house format, exactly as before ('£14.99',
+ * '₦28,000'). Any other (a HOME_COUNTRY_ENABLED market): that currency's own sign or code ('CA$49.99', '€19.50', 'CHF 49.90'),
+ * never the person's own sign.
+ */
+export function priceIn(minor: Pence, currency?: string): string {
+  if (!currency || currency === currentCurrency()) return formatExact(minor);
+  return formatAnyCurrency(minor / minorUnitFactor(currency), currency);
 }
 
 /** Not a UK pound account: search only covers UK shops for now. */
@@ -59,9 +115,10 @@ export function findFailed(): string {
 }
 
 /** Nothing passed the checks: one line and one suggestion, never a made-up option. `cap` is the limit the person typed, if any. */
-export function findNothing(i: { cap: Pence | null; inclusive?: boolean }): string {
+export function findNothing(i: { cap: Pence | null; inclusive?: boolean; currency?: string }): string {
+  const cap = i.cap !== null && i.currency && i.currency !== currentCurrency() ? priceIn(i.cap, i.currency) : i.cap !== null ? money(i.cap) : '';
   return i.cap !== null
-    ? `Nothing ${i.inclusive ? 'up to' : 'under'} ${money(i.cap)} passed my checks, so I won't guess. A higher limit might find some.`
+    ? `Nothing ${i.inclusive ? 'up to' : 'under'} ${cap} passed my checks, so I won't guess. A higher limit might find some.`
     : 'Nothing I found passed my checks, so I won\'t guess. A plainer name, like "air fryer", might find some.';
 }
 
@@ -75,6 +132,8 @@ export interface FindOptionView {
   seen: string;
   delivery: 'free' | 'extra' | 'unknown';
   total: Pence | null;
+  /** The search's currency (HOME_COUNTRY_ENABLED markets). Unset or the person's own: shown in the house format, as before. */
+  currency?: string;
 }
 
 const MAX_TITLE = 60;
@@ -172,7 +231,7 @@ export function optionLine(o: FindOptionView): string | null {
   const shop = shownName(shopLabel(o.shop), MAX_SHOP);
   if (!link || !title || !shop) return null;
   const delivery = o.delivery === 'free' ? ', free delivery' : o.delivery === 'extra' ? ', plus delivery' : ', delivery not shown';
-  return `${title}: ${formatExact(o.price)} at ${shop}${delivery} (seen ${formatDayMonth(o.seen)}) ${link}`;
+  return `${title}: ${priceIn(o.price, o.currency)} at ${shop}${delivery} (seen ${formatDayMonth(o.seen)}) ${link}`;
 }
 
 /** The engine's own line: what the cheapest option, delivery included, leaves this week. Only when it fits. */
@@ -199,7 +258,16 @@ export function findCheckedNote(c: FindChecked): string {
  * end; `checked` (a find answered from memory, task 16.2) adds findCheckedNote to the head; an option line that would break a copy rule on its own (a banned word or a broken value in a page title) is left out, never
  * rewritten. Null when no option can be shown (the caller then sends findNothing).
  */
-export function findResult(i: { options: FindOptionView[]; remainingWeek: Pence | null; checked?: FindChecked }): string | null {
+export function findResult(i: {
+  options: FindOptionView[]; remainingWeek: Pence | null; checked?: FindChecked;
+  /** A line in the leave line's place (findPricesIn), when the prices are in another currency. */
+  note?: string;
+  /**
+   * A last paragraph after the result (the one-time home question, brain/homeTurn.ts). Options are dropped from the end to make room
+   * for it inside FIND_LIMIT; when even one option leaves no room, the result goes without it (the caller checks with endsWith).
+   */
+  tail?: string;
+}): string | null {
   const lines: { o: FindOptionView; line: string }[] = [];
   for (const o of i.options) {
     const line = optionLine(o);
@@ -214,8 +282,14 @@ export function findResult(i: { options: FindOptionView[]; remainingWeek: Pence 
     const week = i.remainingWeek;
     const left = cheapest !== null && week !== null && week > 0 && week - cheapest >= 0 ? week - cheapest : null;
     const head = `${n === 1 ? 'Here is one I found' : `Here are ${n} I found`}${i.checked ? findCheckedNote(i.checked) : ''}:`;
-    const text = [head, ...shown.map((x) => x.line), ...(left !== null ? [findLeaves({ left, single: n === 1 })] : [])].join('\n');
+    const text = [head, ...shown.map((x) => x.line), ...(left !== null ? [findLeaves({ left, single: n === 1 })] : []), ...(i.note ? [i.note] : [])].join('\n');
+    if (i.tail) {
+      const withTail = `${text}\n\n${i.tail}`;
+      if (withTail.length <= FIND_LIMIT) return withTail;
+      continue;
+    }
     if (text.length <= FIND_LIMIT) return text;
   }
-  return null;
+  // No room for the tail with even one option: the result as it would be without it.
+  return i.tail ? findResult({ ...i, tail: undefined }) : null;
 }

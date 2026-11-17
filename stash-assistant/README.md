@@ -7,6 +7,8 @@ and answers short texts ("what can I spend today?", "spent 12 on lunch", "undo")
 what a payment is, it asks. It never moves money without the person's approval at their bank: with
 `SEND_MONEY_ENABLED=1` it can set a payment up when asked in chat ("send £20 to Jay"), and the person
 approves it in their own bank's app; unset, it makes no payment request at all (PLAN.md section 17).
+With `HOME_COUNTRY_ENABLED=1` it searches shops in the country the person lives in: assumed from their bank, asked once, and
+saved when they say ("I live in Canada"); nothing else about the account changes (PLAN.md section 17).
 
 It is one Node process (Fastify web server, one SQLite file, one timer) in this folder. Nothing in it
 imports the app. A model (OpenAI, Claude or Gemini) is optional; with no key the rules and the written
