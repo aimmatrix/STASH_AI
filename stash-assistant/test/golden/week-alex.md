@@ -118,7 +118,7 @@ _Under-budget week, then Sunday 18:00_
 
 **08:30 Stash · daily_reminder**
 > Morning Alex ☀️ Energy £110 goes out tomorrow.
-> *£38 to spend today.* £116 left this week.
+> *£38 to spend today.* £115 left this week.
 
 **20:30 Stash · eod_rebalance**
 > Today: £15. Your new daily amount is *£50* for the next 2 days.

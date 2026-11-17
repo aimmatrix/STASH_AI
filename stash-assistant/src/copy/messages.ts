@@ -4,7 +4,7 @@ import type { DayState, Goal, GoalProposal, IsoDay, Pence, Question, WeekPlan, W
 import { ceilToPound, floorToPound, threshold } from '../money';
 import { formatDayMonth } from '../clock';
 import {
-  LIMITS, billAmount, bold, displayName, dueWhen, money, optionLines, shortWeekday,
+  LIMITS, billAmount, bold, displayName, dueWhen, money, moneyLeft, optionLines, shortWeekday,
   singleQuestionMark, weekChange, day as fmtDay,
 } from './format';
 import { todayLine } from './replies';
@@ -161,7 +161,7 @@ export function overAlert(i: { day: DayState; tomorrow: { amount: Pence; days: n
   }
   const over = Math.max(0, d.spentToday - d.allowanceToday);
   const first = `Heads up: today's ${money(d.spentToday)} is ${money(over)} over your ${money(d.allowanceToday)} for today. No stress.`;
-  const left = `You've got ${money(Math.max(0, d.remainingWeek))} left for the week`;
+  const left = `You've got ${moneyLeft(Math.max(0, d.remainingWeek))} left for the week`;
   if (i.tomorrow && i.tomorrow.amount > 0) {
     const per = i.tomorrow.days === 1 ? `about ${money(i.tomorrow.amount)} tomorrow` : `about ${money(i.tomorrow.amount)} a day from tomorrow`;
     return `${first}\n${left}, ${per}.${tail}`;
@@ -180,7 +180,7 @@ export function eodRebalance(i: {
     return `${today} That's all of this week's amount. Next week starts fresh on Monday.`;
   }
   if (!i.tomorrow || i.tomorrow.days <= 0) {
-    return `${today} That's your week done, with ${bold(money(i.remainingWeek))} left.`;
+    return `${today} That's your week done, with ${bold(moneyLeft(i.remainingWeek))} left.`;
   }
   const span = i.tomorrow.days === 1 ? 'for tomorrow' : `for the next ${i.tomorrow.days} days`;
   return `${today} Your new daily amount is ${bold(money(i.tomorrow.amount))} ${span}.`;

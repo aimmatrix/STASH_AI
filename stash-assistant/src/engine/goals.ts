@@ -62,7 +62,8 @@ export function activateGoal(p: GoalProposal, id: string, createdAt: IsoTime): G
     id, name: p.name, target: p.target, saved: p.saved,
     ...(p.targetDate ? { targetDate: p.targetDate } : {}),
     weeklyContribution: p.weeklyContribution,
-    status: 'active',
+    // Hardening C2 (MON-7): a goal whose target is already saved is never an active goal taking money from the week.
+    status: p.target > 0 && p.saved >= p.target ? 'done' : 'active',
     createdAt,
   };
 }

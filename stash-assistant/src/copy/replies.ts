@@ -3,7 +3,7 @@
 import type { DayState, Goal, IncomeStream, IsoDay, Obligation, Pence, Question, WeekPlan } from '../types';
 import { floorToPound, formatExact } from '../money';
 import { formatDayMonth } from '../clock';
-import { bold, billAmount, displayName, dueWhen, exampleMoney, money, optionLines, singleQuestionMark } from './format';
+import { bold, billAmount, displayName, dueWhen, exampleMoney, money, moneyLeft, optionLines, singleQuestionMark } from './format';
 
 const NEXT_WEEK = 'Next week starts fresh on Monday.';
 
@@ -17,15 +17,15 @@ export function todayLine(d: DayState): string {
   }
   if (d.overToday) {
     return `You've spent ${money(d.spentToday)} today, ${money(d.spentToday - d.allowanceToday)} over today's ${money(d.allowanceToday)}. `
-      + `You've got ${bold(`${money(d.remainingWeek)} for the rest of the week`)}.`;
+      + `You've got ${bold(`${moneyLeft(d.remainingWeek)} for the rest of the week`)}.`;
   }
   const left = d.allowanceToday - d.spentToday;
   const head = d.spentToday === 0
-    ? bold(`${money(left)} to spend today.`)
-    : bold(`${money(left)} left to spend today.`);
+    ? bold(`${moneyLeft(left)} to spend today.`)
+    : bold(`${moneyLeft(left)} left to spend today.`);
   if (d.daysLeftIncludingToday <= 1) return `${head} It's the last day of your week.`;
-  if (d.allowanceToday <= 0) return `${head} ${money(d.remainingWeek)} left this week, so a light day helps.`;
-  return `${head} ${money(d.remainingWeek)} left this week.`;
+  if (d.allowanceToday <= 0) return `${head} ${moneyLeft(d.remainingWeek)} left this week, so a light day helps.`;
+  return `${head} ${moneyLeft(d.remainingWeek)} left this week.`;
 }
 
 /** 'what can I spend today' */
@@ -50,8 +50,8 @@ export function weekStatus(i: { day: DayState; plan: WeekPlan }): string {
     return `${head} this week. That's all of this week's amount. ${NEXT_WEEK}`;
   }
   const perDay = floorToPound(Math.floor(d.remainingWeek / Math.max(1, d.daysLeftIncludingToday)));
-  if (perDay <= 0) return `${head} this week. ${money(d.remainingWeek)} left.`;
-  return `${head} this week. ${money(d.remainingWeek)} left, about ${money(perDay)} a day.`;
+  if (perDay <= 0) return `${head} this week. ${moneyLeft(d.remainingWeek)} left.`;
+  return `${head} this week. ${moneyLeft(d.remainingWeek)} left, about ${money(perDay)} a day.`;
 }
 
 /** 'what's coming out' */
@@ -86,7 +86,7 @@ export function spendFigure(i: { day: DayState; tomorrow: { amount: Pence; days:
     }
     return over;
   }
-  return `${money(Math.max(0, d.allowanceToday - d.spentToday))} left for today.`;
+  return `${moneyLeft(Math.max(0, d.allowanceToday - d.spentToday))} left for today.`;
 }
 
 /** After 'I spent £8 on a haircut'. */

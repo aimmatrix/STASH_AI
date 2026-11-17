@@ -3,7 +3,7 @@
 // every figure comes in as an argument, one '?' at most, kind tone, no shame words.
 import type { Pence } from '../types';
 import { floorToPound } from '../money';
-import { bold, exampleMoney, money } from './format';
+import { bold, exampleMoney, money, moneyLeft } from './format';
 import { CURRENCY_SYMBOL, formatIn, isDollar } from '../money';
 import type { CurrencyCode } from '../types';
 
@@ -29,7 +29,7 @@ export function afford(i: { amount: Pence; label?: string; remainingWeek: Pence;
     return `You've already used this week's amount, so ${i.label ? `${item.charAt(0).toLowerCase()}${item.slice(1)}` : item} would be on top. ${NEXT_WEEK}`;
   }
   if (left < 0) {
-    return `That's more than the ${money(i.remainingWeek)} you've got left this week. It's your call. ${NEXT_WEEK}`;
+    return `That's more than the ${moneyLeft(i.remainingWeek)} you've got left this week. It's your call. ${NEXT_WEEK}`;
   }
   if (left === 0) {
     return `${i.label ? item : `Spending ${item}`} would use up everything you've got left this week.`;
@@ -37,9 +37,9 @@ export function afford(i: { amount: Pence; label?: string; remainingWeek: Pence;
   const perDay = i.daysLeft > 1 ? floorToPound(Math.floor(left / i.daysLeft)) : 0;
   const lead = i.label ? item : `Spending ${item}`;
   if (perDay > 0) {
-    return `${lead} would leave you ${bold(money(left))} for the rest of the week, about ${money(perDay)} a day.`;
+    return `${lead} would leave you ${bold(moneyLeft(left))} for the rest of the week, about ${money(perDay)} a day.`;
   }
-  return `${lead} would leave you ${bold(money(left))} for the rest of the week.`;
+  return `${lead} would leave you ${bold(moneyLeft(left))} for the rest of the week.`;
 }
 
 /**
@@ -53,7 +53,7 @@ export function affordRegular(i: { amount: Pence; per: 'week' | 'month' | 'year'
   if (i.weekBudget <= 0 || left < 0) {
     return `${lead}, more than the ${money(Math.max(0, i.weekBudget))} you have to spend each week. It's your call.`;
   }
-  return `${lead}, which would leave you ${bold(money(left))} a week to spend.`;
+  return `${lead}, which would leave you ${bold(moneyLeft(left))} a week to spend.`;
 }
 
 /**
@@ -66,7 +66,7 @@ export function affordSpread(i: { amount: Pence; label?: string; weeks: number; 
   if (i.weekBudget <= 0 || left < 0) {
     return `${lead}, more than the ${money(Math.max(0, i.weekBudget))} you have to spend each week. It's your call.`;
   }
-  return `${lead}, which would leave you ${bold(money(left))} a week to spend.`;
+  return `${lead}, which would leave you ${bold(moneyLeft(left))} a week to spend.`;
 }
 
 const CURRENCY_NAME: Record<CurrencyCode, string> = { GBP: 'pounds', NGN: 'naira', CAD: 'Canadian dollars', USD: 'US dollars' };

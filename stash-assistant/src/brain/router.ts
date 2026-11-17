@@ -2435,6 +2435,11 @@ async function advanceGoal(c: Ctx, snap: Snapshot): Promise<void> {
     name: d.name, target: d.target, ...(d.targetDate ? { targetDate: d.targetDate } : {}), today: snap.today,
     incomes: snap.analysis.incomes, obligations: snap.analysis.obligations, goals: c.state.goals, usualWeek: snap.usualWeek,
   });
+  // Hardening C2 (MON-7): already saved in full: said, never offered as "Yes, start it".
+  if (proposal.target > 0 && proposal.saved >= proposal.target) {
+    c.state.flow = undefined;
+    return say(c, 'reply', afford.goalAlreadyDone({ name: proposal.name }));
+  }
   flow.awaiting = 'confirm';
   flow.proposal = proposal;
   return say(c, 'goal_confirm', copy.goalConfirm(proposal, { signUp: linkingGoal(c) }));
@@ -2511,6 +2516,11 @@ async function confirmGoal(c: Ctx, snap: Snapshot, choice: 'start' | 'smaller' |
 
 async function activate(c: Ctx, proposal: GoalProposal): Promise<void> {
   const { state } = c;
+  // Hardening C2 (MON-7): the target is already saved, so there is nothing to start (and no weekly amount to take).
+  if (proposal.target > 0 && proposal.saved >= proposal.target) {
+    state.flow = undefined;
+    return say(c, 'reply', afford.goalAlreadyDone({ name: proposal.name }));
+  }
   const goal = activateGoal(proposal, `g_${c.now.getTime().toString(36)}_${state.goals.length}`, nowIso(c));
   state.goals.push(goal);
   state.flow = undefined;

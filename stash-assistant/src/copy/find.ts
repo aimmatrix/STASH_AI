@@ -7,7 +7,7 @@ import { currentCurrency, formatExact } from '../money';
 import { maskAccountLike } from '../engine/categoryLibrary';
 import { formatMoney as formatAnyCurrency, minorUnitFactor } from '../search/money';
 import { moneyTokens } from '../search/offers';
-import { FIND_LIMIT, bold, checkMessage, money } from './format';
+import { FIND_LIMIT, bold, checkMessage, money, moneyLeft } from './format';
 
 /** The offer at the end of a "can I afford it" answer that fits (asked once per item, through the ledger). */
 export const FIND_OFFER_LINE = 'Want me to find some?';
@@ -241,7 +241,7 @@ export function optionLine(o: FindOptionView): string | null {
 
 /** The engine's own line: what the cheapest option, delivery included, leaves this week. Only when it fits. */
 export function findLeaves(i: { left: Pence; single: boolean }): string {
-  return `${i.single ? 'That' : 'The cheapest'}, with delivery, would leave you ${bold(money(i.left))} for the rest of the week.`;
+  return `${i.single ? 'That' : 'The cheapest'}, with delivery, would leave you ${bold(moneyLeft(i.left))} for the rest of the week.`;
 }
 
 /**

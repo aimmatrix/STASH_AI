@@ -1,7 +1,7 @@
 // Run 9 task 23.1 (LARGE_PAYMENT_ENABLED=1 only): the words of the big payment note and of its three chat settings. Pure functions:
 // every figure comes in already worked out by the engine (brain/largePaymentTurn.ts); this file only writes it with the house format.
 import type { Pence } from '../types';
-import { money } from './format';
+import { money, moneyLeft } from './format';
 
 /**
  * The note, two short sentences: "£240 went to Currys today. That leaves you £31 for today." With more payments over the person's amount
@@ -11,7 +11,7 @@ import { money } from './format';
 export function largePaymentNote(i: { amount: Pence; merchant: string; when: 'today' | 'yesterday'; more: number; over: Pence; left: Pence }): string {
   const where = i.merchant ? ` went to ${i.merchant}` : ' went out';
   const more = i.more > 0 ? `, and ${i.more} more payment${i.more === 1 ? '' : 's'} over ${money(i.over)}` : '';
-  return `${money(i.amount)}${where} ${i.when}${more}. That leaves you ${money(i.left)} for today.`;
+  return `${money(i.amount)}${where} ${i.when}${more}. That leaves you ${moneyLeft(i.left)} for today.`;
 }
 
 /** "tell me about payments over £250". */

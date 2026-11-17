@@ -9,6 +9,15 @@ export function money(p: Pence): string {
   return formatMoney(p);
 }
 
+/**
+ * Hardening C2 (MON-10): a "left" or "remaining" figure. Where the house format drops the pence (from £10 up) it rounds DOWN, never up,
+ * so £44.50 left reads "£44", not "£45" (money() rounds half up, which is right for spent and over). Under £10 the pence show, as before.
+ */
+export function moneyLeft(p: Pence): string {
+  if (p > 0 && p >= threshold('show_minor_below')) return formatMoney(Math.floor(p / 100) * 100);
+  return formatMoney(p);
+}
+
 /** Bills under £20 show their pence ('Netflix £12.99'); £20 and over use the house format ('PureGym £25'). (Naira shows whole naira either way.) */
 export function billAmount(p: Pence): string {
   return p < threshold('bill_exact_below') ? formatExact(p) : formatMoney(p);

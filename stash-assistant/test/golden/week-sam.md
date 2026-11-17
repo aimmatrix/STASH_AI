@@ -104,7 +104,7 @@ _Under-budget week, then Sunday 18:00_
 ## Fri 13 Nov 2026
 
 **08:30 Stash · daily_reminder**
-> Morning Sam ☀️ *£22 to spend today.* £68 left this week.
+> Morning Sam ☀️ *£22 to spend today.* £67 left this week.
 
 ## Sat 14 Nov 2026
 
