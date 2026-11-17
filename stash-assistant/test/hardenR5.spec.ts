@@ -189,3 +189,14 @@ describe('R5 item 5: general rule, with a set-up question open', () => {
     expect(asksSomething('Say "what do I owe" to see your list.')).toBe(false);
   });
 });
+
+describe('R5 item 6 (OWE-4): cancelling a debt that is not there', () => {
+  it('rig sequence: nothing owed to Jay, then a £20 debt, then cancel', async () => {
+    const w = await chat({ persona: 'alex', switches: SWITCHES });
+    expect(await say(w, 'cancel what I owe Jay')).toBe('You don\'t owe Jay anything that I know of. Say "what do I owe" to see your list.');
+    expect(await say(w, 'I owe Jay £20')).toMatch(/^Got it: you owe Jay £20\./);
+    await w.say('no rush');
+    expect(await say(w, 'cancel what I owe Jay')).toBe("Done, I've taken the £20 you owe Jay off your list.");
+    expect(await say(w, 'cancel what I owe Jay')).toBe('You don\'t owe Jay anything that I know of. Say "what do I owe" to see your list.');
+  });
+});
