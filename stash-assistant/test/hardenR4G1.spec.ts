@@ -159,7 +159,9 @@ describe('R4 item 1: plainAnswer, per flow kind', () => {
   const goal = (awaiting: 'name' | 'target' | 'date' | 'confirm') => ({ kind: 'goal' as const, awaiting });
   it.each([
     ['a new phone', 'name', true], ['Dubai trip', 'name', true], ['forget everything', 'name', false], ['info', 'name', false], ['yes', 'name', false],
-    ['£600', 'target', true], ['about 600', 'target', true], ['buy a new phone', 'target', false], ['I want a new phone, around £600', 'target', false], ['March', 'target', false],
+    ['£600', 'target', true], ['about 600', 'target', true], ['buy a new phone', 'target', false], ['I want a new phone, around £600', 'target', false],
+    // (Round 5, rig R4-T1 GOAL-5: a date said at "How much?" is now the goal's own: kept as its date, and the amount asked again.)
+    ['March', 'target', true],
     ['March', 'date', true], ['in 3 months', 'date', true], ['skip', 'date', true], ['info', 'date', false], ['buy a new phone', 'date', false],
     ['1', 'confirm', true], ['3', 'confirm', true], ['make it smaller', 'confirm', true], ['I spent £5 on lunch', 'confirm', false],
   ] as const)('goal: "%s" at %s → %s', (text, awaiting, want) => {

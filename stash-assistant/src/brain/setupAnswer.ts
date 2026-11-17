@@ -163,7 +163,9 @@ export function plainAnswer(raw: string, ask: OpenAsk, today: IsoDay): boolean {
         if (n !== null) return n <= 3;
         return plainYesNo(t) || /^(?:make it )?(?:smaller|less|lower|a smaller one|use a later date|later date|later|start(?: it)?)$/.test(t);
       }
-      if (ask.awaiting === 'target') return AMOUNT_REPLY.test(t) || NO_DATE.test(t) || /^(?:no|nope|nah)$/.test(t);
+      // Hardening round 5 (rig R4-T1 GOAL-5): a date said before the amount ("March") is the goal's too. It is kept as the date and the
+      // amount is asked for again; a target is only ever a figure the person typed for this goal.
+      if (ask.awaiting === 'target') return AMOUNT_REPLY.test(t) || NO_DATE.test(t) || /^(?:no|nope|nah)$/.test(t) || goalDateOnly(t, today);
       if (ask.awaiting === 'date') {
         if (NO_DATE.test(t) || optionOf(t) === 3) return true;
         if (words > 6 || OWN_THING.test(t.replace(/\b(?:buy|holiday|trip|phone)\b/g, ''))) return false;
@@ -175,6 +177,14 @@ export function plainAnswer(raw: string, ask: OpenAsk, today: IsoDay): boolean {
       return words <= 6 && !/\d/.test(t) && !NOT_A_NAME.test(t) && yesNoOf(t) === null && !plainYesNo(t);
     }
   }
+}
+
+/** Just a deadline for a goal, with no figure and nothing of its own: "March", "by March", "next summer", "in 3 months". */
+export function goalDateOnly(t: string, today: IsoDay): boolean {
+  const n = normaliseText(t).replace(/[.!]+$/, '').trim();
+  if (!n || n.split(' ').length > 4 || /[£$€₦?]/.test(n) || OWN_THING.test(n) || NOT_A_NAME.test(n)) return false;
+  if (/\d/.test(n) && !/^(?:by |in |before )?(?:\d+ (?:weeks?|months?|years?)|\d{1,2}(?:st|nd|rd|th)?(?: of)? [a-z]+|[a-z]+ \d{1,2}(?:st|nd|rd|th)?|\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?|[a-z]+ 20\d\d)$/.test(n)) return false;
+  return DATEISH.test(n) && parseTargetDate(n, today) !== undefined;
 }
 
 /** A bare reply: a plain yes or no, an option number, or just a figure ("12", "£40"). It answers only Stash's MOST RECENT question. */

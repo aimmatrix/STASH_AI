@@ -78,7 +78,7 @@ import { safetyTurn } from './safetyTurn';
 import { trustTurn } from './trustTurn';
 import { parseGoalCancel } from './goalCancel';
 import { standsAlone, type OpenItem } from './standsAlone';
-import { asksSomething, bareReply, leadsWithYesNo, plainAnswer, plainSetupAnswer, plainYesNo, SETUP_CANCEL, type OpenAsk } from './setupAnswer';
+import { asksSomething, bareReply, goalDateOnly, leadsWithYesNo, plainAnswer, plainSetupAnswer, plainYesNo, SETUP_CANCEL, type OpenAsk } from './setupAnswer';
 import * as interruptCopy from '../copy/interrupt';
 import * as balanceCopy from '../copy/balance';
 import { capByBalance } from '../engine/balanceCap';
@@ -2696,6 +2696,15 @@ async function goalInput(c: Ctx, raw: string, flow: GoalFlow, snap: Snapshot): P
     if (!name) return say(c, 'reply', copy.goalAsk('name'));
     flow.draft.name = name;
   } else if (flow.awaiting === 'target') {
+    // Hardening round 5 (rig R4-T1 GOAL-5): "March" at "How much do you want to save?" was handed to the model, which offered "Holiday
+    // goal by 1 Mar still needs £400" from the running Holiday goal. A date said first is kept as the date and the amount is asked for
+    // again; the target is only ever a figure typed for this goal.
+    if (goalDateOnly(raw, snap.today)) {
+      const date = parseTargetDate(normaliseText(raw), snap.today);
+      if (date) flow.draft.targetDate = date;
+      flow.at = nowIso(c);
+      return say(c, 'reply', copy.goalAsk('target', { name: flow.draft.name, ...(date ? { by: date } : {}) }));
+    }
     const target = parseBareAmount(raw) ?? amountOf(raw);
     if (!target || target > threshold('amount_cap')) return say(c, 'reply', afford.goalTargetAgain());
     flow.draft.target = target;

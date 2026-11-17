@@ -118,9 +118,10 @@ export function goalsList(i: { goals: Goal[] }): string {
  * The one question each missing goal piece needs. With `known`, it first says back
  * what was understood ("£500 for Italy, got it."), so the user can see they were heard.
  */
-export function goalAsk(field: 'name' | 'target' | 'date', known: { name?: string; target?: number } = {}): string {
+export function goalAsk(field: 'name' | 'target' | 'date', known: { name?: string; target?: number; /** a date said before the amount */ by?: IsoDay } = {}): string {
+  const by = known.by ? ` by ${formatDayMonth(known.by)}` : '';
   const heard = known.name && known.target ? `${money(known.target)} for ${known.name}`
-    : known.target ? money(known.target) : known.name ?? '';
+    : known.target ? money(known.target) : known.name ? `${known.name}${by}` : '';
   const lead = heard ? `${heard}, got it. ` : '';
   if (field === 'name') return `${lead}What's it for?`;
   if (field === 'target') return `${lead}How much do you want to save?`;
