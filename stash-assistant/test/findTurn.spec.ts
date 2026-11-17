@@ -245,8 +245,8 @@ describe('a find, end to end (SEARCH_ENABLED=1)', () => {
     expect(sent.map((m) => m.kind)).toEqual(['reply', 'reply']);
     expect(sent[0].text).toBe(lookingNow());
     const result = sent[1].text;
-    expect(result).toContain('Quest 1.7 Litre Electric Kettle: £14.99 at Kettle Shop, plus delivery');
-    expect(result).toContain('Swan 1.7L Kettle: £19.49 at Homeware, free delivery');
+    expect(result).toContain('Quest 1.7 Litre Electric Kettle: £14.99 at Kettle Shop (check this shop before paying), plus delivery');
+    expect(result).toContain('Swan 1.7L Kettle: £19.49 at Homeware (check this shop before paying), free delivery');
     expect(result).toContain(`(seen ${formatDayMonth(TODAY_REAL)})`);
     expect(result).toContain(KETTLE_URL);
     optionPricesInPages(result);

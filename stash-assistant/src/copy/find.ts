@@ -7,6 +7,7 @@ import { currentCurrency, formatExact } from '../money';
 import { maskAccountLike } from '../engine/categoryLibrary';
 import { formatMoney as formatAnyCurrency, minorUnitFactor } from '../search/money';
 import { moneyTokens } from '../search/offers';
+import { isKnownShop } from '../search/knownShops';
 import { FIND_LIMIT, bold, checkMessage, money, moneyLeft } from './format';
 
 /** The offer at the end of a "can I afford it" answer that fits (asked once per item, through the ledger). */
@@ -229,6 +230,9 @@ export function showableLink(raw: string): string | null {
   return text.includes('?') ? null : text;
 }
 
+/** Round 6 X item 5: after the name of a shop that is not on the retailer lists (search/knownShops.ts). */
+export const CHECK_SHOP = '(check this shop before paying)';
+
 /** 'Quest Kettle: £14.99 at Kettle Shop, plus delivery (seen 12 Nov) https://…'. Null when the link cannot be shown. */
 export function optionLine(o: FindOptionView): string | null {
   const link = showableLink(o.url);
@@ -236,7 +240,9 @@ export function optionLine(o: FindOptionView): string | null {
   const shop = shownName(shopLabel(o.shop), MAX_SHOP);
   if (!link || !title || !shop) return null;
   const delivery = o.delivery === 'free' ? ', free delivery' : o.delivery === 'extra' ? ', plus delivery' : ', delivery not shown';
-  return `${title}: ${priceIn(o.price, o.currency)} at ${shop}${delivery} (seen ${formatDayMonth(o.seen)}) ${link}`;
+  // Hardening round 6 X item 5 (review LLM-9): a shop on none of the retailer lists is still shown, with this note after its name.
+  const check = isKnownShop(link) ? '' : ` ${CHECK_SHOP}`;
+  return `${title}: ${priceIn(o.price, o.currency)} at ${shop}${check}${delivery} (seen ${formatDayMonth(o.seen)}) ${link}`;
 }
 
 /** The engine's own line: what the cheapest option, delivery included, leaves this week. Only when it fits. */
