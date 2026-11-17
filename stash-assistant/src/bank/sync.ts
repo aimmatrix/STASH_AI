@@ -27,6 +27,7 @@
 //
 // Tokens are never logged: this file logs a user id, a provider and a status, nothing else.
 import { oneCopyAcrossAccounts } from './truelayer';
+import { sandboxCopiesOn, withoutSandboxCopies } from './sandboxCopies';
 import type { BankSync, Deps, IsoDay, OutboundMessage, Txn, UserState } from '../types';
 import { addDays, diffDays, toLocalIsoDay } from '../clock';
 import { categoriseWithLibrary } from '../engine/categoryLibrary';
@@ -562,7 +563,9 @@ async function runSync(
     m = mergeFetched(state.txns, res.txns, { pendingComplete: res.pendingComplete, mergeCash: res.currency === state.profile.currency, today });
     state.txns = m.kept;
   }
-  let fresh = m.added;
+  // Owner demo, 17 Nov 2026: a sandbox copy of a payment already stored never lands again (bank/sandboxCopies.ts withoutSandboxCopies),
+  // under the same switch as the router's clean-up, so the two always agree.
+  let fresh = sandboxCopiesOn(state) ? withoutSandboxCopies(state.txns, m.added) : m.added;
   if (deps.library && fresh.length > 0) {
     fresh = (await categoriseWithLibrary(fresh, { library: deps.library, llm: deps.llm, country: state.profile.country ?? 'GB', now, rules: state.rules })).txns;
   }
