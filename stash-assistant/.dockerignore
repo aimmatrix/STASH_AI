@@ -9,6 +9,9 @@
 data/
 out/
 
+# Built inside the image (npm run build): a local dist/ is never copied in.
+dist/
+
 # Installed inside the image by npm ci.
 node_modules/
 **/node_modules/

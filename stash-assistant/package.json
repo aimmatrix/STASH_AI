@@ -12,6 +12,7 @@
     "start": "bash scripts/run.sh src/server/index.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p .",
+    "build": "tsc -p tsconfig.build.json && node scripts/fix-dist-imports.mjs dist",
     "e2e": "tsx scripts/demo.ts",
     "check:plaid": "tsx scripts/plaid-sandbox-check.ts",
     "migrate:json": "bash scripts/run.sh scripts/migrate-json.ts",
