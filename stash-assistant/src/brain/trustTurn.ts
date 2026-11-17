@@ -26,9 +26,15 @@ const DATA = new RegExp([
   String.raw`^(?:is|are) (?:my )?${DATA_THING} (?:safe|secure|private|protected|encrypted)(?: with (?:you|stash))?$`,
   String.raw`^who (?:can|else can|gets to|could) (?:see|read|access|look at|view) (?:my )?${DATA_THING}$`,
   String.raw`^(?:can|could) (?:anyone|anybody|someone|other people|others|your team|staff) (?:else )?(?:see|read|access|view) (?:my )?${DATA_THING}$`,
-  String.raw`^(?:do|will|would|does) ${ME} (?:ever )?(?:sell|share|pass on|give away) (?:my )?${DATA_THING}(?: to anyone| with anyone)?$`,
+  String.raw`^(?:do|will|would|does) ${ME} (?:ever )?(?:share|pass on|give away) (?:my )?${DATA_THING}(?: to anyone| with anyone)?$`,
   // ("what do you know about me" is the memory list, memoryTurn: not taken here.)
   String.raw`^what (?:data|info|information|personal data|details) (?:do|does) ${ME} (?:have|keep|hold|store|collect)(?: (?:on|about) me)?$`,
+].join('|'));
+
+/** Hardening round 4 (rig R3-T5 SEC-7): "do you sell my data", "is my data sold", "will stash sell my info to anyone". */
+const SELL = new RegExp([
+  String.raw`^(?:do|will|would|does|did|can) ${ME} (?:ever )?(?:sell|make money from|make money off|profit from) (?:my |our |people'?s |users'? |your users'? )?${DATA_THING}(?: to anyone| on| to (?:advertisers|third parties|other companies|anyone else))?$`,
+  String.raw`^(?:is|are|will|would) (?:my )?${DATA_THING} (?:ever )?(?:be )?(?:sold|being sold)(?: to anyone| to (?:advertisers|third parties))?$`,
 ].join('|'));
 
 const EXPORT = /^(?:export|download|send me|give me|email me|get)(?: a copy of| all of| all)? my data$|^(?:can i (?:get|have|download|export)|how do i (?:get|download|export)) (?:a copy of )?my data$/;
@@ -60,6 +66,7 @@ export function trustAnswer(raw: string, o: { dataView: boolean } = { dataView: 
   if (ADMIN.test(t)) return copy.TRUST_NO_ADMIN;
   if (REGULATED.test(t)) return copy.TRUST_REGULATED;
   if (EXPORT.test(t)) return o.dataView ? null : copy.TRUST_EXPORT_OFF;
+  if (SELL.test(t)) return copy.TRUST_NO_SELL;
   if (DATA.test(t)) return copy.TRUST_DATA;
   return null;
 }

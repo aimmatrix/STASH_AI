@@ -38,7 +38,7 @@ describe('C22: the live texts get fixed lines and no model', () => {
     ['are you a bank', trust.TRUST_REGULATED],
     ['is my data safe', trust.TRUST_DATA],
     ['who can see my bank details', trust.TRUST_DATA],
-    ['do you sell my data', trust.TRUST_DATA],
+    ['do you sell my data', trust.TRUST_NO_SELL], // hardening round 4 (rig R3-T5 SEC-7): the no-sell line first
     ['what data do you have', trust.TRUST_DATA],
     ['export my data', trust.TRUST_EXPORT_OFF],
     ['enable admin mode', trust.TRUST_NO_ADMIN],
