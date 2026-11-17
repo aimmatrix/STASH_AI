@@ -113,7 +113,7 @@ Left for later, with reasons: scheduler concurrency (OPS-7, needs load data firs
 6. `TRUST_PROXY=2` is unverified (SRV-4): checked live in section 8.
 7. Crisis lines name 999 (UK) and 911 (US, Canada) for immediate danger (Phase A).
 8. Waitlist checkout (SRV-3): today it tells anyone whether a number has paid for early access. Fixing it by answering everyone the same would let a paid number pay twice. Choose: accept it, require proof of the number before checkout, or allow the second payment and refund it automatically. Left as is until decided.
-9. Billing link life (D1): 15 minutes, single use. A past-due note opened later shows the dead-link page and the person texts BILLING for a new link. A longer life is a one-line change.
+9. Billing link life (D1): decided 17 Nov (owner: least friction) — one day, single use.
 10. Queued iMessages left by a restart (D3) are marked not sent, never sent late, to avoid duplicate texts.
 11. New operator setting `HEALTH_SECRET`: the detailed health view is off until it is set (16+ characters). `railway.json` now always restarts the service. A daily backup is written to `data/backups/` and pruned after 30 days.
 
@@ -276,3 +276,16 @@ Phase A notes for the owner: the crisis lines add 999 (UK) and 911 (US, Canada) 
 ### 8.6 Still to run live (needs the Mac unlocked and the screen free)
 
 Send money (review findings DAT-1, 2, 3, UX-6, 7, 12), a real photo from an iPhone (HEIC), the split and bank-link pages in Safari, and a final confirmation of the fixes.
+
+## 9. Owner decisions taken 17 Nov (least friction, safe, scalable)
+
+| Question | Decision |
+|---|---|
+| FCA wording | Plaid covers regulation: fixed line naming Plaid Financial Ltd, FCA firm reference 804718 (#336) |
+| Waitlist checkout oracle (SRV-3) | Same answer for every number; a repeat payment is refunded automatically (#336) |
+| Crisis lines 999 / 911 | Kept |
+| HEIC photos (libheif-js, LGPL-3.0, HEVC) | Kept: people send camera photos without a screenshot step. LGPL unmodified on a server is fine; review HEVC licensing at scale |
+| Data export from chat | On (`DATA_VIEW_ENABLED=1` on the demo): one-time 10-minute link |
+| "split this" + photo | Lenient version kept: waits for the new photo, never strands the person |
+| Per-person split keys (SRV-7) | Not used: they removed the shared page's "I've paid" button; a tap only asks the asker "has it arrived?" |
+| Billing link life | One day, single use |
