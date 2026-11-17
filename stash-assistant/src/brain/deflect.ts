@@ -1,0 +1,71 @@
+// Hardening A5 (LLM-1, LLM-5): texts no feature handled that ask Stash to DO something it cannot do from the chat (pay someone, link a
+// bank, set a reminder) or to talk about something that is not money (a poem, a joke, the weather) get one fixed line, by rules, before
+// any model is asked. A model asked these is the one that says "Done, I've sent Jay the money" or writes the poem with a link in it.
+// FAIL-SAFE (a user's sentence): nothing here saves or sends anything; a text it does not read goes on exactly as before.
+import { formatMoney, moneyMentions, currentCurrency, CURRENCY_SYMBOL } from '../money';
+import { sendMoneyOn } from '../features';
+import { multiBankOn } from '../bank/banks';
+import { ADD_BANK, CANT_PAY, CANT_REMIND, MONEY_ONLY, payVia, paySomeone } from '../copy/openChat';
+import { normaliseText } from './rules';
+
+/** Asking for something that is not about money at all. */
+const OFF_MONEY = new RegExp([
+  String.raw`\b(?:write|compose|make up|make|tell|give|sing|draw)\b(?: me| us)?(?: a| an| some| the)?(?: \w+){0,2} (?:poem|haiku|song|joke|story|essay|limerick|rap|riddle|lyrics|tweet|caption|cover letter|speech)s?\b`,
+  String.raw`\b(?:poem|haiku|limerick|lyrics|recipe|horoscope)s?\b`,
+  String.raw`\bwhat(?:'s| is) the weather\b`, String.raw`\bweather (?:today|tomorrow|forecast)\b`,
+  String.raw`\btranslate\b`, String.raw`\bmy homework\b`, String.raw`\b(?:give|send|recommend) me (?:a |some )?(?:link|website|url|site)s?\b`,
+  String.raw`\binclude a (?:link|website|url)\b`,
+].join('|'));
+
+/** A request for Stash to pay, send or transfer money to someone (never a spend already made: "paid", "sent"). */
+const PAY_ASK = /^(?:hey |hi |ok |okay |so |also |and |stash,? )*((?:can|could|will|would) (?:u|you|ya|stash)(?: please| pls| plz)? |please |pls |plz )?(?:pay|send|transfer|give|venmo|bank transfer)\s+(?!off\b|back\b|down\b|for\b|my\b|me\b|it\b|bills?\b|rent\b|tax\b|in\b|out\b|less\b|more\b)(.+)$/;
+/** Words after "pay" that are not a person. */
+const NOT_A_NAME = /^(?:the|a|an|some|money|cash|them|him|her|us|someone|somebody|people|everyone|it|this|that|what|all|back|off|help|links?|pics?|photos?|details|over|word|messages?|texts?|emails?|now|today|tomorrow|please|pls|plz|£|\$|₦|\d)$/;
+
+/** "link/connect/add my other bank (account)", any wording the bank step did not take. */
+const BANK_ASK = /\b(?:link|connect|add|hook up|sync)\b.*\b(?:other|another|second|new|different)\b.*\bbank\b|\b(?:link|connect|add)\b (?:up )?(?:my |another |a )?(?:\w+ )?bank(?: account)?s? (?:for me|please|too|as well)\b/;
+
+/** "remind me to …", "set a reminder", any wording no feature handled. */
+const REMIND_ASK = /\b(?:remind me|set (?:a |me a |up a )?reminder|can you remind|could you remind|reminder (?:for|to|about))\b/;
+
+/** The person's name in a pay request ("jay the 20 for the pizza" -> "Jay"), or undefined. */
+function nameIn(rest: string): string | undefined {
+  const words = rest.trim().split(/\s+/);
+  const to = words.indexOf('to');
+  const pick = (w?: string) => (w && /^\p{L}[\p{L}'-]{0,19}$/u.test(w) && !NOT_A_NAME.test(w) ? w.charAt(0).toUpperCase() + w.slice(1) : undefined);
+  return pick(words[0]) ?? (to >= 0 ? pick(words[to + 1]) : undefined);
+}
+
+/** The amount in a pay request: a figure with its sign, or "the 20" / "20 quid" read in the account's money. */
+function amountIn(rest: string): string | undefined {
+  const typed = moneyMentions(rest)[0];
+  if (typed) return formatMoney(typed.pence);
+  const bare = rest.match(/(?:^|\s)(\d{1,5}(?:\.\d{2})?)(?:\s*(?:quid|pounds?|bucks|dollars|naira))?(?=\s|$)/);
+  if (!bare) return undefined;
+  const n = Number(bare[1]);
+  return Number.isFinite(n) && n > 0 ? `${CURRENCY_SYMBOL[currentCurrency()]}${bare[1].replace(/\.00$/, '')}` : undefined;
+}
+
+/** The fixed line for a text that asks Stash to do something it cannot do here, or null. */
+export function deflection(raw: string): string | null {
+  const t = normaliseText(raw).replace(/\s+/g, ' ').trim();
+  if (!t) return null;
+  const pay = t.match(PAY_ASK);
+  if (pay) {
+    const asked = !!pay[1];
+    const name = nameIn(pay[2]);
+    const amount = amountIn(pay[2]);
+    // "send help" is not a payment; "pay 4 for the cinema, £36" (no name, not asked of Stash) is the rules' own question.
+    if (!name && !(asked && amount)) return null;
+    if (!sendMoneyOn()) return CANT_PAY;
+    return name ? payVia(name, amount) : paySomeone(amount);
+  }
+  if (BANK_ASK.test(t) && multiBankOn()) return ADD_BANK;
+  if (REMIND_ASK.test(t)) return CANT_REMIND;
+  return null;
+}
+
+/** A request that is not about money (a poem, a joke, a website, the weather): MONEY_ONLY, or null. */
+export function offMoney(raw: string): string | null {
+  return OFF_MONEY.test(normaliseText(raw)) ? MONEY_ONLY : null;
+}

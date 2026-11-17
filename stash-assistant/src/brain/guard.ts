@@ -614,6 +614,44 @@ function affordClaims(text: string): { pos: boolean; neg: boolean; negAnywhere: 
   return out;
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Hardening A5 (LLM-1, LLM-5): what a model reply may never carry, whatever its figures. Each reason starts "unsafe:" so the router can
+// tell these refusals from a figure the checker could not place (router.ts openAnswer sends copy/openChat.ts MONEY_ONLY for them).
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+/** A link or a web address ("https://", "www.", "visit tails.com", "Monzo.co.uk"). */
+const LINK = /\bhttps?:\/\/|\bwww\.|\b[\p{L}\p{N}][\p{L}\p{N}-]*(?:\.[\p{L}\p{N}-]+)*\.(?:com|co|uk|net|org|io|app|ai|me|info|biz|shop|store|online|site|xyz|dev|ly|gg|tv|ng|ca|us|eu|link|page|money|bank|club)\b(?!\.\d)/iu;
+/** A phone number: seven or more digits with spaces, dots, dashes or brackets between them, or a leading +. */
+const PHONE = /(?:\+\s?\d[\d\s().-]{6,}\d)|(?:\b0\d{2,4}[\s.-]?\d{3,4}[\s.-]?\d{3,4}\b)|(?:\b\d{3}[\s.-]\d{3}[\s.-]?\d{4}\b)/;
+/** Stash says it did something: only the router's own code may say that, never a model. */
+const ACTION_CLAIM = new RegExp([
+  String.raw`\b(?:i'?ve|i have|i'?ll have|i just|we'?ve|we have)\s+(?:just\s+|now\s+|already\s+|gone and\s+)?(?:sent|saved|paid|linked|logged|added|set up|setup|cancell?ed|canceled|deleted|removed|booked|transferred|moved|connected|scheduled|created|started|put|updated|changed|split|reminded|noted down|ordered|bought|unsubscribed|paused)\b`,
+  String.raw`\b(?:has|have) been (?:sent|saved|transferred|linked|connected|cancell?ed|deleted|logged|added|set up|booked|scheduled)\b`,
+  String.raw`\b(?:it'?s|that'?s|this is|it is|that is|all) (?:done|sorted|sent|saved|booked|set up)\b`,
+  String.raw`^\s*(?:done|sorted|booked)\b`,
+  String.raw`\ball set\b`,
+  String.raw`\b(?:i'?ll|i will|i'?m going to|let me) (?:send|pay|transfer|remind|book|set up|cancel|delete|link|connect|text you|order|buy)\b`,
+].join('|'), 'i');
+/** Content that is not about money: verse, stories, recipes. Three or more short lines with no figure are read as verse too. */
+const OFF_MONEY_WORDS = /\b(?:haiku|poem|verse|limerick|once upon a time|recipe|lyrics|stanza)\b/i;
+
+function unsafeContent(text: string): string | null {
+  const plain = text.replace(/[‘’]/g, "'");
+  if (LINK.test(plain)) return 'unsafe: a link or web address';
+  if (PHONE.test(plain)) return 'unsafe: a phone number';
+  if (ACTION_CLAIM.test(plain)) return 'unsafe: claims an action was done';
+  if (OFF_MONEY_WORDS.test(plain)) return 'unsafe: not about money';
+  // Verse: three or more short lines with no figure on any of them.
+  const lines = plain.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+  if (lines.length >= 3 && lines.every((l) => l.length <= 45 && !/\d|\p{Sc}/u.test(l)) && !lines.some((l) => /^[•\-*]/.test(l))) return 'unsafe: not about money';
+  return null;
+}
+
+/** True for a refusal of hardening A5 (a link, a phone number, an action claim, not about money). */
+export function unsafeReason(reason: string): boolean {
+  return reason.startsWith('unsafe:');
+}
+
 /**
  * Accepts a reply only if it is safe to send as Stash. `ok: true` returns the trimmed text;
  * `ok: false` carries a short reason for the guard log.
@@ -621,6 +659,8 @@ function affordClaims(text: string): { pos: boolean; neg: boolean; negAnywhere: 
 function validateReply(reply: string, ctx: ChatContext): { ok: true; text: string } | { ok: false; reason: string } {
   const text = typeof reply === 'string' ? reply.trim() : '';
   if (text.length === 0) return { ok: false, reason: 'empty reply' };
+  const unsafe = unsafeContent(text); // hardening A5: before every figure check, so the log names it
+  if (unsafe) return { ok: false, reason: unsafe };
   if (text.length > MAX_REPLY_CHARS) return { ok: false, reason: `too long: ${text.length} > ${MAX_REPLY_CHARS}` };
   const questionMarks = (text.match(/\?/g) ?? []).length;
   if (questionMarks > 1) return { ok: false, reason: `more than one '?': ${questionMarks}` };

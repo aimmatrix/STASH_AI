@@ -86,7 +86,9 @@ import { isLastTurn, turnMark } from './lastThing';
 import { planAutoTurn, planFlowTurn, planOfferDue, planOfferFlowTurn, planSuggestFlowTurn, planSuggestTurn, planTurn, undoCategoryPlan, withPlanOffer } from './planTurn';
 import * as planCopy from '../copy/plan';
 import * as modelRead from '../copy/modelRead';
-import { guardReply } from './guard';
+import { guardReply, unsafeReason } from './guard';
+import { deflection, offMoney } from './deflect';
+import { MONEY_ONLY } from '../copy/openChat';
 import { errorName, maskUserId } from '../log';
 import { TURN_FAILED } from '../copy/turn';
 import { pickReaction } from './reaction';
@@ -913,6 +915,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // OPEN_CHAT_ENABLED: "list everything I spent this week" gets every item by day, from the records (code, not a model).
   const spendList = openChatOn() ? spendListReply(raw, state, snap) : null;
   if (spendList) return sayLocked(c, 'payments', 'reply', spendList); // (security S4.4: every payment, shop and amount)
+  // Hardening A5 (LLM-1, LLM-5), always on: a request no feature took to pay someone, link a bank or set a reminder, or one that is not
+  // about money (a poem, a joke, a website), gets one fixed line here, before any model can claim it was done or write it.
+  const deflected = deflection(raw) ?? offMoney(raw);
+  if (deflected) return say(c, 'reply', deflected);
   // Run 10 task 28 (CONVO_TOPIC_ENABLED=1 only; unset, topicStep returns false before reading anything): a kept subject opened, or a
   // reply read against it. After every earlier step, so a waiting question, a flow, a split, a find, memory and balance win.
   if (await topicStep(c, raw, rr, snap, !!waiting || !!open, topicOwns)) return;
@@ -1346,6 +1352,9 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot): Promise<boolean>
     state.guardLog.push({ at, reply, reason: verdict.reason });
     if (deps.guardLog) deps.guardLog({ at, userId: c.userId, reason: verdict.reason, reply });
     else deps.log?.(`${at} ${c.userId} ${verdict.reason} :: ${reply}`);
+    // Hardening A5: a link, a phone number, a claim that something was done, or content that is not money is never asked again: the
+    // person gets the one fixed line (never a status they did not ask for).
+    if (unsafeReason(verdict.reason)) { await say(c, 'reply', MONEY_ONLY); return true; }
   }
   return false;
 }

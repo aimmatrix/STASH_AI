@@ -403,7 +403,8 @@ describe('rework 1, fix 7: tomorrow, tonight, midnight and noon are read', () =>
     expect(c.allowedDates).toContain('today');
   });
   it('a time said as a word: midnight is 00:00 and noon 12:00, allowed only when given', () => {
-    accepts(hand({ allowedNumbers: [], allowedDates: ['00:00', '12:00'] }), ["I'll text you at midnight.", "I'll text you at noon."]);
+    // Hardening A5: "I'll text you at…" is now refused as a promise to act, so the time words are checked in a plain statement.
+    accepts(hand({ allowedNumbers: [], allowedDates: ['00:00', '12:00'] }), ['Your rent goes out at midnight.', 'Your rent goes out at noon.']);
   });
 });
 
