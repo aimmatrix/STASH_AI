@@ -38,9 +38,9 @@ export const HABIT_CADENCE_MAD_RATIO = 0.5;
  * OWNER QUESTION: confirm the naira values.
  */
 export const HABIT_THRESHOLDS: Record<'mean_min' | 'fixed_abs' | 'fixed_abs_shop', Record<CurrencyCode, Pence>> = {
-  mean_min: { GBP: 800, NGN: 1_600_000 },
-  fixed_abs: { GBP: 100, NGN: 200_000 },
-  fixed_abs_shop: { GBP: 50, NGN: 100_000 },
+  mean_min: { GBP: 800, NGN: 1_600_000, USD: 1000, CAD: 1400 },
+  fixed_abs: { GBP: 100, NGN: 200_000, USD: 100, CAD: 200 },
+  fixed_abs_shop: { GBP: 50, NGN: 100_000, USD: 50, CAD: 100 },
 };
 
 export type HabitCadence = 'weekly' | 'fortnightly' | 'monthly';

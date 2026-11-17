@@ -27,12 +27,12 @@ export function splitsPerDay(env: Record<string, string | undefined> = process.e
 /** OWNER QUESTION (default): at most this many people on one split, the person included ("split with Jay and Priya" is 3). */
 export const SPLIT_MAX_PEOPLE = 10;
 /** OWNER QUESTION (default): the largest bill Stash splits, per currency, in minor units: £2,000 / ₦2,000,000. */
-export const SPLIT_MAX_MINOR: Record<CurrencyCode, Pence> = { GBP: 200_000, NGN: 200_000_000 };
+export const SPLIT_MAX_MINOR: Record<CurrencyCode, Pence> = { GBP: 200_000, NGN: 200_000_000, USD: 250_000, CAD: 350_000 };
 /**
  * The smallest step a share is cut in: a penny for pounds, a whole naira for naira (Stash shows naira without kobo, so a share in kobo
  * could not be shown exactly). Any part of the total under one step across the people stays with the person.
  */
-export const SPLIT_STEP: Record<CurrencyCode, Pence> = { GBP: 1, NGN: 100 };
+export const SPLIT_STEP: Record<CurrencyCode, Pence> = { GBP: 1, NGN: 100, USD: 1, CAD: 1 };
 
 // ---------------------------------------------------------------------------
 // evenShares (lib/splitBreakdown.ts)

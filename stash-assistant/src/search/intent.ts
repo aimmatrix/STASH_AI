@@ -436,6 +436,84 @@ function readAmount(text: string, fallbackCurrency: string): { currency: string 
     return Number.isFinite(major) && major > 0 ? { currency: sign || word ? currency : null, major } : null;
 }
 
+// ── HOME_COUNTRY_ENABLED markets: a limit read in the market's own currency ──────────────────────────────────────────────────
+//
+// A search in pounds or naira (a UK or Nigerian search) reads a typed limit exactly as above, whatever the flag. A search in any
+// other currency (only HOME_COUNTRY_ENABLED=1 makes one) reads it in THAT currency: on a Canadian search "under $50" and "under 50
+// dollars" are CA$50, "CA$50" / "C$50" / "50 CAD" are too, and "US$50", "£50" or "€50" are another currency (the chat asks for the
+// limit in Canadian dollars; nothing is fetched). An amount that runs on into more digits ("$49,99") is not read at all.
+
+/** The currencies read the run 7 way above. */
+const CLASSIC_CURRENCIES: ReadonlySet<string> = new Set(['GBP', 'NGN']);
+const DOLLAR_CURRENCIES: ReadonlySet<string> = new Set(['USD', 'CAD', 'AUD', 'NZD']);
+
+const CUR_WIDE = String.raw`(?:£|₦|€|(?<![a-z])(?:us|ca|c|au|a|nz)\$|(?<![a-z])\$|(?<![a-z])(?:chf|eur|usd|cad|aud|nzd|gbp|ngn)(?![a-z]))`;
+const NUM_WIDE = String.raw`(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?(?![\d]|[.,]\d)`;
+const WORD_WIDE = String.raw`pounds?|quid|naira|gbp|ngn|dollars?|bucks|euros?|eur|usd|cad|aud|nzd|francs?|chf`;
+const AMT_WIDE = String.raw`${CUR_WIDE}\s?${NUM_WIDE}(?:\s?k)?|${NUM_WIDE}(?:\s?k)?\s?(?:(?:${WORD_WIDE})\b|[€$](?![\d]))`;
+/** A sign or currency word left beside a figure that no limit phrase read (wide markets): unclear, never guessed at. */
+const LEFT_SIGN_WIDE_RE = new RegExp(String.raw`(?<![a-z])(?:[a-z]{1,2}\$|chf|eur|usd|cad|aud|nzd)\s?\d|\d\s?(?:${WORD_WIDE}|€|\$)(?![a-z])`, 'i');
+
+/** "$" or a dollar word: the market's own dollar on a dollar search, US dollars on any other. */
+function dollarOf(market: string): string {
+    return DOLLAR_CURRENCIES.has(market) ? market : 'USD';
+}
+
+/** One typed amount on a wide-market search → its currency (null = none written) and major units, or null when not read whole. */
+function readAmountWide(text: string, market: string): { currency: string | null; major: number } | null {
+    const t = text.trim();
+    const pre = /^(?:(us|ca|c|au|a|nz)\$|[£₦$€]|(chf|eur|usd|cad|aud|nzd|gbp|ngn))/i.exec(t);
+    const post = new RegExp(String.raw`(?:(${WORD_WIDE})|([€$]))\s*$`, 'i').exec(t);
+    const named: Record<string, string> = { us: 'USD', ca: 'CAD', c: 'CAD', au: 'AUD', a: 'AUD', nz: 'NZD' };
+    const codeOrWord = (w: string): string => {
+        const x = w.toLowerCase();
+        if (/^(?:pounds?|quid|gbp)$/.test(x)) return 'GBP';
+        if (/^(?:naira|ngn)$/.test(x)) return 'NGN';
+        if (/^(?:dollars?|bucks)$/.test(x)) return dollarOf(market);
+        if (/^(?:euros?|eur)$/.test(x)) return 'EUR';
+        if (/^(?:francs?|chf)$/.test(x)) return 'CHF';
+        return x.toUpperCase();
+    };
+    const sign = (s: string): string => (s === '£' ? 'GBP' : s === '₦' ? 'NGN' : s === '€' ? 'EUR' : dollarOf(market));
+    const currency = pre
+        ? (pre[1] ? named[pre[1].toLowerCase()] : pre[2] ? codeOrWord(pre[2]) : sign(pre[0]))
+        : post ? (post[1] ? codeOrWord(post[1]) : sign(post[2])) : null;
+    const m = /(\d[\d,]*(?:\.\d{1,2})?)\s?(k)?/i.exec(t);
+    if (!m || !/^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?$/.test(m[1])) return null;
+    const major = Number(m[1].replace(/,/g, '')) * (m[2] ? 1000 : 1);
+    return Number.isFinite(major) && major > 0 ? { currency, major } : null;
+}
+
+interface LimitReader {
+    range: RegExp; maxExcl: RegExp; maxIncl: RegExp; min: RegExp; around: RegExp;
+    read: (text: string, currency: string) => { currency: string | null; major: number } | null;
+    /** A sign or currency word left beside a figure that no phrase read. */
+    leftSign: (rest: string) => boolean;
+}
+
+function limitReader(num: string, amt: string, read: LimitReader['read'], leftSign: LimitReader['leftSign']): LimitReader {
+    return {
+        range: new RegExp(String.raw`(?:\bbetween\s+)?(${amt})\s*(?:-|–|—|to|and)\s*(${amt}|${num}(?:\s?k)?)`, 'i'),
+        maxExcl: new RegExp(String.raw`\b(?:under|below|less\s+than|cheaper\s+than)\s*(${amt})`, 'i'),
+        maxIncl: new RegExp(String.raw`\b(?:up\s*to|upto|max(?:imum)?|at\s+most|no\s+more\s+than|within|budget\s+(?:of|is)|for\s+no\s+more\s+than)\s*(?:of\s+)?(${amt})`, 'i'),
+        min: new RegExp(String.raw`\b(?:over|above|more\s+than|at\s+least|from)\s*(${amt})`, 'i'),
+        around: new RegExp(String.raw`\b(?:around|about|roughly|approx(?:imately)?|for)\s*(${amt})`, 'i'),
+        read,
+        leftSign,
+    };
+}
+
+/** Pounds and naira: the run 7 patterns above, unchanged. */
+const CLASSIC_READER: LimitReader = {
+    range: RANGE_RE, maxExcl: MAX_EXCL_RE, maxIncl: MAX_INCL_RE, min: MIN_RE, around: AROUND_RE, read: readAmount,
+    leftSign: (rest) => /[£₦$€]\s?\d/.test(rest),
+};
+const WIDE_READER = limitReader(NUM_WIDE, AMT_WIDE, readAmountWide, (rest) => /[£₦$€]\s?\d/.test(rest) || LEFT_SIGN_WIDE_RE.test(rest));
+
+function readerFor(currency: string): LimitReader {
+    return CLASSIC_CURRENCIES.has(currency) ? CLASSIC_READER : WIDE_READER;
+}
+
 export interface FindTextInput {
     text: string;
     /** The person's currency and country (their account's, never a guess from the text). */
@@ -453,12 +531,14 @@ export function findRequestFromText(input: FindTextInput): ShoppingIntentResult 
     const currency = input.currency.trim().toUpperCase();
     const raw = cleanText(input.text, 400);
     const atlas: AtlasAffordabilityData = { price: null, item_query: null, item_label: null, intent: 'find' };
+    // GBP and NGN: the run 7 reading exactly. Any other currency (a HOME_COUNTRY_ENABLED market): read in that currency.
+    const reader = readerFor(currency);
 
     const amounts: { start: number; end: number }[] = [];
     const take = (re: RegExp, set: (majors: { currency: string | null; major: number }[]) => void): boolean => {
         const m = re.exec(raw);
         if (!m) return false;
-        const read = m.slice(1).filter((g): g is string => typeof g === 'string').map((g) => readAmount(g, currency));
+        const read = m.slice(1).filter((g): g is string => typeof g === 'string').map((g) => reader.read(g, currency));
         if (read.some((r) => r === null)) throw new SkipFind('unclear_amount');
         const ok = read as { currency: string | null; major: number }[];
         // A range's second end may have no sign ("£30-50"): it takes the first one's.
@@ -470,14 +550,14 @@ export function findRequestFromText(input: FindTextInput): ShoppingIntentResult 
     };
 
     try {
-        if (!take(RANGE_RE, ([lo, hi]) => {
+        if (!take(reader.range, ([lo, hi]) => {
             atlas.price_min = lo.major; atlas.price_max = hi.major; atlas.price_max_inclusive = true;
         })) {
-            take(MAX_EXCL_RE, ([v]) => { atlas.price_max = v.major; atlas.price_max_inclusive = false; })
-                || take(MAX_INCL_RE, ([v]) => { atlas.price_max = v.major; atlas.price_max_inclusive = true; })
-                || take(AROUND_RE, ([v]) => { atlas.price = v.major; });
-            if (atlas.price_max != null) take(MIN_RE, ([v]) => { atlas.price_min = v.major; });
-            else if (atlas.price == null) take(MIN_RE, ([v]) => { atlas.price_min = v.major; });
+            take(reader.maxExcl, ([v]) => { atlas.price_max = v.major; atlas.price_max_inclusive = false; })
+                || take(reader.maxIncl, ([v]) => { atlas.price_max = v.major; atlas.price_max_inclusive = true; })
+                || take(reader.around, ([v]) => { atlas.price = v.major; });
+            if (atlas.price_max != null) take(reader.min, ([v]) => { atlas.price_min = v.major; });
+            else if (atlas.price == null) take(reader.min, ([v]) => { atlas.price_min = v.major; });
         }
     } catch (e) {
         if (e instanceof SkipFind) return { kind: 'skip', reason: e.reason };
@@ -487,7 +567,7 @@ export function findRequestFromText(input: FindTextInput): ShoppingIntentResult 
     // Any other amount in the sentence that no phrase above read is not a cap, and is not guessed at.
     let rest = raw;
     for (const a of [...amounts].sort((x, y) => y.start - x.start)) rest = `${rest.slice(0, a.start)} , ${rest.slice(a.end)}`;
-    if (moneyMentions(rest).some((m) => m.currency !== undefined) || /[£₦$€]\s?\d/.test(rest)) return { kind: 'skip', reason: 'unclear_amount' };
+    if (moneyMentions(rest).some((m) => m.currency !== undefined) || reader.leftSign(rest)) return { kind: 'skip', reason: 'unclear_amount' };
     if (hasUnclearMoney(rest)) return { kind: 'skip', reason: 'unclear_amount' };
 
     const phrase = rest.replace(FIND_LEAD_RE, ' ');

@@ -19,6 +19,7 @@
     "metrics": "bash scripts/run.sh scripts/metrics.ts",
     "eval:replies": "bash scripts/run.sh scripts/eval-replies.ts",
     "eval:search": "bash scripts/run.sh scripts/eval-search.ts",
+    "eval:markets": "bash scripts/run.sh scripts/eval-markets.ts",
     "eval:plan": "tsx scripts/eval-plan.ts",
     "waitlist:welcome": "bash scripts/run.sh scripts/waitlist-welcome.ts",
     "retention:report": "bash scripts/run.sh scripts/retention-report.ts",

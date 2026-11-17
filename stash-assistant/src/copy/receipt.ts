@@ -36,7 +36,7 @@ export function receiptChargeAsk(i: { items: Pence; total: Pence; tax: Pence }):
 }
 const withPence = (p: Pence): string => (currentCurrency() === 'NGN' || Math.round(p) % 100 !== 0 ? formatExact(p) : `${formatExact(p)}.00`);
 
-const CURRENCY_WORD: Record<CurrencyCode, string> = { GBP: 'pounds', NGN: 'naira' };
+const CURRENCY_WORD: Record<CurrencyCode, string> = { GBP: 'pounds', NGN: 'naira', CAD: 'Canadian dollars', USD: 'US dollars' };
 
 /** A receipt in a currency Stash does not keep at all ('EUR', 'USD'). (GBP against NGN gets the existing currency line, afford.ts.) */
 export function receiptOtherCurrency(i: { code: string; mine: CurrencyCode }): string {

@@ -33,14 +33,25 @@
 // pointing at their own account. So a new payee keeps the time it was saved (sendPayees[].at), the reply that goes out then ends with
 // "A new person to pay was saved. Not you? Reply NOT ME." (lock/notMe.ts removes payees younger than PASSKEY_TRUST_MS), and a new name
 // that could pass for a saved one once folded (foldPayeeName), or mixes alphabets in one word, is refused with one line.
+//
+// ONE NAME, MORE THAN ONE ACCOUNT (owner, 17 Nov): "Muhammad Usman" may be saved with a Chase, a Monzo and a Santander account. Payees are
+// one per name AND account, so a new account under a saved name sits beside the old ones:
+//   "send £20 to Muhammad Usman" with one saved account -> the read-back, ending "To pay a different account, send me its details instead."
+//        details sent instead of YES -> a NEW account under the same name (a same-account repeat reuses the saved one) -> its read-back
+//   with two or more -> "Which Muhammad Usman? Reply with a number: 1. Chase account ending 1234 2. Monzo account ending 5678 …
+//        Or send me new details to pay a different account." -> "2" / "the monzo one" / "5678" -> that account's read-back
+//        (anything unclear: one line, up to SEND_TRIES; anything else is read as usual and nothing is set up)
+//   "my payees", "list all the current payees I have", "who can I pay" -> every saved account, one line each (name, bank, last four).
+// The bank is named only when Stash is sure of it (bank/payeeBank.ts); the thread keeps every such line without the bank.
 import { randomBytes, randomUUID } from 'node:crypto';
-import type { Deps, OutboundKind, Pence, SendRecord, UserState } from '../types';
+import type { CurrencyCode, Deps, OutboundKind, Pence, SendRecord, UserState } from '../types';
 import { plaidConfig } from '../bank/plaid';
 import { createPlaidPayments, PaymentError, type PlaidPayments } from '../bank/plaidPayments';
 import { banksOf } from '../bank/banks';
-import { timeZoneFor } from '../bank/countries';
+import { bankNamedIn, payeeBank } from '../bank/payeeBank';
+import { COUNTRIES, timeZoneFor } from '../bank/countries';
 import { toLocalIsoDay } from '../clock';
-import { sendMoneyMaxMinor, sendMoneyOn } from '../features';
+import { SEND_MONEY_PER_DAY_DEFAULT, sendMoneyMaxMinor, sendMoneyOn, sendMoneyPerDay } from '../features';
 import { formatExact, moneyMentions, withCurrency } from '../money';
 import { clearThreadMask, maskInThread } from '../transport/outbox';
 import { deliveryNotSent } from '../transport/templates';
@@ -58,7 +69,7 @@ import { normaliseText, parseBareAmount } from './rules';
 type Flow = Extract<NonNullable<UserState['flow']>, { type: 'send_money' }>;
 
 /** At most this many payments a person may set up from the chat in one local day (every one set up counts, whatever came of it). */
-export const SEND_MONEY_PER_DAY = 3;
+export const SEND_MONEY_PER_DAY = SEND_MONEY_PER_DAY_DEFAULT; // SEND_MONEY_PER_DAY in the environment may change it (features.ts)
 /** A send flow takes the person's next messages for this long; older, it is dropped and the message read as usual. */
 export const SEND_FLOW_MS = 30 * 60 * 1000;
 /** Refused tries for the details in one flow before Stash leaves it. */
@@ -81,13 +92,15 @@ export interface SendMoneyCtx {
   /** Signing up (brain/linking.ts isLinking): nothing is read here then. */
   linking: boolean;
   say: (kind: OutboundKind, text: string) => Promise<void>;
+  /** Security S4.4: the list of saved payees is a locked topic in private mode (router.ts sayLocked). Left out: said as usual. */
+  sayPayeeDetails?: (kind: OutboundKind, text: string) => Promise<void>;
 }
 
 // ---------------------------------------------------------------------------
 // Reading the sentence (rules only)
 // ---------------------------------------------------------------------------
 
-export interface SendSentence { amountMinor: Pence; currency: 'GBP' | 'NGN' | 'other'; name: string; reason?: string }
+export interface SendSentence { amountMinor: Pence; currency: CurrencyCode | 'other'; name: string; reason?: string }
 
 const AMOUNT = String.raw`([£₦$€]?\s?\d[\d,]*(?:\.\d{1,2})?(?:\s?(?:quid|pounds?|gbp|naira|ngn|euros?|eur|dollars?|usd|bucks))?)`;
 /** Words that are never a second name word (so "Jay back £15", "Jay for dinner" read as Jay). */
@@ -167,8 +180,17 @@ export function paymentOutcome(status: string): PaymentOutcome {
 // Sealed payees and drafts
 // ---------------------------------------------------------------------------
 
-interface Payee { name: string; holderName: string; sortCode: string; accountNumber: string; recipientId?: string }
-interface Draft { name: string; amountMinor: Pence; reason?: string; payeeId?: string; holderName?: string; sortCode?: string; accountNumber?: string }
+/** `bankName`: the bank the person typed beside the details, if any (bank/payeeBank.ts). */
+interface Payee { name: string; holderName: string; sortCode: string; accountNumber: string; recipientId?: string; bankName?: string }
+/**
+ * `choices`: the saved accounts offered at 'pick', in the order shown. `another`: details typed for a different account under a saved name
+ * (so the same name is not a lookalike of itself).
+ */
+interface Draft {
+  name: string; amountMinor: Pence; reason?: string; payeeId?: string; holderName?: string; sortCode?: string; accountNumber?: string;
+  bankName?: string; choices?: string[]; another?: boolean;
+}
+type Saved = { id: string; payee: Payee };
 
 const keyOf = (name: string): string => name.trim().toLowerCase().replace(/\s+/g, ' ');
 const pounds = (minor: Pence): string => withCurrency('GBP', () => formatExact(minor));
@@ -186,25 +208,37 @@ const validDetails = (p: Partial<Payee> | null): p is Payee =>
   !!p && typeof p.name === 'string' && typeof p.holderName === 'string' && !!p.holderName.trim()
   && /^\d{6}$/.test(String(p.sortCode)) && /^\d{8}$/.test(String(p.accountNumber));
 
-function findPayee(state: UserState, c: SendMoneyCtx, name: string): { id: string; payee: Payee } | null {
+/** Every saved payee that opens and reads cleanly, in the order saved. FAIL-SAFE: one that does not is left out. */
+function savedPayees(state: UserState, c: SendMoneyCtx): Saved[] {
+  const out: Saved[] = [];
   for (const e of state.sendPayees ?? []) {
     const p = open<Payee>(c.deps, c.userId, e.sealed);
-    if (validDetails(p) && keyOf(p.name) === keyOf(name)) return { id: e.id, payee: p };
+    if (validDetails(p)) out.push({ id: e.id, payee: p });
   }
-  return null;
+  return out;
 }
 
+/** Every saved account under this name (case and spaces aside), in the order saved. */
+function findPayees(state: UserState, c: SendMoneyCtx, name: string): Saved[] {
+  return savedPayees(state, c).filter((s) => keyOf(s.payee.name) === keyOf(name));
+}
+
+const sameAccount = (a: Pick<Payee, 'sortCode' | 'accountNumber'>, b: Pick<Payee, 'sortCode' | 'accountNumber'>): boolean =>
+  a.sortCode === b.sortCode && a.accountNumber === b.accountNumber;
+
 /**
- * The payee saved (sealed) after the YES; one per name, a new one replaces the old. Security audit (16 Nov, PASSKEY_ENABLED=1 only): a new
- * payee (no `id`) keeps the time it was saved, so NOT ME can remove it while it is younger than PASSKEY_TRUST_MS (lock/notMe.ts); one
- * re-saved under its own id keeps the time it had. PASSKEY_ENABLED unset: the entry is exactly `{ id, sealed }`, as before.
+ * The payee saved (sealed) after the YES; one per name AND account (owner, 17 Nov: one person may have a Chase, a Monzo and a Santander
+ * account), so a new account under a saved name sits beside the others and the same account again replaces its old entry. Security audit
+ * (16 Nov, PASSKEY_ENABLED=1 only): a new payee (no `id`) keeps the time it was saved, so NOT ME can remove it while it is younger than
+ * PASSKEY_TRUST_MS (lock/notMe.ts); one re-saved under its own id keeps the time it had. PASSKEY_ENABLED unset: the entry is exactly
+ * `{ id, sealed }`, as before.
  */
 function keepPayee(state: UserState, c: SendMoneyCtx, payee: Payee, id?: string): void {
   const had = id ? (state.sendPayees ?? []).find((e) => e.id === id) : undefined;
   const others = (state.sendPayees ?? []).filter((e) => {
     if (e.id === id) return false;
     const p = open<Payee>(c.deps, c.userId, e.sealed);
-    return !(p && keyOf(p.name) === keyOf(payee.name));
+    return !(p && keyOf(p.name) === keyOf(payee.name) && sameAccount(p, payee));
   });
   const at = !passkeyOn() ? undefined : id ? had?.at : c.now.toISOString();
   state.sendPayees = [...others, { id: id ?? randomUUID(), sealed: seal(c, payee), ...(at ? { at } : {}) }];
@@ -251,14 +285,18 @@ export function mixedScript(name: string): boolean {
 
 /**
  * A NEW payee's name that could pass for a saved one (the same once folded) or mixes alphabets in one word: it is not saved under that
- * name. A saved payee the person names is found by findPayee before this (keyOf, unchanged), so it never reaches here.
+ * name. A saved payee the person names is found by findPayees before this (keyOf, unchanged), so it never reaches here. `another`: a
+ * different account the person chose to add under a saved name (Draft.another), so a payee with exactly that name (keyOf) is not a
+ * lookalike; one that only folds to it still is.
  */
-function lookalikeName(state: UserState, c: SendMoneyCtx, name: string): boolean {
+function lookalikeName(state: UserState, c: SendMoneyCtx, name: string, another = false): boolean {
   if (mixedScript(name)) return true;
   const folded = foldPayeeName(name);
   return (state.sendPayees ?? []).some((e) => {
     const p = open<Payee>(c.deps, c.userId, e.sealed);
-    return !!p && typeof p.name === 'string' && foldPayeeName(p.name) === folded;
+    if (!p || typeof p.name !== 'string') return false;
+    if (another && keyOf(p.name) === keyOf(name)) return false;
+    return foldPayeeName(p.name) === folded;
   });
 }
 
@@ -285,11 +323,15 @@ const settingUp = new Map<string, number>();
 
 /** The one line that stops a send before anything is asked, or null when it may go on. */
 function blocked(state: UserState, c: SendMoneyCtx, read: Pick<SendSentence, 'amountMinor' | 'currency'>): string | null {
+  // NORTH_AMERICA_BANKS_ENABLED: a Canadian or US person is told plainly it is UK only (never "link a UK bank first").
+  const country = state.profile.country;
+  if (country === 'CA' || country === 'US') return copy.notHere(COUNTRIES[country].banks);
   if (!canSend(state, c.deps)) return copy.NEEDS_BANK;
   if (read.currency !== 'GBP') return copy.NOT_POUNDS;
   const max = sendMoneyMaxMinor();
   if (read.amountMinor > max) return copy.overMax(pounds(max));
-  if (sendsToday(state, c.now) + (settingUp.get(c.userId) ?? 0) >= SEND_MONEY_PER_DAY) return copy.dailyCap(SEND_MONEY_PER_DAY);
+  const perDay = sendMoneyPerDay();
+  if (sendsToday(state, c.now) + (settingUp.get(c.userId) ?? 0) >= perDay) return copy.dailyCap(perDay);
   return null;
 }
 
@@ -301,6 +343,8 @@ function blocked(state: UserState, c: SendMoneyCtx, read: Pick<SendSentence, 'am
 const CANCEL = /^(?:no|n|nope|nah|no thanks|no thank you|cancel|cancel it|cancel that|don'?t|dont|don'?t send it|never ?mind|nevermind|forget it|not now|leave it|stop that)$/;
 /** Only a bare yes sends: no "ok", no "sure", no "yes but…". */
 const YES = /^(?:yes|y|yeah|yea|yep|yup|yes please|yes send it|send it)$/;
+/** "my payees", "list all the current payees I have", "who can I pay" (normaliseText: lower case, no '?'). */
+const LIST_PAYEES = /^(?:(?:can you |could you |please )?(?:show|list|see|view|give|tell)(?: me)?(?: all)?(?: of)? )?(?:all )?(?:my |the )?(?:saved |current )?(?:payees|people (?:i can pay|to pay|i pay|i(?:'ve| have) saved))(?: i have| i've got| ive got| saved| please| pls)*$|^(?:who|what) (?:are my payees|can i (?:pay|send money to))$/;
 
 /**
  * True when the message was about sending money and has been answered. SEND_MONEY_ENABLED unset: false at once, nothing read.
@@ -319,16 +363,19 @@ export async function sendMoneyTurn(state: UserState, raw: string, c: SendMoneyC
     if (flow) { if (detailsLike(raw)) scrubInbox(state, raw); state.flow = undefined; }
     return false;
   }
+  // "my payees": answered whatever flow is open, which stays as it was (so "Which Muhammad Usman?" can still be answered after it).
+  if (LIST_PAYEES.test(normaliseText(raw))) { await listPayees(state, c); return true; }
   if (flow) return flowTurn(state, flow, raw, c);
   const read = readSendSentence(raw);
   if (!read) return false;
   const stop = blocked(state, c, read);
   if (stop) { await c.say('reply', stop); return true; }
-  const saved = findPayee(state, c, read.name);
+  const saved = findPayees(state, c, read.name);
   // Security audit (16 Nov, PASSKEY_ENABLED=1): a new name that could pass for a saved payee is refused before any detail is asked.
-  if (!saved && passkeyOn() && lookalikeName(state, c, read.name)) { await c.say('reply', PAYEE_NAME_LOOKALIKE); return true; }
-  const draft: Draft = { name: read.name, amountMinor: read.amountMinor, ...(read.reason ? { reason: read.reason } : {}), ...(saved ? { payeeId: saved.id } : {}) };
-  if (saved) return readBack(state, draft, { holderName: saved.payee.holderName, accountNumber: saved.payee.accountNumber }, c);
+  if (saved.length === 0 && passkeyOn() && lookalikeName(state, c, read.name)) { await c.say('reply', PAYEE_NAME_LOOKALIKE); return true; }
+  const draft: Draft = { name: read.name, amountMinor: read.amountMinor, ...(read.reason ? { reason: read.reason } : {}) };
+  if (saved.length === 1) return readBack(state, { ...draft, payeeId: saved[0].id }, shownOf(saved[0].payee), c, { otherAccount: true });
+  if (saved.length > 1) return askWhich(state, draft, saved, c);
   state.flow = { type: 'send_money', awaiting: 'details', sealed: seal(c, draft), at: c.now.toISOString() };
   await c.say('question', copy.askDetails(draft.name));
   return true;
@@ -360,20 +407,7 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
   switch (flow.awaiting) {
     case 'details': {
       if (CANCEL.test(t)) return cancel(state, c);
-      if (detailsLike(raw)) {
-        const p = parsePayee(raw, 'GB', 'GBP');
-        if ('refused' in p) return retry(state, flow, c, payeeCopy.refused(p.refused === 'link_host' || p.refused === 'link_https' || p.refused === 'link_naira' ? 'unclear' : p.refused, 'GB'));
-        if (p.kind !== 'gb_bank') return retry(state, flow, c, copy.notALink(draft.name));
-        const next: Draft = { ...draft, sortCode: p.sortCode, accountNumber: p.accountNumber, ...(p.accountName ? { holderName: p.accountName } : {}) };
-        if (!p.accountName) {
-          flow.awaiting = 'holder';
-          flow.sealed = seal(c, next);
-          flow.at = c.now.toISOString();
-          await c.say('question', copy.askHolder(draft.name));
-          return true;
-        }
-        return readBack(state, next, { holderName: p.accountName, accountNumber: p.accountNumber }, c);
-      }
+      if (detailsLike(raw)) return takeDetails(state, flow, draft, raw, c);
       if (nameReply(raw)) return retry(state, flow, c, payeeCopy.allTogether('GB'));
       // Anything else is a fresh message, read as usual. Nothing was set up.
       state.flow = undefined;
@@ -388,21 +422,119 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
       if (name) scrubInbox(state, raw);
       if (name === 'one_word') return retry(state, flow, c, payeeCopy.FULL_NAME);
       if (!name || !draft.sortCode || !draft.accountNumber) { state.flow = undefined; return false; }
-      return readBack(state, { ...draft, holderName: name }, { holderName: name, accountNumber: draft.accountNumber }, c);
+      return readBack(state, { ...draft, holderName: name }, { holderName: name, accountNumber: draft.accountNumber, bank: payeeBank({ sortCode: draft.sortCode, bankName: draft.bankName }) }, c);
     }
     case 'confirm':
+      // A saved account read back: details instead of the YES are a different account under the same name (owner, 17 Nov).
+      if (draft.payeeId && detailsLike(raw)) return takeDetails(state, flow, anotherAccount(draft), raw, c);
       // Only a bare yes sends; anything else (no, cancel, "ok", "yes but £10", another question) cancels with one line.
       if (!YES.test(t)) return cancel(state, c);
       state.flow = undefined; // before anything at Plaid: a second YES can never set up a second payment
       return execute(state, draft, c);
+    case 'pick': {
+      if (CANCEL.test(t)) return cancel(state, c);
+      if (detailsLike(raw)) return takeDetails(state, flow, anotherAccount(draft), raw, c);
+      const ids = draft.choices ?? [];
+      const saved = savedPayees(state, c);
+      const options = ids.map((id) => saved.find((s) => s.id === id));
+      // FAIL-SAFE: an account offered and since removed (NOT ME, a lockdown) or unreadable: the flow ends, nothing is set up.
+      if (options.length < 2 || options.some((o) => !o)) return cancel(state, c, copy.COULD_NOT);
+      const pick = pickFrom(t, options as Saved[]);
+      if (pick === 'unclear') return retry(state, flow, c, copy.pickAgain(options.length));
+      if (!pick) { state.flow = undefined; return false; } // a fresh message, read as usual; nothing was set up
+      const { choices: _offered, ...rest } = draft;
+      return readBack(state, { ...rest, payeeId: pick.id }, shownOf(pick.payee), c);
+    }
   }
 }
 
-/** The read-back: the holder's name to the person, the nickname in the thread (never the holder's name where a model may read it). */
-async function readBack(state: UserState, draft: Draft, shown: { holderName: string; accountNumber: string }, c: SendMoneyCtx): Promise<boolean> {
+/** The same name, amount and reason, for a different account the person is about to type. */
+const anotherAccount = (d: Draft): Draft => ({ name: d.name, amountMinor: d.amountMinor, ...(d.reason ? { reason: d.reason } : {}), another: true });
+
+/**
+ * Sort code, account number and (maybe) the holder's name, typed at the details question or, for a different account, at the read-back or
+ * the "Which …?" list. A bank named beside them (not inside the holder's name) is kept to tell accounts apart. The same account as one
+ * already saved under this name is that saved one (no second recipient at Plaid).
+ */
+async function takeDetails(state: UserState, flow: Flow, draft: Draft, raw: string, c: SendMoneyCtx): Promise<boolean> {
+  const p = parsePayee(raw, 'GB', 'GBP');
+  if ('refused' in p) return retry(state, flow, c, payeeCopy.refused(p.refused === 'link_host' || p.refused === 'link_https' || p.refused === 'link_naira' ? 'unclear' : p.refused, 'GB'));
+  if (p.kind !== 'gb_bank') return retry(state, flow, c, copy.notALink(draft.name));
+  const already = findPayees(state, c, draft.name).find((s) => sameAccount(s.payee, p));
+  if (already) {
+    const { another: _another, ...rest } = draft;
+    return readBack(state, { ...rest, payeeId: already.id }, shownOf(already.payee), c);
+  }
+  const typedBank = bankNamedIn(p.accountName ? raw.split(p.accountName).join(' ') : raw);
+  const next: Draft = { ...draft, sortCode: p.sortCode, accountNumber: p.accountNumber, ...(p.accountName ? { holderName: p.accountName } : {}), ...(typedBank ? { bankName: typedBank } : {}) };
+  if (!p.accountName) {
+    flow.awaiting = 'holder';
+    flow.sealed = seal(c, next);
+    flow.at = c.now.toISOString();
+    await c.say('question', copy.askHolder(draft.name));
+    return true;
+  }
+  return readBack(state, next, { holderName: p.accountName, accountNumber: p.accountNumber, bank: payeeBank({ sortCode: p.sortCode, bankName: typedBank }) }, c);
+}
+
+/** What a read-back shows of a saved account. */
+const shownOf = (p: Payee): Shown => ({ holderName: p.holderName, accountNumber: p.accountNumber, bank: payeeBank(p) });
+
+const ORDINALS: Record<string, number> = { first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9 };
+
+/**
+ * The account a reply to "Which …?" picks: its number ("2", "number 2", "the 2nd", "second"), "last", its last four digits, or its bank
+ * ("monzo", "the monzo one") when only one offered account is at that bank. 'unclear': it reads as a pick but not of exactly one (a
+ * number off the list, two Monzo accounts); null: not a pick at all (read as usual).
+ */
+function pickFrom(t: string, options: Saved[]): Saved | 'unclear' | null {
+  const s = t.trim().replace(/^(?:it'?s |its |the |number |no |option )+/, '').replace(/(?: one| account| please| pls| thanks)+$/, '').trim();
+  const n = /^([1-9])(?:st|nd|rd|th)?$/.exec(s)?.[1];
+  const index = n ? Number(n) : s === 'last' ? options.length : ORDINALS[s];
+  if (index) return options[index - 1] ?? 'unclear';
+  const last4 = /^(?:ending (?:in )?)?(\d{4})$/.exec(s)?.[1];
+  if (last4) {
+    const hit = options.filter((o) => o.payee.accountNumber.endsWith(last4));
+    return hit.length === 1 ? hit[0] : 'unclear';
+  }
+  if (s.split(/\s+/).length > 3) return null;
+  const banks = options.map((o) => payeeBank(o.payee)?.toLowerCase());
+  const named = [...new Set(banks.filter((b): b is string => !!b && new RegExp(`(?<![\\p{L}])${b.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}])`, 'u').test(s)))];
+  if (named.length !== 1) return named.length > 1 ? 'unclear' : null;
+  const hit = options.filter((_, i) => banks[i] === named[0]);
+  return hit.length === 1 ? hit[0] : 'unclear';
+}
+
+/** "Which Muhammad Usman?": the saved accounts under the name, numbered, waiting at 'pick'. The thread keeps the list without the banks. */
+async function askWhich(state: UserState, draft: Draft, saved: Saved[], c: SendMoneyCtx): Promise<boolean> {
+  state.flow = { type: 'send_money', awaiting: 'pick', sealed: seal(c, { ...draft, choices: saved.map((s) => s.id) }), at: c.now.toISOString() };
+  const lines = saved.map((s) => ({ last4: s.payee.accountNumber.slice(-4), bank: payeeBank(s.payee) }));
+  const full = copy.whichAccount(draft.name, lines);
+  maskInThread(c.userId, full, copy.whichAccount(draft.name, lines.map(({ last4 }) => ({ last4 }))));
+  try { await c.say('question', full); } finally { clearThreadMask(c.userId); }
+  return true;
+}
+
+/** "my payees": every saved account, by name, one line each. A locked topic in private mode. The thread keeps it without the banks. */
+async function listPayees(state: UserState, c: SendMoneyCtx): Promise<void> {
+  const people = savedPayees(state, c)
+    .map((s) => ({ name: s.payee.name, account: { last4: s.payee.accountNumber.slice(-4), bank: payeeBank(s.payee) } }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
+  const full = copy.payeeList(people);
+  maskInThread(c.userId, full, copy.payeeList(people.map((p) => ({ name: p.name, account: { last4: p.account.last4 } }))));
+  try { await (c.sayPayeeDetails ?? c.say)('reply', full); } finally { clearThreadMask(c.userId); }
+}
+
+type Shown = { holderName: string; accountNumber: string; bank?: string };
+
+/**
+ * The read-back: the holder's name (and the bank, when sure) to the person, the nickname without the bank in the thread (never the
+ * holder's name where a model may read it). `otherAccount`: a saved account used without a choice, so the line says how to pay another.
+ */
+async function readBack(state: UserState, draft: Draft, shown: Shown, c: SendMoneyCtx, o: { otherAccount?: boolean } = {}): Promise<boolean> {
   state.flow = { type: 'send_money', awaiting: 'confirm', sealed: seal(c, draft), at: c.now.toISOString() };
-  const base = { amount: pounds(draft.amountMinor), last4: shown.accountNumber.slice(-4), ...(draft.reason ? { reason: draft.reason } : {}) };
-  const full = copy.readBack({ ...base, who: shown.holderName });
+  const base = { amount: pounds(draft.amountMinor), last4: shown.accountNumber.slice(-4), ...(draft.reason ? { reason: draft.reason } : {}), ...(o.otherAccount ? { otherAccount: true } : {}) };
+  const full = copy.readBack({ ...base, who: shown.holderName, ...(shown.bank ? { bank: shown.bank } : {}) });
   maskInThread(c.userId, full, copy.readBack({ ...base, who: draft.name }));
   try { await c.say('question', full); } finally { clearThreadMask(c.userId); }
   return true;
@@ -425,10 +557,10 @@ async function execute(state: UserState, draft: Draft, c: SendMoneyCtx): Promise
   if (stop) return cancel(state, c, stop);
   const saved = draft.payeeId ? (state.sendPayees ?? []).find((e) => e.id === draft.payeeId) : undefined;
   const fromSaved = saved ? open<Payee>(c.deps, c.userId, saved.sealed) : null;
-  const payee: Partial<Payee> = fromSaved ?? { name: draft.name, holderName: draft.holderName, sortCode: draft.sortCode, accountNumber: draft.accountNumber };
+  const payee: Partial<Payee> = fromSaved ?? { name: draft.name, holderName: draft.holderName, sortCode: draft.sortCode, accountNumber: draft.accountNumber, ...(draft.bankName ? { bankName: draft.bankName } : {}) };
   if (!validDetails(payee)) return cancel(state, c, copy.COULD_NOT);
   // Checked again at the YES for a new payee (PASSKEY_ENABLED=1): a lookalike may have been saved since the read-back. Nothing is set up.
-  if (!fromSaved && passkeyOn() && lookalikeName(state, c, draft.name)) return cancel(state, c, PAYEE_NAME_LOOKALIKE);
+  if (!fromSaved && passkeyOn() && lookalikeName(state, c, draft.name, draft.another)) return cancel(state, c, PAYEE_NAME_LOOKALIKE);
 
   // Counted against the day's limit from here until the record is written (or nothing was set up): see settingUp.
   settingUp.set(c.userId, (settingUp.get(c.userId) ?? 0) + 1);

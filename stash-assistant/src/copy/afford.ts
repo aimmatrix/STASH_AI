@@ -4,7 +4,7 @@
 import type { Pence } from '../types';
 import { floorToPound } from '../money';
 import { bold, exampleMoney, money } from './format';
-import { CURRENCY_SYMBOL, formatIn } from '../money';
+import { CURRENCY_SYMBOL, formatIn, isDollar } from '../money';
 import type { CurrencyCode } from '../types';
 
 const NEXT_WEEK = 'Next week starts fresh on Monday.';
@@ -69,7 +69,7 @@ export function affordSpread(i: { amount: Pence; label?: string; weeks: number; 
   return `${lead}, which would leave you ${bold(money(left))} a week to spend.`;
 }
 
-const CURRENCY_NAME: Record<CurrencyCode, string> = { GBP: 'pounds', NGN: 'naira' };
+const CURRENCY_NAME: Record<CurrencyCode, string> = { GBP: 'pounds', NGN: 'naira', CAD: 'Canadian dollars', USD: 'US dollars' };
 
 /**
  * CURRENCY_MISMATCH_REPLY, the one function for it (task 2.4; OWNER QUESTION: this wording and "log nothing" are the build
@@ -78,7 +78,9 @@ const CURRENCY_NAME: Record<CurrencyCode, string> = { GBP: 'pounds', NGN: 'naira
  * their own. FAIL-SAFE: a user's sentence we are unsure of logs nothing and gets one short line.
  */
 export function currencyMismatch(i: { typed: CurrencyCode; mine: CurrencyCode; amount: Pence }): string {
-  return `Your Stash is in ${CURRENCY_NAME[i.mine]}, so I can't add ${formatIn(i.typed, i.amount)}. Send it in ${CURRENCY_SYMBOL[i.mine]}?`;
+  // Both dollars (a Canadian typed 'US$20'): the typed one is shown with its country ('US$20', 'C$20') so it never reads as their own.
+  const shown = isDollar(i.typed) && isDollar(i.mine) ? `${i.typed === 'USD' ? 'US' : 'C'}${formatIn(i.typed, i.amount)}` : formatIn(i.typed, i.amount);
+  return `Your Stash is in ${CURRENCY_NAME[i.mine]}, so I can't add ${shown}. Send it in ${CURRENCY_SYMBOL[i.mine]}?`;
 }
 
 /**

@@ -30,6 +30,8 @@ export function createGeminiClient(o: {
    * precedence over the project's logging setting (a paid-tier project made since 26 Oct 2026 stores requests 55 days by default).
    */
   noStore?: boolean;
+  /** Guardrails B5: told the HTTP status of an answer that is not 2xx (the status only), as openai.ts onStatus. */
+  onStatus?: (status: number) => void;
 }): LlmClient {
   const timeoutMs = o.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(o.model)}:generateContent`;
@@ -62,6 +64,7 @@ export function createGeminiClient(o: {
         }),
         signal: controller.signal,
       });
+      try { o.onStatus?.(res.status); } catch { /* a listener never changes the answer */ }
       if (!res.ok) return null;
       const body = (await res.json()) as GeminiResponse;
       const text = body?.candidates?.[0]?.content?.parts?.[0]?.text;

@@ -23,6 +23,8 @@ export const FEATURE_FLAGS = [
   'ACCOUNT_MASK_ENABLED',  // run 10 open item C1 (task 27.6, owner question 7): keep each Plaid account's last digits so a transfer to an own account number is not spending (bank/plaid.ts)
   'BALANCE_ENABLED',       // "what's my balance": each linked account's balance, kept at link and refreshed at each bank sync (bank/balances.ts, brain/balanceTurn.ts)
   'SEND_MONEY_ENABLED',    // owner question 1 (16 Nov 2026): "send £20 to Jay" from the chat, approved by the person at their own bank through Plaid Payment Initiation (brain/sendMoneyTurn.ts)
+  'HOME_COUNTRY_ENABLED',  // owner request (17 Nov 2026): the country a person lives in (assumed from their bank's currency, asked once, saved) decides where Stash searches (bank/markets.ts, brain/homeTurn.ts)
+  'NORTH_AMERICA_BANKS_ENABLED', // owner request (17 Nov 2026): Canadian and US banks through Plaid; Canada and the US can be picked at signup and in the chat (bank/countries.ts countryList)
 ] as const;
 
 export type FeatureFlag = (typeof FEATURE_FLAGS)[number];
@@ -38,6 +40,23 @@ export function featureOn(env: Env, name: FeatureFlag): boolean {
  */
 export function balanceOn(env: Env = process.env): boolean {
   return featureOn(env, 'BALANCE_ENABLED');
+}
+
+/**
+ * HOME_COUNTRY_ENABLED (bank/markets.ts, brain/homeTurn.ts): Stash searches in the country the person lives in, assumed from their
+ * bank's currency until they say. Off unless exactly '1': unset, nothing is asked, nothing is saved and every search is where it was.
+ */
+export function homeCountryOn(env: Env = process.env): boolean {
+  return featureOn(env, 'HOME_COUNTRY_ENABLED');
+}
+
+/**
+ * NORTH_AMERICA_BANKS_ENABLED (bank/countries.ts countryList, bank/plaid.ts): Canada and the US can be picked, and their banks link
+ * through Plaid in dollars. Off unless exactly '1': unset, the country question, the signup page and every Plaid request are exactly as
+ * before (the UK and Nigeria only) and the server refuses CA and US.
+ */
+export function northAmericaBanksOn(env: Env = process.env): boolean {
+  return featureOn(env, 'NORTH_AMERICA_BANKS_ENABLED');
 }
 
 /** SEND_MONEY_ENABLED (brain/sendMoneyTurn.ts). Off unless exactly '1'. */
@@ -59,6 +78,21 @@ export function sendMoneyMaxMinor(env: Env = process.env): number {
   const n = raw && /^\d{1,5}$/.test(raw) ? Number(raw) : NaN;
   const pounds = n >= 1 && n <= SEND_MONEY_MAX_CEILING_POUNDS ? n : SEND_MONEY_MAX_DEFAULT_POUNDS;
   return pounds * 100;
+}
+
+/** The most payments one person may set up from the chat in a local day when no valid SEND_MONEY_PER_DAY is set. */
+export const SEND_MONEY_PER_DAY_DEFAULT = 3;
+/** The highest SEND_MONEY_PER_DAY the environment may set; above it the default applies. */
+export const SEND_MONEY_PER_DAY_CEILING = 20;
+
+/**
+ * SEND_MONEY_PER_DAY: the day's limit of payments set up from the chat, a whole number 1 to SEND_MONEY_PER_DAY_CEILING, for testing on
+ * the demo account (like SPLITS_PER_DAY). FAIL-SAFE: anything else (unset, '', '0', '3.5', 'lots', too large) keeps the default.
+ */
+export function sendMoneyPerDay(env: Env = process.env): number {
+  const raw = env.SEND_MONEY_PER_DAY?.trim();
+  const n = raw && /^\d{1,2}$/.test(raw) ? Number(raw) : NaN;
+  return n >= 1 && n <= SEND_MONEY_PER_DAY_CEILING ? n : SEND_MONEY_PER_DAY_DEFAULT;
 }
 
 /** Run 8 task 17.1: URGENT_NOTES_ENABLED (brain/urgent.ts). Off unless exactly '1'. */
@@ -122,6 +156,51 @@ export function searchLimits(env: Env): SearchLimits {
   };
 }
 
+/**
+ * Security run A4 defaults, each set so an ordinary search never meets it:
+ *  - PARALLEL_PER_FIND_MAX: Parallel requests one find may make. 27 = the most the find pipeline makes today
+ *    (search/pipeline.ts FIND_MAX_PARALLEL_REQUESTS; a test keeps the two equal).
+ *  - PARALLEL_PER_LOOKUP_MAX: Parallel requests one grocery lookup may make (it makes one search and one extract).
+ *  - PARALLEL_PER_MINUTE: Parallel requests a minute for the whole service (Parallel's own limit is 600).
+ *  - FINDS_IN_FLIGHT_PER_PERSON: finds one person may have running at once (a find takes up to 40 s).
+ *  - FIND_REFUNDS_PER_PERSON_DAY / LOOKUP_REFUNDS_PER_PERSON_DAY: failed searches given back per person per UTC day; after that a
+ *    failed search stays spent. 6 lookups = one whole basket (prices/lookup.ts BASKET_SEARCH_MAX).
+ *  - PARALLEL_PER_PERSON_DAY: Parallel requests one person's searches may make in a UTC day, never given back (a refund gives the
+ *    search back, not the requests it spent). 150 = five heavy finds (24 requests each) and thirty lookup requests: more than a full
+ *    ordinary day, and less than a third of PARALLEL_DAILY_CEILING, so no one person can use the service's day up.
+ *  - PARALLEL_PER_NEW_PERSON_DAY: the same, for an account in its first 24 hours (search/quota.ts NEW_ACCOUNT_HOURS). 90 = the 5
+ *    finds a day anyone has at what a find really uses (11 to 15 requests each, measured live: run 8's 100 for 9 finds and the
+ *    17 Nov 2026 check's 58 for 4) with a basket of lookups on top, so a new person never meets it; a batch of accounts made to
+ *    use the service's day up still gets far less out of each one. (60, the first value, would have cut a new person's fifth find.)
+ */
+export const SEARCH_GUARD_DEFAULTS = {
+  PARALLEL_PER_FIND_MAX: 27,
+  PARALLEL_PER_LOOKUP_MAX: 2,
+  PARALLEL_PER_MINUTE: 120,
+  FINDS_IN_FLIGHT_PER_PERSON: 2,
+  FIND_REFUNDS_PER_PERSON_DAY: 3,
+  LOOKUP_REFUNDS_PER_PERSON_DAY: 6,
+  PARALLEL_PER_PERSON_DAY: 150,
+  PARALLEL_PER_NEW_PERSON_DAY: 90,
+} as const;
+
+export type SearchGuardName = keyof typeof SEARCH_GUARD_DEFAULTS;
+export type SearchGuardLimits = Record<SearchGuardName, number>;
+
+/**
+ * The security run's search limits, read exactly as searchLimits reads its own: a plain whole number from 0 to SEARCH_LIMIT_MAX
+ * overrides ('0' turns that kind off). FAIL-SAFE: anything else keeps the default; it is never read as "no limit".
+ */
+export function searchGuardLimits(env: Env): SearchGuardLimits {
+  const out = {} as SearchGuardLimits;
+  for (const name of Object.keys(SEARCH_GUARD_DEFAULTS) as SearchGuardName[]) {
+    const raw = env[name]?.trim();
+    const n = raw && /^\d{1,6}$/.test(raw) ? Number(raw) : NaN;
+    out[name] = Number.isSafeInteger(n) && n <= SEARCH_LIMIT_MAX ? n : SEARCH_GUARD_DEFAULTS[name];
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Security run S2.1: only confirmed providers are ever called (PROVIDER_GUARD=1)
 // ---------------------------------------------------------------------------
@@ -161,4 +240,45 @@ export function providerAllowed(env: Env, provider: GuardedProvider): boolean {
  */
 export function secretGuardOn(env: Env = process.env): boolean {
   return env.SECRET_GUARD_ENABLED === '1';
+}
+
+// ---------------------------------------------------------------------------
+// Guardrails stream B: limits on model calls (src/brain/modelQuota.ts). Every model provider (Grok, OpenAI, Claude, Gemini).
+// ---------------------------------------------------------------------------
+
+/**
+ * Defaults, each set above what ordinary use reaches:
+ *  - MODEL_CALLS_PER_PERSON_DAY: model calls one person's texts may cause in a UTC day (chat, the shop reading, the search pipeline's
+ *    page reads). A heavy day is about 345: 50 texts at 3 calls each, 8 finds (5, and 3 given back) at up to 21 calls each, 26 grocery
+ *    lookups at 1 each.
+ *  - MODEL_IMAGES_PER_PERSON_DAY: photos read for one person in a UTC day (one call each; there was no daily photo cap before).
+ *  - MODEL_CALLS_PER_PERSON_MINUTE: one find makes up to 21 calls (one search reading and up to 20 page reads) in about 40 seconds, two
+ *    finds may run at once (42) and a basket prices up to 6 items at once, so 60 leaves room for those and a few texts in the same minute.
+ *  - MODEL_DAILY_CEILING: provider requests for the whole service in a UTC day (people, the scheduler and bank sync together).
+ */
+export const MODEL_LIMIT_DEFAULTS = {
+  MODEL_CALLS_PER_PERSON_DAY: 400,
+  MODEL_IMAGES_PER_PERSON_DAY: 20,
+  MODEL_CALLS_PER_PERSON_MINUTE: 60,
+  MODEL_DAILY_CEILING: 20_000,
+} as const;
+
+export type ModelLimitName = keyof typeof MODEL_LIMIT_DEFAULTS;
+export type ModelLimits = Record<ModelLimitName, number>;
+
+/** The largest value any model limit takes from the environment; above it the default applies. */
+export const MODEL_LIMIT_MAX = 1_000_000;
+
+/**
+ * The model limits: each env value that is a plain whole number from 0 to MODEL_LIMIT_MAX overrides its default ('0' allows none of
+ * that kind). FAIL-SAFE: anything else (unset, '', '5.5', '-1', '1e3', 'lots', too large) keeps the default; never "no limit".
+ */
+export function modelLimits(env: Env): ModelLimits {
+  const out = {} as ModelLimits;
+  for (const name of Object.keys(MODEL_LIMIT_DEFAULTS) as ModelLimitName[]) {
+    const raw = env[name]?.trim();
+    const n = raw && /^\d{1,7}$/.test(raw) ? Number(raw) : NaN;
+    out[name] = Number.isSafeInteger(n) && n <= MODEL_LIMIT_MAX ? n : MODEL_LIMIT_DEFAULTS[name];
+  }
+  return out;
 }

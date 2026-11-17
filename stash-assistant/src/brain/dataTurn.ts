@@ -18,6 +18,8 @@ import { dataViewOn, exportAllowed } from '../lock/export';
 import { passkeyOn } from '../lock/config';
 import { normaliseText } from './rules';
 import * as copy from '../copy/security';
+import * as homeCopy from '../copy/home';
+import { homeCountryKnown } from '../bank/markets';
 
 type Env = Record<string, string | undefined>;
 
@@ -70,6 +72,9 @@ export function dataSummaryOf(state: UserState, now: Date, env: Env = process.en
     // Send money (security audit 16 Nov): counts only, and only when there are any (a person without send money reads exactly as before).
     state.sends?.length ? copy.dataSends(state.sends.length) : '',
     state.sendPayees?.length ? copy.dataSendPayees(state.sendPayees.length) : '',
+    // HOME_COUNTRY_ENABLED: only once they have said where they live (kept even if the switch is later turned off, so it is still listed).
+    homeCountryKnown(state) ? homeCopy.DATA_HOME : '',
+    state.profile.homeTz ? homeCopy.DATA_HOME_TZ : '',
     copy.dataBanks(banks),
   ];
   return copy.dataSummary(parts, { removeBank: multiBankOn(env), hasBank: banks > 0, export: passkeyOn(env) });

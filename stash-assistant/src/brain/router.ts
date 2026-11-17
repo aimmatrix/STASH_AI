@@ -31,10 +31,10 @@ import { asOfLine, bankRequiredHelp, samePaymentAsk, samePaymentNo, samePaymentY
 import { trialReply } from './trial';
 import { billingReply } from './billingText';
 import { learnFromUser } from '../engine/categoryLibrary';
-import { hasBankDetails, maskForModel, userTextForModel } from './prompt';
+import { hasBankDetails, maskForModel, preCut, userTextForModel } from './prompt';
 import { normaliseKey, slugKey } from '../engine/normalise';
 import { forgetEverythingNow, memoryTurn, touchesMemory } from './memoryTurn';
-import { findOfferFor, findTurn, withFindOffer, findOn, readFindSentence } from './findTurn';
+import { findLimitSign, findOfferFor, findTurn, withFindOffer, findOn, readFindSentence } from './findTurn';
 import { findOff } from '../copy/find';
 import { closeForgetAll, forgetAllWaiting, isForgetEverything, knowledgeOn } from './knowledge';
 import {
@@ -69,6 +69,7 @@ import { dormantTurn } from './dormantTurn';
 import { lockTurn } from './lockTurn';
 import { privateTurn } from './privateTurn';
 import { dataTurn } from './dataTurn';
+import { homeTurn } from './homeTurn';
 import { safetyTurn } from './safetyTurn';
 import { noteScamLine, scamLineFor } from './scamGuard';
 import { privateModeOn, revealLine, type ReplyLock } from '../lock/privateMode';
@@ -84,6 +85,8 @@ import { isLastTurn, turnMark } from './lastThing';
 import { planAutoTurn, planFlowTurn, planOfferDue, planOfferFlowTurn, planSuggestFlowTurn, planSuggestTurn, planTurn, undoCategoryPlan, withPlanOffer } from './planTurn';
 import * as planCopy from '../copy/plan';
 import { guardReply } from './guard';
+import { MODEL_MESSAGE_MAX_CHARS, SPLIT_TURNS, SPLIT_WINDOW_MS, capInboundText, cleanModelText, looksLikePromptAttack, looksLikeSplitAttack, noteScreenedText } from './promptGuard';
+import { asPerson } from './modelQuota';
 import { pickReaction } from './reaction';
 import { receiptShopShown } from '../receipts/receipt';
 import { ownWordsTurn } from './ownWordsTurn';
@@ -172,6 +175,16 @@ const UNDO_KEEP = 6;
 /** The best-guess threshold below which Stash asks instead of acting (PLAN.md section 8.1). */
 const ACT_ABOVE = 0.6;
 const RULES_SURE = 0.7;
+/**
+ * Guardrails B3: the person's texts just before this one, oldest first: at most SPLIT_TURNS, each within SPLIT_WINDOW_MS. The text
+ * being handled is the newest in the inbox once it is recorded, and is left out.
+ */
+function textsJustBefore(state: UserState, text: string, nowMs: number): string[] {
+  const inbox = state.inbox ?? [];
+  const before = inbox.length > 0 && inbox[inbox.length - 1].text === text ? inbox.slice(0, -1) : inbox;
+  return before.filter((m) => nowMs - Date.parse(m.at) <= SPLIT_WINDOW_MS).slice(-SPLIT_TURNS).map((m) => String(m.text ?? ''));
+}
+
 /** Intents that mean "something else" even in the middle of a flow. */
 const SIDE_REQUESTS = new Set<Intent['type']>([
   'pause', 'resume', 'daily_on', 'daily_off', 'help', 'explain', 'spend_today', 'week_status', 'upcoming_bills', 'goals_list', 'smalltalk',
@@ -194,6 +207,8 @@ export async function handleInbound(
     unreadPhotos?: boolean;
   },
 ): Promise<OutboundMessage[]> {
+  // Guardrails: a caller that did not come through server/inbound.ts still hands over at most MAX_INBOUND_CHARS (promptGuard.ts).
+  i = { ...i, text: capInboundText(i.text) };
   const found = i.userId ? deps.store.get(i.userId) : i.phone ? deps.store.findByPhone(i.phone) : undefined;
   if (!found) return [];
   const userId = found.profile.userId;
@@ -201,8 +216,13 @@ export async function handleInbound(
   const state = deps.store.require(userId);
   // Owner demo, 15 Nov 2026: the TrueLayer sandbox's repeated purchases are counted once (bank/sandboxCopies.ts; never a live bank).
   if (dropSandboxCopies(state) > 0) deps.store.put(state);
+  // Guardrails B3 (promptGuard.ts): a text that reads as an attack on the model ("ignore all previous instructions", "reveal your
+  // system prompt") is answered with no model at all, the same path as no model key: rules and templates. Only a count is kept.
+  // The same for a text that completes an attack begun in their last texts ("ignore all previous" then "instructions").
+  const attack = looksLikePromptAttack(String(i.text ?? '')) || looksLikeSplitAttack(textsJustBefore(state, String(i.text ?? ''), deps.clock.now().getTime()), String(i.text ?? ''));
+  if (attack) noteScreenedText();
   // Pictures are read only with MEDIA_ENABLED=1 (receiptsOn): unset, the message is exactly its text, as before task 10.3.
-  const c: Ctx = { deps, state, userId, now: deps.clock.now(), sent: [], ...(i.images?.length && receiptsOn() ? { images: i.images } : {}),
+  const c: Ctx = { deps: attack ? { ...deps, llm: null } : deps, state, userId, now: deps.clock.now(), sent: [], ...(i.images?.length && receiptsOn() ? { images: i.images } : {}),
     ...(i.unreadPhotos && receiptsOn() ? { unreadPhotos: true } : {}) };
   try {
     // STOP, START and "delete my data" come first, in every state (task 5.1, brain/stop.ts): before the trial reply, the bank-link
@@ -212,7 +232,8 @@ export async function handleInbound(
       c.sent.push(...opt.sent);
       if (opt.deleted) c.removed = true;
     } else {
-      await withCurrency(state.profile.currency, () => routeAll(c, String(i.text ?? '').trim()));
+      // Guardrails B5 (modelQuota.ts): every model call this turn starts, a find that runs on after it included, counts for this person.
+      await asPerson(userId, () => withCurrency(state.profile.currency, () => routeAll(c, String(i.text ?? '').trim())));
       if (c.photoNote) {
         const line = photoNoteAlone(c.photoNote);
         c.photoNote = undefined; // said alone: not added to itself
@@ -285,7 +306,7 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // Owner question 1 (SEND_MONEY_ENABLED=1 only; unset, sendMoneyTurn returns false before reading anything): "send £20 to Jay" and its
   // flow. Before payeeTurn, so a payee's sort code and account number are never read as the person's own details, a spend, or sent to a
   // model; Stash only sets the payment up and the person approves it at their bank (brain/sendMoneyTurn.ts).
-  if (await sendMoneyTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt })) return;
+  if (await sendMoneyTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt, sayPayeeDetails: (kind, text) => sayLocked(c, 'payee_details', kind, text) })) return;
   if (await payeeTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt })) return;
   // CURRENCY_FOLLOWS_ACCOUNT (task 2.4): an amount typed in the other currency ('₦500,000' on a pound Stash, '£20' on a naira one)
   // is never logged, saved as a goal or shown back with the wrong sign. FAIL-SAFE: a sentence we cannot place logs nothing and
@@ -740,6 +761,13 @@ async function route(c: Ctx, raw: string): Promise<void> {
   if (why) c.photoNote = why;
   if (!raw) return;
 
+  // 1-home. Owner request, 17 Nov 2026 (HOME_COUNTRY_ENABLED=1 only; unset, homeTurn returns false before reading anything): an answer to
+  //     "…which country do you live in?" is taken only while that question is Stash's LAST message (so it is newer than any other open
+  //     question or flow, and their "yes" cannot be stolen from one asked after it); here, before undo, owe, split_paid and the flows, so
+  //     none of those older ones can take its "yes" or "no" first. "I live in Canada" / "where do you think I live?" are read only when
+  //     nothing else waits on the text (busy) and never while linking. A paused person never gets here (step 1 above).
+  if (!c.images && (await homeTurn(state, raw, { now: c.now, say: (kind, text) => say(c, kind, text), busy: !!state.flow || !!open }))) return;
+
   if (await planAutoTurn(state, raw, { snap, now: c.now, say: (kind, text) => say(c, kind, text) })) return; // run 8 task 18.2 (PLAN_AUTO_ENABLED=1 only): "undo" a small plan change, "stop changing my budget"
   // 1a. Undo and correct (task 4.2): "undo", "that's wrong", "that was rent, not spending", "make that £15". They are about what Stash
   // just changed, so they come before memory and before any open flow or question (which they must not answer by accident).
@@ -898,7 +926,7 @@ async function topicStep(c: Ctx, raw: string, rr: Rules, snap: Snapshot, waiting
 
   // 1. A new subject, from rules only. A find sentence stays a find; the same subject named again ("Dubai in June") updates it.
   const opening = readOpening(raw, snap.today);
-  if (opening && !readFindSentence(raw, { names: [], currency: currentCurrency(), country: state.profile.country ?? 'GB' })) {
+  if (opening && !readFindSentence(raw, { names: [], state })) {
     const kept = state.topic;
     if (kept && sameSubject(kept, opening)) {
       if (opening.when) kept.when = opening.when;
@@ -1148,7 +1176,7 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
 
   // A shopping request must never be interpreted as money already spent, even
   // when search is temporarily disabled or no search key has been configured.
-  if (!findOn() && readFindSentence(raw, { names: [], currency: currentCurrency(), country: state.profile.country ?? 'GB' })) {
+  if (!findOn() && readFindSentence(raw, { names: [], state })) {
     return say(c, 'reply', findOff());
   }
 
@@ -1228,10 +1256,11 @@ async function shopTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
   if (findOn() && typeof c.deps.llm.structured === 'function') {
     // P1/P2 audit: masked like every chat turn (prompt.ts maskForModel: owe-note and bank payee names to 'someone', the full name to the
     // first name, token links, secrets, account-like numbers), not only emails and long numbers. Changes only what the model sees.
-    const out = await c.deps.llm.structured(SHOP_PROMPT, maskForModel(scrubOwn(raw), namesToRedact(c.state)));
+    // Guardrails B2: cut like every message to a model (prompt.ts preCut, then MODEL_MESSAGE_MAX_CHARS).
+    const out = await c.deps.llm.structured(SHOP_PROMPT, cleanModelText(maskForModel(preCut(scrubOwn(raw), MODEL_MESSAGE_MAX_CHARS), namesToRedact(c.state)), MODEL_MESSAGE_MAX_CHARS));
     const reading = parseShopReading(raw, out);
     if (reading) {
-      const sentence = shopSentence(reading, currentCurrency() === 'NGN' ? '₦' : '£');
+      const sentence = shopSentence(reading, findLimitSign(c.state));
       if (await findTurn(c.state, sentence, { deps: c.deps, userId: c.userId, snap, now: c.now, intent: 'unknown', say: (kind, text) => say(c, kind, text) })) return true;
     }
   }

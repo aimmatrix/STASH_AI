@@ -23,10 +23,18 @@
 // FAIL-SAFE (a user's sentence): a sentence that is not plainly a request to find something to buy is not a find (null, the router
 // reads it as before); a blocked item, an unreadable limit, a market Stash cannot search, search off or the person's daily count spent
 // each get one line and make no fetch.
+//
+// HOME_COUNTRY_ENABLED=1 (owner request, 17 Nov 2026): the search market follows where the person lives (findMarket: what they told
+// us, else what their linked bank's currency says), in the currency its shops price in, for the markets search/offers.ts can read
+// (WIDE_MARKETS); any other place gets one line naming it and no fetch. A search in another currency than the person's own shows
+// its prices in that currency, has no leave line (one note instead; nothing is ever converted), reads a typed limit in that currency
+// (one in another currency is asked for again) and is never offered from an afford answer. The one-time "where do you live"
+// question (homeTurn.ts homeQuestionFor) rides as the last paragraph of the first result that shows options. Off: as before.
 import type { Deps, Intent, OutboundKind, Pence, Snapshot, UserState } from '../types';
-import { featureOn, searchLimits } from '../features';
+import { featureOn, homeCountryOn, searchLimits } from '../features';
 import { TZ, diffDays, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
+import { homeCountryOf, homeMarket, marketCurrency } from '../bank/markets';
 import { currentCurrency } from '../money';
 import type { ShoppingOfferV1, ShoppingRequestV1 } from '../search/contract';
 import { buildShoppingRequest, findRequestFromText, itemFromPhrase, maskForSearch, type ShoppingIntentResult } from '../search/intent';
@@ -35,11 +43,12 @@ import { isSupportedMarket } from '../search/offers';
 import { globalLeft, personLeft, searchKey, searchPaused } from '../search/quota';
 import { FIND_CHECKED_NOTE_HOURS, checkedOffer, findOptions, keptFind, offerSeenDay, type FindResult } from '../search/service';
 import type { KeptFindOption } from '../store/finds';
-import { affiliateOn, wrapFindReply } from '../search/affiliate';
+import { WRAPPED_REPLY_MAX, affiliateOn, wrapFindReply } from '../search/affiliate';
 import { clearThreadMask, maskInThread } from '../transport/outbox';
 import * as copy from '../copy/find';
 import { LIMITS } from '../copy/format';
 import { refresh } from './context';
+import { homeQuestionFor } from './homeTurn';
 import { activeKnowledge, recordAsk, shouldAsk } from './knowledge';
 import { detectTopic, findPhrase, isAdviceRequest } from './rules';
 
@@ -130,10 +139,15 @@ export type FindReading =
   | { kind: 'skip'; reason: Exclude<ShoppingIntentResult, { kind: 'search' }>['reason'] };
 
 /**
- * Is this text a find, and what would be searched? Null = not a find (the router reads it as before). Pure.
- * `names` are taken out before anything is read (ownNames); `currency` and `country` are the person's account's.
+ * Is this text a find, and what would be searched? Null = not a find (the router reads it as before). Pure, given a market.
+ * `names` are taken out before anything is read (ownNames); `currency` and `country` are the search's market, or `state` (and `env`)
+ * to use findMarket's, the market every find call site uses (the router's two calls pass the state).
  */
-export function readFindSentence(raw: string, o: { names: readonly string[]; currency: string; country: string }): FindReading | null {
+export function readFindSentence(
+  raw: string,
+  given: { names: readonly string[]; currency: string; country: string } | { names: readonly string[]; state: UserState; env?: Env },
+): FindReading | null {
+  const o = 'state' in given ? { names: given.names, ...findMarket(given.state, given.env) } : given;
   const phrase = findPhrase(raw);
   if (!phrase) return null;
   // Advice ("find me the best shares") is never searched: the router gives its usual line.
@@ -181,18 +195,71 @@ function readFindText(text: string, o: { currency: string; country: string }): F
 
 type Gate = 'ok' | 'off' | 'market' | 'quota';
 
-function gate(state: UserState, deps: Deps, today: string, env: Env, market: { country: string; currency: string }): Gate {
+function gate(state: UserState, deps: Deps, today: string, env: Env, market: FindMarket): Gate {
   const nowMs = Date.now();
   const limits = searchLimits(env);
   if (!searchKey(env) || typeof deps.llm?.structured !== 'function' || searchPaused(deps.store, nowMs) || globalLeft(deps.store, nowMs, limits) <= 0) return 'off';
-  if (!isSupportedMarket(market.country, market.currency)) return 'market';
+  if (!isSupportedMarket(market.country, market.currency, homeCountryOn(env))) return 'market';
   if (personLeft(state.searchUse, today, 'finds', limits) <= 0) return 'quota';
   return 'ok';
 }
 
-function marketOf(state: UserState): { country: string; currency: string } {
-  return { country: state.profile.country ?? 'GB', currency: currentCurrency() };
+/** Where a find searches: an ISO country and the currency its shops price in. */
+export interface FindMarket { country: string; currency: string }
+
+/**
+ * Where a find searches, for every find call site (the turn, the afford offer and a "yes" to it, and the router's two
+ * readFindSentence calls). HOME_COUNTRY_ENABLED off: today's answer exactly (the country they bank in, GB when unknown, in their
+ * account's currency). On: the country they live in (bank/markets.ts homeCountryOf: what they told us, else what their linked bank's
+ * currency says, else the country they bank in), in the currency its shops price in; a country with no row in the market table keeps
+ * today's answer. Grocery and basket prices never come here: they follow the bank's own shops (basketTurn.ts, receiptTurn.ts).
+ */
+export function findMarket(state: UserState, env: Env = process.env): FindMarket {
+  const today = { country: state.profile.country ?? 'GB', currency: currentCurrency() };
+  if (!homeCountryOn(env)) return today;
+  const country = homeCountryOf(state);
+  const currency = marketCurrency(country);
+  return currency ? { country, currency } : today;
 }
+
+/** The sign a typed limit is read in on each search currency (search/intent.ts): "$" is the market's own dollar on a dollar search. */
+const LIMIT_SIGNS: Readonly<Record<string, string>> = {
+  GBP: '£', NGN: '₦', USD: '$', CAD: '$', AUD: '$', NZD: '$', EUR: '€', CHF: 'CHF ',
+};
+
+/**
+ * The sign to write a limit with in a sentence built for the find market (open chat's shopSentence, router.ts). HOME_COUNTRY_ENABLED
+ * off: today's '£' or '₦' (the account's). On: the market's own ("$" on a Canadian search, which search/intent.ts reads as CA$).
+ */
+export function findLimitSign(state: UserState, env: Env = process.env): string {
+  const own = currentCurrency() === 'NGN' ? '₦' : '£';
+  return homeCountryOn(env) ? LIMIT_SIGNS[findMarket(state, env).currency] ?? own : own;
+}
+
+/** A market's name as it reads after "in" ('Canada', 'the US'); the code itself for one not in the table. */
+function placeName(country: string): string {
+  return homeMarket(country)?.name ?? country;
+}
+
+/** The line for a market search cannot serve: today's UK-only line with the flag off, the place named with it on. */
+function marketLine(env: Env, country: string): string {
+  return homeCountryOn(env) ? copy.findNotThere(placeName(country)) : copy.findOnlyUk();
+}
+
+/** HOME_COUNTRY_ENABLED=1: the one line for a find sentence that cannot be searched as typed, in the market's own currency. */
+function skipLine(reason: Exclude<FindReading, { kind: 'search' } | { kind: 'blocked' }>['reason'], market: FindMarket): string {
+  if (reason === 'no_query') return copy.findWhat(market.currency);
+  if (reason === 'unsupported_market') return copy.findNotThere(placeName(market.country));
+  // A limit in another currency than the shops there price in, when that is not the person's own: ask for it in theirs.
+  if (reason === 'foreign_currency' && market.currency !== currentCurrency()) return copy.findLimitIn(placeName(market.country), market.currency);
+  return copy.findUnclearAmount(market.currency);
+}
+
+/**
+ * Room kept for the one-time home question (brain/homeTurn.ts homeQuestionFor) before it is asked: asking records it, so it is asked
+ * only when a result with this much room after it can be sent.
+ */
+export const HOME_QUESTION_ROOM = 240;
 
 // ---------------------------------------------------------------------------
 // The turn
@@ -232,18 +299,23 @@ export async function findTurn(state: UserState, raw: string, ctx: FindCtx): Pro
       return false; // the usual short answer to a "no"
     }
     recordAsk(state, offer.key, 'answered', ctx.now);
-    const request = offerRequest(state, offer);
+    const request = offerRequest(state, offer, env);
     if (!request) return false;
     // The afford price is the item's price, not a cap the person typed for a search: it is enforced, never sent (typedCap false).
     await runFind(state, request, ctx, env, false);
     return true;
   }
 
-  const reading = readFindSentence(raw, { names: ownNames(state), ...marketOf(state) });
+  const market = findMarket(state, env);
+  const reading = readFindSentence(raw, { names: ownNames(state), ...market });
   if (!reading) return false;
   if (reading.kind === 'blocked') { await ctx.say('reply', copy.findBlocked()); return true; }
+  const wide = homeCountryOn(env);
+  // HOME_COUNTRY_ENABLED=1: a place Stash cannot search yet gets its one line before anything else about the sentence. No fetch.
+  if (wide && !isSupportedMarket(market.country, market.currency, true)) { await ctx.say('reply', marketLine(env, market.country)); return true; }
   if (reading.kind === 'skip') {
-    await ctx.say('reply', reading.reason === 'no_query' ? copy.findWhat() : reading.reason === 'unsupported_market' ? copy.findOnlyUk() : copy.findUnclearAmount());
+    await ctx.say('reply', wide ? skipLine(reading.reason, market)
+      : reading.reason === 'no_query' ? copy.findWhat() : reading.reason === 'unsupported_market' ? copy.findOnlyUk() : copy.findUnclearAmount());
     return true;
   }
   // A cap in the person's own find sentence ("under £50", "around £50"): it may be sent to the search (search/pipeline.ts
@@ -287,7 +359,7 @@ async function runFind(state: UserState, request: ShoppingRequestV1, ctx: FindCt
   const kept = keptFind(userId, request, { env, store: deps.store });
   const g = kept ? 'ok' : gate(state, deps, today, env, { country: request.country, currency: request.currency });
   if (g === 'off') return ctx.say('reply', copy.findOff());
-  if (g === 'market') return ctx.say('reply', copy.findOnlyUk());
+  if (g === 'market') return ctx.say('reply', marketLine(env, request.country));
   if (g === 'quota') return ctx.say('reply', copy.findQuotaUsed());
 
   if (!pending) { pending = new Set(); people.set(userId, pending); }
@@ -315,14 +387,32 @@ async function runFind(state: UserState, request: ShoppingRequestV1, ctx: FindCt
     } catch {
       remainingWeek = null;
     }
-    const text = resultText(result, request, remainingWeek, Date.now(), timeZoneFor(fresh.profile));
+    const wide = homeCountryOn(env);
+    const nowMs = Date.now();
+    const tz = timeZoneFor(fresh.profile);
+    let text = resultText(result, request, remainingWeek, nowMs, tz, { wide });
+    // HOME_COUNTRY_ENABLED=1: the one-time "where do you live" question rides on the first result that shows options, as its last
+    // paragraph (never on a refusal, "Looking now." or a "nothing passed my checks"). Asking records it, so it is asked only when a
+    // result with HOME_QUESTION_ROOM after it fits (options are dropped from the end to make room, inside FIND_LIMIT).
+    let tail: string | undefined;
+    if (wide) {
+      const probe = 'x'.repeat(HOME_QUESTION_ROOM);
+      if (resultText(result, request, remainingWeek, nowMs, tz, { wide, tail: probe }).endsWith(`\n\n${probe}`)) {
+        const question = homeQuestionFor(fresh, deps.clock.now(), env);
+        if (question) {
+          deps.store.put(fresh);
+          const asked = resultText(result, request, remainingWeek, nowMs, tz, { wide, tail: question });
+          if (asked.endsWith(`\n\n${question}`)) { text = asked; tail = question; }
+        }
+      }
+    }
     // Task 23.2 (AFFILIATE_ENABLED=1 with SKIMLINKS_ID): the reply is final above; only now are its product links wrapped, for the
     // person only. Off: the reply goes exactly as before.
     if (!affiliateOn(env)) {
       await deps.send(userId, 'reply', text);
       return;
     }
-    await sendWithAffiliate(fresh, text, resultLinks(result, request), { deps, userId, env });
+    await sendWithAffiliate(fresh, text, resultLinks(result, request), { deps, userId, env, tail });
   })().catch(() => { deps.log?.('find: the second reply could not be sent'); });
   inFlight.add(job);
   void job.finally(() => { inFlight.delete(job); clear(); });
@@ -335,22 +425,41 @@ async function runFind(state: UserState, request: ShoppingRequestV1, ctx: FindCt
  */
 export function resultText(
   result: FindResult | null, request: ShoppingRequestV1, remainingWeek: Pence | null, nowMs: number = Date.now(), timeZone: string = TZ,
+  extra: ResultExtra = {},
 ): string {
   if (!result || result.status === 'error') return copy.findFailed();
   if (result.status === 'rate_limited') return copy.findQuotaUsed();
   if (result.status === 'disabled') return copy.findOff();
-  if (result.status === 'unsupported_market') return copy.findOnlyUk();
+  if (result.status === 'unsupported_market') return extra.wide ? copy.findNotThere(placeName(request.country)) : copy.findOnlyUk();
+  // HOME_COUNTRY_ENABLED=1, a search in another currency than the person's own (a UK bank, living in Canada): prices show in that
+  // currency, and the leave line (their week is in their own currency; Stash never converts) gives way to one note saying so.
+  const foreign = extra.wide === true && request.currency !== currentCurrency();
+  const inMarket = (v: copy.FindOptionView): copy.FindOptionView => (foreign ? { ...v, currency: request.currency } : v);
+  const shown = {
+    remainingWeek: foreign ? null : remainingWeek,
+    ...(foreign ? { note: copy.findPricesIn(request.currency) } : {}),
+    ...(extra.tail ? { tail: extra.tail } : {}),
+  };
   const cap = request.budgetSource !== 'unknown' && request.priceMax ? request.priceMax : null;
-  const nothing = copy.findNothing({ cap: cap?.minor ?? null, inclusive: cap?.inclusive });
+  const nothing = copy.findNothing({ cap: cap?.minor ?? null, inclusive: cap?.inclusive, ...(foreign ? { currency: request.currency } : {}) });
   if (result.status !== 'ok' && result.status !== 'partial') return nothing;
   if (result.kept) {
     const checked = keptNote(result.kept.checkedAt, nowMs, timeZone);
-    return copy.findResult({ options: result.kept.options.filter((o) => o.priceMinor > 0).map(keptView), remainingWeek, checked }) ?? nothing;
+    return copy.findResult({ options: result.kept.options.filter((o) => o.priceMinor > 0).map(keptView).map(inMarket), checked, ...shown }) ?? nothing;
   }
   const options = [...result.offers, ...result.unconfirmedDelivery]
     .filter((o) => checkedOffer(o, request))
-    .map(toView);
-  return copy.findResult({ options, remainingWeek }) ?? nothing;
+    .map(toView)
+    .map(inMarket);
+  return copy.findResult({ options, ...shown }) ?? nothing;
+}
+
+/** What resultText adds with HOME_COUNTRY_ENABLED=1 (`wide`): the market's own currency and line, and an optional last paragraph. */
+export interface ResultExtra {
+  /** HOME_COUNTRY_ENABLED=1 (features.ts homeCountryOn). */
+  wide?: boolean;
+  /** A last paragraph (the home question), kept inside FIND_LIMIT by dropping options; left off when even one option leaves no room. */
+  tail?: string;
 }
 
 /**
@@ -371,22 +480,28 @@ export function resultLinks(result: FindResult | null, request: ShoppingRequestV
  * and so a model's thread never hold a wrapped link). The day is recorded only once the message was recorded for the person (not a
  * stopped number). Nothing is logged here: the ID never reaches a log line.
  */
-async function sendWithAffiliate(state: UserState, text: string, links: string[], c: { deps: Deps; userId: string; env: Env }): Promise<void> {
-  const { deps, userId, env } = c;
+async function sendWithAffiliate(
+  state: UserState, text: string, links: string[], c: { deps: Deps; userId: string; env: Env; tail?: string },
+): Promise<void> {
+  const { deps, userId, env, tail } = c;
   const today = toLocalIsoDay(deps.clock.now(), timeZoneFor(state.profile));
-  const w = wrapFindReply(text, links, { env, baseUrl: deps.baseUrl, disclosedToday: state.flags.affiliateNoteDay === today });
-  if (!w.wrapped) {
+  // The home question (HOME_COUNTRY_ENABLED=1) stays the last paragraph: the result is wrapped without it, and it goes after the
+  // disclosure line. Too long for one message with it, and the raw reply goes, exactly as wrapFindReply's own fail-safe.
+  const body = tail ? text.slice(0, text.length - tail.length - 2) : text;
+  const w = wrapFindReply(body, links, { env, baseUrl: deps.baseUrl, disclosedToday: state.flags.affiliateNoteDay === today });
+  const out = tail ? { ...w, sent: `${w.sent}\n\n${tail}`, kept: `${w.kept}\n\n${tail}` } : w;
+  if (!out.wrapped || out.sent.length > WRAPPED_REPLY_MAX) {
     await deps.send(userId, 'reply', text);
     return;
   }
-  maskInThread(userId, w.sent, w.kept);
+  maskInThread(userId, out.sent, out.kept);
   let sent;
   try {
-    sent = await deps.send(userId, 'reply', w.sent);
+    sent = await deps.send(userId, 'reply', out.sent);
   } finally {
     clearThreadMask(userId);
   }
-  if (!w.disclosed || sent?.delivery?.status === 'stopped') return;
+  if (!out.disclosed || sent?.delivery?.status === 'stopped') return;
   const now = deps.store.get(userId);
   if (!now) return;
   now.flags.affiliateNoteDay = today;
@@ -449,7 +564,11 @@ export function findOfferFor(state: UserState, topic: { amount: Pence; label?: s
   const env = o.env ?? process.env;
   if (!findOn(env) || !topic.label) return null;
   if (state.flow || state.questions.some((q) => q.status === 'asked')) return null;
-  if (gate(state, o.deps, o.snap.today, env, marketOf(state)) !== 'ok') return null;
+  const market = findMarket(state, env);
+  // HOME_COUNTRY_ENABLED=1: the afford answer's price is in the person's own currency, so a search in another currency is never offered
+  // from it. (Off, the market is always in their own currency.)
+  if (market.currency !== currentCurrency()) return null;
+  if (gate(state, o.deps, o.snap.today, env, market) !== 'ok') return null;
   const item = itemFromPhrase(maskForSearch(withoutNames(topic.label, ownNames(state))));
   // The whole label too: "a £20 bottle of vodka" names a "bottle" as its item (task 15.2).
   if (!item || NOT_AN_ITEM.has(headWord(item)) || BLOCKED_FIND_RE.test(item) || BLOCKED_FIND_RE.test(topic.label) || isAdviceRequest(item)) return null;
@@ -488,8 +607,8 @@ export function pendingFindOffer(state: UserState, now: Date): PendingOffer | nu
  * the same item (an enforced limit that never leaves for the search: search/intent.ts budgetSource 'suggested'). Null = nothing to
  * search (then the "yes" is routed as usual).
  */
-function offerRequest(state: UserState, offer: PendingOffer): ShoppingRequestV1 | null {
-  const { country, currency } = marketOf(state);
+function offerRequest(state: UserState, offer: PendingOffer, env: Env): ShoppingRequestV1 | null {
+  const { country, currency } = findMarket(state, env);
   let price: number | null = null;
   // The afford question is the person's latest text before the offer (the current "yes" is the last one in the inbox).
   for (let i = state.inbox.length - 2; i >= 0; i--) {

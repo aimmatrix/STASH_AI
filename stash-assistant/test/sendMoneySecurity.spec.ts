@@ -46,6 +46,8 @@ const RECIPIENT = 'recipient-id-sandbox-0001';
 const PLAID_USER = 'usr_sandbox1';
 const ASK_DETAILS = "What's Jay's sort code, account number and the name on their account?";
 const readBack = (amount: string) => `Send ${amount} to Jay Smith (account ending 7729)? Reply YES and I'll send you a link to approve it in your bank.`;
+/** A saved payee read back without a choice: the same line and how to pay a different account of theirs (owner, 17 Nov). */
+const readBackSaved = (amount: string) => `${readBack(amount)}\nTo pay a different account, send me its details instead.`;
 
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
@@ -208,7 +210,7 @@ describe('emergency stop (S5.2): saved send payees are not trusted afterwards', 
   it('clears every saved payee and any send flow waiting for a YES, counted; a later YES sets nothing up', async () => {
     const w = await world();
     await sendJay(w);
-    expect(await w.say('send £5 to Jay')).toBe(readBack('£5'));
+    expect(await w.say('send £5 to Jay')).toBe(readBackSaved('£5'));
     expect(planLockdown([w.s()]).sendPayees).toBe(1);
     const created = w.paths('/payment_initiation/payment/create').length;
     const c = await runLockdown({ store: w.deps.store, providers: w.deps.bank!.providers, vault: w.deps.bank!.vault, revokeTimeoutMs: 50 });
@@ -434,14 +436,14 @@ describe('limits: no way round the day cap or SEND_MONEY_MAX', () => {
     const w = await world();
     await sendJay(w, 'send £5 to Jay');
     await sendJay(w, 'send £6 to Jay');
-    expect(await w.say('send £7 to Jay')).toBe(readBack('£7'));
+    expect(await w.say('send £7 to Jay')).toBe(readBackSaved('£7'));
     w.gate.hold();
     const third = w.say('YES');
     for (let i = 0; i < 50 && w.gate.waiting() < 1; i++) await new Promise((r) => setImmediate(r));
     expect(w.gate.waiting()).toBe(1);
     // While the third is still being set up at Plaid, a fourth is asked for and confirmed.
     const fourthAsk = await w.say('send £8 to Jay');
-    const fourth = fourthAsk === readBack('£8') ? w.say('YES') : Promise.resolve('');
+    const fourth = fourthAsk === readBackSaved('£8') ? w.say('YES') : Promise.resolve('');
     for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
     w.gate.release();
     await third;
@@ -513,7 +515,7 @@ describe('a payee saved by whoever holds the phone: notice, NOT ME, lookalike na
     expect(w.s().sendPayees).toHaveLength(1);
     expect(w.s().sendPayees![0].at).toBe(w.deps.clock.now().toISOString());
     // Reused: no notice, no new time.
-    expect(await w.say('send £5 to Mum')).toBe(readBack('£5'));
+    expect(await w.say('send £5 to Mum')).toBe(readBackSaved('£5'));
     expect(await yes(w)).toEqual([approveLine('£5', 'Mum')]);
     expect(w.s().sendPayees).toHaveLength(1);
   });
@@ -595,13 +597,26 @@ describe('a payee saved by whoever holds the phone: notice, NOT ME, lookalike na
       expect(w.s().flow, t).toBeUndefined();
     }
     // The saved payee is still found as before (lower/upper case and spaces only).
-    expect(await w.say('send £20 to MUM')).toBe(readBack('£20'));
+    expect(await w.say('send £20 to MUM')).toBe(readBackSaved('£20'));
     expect(await w.say('cancel')).toBe('OK, nothing sent.');
     // A name wholly in another alphabet that passes for nobody saved is asked for as usual.
     expect(await w.say('send £20 to Маша')).toBe(askFor('Маша'));
     expect(await w.say('cancel')).toBe('OK, nothing sent.');
     expect(w.paths()).toHaveLength(made);
     expect(w.s().sendPayees).toHaveLength(1);
+  });
+
+  it('a different account under a saved name (owner, 17 Nov) is new: the notice rides its link and NOT ME removes it; a lookalike is still refused', async () => {
+    const w = await world({ env: BOTH });
+    await sendNew(w, 'Mum');
+    expect(await w.say('send £5 to Mum')).toBe(readBackSaved('£5'));
+    expect(await w.say('60-84-07 12345678 Ann Other')).toBe(`Send £5 to Ann Other (Chase account ending 5678)? Reply YES and I'll send you a link to approve it in your bank.`);
+    expect(await yes(w)).toEqual([`${approveLine('£5', 'Mum')}\n${NOTICE_NEW_PAYEE}`]);
+    expect(w.s().sendPayees).toHaveLength(2);
+    // A name that only folds to "Mum" is still a lookalike, saved accounts or not.
+    expect(await w.say('send £20 to Мum')).toBe(PAYEE_NAME_LOOKALIKE);
+    expect(await w.say('not me')).toBe(NOT_ME_DONE_SEND);
+    expect(w.s().sendPayees ?? []).toHaveLength(0);
   });
 
   it('checked again at the YES: a lookalike saved meanwhile stops the new payee, and nothing is set up', async () => {

@@ -12,11 +12,44 @@ export function askHolder(name: string): string {
   return `What name is on ${name}'s account?`;
 }
 
-/** The read-back, waiting for a bare YES. `who` is the holder's name (to the person) or the nickname (what the thread keeps). */
-export function readBack(d: { amount: string; who: string; last4: string; reason?: string }): string {
+/**
+ * The read-back, waiting for a bare YES. `who` is the holder's name (to the person) or the nickname (what the thread keeps). `bank` only
+ * when Stash is sure of it (bank/payeeBank.ts). `otherAccount`: a saved account was used without a choice, so the person is told how to
+ * pay a different one of theirs instead.
+ */
+export function readBack(d: { amount: string; who: string; last4: string; reason?: string; bank?: string; otherAccount?: boolean }): string {
   const reason = d.reason ? ` for ${d.reason}` : '';
-  return `Send ${d.amount} to ${d.who} (account ending ${d.last4})${reason}? Reply YES and I'll send you a link to approve it in your bank.`;
+  const other = d.otherAccount ? '\nTo pay a different account, send me its details instead.' : '';
+  return `Send ${d.amount} to ${d.who} (${accountWords(d.last4, d.bank)})${reason}? Reply YES and I'll send you a link to approve it in your bank.${other}`;
 }
+
+/** "Chase account ending 1234", or "account ending 1234" when the bank is not sure. */
+export function accountWords(last4: string, bank?: string): string {
+  return `${bank ? `${bank} account` : 'account'} ending ${last4}`;
+}
+
+/** One saved account in a list. */
+export interface AccountLine { last4: string; bank?: string }
+
+/** Two or more saved accounts under the name: which one. One '?' only. */
+export function whichAccount(name: string, accounts: AccountLine[]): string {
+  const lines = accounts.map((a, i) => `${i + 1}. ${cap(accountWords(a.last4, a.bank))}`);
+  return `Which ${name}? Reply with a number:\n${lines.join('\n')}\nOr send me new details to pay a different account.`;
+}
+
+export function pickAgain(n: number): string {
+  return `Reply with a number from 1 to ${n}, or cancel.`;
+}
+
+/** "my payees": everyone saved, one line each. */
+export function payeeList(people: { name: string; account: AccountLine }[]): string {
+  if (people.length === 0) return NO_PAYEES;
+  return `People you can pay:\n${people.map((p) => `• ${p.name}: ${accountWords(p.account.last4, p.account.bank)}`).join('\n')}`;
+}
+
+export const NO_PAYEES = 'You haven\'t saved anyone to pay yet. Try "send £20 to Jay".';
+
+const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 export function approve(amount: string, name: string, url: string): string {
   return `Tap to approve the ${amount} to ${name} in your bank: ${url}`;
@@ -40,6 +73,10 @@ export function notSeen(amount: string, name: string): string {
 
 export const NEEDS_BANK = 'Sending money needs a linked UK bank first.';
 export const NOT_POUNDS = 'I can only send pounds, from a linked UK bank.';
+/** NORTH_AMERICA_BANKS_ENABLED: someone banking in Canada or the US ('Canadian banks', 'US banks'). */
+export function notHere(banks: string): string {
+  return `I can't send money from ${banks} yet. Sending money works with UK banks only for now.`;
+}
 
 export function overMax(max: string): string {
   return `I can only send up to ${max} at a time.`;

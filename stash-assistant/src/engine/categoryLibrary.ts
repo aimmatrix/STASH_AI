@@ -86,8 +86,9 @@ const RULES_GOOD_ENOUGH = 0.9;
 /** Descriptions sent per AI call. */
 const BATCH = 40;
 
-const COUNTRIES: readonly CountryCode[] = ['GB', 'NG'];
-const isCountry = (c: unknown): c is CountryCode => c === 'GB' || c === 'NG';
+// CA and US (NORTH_AMERICA_BANKS_ENABLED): their own rows, like GB and NG; a Canadian's answer never reaches a UK user or the other way.
+const COUNTRIES: readonly CountryCode[] = ['GB', 'NG', 'CA', 'US'];
+const isCountry = (c: unknown): c is CountryCode => c === 'GB' || c === 'NG' || c === 'CA' || c === 'US';
 const isCategory = (c: unknown): c is Category => typeof c === 'string' && (CATEGORIES as string[]).includes(c);
 
 // ---------------------------------------------------------------------------

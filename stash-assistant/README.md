@@ -7,6 +7,12 @@ and answers short texts ("what can I spend today?", "spent 12 on lunch", "undo")
 what a payment is, it asks. It never moves money without the person's approval at their bank: with
 `SEND_MONEY_ENABLED=1` it can set a payment up when asked in chat ("send £20 to Jay"), and the person
 approves it in their own bank's app; unset, it makes no payment request at all (PLAN.md section 17).
+With `HOME_COUNTRY_ENABLED=1` it searches shops in the country the person lives in: assumed from their bank, asked once, and
+saved when they say ("I live in Canada"); once said, messages also follow that country's time (one question picks the zone where a
+country has several). The bank, currency and price do not change (PLAN.md section 17).
+With `NORTH_AMERICA_BANKS_ENABLED=1` Canadian and US banks link through Plaid: Canada and the US join the country question
+(a +1 number is asked which), money shows as "$", and there is no price there yet ("coming soon"); send money, pay-back details
+and basket prices stay UK/Nigeria only and say so in one line. Unset, only the UK and Nigeria, exactly as before.
 
 It is one Node process (Fastify web server, one SQLite file, one timer) in this folder. Nothing in it
 imports the app. A model (OpenAI, Claude or Gemini) is optional; with no key the rules and the written

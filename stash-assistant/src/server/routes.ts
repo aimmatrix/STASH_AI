@@ -52,7 +52,7 @@ import { betaSignupNote } from '../copy/replies';
 import { displayName } from '../copy/format';
 import { BANK_IN_CHAT } from '../brain/onboard';
 import { betaOpen } from '../billing/founders';
-import { COUNTRIES } from '../bank/countries';
+import { COUNTRIES, countryOpen } from '../bank/countries';
 import {
   imessageStartHref, loopConfig, parseLoopWebhook, sendIMessage, verifyLoopWebhook,
 } from '../transport/loopmessage';
@@ -61,10 +61,11 @@ import { sendWhatsApp, twilioConfig, twilioMedia, twilioMediaAuth, verifySignatu
 import { featureOn } from '../features';
 import { IMESSAGE_READY_CAP_MS, IMESSAGE_TYPING_HOLD_MS, LOOP_NO_RECENT_CHAT, reactIMessage, reactWhatsApp, typingIMessage, typingWhatsApp, typingWhile, WHATSAPP_TYPING_MS, type CallOpts } from '../transport/presence';
 import { pickReaction, REACTION_EMOJI } from '../brain/reaction';
+import { capInboundText } from '../brain/promptGuard';
 import { isCommandText, isOptOutInput } from '../brain/stop';
 import { MAX_IMAGES, MAX_IMAGE_BYTES, decodeSimImage, fetchMedia, type MediaFetchResult } from '../media/fetch';
 import { SCENARIOS } from '../types';
-import type { Channel, Clock, InboundMessage, IsoTime, ScenarioId, Store, ThreadItem, UserView } from '../types';
+import type { Channel, Clock, CountryCode, InboundMessage, IsoTime, ScenarioId, Store, ThreadItem, UserView } from '../types';
 import { ADMIN_LOGIN_PATH, adminSecretProblem, createAdminAuth, simulatorOn } from './adminAuth';
 import {
   DOOR_LINES_PER_DAY, DOOR_LINE_PER_PHONE, INBOUND_PER_SENDER, SIGNUP_BODY_LIMIT, SIGNUP_PER_IP, SIGNUP_PER_PHONE, WAITLIST_PER_IP,
@@ -252,7 +253,8 @@ const signupBody = z.object({
   phone: text('your phone number', 40),
   email: text('your email', 254),
   app: z.enum(['whatsapp', 'imessage'], { error: 'Choose iMessage or WhatsApp.' }),
-  country: z.enum(['GB', 'NG'], { error: 'Choose the country you bank in.' }),
+  // CA and US are read here but refused below unless NORTH_AMERICA_BANKS_ENABLED=1 (the same message as any other country).
+  country: z.enum(['GB', 'NG', 'CA', 'US'], { error: 'Choose the country you bank in.' }),
   consent: z.literal(true, { error: 'Tick the box so Stash can message you.' }),
 });
 
@@ -260,10 +262,12 @@ const signupBody = z.object({
  * The number as E.164 from the form: a national number ("07700 900123", "0803 123 4567") takes the chosen country's code; a number
  * already written with + or 00 is kept. Anything else is returned as typed and fails the E.164 check (FAIL-SAFE: never guessed).
  */
-export function signupPhone(raw: string, country: 'GB' | 'NG'): string {
+export function signupPhone(raw: string, country: CountryCode): string {
   const s = raw.trim().replace(/^whatsapp:/i, '').replace(/[\s().-]/g, '');
   if (s.startsWith('+')) return s;
   if (s.startsWith('00')) return `+${s.slice(2)}`;
+  // Canada and the US (NORTH_AMERICA_BANKS_ENABLED): ten digits, or eleven starting 1 ('(416) 555-0123', '1 416 555 0123').
+  if ((country === 'CA' || country === 'US') && /^1?\d{10}$/.test(s)) return `+1${s.slice(-10)}`;
   if (/^0\d+$/.test(s)) return `+${COUNTRIES[country].dial}${s.slice(1)}`;
   return s;
 }
@@ -634,6 +638,8 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     },
   }, async (req) => {
     const b = parse(signupBody, req.body);
+    // FAIL-SAFE: Canada and the US only with NORTH_AMERICA_BANKS_ENABLED=1; off, they are refused exactly like any unknown country.
+    if (!countryOpen(b.country, env)) throw new HttpError(400, 'Choose the country you bank in.');
     // The checks onboardUser makes, made here first: the account is made after the answer, so it must not fail for a reason we could have said.
     const name = displayName(b.name);
     if (name.length === 0) throw new HttpError(400, 'Add the name you would like me to use.');
@@ -893,7 +899,8 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     const xml = (r: FastifyReply) => r.code(200).header('Content-Type', 'text/xml; charset=utf-8').send(EMPTY_TWIML);
 
     const from = typeof params.From === 'string' ? normalisePhone(params.From) : '';
-    const body = typeof params.Body === 'string' ? params.Body : '';
+    // Guardrails: cut at the door (promptGuard.ts MAX_INBOUND_CHARS), before anything reads it.
+    const body = capInboundText(params.Body);
     // Not on the allow-list: ignored. With `*`, a number not let in gets at most the one line (inbound.ts admitInbound).
     const door = from ? admitInbound({ env, store, now: clock.now(), app: 'whatsapp', phone: from, text: body }) : 'ignore';
     if (door === 'ignore') return xml(reply);
@@ -949,6 +956,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       return { ok: true };
     }
     if (ev.type === 'ignore') return { ok: true };
+    ev.text = capInboundText(ev.text); // guardrails: cut at the door (promptGuard.ts MAX_INBOUND_CHARS), before anything reads it
     // Not on the allow-list: ignored. With `*`, a number not let in gets at most the one line (inbound.ts admitInbound).
     const door = admitInbound({ env, store, now: clock.now(), app: 'imessage', phone: ev.phone, text: ev.text });
     if (door === 'ignore') return { ok: true };

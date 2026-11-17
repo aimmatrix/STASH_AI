@@ -29,6 +29,7 @@
 // Pure: no globals, no network.
 
 import { currencyDecimals, formatMoney, minorUnitFactor } from './money';
+import { withoutWebAddresses } from './queryGuard';
 import {
     SHOPPING_CONTRACT_VERSION,
     withinBounds,
@@ -65,8 +66,25 @@ const MAX_URL_CHARS = 2048;
  *  GBP pricing or UK delivery, so the offers are still validated per currency. */
 const SUPPORTED_MARKETS: Readonly<Record<string, string>> = { GB: 'GBP' };
 
-export function isSupportedMarket(country: string, currency: string): boolean {
-    return SUPPORTED_MARKETS[country] === currency;
+/**
+ * HOME_COUNTRY_ENABLED=1 only (the caller passes `wide`): the markets search can serve once it follows where the person lives. A
+ * market is here when its currency is one this file can read off a shop page without guessing: a sign no other currency in the set
+ * uses (£, €, ₦), its ISO code, or a dollar sign that says which dollar (CA$, C$, US$, A$, AU$, NZ$) or a bare "$" in a dollar
+ * market. Left out on purpose, because their page markers are shared or ambiguous: SEK/NOK/DKK ("kr"), INR/PKR ("Rs"), JPY/CNY
+ * ("¥"), ZAR and BRL ("R", "R$"), MXN/JMD/SGD/HKD (a bare "$" that a dollar market would also accept), and the currencies whose
+ * signs this file does not read at all. Any other country gets one honest line and no fetch (brain/findTurn.ts).
+ */
+const WIDE_MARKETS: Readonly<Record<string, string>> = {
+    GB: 'GBP', US: 'USD', CA: 'CAD', AU: 'AUD', NZ: 'NZD', CH: 'CHF', NG: 'NGN',
+    IE: 'EUR', FR: 'EUR', DE: 'EUR', ES: 'EUR', IT: 'EUR', NL: 'EUR', PT: 'EUR', BE: 'EUR', AT: 'EUR', FI: 'EUR', GR: 'EUR',
+};
+
+/** The countries search serves with HOME_COUNTRY_ENABLED=1, each with its currency (for tests and the report). */
+export const WIDE_SEARCH_MARKETS: Readonly<Record<string, string>> = WIDE_MARKETS;
+
+/** `wide` = HOME_COUNTRY_ENABLED=1 (features.ts homeCountryOn). Off: GB / GBP only, exactly as before. */
+export function isSupportedMarket(country: string, currency: string, wide = false): boolean {
+    return (wide ? WIDE_MARKETS : SUPPORTED_MARKETS)[country] === currency;
 }
 
 // ── Text sanitization ────────────────────────────────────────────────────────
@@ -321,21 +339,77 @@ interface MoneyToken {
     end: number;
 }
 
-const MONEY_RE =
-    /(?:(GBP|EUR|USD|CAD|AUD|NZD|CHF|[£€$])\s?)?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,3}))?(?:\s?(GBP|EUR|USD|CAD|AUD|NZD|CHF))?(?![\d])/gi;
+/**
+ * A marker before the amount: a dollar sign with letters in front of it ("US$", "CA$", "C$", "A$", "NZ$": its own marker, never a
+ * bare "$"), an ISO code, or a sign. A "$" straight after a letter is not a bare "$": "US$49" is US dollars on every search, and a
+ * "$" after a word it does not know ("ABCD$5") marks nothing.
+ */
+const PRE_MARKER = String.raw`(?<![A-Za-z])[A-Za-z]{1,3}\$|GBP|EUR|USD|CAD|AUD|NZD|CHF|NGN|[£€₦]|(?<![A-Za-z])\$`;
+const POST_CODE = 'GBP|EUR|USD|CAD|AUD|NZD|CHF|NGN';
+const MONEY_RE = new RegExp(
+    String.raw`(?:(${PRE_MARKER})\s?)?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,3}))?(?:\s?(${POST_CODE}))?(?![\d])`, 'gi');
+
+/**
+ * Prices as shops outside the UK print them (HOME_COUNTRY_ENABLED markets; never read for GBP, so the UK reading is exactly as
+ * before): a decimal comma ("49,99 €", "€ 1.299,00", "1 299,99 €"), groups split by an apostrophe or a no-break space
+ * ("CHF 1'299.90"), and a sign after the amount ("49.99 €", "49 €", "49,99 $"). Every form here is unambiguous: a comma or point
+ * followed by exactly two digits at the end is the decimal mark, and a number grouped only by "." or "," with no decimals after it
+ * ("1.299 €") is NOT read, because it is 1,299 in one country and 1.299 in another.
+ */
+const GROUP_SEP = "['\\u00a0\\u202f]";
+const INTL_NUMBER = [
+    String.raw`\d{1,3}(?:[.'  ]\d{3})+,\d{2}`, // 1.299,99  1'299,99  1 299,99 (no-break space)
+    String.raw`\d+,\d{2}`, // 49,99
+    String.raw`\d{1,3}(?:${GROUP_SEP}\d{3})+(?:\.\d{2})?`, // 1'299.90  1'299
+].join('|');
+/** After the amount only (MONEY_RE already reads these before a sign): "49.99 €", "1,299.99 €", "49 €". */
+const POST_ONLY_NUMBER = String.raw`\d{1,3}(?:,\d{3})+\.\d{2}|\d+\.\d{2}|\d+`;
+const NUMBER_EDGE_BEFORE = String.raw`(?<![\d]|\d[.,'  ])`;
+const NUMBER_EDGE_AFTER = String.raw`(?![\d]|[.,'  ]\d)`;
+const INTL_RES: readonly RegExp[] = [
+    new RegExp(String.raw`(?<pre>${PRE_MARKER})\s?(?<num>${INTL_NUMBER})${NUMBER_EDGE_AFTER}`, 'gi'),
+    new RegExp(String.raw`${NUMBER_EDGE_BEFORE}(?<num>${INTL_NUMBER})\s?(?<post>${POST_CODE}|[£€$₦])(?![A-Za-z]|\s?\d)`, 'gi'),
+    new RegExp(String.raw`${NUMBER_EDGE_BEFORE}(?<num>${POST_ONLY_NUMBER})${NUMBER_EDGE_AFTER}\s?(?<post>[£€$₦])(?![A-Za-z]|\s?\d)`, 'gi'),
+];
+
+/** A number as INTL_RES matched it → minor units (two-decimal currencies only), or null when it is not one whole amount. */
+function intlMinor(num: string, factor: number): number | null {
+    const dec = /^(.*)[.,](\d{2})$/.exec(num);
+    // "1'299.90" / "49,99" / "1.299,99": the last mark before two digits is the decimal mark; every other mark is a group mark.
+    // (INTL_NUMBER never groups with the mark it decimals with, so "1,299,99" is not one of its numbers.)
+    const intPart = (dec ? dec[1] : num).replace(/[.,'  ]/g, '');
+    if (!/^\d+$/.test(intPart)) return null;
+    const minor = Number(intPart) * factor + (dec ? Number(dec[2]) : 0);
+    return Number.isSafeInteger(minor) && minor > 0 ? minor : null;
+}
+
+/** A "$49 USD" names USD; a sign and a code that disagree ("£5 USD") name nothing. */
+function joinMarkers(pre: string, post: string): string {
+    if (!pre || !post) return pre || post;
+    return markerFitsCurrency(pre, post) ? post : `${pre}${post}`;
+}
 
 /**
  * Every amount in `text` that is written WITH a currency marker. Bare numbers
  * ("XM5", "48.99") are ignored on purpose: a price snippet that cannot say its
  * currency is not evidence of one.
+ *
+ * For any currency but GBP (HOME_COUNTRY_ENABLED markets), an amount that runs on into more digits ("€ 12,50" is not €12; "49,99
+ * EUR" is not 99 EUR) is not read at all, and the printed forms of INTL_RES are read too. GBP is read exactly as before.
  */
 export function moneyTokens(text: string, currency: string): MoneyToken[] {
     const decimals = currencyDecimals(currency);
     const factor = minorUnitFactor(currency);
+    const strict = String(currency).toUpperCase() !== 'GBP';
     const out: MoneyToken[] = [];
     for (const m of text.matchAll(MONEY_RE)) {
-        const marker = (m[1] ?? m[4] ?? '').toUpperCase();
+        const marker = joinMarkers((m[1] ?? '').toUpperCase(), (m[4] ?? '').toUpperCase());
         if (!marker) continue;
+        if (strict) {
+            const numStart = m.index + (m[1] ? m[0].indexOf(m[2], m[1].length) : 0);
+            const numEnd = numStart + m[2].length + (m[3] !== undefined ? m[3].length + 1 : 0);
+            if (/\d[.,'  ]$/.test(text.slice(0, numStart)) || /^[.,'  ]\d/.test(text.slice(numEnd))) continue;
+        }
         const whole = Number(m[2].replace(/,/g, ''));
         const fracDigits = m[3] ?? '';
         if (fracDigits.length > decimals) continue;
@@ -345,15 +419,56 @@ export function moneyTokens(text: string, currency: string): MoneyToken[] {
             out.push({ minor, marker, start: m.index, end: m.index + m[0].length });
         }
     }
-    return out;
+    if (!strict || decimals !== 2) return out;
+    for (const re of INTL_RES) {
+        for (const m of text.matchAll(re)) {
+            const g = m.groups ?? {};
+            const marker = joinMarkers((g.pre ?? '').toUpperCase(), (g.post ?? '').toUpperCase());
+            const minor = marker ? intlMinor(g.num ?? '', factor) : null;
+            const start = m.index;
+            const end = start + m[0].length;
+            // One amount is one token: a span another reading already took is not read twice.
+            if (minor === null || out.some((t) => start < t.end && t.start < end)) continue;
+            out.push({ minor, marker, start, end });
+        }
+    }
+    return out.sort((a, b) => a.start - b.start);
 }
+
+/** A dollar sign that says which dollar: on a Canadian search "CA$" and "C$" fit, "US$" never does. */
+const NAMED_DOLLARS: Readonly<Record<string, string>> = {
+    'US$': 'USD', 'USD$': 'USD', 'CA$': 'CAD', 'C$': 'CAD', 'CAD$': 'CAD', 'A$': 'AUD', 'AU$': 'AUD', 'AUD$': 'AUD',
+    'NZ$': 'NZD', 'NZD$': 'NZD', 'S$': 'SGD', 'SG$': 'SGD', 'HK$': 'HKD', 'MX$': 'MXN',
+};
 
 export function markerFitsCurrency(marker: string, currency: string): boolean {
     switch (marker) {
         case '£': return currency === 'GBP';
         case '€': return currency === 'EUR';
+        case '₦': return currency === 'NGN';
         case '$': return ['USD', 'CAD', 'AUD', 'NZD', 'SGD', 'HKD', 'MXN'].includes(currency);
-        default: return marker === currency;
+        default: return (NAMED_DOLLARS[marker] ?? marker) === currency;
+    }
+}
+
+/** The shops of a dollar market other than the US: the country's own web addresses. */
+const HOME_DOLLAR_TLD: Readonly<Record<string, string>> = { CAD: '.ca', AUD: '.au', NZD: '.nz' };
+
+/**
+ * A bare "$" does not say which dollar. On a US search it is the US dollar. On a Canadian, Australian or New Zealand search it is
+ * that country's dollar only on a shop of that country (a .ca, .au or .nz address): a US shop's "$49" shown as "CA$49" would be a
+ * wrong price (rule A). True = the claimed amount is shown only with a bare "$" on a shop that is not the market's own, so the
+ * offer is not used. An amount that names its dollar ("CA$49", "49 CAD") is fine on any shop.
+ */
+export function bareDollarElsewhere(priceText: string, claimedMinor: number, currency: string, url: string): boolean {
+    const tld = HOME_DOLLAR_TLD[currency];
+    if (!tld) return false;
+    const fitting = moneyTokens(priceText, currency).filter((t) => t.minor === claimedMinor && markerFitsCurrency(t.marker, currency));
+    if (fitting.length === 0 || fitting.some((t) => t.marker !== '$')) return false;
+    try {
+        return !new URL(url).hostname.toLowerCase().endsWith(tld);
+    } catch {
+        return true;
     }
 }
 
@@ -474,7 +589,7 @@ export type NormalizeResult =
 const DELIVERY_WORD = '(?:delivery|shipping|postage|p\\s?&\\s?p)';
 const DELIVERY_KIND = '(?:uk|gb|mainland|nationwide|standard|economy|home|tracked|courier|express|next[- ](?:working[- ])?day|same[- ]day)';
 const DELIVERY_COST_WORD = '(?:\\s+(?:charge|cost|fee|price))?';
-const ZERO_AMOUNT = '[£€$]\\s?0(?:\\.0{1,2})?(?![.,]?\\d)';
+const ZERO_AMOUNT = '[£€$₦]\\s?0(?:\\.0{1,2})?(?![.,]?\\d)';
 
 /** "Free delivery", "FREE standard delivery", "Delivery: Free", "£0.00 delivery". "Free" must sit next to a
  *  delivery word ("Free returns" is about something else), and £0 must be the whole amount ("£0.99" is not). */
@@ -504,7 +619,7 @@ const FREE_DELIVERY_CAVEAT_RE = new RegExp(
 const VARIABLE_DELIVERY_RE = /\b(?:from|starting at|starts at|up to|estimated|est\.?|varies|depending|free|each|per (?:item|unit|product))\b/i;
 
 /** "£3.99 to 6.99", where the second amount has no marker. A day range ("£3.99 - 3-5 days") is not a price range. */
-const AMOUNT_RANGE_RE = /[£€$]\s?\d[\d.,]*\s*(?:-|–|—|to)\s*(?:[£€$]\s?\d|\d+\.\d{2}\b)/i;
+const AMOUNT_RANGE_RE = /[£€$₦]\s?\d[\d.,]*\s*(?:-|–|—|to)\s*(?:[£€$₦]\s?\d|\d+[.,]\d{2}\b)|\d[\d.,]*\s?[£€$₦]\s*(?:-|–|—|to)\s*\d/i;
 
 /** The quoted text proves delivery is free for this basket, with no condition. */
 function confirmsFreeDelivery(deliveryText: string, currency: string): boolean {
@@ -536,13 +651,13 @@ export const NOT_SHOPPER_PRICE_RE = /\b(?:rrp|ssp|msrp|trade|wholesale|list pric
 const QUALIFIER_BEFORE_AMOUNT_RE = new RegExp(
     '(?:\\b(?:from|starting (?:at|from)|starts (?:at|from)|as low as|up to|was|previously|save|saving|you save|pay|deposit|' +
     'down payment|members?(?:[\'’]?s)?(?: (?:only|price|offer|deal))*|club(?:card)? price|(?:payments?|instal?ments?) of|' +
-    '\\d+\\s*(?:for|x|×))|[£€$]\\s?\\d[\\d.,]*\\s*(?:-|–|—|to))[\\s:*_(]*$',
+    '\\d+\\s*(?:for|x|×))|(?:[£€$₦]\\s?\\d[\\d.,]*|\\d[\\d.,]*\\s?[£€$₦])\\s*(?:-|–|—|to))[\\s:*_(]*$',
     'i',
 );
 
 /** The same, right after an amount: "/mo", "per month", "deposit", "+", "off", "- £40". */
 const QUALIFIER_AFTER_AMOUNT_RE = new RegExp(
-    '^[\\s*_]*(?:\\+|\\/\\s*[a-z0-9]|(?:-|–|—|to)\\s*(?:[£€$]\\s?\\d|\\d+\\.\\d{2}\\b)|x\\s*\\d|' +
+    '^[\\s*_]*(?:\\+|\\/\\s*[a-z0-9]|(?:-|–|—|to)\\s*(?:[£€$₦]\\s?\\d|\\d+[.,]\\d{2}\\b)|x\\s*\\d|' +
     '(?:deposit|down payment|off|per|pcm|pm|p\\/m|monthly|weekly|(?:a|every|each)\\s+(?:month|week|year)|' +
     'for\\s+\\d+\\s+(?:months?|weeks?|years?)|saving|saved|discount|cash\\s?back|voucher|credit|gift card|members?|' +
     'for\\s+(?:\\w+\\s+)?members?|with\\s+(?:trade|code|voucher|card|membership|plus|prime|nectar|clubcard)|' +
@@ -713,6 +828,7 @@ export function normalizeOfferCandidate(
     if (support === 'currency') return reject('currency_mismatch');
     // The snippet must show the amount we are claiming, with a currency.
     if (support === 'absent') return reject('missing_price');
+    if (bareDollarElsewhere(priceText, unitMinor, req.currency, url)) return reject('currency_mismatch');
     if (claimedPriceIsQualified(priceText, unitMinor, req.currency)) return reject('missing_price');
 
     const itemPriceMinor = unitMinor * req.quantity;
@@ -756,7 +872,9 @@ export function normalizeOfferCandidate(
         return reject(overMax ? 'over_max' : 'under_min');
     }
 
-    const title = sanitizeFreeText(c.title, MAX_TITLE_CHARS);
+    // Security run A3: the model wrote this from an untrusted page and it is shown to the person, so a web address or a bare host
+    // name in it ("cheap-deals.example.com") is taken out; the checked product link is the only address a reply carries.
+    const title = withoutWebAddresses(sanitizeFreeText(c.title, MAX_TITLE_CHARS));
     if (!title) return reject('not_product_page');
     const merchant = merchantFor(c.merchant, url);
 
@@ -1350,6 +1468,7 @@ export function pickPagesToVerify(
             const text = sanitizeFreeText(c.priceText, MAX_PRICE_TEXT_CHARS);
             if (!text || !snippetAppearsIn(text, src.text)) continue;
             if (priceTextSupports(text, minor, req.currency) !== 'ok') continue;
+            if (bareDollarElsewhere(text, minor, req.currency, src.url)) continue;
             const max$ = req.priceMax;
             if (max$ && (max$.inclusive ? minor * req.quantity > max$.minor : minor * req.quantity >= max$.minor)) continue;
         }

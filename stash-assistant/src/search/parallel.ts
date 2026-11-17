@@ -56,6 +56,7 @@
 // condition, price range, country/currency). No user id, balance or chat text
 // can be added by a caller, because the builders read named fields only.
 
+import { homeMarket } from '../bank/markets';
 import { currencyDecimals, formatMoney, minorUnitFactor } from './money';
 import {
     MAX_MUST_HAVES,
@@ -66,8 +67,12 @@ import {
     validateOfferUrl,
 } from './offers';
 import type { ConditionPreference, PriceBound } from './contract';
+import { MAX_MUST_HAVE_WORDS, MAX_QUERY_WORDS, looksLikeInstruction, productWords } from './queryGuard';
 
+/** The only place a Parallel request goes. Fixed in code: no option, environment value or chat text can change it (A5). */
 export const PARALLEL_BASE_URL = 'https://api.parallel.ai';
+/** The only paths a request may name. */
+const PARALLEL_PATHS: ReadonlySet<string> = new Set(['/v1/search', '/v1/extract']);
 /** Results per search call. `fast` mode is $0.001 for the first 10 results and
  *  $0.001 for EACH result after that, so three 10-result calls with different
  *  scopes ($0.003) find more, and cost less, than one 15-result call ($0.006). */
@@ -151,12 +156,22 @@ function cleanBound(b: unknown): PriceBound | null {
     return { minor, inclusive: inclusive === true };
 }
 
+/**
+ * Security run A1: product words only (queryGuard.productWords), whatever the caller did. Text that looks like an instruction to the
+ * model is '' (never sent). SAFE DIRECTION: '' means nothing of it leaves.
+ */
+export function payloadWords(value: unknown, maxChars: number, maxWords: number): string {
+    const text = sanitizeFreeText(value, maxChars);
+    if (!text || looksLikeInstruction(value)) return '';
+    return productWords(text, maxWords, maxChars);
+}
+
 /** Re-read ONLY the allowed fields, re-sanitizing text. Extra keys are never looked at. */
 function cleanInput(input: ParallelQueryInput): CleanInput {
     const mustHaves: string[] = [];
     if (Array.isArray(input.mustHaves)) {
         for (const m of input.mustHaves) {
-            const clean = sanitizeFreeText(m, MAX_MUST_HAVE_CHARS);
+            const clean = payloadWords(m, MAX_MUST_HAVE_CHARS, MAX_MUST_HAVE_WORDS);
             if (clean) mustHaves.push(clean);
             if (mustHaves.length >= MAX_MUST_HAVES) break;
         }
@@ -166,7 +181,7 @@ function cleanInput(input: ParallelQueryInput): CleanInput {
     const currency = typeof input.currency === 'string' ? input.currency.trim().toUpperCase() : '';
     const country = typeof input.country === 'string' ? input.country.trim().toUpperCase() : '';
     return {
-        query: sanitizeFreeText(input.query, MAX_QUERY_CHARS),
+        query: payloadWords(input.query, MAX_QUERY_CHARS, MAX_QUERY_WORDS),
         mustHaves,
         condition,
         priceMin: cleanBound(input.priceMin),
@@ -212,18 +227,38 @@ export interface ParallelSearchPayload {
     };
 }
 
+/**
+ * The UK retailer lists apply to a UK search only (and to one with no country, as before). Every other market searches the open web:
+ * HOME_COUNTRY_ENABLED=1 markets (search/offers.ts WIDE_MARKETS) never get UK shops.
+ */
+export function retailerListsApply(country: string): boolean {
+    const c = typeof country === 'string' ? country.trim().toUpperCase() : '';
+    return c === 'GB' || !/^[A-Z]{2}$/.test(c);
+}
+
+/**
+ * How the country reads in a search ("buy UK", "in GB" exactly as before for the UK; "buy Canada", "in the US" elsewhere: the market
+ * table's name, bank/markets.ts). A code not in the table reads as the code, as before.
+ */
+function placeWords(country: string): { buy: string; in: string } {
+    if (country === 'GB') return { buy: 'UK', in: 'GB' };
+    const name = homeMarket(country)?.name;
+    return name ? { buy: name.replace(/^the /i, ''), in: name } : { buy: country, in: country };
+}
+
 export function buildSearchPayload(input: ParallelQueryInput, scope: SearchScope = 'open'): ParallelSearchPayload {
     const i = cleanInput(input);
     const must = i.mustHaves.join(' ');
     const base = `${i.query} ${must}`.trim();
-    const queries = [base, `${i.query} buy ${i.country === 'GB' ? 'UK' : i.country}`.trim()]
+    const place = placeWords(i.country);
+    const queries = [base, `${i.query} buy ${place.buy}`.trim()]
         .map((q) => q.replace(/\s+/g, ' ').trim())
         .filter((q, idx, all) => q && all.indexOf(q) === idx);
 
     const range = rangeText(i);
     const objective = [
         `Find individual retailer product pages where I can buy ${CONDITION_WORDS[i.condition]} "${i.query}"`,
-        i.country ? ` in ${i.country}` : '',
+        i.country ? ` in ${place.in}` : '',
         i.currency ? `, priced in ${i.currency}` : '',
         range ? `, total ${range} including delivery` : '',
         i.mustHaves.length ? `. Must have: ${i.mustHaves.join('; ')}` : '',
@@ -234,7 +269,7 @@ export function buildSearchPayload(input: ParallelQueryInput, scope: SearchScope
     // Documented: lowercase ISO 3166-1 alpha-2 ("gb", not "uk"). Geo-targeting
     // is a hint, not proof of local pricing; offers are validated independently.
     if (i.country) advanced.location = i.country.toLowerCase();
-    if (scope !== 'open') advanced.source_policy = { include_domains: [...RETAILER_DOMAINS[scope]] };
+    if (scope !== 'open' && retailerListsApply(i.country)) advanced.source_policy = { include_domains: [...RETAILER_DOMAINS[scope]] };
 
     return {
         search_queries: queries,
@@ -330,7 +365,83 @@ export interface ParallelClientOptions {
     apiKey: string;
     /** Injected for tests; defaults to the global fetch. */
     fetchImpl?: typeof fetch;
+    /**
+     * Ignored (security run A5): every request goes to PARALLEL_BASE_URL. Kept so an older caller still type-checks; nothing set it.
+     * @deprecated
+     */
     baseUrl?: string;
+}
+
+// ── Payload bounds (security run A2) ─────────────────────────────────────────
+// Every body that leaves goes through postJson, which checks it against these first. A body outside them is 'bad_request' and is
+// never sent. Each bound sits at or above what the builders make today, so only a broken or bypassed builder can meet one.
+
+/** search_queries per search: buildSearchPayload and buildGrocerySearchPayload both make at most two. */
+export const MAX_SEARCH_QUERIES = 2;
+/** Characters in one search query: the longest a builder makes is the query (120) + 5 must-haves (40 each) + spaces = 325. */
+export const MAX_SEARCH_QUERY_CHARS = 400;
+/** Characters in an objective: the longest a builder makes is about 650 (a 120-character query, five must-haves, a cap). */
+export const MAX_OBJECTIVE_CHARS = 1000;
+/** max_chars_total as the builders set it today: 14000 for a search (8000 for grocery), 12000 for an extract. */
+export const MAX_SEARCH_CHARS_TOTAL = 14000;
+export const MAX_EXTRACT_CHARS_TOTAL = 12000;
+
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+
+function boundedText(v: unknown, max: number): boolean {
+    return typeof v === 'string' && v.length <= max && !CONTROL_CHAR_RE.test(v);
+}
+
+/** True when a body for `path` is inside the bounds above. Only the bounded fields are read; nothing is logged. */
+export function payloadWithinBounds(path: string, body: unknown): boolean {
+    const b = asRecord(body);
+    if (!b || !boundedText(b.objective, MAX_OBJECTIVE_CHARS)) return false;
+    const adv = asRecord(b.advanced_settings);
+    const total = b.max_chars_total;
+    if (path === '/v1/search') {
+        const queries = b.search_queries;
+        if (!Array.isArray(queries) || queries.length < 1 || queries.length > MAX_SEARCH_QUERIES) return false;
+        if (!queries.every((q) => boundedText(q, MAX_SEARCH_QUERY_CHARS) && (q as string).trim() !== '')) return false;
+        if (b.mode !== 'fast') return false;
+        if (typeof total !== 'number' || !(total > 0 && total <= MAX_SEARCH_CHARS_TOTAL)) return false;
+        const maxResults = adv?.max_results;
+        return typeof maxResults === 'number' && Number.isInteger(maxResults) && maxResults >= 1 && maxResults <= MAX_SEARCH_RESULTS;
+    }
+    if (path === '/v1/extract') {
+        const urls = b.urls;
+        if (!Array.isArray(urls) || urls.length < 1 || urls.length > MAX_EXTRACT_URLS) return false;
+        if (!urls.every((u) => typeof u === 'string' && validateOfferUrl(u) === u)) return false;
+        return typeof total === 'number' && total > 0 && total <= MAX_EXTRACT_CHARS_TOTAL;
+    }
+    return false;
+}
+
+/**
+ * Most bytes of a Parallel answer that are read (security run A5). An extract of four pages asks for at most 4 x 30000 characters of
+ * page text plus 12000 of excerpts; JSON escaping can grow that a few times over. Above this the answer is 'invalid_response'.
+ */
+export const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+
+/** The answer's JSON, read at most MAX_RESPONSE_BYTES. A body with no stream (a test's fake) is read as it is. */
+async function readBoundedJson(res: Response): Promise<unknown> {
+    const declared = Number(res.headers?.get?.('content-length') ?? NaN);
+    if (Number.isFinite(declared) && declared > MAX_RESPONSE_BYTES) throw new ParallelError('invalid_response', res.status);
+    const stream = res.body as ReadableStream<Uint8Array> | null | undefined;
+    if (!stream || typeof stream.getReader !== 'function') return res.json();
+    const reader = stream.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > MAX_RESPONSE_BYTES) {
+            void reader.cancel().catch(() => {});
+            throw new ParallelError('invalid_response', res.status);
+        }
+        chunks.push(value);
+    }
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
 export interface CallOptions {
@@ -346,6 +457,8 @@ export async function postJson(
     call: CallOptions,
 ): Promise<unknown> {
     if (!opts.apiKey) throw new ParallelError('auth');
+    // A2 / A5: a known path and a body inside the bounds, or nothing is sent.
+    if (!PARALLEL_PATHS.has(path) || !payloadWithinBounds(path, body)) throw new ParallelError('bad_request');
     const doFetch = opts.fetchImpl ?? fetch;
     const controller = new AbortController();
     const onParentAbort = () => controller.abort();
@@ -359,7 +472,7 @@ export async function postJson(
     try {
         let res: Response;
         try {
-            res = await doFetch(`${opts.baseUrl ?? PARALLEL_BASE_URL}${path}`, {
+            res = await doFetch(`${PARALLEL_BASE_URL}${path}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'x-api-key': opts.apiKey },
                 body: JSON.stringify(body),
@@ -373,9 +486,9 @@ export async function postJson(
         }
         if (!res.ok) throw new ParallelError(kindForStatus(res.status), res.status);
         try {
-            return await res.json();
+            return await readBoundedJson(res);
         } catch {
-            // The body can stall after headers; that is still our timeout.
+            // The body can stall after headers; that is still our timeout. Too big or not JSON is an invalid answer.
             throw new ParallelError(timedOut || controller.signal.aborted ? 'timeout' : 'invalid_response', res.status);
         }
     } finally {
@@ -451,7 +564,8 @@ export async function parallelSearch(
     call: SearchCallOptions,
 ): Promise<ParallelPage[]> {
     const payload = buildSearchPayload(input, call.scope ?? 'open');
-    if (!payload.search_queries.length || !sanitizeFreeText(input.query, MAX_QUERY_CHARS)) throw new ParallelError('bad_request');
+    // The CLEANED query (A1): words that clean to nothing, or that read as an instruction, are never searched.
+    if (!payload.search_queries.length || !payloadWords(input.query, MAX_QUERY_CHARS, MAX_QUERY_WORDS)) throw new ParallelError('bad_request');
     const raw = await postJson(opts, '/v1/search', payload, call);
     return parsePages(raw, MAX_SEARCH_EXCERPT_CHARS).slice(0, MAX_SEARCH_RESULTS);
 }
@@ -479,6 +593,8 @@ export async function parallelExtract(
         urls, input, Math.max(1, Math.floor(call.timeoutMs / 1000) - 1), call.allowCacheFallback === true, call.maxAgeSeconds,
     );
     if (payload.urls.length === 0) return { pages: [], failures: [] };
+    // A1: the objective names the product; words that clean to nothing (or read as an instruction) are never sent.
+    if (!payloadWords(input.query, MAX_QUERY_CHARS, MAX_QUERY_WORDS)) throw new ParallelError('bad_request');
     const raw = await postJson(opts, '/v1/extract', payload, call);
     const body = asRecord(raw);
     const failures: ParallelExtractFailure[] = [];
@@ -487,7 +603,8 @@ export async function parallelExtract(
         if (!r) continue;
         failures.push({
             url: typeof r.url === 'string' ? r.url : '',
-            errorType: typeof r.error_type === 'string' ? r.error_type : 'unknown',
+            // A5: the provider's own words; only a short code-like value is kept (it can reach a trace), never free text.
+            errorType: typeof r.error_type === 'string' && /^[a-z][a-z0-9_.-]{0,39}$/i.test(r.error_type) ? r.error_type : 'unknown',
             httpStatus: typeof r.http_status_code === 'number' ? r.http_status_code : null,
         });
     }

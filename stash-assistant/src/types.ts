@@ -6,10 +6,13 @@
 import type { MemoryItem } from './brain/memory';
 
 export type Pence = number;     // minor units: pence for GBP, kobo for NGN
-export type CurrencyCode = 'GBP' | 'NGN';
-export type CountryCode = 'GB' | 'NG';
-/** The IANA zones a user can be in (UK: Europe/London, Nigeria: Africa/Lagos). */
-export type TimeZone = 'Europe/London' | 'Africa/Lagos';
+export type CurrencyCode = 'GBP' | 'NGN' | 'CAD' | 'USD';
+export type CountryCode = 'GB' | 'NG' | 'CA' | 'US';
+/**
+ * An IANA zone name ('Europe/London', 'Africa/Lagos', 'America/Toronto'). Every zone stored on a profile comes from
+ * bank/countries.ts timeZoneFor, which only returns names that Intl accepts (an unknown or unreadable one falls back to London).
+ */
+export type TimeZone = string;
 /** Who links a bank: real providers by country, or 'demo' (the test personas). */
 export type BankProviderId = 'truelayer' | 'mono' | 'plaid' | 'demo';
 export type IsoDay = string;   // 'YYYY-MM-DD'
@@ -241,6 +244,25 @@ export interface Profile {
   /** Where they bank; decides the bank provider and the currency. Undefined = GB (personas). */
   country?: CountryCode;
   currency?: CurrencyCode;
+  /**
+   * HOME_COUNTRY_ENABLED=1 only (bank/markets.ts): the country they LIVE in, as they told us (ISO 3166-1 alpha-2, any country in
+   * HOME_MARKETS), which may differ from `country` (where they bank). It decides where Stash searches for things to buy and, once
+   * known, the time zone (bank/countries.ts timeZoneFor); never the bank provider, the currency or the price. Unset = assumed from the
+   * bank (markets.ts homeCountryOf).
+   */
+  homeCountry?: string;
+  /** When they told us where they live (a "yes" to the assumption, or a country they named). */
+  homeCountryAt?: IsoTime;
+  /**
+   * HOME_COUNTRY_ENABLED=1 only: the zone they chose inside a country with several (an IANA name from that country's HOME_MARKETS
+   * zones, e.g. 'America/Vancouver'), from "what time is it there?" or "my time zone is Pacific". Cleared when homeCountry changes.
+   * Ignored unless it belongs to homeCountry (bank/markets.ts homeZoneOf).
+   */
+  homeTz?: string;
+  /** When they chose homeTz. */
+  homeTzAt?: IsoTime;
+  /** HOME_COUNTRY_ENABLED=1: how many time questions had been sent before they moved to homeCountry (brain/homeTurn.ts timeAsks counts from it). */
+  homeTzAskBase?: number;
   /** Free trial: ends 7 days after joining. */
   trialEndsAt?: IsoTime;
   /**
@@ -522,6 +544,12 @@ export interface LlmClient {
    * MEDIA_ENABLED=1. Returns the parsed JSON (the caller validates it) or null on any failure.
    */
   vision?(images: VisionImage[], system: string): Promise<unknown | null>;
+  /**
+   * Guardrails (brain/modelQuota.ts, on the client the server hands out): would `calls` more model calls be let through now, for the
+   * person whose text is being handled? Counts nothing. Read before something else is spent on work that needs the model (a search).
+   * Absent (a bare provider client, a test fake): no limit is known, so the caller carries on.
+   */
+  room?(calls: number): boolean;
 }
 
 /** One image for LlmClient.vision: the bytes as received and their content type (image/jpeg, image/png or image/webp). In memory only. */
@@ -666,10 +694,11 @@ export type FlowState =
       attempts?: number }
   /**
    * Owner question 1 (SEND_MONEY_ENABLED=1 only, brain/sendMoneyTurn.ts): "send £20 to Jay". 'details' waits for Jay's sort code,
-   * account number and holder name; 'holder' for the name alone; 'confirm' for a bare YES to the read-back. Everything it knows (the
-   * name, amount, reason and any details) is in `sealed` (bank/vault.ts), never plain. Never sent to a model.
+   * account number and holder name; 'holder' for the name alone; 'confirm' for a bare YES to the read-back; 'pick' for which of two or
+   * more saved accounts under the name ("Which Muhammad Usman? Reply with a number"). Everything it knows (the name, amount, reason, any
+   * details and the accounts offered) is in `sealed` (bank/vault.ts), never plain. Never sent to a model.
    */
-  | { type: 'send_money'; awaiting: 'details' | 'holder' | 'confirm'; sealed: string; attempts?: number; at: IsoTime }
+  | { type: 'send_money'; awaiting: 'details' | 'holder' | 'confirm' | 'pick'; sealed: string; attempts?: number; at: IsoTime }
   /** 12.2: a category plan read back, waiting for "Use this?". */
   | { type: 'plan_build'; proposal: CategoryPlan; at: IsoTime }
   /** 12.3: a suggestion offered as the review's one prompt, waiting for a yes or a no. */
@@ -1174,6 +1203,18 @@ export interface SearchMeta {
   requests: number;
   /** Set when Parallel answered 401, 402 or 403: search is off until this wall-clock time (ms). */
   pausedUntilMs?: number;
+  /** Security run A4: the UTC day the "80% of the ceiling" operator line went out (once a day). */
+  warnedDay?: IsoDay;
+  /**
+   * Security run A4: failed searches given back today (UTC day `day`), per person, under a one-way hash of the person's id (never the
+   * id, a phone or a name). Absent until the first refund that day. Cleared with the day.
+   */
+  refunds?: Record<string, { finds?: number; priceLookups?: number }>;
+  /**
+   * Guardrails: Parallel requests each person's searches made today (UTC day `day`), under a one-way hash of the person's id (never
+   * the id, a phone or a name), for PARALLEL_PER_PERSON_DAY. Absent until the first request that day. Cleared with the day.
+   */
+  people?: Record<string, number>;
 }
 
 export interface StoreMeta {
@@ -1609,4 +1650,39 @@ export interface LockState {
 export interface UserFlags {
   /** S6.3: the person's local day the scam warning line went, and how many went that day (brain/scamGuard.ts, SCAM_LINE_PER_DAY). */
   scamLine?: { day: IsoDay; count: number };
+}
+
+// ---------------------------------------------------------------------------
+// Guardrails stream B (src/brain/modelQuota.ts): model calls counted per person and for the whole service. Counts only, never text.
+// ---------------------------------------------------------------------------
+
+/** One person's model use for one UTC day (MODEL_CALLS_PER_PERSON_DAY, MODEL_IMAGES_PER_PERSON_DAY). Counts start again on a new day. */
+export interface ModelUse {
+  day: IsoDay;
+  /** Model calls this person's texts caused that day (every kind, photos included). */
+  calls: number;
+  /** Photo reads that day. */
+  images: number;
+}
+
+/** The whole service's model use, kept in store meta so it holds across a restart (MODEL_DAILY_CEILING). */
+export interface ModelMeta {
+  /** The UTC day `requests` counts. */
+  day: IsoDay;
+  /** Provider requests that day, every provider and every kind. */
+  requests: number;
+  /** A provider that answered 401 / 402 / 403 (an hour) or 429 (a minute) is skipped until this wall-clock time (ms). */
+  pausedUntilMs?: Partial<Record<'claude' | 'openai' | 'gemini' | 'xai', number>>;
+  /** The UTC day the "80% of the ceiling" operator line went out (once a day). */
+  warnedDay?: IsoDay;
+}
+
+export interface UserState {
+  /** Guardrails stream B: today's model use (src/brain/modelQuota.ts). Saved before each call. */
+  modelUse?: ModelUse;
+}
+
+export interface StoreMeta {
+  /** Guardrails stream B: the service's model requests today and any provider pause (src/brain/modelQuota.ts). */
+  model?: ModelMeta;
 }
