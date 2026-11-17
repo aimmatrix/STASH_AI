@@ -13,6 +13,7 @@ import { clockModeFrom, createClock, createRealClock, liveClockWarning } from '.
 import { runScenario } from '../scheduler/scenarios';
 import { advance, setTime } from '../scheduler/scheduler';
 import { createTicker } from '../scheduler/ticker';
+import { startSendLaterTimer, stopSendLaterTimer } from '../brain/sendLater';
 import { migrateJsonToSqlite } from '../store/migrate';
 import { createSqliteStore, DATA_DB_ENV, StoreError, type SqliteStore } from '../store/sqlite';
 import { normalisePhone } from '../store/store';
@@ -191,6 +192,8 @@ const app = await buildServer({
 });
 // OPS-17: a tick can run for minutes (slow banks); shutdown waits for it at most TICKER_STOP_MS, inside the shutdown budget.
 const TICKER_STOP_MS = 15_000;
+// SEND_LATER_ENABLED=1: booked payments fire on a timer of their own, to the second (the tick catches up after a restart). Real clock only.
+if (realClock) { startSendLaterTimer(deps); app.addHook('onClose', async () => { stopSendLaterTimer(); }); }
 if (ticker) app.addHook('onClose', async () => { if (!(await bounded(() => ticker.stop(), TICKER_STOP_MS))) say('warn', 'shutdown', 'a scheduler tick was still running'); });
 // Run 10 task 26.3 (PHOTO_WAIT_ENABLED=1): a photo held for its words is handled at once on shutdown, before the store closes.
 app.addHook('onClose', async () => { await flushHeldPhotos(store); });

@@ -67,6 +67,7 @@ import * as splitPaidCopy from '../copy/splitPaid';
 import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
 import { payeeTurn } from './payeeTurn';
 import { notMeSendTurn, sendMoneyTurn } from './sendMoneyTurn';
+import { scheduledListTurn } from './sendLater';
 import { secretTurn } from './secretTurn';
 import { crisisReply } from './crisisTurn';
 import { dormantTurn } from './dormantTurn';
@@ -351,6 +352,7 @@ export function rolledBack(before: UserState, live: UserState, now: Date): UserS
   keep('threadTrimmed');
   keep('modelUse'); // the day's model calls stay counted: guardrails B5, brain/modelQuota.ts
   keep('sends'); // hardening B7 (OPS-11): payments recorded this turn may exist at Plaid; a read-back put back can never set one up twice
+  keep('scheduledSends'); // SEND_LATER: the timer may fire (or the tick mark 'firing') while a turn waits; putting 'waiting' back would fire it twice
   for (const k of BACKGROUND_KEYS) keep(k);
   out.txns = [...live.txns.filter((t) => t.type !== 'cash_manual'), ...before.txns.filter((t) => t.type === 'cash_manual')];
   const profile = { ...before.profile } as Record<string, unknown>;
@@ -463,6 +465,8 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // Owner question 1 (SEND_MONEY_ENABLED=1 only; unset, sendMoneyTurn returns false before reading anything): "send £20 to Jay" and its
   // flow. Before payeeTurn, so a payee's sort code and account number are never read as the person's own details, a spend, or sent to a
   // model; Stash only sets the payment up and the person approves it at their bank (brain/sendMoneyTurn.ts).
+  // SEND_LATER_ENABLED=1 only: "scheduled payments" lists what is booked (payees and amounts: a locked topic in private mode).
+  if (!isLinking(state) && await scheduledListTurn(deps, state, raw, c.now, (kind, text) => sayLocked(c, 'payee_details', kind, text))) return;
   if (await sendMoneyTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt, sayPayeeDetails: (kind, text) => sayLocked(c, 'payee_details', kind, text) })) return;
   if (await payeeTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt })) return;
   // CURRENCY_FOLLOWS_ACCOUNT (task 2.4): an amount typed in the other currency ('₦500,000' on a pound Stash, '£20' on a naira one)

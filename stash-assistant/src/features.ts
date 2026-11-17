@@ -25,6 +25,7 @@ export const FEATURE_FLAGS = [
   'SEND_MONEY_ENABLED',    // owner question 1 (16 Nov 2026): "send £20 to Jay" from the chat, approved by the person at their own bank through Plaid Payment Initiation (brain/sendMoneyTurn.ts)
   'HOME_COUNTRY_ENABLED',  // owner request (17 Nov 2026): the country a person lives in (assumed from their bank's currency, asked once, saved) decides where Stash searches (bank/markets.ts, brain/homeTurn.ts)
   'NORTH_AMERICA_BANKS_ENABLED', // owner request (17 Nov 2026): Canadian and US banks through Plaid; Canada and the US can be picked at signup and in the chat (bank/countries.ts countryList)
+  'SEND_LATER_ENABLED',    // owner request (17 Nov 2026): "send £20 to Jay tomorrow at 11am": the approval link is texted at that time (brain/sendLater.ts; needs SEND_MONEY_ENABLED)
 ] as const;
 
 export type FeatureFlag = (typeof FEATURE_FLAGS)[number];
@@ -62,6 +63,11 @@ export function northAmericaBanksOn(env: Env = process.env): boolean {
 /** SEND_MONEY_ENABLED (brain/sendMoneyTurn.ts). Off unless exactly '1'. */
 export function sendMoneyOn(env: Env = process.env): boolean {
   return featureOn(env, 'SEND_MONEY_ENABLED');
+}
+
+/** SEND_LATER_ENABLED (brain/sendLater.ts): only with SEND_MONEY_ENABLED too. Off unless exactly '1'. */
+export function sendLaterOn(env: Env = process.env): boolean {
+  return sendMoneyOn(env) && featureOn(env, 'SEND_LATER_ENABLED');
 }
 
 /** The most one payment from the chat may be, in pounds, when no valid SEND_MONEY_MAX is set. */

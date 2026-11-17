@@ -39,6 +39,7 @@ import { ON_DEMAND_WAIT_MS, syncBank } from '../bank/sync';
 import { banksTurn } from './banksTurn';
 import { relinkUrl } from './linking';
 import { pendingCancelReply } from './sendMoneyTurn';
+import { scheduledCancelReply } from './sendLater';
 import { splitLinkLive } from '../split/token';
 
 /** How long after "delete my data" a DELETE still counts. After it the request is gone and a bare DELETE is just a word. */
@@ -143,6 +144,10 @@ export async function handleOptOut(deps: Deps, state: UserState, raw: string): P
 
   // Hardening B5 (UX-6, SEND_MONEY_ENABLED=1 only): "cancel", "don't send it", "stop it" while a payment waits for the person's approval
   // get the truth (nothing moves unless they approve it at their bank), never the billing reply or the opt-out. A bare "stop" is not one.
+  // SEND_LATER_ENABLED=1 only: "cancel 1", "cancel the £20 to Jay", and with one payment booked "cancel the payment" cancel a booked
+  // payment (brain/sendLater.ts), before the live-link reply below and before billing reads "cancel the payment" as the subscription.
+  const laterLine = scheduledCancelReply(deps, state, t, now);
+  if (laterLine) { sent.push(await deps.send(userId, 'reply', laterLine)); return done(); }
   const pendingLine = pendingCancelReply(state, t, now);
   if (pendingLine) { sent.push(await deps.send(userId, 'reply', pendingLine)); return done(); }
 
