@@ -335,6 +335,16 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   state.splitAsk = undefined;
   // CANCEL / BILLING (task 5.2): the whole message only; after STOP (a stopped person never gets here) and before the ended-trial reply, so a
   // person who never paid is told there is nothing to cancel rather than just being sent the pay link.
+  // Hardening C8 (UX-5, rig T2): a bare "cancel" while Stash's split question or another question is waiting closes that question; it is
+  // never read as cancelling a subscription. (An open flow already keeps it: billingText.ts BARE_CANCEL_RE.)
+  if (!state.flow && /^(?:please )?(?:cancel|cancel it|cancel that|never ?mind|nevermind|forget it)$/.test(normaliseText(raw).replace(/[.!]+$/, ''))) {
+    if (c.splitAsk) { c.splitAsk = undefined; return sayIt('reply', interruptCopy.DROPPED); }
+    const q = openQuestion(state, c.now);
+    if (q && askedJustNow(state, c.now)) {
+      state.questions = state.questions.map((x) => (x.id === q.id ? skipQuestion(x, nowIso(c)) : x));
+      return sayIt('reply', interruptCopy.DROPPED);
+    }
+  }
   if (await billingReply(deps, state, raw, c.now, sayIt)) return;
   if (await trialReply(deps, state, raw, c.now, sayIt)) return;
   const hooks: LinkingHooks = { say: sayIt, startGoal: (seed) => startGoal(c, refresh(state, c.now), seed) };
@@ -533,6 +543,12 @@ function flowSuperseded(state: UserState, now: Date, bare: boolean): boolean {
 
 function lastSent(state: UserState): OutboundMessage | undefined {
   return state.outbox[state.outbox.length - 1];
+}
+
+/** Hardening C7: Stash's last message asked something (a question mark at its end, or a numbered menu), however long ago. */
+function staleQuestion(state: UserState): boolean {
+  const last = lastSent(state);
+  return !!last && (/\?[\s"'”’)\p{Extended_Pictographic}]*$/u.test(last.text.trim()) || /(?:^|\n)1 \S.*\n2 \S/.test(last.text));
 }
 
 /** Stash's last message, sent within OPEN_QUESTION_MS, ends in a question mark ("How much is your rent?"). */
@@ -1698,7 +1714,8 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
 async function answerOrStray(c: Ctx, intent: Intent): Promise<void> {
   // "1", "yes" and "no" need the question to be open and recent; a sentence in the person's own words is taken for up to a day.
   const q = intent.type === 'answer' && !intent.optionKey ? latestAsked(c.state, c.now, FREE_TEXT_ANSWER_MS) : openQuestion(c.state, c.now);
-  if (!q) return say(c, 'reply', afford.noted());
+  // Hardening C7 (UX-1): a bare "yes", "no" or number after Stash's question has timed out: nothing was saved, and it says so.
+  if (!q) return say(c, 'reply', intent.type !== 'decline' && staleQuestion(c.state) ? interruptCopy.TIMED_OUT : afford.noted());
   if (intent.type === 'answer') {
     const skip = !intent.optionKey && intent.freeText !== undefined && /^skip$/i.test(intent.freeText.trim());
     if (skip) return skipPending(c, q);
@@ -1936,7 +1953,8 @@ async function receiptLogTurn(c: Ctx, flow: Extract<FlowState, { type: 'receipt_
     deps: c.deps, now: c.now, today: snap.today,
     canLogOn: (day) => day === snap.today || (day === addDays(snap.today, -1) && datedSpendAllowed(c, day, snap)),
   });
-  if (r.kind === 'say') return say(c, r.out, r.text);
+  // (Hardening C7: a receipt that is gone answers a yes like any yes with nothing open, so a timed-out question still says so.)
+  if (r.kind === 'say') return say(c, r.out, yes && r.text === afford.noted() && staleQuestion(c.state) ? interruptCopy.TIMED_OUT : r.text);
   // The question named the receipt's exact total ("Add this £15.20…?"), so the confirmation does too.
   await logSpend(c, { amount: r.amount, label: r.label, day: r.day }, '', { exact: true });
   const rec = c.state.undo?.[c.state.undo.length - 1];
@@ -2120,7 +2138,7 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
           lead = basketCopy.basketPartOfTakenOut({ amount: -logged.txn.amount });
         }
         const q = state.questions.find((x) => x.id === flow.questionId && x.status === 'asked');
-        if (!q) { await say(c, 'reply', lead ? `${lead} ${afford.noted()}` : afford.noted()); return true; }
+        if (!q) { const line = rr.intent.type !== 'decline' && staleQuestion(state) ? interruptCopy.TIMED_OUT : afford.noted(); await say(c, 'reply', lead ? `${lead} ${line}` : line); return true; }
         await answerPending(c, q, { freeText: text }, { attempts: 0, amountAsked: false, ...(lead ? { lead } : {}) });
         return true;
       }

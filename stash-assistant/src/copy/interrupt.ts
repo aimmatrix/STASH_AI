@@ -14,3 +14,9 @@ export function goalStill(awaiting: 'name' | 'target' | 'date' | 'confirm', name
 export function goalLetGo(name?: string): string {
   return name ? `I've left the ${name} goal for now. Start it again any time.` : "I've left that goal for now. Start it again any time.";
 }
+
+/** Hardening C7 (UX-1): a bare yes or number after Stash's question timed out. Nothing saved. */
+export const TIMED_OUT = "That question timed out, so I haven't saved anything. Tell me again and I'll ask afresh.";
+
+/** Hardening C8 (UX-5): "cancel" while a question waited (a split's "who with?", a set-up question). The question is closed. */
+export const DROPPED = 'Okay, dropped that.';
