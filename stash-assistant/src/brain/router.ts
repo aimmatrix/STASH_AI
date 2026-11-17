@@ -1243,7 +1243,8 @@ async function route(c: Ctx, raw: string): Promise<void> {
   if (plainAsk && (await askedAnswerTurn(c, raw, rr, snap, { waiting: !!waiting || !!open }))) return;
   if (!c.images && (await questionTurn(c, raw, rr, snap, !!waiting || !!open))) return;
   // (After the model: whatever it gave was not usable, so the code's own judgement of "is that bad?" may answer too.)
-  if (!c.images && !plainAsk && (await askedAnswerTurn(c, raw, rr, snap, { modelTried: !!c.classified || c.openTried === raw, waiting: !!waiting || !!open }))) return;
+  // (Review fix 1, self-attack: the model was asked when questionTurn stored its read, even an empty one, c.classified null.)
+  if (!c.images && !plainAsk && (await askedAnswerTurn(c, raw, rr, snap, { modelTried: c.classified !== undefined || c.openTried === raw, waiting: !!waiting || !!open }))) return;
 
   // 4-balance. BALANCE_ENABLED=1 only: "what's my balance", "how much is in my account", a bare "balance" get each linked account's
   //     balance as the bank last gave it (bank/balances.ts), from stored figures, no model. A sentence with a figure ("my balance is

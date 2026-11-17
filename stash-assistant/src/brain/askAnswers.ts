@@ -193,7 +193,7 @@ export function kindPeriodReply(raw: string, state: UserState, snap: Snapshot): 
   return { text: [lines.join('\n'), extra.join(' ')].filter(Boolean).join('\n\n') };
 }
 
-const WHERE_GOES = /\b(?:where (?:is|does|did|has|do) (?:all )?(?:my|the|me) money (?:actually |really |even )?(?:go|going|gone|went)|where (?:am i|do i|did i) spend(?:ing)? (?:the )?most|where (?:am i|do i) spending|what (?:do|did|am) i spend(?:ing)? (?:the )?most (?:money )?on|(?:biggest|top|main|largest) (?:spending )?(?:categories|kinds|areas|things i spend on)|spending (?:by|per) (?:category|kind)|break ?down (?:of )?(?:my )?spending|what (?:am i|do i|did i) spend(?:ing)? (?:all )?my money on|where did my money go)\b/;
+const WHERE_GOES = /\b(?:where (?:is|does|did|has|do) (?:all |most |all of |most of )?(?:my|the|me) money (?:actually |really |even )?(?:go|going|gone|went)|where (?:am i|do i|did i) spend(?:ing)? (?:the )?most|where (?:am i|do i) spending|what (?:do|did|am) i spend(?:ing)? (?:the )?most (?:money )?on|(?:biggest|top|main|largest) (?:spending )?(?:categories|kinds|areas|things i spend on)|spending (?:by|per) (?:category|kind)|break ?down (?:of )?(?:my )?spending|what (?:am i|do i|did i) spend(?:ing)? (?:all )?my money on|where did my money go)\b/;
 
 /** "where is my money actually going", "what are my biggest spending categories this month": spending by kind in a period (this month unless named). */
 export function breakdownReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
@@ -270,7 +270,7 @@ const GOAL_CHANGE = /\b(?:cancel|delete|remove|scrap|drop|change|set|edit|rename
  * Review fix 1 (finding 7): a question about spending ON the thing a goal is named after ("how much did I spend on my holiday", "how much
  * did the holiday cost me") is not about the goal: the goal answer is only for saved, to go, on track, a week's amount, when.
  */
-const NOT_THE_GOAL = /\b(?:spen[dt]|spending|cost|costs|costing|paid|bought|buy|price|afford|blow|blew|booked|booking|flights?|hotels?|tickets?)\b/;
+const NOT_THE_GOAL = /\b(?:spen[dt]|spending|cost|costs|costing|paid|bought|buy|price|afford|blow|blew|booked|booking|flights?|hotels?|tickets?|card|put (?:it |that |this )?on)\b/;
 
 /** ONE goal: "am I on track for italy", "how much have I saved for italy", "how much left on the other goal", "how is my Holiday goal doing". */
 export function goalReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
@@ -309,6 +309,8 @@ function goalText(g: Goal, t: string, today: IsoDay): string {
 }
 
 const PAY_TALK = /\b(?:paid|payday|pay day|salary|wages?|income|pay)\b/i;
+/** A day said in a message ("Mon 30 Nov", "30 Nov", "tomorrow"): "before then" points at the pay day only when Stash named its day. */
+const A_DAY = /\b(?:\d{4}-\d{2}-\d{2}|(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\w* \d{1,2} [A-Z][a-z]{2}|\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\w*|tomorrow|on (?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day)\b/;
 
 /**
  * "any bills before then?" (after the pay day was said), "what's due before payday": the bills between now and the next pay. It names
@@ -324,7 +326,8 @@ export function billsBeforePayReply(raw: string, state: UserState, snap: Snapsho
   // "before then" is the pay day only when Stash's last message was about pay.
   if (/\bthen\b/.test(t)) {
     const last = [...(state.outbox ?? [])].reverse().find((m) => m.kind !== 'system');
-    if (!last || !PAY_TALK.test(last.text)) return null;
+    // (Review fix 1, self-attack: a question about one payment that says "income" is not the pay day; Stash must have said WHEN pay is.)
+    if (!last || !PAY_TALK.test(last.text) || !A_DAY.test(last.text)) return null;
   }
   const pay = nextPayOf(snap);
   if (!pay) return null;
@@ -379,8 +382,9 @@ export function judgeReply(raw: string, state: UserState, snap: Snapshot, now: D
     return dayReply(askCopy.judgeWeekFine(money(d.spentBeforeToday + d.spentToday), money(snap.plan.available), money(d.remainingWeek)), cap);
   }
   if (d.remainingWeek < 0) return dayReply(askCopy.judgeOverWeek(money(-d.remainingWeek)), cap);
-  if (d.spentToday > d.allowanceToday) return dayReply(askCopy.judgeOverToday(money(d.spentToday - d.allowanceToday), money(d.remainingWeek)), cap);
-  return dayReply(askCopy.judgeFine(money(d.spentToday), money(d.allowanceToday - d.spentToday), money(d.remainingWeek)), cap);
+  // (Today's figures to the penny, as the today answer gives them: £12.50 spent is never "£13" here.)
+  if (d.spentToday > d.allowanceToday) return dayReply(askCopy.judgeOverToday(formatExact(d.spentToday - d.allowanceToday), money(d.remainingWeek)), cap);
+  return dayReply(askCopy.judgeFine(formatExact(d.spentToday), formatExact(d.allowanceToday - d.spentToday), money(d.remainingWeek)), cap);
 }
 
 const COMPARE_ACCOUNTS = /^(?:so |and |ok )?(?:which|what) (?:account|bank|one|of them|of my accounts)(?: of them)? (?:has|is|holds|got|has got) (?:the )?(most|least|more|less|biggest|smallest|lowest|highest)(?: money| in it| balance)?$|^where(?:'s| is) (?:the )?(most|least) (?:money|cash)$/;
