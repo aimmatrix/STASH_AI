@@ -2,7 +2,7 @@
 // rules parser, LLM classifier when the rules are unsure, "Did you mean...", execute.
 // Numbers come from the engine, words from copy/ (or a guarded LLM reply).
 import { loggedLlm } from './llmUsage';
-import { INLINE_NOT_CURRENT_LINE, asksOpenFlow, closedInlineAnswer, inlineAgainstOpen, inlineElsewhere, tagAskingMessage } from './inlineReply'; // transport quality push (D2)
+import { INLINE_NOT_CURRENT_LINE, closedInlineAnswer, inlineAgainstOpen, inlineElsewhere, inlineNotForOpenFlow, tagAskingMessage } from './inlineReply'; // transport quality push (D2)
 import { DORMANT_FRESH_START_ASK } from '../copy/security';
 import { countOp, maxOp } from '../opsCounters';
 import { dropSandboxCopies } from '../bank/sandboxCopies';
@@ -396,12 +396,14 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // Transport (D2), review finding 5: an inline reply is read against the message it EXACTLY points at before any handler that takes a bare
   // yes, no or number (dormant's fresh start, the private-mode release, a bank's "Reply REMOVE", send money, payee details, the flows).
   //  - a bare answer to a question that has closed: one fixed line, nothing changes (a send-money confirmation replaced or expired among them);
-  //  - a bare answer to an older Stash message (not the latest, and not the one asking the open flow) while a flow is open: never that
-  //    flow's answer (one fixed line, nothing changes: a stale "yes" can never confirm a payment, a sort code is never read elsewhere);
+  //  - a bare answer to an older Stash message (not the latest) KNOWN not to ask the open flow (tagged for another item, or untagged while
+  //    another message is tagged as asking the flow): never that flow's answer (one fixed line, nothing changes: a stale "yes" can never
+  //    confirm a payment, a sort code is never read elsewhere). Review N4: an untagged message nobody else is known to ask the flow with
+  //    (a question sent before tagging existed) is read as a plain reply;
   //  - otherwise each early handler below is told when the answer points elsewhere, and leaves it alone.
   const closedInline = closedInlineAnswer(state, raw);
   if (closedInline) return sayIt('reply', closedInline);
-  if (state.flow && inlineElsewhere(state, raw, (m) => asksOpenFlow(state, m))) return sayIt('reply', INLINE_NOT_CURRENT_LINE);
+  if (inlineNotForOpenFlow(state, raw)) return sayIt('reply', INLINE_NOT_CURRENT_LINE); // review N4: only when known not to ask the open flow
   const elsewhere = inlineElsewhere(state, raw);
   // (Dormant: only an inline "yes" to the fresh-start offer itself, or to Stash's latest message, can start fresh.)
   const freshStartElsewhere = inlineElsewhere(state, raw, (m) => m.text === DORMANT_FRESH_START_ASK);

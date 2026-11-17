@@ -923,7 +923,11 @@ export interface UserState {
    * words and attachments; never the words), when it came in, and when its turn finished (absent while it is being answered, or when the
    * process stopped before it was). Kept on the record so a restart still knows it; a failed turn's rollback keeps it (router BACKGROUND_KEYS).
    */
-  textSeen?: { fp: string; at: IsoTime; token: string; doneAt?: IsoTime };
+  textSeen?: {
+    fp: string; at: IsoTime; token: string; doneAt?: IsoTime;
+    /** Transport (review N1): its turn kept its changes but these replies (outbox ids, in order) did not go; a copy re-sends them once. */
+    unsent?: string[];
+  };
   /** What Stash noticed in their texts: plans with a day, lasting facts (brain/memory.ts). Absent on older saves. */
   memories?: MemoryItem[];
   /** Present once a real bank is linked: the encrypted credential and the sync state (bank/sync.ts). Absent for demo personas. */

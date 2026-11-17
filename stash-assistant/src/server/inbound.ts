@@ -13,7 +13,7 @@ import { errorName, maskUserId } from '../log';
 import { SLOW_DOWN, TURN_FAILED } from '../copy/turn';
 import { normalisePhone } from '../store/store';
 import type { Deps, InboundMedia, InboundMessage, OutboundKind, OutboundMessage, SendFn, Store, VisionImage, WaitTimers } from '../types';
-import { claimText, claimTextSettled, finishedText } from './dedupe';
+import { claimText, finishedResend, finishedText, settleClaim, type ResendClaim, type TurnOutcome } from './dedupe';
 import { resolveReplyTo, replyToView, type ReplyToView } from '../transport/replyTo';
 import { waitlistMode } from '../waitlist/holding';
 import { MAX_IMAGES, type MediaFetchResult } from '../media/fetch';
@@ -58,29 +58,46 @@ export interface InboundInput {
   arrival?: number;
   /** Transport (internal): what became of this text's turn, for the duplicate check (server/dedupe.ts finishedText). */
   report?: TurnReport;
+  /**
+   * Transport (review N1): this text is a copy of one whose turn kept its changes but whose replies did not go. No turn: those replies
+   * are re-sent once, in order (resendUndelivered). Set by the webhook door (server/routes.ts), which ran the duplicate check.
+   */
+  resend?: ResendClaim;
 }
 
 /**
  * What became of one inbound text's turn (filled in as it runs; shared by every copy of the input, so a text merged into a held photo's
  * message reports through that message). `ran`: a turn was handled for it (handleOne finished); `failed`: it threw (router.ts turnFailed
- * sent TURN_FAILED, or handleOne's own catch); `attempted` / `went`: messages this turn asked the sender for, and those the provider
- * accepted or that are on their way.
+ * sent TURN_FAILED and put the record back as it was, or handleOne's own catch); `attempted` / `went`: messages this turn asked the sender
+ * for, and those the provider accepted or that are on their way; `unsent`: the ids of those the provider did not take (refused, or failed
+ * after every retry), in order.
  */
-export interface TurnReport { ran: boolean; failed: boolean; attempted: number; went: number }
+export interface TurnReport { ran: boolean; failed: boolean; attempted: number; went: number; unsent: string[] }
 
 /**
- * Was the text answered, for the duplicate check? Its turn ran without failing AND a message it sent went, or it sent nothing at all (a
- * turn that legitimately says nothing: a stopped person's text, a paused person's text after the paused notice, a picture-only message
- * whose line is not due). A text that never reached a turn (merged away, dropped with a held split text) is NOT answered: its claim is
- * cleared and the same words sent again run (the safe direction).
+ * What the duplicate check is told about a finished turn (server/dedupe.ts finishedText). Review N1: KEPT when the turn ran and did not
+ * fail, whether or not its replies went: what it did (a spend, a goal top-up) is saved, so the same text again must never run it a
+ * second time; a copy within the window re-sends `unsent` instead. Not kept only when nothing it did was kept: it threw and was rolled
+ * back (router.ts turnFailed; handleOne's catch, around steps that save nothing), or it never reached a turn (merged away, dropped with a
+ * held split text). Then the claim is cleared and the same words sent again run.
  */
-export function answeredOf(r: TurnReport): boolean {
-  return r.ran && !r.failed && (r.attempted === 0 || r.went > 0);
+export function outcomeOf(r: TurnReport): TurnOutcome {
+  const kept = r.ran && !r.failed;
+  return kept && r.unsent.length > 0 ? { kept, unsent: [...r.unsent] } : { kept };
 }
 
 /** A delivery the person will see (or that is on its way to them): accepted by the provider, queued by the pacer, being sent. */
 function wentOut(d: OutboundMessage['delivery']): boolean {
   return !d || d.ok || d.status === 'queued' || d.status === 'sending';
+}
+
+/**
+ * The provider was asked and did not take it: refused (a 4xx, LoopMessage's success: false), or failed after every retry (a 5xx, a
+ * timeout, no connection). Never a message that was not meant to go (not trusted, outside WhatsApp's window, held, stopped): sending
+ * those again would only be refused the same way.
+ */
+function providerDidNotTake(d: OutboundMessage['delivery']): boolean {
+  return !!d && d.ok === false && (d.status === undefined || d.status === 'refused') && (d.channel === 'imessage' || d.channel === 'whatsapp');
 }
 
 /**
@@ -102,6 +119,7 @@ function reportingSender(base: SendFn, report: TurnReport): SendFn {
     if (status !== 'duplicate' && status !== 'stopped') {
       report.attempted += 1;
       if (wentOut(out.delivery)) report.went += 1;
+      else if (providerDidNotTake(out.delivery)) report.unsent.push(out.id);
     }
     return out;
   }) as SendFn;
@@ -159,13 +177,15 @@ export function receiveInbound(
   const capped: InboundInput = { ...input, text: capInboundText(input.text) };
   const id = capped.userId ?? (capped.phone ? deps.store.findByPhone(capped.phone)?.profile.userId : undefined);
   if (!id) return handleOne(deps, send, capped);
-  // Transport part A: the same text again moments after the first was answered: no turn, no reply (server/dedupe.ts). The same text while
-  // the first is still being answered waits for it, and runs if the first was not answered. The webhooks claim it before the typing bubble
-  // (claimed); every other way in (the simulator) claims it here.
+  // Transport part A: the same text again moments after the first was answered: no turn, no reply (server/dedupe.ts); if that turn's
+  // replies did not go, they are re-sent instead (review N1). The same text while the first is still being answered waits for it, and
+  // runs only if the first was rolled back. The webhooks claim it before the typing bubble (claimed / resend); every other way in (the
+  // simulator) claims it here.
+  if (capped.resend) return resendUndelivered(deps, id, capped.resend);
   const go = (token: string): Promise<void> => {
-    const report: TurnReport = { ran: false, failed: false, attempted: 0, went: 0 };
+    const report: TurnReport = { ran: false, failed: false, attempted: 0, went: 0, unsent: [] };
     const i: InboundInput = { ...capped, arrival: noteArrival(deps.store, id), report };
-    return routeKnown(deps, send, i, id).finally(() => finishedText(deps.store, id, token, deps.clock.now(), answeredOf(report)));
+    return routeKnown(deps, send, i, id).finally(() => finishedText(deps.store, id, token, deps.clock.now(), outcomeOf(report)));
   };
   if (capped.claimed) return go(capped.claimed);
   const claim = {
@@ -173,9 +193,38 @@ export function receiveInbound(
     ...(capped.replyToRef ? { replyTo: capped.replyToRef.providerId } : {}), now: deps.clock.now(), log: deps.log,
   };
   const c = claimText(claim);
-  if (c.duplicate === true) return Promise.resolve();
   if (c.duplicate === false) return go(c.token);
-  return claimTextSettled(claim).then((c2) => (c2.duplicate ? undefined : go(c2.token)));
+  const settled = c.duplicate === true ? Promise.resolve(c) : settleClaim(claim, c);
+  return settled.then((c2) => (c2.duplicate === false ? go(c2.token) : c2.resend ? resendUndelivered(deps, id, c2.resend) : undefined));
+}
+
+/**
+ * Review N1: a copy of a text whose turn kept its changes but whose replies did not go. Those replies (the turn's own outbound messages
+ * the provider did not take, by id, in the order they were first sent) go again, once, in the person's lane (after anything already
+ * being answered), through the normal sender. The sender's duplicate-reply check lets each one go: the last message with the same words
+ * is the one that never went, and a message that never went never blocks the same words (transport/index.ts duplicateOfLast). A reply that
+ * went meanwhile, or is gone from the thread, is skipped. The re-sent copy carries the original's question tag (inline replies to it
+ * read as replies to that question). Never throws; the text is marked answered afterwards whatever happened (finishedResend).
+ */
+export function resendUndelivered(deps: Deps, id: string, r: ResendClaim): Promise<void> {
+  return inLane(deps.store, id, async () => {
+    for (const mid of r.ids) {
+      const state = deps.store.get(id);
+      if (!state || state.profile.stopped) break;
+      const m = state.outbox.find((x) => x.id === mid);
+      if (!m || m.delivery?.ok === true) continue;
+      try {
+        const out = await deps.send(id, m.kind, m.text);
+        const now = deps.store.get(id);
+        const copy = now?.outbox.find((x) => x.id === out.id);
+        if (now && copy && m.asks && out.id !== m.id) { copy.asks = { ...m.asks }; deps.store.put(now); }
+      } catch (err) {
+        deps.log?.(`undelivered reply not re-sent (${errorName(err)}) for ${maskUserId(id)}`);
+        break;
+      }
+    }
+  }).catch((err) => { deps.log?.(`re-send of undelivered replies failed (${errorName(err)}) for ${maskUserId(id)}`); })
+    .finally(() => finishedResend(deps.store, id, r.token, deps.clock.now()));
 }
 
 /**
@@ -680,7 +729,7 @@ async function handleOneInner(
   send: Pick<Sender, 'flushHeld'>,
   i: InboundInput,
 ): Promise<void> {
-  const { photos, providerId, replyToRef, claimed: _claimed, arrival: _arrival, report, ...message } = i;
+  const { photos, providerId, replyToRef, claimed: _claimed, arrival: _arrival, report, resend: _resend, ...message } = i;
   const real = message.channel === 'imessage' || message.channel === 'whatsapp';
   const held = real && message.phone ? deps.store.findByPhone(message.phone) : undefined;
   // Transport parts C and D1: the provider's id is kept on the text, and an inline reply is linked to the message it answers (found by its

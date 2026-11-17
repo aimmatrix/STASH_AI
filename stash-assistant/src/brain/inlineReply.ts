@@ -17,8 +17,12 @@ import { bareReply, plainYesNo } from './setupAnswer';
 
 /** A closed question's bare answer, not used. */
 export const INLINE_CLOSED_LINE = "That question has closed, so I haven't used that answer. Tell me in words what you'd like and I'll sort it.";
-/** An older question's bare answer while a newer one waits, not used. */
-export const INLINE_NOT_CURRENT_LINE = "I've asked you something newer since, so I haven't used that for the older question. Answer my latest message first.";
+/**
+ * A bare answer inline-replying to a message that is known NOT to ask the question Stash is waiting on, not used. Review N4: it never says
+ * the latest message asks something (it may not), only what is true wherever it is shown: the reply points at a different message from
+ * the question that is waiting.
+ */
+export const INLINE_NOT_CURRENT_LINE = "I haven't used that: you replied to a different message, not the question I'm waiting on. Answer that question, or tell me in words what you'd like.";
 
 const PICK_WORDS = /^(?:the )?(?:first|second|third|fourth|1st|2nd|3rd|4th|last|top|bottom)(?: one)?$/;
 
@@ -97,6 +101,26 @@ export function inlineElsewhere(state: Pick<UserState, 'inbox' | 'outbox'>, raw:
   let latest: OutboundMessage | undefined;
   for (let i = state.outbox.length - 1; i >= 0 && !latest; i -= 1) if (state.outbox[i].delivery?.status !== 'duplicate') latest = state.outbox[i];
   return target.id !== latest?.id && !own(target);
+}
+
+/**
+ * Router, before every handler that takes a bare yes, no or number (review finding 5, narrowed by review N4): is the newest text a bare
+ * answer EXACTLY inline-replying to an older Stash message (not the latest: an inline reply to the latest is a plain reply) that is KNOWN
+ * not to ask the open flow? Known when:
+ *  - the message carries a question tag (askedBy) for a different item than the open flow (a closed one was already answered by
+ *    closedInlineAnswer: so this one is still open, and not the flow); or
+ *  - it carries none (it asked nothing tracked: a statement, a nudge) while a DIFFERENT message is known to ask the open flow.
+ * Anything else is let through to the normal handling, as if the reply were not inline: above all a message with no tag while no message
+ * is known to ask the open flow (a question sent before tagging existed, or by the scheduler): it may well be the flow's own question.
+ * SAFE DIRECTION for money: a send-money confirmation is always tagged with its flow's `at` when it is asked, so a "yes" to an older,
+ * replaced or expired one is refused here or by closedInlineAnswer (an untagged older one is refused because the current one is tagged).
+ */
+export function inlineNotForOpenFlow(state: Pick<UserState, 'inbox' | 'outbox' | 'questions' | 'flow'>, raw: string): boolean {
+  if (!state.flow) return false;
+  const target = exactInlineBareTarget(state, raw);
+  if (!target || !inlineElsewhere(state, raw) || asksOpenFlow(state, target)) return false;
+  if (askedBy(state, target)) return true;
+  return state.outbox.some((m) => m.id !== target.id && m.delivery?.status !== 'duplicate' && asksOpenFlow(state, m));
 }
 
 /**

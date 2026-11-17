@@ -37,13 +37,19 @@ export interface Call { url: string; body: Record<string, unknown>; at: number }
 export function providerFetch() {
   const calls: Call[] = [];
   let n = 0;
-  const ctl: { fail?: (url: string, body: Record<string, unknown>) => Response | undefined } = {};
+  const ctl: {
+    fail?: (url: string, body: Record<string, unknown>) => Response | undefined;
+    /** When it returns a promise for a call, the provider answers only once that promise settles (a send held in flight). */
+    hold?: (url: string, body: Record<string, unknown>) => Promise<void> | undefined;
+  } = {};
   const fetchImpl = (async (url: string, init: RequestInit) => {
     const raw = String(init.body ?? '');
     let body: Record<string, unknown>;
     try { body = JSON.parse(raw) as Record<string, unknown>; } catch { body = Object.fromEntries(new URLSearchParams(raw)); }
     calls.push({ url: String(url), body, at: Date.now() });
     n += 1;
+    const held = ctl.hold?.(String(url), body);
+    if (held) await held;
     const failed = ctl.fail?.(String(url), body);
     if (failed) return failed;
     if (String(url).includes('loopmessage')) return new Response(JSON.stringify({ message_id: `LMout${n}`, success: true }), { status: 200 });

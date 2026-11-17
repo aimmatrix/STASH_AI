@@ -57,21 +57,24 @@ describe('1. a text re-sent after a failed turn or an undelivered reply is answe
     expect(opsCounts().duplicateTexts).toBe(0);
   });
 
-  it('the reply was refused by the provider: the re-send gets a turn (and its reply)', async () => {
+  // Second review (N1): a turn that ran and kept its changes is answered as far as state goes, even when its reply did not go: the re-send
+  // gets that reply (re-sent once), never a second turn (which would log a spend twice). See test/transportFix2.spec.ts N1.
+  it('the reply was refused by the provider: the re-send gets that reply again, not a second turn', async () => {
     const w = await transportWorld();
     let refuse = true;
     w.provider.fail = (url) => (refuse && url.includes('/message/send/') ? new Response(JSON.stringify({ success: false, message: 'nope' }), { status: 400 }) : undefined);
     await w.loop('how much can I spend today?', 'm1');
     expect(w.s().outbox.at(-1)?.delivery?.ok).toBe(false);
+    const reply = w.s().outbox.at(-1)!.text;
     refuse = false;
     sec(w, 5);
     await w.loop('how much can I spend today?', 'm2');
-    expect(w.s().outbox.at(-1)?.delivery?.ok).toBe(true);
-    expect(inboxTexts(w).filter((t) => /spend today/.test(t))).toHaveLength(2);
-    expect(opsCounts().duplicateTexts).toBe(0);
+    expect(w.s().outbox.at(-1)).toMatchObject({ text: reply, delivery: { ok: true } });
+    expect(inboxTexts(w).filter((t) => /spend today/.test(t))).toHaveLength(1);
+    expect(opsCounts().duplicateTexts).toBe(1);
   });
 
-  it('a re-send that arrives WHILE the first is still being answered waits; the first reply failing lets it run', async () => {
+  it('a re-send that arrives WHILE the first is still being answered waits; the first reply failing re-sends that reply (no second turn)', async () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((r) => { release = r; });
     const llm: LlmClient = { classify: async () => null, reply: async () => { await gate; return 'Planning ahead is smart. Tell me the cost and I can check it fits.'; } };
@@ -89,8 +92,8 @@ describe('1. a text re-sent after a failed turn or an undelivered reply is answe
     release();
     await vi.waitFor(() => expect(w.s().outbox.filter((m) => m.delivery?.ok === true && /cost/i.test(m.text)).length).toBe(1));
     expect(w.s().outbox.filter((m) => m.delivery?.status === 'refused')).toHaveLength(1);
-    expect(w.s().inbox.filter((m) => /car/.test(m.text))).toHaveLength(2);
-    expect(opsCounts().duplicateTexts).toBe(0);
+    expect(w.s().inbox.filter((m) => /car/.test(m.text))).toHaveLength(1);
+    expect(opsCounts().duplicateTexts).toBe(1);
   });
 
   it('a re-send that arrives while the first is being answered is still dropped when the first IS answered', async () => {
