@@ -21,6 +21,9 @@ export function goalLetGo(name?: string): string {
 /** Hardening C7 (UX-1): a bare yes or number after Stash's question timed out. Nothing saved. */
 export const TIMED_OUT = "That question timed out, so I haven't saved anything. Tell me again and I'll ask afresh.";
 
+/** Polish run (rig B row 37): a bare yes or number after Stash's question closed (something else was said since). Nothing changed. */
+export const QUESTION_CLOSED = "That question has closed, so I haven't changed anything. Ask me again if you still want it.";
+
 /** Hardening C8 (UX-5): "cancel" while a question waited (a split's "who with?", a set-up question). The question is closed. */
 export const DROPPED = 'Okay, dropped that.';
 

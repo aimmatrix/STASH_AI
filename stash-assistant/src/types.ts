@@ -1036,6 +1036,8 @@ export interface AskedEntry {
   at: IsoTime;
   /** Absent while the question is still waiting. Answered or declined: never asked again. Ignored IGNORES_TO_STOP times: stops. */
   outcome?: 'answered' | 'declined' | 'ignored';
+  /** Polish run: "Reply yes to forget all of it." was kept open across a read-only question asked in between (router.ts forgetAllReply). */
+  kept?: true;
 }
 
 /** Where a shown price came from (rule A). Only 'receipt' and 'typed' may enter the shared price book; 'search' stays with the person. */

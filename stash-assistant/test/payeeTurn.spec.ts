@@ -212,7 +212,7 @@ describe('asked once when a split is saved, then read back masked and saved on a
     const second = await w.say('yes');
     clean(second);
     expect(second[0].kind).toBe('reply');
-    expect(second[0].text).toMatch(/Split saved: .*\. The page doesn't show how to pay you yet\. Say "add my pay-back details" to put them on\.$/);
+    expect(second[0].text).toMatch(/Split saved: [^]*\.\n\nThe page doesn't show how to pay you yet\. Say "add my pay-back details" to put them on\.$/);
     expect(second[0].text).not.toMatch(/\?/);
     // Even once it has run out (ignored), it is not asked again.
     w.later(25 * 60);

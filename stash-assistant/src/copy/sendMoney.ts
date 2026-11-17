@@ -4,6 +4,7 @@
 // the person typed it so they can check it; that message goes to them only and the thread keeps it with the nickname instead
 // (brain/sendMoneyTurn.ts, transport/outbox.ts maskInThread). One '?' at most per message; short, plain, UK English.
 // Amounts arrive already written by the money helpers (money.ts formatExact).
+import { listBlock } from './format';
 
 export function askDetails(name: string): string {
   return `What's ${name}'s sort code, account number and the name on their account?`;
@@ -76,7 +77,7 @@ export function pickAgain(n: number): string {
 /** "my payees": everyone saved, one line each. */
 export function payeeList(people: { name: string; account: AccountLine }[]): string {
   if (people.length === 0) return NO_PAYEES;
-  return `People you can pay:\n${people.map((p) => `• ${p.name}: ${accountWords(p.account.last4, p.account.bank)}`).join('\n')}`;
+  return listBlock('People you can pay:', people.map((p) => `${p.name}: ${accountWords(p.account.last4, p.account.bank)}`));
 }
 
 export const NO_PAYEES = 'You haven\'t saved anyone to pay yet. Try "send £20 to Jay".';

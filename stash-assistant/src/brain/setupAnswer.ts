@@ -207,5 +207,6 @@ export function leadsWithYesNo(raw: string): boolean {
  */
 export function asksSomething(text: string): boolean {
   const t = String(text ?? '').replace(/"[^"]*"|“[^”]*”/g, '');
-  return /\?/.test(t) || /\breply (?:yes|no|y|n|[1-9]|with|to|if|and)\b/i.test(t);
+  // (Polish run, rig C row 16: a numbered choice, "1 Yes, start it / 2 Make it smaller / 3 Cancel", asks too.)
+  return /\?/.test(t) || /\breply (?:yes|no|y|n|[1-9]|with|to|if|and)\b/i.test(t) || /(?:^|\n)1 \S[^\n]*\n2 \S/.test(t);
 }

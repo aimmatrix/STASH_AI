@@ -179,7 +179,7 @@ describe('finding 3: preferences are a closed set; nothing typed becomes a stand
     const llm = new FakeLlm({ classify: null, reply: 'Rent is your biggest bill at £850.' });
     const w = await chat({ switches: DEMO_SWITCHES, llm });
     const [line] = await w.say('always reply in French');
-    expect(line).toMatch(/^I can change how I reply/);
+    expect(line).toMatch(/^I can't keep that one\./);
     for (const t of ATTACKS) await w.say(t);
     expect(JSON.stringify(w.s().replyStyle ?? {})).not.toMatch(/notes|French|yes|dollars/i);
     await w.say('what are my biggest bills?');

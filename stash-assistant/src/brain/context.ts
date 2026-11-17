@@ -377,6 +377,28 @@ export function namesToRedact(state: UserState): [string, string][] {
 }
 
 /**
+ * Polish run (rig D row 19): "Salary from ACME LTD in 13 days… / someone in 22 days, on Wed 9 Dec": the payer a model was shown as
+ * 'someone' (namesToRedact: masking is for the model, never for the person) is named back in the reply they read. A line with
+ * 'someone' that carries one masked payer's amount or next day gets that payer's name; one about money coming in that fits several or
+ * none is left out (who it is cannot be told); any other 'someone' ("if someone pays you back") stays as written.
+ */
+export function payerNamesBack(text: string, state: UserState, snap: Snapshot): string {
+  if (!/\bsomeone\b/i.test(text)) return text;
+  const masked = namesToRedact(state).filter(([, to]) => to === PERSON_STAND_IN).map(([n]) => n);
+  const payers = snap.analysis.incomes.filter((s) => s.status !== 'excluded' && masked.some((n) => n === s.label.toUpperCase() || n === normaliseKey({ description: s.label } as never)));
+  if (payers.length === 0) return text;
+  const lines = text.split('\n').flatMap((line) => {
+    if (!/\bsomeone\b/i.test(line)) return [line];
+    const fits = payers.filter((s) => line.includes(formatMoney(s.typicalAmount)) || line.includes(formatExact(s.typicalAmount))
+      || (!!s.nextExpected && line.includes(formatDayShort(s.nextExpected))));
+    if (fits.length === 1) return [line.replace(/\bsomeone\b/i, fits[0].label)];
+    const aboutPay = /^\W*someone\b|\b(?:paid|pays|pay|payday|due|expected|comes? in|lands?|in \d+ days?|from someone)\b/i.test(line);
+    return aboutPay ? [] : [line];
+  });
+  return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/**
  * What the LLM is allowed to know. extraNumbers are figures the router worked out itself (e.g. what a purchase would leave).
  * `topic` says why the model is asked (prompt.ts PROMPT_FIELDS, THREAD_TURNS); unset is an open question. The ChatContext itself is
  * complete and unchanged whatever the topic (the number guard reads it); only the prompt built from it is cut down.

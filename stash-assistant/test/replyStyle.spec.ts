@@ -346,7 +346,7 @@ describe('the thread a model is given', () => {
     const w = await chat({ switches: DEMO_SWITCHES, llm });
     recordInbound(w.store, w.clock, w.userId, 'my number is 07700 900123', 'simulator');
     w.clock.advanceMinutes(30 * 60);
-    await w.say('what did I tell you yesterday?');
+    await w.say('what are my biggest bills?'); // (polish run: "what did I tell you yesterday?" is the code-built recap now)
     expect(buildReplySystemPrompt(llm.replyCalls.at(-1)!.ctx)).not.toContain('900123');
   });
 });

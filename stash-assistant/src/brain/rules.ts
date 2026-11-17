@@ -223,7 +223,8 @@ function labelFrom(t: string, raw?: string, pence?: Pence): string | undefined {
   const tries: (() => string[])[] = verb >= 0
     ? [afterAmount, afterPrep, between, () => clean(all.slice(Math.max(0, clauseStart), verb))]
     : [between, afterAmount, afterPrep];
-  tries.push(() => clean(all.slice(0, amountAt >= 0 ? amountAt : all.length)));
+  // (Last, a word glued to the amount itself: "£12&change" -> "change".)
+  tries.push(() => clean(all.slice(0, amountAt >= 0 ? amountAt : all.length)), () => (amountAt >= 0 ? clean([all[amountAt]]) : []));
   let words: string[] = [];
   for (const f of tries) { words = f(); if (words.length) break; }
   if (words.length === 0) return undefined;
@@ -1842,9 +1843,9 @@ const SPLIT_REF = /^(?:that|this|it|that one|this one|the bill|that bill|this bi
 /** What a split is never of, when no amount is said ("split shift", "split ends", "split the difference", "split my time"). */
 const NOT_A_SPLIT_LABEL = /\b(?:shifts?|ends?|screens?|seconds?|decisions?|peas?|lips?|personality|personalities|hairs?|difference|time|times|week|weekend|days?|votes?|atoms?|woods?|logs?|rocks?|seams?|trousers|jeans|pants|heads?|nails?|lanes?|squats?|workouts?|routines?|legs?|sides?|group|team|class|room|up)\b/;
 /** "with my friend, " before a name ("with my friend, Muhammad £100"): dropped so the name is read. Never before "and", "for", "at"... */
-const FRIEND_BEFORE_NAME = /\b(with|between|among|amongst|and|&|,) (?:my |our )?(?<rel>best friend|bestie|friends?|mates?|pals?|buddy|buddies|flatmates?|housemates?|roommates?|colleagues?|coworkers?|workmates?)(?<comma>,?) (?=(?<word>\p{L}[\p{L}'-]*)(?:(?<after> §| and |, | & | (?:for|on|at) )|(?<end>$)|))/giu;
+const FRIEND_BEFORE_NAME = /\b(with|between|among|amongst|and|&|,) (?:my |our )?(?<rel>best friend|bestie|friends?|mates?|pals?|buddy|buddies|flatmates?|housemates?|roommates?|colleagues?|coworkers?|workmates?|brothers?|sisters?|cousins?|bro|sis)(?<comma>,?) (?=(?<word>\p{L}[\p{L}'-]*)(?:(?<after> §| and |, | & | (?:for|on|at) )|(?<end>$)|))/giu;
 /** Sign-offs and filler that are never a name, even typed with a capital ("with my mates, Cheers"). */
-const NOT_A_NAME_AFTER_FRIEND = /^(?:cheers|thanks|thank|ta|lol|lmao|haha|yeah|yes|innit|xx+|x|mate|pls|please|monthly|weekly|via|as|fifty|evenly|equally|straight|again|too|also|tonight|today)$/i;
+const NOT_A_NAME_AFTER_FRIEND = /^(?:cheers|thanks|thank|ta|lol|lmao|haha|yeah|yes|innit|xx+|x|mate|pls|please|monthly|weekly|via|as|fifty|evenly|equally|straight|again|too|also|tonight|today|tomorrow|yesterday|later|after|first|instead|then|now|here|there)$/i;
 
 /**
  * "with my friend, Muhammad £100" -> "with Muhammad £100". The relationship words are dropped only when what follows is plainly a
@@ -1858,8 +1859,9 @@ function dropFriendWords(o: string, t: string): { o: string; t: string } {
     const word = m.groups?.word ?? '';
     const after = m.groups?.after ?? (m.groups?.end === '' ? '' : undefined); // an optional empty group never captures in JS: $ is its own branch
     if (after === undefined || /'s$/i.test(word) || NOT_A_NAME_AFTER_FRIEND.test(word) || NOT_A_NAME.has(word.toLowerCase())) continue;
-    // A lowercase word is a name only after ONE friend and a comma ("my friend, muhammad"), or before the amount. "my mates lol" is not.
-    const one = !/(?:s|buddies)$/i.test(m.groups?.rel ?? '') && m.groups?.comma === ',';
+    // A lowercase word is a name only after ONE friend ("my friend, muhammad", polish run: "my mate sam", "my brother jay"), or before
+    // the amount. "my mates lol" is not (more than one, and a sign-off).
+    const one = !/(?:s|buddies)$/i.test(m.groups?.rel ?? '') || /^(?:bro|sis)$/i.test(m.groups?.rel ?? '');
     if (!/^\p{Lu}/u.test(word) && after !== ' §' && !one) continue;
     const start = (m.index ?? 0) + m[1].length + 1;
     cuts.push([start, (m.index ?? 0) + m[0].length]);

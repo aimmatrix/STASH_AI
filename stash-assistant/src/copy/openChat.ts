@@ -3,7 +3,8 @@
 import { exampleMoney } from './format';
 
 /** Off money (a poem, a joke, a website) or a refused model reply: what Stash does, with one example. */
-export const MONEY_ONLY = 'I only help with money. Try "what can I spend today?"';
+// (Polish run, rig A row 37: the money-only line plus one concrete thing to try.)
+export const MONEY_ONLY = 'I only help with your money, spending, bills and goals. Try "what can I spend today?"';
 
 /** "can u pay jay the 20" with send money on: the words that start it. `amount` is formatted ('£20'). */
 export const payVia = (name: string, amount?: string): string => {

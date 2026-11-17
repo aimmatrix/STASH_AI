@@ -15,6 +15,7 @@ import { newUserId } from './identity';
 import { track } from '../analytics';
 import { channelOf } from '../transport';
 import { hasTextedFirst, SIGN_UP_KINDS } from '../transport/trust';
+import { firstNameOf } from './prompt';
 
 /** personaId for the launch flow: no demo bank, they link a real one in the chat. */
 export const BANK_IN_CHAT = 'bank';
@@ -102,7 +103,7 @@ export async function onboardUser(
   const total = Math.min(ONBOARDING_QUESTIONS, queued.length);
 
   await deps.send(userId, 'welcome', copy.welcome({
-    name,
+    name: firstNameOf(name), // (polish run: the first name only, as everywhere Stash addresses them)
     plan: snap.plan,
     allowanceToday: snap.day.allowanceToday,
     usualWeek: snap.usualWeek,

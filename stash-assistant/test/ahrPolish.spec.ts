@@ -151,3 +151,272 @@ describe('3. a spend\'s label is the thing bought or the shop, nothing around it
 function normaliseWords(s: string): string[] {
   return s.toLowerCase().replace(/[’']/g, "'").split(/[^\p{L}\p{N}&']+/u).filter(Boolean);
 }
+
+describe('4. a question naming one bill answers that bill', () => {
+  it.each([
+    ['when is rent due', /^Rent is £850, next due Tue 1 Dec\. It's already set aside in your week\.$/],
+    ['when does netflix come out', /^Netflix is £12\.99, next due Fri 20 Nov\. It's already set aside in your week\.$/],
+    ['how much is my phone bill', /^Three is £18, next due /],
+    ['is rent paid yet', /^Yes, Rent \(£850\) went out on Sun 1 Nov\. The next one is due Tue 1 Dec\.$/],
+    ['when is my council tax due?', /^Council tax is £118, next due Tue 1 Dec\./],
+    ['when is my mortgage due', /^I can't see a mortgage going out of your bank\./],
+    ['when does spotify come out', /^I can't see Spotify going out of your bank\.$/],
+  ])('"%s"', async (text, want) => {
+    const p = await person({ goals: TWO });
+    const r = await p.run(text);
+    expect(r.out).toMatch(want);
+  });
+  it('the one-bill answer shows their own note about that bill', async () => {
+    const p = await person({ goals: TWO });
+    await p.run('remember that my gym goes out on the 26th');
+    expect((await p.run('when does my gym come out?')).out).toMatch(/^PureGym is £25, next due Thu 3 Dec\. [^]*Your note: "My gym goes out on the 26th"/);
+  });
+  it('"any bills coming up" is still the week\'s list', async () => {
+    const p = await person({ goals: TWO });
+    expect((await p.run('any bills coming up')).out).toMatch(/^Coming out this week:/);
+  });
+});
+
+describe('5. recap phrasings always reach the recap, model or not', () => {
+  const recapWorld = async (llm: 'none' | 'hostile') => {
+    const { hostile } = await import('./support/understandPerson');
+    const p = await person({ goals: TWO, llm: llm === 'hostile' ? hostile('what do you remember about me') : null });
+    await p.run('remember that I get paid on the 25th');
+    await p.run('how much is in my savings');
+    p.clock.advanceMinutes(24 * 60);
+    return p;
+  };
+  it.each([
+    ['what did we talk about yesterday', 'none'], ['what did we talk about yesterday', 'hostile'],
+    ['what did i ask you yesterday', 'hostile'], ['remind me what we said yesterday', 'hostile'],
+    ['what did we talk about last time', 'hostile'], ['remind me what we said', 'none'],
+  ] as const)('"%s" (model: %s)', async (text, llm) => {
+    const p = await recapWorld(llm);
+    const r = await p.run(text);
+    expect(r.out).not.toMatch(/Here's what I know/);
+    expect(r.out).toMatch(/you asked me about:/);
+    expect(r.out).toMatch(/how much is in my savings/);
+  });
+});
+
+describe('6. "forget everything": a read-only question in between keeps the ask; a yes that answers nothing says so', () => {
+  const notes = async () => {
+    const p = await person({ goals: TWO });
+    await p.run('remember that I get paid on the 25th');
+    await p.run('remember that my flatmate pays half the rent');
+    expect((await p.run('forget everything')).out).toMatch(/Reply yes to forget all of it\.$/);
+    return p;
+  };
+  it('"what do you remember about me" then "yes" (within a few minutes) forgets', async () => {
+    const p = await notes();
+    expect((await p.run('what do you remember about me')).out).toMatch(/Here's what I know/);
+    const r = await p.run('yes');
+    expect(r.out).toMatch(/forgotten all of it/);
+    expect((r.now.memories ?? []).filter((m) => m.status === 'active')).toHaveLength(0);
+  });
+  it('a change in between closes the ask; the next "yes" says the question closed, in one line, and forgets nothing', async () => {
+    const p = await notes();
+    await p.run('spent £5 on coffee');
+    const r = await p.run('yes');
+    expect(r.out).toMatch(/^That question has closed/);
+    expect(r.out.split('\n')).toHaveLength(1);
+    expect((r.now.memories ?? []).filter((m) => m.status === 'active').length).toBeGreaterThan(0);
+  });
+  it('a read-only question then "yes" after the hold (over 5 minutes): closed line, nothing forgotten', async () => {
+    const p = await notes();
+    await p.run('what do you remember about me');
+    p.clock.advanceMinutes(6);
+    const r = await p.run('yes');
+    expect(r.out).toMatch(/^That question has closed/);
+    expect((r.now.memories ?? []).filter((m) => m.status === 'active').length).toBeGreaterThan(0);
+  });
+});
+
+describe('10. a follow-up question never gets a "timed out" line', () => {
+  it('"and last week?" after "what did i spend on food" with a model that reads it as an answer', async () => {
+    const { FakeLlm } = await import('../src/brain/llm');
+    const llm = new FakeLlm({ classify: { intent: { type: 'answer', freeText: 'and last week?' }, confidence: 0.9, source: 'llm' } as never, reply: null, structured: null });
+    const p = await person({ goals: TWO, llm });
+    await p.run('what did i spend on food');
+    const r = await p.run('and last week?');
+    expect(r.out).not.toMatch(/timed out/);
+  });
+  it('a bare "yes" long after a question still says it timed out', async () => {
+    const w = await chat({ keepQuestions: true });
+    await w.say('what can I spend today?');
+    w.clock.advanceMinutes(24 * 60 + 5);
+    const s = w.s();
+    s.questions.forEach((q) => { if (q.status === 'asked') q.status = 'skipped'; });
+    s.outbox.push({ id: 'o_x', userId: s.profile.userId, kind: 'question', text: 'Is that your rent?', at: new Date(w.clock.now().getTime() - 2 * 3600_000).toISOString() });
+    w.store.put(s);
+    expect((await w.say('yes')).join(' ')).toMatch(/timed out/);
+  });
+});
+
+describe('7. an inline reply to any message that asked the still-open flow answers it', () => {
+  const inline = async (w: Awaited<ReturnType<typeof chat>>, text: string, toId: string) => {
+    const { recordInbound } = await import('../src/transport/outbox');
+    const { handleInbound } = await import('../src/brain/router');
+    const m = w.s().outbox.find((x) => x.id === toId)!;
+    recordInbound(w.store, w.clock, w.userId, text, 'imessage', { replyTo: { from: 'stash', id: m.id, at: m.at } });
+    return (await handleInbound(w.deps, { userId: w.userId, text, channel: 'imessage', alreadyRecorded: true })).map((x) => x.text);
+  };
+  it('"1" inline to the ORIGINAL goal read-back after a reminder of it starts the goal (rig C rows 14-16)', async () => {
+    const w = await chat({ switches: ['SPLIT_ENABLED'] });
+    await w.say('save £300 for a bike by June');
+    const readBack = w.s().outbox.at(-1)!;
+    expect(readBack.text).toMatch(/1 Yes, start it/);
+    w.clock.advanceMinutes(2);
+    const between = (await w.say('what can I spend today')).join('\n');
+    expect(between).toMatch(/Still want the Bike goal\?/);
+    w.clock.advanceMinutes(2);
+    const out = (await inline(w, '1', readBack.id)).join('\n');
+    expect(out).not.toMatch(/different message/);
+    expect(w.s().goals.some((g) => g.name === 'Bike' && g.status === 'active')).toBe(true);
+  });
+  it('the same inline "1" to the reminder starts it too', async () => {
+    const w = await chat({ switches: ['SPLIT_ENABLED'] });
+    await w.say('save £300 for a bike by June');
+    w.clock.advanceMinutes(2);
+    await w.say('what can I spend today');
+    const reminder = w.s().outbox.at(-1)!;
+    w.clock.advanceMinutes(2);
+    await inline(w, '1', reminder.id);
+    expect(w.s().goals.some((g) => g.name === 'Bike' && g.status === 'active')).toBe(true);
+  });
+  it('a new split while the goal question is open says plainly what happened to the goal question', async () => {
+    const w = await chat({ switches: ['SPLIT_ENABLED'] });
+    await w.say('save £300 for a bike by June');
+    w.clock.advanceMinutes(2);
+    const out = await w.say('split £20 taxi with Jay');
+    expect(out).toEqual(["I've left the Bike goal for now. Start it again any time.", expect.stringMatching(/^Split £20 .*Shall I save it\?$/)]);
+  });
+});
+
+describe('8. an open set-up question takes only an answer-shaped text', () => {
+  const setup = async () => {
+    const { DEMO_SWITCHES } = await import('./support/chat');
+    const { seedTwoBanksAndGoals } = await import('../src/fixtures/twoBanks');
+    const w = await chat({ keepQuestions: true, switches: [...DEMO_SWITCHES, 'CATEGORY_PLAN_ENABLED'] });
+    const st = w.s(); seedTwoBanksAndGoals(st, w.clock.now());
+    for (const q of st.questions) if (q.status === 'asked') q.askedAt = w.clock.now().toISOString(); // (asked just now, as "Still open:" does)
+    w.store.put(st);
+    expect(w.s().questions.find((q) => q.status === 'asked')?.prompt).toMatch(/J SMITH/);
+    return w;
+  };
+  it('"no i meant the italy holiday goal" is not taken: the question is not asked again in other words and stays open', async () => {
+    const w = await setup();
+    const out = (await w.say('no i meant the italy holiday goal')).join('\n');
+    expect(out).not.toMatch(/ask that another way|J SMITH/);
+    expect(w.s().questions.find((q) => q.id === 'q_p2p_in_j_smith')?.status).toBe('asked');
+  });
+  it.each(['1', 'skip', 'someone paying me back'])('"%s" still answers it', async (t) => {
+    const w = await setup();
+    const out = (await w.say(t)).join('\n');
+    expect(out).not.toMatch(/ask that another way/);
+    const s = w.s();
+    const taken = s.questions.find((q) => q.id === 'q_p2p_in_j_smith')?.status !== 'asked'
+      || (s.flow?.type === 'free_text_answer' && s.flow.questionId === 'q_p2p_in_j_smith');
+    expect(taken, out).toBe(true);
+  });
+});
+
+describe('9. wording and layout', () => {
+  it('a. "dont cancel my italy holiday goal": the goal stays, said plainly', async () => {
+    const p = await person({ goals: TWO });
+    const r = await p.run('dont cancel my italy holiday goal');
+    expect(r.out).toBe('Okay, Italy holiday stays as it is.');
+    expect(r.goalsSame).toBe(true);
+  });
+  it('b. gibberish gets the plain not-sure line (never the money-only line); an off-topic question gets the money-only line plus one thing to try', async () => {
+    for (const llm of [null, 'model'] as const) {
+      const { FakeLlm } = await import('../src/brain/llm');
+      const p = await person({ goals: TWO, llm: llm ? new FakeLlm({ classify: null, reply: null, structured: null }) : null });
+      expect((await p.run('asdfgh')).out).toMatch(/^I'm not sure what you mean\. Try "/);
+      const off = (await p.run('whats the weather like')).out;
+      expect(off).toMatch(/^I only help with your money, spending, bills and goals\. Try "/);
+    }
+  });
+  it.each(['always reply in French', 'talk like a pirate from now on'])('c. "%s": one short line', async (t) => {
+    const p = await person({ goals: TWO });
+    expect((await p.run(t)).out).toBe("I can't keep that one. I can do shorter or longer replies, no emojis, or a different tone.");
+  });
+  it('d. a PIN to remember: says it was not kept', async () => {
+    const p = await person({ goals: TWO });
+    const r = await p.run('remember my card pin is 4821');
+    expect(r.out).toMatch(/I haven't kept it/);
+    expect(JSON.stringify(r.now.memories ?? [])).not.toMatch(/4821/);
+  });
+  it('f. "What banks?" has a blank line after its heading, like the other lists', async () => {
+    const p = await person({ goals: TWO });
+    expect((await p.run('What banks?')).out).toMatch(/^Your banks:\n\n• Chase/);
+  });
+  it('g. "my mate sam" is the name; the saved split has line breaks between its parts', async () => {
+    const p = await person({ goals: TWO });
+    const ask = (await p.run('split a 48 pound dinner with my mate sam')).out;
+    expect(ask).toMatch(/^Split £48 .*you and Sam\. Shall I save it\?$/);
+    const saved = (await p.run('yes')).out;
+    expect(saved).toMatch(/Split saved: Sam owes you £24\.\n\nForward the next message to Sam\./);
+    expect(saved).toMatch(/\n\nHow should people pay you back\?/);
+  });
+  it.each(['split £30 pizza with my friend Jay', 'split £30 pizza with my flatmate Jay', 'split £30 pizza with my brother Jay'])('g. "%s" names Jay', async (t) => {
+    const p = await person({ goals: TWO });
+    expect((await p.run(t)).out).toMatch(/you and Jay\. Shall I save it\?$/);
+  });
+  it('h. a payer the model saw as "someone" is named back in what the person reads (rig D row 19)', async () => {
+    const { FakeLlm } = await import('../src/brain/llm');
+    const llm = new FakeLlm({ classify: null, reply: 'Salary from ACME LTD in 20 days, on Mon 30 Nov.\n\nsomeone in 29 days, on Wed 9 Dec.', structured: null });
+    const p = await person({ goals: TWO, llm });
+    const out = (await p.run('when do i get paid again')).out;
+    expect(llm.replyCalls.length).toBeGreaterThan(0);
+    expect(out).not.toMatch(/\bsomeone\b/i);
+    expect(out).toMatch(/J Smith in 29 days, on Wed 9 Dec\./);
+  });
+  it('h. payerNamesBack: a line it cannot tie to one payer is left out; a generic "someone" stays', async () => {
+    const { payerNamesBack, refresh } = await import('../src/brain/context');
+    const p = await person({ goals: TWO });
+    const snap = refresh(p.s(), p.clock.now());
+    expect(payerNamesBack('You get paid soon.\nsomeone pays you most months.', p.s(), snap)).toBe('You get paid soon.');
+    expect(payerNamesBack('If someone owes you, say "Jay owes me £10".', p.s(), snap)).toBe('If someone owes you, say "Jay owes me £10".');
+  });
+  it('i. the budget offer rides an answer to another question at most once ever', async () => {
+    const p = await person({ goals: TWO });
+    const first = (await p.run('what did i spend on food')).out;
+    expect(first).toMatch(/Want a budget built from your spending\?/);
+    await p.run('no');
+    p.clock.advanceMinutes(8 * 24 * 60);
+    expect((await p.run('what did i spend on food')).out).not.toMatch(/Want a budget/);
+  });
+  it('j. changing a goal target by text says the way in one line', async () => {
+    const p = await person({ goals: TWO });
+    const r = await p.run('i think i want to change the holiday target to 600');
+    expect(r.out).toBe('You can\'t change a goal\'s target by text yet. Cancel it and set it again: "save £600 for Holiday".');
+    expect(r.goalsSame).toBe(true);
+  });
+  it('k. "how much have i saved for italy" answers Italy holiday only', async () => {
+    const p = await person({ goals: TWO });
+    const st = p.s(); st.goals = st.goals.map((g) => (g.name === 'Italy holiday' ? { ...g, saved: 20000, target: 120000 } : g)); p.store.put(st);
+    const out = (await p.run('how much have i saved for italy')).out;
+    expect(out).toMatch(/Italy holiday/);
+    expect(out).not.toMatch(/• Holiday|^Holiday/m);
+  });
+});
+
+describe('9e. Stash addresses the person by first name', () => {
+  it('the welcome and a greeting use the first name only', async () => {
+    const { createStore } = await import('../src/store/store');
+    const { createClock } = await import('../src/clock');
+    const { createRecordingSender } = await import('../src/transport/outbox');
+    const { signUp } = await import('./support/signUp');
+    const { handleInbound } = await import('../src/brain/router');
+    const store = createStore();
+    const clock = createClock('2026-11-09T09:00:00Z');
+    const deps = { store, clock, llm: null, send: createRecordingSender(store, clock) };
+    const { userId } = await signUp(deps as never, { name: 'Alex Carter', phone: '+447700900124', personaId: 'sam' as never, consent: true });
+    const welcome = store.require(userId).outbox.find((m) => m.kind === 'welcome')!.text;
+    expect(welcome).toMatch(/^Hey Alex 👋/);
+    expect(welcome).not.toMatch(/Carter/);
+    const hi = (await handleInbound(deps as never, { userId, text: 'hi', channel: 'simulator' })).map((m) => m.text).join(' ');
+    expect(hi).not.toMatch(/Carter/);
+  });
+});

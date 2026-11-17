@@ -643,12 +643,12 @@ describe('"my payees": everyone saved, one line each', () => {
     await w.say('04-00-04 87654321 Muhammad Usman');
     await w.say('YES');
     await w.flush();
-    const list = 'People you can pay:\n• Jay: account ending 7729\n• Muhammad Usman: Chase account ending 5678\n• Muhammad Usman: Monzo account ending 4321';
+    const list = 'People you can pay:\n\n• Jay: account ending 7729\n• Muhammad Usman: Chase account ending 5678\n• Muhammad Usman: Monzo account ending 4321';
     for (const t of ['list all the current payees I have', 'My payees', 'show me my payees', 'who can I pay?', 'list my saved payees', 'payees']) {
       expect(await w.say(t), t).toBe(list);
     }
     // The thread keeps it without the banks.
-    expect(w.sent().at(-1)).toBe('People you can pay:\n• Jay: account ending 7729\n• Muhammad Usman: account ending 5678\n• Muhammad Usman: account ending 4321');
+    expect(w.sent().at(-1)).toBe('People you can pay:\n\n• Jay: account ending 7729\n• Muhammad Usman: account ending 5678\n• Muhammad Usman: account ending 4321');
     // Asked while "Which …?" waits: answered, and the question can still be answered.
     expect((await w.say('send £2 to Muhammad Usman')).startsWith('Which Muhammad Usman?')).toBe(true);
     expect(await w.say('my payees')).toBe(list);

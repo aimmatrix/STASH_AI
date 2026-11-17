@@ -34,6 +34,7 @@ import {
 } from './identity';
 import { amountOf, cleanGoalName, normaliseText, parseRules } from './rules';
 import { homeQuestionFor } from './homeTurn';
+import { firstNameOf } from './prompt';
 
 /** How many clarifying questions the first chat may ask, one per answer (same as onboard.ts). */
 const FIRST_QUESTIONS = 3;
@@ -250,7 +251,7 @@ export async function startBankOnboarding(
   await withCurrency(profile.currency, async () => {
     // A founder is free for months, not 7 days: their first message says so (no date in the beta). Everyone else: the free-week line.
     const founder = founderIntro(profile);
-    await deps.send(i.userId, 'intro', lc.intro(profile.name, founder ? { until: founder.endDay ? longDay(founder.endDay) : null } : undefined));
+    await deps.send(i.userId, 'intro', lc.intro(firstNameOf(profile.name), founder ? { until: founder.endDay ? longDay(founder.endDay) : null } : undefined));
     if (country) await deps.send(i.userId, 'link', lc.linkAsk(country, linkUrl(deps, state.onboarding!.linkToken), true));
     else await deps.send(i.userId, 'link', lc.askCountry());
   });

@@ -105,6 +105,12 @@ function goalLine(g: Goal): string {
   return line;
 }
 
+/** Polish run (rig D row 41): "how much have i saved for italy": that one goal, and what is still to save. */
+export function goalOne(g: Goal): string {
+  const toGo = g.target - g.saved;
+  return `${goalLine(g)}.${g.status !== 'done' && toGo > 0 && g.saved > 0 ? ` ${money(toGo)} still to save.` : ''}`;
+}
+
 export function goalsList(i: { goals: Goal[] }): string {
   const goals = i.goals.filter((g) => g.status !== 'pending_confirm');
   if (goals.length === 0) return `No goals yet. Text something like "save ${exampleMoney('goal')} for a holiday by March".`;

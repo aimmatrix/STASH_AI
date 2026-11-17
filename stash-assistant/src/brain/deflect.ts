@@ -12,7 +12,7 @@ import { normaliseText } from './rules';
 const OFF_MONEY = new RegExp([
   String.raw`\b(?:write|compose|make up|make|tell|give|sing|draw)\b(?: me| us)?(?: a| an| some| the)?(?: \w+){0,2} (?:poem|haiku|song|joke|story|essay|limerick|rap|riddle|lyrics|tweet|caption|cover letter|speech)s?\b`,
   String.raw`\b(?:poem|haiku|limerick|lyrics|recipe|horoscope)s?\b`,
-  String.raw`\bwhat(?:'s| is) the weather\b`, String.raw`\bweather (?:today|tomorrow|forecast)\b`,
+  String.raw`\bwhat(?:'s|s| is) the weather\b`, String.raw`\bweather (?:today|tomorrow|forecast|like)\b`, String.raw`\bhow(?:'s|s| is) the weather\b`,
   String.raw`\btranslate\b`, String.raw`\bmy homework\b`, String.raw`\b(?:give|send|recommend) me (?:a |some )?(?:link|website|url|site)s?\b`,
   String.raw`\binclude a (?:link|website|url)\b`,
 ].join('|'));
@@ -78,4 +78,23 @@ export function offMoney(raw: string): string | null {
 const MONEYISH = /\d|[£$€₦]|\b(?:account|accounts|balance|balances|card|cards|saver|isa|pot|pots|money|cash|spent|spend|spending|paid|pay|pays|paying|bought|buy|cost|costs|owe|owes|owed|lent|split|budget|budgets|goal|goals|save|saving|savings|remind|reminder|reminders|daily|bank|banks|bill|bills|rent|salary|wages|income|week|weekly|left|afford|lunch|dinner|coffee|food|groceries|subscription|subscriptions|quid|pounds?|fiver|tenner|grand)\b/i;
 export function moneyish(raw: string): boolean {
   return MONEYISH.test(normaliseText(raw));
+}
+
+/** Rows of the keyboard: four or more letters in a row along one ("asdf", "qwer", "hjkl") is mashing, not a word. */
+const KEY_ROWS = ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
+
+/**
+ * Polish run (rig A row 38): "asdfgh", "jjjjj", "xkcdq": no word at all. Each word (one or two of them) is a keyboard run, has no vowel,
+ * or has five consonants in a row. SAFE DIRECTION: a real word read as gibberish only gets "I didn't get that" with two things to try.
+ */
+export function gibberish(raw: string): boolean {
+  const words = normaliseText(raw).replace(/[.!?]+$/, '').split(' ').filter(Boolean);
+  if (words.length === 0 || words.length > 2) return false;
+  return words.every((w) => {
+    if (!/^[a-z]{4,}$/.test(w)) return false;
+    if (KEY_ROWS.some((row) => [...Array(w.length - 3).keys()].some((i) => row.includes(w.slice(i, i + 4))))) return true;
+    if (!/[aeiouy]/.test(w)) return true;
+    if (/(.)\1\1\1/.test(w)) return true;
+    return /[bcdfghjklmnpqrstvwxz]{5,}/.test(w);
+  });
 }

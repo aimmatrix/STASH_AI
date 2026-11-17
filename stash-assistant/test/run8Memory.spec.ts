@@ -290,9 +290,11 @@ describe('122: "forget everything" asks first and acts only on an exact yes', ()
       expect(await w.say('yes'), reply).not.toBe(FORGET_ALL_DONE);
       kept(w);
     }
+    // (Polish run, rig B row 37: a read-only question in between keeps the ask open a few minutes, so that yes forgets; any other
+    // text in between still closes it.)
     const w = await full();
     await w.say('forget everything');
-    await w.say('what do you remember');
+    await w.say('spent £5 on lunch');
     expect(await w.say('yes')).not.toBe(FORGET_ALL_DONE);
     kept(w);
   });

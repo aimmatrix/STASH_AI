@@ -65,7 +65,8 @@ export function savedLine(d: { people: { name: string; owedMinor: Pence }[]; cur
     ? `${names} owes you ${amt(d.people[0].owedMinor, d.currency)}`
     : each !== null ? `${names} owe you ${amt(each, d.currency)} each`
       : `${d.people.map((p) => `${p.name} owes you ${amt(p.owedMinor, d.currency)}`).join(', ')}`;
-  return `Split saved: ${owes}. Forward the next message to ${d.people.length === 1 ? names : 'them'}.`;
+  // (Polish run, rig D row 35: its parts on their own lines.)
+  return `Split saved: ${owes}.\n\nForward the next message to ${d.people.length === 1 ? names : 'them'}.`;
 }
 
 /** The one message to forward: "Dinner, £20 each. Pay me here: <link>". No phone, no surname, no other split. */
