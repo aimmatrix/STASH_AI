@@ -147,6 +147,8 @@ export interface Question {
   impactWeekly: Pence;      // how far the answer could move the weekly budget
   status: 'queued' | 'asked' | 'answered' | 'skipped';
   askedAt?: IsoTime;
+  /** Review fix 2 (brain/router.ts setupStill): when it was last offered again as "Still open: …" (at most once a day unless asked). */
+  stillShownAt?: IsoTime;
   answeredAt?: IsoTime;
   answer?: string;
   /**

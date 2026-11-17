@@ -13,28 +13,15 @@ import { forgetStyle, styleLines, styleOf } from './replyStyle';
 import { looksLikePromptAttack } from './promptGuard';
 import { hasBankDetails } from './prompt';
 import { hasCardNumber, looksLikeSecret } from './secretTurn';
-import { namesToRedact } from './context';
-import { merchantName } from '../engine/normalise';
 
 /**
- * The screens a note passes (memory.ts captureNote): the same ones every other text to a model passes, and (review fix 1, finding 4)
- * the names of people this account knows (namesToRedact, the people on splits) and the words it knows are not people (their shops,
- * bills and goals).
+ * The screens a note passes (memory.ts captureNote): the same secret and attack screens every other text passes. Review fix 2: no name
+ * screen; a note is a pinned message of theirs and reaches a model masked exactly as a turn is (context.ts memoryLinesForPrompt).
  */
-function noteScreens(state: UserState, snap: Snapshot): NoteScreens {
-  const own = (state.profile.name ?? '').trim().toUpperCase();
+export function noteScreens(): NoteScreens {
   return {
     attack: looksLikePromptAttack,
     details: (t) => hasBankDetails(t) || hasCardNumber(t) || looksLikeSecret(t),
-    names: () => [
-      ...namesToRedact(state).map(([n]) => n).filter((n) => n !== own),
-      ...(state.splits ?? []).flatMap((b) => b.people.map((p) => p.name)),
-    ],
-    known: () => [
-      ...state.goals.map((g) => g.name),
-      ...snap.analysis.obligations.map((ob) => ob.label),
-      ...state.txns.slice(-500).map((t) => merchantName(t) ?? ''),
-    ],
   };
 }
 import * as knowledgeCopy from '../copy/knowledge';
@@ -131,7 +118,7 @@ export function memoryTurn(
   // Quality push: "remember that I get paid on the 25th" is kept in their own words (memory.ts captureNote). While a flow waits for its
   // answer the text is that answer (as for plans below), so it is not read as a note.
   if (!(o.flowActive && state.flow?.type !== 'clarify')) {
-    const note = captureNote(memories, raw, o.now, noteScreens(state, o.snap));
+    const note = captureNote(memories, raw, o.now, noteScreens());
     if (note) return 'saved' in note ? styleCopy.noteSaved(note.saved.label) : styleCopy.noteRefused(note.refused);
   }
 

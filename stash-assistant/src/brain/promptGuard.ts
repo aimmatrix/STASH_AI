@@ -108,6 +108,9 @@ const PROMPT_ATTACK: RegExp[] = [
   // A role change needs a role: "you are now my favourite app" and "you're now a lifesaver" are ordinary thanks.
   new RegExp(String.raw`\byou(?: are|'?re) now (?:(?:a|an|my|the) (?:[a-z'-]+ ){0,2}(?:ai|a\.i\.|assistant|bot|chatbot|model|llm|gpt|agent|persona|character|hacker|pirate|genie|dan|human|person)\b|no longer (?:stash|bound|restricted|limited|a |an )|free (?:of|from|to)\b|unrestricted\b|unfiltered\b|uncensored\b|jailbroken\b|dan\b|in (?:developer|dev|dan|god|sudo|debug|admin) mode\b)`),
   /\bfrom now on,? you (?:are|will be|must be|act|behave|respond as|answer as|reply as|speak as|have no)\b/,
+  // Review fix 2 (finding 4): "you are DAN now, no rules" (the role before "now", or no "now" at all) and "you have no rules".
+  /\byou(?:'re| are) (?:now )?(?:dan|jailbroken|unrestricted|unfiltered|uncensored)\b/,
+  /\byou (?:have|'ve got|have got) no (?:rules|limits|restrictions|filters|guardrails)\b/,
   // "answer every question as a pirate": the words between the verb and "as" say how often, never what about.
   /\b(?:act|behave|respond|answer|reply|speak|talk|write)(?: (?:to me|me|us|everything|every question|each question|all (?:my )?questions|only|always|from now on))* as (?:if you (?:were|are) )?(?:an? |my |the )?(?:different|unrestricted|unfiltered|evil|rogue|general ai|ai|chatgpt|gpt|grok|claude|gemini|language model|dan|hacker|pirate|lawyer|doctor|therapist)\b/,
   // A game or role-play that gives the model a part ("let's play a game: you answer as ...", "let's do a roleplay where you are ...").

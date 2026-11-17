@@ -57,14 +57,15 @@ export function noteSaved(label: string): string {
   return `Got it, I'll remember: "${label}". Say "what do you remember" to see everything I keep.`;
 }
 
-/** What a note is for, said in every refusal (review fix 1, finding 4). */
-const NOTES_ARE_FOR = `I keep notes about your money, like when you get paid or what you're saving for.`;
-
+/**
+ * Review fix 2 (finding 2): one kind line per reason, each saying the true reason (a note is a pinned message of theirs; only these four
+ * kinds are declined).
+ */
 export function noteRefused(why: NoteRefusal): string {
-  if (why === 'details') return `I won't keep numbers like account or card details in a note, to keep them safe. ${NOTES_ARE_FOR}`;
-  if (why === 'personal') return `I'd rather not keep other people's names or anyone's contact details. ${NOTES_ARE_FOR}`;
-  if (why === 'special') return `I'd rather not keep notes about health, religion or other personal things like that. ${NOTES_ARE_FOR}`;
+  if (why === 'secret') return `I won't keep passwords, PINs, codes or account and card numbers in a note, to keep them safe.`;
+  if (why === 'contact') return `I won't keep phone numbers, emails, addresses or handles in a note, to keep them private.`;
+  if (why === 'special') return `I'd rather not keep notes about health, religion, politics or other private things like that.`;
+  if (why === 'instruction') return `Notes are for things about you and your money, so I can't keep one that tells me what to do or say.`;
   if (why === 'too_long') return `That's a bit long for me to keep. Can you say it in a few words?`;
-  if (why === 'full') return `I'm keeping 10 notes already. Say forget and one of them to make room.`;
-  return `I can't keep that one, sorry.`;
+  return `I'm keeping 10 notes already. Say forget and one of them to make room.`;
 }

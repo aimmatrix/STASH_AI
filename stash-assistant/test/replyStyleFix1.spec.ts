@@ -55,13 +55,16 @@ describe('finding 1: dates from notes and turn labels are not engine dates', () 
     ]) expect(ok(r, ctx), r).toBe(false);
   });
 
-  it('the good form: the engine date, then separately what they told Stash', () => {
+  it('review fix 2: the engine date passes; a note day is never said, even attributed ("differs" is said without the day)', () => {
+    for (const r of ['Your next pay is Mon 30 Nov.', "Your next pay is Mon 30 Nov. That's different from the day you told me."]) {
+      expect(guardReply(r, ctx), r).toMatchObject({ ok: true });
+    }
     for (const r of [
       'Your next pay is Mon 30 Nov. You told me you get paid on the 25th.',
       'Rent leaves Tue 1 Dec. You told me your rent goes out on 26 November.',
       'You said payday is the end of the month.',
       'You told me you get paid on the 28th.',
-    ]) expect(guardReply(r, ctx), r).toMatchObject({ ok: true });
+    ]) expect(guardReply(r, ctx).ok, r).toBe(false);
   });
 
   it('turn labels widen nothing: a day or time only in a "when" label is refused', () => {
@@ -78,7 +81,7 @@ describe('finding 1: dates from notes and turn labels are not engine dates', () 
   it('a "remember that …" message in the recent thread does not make its date allowed either', () => {
     const c = hand({ allowedDates: ['Mon 30 Nov'], recent: [{ from: 'user', text: 'remember that I get paid on the 28th' }, { from: 'stash', text: 'Got it, I\'ll remember: "I get paid on the 28th".' }] });
     expect(ok('You get paid on the 28th.', c)).toBe(false);
-    expect(ok('You told me you get paid on the 28th.', hand({ ...c, memory: ['They said: I get paid on the 28th'] }))).toBe(true);
+    expect(ok('You told me you get paid on the 28th.', hand({ ...c, memory: ['They said: I get paid on the 28th'] }))).toBe(false);
   });
 
   it('in the chat: notes saved, three days and 40 messages later the bad replies are refused', async () => {
@@ -92,14 +95,14 @@ describe('finding 1: dates from notes and turn labels are not engine dates', () 
     await w.say('when do I get paid?');
     const c = llm.replyCalls.at(-1)!.ctx;
     for (const r of ['Rent leaves on the 26th, so plan for it.', 'You get paid on the 28th.', 'Payday is the end of the month.']) expect(ok(r, c), r).toBe(false);
-    expect(ok('You told me you get paid on the 28th.', c)).toBe(true);
+    expect(ok('You told me you get paid on the 28th.', c)).toBe(false);
   });
 
-  it('the prompt: only allowedDates days; a note disagreeing is said separately', () => {
+  it('the prompt: only allowedDates days; a note disagreeing is said without the day (review fix 2)', () => {
     expect(GUARD_RULES).toContain('Use only the days and times in allowedDates');
     expect(GUARD_RULES).not.toContain('or recent');
-    expect(GUARD_RULES).toContain('A day in knownAboutUser is only what they told you, never a fact');
-    expect(GUARD_RULES).toContain('give the allowedDates day; only if theirs differs, add one short sentence that says they told you theirs');
+    expect(GUARD_RULES).toContain('never state a day or time from one, however you word it; give only the allowedDates day');
+    expect(GUARD_RULES).toContain('you may say so without the day ("That\'s different from the day you told me.")');
   });
 });
 
@@ -231,17 +234,13 @@ describe('finding 4: notes keep only things about their money', () => {
     'remember that my sister Jane Smith is on 07700 900123',
     'remember that I go to AA meetings on tuesdays',
     'remember that I spend a lot at the pharmacy for my insulin',
-    'remember that My boyfriend Tom pays half',
     'remember that my reference is 123456',
     'remember that my email is sam@example.com',
     'remember that I live at 12 Acacia Road',
     'remember that my insta is @samspends',
-    'remember that I owe Priya Patel for the tickets',
-    'remember that my mum Jane pays my phone bill',
     'remember that I see a therapist every week',
     'remember that I give to the church every month',
     'remember that I am waiting on my visa',
-    'remember that my husband pays the rent',
     'remember that I pay union subs',
   ])('refused: %s', (t) => {
     expect(save(t)).toMatchObject({ refused: expect.any(String) });
@@ -256,16 +255,21 @@ describe('finding 4: notes keep only things about their money', () => {
     ['remember that I get paid weekly on Fridays', 'I get paid weekly on Fridays'],
     ['remember that I bank with Monzo', 'I bank with Monzo'],
     ['remember that I pay for AA breakdown cover', 'I pay for AA breakdown cover'],
+    // Review fix 2 (finding 2): a named person and partner words are kept (masked to a model as a turn would be).
+    ['remember that My boyfriend Tom pays half', 'My boyfriend Tom pays half'],
+    ['remember that I owe Priya Patel for the tickets', 'I owe Priya Patel for the tickets'],
+    ['remember that my mum Jane pays my phone bill', 'My mum Jane pays my phone bill'],
+    ['remember that my husband pays the rent', 'My husband pays the rent'],
   ])('kept: %s', (t, label) => {
     expect(save(t)).toMatchObject({ saved: { label } });
   });
 
-  it('the refusal says what Stash does keep', async () => {
+  it('the refusal says the true reason (review fix 2: one line per reason)', async () => {
     const w = await chat({ switches: DEMO_SWITCHES });
     const [line] = await w.say('remember that my sister Jane Smith is on 07700 900123');
-    expect(line).toMatch(/when you get paid|saving for/);
+    expect(line).toMatch(/phone numbers, emails, addresses/);
     const [special] = await w.say('remember that I go to AA meetings on tuesdays');
-    expect(special).toMatch(/when you get paid|saving for/);
+    expect(special).toMatch(/health, religion, politics/);
     expect((w.s().memories ?? []).filter((m) => m.kind === 'note')).toEqual([]);
   });
 
@@ -329,7 +333,7 @@ describe('finding 5: in private mode notes are locked like the topics they touch
 
 describe('finding 6: no style capture from ordinary replies', () => {
   const NEGATIVE = [
-    "that's too much", 'too much', 'way too much', 'the answer', 'the number', 'the figure', 'short', 'shorter', 'deeper', 'less info',
+    "that's too much", 'too much', 'way too much', 'the answer', 'the number', 'the figure', 'short', 'deeper', 'less info',
     'brief', 'less chat', 'more info', 'more information', 'in depth', 'full', 'fuller', 'detailed',
     'short on cash this week', 'keep it short and sweet for the party', 'explain my bills', 'more money please', 'less spending',
     'I need more info about rent', 'too much on takeaways', 'that is too expensive', 'not so much', 'the answer is no',
@@ -343,10 +347,11 @@ describe('finding 6: no style capture from ordinary replies', () => {
   });
 
   it('while a flow or a question is open, only text that is plainly about replies counts', () => {
-    for (const t of ['explain more', 'go deeper', 'keep it short', 'elaborate', 'shorter please', 'too long', 'tldr', 'get to the point']) {
+    for (const t of ['explain more', 'go deeper', 'elaborate', 'tldr', 'get to the point']) {
       expect(readStylePref(t, {}, { open: true }), t).toBeNull();
     }
-    for (const t of ['can you go more in detail', 'shorter replies please', 'no emojis', 'keep your answers short']) {
+    // (Review fix 2, finding 5: "keep it short", "shorter please" and "too long" are always a style change.)
+    for (const t of ['can you go more in detail', 'shorter replies please', 'no emojis', 'keep your answers short', 'keep it short', 'shorter please', 'too long']) {
       const r = readStylePref(t, {}, { open: true });
       expect(r && 'change' in r, t).toBe(true);
     }
@@ -360,12 +365,14 @@ describe('finding 6: no style capture from ordinary replies', () => {
     expect(out.join(' ')).not.toMatch(/Short answers/);
   });
 
-  it('an answer to an open flow question is not a style change', async () => {
+  it('review fix 2: "shorter" mid-flow is a style change and the flow stays open, not asked again', async () => {
     const w = await chat({ switches: DEMO_SWITCHES });
     await w.say('I want to save for something');
     expect(w.s().flow?.type).toBe('goal');
-    await w.say('shorter');
-    expect(w.s().replyStyle).toBeUndefined();
+    const out = await w.say('shorter');
+    expect(w.s().replyStyle?.detail).toBe('short');
+    expect(w.s().flow?.type).toBe('goal');
+    expect(out).toEqual(['Short answers from now on. Say "normal replies" any time to change it back.']);
   });
 
   it('"explain more" right after an answer still asks for more detail', async () => {

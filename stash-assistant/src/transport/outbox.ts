@@ -40,11 +40,17 @@ export function clearThreadMask(userId: string): void {
   threadMasks.delete(userId);
 }
 
-function threadText(userId: string, text: string): string {
+/**
+ * `clean` (review fix 2, finding 9): the same change the sent text had ("no emojis" strips them), made to `full` and `kept` too, so a
+ * read-back with an emoji in it is still found and masked in the thread.
+ */
+function threadText(userId: string, text: string, clean: (s: string) => string = (s) => s): string {
   const m = threadMasks.get(userId);
-  if (!m || !text.includes(m.full)) return text;
+  if (!m) return text;
+  const full = clean(m.full);
+  if (!full || !text.includes(full)) return text;
   threadMasks.delete(userId);
-  return text.split(m.full).join(m.kept);
+  return text.split(full).join(clean(m.kept));
 }
 
 /**
@@ -56,8 +62,9 @@ export function recordOutbound(store: Store, clock: Clock, userId: string, kind:
   // Review fix 1 (finding 8d): "no emojis" (brain/replyStyle.ts) applies to EVERY message Stash sends them, proactive ones (scheduler,
   // nudges) as much as replies: this is the one place they all pass. Not the answer to STOP/START/HELP/DELETE ('optout', fixed legal
   // text), and never a WhatsApp template (its body is the approved one; only this thread copy is styled). Nothing else is changed.
-  if (state.replyStyle?.emoji === false && kind !== 'optout') text = stripEmoji(text);
-  const message: OutboundMessage = { id: nextId('out', clock), userId, kind, text: threadText(userId, text), at: clock.now().toISOString() };
+  const noEmoji = state.replyStyle?.emoji === false && kind !== 'optout';
+  if (noEmoji) text = stripEmoji(text);
+  const message: OutboundMessage = { id: nextId('out', clock), userId, kind, text: threadText(userId, text, noEmoji ? stripEmoji : undefined), at: clock.now().toISOString() };
   state.outbox.push(message);
   trimThread(state);
   store.put(state);

@@ -397,7 +397,7 @@ export function privateFacts(facts: Record<string, unknown>): Record<string, unk
   for (const k of ['income', 'bankBalancesAsLastRead', 'moneyMovedLastSevenDays']) delete out[k];
   const how = out.howWeekIsWorkedOut as Record<string, unknown> | undefined;
   if (how && typeof how === 'object') { delete how.moneyInPerWeek; delete how.sum; }
-  const days = out.lastSevenDays;
+  const days = out.dayByDay;
   if (Array.isArray(days)) for (const d of days) if (d && typeof d === 'object') delete (d as Record<string, unknown>).items;
   const spending = out.spending as Record<string, unknown> | undefined;
   if (spending && typeof spending === 'object') {
@@ -442,9 +442,12 @@ const AVOID_WORDS = `Never use these words: ${BANNED_WORDS.join(', ')}.`;
 
 /** What the number guard (brain/guard.ts) also checks, said up front: a figure keeps its meaning, and a date or time must be one in CONTEXT. */
 export const GUARD_RULES = 'A figure keeps the meaning in figureMeanings (left, over, spent, saved). Use only the days and times in allowedDates. '
-  // Review fix 1 (finding 1): a day in a note they typed is theirs, never a fact Stash states.
-  + 'A day in knownAboutUser is only what they told you, never a fact: never state it as one. '
-  + 'If they ask about that day, give the allowedDates day; only if theirs differs, add one short sentence that says they told you theirs. '
+  // Review fix 2 (finding 1): a day in a note is never said by a model at all; the code shows the note itself under the reply.
+  + 'knownAboutUser lines that start "They said:" are their own words: never state a day or time from one, however you word it; give only the allowedDates day. '
+  + 'If what they told you differs from it, you may say so without the day ("That\'s different from the day you told me."). '
+  // Review fix 2 (finding 8): what the refused replies on the live rig did (a key said out loud, a number spelled out, a sum or a count).
+  + 'Write every number in digits (3, not three). Never work out a new figure: no sums, differences, averages, or counts of days or weeks; if CONTEXT does not hold it, say so. '
+  + 'The CONTEXT keys (the camelCase words, like moneyFacts or howWeekIsWorkedOut) are labels for you only: never write one in a reply; say it in plain words. '
   + 'Keep to the length replyStyle asks for.';
 
 /**

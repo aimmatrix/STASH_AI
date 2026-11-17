@@ -275,13 +275,13 @@ describe('notes: "remember that …"', () => {
   });
   it('special category, bank details and the cap are declined in one kind line', async () => {
     const w = await chat({ switches: DEMO_SWITCHES });
-    expect(await w.say('remember that I have diabetes')).toEqual(["I'd rather not keep notes about health, religion or other personal things like that. I keep notes about your money, like when you get paid or what you're saving for."]);
+    expect(await w.say('remember that I have diabetes')).toEqual(["I'd rather not keep notes about health, religion, politics or other private things like that."]);
     expect(await w.say('remember that my card is 4111 1111 1111 1111')).not.toContain('Got it');
     expect((w.s().memories ?? []).filter((m) => m.kind === 'note')).toEqual([]);
     for (let i = 0; i < NOTES_MAX; i++) await w.say(`remember that I like shop number ${String.fromCharCode(97 + i)}`);
     expect(await w.say('remember that one more thing matters')).toEqual(["I'm keeping 10 notes already. Say forget and one of them to make room."]);
   });
-  it('shown, forgettable one by one, and sent to the model with money masked', async () => {
+  it('shown, forgettable one by one, and sent to the model masked exactly like a turn (review fix 2)', async () => {
     const llm = new FakeLlm({ classify: null, reply: 'You said the 25th.' });
     const w = await chat({ switches: DEMO_SWITCHES, llm });
     expect(await w.say('remember that I get paid on the 25th')).toEqual(['Got it, I\'ll remember: "I get paid on the 25th". Say "what do you remember" to see everything I keep.']);
@@ -289,19 +289,18 @@ describe('notes: "remember that …"', () => {
     expect((await w.say('what do you remember'))[0]).toContain('• I get paid on the 25th');
     await w.say('when do I get paid?');
     const ctx = llm.replyCalls.at(-1)!.ctx;
-    expect(ctx.memory).toEqual(expect.arrayContaining(['They said: I get paid on the 25th', 'They said: My rent goes up to [amount] in January']));
-    // (The chat itself still holds what they typed, as before; the remembered line never carries the amount.)
-    expect(JSON.stringify(contextJson(buildReplySystemPrompt(ctx)).knownAboutUser)).not.toContain('£900');
-    // Review fix 1 (finding 1): their own date is never stated as a fact; only in a sentence that says it is theirs. An amount never.
+    // Review fix 2: a note is a pinned message of theirs: the same masking as a turn (a turn keeps its amounts, so the note does too).
+    expect(ctx.memory).toEqual(expect.arrayContaining(['They said: I get paid on the 25th', 'They said: My rent goes up to £900 in January']));
+    // Review fix 2 (finding 1): their own date is never stated by a model, however it is worded. An amount they typed never either.
     expect(guardReply('You get paid on the 25th.', ctx).ok).toBe(false);
-    expect(guardReply('You told me you get paid on the 25th.', ctx).ok).toBe(true);
+    expect(guardReply('You told me you get paid on the 25th.', ctx).ok).toBe(false);
     expect(guardReply('Your rent goes up to £900.', ctx).ok).toBe(false);
     expect(await w.say('forget that I get paid on the 25th')).toEqual(['Done, forgotten.']);
     expect((w.s().memories ?? []).map((m) => m.label)).toEqual(['My rent goes up to £900 in January']);
   });
-  it('memory lines keep a year as a year', () => {
+  it('memory lines keep their words as typed (masked like a turn)', () => {
     const note: MemoryItem = { id: 'n', kind: 'note', key: 'note:x', label: 'I go to Dubai in March 2027 for 1,200 quid', at: '2026-11-10T10:00:00Z', status: 'active' };
-    expect(memoryLinesForPrompt([note], '2026-11-10')).toEqual(['They said: I go to Dubai in March 2027 for [amount]']);
+    expect(memoryLinesForPrompt([note], '2026-11-10')).toEqual(['They said: I go to Dubai in March 2027 for 1,200 quid']);
   });
 });
 
@@ -457,7 +456,8 @@ describe('"what did we talk about yesterday?" is answered by code from their own
   ];
   it('yesterday, with a day that had none: says so and gives the last time', () => {
     expect(recapReply('what did we talk about yesterday?', turns, '2026-11-21', words)).toBe(
-      "We didn't talk yesterday. On Thu 19 Nov you asked me about:\n\n• what's coming out this week?\n• remember that I get paid on the 25th\n\nWant me to go back over any of them?",
+      // (Review fix 2, finding 9: a note request is not something they asked about.)
+      "We didn't talk yesterday. On Thu 19 Nov you asked me about:\n\n• what's coming out this week?\n\nWant me to go back over any of them?",
     );
   });
   it('yesterday with messages, and earlier today', () => {
@@ -498,13 +498,13 @@ describe('a re-answer is only for an answer that changes with length', () => {
     expect(await w.say('keep your replies short')).toEqual(['Short answers from now on. Say "normal replies" any time to change it back.']);
     expect(llm.replyCalls.length).toBe(calls);
   });
-  it('"keep it short" while the recap\'s question is open is not a preference, and the recap is not sent again', async () => {
+  it('"keep it short" while the recap\'s question is open is saved (review fix 2: always a style change), and the recap is not sent again', async () => {
     const w = await chat({ switches: DEMO_SWITCHES });
     await w.say('is rent my biggest bill?');
     w.clock.advanceMinutes(24 * 60);
     const [recap] = await w.say('what did we talk about yesterday?');
     const out = await w.say('keep it short');
-    expect(w.s().replyStyle).toBeUndefined();
+    expect(w.s().replyStyle?.detail).toBe('short');
     expect(out).not.toContain(recap);
   });
 });

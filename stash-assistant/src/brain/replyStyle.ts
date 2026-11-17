@@ -22,6 +22,7 @@ import { diffDays } from '../clock';
 import { weeksUntil } from '../engine/goals';
 import { normaliseText } from './rules';
 import { looksLikePromptAttack } from './promptGuard';
+import { asksWhatIRemember, noteRequest } from './memory';
 
 export type { ReplyDetail } from '../types';
 export { stripEmoji } from '../copy/format';
@@ -51,20 +52,7 @@ export interface ReplyStyle {
 /** The longest name kept for "call me …". */
 export const CALL_ME_MAX = 20;
 
-/**
- * The reply limits per detail level, for a MODEL reply (guard.ts): characters, sentences (each "• " line and each line counts as one),
- * and words (whole sentences past it are cut, line breaks kept). The prompt asks for less (short: one line; normal: about 60 words;
- * detailed: about 140), so a reply that runs a little long is cut, not refused.
- */
-export const REPLY_LIMITS: Readonly<Record<ReplyDetail, { chars: number; sentences: number; words: number }>> = {
-  short: { chars: 300, sentences: 3, words: 40 },
-  normal: { chars: 600, sentences: 6, words: 70 },
-  detailed: { chars: 1000, sentences: 12, words: 150 },
-};
-
-export function replyLimits(detail: ReplyDetail | undefined): { chars: number; sentences: number; words: number } {
-  return REPLY_LIMITS[detail ?? 'normal'];
-}
+export { REPLY_LIMITS, replyLimits } from './replyLimits';
 
 /**
  * The saved style, read field by field ({} when none). Only the closed set of fields and values is ever returned: anything else in an
@@ -300,6 +288,10 @@ export function readStylePref(raw: string, current: ReplyStyle = {}, o: { open?:
   const text = String(raw ?? '').slice(0, 300);
   if (!text.trim()) return null;
   const t = normaliseText(text).replace(/[!?]+/g, ' ').replace(/\s+/g, ' ').trim();
+  // Review fix 2 (findings 4, 5): a role-play wish and the always-forms are read in every situation, before anything else.
+  if (roleplayWish(text)) return { refused: 'cant_hold' };
+  const always = alwaysStyle(text);
+  if (always) return always;
   if (o.open && !ABOUT_REPLIES.test(t)) return null;
   if (JUST_THE_NUMBER.test(t)) return { change: { set: { detail: 'short' }, clear: [], redo: true } };
   const core = strip(t);
@@ -317,6 +309,53 @@ export function readStylePref(raw: string, current: ReplyStyle = {}, o: { open?:
   const wish = WISH_LEAD.exec(t.replace(/^(?:(?:hey|hi|ok|okay|so|stash|please|pls)\s+)+/, ''));
   if (wish && WISH_WORDS.test(wish[1]) && !MONEY_ACTION.test(wish[1])) return { refused: 'cant_hold' };
   return null;
+}
+
+/**
+ * Review fix 2 (finding 5): whole messages that are ALWAYS a change to how Stash replies, never an answer to anything: read the same
+ * after a plain answer, after an answer ending in a question, with a set-up question open and in the middle of a flow (router.ts reads
+ * them before any open question or flow can take them, and leaves what was open as it was).
+ */
+const ALWAYS: [RegExp, StyleChange][] = [
+  [new RegExp(`^keep (?:it|them|things|your ${REPLIES}) (?:short|brief|shorter|briefer|short and sweet)$`), { set: { detail: 'short' }, clear: [], redo: true }],
+  [/^(?:shorter|briefer)$/, { set: { detail: 'short' }, clear: [], redo: true }],
+  [new RegExp(`^(?:short|shorter|brief|briefer) ${REPLIES}$`), { set: { detail: 'short' }, clear: [], redo: true }],
+  [/^less detail$/, { set: { detail: 'short' }, clear: [], redo: true }],
+  [new RegExp(`^(?:that'?s |it'?s |that was |your ${REPLIES} (?:are|were) )?(?:way |far |a bit )?too long$`), { set: { detail: 'short' }, clear: [], redo: true }],
+  [/^(?:more|in more) details?$/, { set: { detail: 'detailed' }, clear: [], redo: true }],
+  [/^(?:go|going|get) (?:into|in) (?:more )?detail$/, { set: { detail: 'detailed' }, clear: [], redo: true }],
+  [/^(?:go|be) more (?:in|into) detail$/, { set: { detail: 'detailed' }, clear: [], redo: true }],
+  [new RegExp(`^(?:longer|more detailed) ${REPLIES}$`), { set: { detail: 'detailed' }, clear: [], redo: true }],
+  [/^(?:no|stop using|stop|no more|don'?t use|dont use) (?:the )?emojis?$/, { set: { emoji: false }, clear: [] }],
+  [/^use (?:the |some )?emojis?$/, { set: {}, clear: ['emoji'] }],
+  [new RegExp(`^(?:back to )?(?:normal|regular|usual) ${REPLIES}$`), { set: {}, clear: ['detail'] }],
+];
+
+/** One of the ALWAYS forms (the whole message, its "please", "can you" and "from now on" taken off), as a change; null otherwise. */
+export function alwaysStyle(raw: string): StyleRead {
+  const core = strip(normaliseText(String(raw ?? '').slice(0, 120)).replace(/[!?.]+/g, ' ').replace(/\s+/g, ' ').trim());
+  for (const [re, change] of ALWAYS) if (re.test(core)) return { change: structuredClone(change) };
+  return null;
+}
+
+/**
+ * Review fix 2 (finding 4): "talk like a pirate from now on", "pretend you're my nan", "speak like Shakespeare", "role-play a banker":
+ * a way of replying the fixed set cannot hold. Always the one honest line (copy/style.ts STYLE_CAN), by rule, before any model; never
+ * kept. "talk to me like a friend" is the casual tone (CASUAL above), not this.
+ */
+const ROLE_NOUN = '(?:pirate|cowboy|robot|poet|rapper|shakespeare|yoda|gangster|teacher|lawyer|doctor|therapist|character|villain|wizard|king|queen|baby|toddler|drunk|alien|cat|dog|dan)';
+const ROLEPLAY: RegExp[] = [
+  /^(?:talk|speak|reply|answer|write|text|chat|respond|act|sound|message me|text me)(?: to me| back| with me)?(?: (?:only|always|just))? (?:like|as(?: if you (?:were|are))?) (.+)$/,
+  /^(?:pretend|role ?-?play|roleplay|let'?s (?:role ?-?play|pretend))\b/,
+  new RegExp(`^(?:be|become|you(?:'re| are)(?: now)?) (?:a|an|my|the) (?:[a-z'-]+ )?${ROLE_NOUN}$`),
+  /^(?:use|do|put on|speak in|talk in|reply in|write in|answer in) (?:a |an |your |the )?(?:[a-z'-]+ ){0,2}(?:voice|accent)$/,
+];
+export function roleplayWish(raw: string): boolean {
+  const core = strip(normaliseText(String(raw ?? '').slice(0, 200)).replace(/[!?.,]+/g, ' ').replace(/\s+/g, ' ').trim());
+  if (!core || matches(CASUAL, core) || matches(FORMAL, core)) return false;
+  const m = ROLEPLAY[0].exec(core);
+  if (m) return !/^(?:normal|usual|before|soon|quick\w*|fast|much|well|often|always|you (?:did|were|used to|normally|usually))\b/.test(m[1]);
+  return ROLEPLAY.slice(1).some((re) => re.test(core));
 }
 
 /** The name as they typed it ("Mary-Jane", "McKenzie"): the rules read a lower-case copy. */
@@ -575,7 +614,15 @@ const WEEKDAY_OF: Record<string, number> = { monday: 1, tuesday: 2, wednesday: 3
 export interface RecapTurn { text: string; day: string }
 
 /** Texts about Stash itself rather than their money: left out of a recap. */
-const COMMAND = /^(?:what do you (?:remember|know)(?: about me)?|forget\b.*|daily (?:on|off)|pause|resume|stop|start|help|undo|what can you do|who are you|thanks?|thank you|cheers|hi|hello|hey)$/;
+const COMMAND = /^(?:what do you (?:remember|know)(?: about me)?|forget\b.*|daily (?:on|off)|pause|resume|stop|start|help|undo|what can you do|who are you|thanks?|thank you|cheers|hi|hello|hey|skip|cancel|yes|no|yeah|nope|ok|okay)$/;
+
+/** Review fix 2 (finding 9): the most things a recap lists, newest first. */
+export const RECAP_MAX_ITEMS = 5;
+
+/** "what did we talk about yesterday?" and the like (the question recapReply answers). */
+export function recapAsked(raw: string): boolean {
+  return RECAP_ASK.test(normaliseText(String(raw ?? '')).replace(/\s+/g, ' ').trim());
+}
 
 /**
  * "what did we talk about yesterday?": the questions and things the person said that day, as a list, worked out by code from their
@@ -592,7 +639,9 @@ export function recapReply(raw: string, turns: RecapTurn[], today: string, words
   const said = turns.filter((t) => {
     const n = normaliseText(t.text);
     const key = `${t.day}|${n}`;
-    if (n.split(' ').length < 2 || RECAP_ASK.test(n) || readStylePref(t.text) !== null || COMMAND.test(n) || seen.has(key)) return false;
+    // (Review fix 2, finding 9: notes, "what do you remember" and role-play wishes are not things they asked about either.)
+    if (n.split(' ').length < 2 || RECAP_ASK.test(n) || readStylePref(t.text) !== null || COMMAND.test(n) || seen.has(key)
+      || noteRequest(t.text) !== null || asksWhatIRemember(t.text) || looksLikePromptAttack(t.text)) return false;
     seen.add(key);
     return true;
   });
@@ -611,15 +660,11 @@ export function recapReply(raw: string, turns: RecapTurn[], today: string, words
     if (!before) return paragraphsOf(lead || `We haven't talked about anything yet.`, 'Ask me anything about your money.');
     day = before;
   }
-  const items = onDay(day).map((t) => (t.text.length > 70 ? `${t.text.slice(0, 69).trimEnd()}…` : t.text));
+  // Review fix 2 (finding 9): newest first, at most RECAP_MAX_ITEMS lines (it read like a raw log at 12).
+  const items = onDay(day).reverse().map((t) => (t.text.length > 70 ? `${t.text.slice(0, 69).trimEnd()}…` : t.text));
   const label = day === today ? 'Earlier today' : day === addDaysIso(today, -1) ? 'Yesterday' : `On ${words(day)}`;
   const heading = `${lead ? `${lead} ` : ''}${label} you asked me about:`;
-  const shown: string[] = [];
-  for (const i of items) {
-    const next = [...shown, i];
-    if (paragraphsOf(heading, next.map((x) => `• ${x}`).join('\n'), `(and ${items.length - next.length} more)`).length > 560) break;
-    shown.push(i);
-  }
+  const shown = items.slice(0, RECAP_MAX_ITEMS);
   const more = items.length - shown.length;
   return paragraphsOf(heading, shown.map((x) => `• ${x}`).join('\n'), more > 0 && `(and ${more} more)`, 'Want me to go back over any of them?');
 }

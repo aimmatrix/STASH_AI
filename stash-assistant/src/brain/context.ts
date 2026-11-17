@@ -9,7 +9,10 @@ import { weeksUntil } from '../engine/goals';
 import { addDays, diffDays, formatDayShort, localParts, toLocalIsoDay, weekStartOf } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { currentCurrency, floorToPound, formatExact, formatMoney, withCurrency } from '../money';
-import { activeMemories, NOTE_LINE_PREFIX, noteRequest, noteScreen, type MemoryItem } from './memory';
+import { activeMemories, NOTE_LINE_PREFIX, noteScreen, type MemoryItem } from './memory';
+import { noteScreens } from './memoryTurn';
+import { aboutNotesOrRecap, screenedTurn } from './threadTalk';
+import { ATTACK_STAND_IN } from './promptGuard';
 import { knowledgeLinesForPrompt, knowledgeOn } from './knowledge';
 import { splitMeaning } from './guard';
 import { settleSplits, splitAnalysisTxns } from './splitPaid';
@@ -183,20 +186,14 @@ export function dayWords(day: IsoDay, today: IsoDay): string {
   return formatDayShort(day);
 }
 
-/**
- * Money written in a note ("my rent goes up to £900"): never sent to a model (memory to a model is words only, never figures). A day
- * ("on the 25th") stays: it is theirs, and the guard reads it as a day the context gave.
- */
-const NOTE_MONEY = /[£₦$€]\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:k|m|bn)\b)?|\b\d[\d,]*(?:\.\d+)?\s?(?:p|pence|pounds?|quid|naira|kobo|k|grand)\b|\b(?!(?:19|20)\d{2}\b)\d[\d,]{2,}(?:\.\d+)?\b(?!\s?(?:st|nd|rd|th)\b)/gi;
-
 /** One line per memory for the model: what they told Stash, never figures, and a day in words ('Night out on Fri'). */
 export function memoryLinesForPrompt(memories: MemoryItem[], today: IsoDay, knowledge: string[] = []): string[] {
-  const lines = activeMemories(memories, today).filter((m) => m.kind !== 'note' || noteScreen(m.label, {}, { capitals: false }) === null).slice(0, MEMORY_LINES_MAX).map((m) => (m.kind === 'event' && m.day
+  const lines = activeMemories(memories, today).filter((m) => m.kind !== 'note' || noteScreen(m.label, noteScreens()) === null).slice(0, MEMORY_LINES_MAX).map((m) => (m.kind === 'event' && m.day
     ? `${m.label} on ${dayWords(m.day, today)}`
-    // Quality push: a note they asked Stash to keep, said as theirs ("They said: I get paid on the 25th"), its money masked. Review fix 1
-    // (finding 4): masked like a conversation turn (scrubForModel) too, and a note kept before the screens tightened that fails them
-    // now (a name, a number, a health word) is left out.
-    : m.kind === 'note' ? `${NOTE_LINE_PREFIX}${scrubForModel(m.label).replace(NOTE_MONEY, '[amount]')}` : m.label));
+    // Review fix 2 (finding 2): a note is a pinned message of theirs, said as theirs ("They said: I get paid on the 25th"), masked EXACTLY
+    // as a conversation turn is: scrubForModel here (as threadForModel), then maskForModel with namesToRedact and contextLine in prompt.ts,
+    // no more and no less. A note saved before that the save-time screen would decline today is left out.
+    : m.kind === 'note' ? `${NOTE_LINE_PREFIX}${scrubForModel(preCut(m.label, MODEL_TURN_MAX_CHARS))}` : m.label));
   // Task 9.3: then what Stash knows (loyalty schemes, usual shops, household only: knowledge.ts knowledgeLinesForPrompt), inside the same cap.
   return [...lines, ...knowledge].slice(0, MEMORY_LINES_MAX);
 }
@@ -273,11 +270,24 @@ export const PROACTIVE_KINDS: ReadonlySet<OutboundKind> = new Set<OutboundKind>(
 function threadForModel(state: UserState, today: IsoDay, o: { since?: string; notes?: false } = {}): ChatContext['recent'] {
   const tz = timeZoneFor(state.profile);
   const since = o.since ?? '';
-  const turns = [
+  const all = [
     ...state.inbox.map((m) => ({ from: 'user' as const, text: m.text, at: m.at, seq: turnSeq(m.id), proactive: false })),
     ...state.outbox.map((m) => ({ from: 'stash' as const, text: m.text, at: m.at, seq: turnSeq(m.id), proactive: PROACTIVE_KINDS.has(m.kind) })),
-  ].filter((m) => m.text.trim() !== '' && m.at > since && (o.notes !== false || m.from !== 'user' || noteRequest(m.text) === null))
+  ].filter((m) => m.text.trim() !== '')
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.seq - b.seq));
+  // Review fix 2 (findings 3, 4): read as exchanges (their text, then Stash's replies until their next one).
+  //  - An attack the pre-screen flags, or a role-play wish, and Stash's reply to it: a stand-in on every later turn, never the words.
+  //  - Private mode (notes false): both sides of a note ("remember that …" and "Got it, I'll remember: …"), of "what do you remember"
+  //    and of a recap ("what did we talk about …" and the list of their old texts) are left out altogether.
+  const turns: typeof all = [];
+  let screened = false;
+  let noteTalk = false;
+  for (const m of all) {
+    if (m.from === 'user') { screened = screenedTurn(m.text); noteTalk = aboutNotesOrRecap(m.text); }
+    if (o.notes === false && noteTalk) continue;
+    if (m.at <= since) continue;
+    turns.push(screened ? { ...m, text: ATTACK_STAND_IN } : m);
+  }
   if (turns.length === 0) return [];
   const end = Date.parse(turns[turns.length - 1].at);
   const kept = turns.filter((m, i) => !m.proactive || i >= turns.length - 2);
@@ -286,7 +296,7 @@ function threadForModel(state: UserState, today: IsoDay, o: { since?: string; no
   for (let i = kept.length - 1; i >= 0 && picked.length < THREAD_MODEL_TURNS; i -= 1) {
     const m = kept[i];
     const live = end - Date.parse(m.at) <= THREAD_WINDOW_MS;
-    let text = scrubForModel(preCut(m.text, MODEL_TURN_MAX_CHARS));
+    let text = m.text === ATTACK_STAND_IN ? m.text : scrubForModel(preCut(m.text, MODEL_TURN_MAX_CHARS));
     if (!live && text.length > OLDER_TURN_MAX_CHARS) text = `${text.slice(0, OLDER_TURN_MAX_CHARS - 1).trimEnd()}…`;
     if (picked.length >= 2 && chars + text.length > THREAD_CHAR_BUDGET) break;
     chars += text.length;

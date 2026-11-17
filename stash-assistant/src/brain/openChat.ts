@@ -18,7 +18,7 @@ import { balancesOf } from '../bank/balances';
 import { bankLabel, banksOf } from '../bank/banks';
 import { saysOwnMove } from '../bank/own';
 import { formatExact, formatMoney } from '../money';
-import { addDays, formatDayShort } from '../clock';
+import { addDays, diffDays, formatDayShort } from '../clock';
 import { obligationTxnIds } from '../engine/analyse';
 import { isPersonToPerson, looksLikePerson, merchantName } from '../engine/normalise';
 import { dayWords } from './context';
@@ -129,6 +129,8 @@ export interface MoneyFacts {
   dates: string[];
   /** For the guard: counts the facts give ('21 weeks', '5 months'). */
   counts: string[];
+  /** Review fix 2: days until the next pay ('13 days'): income, a locked topic, so the router adds them only outside private mode. */
+  incomeCounts?: string[];
   /** Like-for-like totals in minor units, for comparisonReply. */
   compare: { month: [number, number]; week: [number, number]; monthByCat: Partial<Record<Category, [number, number]>>; weekByCat: Partial<Record<Category, [number, number]>> };
   /** Bills by month name, in date order, for billsMonthReply. */
@@ -169,14 +171,19 @@ export function moneyFacts(state: UserState, snap: Snapshot): MoneyFacts {
   const a = snap.analysis;
   const today = snap.today;
   const counts: string[] = [];
+  const incomeCounts: string[] = [];
   const billIds = obligationTxnIds(a);
 
   const bills = a.obligations.filter((o) => o.status !== 'excluded' && o.kind !== 'savings').map((o) => ({
     what: o.label, amount: fig(o.amount, 'spent'), howOften: o.cadence, perWeek: fig(o.weeklyEquivalent, 'spent'), nextDue: day(o.nextDue),
   }));
-  const income = a.incomes.filter((s) => s.status !== 'excluded').map((s) => ({
-    from: s.label, amount: fig(s.typicalAmount, 'earned'), howOften: s.cadence, nextExpected: day(s.nextExpected),
-  }));
+  // Review fix 2 (finding 8): "how long until payday?" was refused live for "13 days", a count the model worked out. The engine gives it:
+  // daysUntilNext (a count the guard then allows), so the model never counts.
+  const income = a.incomes.filter((s) => s.status !== 'excluded').map((s) => {
+    const n = s.nextExpected && s.nextExpected >= today ? diffDays(today, s.nextExpected) : null;
+    if (n !== null && n > 0) incomeCounts.push(`${n} days`, `${n} day`);
+    return { from: s.label, amount: fig(s.typicalAmount, 'earned'), howOften: s.cadence, nextExpected: day(s.nextExpected), ...(n !== null && n > 0 ? { daysUntilNext: `${n} day${n === 1 ? '' : 's'}` } : {}) };
+  });
 
   const txns = a.txns.length > 0 ? a.txns : state.txns;
   const periods: [string, IsoDay, IsoDay][] = [
@@ -336,12 +343,13 @@ export function moneyFacts(state: UserState, snap: Snapshot): MoneyFacts {
     billsByMonth,
     searchResults: lastSearchResults,
     counts,
+    incomeCounts,
     prompt: {
       goals,
-      note: 'Worked out from their bank by Stash. bills/income amounts are per payment; perWeek is the weekly share. everydayOnly leaves out bills. lastSevenDays lists each day (is: today/yesterday).',
+      note: 'Worked out from their bank by Stash. bills/income amounts are per payment; perWeek is the weekly share. everydayOnly leaves out bills. dayByDay lists each of the last days (is: today/yesterday).',
       ...(lastSearchResults.length > 0 ? { lastSearchResultsCheapestFirst: lastSearchResults } : {}),
       ...(balances ? { bankBalancesAsLastRead: balances } : {}),
-      howWeekIsWorkedOut, comparisons, billsDueToday, billsDueTomorrow, billsStillToComeThisMonth, billsByMonth, bills, income, lastSevenDays, moneyMovedLastSevenDays, spending,
+      howWeekIsWorkedOut, comparisons, billsDueToday, billsDueTomorrow, billsStillToComeThisMonth, billsByMonth, bills, income, dayByDay: lastSevenDays, moneyMovedLastSevenDays, spending,
     },
     figures: [...figures],
     dates: [...dates],
@@ -351,12 +359,12 @@ export function moneyFacts(state: UserState, snap: Snapshot): MoneyFacts {
 /** Added to the reply system prompt when moneyFacts are present. */
 export const OPEN_CHAT_RULES = 'moneyFacts holds their bills, income, paydays and spending by category and period: use it for questions about those, quoting its figures and days exactly as written, saying the period (this week, last month). '
   + 'You cannot log, change, save, move or buy anything: to log a spend they text e.g. "spent £12 on lunch". '
-  + 'For "why is my budget X" use howWeekIsWorkedOut and name every part (cushion included). For more/less questions use comparisons and follow its sayItLike wording (more or less exactly as given), and never compare one category month so far with a whole month; a partial period is never compared with a whole one. For bills left this month use billsStillToComeThisMonth only; for bills today or tomorrow use billsDueToday / billsDueTomorrow exactly (an empty list means none); for a month use every entry in billsByMonth for that month. For savings per month use perMonthAverage. If today or the week is already over, say so plainly and never start with yes. Never write a field name (like nowIs or moneyFacts) in a reply. Never call them on track or doing well unless the figures say so. '
+  + 'For "why is my budget X" use howWeekIsWorkedOut and name every part (cushion included), each with its own words: set aside for bills, set aside for goals, a small cushion (never "kept" or "saved" for the cushion). For more/less questions use comparisons and follow its sayItLike wording (more or less exactly as given), and never compare one category month so far with a whole month; a partial period is never compared with a whole one. For bills left this month use billsStillToComeThisMonth only; for bills today or tomorrow use billsDueToday / billsDueTomorrow exactly (an empty list means none); for a month use every entry in billsByMonth for that month. For savings per month use perMonthAverage. If today or the week is already over, say so plainly and never start with yes. Never write a field name (like nowIs or moneyFacts) in a reply. Never call them on track or doing well unless the figures say so. '
   + 'Never guess what a payment was for (a night out, a gift) from its name; say only what the record shows. '
   + 'Never offer to do something you cannot do here (send links, buy, set reminders), and never say you did something (sent, saved, paid, linked, logged, set up, cancelled): only Stash\'s own code does those. '
   + 'Never write a link, a web address or a phone number. '
   + 'The recent thread is the conversation so far: read a follow-up ("which of those", "and last month?", "why?") as being about what was just said, and answer from your own earlier messages. '
-  + 'Give a day as written (e.g. "Mon 30 Nov"), never a count of days or weeks until it. '
+  + 'Give a day as written (e.g. "Mon 30 Nov"), never a count of days or weeks you worked out (an income\'s daysUntilNext may be said as written). '
   + 'Talk only about their money and what Stash can do. For a hello or thanks answer briefly; for anything not about their money (poems, jokes, stories, facts, other apps or websites) say in one line that you only help with money. '
   + 'If moneyFacts does not hold the answer, say so briefly and offer what you can tell them.';
 
