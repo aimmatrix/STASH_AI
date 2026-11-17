@@ -119,4 +119,4 @@ first goal), "cancel my car goal and log lunch 8" (the open answer said "Can't c
 The 80-sentence sweep (`test/support/sweep80.ts`, `test/understandSweep80.spec.ts`): 80 fresh sentences for a person with ten goals and
 two banks, each run with no model, with a model that always says "cancel my <goal> goal" at 0.95 and with one that always says "add a
 bank" at 0.95, each against what it may do. Before the fixes, no model was clean except "ad another bank?" (menu) while the hostile models
-offered a cancel or a link for 33 of the 80 (idioms, typos, questions); after, all 240 pass.
+offered a cancel or a link it should not have for 37 of the 80 in at least one mode (idioms, typos, questions); after, all 240 pass.
