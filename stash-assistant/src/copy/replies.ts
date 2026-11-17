@@ -38,7 +38,11 @@ export function weekStatus(i: { day: DayState; plan: WeekPlan }): string {
   const d = i.day;
   const spent = d.spentBeforeToday + d.spentToday;
   const budget = i.plan.available;
-  const head = bold(`${money(spent)} of ${money(budget)} spent`);
+  // Hardening C2 (live 8.2: "of £630" beside goal proposals saying "your week goes from £1,360"): in the week they joined, the status
+  // counts only the days since they joined, and now says so, so it never reads as a second weekly amount.
+  const head = bold(`${money(spent)} of ${money(budget)} spent`) + (i.plan.prorated ? ' since you joined' : '');
+  // Hardening C2 (MON-10): a £0 week with nothing spent is explained, never "you've used all of this week's amount".
+  if (budget <= 0 && spent === 0) return `Your week is ${money(0)} for now: your bills come to more than I can see coming in. Text "why" to see how I worked it out.`;
   if (d.remainingWeek < 0) {
     return `${head} this week. That's ${money(-d.remainingWeek)} over, no stress. ${NEXT_WEEK}`;
   }
@@ -181,7 +185,8 @@ export function pausedNotice(): string {
 }
 
 /** No '?' anywhere: the quoted examples are plain phrases. */
-export function help(): string {
+/** `extra`: hardening C10 (UX-9), one example line for each switched-on feature (brain/router.ts helpExtras), before the Sunday line. */
+export function help(extra: string[] = []): string {
   return [
     "Here's what you can text me:",
     '"what can I spend today" for today\'s amount',
@@ -191,6 +196,7 @@ export function help(): string {
     `"I spent ${exampleMoney('lunch')} on lunch" to log cash`,
     `"save ${exampleMoney('goal')} for a holiday by March" to start a goal`,
     '"daily on" for a morning text, or "pause" to stop messages',
+    ...extra,
     'I send a recap of your week every Sunday.',
   ].join('\n');
 }

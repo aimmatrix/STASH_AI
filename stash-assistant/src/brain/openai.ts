@@ -40,6 +40,11 @@ export interface OpenAiOptions {
    * for xAI: its chat completions endpoint documents no such field.
    */
   noStore?: boolean;
+  /**
+   * Guardrails B5: told the HTTP status of every answer, 2xx included (the status only: never the body, the key or the text), so the
+   * model guard can leave this provider alone after a 401 / 402, or a run of 403 / 429 (brain/modelQuota.ts). Absent: nothing is told.
+   */
+  onStatus?: (status: number) => void;
 }
 
 interface ChatResponse { choices?: { message?: { content?: unknown; refusal?: unknown }; finish_reason?: unknown }[] }
@@ -81,6 +86,7 @@ export function createOpenAiClient(o: OpenAiOptions): LlmClient {
         }),
         signal: controller.signal,
       });
+      try { o.onStatus?.(res.status); } catch { /* a listener never changes the answer */ }
       if (!res.ok) return null;
       const body = (await res.json()) as ChatResponse;
       const choice = body?.choices?.[0];

@@ -302,7 +302,9 @@ export function keepBasket(list: Basket[] | undefined, basket: Basket): Basket[]
  * kept 'Tesco' receipt moved to 'TESCO EXPRESS' by its bank line is still the same receipt as a new photo of it keyed 'TESCO'.
  */
 export function sameReceipt(a: Basket, b: Basket): boolean {
+  // (Hardening C19, rig T3: the currency too, so a dollar receipt is never "the Tesco receipt I already have".)
   return a.source === 'receipt' && b.source === 'receipt' && mainShopKeyOf(a.shopKey) === mainShopKeyOf(b.shopKey) && a.day === b.day && a.totalMinor === b.totalMinor
+    && a.currency === b.currency
     && a.items.length === b.items.length && a.items.every((x, n) => x.itemKey === b.items[n].itemKey && x.lineMinor === b.items[n].lineMinor);
 }
 

@@ -411,13 +411,32 @@ describe('any time', () => {
     expect(store.require(userId).profile.homeCountry).toBeUndefined();
   });
 
-  it('not while another flow waits on the text', async () => {
+  it('while another flow waits on the text: only the unmistakable forms, never a bare country, "yes" or a stray "I live in"', async () => {
     env(ON);
     const w = await demoWorld();
     const said: string[] = [];
-    expect(await homeTurn(w.state(), 'I live in Canada', { now: w.clock.now(), say: async (_k, t) => { said.push(t); }, busy: true })).toBe(false);
+    const busy = (t: string) => homeTurn(w.state(), t, { now: w.clock.now(), say: async (_k, x) => { said.push(x); }, busy: true });
+    for (const t of ['Canada', 'yes', 'I live in hope', "I'm in Spain", "I'm on borrowed time"]) expect(await busy(t)).toBe(false);
     expect(said).toEqual([]);
     expect(w.state().profile.homeCountry).toBeUndefined();
+    expect(await busy('I live in Canada')).toBe(true);
+    expect(w.state().profile.homeCountry).toBe('CA');
+  });
+
+  it('a goal waiting for its date does not swallow "I live in Canada" or "what time zone am I in?" (Terra live test 17 Nov)', async () => {
+    env(ON);
+    const demo = await demoWorld();
+    await demo.say('save £400 for a bike');
+    expect(demo.state().flow).toMatchObject({ type: 'goal', awaiting: 'date' });
+    const ca = (await demo.say('I live in Canada')).map((m) => m.text).join(' ');
+    expect(ca).toContain('Canada');
+    expect(ca).not.toContain("didn't catch a date");
+    expect(demo.state().profile.homeCountry).toBe('CA');
+    const tz = (await demo.say('what time zone am I in?')).map((m) => m.text).join(' ');
+    expect(tz).not.toContain("didn't catch a date");
+    // The goal still waits for its date, and a date still answers it.
+    expect(demo.state().flow).toMatchObject({ type: 'goal', awaiting: 'date' });
+    expect((await demo.say('purple'))[0].text).toBe(`I didn't catch a date. Try a month like "March", or reply SKIP.`);
   });
 });
 

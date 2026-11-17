@@ -8,6 +8,7 @@ import { DEFAULT_CLAUDE_MODEL, createClaudeClient } from './claude';
 import { breakerLlm } from './llmUsage';
 import { DEFAULT_MODEL, createGeminiClient } from './gemini';
 import { DEFAULT_OPENAI_MODEL, createOpenAiClient } from './openai';
+import { gatedClient, type ProviderGate } from './modelQuota';
 
 export type { LlmClient } from '../types';
 
@@ -25,8 +26,9 @@ type Env = Record<string, string | undefined>;
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
-function build(p: Provider, env: Env, fetchImpl?: typeof fetch): LlmClient | null {
-  const f = fetchImpl ? { fetchImpl } : {};
+function build(p: Provider, env: Env, fetchImpl?: typeof fetch, gate?: ProviderGate): LlmClient | null {
+  // Guardrails B5: with a gate, each adapter reports a non-2xx status (the number only) so a 401 / 402 / 403 / 429 pauses the provider.
+  const f = { ...(fetchImpl ? { fetchImpl } : {}), ...(gate ? { onStatus: (status: number) => gate.status(p, status) } : {}) };
   if (p === 'claude') {
     const apiKey = env.ANTHROPIC_API_KEY?.trim();
     if (!apiKey) return null;
@@ -146,7 +148,11 @@ export function withMediaGate(llm: LlmClient, env: Env): LlmClient {
  * in order) turns on the fallback chain. Null when no listed provider has a key (the router then
  * uses rules and templates only). A set but unusable LLM_PROVIDERS warns once and counts as unset.
  */
-export function createLlm(env: Env, fetchImpl?: typeof fetch, warn: (line: string) => void = (line) => console.warn(structuredLine(line, new Date().toISOString(), { level: 'warn', area: 'llm' }))): LlmClient | null {
+export function createLlm(
+  env: Env, fetchImpl?: typeof fetch, warn: (line: string) => void = (line) => console.warn(structuredLine(line, new Date().toISOString(), { level: 'warn', area: 'llm' })),
+  /** Guardrails B5 (brain/modelQuota.ts): every provider request first passes the gate (service ceiling, provider pause). Absent: as before. */
+  gate?: ProviderGate,
+): LlmClient | null {
   const raw = env.LLM_PROVIDERS?.trim();
   const explicit = raw ? explicitProviders(env) : null;
   if (raw && explicit === null) {
@@ -156,7 +162,12 @@ export function createLlm(env: Env, fetchImpl?: typeof fetch, warn: (line: strin
   // Hardening D8 (OPS-10): each provider has its own breaker (brain/llmUsage.ts breakerLlm), so an outage costs one minute on the next
   // provider or the rules instead of a full timeout on every message.
   const clients = configuredProviders(env)
-    .map((p) => { const c = build(p, env, fetchImpl); return c ? breakerLlm(c, { name: p, log: warn }) : null; })
+    .map((p) => {
+      const c = build(p, env, fetchImpl, gate);
+      if (!c) return null;
+      // Guardrails B5 first (the service ceiling and the provider pause), then hardening D8's breaker around it.
+      return breakerLlm(gate ? gatedClient(c, p, gate) : c, { name: p, log: warn });
+    })
     .filter((c): c is LlmClient => c !== null);
   const unconfirmed = unconfirmedProviders(env);
   if (unconfirmed.length > 0) {

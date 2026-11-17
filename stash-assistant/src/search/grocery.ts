@@ -47,9 +47,11 @@ import {
     EXTRACT_FULL_CONTENT_CHARS,
     ParallelError,
     parsePages,
+    payloadWords,
     postJson,
     type ParallelPage,
 } from './parallel';
+import { MAX_QUERY_WORDS } from './queryGuard';
 import {
     COMMON_RULES,
     FRESH_READ_TIMEOUT_MS,
@@ -167,9 +169,17 @@ const SCHEME_NAME: Readonly<Record<LoyaltyScheme, string>> = {
 
 const GROCERY_SEARCH_RESULTS = 10;
 
+/** Most characters of the item words a grocery payload carries. */
+const GROCERY_ITEM_CHARS = 80;
+
+/** The item words a grocery payload or the model's "wanted item" line may carry (security run A1: product words only), or ''. */
+export function groceryPayloadWords(item: string): string {
+    return payloadWords(item, GROCERY_ITEM_CHARS, MAX_QUERY_WORDS);
+}
+
 /** Built only from the cleaned item words, the shop (from GROCERY_SHOPS, not typed text) and the country code. */
 export function buildGrocerySearchPayload(item: string, shop: GroceryShop, country: string): GrocerySearchPayload {
-    const q = sanitizeFreeText(item, 80);
+    const q = groceryPayloadWords(item);
     const scheme = shop.scheme ? ` and any ${SCHEME_NAME[shop.scheme]} price` : '';
     return {
         search_queries: [`${q} ${shop.name}`, `${q} ${shop.name} price`],
@@ -195,7 +205,7 @@ export function buildGroceryExtractPayload(urls: readonly string[], item: string
     const scheme = shop.scheme ? `, the ${SCHEME_NAME[shop.scheme]} price with its words and any offer dates` : '';
     return {
         urls: safe,
-        objective: `Read this page for "${sanitizeFreeText(item, 80)}" at ${shop.name}. Quote the product name, the shelf price${scheme}, ` +
+        objective: `Read this page for "${groceryPayloadWords(item)}" at ${shop.name}. Quote the product name, the shelf price${scheme}, ` +
             'and any multibuy or meal deal wording exactly as printed.',
         max_chars_total: 12000,
         advanced_settings: {
@@ -650,6 +660,9 @@ export async function groceryLookup(input: GroceryPriceInput, deps: GroceryPrice
     if (!shop) return null;
     const item = groceryQuery(input.item);
     if (!item) return null;
+    // Security run A1: what may leave (the payloads, the model's wanted line). Nothing left of it: nothing is sent.
+    const sendWords = groceryPayloadWords(item);
+    if (!sendWords) return null;
 
     const startedAt = now();
     const deadlineAt = startedAt + (deps.deadlineMs ?? OVERALL_DEADLINE_MS);
@@ -707,7 +720,7 @@ export async function groceryLookup(input: GroceryPriceInput, deps: GroceryPrice
         // 3. One model call: which product, and the quotes. Everything it says is checked below.
         const modelMs = Math.min(PASS2_FAILOVER_TIMEOUT_MS, left());
         const nonce = randomUUID().replace(/-/g, '');
-        const wantedBlock = `Wanted item: ${item}\nWanted shop: ${shop.name}${shop.scheme ? ` (loyalty scheme: ${SCHEME_NAME[shop.scheme]})` : ''}\nCurrency: GBP. Country: ${country}.`;
+        const wantedBlock = `Wanted item: ${sendWords}\nWanted shop: ${shop.name}${shop.scheme ? ` (loyalty scheme: ${SCHEME_NAME[shop.scheme]})` : ''}\nCurrency: GBP. Country: ${country}.`;
         const data = sources.map((s, i) => `[SOURCE ${i}] ${s.kind === 'own' ? `${shop.name} page` : 'comparison page'}: ${neutralize(s.title ?? '', 160)}\n${neutralize(s.text, MAX_GROCERY_PAGE_CHARS)}`).join('\n\n');
         let readings: GroceryReading[];
         try {

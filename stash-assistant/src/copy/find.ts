@@ -100,6 +100,11 @@ export function findOnlyUk(): string {
 }
 
 /** Search is switched off, has no key, has no model to read pages, or is paused after a provider error. */
+/** Hardening C11 (UX-18): searching is switched off for this Stash (SEARCH_ENABLED unset): "yet", never "try again later". */
+export function findNotYet(): string {
+  return "I can't search shops yet, so I haven't logged that as spending.";
+}
+
 export function findOff(): string {
   return "I can't search shops right now. Try again later.";
 }

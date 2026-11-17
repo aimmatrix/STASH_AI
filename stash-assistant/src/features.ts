@@ -156,6 +156,50 @@ export function searchLimits(env: Env): SearchLimits {
   };
 }
 
+/**
+ * Security run A4 defaults, each set so an ordinary search never meets it:
+ *  - PARALLEL_PER_FIND_MAX: Parallel requests one find may make. 27 = the most the find pipeline makes today
+ *    (search/pipeline.ts FIND_MAX_PARALLEL_REQUESTS; a test keeps the two equal).
+ *  - PARALLEL_PER_LOOKUP_MAX: Parallel requests one grocery lookup may make (it makes one search and one extract).
+ *  - PARALLEL_PER_MINUTE: Parallel requests a minute for the whole service (Parallel's own limit is 600).
+ *  - FINDS_IN_FLIGHT_PER_PERSON: finds one person may have running at once (a find takes up to 40 s).
+ *  - FIND_REFUNDS_PER_PERSON_DAY / LOOKUP_REFUNDS_PER_PERSON_DAY: failed searches given back per person per UTC day; after that a
+ *    failed search stays spent. 6 lookups = one whole basket (prices/lookup.ts BASKET_SEARCH_MAX).
+ *  - PARALLEL_PER_PERSON_DAY: Parallel requests one person's searches may make in a UTC day, never given back (a refund gives the
+ *    search back, not the requests it spent). 150 = five heavy finds (24 requests each) and thirty lookup requests: more than a full
+ *    ordinary day, and less than a third of PARALLEL_DAILY_CEILING, so no one person can use the service's day up.
+ *  - PARALLEL_PER_NEW_PERSON_DAY: the same, for an account in its first 24 hours (search/quota.ts NEW_ACCOUNT_HOURS). 60 = seven
+ *    ordinary finds (about 8 requests each), more than the 5 finds a day anyone has, so a new person never meets it; a batch of
+ *    accounts made to use the service's day up gets far less out of each one.
+ */
+export const SEARCH_GUARD_DEFAULTS = {
+  PARALLEL_PER_FIND_MAX: 27,
+  PARALLEL_PER_LOOKUP_MAX: 2,
+  PARALLEL_PER_MINUTE: 120,
+  FINDS_IN_FLIGHT_PER_PERSON: 2,
+  FIND_REFUNDS_PER_PERSON_DAY: 3,
+  LOOKUP_REFUNDS_PER_PERSON_DAY: 6,
+  PARALLEL_PER_PERSON_DAY: 150,
+  PARALLEL_PER_NEW_PERSON_DAY: 60,
+} as const;
+
+export type SearchGuardName = keyof typeof SEARCH_GUARD_DEFAULTS;
+export type SearchGuardLimits = Record<SearchGuardName, number>;
+
+/**
+ * The security run's search limits, read exactly as searchLimits reads its own: a plain whole number from 0 to SEARCH_LIMIT_MAX
+ * overrides ('0' turns that kind off). FAIL-SAFE: anything else keeps the default; it is never read as "no limit".
+ */
+export function searchGuardLimits(env: Env): SearchGuardLimits {
+  const out = {} as SearchGuardLimits;
+  for (const name of Object.keys(SEARCH_GUARD_DEFAULTS) as SearchGuardName[]) {
+    const raw = env[name]?.trim();
+    const n = raw && /^\d{1,6}$/.test(raw) ? Number(raw) : NaN;
+    out[name] = Number.isSafeInteger(n) && n <= SEARCH_LIMIT_MAX ? n : SEARCH_GUARD_DEFAULTS[name];
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Security run S2.1: only confirmed providers are ever called (PROVIDER_GUARD=1)
 // ---------------------------------------------------------------------------
@@ -190,38 +234,50 @@ export function providerAllowed(env: Env, provider: GuardedProvider): boolean {
 
 /**
  * SECRET_GUARD_ENABLED (security run S2.2): a card number, PIN, password or one-time code typed in chat is replaced in the inbox by a
- * placeholder and answered with one fixed line (brain/secretTurn.ts). Off unless exactly '1'. The masking of such text in every model
- * payload (brain/modelSafe.ts) is always on: it changes only what a model sees.
+ * placeholder and answered with one fixed line (brain/secretTurn.ts). Hardening C23 (rig T5 SEC-1, SEC-3, SEC-4): ON by default; only
+ * exactly '0' turns it off. The masking of such text in every model payload (brain/modelSafe.ts) is always on.
  */
 export function secretGuardOn(env: Env = process.env): boolean {
-  return env.SECRET_GUARD_ENABLED === '1';
+  return env['SECRET_GUARD_ENABLED']?.trim() !== '0';
 }
 
 // ---------------------------------------------------------------------------
-// Hardening A9 (LLM-6): daily model-call limits (brain/modelBudget.ts). Always on: a cost and abuse limit, not a feature.
+// Guardrails stream B: limits on model calls (src/brain/modelQuota.ts). Every model provider (Grok, OpenAI, Claude, Gemini).
 // ---------------------------------------------------------------------------
-
-/** OWNER DECISION 5 (PLAN.md section 7): model calls one person's texts may make in their day, when no valid MODEL_CALLS_PER_DAY is set. */
-export const MODEL_CALLS_PER_DAY_DEFAULT = 150;
-/** Model calls every person's texts together may make in a UTC day, when no valid MODEL_CALLS_DAILY_CEILING is set. OWNER QUESTION. */
-export const MODEL_CALLS_DAILY_CEILING_DEFAULT = 20_000;
-/** The largest either limit takes from the environment; above it the default applies. */
-export const MODEL_CALLS_MAX = 1_000_000;
-
-function readLimit(raw: string | undefined, fallback: number): number {
-  const v = raw?.trim();
-  if (!v || !/^\d{1,7}$/.test(v)) return fallback;
-  const n = Number(v);
-  return n <= MODEL_CALLS_MAX ? n : fallback;
-}
 
 /**
- * MODEL_CALLS_PER_DAY and MODEL_CALLS_DAILY_CEILING: plain whole numbers, 0 to MODEL_CALLS_MAX ('0' means no model calls at all).
- * FAIL-SAFE: anything else (unset, '', '1.5', '-1', 'lots', too large) keeps the default; never read as "no limit".
+ * Defaults, each set above what ordinary use reaches:
+ *  - MODEL_CALLS_PER_PERSON_DAY: model calls one person's texts may cause in a UTC day (chat, the shop reading, the search pipeline's
+ *    page reads). A heavy day is about 345: 50 texts at 3 calls each, 8 finds (5, and 3 given back) at up to 21 calls each, 26 grocery
+ *    lookups at 1 each.
+ *  - MODEL_IMAGES_PER_PERSON_DAY: photos read for one person in a UTC day (one call each; there was no daily photo cap before).
+ *  - MODEL_CALLS_PER_PERSON_MINUTE: one find makes up to 21 calls (one search reading and up to 20 page reads) in about 40 seconds, two
+ *    finds may run at once (42) and a basket prices up to 6 items at once, so 60 leaves room for those and a few texts in the same minute.
+ *  - MODEL_DAILY_CEILING: provider requests for the whole service in a UTC day (people, the scheduler and bank sync together).
  */
-export function modelCallLimits(env: Env = process.env): { perPerson: number; ceiling: number } {
-  return {
-    perPerson: readLimit(env.MODEL_CALLS_PER_DAY, MODEL_CALLS_PER_DAY_DEFAULT),
-    ceiling: readLimit(env.MODEL_CALLS_DAILY_CEILING, MODEL_CALLS_DAILY_CEILING_DEFAULT),
-  };
+export const MODEL_LIMIT_DEFAULTS = {
+  MODEL_CALLS_PER_PERSON_DAY: 400,
+  MODEL_IMAGES_PER_PERSON_DAY: 20,
+  MODEL_CALLS_PER_PERSON_MINUTE: 60,
+  MODEL_DAILY_CEILING: 20_000,
+} as const;
+
+export type ModelLimitName = keyof typeof MODEL_LIMIT_DEFAULTS;
+export type ModelLimits = Record<ModelLimitName, number>;
+
+/** The largest value any model limit takes from the environment; above it the default applies. */
+export const MODEL_LIMIT_MAX = 1_000_000;
+
+/**
+ * The model limits: each env value that is a plain whole number from 0 to MODEL_LIMIT_MAX overrides its default ('0' allows none of
+ * that kind). FAIL-SAFE: anything else (unset, '', '5.5', '-1', '1e3', 'lots', too large) keeps the default; never "no limit".
+ */
+export function modelLimits(env: Env): ModelLimits {
+  const out = {} as ModelLimits;
+  for (const name of Object.keys(MODEL_LIMIT_DEFAULTS) as ModelLimitName[]) {
+    const raw = env[name]?.trim();
+    const n = raw && /^\d{1,7}$/.test(raw) ? Number(raw) : NaN;
+    out[name] = Number.isSafeInteger(n) && n <= MODEL_LIMIT_MAX ? n : MODEL_LIMIT_DEFAULTS[name];
+  }
+  return out;
 }

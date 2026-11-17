@@ -28,6 +28,9 @@ import { splitMeaning } from '../src/brain/guard';
 import { formatMoney, moneyMentions, parseMoney } from '../src/money';
 import * as copy from '../src/copy/messages';
 import * as affordCopy from '../src/copy/afford';
+import { TIMED_OUT } from '../src/copy/interrupt';
+// Hardening C7 (UX-1): a bare "yes" or number after Stash's question has timed out now says so; a plain "no" is still just noted.
+const lateLine = (text: string): string => (text === 'no' ? 'Okay. Text "help" any time to see what I can do.' : TIMED_OUT);
 import type { CurrencyCode, Deps, OutboundMessage } from '../src/types';
 
 const START = '2026-11-09T10:00:00Z'; // a Monday
@@ -1003,7 +1006,7 @@ describe('"1", "2", "yes" and "no" only answer a question that is open and recen
     w.clock.advanceMinutes(OPEN_QUESTION_MS / 60_000 + 1);
     const out = await w.say('1');
     expect(out).toHaveLength(1);
-    expect(out[0].text).toBe('Okay. Text "help" any time to see what I can do.');
+    expect(out[0].text).toBe(TIMED_OUT);
     const after = w.store.require(w.userId);
     expect(after.questions.find((x) => x.id === q.id)?.status).toBe('asked');
     expect(after.rules).toEqual(w.state.rules);
@@ -1025,7 +1028,7 @@ describe('"1", "2", "yes" and "no" only answer a question that is open and recen
     w.clock.advanceMinutes(24 * 60);
     for (const text of ['yes', 'no', '2', '3']) {
       const out = await w.say(text);
-      expect(out.map((m) => m.text), text).toEqual(['Okay. Text "help" any time to see what I can do.']);
+      expect(out.map((m) => m.text), text).toEqual([text === 'yes' ? lateLine(text) : lateLine('no')]); // (once said, it is not a question any more)
     }
     expect(w.store.require(w.userId).questions.some((q) => q.status === 'answered')).toBe(false);
   });
@@ -1048,7 +1051,7 @@ describe('"1", "2", "yes" and "no" only answer a question that is open and recen
     const before = w.state.txns.length;
     for (const text of ['1', '2', 'yes', 'no']) {
       const out = await w.say(text);
-      expect(out.map((m) => m.text), text).toEqual(['Okay. Text "help" any time to see what I can do.']);
+      expect(out.map((m) => m.text), text).toEqual([text === '1' ? lateLine(text) : lateLine('no')]); // (once said, it is not a question any more)
     }
     expect(w.store.require(w.userId).txns).toHaveLength(before);
   });
@@ -1060,7 +1063,7 @@ describe('"1", "2", "yes" and "no" only answer a question that is open and recen
     expect(w.state.flow?.type).toBe('clarify');
     w.clock.advanceMinutes(OPEN_QUESTION_MS / 60_000 + 1);
     const out = await w.say('1');
-    expect(out[0].text).toBe('Okay. Text "help" any time to see what I can do.');
+    expect(out[0].text).toBe(TIMED_OUT);
     expect(w.store.require(w.userId).flow).toBeUndefined();
     expect(w.store.require(w.userId).txns).toHaveLength(before);
   });
@@ -1077,7 +1080,7 @@ describe('"1", "2", "yes" and "no" only answer a question that is open and recen
     await stale.say('save £400 for a holiday by march');
     expect(stale.state.flow).toMatchObject({ type: 'goal', awaiting: 'confirm' });
     stale.clock.advanceMinutes(OPEN_QUESTION_MS / 60_000 + 1);
-    expect((await stale.say('yes'))[0].text).toBe('Okay. Text "help" any time to see what I can do.');
+    expect((await stale.say('yes'))[0].text).toBe(TIMED_OUT);
     expect(stale.store.require(stale.userId).goals).toHaveLength(0);
 
     const fresh = await world();
@@ -1228,7 +1231,7 @@ describe('the shortfall question: bills and goals come to more than the money St
       const s = await signUpSam();
       s.clock.advanceMinutes(OPEN_QUESTION_MS / 60_000 + 1);
       const out = await s.say('1');
-      expect(out[0].text).toBe('Okay. Text "help" any time to see what I can do.');
+      expect(out[0].text).toBe(TIMED_OUT);
       expect(s.state().flow).toBeUndefined();
     } finally {
       spy.mockRestore();

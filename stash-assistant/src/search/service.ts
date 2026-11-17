@@ -4,11 +4,15 @@
 // ceiling is never given back (it has been spent at Parallel).
 //
 //   disabled            SEARCH_ENABLED is not '1', no PARALLEL_API_KEY, no model that can read pages, a 401/402/403 pause
-//                       running, or the service's ceiling reached. No fetch.
+//                       running, or the service's ceiling reached. No fetch. Security run A4: also "not now" (nothing spent)
+//                       while FINDS_IN_FLIGHT_PER_PERSON of the person's finds run, or the service's PARALLEL_PER_MINUTE is used.
 //   unsupported_market  not GB / GBP (with HOME_COUNTRY_ENABLED=1: not one of offers.ts WIDE_MARKETS). No fetch, nothing spent.
-//   rate_limited        the person's own daily count is spent. No fetch.
-//   empty               nothing to search for, or nothing passed the checks.
-//   error               the search failed (the person's count is given back).
+//   rate_limited        the person's own daily count is spent, or (guardrails) their Parallel requests for the day are
+//                       (PARALLEL_PER_PERSON_DAY), or only the service's reserve is left and they have searched today. No fetch.
+//   empty               nothing to search for, nothing passed the checks, or (security run A1) words that read as an
+//                       instruction to the model. No fetch for the last.
+//   error               the search failed (the person's count is given back; security run A4: at most
+//                       FIND_REFUNDS_PER_PERSON_DAY / LOOKUP_REFUNDS_PER_PERSON_DAY times a day once Parallel requests were made).
 //
 // Rule B (run 8, task 16.1): while shareSearchPrices(env) is on (SEARCH_ENABLED=1 and SHARE_SEARCH_PRICES exactly '1'), a grocery
 // lookup first reads the price book's searched rows (a fresh price at that main shop answers with no fetch and nothing spent), and a
@@ -32,15 +36,23 @@ import { isBlockedFind } from './blocked';
 import { FIND_DEADLINE_MS, FIND_OPTIONS_RESPONSE_MS, FIND_PAGE_READ_TIMEOUT_MS, findWords, runShoppingPipeline } from './pipeline';
 import { showableLink } from '../copy/find';
 import {
+    beginFind,
+    burstRoom,
     countingFetch,
     globalLeft,
+    heldForOthers,
+    personDayCap,
+    personRequestsLeft,
+    refundFailedSearch,
     refundPerson,
+    searchGuardLimits,
     searchKey,
     searchLimits,
     searchPaused,
     spendPerson,
     type SearchStore,
 } from './quota';
+import { anyLooksLikeInstruction, looksLikeInstruction } from './queryGuard';
 
 type Env = Record<string, string | undefined>;
 
@@ -109,6 +121,12 @@ function modelReads(llm: LlmClient | null): llm is LlmClient & { structured: Non
     return !!llm && typeof llm.structured === 'function';
 }
 
+/**
+ * Model calls one find may need: one reading of the search results and one per page read. The pipeline reads up to 20 pages in a
+ * heavy find (measured: 4 searches and 20 page reads), so 21.
+ */
+export const FIND_MODEL_CALLS = 21;
+
 /** How a find's cap may be sent (task 15.2): see pipeline.ts SEND_CAP_TO_SEARCH and capsForSearch. */
 export interface FindOptions {
     /** The request's 'suggested' cap is one the person typed in their find sentence ("around £50"). Default false. */
@@ -143,36 +161,59 @@ export async function findOptions(userId: string, raw: ShoppingRequestV1, today:
     if (!isSearchableQuery(request.query)) return none('empty', request);
     // Belt and braces behind the find hook's own refusal (task 15.2): a blocked item is never searched, nothing is spent.
     if (isBlockedFind(request.query)) return none('empty', request);
+    // Security run A1: words that talk to the model instead of naming a product are never searched, nothing is spent.
+    if (looksLikeInstruction(request.query) || anyLooksLikeInstruction(request.mustHaves)) return none('empty', request);
     if (mayReuse()) {
         const kept = deps.earlier?.find?.(userId, request);
         if (kept) return kept;
     }
 
     const limits = searchLimits(deps.env);
-    if (!spendPerson(deps.store, userId, today, 'finds', 1, limits)) return none('rate_limited', request);
-    // After the person's own count, so a person over their cap cannot use this up for everyone.
-    if (globalLeft(deps.store, now(), limits) <= 0) {
-        refundPerson(deps.store, userId, today, 'finds', 1);
-        return none('disabled', request);
-    }
-
-    const counting = countingFetch(deps.fetchImpl ?? globalFetch, deps.store, now, limits, deps.log);
-    let result;
+    const guard = searchGuardLimits(deps.env);
+    // Security run A4, all before the person's count is spent (no await before spendPerson: findTurn relies on it).
+    // '0' turns finds off; another find while FINDS_IN_FLIGHT_PER_PERSON of theirs run, or a full minute for the service, is "not now".
+    if (guard.PARALLEL_PER_FIND_MAX <= 0) return none('disabled', request);
+    // Guardrails: a find the model could not then read (the person's or the service's model limit is nearly reached) is not started,
+    // so no Parallel request is spent on it. FAIL-SAFE: no room = no search; nothing is spent.
+    if (deps.llm.room && !deps.llm.room(FIND_MODEL_CALLS)) return none('disabled', request);
+    const release = beginFind(deps.store, userId, guard.FINDS_IN_FLIGHT_PER_PERSON);
+    if (!release) return none('disabled', request);
     try {
-        result = await runShoppingPipeline(request, {
-            parallelKey: key, llm: deps.llm, fetchImpl: counting.fetch, now,
-            deadlineMs: FIND_DEADLINE_MS, pageReadMs: FIND_PAGE_READ_TIMEOUT_MS, optionsResponseMs: FIND_OPTIONS_RESPONSE_MS,
-            pageMaxAgeSeconds: 600,
-            typedCap: opts.typedCap === true, sendCap: opts.sendCap,
+        if (burstRoom(deps.store, now(), guard.PARALLEL_PER_MINUTE) <= 0) return none('disabled', request);
+        // Guardrails: the person's own Parallel requests for the day are spent, or only the service's reserve is left and they have
+        // already searched today (quota.ts heldForOthers). Nothing is spent; it reads as their searches being used for today.
+        if (personRequestsLeft(deps.store, userId, now(), guard) <= 0 || heldForOthers(deps.store, userId, now(), limits, guard)) return none('rate_limited', request);
+        if (!spendPerson(deps.store, userId, today, 'finds', 1, limits)) return none('rate_limited', request);
+        // After the person's own count, so a person over their cap cannot use this up for everyone.
+        if (globalLeft(deps.store, now(), limits) <= 0) {
+            refundPerson(deps.store, userId, today, 'finds', 1);
+            return none('disabled', request);
+        }
+
+        const counting = countingFetch(deps.fetchImpl ?? globalFetch, deps.store, now, limits, deps.log, {
+            maxRequests: guard.PARALLEL_PER_FIND_MAX, perMinute: guard.PARALLEL_PER_MINUTE,
+            person: { userId, perDay: personDayCap(deps.store, userId, now(), guard) },
         });
-    } catch (e) {
-        refundPerson(deps.store, userId, today, 'finds', 1);
-        throw e;
+        let result;
+        try {
+            result = await runShoppingPipeline(request, {
+                parallelKey: key, llm: deps.llm, fetchImpl: counting.fetch, now,
+                deadlineMs: FIND_DEADLINE_MS, pageReadMs: FIND_PAGE_READ_TIMEOUT_MS, optionsResponseMs: FIND_OPTIONS_RESPONSE_MS,
+                pageMaxAgeSeconds: 600,
+                typedCap: opts.typedCap === true, sendCap: opts.sendCap,
+            });
+        } catch (e) {
+            refundFailedSearch(deps.store, userId, today, 'finds', counting.made, now(), guard);
+            throw e;
+        }
+        // A provider failure is ours, not a search the person used up: given back, at most FIND_REFUNDS_PER_PERSON_DAY times a day
+        // once it has made Parallel requests (security run A4: a search that always fails must not spend the service's without end).
+        if (result.status === 'error') refundFailedSearch(deps.store, userId, today, 'finds', counting.made, now(), guard);
+        if (memory && reuse && (result.status === 'ok' || result.status === 'partial')) keepFind(memory, reuse, result, now());
+        return { status: result.status, offers: result.offers, unconfirmedDelivery: result.unconfirmedDelivery, request };
+    } finally {
+        release();
     }
-    // A provider failure is ours, not a search the person used up.
-    if (result.status === 'error') refundPerson(deps.store, userId, today, 'finds', 1);
-    if (memory && reuse && (result.status === 'ok' || result.status === 'partial')) keepFind(memory, reuse, result, now());
-    return { status: result.status, offers: result.offers, unconfirmedDelivery: result.unconfirmedDelivery, request };
 }
 
 // ---- finds answered from memory (run 8, task 16.2) ------------------------------------------------------------------------------
@@ -373,19 +414,31 @@ export async function lookupGroceryPrice(userId: string, input: GroceryPriceInpu
     // Task 15.2 (owner question 130): alcohol, a vape, tobacco or anything else Stash never searches. The basket line is kept and
     // shown ("No price yet"); nothing is spent and nothing is fetched.
     if (isBlockedFind(input.item)) return none('empty');
+    // Security run A1: words that talk to the model instead of naming an item are never searched, nothing is spent.
+    if (looksLikeInstruction(input.item)) return none('empty');
     if (mayReuse()) {
         const kept = deps.earlier?.grocery?.(userId, input);
         if (kept) return kept;
     }
 
     const limits = searchLimits(deps.env);
+    const guard = searchGuardLimits(deps.env);
+    // Security run A4: '0' turns lookups off, and a full minute for the service is "not now"; nothing is spent either way.
+    if (guard.PARALLEL_PER_LOOKUP_MAX <= 0 || burstRoom(deps.store, now(), guard.PARALLEL_PER_MINUTE) <= 0) return none('disabled');
+    // Guardrails: as in findOptions; one lookup needs one model call.
+    if (deps.llm.room && !deps.llm.room(1)) return none('disabled');
+    // Guardrails: as in findOptions (the person's own requests for the day, and the service's reserve).
+    if (personRequestsLeft(deps.store, userId, now(), guard) <= 0 || heldForOthers(deps.store, userId, now(), limits, guard)) return none('rate_limited');
     if (!spendPerson(deps.store, userId, input.today, 'priceLookups', 1, limits)) return none('rate_limited');
     if (globalLeft(deps.store, now(), limits) <= 0) {
         refundPerson(deps.store, userId, input.today, 'priceLookups', 1);
         return none('disabled');
     }
 
-    const counting = countingFetch(deps.fetchImpl ?? globalFetch, deps.store, now, limits, deps.log);
+    const counting = countingFetch(deps.fetchImpl ?? globalFetch, deps.store, now, limits, deps.log, {
+        maxRequests: guard.PARALLEL_PER_LOOKUP_MAX, perMinute: guard.PARALLEL_PER_MINUTE,
+        person: { userId, perDay: personDayCap(deps.store, userId, now(), guard) },
+    });
     try {
         const found = await groceryLookup(input, { parallelKey: key, llm: deps.llm, fetchImpl: counting.fetch, now });
         if (!found) return none('empty');
@@ -406,7 +459,8 @@ export async function lookupGroceryPrice(userId: string, input: GroceryPriceInpu
         }
         return { status: 'ok', evidence: found.evidence };
     } catch (e) {
-        refundPerson(deps.store, userId, input.today, 'priceLookups', 1);
+        // Given back at most LOOKUP_REFUNDS_PER_PERSON_DAY times a day once it has made Parallel requests (security run A4).
+        refundFailedSearch(deps.store, userId, input.today, 'priceLookups', counting.made, now(), guard);
         if (e instanceof GroceryLookupFailed) return none('error');
         throw e;
     }
