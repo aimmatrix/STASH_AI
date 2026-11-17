@@ -2506,18 +2506,30 @@ async function goalCancelTurn(c: Ctx, raw: string): Promise<boolean> {
   if (!ask) return false;
   const { state } = c;
   const draft = state.flow?.type === 'goal' ? state.flow : undefined;
+  const draftName = draft ? (draft.draft.name ?? draft.proposal?.name) : undefined;
   const open = state.goals.filter((g) => g.status === 'active' || g.status === 'paused' || g.status === 'pending_confirm');
   const named = ask.name ? open.filter((g) => nameMatches(g, ask.name!)) : open;
-  const draftNamed = !!draft && (!ask.name || (!!draft.draft.name && nameMatches({ name: draft.draft.name } as Goal, ask.name)));
-  if (draft && draftNamed && (ask.name ? named.length === 0 : true)) return cancelGoalFlow(c);
+  const draftNamed = !!draft && (!ask.name || (!!draftName && nameMatches({ name: draftName } as Goal, ask.name)));
+  // Hardening round 4 (rig R3-T1 GOAL-12): "delete my goal" with a running Holiday goal AND a Holiday goal being set up dropped only the
+  // draft, said "I've dropped Holiday", and the running goal stayed. A running goal named (or, with no name, the one running) is the one
+  // meant; the draft alone is dropped only when no running goal fits.
+  if (draft && draftNamed && (open.length === 0 || (ask.name !== undefined && named.length === 0))) return cancelGoalFlow(c);
   if (open.length === 0) { await say(c, 'reply', goalCancelCopy.NO_GOALS); return true; }
   if (ask.name && named.length === 0) { await say(c, 'reply', goalCancelCopy.noSuchGoal(open.map((g) => g.name))); return true; }
+  // No name, a running goal and a draft of another name: which one is not known, so nothing changes.
+  const sameAsDraft = !!draftName && named.some((g) => nameMatches(g, draftName));
+  if (!ask.name && draft && draftName && !sameAsDraft) { await say(c, 'reply', goalCancelCopy.whichGoal([...named.map((g) => g.name), draftName])); return true; }
   if (named.length > 1) { await say(c, 'reply', goalCancelCopy.whichGoal(named.map((g) => g.name))); return true; }
   const goal = named[0];
   state.goals = state.goals.filter((g) => g.id !== goal.id);
   remember(c, { kind: 'goal_cancel', goal: { ...goal } });
+  // The draft named with it (or one of the same name, with no name said) goes too, and the reply says so: the reply only claims what
+  // is really gone.
+  const dropDraft = !!draft && state.flow === draft && draftNamed && (!!ask.name || sameAsDraft || !draftName);
+  if (dropDraft) state.flow = undefined;
   const change = recomputePlan(state, c.now);
-  await say(c, 'goal_update', copy.goalUpdate({ kind: 'cancelled', goal, budgetNow: change.snapshot.plan.budget }));
+  const text = copy.goalUpdate({ kind: 'cancelled', goal, budgetNow: change.snapshot.plan.budget });
+  await say(c, 'goal_update', dropDraft ? `${text} ${goalCancelCopy.DRAFT_TOO}` : text);
   // Hardening C12 / live 8.2: another goal was being set up. Its proposal was worked out with the cancelled goal still taking its share,
   // so it is worked out again from the week as it is now ("Your week goes from £1,224…" was stale live) and offered again.
   if (draft && state.flow === draft && !c.parked) {
@@ -2599,7 +2611,11 @@ const linkingGoal = (c: Ctx): boolean => c.state.onboarding?.step === 'goal_flow
 async function cancelGoalFlow(c: Ctx): Promise<boolean> {
   const name = c.state.flow?.type === 'goal' ? c.state.flow.draft.name : undefined;
   c.state.flow = undefined;
-  if (!linkingGoal(c)) await say(c, 'goal_update', copy.goalUpdate({ kind: 'cancelled', ...(name ? { goal: { name } as Goal } : {}) }));
+  if (linkingGoal(c)) return true;
+  // Hardening round 4 (rig R3-T1 GOAL-12): a draft with the name of a running goal is never reported as that goal dropped.
+  const running = name ? c.state.goals.find((g) => (g.status === 'active' || g.status === 'paused') && g.name.toLowerCase() === name.toLowerCase()) : undefined;
+  if (running) await say(c, 'goal_update', goalCancelCopy.draftDropped(running.name));
+  else await say(c, 'goal_update', copy.goalUpdate({ kind: 'cancelled', ...(name ? { goal: { name } as Goal } : {}) }));
   return true;
 }
 
