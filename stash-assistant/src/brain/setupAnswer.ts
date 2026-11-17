@@ -61,6 +61,9 @@ function takesAmount(q: Question, amountAsked: boolean, t: string): boolean {
  * nothing that makes it something of its own (a spend, a split, a request, a command, a question, another figure). `amountAsked`: the
  * question's "How much a week should I plan on?" was asked.
  */
+/** "no i meant …", "i meant …", "no, this month", "actually the other one": a correction of Stash's last answer (never "no thanks"). */
+const CORRECTS_LAST = /^(?:(?:no|nah|nope)[, ]+(?:i (?:meant|mean|was asking|asked)|not that|this month|last month|this week|last week|today|the other)|i (?:meant|mean)\b|what i meant\b|actually (?:i meant|the other|this|last))/;
+
 export function plainSetupAnswer(raw: string, q: Question, o: { amountAsked?: boolean } = {}): boolean {
   const t = normaliseText(String(raw ?? '')).replace(/[.!]+$/, '').trim();
   if (!t) return false;
@@ -68,6 +71,9 @@ export function plainSetupAnswer(raw: string, q: Question, o: { amountAsked?: bo
   // (A number the question does not list, "7", is still a reply to it: it is asked again in simpler words, never guessed.)
   if (opt) return true;
   if (SKIP.test(t)) return true;
+  // Conversation push (17 Nov 2026, tester D: "no i meant the italy holiday goal" got "Sorry, I'll ask that another way…"): a correction
+  // of Stash's last answer, or a question of their own, is never a set-up answer; it is answered as itself.
+  if (CORRECTS_LAST.test(t) || (/^(?:what|whats|what's|when|where|which|who|why|how|am|is|are|do|does|did|can|could|should)\b/.test(t) && t.split(' ').length >= 3)) return false;
   // A yes or no, said as one ("yes", "yeah go on then", "no thanks"): never one that carries a figure, a spend, a split or a question.
   if (yesNoOf(t) !== null && t.split(' ').length <= 4 && !/\d|\?|\bsplit|\b(?:spent|bought|paid)\b/.test(t)) return true;
   // An amount: one the question takes, or the question's own figure said back ("£650" to "What's the £650 to R JONES…?", asked again).

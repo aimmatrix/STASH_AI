@@ -106,12 +106,15 @@ import { helpWithNotMe } from '../lock/notMe';
 import { privateQuestion } from '../copy/security';
 import { asParagraphs, billsMonthReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
-import { accountsReply } from './balanceTurn';
+import { accountsAsk, accountsReply } from './balanceTurn';
+import { correctionShape, followUpShape, plainForCode, questionShape, rulesOwnQuestion } from './askRead';
+import { accountCompareReply, codeAnswer, gotLead } from './askAnswers';
+import * as askCopy from '../copy/ask';
 import { sandboxTransfersTurn } from './sandboxTransfers';
 import { describeOwe, oweTurn, undoOwe } from './oweTurn';
 import { largePaymentTurn } from './largePaymentTurn';
 import { isLastTurn, turnMark } from './lastThing';
-import { budgetRemoveReply, planAutoTurn, planFlowTurn, planOfferDue, planOfferFlowTurn, planSuggestFlowTurn, planSuggestTurn, planTurn, undoCategoryPlan, withPlanOffer } from './planTurn';
+import { budgetRemoveReply, planAutoTurn, planFlowTurn, planOfferDue, planOfferFlowTurn, planSuggestFlowTurn, planSuggestTurn, planTurn, readPlanSentence, undoCategoryPlan, withPlanOffer } from './planTurn';
 import * as planCopy from '../copy/plan';
 import * as modelRead from '../copy/modelRead';
 import { adviceReason, guardReply, unsafeReason } from './guard';
@@ -214,6 +217,17 @@ interface Ctx {
   locked?: ReplyLock;
   /** Security S6.3 (SCAM_GUARD_ENABLED=1): the warning line, added by say() to the first message of this turn it fits on (never its own message). */
   scam?: string;
+  /**
+   * Conversation push (17 Nov 2026): the model's first read of this question (questionTurn): a catalogue sentence ran, the open answer was
+   * asked for, or it is not a money question. Dispatch then never asks the classifier again for a 'command' or 'facts' read.
+   */
+  questionRead?: 'command' | 'facts' | 'other';
+  /** Conversation push: this text is a follow-up or a correction: a first message word for word the same as Stash's last one is not sent. */
+  noRepeat?: boolean;
+  /** Conversation push: the open answer was already tried for this text this turn (never asked twice for one text). */
+  openTried?: string;
+  /** Conversation push: questionTurn's read of this text (null: the model gave nothing): dispatch uses it instead of classifying again. */
+  classified?: IntentResult | null;
 }
 
 /** Run 8 task 18.1: the answers that state Stash's figures from the bank (the day, the week, the bills, how it was worked out). */
@@ -618,6 +632,9 @@ async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOption
     text = lock === 'question' ? revealLine(c.deps, c.state, text, privateQuestion) : revealLine(c.deps, c.state, text);
     kind = lock === 'question' ? 'question' : 'reply';
   }
+  // Conversation push (tester D: "no, this month" got the same weekly answer again): to a follow-up or a correction, the turn's first
+  // message is never Stash's last message again word for word; it says plainly there is nothing more to add.
+  if (c.noRepeat && c.sent.length === 0 && kind === 'reply' && sameAsLastSent(c.state, text)) text = askCopy.NOTHING_MORE;
   // Run 8, question 128: the photo line rides on the first message of the turn (never a message of its own beside a reply).
   const note = c.photoNote;
   if (note) c.photoNote = undefined;
@@ -968,7 +985,8 @@ async function route(c: Ctx, raw: string): Promise<void> {
         // the question is offered again in one line. (Offered again only when the question would have taken the text before: its own
         // free-text flow, or the rules read it as an answer. A plain request of its own, which never was taken, gets its one reply.)
         if (newer || !plainSetupAnswer(raw, ask.q, { amountAsked: ask.amountAsked === true })) {
-          return routeParked(c, raw, item, { q: ask.q, reask: !newer && (!!ft || rr.intent.type === 'answer') && !parseCorrection(raw, snap.today) });
+          // (Conversation push: a correction, "no i meant the italy holiday goal", is answered as itself, the set-up question not re-asked.)
+          return routeParked(c, raw, item, { q: ask.q, reask: !newer && (!!ft || rr.intent.type === 'answer') && !parseCorrection(raw, snap.today) && !correctionShape(raw) });
         }
       } else if (ask && ask.kind !== 'goal') {
         // A yes-or-no flow (a receipt, a split read-back, a plan, an undo, an owe question). A bare reply to a newer question waits for
@@ -1199,6 +1217,19 @@ async function route(c: Ctx, raw: string): Promise<void> {
   if (state.flow?.type === 'receipt_log' && (await topicBesideFlow(c, raw, rr, snap))) return;
   // 4. An active flow gets first go.
   if (state.flow && (await handleFlow(c, raw, rr, snap))) return;
+
+  // 4-ask. Conversation push (17 Nov 2026, tester D: "it repeatedly answered questions with the wrong period or lost the subject of a
+  //     follow-up"). A question the rules do not own EXACTLY is read by the model first (questionTurn: a catalogue sentence, or the
+  //     guarded open answer); then the code answers for what a question names (askedAnswerTurn: a kind in a period, one goal, today's
+  //     total, what is left, the bills before payday), which are also what the model's sentences run and the answer with no model.
+  //     After every step that changes something or answers an open question, before the fixed replies that read by keyword.
+  //     A plain question a code answer reads in full (askRead.ts plainForCode: one period, nothing compared or judged, no follow-up) is
+  //     the rules' own: answered by code with no model call. A follow-up, a correction or anything looser is read by the model first.
+  if ((followUpShape(raw) && normaliseText(raw).split(' ').length >= 2) || correctionShape(raw)) c.noRepeat = true;
+  const plainAsk = !c.images && plainForCode(raw);
+  if (plainAsk && (await askedAnswerTurn(c, raw, snap))) return;
+  if (!c.images && (await questionTurn(c, raw, rr, snap, !!waiting || !!open))) return;
+  if (!c.images && !plainAsk && (await askedAnswerTurn(c, raw, snap))) return;
 
   // 4-balance. BALANCE_ENABLED=1 only: "what's my balance", "how much is in my account", a bare "balance" get each linked account's
   //     balance as the bank last gave it (bank/balances.ts), from stored figures, no model. A sentence with a figure ("my balance is
@@ -1533,7 +1564,9 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
   // Conversation memory: "It costs £1000" answering Stash's "What's the plan cost-wise?" about the person's own question is the price
   // of THAT thing: it gets an afford answer, not the stand-alone "haven't counted" line. Nothing is logged either way. Only when the
   // rules did not read it as money in, money owed, or a spend with a doing word (a regular cost is allowed: "£40 a month").
-  if (c.askedBack) {
+  // (Conversation push, own eval: "put £20 into holiday" after a model reply ending "Keep both goals running?" was read as a price and
+  // answered "Spending £20 fits". A top-up the rules read surely, naming a goal of theirs, is that top-up as before, never a price.)
+  if (c.askedBack && !(first.intent.type === 'goal_add_money' && first.confidence >= RULES_SURE && !!first.intent.goalName)) {
     const kind = first.notSpend?.kind;
     const rulesAllow = !kind || kind === 'answer' || kind === 'plan' || kind === 'regular';
     // Open item B1: "£20 lunch" is the person's lunch, never the price of the thing asked about (topicHandsOff's own rule).
@@ -1645,7 +1678,8 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
       const ctx = buildChatContext(state, snap, [], amountOf(raw) !== null ? 'log' : 'classify');
       // Owner phone test, 17 Nov 2026: the names of their banks and accounts (no figure), so "my Chase" can be read; never in private mode.
       if (!ctx.ai?.privateMode) ctx.ai = { ...(ctx.ai ?? {}), accountNames: accountNamesOf(state) };
-      const result = await deps.llm.classify(userTextForModel(raw, ctx), ctx);
+      // (Conversation push: a question questionTurn already had read is not sent to the model again; its read is used here.)
+      const result = c.classified !== undefined ? c.classified : await deps.llm.classify(userTextForModel(raw, ctx), ctx);
       // Owner phone test, 17 Nov 2026 (brain/commands.ts): "they meant this" from Stash's own catalogue, run through the rules once.
       // Review fix (17 Nov 2026, findings 4 and 5): only a 'show' command runs on the model's word, and only for a text that carries
       // nothing else (no amount, no request the rules read, no second request); anything else is at most offered ("Did you mean…?").
@@ -1811,6 +1845,95 @@ const SHOP_NOT_GOAL = /\b(?:present|gift|ideas?|show me|find|looking for|recomme
 const SPENT_WORD = /\b(?:spent|paid|bought|cost|costs|was|were|on (?:lunch|dinner|breakfast|coffee))\b/i;
 const OPEN_STATUS = new Set(['spend_today', 'week_status', 'upcoming_bills', 'explain', 'help', 'smalltalk', 'goals_list']);
 
+/** Intents that change something or answer something open: a text the rules read as one of these is never read by questionTurn. */
+const QUESTION_HANDS_OFF = new Set<Intent['type']>(['log_spend', 'goal_add_money', 'set_goal', 'answer', 'confirm', 'decline', 'pause', 'resume',
+  'daily_on', 'daily_off', 'split_new', 'split_paid', 'split_cancel', 'find', 'basket_items', 'plan_build', 'style_pref']);
+
+/**
+ * Conversation push (17 Nov 2026, tester D, 3.2 out of 5). THE RULE for when the model reads a question first:
+ *   - with a model (none for a text the prompt-attack screen flagged; the per-person limits apply as to every call), a text that asks
+ *     something or leans on the last turns (askRead.ts questionShape / followUpShape / correctionShape),
+ *   - that the rules do NOT own exactly (askRead.ts rulesOwnQuestion: one of the canonical phrasings of the fixed reply they would give,
+ *     with nothing left over),
+ *   - and that changes nothing: no figure typed, no spend, goal, split, answer to an open question or style change read by the rules,
+ *     no bank details, no split talk, no advice ask or fixed refusal, no move of money, no "can I afford", no subject being talked over,
+ * is read by the model (QUESTION_PROMPT): a catalogue 'show' sentence runs once through the rules (runCommand), or the guarded open
+ * answer writes it from the engine's facts. Nothing usable (no model, over quota, down, "other", a sentence the catalogue refuses and no
+ * open answer): false, and the rules' own reading answers as before. One model call to read it; an open answer adds one (two with a
+ * guard retry).
+ */
+async function questionTurn(c: Ctx, raw: string, rr: Rules, snap: Snapshot, waiting: boolean): Promise<boolean> {
+  const { deps, state } = c;
+  if (c.rewritten || !deps.llm || c.askedBack || c.screened) return false;
+  const correction = correctionShape(raw);
+  if (!questionShape(raw) && !followUpShape(raw) && !correction) return false;
+  if (/\d/.test(raw) || hasBankDetails(raw) || isSplitTalk(raw) || isAdviceAsk(raw) || deflection(raw) !== null || offMoney(raw) !== null) return false;
+  if (rr.notSpend || rr.unsure) return false;
+  // (A bare "no" or "yes" with nothing open is the rules' to read; "no, this month" with nothing open is a correction.)
+  if (QUESTION_HANDS_OFF.has(rr.intent.type) && rr.confidence >= ACT_ABOVE && !(correction && !waiting && !state.flow && (rr.intent.type === 'decline' || rr.intent.type === 'confirm'))) return false;
+  if (state.flow) return false;
+  const topic = detectTopic(raw);
+  if (topic && topic.kind !== 'open') return false;
+  if (openChatOn() && transferReply(raw, state, snap)) return false;
+  if (readStylePref(raw, styleOf(state)) !== null || recapAsked(raw) || goalCancelAsked(raw)) return false;
+  if (topicOn() && !topicHandsOff(raw, state.topic, snap.today, costJustAsked(c))
+    && (readOpening(raw, snap.today) || (state.topic && (topicLive(state.topic, c.now) || pointsAt(raw, state.topic, false))))) return false;
+  const handler = accountsAsk(raw) ? 'accounts' : readPlanSentence(raw)?.kind === 'status' ? 'plan' : undefined;
+  if (rulesOwnQuestion(raw, rr.confidence >= RULES_SURE ? rr.intent.type : 'unknown', handler ? { handler } : {})) return false;
+
+  const ctx = buildChatContext(state, snap, [], 'question');
+  if (!ctx.ai?.privateMode) ctx.ai = { ...(ctx.ai ?? {}), accountNames: accountNamesOf(state) };
+  const read = await deps.llm.classify(userTextForModel(raw, ctx), ctx);
+  // (Whatever the read, dispatch never asks the model to classify this text again: it reuses this read, c.classified.)
+  c.classified = read;
+  if (!read) return false;
+  if (read.command) {
+    c.questionRead = 'command';
+    const sentence = checkCommand(read.command, raw, state);
+    // (An 'offer' command, a change, is never run from here: dispatch offers it in "Did you mean…?" exactly as before.)
+    if (sentence && commandRun(sentence) === 'offer') return false;
+    if (sentence && read.confidence >= COMMAND_MAYBE && (await runCommand(c, sentence))) return true;
+    // (A sentence the catalogue refused, or that no fixed handler took: the open answer, when there is one.)
+    return openTurn(c, raw, snap);
+  }
+  if (read.facts) { c.questionRead = 'facts'; return openTurn(c, raw, snap); }
+  c.questionRead = 'other';
+  return false;
+}
+
+/** "cancel my holiday goal" and the like: goalCancelTurn's, read before this step; never a question here. */
+function goalCancelAsked(raw: string): boolean {
+  return parseGoalCancel(raw) !== null;
+}
+
+/**
+ * Conversation push: the code answers for what a question names (brain/askAnswers.ts), each leading with exactly what was asked. The
+ * catalogue's new sentences land here, and so does a question no model read. Reads only; false when none fits.
+ */
+async function askedAnswerTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
+  const { state } = c;
+  if (state.flow || hasBankDetails(raw)) return false;
+  const withModel = !!c.deps.llm && !c.screened;
+  // (The bank is read again on demand, currentSnapshot, only once a code answer fits: never for a text this step does not answer.)
+  if (codeAnswer(raw, state, snap, c.now, withModel)) {
+    const now = await currentSnapshot(c, snap);
+    const code = codeAnswer(raw, state, now, c.now, withModel);
+    if (code) { await say(c, 'reply', code); return true; }
+  }
+  const compared = accountCompareReply(raw, state);
+  if (compared) { await sayLocked(c, 'balance', 'reply', compared); return true; } // (security S4.4: balances are a locked topic)
+  const got = gotLead(raw, snap) ? gotLead(raw, await currentSnapshot(c, snap)) : null;
+  if (got) {
+    // (With balances on, what is in the accounts follows, as the accounts reply gives it: a locked topic, security S4.4.)
+    const bal = accountsReply(state, 'show my accounts', { now: c.now });
+    if (!bal || privateModeOn(state)) { await say(c, 'reply', bal ? `${got}\n\n${bal.join('\n\n')}` : got); return true; }
+    await say(c, 'reply', got);
+    for (const bubble of bal) await sayLocked(c, 'balance', 'reply', bubble);
+    return true;
+  }
+  return false;
+}
+
 /** OPEN_CHAT_ENABLED with a model: a shopping request in any wording goes to the ordinary find; anything else gets a guarded answer. */
 async function openTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
   if (!openChatOn() || !c.deps.llm || hasBankDetails(raw) || isSplitTalk(raw)) return false;
@@ -1843,7 +1966,9 @@ function scrubOwn(raw: string): string {
 async function openAnswer(c: Ctx, raw: string, snap: Snapshot, o: { redo?: boolean } = {}): Promise<boolean> {
   const { deps, state } = c;
   if (!openChatOn() || !deps.llm || hasBankDetails(raw) || isSplitTalk(raw)) return false;
-  const facts = moneyFacts(state, snap);
+  // (Conversation push: the fact groups added for questions go only when the question, or the last turn it leans on, needs them.)
+  const lastStash = [...state.outbox].reverse().find((m) => m.kind !== 'system')?.text ?? '';
+  const facts = moneyFacts(state, snap, { ask: `${raw}\n${lastStash}` });
   // Quality push: `redo` (styleTurn: "more detail" / "keep it short" after this question) gives a MODEL answer again at the new length.
   // An answer made by code below is the same at every length, so it is not sent twice: nothing is said (false).
   const fixed = cheapestReply(raw, facts) ?? billsMonthReply(raw, facts, snap.today);
@@ -1863,6 +1988,9 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot, o: { redo?: boole
     await sayBubbles(c, recap);
     return true;
   }
+  // Conversation push: the model is asked for one text's open answer once per turn (questionTurn may already have asked and been refused).
+  if (c.openTried === raw && !o.redo) return false;
+  c.openTried = raw;
   const ctx = buildChatContext(state, snap, facts.figures, 'open');
   ctx.allowedDates = [...new Set([...(ctx.allowedDates ?? []), ...facts.dates])];
   // Follow-ups ("which of those is cheapest?", "and last month?"): the figures Stash itself said in its last few messages may be said
@@ -1884,7 +2012,20 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot, o: { redo?: boole
     const reply = await deps.llm.reply(ask, ctx);
     if (reply === null) return false;
     const verdict = guardReply(reply, ctx);
-    if (verdict.ok) { modelLock(c, ctx); await sayBubbles(c, withNoteLine(asParagraphs(verdict.text), noteLineFor(state, raw, c.now))); return true; }
+    // Conversation push (tester D: "can u explain that a bit more" got the same answer again): a reply word for word the same as Stash's
+    // last message is never sent. Asked once more with that reason; the same again, the plain "nothing more to add" line.
+    // (A re-answer at a new length that comes out the same is simply not sent again: the style line says what changed. A fresh question
+    // whose answer came out as the last message falls back to the rules' reply; only a follow-up gets the plain "nothing more" line.)
+    if (verdict.ok && sameAsLastSent(state, verdict.text)) {
+      if (o.redo) return false;
+      if (attempt === 0) { reason = 'it repeated your last message word for word: say something new about it, or say plainly there is nothing more to add'; continue; }
+      if (!c.noRepeat) return false;
+      await say(c, 'reply', askCopy.NOTHING_MORE);
+      return true;
+    }
+    // (Asked to explain or say more, a model often restates its last message before the new part: only the new part is sent.)
+    const fresh = verdict.ok ? afterRestated(state, verdict.text) : null;
+    if (verdict.ok) { modelLock(c, ctx); await sayBubbles(c, withNoteLine(asParagraphs(fresh ?? verdict.text), noteLineFor(state, raw, c.now))); return true; }
     reason = verdict.reason;
     const at = nowIso(c);
     state.guardLog.push({ at, reply, reason: verdict.reason });
@@ -1897,6 +2038,34 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot, o: { redo?: boole
     if (unsafeReason(verdict.reason) && !adviceReason(verdict.reason) && moneyish(raw)) return false;
     if (unsafeReason(verdict.reason)) { await say(c, 'reply', adviceReason(verdict.reason) ? copy.cantAdvise() : MONEY_ONLY); return true; }
   }
+  return false;
+}
+
+/**
+ * Conversation push: a reply that opens with Stash's last message, word for word, then adds more: the part after it (null when it does
+ * not open so, or too little is left to stand alone).
+ */
+function afterRestated(state: UserState, text: string): string | null {
+  const last = [...state.outbox].reverse().find((m) => m.kind !== 'system' && m.kind !== 'question');
+  if (!last || last.text.length < 40) return null;
+  const flat = (x: string) => x.replace(/[*_]/g, '').replace(/\s+/g, ' ').trim();
+  const a = flat(text); const b = flat(last.text);
+  if (!a.toLowerCase().startsWith(b.toLowerCase())) return null;
+  // (Cut where the restated part ends in the reply as written: after the paragraph that closes it.)
+  const paras = text.split(/\n\s*\n/);
+  let k = 0; let acc = '';
+  while (k < paras.length && flat(acc).length < b.length) { acc = acc ? `${acc}\n\n${paras[k]}` : paras[k]; k++; }
+  const rest = paras.slice(k).join('\n\n').trim();
+  return flat(acc).toLowerCase() === b.toLowerCase() && rest.length >= 40 ? rest : null;
+}
+
+/** Conversation push: the same words (spacing, case and *bold* aside) as Stash's last message to them. */
+function sameAsLastSent(state: UserState, text: string): boolean {
+  const said = state.outbox.filter((m) => m.kind !== 'system').slice(-3).map((m) => m.text);
+  const flat = (x: string) => x.replace(/[*_]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const mine = flat(text);
+  // (The last message, or the last two or three together: a reply sent as several bubbles.)
+  for (let k = 1; k <= said.length; k++) if (flat(said.slice(-k).join('\n\n')) === mine) return true;
   return false;
 }
 
@@ -2035,12 +2204,21 @@ async function applyStyleRead(c: Ctx, read: NonNullable<StyleRead>, raw: string,
   const before = detailOf(c.state);
   applyStyleChange(c.state, read.change, c.now);
   const after = detailOf(c.state);
+  // Conversation push (tester D: "can u explain that a bit more" repeated the answer): an ask to EXPLAIN the last answer keeps the
+  // standing "more detail" (builder M) and gets an explanation of that answer from the model with the thread, never the same answer again.
+  if (read.change.redo && !o.noRedo && after === 'detailed' && EXPLAIN_LAST.test(normaliseText(raw)) && c.deps.llm && openChatOn() && (await openAnswer(c, raw, snap))) {
+    if (after !== before) await say(c, 'reply', styleCopy.styleKept(after));
+    return;
+  }
   if (read.change.redo && !o.noRedo && after !== 'normal' && (await redoLastAnswer(c, raw, snap))) {
     if (after !== before) await say(c, 'reply', styleCopy.styleKept(after));
     return;
   }
   return say(c, 'reply', styleCopy.styleSaved(read.change));
 }
+
+/** "explain that a bit more", "what do you mean", "elaborate", "break that down": about Stash's last answer. */
+const EXPLAIN_LAST = /\b(?:explain|what do you mean|what does (?:that|it) mean|elaborate|break (?:it|that) down|more about (?:that|it)|say more|expand on)\b/;
 
 /** A re-answer is only for a question asked this recently, and answered by Stash since. */
 const REDO_WINDOW_MS = 2 * 60 * 60 * 1000;
@@ -2067,8 +2245,16 @@ async function redoLastAnswer(c: Ctx, raw: string, snap: Snapshot): Promise<bool
   if (!prev || !prev.text.trim() || c.now.getTime() - Date.parse(prev.at) > REDO_WINDOW_MS) return false;
   if (!state.outbox.some((m) => m.at >= prev.at)) return false;
   if (readStylePref(prev.text) !== null || hasBankDetails(prev.text)) return false;
-  const rr = parseRules(prev.text, { today: snap.today });
   const after = detailOf(state);
+  // Conversation push: an answer made by code (brain/askAnswers.ts) is short as its first paragraph; at more detail it is already whole.
+  const code = codeAnswer(prev.text, state, snap, c.now, true);
+  if (code) {
+    const short = code.split(/\n\s*\n/)[0];
+    if (after !== 'short' || short === code) return false;
+    await say(c, 'reply', short);
+    return true;
+  }
+  const rr = parseRules(prev.text, { today: snap.today });
   const redoable = REDO_INTENTS[after === 'short' ? 'short' : 'detailed'];
   const fixed = rr.confidence >= RULES_SURE && redoable.has(rr.intent.type);
   // A list asked just before "keep it short": nothing to give again (see REDO_INTENTS).

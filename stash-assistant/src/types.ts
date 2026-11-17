@@ -581,6 +581,10 @@ export interface IntentResult {
    * runs it through the rules once; it is never acted on by itself.
    */
   command?: string;
+  /** Conversation push (17 Nov 2026, the question read only): no catalogue sentence answers it exactly; the guarded open answer does. */
+  facts?: true;
+  /** Conversation push (the question read only): not a question about their money; the text goes on as before. */
+  other?: true;
 }
 
 export interface Clock { now(): Date; set(iso: IsoTime): void; advanceMinutes(n: number): void }

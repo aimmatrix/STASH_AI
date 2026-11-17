@@ -154,7 +154,90 @@ export function isOwnMove(t: Txn): boolean {
   return t.amount < 0 && (t.type === 'faster_payment' || t.type === 'bacs' || t.type === 'standing_order') && saysOwnMove(`${t.description ?? ''} ${t.counterparty ?? ''}`);
 }
 
-export function moneyFacts(state: UserState, snap: Snapshot): MoneyFacts {
+/**
+ * Conversation push (17 Nov 2026, tester D): money out that counts as spending between two days (both included), by category, the way
+ * moneyFacts counts it (a bill under Housing for rent, else its own category or Bills). Shared with brain/askAnswers.ts so a code answer
+ * and the model's facts give the same figure for the same period. Reads only.
+ */
+export function spendingBetween(state: UserState, snap: Snapshot, from: IsoDay, to: IsoDay): { byCat: Map<Category, number>; txns: Txn[]; total: number; everyday: number } {
+  const a = snap.analysis;
+  const billIds = obligationTxnIds(a);
+  const txns = (a.txns.length > 0 ? a.txns : state.txns).filter((t) => isSpend(t) && t.date >= from && t.date <= to);
+  const byCat = new Map<Category, number>();
+  for (const t of txns) {
+    const cat: Category = billIds.has(t.id) ? (t.category === 'Housing' ? 'Housing' : t.category ?? 'Bills') : (t.category ?? 'Other');
+    byCat.set(cat, (byCat.get(cat) ?? 0) - t.amount);
+  }
+  const total = [...byCat.values()].reduce((s, v) => s + v, 0);
+  const everyday = txns.filter((t) => !billIds.has(t.id)).reduce((s, t) => s - t.amount, 0);
+  return { byCat, txns, total, everyday };
+}
+
+/** Each bill's due days from today to `horizon` (monthly ones on their day of the month), soonest first. Reads only. */
+export function billDatesUntil(snap: Snapshot, horizon: IsoDay): { what: string; amount: Pence; iso: IsoDay }[] {
+  const out: { what: string; amount: Pence; iso: IsoDay }[] = [];
+  for (const o of snap.analysis.obligations.filter((x) => x.status !== 'excluded' && x.kind !== 'savings' && x.nextDue)) {
+    let d = o.nextDue as IsoDay;
+    for (let i = 0; i < 6 && d <= horizon; i++) {
+      if (d >= snap.today) out.push({ what: o.label, amount: o.amount, iso: d });
+      if (o.cadence === 'monthly') {
+        const y = Number(d.slice(0, 4)); const m = Number(d.slice(5, 7)); const dom = o.dayOfMonth ?? Number(d.slice(8, 10));
+        const ny = m === 12 ? y + 1 : y; const nm = m === 12 ? 1 : m + 1;
+        const last = new Date(Date.UTC(ny, nm, 0)).getUTCDate();
+        d = `${ny}-${String(nm).padStart(2, '0')}-${String(Math.min(dom, last)).padStart(2, '0')}` as IsoDay;
+      } else if (o.cadence === 'weekly') d = addDays(d, 7);
+      else if (o.cadence === 'fortnightly') d = addDays(d, 14);
+      else if (o.cadence === 'four_weekly') d = addDays(d, 28);
+      else break;
+    }
+  }
+  return out.sort((x, y) => (x.iso < y.iso ? -1 : x.iso > y.iso ? 1 : y.amount - x.amount));
+}
+
+/** Their next pay: the soonest expected income from today on (an excluded one never), or null. */
+export function nextPayOf(snap: Snapshot): { label: string; on: IsoDay; amount: Pence } | null {
+  const next = snap.analysis.incomes
+    .filter((s) => s.status !== 'excluded' && s.nextExpected && s.nextExpected >= snap.today)
+    .sort((x, y) => (x.nextExpected! < y.nextExpected! ? -1 : x.nextExpected! > y.nextExpected! ? 1 : y.typicalAmount - x.typicalAmount))[0];
+  return next ? { label: next.label, on: next.nextExpected as IsoDay, amount: next.typicalAmount } : null;
+}
+
+/**
+ * Money in between two days: payments in that are not their own money moved between their accounts and not into savings. Reads only.
+ * (A refund is money in too; the engine has no surer split, so the prompt calls it "money in", never "pay".)
+ */
+export function moneyInBetween(state: UserState, snap: Snapshot, from: IsoDay, to: IsoDay): number {
+  const txns = snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns;
+  return txns.filter((t) => t.amount > 0 && t.date >= from && t.date <= to && t.type !== 'transfer_own' && t.category !== 'Savings').reduce((s, t) => s + t.amount, 0);
+}
+
+/** Whole weeks from `today` to `day` (rounded, never below 0): the same count moneyFacts gives a goal. */
+export function weeksUntilDay(today: IsoDay, day: IsoDay): number {
+  return Math.max(0, Math.round((Date.parse(day) - Date.parse(today)) / (7 * 86_400_000)));
+}
+
+/** A goal's pace, worked out by the engine: what it reaches by its day at the weekly amount, and what a week would need. Null without a day. */
+export function goalPace(g: { target: Pence; saved: Pence; weeklyContribution: Pence; targetDate?: IsoDay }, today: IsoDay): { weeks: number; projected: Pence; onTrack: boolean; neededPerWeek: Pence | null } | null {
+  if (!g.targetDate) return null;
+  const weeks = weeksUntilDay(today, g.targetDate);
+  const projected = g.saved + g.weeklyContribution * weeks;
+  const toGo = Math.max(0, g.target - g.saved);
+  return { weeks, projected, onTrack: projected >= g.target, neededPerWeek: weeks > 0 ? Math.ceil(toGo / weeks) : null };
+}
+
+/**
+ * Conversation push: which of the groups added for questions (17 Nov 2026) a question needs, read from its words and the last turns
+ * (`ask`). No `ask`: every group (tests, the size checks). The groups that were there before are always sent, as before.
+ */
+const NEEDS: Record<'sameDaysLastMonth' | 'nextPay' | 'moneyInAndSpendingByMonth' | 'biggestPayments', RegExp> = {
+  sameDaysLastMonth: /\b(?:month|monthly|than|compare|compared|usual|normal|normally|same|more|less|worse|better|bad|ok|okay|why)\b/i,
+  nextPay: /\b(?:pay|paid|payday|salary|wages?|income|before|till|until|til|then|bills?|due|broke|skint|last|ok|okay|afford|enough|money in)\b/i,
+  moneyInAndSpendingByMonth: /\b(?:earn|earning|earned|income|salary|wages?|money in|coming in|bring in|broke|skint|month|monthly|save|saving|afford|why|ok|okay|enough|more than|less than|living)\b/i,
+  biggestPayments: /\b(?:biggest|largest|most|top|expensive|big|where|cut|categor(?:y|ies)|going|went|go)\b/i,
+};
+
+export function moneyFacts(state: UserState, snap: Snapshot, o: { ask?: string } = {}): MoneyFacts {
+  const wants = (g: keyof typeof NEEDS): boolean => o.ask === undefined || NEEDS[g].test(o.ask);
   const figures = new Set<string>();
   const dates = new Set<string>();
   const fig = (p: Pence, word: string): string => {
@@ -328,7 +411,16 @@ export function moneyFacts(state: UserState, snap: Snapshot): MoneyFacts {
     const months = g.targetDate ? Math.max(0, Math.round((Date.parse(g.targetDate) - Date.parse(today)) / (30.44 * 86_400_000))) : null;
     if (weeks !== null) counts.push(`${weeks} weeks`, `${weeks} week`);
     if (months !== null) counts.push(`${months} months`, `${months} month`);
-    return { name: g.name, target: fig(g.target, 'amount'), saved: fig(g.saved, 'saved'), stillToSave: fig(g.target - g.saved, 'left'), perWeek: fig(g.weeklyContribution, 'saved'), perMonthAverage: fig(Math.round(g.weeklyContribution * 52 / 12), 'saved'), by: day(g.targetDate), weeksLeft: weeks, monthsLeft: months, status: g.status };
+    // Conversation push: the pace, worked out here ("am I on track for Italy" got this week's spending): what the weekly amount reaches by
+    // the goal's day, whether that is enough, how short it falls, and what a week would need instead.
+    const pace = goalPace(g, today);
+    const paceFacts = pace ? {
+      onTrack: pace.onTrack,
+      atThisPaceByThen: fig(pace.projected, 'saved'),
+      ...(pace.onTrack ? {} : { shortBy: (fig(Math.max(0, g.target - pace.projected), 'over'), fig(Math.max(0, g.target - pace.projected), 'left')) }),
+      ...(pace.neededPerWeek !== null ? { neededPerWeek: (fig(pace.neededPerWeek, 'amount'), fig(pace.neededPerWeek, 'saved')) } : {}),
+    } : {};
+    return { name: g.name, target: fig(g.target, 'amount'), saved: fig(g.saved, 'saved'), stillToSave: fig(g.target - g.saved, 'left'), perWeek: fig(g.weeklyContribution, 'saved'), perMonthAverage: fig(Math.round(g.weeklyContribution * 52 / 12), 'saved'), by: day(g.targetDate), weeksLeft: weeks, monthsLeft: months, status: g.status, ...paceFacts };
   });
 
   // BALANCE_ENABLED=1 only: each linked account's balance as the bank last gave it, so a follow-up ("is that enough for rent?") is not
@@ -337,6 +429,55 @@ export function moneyFacts(state: UserState, snap: Snapshot): MoneyFacts {
   const balances = known && known.rows.length > 0 ? known.rows.map((r) => ({
     bank: r.bank, account: r.account, ...(r.card ? (r.balance > 0 ? { cardInCredit: fig(r.balance, 'balance') } : { owedOnCard: fig(-r.balance, 'owed') }) : { balance: `${r.balance < 0 ? '-' : ''}${fig(r.balance, 'balance')}` }),
   })) : null;
+
+  // Conversation push (17 Nov 2026, tester D: "it repeatedly answered questions with the wrong period"). What those questions needed,
+  // each worked out here with its period said, so the guard can check every figure: today and the week as they stand, the same days
+  // last month, each goal's pace, the next pay and what is due before it, money in beside spending a month at a time, and the biggest
+  // payments (bills included) in each period.
+  const dd = snap.day ?? { spentToday: 0, allowanceToday: 0, spentBeforeToday: 0, remainingWeek: 0, daysLeftIncludingToday: 0 };
+  // (Only what CONTEXT's today block does not already hold: it has spentToday, todaysAmount, leftThisWeek and the days left.)
+  const todayAndWeek = !snap.day ? null : {
+    leftToday: fig(Math.max(0, dd.allowanceToday - dd.spentToday), 'left'),
+    ...(dd.spentToday > dd.allowanceToday ? { overToday: fig(dd.spentToday - dd.allowanceToday, 'over') } : {}),
+    spentThisWeek: fig(dd.spentBeforeToday + dd.spentToday, 'spent'),
+    weekAmount: fig(plan.available, 'amount'),
+    ...(plan.prorated ? { weekAmountIsSinceTheyJoined: true } : {}),
+  };
+  if (snap.day) counts.push(`${dd.daysLeftIncludingToday} days`, `${dd.daysLeftIncludingToday} day`);
+  const sameDays = spendingBetween(state, snap, prevMonthStart(today), lastTo);
+  const sameDaysLastMonth = !wants('sameDaysLastMonth') ? null : {
+    from: day(prevMonthStart(today)), to: day(lastTo), total: fig(sameDays.total, 'spent'), everydayOnly: fig(sameDays.everyday, 'spent'),
+    byCategory: Object.fromEntries(SPEND_CATS.filter((c) => (sameDays.byCat.get(c) ?? 0) > 0).map((c) => [c, fig(sameDays.byCat.get(c)!, 'spent')])),
+  };
+  const pay = nextPayOf(snap);
+  const nextPay = pay && wants('nextPay') ? (() => {
+    const before = billDatesUntil(snap, addDays(pay.on, -1));
+    const after = billDatesUntil(snap, addDays(pay.on, 7)).filter((b) => b.iso >= pay.on);
+    return {
+      from: pay.label, on: day(pay.on), amount: fig(pay.amount, 'earned'),
+      billsDueBeforeIt: before.map((b) => ({ what: b.what, amount: fig(b.amount, 'spent'), due: day(b.iso) })),
+      billsDueBeforeItTotal: fig(before.reduce((x, b) => x + b.amount, 0), 'spent'),
+      billsInTheWeekAfterIt: after.map((b) => ({ what: b.what, amount: fig(b.amount, 'spent'), due: day(b.iso) })),
+    };
+  })() : null;
+  const monthEnd = (start: IsoDay): IsoDay => { const y = Number(start.slice(0, 4)); const m = Number(start.slice(5, 7)); return `${start.slice(0, 8)}${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}` as IsoDay; };
+  const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const monthStarts = [monthStart(today), prevMonthStart(today), prevMonthStart(prevMonthStart(today)), prevMonthStart(prevMonthStart(prevMonthStart(today)))];
+  const moneyInAndSpendingByMonth = !wants('moneyInAndSpendingByMonth') ? null : monthStarts.map((start, i) => {
+    const to = i === 0 ? today : monthEnd(start);
+    const sp = spendingBetween(state, snap, start, to);
+    const moneyIn = moneyInBetween(state, snap, start, to);
+    return {
+      month: `${MONTH_NAMES[Number(start.slice(5, 7)) - 1]}${i === 0 ? ' so far' : ''}`,
+      moneyIn: fig(moneyIn, 'earned'), spent: fig(sp.total, 'spent'), billsSpent: fig(sp.total - sp.everyday, 'spent'), everydaySpent: fig(sp.everyday, 'spent'),
+      spentIs: sp.total > moneyIn ? 'more than came in' : sp.total < moneyIn ? 'less than came in' : 'the same as came in',
+    };
+  });
+  const biggestPayments: Record<string, unknown> = {};
+  if (wants('biggestPayments')) for (const [name, from, to] of periods.slice(0, 4)) {
+    biggestPayments[name] = spendingBetween(state, snap, from, to).txns.sort((x, y) => x.amount - y.amount).slice(0, 3)
+      .map((t) => ({ what: merchantName(t), amount: fig(t.amount, 'spent'), on: day(t.date) }));
+  }
 
   return {
     compare: rawCompare,
@@ -349,7 +490,11 @@ export function moneyFacts(state: UserState, snap: Snapshot): MoneyFacts {
       note: 'Worked out from their bank by Stash. bills/income amounts are per payment; perWeek is the weekly share. everydayOnly leaves out bills. dayByDay lists each of the last days (is: today/yesterday).',
       ...(lastSearchResults.length > 0 ? { lastSearchResultsCheapestFirst: lastSearchResults } : {}),
       ...(balances ? { bankBalancesAsLastRead: balances } : {}),
-      howWeekIsWorkedOut, comparisons, billsDueToday, billsDueTomorrow, billsStillToComeThisMonth, billsByMonth, bills, income, dayByDay: lastSevenDays, moneyMovedLastSevenDays, spending,
+      ...(todayAndWeek ? { todayAndWeek } : {}),
+      howWeekIsWorkedOut, comparisons, billsDueToday, billsDueTomorrow, billsStillToComeThisMonth, billsByMonth, bills, income,
+      ...(nextPay ? { nextPay } : {}), ...(moneyInAndSpendingByMonth ? { moneyInAndSpendingByMonth } : {}),
+      dayByDay: lastSevenDays, moneyMovedLastSevenDays, spending: { ...spending, ...(sameDaysLastMonth ? { sameDaysLastMonth } : {}) },
+      ...(Object.keys(biggestPayments).length > 0 ? { biggestPayments } : {}),
     },
     figures: [...figures],
     dates: [...dates],
@@ -366,6 +511,11 @@ export const OPEN_CHAT_RULES = 'moneyFacts holds their bills, income, paydays an
   + 'The recent thread is the conversation so far: read a follow-up ("which of those", "and last month?", "why?") as being about what was just said, and answer from your own earlier messages. '
   + 'Give a day as written (e.g. "Mon 30 Nov"), never a count of days or weeks you worked out (an income\'s daysUntilNext may be said as written). '
   + 'Talk only about their money and what Stash can do. For a hello or thanks answer briefly; for anything not about their money (poems, jokes, stories, facts, other apps or websites) say in one line that you only help with money. '
+  // Conversation push (17 Nov 2026, tester D): answer what was asked, in the period asked, about the one thing asked.
+  + 'Answer exactly what was asked in the first sentence: the period, kind, one goal or one bank they named (spending.<period>; todayAndWeek; a goal\'s onTrack, shortBy, neededPerWeek; nextPay.billsDueBeforeIt for before payday; biggestPayments). One goal asked: that goal only. '
+  + 'Money in beside spending: moneyInAndSpendingByMonth, each spentIs as written (the current month is only so far; pay may not have landed, see nextPay). Food is groceries and eating out together: say so if they asked about eating out. '
+  + '"Is that bad / ok?" judges what was just said: yes or no from the figures, and why, in a sentence or two. '
+  + 'Asked to explain your last message or say more: explain what its figures mean and why in new words, starting with the new part; never restate it. '
   + 'If moneyFacts does not hold the answer, say so briefly and offer what you can tell them.';
 
 /** A long reply reads as short paragraphs in a chat bubble: one sentence each once it runs past about two lines. */

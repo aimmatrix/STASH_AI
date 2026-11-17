@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { chat, DEMO_SWITCHES } from './support/chat';
 import { FakeLlm } from '../src/brain/llm';
 import { COMMANDS, accountNamesOf, checkCommand, commandLabel, suggestFor } from '../src/brain/commands';
-import { CLASSIFY_PROMPT, classifyContextForPrompt, parseClassification } from '../src/brain/prompt';
+import { CLASSIFY_PROMPT, QUESTION_PROMPT, classifyContextForPrompt, parseClassification } from '../src/brain/prompt';
 import { parseRules } from '../src/brain/rules';
 import { seedTwoBanksAndGoals } from '../src/fixtures/twoBanks';
 import type { IntentResult } from '../src/types';
@@ -33,7 +33,12 @@ describe('the classifier\'s answer', () => {
   });
 
   it('the prompt lists every catalogue shape and says the intent always has its type', () => {
-    for (const c of COMMANDS) expect(CLASSIFY_PROMPT).toContain(`"${c.shape}"`);
+    // (Conversation push: the question-only shapes are in the question read's prompt, every shape is; the classify prompt keeps the rest.)
+    for (const c of COMMANDS) {
+      expect(QUESTION_PROMPT).toContain(`"${c.shape}"`);
+      if (c.only === 'question') expect(CLASSIFY_PROMPT).not.toContain(`"${c.shape}"`);
+      else expect(CLASSIFY_PROMPT).toContain(`"${c.shape}"`);
+    }
     expect(CLASSIFY_PROMPT).toContain('The intent always has its "type"');
   });
 });

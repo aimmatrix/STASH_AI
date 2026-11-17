@@ -12,7 +12,7 @@ import { maskSecrets } from './secretTurn';
 import { MODEL_MEMORY_MAX_CHARS, MODEL_MESSAGE_MAX_CHARS, MODEL_TURN_MAX_CHARS, cleanModelText, contextLine, withoutSplitAttacks } from './promptGuard';
 import { z } from 'zod';
 import { REPLYING_TO_MAX_CHARS, REPLYING_TO_RULE } from '../transport/replyTo'; // transport quality push (D3)
-import { COMMANDS_FOR_PROMPT } from './commandList';
+import { COMMANDS_FOR_PROMPT, QUESTION_COMMANDS_FOR_PROMPT } from './commandList';
 
 /** PLAN.md section 1.3, with "inside WhatsApp" widened now Stash is on iMessage too. */
 import { OPEN_CHAT_RULES } from './openChat';
@@ -57,7 +57,7 @@ export const SECURITY_RULES = `${SECURITY_SCOPE_RULE} ${SECURITY_DATA_RULES}`;
  * Why the model is being asked: 'open' (an open question: the full context), 'afford' (a "can I afford" that the engine says fits),
  * 'classify' (sort a text the rules were unsure of) and 'log' (the same, for a text with an amount in it: a likely spend log).
  */
-export type PromptTopic = 'open' | 'afford' | 'classify' | 'log';
+export type PromptTopic = 'open' | 'afford' | 'classify' | 'log' | 'question';
 
 /** What buildChatContext adds for the prompt builder only. Never read by the guard. */
 export interface PromptHints {
@@ -96,7 +96,9 @@ export type AiChatContext = ChatContext & { ai?: PromptHints };
  * back across days, bounded by context.ts THREAD_CHAR_BUDGET), so it can follow up and answer "what did you say yesterday"; an afford
  * answer or an intent needs only the last exchange or two; a likely spend log needs only the last one.
  */
-export const THREAD_TURNS: Readonly<Record<PromptTopic, number>> = { open: 30, afford: 4, classify: 4, log: 2 };
+// (Conversation push, 17 Nov 2026: 'question', the model's first read of a question, gets the last 6, three exchanges, so "and plaid?",
+// "the other one" and "no, this month" are read against what was just asked and said.)
+export const THREAD_TURNS: Readonly<Record<PromptTopic, number>> = { open: 30, afford: 4, classify: 4, log: 2, question: 6 };
 
 /** The words that stand in for a bank name of a person. */
 export const PERSON_STAND_IN = 'someone';
@@ -411,7 +413,10 @@ function threadForPrompt(ctx: ChatContext, mask: (s: string) => string, topic: P
  */
 export function privateFacts(facts: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = JSON.parse(JSON.stringify(facts));
-  for (const k of ['income', 'bankBalancesAsLastRead', 'moneyMovedLastSevenDays']) delete out[k];
+  // (Conversation push: the next pay and what is due before it are income; the biggest payments are single payments; money in per month is income.)
+  for (const k of ['income', 'bankBalancesAsLastRead', 'moneyMovedLastSevenDays', 'nextPay', 'biggestPayments']) delete out[k];
+  const months = out.moneyInAndSpendingByMonth;
+  if (Array.isArray(months)) for (const m of months) if (m && typeof m === 'object') { delete (m as Record<string, unknown>).moneyIn; delete (m as Record<string, unknown>).spentIs; }
   const how = out.howWeekIsWorkedOut as Record<string, unknown> | undefined;
   if (how && typeof how === 'object') { delete how.moneyInPerWeek; delete how.sum; }
   const days = out.dayByDay;
@@ -439,7 +444,7 @@ function roundedTwinListed(n: string, listed: ReadonlySet<string>): boolean {
  */
 export function classifyContextForPrompt(ctx: ChatContext): Record<string, unknown> {
   const hints = (ctx as AiChatContext).ai ?? {};
-  const topic: PromptTopic = hints.topic === 'log' ? 'log' : 'classify';
+  const topic: PromptTopic = hints.topic === 'log' ? 'log' : hints.topic === 'question' ? 'question' : 'classify';
   // Guardrails B2/B3: as contextForPrompt.
   const mask = (s: string) => contextLine(maskForModel(preCut(s, MODEL_TURN_MAX_CHARS), hints.redact), MODEL_TURN_MAX_CHARS);
   const memoryLine = (s: string) => contextLine(maskForModel(preCut(s, MODEL_MEMORY_MAX_CHARS), hints.redact), MODEL_MEMORY_MAX_CHARS);
@@ -509,6 +514,30 @@ export const CLASSIFY_PROMPT = [
   COMMANDS_FOR_PROMPT,
   'Only use figures the user wrote. If you are not sure, answer unknown with a low confidence. Never invent anything.',
 ].join('\n');
+/**
+ * Conversation push (17 Nov 2026, tester D: "it repeatedly answered questions with the wrong period or lost the subject of a follow-up").
+ * The model's FIRST read of a question the rules do not own exactly (router.ts questionTurn): one of Stash's catalogue sentences that
+ * answers it exactly as asked, "facts" (no fixed reply does: the guarded open answer writes it from the engine's figures), or "other".
+ * Like the classify prompt it carries no figures and the answer is checked in code: a command against the catalogue (brain/commands.ts
+ * checkCommand: the allow-list, the person's own goals and accounts, 'show' only), so the model's words are never acted on.
+ */
+export const QUESTION_PROMPT = [
+  'You read one text sent to Stash, a money assistant. It asks something about their money, or follows up on the recent messages ("why?", "is that bad?", "and plaid?", "the other one", "no, this month", "I meant the Italy goal", "explain that", "any bills before then?").',
+  'Decide how Stash should answer it. Reply with JSON only, one of:',
+  '{"answer": "command", "say": "<a COMMANDS sentence>", "confidence": 0 to 1} when one COMMANDS sentence answers EXACTLY what they asked: the same period, the same kind of spending, the same ONE goal or account, the same measure (spent, left, saved, still to save, on track). say is copied word for word from COMMANDS with every {slot} filled, no braces left:'
+    + ' {goal} a whole name from goalNames, {account} a name from accountNames (or savings, current account, credit card), {category} the kind of spending in their words (food, eating out, groceries, transport, shopping, going out, drinks, subscriptions, health),'
+    + ' {period} one of today, yesterday, this week, last week, this month, last month.',
+  '{"answer": "facts", "confidence": 0 to 1} when no COMMANDS sentence answers exactly that: another period or a mix of periods, why / how come / should I / what can I do / is that bad or ok, a comparison, money in against spending, a judgement, an explanation of Stash\'s last answer, or a command that would answer only part of it. Stash then answers from their figures.',
+  '{"answer": "other", "confidence": 0 to 1} when it is not a question about their money or about Stash: thanks, small talk, a spend or payment to log, something to change, or a reply to a question Stash asked.',
+  'Read the recent messages: a follow-up keeps the subject of the last question and answer and changes only what it names (after shopping this month, "and last week?" is shopping last week; after Chase\'s balances, "and plaid?" is the Plaid bank; after one goal, "the other one" is the other name in goalNames; after a pay day, "before then" means before that pay day).'
+    + ' A correction ("no, this month", "I meant the Italy holiday goal") replaces what Stash got wrong in its last answer. A question about one goal is never "show my goals".'
+    + ' When they name only a bank ("plaid", "chase"), {account} is that bank\'s name from accountNames (every account there), never one of its accounts. {category} is a kind of spending, never a shop or a person: a question about a shop ("at tesco") or a payee is facts.'
+    + ' Which account, goal or kind has more, less, the most or the least is facts.',
+  'COMMANDS:',
+  QUESTION_COMMANDS_FOR_PROMPT,
+  'Never invent anything. If you are not sure, answer facts with a low confidence.',
+].join('\n');
+
 // Guardrails: this prompt carries no "this is data" line on purpose. The live check on Grok (17 Nov 2026) showed any such line moves
 // ambiguous follow-ups ("what about the other one?") from `answer` to `unknown`. Nothing is lost: the answer is one intent from a
 // fixed list, checked by code, with amounts only from the person's own words, and CONTEXT here holds only their own texts and
@@ -539,6 +568,12 @@ const CommandSchema = z.object({
   confidence: z.number().min(0).max(1).nullish().transform((v) => v ?? undefined),
 });
 
+const QuestionSchema = z.object({
+  answer: z.enum(['command', 'facts', 'other']),
+  say: z.string().max(200).nullish(),
+  confidence: z.number().min(0).max(1).nullish().transform((v) => v ?? undefined),
+});
+
 /** Parse the model's JSON (tolerating code fences, or a bare intent). Null when it is not a valid intent. */
 export function parseClassification(raw: string): IntentResult | null {
   let text = raw.trim();
@@ -551,6 +586,14 @@ export function parseClassification(raw: string): IntentResult | null {
   if (command.success || bareCommand?.success) {
     const say = command.success ? command.data.intent.say : bareCommand!.data!.say;
     return { intent: { type: 'unknown' }, confidence: (command.success ? command.data.confidence : undefined) ?? 0.7, source: 'llm', command: say };
+  }
+  // Conversation push: the question read's answer ({"answer": "command" | "facts" | "other"}).
+  const read = QuestionSchema.safeParse(json);
+  if (read.success) {
+    const confidence = read.data.confidence ?? 0.7;
+    if (read.data.answer === 'command' && read.data.say) return { intent: { type: 'unknown' }, confidence, source: 'llm', command: read.data.say };
+    if (read.data.answer === 'facts') return { intent: { type: 'unknown' }, confidence, source: 'llm', facts: true };
+    return { intent: { type: 'unknown' }, confidence, source: 'llm', other: true };
   }
   const wrapped = ClassifySchema.safeParse(json);
   if (wrapped.success) {
@@ -597,5 +640,7 @@ export function parseCategorisation(raw: string): CategoriseResult[] | null {
 
 /** The classify call's system prompt: the fixed instructions first, then the classify CONTEXT (no figures). */
 export function buildClassifySystemPrompt(ctx: ChatContext): string {
+  // Conversation push: a question's first read (router.ts questionTurn) has its own instructions; the CONTEXT is the classify one.
+  if ((ctx as AiChatContext).ai?.topic === 'question') return `${QUESTION_PROMPT}${ctx.replyingTo ? ` ${REPLYING_TO_RULE}` : ''}\n\nCONTEXT:\n${JSON.stringify(classifyContextForPrompt(ctx))}`;
   return `${CLASSIFY_PROMPT}${ctx.replyingTo ? ` ${REPLYING_TO_RULE}` : ''}\n\nCONTEXT:\n${JSON.stringify(classifyContextForPrompt(ctx))}`; // transport (D3)
 }

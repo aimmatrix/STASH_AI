@@ -32,7 +32,7 @@ import { bankNamedIn } from '../bank/payeeBank';
 import { safeAccountName } from '../copy/balance';
 
 import { COMMANDS } from './commandList';
-export { COMMANDS, COMMANDS_FOR_PROMPT } from './commandList';
+export { COMMANDS, COMMANDS_FOR_PROMPT, QUESTION_COMMANDS_FOR_PROMPT } from './commandList';
 
 /** What a command may never be, whatever the catalogue says (safety rule 2). The goal cancel shape is the one change allowed. */
 const FORBIDDEN = /\b(?:send|pay|paid|transfer|move|withdraw|sort code|account number|iban|remove|disconnect|unlink|delete|forget|erase|stop|pause|resume|start|unsubscribe|billing|subscription|subscribe|refund|trial|yes|no|confirm|decline|reply|link)\b/;
@@ -62,7 +62,8 @@ const COMPILED = COMMANDS.map((c) => {
   const parts = c.shape.split(/(\{(?:goal|account|category|period|count)\})/);
   const source = parts.map((p) => {
     const m = /^\{(goal|account|category|period|count)\}$/.exec(p);
-    if (m) { slots.push(m[1] as Slot); return '(.{1,40}?)'; }
+    // (Conversation push: a period is one of the fixed periods, so "spent on {category} {period}" splits "eating out this month" right.)
+    if (m) { slots.push(m[1] as Slot); return m[1] === 'period' ? '(today|yesterday|this week|last week|this month|last month|ever|in the last \\d{1,2} days|\\{period\\})' : '(.{1,40}?)'; }
     return escapeRe(literal(p));
   }).join('');
   return { command: c, slots, re: new RegExp(`^${source}$`) };
@@ -140,6 +141,9 @@ function unfilled(slot: Slot, state: UserState, goals: readonly Goal[]): { value
  */
 function usable(shape: string, values: string[]): boolean {
   if (shape === 'who owes me') return splitOn();
+  // (Conversation push: a kind of spending in a period is answered by code, brain/askAnswers.ts, plan or no plan.)
+  if (shape === 'how much have I spent on {category} {period}') return values[1] !== 'ever';
+  if (shape === 'where did my money go {period}') return values[0] !== 'ever' && !LAST_DAYS.test(values[0]);
   if (shape.includes('{category}')) return planOn();
   if (shape.startsWith('list everything')) return openChatOn() && (['today', 'yesterday', 'this week', 'last week'].includes(values[0]) || LAST_DAYS.test(values[0]));
   if (shape.startsWith('what were my top')) return !['ever'].includes(values[1]);
@@ -277,7 +281,15 @@ export function commandLabel(sentence: string): string {
   if (t === 'add a bank') return 'Link another bank';
   if (t === 'cancel my goal') return 'Cancel one of your goals';
   if ((x = /^cancel my (.+) goal$/i.exec(sentence.trim()))) return `Cancel your ${x[1]} goal`;
+  if ((x = m(/^how much have i spent on (.+?) (today|yesterday|this week|last week|this month|last month)$/))) return `What you've spent on ${x[1]} ${x[2]}`;
   if ((x = m(/^how much have i spent on (.+)$/))) return `What you've spent on ${x[1]}`;
+  if ((x = m(/^where did my money go (.+)$/))) return `Where your money went ${x[1]}`;
+  if (t === 'how much have i spent today') return "What you've spent today";
+  if (t === 'how much is left this week') return "What's left this week";
+  if ((x = /^how is my (.+) goal doing$/i.exec(sentence.trim()))) return `How your ${x[1]} goal is doing`;
+  if ((x = /^is my (.+) goal on track$/i.exec(sentence.trim()))) return `Whether your ${x[1]} goal is on track`;
+  if (t === 'what bills are due before payday') return "Bills due before payday";
+  if (t === 'how much money have i got') return "What you've got";
   if ((x = m(/^what was my biggest spend (.+)$/))) return `Your biggest spend ${x[1]}`;
   if ((x = m(/^list everything i spent (.+)$/))) return `Everything you spent ${x[1]}`;
   if ((x = m(/^what were my top (\d+) spends (.+)$/))) return `Your top ${x[1]} spends ${x[2]}`;

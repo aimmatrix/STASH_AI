@@ -222,7 +222,8 @@ describe('what each call carries', () => {
     expect(openClassify.ctx.recent.length).toBeGreaterThan(8); // the guard gets every turn the model may see
     expect(openClassify.ctx.recent.length).toBeLessThanOrEqual(THREAD_TURNS.open);
     const turns = (system: string) => (contextJson(system).recent as unknown[]).length;
-    expect(turns(buildClassifySystemPrompt(openClassify.ctx))).toBe(4);
+    // (Conversation push: a question is read first by the question read, which carries the last 6 turns, THREAD_TURNS.question.)
+    expect(turns(buildClassifySystemPrompt(openClassify.ctx))).toBe(THREAD_TURNS.question);
     expect(turns(buildReplySystemPrompt(openReply.ctx))).toBe(openReply.ctx.recent.length);
     expect(turns(buildReplySystemPrompt(openReply.ctx))).toBeGreaterThan(8);
     expect(turns(buildReplySystemPrompt(affordReply.ctx))).toBe(4);
