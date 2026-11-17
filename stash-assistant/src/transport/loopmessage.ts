@@ -84,12 +84,15 @@ export async function sendIMessage(
       const r: SendResult = { ok: false, error: scrub(`LoopMessage rejected the message${code}: ${message}`), code: short };
       // It answered and said no (a 4xx, or a 2xx with success: false): certainly not sent. A 5xx may have gone (twilio.ts SendResult).
       if ((res.status >= 400 && res.status < 500) || (res.ok && json.success === false)) r.refused = true;
+      if (res.status >= 500) r.retryable = true; // hardening D4: a 5xx was not accepted, so it may be tried again
       return r;
     });
   } catch (err) {
     const timedOut = isTimeout(err);
     const message = timedOut ? `timed out after ${SEND_TIMEOUT_MS / 1000} seconds` : err instanceof Error ? err.message : 'unknown error';
-    return { ok: false, error: scrub(`Could not reach LoopMessage: ${message}`), code: timedOut ? 'timed out' : 'no answer' };
+    const r: SendResult = { ok: false, error: scrub(`Could not reach LoopMessage: ${message}`), code: timedOut ? 'timed out' : 'no answer' };
+    if (!timedOut) r.retryable = true; // hardening D4: never reached LoopMessage; a timeout may have gone, so it is never retried
+    return r;
   }
 }
 

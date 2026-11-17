@@ -26,6 +26,13 @@ import { timeZoneFor } from '../bank/countries';
 import { toLocalIsoDay } from '../clock';
 import { SIGN_UP_KINDS, allowListAdmits, hasTextedFirst, type AllowList } from './trust';
 import { LINK_TTL_MS, newToken, tokenLive } from '../brain/identity';
+import { countOp } from '../opsCounters';
+
+/**
+ * Hardening D4 (OPS-3): a reply the provider provably did not accept (a 5xx, or no connection at all; never a timeout or a 4xx) is tried
+ * again after each of these waits, so twice more at most. Every send that still fails is counted (opsCounters sendFailures).
+ */
+export const SEND_RETRY_DELAYS_MS = [2_000, 10_000];
 
 const SESSION_MS = 24 * 60 * 60 * 1000;
 /** LoopMessage's spacing for messages to people who haven't texted recently. */
@@ -62,8 +69,30 @@ export function createSender(o: {
   log?: (line: string) => void;
   /** Spacing for iMessages to people who haven't texted recently (tests pass a fake). */
   pacer?: ReturnType<typeof createPacer>;
+  /** Waits before each retry of a send that was not accepted (default SEND_RETRY_DELAYS_MS; tests pass zeros). */
+  retryDelaysMs?: number[];
 }): Sender {
   const { store, clock, env, fetchImpl, log } = o;
+  const retryDelays = o.retryDelaysMs ?? SEND_RETRY_DELAYS_MS;
+  /**
+   * Hardening D4 (OPS-3): one send, tried again after each retry delay while the provider provably did not accept it. A person who
+   * stopped or was deleted meanwhile is not tried again. Counts every send, every retry and every send that still failed.
+   */
+  const withRetry = async (userId: string, channel: string, kind: string, attempt: () => Promise<SendResult>): Promise<SendResult> => {
+    let r = await attempt();
+    for (const wait of retryDelays) {
+      if (r.ok || !r.retryable) break;
+      log?.(`${channel} ${kind} to ${maskUserId(userId)}: not accepted (${r.code ?? 'error'}), trying again`);
+      countOp('sendRetries');
+      if (wait > 0) await new Promise((res) => setTimeout(res, wait));
+      const cur = store.get(userId);
+      if (!cur || cur.profile.stopped) break;
+      r = await attempt();
+    }
+    countOp('sends');
+    if (!r.ok) countOp('sendFailures');
+    return r;
+  };
   const pacer = o.pacer ?? createPacer(IMESSAGE_COLD_GAP_MS);
 
   /**
@@ -97,7 +126,7 @@ export function createSender(o: {
     if (!cfg) return { channel: 'simulator', ok: true };
     const stop = blocked(userId, kind, messageId, 'imessage');
     if (stop) return stop;
-    const r = await sendIMessage(cfg, phone, text, fetchImpl);
+    const r = await withRetry(userId, 'imessage', kind, () => sendIMessage(cfg, phone, text, fetchImpl));
     const d = deliveryOf('imessage', r);
     log?.(`imessage ${kind} to ${maskUserId(userId)}: ${r.ok ? 'sent' : `failed (${r.code ?? 'error'})`}`);
     record(userId, messageId, d);
@@ -109,7 +138,7 @@ export function createSender(o: {
     if (!cfg) return { channel: 'simulator', ok: true };
     const stop = blocked(userId, kind, messageId, 'whatsapp');
     if (stop) return stop;
-    const r = await sendWhatsApp(cfg, phone, text, fetchImpl);
+    const r = await withRetry(userId, 'whatsapp', kind, () => sendWhatsApp(cfg, phone, text, fetchImpl));
     const d = deliveryOf('whatsapp', r);
     log?.(`whatsapp ${kind} to ${maskUserId(userId)}: ${r.ok ? 'sent' : `failed (${r.code ?? 'error'})`}`);
     record(userId, messageId, d);
@@ -155,6 +184,8 @@ export function createSender(o: {
     cur.flags.lastTemplateDay = today;
     store.put(cur);
     const r = await sendWhatsAppTemplate(cfg, phone, sid, tpl.vars, fetchImpl);
+    countOp('sends'); // hardening D4: counted, never retried (a template is the day's one, claimed above)
+    if (!r.ok) countOp('sendFailures');
     const d: Delivery = { ...deliveryOf('whatsapp', r), template };
     if (d.status === 'refused') {
       const now = store.get(userId);

@@ -44,7 +44,14 @@ export function allowList(env: Env): AllowList {
  * `refused`: the provider answered and said no (an HTTP 4xx), so the message certainly did not go. A 5xx, a timeout or no answer is NOT
  * refused: it may have gone (FAIL-SAFE: the scheduler then counts the day as used, task 8.1).
  */
-export interface SendResult { ok: boolean; providerId?: string; error?: string; code?: string; refused?: true }
+export interface SendResult {
+  ok: boolean; providerId?: string; error?: string; code?: string; refused?: true;
+  /**
+   * Hardening D4 (OPS-3): the provider answered with a 5xx, or could not be reached at all (not a timeout): the send was not accepted and
+   * may be tried again (transport/index.ts SEND_RETRY_DELAYS_MS). A timeout is never this: it may have gone, and a second text is worse.
+   */
+  retryable?: true;
+}
 
 /** POST one WhatsApp message through Twilio's REST API. Never throws; never puts the token in `error`. */
 export async function sendWhatsApp(
@@ -108,12 +115,15 @@ async function postMessage(
       const short = typeof json.code === 'number' || (typeof json.code === 'string' && /^\d{1,6}$/.test(json.code)) ? `Twilio ${json.code}` : `HTTP ${res.status}`;
       const r: SendResult = { ok: false, error: scrub(`Twilio rejected the message${code}: ${message}`), code: short };
       if (res.status >= 400 && res.status < 500) r.refused = true;
+      if (res.status >= 500) r.retryable = true;
       return r;
     });
   } catch (err) {
     const timedOut = isTimeout(err);
     const message = timedOut ? `timed out after ${SEND_TIMEOUT_MS / 1000} seconds` : err instanceof Error ? err.message : 'unknown error';
-    return { ok: false, error: scrub(`Could not reach Twilio: ${message}`), code: timedOut ? 'timed out' : 'no answer' };
+    const r: SendResult = { ok: false, error: scrub(`Could not reach Twilio: ${message}`), code: timedOut ? 'timed out' : 'no answer' };
+    if (!timedOut) r.retryable = true;
+    return r;
   }
 }
 
