@@ -2699,7 +2699,12 @@ async function goalCancelTurn(c: Ctx, raw: string): Promise<boolean> {
   const draft = state.flow?.type === 'goal' ? state.flow : undefined;
   const draftName = draft ? (draft.draft.name ?? draft.proposal?.name) : undefined;
   const open = state.goals.filter((g) => g.status === 'active' || g.status === 'paused' || g.status === 'pending_confirm');
-  const named = ask.name ? open.filter((g) => nameMatches(g, ask.name!)) : open;
+  const loose = ask.name ? open.filter((g) => nameMatches(g, ask.name!)) : open;
+  // Live 17 Nov (PR #333 send-money run): with "Italy holiday" and "Holiday" running, "cancel my Holiday goal" and "cancel my Italy
+  // holiday goal" both matched both and got "Which goal?". A goal whose whole name is what the person typed is the one meant.
+  const plainName = (x: string): string => normaliseText(x).replace(/^(?:the|my) /, '').trim();
+  const exact = ask.name && loose.length > 1 ? loose.filter((g) => plainName(g.name) === plainName(ask.name!)) : [];
+  const named = exact.length === 1 ? exact : loose;
   const draftNamed = !!draft && (!ask.name || (!!draftName && nameMatches({ name: draftName } as Goal, ask.name)));
   // Hardening round 4 (rig R3-T1 GOAL-12): "delete my goal" with a running Holiday goal AND a Holiday goal being set up dropped only the
   // draft, said "I've dropped Holiday", and the running goal stayed. A running goal named (or, with no name, the one running) is the one
