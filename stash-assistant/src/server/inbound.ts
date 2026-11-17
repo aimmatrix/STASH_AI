@@ -1,5 +1,6 @@
 // One inbound text from any app, before the brain sees it.
 import { handleInbound, photoBeforePause } from '../brain/router';
+import { capInboundText } from '../brain/promptGuard';
 import { hasHeld, type Sender } from '../transport';
 import { recordDelivery, recordInbound, recordOutbound } from '../transport/outbox';
 import { handleDeleteOnly, isDeleteAskText, isOptOutInput, isStopText } from '../brain/stop';
@@ -84,8 +85,10 @@ export function isCaptionCommand(text: string | undefined): boolean {
 export function receiveInbound(
   deps: Deps,
   send: Pick<Sender, 'flushHeld'>,
-  i: InboundInput,
+  input: InboundInput,
 ): Promise<void> {
+  // Guardrails: every way in (both webhooks, the simulator) passes here; the text is cut once more (promptGuard.ts MAX_INBOUND_CHARS).
+  const i: InboundInput = { ...input, text: capInboundText(input.text) };
   const id = i.userId ?? (i.phone ? deps.store.findByPhone(i.phone)?.profile.userId : undefined);
   if (!id) return handleOne(deps, send, i);
   // Live check, 16 Nov: a photo and "pause" sent together came in as ONE message (the word as the photo's caption). A caption is read only

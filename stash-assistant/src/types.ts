@@ -542,6 +542,12 @@ export interface LlmClient {
    * MEDIA_ENABLED=1. Returns the parsed JSON (the caller validates it) or null on any failure.
    */
   vision?(images: VisionImage[], system: string): Promise<unknown | null>;
+  /**
+   * Guardrails (brain/modelQuota.ts, on the client the server hands out): would `calls` more model calls be let through now, for the
+   * person whose text is being handled? Counts nothing. Read before something else is spent on work that needs the model (a search).
+   * Absent (a bare provider client, a test fake): no limit is known, so the caller carries on.
+   */
+  room?(calls: number): boolean;
 }
 
 /** One image for LlmClient.vision: the bytes as received and their content type (image/jpeg, image/png or image/webp). In memory only. */
@@ -879,11 +885,8 @@ export interface UserState {
   categoryPlan?: CategoryPlan;
   /** Task 9.5: today's search and price-lookup counts (quota.ts). */
   searchUse?: SearchUse;
-  /**
-   * Hardening A9 (LLM-6): model calls on the person's local day (brain/modelBudget.ts), and whether the "quick answers only" line was said
-   * that day. Absent until the first call.
-   */
-  modelUse?: { day: IsoDay; count: number; noticed?: boolean };
+  /** The UTC day the "quick answers only" line (copy/turn.ts MODEL_CAP) was said, once a model limit in brain/modelQuota.ts was reached. */
+  modelCapNoticed?: IsoDay;
   /** Run 8 task 17.3 (OWE_ENABLED=1 only): money the person says they owe someone ("I owe Jay £20"). Absent until the first one. */
   owes?: OweRecord[];
 }
@@ -1202,12 +1205,22 @@ export interface SearchMeta {
   requests: number;
   /** Set when Parallel answered 401, 402 or 403: search is off until this wall-clock time (ms). */
   pausedUntilMs?: number;
+  /** Security run A4: the UTC day the "80% of the ceiling" operator line went out (once a day). */
+  warnedDay?: IsoDay;
+  /**
+   * Security run A4: failed searches given back today (UTC day `day`), per person, under a one-way hash of the person's id (never the
+   * id, a phone or a name). Absent until the first refund that day. Cleared with the day.
+   */
+  refunds?: Record<string, { finds?: number; priceLookups?: number }>;
+  /**
+   * Guardrails: Parallel requests each person's searches made today (UTC day `day`), under a one-way hash of the person's id (never
+   * the id, a phone or a name), for PARALLEL_PER_PERSON_DAY. Absent until the first request that day. Cleared with the day.
+   */
+  people?: Record<string, number>;
 }
 
 export interface StoreMeta {
   clockIso?: IsoTime;
-  /** Hardening A9 (LLM-6): model calls made in turns on one UTC day, by everyone (MODEL_CALLS_DAILY_CEILING). */
-  modelCalls?: { day: IsoDay; count: number };
   /** Webhook / provider message ids already handled ("twilio:SM..."), with the wall-clock ms they were first seen (server/replayGuard.ts). */
   seenWebhookIds?: Record<string, number>;
   /** Waitlist holding mode (task 8.9, waitlist/holding.ts): one entry per number, keyed by a hash of the E.164 number (never the number). */
@@ -1639,4 +1652,39 @@ export interface LockState {
 export interface UserFlags {
   /** S6.3: the person's local day the scam warning line went, and how many went that day (brain/scamGuard.ts, SCAM_LINE_PER_DAY). */
   scamLine?: { day: IsoDay; count: number };
+}
+
+// ---------------------------------------------------------------------------
+// Guardrails stream B (src/brain/modelQuota.ts): model calls counted per person and for the whole service. Counts only, never text.
+// ---------------------------------------------------------------------------
+
+/** One person's model use for one UTC day (MODEL_CALLS_PER_PERSON_DAY, MODEL_IMAGES_PER_PERSON_DAY). Counts start again on a new day. */
+export interface ModelUse {
+  day: IsoDay;
+  /** Model calls this person's texts caused that day (every kind, photos included). */
+  calls: number;
+  /** Photo reads that day. */
+  images: number;
+}
+
+/** The whole service's model use, kept in store meta so it holds across a restart (MODEL_DAILY_CEILING). */
+export interface ModelMeta {
+  /** The UTC day `requests` counts. */
+  day: IsoDay;
+  /** Provider requests that day, every provider and every kind. */
+  requests: number;
+  /** A provider that answered 401 / 402 / 403 (an hour) or 429 (a minute) is skipped until this wall-clock time (ms). */
+  pausedUntilMs?: Partial<Record<'claude' | 'openai' | 'gemini' | 'xai', number>>;
+  /** The UTC day the "80% of the ceiling" operator line went out (once a day). */
+  warnedDay?: IsoDay;
+}
+
+export interface UserState {
+  /** Guardrails stream B: today's model use (src/brain/modelQuota.ts). Saved before each call. */
+  modelUse?: ModelUse;
+}
+
+export interface StoreMeta {
+  /** Guardrails stream B: the service's model requests today and any provider pause (src/brain/modelQuota.ts). */
+  model?: ModelMeta;
 }

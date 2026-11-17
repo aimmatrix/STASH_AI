@@ -23,6 +23,8 @@ export interface ClaudeOptions {
   timeoutMs?: number;
   /** The wait for an image call (task 9.4). Default VISION_TIMEOUT_MS. */
   visionTimeoutMs?: number;
+  /** Guardrails B5: told the HTTP status of an API error (the status only, from the SDK's error), as openai.ts onStatus. */
+  onStatus?: (status: number) => void;
 }
 
 /** The image types the Messages API takes; fetch.ts only ever lets these three through. */
@@ -57,13 +59,17 @@ export function createClaudeClient(o: ClaudeOptions): LlmClient {
         system,
         messages: [{ role: 'user', content: user }],
       }, timeout ? { timeout } : undefined);
+      try { o.onStatus?.(200); } catch { /* a listener never changes the answer */ } // an answer came back: a run of failures ends
       if (res.stop_reason === 'refusal' || res.stop_reason === 'max_tokens') return null;
       const text = res.content
         .flatMap((b) => (b.type === 'text' ? [b.text] : []))
         .join('')
         .trim();
       return text === '' ? null : text;
-    } catch {
+    } catch (e) {
+      // Guardrails B5: the SDK's API errors carry the HTTP status; only that number is passed on (never the message or the body).
+      const status = (e as { status?: unknown } | null)?.status;
+      if (typeof status === 'number') { try { o.onStatus?.(status); } catch { /* a listener never changes the answer */ } }
       return null;
     }
   }

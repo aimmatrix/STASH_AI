@@ -125,7 +125,11 @@ export async function homeTurn(state: UserState, raw: string, ctx: HomeCtx): Pro
     recordAsk(state, HOME_ASK_KEY, 'ignored', ctx.now);
   }
 
-  if (linking(state) || ctx.busy) return false;
+  if (linking(state)) return false;
+  // Busy (a flow or question waits on this text): only the unmistakable forms are taken, and the waiting flow is left as it is. Terra live
+  // test, 17 Nov 2026: a goal waiting for its date answered "I live in Canada", "what time zone am I in?" and "I live in the UK" with
+  // "I didn't catch a date" over and over. A bare "Canada", "yes" or "I'm on borrowed time" still goes to the flow.
+  if (ctx.busy && !plainlyHome(text)) return false;
   if (await zoneTurn(state, text, ctx, env)) return true;
   if (WHERE_RE.test(text)) {
     await ctx.say('reply', whereAnswer(state, env));
@@ -395,6 +399,16 @@ async function zoneTurn(state: UserState, text: string, ctx: HomeCtx, env: Env):
   else if (hasSeveralZones(m)) await ctx.say('reply', copy.homeZoneNotHere(m, zoneCity(m.zones[0])));
   else await ctx.say('reply', copy.homeZoneFixed(m, zoneWord(m.zones[0])));
   return true;
+}
+
+/**
+ * A message that can only be about where they live or their time zone, whatever else is waiting: "I live in Canada" (a country in the
+ * table), "where do you think I live?", "what time zone am I in?", "my time zone is Pacific".
+ */
+function plainlyHome(text: string): boolean {
+  if (ZONE_ASK_RE.test(text) || ZONE_SAY_RE.test(text) || WHERE_RE.test(text)) return true;
+  const said = text.match(STANDING_RE);
+  return !!said && homeMarket(countryNamed(said[1].replace(/\s+(?:now|these days|actually)$/, '').trim())) !== undefined;
 }
 
 /** A zone or city word of any country with several zones. */
