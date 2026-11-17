@@ -643,6 +643,24 @@ function brandPositions(words: readonly string[], names: ReadonlySet<string>): S
 }
 
 /**
+ * The known possessive brand a label starts with, as its matched words ("McVitie's digestives" -> ['mcvities'], "Ben & Jerry's ice
+ * cream" -> ['ben', '&', 'jerrys']), after any leading "a / the / some". [] when it starts with none (an unknown possessive, a person's).
+ * For the grocery search (search/grocery.ts): a brand is the product, where any other leading possessive is taken off as a person's.
+ */
+export function leadingBrand(label: string): { words: string[]; skip: number } {
+  const words = String(label ?? '').trim().split(/\s+/).filter(Boolean);
+  let start = 0;
+  while (start < words.length && LEAD_FILLER.has(words[start].toLowerCase())) start += 1;
+  const at = brandPositions(words.slice(start), new Set());
+  let n = 0;
+  while (at.has(n)) n += 1;
+  return { words: words.slice(start, start + n).map(brandWord), skip: start + n };
+}
+const LEAD_FILLER = new Set(['a', 'an', 'the', 'some', 'my', 'any']);
+/** A word as a brand is matched ("McVitie's" and "Mcvities" are both 'mcvities'). */
+export function brandKey(word: string): string { return brandWord(word); }
+
+/**
  * The typed label as the shared book may take it, or null (refused). 'nappies for Jay' -> 'nappies'; 'cake for my mum' -> 'cake';
  * "Jay's nappies" -> 'nappies'; 'bags for life' -> 'bags for life'; "Ella's Kitchen pouches" kept whole (a brand); 'nappies for Jayden'
  * -> null (an unknown word after "for"); "Siobhan's cake" -> null (an unknown possessive); "Bob's Kitchen pouches" -> null (stripping

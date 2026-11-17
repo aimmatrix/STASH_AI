@@ -11,6 +11,7 @@ import {
     findGroceryShop,
     groceryPrice,
     groceryQuery,
+    withoutContainer,
     namesShopBeside,
     offerNotCurrent,
     plainShelfPrice,
@@ -418,6 +419,52 @@ describe('rework round 1: offer dates and where the loyalty line sits', () => {
         expect(offerNotCurrent('Offer runs 20/11/2026', TODAY)).toBe(true); // a date with no clear role
         expect(offerNotCurrent('£0.15/100g', TODAY)).toBe(false);
         expect(offerNotCurrent('Best before 01/11/2026', TODAY)).toBe(false); // not an offer line
+    });
+});
+
+describe('a known brand written with a possessive is part of the product (found by the live check, 17 Nov 2026)', () => {
+    it('groceryQuery keeps the brand, and still takes any other leading possessive off as a person\'s', () => {
+        expect(groceryQuery("McVitie's digestives 400g")).toBe("McVitie's digestives 400g");
+        expect(groceryQuery("some Kellogg's cornflakes")).toBe("Kellogg's cornflakes");
+        expect(groceryQuery("Ben & Jerry's ice cream")).toBe("Ben & Jerry's ice cream");
+        expect(groceryQuery("Jacob's cream crackers")).toBe("Jacob's cream crackers");
+        // Not brands: a person's, as before.
+        expect(groceryQuery("Tom's yoghurts")).toBe('yoghurts');
+        expect(groceryQuery("Jacob's cake")).toBe('cake'); // "Jacob's" is the brand only before its own products
+        expect(groceryQuery("Siobhan's cake")).toBe('cake');
+        // A brand alone names no product.
+        expect(groceryQuery("Kellogg's")).toBe('');
+    });
+
+    it('a branded item is never priced from another brand\'s product, or the shop\'s own', async () => {
+        const read = (title: string) => world({ found: ['tesco-clubcard'], readable: ['tesco-clubcard'], readings: () => [reading({ title })] }).run("McVitie's digestives 400g", 'Tesco');
+        // The live case: Tesco's own digestives at 65p answered a McVitie's line.
+        expect(await read('Tesco Digestive Biscuits 400G')).toBeNull();
+        expect(await read('Fox\'s Digestives 400G')).toBeNull();
+        expect(await read("McVitie's Digestives The Original 400G")).not.toBeNull();
+        expect(await read('Mcvities Digestives 400G')).not.toBeNull(); // the brand written without its apostrophe
+    });
+
+    it('an item with no brand is matched as before', async () => {
+        const read = (title: string) => world({ found: ['tesco-clubcard'], readable: ['tesco-clubcard'], readings: () => [reading({ title })] }).run('digestives 400g', 'Tesco');
+        expect(await read('Tesco Digestive Biscuits 400G')).not.toBeNull();
+    });
+});
+
+describe('a container or measure is never searched in place of the thing (found by the live check, 17 Nov 2026)', () => {
+    it('"a loaf of bread" is bread; "2 pints of milk" is milk, with its size', () => {
+        for (const [typed, searched] of [
+            ['a loaf of bread', 'bread'], ['tin of heinz beans', 'heinz beans'], ['bottle of coke', 'coke'], ['a pack of bananas', 'bananas'],
+            ['bag of sugar', 'sugar'], ['big bag of rice', 'rice'], ['two tins of tomatoes', 'tomatoes'], ['box of eggs', 'eggs'],
+            ["tin of McVitie's biscuits", "McVitie's biscuits"],
+            ['2 pints of milk', 'milk 2 pints'], ['a pint of milk', 'milk 1 pint'], ['2 litres of coke', 'coke 2 litres'], ['500g of mince', 'mince 500g'],
+        ] as const) expect(groceryQuery(typed), typed).toBe(searched);
+        expect(withoutContainer('half a pint of cream')).toBe('cream 0.5 pint');
+    });
+
+    it('a thing that only looks like one is left alone', () => {
+        for (const same of ['milk', 'pot noodle', 'semi skimmed milk 2.272l', 'free range eggs 12 pack', 'bag']) expect(groceryQuery(same), same).toBe(same);
+        expect(withoutContainer('a bag of')).toBe('a bag of'); // nothing after "of"
     });
 });
 
