@@ -196,3 +196,32 @@ export function providerAllowed(env: Env, provider: GuardedProvider): boolean {
 export function secretGuardOn(env: Env = process.env): boolean {
   return env.SECRET_GUARD_ENABLED === '1';
 }
+
+// ---------------------------------------------------------------------------
+// Hardening A9 (LLM-6): daily model-call limits (brain/modelBudget.ts). Always on: a cost and abuse limit, not a feature.
+// ---------------------------------------------------------------------------
+
+/** OWNER DECISION 5 (PLAN.md section 7): model calls one person's texts may make in their day, when no valid MODEL_CALLS_PER_DAY is set. */
+export const MODEL_CALLS_PER_DAY_DEFAULT = 150;
+/** Model calls every person's texts together may make in a UTC day, when no valid MODEL_CALLS_DAILY_CEILING is set. OWNER QUESTION. */
+export const MODEL_CALLS_DAILY_CEILING_DEFAULT = 20_000;
+/** The largest either limit takes from the environment; above it the default applies. */
+export const MODEL_CALLS_MAX = 1_000_000;
+
+function readLimit(raw: string | undefined, fallback: number): number {
+  const v = raw?.trim();
+  if (!v || !/^\d{1,7}$/.test(v)) return fallback;
+  const n = Number(v);
+  return n <= MODEL_CALLS_MAX ? n : fallback;
+}
+
+/**
+ * MODEL_CALLS_PER_DAY and MODEL_CALLS_DAILY_CEILING: plain whole numbers, 0 to MODEL_CALLS_MAX ('0' means no model calls at all).
+ * FAIL-SAFE: anything else (unset, '', '1.5', '-1', 'lots', too large) keeps the default; never read as "no limit".
+ */
+export function modelCallLimits(env: Env = process.env): { perPerson: number; ceiling: number } {
+  return {
+    perPerson: readLimit(env.MODEL_CALLS_PER_DAY, MODEL_CALLS_PER_DAY_DEFAULT),
+    ceiling: readLimit(env.MODEL_CALLS_DAILY_CEILING, MODEL_CALLS_DAILY_CEILING_DEFAULT),
+  };
+}

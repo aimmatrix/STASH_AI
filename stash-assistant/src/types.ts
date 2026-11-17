@@ -879,6 +879,11 @@ export interface UserState {
   categoryPlan?: CategoryPlan;
   /** Task 9.5: today's search and price-lookup counts (quota.ts). */
   searchUse?: SearchUse;
+  /**
+   * Hardening A9 (LLM-6): model calls on the person's local day (brain/modelBudget.ts), and whether the "quick answers only" line was said
+   * that day. Absent until the first call.
+   */
+  modelUse?: { day: IsoDay; count: number; noticed?: boolean };
   /** Run 8 task 17.3 (OWE_ENABLED=1 only): money the person says they owe someone ("I owe Jay £20"). Absent until the first one. */
   owes?: OweRecord[];
 }
@@ -1201,6 +1206,8 @@ export interface SearchMeta {
 
 export interface StoreMeta {
   clockIso?: IsoTime;
+  /** Hardening A9 (LLM-6): model calls made in turns on one UTC day, by everyone (MODEL_CALLS_DAILY_CEILING). */
+  modelCalls?: { day: IsoDay; count: number };
   /** Webhook / provider message ids already handled ("twilio:SM..."), with the wall-clock ms they were first seen (server/replayGuard.ts). */
   seenWebhookIds?: Record<string, number>;
   /** Waitlist holding mode (task 8.9, waitlist/holding.ts): one entry per number, keyed by a hash of the E.164 number (never the number). */

@@ -90,7 +90,8 @@ import { adviceReason, guardReply, unsafeReason } from './guard';
 import { deflection, offMoney } from './deflect';
 import { MONEY_ONLY } from '../copy/openChat';
 import { errorName, maskUserId } from '../log';
-import { TURN_FAILED } from '../copy/turn';
+import { MODEL_CAP, TURN_FAILED } from '../copy/turn';
+import { budgetedLlm, capNoticed, capNoticeOwed } from './modelBudget';
 import { pickReaction } from './reaction';
 import { receiptShopShown } from '../receipts/receipt';
 import { ownWordsTurn } from './ownWordsTurn';
@@ -156,6 +157,8 @@ interface Ctx {
   locked?: ReplyLock;
   /** Security S6.3 (SCAM_GUARD_ENABLED=1): the warning line, added by say() to the first message of this turn it fits on (never its own message). */
   scam?: string;
+  /** Hardening A9 (LLM-6): a model call was refused this turn (the day's limit): say() adds MODEL_CAP once that day, where it fits. */
+  capped?: boolean;
 }
 
 /** Run 8 task 18.1: the answers that state Stash's figures from the bank (the day, the week, the bills, how it was worked out). */
@@ -213,6 +216,9 @@ export async function handleInbound(
     ...(i.unreadPhotos && receiptsOn() ? { unreadPhotos: true } : {}) };
   // Hardening A1 (OPS-1): the state as it was before this turn, so a turn that throws half way never saves half its changes.
   const before = structuredClone(state);
+  // Hardening A9 (LLM-6): every model call this turn makes is counted against the person's day and everyone's; over either, none is made.
+  const budget = deps.llm ? budgetedLlm(deps.llm, deps.store, state, c.now, () => { c.capped = true; }) : null;
+  if (budget) c.deps = { ...deps, llm: budget.llm };
   let failure: { err: unknown } | undefined;
   try {
     // STOP, START and "delete my data" come first, in every state (task 5.1, brain/stop.ts): before the trial reply, the bank-link
@@ -239,6 +245,7 @@ export async function handleInbound(
     }
   }
   if (failure) await turnFailed(c, before, failure.err);
+  try { budget?.flush(); } catch (err) { deps.log?.(`model call count not saved (${errorName(err)})`); }
   return c.sent;
 }
 
@@ -254,7 +261,8 @@ async function turnFailed(c: Ctx, before: UserState, err: unknown): Promise<void
   const live = deps.store.get(userId);
   if (!live) return;
   try {
-    deps.store.put({ ...before, inbox: live.inbox, outbox: live.outbox });
+    // (The day's model calls stay counted: hardening A9.)
+    deps.store.put({ ...before, inbox: live.inbox, outbox: live.outbox, ...(live.modelUse ? { modelUse: live.modelUse } : {}) });
   } catch (saveErr) {
     deps.log?.(`turn failed: the earlier record could not be put back (${errorName(saveErr)}) for ${maskUserId(userId)}`);
   }
@@ -425,6 +433,11 @@ async function say(c: Ctx, kind: OutboundKind, text: string): Promise<void> {
     out = `${out}\n${c.scam}`;
     c.scam = undefined;
     noteScamLine(c.state, c.now);
+  }
+  // Hardening A9 (LLM-6): "Quick answers only for the rest of today…", once a day, on the first message it fits on.
+  if (c.capped && capNoticeOwed(c.state, c.now) && `${out}\n${MODEL_CAP}`.length <= limitFor(kind)) {
+    out = `${out}\n${MODEL_CAP}`;
+    capNoticed(c.state, c.now);
   }
   c.sent.push(await c.deps.send(c.userId, kind, out));
 }
