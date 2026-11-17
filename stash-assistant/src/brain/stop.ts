@@ -32,7 +32,7 @@ import { cancellable, cancelNow, deleteCustomerNow } from '../billing/provider';
 import { DELETE_BACKUPS_LINE } from '../copy/privacy';
 import { errorName } from '../log';
 import * as bc from '../copy/billing';
-import { deleteAsk, deleteCancelled, deleteDone, optedBackIn, optedOut, stoppedHelp } from '../copy/replies';
+import { deleteAsk, deleteCancelled, deleteTimedOut, deleteDone, optedBackIn, optedOut, stoppedHelp } from '../copy/replies';
 import * as bk from '../copy/banks';
 import { disconnectStopped, disconnectedByStop, readableBanks, stopBankOn } from '../bank/stopped';
 import { ON_DEMAND_WAIT_MS, syncBank } from '../bank/sync';
@@ -42,6 +42,8 @@ import { pendingCancelReply } from './sendMoneyTurn';
 
 /** How long after "delete my data" a DELETE still counts. After it the request is gone and a bare DELETE is just a word. */
 export const DELETE_CONFIRM_WINDOW_MS = 10 * 60 * 1000;
+/** Hardening C7 (UX-15): for this long after an ask, a bare DELETE that no longer counts is told the request timed out. */
+export const DELETE_LATE_NOTICE_MS = 24 * 60 * 60 * 1000;
 
 /** The text with case, punctuation, emoji and extra spaces removed: "STOP!!" and " stop 🛑 " are both "stop". */
 export function plain(raw: string): string {
@@ -81,7 +83,8 @@ export const isCommandText = (raw: string): boolean => {
  * for any text while a DELETE answer is awaited. The inbound queue uses it to keep these texts away from the held-message release.
  */
 export function isOptOutInput(state: UserState, raw: string): boolean {
-  return Boolean(state.profile.stopped) || Boolean(state.flags.deleteAskedAt) || isStopText(raw) || isDeleteAskText(raw);
+  return Boolean(state.profile.stopped) || Boolean(state.flags.deleteAskedAt) || isStopText(raw) || isDeleteAskText(raw)
+    || (Boolean(state.flags.deleteLastAskedAt) && DELETE_CONFIRM_RE.test(plain(raw))); // hardening C7: the late-DELETE line
 }
 
 /**
@@ -250,11 +253,22 @@ async function deleteStep(deps: Deps, state: UserState, t: string, now: Date, se
     const live = Number.isFinite(asked) && now.getTime() - asked >= 0 && now.getTime() - asked <= DELETE_CONFIRM_WINDOW_MS;
     state.flags.deleteAskedAt = undefined; // answered, or let go: either way the request is over
     if (DELETE_CONFIRM_RE.test(t) && live) return erase(deps, state, sent);
-    if (NO_RE.test(t)) { await say(deleteCancelled()); return { handled: true, sent }; }
+    if (NO_RE.test(t)) { state.flags.deleteLastAskedAt = undefined; await say(deleteCancelled()); return { handled: true, sent }; }
     // Anything else: the request is off and the text is read as normal (a stopped person gets no reply).
+  }
+  // Hardening C7 (UX-15): a bare DELETE with no live request, after a recent ask (the window ran out, or another text ended it): one
+  // line saying it timed out and how to start again. Nothing is deleted. Once said, a further bare DELETE is just a word again.
+  if (DELETE_CONFIRM_RE.test(t) && state.flags.deleteLastAskedAt) {
+    const last = Date.parse(state.flags.deleteLastAskedAt);
+    state.flags.deleteLastAskedAt = undefined;
+    if (Number.isFinite(last) && now.getTime() - last >= 0 && now.getTime() - last <= DELETE_LATE_NOTICE_MS) {
+      await say(deleteTimedOut());
+      return { handled: true, sent };
+    }
   }
   if (DELETE_ASK_RE.test(t)) {
     state.flags.deleteAskedAt = now.toISOString();
+    state.flags.deleteLastAskedAt = state.flags.deleteAskedAt;
     // Deleting cancels a live subscription too (task 8.3), so the ask says so; it never points to BILLING (gone after the delete).
     await say(billingRuns(state.profile, now) || cancellable(state) ? bc.deleteAskSubscribed() : deleteAsk({ paid: false }));
     return { handled: true, sent };

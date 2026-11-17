@@ -163,7 +163,12 @@ export function stoppedHelp(): string {
 
 /** "Delete my data" asked: the one confirmation. A paying person is told first that billing is separate. */
 export function deleteAsk(i: { paid: boolean }): string {
-  return `This deletes everything Stash knows about you and can't be undone.${i.paid ? ' Billing continues until you cancel it: text BILLING.' : ''} Reply DELETE to confirm.`;
+  return `This deletes everything Stash knows about you and can't be undone.${i.paid ? ' Billing continues until you cancel it: text BILLING.' : ''} Reply DELETE within 10 minutes to confirm.`;
+}
+
+/** Hardening C7 (UX-15): a bare DELETE after the 10 minutes ran out, or after another text ended the request. Nothing was deleted. */
+export function deleteTimedOut(): string {
+  return 'That request timed out. Say "delete my data" to start again.';
 }
 
 /** The last message a deleted person is ever sent. `bank` says what happened at the bank when they had one linked. */

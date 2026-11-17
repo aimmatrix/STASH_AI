@@ -363,7 +363,7 @@ describe('holding mode, a number WITH an account: the normal delete flow, and on
     await t.app.close();
   });
 
-  it('DELETE after the confirm window deletes nothing and sends nothing', async () => {
+  it('DELETE after the confirm window deletes nothing; it is told the request timed out (hardening C7)', async () => {
     const t = await boot(HOLD);
     account(t.store, MEMBER, { bank: true, sub: SUB() });
     await say(t, MEMBER, 'delete my data');
@@ -372,7 +372,9 @@ describe('holding mode, a number WITH an account: the normal delete flow, and on
     expect(t.store.findByPhone(MEMBER)).toBeDefined();
     expect(t.revoked).toEqual([]);
     expect(stripeCancels(t)).toHaveLength(0);
-    expect(whatsapps(t)).toHaveLength(1); // only the ask
+    // Hardening C7 (UX-15): was "sends nothing"; the late DELETE now gets the one timed-out line.
+    expect(whatsapps(t)).toHaveLength(2);
+    expect(whatsapps(t)[1][1]).toBe('That request timed out. Say "delete my data" to start again.');
     await t.app.close();
   });
 

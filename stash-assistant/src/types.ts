@@ -811,6 +811,8 @@ export interface UserFlags {
   pausedNoticeSent?: boolean;     // "I'm paused" sent once while paused
   /** "Delete my data" was asked and Stash is waiting for DELETE; when it was asked (brain/stop.ts DELETE_CONFIRM_WINDOW_MS). */
   deleteAskedAt?: IsoTime;
+  /** Hardening C7 (UX-15): when the last "delete my data" ask was made, kept after it ends so a late bare DELETE is told it timed out (cleared by a no, or after that line). */
+  deleteLastAskedAt?: IsoTime;
   subReminders?: boolean;         // a reminder the day before each subscription (asked after linking)
   subRemindersSent?: string[];    // `${obligationId}:${due}`
   trialNoticeSent?: boolean;      // "your trial ends tomorrow"
