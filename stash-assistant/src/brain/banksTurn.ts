@@ -14,7 +14,8 @@
 // plain "bank"): "remove the gym budget" names no bank, so it is not read here. Nothing is removed on anything but a bare, in-time REMOVE.
 // Nothing here stores, logs or sends what they wrote.
 import type { BankSync, Deps, OutboundKind, UserState } from '../types';
-import { bankRequiredOn } from '../features';
+import { balanceOn, bankRequiredOn } from '../features';
+import { accountsAsk } from './balanceTurn';
 import { BANK_REMOVE_CONFIRM_MS, MAX_BANKS, bankById, bankLabel, banksOf, ensureIds, multiBankOn } from '../bank/banks';
 import { removeBank } from '../bank/sync';
 import * as bc from '../copy/banks';
@@ -28,7 +29,14 @@ import { NOTICE_NOT_YOU } from '../copy/security';
 export interface BanksTurnResult { reply: string; kind: OutboundKind }
 
 const ADD_RE = /^(?:please )?(?:link|add|connect)(?: (?:another|an other|a|my other|one more|a second|a new|my second|other|my new))? bank(?: account)?(?: please| too| as well)?$/;
-const LIST_RE = /^(?:my banks|my bank accounts|banks|(?:show|list)(?: me)?(?: all)? my banks|which banks(?: have i linked| are linked| do i have(?: linked)?)?|what banks(?: have i linked| are linked| do i have(?: linked)?)?)$/;
+/**
+ * Owner phone test, 17 Nov 2026: "i want to connect my monzo too", "how do I link another bank", "can I add my barclays". A linking
+ * verb, then a bank-ish word or one word that names it, and nothing else. Never "add £20…" (a figure) and never "add lunch" (no
+ * linking verb but add, and add needs the word bank or account).
+ */
+const ADD_LOOSE_RE = /^(?:(?:i want to|i wanna|i'?d like to|id like to|can i|can you|could you|how do i|how can i|let me|help me|i need to) )?(?:(?:link|connect|hook up|plug in)(?: up)?(?: (?:another|an other|a|my other|one more|a second|a new|my second|other|my new|my|an?))?(?! (?:it|that|this|them|me|you|us|with|to|up)\b)(?: [a-z&]+)?(?: (?:bank|banks|bank account|account|card))?|add(?: (?:another|an other|a|my other|one more|a second|a new|my second|my))?(?: [a-z&]+)? (?:bank|bank account))(?: (?:too|as well|also|please|pls|now|to stash|to this))*$/;
+/** "my banks", "what banks ?", "which banks are connected", "show my banks" (owner phone test, 17 Nov 2026: widened). */
+const LIST_RE = /^(?:(?:show|list|see|check)(?: me)?(?: all)?(?: of)? my (?:linked |connected )?banks|my (?:linked |connected )?banks|banks|(?:which|what|wat) banks?(?: (?:have i|do i have|are|r|did i|have you got|do you have)(?: got)?(?: linked| connected| added| set up| hooked up)?)?(?: (?:linked|connected))?(?: (?:atm|rn|now|currently|for me))?)$/;
 const REMOVE_RE = /^(?:please )?(?:remove|disconnect|unlink)(?: my| the)? (.+?)(?: bank account| bank| account)?(?: please)?$/;
 /** A bare LINK from someone who removed their last bank: the add-a-bank page (they have no re-link to send). */
 const LINK_RE = /^(?:link|new link|link my bank|link a bank|send (?:it|the link) again|resend)$/;
@@ -79,12 +87,13 @@ export async function banksTurn(state: UserState, raw: string, ctx: BanksCtx): P
 
   const banks = banksOf(state);
   if (ctx.stopped) return removeAskTurn(state, t, banks, ctx);
-  if (ADD_RE.test(t) || (LINK_RE.test(t) && banks.length === 0 && state.bankRemovedAt)) {
+  if (ADD_RE.test(t) || (ADD_LOOSE_RE.test(t) && /\s/.test(t) && !/\d/.test(t)) || (LINK_RE.test(t) && banks.length === 0 && state.bankRemovedAt)) {
     if (banks.length >= MAX_BANKS) return { reply: bc.tooMany(MAX_BANKS), kind: 'reply' };
     return { reply: bc.addLink(addBankUrl(ctx.deps, state), banks.length === 0), kind: 'link' };
   }
-  if (LIST_RE.test(t)) {
-    return { reply: bc.banksList(banks.map((b) => ({ label: bankLabel(state, b), working: b.status === 'ok' }))), kind: 'reply' };
+  // (With BALANCE_ENABLED unset there is no accounts answer: "my accounts" gets this list, which names no figure.)
+  if (LIST_RE.test(t) || (!balanceOn() && accountsAsk(raw)?.scope === 'all')) {
+    return { reply: bc.banksList(banks.map((b) => ({ label: bankLabel(state, b), working: b.status === 'ok', accounts: b.accounts.length })), { accountsAnswer: balanceOn() }), kind: 'reply' };
   }
   return removeAskTurn(state, t, banks, ctx);
 }

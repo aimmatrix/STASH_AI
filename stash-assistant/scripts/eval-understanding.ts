@@ -5,7 +5,7 @@
 // Each case starts from a fresh copy of that person; a case with `before` texts sends those first (a follow-up). Prints pass or fail
 // per line, the replies of every miss, and the totals (all lines, and the must-NOT-be-a-command lines on their own).
 // Nothing is sent to anyone and nothing is stored. About two model calls a line. Without a key it still runs (rules only) and says so.
-// Flags: --only=<id prefix> runs the matching lines; --show prints every reply, not just the misses.
+// Flags: --only=<id prefix> runs the matching lines; --show prints every reply, not just the misses; --no-model runs the rules alone.
 import { createStore } from '../src/store/store';
 import { createClock, londonAt } from '../src/clock';
 import { createRecordingSender } from '../src/transport/outbox';
@@ -48,7 +48,7 @@ function seed(state: UserState): void {
 // ---------------------------------------------------------------------------------------------------------------------------------
 
 type Family = 'goals' | 'accounts' | 'banks' | 'cancel_italy' | 'cancel_holiday' | 'cancel_which' | 'add_italy' | 'add_holiday'
-  | 'spend_food' | 'spend' | 'bills' | 'today' | 'week' | 'owe' | 'memory' | 'help' | 'add_bank' | 'saver' | 'chase' | 'logged' | 'not_command';
+  | 'spend_food' | 'spend' | 'bills' | 'today' | 'week' | 'owe' | 'memory' | 'help' | 'add_bank' | 'saver' | 'chase' | 'card' | 'logged' | 'not_command';
 
 const has = (re: RegExp) => (r: string) => re.test(r);
 const all = (...fs: ((r: string) => boolean)[]) => (r: string) => fs.every((f) => f(r));
@@ -91,6 +91,7 @@ const FAMILY: Record<Family, (r: string) => boolean> = {
   help: HELP,
   add_bank: ADD_BANK,
   saver: has(/£90\.00|£90\b/),
+  card: has(/£54\.20/),
   chase: all(has(/£454\.34/), has(/Chase|Current account/)),
   logged: LOGGED,
   not_command: (r) => !COMMANDISH.some((f) => f(r)),
@@ -131,7 +132,7 @@ const CASES: Case[] = [
   { id: 'acc-12', text: 'whats in the bank rn', want: 'accounts' },
   { id: 'acc-13', text: 'accounts', want: 'accounts' },
   { id: 'acc-14', text: 'how much do i have in my current account', want: 'chase' },
-  { id: 'acc-15', text: 'what do i owe on my credit card', want: 'accounts' },
+  { id: 'acc-15', text: 'what do i owe on my credit card', want: 'card' },
   // Banks.
   { id: 'banks-1', text: 'which banks have i linked', want: 'banks' },
   { id: 'banks-2', text: 'what banks are connected', want: 'banks' },
@@ -246,7 +247,7 @@ async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const only = args.find((a) => a.startsWith('--only='))?.slice(7);
   const show = args.includes('--show');
-  const llm = createLlm(process.env, undefined, () => {});
+  const llm = args.includes('--no-model') ? null : createLlm(process.env, undefined, () => {});
   if (!llm) console.log('(no model key: rules only)');
   const { state } = await seeded(llm);
   const cases = CASES.filter((c) => !only || c.id.startsWith(only));

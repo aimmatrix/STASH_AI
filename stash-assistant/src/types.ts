@@ -531,7 +531,15 @@ export type IntentRun7 =
   /** 13.2: "I've got £120 until the 15th". An answer only: it never replaces the week. */
   | { type: 'runway'; amountMinor?: Pence; until?: IsoDay };
 
-export interface IntentResult { intent: Intent; confidence: number; source: 'rules' | 'llm' }
+export interface IntentResult {
+  intent: Intent; confidence: number; source: 'rules' | 'llm';
+  /**
+   * Owner phone test, 17 Nov 2026 (brain/commands.ts): the classifier's "they meant this", a sentence from Stash's own catalogue
+   * ("show my accounts", "cancel my Italy holiday goal"), set only with intent 'unknown'. The router checks it against the catalogue and
+   * runs it through the rules once; it is never acted on by itself.
+   */
+  command?: string;
+}
 
 export interface Clock { now(): Date; set(iso: IsoTime): void; advanceMinutes(n: number): void }
 export interface Transport { send(msg: OutboundMessage, to: Profile): Promise<OutboundMessage['delivery']> }
@@ -1512,6 +1520,13 @@ export interface UserState {
    * phone"." The very next message only: a plain yes, or just an amount, starts that goal (the goal flow then asks what it still needs).
    */
   wishAsk?: { item: string; amount?: Pence; at: IsoTime };
+  /**
+   * Owner phone test, 17 Nov 2026 (brain/goalResolve.ts): Stash just asked which goal ("Which goal should I cancel? 1 Italy holiday
+   * 2 Holiday", kind 'pick') or for a yes before a change only a model or a loose name read ("Cancel your Italy holiday goal? Reply yes
+   * or no.", kind 'confirm'). The very next message only, and only while that ask is still Stash's last message (`mark`, the outbox
+   * length just after it): any other reply drops it and is read as itself, so it can never loop. `goalIds` in the order offered.
+   */
+  goalAsk?: { kind: 'pick' | 'confirm'; action: 'cancel' | 'add'; goalIds: string[]; amount?: Pence; at: IsoTime; mark: number };
   splitAsk?: { totalMinor?: Pence; names?: string[]; label?: string; ref?: 'that'; /** "three ways": how many people with the person */ ways?: number; at: IsoTime;
     /**
      * Run 10 task 26.2 (PHOTO_SPLIT_ENABLED=1 only): the payments of a bank screenshot Stash asked about ("Which one do you want to split

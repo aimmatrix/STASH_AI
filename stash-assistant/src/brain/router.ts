@@ -77,6 +77,7 @@ import { homeTurn } from './homeTurn';
 import { safetyTurn } from './safetyTurn';
 import { trustTurn } from './trustTurn';
 import { parseGoalCancel } from './goalCancel';
+import { readGoalPick, resolveGoal } from './goalResolve';
 import { standsAlone, type OpenItem } from './standsAlone';
 import { asksSomething, bareReply, goalDateOnly, leadsWithYesNo, plainAnswer, plainSetupAnswer, plainYesNo, SETUP_CANCEL, type OpenAsk } from './setupAnswer';
 import * as interruptCopy from '../copy/interrupt';
@@ -131,6 +132,13 @@ interface Ctx {
   splitAsk?: UserState['splitAsk'];
   /** Hardening round 5 (rig R4-T1 GOAL-10): the wish Stash just asked about, for this message only. */
   wishAsk?: UserState['wishAsk'];
+  /** Owner phone test, 17 Nov 2026: "Which goal…?" or "Cancel your … goal?" Stash just asked, for this message only (goalAskTurn). */
+  goalAsk?: UserState['goalAsk'];
+  /**
+   * Owner phone test, 17 Nov 2026 (brain/commands.ts): this text is the classifier's rewrite of what they typed, from Stash's catalogue,
+   * being run through the rules once. No model is asked again, and a change it would make is asked about first.
+   */
+  rewritten?: true;
   userId: string;
   now: Date;
   sent: OutboundMessage[];
@@ -406,6 +414,10 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // Hardening round 5 (rig R4-T1 GOAL-10): "Want to save for it?" is answered by the very next message only (route, step 1-wish).
   c.wishAsk = state.wishAsk;
   state.wishAsk = undefined;
+  // Owner phone test, 17 Nov 2026: "Which goal should I cancel? 1 … 2 …" / "Cancel your … goal?" is answered by the very next message only.
+  c.goalAsk = state.goalAsk;
+  state.goalAsk = undefined;
+  if (c.goalAsk && raw && !c.images && !state.profile.paused && (await goalAskTurn(c, raw))) return;
   // CANCEL / BILLING (task 5.2): the whole message only; after STOP (a stopped person never gets here) and before the ended-trial reply, so a
   // person who never paid is told there is nothing to cancel rather than just being sent the pay link.
   // Hardening C8 (UX-5, rig T2): a bare "cancel" while Stash's split question or another question is waiting closes that question; it is
@@ -1581,7 +1593,7 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
   // OPEN_CHAT_ENABLED: a status question that asked something the fixed line cannot answer ("food last month", "when do I get paid").
   if (OPEN_STATUS.has(rr.intent.type) && needsOpenAnswer(raw) && await openAnswer(c, raw, snap)) return;
   // Hardening A4 (LLM-10): a spend or goal top-up that only the model read is asked about first; the rules' own reads act as before.
-  if (rr.source === 'llm' && (rr.intent.type === 'log_spend' || rr.intent.type === 'goal_add_money') && (await askBeforeSaving(c, raw, rr.intent))) return;
+  if ((rr.source === 'llm' || c.rewritten) && (rr.intent.type === 'log_spend' || rr.intent.type === 'goal_add_money') && (await askBeforeSaving(c, raw, rr.intent))) return;
   return execute(c, rr.intent, raw, snap);
 }
 
@@ -1596,9 +1608,11 @@ async function askBeforeSaving(c: Ctx, raw: string, intent: Extract<Intent, { ty
   let ask: string;
   if (intent.type === 'goal_add_money') {
     const open = c.state.goals.filter((g) => g.status === 'active' || g.status === 'paused');
-    const goal = intent.goalName ? open.find((g) => nameMatches(g, intent.goalName!)) : open.length === 1 ? open[0] : undefined;
-    if (!goal) return false;
+    const match = resolveGoal(open, intent.goalName); // (no name: the one goal running, or none: several are asked about by number)
+    if (match.kind !== 'one') return false;
+    const goal = match.goal;
     ask = modelRead.goalAddAsk(amount, goal.name);
+    intent = { ...intent, goalName: goal.name }; // the yes adds to exactly this goal, by its whole name
   } else {
     ask = modelRead.logAsk(amount, spendLabel(intent.label, raw));
   }
@@ -2693,19 +2707,17 @@ async function routeParked(c: Ctx, raw: string, item: OpenItem, setup?: { q: Que
  * or when nothing is named and no goal is running. Several goals and none named: asks which, changes nothing.
  */
 async function goalCancelTurn(c: Ctx, raw: string): Promise<boolean> {
-  const ask = parseGoalCancel(raw);
+  const ask = parseGoalCancel(raw, c.state.goals.filter((g) => g.status !== 'done').map((g) => g.name));
   if (!ask) return false;
   const { state } = c;
   const draft = state.flow?.type === 'goal' ? state.flow : undefined;
   const draftName = draft ? (draft.draft.name ?? draft.proposal?.name) : undefined;
   const open = state.goals.filter((g) => g.status === 'active' || g.status === 'paused' || g.status === 'pending_confirm');
-  const loose = ask.name ? open.filter((g) => nameMatches(g, ask.name!)) : open;
-  // Live 17 Nov (PR #333 send-money run): with "Italy holiday" and "Holiday" running, "cancel my Holiday goal" and "cancel my Italy
-  // holiday goal" both matched both and got "Which goal?". A goal whose whole name is what the person typed is the one meant.
-  const plainName = (x: string): string => normaliseText(x).replace(/^(?:the|my) /, '').trim();
-  const exact = ask.name && loose.length > 1 ? loose.filter((g) => plainName(g.name) === plainName(ask.name!)) : [];
-  const named = exact.length === 1 ? exact : loose;
-  const draftNamed = !!draft && (!ask.name || (!!draftName && nameMatches({ name: draftName } as Goal, ask.name)));
+  // Owner phone test, 17 Nov 2026 (brain/goalResolve.ts): the whole name wins ("Holiday" beside "Italy holiday"), then the one goal its
+  // distinguishing words fit ("the italy one"); only a truly ambiguous name asks, once, with numbered choices.
+  const match = ask.name ? resolveGoal(open, ask.name) : null;
+  const named = !ask.name ? open : match!.kind === 'one' ? [match!.goal] : match!.kind === 'many' ? match!.goals : [];
+  const draftNamed = !!draft && (!ask.name || (!!draftName && resolveGoal([{ name: draftName } as Goal], ask.name).kind === 'one'));
   // Hardening round 4 (rig R3-T1 GOAL-12): "delete my goal" with a running Holiday goal AND a Holiday goal being set up dropped only the
   // draft, said "I've dropped Holiday", and the running goal stayed. A running goal named (or, with no name, the one running) is the one
   // meant; the draft alone is dropped only when no running goal fits.
@@ -2713,15 +2725,26 @@ async function goalCancelTurn(c: Ctx, raw: string): Promise<boolean> {
   if (open.length === 0) { await say(c, 'reply', goalCancelCopy.NO_GOALS); return true; }
   if (ask.name && named.length === 0) { await say(c, 'reply', goalCancelCopy.noSuchGoal(open.map((g) => g.name))); return true; }
   // No name, a running goal and a draft of another name: which one is not known, so nothing changes.
-  const sameAsDraft = !!draftName && named.some((g) => nameMatches(g, draftName));
-  if (!ask.name && draft && draftName && !sameAsDraft) { await say(c, 'reply', goalCancelCopy.whichGoal([...named.map((g) => g.name), draftName])); return true; }
-  if (named.length > 1) { await say(c, 'reply', goalCancelCopy.whichGoal(named.map((g) => g.name))); return true; }
+  const sameAsDraft = !!draftName && named.some((g) => { const m = resolveGoal([g], draftName); return m.kind === 'one' && m.how === 'name'; });
+  if (!ask.name && draft && draftName && !sameAsDraft) { await say(c, 'reply', goalCancelCopy.whichGoalDraft([...named.map((g) => g.name), draftName], draftName)); return true; }
+  if (named.length > 1) { await askGoal(c, 'pick', 'cancel', named); return true; }
   const goal = named[0];
+  // A cancel only the model's rewrite or a loose name read ("drop the italy trip") is asked about first; a name typed is done now.
+  if (c.rewritten || match?.kind === 'one' && match.how === 'loose') { await askGoal(c, 'confirm', 'cancel', [goal]); return true; }
+  await cancelGoalNow(c, goal, { named: !!ask.name, draftNamed, sameAsDraft });
+  return true;
+}
+
+/** Cancels one goal (undo puts it back), and the draft named with it; says so. */
+async function cancelGoalNow(c: Ctx, goal: Goal, o: { named: boolean; draftNamed: boolean; sameAsDraft: boolean } = { named: true, draftNamed: false, sameAsDraft: false }): Promise<void> {
+  const { state } = c;
+  const draft = state.flow?.type === 'goal' ? state.flow : undefined;
+  const draftName = draft ? (draft.draft.name ?? draft.proposal?.name) : undefined;
   state.goals = state.goals.filter((g) => g.id !== goal.id);
   remember(c, { kind: 'goal_cancel', goal: { ...goal } });
   // The draft named with it (or one of the same name, with no name said) goes too, and the reply says so: the reply only claims what
   // is really gone.
-  const dropDraft = !!draft && state.flow === draft && draftNamed && (!!ask.name || sameAsDraft || !draftName);
+  const dropDraft = !!draft && state.flow === draft && o.draftNamed && (o.named || o.sameAsDraft || !draftName);
   if (dropDraft) state.flow = undefined;
   const change = recomputePlan(state, c.now);
   const text = copy.goalUpdate({ kind: 'cancelled', goal, budgetNow: change.snapshot.plan.budget });
@@ -2732,6 +2755,47 @@ async function goalCancelTurn(c: Ctx, raw: string): Promise<boolean> {
     if (draft.awaiting === 'confirm') { draft.proposal = undefined; await advanceGoal(c, refresh(state, c.now)); }
     else { draft.at = nowIso(c); await say(c, 'question', interruptCopy.goalStill(draft.awaiting, draft.draft.name)); }
   }
+}
+
+/**
+ * Owner phone test, 17 Nov 2026: asks which goal (numbered) or for a yes, and keeps the ask for the very next message only
+ * (state.goalAsk, read by goalAskTurn). Saved after it is said, with the outbox length then, so a newer message from Stash retires it.
+ */
+async function askGoal(c: Ctx, kind: 'pick' | 'confirm', action: 'cancel' | 'add', goals: Goal[], amount?: Pence): Promise<void> {
+  const shown = goals.slice(0, 4);
+  const text = kind === 'pick' ? goalCancelCopy.whichGoal(shown, { action, ...(amount !== undefined ? { amount } : {}) })
+    : action === 'cancel' ? goalCancelCopy.cancelAsk(shown[0]) : goalCancelCopy.addAsk(amount ?? 0, shown[0].name);
+  await say(c, 'question', text);
+  c.state.goalAsk = { kind, action, goalIds: shown.map((g) => g.id), ...(amount !== undefined ? { amount } : {}), at: nowIso(c), mark: turnMark(c.state).outbox };
+}
+
+/**
+ * The answer to askGoal's question, by the very next message, while that question is still Stash's last message and recent. A pick by
+ * number, "the first", a name or a figure acts (the person chose it); "never mind" or a no changes nothing; anything else is not an
+ * answer: false, and the text is read as itself (the question is gone either way, so it can never loop).
+ */
+async function goalAskTurn(c: Ctx, raw: string): Promise<boolean> {
+  const ask = c.goalAsk;
+  c.goalAsk = undefined;
+  if (!ask || !recent(ask.at, c.now) || turnMark(c.state).outbox !== ask.mark) return false;
+  const goals = ask.goalIds.map((id) => c.state.goals.find((g) => g.id === id && (g.status === 'active' || g.status === 'paused' || g.status === 'pending_confirm'))).filter((g): g is Goal => !!g);
+  if (goals.length === 0) return false;
+  let goal: Goal | undefined;
+  if (ask.kind === 'confirm') {
+    const t = normaliseText(raw).replace(/[.!]+$/, '').trim();
+    const yn = yesNoOf(t);
+    if (yn === 'decline' || /^(?:never ?mind|nevermind|leave it|keep it)$/.test(t)) { await say(c, 'reply', goalCancelCopy.goalKept(goals[0].name)); return true; }
+    if (yn !== 'confirm' || !plainYesNo(t)) return false;
+    goal = goals[0];
+  } else {
+    const pick = readGoalPick(raw, goals);
+    if (pick === null) return false;
+    if (pick === 'none') { await say(c, 'reply', goalCancelCopy.goalKept()); return true; }
+    goal = pick;
+  }
+  if (ask.action === 'cancel') { await cancelGoalNow(c, goal); return true; }
+  if (ask.amount === undefined) return false;
+  await addToGoalNow(c, goal, ask.amount);
   return true;
 }
 
@@ -2871,21 +2935,21 @@ async function addMoneyToGoal(c: Ctx, goalName: string | undefined, amount: Penc
   const { state } = c;
   const open = state.goals.filter((g) => g.status === 'active' || g.status === 'paused');
   if (open.length === 0) {
-    const done = state.goals.find((g) => g.status === 'done' && (!goalName || nameMatches(g, goalName)));
+    const done = state.goals.find((g) => g.status === 'done' && (!goalName || resolveGoal([g], goalName).kind === 'one'));
     return say(c, 'reply', done ? afford.goalAlreadyDone({ name: done.name }) : afford.noGoalYet());
   }
-  let goal: Goal | undefined;
-  if (goalName) {
-    goal = open.find((g) => nameMatches(g, goalName));
-    if (!goal) return say(c, 'reply', afford.goalNotFound({ names: open.map((g) => g.name) }));
-  } else if (open.length === 1) {
-    goal = open[0];
-  } else {
-    // More than one goal and none named: ask which, never pick one.
-    const options: Intent[] = open.slice(0, 4).map((g) => ({ type: 'goal_add_money', goalName: g.name, amount }));
-    state.flow = { type: 'clarify', originalText: '', options, attempts: 0, at: nowIso(c) };
-    return say(c, 'reply', copy.didYouMean({ options: options.map((o, idx) => ({ key: String(idx + 1), label: intentLabel(o) })) }));
-  }
+  // Owner phone test, 17 Nov 2026 (brain/goalResolve.ts): "put £20 into holiday" is Holiday, never Italy holiday; a name that fits
+  // several (or none named, with several running) asks once, numbered; a loose fit ("italy trip") or a rewrite is asked about first.
+  const match = resolveGoal(open, goalName);
+  if (match.kind === 'none') return say(c, 'reply', afford.goalNotFound({ names: open.map((g) => g.name) }));
+  if (match.kind === 'many') return askGoal(c, 'pick', 'add', match.goals, amount);
+  if (c.rewritten || match.how === 'loose') return askGoal(c, 'confirm', 'add', [match.goal], amount);
+  return addToGoalNow(c, match.goal, amount);
+}
+
+/** Puts money into one goal (undo takes it back out) and says so. */
+async function addToGoalNow(c: Ctx, goal: Goal, amount: Pence): Promise<void> {
+  const { state } = c;
   const updated = addToGoal(goal, amount);
   state.goals = state.goals.map((g) => (g.id === goal.id ? updated : g));
   remember(c, { kind: 'goal_add', goalId: goal.id, goalName: goal.name, amount, wasStatus: goal.status });

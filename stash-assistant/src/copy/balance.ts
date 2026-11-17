@@ -13,31 +13,72 @@ export interface BalanceLine {
   card: boolean;
 }
 
-const amount = (l: BalanceLine): string => (l.own ? formatExact(l.balance) : `${l.currency} ${(Math.abs(l.balance) / 100).toFixed(2)}`);
+/** An account's name never shows a full account number: a run of 6 or more digits keeps only its last 4 ("Account …5678"). */
+export function safeAccountName(name: string): string {
+  return String(name ?? '').replace(/\d(?:[ -]?\d){5,}/g, (run) => `…${run.replace(/\D/g, '').slice(-4)}`).replace(/\s+/g, ' ').trim().slice(0, 40) || 'Account';
+}
 
-function line(l: BalanceLine, oneBank: boolean): string {
-  const name = oneBank ? l.account : `${l.bank}, ${l.account}`;
-  if (l.card) return l.balance === 0 ? `• ${name}: nothing owed` : `• ${name}: ${amount({ ...l, balance: Math.abs(l.balance) })} owed`;
-  const sign = l.balance < 0 ? '-' : '';
-  return `• ${name}: ${sign}${amount({ ...l, balance: Math.abs(l.balance) })}`;
+/** Always to the penny ("£90.00", never "£90"): a balance is the bank's own exact figure. */
+const pence = (p: number): string => {
+  const whole = formatExact(Math.abs(p));
+  return /[.]\d{2}$/.test(whole) || /₦/.test(whole) ? whole : `${whole}.00`;
+};
+const exactAmount = (l: BalanceLine): string => (l.own ? pence(l.balance) : `${l.currency} ${(Math.abs(l.balance) / 100).toFixed(2)}`);
+
+function accountLine(l: BalanceLine): string {
+  const name = safeAccountName(l.account);
+  if (l.card) return l.balance === 0 ? `• ${name}: nothing owed` : `• ${name}: ${exactAmount(l)} owed`;
+  return `• ${name}: ${l.balance < 0 ? '-' : ''}${exactAmount(l)}`;
 }
 
 /**
- * The balances, one line each, then the total of the current accounts (cards are shown as owed and never added in). `asOf` is a
- * short "9:14am Fri 14 Nov" when the figures are over an hour old; `missing` says one bank has none yet.
+ * Owner phone test, 17 Nov 2026 ("Your accounts show £18, £54, £90, £500 balances" was a model's line with no names): every account
+ * named under its bank, to the penny, one per line; then the total of the money they have (cards are owed, never added in, and said on
+ * their own line); then when the bank last gave the figures. `asOf` is "5:50pm" (today) or "9:14am Fri 14 Nov". `missing`: banks linked
+ * with no balance yet. A person glances once and is done.
  */
-export function balances(lines: BalanceLine[], o: { asOf?: string; missing?: boolean } = {}): string {
-  const banks = new Set(lines.map((l) => l.bank));
-  const oneBank = banks.size === 1;
-  const head = !oneBank ? 'Your balances:' : lines[0].bank === 'your bank' ? 'Your balance:' : `Your balance at ${lines[0].bank}:`;
+export function balances(lines: BalanceLine[], o: { asOf?: string; missing?: boolean; missingBanks?: string[] } = {}): string {
+  const banks = [...new Set(lines.map((l) => l.bank))];
+  const blocks = banks.map((b) => `${b === 'your bank' ? 'Your bank' : b}\n${lines.filter((l) => l.bank === b).map(accountLine).join('\n')}`);
   const accounts = lines.filter((l) => !l.card && l.own);
   const total = accounts.reduce((s, l) => s + l.balance, 0);
-  // Terra 16 Nov: "£153 across your accounts" beside a USD account read as wrong. Say what the total leaves out.
   const foreign = [...new Set(lines.filter((l) => !l.card && !l.own).map((l) => l.currency))];
-  const sum = accounts.length > 1 ? `\nThat's ${total < 0 ? '-' : ''}${formatExact(Math.abs(total))} across your accounts${foreign.length ? ` (not counting your ${foreign.join(' and ')} account${lines.filter((l) => !l.card && !l.own).length > 1 ? 's' : ''})` : ''}.` : '';
-  const when = o.asOf ? `\nAs of ${o.asOf}, from your bank's last update.` : '';
-  const gap = o.missing ? "\nI don't have a balance from your other bank yet. It'll show after its next update." : '';
-  return `${head}\n${lines.map((l) => line(l, oneBank)).join('\n')}${sum}${when}${gap}`;
+  const owed = lines.filter((l) => l.card && l.own && l.balance < 0).reduce((s, l) => s - l.balance, 0);
+  const cards = lines.filter((l) => l.card && l.own && l.balance < 0).length;
+  const when = o.asOf ? `, as of ${o.asOf}` : '';
+  const foot: string[] = [];
+  if (accounts.length > 0) {
+    const notCounting = foreign.length ? ` (not counting your ${foreign.join(' and ')} account${lines.filter((l) => !l.card && !l.own).length > 1 ? 's' : ''})` : '';
+    foot.push(`${total < 0 ? '-' : ''}${pence(total)} in total${notCounting}${when}.`);
+  } else if (o.asOf) foot.push(`As of ${o.asOf}.`);
+  if (owed > 0) foot.push(`You owe ${pence(owed)} on your card${cards > 1 ? 's' : ''}. That isn't taken off the total.`);
+  const gap = o.missingBanks?.length
+    ? `I don't have a balance from ${o.missingBanks.join(' or ')} yet. It'll show after its next update.`
+    : o.missing ? "I don't have a balance from your other bank yet. It'll show after its next update." : '';
+  return [`Your accounts:`, ...blocks, [foot.join('\n'), gap].filter(Boolean).join('\n')].filter(Boolean).join('\n\n');
+}
+
+/**
+ * "how much is in my savings", "my Chase", "what do I owe on my card": only the accounts asked about. One account is one line; more
+ * are the list above.
+ */
+export function someBalances(lines: BalanceLine[], o: { asOf?: string } = {}): string {
+  const when = o.asOf ? ` (as of ${o.asOf})` : '';
+  if (lines.length === 1) {
+    const l = lines[0];
+    // "Chase Saver"; an account whose name already carries the bank's name stays as it is ("Plaid Credit Card", not "Royal Bank of Plaid Plaid Credit Card").
+    const bankWords = new Set(l.bank.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 3));
+    const named = safeAccountName(l.account);
+    const where = l.bank === 'your bank' || named.toLowerCase().split(/[^a-z0-9]+/).some((w) => bankWords.has(w)) ? named : `${l.bank} ${named}`;
+    if (l.card) return l.balance === 0 ? `Nothing owed on your ${where}${when}.` : `You owe ${exactAmount(l)} on your ${where}${when}.`;
+    return `Your ${where} has ${l.balance < 0 ? '-' : ''}${exactAmount(l)}${when}.`;
+  }
+  return balances(lines, o);
+}
+
+/** "what do I owe on my card" with no card linked. */
+export function noCards(): string {
+  return "I can't see a credit card in your linked banks.";
 }
 
 /** A bank is linked but no balance has come through yet (linked before balances were kept, or the bank didn't give one). */
@@ -46,8 +87,10 @@ export function balanceNotYet(): string {
 }
 
 /** No bank linked. */
-export function balanceNoBank(): string {
-  return "I can't see a balance without a linked bank. Once it's linked, ask me again.";
+export function balanceNoBank(addBank = false): string {
+  return addBank
+    ? 'You haven\'t linked a bank yet, so I can\'t see any accounts. Text "add a bank" to link one.'
+    : "I can't see a balance without a linked bank. Once it's linked, ask me again.";
 }
 
 /** Hardening C5 (MON-4): the day's or week's figure was lowered to the money in their current accounts. */

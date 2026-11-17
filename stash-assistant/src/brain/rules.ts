@@ -1199,6 +1199,31 @@ function weakSignals(t: string, amount: Pence | null): Intent[] {
   return out;
 }
 
+/** Words a goals question may end with ("my goals atm", "what goals do I have currently"). */
+const GOALS_TAIL = String.raw`(?:\s+(?:atm|rn|right now|now|currently|at the moment|at the min|so far|then|again|pls|please|thanks|lol|going|doing|looking|looking like|coming along|status|update|progress|list|please))*`;
+const GOALS_ASK: RegExp[] = [
+  // "what are my goals atm", "whats my goals looking like", "what r my savings goals", "which goals have i got"
+  new RegExp(String.raw`^(?:what|which|wat|wot|whats|what's|wats)(?:\s+(?:are|r|is|were))?(?:\s+(?:my|me|all my|all of my))?\s+(?:current\s+|savings?\s+)?goals?(?:\s+(?:do|have|did|hav)\s+i(?:\s+(?:have|got|hav|set|set up|got going))?(?:\s+got)?)?${GOALS_TAIL}$`),
+  // "do i have any goals", "have i got any goals", "have i set any goals"
+  new RegExp(String.raw`^(?:do|have|did)\s+i(?:\s+(?:have|got|hav|set|set up|still have))?(?:\s+got)?\s+(?:any|some|my)?\s*(?:savings?\s+)?goals?(?:\s+(?:set|set up|on|going|running))?${GOALS_TAIL}$`),
+  // "my goals atm", "my savings goals please"
+  new RegExp(String.raw`^(?:my|me)\s+(?:savings?\s+)?goals?${GOALS_TAIL}$`),
+  // "show me my goals", "can i see my goals", "list my goals pls", "give me my goals"
+  new RegExp(String.raw`^(?:(?:can|could|may)\s+i\s+)?(?:show|list|see|check|view|give|send|pull up)(?:\s+(?:me|us))?(?:\s+(?:all|all of|both of))?\s+(?:my|the|me my)\s+(?:current\s+|savings?\s+)?goals?${GOALS_TAIL}$`),
+  // "how are my goals looking", "hows my savings goals"
+  new RegExp(String.raw`^(?:how|hows|how's)(?:\s+(?:are|is|r))?\s+(?:my|all my)\s+(?:savings?\s+)?goals?${GOALS_TAIL}$`),
+  // "how close am i to my goals", "how far off my goals am i", "where am i with my goals", "how am i doing on my goals"
+  /^(?:how close am i to|how far am i from|where am i (?:with|at with|on)|how am i (?:doing|getting on) (?:on|with)) (?:my|all my) (?:savings? )?goals?$/,
+  // "what am i saving for", "what am i saving up for", "remind me what im saving for", "what's my saving for"
+  /^(?:remind me )?what (?:am i|i'?m|im|are we) sav(?:ing|in) (?:up )?(?:for|towards?)(?: again| atm| rn| right now| now)?$/,
+];
+
+/** Owner phone test, 17 Nov 2026: a plain ask to see their goals, in everyday words. Never with "your", an amount or a doing word. */
+export function goalsListAsk(t: string): boolean {
+  if (/\b(?:your|ur|you)\b/.test(t) || /\b(?:set|start|new|create|add|make|cancel|delete|remove|drop|scrap|stop)\s+(?:a|an|another|my|the)?\s*(?:new\s+)?goal/.test(t)) return false;
+  return GOALS_ASK.some((re) => re.test(t));
+}
+
 /** Does this text clearly ask for one of the "other" intents (not an answer to a question)? */
 export function parseRules(raw: string, ctx: RulesContext): Res {
   const base = normaliseText(raw ?? '');
@@ -1268,7 +1293,7 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
 
   // Goals
   if (/^(?:my )?goals?$|^(?:show|list|see|check|view|what are|how are|how'?s|hows|how is)(?: me)?(?: all)?(?: of)? (?:my )?(?:savings? )?goals?(?: going| doing)?$/.test(t)
-    || /\bhow much (?:have i|did i|i'?ve) (?:saved|put (?:away|aside))\b/.test(t) || /^(?:my )?savings$/.test(t)) {
+    || /\bhow much (?:have i|did i|i'?ve) (?:saved|put (?:away|aside))\b/.test(t) || /^(?:my )?savings$/.test(t) || (amount === null && goalsListAsk(t))) {
     return res({ type: 'goals_list' }, t === 'goal' ? 0.6 : 0.92, t === 'goal' ? [{ type: 'set_goal' }] : undefined);
   }
 
