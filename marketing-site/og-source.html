@@ -1,42 +1,56 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
-<link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=clash-display@600&display=block">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Instrument+Serif:ital@1&display=block">
+<!-- Source for og-image.png (1200x630). Render: Chrome headless, --window-size=1200,630, then save as og-image.png. -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700..800&family=DM+Sans:opsz,wght@9..40,400..700&display=block">
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
-html,body{width:1200px;height:630px;overflow:hidden;background:#04070c;color:#f2f6fb;font-family:Geist,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
-.a{position:absolute;border-radius:50%}
-.a1{width:900px;height:900px;top:-420px;right:-300px;background:radial-gradient(circle,rgba(16,185,129,.22) 0%,transparent 62%)}
-.a2{width:700px;height:700px;bottom:-380px;left:-260px;background:radial-gradient(circle,rgba(20,120,110,.18) 0%,transparent 60%)}
-.grain{position:absolute;inset:0;opacity:.06;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E")}
-.wrap{position:absolute;inset:0;padding:72px 84px;display:flex;flex-direction:column;justify-content:space-between}
-.logo{display:flex;align-items:center;gap:14px;font-family:"Clash Display";font-weight:600;font-size:30px;letter-spacing:-.01em}
-.mark{width:44px;height:44px;border-radius:13px;display:block;box-shadow:0 0 28px rgba(16,185,129,.35)}
-.eyebrow{display:inline-flex;align-items:center;gap:10px;padding:8px 18px;border-radius:999px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);font-size:15px;font-weight:600;letter-spacing:.22em;text-transform:uppercase;color:#43e5a0;margin-bottom:26px}
-.eyebrow i{width:7px;height:7px;border-radius:50%;background:#10B981;box-shadow:0 0 10px #10B981}
-h1{font-family:"Clash Display";font-weight:600;font-size:108px;line-height:1.02;letter-spacing:-.025em;max-width:760px}
-h1 em{font-family:"Instrument Serif";font-style:italic;font-weight:400;letter-spacing:0;color:#43e5a0}
-.sub{margin-top:26px;font-size:26px;color:#a4b0c0;max-width:640px;line-height:1.4}
-.meta{display:flex;gap:28px;font-size:15px;letter-spacing:.16em;text-transform:uppercase;color:#667183}
-.meta span{display:flex;align-items:center;gap:9px}.meta i{width:5px;height:5px;border-radius:50%;background:#10B981}
-.ring{position:absolute;right:96px;top:150px;width:300px;height:300px;border-radius:50%;background:conic-gradient(#10B981 74%,rgba(255,255,255,.08) 0);display:grid;place-items:center;box-shadow:0 0 90px rgba(16,185,129,.25)}
-.ring::before{content:"";position:absolute;inset:22px;border-radius:50%;background:#070d16}
-.ring span{position:relative;text-align:center;line-height:1}
-.ring b{display:block;font-family:"Clash Display";font-weight:600;font-size:96px;letter-spacing:-.02em}
-.ring small{display:block;margin-top:8px;font-size:15px;letter-spacing:.2em;text-transform:uppercase;color:#667183}
-.chip{position:absolute;right:70px;top:432px;display:flex;align-items:center;gap:12px;padding:14px 22px 14px 16px;border-radius:999px;background:rgba(10,15,24,.9);border:1px solid rgba(255,255,255,.14);font-size:17px;font-weight:600;box-shadow:0 18px 40px rgba(0,0,0,.45)}
-.chip i{width:12px;height:12px;border-radius:50%;background:#43e5a0;box-shadow:0 0 12px #43e5a0}
-.chip small{display:block;font-weight:400;color:#667183;font-size:14px}
+html,body{width:1200px;height:630px;overflow:hidden;background:#F5EFE4;color:#1E3A31;font-family:'DM Sans',system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.card{display:flex;width:1200px;height:630px}
+.left{flex:1;min-width:0;padding:64px 0 56px 72px;display:flex;flex-direction:column;justify-content:space-between}
+.logo{display:flex;align-items:center;gap:14px;font-family:'Bricolage Grotesque';font-weight:800;font-size:34px;letter-spacing:-.03em;color:#1B362D}
+.pill{align-self:flex-start;display:inline-flex;align-items:center;gap:10px;padding:8px 16px;border-radius:999px;background:#E7EEDF;color:#2F5244;font-size:17px;font-weight:700;letter-spacing:.03em}
+.pill i{width:9px;height:9px;border-radius:50%;background:#3E7A55}
+.mid{display:flex;flex-direction:column;gap:22px}
+h1{font-family:'Bricolage Grotesque';font-weight:800;font-size:104px;line-height:.95;letter-spacing:-.045em;color:#1B362D}
+.mark{color:#3E7A55;background:linear-gradient(transparent 60%,#D3E4C8 60%,#D3E4C8 92%,transparent 92%);padding:0 .06em}
+.sub{font-size:26px;line-height:1.35;color:#46594F;max-width:18em}
+.banks{display:flex;align-items:center;gap:10px}
+.banks span{height:44px;padding:0 16px;background:#FFFDF8;border-radius:12px;display:flex;align-items:center}
+.banks img{width:auto;display:block}
+.banks em{font-style:normal;font-size:17px;font-weight:600;color:#46594F;padding-left:4px;white-space:nowrap}
+.right{flex:none;width:420px;margin:40px 40px 40px 0;border-radius:40px;background:#24453A;position:relative;overflow:hidden;display:flex;flex-direction:column;justify-content:center;gap:16px;padding:40px 32px}
+.right svg.leaf{position:absolute}
+.b{position:relative;padding:14px 20px;font-size:22px;line-height:1.3}
+.me{align-self:flex-end;max-width:80%;background:#D3E4C8;color:#1B362D;border-radius:24px 24px 8px 24px}
+.them{align-self:flex-start;max-width:88%;background:#FFFDF8;border-radius:24px 24px 24px 8px}
+.them b{color:#3E7A55}
+.dots{align-self:flex-start;display:flex;gap:6px;background:#FFFDF8;padding:16px 20px;border-radius:24px 24px 24px 8px;position:relative}
+.dots i{width:9px;height:9px;border-radius:50%}
+.url{position:relative;margin-top:8px;font-size:18px;font-weight:600;color:#D3E4C8}
 </style></head><body>
-<div class="a a1"></div><div class="a a2"></div><div class="grain"></div>
-<div class="wrap">
-  <div class="logo"><img class="mark" src="img/logo-128.png" alt="">Stash AI</div>
-  <div>
-    <span class="eyebrow"><i></i>Built for students · UK</span>
-    <h1>Money's in.<br>Make it <em>last.</em></h1>
-    <p class="sub">Days of money left, what you can spend today, and a coach who calls before you splurge.</p>
+<div class="card">
+  <div class="left">
+    <div class="logo"><img src="img/sprout.svg" width="52" height="52" alt="">Stash</div>
+    <div class="mid">
+      <p class="pill"><i></i>Early access · WhatsApp and iMessage</p>
+      <h1>Your money,<br><span class="mark">by text.</span></h1>
+      <p class="sub">Link your bank once. Stash texts you what you can spend today.</p>
+    </div>
+    <div class="banks">
+      <span><img src="early-access/banks/barclays.svg" style="height:16px" alt=""></span>
+      <span><img src="early-access/banks/hsbc.svg" style="height:20px" alt=""></span>
+      <span><img src="early-access/banks/lloyds.svg" style="height:30px" alt=""></span>
+      <span><img src="early-access/banks/monzo.svg" style="height:16px" alt=""></span>
+      <span><img src="early-access/banks/natwest.svg" style="height:24px" alt=""></span>
+      <em>+ more</em>
+    </div>
   </div>
-  <div class="meta"><span><i></i>Free on the App Store</span><span><i></i>UK-built</span><span><i></i>EU-hosted</span></div>
+  <div class="right">
+    <svg class="leaf" width="120" height="120" viewBox="0 0 40 40" style="right:-24px;top:-20px;opacity:.35"><path d="M4 36C4 18 16 6 36 4C36 22 24 34 4 36Z" fill="#3E7A55"/></svg>
+    <svg class="leaf" width="70" height="70" viewBox="0 0 40 40" style="left:-14px;bottom:30px;opacity:.4"><path d="M4 36C4 18 16 6 36 4C36 22 24 34 4 36Z" fill="#AEC8A4"/></svg>
+    <p class="b me">Can I get takeaway tonight?</p>
+    <p class="b them">Yes. You can spend <b>£18</b> today and still be fine till payday.</p>
+    <p class="dots"><i style="background:#AEC8A4"></i><i style="background:#8FB386"></i><i style="background:#3E7A55"></i></p>
+    <p class="url">stashai.co.uk</p>
+  </div>
 </div>
-<div class="ring"><span><b>85</b><small>days left</small></span></div>
-<div class="chip"><i></i><span>£12.74 today<small>ahead of pace</small></span></div>
 </body></html>

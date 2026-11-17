@@ -20,7 +20,7 @@
 <meta name="twitter:title" content="Stash — Your money, by text">
 <meta name="twitter:description" content="Stash texts you what you can spend today, on WhatsApp or iMessage. Join the early access waitlist.">
 <meta name="twitter:image" content="https://stashai.co.uk/og-image.png">
-<link rel="icon" href="/img/sprout.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="/img/sprout-180.png">
 <script type="application/ld+json">
@@ -336,6 +336,61 @@ section[id], form[id] { scroll-margin-top: 24px; }
 .foot a { color: var(--ink-3); text-decoration: none; }
 .foot a:hover { color: var(--ink); }
 
+/* Link your bank */
+.link { padding: 112px 0; }
+.link-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 72px; align-items: center; }
+.link-copy { display: flex; flex-direction: column; gap: 24px; }
+.link-copy h2 { font-size: clamp(38px, 4.6vw, 60px); }
+.link-copy .lede { font-size: 19px; color: var(--ink-2); max-width: 30em; }
+.link-steps { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.link-steps li { display: flex; gap: 16px; align-items: flex-start; background: var(--paper); border: 1px solid var(--line); border-radius: 20px; padding: 18px 20px; }
+.link-steps .n { flex: none; width: 40px; height: 40px; border-radius: 50%; background: var(--sage-soft); color: var(--forest); display: grid; place-items: center; font-weight: 700; font-size: 16px; }
+.link-steps li:last-child .n { background: var(--forest); color: var(--cream); }
+.link-steps b { display: block; font-size: 17px; color: var(--ink); }
+.link-steps span:not(.n) { font-size: 15px; color: var(--ink-2); }
+.link-safe { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; color: var(--ink-2); }
+.link-safe svg { flex: none; margin-top: 2px; color: var(--leaf); }
+.link-art { display: flex; flex-direction: column; align-items: center; }
+.link-chat { width: min(100%, 420px); display: flex; flex-direction: column; gap: 10px; position: relative; z-index: 1; margin-bottom: -18px; }
+.link-chat p { max-width: 82%; padding: 10px 16px; font-size: 16px; }
+.link-chat .me { align-self: flex-end; background: var(--forest); color: var(--cream); border-radius: 20px 20px 6px 20px; }
+.link-chat .them { align-self: flex-start; background: var(--paper); border: 1px solid var(--line); border-radius: 20px 20px 20px 6px; box-shadow: 0 10px 24px -18px rgba(30,58,49,.5); }
+.picker { width: min(100%, 420px); margin-top: 30px; background: var(--paper); border: 1px solid var(--line); border-radius: 28px; padding: 40px 22px 20px; box-shadow: 0 30px 60px -36px rgba(30,58,49,.55); display: flex; flex-direction: column; gap: 14px; }
+.picker-title { font-family: var(--disp); font-weight: 800; font-size: 24px; letter-spacing: -.03em; color: var(--forest-deep); }
+.picker-search { display: flex; align-items: center; gap: 10px; border: 1.5px solid var(--field); border-radius: 14px; padding: 0 14px; height: 48px; color: var(--ink-3); font-size: 15px; }
+.picker ul { list-style: none; margin: 0; padding: 0; }
+.picker li { display: flex; align-items: center; gap: 14px; padding: 12px 4px; border-top: 1px solid #EEE7DA; color: var(--ink-3); }
+.pick-logo { flex: none; width: 96px; height: 34px; display: flex; align-items: center; }
+.pick-logo img { width: auto; max-width: 96px; }
+.pick-name { flex: 1; font-weight: 600; font-size: 15px; color: var(--ink); }
+.picker-foot { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 13px; color: var(--ink-3); }
+
+/* Bank ticker */
+.banks { background: var(--forest); color: var(--cream); padding: 72px 0 48px; display: flex; flex-direction: column; gap: 32px; }
+.banks-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 20px; }
+.banks-head > div { display: flex; flex-direction: column; gap: 10px; }
+.banks .kicker { color: var(--sage); }
+.banks h2 { font-size: clamp(32px, 4vw, 48px); line-height: 1.04; color: var(--cream); }
+.ticker-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 18px; border-radius: 999px; border: 1.5px solid rgba(245,239,228,.35); background: transparent; color: var(--cream); font-size: 14px; font-weight: 600; cursor: pointer; transition: background-color .3s; }
+.ticker-btn:hover { background: rgba(245,239,228,.1); }
+.ticker-btn:focus-visible { outline-color: var(--cream); }
+.ticker-btn .play { display: none; }
+.banks.paused .ticker-btn .play { display: block; }
+.banks.paused .ticker-btn .pause { display: none; }
+.mq { overflow: hidden; -webkit-mask-image: linear-gradient(90deg, transparent, #000 7%, #000 93%, transparent); mask-image: linear-gradient(90deg, transparent, #000 7%, #000 93%, transparent); }
+.mq-track { display: flex; width: max-content; animation: mq 46s linear infinite; }
+.mq-track.slow { animation-duration: 70s; }
+.mq:hover .mq-track, .banks.paused .mq-track { animation-play-state: paused; }
+@keyframes mq { to { transform: translateX(-50%); } }
+.bank-cards { list-style: none; margin: 0; padding: 0 16px 0 0; display: flex; gap: 16px; }
+.bank-cards li { flex: none; width: 184px; height: 116px; background: var(--paper); border-radius: 20px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; }
+.bank-cards img { width: auto; max-width: 140px; }
+.bank-cards span { font-size: 14px; font-weight: 600; color: var(--ink); line-height: 1.2; }
+.bank-names { list-style: none; margin: 0; padding: 0; display: flex; }
+.bank-names li { flex: none; display: flex; align-items: center; gap: 22px; padding-right: 22px; font-family: var(--disp); font-weight: 700; font-size: 22px; letter-spacing: -.02em; color: var(--mark); white-space: nowrap; }
+.bank-names li::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--leaf); }
+.banks-fine { font-size: 13px; line-height: 1.5; color: #C9D6C2; }
+
 /* Gentle entrance as sections scroll in (only when the tab is visible). */
 html.js [data-reveal] { opacity: 0; transform: translateY(24px); transition: opacity .9s var(--snap), transform .9s var(--snap); transition-delay: var(--d, 0s); }
 html.js [data-reveal].in { opacity: 1; transform: none; }
@@ -347,6 +402,8 @@ html.js [data-reveal].in { opacity: 1; transform: none; }
   .join { padding: 20px; }
   .how { padding: 88px 0; }
   .grow { padding: 88px 16px; }
+  .link { padding: 88px 0; }
+  .bank-cards li { width: 156px; height: 104px; }
   .grow-card { padding: 32px 22px; border-radius: 32px; }
   .faq { padding: 0 16px 88px; }
   .qa { padding: 0 18px; }
@@ -357,6 +414,8 @@ html.js [data-reveal].in { opacity: 1; transform: none; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
   html.js [data-reveal] { opacity: 1; transform: none; }
   .fall { display: none; }
+  .mq-track { transform: none; }
+  .mq { overflow-x: auto; }
 }
 </style>
 <script>
@@ -371,6 +430,7 @@ html.js [data-reveal].in { opacity: 1; transform: none; }
   <a class="brand" href="/" aria-label="Stash home"><img src="/img/sprout.svg" width="40" height="40" alt=""><span>Stash</span></a>
   <nav aria-label="Sections">
     <a class="nav-link" href="#how">How it works</a>
+    <a class="nav-link" href="#link">Link your bank</a>
     <a class="nav-link" href="#grow">Grow it</a>
     <a class="nav-link" href="#faq">Questions</a>
     <a class="btn" href="#join">Join the waitlist</a>
@@ -521,6 +581,40 @@ html.js [data-reveal].in { opacity: 1; transform: none; }
     </div>
   </section>
 
+  <section class="link" id="link" aria-labelledby="link-title">
+    <div class="wrap link-grid">
+      <div class="link-copy" data-reveal>
+        <p class="kicker">Link your bank</p>
+        <h2 class="disp" id="link-title">One link. <span class="mark">Real numbers.</span></h2>
+        <p class="lede">Connect your current account once. Stash reads your balance and what you spend, so every text is about your real money, not a guess.</p>
+        <ol class="link-steps">
+          <li><span class="n">1</span><div><b>Text Stash “link my bank”</b><span>You get a secure link straight back in the chat.</span></div></li>
+          <li><span class="n">2</span><div><b>Pick your bank and approve it there</b><span>You log in with your bank, never with us. Stash never sees your password.</span></div></li>
+          <li><span class="n">3</span><div><b>Get your number</b><span>Stash texts you what you can spend today.</span></div></li>
+        </ol>
+        <p class="link-safe"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span>Bank links run through regulated open banking providers like Plaid (FCA firm 804718). Bank linking opens with the beta.</span></p>
+      </div>
+      <div class="link-art" aria-hidden="true" data-reveal style="--d: .1s">
+        <div class="link-chat">
+          <p class="me">link my bank</p>
+          <p class="them">Here's your secure link. You'll approve it in your bank's app.</p>
+        </div>
+        <div class="picker">
+          <p class="picker-title">Choose your bank</p>
+          <div class="picker-search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>Search your bank</div>
+          <ul>
+            <li><span class="pick-logo"><img src="/early-access/banks/barclays.svg" alt="" style="height: 16px" loading="lazy" decoding="async"></span><span class="pick-name">Barclays</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></li>
+            <li><span class="pick-logo"><img src="/early-access/banks/hsbc.svg" alt="" style="height: 20px" loading="lazy" decoding="async"></span><span class="pick-name">HSBC</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></li>
+            <li><span class="pick-logo"><img src="/early-access/banks/lloyds.svg" alt="" style="height: 30px" loading="lazy" decoding="async"></span><span class="pick-name">Lloyds Bank</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></li>
+            <li><span class="pick-logo"><img src="/early-access/banks/monzo.svg" alt="" style="height: 16px" loading="lazy" decoding="async"></span><span class="pick-name">Monzo</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></li>
+            <li><span class="pick-logo"><img src="/early-access/banks/natwest.svg" alt="" style="height: 24px" loading="lazy" decoding="async"></span><span class="pick-name">NatWest</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></li>
+          </ul>
+          <p class="picker-foot"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Secured by Plaid</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section class="grow" id="grow" aria-labelledby="grow-title">
     <div class="grow-card" data-reveal>
       <div class="grow-copy">
@@ -592,6 +686,97 @@ html.js [data-reveal].in { opacity: 1; transform: none; }
     <h2 class="disp" id="final-title" data-reveal>Start small. <span class="mark">Grow steady.</span></h2>
     <p data-reveal>£4.99 once gets you the beta, then 3 months free when Stash launches.</p>
     <a class="btn" href="#join">Join the waitlist</a>
+  </section>
+
+  <section class="banks" id="banks" aria-labelledby="banks-title">
+    <div class="wrap banks-head">
+      <div>
+        <p class="kicker">Works with your bank</p>
+        <h2 class="disp" id="banks-title">Link the bank you already use.</h2>
+      </div>
+      <button type="button" class="ticker-btn" id="ticker-btn" aria-pressed="false">
+        <svg class="pause" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+        <svg class="play" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5l12 7-12 7z"/></svg>
+        <span id="ticker-label">Pause</span>
+      </button>
+    </div>
+    <div class="mq">
+      <div class="mq-track">
+        <ul class="bank-cards" aria-label="UK banks you can link">
+          <li><img src="/early-access/banks/barclays.svg" alt="" style="height: 24px" loading="lazy" decoding="async"><span>Barclays</span></li>
+          <li><img src="/early-access/banks/hsbc.svg" alt="" style="height: 28px" loading="lazy" decoding="async"><span>HSBC</span></li>
+          <li><img src="/early-access/banks/lloyds.svg" alt="" style="height: 40px" loading="lazy" decoding="async"><span>Lloyds Bank</span></li>
+          <li><img src="/early-access/banks/natwest.svg" alt="" style="height: 32px" loading="lazy" decoding="async"><span>NatWest</span></li>
+          <li><img src="/early-access/banks/santander.svg" alt="" style="height: 24px" loading="lazy" decoding="async"><span>Santander</span></li>
+          <li><img src="/early-access/banks/nationwide.svg" alt="" style="height: 18px" loading="lazy" decoding="async"><span>Nationwide</span></li>
+          <li><img src="/early-access/banks/monzo.svg" alt="" style="height: 22px" loading="lazy" decoding="async"><span>Monzo</span></li>
+          <li><img src="/early-access/banks/starling.svg" alt="" style="height: 22px" loading="lazy" decoding="async"><span>Starling Bank</span></li>
+          <li><img src="/early-access/banks/revolut.svg" alt="" style="height: 24px" loading="lazy" decoding="async"><span>Revolut</span></li>
+          <li><img src="/early-access/banks/tsb.svg" alt="" style="height: 30px" loading="lazy" decoding="async"><span>TSB</span></li>
+        </ul>
+        <ul class="bank-cards" aria-hidden="true">
+          <li><img src="/early-access/banks/barclays.svg" alt="" style="height: 24px" loading="lazy" decoding="async"><span>Barclays</span></li>
+          <li><img src="/early-access/banks/hsbc.svg" alt="" style="height: 28px" loading="lazy" decoding="async"><span>HSBC</span></li>
+          <li><img src="/early-access/banks/lloyds.svg" alt="" style="height: 40px" loading="lazy" decoding="async"><span>Lloyds Bank</span></li>
+          <li><img src="/early-access/banks/natwest.svg" alt="" style="height: 32px" loading="lazy" decoding="async"><span>NatWest</span></li>
+          <li><img src="/early-access/banks/santander.svg" alt="" style="height: 24px" loading="lazy" decoding="async"><span>Santander</span></li>
+          <li><img src="/early-access/banks/nationwide.svg" alt="" style="height: 18px" loading="lazy" decoding="async"><span>Nationwide</span></li>
+          <li><img src="/early-access/banks/monzo.svg" alt="" style="height: 22px" loading="lazy" decoding="async"><span>Monzo</span></li>
+          <li><img src="/early-access/banks/starling.svg" alt="" style="height: 22px" loading="lazy" decoding="async"><span>Starling Bank</span></li>
+          <li><img src="/early-access/banks/revolut.svg" alt="" style="height: 24px" loading="lazy" decoding="async"><span>Revolut</span></li>
+          <li><img src="/early-access/banks/tsb.svg" alt="" style="height: 30px" loading="lazy" decoding="async"><span>TSB</span></li>
+        </ul>
+      </div>
+    </div>
+    <div class="mq">
+      <div class="mq-track slow">
+        <ul class="bank-names" aria-label="More UK banks you can link">
+          <li>Royal Bank of Scotland</li>
+          <li>Bank of Scotland</li>
+          <li>First Direct</li>
+          <li>Metro Bank</li>
+          <li>Virgin Money</li>
+          <li>The Co-operative Bank</li>
+          <li>Chase UK</li>
+          <li>Ulster Bank</li>
+          <li>Danske Bank</li>
+          <li>Coutts</li>
+          <li>M&amp;S Bank</li>
+          <li>American Express</li>
+          <li>Barclaycard</li>
+          <li>Tesco Bank</li>
+          <li>Wise</li>
+          <li>Zopa</li>
+          <li>Triodos Bank</li>
+          <li>Capital One</li>
+          <li>MBNA</li>
+          <li>Bank of Ireland</li>
+        </ul>
+        <ul class="bank-names" aria-hidden="true">
+          <li>Royal Bank of Scotland</li>
+          <li>Bank of Scotland</li>
+          <li>First Direct</li>
+          <li>Metro Bank</li>
+          <li>Virgin Money</li>
+          <li>The Co-operative Bank</li>
+          <li>Chase UK</li>
+          <li>Ulster Bank</li>
+          <li>Danske Bank</li>
+          <li>Coutts</li>
+          <li>M&amp;S Bank</li>
+          <li>American Express</li>
+          <li>Barclaycard</li>
+          <li>Tesco Bank</li>
+          <li>Wise</li>
+          <li>Zopa</li>
+          <li>Triodos Bank</li>
+          <li>Capital One</li>
+          <li>MBNA</li>
+          <li>Bank of Ireland</li>
+        </ul>
+      </div>
+    </div>
+    <p class="wrap banks-fine">Bank links run through Plaid. Logos are trademarks of their owners and don't imply endorsement.</p>
   </section>
 </main>
 
@@ -955,6 +1140,14 @@ form.addEventListener('submit', (e) => {
   location.assign(url.toString());
 });
 addEventListener('pageshow', () => { $('join-btn').disabled = false; });
+
+// ---------- bank ticker pause ----------
+const banksEl = $('banks');
+$('ticker-btn').addEventListener('click', () => {
+  const paused = banksEl.classList.toggle('paused');
+  $('ticker-btn').setAttribute('aria-pressed', String(paused));
+  $('ticker-label').textContent = paused ? 'Play' : 'Pause';
+});
 </script>
 </body>
 </html>
