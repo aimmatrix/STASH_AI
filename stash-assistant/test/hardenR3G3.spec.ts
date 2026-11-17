@@ -24,3 +24,19 @@ describe('C6 / MON-5: US and Canada dates read month first', () => {
     expect(r?.reply).toMatch(/^That day has already passed/);
   });
 });
+
+describe('C4 / MON-2: a repayment carried forward inside the week', () => {
+  // (spentBetween reads spendEffect: a refund credit pointing at an earlier purchase takes off; a card purchase adds.)
+  it('Jay pays £20 back on Tuesday, a £30 shop on Friday: the week has £10 spent, whichever day comes first', async () => {
+    const { spentBetween } = await import('../src/engine/day');
+    const dinner = { id: 'd', date: '2026-11-14', amount: -3000, description: 'DINNER', type: 'card', category: 'Food' };
+    const back = { id: 'b', date: '2026-11-17', amount: 2000, description: 'JAY', type: 'refund', refundOf: 'd' };
+    const shop = { id: 's', date: '2026-11-20', amount: -3000, description: 'TESCO', type: 'card', category: 'Food' };
+    const txns = [dinner, back, shop] as unknown as Parameters<typeof spentBetween>[0];
+    expect(spentBetween(txns, new Set(), '2026-11-16', '2026-11-22')).toBe(1000);
+    const sameDay = [dinner, back, { ...shop, date: '2026-11-17' }] as unknown as Parameters<typeof spentBetween>[0];
+    expect(spentBetween(sameDay, new Set(), '2026-11-16', '2026-11-22')).toBe(1000);
+    // Never below £0.
+    expect(spentBetween([dinner, back] as unknown as Parameters<typeof spentBetween>[0], new Set(), '2026-11-16', '2026-11-22')).toBe(0);
+  });
+});

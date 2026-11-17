@@ -276,10 +276,14 @@ describe('3. refunds reduce spending (REFUND_RULE: in the week the refund lands,
     expect(a.incomes.some((s) => s.txnIds.includes('tl_a2'))).toBe(false);
   });
 
-  it('never below £0 for the week, and a refund before any spending that week is not carried forward', () => {
+  // Hardening C4 (MON-2) changed this test: a refund before any spending that week is now carried forward inside the week (it was
+  // clamped away on the empty day, so £10 counted); the week is still never below £0.
+  it('never below £0 for the week, and a refund before any spending that week is carried forward inside it', () => {
     const refund = tl(CARD, tlRow('a3', D(7), 'ASOS.COM', 45, { category: 'CREDIT' }));
     const a = run([...steady(), asos, refund, food(2, D(8), 10)], D(10));
-    expect(spent(a, D(7), D(13))).toBe(1000);
+    expect(spent(a, D(7), D(13))).toBe(0);
+    const b = run([...steady(), asos, refund, food(2, D(8), 60)], D(10));
+    expect(spent(b, D(7), D(13))).toBe(1500);
   });
 
   it('two refunds can share one purchase until it is used up; a bigger one finds nothing to give back', () => {
