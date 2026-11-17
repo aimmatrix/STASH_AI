@@ -23,8 +23,9 @@ describe('R4 item 7: trust answers', () => {
     expect(trustAnswer('is my data safe')).toBe(trust.TRUST_DATA);
   });
 
-  it('SEC-7: "are you regulated by the FCA" claims no status (none is documented for Stash): the existing line', () => {
-    expect(trustAnswer('are you regulated by the FCA')).toBe(trust.TRUST_REGULATED);
+  it('SEC-7: "are you regulated by the FCA" claims no status for Stash itself: round 6 X item 1 says only Plaid is authorised', () => {
+    expect(trustAnswer('are you regulated by the FCA')).toBe(trust.TRUST_FCA);
+    expect(trust.TRUST_FCA).toMatch(/^Stash itself isn't authorised by the FCA\./);
     expect(trust.TRUST_REGULATED).not.toMatch(/\b(?:regulated|authori[sz]ed|FCA)\b/);
   });
 });
