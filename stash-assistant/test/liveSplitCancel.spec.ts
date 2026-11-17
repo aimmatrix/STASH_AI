@@ -93,3 +93,28 @@ describe('cancelling one of two dinner splits', () => {
     expect(w.open()).toEqual(['dinner 6000']);
   });
 });
+
+// Live test (17 Nov, Terra R7c): "undo the £24 on dinner" after making (and cancelling) a £24 split said "I can't find that to undo".
+describe('naming the spend a split logged', () => {
+  it('"undo the £24 on dinner" takes back the split and its £24, even after it was cancelled', async () => {
+    const w = await world();
+    const spentBefore = refresh(w.s(), new Date()).day.spentToday;
+    await w.say('split £24 dinner with Jay');
+    await w.say('yes');
+    await w.say('cancel that split');
+    const out = await w.say('undo the £24 on dinner');
+    expect(out[0]).toMatch(/^Removed the dinner split and the £24 on dinner\./);
+    expect(w.s().splits ?? []).toHaveLength(0);
+    expect(w.s().txns.some((t) => t.amount === -2400)).toBe(false);
+    expect(refresh(w.s(), new Date()).day.spentToday).toBe(spentBefore);
+  });
+
+  it('a wrong amount still says it cannot find it', async () => {
+    const w = await world();
+    await w.say('split £24 dinner with Jay');
+    await w.say('yes');
+    expect(await w.say('undo the £25 on dinner')).toEqual(["I can't find that to undo, so I haven't changed anything."]);
+    expect(w.s().splits).toHaveLength(1);
+  });
+});
+
