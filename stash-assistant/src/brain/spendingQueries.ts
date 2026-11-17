@@ -9,12 +9,21 @@ import { normaliseText } from './rules';
 
 export function spendingQuery(raw: string, snap: Snapshot): string | null {
   const t = normaliseText(raw).replace(/^(?:(?:please|stash|hey|hi)\s+|(?:can|could) you\s+|tell me\s+|show me\s+)+/, '');
-  const match = t.match(/^(?:(?:what(?:'s|s| was| is)|which was|which is) (?:my |the )?|my |the )?(?:biggest|largest|highest|most expensive)(?: single)? (?:expense|purchase|payment|transaction|spend)(?: (today|yesterday|this week|last week|this month|last month|ever|of all time))?$/);
-  if (!match) return null;
-  const period = match[1] ?? 'this month';
+  const PERIOD = String.raw`(today|yesterday|this week|last week|this month|last month|ever|of all time|(?:in |over )?(?:the )?(?:last|past) \d{1,2} days)`;
+  const match = t.match(new RegExp(String.raw`^(?:(?:what(?:'s|s| was| is)|which was|which is) (?:my |the )?|my |the )?(?:biggest|largest|highest|most expensive)(?: single)? (?:expense|purchase|payment|transaction|spend)(?: ${PERIOD})?$`));
+  // Second review (17 Nov 2026, finding 6d): "what were my top 5 spends this month", "my 5 biggest spends in the last 30 days".
+  const top = match ? null : t.match(new RegExp(String.raw`^(?:what (?:were|are|was) )?(?:my |the )?(?:top (\d{1,2})|(\d{1,2}) (?:biggest|largest))(?: biggest| largest)? (?:spends|expenses|purchases|payments|transactions)(?: ${PERIOD})?$`));
+  if (!match && !top) return null;
+  const count = top ? Number(top[1] ?? top[2]) : 1;
+  if (top && (count < 2 || count > 10)) return null;
+  const rawPeriod = (match ? match[1] : top![3]) ?? 'this month';
+  const days = /(\d{1,2}) days$/.exec(rawPeriod);
+  if (days && (Number(days[1]) < 1 || Number(days[1]) > 90)) return null;
+  const period = days ? `in the last ${Number(days[1])} days` : rawPeriod;
   const today = snap.today;
   let from = '0000-01-01';
   let until = today;
+  if (days) from = addDays(today, -(Number(days[1]) - 1));
   if (period === 'today') from = today;
   if (period === 'yesterday') from = until = addDays(today, -1);
   if (period === 'this week') from = weekStartOf(today);
@@ -32,6 +41,12 @@ export function spendingQuery(raw: string, snap: Snapshot): string | null {
   const when = period === 'ever' || period === 'of all time' ? 'in your recorded history' : period;
   const biggest = rows[0];
   if (!biggest) return `I can't see any everyday spending ${when}.`;
+  if (top) {
+    const shown = rows.slice(0, count);
+    const lines = shown.map((x, i) => `${i + 1}. ${formatExact(-x.amount)} at ${merchantName(x).replace(/[\r\n*_*`<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70) || 'an unnamed payment'}, ${formatDayShort(x.date)}${x.pending ? ' (pending)' : ''}`);
+    const head = shown.length < count ? `Your ${shown.length === 1 ? 'only spend' : `${shown.length} spends`} ${when} (bills not counted):` : `Your top ${count} spends ${when} (bills not counted):`;
+    return `${head}\n${lines.join('\n')}`;
+  }
   const name = merchantName(biggest).replace(/[\r\n*_*`<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70) || 'an unnamed payment';
   const bill = billRows[0];
   const billLine = bill ? `\n\nBills aren't counted there. Your biggest bill was ${formatExact(-bill.amount)} to ${(merchantName(bill).replace(/[\r\n*_*`<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70)) || 'a bill'}.` : '';

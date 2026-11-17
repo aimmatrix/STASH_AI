@@ -27,6 +27,7 @@ import { openChatOn } from './openChat';
 import { splitOn } from './splitTurn';
 import { balanceOn } from '../features';
 import { multiBankOn } from '../bank/banks';
+import { notARequest } from './speechAct';
 import { safeAccountName } from '../copy/balance';
 
 import { COMMANDS } from './commandList';
@@ -51,15 +52,15 @@ const literal = (p: string): string => {
 };
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const SLOT_ONE = /^\{(?:goal|account|category|period)\}$/;
-type Slot = 'goal' | 'account' | 'category' | 'period';
+const SLOT_ONE = /^\{(?:goal|account|category|period|count)\}$/;
+type Slot = 'goal' | 'account' | 'category' | 'period' | 'count';
 
 /** Each shape as a whole-sentence pattern, with its slots in order. */
 const COMPILED = COMMANDS.map((c) => {
   const slots: Slot[] = [];
-  const parts = c.shape.split(/(\{(?:goal|account|category|period)\})/);
+  const parts = c.shape.split(/(\{(?:goal|account|category|period|count)\})/);
   const source = parts.map((p) => {
-    const m = /^\{(goal|account|category|period)\}$/.exec(p);
+    const m = /^\{(goal|account|category|period|count)\}$/.exec(p);
     if (m) { slots.push(m[1] as Slot); return '(.{1,40}?)'; }
     return escapeRe(literal(p));
   }).join('');
@@ -79,9 +80,15 @@ export function accountNamesOf(state: UserState): string[] {
 
 const KIND_ACCOUNT = /^(?:savings?|saver|current account|current|checking|credit card|card|isa)$/;
 
+/** Second review (finding 6d): "in the last 30 days" (1 to 90 days) as a period, only with the number they typed. */
+const LAST_DAYS = /^in the last (\d{1,2}) days$/;
+
 function slotFits(slot: Slot, value: string, state: UserState, goals: readonly Goal[]): string | null {
   const v = value.trim();
-  if (!v || /\d/.test(v)) return null;
+  if (!v) return null;
+  if (slot === 'count') return /^\d{1,2}$/.test(v) && Number(v) >= 2 && Number(v) <= 10 ? String(Number(v)) : null;
+  if (slot === 'period') { const d = LAST_DAYS.exec(v); if (d) return Number(d[1]) >= 1 && Number(d[1]) <= 90 ? `in the last ${Number(d[1])} days` : null; }
+  if (/\d/.test(v)) return null;
   switch (slot) {
     case 'goal': {
       // Safety rule 3: one of their real goals, by its whole name (any case). The sentence is then rebuilt with the goal's own name.
@@ -122,7 +129,7 @@ function unfilled(slot: Slot, state: UserState, goals: readonly Goal[]): { value
     }
     case 'account': return { whole: 'show my accounts' };
     case 'period': return { value: 'this week' };
-    case 'category': return null;
+    case 'category': case 'count': return null;
   }
 }
 
@@ -133,7 +140,8 @@ function unfilled(slot: Slot, state: UserState, goals: readonly Goal[]): { value
 function usable(shape: string, values: string[]): boolean {
   if (shape === 'who owes me') return splitOn();
   if (shape.includes('{category}')) return planOn();
-  if (shape.startsWith('list everything')) return openChatOn() && ['today', 'yesterday', 'this week', 'last week'].includes(values[0]);
+  if (shape.startsWith('list everything')) return openChatOn() && (['today', 'yesterday', 'this week', 'last week'].includes(values[0]) || LAST_DAYS.test(values[0]));
+  if (shape.startsWith('what were my top')) return !['ever'].includes(values[1]);
   if (shape.includes('{account}') || shape === 'show my accounts' || shape === 'what do I owe on my credit card') return balanceOn() || (multiBankOn() && shape === 'show my accounts');
   if (shape === 'show my banks' || shape === 'add a bank') return multiBankOn();
   return true;
@@ -148,7 +156,9 @@ export function checkCommand(said: unknown, typed: string, state: UserState): st
   if (typeof said !== 'string' || said.length === 0 || said.length > 120) return null;
   const t = tidy(said);
   const digits = t.match(/\d+(?:\.\d+)?/g) ?? [];
-  if (digits.some((d) => !normaliseText(typed).includes(d))) return null;
+  // (Safety rule 5: each number in the sentence is a whole number the person typed: "5" is not in "15".)
+  const typedNumbers: string[] = normaliseText(typed).match(/\d+(?:\.\d+)?/g) ?? [];
+  if (digits.some((d) => !typedNumbers.includes(d))) return null;
   const goals = state.goals.filter((g) => g.status === 'active' || g.status === 'paused');
   for (const { command, slots, re } of COMPILED) {
     const m = re.exec(t);
@@ -169,7 +179,7 @@ export function checkCommand(said: unknown, typed: string, state: UserState): st
       values.push(fit);
     }
     let k = 0;
-    const sentence = command.shape.split(/(\{(?:goal|account|category|period)\})/).map((p) => (SLOT_ONE.test(p) ? values[k++] : literal(p))).join('');
+    const sentence = command.shape.split(/(\{(?:goal|account|category|period|count)\})/).map((p) => (SLOT_ONE.test(p) ? values[k++] : literal(p))).join('');
     if (!usable(command.shape, values)) return null;
     // Safety rule 2, again: only the goal cancel shape may hold a change word, and only with a real goal in it.
     const check = slots.includes('goal') ? sentence.replace(/^cancel my .+ goal$/, 'goal') : sentence;
@@ -231,6 +241,7 @@ export function commandLabel(sentence: string): string {
   if ((x = m(/^how much have i spent on (.+)$/))) return `What you've spent on ${x[1]}`;
   if ((x = m(/^what was my biggest spend (.+)$/))) return `Your biggest spend ${x[1]}`;
   if ((x = m(/^list everything i spent (.+)$/))) return `Everything you spent ${x[1]}`;
+  if ((x = m(/^what were my top (\d+) spends (.+)$/))) return `Your top ${x[1]} spends ${x[2]}`;
   if (t === "what's coming out this week") return "What's coming out this week";
   if (t === 'what can i spend today') return 'What you can spend today';
   if (t === 'how am i doing this week') return 'How your week is going';
@@ -250,7 +261,8 @@ export function suggestFor(raw: string, state: UserState, max = 3, o: { strongOn
   const t = normaliseText(String(raw ?? ''));
   const out: string[] = [];
   // Review fix (17 Nov 2026, finding 9): "my account got hacked", "my card was stolen" is a worry, never a menu of things to look at.
-  if (/\b(?:hack|hacked|hacking|hacker|stolen|steal|stole|fraud|fraudulent|scam|scammed|compromised|breach|breached|phish|phished|phishing|cloned|someone (?:used|took|got into))\b/.test(t)) return [];
+  // (Second review, finding 6c: "my account got locked", "my card is frozen", "locked out of my bank" are the same kind of worry.)
+  if (/\b(?:hack|hacked|hacking|hacker|stolen|steal|stole|fraud|fraudulent|scam|scammed|compromised|breach|breached|phish|phished|phishing|cloned|someone (?:used|took|got into)|locked|lock(?:ed)? out|frozen|freeze|blocked|suspended|closed down|can'?t (?:log|get|sign) in|cant (?:log|get|sign) in)\b/.test(t)) return [];
   // Review fix (finding 7's stricter eval): a plain statement ("my goal this year is to run a marathon", "i hate my bank", "the bank was
   // closed today", "my mate has like 5 bank accounts") or a question about Stash itself ("what are your goals in life") is ordinary
   // English, never a menu. Only a question, or a few words naming a thing ("my accounts thing", "anyone owe me"), is offered one.
@@ -264,7 +276,8 @@ export function suggestFor(raw: string, state: UserState, max = 3, o: { strongOn
   const category = CATEGORY_WORDS.find(([w]) => new RegExp(`\\b${w}\\b`).test(t))?.[0];
   if (/\b(?:goals?|saving for|save up|savings? goals?|pots?)\b/.test(t)) add('show my goals');
   if (/\b(?:accounts?|balances?|saver|isa|current account|in the bank|my money)\b/.test(t)) add('show my accounts');
-  if (/\b(?:banks?|linked|connected)\b/.test(t)) add(/\b(?:add|link|connect|another|new)\b/.test(t) ? 'add a bank' : 'show my banks');
+  // (Second review, finding 4: "don't add another bank", "my mate said link a bank", "what if I link another bank": never offered a link.)
+  if (/\b(?:banks?|linked|connected)\b/.test(t)) add(/\b(?:add|link|connect|another|new)\b/.test(t) && !notARequest(String(raw ?? '')) ? 'add a bank' : 'show my banks');
   // (Only asked: "Jay owes me" is a statement about Jay, the split feature's own sentence, never a menu.)
   const asks = /\?/.test(String(raw ?? '')) || /^(?:who|what|whats|what's|which|does|do|is|are|any|anyone|anybody|how|can|could|show|list|tell)\b/.test(t);
   if (asks && /\b(?:owes? me|owed|owing me|paid me back|pay me back|my splits|open splits)\b/.test(t)) add('who owes me');

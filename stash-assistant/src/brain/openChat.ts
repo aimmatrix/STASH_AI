@@ -500,7 +500,11 @@ export function spendListReply(raw: string, state: UserState, snap: Snapshot): s
   const today = snap.today;
   // Hardening C18 (rig T3 BANK-8): with no day or week named ("show me all my spending") the list is this week's. It was null and the
   // destructuring threw "…is not iterable", so the person got nothing.
-  const [from, to, label]: [IsoDay, IsoDay, string] = /\byesterday\b/.test(t) ? [addDays(today, -1), addDays(today, -1), 'yesterday']
+  // Second review (17 Nov 2026, finding 6d): "in the last 30 days" (1 to 90), counted back from today.
+  const lastDays = /\b(?:last|past) (\d{1,2}) days\b/.exec(t);
+  const n = lastDays ? Number(lastDays[1]) : 0;
+  const [from, to, label]: [IsoDay, IsoDay, string] = n >= 1 && n <= 90 ? [addDays(today, -(n - 1)), today, `in the last ${n} days`]
+    : /\byesterday\b/.test(t) ? [addDays(today, -1), addDays(today, -1), 'yesterday']
     : /\btoday\b/.test(t) ? [today, today, 'today']
     : /\blast week\b/.test(t) ? [addDays(snap.plan.weekStart, -7), addDays(snap.plan.weekStart, -1), 'last week']
     : [snap.plan.weekStart, today, 'this week'];

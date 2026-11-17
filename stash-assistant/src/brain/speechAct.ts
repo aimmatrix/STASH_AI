@@ -1,0 +1,49 @@
+// Second review of feat/ahr-understanding (17 Nov 2026): "a question is never a command". Before anything that changes state (cancel a
+// goal, put money in one, log a spend, send a bank link) acts on a text, this says what KIND of sentence it is:
+//
+//   question      "cancel my holiday goal?", "can I cancel my gym goal", "could you delete the car goal": a request put as a question.
+//                 At most it is asked about ("Cancel your Holiday goal? Reply yes or no."), never done at once.
+//   hypothetical  "what happens if I cancel…", "what if…", "should I…", "is it worth…", "how do I…", "if I cancel… will…": a question
+//                 ABOUT the change, not a request for it. Not even asked about: it goes on to whatever answers questions.
+//   negated       "don't cancel my holiday goal", "never delete my gym goal", "no need to link another bank", "I didn't spend 12 on
+//                 lunch": the change word is negated. Never acted on or offered.
+//   reported      "my wife said cancel the car goal", "my mum told me to put £20 in", "jay thinks i should…": someone else's words.
+//                 A removal is never offered; money in or a spend is asked about first (router.ts).
+//   plain         none of those.
+//
+// The negation is SCOPED to a change word (cancel, delete, put, add, spend, link…) within three words after it, so "spent 20 on lunch,
+// not bad" and "I don't want my gym goal any more" (which IS a cancel, read by goalCancel.ts) are not negated.
+import { normaliseText } from './rules';
+
+export interface SpeechAct { plain: boolean; question: boolean; hypothetical: boolean; negated: boolean; reported: boolean }
+
+/** Words that change something: what a negation must govern to count. */
+const CHANGE = String.raw`(?:cancel\w*|delet\w*|remov\w*|drop\w*|scrap\w*|stop\w*|end|ending|bin|binning|ditch\w*|get rid|getting rid|forget\w*|close|closing|kill\w*|quit\w*|give up|giving up|lose|losing|add\w*|put\w*|move\w*|log\w*|sav(?:e|ed|es|ing)|spen[dt]\w*|pay|paid|paying|buy\w*|bought|link\w*|connect\w*|hook\w* up|transfer\w*|send\w*|sent|touch\w*|change\w*)`;
+const NEG = String.raw`(?:don'?t|dont|do not|does not|doesn'?t|didn'?t|didnt|did not|never|not|no need to|wouldn'?t|wouldnt|would not|shouldn'?t|shouldnt|should not|won'?t|wont|will not|mustn'?t|must not|cannot|can'?t|cant|haven'?t|havent|have not)`;
+const NEGATED = new RegExp(String.raw`\b${NEG}(?:\s+\S+){0,3}?\s+${CHANGE}\b`);
+
+/** Someone else's words: "said", "told me", "thinks", "reckons", "wants me to". */
+const REPORTED = /\b(?:said|says|saying|told me|tells me|telling me|thinks|reckons|wants me to|asked me to|suggested|suggests|recommended|advised|keeps? saying)\b/;
+
+/** A question about the change rather than a request for it. */
+const HYPOTHETICAL_START = /^(?:what|whats|what's|why|how|should|shall|if|is it|isnt it|isn't it|is that|would it|would i|would that|would there|does it|does that|do i|did i|when|wondering|i wonder|thinking (?:of|about)|considering|maybe i should|im thinking|i'?m thinking)\b/;
+const HYPOTHETICAL_ANY = /\b(?:what happens if|what would happen|what if|should i|should we|shall i|shall we|is it (?:worth|a good idea|wise|smart|bad|ok|okay|better|sensible)|would it be|do i (?:need|have) to|how (?:do|can|would|should|to) i|if i|in case i|whether (?:to|i should))\b/;
+
+/** A request put as a question: "?" anywhere at the end, or "can I / could I / can you / could you / would you / will you / may I". */
+const QUESTION_START = /^(?:(?:please|pls|ok|okay|hey|stash|so|and|but)\s+)*(?:can|could|would|will|may|might)\s+(?:i|you|u|we)\b/;
+
+export function speechAct(raw: string): SpeechAct {
+  const text = String(raw ?? '');
+  const t = normaliseText(text).replace(/[“”"]/g, '').trim();
+  const question = /\?\s*$/.test(text.trim()) || /\?/.test(text) || QUESTION_START.test(t);
+  const hypothetical = HYPOTHETICAL_START.test(t) || HYPOTHETICAL_ANY.test(t);
+  const negated = NEGATED.test(t);
+  const reported = REPORTED.test(t);
+  return { plain: !question && !hypothetical && !negated && !reported, question: question || hypothetical, hypothetical, negated, reported };
+}
+
+/** Never offered or acted on as a change: negated, someone else's words, or a hypothetical question about it. */
+export function notARequest(raw: string): boolean {
+  const a = speechAct(raw);
+  return a.negated || a.reported || a.hypothetical;
+}

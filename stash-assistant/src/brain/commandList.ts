@@ -26,6 +26,7 @@ export const COMMANDS: readonly Command[] = [
   { shape: 'how much have I spent on {category}', for: 'spending on one kind of thing this week', run: 'show' },
   { shape: 'what was my biggest spend {period}', for: 'their largest single payment', run: 'show' },
   { shape: 'list everything I spent {period}', for: 'every payment, day by day', run: 'show' },
+  { shape: 'what were my top {count} spends {period}', for: 'their few largest payments ({count} 2 to 10, only a number they typed)', run: 'show' },
   { shape: "what's coming out this week", for: 'bills and payments due', run: 'show' },
   { shape: 'what can I spend today', for: "today's amount", run: 'show' },
   { shape: 'how am I doing this week', for: 'the week so far', run: 'show' },

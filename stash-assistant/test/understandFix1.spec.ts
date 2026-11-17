@@ -112,10 +112,13 @@ describe('finding 1: the router', () => {
     expect(await w.say(t)).toMatch(new RegExp(`^Okay, I've dropped ${name}\\.`));
   });
 
-  it('straight after the goals list, "cancel holiday" (a whole name) answers that list: done at once', async () => {
+  // (Second review, 17 Nov 2026, finding 5: the goals list is no licence to cancel; a bare "cancel holiday" after it is asked about.)
+  it('straight after the goals list, "cancel holiday" (a whole name) is that goal, asked about first', async () => {
     const w = await world(['Italy holiday', 'Holiday']);
     expect(await w.say('show me my goals')).toMatch(/^Your goals:/);
-    expect(await w.say('cancel holiday')).toMatch(/^Okay, I've dropped Holiday\./);
+    expect(await w.say('cancel holiday')).toMatch(/^Cancel your Holiday \([^)]*\) goal\? Reply yes or no\.$/);
+    expect(w.active()).toEqual(['Italy holiday', 'Holiday']);
+    expect(await w.say('yes')).toMatch(/^Okay, I've dropped Holiday\./);
     expect(w.active()).toEqual(['Italy holiday']);
   });
 });
@@ -174,7 +177,9 @@ describe('finding 3: add-a-bank lookalikes', () => {
       expect(w.s().addBank?.token).toBe(before);
     },
   );
-  it.each(['add another bank', 'i want to connect my monzo too', 'can i add my barclays', 'how do i link another bank', 'link my bank', 'connect another account',
+  // (Second review, 17 Nov 2026: "can i add my barclays" and "how do i link another bank" are questions: they get how, and no link,
+  // test/understandFix2.spec.ts.)
+  it.each(['add another bank', 'i want to connect my monzo too', 'can you add my barclays', 'link my bank', 'connect another account',
     'link my savings account', 'connect my other bank account', 'add my halifax', 'connect my santander'])(
     '"%s": the add-a-bank link', async (t) => {
       const w = await world();
@@ -190,7 +195,7 @@ describe('finding 3: add-a-bank lookalikes', () => {
 // ---------------------------------------------------------------------------------------------------------------------------------
 
 describe('finding 4: run-directly vs offer-only', () => {
-  const SHOW_ONLY = new Set(['show my goals', 'show my accounts', 'how much is in my {account}', 'what do I owe on my credit card', 'show my banks',
+  const SHOW_ONLY = new Set(['what were my top {count} spends {period}', 'show my goals', 'show my accounts', 'how much is in my {account}', 'what do I owe on my credit card', 'show my banks',
     'how much have I spent on {category}', 'what was my biggest spend {period}', 'list everything I spent {period}', "what's coming out this week",
     'what can I spend today', 'how am I doing this week', 'how did you work that out', 'who owes me', 'what do you remember about me', 'help']);
 
@@ -204,10 +209,10 @@ describe('finding 4: run-directly vs offer-only', () => {
 
   it('every run-directly command, run, changes nothing: no flow, no question kept, no link or token, goals as they were', async () => {
     for (const c of COMMANDS.filter((x) => x.run === 'show')) {
-      const sentence = c.shape.replace('{account}', 'savings').replace('{category}', 'food').replace('{period}', 'this week');
+      const sentence = c.shape.replace('{account}', 'savings').replace('{category}', 'food').replace('{period}', 'this week').replace('{count}', '3');
       const w = await world(undefined, { classify: said(sentence) });
       const before = JSON.stringify({ goals: w.s().goals, addBank: w.s().addBank });
-      const out = await w.say('blorp wibble');
+      const out = await w.say(c.shape.includes('{count}') ? 'blorp 3 wibble' : 'blorp wibble');
       expect(out, sentence).not.toMatch(/https?:\/\/|Reply yes or no|Did you mean/);
       expect(JSON.stringify({ goals: w.s().goals, addBank: w.s().addBank }), sentence).toBe(before);
       expect(w.s().flow, sentence).toBeUndefined();

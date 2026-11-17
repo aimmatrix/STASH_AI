@@ -512,3 +512,7 @@ export function betaSignupNote(waitlistUrl: string | null): string {
     ? `Stash is open to early-access members until launch: if that's you, text from the number you joined with. Not on it yet? Join the waitlist: ${waitlistUrl}`
     : "Stash is open to early-access members until launch: if that's you, text from the number you joined with.";
 }
+
+/** Second review (17 Nov 2026): "i never spent 20 on lunch", "dont put £20 into holiday": a negated change saves nothing. */
+export const NOTHING_LOGGED = 'OK, I haven\'t logged anything. If I logged something wrong, say "undo".';
+export const NOTHING_ADDED = "OK, I haven't added anything to your goals.";

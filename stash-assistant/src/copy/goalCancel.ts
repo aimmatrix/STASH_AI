@@ -76,3 +76,11 @@ export const DRAFT_TOO = "I've stopped setting up the new one too.";
 
 /** Hardening round 4: a draft dropped while a running goal has the same name. The running goal is untouched and the reply says so. */
 export const draftDropped = (name: string): string => `Okay, I've stopped setting up the new ${name} goal. Your ${name} goal is still on.`;
+
+/**
+ * Second review (17 Nov 2026, finding 6b): "stop saving for a bit". Goals can't be paused by text, so nothing changes; it says what can
+ * be done instead (cancel one, asked first; or pause Stash's own messages).
+ */
+export const savingBreak = (names: string[]): string => names.length === 0
+  ? "You've got no goals running, so nothing is being saved. To pause my messages, say \"pause\"."
+  : `I can't pause saving yet, so nothing has changed. To stop one goal, say "cancel my ${names[0]} goal" (I'll check first). To pause my messages, say "pause".`;

@@ -2,6 +2,7 @@
 // are read by rule. Live, a model wrote "Holiday goal cancelled." and nothing changed; locally the reply was "Can't delete goals here".
 import { normaliseText } from './rules';
 import { goalWords } from './goalResolve';
+import { speechAct } from './speechAct';
 
 export interface GoalCancelAsk {
   /** The goal they named ("holiday"), or undefined for "delete my goal". */
@@ -16,13 +17,31 @@ export interface GoalCancelAsk {
    * any other reading ("cancel holiday", "cancel the italy one") is asked about first. Absent on a place ("the first one").
    */
   explicit?: boolean;
+  /**
+   * Second review (17 Nov 2026, finding 1): the cancel was sent as a QUESTION ("cancel my holiday goal?", "can I cancel my gym goal",
+   * "could you delete the car goal"). Never done at once: asked about first ("Cancel your Holiday goal? Reply yes or no."). A
+   * hypothetical ("what happens if I cancel…", "should I…") is not read here at all (null).
+   */
+  question?: boolean;
+  /** Second review (finding 6b): "stop saving for a bit / for now": a break, not a goal's name. Nothing is cancelled; router says how. */
+  pauseLike?: boolean;
 }
 
 const PLACE: Record<string, number | 'last'> = { first: 1, '1st': 1, top: 1, second: 2, '2nd': 2, third: 3, '3rd': 3, fourth: 4, '4th': 4, fifth: 5, '5th': 5, last: 'last', bottom: 'last' };
 
 const VERB = String.raw`(?:cancel|delete|remove|drop|scrap|stop|end|bin|ditch|get rid of|forget(?: about)?|close|kill)`;
+/** Second review (finding 2): "forget about my holiday goal" often means "never mind": never done at once, asked about first. */
+const SOFT_VERB = /^forget\b/;
+/** Second review (finding 6b): "stop saving for a bit / for now / for a few weeks": a break from saving, not a goal called "a bit". */
+const A_WHILE = /^(?:a (?:bit|while|little while|few (?:days|weeks|months)|couple (?:of )?(?:days|weeks|months)|week|month|minute|sec)|now|the (?:moment|time being|minute|rest of the (?:week|month|year))|this (?:week|month|year)|next (?:week|month)|(?:a )?(?:few|couple) (?:days|weeks|months)|(?:some|a) time|right now|today|tonight|the next (?:few|couple of) (?:days|weeks|months))$/;
+/** "stop saving", "pause saving", "pause my saving(s)", "take a break from saving": a break, with no goal named. */
+const BREAK_RE = /^(?:i (?:want|need|wanna) to |i'?d like to |can i |could i |let me |i'?m going to |im going to |gonna )?(?:stop|pause|halt|freeze) (?:my )?sav(?:e|ing|ings)(?: for (?:a (?:bit|while)|now|the moment))?$|^(?:i (?:want|need|wanna) to |i'?d like to |can i )?take a break from (?:my )?sav(?:e|ing|ings)$/;
 const DET = String.raw`(?:my |the |our |that |this |a |an )?`;
 const FILLER = /^(?:please |pls |can you |could you |can u |i want to |i'?d like to |i wanna |just |ok |okay |actually |hey |stash )+/;
+/** Second review: the opening of a request put as a question ("can I", "could I", "would you", "will you", "may I"): taken off to read it. */
+const QUESTION_LEAD = /^(?:(?:can|could|may|might) i |(?:would|will) you |(?:can|could) we )/;
+/** The two shapes in which a negation IS a cancel. */
+const NEG_CANCEL = /^(?:i )?(?:don'?t|do not|no longer) (?:want|need) (?:my |the )?(?!to\b).+? goal(?: any ?more)?$|^(?:i )?(?:no longer|don'?t want to keep|don'?t want to) sav(?:e|ing) (?:up )?(?:for|towards?) /;
 
 /** "the first one", "that one", "the other one": a pointer at something said before, never a goal's name (the classifier reads those). */
 const POINTER = /^(?:first|second|third|fourth|last|1st|2nd|3rd|4th|other|that|this|same|old|new|top|bottom|next|previous|whole|entire|both)$/;
@@ -58,10 +77,33 @@ function onlyGoalWords(name: string, goalNames: readonly string[]): boolean {
  * asked about first.
  */
 export function parseGoalCancel(raw: string, goalNames: readonly string[] = []): GoalCancelAsk | null {
+  const r = parseGoalCancelText(raw, goalNames);
+  if (!r) return null;
+  // Second review (finding 1): a request put as a question is only ever asked about; "forget" (finding 2) is asked about too.
+  const act = speechAct(raw);
+  const soft = SOFT_VERB.test(normaliseText(String(raw ?? '')).replace(FILLER, '').trim());
+  if (act.question || soft) return { ...r, ...(r.explicit !== undefined ? { explicit: false } : {}), ...(act.question ? { question: true } : {}) };
+  return r;
+}
+
+function parseGoalCancelText(raw: string, goalNames: readonly string[]): GoalCancelAsk | null {
+  // Second review (17 Nov 2026, findings 1 and 4): read the sentence's kind BEFORE the "?" is taken off. A hypothetical ("what happens
+  // if I cancel my holiday goal", "should I cancel holiday?"), someone else's words ("my wife said cancel the car goal") or a negated
+  // change ("don't cancel my holiday goal") is never a goal cancel: null, and the text goes on to whatever answers it.
+  const act = speechAct(raw);
+  if (act.hypothetical || act.reported) return null;
   let t = normaliseText(String(raw ?? '')).replace(/[?!.]+$/, '').trim();
-  t = t.replace(FILLER, '').replace(/\s+(?:please|pls|now|for me|thanks)$/, '').trim();
+  t = t.replace(FILLER, '').replace(QUESTION_LEAD, '').replace(FILLER, '').trim();
+  // ("stop saving for now" is a break: read before "now" is taken off as a tail.)
+  if (BREAK_RE.test(t)) return { all: true, pauseLike: true };
+  const w = /^(?:i (?:want to |wanna |need to )?)?(?:stop|quit|pause) sav(?:e|ing) (?:up )?(?:for|towards?) (.+)$/.exec(t);
+  if (w && A_WHILE.test(w[1].trim())) return { all: true, pauseLike: true };
+  t = t.replace(/\s+(?:please|pls|now|for me|thanks)$/, '').trim();
   if (!t || t.split(' ').length > 9) return null;
   if (/^end goals?$/.test(t)) return null; // "end goal" is a phrase ("my end goal"), not a command
+  // (A negation is a cancel only in its own two shapes below: "I don't want my gym goal any more", "I don't want to save for the car".)
+  if (act.negated && !NEG_CANCEL.test(t)) return null;
+  if (BREAK_RE.test(t)) return { all: true, pauseLike: true };
   let m = new RegExp(String.raw`^${VERB} (?:all (?:of )?)?${DET}(?:(.+?) )?(goals?)$`).exec(t);
   if (m) {
     const name = m[1]?.replace(/^(?:savings?|saving) /, '').trim();
@@ -71,9 +113,12 @@ export function parseGoalCancel(raw: string, goalNames: readonly string[] = []):
   }
   m = new RegExp(String.raw`^${VERB} ${DET}goal (?:for |called |named )?(?!(?:is|was|of|would|will|should|to)\b)(.+)$`).exec(t);
   if (m) return { name: m[1].trim(), all: false, explicit: true };
-  m = /^(?:stop|quit|no longer|don'?t want to keep|don'?t want to) sav(?:e|ing) (?:up )?(?:for|towards?) (?:my |the |a |an )?(.+)$/.exec(t);
+  m = /^(?:i (?:want to |wanna |need to )?)?(?:stop|quit|no longer|don'?t want to keep|don'?t want to) sav(?:e|ing) (?:up )?(?:for|towards?) (?:my |the |a |an )?(.+)$/.exec(t);
+  if (m && A_WHILE.test(m[1].trim())) return { all: true, pauseLike: true };
   if (m) return { name: m[1].trim(), all: false, explicit: true };
   m = /^(?:i )?(?:don'?t|do not|no longer) (?:want|need) (?:my |the )?(.+?) goal(?: any ?more)?$/.exec(t);
+  // ("I don't want to cancel my gym goal" is the opposite of a cancel: the "name" is "to cancel my gym".)
+  if (m && /^to\b/.test(m[1].trim())) return null;
   if (m) return { name: m[1].trim(), all: false, explicit: true };
   // "cancel the first one", "delete the second goal", "number 2" is not here (that is a reply to a question).
   m = new RegExp(String.raw`^${VERB} (?:the )?(first|1st|top|second|2nd|third|3rd|fourth|4th|fifth|5th|last|bottom) (?:one|goal)$`).exec(t);

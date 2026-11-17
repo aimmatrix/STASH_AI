@@ -47,11 +47,12 @@ describe('a loosely worded text reaches the fixed reply through the catalogue', 
   });
 
   it('every shape, filled, is understood by a fixed handler (demo switches and category plans on); an offer-only one when picked', async () => {
-    const fill = (shape: string) => shape.replace('{goal}', 'Italy holiday').replace('{account}', 'savings').replace('{category}', 'food').replace('{period}', 'this week');
+    const fill = (shape: string) => shape.replace('{goal}', 'Italy holiday').replace('{account}', 'savings').replace('{category}', 'food').replace('{period}', 'this week').replace('{count}', '3');
     for (const c of COMMANDS) {
       const sentence = fill(c.shape);
       const w = await seeded(said(sentence));
-      let out = await w.say('blorp wibble');
+      // (A {count} must be a number the person typed: second review, finding 6d.)
+      let out = await w.say(c.shape.includes('{count}') ? 'blorp 3 wibble' : 'blorp wibble');
       // (Review fix, finding 4: an 'offer' command is only offered; picking it runs it.)
       if (c.run === 'offer') { expect(out, sentence).toMatch(/^Did you mean one of these\?\n1 /); out = await w.say('1'); }
       expect(out, sentence).not.toMatch(/not sure what you mean|Did you mean|I only help with money/);

@@ -78,6 +78,7 @@ import { homeTurn } from './homeTurn';
 import { safetyTurn } from './safetyTurn';
 import { trustTurn } from './trustTurn';
 import { parseGoalCancel } from './goalCancel';
+import { notARequest, speechAct } from './speechAct';
 import { readGoalPick, resolveGoal } from './goalResolve';
 import { accountNamesOf, checkCommand, commandLabel, commandRun, offerFirstFits, suggestFor } from './commands';
 import { standsAlone, type OpenItem } from './standsAlone';
@@ -1582,8 +1583,11 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
       // Review fix (17 Nov 2026, findings 4 and 5): only a 'show' command runs on the model's word, and only for a text that carries
       // nothing else (no amount, no request the rules read, no second request); anything else is at most offered ("Did you mean…?").
       if (result?.command && !c.rewritten) {
-        const sentence = checkCommand(result.command, raw, state);
-        const direct = !!sentence && commandRun(sentence) === 'show' && !carriesMore(raw, first, snap.today);
+        let sentence = checkCommand(result.command, raw, state);
+        // Second review (17 Nov 2026, finding 4): a change ('offer': cancel a goal, add a bank) is never offered for a text that negates
+        // it ("don't cancel my holiday goal"), reports someone else's words ("my wife said cancel…") or asks what would happen if.
+        if (sentence && commandRun(sentence) === 'offer' && notARequest(raw)) sentence = null;
+        const direct = !!sentence && commandRun(sentence) === 'show' && !carriesMore(raw, first, snap.today, sentence);
         if (direct && result.confidence >= COMMAND_SURE && (await runCommand(c, sentence!))) return;
         if (sentence && result.confidence >= COMMAND_MAYBE) c.maybeCommand = sentence;
         // (An 'offer' command the model was sure of, for a text carrying nothing else: the "Did you mean…?" comes before any open answer.)
@@ -1634,6 +1638,15 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
   // (Owner phone test, 17 Nov 2026: a plain ask for the goals list, "what am I saving for", is the fixed list, not a model's summary.)
   if (!c.rewritten && OPEN_STATUS.has(rr.intent.type) && needsOpenAnswer(raw) && !(rr.intent.type === 'goals_list' && goalsListAsk(normaliseText(raw)))
     && await openAnswer(c, raw, snap)) return;
+  // Second review (17 Nov 2026): a question is never a command. A spend or money into a goal is never saved from a text that negates
+  // it ("dont put £20 into holiday", "i never spent 20 on lunch"), asks what would happen ("what if i put £20 into holiday"); someone
+  // else's words ("my wife said put £20 into holiday") are asked about first.
+  if (rr.intent.type === 'log_spend' || rr.intent.type === 'goal_add_money') {
+    const act = speechAct(raw);
+    if (act.negated) return say(c, 'reply', rr.intent.type === 'log_spend' ? copy.NOTHING_LOGGED : copy.NOTHING_ADDED);
+    if (act.hypothetical) { if (await openTurn(c, raw, snap)) return; return notUnderstood(c, raw, snap); }
+    if (act.reported && (await askBeforeSaving(c, raw, rr.intent))) return;
+  }
   // Hardening A4 (LLM-10): a spend or goal top-up that only the model read is asked about first; the rules' own reads act as before.
   if ((rr.source === 'llm' || c.rewritten) && (rr.intent.type === 'log_spend' || rr.intent.type === 'goal_add_money') && (await askBeforeSaving(c, raw, rr.intent))) return;
   return execute(c, rr.intent, raw, snap);
@@ -1652,8 +1665,17 @@ const ACTING_INTENTS = new Set<Intent['type']>(['log_spend', 'goal_add_money', '
  * unsure), or two requests where one of them the rules can read on its own ("my goals thing and also what can I spend today"). Such a
  * text is handled exactly as before the command step existed; the command is at most offered.
  */
-function carriesMore(raw: string, first: Rules, today: IsoDay): boolean {
-  if (/\d/.test(raw) || amountOf(raw) !== null) return true;
+function carriesMore(raw: string, first: Rules, today: IsoDay, sentence?: string | null): boolean {
+  if (amountOf(raw) !== null) return true;
+  // Second review (finding 6d): a number is fine when it is no amount and the 'show' sentence carries every number they typed ("top 5
+  // spends" -> "what were my top 5 spends this month", "last 30 days" -> "list everything i spent in the last 30 days").
+  if (/\d/.test(raw)) {
+    const typed: string[] = normaliseText(raw).match(/\d+(?:\.\d+)?/g) ?? [];
+    const kept: string[] = sentence && commandRun(sentence) === 'show' ? (sentence.match(/\d+(?:\.\d+)?/g) ?? []) : [];
+    if (/[£$€₦]|\d\.\d|\d\s*(?:p|k|quid|pounds?)\b/i.test(raw) || !typed.every((d) => kept.includes(d))) return true;
+    // ("coffee 5 and top 5 spends": a figure with a second request may be a spend; handled as before.)
+    if (normaliseText(raw).split(TWO_REQUESTS).filter((p) => p.trim()).length > 1) return true;
+  }
   if (first.notSpend || first.unsure) return true;
   if (ACTING_INTENTS.has(first.intent.type) && first.confidence > 0) return true;
   const parts = normaliseText(raw).split(TWO_REQUESTS).map((p) => p.trim()).filter((p) => p.split(' ').length >= 2);
@@ -1928,6 +1950,17 @@ async function clarify(c: Ctx, raw: string, rr: Rules): Promise<void> {
   const rulesOffered = [rr.intent, ...(rr.alternatives ?? [])].some((i) => i.type === 'log_spend');
   const spend = rulesOffered || (raw.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).length !== 1 ? null : spendPartOf(raw, refresh(c.state, c.now).today);
   if (spend) { seen.add(intentKey(spend)); options.push(spend); commands.push(''); }
+  // Second review (17 Nov 2026, finding 6a): "cancel my car goal and log lunch 8": the cancel part is offered too (asked yes/no when
+  // picked), never dropped from the menu. Only a part that is a plain request naming one goal.
+  if (!notARequest(raw)) {
+    const open = c.state.goals.filter((g) => g.status === 'active' || g.status === 'paused');
+    const parts = normaliseText(raw).split(TWO_REQUESTS).map((p) => p.trim()).filter(Boolean);
+    if (parts.length > 1) for (const part of parts) {
+      const ask = parseGoalCancel(part, open.map((g) => g.name));
+      const m = ask?.name ? resolveGoal(open, ask.name) : null;
+      if (m?.kind === 'one') offerCommand(`cancel my ${m.goal.name} goal`);
+    }
+  }
   if (c.maybeCommand) offerCommand(c.maybeCommand);
   const own = guessed(rr) || !!spend;
   for (const intent of own ? [rr.intent, ...(rr.alternatives ?? []), ...DEFAULT_OPTIONS] : []) {
@@ -1957,7 +1990,9 @@ function spendPartOf(raw: string, today: IsoDay): Extract<Intent, { type: 'log_s
     if (r.intent.type === 'log_spend' && r.confidence >= RULES_SURE && !r.notSpend) return r.intent;
     const short = /^([a-z][a-z ]{1,24}?) (\d{1,4}(?:\.\d{1,2})?)$/.exec(p);
     if (short && EVERYDAY_BUY.test(short[1]) && Number(short[2]) > 0) {
-      return { type: 'log_spend', amount: Math.round(Number(short[2]) * 100), label: short[1], category: guessCategory(short[1]) as Category } as Extract<Intent, { type: 'log_spend' }>;
+      // (Second review, finding 6a: "log lunch 8" is lunch, never "log lunch".)
+      const label = short[1].replace(/^(?:(?:log|add|record|track|note|put|spent|paid|bought|plus)\s+)+/, '').trim() || short[1];
+      return { type: 'log_spend', amount: Math.round(Number(short[2]) * 100), label, category: guessCategory(label) as Category } as Extract<Intent, { type: 'log_spend' }>;
     }
     return null;
   }).filter((x): x is Extract<Intent, { type: 'log_spend' }> => !!x);
@@ -2871,6 +2906,12 @@ async function goalCancelTurn(c: Ctx, raw: string): Promise<boolean> {
   const ask = parseGoalCancel(raw, c.state.goals.filter((g) => g.status !== 'done').map((g) => g.name));
   if (!ask) return false;
   const { state } = c;
+  // Second review (17 Nov 2026, finding 6b): "stop saving for a bit" is a break, never a goal called "a bit": nothing changes, one line.
+  if (ask.pauseLike) {
+    const open = state.goals.filter((g) => g.status === 'active' || g.status === 'paused');
+    await say(c, 'reply', goalCancelCopy.savingBreak(open.map((g) => g.name)));
+    return true;
+  }
   // Owner phone test, 17 Nov 2026: "cancel the first one" straight after Stash listed the goals is that goal, asked about first.
   // Anything else ("cancel the first one" with no list just sent) is not read here.
   if (ask.place !== undefined) {
@@ -2891,7 +2932,10 @@ async function goalCancelTurn(c: Ctx, raw: string): Promise<boolean> {
   const draftNamed = !!draft && (!ask.name || (!!draftName && resolveGoal([{ name: draftName } as Goal], ask.name).kind === 'one'));
   // Review fix (17 Nov 2026, finding 1): a text that is not plainly a goal cancel ("cancel holiday", "cancel the italy one") and names
   // none of their running goals is not ours: it goes on to whatever read it before (never "I can't find that goal", never a draft dropped).
-  const plainly = ask.explicit === true || goalsListJustSent(c);
+  // Second review (17 Nov 2026, findings 1 and 5): a question is never plainly a cancel, and the goals list Stash sent is no licence to
+  // cancel either: only the explicit form ("cancel my Car goal", "stop saving for the car") acts at once. "cancel car" after the list,
+  // "cancel holiday?" and "can I cancel my gym goal" ask yes/no first.
+  const plainly = ask.explicit === true && !ask.question;
   if (!plainly && named.length === 0) return false;
   // Hardening round 4 (rig R3-T1 GOAL-12): "delete my goal" with a running Holiday goal AND a Holiday goal being set up dropped only the
   // draft, said "I've dropped Holiday", and the running goal stayed. A running goal named (or, with no name, the one running) is the one
@@ -2913,10 +2957,13 @@ async function goalCancelTurn(c: Ctx, raw: string): Promise<boolean> {
   return true;
 }
 
-/** Stash's last message is the goals list, sent recently: a cancel now is an answer to it. */
+/** Second review (finding 5): how long "the first one" is read against the goals list Stash sent. */
+const GOALS_LIST_ANSWER_MS = 5 * 60 * 1000;
+
+/** Stash's LAST message is the goals list, sent within 5 minutes: "the first one" points at it (and is still only asked about). */
 function goalsListJustSent(c: Ctx): boolean {
   const last = lastSent(c.state);
-  return !!last && recent(last.at, c.now) && last.text.startsWith(copy.GOALS_LIST_HEAD);
+  return !!last && recent(last.at, c.now, GOALS_LIST_ANSWER_MS) && last.text.startsWith(copy.GOALS_LIST_HEAD);
 }
 
 /** Cancels one goal (undo puts it back), and the draft named with it; says so. */

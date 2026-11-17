@@ -27,6 +27,8 @@ import { passkeyOn } from '../lock/config';
 import { NOTICE_NOT_YOU } from '../copy/security';
 import { bankNamedIn } from '../bank/payeeBank';
 import { namesInstitution } from '../engine/moves';
+import { speechAct } from './speechAct';
+import { ADD_BANK as ADD_BANK_HOW } from '../copy/openChat';
 
 export interface BanksTurnResult { reply: string; kind: OutboundKind }
 
@@ -124,6 +126,12 @@ export async function banksTurn(state: UserState, raw: string, ctx: BanksCtx): P
   if (ctx.stopped) return removeAskTurn(state, t, banks, ctx);
   if (ADD_RE.test(t) || addAsked(t) || (LINK_RE.test(t) && banks.length === 0 && state.bankRemovedAt)) {
     if (banks.length >= MAX_BANKS) return { reply: bc.tooMany(MAX_BANKS), kind: 'reply' };
+    // Second review (17 Nov 2026): a question is never a command. "can I add another bank?", "how do I link another bank", "add another
+    // bank?" get how to do it, and no link (a link retires the last one); "don't add…", "my mate said add a bank", "what if I link…"
+    // get the same. A request to Stash ("can you add my barclays", "add another bank") still gets the link.
+    const act = speechAct(raw);
+    const request = /^(?:please |pls )?(?:can|could|would|will) (?:you|u)\b/.test(t) && !/\?/.test(raw);
+    if (act.negated || act.reported || act.hypothetical || (act.question && !request)) return { reply: ADD_BANK_HOW, kind: 'reply' };
     return { reply: bc.addLink(addBankUrl(ctx.deps, state), banks.length === 0), kind: 'link' };
   }
   // (With BALANCE_ENABLED unset there is no accounts answer: "my accounts" gets this list, which names no figure.)
