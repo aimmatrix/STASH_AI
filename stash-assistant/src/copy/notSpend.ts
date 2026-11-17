@@ -6,6 +6,9 @@ import { formatExact } from '../money';
 export const splitWho = (amount: Pence, what: string): string =>
   `Who are you splitting the ${formatExact(amount)} with? Say "split ${formatExact(amount)} ${what} with Jay".`.replace(/  +/g, ' ');
 
+/** Hardening round 4 (rig R3-T2 SPLIT-10): "I split a pizza" with no amount and nobody named. Nothing logged. */
+export const SPLIT_HOW_MUCH = 'How much was it, and who with? Say "split £24 pizza with Jay".';
+
 /** Splitting is off: nothing logged, and how to log it if it was all theirs. */
 export const splitOff = (amount: Pence, what: string): string =>
   `I can't split bills yet, so I haven't counted ${formatExact(amount)}. If it was all yours, say "spent ${formatExact(amount)}${what ? ` on ${what}` : ''}".`;

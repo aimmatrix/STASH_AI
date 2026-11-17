@@ -11,7 +11,7 @@ import type {
 import * as copy from '../copy/messages';
 import * as afford from '../copy/afford';
 import { exampleMoney, limitFor, weekChange } from '../copy/format';
-import { featureOn, sendMoneyOn } from '../features';
+import { featureOn, oweOn, sendMoneyOn } from '../features';
 import { tomorrowDaily } from '../engine/day';
 import { obligationTxnIds } from '../engine/analyse';
 import { isDiscretionarySpend } from '../engine/filters';
@@ -78,7 +78,7 @@ import { safetyTurn } from './safetyTurn';
 import { trustTurn } from './trustTurn';
 import { parseGoalCancel } from './goalCancel';
 import { standsAlone, type OpenItem } from './standsAlone';
-import { plainSetupAnswer, SETUP_CANCEL } from './setupAnswer';
+import { asksSomething, bareReply, leadsWithYesNo, plainAnswer, plainSetupAnswer, plainYesNo, SETUP_CANCEL, type OpenAsk } from './setupAnswer';
 import * as interruptCopy from '../copy/interrupt';
 import * as balanceCopy from '../copy/balance';
 import { capByBalance } from '../engine/balanceCap';
@@ -134,6 +134,12 @@ interface Ctx {
   sent: OutboundMessage[];
   /** Hardening C12: this text stands alone while something was open; it is being routed with that open item set aside. */
   parked?: boolean;
+  /** Hardening round 4 (item 1): the text does not plainly answer the open yes-or-no flow (setupAnswer.ts): never its yes, no or pick. */
+  notAnswer?: boolean;
+  /** Hardening round 4 (item 1): this turn's last asking message, and the open flow's key as it was said; saved as state.lastAsk. */
+  askBy?: { text: string; flow?: string };
+  /** Hardening round 4 (item 1): the flow open when the turn began (a flow set after its question was said is still that question's). */
+  flowAtStart?: FlowState;
   /** Set while answering the "yes" of "yes, and also…", so the next question waits until the rest is handled. */
   holdNextQuestion?: boolean;
   /** This turn added to or used the undo list: the conversation's length is noted at its end (state.undoTurn). */
@@ -249,7 +255,7 @@ export async function handleInbound(
   const attack = looksLikePromptAttack(String(i.text ?? '')) || looksLikeSplitAttack(textsJustBefore(state, String(i.text ?? ''), deps.clock.now().getTime()), String(i.text ?? ''));
   if (attack) noteScreenedText();
   // Pictures are read only with MEDIA_ENABLED=1 (receiptsOn): unset, the message is exactly its text, as before task 10.3.
-  const c: Ctx = { deps: attack ? { ...deps, llm: null } : deps, state, userId, channel: i.channel, now: deps.clock.now(), sent: [], ...(i.images?.length && receiptsOn() ? { images: i.images } : {}),
+  const c: Ctx = { deps: attack ? { ...deps, llm: null } : deps, state, userId, channel: i.channel, now: deps.clock.now(), sent: [], flowAtStart: state.flow, ...(i.images?.length && receiptsOn() ? { images: i.images } : {}),
     ...(i.unreadPhotos && receiptsOn() ? { unreadPhotos: true } : {}) };
   // Hardening A1 (OPS-1): the state as it was before this turn, so a turn that throws half way never saves half its changes.
   const before = structuredClone(state);
@@ -279,6 +285,8 @@ export async function handleInbound(
   } finally {
     if (!failure) {
       if (c.stamp) state.undoTurn = turnMark(state);
+      // Hardening round 4 (item 1): whose question this turn's last asking message was.
+      if (!c.removed && c.askBy) state.lastAsk = { by: c.askBy.flow ?? (state.flow && state.flow !== c.flowAtStart ? flowKey(state.flow) : askOwner(state, c.askBy.text)), mark: turnMark(state), asked: state.questions.filter((q) => q.status === 'asked').map((q) => q.id) };
       // A person removed during this turn (DELETE) must not be saved back: put() would bring them back.
       if (!c.removed && deps.store.get(userId) === state) deps.store.put(state);
     }
@@ -376,6 +384,14 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
     const q = openQuestion(state, c.now);
     if (q && askedJustNow(state, c.now)) {
       state.questions = state.questions.map((x) => (x.id === q.id ? skipQuestion(x, nowIso(c)) : x));
+      return sayIt('reply', interruptCopy.DROPPED);
+    }
+    // Hardening round 4 (item 1, rig R3-T5 EDGE-26): "cancel" straight after Stash asked something ("How much did Bill pay you?") drops
+    // that question; it is never read as cancelling a subscription. Nothing was saved by the question, so nothing changes.
+    const lastOut = lastSent(state);
+    // (A kept subject that question was about closes too, as "never mind" always closes it: route, run 10 task 28.1.)
+    if (lastOut && recent(lastOut.at, c.now) && asksSomething(lastOut.text) && state.lastAsk?.by === 'other' && !billingAsked(state)) {
+      state.topic = undefined;
       return sayIt('reply', interruptCopy.DROPPED);
     }
   }
@@ -526,6 +542,8 @@ async function say(c: Ctx, kind: OutboundKind, text: string): Promise<void> {
     c.state.modelCapNoticed = capDay;
   }
   c.sent.push(await c.deps.send(c.userId, kind, out));
+  // Hardening round 4 (item 1): the turn's last asking message, and the flow open as it was said (a flow is set before its question).
+  if (asksSomething(out)) c.askBy = { text: out, ...(c.state.flow ? { flow: flowKey(c.state.flow) } : {}) };
 }
 
 function nowIso(c: Ctx): string {
@@ -808,19 +826,39 @@ async function route(c: Ctx, raw: string): Promise<void> {
 
   // 1-alone. Hardening C12: while a goal is being set up or a set-up question waits, a text that plainly stands alone (a spend, a status
   // question, help, a command naming something else) is handled as itself; the open item is set aside and offered again (standsAlone.ts).
+  // Hardening round 4 (item 1, rig R3-T1 GOAL-9/GOAL-10/HELP-5, R3-T2 SPLIT-10, R3-T3 MEM-2/MEM-3/OWE-4, R3-T5 EDGE-26): ONE rule for every
+  // open flow (setupAnswer.ts plainAnswer). A text is that flow's only when it plainly answers what it asked; anything else is handled as
+  // itself and the flow waits (a goal is offered again in one line). A bare yes, no or number answers only Stash's most recent question.
   if (!c.parked && !c.images) {
-    const item = openItemOf(state, waiting ?? open);
+    const open1 = openAskOf(state, waiting ?? open);
     // ("yes, and I also spent 5 on coffee": a reply first, then the rest, is the existing step 2 below, never parked.)
-    if (item && !splitLeadingReply(raw)) {
-      // Hardening round 3 (group 1): a set-up question takes a text only when it plainly answers it (setupAnswer.ts); anything else is
-      // handled as itself and the question is offered again in one line.
-      const sq = item.kind === 'question' ? setupQuestionOf(state, waiting ?? open) : undefined;
-      if (sq) {
-        const ft = state.flow?.type === 'free_text_answer' && state.flow.questionId === sq.id ? state.flow : undefined;
-        // (Offered again only when the question would have taken the text before: its own free-text flow, or the rules read it as an
-        // answer. A plain request of its own, which never was taken, gets its one reply as before.)
-        if (!plainSetupAnswer(raw, sq, { amountAsked: ft?.amount === true })) return routeParked(c, raw, item, { q: sq, reask: (!!ft || rr.intent.type === 'answer') && !parseCorrection(raw, snap.today) });
-      } else if (standsAlone(raw, parseRules(raw, { today: snap.today }), item)) return routeParked(c, raw, item);
+    if (open1 && !(leadsWithYesNo(raw) && splitLeadingReply(raw))) {
+      const { item, ask } = open1;
+      // (Only when no other flow, a "did you mean" menu, owns the reply. "cancel my car goal" is the goal cancel's own, step 1-goal-cancel;
+      // "undo" and "make that £1500" are the corrections step's, 1a, which reads them against the goal being set up.)
+      // (Known only when that turn is the last thing before this text: nothing from Stash since, such as a proactive question.)
+      const last = state.lastAsk;
+      const lastKnown = !!last && turnMark(state).inbox - 1 === last.mark.inbox && turnMark(state).outbox - c.sent.length === last.mark.outbox
+        && state.questions.every((q) => q.status !== 'asked' || last.asked.includes(q.id));
+      const newer = open1.own && bareReply(raw) && lastKnown && last!.by !== open1.key;
+      if (ask?.kind === 'setup') {
+        const ft = state.flow?.type === 'free_text_answer' && state.flow.questionId === ask.q.id ? state.flow : undefined;
+        // Round 3 (group 1): a set-up question takes a text only when it plainly answers it; anything else is handled as itself and
+        // the question is offered again in one line. (Offered again only when the question would have taken the text before: its own
+        // free-text flow, or the rules read it as an answer. A plain request of its own, which never was taken, gets its one reply.)
+        if (newer || !plainSetupAnswer(raw, ask.q, { amountAsked: ask.amountAsked === true })) {
+          return routeParked(c, raw, item, { q: ask.q, reask: !newer && (!!ft || rr.intent.type === 'answer') && !parseCorrection(raw, snap.today) });
+        }
+      } else if (ask && ask.kind !== 'goal') {
+        // A yes-or-no flow (a receipt, a split read-back, a plan, an undo, an owe question). A bare reply to a newer question waits for
+        // its own question; anything that does not plainly answer it is not its answer: the flow lets go and the text is read fresh, as
+        // each flow already did for "anything else" (handleFlow, oweTurn). Its own words ("split the tesco with Jay" to a screenshot
+        // read-back) still reach the steps that read them.
+        if (newer) return routeParked(c, raw, item);
+        if (!flowTakes(state, raw, ask, rr, snap.today)) c.notAnswer = true;
+      } else if (ask && !parseGoalCancel(raw) && !parseCorrection(raw, snap.today) ? (newer || !flowTakes(state, raw, ask, rr, snap.today) || standsAlone(raw, parseRules(raw, { today: snap.today }), item)) : standsAlone(raw, parseRules(raw, { today: snap.today }), item)) {
+        return routeParked(c, raw, item);
+      }
     }
   }
 
@@ -1066,6 +1104,15 @@ async function route(c: Ctx, raw: string): Promise<void> {
   if (rr.confidence < RULES_SURE && NOT_ENGLISH.test(normaliseText(raw))) return say(c, 'reply', interruptCopy.ENGLISH_ONLY);
   await dispatch(c, raw, rr, snap);
 }
+
+/** Hardening round 4: Stash's last message was about paying for Stash (a "cancel" then is about that, billingText.ts). */
+function billingAsked(state: UserState): boolean {
+  const last = state.outbox[state.outbox.length - 1];
+  return !!last && /\b(?:subscri|Stash Pro|trial|billing|pay link|£\d+(?:\.\d\d)? a (?:month|year))/i.test(last.text);
+}
+
+/** Hardening round 4: a split said with no amount and nobody named ("I split a pizza", "we split the bill", "split the taxi"). */
+const SPLIT_NO_AMOUNT = /^(?:i |we |i'?ve |we'?ve |just |so )*(?:split|shared) (?:the |a |an |our )(?!.*\b(?:with|between|and|difference|shift|shifts|screen|second|pea|peas|ends|up|time|decision|vote|personality)\b)[a-z][a-z ]{1,30}$/;
 
 /** Hardening C10: words that only another language uses (French, Spanish, German, Portuguese, Italian), never an English sentence. */
 const NOT_ENGLISH = /(?<![\p{L}'])(?:j'ai|je suis|dépensé|pour le|pour la|déjeuner|combien|merci beaucoup|gasté|gastado|gaste|cuánto|cuanto|para el|ausgegeben|wie viel|für das|gastei|quanto|ho speso|per il|pranzo|bonjour|hola|gracias|danke)(?![\p{L}])/u;
@@ -1355,6 +1402,9 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
       if (splitOn()) state.splitAsk = { totalMinor: amount, ...(what ? { label: what } : {}), at: nowIso(c) };
       return say(c, splitOn() ? 'question' : 'reply', splitOn() ? notSpendCopy.splitWho(amount, what) : notSpendCopy.splitOff(amount, what));
     }
+    // Hardening round 4 (item 1, rig R3-T2 SPLIT-10): "I split a pizza", "we split the bill" (no amount, nobody named) is never a set-up
+    // answer and never the bills list: how much and who with is asked in one line. Nothing logged.
+    if (splitOn() && amountOf(raw) === null && SPLIT_NO_AMOUNT.test(t.replace(/[.!]+$/, ''))) return say(c, 'question', notSpendCopy.SPLIT_HOW_MUCH);
   // Hardening C17 (rig T2 SPLIT-5): "Jay paid 10" with no split or IOU for Jay: paid back, or bought something? Asked; nothing logged.
   { const paid = someonePaid(raw); if (paid) return say(c, 'reply', notSpendCopy.whoPaid(paid.name, paid.amount)); }
   if (first.notSpend) return say(c, 'reply', copy.notASpend(first.notSpend.kind, { amount: first.notSpend.amount }));
@@ -2152,9 +2202,11 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
   // A bare laugh ("lol", "haha", "😂") is never the answer to an open question: it is chat, so it is let past the flow (which stays
   // open) and answered as chat. Live test 15 Nov: "lol" while a goal waited for 1/2/3 got the whole Dubai proposal sent again.
   const side = (rr.confidence >= 0.85 && SIDE_REQUESTS.has(rr.intent.type)) || pickReaction(raw) === 'laugh';
-  const optionKey = rr.intent.type === 'answer' ? rr.intent.optionKey : undefined;
-  const yes = rr.intent.type === 'confirm';
-  const no = rr.intent.type === 'decline';
+  // Hardening round 4 (item 1): a text that does not plainly answer the flow's question is never its yes, no or pick.
+  const answer = !c.notAnswer;
+  const optionKey = answer && rr.intent.type === 'answer' ? rr.intent.optionKey : undefined;
+  const yes = answer && rr.intent.type === 'confirm';
+  const no = answer && rr.intent.type === 'decline';
 
   switch (flow.type) {
     case 'clarify': {
@@ -2334,7 +2386,7 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
       // mind" save nothing whatever was asked; anything else drops the flow and the message is read fresh (FAIL-SAFE, a user's sentence).
       // With SPLIT_ENABLED unset (a read-back saved while it was on) the flow is dropped as before task 11.1: nothing is saved.
       if (!splitOn()) { state.flow = undefined; return false; }
-      if (/\b(?:cancel|never ?mind|forget it|don'?t split|do not split|stop)\b/.test(normaliseText(raw)) && !yes) { await splitConfirm(c, flow, 'cancel', snap); return true; }
+      if (answer && /\b(?:cancel|never ?mind|forget it|don'?t split|do not split|stop)\b/.test(normaliseText(raw)) && !yes) { await splitConfirm(c, flow, 'cancel', snap); return true; }
       if (yes || optionKey === '1') { await splitConfirm(c, flow, 'yes', snap); return true; }
       if (no || optionKey === '2') { await splitConfirm(c, flow, 'no', snap); return true; }
       state.flow = undefined;
@@ -2388,12 +2440,12 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
       // unset (a question saved while it was on): dropped and the message is read fresh; nothing is added (FAIL-SAFE, a user's sentence).
       state.flow = undefined;
       if (!screenshotsOn()) return false;
-      const answer = yes || optionKey === '1' || screenshotYes(raw) ? true : no || optionKey === '2' ? false : null;
-      if (answer === null) return false;
+      const said = yes || optionKey === '1' || (answer && screenshotYes(raw)) ? true : no || optionKey === '2' ? false : null;
+      if (said === null) return false;
       await screenshotFlowTurn({
         deps: c.deps, userId: c.userId, state, now: c.now, say: (kind, text) => say(c, kind, text), remember: (ch) => remember(c, ch),
         canLogOn: (day) => day === snap.today || (day === addDays(snap.today, -1) && datedSpendAllowed(c, day, snap)),
-      }, flow, answer);
+      }, flow, said);
       return true;
     }
   }
@@ -2446,6 +2498,66 @@ function setupQuestionOpen(state: UserState, now: Date): Question | undefined {
   return setupQuestionOf(state, flow ? undefined : latestAsked(state, now, OPEN_QUESTION_MS));
 }
 
+/** Hardening round 4 (item 1): flows whose question is a yes or no (or a numbered choice): how many numbered options it shows. */
+const YES_NO_FLOWS: Partial<Record<FlowState['type'], number>> = {
+  leftover: 2, shortfall: 2, undo_confirm: 0, receipt_log: 2, split: 2, plan_build: 2, plan_offer: 0, plan_suggest: 0, screenshot: 2,
+};
+
+/**
+ * Hardening round 4 (item 1): the open item a text could be read into, what it waits for (setupAnswer.ts OpenAsk), and its key (as
+ * state.lastAsk names it). `own`: no other flow (a "did you mean" menu) owns a bare reply first. Null: nothing open that this rule
+ * guards (send money, payee details, a basket question, a split repayment, a same-payment question read their own replies).
+ */
+function openAskOf(state: UserState, q: Question | undefined): { item: OpenItem; ask?: OpenAsk; key: string; own: boolean } | null {
+  const flow = state.flow;
+  if (flow?.type === 'goal') {
+    return { item: { kind: 'goal', awaiting: flow.awaiting, ...(flow.draft.name ? { draftName: flow.draft.name } : {}) }, ask: { kind: 'goal', awaiting: flow.awaiting }, key: 'flow:goal', own: true };
+  }
+  const options = flow ? YES_NO_FLOWS[flow.type] : undefined;
+  if (flow && options !== undefined) return { item: { kind: 'flow' }, ask: { kind: 'yes_no', options }, key: `flow:${flow.type}`, own: true };
+  if (flow?.type === 'owe' && oweOn()) return { item: { kind: 'flow' }, ask: flow.awaiting === 'when' ? { kind: 'owe_when' } : { kind: 'yes_no', options: 0 }, key: 'flow:owe', own: true };
+  const item = openItemOf(state, q);
+  if (!item) return null;
+  const sq = setupQuestionOf(state, q);
+  const ft = flow?.type === 'free_text_answer' && sq && flow.questionId === sq.id ? flow : undefined;
+  if (sq) return { item, ask: { kind: 'setup', q: sq, amountAsked: ft?.amount === true }, key: `q:${sq.id}`, own: !flow || !!ft };
+  return { item, key: 'other', own: false };
+}
+
+/** Hardening round 4 (item 1): an open flow's key, as openAskOf names it. */
+function flowKey(flow: FlowState): string {
+  return flow.type === 'free_text_answer' ? `q:${flow.questionId}` : `flow:${flow.type}`;
+}
+
+/**
+ * Hardening round 4 (item 1): whose question the turn's last asking message was, when no flow was open as it was said: a set-up
+ * question still asked whose own words it carries (read at the end of the turn, once the question is marked asked), or 'other' ("How
+ * much did Bill pay you?").
+ */
+function askOwner(state: UserState, text: string): string {
+  const q = state.questions.find((x) => x.status === 'asked' && x.prompt && text.includes(x.prompt.replace(/\?[\s\S]*$/, '').slice(0, 40)));
+  return q ? `q:${q.id}` : 'other';
+}
+
+/**
+ * Hardening round 4 (item 1): does the open flow take this text? Only a plain answer to what it asked (setupAnswer.ts plainAnswer). A
+ * goal being set up also takes a whole goal said again with its own name ("save £400 for a holiday by March"), as it always did; a goal
+ * naming something else ("I want a new phone, around £600") is handled as itself and the draft is let go or offered again.
+ */
+function flowTakes(state: UserState, raw: string, ask: OpenAsk, rr: Rules, today: IsoDay): boolean {
+  if (plainAnswer(raw, ask, today)) return true;
+  if (ask.kind === 'goal' && rr.intent.type === 'set_goal' && rr.confidence >= 0.85 && (rr.intent.name || rr.intent.target !== undefined)) {
+    const draft = state.flow?.type === 'goal' ? (state.flow.draft.name ?? state.flow.proposal?.name) : undefined;
+    const said = rr.intent.name;
+    return !draft || !said || nameMatches({ name: draft } as Goal, said);
+  }
+  // A yes or no the rules read as one, said in a few words with nothing of its own ("yes please add it to today").
+  if (ask.kind === 'yes_no' && (rr.intent.type === 'confirm' || rr.intent.type === 'decline')) return plainYesNo(raw.split(/[,.!]/)[0] ?? '') && raw.trim().split(/\s+/).length <= 6 && !/\d|\?/.test(raw);
+  // Task 13.1: "add them all" and the like to a screenshot read-back.
+  if (ask.kind === 'yes_no' && state.flow?.type === 'screenshot' && screenshotYes(raw)) return true;
+  return false;
+}
+
 /**
  * Hardening round 3: after a text handled as itself while a set-up question waited, the question is put back as it was and offered again
  * in one line, unless this turn already asked something (one question per message) or opened something new. Showing it again starts its
@@ -2486,6 +2598,10 @@ async function routeParked(c: Ctx, raw: string, item: OpenItem, setup?: { q: Que
   if (!held) return;
   const goalsChanged = JSON.stringify(state.goals.map((g) => [g.id, g.status, g.weeklyContribution])) !== goalsBefore;
   if (!state.flow) {
+    // Hardening round 4 (item 1): one question per message. When the text's own reply asked something ("Reply yes to forget all of
+    // it."), the open item just waits, with its own time kept, so a bare yes next answers that newer question, never this one.
+    const asked = c.sent.slice(sentBefore).some((m) => m.kind === 'question' || asksSomething(m.text));
+    if (asked) { state.flow = held; return; }
     state.flow = { ...held, at: nowIso(c) };
     if (held.type !== 'goal') return;
     // A goal was cancelled in between (live 8.2): the proposal's "your week goes from…" is stale, so it is worked out again.

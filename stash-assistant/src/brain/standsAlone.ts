@@ -10,8 +10,9 @@ type Rules = ReturnType<typeof parseRules>;
 import { parseGoalCancel } from './goalCancel';
 
 export interface OpenItem {
-  /** 'goal' (a goal being set up), 'question' (a set-up question, with or without its free-text flow). */
-  kind: 'goal' | 'question';
+  /** 'goal' (a goal being set up), 'question' (a set-up question, with or without its free-text flow), 'flow' (another open flow's
+   *  yes-or-no question: a receipt, a split read-back, a plan, an undo, an owe question; hardening round 4). */
+  kind: 'goal' | 'question' | 'flow';
   /** For 'goal': what the goal flow waits for. */
   awaiting?: 'name' | 'target' | 'date' | 'confirm';
   /** For 'goal': the draft's name, when known. */

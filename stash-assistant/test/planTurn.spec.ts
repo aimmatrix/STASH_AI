@@ -663,12 +663,17 @@ describe('the runway hook (task 13.2) through the router', () => {
     }
   });
 
-  it('an open flow still gets first go: a goal being set up reads the sentence, not the runway', async () => {
+  // Hardening round 4 (item 1) changed this: an open flow takes only a plain answer to what it asked. "I've got £120 until the 15th" is
+  // not an answer to "How much do you want to save?": it gets the runway answer, the goal is never given £120, and it is offered again.
+  it('an open goal never takes the runway sentence as its amount: the runway answers, the goal waits and is offered again', async () => {
     const w = await world();
     await w.say('I want to save for a holiday');
     expect(w.s().flow?.type).toBe('goal');
     const out = await w.say("I've got £120 until the 15th");
-    for (const m of out) expect(m.text).not.toMatch(/a day until/);
+    expect(out[0].text).toMatch(/a day until/);
+    expect(out.at(-1)!.text).toBe('Still setting up the Holiday goal: how much? Or reply CANCEL.');
+    expect(w.s().flow).toMatchObject({ type: 'goal', awaiting: 'target', draft: { name: 'Holiday' } });
+    expect((w.s().flow as { draft: { target?: number } }).draft.target).toBeUndefined();
   });
 });
 

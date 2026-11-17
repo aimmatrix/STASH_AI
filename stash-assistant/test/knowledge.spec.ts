@@ -197,12 +197,17 @@ describe('capture through the chat, with BASKETS_ENABLED=1', () => {
     expect(w.state().asked?.find((e) => e.key === 'basket:tesco:2026-11-09')?.outcome).toBe('declined');
   });
 
-  it('keeps nothing while a flow waits for its answer', async () => {
+  // Hardening round 4 (item 1) changed this: a flow takes only a plain answer to what it asked, so "I've got a Clubcard" while the goal
+  // waits for 1, 2 or 3 is handled as itself (kept as knowledge), and the goal waits, offered again, with nothing about it changed.
+  it('a fact told while a flow waits is kept as itself; the flow still waits for its answer', async () => {
     const w = await setup();
     await w.say('save £400 for a holiday by March'); // a goal flow asks to confirm
     expect(w.state().flow).toBeDefined();
-    await w.say("I've got a Clubcard");
-    expect(loyaltyOf(w.state(), 'clubcard')).toBeUndefined();
+    const out = await w.say("I've got a Clubcard");
+    expect(loyaltyOf(w.state(), 'clubcard')).toBeDefined();
+    expect(out.split('\n').at(-1)).toMatch(/^Still want the Holiday goal\?/);
+    expect(w.state().flow).toMatchObject({ type: 'goal', awaiting: 'confirm' });
+    expect(w.state().goals).toEqual([]);
   });
 });
 

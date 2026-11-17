@@ -868,6 +868,17 @@ export interface UserState {
    * thing that happened. Anything since (a text from them, a message from Stash of any kind) and Stash asks which one first.
    */
   undoTurn?: { inbox: number; outbox: number };
+  /**
+   * Hardening round 4 (item 1): what Stash's most recent question in a reply was for: the open item it (re)asked (`q:<id>` a set-up
+   * question, `flow:<type>` a flow), or 'other' (anything else that asked something: "How much did Bill pay you?"). A bare yes, no or
+   * number answers an open item only when its question is that most recent one (brain/router.ts route). Absent on older saves.
+   */
+  lastAsk?: {
+    by: string;
+    /** The thread's length after that turn, and the set-up questions then asked: anything sent or asked since (the scheduler) voids it. */
+    mark: { inbox: number; outbox: number };
+    asked: string[];
+  };
   /** What Stash noticed in their texts: plans with a day, lasting facts (brain/memory.ts). Absent on older saves. */
   memories?: MemoryItem[];
   /** Present once a real bank is linked: the encrypted credential and the sync state (bank/sync.ts). Absent for demo personas. */

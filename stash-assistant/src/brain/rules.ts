@@ -466,7 +466,7 @@ const GREETING_RE = /^(?:hi|hello|hey|hiya|yo|hey there|hi there|hello there|goo
 /** "hi", "good morning", "hey stash": the whole text is a greeting (already normalised). */
 export function isGreeting(normalised: string): boolean { return GREETING_RE.test(normalised); }
 const THANKS_RE = /^(?:thanks|thank you|thx|ta|cheers|ta very much|many thanks|brilliant|great|perfect|nice|cool|lovely|awesome|amazing|good|sweet|got it|noted|cheers stash|great thanks|nice one|legend|love it)(?: stash| so much| a lot| very much| mate| a lot stash)?$/;
-const HELP_RE = /^(?:help|menu|commands|options|what can you do|what do you do|how does this work|how do i use this|how do you work|what are you|who are you|what is this|instructions)$|^help\b/;
+const HELP_RE = /^(?:help|info|information|menu|commands|options|what can you do|what do you do|how does this work|how do i use this|how do you work|what are you|who are you|what is this|instructions)$|^help\b/;
 const NUMBER_RE = /^(?:option |number |no\.? |#|choice )?([1-9])(?:[.)])?(?: please| thanks)?$/;
 const NUMBER_WORD_RE = /^(one|two|three|four|first|second|third|fourth)$/;
 const NUMBER_WORD_KEY: Record<string, string> = { one: '1', two: '2', three: '3', four: '4', first: '1', second: '2', third: '3', fourth: '4' };
