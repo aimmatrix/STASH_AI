@@ -31,7 +31,8 @@ export function answerOnly(raw: string): boolean {
 /** The open item a Stash message asked about: its tag, else a set-up question whose words it carries (one sent by the scheduler). */
 export function askedBy(state: Pick<UserState, 'questions'>, m: OutboundMessage): { key: string; flowAt?: string } | null {
   if (m.asks) return m.asks;
-  const q = state.questions.find((x) => x.prompt && m.text.includes(x.prompt.replace(/\?[\s\S]*$/, '').slice(0, 40)) && (!x.askedAt || x.askedAt <= m.at));
+  // (Any copy of the question counts: one asked again later is still the same question.)
+  const q = state.questions.find((x) => x.prompt && m.text.includes(x.prompt.replace(/\?[\s\S]*$/, '').slice(0, 40)));
   return q ? { key: `q:${q.id}` } : null;
 }
 

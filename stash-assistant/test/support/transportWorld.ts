@@ -4,7 +4,7 @@ import { vi } from 'vitest';
 import { createClock, londonAt } from '../../src/clock';
 import { refresh } from '../../src/brain/context';
 import { FakeLlm } from '../../src/brain/llm';
-import { receiveInbound } from '../../src/server/inbound';
+import { receiveInbound, type InboundInput } from '../../src/server/inbound';
 import { buildServer, type AppHandlers } from '../../src/server/routes';
 import { createWaitlist } from '../../src/server/waitlist';
 import { createStore } from '../../src/store/store';
@@ -80,7 +80,7 @@ export async function transportWorld(o: {
   const deps: Deps = { store, clock, llm, send, log };
   const stub = () => { throw new Error('not used'); };
   const handlers: AppHandlers = {
-    onboard: stub, inbound: (i) => receiveInbound(deps, send, i), view: stub, scenario: stub, setClock: stub, advanceClock: stub,
+    onboard: stub, inbound: (i: InboundInput) => receiveInbound(deps, send, i), view: stub, scenario: stub, setClock: stub, advanceClock: stub,
     reset: stub, setWhatsApp: stub, setIMessage: stub,
   } as unknown as AppHandlers;
   const app = await buildServer({
