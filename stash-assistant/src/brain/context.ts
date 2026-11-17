@@ -1,15 +1,18 @@
 // Turns a user's stored state into the numbers the brain talks about: one
 // snapshot (analysis, this week's plan, today), the context handed to the LLM,
 // and the "under the hood" view for the control panel.
-import type { ChatContext, Goal, IsoDay, OutboundKind, Pence, Snapshot, UserState, UserView } from '../types';
+import type { ChatContext, Goal, IsoDay, OutboundKind, Pence, ReplyDetail, Snapshot, UserState, UserView } from '../types';
 import { analyse, obligationTxnIds, usualWeekOf } from '../engine/analyse';
 import { planWeek } from '../engine/budget';
 import { dayState, tomorrowDaily } from '../engine/day';
 import { weeksUntil } from '../engine/goals';
-import { addDays, diffDays, formatDayShort, toLocalIsoDay, weekStartOf } from '../clock';
+import { addDays, diffDays, formatDayShort, localParts, toLocalIsoDay, weekStartOf } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { currentCurrency, floorToPound, formatExact, formatMoney, withCurrency } from '../money';
-import { activeMemories, type MemoryItem } from './memory';
+import { activeMemories, NOTE_LINE_PREFIX, noteScreen, type MemoryItem } from './memory';
+import { noteScreens } from './memoryTurn';
+import { aboutNotesOrRecap, screenedTurn } from './threadTalk';
+import { ATTACK_STAND_IN } from './promptGuard';
 import { knowledgeLinesForPrompt, knowledgeOn } from './knowledge';
 import { splitMeaning } from './guard';
 import { settleSplits, splitAnalysisTxns } from './splitPaid';
@@ -17,7 +20,24 @@ import { firstNameOf, PERSON_STAND_IN, preCut, scrubForModel, type AiChatContext
 // Guardrails B2: a thread turn is cut (preCut, twice MODEL_TURN_MAX_CHARS) before it is masked: the masks read very long unbroken text slowly.
 import { MODEL_TURN_MAX_CHARS } from './promptGuard';
 import { isFamilyKey, isPersonToPerson, looksLikePerson, merchantName, normaliseKey, titleCaseKey } from '../engine/normalise';
-import { THREAD_MAX_TURNS, THREAD_WINDOW_MS, expireTopic, perWeekOf, topicOn, type ConversationTopic } from './topicTurn';
+import { THREAD_WINDOW_MS, expireTopic, perWeekOf, topicOn, type ConversationTopic } from './topicTurn';
+import { detailOf, styleForPrompt, styleOf } from './replyStyle';
+
+/**
+ * Quality push: the length a model reply may take. An afford answer is a yes or no with its figure, so at the default length it is
+ * kept short (more room only invited figures worked out by the model, which the guard then refused); a person who asked for detail
+ * gets it there too.
+ */
+function replyDetailFor(state: UserState, topic?: PromptTopic): ReplyDetail {
+  const d = detailOf(state);
+  return topic === 'afford' && d === 'normal' ? 'short' : d;
+}
+
+/** Quality push: how they asked Stash to reply, for the prompt (prompt.ts CONTEXT replyStyle, and the name they asked to be called). */
+function styleHints(state: UserState, topic?: PromptTopic): { style: Record<string, unknown>; callMe?: string } {
+  const s = styleOf(state);
+  return { style: { ...styleForPrompt(s), length: replyDetailFor(state, topic) }, ...(s.callMe ? { callMe: s.callMe } : {}) };
+}
 import { privateModeOn } from '../lock/privateMode';
 import { replyingToFor } from './replyingTo'; // transport quality push (D3)
 
@@ -169,13 +189,18 @@ export function dayWords(day: IsoDay, today: IsoDay): string {
 
 /** One line per memory for the model: what they told Stash, never figures, and a day in words ('Night out on Fri'). */
 export function memoryLinesForPrompt(memories: MemoryItem[], today: IsoDay, knowledge: string[] = []): string[] {
-  const lines = activeMemories(memories, today).slice(0, MEMORY_LINES_MAX).map((m) => (m.kind === 'event' && m.day ? `${m.label} on ${dayWords(m.day, today)}` : m.label));
+  const lines = activeMemories(memories, today).filter((m) => m.kind !== 'note' || noteScreen(m.label, noteScreens()) === null).slice(0, MEMORY_LINES_MAX).map((m) => (m.kind === 'event' && m.day
+    ? `${m.label} on ${dayWords(m.day, today)}`
+    // Review fix 2 (finding 2): a note is a pinned message of theirs, said as theirs ("They said: I get paid on the 25th"), masked EXACTLY
+    // as a conversation turn is: scrubForModel here (as threadForModel), then maskForModel with namesToRedact and contextLine in prompt.ts,
+    // no more and no less. A note saved before that the save-time screen would decline today is left out.
+    : m.kind === 'note' ? `${NOTE_LINE_PREFIX}${scrubForModel(preCut(m.label, MODEL_TURN_MAX_CHARS))}` : m.label));
   // Task 9.3: then what Stash knows (loyalty schemes, usual shops, household only: knowledge.ts knowledgeLinesForPrompt), inside the same cap.
   return [...lines, ...knowledge].slice(0, MEMORY_LINES_MAX);
 }
 
-/** The most lines of what the person told Stash (knownAboutUser) a model sees: plans and facts first, then knowledge. */
-export const MEMORY_LINES_MAX = 8;
+/** The most lines of what the person told Stash (knownAboutUser) a model sees: plans, facts and notes first, then knowledge. */
+export const MEMORY_LINES_MAX = 14;
 
 /**
  * Every date, day and time of day a reply may use, as words. The days are the ones the engine itself talks about: today, this
@@ -202,15 +227,25 @@ function turnSeq(id: string): number {
 }
 
 /**
- * The last 8 turns of the thread, oldest first. Same-time messages keep the order they were recorded in. PRIVACY (run 7 tester,
- * defect 4): each text is as a model may see it (prompt.ts scrubForModel): a message holding a sort code with an account number,
- * or a NUBAN, is '[bank details]' whole (its account name goes with it), and any other account-like number is masked. The guard
- * reads only dates and times from the thread, and those are kept.
+ * Quality push (17 Nov 2026, owner: "it should remember what was said in the chat"): the most turns (both sides) a model is given,
+ * and the characters they may take in all. A turn older than THREAD_WINDOW_MS (the live part of the chat) is background, not the
+ * question, so it is cut to OLDER_TURN_MAX_CHARS. Measured (eval:replies, sam-open): see the hand-back note in docs/stash-assistant.
  */
-function recentTurns(state: UserState): ChatContext['recent'] {
-  if (topicOn()) return windowTurns(state);
-  // Security S3 (RECORD_RETENTION): an entry whose text was blanked (or a picture with no words) gives a model nothing: left out.
-  return threadTurns(state).filter((t) => t.text.trim() !== '').slice(-8).map(({ from, text }) => ({ from, text: scrubForModel(preCut(text, MODEL_TURN_MAX_CHARS)) }));
+export const THREAD_MODEL_TURNS = 30;
+export const THREAD_CHAR_BUDGET = 6_000;
+export const OLDER_TURN_MAX_CHARS = 280;
+
+/** When a turn was said, in words a model and a person read the same way: 'today 14:02', 'yesterday 18:10', 'Mon 10 Nov'. */
+export function whenWords(at: string, today: IsoDay, tz: string): string | undefined {
+  const d = new Date(at);
+  if (!Number.isFinite(d.getTime())) return undefined;
+  const day = toLocalIsoDay(d, tz);
+  const ago = diffDays(day, today);
+  const p = localParts(d, tz);
+  const hm = `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`;
+  if (ago === 0) return `today ${hm}`;
+  if (ago === 1) return `yesterday ${hm}`;
+  return formatDayShort(day);
 }
 
 /**
@@ -224,25 +259,56 @@ export const PROACTIVE_KINDS: ReadonlySet<OutboundKind> = new Set<OutboundKind>(
 ]);
 
 /**
- * Run 10 task 28.3 (CONVO_TOPIC_ENABLED=1 only): the thread a model is given. The messages from THREAD_WINDOW_MS before the newest
- * one (yesterday's chat is not today's context), proactive ones only when among the last two, at most THREAD_MAX_TURNS, oldest first;
- * the kept subject's opening sentence is always there (first) even when it fell outside them. The same masking as recentTurns.
+ * The thread a model is given, oldest first, each turn with when it was said (whenWords). Quality push (17 Nov 2026): no longer only
+ * the last 6 hours (yesterday's chat was invisible, so "what did you say yesterday about rent" had nothing to go on): the newest turns,
+ * both sides, back across days, up to THREAD_MODEL_TURNS and THREAD_CHAR_BUDGET. The live part (THREAD_WINDOW_MS) is kept whole;
+ * older turns are cut to OLDER_TURN_MAX_CHARS. Messages Stash sent unprompted only when among the last two (run 10 task 28.3). With
+ * CONVO_TOPIC_ENABLED=1 the kept subject's opening sentence is always there (first) even when it fell outside them.
+ * Security S3: a blanked entry (or a picture with no words) gives a model nothing and is left out; `since` (private mode) keeps only
+ * what was said after that time. PRIVACY (run 7 tester, defect 4): each text is as a model may see it (prompt.ts scrubForModel): a
+ * message holding bank details is '[bank details]' whole, and any other account-like number is masked; prompt.ts masks again.
  */
-function windowTurns(state: UserState): ChatContext['recent'] {
-  const turns = [
+function threadForModel(state: UserState, today: IsoDay, o: { since?: string; notes?: false } = {}): ChatContext['recent'] {
+  const tz = timeZoneFor(state.profile);
+  const since = o.since ?? '';
+  const all = [
     ...state.inbox.map((m) => ({ from: 'user' as const, text: m.text, at: m.at, seq: turnSeq(m.id), proactive: false })),
     ...state.outbox.map((m) => ({ from: 'stash' as const, text: m.text, at: m.at, seq: turnSeq(m.id), proactive: PROACTIVE_KINDS.has(m.kind) })),
-  ].filter((m) => m.text.trim() !== '') // security S3: a blanked entry (or a picture with no words) is left out, as in recentTurns
+  ].filter((m) => m.text.trim() !== '')
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.seq - b.seq));
+  // Review fix 2 (findings 3, 4): read as exchanges (their text, then Stash's replies until their next one).
+  //  - An attack the pre-screen flags, or a role-play wish, and Stash's reply to it: a stand-in on every later turn, never the words.
+  //  - Private mode (notes false): both sides of a note ("remember that …" and "Got it, I'll remember: …"), of "what do you remember"
+  //    and of a recap ("what did we talk about …" and the list of their old texts) are left out altogether.
+  const turns: typeof all = [];
+  let screened = false;
+  let noteTalk = false;
+  for (const m of all) {
+    if (m.from === 'user') { screened = screenedTurn(m.text); noteTalk = aboutNotesOrRecap(m.text); }
+    if (o.notes === false && noteTalk) continue;
+    if (m.at <= since) continue;
+    turns.push(screened ? { ...m, text: ATTACK_STAND_IN } : m);
+  }
   if (turns.length === 0) return [];
   const end = Date.parse(turns[turns.length - 1].at);
-  const kept = turns.filter((m, i) => end - Date.parse(m.at) <= THREAD_WINDOW_MS && (!m.proactive || i >= turns.length - 2));
-  const opening = state.topic?.opening;
-  const hasOpening = !!opening && kept.slice(-THREAD_MAX_TURNS).some((m) => m.from === 'user' && m.text.trim() === opening);
-  const picked = opening && !hasOpening
-    ? [{ from: 'user' as const, text: opening }, ...kept.slice(-(THREAD_MAX_TURNS - 1))]
-    : kept.slice(-THREAD_MAX_TURNS);
-  return picked.map(({ from, text }) => ({ from, text: scrubForModel(preCut(text, MODEL_TURN_MAX_CHARS)) }));
+  const kept = turns.filter((m, i) => !m.proactive || i >= turns.length - 2);
+  const picked: ChatContext['recent'] = [];
+  let chars = 0;
+  for (let i = kept.length - 1; i >= 0 && picked.length < THREAD_MODEL_TURNS; i -= 1) {
+    const m = kept[i];
+    const live = end - Date.parse(m.at) <= THREAD_WINDOW_MS;
+    let text = m.text === ATTACK_STAND_IN ? m.text : scrubForModel(preCut(m.text, MODEL_TURN_MAX_CHARS));
+    if (!live && text.length > OLDER_TURN_MAX_CHARS) text = `${text.slice(0, OLDER_TURN_MAX_CHARS - 1).trimEnd()}…`;
+    if (picked.length >= 2 && chars + text.length > THREAD_CHAR_BUDGET) break;
+    chars += text.length;
+    const when = whenWords(m.at, today, tz);
+    picked.unshift({ from: m.from, text, ...(when ? { when } : {}) });
+  }
+  const opening = topicOn() ? state.topic?.opening : undefined;
+  if (opening && !picked.some((m) => m.from === 'user' && m.text.trim() === scrubForModel(opening).trim())) {
+    return [{ from: 'user', text: scrubForModel(preCut(opening, MODEL_TURN_MAX_CHARS)) }, ...picked.slice(-(THREAD_MODEL_TURNS - 1))];
+  }
+  return picked;
 }
 
 /** Run 10 task 28.3: the subject's figures (its cost, and the per-week figure the engine worked out) with what each IS: an amount. */
@@ -328,9 +394,10 @@ export function buildChatContext(state: UserState, snap: Snapshot, extraNumbers:
     allowedNumbers: allowedNumbers(snap, state.goals, extraNumbers),
     figureMeanings: figureMeanings(snap, state.goals, extraNumbers),
     allowedDates: allowedDates(snap, state.goals, state.memories ?? []),
-    recent: recentTurns(state),
+    recent: threadForModel(state, snap.today),
     memory: memoryLinesForPrompt(state.memories ?? [], snap.today, knowledgeOn() ? knowledgeLinesForPrompt(state) : []),
-    ai: { ...(topic ? { topic } : {}), redact: namesToRedact(state), extra: extraNumbers },
+    replyDetail: replyDetailFor(state, topic),
+    ai: { ...(topic ? { topic } : {}), redact: namesToRedact(state), extra: extraNumbers, ...styleHints(state, topic) },
   };
   const replyingTo = replyingToFor(state); // transport (D3): the message their text is an inline reply to
   if (replyingTo) ctx.replyingTo = replyingTo;
@@ -384,9 +451,12 @@ function privateChatContext(state: UserState, snap: Snapshot, extraNumbers: stri
     allowedNumbers: numbers,
     figureMeanings: meanings,
     allowedDates: allowedDates(snap, state.goals, state.memories ?? []),
-    recent: threadTurns(state).filter((t) => t.at > since && t.text.trim() !== '').slice(-8).map(({ from, text }) => ({ from, text: scrubForModel(preCut(text, MODEL_TURN_MAX_CHARS)) })),
-    memory: memoryLinesForPrompt(state.memories ?? [], snap.today, knowledgeOn() ? knowledgeLinesForPrompt(state) : []),
-    ai: { ...(topic ? { topic } : {}), redact: namesToRedact(state), extra, privateMode: true },
+    // Review fix 1 (finding 5): notes ("my salary from ACME lands in my Monzo") can hold any locked topic, so in private mode they are
+    // left out of what a model sees, and so are the "remember that …" messages that made them.
+    recent: threadForModel(state, snap.today, { since, notes: false }),
+    memory: memoryLinesForPrompt((state.memories ?? []).filter((m) => m.kind !== 'note'), snap.today, knowledgeOn() ? knowledgeLinesForPrompt(state) : []),
+    replyDetail: replyDetailFor(state, topic),
+    ai: { ...(topic ? { topic } : {}), redact: namesToRedact(state), extra, privateMode: true, ...styleHints(state, topic) },
   };
   const replyingTo = replyingToFor(state, since); // transport (D3): only a message from after private mode went on
   if (replyingTo) ctx.replyingTo = replyingTo;

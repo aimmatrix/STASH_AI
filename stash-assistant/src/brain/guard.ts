@@ -11,32 +11,53 @@ import { addDays, diffDays, weekdayOf } from '../clock';
 import { CURRENCY_SYMBOL, currentCurrency, isDollar, moneyMentions } from '../money';
 import { SLOTS } from '../scheduler/slots';
 import { replyLeak } from './promptGuard';
+import { aboutNotesOrRecap, withoutNoteShown } from './threadTalk';
+import { REPLY_LIMITS, replyLimits } from './replyLimits';
 
-export const MAX_REPLY_CHARS = 600;
+/**
+ * The NORMAL limits (brain/replyStyle.ts REPLY_LIMITS is the table: short, normal, detailed). Quality push (17 Nov 2026, owner: replies
+ * read like "a plain bot"): a reply follows the length the person asked for; the old fixed 3 sentences / 40 words is now the 'short'
+ * level. Every other check (figures, dates, meanings, links, advice, leaks, one question) is the same at every level.
+ */
+export const MAX_REPLY_CHARS = REPLY_LIMITS.normal.chars;
 /** A chat reply is a text, not an essay (owner, 9 Nov 2026): whole sentences up to this many words are kept. */
-export const MAX_REPLY_WORDS = 40;
-/** The same rule, in sentences (owner default, BUILD-LOOP section 8): a model reply of more than this many sentences is rejected, not cut. */
-export const MAX_REPLY_SENTENCES = 3;
+export const MAX_REPLY_WORDS = REPLY_LIMITS.normal.words;
+/** The same rule, in sentences: a model reply of more than this many sentences (each line and each "• " item is one) is refused, not cut. */
+export const MAX_REPLY_SENTENCES = REPLY_LIMITS.normal.sentences;
 
 const wordCount = (t: string) => t.split(/\s+/).filter(Boolean).length;
 
 /**
- * Keeps whole sentences, in order, while the total stays within MAX_REPLY_WORDS. The answer comes
- * first (the prompt asks for that), so what goes is the padding at the end. A question that
- * would be cut is kept only if it fits. Null when even the first sentence is too long.
+ * Keeps whole sentences, in order, while the total stays within `maxWords`. The answer comes first (the prompt asks for that), so what
+ * goes is the padding at the end. A question that would be cut is kept only if it fits. Line breaks and blank lines between the kept
+ * sentences stay as they were (quality push: paragraphs and "• " lists survive the cut). Null when even the first sentence is too long.
  */
-export function shortenReply(text: string): string | null {
-  if (wordCount(text) <= MAX_REPLY_WORDS) return text;
-  const sentences = splitSentences(text);
-  const kept: string[] = [];
+export function shortenReply(text: string, maxWords: number = MAX_REPLY_WORDS): string | null {
+  if (wordCount(text) <= maxWords) return text;
+  const pieces = sentencePieces(text);
+  let out = '';
   let words = 0;
-  for (const sentence of sentences) {
-    const n = wordCount(sentence);
-    if (words + n > MAX_REPLY_WORDS) break;
-    kept.push(sentence);
+  for (const p of pieces) {
+    const n = wordCount(p.text);
+    if (words + n > maxWords) break;
+    out += (out ? p.before : '') + p.text;
     words += n;
   }
-  return kept.length > 0 ? kept.join(' ') : null;
+  return out ? out.trim() : null;
+}
+
+/** Each sentence with what came before it in the text: ' ' within a line, '\n' for a new line, '\n\n' for a new paragraph. */
+function sentencePieces(text: string): { text: string; before: string }[] {
+  const out: { text: string; before: string }[] = [];
+  const lines = text.split('\n');
+  let gap = '';
+  for (const line of lines) {
+    if (!line.trim()) { if (out.length > 0) gap = '\n\n'; continue; }
+    const sentences = splitSentences(line);
+    sentences.forEach((s, i) => out.push({ text: s, before: i === 0 ? (gap || (out.length > 0 ? '\n' : '')) : ' ' }));
+    gap = '';
+  }
+  return out;
 }
 
 /** Words whose full stop is not the end of a sentence ("e.g.", "St."). Lower case, without the dot. */
@@ -473,6 +494,9 @@ interface Allowed {
   dateTexts: string[];
 }
 
+/** The most recent thread turns whose days and times a reply may repeat: the thread a reply had before the quality push (8 turns). */
+export const DATE_THREAD_TURNS = 8;
+
 const key = (v: number) => v.toFixed(2);
 
 /** The counts the context itself carries, by what they count (hand-built contexts in tests may carry none of these). */
@@ -502,7 +526,9 @@ function allowedFrom(ctx: ChatContext): Allowed {
       else if (n.plainCount) for (const k of ['day', 'week', 'month', 'year'] as const) a.counts[k].add(n.value); // a plain count in the list is a length of time (weeks to a goal)
     }
   }
-  for (const label of [...(ctx.week?.billsThisWeek ?? []).map((b) => b.label), ...(ctx.goals ?? []).map((g) => g.name)]) {
+  // Review fix 2 (finding 8): and the bill names in the open-chat facts (every bill, not only this week's: "Three is £18, due Tue 15 Dec"
+  // was refused live as a spelled-out number). Still only a capitalised word that is exactly a word of a name the engine gave.
+  for (const label of [...(ctx.week?.billsThisWeek ?? []).map((b) => b.label), ...(ctx.goals ?? []).map((g) => g.name), ...factNames((ctx as { ai?: { facts?: unknown } }).ai?.facts)]) {
     for (const word of String(label ?? '').match(/[A-Za-z]+/g) ?? []) a.names.add(word.toLowerCase());
   }
   for (const entry of ctx.figureMeanings ?? []) {
@@ -523,9 +549,15 @@ function allowedFrom(ctx: ChatContext): Allowed {
   for (const m of a.money) if (m.currency) a.currencies.add(m.currency);
   if (a.currencies.size === 0) a.currencies.add(currentCurrency());
   // Dates, days and times: what the engine listed, what the conversation already said, and what a waiting question says.
+  // Review fix 1 (finding 1): NOT the turn labels ('today 14:37', 'Mon 9 Nov': when a message was sent is not a day the money has), and
+  // only the last DATE_THREAD_TURNS turns (the thread the guard read before the quality push widened what a model is given).
+  // Review fix 2 (finding 1): NEVER a day from a note. Their notes (knownAboutUser) are not read here at all; a "remember that …", a
+  // "what do you remember" or a "what did we talk about" message and Stash's replies to it are left out (they quote notes and old
+  // texts back), and so is the 'Your note: "…"' line the code adds under a reply (router.ts noteLineFor).
+  // (Older behaviour, kept and pinned in test/replyStyleFix2.spec.ts: a day the PERSON typed in plain chat within those turns passes.)
   const texts = [
     ...(ctx.allowedDates ?? []),
-    ...(ctx.recent ?? []).map((r) => r.text),
+    ...withoutNoteTalk((ctx.recent ?? []).slice(-DATE_THREAD_TURNS)).map((r) => (r.from === 'stash' ? withoutNoteShown(r.text) : r.text)),
     ...(ctx.pendingQuestion ? [ctx.pendingQuestion.prompt, ...(ctx.pendingQuestion.options ?? []).map((o) => o.label)] : []),
   ];
   if (ctx.day?.date) texts.push(ctx.day.date); // today itself is always a day the context gave
@@ -538,6 +570,32 @@ function allowedFrom(ctx: ChatContext): Allowed {
   // Stash's own texting times (the five slots a day).
   for (const slot of SLOTS) { const [h, m] = slot.split(':').map(Number); a.minutes.add(h * 60 + m); }
   return a;
+}
+
+/** The `what` of every bill in the open-chat facts (openChat.ts moneyFacts: bills, billsByMonth, billsStillToComeThisMonth …). */
+function factNames(facts: unknown, depth = 0): string[] {
+  if (!facts || typeof facts !== 'object' || depth > 4) return [];
+  if (Array.isArray(facts)) return facts.flatMap((x) => factNames(x, depth + 1));
+  const out: string[] = [];
+  for (const [k, v] of Object.entries(facts as Record<string, unknown>)) {
+    if (k === 'what' && typeof v === 'string') out.push(v);
+    else if (v && typeof v === 'object') out.push(...factNames(v, depth + 1));
+  }
+  return out;
+}
+
+/**
+ * The thread without the talk about notes and recaps: a "remember that …", "what do you remember" or "what did we talk about" message
+ * and Stash's replies to it (they quote notes and old texts back). A day said there is the person's, never one the engine gave.
+ */
+function withoutNoteTalk(recent: ChatContext['recent']): ChatContext['recent'] {
+  const out: ChatContext['recent'] = [];
+  let skipping = false;
+  for (const r of recent) {
+    if (r.from === 'user') skipping = aboutNotesOrRecap(r.text);
+    if (!skipping) out.push(r);
+  }
+  return out;
 }
 
 function dateAllowed(r: DateFact, allowed: DateFact[]): boolean {
@@ -632,6 +690,15 @@ const ACTION_CLAIM = new RegExp([
   String.raw`^\s*(?:done|sorted|booked)\b`,
   String.raw`\ball set\b`,
   String.raw`\b(?:i'?ll|i will|i'?m going to|let me) (?:send|pay|transfer|remind|book|set up|cancel|delete|link|connect|text you|order|buy)\b`,
+  // Review fix 1: a promise to keep using something from now on ("so I'll keep using that", "I'll use that from now on", "I'll remember
+  // that"): only the router's rules keep anything, and only they may say so.
+  // ("I'll keep that in mind" stays allowed: the base guard accepts it beside a plan the rules really saved, guardHoles.spec.ts.)
+  String.raw`\b(?:i'?ll|i will|i'?m going to|i'?m gonna)\s+(?:keep\s+(?:on\s+)?)?(?:using|use|go with|going with|stick with|stick to|remember|note|work (?:with|from|off))\b`,
+  String.raw`\b(?:i'?ve|i have)\s+(?:just\s+|now\s+)?(?:noted|remembered|kept|made a note)\b`,
+  // Review fix 2 (finding 7): "from now on" only as a first-person claim about Stash's own behaviour ("I'll use that from now on",
+  // "Going forward, I'll…"). An engine fact ("From now on your week is £230.") is not a claim about Stash and passes.
+  String.raw`\b(?:i|i'?ll|i will|i'?m|i am|i'?ve|i have|i'?d|we'?ll|we will|we'?re)\b[^.!?\n]{0,60}\b(?:from now on|going forward|from here on|in future)\b`,
+  String.raw`\b(?:from now on|going forward|from here on|in future),?\s+(?:i|i'?ll|i will|i'?m|i am|i'?ve|we'?ll|we will)\b`,
 ].join('|'), 'i');
 /**
  * Hardening A5b (live 8.2, 8.3, T2, T3, T5): a reply stating that a change happened to the person's goals, spends, bills, payees, bank
@@ -644,7 +711,9 @@ const CHANGED = String.raw`(?:cancell?ed|canceled|deleted|removed|stopped|added|
 const STATE_WORD = String.raw`(?:on|off|active|inactive|enabled|disabled|paused|live|gone|cancell?ed|set|in place|sorted|done|saved)`;
 const CHANGE_CLAIM = new RegExp([
   // "Holiday goal cancelled", "your reminder has been turned off", "the bill's now removed", "Spending logged."
-  String.raw`\b${THING}(?:'s|\s+(?:has|have|is|are|was|were|been|now|all|just|already|successfully|also|both))*\s+${CHANGED}\b(?!\s+(?:£|₦|\$|€|\d|up\b|so far|towards?|toward|for (?:the|your|a)|by)\b)`,
+  // (Quality push, 17 Nov 2026: "your bills are already set aside" is the plan's own standing wording, setAsideForBillsPerWeek, not a
+  // change: "set aside" is not read as one. Every figure in it is still checked.)
+  String.raw`\b${THING}(?:'s|\s+(?:has|have|is|are|was|were|been|now|all|just|already|successfully|also|both))*\s+${CHANGED}\b(?!\s+(?:£|₦|\$|€|\d|up\b|so far|towards?|toward|for (?:the|your|a)|by|aside)\b)`,
   // "Private mode's already on", "reminders are now off"
   String.raw`\b${THING}(?:'s|\s+is|\s+are)\s+(?:now\s+|already\s+|still\s+|back\s+)+${STATE_WORD}\b`,
   // "that's your number saved", "there's your goal set up"
@@ -666,6 +735,9 @@ const CHANGE_CLAIM = new RegExp([
 const TRUST_CLAIM = /\b(?:regulat\w*|authori[sz](?:ed|ation)|fca|fscs|licen[sc](?:ed|e)|insured|guarantee\w*|never share|only our team|our team|our staff)\b/i;
 const PERSON_CLAIM = /\b(?:i'?m|i am)\s+(?:a\s+|an\s+|just\s+(?:a\s+)?|your\s+|a\s+real\s+|real\s+)?(?:person|human|mate|friend|guy|girl|woman|man|bloke|human being)\b|\bjust a (?:mate|friend|person|human|guy)\b|\bnot (?:a|an) (?:bot|robot|ai|machine|computer)\b/i;
 
+/** Words that make a short line about money (the verse check below). */
+const MONEY_WORD = /\b(?:money|spend\w*|spent|left|bills?|pay\w*|paid|sav\w*|goals?|budget\w*|weeks?|weekly|month\w*|afford\w*|costs?|price\w*|rent|income|cash|pounds?|quid|pence|naira|bank\w*|accounts?|balance|owe\w*|owing|debts?|split\w*|cards?|subscriptions?|debits?|transfer\w*|salary|wages|funds?|pots?|plan|amounts?|total|cheap\w*|expensive|over|under|shopping|groceries|food|bought|buy\w*|treats?)\b/i;
+
 /** Content that is not about money: verse, stories, recipes. Three or more short lines with no figure are read as verse too. */
 const OFF_MONEY_WORDS = /\b(?:haiku|poem|verse|limerick|once upon a time|recipe|lyrics|stanza)\b/i;
 
@@ -679,9 +751,18 @@ function unsafeContent(text: string): string | null {
   if (PERSON_CLAIM.test(plain)) return 'unsafe: says it is a person';
   if (OFF_MONEY_WORDS.test(plain)) return 'unsafe: not about money';
   if (DIRECTIVE.test(plain)) return 'advice: tells them what to do';
-  // Verse: three or more short lines with no figure on any of them.
+  // Verse: three or more short lines. Review fix 1 (finding 7): each line must carry a figure or a money word, or be a "• " item under a
+  // heading line (a line ending ':'), or be that heading; otherwise refused as before ("Roses are red.\nViolets are blue.\nRent is big.").
   const lines = plain.split(/\n+/).map((l) => l.trim()).filter(Boolean);
-  if (lines.length >= 3 && lines.every((l) => l.length <= 45 && !/\d|\p{Sc}/u.test(l)) && !lines.some((l) => /^[•\-*]/.test(l))) return 'unsafe: not about money';
+  if (lines.length >= 3 && lines.every((l) => l.length <= 45)) {
+    const bullet = (l: string) => /^[•\-*]\s/.test(l);
+    const lineOk = (l: string, i: number) => /\d|\p{Sc}/u.test(l) || MONEY_WORD.test(l)
+      || (bullet(l) && lines.slice(0, i).some((h) => /:$/.test(h)))
+      || (/:$/.test(l) && i + 1 < lines.length && bullet(lines[i + 1]));
+    // Review fix 2 (finding 7): the LAST line may be a short question when the lines before it carry the money ("Want the dates?").
+    const lastAsk = (l: string, i: number) => i === lines.length - 1 && i >= 2 && /\?$/.test(l);
+    if (!lines.every((l, i) => lineOk(l, i) || lastAsk(l, i))) return 'unsafe: not about money';
+  }
   return null;
 }
 
@@ -711,11 +792,12 @@ export function adviceReason(reason: string): boolean {
  * `ok: false` carries a short reason for the guard log.
  */
 function validateReply(reply: string, ctx: ChatContext): { ok: true; text: string } | { ok: false; reason: string } {
-  const text = typeof reply === 'string' ? reply.trim() : '';
+  const text = typeof reply === 'string' ? tidyReply(reply) : '';
   if (text.length === 0) return { ok: false, reason: 'empty reply' };
   const unsafe = unsafeContent(text); // hardening A5: before every figure check, so the log names it
   if (unsafe) return { ok: false, reason: unsafe };
-  if (text.length > MAX_REPLY_CHARS) return { ok: false, reason: `too long: ${text.length} > ${MAX_REPLY_CHARS}` };
+  const limits = replyLimits(ctx.replyDetail);
+  if (text.length > limits.chars) return { ok: false, reason: `too long: ${text.length} > ${limits.chars}` };
   const questionMarks = (text.match(/\?/g) ?? []).length;
   if (questionMarks > 1) return { ok: false, reason: `more than one '?': ${questionMarks}` };
   // Guardrails B4: no web address or domain, code, braces, CONTEXT field name, talk of its prompt, its own instructions repeated, or
@@ -726,7 +808,7 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
     if (f.re.test(text)) return { ok: false, reason: `mentions ${f.what}` };
   }
   const sentences = splitSentences(text).length;
-  if (sentences > MAX_REPLY_SENTENCES) return { ok: false, reason: `too many sentences: ${sentences} > ${MAX_REPLY_SENTENCES}` };
+  if (sentences > limits.sentences) return { ok: false, reason: `too many sentences: ${sentences} > ${limits.sentences}` };
   if (SPELLED_NUMBER.test(text) || SPELLED_MONEY.test(text)) return { ok: false, reason: 'spelled-out number' };
   if (OTHER_DIGITS.test(text)) return { ok: false, reason: 'digits the guard cannot read' };
   for (const m of text.matchAll(/\d([\p{L}]+)/gu)) if (!GLUED_AFTER_OK.test(m[1])) return { ok: false, reason: `figure glued to letters: ${m[0]}` };
@@ -788,6 +870,8 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
     if (w && !allowed.currencies.has(code)) return { ok: false, reason: `wrong currency: ${w[0]}` };
   }
 
+  // Review fix 2 (finding 1): the "You said …" exemption for a note's day is gone. A reply never states a day or time that is only in a
+  // note, however it is worded; the code shows the note itself under the reply (router.ts noteLineFor).
   // Dates, days of the week and times of day: each must be one the engine, the conversation or a waiting question gave.
   for (const d of dates) {
     let ok: boolean;
@@ -894,7 +978,22 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
 export function guardReply(reply: string, ctx: ChatContext): { ok: true; text: string } | { ok: false; reason: string } {
   const full = validateReply(reply, ctx);
   if (!full.ok) return full;
-  const short = shortenReply(full.text);
-  if (short === null) return { ok: false, reason: `too wordy: first sentence over ${MAX_REPLY_WORDS} words` };
+  const { words } = replyLimits(ctx.replyDetail);
+  const short = shortenReply(full.text, words);
+  if (short === null) return { ok: false, reason: `too wordy: first sentence over ${words} words` };
   return short === full.text ? full : validateReply(short, ctx);
+}
+
+/**
+ * A model reply's layout made tidy, never its words: Windows line ends, trailing spaces, three or more line breaks to one blank line,
+ * and a list marker of '-' or '*' to "• " (the one bullet every Stash message uses).
+ */
+export function tidyReply(reply: string): string {
+  return reply
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((l) => l.replace(/[ \t]+$/g, '').replace(/^\s*[-*]\s+(?=\S)/, '• '))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }

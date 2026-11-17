@@ -459,7 +459,8 @@ describe('goals', () => {
     expect(copy.goalsList({ goals: [] })).toBe('No goals yet. Text something like "save £400 for a holiday by March".');
     expect(copy.goalsList({ goals: [goal({ status: 'pending_confirm' })] })).toContain('No goals yet');
     const list = copy.goalsList({ goals: [goal(), goal({ id: 'g2', name: 'Bike', target: 30000, saved: 0, targetDate: undefined, status: 'paused' })] });
-    expect(list).toBe('Your goals:\nHoliday: £120 of £400 saved, by 1 Mar, £25 a week\nBike: £0 of £300 saved (paused)');
+    // Quality push (17 Nov 2026): the shared list layout (copy/format.ts listBlock): heading, blank line, one bullet per goal.
+    expect(list).toBe('Your goals:\n\n• Holiday: £120 of £400 saved, by 1 Mar, £25 a week\n• Bike: £0 of £300 saved (paused)');
     expect(copy.goalAsk('name')).toBe("What's it for?");
     expect(copy.goalAsk('target')).toBe('How much do you want to save?');
     expect(copy.goalAsk('date')).toBe('By when? Reply with a month, like "March", or SKIP.');
@@ -529,7 +530,8 @@ describe('replies', () => {
         { label: 'Old one', amount: 500, due: '2026-11-08' },
       ],
     });
-    expect(text).toBe('Coming out this week:\nThree £18, tomorrow\nRent £850, Fri 13 Nov\nAll already set aside.');
+    // Quality push (17 Nov 2026): the shared list layout: heading, blank line, one bullet per bill, blank line, the closing line.
+    expect(text).toBe('Coming out this week:\n\n• Three £18, tomorrow\n• Rent £850, Fri 13 Nov\n\nAll already set aside.');
     expect(copy.upcomingBills({ today: '2026-11-10', bills: [] })).toBe('Nothing else is due this week.');
     expect(copy.upcomingBills({ today: '2026-11-10', bills: [{ label: 'Old', amount: 500, due: '2026-11-08' }] })).toBe('Nothing else is due this week.');
     const lots = copy.upcomingBills({ today: '2026-11-10', bills: Array.from({ length: 12 }, (_, n) => ({ label: `Bill ${n}`, amount: 1000 + n, due: '2026-11-12' })) });
@@ -572,8 +574,10 @@ describe('replies', () => {
 
   it('explain uses only plan figures', () => {
     const text = copy.explain({ plan: plan(), incomes: [income()], obligations: SAM_OBLIGATIONS });
+    // Quality push (17 Nov 2026): a blank line after the heading (the parts themselves unchanged).
     expect(text).toBe([
       "Here's how I got *£230* for your week:",
+      '',
       '💼 Money in: about £494 a week (ACME LTD)',
       '🏠 Set aside for bills: £239 a week',
       '🛟 Small cushion: £25',

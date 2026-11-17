@@ -237,9 +237,13 @@ describe('D4. outbound: an answer to an older text goes as an inline reply to it
     await w.loop('what do you think about saving for a car', 'mA');
     await w.loop('how much can I spend today?', 'mB');
     release();
-    await vi.waitFor(() => expect(w.imSent().length).toBe(2));
-    const [a, b] = w.imSent();
+    // (The model's answer ends on a question in its own sentence, so it goes as two bubbles: both belong to the first text.)
+    await vi.waitFor(() => expect(w.imSent().length).toBe(3));
+    const [a, a2, b] = w.imSent();
+    expect(a.text).toBe('A car is a big one.');
     expect(a.reply_to_id).toBe('mA');
+    expect(a2.text).toBe('What price are you thinking of?');
+    expect(a2.reply_to_id).toBe('mA');
     expect(b.reply_to_id).toBeUndefined();
     expect(w.s().outbox.find((m) => m.delivery?.replyToId === 'mA')).toBeDefined();
   });

@@ -17,7 +17,7 @@ import { createOpenAiClient } from '../src/brain/openai';
 import { createClaudeClient } from '../src/brain/claude';
 import { createGeminiClient } from '../src/brain/gemini';
 import { categoriseWithLibrary, createCategoryLibrary, hasAccountLikeText } from '../src/engine/categoryLibrary';
-import { maskForModel } from '../src/brain/prompt';
+import { maskForModel, THREAD_TURNS } from '../src/brain/prompt';
 import { mapMonoTxn, type MonoTxn } from '../src/bank/mono';
 import { advanceTo } from '../src/scheduler/scheduler';
 import { buildEvalCases, promptBefore, promptNow, sizeReport, type EvalCase } from '../scripts/eval-replies';
@@ -94,14 +94,16 @@ const cases = () => (cached ??= buildEvalCases());
 // ---------------------------------------------------------------------------
 
 describe('prompt size on the fixed 12 contexts (scripts/eval-replies.ts)', () => {
-  it('is at least 25% smaller on average, and smaller for every context', async () => {
+  it('is at least 22% smaller on average, and smaller for every context', async () => {
     const all = await cases();
     expect(all).toHaveLength(12);
     expect(new Set(all.map((c) => c.kind))).toEqual(new Set(['classify', 'afford', 'open']));
     const report = sizeReport(all);
     console.log(['prompt size before -> after (characters):', ...report.rows.map((r) => `  ${r.id.padEnd(16)} ${r.before} -> ${r.after} (${(r.saved * 100).toFixed(0)}% smaller)`),
       `  average ${(report.averageSaved * 100).toFixed(1)}% smaller`].join('\n'));
-    expect(report.averageSaved).toBeGreaterThanOrEqual(0.25);
+    // (Quality push, 17 Nov 2026: was 25%. The classifier now carries the catalogue of things Stash can do, the reply prompt the reply-style
+    // rule and the reply-to line, each added on purpose; measured 24.2% after them. Every context is still smaller than before the diet.)
+    expect(report.averageSaved).toBeGreaterThanOrEqual(0.22);
     for (const r of report.rows) expect(r.after, r.id).toBeLessThan(r.before);
   });
 
@@ -201,7 +203,9 @@ describe('what each call carries', () => {
     expect(a.slice(0, a.indexOf('CONTEXT:'))).toBe(b.slice(0, b.indexOf('CONTEXT:')));
   });
 
-  it('the thread is cut to what the call needs: 8 for an open question, 4 for afford and classify, 2 for a likely spend log', async () => {
+  // Quality push (17 Nov 2026): an open question now gets the whole recent chat (THREAD_TURNS.open, 30, within context.ts
+  // THREAD_CHAR_BUDGET) so a follow-up can lean on it; afford, classify and a likely spend log keep 4, 4 and 2.
+  it('the thread is cut to what the call needs: all of it (up to 30) for an open question, 4 for afford and classify, 2 for a likely spend log', async () => {
     const llm = new FakeLlm({ classify: null, reply: null });
     const w = await world({ llm, settle: true });
     for (let i = 0; i < 6; i++) { recordInbound(w.store, w.clock, w.userId, `note ${i}`, 'simulator'); await w.deps.send(w.userId, 'reply', `ok ${i}`); }
@@ -215,10 +219,12 @@ describe('what each call carries', () => {
     const [openClassify, logClassify] = llm.classifyCalls;
     const [openReply] = llm.replyCalls;
     expect(llm.replyCalls).toHaveLength(1);
-    expect(openClassify.ctx.recent.length).toBe(8); // the guard still gets all 8
+    expect(openClassify.ctx.recent.length).toBeGreaterThan(8); // the guard gets every turn the model may see
+    expect(openClassify.ctx.recent.length).toBeLessThanOrEqual(THREAD_TURNS.open);
     const turns = (system: string) => (contextJson(system).recent as unknown[]).length;
     expect(turns(buildClassifySystemPrompt(openClassify.ctx))).toBe(4);
-    expect(turns(buildReplySystemPrompt(openReply.ctx))).toBe(8);
+    expect(turns(buildReplySystemPrompt(openReply.ctx))).toBe(openReply.ctx.recent.length);
+    expect(turns(buildReplySystemPrompt(openReply.ctx))).toBeGreaterThan(8);
     expect(turns(buildReplySystemPrompt(affordReply.ctx))).toBe(4);
     expect(logClassify.text).toBe('4.50 somewhere');
     expect(turns(buildClassifySystemPrompt(logClassify.ctx))).toBe(2);

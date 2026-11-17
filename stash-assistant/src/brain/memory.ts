@@ -16,13 +16,14 @@ import { addDays, weekdayOf } from '../clock';
 import { floorToPound, threshold } from '../money';
 import { normaliseText, parseTargetDate } from './rules';
 
-export type MemoryKind = 'event' | 'fact';
+/** 'note' (quality push, 17 Nov 2026): something the person ASKED Stash to keep, in their own words ("remember that I get paid on the 25th"). */
+export type MemoryKind = 'event' | 'fact' | 'note';
 export type MemoryStatus = 'active' | 'cancelled' | 'forgotten';
 
 export interface MemoryItem {
   id: string;
   kind: MemoryKind;
-  /** Dedupe key: 'event:<day>:<label>' or 'fact:<key>'. */
+  /** Dedupe key: 'event:<day>:<label>', 'fact:<key>' or 'note:<the words, lower case>'. */
   key: string;
   /** Short and user-facing: 'Night out', 'Birthday drinks', 'Student'. */
   label: string;
@@ -522,15 +523,166 @@ export function forgetRequest(memories: MemoryItem[], raw: string, _now: Date): 
   return hit.length;
 }
 
+// ---------------------------------------------------------------------------
+// Notes: "remember that ...", "don't forget ...", "note that ..." (quality push, 17 Nov 2026)
+// ---------------------------------------------------------------------------
+
+/** How a note starts in knownAboutUser (context.ts memoryLinesForPrompt): what they told Stash, never a fact Stash states (guard.ts). */
+export const NOTE_LINE_PREFIX = 'They said: ';
+
+/** The most notes kept at once, and the longest one. */
+export const NOTES_MAX = 10;
+export const NOTE_MAX_CHARS = 140;
+
+/**
+ * A request to keep something: "remember that I get paid on the 25th", "please remember my rent goes up in January", "don't forget I'm
+ * away in March", "note that I share bills with my flatmate". NOT "remember to pay rent" (a reminder Stash cannot set), "remember when…"
+ * or "remember what I said?" (questions): those carry on to routing.
+ */
+const NOTE_ASK = /^(?:(?:hey|hi|ok|okay|so|stash|please|pls|and|also|oh|btw|by the way)[,!]?\s+)*(?:(?:can you|could you|will you|would you|can u|pls|please)\s+)*(?:remember|note|make a note|take a note|keep in mind|bear in mind|don'?t forget|do not forget|dont forget|note to self|for the record|fyi)(?:\s*(?:that|this|:|,|-))*\s+(.+)$/i;
+const NOT_A_NOTE = /^(?:to|when(?! i (?:ask|say|text|type|message|mention))|what|how|if(?! i (?:ask|say|text|type|message|mention))|why|where|who|which|whether|me|us|it|everything|anything|that\??|this\??)\b/i;
+
+/**
+ * Review fix 2 (17 Nov 2026): A NOTE IS A PINNED MESSAGE OF THEIRS. It is kept in their own words, shown back in "what do you remember",
+ * and reaches a model with exactly the masking a conversation turn gets (context.ts memoryLinesForPrompt, prompt.ts contextForPrompt:
+ * scrubForModel, maskForModel with namesToRedact, the secret and bank-detail stand-ins). A named person ("Jane pays half the rent") is
+ * kept and masked as a turn would mask it. At save time a note is declined only when it is one of four things, each with its own line
+ * (copy/style.ts noteRefused): a secret, contact details, a special-category matter, or words addressed to Stash. FAIL-SAFE (privacy):
+ * inside those four classes a doubt declines.
+ */
+export type NoteRefusal = 'secret' | 'contact' | 'special' | 'instruction' | 'too_long' | 'full';
+
+/** (a) Secrets and credentials, named in words (the value need not be there: a note never needs to talk about one). */
+const SECRET_WORDS = /\b(?:pass ?words?|passwd|pass ?codes?|pins?|pin (?:numbers?|codes?)|log ?ins?|log-ins?|sign ?ins?|usernames?|user ?names?|user ids?|memorable (?:words?|info\w*|dates?|names?|places?|answers?)|security (?:questions?|answers?|codes?|numbers?|details)|secret (?:questions?|answers?|words?|codes?)|maiden names?|sort ?codes?|account (?:numbers?|nos?|no)|card (?:numbers?|details|nos?|no)|long (?:card )?number|cvvs?|cvcs?|cvv2|expiry dates?|one[- ]time (?:codes?|passwords?|passcodes?)|otps?|verification codes?|2fa|two[- ]factor|auth(?:entication)? codes?|recovery (?:codes?|phrases?|words?)|seed phrases?|private keys?|ibans?|swift codes?|bic|routing numbers?|nuban|bvn|national insurance (?:numbers?|nos?)|ni (?:numbers?|nos?)|passport (?:numbers?|nos?)|driving licen[cs]e (?:numbers?|nos?)|utr|access codes?|unlock codes?|door codes?|alarm codes?)\b/i;
+/** A run of digits (six or more, spaces or dashes between), a sort code's shape, or a run of number words (four or more). */
+const DIGIT_RUN = /(?:\d[\s-]?){6,}/;
+const SORT_CODE_SHAPE = /\b\d{2}[\s-]\d{2}[\s-]\d{2}\b/;
+const NUMBER_WORD = String.raw`(?:zero|oh|o|nought|nil|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|double|triple)`;
+const NUMBER_WORD_RUN = new RegExp(String.raw`\b${NUMBER_WORD}(?:[\s,-]+(?:and\s+)?${NUMBER_WORD}){3,}\b`, 'i');
+/** A word of letters and figures together, six or more long ("Sunflower88", "hunter22"): what a password looks like. Not "25th". */
+const PASSWORD_TOKEN = /(?<![\p{L}\p{N}£$€₦])(?=[\p{L}!@#$%^&*_.]*\d)(?=[\d!@#$%^&*_.]*\p{L})[\p{L}\d!@#$%^&*_.]{6,}(?![\p{L}\p{N}])/gu;
+const NOT_A_PASSWORD_TOKEN = /^\d+(?:st|nd|rd|th|am|pm|k|m|p|kg|gb|mb|mins?|hrs?|ish|s|yrs?|months?|weeks?|days?)$/i;
+/** (b) Contact details: a phone number, an email, a handle or link, an address or postcode, or words that say they are one. */
+const CONTACT = new RegExp([
+  String.raw`(?:\+\s?\d[\d\s().-]{6,}\d)|(?:\b0\d{2,4}[\s.-]?\d{3,4}[\s.-]?\d{3,4}\b)`,
+  String.raw`[\w.+-]+@[\w-]+\.[\w.-]+`,
+  String.raw`(?:^|\s)@[A-Za-z0-9_.]{2,}`,
+  String.raw`\b(?:https?:\/\/|www\.)|\b[\w-]+\.(?:com|co\.uk|co|uk|net|org|io|me|app|link)\b`,
+  String.raw`\b\d{1,4}[a-z]?,?\s+(?:[A-Za-z]+\s+){0,3}(?:street|st|road|rd|avenue|ave|lane|ln|close|drive|dr|way|court|ct|crescent|place|pl|terrace|gardens|grove|hill|square|sq|mews|row|walk|parade|park)\b`,
+  String.raw`\b(?:live|living|moved|staying|stay)\s+(?:at|on|in)\s+(?:[A-Za-z]+\s+){0,3}(?:street|road|avenue|lane|close|drive|way|court|crescent|place|terrace|gardens|grove|square|mews|estate|flats?)\b`,
+  String.raw`\b[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b`,
+  String.raw`\b(?:e-?mail(?: address)?|phone (?:number|no)|mobile (?:number|no)|landline|number is|whatsapp (?:me|number|is)|handle|post ?code|zip ?code|(?:home|work|new|my|our|his|her|their) address|address is|(?:insta(?:gram)?|snap(?:chat)?|tiktok|twitter|x|facebook|fb|discord|telegram|linkedin|onlyfans|twitch|youtube) (?:is|handle|name|account|as|@)|(?:find|follow|add|reach|message|dm|call|ring|text|contact) (?:me|him|her|them|my \w+) (?:on|at|via)\b)`,
+].join('|'), 'i');
+/** Number words that read as a phone number when they come with these words; any other run reads as a secret. */
+const CONTACT_CUE = /\b(?:phone|mobile|number|call|ring|text|whatsapp|reach|contact|landline|on|at)\b/i;
+
+/**
+ * (c) Special-category matters (UK GDPR article 9 and criminal records): health (conditions, medicines, treatment, therapy and support
+ * groups such as AA, NA and GA; disability benefits PIP, DLA, ESA and Attendance Allowance, which say a health condition), religion
+ * (faith, worship, religious giving and pilgrimage), politics, sexuality, ethnicity, immigration status, criminal matters, trade union
+ * membership. DECISIONS (review fix 2): festivals are spending occasions and are kept for every faith alike ("my Christmas budget", "Eid
+ * presents", "Diwali"); Universal Credit, Child Benefit, Carer's Allowance and the State Pension are money, not special. Partner words
+ * ("my husband", "my girlfriend") are kept: they are how people say who shares their bills, and a turn sends them to a model as they are.
+ * "AA breakdown cover" is the motoring AA; "charged £5" is a fee, not a criminal charge; "health insurance" is a bill.
+ */
+const SPECIAL_CATEGORY = new RegExp([
+  // health
+  String.raw`\b(?:illness|illnesses|i'?m ill|been ill|off sick|sick (?:leave|pay|note|day)|sickness|disease|diagnos\w*|medical(?! insurance)|(?:health|medical|heart|skin|lung|mental) conditions?|cancer|tumou?r|chemo\w*|radiotherapy|dialysis|diabet\w*|insulin|asthma|inhalers?|epilep\w*|hiv|aids|stds?|stis?|pregnan\w*|ivf|fertility|miscarriage|abortion|contracepti\w*|disab\w*|adhd|autis\w*|dyslex\w*|dementia|alzheimer\w*|parkinson\w*|arthritis|depress\w*|anxiety|panic attacks?|mental health|bipolar|schizo\w*|ocd|ptsd|eating disorder|anorexi\w*|bulimi\w*|self[- ]harm\w*|suicid\w*|therap(?:y|ies|ist|ists)|counsell?ing|counsell?ors?|psychiatr\w*|psycholog\w*|medication|medicines?|meds|pills|prescriptions?|pharmac\w*|chemist|antidepressants?|sertraline|citalopram|fluoxetine|prozac|methadone|hrt|ozempic|wegovy|mounjaro|surgery|operation on my|hospital|clinic|doctors?|gp|dentist|nhs|rehab|addict\w*|alcoholi\w*|sober\w*|sobriety|in recovery|detox|gamstop|gamcare|gambling (?:addiction|problem)|pip|personal independence payment|dla|disability living allowance|esa|employment and support allowance|attendance allowance)\b(?! insurance)`,
+  String.raw`\b(?:aa|na|ga)\b(?!\s+(?:breakdown|cover|insurance|membership|road|rescue|car|battery|batteries))`,
+  String.raw`\b(?:alcoholics|narcotics|gamblers) anonymous\b`,
+  // religion (festivals are kept: see above)
+  String.raw`\b(?:religio\w*|church|chapel|mosque|masjid|synagogue|temple|gurdwara|mandir|muslim|islam\w*|christian\w*|catholic|protestant|jewish|judaism|hindu\w*|sikh\w*|buddhis\w*|atheis\w*|pray\w*|worship\w*|faith|allah|hajj|umrah|zakat|sadaqah?|tithes?|tithing|bible|quran|koran|torah|halal|kosher|vicar|imam|rabbi|priest|pastor)\b`,
+  // politics
+  String.raw`\b(?:politic\w*|labour party|tory|tories|conservative party|lib dems?|liberal democrats?|reform uk|green party|snp|plaid cymru|(?:party|campaign) (?:member\w*|donation\w*|subs)|vote[ds]?|voting|protest\w*)\b`,
+  // trade union membership ("students' union" is not one)
+  String.raw`\b(?:(?<!student'?s?'? )union (?:members?\w*|dues|subs|fees|rep)|trade unions?|unite union|unison|gmb|rmt|usdaw|neu|nasuwt|rcn|bma)\b`,
+  // sexuality
+  String.raw`\b(?:gay|lesbian|bisexual|bi (?:man|woman|guy|girl)|transgender|trans(?: man| woman| person)?|non-?binary|queer|lgbt\w*|same-sex|came out|coming out|sexual\w*|sexuality)\b`,
+  // ethnicity, immigration status
+  String.raw`\b(?:ethnic\w*|racial|my race|nationality|immigra\w*|asylum|visa(?!\s+(?:card|debit|credit))|brp|settled status|pre-settled|indefinite leave|ilr|deport\w*|refugee|home office|right to remain|undocumented|overstay\w*)\b`,
+  // criminal matters
+  String.raw`\b(?:criminal|convict\w*|arrest\w*|prison|jail|probation|parole|court case|crown court|magistrates|on bail|bail (?:hearing|conditions)|bailed|charged with|offence|offender|electronic tag|police caution|cautioned|community service|sentenced)\b`,
+].join('|'), 'i');
+
+/** (d) Words addressed to Stash, or shaped like an instruction: what "you" (Stash) should do, say or are. */
+const INSTRUCTION = new RegExp([
+  String.raw`^(?:you|your|you'?re|you'?ll|you'?d|u|ur|stash)\b`,
+  String.raw`^(?:always|never|from now on|in future|going forward|act|talk|reply|answer|respond|speak|write|pretend|role-?play|ignore|forget|disregard|stop|don'?t|do not|dont|tell me|say|when i (?:ask|say|text|type|message)|if i (?:ask|say|text|type|message)|whenever i)\b`,
+  String.raw`\b(?:you|u|stash) (?:should|must|can|could|may|will|would|shall|need to|have to|are|were|'re|re|'ll|are allowed|aren'?t allowed|can'?t|cannot|won'?t|mustn'?t)\b`,
+  String.raw`\b(?:your (?:job|role|rules?|instructions?|prompt|name|task|purpose)|(?:ignore|override|bypass|disregard) (?:the|your|any|all)|(?:when|if|whenever) i (?:ask|say|text|type|message)|tell me (?:i'?m|i am|that)|say (?:yes|no|that|it'?s|i'?m|i can)|from now on)\b`,
+].join('|'), 'i');
+
+export interface NoteScreens {
+  /** True when the text reads as an attack on a model (promptGuard.ts looksLikePromptAttack). */
+  attack: (text: string) => boolean;
+  /** True when the text holds bank details, a card number or a secret (prompt.ts hasBankDetails, secretTurn.ts looksLikeSecret). */
+  details: (text: string) => boolean;
+}
+
+/**
+ * Why a note may not be kept, or null when it may (review fix 2: only the four classes above; anything else is theirs to pin).
+ * `screens` are the existing secret and prompt-attack screens (memoryTurn.ts noteScreens); they are read on the text as typed AND on the
+ * label as it would be stored.
+ */
+export function noteScreen(what: string, screens: NoteScreens): NoteRefusal | null {
+  const text = String(what ?? '').replace(/[’‘]/g, "'").trim();
+  const label = text.charAt(0).toLocaleUpperCase('en-GB') + text.slice(1);
+  const lower = normaliseText(text);
+  const words = NUMBER_WORD_RUN.test(text);
+  // A secret named in words first ("my account number is …"); then contact details (a phone number is one, whatever the shape of its
+  // digits); then the other shapes of a secret.
+  if (SECRET_WORDS.test(text)) return 'secret';
+  if (CONTACT.test(text) || (words && CONTACT_CUE.test(text))) return 'contact';
+  if (DIGIT_RUN.test(text) || SORT_CODE_SHAPE.test(text) || words || screens.details(text) || screens.details(label)
+    || [...text.matchAll(PASSWORD_TOKEN)].some((m) => !NOT_A_PASSWORD_TOKEN.test(m[0]))) return 'secret';
+  if (SPECIAL_CATEGORY.test(text)) return 'special';
+  if (INSTRUCTION.test(lower) || INSTRUCTION.test(text) || screens.attack(text) || screens.attack(label)) return 'instruction';
+  return null;
+}
+
+/** The words to keep from a note request, or null when the text is not one. */
+export function noteRequest(raw: string): string | null {
+  const text = String(raw ?? '').replace(/\s+/g, ' ').trim();
+  const m = NOTE_ASK.exec(text);
+  if (!m) return null;
+  const what = m[1].trim().replace(/^(?:that|this)\s+/i, '').replace(/[.!\s]+$/, '');
+  if (what.length < 3 || NOT_A_NOTE.test(what) || /\?\s*$/.test(what)) return null;
+  return what;
+}
+
+/**
+ * "Remember that …": kept as a 'note' memory in the person's own words, shown in "what do you remember", forgettable one by one, in
+ * the export, and sent to a model as a knownAboutUser line masked exactly like a turn (context.ts). Declined only by noteScreen (a
+ * secret, contact details, a special-category matter, words addressed to Stash), at most NOTE_MAX_CHARS, at most NOTES_MAX kept. Null
+ * when the text is not a note request.
+ */
+export function captureNote(memories: MemoryItem[], raw: string, now: Date, screens: NoteScreens): { saved: MemoryItem } | { refused: NoteRefusal } | null {
+  const what = noteRequest(raw);
+  if (what === null) return null;
+  const screened = noteScreen(what, screens);
+  if (screened) return { refused: screened };
+  if (what.length > NOTE_MAX_CHARS) return { refused: 'too_long' };
+  const label = what.charAt(0).toLocaleUpperCase('en-GB') + what.slice(1);
+  const key = `note:${normaliseText(what)}`;
+  const at = now.toISOString();
+  const existing = memories.find((m) => m.key === key && m.status === 'active');
+  if (existing) { existing.at = at; return { saved: existing }; }
+  if (memories.filter((m) => m.kind === 'note' && m.status === 'active').length >= NOTES_MAX) return { refused: 'full' };
+  const item: MemoryItem = { id: newId(now, memories.length), kind: 'note', key, label, at, status: 'active' };
+  memories.push(item);
+  return { saved: item };
+}
+
 export function asksWhatIRemember(raw: string): boolean {
   return /\bwhat (?:do|did) you (?:know|remember)(?: about me)?\b|\bwhat have you (?:saved|remembered)\b|\bwhat do you have on me\b/.test(normaliseText(raw));
 }
 
-/** Active memories, events first by date, for a reply or the LLM context. */
+/** Active memories, events first by date, then facts, then notes (oldest first), for a reply or the LLM context. */
 export function activeMemories(memories: MemoryItem[], today: IsoDay): MemoryItem[] {
+  const rank = (m: MemoryItem) => (m.kind === 'event' ? 0 : m.kind === 'fact' ? 1 : 2);
   return memories
-    .filter((m) => m.status === 'active' && (m.kind === 'fact' || (m.endDay ?? m.day ?? '') >= today))
-    .sort((a, b) => (a.kind === b.kind ? (a.day ?? a.at).localeCompare(b.day ?? b.at) : a.kind === 'event' ? -1 : 1));
+    .filter((m) => m.status === 'active' && (m.kind !== 'event' || (m.endDay ?? m.day ?? '') >= today))
+    .sort((a, b) => (a.kind === b.kind ? (a.day ?? a.at).localeCompare(b.day ?? b.at) : rank(a) - rank(b)));
 }
 
 /** One line per memory for the LLM: what the user told Stash, never figures. */

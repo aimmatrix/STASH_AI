@@ -40,6 +40,9 @@ export function setupStill(q: Question): string {
   return `Still open: ${singleQuestionMark(q.prompt)}${pick}`;
 }
 
+/** Review fix 2 (finding 6): "any questions for me?" with nothing waiting on them. */
+export const NOTHING_OPEN = "Nothing's waiting on you right now. Ask me anything about your money.";
+
 /** Hardening round 3: the "How much a week should I plan on?" offered again in one line. */
 export const SETUP_AMOUNT_STILL = 'Still open: how much a week should I plan on? Reply with an amount like £150, or SKIP.';
 

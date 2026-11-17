@@ -26,7 +26,7 @@ import { addDays, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { recordInbound } from '../transport/outbox';
 import { track } from '../analytics';
-import { buildChatContext, namesToRedact, recomputePlan, refresh, threadTurns } from './context';
+import { buildChatContext, dayWords, namesToRedact, recomputePlan, refresh, threadTurns } from './context';
 import { spendingQuery } from './spendingQueries';
 import { afterNewTxns } from './events';
 import { continueAfterGoal, isLinking, linkingReply, relinkMessage, relinkUrl, reminderToggle, type LinkingHooks, type Say } from './linking';
@@ -38,8 +38,13 @@ import { trialReply } from './trial';
 import { billingReply } from './billingText';
 import { learnFromUser } from '../engine/categoryLibrary';
 import { hasBankDetails, maskForModel, preCut, userTextForModel } from './prompt';
+import { addressName, alwaysStyle, applyStyleChange, changeFromIntent, detailOf, migrateStyle, readStylePref, recapAsked, recapReply, roleplayWish, styleAnswer, styleOf, type MainAnswer, type StyleRead } from './replyStyle';
+import { aboutNotesOrRecap, NOTE_SHOWN_PREFIX } from './threadTalk';
+import * as styleCopy from '../copy/style';
+import { replyBubbles } from '../copy/format';
 import { normaliseKey, slugKey } from '../engine/normalise';
 import { forgetEverythingNow, memoryTurn, touchesMemory } from './memoryTurn';
+import { asksWhatIRemember, noteRequest } from './memory';
 import { findLimitSign, findOfferFor, findTurn, withFindOffer, findOn, readFindSentence } from './findTurn';
 import { findNotYet } from '../copy/find';
 import { closeForgetAll, forgetAllWaiting, isForgetEverything, knowledgeOn } from './knowledge';
@@ -124,7 +129,7 @@ import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
   amountOf, buyingWish, someonePaid, goalsListAsk, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, isLoneAmount, parseCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf, isAdviceAsk,
   type Correction, type CorrectionKind, type Topic, type TxnCorrection,
-  parseSplitReply,
+  parseSplitReply, isOpenQuestion,
 } from './rules';
 
 type Rules = ReturnType<typeof parseRules>;
@@ -574,6 +579,21 @@ async function currentSnapshot(c: Ctx, snap: Snapshot): Promise<Snapshot> {
   }
 }
 
+/**
+ * Review fix 1 (finding 5): a memory reply. Notes ("remember that my salary from ACME lands in my Monzo") can touch any locked topic, so
+ * in private mode a reply that lists them ("what do you remember", the "forget everything" ask naming what goes) goes behind the
+ * verify link like the topics themselves (FAIL-SAFE: 'unclassified'; the ask stays a question they can answer here). Anyone else, and
+ * any other memory reply: exactly say().
+ */
+function sayMemory(c: Ctx, raw: string, text: string): Promise<void> {
+  const notes = (c.state.memories ?? []).some((m) => m.kind === 'note' && m.status === 'active');
+  if (notes && privateModeOn(c.state)) {
+    if (asksWhatIRemember(raw)) return sayLocked(c, 'unclassified', 'reply', text);
+    if (isForgetEverything(raw)) return sayLocked(c, 'question', 'reply', text);
+  }
+  return say(c, 'reply', text);
+}
+
 /** Security S4.4: say a reply that is a locked topic (lock/privateMode.ts LOCKED_TOPICS). Exactly say() for anyone not in private mode. */
 function sayLocked(c: Ctx, topic: ReplyLock, kind: OutboundKind, text: string, o?: Pick<SendOptions, 'threadMask'>): Promise<void> {
   c.locked = topic;
@@ -627,6 +647,8 @@ async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOption
     out = `${out}\n${MODEL_CAP}`;
     c.state.modelCapNoticed = capDay;
   }
+  // Quality push: "no emojis" is applied where every message is recorded (transport/outbox.ts recordOutbound), proactive ones included.
+  // Review fix 1 (finding 2): nothing here rewrites a name; code passes the preferred name in where it addresses them (addressName).
   // Round 6 X item 8 (review DAT-11): a thread mask travels with this one message (transport/outbox.ts recordOutbound).
   c.sent.push(await (o?.threadMask ? c.deps.send(c.userId, kind, out, { threadMask: o.threadMask }) : c.deps.send(c.userId, kind, out)));
   // Hardening round 4 (item 1): the turn's last asking message, and the flow open as it was said (a flow is set before its question).
@@ -911,6 +933,15 @@ async function route(c: Ctx, raw: string): Promise<void> {
     return;
   }
 
+  // 1-style. Review fix 2 (findings 4, 5, 6): "keep it short", "shorter please", "more detail", "no emojis", "normal replies" (the
+  //     ALWAYS forms, replyStyle.ts) are a change to how Stash replies in every situation, never an answer to an open question or flow;
+  //     "talk like a pirate" gets the one honest line. Read here, before any open item can take the text; what was open stays open,
+  //     untouched and not asked again this turn. "any questions for me?" shows an open set-up question again (setupStill keeps quiet).
+  if (!c.parked && !c.images) {
+    if (await styleAlwaysTurn(c, raw, snap)) return;
+    if (await openQuestionsAsk(c, raw)) return;
+  }
+
   // 1-alone. Hardening C12: while a goal is being set up or a set-up question waits, a text that plainly stands alone (a spend, a status
   // question, help, a command naming something else) is handled as itself; the open item is set aside and offered again (standsAlone.ts).
   // Hardening round 4 (item 1, rig R3-T1 GOAL-9/GOAL-10/HELP-5, R3-T2 SPLIT-10, R3-T3 MEM-2/MEM-3/OWE-4, R3-T5 EDGE-26): ONE rule for every
@@ -1123,7 +1154,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
       c.holdNextQuestion = false;
       const after = refresh(state, c.now);
       const remembered = memoryTurn(state, split.rest, { snap: after, now: c.now, flowActive: !!state.flow, rulesSure: rest.confidence >= RULES_SURE, intent: rest.intent.type, knowledge: knowledgeOn() });
-      if (remembered) return say(c, 'reply', remembered);
+      if (remembered) return sayMemory(c, split.rest, remembered);
       // Memory had nothing to say: a request or a question in the rest ("can I afford drinks
       // tomorrow?") still gets its normal answer. A rest that only told Stash something ("I'm at
       // uni") was noted quietly and the yes was the whole reply.
@@ -1152,10 +1183,16 @@ async function route(c: Ctx, raw: string): Promise<void> {
   const basketSpend = basketSpendCheck(state, raw, rr, c.now);
   if (basketSpend && (basketSpend.how !== 'log_ask' || sureSpend(rr))) return basketSpendTurn(c, raw, basketSpend, rr);
 
+  // 3-style. Quality push (17 Nov 2026): "keep it short", "can you go into more detail", "no emojis", "call me Sam" are kept against the
+  //     person and used for every later reply (brain/replyStyle.ts). Clear phrasings only, read by rules; a looser one comes back from the
+  //     classifier as style_pref (execute). Before memory, so "forget how I like replies" is not read as forgetting a plan.
+  //     Review fix 1 (finding 6): while a flow or a recent Stash question is open, only a text plainly about replies is read here.
+  if (await styleTurn(c, raw, snap, !!state.flow || !!open || !!waiting || (!c.parked && askedJustNow(state, c.now)))) return;
+
   // 3. Memory: every other text is read for plans and lasting facts. It answers only when the text
   //    was about memory itself or just told Stash about a plan.
   const remembered = memoryTurn(state, raw, { snap, now: c.now, flowActive: !!state.flow, rulesSure: rr.confidence >= RULES_SURE, intent: rr.intent.type, knowledge: knowledgeOn() });
-  if (remembered) return say(c, 'reply', remembered);
+  if (remembered) return sayMemory(c, raw, remembered);
 
   // 4-topic. Run 10 (CONVO_TOPIC_ENABLED=1 only): the subject asked its cost or time just before a receipt question ("Add this £15.20…?")
   //     and this text is only that price or time: it fills the subject and the receipt question is asked again (never dropped).
@@ -1803,22 +1840,40 @@ function scrubOwn(raw: string): string {
 }
 
 /** A guarded model answer with the engine's facts. False (nothing said) when there is no model or the guard rejects the reply. */
-async function openAnswer(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
+async function openAnswer(c: Ctx, raw: string, snap: Snapshot, o: { redo?: boolean } = {}): Promise<boolean> {
   const { deps, state } = c;
   if (!openChatOn() || !deps.llm || hasBankDetails(raw) || isSplitTalk(raw)) return false;
   const facts = moneyFacts(state, snap);
+  // Quality push: `redo` (styleTurn: "more detail" / "keep it short" after this question) gives a MODEL answer again at the new length.
+  // An answer made by code below is the same at every length, so it is not sent twice: nothing is said (false).
   const fixed = cheapestReply(raw, facts) ?? billsMonthReply(raw, facts, snap.today);
-  if (fixed) { await say(c, 'reply', fixed); return true; }
+  if (fixed) { if (o.redo) return false; await say(c, 'reply', fixed); return true; }
   const listed = spendListReply(raw, state, snap);
-  if (listed) { await sayLocked(c, 'payments', 'reply', listed); return true; } // (security S4.4)
+  if (listed) { if (o.redo) return false; await sayLocked(c, 'payments', 'reply', listed); return true; } // (security S4.4)
   const compared = comparisonReply(raw, facts);
-  if (compared) { await say(c, 'reply', compared); return true; }
+  if (compared) { if (o.redo) return false; await say(c, 'reply', compared); return true; }
+  // Quality push (live rig, 17 Nov 2026): "what did we talk about yesterday?" is answered from their own messages by code (the model
+  // mixed up the days). The answer and its closing question go as two messages.
+  const recap = recapReply(raw, recapTurns(state), snap.today, (d) => dayWords(d as IsoDay, snap.today));
+  if (recap) {
+    if (o.redo) return false;
+    // Review fix 2 (finding 3): the recap lists their own old texts (any locked topic can be in them): in private mode it goes behind
+    // the verify step like the locked topics (FAIL-SAFE: 'unclassified').
+    if (privateModeOn(state)) { await sayLocked(c, 'unclassified', 'reply', recap); return true; }
+    await sayBubbles(c, recap);
+    return true;
+  }
   const ctx = buildChatContext(state, snap, facts.figures, 'open');
   ctx.allowedDates = [...new Set([...(ctx.allowedDates ?? []), ...facts.dates])];
   // Follow-ups ("which of those is cheapest?", "and last month?"): the figures Stash itself said in its last few messages may be said
   // again. They were Stash's own checked replies or search results, never the person's or a model's guess.
-  const said = state.outbox.slice(-6).flatMap((m) => m.text.match(/[£₦]\s?\d[\d,]*(?:\.\d{1,2})?/g) ?? []);
-  ctx.allowedNumbers = [...new Set([...ctx.allowedNumbers, ...facts.counts.map((n) => n.split(' ')[0]), ...said])];
+  // Quality push: an amount in a note they asked Stash to keep ("remember my rent goes up to £900") is theirs, not the engine's: shown
+  // back in "what do you remember", it is still never a figure a model may say.
+  const typed = new Set((state.memories ?? []).filter((m) => m.kind === 'note').flatMap((m) => m.label.match(/[£₦]\s?\d[\d,]*(?:\.\d{1,2})?/g) ?? []));
+  const said = state.outbox.slice(-6).flatMap((m) => m.text.match(/[£₦]\s?\d[\d,]*(?:\.\d{1,2})?/g) ?? []).filter((f) => !typed.has(f));
+  // (Review fix 2: the days until the next pay are income, a locked topic: never in a private context.)
+  const counts = [...facts.counts, ...(privateModeOn(state) ? [] : facts.incomeCounts ?? [])];
+  ctx.allowedNumbers = [...new Set([...ctx.allowedNumbers, ...counts.map((n) => n.split(' ')[0]), ...said])];
   ctx.ai = { ...(ctx.ai ?? {}), facts: facts.prompt };
   const text = userTextForModel(raw, ctx);
   // One retry: the checker's reason goes back with the question, so a figure said with the wrong meaning or a day counted ("in two
@@ -1829,7 +1884,7 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot): Promise<boolean>
     const reply = await deps.llm.reply(ask, ctx);
     if (reply === null) return false;
     const verdict = guardReply(reply, ctx);
-    if (verdict.ok) { modelLock(c, ctx); await say(c, 'reply', asParagraphs(verdict.text)); return true; }
+    if (verdict.ok) { modelLock(c, ctx); await sayBubbles(c, withNoteLine(asParagraphs(verdict.text), noteLineFor(state, raw, c.now))); return true; }
     reason = verdict.reason;
     const at = nowIso(c);
     state.guardLog.push({ at, reply, reason: verdict.reason });
@@ -1843,6 +1898,196 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot): Promise<boolean>
     if (unsafeReason(verdict.reason)) { await say(c, 'reply', adviceReason(verdict.reason) ? copy.cantAdvise() : MONEY_ONLY); return true; }
   }
   return false;
+}
+
+/**
+ * Quality push (17 Nov 2026): a reply as the chat messages it is sent as (copy/format.ts replyBubbles): the answer, then a closing
+ * question on its own; at most MAX_BUBBLES. A reply that is a locked topic (security S4.4, private mode) stays one message, so all of
+ * it goes behind the one verify link.
+ */
+async function sayBubbles(c: Ctx, text: string): Promise<void> {
+  const bubbles = c.locked ? [text] : replyBubbles(text, undefined, { questionSentence: true });
+  // Review fix 1 (finding 8f): the plan offer rides the first plain message (say). When the reply ends on its own question, the offer
+  // would sit on bubble 1 and a "yes" meant for the question would answer the offer: no offer this turn (it is asked another time).
+  if (bubbles.length > 1 && /\?/.test(bubbles[bubbles.length - 1])) c.planOffer = false;
+  for (let i = 0; i < bubbles.length; i += 1) {
+    if (i === 0) { await say(c, 'reply', bubbles[i]); continue; }
+    // Review fix 1 (finding 8e): the answer went; a later bubble that cannot be sent is logged and the rest dropped, never followed by
+    // the "something went wrong" line (the turn did not fail: they have their answer).
+    try {
+      await say(c, 'reply', bubbles[i]);
+    } catch (err) {
+      c.deps.log?.(`reply bubble ${i + 1} of ${bubbles.length} not sent (${errorName(err)}) for ${maskUserId(c.userId)}`);
+      return;
+    }
+  }
+}
+
+/**
+ * Review fix 2 (finding 1): the person's own note on what a model reply was about, shown by the code in their own words
+ * ('Your note: "I get paid on the 25th"'), so a model never has to state a day that is only in a note. Only for a question about pay or
+ * a bill, only a note with a day in it about the same thing, at most one per reply, never in private mode, and not when the same note
+ * was shown in Stash's last few messages. Null otherwise.
+ */
+const NOTE_SHOWN_TURNS = 6;
+const PAY_SUBJECT = /\b(?:paid|pay ?day|pay(?:check|cheque)?|salary|wages?|income|universal credit|child benefit|benefits?|pension|money (?:in|coming in))\b/;
+const BILL_SUBJECTS = ['rent', 'council tax', 'gym', 'phone', 'mobile', 'water', 'energy', 'gas', 'electric', 'electricity', 'broadband', 'internet', 'wifi',
+  'netflix', 'spotify', 'insurance', 'mortgage', 'car', 'loan', 'credit card', 'tv licence', 'subscription', 'direct debit'];
+const NOTE_DAY = /\b\d{1,2}(?:st|nd|rd|th)\b|\b(?:mon|tues|wednes|thurs|fri|satur|sun)days?\b|\b(?:end|start|beginning|middle) of (?:the|each|every) month\b|\b(?:january|february|march|april|may|june|july|august|september|october|november|december)\b|\bevery (?:week|fortnight|two weeks|four weeks|month)\b/i;
+function subjectsOf(text: string): Set<string> {
+  const t = normaliseText(text);
+  const out = new Set<string>();
+  if (PAY_SUBJECT.test(t)) out.add('pay');
+  for (const b of BILL_SUBJECTS) if (new RegExp(`\\b${b}s?\\b`).test(t)) out.add(b);
+  return out;
+}
+export function noteLineFor(state: UserState, raw: string, now: Date): string | null {
+  if (privateModeOn(state)) return null;
+  const asked = subjectsOf(raw);
+  if (asked.size === 0) return null;
+  const notes = (state.memories ?? []).filter((m) => m.kind === 'note' && m.status === 'active' && NOTE_DAY.test(m.label));
+  let best: { label: string; shared: number } | null = null;
+  for (const n of notes) {
+    const shared = [...subjectsOf(n.label)].filter((x) => asked.has(x)).length;
+    if (shared > 0 && (!best || shared > best.shared)) best = { label: n.label, shared };
+  }
+  if (!best) return null;
+  const line = `${NOTE_SHOWN_PREFIX}${best.label}"`;
+  if (state.outbox.slice(-NOTE_SHOWN_TURNS).some((m) => m.text.includes(line))) return null;
+  void now;
+  return line;
+}
+/** The note line as the last paragraph, or just before a closing question so the question stays last. */
+function withNoteLine(text: string, line: string | null): string {
+  if (!line) return text;
+  const paras = text.split(/\n{2,}/);
+  const last = paras[paras.length - 1] ?? '';
+  if (paras.length > 1 && /\?\s*$/.test(last)) return [...paras.slice(0, -1), line, last].join('\n\n');
+  return `${text}\n\n${line}`;
+}
+
+/** Review fix 2 (finding 8c): the fixed answer for what a refused open question was about, or null for the generic one. */
+function refusedTopic(raw: string, state: UserState): Intent['type'] | null {
+  const t = normaliseText(raw);
+  if (/\b(?:bills?|subscriptions?|direct debits?|coming out|due|rent|council tax|netflix|spotify)\b/.test(t)) return 'upcoming_bills';
+  if (/\b(?:goals?|saving for|savings?)\b/.test(t) && state.goals.some((g) => g.status === 'active')) return 'goals_list';
+  if (/\b(?:paid|pay ?day|salary|wages|income|money (?:in|coming in)|budget|worked out|why is my week)\b/.test(t)) return 'explain';
+  if (/\b(?:today|daily|a day|per day|afford)\b/.test(t)) return 'spend_today';
+  if (/\b(?:spend\w*|spent|week|doing|on track|left)\b/.test(t)) return 'week_status';
+  return null;
+}
+
+/**
+ * Review fix 2 (findings 4, 5): an ALWAYS style form or a role-play wish, read before any open question or flow. A flow or set-up
+ * question that was open stays open, untouched, and is not asked again this turn; the last answer is given again at the new length
+ * (as styleTurn does) unless a flow is open.
+ */
+async function styleAlwaysTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
+  const read: StyleRead = roleplayWish(raw) ? { refused: 'cant_hold' } : alwaysStyle(raw);
+  if (!read) return false;
+  migrateStyle(c.state);
+  // (Only an open flow stops the re-answer: a set-up question is open for nearly every new person, and the re-answer never touches it.)
+  await applyStyleRead(c, read, raw, snap, { noRedo: !!c.state.flow });
+  return true;
+}
+
+/** "any questions for me?", "what's still open", "questions": an open set-up question shown again (finding 6), or one line when none. */
+const OPEN_QUESTIONS_ASK = /^(?:(?:do you have|have you got|got|you got) )?any (?:more |other )?questions(?: for me)?|^(?:what'?s|what is|anything) still open|^questions$|^what (?:questions|else) do you (?:need|want) to (?:know|ask)(?: me)?|^(?:is there )?anything you need (?:to know )?from me$/;
+async function openQuestionsAsk(c: Ctx, raw: string): Promise<boolean> {
+  if (!OPEN_QUESTIONS_ASK.test(normaliseText(raw).replace(/[?.!]+/g, '').trim())) return false;
+  const { state } = c;
+  const flow = state.flow?.type === 'free_text_answer' ? state.flow : undefined;
+  const asked = state.questions.filter((q) => q.status === 'asked' && q.kind !== 'basket' && q.kind !== 'split_paid')
+    .sort((a, b) => ((a.askedAt ?? '') < (b.askedAt ?? '') ? 1 : -1));
+  const q = (flow ? asked.find((x) => x.id === flow.questionId) : undefined) ?? asked[0];
+  if (!q) { await say(c, 'reply', interruptCopy.NOTHING_OPEN); return true; }
+  q.askedAt = nowIso(c);
+  q.stillShownAt = nowIso(c);
+  await sayLocked(c, 'question', 'question', flow?.amount === true && flow.questionId === q.id ? interruptCopy.SETUP_AMOUNT_STILL : interruptCopy.setupStill(q));
+  return true;
+}
+
+/** Their own messages before this one, oldest first, each with its day in their time zone (for recapReply). Blank ones left out. */
+function recapTurns(state: UserState): { text: string; day: string }[] {
+  const tz = timeZoneFor(state.profile);
+  return state.inbox.slice(0, -1).filter((m) => m.text.trim() !== '').map((m) => ({ text: m.text.trim(), day: toLocalIsoDay(new Date(m.at), tz) }));
+}
+
+/**
+ * Quality push: "keep it short", "more detail please", "no emojis", "call me Sam" (brain/replyStyle.ts). True when it answered. `open`:
+ * a flow or a recent question of Stash's is waiting (review fix 1, finding 6): then only a text plainly about replies is read.
+ */
+async function styleTurn(c: Ctx, raw: string, snap: Snapshot, open: boolean): Promise<boolean> {
+  migrateStyle(c.state); // review fix 1 (finding 3): an older save's free-text notes are dropped (saved with the turn)
+  if (c.images?.length) return false;
+  const read = readStylePref(raw, styleOf(c.state), { open });
+  if (!read) return false;
+  await applyStyleRead(c, read, raw, snap);
+  return true;
+}
+
+/**
+ * Saves a style change and says so. When it changes the length right after an answer ("can you go into more detail" after "what's
+ * coming out"), that answer is given again at the new length first, then one line that it will stay that way: they never ask twice.
+ */
+async function applyStyleRead(c: Ctx, read: NonNullable<StyleRead>, raw: string, snap: Snapshot, o: { noRedo?: boolean } = {}): Promise<void> {
+  if ('refused' in read) return say(c, 'reply', styleCopy.styleRefused(read.refused));
+  const before = detailOf(c.state);
+  applyStyleChange(c.state, read.change, c.now);
+  const after = detailOf(c.state);
+  if (read.change.redo && !o.noRedo && after !== 'normal' && (await redoLastAnswer(c, raw, snap))) {
+    if (after !== before) await say(c, 'reply', styleCopy.styleKept(after));
+    return;
+  }
+  return say(c, 'reply', styleCopy.styleSaved(read.change));
+}
+
+/** A re-answer is only for a question asked this recently, and answered by Stash since. */
+const REDO_WINDOW_MS = 2 * 60 * 60 * 1000;
+/**
+ * The fixed answers that may be given again: they only read, never change anything, and their text changes with the length (copy is
+ * never sent twice the same). Review fix 1: "keep it short" after a list (bills, goals) only saves the preference: the short form of a
+ * list is the same list, so it is not sent again.
+ */
+const REDO_INTENTS: Record<'short' | 'detailed', ReadonlySet<Intent['type']>> = {
+  detailed: new Set<Intent['type']>(['spend_today', 'week_status', 'upcoming_bills', 'goals_list']),
+  short: new Set<Intent['type']>(['spend_today', 'week_status']),
+};
+
+/**
+ * Their question just before this text, answered again (now at the new length). FAIL-SAFE: only a question that only reads (one of
+ * REDO_INTENTS by sure rules, or an open question for the model); anything that logs, saves, moves or asks is never run twice. False
+ * (nothing said) when there is no such question.
+ */
+async function redoLastAnswer(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
+  const { state } = c;
+  const inbox = state.inbox;
+  const last = inbox[inbox.length - 1];
+  const prev = last && last.text.trim() === raw.trim() ? inbox[inbox.length - 2] : last;
+  if (!prev || !prev.text.trim() || c.now.getTime() - Date.parse(prev.at) > REDO_WINDOW_MS) return false;
+  if (!state.outbox.some((m) => m.at >= prev.at)) return false;
+  if (readStylePref(prev.text) !== null || hasBankDetails(prev.text)) return false;
+  const rr = parseRules(prev.text, { today: snap.today });
+  const after = detailOf(state);
+  const redoable = REDO_INTENTS[after === 'short' ? 'short' : 'detailed'];
+  const fixed = rr.confidence >= RULES_SURE && redoable.has(rr.intent.type);
+  // A list asked just before "keep it short": nothing to give again (see REDO_INTENTS).
+  if (rr.confidence >= RULES_SURE && !fixed && REDO_INTENTS.detailed.has(rr.intent.type)) return false;
+  if (rr.confidence >= RULES_SURE && !fixed && rr.intent.type !== 'unknown' && rr.intent.type !== 'smalltalk') return false;
+  // As the first answer was made: a question more specific than a status line ("what are my biggest bills") went to the model.
+  if ((!fixed || needsOpenAnswer(prev.text)) && isOpenQuestion(prev.text) && (await openAnswer(c, prev.text, snap, { redo: true }))) return true;
+  if (!fixed) return false;
+  await execute(c, rr.intent, prev.text, snap);
+  return true;
+}
+
+/** A main fixed answer at the person's length (brain/replyStyle.ts styleAnswer). Unchanged for the default length. */
+function styled(c: Ctx, kind: MainAnswer, text: string, snap: Snapshot): string {
+  const detail = detailOf(c.state);
+  if (detail === 'normal') return text;
+  const byCat = detail === 'detailed' && (kind === 'spend_today' || kind === 'week_status') ? moneyFacts(c.state, snap).compare.weekByCat : undefined;
+  const weekByCat = byCat ? Object.fromEntries(Object.entries(byCat).map(([k, v]) => [k, v?.[0] ?? 0])) : undefined;
+  return styleAnswer(kind, text, detail, { snap, goals: c.state.goals, ...(weekByCat ? { weekByCat } : {}) });
 }
 
 /**
@@ -2137,9 +2382,14 @@ async function handleTopic(c: Ctx, raw: string, topic: Topic, snap: Snapshot): P
   // not "Good question. Here's what I know: ..." (seen on the live phone test for a role-play that ended in a question).
   if (c.screened) return say(c, 'reply', copy.notSure());
   // Owner phone test, 17 Nov 2026: "Good question. Here's what I know: <this week>" was the reply to "What goals do I have currently"
-  // and read as a non-answer. A refused or missing answer now gets a "Did you mean…?" from their words, or the plain "not sure" line.
+  // and read as a non-answer. A refused or missing answer gets the fixed answer for the topic asked about where there is one (bills,
+  // subscriptions, goals, pay, today: review fix 2, finding 8c), else a "Did you mean…?" from their words, or the plain "not sure" line.
   // With open chat on, a refused facts answer never gets a second model answer without the facts.
-  if (openChatOn() && c.deps.llm) return notUnderstood(c, raw, snap);
+  if (openChatOn() && c.deps.llm) {
+    const topic = refusedTopic(raw, c.state);
+    if (topic) return execute(c, { type: topic } as Intent, raw, snap);
+    return notUnderstood(c, raw, snap);
+  }
   return llmOrTemplate(c, raw, snap, [], '', 'open', (text) => text, () => notUnderstood(c, raw, snap));
 }
 
@@ -2156,7 +2406,7 @@ async function llmOrTemplate(
     const reply = await deps.llm.reply(userTextForModel(raw, ctx), ctx);
     if (reply !== null) {
       const verdict = guardReply(reply, ctx);
-      if (verdict.ok) { modelLock(c, ctx); return say(c, 'reply', finish(verdict.text)); }
+      if (verdict.ok) { modelLock(c, ctx); return sayBubbles(c, finish(verdict.text)); }
       const at = nowIso(c);
       state.guardLog.push({ at, reply, reason: verdict.reason });
       // The rejected reply is model text: a live server must not keep it. Whoever builds `deps` decides where it may go: `guardLog`
@@ -2189,18 +2439,18 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
       // Hardening C5 (MON-4, BALANCE_ENABLED=1): never more than the money in their current accounts, and said (a locked topic).
       const capped = capByBalance(state, now.day);
       if (capped.cap !== undefined) return sayLocked(c, 'balance', 'reply', `${copy.spendToday({ day: capped.day })}\n${balanceCopy.balanceCapLine(capped.cap)}${tail}`);
-      return say(c, 'reply', `${copy.spendToday({ day: now.day })}${tail}`);
+      return say(c, 'reply', `${styled(c, 'spend_today', copy.spendToday({ day: now.day }), now)}${tail}`);
     }
     case 'week_status': {
       const now = await currentSnapshot(c, snap);
       const capped = capByBalance(state, now.day);
       if (capped.cap !== undefined) return sayLocked(c, 'balance', 'reply', `${copy.weekStatus({ day: capped.day, plan: now.plan })}\n${balanceCopy.balanceCapLine(capped.cap)}`);
-      return say(c, 'reply', copy.weekStatus({ day: now.day, plan: now.plan }));
+      return say(c, 'reply', styled(c, 'week_status', copy.weekStatus({ day: now.day, plan: now.plan }), now));
     }
     case 'upcoming_bills':
-      return say(c, 'reply', copy.upcomingBills({ bills: snap.plan.billsThisWeek, today: snap.today }));
+      return say(c, 'reply', styled(c, 'upcoming_bills', copy.upcomingBills({ bills: snap.plan.billsThisWeek, today: snap.today }), snap));
     case 'help': // (P4 audit, PASSKEY_ENABLED=1 only: one more line naming NOT ME while a security notice is recent; unset, exactly help())
-      return say(c, 'reply', helpWithNotMe(state, copy.help(helpExtras()), c.now));
+      return say(c, 'reply', helpWithNotMe(state, copy.help(helpFeatures()), c.now));
     case 'explain': // (security S4.4: it says the money coming in: a locked topic)
       return sayLocked(c, 'income', 'reply', copy.explain({ plan: snap.plan, incomes: snap.analysis.incomes, obligations: snap.analysis.obligations }));
     case 'daily_on':
@@ -2223,10 +2473,20 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
       // "lol", "haha that's mad": not a hello, so the "Hi Sam, text help" greeting reads as a bot (live test 15 Nov). With open chat on,
       // the model answers it like a person would; a refused or missing answer still gets the greeting.
       if (!isGreeting(said) && await openAnswer(c, raw, snap)) return;
-      return say(c, 'reply', copy.smalltalk({ name: state.profile.name }));
+      return say(c, 'reply', copy.smalltalk({ name: addressName(state) }));
     }
     case 'goals_list':
-      return say(c, 'reply', copy.goalsList({ goals: state.goals }));
+      return say(c, 'reply', styled(c, 'goals_list', copy.goalsList({ goals: state.goals }), snap));
+    case 'style_pref': { // quality push: the classifier's reading of a looser "how to answer me" (rules read the clear ones, styleTurn)
+      const read = changeFromIntent(intent);
+      // Review fix 1 (finding 3): nothing usable in it (only fixed fields and values are): the text is an ordinary message.
+      if (!read) {
+        if (await openTurn(c, raw, snap)) return;
+        return clarify(c, raw, { intent: { type: 'unknown' }, confidence: 0, source: 'rules' });
+      }
+      await applyStyleRead(c, read, raw, snap);
+      return;
+    }
     case 'log_spend':
       return logSpend(c, intent, raw);
     case 'set_goal': {
@@ -2791,15 +3051,9 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
 
 type GoalFlow = Extract<FlowState, { type: 'goal' }>;
 
-/** Hardening C10 (UX-9, live 8.2): the help list names each feature that is switched on, with one example. Nothing when all are off. */
-function helpExtras(): string[] {
-  const out: string[] = [];
-  if (receiptsOn()) out.push('a receipt photo to log it');
-  if (splitOn()) out.push(`"split ${exampleMoney('lunch')} lunch with Jay"`);
-  if (sendMoneyOn()) out.push(`"send ${exampleMoney('lunch')} to Jay" (you approve it in your bank)`);
-  if (findOn()) out.push('"find cheap trainers"');
-  out.push('"undo" to take back my last change');
-  return out;
+/** Hardening C10 (UX-9, live 8.2): the help list names each feature that is switched on (copy/replies.ts help groups them). */
+function helpFeatures(): copy.HelpFeatures {
+  return { receipts: receiptsOn(), split: splitOn(), send: sendMoneyOn(), find: findOn() };
 }
 
 /** Hardening C12: what is open that a standing-alone text must not be read into: a goal being set up, or a set-up question. */
@@ -2892,12 +3146,22 @@ function flowTakes(state: UserState, raw: string, ask: OpenAsk, rr: Rules, today
   return false;
 }
 
+/** Review fix 2 (finding 6): how long a set-up question offered again stays quiet before it may be offered once more. */
+export const STILL_QUIET_MS = 24 * 60 * 60 * 1000;
+/** A text after which no "Still open: …" follows: a style change, a note, a recap or "what do you remember", small talk. */
+function quietAfter(raw: string, today: IsoDay): boolean {
+  if (!raw.trim()) return false;
+  const n = normaliseText(raw);
+  return readStylePref(raw) !== null || noteRequest(raw) !== null || aboutNotesOrRecap(raw) || recapAsked(raw) || isGreeting(n)
+    || parseRules(raw, { today }).intent.type === 'smalltalk';
+}
+
 /**
  * Hardening round 3: after a text handled as itself while a set-up question waited, the question is put back as it was and offered again
  * in one line, unless this turn already asked something (one question per message) or opened something new. Showing it again starts its
  * 30 minutes again, so a bare "1" now answers it.
  */
-async function setupStill(c: Ctx, sq: Question, held: FlowState | undefined, sentBefore: number, reask: boolean): Promise<void> {
+async function setupStill(c: Ctx, sq: Question, held: FlowState | undefined, sentBefore: number, reask: boolean, raw = ''): Promise<void> {
   const { state } = c;
   const q = state.questions.find((x) => x.id === sq.id);
   if (!q || q.status !== 'asked') return;
@@ -2905,10 +3169,17 @@ async function setupStill(c: Ctx, sq: Question, held: FlowState | undefined, sen
   // Only a question still live (shown in the last 30 minutes, or its "How much a week…?" open) is offered again: an older one has been
   // moved on from, and the 24-hour release in context.ts retires it.
   const live = recent(q.askedAt, c.now) || (held?.type === 'free_text_answer' && held.questionId === q.id && recent(held.at, c.now));
-  if (state.flow || asked || !live || !reask) {
+  // Review fix 2 (finding 6): "Still open: …" under nearly every reply read as a bot. It is offered again after an unrelated reply at
+  // most ONCE, then not again for STILL_QUIET_MS (or until they ask: "any questions for me?", openQuestionsAsk), and never straight
+  // after a style change, a note, a recap or small talk. The question itself stays open and answerable all along: while it waits
+  // quietly its clock is kept running (askedAt), so a bare "1" or "skip" still answers it.
+  const quiet = (!!q.stillShownAt && recent(q.stillShownAt, c.now, STILL_QUIET_MS)) || quietAfter(raw, toLocalIsoDay(c.now, timeZoneFor(state.profile)));
+  if (state.flow || asked || !live || !reask || quiet) {
     if (!state.flow && held?.type === 'free_text_answer') state.flow = { ...held, at: nowIso(c) };
+    if (live && !asked && quiet) q.askedAt = nowIso(c);
     return;
   }
+  q.stillShownAt = nowIso(c);
   const amount = held?.type === 'free_text_answer' && held.questionId === q.id && held.amount === true;
   if (held?.type === 'free_text_answer' && held.questionId === q.id) state.flow = { ...held, at: nowIso(c) };
   await sayLocked(c, 'question', 'question', amount ? interruptCopy.SETUP_AMOUNT_STILL : interruptCopy.setupStill(q));
@@ -2928,7 +3199,7 @@ async function routeParked(c: Ctx, raw: string, item: OpenItem, setup?: { q: Que
   state.flow = undefined;
   c.parked = true;
   try { await route(c, raw); } finally { c.parked = false; }
-  if (setup) return setupStill(c, setup.q, held, sentBefore, setup.reask);
+  if (setup) return setupStill(c, setup.q, held, sentBefore, setup.reask, raw);
   if (!held) return;
   const goalsChanged = JSON.stringify(state.goals.map((g) => [g.id, g.status, g.weeklyContribution])) !== goalsBefore;
   if (!state.flow) {

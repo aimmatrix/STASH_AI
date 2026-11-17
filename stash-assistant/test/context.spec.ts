@@ -161,17 +161,18 @@ describe('buildChatContext', () => {
     expect('pendingQuestion' in ctx).toBe(false);
   });
 
-  it('recent is the last 8 turns, oldest first, in the order they happened', async () => {
+  // Quality push (17 Nov 2026): no longer the last 8: every recent turn up to THREAD_MODEL_TURNS, each with when it was said.
+  it('recent is the chat, oldest first, in the order it happened, each turn with when it was said', async () => {
     const { state, clock, deps, userId } = await sam();
     for (let i = 0; i < 6; i++) {
       recordInbound(deps.store, clock, userId, `user ${i}`, 'simulator');
       await deps.send(userId, 'reply', `stash ${i}`);
     }
     const ctx = buildChatContext(state, refresh(state, clock.now()));
-    expect(ctx.recent).toHaveLength(8);
-    expect(ctx.recent.at(-1)).toEqual({ from: 'stash', text: 'stash 5' });
-    expect(ctx.recent.at(-2)).toEqual({ from: 'user', text: 'user 5' });
-    expect(ctx.recent[0]).toEqual({ from: 'user', text: 'user 2' });
+    const texts = ctx.recent.map((r) => r.text);
+    expect(texts.slice(-12)).toEqual(Array.from({ length: 6 }, (_, i) => [`user ${i}`, `stash ${i}`]).flat());
+    expect(ctx.recent.at(-1)).toEqual({ from: 'stash', text: 'stash 5', when: 'today 09:00' });
+    expect(ctx.recent.at(-2)).toEqual({ from: 'user', text: 'user 5', when: 'today 09:00' });
   });
 });
 

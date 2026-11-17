@@ -161,7 +161,7 @@ describe('the router: cancel and money in by name', () => {
 
   it('"cancel the first one" straight after the goals list: asked first, then done; with no list just sent, not read', async () => {
     const w = await seeded();
-    expect(await w.say('show me my goals')).toMatch(/^Your goals:\nItaly holiday/);
+    expect(await w.say('show me my goals')).toMatch(/^Your goals:\n\n• Italy holiday/);
     expect(await w.say('cancel the first one')).toBe('Cancel your Italy holiday (£200 of £1,200) goal? Reply yes or no.');
     expect(w.active()).toEqual(['Italy holiday', 'Holiday']);
     expect(await w.say('yes')).toMatch(/^Okay, I've dropped Italy holiday\./);

@@ -27,7 +27,7 @@ describe('goals list, in everyday words, with no model', () => {
     'wat goals hav i got', 'how close am i to my goals', 'which goals have i got', 'can i see my goals',
   ])('"%s"', async (t) => {
     const w = await seeded();
-    expect(await w.say(t)).toMatch(/^Your goals:\nItaly holiday: £200 of £1,200 saved/);
+    expect(await w.say(t)).toMatch(/^Your goals:\n\n• Italy holiday: £200 of £1,200 saved/);
   });
 
   it.each(['my goal this year is to run a marathon', 'goals are hard to stick to lol', 'what are your goals in life', 'do you have goals', 'what goals should i set', 'football goals last night', 'set a new goal'])(

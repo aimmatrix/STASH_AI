@@ -258,8 +258,10 @@ describe('hole 7: memory lines are words, and the words are allowed', () => {
   });
 });
 
-describe('hole 8: three sentences at most', () => {
-  const ctx = hand({ allowedNumbers: ['£230', '£12.50'] });
+// Quality push (17 Nov 2026): the sentence and word caps follow the person's length (brain/replyStyle.ts REPLY_LIMITS). 'short' is the
+// old fixed rule (3 sentences, 40 words), kept exactly; 'normal' (the default) is 6 and 70; 'detailed' 12 and 150.
+describe('hole 8: three sentences at most (a person who asked for short replies)', () => {
+  const ctx = { ...hand({ allowedNumbers: ['£230', '£12.50'] }), replyDetail: 'short' as const };
   it('a fourth sentence is refused, however short', () => {
     expect(reasonOf('You have £230. That is fine. Enjoy it. Really.', ctx)).toContain('too many sentences');
     refuses(ctx, ['One. Two. Three. Four.', 'You have £230!\nThat is fine.\nEnjoy it.\nBye.']);
@@ -271,6 +273,26 @@ describe('hole 8: three sentences at most', () => {
     const long = `You have £230 this week.${' That is plenty for a quiet one so enjoy it and do not worry about the rest of the week at all.'.repeat(2)}`;
     const r = guardReply(long, ctx);
     expect(r.ok && r.text.split(/\s+/).length).toBeLessThanOrEqual(40);
+  });
+});
+
+describe('hole 8b: the default (normal) and detailed lengths', () => {
+  const normal = hand({ allowedNumbers: ['£230', '£12.50'] });
+  const detailed = { ...normal, replyDetail: 'detailed' as const };
+  it('normal: six sentences pass, a seventh is refused; detailed allows twelve', () => {
+    accepts(normal, ['You have £230. That is fine. Enjoy it. Really. Truly. Honestly.']);
+    const seven = 'Good. Fine. Calm. Easy. Steady. Sorted. Done.';
+    expect(reasonOf(seven, normal)).toContain('too many sentences: 7 > 6');
+    accepts(detailed, [seven]);
+    expect(reasonOf(Array.from({ length: 13 }, () => 'Fine.').join(' '), detailed)).toContain('too many sentences: 13 > 12');
+  });
+  it('cut to 70 words (normal) and 150 words (detailed), whole sentences only', () => {
+    const long = `You have £230 this week.${' That is plenty for a quiet one so enjoy it and do not worry about the rest of the week at all.'.repeat(5)}`;
+    const n = guardReply(long, normal);
+    expect(n.ok && n.text.split(/\s+/).length).toBeLessThanOrEqual(70);
+    const d = guardReply(long, detailed);
+    expect(d.ok && d.text.split(/\s+/).length).toBeLessThanOrEqual(150);
+    expect(d.ok ? d.text.length : 0).toBeGreaterThan(n.ok ? n.text.length : 0);
   });
 });
 

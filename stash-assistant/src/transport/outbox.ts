@@ -2,6 +2,7 @@
 // Written by the orchestrator so brain tests and the real sender share it.
 import { track } from '../analytics';
 import { inboundTextToKeep } from '../brain/secretTurn';
+import { stripEmoji } from '../copy/format';
 import type { Clock, InboundMessage, OutboundKind, OutboundMessage, SendOptions, Store, ThreadMask, UserState } from '../types';
 
 let seq = 0;
@@ -30,9 +31,13 @@ export function recordFailureByProviderId(store: Store, providerId: string, erro
  * Hardening round 6 X item 8 (review DAT-11): this was one slot per person, set before a send and cleared after it, so two sends in
  * flight for one person could clear each other's mask and a holder's name could be kept unmasked. Now the mask is the message's own.
  */
-function threadText(text: string, mask: ThreadMask | undefined): string {
-  if (!mask || !mask.full || mask.full === mask.kept || !text.includes(mask.full)) return text;
-  return text.split(mask.full).join(mask.kept);
+function threadText(text: string, mask: ThreadMask | undefined, clean: (s: string) => string = (s) => s): string {
+  if (!mask || !mask.full || mask.full === mask.kept) return text;
+  // (`clean`: the same change the sent text had ("no emojis" strips them), made to `full` and `kept` too, so a read-back with an emoji
+  // in it is still found and masked in the thread.)
+  const full = clean(mask.full);
+  if (!full || !text.includes(full)) return text;
+  return text.split(full).join(clean(mask.kept));
 }
 
 /**
@@ -41,8 +46,13 @@ function threadText(text: string, mask: ThreadMask | undefined): string {
  */
 export function recordOutbound(store: Store, clock: Clock, userId: string, kind: OutboundKind, text: string, mask?: ThreadMask): OutboundMessage {
   const state = store.require(userId);
+  // Review fix 1 (finding 8d): "no emojis" (brain/replyStyle.ts) applies to EVERY message Stash sends them, proactive ones (scheduler,
+  // nudges) as much as replies: this is the one place they all pass. Not the answer to STOP/START/HELP/DELETE ('optout', fixed legal
+  // text), and never a WhatsApp template (its body is the approved one; only this thread copy is styled). Nothing else is changed.
+  const noEmoji = state.replyStyle?.emoji === false && kind !== 'optout';
+  if (noEmoji) text = stripEmoji(text);
   const message: OutboundMessage = {
-    id: nextId('out', clock), userId, kind, text: threadText(text, mask), at: clock.now().toISOString(),
+    id: nextId('out', clock), userId, kind, text: threadText(text, mask, noEmoji ? stripEmoji : undefined), at: clock.now().toISOString(),
     inMark: threadLength(state).inbox, // transport: what the person had sent by now (the sender's duplicate-reply check reads it)
   };
   state.outbox.push(message);
