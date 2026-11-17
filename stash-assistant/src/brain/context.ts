@@ -378,24 +378,26 @@ export function namesToRedact(state: UserState): [string, string][] {
 
 /**
  * Polish run (rig D row 19): "Salary from ACME LTD in 13 days… / someone in 22 days, on Wed 9 Dec": the payer a model was shown as
- * 'someone' (namesToRedact: masking is for the model, never for the person) is named back in the reply they read. A line with
- * 'someone' that carries one masked payer's amount or next day gets that payer's name; one about money coming in that fits several or
- * none is left out (who it is cannot be told); any other 'someone' ("if someone pays you back") stays as written.
+ * 'someone' (namesToRedact: masking is for the model, never for the person) is named back in the reply they read. Fix round 1 (review
+ * finding 6): a line with 'someone' gets a payer's name only when it carries that payer's amount (matched whole: "£200" never inside
+ * "£2000" or "£200.50") or next day, and fits exactly ONE masked payer. Every other line, fitting none or several, stays exactly as
+ * written: no line is ever left out.
  */
 export function payerNamesBack(text: string, state: UserState, snap: Snapshot): string {
   if (!/\bsomeone\b/i.test(text)) return text;
   const masked = namesToRedact(state).filter(([, to]) => to === PERSON_STAND_IN).map(([n]) => n);
   const payers = snap.analysis.incomes.filter((s) => s.status !== 'excluded' && masked.some((n) => n === s.label.toUpperCase() || n === normaliseKey({ description: s.label } as never)));
   if (payers.length === 0) return text;
-  const lines = text.split('\n').flatMap((line) => {
-    if (!/\bsomeone\b/i.test(line)) return [line];
-    const fits = payers.filter((s) => line.includes(formatMoney(s.typicalAmount)) || line.includes(formatExact(s.typicalAmount))
-      || (!!s.nextExpected && line.includes(formatDayShort(s.nextExpected))));
-    if (fits.length === 1) return [line.replace(/\bsomeone\b/i, fits[0].label)];
-    const aboutPay = /^\W*someone\b|\b(?:paid|pays|pay|payday|due|expected|comes? in|lands?|in \d+ days?|from someone)\b/i.test(line);
-    return aboutPay ? [] : [line];
-  });
-  return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  /** The figure written whole: no digit before it, and no more of a number after it. */
+  const has = (line: string, figure: string) => new RegExp(`(?<![\\d.,])${esc(figure)}(?![\\d]|[.,]\\d)`).test(line);
+  const hasDay = (line: string, day: string) => new RegExp(`(?<![\\p{L}\\d])${esc(day)}(?![\\p{L}\\d])`, 'u').test(line);
+  return text.split('\n').map((line) => {
+    if (!/\bsomeone\b/i.test(line)) return line;
+    const fits = payers.filter((s) => has(line, formatMoney(s.typicalAmount)) || has(line, formatExact(s.typicalAmount))
+      || (!!s.nextExpected && hasDay(line, formatDayShort(s.nextExpected))));
+    return fits.length === 1 ? line.replace(/\bsomeone\b/i, fits[0].label) : line;
+  }).join('\n');
 }
 
 /**

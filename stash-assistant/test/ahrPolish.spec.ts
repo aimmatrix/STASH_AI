@@ -384,11 +384,11 @@ describe('9. wording and layout', () => {
     expect(out).not.toMatch(/\bsomeone\b/i);
     expect(out).toMatch(/J Smith in 29 days, on Wed 9 Dec\./);
   });
-  it('h. payerNamesBack: a line it cannot tie to one payer is left out; a generic "someone" stays', async () => {
+  it('h. payerNamesBack: a line it cannot tie to one payer stays as written (fix round 1: never left out); a generic "someone" stays', async () => {
     const { payerNamesBack, refresh } = await import('../src/brain/context');
     const p = await person({ goals: TWO });
     const snap = refresh(p.s(), p.clock.now());
-    expect(payerNamesBack('You get paid soon.\nsomeone pays you most months.', p.s(), snap)).toBe('You get paid soon.');
+    expect(payerNamesBack('You get paid soon.\nsomeone pays you most months.', p.s(), snap)).toBe('You get paid soon.\nsomeone pays you most months.');
     expect(payerNamesBack('If someone owes you, say "Jay owes me £10".', p.s(), snap)).toBe('If someone owes you, say "Jay owes me £10".');
   });
   it('i. the budget offer rides an answer to another question at most once ever', async () => {

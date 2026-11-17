@@ -317,3 +317,34 @@ describe('fix 3: "can\'t / won\'t / shouldn\'t …" sentences never log a spend 
     expect(cash(w.s()).map((t) => -(t as unknown as { amount: number }).amount)).toEqual([amount]);
   });
 });
+
+describe('fix 6: a payer is named back only when one line fits exactly one payer; other lines stay exactly as written', () => {
+  const setup = async () => {
+    const { refresh } = await import('../src/brain/context');
+    const { formatMoney } = await import('../src/money');
+    const p = await person({ goals: TWO });
+    const snap = refresh(p.s(), p.clock.now());
+    const payer = snap.analysis.incomes.find((s) => s.label === 'J Smith');
+    expect(payer).toBeTruthy();
+    return { p, snap, payer: payer!, money: formatMoney(payer!.typicalAmount) };
+  };
+  it('an amount is matched whole: £200 never matches inside £2000', async () => {
+    const { payerNamesBack } = await import('../src/brain/context');
+    const { p, snap, money } = await setup();
+    const bigger = `${money}0`; // e.g. £200 -> £2000
+    const line = `Someone pays you ${bigger} on Friday.`;
+    expect(payerNamesBack(line, p.s(), snap)).toBe(line);
+    expect(payerNamesBack(`Someone pays you ${money}.50 on Friday.`, p.s(), snap)).toBe(`Someone pays you ${money}.50 on Friday.`);
+  });
+  it('the payer\'s own amount names them', async () => {
+    const { payerNamesBack } = await import('../src/brain/context');
+    const { p, snap, money } = await setup();
+    expect(payerNamesBack(`Someone pays you ${money} next.`, p.s(), snap)).toBe(`J Smith pays you ${money} next.`);
+  });
+  it('lines that fit no payer are kept exactly, never deleted', async () => {
+    const { payerNamesBack } = await import('../src/brain/context');
+    const { p, snap } = await setup();
+    const text = 'You get paid soon.\nIf someone pays you back, tell me.\nSomeone owes you £20.\nsomeone pays you most months.';
+    expect(payerNamesBack(text, p.s(), snap)).toBe(text);
+  });
+});
