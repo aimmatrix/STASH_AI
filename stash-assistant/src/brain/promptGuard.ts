@@ -253,7 +253,7 @@ function keysIn(value: unknown, out: Set<string> = new Set()): Set<string> {
  * reply that writes one is refused even when a fact's text happens to hold it (howWeekIsWorkedOut.sum names its parts).
  */
 const CONTEXT_KEYS = new Set([
-  'knownaboutuser', 'goalnames', 'perweek', 'canspendthisweek', 'moneyinperweek', 'setasideforbillsperweek', 'setasideforgoalsperweek',
+  'knownaboutuser', 'goalnames', 'accountnames', 'perweek', 'canspendthisweek', 'moneyinperweek', 'setasideforbillsperweek', 'setasideforgoalsperweek',
   'billsthisweek', 'pendingquestion', 'spenttoday', 'todaysamount', 'lefttoday', 'leftthisweek', 'daysleftincludingtoday', 'overtoday', 'overweek',
   'figuremeanings', 'allowednumbers', 'alloweddates', 'moneyfacts',
 ]);

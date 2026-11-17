@@ -149,7 +149,9 @@ describe('BALANCE_ENABLED=1: kept, refreshed, answered', () => {
   it('says when the figures are over an hour old', () => {
     vi.stubEnv('BALANCE_ENABLED', '1');
     const state = withBanks([{ id: 'a', type: 'TRANSACTION', name: 'Current', balance: 5000, currency: 'GBP' }], '2026-11-14T09:14:00Z');
-    expect(balanceTurn(state, 'balance?', { now: new Date('2026-11-14T12:00:00Z') })).toContain('As of 9:14am Sat 14 Nov');
+    // (Owner phone test, 17 Nov 2026: the time is always said; the day too when it was not today.)
+    expect(balanceTurn(state, 'balance?', { now: new Date('2026-11-14T12:00:00Z') })).toContain('as of 9:14am.');
+    expect(balanceTurn(state, 'balance?', { now: new Date('2026-11-15T12:00:00Z') })).toContain('as of 9:14am Sat 14 Nov.');
   });
 
   it('no bank, or a bank with no balance yet: one honest line', () => {
@@ -168,11 +170,12 @@ describe('BALANCE_ENABLED=1: kept, refreshed, answered', () => {
       bank([{ id: 'd', type: 'TRANSACTION', name: 'Joint' }], undefined, 'Lloyds'),
     ];
     const reply = balanceTurn(state, 'what is my balance', { now: new Date('2026-11-14T12:00:00Z') })!;
-    expect(reply).toContain('Monzo, Current Account: £100');
-    expect(reply).toContain('Barclays, Everyday: £25.50');
-    expect(reply).toContain('Barclays, Card: £10 owed');
-    expect(reply).toContain("That's £125.50 across your accounts.");
-    expect(reply).toContain("don't have a balance from your other bank yet");
+    // (Owner phone test, 17 Nov 2026: each bank a heading, its accounts under it to the penny, then the total and what is owed.)
+    expect(reply).toContain('Monzo\n• Current Account: £100.00');
+    expect(reply).toContain('Barclays\n• Everyday: £25.50\n• Card: £10.00 owed');
+    expect(reply).toContain('£125.50 in total, as of 11:30am.');
+    expect(reply).toContain('You owe £10.00 on your card. That isn\'t taken off the total.');
+    expect(reply).toContain("I don't have a balance from Lloyds yet");
     expect(balancesOf(state).rows).toHaveLength(3);
   });
 

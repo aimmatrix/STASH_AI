@@ -484,7 +484,8 @@ const GREETING_RE = /^(?:hi|hello|hey|hiya|yo|hey there|hi there|hello there|goo
 /** "hi", "good morning", "hey stash": the whole text is a greeting (already normalised). */
 export function isGreeting(normalised: string): boolean { return GREETING_RE.test(normalised); }
 const THANKS_RE = /^(?:thanks|thank you|thx|ta|cheers|ta very much|many thanks|brilliant|great|perfect|nice|cool|lovely|awesome|amazing|good|sweet|got it|noted|cheers stash|great thanks|nice one|legend|love it)(?: stash| so much| a lot| very much| mate| a lot stash)?$/;
-const HELP_RE = /^(?:help|info|information|menu|commands|options|what can you do|what do you do|how does this work|how do i use this|how do you work|what are you|who are you|what is this|instructions)$|^help\b/;
+// (Owner phone test, 17 Nov 2026: "what else can u help with", "what can you help me with", "how can you help".)
+const HELP_RE = /^(?:help|info|information|menu|commands|options|what can you do|what do you do|how does this work|how do i use this|how do you work|what are you|who are you|what is this|instructions|what (?:else )?can (?:you|u) (?:do|help(?: me)?(?: with)?)(?: for me)?|how (?:else )?can (?:you|u) help(?: me)?|what (?:else )?do (?:you|u) do|what are (?:you|u) for|what (?:are|r) (?:you|u) able to do)$|^help\b/;
 const NUMBER_RE = /^(?:option |number |no\.? |#|choice )?([1-9])(?:[.)])?(?: please| thanks)?$/;
 const NUMBER_WORD_RE = /^(one|two|three|four|first|second|third|fourth)$/;
 const NUMBER_WORD_KEY: Record<string, string> = { one: '1', two: '2', three: '3', four: '4', first: '1', second: '2', third: '3', fourth: '4' };
@@ -1310,6 +1311,7 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
     || /\bhow much (?:have i|did i|i'?ve|i have) (?:spent|spend|used)\b/.test(t)
     || /\bhow much\b.*\b(?:left|remaining|spare)\b/.test(t)
     || /^(?:status|my week|this week|week|my status|summary|balance|my balance|progress|how much left|what'?s left|whats left)$/.test(t)
+    || /^(?:what'?s|whats|what is|show me|how is|how'?s|hows) (?:my|the) week(?: (?:looking|like|looking like|at|so far|been))?$/.test(t)
     || /\bwhat'?s (?:left|remaining)\b/.test(t) || /\bam i (?:on track|ok|okay|over|under|doing ok|overspending)\b/.test(t) || /\bweek so far\b/.test(t)) {
     if (/\btoday\b/.test(t) && /\b(left|remaining|spare)\b/.test(t)) return res({ type: 'spend_today' }, 0.85);
     return res({ type: 'week_status' }, 0.92);
@@ -1949,7 +1951,8 @@ export function parseSplit(raw: string): SplitSentence | null {
   };
 
   // "who owes me", "who hasn't paid me back"
-  if (/^(?:who owes me(?: money| anything)?|who still owes me(?: money| anything)?|who(?:'s| has|s)? (?:not |n't )?paid(?: me)?(?: back)?(?: yet)?|who hasn'?t paid(?: me)?(?: back)?(?: yet)?|what am i owed|what'?s owed to me|what do people owe me|(?:show |see |list )?(?:me )?my splits|my open splits|open splits|splits)$/.test(t)) {
+  // (Owner phone test, 17 Nov 2026: "does anyone owe me", "anyone owe me money", "how much am I owed", "who owes me what".)
+  if (/^(?:(?:does |do )?(?:any ?one|anybody|people|someone|somebody) (?:still )?owes? me(?: money| anything)?|is (?:any ?one|anybody) owing me(?: money| anything)?|who owes me what|how much (?:am i owed|do people owe me|is owed to me)|who (?:do i|should i) (?:need to )?chase(?: for money)?|who owes me(?: money| anything)?|who still owes me(?: money| anything)?|who(?:'s| has|s)? (?:not |n't )?paid(?: me)?(?: back)?(?: yet)?|who hasn'?t paid(?: me)?(?: back)?(?: yet)?|what am i owed|what'?s owed to me|what do people owe me|(?:show |see |list )?(?:me )?my splits|my open splits|open splits|splits)$/.test(t)) {
     return { kind: 'list' };
   }
   // "I owe Jay £20", "I still owe £20 to Jay": money the person owes (out of scope, owner question).

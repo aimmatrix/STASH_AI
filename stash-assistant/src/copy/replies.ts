@@ -111,8 +111,14 @@ export function goalsList(i: { goals: Goal[] }): string {
   const shown = goals.slice(0, 5);
   const lines = shown.map(goalLine);
   if (goals.length > shown.length) lines.push(`and ${goals.length - shown.length} more`);
-  return `Your goals:\n${lines.join('\n')}`;
+  return `${GOALS_LIST_HEAD}\n${lines.join('\n')}`;
 }
+
+/** Owner phone test, 17 Nov 2026: "how much have I got" is read as today's amount; with a bank's balances on hand, it says so. */
+export const BUDGET_NOT_BALANCE = 'That\'s your spending money for today. Text "my accounts" for what\'s in your bank.';
+
+/** The goals list's first line (router.ts reads "cancel the first one" against the list only straight after it). */
+export const GOALS_LIST_HEAD = 'Your goals:';
 
 /**
  * The one question each missing goal piece needs. With `known`, it first says back
@@ -238,7 +244,8 @@ export function explain(i: { plan: WeekPlan; incomes: IncomeStream[]; obligation
 }
 
 export function smalltalk(i: { name: string }): string {
-  return `Hi ${displayName(i.name) || 'there'} 😊 I'm here whenever you need me. Text "what can I spend today" or "help".`;
+  // Owner phone test, 17 Nov 2026: "Hi Alex Carter 😊" read like a form letter: the first name only.
+  return `Hi ${displayName(i.name).split(' ')[0] || 'there'} 😊 I'm here whenever you need me. Text "what can I spend today" or "help".`;
 }
 
 /** Exactly one '?'. */
@@ -277,6 +284,14 @@ export function cantAdvise(): string {
 
 export function fallbackKnown(i: { day: DayState; plan: WeekPlan }): string {
   return `Good question. Here's what I know: ${weekStatus(i)}`;
+}
+
+/**
+ * Owner phone test, 17 Nov 2026 (replaces fallbackKnown in the router): a spending question Stash cannot answer exactly gets the week as
+ * it stands, saying plainly that it is not an exact answer. A question about anything else never gets this (router.ts notUnderstood).
+ */
+export function weekForQuestion(i: { day: DayState; plan: WeekPlan }): string {
+  return `I can't answer that exactly, but here's your week: ${weekStatus(i)}`;
 }
 
 /** Assumes nothing about whether goal.saved already includes the amount, so it shows only the move. */

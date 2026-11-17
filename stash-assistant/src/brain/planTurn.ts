@@ -113,6 +113,10 @@ const STATUS_SHAPES: RegExp[] = [
   new RegExp(`^how\\s+(?:am\\s+i|are\\s+we|'m\\s+i)\\s+(?:doing|getting\\s+on|going)\\s+(?:on|with|for)\\s+${PRE}${CAT}${POST}$`),
   new RegExp(`^(?:what(?:'s|s|\\s+is)|how\\s+much(?:'s|\\s+is)?|how\\s+much\\s+(?:money\\s+)?(?:have\\s+i\\s+got|do\\s+i\\s+have|is\\s+there)|what\\s+(?:have\\s+i\\s+got|do\\s+i\\s+have))(?:\\s+got)?\\s+left\\s+(?:for|on|in)\\s+${PRE}${CAT}${POST}$`),
   new RegExp(`^how\\s+much\\s+(?:have\\s+i|did\\s+i|i've|ive)\\s+spent\\s+on\\s+${PRE}${CAT}$`),
+  // Owner phone test, 17 Nov 2026: "what did I spend on food", "how much did I spend on food", "food spending", "spending on food".
+  new RegExp(`^(?:what|how\\s+much)\\s+(?:did\\s+i|have\\s+i|i've|ive)\\s+(?:spend|spent)\\s+on\\s+${PRE}${CAT}$`),
+  new RegExp(`^${PRE}${CAT}\\s+(?:spending|spend)$`),
+  new RegExp(`^(?:my\\s+)?(?:spending|spend)\\s+on\\s+${PRE}${CAT}$`),
   new RegExp(`^(?:am\\s+i|are\\s+we)\\s+(?:on\\s+track|ok|okay|alright|doing\\s+ok)\\s+(?:with|for|on)\\s+${PRE}${CAT}${POST}$`),
 ];
 

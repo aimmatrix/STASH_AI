@@ -33,7 +33,7 @@ describe('C13: cancel and delete by rule', () => {
     const w = await withHoliday();
     await w.say('save £300 for a bike by June');
     await w.say('1');
-    expect((await w.say('delete my goal')).join('')).toMatch(/^Which goal\?/);
+    expect((await w.say('delete my goal')).join('')).toMatch(/^Which goal should I cancel\?/); // (17 Nov: numbered, answerable)
     expect(w.s().goals).toHaveLength(2);
     await w.say('cancel my bike goal');
     expect(w.s().goals.map((g) => g.name)).toEqual(['Holiday']);

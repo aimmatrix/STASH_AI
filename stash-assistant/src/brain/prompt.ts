@@ -10,6 +10,7 @@ import { IntentSchema } from './intents';
 import { maskSecrets } from './secretTurn';
 import { MODEL_MEMORY_MAX_CHARS, MODEL_MESSAGE_MAX_CHARS, MODEL_TURN_MAX_CHARS, cleanModelText, contextLine, withoutSplitAttacks } from './promptGuard';
 import { z } from 'zod';
+import { COMMANDS_FOR_PROMPT } from './commandList';
 
 /** PLAN.md section 1.3, with "inside WhatsApp" widened now Stash is on iMessage too. */
 import { OPEN_CHAT_RULES } from './openChat';
@@ -72,6 +73,11 @@ export interface PromptHints {
    * in, balances, single payments, money moved, bank names), so a reply cannot state them; the number guard still checks every figure.
    */
   privateMode?: true;
+  /**
+   * Owner phone test, 17 Nov 2026 (classify only, set by the router): the names of their linked banks and accounts ("Chase", "Saver"),
+   * never a balance or any number, so the classifier can read "how much is in my Chase" (brain/commands.ts).
+   */
+  accountNames?: string[];
 }
 /** A ChatContext with the prompt hints. A plain ChatContext (no hints) is an 'open' question with nothing to redact by name. */
 export type AiChatContext = ChatContext & { ai?: PromptHints };
@@ -410,9 +416,12 @@ export function classifyContextForPrompt(ctx: ChatContext): Record<string, unkno
   const memoryLine = (s: string) => contextLine(maskForModel(preCut(s, MODEL_MEMORY_MAX_CHARS), hints.redact), MODEL_MEMORY_MAX_CHARS);
   const goals = ctx.goals.filter((g) => g.status === 'active' || g.status === 'paused').map((g) => mask(g.name));
   const question = questionForPrompt(ctx, mask);
+  // Owner phone test, 17 Nov 2026: their banks' and accounts' names (never a balance, a figure or a number), so "my Chase" can be read.
+  const accounts = (hints.accountNames ?? []).map(mask).filter((n) => n && !/\d/.test(n)).slice(0, 12);
   return {
     knownAboutUser: (ctx.memory ?? []).map(memoryLine),
     ...(goals.length > 0 ? { goalNames: goals } : {}),
+    ...(accounts.length > 0 ? { accountNames: accounts } : {}),
     today: ctx.day.date,
     ...(question ? { pendingQuestion: question } : {}),
     recent: withoutSplitAttacks(ctx.recent.map((r) => ({ from: r.from, text: mask(r.text) }))).slice(-THREAD_TURNS[topic]),
@@ -439,19 +448,30 @@ export function buildReplySystemPrompt(ctx: ChatContext): string {
 
 export const CLASSIFY_PROMPT = [
   'You sort one text message sent to Stash, a money assistant, into an intent.',
-  'Reply with JSON only, in the shape {"intent": {...}, "confidence": 0 to 1}.',
+  'Reply with JSON only, in the shape {"intent": {"type": "...", ...fields}, "confidence": 0 to 1}. The intent always has its "type".',
   'Intent types and their fields:',
   '- answer {questionId?, optionKey?, freeText?}: the user is replying to the pending question in CONTEXT',
   '- spend_today, week_status, upcoming_bills, confirm, decline, goals_list, daily_on, daily_off, pause, resume, explain, help, smalltalk, unknown (no fields)',
   '- log_spend {amount, label?, category?}: the user says they spent money. amount is whole pence, taken from the message',
   '- set_goal {name?, target?, targetDate?}: the user wants to save up. target is whole pence, targetDate is YYYY-MM-DD',
   '- goal_add_money {goalName?, amount}: the user puts money into a goal. amount is whole pence',
+  '- command {say}: the text plainly asks for one of the COMMANDS below and no type above fits. say is that COMMANDS sentence'
+    + ' copied exactly (never the user\'s own words; a text that does not say what it wants is not a command),'
+    + ' with every {slot} replaced by its value (no braces left): {goal} a name from goalNames, {account} a name from accountNames (or savings, current account, credit card),'
+    + ' {category} the kind of spending in their words (food, transport, shopping, going out, drinks, subscriptions), {period} one of today,'
+    + ' yesterday, this week, last week, this month, last month. "that one", "the first one" or "the other one" is read from the recent messages.',
+  'COMMANDS:',
+  COMMANDS_FOR_PROMPT,
   'Only use figures the user wrote. If you are not sure, answer unknown with a low confidence. Never invent anything.',
 ].join('\n');
 // Guardrails: this prompt carries no "this is data" line on purpose. The live check on Grok (17 Nov 2026) showed any such line moves
 // ambiguous follow-ups ("what about the other one?") from `answer` to `unknown`. Nothing is lost: the answer is one intent from a
 // fixed list, checked by code, with amounts only from the person's own words, and CONTEXT here holds only their own texts and
 // Stash's (each already through promptGuard.ts contextLine): a text that steers it gets no more than the person could type.
+// Owner phone test, 17 Nov 2026: two lines were added, measured before and after on the live model (docs/stash-assistant/
+// understanding-eval.md): the intent "always has its type" (Grok often sent {"intent": {"freeText": ...}} with no type, which failed the
+// schema, so "and the other one" got no reading at all), and the `command` type with the COMMANDS catalogue (brain/commands.ts: the
+// sentence is checked against the allow-list in code and run through the rules once; the model's words are never acted on).
 
 const ClassifySchema = z.object({
   intent: IntentSchema,
@@ -465,6 +485,15 @@ const ClassifySchema = z.object({
 const ACTING_INTENTS = new Set(['log_spend', 'goal_add_money', 'set_goal', 'pause', 'resume', 'daily_on', 'daily_off', 'confirm', 'decline', 'answer']);
 const missingConfidence = (type: string): number => (ACTING_INTENTS.has(type) ? 0 : 0.7);
 
+/**
+ * Owner phone test, 17 Nov 2026: {"intent": {"type": "command", "say": "show my accounts"}} (or a bare {"type": "command", ...}). The
+ * sentence goes back as `command` beside an 'unknown' intent: it is never acted on here, only checked by brain/commands.ts.
+ */
+const CommandSchema = z.object({
+  intent: z.object({ type: z.literal('command'), say: z.string().max(200) }),
+  confidence: z.number().min(0).max(1).nullish().transform((v) => v ?? undefined),
+});
+
 /** Parse the model's JSON (tolerating code fences, or a bare intent). Null when it is not a valid intent. */
 export function parseClassification(raw: string): IntentResult | null {
   let text = raw.trim();
@@ -472,6 +501,12 @@ export function parseClassification(raw: string): IntentResult | null {
   if (fenced) text = fenced[1];
   let json: unknown;
   try { json = JSON.parse(text); } catch { return null; }
+  const command = CommandSchema.safeParse(json);
+  const bareCommand = command.success ? null : CommandSchema.shape.intent.safeParse(json);
+  if (command.success || bareCommand?.success) {
+    const say = command.success ? command.data.intent.say : bareCommand!.data!.say;
+    return { intent: { type: 'unknown' }, confidence: (command.success ? command.data.confidence : undefined) ?? 0.7, source: 'llm', command: say };
+  }
   const wrapped = ClassifySchema.safeParse(json);
   if (wrapped.success) {
     return { intent: wrapped.data.intent, confidence: wrapped.data.confidence ?? missingConfidence(wrapped.data.intent.type), source: 'llm' };

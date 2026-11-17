@@ -8,7 +8,11 @@ export interface GoalCancelAsk {
   name?: string;
   /** "cancel all my goals", "delete my goals". */
   all: boolean;
+  /** Owner phone test, 17 Nov 2026: "cancel the first one", "delete the second goal": a place in the goals list Stash just sent. */
+  place?: number | 'last';
 }
+
+const PLACE: Record<string, number | 'last'> = { first: 1, '1st': 1, top: 1, second: 2, '2nd': 2, third: 3, '3rd': 3, fourth: 4, '4th': 4, fifth: 5, '5th': 5, last: 'last', bottom: 'last' };
 
 const VERB = String.raw`(?:cancel|delete|remove|drop|scrap|stop|end|bin|ditch|get rid of|forget(?: about)?|close|kill)`;
 const DET = String.raw`(?:my |the |our |that |this |a |an )?`;
@@ -41,6 +45,9 @@ export function parseGoalCancel(raw: string, goalNames: readonly string[] = []):
   // Owner phone test, 17 Nov 2026: "cancel the italy one", "scrap my italy one", "delete the holiday pot".
   m = new RegExp(String.raw`^${VERB} ${DET}(.+?) (?:one|pot|fund|savings|saving)$`).exec(t);
   if (m && !POINTER.test(m[1].trim())) return { name: m[1].trim(), all: false };
+  // "cancel the first one", "delete the second goal", "number 2" is not here (that is a reply to a question).
+  m = new RegExp(String.raw`^${VERB} (?:the )?(first|1st|top|second|2nd|third|3rd|fourth|4th|fifth|5th|last|bottom) (?:one|goal)$`).exec(t);
+  if (m) return { all: false, place: PLACE[m[1]] };
   // "cancel my italy holiday", "scrap holiday": only when the words are a goal of theirs (every word typed is in its name).
   m = new RegExp(String.raw`^${VERB} ${DET}(.+)$`).exec(t);
   if (m && goalNames.length > 0) {

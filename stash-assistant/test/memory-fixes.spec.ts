@@ -173,7 +173,7 @@ describe('round 2: the rest of "yes, …" is never dropped; a bare forget in a m
     expect(state.questions.find((x) => x.id === q.id)?.status).toBe('answered');
     expect(out.length).toBeGreaterThanOrEqual(2);
     expect(out[1].kind).toBe('reply');
-    expect(out[1].text).toContain("Here's what I know");
+    expect(out[1].text).toContain("here's your week"); // (owner phone test, 17 Nov 2026: was "Here's what I know")
     expect(questions(out)).toBeLessThanOrEqual(1);
   });
 

@@ -11,7 +11,8 @@ import type {
 import * as copy from '../copy/messages';
 import * as afford from '../copy/afford';
 import { exampleMoney, limitFor, money, weekChange } from '../copy/format';
-import { featureOn, oweOn, sendMoneyOn } from '../features';
+import { balanceOn, featureOn, oweOn, sendMoneyOn } from '../features';
+import { balancesOf } from '../bank/balances';
 import { tomorrowDaily } from '../engine/day';
 import { obligationTxnIds } from '../engine/analyse';
 import { isDiscretionarySpend } from '../engine/filters';
@@ -78,6 +79,7 @@ import { safetyTurn } from './safetyTurn';
 import { trustTurn } from './trustTurn';
 import { parseGoalCancel } from './goalCancel';
 import { readGoalPick, resolveGoal } from './goalResolve';
+import { accountNamesOf, checkCommand, commandLabel, suggestFor } from './commands';
 import { standsAlone, type OpenItem } from './standsAlone';
 import { asksSomething, bareReply, goalDateOnly, leadsWithYesNo, plainAnswer, plainSetupAnswer, plainYesNo, SETUP_CANCEL, type OpenAsk } from './setupAnswer';
 import * as interruptCopy from '../copy/interrupt';
@@ -139,6 +141,10 @@ interface Ctx {
    * being run through the rules once. No model is asked again, and a change it would make is asked about first.
    */
   rewritten?: true;
+  /** Set by dispatch when the rewritten text was not understood by the rules either: nothing was said, and the original text is answered. */
+  commandMiss?: true;
+  /** Owner phone test, 17 Nov 2026: a catalogue sentence the classifier was not sure of (brain/commands.ts), offered by clarify as "Did you mean…?". */
+  maybeCommand?: string;
   userId: string;
   now: Date;
   sent: OutboundMessage[];
@@ -1443,6 +1449,10 @@ function noteTopicAsked(c: Ctx, topic: ConversationTopic): void {
 async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Promise<void> {
   const { deps, state } = c;
   let rr: Rules = first;
+  // Owner phone test, 17 Nov 2026 (brain/commands.ts, safety rule 6): the classifier's rewrite is used only when a fixed handler took it
+  // before this point or the rules are now sure of it. Otherwise nothing is said here and the person's own text is answered as before.
+  if (c.rewritten && (first.confidence < RULES_SURE || first.intent.type === 'unknown' || first.notSpend || first.unsure || first.intent.type === 'answer'
+    || first.intent.type === 'confirm' || first.intent.type === 'decline' || first.intent.type === 'smalltalk')) { c.commandMiss = true; return; }
 
   // The text has an amount that is not a spend (a bill, money in, a plan...): never logged, never sent to a model to guess at; one line says why.
   // Conversation memory: "It costs £1000" answering Stash's "What's the plan cost-wise?" about the person's own question is the price
@@ -1554,7 +1564,15 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
     if (deps.llm && normaliseText(raw) && !rulesHaveTheAnswer(first) && !hasBankDetails(raw)) {
       // A text with an amount in it is most likely a spend log: the model gets the last message only (prompt.ts THREAD_TURNS).
       const ctx = buildChatContext(state, snap, [], amountOf(raw) !== null ? 'log' : 'classify');
+      // Owner phone test, 17 Nov 2026: the names of their banks and accounts (no figure), so "my Chase" can be read; never in private mode.
+      if (!ctx.ai?.privateMode) ctx.ai = { ...(ctx.ai ?? {}), accountNames: accountNamesOf(state) };
       const result = await deps.llm.classify(userTextForModel(raw, ctx), ctx);
+      // Owner phone test, 17 Nov 2026 (brain/commands.ts): "they meant this" from Stash's own catalogue, run through the rules once.
+      if (result?.command && !c.rewritten) {
+        const sentence = checkCommand(result.command, raw, state);
+        if (sentence && result.confidence >= COMMAND_SURE && (await runCommand(c, sentence))) return;
+        if (sentence && result.confidence >= COMMAND_MAYBE) c.maybeCommand = sentence;
+      }
       let verified = result ? verifyLlm(result, raw, snap.today, latestAsked(state, c.now, FREE_TEXT_ANSWER_MS)) : null;
       // Hardening round 3: a text handled as itself (parked) is never a model's answer to the set-up question set aside.
       if (verified && c.parked && (verified.intent.type === 'answer' || verified.intent.type === 'confirm' || verified.intent.type === 'decline')) verified = null;
@@ -1573,7 +1591,12 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
     if (await openTurn(c, raw, snap)) return;
     // No model and the rules found nothing worth offering: say what Stash can do (with an example), not a menu of guesses. A text
     // holding bank details was not read by a model either (above), so it gets the same line.
-    if ((!deps.llm || hasBankDetails(raw)) && !rr.specific) return say(c, 'reply', copy.notSure());
+    // Owner phone test, 17 Nov 2026: with no model, words that point at something Stash can show ("does anyone owe me", "my accounts
+    // thing") get those as a "Did you mean…?" (commands.ts suggestFor); still never the weak guesses.
+    if ((!deps.llm || hasBankDetails(raw)) && !rr.specific) {
+      if (!hasBankDetails(raw) && suggestFor(raw, state, 2, { strongOnly: !QUESTIONISH.test(raw) }).length > 0) return clarify(c, raw, { intent: { type: 'unknown' }, confidence: 0, source: 'rules' });
+      return say(c, 'reply', copy.notSure());
+    }
     return clarify(c, raw, rr);
   }
   // Conversation memory: "yeah", "no", "why?" straight after Stash asked back about their question answer THAT question: the model
@@ -1591,10 +1614,34 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
   const strayAnswer = rr.intent.type === 'answer' && !openQuestion(c.state, c.now) && !latestAsked(c.state, c.now, FREE_TEXT_ANSWER_MS);
   if (!acts && QUESTIONISH.test(raw) && (first.confidence < RULES_SURE || strayAnswer || (rr.intent.type === 'set_goal' && rr.intent.target === undefined)) && await openTurn(c, raw, snap)) return;
   // OPEN_CHAT_ENABLED: a status question that asked something the fixed line cannot answer ("food last month", "when do I get paid").
-  if (OPEN_STATUS.has(rr.intent.type) && needsOpenAnswer(raw) && await openAnswer(c, raw, snap)) return;
+  if (!c.rewritten && OPEN_STATUS.has(rr.intent.type) && needsOpenAnswer(raw) && await openAnswer(c, raw, snap)) return;
   // Hardening A4 (LLM-10): a spend or goal top-up that only the model read is asked about first; the rules' own reads act as before.
   if ((rr.source === 'llm' || c.rewritten) && (rr.intent.type === 'log_spend' || rr.intent.type === 'goal_add_money') && (await askBeforeSaving(c, raw, rr.intent))) return;
   return execute(c, rr.intent, raw, snap);
+}
+
+/** A command the classifier gave at this confidence or more is run; from COMMAND_MAYBE it is only offered ("Did you mean…?"). */
+const COMMAND_SURE = 0.75;
+const COMMAND_MAYBE = 0.5;
+
+/**
+ * Owner phone test, 17 Nov 2026 (brain/commands.ts): runs the classifier's catalogue sentence as if they had typed it, once, with no
+ * model (c.rewritten: dispatch never classifies or asks a model for it, and a change it would make is asked about first). True when a
+ * fixed handler answered it; false (nothing said) when the rules did not understand it either, and the original text goes on as before.
+ */
+async function runCommand(c: Ctx, sentence: string): Promise<boolean> {
+  const sentBefore = c.sent.length;
+  c.rewritten = true;
+  c.commandMiss = undefined;
+  try {
+    const banks = await banksTurn(c.state, sentence, { deps: c.deps, now: c.now });
+    if (banks) { if (banks.kind !== 'link') c.locked = 'bank_list'; await say(c, banks.kind, banks.reply); return true; }
+    await route(c, sentence);
+    return !c.commandMiss && c.sent.length > sentBefore;
+  } finally {
+    c.rewritten = undefined;
+    c.commandMiss = undefined;
+  }
 }
 
 /**
@@ -1812,26 +1859,61 @@ const NEITHER_RE = /^(?:neither|neither of (?:them|those|these)|none|none of (?:
 
 const DEFAULT_OPTIONS: Intent[] = [{ type: 'spend_today' }, { type: 'week_status' }, { type: 'upcoming_bills' }];
 
-/** Not sure: offer the two most likely meanings and never act on a guess. */
+/**
+ * Not sure: offer the most likely meanings and never act on a guess. Owner phone test, 17 Nov 2026: a catalogue sentence the classifier
+ * was not sure of comes first, and when the rules guessed nothing the person's own words may still point at things Stash can show
+ * (commands.ts suggestFor). At most 3 numbered choices, then "Neither"; nothing pointing anywhere is the plain "not sure" line.
+ */
 async function clarify(c: Ctx, raw: string, rr: Rules): Promise<void> {
   const seen = new Set<string>();
   const options: Intent[] = [];
+  const commands: string[] = [];
   const hasGoal = c.state.goals.some((g) => g.status === 'active' || g.status === 'paused');
-  for (const intent of [rr.intent, ...(rr.alternatives ?? []), ...DEFAULT_OPTIONS]) {
+  const offerCommand = (s: string) => {
+    if (seen.has(`cmd:${s}`) || options.length >= 3) return;
+    seen.add(`cmd:${s}`);
+    // (A sentence that is the same as an intent offered already is not offered twice.)
+    const same = parseRules(s, { today: refresh(c.state, c.now).today });
+    if (same.confidence >= RULES_SURE && seen.has(intentKey(same.intent))) return;
+    if (same.confidence >= RULES_SURE) seen.add(intentKey(same.intent));
+    options.push({ type: 'unknown' });
+    commands.push(s);
+  };
+  if (c.maybeCommand) offerCommand(c.maybeCommand);
+  const own = guessed(rr);
+  for (const intent of own ? [rr.intent, ...(rr.alternatives ?? []), ...DEFAULT_OPTIONS] : []) {
     if (intent.type === 'unknown' || intent.type === 'answer' || intent.type === 'confirm' || intent.type === 'decline') continue;
     if (intent.type === 'goal_add_money' && !hasGoal) continue;
     const key = intentKey(intent);
     if (seen.has(key)) continue;
     seen.add(key);
     options.push(intent);
-    if (options.length === 2) break;
+    commands.push('');
+    if (options.length >= (c.maybeCommand ? 3 : 2)) break;
   }
+  if (!own) for (const s of suggestFor(raw, c.state, 2, { strongOnly: !QUESTIONISH.test(raw) })) offerCommand(s);
   // Hardening C10 (UX-10): when nothing in the text pointed anywhere (gibberish), the two stock guesses are a menu of unrelated
   // things: one kind line with an example instead.
-  if (!guessed(rr)) return say(c, 'reply', copy.notSure());
-  c.state.flow = { type: 'clarify', originalText: raw, options, attempts: 0, at: nowIso(c) };
-  await say(c, 'reply', copy.didYouMean({ options: options.map((o, idx) => ({ key: String(idx + 1), label: intentLabel(o) })) }));
+  if (options.length === 0) return say(c, 'reply', copy.notSure());
+  c.state.flow = { type: 'clarify', originalText: raw, options, attempts: 0, at: nowIso(c), ...(commands.some(Boolean) ? { commands } : {}) };
+  await say(c, 'reply', copy.didYouMean({ options: options.map((o, idx) => ({ key: String(idx + 1), label: commands[idx] ? commandLabel(commands[idx]) : intentLabel(o) })) }));
 }
+
+/**
+ * Owner phone test, 17 Nov 2026: what is said when Stash did not understand a question and no model answered it. Never "Good question.
+ * Here's what I know: <this week>" (it read as a non-answer): a "Did you mean…?" when the words point somewhere, else the plain line.
+ */
+async function notUnderstood(c: Ctx, raw: string, snap: Snapshot): Promise<void> {
+  const none: Rules = { intent: { type: 'unknown' }, confidence: 0, source: 'rules' };
+  // Words that point at something Stash can show ("anyone owe me", "my accounts thing"): "Did you mean…?".
+  if (c.maybeCommand || suggestFor(raw, c.state, 2, { strongOnly: true }).length > 0) return clarify(c, raw, none);
+  // About spending and the week ("is it normal to want a takeaway tonight?"): the week as it stands, saying it is not an exact answer.
+  if (moneyish(raw) || WEEKISH.test(normaliseText(raw))) return say(c, 'reply', copy.weekForQuestion({ day: snap.day, plan: snap.plan }));
+  return say(c, 'reply', copy.notSure());
+}
+
+/** A question about spending in general: the week's figures are the closest true answer Stash has. */
+const WEEKISH = /\b(?:afford|takeaways?|treat|night out|going out|tonight|tomorrow|weekend|buy|buying|get|getting|normal|enough|much)\b/;
 
 /** Hardening C10 (UX-14): the "I'm paused" line goes when it was never sent in this pause, or last went over a day ago. */
 export const PAUSED_NOTICE_EVERY_MS = 24 * 60 * 60 * 1000;
@@ -1905,14 +1987,18 @@ async function handleTopic(c: Ctx, raw: string, topic: Topic, snap: Snapshot): P
   // Guardrails B3: a screened text that is no question the rules know gets the plain "not sure" line, like any other screened text,
   // not "Good question. Here's what I know: ..." (seen on the live phone test for a role-play that ended in a question).
   if (c.screened) return say(c, 'reply', copy.notSure());
-  // With open chat on, a refused facts answer gets the plain template, never a second model answer without the facts.
-  if (openChatOn() && c.deps.llm) return say(c, 'reply', copy.fallbackKnown({ day: snap.day, plan: snap.plan }));
-  return llmOrTemplate(c, raw, snap, [], copy.fallbackKnown({ day: snap.day, plan: snap.plan }), 'open');
+  // Owner phone test, 17 Nov 2026: "Good question. Here's what I know: <this week>" was the reply to "What goals do I have currently"
+  // and read as a non-answer. A refused or missing answer now gets a "Did you mean…?" from their words, or the plain "not sure" line.
+  // With open chat on, a refused facts answer never gets a second model answer without the facts.
+  if (openChatOn() && c.deps.llm) return notUnderstood(c, raw, snap);
+  return llmOrTemplate(c, raw, snap, [], '', 'open', (text) => text, () => notUnderstood(c, raw, snap));
 }
 
 /** Ask the LLM (guarded). A missing, failed or rejected reply falls back to the deterministic template. */
 async function llmOrTemplate(
   c: Ctx, raw: string, snap: Snapshot, extra: string[], template: string, topic: 'afford' | 'open', finish: (text: string) => string = (text) => text,
+  /** Owner phone test, 17 Nov 2026: said instead of the template when the model gave nothing usable (handleTopic's "Did you mean…?"). */
+  onMiss?: () => Promise<void>,
 ): Promise<void> {
   const { deps, state } = c;
   // PRIVACY (run 7 tester, defect 4): a text holding bank details gets the template, never a model reply; any other goes masked.
@@ -1930,6 +2016,7 @@ async function llmOrTemplate(
       else deps.log?.(`${at} ${c.userId} ${verdict.reason} :: ${reply}`);
     }
   }
+  if (onMiss) return onMiss();
   return say(c, 'reply', finish(template));
 }
 
@@ -1946,10 +2033,14 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
   switch (intent.type) {
     case 'spend_today': {
       const now = await currentSnapshot(c, snap);
+      // Owner phone test, 17 Nov 2026: a bare "how much have I got" stays today's amount (as before), and with balances on hand it
+      // says that is what it is, so it never reads as their bank balance.
+      const bare = /^(?:so |ok |and )?how much (?:money )?(?:have i got|do i have|i have|i got|have i)$/.test(normaliseText(raw).replace(/[?!.]+$/, '').trim());
+      const tail = bare && balanceOn() && balancesOf(state).rows.length > 0 ? `\n${copy.BUDGET_NOT_BALANCE}` : '';
       // Hardening C5 (MON-4, BALANCE_ENABLED=1): never more than the money in their current accounts, and said (a locked topic).
       const capped = capByBalance(state, now.day);
-      if (capped.cap !== undefined) return sayLocked(c, 'balance', 'reply', `${copy.spendToday({ day: capped.day })}\n${balanceCopy.balanceCapLine(capped.cap)}`);
-      return say(c, 'reply', copy.spendToday({ day: now.day }));
+      if (capped.cap !== undefined) return sayLocked(c, 'balance', 'reply', `${copy.spendToday({ day: capped.day })}\n${balanceCopy.balanceCapLine(capped.cap)}${tail}`);
+      return say(c, 'reply', `${copy.spendToday({ day: now.day })}${tail}`);
     }
     case 'week_status': {
       const now = await currentSnapshot(c, snap);
@@ -2308,6 +2399,11 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
         return false;
       }
       if (n >= 1 && n <= flow.options.length) {
+        const command = flow.commands?.[n - 1];
+        if (command) {
+          if (!(await runCommand(c, command))) await say(c, 'reply', copy.notSure());
+          return true;
+        }
         await execute(c, flow.options[n - 1], flow.originalText, snap);
         return true;
       }
@@ -2710,6 +2806,17 @@ async function goalCancelTurn(c: Ctx, raw: string): Promise<boolean> {
   const ask = parseGoalCancel(raw, c.state.goals.filter((g) => g.status !== 'done').map((g) => g.name));
   if (!ask) return false;
   const { state } = c;
+  // Owner phone test, 17 Nov 2026: "cancel the first one" straight after Stash listed the goals is that goal, asked about first.
+  // Anything else ("cancel the first one" with no list just sent) is not read here.
+  if (ask.place !== undefined) {
+    const last = lastSent(state);
+    if (!last || !recent(last.at, c.now) || !last.text.startsWith(copy.GOALS_LIST_HEAD)) return false;
+    const listed = state.goals.filter((g) => g.status !== 'pending_confirm').slice(0, 5);
+    const goal = ask.place === 'last' ? listed[listed.length - 1] : listed[ask.place - 1];
+    if (!goal || (goal.status !== 'active' && goal.status !== 'paused')) return false;
+    await askGoal(c, 'confirm', 'cancel', [goal]);
+    return true;
+  }
   const draft = state.flow?.type === 'goal' ? state.flow : undefined;
   const draftName = draft ? (draft.draft.name ?? draft.proposal?.name) : undefined;
   const open = state.goals.filter((g) => g.status === 'active' || g.status === 'paused' || g.status === 'pending_confirm');

@@ -223,8 +223,9 @@ describe('a screened text that is no question the rules know gets the plain "not
   });
 
   it('normal use is unchanged: the same kind of open question, not screened and with no model, still gets what Stash knows', async () => {
+    // (Owner phone test, 17 Nov 2026: the week as it stands, said plainly as not an exact answer; never "Good question. Here's what I know".)
     const out = await replyTo('is it normal to want a takeaway tonight?', null);
-    expect(out[0]).toMatch(/^Good question\. Here's what I know:/);
+    expect(out[0]).toMatch(/^I can't answer that exactly, but here's your week:/);
   });
 });
 

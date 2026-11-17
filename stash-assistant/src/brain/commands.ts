@@ -1,0 +1,223 @@
+// "What did they mean?" (owner phone test, 17 Nov 2026: "a plain bot that does not understand what is being said"). The classifier
+// knows 18 intents; most of what Stash can show has no intent (accounts, banks, cancelling a goal, spending by category, who owes
+// them, what Stash remembers). Instead of a new intent for each, the classifier may answer, for a text the rules did not understand,
+//     {"intent": {"type": "command", "say": "<one sentence from COMMANDS>"}}
+// and the router runs that sentence through the rules ONCE (router.ts runCommand), using it only when a fixed handler takes it. The
+// engine, never the model, supplies every figure: a command carries no figure of its own.
+//
+// SAFETY (each has a test, test/understandCommands.spec.ts):
+//  1. COMMANDS is an allow-list in code: a sentence that is not one of its shapes, word for word, is ignored (checkCommand).
+//  2. Nothing that moves money, pays, saves bank details, deletes data, stops the service, changes billing or answers a waiting yes/no
+//     is in it (those stay rules-only, exactly as before); FORBIDDEN is checked again on every sentence, belt and braces.
+//  3. The one change it holds (cancel a goal) goes through a yes/no first (router.ts goalCancelTurn, c.rewritten), and its {goal} must
+//     be one of the person's real goals, by its whole name.
+//  4. A text the prompt-attack screen flagged never reaches a model (router.ts handleInbound gives it no model), so never this step.
+//  5. A figure in a command must be one the person typed (none of the shapes takes one today; the check stays for any added later).
+//  6. One rewrite per message: the rewritten text is routed with no model at all (no second classify, no model answer), so it cannot loop.
+import type { Goal, UserState } from '../types';
+import { normaliseText } from './rules';
+import { banksOf, bankLabel } from '../bank/banks';
+import { CATEGORY_WORDS, planOn } from './planTurn';
+import { openChatOn } from './openChat';
+import { splitOn } from './splitTurn';
+import { balanceOn } from '../features';
+import { multiBankOn } from '../bank/banks';
+import { safeAccountName } from '../copy/balance';
+
+import { COMMANDS } from './commandList';
+export { COMMANDS, COMMANDS_FOR_PROMPT } from './commandList';
+
+/** What a command may never be, whatever the catalogue says (safety rule 2). The goal cancel shape is the one change allowed. */
+const FORBIDDEN = /\b(?:send|pay|paid|transfer|move|withdraw|sort code|account number|iban|remove|disconnect|unlink|delete|forget|erase|stop|pause|resume|start|unsubscribe|billing|subscription|subscribe|refund|trial|yes|no|confirm|decline|reply|link)\b/;
+
+const PERIODS = ['today', 'yesterday', 'this week', 'last week', 'this month', 'last month', 'ever'] as const;
+
+/** Lower case, one space, no end punctuation, "what's" for "whats". The form both the shape and the model's sentence are compared in. */
+function tidy(s: string): string {
+  return normaliseText(String(s ?? '')).replace(/[?!.]+$/, '').replace(/\bwhats\b/g, "what's").replace(/\s+/g, ' ').trim();
+}
+
+/** A literal piece of a shape in the tidy form, keeping its edge spaces ("how much is in my " stays with its space). */
+const literal = (p: string): string => {
+  const lead = /^\s/.test(p) ? ' ' : '';
+  const trail = /\s$/.test(p) ? ' ' : '';
+  const core = tidy(p);
+  return core ? `${lead}${core}${trail}` : p.replace(/\s+/g, ' ');
+};
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const SLOT_ONE = /^\{(?:goal|account|category|period)\}$/;
+type Slot = 'goal' | 'account' | 'category' | 'period';
+
+/** Each shape as a whole-sentence pattern, with its slots in order. */
+const COMPILED = COMMANDS.map((c) => {
+  const slots: Slot[] = [];
+  const parts = c.shape.split(/(\{(?:goal|account|category|period)\})/);
+  const source = parts.map((p) => {
+    const m = /^\{(goal|account|category|period)\}$/.exec(p);
+    if (m) { slots.push(m[1] as Slot); return '(.{1,40}?)'; }
+    return escapeRe(literal(p));
+  }).join('');
+  return { command: c, slots, re: new RegExp(`^${source}$`) };
+});
+
+/** The names the classifier may use for {account}: each bank's name and each account's own name, never a figure or a number. */
+export function accountNamesOf(state: UserState): string[] {
+  const names = new Set<string>();
+  for (const rec of banksOf(state)) {
+    const label = bankLabel(state, rec);
+    if (label !== 'your bank') names.add(label);
+    for (const a of rec.accounts) names.add(safeAccountName(a.name || '').replace(/…\d{4}/g, '').trim());
+  }
+  return [...names].filter((n) => n && !/\d/.test(n)).slice(0, 12);
+}
+
+const KIND_ACCOUNT = /^(?:savings?|saver|current account|current|checking|credit card|card|isa)$/;
+
+function slotFits(slot: Slot, value: string, state: UserState, goals: readonly Goal[]): string | null {
+  const v = value.trim();
+  if (!v || /\d/.test(v)) return null;
+  switch (slot) {
+    case 'goal': {
+      // Safety rule 3: one of their real goals, by its whole name (any case). The sentence is then rebuilt with the goal's own name.
+      const g = goals.find((x) => tidy(x.name) === v);
+      return g ? g.name : null;
+    }
+    case 'account': {
+      if (KIND_ACCOUNT.test(v)) return v;
+      return accountNamesOf(state).some((n) => tidy(n) === v || tidy(n).split(' ').includes(v)) ? v : null;
+    }
+    case 'category':
+      return CATEGORY_WORDS.some(([w]) => w === v) ? v : null;
+    case 'period':
+      return (PERIODS as readonly string[]).includes(v) ? v : null;
+  }
+}
+
+/** The goals named (whole name, any case) in the last few messages of the thread, the text being read left out. */
+function goalsInThread(state: UserState, goals: readonly Goal[]): Goal[] {
+  const inbox = state.inbox ?? [];
+  const texts = [...inbox.slice(-3, -1), ...(state.outbox ?? []).slice(-2)].map((m) => tidy(String(m.text ?? '')));
+  return goals.filter((g) => texts.some((t) => new RegExp(`(?:^|\\s)${escapeRe(tidy(g.name))}(?:\\s|$)`).test(t)));
+}
+
+/** What an unfilled slot becomes: a value, a whole sentence instead, or null (not used). */
+function unfilled(slot: Slot, state: UserState, goals: readonly Goal[]): { value?: string; whole?: string } | null {
+  switch (slot) {
+    case 'goal': {
+      const named = goalsInThread(state, goals);
+      // (Both "Italy holiday" and "Holiday" match a text saying "Italy holiday": a name inside another name found is not counted.)
+      const said = named.filter((g) => !named.some((o) => o !== g && tidy(o.name).includes(tidy(g.name))));
+      return said.length === 1 ? { value: said[0].name } : { whole: 'cancel my goal' };
+    }
+    case 'account': return { whole: 'show my accounts' };
+    case 'period': return { value: 'this week' };
+    case 'category': return null;
+  }
+}
+
+/**
+ * A shape whose fixed handler is switched off would be read by a different rule (with CATEGORY_PLAN_ENABLED unset, "how much have I
+ * spent on food" is the week's status): it is not used, and the text is answered as it was before. The spend list knows four periods.
+ */
+function usable(shape: string, values: string[]): boolean {
+  if (shape === 'who owes me') return splitOn();
+  if (shape.includes('{category}')) return planOn();
+  if (shape.startsWith('list everything')) return openChatOn() && ['today', 'yesterday', 'this week', 'last week'].includes(values[0]);
+  if (shape.includes('{account}') || shape === 'show my accounts' || shape === 'what do I owe on my credit card') return balanceOn() || (multiBankOn() && shape === 'show my accounts');
+  if (shape === 'show my banks' || shape === 'add a bank') return multiBankOn();
+  return true;
+}
+
+/**
+ * The model's sentence checked against the catalogue: the tidied sentence when it is exactly one of the shapes with every slot one of
+ * the person's own (goal, account) or one of the fixed lists (category, period), and nothing forbidden; null otherwise (ignored).
+ * `typed` is the person's own text (safety rule 5: any figure in the sentence must be in it).
+ */
+export function checkCommand(said: unknown, typed: string, state: UserState): string | null {
+  if (typeof said !== 'string' || said.length === 0 || said.length > 120) return null;
+  const t = tidy(said);
+  const digits = t.match(/\d+(?:\.\d+)?/g) ?? [];
+  if (digits.some((d) => !normaliseText(typed).includes(d))) return null;
+  const goals = state.goals.filter((g) => g.status === 'active' || g.status === 'paused');
+  for (const { command, slots, re } of COMPILED) {
+    const m = re.exec(t);
+    if (!m) continue;
+    const values: string[] = [];
+    for (let i = 0; i < slots.length; i++) {
+      // A slot the model left as it was ("cancel my {goal} goal"): the one goal the last few messages named, else the shape without it
+      // ("cancel my goal" asks which, by number; "how much is in my {account}" is every account; a period is this week).
+      if (m[i + 1].trim() === slots[i]) {
+        const filled = unfilled(slots[i], state, goals);
+        if (filled === null) return null;
+        if (filled.whole) return filled.whole === 'cancel my goal' ? filled.whole : checkCommand(filled.whole, typed, state);
+        values.push(filled.value!);
+        continue;
+      }
+      const fit = slotFits(slots[i], m[i + 1], state, goals);
+      if (fit === null) return null;
+      values.push(fit);
+    }
+    let k = 0;
+    const sentence = command.shape.split(/(\{(?:goal|account|category|period)\})/).map((p) => (SLOT_ONE.test(p) ? values[k++] : literal(p))).join('');
+    if (!usable(command.shape, values)) return null;
+    // Safety rule 2, again: only the goal cancel shape may hold a change word, and only with a real goal in it.
+    const check = slots.includes('goal') ? sentence.replace(/^cancel my .+ goal$/, 'goal') : sentence;
+    if (FORBIDDEN.test(check)) return null;
+    return sentence;
+  }
+  return null;
+}
+
+/** The plain words a "Did you mean…?" menu shows for a catalogue sentence (already checked by checkCommand). */
+export function commandLabel(sentence: string): string {
+  const t = tidy(sentence);
+  const m = (re: RegExp): RegExpExecArray | null => re.exec(t);
+  let x: RegExpExecArray | null;
+  if (t === 'show my goals') return 'See your goals';
+  if (t === 'show my accounts') return 'See your accounts and balances';
+  if ((x = m(/^how much is in my (.+)$/))) return `See what's in your ${x[1]}`;
+  if (t === 'what do i owe on my credit card') return 'See what you owe on your card';
+  if (t === 'show my banks') return 'See your linked banks';
+  if (t === 'add a bank') return 'Link another bank';
+  if ((x = /^cancel my (.+) goal$/i.exec(sentence.trim()))) return `Cancel your ${x[1]} goal`;
+  if ((x = m(/^how much have i spent on (.+)$/))) return `What you've spent on ${x[1]}`;
+  if ((x = m(/^what was my biggest spend (.+)$/))) return `Your biggest spend ${x[1]}`;
+  if ((x = m(/^list everything i spent (.+)$/))) return `Everything you spent ${x[1]}`;
+  if (t === "what's coming out this week") return "What's coming out this week";
+  if (t === 'what can i spend today') return 'What you can spend today';
+  if (t === 'how am i doing this week') return 'How your week is going';
+  if (t === 'how did you work that out') return 'How I worked your week out';
+  if (t === 'who owes me') return 'Who owes you';
+  if (t === 'what do you remember about me') return 'What I remember about you';
+  if (t === 'help') return 'What I can do';
+  return sentence;
+}
+
+/**
+ * Owner phone test, 17 Nov 2026 (no more "Good question. Here's what I know: <this week>"): catalogue sentences that the person's own
+ * words point at, most likely first, for a "Did you mean…?" when nothing else understood the text. Only sentences checkCommand would
+ * pass (so only those whose fixed handler is on). At most `max`.
+ */
+export function suggestFor(raw: string, state: UserState, max = 3, o: { strongOnly?: boolean } = {}): string[] {
+  const t = normaliseText(String(raw ?? ''));
+  const out: string[] = [];
+  // (strongOnly: only a thing the words NAME, goals, accounts, banks, who owes, a card, a kind of spending, bills, memory; never the
+  // week, today or help, which almost any money sentence could be read as: "I worked 20 hours last week" is not "how is my week".)
+  const WEAK = new Set(['how am i doing this week', 'what can i spend today', 'help', 'what was my biggest spend this month']);
+  const add = (s: string) => { const ok = checkCommand(s, s, state); if (ok && !out.includes(ok) && !(o.strongOnly && WEAK.has(ok))) out.push(ok); };
+  const category = CATEGORY_WORDS.find(([w]) => new RegExp(`\\b${w}\\b`).test(t))?.[0];
+  if (/\b(?:goals?|saving for|save up|savings? goals?|pots?)\b/.test(t)) add('show my goals');
+  if (/\b(?:accounts?|balances?|saver|isa|current account|in the bank|my money)\b/.test(t)) add('show my accounts');
+  if (/\b(?:banks?|linked|connected)\b/.test(t)) add(/\b(?:add|link|connect|another|new)\b/.test(t) ? 'add a bank' : 'show my banks');
+  if (/\b(?:owes?|owed|owing|paid me back|pay me back|splits?)\b/.test(t)) add('who owes me');
+  if (/\b(?:credit card|card)\b/.test(t)) add('what do I owe on my credit card');
+  if (category && /\b(?:spen[dt]|spending|cost|much)\b/.test(t)) add(`how much have I spent on ${category}`);
+  if (/\b(?:bills?|due|direct debits?|standing orders?|coming out|subscriptions?|rent)\b/.test(t)) add("what's coming out this week");
+  if (/\b(?:biggest|largest|most expensive)\b/.test(t)) add('what was my biggest spend this month');
+  if (/\b(?:today|tonight|right now|rn)\b/.test(t) && /\b(?:spend|afford|left|have|got)\b/.test(t)) add('what can I spend today');
+  if (/\b(?:week|doing|track|spent|spending|budget|left)\b/.test(t)) add('how am I doing this week');
+  if (/\b(?:remember|know about me|told you)\b/.test(t)) add('what do you remember about me');
+  if (/\b(?:help|what can you|what else|how does this work|options)\b/.test(t)) add('help');
+  return out.slice(0, max);
+}
