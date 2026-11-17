@@ -423,6 +423,24 @@ describe('run 10 follow-up: words first, the photo a few seconds later (live iMe
     expect(w.s().inbox.slice(-1).map((m) => m.text)).toEqual(['split this with Jay']);
   });
 
+  it('hardening round 3 (rig T5 EDGE-10): a set-up question left asked does not stop the hold: ONE reply, the new photo split', async () => {
+    flags();
+    const w = await world();
+    const st = w.s();
+    st.questions[0].status = 'asked';
+    st.questions[0].askedAt = w.clock.now().toISOString();
+    w.store.put(st);
+    await w.text('spent £4 on coffee');
+    const before = w.replies().length;
+    const held = w.text('split this with Jay');
+    await settle();
+    expect(w.replies()).toHaveLength(before);
+    w.timers.advance(3000);
+    await w.photo();
+    await held;
+    expect(w.replies().slice(before)).toEqual([CAPTION_SPLIT]);
+  });
+
   it('the same with a photo that reads as neither a receipt nor a bank screen: ONE reply (the photo line, then the split question; "this" is the photo, not the coffee, live check 16 Nov)', async () => {
     flags();
     const w = await world(OTHER);

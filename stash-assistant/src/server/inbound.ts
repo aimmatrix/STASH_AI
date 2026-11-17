@@ -271,7 +271,9 @@ function wordsJoinPhoto(state: NonNullable<ReturnType<Store['get']>>, text: stri
   // £60 jacket", "is £40 a lot for this") is its own turn after the photo, never swallowed by the photo's reply.
   const rr = parseRules(text, { today });
   if (rr.notSpend || /\?\s*$/.test(text.trim()) || /\bafford\b/i.test(text) || rr.intent.type !== 'log_spend') return false;
-  if (state.flow || state.splitAsk || state.questions.some((q) => q.status === 'asked')) return false;
+  // (Hardening round 3, rig T5 EDGE-10: a set-up question left asked can never take a split text (brain/setupAnswer.ts), so it no longer
+  // stops the hold; only the questions that read texts themselves do: a basket's "What did you get?" and a split's "Has Jay paid?".)
+  if (state.flow || state.splitAsk || state.questions.some((q) => q.status === 'asked' && (q.kind === 'basket' || q.kind === 'split_paid'))) return false;
   if (state.topic && state.topic.asked && topicLive(state.topic, now)) return false;
   return true;
 }
@@ -346,7 +348,9 @@ function holdableSplitText(state: NonNullable<ReturnType<Store['get']>>, i: Inbo
   const s = parseSplitWords(text);
   if (s?.kind !== 'new' || s.ref !== 'that' || s.totalMinor !== undefined) return false;
   // Something it could be the answer to: never held (it is read now, as without the wait).
-  if (state.flow || state.splitAsk || state.questions.some((q) => q.status === 'asked')) return false;
+  // (Hardening round 3, rig T5 EDGE-10: a set-up question left asked can never take a split text (brain/setupAnswer.ts), so it no longer
+  // stops the hold; only the questions that read texts themselves do: a basket's "What did you get?" and a split's "Has Jay paid?".)
+  if (state.flow || state.splitAsk || state.questions.some((q) => q.status === 'asked' && (q.kind === 'basket' || q.kind === 'split_paid'))) return false;
   return !hasHeld(state) && photosRead(state, '', now);
 }
 
