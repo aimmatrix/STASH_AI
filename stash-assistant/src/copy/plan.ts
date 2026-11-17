@@ -78,6 +78,18 @@ export function categoryStatus(i: { category: PlanCategory; asked?: string; spen
   return `${lead}: ${of}, ${money(i.spent - i.limit)} over. No stress.${spareLine}`;
 }
 
+/**
+ * Hardening round 4 (rig R3-T3 PLAN-3): "how's food" with no budget by category. This week so far; then, when there was any, the same
+ * days last week.
+ */
+export function categoryWeekNoPlan(i: { category: PlanCategory; spent: Pence; lastWeek?: Pence }): string {
+  const lead = `${money(i.spent)} on ${i.category.toLowerCase()} so far this week.`;
+  if (i.lastWeek === undefined) return lead;
+  const diff = i.spent - i.lastWeek;
+  const vs = diff === 0 ? `The same as these days last week.` : `That's ${money(Math.abs(diff))} ${diff > 0 ? 'more' : 'less'} than these days last week (${money(i.lastWeek)}).`;
+  return `${lead}\n${vs}`;
+}
+
 /** Undo of a saved plan. */
 export function undonePlan(restored: boolean): string {
   return restored ? 'Put your earlier budget by category back.' : 'Removed your budget by category.';

@@ -192,15 +192,14 @@ describe('167: runway has its own switch; 168: every answer names the full date'
 // ---- 175: the one offer ----------------------------------------------------------------------------------------------------------
 
 describe('175: with no plan saved, "how\'s food" is answered as before plus one offer, asked once', () => {
-  it('the answer is the same as before, with the offer as its last line; the flow and the ledger record it', async () => {
-    const off = await world({ plan: false });
-    const before = (await off.say("how's food")).map((m) => m.text);
-    expect(before).toHaveLength(1);
+  // Hardening round 4 (rig R3-T3 PLAN-3) changed the answer itself: with no plan it is this week's food from the records, not the
+  // week's status line; the offer still rides it as its last line.
+  it('the answer is this week\'s food, with the offer as its last line; the flow and the ledger record it', async () => {
     const w = await world();
     const out = await w.say("how's food");
     clean(out);
     expect(out).toHaveLength(1);
-    expect(out[0].text).toBe(`${before[0]}\n\n${planCopy.planOffer()}`);
+    expect(out[0].text).toMatch(new RegExp(`^£[\\d,.]+ on food so far this week\\.[\\s\\S]*\\n\\n${planCopy.planOffer().replace(/[?]/g, '\\?')}$`));
     expect(out[0].text.endsWith('Want a budget built from your spending?')).toBe(true);
     expect(out[0].kind).toBe('question');
     expect(w.s().flow?.type).toBe('plan_offer');

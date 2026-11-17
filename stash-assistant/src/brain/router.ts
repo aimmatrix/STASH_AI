@@ -1070,13 +1070,15 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // 4b. Task 12.2 (CATEGORY_PLAN_ENABLED=1 only): "build my budget from my spending" (read back, "Use this?"), "how's food" (against the
   //     saved target). Unset, planTurn returns false before reading anything.
   { const noBudget = budgetRemoveReply(state, raw); if (noBudget) return say(c, 'reply', noBudget); } // hardening round 3 (rig T3 BANK-4)
+  // (Hardening round 4, rig R3-T3 PLAN-3: worked out before planTurn, which now answers "how's food" with no plan itself, so the
+  // offer still rides that answer.)
+  if (planOfferDue(state, raw, snap, c.now)) c.planOffer = true;
   if (await planTurn(state, raw, { snap, now: c.now, say: (kind, text) => say(c, kind, text) })) return;
   // 4c. Task 12.3 (CATEGORY_PLAN_ENABLED=1 and a plan saved only): "any suggestions" gets the engine's suggestion or one line saying
   //     there is nothing to change. Otherwise planSuggestTurn returns false before anything is said and the text is routed as before.
   if (await planSuggestTurn(state, raw, { snap, now: c.now, say: (kind, text) => say(c, kind, text) })) return;
-  // 4d. Run 8, question 175 (CATEGORY_PLAN_ENABLED=1 only): "how's food" with no plan in use is routed exactly as before, and its answer
-  //     may carry the one offer to build a plan (asked once, through the ask-once ledger). Unset, planOfferDue is false.
-  if (planOfferDue(state, raw, snap, c.now)) c.planOffer = true;
+  // 4d. Run 8, question 175 (CATEGORY_PLAN_ENABLED=1 only): "how's food" with no plan in use may carry the one offer to build a plan
+  //     (asked once, through the ask-once ledger; worked out just before planTurn above). Unset, planOfferDue is false.
 
   // 5 to 8.
   // Hardening A7 (LLM-7), always on: "should i pay off my overdraft or build savings first?", "is gold a good buy right now": a money

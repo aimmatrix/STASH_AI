@@ -134,11 +134,17 @@ describe('the flag', () => {
     const on = await world();
     const outOn: string[][] = [];
     for (const t of texts) outOn.push((await on.say(t)).map((m) => m.text));
-    // Run 8, question 175 (changes a default under the flag): the first category sentence ("what's left for going out") is answered
-    // exactly as before, plus the one offer as its last line. Asked once: every later reply is byte-identical.
-    const expected = outOff.map((x) => [...x]);
-    expected[0][0] = `${outOff[0][0]}\n\n${planCopy.planOffer()}`;
-    expect(outOn).toEqual(expected);
+    // Run 8, question 175 (changes a default under the flag): the first category sentence ("what's left for going out") carries the one
+    // offer as its last line. Hardening round 4 (rig R3-T3 PLAN-3) changed the rest of this: a category sentence with no plan is
+    // answered for this week from the records ("£24 on food so far this week."), never the model's month. Every other reply is
+    // byte-identical.
+    const category = [0, 6, 7, 9];
+    for (const [i, out] of outOn.entries()) {
+      if (!category.includes(i)) { expect(out, texts[i]).toEqual(outOff[i]); continue; }
+      expect(out, texts[i]).toHaveLength(1);
+      expect(out[0], texts[i]).toMatch(/^£[\d,.]+ on (?:entertainment|food|transport) so far this week\./);
+      expect(out[0].endsWith(planCopy.planOffer()), texts[i]).toBe(i === 0);
+    }
     expect(on.s().txns).toEqual(off.s().txns);
   });
 });
