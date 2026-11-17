@@ -76,6 +76,7 @@ import { trustTurn } from './trustTurn';
 import { parseGoalCancel } from './goalCancel';
 import { standsAlone, type OpenItem } from './standsAlone';
 import * as interruptCopy from '../copy/interrupt';
+import * as notSpendCopy from '../copy/notSpend';
 import * as goalCancelCopy from '../copy/goalCancel';
 import { dataViewOn } from '../lock/export';
 import { noteScamLine, scamLineFor } from './scamGuard';
@@ -104,7 +105,7 @@ import { receiptShopShown } from '../receipts/receipt';
 import { ownWordsTurn } from './ownWordsTurn';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
-  amountOf, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, parseCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf, isAdviceAsk,
+  amountOf, someonePaid, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, parseCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf, isAdviceAsk,
   type Correction, type CorrectionKind, type Topic, type TxnCorrection,
   parseSplitReply,
 } from './rules';
@@ -1250,7 +1251,20 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
     const alone = parseRules(raw, { today: snap.today });
     if (!alone.notSpend && alone.intent.type === 'log_spend') { first = alone; rr = alone; }
   }
+  // Hardening C17 (rig T2 SPLIT-3): "split £60 dinner" (nobody named) is never a £60 spend: who with, or with splitting off the can't-split
+  // line. Nothing logged. A sentence naming people ("with Jay", "between us") is splitTurn's, or read as before with splitting off.
+  {
+    const t = normaliseText(raw);
+    const m = /^(?:please |can you |let'?s |lets |i want to |i wanna )?split (?:the |a |my |this |that )?(.*)$/.exec(t);
+    const amount = m ? amountOf(raw) : null;
+    if (m && amount !== null && !/\b(?:with|between|ways|each|shift|pea|banana)\b/.test(m[1])) {
+      const what = m[1].replace(/[£₦$€]?\s?\d[\d,]*(?:\.\d{1,2})?(?:p|k| quid| pounds?)?/g, ' ').replace(/\b(?:on|for|the|a|bill|with|between|and|me)\b.*$|\b(?:on|for|the|a|bill)\b/g, ' ').replace(/\s+/g, ' ').trim();
+      return say(c, 'reply', splitOn() ? notSpendCopy.splitWho(amount, what) : notSpendCopy.splitOff(amount, what));
+    }
+  // Hardening C17 (rig T2 SPLIT-5): "Jay paid 10" with no split or IOU for Jay: paid back, or bought something? Asked; nothing logged.
+  { const paid = someonePaid(raw); if (paid) return say(c, 'reply', notSpendCopy.whoPaid(paid.name, paid.amount)); }
   if (first.notSpend) return say(c, 'reply', copy.notASpend(first.notSpend.kind, { amount: first.notSpend.amount }));
+  }
 
   // A shopping request must never be interpreted as money already spent, even
   // when search is temporarily disabled or no search key has been configured.

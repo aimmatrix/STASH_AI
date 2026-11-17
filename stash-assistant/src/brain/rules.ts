@@ -419,6 +419,41 @@ function res(intent: Intent, confidence: number, alternatives?: Intent[], specif
 }
 
 /** An amount that is not a spend: unknown, so nothing acts on it, with the reason for the reply. */
+/** Hardening C15: a wish or a plan, said BEFORE the amount ("I want a new phone, around £600", "thinking of buying a bike for £300"). */
+const WISH = /\b(?:i want|i wanna|want a|want an|want to (?:buy|get)|i'?d like|i would like|thinking (?:of|about)|might (?:get|buy|grab)|may (?:get|buy)|planning (?:to|on)|plan to (?:buy|get)|considering|tempted to|hoping to (?:buy|get)|looking (?:at|to) (?:buy|get)|wish(?:ing)? i could)\b/;
+const PAST_SPEND = /\b(?:spent|bought|paid|ordered|grabbed|treated myself|got|had)\b/;
+/** Hardening C15: money the speaker sent to someone ("I sent Jay £20 for dinner", "transferred £20 to Jay", "gave Jay 20"). */
+const SENT_TO = /^(?:i |i've |ive |just |i just )?(?:sent|transferred|gave|lent|bank transferred|paypal(?:l?ed)?|venmo(?:ed)?)\b(?!.*\b(?:savings?|isa|pot|goal|account|my (?:other|own))\b)/;
+/** Hardening C17: "Jay paid 10": a person paying (back), never the speaker's spend. Only a capitalised one-word name, the whole text. */
+const SOMEONE_PAID = /^([A-Z][a-z'-]{1,20}) (?:paid|sent|gave|transferred|repaid)(?: me)?(?: back)? [£₦$€]?\d[\d,]*(?:\.\d{1,2})?(?:p| quid| pounds?)?$/;
+/** Hardening C17: "got £10 from Jay" as the whole text. */
+const GOT_FROM_PERSON = /^got [£₦$€]?\d[\d,]*(?:\.\d{1,2})?(?:p| quid| pounds?)? (?:back )?from [a-z][a-z'-]{1,20}$/;
+/** Day-to-day things that are bought, so "Uber paid £20" or "Lunch paid £12" is never a person. */
+const NOT_A_PERSON = /^(?:lunch|breakfast|dinner|tea|coffee|petrol|fuel|rent|uber|bolt|taxi|card|tesco|asda|aldi|lidl|amazon|netflix|spotify|it|that|this|he|she|they|we|mum|dad)$/i;
+
+/** Hardening C17: "Jay paid 10" (no "me" or "back"): the name and the amount, for the router's question. */
+export function someonePaid(raw: string): { name: string; amount: Pence } | null {
+  const m = SOMEONE_PAID.exec(String(raw ?? '').trim().replace(/[.!]+$/, ''));
+  if (!m || NOT_A_PERSON.test(m[1]) || /\b(?:me|back)\b/i.test(m[0])) return null;
+  const t = normaliseText(raw);
+  const amount = amountOf(t) ?? parseBareAmount(t.replace(/^.*\s/, ''));
+  return amount === null ? null : { name: m[1], amount };
+}
+
+/** Hardening C15 / C17: the not-spend reading of words alone (null: read as before; 'unsure': ask). `raw` keeps the capitals. */
+function notSpendWords(t: string, raw: string): NotSpendKind | 'unsure' | null {
+  // (Saving and goal words are the goal reader's: "I want to save £500 for Italy" starts a goal, below.)
+  if (/\b(?:save|saving|savings|goal|pot|fund|put aside|set aside|put away|stash away|need|needs)\b/.test(t)) return null;
+  const at = t.search(/[£₦$€]?\d/);
+  const wish = WISH.exec(t);
+  if (wish && at >= 0 && wish.index < at && !PAST_SPEND.test(t)) return 'plan';
+  if (SENT_TO.test(t)) return 'owed';
+  if (GOT_FROM_PERSON.test(t)) return 'money_in';
+  const paid = SOMEONE_PAID.exec(String(raw ?? '').trim().replace(/[.!]+$/, ''));
+  if (paid && !NOT_A_PERSON.test(paid[1])) return /\b(?:me|back)\b/.test(t) ? 'money_in' : 'unsure';
+  return null;
+}
+
 function notSpendRes(kind: NotSpendKind, amount?: Pence): Res {
   return { intent: { type: 'unknown' }, confidence: 0.3, source: 'rules', notSpend: { kind, ...(amount !== undefined ? { amount } : {}) } };
 }
@@ -1184,6 +1219,18 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
     || /\bhow (?:is|was|'?s) (?:that|it|this) (?:worked|calculated|figured|worked out)/.test(t)
     || /\bhow do you (?:know|work (?:it|that) out|calculate)/.test(t) || /^(?:explain|explain that|explain please|show (?:me )?(?:the )?(?:maths|math|working|workings))$/.test(t)) {
     return res({ type: 'explain' }, 0.92);
+  }
+
+  // Hardening C15 / C17 (rig T1 GOAL-10, SPEND-16; T2 SPLIT-5): wanting, sending to someone and being paid back are never a spend.
+  {
+    // "Jay paid me back 10" (a bare figure, which amountOf leaves alone): money in, whatever the figure's form.
+    const paid = SOMEONE_PAID.exec(String(raw ?? '').trim().replace(/[.!]+$/, ''));
+    if (paid && !NOT_A_PERSON.test(paid[1]) && /\b(?:me|back)\b/.test(t)) return notSpendRes('money_in', parseBareAmount(t.replace(/^.*\s/, '')) ?? amount ?? undefined);
+  }
+  if (amount !== null && !hasQ && !QUESTION_START.test(t)) {
+    const told = notSpendWords(t, raw);
+    if (told === 'unsure') return { ...res({ type: 'unknown' }, 0.2), unsure: true }; // "Jay paid 10": paid you back, or for something? ask
+    if (told) return notSpendRes(told, amount);
   }
 
   // Putting money into a goal (before goal creation: 'put £20 in holiday')
