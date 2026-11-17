@@ -121,7 +121,7 @@ describe('the limits read the environment the way searchLimits does', () => {
         expect(searchGuardLimits({})).toEqual(SEARCH_GUARD_DEFAULTS);
         expect(SEARCH_GUARD_DEFAULTS).toEqual({
             PARALLEL_PER_FIND_MAX: 27, PARALLEL_PER_LOOKUP_MAX: 2, PARALLEL_PER_MINUTE: 120, FINDS_IN_FLIGHT_PER_PERSON: 2,
-            FIND_REFUNDS_PER_PERSON_DAY: 3, LOOKUP_REFUNDS_PER_PERSON_DAY: 6, PARALLEL_PER_PERSON_DAY: 150, PARALLEL_PER_NEW_PERSON_DAY: 60,
+            FIND_REFUNDS_PER_PERSON_DAY: 3, LOOKUP_REFUNDS_PER_PERSON_DAY: 6, PARALLEL_PER_PERSON_DAY: 150, PARALLEL_PER_NEW_PERSON_DAY: 90,
         });
         expect(SEARCH_GUARD_DEFAULTS.PARALLEL_PER_FIND_MAX).toBe(FIND_MAX_PARALLEL_REQUESTS);
     });
@@ -488,10 +488,10 @@ describe('guardrails: one person cannot use the service\'s day up (PARALLEL_PER_
         const joined = Date.parse('2026-11-09T09:00:00.000Z'); // person() joins then; NOW is three days on
         const fresh = (userId: string, joinedAt: string) => { const p = person(userId); p.profile.joinedAt = joinedAt; store.put(p); };
 
-        it('60 for the first 24 hours, then 150; never more than the ordinary cap', () => {
+        it('90 for the first 24 hours, then 150; never more than the ordinary cap', () => {
             expect(NEW_ACCOUNT_HOURS).toBe(24);
-            expect(personDayCap(store, 'u1', joined, guard)).toBe(60);
-            expect(personDayCap(store, 'u1', joined + 24 * 3_600_000 - 1, guard)).toBe(60);
+            expect(personDayCap(store, 'u1', joined, guard)).toBe(90);
+            expect(personDayCap(store, 'u1', joined + 24 * 3_600_000 - 1, guard)).toBe(90);
             expect(personDayCap(store, 'u1', joined + 24 * 3_600_000, guard)).toBe(150);
             expect(personDayCap(store, 'u1', NOW, guard)).toBe(150);
             expect(personDayCap(store, 'u1', joined, searchGuardLimits({ ...ON, PARALLEL_PER_PERSON_DAY: '20' }))).toBe(20);
@@ -499,8 +499,8 @@ describe('guardrails: one person cannot use the service\'s day up (PARALLEL_PER_
 
         it('SAFE DIRECTION: a join time that cannot be read, or a person the store does not hold, is new; one ahead of the clock is not', () => {
             fresh('u2', 'not a date');
-            expect(personDayCap(store, 'u2', NOW, guard)).toBe(60);
-            expect(personDayCap(store, 'nobody', NOW, guard)).toBe(60);
+            expect(personDayCap(store, 'u2', NOW, guard)).toBe(90);
+            expect(personDayCap(store, 'nobody', NOW, guard)).toBe(90);
             fresh('u3', new Date(NOW + 3_600_000).toISOString());
             expect(personDayCap(store, 'u3', NOW, guard)).toBe(150);
         });
@@ -515,6 +515,11 @@ describe('guardrails: one person cannot use the service\'s day up (PARALLEL_PER_
             expect((await findOptions('u1', kettleRequest(), DAY, d)).status).toBe('error'); // older: 3 of 9 used
             expect(personRequests(store, 'u2', NOW)).toBe(3);
             expect(personRequests(store, 'u1', NOW)).toBe(6);
+        });
+
+        it('the default leaves a new person their 5 finds a day at what a find really uses (15 requests each, measured live)', () => {
+            expect(SEARCH_GUARD_DEFAULTS.PARALLEL_PER_NEW_PERSON_DAY).toBeGreaterThanOrEqual(searchLimits({}).SEARCH_PER_PERSON_DAY * 15);
+            expect(SEARCH_GUARD_DEFAULTS.PARALLEL_PER_NEW_PERSON_DAY).toBeLessThan(SEARCH_GUARD_DEFAULTS.PARALLEL_PER_PERSON_DAY);
         });
 
         it('a find a new account starts with one request left makes that one request and no more', async () => {
