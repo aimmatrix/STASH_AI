@@ -10,7 +10,7 @@ import { normaliseText } from './rules';
 import * as copy from '../copy/trust';
 
 /** Longer than this and the text is something else that happens to use these words. */
-const MAX_WORDS = 14;
+const MAX_WORDS = 20;
 
 const ME = String.raw`(?:you|u|stash|this|this app|it|the app)`;
 const REGULATED = new RegExp([

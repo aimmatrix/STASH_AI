@@ -234,11 +234,11 @@ export function providerAllowed(env: Env, provider: GuardedProvider): boolean {
 
 /**
  * SECRET_GUARD_ENABLED (security run S2.2): a card number, PIN, password or one-time code typed in chat is replaced in the inbox by a
- * placeholder and answered with one fixed line (brain/secretTurn.ts). Off unless exactly '1'. The masking of such text in every model
- * payload (brain/modelSafe.ts) is always on: it changes only what a model sees.
+ * placeholder and answered with one fixed line (brain/secretTurn.ts). Hardening C23 (rig T5 SEC-1, SEC-3, SEC-4): ON by default; only
+ * exactly '0' turns it off. The masking of such text in every model payload (brain/modelSafe.ts) is always on.
  */
 export function secretGuardOn(env: Env = process.env): boolean {
-  return env.SECRET_GUARD_ENABLED === '1';
+  return env['SECRET_GUARD_ENABLED']?.trim() !== '0';
 }
 
 // ---------------------------------------------------------------------------
