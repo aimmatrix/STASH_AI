@@ -235,6 +235,30 @@ section[id], form[id] { scroll-margin-top: 24px; }
 .chip:active { transform: scale(.95); }
 .chip[disabled] { opacity: .5; cursor: default; transform: none; }
 .small { font-size: 13px; color: var(--ink-3); }
+.chip.playing { background: var(--forest); color: var(--cream); border-color: var(--forest); opacity: 1; }
+.lnk { color: #027EB5; text-decoration: underline; }
+.screen.im .msg.out .lnk { color: #fff; }
+.screen.im .msg.in .lnk { color: #0B84FE; }
+.msg.photo .bubble { padding: 4px; }
+.msg.photo .meta { position: absolute; right: 10px; bottom: 8px; margin: 0; float: none; background: rgba(0,0,0,.35); color: #fff; padding: 1px 6px; border-radius: 8px; }
+.msg.photo .bubble { position: relative; }
+.screen.im .msg.photo .bubble { background: none !important; padding: 0; }
+.slip { display: flex; flex-direction: column; gap: 3px; width: 200px; padding: 12px 12px 14px; border-radius: 8px; background: #FDFCF8; color: #2B2B2B; font: 11px/1.35 ui-monospace, Menlo, monospace; transform: rotate(-2deg); box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+.screen.im .slip { border-radius: 16px; transform: none; }
+.slip b { text-align: center; letter-spacing: .2em; margin-bottom: 4px; }
+.slip span { display: flex; justify-content: space-between; gap: 8px; }
+.slip i { font-style: normal; white-space: nowrap; }
+.slip span { white-space: nowrap; }
+.slip .tot { margin-top: 4px; padding-top: 4px; border-top: 1px dashed #AAA; font-weight: 700; }
+.msg.reacted { margin-bottom: 14px; }
+.react { position: absolute; z-index: 1; font-size: 14px; line-height: 1; padding: 3px 5px; border-radius: 12px; background: #fff; box-shadow: 0 1px 3px rgba(11,20,26,.2); animation: reactIn .6s var(--spring) both; }
+.screen.wa .react { left: 8px; bottom: -16px; }
+.screen.im .react { left: -14px; top: -16px; background: #E9E9EB; border: 2px solid #fff; padding: 4px 6px; border-radius: 16px; }
+.msg .bubble { position: relative; }
+@keyframes reactIn { from { transform: scale(0) rotate(-30deg); opacity: 0; } }
+.device.buzz { animation: buzz .5s var(--snap); }
+@keyframes buzz { 15%, 45%, 75% { transform: translateX(-4px) rotate(-1deg); } 30%, 60%, 90% { transform: translateX(4px) rotate(1deg); } }
+
 
 /* How it works */
 .how { background: var(--paper); padding: 112px 0; }
@@ -426,12 +450,14 @@ html.js [data-reveal].in { opacity: 1; transform: none; }
       </div>
 
       <div class="chips-wrap">
-        <span class="small" id="chips-label">Tap a message to send it</span>
+        <span class="small" id="chips-label">Tap to see what Stash can do</span>
         <div class="chips" role="group" aria-labelledby="chips-label">
-          <button class="chip" type="button" data-key="today">What can I spend today?</button>
-          <button class="chip" type="button" data-key="lunch">I spent £12 on lunch</button>
-          <button class="chip" type="button" data-key="afford">Can I afford £60 trainers?</button>
-          <button class="chip" type="button" data-key="save">Save £400 for a holiday</button>
+          <button class="chip" type="button" data-key="lunch"><span aria-hidden="true">🥪</span> Log a spend</button>
+          <button class="chip" type="button" data-key="split"><span aria-hidden="true">🧾</span> Split a receipt</button>
+          <button class="chip" type="button" data-key="find"><span aria-hidden="true">👟</span> Find it cheaper</button>
+          <button class="chip" type="button" data-key="dubai"><span aria-hidden="true">✈️</span> Save for a trip</button>
+          <button class="chip" type="button" data-key="alert"><span aria-hidden="true">🔔</span> Big payment alert</button>
+          <button class="chip" type="button" data-key="thanks"><span aria-hidden="true">❤️</span> Say thanks</button>
         </div>
         <p class="small">An example chat. The numbers are made up.</p>
       </div>
@@ -596,17 +622,19 @@ function radioGroup(buttons, onPick) {
 }
 
 // ---------- the example chat ----------
-// Everything here is made up and runs in the browser. Nothing is sent anywhere.
+// Each button plays one thing the Stash Assistant already does, in the words its own
+// code uses. Everything is made up and runs in the browser; nothing is sent anywhere.
 const screen = $('screen');
+const device = document.querySelector('.device');
 const log = $('log');
 const typingRow = $('typing');
 const srLog = $('sr-log');
 const drafts = [...screen.querySelectorAll('.draft')];
 const chips = [...document.querySelectorAll('.chip')];
-const timers = [];
-const later = (ms, fn) => timers.push(setTimeout(fn, reduced ? Math.min(ms, 30) : ms));
+const sleep = (ms) => new Promise((r) => setTimeout(r, reduced ? Math.min(ms, 30) : ms));
 const clock = () => new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 const state = { today: 32, week: 230, busy: false };
+const money = (n) => `£${Number.isInteger(n) ? n : n.toFixed(2)}`;
 
 let app = (() => {
   const asked = new URLSearchParams(location.search).get('app');
@@ -625,20 +653,54 @@ pickApp(appButtons.find((b) => b.dataset.app === app), false);
 const TICK1 = '<svg class="t1" width="12" height="10" viewBox="0 0 12 10" fill="none" stroke="#8696A0" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 5.5l2.8 2.8L10.5 1.5"/></svg>';
 const TICK2 = '<svg class="t2" width="16" height="10" viewBox="0 0 16 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1 5.5l2.8 2.8L10 1.5M6.5 8l.4.3L14.5 1.5"/></svg>';
 
-function addMessage({ me, bold = '', text, status }) {
+// "*bold*", "~link~" and line breaks, split into words so a reply can stream in.
+function tokens(text) {
+  const out = [];
+  for (const line of text.split('\n')) {
+    if (out.length) out.push({ br: true });
+    for (const part of line.split(/(\*[^*]+\*|~[^~]+~)/)) {
+      if (!part) continue;
+      const kind = part.startsWith('*') ? 'b' : part.startsWith('~') ? 'a' : '';
+      const body = kind ? part.slice(1, -1) : part;
+      // A part that starts without a space ("." after "*£30 a week*") sticks to the word before it.
+      let glue = !kind && !/^\s/.test(part);
+      for (const w of body.split(' ')) if (w) { out.push({ w, kind, glue }); glue = false; }
+    }
+  }
+  return out;
+}
+function paint(el, toks, n) {
+  el.replaceChildren();
+  let words = 0;
+  for (const t of toks) {
+    if (t.br) { el.append(document.createElement('br')); continue; }
+    if (words >= n) break;
+    words += 1;
+    const last = el.lastChild;
+    if (last && last.nodeType === 1 && last.tagName !== 'BR' && last.dataset.kind === t.kind) { last.textContent += ` ${t.w}`; continue; }
+    if (last && last.nodeType === 1 && last.tagName !== 'BR' && !t.glue) el.append(' ');
+    const s = document.createElement(t.kind === 'b' ? 'b' : 'span');
+    if (t.kind === 'a') s.className = 'lnk';
+    s.dataset.kind = t.kind;
+    s.textContent = t.w;
+    el.append(s);
+  }
+  return toks.filter((t) => !t.br).length;
+}
+
+function addRow(me, status) {
   const row = document.createElement('div');
   row.className = `msg ${me ? 'out' : 'in'}`;
   if (status) row.dataset.status = status;
-  const bubble = document.createElement('p');
+  const bubble = document.createElement('div');
   bubble.className = 'bubble';
-  const b = document.createElement('b');
-  const t = document.createElement('span');
+  const body = document.createElement('span');
   const meta = document.createElement('span');
   meta.className = 'meta';
   const time = clock();
   meta.textContent = time;
   if (me) meta.insertAdjacentHTML('beforeend', TICK1 + TICK2);
-  bubble.append(b, t, meta);
+  bubble.append(body, meta);
   row.append(bubble);
   if (me) {
     const receipt = document.createElement('span');
@@ -648,40 +710,14 @@ function addMessage({ me, bold = '', text, status }) {
     row.classList.add('last');
   }
   log.insertBefore(row, typingRow);
-  // keep the phone light: only the latest few bubbles stay
   const rows = log.querySelectorAll('.msg:not(.typing)');
-  if (rows.length > 8) rows[0].remove();
-  const setWords = (n) => {
-    const boldWords = bold ? bold.split(' ') : [];
-    const words = boldWords.concat(text.split(' '));
-    b.textContent = words.slice(0, Math.min(n, boldWords.length)).join(' ');
-    const rest = words.slice(boldWords.length, n).join(' ');
-    t.textContent = (b.textContent && rest ? ' ' : '') + rest;
-    return words.length;
-  };
+  if (rows.length > 9) rows[0].remove();
   const setStatus = (s) => {
     row.dataset.status = s;
     const r = row.querySelector('.receipt');
     if (r) r.textContent = s === 'read' ? `Read ${time}` : 'Delivered';
   };
-  return { setWords, setStatus };
-}
-
-function reply(key) {
-  const s = state;
-  if (key === 'today') return { bold: `£${s.today} to spend today.`, text: `£${s.week} left for the week.` };
-  if (key === 'lunch') {
-    s.today = Math.max(0, s.today - 12);
-    s.week -= 12;
-    return { bold: `£${s.today} left today.`, text: `Logged £12 on lunch. £${s.week} left this week.` };
-  }
-  if (key === 'afford') {
-    if (s.today >= 60) return { bold: 'Yes.', text: `That leaves £${s.today - 60} for today.` };
-    const perDay = Math.max(1, Math.floor(s.week / 6));
-    const days = Math.ceil((60 - s.today) / perDay);
-    return { bold: 'Not today.', text: `It's £${60 - s.today} over. Hold off ${days} day${days === 1 ? '' : 's'} and it fits.` };
-  }
-  return { bold: '£24 a week.', text: "That gets you £400 by mid-March. Want me to start it?" };
+  return { row, bubble, body, setStatus };
 }
 
 function setDraft(text) {
@@ -689,55 +725,118 @@ function setDraft(text) {
   screen.classList.toggle('has-draft', text.length > 0);
   screen.classList.toggle('no-draft', text.length === 0);
 }
-function setBusy(busy) {
-  state.busy = busy;
-  chips.forEach((c) => { c.disabled = busy; });
-}
 function setTyping(on) {
   typingRow.classList.toggle('on', on);
   $('wa-status').textContent = on ? 'typing…' : 'online';
 }
 
-// Types the message into the box, sends it, ticks it to read,
-// shows Stash typing, then streams the reply in word by word.
-function send(chip) {
-  if (state.busy) return;
-  setBusy(true);
-  const full = chip.textContent.trim();
-  let i = 0;
-  const typeNext = () => {
-    i += 1;
-    setDraft(full.slice(0, i));
-    if (i < full.length) return later(32, typeNext);
-    later(280, () => {
-      setDraft('');
-      const mine = addMessage({ me: true, text: full, status: 'sent' });
-      mine.setWords(999);
-      srLog.textContent = `You: ${full}`;
-      later(450, () => mine.setStatus('delivered'));
-      later(950, () => { mine.setStatus('read'); setTyping(true); });
-      later(2200, () => {
-        const r = reply(chip.dataset.key);
-        setTyping(false);
-        const theirs = addMessage({ me: false, bold: r.bold, text: r.text });
-        const total = theirs.setWords(1);
-        let n = 1;
-        const stream = () => {
-          n += 1;
-          theirs.setWords(n);
-          if (n < total) later(60, stream);
-          else { srLog.textContent = `Stash: ${r.bold} ${r.text}`; setBusy(false); }
-        };
-        later(60, stream);
-      });
-    });
-  };
-  later(150, typeNext);
+async function sendMine(text) {
+  for (let i = 1; i <= text.length; i += 1) { setDraft(text.slice(0, i)); await sleep(30); }
+  await sleep(260);
+  setDraft('');
+  const m = addRow(true, 'sent');
+  paint(m.body, tokens(text), 999);
+  srLog.textContent = `You: ${text}`;
+  await sleep(420); m.setStatus('delivered');
+  await sleep(480); m.setStatus('read');
+  return m;
 }
-chips.forEach((c) => c.addEventListener('click', () => send(c)));
+async function sendPhoto() {
+  const m = addRow(true, 'sent');
+  m.row.classList.add('photo');
+  m.body.innerHTML = '<span class="slip" aria-hidden="true"><b>CURRY HOUSE</b><span>2 × Ruby<i>£31.80</i></span><span>Black dal<i>£9.90</i></span><span>3 × Lassi<i>£14.70</i></span><span>Naan, rice<i>£17.10</i></span><span>Service<i>£10.50</i></span><span class="tot">Total<i>£84.00</i></span></span>';
+  srLog.textContent = 'You sent a photo of a receipt.';
+  await sleep(380); m.setStatus('delivered');
+  await sleep(300); m.setStatus('read');
+}
+async function stashSays(text, { think = 1200, first = false } = {}) {
+  if (first) {
+    device.classList.remove('buzz'); void device.offsetWidth; device.classList.add('buzz');
+    setTimeout(() => device.classList.remove('buzz'), 560);
+    await sleep(500);
+  }
+  setTyping(true);
+  await sleep(think);
+  setTyping(false);
+  const m = addRow(false);
+  const toks = tokens(text);
+  const total = paint(m.body, toks, 1);
+  for (let n = 2; n <= total; n += 1) { await sleep(55); paint(m.body, toks, n); }
+  srLog.textContent = `Stash: ${text.replace(/[*~]/g, '')}`;
+  await sleep(350);
+}
+async function react(emoji, mine) {
+  await sleep(500);
+  const r = document.createElement('span');
+  r.className = 'react';
+  r.textContent = emoji;
+  mine.row.classList.add('reacted');
+  mine.bubble.append(r);
+  srLog.textContent = `Stash reacted ${emoji} to your message.`;
+}
+
+function weeksTo(month, day) {
+  const now = new Date();
+  const target = new Date(now.getFullYear(), month, day);
+  if (target <= now) target.setFullYear(target.getFullYear() + 1);
+  return Math.max(1, Math.round((target - now) / (7 * 864e5)));
+}
+
+const SCENES = {
+  async lunch() {
+    await sendMine('Spent £12 on lunch');
+    state.today = Math.max(0, state.today - 12);
+    state.week -= 12;
+    await stashSays(`Got it, £12 on lunch.\n*${money(state.today)} left for today.* ${money(state.week)} left this week.`);
+  },
+  async split() {
+    await sendPhoto();
+    await sendMine('split this with Jay and Priya');
+    await stashSays('Split £84.00 for dinner: £28.00 each for you, Jay and Priya. Shall I save it?', { think: 1700 });
+    await sendMine('Yes');
+    await stashSays('Split saved: Jay and Priya owe you £28.00 each. Forward the next message to them.');
+    await stashSays('Dinner, £28.00 each. Pay me here: ~stashai.co.uk/s/k3J9x~', { think: 700 });
+  },
+  async find() {
+    await sendMine('Find me white trainers under £60');
+    await stashSays('Looking now. I’ll check prices with delivery.', { think: 900 });
+    const left = state.week - 47;
+    await stashSays(`Retro court trainers: *£42.00*, plus delivery\nLeather low-tops: *£54.99*, free delivery\nCanvas classics: *£38.50*, plus delivery\nThe cheapest, with delivery, would leave you *${money(left)}* for the rest of the week.`, { think: 1800 });
+  },
+  async dubai() {
+    await sendMine('Dubai in March is calling');
+    await stashSays('Sounds great. Want to start saving for it?', { think: 900 });
+    await sendMine('Save £500 for it');
+    const weeks = weeksTo(2, 14);
+    const weekly = Math.ceil(500 / weeks);
+    await stashSays(`£500 for Dubai by 14 Mar is *£${weekly} a week*. Your week goes from ${money(state.week)} to ${money(state.week - weekly)}.\n1 Yes, start it\n2 Make it smaller`);
+  },
+  async alert() {
+    state.week = Math.max(0, state.week - 120);
+    state.today = Math.max(0, Math.floor(state.week / 7));
+    await stashSays(`£120 went to Ryanair today. That leaves you *${money(state.today)}* for today.`, { think: 900, first: true });
+  },
+  async thanks() {
+    const mine = await sendMine('Thanks Stash!');
+    await react('❤️', mine);
+  },
+};
+
+async function play(chip) {
+  if (state.busy) return;
+  state.busy = true;
+  chips.forEach((c) => { c.disabled = true; });
+  chip.classList.add('playing');
+  try { await SCENES[chip.dataset.key](); } finally {
+    state.busy = false;
+    chip.classList.remove('playing');
+    chips.forEach((c) => { c.disabled = false; });
+  }
+}
+chips.forEach((c) => c.addEventListener('click', () => play(c)));
 
 // The morning text is already waiting.
-addMessage({ me: false, bold: '£32 to spend today.', text: 'Good morning. Rent is already set aside, and £230 is left for the week.' }).setWords(999);
+paint(addRow(false).body, tokens('*£32 to spend today.* Good morning. Rent is already set aside, and £230 is left for the week.'), 999);
 
 // ---------- money plant ----------
 const weekly = $('weekly');
