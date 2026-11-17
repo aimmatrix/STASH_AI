@@ -1214,7 +1214,15 @@ export interface StoreMeta {
   waitlist?: Record<string, import('./waitlist/holding').WaitlistEntry>;
   /** Task 9.5: Parallel requests today and the auth/payment pause (src/search/quota.ts). */
   search?: SearchMeta;
+  /**
+   * Hardening B9 (DAT-6): bank consents of people already deleted whose revoke failed, tried again once a day (brain/stop.ts
+   * pendingRevokeTick). The credential only, re-sealed under a fixed label (never the person's id), and its provider: nothing of the person.
+   */
+  pendingRevokes?: PendingRevoke[];
 }
+
+/** Hardening B9: one bank consent still to end at its provider. `since`: the day of the delete; `triedOn`: the last day it was tried. */
+export interface PendingRevoke { id: string; provider: BankProviderId; sealed: string; since: IsoDay; triedOn: IsoDay; tries: number }
 
 export type StoreEvent =
   | { type: 'message'; userId: string; message: OutboundMessage }

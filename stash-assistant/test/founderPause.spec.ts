@@ -443,7 +443,8 @@ describe('it never cuts anyone off and never undoes a cancel', () => {
     await handleInbound(w.deps, { userId: w.userId, text: 'delete my data', channel: 'simulator' });
     await handleInbound(w.deps, { userId: w.userId, text: 'DELETE', channel: 'simulator' });
     expect(w.store.get(w.userId)).toBeUndefined();
-    expect(w.stripe.calls.filter((c) => c.method === 'DELETE').map((c) => c.url)).toEqual(['https://api.stripe.com/v1/subscriptions/sub_live_1']);
+    // Hardening B9 (DAT-6): after the cancel, the Stripe customer is deleted too.
+    expect(w.stripe.calls.filter((c) => c.method === 'DELETE').map((c) => c.url)).toEqual(['https://api.stripe.com/v1/subscriptions/sub_live_1', expect.stringMatching(/^https:\/\/api\.stripe\.com\/v1\/customers\//)]);
   });
 
   it('a subscription that ends while paused is left alone (nothing to resume)', async () => {
