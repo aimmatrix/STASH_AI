@@ -5,7 +5,7 @@
 //
 //   disabled            SEARCH_ENABLED is not '1', no PARALLEL_API_KEY, no model that can read pages, a 401/402/403 pause
 //                       running, or the service's ceiling reached. No fetch.
-//   unsupported_market  not GB / GBP. No fetch, nothing spent.
+//   unsupported_market  not GB / GBP (with HOME_COUNTRY_ENABLED=1: not one of offers.ts WIDE_MARKETS). No fetch, nothing spent.
 //   rate_limited        the person's own daily count is spent. No fetch.
 //   empty               nothing to search for, or nothing passed the checks.
 //   error               the search failed (the person's count is given back).
@@ -22,6 +22,7 @@
 import type { IsoDay, LlmClient, PriceEvidence } from '../types';
 import { itemKeyOf, shareableTypedLabel, searchedUrl, shareSearchPrices, shopKeyOf, titleCoversItemKey, type PriceBook } from '../prices/book';
 import { hasAccountLikeText } from '../engine/categoryLibrary';
+import { homeCountryOn } from '../features';
 import { activeKnowledge } from '../brain/knowledge';
 import { FIND_KEY_MAX, FIND_OPTIONS_KEPT, type FindMemory, type KeptFind, type KeptFindOption } from '../store/finds';
 import { RECIPIENT_WORDS, isSearchableQuery, withinBounds, type PriceBound, type ShoppingOfferV1, type ShoppingRequestV1, type ShoppingStatus } from './contract';
@@ -125,7 +126,7 @@ export async function findOptions(userId: string, raw: ShoppingRequestV1, today:
     const now = deps.now ?? Date.now;
     // Task 16.2. Off (SHARE_SEARCH_PRICES not exactly '1', or search off): `finds` is never read off the store, so this is run 7 exactly.
     const memory = shareSearchPrices(deps.env) ? deps.store.finds : undefined;
-    const reuse = memory ? findReusePlace(userId, raw, deps.store) : null;
+    const reuse = memory ? findReusePlace(userId, raw, deps.store, deps.env) : null;
     if (memory && reuse) {
         const kept = keptFindAt(memory, reuse, now());
         if (kept) return kept;
@@ -136,7 +137,8 @@ export async function findOptions(userId: string, raw: ShoppingRequestV1, today:
     const parsed = sanitizeShoppingRequest(raw);
     if (!parsed.ok) return none('empty');
     const request = parsed.request;
-    if (!isSupportedMarket(request.country, request.currency)) return none('unsupported_market', request);
+    // HOME_COUNTRY_ENABLED=1 widens the markets (offers.ts WIDE_MARKETS); off, GB / GBP only, as before.
+    if (!isSupportedMarket(request.country, request.currency, homeCountryOn(deps.env))) return none('unsupported_market', request);
     // "girlfriend" or "a gift" names no product: searching it can only find nonsense, so spend nothing.
     if (!isSearchableQuery(request.query)) return none('empty', request);
     // Belt and braces behind the find hook's own refusal (task 15.2): a blocked item is never searched, nothing is spent.
@@ -241,11 +243,11 @@ function reuseParts(request: ShoppingRequestV1, personNames: readonly string[]):
 interface ReusePlace { key: string; phrases: string[]; request: ShoppingRequestV1 }
 
 /** Where a find may be kept or read: the request as the search would see it, and its key; null when it would never be searched. */
-function findReusePlace(userId: string, raw: ShoppingRequestV1, store: SearchStore): ReusePlace | null {
+function findReusePlace(userId: string, raw: ShoppingRequestV1, store: SearchStore, env: Env): ReusePlace | null {
     const parsed = sanitizeShoppingRequest(raw);
     if (!parsed.ok) return null;
     const request = parsed.request;
-    if (!isSupportedMarket(request.country, request.currency) || !isSearchableQuery(request.query) || isBlockedFind(request.query)) return null;
+    if (!isSupportedMarket(request.country, request.currency, homeCountryOn(env)) || !isSearchableQuery(request.query) || isBlockedFind(request.query)) return null;
     const parts = reuseParts(request, personNamesOf(store, userId));
     return parts ? { ...parts, request } : null;
 }
@@ -307,7 +309,7 @@ function keepFind(memory: FindMemory, place: ReusePlace, result: { offers: Shopp
 export function keptFind(userId: string, raw: ShoppingRequestV1, deps: Pick<SearchDeps, 'env' | 'store' | 'now'>): FindResult | null {
     const memory = shareSearchPrices(deps.env) ? deps.store.finds : undefined;
     if (!memory) return null;
-    const place = findReusePlace(userId, raw, deps.store);
+    const place = findReusePlace(userId, raw, deps.store, deps.env);
     return place ? keptFindAt(memory, place, (deps.now ?? Date.now)()) : null;
 }
 

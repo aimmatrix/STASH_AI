@@ -21,6 +21,7 @@ const SYMBOLS: Record<string, string> = {
     USD: '$',
     CAD: 'CA$',
     AUD: 'A$',
+    NZD: 'NZ$',
     NGN: '₦',
     TRY: '₺',
     EGP: 'E£',

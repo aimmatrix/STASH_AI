@@ -56,6 +56,7 @@
 // condition, price range, country/currency). No user id, balance or chat text
 // can be added by a caller, because the builders read named fields only.
 
+import { homeMarket } from '../bank/markets';
 import { currencyDecimals, formatMoney, minorUnitFactor } from './money';
 import {
     MAX_MUST_HAVES,
@@ -212,18 +213,38 @@ export interface ParallelSearchPayload {
     };
 }
 
+/**
+ * The UK retailer lists apply to a UK search only (and to one with no country, as before). Every other market searches the open web:
+ * HOME_COUNTRY_ENABLED=1 markets (search/offers.ts WIDE_MARKETS) never get UK shops.
+ */
+export function retailerListsApply(country: string): boolean {
+    const c = typeof country === 'string' ? country.trim().toUpperCase() : '';
+    return c === 'GB' || !/^[A-Z]{2}$/.test(c);
+}
+
+/**
+ * How the country reads in a search ("buy UK", "in GB" exactly as before for the UK; "buy Canada", "in the US" elsewhere: the market
+ * table's name, bank/markets.ts). A code not in the table reads as the code, as before.
+ */
+function placeWords(country: string): { buy: string; in: string } {
+    if (country === 'GB') return { buy: 'UK', in: 'GB' };
+    const name = homeMarket(country)?.name;
+    return name ? { buy: name.replace(/^the /i, ''), in: name } : { buy: country, in: country };
+}
+
 export function buildSearchPayload(input: ParallelQueryInput, scope: SearchScope = 'open'): ParallelSearchPayload {
     const i = cleanInput(input);
     const must = i.mustHaves.join(' ');
     const base = `${i.query} ${must}`.trim();
-    const queries = [base, `${i.query} buy ${i.country === 'GB' ? 'UK' : i.country}`.trim()]
+    const place = placeWords(i.country);
+    const queries = [base, `${i.query} buy ${place.buy}`.trim()]
         .map((q) => q.replace(/\s+/g, ' ').trim())
         .filter((q, idx, all) => q && all.indexOf(q) === idx);
 
     const range = rangeText(i);
     const objective = [
         `Find individual retailer product pages where I can buy ${CONDITION_WORDS[i.condition]} "${i.query}"`,
-        i.country ? ` in ${i.country}` : '',
+        i.country ? ` in ${place.in}` : '',
         i.currency ? `, priced in ${i.currency}` : '',
         range ? `, total ${range} including delivery` : '',
         i.mustHaves.length ? `. Must have: ${i.mustHaves.join('; ')}` : '',
@@ -234,7 +255,7 @@ export function buildSearchPayload(input: ParallelQueryInput, scope: SearchScope
     // Documented: lowercase ISO 3166-1 alpha-2 ("gb", not "uk"). Geo-targeting
     // is a hint, not proof of local pricing; offers are validated independently.
     if (i.country) advanced.location = i.country.toLowerCase();
-    if (scope !== 'open') advanced.source_policy = { include_domains: [...RETAILER_DOMAINS[scope]] };
+    if (scope !== 'open' && retailerListsApply(i.country)) advanced.source_policy = { include_domains: [...RETAILER_DOMAINS[scope]] };
 
     return {
         search_queries: queries,

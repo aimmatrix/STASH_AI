@@ -241,6 +241,14 @@ export interface Profile {
   /** Where they bank; decides the bank provider and the currency. Undefined = GB (personas). */
   country?: CountryCode;
   currency?: CurrencyCode;
+  /**
+   * HOME_COUNTRY_ENABLED=1 only (bank/markets.ts): the country they LIVE in, as they told us (ISO 3166-1 alpha-2, any country in
+   * HOME_MARKETS), which may differ from `country` (where they bank). It decides only where Stash searches for things to buy: never
+   * the bank provider, the currency, the time zone or the price. Unset = assumed from the bank (markets.ts homeCountryOf).
+   */
+  homeCountry?: string;
+  /** When they told us where they live (a "yes" to the assumption, or a country they named). */
+  homeCountryAt?: IsoTime;
   /** Free trial: ends 7 days after joining. */
   trialEndsAt?: IsoTime;
   /**

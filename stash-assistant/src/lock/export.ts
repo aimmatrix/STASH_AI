@@ -128,6 +128,8 @@ export function buildExport(state: UserState, o: { now: Date; baseUrl?: string; 
     exportedAt: o.now.toISOString(),
     profile: compact({
       name: p.name, phone: p.phone, email: p.email, country: p.country, currency, timeZone: p.tz, joinedAt: p.joinedAt,
+      // HOME_COUNTRY_ENABLED: the country they told Stash they live in (ISO code) and when. Absent until they say, so a file is as before.
+      livesIn: p.homeCountry, livesInSetAt: p.homeCountryAt,
       consentAt: p.consentAt, dailyReminders: p.dailyReminders, paused: p.paused, stopped: p.stopped, trialEndsAt: p.trialEndsAt, paidAt: p.paidAt,
       subscription: p.subscription ? compact({ status: p.subscription.status, currentPeriodEnd: p.subscription.currentPeriodEnd, cancelAtPeriodEnd: p.subscription.cancelAtPeriodEnd }) : undefined,
       privateModeSince: state.lock?.privateSince,

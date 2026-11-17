@@ -23,6 +23,7 @@ export const FEATURE_FLAGS = [
   'ACCOUNT_MASK_ENABLED',  // run 10 open item C1 (task 27.6, owner question 7): keep each Plaid account's last digits so a transfer to an own account number is not spending (bank/plaid.ts)
   'BALANCE_ENABLED',       // "what's my balance": each linked account's balance, kept at link and refreshed at each bank sync (bank/balances.ts, brain/balanceTurn.ts)
   'SEND_MONEY_ENABLED',    // owner question 1 (16 Nov 2026): "send £20 to Jay" from the chat, approved by the person at their own bank through Plaid Payment Initiation (brain/sendMoneyTurn.ts)
+  'HOME_COUNTRY_ENABLED',  // owner request (17 Nov 2026): the country a person lives in (assumed from their bank's currency, asked once, saved) decides where Stash searches (bank/markets.ts, brain/homeTurn.ts)
 ] as const;
 
 export type FeatureFlag = (typeof FEATURE_FLAGS)[number];
@@ -38,6 +39,14 @@ export function featureOn(env: Env, name: FeatureFlag): boolean {
  */
 export function balanceOn(env: Env = process.env): boolean {
   return featureOn(env, 'BALANCE_ENABLED');
+}
+
+/**
+ * HOME_COUNTRY_ENABLED (bank/markets.ts, brain/homeTurn.ts): Stash searches in the country the person lives in, assumed from their
+ * bank's currency until they say. Off unless exactly '1': unset, nothing is asked, nothing is saved and every search is where it was.
+ */
+export function homeCountryOn(env: Env = process.env): boolean {
+  return featureOn(env, 'HOME_COUNTRY_ENABLED');
 }
 
 /** SEND_MONEY_ENABLED (brain/sendMoneyTurn.ts). Off unless exactly '1'. */
