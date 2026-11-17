@@ -836,6 +836,11 @@ export interface UserState {
   analysis?: Analysis;            // last analyse() result (cache for the panel)
   outbox: OutboundMessage[];
   inbox: InboundMessage[];
+  /**
+   * Hardening D10 (OPS-5): how many of the oldest messages have been dropped from each list (transport/outbox.ts THREAD_KEEP). The
+   * conversation's length is this plus the list's length, so a mark made before a trim (undo, the typing bubble) still compares right.
+   */
+  threadTrimmed?: { inbox: number; outbox: number };
   flow?: FlowState;
   /** Present for users linking a real bank in the chat; absent for demo personas. */
   onboarding?: OnboardingState;
@@ -1274,6 +1279,12 @@ export interface Store {
   prices: import('./prices/book').PriceBook;
   /** A cheap check that the store can be read (the health route). Absent = nothing to check. */
   ping?(): boolean;
+  /**
+   * Hardening D10 (OPS-12): records a provider's webhook / message id once, in its own table (one small INSERT OR IGNORE, never a rewrite
+   * of every id). True the first time `key` is seen within `ttlMs` of `at` (it is recorded), false for a repeat. Absent (the in-memory
+   * store): server/replayGuard.ts keeps the ids in the store's meta, as before.
+   */
+  seenOnce?(key: string, at: number, ttlMs: number): boolean;
 }
 
 /** A WhatsApp template language. One set of templates in each (transport/templates.ts templateLanguage). */

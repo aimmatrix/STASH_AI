@@ -34,7 +34,7 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:
 import { chmodSync, existsSync, mkdirSync, unlinkSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import { syncTimeZone } from '../bank/countries';
 import { mayStorePlain, readKey } from '../bank/vault';
 import { ANALYTICS_KEY_ENV, analyticsKeyFrom, onceKey, pseudonym } from '../analytics';
@@ -142,7 +142,7 @@ export interface Sealer {
   seal(text: string, aad: string): string;
   open(stored: string, aad: string): string;
   /** A keyed hash of a value (the user id, the normalised phone, a price-book contributor). Same input, same output; useless without the key. */
-  mac(label: 'id' | 'phone' | 'price', value: string): string;
+  mac(label: 'id' | 'phone' | 'price' | 'replay', value: string): string;
   /** The key the analytics user pseudonyms are made with: ANALYTICS_KEY when set (long enough), else derived from STORE_KEY. */
   readonly analyticsKey: Buffer;
 }
@@ -475,6 +475,24 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
     allEvents: db.prepare('SELECT name, at, user_key, country, channel, props FROM events ORDER BY seq'),
     ping: db.prepare('SELECT 1 AS ok'),
   };
+  // Hardening D10 (OPS-12): the replay ids (server/replayGuard.ts) in their own table, as keyed hashes (the provider's id is never stored).
+  // Made the first time one is recorded (never on open, so a refused open still leaves the file exactly as it was), with IF NOT EXISTS
+  // and NO schema version change: an older build opening this file ignores the extra table.
+  let seen: { insert: StatementSync; get: StatementSync; touch: StatementSync; prune: StatementSync } | null = null;
+  const seenStmts = () => {
+    if (!seen) {
+      db.exec('CREATE TABLE IF NOT EXISTS seen_ids (k TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT');
+      seen = {
+        insert: db.prepare('INSERT OR IGNORE INTO seen_ids (k, at) VALUES (?, ?)'),
+        get: db.prepare('SELECT at FROM seen_ids WHERE k = ?'),
+        touch: db.prepare('UPDATE seen_ids SET at = ? WHERE k = ?'),
+        prune: db.prepare('DELETE FROM seen_ids WHERE at < ?'),
+      };
+    }
+    return seen;
+  };
+  /** When the replay table was last cleared of ids past their keeping time (at most once an hour, on a write). */
+  let seenPrunedAt = -Infinity;
 
   /** One transaction: all of `fn` is saved, or none of it. BEGIN IMMEDIATE takes the write lock up front. */
   function tx<T>(fn: () => T): T {
@@ -811,6 +829,16 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
       written.clear();
       userOfKey.clear();
       emit({ type: 'reset' });
+    },
+    seenOnce(key, at, ttlMs) {
+      const k = sealer.mac('replay', key);
+      const q = seenStmts();
+      if (at - seenPrunedAt >= 60 * 60 * 1000) { seenPrunedAt = at; q.prune.run(at - ttlMs); }
+      if (Number(q.insert.run(k, at).changes) === 1) return true;
+      const was = (q.get.get(k) as { at: number } | undefined)?.at;
+      if (was !== undefined && at - was < ttlMs) return false;
+      q.touch.run(at, k); // seen before, but long enough ago to count as new
+      return true;
     },
     getMeta: () => ({ ...meta }),
     setMeta(patch) {

@@ -20,6 +20,17 @@ export interface ReplayGuard {
 export function createReplayGuard(store: Store, now: () => number, o: { max?: number; ttlMs?: number } = {}): ReplayGuard {
   const max = o.max ?? MAX_SEEN_IDS;
   const ttl = o.ttlMs ?? SEEN_ID_TTL_MS;
+  // Hardening D10 (OPS-12): a store with its own replay table (SQLite) records each id with one INSERT OR IGNORE; there is no cap, so a
+  // busy day can no longer push an old id out early. Ids the meta still holds from before are moved into the table once, then cleared.
+  if (store.seenOnce) {
+    const seenOnce = store.seenOnce.bind(store);
+    const old = store.getMeta().seenWebhookIds;
+    if (old && Object.keys(old).length > 0) {
+      for (const [k, t] of Object.entries(old)) if (now() - t < ttl) seenOnce(k, t, ttl);
+      store.setMeta({ seenWebhookIds: undefined });
+    }
+    return { firstTime: (provider, id) => seenOnce(`${provider}:${id}`, now(), ttl) };
+  }
   return {
     firstTime(provider, id) {
       const key = `${provider}:${id}`;

@@ -272,7 +272,7 @@ async function turnFailed(c: Ctx, before: UserState, err: unknown): Promise<void
   if (!live) return;
   try {
     // (The day's model calls stay counted: hardening A9.)
-    deps.store.put({ ...before, inbox: live.inbox, outbox: live.outbox, ...(live.modelUse ? { modelUse: live.modelUse } : {}) });
+    deps.store.put({ ...before, inbox: live.inbox, outbox: live.outbox, ...(live.threadTrimmed ? { threadTrimmed: live.threadTrimmed } : {}), ...(live.modelUse ? { modelUse: live.modelUse } : {}) });
   } catch (saveErr) {
     deps.log?.(`turn failed: the earlier record could not be put back (${errorName(saveErr)}) for ${maskUserId(userId)}`);
   }

@@ -56,7 +56,7 @@ import { COUNTRIES, countryOpen } from '../bank/countries';
 import {
   imessageStartHref, loopConfig, parseLoopWebhook, sendIMessage, verifyLoopWebhook,
 } from '../transport/loopmessage';
-import { recordFailureByProviderId } from '../transport/outbox';
+import { recordFailureByProviderId, threadLength } from '../transport/outbox';
 import { sendWhatsApp, twilioConfig, twilioMedia, twilioMediaAuth, verifySignature } from '../transport/twilio';
 import { featureOn } from '../features';
 import { IMESSAGE_READY_CAP_MS, IMESSAGE_TYPING_HOLD_MS, LOOP_NO_RECENT_CHAT, reactIMessage, reactWhatsApp, typingIMessage, typingWhatsApp, typingWhile, WHATSAPP_TYPING_MS, type CallOpts } from '../transport/presence';
@@ -407,9 +407,10 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     const state = store.findByPhone(p.phone);
     if (!state || state.profile.stopped || isOptOutInput(state, p.text) || isCommandText(p.text)) return none;
     const userId = state.profile.userId;
-    const sentBefore = state.outbox.length;
+    // Hardening D10: the thread's length counts trimmed messages (threadLength), so a trim at the reply never hides that it went.
+    const sentBefore = threadLength(state).outbox;
     // A message has gone to them since this text came in (the reply, or the first of several): no more bubbles after it.
-    const replied = () => (store.get(userId)?.outbox.length ?? sentBefore) !== sentBefore;
+    const replied = () => { const now = store.get(userId); return (now ? threadLength(now).outbox : sentBefore) !== sentBefore; };
     let finish: () => void = () => {};
     const ended = new Promise<void>((resolve) => { finish = resolve; });
     const fail = (what: string) => (r: { error?: string }) => { log(`${p.app} ${what}: not shown (${r.error ?? 'error'})`); };
