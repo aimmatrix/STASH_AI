@@ -603,7 +603,8 @@ describe('26.4 words first, photo second', () => {
     expect(first[0].text).toMatch(/^Split £18/);
     w.later(10_000);
     // Open item A4 (harder case): the reply first lets go of the payment the words alone were read back as.
-    expect((await w.photoNow()).map((m) => m.text)).toEqual([`Not the £18 Nandos, then. ${CAPTION_SPLIT}`]);
+    // (Round 5, rig R4-T5 EDGE-10: the one line is now "Using the photo you just sent instead.")
+    expect((await w.photoNow()).map((m) => m.text)).toEqual([`Using the photo you just sent instead. ${CAPTION_SPLIT}`]);
     expect(w.s().splits ?? []).toHaveLength(0);
   });
 

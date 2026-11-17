@@ -49,7 +49,7 @@ import {
 import * as topicCopy from '../copy/topic';
 import { FORGET_ALL_ASK_END, FORGET_ALL_NOT_DONE } from '../copy/knowledge';
 import { neverMind } from '../copy/memory';
-import { photoNoteAlone, withPhotoNote, type PhotoNote } from '../copy/photo';
+import { PHOTO_INSTEAD, photoNoteAlone, withPhotoNote, type PhotoNote } from '../copy/photo';
 import { canReadImages, parseImageRead } from '../media/read';
 import { sendableImages } from '../media/vision';
 import { basketSpendCheck, basketSpendPlan, type BasketSpendCheck } from './basketAsk';
@@ -344,7 +344,8 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
     const before: { replaced?: { label?: string; totalMinor: Pence } } = {};
     raw = textBeforePhoto(state, c.now, before) ?? raw;
     // Open item A4: the words were first read back as another bill; this reply starts by letting that one go.
-    if (before.replaced) c.leadNote = `Not the ${formatExact(before.replaced.totalMinor)}${before.replaced.label ? ` ${before.replaced.label}` : ''}, then.`;
+    // Hardening round 5 (rig R4-T5 EDGE-10): one line says the new photo is used instead, so only one split question is ever open.
+    if (before.replaced) c.leadNote = PHOTO_INSTEAD;
   }
   const sayIt: Say = (kind, text) => say(c, kind, text);
   const unsecret = await secretTurn(state, raw, sayIt); // security S2.2 (SECRET_GUARD_ENABLED=1 only; unset, raw comes back untouched)
