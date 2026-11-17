@@ -50,7 +50,7 @@ describe('R6: export my data through a one-time page', () => {
     expect(token).toMatch(/^[A-Za-z0-9_-]{22}$/);
     expect(line).toBe(exportReady(`${BASE}/export/${token}`));
     expect(line).toBe(`Here's your data. The link works once, for 10 minutes: ${BASE}/export/${token}`);
-    expect(checkMessage(line!)).toEqual([]);
+    expect(checkMessage(line!, 'reply')).toEqual([]);
   });
 
   it('opening the link shows nothing about the person and does not use it up; the tap shows the allow-listed data once', async () => {
