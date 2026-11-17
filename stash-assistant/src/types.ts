@@ -1267,7 +1267,12 @@ export interface StoreMeta {
 }
 
 /** Hardening B9: one bank consent still to end at its provider. `since`: the day of the delete; `triedOn`: the last day it was tried. */
-export interface PendingRevoke { id: string; provider: BankProviderId; sealed: string; since: IsoDay; triedOn: IsoDay; tries: number }
+export interface PendingRevoke { id: string; provider: BankProviderId; sealed: string; since: IsoDay; triedOn: IsoDay; tries: number;
+  /**
+   * Hardening R6 (DAT-6): 'plaid_user' = not a bank consent but the Plaid user send money made for the person, still to remove at Plaid
+   * (`sealed` then holds the client_user_id, bank/plaid.ts plaidUserRef: a hash, nothing of the person). Absent = a bank consent.
+   */
+  kind?: 'plaid_user' }
 
 export type StoreEvent =
   | { type: 'message'; userId: string; message: OutboundMessage }

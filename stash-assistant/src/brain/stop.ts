@@ -40,6 +40,8 @@ import { banksTurn } from './banksTurn';
 import { relinkUrl } from './linking';
 import { pendingCancelReply } from './sendMoneyTurn';
 import { splitLinkLive } from '../split/token';
+import { plaidConfig, plaidUserRef } from '../bank/plaid';
+import { PaymentError, removePlaidUser } from '../bank/plaidPayments';
 
 /** How long after "delete my data" a DELETE still counts. After it the request is gone and a bare DELETE is just a word. */
 export const DELETE_CONFIRM_WINDOW_MS = 10 * 60 * 1000;
@@ -305,9 +307,9 @@ async function erase(deps: Deps, state: UserState, sent: OutboundMessage[]): Pro
   const billing = await cancelNow(deps, state, 'delete');
   const billingLine = bc.deleteBillingLine(billing);
   await deleteCustomerNow(deps, state); // hardening B9 (DAT-6): the Stripe customer (email, card) goes too; a failure is an operator line
-  // TODO(hardening B9, DAT-6): Plaid keeps the person's Plaid user (name, phone: /user/create) and each payee's recipient (name, sort
-  // code, account number: /payment_initiation/recipient/create). bank/plaidPayments.ts has no call that removes either, and none is
-  // added here without checking Plaid's API; docs/privacy-additions.md section 6 says so.
+  // Hardening R6 (DAT-6): the Plaid user send money made (name, phone) is removed at Plaid after the bank link is ended; a failure is
+  // kept and tried again daily. Plaid has no call that deletes a payee's recipient: those stay at Plaid (docs/privacy-additions.md 6).
+  await removePlaidUserNow(deps, state);
   try {
     sent.push(await deps.send(userId, 'optout', `${deleteDone({ paid: false, bank })}${billingLine ? ` ${billingLine}` : ''} ${DELETE_BACKUPS_LINE}`));
   } catch {
@@ -329,6 +331,24 @@ export async function revokeLinked(deps: Deps, linked: { provider: BankProviderI
     await deps.bank?.providers[linked.provider]?.revoke?.(linked.credential);
   } catch {
     deps.log?.(`bank revoke for ${maskUserId(userId)} did not work`);
+  }
+}
+
+/**
+ * Hardening R6 (DAT-6): someone who used send money has a Plaid user (bank/plaidPayments.ts `user`: their name and phone). A send record
+ * or a saved payee means one was made (or may have been); nobody else is looked up at Plaid. Never throws; never logs a value.
+ */
+async function removePlaidUserNow(deps: Deps, state: UserState): Promise<void> {
+  if (!(state.sends?.length || state.sendPayees?.length)) return;
+  const userId = state.profile.userId;
+  const ref = plaidUserRef(userId);
+  try {
+    const cfg = plaidConfig(process.env);
+    if (!cfg) throw new PaymentError('NO_KEYS');
+    await removePlaidUser(cfg, ref, deps.payments?.fetch ?? fetch);
+  } catch (err) {
+    deps.log?.(`plaid user removal for ${maskUserId(userId)} did not work (${err instanceof PaymentError ? err.code : errorName(err)})`);
+    keepPlaidUserForRetry(deps, userId, ref, deps.clock.now());
   }
 }
 
@@ -397,6 +417,19 @@ function keepForRetry(deps: Deps, userId: string, rec: Pick<BankSync, 'provider'
   }
 }
 
+/** Hardening R6 (DAT-6): a Plaid user removal that failed, kept as a pending revoke (the client_user_id only, sealed) for the daily retry. */
+function keepPlaidUserForRetry(deps: Deps, userId: string, ref: string, now: Date): void {
+  if (!deps.bank?.vault) { deps.log?.(`OPERATOR: the Plaid user for ${maskUserId(userId)} could not be removed or kept for a retry: remove it in Plaid's dashboard`); return; }
+  try {
+    const entry: PendingRevoke = { id: randomUUID(), provider: 'plaid', kind: 'plaid_user', sealed: deps.bank.vault.seal(ref, PENDING_REVOKE_AAD), since: utcDay(now), triedOn: utcDay(now), tries: 1 };
+    const all = [...(deps.store.getMeta().pendingRevokes ?? []), entry];
+    if (all.length > PENDING_REVOKES_KEPT) deps.log?.(`OPERATOR: ${all.length - PENDING_REVOKES_KEPT} bank revoke(s) dropped unretried (list full)`);
+    deps.store.setMeta({ pendingRevokes: all.slice(-PENDING_REVOKES_KEPT) });
+  } catch (err) {
+    deps.log?.(`OPERATOR: the Plaid user for ${maskUserId(userId)} could not be kept for a retry (${errorName(err)}): remove it in Plaid's dashboard`);
+  }
+}
+
 /**
  * Hardening B9 (DAT-6): from the scheduler's tick (scheduler.ts tickAll). Each kept revoke is tried at most once a UTC day; one that works
  * is dropped, one older than PENDING_REVOKE_DAYS is dropped with an operator line. Never logs the credential or the provider's words.
@@ -407,14 +440,21 @@ export async function pendingRevokeTick(deps: Deps, now: Date = deps.clock.now()
   const today = utcDay(now);
   const keep: PendingRevoke[] = [];
   for (const e of list) {
-    if (Date.parse(today) - Date.parse(e.since) > PENDING_REVOKE_DAYS * 86_400_000) { deps.log?.(`OPERATOR: a ${e.provider} bank revoke never worked in ${PENDING_REVOKE_DAYS} days and was dropped`); continue; }
+    if (Date.parse(today) - Date.parse(e.since) > PENDING_REVOKE_DAYS * 86_400_000) { deps.log?.(`OPERATOR: a ${e.kind === 'plaid_user' ? 'Plaid user removal' : `${e.provider} bank revoke`} never worked in ${PENDING_REVOKE_DAYS} days and was dropped`); continue; }
     if (e.triedOn === today) { keep.push(e); continue; }
     try {
+      if (e.kind === 'plaid_user') {
+        // Hardening R6 (DAT-6): a Plaid user removal kept from a delete.
+        const cfg = plaidConfig(process.env);
+        if (!cfg || !deps.bank) throw new Error('no way to remove');
+        await removePlaidUser(cfg, deps.bank.vault.open(e.sealed, PENDING_REVOKE_AAD), deps.payments?.fetch ?? fetch);
+        continue;
+      }
       const provider = deps.bank?.providers[e.provider];
       if (!provider?.revoke || !deps.bank) throw new Error('no way to revoke');
       await provider.revoke(deps.bank.vault.open(e.sealed, PENDING_REVOKE_AAD));
     } catch {
-      deps.log?.(`kept ${e.provider} bank revoke did not work (try ${e.tries + 1})`);
+      deps.log?.(`kept ${e.kind === 'plaid_user' ? 'Plaid user removal' : `${e.provider} bank revoke`} did not work (try ${e.tries + 1})`);
       keep.push({ ...e, triedOn: today, tries: e.tries + 1 });
     }
   }
