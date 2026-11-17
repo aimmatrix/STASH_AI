@@ -261,6 +261,8 @@ export interface Profile {
   homeTz?: string;
   /** When they chose homeTz. */
   homeTzAt?: IsoTime;
+  /** HOME_COUNTRY_ENABLED=1: how many time questions had been sent before they moved to homeCountry (brain/homeTurn.ts timeAsks counts from it). */
+  homeTzAskBase?: number;
   /** Free trial: ends 7 days after joining. */
   trialEndsAt?: IsoTime;
   /**

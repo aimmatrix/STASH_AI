@@ -34,7 +34,13 @@ export const HOME_TIME_AGAIN = "Sorry, I didn't catch that. What time is it ther
  * `askTime`: the country has several zones, so the line ends with the one time question (HOME_TIME_Q). `zone`: the time zone just
  * changed to the country's only one, named as it reads before "time" ('German', 'UK'), so they know once.
  */
-export function homeSaved(m: HomeMarket, o: { how: 'yes' | 'named'; searchable: boolean; searchOn: boolean; askTime?: boolean; zone?: string }): string {
+export function homeSaved(m: HomeMarket, o: { how: 'yes' | 'named'; searchable: boolean; searchOn: boolean; askTime?: boolean; zone?: string; keepZone?: string; example?: string }): string {
+  // Several zones and the time question is used up: say which time stays and how to change it.
+  if (o.keepZone) {
+    const keep = `I'm still on ${o.keepZone} time, so tell me your time zone if that's wrong, like "my time zone is ${o.example ?? 'Toronto'}".`;
+    if (!o.searchOn || !o.searchable) return `Got it, you live in ${m.name}. ${keep}`;
+    return o.how === 'yes' ? `Got it, I'll search ${m.adjective} shops. ${keep}` : `Got it, I'll search shops in ${m.name}. ${keep}`;
+  }
   if (o.askTime) {
     if (!o.searchOn) return `Got it, you live in ${m.name}. ${HOME_TIME_Q}`;
     if (!o.searchable) return `Got it, you live in ${m.name}, but I can't search shops there yet. ${HOME_TIME_Q}`;
