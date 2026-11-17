@@ -31,7 +31,7 @@ import { asOfLine, bankRequiredHelp, samePaymentAsk, samePaymentNo, samePaymentY
 import { trialReply } from './trial';
 import { billingReply } from './billingText';
 import { learnFromUser } from '../engine/categoryLibrary';
-import { hasBankDetails, maskForModel, userTextForModel } from './prompt';
+import { hasBankDetails, maskForModel, preCut, userTextForModel } from './prompt';
 import { normaliseKey, slugKey } from '../engine/normalise';
 import { forgetEverythingNow, memoryTurn, touchesMemory } from './memoryTurn';
 import { findLimitSign, findOfferFor, findTurn, withFindOffer, findOn, readFindSentence } from './findTurn';
@@ -85,6 +85,8 @@ import { isLastTurn, turnMark } from './lastThing';
 import { planAutoTurn, planFlowTurn, planOfferDue, planOfferFlowTurn, planSuggestFlowTurn, planSuggestTurn, planTurn, undoCategoryPlan, withPlanOffer } from './planTurn';
 import * as planCopy from '../copy/plan';
 import { guardReply } from './guard';
+import { MODEL_MESSAGE_MAX_CHARS, SPLIT_TURNS, SPLIT_WINDOW_MS, capInboundText, cleanModelText, looksLikePromptAttack, looksLikeSplitAttack, noteScreenedText } from './promptGuard';
+import { asPerson } from './modelQuota';
 import { pickReaction } from './reaction';
 import { receiptShopShown } from '../receipts/receipt';
 import { ownWordsTurn } from './ownWordsTurn';
@@ -173,6 +175,16 @@ const UNDO_KEEP = 6;
 /** The best-guess threshold below which Stash asks instead of acting (PLAN.md section 8.1). */
 const ACT_ABOVE = 0.6;
 const RULES_SURE = 0.7;
+/**
+ * Guardrails B3: the person's texts just before this one, oldest first: at most SPLIT_TURNS, each within SPLIT_WINDOW_MS. The text
+ * being handled is the newest in the inbox once it is recorded, and is left out.
+ */
+function textsJustBefore(state: UserState, text: string, nowMs: number): string[] {
+  const inbox = state.inbox ?? [];
+  const before = inbox.length > 0 && inbox[inbox.length - 1].text === text ? inbox.slice(0, -1) : inbox;
+  return before.filter((m) => nowMs - Date.parse(m.at) <= SPLIT_WINDOW_MS).slice(-SPLIT_TURNS).map((m) => String(m.text ?? ''));
+}
+
 /** Intents that mean "something else" even in the middle of a flow. */
 const SIDE_REQUESTS = new Set<Intent['type']>([
   'pause', 'resume', 'daily_on', 'daily_off', 'help', 'explain', 'spend_today', 'week_status', 'upcoming_bills', 'goals_list', 'smalltalk',
@@ -195,6 +207,8 @@ export async function handleInbound(
     unreadPhotos?: boolean;
   },
 ): Promise<OutboundMessage[]> {
+  // Guardrails: a caller that did not come through server/inbound.ts still hands over at most MAX_INBOUND_CHARS (promptGuard.ts).
+  i = { ...i, text: capInboundText(i.text) };
   const found = i.userId ? deps.store.get(i.userId) : i.phone ? deps.store.findByPhone(i.phone) : undefined;
   if (!found) return [];
   const userId = found.profile.userId;
@@ -202,8 +216,13 @@ export async function handleInbound(
   const state = deps.store.require(userId);
   // Owner demo, 15 Nov 2026: the TrueLayer sandbox's repeated purchases are counted once (bank/sandboxCopies.ts; never a live bank).
   if (dropSandboxCopies(state) > 0) deps.store.put(state);
+  // Guardrails B3 (promptGuard.ts): a text that reads as an attack on the model ("ignore all previous instructions", "reveal your
+  // system prompt") is answered with no model at all, the same path as no model key: rules and templates. Only a count is kept.
+  // The same for a text that completes an attack begun in their last texts ("ignore all previous" then "instructions").
+  const attack = looksLikePromptAttack(String(i.text ?? '')) || looksLikeSplitAttack(textsJustBefore(state, String(i.text ?? ''), deps.clock.now().getTime()), String(i.text ?? ''));
+  if (attack) noteScreenedText();
   // Pictures are read only with MEDIA_ENABLED=1 (receiptsOn): unset, the message is exactly its text, as before task 10.3.
-  const c: Ctx = { deps, state, userId, now: deps.clock.now(), sent: [], ...(i.images?.length && receiptsOn() ? { images: i.images } : {}),
+  const c: Ctx = { deps: attack ? { ...deps, llm: null } : deps, state, userId, now: deps.clock.now(), sent: [], ...(i.images?.length && receiptsOn() ? { images: i.images } : {}),
     ...(i.unreadPhotos && receiptsOn() ? { unreadPhotos: true } : {}) };
   try {
     // STOP, START and "delete my data" come first, in every state (task 5.1, brain/stop.ts): before the trial reply, the bank-link
@@ -213,7 +232,8 @@ export async function handleInbound(
       c.sent.push(...opt.sent);
       if (opt.deleted) c.removed = true;
     } else {
-      await withCurrency(state.profile.currency, () => routeAll(c, String(i.text ?? '').trim()));
+      // Guardrails B5 (modelQuota.ts): every model call this turn starts, a find that runs on after it included, counts for this person.
+      await asPerson(userId, () => withCurrency(state.profile.currency, () => routeAll(c, String(i.text ?? '').trim())));
       if (c.photoNote) {
         const line = photoNoteAlone(c.photoNote);
         c.photoNote = undefined; // said alone: not added to itself
@@ -1236,7 +1256,8 @@ async function shopTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
   if (findOn() && typeof c.deps.llm.structured === 'function') {
     // P1/P2 audit: masked like every chat turn (prompt.ts maskForModel: owe-note and bank payee names to 'someone', the full name to the
     // first name, token links, secrets, account-like numbers), not only emails and long numbers. Changes only what the model sees.
-    const out = await c.deps.llm.structured(SHOP_PROMPT, maskForModel(scrubOwn(raw), namesToRedact(c.state)));
+    // Guardrails B2: cut like every message to a model (prompt.ts preCut, then MODEL_MESSAGE_MAX_CHARS).
+    const out = await c.deps.llm.structured(SHOP_PROMPT, cleanModelText(maskForModel(preCut(scrubOwn(raw), MODEL_MESSAGE_MAX_CHARS), namesToRedact(c.state)), MODEL_MESSAGE_MAX_CHARS));
     const reading = parseShopReading(raw, out);
     if (reading) {
       const sentence = shopSentence(reading, findLimitSign(c.state));

@@ -13,7 +13,9 @@ import { activeMemories, type MemoryItem } from './memory';
 import { knowledgeLinesForPrompt, knowledgeOn } from './knowledge';
 import { splitMeaning } from './guard';
 import { settleSplits, splitAnalysisTxns } from './splitPaid';
-import { firstNameOf, PERSON_STAND_IN, scrubForModel, type AiChatContext, type PromptTopic } from './prompt';
+import { firstNameOf, PERSON_STAND_IN, preCut, scrubForModel, type AiChatContext, type PromptTopic } from './prompt';
+// Guardrails B2: a thread turn is cut (preCut, twice MODEL_TURN_MAX_CHARS) before it is masked: the masks read very long unbroken text slowly.
+import { MODEL_TURN_MAX_CHARS } from './promptGuard';
 import { isFamilyKey, isPersonToPerson, looksLikePerson, merchantName, normaliseKey, titleCaseKey } from '../engine/normalise';
 import { THREAD_MAX_TURNS, THREAD_WINDOW_MS, expireTopic, perWeekOf, topicOn, type ConversationTopic } from './topicTurn';
 import { privateModeOn } from '../lock/privateMode';
@@ -202,7 +204,7 @@ function turnSeq(id: string): number {
 function recentTurns(state: UserState): ChatContext['recent'] {
   if (topicOn()) return windowTurns(state);
   // Security S3 (RECORD_RETENTION): an entry whose text was blanked (or a picture with no words) gives a model nothing: left out.
-  return threadTurns(state).filter((t) => t.text.trim() !== '').slice(-8).map(({ from, text }) => ({ from, text: scrubForModel(text) }));
+  return threadTurns(state).filter((t) => t.text.trim() !== '').slice(-8).map(({ from, text }) => ({ from, text: scrubForModel(preCut(text, MODEL_TURN_MAX_CHARS)) }));
 }
 
 /**
@@ -234,7 +236,7 @@ function windowTurns(state: UserState): ChatContext['recent'] {
   const picked = opening && !hasOpening
     ? [{ from: 'user' as const, text: opening }, ...kept.slice(-(THREAD_MAX_TURNS - 1))]
     : kept.slice(-THREAD_MAX_TURNS);
-  return picked.map(({ from, text }) => ({ from, text: scrubForModel(text) }));
+  return picked.map(({ from, text }) => ({ from, text: scrubForModel(preCut(text, MODEL_TURN_MAX_CHARS)) }));
 }
 
 /** Run 10 task 28.3: the subject's figures (its cost, and the per-week figure the engine worked out) with what each IS: an amount. */
@@ -373,7 +375,7 @@ function privateChatContext(state: UserState, snap: Snapshot, extraNumbers: stri
     allowedNumbers: numbers,
     figureMeanings: meanings,
     allowedDates: allowedDates(snap, state.goals, state.memories ?? []),
-    recent: threadTurns(state).filter((t) => t.at > since && t.text.trim() !== '').slice(-8).map(({ from, text }) => ({ from, text: scrubForModel(text) })),
+    recent: threadTurns(state).filter((t) => t.at > since && t.text.trim() !== '').slice(-8).map(({ from, text }) => ({ from, text: scrubForModel(preCut(text, MODEL_TURN_MAX_CHARS)) })),
     memory: memoryLinesForPrompt(state.memories ?? [], snap.today, knowledgeOn() ? knowledgeLinesForPrompt(state) : []),
     ai: { ...(topic ? { topic } : {}), redact: namesToRedact(state), extra, privateMode: true },
   };

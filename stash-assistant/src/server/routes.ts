@@ -61,6 +61,7 @@ import { sendWhatsApp, twilioConfig, twilioMedia, twilioMediaAuth, verifySignatu
 import { featureOn } from '../features';
 import { IMESSAGE_READY_CAP_MS, IMESSAGE_TYPING_HOLD_MS, LOOP_NO_RECENT_CHAT, reactIMessage, reactWhatsApp, typingIMessage, typingWhatsApp, typingWhile, WHATSAPP_TYPING_MS, type CallOpts } from '../transport/presence';
 import { pickReaction, REACTION_EMOJI } from '../brain/reaction';
+import { capInboundText } from '../brain/promptGuard';
 import { isCommandText, isOptOutInput } from '../brain/stop';
 import { MAX_IMAGES, MAX_IMAGE_BYTES, decodeSimImage, fetchMedia, type MediaFetchResult } from '../media/fetch';
 import { SCENARIOS } from '../types';
@@ -898,7 +899,8 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     const xml = (r: FastifyReply) => r.code(200).header('Content-Type', 'text/xml; charset=utf-8').send(EMPTY_TWIML);
 
     const from = typeof params.From === 'string' ? normalisePhone(params.From) : '';
-    const body = typeof params.Body === 'string' ? params.Body : '';
+    // Guardrails: cut at the door (promptGuard.ts MAX_INBOUND_CHARS), before anything reads it.
+    const body = capInboundText(params.Body);
     // Not on the allow-list: ignored. With `*`, a number not let in gets at most the one line (inbound.ts admitInbound).
     const door = from ? admitInbound({ env, store, now: clock.now(), app: 'whatsapp', phone: from, text: body }) : 'ignore';
     if (door === 'ignore') return xml(reply);
@@ -954,6 +956,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       return { ok: true };
     }
     if (ev.type === 'ignore') return { ok: true };
+    ev.text = capInboundText(ev.text); // guardrails: cut at the door (promptGuard.ts MAX_INBOUND_CHARS), before anything reads it
     // Not on the allow-list: ignored. With `*`, a number not let in gets at most the one line (inbound.ts admitInbound).
     const door = admitInbound({ env, store, now: clock.now(), app: 'imessage', phone: ev.phone, text: ev.text });
     if (door === 'ignore') return { ok: true };
