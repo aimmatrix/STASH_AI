@@ -70,6 +70,8 @@ export function createClaudeClient(o: ClaudeOptions): LlmClient {
       // Guardrails B5: the SDK's API errors carry the HTTP status; only that number is passed on (never the message or the body).
       const status = (e as { status?: unknown } | null)?.status;
       if (typeof status === 'number') { try { o.onStatus?.(status); } catch { /* a listener never changes the answer */ } }
+      // Hardening round 2: the SDK's timeout and connection errors carry no status; they are told as 0 (no answer), as openai.ts does.
+      else if (e instanceof Anthropic.APIConnectionError) { try { o.onStatus?.(0); } catch { /* a listener never changes the answer */ } }
       return null;
     }
   }

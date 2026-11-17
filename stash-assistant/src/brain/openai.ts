@@ -68,8 +68,12 @@ export function createOpenAiClient(o: OpenAiOptions): LlmClient {
     const fetchImpl = o.fetchImpl ?? fetch;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    // Hardening round 2: a request that never answered (our timeout, or a network failure) is told to the gate as status 0
+    // (modelQuota.ts NO_ANSWER_STATUS), once, so a provider that is down is paused like one answering 5xx.
+    let told = false;
+    const noAnswer = (): void => { if (told) return; told = true; try { o.onStatus?.(0); } catch { /* a listener never changes the answer */ } };
     const timedOut = new Promise<null>((resolve) => {
-      timer = setTimeout(() => { controller.abort(); resolve(null); }, waitMs);
+      timer = setTimeout(() => { noAnswer(); controller.abort(); resolve(null); }, waitMs);
     });
     const run = (async (): Promise<string | null> => {
       const res = await fetchImpl(o.endpoint ?? OPENAI_URL, {
@@ -86,6 +90,7 @@ export function createOpenAiClient(o: OpenAiOptions): LlmClient {
         }),
         signal: controller.signal,
       });
+      told = true;
       try { o.onStatus?.(res.status); } catch { /* a listener never changes the answer */ }
       if (!res.ok) return null;
       const body = (await res.json()) as ChatResponse;
@@ -93,7 +98,7 @@ export function createOpenAiClient(o: OpenAiOptions): LlmClient {
       if (!choice || choice.message?.refusal || choice.finish_reason === 'length') return null;
       const text = choice.message?.content;
       return typeof text === 'string' && text.trim() !== '' ? text : null;
-    })().catch(() => null);
+    })().catch(() => { if (!controller.signal.aborted) noAnswer(); return null; });
     try {
       return await Promise.race([run, timedOut]);
     } finally {

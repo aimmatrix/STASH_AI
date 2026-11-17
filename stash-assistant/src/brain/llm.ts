@@ -167,7 +167,7 @@ export function createLlm(
       if (!c) return null;
       // With a gate (the live server), guardrails B5 owns pausing a provider: it reads the status (401/402 an hour; 403/429 a minute,
       // only from two senders), so one person's refused texts never switch a provider off for everyone. Hardening D8's breaker counts
-      // every empty answer whoever caused it, so it is used only where there is no gate. (Follow-up: teach the gate 5xx and timeouts.)
+      // every empty answer whoever caused it, so it is used only where there is no gate. (Hardening round 2: the gate now also counts 5xx and no answer.)
       return gate ? gatedClient(c, p, gate) : breakerLlm(c, { name: p, log: warn });
     })
     .filter((c): c is LlmClient => c !== null);

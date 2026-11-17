@@ -10,7 +10,8 @@
 //  - A provider answering 401 or 402 (a bad key, no credit: the account, never one person's text) is left alone for an hour. A 403
 //    or a 429 can be caused by ONE person (a text or a photo the provider refuses, or their own burst), so it only fails that
 //    request; the provider is left alone for a minute only after SOFT_FAIL_STREAK such answers in a row, with no good answer
-//    between, from at least SOFT_FAIL_SOURCES different senders. One person can never switch the model off for everyone.
+//    between, from at least SOFT_FAIL_SOURCES different senders. One person can never switch the model off for everyone. Hardening
+//    round 2: a 5xx or no answer at all (a timeout, a network failure: status 0) counts toward the same run, by the same rules.
 //    A paused provider is skipped, so a chain goes to the next one and a lone provider answers null.
 //
 // Over any limit the call answers null without a request: the existing "the model gave nothing" path, where the rules and the
@@ -38,6 +39,13 @@ export const RATE_PAUSE_MS = 60 * 1000;
 export const SOFT_FAIL_STREAK = 5;
 /** From at least this many different senders (a person's id, or the service itself): one person alone never pauses a provider. */
 export const SOFT_FAIL_SOURCES = 2;
+/**
+ * Hardening round 2: the status an adapter reports for a request that got no answer at all (it timed out, or the network failed).
+ * With 5xx it counts toward the same run as 403 / 429, by the same rules: SOFT_FAIL_STREAK in a row from SOFT_FAIL_SOURCES senders.
+ */
+export const NO_ANSWER_STATUS = 0;
+/** A 403 / 429, a 5xx or no answer: one failure in a run that may pause the provider for a minute (never on one sender alone). */
+const softFail = (status: number): boolean => status === 403 || status === 429 || status === NO_ANSWER_STATUS || (status >= 500 && status <= 599);
 /** The share of MODEL_DAILY_CEILING at which the one operator line goes out. */
 export const CEILING_WARN_SHARE = 0.8;
 /**
@@ -127,7 +135,10 @@ export function modelCapReached(state: UserState, store: Pick<ModelStore, 'getMe
 export interface ProviderGate {
   /** May `provider` be sent a request now? Takes one from the service's day when it may. */
   allow(provider: ModelProvider): boolean;
-  /** The provider answered `status`. 401 / 402 pause it; a run of 403 / 429 from several senders pauses it briefly; a 2xx ends a run. */
+  /**
+   * The provider answered `status` (0: no answer, a timeout or a network failure). 401 / 402 pause it; a run of 403 / 429 / 5xx / no
+   * answer from several senders pauses it briefly; a 2xx ends a run.
+   */
   status(provider: ModelProvider, status: number): void;
 }
 
@@ -185,7 +196,7 @@ export function createModelGuard(o: ModelGuardOptions): ModelGuard {
       if (status >= 200 && status < 300) { softFails.delete(provider); return; }
       let ms = 0;
       if (status === 401 || status === 402) ms = AUTH_PAUSE_MS;
-      else if (status === 403 || status === 429) {
+      else if (softFail(status)) {
         // Whose request it was is read only to count different senders; it is never stored past the run or logged.
         const run = softFails.get(provider) ?? { count: 0, sources: new Set<string>() };
         run.count += 1;
@@ -202,7 +213,7 @@ export function createModelGuard(o: ModelGuardOptions): ModelGuard {
         const until = t + ms;
         if ((g.pausedUntilMs?.[provider] ?? 0) >= until) return; // already paused at least as long: one line per pause
         o.store.setMeta({ model: { ...g, pausedUntilMs: { ...(g.pausedUntilMs ?? {}), [provider]: until } } });
-        log(`[model] ${provider} answered ${status}: ${provider} is skipped for ${ms === AUTH_PAUSE_MS ? 'an hour' : 'a minute'}.${ms === AUTH_PAUSE_MS ? ' Check its key and account.' : ''}`);
+        log(`[model] ${provider} ${status === NO_ANSWER_STATUS ? 'did not answer' : `answered ${status}`}: ${provider} is skipped for ${ms === AUTH_PAUSE_MS ? 'an hour' : 'a minute'}.${ms === AUTH_PAUSE_MS ? ' Check its key and account.' : ''}`);
       } catch { /* a pause that cannot be saved: the next answer tries again */ }
     },
   };
