@@ -77,6 +77,7 @@ import { parseGoalCancel } from './goalCancel';
 import { standsAlone, type OpenItem } from './standsAlone';
 import * as interruptCopy from '../copy/interrupt';
 import * as notSpendCopy from '../copy/notSpend';
+import { moneyWords, negativeAmount, otherCurrency } from './moneyWords';
 import * as goalCancelCopy from '../copy/goalCancel';
 import { dataViewOn } from '../lock/export';
 import { noteScamLine, scamLineFor } from './scamGuard';
@@ -366,8 +367,16 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // gets one short line. A bare number has no currency, so it uses the account's. A paused user is not written to (route() handles
   // that), so the line is not sent to them.
   const mine = currentCurrency();
+  // Hardening C1 (MON-1, MON-13, MON-14): "4 quid 50", "£12 50", "3 pound fifty", "50p", "a fiver", "for 3.5" read as the pounds and pence
+  // they are (moneyWords.ts). After send money and payee details, which read their own figures; pound accounts only.
+  if (mine === 'GBP' && raw) raw = moneyWords(raw);
+  // Hardening C1 (rig T5): "spent -£5 on lunch" was logged as £5. A negative amount beside a spend word is never logged.
+  if (raw && negativeAmount(raw) && /\b(?:spent|spend|paid|bought|cost|log|add)\b/i.test(raw)) return sayIt('reply', notSpendCopy.NEGATIVE);
   const foreign = state.profile.paused ? null : foreignMoney(raw, mine);
   if (foreign) return sayIt('reply', afford.currencyMismatch({ typed: foreign.currency, mine, amount: foreign.pence }));
+  // Hardening C1 (live 8.3): euros (a currency no account uses) were not seen at all, and the text fell to a menu.
+  const euros = state.profile.paused ? null : otherCurrency(raw);
+  if (euros && /\b(?:spent|spend|paid|bought|cost|log|add)\b/i.test(raw)) return sayIt('reply', notSpendCopy.otherCurrency(euros, mine === 'NGN' ? 'naira' : mine === 'GBP' ? 'pounds' : 'dollars'));
   // Task 10.3: a picture with no words while signing up is not read (one line); with words, linking reads the words as before.
   if (!raw && isLinking(state)) return receiptsOn() ? sayIt('reply', receiptCopy.PHOTO_DURING_SIGNUP_LINE) : undefined;
   if (!raw && !c.images) return;
@@ -2572,7 +2581,8 @@ async function logSpend(
   } = {},
 ): Promise<void> {
   const { state, deps } = c;
-  const shown$ = (text: string): string => (o.exact ? text.replace(`Got it, ${formatMoney(intent.amount)}`, `Got it, ${formatExact(intent.amount)}`) : text);
+  // Hardening C1: what they typed is said back to the penny ("£12.50 on lunch", never "£13"). The left figures keep their rounding.
+  const shown$ = (text: string): string => (o.exact !== false ? text.replace(`Got it, ${formatMoney(intent.amount)}`, `Got it, ${formatExact(intent.amount)}`) : text);
   const label = spendLabel(intent.label, raw);
   const today = toLocalIsoDay(c.now, timeZoneFor(state.profile));
   // A day that is not today and not a counted day of this week: nothing is logged, one line (FAIL-SAFE: never filed under today).

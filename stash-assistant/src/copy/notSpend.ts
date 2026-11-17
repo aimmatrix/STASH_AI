@@ -13,3 +13,9 @@ export const splitOff = (amount: Pence, what: string): string =>
 /** "Jay paid 10" with no split or IOU for Jay. Nothing logged; both ways to say it are given. */
 export const whoPaid = (name: string, amount: Pence): string =>
   `Did ${name} pay you back ${formatExact(amount)}? Say "${name} paid me back ${formatExact(amount)}". If you spent it, say "spent ${formatExact(amount)} on…".`;
+
+/** Hardening C1 (rig T5): "spent -£5 on lunch". Nothing logged. */
+export const NEGATIVE = "I can't log a negative amount. If you got money back, say \"got £5 back from Tesco\".";
+
+/** Hardening C1 (live 8.3): "spent €20 on lunch" on a pound account. Nothing logged. `mine` is the account's money in words ("pounds"). */
+export const otherCurrency = (typed: string, mine: string): string => `I only count ${mine}, so I haven't counted ${typed}. Tell me the amount in ${mine}.`;
