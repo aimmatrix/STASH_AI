@@ -70,10 +70,15 @@ import { accessOf, restartAllowed } from '../billing/subscription';
 import { recordRetentionTick } from '../store/recordRetention'; // security run S3 (RECORD_RETENTION=1 only)
 import { sendMoneyTick } from '../brain/sendMoneyTurn';
 import { pendingRevokeTick } from '../brain/stop';
+import { countOp } from '../opsCounters';
 
 export interface TickOptions extends AdvanceOptions {
   /** Real clock only: how late a message slot may still go (default SLOT_GRACE_MINUTES). Tests only. */
   graceMinutes?: number;
+  /** Hardening R6 (OPS-7): one person's share of a tick before tickAll moves on (default TICK_USER_BUDGET_MS). Tests only. */
+  userBudgetMs?: number;
+  /** Hardening R6 (OPS-7): what runs for one person (default tickUser). Tests only. */
+  runUser?: (userId: string) => Promise<OutboundMessage[]>;
 }
 
 export interface AdvanceOptions {
@@ -295,20 +300,77 @@ export async function tickUser(deps: Deps, userId: string, now: Date, opts: Tick
   return sent;
 }
 
-/** One tick of the real clock for everyone. One user failing never stops the others. */
+/** Hardening R6 (OPS-7): how many people a tick works on at once. */
+export const TICK_CONCURRENCY = 4;
+/** Hardening R6 (OPS-7): one person's share of a tick. Past it the tick moves on; their work finishes (or not) in the background. */
+export const TICK_USER_BUDGET_MS = 30_000;
+/** A tick at least this long is logged with its duration (a shorter one only shows in the ticks / tickMs counters). */
+export const TICK_SLOW_LOG_MS = 10_000;
+
+/**
+ * Hardening R6 (OPS-7): the people whose tick is still running (one that passed TICK_USER_BUDGET_MS and was left to finish), per store.
+ * Such a person is skipped by the next ticks until it settles, so one person never has two ticks at once (no second bank read piling up,
+ * and their slot keys, committed before any send, are read by one tick at a time).
+ */
+const stillRunning = new WeakMap<object, Set<string>>();
+const runningFor = (store: object): Set<string> => {
+  let set = stillRunning.get(store);
+  if (!set) { set = new Set(); stillRunning.set(store, set); }
+  return set;
+};
+
+/**
+ * One tick of the real clock for everyone. One user failing never stops the others. Hardening R6 (OPS-7): TICK_CONCURRENCY people at a
+ * time, each with TICK_USER_BUDGET_MS, so one slow bank cannot hold everyone; the messages come back in the store's order, as before.
+ * Slot keys stay committed before sending inside tickUser (at most once), whatever order people finish in.
+ */
 export async function tickAll(deps: Deps, now: Date = deps.clock.now(), opts: TickOptions = {}): Promise<OutboundMessage[]> {
-  const sent: OutboundMessage[] = [];
-  for (const { profile } of deps.store.list()) {
+  const started = Date.now();
+  const users = deps.store.list().map((s) => s.profile.userId);
+  const running = runningFor(deps.store);
+  const budget = opts.userBudgetMs ?? TICK_USER_BUDGET_MS;
+  const run = opts.runUser ?? ((userId: string) => tickUser(deps, userId, now, opts));
+  const results: OutboundMessage[][] = users.map(() => []);
+  let next = 0;
+  let late = 0;
+  let skipped = 0;
+  const one = async (i: number): Promise<void> => {
+    const userId = users[i]!;
+    if (running.has(userId)) { skipped += 1; return; }
+    running.add(userId);
+    let work: Promise<OutboundMessage[]>;
+    try { work = run(userId); } catch (err) { work = Promise.reject(err); }
+    const settled = work.then(
+      (out) => ({ out }),
+      (err: unknown) => { deps.log?.(`tick failed for ${maskUserId(userId)}: ${safeError(err)}`); return { out: [] as OutboundMessage[] }; },
+    ).finally(() => { running.delete(userId); });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const overBudget = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), budget); });
     try {
-      sent.push(...(await tickUser(deps, profile.userId, now, opts)));
-    } catch (err) {
-      deps.log?.(`tick failed for ${maskUserId(profile.userId)}: ${safeError(err)}`);
+      const done = await Promise.race([settled, overBudget]);
+      if (done === null) {
+        late += 1;
+        countOp('tickUserTimeouts');
+        deps.log?.(`tick for ${maskUserId(userId)} passed ${Math.round(budget / 1000)} s; moved on (it finishes in the background)`);
+        return;
+      }
+      results[i] = done.out;
+    } finally {
+      clearTimeout(timer);
     }
-  }
+  };
+  const worker = async (): Promise<void> => {
+    while (next < users.length) await one(next++);
+  };
+  await Promise.all(Array.from({ length: Math.min(TICK_CONCURRENCY, users.length) }, () => worker()));
   await recordRetentionTick(deps, now); // security run S3: RECORD_RETENTION=1 only, at most once a day; unset it returns at once
   await sendMoneyTick(deps, now); // hardening B7 (DAT-14): pending payments no check in this process watches; SEND_MONEY_ENABLED=1 only
   try { await pendingRevokeTick(deps, now); } catch (err) { deps.log?.(`kept bank revokes not tried (${safeError(err)})`); } // hardening B9 (DAT-6)
-  return sent;
+  const ms = Date.now() - started;
+  if (ms >= TICK_SLOW_LOG_MS || late > 0 || skipped > 0) {
+    deps.log?.(`tick: ${users.length} users in ${ms} ms${late ? `, ${late} past the ${Math.round(budget / 1000)} s limit` : ''}${skipped ? `, ${skipped} still running from an earlier tick` : ''}`);
+  }
+  return results.flat();
 }
 
 async function fireSlot(c: Ctx, hhmm: string, opts: AdvanceOptions): Promise<void> {

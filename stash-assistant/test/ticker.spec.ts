@@ -286,7 +286,9 @@ describe('ticker mechanics', () => {
       systemClock: true,
       wrapSend: (base) => async (userId, kind, text) => { if (kind === 'weekly_review') { calls++; await gate; } return base(userId, kind, text); },
     });
-    const ticker = createTicker({ deps: w.deps, opts: NO_FEED });
+    // Hardening R6 (OPS-7): a per-person budget longer than the hang, so the TICK itself stays stuck and the ticker's own overlap guard
+    // is what is tested here (the next test has the default budget).
+    const ticker = createTicker({ deps: w.deps, opts: { ...NO_FEED, userBudgetMs: 60 * MIN } });
     ticker.start();
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(2 * MIN + 5000); // the 18:00 tick starts and blocks inside send
@@ -298,6 +300,35 @@ describe('ticker mechanics', () => {
     release();
     await vi.advanceTimersByTimeAsync(0);
     expect(ticker.busy()).toBe(false);
+    expect(w.of(w.ids[0], 'weekly_review')).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(10 * MIN);
+    expect(w.of(w.ids[0], 'weekly_review')).toHaveLength(1);
+    await ticker.stop();
+  });
+
+  // Hardening R6 (OPS-7): with the default 30-second budget a person whose send hangs no longer holds the ticker: it moves on, later ticks
+  // skip that person while their run is still going (never two at once), and the message still goes once.
+  it('a person whose tick hangs: the tick moves on after the budget, later ticks skip them, and the message goes once', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(z('2026-11-15T17:58:00Z'));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let calls = 0;
+    const w = await realWorld('2026-11-15T17:58:00Z', [{ phone: UK_PHONE }], {
+      systemClock: true,
+      wrapSend: (base) => async (userId, kind, text) => { if (kind === 'weekly_review') { calls++; await gate; } return base(userId, kind, text); },
+    });
+    const ticker = createTicker({ deps: w.deps, opts: NO_FEED });
+    ticker.start();
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(2 * MIN + 5000); // the 18:00 tick starts and blocks inside send
+    expect(calls).toBe(1);
+    await vi.advanceTimersByTimeAsync(31_000); // past the person's budget: the tick ends
+    expect(ticker.busy()).toBe(false);
+    await vi.advanceTimersByTimeAsync(5 * MIN); // five more ticks while the person's send is stuck: each skips them
+    expect(calls).toBe(1);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
     expect(w.of(w.ids[0], 'weekly_review')).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(10 * MIN);
     expect(w.of(w.ids[0], 'weekly_review')).toHaveLength(1);
