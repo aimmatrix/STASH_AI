@@ -17,6 +17,9 @@ export const PHOTO_OTHER_LINE = "That doesn't look like a receipt. I can read re
 export const SCREENSHOT_NOT_YET_LINE = "That looks like a banking app screen. I can't add payments from those yet.";
 
 /** A receipt that does not add up to its own total (or could not be read at all), or "no" to its tax question: nothing is kept. */
+/** Hardening C19: the model said the shop or the total was not clearly legible. Nothing kept. */
+export const RECEIPT_UNCLEAR = "I couldn't read that clearly. Try a sharper photo, or type what it says.";
+
 export const RECEIPT_NOT_RECONCILED_LINE = "I couldn't make that receipt add up to its total. Could you send a flatter photo, or type what you got?";
 
 /**
