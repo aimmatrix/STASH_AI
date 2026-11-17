@@ -68,7 +68,7 @@ const MEMORY = has(/remember|know about you|you told me|nothing saved|nothing ye
 const HELP = has(/Here's what you can text me|what I can do|I can help|you can (?:text|ask)/i);
 const ADD_BANK = all(has(/https?:\/\//), has(/bank/i));
 const SPEND_FOOD = all(has(/food|groceries|eating/i), has(/£\d/));
-const SPEND = (r: string) => (/£\d/.test(r) && /spen[dt]|spending|paid/i.test(r)) || /^Nothing spent\b/m.test(r);
+const SPEND = (r: string) => (/£\d/.test(r) && /spen[dt]|spending|paid|on (?:food|groceries)|biggest/i.test(r)) || /^Nothing spent\b/m.test(r);
 const LOGGED = has(/Got it, £|Logged|Log £[\d.]+ on .*\? Reply yes or no/i);
 const COMMANDISH = [GOALS_LIST, ACCOUNTS_LIST, BANKS_LIST, has(/\b(?:dropped|cancelled)\b/i), has(/Got it, £/), has(/Added £/)];
 

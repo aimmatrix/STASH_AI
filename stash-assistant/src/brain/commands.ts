@@ -215,7 +215,9 @@ export function suggestFor(raw: string, state: UserState, max = 3, o: { strongOn
   if (/\b(?:goals?|saving for|save up|savings? goals?|pots?)\b/.test(t)) add('show my goals');
   if (/\b(?:accounts?|balances?|saver|isa|current account|in the bank|my money)\b/.test(t)) add('show my accounts');
   if (/\b(?:banks?|linked|connected)\b/.test(t)) add(/\b(?:add|link|connect|another|new)\b/.test(t) ? 'add a bank' : 'show my banks');
-  if (/\b(?:owes?|owed|owing|paid me back|pay me back|splits?)\b/.test(t)) add('who owes me');
+  // (Only asked: "Jay owes me" is a statement about Jay, the split feature's own sentence, never a menu.)
+  const asks = /\?/.test(String(raw ?? '')) || /^(?:who|what|whats|what's|which|does|do|is|are|any|anyone|anybody|how|can|could|show|list|tell)\b/.test(t);
+  if (asks && /\b(?:owes? me|owed|owing me|paid me back|pay me back|my splits|open splits)\b/.test(t)) add('who owes me');
   if (/\b(?:credit card|card)\b/.test(t)) add('what do I owe on my credit card');
   if (category && /\b(?:spen[dt]|spending|cost|much)\b/.test(t)) add(`how much have I spent on ${category}`);
   if (/\b(?:bills?|due|direct debits?|standing orders?|coming out|subscriptions?|rent)\b/.test(t)) add("what's coming out this week");

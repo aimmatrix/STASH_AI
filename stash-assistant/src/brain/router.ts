@@ -118,7 +118,7 @@ import { receiptShopShown } from '../receipts/receipt';
 import { ownWordsTurn } from './ownWordsTurn';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
-  amountOf, buyingWish, someonePaid, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, parseCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf, isAdviceAsk,
+  amountOf, buyingWish, someonePaid, goalsListAsk, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, parseCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf, isAdviceAsk,
   type Correction, type CorrectionKind, type Topic, type TxnCorrection,
   parseSplitReply,
 } from './rules';
@@ -1614,7 +1614,9 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
   const strayAnswer = rr.intent.type === 'answer' && !openQuestion(c.state, c.now) && !latestAsked(c.state, c.now, FREE_TEXT_ANSWER_MS);
   if (!acts && QUESTIONISH.test(raw) && (first.confidence < RULES_SURE || strayAnswer || (rr.intent.type === 'set_goal' && rr.intent.target === undefined)) && await openTurn(c, raw, snap)) return;
   // OPEN_CHAT_ENABLED: a status question that asked something the fixed line cannot answer ("food last month", "when do I get paid").
-  if (!c.rewritten && OPEN_STATUS.has(rr.intent.type) && needsOpenAnswer(raw) && await openAnswer(c, raw, snap)) return;
+  // (Owner phone test, 17 Nov 2026: a plain ask for the goals list, "what am I saving for", is the fixed list, not a model's summary.)
+  if (!c.rewritten && OPEN_STATUS.has(rr.intent.type) && needsOpenAnswer(raw) && !(rr.intent.type === 'goals_list' && goalsListAsk(normaliseText(raw)))
+    && await openAnswer(c, raw, snap)) return;
   // Hardening A4 (LLM-10): a spend or goal top-up that only the model read is asked about first; the rules' own reads act as before.
   if ((rr.source === 'llm' || c.rewritten) && (rr.intent.type === 'log_spend' || rr.intent.type === 'goal_add_money') && (await askBeforeSaving(c, raw, rr.intent))) return;
   return execute(c, rr.intent, raw, snap);
