@@ -320,10 +320,7 @@ async function turnFailed(c: Ctx, before: UserState, err: unknown): Promise<void
   const live = deps.store.get(userId);
   if (!live) return;
   try {
-    // (The day's model calls stay counted: guardrails B5, brain/modelQuota.ts.)
-    // Hardening B7 (OPS-11): payments recorded this turn stay recorded (they may exist at Plaid), so a read-back put back can never
-    // set the same request up twice and the limits still count them.
-    deps.store.put({ ...before, inbox: live.inbox, outbox: live.outbox, ...(live.threadTrimmed ? { threadTrimmed: live.threadTrimmed } : {}), ...(live.modelUse ? { modelUse: live.modelUse } : {}), ...(live.sends ? { sends: live.sends } : {}) });
+    deps.store.put(rolledBack(before, live, c.now));
   } catch (saveErr) {
     deps.log?.(`turn failed: the earlier record could not be put back (${errorName(saveErr)}) for ${maskUserId(userId)}`);
   }
@@ -332,6 +329,39 @@ async function turnFailed(c: Ctx, before: UserState, err: unknown): Promise<void
   } catch (sendErr) {
     deps.log?.(`turn failed: the apology could not be sent (${errorName(sendErr)}) for ${maskUserId(userId)}`);
   }
+}
+
+/** Profile fields written by billing (Stripe events, the pay and billing links), never by a chat turn. */
+const BILLING_PROFILE_KEYS = ['trialEndsAt', 'paidAt', 'subscription', 'endedSubscriptionIds', 'payToken', 'payTokenAt', 'billingToken', 'billingTokenAt'] as const;
+/** Record fields owned by bank sync, the scheduler or billing, which can change while a turn is waiting on a model or a provider. */
+const BACKGROUND_KEYS = ['bank', 'moreBanks', 'removedBanks', 'bankRemovedAt', 'addBank', 'analysis', 'largePaymentFresh', 'largePaymentLandedAt',
+  'largePaymentNoted', 'searchUse', 'passkey', 'verifyLinks'] as const;
+
+/**
+ * Hardening A1, narrowed after the PR #333 review: what a failed turn puts back. Only what the turn itself owns goes back to how it was
+ * before the turn (flows, questions, goals, plan, typed spends, undo, payees…). Everything another writer may have changed while the turn
+ * was waiting stays as it is now: the thread (inbox, outbox), model and payment records (they happened), bank rows and links (bank sync),
+ * billing fields (Stripe), and the other background records. Typed spends (cash_manual) come from before the turn; bank rows from now.
+ */
+export function rolledBack(before: UserState, live: UserState, now: Date): UserState {
+  const out: UserState = { ...before, inbox: live.inbox, outbox: live.outbox };
+  const o = out as unknown as Record<string, unknown>;
+  const l = live as unknown as Record<string, unknown>;
+  const keep = (k: string): void => { if (l[k] === undefined) delete o[k]; else o[k] = l[k]; };
+  keep('threadTrimmed');
+  keep('modelUse'); // the day's model calls stay counted: guardrails B5, brain/modelQuota.ts
+  keep('sends'); // hardening B7 (OPS-11): payments recorded this turn may exist at Plaid; a read-back put back can never set one up twice
+  for (const k of BACKGROUND_KEYS) keep(k);
+  out.txns = [...live.txns.filter((t) => t.type !== 'cash_manual'), ...before.txns.filter((t) => t.type === 'cash_manual')];
+  const profile = { ...before.profile } as Record<string, unknown>;
+  for (const k of BILLING_PROFILE_KEYS) {
+    const v = (live.profile as unknown as Record<string, unknown>)[k];
+    if (v === undefined) delete profile[k]; else profile[k] = v;
+  }
+  out.profile = profile as unknown as UserState['profile'];
+  // The week's figure follows the bank rows now kept; a failure here leaves the plan as it was before the turn.
+  try { recomputePlan(out, now); } catch { /* the earlier plan stands */ }
+  return out;
 }
 
 /**

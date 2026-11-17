@@ -66,3 +66,30 @@ describe('A1: a turn that throws', () => {
     expect(w.logs.some((l) => l.includes('apology could not be sent'))).toBe(true);
   });
 });
+
+describe('A1 after the PR #333 review: a failed turn keeps what other writers changed while it waited', () => {
+  it('a bank row and a billing change made during the turn survive; the turn\'s own goal and typed spend do not', async () => {
+    vi.stubEnv('OPEN_CHAT_ENABLED', '1');
+    let w!: Awaited<ReturnType<typeof world>>;
+    const llm = new FakeLlm({
+      classify: () => {
+        // While the turn waits on the model, bank sync and a Stripe event change the same live record...
+        const live = w.store.require(w.userId);
+        live.txns.push({ id: 'bank-new-1', date: '2026-11-10', amount: -1999, description: 'TESCO STORES', type: 'card' });
+        live.profile.paidAt = '2026-11-10T11:59:00.000Z';
+        // ...and this turn has already started changing things it owns.
+        live.goals.push({ id: 'g-half', name: 'Half done', target: 10000, saved: 0, weeklyContribution: 500, status: 'active' } as never);
+        live.txns.push({ id: 'cash-half', date: '2026-11-10', amount: -1200, description: 'lunch', type: 'cash_manual' });
+        throw new Error('model blew up');
+      },
+    });
+    w = await world({ llm });
+    const out = await handleInbound(w.deps, { userId: w.userId, text: 'hmm whatever about the thing', channel: 'simulator' });
+    expect(out.map((m) => m.text)).toEqual([TURN_FAILED]);
+    const after = w.store.require(w.userId);
+    expect(after.txns.some((t) => t.id === 'bank-new-1')).toBe(true); // bank sync's row kept
+    expect(after.profile.paidAt).toBe('2026-11-10T11:59:00.000Z'); // the billing change kept
+    expect(after.goals.some((g) => g.id === 'g-half')).toBe(false); // the turn's half-made goal put back
+    expect(after.txns.some((t) => t.id === 'cash-half')).toBe(false); // the turn's typed spend put back
+  });
+});
