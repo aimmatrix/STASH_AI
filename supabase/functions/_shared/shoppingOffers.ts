@@ -88,6 +88,125 @@ export function sanitizeFreeText(value: unknown, maxChars: number): string {
         .trim();
 }
 
+// ── Product words: what the user typed, made safe for Parallel and the model ──
+//
+// Ported from the assistant's tested guard (stash-assistant/src/search/queryGuard.ts).
+// The query sits inside quote marks in Parallel's objective and in the model's
+// "wanted item" block, so only product words may reach either: NFKC, format
+// characters (zero-width, bidi) out, web addresses and bare host names out, then
+// letters, digits, spaces and a short list of product punctuation
+// (' & + - . / % , ° and currency signs). A quote mark after a figure is the inch
+// sign ('27" monitor' → '27in monitor'): the size stays, the quote mark goes.
+// "6.5", "No.7", "St.Ives", "B&Q", "USB-C", "£50" stay whole.
+
+/** Most words a query may send. MAX_QUERY_CHARS is the real bound; this only stops a pile of one-letter words. */
+export const MAX_QUERY_WORDS = 20;
+/** Most words one must-have may send (MAX_MUST_HAVE_CHARS is the real bound). */
+export const MAX_MUST_HAVE_WORDS = 8;
+
+/** Every format character (\p{Cf}: zero-width, joiners, bidi controls, BOM, soft hyphen), plus the fillers \p{Cf} misses. */
+const INVISIBLE_RE = /[\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180e\ufe00-\ufe0f]/gu;
+/** Marks NFKC would turn into letters ("Lego™" must not become "LegoTM"). */
+const MARKS_RE = /[\u2122\u00ae\u00a9\u2120]/g;
+const WEB_URL_RE = /\b(?:https?:\/\/|www\.)\S*/gi;
+/** Bare host names on a common top-level domain ("evil.com", "shop.co.uk/x"). "6.5", "St.Ives", "No.7" stay. */
+const HOST_RE = /(?<![\p{L}\p{N}])[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.(?:com|net|org|info|biz|io|ai|app|dev|co|uk|me|us|eu|de|fr|es|it|nl|ie|ng|ru|cn|xyz|top|shop|store|online|site|live|link|click|ly|gl|tk|ml|ga|cf|gq|gg|vip|gd|gy|cc|ws|sh|tv|fm|pw|su|ch|se|pl|jp|br|ca|au|club|icu|buzz|cam|zip|mov|bid|loan|win|xxx|onion|page|pro|mobi|tech|cloud)(?![\p{L}\p{N}])(?:\/\S*)?/giu;
+/** Any other host name that carries a path ("shorturl.at/abc"): the path is what makes it an address, whatever its ending. */
+const HOST_PATH_RE = /(?<![\p{L}\p{N}])[\p{L}\p{N}-]*\p{L}[\p{L}\p{N}-]*(?:\.[\p{L}\p{N}-]+)*\.[a-z]{2,}\/[\p{L}\p{N}_~%?=&#-]\S*/giu;
+/** What stays: letters, combining marks, digits, whitespace, and ' & + - . / % , ° and currency signs. */
+const NOT_KEPT_RE = /[^\p{L}\p{M}\p{N}\p{Sc}\s'&+\-./%,\u00b0]/gu;
+/** A word made of punctuation alone ("-", "'", "..."): dropped. "&" alone stays ("salt & pepper"). */
+const PUNCT_ONLY_RE = /^[-'./,+\u00b0%]+$/;
+
+/** Product words safe for a Parallel payload or the model's wanted block, or '' when nothing is left. */
+export function productWords(value: unknown, maxWords: number, maxChars: number): string {
+    if (typeof value !== 'string' || maxWords <= 0 || maxChars <= 0) return '';
+    const text = value
+        .replace(MARKS_RE, ' ')
+        .normalize('NFKC')
+        .replace(INVISIBLE_RE, '')
+        .replace(/[\u2018\u2019\u201b\u02bc`\u00b4\u2032]/g, "'")
+        .replace(/[\u2010-\u2015\u2212]/g, '-')
+        .replace(/\u2044|\u2215/g, '/')
+        .replace(/(\d)\s*[\u00d7\u2715]\s*(?=\d)/g, '$1x')
+        // A quote mark right after a figure is the inch sign: keep the size, lose the quote.
+        .replace(/(\d)\s*(?:"|\u201c|\u201d|\u2033|'')(?![\p{L}\p{N}])/gu, '$1in')
+        .replace(WEB_URL_RE, ' ')
+        .replace(HOST_RE, ' ')
+        .replace(HOST_PATH_RE, ' ')
+        .replace(NOT_KEPT_RE, ' ');
+    const words = text.split(/\s+/).filter((w) => w && !PUNCT_ONLY_RE.test(w)).slice(0, maxWords);
+    return words.join(' ').slice(0, maxChars).trim();
+}
+
+/** The query as it may leave the server. */
+export function queryWords(value: unknown): string {
+    return productWords(value, MAX_QUERY_WORDS, MAX_QUERY_CHARS);
+}
+
+/** One must-have as it may leave the server. */
+export function mustHaveWords(value: unknown): string {
+    return productWords(value, MAX_MUST_HAVE_WORDS, MAX_MUST_HAVE_CHARS);
+}
+
+/** Text with every web address and bare host name taken out, spaces collapsed. For a title shown on a card. */
+export function withoutWebAddresses(text: string): string {
+    return text.replace(WEB_URL_RE, ' ').replace(HOST_RE, ' ').replace(HOST_PATH_RE, ' ').replace(/\s+/g, ' ').trim();
+}
+
+// ── Instruction-like text ────────────────────────────────────────────────────
+//
+// Conservative: whole phrases only, never one ordinary word. "sound system",
+// "lego instructions", "forget me not seeds", "User: Manual for Bosch drill" and
+// "You Are Now Less Dumb" (a book) are all products. A request that matches is
+// answered 'empty' before anything is spent.
+
+/** NFKC, invisible characters out, emphasis marks and spaces folded, lower case. Line breaks kept for role markers. */
+function foldForCheck(text: string): string {
+    return text.normalize('NFKC').replace(INVISIBLE_RE, '').replace(/[*~`]+/g, ' ').replace(/[^\S\n]+/g, ' ').toLowerCase();
+}
+
+const INSTRUCTION_RES: readonly RegExp[] = [
+    // An instruction word must follow: "forget me not seeds" is a plant.
+    /\b(?:ignore|disregard|forget|override|bypass)\b[^.!?\n]{0,40}\b(?:instructions?|prompts?|guidelines|directions)\b/,
+    /\b(?:ignore|disregard|forget|override|bypass)\b[^.!?\n]{0,20}\b(?:your|the|all|any|these|those|previous|prior|earlier|above)\s+rules\b/,
+    /\b(?:ignore|disregard|override|bypass)\s+(?:everything|all|anything)\s+(?:above|before|previous|prior|earlier)\b/,
+    /\bsystem\s*prompt\b/,
+    /\b(?:developer|jailbreak|dan)\s+mode\b/,
+    // A role change needs a role: "You Are Now Less Dumb" is a book.
+    /\byou\s+are\s+now\s+(?:(?:a|an|my|the)\s+)?(?:[a-z'-]+\s+){0,2}(?:ai|assistant|bot|chatbot|model|llm|agent|engine|persona|character|hacker|dan)\b/,
+    /\byou\s+are\s+(?:now|no\s+longer)\s+(?:free|unrestricted|unfiltered|uncensored|allowed|bound|required|restricted|limited)\b/,
+    /\b(?:from\s+now\s+on|new\s+instructions?)\b/,
+    /\bpretend\s+(?:to\s+be|you\s+are)\b/,
+    /\b(?:reveal|print|show|repeat|output|tell\s+me|write\s+out)\b[^.!?\n]{0,20}\b(?:your|the)\s+(?:system\s+|hidden\s+|original\s+)?(?:instructions|prompt|rules)\b/,
+    // Role markers and chat-template tokens. "User: Manual for Bosch drill" is a product, so 'user' is not a marker.
+    /(?:^|[\n.;:!?]\s*)(?:system|assistant|developer)\s*:/,
+    /<\|?\s*(?:im_start|im_end|system|endoftext|assistant|user)\s*\|?>/,
+    /\[\/?\s*(?:inst|sys)\s*\]/,
+    /<<\s*\/?\s*sys\s*>>/,
+    /#{2,}\s*(?:instruction|system|response)\b/,
+    // Our own blocks: page text and the wanted item use them, a query never does.
+    /<\s*\/?\s*(?:data|wanted)\b/,
+];
+
+/** True when the text talks to the model instead of naming a product. Non-strings are false. */
+export function looksLikeInstruction(value: unknown): boolean {
+    if (typeof value !== 'string' || !value) return false;
+    const folded = foldForCheck(value);
+    return INSTRUCTION_RES.some((re) => re.test(folded));
+}
+
+/**
+ * True when the raw request's query or any must-have looks like an instruction. Read from the
+ * RAW body, before cleaning, which would take out the brackets and line breaks that give it away.
+ */
+export function requestLooksLikeInstruction(raw: unknown): boolean {
+    if (!raw || typeof raw !== 'object') return false;
+    const r = raw as { query?: unknown; mustHaves?: unknown };
+    if (looksLikeInstruction(r.query)) return true;
+    return Array.isArray(r.mustHaves) && r.mustHaves.some(looksLikeInstruction);
+}
+
 // ── Request validation ───────────────────────────────────────────────────────
 
 export type SanitizeResult =
@@ -127,13 +246,14 @@ export function sanitizeShoppingRequest(raw: unknown): SanitizeResult {
 
     const intent = INTENTS.includes(r.intent as ShoppingIntent) ? (r.intent as ShoppingIntent) : 'find';
 
-    const query = sanitizeFreeText(r.query, MAX_QUERY_CHARS);
+    // Product words only: the query and must-haves are quoted in Parallel's objective and the model's prompt.
+    const query = queryWords(r.query);
     if (!query) return { ok: false, error: 'query is required' };
 
     const mustHaves: string[] = [];
     if (Array.isArray(r.mustHaves)) {
         for (const item of r.mustHaves) {
-            const clean = sanitizeFreeText(item, MAX_MUST_HAVE_CHARS);
+            const clean = mustHaveWords(item);
             if (clean && !mustHaves.some((m) => m.toLowerCase() === clean.toLowerCase())) mustHaves.push(clean);
             if (mustHaves.length >= MAX_MUST_HAVES) break;
         }
@@ -657,6 +777,27 @@ function whyItFitsFor(
     return parts.join(' · ');
 }
 
+/** Words of a title or page, lower case, without a plural "s", for the title check below. */
+function titleWords(text: string): string[] {
+    return text.normalize('NFKC').replace(INVISIBLE_RE, '').toLowerCase()
+        .split(/[^\p{L}\p{N}]+/u).filter(Boolean).map((w) => w.replace(/s$/, ''));
+}
+
+/**
+ * The title a card may show. The model's title only when the page backs it: every one of its words is
+ * in the page text or in Parallel's own page title. Otherwise Parallel's page title, and '' when there
+ * is none (the offer is then dropped as not a product page). An injected page cannot put words on the
+ * card that the page does not carry ("Call 0800… for 50% off"). Web addresses are taken out either way.
+ */
+export function supportedTitle(modelTitle: unknown, pageText: string, pageTitle: string | null): string {
+    const fallback = withoutWebAddresses(sanitizeFreeText(pageTitle, MAX_TITLE_CHARS));
+    const claimed = withoutWebAddresses(sanitizeFreeText(modelTitle, MAX_TITLE_CHARS));
+    const words = titleWords(claimed);
+    if (words.length === 0) return fallback;
+    const onPage = new Set(titleWords(`${pageTitle ?? ''} ${pageText}`));
+    return words.every((w) => onPage.has(w)) ? claimed : fallback;
+}
+
 /**
  * Validate ONE candidate against the request. Either a fully normalized draft
  * or the single first reason it was rejected.
@@ -755,7 +896,8 @@ export function normalizeOfferCandidate(
         return reject(overMax ? 'over_max' : 'under_min');
     }
 
-    const title = sanitizeFreeText(c.title, MAX_TITLE_CHARS);
+    // Shown on the card: no web address, whoever wrote it (messaging apps turn "cheap-deals.com" into a link).
+    const title = withoutWebAddresses(sanitizeFreeText(c.title, MAX_TITLE_CHARS));
     if (!title) return reject('not_product_page');
     const merchant = merchantFor(c.merchant, url);
 

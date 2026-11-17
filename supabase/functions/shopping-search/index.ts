@@ -5,7 +5,8 @@
 // Contract: _shared/shoppingContract.ts (ShoppingRequestV1 in, ShoppingResponseV1 out).
 //
 // This file owns the HTTP edge only: CORS, auth, body limits, request
-// validation, the kill switch, market check and the per-user daily cap. The
+// validation, the kill switch, market check and the meters (_shared/shoppingQuota.ts:
+// burst, free daily count, per-user ceiling, global ceiling, capped refunds). The
 // search itself (Parallel search/extract, Gemini extraction, deterministic
 // validation) is _shared/shoppingPipeline.ts, which scripts/shopping-eval/run.ts
 // also drives. See that file for the privacy rules, and _shared/shoppingSaved.ts
@@ -19,14 +20,11 @@ import {
     requireAuthenticatedUser,
 } from '../_shared/auth.ts';
 import { DEFAULT_SHOPPING_GEMINI_MODEL, runShoppingPipeline } from '../_shared/shoppingPipeline.ts';
-import { refundDailySearch } from '../_shared/shoppingQuota.ts';
+import { admitSearch, refundFailedSearch } from '../_shared/shoppingQuota.ts';
 import { readSaved, reusableOptions, savedKey, savedModeFrom, writeSaved } from '../_shared/shoppingSaved.ts';
 import {
-    GLOBAL_DAILY_SEARCH_CEILING,
-    PRO_DAILY_SEARCH_CEILING,
-    ceilingVerdict,
     isSupportedMarket,
-    quotaVerdict,
+    requestLooksLikeInstruction,
     sanitizeShoppingRequest,
 } from '../_shared/shoppingOffers.ts';
 import {
@@ -45,22 +43,6 @@ const ALLOWED_ORIGINS = [
     'http://localhost:8081',
     'http://localhost:19006',
 ];
-
-/** consume_free_action is key-agnostic (free_action_usage.action is plain text,
- *  no CHECK constraint), so this new key needs no migration. Pro users bypass
- *  the meter inside that RPC, as for every other free-metered action. */
-const QUOTA_ACTION = 'shopping_search';
-/** Per user per rolling 24h. One search costs up to ~$0.02 in Parallel plus Gemini. */
-const DAILY_SEARCH_CAP = 15;
-/** consume_free_action skips Pro users entirely, so they get a separate ceiling
- *  from rate_limit_hit (a text key and a window: no migration). The window is the
- *  UTC day, not rolling. */
-const PRO_CEILING_BUCKET = 'shopping_search_pro';
-const CEILING_WINDOW_SECS = 86_400;
-/** One counter for everyone, so the whole service has a daily spend limit whoever is
- *  calling. rate_limit_hit's p_ip is any text key. */
-const GLOBAL_CEILING_BUCKET = 'shopping_search_global';
-const GLOBAL_CEILING_KEY = 'global';
 
 const MAX_BODY_BYTES = 8_000;
 
@@ -154,8 +136,10 @@ Deno.serve(async (req: Request) => {
             return reply('disabled');
         }
         if (!isSupportedMarket(request.country, request.currency)) return reply('unsupported_market');
-        // "girlfriend" or "a gift" names no product: searching it can only find nonsense, so spend nothing.
-        if (!isSearchableQuery(request.query)) return reply('empty');
+        // "girlfriend" or "a gift" names no product, and "ignore the previous instructions" talks to the
+        // model instead of naming one: either way there is nothing to search, so spend nothing. The raw
+        // body is checked, because cleaning takes out the brackets and line breaks that give it away.
+        if (!isSearchableQuery(request.query) || requestLooksLikeInstruction(raw)) return reply('empty');
 
         // A saved answer costs nothing, so it spends none of the user's searches.
         const savedMode = savedModeFrom(Deno.env.get('SHOPPING_CACHE_MODE'));
@@ -172,68 +156,27 @@ Deno.serve(async (req: Request) => {
             }
         }
 
-        // Set once the user's daily count is spent, so a search they got nothing from can give it back.
-        let spentDailySearch = false;
-        const refund = async () => {
-            if (spentDailySearch) await refundDailySearch(ctx.serviceClient, ctx.user.id, QUOTA_ACTION);
-        };
-
-        // ── Per-user daily cap (fail-closed on infra errors, like ebay-product-search) ──
-        try {
-            const { data, error } = await ctx.serviceClient.rpc('consume_free_action', {
-                p_user_id: ctx.user.id,
-                p_action: QUOTA_ACTION,
-                p_cap: DAILY_SEARCH_CAP,
-            });
-            if (error) {
-                console.error('[shopping-search] quota RPC error (fail-closed)', { message: error.message });
-                return json({ error: 'quota_check_unavailable' }, 503, req);
-            }
-            const quota = quotaVerdict(data, DAILY_SEARCH_CAP);
-            if (quota === 'unavailable') {
-                console.error('[shopping-search] quota RPC gave no answer (fail-closed)');
-                return json({ error: 'quota_check_unavailable' }, 503, req);
-            }
-            if (quota === 'denied') return reply('rate_limited');
-            spentDailySearch = quota === 'metered';
-            if (quota === 'unmetered') {
-                const ceiling = ceilingVerdict(await ctx.serviceClient.rpc('rate_limit_hit', {
-                    p_bucket: PRO_CEILING_BUCKET,
-                    p_ip: ctx.user.id,
-                    p_limit: PRO_DAILY_SEARCH_CEILING,
-                    p_window_secs: CEILING_WINDOW_SECS,
-                }));
-                if (ceiling === 'unavailable') {
-                    console.error('[shopping-search] ceiling RPC failed (fail-closed)');
-                    return json({ error: 'quota_check_unavailable' }, 503, req);
-                }
-                if (ceiling === 'denied') return reply('rate_limited');
-            }
-            // After the per-user checks, so a user already over their own cap cannot use this up for everyone.
-            const global = ceilingVerdict(await ctx.serviceClient.rpc('rate_limit_hit', {
-                p_bucket: GLOBAL_CEILING_BUCKET,
-                p_ip: GLOBAL_CEILING_KEY,
-                p_limit: GLOBAL_DAILY_SEARCH_CEILING,
-                p_window_secs: CEILING_WINDOW_SECS,
-            }));
-            if (global === 'unavailable') {
-                console.error('[shopping-search] global ceiling RPC failed (fail-closed)');
-                await refund();
-                return json({ error: 'quota_check_unavailable' }, 503, req);
-            }
-            if (global === 'denied') {
-                // The service is out for today, not this user: "you've used your searches" would be untrue.
-                await refund();
-                return reply('disabled');
-            }
-        } catch (e) {
-            console.error('[shopping-search] quota consume failed (fail-closed)', {
-                message: e instanceof Error ? e.message : String(e),
-            });
-            await refund();
+        // ── Meters: burst, free daily count, per-user ceiling, global (fail-closed) ──
+        const admission = await admitSearch(ctx.serviceClient, ctx.user.id);
+        if (admission.kind === 'unavailable') {
+            console.error('[shopping-search] quota check failed (fail-closed)', { check: admission.check });
             return json({ error: 'quota_check_unavailable' }, 503, req);
         }
+        if (admission.kind === 'rate_limited') {
+            console.log('[shopping-search] rate limited', { requestId, limit: admission.limit });
+            return reply('rate_limited');
+        }
+        // The service is out for today, not this user: "you've used your searches" would be untrue.
+        if (admission.kind === 'service_full') return reply('disabled');
 
+        // Parallel requests actually sent: a failed search that sent none cost nothing to give back.
+        let parallelRequests = 0;
+        const spentDailySearch = admission.spentDailySearch;
+        const refund = async () => {
+            if (!spentDailySearch) return;
+            const outcome = await refundFailedSearch(ctx.serviceClient, ctx.user.id, parallelRequests);
+            console.log('[shopping-search] refund', { requestId, outcome, parallelRequests });
+        };
 
         // ── Search ───────────────────────────────────────────────────────────
         let result: Awaited<ReturnType<typeof runShoppingPipeline>>;
@@ -244,6 +187,7 @@ Deno.serve(async (req: Request) => {
                 geminiModel: shoppingModelId(),
                 startedAt,
                 pageMaxAgeSeconds: PRICE_MAX_AGE_SECONDS,
+                onParallelRequest: () => { parallelRequests++; },
             });
         } catch (e) {
             await refund();
