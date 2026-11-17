@@ -11,7 +11,7 @@ import type {
 import * as copy from '../copy/messages';
 import * as afford from '../copy/afford';
 import { exampleMoney, limitFor, weekChange } from '../copy/format';
-import { sendMoneyOn } from '../features';
+import { featureOn, sendMoneyOn } from '../features';
 import { tomorrowDaily } from '../engine/day';
 import { obligationTxnIds } from '../engine/analyse';
 import { isDiscretionarySpend } from '../engine/filters';
@@ -58,7 +58,7 @@ import * as basketCopy from '../copy/basket';
 import { basketItemsReply, linkLoggedSpend, receiptFlowAnswer, receiptsOn, receiptTurn } from './receiptTurn';
 import { describeScreenshotBatch, screenshotFlowTurn, screenshotsOn, screenshotYes, undoScreenshotBatch } from './screenshotTurn';
 import * as receiptCopy from '../copy/receipt';
-import { handleOptOut } from './stop';
+import { handleOptOut, plain } from './stop';
 import { banksTurn } from './banksTurn';
 import { banksOf, multiBankOn } from '../bank/banks';
 import { createSplit, parseSplitFamily, parseSplitWords, photoSplitOn, splitAnswer, splitFromReceipt, splitOn, splitSavedMessages, splitTurn, splitUndoRef, textBeforePhoto, undoSplitCancel, undoSplitNew, undoSplitPaid, splitLeft, type SplitAnswer } from './splitTurn';
@@ -120,6 +120,8 @@ type Rules = ReturnType<typeof parseRules>;
 interface Ctx {
   deps: Deps;
   state: UserState;
+  /** Hardening C10 (UX-10): where the text came from (a tapback goes only on iMessage). */
+  channel?: InboundMessage['channel'];
   /** The split question waiting at the start of this message (see routeAll); handed back only to splitTurn. */
   splitAsk?: UserState['splitAsk'];
   userId: string;
@@ -242,7 +244,7 @@ export async function handleInbound(
   const attack = looksLikePromptAttack(String(i.text ?? '')) || looksLikeSplitAttack(textsJustBefore(state, String(i.text ?? ''), deps.clock.now().getTime()), String(i.text ?? ''));
   if (attack) noteScreenedText();
   // Pictures are read only with MEDIA_ENABLED=1 (receiptsOn): unset, the message is exactly its text, as before task 10.3.
-  const c: Ctx = { deps: attack ? { ...deps, llm: null } : deps, state, userId, now: deps.clock.now(), sent: [], ...(i.images?.length && receiptsOn() ? { images: i.images } : {}),
+  const c: Ctx = { deps: attack ? { ...deps, llm: null } : deps, state, userId, channel: i.channel, now: deps.clock.now(), sent: [], ...(i.images?.length && receiptsOn() ? { images: i.images } : {}),
     ...(i.unreadPhotos && receiptsOn() ? { unreadPhotos: true } : {}) };
   // Hardening A1 (OPS-1): the state as it was before this turn, so a turn that throws half way never saves half its changes.
   const before = structuredClone(state);
@@ -773,8 +775,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
       delete state.profile.pausedAt;
       state.flags.pausedNoticeSent = false;
       await say(c, 'reply', copy.resumed({ day: snap.day }));
-    } else if (!state.flags.pausedNoticeSent) {
+    } else if (pausedNoticeDue(state, c.now)) {
+      // Hardening C10 (UX-14): at most once a day, not once ever, so a person who forgot the word is told it again.
       state.flags.pausedNoticeSent = true;
+      state.flags.pausedNoticeAt = nowIso(c);
       await say(c, 'system', copy.pausedNotice());
     }
     return;
@@ -1335,6 +1339,14 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
     return say(c, 'reply', copy.notSure());
   }
 
+  // Hardening C10 (UX-10): nothing the rules could read and the text is only emoji (or a sticker's placeholder), or a short rude line. A
+  // tapback already answered an emoji: no text. Otherwise one friendly line, or for rudeness one kind line; never a menu, never a model.
+  if (rr.intent.type === 'unknown' && !c.images) {
+    const small = smallTalk(raw);
+    if (small === 'emoji') return tapbackSent(c, raw) ? undefined : say(c, 'reply', copy.emojiOnly());
+    if (small === 'rude') return say(c, 'reply', copy.rudeReply());
+  }
+
   if (rr.confidence < RULES_SURE) {
     // Advice and "can I afford" are recognised by rules and never guessed at by a model.
     const topic = detectTopic(raw);
@@ -1584,6 +1596,9 @@ function typedWords(words: string, raw: string): boolean {
   return want.length > 0 && want.every((w) => said.has(w));
 }
 
+/** Hardening C10: "neither" to a "Did you mean" menu. */
+const NEITHER_RE = /^(?:neither|neither of (?:them|those|these)|none|none of (?:them|those|these)|not those|nope neither|no neither)$/;
+
 const DEFAULT_OPTIONS: Intent[] = [{ type: 'spend_today' }, { type: 'week_status' }, { type: 'upcoming_bills' }];
 
 /** Not sure: offer the two most likely meanings and never act on a guess. */
@@ -1600,8 +1615,43 @@ async function clarify(c: Ctx, raw: string, rr: Rules): Promise<void> {
     options.push(intent);
     if (options.length === 2) break;
   }
+  // Hardening C10 (UX-10): when nothing in the text pointed anywhere (gibberish), the two stock guesses are a menu of unrelated
+  // things: one kind line with an example instead.
+  if (!guessed(rr)) return say(c, 'reply', copy.notSure());
   c.state.flow = { type: 'clarify', originalText: raw, options, attempts: 0, at: nowIso(c) };
   await say(c, 'reply', copy.didYouMean({ options: options.map((o, idx) => ({ key: String(idx + 1), label: intentLabel(o) })) }));
+}
+
+/** Hardening C10 (UX-14): the "I'm paused" line goes when it was never sent in this pause, or last went over a day ago. */
+export const PAUSED_NOTICE_EVERY_MS = 24 * 60 * 60 * 1000;
+function pausedNoticeDue(state: UserState, now: Date): boolean {
+  if (!state.flags.pausedNoticeSent) return true;
+  const last = state.flags.pausedNoticeAt ? Date.parse(state.flags.pausedNoticeAt) : NaN;
+  return Number.isFinite(last) && now.getTime() - last >= PAUSED_NOTICE_EVERY_MS;
+}
+
+/** Hardening C10: did the reading of this text offer any meaning of its own (not only the stock options)? */
+function guessed(rr: Rules): boolean {
+  const own = [rr.intent, ...(rr.alternatives ?? [])];
+  return own.some((i) => i.type !== 'unknown' && i.type !== 'answer' && i.type !== 'confirm' && i.type !== 'decline');
+}
+
+/** Hardening C10 (UX-10): would a tapback have gone on this text? Only on iMessage, with REACTIONS_ENABLED=1, for a text pickReaction takes. */
+function tapbackSent(c: Ctx, raw: string): boolean {
+  return c.channel === 'imessage' && featureOn(process.env, 'REACTIONS_ENABLED') && pickReaction(raw) !== null;
+}
+
+/** Ways of being rude to Stash, as the whole short message ("you're useless", "this is rubbish", "f off"). */
+const RUDE_RE = /^(?:(?:youre|you are|ur|u r|this is|thats|that is|stash is|what a|so|such)\s+)?(?:(?:so|really|fucking|bloody|absolutely|totally|completely)\s+)?(?:useless|rubbish|crap|shit|shite|trash|garbage|stupid|dumb|thick|an? idiot|idiot|pointless|terrible|awful|pathetic|a joke|annoying|the worst|bollocks)(?:\s+(?:bot|app|stash|mate|lol|tbh))*$|^(?:f+ off|fuck off|piss off|sod off|shut up|go away|i hate (?:you|this|stash)|screw you|fuck you|wtf)$/;
+
+/** Hardening C10 (UX-10): 'emoji' for a text with no letter or digit in it; 'rude' for a short rude line; null otherwise. */
+export function smallTalk(raw: string): 'emoji' | 'rude' | null {
+  const text = String(raw ?? '').trim();
+  if (!text) return null;
+  const p = plain(text);
+  if (p === '') return 'emoji';
+  if (p.length <= 60 && RUDE_RE.test(p)) return 'rude';
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -2035,6 +2085,11 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
       }
       if (n >= 1 && n <= flow.options.length) {
         await execute(c, flow.options[n - 1], flow.originalText, snap);
+        return true;
+      }
+      // Hardening C10 (UX-10): the menu's last line, "Neither", by its number or its word.
+      if (n === flow.options.length + 1 || NEITHER_RE.test(normaliseText(raw).replace(/[.!]+$/, ''))) {
+        await say(c, 'reply', copy.neitherPicked());
         return true;
       }
       return false; // anything else: treat it as a fresh message

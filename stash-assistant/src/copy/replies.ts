@@ -151,6 +151,11 @@ export function optedOut(): string {
   return "You're opted out. I won't message you again. Text START to turn me back on.";
 }
 
+/** Hardening C10 (UX-8): added to the STOP confirmation when the person had split links still working. */
+export function stopSplitLinksLine(): string {
+  return "Your split links have stopped working too, and START won't bring them back.";
+}
+
 /** After START: one line, nothing missed is replayed. */
 export function optedBackIn(): string {
   return "You're back on. I'll text you again from now.";
@@ -237,7 +242,23 @@ export function smalltalk(i: { name: string }): string {
 
 /** Exactly one '?'. */
 export function didYouMean(i: { options: { key: string; label: string }[] }): string {
-  return `Did you mean one of these?\n${i.options.map((o) => `${o.key} ${o.label}`).join('\n')}`;
+  // Hardening C10 (UX-10): the last line is always a way out.
+  return `Did you mean one of these?\n${i.options.map((o) => `${o.key} ${o.label}`).join('\n')}\n${i.options.length + 1} Neither`;
+}
+
+/** Hardening C10 (UX-10): "Neither" to the menu above. */
+export function neitherPicked(): string {
+  return 'OK. Tell me what you were after in your own words, or text help.';
+}
+
+/** Hardening C10 (UX-10): a message of emoji only, when no tapback answered it. */
+export function emojiOnly(): string {
+  return 'Got it. Text help to see what I can do.';
+}
+
+/** Hardening C10 (UX-10): a short rude message. One kind line, nothing else. */
+export function rudeReply(): string {
+  return 'Sorry I got that wrong. Tell me what you were after, or text help.';
 }
 
 /** Second try at a question, in simpler words. */

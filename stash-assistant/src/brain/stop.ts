@@ -32,13 +32,14 @@ import { cancellable, cancelNow, deleteCustomerNow } from '../billing/provider';
 import { DELETE_BACKUPS_LINE } from '../copy/privacy';
 import { errorName } from '../log';
 import * as bc from '../copy/billing';
-import { deleteAsk, deleteCancelled, deleteTimedOut, deleteDone, optedBackIn, optedOut, stoppedHelp } from '../copy/replies';
+import { deleteAsk, deleteCancelled, deleteTimedOut, stopSplitLinksLine, deleteDone, optedBackIn, optedOut, stoppedHelp } from '../copy/replies';
 import * as bk from '../copy/banks';
 import { disconnectStopped, disconnectedByStop, readableBanks, stopBankOn } from '../bank/stopped';
 import { ON_DEMAND_WAIT_MS, syncBank } from '../bank/sync';
 import { banksTurn } from './banksTurn';
 import { relinkUrl } from './linking';
 import { pendingCancelReply } from './sendMoneyTurn';
+import { splitLinkLive } from '../split/token';
 
 /** How long after "delete my data" a DELETE still counts. After it the request is gone and a bare DELETE is just a word. */
 export const DELETE_CONFIRM_WINDOW_MS = 10 * 60 * 1000;
@@ -147,6 +148,7 @@ export async function handleOptOut(deps: Deps, state: UserState, raw: string): P
 
   // 1. STOP, from any state. Pending numbers, mid-link, mid-question, paused, trial, paid, unpaid: all the same.
   if (STOP_RE.test(t)) {
+    const hadSplitLinks = (state.splits ?? []).some((s) => splitLinkLive(s, now)); // hardening C10 (UX-8): said in the confirmation
     endSplitPages(state);
     if (state.profile.stopped) { clearOwed(state, now); return done(); } // already stopped: no second confirmation
     state.profile.stopped = true;
@@ -155,7 +157,7 @@ export async function handleOptOut(deps: Deps, state: UserState, raw: string): P
     state.flags.pausedNoticeSent = true;
     clearOwed(state, now);
     track(deps, state, 'stopped'); // no once-only key: STOP, START, STOP is two opt-outs; "already stopped" returned above, so a repeat adds nothing
-    await say(stopConfirmation(state));
+    await say(stopConfirmation(state, hadSplitLinks));
     return done();
   }
 
@@ -201,9 +203,11 @@ export async function handleOptOut(deps: Deps, state: UserState, raw: string): P
  * The one STOP confirmation. Run 9 task 21.3 (STOP_BANK_ENABLED=1, a bank linked and working): it gains the line that the bank is still
  * connected and not read while stopped, and how to disconnect it (REMOVE BANK, only with MULTI_BANK_ENABLED=1) or erase everything.
  */
-function stopConfirmation(state: UserState): string {
-  if (!stopBankOn() || !banksOf(state).some((b) => b.status === 'ok')) return optedOut();
-  return `${optedOut()}\n${multiBankOn() ? bk.stopBankLine() : bk.stopBankLineNoRemove()}`;
+function stopConfirmation(state: UserState, hadSplitLinks = false): string {
+  // Hardening C10 (UX-8): the opt-out has already happened; when split links were live, one sentence says they ended for good.
+  const first = hadSplitLinks ? `${optedOut()} ${stopSplitLinksLine()}` : optedOut();
+  if (!stopBankOn() || !banksOf(state).some((b) => b.status === 'ok')) return first;
+  return `${first}\n${multiBankOn() ? bk.stopBankLine() : bk.stopBankLineNoRemove()}`;
 }
 
 /**

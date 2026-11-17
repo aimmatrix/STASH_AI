@@ -1140,9 +1140,10 @@ describe('with no model, text the rules cannot read gets a useful short reply', 
     expect(w.store.require(w.userId).txns).toHaveLength(before);
   });
 
-  it('with a model that finds nothing, the menu is still the fallback (a model can help; no model cannot)', async () => {
+  // Hardening C10 (UX-10): was "the menu is still the fallback"; gibberish no longer gets a menu of unrelated guesses.
+  it('with a model that finds nothing, gibberish gets the one not-sure line, not a menu', async () => {
     const w = await world('GBP', { llm: new FakeLlm({ classify: null }) });
-    expect((await w.say('asdfgh'))[0].text).toContain('Did you mean');
+    expect((await w.say('asdfgh'))[0].text).toMatch(/^I'm not sure what you mean/);
   });
 
   it('a model is never asked about a sentence the rules know is not a spend, and its figure is not logged', async () => {

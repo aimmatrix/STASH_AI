@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStore } from '../src/store/store';
 import { createClock } from '../src/clock';
 import { createRecordingSender } from '../src/transport/outbox';
@@ -242,13 +242,12 @@ describe('did you mean', () => {
     expect(state.flow).toBeUndefined();
   });
 
-  it('gibberish with a model that offers nothing still gets the two most useful things', async () => {
+  // Hardening C10 (UX-10): was "still gets the two most useful things" (a menu of stock guesses); now the one not-sure line.
+  it('gibberish with a model that offers nothing gets the one not-sure line, not a menu of guesses', async () => {
     const llm = new FakeLlm({ classify: null });
     const { say, state } = await setup({ settled: true, llm });
     const out = await say('asdfgh');
-    expect(out[0].text).toBe('Did you mean one of these?\n1 What you can spend today\n2 How your week is going');
-    const picked = await say('2');
-    expect(picked[0].text).toContain('spent* this week');
+    expect(out.map((m) => m.text)).toEqual(['I\'m not sure what you mean. Try "I spent £12 on lunch" or "what can I spend today".']);
     expect(state.flow).toBeUndefined();
   });
 
@@ -293,7 +292,7 @@ describe('did you mean', () => {
     const { say, state } = await setup({ llm, settled: true });
     const txns = state.txns.length;
     const out = await say('ugh money is a nightmare');
-    expect(out[0].text).toContain('Did you mean');
+    expect(out[0].text).toMatch(/Did you mean|not sure what you mean/); // hardening C10: no stock-guess menu for text that points nowhere
     expect(state.txns.length).toBe(txns);
   });
 
@@ -301,7 +300,7 @@ describe('did you mean', () => {
     const bad = { intent: { type: 'wire_money', amount: 100 }, confidence: 0.99, source: 'llm' } as unknown as IntentResult;
     const { say } = await setup({ llm: new FakeLlm({ classify: bad }), settled: true });
     const out = await say('asdfgh');
-    expect(out[0].text).toContain('Did you mean');
+    expect(out[0].text).toMatch(/not sure what you mean/); // hardening C10: was the stock-guess menu
   });
 
   it('LLM: will not pause someone\'s messages on a guess', async () => {
@@ -317,6 +316,50 @@ describe('did you mean', () => {
     await say('what can I spend today?');
     await say('1');
     expect(llm.classifyCalls).toHaveLength(0);
+  });
+});
+
+describe('hardening C10 (UX-10): emoji, rude and gibberish texts, and "neither"', () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it('emoji only, no tapback (reactions off): one friendly line, no menu, no model', async () => {
+    const llm = new FakeLlm({ classify: null });
+    const { say } = await setup({ settled: true, llm });
+    for (const t of ['👍', '😂😂', '🙃']) expect((await say(t)).map((m) => m.text)).toEqual(['Got it. Text help to see what I can do.']);
+    expect(llm.classifyCalls).toHaveLength(0);
+  });
+
+  it('emoji only on iMessage with REACTIONS_ENABLED=1: a tapback-worthy emoji gets no text; one that gets no tapback still gets the line', async () => {
+    vi.stubEnv('REACTIONS_ENABLED', '1');
+    const { deps, userId } = await setup({ settled: true });
+    const say = (text: string) => handleInbound(deps, { userId, text, channel: 'imessage' });
+    expect(await say('👍')).toEqual([]);
+    expect(await say('😂')).toEqual([]);
+    expect((await say('🙃')).map((m) => m.text)).toEqual(['Got it. Text help to see what I can do.']);
+    // WhatsApp gets no tapback, so the line
+    expect((await handleInbound(deps, { userId, text: '👍', channel: 'whatsapp' })).map((m) => m.text)).toEqual(['Got it. Text help to see what I can do.']);
+  });
+
+  it('a rude text gets one kind line, not a menu, with or without a model', async () => {
+    for (const llm of [null, new FakeLlm({ classify: null })]) {
+      const { say, state } = await setup({ settled: true, llm });
+      for (const t of ["you're useless", 'this is rubbish', 'f off', 'stupid bot']) {
+        expect((await say(t)).map((m) => m.text)).toEqual(['Sorry I got that wrong. Tell me what you were after, or text help.']);
+      }
+      expect(state.flow).toBeUndefined();
+    }
+  });
+
+  it('the "did you mean" menu ends with Neither; picking it by number or word drops the menu and logs nothing', async () => {
+    const { say, state } = await setup({ settled: true });
+    const txns = state.txns.length;
+    const out = await say('£12');
+    expect(out[0].text).toMatch(/\n3 Neither$/);
+    expect((await say('3')).map((m) => m.text)).toEqual(['OK. Tell me what you were after in your own words, or text help.']);
+    expect(state.flow).toBeUndefined();
+    await say('£12');
+    expect((await say('neither')).map((m) => m.text)).toEqual(['OK. Tell me what you were after in your own words, or text help.']);
+    expect(state.txns.length).toBe(txns);
   });
 });
 
@@ -342,6 +385,18 @@ describe('pause and resume', () => {
     expect(state.profile.paused).toBe(false);
     expect(state.flags.pausedNoticeSent).toBe(false);
     expect(texts(await say('how am I doing'))).toContain('spent');
+  });
+
+  it('hardening C10 (UX-14): while paused, the notice goes again after a day (with the RESUME word), never twice in a day', async () => {
+    const { say, state, clock } = await setup();
+    await say('pause');
+    expect((await say('hello?')).map((m) => m.text)).toEqual(["I'm paused. Text RESUME to start again."]);
+    clock.advanceMinutes(23 * 60);
+    expect(await say('hello??')).toEqual([]);
+    clock.advanceMinutes(61);
+    expect((await say('anyone there')).map((m) => m.text)).toEqual(["I'm paused. Text RESUME to start again."]);
+    expect(await say('still there')).toEqual([]);
+    expect(state.profile.paused).toBe(true);
   });
 
   it('START resumes too, and a second pause gets a fresh notice', async () => {

@@ -553,7 +553,7 @@ describe('replies', () => {
     expect(copy.cantAdvise()).toBe("I can't advise on that, but I can show you what you've got to spend.");
     expect(copy.shortfallQuestion()).toBe("Your bills come to more than I can see coming in. Is there money I'm missing?\n1 Yes\n2 No, it's tight right now");
     expect(copy.didYouMean({ options: [{ key: '1', label: 'What you can spend today' }, { key: '2', label: 'How your week is going' }] })).toBe(
-      'Did you mean one of these?\n1 What you can spend today\n2 How your week is going',
+      'Did you mean one of these?\n1 What you can spend today\n2 How your week is going\n3 Neither', // hardening C10: "Neither" added
     );
   });
 
