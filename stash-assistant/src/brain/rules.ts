@@ -1044,6 +1044,25 @@ function namesNobodyElse(raw: string, askedWords: Set<string>): boolean {
 }
 
 /**
+ * Hardening A3 (LLM-2): the yes or no a rule can see in the text: the whole text, or its first one to three words with nothing after them
+ * that turns it ("yeah go on then", "nah not now"; never "yes but not that one"). Null when there is none: a model's "confirm" or
+ * "decline" is then not taken (router.ts verifyLlm).
+ */
+export function yesNoOf(raw: string): 'confirm' | 'decline' | null {
+  const t = normaliseText(String(raw ?? '')).trim();
+  if (YES_RE.test(t)) return 'confirm';
+  if (NO_RE.test(t)) return 'decline';
+  const words = t.split(' ').filter(Boolean);
+  for (let k = Math.min(3, words.length - 1); k >= 1; k--) {
+    const head = words.slice(0, k).join(' ');
+    const rest = words.slice(k).join(' ');
+    if (YES_RE.test(head) && !/\b(?:but|not|no|never|don'?t|dont|isn'?t|wasn'?t|nah|nope|cancel|wait|unless|depends|maybe|sort of|kind of)\b/.test(rest)) return 'confirm';
+    if (NO_RE.test(head) && !/\b(?:but|yes|yeah|actually|wait|unless|depends|maybe)\b/.test(rest)) return 'decline';
+  }
+  return null;
+}
+
+/**
  * "Yeah that works, and I want to set a goal…": a yes or no to the waiting
  * question followed by something else. Returns the reply and the rest (raw), or
  * null when the message isn't shaped like that.

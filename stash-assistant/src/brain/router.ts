@@ -92,7 +92,7 @@ import { receiptShopShown } from '../receipts/receipt';
 import { ownWordsTurn } from './ownWordsTurn';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
-  amountOf, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, parseCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply,
+  amountOf, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, parseCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf,
   type Correction, type CorrectionKind, type Topic, type TxnCorrection,
   parseSplitReply,
 } from './rules';
@@ -1213,7 +1213,7 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
       // A text with an amount in it is most likely a spend log: the model gets the last message only (prompt.ts THREAD_TURNS).
       const ctx = buildChatContext(state, snap, [], amountOf(raw) !== null ? 'log' : 'classify');
       const result = await deps.llm.classify(userTextForModel(raw, ctx), ctx);
-      const verified = result ? verifyLlm(result, raw, snap.today) : null;
+      const verified = result ? verifyLlm(result, raw, snap.today, latestAsked(state, c.now, FREE_TEXT_ANSWER_MS)) : null;
       if (verified && verified.intent.type !== 'unknown' && verified.confidence > rr.confidence) {
         rr = { ...verified, alternatives: first.alternatives };
       }
@@ -1362,9 +1362,29 @@ function rulesHaveTheAnswer(rr: Rules): boolean {
  * rules read it from the text (rework round 1 of 8.6): yesterday only puts it on yesterday (logSpend checks the week), another day (or
  * yesterday and today together) refuses the model's log. FAIL-SAFE: never filed under today.
  */
-function verifyLlm(r: IntentResult, raw: string, today: IsoDay): IntentResult | null {
+export function verifyLlm(r: IntentResult, raw: string, today: IsoDay, pending?: Question): IntentResult | null {
   let intent = parseIntent(r.intent);
   if (!intent) return null;
+  // Hardening A3 (LLM-2): a model's yes or no is the person's only when a rule sees the same yes or no in their text.
+  if ((intent.type === 'confirm' || intent.type === 'decline') && yesNoOf(raw) !== intent.type) return null;
+  if (intent.type === 'answer') {
+    const said = normaliseText(raw);
+    const key = intent.optionKey;
+    // An option only when it is one the waiting question lists AND the text names it (its number or its words).
+    if (key !== undefined) {
+      const option = pending?.options.find((o) => o.key === key);
+      if (!option) return null;
+      const label = normaliseText(option.label).trim();
+      const named = new RegExp(`(?:^|\\s)${option.key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\s|$)`).test(said) || (label.length > 0 && said.includes(label));
+      if (!named) return null;
+    }
+    // Words the person did not type are never their answer.
+    const free = intent.freeText !== undefined ? normaliseText(intent.freeText).trim() : undefined;
+    const kept = free && said.includes(free) ? intent.freeText : undefined;
+    intent = { ...intent, freeText: kept };
+    if (intent.freeText === undefined) delete intent.freeText;
+    if (intent.optionKey === undefined && intent.freeText === undefined) return null;
+  }
   const typed = amountOf(raw);
   if ((intent.type === 'log_spend' || intent.type === 'goal_add_money') && intent.amount !== typed) return null;
   if (intent.type === 'log_spend') {
