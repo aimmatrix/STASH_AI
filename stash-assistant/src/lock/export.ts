@@ -188,7 +188,7 @@ function sendPayeesOf(state: UserState, open: ((sealed: string) => string | null
     try { const text = open(e.sealed); v = text ? JSON.parse(text) as Record<string, unknown> : null; } catch { v = null; }
     if (!v || typeof v.name !== 'string' || typeof v.holderName !== 'string' || typeof v.sortCode !== 'string' || typeof v.accountNumber !== 'string') continue;
     out.push({
-      shown: { name: v.name, accountName: v.holderName, sortCode: v.sortCode, accountNumber: v.accountNumber },
+      shown: { name: v.name, accountName: v.holderName, sortCode: v.sortCode, accountNumber: v.accountNumber, ...(typeof v.bankName === 'string' ? { bank: v.bankName } : {}) },
       ...(typeof v.recipientId === 'string' ? { recipientId: v.recipientId } : {}),
     });
   }

@@ -36,6 +36,8 @@ const RECIPIENT = 'recipient-id-sandbox-0001';
 
 const ASK_DETAILS = "What's Jay's sort code, account number and the name on their account?";
 const readBack = (amount: string, reason = '') => `Send ${amount} to Jay Smith (account ending 7729)${reason}? Reply YES and I'll send you a link to approve it in your bank.`;
+/** A saved payee read back without a choice: the same line and how to pay a different account of theirs (owner, 17 Nov). */
+const readBackSaved = (amount: string) => `${readBack(amount)}\nTo pay a different account, send me its details instead.`;
 
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
@@ -236,7 +238,7 @@ describe('the happy path', () => {
   it('the second time the payee is reused: no question, no second recipient/create', async () => {
     const w = await world();
     await sendJay(w);
-    expect(await w.say('pay Jay £15')).toBe(readBack('£15'));
+    expect(await w.say('pay Jay £15')).toBe(readBackSaved('£15'));
     expect(await w.say('yes')).toBe(`Tap to approve the £15 to Jay in your bank: ${LINK_URL}`);
     await w.flush();
     expect(w.paths('/payment_initiation/recipient/create')).toHaveLength(1);
@@ -380,7 +382,7 @@ describe('limits', () => {
     expect(await w.say('send £7 to Jay')).toBe("That's 3 payments today, the most I can send in a day. Try again tomorrow.");
     expect(w.paths('/payment_initiation/payment/create')).toHaveLength(3);
     w.at('2026-11-17', '09:00');
-    expect(await w.say('send £7 to Jay')).toBe(readBack('£7'));
+    expect(await w.say('send £7 to Jay')).toBe(readBackSaved('£7'));
   });
 
   it('not pounds: one line, nothing asked', async () => {
@@ -489,5 +491,147 @@ describe('the payment calls\' own guard (owner answer 192, P3)', () => {
     expect(paymentRequestProblem('/link/token/create', { products: ['transactions'] }, on)).toMatch(/product/);
     expect(paymentRequestProblem('/link/token/create', { products: ['payment_initiation', 'transfer'] }, on)).toMatch(/product/);
     expect(paymentRequestProblem('/link/token/create', { products: ['payment_initiation'] }, on)).toBeNull();
+  });
+});
+
+// ===========================================================================
+// Owner, 17 Nov: one person saved with more than one account ("Muhammad Usman" at Chase, Monzo and Santander), a "Which …?" list to pick
+// from, and "my payees" listing everyone saved.
+describe('one name, more than one account', () => {
+  const MU_CHASE = '60-84-07 12345678 Muhammad Usman';
+  const MU_MONZO = '04-00-04 87654321 Muhammad Usman';
+  const MU_SANTANDER = '09-01-28 11223344 Muhammad Usman';
+  const ASK_MU = "What's Muhammad Usman's sort code, account number and the name on their account?";
+  const OTHER = '\nTo pay a different account, send me its details instead.';
+  const back = (amount: string, account: string) => `Send ${amount} to Muhammad Usman (${account})? Reply YES and I'll send you a link to approve it in your bank.`;
+  const WHICH = 'Which Muhammad Usman? Reply with a number:\n1. Chase account ending 5678\n2. Monzo account ending 4321\n3. Santander account ending 3344\nOr send me new details to pay a different account.';
+
+  /** Chase saved first; Monzo added the same day from the read-back; Santander the next day. Three recipients at Plaid. */
+  async function threeAccounts(w: World): Promise<void> {
+    expect(await w.say('send £20 to Muhammad Usman')).toBe(ASK_MU);
+    expect(await w.say(MU_CHASE)).toBe(back('£20', 'Chase account ending 5678'));
+    expect(await w.say('YES')).toBe(`Tap to approve the £20 to Muhammad Usman in your bank: ${LINK_URL}`);
+    expect(await w.say('send £10 to Muhammad Usman')).toBe(back('£10', 'Chase account ending 5678') + OTHER);
+    expect(await w.say(MU_MONZO)).toBe(back('£10', 'Monzo account ending 4321'));
+    expect(await w.say('yes')).toContain('Tap to approve the £10 to Muhammad Usman');
+    w.at('2026-11-17', '10:00');
+    const ask = await w.say('send £5 to Muhammad Usman');
+    expect(ask.startsWith('Which Muhammad Usman? Reply with a number:\n1. Chase account ending 5678\n2. Monzo account ending 4321\nOr send me')).toBe(true);
+    expect(await w.say(MU_SANTANDER)).toBe(back('£5', 'Santander account ending 3344'));
+    expect(await w.say('YES')).toContain('Tap to approve the £5 to Muhammad Usman');
+    await w.flush();
+  }
+
+  it('each account is kept beside the others; "Which Muhammad Usman?" lists them all and a number, bank or last four picks one', async () => {
+    const w = await world();
+    await threeAccounts(w);
+    expect(w.s().sendPayees).toHaveLength(3);
+    expect(w.paths('/payment_initiation/recipient/create')).toHaveLength(3);
+    const made = w.paths().length;
+
+    expect(await w.say('send £8 to muhammad usman')).toBe(WHICH);
+    expect(await w.say('2')).toBe(back('£8', 'Monzo account ending 4321'));
+    expect(await w.say('cancel')).toBe('OK, nothing sent.');
+    expect(await w.say('send £8 to Muhammad Usman')).toBe(WHICH);
+    expect(await w.say('the santander one')).toBe(back('£8', 'Santander account ending 3344'));
+    expect(await w.say('cancel')).toBe('OK, nothing sent.');
+    expect(await w.say('send £8 to Muhammad Usman')).toBe(WHICH);
+    expect(await w.say('5678')).toBe(back('£8', 'Chase account ending 5678'));
+    expect(await w.say('cancel')).toBe('OK, nothing sent.');
+    expect(await w.say('send £8 to Muhammad Usman')).toBe(WHICH);
+    expect(await w.say('first')).toBe(back('£8', 'Chase account ending 5678'));
+    expect(await w.say('cancel')).toBe('OK, nothing sent.');
+    // Nothing at Plaid until a YES.
+    expect(w.paths()).toHaveLength(made);
+
+    // The chosen account is the one paid, with its own recipient, and no new recipient is made.
+    expect(await w.say('send £8 to Muhammad Usman')).toBe(WHICH);
+    await w.say('2');
+    expect(await w.say('YES')).toBe(`Tap to approve the £8 to Muhammad Usman in your bank: ${LINK_URL}`);
+    expect(w.paths('/payment_initiation/recipient/create')).toHaveLength(3);
+    expect(w.paths('/payment_initiation/payment/create')).toHaveLength(4);
+  });
+
+  it('an unclear pick gets one line (then gives up); cancel ends it; anything else is read as usual', async () => {
+    const w = await world();
+    await threeAccounts(w);
+    expect(await w.say('send £8 to Muhammad Usman')).toBe(WHICH);
+    expect(await w.say('4')).toBe('Reply with a number from 1 to 3, or cancel.');
+    expect(await w.say('9999')).toBe('Reply with a number from 1 to 3, or cancel.');
+    expect(await w.say('7')).toBe("I'll leave it for now. Nothing was sent.");
+    expect(w.s().flow).toBeUndefined();
+    expect(await w.say('send £8 to Muhammad Usman')).toBe(WHICH);
+    expect(await w.say('no')).toBe('OK, nothing sent.');
+    expect(await w.say('send £8 to Muhammad Usman')).toBe(WHICH);
+    expect(await w.say('how am I doing this week')).not.toContain('Muhammad');
+    expect(w.s().flow?.type).not.toBe('send_money');
+  });
+
+  it('new details from the list are a fourth account; the same account again reuses the saved one', async () => {
+    const w = await world();
+    await threeAccounts(w);
+    w.at('2026-11-18', '10:00');
+    expect(await w.say('send £8 to Muhammad Usman')).toBe(WHICH);
+    // The Monzo account again: no second recipient, nothing new saved.
+    expect(await w.say(MU_MONZO)).toBe(back('£8', 'Monzo account ending 4321'));
+    expect(await w.say('YES')).toContain('Tap to approve');
+    expect(w.paths('/payment_initiation/recipient/create')).toHaveLength(3);
+    expect(w.s().sendPayees).toHaveLength(3);
+    // A Barclays account is new.
+    expect(await w.say('send £3 to Muhammad Usman')).toBe(WHICH);
+    expect(await w.say('20-00-00 55556666 Muhammad Usman')).toBe(back('£3', 'Barclays account ending 6666'));
+    expect(await w.say('YES')).toContain('Tap to approve');
+    expect(w.s().sendPayees).toHaveLength(4);
+  });
+
+  it('the thread keeps the list and the read-back without any bank; numbers never in a reply or the store', async () => {
+    const w = await world();
+    await threeAccounts(w);
+    await w.say('send £8 to Muhammad Usman');
+    const kept = w.sent().at(-1)!;
+    expect(kept).toBe('Which Muhammad Usman? Reply with a number:\n1. Account ending 5678\n2. Account ending 4321\n3. Account ending 3344\nOr send me new details to pay a different account.');
+    await w.say('1');
+    expect(w.sent().at(-1)).toBe(`Send £8 to Muhammad Usman (account ending 5678)? Reply YES and I'll send you a link to approve it in your bank.`);
+    const store = JSON.stringify(w.s());
+    for (const n of ['12345678', '87654321', '11223344', 'Santander', 'Chase', 'Monzo']) expect(store, n).not.toContain(n);
+  });
+
+  it('a bank typed beside the details names the account; a bank word inside the holder name does not', async () => {
+    const w = await world();
+    expect(await w.say('send £20 to Jay')).toBe(ASK_DETAILS);
+    expect(await w.say(`${DETAILS}, HSBC`)).toBe(`Send £20 to Jay Smith (HSBC account ending 7729)? Reply YES and I'll send you a link to approve it in your bank.`);
+    expect(await w.say('cancel')).toBe('OK, nothing sent.');
+    expect(await w.say('send £20 to Jay')).toBe(ASK_DETAILS);
+    expect(await w.say(`40-47-84 ${ACCOUNT} Jay Chase`)).toBe(`Send £20 to Jay Chase (account ending 7729)? Reply YES and I'll send you a link to approve it in your bank.`);
+  });
+});
+
+describe('"my payees": everyone saved, one line each', () => {
+  it('lists every account by name, with the bank when sure; none saved: one line; the switch off: never answered', async () => {
+    const w = await world();
+    expect(await w.say('my payees')).toBe('You haven\'t saved anyone to pay yet. Try "send £20 to Jay".');
+    await sendJay(w);
+    await w.say('send £10 to Muhammad Usman');
+    await w.say('60-84-07 12345678 Muhammad Usman');
+    await w.say('YES');
+    w.at('2026-11-17', '10:00'); // three a day at most
+    await w.say('send £10 to Muhammad Usman');
+    await w.say('04-00-04 87654321 Muhammad Usman');
+    await w.say('YES');
+    await w.flush();
+    const list = 'People you can pay:\n• Jay: account ending 7729\n• Muhammad Usman: Chase account ending 5678\n• Muhammad Usman: Monzo account ending 4321';
+    for (const t of ['list all the current payees I have', 'My payees', 'show me my payees', 'who can I pay?', 'list my saved payees', 'payees']) {
+      expect(await w.say(t), t).toBe(list);
+    }
+    // The thread keeps it without the banks.
+    expect(w.sent().at(-1)).toBe('People you can pay:\n• Jay: account ending 7729\n• Muhammad Usman: account ending 5678\n• Muhammad Usman: account ending 4321');
+    // Asked while "Which …?" waits: answered, and the question can still be answered.
+    expect((await w.say('send £2 to Muhammad Usman')).startsWith('Which Muhammad Usman?')).toBe(true);
+    expect(await w.say('my payees')).toBe(list);
+    expect(await w.say('2')).toBe(`Send £2 to Muhammad Usman (Monzo account ending 4321)? Reply YES and I'll send you a link to approve it in your bank.`);
+
+    vi.unstubAllEnvs();
+    const off = await world({ env: { SEND_MONEY_ENABLED: '' } });
+    expect(await off.say('my payees')).not.toContain('pay yet');
   });
 });
