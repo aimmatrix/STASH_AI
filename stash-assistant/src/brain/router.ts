@@ -113,6 +113,8 @@ interface Ctx {
   stamp?: boolean;
   /** The person asked to delete their data and was removed this turn: their state is not saved again. */
   removed?: boolean;
+  /** Guardrails B3: this text read as an attack on the model, so the turn runs with no model (deps.llm is null). */
+  screened?: boolean;
   /** Task 10.3: the message's pictures, in memory only (MEDIA_ENABLED=1; never saved). Absent for a message without any. */
   images?: VisionImage[];
   /** Run 7 final review: the message had pictures that were not fetched (server/inbound.ts photosRead); a picture-only one is still answered. */
@@ -225,7 +227,7 @@ export async function handleInbound(
     if (line) deps.log?.(line);
   }
   // Pictures are read only with MEDIA_ENABLED=1 (receiptsOn): unset, the message is exactly its text, as before task 10.3.
-  const c: Ctx = { deps: attack ? { ...deps, llm: null } : deps, state, userId, now: deps.clock.now(), sent: [], ...(i.images?.length && receiptsOn() ? { images: i.images } : {}),
+  const c: Ctx = { deps: attack ? { ...deps, llm: null } : deps, ...(attack ? { screened: true } : {}), state, userId, now: deps.clock.now(), sent: [], ...(i.images?.length && receiptsOn() ? { images: i.images } : {}),
     ...(i.unreadPhotos && receiptsOn() ? { unreadPhotos: true } : {}) };
   try {
     // STOP, START and "delete my data" come first, in every state (task 5.1, brain/stop.ts): before the trial reply, the bank-link
@@ -1426,6 +1428,9 @@ async function handleTopic(c: Ctx, raw: string, topic: Topic, snap: Snapshot): P
 
   // Any other open question: the LLM may answer from the context, otherwise what we know.
   if (await openAnswer(c, raw, snap)) return;
+  // Guardrails B3: a screened text that is no question the rules know gets the plain "not sure" line, like any other screened text,
+  // not "Good question. Here's what I know: ..." (seen on the live phone test for a role-play that ended in a question).
+  if (c.screened) return say(c, 'reply', copy.notSure());
   // With open chat on, a refused facts answer gets the plain template, never a second model answer without the facts.
   if (openChatOn() && c.deps.llm) return say(c, 'reply', copy.fallbackKnown({ day: snap.day, plan: snap.plan }));
   return llmOrTemplate(c, raw, snap, [], copy.fallbackKnown({ day: snap.day, plan: snap.plan }), 'open');
