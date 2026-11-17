@@ -18,12 +18,14 @@ export function askHolder(name: string): string {
  * when Stash is sure of it (bank/payeeBank.ts). `otherAccount`: a saved account was used without a choice, so the person is told how to
  * pay a different one of theirs instead.
  */
-export function readBack(d: { amount: string; who: string; last4: string; reason?: string; bank?: string; otherAccount?: boolean; sortCode?: string }): string {
+export function readBack(d: { amount: string; who: string; last4: string; reason?: string; bank?: string; otherAccount?: boolean; sortCode?: string; later?: { when: string; ending: string } }): string {
   const reason = d.reason ? ` for ${d.reason}` : '';
   const other = d.otherAccount ? '\nTo pay a different account, send me its details instead.' : '';
   // Hardening B3 (DAT-3): a new payee (sortCode given) shows the sort code and says the name is only the one the person gave.
   const account = d.sortCode ? `${d.bank ? `${d.bank}, ` : ''}sort code ${sortCodeWords(d.sortCode)}, account ending ${d.last4}` : accountWords(d.last4, d.bank);
   const unchecked = d.sortCode ? " That's the name you gave me; I can't check it with their bank." : '';
+  // SEND_LATER_ENABLED=1: a booked payment says when ("tomorrow at 11am") and that the link comes then (copy/sendLater.ts laterEnding).
+  if (d.later) return `Send ${d.amount} to ${d.who} (${account})${reason} ${d.later.when}?${unchecked} ${d.later.ending}${other}`;
   return `Send ${d.amount} to ${d.who} (${account})${reason}?${unchecked} Reply YES and I'll send you a link to approve it in your bank.${other}`;
 }
 
@@ -125,6 +127,18 @@ export function notSent(name: string): string {
 /** The checking window ended with no answer from the bank either way: never "sent", never "nothing was sent". */
 export function notSeen(amount: string, name: string): string {
   return `I haven't seen the ${amount} to ${name} go through yet. Your bank app will show it if it does.`;
+}
+
+/**
+ * 17 Nov fix: several payments ended unseen at once (a restart picks every pending one up on the same tick): ONE message, never the same
+ * line once per payment. The same amount to the same payee is counted ("2 of £1 to Jay").
+ */
+export function notSeenMany(items: { amount: string; name: string }[]): string {
+  if (items.length === 1) return notSeen(items[0].amount, items[0].name);
+  const groups = new Map<string, number>();
+  for (const it of items) { const k = `${it.amount} to ${it.name}`; groups.set(k, (groups.get(k) ?? 0) + 1); }
+  const parts = [...groups].map(([k, n]) => (n > 1 ? `${n} of ${k}` : k));
+  return `I haven't seen ${items.length} payments go through yet: ${andList(parts)}. Your bank app will show them if they do.`;
 }
 
 /** Hardening B6 (UX-12): a shop, brand, bill or category named as the payee. */

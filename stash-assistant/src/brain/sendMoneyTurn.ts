@@ -48,14 +48,14 @@
 //   "my payees", "list all the current payees I have", "who can I pay" -> every saved account, one line each (name, bank, last four).
 // The bank is named only when Stash is sure of it (bank/payeeBank.ts); the thread keeps every such line without the bank.
 import { randomBytes, randomUUID } from 'node:crypto';
-import type { CurrencyCode, Deps, OutboundKind, Pence, SendRecord, UserState } from '../types';
+import type { CurrencyCode, Deps, OutboundKind, Pence, ScheduledSend, SendRecord, UserState } from '../types';
 import { plaidConfig } from '../bank/plaid';
 import { createPlaidPayments, PaymentError, type PlaidPayments } from '../bank/plaidPayments';
 import { banksOf } from '../bank/banks';
 import { bankNamedIn, payeeBank } from '../bank/payeeBank';
 import { COUNTRIES, timeZoneFor } from '../bank/countries';
 import { toLocalIsoDay } from '../clock';
-import { SEND_MONEY_PER_DAY_DEFAULT, sendMoneyDayMaxMinor, sendMoneyMaxMinor, sendMoneyNewPayeeMaxMinor, sendMoneyOn, sendMoneyPerDay } from '../features';
+import { SEND_MONEY_PER_DAY_DEFAULT, sendLaterOn, sendMoneyDayMaxMinor, sendMoneyMaxMinor, sendMoneyNewPayeeMaxMinor, sendMoneyOn, sendMoneyPerDay } from '../features';
 import { formatExact, moneyMentions, withCurrency } from '../money';
 import type { Say } from './linking';
 import { deliveryNotSent } from '../transport/templates';
@@ -68,6 +68,9 @@ import * as copy from '../copy/sendMoney';
 import * as payeeCopy from '../copy/payee';
 import { PAYEE_NAME_LOOKALIKE } from '../copy/security';
 import { isNotMeText, youngPayee } from '../lock/notMe';
+import { WINDOW_MS } from '../transport/templates';
+import * as later from '../copy/sendLater';
+import { bookedChanged, clockWords, MAX_AHEAD_DAYS, NOW_SLACK_MS, readWhen, whenWords } from './sendWhen';
 import { detailsLike, nameReply, parsePayee, scrubInbox } from './payeeTurn';
 import { sortCodeProblem } from '../split/rails';
 import { normaliseText, parseBareAmount } from './rules';
@@ -132,6 +135,8 @@ const NOT_A_PERSON = new Set([
   'accounts', 'bank', 'card', 'cards', 'credit', 'debit', 'rent', 'bill', 'bills', 'council', 'tax', 'phone', 'loan', 'mortgage', 'fine',
   'monzo', 'revolut', 'starling', 'barclays', 'hsbc', 'lloyds', 'natwest', 'santander', 'nationwide', 'halifax', 'chase', 'paypal', 'wise',
   'everyone', 'everybody', 'someone', 'somebody', 'people', 'all', 'both', 'each', 'money', 'cash', 'goal', 'goals', 'please', 'pls',
+  // SEND_LATER (17 Nov): "send £20 to Jay tomorrow" is never a payee called "Jay Tomorrow" (with SEND_LATER_ENABLED unset it is not a send).
+  'today', 'tonight', 'tomorrow', 'tmrw', 'later', 'morning', 'afternoon', 'evening', 'in', 'at', 'by',
 ]);
 
 /**
@@ -227,6 +232,9 @@ interface Draft {
   remove?: boolean;
   /** Hardening B7 (OPS-11): the request's reference, made at the read-back: one payment per request (SendRecord.requestRef). */
   ref?: string;
+  /** SEND_LATER_ENABLED=1: the link goes at this time (brain/sendWhen.ts); `targetAt`: the time named after "by". */
+  dueAt?: string;
+  targetAt?: string;
 }
 type Saved = { id: string; payee: Payee };
 
@@ -471,14 +479,19 @@ export async function sendMoneyTurn(state: UserState, raw: string, c: SendMoneyC
   if (LIST_PAYEES.test(normaliseText(raw))) { await listPayees(state, c); return true; }
   if (await removeTurn(state, raw, c)) return true;
   if (flow) return flowTurn(state, flow, raw, c);
-  const read = readSendSentence(raw);
+  // SEND_LATER_ENABLED=1: "send £20 to Jay tomorrow at 11am": the time is read off (brain/sendWhen.ts) and the rest read as a send.
+  const when = sendLaterOn() ? readWhen(raw, c.now, timeZoneFor(state.profile), (rest) => !!readSendSentence(asSend(rest))) : null;
+  if (when === 'past') { await c.say('reply', later.PAST); return true; }
+  if (when === 'too_far') { await c.say('reply', later.tooFar(MAX_AHEAD_DAYS)); return true; }
+  const read = readSendSentence(when ? asSend(when.rest) : raw);
   if (!read) return false;
+  const booking = when && when.dueAt.getTime() - c.now.getTime() > NOW_SLACK_MS ? when : null;
   // Hardening B6 (UX-12): a shop, brand or bill is never a person to pay (unless the person saved someone under exactly that name).
   if (read.currency === 'GBP' && looksLikeAShop(state, read.name) && !(c.deps.bank?.vault && findPayees(state, c, read.name).length > 0)) {
     await c.say('reply', copy.notAPerson(read.name, pounds(read.amountMinor)));
     return true;
   }
-  const stop = blocked(state, c, read);
+  const stop = blocked(state, c, read) ?? (booking ? bookingBlocked(state, c, booking.dueAt) : null);
   if (stop) { await c.say('reply', stop); return true; }
   const saved = findPayees(state, c, read.name);
   // Security audit (16 Nov, PASSKEY_ENABLED=1): a new name that could pass for a saved payee is refused before any detail is asked.
@@ -486,7 +499,10 @@ export async function sendMoneyTurn(state: UserState, raw: string, c: SendMoneyC
   // Hardening B4: someone new over the new-payee cap is refused before any detail is asked.
   const newStop = saved.length === 0 ? newPayeeBlocked(state, c, read.amountMinor) : null;
   if (newStop) { await c.say('reply', newStop); return true; }
-  const draft: Draft = { name: read.name, amountMinor: read.amountMinor, ...(read.reason ? { reason: read.reason } : {}) };
+  const draft: Draft = {
+    name: read.name, amountMinor: read.amountMinor, ...(read.reason ? { reason: read.reason } : {}),
+    ...(booking ? { dueAt: booking.dueAt.toISOString(), ...(booking.targetAt ? { targetAt: booking.targetAt.toISOString() } : {}) } : {}),
+  };
   if (saved.length === 1) return readBack(state, { ...draft, payeeId: saved[0].id }, shownOf(saved[0].payee), c, { otherAccount: true });
   if (saved.length > 1) return askWhich(state, draft, saved, c);
   state.flow = { type: 'send_money', awaiting: 'details', sealed: seal(c, draft), at: c.now.toISOString() };
@@ -586,6 +602,8 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
         return cancel(state, c);
       }
       state.flow = undefined; // before anything at Plaid: a second YES can never set up a second payment
+      // SEND_LATER_ENABLED=1: a time still ahead is booked; nothing at Plaid until then. One gone meanwhile goes now, as usual.
+      if (laterStill(draft, c.now)) return book(state, draft, c);
       return execute(state, draft, c);
     case 'pick': {
       if (CANCEL.test(t)) return draft.remove ? cancel(state, c, copy.payeeKept(draft.name)) : cancel(state, c);
@@ -621,7 +639,10 @@ async function askPlainYes(state: UserState, flow: Flow, draft: Draft, c: SendMo
 }
 
 /** The same name, amount and reason, for a different account the person is about to type. */
-const anotherAccount = (d: Draft): Draft => ({ name: d.name, amountMinor: d.amountMinor, ...(d.reason ? { reason: d.reason } : {}), another: true });
+const anotherAccount = (d: Draft): Draft => ({
+  name: d.name, amountMinor: d.amountMinor, ...(d.reason ? { reason: d.reason } : {}), another: true,
+  ...(d.dueAt ? { dueAt: d.dueAt, ...(d.targetAt ? { targetAt: d.targetAt } : {}) } : {}),
+});
 
 /**
  * Sort code, account number and (maybe) the holder's name, typed at the details question or, for a different account, at the read-back or
@@ -755,7 +776,10 @@ async function readBack(state: UserState, read: Draft, shown: Shown, c: SendMone
   // Hardening B7 (OPS-11): each read-back is one request, with its own reference: a YES to it can set up at most one payment.
   const draft: Draft = { ...read, ref: reference() };
   state.flow = { type: 'send_money', awaiting: 'confirm', sealed: seal(c, draft), at: c.now.toISOString() };
-  const base = { amount: pounds(draft.amountMinor), last4: shown.accountNumber.slice(-4), ...(draft.reason ? { reason: draft.reason } : {}), ...(o.otherAccount ? { otherAccount: true } : {}) };
+  const base = {
+    amount: pounds(draft.amountMinor), last4: shown.accountNumber.slice(-4), ...(draft.reason ? { reason: draft.reason } : {}),
+    ...(o.otherAccount ? { otherAccount: true } : {}), ...laterWords(state, draft, c.now),
+  };
   const full = copy.readBack({ ...base, who: shown.holderName, ...(shown.bank ? { bank: shown.bank } : {}), ...(shown.sortCode ? { sortCode: shown.sortCode } : {}) });
   await c.say('question', full, { threadMask: { full, kept: copy.readBack({ ...base, who: draft.name }) } });
   return true;
@@ -878,6 +902,118 @@ async function setUp(state: UserState, draft: Draft, payee: Payee, savedId: stri
   return true;
 }
 
+// ---------------------------------------------------------------------------
+// Booked for later (SEND_LATER_ENABLED=1, owner request 17 Nov 2026; brain/sendLater.ts fires them)
+// ---------------------------------------------------------------------------
+
+/** At most this many payments booked and not yet due, per person. */
+export const SEND_LATER_MAX_WAITING = 5;
+
+/** "schedule £20 to Jay", "schedule a payment of £20 to Jay": read as "send £20 to Jay" (only ever with a time, brain/sendWhen.ts). */
+const asSend = (rest: string): string => rest.replace(/^(?:please\s+|can you\s+|could you\s+)?schedule\s+(?:a\s+)?(?:(?:payment|transfer)\s+(?:of\s+)?)?/i, 'send ');
+
+/** The draft's time, still far enough ahead to book (not gone meanwhile, e.g. after a slow YES). */
+const laterStill = (d: Draft, now: Date): boolean => !!d.dueAt && sendLaterOn() && Date.parse(d.dueAt) - now.getTime() > NOW_SLACK_MS;
+
+/** The waiting bookings, soonest first. */
+export function waitingBookings(state: UserState): ScheduledSend[] {
+  return (state.scheduledSends ?? []).filter((b) => b.status === 'waiting').sort((a, b) => Date.parse(a.dueAt) - Date.parse(b.dueAt));
+}
+
+/**
+ * The one line that stops a booking, or null: too many waiting already, or on WhatsApp a time past the 24-hour window (Stash could not
+ * text the link then: transport/templates.ts). iMessage has no window.
+ */
+function bookingBlocked(state: UserState, c: SendMoneyCtx, dueAt: Date): string | null {
+  if (waitingBookings(state).length >= SEND_LATER_MAX_WAITING) return later.tooMany(SEND_LATER_MAX_WAITING);
+  // Only a person really reached on WhatsApp (the real sender, the WhatsApp app, a text from them on record); tests and the simulator: free.
+  const last = Date.parse(state.flags.lastInboundAt ?? '');
+  if (c.deps.send.route && (state.flags.channel ?? 'whatsapp') === 'whatsapp' && Number.isFinite(last)) {
+    const closes = last + WINDOW_MS;
+    if (dueAt.getTime() >= closes - 60_000) return later.whatsappWindow(whenWords(new Date(closes - 5 * 60_000), c.now, timeZoneFor(state.profile)));
+  }
+  return null;
+}
+
+/** "by 11am tomorrow", "by 6pm today", "by 9am on Friday", "by 7pm" (under an hour away). */
+function byWords(target: Date, now: Date, tz: string): string {
+  const w = whenWords(target, now, tz);
+  const at = w.lastIndexOf(' at ');
+  return at > 0 && !w.startsWith('in ') ? `by ${w.slice(at + 4)} ${w.slice(0, at)}` : `by ${clockWords(target, tz)}`;
+}
+
+/** The read-back's time words for a booked draft ({} for an ordinary send). */
+function laterWords(state: UserState, d: Draft, now: Date): { later?: { when: string; ending: string } } {
+  if (!laterStill(d, now)) return {};
+  const tz = timeZoneFor(state.profile);
+  const due = new Date(d.dueAt!);
+  const target = d.targetAt ? new Date(d.targetAt) : undefined;
+  const when = target ? byWords(target, now, tz) : whenWords(due, now, tz);
+  return { later: { when, ending: later.laterEnding(whenWords(due, now, tz), target ? clockWords(target, tz) : undefined) } };
+}
+
+/**
+ * The YES to a booked read-back: checked again (bank, amount, the waiting count, the WhatsApp window), then kept, sealed, until its time.
+ * Nothing is asked of Plaid now; at the time the same execute() runs as for "send £20 to Jay" (every limit checked again then).
+ */
+async function book(state: UserState, draft: Draft, c: SendMoneyCtx): Promise<boolean> {
+  const due = new Date(draft.dueAt!);
+  const stop = blocked(state, c, { amountMinor: draft.amountMinor, currency: 'GBP' }) ?? bookingBlocked(state, c, due);
+  if (stop) return cancel(state, c, stop);
+  const item: ScheduledSend = {
+    id: randomUUID(), dueAt: due.toISOString(), ...(draft.targetAt ? { targetAt: draft.targetAt } : {}), amountMinor: draft.amountMinor,
+    sealed: seal(c, draft), at: c.now.toISOString(), status: 'waiting',
+  };
+  // Done bookings are history only: the last few are kept.
+  const kept = (state.scheduledSends ?? []).filter((b) => b.status === 'waiting' || b.status === 'firing');
+  const old = (state.scheduledSends ?? []).filter((b) => b.status !== 'waiting' && b.status !== 'firing').slice(-10);
+  state.scheduledSends = [...old, ...kept, item];
+  if (c.deps.store.get(c.userId) === state) c.deps.store.put(state);
+  bookedChanged();
+  await c.say('reply', later.booked(pounds(draft.amountMinor), draft.name, whenWords(due, c.now, timeZoneFor(state.profile))));
+  return true;
+}
+
+/** A booking's name and amount for the list and the cancel line. Null when its draft cannot be opened. */
+export function bookingLabel(deps: Deps, userId: string, b: ScheduledSend): { name: string; amountMinor: Pence; amount: string } | null {
+  if (!deps.bank?.vault) return null;
+  const d = open<Draft>(deps, userId, b.sealed);
+  return d && typeof d.name === 'string' && d.amountMinor > 0 ? { name: d.name, amountMinor: d.amountMinor, amount: pounds(d.amountMinor) } : null;
+}
+
+/**
+ * The due time came (brain/sendLater.ts, which has already marked it 'firing' and saved, so it runs at most once): the same execute()
+ * as a YES to "send £20 to Jay", now, every limit checked again, its messages sent unprompted (tell(): the quiet-number and private-mode
+ * rules), the first one led by "It's time for the £20 to Jay you booked." A flow the person has open meanwhile is left as it was.
+ */
+export async function fireBooking(deps: Deps, state: UserState, b: ScheduledSend, now: Date): Promise<void> {
+  const userId = state.profile.userId;
+  const draft = deps.bank?.vault ? open<Draft>(deps, userId, b.sealed) : null;
+  if (!draft || typeof draft.name !== 'string' || !(draft.amountMinor > 0)) { deps.log?.(`send later ${maskUserId(userId)}: booking unreadable`); return; }
+  const lead = later.due(pounds(draft.amountMinor), draft.name);
+  let first = true;
+  const say = async (_kind: OutboundKind, text: string): Promise<void> => {
+    const line = first ? `${lead}\n${text}` : text;
+    first = false;
+    await tell(deps, state, line);
+  };
+  const flowBefore = state.flow;
+  const { dueAt: _due, targetAt: _target, ...asNow } = draft;
+  try {
+    await execute(state, asNow, { deps, userId, now, linking: false, say });
+  } finally {
+    if (flowBefore && state.flow === undefined) state.flow = flowBefore;
+    if (deps.store.get(userId) === state) deps.store.put(state);
+  }
+}
+
+/** A booking that missed its time by too long (brain/sendLater.ts LATE_MAX_MS): one line, nothing set up. */
+export async function tellMissed(deps: Deps, state: UserState, b: ScheduledSend, now: Date): Promise<void> {
+  const label = bookingLabel(deps, state.profile.userId, b);
+  if (!label) return;
+  await tell(deps, state, later.missed(label.amount, label.name, `at ${clockWords(new Date(b.targetAt ?? b.dueAt), timeZoneFor(state.profile))}`));
+}
+
 /**
  * The status check's one message, sent unprompted, so under the same rule as every other proactive message (brain/events.ts, urgent.ts,
  * scheduler.ts): a quiet number (security S4.5, DORMANT_GUARD=1) gets the hidden form only; a person in private mode (S4.4,
@@ -911,14 +1047,31 @@ function livePending(deps: Deps, userId: string, sendId: string): { state: UserS
   return state && rec && rec.status === 'pending' ? { state, rec } : null;
 }
 
-/** The one message of a status check: the record is settled (once) and the line told, unless the person is stopped. */
-async function settle(deps: Deps, userId: string, sendId: string, status: SendRecord['status'], text: string): Promise<void> {
+/** The record is settled (once). True when this call settled it (it was still pending). */
+function markSettled(deps: Deps, userId: string, sendId: string, status: SendRecord['status']): UserState | null {
   const now = livePending(deps, userId, sendId);
-  if (!now) return;
+  if (!now) return null;
   now.rec.status = status;
   deps.store.put(now.state);
-  if (now.state.profile.stopped) return; // stopped: nothing is sent
-  await tell(deps, now.state, text);
+  return now.state;
+}
+
+/** 17 Nov fix: the same "haven't seen it" line already went to this person this recently: it is not sent again. */
+const REPEAT_QUIET_MS = 60 * 60 * 1000;
+/** A payment still unanswered this long past the check's window when it is picked up (after a restart): settled without a word. */
+const STALE_QUIET_MS = 60 * 60 * 1000;
+
+function toldRecently(state: UserState, text: string, now: Date): boolean {
+  return state.outbox.slice(-40).some((m) => m.text === text && now.getTime() - Date.parse(m.at) < REPEAT_QUIET_MS);
+}
+
+/** The one message of a status check: the record is settled (once) and the line told, unless the person is stopped. */
+async function settle(deps: Deps, userId: string, sendId: string, status: SendRecord['status'], text: string): Promise<void> {
+  const state = markSettled(deps, userId, sendId, status);
+  if (!state || state.profile.stopped) return; // stopped: nothing is sent
+  // 17 Nov fix: two payments to the same payee for the same amount both unseen: the second line would be word for word the first.
+  if (status === 'unknown' && toldRecently(state, text, deps.clock.now())) return;
+  await tell(deps, state, text);
 }
 
 /** Plaid's answer as the one message (or null: still waiting). INITIATED is "accepted and sending", never "Sent" (hardening B7). */
@@ -982,6 +1135,10 @@ export async function sendMoneyTick(deps: Deps, now: Date = deps.clock.now()): P
   let api: PlaidPayments | undefined;
   for (const { profile } of deps.store.list()) {
     const userId = profile.userId;
+    // 17 Nov fix (the demo after a deploy: three "I haven't seen the £1 to your payee go through yet" in two seconds): every payment
+    // this tick settles for one person is told in ONE message, never one identical line per payment.
+    const lines: string[] = [];
+    const unseen: { amount: string; name: string }[] = [];
     try {
       const state = deps.store.get(userId);
       const due = (state?.sends ?? []).filter((r) => (r.status === 'pending' || r.status === 'creating') && !watching.has(r.id));
@@ -1003,11 +1160,24 @@ export async function sendMoneyTick(deps: Deps, now: Date = deps.clock.now()): P
         } catch (err) {
           deps.log?.(`send money ${maskUserId(userId)}: status ${(err instanceof PaymentError ? err.code : errorName(err)).slice(0, 64)}`);
         }
-        if (outcome !== 'waiting') { const o = outcomeLine(outcome, about); await settle(deps, userId, rec.id, o.status, o.text); }
-        else if (late) await settle(deps, userId, rec.id, 'unknown', copy.notSeen(pounds(rec.amountMinor), about.name));
+        if (outcome !== 'waiting') {
+          const o = outcomeLine(outcome, about);
+          if (markSettled(deps, userId, rec.id, o.status) && !lines.includes(o.text)) lines.push(o.text);
+        } else if (late && markSettled(deps, userId, rec.id, 'unknown') && age <= POLL_WINDOW_MS + STALE_QUIET_MS) {
+          unseen.push({ amount: pounds(rec.amountMinor), name: about.name });
+        }
       }
     } catch (err) {
       deps.log?.(`send money tick failed for ${maskUserId(userId)} (${errorName(err)})`);
+    }
+    try {
+      const state = deps.store.get(userId);
+      if (!state || state.profile.stopped) continue; // stopped: nothing is sent
+      const unseenLine = unseen.length > 0 ? copy.notSeenMany(unseen) : '';
+      const text = [...lines, ...(unseenLine && !toldRecently(state, unseenLine, now) ? [unseenLine] : [])].join('\n');
+      if (text) await tell(deps, state, text);
+    } catch (err) {
+      deps.log?.(`send money tick message failed for ${maskUserId(userId)} (${errorName(err)})`);
     }
   }
 }

@@ -1590,6 +1590,30 @@ export interface UserState {
   sendPayees?: { id: string; sealed: string; at?: IsoTime }[];
   /** Payments set up from the chat (newest last, a few kept): the day limit and the background status check read them. */
   sends?: SendRecord[];
+  /**
+   * SEND_LATER_ENABLED=1 (brain/sendLater.ts): payments the person asked for at a later time ("send £20 to Jay tomorrow at 11am"). Nothing
+   * is set up at Plaid until the time comes; then the approval link is texted. The payee and amount live only in `sealed`.
+   */
+  scheduledSends?: ScheduledSend[];
+}
+
+/** One payment booked for later (brain/sendLater.ts). The draft (payee, amount, reason, reference) is sealed; the rest is plain. */
+export interface ScheduledSend {
+  id: string;
+  /** When the approval link goes (already 15 minutes early for "by 11am"). */
+  dueAt: IsoTime;
+  /** The time the person named, when it differs from dueAt ("by 11am": 11:00). */
+  targetAt?: IsoTime;
+  amountMinor: Pence;
+  /** The sealed send draft (brain/sendMoneyTurn.ts Draft), opened only at the due time or to list/cancel it. */
+  sealed: string;
+  at: IsoTime;
+  /**
+   * waiting: not yet due; firing: saved BEFORE anything is asked of Plaid (at most once, like a scheduler slot); done: the link step ran
+   * (whatever came of it); cancelled: the person cancelled it; missed: it could not go (stopped, paused, WhatsApp window closed).
+   */
+  status: 'waiting' | 'firing' | 'done' | 'cancelled' | 'missed';
+  firedAt?: IsoTime;
 }
 
 /** One payment set up from the chat. No name and no bank details: the status message's words live only in the running check. */
