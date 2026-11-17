@@ -542,7 +542,10 @@ function detailBlocks(kind: MainAnswer, f: DetailFacts): string[] {
     const later = laterThisMonth(snap);
     if (later.length > 0) out.push(`Later this month:\n${later.map((l) => `• ${l}`).join('\n')}`);
     else { const next = nextAfterWeek(snap); if (next) out.push(`Next after this week: ${next}.`); }
-    if (snap.plan.obligationsWeekly > 0) out.push(`I set aside ${money(snap.plan.obligationsWeekly)} a week for your bills, so these are covered: your week's amount already allows for them.`);
+    // (Live rig, review fix 1: with nothing due this week, "these are covered" pointed at nothing.)
+    if (snap.plan.obligationsWeekly > 0) out.push(bills.length > 0
+      ? `I set aside ${money(snap.plan.obligationsWeekly)} a week for your bills, so these are covered: your week's amount already allows for them.`
+      : `I set aside ${money(snap.plan.obligationsWeekly)} a week for your bills, so they're covered when they come: your week's amount already allows for them.`);
     else out.push('All already set aside.');
   } else if (kind === 'goals_list') {
     // Review fix 1 (finding 8b): only what the list above does not already say. It has saved, target, date and pace; this adds what is

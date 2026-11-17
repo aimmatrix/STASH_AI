@@ -443,8 +443,8 @@ const AVOID_WORDS = `Never use these words: ${BANNED_WORDS.join(', ')}.`;
 /** What the number guard (brain/guard.ts) also checks, said up front: a figure keeps its meaning, and a date or time must be one in CONTEXT. */
 export const GUARD_RULES = 'A figure keeps the meaning in figureMeanings (left, over, spent, saved). Use only the days and times in allowedDates. '
   // Review fix 1 (finding 1): a day in a note they typed is theirs, never a fact Stash states.
-  + 'A day in knownAboutUser is only what they told you, never a fact: repeat it only in its own sentence that starts "You told me" and does nothing else. '
-  + 'When it disagrees with allowedDates or moneyFacts, give that day first, then what they said in its own "You told me" sentence. '
+  + 'A day in knownAboutUser is only what they told you, never a fact: never state it as one. '
+  + 'If they ask about that day, give the allowedDates day; only if theirs differs, add one short sentence that says they told you theirs. '
   + 'Keep to the length replyStyle asks for.';
 
 /**

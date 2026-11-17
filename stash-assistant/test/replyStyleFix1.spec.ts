@@ -98,7 +98,8 @@ describe('finding 1: dates from notes and turn labels are not engine dates', () 
   it('the prompt: only allowedDates days; a note disagreeing is said separately', () => {
     expect(GUARD_RULES).toContain('Use only the days and times in allowedDates');
     expect(GUARD_RULES).not.toContain('or recent');
-    expect(GUARD_RULES).toContain('You told me');
+    expect(GUARD_RULES).toContain('A day in knownAboutUser is only what they told you, never a fact');
+    expect(GUARD_RULES).toContain('give the allowedDates day; only if theirs differs, add one short sentence that says they told you theirs');
   });
 });
 
@@ -485,5 +486,20 @@ describe('finding 8f: the question the person sees last is the one a "yes" answe
     expect(llm.replyCalls.length).toBe(1);
     expect(out).toEqual(["You've spent a bit on other things this week.", 'Want me to break it down?']);
     expect(w.s().flow?.type).not.toBe('plan_offer');
+  });
+});
+
+describe('live rig: the detailed bills answer with nothing due this week', () => {
+  it('does not say "these are covered" when no bill is listed', async () => {
+    const w = await chat({ switches: DEMO_SWITCHES });
+    const st = w.s();
+    st.replyStyle = { detail: 'detailed' };
+    w.store.put(st);
+    const snap = refresh(w.s(), w.clock.now());
+    const { styleAnswer } = await import('../src/brain/replyStyle');
+    const none = { ...snap, plan: { ...snap.plan, billsThisWeek: [] } };
+    const text = styleAnswer('upcoming_bills', 'Nothing else is due this week.', 'detailed', { snap: none, goals: [] });
+    if (snap.plan.obligationsWeekly > 0) expect(text).toContain("so they're covered when they come");
+    expect(text).not.toContain('these are covered');
   });
 });
