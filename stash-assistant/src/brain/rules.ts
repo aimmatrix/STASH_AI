@@ -1393,8 +1393,22 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
     return res({ type: 'answer', questionId: ctx.pendingQuestion?.id, freeText: raw.trim() }, 0.7);
   }
 
+  // Hardening round 6 X item 2 (rig R5-T5 EDGE-5): a lone figure with no sign ("12", "12.50") is offered like "£12": log it, or add it to
+  // a goal. Nothing is logged until they pick. (An open question or flow took it above; so did a question Stash just asked.)
+  const lone = LONE_AMOUNT.test(t) ? parseBareAmount(t) : null;
+  if (lone !== null) return res({ type: 'log_spend', amount: lone }, 0.55, [{ type: 'goal_add_money', amount: lone }], true);
+
   const alternatives = weakSignals(t, loggable);
   return res({ type: 'unknown' }, alternatives.length ? 0.3 : 0.15, alternatives);
+}
+
+/** Round 6 X item 2: the whole text is one figure, with or without a currency sign ("12", "£12", "12.50", "1,200"). */
+export const LONE_AMOUNT = /^[£$€₦]?\s?\d[\d,]*(?:\.\d{1,2})?$/;
+
+/** Round 6 X item 2: is this text a lone amount ("12", "£12.50")? Read by rule; the model is never asked about one. */
+export function isLoneAmount(raw: string): boolean {
+  const t = normaliseText(raw).replace(/[.!]+$/, '').trim();
+  return LONE_AMOUNT.test(t) && parseBareAmount(t) !== null;
 }
 
 // ---------------------------------------------------------------------------

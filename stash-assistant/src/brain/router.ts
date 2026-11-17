@@ -115,7 +115,7 @@ import { receiptShopShown } from '../receipts/receipt';
 import { ownWordsTurn } from './ownWordsTurn';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
-  amountOf, buyingWish, someonePaid, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, parseCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf, isAdviceAsk,
+  amountOf, buyingWish, someonePaid, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, isLoneAmount, parseCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf, isAdviceAsk,
   type Correction, type CorrectionKind, type Topic, type TxnCorrection,
   parseSplitReply,
 } from './rules';
@@ -1531,6 +1531,10 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
     if (small === 'emoji') return tapbackSent(c, raw) ? undefined : say(c, 'reply', copy.emojiOnly());
     if (small === 'rude') return say(c, 'reply', copy.rudeReply());
   }
+
+  // Hardening round 6 X item 2 (rig R5-T5 EDGE-5): "12" with nothing open got "£0 spent today. £197 left this week." from the model. A
+  // lone amount gets the rules' "did you mean" menu (log a spend / add to a goal), model or no model; the model is never asked about it.
+  if (rr.specific && rr.intent.type === 'log_spend' && !c.images && isLoneAmount(raw)) return clarify(c, raw, rr);
 
   if (rr.confidence < RULES_SURE) {
     // Advice and "can I afford" are recognised by rules and never guessed at by a model.
