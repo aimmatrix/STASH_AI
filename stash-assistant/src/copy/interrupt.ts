@@ -21,3 +21,6 @@ export const TIMED_OUT = "That question timed out, so I haven't saved anything. 
 
 /** Hardening C8 (UX-5): "cancel" while a question waited (a split's "who with?", a set-up question). The question is closed. */
 export const DROPPED = 'Okay, dropped that.';
+
+/** Hardening C10 (UX-17): a message plainly in another language. */
+export const ENGLISH_ONLY = 'I only understand English for now. Try "I spent £12 on lunch" or "help".';

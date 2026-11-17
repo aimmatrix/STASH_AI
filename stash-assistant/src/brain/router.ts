@@ -8,7 +8,8 @@ import type {
 } from '../types';
 import * as copy from '../copy/messages';
 import * as afford from '../copy/afford';
-import { limitFor, weekChange } from '../copy/format';
+import { exampleMoney, limitFor, weekChange } from '../copy/format';
+import { sendMoneyOn } from '../features';
 import { tomorrowDaily } from '../engine/day';
 import { obligationTxnIds } from '../engine/analyse';
 import { isDiscretionarySpend } from '../engine/filters';
@@ -1009,8 +1010,13 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // Run 10 task 28 (CONVO_TOPIC_ENABLED=1 only; unset, topicStep returns false before reading anything): a kept subject opened, or a
   // reply read against it. After every earlier step, so a waiting question, a flow, a split, a find, memory and balance win.
   if (await topicStep(c, raw, rr, snap, !!waiting || !!open, topicOwns)) return;
+  // Hardening C10 (UX-17, rig T5): "j'ai dépensé 12 pour le déjeuner" got a menu of guesses. Plainly another language: one line.
+  if (rr.confidence < RULES_SURE && NOT_ENGLISH.test(normaliseText(raw))) return say(c, 'reply', interruptCopy.ENGLISH_ONLY);
   await dispatch(c, raw, rr, snap);
 }
+
+/** Hardening C10: words that only another language uses (French, Spanish, German, Portuguese, Italian), never an English sentence. */
+const NOT_ENGLISH = /(?<![\p{L}'])(?:j'ai|je suis|dépensé|pour le|pour la|déjeuner|combien|merci beaucoup|gasté|gastado|gaste|cuánto|cuanto|para el|ausgegeben|wie viel|für das|gastei|quanto|ho speso|per il|pranzo|bonjour|hola|gracias|danke)(?![\p{L}])/u;
 
 // ---------------------------------------------------------------------------
 // Run 10 task 28: a kept subject (CONVO_TOPIC_ENABLED=1 only)
@@ -1669,7 +1675,7 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
     case 'upcoming_bills':
       return say(c, 'reply', copy.upcomingBills({ bills: snap.plan.billsThisWeek, today: snap.today }));
     case 'help': // (P4 audit, PASSKEY_ENABLED=1 only: one more line naming NOT ME while a security notice is recent; unset, exactly help())
-      return say(c, 'reply', helpWithNotMe(state, copy.help(), c.now));
+      return say(c, 'reply', helpWithNotMe(state, copy.help(helpExtras()), c.now));
     case 'explain': // (security S4.4: it says the money coming in: a locked topic)
       return sayLocked(c, 'income', 'reply', copy.explain({ plan: snap.plan, incomes: snap.analysis.incomes, obligations: snap.analysis.obligations }));
     case 'daily_on':
@@ -2245,6 +2251,17 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
 // ---------------------------------------------------------------------------
 
 type GoalFlow = Extract<FlowState, { type: 'goal' }>;
+
+/** Hardening C10 (UX-9, live 8.2): the help list names each feature that is switched on, with one example. Nothing when all are off. */
+function helpExtras(): string[] {
+  const out: string[] = [];
+  if (receiptsOn()) out.push('a receipt photo to log it');
+  if (splitOn()) out.push(`"split ${exampleMoney('lunch')} lunch with Jay"`);
+  if (sendMoneyOn()) out.push(`"send ${exampleMoney('lunch')} to Jay" (you approve it in your bank)`);
+  if (findOn()) out.push('"find cheap trainers"');
+  out.push('"undo" to take back my last change');
+  return out;
+}
 
 /** Hardening C12: what is open that a standing-alone text must not be read into: a goal being set up, or a set-up question. */
 function openItemOf(state: UserState, q: Question | undefined): OpenItem | null {
