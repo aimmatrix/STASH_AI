@@ -142,3 +142,27 @@ describe('R3 G2.7: a bare "." or emoji (T5 EDGE-1)', () => {
     expect(llm.replyCalls).toHaveLength(0);
   });
 });
+
+describe('R3 G2.8: the time zone for a person in a country with several zones (T3 HOME-3)', () => {
+  const settled = async () => {
+    const w = await chat({ switches: SWITCHES });
+    await w.say('I live in Canada');
+    await w.say('what can I spend today'); // the time question lapses: what follows is said any time, not as its answer
+    return w;
+  };
+  it.each([['my time zone is Pacific', 'America/Vancouver'], ["I'm on Pacific time", 'America/Vancouver'], ["I'm in Vancouver", 'America/Vancouver'], ["I'm based in Toronto", 'America/Toronto']])('"%s" saves the zone', async (text, tz) => {
+    const w = await settled();
+    expect((await w.say(text))[0]).toMatch(/^Got it, I'll use \w+ time\.$/);
+    expect(w.s().profile.homeTz).toBe(tz);
+  });
+  it.each(["I'm in a meeting", "I'm in debt", "I'm in London"])('"%s" is not a zone', async (text) => {
+    const w = await settled();
+    await w.say(text);
+    expect(w.s().profile.homeTz).toBeUndefined();
+  });
+  it('a person in the UK (one zone) is told UK time stays', async () => {
+    const w = await chat({ switches: SWITCHES });
+    await w.say("I'm in Vancouver");
+    expect(w.s().profile.homeTz).toBeUndefined();
+  });
+});
