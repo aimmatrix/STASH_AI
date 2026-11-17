@@ -88,6 +88,8 @@ export function allowedNumbers(snap: Snapshot, goals: Goal[], extra: string[] = 
 
   for (const p of [day.spentBeforeToday, day.spentToday, day.allowanceToday, day.remainingWeek, day.spentBeforeToday + day.spentToday]) add(p);
   if (day.spentToday > day.allowanceToday) add(day.spentToday - day.allowanceToday);
+  // What is left of today's amount once something has been spent (the templates' "£12 left for today").
+  if (day.spentToday > 0 && day.spentToday <= day.allowanceToday) add(day.allowanceToday - day.spentToday);
   add(floorToPound(Math.floor(Math.max(0, day.remainingWeek) / Math.max(1, day.daysLeftIncludingToday))));
   add(tomorrowDaily(plan, day)?.amount);
   add(snap.usualWeek);
@@ -139,6 +141,9 @@ export function figureMeanings(snap: Snapshot, goals: Goal[], extra: string[] = 
   say(tomorrowDaily(plan, day)?.amount, 'amount');
   say(day.spentToday, 'spent'); say(day.spentBeforeToday, 'spent'); say(day.spentBeforeToday + day.spentToday, 'spent');
   if (day.spentToday > day.allowanceToday) say(day.spentToday - day.allowanceToday, 'over');
+  // Today's amount is not what is left once something has been spent (above); this is. Without it a model reads todaysAmount as what
+  // they have ("you've got £32 for today" after £4.50 was spent), which the guard rightly refuses (live check, 17 Nov 2026).
+  if (day.spentToday > 0 && day.spentToday <= day.allowanceToday) say(day.allowanceToday - day.spentToday, 'left');
   say(snap.usualWeek, 'spent');
   say(plan.incomeWeekly, 'earned');
   for (const s of analysis.incomes) { say(s.typicalAmount, 'earned'); say(s.weeklyEstimate, 'earned'); }

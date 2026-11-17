@@ -334,6 +334,8 @@ export function contextForPrompt(ctx: ChatContext): Record<string, unknown> {
       date: d.date,
       spentToday: money(d.spentToday),
       todaysAmount: money(d.allowanceToday),
+      // Only once something has been spent today and they are not over: before that, todaysAmount is itself what is left.
+      ...(d.spentToday > 0 && d.spentToday <= d.allowanceToday ? { leftToday: money(d.allowanceToday - d.spentToday) } : {}),
       leftThisWeek: d.remainingWeek >= 0 ? money(d.remainingWeek) : `${money(-d.remainingWeek)} over this week's amount`,
       daysLeftIncludingToday: d.daysLeftIncludingToday,
       overToday: d.overToday,

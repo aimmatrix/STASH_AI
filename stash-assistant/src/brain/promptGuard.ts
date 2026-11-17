@@ -245,7 +245,7 @@ function keysIn(value: unknown, out: Set<string> = new Set()): Set<string> {
  */
 const CONTEXT_KEYS = new Set([
   'knownaboutuser', 'goalnames', 'perweek', 'canspendthisweek', 'moneyinperweek', 'setasideforbillsperweek', 'setasideforgoalsperweek',
-  'billsthisweek', 'pendingquestion', 'spenttoday', 'todaysamount', 'leftthisweek', 'daysleftincludingtoday', 'overtoday', 'overweek',
+  'billsthisweek', 'pendingquestion', 'spenttoday', 'todaysamount', 'lefttoday', 'leftthisweek', 'daysleftincludingtoday', 'overtoday', 'overweek',
   'figuremeanings', 'allowednumbers', 'alloweddates', 'moneyfacts',
 ]);
 
