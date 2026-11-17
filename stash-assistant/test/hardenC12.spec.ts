@@ -111,3 +111,14 @@ describe('C12: standsAlone', () => {
     expect(standsAlone('cancel my holiday goal', plain('cancel my holiday goal'), goal)).toBe(true);
   });
 });
+
+describe('C12: rig T3 BANK-7', () => {
+  it('"tell me about payments over" with no amount asks for one and changes nothing', async () => {
+    const w = await chat({ switches: ['LARGE_PAYMENT_ENABLED'] });
+    const before = JSON.stringify(w.s().flags);
+    const out = (await w.say('tell me about payments over')).join('\n');
+    expect(out).not.toMatch(/I'll tell you about payments over £250/);
+    expect(out).toMatch(/£/);
+    expect(JSON.stringify(w.s().flags)).toBe(before);
+  });
+});

@@ -191,7 +191,7 @@ const BIG = '(?:big|large|huge)';
 const NOTES = '(?:notes?|alerts?|messages?|texts?|notifications?)';
 // FAIL-SAFE (a user's sentence): each pattern is the whole sentence, start to end. A sentence that is not plainly one of these, or a
 // negation the patterns do not cover ("don't tell me about payments over £50"), changes nothing and is routed as before.
-const SET_RE = /^(?:only )?(?:tell|text|message|let) me (?:know )?(?:about |of |when there (?:are|is|'s) |if there (?:are|is|'s) )?(?:any )?(?:payments?|spending|spends|purchases?|transactions?) (?:over|above|bigger than|more than|larger than|of more than) (.+)$/;
+const SET_RE = /^(?:only )?(?:tell|text|message|let) me (?:know )?(?:about |of |when there (?:are|is|'s) |if there (?:are|is|'s) )?(?:any )?(?:payments?|spending|spends|purchases?|transactions?) (?:over|above|bigger than|more than|larger than|of more than)(?: (.+))?$/; // (no amount: asked for one, hardening C12 / rig T3 BANK-7)
 const OFF_RE = new RegExp(`^(?:stop|no more|don't|do not|turn off|switch off) (?:telling me about |texting me about |messaging me about |tell me about |text me about |sending(?: me)? )?(?:the )?${BIG} payments?(?: ${NOTES})?$|^(?:turn |switch )?(?:the )?${BIG} payments? ${NOTES} off$`);
 const ON_RE = new RegExp(`^(?:(?:tell|text|message) me about|(?:start|keep) telling me about) (?:the )?${BIG} payments?(?: again)?$|^(?:turn|switch) (?:the )?${BIG} payments? ${NOTES} (?:back )?on$|^(?:turn|switch) (?:back )?on (?:the )?${BIG} payments? ${NOTES}$`);
 
@@ -204,7 +204,7 @@ export function largePaymentTurn(state: UserState, raw: string, ctx: LargePaymen
   const set = SET_RE.exec(text);
   if (set) {
     // FAIL-SAFE: exactly one amount, read whole, in the account's currency, and nothing else after it. Unsure: nothing is saved.
-    const rest = set[1].trim();
+    const rest = (set[1] ?? '').trim();
     const found = moneyMentions(rest);
     const one = found.length === 1 ? found[0] : null;
     const sure = one !== null && !hasUnclearMoney(rest) && rest.slice(one.end).trim() === '' && rest.slice(0, one.index).trim() === ''
