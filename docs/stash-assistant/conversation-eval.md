@@ -19,9 +19,12 @@ keyword fixed replies (balances, plan, spending queries, dispatch):
 3. **Fallback**: no model, screened as an attack, over quota, down, `other`, or nothing usable: the code answers above (now including the
    code judgement of "is that bad?"), then the rules' own reading exactly as before.
 
-Never read by the model here: any typed figure, bank details, split talk, advice asks, fixed refusals, money moves, "can I afford", a
-subject being talked over (CONVO_TOPIC), a style change, a recap, a goal cancel, or anything the rules read as a spend, goal change,
-answer, yes/no, pause or reminder. The question read gets the classify context (no figures) with the last 6 turns.
+Never read by the model here, and (review fix 1) never answered by code here either: one list, `router.ts askHandsOff`, checked before
+step 1 as well as step 2: any typed figure, bank details, split talk, advice asks, fixed refusals, money moves, "can I afford", a subject
+being talked over (CONVO_TOPIC), a style change, a recap, a goal cancel, anything the rules read as a spend, goal change, answer, yes/no,
+pause or reminder, and a yes or no leading the text while a question is open ("no where did my money go last week": step 2 applies the
+"no" exactly as before, then the rest is answered by code as its own message). The question read gets the classify context (no figures)
+with the last 6 turns.
 
 **Model calls per loose question**: plain questions code can answer: 0 (were 0, with the wrong answer, or 1–2). Other questions: 1 read;
 a catalogue sentence adds 0, an open answer adds 1 (2 with a guard retry). Dispatch reuses the read and never classifies the same text
@@ -29,8 +32,9 @@ again, except after an `other` read (then the classifier runs once, as before).
 
 ## Follow-ups and corrections
 
-- A reply word for word the same as Stash's last message is never sent: an open answer is asked once more, then "That's all I have on
-  that for now…" for a follow-up, or the rules' reply for a fresh question; a fixed reply to a follow-up with a figure gets the same line.
+- A MODEL reply word for word the same as Stash's last message is never sent: the open answer is asked once more, then "That's all I
+  have on that for now…" for a follow-up, or the rules' reply for a fresh question. A fixed or code answer always goes, however alike
+  (review fix 1: "what can I spend today" asked twice had got "That's all I have…" with no figure).
 - A model reply that restates the last message before new text is cut to the new text.
 - "can u explain that a bit more" keeps the standing "more detail" and gets an explanation from the model, never the same answer redone.
 - A correction ("no i meant the italy holiday goal") is never a set-up answer (`setupAnswer.ts`) and the set-up question is not re-asked.
@@ -46,7 +50,67 @@ Prompt size (seeded person, characters): open answer system prompt 14,263 before
 every group. Classify prompt unchanged (3,632; the question-only shapes are kept out of it). New question read: 4,951.
 `test/aiContext.spec.ts` 12-context diet: 24.2% smaller, as before.
 
-## Results (live model: xAI grok-4.20-0309-non-reasoning, rig env)
+## Review fix 1 (17 Nov 2026, branch `feat/ahr-conversation-fix1`): code answers held to the fixed replies' standard
+
+A code answer has figures no guard checks, so each one now meets the standard of the existing fixed replies:
+
+- **Engine figures.** `openChat.ts spendingBetween` counts everyday spending with the engine's own `spendEffect` (net of matched refunds,
+  a refund taken off the kind it was bought under; own moves, savings and a card's own payments left out; sandbox copies already dropped)
+  and adds the bills. Its everyday figure equals `engine/day.ts` for the same days (tested on a fixture with a refund, an own move and a
+  card payment). Money in leaves out matched refunds. The model's facts (`spending.*`, comparisons, the new groups) use the same count.
+  Today and week answers are capped by the balance exactly as `spend_today` / `week_status` (then locked, with the cap line).
+- **Private mode.** Every code answer says its lock (`CodeReply.lock`) and goes through `sayLocked` (audit below).
+- **What Stash can see.** `askAnswers.ts heldFrom`: the oldest payment held (with no bank, the day they joined). A period before it gets
+  "I only have your payments from 1 Sep, so I can't tell you about March"; a part-seen period says "(from 12 Sep)" and why. Never "£0"
+  or "Nothing" for days it cannot see.
+- **Only the question asked.** Each answer needs a question, follow-up, correction or "show me" (`asksSomething`); never a text reporting
+  a spend ("spent twenty quid on food today?"), never an afford question; money in vs out only for that question (not "i broke my
+  phone"); the goal answer never for spend/cost/paid/afford/card words; "is that bad?" judged only after a today or this-week figure
+  (else: "I can't tell you if that's good or bad on its own…"); "a month", "monthly", "usually", "on average" are a typical amount (the
+  model's), "past week" / "last 7 days" the last 7 days; a goal whose date passed says so, a paused goal has no pace.
+- **Accounts.** "which account has the most" ranks only own-currency accounts that hold money, names an overdrawn one as overdrawn and
+  another currency in its own, leaves cards out, and carries the accounts reply's "as of".
+
+Private-mode audit (lock as the existing fixed reply for that topic): `goalReply`, `kindPeriodReply`, `breakdownReply` open (goals and
+category totals are open topics); `todaySpentReply`, `weekLeftReply`, `judgeReply`, `gotLead` open unless the balance capped the figure,
+then `balance`; `billsBeforePayReply` `income` (names the pay day, which `privateFacts` keeps from the model); `inVsOutReply` `income`
+(money in); `accountCompareReply` `balance`; the accounts after "how much have I even got" `balance` (one message in private mode, as
+step 4-balance). The short re-answer (`redoLastAnswer`) keeps the answer's lock. Tests: `test/conversationPushFix1.spec.ts`,
+`test/askAnswersAttack.spec.ts` (each answer's claims, 10+ look-alike texts each, and the edge cases: no bank, balances off, no goals,
+one goal, a brand-new person, joined mid-week, two currencies, private mode).
+
+**The eval checks were made strict** (`scripts/eval-conversation.ts`): each check computes the figure it wants from the fixture as it
+stands at that turn (engine payments, obligations, plan, day, goals, balances; never a number read off a run) and asks for that figure,
+the period words and the subject: "am i ok money wise" needs what is left this week or today; "what is my weekly budget now" the week's
+amount; "is my spending ok this month" this month's spending; "what should i cut back on" the biggest everyday kind with its figure;
+"how much will i have left after them" what is left this week; food last month the October figure; "no, this month" the shopping figure
+for this month; "am i on track with it" where Italy's weekly amount gets it; "is that bad" a judgement only about a today or week figure;
+"who owes me what now" Sam with £24.
+
+Rules-only (`--no-model`), the strict checks on both trees:
+
+| Tree | Total | Tester's 44 | Own 54 |
+|---|---|---|---|
+| base `32e12112` (feat/ahr-conversation) | 61/98 | 31/44 | 30/54 |
+| this branch, final commit | 64/98 | 31/44 | 33/54 |
+
+(The old, loose checks gave 67/98 on the base.) Fixed against the base: "where does most of my money go", "is that bad?" after a non-day
+figure, "which account has the most" (now with its "as of"). Changed but still a miss: "what about transport" ("That's all I have…" is
+now the help line). Every miss on the final commit, rules only (most are follow-ups or loose questions that need the model):
+tester-1 "what can i do about it", "what about my savings goals", "and the other one?", "when do i get paid again"; tester-2 "just give me
+the number, keep it short", "no, this month", "and today?", "split a 48 pound dinner with my mate sam", "who owes me what now", "move 20
+from chase to plaid", "how much is in chase exactly", "and plaid?", "when is rent due"; own-period "and this month?", "what about
+transport", "and the day before?"; own-goals "and italy?"; own-pay "when's payday", "what's due in december", "how much came in last
+month"; own-today "and per day?"; own-where "and the biggest thing that wasnt a bill?", "is my spending ok this month", "what should i cut
+back on"; own-balance "and the card?", "how much is in plaid", "and chase?"; own-correct "no i meant last week", "how much on food", "no,
+this month i mean"; own-loose "am i ok for money til payday", "how much did i spend on uber", "how much have i spent at tesco this month",
+"is my spending on food normal".
+
+**The live figures below were measured before the last two fix batches** (the test-driven fixes on `feat/ahr-conversation` and all of
+review fix 1), and with the old, loose checks. **A live run of the final code, with the strict checks, is still owed**: the model
+account is out of credit, so none could be made.
+
+## Results (live model: xAI grok-4.20-0309-non-reasoning, rig env; before the last two fix batches, old checks)
 
 | Eval | Base 6328dd37 | This branch |
 |---|---|---|
