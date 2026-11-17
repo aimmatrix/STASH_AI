@@ -6,7 +6,7 @@ import { countOp, maxOp } from '../opsCounters';
 import { dropSandboxCopies } from '../bank/sandboxCopies';
 import type {
   AnswerRule, Category, Deps, FlowState, Goal, GoalProposal, InboundMessage, Intent, IntentResult, IsoDay, OutboundKind, OutboundMessage, Pence, Question, Snapshot,
-  LlmClient, Txn, UndoChange, UndoRecord, UserState, VisionImage,
+  LlmClient, SendOptions, Txn, UndoChange, UndoRecord, UserState, VisionImage,
 } from '../types';
 import * as copy from '../copy/messages';
 import * as afford from '../copy/afford';
@@ -382,7 +382,7 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
     // Hardening round 5 (rig R4-T5 EDGE-10): one line says the new photo is used instead, so only one split question is ever open.
     if (before.replaced) c.leadNote = PHOTO_INSTEAD;
   }
-  const sayIt: Say = (kind, text) => say(c, kind, text);
+  const sayIt: Say = (kind, text, o) => say(c, kind, text, o);
   const unsecret = await secretTurn(state, raw, sayIt); // security S2.2 (SECRET_GUARD_ENABLED=1 only; unset, raw comes back untouched)
   if (unsecret === null) return; // a secret typed in chat: never read further
   raw = unsecret; // the same text, or (a secret beside a spend) the text with the secret masked
@@ -463,7 +463,7 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // Owner question 1 (SEND_MONEY_ENABLED=1 only; unset, sendMoneyTurn returns false before reading anything): "send £20 to Jay" and its
   // flow. Before payeeTurn, so a payee's sort code and account number are never read as the person's own details, a spend, or sent to a
   // model; Stash only sets the payment up and the person approves it at their bank (brain/sendMoneyTurn.ts).
-  if (await sendMoneyTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt, sayPayeeDetails: (kind, text) => sayLocked(c, 'payee_details', kind, text) })) return;
+  if (await sendMoneyTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt, sayPayeeDetails: (kind, text, o) => sayLocked(c, 'payee_details', kind, text, o) })) return;
   if (await payeeTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt })) return;
   // CURRENCY_FOLLOWS_ACCOUNT (task 2.4): an amount typed in the other currency ('₦500,000' on a pound Stash, '£20' on a naira one)
   // is never logged, saved as a goal or shown back with the wrong sign. FAIL-SAFE: a sentence we cannot place logs nothing and
@@ -532,9 +532,9 @@ async function currentSnapshot(c: Ctx, snap: Snapshot): Promise<Snapshot> {
 }
 
 /** Security S4.4: say a reply that is a locked topic (lock/privateMode.ts LOCKED_TOPICS). Exactly say() for anyone not in private mode. */
-function sayLocked(c: Ctx, topic: ReplyLock, kind: OutboundKind, text: string): Promise<void> {
+function sayLocked(c: Ctx, topic: ReplyLock, kind: OutboundKind, text: string, o?: Pick<SendOptions, 'threadMask'>): Promise<void> {
   c.locked = topic;
-  return say(c, kind, text);
+  return say(c, kind, text, o);
 }
 
 /**
@@ -545,7 +545,7 @@ function modelLock(c: Ctx, ctx: ReturnType<typeof buildChatContext>): void {
   if (privateModeOn(c.state) && ctx.ai?.privateMode !== true) c.locked = 'unclassified';
 }
 
-async function say(c: Ctx, kind: OutboundKind, text: string): Promise<void> {
+async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOptions, 'threadMask'>): Promise<void> {
   // Security S4.4 (PASSKEY_ENABLED=1, private mode on): a locked topic is one line with a verify link; what would have been said is
   // sealed in the link and shown on the page after the check. Anyone else: c.locked is dropped and nothing changes.
   const lock = c.locked;
@@ -584,7 +584,8 @@ async function say(c: Ctx, kind: OutboundKind, text: string): Promise<void> {
     out = `${out}\n${MODEL_CAP}`;
     c.state.modelCapNoticed = capDay;
   }
-  c.sent.push(await c.deps.send(c.userId, kind, out));
+  // Round 6 X item 8 (review DAT-11): a thread mask travels with this one message (transport/outbox.ts recordOutbound).
+  c.sent.push(await (o?.threadMask ? c.deps.send(c.userId, kind, out, { threadMask: o.threadMask }) : c.deps.send(c.userId, kind, out)));
   // Hardening round 4 (item 1): the turn's last asking message, and the flow open as it was said (a flow is set before its question).
   if (asksSomething(out)) c.askBy = { text: out, ...(c.state.flow ? { flow: flowKey(c.state.flow) } : {}) };
 }

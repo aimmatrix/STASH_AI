@@ -100,7 +100,7 @@ async function world(o: { env?: Record<string, string>; link?: 'plaid' | 'none';
   const record = createRecordingSender(store, clock);
   const everySent: string[] = [];
   const deps: Deps = {
-    store, clock, llm, send: async (id, kind, text) => { everySent.push(text); return record(id, kind, text); }, baseUrl: 'https://stash.test', log: (l) => { logs.push(l); },
+    store, clock, llm, send: async (id, kind, text, opts) => { everySent.push(text); return record(id, kind, text, opts); }, baseUrl: 'https://stash.test', log: (l) => { logs.push(l); },
     bank: { providers: createProviders(env, f, () => clock.now()), vault: createVault({ [KEY_ENV]: TEST_KEY }) },
     payments: { fetch: f, sleep: o.sleep ?? (async () => {}), onBackground: (p) => { background.push(p); } },
   };

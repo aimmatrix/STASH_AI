@@ -42,7 +42,7 @@ async function makeWorld(o: { currency?: 'GBP' | 'NGN'; replyAll?: boolean } = {
   const llm = new FakeLlm({ structured: () => ({ readings: [] }), reply: o.replyAll ? () => 'Okay.' : null });
   const recorder = createRecordingSender(store, clock);
   const all: OutboundMessage[] = [];
-  const deps: Deps = { store, clock, llm, send: async (u, k, t) => { const m = await recorder(u, k, t); all.push(m); return m; }, baseUrl: 'https://stash.example' };
+  const deps: Deps = { store, clock, llm, send: async (u, k, t, opts) => { const m = await recorder(u, k, t, opts); all.push(m); return m; }, baseUrl: 'https://stash.example' };
   const { userId } = await signUp(deps, { name: 'Sam', phone: '+447700900123', personaId: 'sam', consent: true });
   const st = store.require(userId);
   // The tester's naira person: the same history, the account in Nigeria (run7-e2e.spec.ts `ngn`).

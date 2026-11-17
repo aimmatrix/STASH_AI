@@ -14,7 +14,7 @@ import { createRecordingSender } from '../src/transport/outbox';
 import { signUp } from './support/signUp';
 import type { ShoppingOfferV1, ShoppingRequestV1 } from '../src/search/contract';
 import type { FindResult } from '../src/search/service';
-import type { Deps, OutboundKind, UserState } from '../src/types';
+import type { Deps, OutboundKind, SendOptions, UserState } from '../src/types';
 
 const ID = 'TESTSKIM123X456';
 const ON = { AFFILIATE_ENABLED: '1', SKIMLINKS_ID: ID };
@@ -112,7 +112,7 @@ async function world(): Promise<World> {
   const logs: string[] = [];
   const sent: string[] = [];
   const rec = createRecordingSender(store, clock);
-  const send = async (userId: string, kind: OutboundKind, text: string) => { const m = await rec(userId, kind, text); sent.push(m.text); return m; };
+  const send = async (userId: string, kind: OutboundKind, text: string, opts?: SendOptions) => { const m = await rec(userId, kind, text, opts); sent.push(m.text); return m; };
   const deps: Deps = { store, clock, llm, send, log: (l) => logs.push(l), baseUrl: 'https://demo.stashai.co.uk' };
   const { userId } = await signUp(deps, { name: 'Sam', phone: PHONE, personaId: 'sam', consent: true, channel: 'whatsapp' });
   const s = store.require(userId);

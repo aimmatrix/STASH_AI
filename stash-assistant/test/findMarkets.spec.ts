@@ -367,7 +367,7 @@ describe('the one-time home question rides on the first result', () => {
     const w = await world(CANADA, { homeCountry: 'CA' });
     const wire: string[] = [];
     const send = w.deps.send;
-    w.deps.send = async (userId, kind, text) => { wire.push(text); return send(userId, kind, text); };
+    w.deps.send = async (userId, kind, text, opts) => { wire.push(text); return send(userId, kind, text, opts); };
     const sent = await w.text('find me an electric kettle under $60');
     for (const reply of [wire.at(-1)!, sent[1].text]) {
       expect(reply.endsWith(`\n\n${HOME_QUESTION}`)).toBe(true);
