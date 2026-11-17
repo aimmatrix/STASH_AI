@@ -237,6 +237,9 @@ export function queueBasketQuestion(
   o: { env?: Env; categoryOverTarget?: (habit: Habit) => boolean } = {},
 ): Question | null {
   if (!basketsOn(o.env)) return null;
+  // NORTH_AMERICA_BANKS_ENABLED: basket prices are for UK grocers (and Nigerian shops' typed prices); nobody banking in Canada or the
+  // US is asked what they bought, so no UK shop is ever searched for them.
+  if (state.profile.country === 'CA' || state.profile.country === 'US' || state.profile.currency === 'CAD' || state.profile.currency === 'USD') return null;
   if (state.onboarding && state.onboarding.step !== 'done') return null;
   syncBasketLedger(state, now);
   if (state.questions.some((q) => q.status === 'queued' || q.status === 'asked')) return null;

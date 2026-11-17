@@ -25,13 +25,14 @@
 // (ITEM_LOGIN_REQUIRED and the other ITEM_ERRORs that only the person can fix) is a ConsentError, which starts task 18.1's grace
 // period; a bank or Plaid outage (INSTITUTION_DOWN, INSTITUTION_NOT_RESPONDING, API_ERROR, a timeout) is a SyncError and never does.
 import { createHash } from 'node:crypto';
-import type { IsoDay, Pence, TimeZone, Txn } from '../types';
+import type { CountryCode, CurrencyCode, IsoDay, Pence, TimeZone, Txn } from '../types';
 import { toLocalIsoDay } from '../clock';
 import { cardNameOf, mapTrueLayerTxn, tlOwnDetails, type TlAccountRef, type TlTxn } from './truelayer';
 import { refInText } from '../engine/splitMatch';
 import { distinctive } from './banks';
 import { namesInstitution } from '../engine/moves';
-import { featureOn } from '../features';
+import { featureOn, northAmericaBanksOn } from '../features';
+import { COUNTRIES } from './countries';
 import { ConsentError, errorBody, errorStatus, fetchJson, LinkError, SyncError, type BankProvider, type Fetch, type LinkedAccount } from './types';
 
 // Security run S1.1 (P3; since owner answer 192 of 16 Nov 2026 "Stash never moves money without your approval at your bank", and
@@ -488,11 +489,13 @@ export function createPlaid(
 
     async start(i) {
       if (!cfg) throw new LinkError('UK bank linking is not set up yet.', false);
-      if (i.country !== 'GB') throw new LinkError('Plaid links UK banks only here.', false);
+      // NORTH_AMERICA_BANKS_ENABLED=1: Canadian and US banks too (English Link; a GB link is exactly as before). Unset: UK only.
+      const northAmerica = (i.country === 'CA' || i.country === 'US') && northAmericaBanksOn();
+      if (i.country !== 'GB' && !northAmerica) throw new LinkError('Plaid links UK banks only here.', false);
       const body = await post<{ link_token?: string; hosted_link_url?: string }>('/link/token/create', {
         client_name: 'Stash',
         language: 'en',
-        country_codes: ['GB'],
+        country_codes: [i.country],
         // Plaid asks for no personal data here: a stable hash of the internal id, never a name, phone or email.
         user: { client_user_id: plaidUserRef(i.userId) },
         products: ['transactions'],
@@ -502,13 +505,17 @@ export function createPlaid(
         hosted_link: { completion_redirect_uri: i.callbackUrl },
       });
       if (!body?.hosted_link_url || !body.link_token) throw new LinkError("Plaid didn't give me a link. Try again in a minute.");
-      return { url: body.hosted_link_url, meta: { link_token: body.link_token } };
+      // The country rides with the link (CA/US only, so a UK link's meta is as before): finish reads the accounts in its currency.
+      return { url: body.hosted_link_url, meta: { link_token: body.link_token, ...(northAmerica ? { country: i.country } : {}) } };
     },
 
     async finish(i) {
       if (!cfg) throw new LinkError('UK bank linking is not set up yet.', false);
       const linkToken = i.meta?.link_token;
       if (!linkToken) throw new LinkError("I couldn't find the start of this link. Use the link again from the start.");
+      // A CA or US link (start put the country in meta) reads its accounts in dollars; anything else is the UK, as before.
+      const linkCountry: CountryCode = i.meta?.country === 'CA' || i.meta?.country === 'US' ? i.meta.country : 'GB';
+      const home: CurrencyCode = COUNTRIES[linkCountry].currency;
 
       // Plaid sends them back whether they finished or left: the session itself says which.
       type Session = { finished_at?: string | null; results?: { item_add_results?: { public_token?: string; institution?: { name?: string } | null }[] }; on_success?: { public_token?: string } | null; exit?: { error?: unknown } | null };
@@ -572,6 +579,12 @@ export function createPlaid(
         const bankName = (item?.institution_name ?? institution ?? '').trim() || 'your bank';
         const ownNames = plaidOwnNames(accounts);
         const ownMasks = plaidOwnMasks(accounts);
+        // CA / US: an account in another currency (a US-dollar account at a Canadian bank) is refused, as Mono refuses a non-naira one,
+        // and the new Item is removed (the catch below). A UK link reads exactly as before.
+        if (linkCountry !== 'GB') {
+          const other = accounts.map((a) => a.balances?.iso_currency_code).find((c) => !!c && c !== home);
+          if (other) throw new LinkError(`That's a ${other} account. For now I can only work with accounts in ${home === 'CAD' ? 'Canadian' : 'US'} dollars.`);
+        }
         const linked: LinkedAccount[] = [];
         const refs = new Map<string, TlAccountRef>();
         for (const a of accounts) {
@@ -583,7 +596,7 @@ export function createPlaid(
           const own = kind.used && !card && n ? tlOwnDetails({ number: n.account, sort_code: n.sort_code }) : undefined;
           linked.push({
             id: a.account_id, name: a.name ?? (card ? 'Card' : 'Account'), type: kind.type,
-            currency: a.balances?.iso_currency_code ?? 'GBP', balance, used: kind.used,
+            currency: a.balances?.iso_currency_code ?? home, balance, used: kind.used,
             ...(card && bankName !== 'your bank' ? { issuer: bankName } : {}), ...(own ? { own } : {}),
           });
           if (kind.used) {
@@ -602,7 +615,7 @@ export function createPlaid(
         return {
           provider: 'plaid',
           institution: bankName,
-          currency: 'GBP',
+          currency: home,
           accounts: linked,
           txns,
           credential: access,
@@ -639,10 +652,10 @@ export function createPlaid(
         try {
           const b = await post<{ accounts?: PlaidAccount[] }>('/accounts/get', { access_token: i.credential });
           balances = (b?.accounts ?? []).filter((a) => refs.has(a.account_id))
-            .map((a) => ({ id: a.account_id, balance: plaidBalance(a), currency: a.balances?.iso_currency_code ?? 'GBP' }));
+            .map((a) => ({ id: a.account_id, balance: plaidBalance(a), currency: a.balances?.iso_currency_code ?? (i.currency ?? 'GBP') }));
         } catch { balances = undefined; }
       }
-      return { txns, pendingComplete: read.complete, currency: 'GBP', ...(balances && balances.length > 0 ? { balances } : {}) };
+      return { txns, pendingComplete: read.complete, currency: i.currency ?? 'GBP', ...(balances && balances.length > 0 ? { balances } : {}) };
     },
 
     /**

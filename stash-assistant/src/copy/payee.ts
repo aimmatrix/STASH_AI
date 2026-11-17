@@ -88,6 +88,8 @@ export const LEFT_FOR_NOW = 'OK, nothing saved. Say "add my bank details" any ti
 export const GAVE_UP = 'I\'ll leave it for now. Say "add my bank details" when you\'re ready.';
 /** The split is saved but the question cannot be asked now (the message already asks one, or it was asked before). */
 export const LATER = `${PAYEE_NOT_YET} Say "add my bank details" to put them on.`;
+/** NORTH_AMERICA_BANKS_ENABLED: someone banking in Canada or the US. Pay-back details are UK sort codes and Nigerian accounts only. */
+export const NOT_HERE = "I can't add pay-back details for Canadian or US banks yet, so tell people how to pay you back yourself.";
 /** "Use your Monzo account…?" yes, but the sealed details could not be opened. */
 export function offerUnreadable(country: CountryCode): string {
   return `I couldn't read that account's details. ${askHow(country)}`;

@@ -74,10 +74,20 @@ export interface PayeeTurnCtx {
   say: (kind: OutboundKind, text: string) => Promise<void>;
 }
 
+/**
+ * Pay-back details exist for UK banks (sort code, pay links) and Nigerian ones (NUBAN) only. Someone banking in Canada or the US
+ * (NORTH_AMERICA_BANKS_ENABLED) is never asked for them and no details are read from their texts: one plain line instead.
+ */
+export function payeeCountry(state: UserState): boolean {
+  const c = countryOf(state);
+  return c === 'GB' || c === 'NG';
+}
+
 /** GB or NG: the account's country, else its currency. */
 export function countryOf(state: UserState): CountryCode {
   if (state.profile.country) return state.profile.country;
-  return state.profile.currency === 'NGN' ? 'NG' : 'GB';
+  const cur = state.profile.currency;
+  return cur === 'NGN' ? 'NG' : cur === 'CAD' ? 'CA' : cur === 'USD' ? 'US' : 'GB';
 }
 
 /** The account's currency (as splitTurn.ts reads it): which pay links it may use goes by this (split/rails.ts PAY_LINK_RAILS). */
@@ -489,6 +499,7 @@ function mayAsk(state: UserState, now: Date): boolean {
  *    flow would also change how the rest of their texts are read (memory, the same-payment check) for as long as it stood.
  */
 export function payeeAsk(state: UserState, o: { now: Date; asking: boolean; splitId?: string }): { text: string; asks: boolean } {
+  if (!payeeCountry(state)) return { text: copy.NOT_HERE, asks: false };
   // Run 8 (task 17.2): a saved pay link split pages no longer show. Asked once, at the next split that can carry a question.
   const retired = payeeOn() ? retiredLink(state) : null;
   if (retired) {
@@ -559,6 +570,12 @@ export async function payeeTurn(state: UserState, raw: string, c: PayeeTurnCtx):
       await c.say('reply', copy.OFFER_FORGOTTEN);
       return true;
     }
+    return false;
+  }
+  // Canada or the US: no pay-back details at all. "add my bank details" gets one plain line; everything else is read as usual.
+  if (!payeeCountry(state)) {
+    if (flow) state.flow = undefined;
+    if (START.test(t) && !state.profile.paused && !c.linking) { await c.say('reply', copy.NOT_HERE); return true; }
     return false;
   }
   // Paused or signing up: nothing is asked or saved here, but bank details are still not kept as typed.

@@ -53,7 +53,7 @@ describe('the switch and the defaults', () => {
   it('LARGE_PAYMENT_ENABLED is on only for exactly "1"; the default is £100 / ₦50,000', () => {
     for (const v of [undefined, '', '0', 'true', ' 1', '1 ', 'yes']) expect(largePaymentOn({ LARGE_PAYMENT_ENABLED: v }), String(v)).toBe(false);
     expect(largePaymentOn({ LARGE_PAYMENT_ENABLED: '1' })).toBe(true);
-    expect(LARGE_PAYMENT_DEFAULT).toEqual({ GBP: 10_000, NGN: 5_000_000 });
+    expect(LARGE_PAYMENT_DEFAULT).toEqual({ GBP: 10_000, NGN: 5_000_000, USD: 12_500, CAD: 17_500 });
   });
 
   it('NGN: the default amount is ₦50,000, and a naira amount is set and said in naira', async () => {

@@ -67,7 +67,7 @@ export const SEARCH_PRICE_FRESH_DAYS = 7;
 /** The longest page address kept (characters). */
 export const SEARCHED_URL_MAX = 300;
 /** The largest price for one item the book takes, per currency (a typo or a misread total stays out). */
-export const PRICE_MAX_MINOR: Record<CurrencyCode, Pence> = { GBP: 100_000, NGN: 100_000_000 };
+export const PRICE_MAX_MINOR: Record<CurrencyCode, Pence> = { GBP: 100_000, NGN: 100_000_000, USD: 125_000, CAD: 175_000 };
 /** The longest label kept (characters) and the longest item key (characters). */
 export const PRICE_LABEL_MAX = 60;
 export const ITEM_KEY_MAX = 80;

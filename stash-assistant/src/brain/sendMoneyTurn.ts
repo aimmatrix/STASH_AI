@@ -44,12 +44,12 @@
 //   "my payees", "list all the current payees I have", "who can I pay" -> every saved account, one line each (name, bank, last four).
 // The bank is named only when Stash is sure of it (bank/payeeBank.ts); the thread keeps every such line without the bank.
 import { randomBytes, randomUUID } from 'node:crypto';
-import type { Deps, OutboundKind, Pence, SendRecord, UserState } from '../types';
+import type { CurrencyCode, Deps, OutboundKind, Pence, SendRecord, UserState } from '../types';
 import { plaidConfig } from '../bank/plaid';
 import { createPlaidPayments, PaymentError, type PlaidPayments } from '../bank/plaidPayments';
 import { banksOf } from '../bank/banks';
 import { bankNamedIn, payeeBank } from '../bank/payeeBank';
-import { timeZoneFor } from '../bank/countries';
+import { COUNTRIES, timeZoneFor } from '../bank/countries';
 import { toLocalIsoDay } from '../clock';
 import { SEND_MONEY_PER_DAY_DEFAULT, sendMoneyMaxMinor, sendMoneyOn, sendMoneyPerDay } from '../features';
 import { formatExact, moneyMentions, withCurrency } from '../money';
@@ -100,7 +100,7 @@ export interface SendMoneyCtx {
 // Reading the sentence (rules only)
 // ---------------------------------------------------------------------------
 
-export interface SendSentence { amountMinor: Pence; currency: 'GBP' | 'NGN' | 'other'; name: string; reason?: string }
+export interface SendSentence { amountMinor: Pence; currency: CurrencyCode | 'other'; name: string; reason?: string }
 
 const AMOUNT = String.raw`([£₦$€]?\s?\d[\d,]*(?:\.\d{1,2})?(?:\s?(?:quid|pounds?|gbp|naira|ngn|euros?|eur|dollars?|usd|bucks))?)`;
 /** Words that are never a second name word (so "Jay back £15", "Jay for dinner" read as Jay). */
@@ -323,6 +323,9 @@ const settingUp = new Map<string, number>();
 
 /** The one line that stops a send before anything is asked, or null when it may go on. */
 function blocked(state: UserState, c: SendMoneyCtx, read: Pick<SendSentence, 'amountMinor' | 'currency'>): string | null {
+  // NORTH_AMERICA_BANKS_ENABLED: a Canadian or US person is told plainly it is UK only (never "link a UK bank first").
+  const country = state.profile.country;
+  if (country === 'CA' || country === 'US') return copy.notHere(COUNTRIES[country].banks);
   if (!canSend(state, c.deps)) return copy.NEEDS_BANK;
   if (read.currency !== 'GBP') return copy.NOT_POUNDS;
   const max = sendMoneyMaxMinor();

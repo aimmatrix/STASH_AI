@@ -2,7 +2,7 @@
 // traffic with no LLM. Pure functions only: the date comes in through ctx.today.
 import type { Category, FlowState, Intent, IntentResult, IsoDay, Pence, Question } from '../types';
 import { daysInMonth, addDays, weekdayOf } from '../clock';
-import { MONEY_SOURCE, hasUnclearMoney, moneyMentions, parseMoney } from '../money';
+import { MONEY_SOURCE, hasUnclearMoney, moneyMentions, moneySource, parseMoney } from '../money';
 import type { MoneyMention } from '../money';
 import { guessCategory, intentKey } from './intents';
 import type { NotSpendKind } from '../copy/replies';
@@ -105,8 +105,22 @@ export function parseBareAmount(raw: string): Pence | null {
   return p > 0 ? p : null;
 }
 
+/**
+ * A pattern built on the amount pattern, for the person being served: money.ts moneySource() is the unchanged pound-and-naira pattern
+ * for everyone but a CAD or USD person (NORTH_AMERICA_BANKS_ENABLED), who also has '$20', 'C$20' and '20 dollars' read as amounts.
+ */
+function perCurrency(make: (money: string) => RegExp): () => RegExp {
+  const base = make(MONEY_SOURCE);
+  let dollar: RegExp | undefined;
+  return () => {
+    const src = moneySource();
+    return src === MONEY_SOURCE ? base : (dollar ??= make(src));
+  };
+}
+/** The currency signs stripped from a label: '$' too for a dollar person only (a '$' to a pound Stash stays as it always did). */
+const SIGNS = perCurrency((src) => (src === MONEY_SOURCE ? /[£₦]/g : /[£₦$]/g));
 /** Any amount (money.ts MONEY_SOURCE, so it always agrees with parseMoney) or a bare number. */
-const AMOUNT_TOKEN = new RegExp(`(?:${MONEY_SOURCE})|\\b\\d+(?:\\.\\d{1,2})?\\b`, 'gi');
+const AMOUNT_TOKEN = perCurrency((src) => new RegExp(`(?:${src})|\\b\\d+(?:\\.\\d{1,2})?\\b`, 'gi'));
 
 const LABEL_STOP = new Set([
   'i', "i've", 'ive', "i'd", 'just', 'spent', 'spend', 'spending', 'paid', 'pay', 'bought', 'buy', 'got', 'had', 'cost', 'costs', 'me',
@@ -118,7 +132,7 @@ const LABEL_STOP = new Set([
 function labelFrom(t: string): string | undefined {
   // An '&' inside a name stays ('m&s'); one standing alone or left at a word's edge once the amount is gone ('£20&£10 on lunch',
   // '£12&change') is not part of the label.
-  const words = t.replace(AMOUNT_TOKEN, ' ').replace(/[£₦]/g, ' ').replace(/(?<!\p{L})&|&(?!\p{L})/gu, ' ').split(/\s+/).filter((w) => w && !LABEL_STOP.has(w));
+  const words = t.replace(AMOUNT_TOKEN(), ' ').replace(SIGNS(), ' ').replace(/(?<!\p{L})&|&(?!\p{L})/gu, ' ').split(/\s+/).filter((w) => w && !LABEL_STOP.has(w));
   if (words.length === 0) return undefined;
   const label = words.join(' ').slice(0, 30).trim();
   return label.length > 0 ? label : undefined;
@@ -240,7 +254,7 @@ export function parseGoalPhrase(raw: string, today: IsoDay, original: string = r
     if (m) target = Math.round(Number(m[1]) * 100);
   }
   // "£50 a week for a wedding" is how fast, not how much: leave the target to be asked.
-  const perPeriod = new RegExp(`(?:${AMOUNT_TOKEN.source})\\s*(?:a|per|every|each)\\s+(?:week|wk|month|fortnight)\\b|\\b(?:weekly|monthly)\\b`).test(t);
+  const perPeriod = new RegExp(`(?:${AMOUNT_TOKEN().source})\\s*(?:a|per|every|each)\\s+(?:week|wk|month|fortnight)\\b|\\b(?:weekly|monthly)\\b`).test(t);
   if (target !== null && target > 0 && !perPeriod) out.target = target;
   const stop = '(?=\\s+(?:by|before|until|till|in\\s+\\d|in\\s+(?:a|an|one|two|three|four|five|six)\\b|on|from|next|this|for|that|and|so)\\b|$)';
   // "so I can go to Italy", "to go Italy", "so we can buy a car"
@@ -248,19 +262,19 @@ export function parseGoalPhrase(raw: string, today: IsoDay, original: string = r
     const lead = '\\b(?:so (?:that )?(?:i|we) can|so i could|in order to|to)\\s+';
     const purpose = t.match(new RegExp(`${lead}(?:go|travel|fly|head|get away)\\s+(?:to |on |for )?(?:a |an |my |the |our )?(.+?)${stop}`))
       ?? t.match(new RegExp(`${lead}(?:buy|get|afford|pay for|treat (?:myself|me|us) to)\\s+(?:a |an |my |the |our |some )?(.+?)${stop}`));
-    const name = purpose ? cleanGoalName(purpose[1].replace(AMOUNT_TOKEN, ' '), original) : undefined;
+    const name = purpose ? cleanGoalName(purpose[1].replace(AMOUNT_TOKEN(), ' '), original) : undefined;
     if (name) out.name = name;
   }
   const nm = t.match(new RegExp(`\\b(?:for|towards?)\\s+(?:a |an |my |the |our |some )?(.+?)${stop}`));
   if (nm && !out.name) {
-    const name = cleanGoalName(nm[1].replace(AMOUNT_TOKEN, ' '), original);
+    const name = cleanGoalName(nm[1].replace(AMOUNT_TOKEN(), ' '), original);
     if (name) out.name = name;
   }
   // "goal: £800 holiday", "new pot £300 christmas": the words left over are the name.
   if (!out.name) {
     const bare = t.match(/^(?:new |start (?:a )?|set (?:a )?)?(?:savings? )?(?:goal|pot|fund)\b:?\s*(.+)$/);
     if (bare) {
-      const words = bare[1].replace(AMOUNT_TOKEN, ' ').replace(/[£₦]/g, ' ').split(/\s+/)
+      const words = bare[1].replace(AMOUNT_TOKEN(), ' ').replace(SIGNS(), ' ').split(/\s+/)
         .filter((w) => w && !['for', 'of', 'to', 'a', 'an', 'my', 'the', 'by', 'in'].includes(w) && !MONTHS[w]);
       if (words.length >= 1 && words.length <= 3) {
         const name = cleanGoalName(words.join(' '), original);
@@ -323,8 +337,8 @@ export function detectTopic(raw: string): Topic | null {
   const amount = unsure && (unsure.unclear || unsure.ask) ? null : (unsure?.offer?.[0] ?? parseMoney(t) ?? amountOf(t));
   if (AFFORD_RE.test(t) && amount !== null) {
     let label: string | undefined;
-    const after = t.slice(t.search(AMOUNT_TOKEN) >= 0 ? t.search(AMOUNT_TOKEN) : 0)
-      .replace(AMOUNT_TOKEN, ' ').replace(/^[\s£₦]+/, '').replace(/^(?:be |a |is )?(?:ok|okay|alright|fine|too much|too expensive|a lot|reasonable|worth it)\b\s*/, '');
+    const after = t.slice(t.search(AMOUNT_TOKEN()) >= 0 ? t.search(AMOUNT_TOKEN()) : 0)
+      .replace(AMOUNT_TOKEN(), ' ').replace(/^[\s£₦]+/, '').replace(/^(?:be |a |is )?(?:ok|okay|alright|fine|too much|too expensive|a lot|reasonable|worth it)\b\s*/, '');
     const m = after.match(new RegExp(`^(?:on |for )?(?:a |an |the |some )?([a-z][a-z' -]{1,30}?)${LABEL_END}`));
     if (m && !LABEL_STOP.has(m[1].trim()) && !TIME_WORD.test(m[1].trim())) label = m[1].trim();
     if (!label) {
@@ -395,7 +409,7 @@ const MONEY_IN = /\b(?:got paid|get paid|gets paid|paid me|pays me|paying me|pay
  * "made a £20 donation" are spends (a tip, an item's price, a payment): "in tips" needs a getting word, "found" needs a note or a place,
  * "won/made" need the amount straight after them.
  */
-const MONEY_IN_86 = new RegExp(
+const MONEY_IN_86 = perCurrency((MONEY_SOURCE) => new RegExp(
   // (fixer follow-up: "they sold me a £30 ticket" is money out, and "got sent a £60 fine" / "was sent a bill" is a thing, not money)
   "\\b(?:sold|flogged|pawned)\\b(?!\\s+(?:out|me|us)\\b)|\\b(?:winnings|prize money|inherit\\w*|bursary|scholarship)\\b|\\b(?:got|get|gets|was|were|been)\\s+sent\\b(?!\\s+(?:a|an|the|my|another|some)\\b)"
   + "|\\b(?:made|earned|got|took home|received)\\b.{0,25}\\bin tips\\b"
@@ -405,12 +419,12 @@ const MONEY_IN_86 = new RegExp(
   + "|\\bwon\\b(?!').{0,30}\\b(?:prize|raffle|bet|lottery|lotto|competition|scratch ?card|bingo|quiz)\\b"
   // "took the shoes back, got £60": something returned and money got for it ("took the train back, £12" stays a spend).
   + `|\\b(?:took|brought|sent|returned|taken)\\b.{0,30}\\bback\\b.{0,15}\\bgot\\s+(?:${MONEY_SOURCE})`,
-);
+));
 /**
  * "got £20 from mum", "got £100 for my old phone": money received. ("got a coffee £3", "got lunch for £8" and "got £20 for petrol" are
  * spends: only an amount straight after "got", then "from" / "for my..." / "as a gift", counts.)
  */
-const GOT_FROM = new RegExp(`\\bgot\\s+(?:${MONEY_SOURCE})\\s+from\\b`);
+const GOT_FROM = perCurrency((MONEY_SOURCE) => new RegExp(`\\bgot\\s+(?:${MONEY_SOURCE})\\s+from\\b`));
 // Rework round 2: "got £X for my …" is money in only for an occasion or a thing sold ("for my birthday", "for my old phone", "for my bike").
 // "got £8 for my lunch", "got £30 for my mum's present" could be a spend: GOT_FOR_UNSURE asks (the not-sure line), never the money-in line.
 // Fixer: the occasion or the thing must END the phrase. "got £30 for my phone bill", "got £45 for my watch strap", "got £30 for my christmas
@@ -421,16 +435,16 @@ const GOT_FROM = new RegExp(`\\bgot\\s+(?:${MONEY_SOURCE})\\s+from\\b`);
 const GOT_FOR_TAIL = "(?:\\s+(?:today|tonight|yesterday|earlier|finally|at last|this (?:morning|afternoon|evening|week)|last (?:night|week)|lol|haha+|lmao|yay|woo+|x+|innit|please|pls|thanks|ta|mate|stash))*$";
 const GOT_FOR_PERSON = "from (?:(?:my|our|the) )?(?:mum|mom|mam|mummy|dad|daddy|parents|nan|nana|nanna|gran|granny|grandma|grandad|grandpa|grandparents|aunt|auntie|aunty|uncle|cousin|brother|sister|bro|sis|family|godmother|godfather|godparents|boyfriend|girlfriend|partner|husband|wife|friends?|mates?|boss|work)";
 const GOT_FOR_SITE = "(?:on|at|from|to|through) (?:ebay|vinted|depop|gumtree|cex|(?:facebook |fb )?marketplace)";
-const GOT_FOR_MINE = new RegExp(`\\bgot\\s+(?:${MONEY_SOURCE})\\s+(?:`
+const GOT_FOR_MINE = perCurrency((MONEY_SOURCE) => new RegExp(`\\bgot\\s+(?:${MONEY_SOURCE})\\s+(?:`
   + `for my (?:\\d+(?:st|nd|rd|th) )?(?:birthday|bday|b'?day|christmas|xmas|eid|graduation|anniversary)(?: ${GOT_FOR_PERSON})?`
   + `|for (?:my|our) (?:(?:old|used|second-?hand) )?(?:bike|phone|iphone|car|laptop|ps\\d|xbox|console|camera|guitar|tv|sofa|bed|desk|watch|ipad|tablet|trainers|clothes)(?: ${GOT_FOR_SITE})?`
-  + `|as a (?:gift|present)(?: ${GOT_FOR_PERSON})?)${GOT_FOR_TAIL}`);
-const GOT_FOR_UNSURE = new RegExp(`\\bgot\\s+(?:${MONEY_SOURCE})\\s+for (?:my|our|his|her) `);
+  + `|as a (?:gift|present)(?: ${GOT_FOR_PERSON})?)${GOT_FOR_TAIL}`));
+const GOT_FOR_UNSURE = perCurrency((MONEY_SOURCE) => new RegExp(`\\bgot\\s+(?:${MONEY_SOURCE})\\s+for (?:my|our|his|her) `));
 /**
  * "£50 back", "£1,800 landed", "it went into my account": money coming back or in, unless the sentence also says the person paid.
  * (Rework round 1: "landed at Heathrow", "returned to work", "came in on the train" are about a trip, not money: the money must be what lands.)
  */
-const BACK_IN = new RegExp(`(?:${MONEY_SOURCE})\\s+(?:back|(?:has\\s+|just\\s+)?(?:came in|come in|landed|arrived|cleared))\\b|\\b(?:landed|went|came|arrived|cleared) (?:in|into) my (?:account|bank)\\b|\\bhit my (?:account|bank)\\b`);
+const BACK_IN = perCurrency((MONEY_SOURCE) => new RegExp(`(?:${MONEY_SOURCE})\\s+(?:back|(?:has\\s+|just\\s+)?(?:came in|come in|landed|arrived|cleared))\\b|\\b(?:landed|went|came|arrived|cleared) (?:in|into) my (?:account|bank)\\b|\\bhit my (?:account|bank)\\b`));
 /** Doing words that say the person paid: then "back" or "returned" is about a debt or a trip, not money in ("paid £20 back to Sam"). */
 const STRONG_SPEND = /\b(?:spent|spend|spending|paid|pay|paying|repaid|repay|bought|buy|cost me|ordered|grabbed|treated|splashed|gave|give|sent|send|lent|owe|owed)\b/;
 /** Money between people: owed, lent, borrowed, paid back to someone. Neither the person's income nor their spending until they say so. */
@@ -479,7 +493,7 @@ const REGULAR_NOUN = new RegExp(
   + `|\\b(?:is|are|was|were)\\s+(?:a\\s+)?${BILL}\\b`,
 );
 /** "£650 a month", "£50 every week": an amount with a cycle is a regular amount. */
-const RECURRING = new RegExp(`(?:${MONEY_SOURCE})\\s*(?:a|per|every|each)\\s+(?:week|wk|month|fortnight|year)\\b`);
+const RECURRING = perCurrency((MONEY_SOURCE) => new RegExp(`(?:${MONEY_SOURCE})\\s*(?:a|per|every|each)\\s+(?:week|wk|month|fortnight|year)\\b`));
 /** A price or amount being described, not paid: "went up to", "is now", "now costs". */
 const PRICE_CHANGE = /\b(?:went|goes|going|gone) (?:up|down)\b|\b(?:has|have) (?:risen|increased|dropped|fallen)\b|\b(?:increased|rose|rising|dropped|fell)\b|\b(?:is|are) now\b|\bnow costs?\b/;
 const MONTH_NAME = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
@@ -940,12 +954,12 @@ function notSpendKind(t: string, acts: boolean, reading: Reading, parts: number[
   const here = !reading.unclear && spendAt(t, parts, at) && !inAt(t, at) && !gotForAt(t, at) && !keptAt(t, at);
   const anywhere = here || moneyMentions(t).some((m) => spendAt(t, parts, m) && !inAt(t, m) && !gotForAt(t, m) && !keptAt(t, m));
   const held = (kind: NotSpendKind): NotSpendKind | 'unsure' | null | undefined => (!anywhere ? kind : here ? undefined : 'unsure');
-  if (MONEY_IN.test(t) || GOT_FROM.test(t) || (!owned && (MONEY_IN_86.test(t) || GOT_FOR_MINE.test(t))) || (BACK_IN.test(t) && !strong) || other === 'in') {
+  if (MONEY_IN.test(t) || GOT_FROM().test(t) || (!owned && (MONEY_IN_86().test(t) || GOT_FOR_MINE().test(t))) || (BACK_IN().test(t) && !strong) || other === 'in') {
     const k = held('money_in');
     if (k !== undefined) return k;
   }
   if (OWED.test(t) || other === 'between') return 'owed';
-  if (!acts && (REGULAR_NOUN.test(t) || RECURRING.test(t) || PRICE_CHANGE.test(t))) return 'regular';
+  if (!acts && (REGULAR_NOUN.test(t) || RECURRING().test(t) || PRICE_CHANGE.test(t))) return 'regular';
   // Task 8.6, only where the amount would otherwise be logged (a signed amount, or a doing word): a bare '12.05' stays "not sure".
   if (reading.signed || acts) {
     // 15 Nov (conversation use cases): "it costs £1000", "the ticket costs £60", "it'll cost about £900": a price said in the present
@@ -1109,7 +1123,7 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
 
   // Putting money into a goal (before goal creation: 'put £20 in holiday')
   if (amount !== null) {
-    const amt = `(?:${MONEY_SOURCE}|\\d[\\d,]*(?:\\.\\d{1,2})?)`;
+    const amt = `(?:${moneySource()}|\\d[\\d,]*(?:\\.\\d{1,2})?)`;
     const put = t.match(new RegExp(`\\b(?:put|add(?:ed)?|mov(?:e|ed)|pop(?:ped)?|stick|stuck|transfer(?:red)?|chuck(?:ed)?|throw|threw)\\s+(?:in\\s+)?(?:another\\s+)?${amt}\\s+(?:in|into|to|towards?|onto)\\s+(?:my\\s+|the\\s+|our\\s+)?(.+)$`))
       ?? t.match(new RegExp(`\\b(?:save|set aside|put aside|stash)\\s+${amt}\\s+(?:into|towards?)\\s+(?:my\\s+|the\\s+|our\\s+)?(.+)$`))
       ?? t.match(new RegExp(`^${amt}\\s+(?:in|into|to|towards?)\\s+(?:my\\s+|the\\s+)?(.+?)(?:\\s+(?:goal|pot|fund))?$`));
@@ -1187,7 +1201,7 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
     // A not-spend reason beside a spend that is not the amount picked (THE SPEND SIGNAL): ask, never "haven't counted".
     if (why === 'unsure') return { ...res({ type: 'unknown' }, 0.2), unsure: true };
     // "got £8 for my lunch": got it, or spent it? Not said: ask (FAIL-SAFE: never the money-in line, never dropped).
-    if (!why && GOT_FOR_UNSURE.test(t) && !SPEAKER_OWNS.test(t.slice(0, reading.at))) return { ...res({ type: 'unknown' }, 0.2), unsure: true };
+    if (!why && GOT_FOR_UNSURE().test(t) && !SPEAKER_OWNS.test(t.slice(0, reading.at))) return { ...res({ type: 'unknown' }, 0.2), unsure: true };
     // Two days in one sentence ("£10 yesterday and £5 today"): which amount is which day is not said, so ask (rework round 1).
     if (!why && withoutYesterday(t) !== withoutYesterdayRef(t) && TODAY_WORD.test(withoutYesterday(t))) return { ...res({ type: 'unknown' }, 0.2), unsure: true };
     // "spent £50 since yesterday", "£20 more than yesterday": which day, or which figure, is not said (YESTERDAY_UNCLEAR): ask.

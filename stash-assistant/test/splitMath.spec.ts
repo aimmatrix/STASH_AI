@@ -69,7 +69,7 @@ describe('splitEvenly and owedShare: the chat\'s two splits, and the limits', ()
   });
 
   it('refuses a bill over £2,000 / ₦2,000,000 and allows exactly that', () => {
-    expect(SPLIT_MAX_MINOR).toEqual({ GBP: 200_000, NGN: 200_000_000 });
+    expect(SPLIT_MAX_MINOR).toEqual({ GBP: 200_000, NGN: 200_000_000, USD: 250_000, CAD: 350_000 });
     expect('refused' in splitEvenly(200_000, ['Jay'], 'GBP')).toBe(false);
     expect(splitEvenly(200_001, ['Jay'], 'GBP')).toEqual({ refused: 'too_big' });
     expect('refused' in splitEvenly(200_000_000, ['Tunde'], 'NGN')).toBe(false);

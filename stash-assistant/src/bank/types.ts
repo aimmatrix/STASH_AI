@@ -67,6 +67,11 @@ export interface SyncInput {
    * balance, best effort. A balance that cannot be read never fails the sync.
    */
   balances?: true;
+  /**
+   * NORTH_AMERICA_BANKS_ENABLED: the person's currency when it is CAD or USD (sync.ts passes it only then), so a Plaid sync reports the
+   * dollars it read. Absent (everyone else): exactly as before.
+   */
+  currency?: CurrencyCode;
 }
 
 export interface SyncResult {
