@@ -78,6 +78,7 @@ import { safetyTurn } from './safetyTurn';
 import { trustTurn } from './trustTurn';
 import { parseGoalCancel } from './goalCancel';
 import { standsAlone, type OpenItem } from './standsAlone';
+import { plainSetupAnswer, SETUP_CANCEL } from './setupAnswer';
 import * as interruptCopy from '../copy/interrupt';
 import * as notSpendCopy from '../copy/notSpend';
 import * as homeUnknownCopy from '../copy/homeUnknown';
@@ -356,6 +357,16 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // person who never paid is told there is nothing to cancel rather than just being sent the pay link.
   // Hardening C8 (UX-5, rig T2): a bare "cancel" while Stash's split question or another question is waiting closes that question; it is
   // never read as cancelling a subscription. (An open flow already keeps it: billingText.ts BARE_CANCEL_RE.)
+  // Hardening round 3 (rig T2 SPLIT-5/SPLIT-7): "cancel" / "never mind" while a set-up question waits (or its "How much a week…?") skips
+  // THAT question; it never answers it ("ask me one by one") and never opens billing. Stash's own split question, newer, is closed first.
+  if (!c.splitAsk && SETUP_CANCEL.test(normaliseText(raw).replace(/[.!]+$/, ''))) {
+    const sq = setupQuestionOpen(state, c.now);
+    if (sq) {
+      state.questions = state.questions.map((x) => (x.id === sq.id ? skipQuestion(x, nowIso(c)) : x));
+      if (state.flow?.type === 'free_text_answer') state.flow = undefined;
+      return sayIt('reply', interruptCopy.SETUP_LEFT);
+    }
+  }
   if (!state.flow && /^(?:please )?(?:cancel|cancel it|cancel that|never ?mind|nevermind|forget it)$/.test(normaliseText(raw).replace(/[.!]+$/, ''))) {
     if (c.splitAsk) { c.splitAsk = undefined; return sayIt('reply', interruptCopy.DROPPED); }
     const q = openQuestion(state, c.now);
@@ -789,7 +800,17 @@ async function route(c: Ctx, raw: string): Promise<void> {
   if (!c.parked && !c.images) {
     const item = openItemOf(state, waiting ?? open);
     // ("yes, and I also spent 5 on coffee": a reply first, then the rest, is the existing step 2 below, never parked.)
-    if (item && !splitLeadingReply(raw) && standsAlone(raw, parseRules(raw, { today: snap.today }), item)) return routeParked(c, raw, item);
+    if (item && !splitLeadingReply(raw)) {
+      // Hardening round 3 (group 1): a set-up question takes a text only when it plainly answers it (setupAnswer.ts); anything else is
+      // handled as itself and the question is offered again in one line.
+      const sq = item.kind === 'question' ? setupQuestionOf(state, waiting ?? open) : undefined;
+      if (sq) {
+        const ft = state.flow?.type === 'free_text_answer' && state.flow.questionId === sq.id ? state.flow : undefined;
+        // (Offered again only when the question would have taken the text before: its own free-text flow, or the rules read it as an
+        // answer. A plain request of its own, which never was taken, gets its one reply as before.)
+        if (!plainSetupAnswer(raw, sq, { amountAsked: ft?.amount === true })) return routeParked(c, raw, item, { q: sq, reask: (!!ft || rr.intent.type === 'answer') && !parseCorrection(raw, snap.today) });
+      } else if (standsAlone(raw, parseRules(raw, { today: snap.today }), item)) return routeParked(c, raw, item);
+    }
   }
 
   // 1-goal-cancel. Hardening C13: "cancel my holiday goal" is read by rule, before any open question or flow can take it as an answer.
@@ -1358,7 +1379,9 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
       // A text with an amount in it is most likely a spend log: the model gets the last message only (prompt.ts THREAD_TURNS).
       const ctx = buildChatContext(state, snap, [], amountOf(raw) !== null ? 'log' : 'classify');
       const result = await deps.llm.classify(userTextForModel(raw, ctx), ctx);
-      const verified = result ? verifyLlm(result, raw, snap.today, latestAsked(state, c.now, FREE_TEXT_ANSWER_MS)) : null;
+      let verified = result ? verifyLlm(result, raw, snap.today, latestAsked(state, c.now, FREE_TEXT_ANSWER_MS)) : null;
+      // Hardening round 3: a text handled as itself (parked) is never a model's answer to the set-up question set aside.
+      if (verified && c.parked && (verified.intent.type === 'answer' || verified.intent.type === 'confirm' || verified.intent.type === 'decline')) verified = null;
       if (verified && verified.intent.type !== 'unknown' && verified.confidence > rr.confidence) {
         rr = { ...verified, alternatives: first.alternatives };
       }
@@ -1797,6 +1820,8 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
 
 /** A number, yes, no or free text with a question waiting. With nothing waiting it is just acknowledged. */
 async function answerOrStray(c: Ctx, intent: Intent): Promise<void> {
+  // Hardening round 3: a text handled as itself while a set-up question waits never answers it.
+  if (c.parked) return say(c, 'reply', afford.noted());
   // "1", "yes" and "no" need the question to be open and recent; a sentence in the person's own words is taken for up to a day.
   const q = intent.type === 'answer' && !intent.optionKey ? latestAsked(c.state, c.now, FREE_TEXT_ANSWER_MS) : openQuestion(c.state, c.now);
   // Hardening C7 (UX-1): a bare "yes", "no" or number after Stash's question has timed out: nothing was saved, and it says so.
@@ -1876,13 +1901,13 @@ async function answerPending(
 
   // Asking for the amount for the first time. Once asked, "need an amount" is just "not understood".
   if (r.reason === 'need_amount' && !mode.amountAsked && mode.attempts < 1) {
-    state.flow = { type: 'free_text_answer', questionId: q.id, attempts: 0, at: nowIso(c) };
+    state.flow = { type: 'free_text_answer', questionId: q.id, attempts: 0, at: nowIso(c), amount: true };
     return say(c, 'question', afford.askWeeklyAmount());
   }
 
   // Not understood: ask once more in simpler words, then let it go.
   if (mode.attempts < 1) {
-    state.flow = { type: 'free_text_answer', questionId: q.id, attempts: 1, at: nowIso(c) };
+    state.flow = { type: 'free_text_answer', questionId: q.id, attempts: 1, at: nowIso(c), ...(mode.amountAsked || r.reason === 'need_amount' ? { amount: true as const } : {}) };
     if (!(mode.amountAsked || r.reason === 'need_amount')) c.locked = 'question'; // security S4.4: the question names a payment
     return say(c, 'question', mode.amountAsked || r.reason === 'need_amount' ? afford.amountAgain() : copy.askAgainSimpler(q));
   }
@@ -2354,18 +2379,58 @@ function openItemOf(state: UserState, q: Question | undefined): OpenItem | null 
   return null;
 }
 
+/** Hardening round 3: the set-up question (not a basket or split repayment question) a text could be read into, still asked. */
+function setupQuestionOf(state: UserState, q: Question | undefined): Question | undefined {
+  const flow = state.flow;
+  const fq = flow?.type === 'free_text_answer' ? state.questions.find((x) => x.id === flow.questionId) : undefined;
+  const pick = fq ?? q;
+  return pick && pick.status === 'asked' && pick.kind !== 'basket' && pick.kind !== 'split_paid' ? pick : undefined;
+}
+
+/** Hardening round 3: the set-up question a "cancel" or "never mind" closes: its "How much a week…?" open, or asked in the last 30 minutes. */
+function setupQuestionOpen(state: UserState, now: Date): Question | undefined {
+  const flow = state.flow;
+  if (flow && flow.type !== 'free_text_answer') return undefined;
+  return setupQuestionOf(state, flow ? undefined : latestAsked(state, now, OPEN_QUESTION_MS));
+}
+
+/**
+ * Hardening round 3: after a text handled as itself while a set-up question waited, the question is put back as it was and offered again
+ * in one line, unless this turn already asked something (one question per message) or opened something new. Showing it again starts its
+ * 30 minutes again, so a bare "1" now answers it.
+ */
+async function setupStill(c: Ctx, sq: Question, held: FlowState | undefined, sentBefore: number, reask: boolean): Promise<void> {
+  const { state } = c;
+  const q = state.questions.find((x) => x.id === sq.id);
+  if (!q || q.status !== 'asked') return;
+  const asked = c.sent.slice(sentBefore).some((m) => m.kind === 'question' || /\?/.test(m.text));
+  // Only a question still live (shown in the last 30 minutes, or its "How much a week…?" open) is offered again: an older one has been
+  // moved on from, and the 24-hour release in context.ts retires it.
+  const live = recent(q.askedAt, c.now) || (held?.type === 'free_text_answer' && held.questionId === q.id && recent(held.at, c.now));
+  if (state.flow || asked || !live || !reask) {
+    if (!state.flow && held?.type === 'free_text_answer') state.flow = { ...held, at: nowIso(c) };
+    return;
+  }
+  const amount = held?.type === 'free_text_answer' && held.questionId === q.id && held.amount === true;
+  if (held?.type === 'free_text_answer' && held.questionId === q.id) state.flow = { ...held, at: nowIso(c) };
+  await sayLocked(c, 'question', 'question', amount ? interruptCopy.SETUP_AMOUNT_STILL : interruptCopy.setupStill(q));
+  q.askedAt = nowIso(c);
+}
+
 /**
  * Hardening C12: route `raw` as its own message with the open item set aside, then put it back. A goal being set up is offered again
  * in one line; a set-up question simply waits (still asked, so the next bare answer reaches it). When the text opened something new,
  * that wins: a goal set aside is let go with one line saying so.
  */
-async function routeParked(c: Ctx, raw: string, item: OpenItem): Promise<void> {
+async function routeParked(c: Ctx, raw: string, item: OpenItem, setup?: { q: Question; reask: boolean }): Promise<void> {
   const { state } = c;
   const held = state.flow;
   const goalsBefore = JSON.stringify(state.goals.map((g) => [g.id, g.status, g.weeklyContribution]));
+  const sentBefore = c.sent.length;
   state.flow = undefined;
   c.parked = true;
   try { await route(c, raw); } finally { c.parked = false; }
+  if (setup) return setupStill(c, setup.q, held, sentBefore, setup.reask);
   if (!held) return;
   const goalsChanged = JSON.stringify(state.goals.map((g) => [g.id, g.status, g.weeklyContribution])) !== goalsBefore;
   if (!state.flow) {

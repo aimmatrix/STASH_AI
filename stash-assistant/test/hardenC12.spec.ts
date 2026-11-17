@@ -49,8 +49,9 @@ describe('C12: a set-up question waiting', () => {
     const out = (await w.say('lunch 12')).join('\n');
     expect(out).not.toMatch(/BEAN THERE/);
     expect(w.s().plan!.budget).toBe(budget);
-    // The question still waits: a bare amount answers it.
-    expect((await w.say('12')).join('\n')).toMatch(/£12 a week from BEAN THERE CAFE/);
+    // The question still waits: an amount said as a weekly amount answers it. (Hardening round 3 changed this line: a bare "12" is no
+    // longer a weekly pay, rig T5 EDGE-5.)
+    expect((await w.say('£12 a week')).join('\n')).toMatch(/£12 a week from BEAN THERE CAFE/);
   });
   it.each(['remove Monzo', 'remove the gym budget'])('rig T3: "%s" is not taken as an answer (alex)', async (text) => {
     const w = await chat({ persona: 'alex', keepQuestions: true });

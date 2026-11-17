@@ -1,3 +1,5 @@
+import type { Question } from '../types';
+import { singleQuestionMark } from './format';
 // Hardening C12: after a text that stood alone while a goal was being set up (brain/router.ts routeParked), the goal is offered again in
 // one line, with a way out. One question each.
 
@@ -24,3 +26,23 @@ export const DROPPED = 'Okay, dropped that.';
 
 /** Hardening C10 (UX-17): a message plainly in another language. */
 export const ENGLISH_ONLY = 'I only understand English for now. Try "I spent £12 on lunch" or "help".';
+
+/** Hardening round 3: "cancel" or "never mind" while a set-up question waited. That question is skipped. */
+export const SETUP_LEFT = "OK, I'll leave that one.";
+
+/**
+ * Hardening round 3: a set-up question offered again in one line after a text that was something of its own. One question, its numbers
+ * named, and a way out.
+ */
+export function setupStill(q: Question): string {
+  const options = q.options.map((o) => `${o.key} for ${lowerFirst(o.label)}`);
+  const pick = options.length ? ` Reply ${options.length > 1 ? `${options.slice(0, -1).join(', ')} or ${options[options.length - 1]}` : options[0]}, or SKIP.` : ' Or reply SKIP.';
+  return `Still open: ${singleQuestionMark(q.prompt)}${pick}`;
+}
+
+/** Hardening round 3: the "How much a week should I plan on?" offered again in one line. */
+export const SETUP_AMOUNT_STILL = 'Still open: how much a week should I plan on? Reply with an amount like £150, or SKIP.';
+
+function lowerFirst(s: string): string {
+  return /^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s;
+}

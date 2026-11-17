@@ -145,18 +145,18 @@ describe('answering questions', () => {
     expect(state.questions.filter((q) => q.status === 'asked')).toHaveLength(0);
   });
 
-  it('free text it does not understand: asks again simply once, then skips', async () => {
+  // Hardening round 3 (group 1) changed this test: free text that picks no option used to be taken as a try at the answer ("Sorry, I'll
+  // ask that another way", then skipped). Now it is handled as itself and the question is offered again in one line; nothing skips it.
+  it('free text it does not understand is handled as itself; the question is offered again in one line and still answers', async () => {
     const { say, state } = await setup();
     const first = await say('blah blah');
-    expect(kinds(first)).toEqual(['question']);
-    expect(first[0].text).toContain("I'll ask that another way");
-    expect(first[0].text).toContain('1 Part of my income');
-    expect(state.flow).toEqual({ type: 'free_text_answer', questionId: 'q_p2p_in_j_smith', attempts: 1, at: '2026-11-09T09:00:00.000Z' }); // task 4.1 rework: every flow is stamped with when it asked
-    const second = await say('blah again');
-    expect(second[0].text).toContain("I'll leave that out for now");
-    expect(state.questions.find((q) => q.id === 'q_p2p_in_j_smith')?.status).toBe('skipped');
-    expect(state.flow).toBeUndefined();
-    expect(second[1].kind).toBe('question'); // onboarding goes on to the next one
+    expect(kinds(first)).toEqual(['reply', 'question']);
+    expect(first[0].text).not.toContain("I'll ask that another way");
+    expect(first[1].text).toBe('Still open: You get about £200 from J SMITH most months. What is it? Reply 1 for part of my income, 2 for someone paying me back or 3 for something else, or SKIP.');
+    expect(state.questions.find((q) => q.id === 'q_p2p_in_j_smith')?.status).toBe('asked');
+    expect(state.rules).toEqual([]);
+    expect(kinds(await say('1'))).toContain('answer_ack');
+    expect(state.questions.find((q) => q.id === 'q_p2p_in_j_smith')?.status).toBe('answered');
   });
 
   it('skip skips', async () => {
