@@ -767,6 +767,8 @@ export interface UndoRecord {
 export interface UserFlags {
   sendToWhatsApp: boolean;        // control panel toggle; WhatsApp still needs the allow-list
   lastInboundAt?: IsoTime;        // for the 24h WhatsApp session window
+  /** Hardening D3 (OPS-2): the inbound text the start-up recovery already answered with the fixed line (never twice for one text). */
+  recoveredInboundId?: string;
   channel?: Channel;              // the app they text Stash on (last one used wins); undefined = WhatsApp
   sendToIMessage?: boolean;       // control panel toggle; iMessage still needs the allow-list
   lastIMessageAt?: IsoTime;       // their last iMessage to us; undefined = they haven't texted yet

@@ -13,6 +13,8 @@ Before deployment, run `docker build -t stash-assistant:readiness .` and `node s
 
 `railway.json` gives: the Dockerfile build, a health check on `/api/health` (Railway waits up to 5 minutes for it), one replica (a volume allows only one), restart on failure (10 tries), 30 seconds between "stop" and "kill" so the shutdown save finishes, and a rebuild only when `stash-assistant/` changes.
 
+On "stop" the server stops taking requests, waits up to 25 seconds in all for the replies still being worked on (and at most 15 of those for a scheduler tick), then closes the database. On start, anyone whose last text (under 10 minutes old) got no reply because of the restart gets "Something went wrong on my side. Try that again in a minute." once (never someone paused or stopped), and iMessages the old process was still spacing out are marked not sent (one log line with the count).
+
 ## 2. Variables
 
 Names and meanings are in `.env.example`. Set them in the service's Variables tab, never in a file in git.
