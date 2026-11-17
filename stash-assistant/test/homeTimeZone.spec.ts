@@ -46,7 +46,7 @@ async function world(at = WINTER): Promise<World> {
 }
 
 const texts = (out: OutboundMessage[]) => out.map((m) => m.text);
-const searchable = (code: string) => isSupportedMarket(code, homeMarket(code)!.currency);
+const searchable = (code: string) => isSupportedMarket(code, homeMarket(code)!.currency, true);
 /** The saved line as the person gets it (search coverage decides part of the wording). */
 const saved = (code: string, extra: { askTime?: boolean; zone?: string } = {}) =>
   hc.homeSaved(homeMarket(code)!, { how: 'named', searchable: searchable(code), searchOn: true, ...extra });

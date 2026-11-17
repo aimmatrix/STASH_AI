@@ -400,9 +400,13 @@ async function zoneTurn(state: UserState, text: string, ctx: HomeCtx, env: Env):
 /** A zone or city word of any country with several zones. */
 const zoneAnywhere = (word: string): boolean => HOME_MARKETS.some((x) => zoneNamed(x.code, word) !== undefined);
 
-/** Search is on and covers that country (search/offers.ts isSupportedMarket, with the country's own currency). */
+/**
+ * Search is on and covers that country (search/offers.ts isSupportedMarket, with the country's own currency). The wide list (Canada, the
+ * US, the euro countries...) is the one search uses with HOME_COUNTRY_ENABLED=1; without `wide` every country but the UK read as "can't
+ * search shops there yet" while the search itself ran there (Terra live test, 17 Nov 2026).
+ */
 function searchable(m: HomeMarket, env: Env): boolean {
-  return searchOn(env) && isSupportedMarket(m.code, marketCurrency(m.code) ?? '');
+  return searchOn(env) && isSupportedMarket(m.code, marketCurrency(m.code) ?? '', homeCountryOn(env));
 }
 
 /** Lower case, punctuation off, a greeting or "actually" in front and a "thanks" behind dropped. */
