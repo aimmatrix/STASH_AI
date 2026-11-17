@@ -17,7 +17,8 @@
 //        -> recipient once per payee, the payment, a hosted Link -> "Tap to approve the £20 to Jay in your bank: <url>"
 //        -> then in the background, every 15 s for up to 10 minutes, ONE message: "Sent: £20 to Jay." / "That payment to Jay didn't go
 //           through. Nothing was sent." / (no answer either way) "I haven't seen the £20 to Jay go through yet. …"
-//   anything else at the read-back, "cancel" or "no" at any step -> "OK, nothing sent." and the flow is gone.
+//   anything else at the read-back, "cancel" or "no" at any step -> "OK, nothing sent." and the flow is gone. A new message at the
+//   read-back ("what did I spend today") ends it the same way and is then answered as usual (live test, 17 Nov).
 //   (hardening B5, UX-7: "ok", "sure", "go ahead" at the read-back ask once for a plain YES; a second answer that is not YES ends it.
 //   UX-6: after the YES, while the payment is pending, "cancel", "don't send it", "stop it" get "I can't pull the link back, but nothing
 //   leaves your account unless you approve it in your bank." from brain/stop.ts, before billing or the opt-out read them.)
@@ -73,7 +74,7 @@ import * as later from '../copy/sendLater';
 import { bookedChanged, clockWords, MAX_AHEAD_DAYS, NOW_SLACK_MS, readWhen, whenWords } from './sendWhen';
 import { detailsLike, nameReply, parsePayee, scrubInbox } from './payeeTurn';
 import { sortCodeProblem } from '../split/rails';
-import { normaliseText, parseBareAmount } from './rules';
+import { normaliseText, parseBareAmount, parseRules } from './rules';
 import { guessCategory } from './intents';
 
 type Flow = Extract<NonNullable<UserState['flow']>, { type: 'send_money' }>;
@@ -476,6 +477,20 @@ const LIST_PAYEES = /^(?:(?:can you |could you |please )?(?:show|list|see|view|g
  * Router order: after STOP / delete, billing, the trial and the bank gate; BEFORE payeeTurn, the foreign-money check, parseRules and any
  * model, so the details never reach anything else.
  */
+/**
+ * At the read-back: a message that is not an answer to it but a clear request of its own ("what did I spend today", "send £5 to Sam"):
+ * three words or more, not starting with a yes, no, ok or cancel word, and read by the rules as something Stash does (or a send).
+ * "yes but £10", "no not now", "ok go ahead then" stay answers (they end it, or ask once); so does anything the rules can't place (the
+ * scam guard's warning then rides the one "nothing sent" line, as before).
+ */
+function freshMessage(state: UserState, raw: string, t: string, now: Date): boolean {
+  if (t.split(' ').filter(Boolean).length < 3) return false;
+  if (/^(?:yes|yeah|yea|yep|yup|y|no|nope|nah|n|ok|okay|k|sure|fine|alright|cancel|don'?t|dont|stop|never|forget|leave|not|go|send it|do it|confirm|approve|please)\b/.test(t)) return false;
+  if (readSendSentence(raw)) return true;
+  const r = parseRules(raw, { today: dayOf(state, now) });
+  return r.intent.type !== 'unknown' && r.intent.type !== 'answer' && r.confidence >= 0.8;
+}
+
 export async function sendMoneyTurn(state: UserState, raw: string, c: SendMoneyCtx): Promise<boolean> {
   if (!sendMoneyOn() || !raw) return false;
   let flow = state.flow?.type === 'send_money' ? state.flow : undefined;
@@ -612,6 +627,12 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
       // any later answer that is not YES ends it with a line that says nothing was sent. Anything else (no, cancel, "yes but £10", another
       // question) cancels with one line, as before.
       if (!YES.test(t)) {
+        // Live test (17 Nov): "what did I spend today" at the read-back got only "OK, nothing sent." and the question was lost. A new
+        // message (not an answer to the read-back) still ends it, nothing sent, and is then read as usual, so it is answered too.
+        if (freshMessage(state, raw, t, c.now)) {
+          await cancel(state, c, copy.cancelledReadAsNo(pounds(draft.amountMinor), draft.name));
+          return false;
+        }
         if ((flow.attempts ?? 0) > 0) return cancel(state, c, copy.cancelledReadAsNo(pounds(draft.amountMinor), draft.name));
         if (NEAR_YES.test(t)) return askPlainYes(state, flow, draft, c);
         return cancel(state, c);
