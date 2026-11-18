@@ -1730,8 +1730,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
     if (read) return splitPaidReplyTurn(c, waiting, read);
     // Merge M6 (MR3a finding 10): a yes or no that is no clear reply ("yes 👎", "yes?", "yes can you wait") never answers "Has Jay paid?":
     // asked again once, then let go; nothing recorded. (Part payments, "yes half of it", were read just above.)
+    // (Merge M7, MR4a finding 2: a cancel after the yes, "yes cancel", "yes forget it", "yes leave it", "yes, also cancel netflix", is no
+    // clear yes either: nothing recorded.)
     const rd = readReply(raw);
-    if (rd.lead !== null && (rd.kind === 'doubt' || (rd.kind === 'rest' && !clearRest(c, snap)(rd)))) {
+    if (rd.lead !== null && (rd.kind === 'doubt' || (rd.kind === 'cancel' && rd.lead === 'confirm') || (rd.kind === 'rest' && !clearRest(c, snap)(rd)))) {
       if (await letGoOnSecond(c, waiting)) return;
       waiting.askedAt = nowIso(c);
       return sayLocked(c, 'question', 'question', `${askCopy.TAKEN_BACK_QUESTION}\n\n${copy.question(waiting, 0, 0)}`);
@@ -2919,7 +2921,10 @@ async function notLastAskedTurn(c: Ctx, raw: string): Promise<boolean> {
   if (state.flow && !(state.flow.type === 'free_text_answer')) return false;
   if (knowledgeOn() && forgetAllWaiting(state)) return false;
   const q = openQuestion(state, c.now);
-  if (!q || q.status !== 'asked' || !YES_NO_KINDS.has(q.kind) || q.kind === 'split_paid' || q.kind === 'basket') return false;
+  // (Merge M7, T4 / MR4a finding 8: "Has Jay paid?" too. A bare "yes" after an unrelated exchange never marks Jay paid: asked again.)
+  if (!q || q.status !== 'asked' || !YES_NO_KINDS.has(q.kind) || q.kind === 'basket') return false;
+  // (A newer ask of its own waits for this reply: "How much was the split with Alex?" takes "£10", never the older question.)
+  if (c.splitAsk || c.goalAsk || c.wishAsk || state.splitAsk || state.goalAsk || state.wishAsk) return false;
   if (state.flow?.type === 'free_text_answer' && state.flow.questionId === q.id) return false;
   if (!bareReplyOnly(raw) || setupIsLast(c, q, raw)) return false;
   q.askedAt = nowIso(c);

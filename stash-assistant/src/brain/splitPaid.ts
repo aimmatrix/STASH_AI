@@ -526,6 +526,12 @@ export function readSplitPaidReply(state: UserState, q: Question, raw: string, o
   // read here, judged on the raw text by the one reader (replyRead.ts doubtMarks); the usual answer path, which reads a yes or no only by
   // replyRead.ts readReply, takes them: nothing is recorded.)
   if (doubtMarks(raw) || /^(?:did|has|have|is|was|does|do)\b/.test(t)) return null;
+  // (Merge M7, MR4a finding 2: a keycap or any other emoji is never an amount ("yes 1️⃣" is not "Jay paid £1"); a request to pay or send
+  // someone ("yes and pay jay £10", "send him 10") is never a payment received. Neither is read here.)
+  const who = hit.person.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // (Nor a payment joined on to a yes, "yes, and jay £5": the invited shapes are "he paid £10", "£10 so far", "yes £10", "paid 10".)
+  if (/[\u20E3\p{Extended_Pictographic}]/u.test(raw) || /\b(?:and|also|plus)\b|[&+]/.test(t) || /(?:^|\b(?:yes|yeah|yep|ok|okay|and|also|then|please|pls|can you|could you|to)\s+)(?:pay|send|transfer|give|lend)\b/.test(t)
+    || new RegExp(`\\b(?:pay|send|transfer|give|lend)\\s+(?:him|her|them|${who})\\b`).test(t)) return null;
   if (hasUnclearMoney(raw)) return o.howMuchAsked ? { kind: 'let_go' } : null;
   const { amounts, rest } = amountsIn(t);
   const name = hit.person.name.toLowerCase();
