@@ -101,6 +101,11 @@ export function cancelledReadAsNo(amount: string, name: string): string {
   return `OK, nothing sent. Say "send ${amount} to ${name}" to start again.`;
 }
 
+/** Merge M3 (MR1a finding 10): a new amount said at the read-back ("no wait it was £15"): nothing sent, and how to send that one. */
+export function newAmountNotSent(amount: string, name: string): string {
+  return `OK, nothing sent. Say "send ${amount} to ${name}" to send the new amount.`;
+}
+
 /** What the thread keeps in place of the approval link (it is the person's own one-time link, never a model's business). */
 export const LINK_STAND_IN = '[approval link]';
 

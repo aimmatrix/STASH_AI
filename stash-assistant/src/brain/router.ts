@@ -619,7 +619,11 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
     }
   }
   if (!isLinking(state) && await scheduledListTurn(deps, state, raw, c.now, (kind, text) => sayLocked(c, 'payee_details', kind, text))) return;
-  if (await sendMoneyTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt, sayPayeeDetails: (kind, text, o) => sayLocked(c, 'payee_details', kind, text, o) })) return;
+  // Merge M3 (MR1a finding 1): a yes or no that ended the send read-back hands on only the rest of the text, read with nothing open under
+  // it able to take it (answerRest, parked): the leading yes or no answered the read-back, never an older open question.
+  let restOnly: string | undefined;
+  if (await sendMoneyTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt, sayPayeeDetails: (kind, text, o) => sayLocked(c, 'payee_details', kind, text, o), handOver: (rest) => { restOnly = rest; } })) return;
+  if (restOnly !== undefined) raw = restOnly;
   if (await payeeTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt })) return;
   // CURRENCY_FOLLOWS_ACCOUNT (task 2.4): an amount typed in the other currency ('₦500,000' on a pound Stash, '£20' on a naira one)
   // is never logged, saved as a goal or shown back with the wrong sign. FAIL-SAFE: a sentence we cannot place logs nothing and
@@ -657,6 +661,8 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
       const asked = c.sent.slice(sentBefore).some((m) => m.kind === 'question' || asksSomething(m.text));
       if (state.onboarding?.step === 'goal' && !state.flow && !asked && !state.profile.paused) await say(c, 'question', linkingCopy.GOAL_STILL);
     }
+  } else if (restOnly !== undefined) {
+    await answerRest(c, raw, refresh(state, c.now));
   } else if (!(await reminderToggle(state, raw, sayIt)) && !(await relinkRequest(c, raw))) {
     await route(c, raw);
   }

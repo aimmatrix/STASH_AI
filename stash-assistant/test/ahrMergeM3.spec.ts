@@ -1,0 +1,98 @@
+// Merge round M3 (18 Nov 2026): review MR1a (consent and money) and MR1b (nothing lost, figures) of the merged branch. Rules only.
+import { describe, expect, it } from 'vitest';
+import { world, DETAILS, say, type World } from './support/sendWorld';
+import { setUpQuestion } from './support/reviewX4';
+import { refresh } from '../src/brain/context';
+import type { UserState } from '../src/types';
+
+const creates = (w: World) => w.paths('/payment_initiation/payment/create').length;
+const manual = (s: UserState) => s.txns.filter((t) => t.type === 'cash_manual').map((t) => t.amount);
+
+/** A send read-back with the yes / no set-up question "Has the price gone up?" asked before it (still open underneath). */
+async function sendOverSetup(): Promise<{ w: World; qid: string }> {
+  const { w: pw } = await setUpQuestion('sam', 'amount_changed');
+  const w = await world();
+  const st = w.s();
+  st.txns.push(...structuredClone(pw.s().txns));
+  (st as unknown as Record<string, unknown>).accounts = structuredClone((pw.s() as unknown as Record<string, unknown>).accounts);
+  refresh(st, w.deps.clock.now());
+  const mine = st.questions.find((x) => x.kind === 'amount_changed');
+  if (!mine) throw new Error('no amount_changed question');
+  for (const x of st.questions) if (x.status === 'asked') x.status = 'queued';
+  mine.status = 'asked'; mine.askedAt = w.deps.clock.now().toISOString();
+  w.deps.store.put(st);
+  await w.deps.send(w.userId, 'question', `${mine.prompt}\n${mine.options.map((o) => `${o.key} ${o.label}`).join('\n')}`);
+  await w.say('send £20 to Jay for dinner');
+  await w.say(DETAILS);
+  return { w, qid: mine.id };
+}
+
+describe('MR1a finding 1: a yes at the send read-back never answers an older open question', () => {
+  const ROWS: [string, RegExp | null, number][] = [
+    ['yes and how much is left this week', /left this week/, 0],
+    ['yes, spent £6 on coffee', /£6 on coffee/, -600],
+    ['yes and £5 coffee', /£5 on coffee/, -500],
+    ['no, spent £6 on coffee', /£6 on coffee/, -600],
+  ];
+  it.each(ROWS)('"%s": nothing sent, the set-up question untouched, only the rest is read', async (text, rest, spend) => {
+    const { w, qid } = await sendOverSetup();
+    const out = await say(w, text); await w.flush();
+    const q = w.s().questions.find((x) => x.id === qid)!;
+    expect(creates(w)).toBe(0);
+    expect(q.status).toBe('asked');
+    expect((q as { answer?: unknown }).answer ?? null).toBeNull();
+    expect(out[0]).toMatch(/^OK, nothing sent\./);
+    expect(out.join('\n')).not.toMatch(/plan on Netflix|Your week is now/);
+    if (rest) expect(out[1]).toMatch(rest);
+    if (spend) expect(manual(w.s())).toEqual([spend]);
+  });
+
+  it.each(ROWS)('after the one plain-YES ask, "%s": nothing sent, the rest is read, never lost', async (text, rest, spend) => {
+    const { w, qid } = await sendOverSetup();
+    const ask = await say(w, 'yes please mate'); await w.flush();
+    expect(ask.join('\n')).toMatch(/plain YES/);
+    const out = await say(w, text); await w.flush();
+    expect(creates(w)).toBe(0);
+    expect(w.s().questions.find((x) => x.id === qid)!.status).toBe('asked');
+    expect(out[0]).toMatch(/^OK, nothing sent\./);
+    if (rest) expect(out[1]).toMatch(rest);
+    if (spend) expect(manual(w.s())).toEqual([spend]);
+    // (A strict YES now finds nothing to send.)
+    await say(w, 'YES'); await w.flush();
+    expect(creates(w)).toBe(0);
+  });
+
+  it('a strict YES still sends exactly once with the set-up question open underneath, and leaves it untouched', async () => {
+    const { w, qid } = await sendOverSetup();
+    await say(w, 'yes'); await w.flush();
+    expect(creates(w)).toBe(1);
+    expect(w.s().questions.find((x) => x.id === qid)!.status).toBe('asked');
+    await say(w, 'yes'); await w.flush();
+    expect(creates(w)).toBe(1);
+  });
+});
+
+describe('MR1a findings 7, 10: the rest at the send read-back, a new amount there', () => {
+  it.each([['no wait it was £15', '£15'], ['no make it £15', '£15'], ['yes but make it £40', '£40'], ['make it £40', '£40'], ['yes £40', '£40'], ['no it was £15', '£15']])(
+    '"%s": one line, nothing sent, how to send the new amount', async (text, amount) => {
+      const w = await world();
+      await w.say('spent £12 on lunch');
+      await w.say('send £20 to Jay for dinner');
+      await w.say(DETAILS);
+      const out = await say(w, text); await w.flush();
+      expect(creates(w)).toBe(0);
+      expect(out).toEqual([`OK, nothing sent. Say "send ${amount} to Jay" to send the new amount.`]);
+      expect(manual(w.s())).toEqual([-1200]);
+      expect(w.s().flow).toBeUndefined();
+    });
+
+  it('"yes but £40" is no spend: nothing logged, nothing sent', async () => {
+    const w = await world();
+    await w.say('send £20 to Jay for dinner');
+    await w.say(DETAILS);
+    const out = await say(w, 'yes but £40'); await w.flush();
+    expect(creates(w)).toBe(0);
+    expect(manual(w.s())).toEqual([]);
+    expect(out).toHaveLength(1);
+  });
+});

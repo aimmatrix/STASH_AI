@@ -107,6 +107,12 @@ export interface SendMoneyCtx {
   say: Say;
   /** Security S4.4: the list of saved payees is a locked topic in private mode (router.ts sayLocked). Left out: said as usual. */
   sayPayeeDetails?: Say;
+  /**
+   * Merge M3 (MR1a finding 1): the read-back ended on a yes or no with a message after it ("yes and how much is left this week"). Only
+   * that rest goes on to be read (router.ts routeAll), with nothing open under it able to take it: the leading yes or no answered the
+   * read-back, the last thing asked, and nothing older. Left out: the whole text is read on, as before.
+   */
+  handOver?: (rest: string) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -517,6 +523,27 @@ function freshMessage(state: UserState, raw: string, t: string, now: Date): bool
   return !['unknown', 'answer', 'confirm', 'decline', 'smalltalk'].includes(r.intent.type) && r.confidence >= 0.8;
 }
 
+/**
+ * Merge M3 (MR1a finding 7): the rest after a yes or no at the read-back is a message of its own: a request (freshMessage) or a spend the
+ * rules are sure of, even in two words ("£5 coffee"). A bare amount ("yes £40", "yes but £40") is never a spend here: it changes the
+ * amount read back, and nothing is sent.
+ */
+function restOwn(state: UserState, raw: string, t: string, now: Date): boolean {
+  if (freshMessage(state, raw, t, now)) return true;
+  if (t.split(' ').filter(Boolean).length < 2 || !/[a-z]/.test(t.replace(/\b(?:k|p|quid|pounds?|pence)\b/g, ''))) return false;
+  const r = parseRules(raw, { today: dayOf(state, now) });
+  return r.intent.type === 'log_spend' && r.confidence >= 0.8;
+}
+
+/** Merge M3 (MR1a finding 10): "no wait it was £15", "nah make it £15", "yes but make it £40", "yes £40": the amount said instead. */
+function newAmountOf(t: string): number | null {
+  const m = /^((?:yes|yeah|yea|yep|yup|yh|ok|okay|no|nope|nah)\b[\s,]*)?((?:(?:but|wait|hang on|hold on|oh|oops|sorry|actually|my bad|no)\s+)*)((?:it was|it'?s|its|it is|that was|should be|it should be|should have been|it should have been|i meant|meant|make it|make that|change it to|change that to|only|just)\s+)?£?(\d[\d,]*(?:\.\d{1,2})?)(?:\s+instead)?$/.exec(t);
+  // (A bare amount alone is not read here: one word of a reply word, a filler or an "it was" must say it is the amount changed.)
+  if (!m || !(m[1] || m[2] || m[3])) return null;
+  const pence = parseBareAmount(m[4]);
+  return pence !== null && pence > 0 ? pence : null;
+}
+
 export async function sendMoneyTurn(state: UserState, raw: string, c: SendMoneyCtx): Promise<boolean> {
   if (!sendMoneyOn() || !raw) return false;
   let flow = state.flow?.type === 'send_money' ? state.flow : undefined;
@@ -657,6 +684,9 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
       if (!YES.test(t) || queried) {
         // Live test (17 Nov): "what did I spend today" at the read-back got only "OK, nothing sent." and the question was lost. A new
         // message (not an answer to the read-back) still ends it, nothing sent, and is then read as usual, so it is answered too.
+        // (Merge M3, MR1a finding 10: a new amount, "no wait it was £15", "make it £40": one line, nothing sent, how to send it.)
+        const changed = newAmountOf(t);
+        if (changed !== null && changed !== draft.amountMinor) return cancel(state, c, copy.newAmountNotSent(pounds(changed), draft.name));
         if (freshMessage(state, raw, t, c.now)) {
           await cancel(state, c, copy.cancelledReadAsNo(pounds(draft.amountMinor), draft.name));
           return false;
@@ -664,9 +694,14 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
         // Merge M2 (Part C, principle 4): a yes or no with a new message after it, "yes and how much is left this week", "no, spent £6 on
         // coffee": nothing is sent (no strict YES), the read-back ends in its one line, and the text is read as usual, so the rest is
         // answered or logged, never lost.
-        const lead = /^(?:yes|yeah|yea|yep|yup|yh|ok|okay|no|nope|nah)\b[\s,]*(?:(?:and|but|also|so)\s+)?(.+)$/.exec(t);
-        if (lead && (flow.attempts ?? 0) === 0 && freshMessage(state, lead[1], lead[1], c.now)) {
+        // Merge M3 (MR1a findings 1, 7, 10): only the REST goes on (handOver), never the leading yes or no, which could otherwise land
+        // on an older open question (a set-up question asked before the send). The rest counts after the one plain-YES ask too, and a
+        // two-word spend ("yes and £5 coffee") is a rest. A new amount ("no wait it was £15", "yes but make it £40") is one line.
+        const lead = /^(?:yes|yeah|yea|yep|yup|yh|ok|okay|no|nope|nah)\b[\s,]*(?:(?:and|but|also|so|plus)\s+)?(.+)$/.exec(t);
+        const restRaw = lead ? String(raw).replace(/^\s*[a-z]+[\s,.!-]*(?:(?:and|but|also|so|plus)\s+)?/i, '').trim() : '';
+        if (lead && c.handOver && restRaw && restOwn(state, restRaw, lead[1], c.now)) {
           await cancel(state, c, copy.cancelledReadAsNo(pounds(draft.amountMinor), draft.name));
+          c.handOver(restRaw);
           return false;
         }
         if ((flow.attempts ?? 0) > 0) return cancel(state, c, copy.cancelledReadAsNo(pounds(draft.amountMinor), draft.name));

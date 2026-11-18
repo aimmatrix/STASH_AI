@@ -328,7 +328,9 @@ describe('cancel and anything but a yes', () => {
       const w = await world();
       await w.say('send £20 to Jay');
       await w.say(DETAILS);
-      expect(await w.say(answer)).toBe('OK, nothing sent.');
+      // (Merge M3, MR1a finding 10: a new amount said with the yes, "yes but £10", still sends nothing and ends it in one line; the line
+      // now also says how to send that amount, principle 4.)
+      expect(await w.say(answer)).toBe(answer === 'yes but £10' ? 'OK, nothing sent. Say "send £10 to Jay" to send the new amount.' : 'OK, nothing sent.');
       expect(w.s().flow).toBeUndefined();
       expect(w.paths()).toEqual([]);
       expect(w.s().sendPayees).toBeUndefined(); // nothing saved without the yes
