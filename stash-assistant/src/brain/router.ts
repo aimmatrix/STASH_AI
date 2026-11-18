@@ -55,7 +55,7 @@ import {
   TOPIC_CLOSE,
 } from './topicTurn';
 import * as topicCopy from '../copy/topic';
-import { FORGET_ALL_ASK_END, FORGET_ALL_NOT_DONE } from '../copy/knowledge';
+import { FORGET_ALL_ASK_END, FORGET_ALL_LET_GO, FORGET_ALL_NOT_DONE } from '../copy/knowledge';
 import { neverMind } from '../copy/memory';
 import { PHOTO_INSTEAD, photoNoteAlone, withPhotoNote, type PhotoNote } from '../copy/photo';
 import { canReadImages, parseImageRead } from '../media/read';
@@ -171,8 +171,14 @@ interface Ctx {
   parked?: boolean;
   /** Merge M3 (MR1a finding 8): "yes but £40 on games" to a yes / no set-up question: the question to ask again last (its id). */
   butAsk?: string;
+  /** Merge M3 (MR1b sweep): a goal pick ("Which goal should the £100 go into?") was dropped by this text: its line follows the reply. */
+  pickLetGo?: boolean;
+  /** Merge M3 (MR1b sweep): "Reply yes to forget all of it." was closed by this text: its line follows the reply. */
+  forgetLetGo?: boolean;
   /** Merge M3 (MR1b F7): two spends read with the open item set aside (spendsWithOpenItem). */
   allowTwo?: boolean;
+  /** Merge M3: a question said with a spend while something was open, answered after the spend (spendWithOpenQuestion). */
+  alsoAnswer?: string;
   /** Hardening round 4 (item 1): the text does not plainly answer the open yes-or-no flow (setupAnswer.ts): never its yes, no or pick. */
   notAnswer?: boolean;
   /** Hardening round 4 (item 1): this turn's last asking message, and the open flow's key as it was said; saved as state.lastAsk. */
@@ -546,7 +552,10 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // Owner phone test, 17 Nov 2026: "Which goal should I cancel? 1 … 2 …" / "Cancel your … goal?" is answered by the very next message only.
   c.goalAsk = state.goalAsk;
   state.goalAsk = undefined;
+  // (Merge M3, MR1b sweep: a goal pick dropped by a text of its own says its one line after that text's reply, end of routeAll.)
+  const pickHeld = c.goalAsk && recent(c.goalAsk.at, c.now) && turnMark(state).outbox === c.goalAsk.mark ? c.goalAsk : undefined;
   if (c.goalAsk && raw && !c.images && !state.profile.paused && (await goalAskTurn(c, raw))) return;
+  if (pickHeld && raw && !c.images && !state.profile.paused) c.pickLetGo = true;
   // CANCEL / BILLING (task 5.2): the whole message only; after STOP (a stopped person never gets here) and before the ended-trial reply, so a
   // person who never paid is told there is nothing to cancel rather than just being sent the pay link.
   // Hardening C8 (UX-5, rig T2): a bare "cancel" while Stash's split question or another question is waiting closes that question; it is
@@ -685,6 +694,17 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // another split or said nothing else (no reply to follow).
   // (Merge M3, MR1b F1: the same for the "did you mean" menu, the bank-duplicate question, the undo question and the leftover offer.)
   if (c.splitLetGo && state.flow?.type !== c.splitLetGo.type && c.sent.length > 0) await say(c, 'reply', heldLetGoLine(c.splitLetGo));
+  if (c.forgetLetGo) {
+    c.forgetLetGo = undefined;
+    // (Not after a reply that asked something: that question stays the last thing said.)
+    const asked = c.sent.some((m) => m.kind === 'question' || asksSomething(m.text));
+    if (c.sent.length > 0 && !asked && !forgetAllWaiting(state) && !c.sent.some((m) => /forgotten|left everything as it is/.test(m.text))) await say(c, 'reply', FORGET_ALL_LET_GO);
+  }
+  if (c.pickLetGo) {
+    c.pickLetGo = undefined;
+    const asked = c.sent.some((m) => m.kind === 'question' || asksSomething(m.text));
+    if (!state.goalAsk && c.sent.length > 0 && !asked && !c.sent.some((m) => m.text === goalCancelCopy.goalKept())) await say(c, 'reply', goalCancelCopy.goalKept());
+  }
   if (c.butAsk) {
     const q = state.questions.find((x) => x.id === c.butAsk);
     c.butAsk = undefined;
@@ -1506,6 +1526,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
     const done = forgetAllReply(c, near || restOwn ? 'yeah' : raw);
     if (done && restOwn) { await say(c, 'reply', done); return answerRest(c, restOwn, refresh(state, c.now)); }
     if (done) return say(c, 'reply', done);
+    // (Merge M3, MR1b sweep: the ask closed by a text of its own is never closed in silence: its line follows that text's reply.)
+    // (A bare answer, "1", "ok", gets its own one line that says nothing was done: no second line then.)
+    if (!forgetAllWaiting(state) && !bareAnswer(raw)) c.forgetLetGo = true;
   }
 
   // 1-photo. A picture (task 10.3, MEDIA_ENABLED=1 only): read once by the model. A receipt that adds up is kept, shared to the price book
@@ -4518,7 +4541,11 @@ async function routeParked(c: Ctx, raw: string, item: OpenItem, setup?: { q: Que
   c.parked = true;
   const letGoLine = held?.type === 'goal' && item.kind === 'goal' ? interruptCopy.goalLetGo(held.draft.name ?? held.proposal?.name) : undefined;
   if (held && letGoLine) c.letGo = { held, line: letGoLine };
-  try { await route(c, raw); } finally { c.parked = false; }
+  try {
+    await route(c, raw);
+    // (Merge M3: the question said with the spend, answered after the spend's reply and before the open item is asked again.)
+    if (c.alsoAnswer) { const q = c.alsoAnswer; c.alsoAnswer = undefined; await answerRest(c, q, refresh(state, c.now)); }
+  } finally { c.parked = false; }
   const letGoSaid = !!c.letGo?.said;
   c.letGo = undefined;
   const dropped = !!c.heldDropped;
@@ -4709,7 +4736,11 @@ async function goalAskTurn(c: Ctx, raw: string): Promise<boolean> {
   } else {
     // (Review fix, finding 6: a name is read against every goal they have, a number only against the list.)
     const every = c.state.goals.filter((g) => g.status === 'active' || g.status === 'paused');
-    const pick = readGoalPick(raw, goals, every);
+    // (Merge M3, MR1b sweep: "no £30", "no wait it was £15" are no pick by a goal's figure: a reply word with an amount is a correction.)
+    const pick = /^(?:no|nah|nope|yes|yeah|yep|ok|okay)\b/.test(normaliseText(raw)) && /\d/.test(raw) ? null : readGoalPick(raw, goals, every);
+    // (Merge M3: a way out lets the pick go in its one line; a bare yes picks nothing: the pick is asked again.)
+    if (pick === null && wayOutWord(raw)) { await say(c, 'reply', goalCancelCopy.goalKept()); return true; }
+    if (pick === null && yesNoOf(normaliseText(raw).replace(/[.!?]+$/, '').trim()) === 'confirm' && plainYesWithFiller(raw.replace(/\?/g, ''))) { await askGoal(c, ask.kind, ask.action, goals, ask.amount); return true; }
     if (pick === null) return false;
     if (pick === 'none') { await say(c, 'reply', goalCancelCopy.goalKept()); return true; }
     if ('outOfRange' in pick) {
@@ -5091,14 +5122,19 @@ async function spendWithOpenQuestion(c: Ctx, raw: string, snap: Snapshot, open1:
     if (/\?\s*$/.test(right) && (figures(right) === 0 || topUpQuestion(right, snap, c.state))) pairs.push([left, right, 'question']);
     if (sureTopUpPart(right, snap, c.state)) pairs.push([left, right, 'topup']);
     if (sureTopUpPart(left, snap, c.state)) pairs.push([right, left, 'topup']);
-    for (const [sp, , rest] of pairs) {
+    for (const [sp, other, rest] of pairs) {
       if (!sureSpendPart(sp, snap)) continue;
-      c.tailNote = rest === 'question' ? copy.askAgainAlone() : copy.topUpAgainAlone();
+      // Merge M3 (MR1b sweep, principle 4): a question of their money with no figure in it ("how much is left this week?") is answered
+      // after the spend's reply, as its own message; the open item is still asked again last. A top-up, which would act, still gets the
+      // one line asking for it on its own.
+      const ask = rest === 'question' && figures(other) === 0 && !topUpQuestion(other, snap, c.state);
+      if (ask) c.alsoAnswer = other.trim();
+      else c.tailNote = rest === 'question' ? copy.askAgainAlone() : copy.topUpAgainAlone();
       // (Set aside and asked again last, exactly as for a text of its own while a question is open: routeParked.)
       try {
         if (open1) await routeParked(c, sp.trim(), open1.item, open1.ask?.kind === 'setup' ? { q: open1.ask.q, reask: true } : undefined);
-        else await route(c, sp.trim());
-      } finally { c.tailNote = undefined; }
+        else { await route(c, sp.trim()); if (c.alsoAnswer) { const q = c.alsoAnswer; c.alsoAnswer = undefined; await answerRest(c, q, refresh(c.state, c.now)); } }
+      } finally { c.tailNote = undefined; c.alsoAnswer = undefined; }
       return true;
     }
   }

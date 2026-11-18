@@ -279,9 +279,14 @@ describe('H3: a spend said with a question or a top-up is never lost, open quest
     if (amounts.length > 1) expect(cashOf(o.s).some((c) => Number(c.split(':')[0]) === amounts.reduce((n, a) => n + a, 0))).toBe(false);
   });
 
-  it('with the split read-back open: the spend, one line asking for the question alone, then the split asked again last; a yes saves it', async () => {
+  // (Merge M3, MR1b sweep, principle 4: the question said with the spend is now answered, after the spend and before the split, which is
+  // still asked again last; before, one line asked for the question on its own.)
+  it('with the split read-back open: the spend, the question answered, then the split asked again last; a yes saves it', async () => {
     const o = await run(['split £30 dinner with Jay', 'spent £3 on tea, how much is left today?']);
-    expect(last(o).split('\n')).toEqual(['Got it, £3 on tea. £43 left for today.', "Send your question again on its own and I'll answer it.", 'Split £30 for dinner: £15 each for you and Jay. Shall I save it?']);
+    const lines = last(o).split('\n').filter(Boolean);
+    expect(lines[0]).toBe('Got it, £3 on tea. £43 left for today.');
+    expect(lines.slice(1, -1).join('\n')).toMatch(/£43 left to spend today/);
+    expect(lines.at(-1)).toBe('Split £30 for dinner: £15 each for you and Jay. Shall I save it?');
     expect((await run(['split £30 dinner with Jay', 'spent £3 on tea, how much is left today?', 'yes'])).s.splits).toHaveLength(1);
   });
   it('with the goal read-back open: the open question is not answered by the text ("1" is never read from it)', async () => {

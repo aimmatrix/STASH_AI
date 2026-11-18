@@ -388,7 +388,8 @@ describe('122: "forget everything" asks first and acts only on an exact yes', ()
   it('a stop said while the ask waits closes the ask (no later yes) and is saved', async () => {
     const w = await full();
     await w.say('forget everything');
-    expect(await w.say('stop asking about Tesco')).toBe("Okay, I won't ask about Tesco again.");
+    // (Merge M3, MR1b sweep: the ask closed by a text of its own says so in one line after that text's reply, never in silence.)
+    expect(await w.say('stop asking about Tesco')).toBe("Okay, I won't ask about Tesco again.\nI haven't forgotten anything.");
     expect(await w.say('yes')).not.toBe(FORGET_ALL_DONE);
     expect(loyaltyOf(w.state(), 'clubcard')).toBe('has');
   });

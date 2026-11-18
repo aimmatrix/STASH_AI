@@ -96,4 +96,6 @@ export function forgetAllAsk(o: { remembered: string[]; scope: ForgetAllScope })
 /** The yes to the "forget everything" ask. */
 export const FORGET_ALL_DONE = `Done, I've forgotten all of it.`;
 /** A near-yes ("yeah", "yes please") to the ask: nothing is removed. */
+/** Merge M3 (MR1b sweep): the ask closed by a text of its own, said after that text's reply. Asks nothing (a later "yes" still gets the closed line). */
+export const FORGET_ALL_LET_GO = "I haven't forgotten anything.";
 export const FORGET_ALL_NOT_DONE = `I haven't forgotten anything. To forget it all, say forget everything again and reply yes.`;
