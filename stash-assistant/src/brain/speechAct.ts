@@ -14,6 +14,7 @@
 // The negation is SCOPED to a change word (cancel, delete, put, add, spend, link…) within three words after it, so "spent 20 on lunch,
 // not bad" and "I don't want my gym goal any more" (which IS a cancel, read by goalCancel.ts) are not negated.
 import { normaliseText } from './rules';
+import { spendVerdict } from './spendClause';
 
 export interface SpeechAct { plain: boolean; question: boolean; hypothetical: boolean; negated: boolean; reported: boolean }
 
@@ -57,7 +58,12 @@ export function notARequest(raw: string): boolean {
  * change word, which held back real spends whose negation sits in another clause: "didn't have breakfast so spent £6 on a sandwich"
  * got "OK, I haven't logged anything". (Money into a goal keeps the general test: "dont put £20 into holiday".)
  */
-const SPEND_NEGATED = /\b(?:didn'?t|didnt|did not|never|haven'?t|havent|have not|hasn'?t|hasnt|has not|not|won'?t|wont|will not|wouldn'?t|wouldnt|would not|don'?t|dont|do not)\s+(?:(?:really|actually|even|just|ever|yet)\s+)?(?:spend|spent|spending|buy|bought|buying|pay|paid|paying|log|logged|count|counted)\b/;
+// (Fix round 1, review finding 3: "can't", "cannot", "couldn't", "shouldn't", "mustn't" before a spending word too, and "afford" and
+// "justify" after one of them: "can't afford £50 trainers" read as a spend by a model logs nothing.)
+// Fix round 2 (N2): read clause by clause (spendClause.ts). A negative counts only in the clause that holds the spend, directly before
+// the spending word: "won't lie, spent £30 on takeaway" and "spent £30, can't afford it" are spends. A later clause that takes the spend
+// back ("…, glad I didn't", "…but didn't") also means nothing is logged.
 export function spendNegated(raw: string): boolean {
-  return SPEND_NEGATED.test(normaliseText(String(raw ?? '')).replace(/[“”"]/g, ''));
+  const v = spendVerdict(String(raw ?? ''));
+  return v === 'negated' || v === 'taken_back';
 }

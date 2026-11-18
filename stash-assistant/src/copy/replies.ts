@@ -105,6 +105,12 @@ function goalLine(g: Goal): string {
   return line;
 }
 
+/** Polish run (rig D row 41): "how much have i saved for italy": that one goal, and what is still to save. */
+export function goalOne(g: Goal): string {
+  const toGo = g.target - g.saved;
+  return `${goalLine(g)}.${g.status !== 'done' && toGo > 0 && g.saved > 0 ? ` ${money(toGo)} still to save.` : ''}`;
+}
+
 export function goalsList(i: { goals: Goal[] }): string {
   const goals = i.goals.filter((g) => g.status !== 'pending_confirm');
   if (goals.length === 0) return `No goals yet. Text something like "save ${exampleMoney('goal')} for a holiday by March".`;
@@ -338,7 +344,7 @@ export function shortfallNo(): string {
  * Why a text with an amount in it was NOT logged as a spend (task 4.1). One short line, never a question, and it says plainly that
  * nothing was counted. FAIL-SAFE (a user's sentence): when it might not be a spend it logs nothing and says so; it is never dropped quietly.
  */
-export type NotSpendKind = 'regular' | 'money_in' | 'owed' | 'plan' | 'other_day' | 'answer';
+export type NotSpendKind = 'regular' | 'money_in' | 'owed' | 'plan' | 'other_day' | 'answer' | 'someone_else' | 'looked';
 export function notASpend(kind: NotSpendKind, i: { amount?: Pence } = {}): string {
   // The amount exactly as typed ('£12.99', not '£13'): this line says what was NOT counted, so it must not round it.
   const it = i.amount === undefined ? 'that' : formatExact(i.amount);
@@ -349,6 +355,9 @@ export function notASpend(kind: NotSpendKind, i: { amount?: Pence } = {}): strin
     case 'plan': return `That sounds like a plan, so I haven't counted ${it} yet. Text me once you've spent it.`;
     case 'other_day': return `That doesn't sound like today, so I haven't counted ${it}. I only add what you spend today.`;
     case 'answer': return `Thanks. I haven't counted ${it} as spending.`;
+    // Fix round 4 (item 10): someone else paid ("jay paid £30 for dinner", "dinner was £60 but jay paid for it"), or it was only seen.
+    case 'someone_else': return `Sounds like someone else paid, so I haven't counted ${it} as your spending. If you paid, say "spent ${it === 'that' ? exampleMoney('lunch') : it} on…".`;
+    case 'looked': return `Sounds like you only looked, so I haven't counted ${it}. Text me if you buy it.`;
   }
 }
 
@@ -395,6 +404,18 @@ export function alreadyGone(): string {
   return "That one's already gone, so I haven't changed anything.";
 }
 
+/** Fix round 3 (item 10): two spends from one text, each as "£12 lunch". */
+export function spendsLogged(items: string[]): string {
+  return `Logged ${listed(items)}.`;
+}
+/** Fix round 4: "£4 bus, £12 lunch and £3 coffee". */
+function listed(items: string[]): string {
+  return items.length <= 2 ? items.join(' and ') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+/** Fix round 3 (item 10): the two spends one text logged, removed together. */
+export function undoneSpends(items: string[], figure: string): string {
+  return `Removed: ${listed(items)}. ${figure}`;
+}
 export function undoneSpend(i: { amount: Pence; label?: string; figure: string }): string {
   return `Removed: ${exact(i.amount)}${onWhat(i.label)}. ${i.figure}`;
 }
@@ -467,14 +488,35 @@ export function whichOne(i: { amount?: Pence; label?: string }): string {
 // Task 4.2, rework round 1.
 
 /** "undo" when other things have happened since: nothing changes, the likely one is named and the person says it in full. */
-export function didYouMeanUndo(i: { what: string; say: string }): string {
-  return `Do you mean ${i.what}? Reply yes, or say "${i.say}".`;
+export function didYouMeanUndo(i: { what: string }): string {
+  return `Do you mean ${i.what}? Reply yes or no.`;
+}
+/** Polish run: a bare "undo" with something changed since, or after a while: one yes/no question naming the newest change. */
+export function undoAsk(i: { what: string }): string {
+  return `Undo ${i.what}? Reply yes or no.`;
+}
+/**
+ * Fix round 2: "undo" when the newest change was a note or a change to how Stash replies, which undo does not cover. Nothing changes; an
+ * older spend is never offered in its place.
+ */
+export function undoNotCovered(i: { kind: 'note' | 'style'; label?: string; plan?: boolean }): string {
+  if (i.kind === 'style') return 'I can\'t undo a change to how I reply: say "normal replies" to go back to the usual.';
+  const label = i.label ? (/^[A-Z][a-z]/.test(i.label) ? i.label[0].toLowerCase() + i.label.slice(1) : i.label) : '';
+  const what = i.plan ? 'a plan you told me' : 'a note';
+  return label ? `I can't undo ${what}: say "forget ${label}" to remove it.` : `I can't undo ${what}: say "forget" and what it is to remove it.`;
 }
 /** "no" to "Do you mean the £4 on coffee?". */
 export function undoLeft(): string {
   return "OK, I've left it as it is.";
 }
 /** "undo the £12 lunch" when no change like that is there to undo. */
+/** Fix round 4 (item 11): "undo the coffee" with two coffees logged lately: which one, by amount. */
+export function whichToUndo(items: { amount: Pence; label?: string }[]): string {
+  const named = items.map((i) => `the ${exact(i.amount)}${onWhat(i.label)}`);
+  const list = named.length <= 2 ? named.join(' or ') : `${named.slice(0, -1).join(', ')} or ${named[named.length - 1]}`;
+  const first = items[0];
+  return `Which one: ${list}? Say it with the amount, like "undo the ${exact(first.amount)}${first.label ? ` ${first.label}` : ''}".`;
+}
 export function noSuchChange(): string {
   return "I can't find that to undo, so I haven't changed anything.";
 }

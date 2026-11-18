@@ -397,6 +397,55 @@ export function namesToRedact(state: UserState): [string, string][] {
 }
 
 /**
+ * Polish run (rig D row 19): "Salary from ACME LTD in 13 days… / someone in 22 days, on Wed 9 Dec": the payer a model was shown as
+ * 'someone' (namesToRedact: masking is for the model, never for the person) is named back in the reply they read. Fix round 1 (review
+ * finding 6): a line with 'someone' gets a payer's name only when it carries that payer's amount (matched whole: "£200" never inside
+ * "£2000" or "£200.50") or next day, and fits exactly ONE masked payer. Every other line, fitting none or several, stays exactly as
+ * written: no line is ever left out.
+ */
+export function payerNamesBack(text: string, state: UserState, snap: Snapshot): string {
+  if (!/\bsomeone\b/i.test(text)) return text;
+  const masked = namesToRedact(state).filter(([, to]) => to === PERSON_STAND_IN).map(([n]) => n);
+  const payers = snap.analysis.incomes.filter((s) => s.status !== 'excluded' && masked.some((n) => n === s.label.toUpperCase() || n === normaliseKey({ description: s.label } as never)));
+  if (payers.length === 0) return text;
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  /** The figure written whole: no digit before it, and no more of a number after it. */
+  const has = (line: string, figure: string) => new RegExp(`(?<![\\d.,])${esc(figure)}(?![\\d]|[.,]\\d)`).test(line);
+  const hasDay = (line: string, day: string) => new RegExp(`(?<![\\p{L}\\d])${esc(day)}(?![\\p{L}\\d])`, 'u').test(line);
+  // Fix round 2 (N4): only within ONE sentence that holds the payer's figure AND a pay word, and only the "someone" that is the subject
+  // of that pay word ("Someone pays you £200 on Friday"); never in a conditional ("If someone sends you £200 by mistake", "when someone
+  // pays…"); never a "someone" in another sentence of the line ("Someone owes you £15. Someone pays you £200" names the second only).
+  // The income list's own line ("someone in 29 days, on Wed 9 Dec": someone first, then when) is named by the payer's next day. Unsure:
+  // the text stays exactly as written.
+  return text.split('\n').map((line) => {
+    if (!/\bsomeone\b/i.test(line)) return line;
+    // (Fix round 3, N4 leftovers: ";", ":" and " - " end a clause too, and any if / when / whether / in case EARLIER in the clause
+    // makes its "someone" conditional: "If you think someone paid you £200 by mistake…", "Your landlord takes £200; someone pays you…".)
+    return line.split(/((?<=[.!?;:])\s+|\s+[-–—]\s+)/).map((sentence) => {
+      if (!/\bsomeone\b/i.test(sentence) || CONDITIONAL_SOMEONE.test(sentence)) return sentence;
+      if (CONDITIONAL_BEFORE.test(sentence.slice(0, sentence.search(/\bsomeone\b/i)))) return sentence;
+      const pay = PAY_SUBJECT.exec(sentence);
+      const listed = LISTED_PAYER.test(sentence);
+      if (!pay && !listed) return sentence;
+      const fits = payers.filter((s) => (pay && (has(sentence, formatMoney(s.typicalAmount)) || has(sentence, formatExact(s.typicalAmount))))
+        || (listed && !!s.nextExpected && hasDay(sentence, formatDayShort(s.nextExpected))));
+      if (fits.length !== 1) return sentence;
+      const at = pay ? pay.index : sentence.search(/\bsomeone\b/i);
+      return sentence.slice(0, at) + sentence.slice(at).replace(/\bsomeone\b/i, fits[0].label);
+    }).join('');
+  }).join('\n');
+}
+
+/** Fix round 2 (N4): "someone" as the subject of a pay word: pays / paid / pay / is due / due / lands / comes in (an adverb between). */
+const PAY_SUBJECT = /\bsomeone\s+(?:(?:usually|normally|always|also|should|will|then|is|has|typically)\s+)?(?:pays|paid|pay|is due|due|lands|comes in|is coming in)\b/i;
+/** Fix round 2 (N4): the income list's line: "someone" first, then when ("someone in 29 days, on Wed 9 Dec", "Someone on Fri 4 Dec"). */
+const LISTED_PAYER = /^\W*someone,?\s+(?:in \d+ days?|on (?:mon|tue|wed|thu|fri|sat|sun)|tomorrow|today|next )/i;
+/** Fix round 2 (N4): a conditional "someone": never a payer's name. */
+/** Fix round 3 (N4): a conditional word anywhere earlier in the clause ("If you think someone…", "whether someone…"). */
+const CONDITIONAL_BEFORE = /\b(?:if|when|whenever|whether|in case|unless|suppose|supposing|imagine)\b/i;
+const CONDITIONAL_SOMEONE = /\b(?:if|when|whenever|in case|unless|once|should|suppose|say)\s+someone\b/i;
+
+/**
  * What the LLM is allowed to know. extraNumbers are figures the router worked out itself (e.g. what a purchase would leave).
  * `topic` says why the model is asked (prompt.ts PROMPT_FIELDS, THREAD_TURNS); unset is an open question. The ChatContext itself is
  * complete and unchanged whatever the topic (the number guard reads it); only the prompt built from it is cut down.

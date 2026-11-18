@@ -114,8 +114,10 @@ describe('forget and delete leave a waiting flow alone', () => {
     await s.say('save for a holiday');
     expect(s.state.flow).toBeDefined();
     const out = await s.say('forget it');
-    expect(out[0].text).toBe('I need an amount, like £400. How much do you want to save?');
-    expect(s.state.flow).toBeDefined();
+    // Fix round 4 (H-1): a way out lets an open question go first time, in the flow's own one line (never a memory "forgotten").
+    expect(out[0].text).toBe("Okay, I've dropped Holiday.");
+    expect(s.state.flow).toBeUndefined();
+    expect(s.state.memories?.[0]?.status ?? 'active').toBe('active');
   });
   // (Task 5.1: "delete my account" is now the data-deletion request, test/stop.spec.ts; this keeps the same check with another delete-ish text.)
   it('"delete the usual stuff" falls through to normal routing, not "I don\'t have that saved"', async () => {
@@ -203,8 +205,11 @@ describe('round 2: the rest of "yes, …" is never dropped; a bare forget in a m
     expect(s.state.flow?.type).toBe('clarify');
     const out = await s.say('forget it');
     expect(out[0].text).not.toContain('forgotten');
-    // Task 4.1 (item 4): with no model, "forget it" is unparsed text, so it gets the "what I can do" line instead of a second menu.
-    expect(out[0].text).toContain("I'm not sure what you mean");
+    // Fix round 4 (H-1): "forget it" is a way out: the menu goes first time, in one line, and no note is forgotten (it was re-asked
+    // under "I didn't catch that." in fix round 3, which trapped people).
+    expect(out[0].text).not.toContain("I didn't catch that.");
+    expect(out[0].text).not.toContain('Did you mean');
+    expect(s.state.flow).toBeUndefined();
     expect(s.state.memories?.[0].status).toBe('active');
   });
 });

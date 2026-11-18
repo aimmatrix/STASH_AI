@@ -732,7 +732,7 @@ export interface Persona {
  * "yes", and a flow older than the latest question Stash asked is dropped (the newest question wins). A flow with no `at` (a save from
  * before it existed) is judged by the time of Stash's last message instead.
  */
-export type FlowState =
+export type FlowState = (
   | { type: 'goal'; awaiting: 'name' | 'target' | 'date' | 'confirm'; draft: { name?: string; target?: Pence; targetDate?: IsoDay | null }; proposal?: GoalProposal; at?: IsoTime }
   | { type: 'clarify'; originalText: string; options: Intent[]; attempts: number; at?: IsoTime;
     /** Hardening A4 (LLM-10): one option only the model read ("Log £50 on lunch? Reply yes or no."): yes runs it, no saves nothing. */
@@ -744,7 +744,9 @@ export type FlowState =
     commands?: string[] }
   | { type: 'leftover'; amount: Pence; goalId: string; at?: IsoTime }
   /** Owner test, 16 Nov 2026: "undo" with something in between asked "Do you mean the £4 on coffee?"; a yes undoes that one change (UndoRecord.at). */
-  | { type: 'undo_confirm'; recAt: IsoTime; at: IsoTime }
+  | { type: 'undo_confirm'; recAt: IsoTime; at: IsoTime; /** Polish run: the flow that was open when "undo" asked; open again once the undo question is answered. */ held?: FlowState;
+      /** Polish run (live rig): the words naming the change asked about; several changes can share one time on a clock that stands still. */ recSay?: string;
+      /** Fix round 1: the id of the record asked about (UndoRecord.id): a yes removes exactly that one. */ recId?: string }
   | { type: 'free_text_answer'; questionId: string; attempts: number; at?: IsoTime; /** Hardening round 3: "How much a week should I plan on?" was asked. */ amount?: true }
   /** "Is that the £12 Pret from the bank?" asked after a cash log that looks like a payment already synced (yes: keep one, no: keep both). */
   | { type: 'same_payment'; cashId: string; bankId: string; at: IsoTime; day: IsoDay }
@@ -792,7 +794,13 @@ export type FlowState =
   /** 13.1: payments read from a bank-app screenshot, waiting for "Add them?". `skipped` = rows left out as already logged. Money in is never a row. */
   | { type: 'screenshot'; rows: ScreenshotRow[]; skipped: number; currency: CurrencyCode; at: IsoTime }
   /** Run 8 task 17.3 (OWE_ENABLED=1): "When does Jay need it: today, this week, or no rush?" ('when'), then "Remind you then?" ('remind'). */
-  | { type: 'owe'; awaiting: 'when' | 'remind'; oweId: string; at: IsoTime };
+  | { type: 'owe'; awaiting: 'when' | 'remind'; oweId: string; at: IsoTime }) & FlowMark;
+
+/** Fix round 4 (H-1): marks any open flow carries. */
+export interface FlowMark {
+  /** "I didn't catch that." was said once for this flow: a second unclear text lets the flow go and is answered as itself. */
+  notCaught?: true;
+}
 
 /**
  * One thing Stash changed because of the user's own message, kept so "undo" and "that's wrong" can put it back (task 4.2). Only
@@ -831,6 +839,8 @@ export type UndoChange =
   | { kind: 'category_plan'; before: CategoryPlan | null; saved: CategoryPlan }
   /** Task 13.1 (SCREENSHOT_ENABLED=1 only): the spends one yes added from a bank-app screenshot; undo removes them all (brain/screenshotTurn.ts). */
   | { kind: 'screenshot_batch'; txns: Txn[]; totalMinor: Pence }
+  /** Fix round 3 (item 10): two spends logged from one text ("spent £12 on lunch and £5 on coffee"); undo removes both. */
+  | { kind: 'spends'; txns: Txn[]; shown: string[] }
   /**
    * Run 8 task 17.3 (OWE_ENABLED=1 only): "I owe Jay £20" saved, "paid Jay", a yes to "Mark it done?", or "cancel what I owe Jay". Undo
    * puts the record back exactly as it was (`before`, an exact copy) or, for a new one (`before` null), removes it.
@@ -838,6 +848,8 @@ export type UndoChange =
   | { kind: 'owe'; oweId: string; name: string; what: 'new' | 'paid' | 'cancel'; before: OweRecord | null; noOwesBefore?: true };
 
 export interface UndoRecord {
+  /** Fix round 1: the record's own id (absent on older saves): the undo question names exactly this one, whatever shares its time. */
+  id?: string;
   at: IsoTime;
   change: UndoChange;
   /** Set once it has been undone: "undo" never goes past it to an older change unless the person asks for "the one before". */
@@ -939,6 +951,33 @@ export interface UserState {
    */
   undoTurn?: { inbox: number; outbox: number };
   /**
+   * Polish run (17 Nov 2026): what the person's own data looked like (brain/lastThing.ts changeMark) at the end of that turn. A bare "undo"
+   * within UNDO_DIRECT_MS acts directly while it is still the same: only read-only messages came in between. Absent on older saves.
+   */
+  undoChange?: string;
+  /**
+   * Fix round 1 (review finding 2): every text from the person since that turn was a read-only question or small talk (router.ts
+   * READ_ONLY: the show and status answers and the code-built answers), and every reply to them changed nothing. Anything else clears it.
+   * A bare "undo" acts at once only while it is set (with the change under UNDO_DIRECT_MS old and nothing open). Absent on older saves.
+   */
+  undoQuiet?: true;
+  /**
+   * Fix round 2 (N3): when the open flow last asked its question: its type and own time, and how many messages Stash had sent by the end
+   * of that turn (the thread's outbox length, trimmed ones counted). Any message Stash sends after it (a reminder, a nudge, an urgent
+   * note, a reply to another text) means a bare answer is no longer an answer to it (router.ts otherSentSinceAsked). Absent on older saves
+   * and for a flow set outside a turn (the scheduler's leftover offer): the flow's own time is used then.
+   */
+  flowAsk?: { type: FlowState['type']; flowAt?: IsoTime; out: number };
+  /** Fix round 2: the outbox length at the end of the person's last turn: anything above it was sent by Stash on its own since. */
+  turnOut?: number;
+  /**
+   * Fix round 2 (N1): a menu or yes/no question let go when Stash asked something newer over it (router.ts routeParked), and the outbox
+   * length then. A bare number or yes that the newer question does not take gets one line saying that menu closed. Read once.
+   */
+  menuClosed?: { at: IsoTime; out: number; /** a numbered "did you mean" menu (else a yes/no question) */ menu: boolean };
+  /** Fix round 2: the newest change the person made was a note or a reply-style change (which undo does not cover), or an undoable one. */
+  newestChange?: 'note' | 'style' | 'undoable';
+  /**
    * Hardening round 4 (item 1): what Stash's most recent question in a reply was for: the open item it (re)asked (`q:<id>` a set-up
    * question, `flow:<type>` a flow), or 'other' (anything else that asked something: "How much did Bill pay you?"). A bare yes, no or
    * number answers an open item only when its question is that most recent one (brain/router.ts route). Absent on older saves.
@@ -1037,6 +1076,12 @@ export interface AskedEntry {
   at: IsoTime;
   /** Absent while the question is still waiting. Answered or declined: never asked again. Ignored IGNORES_TO_STOP times: stops. */
   outcome?: 'answered' | 'declined' | 'ignored';
+  /**
+   * Polish run, fix round 1: "Reply yes to forget all of it." was kept open across ONE question about what Stash remembers (router.ts
+   * forgetAllReply): the conversation's length when that question came in. It stays open only while nothing else came in and every
+   * message Stash sent since is a plain reply that asks nothing.
+   */
+  keptMark?: { inbox: number; outbox: number };
 }
 
 /** Where a shown price came from (rule A). Only 'receipt' and 'typed' may enter the shared price book; 'search' stays with the person. */

@@ -1,7 +1,7 @@
 // Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): the words for more than one bank. One or two short plain sentences each, one question at most.
 // Run 9 task 21.2 (CONSENT_WARN_ENABLED=1) and 21.3 (STOP_BANK_ENABLED=1): the estimated re-approval ask and the STOP / START bank lines.
 import type { IsoDay } from '../types';
-import { day } from './format';
+import { day, listBlock } from './format';
 
 /** "link another bank": the add-a-bank link page. With no bank linked yet (first, or after removing the last) it is not "another". */
 export function addLink(url: string, first = false): string {
@@ -32,8 +32,9 @@ export function bankReplaced(label: string): string {
 export function banksList(rows: { label: string; working: boolean; accounts?: number }[], o: { accountsAnswer?: boolean } = {}): string {
   if (rows.length === 0) return 'You have no bank linked right now. Reply "add a bank" to link one.';
   const count = (n?: number): string => (n === undefined ? '' : n === 1 ? '1 account, ' : `${n} accounts, `);
-  const lines = rows.map((r) => `• ${r.label}: ${count(r.accounts)}${r.working ? 'working' : 'needs reconnecting'}`);
-  return `Your banks:\n${lines.join('\n')}${o.accountsAnswer ? '\nText "my accounts" to see each balance.' : ''}`;
+  const lines = rows.map((r) => `${r.label}: ${count(r.accounts)}${r.working ? 'working' : 'needs reconnecting'}`);
+  // (Polish run, rig A row 5: the shared list layout, a blank line after the heading like every other list.)
+  return listBlock('Your banks:', lines, o.accountsAnswer && 'Text "my accounts" to see each balance.');
 }
 
 /** "remove Monzo": the one confirmation question. */

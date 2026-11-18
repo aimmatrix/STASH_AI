@@ -32,11 +32,12 @@ describe('R3 G2.1: the off-money line never answers a money text (T1 SPEND-8/9, 
     expect(w.s().txns.length).toBe(before + 1);
   });
 
-  it('two spends in one text are never lost: both are offered, nothing logged on a guess', async () => {
+  // Fix round 3 (item 10): two spends the rules are sure of are both logged, in one reply (never lost, never a guess).
+  it('two spends in one text are never lost: both are logged in one reply', async () => {
     const w = await chat({ switches: SWITCHES, llm: refusedModels()[0] });
     const before = w.s().txns.length;
-    expect(await w.say('spent £12 on lunch and £5 on coffee')).toEqual(['Did you mean one of these?\n1 Log £17 you spent\n2 Log £12 you spent\n3 Neither']);
-    expect(w.s().txns.length).toBe(before);
+    expect((await w.say('spent £12 on lunch and £5 on coffee'))[0]).toMatch(/^Logged £12 lunch and £5 coffee\./);
+    expect(w.s().txns.length).toBe(before + 2);
   });
 
   it.each(['stop the reminders', 'turn off reminders', 'no more reminders'])('"%s" turns reminders off by rule', async (text) => {

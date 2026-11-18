@@ -292,7 +292,7 @@ describe('MULTI_BANK_ENABLED=1: linking more than one bank', () => {
     await addViaPage(w, 'barclays');
     named(w, 'Barclays')!.status = 'needs_relink';
     // (Owner phone test, 17 Nov 2026: each bank says how many accounts it reads.)
-    expect(texts(await say(w, 'my banks'))).toMatch(/^Your banks:\n• Monzo: \d+ accounts?, working\n• Barclays: \d+ accounts?, needs reconnecting$/);
+    expect(texts(await say(w, 'my banks'))).toMatch(/^Your banks:\n\n• Monzo: \d+ accounts?, working\n• Barclays: \d+ accounts?, needs reconnecting$/);
   });
 });
 

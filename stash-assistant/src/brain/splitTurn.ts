@@ -963,7 +963,7 @@ export function splitLink(deps: Deps, split: SplitBill): string {
 export function splitSavedMessages(state: UserState, split: SplitBill, o: { deps: Deps; now: Date; asking: boolean }): { saved: string; asks: boolean; forward: string } {
   const hook = afterSplitSaved(state, split, { now: o.now, asking: o.asking });
   const asks = !!hook?.asks && !o.asking;
-  const saved = `${copy.savedLine({ people: split.people, currency: split.currency })}${hook && (!hook.asks || asks) ? ` ${hook.text}` : ''}`;
+  const saved = `${copy.savedLine({ people: split.people, currency: split.currency })}${hook && (!hook.asks || asks) ? `\n\n${hook.text}` : ''}`;
   const forward = copy.forwardText({ ...(split.label ? { label: split.label } : {}), people: split.people, currency: split.currency, link: splitLink(o.deps, split) });
   return { saved, asks, forward };
 }

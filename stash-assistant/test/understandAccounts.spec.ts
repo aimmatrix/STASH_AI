@@ -63,7 +63,7 @@ describe('every everyday way of asking for the accounts reaches the fixed reply'
   it('BALANCE_ENABLED unset, MULTI_BANK_ENABLED=1: "my accounts" is the banks list, which names no figure', async () => {
     const w = await seeded(DEMO_SWITCHES.filter((s) => s !== 'BALANCE_ENABLED'));
     const out = await w.say('my accounts');
-    expect(out).toBe('Your banks:\n• Chase: 2 accounts, working\n• Royal Bank of Plaid: 2 accounts, working');
+    expect(out).toBe('Your banks:\n\n• Chase: 2 accounts, working\n• Royal Bank of Plaid: 2 accounts, working');
     expect(out).not.toMatch(/£/);
   });
 
@@ -74,7 +74,7 @@ describe('every everyday way of asking for the accounts reaches the fixed reply'
 
   it('"What banks ?" (the owner\'s words): each bank with its number of accounts, and where the balances are', async () => {
     const w = await seeded();
-    expect(await w.say('What banks ?')).toBe('Your banks:\n• Chase: 2 accounts, working\n• Royal Bank of Plaid: 2 accounts, working\nText "my accounts" to see each balance.');
+    expect(await w.say('What banks ?')).toBe('Your banks:\n\n• Chase: 2 accounts, working\n• Royal Bank of Plaid: 2 accounts, working\n\nText "my accounts" to see each balance.');
     for (const t of ['which banks are connected', 'show my banks', 'banks']) expect(await w.say(t)).toMatch(/^Your banks:/);
   });
 

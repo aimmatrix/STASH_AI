@@ -21,6 +21,31 @@ export function goalLetGo(name?: string): string {
 /** Hardening C7 (UX-1): a bare yes or number after Stash's question timed out. Nothing saved. */
 export const TIMED_OUT = "That question timed out, so I haven't saved anything. Tell me again and I'll ask afresh.";
 
+/** Fix round 3 (H3): a text not understood while a question was open: the question is asked again under this line, never dropped. */
+export const NOT_CAUGHT = "I didn't catch that.";
+/** Polish run (rig B row 37): a bare yes or number after Stash's question closed (something else was said since). Nothing changed. */
+export const QUESTION_CLOSED = "That question has closed, so I haven't changed anything. Ask me again if you still want it.";
+
+/**
+ * Fix round 1 (review finding 4): a question that waited under "Undo …? Reply yes or no." and is not asked again (it timed out on its
+ * own clock, or the reply was a message of its own) is let go, in one line. Nothing was saved from it.
+ */
+export function heldLetGo(kind: 'goal' | 'split' | 'other', name?: string): string {
+  if (kind === 'goal') return goalLetGo(name);
+  if (kind === 'split') return "I've let the split question go, so that split isn't saved. Say it again if you still want it.";
+  return "I've let the earlier question go, so nothing was saved from it.";
+}
+
+/**
+ * Fix round 2 (N3): a bare answer to a send-money read-back (or its details or "which one" question) after Stash had sent something else
+ * since: the question was closed, nothing was set up.
+ */
+export const SENT_SINCE_SEND = "I'd sent you something else since, so I haven't sent anything. Say it again if you still want to.";
+/** Fix round 2 (N3): the same for the person's own payee details read back ("Put it on your split pages?"): nothing was saved. */
+export const SENT_SINCE_PAYEE = "I'd sent you something else since, so I haven't saved anything. Say it again if you still want to.";
+/** Fix round 2 (N1): a bare answer to a menu that was dropped when Stash asked something newer. Nothing was done from it. */
+export const MENU_CLOSED = "That menu closed when I asked you something else, so I haven't done anything from it. Say it again if you still want it.";
+
 /** Hardening C8 (UX-5): "cancel" while a question waited (a split's "who with?", a set-up question). The question is closed. */
 export const DROPPED = 'Okay, dropped that.';
 

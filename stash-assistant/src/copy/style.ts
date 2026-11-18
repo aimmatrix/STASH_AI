@@ -41,7 +41,8 @@ export function styleKept(detail: 'short' | 'detailed'): string {
 }
 
 /** Review fix 1 (finding 3): what Stash CAN change, said when a wish is outside the fixed set ("always reply in French"). */
-export const STYLE_CAN = `I can change how I reply: shorter or more detail, no emojis, what to call you, pence, bullet points, a casual, blunt, formal or gentle tone, or simpler words. That one I can't keep, sorry.`;
+// (Polish run, rig B rows 16-17: one short line, not the whole list.)
+export const STYLE_CAN = "I can't keep that one. I can do shorter or longer replies, no emojis, or a different tone.";
 
 export function styleRefused(why: StyleRefusal): string {
   if (why === 'name_unusable') return `I can't use that as a name, sorry. Try just a first name, like "call me Sam".`;

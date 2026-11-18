@@ -273,8 +273,21 @@ export function preCut(text: string, max: number): string {
 }
 
 /** The first word of the name they signed up with ('Sam Taylor' -> 'Sam'). */
+/** Fix round 1 (review finding 7): a title before a name is never the first name ("Dr John Smith" -> "John"). */
+const NAME_TITLE = /^(?:dr|mr|mrs|ms|miss|mx|prof|professor|sir|dame|lord|lady|rev|revd)\.?$/i;
+
+/**
+ * The name Stash calls them by: the first word of their name, after any title. A title with only one word after it stays whole ("Dr
+ * Smith", "Sir Elton": never "Smith" or "Dr" alone); a name that is only a title stays as written.
+ */
 export function firstNameOf(name: string): string {
-  return (name ?? '').trim().split(/\s+/)[0] ?? '';
+  const words = (name ?? '').trim().split(/\s+/).filter(Boolean);
+  let i = 0;
+  while (i < words.length && NAME_TITLE.test(words[i])) i += 1;
+  if (i === 0) return words[0] ?? '';
+  const rest = words.length - i;
+  if (rest >= 2) return words[i];
+  return words.join(' ');
 }
 
 const figureValue = (f: string): number | null => {

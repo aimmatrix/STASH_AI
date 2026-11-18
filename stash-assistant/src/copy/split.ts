@@ -65,7 +65,8 @@ export function savedLine(d: { people: { name: string; owedMinor: Pence }[]; cur
     ? `${names} owes you ${amt(d.people[0].owedMinor, d.currency)}`
     : each !== null ? `${names} owe you ${amt(each, d.currency)} each`
       : `${d.people.map((p) => `${p.name} owes you ${amt(p.owedMinor, d.currency)}`).join(', ')}`;
-  return `Split saved: ${owes}. Forward the next message to ${d.people.length === 1 ? names : 'them'}.`;
+  // (Polish run, rig D row 35: its parts on their own lines.)
+  return `Split saved: ${owes}.\n\nForward the next message to ${d.people.length === 1 ? names : 'them'}.`;
 }
 
 /** The one message to forward: "Dinner, £20 each. Pay me here: <link>". No phone, no surname, no other split. */
@@ -272,4 +273,13 @@ export function beforeQuestion(text: string, line: string | undefined): string {
   if (!line) return text;
   const cut = text.lastIndexOf('. ');
   return cut < 0 ? `${line} ${text}` : `${text.slice(0, cut + 1)} ${line} ${text.slice(cut + 2)}`;
+}
+
+/**
+ * Fix round 4 (M-3): a correction to the amount of a spend that is split. Nothing changes (the split would still say the old shares); the
+ * line says how to change both.
+ */
+export function splitSpendFixed(i: { amount: Pence; label: string; names: string[]; currency: CurrencyCode }): string {
+  const what = i.label ? `${i.label} split` : 'split';
+  return `That ${pageAmount(i.amount, i.currency)} is split with ${nameList(i.names)}, so I've left it as it is. To change it, say "cancel the ${what}", then split the new amount.`;
 }

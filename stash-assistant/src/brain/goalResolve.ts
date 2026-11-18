@@ -142,3 +142,18 @@ export function readGoalPick(raw: string, goals: readonly Goal[], every: readonl
   if (m.kind === 'one' && (m.how !== 'loose' || goals.includes(m.goal))) return m.goal;
   return null;
 }
+
+/**
+ * Polish run (rig D row 41): the one goal a goals question names ("how much have i saved for italy", "how's my holiday goal doing"), or
+ * null (none named, a general word like "my goals", or a name that fits several or none: the whole list answers then).
+ */
+export function goalNamedIn(raw: string, goals: readonly Goal[]): Goal | null {
+  const t = String(raw ?? '').toLowerCase().replace(/[’']/g, "'").replace(/[?!.]+\s*$/, '').trim();
+  const m = /\b(?:for|on|towards?|in|into|with)\s+(?:the |my |our |that )?(.+?)(?:\s+(?:goal|pot|fund|savings?))?(?:\s+(?:so far|yet|now|then|doing|going))?$/.exec(t)
+    ?? /^(?:how(?:'s| is)|hows|what about) (?:the |my |our )?(.+?)(?:\s+(?:goal|pot|fund))(?:\s+(?:doing|going))?$/.exec(t);
+  const said = m?.[1]?.trim();
+  if (!said || /^(?:goals?|savings?|them|it|all|everything|all of them|my goals|track)$/.test(said)) return null;
+  const open = goals.filter((g) => g.status === 'active' || g.status === 'paused' || g.status === 'done');
+  const r = resolveGoal(open, said);
+  return r.kind === 'one' ? r.goal : null;
+}

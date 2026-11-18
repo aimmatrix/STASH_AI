@@ -133,3 +133,30 @@ function parseGoalCancelText(raw: string, goalNames: readonly string[]): GoalCan
   if (m && onlyGoalWords(m[1].trim(), goalNames)) return { name: m[1].trim(), all: false, explicit: false };
   return null;
 }
+
+/**
+ * Polish run (rig A row 22): "dont cancel my italy holiday goal", "don't delete the holiday one": a goal they want to keep. The name, or
+ * '' for their goals in general ("don't cancel my goals"); null when the text is not that.
+ */
+export function parseGoalKeep(raw: string): string | null {
+  const t = normaliseText(String(raw ?? '')).replace(/[?!.]+$/, '').replace(/^(?:no|nah|oh|wait|please|pls)[, ]+/, '').trim();
+  const m = /^(?:please )?(?:don'?t|dont|do not|never) (?:cancel|delete|remove|drop|stop|scrap|end|close|get rid of|touch)(?: saving for)? (?:my |the |our )?(.+?)(?: goal| goals| one| pot)?(?: please| pls| thanks)?$/.exec(t);
+  if (!m) return null;
+  const name = m[1].trim();
+  if (/^(?:goals?|savings?|any of (?:them|my goals)|them|it|anything)$/.test(name)) return '';
+  return name.split(' ').length <= 4 ? name : null;
+}
+
+/**
+ * Polish run (rig D row 13): "change the holiday target to 600", "make my holiday goal £600", "up the italy goal to 1500". A goal's
+ * target cannot be changed by text: the name said and the new amount (as typed), or null when the text is not that.
+ */
+export function parseGoalTargetChange(raw: string): { name: string; amount: string } | null {
+  const t = normaliseText(String(raw ?? '')).replace(/[?!.]+$/, '').replace(/^(?:i think |i wanna |i want to |can you |could you |please |can i |could i |id like to |i'd like to )+/, '').trim();
+  const m = /^(?:change|update|edit|raise|lower|increase|decrease|reduce|bump(?: up)?|up|move|set|make) (?:the |my |our )?(?:target (?:for|on) (?:the |my )?)?(.+?)(?: goal| pot)?(?: target| total| amount)? (?:to|up to|down to|=) ([£$€₦]?\d[\d,]*(?:\.\d{1,2})?k?)$/.exec(t)
+    ?? /^make (?:the |my )?(.+?) (?:goal|pot|target) ([£$€₦]?\d[\d,]*(?:\.\d{1,2})?k?)$/.exec(t);
+  if (!m) return null;
+  const name = m[1].replace(/\b(?:goal|target|pot)\b/g, '').trim();
+  if (!name || name.split(' ').length > 4) return null;
+  return { name, amount: m[2] };
+}

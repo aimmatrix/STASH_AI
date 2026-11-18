@@ -23,6 +23,7 @@ import { weeksUntil } from '../engine/goals';
 import { normaliseText } from './rules';
 import { looksLikePromptAttack } from './promptGuard';
 import { asksWhatIRemember, noteRequest } from './memory';
+import { firstNameOf } from './prompt';
 
 export type { ReplyDetail } from '../types';
 export { stripEmoji } from '../copy/format';
@@ -90,7 +91,8 @@ export function detailOf(state: Pick<UserState, 'replyStyle'>): ReplyDetail {
 
 /** The name Stash addresses them by: the one they asked for ("call me Sam"), else their own. Code passes it in; it never replaces text. */
 export function addressName(state: Pick<UserState, 'replyStyle' | 'profile'>): string {
-  return styleOf(state).callMe ?? state.profile.name ?? '';
+  // (Polish run, rig A: "Hey Alex Carter 👋": Stash calls them by their first name, never their full name, unless they chose one.)
+  return styleOf(state).callMe ?? firstNameOf(state.profile.name ?? '');
 }
 
 /** True when nothing is set (every field at its default). */
@@ -608,7 +610,8 @@ function detailBlocks(kind: MainAnswer, f: DetailFacts): string[] {
 // ---------------------------------------------------------------------------
 
 /** The day a recap asks about: 'yesterday', 'today', a weekday ("on Monday"), or null for "last time". */
-const RECAP_ASK = /^(?:(?:so|and|hey|hi|ok|okay|remind me|can you remind me|tell me)[, ]+)*(?:what (?:did|have) (?:we|i) (?:talk(?:ed)? about|chat(?:ted)? about|discuss(?:ed)?|ask(?:ed)?(?: you)?(?: about)?|say|said)|what were we talking about)(?: (yesterday|today|earlier|earlier today|this morning|last night|last time|before|on (monday|tuesday|wednesday|thursday|friday|saturday|sunday)))?\s*\??$/;
+// (Polish run, rig B row 30: also "remind me what we said", "what we talked about yesterday", "what was i asking you".)
+const RECAP_ASK = /^(?:(?:so|and|hey|hi|ok|okay|remind me|can you remind me|tell me|stash)[, ]+)*(?:what (?:did|have) (?:we|i) (?:talk(?:ed)? about|chat(?:ted)? about|discuss(?:ed)?|ask(?:ed)?(?: you)?(?: about)?|say|said|tell you)|what (?:we|i) (?:talked about|chatted about|discussed|said|asked(?: you)?(?: about)?)|what were we (?:talking|chatting) about|what was i asking(?: you)?(?: about)?)(?: (yesterday|today|earlier|earlier today|this morning|last night|last time|before|on (monday|tuesday|wednesday|thursday|friday|saturday|sunday)))?\s*\??$/;
 const WEEKDAY_OF: Record<string, number> = { monday: 1, tuesday: 2, wednesday: 3, thursday: 4, friday: 5, saturday: 6, sunday: 7 };
 
 export interface RecapTurn { text: string; day: string }
