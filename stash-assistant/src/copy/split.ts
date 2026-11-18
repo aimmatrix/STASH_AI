@@ -257,3 +257,12 @@ export function beforeQuestion(text: string, line: string | undefined): string {
   const cut = text.lastIndexOf('. ');
   return cut < 0 ? `${line} ${text}` : `${text.slice(0, cut + 1)} ${line} ${text.slice(cut + 2)}`;
 }
+
+/**
+ * Fix round 4 (M-3): a correction to the amount of a spend that is split. Nothing changes (the split would still say the old shares); the
+ * line says how to change both.
+ */
+export function splitSpendFixed(i: { amount: Pence; label: string; names: string[]; currency: CurrencyCode }): string {
+  const what = i.label ? `${i.label} split` : 'split';
+  return `That ${pageAmount(i.amount, i.currency)} is split with ${nameList(i.names)}, so I've left it as it is. To change it, say "cancel the ${what}", then split the new amount.`;
+}

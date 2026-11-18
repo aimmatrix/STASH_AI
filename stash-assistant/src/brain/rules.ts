@@ -1707,7 +1707,8 @@ export function isLoneAmount(raw: string): boolean {
 export type CorrectionKind = 'rent' | 'bill' | 'income' | 'savings' | 'own' | 'other';
 export type TxnCorrection =
   | { type: 'kind'; kind: CorrectionKind; amount?: Pence; explicit: boolean }
-  | { type: 'amount'; to: Pence; from?: Pence; explicit: boolean }
+  /** Fix round 4 (H-5): `label`: "the lunch was £14 not £12" names the spend by its label; only a recent spend of the person's own with that label is the one. */
+  | { type: 'amount'; to: Pence; from?: Pence; label?: string; explicit: boolean }
   | { type: 'category'; to: Category; from?: Category; amount?: Pence; explicit: boolean }
   | { type: 'day'; day: IsoDay; word: string; amount?: Pence; explicit: boolean };
 /**
@@ -1829,6 +1830,56 @@ function dayFrom(t: string, today: IsoDay): TxnCorrection | null {
   return { type: 'day', day, word, ...(amount !== undefined ? { amount } : {}), explicit: true };
 }
 
+/**
+ * Fix round 4 (H-5): the words people put round a correction: "no wait", "sorry", "oops", "my bad", "correction:", "actually" before it,
+ * "sorry", "actually", "my bad" after it. Taken off (as many as there are) so the correction itself is read; `marked` says one was there.
+ */
+const CORR_LEAD = /^(?:no wait|wait|hang on|sorry|soz|oops|whoops|my bad|my mistake|correction|actually|oh|ah)(?:\s*[:,-])?\s+/;
+const CORR_TAIL = /\s+(?:sorry|soz|actually|my bad|my mistake|oops)$/;
+function correctionMarked(t: string): { core: string; marked: boolean } {
+  let core = t;
+  let marked = false;
+  for (let i = 0; i < 4; i += 1) {
+    const next = core.replace(CORR_LEAD, '').replace(CORR_TAIL, '').trim();
+    if (next === core || !next) break;
+    core = next;
+    marked = true;
+  }
+  return { core, marked };
+}
+/** "£15 not £12", and, with a marker round it, a bare "£15" ("correction: £16", "£15 actually", "sorry £15"). */
+const AMOUNT_NOT_RE = new RegExp(`^${AMT}\\s+not\\s+${AMT}$`);
+const AMOUNT_BARE_RE = new RegExp(`^(?:it'?s\\s+|its\\s+)?${AMT}$`);
+/** "the lunch was £14 not £12", "the coffee was actually £3": a label, then the right amount. */
+const LABEL_AMOUNT_RE = new RegExp(`^the\\s+([a-z][a-z' ]{1,30}?)\\s+(?:was|is|cost|came to)\\s+(?:actually\\s+|really\\s+|only\\s+)?${AMT}(?:\\s+not\\s+${AMT})?$`);
+
+/** Fix round 4 (H-5): the correction forms this round adds, on the text with its markers taken off. */
+function markedCorrection(core: string, marked: boolean, today: IsoDay): TxnCorrection | null {
+  const body = bodyCorrection(core, today);
+  if (body) return body.type === 'amount' && marked ? { ...body, explicit: true } : body;
+  const not = core.match(AMOUNT_NOT_RE);
+  if (not) {
+    const to = amountToken(not[1]);
+    const from = amountToken(not[2]);
+    return to === undefined || from === undefined ? null : { type: 'amount', to, from, explicit: true };
+  }
+  const bare = marked ? core.match(AMOUNT_BARE_RE) : null;
+  if (bare) {
+    const to = amountToken(bare[1]);
+    return to === undefined ? null : { type: 'amount', to, explicit: true };
+  }
+  const named = core.match(LABEL_AMOUNT_RE);
+  if (named) {
+    const label = named[1].trim();
+    // (A category or a kind is not a label: "the bill was £60" is no correction of a spend called "bill".)
+    const to = amountToken(named[2]);
+    const from = amountToken(named[3]);
+    if (to === undefined || (named[3] !== undefined && from === undefined) || /^(?:it|that|this|total|price|cost|amount|bill|rent)$/.test(label)) return null;
+    return { type: 'amount', to, ...(from !== undefined ? { from } : {}), label, explicit: from !== undefined || marked };
+  }
+  return null;
+}
+
 function bodyCorrection(t: string, today: IsoDay): TxnCorrection | null {
   for (const f of AMOUNT_FORMS) {
     const m = t.match(f.re);
@@ -1881,7 +1932,8 @@ export function parseCorrection(raw: string, today: IsoDay): Correction | null {
     // else, not an undo: it is not a correction at all (FAIL-SAFE: nothing is removed on a sentence that only starts like one).
     return /^(?:sorry|my bad|i'?m sorry)$/.test(rest) ? { type: 'wrong' } : null;
   }
-  return bodyCorrection(t, today);
+  const { core, marked } = correctionMarked(t);
+  return markedCorrection(core, marked, today);
 }
 
 // ---------------------------------------------------------------------------

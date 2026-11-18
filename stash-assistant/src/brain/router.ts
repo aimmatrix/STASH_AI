@@ -4754,6 +4754,18 @@ function findItem(c: Ctx, fix: TxnCorrection, snap: Snapshot): Found {
   const ref = fix.type === 'amount' ? fix.from : fix.amount;
   const categoryNow = (t: Txn): Category | undefined => snap.analysis.txns.find((x) => x.id === t.id)?.category ?? t.category;
   const from = fix.type === 'category' ? fix.from : undefined;
+  // Fix round 4 (H-5): "the lunch was £14 not £12" names the spend by its label: the newest of the person's own spends still in the undo
+  // window with that label (and that amount, when one is said). None: not a correction of anything, routed as usual; outside the window
+  // or with an older one only, nothing changes and the person is asked.
+  if (fix.type === 'amount' && fix.label) {
+    const want = fix.label.toLowerCase().replace(/^(?:an?|the|my|some)\s+/, '');
+    const fits = (t: Txn): boolean => t.amount < 0 && isOwnEntry(t) && (fix.from === undefined || t.amount === -fix.from)
+      && [itemLabel(c, t), t.description].some((l) => !!l && l.toLowerCase().replace(/^(?:an?|the|my|some)\s+/, '') === want);
+    const all = state.txns.map((t, i) => ({ t, i })).filter((x) => fits(x.t)).sort((a, b) => (a.t.date === b.t.date ? b.i - a.i : a.t.date < b.t.date ? 1 : -1));
+    const ok = all.filter((x) => correctable(c, x.t));
+    if (ok.length) return { txn: ok[0].t };
+    return all.length ? { line: copy.noSuchPayment({ amount: -all[0].t.amount }), ask: true } : { line: '', pass: true };
+  }
   if (ref !== undefined) {
     // Newest first: by day, then the later one in the list. FAIL-SAFE: a payment from the reviewed past or older than the window is not
     // touched, even when it is the only one with that amount.
@@ -4820,6 +4832,10 @@ async function fixItem(c: Ctx, fix: TxnCorrection, snap: Snapshot): Promise<bool
   switch (fix.type) {
     case 'amount': {
       if (!isOwnEntry(txn)) { await say(c, 'reply', copy.bankIsTheBanks({ amount, what: 'amount' })); return true; }
+      // Fix round 4 (M-3): the spend of a split someone still owes on: never changed on its own (the split would still say the old
+      // shares). Nothing changes; one line says how.
+      const split = (state.splits ?? []).find((sp) => sp.spendTxnId === txn.id && !sp.cancelledAt);
+      if (split) { await say(c, 'reply', splitCopy.splitSpendFixed({ amount, label: split.label, names: split.people.map((p) => p.name), currency: split.currency })); return true; }
       if (fix.to > threshold('amount_cap')) { await say(c, 'reply', afford.amountTooLarge()); return true; }
       if (fix.to === amount) { await say(c, 'reply', copy.alreadyThat({ what: formatExact(amount) })); return true; }
       await put({ ...txn, amount: -fix.to }, 'amount');

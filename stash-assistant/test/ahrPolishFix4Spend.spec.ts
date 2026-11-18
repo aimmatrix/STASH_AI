@@ -108,3 +108,54 @@ describe('item 7 (M-2): two spends never skip the bank-duplicate question', () =
     expect(r.now.flow).toBeUndefined();
   });
 });
+
+/** Item 5 (H-5): corrections after "spent £12 on lunch": [text, the lunch's amount after]. Never a new spend. */
+export const CORRECTIONS: [string, number][] = [
+  ['no wait it was £15', 1500], ['sorry £15 not £12', 1500], ['£15 actually', 1500], ['oops it was £14', 1400],
+  ['it was £18 not £12 sorry', 1800], ['correction: £16', 1600], ['my bad, £13 not £12', 1300], ['the lunch was £14 not £12', 1400],
+  ['wait it was £15', 1500], ['it was £15 my bad', 1500], ['£15 sorry', 1500], ['actually it was £15', 1500], ['£15 not £12', 1500],
+  ['the lunch was £14', 1400], ['Oops, it was £14!', 1400], ['no wait, sorry, it was £15', 1500],
+  // (already held: guards)
+  ['make that £20', 2000], ['should have been £10', 1000], ['actually £11', 1100], ['change that to £9', 900],
+];
+describe('item 5 (H-5): a correction in any common form corrects the last spend, never logs a new one', () => {
+  it.each(CORRECTIONS)('"%s"', async (text, want) => {
+    const { r, logged } = await said(text, ['spent £12 on lunch']);
+    expect(logged).toEqual([]);
+    expect(r.now.txns.filter((t) => t.description === 'LUNCH').map((t) => -t.amount)).toEqual([want]);
+    expect(r.out).toMatch(/^Changed lunch from £12 to /);
+  });
+  it.each(['no wait it was £15', 'sorry £15 not £12', 'the lunch was £14 not £12', '£15 actually'])('"%s" a day later: nothing changes, nothing logged, one line', async (text) => {
+    const p = await person({ goals: TWO });
+    const r = await p.run(text, ['spent £12 on lunch'], 25 * 3600 * 1000);
+    expect(added(r.was, r.now)).toEqual([]);
+    expect(r.now.txns.filter((t) => t.description === 'LUNCH').map((t) => -t.amount)).toEqual([1200]);
+    expect(r.out).toMatch(/haven't changed anything|nothing to change/);
+  });
+  it('"the taxi was £22" with no recent taxi is a spend as before (a label names only a recent spend of that name)', async () => {
+    const { logged } = await said('the taxi was £22', ['spent £12 on lunch']);
+    expect(logged).toEqual([2200]);
+  });
+});
+
+describe('item 8 (M-3): a correction to a split\'s spend never changes one without the other', () => {
+  it.each(['actually it was £40 not £30', 'the £30 should be £40', 'the dinner was £40', 'no wait it was £40', 'make that £40'])('"%s"', async (text) => {
+    const p = await person({ goals: TWO });
+    const r = await p.run(text, ['split £30 dinner with Jay', 'yes']);
+    const split = (r.now.splits ?? [])[0];
+    expect(split?.totalMinor).toBe(3000);
+    expect(r.now.txns.filter((t) => t.description === 'DINNER').map((t) => -t.amount)).toEqual([3000]);
+    expect(added(r.was, r.now)).toEqual([]);
+    expect(JSON.stringify(r.now.splits)).toBe(JSON.stringify(r.was.splits));
+  });
+  it('the line says how to change both', async () => {
+    const p = await person({ goals: TWO });
+    const r = await p.run('actually it was £40 not £30', ['split £30 dinner with Jay', 'yes']);
+    expect(r.out).toBe('That £30 is split with Jay, so I\'ve left it as it is. To change it, say "cancel the dinner split", then split the new amount.');
+  });
+  it('once the split is cancelled, the spend can be corrected', async () => {
+    const p = await person({ goals: TWO });
+    const r = await p.run('the £30 should be £40', ['split £30 dinner with Jay', 'yes', 'cancel the dinner split']);
+    expect(r.now.txns.filter((t) => t.description === 'DINNER').map((t) => -t.amount)).toEqual([4000]);
+  });
+});
