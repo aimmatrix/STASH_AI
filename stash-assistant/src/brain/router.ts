@@ -678,7 +678,8 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // Merge M2 (polish fix5 left-over, principle 4): a split read-back let go by a message of its own ("spent £7 on lunch" while "Shall I
   // save it?" waited) is never let go in silence: its one line, after that message's reply, as other flows do. Not when the turn opened
   // another split or said nothing else (no reply to follow).
-  if (c.splitLetGo && state.flow?.type !== 'split' && c.sent.length > 0) await say(c, 'reply', heldLetGoLine(c.splitLetGo));
+  // (Merge M3, MR1b F1: the same for the "did you mean" menu, the bank-duplicate question, the undo question and the leftover offer.)
+  if (c.splitLetGo && state.flow?.type !== c.splitLetGo.type && c.sent.length > 0) await say(c, 'reply', heldLetGoLine(c.splitLetGo));
   if (c.butAsk) {
     const q = state.questions.find((x) => x.id === c.butAsk);
     c.butAsk = undefined;
@@ -3994,6 +3995,9 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
           return true;
         }
       }
+      // (Merge M3, MR1b F1: read fresh; the menu's one let-go line follows the reply, end of routeAll. Not after a way out, which says
+      // its own line.)
+      if (!CANCEL.test(normaliseText(raw).replace(/[.!]+$/, '').trim())) c.splitLetGo = flow;
       return false; // anything else: treat it as a fresh message
     }
 
@@ -4029,6 +4033,7 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
       const held = flow.held;
       if (!yes && !no) { // anything else is a fresh message; nothing changes
         if (held) await say(c, 'reply', heldLetGoLine(held));
+        else c.splitLetGo = flow; // (Merge M3, MR1b F1: the undo question's own let-go line follows the reply)
         return false;
       }
       let kind: OutboundKind = 'reply';
@@ -4058,7 +4063,7 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
     }
 
     case 'same_payment': {
-      if (!yes && !no) { state.flow = undefined; return false; } // anything else is a fresh message; both stay as they are
+      if (!yes && !no) { state.flow = undefined; c.splitLetGo = flow; return false; } // anything else is a fresh message; both stay as they are (its line follows, MR1b F1)
       await resolveSamePayment(c, flow, yes);
       return true;
     }
@@ -4366,6 +4371,13 @@ function withoutNotCaught(text: string): string {
 
 /** Fix round 1: the one line saying a held flow was let go (nothing was saved from it). */
 function heldLetGoLine(held: FlowState): string {
+  // (Merge M3, MR1b F1: each item's own line when it is let go by a text of its own.)
+  if (held.type === 'clarify') {
+    const spend = held.options.find((o) => o.type === 'log_spend');
+    return spend && spend.type === 'log_spend' ? interruptCopy.menuLetGo(money(spend.amount)) : interruptCopy.heldLetGo('other');
+  }
+  if (held.type === 'same_payment') return interruptCopy.SAME_PAYMENT_LET_GO;
+  if (held.type === 'undo_confirm') return copy.undoLeft();
   if (held.type === 'goal') return interruptCopy.heldLetGo('goal', held.draft.name ?? held.proposal?.name);
   return interruptCopy.heldLetGo(held.type === 'split' ? 'split' : 'other');
 }

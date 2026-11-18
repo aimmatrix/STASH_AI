@@ -30,6 +30,13 @@ export const QUESTION_CLOSED = "That question has closed, so I haven't changed a
  * Fix round 1 (review finding 4): a question that waited under "Undo …? Reply yes or no." and is not asked again (it timed out on its
  * own clock, or the reply was a message of its own) is let go, in one line. Nothing was saved from it.
  */
+/** Merge M3 (MR1b F1): a "did you mean" menu offering to log a spend, let go by a text of its own. */
+export function menuLetGo(amount: string): string {
+  return `I haven't logged the ${amount}.`;
+}
+/** Merge M3 (MR1b F1): "Is that the £12 … from your bank?" let go by a text of its own. */
+export const SAME_PAYMENT_LET_GO = "I've kept both.";
+
 export function heldLetGo(kind: 'goal' | 'split' | 'other', name?: string): string {
   if (kind === 'goal') return goalLetGo(name);
   if (kind === 'split') return "I've let the split question go, so that split isn't saved. Say it again if you still want it.";

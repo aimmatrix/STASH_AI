@@ -123,3 +123,36 @@ describe('MR1a finding 11: way-out words handled evenly', () => {
     expect(out[0]).toMatch(/leave that out/);
   });
 });
+
+describe('MR1b F1: the menu, the bank-duplicate question and the undo question are never let go in silence', () => {
+  const dup = (st: UserState, day: string) => st.txns.push({ id: 'tl_pret', date: day, amount: -1200, description: 'PRET A MANGER', counterparty: 'Pret A Manger', type: 'card', category: 'Food', account: 'acc_chase_cur' } as never);
+  const OPEN: [string, RegExp, () => Promise<Awaited<ReturnType<typeof person>>>][] = [
+    ['menu', /^I haven't logged the £8\.$/, async () => { const w = await person(); await w.asks("couldn't resist £8 on sweets at tesco"); expect(w.s().flow?.type).toBe('clarify'); return w; }],
+    ['bank-duplicate', /^I've kept both\.$/, async () => {
+      const w = await person();
+      w.edit((st) => dup(st, w.snap().today));
+      await w.asks('spent £12 on lunch');
+      expect(w.s().flow?.type).toBe('same_payment');
+      return w;
+    }],
+    ['undo', /^OK, I've left it as it is\.$/, async () => {
+      const w = await person();
+      await w.asks('spent £12 on lunch');
+      w.clock.set(new Date(w.clock.now().getTime() + 40 * 60_000).toISOString());
+      await w.asks('what can i spend today');
+      await w.asks('undo');
+      expect(w.s().flow?.type).toBe('undo_confirm');
+      return w;
+    }],
+  ];
+  for (const [name, line, make] of OPEN) {
+    it.each(['spent £7 on lunch', 'how much is left this week', '👍', '...', '?'])(`${name} + "%s": the reply, then the item's one let-go line, last`, async (text) => {
+      const w = await make();
+      const out = await w.asks(text);
+      expect(out.length).toBeGreaterThanOrEqual(2);
+      expect(out.at(-1)).toMatch(line);
+      expect(out.filter((m) => line.test(m))).toHaveLength(1);
+      expect(w.s().flow).toBeUndefined();
+    });
+  }
+});
