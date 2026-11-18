@@ -78,7 +78,8 @@ export type Period = { key: PeriodKey } | { month: number } | { lastDays: number
 
 /** The period a text names, first found; a month by name as { month: 1..12 }. Null when none. */
 export function periodOf(raw: string): Period | null {
-  const t = ` ${tidyAsk(raw)} `.replace(/ (?:7|seven) days /g, ' 7 days ').replace(/ (?:30|thirty) days /g, ' 30 days ');
+  // (Review fix 2: "the past fortnight" is the last 14 days.)
+  const t = ` ${tidyAsk(raw)} `.replace(/ (?:7|seven) days /g, ' 7 days ').replace(/ (?:30|thirty) days /g, ' 30 days ').replace(/ (?:past|last) fortnight /g, ' last 14 days ');
   if (/ (?:same days|same time|this point|so far) last month /.test(t)) return { key: 'same_days_last_month' };
   { const n = / (?:past|last) (\d{1,2}) days /.exec(t); if (n && n[1] !== '7' && n[1] !== '30' && Number(n[1]) >= 2 && Number(n[1]) <= 90) return { lastDays: Number(n[1]) }; }
   if (/ (?:before|till|until|til|up to) (?:then|payday|pay day|i get paid|i'm paid|my pay|my salary|salary|pay) /.test(t)) return { key: 'before_pay' };

@@ -70,7 +70,8 @@ const AFFORD = /\b(?:afford|can i buy|should i buy|should i get|is it worth|wort
 
 /** The text asks something: a question, a follow-up, a correction, or "show me". */
 export function asksSomething(raw: string): boolean {
-  return questionShape(raw) || followUpShape(raw) || correctionShape(raw) || IMPERATIVE.test(tidyAsk(raw));
+  // (Review fix 2: read after the greeting and filler words are dropped too, so "please how close am i to italy" asks.)
+  return questionShape(raw) || questionShape(wholeAsk(raw)) || followUpShape(raw) || correctionShape(raw) || IMPERATIVE.test(tidyAsk(raw));
 }
 
 /** Every code answer's gate: it asks, carries no figure, reports no spend and is not an afford question. */
@@ -201,7 +202,7 @@ function totalWords(sp: Spending): string {
 // The answers. Each one's shapes cover the WHOLE text (askWhole.ts): {P} one period, {K} kinds of spending, {G} a goal.
 // ---------------------------------------------------------------------------------------------------------------------------------
 
-const SPENT = "(?:have i |did i |i've |i have |i |have we |did we )?(?:spent|spend|spending|blown|blew|gone through|got through|put)";
+const SPENT = "(?:have i |did i |i've |i have |i |have we |did we )?(?:spent|spend|spending|blown|blew|blow|gone through|got through|put)";
 const KIND_SHAPES = shapes([
   `(?:and |what about |how about )?how much ${SPENT}(?: in total| altogether)?(?: {P})? on {K}(?: {P})?`,
   `(?:and |what about |how about )?how much (?:money )?(?:went|has gone|have i put|did i put|goes) on {K}(?: {P})?`,
@@ -212,7 +213,7 @@ const KIND_SHAPES = shapes([
   `(?:and |what about |how about )?what'?s (?:the|my) (?:total |spending |spend )?(?:on|for) {K}(?: {P})?`,
   `(?:and |what about |how about )?(?:my )?{K} (?:spend|spending)(?: {P})?`,
   `(?:and |what about |how about )?(?:my )?spending on {K}(?: {P})?`,
-  `(?:and |what about |how about )?how much did {K} cost(?: me)?(?: {P})?`,
+  `(?:and |what about |how about )?(?:how much|what) did {K} cost(?: me)?(?: {P})?`,
   `(?:and |what about |how about )?{K} {P}`,
 ]);
 
@@ -259,14 +260,14 @@ export function kindPeriodReply(raw: string, state: UserState, snap: Snapshot): 
 }
 
 const BREAKDOWN_SHAPES = shapes([
-  `(?:and )?(?:{P} )?where (?:is|does|did|has|do|'s) (?:all |most |all of |most of )?(?:my|the) money (?:actually |really |even |all )?(?:go|going|gone|went)(?: {P})?`,
+  `(?:and )?(?:show me |tell me )?(?:{P} )?where(?: is| does| did| has| do|'s)? (?:all |most |all of |most of )?(?:my|the) money (?:actually |really |even |all )?(?:been )?(?:go|going|gone|went)(?: {P})?`,
   `(?:and )?where (?:am i|do i|did i|have i) (?:been )?spend(?:ing)? (?:the )?most(?: money)?(?: {P})?`,
   `(?:and )?what (?:do|did|am|have) i (?:been )?spend(?:ing)? (?:the )?most (?:money )?on(?: {P})?`,
   `(?:and )?what (?:am i|do i|did i|have i) (?:been )?spend(?:ing)? (?:all )?my money on(?: {P})?`,
   `(?:and )?what (?:are|were) my (?:biggest|top|main|largest) (?:spending )?(?:categories|kinds|areas)(?: of spending)?(?: {P})?`,
   `(?:my )?(?:biggest|top|main|largest) (?:spending )?categories(?: {P})?`,
   `(?:my )?spending (?:by|per) (?:category|kind)(?: {P})?`,
-  `(?:show me |give me |can i see |can i get |can i have )?(?:a |my |the )?(?:spending )?breakdown(?: of (?:my )?spending)?(?: {P})?`,
+  `(?:show me |give me |can i see |can i get |can i have )?(?:a |my |the )?(?:spending )?breakdown(?: of (?:my )?spending)?(?: (?:for|from))?(?: {P})?`,
   `(?:show me |give me )?(?:a )?break ?down (?:of )?my spending(?: {P})?`,
 ]);
 
@@ -314,6 +315,8 @@ const TOTAL_SHAPES = shapes([
   `(?:my )?total (?:spent|spend|spending) {P}`,
   `(?:and |what about |how about )?how much (?:money )?(?:went out|did i get through|have i got through) {P}`,
   `(?:and |what about |how about )?what did i spend in total {P}`,
+  `(?:and |what about |how about )?what (?:did|have) i spen[dt] {P}`,
+  `(?:my )?(?:total )?(?:spending|spend) {P}`,
 ]);
 
 /**
@@ -324,6 +327,8 @@ export function periodSpentReply(raw: string, state: UserState, snap: Snapshot):
   if (!ask(raw) || !wholeMatch(raw, TOTAL_SHAPES) || kindsOf(raw).length > 0) return null;
   const p = periodOf(raw);
   if (!p || ('key' in p && (p.key === 'typical' || p.key === 'before_pay'))) return null;
+  // ("what did I spend today / yesterday": the fixed spend list answers, each payment of that day.)
+  if ('key' in p && (p.key === 'today' || p.key === 'yesterday') && /^(?:and |what about |how about )?what (?:did|have) i spen[dt] /.test(wholeAsk(raw))) return null;
   if ('key' in p && p.key === 'today') return todaySpent(state, snap);
   // (This week is the week's status itself, a fixed reply: left to it, so its own lock, style and "as of" go with it.)
   if ('key' in p && p.key === 'this_week') return null;
@@ -363,6 +368,7 @@ const WEEK_LEFT_SHAPES = shapes([
   `(?:and |but )?how much (?:is |have i got |do i have )?(?:left|remaining) of my (?:budget|week|weekly amount|weekly budget)(?: ${WEEK})?`,
   `(?:and |but )?how much (?:more )?can i (?:still )?spend ${WEEK}`,
   `(?:and |but )?how much more can i spend ${WEEK}`,
+  `(?:and |but )?what (?:more )?can i still spend ${WEEK}`,
   `(?:and |but )?what have i got left ${WEEK}`,
   `(?:and |but )?(?:any |anything |any money |money |cash )?(?:left|remaining)(?: to spend)? ${WEEK}`,
   `(?:and |but )?what'?s (?:left|remaining) of my (?:budget|week|weekly amount|weekly budget)`,
@@ -508,7 +514,8 @@ export function billsBeforePayReply(raw: string, state: UserState, snap: Snapsho
 const PAYDAY_SHAPES = shapes([
   `(?:and )?when (?:do|will|should) i (?:next )?(?:get paid|be paid|get my (?:pay|salary|wages))(?: next)?`,
   `(?:and )?when(?:'s| is) (?:my )?(?:next )?(?:payday|pay day|pay|salary|pay date)(?: due)?`,
-  `(?:and )?when am i (?:next )?paid(?: next)?`,
+  `(?:and )?when am i (?:next )?(?:paid|getting paid)(?: next)?`,
+  `(?:and )?when(?:'s| is| are) my (?:next )?(?:wages|salary|pay) due`,
   `(?:and )?when does my (?:next )?(?:pay|salary|wages?) (?:come in|land|arrive|go in|come)`,
   `(?:and )?(?:my )?next (?:payday|pay day|pay date)`,
   `(?:and )?how long (?:until|till|til) (?:my next )?(?:payday|pay day|i get paid|i'm paid)`,
@@ -518,7 +525,8 @@ const PAYDAY_SHAPES = shapes([
 /** Review fix 2 (finding 8): "when do I get paid", "when's payday": the next pay day and who it is from. Income: locked in private mode. */
 export function payDayReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
   if (!askBare(raw) || !wholeMatch(raw, PAYDAY_SHAPES)) return null;
-  if (banksOf(state).length === 0 && snap.analysis.incomes.length === 0) return null;
+  // (No bank linked: Stash cannot see money coming in, so it never names a pay day it cannot see, as money in says, finding 5.)
+  if (banksOf(state).length === 0) return { text: askCopy.NO_MONEY_IN_SEEN };
   const pay = nextPayOf(snap);
   if (!pay) return { lock: 'income', text: askCopy.NO_PAY_SEEN };
   return { lock: 'income', text: askCopy.payDay(formatDayShort(pay.on), diffDays(snap.today, pay.on), pay.label) };
@@ -531,6 +539,7 @@ const BILLS_IN_SHAPES = shapes([
   `(?:and )?(?:what |any |which )?(?:bills?|direct debits?|payments?)(?: are| have i got| do i have| are there)?(?: due| coming out| going out| to pay)? ${BILL_PERIOD}`,
   `(?:and )?what (?:bills?|direct debits?) (?:come|go|comes|goes) out ${BILL_PERIOD}`,
   `(?:and )?(?:my )?bills for ${BILL_PERIOD}`,
+  `(?:and )?(?:is there )?anything (?:due|coming out|going out) ${BILL_PERIOD}`,
 ]);
 
 /** The days of "next week", "next month", "December" for bills: from today on, at most about three months ahead. Null when past or too far. */
@@ -745,17 +754,24 @@ export function codeAnswer(raw: string, state: UserState, snap: Snapshot, now: D
 /** What the text names that the week's status is not about: a period other than this week (or today), a kind, a goal, a bank, pay. */
 export function namesOther(raw: string, state: UserState, also: 'week' | 'today' = 'week'): boolean {
   const p = periodOf(raw);
-  if (p && !('key' in p && (p.key === 'typical' || (also === 'week' ? p.key === 'this_week' : p.key === 'today')))) return true;
+  // (The week's status says today too, so "tonight" is within it; today's figure says nothing of the rest of the week.)
+  if (p && !('key' in p && (p.key === 'typical' || p.key === 'today' || (also === 'week' && p.key === 'this_week')))) return true;
   const t = ` ${tidyAsk(raw)} `;
   if (AFFORD.test(t)) return false;
   // (A kind counts when an amount is asked of it: "is it normal to want a takeaway tonight" is about today, which the week's status says.)
-  if (kindsOf(raw).length > 0 && / (?:how much|what did i spend|what have i spent|spent on|spend on|spending on) /.test(t)) return true;
+  if (kindsOf(raw).length > 0 && / (?:how much|what did i spend|what have i spent|spent|spend|spending) /.test(t)) return true;
   if (openGoals(state).some((g) => t.includes(` ${normaliseText(g.name)} `))) return true;
   if (banksOf(state).some((b) => b.institution && t.includes(` ${normaliseText(b.institution).split(' ')[0]} `))) return true;
   if (/ (?:pay|paid|payday|salary|wages?|income|earn|earned|came in|tesco|amazon|uber|netflix|at [a-z]+) /.test(t)) return true;
   // ("how much have I spent today on my essay": spending on a thing no kind names.)
   const on = / (?:spent|spend|spending|bought|blew|blown) (?:[a-z']+ ){0,3}?(?:on|for) (?:my |the |a |an )?([a-z']+) /.exec(t);
-  return !!on && !/^(?:today|tonight|this|last|yesterday|the|so|in|average)$/.test(on[1]);
+  if (on && !/^(?:today|tonight|this|last|yesterday|the|so|in|average)$/.test(on[1])) return true;
+  // ("how much is left on my phone contract", "what's left of the pizza": left of a thing, not of the week or today.)
+  const left = / (?:left|remaining) (?:on|in|of|for|at) (?:my |the |a |an |our )?([a-z']+) /.exec(t);
+  if (left && !/^(?:today|tonight|this|the|week|weekly|budget|allowance|spending|money|it|that)$/.test(left[1])) return true;
+  // ("am i on track for my exams", "how am i doing with the car": a thing of theirs that is not the week, today, their budget or money.)
+  const thing = / (?:for|with|on|about|at|in) (?:my|the|our|a|an) ([a-z']+) /.exec(t);
+  return !!thing && !/^(?:week|weekly|budget|allowance|money|spending|day|daily|cash|finances|account|accounts|bank|plan)$/.test(thing[1]);
 }
 
 /** One or two things Stash can answer by code that are near what was asked, each as how to ask it. */

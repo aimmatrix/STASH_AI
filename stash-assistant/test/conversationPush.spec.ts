@@ -87,11 +87,12 @@ describe('the code answers lead with what was asked, in the period asked (no mod
     expect(await w.ask('what did i blow on eating out last month')).toMatch(/last month \(October\)[\s\S]*eating out and groceries together/);
   });
 
-  it('"how much have i spent today then": today\'s total first, to the penny', async () => {
+  // (Review fix 2, finding 1: spent in the house format, as the week's status and every fixed reply say it: £12.50 is "£13".)
+  it('"how much have i spent today then": today\'s total first, in the fixed replies\' own form', async () => {
     const w = await person();
     await w.ask('spent 4.50 on a coffee');
     await w.ask('and 8 quid for lunch');
-    expect(await w.ask('how much have i spent today then')).toMatch(/^\*£12\.50 spent today\.\*/);
+    expect(await w.ask('how much have i spent today then')).toMatch(/^\*£13 spent today\.\*/);
   });
 
   it('"how much is left this week": what is left first', async () => {

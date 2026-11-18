@@ -106,6 +106,60 @@ back on"; own-balance "and the card?", "how much is in plaid", "and chase?"; own
 this month i mean"; own-loose "am i ok for money til payday", "how much did i spend on uber", "how much have i spent at tesco this month",
 "is my spending on food normal".
 
+## Review fix 2 (18 Nov 2026, branch `feat/ahr-conversation-fix2`)
+
+A second independent review found no private-mode leak but reproduced nine findings. Each has a test written first (seen failing on
+`1546ea48`): `test/conversationPushFix2.spec.ts`, `test/askAnswersAttack.spec.ts`, `test/noModelForty.spec.ts`.
+
+- **One figure per thing.** Every "left" figure in a code answer rounds down (`moneyLeft`, MON-10) and every spent figure is in the house
+  format (`money`), exactly as the fixed replies say them; "left today?" is the `spend_today` reply itself. One test asks every left/spent
+  question in one conversation after a pennies spend and checks each figure is said identically everywhere (so £12.50 spent today is
+  now "£13", as the week's status says it).
+- **A breakdown adds up.** `openChat.ts spendingBetween` keeps money back for things bought before the period as its own line ("Money back
+  -£100") and states the total in words that are true ("£76 spent, £100 back: …"); the model's facts carry `moneyBack` and
+  `spentBeforeMoneyBack` beside `total`; a fully refunded purchase is no biggest spend, a part-refunded one shows its net.
+- **Whole text only.** `brain/askWhole.ts`: each code answer has whole-text shapes ({P} a period, {K} kinds, {G} a goal); greetings,
+  please/pls, then/again/so/ok/btw and end punctuation are dropped, and any other word left over sends the text on (to the model if
+  there is one, else the rules). A goal answer needs a goal question, never just "save". 66 off-topic texts (the reviewer's five and 61
+  of ours) get no code answer.
+- **Coverage per bank** (`bankStarts`, `coverNote`): "That only covers what I can see: before 1 Oct, from Chase only."
+- **No bank, no money in**: money in vs spending shows spending only and says why; "how much came in" and "when do I get paid" say Stash
+  can't see money coming in without a bank linked.
+- **"no <question>"**: the yes/no is applied, the rest answered (a code answer or a fixed read-only reply), and a question still open is
+  asked again last, on its own.
+- **The model's today and week are capped** by the balance as the fixed replies are; in private mode a capped figure is a balance and is
+  left out of the facts, the prompt and the allowed figures.
+- **Useful with no model.** New code answers: total spent in a named period (today, yesterday, this/last week, this/last month, a named
+  month, the last N days, a fortnight), the next pay day, short forms of left today/this week, how close/far a goal is, the accounts'
+  short forms, bills in a month or next week, money in for a period. A question about a period or thing none covers gets an honest
+  line ("I can't work that one out without my assistant model right now. I can tell you …"), never this week's status.
+- **The eval** (`scripts/eval-conversation.ts`) now works out figures from the raw payments (and the engine's day, plan, bills and
+  balances), accepts only the fixed replies' form for each kind of figure, and counts a figure only as the reply's first or in the line or
+  sentence that names its subject. Its person gets a September tax refund and a spend this week, so September and October money in,
+  the two months' spending and the week's spending all differ (it checks so at start). The hard-coded "must not say" figures are computed
+  from the goals.
+
+Rules-only (`--no-model`):
+
+| Tree | Old eval script | New (strict) eval script |
+|---|---|---|
+| `1546ea48` (review fix 1) | 64/98 (tester 31/44) | 60/98 (tester 28/44) |
+| this branch | 69/98 (tester 33/44) | 70/98 (tester 33/44) |
+
+Misses left (new script, this branch), all follow-ups or loose questions that need the model, or flows this change does not touch:
+tester-1 "what can i do about it", "what about my savings goals", "and the other one?"; tester-2 "just give me the number, keep it short",
+"no, this month", "and today?", "split a 48 pound dinner with my mate sam", "who owes me what now", "move 20 from chase to plaid",
+"and plaid?", "when is rent due"; own "and this month?", "what about transport", "and the day before?", "and italy?", "and per day?",
+"and the biggest thing that wasnt a bill?", "is my spending ok this month", "what should i cut back on", "and the card?", "and chase?",
+"no i meant last week", "how much on food", "no, this month i mean", "am i ok for money til payday", "how much did i spend on uber",
+"how much have i spent at tesco this month", "is my spending on food normal". Those that reach the honest line now say so instead of
+giving this week's status.
+
+40 loosely worded ordinary questions of our own, no model (`test/noModelForty.spec.ts`): on `1546ea48` 18 useful, 8 no answer, 14
+wrong (this week's status for September, last month, yesterday, payday, money in, the accounts…); on this branch's first pass 33 useful,
+6 honest, 1 wrong ("the past fortnight" got the week); final 40 useful, 0 wrong. 20 more written after that and run blind: 14 useful,
+6 honest, 0 wrong (then 19/1/0 after the shapes they showed were added).
+
 **The live figures below were measured before the last two fix batches** (the test-driven fixes on `feat/ahr-conversation` and all of
 review fix 1), and with the old, loose checks. **A live run of the final code, with the strict checks, is still owed**: the model
 account is out of credit, so none could be made.

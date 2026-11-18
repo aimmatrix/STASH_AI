@@ -22,7 +22,7 @@ export function wholeAsk(raw: string): string {
 
 const MONTH = '(?:january|february|march|april|may|june|july|august|september|october|november|december)';
 /** One period, as askRead.ts periodOf reads it (the shapes and periodOf agree on every period a shape lets through). */
-export const PERIOD = `(?:(?:so far )?(?:today|tonight|yesterday|yday|this week|last week|this month|last month)(?: so far)?|(?:in |over |during |for )?the (?:past|last) (?:week|month)|(?:in |over |for |during )?(?:the )?(?:last|past) (?:\\d{1,2}|seven|thirty) days|(?:in |for |during )?${MONTH}|(?:in )?the same days last month)`;
+export const PERIOD = `(?:(?:so far )?(?:today|tonight|yesterday|yday|this week|last week|this month|last month)(?: so far)?|(?:in |over |during |for )?the (?:past|last) (?:week|month)|(?:in |over |for |during )?(?:the )?(?:last|past) (?:\\d{1,2}|seven|thirty) days|(?:in |over |for |during )?(?:the )?(?:last|past) fortnight|(?:in |for |during )?${MONTH}|(?:in )?the same days last month)`;
 
 const KIND_WORDS = [...CATEGORY_WORDS.map(([w]) => w).filter((w) => !['other', 'fun', 'meals', 'subs', 'everything else', 'other stuff', 'other spending'].includes(w)),
   'bills', 'rent', 'housing', 'coffee', 'coffees', 'takeout', 'uber'].sort((a, b) => b.length - a.length);
@@ -43,7 +43,7 @@ export function goalSlot(state: UserState): string | null {
     for (const w of n.split(' ')) if (w.length > 3 && !goals.some((o) => o !== g && normaliseText(o.name).split(' ').includes(w))) names.add(esc(w));
   }
   const byName = [...names].sort((a, b) => b.length - a.length).map((n) => `${n}s?`).join('|');
-  return `(?:(?:my|the|our) )?(?:${byName}|it|that|that goal|this goal|that one|the other one|the other goal|the goal)(?: goal| fund| pot| savings)?`;
+  return `(?:(?:my|the|our) )?(?:${byName}|it|that|that goal|this goal|that one|the other one|the other goal|the goal)(?: goal| fund| pot| savings| one| target)?`;
 }
 
 /** Builds the shapes: {P} one period, {K} the kinds, {G} a goal. A shape with {G} is dropped when they have no goal. */

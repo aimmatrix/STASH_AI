@@ -88,7 +88,7 @@ export function accountsAsk(raw: string): AccountsAsk | null {
   if (bare && !BUDGET_WORDS.test(bare[1])) return { scope: 'some', words: bare[1].split(' '), bare: true };
   // Review fix 2 (finding 8): the short forms, "how much in chase", "how much is in plaid exactly", "what's in chase", "money in monzo":
   // read only when the words name one of their linked banks or accounts by its own name (bare), exactly as "my chase".
-  const loose = /^(?:how much(?: money)?(?: is| is there| have i got| do i have| have i| do i have left| is left)?(?: got)? in|(?:what'?s|whats|what is) in|money in) ([a-z][a-z&'-]*(?: [a-z][a-z&'-]*)?)$/.exec(t);
+  const loose = /^(?:how much(?: money)?(?: is| is there| have i got| do i have| have i| do i have left| is left| left)?(?: got)? in|(?:what'?s|whats|what is) in|money in) ([a-z][a-z&'-]*(?: [a-z][a-z&'-]*)?)$/.exec(t);
   if (loose && !BUDGET_WORDS.test(loose[1]) && !/\b(?:total|all|it|there|them|that|this|the|my|it's)\b/.test(loose[1])) return { scope: 'some', words: loose[1].split(' '), bare: true };
   for (const re of SOME_SHAPES) {
     const m = re.exec(t);
