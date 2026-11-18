@@ -482,7 +482,7 @@ function merge(generated: Question[], prior: Question[], asOf: IsoDay): Question
     const p = priorById.get(q.id);
     if (p && (p.status === 'answered' || p.status === 'skipped')) continue; // stays in history, not re-asked
     // (Review fix 2: when it was last offered again as "Still open" is carried over too, so the once-a-day limit holds.)
-    live.set(q.id, p ? { ...q, status: p.status, ...(p.askedAt ? { askedAt: p.askedAt } : {}), ...(p.stillShownAt ? { stillShownAt: p.stillShownAt } : {}), ...(p.dontKnowAt ? { dontKnowAt: p.dontKnowAt } : {}) } : q);
+    live.set(q.id, p ? { ...q, status: p.status, ...(p.askedAt ? { askedAt: p.askedAt } : {}), ...(p.stillShownAt ? { stillShownAt: p.stillShownAt } : {}), ...(p.quietAt ? { quietAt: p.quietAt } : {}), ...(p.dontKnowAt ? { dontKnowAt: p.dontKnowAt } : {}) } : q);
   }
   // Task 10.2: a basket question is raised by brain/basketAsk.ts, not from the history, so a waiting one is carried over as it is
   // (none exists with BASKETS_ENABLED unset). A queued one older than BASKET_QUEUE_DAYS is dropped unasked.

@@ -24,7 +24,11 @@ const WAY_OUT = new Set(['cancel', 'never mind', 'nevermind', 'leave it', 'keep 
  * Yes words that do not apply alone, by decision (asked again, nothing applied): the strict-YES words are send money's own ("send it",
  * "yes send it"), "keep it" is T2's take-back after a yes. Written out here: none at the time of writing.
  */
-const YES_NOT_ALONE = new Set<string>([]);
+// (Review MR5a A1, A2: "that's fine / ok / okay" alone often mean "no thanks, leave it"; a verb yes, "save it", "start it", "send it", names
+// an action and is a yes only where the question is about that action. Alone, or after a yes at another question, they apply nothing.)
+const YES_NOT_ALONE = new Set<string>(["that's fine", "that's ok", "that's okay", 'save it', 'start it', 'send it', 'yes start it', 'yes start', 'yes send it', 'yes save it']);
+/** (Review MR5a A4: "i'm good", "not quite" are no answer to a question of fact: never a no on their own.) */
+const NO_NOT_ALONE = new Set<string>(["i'm good", 'im good', 'not quite']);
 
 export async function readerTable(item: string): Promise<string[]> {
   const b = await OPENERS[item](); const before = appliedSig(b.s());
@@ -48,11 +52,13 @@ export async function readerTable(item: string): Promise<string[]> {
       // (Written out: what each must do.)
       if (dir === 'yes') {
         if (v === '' && what !== 'YES' && !YES_NOT_ALONE.has(word)) wrong.push(`a yes word alone is not the yes: ${line}`);
+        if (YES_NOT_ALONE.has(word) && what !== 'nothing') wrong.push(`a yes word that is no plain yes applied: ${line}`);
         if (v === ' not' && what !== 'nothing' && !(NOT_IS_NO.has(text) && what === 'NO')) wrong.push(`a yes word + not: ${line}`);
         if (v !== '' && v !== ' not' && what !== 'nothing') wrong.push(`a yes word with doubt: ${line}`);
       } else {
         if (what === 'YES') wrong.push(`a no word read as the yes: ${line}`);
-        if (v === '' && no !== before && what !== 'NO' && !WAY_OUT.has(word) && word !== 'not now') wrong.push(`a no word alone is not the no: ${line}`);
+        if (v === '' && no !== before && what !== 'NO' && !WAY_OUT.has(word) && word !== 'not now' && !NO_NOT_ALONE.has(word)) wrong.push(`a no word alone is not the no: ${line}`);
+        if (NO_NOT_ALONE.has(word) && what !== 'nothing') wrong.push(`a no word that is no answer applied: ${line}`);
       }
     }
   }

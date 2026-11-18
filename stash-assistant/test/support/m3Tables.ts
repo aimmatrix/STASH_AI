@@ -16,7 +16,9 @@ export const FILLER_YES = [
   'yes actually', 'yes sorry', 'yes not a problem', 'yes no worries', 'yes no worries, do it', 'yes lol cheers', 'yeah no problem',
   'yes of course not a problem at all', 'yes no hassle', 'yes cant go wrong', 'yes why not', 'yes no fuss', 'yes not bad', 'yes nothing else',
   'yes no more than that', 'yes thank you so much', 'yes sorry was driving', 'yes sorry was at work', 'yes ta mate', 'yes go for it', 'yes do it',
-  'yes save it', 'yes sounds great', 'yes thats right', 'yes correct', 'yes exactly', 'yes indeed', 'yes for sure', 'yes 100%', 'yes defo',
+  // (Review MR5a A2: "yes save it" names an action: at "Undo the £12 on lunch?" it would mean the opposite, so it is no plain yes without
+  // the question's own verb. Replaced by "yes crack on", keeping the count.)
+  'yes crack on', 'yes sounds great', 'yes thats right', 'yes correct', 'yes exactly', 'yes indeed', 'yes for sure', 'yes 100%', 'yes defo',
   'yes obviously', 'yes ofc mate', 'yes cheers mate', 'yes lovely', 'yes brilliant', 'yes amazing', 'yes nice one', 'yes sweet', 'yes alright',
   'yes fine', 'yes thats fine thanks', 'yes perfect thank you', 'yes all good', 'yes no bother', 'yes no probs mate', 'yes no worries at all',
   'yes not a problem mate', 'yeah go ahead', 'yeah why not', 'yep no worries', 'yep sure', 'yup', 'yh', 'yh go on', 'aye', 'yes 👍', 'yes!!',

@@ -47,6 +47,8 @@ import { YES_OR_NO } from '../copy/ask';
 import { settleAsk, recordAsk, shouldAsk } from './knowledge';
 import { normaliseText } from './rules';
 import { readReply, type RestRead } from './replyRead';
+/** The action verbs that are a yes at the "use my bank account?" offer and its read-back (replyRead.ts readReply `verbs`). */
+const OFFER_VERBS = /^(?:(?:use|save|add) (?:it|that|this|them)|put it on)$/;
 import { holdPayeeChange } from '../lock/payeeChange';
 import type { Payback } from '../split/payback';
 
@@ -683,7 +685,8 @@ async function flowTurn(state: UserState, flow: PayeeFlow, raw: string, t: strin
   // a yes that is not a clear one ("yes 🤔", "yes..", "yes?", "yes ignore that") is asked again once, as "yes?" was, and never saves.
   // Merge M6 (MR3a findings 1, 5): a yes or no with anything after it that is not (c) ("yes £40 dinner", "yes save £500 instead", "yes
   // which account does it go to") is no clear reply either: asked again once, nothing saved, nothing in it logged or started.
-  const rd = readReply(raw);
+  // (Review MR5a A2: "use it", "use that", "save it", "put it on" are a yes HERE, where the offer is to use or save the account.)
+  const rd = readReply(raw, OFFER_VERBS);
   const notClear = rd.lead !== null && (rd.kind === 'doubt' || (rd.kind === 'rest' && !(c.clear?.(rd) ?? false)));
   const unclearYes = rd.lead === 'confirm' && notClear;
   const unclearNo = rd.lead === 'decline' && notClear && !NO.test(t);

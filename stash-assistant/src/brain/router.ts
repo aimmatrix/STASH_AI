@@ -109,7 +109,7 @@ import { privateQuestion } from '../copy/security';
 import { asParagraphs, billsMonthReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { accountsAsk, accountsReply } from './balanceTurn';
-import { AMOUNT_CHANGE, CLEAR_CANCEL, CORRECTION_ANY, HARMLESS, pastYesFillers, plainNo, plainYes, readReply, strictYesRaw, type RestRead } from './replyRead';
+import { AMOUNT_CHANGE, CLEAR_CANCEL, CORRECTION_ANY, HARMLESS, pastYesFillers, plainNo, plainYes, readReply, strictYesRaw, type RestRead, doubtMarks } from './replyRead';
 import { correctionShape, correctsLast, followUpShape, goalsNamedIn, kindsOf, plainForCode, questionShape, rulesOwnQuestion } from './askRead';
 import { accountCompareReply, asksSomething as asksQuestion, cantLine, codeAnswer, gotLead, namesOther, namesShop, type CodeReply } from './askAnswers';
 import * as askCopy from '../copy/ask';
@@ -1346,6 +1346,12 @@ const OWE_CANCEL = /^(?:please )?(?:cancel(?: it| that)?|never ?mind|nevermind|f
 // (Merge M3, MR1a finding 11: "yes cancel", "yes and cancel", "ok cancel" at "By when?" let the goal go in its one line, as "cancel" does.)
 const GOAL_DATE_CANCEL = /^(?:(?:yes|yeah|yep|ok|okay|no|nah)\s+(?:and\s+|but\s+)?)?(?:please )?(?:3|cancel(?: it| that| the goal| this goal| goal)?|never ?mind(?: the goal| then)?|nevermind|forget it|forget the goal|forget about it|drop it|drop the goal|leave it|no goal|scrap it|scrap that|scrap the goal)$/;
 
+/** Review MR5a A6: said after a number sent with a doubt mark. */
+const NUMBER_ALONE = 'Send just the number to choose.';
+/** Review MR5a A6: an option number with a doubt mark, "1 🤔", "1?", "1..", "1 👎", "option 1?": no clear pick. */
+function numberWithDoubt(raw: string): boolean {
+  return /^\s*(?:option|number|no\.?|#)?\s*[1-9]\d?[^\p{L}\p{N}]*$/iu.test(raw) && doubtMarks(raw);
+}
 async function route(c: Ctx, raw: string): Promise<void> {
   if (!raw && !c.images) return;
   const { state } = c;
@@ -1392,6 +1398,12 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // Hardening C12: a text routed with its open item set aside (parked) sees no waiting question.
   const open = c.parked ? undefined : openQuestion(state, c.now);
   const waiting = c.parked ? undefined : latestAsked(state, c.now, FREE_TEXT_ANSWER_MS);
+  // (Review MR5a A6: an option number with a doubt mark, "1 🤔", "1?", "1..", "1 👎", is no clear pick: nothing is chosen, and what is open
+  // stays open for the number alone.)
+  if (!c.parked && !c.images && raw && numberWithDoubt(raw) && (state.flow || open || waiting || state.goalAsk || state.splitAsk || state.wishAsk)) {
+    await say(c, 'reply', `${askCopy.TAKEN_BACK} ${NUMBER_ALONE}`);
+    return;
+  }
   const justAsked = !c.parked && !waiting && !state.flow && askedJustNow(state, c.now);
   const rr = parseRules(raw, { pendingQuestion: waiting, flow: state.flow, today: snap.today, justAsked });
   // Conversation memory (15 Nov): the one-hop ask-back. With CONVO_TOPIC_ENABLED=1 the kept subject is read first (topicStep, before
@@ -1715,7 +1727,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // (Merge M3, MR1a finding 4: never a yes taken back, a doubtful yes or no, or a yes / no with a new amount: takeBackTurn's, below.)
   if (state.flow?.type === 'same_payment' && rr.intent.type !== 'confirm' && rr.intent.type !== 'decline' && !takesBackYes(raw, snap.today, clearRest(c, snap))
     && !takesBackNo(raw, snap.today, clearRest(c, snap)) && !noWithNewAmount(raw) && !yesWithOtherAmount(raw)) {
-    const sp = splitLeadingReply(raw);
+    // (Review MR5a A3: only a lead the one reader read too: "right, how much is left this week" is no yes to it, so nothing is counted.)
+    const sp0 = splitLeadingReply(raw);
+    const sp = sp0 && readReply(raw).lead === sp0.reply ? sp0 : null;
     if (sp) {
       // ("I also spent 5 on coffee": the "also" is only there to join it to the yes, it is not part of the label.)
       const text = sp.rest.replace(/\balso\s+/gi, '');
@@ -2732,11 +2746,18 @@ function aboutOpenItem(c: Ctx, rest: string, amount: Pence): boolean {
   const asked = [lastBeforeTurn(c)?.text, state.flow ? lastAskOf(state, state.flow) : null, openQuestion(state, c.now)?.prompt].filter((x): x is string => !!x).join(' ');
   if (!asked) return false;
   if (moneyMentions(asked).some((m) => m.pence === amount)) return true;
-  const STOP = new Set(['the', 'and', 'for', 'on', 'at', 'in', 'of', 'to', 'a', 'an', 'my', 'spent', 'spend', 'paid', 'bought', 'got', 'just', 'also', 'plus']);
+  const STOP = new Set(['the', 'and', 'for', 'on', 'at', 'in', 'of', 'to', 'a', 'an', 'my', 'spent', 'spend', 'paid', 'bought', 'got', 'had', 'have', 'logged', 'just', 'also', 'plus']);
   const own = normaliseText(rest).replace(/[£$€₦]?\d[\d,]*(?:\.\d{1,2})?/g, ' ').split(/\s+/).filter((w) => w.length >= 3 && !STOP.has(w));
   const theirs = new Set(normaliseText(asked).split(/[^a-z']+/).filter((w) => w.length >= 3));
-  return own.some((w) => theirs.has(w) || [...theirs].some((x) => sameWord(x, w)));
+  if (own.some((w) => theirs.has(w) || [...theirs].some((x) => sameWord(x, w)))) return true;
+  // (Review MR5a A5: the item said again in a general word, "£40 for the meal", "£40 on food", "£40 for the bill" at a £48 dinner split:
+  // when the asked text holds an amount, a spend whose only label is such a word may be that item: unsure, so never a spend of its own.
+  // A thing of its own, "yes and £12 lunch", "yes and £5 on coffee", still is.)
+  if (moneyMentions(asked).length === 0) return false;
+  return own.length > 0 && own.every((w) => GENERAL_THING.has(w));
 }
+const GENERAL_THING = new Set(['meal', 'meals', 'food', 'bill', 'bills', 'total', 'lot', 'whole', 'thing', 'things', 'stuff', 'order', 'tab', 'check', 'cheque', 'payment', 'purchase',
+  'item', 'items', 'cost', 'price', 'amount', 'share', 'half', 'part', 'rest', 'same', 'one', 'that', 'this', 'drinks', 'round', 'shop', 'shopping', 'trip', 'night', 'evening']);
 /** A plain yes: nothing, or only allow-listed filler, after it (replyRead.ts). "yes?" and "yes 👎" are not. */
 export function plainYesWithFiller(raw: string): boolean {
   return plainYes(raw);
@@ -2944,14 +2965,19 @@ async function confirmAskTurn(c: Ctx, raw: string, snap: Snapshot): Promise<bool
 async function notLastAskedTurn(c: Ctx, raw: string): Promise<boolean> {
   const { state } = c;
   if (state.flow && !(state.flow.type === 'free_text_answer')) return false;
-  if (knowledgeOn() && forgetAllWaiting(state)) return false;
+  // (Review MR5a A7: the forget-everything ask reads the reply only while it is still Stash's last message. After anything else was said,
+  // "remember that i like pizza" and its reply, a bare yes is no answer to an older set-up question either: that one is asked again.)
+  if (knowledgeOn() && forgetAllWaiting(state) && !!lastBeforeTurn(c)?.text.trim().endsWith(FORGET_ALL_ASK_END)) return false;
   const q = openQuestion(state, c.now);
   // (Merge M7, T4 / MR4a finding 8: "Has Jay paid?" too. A bare "yes" after an unrelated exchange never marks Jay paid: asked again.)
   if (!q || q.status !== 'asked' || !YES_NO_KINDS.has(q.kind) || q.kind === 'basket') return false;
   // (A newer ask of its own waits for this reply: "How much was the split with Alex?" takes "£10", never the older question.)
   if (c.splitAsk || c.goalAsk || c.wishAsk || state.splitAsk || state.goalAsk || state.wishAsk) return false;
   if (state.flow?.type === 'free_text_answer' && state.flow.questionId === q.id) return false;
-  if (!bareReplyOnly(raw) || setupIsLast(c, q, raw)) return false;
+  // (Review MR5a A7: a question waiting QUIETLY under a note or small talk ("remember that i like pizza") has its clock kept running, so a
+  // bare "1" or "skip" still answers it; a yes or no after that exchange is no answer to it: it is asked again, nothing applied.)
+  const quietYesNo = !!q.quietAt && q.quietAt === q.askedAt && readReply(raw).lead !== null;
+  if (!bareReplyOnly(raw) || (setupIsLast(c, q, raw) && !quietYesNo)) return false;
   q.askedAt = nowIso(c);
   await sayLocked(c, 'question', 'question', copy.question(q, 0, 0));
   return true;
@@ -3154,7 +3180,9 @@ async function leadThenRest(c: Ctx, raw: string, pending: Question | undefined, 
   const qYesNo = !state.flow && !!pending && YES_NO_KINDS.has(pending.kind) && !own(pending.kind) && last;
   const qOther = !state.flow && !!pending && (!YES_NO_KINDS.has(pending.kind) || !last) && !own(pending.kind) ? pending : undefined;
   if (!flowYesNo && !qYesNo && !qOther) return false;
-  if (notClear && (flowYesNo || qYesNo)) return false;
+  // (Review MR5a A3: the lead is applied only when the one reader read the SAME lead from the text: "right, how much is left this week",
+  // "fine 🤔 how much…", "correct? how much…" are no yes to the reader, so nothing is applied here.)
+  if ((flowYesNo || qYesNo) && (notClear || rd.lead !== lead.reply)) return false;
   const restRead = parseRules(lead.rest, { today: snap.today });
   const restChanges = restRead.confidence >= RULES_SURE && !['smalltalk', 'answer', 'confirm', 'decline', 'unknown'].includes(restRead.intent.type) && !READ_ONLY.has(restRead.intent.type);
   const restAsks = asksQuestion(lead.rest) || codeFits(c, lead.rest, snap) || !!readOnlyFits(c, lead.rest, snap);
@@ -4914,7 +4942,7 @@ async function setupStill(c: Ctx, sq: Question, held: FlowState | undefined, sen
   const quiet = (!!q.stillShownAt && recent(q.stillShownAt, c.now, STILL_QUIET_MS)) || quietAfter(raw, toLocalIsoDay(c.now, timeZoneFor(state.profile)));
   if (state.flow || asked || !live || !reask || quiet) {
     if (!state.flow && held?.type === 'free_text_answer') state.flow = { ...held, at: nowIso(c) };
-    if (live && !asked && quiet) q.askedAt = nowIso(c);
+    if (live && !asked && quiet) { q.askedAt = nowIso(c); q.quietAt = q.askedAt; }
     return;
   }
   q.stillShownAt = nowIso(c);
@@ -5128,6 +5156,8 @@ async function goalAskTurn(c: Ctx, raw: string): Promise<boolean> {
     return false;
   }
   if (goals.length === 0) return false;
+  // (Review MR5a A6: "1 🤔", "1?", "1 👎" picks nothing: the question is asked again for the number alone.)
+  if (numberWithDoubt(raw)) { await say(c, 'reply', `${askCopy.TAKEN_BACK} ${NUMBER_ALONE}`); await askGoal(c, ask.kind, ask.action, goals, ask.amount); return true; }
   let goal: Goal | undefined;
   if (ask.kind === 'confirm') {
     const t = normaliseText(raw).replace(/[.!]+$/, '').trim();

@@ -633,3 +633,23 @@ No test whose plain yes, "yes and <spend>" or "yes, spent …" worked needed a c
 - **Set-up questions:** "yes, also cancel netflix", "yes no problem, never mind" and "yes don't worry, cancel" skip the question as a way out on the first reply, with nothing answered (the M3 cancel rule).
 - **"Has Jay paid?"** A not-clear text with no yes / no lead ("👍 but no") gets its own "Sorry, I'll ask that another way… reply with the number" re-ask. A bare "yes" after that re-ask lets the question go ("left as it is"); only "1" marks it. This was already like that before M7.
 - **Plain yes phrases the reader does not know** ("happy with that", "deal", "that's it") are asked again. This is a miss in the safe direction.
+
+## Round M8 (review MR5a, findings A1 to A8)
+
+The fifth review of the yes / no reader (MR5a) found send money and forget-everything right and round M7's six holes closed, and eight more ways a text that is not a clear yes or no still applied something. None sent money or forgot data; three moved £20 into a goal. All eight are closed here; the reviewer's own specs were re-run on the result.
+
+- **A1 ("that's ok", "that's okay", "that's fine" alone).** They often mean "no thanks, leave it". No longer a yes on their own (`replyRead.ts` `ALONE_YES`); still filler after a real yes ("yes that's fine").
+- **A2 (verb yeses).** "save it", "start it", "use it", "send it", "log it", "add it" name an action. Alone or after a yes they are a yes only where the caller says the question is about that action: `readReply(raw, verbs)`. Only the "use my bank account?" offer passes verbs (`payeeTurn.ts` `OFFER_VERBS`). Everywhere else "yes save it" is asked again once: at "Undo the £12 on lunch?" or "Cancel your goal?" it would mean the opposite. **Cost, accepted:** "yes save it" at "Shall I save it?" is asked again once; a plain yes then works.
+- **A3 (a lead only the rules read).** `leadThenRest` and step 1b (the bank-duplicate question) apply a leading reply only when the one reader read the same lead from the text: "right, how much is left this week", "fine 🤔 how much…", "correct? how much…" apply nothing, and the question is answered.
+- **A4 ("i'm good", "not quite").** No answer to a question of fact ("Was it a refund?"): no longer a no on their own.
+- **A5 (the item said again in a general word).** "yes and £40 for the meal", "yes and £40 on food", "yes, paid £40 for the meal", "yes, had £40 of food" at a £48 dinner split: when the asked text holds an amount, a joined spend whose only label is a general word (meal, food, bill, total…) may be that item: nothing applied, nothing logged (`aboutOpenItem`, `GENERAL_THING`). "yes and £12 lunch" there is still its own spend.
+- **A6 (an option number with a doubt mark).** "1 🤔", "1?", "1..", "1 👎", "option 1?" pick nothing, in `route` and at the goal pick (`numberWithDoubt`); the person is told to send just the number.
+- **A7 (a yes after a note).** A set-up question waiting quietly under a note or small talk has its clock kept running (so a bare "1" or "skip" still answers it). A yes or no after that exchange ("forget everything", "remember that i like pizza", "yes") no longer answers it: it is asked again (`Question.quietAt`, `notLastAskedTurn`). The forget-everything ask reads a reply only while it is still Stash's last message.
+- **A8 ("yes but thanks").** A "but" after a yes is never only politeness: no clear yes.
+- **Asked again less often:** "yes thanks for that", "yes cheers for that", "yes please do that", "yes that's fine by me", "yes sounds about right", "no not at the min" are plain replies now.
+
+Tests: `test/ahrMergeM8.spec.ts` (each finding at the items it was found at, the plain forms beside them, the reader's verbs). Kept tables updated with comments: `support/m3Tables.ts` ("yes save it" replaced), `support/m7Readers.ts` (the A1 / A2 / A4 words must now apply nothing).
+
+The reviewer's specs on this head: its table of not-clear replies applies nothing for every A1 to A8 text; what still "applies" there are plain yes words by design ("confirm", "sounds good", "that works", "totally"), plain noes, and a joined spend at an item it is not about. Its ordinary-reply table: 199 of 1,800 cells asked again (was 300), none in the wrong direction. Its send-money output is identical line for line.
+
+Left as they are: "i do" / "it is" / "confirm" are plain yeses at every yes / no question, "Has Jay paid?" included; a joined spend lets the "use my bank account?" offer go without applying the yes; that offer is let go on the first unclear reply.
