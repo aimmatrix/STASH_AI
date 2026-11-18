@@ -418,6 +418,11 @@ describe('9 (M2). a leading yes / no is dropped only before a plain question, ne
       expect(out, s).not.toMatch(/£\d+(?:\.\d\d)? left this (?:week|month)|left this week|over\.\*|spent this week\*|spent today\*|\*£\d+ of £\d+ spent\*/);
     }
   });
+  it('a bare period after a no is a correction of the last answer, still read ("no, this month")', async () => {
+    const w = await reviewed();
+    await w.ask('how much did i spend on food last month');
+    expect(await w.ask('no, this month')).toMatch(/on food this month/);
+  });
   it('questions after a yes / no / ok are still answered', async () => {
     for (const [q, want] of QUESTIONS) {
       const w = await reviewed();

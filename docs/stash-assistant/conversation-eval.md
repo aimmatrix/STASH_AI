@@ -234,6 +234,74 @@ payday", "is my spending on food normal". No live-model run was possible (the ac
 review fix 1), and with the old, loose checks. **A live run of the final code, with the strict checks, is still owed**: the model
 account is out of credit, so none could be made.
 
+## Review fix 4 (18 Nov 2026, branch `feat/ahr-conversation-fix4`)
+
+A fourth review reproduced ten findings on `e201f0a9`. Every fix has tests that fail on `e201f0a9` and pass after:
+`test/conversationPushFix4.spec.ts` (157 tests) and the sweeps in `test/conversationSweepX4.spec.ts`, both on the reviewer's fixture
+(`test/support/reviewX4.ts`: refunds of an earlier and an in-week purchase, an unmatched credit, own-account and card transfers, cash, a
+split, two banks, Tesco Bank, Uber Eats / Trip, Amazon / Prime, Boots / Boots Opticians, H&M and Zara refunds).
+
+- **C1, private mode.** Every shop answer (total, merchant lines, nothing line) goes out under the `payments` lock (`askAnswers.ts
+  shopReply`). Audit of every code answer in the branch against `LOCKED_TOPICS`: the coverage note and the honest line no longer name a
+  linked bank in private mode (`bank_list`). Table test: 20 answer kinds × private mode, locked or plain as the topic says, base noted.
+- **H1, a yes taken back.** "yes no wait", "yes actually dont", "yeah nah not yet"… after a split or goal read-back or a yes/no set-up
+  question: nothing saved, logged or started; a question after the take-back is answered; the read-back or question is asked again, last.
+  A clear cancel ("yes no cancel", "yes … leave it") lets a flow go as its no does (`router.ts takeBackTurn`).
+- **H2, a shop is that shop.** `shopPayments` leaves out other businesses under the shop's name (`OTHER_BUSINESS`: BANK, LOAN, OPTICIANS,
+  INSURANCE, MOBILE, ENERGY, FINANCE, CREDIT, CARD, …), bills, regular payments and subscriptions (when the word also names everyday
+  spending: "amazon" is never Amazon Prime), transfers and people. Decided: PHARMACY is the shop's own (Boots Pharmacy is Boots). Said by
+  the person ("tesco bank", "boots opticians", "amazon prime") it is that business. Every merchant name in a total is its own line, by the
+  merchant's own name (a card reference after "*" is not a new merchant).
+- **H3, a shop's period.** The total is the shop's purchases in the period less the refunds of THOSE purchases that landed in it (the
+  `everydaySplit` rule); money back in the period for something bought before is its own line ("Money back £45 for something bought
+  there before."); a later refund never empties a past period ("£45 at Argos in October", refunded 9 Nov).
+- **H4, "the day before yesterday"** is read as itself before "the day before" (relative to the last question): cold and after nine kinds
+  of answer, with and without a model.
+- **H5, one figure per kind.** `categoryPlan.ts spentByPlanCategory` (the plan's "how's shopping", the no-plan status, the over alert,
+  plan suggestions) now uses `everydaySplit`: money back for something bought before the week is never taken off a kind; it is said
+  beside it ("£45 came back for shopping bought before then"), as the breakdown's own line. The first-link summary's top kinds follow the
+  same rule. Test: 4 kinds × 4 paths × plan switch off / on without a plan / on with a saved plan, each against the breakdown.
+- **H6, the yes's result first.** While a flow's yes is applied with a rest ("yes and £12 lunch", "yes who pays me"), a message that says
+  what was done and then asks is cut at its question: the result goes now, then the message to forward, then the rest, then the question
+  ("How should people pay you back?") last. A later message's figures include everything done before it.
+- **M1, refunds by merchant.** `refunds.ts matchRefunds` matches the same own name first, then the same first word, then the library key
+  only when it is one brand ("AMZN MKTP UK" → "AMAZON.CO.UK"). Decided: a group key (CLOTHES: H&M, Zara) never matches across brands; a
+  refund from a shop never bought from stays unmatched (neither spending nor income, the existing rule).
+- **M2, a leading yes / no** is dropped only before a plain question (ends in "?", opens with a question word) or a bare period (a
+  correction, "no, this month"); "no money left this week lol" is a statement. With a question open, the router reads the yes / no and the
+  rest apart anyway (`leadThenRest`).
+- **L1.** The review's spent and left add up to the week: when the rounded figures would not, both are said to the penny ("£112.40 of
+  £162 🎉 £49.60 left"); the same for over. The golden `week-priya` now says "£112.16 of £162 🎉 £49.84 left".
+- **L2/L3.** By code: this fortnight (the 14 days to today), this / last tax year (UK, 6 April), since Christmas (or another named day), Q1–Q4
+  (the latest begun; with a year, that one), a year by number, a named day (Halloween, Christmas Eve / Day, Boxing Day, New Year's Eve /
+  Day, Valentine's Day, Bonfire Night), the week before a named day. The week after next: "I can't see spending that hasn't happened yet",
+  with the bills due then (the bills answer reads that week). Times Stash reads no period from (black friday, easter, h1, the summer…) get
+  the honest line. Never this week's status. "tax year" is no longer a tax-advice word. Decided: "next week" and "tomorrow" keep their
+  readings (the room to spend, the afford answer).
+- **L4.** "and before that?" / "and the one before?" step back in the last period's unit; a shop answer can be followed by a period ("and
+  the month before?" → the same shop).
+- **L5/L6.** "no yes" to an open read-back or question asks it again; "no £30" is the no (never "£30 on no"); to a "What is it?"
+  question it is no answer and the question is asked again. Polite noes ("nah leave it", "no thanks") are plain noes.
+
+**Sweeps** (`test/conversationSweepX4.spec.ts`, rules only, all new texts):
+
+| Sweep | Before (`e201f0a9`) | After |
+|---|---|---|
+| 40 shop questions, then the same in private mode | 14 wrong totals; 38 of 40 in plain chat | 0 wrong; 0 in plain chat |
+| 30 yes/no-then-rest texts × 4 open questions (120) | 48 wrong (taken-back yes saved, result after the rest, yes lost) | 0 |
+| 40 period phrasings | 12 confident wrong (11 this week's status or bills, 1 tax year refused as advice) | 0 |
+
+Wrong before, by sweep: shops: Tesco with the £150 Tesco Bank loan (week, month), Boots with Boots Opticians (×4), H&M £15 for £40 (×2),
+Zara £25 for £45 (×2), Argos "Nothing" in October (×2), Amazon with Prime (×2); periods: since xmas, since new year's day, Q1, Q2 2026,
+2024, 2026, the week after next (spend and bills), over christmas, during black friday, h1, the previous tax year. Found by the sweeps
+and fixed: card references splitting one merchant, "tesco bank" by name, Amazon Prime, "yeah go on, …" / "yes thanks and …" / "yes do it"
+losing the yes, "and also £3" logged as "also", "Q2 2026" read as last year. The existing sweeps (X3 loose questions, statements and
+jokes, `understandSweep80`, `askAnswersAttack`) all still pass.
+
+Rules-only eval (`scripts/eval-conversation.ts --no-model`): `e201f0a9` 74/98 (tester 33/44, own 41/54); this branch 74/98 (tester
+33/44, own 41/54). The eval's lines do not cover this round's findings (the sweeps and tests above do); no line changed result. A live
+model run is still owed (no model credit).
+
 ## Results (live model: xAI grok-4.20-0309-non-reasoning, rig env; before the last two fix batches, old checks)
 
 | Eval | Base 6328dd37 | This branch |

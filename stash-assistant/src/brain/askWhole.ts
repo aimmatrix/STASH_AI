@@ -37,7 +37,9 @@ export function wholeAsk(raw: string): string {
 export function dropLead(t: string, raw: string): string {
   const rest = t.replace(LEAD_REPLY, '');
   if (rest === t) return t;
-  return /\?\s*$/.test(String(raw ?? '').trim()) || QUESTION_START.test(rest.replace(GREETING, '')) ? rest : t;
+  // (A bare period after it, "no, this month", is a correction of the last answer: its "no" is a reply word too.)
+  const bare = new RegExp(`^(?:and |what about |how about |i meant |i mean |for |in |on )?(?:${PERIOD})$`).test(rest);
+  return /\?\s*$/.test(String(raw ?? '').trim()) || QUESTION_START.test(rest.replace(GREETING, '')) || bare ? rest : t;
 }
 
 const MONTH = '(?:january|february|march|april|may|june|july|august|september|october|november|december)';
