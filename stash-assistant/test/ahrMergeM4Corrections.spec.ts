@@ -33,7 +33,9 @@ const A: [string, Want][] = [
   ['spent £5 on coffee', { cash: ['500:COFFEE', L12], first: STAYS }], ['£5 coffee', { cash: ['500:COFFEE', L12], first: STAYS }], ['coffee £5', { cash: ['500:COFFEE', L12], first: STAYS }],
   ['the bus was £3', { cash: [L12, '300:BUS'], first: STAYS }], ['it was £5 on coffee', { cash: ['500:COFFEE', L12], first: STAYS }], ["that's £20 on shoes", { first: STAYS }],
   ['the £12 was food', { cash: [L12], first: STAYS }], ['it was food', { cash: [L12], first: STAYS }], ['yes and £3 bus', { cash: [L12, '300:BUS'], first: STAYS }],
-  ['yes but £3 bus', { cash: [L12, '300:BUS'], first: STAYS }], [Q, { cash: [L12], first: STAYS }],
+  // (Merge M7, MR4a finding 7, expectation changed: a yes that is no clear reply, "yes but £3 bus", logs NOTHING at the correction ask;
+  // the ask is put again once with the take-back line.)
+  ['yes but £3 bus', { cash: [L12], first: /^Okay, I haven't done anything yet\./, flow: 'redo' }], [Q, { cash: [L12], first: STAYS }],
   // (Merge M6, MR3a finding 8, expectation changed: a lone "👍" is a yes at the correction question too: the offered £15, once.)
   ['👍', { cash: ['1500:LUNCH'] }], ['undo', { cash: [L12], first: STAYS, flow: 'undo_confirm' }],
   ['no £15', { cash: ['1500:LUNCH'] }], ['yes the lunch', { cash: ['1500:LUNCH'] }], ['make it £0', { cash: [L12], first: /^I haven't changed it/ }], ['it was £0', { cash: [L12], first: /^I haven't changed it/ }],

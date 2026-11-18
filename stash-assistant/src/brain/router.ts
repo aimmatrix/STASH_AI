@@ -2819,6 +2819,19 @@ async function redoAskTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean
   const words = t.replace(/-?£?\s?\d[\d,]*(?:\.\d{1,2})?/g, ' ').split(/\s+/).filter(Boolean);
   const own = spendWords(c, asked);
   const onlyIt = words.every((w) => REDO_ASK_WORDS.has(w) || own.some((tk) => sameWord(tk, w)));
+  // (Merge M7, MR4a finding 7: a leading yes or no that is no clear reply, "yes £40 dinner", "yes but it was £40 on dinner": nothing about
+  // the asked spend changes and NOTHING in the text is logged; the ask is put again once with the take-back line, a second such reply lets
+  // it go in its line. A yes or no followed by a joined sure spend of its own ((c), "yes and £3 bus") is read as before.)
+  // (A leading no keeps the owner's M4 reading: "no, the dinner was £15", "no I meant yesterday" let the ask go and are read as normal.)
+  if (!onlyIt && rd.lead === 'confirm' && rd.kind !== 'plain' && !(rd.kind === 'rest' && clearRest(c, snap)(rd))) {
+    const last = lastBeforeTurn(c)?.text ?? '';
+    if (last.trim().startsWith(askCopy.TAKEN_BACK)) { await say(c, 'reply', flow.left); return true; }
+    state.flow = { ...flow, at: nowIso(c) };
+    c.flowAsked = true;
+    const amount = (rd.kind === 'doubt' || rd.kind === 'rest') && rd.amount;
+    await say(c, 'question', `${askCopy.TAKEN_BACK}${amount ? ` ${AMOUNT_NOT_CHANGED}` : ''}\n\n${copy.whichOneTo({ amount: was, label: itemLabel(c, asked), to: offered })}`);
+    return true;
+  }
   if (!onlyIt) return letGo();
   if (zeroOrLess) { await say(c, 'reply', copy.staysAtNotZero({ amount: was })); return true; }
   const fresh = [...new Set(figures)].filter((p) => p !== was && p > 0);
@@ -5118,6 +5131,15 @@ async function goalAskTurn(c: Ctx, raw: string): Promise<boolean> {
     // (Merge M3: a way out lets the pick go in its one line; a bare yes picks nothing: the pick is asked again.)
     if (pick === null && wayOutWord(raw)) { await say(c, 'reply', goalCancelCopy.goalKept()); return true; }
     if (pick === null && yesNoOf(normaliseText(raw).replace(/[.!?]+$/, '').trim()) === 'confirm' && plainYesWithFiller(raw.replace(/\?/g, ''))) { await askGoal(c, ask.kind, ask.action, goals, ask.amount); return true; }
+    // (Merge M7, MR4a finding 7: a yes or no that is no clear reply, "yes £40 dinner", "yes but it was £40 on dinner", picks nothing and
+    // logs nothing: the pick is asked again once with the take-back line, then let go. A joined sure spend of its own is read below.)
+    const rd = pick === null ? readReply(raw) : null;
+    if (rd && rd.lead !== null && rd.kind !== 'plain' && !(rd.kind === 'rest' && clearRest(c, refresh(c.state, c.now))(rd))) {
+      if ((lastBeforeTurn(c)?.text ?? '').startsWith(askCopy.TAKEN_BACK)) { await say(c, 'reply', goalCancelCopy.goalKept()); return true; }
+      const o = { action: ask.action, ...(ask.amount !== undefined ? { amount: ask.amount } : {}) };
+      await askGoal(c, ask.kind, ask.action, goals, ask.amount, `${askCopy.TAKEN_BACK}\n\n${goalCancelCopy.whichGoal(goals, o)}`);
+      return true;
+    }
     // (Merge M4, MR2b N6, the owner's decision: a spend is no answer: it is logged, nothing goes into any goal, and the pick is asked again last.)
     if (pick === null && !isSplitTalk(raw) && sureSpend(parseRules(raw, { today: toLocalIsoDay(c.now, timeZoneFor(c.state.profile)) }))) {
       const was = c.parked;
