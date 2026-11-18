@@ -5,7 +5,8 @@
 import type { Txn } from '../types';
 import { lookupMerchant } from '../fixtures/merchants';
 
-const BANK_PREFIX = new RegExp(
+/** The bank's own words before a name ("CARD PAYMENT TO", "VIS", "POS"): upper case, at the start of the text. */
+export const BANK_PREFIX = new RegExp(
   '^(?:(?:CARD )?PAYMENT (?:TO|FROM)|FASTER PAYMENTS? RECEIVED(?: FROM)?|FASTER PAYMENTS?(?: (?:TO|FROM))?|STANDING ORDER(?: (?:TO|FROM))?|' +
   'DIRECT DEBIT(?: (?:TO|FROM))?|BANK TRANSFER(?: (?:TO|FROM))?|TRANSFER (?:TO|FROM)|BACS(?: CREDIT)?|' +
   'BGC|FPI|FPO|FP|STO|DD|CRV|POS|VIS|CD)\\s+',
