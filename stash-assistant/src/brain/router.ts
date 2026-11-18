@@ -359,6 +359,9 @@ export async function handleInbound(
       else if (state.undoQuiet && !(c.readOnly && !c.sent.some((m) => DID_SOMETHING.test(m.text)))) delete state.undoQuiet;
       // Fix round 2 (N1): a flow left exactly as it was while this turn asked something else is never kept under that newer question.
       if (!c.removed) letGoUnderNewer(c);
+      // Fix round 2 (N1): a "did you mean" menu or yes/no let go by a text that was no answer to it, while the reply asked something new (a
+      // model's reply ending in a question): a bare number or yes next gets the one line that it closed, when nothing else takes it.
+      if (!c.removed) menuDroppedUnderNewer(c, String(i.text ?? ''));
       // Hardening round 4 (item 1): whose question this turn's last asking message was.
       if (!c.removed && c.askBy) state.lastAsk = { by: c.askBy.flow ?? (state.flow && state.flow !== c.flowAtStart ? flowKey(state.flow) : askOwner(state, c.askBy.text)), mark: turnMark(state), asked: state.questions.filter((q) => q.status === 'asked').map((q) => q.id) };
       if (!c.removed && c.askBy && state.lastAsk) tagAskingMessage(state, c.sent, c.askBy.text, state.lastAsk.by); // transport (D2)
@@ -1006,6 +1009,15 @@ function letGoUnderNewer(c: Ctx): void {
   state.menuClosed = { at: nowIso(c), out: turnMark(state).outbox, menu: flow.type === 'clarify' && !flow.confirm };
 }
 
+/** Fix round 2 (N1): see the call at the end of handleInbound. */
+function menuDroppedUnderNewer(c: Ctx, raw: string): void {
+  const { state } = c;
+  const was = c.flowAtStart;
+  if (!was || state.flow || state.menuClosed || was.type === 'goal' || was.type === 'send_money' || was.type === 'payee' || bareAnswer(raw)) return;
+  if (!c.sent.some((m) => m.kind === 'question' || asksSomething(m.text))) return;
+  state.menuClosed = { at: nowIso(c), out: turnMark(state).outbox, menu: was.type === 'clarify' && !was.confirm };
+}
+
 /**
  * Fix round 2 (N3): Stash has sent something since the open flow last asked its question, before this turn (a reminder, a nudge, an
  * urgent note, a reply to another text). Known exactly from state.flowAsk; for a flow asked outside a turn (the scheduler's leftover
@@ -1173,6 +1185,8 @@ async function route(c: Ctx, raw: string): Promise<void> {
         if (goalItem) return routeParked(c, raw, goalItem);
       }
       state.flow = undefined;
+      // (If the newer question does not take it either, the one line says the older menu or question closed: answerOrStray.)
+      state.menuClosed = { at: nowIso(c), out: c.outAtStart ?? turnMark(state).outbox, menu: flow.type === 'clarify' && !flow.confirm };
     } else {
       const again = heldQuestionText(state, flow);
       if (again) {
@@ -2805,17 +2819,21 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
 /** A number, yes, no or free text with a question waiting. With nothing waiting it is just acknowledged. */
 async function answerOrStray(c: Ctx, intent: Intent, raw?: string): Promise<void> {
   // Fix round 2 (N1): a bare number or yes to a menu or question let go when Stash asked something newer over it: one line, nothing done.
+  // (Only when no set-up question is open to take it: that one is the last thing asked, see below.)
   const closed = c.state.menuClosed;
-  if (closed && (intent.type === 'confirm' || (intent.type === 'answer' && !!intent.optionKey)) && closed.out <= (c.outAtStart ?? 0)) {
+  const closedLine = () => {
+    if (!closed || !(intent.type === 'confirm' || (intent.type === 'answer' && !!intent.optionKey)) || closed.out > (c.outAtStart ?? 0)) return undefined;
     delete c.state.menuClosed;
-    return say(c, 'reply', closed.menu ? interruptCopy.MENU_CLOSED : interruptCopy.QUESTION_CLOSED);
-  }
+    return closed.menu ? interruptCopy.MENU_CLOSED : interruptCopy.QUESTION_CLOSED;
+  };
+  if (c.parked) { const line = closedLine(); if (line) return say(c, 'reply', line); }
   // Hardening round 3: a text handled as itself while a set-up question waits never answers it. (Polish run, live rig: a yes after a
   // closed ask still says that question closed.)
   if (c.parked) {
     if (intent.type === 'confirm' && closedAskRecently(c.state, c.now)) return say(c, 'reply', interruptCopy.QUESTION_CLOSED);
     // (A bare yes or number set aside by a set-up question that takes no yes, asked long ago: that question timed out, as before.)
-    if (intent.type !== 'decline' && staleQuestion(c.state) && !openQuestion(c.state, c.now)) return say(c, 'reply', interruptCopy.TIMED_OUT);
+    // (Fix round 2: never "timed out" for a question Stash asked just now, a model's reply ending in a question: it did not time out.)
+    if (intent.type !== 'decline' && staleQuestion(c.state) && !askedJustNow(c.state, c.now) && !openQuestion(c.state, c.now)) return say(c, 'reply', interruptCopy.TIMED_OUT);
     return say(c, 'reply', afford.noted());
   }
   // "1", "yes" and "no" need the question to be open and recent; a sentence in the person's own words is taken for up to a day.
@@ -2828,11 +2846,12 @@ async function answerOrStray(c: Ctx, intent: Intent, raw?: string): Promise<void
       if (await openTurn(c, raw, snap)) return;
       return notUnderstood(c, raw, snap);
     }
+    { const line = closedLine(); if (line) return say(c, 'reply', line); }
     if (intent.type === 'decline') return say(c, 'reply', afford.noted());
     // Polish run (rig B row 37): Stash asked something in the last OPEN_QUESTION_MS that has closed since (another message took its
     // place): one line says so. Hardening C7 (UX-1): a question asked longer ago has timed out: nothing was saved, and it says so.
     if (closedAskRecently(c.state, c.now)) return say(c, 'reply', interruptCopy.QUESTION_CLOSED);
-    return say(c, 'reply', staleQuestion(c.state) ? interruptCopy.TIMED_OUT : afford.noted());
+    return say(c, 'reply', staleQuestion(c.state) && !askedJustNow(c.state, c.now) ? interruptCopy.TIMED_OUT : afford.noted());
   }
   if (intent.type === 'answer') {
     const skip = !intent.optionKey && intent.freeText !== undefined && /^skip$/i.test(intent.freeText.trim());
