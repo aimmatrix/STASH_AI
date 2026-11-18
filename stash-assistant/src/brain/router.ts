@@ -730,6 +730,17 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
       await sayLocked(c, 'question', 'question', copy.question(q, 0, 0));
     }
   }
+  // Merge M7 (T4, MR4a finding 10): a set-up question asked BEFORE a yes / no item (the undo question, a split's read-back…) and gone quiet
+  // under it (no longer open to a bare reply) comes back once that item is done or let go: asked again last, never left asked and unseen.
+  // Not when this turn asked or opened something else (that is the last question now).
+  if (c.flowAtStart && yesNoOpen(c.flowAtStart) && !state.flow && !state.goalAsk && !(knowledgeOn() && forgetAllWaiting(state)) && c.sent.length > 0
+    && !c.sent.some((m) => m.kind === 'question' || asksSomething(m.text))) {
+    const older = state.questions.find((q) => q.status === 'asked' && q.kind !== 'basket' && q.askedAt !== undefined && q.askedAt < (c.flowAtStart?.at ?? ''));
+    if (older && !openQuestion(state, c.now)) {
+      older.askedAt = nowIso(c);
+      await sayLocked(c, 'question', 'question', copy.question(older, 0, 0));
+    }
+  }
   if (state.onboarding?.step === 'goal_flow' && !state.flow) await continueAfterGoal(deps, state, c.now, sayIt);
 }
 
@@ -3006,7 +3017,10 @@ async function flowReply(c: Ctx, reply: 'yes' | 'no', snap: Snapshot): Promise<v
 async function takeBackTurn(c: Ctx, raw: string, pending: Question | undefined, snap: Snapshot): Promise<boolean> {
   const { state } = c;
   const flowYesNo = yesNoOpen(state.flow);
-  const qYesNo = !state.flow && !!pending && YES_NO_KINDS.has(pending.kind) && pending.kind !== 'split_paid';
+  // (Merge M7, T4 / MR4a finding 6: only the LAST question asked takes a not-clear reply. A set-up question under the forget-everything ask,
+  // or under anything Stash asked since, never does: the forget ask reads it ("I haven't forgotten anything"), the older one waits.)
+  const qYesNo = !state.flow && !!pending && YES_NO_KINDS.has(pending.kind) && pending.kind !== 'split_paid'
+    && !(knowledgeOn() && forgetAllWaiting(state)) && setupIsLast(c, pending, raw);
   // Merge M2 (XR4-6): "no it was £40" at a read-back: the no lets the flow go (nothing saved) and one line says how to use the new amount.
   // To a set-up question: no answer (the amount is not what it asked); nothing applied, the question asked again.
   // (Merge M3, MR1a finding 4: at the bank-duplicate question, "no make it £15" changes nothing and the question is asked again, below.)
