@@ -36,6 +36,7 @@
 //
 // CONTRACT (brain/findTurn.ts and the router import these two; their signatures are fixed):
 import type { OutboundKind, UserState } from '../types';
+import { yesNoWords } from './replyRead';
 import { featureOn, homeCountryOn } from '../features';
 import {
   HOME_MARKETS, bankCountryOf, countryNamed, hasSeveralZones, homeCountryKnown, homeMarket, marketCurrency, zoneAtTime, zoneCity, zoneNamed, zoneWord,
@@ -120,7 +121,7 @@ export async function homeTurn(state: UserState, raw: string, ctx: HomeCtx): Pro
 
   const waiting = homeWaiting(state, ctx.now);
   if (waiting) {
-    if (await answer(state, text, waiting, ctx, env)) return true;
+    if (await answer(state, text, waiting, ctx, env, raw)) return true;
     // Anything else: the question lapses (never asked again: the ledger entry stays) and the text is routed as usual below.
     recordAsk(state, HOME_ASK_KEY, 'ignored', ctx.now);
   }
@@ -164,14 +165,18 @@ const NO_RE = /^(?:no|n|nope|nah|no it's not|no its not|no it isn't|no it isnt|n
 /** What may come before a country in an ANSWER to the question ("I'm in Canada", "in Canada", "it's Canada"). */
 const ANSWER_LEAD = /^(?:i live in|i'm living in|im living in|i am living in|i'm in|im in|i am in|i'm based in|im based in|i am based in|based in|i've moved to|ive moved to|i have moved to|i moved to|it's|its|it is|in)\s+/;
 
-async function answer(state: UserState, text: string, waiting: 'ask' | 'which', ctx: HomeCtx, env: Env): Promise<boolean> {
-  if (waiting === 'ask' && YES_RE.test(text)) {
+async function answer(state: UserState, text: string, waiting: 'ask' | 'which', ctx: HomeCtx, env: Env, raw: string): Promise<boolean> {
+  // (Merge M6, MR3a finding 10: the yes / no is read by the one reader, replyRead.ts yesNoWords, on the raw text: "yes 👎", "yes..", "yes?"
+  // save nothing; the question lapses and the text is routed as usual.)
+  const yn = yesNoWords(raw, text, YES_RE, NO_RE);
+  if (yn === 'doubt') return false;
+  if (waiting === 'ask' && yn === 'yes') {
     const m = homeMarket(bankCountryOf(state));
     if (!m) return false;
     await saved(state, m, 'yes', ctx, env);
     return true;
   }
-  if (NO_RE.test(text)) {
+  if (yn === 'no') {
     if (waiting === 'which') return false; // a second "no": nothing more to ask, it lapses
     await ctx.say('question', copy.HOME_WHICH); // the ledger entry stays open: still waiting
     return true;

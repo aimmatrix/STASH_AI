@@ -28,6 +28,7 @@
 // money-in rules. An answer is kept on its question, for that one credit: never a rule about the payer ("credits from J OKAFOR are
 // repayments" would be too broad: the unsafe direction).
 import type { CurrencyCode, Deps, IsoTime, Question, SplitBill, SplitPerson, Txn, TxnType, UserState } from '../types';
+import { doubtMarks } from './replyRead';
 import { QUESTION_OPTION_KEYS } from '../types';
 import { addDays, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
@@ -521,6 +522,10 @@ export function readSplitPaidReply(state: UserState, q: Question, raw: string, o
   if (!a || !hit || !owing(hit.split, hit.person)) return null;
   const t = raw.toLowerCase().replace(/[’‘`]/g, "'").replace(/\s+/g, ' ').trim().replace(/[.!?]+$/, '');
   if (!t || /^[12]\s*[.)]?$/.test(t)) return null; // an option number: the usual answer path
+  // (Merge M6, MR3a finding 10: a question or a doubt is never a payment. "did he pay?", "has he paid?", "yes he paid 🤔", "paid.." are not
+  // read here, judged on the raw text by the one reader (replyRead.ts doubtMarks); the usual answer path, which reads a yes or no only by
+  // replyRead.ts readReply, takes them: nothing is recorded.)
+  if (doubtMarks(raw) || /^(?:did|has|have|is|was|does|do)\b/.test(t)) return null;
   if (hasUnclearMoney(raw)) return o.howMuchAsked ? { kind: 'let_go' } : null;
   const { amounts, rest } = amountsIn(t);
   const name = hit.person.name.toLowerCase();

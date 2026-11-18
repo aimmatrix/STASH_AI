@@ -456,6 +456,16 @@ describe('rework round 1: only a plain yes closes the whole share; a part is rec
       expect(w.person(JAY).paidMinor ?? 0).toBe(0);
     });
 
+  // Merge M6 (MR3a finding 10): a question or a doubtful yes is never "paid" (judged on the raw text by the one reader, replyRead.ts).
+  it.each(['did he pay?', 'has he paid?', 'did he pay', 'has jay paid', 'yes he paid 🤔', 'he paid..', 'yes 👎', 'yes?'])(
+    'Merge M6: "%s" never marks the share paid', async (reply) => {
+      const w = await nudged();
+      expect(readSplitPaidReply(w.s(), w.waiting()[0], reply, { howMuchAsked: false }), reply).toBeNull();
+      await w.say(reply);
+      expect(w.person(JAY).status).toBe('open');
+      expect(w.person(JAY).paidMinor ?? 0).toBe(0);
+    });
+
   it.each([['no, only 10', 1000], ['no, just 10', 1000], ['no, 10 not 20', 1000], ['no he only paid 5', 500]])(
     'round 2: a negative that plainly corrects the amount "%s" records that part', async (reply, paid) => {
       const w = await nudged();

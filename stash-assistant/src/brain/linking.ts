@@ -9,6 +9,7 @@
 // they can reply, each at most two short sentences (test/onboardingTrim.spec.ts holds the measure).
 // Every figure comes from the engine; copy/linking.ts holds the words.
 import type { BankSync, Channel, CountryCode, Deps, IsoDay, Obligation, OutboundKind, Pence, Profile, SendOptions, Txn, UserState } from '../types';
+import { yesNoWords } from './replyRead';
 import * as copy from '../copy/messages';
 import * as lc from '../copy/linking';
 import { longDay } from '../copy/billing';
@@ -345,10 +346,12 @@ export async function linkingReply(deps: Deps, state: UserState, raw: string, no
       return true;
     }
     case 'reminders': {
-      if (YES.test(norm)) {
+      // (Merge M6, MR3a finding 10: read by the one reader on the raw text, replyRead.ts yesNoWords: "yes 👎", "yes.." are asked again.)
+      const yn = yesNoWords(raw, norm.replace(/[.!]+$/, ''), YES, NO);
+      if (yn === 'yes') {
         state.flags.subReminders = true;
         await h.say('reply', lc.remindersOn());
-      } else if (NO.test(norm) || REMIND_LATER.test(norm.replace(/[.!]+$/, ''))) {
+      } else if (yn === 'no' || (yn === null && REMIND_LATER.test(norm.replace(/[.!]+$/, '')))) {
         state.flags.subReminders = false;
         await h.say('reply', lc.remindersOff());
       } else {

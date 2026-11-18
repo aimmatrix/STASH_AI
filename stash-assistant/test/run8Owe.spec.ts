@@ -449,6 +449,18 @@ describe('a bank payment out to Jay: asks, never done without a yes, counted onc
     clean(w.sent);
   });
 
+  // Merge M6 (MR3a findings 4, 10): the owe asks read a yes or no by the one reader (replyRead.ts): a doubtful yes is never "done".
+  it('"Mark it done?" × "yes 👎", "yes..", "yes?", "yes can you wait": still open; then "yes" ticks it off once', async () => {
+    for (const doubt of ['yes 👎', 'yes..', 'yes?', 'yes can you wait']) {
+      const w = await owing();
+      await w.land(payOut('p1', 'JAY OKAFOR'));
+      await w.say(doubt);
+      expect(w.s().owes![0].status, doubt).toBe('open');
+      expect(await w.reply('yes'), doubt).toBe("Ticked off: you've paid Jay £20 for dinner.");
+      expect(w.s().owes![0].status, doubt).toBe('paid');
+    }
+  });
+
   it('a no leaves it open and never asks about that payment again', async () => {
     const w = await owing();
     await w.land(payOut('p1', 'J OKAFOR'));
