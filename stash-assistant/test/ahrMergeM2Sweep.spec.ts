@@ -60,6 +60,8 @@ const OPENERS: [string, Cls, () => Promise<Opened>][] = [
   ['bank-duplicate question', 'A', () => viaPerson(['spent £12 on lunch'], 'from your bank?', (b, a) => manual(a, 1200) < manual(b, 1200) && manual(a, 1500) === manual(b, 1500), (a) => a.flow?.type === 'same_payment', (st, w) => {
     st.txns.push({ id: 'tl_pret', date: toLocalIsoDay(w.clock.now(), timeZoneFor(st.profile)), amount: -1200, description: 'PRET A MANGER', counterparty: 'Pret A Manger', type: 'card', category: 'Food', account: 'acc_chase_cur' });
   })],
+  // (Asked after a split is saved, "How should people pay you back?": details or a link are its answer; none of these texts saves any.)
+  ['payee details question', 'B', () => viaPerson(['split £48 dinner with jay', 'yes'], 'How should people pay you back', (b, a) => !b.payee && !!a.payee, () => false)],
   ['send-money read-back', 'S', async () => {
     const w = await world();
     await w.say('send £20 to Jay for dinner');
