@@ -233,3 +233,27 @@ describe('XR4-9: one figure for what is left in the weekly review', () => {
     expect(checked).toBeGreaterThan(0);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('XR4-10: a named day this year, today or within 14 days, is never last year\'s', () => {
+  const on = async (day: string, q: string) => { const w = await person(); w.clock.set(`${day}T12:00:00.000Z`); return (await w.asks(q)).join('\n'); };
+  it('20 Dec: "the week before christmas" is this year\'s, so far', async () => {
+    const out = await on('2026-12-20', 'how much did i spend the week before christmas');
+    expect(out).toMatch(/the week before Christmas so far \(18 Dec to 20 Dec\)/);
+    expect(out).not.toMatch(/2025/);
+  });
+  it.each(['2026-12-12', '2026-12-17'])('%s: "the week before christmas" has not begun: the honest line, never last year\'s', async (day) => {
+    const out = await on(day, 'how much did i spend the week before christmas');
+    expect(out).toMatch(/^I can't work that one out/);
+    expect(out).not.toMatch(/2025|£\d/);
+  });
+  it.each(['2026-12-12', '2026-12-20', '2026-12-24'])('%s: "on christmas" is still to come: the honest line', async (day) => {
+    const out = await on(day, 'how much did i spend on christmas');
+    expect(out).toMatch(/^I can't work that one out/);
+    expect(out).not.toMatch(/2025/);
+  });
+  it('25 Dec: "on christmas" is today; 5 Dec (20 days off): last year\'s, with its year said', async () => {
+    expect(await on('2026-12-25', 'how much did i spend on christmas')).toMatch(/on Christmas \(Fri 25 Dec\)/);
+    expect(await on('2026-12-05', 'how much did i spend on christmas')).toMatch(/on Christmas \(Thu 25 Dec 2025\)/);
+  });
+});

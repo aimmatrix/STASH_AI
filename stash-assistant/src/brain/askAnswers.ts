@@ -192,13 +192,25 @@ export function periodRange(p: Period, snap: Snapshot): { from: IsoDay; to: IsoD
     const from = latest(k.m, k.d);
     return { from, to: today, words: `since ${k.name} (${formatDayMonth(from)}${from.slice(0, 4) !== today.slice(0, 4) ? ` ${from.slice(0, 4)}` : ''})`, key: 'since' };
   }
+  // Merge M2 (XR4-10): a named day this year that is still to come within 14 days ("on christmas" on 20 Dec) is this year's, never last
+  // year's said with its year: still to come, so nothing to see (null: the honest line).
+  const soon = (m: number, d: number): IsoDay | null => { const t = ymd(thisYear, m, d); return t > today && t <= addDays(today, 14) ? t : null; };
   if ('day' in p) {
     const k = DAY_NAMES[p.day];
+    if (soon(k.m, k.d)) return null;
     const d = latest(k.m, k.d);
     return { from: d, to: d, words: `on ${k.name} (${formatDayShort(d)}${d.slice(0, 4) !== today.slice(0, 4) ? ` ${d.slice(0, 4)}` : ''})`, key: 'day' };
   }
   if ('weekBefore' in p) {
     const k = DAY_NAMES[p.weekBefore];
+    // (Merge M2, XR4-10: the week before a day this year still to come within 14 days: the part already past, "so far"; none of it past
+    // yet: the honest line.)
+    const coming = soon(k.m, k.d);
+    if (coming) {
+      const from = addDays(coming, -7);
+      if (from > today) return null;
+      return { from, to: today, words: `the week before ${k.name} so far (${formatDayMonth(from)} to ${formatDayMonth(today)})`, key: 'week_before_day' };
+    }
     const d = latest(k.m, k.d);
     const from = addDays(d, -7);
     return { from, to: addDays(d, -1), words: `the week before ${k.name} (${formatDayMonth(from)} to ${formatDayMonth(addDays(d, -1))}${d.slice(0, 4) !== today.slice(0, 4) ? ` ${d.slice(0, 4)}` : ''})`, key: 'week_before_day' };
