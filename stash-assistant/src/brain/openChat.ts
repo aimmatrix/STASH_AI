@@ -18,9 +18,10 @@ import { balancesOf } from '../bank/balances';
 import { bankLabel, banksOf } from '../bank/banks';
 import { saysOwnMove } from '../bank/own';
 import { formatExact, formatMoney } from '../money';
+import { moneyLeft } from '../copy/format';
 import { addDays, diffDays, formatDayShort } from '../clock';
 import { obligationTxnIds } from '../engine/analyse';
-import { isRefundCredit, spendEffect } from '../engine/filters';
+import { everydaySplit, isRefundCredit } from '../engine/filters';
 import { isPersonToPerson, looksLikePerson, merchantName } from '../engine/normalise';
 import { dayWords } from './context';
 import { capByBalance } from '../engine/balanceCap';
@@ -192,39 +193,27 @@ export function spendingBetween(state: UserState, snap: Snapshot, from: IsoDay, 
   const a = snap.analysis;
   const billIds = obligationTxnIds(a);
   const all = a.txns.length > 0 ? a.txns : state.txns;
-  const byId = new Map(all.map((t) => [t.id, t]));
   const inRange = all.filter((t) => t.date >= from && t.date <= to);
   const byCat = new Map<Category, number>();
-  const everydayByCat = new Map<Category, number>();
-  const backByCat = new Map<Category, number>();
   const bought: Txn[] = [];
   let bills = 0;
-  let back = 0;
   const add = (m: Map<Category, number>, c: Category, v: number) => m.set(c, (m.get(c) ?? 0) + v);
   for (const t of inRange) {
-    if (billIds.has(t.id)) {
-      if (t.amount >= 0 || t.type === 'transfer_own' || t.category === 'Savings') continue;
-      const cat: Category = t.category === 'Housing' ? 'Housing' : t.category ?? 'Bills';
-      add(byCat, cat, -t.amount);
-      bills -= t.amount;
-      bought.push(t);
-      continue;
-    }
-    const effect = spendEffect(t, billIds);
-    if (effect === 0) continue;
-    if (effect > 0) { add(everydayByCat, t.category ?? 'Other', effect); bought.push(t); continue; }
-    // Review fix 2 (finding 2): a refund of a purchase made in the range takes it off that purchase's kind (the purchase is netted, as
-    // before); money back for something bought BEFORE the range is its own line ("Money back"), so every kind and the total add up.
-    const of = t.refundOf ? byId.get(t.refundOf) : undefined;
-    const cat: Category = of?.category ?? t.category ?? 'Other';
-    if (of && of.date >= from && of.date <= to) add(everydayByCat, cat, effect);
-    else { back -= effect; add(backByCat, cat, -effect); }
+    if (!billIds.has(t.id)) continue;
+    if (t.amount >= 0 || t.type === 'transfer_own' || t.category === 'Savings') continue;
+    const cat: Category = t.category === 'Housing' ? 'Housing' : t.category ?? 'Bills';
+    add(byCat, cat, -t.amount);
+    bills -= t.amount;
+    bought.push(t);
   }
-  // (A refund bigger than what is left of its kind in the range: the part beyond it is money back too, never a kind below nothing.)
-  for (const [c, v] of everydayByCat) {
-    if (v < 0) { back -= v; add(backByCat, c, -v); }
-    if (v <= 0) everydayByCat.delete(c);
-  }
+  // Review fix 2 (finding 2), fix 3 (finding 2): the one split of everyday spending by kind (engine/filters.ts everydaySplit), the same
+  // the weekly review uses: a refund of a purchase made in the range is netted into its kind; money back for something bought BEFORE
+  // the range is its own line ("Money back"), so every kind and the total add up.
+  const split = everydaySplit(all, billIds, from, to);
+  const everydayByCat = split.byCat;
+  const backByCat = split.backByCat;
+  const back = split.back;
+  bought.push(...split.bought);
   for (const [c, v] of everydayByCat) add(byCat, c, v);
   const gross = [...everydayByCat.values()].reduce((s, v) => s + v, 0);
   const everyday = Math.max(0, gross - back);
@@ -323,6 +312,11 @@ export function moneyFacts(state: UserState, snap: Snapshot, o: { ask?: string }
     const abs = Math.abs(Math.round(p));
     figures.add(`${formatMoney(abs)} ${word}`); figures.add(`${formatExact(abs)} ${word}`);
     return formatMoney(abs);
+  };
+  const figLeft = (p: Pence): string => {
+    const abs = Math.abs(Math.round(p));
+    figures.add(`${moneyLeft(abs)} left`); figures.add(`${formatExact(abs)} left`);
+    return moneyLeft(abs);
   };
   const day = (d: IsoDay | undefined): string | null => {
     if (!d) return null;
@@ -517,7 +511,8 @@ export function moneyFacts(state: UserState, snap: Snapshot, o: { ask?: string }
   const dd = cap?.day ?? { spentToday: 0, allowanceToday: 0, spentBeforeToday: 0, remainingWeek: 0, daysLeftIncludingToday: 0 };
   // (Only what CONTEXT's today block does not already hold: it has spentToday, todaysAmount, leftThisWeek and the days left.)
   const todayAndWeek = !snap.day ? null : {
-    ...(leftLocked ? { leftIsPrivate: LEFT_LOCKED_NOTE } : { leftToday: fig(Math.max(0, dd.allowanceToday - dd.spentToday), 'left') }),
+    // (Review fix 3, finding 1: what is left rounded DOWN, as the fixed replies say it; only that form and the exact one are allowed.)
+    ...(leftLocked ? { leftIsPrivate: LEFT_LOCKED_NOTE } : { leftToday: figLeft(Math.max(0, dd.allowanceToday - dd.spentToday)) }),
     ...(cap?.cap !== undefined && !leftLocked ? { cappedByBankBalance: true } : {}),
     ...(dd.spentToday > dd.allowanceToday ? { overToday: fig(dd.spentToday - dd.allowanceToday, 'over') } : {}),
     spentThisWeek: fig(dd.spentBeforeToday + dd.spentToday, 'spent'),

@@ -73,19 +73,43 @@ const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 
 const TYPICAL = / (?:a|per|each|every) (?:month|week) | monthly | weekly | usually | usual | normally | typically | typical | on average | average | avg /;
 const WEEK_AMOUNT = / weekly (?:budget|amount|allowance|limit) /g;
 
-/** A period as askRead reads it: a key, a month by name (1..12) or, review fix 2 (finding 8), "the last N days" (2 to 90). */
-export type Period = { key: PeriodKey } | { month: number } | { lastDays: number };
+/**
+ * A period as askRead reads it: a key, a month by name (1..12, with its year when one is typed: "December 2025"), "the last N days"
+ * (2 to 90), and (review fix 3, finding 4) "N weeks / days / months ago", "this year" / "last year", a weekend, and "the week / month /
+ * day before" (relative to the period of the last question: askAnswers.ts resolves it).
+ */
+export type Period = { key: PeriodKey } | { month: number; year?: number } | { lastDays: number } | { weeksAgo: number } | { daysAgo: number }
+  | { monthsAgo: number } | { year: 'this' | 'last' } | { weekend: 'last' | 'this' } | { before: 'week' | 'month' | 'day' };
+
+const COUNT_WORDS: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, couple: 2, 'a couple of': 2, 'a few': 3 };
+const COUNT = '(\\d{1,2}|a couple of|a few|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)';
+const countOf = (w: string): number => (/^\d+$/.test(w) ? Number(w) : COUNT_WORDS[w] ?? NaN);
 
 /** The period a text names, first found; a month by name as { month: 1..12 }. Null when none. */
 export function periodOf(raw: string): Period | null {
   // (Review fix 2: "the past fortnight" is the last 14 days.)
   const t = ` ${tidyAsk(raw)} `.replace(/ (?:7|seven) days /g, ' 7 days ').replace(/ (?:30|thirty) days /g, ' 30 days ').replace(/ (?:past|last) fortnight /g, ' last 14 days ');
   if (/ (?:same days|same time|this point|so far) last month /.test(t)) return { key: 'same_days_last_month' };
+  // Review fix 3 (finding 4): "2 weeks ago", "a month ago", "three days ago"; "a fortnight ago" is two weeks.
+  { const n = new RegExp(` ${COUNT} (week|day|month)s? ago `).exec(t.replace(/ a fortnight ago /g, ' 2 weeks ago '));
+    if (n) { const k = countOf(n[1]); if (k >= 1 && k <= 24) return n[2] === 'week' ? { weeksAgo: k } : n[2] === 'day' ? (k === 1 ? { key: 'yesterday' } : { daysAgo: k }) : { monthsAgo: k }; } }
   { const n = / (?:past|last) (\d{1,2}) days /.exec(t); if (n && n[1] !== '7' && n[1] !== '30' && Number(n[1]) >= 2 && Number(n[1]) <= 90) return { lastDays: Number(n[1]) }; }
   if (/ (?:before|till|until|til|up to) (?:then|payday|pay day|i get paid|i'm paid|my pay|my salary|salary|pay) /.test(t)) return { key: 'before_pay' };
+  // ("and the week before?": the week before the one last asked about.)
+  { const b = / the (week|month|day) before(?: that)? /.exec(t); if (b && !/ the (?:week|month|day) before (?:last|then|payday|pay) /.test(t)) return { before: b[1] as 'week' | 'month' | 'day' }; }
+  if (/ the week before last /.test(t)) return { weeksAgo: 2 };
+  if (/ the month before last /.test(t)) return { monthsAgo: 2 };
+  if (/ the day before yesterday /.test(t)) return { daysAgo: 2 };
   // ("in the past week", "the last 7 days": the seven days to today, said as such; never the Monday-to-Sunday week before this one.)
   if (/ (?:past|last) 7 days | past week /.test(t)) return { key: 'last_7_days' };
   if (/ (?:past|last) 30 days | past month /.test(t)) return { key: 'last_30_days' };
+  // ("this year", "so far this year", "last year": a calendar year.)
+  if (/ (?:this|the) year | so far this year | year to date /.test(t) && !/ (?:a|per|each|every) year /.test(t)) return { year: 'this' };
+  if (/ (?:last|previous) year /.test(t)) return { year: 'last' };
+  // ("over the weekend", "last weekend", "this weekend", "at the weekend": Saturday and Sunday.)
+  if (/ (?:last|previous) weekend /.test(t)) return { weekend: 'last' };
+  if (/ this weekend /.test(t)) return { weekend: 'this' };
+  if (/ (?:over|at|on|during|for) the weekend | the weekend /.test(t)) return { weekend: 'last' };
   if (TYPICAL.test(t.replace(WEEK_AMOUNT, ' '))) return { key: 'typical' };
   if (/ (?:last|previous) month /.test(t)) return { key: 'last_month' };
   if (/ (?:this|the) month | (?:so far )?this month /.test(t) && !/ last month /.test(t)) return { key: 'this_month' };
@@ -93,7 +117,10 @@ export function periodOf(raw: string): Period | null {
   if (/ (?:this|the) week | weekly (?:budget|amount|allowance|limit) /.test(t)) return { key: 'this_week' };
   if (/ yesterday | yday /.test(t)) return { key: 'yesterday' };
   if (/ today | so far today | tonight /.test(t)) return { key: 'today' };
-  for (let i = 0; i < MONTHS.length; i++) if (new RegExp(` (?:in |for |during )?${MONTHS[i]} `).test(t) && !(MONTHS[i] === 'may' && !/ (?:in|for|during) may /.test(t))) return { month: i + 1 };
+  for (let i = 0; i < MONTHS.length; i++) {
+    const m = new RegExp(` (?:in |for |during )?${MONTHS[i]}(?: (20\\d{2}))? `).exec(t);
+    if (m && !(MONTHS[i] === 'may' && !/ (?:in|for|during) may /.test(t))) return m[1] ? { month: i + 1, year: Number(m[1]) } : { month: i + 1 };
+  }
   return null;
 }
 
@@ -102,8 +129,9 @@ export function kindsOf(raw: string): { word: string; category: string }[] {
   let t = ` ${tidyAsk(raw)} `;
   const out: { word: string; category: string }[] = [];
   // ("eating out", "food shopping" before "food" and "shopping": longest words first, each found one blanked out.)
+  // (Review fix 3, finding 3: never a shop or brand: "uber" is the shop's own payments, not all transport.)
   const words: [string, string][] = ([...CATEGORY_WORDS.filter(([w]) => !['other', 'fun', 'meals', 'subs', 'everything else', 'other stuff', 'other spending'].includes(w)).map(([w, c]) => [w, c] as [string, string]),
-    ['bills', 'Bills'], ['rent', 'Housing'], ['housing', 'Housing'], ['coffee', 'Food'], ['coffees', 'Food'], ['takeout', 'Food'], ['uber', 'Transport']] as [string, string][])
+    ['bills', 'Bills'], ['rent', 'Housing'], ['housing', 'Housing'], ['coffee', 'Food'], ['coffees', 'Food'], ['takeout', 'Food']] as [string, string][])
     .sort((a, b) => b[0].length - a[0].length);
   for (const [w, c] of words) {
     const re = new RegExp(` ${w.replace(/ /g, ' ')} `);

@@ -9,6 +9,7 @@ import { weeksUntil } from '../engine/goals';
 import { addDays, diffDays, formatDayShort, localParts, toLocalIsoDay, weekStartOf } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { currentCurrency, floorToPound, formatExact, formatMoney, withCurrency } from '../money';
+import { moneyLeft } from '../copy/format';
 import { activeMemories, NOTE_LINE_PREFIX, noteScreen, type MemoryItem } from './memory';
 import { noteScreens } from './memoryTurn';
 import { aboutNotesOrRecap, screenedTurn } from './threadTalk';
@@ -108,10 +109,16 @@ export function allowedNumbers(snap: Snapshot, goals: Goal[], extra: string[] = 
   for (const n of plan.notCounted) add(n.amount);
   for (const b of plan.billsThisWeek) add(b.amount);
 
-  for (const p of [day.spentBeforeToday, day.spentToday, day.allowanceToday, day.remainingWeek, day.spentBeforeToday + day.spentToday]) add(p);
+  // Review fix 3 (finding 1): what is left (the week, today) is said rounded DOWN everywhere (moneyLeft, MON-10): only that form and the
+  // exact one are allowed for it, never the round-half-up form ("£205 left" where the fixed replies say "£204 left").
+  const left = new Set<Pence>();
+  const addLeft = (p: Pence) => { if (Number.isFinite(p)) left.add(Math.abs(Math.round(p))); };
+  for (const p of [day.spentBeforeToday, day.spentToday, day.allowanceToday, day.spentBeforeToday + day.spentToday]) add(p);
+  if (day.remainingWeek >= 0) addLeft(day.remainingWeek); else add(day.remainingWeek);
   if (day.spentToday > day.allowanceToday) add(day.spentToday - day.allowanceToday);
   // What is left of today's amount once something has been spent (the templates' "£12 left for today").
-  if (day.spentToday > 0 && day.spentToday <= day.allowanceToday) add(day.allowanceToday - day.spentToday);
+  if (day.spentToday > 0 && day.spentToday <= day.allowanceToday) addLeft(day.allowanceToday - day.spentToday);
+  if (day.spentToday === 0) addLeft(day.allowanceToday);
   add(floorToPound(Math.floor(Math.max(0, day.remainingWeek) / Math.max(1, day.daysLeftIncludingToday))));
   add(tomorrowDaily(plan, day)?.amount);
   add(snap.usualWeek);
@@ -128,6 +135,7 @@ export function allowedNumbers(snap: Snapshot, goals: Goal[], extra: string[] = 
     out.add(formatMoney(p));
     out.add(formatExact(p));
   }
+  for (const p of left) { out.add(moneyLeft(p)); out.add(formatExact(p)); }
   for (const g of goals) {
     if (g.targetDate) out.add(String(weeksUntil(snap.today, g.targetDate)));
   }
@@ -146,10 +154,18 @@ export function figureMeanings(snap: Snapshot, goals: Goal[], extra: string[] = 
   // Both forms a reply may use (allowedNumbers lists both): '£493.85 earned' AND '£494 earned', so the rounded figure keeps its meaning too.
   const say = (p: Pence | undefined, word: string) => {
     if (p === undefined || !Number.isFinite(p)) return;
+    if (word === 'left') return sayLeft(p);
     const abs = Math.abs(Math.round(p));
     out.add(`${formatExact(abs)} ${word}`);
     out.add(`${formatMoney(abs)} ${word}`);
   };
+  // Review fix 3 (finding 1): a "left" figure keeps its meaning only rounded DOWN (moneyLeft) or exact: '£204 left', '£204.50 left',
+  // never '£205 left' (the fixed replies say £204).
+  function sayLeft(p: Pence): void {
+    const abs = Math.abs(Math.round(p));
+    out.add(`${formatExact(abs)} left`);
+    out.add(`${moneyLeft(abs)} left`);
+  }
   const { plan, day, analysis } = snap;
   // The week's amount and today's amount are "left" only while nothing has been spent against them. Once something has, they are just
   // the amount ("£32 a day"): neither left nor over, so "£32 left" is refused (what is left is remainingWeek, said below).
@@ -159,6 +175,8 @@ export function figureMeanings(snap: Snapshot, goals: Goal[], extra: string[] = 
   say(plan.budget, untouchedWeek ? 'left' : 'amount'); say(plan.available, untouchedWeek ? 'left' : 'amount');
   say(day.remainingWeek, day.remainingWeek >= 0 ? 'left' : 'over');
   say(day.allowanceToday, day.spentToday === 0 ? 'left' : 'amount');
+  // (Today's amount is an amount too, "over today's £39", in the house format.)
+  if (day.spentToday === 0) say(day.allowanceToday, 'amount');
   // A per-day figure is an amount a day, not what is left.
   say(floorToPound(Math.floor(Math.max(0, day.remainingWeek) / Math.max(1, day.daysLeftIncludingToday))), 'amount');
   say(tomorrowDaily(plan, day)?.amount, 'amount');
@@ -435,7 +453,7 @@ function leftFigures(day: Snapshot['day']): Set<string> {
   const out = new Set<string>();
   for (const p of [day.remainingWeek, day.allowanceToday, day.allowanceToday - day.spentToday, perDay]) {
     if (!Number.isFinite(p) || p === 0) continue;
-    out.add(formatMoney(Math.abs(p))); out.add(formatExact(Math.abs(p)));
+    out.add(formatMoney(Math.abs(p))); out.add(formatExact(Math.abs(p))); out.add(moneyLeft(Math.abs(p)));
   }
   return out;
 }

@@ -18,13 +18,15 @@
 // replies give for the same thing (a "left" figure rounds down, moneyLeft, MON-10; a spent figure in the house format, money), and that
 // it answers only when the WHOLE text is that question (askWhole.ts: any word left over and it steps aside). A breakdown's lines add up
 // to its total, money back included (openChat.ts spendingBetween). Coverage is said per linked bank. With no bank there is no money in.
-import type { Category, Goal, IsoDay, Snapshot, UserState } from '../types';
+import type { Category, Goal, IsoDay, Snapshot, Txn, UserState } from '../types';
+import { isPersonToPerson, merchantName } from '../engine/normalise';
+import { occurrencesBetween } from '../engine/week';
 import { addDays, formatDayMonth, formatDayShort } from '../clock';
 import { billAmount, bold, money, moneyLeft, plural } from '../copy/format';
-import { floorToPound } from '../money';
+import { floorToPound, formatExact } from '../money';
 import { diffDays } from '../clock';
-import { spendToday } from '../copy/replies';
-import { goalSlot, shapes, wholeAsk, wholeMatch } from './askWhole';
+import { spendToday, weekStatus } from '../copy/replies';
+import { goalSlot, LEAD_REPLY, PERIOD as PERIOD_RE, shapes, wholeAsk, wholeMatch } from './askWhole';
 import type { Period } from './askRead';
 import { planOn } from './planTurn';
 import { normaliseText } from './rules';
@@ -71,7 +73,9 @@ const AFFORD = /\b(?:afford|can i buy|should i buy|should i get|is it worth|wort
 /** The text asks something: a question, a follow-up, a correction, or "show me". */
 export function asksSomething(raw: string): boolean {
   // (Review fix 2: read after the greeting and filler words are dropped too, so "please how close am i to italy" asks.)
-  return questionShape(raw) || questionShape(wholeAsk(raw)) || followUpShape(raw) || correctionShape(raw) || IMPERATIVE.test(tidyAsk(raw));
+  // (Review fix 3, finding 4: and after a leading yes / no / ok, "yes how much did i spend in october".)
+  const rest = normaliseText(String(raw ?? '')).replace(LEAD_REPLY, '');
+  return questionShape(raw) || questionShape(wholeAsk(raw)) || questionShape(rest) || followUpShape(raw) || correctionShape(raw) || IMPERATIVE.test(tidyAsk(raw));
 }
 
 /** Every code answer's gate: it asks, carries no figure, reports no spend and is not an afford question. */
@@ -83,7 +87,9 @@ function ask(raw: string): boolean {
  * next week", "money left this week", "next payday"). ("the last 14 days" names a period, not an amount.)
  */
 function askBare(raw: string): boolean {
-  const figures = raw.replace(/\b(?:last|past) \d{1,2} days\b/gi, ' ');
+  // (Review fix 3, finding 8: "December 2025" and "2 weeks ago" name a period, not an amount.)
+  const figures = raw.replace(/\b(?:last|past) \d{1,2} days\b/gi, ' ').replace(/\b\d{1,2} (?:weeks?|days?|months?) ago\b/gi, ' ')
+    .replace(/\b(january|february|march|april|may|june|july|august|september|october|november|december),? 20\d{2}\b/gi, '$1');
   return !TYPED_FIGURE.test(figures) && !reportsSpend(raw) && !AFFORD.test(tidyAsk(raw));
 }
 
@@ -102,20 +108,59 @@ function shiftMonths(start: IsoDay, n: number): IsoDay {
   return `${yy}-${String(mm + 1).padStart(2, '0')}-01` as IsoDay;
 }
 
-/** A spending period as days, with how a reply names it. Null for "before payday" and a typical amount (not a spending period). */
-export function periodRange(p: Period, snap: Snapshot): { from: IsoDay; to: IsoDay; words: string; key: PeriodKey | 'month' | 'last_n_days' } | null {
+type RangeKey = PeriodKey | 'month' | 'last_n_days' | 'weeks_ago' | 'days_ago' | 'year' | 'weekend';
+/** A spending period as days, with how a reply names it. Null for "before payday", a typical amount, and "the week before" unresolved. */
+export function periodRange(p: Period, snap: Snapshot): { from: IsoDay; to: IsoDay; words: string; key: RangeKey } | null {
   const today = snap.today;
   const ms = monthStart(today);
   if ('lastDays' in p) return { from: addDays(today, -(p.lastDays - 1)), to: today, words: `in the last ${p.lastDays} days`, key: 'last_n_days' };
   if ('month' in p) {
     const now = Number(today.slice(5, 7));
+    const thisYear = Number(today.slice(0, 4));
+    // (Review fix 3, finding 8: "December 2025" is that month; a year typed with this month is this month.)
+    if (p.year !== undefined && p.year !== thisYear) {
+      const start = `${p.year}-${String(p.month).padStart(2, '0')}-01` as IsoDay;
+      if (start > today) return null;
+      return { from: start, to: monthEnd(start), words: `in ${MONTH_NAMES[p.month - 1]} ${p.year}`, key: 'month' };
+    }
     if (p.month === now) return { from: ms, to: today, words: 'this month so far', key: 'this_month' };
+    if (p.year !== undefined && p.month > now) return null; // (a month still to come this year: no spending yet)
     const back = (now - p.month + 12) % 12;
     const start = shiftMonths(ms, -back);
     // (A month after this one is last year's: said with its year, so "December" in November is never read as this December.)
     const year = start.slice(0, 4) !== today.slice(0, 4) ? ` ${start.slice(0, 4)}` : '';
     return { from: start, to: monthEnd(start), words: `in ${MONTH_NAMES[p.month - 1]}${year}`, key: 'month' };
   }
+  // Review fix 3 (finding 4): weeks, days and months ago, a year, a weekend.
+  if ('weeksAgo' in p) {
+    if (p.weeksAgo === 1) return periodRange({ key: 'last_week' }, snap);
+    const s = addDays(snap.plan.weekStart, -7 * p.weeksAgo);
+    return { from: s, to: addDays(s, 6), words: `the week of ${formatDayMonth(s)} (${p.weeksAgo} weeks ago)`, key: 'weeks_ago' };
+  }
+  if ('daysAgo' in p) { const d = addDays(today, -p.daysAgo); return { from: d, to: d, words: `on ${formatDayShort(d)}`, key: 'days_ago' }; }
+  if ('monthsAgo' in p) {
+    if (p.monthsAgo === 1) return periodRange({ key: 'last_month' }, snap);
+    const s = shiftMonths(ms, -p.monthsAgo);
+    return { from: s, to: monthEnd(s), words: `in ${MONTH_NAMES[Number(s.slice(5, 7)) - 1]}${s.slice(0, 4) !== today.slice(0, 4) ? ` ${s.slice(0, 4)}` : ''}`, key: 'month' };
+  }
+  if ('year' in p) {
+    const y = Number(today.slice(0, 4)) - (p.year === 'last' ? 1 : 0);
+    return p.year === 'this'
+      ? { from: `${y}-01-01` as IsoDay, to: today, words: 'this year so far', key: 'year' }
+      : { from: `${y}-01-01` as IsoDay, to: `${y}-12-31` as IsoDay, words: `last year (${y})`, key: 'year' };
+  }
+  if ('weekend' in p) {
+    // (The plan's week runs Monday to Sunday: its weekend is its last two days. On a Saturday or Sunday "the weekend" is this one.)
+    const sat = addDays(snap.plan.weekStart, 5);
+    const thisOne = today >= sat;
+    if (p.weekend === 'this' || thisOne) {
+      if (!thisOne) return null; // (this weekend is still to come)
+      return { from: sat, to: today, words: today === sat ? 'this weekend so far (Saturday)' : 'this weekend', key: 'weekend' };
+    }
+    const lastSat = addDays(sat, -7);
+    return { from: lastSat, to: addDays(lastSat, 1), words: `last weekend (${formatDayMonth(lastSat)} to ${formatDayMonth(addDays(lastSat, 1))})`, key: 'weekend' };
+  }
+  if ('before' in p) return null;
   switch (p.key) {
     case 'today': return { from: today, to: today, words: 'today', key: p.key };
     case 'yesterday': { const y = addDays(today, -1); return { from: y, to: y, words: 'yesterday', key: p.key }; }
@@ -134,6 +179,46 @@ export function periodRange(p: Period, snap: Snapshot): { from: IsoDay; to: IsoD
     case 'before_pay': return null;
     case 'typical': return null;
   }
+  return null;
+}
+
+/**
+ * Review fix 3 (finding 4): the period of a question, with "the week / month / day before" read against the period of the person's last
+ * question (the one before this text): "how much did I spend last week" then "and the week before?" is the week before that one. Null
+ * when it cannot be told (no earlier period): then it is not answered as any period.
+ */
+export function periodIn(raw: string, state: UserState): Period | null {
+  const p = periodOf(raw);
+  if (!p || !('before' in p)) return p;
+  // (The person's earlier texts, newest first, this one left out. Each "and the week before?" in a row steps one further back.)
+  const texts = [...(state.inbox ?? [])].reverse().map((m) => String(m.text ?? ''));
+  if (texts[0]?.trim() === String(raw ?? '').trim()) texts.shift();
+  let steps = 1;
+  for (const x of texts.slice(0, 6)) {
+    const q = periodOf(x);
+    if (!q) continue;
+    if ('before' in q) { if (q.before !== p.before) return null; steps++; continue; }
+    return stepBack(q, p.before, steps);
+  }
+  return null;
+}
+
+/** A period moved `n` weeks, months or days back (only a period of that unit can be). */
+function stepBack(q: Period, unit: 'week' | 'month' | 'day', n: number): Period | null {
+  if (unit === 'week') {
+    const base = 'key' in q && q.key === 'this_week' ? 0 : 'key' in q && q.key === 'last_week' ? 1 : 'weeksAgo' in q ? q.weeksAgo : null;
+    if (base === null) return null;
+    return base + n === 1 ? { key: 'last_week' } : { weeksAgo: base + n };
+  }
+  if (unit === 'month') {
+    const base = 'key' in q && q.key === 'this_month' ? 0 : 'key' in q && q.key === 'last_month' ? 1 : 'monthsAgo' in q ? q.monthsAgo : null;
+    if (base !== null) return base + n === 1 ? { key: 'last_month' } : { monthsAgo: base + n };
+    if ('month' in q && q.year === undefined) return { month: ((q.month - 1 - n) % 12 + 12) % 12 + 1 };
+    return null;
+  }
+  const base = 'key' in q && q.key === 'today' ? 0 : 'key' in q && q.key === 'yesterday' ? 1 : 'daysAgo' in q ? q.daysAgo : null;
+  if (base === null) return null;
+  return base + n === 1 ? { key: 'yesterday' } : { daysAgo: base + n };
 }
 
 /**
@@ -162,7 +247,12 @@ export function bankStarts(state: UserState, snap: Snapshot): { name: string; fr
     const ids = new Set((b.accounts ?? []).map((a) => a.id));
     let first: IsoDay | null = null;
     for (const t of txns) if (t.account && ids.has(t.account) && (!first || t.date < first)) first = t.date;
-    return { name: b.institution ?? 'your bank', from: (first ?? b.linkedAt?.slice(0, 10) ?? snap.today) as IsoDay };
+    // Review fix 3 (finding 9): the bank data gives no history-start date, only when it was linked; from the link on Stash sees every
+    // payment it makes, so a quiet bank never starts after its link day (no "from Chase only" for a week after both were linked). Its
+    // first payment is used only when that is earlier (the history the bank gave back from the link).
+    const linked = b.linkedAt?.slice(0, 10) as IsoDay | undefined;
+    const from = first && linked ? (first < linked ? first : linked) : first ?? linked ?? snap.today;
+    return { name: b.institution ?? 'your bank', from: from as IsoDay };
   });
 }
 
@@ -192,10 +282,22 @@ function notesFor(state: UserState, snap: Snapshot, view: { from: IsoDay; part: 
 const CAT_NAME: Record<string, string> = { Food: 'food', Transport: 'transport', Shopping: 'shopping', Entertainment: 'going out', Health: 'health', Subscriptions: 'subscriptions', Bills: 'bills', Housing: 'rent and housing', Other: 'other things' };
 const FOOD_OUT = ['eating out', 'restaurants', 'takeaways', 'takeaway', 'coffee', 'dining out', 'meals out', 'lunches', 'takeout', 'takeouts', 'coffees'];
 
+/**
+ * Review fix 3 (finding 5): how a set of lines and their total are said so the lines a person reads add up to the total they read: the
+ * house format (money) when the rounded lines sum to the rounded total, else every figure in pounds and pence (formatExact). With
+ * money back in it, always pounds and pence (a net of rounded figures is never a sum anyone can check).
+ */
+export function lineFormat(lines: number[], total: number, back = 0): (p: number) => string {
+  if (back > 0) return formatExact;
+  const pounds = (p: number) => Number(money(Math.abs(p)).replace(/[^\d.]/g, ''));
+  const sum = lines.reduce((s, v) => s + Math.sign(v) * pounds(v), 0);
+  return Math.abs(sum - pounds(total)) < 0.005 ? money : formatExact;
+}
+
 /** A total with money back said in words that are true: "£76 spent, £100 back: £24 more came back than went out". */
-function totalWords(sp: Spending): string {
-  if (sp.back <= 0) return askCopy.totalPlain(money(sp.total));
-  return sp.net >= 0 ? askCopy.totalNet(money(sp.spent), money(sp.back), money(sp.net)) : askCopy.totalBackMore(money(sp.spent), money(sp.back), money(-sp.net));
+function totalWords(sp: Spending, f: (p: number) => string = money): string {
+  if (sp.back <= 0) return askCopy.totalPlain(f(sp.total));
+  return sp.net >= 0 ? askCopy.totalNet(f(sp.spent), f(sp.back), f(sp.net)) : askCopy.totalBackMore(f(sp.spent), f(sp.back), f(-sp.net));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -225,7 +327,8 @@ const KIND_SHAPES = shapes([
 export function kindPeriodReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
   if (!ask(raw) || !wholeMatch(raw, KIND_SHAPES)) return null;
   const kinds = kindsOf(raw).filter((k) => k.category !== 'Bills' && k.category !== 'Housing');
-  const p = periodOf(raw) ?? { key: 'this_week' as const };
+  if (periodOf(raw) && !periodIn(raw, state)) return null; // ("the week before" with no week before it to count from)
+  const p = periodIn(raw, state) ?? { key: 'this_week' as const };
   if (kinds.length === 0 || kinds.length > 3 || kinds.length !== kindsOf(raw).length) return null;
   const range = periodRange(p, snap);
   if (!range) return null;
@@ -249,7 +352,8 @@ export function kindPeriodReply(raw: string, state: UserState, snap: Snapshot): 
     const days = Math.round((Date.parse(snap.today) - Date.parse(monthStart(snap.today))) / 86_400_000);
     const to = addDays(s, days) > monthEnd(s) ? monthEnd(s) : addDays(s, days);
     // (Only when Stash saw all of those days last month: a part it could not see is no "less than".)
-    if (held <= s) {
+    // (Review fix 3, finding 9: and every linked bank saw them: a bank that starts later would make last month look smaller.)
+    if (held <= s && !coverNote(state, snap, s)) {
       const now = sp.byCat.get(kinds[0].category as Category) ?? 0;
       const before = spendingBetween(state, snap, s, to).byCat.get(kinds[0].category as Category) ?? 0;
       if (now !== before) extra.push(`That's ${money(Math.abs(now - before))} ${now > before ? 'more' : 'less'} than the same days last month (${money(before)}).`);
@@ -274,7 +378,8 @@ const BREAKDOWN_SHAPES = shapes([
 /** "where is my money actually going", "what are my biggest spending categories this month": spending by kind in a period (this month unless named). */
 export function breakdownReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
   if (!askBare(raw) || !wholeMatch(raw, BREAKDOWN_SHAPES)) return null;
-  const p = periodOf(raw) ?? { key: 'this_month' as const };
+  if (periodOf(raw) && !periodIn(raw, state)) return null;
+  const p = periodIn(raw, state) ?? { key: 'this_month' as const };
   const range = periodRange(p, snap);
   if (!range) return null;
   const held = heldFrom(state, snap);
@@ -285,15 +390,21 @@ export function breakdownReply(raw: string, state: UserState, snap: Snapshot): C
   const notes = notesFor(state, snap, view);
   const rows = [...sp.byCat.entries()].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
   if (rows.length === 0 && sp.back <= 0) return { text: [askCopy.nothingSpent(words), ...notes].join(' ') };
-  const shown = rows.slice(0, 6);
-  const rest = rows.slice(6).reduce((s, [, v]) => s + v, 0);
-  const lines = shown.map(([c, v]) => `${askCopy.capital(CAT_NAME[c] ?? c.toLowerCase())} ${money(v)}`);
-  if (rest > 0) lines.push(`Everything else ${money(rest)}`);
+  // (Review fix 3, finding 5: the lines read add up to the total read. In the house format when the rounded lines do; else, and always
+  // with money back, every line and the total in pounds and pence, every kind on its own line.)
+  const houseShown = rows.slice(0, 6).map(([, v]) => v);
+  const houseRest = rows.slice(6).reduce((s, [, v]) => s + v, 0);
+  const f = lineFormat([...houseShown, ...(houseRest > 0 ? [houseRest] : [])], sp.back > 0 ? sp.net : sp.total, sp.back);
+  const exact = f !== money;
+  const shown = exact ? rows : rows.slice(0, 6);
+  const rest = exact ? 0 : houseRest;
+  const lines = shown.map(([c, v]) => `${askCopy.capital(CAT_NAME[c] ?? c.toLowerCase())} ${f(v)}`);
+  if (rest > 0) lines.push(`Everything else ${f(rest)}`);
   // (Review fix 2, finding 2: money back for things bought before the period is a line of its own, so the lines add up to the total.)
-  if (sp.back > 0) lines.push(askCopy.moneyBackLine(money(sp.back)));
+  if (sp.back > 0) lines.push(askCopy.moneyBackLine(f(sp.back)));
   const everyday = rows.filter(([c]) => c !== 'Bills' && c !== 'Housing');
   const top = everyday[0];
-  const text = askCopy.breakdown(words, lines, totalWords(sp), top ? { what: CAT_NAME[top[0]] ?? top[0].toLowerCase(), amount: money(top[1]) } : null);
+  const text = askCopy.breakdown(words, lines, totalWords(sp, f), top ? { what: CAT_NAME[top[0]] ?? top[0].toLowerCase(), amount: f(top[1]) } : null);
   return { text: [text, notes.join(' ')].filter(Boolean).join('\n\n') };
 }
 
@@ -317,6 +428,9 @@ const TOTAL_SHAPES = shapes([
   `(?:and |what about |how about )?what did i spend in total {P}`,
   `(?:and |what about |how about )?what (?:did|have) i spen[dt] {P}`,
   `(?:my )?(?:total )?(?:spending|spend) {P}`,
+  // (Review fix 3, finding 7: "what did october cost me", "how much did last week cost".)
+  `(?:and |what about |how about )?(?:what|how much) did {P} cost(?: me)?(?: in total| altogether)?`,
+  `(?:and |what about |how about )?what (?:was|is) {P} (?:costing|cost) me`,
 ]);
 
 /**
@@ -325,7 +439,7 @@ const TOTAL_SHAPES = shapes([
  */
 export function periodSpentReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
   if (!ask(raw) || !wholeMatch(raw, TOTAL_SHAPES) || kindsOf(raw).length > 0) return null;
-  const p = periodOf(raw);
+  const p = periodIn(raw, state);
   if (!p || ('key' in p && (p.key === 'typical' || p.key === 'before_pay'))) return null;
   // ("what did I spend today / yesterday": the fixed spend list answers, each payment of that day.)
   if ('key' in p && (p.key === 'today' || p.key === 'yesterday') && /^(?:and |what about |how about )?what (?:did|have) i spen[dt] /.test(wholeAsk(raw))) return null;
@@ -341,8 +455,10 @@ export function periodSpentReply(raw: string, state: UserState, snap: Snapshot):
   const words = view.part ? `${range.words} (from ${formatDayMonth(view.from)})` : range.words;
   const everyday = [...sp.everydayByCat.entries()].sort((a, b) => b[1] - a[1])[0];
   const bills = sp.spent - [...sp.everydayByCat.values()].reduce((s, v) => s + v, 0);
-  return { text: [askCopy.periodSpent(words, sp.back > 0 ? { spent: money(sp.spent), back: money(sp.back), net: sp.net >= 0 ? money(sp.net) : null, more: sp.net < 0 ? money(-sp.net) : null } : { total: money(sp.total) },
-    bills > 0 ? money(bills) : null, everyday ? { what: CAT_NAME[everyday[0]] ?? everyday[0].toLowerCase(), amount: money(everyday[1]) } : null), notesFor(state, snap, view).join(' ')].filter(Boolean).join('\n\n') };
+  // (Review fix 3, finding 5: with money back, spent, back and the net in pounds and pence, as the breakdown says them.)
+  const fx = sp.back > 0 ? formatExact : money;
+  return { text: [askCopy.periodSpent(words, sp.back > 0 ? { spent: fx(sp.spent), back: fx(sp.back), net: sp.net >= 0 ? fx(sp.net) : null, more: sp.net < 0 ? fx(-sp.net) : null } : { total: money(sp.total) },
+    bills > 0 ? fx(bills) : null, everyday ? { what: CAT_NAME[everyday[0]] ?? everyday[0].toLowerCase(), amount: fx(everyday[1]) } : null), notesFor(state, snap, view).join(' ')].filter(Boolean).join('\n\n') };
 }
 
 /** Today's total first, then what is left for today: the figures and rounding of the fixed replies (spent: money; left: moneyLeft). */
@@ -350,7 +466,7 @@ function todaySpent(state: UserState, snap: Snapshot): CodeReply {
   const { day: d, cap } = dayOf(state, snap);
   // (Review fix 2, finding 2: money back today for things bought before is said beside the total, so "£0 spent today" is never a puzzle.)
   const sp = spendingBetween(state, snap, snap.today, snap.today);
-  const back = sp.back > 0 ? { spent: money([...sp.everydayByCat.values()].reduce((s, v) => s + v, 0)), back: money(sp.back) } : null;
+  const back = sp.back > 0 ? { spent: formatExact([...sp.everydayByCat.values()].reduce((s, v) => s + v, 0)), back: formatExact(sp.back) } : null;
   return dayReply(askCopy.spentToday(money(d.spentToday), [], d.spentToday > d.allowanceToday
     ? { over: money(d.spentToday - d.allowanceToday) } : { left: moneyLeft(Math.max(0, d.allowanceToday - d.spentToday)) }, back), cap);
 }
@@ -380,6 +496,11 @@ export function weekLeftReply(raw: string, state: UserState, snap: Snapshot): Co
   if (!askBare(raw) || !wholeMatch(raw, WEEK_LEFT_SHAPES)) return null;
   const p = periodOf(raw);
   if (p && !('key' in p && p.key === 'this_week')) return null;
+  return weekLeftOf(state, snap);
+}
+
+/** What is left this week, first, as the week's status works it out (the week left answer). */
+function weekLeftOf(state: UserState, snap: Snapshot): CodeReply {
   const { day: d, cap } = dayOf(state, snap);
   const spent = d.spentBeforeToday + d.spentToday;
   const days = d.daysLeftIncludingToday;
@@ -402,6 +523,53 @@ const TODAY_LEFT_SHAPES = shapes([
 /** Review fix 2 (finding 8): "left today?", "money left for today": the fixed spend_today reply itself, so its figures are the same. */
 export function todayLeftReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
   if (!askBare(raw) || !wholeMatch(raw, TODAY_LEFT_SHAPES) || rulesOwnQuestion(raw, 'spend_today')) return null;
+  const { day: d, cap } = dayOf(state, snap);
+  return dayReply(spendToday({ day: d }), cap);
+}
+
+// Review fix 3 (finding 6): "what can I spend today at the shops", "how much do I have for the weekend", "what have I got left to spend
+// today on lunch": what they can spend (today, this week, or the weekend: the rest of the week, which runs to Sunday). A place or purpose
+// ("at the shops", "in the pub", "on a date", "for the day at work") is where it goes, not something else asked about.
+const ROOM_HEAD = /^(?:and |but |so )?(?:(?:what|how much)(?: money)? (?:can i (?:still |actually |really )?(?:spend|use)|(?:have i|do i have|i have|i've) got(?: left)?(?: to spend)?|do i have(?: left)?(?: to spend)?|have i(?: got)? left(?: to spend)?|is (?:there )?left(?: to spend)?|have i got to spend|do i have to spend)|what'?s (?:left|there)(?: to spend)?|how much (?:is )?left(?: to spend)?)(?= |$)/;
+const ROOM_PERIOD: [RegExp, 'today' | 'week' | 'weekend'][] = [
+  [/ (?:for |over |at |during |on )?(?:the |this )?weekend\b/, 'weekend'],
+  [/ (?:for |during )?(?:this week|the week|the rest of the week|rest of the week|the rest of this week)\b/, 'week'],
+  [/ (?:for )?(?:today|tonight|the day|the evening|this evening|later)\b/, 'today'],
+];
+const ROOM_PLACE = /^(?: (?:still|now|really|actually|realistically|then))*(?: (?:at|in|on|for|down|during|while|with|out|out on|out at|at the|in the) (?:the |a |an |my |our |some )?[a-z']+(?: [a-z']+){0,2})*$/;
+
+/** The period a "what can I spend / how much do I have" question asks about, or null when the text is not one (see roomReply). */
+function roomRead(raw: string, state: UserState): { when: 'today' | 'week' | 'weekend' } | null {
+  if (!askBare(raw)) return null;
+  const t = wholeAsk(raw);
+  const head = ROOM_HEAD.exec(t);
+  if (!head) return null;
+  if (kindsOf(raw).length > 0 || openGoals(state).some((g) => ` ${t} `.includes(` ${normaliseText(g.name)} `))) return null;
+  if (banksOf(state).some((b) => b.institution && ` ${t} `.includes(` ${normaliseText(b.institution).split(' ')[0]} `))) return null;
+  let rest = ` ${t.slice(head[0].length).trim()}`.replace(/ +$/, '');
+  // (Money held somewhere is not money to spend: "how much do I have in savings", "what's left on my phone contract".)
+  if (/\b(?:savings?|saver|accounts?|bank|isa|pots?|goals?|wallet|cards?|credit|overdraft|balance|current|total|budget|contract|plan|loan|bill|bills)\b/.test(rest)) return null;
+  // (Without "spend" in it, "how much do I have" is only this when a period or "for" follows: "for the weekend", "this week on a date".)
+  if (!/\b(?:spend|use)\b/.test(head[0]) && !/^ (?:for |today|tonight|this week|this weekend|the weekend|over the weekend|at the weekend)/.test(rest)) return null;
+  let when: 'today' | 'week' | 'weekend' | null = null;
+  for (const [re, w] of ROOM_PERIOD) if (re.test(rest)) { if (when && when !== w) return null; when = w; rest = rest.replace(re, ''); }
+  // (Any other period, "next week", "in december": not what they have now.)
+  if (/\b(?:next|tomorrow|yesterday|last|month|year|january|february|march|april|june|july|august|september|october|november|december)\b/.test(rest)) return null;
+  if (!ROOM_PLACE.test(rest.replace(/\s+$/, ''))) return null;
+  if (!when && rest.trim() === '') return null; // (a bare "how much do i have": the rules' own replies)
+  return { when: when ?? 'today' };
+}
+
+export function roomReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
+  if (rulesOwnQuestion(raw, 'spend_today') || rulesOwnQuestion(raw, 'week_status')) return null;
+  const r = roomRead(raw, state);
+  if (!r) return null;
+  const when = r.when;
+  if (when === 'week') return weekLeftOf(state, snap);
+  if (when === 'weekend') {
+    const w = weekLeftOf(state, snap);
+    return { ...w, text: `${askCopy.weekendLead(formatDayShort(snap.plan.weekEnd))}\n\n${w.text}` };
+  }
   const { day: d, cap } = dayOf(state, snap);
   return dayReply(spendToday({ day: d }), cap);
 }
@@ -535,8 +703,8 @@ export function payDayReply(raw: string, state: UserState, snap: Snapshot): Code
 const MONTH_WORDS = '(?:january|february|march|april|may|june|july|august|september|october|november|december)';
 const BILL_PERIOD = `(?:(?:in |for |during )?${MONTH_WORDS}|next week|next month|this month|the rest of (?:this|the) month)`;
 const BILLS_IN_SHAPES = shapes([
-  `(?:and )?what(?:'s| is| are)? (?:due|coming out|going out) ${BILL_PERIOD}`,
-  `(?:and )?(?:what |any |which )?(?:bills?|direct debits?|payments?)(?: are| have i got| do i have| are there)?(?: due| coming out| going out| to pay)? ${BILL_PERIOD}`,
+  `(?:and )?what(?:'s| is| are)? (?:due|coming out|going out|coming up) ${BILL_PERIOD}`,
+  `(?:and )?(?:what |any |which )?(?:bills?|direct debits?|payments?)(?: are| have i got| do i have| are there| have i| do i)?(?: got)?(?: due| coming out| going out| to pay| coming up)? ${BILL_PERIOD}`,
   `(?:and )?what (?:bills?|direct debits?) (?:come|go|comes|goes) out ${BILL_PERIOD}`,
   `(?:and )?(?:my )?bills for ${BILL_PERIOD}`,
   `(?:and )?(?:is there )?anything (?:due|coming out|going out) ${BILL_PERIOD}`,
@@ -567,6 +735,115 @@ export function billsInPeriodReply(raw: string, state: UserState, snap: Snapshot
   return { text: askCopy.billsIn(range.words, due.map((b) => `${b.what} ${billAmount(b.amount)}, ${formatDayShort(b.iso)}`), due.length > 1 ? money(due.reduce((s, b) => s + b.amount, 0)) : null) };
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Review fix 3 (finding 4): who pays them and what comes in, from the income the engine knows; the pay days in a month.
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+const INCOME_SHAPES = shapes([
+  `(?:and )?who (?:pays|paid) me(?: money)?`,
+  `(?:and )?who (?:do i get|am i getting) (?:paid|money) (?:by|from)`,
+  `(?:and )?(?:what|which) (?:money|income|pay|payments?) (?:is |have i got |do i have |do i get )?coming in`,
+  `(?:and )?(?:what|which) (?:money|income|pay) do i (?:get|have)(?: coming in)?`,
+  `(?:and )?what comes in`,
+  `(?:and )?where does my (?:money|income|pay) come from`,
+  `(?:and )?what (?:are|is) my (?:income|incomes|income sources|sources of income)`,
+  `(?:my )?(?:income|money coming in|money in)`,
+  `(?:and )?what income (?:do|can) (?:i have|you see)`,
+]);
+const CADENCE_WORDS: Partial<Record<string, string>> = { weekly: 'a week', fortnightly: 'every two weeks', four_weekly: 'every four weeks', monthly: 'a month', quarterly: 'a quarter', yearly: 'a year' };
+const cleanIncome = (label: string) => label.replace(/^(?:salary|wages|pay|income|allowance|benefit|student loan)\s+from\s+/i, '');
+
+/** "who pays me", "what money is coming in": each income Stash counts or sees, with its usual amount and next day. Income: locked. */
+export function incomeReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
+  if (!askBare(raw) || !wholeMatch(raw, INCOME_SHAPES) || periodOf(raw)) return null;
+  if (banksOf(state).length === 0) return { text: askCopy.NO_MONEY_IN_SEEN };
+  const rows = snap.analysis.incomes.filter((x) => x.status !== 'excluded')
+    .sort((a, b) => b.typicalAmount - a.typicalAmount).slice(0, 6)
+    .map((x) => `${cleanIncome(x.label)}: about ${money(x.typicalAmount)}${CADENCE_WORDS[x.cadence] ? ` ${CADENCE_WORDS[x.cadence]}` : ''}${x.nextExpected && x.nextExpected >= snap.today ? `, next due ${formatDayShort(x.nextExpected)}` : ''}`);
+  if (rows.length === 0) return { lock: 'income', text: askCopy.NO_PAY_SEEN };
+  return { lock: 'income', text: askCopy.incomeList(rows) };
+}
+
+const PAY_IN_SHAPES = shapes([
+  `(?:and )?when (?:do|will|should) i (?:get paid|be paid|get my (?:pay|salary|wages)) (?:in|during|for) ${MONTH_WORDS}`,
+  `(?:and )?when(?:'s| is) (?:my )?(?:pay|payday|pay day|salary) (?:in|during|for) ${MONTH_WORDS}`,
+  `(?:and )?when am i (?:paid|getting paid) (?:in|during) ${MONTH_WORDS}`,
+]);
+
+/** "when do I get paid in December": each pay day in that month (up to three months ahead), from the income the engine knows. */
+export function payInMonthReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
+  if (!askBare(raw) || !wholeMatch(raw, PAY_IN_SHAPES)) return null;
+  if (banksOf(state).length === 0) return { text: askCopy.NO_MONEY_IN_SEEN };
+  const range = billRange(wholeAsk(raw), snap);
+  if (!range) return null;
+  const month = range.words.replace(/^(?:in|for the rest of) /, '');
+  const days: string[] = [];
+  for (const x of snap.analysis.incomes.filter((i) => i.status !== 'excluded' && i.nextExpected)) {
+    for (const d of occurrencesBetween({ cadence: x.cadence, nextDue: x.nextExpected, ...(x.dayOfMonth ? { dayOfMonth: x.dayOfMonth } : {}) }, range.from, range.to)) {
+      days.push(`${formatDayShort(d)} (${cleanIncome(x.label)})`);
+    }
+  }
+  return { lock: 'income', text: askCopy.payDaysIn(month, days) };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Review fix 3 (finding 3): one shop or brand ("how much did I spend on uber in October"), never a kind's total said as the shop.
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+const SHOP = "([a-z0-9][a-z0-9&'.+-]*?(?: [a-z0-9][a-z0-9&'.+-]*)??)";
+const SHOP_SHAPES = [
+  `(?:and |what about |how about )?how much ${SPENT}(?: in total| altogether)?(?: {P})? (?:on|at|in|with) (?:my |the )?${SHOP}(?: {P})?`,
+  `(?:and |what about |how about )?what (?:did|have) i (?:spend|spent|blow|blew|blown)(?: {P})? (?:on|at|in) (?:my |the )?${SHOP}(?: {P})?`,
+  `(?:and |what about |how about )?how much (?:money )?(?:went|has gone|have i given|did i give|have i paid|did i pay) (?:to|on) ${SHOP}(?: {P})?`,
+  `(?:and |what about |how about )?how much (?:at|on) ${SHOP}(?: {P})?`,
+].map((x) => new RegExp(`^${x.replace(/\{P\}/g, PERIOD_RE)}$`));
+const NOT_A_SHOP = /^(?:it|that|this|them|stuff|things|everything|food|me|my|the|a|an|average|total|me in|money|spending)$/;
+const words = (s: string) => s.toLowerCase().split(/[^a-z0-9&]+/).filter(Boolean);
+
+/** The payments a shop word names: the merchant's name starts with it (never a payment to a person). Null when none ever matches. */
+function shopPayments(shop: string, all: readonly Txn[]): Txn[] | null {
+  const w = words(shop);
+  const joined = w.join('');
+  const hits = all.filter((t) => {
+    if (t.amount >= 0 || isPersonToPerson(t) || t.type === 'transfer_own') return false;
+    const n = words(merchantName(t));
+    return (n.length >= w.length && w.every((x, i) => n[i] === x)) || n[0] === joined;
+  });
+  return hits.length > 0 ? hits : null;
+}
+
+/** "how much did I spend on uber in October", "how much at tesco this month": the payments to that shop in the period, net of refunds. */
+export function shopReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
+  if (!ask(raw)) return null;
+  const t = wholeAsk(raw);
+  const m = SHOP_SHAPES.map((re) => re.exec(t)).find(Boolean);
+  if (!m) return null;
+  const shop = m[1];
+  if (NOT_A_SHOP.test(shop) || kindsOf(shop).length > 0 || periodOf(shop) || new RegExp(`^(?:${PERIOD_RE})$`).test(shop)) return null;
+  if (openGoals(state).some((g) => normaliseText(g.name).split(' ').includes(shop.split(' ')[0]))) return null;
+  const all = snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns;
+  const ever = shopPayments(shop, all);
+  if (!ever) return null; // (a word none of their payments is named: not a shop Stash can find, the honest line instead)
+  if (periodOf(raw) && !periodIn(raw, state)) return null;
+  const p = periodIn(raw, state) ?? { key: 'this_month' as const };
+  const range = periodRange(p, snap);
+  if (!range) return null;
+  const held = heldFrom(state, snap);
+  const view = seen(range, held);
+  if (!view) return { text: askCopy.notHeld(formatDayMonth(held), range.words) };
+  const ids = new Set(ever.map((x) => x.id));
+  const paid = spendingBetween(state, snap, view.from, range.to).txns.filter((x) => ids.has(x.id));
+  const name = shop.split(' ').map((x) => askCopy.capital(x)).join(' ');
+  const words2 = view.part ? `${range.words} (from ${formatDayMonth(view.from)})` : range.words;
+  if (paid.length === 0) return { text: [askCopy.shopNothing(name, words2), ...notesFor(state, snap, view)].join(' ') };
+  const by = new Map<string, number>();
+  for (const x of paid) { const n = merchantName(x); by.set(n, (by.get(n) ?? 0) - x.amount); }
+  const total = [...by.values()].reduce((a, b) => a + b, 0);
+  const f = lineFormat(by.size > 1 ? [...by.values()] : [total], total);
+  const parts = [...by.entries()].sort((a, b) => b[1] - a[1]).map(([n, v]) => `${n} ${f(v)}`);
+  return { text: [askCopy.shopSpent(f(total), name, words2, parts), notesFor(state, snap, view).join(' ')].filter(Boolean).join('\n\n') };
+}
+
 const MONEY_IN_SHAPES = shapes([
   `(?:and )?how much (?:money )?(?:came in|come in|went in|did i get in|have i got in|did i earn|have i earned|did i make|did i get paid|was paid in|did i receive|have i received)(?: in total| altogether)? {P}`,
   `(?:and )?how much (?:income|money in|money coming in|pay)(?: did i (?:get|have))? {P}`,
@@ -579,7 +856,7 @@ const MONEY_IN_SHAPES = shapes([
 /** Review fix 2 (finding 8): "how much came in last month": money in for a period (locked as income). No bank linked: Stash can't see it. */
 export function moneyInReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
   if (!askBare(raw) || !wholeMatch(raw, MONEY_IN_SHAPES)) return null;
-  const p = periodOf(raw);
+  const p = periodIn(raw, state);
   if (!p || ('key' in p && (p.key === 'typical' || p.key === 'before_pay'))) return null;
   if (banksOf(state).length === 0) return { text: askCopy.NO_MONEY_IN_SEEN };
   const range = periodRange(p, snap);
@@ -590,6 +867,50 @@ export function moneyInReply(raw: string, state: UserState, snap: Snapshot): Cod
   const inn = moneyInBetween(state, snap, view.from, range.to);
   const words = view.part ? `${range.words} (from ${formatDayMonth(view.from)})` : range.words;
   return { lock: 'income', text: [askCopy.moneyIn(money(inn), words), notesFor(state, snap, view).join(' ')].filter(Boolean).join('\n\n') };
+}
+
+const FOLLOW_PERIOD_SHAPES = shapes([`(?:and |what about |how about |and what about |what about for |and for |and in |and on )?(?:for |in |on )?{P}`]);
+
+/** A period said so periodOf reads it back as exactly that period (for a follow-up asked again in full). */
+function periodWords(p: Period, own: string): string {
+  if ('key' in p && p.key === 'last_week') return 'last week';
+  if ('key' in p && p.key === 'last_month') return 'last month';
+  if ('key' in p && p.key === 'yesterday') return 'yesterday';
+  if ('weeksAgo' in p) return `${p.weeksAgo} weeks ago`;
+  if ('monthsAgo' in p) return `${p.monthsAgo} months ago`;
+  if ('daysAgo' in p) return `${p.daysAgo} days ago`;
+  if ('month' in p) return `in ${MONTH_NAMES[p.month - 1].toLowerCase()}${p.year !== undefined ? ` ${p.year}` : ''}`;
+  return own;
+}
+
+/**
+ * Review fix 3 (finding 4): "and the week before?", "and this month?", "what about yesterday?" right after a question a code answer
+ * took (all spending, a kind, where it went, money in): the same question for that period. With no such question just before: null.
+ */
+export function followPeriodReply(raw: string, state: UserState, snap: Snapshot, now: Date): CodeReply | null {
+  if (!askBare(raw) || !wholeMatch(raw, FOLLOW_PERIOD_SHAPES)) return null;
+  const p = periodIn(raw, state);
+  if (!p || ('key' in p && (p.key === 'typical' || p.key === 'before_pay'))) return null;
+  const own = wholeAsk(raw).replace(/^(?:and |what about |how about |and what about |what about for |and for |and in |and on )/, '').replace(/^(?:for |in |on )/, '');
+  const when = periodWords(p, own);
+  const texts = [...(state.inbox ?? [])].reverse().map((m) => String(m.text ?? ''));
+  if (texts[0]?.trim() === String(raw ?? '').trim()) texts.shift();
+  for (const prev of texts.slice(0, 4)) {
+    if (wholeMatch(prev, FOLLOW_PERIOD_SHAPES)) continue; // (an earlier follow-up: the question before it is the one followed)
+    const kinds = kindsOf(prev).filter((k) => k.category !== 'Bills' && k.category !== 'Housing');
+    let q: string | null = null;
+    if (kinds.length > 0 && kinds.length <= 3 && wholeMatch(prev, KIND_SHAPES)) q = `how much did i spend on ${kinds.map((k) => k.word).join(' and ')} ${when}`;
+    else if (wholeMatch(prev, BREAKDOWN_SHAPES)) q = `where did my money go ${when}`;
+    else if (wholeMatch(prev, MONEY_IN_SHAPES)) q = `how much came in ${when}`;
+    else if (kindsOf(prev).length === 0 && wholeMatch(prev, TOTAL_SHAPES)) {
+      if ('key' in p && p.key === 'this_week') { const { day: d, cap } = dayOf(state, snap); return dayReply(weekStatus({ day: d, plan: snap.plan }), cap); }
+      q = `how much did i spend ${when}`;
+    }
+    if (!q) return null;
+    return kindPeriodReply(q, state, snap) ?? breakdownReply(q, state, snap) ?? moneyInReply(q, state, snap) ?? periodSpentReply(q, state, snap) ?? null;
+  }
+  void now;
+  return null;
 }
 
 /**
@@ -712,6 +1033,8 @@ export function inVsOutReply(raw: string, state: UserState, snap: Snapshot): Cod
   const ms = monthStart(snap.today);
   const held = heldFrom(state, snap);
   const rows: string[] = [];
+  const notes: string[] = [];
+  let partSaid = false;
   for (const back of [2, 1]) {
     const start = shiftMonths(ms, -back);
     const view = seen({ from: start, to: monthEnd(start) }, held);
@@ -721,6 +1044,9 @@ export function inVsOutReply(raw: string, state: UserState, snap: Snapshot): Cod
     if (sp.total === 0 && inn === 0) continue;
     const label = `${MONTH_NAMES[Number(start.slice(5, 7)) - 1]}${view.part ? ` (from ${formatDayMonth(view.from)})` : ''}`;
     rows.push(seesIn ? askCopy.inOutRow(label, money(inn), money(sp.total), sp.total > inn) : askCopy.outRow(label, money(sp.total)));
+    // (Review fix 3, finding 9: a month one linked bank did not cover is said, as every other answer says it.)
+    for (const n of notesFor(state, snap, { from: view.from, part: false })) if (!notes.includes(n)) notes.push(n);
+    if (view.part && !partSaid) { partSaid = true; notes.unshift(askCopy.heldNote(formatDayMonth(view.from))); }
   }
   const nowView = seen({ from: ms, to: snap.today }, held);
   if (nowView) {
@@ -731,8 +1057,9 @@ export function inVsOutReply(raw: string, state: UserState, snap: Snapshot): Cod
   const now = spendingBetween(state, snap, nowView?.from ?? ms, snap.today);
   const pay = seesIn ? nextPayOf(snap) : null;
   const bills = now.total - now.everyday;
-  if (!seesIn) return { text: askCopy.outOnly(rows, bills > 0 ? money(bills) : null) };
-  return { lock: 'income', text: askCopy.inVsOut(rows, pay ? formatDayShort(pay.on) : null, bills > 0 ? money(bills) : null) };
+  const tail = notes.length > 0 ? `\n\n${notes.join(' ')}` : '';
+  if (!seesIn) return { text: askCopy.outOnly(rows, bills > 0 ? money(bills) : null) + tail };
+  return { lock: 'income', text: askCopy.inVsOut(rows, pay ? formatDayShort(pay.on) : null, bills > 0 ? money(bills) : null) + tail };
 }
 
 /**
@@ -741,10 +1068,11 @@ export function inVsOutReply(raw: string, state: UserState, snap: Snapshot): Cod
  */
 export function codeAnswer(raw: string, state: UserState, snap: Snapshot, now: Date, withModel: boolean): CodeReply | null {
   // (The pay day goes to the model when there is one: its answer shows their own note about pay too, router.ts noteLineFor.)
-  return goalReply(raw, state, snap) ?? billsBeforePayReply(raw, state, snap) ?? (withModel ? null : payDayReply(raw, state, snap)) ?? billsInPeriodReply(raw, state, snap)
-    ?? periodSpentReply(raw, state, snap) ?? weekLeftReply(raw, state, snap) ?? todayLeftReply(raw, state, snap)
-    ?? kindPeriodReply(raw, state, snap) ?? breakdownReply(raw, state, snap) ?? moneyInReply(raw, state, snap) ?? inVsOutReply(raw, state, snap)
-    ?? (withModel ? null : judgeReply(raw, state, snap, now));
+  return goalReply(raw, state, snap) ?? billsBeforePayReply(raw, state, snap) ?? payInMonthReply(raw, state, snap) ?? (withModel ? null : payDayReply(raw, state, snap))
+    ?? billsInPeriodReply(raw, state, snap) ?? incomeReply(raw, state, snap)
+    ?? periodSpentReply(raw, state, snap) ?? weekLeftReply(raw, state, snap) ?? todayLeftReply(raw, state, snap) ?? roomReply(raw, state, snap)
+    ?? shopReply(raw, state, snap) ?? kindPeriodReply(raw, state, snap) ?? breakdownReply(raw, state, snap) ?? moneyInReply(raw, state, snap) ?? inVsOutReply(raw, state, snap)
+    ?? followPeriodReply(raw, state, snap, now) ?? (withModel ? null : judgeReply(raw, state, snap, now));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -762,7 +1090,17 @@ export function namesOther(raw: string, state: UserState, also: 'week' | 'today'
   if (kindsOf(raw).length > 0 && / (?:how much|what did i spend|what have i spent|spent|spend|spending) /.test(t)) return true;
   if (openGoals(state).some((g) => t.includes(` ${normaliseText(g.name)} `))) return true;
   if (banksOf(state).some((b) => b.institution && t.includes(` ${normaliseText(b.institution).split(' ')[0]} `))) return true;
-  if (/ (?:pay|paid|payday|salary|wages?|income|earn|earned|came in|tesco|amazon|uber|netflix|at [a-z]+) /.test(t)) return true;
+  if (/ (?:pay|pays|paid|payday|salary|wages?|income|earn|earned|earnings|came in|coming in|comes in|tesco|amazon|uber|netflix) /.test(t)) return true;
+  // (Review fix 3, finding 6: "what can I spend today at the shops", "how much do I have for the weekend": a place or purpose is where
+  // the money goes, not something else asked about.)
+  if (roomRead(raw, state)) return false;
+  // ("how much do I have in savings", "what's in my pot": money held somewhere, not what is left to spend.)
+  if (/ (?:in|on) (?:my |the |our )?(?:savings?|saver|isa|pots?|accounts?|bank|wallet|current account) /.test(t)) return true;
+  if (/ at [a-z]+ /.test(t)) return true;
+  // (Review fix 3, finding 3: a word their payments are named by, "on deliveroo", is a shop.)
+  const all = state.analysis?.txns && state.analysis.txns.length > 0 ? state.analysis.txns : state.txns;
+  const shop = / (?:on|at|in|with|to) (?:my |the )?([a-z0-9][a-z0-9&'.+-]*) /.exec(t);
+  if (shop && !NOT_A_SHOP.test(shop[1]) && kindsOf(shop[1]).length === 0 && shopPayments(shop[1], all)) return true;
   // ("how much have I spent today on my essay": spending on a thing no kind names.)
   const on = / (?:spent|spend|spending|bought|blew|blown) (?:[a-z']+ ){0,3}?(?:on|for) (?:my |the |a |an )?([a-z']+) /.exec(t);
   if (on && !/^(?:today|tonight|this|last|yesterday|the|so|in|average)$/.test(on[1])) return true;
@@ -774,12 +1112,26 @@ export function namesOther(raw: string, state: UserState, also: 'week' | 'today'
   return !!thing && !/^(?:week|weekly|budget|allowance|money|spending|day|daily|cash|finances|account|accounts|bank|plan)$/.test(thing[1]);
 }
 
+/** The fixed replies' own asks: always answered (spend_today, week_status). */
+const FIXED_ASKS = new Set(['what can I spend today', 'how am I doing']);
+
+/** A period as a suggestion says it, in words periodOf reads back as the same period. */
+function askWords(p: Period, range: { words: string }): string {
+  if ('year' in p) return p.year === 'this' ? 'this year' : 'last year';
+  if ('weekend' in p) return p.weekend === 'this' ? 'this weekend' : 'last weekend';
+  if ('key' in p && p.key === 'this_month') return 'this month';
+  if ('key' in p && p.key === 'this_week') return 'this week';
+  if ('key' in p && p.key === 'same_days_last_month') return 'last month';
+  const w = periodWords(p, range.words.replace(/ so far$/, '').replace(/ \([^)]*\)$/, ''));
+  return w.replace(/^in (\w)/, (_m, c: string) => `in ${c.toUpperCase()}`);
+}
+
 /** One or two things Stash can answer by code that are near what was asked, each as how to ask it. */
 function nearAsks(raw: string, state: UserState, snap: Snapshot): { what: string; ask: string }[] {
   const out: { what: string; ask: string }[] = [];
-  const p = periodOf(raw);
+  const p = periodIn(raw, state);
   const range = p && !('key' in p && (p.key === 'typical' || p.key === 'before_pay')) ? periodRange(p, snap) : null;
-  const words = range ? range.words.replace(/ so far$/, '').replace(/ \([^)]*\)$/, '') : null;
+  const words = range && p ? askWords(p, range) : null;
   const kind = kindsOf(raw).find((k) => k.category !== 'Bills' && k.category !== 'Housing');
   const t = ` ${tidyAsk(raw)} `;
   const goal = openGoals(state).find((g) => t.includes(` ${normaliseText(g.name)} `)) ?? (/ goals? | sav(?:e|ed|ing) /.test(t) ? openGoals(state)[0] : undefined);
@@ -791,13 +1143,19 @@ function nearAsks(raw: string, state: UserState, snap: Snapshot): { what: string
   }
   if (goal) out.push({ what: `how close you are to ${goal.name}`, ask: `how close am I to ${goal.name}` });
   if (bank && balanceOn()) out.push({ what: `what's in ${bank.institution}`, ask: `how much is in ${bank.institution}` });
-  if (/ (?:pay|paid|payday|salary|wages?|income|earn|earned|came in) /.test(t) && banksOf(state).length > 0) {
+  if (/ (?:pay|pays|paid|payday|salary|wages?|income|earn|earned|came in|coming in) /.test(t) && banksOf(state).length > 0) {
     out.push({ what: 'when your next pay lands', ask: 'when do I get paid' });
+    out.push({ what: 'who pays you', ask: 'who pays me' });
     out.push({ what: 'how much came in last month', ask: 'how much came in last month' });
   }
   if (/ bills? | due | direct debits? /.test(t)) out.push({ what: 'what bills are due next week', ask: 'bills next week' });
-  if (out.length === 0) { out.push({ what: 'what you can spend today', ask: 'what can I spend today' }, { what: 'how your week is going', ask: 'how am I doing' }); }
-  return out.slice(0, 2);
+  // Review fix 3 (finding 8): never suggest an ask that would itself get this line: each one is tried (reads only) and kept only when a
+  // code answer or a fixed reply answers it. The accounts reply ("how much is in Chase") is a fixed reply of its own.
+  const now = new Date(`${snap.today}T12:00:00Z`);
+  const works = (x: { ask: string }) => FIXED_ASKS.has(x.ask) || /^how much is in /.test(x.ask) || rulesOwnQuestion(x.ask, 'week_status') || rulesOwnQuestion(x.ask, 'spend_today') || codeAnswer(x.ask, state, snap, now, false) !== null;
+  const kept = out.filter(works);
+  if (kept.length === 0) kept.push({ what: 'what you can spend today', ask: 'what can I spend today' }, { what: 'how your week is going', ask: 'how am I doing' });
+  return kept.slice(0, 2);
 }
 
 /**

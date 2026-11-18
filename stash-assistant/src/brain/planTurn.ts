@@ -67,6 +67,7 @@ export const PLAN_TOP_CATEGORIES = 3;
  * are not everyday spending (they are never in a plan), so they are not here: "how's my rent" is routed as before.
  * Run 8, question 170: "drinks" is Entertainment; "gym" is Health (the category exists; were it ever removed, Other).
  */
+// (Review fix 3, finding 3: no shop or brand is a category word: "ubers" was one, so "how much on ubers" was all transport.)
 export const CATEGORY_WORDS: readonly (readonly [string, PlanCategory])[] = ([
   ['food shopping', 'Food'], ['grocery shopping', 'Food'], ['food', 'Food'], ['groceries', 'Food'], ['grocery', 'Food'],
   ['eating out', 'Food'], ['takeaways', 'Food'], ['takeaway', 'Food'], ['takeouts', 'Food'], ['restaurants', 'Food'],
@@ -75,7 +76,7 @@ export const CATEGORY_WORDS: readonly (readonly [string, PlanCategory])[] = ([
   ['fun', 'Entertainment'], ['entertainment', 'Entertainment'], ['leisure', 'Entertainment'], ['socialising', 'Entertainment'],
   ['socializing', 'Entertainment'], ['hobbies', 'Entertainment'], ['drinks', 'Entertainment'],
   ['transport', 'Transport'], ['travel', 'Transport'], ['getting around', 'Transport'], ['commuting', 'Transport'],
-  ['commute', 'Transport'], ['trains', 'Transport'], ['buses', 'Transport'], ['taxis', 'Transport'], ['ubers', 'Transport'],
+  ['commute', 'Transport'], ['trains', 'Transport'], ['buses', 'Transport'], ['taxis', 'Transport'],
   ['fuel', 'Transport'], ['petrol', 'Transport'],
   ['shopping', 'Shopping'], ['clothes', 'Shopping'],
   ['health', 'Health'], ['healthcare', 'Health'], ['pharmacy', 'Health'], ['medicine', 'Health'], ['gym', 'Health'],

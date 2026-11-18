@@ -662,6 +662,8 @@ export interface WeekReview {
   billsNextWeek: { label: string; amount: Pence; due: IsoDay }[];
   goalProgress: { goalId: string; name: string; saved: Pence; target: Pence }[];
   leftoverOffer?: { amount: Pence; goalId: string; goalName: string }; // only when under budget and an active goal exists
+  /** Review fix 3 (finding 2): money back this week for things bought before it (spent is net of it; no kind is). */
+  moneyBack?: Pence;
 }
 
 /** A goal worked out but not yet confirmed (engine/goals.ts -> copy goalConfirm). */

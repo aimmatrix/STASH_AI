@@ -12,20 +12,25 @@ import { openGoals } from './askRead';
 const GREETING = /^(?:(?:hey|hi|hiya|hello|yo|oi|morning|evening|afternoon)(?: there| stash)?\s+)+/;
 // ("so far", "before then", "is that ok" keep their word: only the filler use is dropped.)
 const DROP = /\b(?:please|pls|plz|again|btw)\b|\bso\b(?! far)|(?<!\b(?:before|till|until|til|since|by|after|from) )\bthen\b|^(?:ok|okay) /g;
+/** Review fix 3 (finding 4): a leading yes / no / ok ("yes how much did i spend in october") is a reply word, not part of the question. */
+export const LEAD_REPLY = /^(?:(?:yes|yeah|yea|yep|yup|ya|no|nah|nope|ok|okay|sure|right|cool|alright)(?: then)?,?\s+)+/;
 
 /** The text as the shapes read it: lower case, no punctuation, greetings and the few filler words dropped, one space. */
 export function wholeAsk(raw: string): string {
   return normaliseText(String(raw ?? '')).replace(/[?!.,;:]+/g, ' ').replace(/\bwhats\b/g, "what's").replace(/\bhows\b/g, "how's")
     .replace(/\bwheres\b/g, "where's").replace(/\bwhens\b/g, "when's").replace(/\bive\b/g, "i've").replace(/\bim\b/g, "i'm")
-    .replace(/\s+/g, ' ').trim().replace(GREETING, '').replace(DROP, ' ').replace(/\s+/g, ' ').trim();
+    .replace(/\s+/g, ' ').trim().replace(GREETING, '').replace(LEAD_REPLY, '').replace(GREETING, '').replace(DROP, ' ').replace(/\s+/g, ' ').trim();
 }
 
 const MONTH = '(?:january|february|march|april|may|june|july|august|september|october|november|december)';
 /** One period, as askRead.ts periodOf reads it (the shapes and periodOf agree on every period a shape lets through). */
-export const PERIOD = `(?:(?:so far )?(?:today|tonight|yesterday|yday|this week|last week|this month|last month)(?: so far)?|(?:in |over |during |for )?the (?:past|last) (?:week|month)|(?:in |over |for |during )?(?:the )?(?:last|past) (?:\\d{1,2}|seven|thirty) days|(?:in |over |for |during )?(?:the )?(?:last|past) fortnight|(?:in |for |during )?${MONTH}|(?:in )?the same days last month)`;
+const AGO = '(?:\\d{1,2}|a couple of|a few|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve) (?:weeks?|days?|months?) ago|a fortnight ago';
+// (Review fix 3, finding 4: this / last year, a weekend, "N weeks ago", "the week before", a month with its year.)
+export const PERIOD = `(?:(?:so far )?(?:today|tonight|yesterday|yday|this week|last week|this month|last month)(?: so far)?|(?:in |over |during |for )?the (?:past|last) (?:week|month)|(?:in |over |for |during )?(?:the )?(?:last|past) (?:\\d{1,2}|seven|thirty) days|(?:in |over |for |during )?(?:the )?(?:last|past) fortnight|(?:in |for |during )?${MONTH}(?: 20\\d{2})?|(?:in )?the same days last month|(?:in |over |during |for )?(?:this|last|the) year(?: so far)?|so far this year|(?:in |over |during |for |on |at )?(?:the )?(?:last |previous |this )?weekend|(?:in |over |during |for )?(?:the )?(?:week|month|day) before(?: that| last| yesterday)?|(?:in |over |during |for |on )?(?:${AGO}))`;
 
+// (Review fix 3, finding 3: a shop or brand, "uber", is never a kind of spending: shopReply answers it from its own payments.)
 const KIND_WORDS = [...CATEGORY_WORDS.map(([w]) => w).filter((w) => !['other', 'fun', 'meals', 'subs', 'everything else', 'other stuff', 'other spending'].includes(w)),
-  'bills', 'rent', 'housing', 'coffee', 'coffees', 'takeout', 'uber'].sort((a, b) => b.length - a.length);
+  'bills', 'rent', 'housing', 'coffee', 'coffees', 'takeout'].sort((a, b) => b.length - a.length);
 const KIND = `(?:(?:my|the) )?(?:${KIND_WORDS.join('|')})`;
 /** One to three kinds of spending ("food", "food and transport", "eating out, coffee or drinks"). */
 export const KINDS = `${KIND}(?:(?:,? and|,? or|,| &) ${KIND}){0,2}`;

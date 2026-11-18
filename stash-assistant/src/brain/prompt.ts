@@ -5,7 +5,7 @@ import { maskAddressesAndNames } from './addressMask';
 import type { CategoriseResult, ChatContext, IntentResult } from '../types';
 import { formatExact, formatMoney } from '../money';
 import { formatDayMonth } from '../clock';
-import { BANNED_WORDS } from '../copy/format';
+import { BANNED_WORDS, moneyLeft } from '../copy/format';
 import { maskAccountLike } from '../engine/categoryLibrary';
 import { IntentSchema } from './intents';
 import { maskSecrets } from './secretTurn';
@@ -333,6 +333,7 @@ export function contextForPrompt(ctx: ChatContext): Record<string, unknown> {
   const w = ctx.week;
   // Quality push: "always show pence" -> the figures below to the penny (the guard accepts both forms of every engine figure).
   const money = hints.style?.showPence ? (p: number) => formatExact(p) : (p: number) => formatMoney(p);
+  const left = hints.style?.showPence ? (p: number) => formatExact(p) : (p: number) => moneyLeft(p);
   const head: Record<string, unknown> = {
     name: hints.callMe ? mask(hints.callMe) : firstNameOf(ctx.profile.name),
     knownAboutUser: (ctx.memory ?? []).map(memoryLine),
@@ -363,10 +364,11 @@ export function contextForPrompt(ctx: ChatContext): Record<string, unknown> {
       date: d.date,
       spentToday: money(d.spentToday),
       ...(hints.leftLocked ? { leftIsPrivate: LEFT_LOCKED_NOTE } : {
-        todaysAmount: money(d.allowanceToday),
+        // (Review fix 3, finding 1: what is left, rounded DOWN as every fixed reply says it, moneyLeft; pounds and pence when asked for.)
+        todaysAmount: d.spentToday === 0 ? left(d.allowanceToday) : money(d.allowanceToday),
         // Only once something has been spent today and they are not over: before that, todaysAmount is itself what is left.
-        ...(d.spentToday > 0 && d.spentToday <= d.allowanceToday ? { leftToday: money(d.allowanceToday - d.spentToday) } : {}),
-        leftThisWeek: d.remainingWeek >= 0 ? money(d.remainingWeek) : `${money(-d.remainingWeek)} over this week's amount`,
+        ...(d.spentToday > 0 && d.spentToday <= d.allowanceToday ? { leftToday: left(d.allowanceToday - d.spentToday) } : {}),
+        leftThisWeek: d.remainingWeek >= 0 ? left(d.remainingWeek) : `${money(-d.remainingWeek)} over this week's amount`,
       }),
       daysLeftIncludingToday: d.daysLeftIncludingToday,
       overToday: d.overToday,

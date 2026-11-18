@@ -1,7 +1,7 @@
 // Chat copy for every outbound message (PLAN.md sections 1.2 and 1.3). One pure function per
 // message: input = engine output, output = WhatsApp text. No I/O, clock or randomness.
 import type { DayState, Goal, GoalProposal, IsoDay, Pence, Question, WeekPlan, WeekReview } from '../types';
-import { ceilToPound, floorToPound, threshold } from '../money';
+import { ceilToPound, floorToPound, formatExact, threshold } from '../money';
 import { formatDayMonth } from '../clock';
 import {
   LIMITS, billAmount, bold, displayName, dueWhen, money, moneyLeft, optionLines, shortWeekday,
@@ -197,19 +197,21 @@ function reviewText(r: WeekReview, o: { goals: number; secondBill: boolean; bill
   const streak = r.streak >= 2 ? `, ${r.streak} weeks in a row` : '';
   const lines: string[] = [];
   let head: string;
+  // Review fix 3 (finding 2): the week's figures exactly as every other reply says them: spent in the house format (the week's status,
+  // the breakdown), what is left rounded down (moneyLeft, the leftover offer's whole pounds). With money back for things bought before
+  // the week, spent and the kind in pounds and pence, as the breakdown then says them, and the money back said beside them.
+  const f = r.moneyBack ? formatExact : money;
   if (r.budget <= 0) {
-    head = `${mine}: ${bold(`${money(r.spent)} spent`)}.`;
+    head = `${mine}: ${bold(`${f(r.spent)} spent`)}.`;
   } else if (r.underBudget) {
-    // Spent rounds up and left rounds down, so the two add up to the budget and the
-    // 'left' figure matches the leftover offer (which moves whole pounds only).
-    const spentShown = r.spent >= threshold('whole_figure_from') ? ceilToPound(r.spent) : r.spent;
     const leftShown = r.leftoverOffer ? r.leftoverOffer.amount : r.left >= threshold('whole_figure_from') ? floorToPound(r.left) : r.left;
     head = r.left > 0
-      ? `${mine}: ${bold(`${money(spentShown)} of ${money(r.budget)}`)} 🎉 ${money(leftShown)} left${streak}.`
-      : `${mine}: ${bold(`${money(r.spent)} of ${money(r.budget)}`)} 🎉 Spot on${streak}.`;
+      ? `${mine}: ${bold(`${f(r.spent)} of ${money(r.budget)}`)} 🎉 ${money(leftShown)} left${streak}.`
+      : `${mine}: ${bold(`${f(r.spent)} of ${money(r.budget)}`)} 🎉 Spot on${streak}.`;
   } else {
-    head = `${mine}: ${bold(`${money(r.spent)} of ${money(r.budget)}`)}. ${money(-r.left)} over, no stress.`;
+    head = `${mine}: ${bold(`${f(r.spent)} of ${money(r.budget)}`)}. ${money(-r.left)} over, no stress.`;
   }
+  if (r.moneyBack) head += ` That's after ${f(r.moneyBack)} back for things bought before the week.`;
   lines.push(head);
 
   if (o.category && r.topCategory?.target !== undefined) {
@@ -219,7 +221,7 @@ function reviewText(r: WeekReview, o: { goals: number; secondBill: boolean; bill
     const c = r.topCategory;
     const band = threshold('about_usual_band');
     const cmp = c.diff > band ? `${money(c.diff)} more than usual` : c.diff < -band ? `${money(-c.diff)} less than usual` : 'about usual';
-    lines.push(`${c.category} was ${money(c.spent)}, ${cmp}.`);
+    lines.push(`${c.category} was ${f(c.spent)}, ${cmp}.`);
   }
 
   const next: string[] = [];

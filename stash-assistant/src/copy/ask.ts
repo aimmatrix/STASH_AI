@@ -175,3 +175,21 @@ export function inVsOut(rows: string[], payDay: string | null, billsThisMonth: s
   return paragraphs('Money in and spending, month by month:', bulletLines(rows),
     [billsThisMonth ? `${billsThisMonth} of this month's spending is bills and rent, most of it early in the month.` : null, payDay ? `Your next pay lands ${payDay}.` : null].filter(Boolean).join(' '));
 }
+
+// Review fix 3 (finding 4): who pays them and what comes in, from the income the engine knows; pay days in a month.
+export function incomeList(rows: string[]): string {
+  return paragraphs('Money I can see coming in:', bulletLines(rows));
+}
+export function payDaysIn(month: string, days: string[]): string {
+  if (days.length === 0) return bold(`I can't see a pay due in ${month}.`);
+  return days.length === 1 ? `${bold(`Your pay is due ${days[0]}`)}.` : paragraphs(`Pay due in ${month}:`, bulletLines(days));
+}
+
+// Review fix 3 (finding 3): one shop or brand, from the payments to it.
+export function shopSpent(amount: string, shop: string, period: string, parts: string[]): string {
+  return parts.length > 1 ? paragraphs(`${bold(`${amount} at ${shop} ${period}.`)}`, bulletLines(parts)) : bold(`${amount} at ${shop} ${period}.`);
+}
+export function shopNothing(shop: string, period: string): string { return bold(`Nothing at ${shop} ${period} that I can see.`); }
+
+// Review fix 3 (finding 6): what is left for the weekend is what is left of the week (it runs to Sunday).
+export function weekendLead(sunday: string): string { return `For the weekend, it's what's left of your week, which runs to ${sunday}:`; }

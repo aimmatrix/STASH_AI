@@ -176,7 +176,9 @@ interface Ctx {
    * Review fix 2 (finding 6): while set, a question Stash would ask is kept here (with its lock) instead of sent, so the rest of a "no, <a
    * question>" text is answered first and the still-open question is asked LAST, as its own message.
    */
-  deferQuestions?: { text: string; lock?: ReplyLock }[];
+  deferQuestions?: { text: string; kind?: OutboundKind; lock?: ReplyLock }[];
+  /** Review fix 3 (finding 7): with deferQuestions, every message after the first deferred question is held too (its order kept). */
+  deferFollowing?: boolean;
   /** This turn added to or used the undo list: the conversation's length is noted at its end (state.undoTurn). */
   stamp?: boolean;
   /** The person asked to delete their data and was removed this turn: their state is not saved again. */
@@ -628,7 +630,8 @@ function modelLock(c: Ctx, ctx: ReturnType<typeof buildChatContext>): void {
 }
 
 async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOptions, 'threadMask'>): Promise<void> {
-  if (c.deferQuestions && kind === 'question') { c.deferQuestions.push({ text, ...(c.locked ? { lock: c.locked } : {}) }); c.locked = undefined; return; }
+  // (Review fix 3, finding 7: while a flow's yes is applied, a message after its first question keeps its place behind that question.)
+  if (c.deferQuestions && (kind === 'question' || (c.deferFollowing && c.deferQuestions.length > 0))) { c.deferQuestions.push({ text, kind, ...(c.locked ? { lock: c.locked } : {}) }); c.locked = undefined; return; }
   // Security S4.4 (PASSKEY_ENABLED=1, private mode on): a locked topic is one line with a verify link; what would have been said is
   // sealed in the link and shown on the page after the check. Anyone else: c.locked is dropped and nothing changes.
   const lock = c.locked;
@@ -1171,28 +1174,13 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // answer took the whole text and the "no" was lost with the question left open.
   // Review fix 2 (finding 6): the "no" can leave the question open (a variable income: "How much a week should I plan on?"). The rest is
   // answered whenever a code answer or a fixed read-only reply fits it, and the question still open is asked again LAST, on its own.
-  if (!state.flow && pending && YES_NO_KINDS.has(pending.kind) && !c.images) {
-    const lead = splitLeadingReply(raw);
-    const fits = lead && !correctsLast(raw) ? (codeFits(c, lead.rest, refresh(state, c.now)) ? 'code' : readOnlyFits(c, lead.rest, refresh(state, c.now))) : null;
-    if (lead && fits) {
-      c.holdNextQuestion = true;
-      c.deferQuestions = [];
-      try { await answerOrStray(c, { type: lead.reply }); } finally { c.holdNextQuestion = false; }
-      const held = c.deferQuestions;
-      c.deferQuestions = undefined;
-      const flow = state.flow;
-      state.flow = undefined; // (the rest is read as its own question; the question's flow is put back before it is asked again)
-      try {
-        const after = refresh(state, c.now);
-        const rest = parseRules(lead.rest, { today: after.today });
-        if (fits === 'code') await askedAnswerTurn(c, lead.rest, rest, after);
-        else if (fits === 'accounts') await sayAccounts(c, lead.rest);
-        else await execute(c, rest.intent, lead.rest, after);
-      } finally { if (flow && !state.flow) state.flow = flow; }
-      for (const q of held) { c.locked = q.lock; await say(c, 'question', q.text); }
-      return;
-    }
-  }
+  // Review fix 3 (finding 7): THE rule for a leading yes or no with more after it ("no what did october cost me", "yes how much did i
+  // spend in october", "yes spent 5 on coffee"). A yes / no that validly answers what is open (a yes/no set-up question, or a flow
+  // waiting for a yes or no: a split's "Shall I save it?", a goal's read-back) is applied ONCE; then the rest is answered as its own
+  // message (a code answer, a fixed read-only reply, a change the rules read surely such as a spend, else the honest line); then any
+  // question still open is asked LAST, on its own. A yes / no that answers nothing open (a "What is it?" question) is not applied: the
+  // rest is answered, and that question is asked again last. Nothing is dropped and nothing is sent twice.
+  if (!c.images && !correctsLast(raw) && (await leadThenRest(c, raw, pending, snap))) return;
   const split = !state.flow && pending && YES_NO_KINDS.has(pending.kind) && rr.intent.type !== 'confirm' && rr.intent.type !== 'decline'
     ? splitLeadingReply(raw) : null;
   if (split) {
@@ -1996,9 +1984,65 @@ async function askedAnswerTurn(c: Ctx, raw: string, rr: Rules, snap: Snapshot, o
  * Review fix 2 (finding 8): the week's status (or today's) read for a question that names something else: another period, a kind, a goal,
  * a bank, pay or a shop. Not when the text is one of the fixed reply's own phrasings, and not for a text that only tells Stash something.
  */
-function offStatus(c: Ctx, raw: string, intent: 'week_status' | 'spend_today'): boolean {
+function offStatus(c: Ctx, raw: string, intent: 'week_status' | 'spend_today' | 'upcoming_bills'): boolean {
   if (!raw || rulesOwnQuestion(raw, intent) || !asksQuestion(raw)) return false;
   return namesOther(raw, c.state, intent === 'spend_today' ? 'today' : 'week');
+}
+
+/** Review fix 3 (finding 7): a flow whose open question a bare yes or no answers (its read-back or offer). */
+function flowTakesYesNo(flow: FlowState | undefined): boolean {
+  if (!flow) return false;
+  if (flow.type === 'goal') return flow.awaiting === 'confirm';
+  return YES_NO_FLOWS[flow.type] !== undefined;
+}
+
+/** Review fix 3 (finding 7): the yes / no, then the rest, then the open question last (see the rule at its call in route). */
+async function leadThenRest(c: Ctx, raw: string, pending: Question | undefined, snap: Snapshot): Promise<boolean> {
+  const { state } = c;
+  const lead = splitLeadingReply(raw);
+  if (!lead) return false;
+  const own = (k: Question['kind']) => k === 'basket' || k === 'split_paid';
+  const flowYesNo = flowTakesYesNo(state.flow);
+  const qYesNo = !state.flow && !!pending && YES_NO_KINDS.has(pending.kind) && !own(pending.kind);
+  const qOther = !state.flow && !!pending && !YES_NO_KINDS.has(pending.kind) && !own(pending.kind) ? pending : undefined;
+  if (!flowYesNo && !qYesNo && !qOther) return false;
+  const restRead = parseRules(lead.rest, { today: snap.today });
+  const restChanges = restRead.confidence >= RULES_SURE && !['smalltalk', 'answer', 'confirm', 'decline', 'unknown'].includes(restRead.intent.type) && !READ_ONLY.has(restRead.intent.type);
+  const restAsks = asksQuestion(lead.rest) || codeFits(c, lead.rest, snap) || !!readOnlyFits(c, lead.rest, snap);
+  // (A rest that neither asks nor changes anything, "yes cheers mate", is left to the steps below: the yes is the reply.)
+  if (!restChanges && !restAsks) return false;
+  c.holdNextQuestion = true;
+  c.deferQuestions = [];
+  try {
+    if (qYesNo) await answerOrStray(c, { type: lead.reply });
+    else if (flowYesNo) { c.deferFollowing = true; await handleFlow(c, lead.reply === 'confirm' ? 'yes' : 'no', { intent: { type: lead.reply }, confidence: 1, source: 'rules' }, snap); }
+  } finally { c.holdNextQuestion = false; c.deferFollowing = false; }
+  const flow = state.flow;
+  state.flow = undefined; // (the rest is read as its own message; a flow still open is put back after it)
+  try {
+    const after = refresh(state, c.now);
+    await answerRest(c, lead.rest, after);
+  } finally { if (flow && !state.flow) state.flow = flow; }
+  const held = c.deferQuestions ?? [];
+  c.deferQuestions = undefined;
+  for (const q of held) { c.locked = q.lock; await say(c, q.kind ?? 'question', q.text); }
+  // (The "What is it?" question the yes / no did not answer: still open, asked again last, as it was first asked.)
+  if (qOther && qOther.status === 'asked' && !state.flow && held.length === 0) {
+    qOther.askedAt = nowIso(c);
+    await sayLocked(c, 'question', 'question', copy.question(qOther, 0, 0));
+  }
+  return true;
+}
+
+/** Review fix 3 (finding 7): the rest after a leading yes / no, answered as its own message; never dropped. */
+async function answerRest(c: Ctx, text: string, snap: Snapshot): Promise<void> {
+  const r = parseRules(text, { today: snap.today });
+  if (codeFits(c, text, snap) && (await askedAnswerTurn(c, text, r, snap))) return;
+  const ro = readOnlyFits(c, text, snap);
+  if (ro === 'accounts') return sayAccounts(c, text);
+  if (ro === 'intent') return execute(c, r.intent, text, snap);
+  if (r.confidence >= RULES_SURE && !['smalltalk', 'answer', 'confirm', 'decline', 'unknown'].includes(r.intent.type) && !READ_ONLY.has(r.intent.type)) return dispatch(c, text, r, snap);
+  return say(c, 'reply', cantLine(text, c.state, snap, !!c.deps.llm && !c.screened));
 }
 
 /** Review fix 2 (finding 6): the fixed read-only replies a rest after "no" may get: today, the week, the bills, the goals, the accounts. */
@@ -2736,6 +2780,9 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
       return say(c, 'reply', styled(c, 'week_status', copy.weekStatus({ day: now.day, plan: now.plan }), now));
     }
     case 'upcoming_bills':
+      // (Review fix 3, finding 4: this week's bills are never the answer to "what bills have I got in December" or "anything due this
+      // month at school": the code answer for bills in a month took the first, the honest line takes what it could not.)
+      if (offStatus(c, raw, 'upcoming_bills')) return say(c, 'reply', cantLine(raw, state, snap, !!c.deps.llm && !c.screened));
       return say(c, 'reply', styled(c, 'upcoming_bills', copy.upcomingBills({ bills: snap.plan.billsThisWeek, today: snap.today }), snap));
     case 'help': // (P4 audit, PASSKEY_ENABLED=1 only: one more line naming NOT ME while a security notice is recent; unset, exactly help())
       return say(c, 'reply', helpWithNotMe(state, copy.help(helpFeatures()), c.now));
