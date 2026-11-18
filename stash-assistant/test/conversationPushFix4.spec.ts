@@ -412,3 +412,47 @@ describe('6 (H5). a kind\'s figure is the breakdown\'s, on every path, plan swit
     expect(r.back.get('Shopping')).toBe(4500);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('7 (H6). a yes\'s own result goes first; only the question that follows it waits, asked last', () => {
+  const RESTS: [string, RegExp][] = [['and £12 lunch', /£12 on lunch/], ['who pays me', /coming in|That's private/], ['how much is left this week', /left this week/],
+    ['spent 5 on coffee', /£5 on coffee/], ['what did october cost me', /spent in October/]];
+  for (const priv of [false, true]) {
+    for (const [rest, want] of RESTS) {
+      it(`${priv ? 'private mode, ' : ''}split read-back + "yes ${rest}": saved, the forward message next, the rest, then the pay-back question last`, async () => {
+        const w = await person({ private: priv });
+        await w.ask('split £48 dinner with jay');
+        const out = await w.asks(`yes ${rest}`);
+        const label = out.join('\n//\n');
+        expect(out[0], label).toMatch(/^Got it, £48 on dinner\. .*Split saved: Jay owes you £24\. Forward the next message to Jay\.$/);
+        expect(out[1], label).toMatch(/^Dinner, £24\. Pay me here: /);
+        expect(out.slice(2, -1).join('\n'), label).toMatch(want);
+        expect(out.at(-1), label).toMatch(/^How should people pay you back\?/);
+        expect(out.filter((m) => /How should people pay you back/.test(m)), label).toHaveLength(1);
+        expect(w.s().splits ?? [], label).toHaveLength(1);
+      });
+    }
+  }
+  it('figures in a later message include everything done before it: the lunch after the dinner says the day as it now is', async () => {
+    const w = await person();
+    await w.ask('split £48 dinner with jay');
+    const out = await w.asks('yes and £12 lunch');
+    const overs = out.map((m) => /£(\d+) over today's/.exec(m)?.[1]).filter(Boolean).map(Number);
+    expect(overs).toEqual([10, 22]); // (the dinner, then the lunch on top of it: the last figure said is the day as it is)
+  });
+  it('a goal read-back + "yes and £12 lunch": the goal\'s result first, then the lunch', async () => {
+    const w = await person();
+    await w.ask('save £300 for a bike by march');
+    const out = await w.asks('yes and £12 lunch');
+    expect(out[0]).toMatch(/Bike is on/);
+    expect(out[1]).toMatch(/£12 on lunch/);
+  });
+  it('a plain yes is unchanged: one message saved + question, then the forward message', async () => {
+    const w = await person();
+    await w.ask('split £48 dinner with jay');
+    const out = await w.asks('yes');
+    expect(out).toHaveLength(2);
+    expect(out[0]).toMatch(/Split saved: .* How should people pay you back\?/);
+    expect(out[1]).toMatch(/^Dinner, £24\. Pay me here/);
+  });
+});

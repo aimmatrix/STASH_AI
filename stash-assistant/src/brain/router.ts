@@ -176,7 +176,7 @@ interface Ctx {
    * Review fix 2 (finding 6): while set, a question Stash would ask is kept here (with its lock) instead of sent, so the rest of a "no, <a
    * question>" text is answered first and the still-open question is asked LAST, as its own message.
    */
-  deferQuestions?: { text: string; kind?: OutboundKind; lock?: ReplyLock }[];
+  deferQuestions?: { text: string; kind?: OutboundKind; lock?: ReplyLock; part?: true }[];
   /** Review fix 3 (finding 7): with deferQuestions, every message after the first deferred question is held too (its order kept). */
   deferFollowing?: boolean;
   /** This turn added to or used the undo list: the conversation's length is noted at its end (state.undoTurn). */
@@ -615,6 +615,20 @@ function sayMemory(c: Ctx, raw: string, text: string): Promise<void> {
   return say(c, 'reply', text);
 }
 
+/**
+ * Review fix 4 (H6): where the asking part of a message starts: the first sentence that ends in "?", when something is said before it
+ * ("Split saved: … to Jay. How should people pay you back? Send a pay link…" -> the start of "How should…"). 0: the message is all
+ * question (or no "?" in it). Numbered options after the question stay with it.
+ */
+function questionStart(text: string): number {
+  const re = /(^|[.!]\s+|\n+)([^.!?\n]*\?)/g;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const at = m.index + m[1].length;
+    return at > 0 && text.slice(0, at).trim().length > 0 ? at : 0;
+  }
+  return 0;
+}
+
 /** Security S4.4: say a reply that is a locked topic (lock/privateMode.ts LOCKED_TOPICS). Exactly say() for anyone not in private mode. */
 function sayLocked(c: Ctx, topic: ReplyLock, kind: OutboundKind, text: string, o?: Pick<SendOptions, 'threadMask'>): Promise<void> {
   c.locked = topic;
@@ -631,7 +645,18 @@ function modelLock(c: Ctx, ctx: ReturnType<typeof buildChatContext>): void {
 
 async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOptions, 'threadMask'>): Promise<void> {
   // (Review fix 3, finding 7: while a flow's yes is applied, a message after its first question keeps its place behind that question.)
-  if (c.deferQuestions && (kind === 'question' || (c.deferFollowing && c.deferQuestions.length > 0))) { c.deferQuestions.push({ text, kind, ...(c.locked ? { lock: c.locked } : {}) }); c.locked = undefined; return; }
+  // (Review fix 4, H6: the yes's own result is never held: a message that says what was done and then asks ("Split saved: Jay owes you
+  // £24. Forward the next message to Jay. How should people pay you back? …") goes now up to its question; only the question is held,
+  // asked last. The messages after it (the one to forward) are not held behind a question that is only a part.)
+  if (c.deferQuestions && c.deferFollowing && kind === 'question' && !c.locked && !c.deferQuestions.some((q) => !q.part)) {
+    const cut = questionStart(text);
+    if (cut > 0) {
+      c.deferQuestions.push({ text: text.slice(cut).trim(), kind, part: true });
+      text = text.slice(0, cut).trim();
+      kind = 'reply';
+    }
+  }
+  if (c.deferQuestions && (kind === 'question' || (c.deferFollowing && c.deferQuestions.some((q) => !q.part)))) { c.deferQuestions.push({ text, kind, ...(c.locked ? { lock: c.locked } : {}) }); c.locked = undefined; return; }
   // Security S4.4 (PASSKEY_ENABLED=1, private mode on): a locked topic is one line with a verify link; what would have been said is
   // sealed in the link and shown on the page after the check. Anyone else: c.locked is dropped and nothing changes.
   const lock = c.locked;
