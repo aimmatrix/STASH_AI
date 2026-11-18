@@ -31,7 +31,7 @@ import type {
   UserState,
 } from '../types';
 import { featureOn } from '../features';
-import { categoryPlanFromAnalysis, EVERYTHING_ELSE, planCategoryOf, spentByPlanCategory } from '../engine/categoryPlan';
+import { categoryPlanFromAnalysis, EVERYTHING_ELSE, planCategoryOf, spentAndBackByPlanCategory, spentByPlanCategory } from '../engine/categoryPlan';
 import { obligationTxnIds } from '../engine/analyse';
 import { spendEffect } from '../engine/filters';
 import type { Habit } from '../engine/habits';
@@ -45,7 +45,8 @@ import { addDays, localMinutes, toLocalIsoDay } from '../clock';
 import { normaliseText, parseCorrection } from './rules';
 import { timeZoneFor } from '../bank/countries';
 import { recordAsk, settleAsk, shouldAsk } from './knowledge';
-import { checkMessage } from '../copy/format';
+import { checkMessage, money } from '../copy/format';
+import * as askCopy from '../copy/ask';
 import * as planCopy from '../copy/plan';
 import type { OverAlertCategory } from '../copy/plan';
 
@@ -299,6 +300,11 @@ export function proposalLines(plan: CategoryPlan): Parameters<typeof planCopy.pl
   };
 }
 
+/** Review fix 4 (H5): money back this week for a kind bought before it, said beside the kind's figure as the breakdown does. */
+function backLine(category: PlanCategory, back: Pence): string {
+  return back > 0 ? `\n${askCopy.backForKind(money(back), category === EVERYTHING_ELSE ? 'other things' : category.toLowerCase())}` : '';
+}
+
 async function statusTurn(state: UserState, read: Extract<PlanSentence, { kind: 'status' }>, ctx: PlanTurnCtx): Promise<boolean> {
   // No plan saved, or this week has no figure to scale it to: the text is routed exactly as before (FAIL-SAFE: no new reply to an old
   // sentence without a plan).
@@ -306,8 +312,10 @@ async function statusTurn(state: UserState, read: Extract<PlanSentence, { kind: 
   if (!plan) return noPlanStatus(read, ctx);
   const asked = read.category;
   const category = asked === EVERYTHING_ELSE ? EVERYTHING_ELSE : planCategoryOf(plan, asked as Category);
-  const byCategory = spentThisWeek(plan, ctx.snap);
+  const both = spentAndBackByPlanCategory(plan, ctx.snap.analysis.txns, obligationTxnIds(ctx.snap.analysis), ctx.snap.plan.countFrom, ctx.snap.today, ctx.snap.analysis.rules);
+  const byCategory = both.spent;
   const spent = byCategory.get(category) ?? 0;
+  const back = both.back.get(category) ?? 0;
   const limit = limitOf(plan, category);
   const own = category === asked;
   const askedName = own ? undefined : (asked as string);
@@ -319,7 +327,7 @@ async function statusTurn(state: UserState, read: Extract<PlanSentence, { kind: 
   await ctx.say('reply', planCopy.categoryStatus({
     category, spent, limit, ...(askedName ? { asked: askedName } : {}), ...(spare > 0 ? { spare } : {}),
     ...(fullWeek !== undefined && fullWeek > limit ? { fullWeek } : {}),
-  }));
+  }) + backLine(category, back));
   return true;
 }
 
@@ -334,9 +342,10 @@ async function noPlanStatus(read: Extract<PlanSentence, { kind: 'status' }>, ctx
   const { snap } = ctx;
   const only = { targets: [{ category, weeklyMinor: 0 }] } as unknown as Pick<CategoryPlan, 'targets'>;
   const bills = obligationTxnIds(snap.analysis);
-  const spent = spentByPlanCategory(only, snap.analysis.txns, bills, snap.plan.countFrom, snap.today, snap.analysis.rules).get(category) ?? 0;
+  const now = spentAndBackByPlanCategory(only, snap.analysis.txns, bills, snap.plan.countFrom, snap.today, snap.analysis.rules);
+  const spent = now.spent.get(category) ?? 0;
   const before = spentByPlanCategory(only, snap.analysis.txns, bills, addDays(snap.plan.countFrom, -7), addDays(snap.today, -7), snap.analysis.rules).get(category) ?? 0;
-  await ctx.say('reply', planCopy.categoryWeekNoPlan({ category, spent, ...(before > 0 ? { lastWeek: before } : {}) }));
+  await ctx.say('reply', planCopy.categoryWeekNoPlan({ category, spent, ...(before > 0 ? { lastWeek: before } : {}) }) + backLine(category, now.back.get(category) ?? 0));
   return true;
 }
 

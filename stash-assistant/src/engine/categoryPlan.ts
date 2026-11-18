@@ -34,7 +34,7 @@ import type {
 import { addDays, diffDays, weekStartOf } from '../clock';
 import { THRESHOLDS } from '../money';
 import { categorise } from './categorise';
-import { spendEffect } from './filters';
+import { everydaySplit, spendEffect } from './filters';
 import { detectHabits, type Habit } from './habits';
 import { normaliseKey, slugKey } from './normalise';
 import { obligationTxnIds } from './analyse';
@@ -661,22 +661,31 @@ export function planCategoryOf(plan: Pick<CategoryPlan, 'targets'>, category: Ca
   return plan.targets.some((t) => t.category === category) ? category : EVERYTHING_ELSE;
 }
 
-/** Everyday spending per plan category over [from, to] (inclusive days), net of refunds, never below nothing. */
+/**
+ * Everyday spending per plan category over [from, to] (inclusive days), never below nothing. Review fix 4 (H5): the one rule
+ * (engine/filters.ts everydaySplit), the same the breakdown, the weekly review and the code answers use: a refund of a purchase made in
+ * the range is taken off that purchase's kind; money back for something bought BEFORE the range is not (spentAndBackByPlanCategory
+ * gives it as its own figure). Before, "how much on shopping this week" said £0 (a refund of an October purchase taken off this week's
+ * shopping) while the breakdown said "Shopping £40 • Money back -£45".
+ */
 export function spentByPlanCategory(
   plan: Pick<CategoryPlan, 'targets'>, txns: readonly Txn[], obligationIds: ReadonlySet<string>, from: IsoDay, to: IsoDay,
   rules: readonly AnswerRule[] = [],
 ): Map<PlanCategory, Pence> {
-  const out = new Map<PlanCategory, Pence>();
-  for (const t of withoutOneOffs(txns, rules)) {
-    if (t.date < from || t.date > to) continue;
-    const category = categoryOf(t);
-    const effect = spendEffect({ ...t, category }, obligationIds);
-    if (effect === 0) continue;
-    const key = planCategoryOf(plan, category);
-    out.set(key, (out.get(key) ?? 0) + effect);
-  }
-  for (const [k, v] of out) if (v < 0) out.set(k, 0);
-  return out;
+  return spentAndBackByPlanCategory(plan, txns, obligationIds, from, to, rules).spent;
+}
+
+/** spentByPlanCategory, and the money back per plan category for things bought before the range. */
+export function spentAndBackByPlanCategory(
+  plan: Pick<CategoryPlan, 'targets'>, txns: readonly Txn[], obligationIds: ReadonlySet<string>, from: IsoDay, to: IsoDay,
+  rules: readonly AnswerRule[] = [],
+): { spent: Map<PlanCategory, Pence>; back: Map<PlanCategory, Pence> } {
+  const split = everydaySplit(withoutOneOffs(txns, rules).map((t) => (t.category ? t : { ...t, category: categoryOf(t) })), obligationIds, from, to);
+  const spent = new Map<PlanCategory, Pence>();
+  const back = new Map<PlanCategory, Pence>();
+  for (const [c, v] of split.byCat) { const k = planCategoryOf(plan, c); spent.set(k, (spent.get(k) ?? 0) + v); }
+  for (const [c, v] of split.backByCat) { const k = planCategoryOf(plan, c); back.set(k, (back.get(k) ?? 0) + v); }
+  return { spent, back };
 }
 
 // ---- the accuracy check ----------------------------------------------------------------------------------------------------------

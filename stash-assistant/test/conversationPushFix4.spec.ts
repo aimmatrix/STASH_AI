@@ -369,3 +369,46 @@ describe('5 (H4). a relative day is read as itself, cold and after every kind of
     expect(await w.ask('and the day before?')).toMatch(/Fri 6 Nov/);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('6 (H5). a kind\'s figure is the breakdown\'s, on every path, plan switch on (with and without a saved plan) and off', () => {
+  const KINDS: [string, string][] = [['shopping', 'Shopping'], ['food', 'Food'], ['transport', 'Transport'], ['health', 'Health']];
+  const PATHS = (k: string) => [`how much did i spend on ${k} this week`, `how's ${k}`, `how much have i spent on ${k} so far this week`, `what have i spent on ${k} this week`];
+  const pounds = (s: string) => Number(s.replace(/[£,]/g, ''));
+  for (const mode of ['plan switch off', 'plan switch on, no plan', 'plan switch on, plan saved'] as const) {
+    it(`${mode}: every kind, every path`, async () => {
+      const w = await reviewed(mode === 'plan switch off' ? { switches: DEMO_SWITCHES } : {});
+      if (mode === 'plan switch on, plan saved') { await w.ask('build my budget from my spending'); await w.ask('yes'); expect(w.s().categoryPlan).toBeTruthy(); }
+      const breakdown = await w.ask('where did my money go this week');
+      const back = pounds(/• Money back -(£[\d.,]+)/.exec(breakdown)![1]);
+      expect(back).toBe(45);
+      const own = new Set((w.s().categoryPlan?.targets ?? []).map((x) => x.category as string));
+      let checked = 0;
+      for (const [k, cat] of KINDS) {
+        const line = new RegExp(`• ${cat} (£[\\d.,]+)`).exec(breakdown);
+        const want = line ? Math.round(pounds(line[1])) : 0;
+        for (const q of PATHS(k)) {
+          const out = await w.ask(q);
+          if (mode === 'plan switch on, plan saved' && !own.has(cat)) continue; // (a kind counted with others in "everything else": that group's figure)
+          if (/^I'm not sure|^I can't answer/.test(out)) continue; // (a path this mode does not answer: never a figure, so never a second one)
+          const got = /£([\d,]+(?:\.\d\d)?)/.exec(out);
+          expect(got, `${mode}: "${q}" -> ${out}`).toBeTruthy();
+          expect(Math.round(pounds(got![1])), `${mode}: "${q}" -> ${out}`).toBe(want);
+          checked++;
+          // (Shopping's £45 money back is for Zara bought in October: said beside the figure, never netted into it.)
+          if (cat === 'Shopping') expect(out, `${mode}: "${q}"`).toMatch(/£45 came back/);
+          else expect(out, `${mode}: "${q}"`).not.toMatch(/came back/);
+        }
+      }
+      expect(checked, mode).toBeGreaterThanOrEqual(mode === 'plan switch on, plan saved' ? 2 : 8);
+    });
+  }
+  it('spentByPlanCategory keeps a refund of an earlier purchase out of the kind, and gives it as money back', async () => {
+    const { spentAndBackByPlanCategory } = await import('../src/engine/categoryPlan');
+    const txns = [t('a', '2026-10-20', -4500, 'ARGOS', { category: 'Shopping' }), t('ar', '2026-11-09', 4500, 'ARGOS REFUND', { type: 'refund', category: 'Shopping', refundOf: 'a' }),
+      t('b', '2026-11-09', -6000, 'JOHN LEWIS', { category: 'Shopping' }), t('br', '2026-11-10', 2000, 'JOHN LEWIS REFUND', { type: 'refund', category: 'Shopping', refundOf: 'b' })];
+    const r = spentAndBackByPlanCategory({ targets: [{ category: 'Shopping', weeklyMinor: 0 }] }, txns, new Set(), '2026-11-09', '2026-11-10');
+    expect(r.spent.get('Shopping')).toBe(4000);
+    expect(r.back.get('Shopping')).toBe(4500);
+  });
+});

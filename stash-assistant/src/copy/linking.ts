@@ -231,8 +231,11 @@ export function digestFigures(a: Analysis, today: IsoDay): DigestFigures {
   const out = Math.max(0, recent.filter((t) => t.amount < 0 && t.category !== 'Savings').reduce((s, t) => s - t.amount, 0) - refunded);
   const inn = recent.filter((t) => t.amount > 0 && t.type !== 'refund').reduce((s, t) => s + t.amount, 0);
   const byCat = new Map<string, Pence>();
+  // (Review fix 4, H5, one rule everywhere (engine/filters.ts everydaySplit): a refund only takes off a kind when what it gives back was
+  // bought in the same days; money back for something bought before them is in the net total, never taken off a kind.)
+  const recentIds = new Set(recent.map((t) => t.id));
   for (const t of recent) {
-    if (t.category === 'Savings' || (t.amount >= 0 && !refunds.includes(t))) continue;
+    if (t.category === 'Savings' || (t.amount >= 0 && !(refunds.includes(t) && recentIds.has(t.refundOf as string)))) continue;
     const c = t.category ?? 'Other';
     byCat.set(c, (byCat.get(c) ?? 0) - t.amount);
   }
