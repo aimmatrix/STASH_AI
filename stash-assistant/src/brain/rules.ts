@@ -259,7 +259,8 @@ function labelFrom(t: string, raw?: string, pence?: Pence): string | undefined {
   const start = verb >= 0 ? verb + 1 : Math.max(0, clauseStart);
   const clean = (ws: string[]): string[] => ws.join(' ').replace(/\b(?:came|comes|went|goes) out\b/g, ' ').replace(AMOUNT_TOKEN(), ' ').replace(SIGNS(), ' ')
     // An '&' inside a name stays ('m&s'); one standing alone or left at a word's edge once the amount is gone ('£20&£10 on lunch') is not.
-    .replace(/(?<!\p{L})&|&(?!\p{L})/gu, ' ').split(/\s+/).filter((w) => w && !LABEL_STOP.has(w) && !NEVER_LABEL.test(w))
+    // (Merge M3, Part 3: "make up" is one thing bought: its "up" is no filler there.)
+    .replace(/(?<!\p{L})&|&(?!\p{L})/gu, ' ').split(/\s+/).filter((w, i, ws) => w && (!LABEL_STOP.has(w) || (w === 'up' && ws[i - 1] === 'make')) && !NEVER_LABEL.test(w))
     .filter((w, i, ws) => !ws.slice(0, i + 1).every((x) => LEAD_PRONOUN.test(x)));
   /** "for my sister", "for him", "for mum": a person the thing was for, never the thing (fix round 1). */
   const forPerson = (i: number): boolean => all[i] === 'for' && (PERSON_WORD.test(all[i + 1] ?? '') || RELATION.test(all[i + 1] ?? '')

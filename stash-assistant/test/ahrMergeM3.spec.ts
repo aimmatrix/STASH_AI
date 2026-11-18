@@ -273,3 +273,23 @@ describe('MR1b F6, F7: spends said while something is open', () => {
     });
   }
 });
+
+describe('Part 3 and MR1b lows', () => {
+  it('"£20 on make up" is labelled "make up"', async () => {
+    const w = await person();
+    expect((await w.asks('£20 on make up'))[0]).toMatch(/^Got it, £20 on make up\./);
+    expect(w.s().txns.filter((t) => t.type === 'cash_manual').map((t) => t.description)).toEqual(['MAKE UP']);
+  });
+  it.each(['spent £5 on no', 'paid £5 on yes', 'spent £5 on nah'])('"%s": nothing logged; one line asks what it was on', async (text) => {
+    const w = await person();
+    expect(await w.asks(text)).toEqual(['I haven\'t logged the £5: what was it on? Say it like "spent £5 on lunch".']);
+    expect(manual(w.s())).toEqual([]);
+  });
+  it.each(['skip', 'dunno', 'not sure', 'leave it'])('F13 g: "%s" to "How should people pay you back?" lets it go in its one line', async (text) => {
+    const w = await person();
+    await w.asks('split £48 dinner with jay');
+    await w.asks('yes');
+    expect(await w.asks(text)).toEqual(['OK, nothing saved. Say "add my pay-back details" any time.']);
+    expect(w.s().payee).toBeUndefined();
+  });
+});

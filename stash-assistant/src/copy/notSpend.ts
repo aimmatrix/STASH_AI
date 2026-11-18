@@ -24,6 +24,10 @@ export const longSpendAsk = (amount: Pence, label?: string): string => `Did you 
 export const paidHowMuch = (name: string): string => `How much did ${name} pay you? Say "${name} paid me back £10".`;
 
 /** Hardening C1 (rig T5): "spent -£5 on lunch". Nothing logged. */
+/** Merge M3 (Part 3): "spent £5 on no": a reply word is never what was bought. Nothing logged; how to say it. */
+export function replyWordThing(amount: string): string {
+  return `I haven't logged the ${amount}: what was it on? Say it like "spent ${amount} on lunch".`;
+}
 export const NEGATIVE = "I can't log a negative amount. If you got money back, say \"got £5 back from Tesco\".";
 
 /** Hardening C1 (live 8.3): "spent €20 on lunch" on a pound account. Nothing logged. `mine` is the account's money in words ("pounds"). */

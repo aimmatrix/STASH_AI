@@ -663,6 +663,10 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   if (raw) raw = emojiThing(raw);
   // Hardening C1 (rig T5): "spent -£5 on lunch" was logged as £5. A negative amount beside a spend word is never logged.
   if (raw && negativeAmount(raw) && /\b(?:spent|spend|paid|bought|cost|log|add)\b/i.test(raw)) return sayIt('reply', notSpendCopy.NEGATIVE);
+  // Merge M3 (Part 3, decided): "spent £5 on no", "paid £5 on yes": a reply word is never the thing bought, and an unlabelled £5 is not logged
+  // from it. Nothing is logged; one line asks what it was on. ("£5 on no", no spend verb, keeps the menu, XR4-6.)
+  { const m = raw ? /^(?:i\s+)?(?:just\s+)?(?:spent|paid)\s+(£\d[\d,]*(?:\.\d{1,2})?)\s+on\s+(?:no|nah|nope|yes|yeah|yep|ok|okay)[\s.!]*$/i.exec(raw.trim()) : null;
+    if (m && !state.flow) return sayIt('reply', notSpendCopy.replyWordThing(m[1])); }
   const foreign = state.profile.paused ? null : foreignMoney(raw, mine);
   if (foreign) return sayIt('reply', afford.currencyMismatch({ typed: foreign.currency, mine, amount: foreign.pence }));
   // Hardening C1 (live 8.3): euros (a currency no account uses) were not seen at all, and the text fell to a menu.

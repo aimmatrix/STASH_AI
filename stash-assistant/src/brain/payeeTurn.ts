@@ -463,6 +463,7 @@ const YES = /^(?:yes|y|yeah|yea|yep|yup|ya|aye|sure|ok|okay|k|go on|please do|do
 const NO = /^(?:no|n|nope|nah|no thanks|no thank you|that'?s wrong|wrong|not right|thats wrong)$/;
 /** Merge M3 (MR1a finding 9): a cancel at the "use my bank account?" offer, said with or without a yes or no before it. */
 const OFFER_CANCEL = /^(?:(?:yes|yeah|ok|okay|nah|no|nope)\s+)?(?:(?:and|but)\s+)?(?:cancel(?: it| that| this)?|never ?mind|leave it|forget it|scrap (?:it|that)|stop)$/;
+const PAYEE_DONT_KNOW = /^(?:dunno|idk|not sure|no idea|i don'?t know|dont know|i dunno|unsure)$/;
 const NOT_NOW = /^(?:not now|later|maybe later|never ?mind|nevermind|skip|skip it|leave it|forget it|no need|don'?t bother|i'?m ok|i'?m good|not yet)$/;
 /** "add my bank details", "change my pay link", "update my bank details please". */
 const START = /^(?:please |can you |could you |i want to |i'?d like to |id like to )?(?:add|change|update|edit|set up|setup|save|put in|enter|new)\s+(?:my |the )?(?:bank details|pay-? ?back details|bank account(?: details)?|account details|payment details|pay(?:ment)? link|payee details|sort code(?: and account number)?|nuban)(?: please| pls| now)?$|^(?:my )?(?:bank details|pay(?:ment)? link) (?:have|has) changed$/;
@@ -616,6 +617,9 @@ export async function payeeTurn(state: UserState, raw: string, c: PayeeTurnCtx):
   if (flow) return flowTurn(state, flow, raw, t, c, currency);
   // The one question after a split is waiting: a message that could hold details (or only a name) is its answer. Anything else is
   // read as usual and the question stays waiting.
+  // Merge M3 (MR1b F13 g): "skip", "dunno", "not sure", "leave it" to "How should people pay you back?" just asked: let go in its one line,
+  // never "I'm not sure what you mean" with the question dropped.
+  if (!state.flow && askWaiting(state, c.now) && (NOT_NOW.test(t) || PAYEE_DONT_KNOW.test(t))) return close(state, c, copy.LEFT_FOR_NOW, 'declined');
   if (!state.flow && askWaiting(state, c.now) && (detailsLike(raw) || nameOnly(raw))) {
     const pending: PayeeFlow = { type: 'payee', awaiting: 'choice', at: nowIso };
     state.flow = pending;
