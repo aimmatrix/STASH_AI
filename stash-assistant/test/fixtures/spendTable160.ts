@@ -2,7 +2,7 @@
 // LOG rows must log exactly one spend with this amount, label and category. NOT rows must log nothing and offer no "Log £…" option.
 // MENU rows are sentences with no spending word and too many words around the amount: they get the "Did you mean" menu, whose first
 // option logs it (nothing is logged until they pick). Run on the base 6328dd37 too (scratch harness): differences are listed in
-// docs/stash-assistant/ahr-polish-fix2.md.
+// docs/stash-assistant/AHR-POLISH-FIX2.md.
 
 export type LogRow = [text: string, amount: number, label: string | undefined, category: string];
 export type NotRow = [text: string, why: string];

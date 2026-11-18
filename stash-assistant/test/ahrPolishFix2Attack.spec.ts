@@ -2,7 +2,7 @@
 // to another text, the daily reminder (the real scheduler slot), a nudge sent straight through deps.send, a model's reply ending in a
 // question, and a second question in one turn. The rule: a bare answer only ever answers the LAST thing Stash asked, and only if Stash
 // has sent nothing else since asking it. Each sequence was run on this branch and on the base (6328dd37); the hand-back
-// (docs/stash-assistant/ahr-polish-fix2.md) lists every difference and whether it is intended.
+// (docs/stash-assistant/AHR-POLISH-FIX2.md) lists every difference and whether it is intended.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { person } from './support/understandPerson';
 import { world, DETAILS } from './support/sendWorld';
