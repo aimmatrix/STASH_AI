@@ -397,6 +397,7 @@ Branch `feat/ahr-merge` from 017850ee. Rules only, scripted models. No `package*
 | bebb917f | 4, 10: home-country ask, dormant fresh start, onboarding reminders, split-paid reader |
 | bbc79e8f | 9 (with the real scheduler) |
 | edc49781 | 4, 10: the "save for it?" wish ask, the topic's goal offer, "find some?", the owe asks' own words |
+| 6630dda1 | (c) is a spend, never a request: "yes and send £5 to jay" (was "£5 on send" at the payee offer) |
 
 ## The rule as built
 
@@ -455,7 +456,7 @@ The reviewer's lists hold **95** rows each (1425 cells), not 100 / 1500.
 ## Verification
 
 - `npm run typecheck`: exit 0 (scratch folder moved aside).
-- Full suite, `npx vitest run --testTimeout=60000 --exclude 'test/zz-m6/**'`, output to a file: **exit 0, 362 files passed, 14,544 tests passed, 2 skipped, 0 failed** (228 s), on edc49781.
+- Full suite, `npx vitest run --testTimeout=60000 --exclude 'test/zz-m6/**'`, output to a file: **exit 0, 362 files passed, 14,544 tests passed, 2 skipped, 0 failed** (228 s), on the tree of the head commit (the request guard included).
 - `git diff 56f884e8 HEAD -- '*package*.json'`: empty.
 
 ## Found and not fixed
