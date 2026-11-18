@@ -651,7 +651,7 @@ const NOT_A_PAYER = new Set(['i', 'ive', "i've", 'id', "i'd", 'we', 'weve', "we'
   'hmm', 'hm', 'erm', 'um', 'yeah', 'yep', 'yes', 'nah', 'no', 'damn', 'bruh', 'wow', 'haha', 'lmao', 'jeez', 'gosh', 'right', 'again', 'once',
   'twice', 'first', 'later', 'earlier', 'now', 'all', 'both', 'cash', 'card', 'online', 'contactless', 'apple', 'already']);
 const PAYER = "(?:my\\s+[a-z']+|[a-z][a-z'-]{1,20})";
-const SOMEONE_ELSE_RE = new RegExp(`^${PAYER}\\s+(?:just\\s+|also\\s+)?(?:paid|spent|bought|treated)\\b`);
+const SOMEONE_ELSE_RE = new RegExp(`^${PAYER}\\s+(?:just\\s+|also\\s+)?(?:paid|spent|bought|treated|got|covered)\\b`);
 const BUT_PAID_RE = new RegExp(`\\b(?:but|and)\\s+(${PAYER})\\s+(?:paid|got|covered|treated)(?:\\s+(?:for\\s+)?(?:it|that|this|them|me|us|everything|the lot|the bill))?(?:\\s+(?:lol|tho|though|thankfully))?$`);
 /** "saw a £40 jumper I liked", "looking at a £300 phone": only seen, nothing bought. */
 const LOOKED_RE = /^(?:i\s+|just\s+)*(?:saw|seen|spotted|looked at|looking at|eyeing(?: up)?|eyed up|browsing)\b/;
@@ -675,7 +675,7 @@ function notSpendWords(t: string, raw: string): NotSpendKind | 'unsure' | null {
   // (Only where nothing else reads it: "Jo paid £12 for my lunch" is money between them, otherDoer's 'owed' line.)
   if (!/\b(?:me back|paid me|owe|owes|split)\b/.test(t) && otherDoer(t) === null) {
     const who = SOMEONE_ELSE_RE.exec(t);
-    if (who && payerWord(t.slice(0, who[0].search(/\s+(?:just\s+|also\s+)?(?:paid|spent|bought|treated)\b/)))) return 'someone_else';
+    if (who && payerWord(t.slice(0, who[0].search(/\s+(?:just\s+|also\s+)?(?:paid|spent|bought|treated|got|covered)\b/)))) return 'someone_else';
     const but = BUT_PAID_RE.exec(t);
     if (but && payerWord(but[1])) return 'someone_else';
   }
