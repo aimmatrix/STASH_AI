@@ -59,7 +59,14 @@ const REGRET = /\b(?:shouldn'?t|shouldnt|should not|wish i hadn'?t|wish we hadn'
  * gonna, was going to, would, would've, I'd, might, may, could have, thinking of, tempted to, want to, need to, planning to. No money
  * was spent.
  */
-const NOT_DONE = new RegExp(`\\b(?:nearly|almost|about to|(?:was|were|am|i'?m|im|is|are)?\\s*going to|gonna|was gonna|would(?:'?ve| have)?|wouldve|i'?d|id|we'?d|you'?d|might(?:'?ve| have)?|may(?: have)?|could(?:'?ve| have)|couldve|thinking (?:of|about)|tempted to|want to|wanna|need to|planning (?:to|on)|plan to|hoping to|considering|can'?t wait to|cant wait to|cannot wait to)\\s+(?:(?:really|actually|just|probably|definitely|have|of|totally|easily|happily|gladly)\\s+)?${SPEND_WORD}\\b`);
+const NOT_DONE = new RegExp(`\\b(?:nearly|almost|about to|(?:was|were|am|i'?m|im|is|are)?\\s*going to|gonna|was gonna|would(?:'?ve| have)?|wouldve|might(?:'?ve| have)?|may(?: have)?|could(?:'?ve| have)|couldve|thinking (?:of|about)|tempted to|want to|wanna|need to|planning (?:to|on)|plan to|hoping to|considering|can'?t wait to|cant wait to|cannot wait to)\\s+(?:(?:really|actually|just|probably|definitely|have|of|totally|easily|happily|gladly)\\s+)?${SPEND_WORD}\\b`
+  // Fix round 3 (H1): "I'd / we'd" is "would" only before a BASE verb ("I'd spend £20 on that"). Before a past participle it is "had"
+  // ("I'd spent £40 before I noticed", "id paid £15 already"): a spend made.
+  + `|\\b(?:i'?d|id|we'?d|you'?d)\\s+(?:(?:really|actually|just|probably|definitely|totally|easily|happily|gladly)\\s+)?(?:spend|buy|pay|splurge|blow|drop|order|grab)\\b`);
+/** Fix round 3 (H1): "didn't think I'd …", "never thought I'd …": surprise at a spend that was made, never a hypothetical. */
+const SURPRISE = /\b(?:didn'?t|didnt|did not|never|wouldn'?t have|wouldnt have)\s+(?:have\s+)?(?:think|thought|imagine|imagined|expect|expected|guess|guessed)\s+(?:that\s+)?(?:i'?d|id|we'?d|i would|we would)\b/;
+/** Fix round 3 (H1): a later clause that says the would-be spend happened: "but did", "and did", "but here we are". */
+const DID_AFTER = /^(?:(?:but|and|yet|well)\s+)?(?:i\s+|we\s+)?(?:did|did it|did anyway|did though|did tho|still did|went ahead|went for it|(?:yet\s+)?here (?:we|i) are|(?:yet\s+)?here i am|apparently i do|apparently i would)$/;
 
 /** A whole clause that takes the spend before it back: "glad I didn't", "but didn't", "then didn't", "didn't in the end". */
 const TAKEN_BACK = /^(?:(?:glad|so glad|thankfully|luckily|but|then|in the end|actually|i'?m glad|im glad)\s+)*(?:i\s+|we\s+)?(?:didn'?t|didnt|did not)(?:\s+(?:in the end|after all|though|tho|buy it|get it|do it|go through with it|bother))?$/;
@@ -81,9 +88,10 @@ export function spendVerdict(raw: string): SpendVerdict {
   if (at < 0) at = parts.findIndex((c) => SPEND_WORD_RE.test(c) || /\b(?:afford|justify)\b/.test(c));
   if (at < 0) return null;
   const own = parts[at];
-  if (!REGRET.test(own) && NEG_GOVERNS.test(own)) return 'negated';
+  if (!REGRET.test(own) && !SURPRISE.test(own) && NEG_GOVERNS.test(own)) return 'negated';
   // (A clause with no spending word of its own, "£20 on sweets", leans on the one before it: "nearly, £20 on sweets" is rare; not read.)
-  if (NOT_DONE.test(own)) return 'not_done';
+  // (Fix round 3, H1: "never thought I'd pay £5…" and "I'd spend £40 … but did" are spends made.)
+  if (NOT_DONE.test(own) && !SURPRISE.test(own) && !parts.slice(at + 1).some((c) => DID_AFTER.test(c))) return 'not_done';
   // The spending word may sit in an earlier clause than the figure ("I spent, like, £12"): read that one too, when it is the clause before.
   if (at > 0 && !SPEND_WORD_RE.test(own) && SPEND_WORD_RE.test(parts[at - 1])) {
     const prev = parts[at - 1];
