@@ -65,6 +65,13 @@ export function setupStill(q: Question): string {
   return `Still open: ${singleQuestionMark(q.prompt)}${pick}`;
 }
 
+/** Fix round 5 (H4): "dunno" / "not sure" to a set-up question: asked again once, with one line of help. Nothing is picked. */
+export function setupDontKnow(q: Question): string {
+  const options = q.options.map((o) => `${o.key} for ${lowerFirst(o.label)}`);
+  const pick = options.length ? ` Reply ${options.length > 1 ? `${options.slice(0, -1).join(', ')} or ${options[options.length - 1]}` : options[0]}, or SKIP.` : ' Or reply SKIP.';
+  return `No problem. Pick the closest, or SKIP and I'll leave it out. ${singleQuestionMark(q.prompt)}${pick}`;
+}
+
 /** Review fix 2 (finding 6): "any questions for me?" with nothing waiting on them. */
 export const NOTHING_OPEN = "Nothing's waiting on you right now. Ask me anything about your money.";
 

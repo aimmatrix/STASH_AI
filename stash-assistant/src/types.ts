@@ -149,6 +149,8 @@ export interface Question {
   askedAt?: IsoTime;
   /** Review fix 2 (brain/router.ts setupStill): when it was last offered again as "Still open: …" (at most once a day unless asked). */
   stillShownAt?: IsoTime;
+  /** Fix round 5 (H4): when a don't-know ("dunno", "not sure") had it asked again once with a one-line help; the next one lets it go. */
+  dontKnowAt?: IsoTime;
   answeredAt?: IsoTime;
   answer?: string;
   /**
@@ -854,6 +856,8 @@ export interface UndoRecord {
   change: UndoChange;
   /** Set once it has been undone: "undo" never goes past it to an older change unless the person asks for "the one before". */
   undone?: true;
+  /** Fix round 5 (M1): logged in the same text as the next record ("£12 lunch and £5 coffee" with a bank £12 asked about): one change. */
+  withNext?: true;
 }
 
 export interface UserFlags {

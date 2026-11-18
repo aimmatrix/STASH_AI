@@ -15,6 +15,7 @@ const BASE: Row[] = JSON.parse(readFileSync(new URL('./fixtures/labelCorpus.base
  */
 const IMPROVED: Record<string, string> = {
   "can't believe I spent £40 on dinner": 'a report of a spend already made (fix 3): the base read the apostrophe form as a question and logged nothing; now £40, Food',
+  'spent £11 on a cinema ticket because i was bored': 'fix round 5 (L7): a cinema ticket is Entertainment, never Transport for its "ticket" (the base had Transport)',
 };
 
 describe('label rewrite keeps amount, day and category exactly as the base read them', () => {

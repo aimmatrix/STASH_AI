@@ -174,7 +174,8 @@ const LABEL_PREP = new Set(['on', 'at', 'for', 'in']);
  */
 // (Fix round 3, N6: fillers, interjections, qualifiers, negatives and misspelt spending words too: "bruh £35 on a haircut", "oh well £20
 // on wine", "almost £50 on groceries", "no regrets £30 on shoes", "wasted £30 on a gym class", "spnt £15 on lunch".)
-const NEVER_LABEL = /^(?:ugh|urgh|omg|oops|whoops|wow|argh|damn|ffs|oof|welp|yikes|honestly|ngl|tbh|splurged?|splurging|charged|charge|caught|came|topped|worth|bruh|bro|oh|well|meh|idk|anyway|lol|smh|not|no|almost|nearly|barely|under|over|like|literally|basically|probably|maybe|actually|regrets?|wasted|wasting|spnt|spet|spen|spnd|payed|didn'?t|didnt|did|think|thought|know|knew|believe|never|can'?t|cant|couldn'?t|couldnt|shouldn'?t|shouldnt|would'?ve|wouldve|would|i'?d|id|we'?d|month|week|year|weekend|end|noticed|realised|realized|innit|bout|spnet|sepnt|speant|spendt|spet|too|aswell|by|lunchtime|teatime|bedtime|midday|noon)$/;
+const NEVER_LABEL = /^(?:ugh|urgh|omg|oops|whoops|wow|argh|damn|ffs|oof|welp|yikes|honestly|ngl|tbh|splurged?|splurging|charged|charge|caught|came|topped|worth|bruh|bro|oh|well|meh|idk|anyway|lol|smh|not|no|almost|nearly|barely|under|over|like|literally|basically|probably|maybe|actually|regrets?|wasted|wasting|spnt|spet|spen|spnd|payed|didn'?t|didnt|did|think|thought|know|knew|believe|never|can'?t|cant|couldn'?t|couldnt|shouldn'?t|shouldnt|would'?ve|wouldve|would|i'?d|id|we'?d|month|week|year|weekend|end|noticed|realised|realized|innit|bout|spnet|sepnt|speant|spendt|spet|too|aswell|by|lunchtime|teatime|bedtime|midday|noon|wait|also|more|cheeky)$/;
+// (Fix round 5, L5: "wait £3 on coffee too", "actually £20 more on drinks", "wait, also £4 on cake", "cheeky £7 nandos": never WAIT / MORE / ALSO / CHEEKY.)
 /** Fix round 2 (N6): a pronoun at the front of the words left is the one who did it, never the thing ("they charged me £12"). */
 const LEAD_PRONOUN = /^(?:they|he|she|we|you)$/;
 /** Fix round 2: a word that starts a comment after the thing bought, after "and" ("on a coat and i love it", "on lunch and can't complain"). */
@@ -658,7 +659,8 @@ const BUT_PAID_RE = new RegExp(`\\b(?:but|and)\\s+(${PAYER})\\s+(?:paid|got|cove
 const LOOKED_RE = /^(?:i\s+|just\s+)*(?:saw|seen|spotted|looked at|looking at|eyeing(?: up)?|eyed up|browsing)\b/;
 function payerWord(w: string): boolean {
   const first = w.replace(/^my\s+/, '');
-  return /^my\s/.test(w) || (!NOT_A_PAYER.has(first) && !NOT_A_PERSON.test(first) && !/ly$/.test(first));
+  // (Fix round 5: "mum got me a £30 jumper", "dad bought me lunch": a relation is a payer, though "mum" alone is no person for other readers.)
+  return /^my\s/.test(w) || RELATION.test(first) || (!NOT_A_PAYER.has(first) && !NOT_A_PERSON.test(first) && !/ly$/.test(first));
 }
 
 /** Hardening C15 / C17: the not-spend reading of words alone (null: read as before; 'unsure': ask). `raw` keeps the capitals. */
@@ -1065,7 +1067,9 @@ type Amount = { pence: Pence; index: number; end: number; signed: boolean; unsig
  * (P1-P4). `conflict`: two spent amounts disagree (S2, S3). `offer`: log nothing and offer these two figures (E1, M1). `unclear`: a figure
  * that cannot be read whole (U1; `pence` is 0 and never shown). `ask`: log nothing and ask, naming no figure (E1, M1).
  */
-type Reading = { pence: Pence; signed: boolean; at: number; end: number; conflict?: Pence; plan?: true; offer?: [Pence, Pence]; unclear?: true; ask?: true };
+type Reading = { pence: Pence; signed: boolean; at: number; end: number; conflict?: Pence; plan?: true; offer?: [Pence, Pence]; unclear?: true; ask?: true;
+  /** Fix round 5 (M4): the M1 sum's two parts (the doing word's first), so a menu can offer the parts instead of their sum. */
+  parts?: [Pence, Pence]; /** the offer's first figure is a sum of two or more spent (M1, M2) */ summed?: true };
 
 /** Does a saving word own this amount ("saved £5", "put £20 aside")? */
 function savedAt(t: string, a: { index: number; end: number }): boolean {
@@ -1175,6 +1179,8 @@ function spendAt(t: string, parts: number[], a: { index: number; end: number }):
 }
 /** Money in or held named within two words after an amount (spendAt). */
 const INCOME_NEAR = new RegExp(`^(?:\\s+[\\p{L}'-]+){0,2}?\\s+(?:${INCOME_NOUN}|rebate|bursary|scholarship|grant|student loan|refunded|reimburse\\w*|[\\p{L}]+ money|in (?:my|the) (?:account|bank))(?![\\p{L}])`, 'u');
+/** Fix round 5 (M4): the second figure is part of the first: "£10 of it", "of that", "my share", "including a £5 tip", "within that". */
+const PART_OF_WHOLE = /\b(?:of (?:it|that|this|which|them)|my (?:share|bit|half|part|portion)|(?:was|were) mine|including|incl|inc|within that|out of that|of the total)\b/;
 /** "my balance is £300", "I've got £20", "£20 left": money the person HAS at this amount. Never summed with, or picked over, a spend. */
 const BALANCE_BEFORE = /\bbalance\s+(?:is|was|of|now|is now|says)\s+(?:(?:only|about|around|just|still)\s+)*$/;
 const heldAt = (t: string, a: { index: number; end: number }): boolean => {
@@ -1284,7 +1290,8 @@ function readAmount(t: string, parts: number[] = []): Reading | null {
     if (spent.some((a) => CHANGE_AFTER.test(t.slice(a.end)))) return { ...pick(first), ask: true };
     const sum = several.reduce((n, a) => n + a.pence, 0);
     // The second option is the amount the doing word owns, when one does ("£50 jacket, paid £30 in the sale": £80 or £30, never £50).
-    return { ...pick(first), offer: [sum, first.pence] };
+    const other = several.length === 2 ? several.find((a) => a !== first) : undefined;
+    return { ...pick(first), offer: [sum, first.pence], summed: true, ...(other ? { parts: [first.pence, other.pence] as [Pence, Pence] } : {}) };
   }
   // M2 (rework round 1): no signed amount, and two or more plain figures spent ("spent 12 on lunch and 5 on coffee", "lunch 8.99 and
   // coffee 3.50", "paid 1500 for transport and 700 for data"): the sum first, the first second. Never only the first.
@@ -1292,7 +1299,9 @@ function readAmount(t: string, parts: number[] = []): Reading | null {
   if (!spent.some((a) => a.signed) && plain.length >= 2) {
     const firstPlain = doing && plain.includes(doing) ? doing : plain[0];
     if (spent.some((a) => CHANGE_AFTER.test(t.slice(a.end)))) return { ...pick(firstPlain), ask: true };
-    return { ...pick(firstPlain), offer: [plain.reduce((n, a) => n + a.pence, 0), firstPlain.pence] };
+    const otherPlain = plain.length === 2 ? plain.find((a) => a !== firstPlain) : undefined;
+    return { ...pick(firstPlain), offer: [plain.reduce((n, a) => n + a.pence, 0), firstPlain.pence], summed: true,
+      ...(otherPlain ? { parts: [firstPlain.pence, otherPlain.pence] as [Pence, Pence] } : {}) };
   }
   if (doing) return pick(doing); // S1
   // S3: the first signed amount (not a saving, when there is another); a different unsigned one ('coffee 4.50 and a £3 muffin') is a conflict.
@@ -1667,7 +1676,12 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
   // A bare amount and a signed amount that disagree, and no doing word says which is the spend: log NOTHING and ask (both are offered).
   // The same for a price each (E1: the total, then the price) and two amounts spent (M1: the sum, then the first).
   // FAIL-SAFE: never pick one of two amounts for the person.
-  const pair = reading?.offer ?? (reading?.conflict !== undefined ? [reading.pence, reading.conflict] : undefined);
+  // Fix round 5 (M4): never a summed option when the second figure is part of the first ("dinner was £60, my share was £30", "£40 shop
+  // and £15 of that was booze") or while a question is open (with a split read-back open, "spent £8 on lunch and add £30 to holiday" was
+  // "Log £38"): the parts are offered instead; with three or more figures, nothing is offered and it is asked about.
+  const partsOnly = reading?.summed === true && (hasContext || PART_OF_WHOLE.test(t));
+  if (partsOnly && !reading?.parts && !questionish) return { ...res({ type: 'unknown' }, 0.2), unsure: true };
+  const pair = (partsOnly ? reading?.parts : undefined) ?? reading?.offer ?? (reading?.conflict !== undefined ? [reading.pence, reading.conflict] : undefined);
   if (pair && !questionish) {
     const on = yesterdayIn(t, ctx.today);
     const both: Intent[] = [{ type: 'log_spend', amount: pair[0], ...(on ? { day: on } : {}) }, { type: 'log_spend', amount: pair[1], ...(on ? { day: on } : {}) }];
@@ -1794,6 +1808,8 @@ const AMOUNT_FORMS: { re: RegExp; to: number; from?: number; explicit: boolean }
   { re: new RegExp(`^(?:the\\s+)?${AMT}\\s+(?:should be|should have been|should'?ve been|was actually|is actually|was really)\\s+${AMT}$`), to: 2, from: 1, explicit: true },
   // "it was £15": bare, so not a correction while a question is waiting
   { re: new RegExp(`^${BE}\\s+${AMT}$`), to: 1, explicit: false },
+  // Fix round 5 (M5): "it came to £16", "it cost £16": bare too (with "actually" round it, it is a correction)
+  { re: new RegExp(`^(?:that|it|this)\\s+(?:came to|cost)\\s+${AMT}$`), to: 1, explicit: false },
 ];
 
 const CAT_NAMES: [RegExp, Category][] = [
@@ -1871,10 +1887,12 @@ function dayFrom(t: string, today: IsoDay): TxnCorrection | null {
  * Fix round 4 (H-5): the words people put round a correction: "no wait", "sorry", "oops", "my bad", "correction:", "actually" before it,
  * "sorry", "actually", "my bad" after it. Taken off (as many as there are) so the correction itself is read; `marked` says one was there.
  */
-const CORR_LEAD = /^(?:no wait|wait|hang on|sorry|soz|oops|whoops|my bad|my mistake|correction|actually|oh|ah)(?:\s*[:,-])?\s+/;
+const CORR_LEAD = /^(?:no wait|nope|wait|hang on|sorry|soz|oops|whoops|my bad|my mistake|correction|actually|oh|ah)(?:\s*[:,-])?\s+/;
+/** Fix round 5 (M5): a laugh after it ("it was £14 actually lol") is taken off first; it marks nothing on its own. */
+const LAUGH_TAIL = /\s+(?:lol|lmao|haha+)$/;
 const CORR_TAIL = /\s+(?:sorry|soz|actually|my bad|my mistake|oops)$/;
 function correctionMarked(t: string): { core: string; marked: boolean } {
-  let core = t;
+  let core = t.replace(LAUGH_TAIL, '').trim() || t;
   let marked = false;
   for (let i = 0; i < 4; i += 1) {
     const next = core.replace(CORR_LEAD, '').replace(CORR_TAIL, '').trim();
@@ -1889,6 +1907,8 @@ const AMOUNT_NOT_RE = new RegExp(`^${AMT}\\s+not\\s+${AMT}$`);
 const AMOUNT_BARE_RE = new RegExp(`^(?:it'?s\\s+|its\\s+)?${AMT}$`);
 /** "the lunch was £14 not £12", "the coffee was actually £3": a label, then the right amount. */
 const LABEL_AMOUNT_RE = new RegExp(`^the\\s+([a-z][a-z' ]{1,30}?)\\s+(?:was|is|cost|came to)\\s+(?:actually\\s+|really\\s+|only\\s+)?${AMT}(?:\\s+not\\s+${AMT})?$`);
+/** Fix round 5 (M5): "lunch was actually £15": without "the" only with "actually" / "really" in it (a bare "lunch was £15" is a spend). */
+const LABEL_ACTUALLY_RE = new RegExp(`^([a-z][a-z' ]{1,30}?)\\s+(?:was|is|cost|came to)\\s+(?:actually|really)\\s+${AMT}(?:\\s+not\\s+${AMT})?$`);
 
 /** Fix round 4 (H-5): the correction forms this round adds, on the text with its markers taken off. */
 function markedCorrection(core: string, marked: boolean, today: IsoDay): TxnCorrection | null {
@@ -1905,13 +1925,13 @@ function markedCorrection(core: string, marked: boolean, today: IsoDay): TxnCorr
     const to = amountToken(bare[1]);
     return to === undefined ? null : { type: 'amount', to, explicit: true };
   }
-  const named = core.match(LABEL_AMOUNT_RE);
+  const named = core.match(LABEL_AMOUNT_RE) ?? core.match(LABEL_ACTUALLY_RE);
   if (named) {
     const label = named[1].trim();
     // (A category or a kind is not a label: "the bill was £60" is no correction of a spend called "bill".)
     const to = amountToken(named[2]);
     const from = amountToken(named[3]);
-    if (to === undefined || (named[3] !== undefined && from === undefined) || /^(?:it|that|this|total|price|cost|amount|bill|rent)$/.test(label)) return null;
+    if (to === undefined || (named[3] !== undefined && from === undefined) || /^(?:the\s+)?(?:it|that|this|total|price|cost|amount|bill|rent)$/.test(label)) return null;
     return { type: 'amount', to, ...(from !== undefined ? { from } : {}), label, explicit: from !== undefined || marked };
   }
   return null;

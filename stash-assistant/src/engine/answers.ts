@@ -42,7 +42,9 @@ const PAYBACK = /\b(?:pay(?:ing|s)?|paid|repay(?:ing|s)?|owe[sd]?|lent|loan(?:ed
 const INCOME_WORDS = /\b(?:salary|salaries|wages?|income|my pay|pay ?check|paycheque|earnings?|earned|my job|work|working|freelance|invoice|allowance|stipend|pocket money|part of my income)\b|^pay$/;
 const NEG_INCOME = /\b(?:not|isn'?t|aint|ain't|n'?t)\b.{0,15}\b(?:income|salary|wages?|pay|earnings?)\b/;
 const GIFT = /\b(?:gift|gifts|present|birthday|christmas|xmas|wedding|donation)\b/;
-const SOMETHING_ELSE = /\b(?:something else|other|else|not sure|don'?t know|dunno|no idea|misc|miscellaneous)\b/;
+// Fix round 5 (H4): a don't-know ("dunno", "not sure", "no idea") is never an option: it changed the week by picking "something else".
+const DONT_KNOW_ANSWER = /^(?:(?:i|i'?m|im|honestly|tbh|um|erm|hmm|oh)\s+)*(?:not sure|unsure|dunno|idk|dont know|don'?t know|do not know|no idea|no clue|not a clue|cant remember|can'?t remember|can'?t say|cant say)(?: (?:lol|lmao|haha|mate|tbh|really|sorry|yet|either|to be honest))*$/
+const SOMETHING_ELSE = /\b(?:something else|other|else|misc|miscellaneous)\b/;
 const RENT = /\b(?:rent|rents|landlord|landlady|housing|mortgage|bills?|council tax|utilit(?:y|ies)|household|flat|room|lodging)\b/;
 const SAVINGS = /\b(?:saving|savings|saved|save|pot|isa|nest egg|(?:put|putting|set|setting)\b.{0,15}\baside|rainy day)\b/;
 
@@ -82,6 +84,8 @@ export function matchFreeText(q: Question, text: string): { optionKey: string } 
     return k && keys.includes(k) ? { optionKey: k } : null;
   };
   const has = (re: RegExp): boolean => re.test(t);
+  // Fix round 5 (H4): "no idea", "not sure", "dunno" is never an option ("no idea" read as a "no"): asked again, never picked.
+  if (DONT_KNOW_ANSWER.test(t.replace(/[.!?]+$/, ''))) return null;
 
   // A bare option number: '2', '2.', '2)', 'option 2', 'number 2', '#2'.
   const num = t.match(/^(?:option |number |no\.? |#)?(\d)\s*[.)!]?$/);

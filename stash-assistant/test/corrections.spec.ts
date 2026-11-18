@@ -332,13 +332,15 @@ describe('change an item', () => {
     expect(w.day().spentToday).toBe(1500);
   });
 
-  it('"it was £15 not £12" changes the £12 one, not the newest', async () => {
+  // Fix round 5 (H1): a new amount changes only a spend in the last thing logged today. The £12 lunch is not the last thing (the coffee
+  // came since), so nothing changes and one line names it.
+  it('"it was £15 not £12" with the coffee logged since: nothing changes, the lunch is named', async () => {
     const w = await world();
     await w.say('I spent £12 on lunch');
     await w.say('I spent £5 on coffee');
     const reply = await w.one('it was £15 not £12');
-    expect(reply).toMatch(/^Changed lunch from £12 to £15\./);
-    expect(w.cash().map((t) => t.amount).sort()).toEqual([-1500, -500]);
+    expect(reply).toBe("That £12 on lunch isn't the last thing you logged today, so I haven't changed anything.");
+    expect(w.cash().map((t) => t.amount).sort()).toEqual([-1200, -500]);
   });
 
   it('a correction can be undone (one level back to the old figure)', async () => {
@@ -780,17 +782,22 @@ describe('the window is exact for corrections that name an amount', () => {
     w.clock.advanceMinutes(UNDO_WINDOW_MS / 60_000 + 1);
     expect(await w.one('undo')).toMatch(/nothing to undo/);
     expect(await w.one('the £12 was rent, not spending')).toBe("I can't find a £12 payment from the last day, so I haven't changed anything.");
-    expect(await w.one('the £12 should be £15')).toBe("I can't find a £12 payment from the last day, so I haven't changed anything.");
+    // (Fix round 5, L2: the £12 lunch is there, only older: it is named, never "I can't find one".)
+    expect(await w.one('the £12 should be £15')).toBe("That £12 on lunch isn't the last thing you logged today, so I haven't changed anything.");
     expect(await w.one('the £12 was for food, not transport')).toMatch(/^I can't find a £12 payment/);
     expect(w.cash().map((t) => t.amount)).toEqual([-1200]);
     expect(w.day().spentToday).toBe(0); // (it is from yesterday's log, but still a spend on its day)
   });
 
-  it('a minute inside the window they are applied', async () => {
+  // Fix round 5 (H1): inside the window but on the next day, a new amount is refused (only the last thing logged TODAY changes); a kind
+  // or category correction still has the whole window.
+  it('a minute inside the window (the next day): a new amount is refused, a category is applied', async () => {
     const w = await world();
     await w.say('I spent £12 on lunch');
     w.clock.advanceMinutes(UNDO_WINDOW_MS / 60_000 - 1);
-    expect(await w.one('the £12 should be £15')).toMatch(/^Changed lunch from £12 to £15\./);
+    expect(await w.one('the £12 should be £15')).toMatch(/isn't the last thing you logged today/);
+    expect(w.cash().map((t) => t.amount)).toEqual([-1200]);
+    expect(await w.one('the £12 was for transport, not food')).toMatch(/^Moved the £12/);
   });
 
   it('a bank payment is touched only when its whole day is after the day the window starts', async () => {

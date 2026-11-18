@@ -118,6 +118,15 @@ const WAY_OUT = /^(?:please )?(?:cancel|cancel it|cancel that|never ?mind|neverm
  */
 const WAY_OUT_WIDE = /^(?:please |pls |just |ok |okay |oh |ah |nah |no )?(?:skip(?: it| that| this)?|nvm|nm|never ?mind(?: then| that)?|nevermind|later|maybe later|ask me later|drop it|drop that|move on|lets move on|let'?s move on|whatever|ignore (?:that|it|this|me)|forget it|forget that|forget about it|stop asking(?: me)?|no idea|dunno|i dunno|idk|leave it|leave that|not now|not right now|cancel that|scrap that|scrap it|not bothered|doesn'?t matter|don'?t worry(?: about it)?|dont worry(?: about it)?)(?: (?:then|thanks|thx|ta|mate|please|pls|for now|lol))*$/;
 
+/**
+ * Fix round 5 (H4): "I don't know" in its usual forms. Never an option pick and never a yes or a no: at a set-up question it is asked
+ * again once with a one-line help, then let go; at "By when?" it means no date.
+ */
+const DONT_KNOW = /^(?:(?:i|i'?m|im|honestly|tbh|um|erm|hmm|oh)\s+)*(?:not sure|unsure|dunno|idk|dont know|don'?t know|do not know|no idea|no clue|not a clue|cant remember|can'?t remember|can'?t say|cant say)(?: (?:lol|lmao|haha|mate|tbh|really|sorry|yet|either|to be honest|what it is|what that is|which))*$/;
+export function dontKnow(raw: string): boolean {
+  return DONT_KNOW.test(normaliseText(String(raw ?? '')).replace(/[.!?]+$/, '').trim());
+}
+
 /** Fix round 4 (H-1): a way out of an open question, the flow's own (WAY_OUT) or a wider one (WAY_OUT_WIDE). */
 export function wayOutWord(raw: string): boolean {
   const t = normaliseText(String(raw ?? '')).replace(/[.!]+$/, '').trim();
@@ -189,7 +198,8 @@ export function plainAnswer(raw: string, ask: OpenAsk, today: IsoDay): boolean {
       // amount is asked for again; a target is only ever a figure the person typed for this goal.
       if (ask.awaiting === 'target') return AMOUNT_REPLY.test(t) || NO_DATE.test(t) || /^(?:no|nope|nah)$/.test(t) || goalDateOnly(t, today);
       if (ask.awaiting === 'date') {
-        if (NO_DATE.test(t) || optionOf(t) === 3) return true;
+        // (Fix round 5, H2: every way out and don't-know is this question's answer, no date; only a cancel drops the goal.)
+        if (NO_DATE.test(t) || optionOf(t) === 3 || wayOutWord(t) || dontKnow(t)) return true;
         if (words > 6 || OWN_THING.test(t.replace(/\b(?:buy|holiday|trip|phone)\b/g, ''))) return false;
         return DATEISH.test(t) || parseTargetDate(t, today) !== undefined;
       }
