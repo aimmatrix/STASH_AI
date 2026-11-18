@@ -64,7 +64,7 @@ function takesAmount(q: Question, amountAsked: boolean, t: string): boolean {
 /** "no i meant …", "i meant …", "no, this month", "actually the other one": a correction of Stash's last answer (never "no thanks"). */
 const CORRECTS_LAST = /^(?:(?:no|nah|nope)[, ]+(?:i (?:meant|mean|was asking|asked)|not that|this month|last month|this week|last week|today|the other)|i (?:meant|mean)\b|what i meant\b|actually (?:i meant|the other|this|last))/;
 
-export function plainSetupAnswer(raw: string, q: Question, o: { amountAsked?: boolean } = {}): boolean {
+export function plainSetupAnswer(raw: string, q: Question, o: { amountAsked?: boolean; lastAsked?: boolean } = {}): boolean {
   const t = normaliseText(String(raw ?? '')).replace(/[.!]+$/, '').trim();
   if (!t) return false;
   const opt = OPTION.exec(t)?.[1] ?? OPTION_WORD[t];
@@ -76,7 +76,10 @@ export function plainSetupAnswer(raw: string, q: Question, o: { amountAsked?: bo
   if (CORRECTS_LAST.test(t) || (/^(?:what|whats|what's|when|where|which|who|why|how|am|is|are|do|does|did|can|could|should)\b/.test(t) && t.split(' ').length >= 3)) return false;
   // A yes or no, said as one ("yes", "yeah go on then", "no thanks"): never one that carries a figure, a spend, a split or a question.
   // (Polish run, item 8: only where the question takes a yes or no; "no" to "What is it? 1 Part of my income…" is not its answer.)
-  if (yesNoOf(t) !== null && t.split(' ').length <= 4 && !/\d|\?|\bsplit|\b(?:spent|bought|paid)\b/.test(t)) return YES_NO_KINDS.has(q.kind) || matchFreeText(q, t) !== null;
+  // (Merge M1: unless that "What is it?" question is the very last thing Stash sent: then the yes or no is a reply to it that answers
+  // nothing, and the question's own step asks it again in simpler words. The polish rule stays for a question that waits quietly under
+  // something newer: a "no" then is for whatever was asked since.)
+  if (yesNoOf(t) !== null && t.split(' ').length <= 4 && !/\d|\?|\bsplit|\b(?:spent|bought|paid)\b/.test(t)) return YES_NO_KINDS.has(q.kind) || matchFreeText(q, t) !== null || o.lastAsked === true;
   // An amount: one the question takes, or the question's own figure said back ("£650" to "What's the £650 to R JONES…?", asked again).
   // Any other amount said as money ("£650") is still a reply to the question waiting, as before (asked again in simpler words, never fed
   // to anything else); a bare number ("12") is not, it is read as itself.

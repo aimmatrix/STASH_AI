@@ -28,7 +28,9 @@ export function focusSpend(raw: string): string | null {
   if (!text || /\?/.test(text) || figures(text) === 0) return null;
   // "<a comment> but <the spend>": the comment holds no figure, the part after "but" holds one figure and nothing else of its own.
   const but = /^(.{2,60}?)\s*,?\s+but\s+(.+)$/i.exec(text);
-  if (but && !FIGURE.test(but[1]) && figures(but[2]) === 1 && !/\bbut\b/i.test(but[2]) && but[1].trim().split(/\s+/).length <= 8
+  // (Merge M2, XR4-5: a yes or no before "but make it £40" is a reply with a changed amount, not a comment: read whole, by the open
+  // question. "yes but £40 on games" is still the spend after the "but".)
+  if (but && !FIGURE.test(but[1]) && !(REPLY_ONLY.test(but[1].trim()) && CHANGE_AFTER_BUT.test(but[2].trim())) && figures(but[2]) === 1 && !/\bbut\b/i.test(but[2]) && but[1].trim().split(/\s+/).length <= 8
     && !NOT_PLAIN.test(but[2]) && spendVerdict(but[2]) === null && !/\b(?:just|nearly|almost)\s*$/i.test(but[1])) {
     return but[2].trim();
   }
@@ -42,6 +44,12 @@ export function focusSpend(raw: string): string | null {
   // (Fix round 4, item 10: "ended up paying £42" is "paid £42": "ended" is no label.)
   return spent[0].replace(/^(?:and|then|so)\s+/i, '').replace(/^(?:(?:i|we)\s+)?ended up (?:paying|spending)\b/i, 'paid');
 }
+
+/** A reply and nothing more: "yes", "no", "ok", "yeah sorry". */
+const REPLY_ONLY = /^(?:yes|yeah|yea|yep|yup|ya|ok|okay|sure|no|nope|nah)\b[\s,!.]*(?:(?:actually|sorry|lol|thanks|mate|please|wait|hmm+|erm+|um+|oh)\b[\s,!.]*)*$/i;
+
+/** "make it £40", "change that to £40", "£40", "£40 instead": an amount said back changed. */
+const CHANGE_AFTER_BUT = /^(?:(?:can you |could you |please )?(?:make|change|put|set) (?:it|that|this)\b|[£$€₦]?\d[\d,]*(?:\.\d{1,2})?k?(?: instead)?$)/i;
 
 const VERB_AT_START = /^(?:i\s+|we\s+|just\s+|also\s+)*(spent|paid|bought|got|grabbed|had)\b/i;
 

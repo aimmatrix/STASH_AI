@@ -102,7 +102,10 @@ describe('review fix 4 sweep 2: 30 new yes / no-then-rest texts x 4 open questio
       { const { w, q } = await setUpQuestion('sam', 'amount_changed'); const r = await w.asks(text); const st = w.s().questions.find((x) => x.id === q.id)!.status;
         check(want === 'back' ? st === 'asked' && /Netflix/.test(r.at(-1) ?? '') : st === 'answered' && (want === 'yes' ? /plan on Netflix at £12\.99/ : /keep setting/).test(r[0]), `yes/no question "${text}": ${r.join(' // ')}`); }
       { const { w, q } = await setUpQuestion('sam', 'p2p_in'); const r = await w.asks(text); const st = w.s().questions.find((x) => x.id === q.id)!.status;
-        check(st === 'asked' && /J SMITH/.test(r.at(-1) ?? ''), `"What is it?" "${text}": ${r.join(' // ')}`); }
+        // (Merge M2: "nah leave it" is a way-out word; by principle 3 (polish fix5 H4/M3) it lets the question go first time, in one line,
+        // with nothing answered. Every other text: the question asked again, last.)
+        const wayOut = text === 'nah leave it';
+        check(wayOut ? st === 'skipped' && /leave that out/.test(r[0] ?? '') : st === 'asked' && /J SMITH/.test(r.at(-1) ?? ''), `"What is it?" "${text}": ${r.join(' // ')}`); }
     }
     expect(wrong).toEqual([]);
   }, 300_000);

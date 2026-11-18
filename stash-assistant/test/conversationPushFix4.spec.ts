@@ -372,7 +372,8 @@ describe('7 (H6). a yes\'s own result goes first; only the question that follows
         await w.ask('split £48 dinner with jay');
         const out = await w.asks(`yes ${rest}`);
         const label = out.join('\n//\n');
-        expect(out[0], label).toMatch(/^Got it, £48 on dinner\. .*Split saved: Jay owes you £24\. Forward the next message to Jay\.$/);
+        // (Merge M2: the polish branch put the split's lines on their own lines, rig D row 35; the order asserted is unchanged.)
+        expect(out[0], label).toMatch(/^Got it, £48 on dinner\. [\s\S]*Split saved: Jay owes you £24\.\s+Forward the next message to Jay\.$/);
         expect(out[1], label).toMatch(/^Dinner, £24\. Pay me here: /);
         expect(out.slice(2, -1).join('\n'), label).toMatch(want);
         expect(out.at(-1), label).toMatch(/^How should people pay you back\?/);
@@ -400,7 +401,7 @@ describe('7 (H6). a yes\'s own result goes first; only the question that follows
     await w.ask('split £48 dinner with jay');
     const out = await w.asks('yes');
     expect(out).toHaveLength(2);
-    expect(out[0]).toMatch(/Split saved: .* How should people pay you back\?/);
+    expect(out[0]).toMatch(/Split saved: [\s\S]*\s+How should people pay you back\?/); // (Merge M2: lines on their own lines, polish rig D row 35)
     expect(out[1]).toMatch(/^Dinner, £24\. Pay me here/);
   });
 });

@@ -499,10 +499,12 @@ const LIST_PAYEES = /^(?:(?:can you |could you |please )?(?:show|list|see|view|g
  */
 function freshMessage(state: UserState, raw: string, t: string, now: Date): boolean {
   if (t.split(' ').filter(Boolean).length < 3) return false;
-  if (/^(?:yes|yeah|yea|yep|yup|y|no|nope|nah|n|ok|okay|k|sure|fine|alright|cancel|don'?t|dont|stop|never|forget|leave|not|go|send it|do it|confirm|approve|please)\b/.test(t)) return false;
+  if (/^(?:yes|yeah|yea|yeh|yh|ye|ya|yep|yup|aye|y|no|nope|nah|n|ok|okay|k|sure|fine|alright|cancel|don'?t|dont|stop|never|forget|leave|not|go|send it|do it|confirm|approve|please)\b/.test(t)) return false;
   if (readSendSentence(raw)) return true;
   const r = parseRules(raw, { today: dayOf(state, now) });
-  return r.intent.type !== 'unknown' && r.intent.type !== 'answer' && r.confidence >= 0.8;
+  // (Merge M1: a yes or no the rules read, "yh go on", "aye go on then", is an answer to the read-back, never a new message: a near-yes
+  // gets the one plain-YES ask, principle 2; only the strict YES sends.)
+  return !['unknown', 'answer', 'confirm', 'decline', 'smalltalk'].includes(r.intent.type) && r.confidence >= 0.8;
 }
 
 export async function sendMoneyTurn(state: UserState, raw: string, c: SendMoneyCtx): Promise<boolean> {

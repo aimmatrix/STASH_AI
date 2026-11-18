@@ -125,7 +125,7 @@ import { deflection, gibberish, offMoney } from './deflect';
 import { MONEY_ONLY } from '../copy/openChat';
 import { moneyish } from './deflect';
 import { errorName, maskUserId } from '../log';
-import { MODEL_CAP, TURN_FAILED } from '../copy/turn';
+import { AMOUNT_NOT_CHANGED, MODEL_CAP, TURN_FAILED } from '../copy/turn';
 import { MODEL_MESSAGE_MAX_CHARS, SPLIT_TURNS, SPLIT_WINDOW_MS, capInboundText, cleanModelText, looksLikePromptAttack, looksLikeSplitAttack, noteScreenedText } from './promptGuard';
 import { asPerson, modelCapReached } from './modelQuota';
 import { pickReaction } from './reaction';
@@ -1077,7 +1077,11 @@ function flowSaidAgain(c: Ctx): boolean {
   }
   const tagged = heldQuestionText(state, flow);
   if (tagged) texts.add(tagged);
-  return c.sent.some((m) => texts.has(m.text) || texts.has(state.outbox.find((x) => x.id === m.id)?.text ?? ''));
+  // (Merge M1: a message that ends with the question, after a line before it, asks it again too: "Okay, I haven't done anything yet.
+  // \n\n<the read-back>" (takeBackTurn) or "Just a yes or no…\n\n<the read-back>" (mixedReplyTurn). Before, only the exact text
+  // counted, so letGoUnderNewer took the read-back asked again on purpose for a newer question and let the flow go.)
+  const says = (text: string) => texts.has(text) || [...texts].some((q) => q.length > 0 && text.endsWith(`\n\n${q}`));
+  return c.sent.some((m) => says(m.text) || says(state.outbox.find((x) => x.id === m.id)?.text ?? ''));
 }
 
 /**
@@ -1360,7 +1364,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
     // (Merge of the conversation and polish rounds: any other yes / no with more after it, "no how much did i spend in october", goes to
     // leadThenRest below: the rest is answered and the question asked again last. Only a correction is handled as itself here.)
     const takesYesNo = open1?.ask?.kind !== 'setup' || YES_NO_KINDS.has(open1.ask.q.kind) || !correctsLast(raw);
-    if (open1 && !(takesYesNo && leadsWithYesNo(raw) && splitLeadingReply(raw))) {
+    // (Merge M2: a yes taken back, "yes but make it £40", goes to takeBackTurn below too, where a yes / no question or read-back is open.)
+    const takenBack = (open1?.ask?.kind !== 'setup' || YES_NO_KINDS.has(open1.ask.q.kind)) && !!takesBackYes(raw, snap.today);
+    if (open1 && !(takesYesNo && leadsWithYesNo(raw) && (splitLeadingReply(raw) || takenBack))) {
       const { item, ask } = open1;
       // (Only when no other flow, a "did you mean" menu, owns the reply. "cancel my car goal" is the goal cancel's own, step 1-goal-cancel;
       // "undo" and "make that £1500" are the corrections step's, 1a, which reads them against the goal being set up.)
@@ -1380,7 +1386,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
         // Round 3 (group 1): a set-up question takes a text only when it plainly answers it; anything else is handled as itself and
         // the question is offered again in one line. (Offered again only when the question would have taken the text before: its own
         // free-text flow, or the rules read it as an answer. A plain request of its own, which never was taken, gets its one reply.)
-        if (newer || !plainSetupAnswer(raw, ask.q, { amountAsked: ask.amountAsked === true })) {
+        // (Merge M1: the question is the last thing sent, word for word: a yes or no to it is its reply, plainSetupAnswer lastAsked.)
+        const lastAsked = !!lastBeforeTurn(c)?.text.includes(ask.q.prompt.split('\n')[0]);
+        if (newer || !plainSetupAnswer(raw, ask.q, { amountAsked: ask.amountAsked === true, lastAsked })) {
           // (Conversation push: a correction, "no i meant the italy holiday goal", is answered as itself, the set-up question not re-asked.)
           return routeParked(c, raw, item, { q: ask.q, reask: !newer && (!!ft || rr.intent.type === 'answer') && !parseCorrection(raw, snap.today) && !correctionShape(raw) });
         }
@@ -1521,7 +1529,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // Run 10 task 28.2 (CONVO_TOPIC_ENABLED=1 only): "actually £1,200" or "make that June" straight after Stash spoke about the kept subject
   // corrects the subject (topicStep below), not a logged spend.
   const topicOwns = topicOwnsCorrection(c, raw, snap, !!waiting || !!open);
-  const correction = topicOwns ? null : (parseCorrection(raw, snap.today) ?? splitUndoRef(raw)); // (task 11.1: "undo the dinner split", SPLIT_ENABLED=1 only)
+  // (Merge M2, XR4-5: "yes but make it £40" to an open yes / no read-back or question is that question's, taken back below: never a
+  // correction of an older spend.)
+  const yesBack = (flowTakesYesNo(state.flow) || (!state.flow && !!open && YES_NO_KINDS.has(open.kind))) && !!takesBackYes(raw, snap.today)?.amount;
+  const correction = topicOwns || yesBack ? null : (parseCorrection(raw, snap.today) ?? splitUndoRef(raw)); // (task 11.1: "undo the dinner split", SPLIT_ENABLED=1 only)
   if (state.flow?.type === 'redo' && (await redoFlow(c, raw, correction, rr, snap))) return;
   if (correction && (await correct(c, correction, snap))) return;
 
@@ -2435,23 +2446,40 @@ function flowTakesYesNo(flow: FlowState | undefined): boolean {
  * "yes wait yes").
  */
 const YES_HEAD = /^(?:yes|yeah|yea|yep|yup|ya|yes please|sure|ok|okay|go on|go ahead)\b[\s-]*/;
-const TAKE_BACK_WORD = /^(?:(?:but|oh|um+|erm+|hmm+|and|so|er+)\s+)*(?:no|nah|nope|wait|hang on|hold on|actually|don'?t|do not|not|cancel|scrap|never ?mind|on second thoughts?|forget (?:it|that)|stop|one sec|a sec|leave it|sorry|err?m?|hmm+)\b/;
-const NOT_A_TAKE_BACK = /^(?:no (?:problem|worries|doubt|bother)|not a problem|don'?t worry|actually (?:yes|yeah|yep|that'?s (?:right|fine|great|good)|perfect|go ahead))\b/;
+// Merge M1 (XR4-3): fillers and politeness after a yes never take it back ("yes actually", "yes sorry for the late reply", "yes lol",
+// "yes, of course mate"). They are read past, then a take-back must come: a real negative or stop (below). Harmless phrases that hold a
+// negative word ("no worries", "not a problem", "don't worry", "wait for it") are dropped first, wherever they are.
+const HARMLESS = /\b(?:no (?:problem|probs|worries|worry|doubt|bother|rush)|not a problem|nae bother|don'?t worry(?: about it)?|dont worry(?: about it)?|wait for it|no stress)\b/g;
+const TAKE_BACK_FILLER = /^(?:actually|sorry|so sorry|soz|apologies|thanks|thank you|thanks a lot|thx|ta|cheers|lol|lmao|haha+|ha+|mate|bro|hun|please|pls|plz|of course|ofc|course|definitely|absolutely|sure|ok|okay|yeah|yes|yep|but|oh|ah|um+|erm+|hmm+|er+|and|so|like|just|well|honestly|tbh|for the late reply|for the delay|for the wait|for being slow|x+|great|perfect|cool|nice|that'?s (?:fine|great|good|right|perfect)|that works|sounds good|i think so|why not)\b[\s,]*/;
+const TAKE_BACK_WORD = /^(?:no|nah|nope|don'?t|dont|do not|not (?:yet|now|today|right now|that|this|that one|this one)|cancel|stop|wait|hang on|hold on|hold off|hold that(?: thought)?|scrap(?: that| it)?|scratch that|strike that|jk|j k|just kidding|just joking|kidding|never ?mind|nvm|on second thoughts?|second thoughts|forget (?:it|that|about it)|leave it|one sec|a sec|changed my mind|i'?ve changed my mind)\b/;
+/** "make it £40", "change it to 40", "£40 instead", "can you make that £40": the amount just read back, changed. */
+const AMOUNT_CHANGE = /^(?:(?:can you |could you |please )?(?:make|change|put|set|update|switch|bump|drop|lower|raise|up) (?:it|that|this|the (?:amount|total|split|goal|target|price|figure|bill))(?: (?:up |down )?to)? [£$€₦]?\d|[£$€₦]?\d[\d,]*(?:\.\d{1,2})?k? instead\b)/;
 const CLEAR_CANCEL = /\b(?:cancel|scrap|never ?mind|forget (?:it|that|about it)|don'?t bother|leave it)\b/;
-export function takesBackYes(raw: string, today: IsoDay): { cancel: boolean; after: string } | null {
-  const t = normaliseText(String(raw ?? '')).replace(/[?!.,;:]+/g, ' ').replace(/\s+/g, ' ').trim();
+function pastFillers(text: string): string {
+  let t = text;
+  for (let i = 0; i < 12; i++) { const m = TAKE_BACK_FILLER.exec(t); if (!m || !m[0]) break; t = t.slice(m[0].length).trim(); }
+  return t;
+}
+export function takesBackYes(raw: string, today: IsoDay): { cancel: boolean; after: string; amount?: boolean } | null {
+  const t = normaliseText(String(raw ?? '')).replace(/[?!,;:]+/g, ' ').replace(/\.(?!\d)/g, ' ').replace(/\s+/g, ' ').trim();
   const head = YES_HEAD.exec(t);
   if (!head) return null;
-  const rest = t.slice(head[0].length).trim();
-  if (!rest || NOT_A_TAKE_BACK.test(rest)) return null;
-  const read = parseRules(rest, { today });
-  if (!TAKE_BACK_WORD.test(rest) && !correctionShape(rest) && !(read.intent.type === 'decline' && read.confidence >= RULES_SURE)) return null;
+  const whole = t.slice(head[0].length).replace(HARMLESS, ' ').replace(/\s+/g, ' ').trim();
+  const rest = pastFillers(whole);
+  if (!rest) return null;
+  // (Merge M2, XR4-5: a change of amount after the yes, "yes but make it £40", "yes actually change it to £40", "yes £40 instead": no yes
+  // to the read-back as it was said, principle 1. Nothing is applied; the read-back is asked again with how to change it.)
+  if (AMOUNT_CHANGE.test(rest) || /\bbut (?:(?:make it|it'?s|its|only|just) )?[£$€₦]?\d[\d,]*(?:\.\d{1,2})?k?$/.test(whole)) return { cancel: false, after: '', amount: true };
+  if (!TAKE_BACK_WORD.test(rest) && !correctionShape(rest)) {
+    const read = parseRules(rest, { today });
+    if (!(read.intent.type === 'decline' && read.confidence >= RULES_SURE && rest.split(' ').length <= 3)) return null;
+  }
   // (What is left once the take-back words are dropped: "how much is left this week" of "yes wait how much is left this week".)
   let after = rest;
   for (let i = 0; i < 6; i++) {
     const m = TAKE_BACK_WORD.exec(after);
     if (!m) break;
-    after = after.slice(m[0].length).replace(/^(?:(?:a|one) (?:sec|second|minute|min)|that|it|this|a moment|mate|thoughts?)\b/, '').trim();
+    after = pastFillers(after.slice(m[0].length).replace(/^(?:(?:a|one) (?:sec|second|minute|min)|that|it|this|a moment|mate|thoughts?)\b/, '').trim());
   }
   // ("yes wait yes", "yes actually yes go on": it ends on a yes, so it is a yes.)
   if (after && /^(?:yes|yeah|yep|yup|go on|go ahead|do it|save it|start it)\b/.test(after) && !CLEAR_CANCEL.test(after)) return null;
@@ -2479,7 +2507,7 @@ async function mixedReplyTurn(c: Ctx, raw: string, pending: Question | undefined
   // (Review fix 4 sweep: "nah leave it", "no thanks", "nope not now": a plain no, said politely.)
   const politeNo = /^(?:no|nah|nope)(?: (?:thanks|thank you|ta|cheers|leave it|not now|not today|not yet|i'?m good|im ok|i'?m ok|skip it|forget it|never ?mind|you'?re ok|its ok|it'?s ok))+$/.test(t);
   if (politeNo && (flowYesNo || (qOpen && YES_NO_KINDS.has(qOpen.kind)))) {
-    if (flowYesNo) { await handleFlow(c, 'no', { intent: { type: 'decline' }, confidence: 1, source: 'rules' }, snap); return true; }
+    if (flowYesNo) { await flowReply(c, 'no', snap); return true; }
     await answerOrStray(c, { type: 'decline' });
     return true;
   }
@@ -2496,9 +2524,23 @@ async function mixedReplyTurn(c: Ctx, raw: string, pending: Question | undefined
   };
   if (mixed) return reask();
   // ("no £30": the no is the reply to a yes / no read-back or question; to a "What is it?" question, no answer: asked again.)
-  if (flowYesNo) { await handleFlow(c, 'no', { intent: { type: 'decline' }, confidence: 1, source: 'rules' }, snap); return true; }
+  if (flowYesNo) { await flowReply(c, 'no', snap); return true; }
   if (qOpen && YES_NO_KINDS.has(qOpen.kind)) { await answerOrStray(c, { type: 'decline' }); return true; }
   return reask();
+}
+
+/**
+ * Merge M1 (XR4-4): a yes or no these steps have read as the reply to the open flow's yes / no question is applied as that, even when
+ * step 1-alone marked the whole text as no plain answer (c.notAnswer: "yes cancel" is not a plain answer, its "no" is). A flow that
+ * takes nothing from it is let go in its one line: never in silence.
+ */
+async function flowReply(c: Ctx, reply: 'yes' | 'no', snap: Snapshot): Promise<void> {
+  const held = c.state.flow;
+  const was = c.notAnswer;
+  c.notAnswer = false;
+  const sentBefore = c.sent.length;
+  try { await handleFlow(c, reply, { intent: { type: reply === 'yes' ? 'confirm' : 'decline' }, confidence: 1, source: 'rules' }, snap); } finally { c.notAnswer = was; }
+  if (held && !c.state.flow && c.sent.length === sentBefore && !c.deferQuestions?.length) await say(c, 'reply', heldLetGoLine(held));
 }
 
 async function takeBackTurn(c: Ctx, raw: string, pending: Question | undefined, snap: Snapshot): Promise<boolean> {
@@ -2509,7 +2551,7 @@ async function takeBackTurn(c: Ctx, raw: string, pending: Question | undefined, 
   const back = takesBackYes(raw, snap.today);
   if (!back) return false;
   if (flowYesNo && back.cancel) {
-    await handleFlow(c, 'no', { intent: { type: 'decline' }, confidence: 1, source: 'rules' }, snap);
+    await flowReply(c, 'no', snap);
     return true;
   }
   // (Nothing is applied. The flow's read-back as it was last said, found before anything else is sent this turn.)
@@ -2522,7 +2564,8 @@ async function takeBackTurn(c: Ctx, raw: string, pending: Question | undefined, 
     try { await answerRest(c, back.after, refresh(state, c.now)); } finally { c.holdNextQuestion = was; if (flow && !state.flow) state.flow = flow; }
   }
   if (flow && state.flow === flow) {
-    await say(c, 'question', readBack && !/\/verify\//.test(readBack) ? `${askCopy.TAKEN_BACK}\n\n${readBack}` : `${askCopy.TAKEN_BACK} ${askCopy.YES_OR_NO}`);
+    const head = back.amount ? `${askCopy.TAKEN_BACK} ${AMOUNT_NOT_CHANGED}` : askCopy.TAKEN_BACK;
+    await say(c, 'question', readBack && !/\/verify\//.test(readBack) ? `${head}\n\n${readBack}` : `${head} ${askCopy.YES_OR_NO}`);
     return true;
   }
   if (qYesNo && pending && pending.status === 'asked') {
@@ -2568,7 +2611,7 @@ async function leadThenRest(c: Ctx, raw: string, pending: Question | undefined, 
   c.deferQuestions = [];
   try {
     if (qYesNo) await answerOrStray(c, { type: lead.reply });
-    else if (flowYesNo) { c.deferFollowing = true; await handleFlow(c, lead.reply === 'confirm' ? 'yes' : 'no', { intent: { type: lead.reply }, confidence: 1, source: 'rules' }, snap); }
+    else if (flowYesNo) { c.deferFollowing = true; await flowReply(c, lead.reply === 'confirm' ? 'yes' : 'no', snap); }
   } finally { c.holdNextQuestion = false; c.deferFollowing = false; }
   const flow = state.flow;
   state.flow = undefined; // (the rest is read as its own message; a flow still open is put back after it)

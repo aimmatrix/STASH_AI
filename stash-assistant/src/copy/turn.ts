@@ -9,3 +9,6 @@ export const SLOW_DOWN = "You're sending faster than I can read. Give me a minut
 
 /** A9 (LLM-6): the day's model calls are used up (theirs or everyone's). Said once that day, on the first reply it fits on. */
 export const MODEL_CAP = 'Quick answers only for the rest of today. Fuller ones are back tomorrow.';
+
+/** Merge M2 (XR4-5): a yes with a new amount ("yes but make it £40") at a read-back. Nothing was saved; said before the read-back again. */
+export const AMOUNT_NOT_CHANGED = "To change the amount, say no, then send it again with the new amount.";
