@@ -130,8 +130,10 @@ export function readGoalPick(raw: string, goals: readonly Goal[], every: readonl
   const ord = /^(?:the )?(first|1st|top|second|2nd|third|3rd|fourth|4th|fifth|5th|sixth|6th|seventh|7th|eighth|8th|last|bottom)(?: one| goal)?(?: please| pls)?$/.exec(t);
   if (ord) return ord[1] === 'last' || ord[1] === 'bottom' ? goals[goals.length - 1] ?? null : goals[ORDINAL[ord[1]] - 1] ?? null;
   // "the £200 one": a figure of exactly one of them (target, saved so far, or a week's amount).
-  const figure = /[£₦$]?\d[\d,]*(?:\.\d{1,2})?(?:k)?/.exec(t)?.[0];
-  const amount: Pence | null = figure && t.split(' ').length <= 5 ? amountOf(t) ?? parseBareAmount(figure) : null;
+  // (Merge M4, MR2b N6: only a figure said as a pick, "£30", "the £30 one", "the £1,200 goal"; never a spend, "spent £30 on lunch",
+  // "£15 coffee", whose figure may equal a goal's.)
+  const figure = /^(?:the )?([£₦$]?\d[\d,]*(?:\.\d{1,2})?k?)(?: (?:one|goal|pot|a week|a month|one please))?(?: please| pls| thanks)?$/.exec(t)?.[1];
+  const amount: Pence | null = figure ? amountOf(t) ?? parseBareAmount(figure) : null;
   if (amount !== null) {
     const by = goals.filter((g) => g.target === amount || g.saved === amount || g.weeklyContribution === amount);
     return by.length === 1 ? by[0] : null;

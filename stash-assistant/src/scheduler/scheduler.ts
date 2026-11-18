@@ -1279,18 +1279,18 @@ function weeklyReviewParts(c: Ctx, snap: Snapshot): Part[] {
       settle();
       flags.heldReview = {
         day: c.day, review, templated: true,
-        ...(review.leftoverOffer ? { flow: { amount: review.leftoverOffer.amount, goalId: review.leftoverOffer.goalId } } : {}),
+        ...(review.leftoverOffer ? { flow: { amount: review.leftoverOffer.amount, goalId: review.leftoverOffer.goalId, weekStart: review.weekStart, left: review.left } } : {}),
       };
     },
     done: () => {
       settle();
-      if (review.leftoverOffer) state.flow = { type: 'leftover', amount: review.leftoverOffer.amount, goalId: review.leftoverOffer.goalId, at: c.at.toISOString() };
+      if (review.leftoverOffer) state.flow = { type: 'leftover', amount: review.leftoverOffer.amount, goalId: review.leftoverOffer.goalId, weekStart: review.weekStart, left: review.left, at: c.at.toISOString() };
     },
     unsent: () => {
       settle();
       flags.heldReview = {
         day: c.day, review,
-        ...(review.leftoverOffer ? { flow: { amount: review.leftoverOffer.amount, goalId: review.leftoverOffer.goalId } } : {}),
+        ...(review.leftoverOffer ? { flow: { amount: review.leftoverOffer.amount, goalId: review.leftoverOffer.goalId, weekStart: review.weekStart, left: review.left } } : {}),
       };
     },
     // Task 12.3: the free-text review with its one prompt chosen again (reviewPrompt). The template, the held review and an unsent
@@ -1342,7 +1342,7 @@ function reviewPrompt(c: Ctx, snap: Snapshot, review: WeekReview):
     done: () => {
       told = true;
       prompt?.done();
-      if (offerShown && review.leftoverOffer) c.state.flow = { type: 'leftover', amount: review.leftoverOffer.amount, goalId: review.leftoverOffer.goalId, at: c.at.toISOString() };
+      if (offerShown && review.leftoverOffer) c.state.flow = { type: 'leftover', amount: review.leftoverOffer.amount, goalId: review.leftoverOffer.goalId, weekStart: review.weekStart, left: review.left, at: c.at.toISOString() };
     },
   };
 }

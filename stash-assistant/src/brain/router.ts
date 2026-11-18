@@ -146,6 +146,8 @@ interface Ctx {
   state: UserState;
   /** Merge M2 (polish fix5 left-over): a split read-back let go this turn because the text was a message of its own. */
   splitLetGo?: FlowState;
+  /** Merge M4 (MR2b N7): the held item's let-go line was already said, before a newer question. */
+  splitLetGoSaid?: boolean;
   /** Hardening C10 (UX-10): where the text came from (a tapback goes only on iMessage). */
   channel?: InboundMessage['channel'];
   /** The split question waiting at the start of this message (see routeAll); handed back only to splitTurn. */
@@ -706,7 +708,7 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // save it?" waited) is never let go in silence: its one line, after that message's reply, as other flows do. Not when the turn opened
   // another split or said nothing else (no reply to follow).
   // (Merge M3, MR1b F1: the same for the "did you mean" menu, the bank-duplicate question, the undo question and the leftover offer.)
-  if (c.splitLetGo && state.flow?.type !== c.splitLetGo.type && c.sent.length > 0) await say(c, 'reply', heldLetGoLine(c.splitLetGo));
+  if (c.splitLetGo && !c.splitLetGoSaid && state.flow?.type !== c.splitLetGo.type && c.sent.length > 0) await say(c, 'reply', heldLetGoLine(c.splitLetGo));
   if (c.forgetLetGo) {
     c.forgetLetGo = undefined;
     // (Not after a reply that asked something: that question stays the last thing said.)
@@ -805,6 +807,15 @@ function modelLock(c: Ctx, ctx: ReturnType<typeof buildChatContext>): void {
   if (privateModeOn(c.state) && ctx.ai?.privateMode !== true) c.locked = 'unclassified';
 }
 
+/** Merge M4 (MR2b N7): the let-go lines waiting for the end of the turn, said now because a newer question is about to be asked. */
+async function letGoLinesFirst(c: Ctx): Promise<void> {
+  const { state } = c;
+  const lines: string[] = [];
+  if (c.splitLetGo && !c.splitLetGoSaid && state.flow?.type !== c.splitLetGo.type) { c.splitLetGoSaid = true; lines.push(heldLetGoLine(c.splitLetGo)); }
+  if (c.forgetLetGo && !forgetAllWaiting(state)) { c.forgetLetGo = undefined; lines.push(FORGET_ALL_LET_GO); }
+  if (c.pickLetGo && !state.goalAsk) { c.pickLetGo = undefined; lines.push(goalCancelCopy.goalKept()); }
+  for (const line of lines) c.sent.push(await c.deps.send(c.userId, 'reply', line));
+}
 async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOptions, 'threadMask'>): Promise<void> {
   // Fix round 3 (H3): an open flow is never dropped silently. A text not understood ("I'm not sure what you mean") that let the flow go
   // gets the flow's question again instead, and the flow stays open. (Send money and payee details close with their own line.)
@@ -845,6 +856,8 @@ async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOption
   }
   // (Review fix 1, finding 11: the "nothing more to add" rule is for a MODEL's answer only, openAnswer. A fixed or code answer always goes,
   // however alike: "what can I spend today" asked twice gets its figure twice.)
+  // Merge M4 (MR2b N7, principle 5): an item let go this turn says its one line BEFORE a newer question, never after it.
+  if (kind === 'question' || asksSomething(text)) await letGoLinesFirst(c);
   if (c.letGo && !c.letGo.said && c.state.flow && c.state.flow !== c.letGo.held && c.state.flow.type !== 'goal' && asksSomething(text)) {
     c.letGo.said = true;
     c.sent.push(await c.deps.send(c.userId, 'reply', c.letGo.line));
@@ -2721,7 +2734,7 @@ async function redoAskTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean
   if (figures.length > 0 && !/£/.test(t) && !/\b(?:was|is|be|to|make)\b/.test(t)) return letGo();
   if (fresh.length === 1) return apply(fresh[0]);
   if (fresh.length === 0 && figures.length > 0) { await say(c, 'reply', flow.left); return true; }
-  if (fresh.length === 0 && rd.lead === 'confirm') return apply(offered); // ("yes the lunch")
+  if (fresh.length === 0 && rd.lead === 'confirm' && rd.kind === 'rest') return apply(offered); // ("yes the lunch"; never "yes wait no")
   if (fresh.length === 0 && rd.lead === 'decline') { await say(c, 'reply', flow.left); return true; } // ("no the lunch")
   return letGo();
 }
@@ -2755,7 +2768,8 @@ async function menuReplyTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boole
     await say(c, 'reply', heldLetGoLine(flow));
     return true;
   }
-  if (rd.lead === null || (rd.kind === 'rest' && ownRest(c, snap)(rd.rest))) return false;
+  // (A message of its own after the yes, or spends, "yes £12 lunch and £3 bus", are read as themselves: never lost.)
+  if (rd.lead === null || (rd.kind === 'rest' && (ownRest(c, snap)(rd.rest) || figures(rd.rest) >= 1))) return false;
   const again = (flow.attempts ?? 0) < 1 ? heldQuestionText(state, flow) : null;
   if (again) {
     state.flow = { ...flow, attempts: (flow.attempts ?? 0) + 1, at: nowIso(c) };
@@ -4173,7 +4187,22 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
     case 'leftover': {
       if (yes || optionKey === '1') {
         state.flow = undefined;
-        await moveLeftover(c, flow.amount, flow.goalId);
+        // Merge M4 (MR2b N3, the owner's decision): at most what is left NOW and what the goal has room for NOW. An offer from a week that
+        // has ended moves nothing; when the week's left has changed since the offer, it is said again with today's figures.
+        const now = refresh(state, c.now);
+        if (flow.weekStart && now.plan.weekStart !== flow.weekStart) { await say(c, 'reply', copy.leftoverWeekEnded()); return true; }
+        const leftNow = floorToPound(Math.max(0, now.day.remainingWeek)) as Pence;
+        const changed = flow.left !== undefined ? floorToPound(Math.max(0, flow.left)) !== leftNow : leftNow < flow.amount;
+        if (changed) {
+          const goal = state.goals.find((g) => g.id === flow.goalId);
+          const amount = Math.min(leftNow, flow.amount, goal ? floorToPound(Math.max(0, goal.target - goal.saved)) : 0) as Pence;
+          if (!goal || amount <= 0) { await say(c, 'reply', copy.leftoverNoneNow()); return true; }
+          state.flow = { ...flow, amount, left: now.day.remainingWeek as Pence, at: nowIso(c) };
+          c.flowAsked = true;
+          await say(c, 'question', copy.leftoverAgain({ amount, left: leftNow, goalName: goal.name }));
+          return true;
+        }
+        await moveLeftover(c, Math.min(flow.amount, leftNow) as Pence, flow.goalId);
         return true;
       }
       if (no || optionKey === '2') {
@@ -4181,6 +4210,10 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
         await say(c, 'reply', copy.leftoverKept({ amount: flow.amount }));
         return true;
       }
+      // Merge M4 (MR2b F12, the owner's decision): a text of its own lets the offer go with the amount-free line ("I've let the earlier
+      // question go…", safe in private mode), before any newer question; it never waits unasked to be answered later on old figures.
+      state.flow = undefined;
+      c.splitLetGo = flow;
       return false;
     }
 
@@ -4667,6 +4700,10 @@ async function routeParked(c: Ctx, raw: string, item: OpenItem, setup?: { q: Que
   c.parked = true;
   const letGoLine = held?.type === 'goal' && item.kind === 'goal' ? interruptCopy.goalLetGo(held.draft.name ?? held.proposal?.name) : undefined;
   if (held && letGoLine) c.letGo = { held, line: letGoLine };
+  // Merge M4 (MR2b N4, N5, N7): a held yes / no flow (a split, an undo, a menu, the bank question) that this text's reply closes under a newer
+  // question says its one line, BEFORE that question (say: letGoLinesFirst); never closed in silence.
+  const armed = !!held && held.type !== 'goal' && !setup && !c.splitLetGo;
+  if (armed) { c.splitLetGo = held; c.splitLetGoSaid = false; }
   try {
     await route(c, raw);
     // (Merge M3: the question said with the spend, answered after the spend's reply and before the open item is asked again.)
@@ -4677,6 +4714,7 @@ async function routeParked(c: Ctx, raw: string, item: OpenItem, setup?: { q: Que
   const dropped = !!c.heldDropped;
   c.heldDropped = undefined;
   if (setup) return setupStill(c, setup.q, dropped ? undefined : held, sentBefore, setup.reask, raw);
+  if (armed && !c.splitLetGoSaid) c.splitLetGo = undefined; // (not said: the outcome below decides)
   if (!held || dropped) return;
   const goalsChanged = JSON.stringify(state.goals.map((g) => [g.id, g.status, g.weeklyContribution])) !== goalsBefore;
   if (!state.flow) {
@@ -4694,7 +4732,7 @@ async function routeParked(c: Ctx, raw: string, item: OpenItem, setup?: { q: Que
     // Fix round 1 (review finding 4): any other flow is open again only when it is asked again now, on its own clock; else let go.
     if (held.type !== 'goal') {
       const again = heldStillOpen(state, held, c.now) ? heldQuestionText(state, held) : undefined;
-      if (again) { state.flow = held; await say(c, 'question', again); } else await say(c, 'reply', heldLetGoLine(held));
+      if (again) { state.flow = held; await say(c, 'question', again); } else if (!(armed && c.splitLetGoSaid)) await say(c, 'reply', heldLetGoLine(held));
       return;
     }
     state.flow = { ...held, at: nowIso(c) };
@@ -4867,6 +4905,14 @@ async function goalAskTurn(c: Ctx, raw: string): Promise<boolean> {
     // (Merge M3: a way out lets the pick go in its one line; a bare yes picks nothing: the pick is asked again.)
     if (pick === null && wayOutWord(raw)) { await say(c, 'reply', goalCancelCopy.goalKept()); return true; }
     if (pick === null && yesNoOf(normaliseText(raw).replace(/[.!?]+$/, '').trim()) === 'confirm' && plainYesWithFiller(raw.replace(/\?/g, ''))) { await askGoal(c, ask.kind, ask.action, goals, ask.amount); return true; }
+    // (Merge M4, MR2b N6, the owner's decision: a spend is no answer: it is logged, nothing goes into any goal, and the pick is asked again last.)
+    if (pick === null && !isSplitTalk(raw) && sureSpend(parseRules(raw, { today: toLocalIsoDay(c.now, timeZoneFor(c.state.profile)) }))) {
+      const was = c.parked;
+      c.parked = true;
+      try { await route(c, raw); } finally { c.parked = was; }
+      await askGoal(c, ask.kind, ask.action, goals, ask.amount);
+      return true;
+    }
     if (pick === null) return false;
     if (pick === 'none') { await say(c, 'reply', goalCancelCopy.goalKept()); return true; }
     if ('outOfRange' in pick) {
@@ -5223,7 +5269,11 @@ function topUpQuestion(p: string, snap: Snapshot, state: UserState): boolean {
  * sure spend part is routed as the whole message would be if it were only that (route), and its reply ends with one line asking for the
  * rest on its own. Nothing else is read from the text. False when the text is not a sure spend plus a question or a top-up.
  */
-async function spendsWithOpenItem(c: Ctx, raw: string, snap: Snapshot, open1: ReturnType<typeof openAskOf>): Promise<boolean> {
+async function spendsWithOpenItem(c: Ctx, raw: string, snap: Snapshot, held: ReturnType<typeof openAskOf>): Promise<boolean> {
+  // (Merge M4, MR2b N11: the "did you mean" menu and the bank-duplicate question too, as at the other kinds: both spends logged, never a
+  // one-pick menu, and the item asked again last or let go in its line.)
+  const flowType = c.state.flow?.type;
+  const open1 = held ?? (flowType === 'clarify' || flowType === 'same_payment' ? { item: { kind: 'flow' } as OpenItem, key: `flow:${flowType}`, own: true } : null);
   if (!open1 || figures(raw) < 2) return false;
   const body = raw.replace(/^\s*(?:ok|okay|yes|yeah|yep|sure|no|nah|nope)\b[\s,.!-]*/i, '').trim();
   let text: string | null = null;

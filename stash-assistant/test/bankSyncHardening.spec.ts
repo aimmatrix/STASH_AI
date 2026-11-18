@@ -315,7 +315,10 @@ describe('a cash log made AFTER the bank payment is already in: Stash asks, neve
     const w = await world([buy('p1', MON, 'PRET', 12)]);
     state(w).flow = { type: 'leftover', amount: 2000, goalId: 'g1' }; // a yes/no already waiting is not talked over
     const out = await say(w, 'I spent £12 on lunch');
-    expect(out.map((m) => m.kind)).not.toContain('question');
+    // (Merge M4, MR2b F12, the owner's decision, expectation changed: the leftover offer is no longer kept waiting under a text of its
+    // own. It is let go with its amount-free line FIRST, so a newer question never talks over one still waiting.)
+    expect(out[0].text).toBe("I've let the earlier question go, so nothing was saved from it.");
+    expect(state(w).flow?.type).not.toBe('leftover');
   });
 });
 

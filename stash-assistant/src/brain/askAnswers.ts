@@ -1437,7 +1437,10 @@ export function cantLine(raw: string, state: UserState, snap: Snapshot, withMode
     const k = DAY_NAMES['day' in p ? p.day : p.weekBefore];
     const y0 = Number(snap.today.slice(0, 4));
     const ahead = [y0, y0 + 1].map((y) => `${y}-${String(k.m).padStart(2, '0')}-${String(k.d).padStart(2, '0')}`).some((d) => d > snap.today && d <= addDays(snap.today, 14));
-    if (ahead) return askCopy.futureSpend('day' in p ? `on ${k.name}` : `the week before ${k.name}`, null);
+    // (Merge M4, MR2b N8: a day named with its year or as last year's, "christmas 2025", "boxing day last year", is past: never this line.)
+    const year = /\b((?:19|20)\d{2})\b/.exec(raw)?.[1];
+    const pastNamed = (!!year && Number(year) < y0) || /\blast\b|\bago\b/i.test(raw);
+    if (ahead && !pastNamed) return askCopy.futureSpend('day' in p ? `on ${k.name}` : `the week before ${k.name}`, null);
   }
   return askCopy.cantWorkOut(nearAsks(raw, state, snap), withModel);
 }

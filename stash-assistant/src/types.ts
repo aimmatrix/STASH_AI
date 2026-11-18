@@ -744,7 +744,7 @@ export type FlowState = (
      * options[i] instead. Picked, it is run through the rules once like the classifier's rewrite (router.ts runCommand).
      */
     commands?: string[] }
-  | { type: 'leftover'; amount: Pence; goalId: string; at?: IsoTime }
+  | { type: 'leftover'; amount: Pence; goalId: string; at?: IsoTime; /** Merge M4 (MR2b N3): the week offered from, and its left then. */ weekStart?: IsoDay; left?: Pence }
   /** Owner test, 16 Nov 2026: "undo" with something in between asked "Do you mean the £4 on coffee?"; a yes undoes that one change (UndoRecord.at). */
   | { type: 'undo_confirm'; recAt: IsoTime; at: IsoTime; /** Polish run: the flow that was open when "undo" asked; open again once the undo question is answered. */ held?: FlowState;
       /** Polish run (live rig): the words naming the change asked about; several changes can share one time on a clock that stands still. */ recSay?: string;
@@ -920,7 +920,7 @@ export interface UserFlags {
   subRemindersOwed?: { key: string; label: string; amount: Pence; day: IsoDay }[];
   /** A Sunday review that could not go that day (the day's one message had gone): the text is kept and goes at the next allowed time. */
   heldReview?: {
-    day: IsoDay; review: WeekReview; flow?: { amount: Pence; goalId: string };
+    day: IsoDay; review: WeekReview; flow?: { amount: Pence; goalId: string; weekStart?: IsoDay; left?: Pence };
     /** Its headline already went as the WhatsApp weekly template: the full text waits for the 24-hour window (it is never a second template). */
     templated?: true;
   };

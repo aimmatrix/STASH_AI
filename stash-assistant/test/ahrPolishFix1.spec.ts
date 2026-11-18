@@ -68,7 +68,9 @@ describe('fix 1: every yes/no question held across other messages: A open -> Sta
     await p.run('spent £12 on lunch');
     p.clock.advanceMinutes(40);
     await p.run('forget everything');
-    expect((await p.run('undo')).out).toBe('Undo the £12 on lunch? Reply yes or no.');
+    // (Merge M4, MR2b N7, expectation changed: the forget ask let go by "undo" says its one line BEFORE the newer question, never in
+    // silence and never after it.)
+    expect((await p.run('undo')).out).toBe("I haven't forgotten anything.\nUndo the £12 on lunch? Reply yes or no.");
     const r = await p.run('yes');
     expect(r.out).toMatch(/^Removed: £12 on lunch/);
     expect(activeNotes(r.now)).toBe(2);

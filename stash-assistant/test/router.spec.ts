@@ -663,14 +663,17 @@ describe('goals', () => {
     expect(state.goals[0].saved).toBe(6400);
   });
 
-  it('leftover: other messages are answered and the offer stays open', async () => {
+  // (Merge M4, MR2b F12, the owner's decision, expectation changed: the offer no longer waits unasked under a text of its own; it is let
+  // go with its amount-free line, after the answer.)
+  it('leftover: other messages are answered and the offer is let go with its line', async () => {
     const { say, state } = await setup();
     await say('save £400 for a holiday by march');
     await say('1');
     state.flow = { type: 'leftover', amount: 3200, goalId: state.goals[0].id };
     const out = await say('how am I doing');
     expect(out[0].text).toContain('spent');
-    expect(state.flow).toMatchObject({ type: 'leftover' });
+    expect(out.at(-1)?.text).toBe("I've let the earlier question go, so nothing was saved from it.");
+    expect(state.flow).toBeUndefined();
   });
 });
 

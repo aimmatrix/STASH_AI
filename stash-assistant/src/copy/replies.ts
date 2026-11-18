@@ -322,6 +322,19 @@ export function leftoverGoalFull(name: string): string {
   return `${name} is already fully saved, so nothing moved.`;
 }
 
+/** Merge M4 (MR2b N3): a yes to a leftover offer from a week that has ended: nothing moves. */
+export function leftoverWeekEnded(): string {
+  return "That week has ended, so I haven't moved anything.";
+}
+/** Merge M4 (MR2b N3): a yes after spending since the offer, with nothing (or too little) left this week now: nothing moves. */
+export function leftoverNoneNow(): string {
+  return "You've spent since I asked, so there's nothing left this week to move. I haven't moved anything.";
+}
+/** Merge M4 (MR2b N3): a yes after the week's left changed since the offer: the offer said again with today's figures. */
+export function leftoverAgain(i: { amount: Pence; left: Pence; goalName: string }): string {
+  const what = i.amount < i.left ? `${money(i.amount)} of it` : 'it';
+  return `You've spent since I asked, so this week has ${money(i.left)} left now. Move ${what} into ${i.goalName}?\n1 Yes\n2 Keep it`;
+}
 export function leftoverKept(i: { amount: Pence }): string {
   return `Okay, ${bold(money(i.amount))} stays with you.`;
 }

@@ -827,7 +827,8 @@ describe('S4.4 isolation sweep: B in private mode, A probing', () => {
     }
     const lines = S('B').outbox.slice(outB).map((m) => m.text);
     expect(lines.length).toBeGreaterThan(0);
-    for (const l of lines) expect(l).toMatch(/^That's private\. See it here: https:\/\/stash\.test\/verify\/[A-Za-z0-9_-]+$/);
+    // (Merge M4, MR2b F12: an offer waiting under these texts is let go with its amount-free line, which names nothing of B's.)
+    for (const l of lines.filter((x) => x !== "I've let the earlier question go, so nothing was saved from it.")) expect(l).toMatch(/^That's private\. See it here: https:\/\/stash\.test\/verify\/[A-Za-z0-9_-]+$/);
     const sealed = (S('B').verifyLinks ?? []).filter((l) => l.action === 'reveal');
     expect(sealed.length).toBeGreaterThan(0);
     expect(sealed.some((l) => findCanaries('sealed', 'reveal', l.payload?.text ?? '', bAll).length > 0)).toBe(true); // there is something to find

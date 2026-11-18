@@ -21,7 +21,9 @@ const ASKS: Kind[] = ['yes_q', 'no_q', 'question', 'spend_q'];
  * Merge M3 (MR1b F1): every open item that a text lets go says so in a line of its own (its let-go line, its no, or its way-out line):
  * never let go in silence. These are those lines, for every kind in the table.
  */
-const CLOSED_LINE = /let the (?:split|earlier) question go|haven't split it|Nothing's saved|haven't saved|nothing saved|haven't logged the|kept both|left it as it is|stays with you|dropped|nothing sent|leave that|haven't forgotten|forgotten|left the \w+(?: \w+)? goal|left your goals|Text "help" any time|haven't done anything|haven't changed|leave that one|I'll leave that|left everything as it is|^Changed /im;
+// (Merge M4, MR2b section 4: 'Text "help" any time', "haven't changed" and "^Changed " are no let-go lines and hid silent drops; gone.
+// "it stays at £12" is the correction ask's own line.)
+const CLOSED_LINE = /let the (?:split|earlier) question go|haven't split it|Nothing's saved|haven't saved|nothing saved|haven't logged the|kept both|left it as it is|stays with you|dropped|nothing sent|leave that|haven't forgotten|forgotten|left the \w+(?: \w+)? goal|left your goals|haven't done anything|leave that one|I'll leave that|left everything as it is|it stays at £/im;
 
 interface Opened {
   say: (text: string) => Promise<string[]>;
@@ -36,6 +38,8 @@ interface Opened {
   noAnswers?: boolean;
   /** Merge M3: an item that waits quietly under a text of its own by design (asked again later, not in this reply). */
   waits?: string;
+  /** Merge M4: the text kinds this item's own answer is (overrides the class rule): the correction ask takes only these. */
+  applies?: Kind[];
   /** Merge M3 (MR1a section 6): the value the answer was recorded as, so a yes read as a no (or the other way) never passes. */
   value?: (after: UserState) => 'yes' | 'no' | null;
 }
@@ -128,9 +132,17 @@ const OPENERS: [string, Cls, () => Promise<Opened>][] = [
     w.edit((st) => { st.flow = { type: 'leftover', amount: 2000, goalId: g.id, at: w.clock.now().toISOString() }; });
     await w.deps.send(w.userId, 'question', `Move the £20 you didn't spend into Holiday?\n1 Yes\n2 Keep it`);
     const saved = (a: UserState) => a.goals.find((x) => x.id === g.id)!.saved;
-    // (MR1b F12, found and not fixed: it waits, unasked, under a text of its own; letting it go with its line broke private mode and the
-    // bank-duplicate question's turn order. Nothing moves without a yes to it.)
-    return { say: (t) => w.asks(t), s: () => w.s(), applied: (b, a) => saved(a) > saved(b), open: (a) => a.flow?.type === 'leftover', prompt: /Move the £20/, waits: 'F12' };
+    // (Merge M4, MR2b F12, the owner's decision: no longer waits unasked under a text of its own; let go with its amount-free line.)
+    return { say: (t) => w.asks(t), s: () => w.s(), applied: (b, a) => saved(a) > saved(b), open: (a) => a.flow?.type === 'leftover', prompt: /Move the £20/ };
+  }],
+  // Merge M4 (MR2b section 4, N1): "Do you mean the £12 on lunch? Reply yes to make it £15, or no to leave it." Only a plain yes, a text
+  // naming nothing but that spend with one amount ("no wait it was £15"), or a plain no answer it; anything else lets it go in its line.
+  ['correction ask', 'A', async () => {
+    const o = await viaPerson(['spent £12 on lunch', 'how much is left this week', 'no it was £15'], 'Reply yes to make it £15',
+      (b, a) => { const lunch = b.txns.find((t) => t.type === 'cash_manual' && t.description === 'LUNCH')!; return a.txns.find((t) => t.id === lunch.id)?.amount !== lunch.amount; },
+      (a) => a.flow?.type === 'redo');
+    // ("no £30" names nothing but one amount: the asked spend becomes £30, the owner's rule 2.)
+    return { ...o, applies: ['yes', 'yes_filler', 'correction', 'no_amount'] };
   }],
   ['goal pick', 'B', async () => {
     const w = await person();
@@ -160,15 +172,16 @@ export async function sweep(): Promise<{ cells: number; wrong: string[] }> {
       const after = o.s();
       const bad: string[] = [];
       const applied = o.applied(before, after);
-      if (applied !== wantApplied(cls, kind, !!o.noAnswers)) bad.push(applied ? 'applied' : 'not applied');
+      if (applied !== (o.applies ? o.applies.includes(kind) : wantApplied(cls, kind, !!o.noAnswers))) bad.push(applied ? 'applied' : 'not applied');
       if (applied && o.value) {
         const want = ['no', 'no_q', 'no_amount'].includes(kind) ? 'no' : 'yes';
         if (o.value(after) !== want) bad.push(`recorded as ${o.value(after)}, not ${want}`);
       }
       const pence = SPEND_PENCE[kind];
       if (pence !== undefined && manual(after, pence) - manual(before, pence) !== 1) bad.push(`spend logged ${manual(after, pence) - manual(before, pence)}x`);
-      if (kind === 'no_amount' && manual(after, 3000) !== manual(before, 3000)) bad.push('£30 logged');
+      if (kind === 'no_amount' && !o.applies?.includes('no_amount') && manual(after, 3000) !== manual(before, 3000)) bad.push('£30 logged');
       if (kind === 'correction' && after.txns.length > before.txns.length) bad.push('new spend logged');
+      if (o.applies && !o.applies.includes(kind) && out.length > 0 && !/it stays at £12/.test(out[0])) bad.push('let-go line not first');
       if (out.length === 0) bad.push('no reply');
       if (new Set(out).size !== out.length) bad.push('a message twice');
       if (ASKS.includes(kind) && !/this week|over|left/.test(out.join('\n'))) bad.push('question not answered');
@@ -181,10 +194,10 @@ export async function sweep(): Promise<{ cells: number; wrong: string[] }> {
       // (Merge M3, MR1b F1: an item that was open and is not any more, with nothing applied, said so: its let-go line, its no, its way out.)
       // (A goal that moved on from its date to its read-back is not let go.)
       const movedOn = !!before.flow && after.flow?.type === before.flow.type;
-      // (A reply that asks something newer closes the older item by the round-4 rule, one question per message: a bare answer to it later
-      // gets the one closed line, answerOrStray. Not silence.)
-      const askedNewer = out.some((m) => /\?\s*$|(?:^|\n)1 \S[\s\S]*\n2 \S/.test(m.trim()));
-      if (o.open(before) && !o.open(after) && !applied && !movedOn && !askedNewer && !CLOSED_LINE.test(out.join('\n')) && !out.some(says)) bad.push('let go in silence');
+      // (Merge M4, MR2b section 4: no exemption for a reply that asks something newer: an item closed under it says its line too, before it.)
+      // (The undo question × "no wait it was £15": that spend is changed in one line, which closes the question, MR1b F5.)
+      const f5 = name === 'undo question' && kind === 'correction' && /^Changed \w+ from £12 to £15/.test(out[0] ?? '');
+      if (o.open(before) && !o.open(after) && !applied && !movedOn && !f5 && !CLOSED_LINE.test(out.join('\n')) && !out.some(says)) bad.push('let go in silence');
       if (bad.length) wrong.push(`${name} × ${kind} "${text}": ${bad.join(', ')} :: ${out.join(' // ').replace(/\n/g, ' ').slice(0, 260)}`);
     }
   }
