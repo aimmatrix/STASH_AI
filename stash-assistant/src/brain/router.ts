@@ -1274,6 +1274,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // Fix round 5 (M6): "saved £20 to holiday" alone is the same top-up as said with a spend: "add £20 to holiday" (an exactly named goal
   // adds at once, a near name asks, as "add" does). "saved £20 in the sale" names no goal and is read as before.
   if (!c.images && raw) { const toGoal = savedToGoal(raw, state); if (toGoal) raw = toGoal; }
+  // Merge M2 (XR4-3, principle 2): a plain yes with filler or politeness round it ("yes actually", "yes sorry for the late reply", "yeah
+  // no worries", "yes, of course mate") to an open yes / no read-back is read as the "yes" it is, first time. (Set-up questions read it
+  // so already; send money keeps its strict YES, read before this.)
+  if (!c.parked && !c.images && raw && flowTakesYesNo(state.flow) && plainYesWithFiller(raw)) raw = 'yes';
   // Hardening C12: a text routed with its open item set aside (parked) sees no waiting question.
   const open = c.parked ? undefined : openQuestion(state, c.now);
   const waiting = c.parked ? undefined : latestAsked(state, c.now, FREE_TEXT_ANSWER_MS);
@@ -2453,15 +2457,23 @@ const YES_HEAD = /^(?:yes|yeah|yea|yep|yup|ya|yes please|sure|ok|okay|go on|go a
 // "yes, of course mate"). They are read past, then a take-back must come: a real negative or stop (below). Harmless phrases that hold a
 // negative word ("no worries", "not a problem", "don't worry", "wait for it") are dropped first, wherever they are.
 const HARMLESS = /\b(?:no (?:problem|probs|worries|worry|doubt|bother|rush)|not a problem|nae bother|don'?t worry(?: about it)?|dont worry(?: about it)?|wait for it|no stress)\b/g;
-const TAKE_BACK_FILLER = /^(?:actually|sorry|so sorry|soz|apologies|thanks|thank you|thanks a lot|thx|ta|cheers|lol|lmao|haha+|ha+|mate|bro|hun|please|pls|plz|of course|ofc|course|definitely|absolutely|sure|ok|okay|yeah|yes|yep|but|oh|ah|um+|erm+|hmm+|er+|and|so|like|just|well|honestly|tbh|for the late reply|for the delay|for the wait|for being slow|x+|great|perfect|cool|nice|that'?s (?:fine|great|good|right|perfect)|that works|sounds good|i think so|why not)\b[\s,]*/;
-const TAKE_BACK_WORD = /^(?:no|nah|nope|don'?t|dont|do not|not (?:yet|now|today|right now|that|this|that one|this one)|cancel|stop|wait|hang on|hold on|hold off|hold that(?: thought)?|scrap(?: that| it)?|scratch that|strike that|jk|j k|just kidding|just joking|kidding|never ?mind|nvm|on second thoughts?|second thoughts|forget (?:it|that|about it)|leave it|one sec|a sec|changed my mind|i'?ve changed my mind)\b/;
+const TAKE_BACK_FILLER = /^(?:actually|sorry|so sorry|soz|apologies|thanks a lot|thank you|thanks|thx|ta|cheers|lol|lmao|haha+|ha+|mate|bro|hun|please|pls|plz|of course|ofc|course|definitely|absolutely|sure|ok|okay|yeah|yes|yep|but|oh|ah|um+|erm+|hmm+|er+|and|so|like|just|well|honestly|tbh|for the late reply|for the delay|for the wait|for being slow|x+|great|perfect|cool|nice|that'?s (?:fine|great|good|right|perfect)|that works|sounds good|i think so|why not)\b[\s,]*/;
+const TAKE_BACK_WORD = /^(?:no|nah|nope|don'?t|dont|do not|not (?:yet|now|today|right now|that|this|that one|this one)|cancel|stop|wait|hang on|hold on|hold off|hold that(?: thought)?|scrap(?: that| it)?|scratch that|strike that|jk|j k|just kidding|just joking|kidding|joking|never ?mind|nvm|on second thoughts?|second thoughts|forget (?:it|that|about it)|leave it|one sec|a sec|changed my mind|i'?ve changed my mind)\b/;
 /** "make it £40", "change it to 40", "£40 instead", "can you make that £40": the amount just read back, changed. */
 const AMOUNT_CHANGE = /^(?:(?:can you |could you |please )?(?:make|change|put|set|update|switch|bump|drop|lower|raise|up) (?:it|that|this|the (?:amount|total|split|goal|target|price|figure|bill))(?: (?:up |down )?to)? [£$€₦]?\d|[£$€₦]?\d[\d,]*(?:\.\d{1,2})?k? instead\b)/;
-const CLEAR_CANCEL = /\b(?:cancel|scrap|never ?mind|forget (?:it|that|about it)|don'?t bother|leave it)\b/;
+const CLEAR_CANCEL = /\b(?:cancel|scrap|never ?mind|nvm|forget (?:it|that|about it)|don'?t bother|leave it|changed my mind)\b/;
 function pastFillers(text: string): string {
   let t = text;
   for (let i = 0; i < 12; i++) { const m = TAKE_BACK_FILLER.exec(t); if (!m || !m[0]) break; t = t.slice(m[0].length).trim(); }
   return t;
+}
+/** Merge M2 (XR4-3): a yes and nothing but filler or politeness round it: "yes actually", "yes sorry for the late reply", "ok thanks". */
+export function plainYesWithFiller(raw: string): boolean {
+  const t = normaliseText(String(raw ?? '')).replace(/[?!,;:]+/g, ' ').replace(/\.(?!\d)/g, ' ').replace(/\s+/g, ' ').trim();
+  if (/\?/.test(String(raw ?? ''))) return false; // ("yes?" is a question: XR4-8)
+  const head = YES_HEAD.exec(t);
+  if (!head) return false;
+  return pastFillers(t.slice(head[0].length).replace(HARMLESS, ' ').replace(/\s+/g, ' ').trim()) === '';
 }
 export function takesBackYes(raw: string, today: IsoDay): { cancel: boolean; after: string; amount?: boolean } | null {
   const t = normaliseText(String(raw ?? '')).replace(/[?!,;:]+/g, ' ').replace(/\.(?!\d)/g, ' ').replace(/\s+/g, ' ').trim();
