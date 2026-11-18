@@ -375,3 +375,14 @@ Branch `feat/ahr-merge`, from 9e084406. Rules only, scripted models. No `package
 - **F1 (a) rest:** a text that starts a new flow of the SAME type (a new split over a split read-back) replaces it with no line.
 - **N10 rest:** with a £12 bank payment and a £4 coffee logged, "no it was £15" asks about the coffee (the newest own spend); a yes then changes it. It asks, as principle 6 allows.
 - F9, F10, F11, F13 d, f: as in M3 (acceptable per MR2b section 4).
+
+## Round M5 (review MR3b, findings 1 and 2: two small fixes)
+
+The third review of the "nothing lost" side (MR3b) found round M4 safe once two things it introduced were fixed.
+
+- **Finding 1 (the goal pick moved the asked amount on the wrong text).** At "Which goal should the £100 go into?", a text that only named a goal among other words ("add £20 to holiday", "spent £20 on holiday", "take £20 out of holiday", "how much is in holiday") added the £100. `readGoalPick` (`src/brain/goalResolve.ts`) now picks by name only when the text is nothing but the goal's own words and pick filler ("italy", "the holiday one please", "put it in holiday"). Any other text is a message of its own: a top-up with its own amount adds that amount, a spend is logged and the pick asked again, a question is answered; the asked £100 never moves.
+- **Finding 2 (a spend logged twice at the bank-duplicate question).** "ok £12 lunch and £3 bus" at "Is that the £12 Pret A Manger from your bank?" logged a second £12 lunch. In `spendsWithOpenItem` (`src/brain/router.ts`) a part with the asked spend's amount and label is that spend: only the other parts are logged, and the question stays open and is asked again last.
+
+Tests: `test/ahrMergeM5.spec.ts` (16 goal-pick texts, 5 bank-duplicate cases). The reviewer's own specs for these cells were re-run: every changed row is one of the two findings, now right.
+
+Left open from MR3b (older than this branch's merge rounds unless said): "the £12 coffee was £15" still offers a summed "Log £27"; "change the pret to £15", "no it was -£5" and "the holiday was £15" log a spend with a poor label; a text that starts a split or owe drops an open undo question, menu, bank-duplicate question or leftover offer without its line; with two lunches today "the lunch was £15" changes the newer one without asking; the "Which one: the £12 on taxi or the £12 on lunch?" line does not read "the lunch" / "the first" (new in M4: it asks, then the person has to say the whole correction again); a correction to a very large amount is applied unchecked.

@@ -5289,6 +5289,22 @@ async function spendsWithOpenItem(c: Ctx, raw: string, snap: Snapshot, held: Ret
     return r.intent.type === 'log_spend' && r.confidence >= RULES_SURE && !r.alternatives?.length && !r.notSpend && !r.unsure
       && (r.intent.day === undefined || r.intent.day === snap.today) && spendVerdict(p) === null && !!(spendLabel(r.intent.label, p) ?? partThing(p));
   })) text = body;
+  // (Review MR3b finding 2: at the bank-duplicate question, "Is that the £12 Pret from your bank?", a part that says the asked spend
+  // again, "ok £12 lunch and £3 bus", IS that spend: it is never logged a second time. Only the other parts are logged.)
+  if (text && parts && flowType === 'same_payment') {
+    const flow = c.state.flow as Extract<FlowState, { type: 'same_payment' }>;
+    const cash = c.state.txns.find((x) => x.id === flow.cashId);
+    const same = (p: string): boolean => {
+      const r = parseRules(p, { today: snap.today });
+      if (!cash || r.intent.type !== 'log_spend' || r.intent.amount !== Math.abs(cash.amount)) return false;
+      const label = (spendLabel(r.intent.label, p) ?? partThing(p) ?? '').toLowerCase().trim();
+      const was = String(cash.description ?? '').toLowerCase().trim();
+      return !!label && (label === was || was.includes(label) || label.includes(was));
+    };
+    const rest = parts.filter((p) => !same(p));
+    if (rest.length === 0) return false;
+    if (rest.length < parts.length) text = rest.join(' and ');
+  }
   if (!text) { const f = focusSpend(body); if (f && figures(f) === 1 && figures(body) >= 2) text = f; }
   if (!text) return false;
   const was = c.allowTwo;

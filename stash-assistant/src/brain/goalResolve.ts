@@ -111,6 +111,11 @@ export function resolveGoal(goals: readonly Goal[], wanted: string | undefined):
 /** A goal the person can still change: running or paused (a goal awaiting its first yes is the goal flow's own). */
 export const openGoals = (goals: readonly Goal[]): Goal[] => goals.filter((g) => g.status === 'active' || g.status === 'paused');
 
+/** Words around a goal's name that make no message of their own in a pick: "the holiday one please", "put it in holiday", "i think italy". */
+const PICK_FILLER = new Set(['the', 'my', 'our', 'one', 'goal', 'pot', 'fund', 'please', 'pls', 'thanks', 'ta', 'cheers', 'it', 'that', 'them', 'all', 'of', 'money', 'lot',
+  'in', 'into', 'to', 'for', 'on', 'towards', 'toward', 'put', 'add', 'move', 'stick', 'pop', 'i', 'think', 'guess', 'say', 'id', "i'd", 'go', 'with', 'lets', "let's", 'do',
+  'pick', 'choose', 'want', 'mean', 'meant', 'ok', 'okay', 'yes', 'yeah', 'yep', 'um', 'erm', 'oh', 'sorry', 'actually', 'just', 'again', 'a', 'and']);
+
 const NEVER_MIND = /^(?:never ?mind|nevermind|neither|none|none of (?:them|those)|no|nope|nah|cancel|cancel that|forget it|leave it|leave them|keep (?:them|it|both)|not those|nothing|stop|no thanks|no thank you|neither of them)$/;
 const ORDINAL: Record<string, number> = { first: 1, '1st': 1, top: 1, second: 2, '2nd': 2, third: 3, '3rd': 3, fourth: 4, '4th': 4, fifth: 5, '5th': 5, sixth: 6, '6th': 6, seventh: 7, '7th': 7, eighth: 8, '8th': 8 };
 
@@ -141,7 +146,14 @@ export function readGoalPick(raw: string, goals: readonly Goal[], every: readonl
   if (t.split(' ').length > 6) return null;
   const all = every.length >= goals.length ? every : goals;
   const m = resolveGoal(all, t);
-  if (m.kind === 'one' && (m.how !== 'loose' || goals.includes(m.goal))) return m.goal;
+  if (m.kind === 'one' && (m.how !== 'loose' || goals.includes(m.goal))) {
+    // (Review MR3b finding 1: a name picks only when the text is nothing but the goal's own words and pick filler, "italy", "the holiday
+    // one please", "put it in holiday". A text with a figure or a word of its own, "add £20 to holiday", "spent £20 on holiday", "holiday
+    // stuff", "take £20 out of holiday", is a message of its own, never an answer that moves the asked amount.)
+    const own = normaliseText(m.goal.name).split(/\s+/).filter(Boolean);
+    const left = t.split(' ').filter((w) => !PICK_FILLER.has(w) && !own.some((v) => v === w || nearSpelling(v, w)));
+    return left.length === 0 ? m.goal : null;
+  }
   return null;
 }
 
