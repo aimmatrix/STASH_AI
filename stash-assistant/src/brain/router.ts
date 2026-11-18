@@ -1213,6 +1213,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
     && !(state.flow?.type === 'owe' && state.flow.awaiting === 'when' && readNeed(raw, snap.today) !== null)
     // ("When do you want it by?" takes "skip", "later", "no idea" as its answer: no date.)
     && !(state.flow?.type === 'goal' && state.flow.awaiting === 'date' && !GOAL_DATE_CANCEL.test(normaliseText(raw).replace(/[.!]+$/, '').trim()))) raw = 'never mind';
+  // Fix round 5 (M6): "saved £20 to holiday" alone is the same top-up as said with a spend: "add £20 to holiday" (an exactly named goal
+  // adds at once, a near name asks, as "add" does). "saved £20 in the sale" names no goal and is read as before.
+  if (!c.images && raw) { const toGoal = savedToGoal(raw, state); if (toGoal) raw = toGoal; }
   // Hardening C12: a text routed with its open item set aside (parked) sees no waiting question.
   const open = c.parked ? undefined : openQuestion(state, c.now);
   const waiting = c.parked ? undefined : latestAsked(state, c.now, FREE_TEXT_ANSWER_MS);
@@ -4250,6 +4253,21 @@ export function cashId(state: Pick<UserState, 'txns' | 'undo'>, now: Date): stri
   return `${base}_${k}`;
 }
 
+const SAVED_TO_GOAL = /^(?:i\s+)?(?:just\s+|have\s+|'ve\s+)?saved\s+([£₦$€]?\d[\d,]*(?:\.\d{1,2})?)\s+(?:to|in|into)\s+(.+)$/;
+const SAVE_TO_GOAL = /^(?:i\s+)?(?:just\s+|have\s+|'ve\s+)?(?:saved|save)\s+([£₦$€]?\d[\d,]*(?:\.\d{1,2})?)\s+(?:to|in|into)\s+(.+)$/;
+/**
+ * Fix round 5 (M6): "saved £20 to holiday", "saved £50 into my bike goal": a top-up, as "add £20 to holiday", but only when the words after
+ * "to / in / into" name a goal of theirs (exactly, or near enough that the top-up asks). Else null: "saved £20 in the sale",
+ * "saved £20 to my mum" are no top-up.
+ */
+function savedToGoal(raw: string, state: UserState, saveToo = false): string | null {
+  // (Alone, only "saved": "save £400 for a holiday" starts a goal. Next to a spend, "save £30 to holiday" was a top-up already, fix round 4.)
+  const m = normaliseText(raw).replace(/[.!]+$/, '').trim().match(saveToo ? SAVE_TO_GOAL : SAVED_TO_GOAL);
+  if (!m || figures(m[2]) > 0) return null;
+  const goals = state.goals.filter((g) => g.status === 'active');
+  return goals.length && resolveGoal(goals, m[2]).kind !== 'none' ? `add ${m[1]} to ${m[2]}` : null;
+}
+
 /** Fix round 4 (item 10): one part of a text that is plainly one spend made today, as the rules alone read it; else null. */
 function sureSpendPart(p: string, snap: Snapshot): Extract<Intent, { type: 'log_spend' }> | null {
   if (figures(p) !== 1 || /\?/.test(p)) return null;
@@ -4260,9 +4278,12 @@ function sureSpendPart(p: string, snap: Snapshot): Extract<Intent, { type: 'log_
 }
 
 /** Fix round 4 (item 10): a part that surely puts money into a goal ("add £30 to holiday", "saved £20 to holiday"), as the text to answer. */
-function sureTopUpPart(p: string, snap: Snapshot): string | null {
+function sureTopUpPart(p: string, snap: Snapshot, state: UserState): string | null {
   if (figures(p) !== 1 || /\?/.test(p)) return null;
-  const text = p.replace(/^(?:i\s+)?(?:also\s+)?(?:saved|save)\s+(?=[£₦$€]?\d)/i, 'add ');
+  // (Fix round 5, M6/L1: "saved £X" is a top-up only when it names a goal of theirs, exactly as when said alone; "saved £20 in the sale" is not.)
+  const saved = /^(?:i\s+)?(?:also\s+)?(?:saved|save)\s+(?=[£₦$€]?\d)/i.test(p.trim());
+  const text = saved ? savedToGoal(p.replace(/^(?:i\s+)?also\s+/i, ''), state, true) : p;
+  if (!text) return null;
   const r = parseRules(text, { today: snap.today });
   return r.intent.type === 'goal_add_money' && r.confidence >= RULES_SURE && !!r.intent.goalName ? text : null;
 }
@@ -4297,13 +4318,19 @@ async function spendPlusTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boole
     // (b) a spend and a goal top-up, in either order.
     for (const [sp, tu] of [[left, right], [right, left]] as const) {
       const spend = sureSpendPart(sp, snap);
-      const topUp = spend ? sureTopUpPart(tu, snap) : null;
+      const topUp = spend ? sureTopUpPart(tu, snap, c.state) : null;
       if (spend && topUp) {
         await log(spend, sp);
         if (!c.state.flow) {
           const r = parseRules(topUp, { today: snap.today });
           await dispatch(c, topUp, r, refresh(c.state, c.now));
         }
+        return true;
+      }
+      // Fix round 5 (L1): "spent £40 on shoes and saved £20 in the sale": the "saved" part names no goal, so it is no top-up and no
+      // spend. Only the spend is logged, with its usual reply; nothing else is said or moved.
+      if (spend && figures(tu) === 1 && !/\?/.test(tu) && /^(?:i\s+)?(?:also\s+)?saved\s+[£₦$€]?\d/i.test(normaliseText(tu))) {
+        await log(spend, sp);
         return true;
       }
     }

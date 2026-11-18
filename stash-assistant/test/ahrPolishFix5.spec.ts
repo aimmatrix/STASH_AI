@@ -170,3 +170,37 @@ describe('M2: undo after a correction says the figure as it is now', () => {
     expect(cashOf(o.s)).toEqual([]);
   });
 });
+
+describe('M6 + L1: "saved £X to <goal>" is one reading, alone or with a spend', () => {
+  it.each([
+    [['saved £20 to holiday'], [], ['Italy holiday=5000', 'Holiday=7000']],
+    [['saved £20 to holiday and spent £20 on lunch'], ['2000:LUNCH'], ['Italy holiday=5000', 'Holiday=7000']],
+    [['spent £20 on lunch and saved £20 to holiday'], ['2000:LUNCH'], ['Italy holiday=5000', 'Holiday=7000']],
+    [['I saved £50 into my holiday goal'], [], ['Italy holiday=5000', 'Holiday=10000']],
+  ] as [string[], string[], string[]][])('exactly named: %j adds at once', async (steps, cash, goals) => {
+    const o = await run(steps);
+    expect(cashOf(o.s)).toEqual(cash);
+    expect(goalsOf(o.s)).toEqual(goals);
+  });
+  it('a near name asks first, alone and with a spend; nothing moves until a yes', async () => {
+    const alone = await run(['saved £20 to italy']);
+    expect(last(alone)).toMatch(/Add £20 to Italy holiday\? Reply yes or no/);
+    expect(goalsOf(alone.s)).toEqual(G0);
+    const both = await run(['spent £8 on lunch and saved £20 to italy']);
+    expect(cashOf(both.s)).toEqual(['800:LUNCH']);
+    expect(goalsOf(both.s)).toEqual(G0);
+  });
+  // The negative table: "saved" that is no top-up. The spend (if any) is logged alone, nothing moves, never "I can't find that goal".
+  it.each([
+    ['saved £20 in the sale', []], ['saved £20 to bike', []], ['saved £20 to my mum', []],
+    ['spent £40 on shoes and saved £20 in the sale', ['4000:SHOES']], ['spent £8 on lunch and saved £20 to my mum', ['800:LUNCH']],
+    ['bought lunch for £8 and saved £2 with a voucher', ['800:LUNCH']], ['spent £8 on lunch and saved £20 by walking', ['800:LUNCH']],
+    ['spent £8 on lunch and saved £5 on my phone bill', ['800:LUNCH']], ['spent £8 on lunch and saved £20 for jay', ['800:LUNCH']],
+    ['bought shoes for £40, saved £15 on them', ['4000:SHOES']],
+  ] as [string, string[]][])('"%s": no top-up', async (text, cash) => {
+    const o = await run([text]);
+    expect(goalsOf(o.s)).toEqual(G0);
+    expect(cashOf(o.s)).toEqual(cash);
+    expect(last(o)).not.toMatch(/can't find that goal/);
+  });
+});
