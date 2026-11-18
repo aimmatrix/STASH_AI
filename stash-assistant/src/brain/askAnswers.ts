@@ -28,7 +28,7 @@ import { billAmount, bold, money, moneyLeft, plural } from '../copy/format';
 import { floorToPound, formatExact } from '../money';
 import { diffDays } from '../clock';
 import { spendToday, weekStatus } from '../copy/replies';
-import { goalSlot, LEAD_REPLY, PERIOD as PERIOD_RE, shapes, wholeAsk, wholeMatch } from './askWhole';
+import { dropLead, goalSlot, PERIOD as PERIOD_RE, shapes, wholeAsk, wholeMatch } from './askWhole';
 import type { Period } from './askRead';
 import { planOn } from './planTurn';
 import { normaliseText } from './rules';
@@ -77,7 +77,7 @@ const AFFORD = /\b(?:afford|can i buy|should i buy|should i get|is it worth|wort
 export function asksSomething(raw: string): boolean {
   // (Review fix 2: read after the greeting and filler words are dropped too, so "please how close am i to italy" asks.)
   // (Review fix 3, finding 4: and after a leading yes / no / ok, "yes how much did i spend in october".)
-  const rest = normaliseText(String(raw ?? '')).replace(LEAD_REPLY, '');
+  const rest = dropLead(normaliseText(String(raw ?? '')), raw);
   return questionShape(raw) || questionShape(wholeAsk(raw)) || questionShape(rest) || followUpShape(raw) || correctionShape(raw) || IMPERATIVE.test(tidyAsk(raw));
 }
 

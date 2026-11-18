@@ -456,3 +456,24 @@ describe('7 (H6). a yes\'s own result goes first; only the question that follows
     expect(out[1]).toMatch(/^Dinner, £24\. Pay me here/);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('9 (M2). a leading yes / no is dropped only before a plain question, never from a statement', () => {
+  const STATEMENTS = ['no money left this week lol', 'no money left this month', 'nah money left this week is gone', 'no left this week', 'yes money left this week haha',
+    'nope spent this week', 'no spent today lol'];
+  const QUESTIONS: [string, RegExp][] = [['yes how much did i spend in october', /spent in October/], ['no how much is left this week', /left this week|over/],
+    ['yeah what did october cost me', /spent in October/], ['no money left this week?', /left this week|over/], ['ok how much did i spend last week', /spent last week|£\d/]];
+  it('statements: no figure read from what is left after the no', async () => {
+    for (const s of STATEMENTS) {
+      const w = await reviewed();
+      const out = await w.ask(s);
+      expect(out, s).not.toMatch(/£\d+(?:\.\d\d)? left this (?:week|month)|left this week|over\.\*|spent this week\*|spent today\*|\*£\d+ of £\d+ spent\*/);
+    }
+  });
+  it('questions after a yes / no / ok are still answered', async () => {
+    for (const [q, want] of QUESTIONS) {
+      const w = await reviewed();
+      expect(await w.ask(q), q).toMatch(want);
+    }
+  });
+});

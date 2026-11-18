@@ -15,11 +15,29 @@ const DROP = /\b(?:please|pls|plz|again|btw|lol|lmao|tbh|haha+|innit)\b|\bso\b(?
 /** Review fix 3 (finding 4): a leading yes / no / ok ("yes how much did i spend in october") is a reply word, not part of the question. */
 export const LEAD_REPLY = /^(?:(?:yes|yeah|yea|yep|yup|ya|no|nah|nope|ok|okay|sure|right|cool|alright)(?: then)?,?\s+)+/;
 
-/** The text as the shapes read it: lower case, no punctuation, greetings and the few filler words dropped, one space. */
+/**
+ * Review fix 4 (M2): the rest after a leading yes / no is plainly a question: it opens with a question word. ("no money left this week
+ * lol" is a statement: its "no" is part of what they say, never dropped to make "money left this week".)
+ */
+const QUESTION_START = /^(?:(?:and|so|but) )?(?:how|how's|what|what's|where|where's|when|when's|which|who|who's|whose|why|is|isn't|are|aren't|am|can|could|do|does|did|have|has|had|will|would|should|was|were|show|tell|give|list)\b/;
+
+/**
+ * The text as the shapes read it: lower case, no punctuation, greetings and the few filler words dropped, one space. A leading yes / no /
+ * ok is dropped only when what follows is plainly a question: the text ends in "?" or the rest opens with a question word (review fix 4,
+ * M2). (With a question of Stash's open, the router reads the yes / no and the rest apart before any code answer: leadThenRest.)
+ */
 export function wholeAsk(raw: string): string {
-  return fixTypos(normaliseText(String(raw ?? ''))).replace(/[?!.,;:]+/g, ' ').replace(/\bwhats\b/g, "what's").replace(/\bhows\b/g, "how's")
+  const t = fixTypos(normaliseText(String(raw ?? ''))).replace(/[?!.,;:]+/g, ' ').replace(/\bwhats\b/g, "what's").replace(/\bhows\b/g, "how's")
     .replace(/\bwheres\b/g, "where's").replace(/\bwhens\b/g, "when's").replace(/\bive\b/g, "i've").replace(/\bim\b/g, "i'm")
-    .replace(/\s+/g, ' ').trim().replace(GREETING, '').replace(LEAD_REPLY, '').replace(GREETING, '').replace(DROP, ' ').replace(/\s+/g, ' ').trim();
+    .replace(/\s+/g, ' ').trim().replace(GREETING, '');
+  return dropLead(t, raw).replace(GREETING, '').replace(DROP, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/** `t` without its leading yes / no / ok when what follows is plainly a question (review fix 4, M2); else `t` as it is. */
+export function dropLead(t: string, raw: string): string {
+  const rest = t.replace(LEAD_REPLY, '');
+  if (rest === t) return t;
+  return /\?\s*$/.test(String(raw ?? '').trim()) || QUESTION_START.test(rest.replace(GREETING, '')) ? rest : t;
 }
 
 const MONTH = '(?:january|february|march|april|may|june|july|august|september|october|november|december)';
