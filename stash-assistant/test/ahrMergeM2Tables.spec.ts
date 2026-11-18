@@ -10,7 +10,9 @@ export const PLAIN_YESES = [
   'yeah sure', 'yeah go on', 'yep thanks mate', 'yes cheers', 'yes ta', 'ok thanks', 'okay sure', 'yes perfect', 'yes great', 'yes cool',
   'yes sounds good', 'yes that works', "yes that's fine", "yes that's great", 'yes honestly', 'yes tbh', 'yes haha', 'yes lmao', 'yes x',
   'yes xx', 'yes so sorry', 'yes soz', 'yes apologies', 'yes sorry for the delay', 'yes thanks a lot', 'yes no problem', 'yes no probs',
-  'yes no rush', 'yes nae bother', "yes don't worry about it", 'yes of course mate', 'yeah actually', 'yeah sorry', 'yep sorry for the wait',
+  // (Merge M6, MR3a finding 7, expectation changed: "yes don't worry about it" is British for "never mind" as often as "yes": no clear
+  // yes (nothing applied, asked again: test/ahrMergeM6.spec.ts). Replaced here by "yes don't worry, go ahead".)
+  'yes no rush', 'yes nae bother', "yes don't worry, go ahead", 'yes of course mate', 'yeah actually', 'yeah sorry', 'yep sorry for the wait',
   'yes please mate', 'yes please thanks', 'yes i think so', 'yes why not', 'yes well', 'yes ok', 'yes yes', 'yes absolutely mate',
   'yes, sorry!', 'Yes actually, thanks',
 ];

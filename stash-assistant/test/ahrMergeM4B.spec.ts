@@ -63,7 +63,9 @@ describe('N4, N5, N7: an item let go by a text whose reply asks something says i
       const s0 = w.snap();
       w.edit((st) => { st.txns.push({ id: 'r_uber', date: s0.today, amount: -1275, description: 'UBER TRIP', type: 'card', account: 'acc_chase_cur', category: 'Transport' } as Txn); });
       for (const s of steps) { if (s === '+40') { w.clock.set(new Date(w.clock.now().getTime() + 40 * 60_000).toISOString()); continue; } await w.asks(s); }
-      const out = await w.asks('ok £12 lunch and £3 bus');
+      // (Merge M6, the decided rule: "ok £12 lunch and £3 bus" is no clear yes now, nothing logged and the item asked again; the two spends
+      // said on their own still let it go with its line first.)
+      const out = await w.asks('£12 lunch and £3 bus');
       expect(out[0]).toMatch(line);
       expect(out.at(-1)).toMatch(/\?$/);
     });
@@ -126,7 +128,13 @@ describe('N11: two spends at the "did you mean" menu and the bank-duplicate ques
     const w = await person();
     await w.asks("couldn't resist £8 on sweets at tesco");
     expect(w.s().flow?.type).toBe('clarify');
-    const out = await w.asks('ok £12 lunch and £3 bus');
+    // (Merge M6, findings 3 and 5, expectation changed: "ok £12 lunch and £3 bus" is no clear yes and a yes is never the menu's answer:
+    // nothing logged, the menu asked again. The two spends alone are logged as before.)
+    const before = cashOf(w.s());
+    const ok = await w.asks('ok £12 lunch and £3 bus');
+    expect(cashOf(w.s())).toEqual(before);
+    expect(ok.join('\n')).toMatch(/^I didn't catch that\./);
+    const out = await w.asks('£12 lunch and £3 bus');
     expect(cashOf(w.s())).toEqual(expect.arrayContaining(['1200:LUNCH', '300:BUS']));
     expect(out.at(-1)).toMatch(/Did you mean one of these\?/);
   });

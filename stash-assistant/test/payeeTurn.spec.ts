@@ -482,14 +482,15 @@ describe('the linked bank\'s own account is offered first (provider fields NOT V
     expect(w.s().flow).toBeUndefined();
     expect(w.s().payee).toBeUndefined();
   });
-  it('M3: "yes but £40 on games" to the offer: nothing saved, the £40 on games is logged, not lost', async () => {
+  // (Merge M6, MR3a finding 5, the decided rule, expectation changed: a rest introduced by "but" is a correction of the item, never a
+  // message of its own: nothing is saved AND nothing is logged; the offer is asked again once. Said on its own, the spend is logged.)
+  it('M6: "yes but £40 on games" to the offer: nothing saved, nothing logged, the offer asked again', async () => {
     const w = await offered();
     const before = w.s().txns.length;
     const out = texts(await w.say('yes but £40 on games')).join('\n');
     expect(w.s().payee).toBeUndefined();
-    expect(w.s().txns.length).toBe(before + 1);
-    expect(w.s().txns.at(-1)!.amount).toBe(-4000);
-    expect(out).toMatch(/£40 on games/);
+    expect(w.s().txns.length).toBe(before);
+    expect(out).toMatch(/Use your/);
   });
 });
 

@@ -35,13 +35,15 @@ describe('a waiting question is answered before memory reads the rest', () => {
     return { ...s, q: q! };
   }
 
-  it('"yes, going out friday": answer_ack, question answered, plan saved, at most one question', async () => {
+  it('"yes, going out friday": no clear yes: nothing answered, no plan saved, the question asked again', async () => {
+    // (Merge M6, MR3a finding 1, the decided rule, expectation changed: after a yes, only a joined sure spend of its own or a question the
+    // code answers with confidence makes it a clear yes. A plan, a fact, or "can I afford…" (the honest "I can't answer that exactly" line,
+    // no confident answer) is not: nothing is applied, nothing is noted, and the question is asked again.)
     const { say, state, q } = await withYesNo();
     const out = await say('yes, going out friday');
-    expect(out[0].kind).toBe('answer_ack');
-    expect(state.questions.find((x) => x.id === q.id)?.status).toBe('answered');
-    expect(state.memories?.some((m) => m.kind === 'event' && m.day === '2026-11-13' && m.status === 'active')).toBe(true);
-    expect(questions(out)).toBeLessThanOrEqual(1);
+    expect(state.questions.find((x) => x.id === q.id)?.status).toBe('asked');
+    expect(state.memories ?? []).toEqual([]);
+    expect(out.at(-1)?.text).toContain(q.prompt.split('\n')[0]);
   });
 
   it('a plain "yes" still just answers the question', async () => {
@@ -170,31 +172,37 @@ describe('round 2: the rest of "yes, …" is never dropped; a bare forget in a m
     return { ...s, q };
   }
 
-  it('"yes, can I afford drinks tomorrow?": answer_ack plus the afford answer, one question at most', async () => {
+  it('"yes, can I afford drinks tomorrow?": no clear yes (no confident code answer): asked again', async () => {
+    // (Merge M6, MR3a finding 1, the decided rule, expectation changed: after a yes, only a joined sure spend of its own or a question the
+    // code answers with confidence makes it a clear yes. A plan, a fact, or "can I afford…" (the honest "I can't answer that exactly" line,
+    // no confident answer) is not: nothing is applied, nothing is noted, and the question is asked again.)
     const { say, state, q } = await jayWithYesNo();
     const out = await say('yes, can I afford drinks tomorrow?');
-    expect(out[0].kind).toBe('answer_ack');
-    expect(state.questions.find((x) => x.id === q.id)?.status).toBe('answered');
-    expect(out.length).toBeGreaterThanOrEqual(2);
-    expect(out[1].kind).toBe('reply');
-    expect(out[1].text).toContain("here's your week"); // (owner phone test, 17 Nov 2026: was "Here's what I know")
-    expect(questions(out)).toBeLessThanOrEqual(1);
+    expect(state.questions.find((x) => x.id === q.id)?.status).toBe('asked');
+    expect(state.memories ?? []).toEqual([]);
+    expect(out.at(-1)?.text).toContain(q.prompt.split('\n')[0]);
   });
 
-  it('"yes, going out friday" still answers, saves the plan and notes it', async () => {
-    const { say, state } = await jayWithYesNo();
+  it('"yes, going out friday": no clear yes: nothing saved, asked again', async () => {
+    // (Merge M6, MR3a finding 1, the decided rule, expectation changed: after a yes, only a joined sure spend of its own or a question the
+    // code answers with confidence makes it a clear yes. A plan, a fact, or "can I afford…" (the honest "I can't answer that exactly" line,
+    // no confident answer) is not: nothing is applied, nothing is noted, and the question is asked again.)
+    const { say, state, q } = await jayWithYesNo();
     const out = await say('yes, going out friday');
-    expect(out.map((m) => m.kind)).toEqual(['answer_ack', 'reply']);
-    expect(out[1].text).toMatch(/night out on Fri/);
-    expect(state.memories?.some((m) => m.kind === 'event' && m.day === '2026-11-13')).toBe(true);
+    expect(state.questions.find((x) => x.id === q.id)?.status).toBe('asked');
+    expect(state.memories ?? []).toEqual([]);
+    expect(out.at(-1)?.text).toContain(q.prompt.split('\n')[0]);
   });
 
-  it('"yes, I\'m at uni" answers, saves the fact quietly and adds nothing', async () => {
+  it('"yes, I\'m at uni": no clear yes: nothing saved, asked again', async () => {
+    // (Merge M6, MR3a finding 1, the decided rule, expectation changed: after a yes, only a joined sure spend of its own or a question the
+    // code answers with confidence makes it a clear yes. A plan, a fact, or "can I afford…" (the honest "I can't answer that exactly" line,
+    // no confident answer) is not: nothing is applied, nothing is noted, and the question is asked again.)
     const { say, state, q } = await jayWithYesNo();
     const out = await say("yes, I'm at uni");
-    expect(out.map((m) => m.kind)).toEqual(['answer_ack']);
-    expect(state.questions.find((x) => x.id === q.id)?.status).toBe('answered');
-    expect(state.memories?.map((m) => m.label)).toEqual(['University student']);
+    expect(state.questions.find((x) => x.id === q.id)?.status).toBe('asked');
+    expect(state.memories ?? []).toEqual([]);
+    expect(out.at(-1)?.text).toContain(q.prompt.split('\n')[0]);
   });
 
   it('a bare "forget it" in an open "did you mean" menu re-shows the menu and keeps the plan', async () => {

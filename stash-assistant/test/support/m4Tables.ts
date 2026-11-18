@@ -53,7 +53,6 @@ import { expect } from 'vitest';
 import { person, setUpQuestion } from './reviewX4';
 import { toLocalIsoDay } from '../../src/clock';
 import { timeZoneFor } from '../../src/bank/countries';
-import { strictYesRaw } from '../../src/brain/replyRead';
 import type { UserState } from '../../src/types';
 
 const manual = (s: UserState, pence: number) => s.txns.filter((t) => t.amount === -pence && t.type === 'cash_manual').length;
@@ -97,6 +96,8 @@ const CANCEL_ROW = /\b(?:scrap|nvm|never ?mind|cancel|forget it|leave it|not now
  * Runs every row of the three tables at one open item and asserts the reviewer's expectation. For a refused yes (D, or a ? row that applied
  * nothing) with the item still open, a plain "yes" next applies it exactly once (MR2a section 7: no test checked this before).
  */
+/** The 'A' rows above that are the strict yes (the word, then only positive emoji): the only ones forget-everything takes. */
+const FORGET_STRICT = new Set(['yes 🙂', 'yes 😊', 'yes ✅', 'yes 🙌', 'yes 👌']);
 export async function checkItem(name: string, make: () => Promise<Opener>): Promise<string[]> {
   const b = await make(); const before = b.st(b.s());
   const y = await make(); await y.say('yes'); const yes = y.st(y.s());
@@ -105,8 +106,9 @@ export async function checkItem(name: string, make: () => Promise<Opener>): Prom
   const tables: [string, [string, E][]][] = [['i', HARMLESS_YES], ['ii', DOUBT], ['iii', NO_SIDE]];
   for (const [tag, list] of tables) {
     for (const [text, e0] of list) {
-      // (Forget everything takes only the exact yes, judged on the raw text: "yes 🙂" forgets, "yes not a bad idea" does not.)
-      const e: E = name === 'forget' && e0 === 'A' && !strictYesRaw(text, /^yes$/) ? 'D' : e0;
+      // (Forget everything takes only the exact yes, judged on the raw text: "yes 🙂" forgets, "yes not a bad idea" does not. Merge M6, MR3a
+      // section 7: written out as a literal list, never computed from the code under test.)
+      const e: E = name === 'forget' && e0 === 'A' && !FORGET_STRICT.has(text) ? 'D' : e0;
       const o = await make();
       const r = await o.say(text);
       const got = o.st(o.s());

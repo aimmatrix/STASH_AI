@@ -7,7 +7,9 @@ import { timeZoneFor } from '../../src/bank/countries';
 import type { UserState } from '../../src/types';
 
 export const FILLER_YES = [
-  'yes actually', 'yes sorry', 'yes not a problem', 'yes no worries', "yes don't worry about it", 'yes wait for it lol', 'yeah no problem',
+  // (Merge M6, MR3a finding 7, expectation changed: "yes don't worry about it" means "never mind" as often as "yes": no clear yes (nothing
+  // applied, asked again: test/ahrMergeM6.spec.ts). Replaced here by "yes don't worry, do it".)
+  'yes actually', 'yes sorry', 'yes not a problem', 'yes no worries', "yes don't worry, do it", 'yes wait for it lol', 'yeah no problem',
   'yes of course not a problem at all', 'yes i dont mind', 'yes cant wait', 'yes why not', 'yes no rush', 'yes not bad', 'yes nothing else',
   'yes no more than that', 'yes thank you so much', 'yes sorry was driving', 'yes sorry was at work', 'yes ta mate', 'yes go for it', 'yes do it',
   'yes save it', 'yes sounds great', 'yes thats right', 'yes correct', 'yes exactly', 'yes indeed', 'yes for sure', 'yes 100%', 'yes defo',

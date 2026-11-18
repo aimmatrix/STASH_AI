@@ -373,13 +373,15 @@ describe('6 (H5). a kind\'s figure is the breakdown\'s, on every path, plan swit
 // ---------------------------------------------------------------------------------------------------------------------------------
 describe('7 (H6). a yes\'s own result goes first; only the question that follows it waits, asked last', () => {
   const RESTS: [string, RegExp][] = [['and £12 lunch', /£12 on lunch/], ['who pays me', /coming in|That's private/], ['how much is left this week', /left this week/],
-    ['spent 5 on coffee', /£5 on coffee/], ['what did october cost me', /spent in October/]];
+    // (Merge M6, MR3a findings 1, 5, the decided rule, expectation changed: "yes spent 5 on coffee" has no joiner after the yes, so it is no
+    // clear yes now; the spend joined on plainly, "yes, spent 5 on coffee", is the (c) case kept here.)
+    [', spent 5 on coffee', /£5 on coffee/], ['what did october cost me', /spent in October/]];
   for (const priv of [false, true]) {
     for (const [rest, want] of RESTS) {
       it(`${priv ? 'private mode, ' : ''}split read-back + "yes ${rest}": saved, the forward message next, the rest, then the pay-back question last`, async () => {
         const w = await person({ private: priv });
         await w.ask('split £48 dinner with jay');
-        const out = await w.asks(`yes ${rest}`);
+        const out = await w.asks(`yes${rest.startsWith(',') ? '' : ' '}${rest}`);
         const label = out.join('\n//\n');
         // (Merge M2: the polish branch put the split's lines on their own lines, rig D row 35; the order asserted is unchanged.)
         expect(out[0], label).toMatch(/^Got it, £48 on dinner\. [\s\S]*Split saved: Jay owes you £24\.\s+Forward the next message to Jay\.$/);
@@ -562,9 +564,16 @@ describe('10 (L5, L6). "no yes" asks again; "no £30" is a no, never "£30 on no
     expect(w.s().txns.length).toBe(n);
     expect(out.at(-1)).toContain(q.prompt.split('\n')[0]);
   });
-  it('"no spent £30 on lunch" is still the no, then the spend', async () => {
+  // (Merge M6, the decided rule, expectation changed: "no spent £30 on lunch" has no joiner after the no: no clear no, nothing applied or
+  // logged, the read-back asked again. Joined on plainly, "no, spent £30 on lunch", it is the no, then the spend, as before.)
+  it('"no, spent £30 on lunch" is still the no, then the spend; "no spent £30 on lunch" is asked again, nothing logged', async () => {
     const w = await person();
     await w.ask('split £48 dinner with jay');
-    expect(await w.ask('no spent £30 on lunch')).toMatch(/haven't split it[\s\S]*£30 on lunch/);
+    expect(await w.ask('no, spent £30 on lunch')).toMatch(/haven't split it[\s\S]*£30 on lunch/);
+    const v = await person();
+    await v.ask('split £48 dinner with jay');
+    const n = v.s().txns.length;
+    expect(await v.ask('no spent £30 on lunch')).toMatch(/Shall I save it\?$/);
+    expect(v.s().txns.length).toBe(n);
   });
 });

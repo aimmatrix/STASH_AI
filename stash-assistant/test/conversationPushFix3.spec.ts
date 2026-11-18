@@ -363,7 +363,10 @@ describe('7. a leading yes or no is applied once, then the rest is answered, the
         const yesNo = !['p2p_in', 'p2p_out'].includes(kind);
         // Merge M4 (the design change, expectation changed): "yes pizza" / "no pizza" to a yes / no question is no clear yes or no: "pizza"
         // is neither filler nor a message the code reads with confidence. Nothing is applied, nothing logged; the question is asked again.
-        if (yesNo && rest === 'pizza') {
+        // Merge M6 (MR3a findings 1, 5, the decided rule, expectation changed): "yes how much did i spend on my essay" (a question no code
+        // answers) and "yes spent 5 on coffee" (a spend with no joiner after the yes) are no clear yes or no either: nothing applied,
+        // nothing logged, the question asked again. Only a code-answered question ("what did october cost me") or a joined spend is (c).
+        if (yesNo && rest !== 'what did october cost me') {
           expect(now.status, label).toBe('asked');
           expect(w.s().txns.length, label).toBe(before);
           expect(out.at(-1), label).toContain(q.prompt.split('\n')[0]);

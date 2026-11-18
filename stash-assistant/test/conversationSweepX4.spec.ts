@@ -103,6 +103,9 @@ describe('review fix 4 sweep 2: 30 new yes / no-then-rest texts x 4 open questio
       // as a bare "cancel" does, and "nah leave it" is a way out there as at every set-up kind (skipped, never also applied as the no).)
       { const { w, q } = await setUpQuestion('sam', 'amount_changed'); const r = await w.asks(text); const st = w.s().questions.find((x) => x.id === q.id)!.status;
         if (cancel || text === 'nah leave it') { check(st === 'skipped' && /leave that/.test(r[0] ?? ''), `yes/no question "${text}": ${r.join(' // ')}`); }
+        // (Merge M6, MR3a finding 1, the decided rule, expectation changed: Sam has no Italy goal, so no code answers "how close am i to italy"
+        // here: no clear yes. Nothing is applied and the question is asked again.)
+        else if (text === 'yes thanks and how close am i to italy') check(st === 'asked' && /Netflix/.test(r.at(-1) ?? ''), `yes/no question "${text}": ${r.join(' // ')}`);
         else check(want === 'back' ? st === 'asked' && /Netflix/.test(r.at(-1) ?? '') : st === 'answered' && (want === 'yes' ? /plan on Netflix at £12\.99/ : /keep setting/).test(r[0]), `yes/no question "${text}": ${r.join(' // ')}`); }
       { const { w, q } = await setUpQuestion('sam', 'p2p_in'); const r = await w.asks(text); const st = w.s().questions.find((x) => x.id === q.id)!.status;
         // (Merge M2: "nah leave it" is a way-out word; by principle 3 (polish fix5 H4/M3) it lets the question go first time, in one line,

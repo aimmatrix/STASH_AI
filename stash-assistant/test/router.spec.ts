@@ -889,16 +889,17 @@ describe('copy/afford wording', () => {
 });
 
 describe('real iMessage test, 9 Nov (jay)', () => {
-  it('"Yeah that works I want set a goal…" answers the question AND starts the goal, holding the next question', async () => {
+  // (Merge M6, MR3a finding 1, the decided rule, expectation changed: a request after the yes is neither a joined sure spend nor a question
+  // the code answers, so "Yeah that works I want set a goal…" is no clear yes: nothing is applied and nothing is started; the question is
+  // asked again. The goal said on its own still starts, below.)
+  it('"Yeah that works I want set a goal…" is no clear yes: nothing answered, no goal started, the question asked again', async () => {
     const { say, state } = await setup({ persona: 'jay', startIso: '2026-11-09T16:41:00Z' });
     const asked = state.questions.find((q) => q.status === 'asked');
     expect(asked).toBeDefined();
     const out = await say('Yeah that works I want set a goal for £500 next summary to go Italy');
-    expect(kinds(out)).toEqual(['answer_ack', 'goal_confirm']);
-    expect(state.questions.find((q) => q.id === asked!.id)?.status).toBe('answered');
-    expect(state.questions.some((q) => q.status === 'asked')).toBe(false); // question 2 waits its turn
-    expect(texts(out)).toContain('Italy');
-    expect(state.flow).toMatchObject({ type: 'goal', awaiting: 'confirm', draft: { name: 'Italy', target: 50000, targetDate: '2027-06-01' } });
+    expect(state.questions.find((q) => q.id === asked!.id)?.status).toBe('asked');
+    expect(state.flow?.type).not.toBe('goal');
+    expect(texts(out)).toContain(asked!.prompt.split('\n')[0]);
   });
 
   it('"I want to set a goal to save £500 so I can go to Italy" knows what it is for', async () => {

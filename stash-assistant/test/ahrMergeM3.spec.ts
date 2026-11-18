@@ -146,13 +146,31 @@ describe('MR1b F1: the menu, the bank-duplicate question and the undo question a
     }],
   ];
   for (const [name, line, make] of OPEN) {
-    it.each(['spent £7 on lunch', 'how much is left this week', '👍', '...', '?'])(`${name} + "%s": the reply, then the item's one let-go line, last`, async (text) => {
+    // (Merge M6, MR3a finding 8, expectation changed: a lone "👍" is a yes at the bank-duplicate and undo questions, and at the menu a yes
+    // in any form is no answer: asked again once (finding 3). Its own test is below.)
+    it.each(['spent £7 on lunch', 'how much is left this week', '...', '?'])(`${name} + "%s": the reply, then the item's one let-go line, last`, async (text) => {
       const w = await make();
       const out = await w.asks(text);
       expect(out.length).toBeGreaterThanOrEqual(2);
       expect(out.at(-1)).toMatch(line);
       expect(out.filter((m) => line.test(m))).toHaveLength(1);
       expect(w.s().flow).toBeUndefined();
+    });
+    it(`${name} + "👍": Merge M6 (findings 3, 8): the yes at a yes / no question; asked again at the menu, nothing logged`, async () => {
+      const w = await make();
+      const cash = manual(w.s()).length;
+      const out = await w.asks('👍');
+      if (name === 'menu') {
+        expect(out.join('\n')).toMatch(/^I didn't catch that\./);
+        expect(w.s().flow?.type).toBe('clarify');
+        expect(manual(w.s()).length).toBe(cash);
+      } else if (name === 'bank-duplicate') {
+        expect(w.s().flow).toBeUndefined();
+        expect(manual(w.s()).length).toBe(cash - 1); // (the typed £12 is the bank's: counted once)
+      } else {
+        expect(w.s().flow).toBeUndefined();
+        expect(manual(w.s()).length).toBe(cash - 1); // (removed)
+      }
     });
   }
 });
@@ -252,7 +270,20 @@ describe('MR1b F6, F7: spends said while something is open', () => {
     ['set-up question', async () => (await setUpQuestion('sam', 'amount_changed')).w, /Netflix went from £10\.99 to £12\.99/],
   ];
   for (const [name, make, again] of CTX) {
-    it.each(['ok £12 lunch and £3 bus', 'yes £12 lunch and £3 bus', '£12 lunch and £3 bus'])(`${name}, "%s": both logged once, labelled; the open item asked again last`, async (text) => {
+    // (Merge M6, MR3a finding 5, the decided rule, expectation changed: "ok £12 lunch and £3 bus" is no clear yes: the spends follow the
+    // "ok" with no joiner, so they may be the item's new amount. Nothing is applied and nothing is logged; the item is asked again.)
+    it.each(['ok £12 lunch and £3 bus', 'yes £12 lunch and £3 bus'])(`${name}, "%s": no clear yes: nothing logged, nothing applied, asked again`, async (text) => {
+      const w = await make();
+      const before = manual(w.s()).length;
+      const out = await w.asks(text);
+      expect(manual(w.s()).length).toBe(before);
+      expect(out.join('\n')).toMatch(/^Okay, I(?: haven't done anything yet|'ll leave that open)\./);
+      // (Asked again as it was read back: the goal's own read-back, "1 Yes, start it", rather than "Still want the Bike goal?".)
+      expect(out.at(-1)).toMatch(name === 'goal read-back' ? /1 Yes, start it/ : new RegExp(again.source.replace(/^\^/, '')));
+      expect(w.s().goals.some((g) => g.name === 'Bike')).toBe(false);
+      expect((w.s().splits ?? []).length).toBe(0);
+    });
+    it.each(['£12 lunch and £3 bus'])(`${name}, "%s": both logged once, labelled; the open item asked again last`, async (text) => {
       const w = await make();
       const before = manual(w.s()).length;
       const out = await w.asks(text);

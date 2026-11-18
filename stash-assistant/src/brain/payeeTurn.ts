@@ -46,7 +46,7 @@ import * as copy from '../copy/payee';
 import { YES_OR_NO } from '../copy/ask';
 import { settleAsk, recordAsk, shouldAsk } from './knowledge';
 import { normaliseText } from './rules';
-import { readReply } from './replyRead';
+import { readReply, type RestRead } from './replyRead';
 import { holdPayeeChange } from '../lock/payeeChange';
 import type { Payback } from '../split/payback';
 
@@ -74,6 +74,8 @@ export interface PayeeTurnCtx {
   /** Signing up (brain/linking.ts isLinking): nothing is asked or saved here then. */
   linking: boolean;
   say: Say;
+  /** Merge M6: branch (c) of the one reader with the router's context (router.ts clearRest). Without it, no rest is clear. */
+  clear?: (r: RestRead) => boolean;
 }
 
 /**
@@ -679,15 +681,19 @@ async function flowTurn(state: UserState, flow: PayeeFlow, raw: string, t: strin
   // Merge M2 (XR4-8): "yes?" is a question, not consent: never saves; at the read-back it is asked again once.
   // Merge M4 (the design change): the one reader, replyRead.ts. A plain yes or no with filler counts ("yes not a bad idea", "no sorry");
   // a yes that is not a clear one ("yes 🤔", "yes..", "yes?", "yes ignore that") is asked again once, as "yes?" was, and never saves.
+  // Merge M6 (MR3a findings 1, 5): a yes or no with anything after it that is not (c) ("yes £40 dinner", "yes save £500 instead", "yes
+  // which account does it go to") is no clear reply either: asked again once, nothing saved, nothing in it logged or started.
   const rd = readReply(raw);
-  const unclearYes = rd.lead === 'confirm' && rd.kind === 'doubt';
-  const queried = (YES.test(t) || unclearYes) && (/\?/.test(raw) || unclearYes) && !OFFER_CANCEL.test(t);
+  const notClear = rd.lead !== null && (rd.kind === 'doubt' || (rd.kind === 'rest' && !(c.clear?.(rd) ?? false)));
+  const unclearYes = rd.lead === 'confirm' && notClear;
+  const unclearNo = rd.lead === 'decline' && notClear && !NO.test(t);
+  const queried = (YES.test(t) || unclearYes || unclearNo) && (/\?/.test(raw) || unclearYes || unclearNo) && !OFFER_CANCEL.test(t);
   const yes = (YES.test(t) || (rd.lead === 'confirm' && rd.kind === 'plain')) && !queried;
-  const no = NO.test(t) || (rd.lead === 'decline' && rd.kind === 'plain');
+  const no = (NO.test(t) || (rd.lead === 'decline' && rd.kind === 'plain')) && !queried;
   const notNow = NOT_NOW.test(t);
   // FAIL-SAFE (money out, rework 1): a spend, an order, a date or a money amount is read here only when its digits make complete
   // details with a clear account name. Otherwise it is read as usual (exactly as before the task) and a spend in it is counted.
-  if (spendish(raw) && !complete(parsePayee(raw, country, currency))) { state.flow = undefined; return false; }
+  if (spendish(raw) && !complete(parsePayee(raw, country, currency)) && !((unclearYes || unclearNo) && (flow.awaiting === 'use_bank' || flow.awaiting === 'confirm'))) { state.flow = undefined; return false; }
   switch (flow.awaiting) {
     case 'details': {
       // "What name is on that account?" (the bank gave the numbers, or the message held no clear name; the name is the person's own,
@@ -731,7 +737,12 @@ async function flowTurn(state: UserState, flow: PayeeFlow, raw: string, t: strin
       if (notNow) return close(state, c, copy.LEFT_FOR_NOW, 'declined');
       break;
     case 'confirm':
-      if (queried && flow.draft) { flow.at = nowIso; await sayReadBack(state, flow.draft, c, `${YES_OR_NO}\n\n`); return true; }
+      if (queried && flow.draft) {
+        // (Merge M6, finding 2: asked again once; a second not-clear reply lets it go, nothing saved.)
+        if ((flow.attempts ?? 0) >= 1) return close(state, c, copy.LEFT_FOR_NOW, 'declined');
+        flow.attempts = (flow.attempts ?? 0) + 1;
+        flow.at = nowIso; await sayReadBack(state, flow.draft, c, `${YES_OR_NO}\n\n`); return true;
+      }
       if (yes && flow.draft && (flow.draft.kind === 'link' || flow.draft.accountName)) return save(state, { ...flow.draft, confirmedAt: nowIso }, c);
       if (no) {
         flow.awaiting = 'choice';

@@ -33,7 +33,9 @@ const A: [string, Want][] = [
   ['spent £5 on coffee', { cash: ['500:COFFEE', L12], first: STAYS }], ['£5 coffee', { cash: ['500:COFFEE', L12], first: STAYS }], ['coffee £5', { cash: ['500:COFFEE', L12], first: STAYS }],
   ['the bus was £3', { cash: [L12, '300:BUS'], first: STAYS }], ['it was £5 on coffee', { cash: ['500:COFFEE', L12], first: STAYS }], ["that's £20 on shoes", { first: STAYS }],
   ['the £12 was food', { cash: [L12], first: STAYS }], ['it was food', { cash: [L12], first: STAYS }], ['yes and £3 bus', { cash: [L12, '300:BUS'], first: STAYS }],
-  ['yes but £3 bus', { cash: [L12, '300:BUS'], first: STAYS }], [Q, { cash: [L12], first: STAYS }], ['👍', { cash: [L12], first: STAYS }], ['undo', { cash: [L12], first: STAYS, flow: 'undo_confirm' }],
+  ['yes but £3 bus', { cash: [L12, '300:BUS'], first: STAYS }], [Q, { cash: [L12], first: STAYS }],
+  // (Merge M6, MR3a finding 8, expectation changed: a lone "👍" is a yes at the correction question too: the offered £15, once.)
+  ['👍', { cash: ['1500:LUNCH'] }], ['undo', { cash: [L12], first: STAYS, flow: 'undo_confirm' }],
   ['no £15', { cash: ['1500:LUNCH'] }], ['yes the lunch', { cash: ['1500:LUNCH'] }], ['make it £0', { cash: [L12], first: /^I haven't changed it/ }], ['it was £0', { cash: [L12], first: /^I haven't changed it/ }],
   ['yes it was £0', { cash: [L12], first: /^I haven't changed it/ }], ['1', { cash: [L12], first: STAYS }], ['2', { cash: [L12], first: STAYS }], ['YES', { cash: ['1500:LUNCH'] }],
   ['yes lunch was £15', { cash: ['1500:LUNCH'] }], ['it was £15', { cash: ['1500:LUNCH'] }], ['no it was £15 not £12', { cash: ['1500:LUNCH'] }], ['make it £5000', { cash: ['500000:LUNCH'] }],
@@ -52,7 +54,8 @@ const SUM = /Log £(?:27|54|17|19)\b/;
 const OTHER: [string, string[], string[], string[], RegExp?][] = [
   ...[[Q], ['spent £5 on coffee'], ['@+3h'], ['split £48 dinner with jay'], ['what can i spend today'], ['👍'], ['save £300 for a bike by march']]
     .map((mid): [string, string[], string[], string[]] => [`ask, then ${mid.join(',')}, then yes`, [...ASK, ...mid], ['yes'],
-      mid[0] === 'spent £5 on coffee' ? ['500:COFFEE', L12] : mid[0] === 'split £48 dinner with jay' ? ['4800:DINNER', L12] : [L12]]),
+      // (Merge M6, finding 8: "👍" is the ask's yes now: the lunch becomes £15, and the later "yes" finds nothing open.)
+      mid[0] === 'spent £5 on coffee' ? ['500:COFFEE', L12] : mid[0] === 'split £48 dinner with jay' ? ['4800:DINNER', L12] : mid[0] === '👍' ? ['1500:LUNCH'] : [L12]]),
   ['B yes', ['spent £12 on lunch', 'spent £12 on taxi', Q, 'no it was £15'], ['yes'], [L12, '1500:TAXI']],
   ['B lunch was £15 not £12', ['spent £12 on lunch', 'spent £12 on taxi', Q, 'no it was £15'], ['lunch was £15 not £12'], [L12, '1200:TAXI'], /Do you mean the £12 on lunch\?/],
   ['B the lunch was £15', ['spent £12 on lunch', 'spent £12 on taxi', Q, 'no it was £15'], ['the lunch was £15'], [L12, '1200:TAXI'], /Do you mean the £12 on lunch\?/],

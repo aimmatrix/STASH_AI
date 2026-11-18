@@ -63,11 +63,16 @@ describe('M5 (MR3b 2): the asked spend said again at the bank-duplicate question
   const pret = (w: Awaited<ReturnType<typeof person>>) => w.edit((st) => {
     st.txns.push({ id: 'tl_pret', date: toLocalIsoDay(w.clock.now(), timeZoneFor(st.profile)), amount: -1200, description: 'PRET A MANGER', counterparty: 'Pret A Manger', type: 'card', category: 'Food', account: 'acc_chase_cur' } as UserState['txns'][number]);
   });
+  // (Merge M6, MR3a finding 5, the decided rule, expectation changed: "ok £12 lunch and £3 bus", "yes …", "ok £5 coffee and £3 bus" are no
+  // clear yes, the spends following the "ok" with no joiner: nothing is logged and the question is asked again. Without the "ok" they
+  // are spends of their own, read as before.)
   for (const [text, logged] of [
-    ['ok £12 lunch and £3 bus', ['BUS -3.00']],
-    ['yes £12 lunch and £3 bus', ['BUS -3.00']],
+    ['ok £12 lunch and £3 bus', []],
+    ['yes £12 lunch and £3 bus', []],
+    ['£12 lunch and £3 bus', ['BUS -3.00']],
     ['£12 lunch, £3 bus and £5 coffee', ['BUS -3.00', 'COFFEE -5.00']],
-    ['ok £5 coffee and £3 bus', ['BUS -3.00', 'COFFEE -5.00']],
+    ['ok £5 coffee and £3 bus', []],
+    ['£5 coffee and £3 bus', ['BUS -3.00', 'COFFEE -5.00']],
   ] as [string, string[]][]) {
     it(`"${text}": logs ${logged.join(', ')}, never a second lunch; the question is asked again last`, async () => {
       const w = await person();
@@ -86,7 +91,7 @@ describe('M5 (MR3b 2): the asked spend said again at the bank-duplicate question
     const w = await person();
     pret(w);
     await w.asks('spent £12 on lunch');
-    await w.asks('ok £12 lunch and £3 bus');
+    await w.asks('£12 lunch and £3 bus'); // (Merge M6: without the "ok", which made it no clear yes)
     await w.asks('yes');
     expect(w.s().txns.filter((x) => x.description === 'LUNCH')).toHaveLength(0);
     const today = await w.asks('how much did i spend today');
