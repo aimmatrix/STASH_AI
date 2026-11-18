@@ -122,3 +122,155 @@ The draft typechecked. Run on the four failing spec files, it brought the 36 fai
 - **Send read-back + "no wait it was £15":** "OK, nothing sent." and then "nothing to change". Honest, but two lines.
 - **Payee "use my bank account?" offer (`use_bank`) and "yes?":** not treated as a yes. The text is read fresh and the offer is dropped (nothing saved). The offer is not asked again.
 - **"yes but £40 on games" at an open yes/no set-up question:** the spend is logged and the question waits quietly (not asked again).
+
+---
+
+# Round M3: the two reviews of the merged branch (MR1a consent and money, MR1b nothing lost / figures)
+
+Branch `feat/ahr-merge`, from 932ac333. Rules only, scripted models, no live model. No `package*.json` changes (`git diff 56f884e8 HEAD -- '*package*.json'` empty). `src/engine/refunds.ts`, `src/brain/moneyWords.ts` and the shop questions in `askAnswers.ts` were not touched (F4's change is in the named-day period code, `periodRange` / `cantLine`).
+
+| Commit | Items |
+|---|---|
+| 1a8257fd | A1, A7, A10 (send read-back) |
+| 0e9cb676 | A2, A3, A4, A5, A6, A8, A11 (set-up part) |
+| 0b465210 | A9, A11 (goal date) |
+| 00b4c03f | Part 1 tests: the reviewer's two tables, older-question sweep, values |
+| dc1063ad | B F1 |
+| 1f7cd29c | B F3, F4 (+F13 i), F5 |
+| df3dea99 | B F2 |
+| 35d4ebe7 | B F6, F7 |
+| 15b9cde2 | the sweep: a let-go line for every kind, missing kinds, spend + question answered (+ fixes it found) |
+| 78cb6804 | Part 3 labels, F13 g |
+
+A2 to A6, A8 and the set-up half of A11 share one commit: they are the same take-back reader (`takesBackYes` and its word lists), and they could not be split without commits that fail the tables.
+
+## Part 1: review A
+
+- **A1 (high).** At the send read-back, a yes or no with more after it now hands on only the rest, never the leading yes or no. `SendMoneyCtx.handOver` (sendMoneyTurn.ts) and `routeAll` (router.ts:638) read the rest with `answerRest` (parked), so no older open question can take it. Every re-route was checked:
+  - `routeParked`, `answerRest` / `leadThenRest` and the closed-read-back path (router.ts ~622, which already used `lead.rest`) all route parked or with the rest only.
+  - The new sweep (`ahrMergeM3Older.spec.ts`) confirms this: 4 stacks × 15 texts, older item never answered, 60/60.
+  - Tests: `ahrMergeM3.spec.ts` "MR1a finding 1" (4 texts, before and after the plain-YES ask, plus a strict YES still sending once).
+- **A2 (high).**
+  - A bare `not` is now in `TAKE_BACK_WORD` (router.ts:2564). `HARMLESS` (:2558) gains "not bad", "not too bad", "not at all", "not to worry" and "not a bother".
+  - `TRAILS` (:2573): but, um, erm, hmm, er, and, so are filler only when more words follow. As the last word they are a take-back: nothing applied, asked again.
+- **A3 (high).**
+  - Doubt and delay words are take-backs too (`TAKE_BACK_WORD`): maybe, probably, possibly, perhaps, i think, i guess, kind of, sort of, ish, idk, dunno, i don't know, not sure, or, unless, if, except, however, though, although, later, tomorrow, in a bit, after payday, hold up, oops, my bad, wrong, that's wrong, abort, psych, undo.
+  - "yes/no" is split on the slash.
+  - `takesBackNo` (:2638) catches "no actually yes", "no wait yes", "no maybe" and "no maybe yes": nothing applied, asked again (set-up questions and flows).
+  - Step 1-alone and `takeBackTurn` use it.
+- **A4 (high).**
+  - `yesNoOpen` (:2540) puts the bank-duplicate question into the filler rewrite, `mixedReplyTurn`, step 1-alone, `yesBack` and `takeBackTurn`.
+  - Step 1b (same_payment yes + rest) skips taken-back, doubtful and new-amount texts.
+  - A yes or no with a new amount there changes nothing. The question is asked again on its own ("Okay, I haven't done anything yet.\n\nIs that the £12 Pret A Manger from your bank?").
+- **A5 (high).** `PAUSE_WORD` (:2567): a yes said again counts only after a pause (wait, hang on, hold on, hold up, one sec). After a negation, doubt or cancel ("yes don't save it", "yes do not start it", "yes no go ahead", "yes never mind save it", "yes maybe yes") nothing is applied.
+  - "yes undo" is a yes only at "Undo the £12…?" (:1346). Elsewhere it is a take-back.
+- **A6 (medium).** The filler and harmless lists are widened from the reviewer's table: exactly, indeed, 100%, defo, obviously, brilliant, amazing, nice one, sweet, alright, lovely, for sure, thank you so much, i don't mind, can't wait, can't complain, nothing else, nothing more, no more than that, sorry was driving / at work, i forgot, only just seen this.
+  - A plain yes with filler to a yes / no set-up question is read as "yes" (:1341). "yes nothing more" is never a NO.
+  - "yes sorry was at work" at forget everything gets the near-yes line and saves no memory.
+- **A7 (medium).** `restOwn` (sendMoneyTurn.ts:531): the rest is kept after the plain-YES ask too, and a two-word spend counts ("yes and £5 coffee" logs £5 on coffee). Nothing sends.
+- **A8 (medium).** "yes but £40 on games" at a yes / no set-up question logs the £40 once, then asks the question again last (`c.butAsk`, router.ts:656). The yes was no plain yes.
+- **A9 (low-medium).** "use my bank account?" offer (payeeTurn.ts:716):
+  - "yes?" asks the offer again once, with the yes-or-no line. A second "yes?" lets it go.
+  - cancel, ok cancel, yes cancel and nah leave it close it with `LEFT_FOR_NOW`.
+  - "yes but £40 on games" logs the £40 (test).
+- **A10 (low).** `newAmountOf` (sendMoneyTurn.ts:539) handles "no wait it was £15", "no make it £15", "make it £40", "yes £40" and "yes but £40": one line, "OK, nothing sent. Say "send £15 to Jay" to send the new amount."
+- **A11 (low).**
+  - "yes cancel", "yes and cancel" and "ok cancel" at "By when?" let the goal go in its one line (`GOAL_DATE_CANCEL`, :1310).
+  - At a set-up question, "yes cancel" and "ok cancel" do what "cancel" does: skipped, "OK, I'll leave that one." (`setupLeft`, :3736).
+  - **Decision (principle 3):** "nah leave it" at a set-up question is a way out at every kind. It is skipped with the way-out line, never also applied as the no answer (:2682).
+
+### The two tables (kept as `ahrMergeM3Filler.spec.ts` and `ahrMergeM3TakeBack.spec.ts`, the reviewer's lists unchanged, `test/support/m3Tables.ts`)
+
+- **Filler applied exactly once: 960/960.** Before: 815.
+  - By design: at forget everything, "yes 👍", "yes!!" and "YES." normalise to the exact yes and do forget. The other 77 do not (exact-yes rule, M2 decision).
+  - No row is left as doubtful.
+- **Take-back applied nothing: 960/960.** Before: 661.
+  - "yes undo" at the undo question is its yes. The reviewer's own report counts this as its table's mistake.
+  - "yes cancel that" at the 6 set-up kinds is skipped with nothing answered (A11), counted as applying nothing.
+
+### Part 1 tests
+
+- **Older-question sweep** (`ahrMergeM3Older.spec.ts`): send / split / undo read-back over a set-up question, and the goal read-back over the leftover offer, × the 15 text kinds. 60/60.
+- **M2 sweep** (`ahrMergeM2Sweep.spec.ts`):
+  - Send cells count `/payment_initiation/payment/create` only, and throw on two creates from one text.
+  - Set-up cells check the value recorded (yes = option 1, no).
+- **M2 table 1** (`ahrMergeM2Tables.spec.ts`): set-up rows assert `answer === '1'`.
+
+## Part 2: review B (MR1b), with the owner's decisions
+
+- **F1 (high).** The "did you mean" menu, the bank-duplicate question and the undo question, let go by a text of their own, say their one line after that text's reply (`heldLetGoLine`, router.ts:4420, set in `handleFlow`): "I haven't logged the £8.", "I've kept both.", "OK, I've left it as it is." The menu says no line after a way-out word, which already has its own.
+  - The sweep now checks a let-go line for every kind. That found two more silent drops:
+    - The forget-everything ask now says "I haven't forgotten anything." (:1535). It is not said after a bare answer, which gets its own line, and not after a reply that asks something.
+    - The goal pick now says "OK, I've left your goals as they are." (:558).
+- **F2 (high).**
+  - The review offers min(whole pounds left, whole pounds of the goal's room) (`week.ts:142`).
+  - The head still says the week's own left. A capped offer reads "Move £10 of the £49.84 you didn't spend…" (`messages.ts:211`, `:258`).
+  - `moveLeftover` moves only what fits and says the true amount, then the true total. If the goal filled in between, "Holiday is already fully saved, so nothing moved." (:4937).
+- **F3 (high-medium).** A correction of a spend that is not the last thing done asks a real yes / no: "Do you mean the £12 on lunch? Reply yes to make it £15, or no to leave it." (:5990).
+  - The ask uses the `redo` flow, with `txnId` and `to` added to its amount item in `types.ts`.
+  - These each change that one spend once, pinned to it (:5804), with no second spend and no menu: yes, yes it was £15, yes the lunch, the £12 was £15, lunch was £15 not £12, make the £12 lunch £15, change the lunch to £15.
+  - "no" gets "Okay, it stays at £12."
+- **F4 (high).**
+  - A named day's "soon" now covers next year (`askAnswers.ts:199`). "new year's day" asked 18–31 Dec gets "I can't see spending that hasn't happened yet, so I can't say what you'll spend on New Year's Day."
+  - The same honest line now replaces "without my assistant model" for any named day still to come (`cantLine`, :1434). This also fixes F13 i.
+  - A day 300 or more days back names its year.
+- **F5 (medium).** "no wait it was £15", "no it was £15" and "nah make it £15" at "Undo the £12 on lunch?" change that spend (logged today) to £15 in one line and close the undo question (:2731). There is no "send it again".
+- **F6 (medium).** "it should have been £15 but they charged £18" offers only "Log £18" at a goal, split, undo or set-up question, never £33 or £15 (`spendsWithOpenItem`, :5104). `routeAll` leaves the focusing to it when a question is open.
+- **F7 (high).** "ok £12 lunch and £3 bus", "yes £12 lunch and £3 bus" or "£12 lunch and £3 bus" at a goal, split, undo or set-up question log both, labelled, then ask the open item again last. The ok or yes answers nothing.
+- **Sweep additions.** Kinds added:
+  - the leftover offer
+  - the goal pick
+  - few_sightings / unknown_merchant / own_or_spend, which no demo persona has, so they are relabelled persona questions with options and effects kept
+  - The "bill confirmation" question does not exist in the code. missing_payment stands in, as in MR1a.
+  - Size: 23 kinds × 15 = 345 cells, 0 wrong.
+- **Spend + question.** A spend + question while something is open now answers the question after the spend, then asks the open item last (`c.alsoAnswer`, :5135). A top-up asked that way still gets "send it on its own".
+- **Lows, fixed:**
+  - F13 a (= A8).
+  - F13 e (= A10).
+  - F13 g: payee question + skip, dunno, not sure or leave it gets `LEFT_FOR_NOW`.
+  - F13 i (with F4).
+- **Lows and mediums, found and not fixed:**
+  - **F8:** "this / last christmas" still gets the week's status.
+  - **F9:** "spent £5 on coffee and what's my balance": the label takes the question. Spend parsing; not narrow.
+  - **F10:** a bank-match spend + question loses the question.
+  - **F11:** a correction during an open split or undo is applied but not re-asked.
+  - **F12:** the leftover offer waits unasked under another text.
+    - Letting it go with its line was tried and reverted. It broke private mode (the line names the amount, and `isolationSweep` requires the link line only) and the bank-duplicate turn order (`bankSyncHardening` "does not talk over a yes/no that is already waiting").
+    - It moves nothing without a yes. The sweep marks it `waits: 'F12'`.
+  - **F13 d:** "isn't the last thing you logged today" after a top-up.
+  - **F13 f:** "yes sorry for the late reply" to a "What is it?" question.
+  - **F13 h:** photo-wait "split this".
+  - **F13 j:** not a leak by the brief's rule.
+
+## Part 3
+
+- "£20 on make up" is now labelled "make up" (`rules.ts:262`).
+- **Decision:** "spent £5 on no" and "paid £5 on yes" log nothing and get "I haven't logged the £5: what was it on? Say it like "spent £5 on lunch"." (:669). "£5 on no" with no spend verb keeps the XR4-6 menu.
+- Every flow's let-go line is checked by the sweep (F1 above).
+
+## Existing test expectations changed (each with a comment in the test)
+
+- `sendMoney.spec.ts` "yes but £10": the one line now also says how to send £10 (A10).
+- `ahrMergeM2Tables.spec.ts`:
+  - Table 1 set-up rows assert option 1.
+  - Table 2 set-up rows: a clear cancel is skipped, not kept open (A11).
+- `conversationPushFix4.spec.ts` "2 (H1)" set-up: the five clear cancels ("yes no cancel"…) are skipped with "OK, I'll leave that one." (A11).
+- `conversationSweepX4.spec.ts` yes/no question cells: "yes erm actually leave it" and "nah leave it" are skipped (A11).
+- `ahrMergeM2Sweep.spec.ts`:
+  - The undo's "applied" means the spend was removed, not changed to £15 (F5).
+  - New kinds and checks were added (above).
+- `ahrMergeM2.spec.ts` XR4-10: the honest line for a day still to come is "I can't see spending that hasn't happened yet…" (F4 / F13 i).
+- `corrections.spec.ts` "make that £15" after a week question: the ask is the new yes / no (F3).
+- `ahrPolishFix5.spec.ts` split read-back + "spent £3 on tea, how much is left today?": the question is now answered, and the split is still asked last (sweep decision).
+- `run8Memory.spec.ts` 122 "a stop said while the ask waits": the reply gains "I haven't forgotten anything." (forget let-go line).
+
+## Verification
+
+- `npm run typecheck`: exit 0 (scratch folder moved aside; it holds only uncommitted reviewer specs).
+- Full suite, `npx vitest run --testTimeout=60000 --exclude 'test/zz-m3/**'`: exit 0, 352 files passed, 14,391 tests passed, 2 skipped, 0 failed.
+- The reviewer's send-money table (`mr1a-scratch/send.spec.ts`, re-run unchanged on the head):
+  - **0 sends without the strict YES. 0 double sends. 0 strict YES at a read-back that failed to send.**
+  - 0 rows with two creates.
+  - The 18 rows its own checker flags are the same 18 as on 932ac333:
+    - "yea", "yass", "yes do it", "aye", "yes..." send, because they are the strict YES by design.
+    - "then YES" after "send £50 to Bob" / "send £20 to Jay" has no read-back to confirm: the new send asks for details first.
