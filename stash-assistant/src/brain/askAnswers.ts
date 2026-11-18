@@ -549,8 +549,12 @@ function roomRead(raw: string, state: UserState): { when: 'today' | 'week' | 'we
   let rest = ` ${t.slice(head[0].length).trim()}`.replace(/ +$/, '');
   // (Money held somewhere is not money to spend: "how much do I have in savings", "what's left on my phone contract".)
   if (/\b(?:savings?|saver|accounts?|bank|isa|pots?|goals?|wallet|cards?|credit|overdraft|balance|current|total|budget|contract|plan|loan|bill|bills)\b/.test(rest)) return null;
-  // (Without "spend" in it, "how much do I have" is only this when a period or "for" follows: "for the weekend", "this week on a date".)
+  // (Without "spend" in it, "how much do I have" is only this when a period or "for" follows: "for the weekend", "this week on a date";
+  // and a bare "what's left" is anything's: "what's left for today on my to do list" is not money.)
+  if (!/\b(?:spend|use)\b/.test(head[0]) && !/\b(?:have|got)\b/.test(head[0])) return null;
   if (!/\b(?:spend|use)\b/.test(head[0]) && !/^ (?:for |today|tonight|this week|this weekend|the weekend|over the weekend|at the weekend)/.test(rest)) return null;
+  // (A big purchase is an afford question, not today's money: "how much can I spend on a house", "…on a car with my salary".)
+  if (/\b(?:house|home|flat|car|mortgage|deposit|wedding|holiday|rent|salary|loan|uni|course|tuition)\b/.test(rest)) return null;
   let when: 'today' | 'week' | 'weekend' | null = null;
   for (const [re, w] of ROOM_PERIOD) if (re.test(rest)) { if (when && when !== w) return null; when = w; rest = rest.replace(re, ''); }
   // (Any other period, "next week", "in december": not what they have now.)
@@ -812,7 +816,17 @@ function shopPayments(shop: string, all: readonly Txn[]): Txn[] | null {
   return hits.length > 0 ? hits : null;
 }
 
-/** "how much did I spend on uber in October", "how much at tesco this month": the payments to that shop in the period, net of refunds. */
+/** Review fix 3 (finding 7): a word their payments are named by ("tesco", "uber"): a shop, never an answer word. */
+export function namesShop(word: string, state: UserState): boolean {
+  const all = state.analysis?.txns && state.analysis.txns.length > 0 ? state.analysis.txns : state.txns;
+  return !NOT_A_SHOP.test(word) && kindsOf(word).length === 0 && shopPayments(word, all) !== null;
+}
+
+/**
+ * "how much did I spend on uber in October", "how much at tesco this month": what was paid to that shop in the period (each merchant name
+ * it covers on its own line, "UBER EATS", "UBER TRIP"), said with the period; never a kind's total. A word no payment of theirs is named
+ * by is not answered here (the honest line). This month when no period is named.
+ */
 export function shopReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
   if (!ask(raw)) return null;
   const t = wholeAsk(raw);
@@ -886,8 +900,9 @@ function periodWords(p: Period, own: string): string {
 /**
  * Review fix 3 (finding 4): "and the week before?", "and this month?", "what about yesterday?" right after a question a code answer
  * took (all spending, a kind, where it went, money in): the same question for that period. With no such question just before: null.
+ * No model only: a model reads the follow-up with the thread (conversationTopic 28.4) and its figures are checked by the guard.
  */
-export function followPeriodReply(raw: string, state: UserState, snap: Snapshot, now: Date): CodeReply | null {
+export function followPeriodReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
   if (!askBare(raw) || !wholeMatch(raw, FOLLOW_PERIOD_SHAPES)) return null;
   const p = periodIn(raw, state);
   if (!p || ('key' in p && (p.key === 'typical' || p.key === 'before_pay'))) return null;
@@ -909,7 +924,6 @@ export function followPeriodReply(raw: string, state: UserState, snap: Snapshot,
     if (!q) return null;
     return kindPeriodReply(q, state, snap) ?? breakdownReply(q, state, snap) ?? moneyInReply(q, state, snap) ?? periodSpentReply(q, state, snap) ?? null;
   }
-  void now;
   return null;
 }
 
@@ -1066,13 +1080,15 @@ export function inVsOutReply(raw: string, state: UserState, snap: Snapshot): Cod
  * The code answer for a question, if one fits (the order matters: one goal before the week, before payday before the bills list…).
  * Reads only. "is that bad?" is judged by code only when no model is asked (`withModel` false) or its answer was not usable.
  */
-export function codeAnswer(raw: string, state: UserState, snap: Snapshot, now: Date, withModel: boolean): CodeReply | null {
+// (`follow`: no model at all. "and the week before?" is then answered from the question before it, followPeriodReply; with a model, even
+// one whose read came back empty, the follow-up goes to it with the thread, conversationTopic 28.4.)
+export function codeAnswer(raw: string, state: UserState, snap: Snapshot, now: Date, withModel: boolean, follow = !withModel): CodeReply | null {
   // (The pay day goes to the model when there is one: its answer shows their own note about pay too, router.ts noteLineFor.)
   return goalReply(raw, state, snap) ?? billsBeforePayReply(raw, state, snap) ?? payInMonthReply(raw, state, snap) ?? (withModel ? null : payDayReply(raw, state, snap))
     ?? billsInPeriodReply(raw, state, snap) ?? incomeReply(raw, state, snap)
     ?? periodSpentReply(raw, state, snap) ?? weekLeftReply(raw, state, snap) ?? todayLeftReply(raw, state, snap) ?? roomReply(raw, state, snap)
     ?? shopReply(raw, state, snap) ?? kindPeriodReply(raw, state, snap) ?? breakdownReply(raw, state, snap) ?? moneyInReply(raw, state, snap) ?? inVsOutReply(raw, state, snap)
-    ?? followPeriodReply(raw, state, snap, now) ?? (withModel ? null : judgeReply(raw, state, snap, now));
+    ?? (follow ? followPeriodReply(raw, state, snap) : null) ?? (withModel ? null : judgeReply(raw, state, snap, now));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------

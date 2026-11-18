@@ -107,8 +107,8 @@ import { privateQuestion } from '../copy/security';
 import { asParagraphs, billsMonthReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { accountsAsk, accountsReply } from './balanceTurn';
-import { correctionShape, correctsLast, followUpShape, goalsNamedIn, plainForCode, questionShape, rulesOwnQuestion } from './askRead';
-import { accountCompareReply, asksSomething as asksQuestion, cantLine, codeAnswer, gotLead, namesOther, type CodeReply } from './askAnswers';
+import { correctionShape, correctsLast, followUpShape, goalsNamedIn, kindsOf, plainForCode, questionShape, rulesOwnQuestion } from './askRead';
+import { accountCompareReply, asksSomething as asksQuestion, cantLine, codeAnswer, gotLead, namesOther, namesShop, type CodeReply } from './askAnswers';
 import * as askCopy from '../copy/ask';
 import { sandboxTransfersTurn } from './sandboxTransfers';
 import { describeOwe, oweTurn, undoOwe } from './oweTurn';
@@ -1958,9 +1958,10 @@ async function askedAnswerTurn(c: Ctx, raw: string, rr: Rules, snap: Snapshot, o
   if (askHandsOff(c, raw, rr, snap, !!o.waiting)) return false;
   const withModel = !!c.deps.llm && !c.screened && !o.modelTried;
   // (The bank is read again on demand, currentSnapshot, only once a code answer fits: never for a text this step does not answer.)
-  if (codeAnswer(raw, state, snap, c.now, withModel)) {
+  const follow = !c.deps.llm || !!c.screened;
+  if (codeAnswer(raw, state, snap, c.now, withModel, follow)) {
     const now = await currentSnapshot(c, snap);
-    const code = codeAnswer(raw, state, now, c.now, withModel);
+    const code = codeAnswer(raw, state, now, c.now, withModel, follow);
     // (Review fix 2: a code answer gives figures, so the grace period's "as of" line rides it, as it rides the fixed figure replies.)
     if (code) { if (c.asOf) c.figures = true; await sayCode(c, code); return true; }
   }
@@ -1999,7 +2000,7 @@ function flowTakesYesNo(flow: FlowState | undefined): boolean {
 /** Review fix 3 (finding 7): the yes / no, then the rest, then the open question last (see the rule at its call in route). */
 async function leadThenRest(c: Ctx, raw: string, pending: Question | undefined, snap: Snapshot): Promise<boolean> {
   const { state } = c;
-  const lead = splitLeadingReply(raw);
+  const lead = splitLeadingReply(raw) ?? bareLead(raw, state);
   if (!lead) return false;
   const own = (k: Question['kind']) => k === 'basket' || k === 'split_paid';
   const flowYesNo = flowTakesYesNo(state.flow);
@@ -2009,8 +2010,10 @@ async function leadThenRest(c: Ctx, raw: string, pending: Question | undefined, 
   const restRead = parseRules(lead.rest, { today: snap.today });
   const restChanges = restRead.confidence >= RULES_SURE && !['smalltalk', 'answer', 'confirm', 'decline', 'unknown'].includes(restRead.intent.type) && !READ_ONLY.has(restRead.intent.type);
   const restAsks = asksQuestion(lead.rest) || codeFits(c, lead.rest, snap) || !!readOnlyFits(c, lead.rest, snap);
-  // (A rest that neither asks nor changes anything, "yes cheers mate", is left to the steps below: the yes is the reply.)
-  if (!restChanges && !restAsks) return false;
+  // (A rest that neither asks nor changes anything, "yes cheers mate", "no i haven't", is left to the steps below: the yes is the reply.
+  // A bare thing, "yes pizza", is answered as its own message after the yes, unless the question asked "What is it?": then the word
+  // may be its answer, read by that question's own steps below.)
+  if (!restChanges && !restAsks && !('bare' in lead && !qOther)) return false;
   c.holdNextQuestion = true;
   c.deferQuestions = [];
   try {
@@ -2034,6 +2037,19 @@ async function leadThenRest(c: Ctx, raw: string, pending: Question | undefined, 
   return true;
 }
 
+/**
+ * Review fix 3 (finding 7): "yes pizza", "no tesco": a yes or no, then ONE word naming a thing bought (an everyday buy, a kind of spending,
+ * a shop their payments are named by). splitLeadingReply wants two words after the yes, so this one word was dropped with the yes applied.
+ */
+const BARE_THING = /^(?:pizza|burger|chips|curry|kebab|sushi|beer|wine|cinema|gym|clothes|shoes|trainers|books?|games?|presents?|gifts?)$/;
+function bareLead(raw: string, state: UserState): { reply: 'confirm' | 'decline'; rest: string; bare: true } | null {
+  const m = /^(yes|yeah|yep|yup|yea|no|nah|nope)[\s,.!-]+([a-z][a-z'&-]*)[\s.!?]*$/.exec(normaliseText(String(raw ?? '')));
+  if (!m) return null;
+  const w = m[2];
+  if (!(EVERYDAY_BUY.test(w) || BARE_THING.test(w) || kindsOf(w).length > 0 || namesShop(w, state))) return null;
+  return { reply: /^(?:no|nah|nope)$/.test(m[1]) ? 'decline' : 'confirm', rest: w, bare: true };
+}
+
 /** Review fix 3 (finding 7): the rest after a leading yes / no, answered as its own message; never dropped. */
 async function answerRest(c: Ctx, text: string, snap: Snapshot): Promise<void> {
   const r = parseRules(text, { today: snap.today });
@@ -2041,8 +2057,11 @@ async function answerRest(c: Ctx, text: string, snap: Snapshot): Promise<void> {
   const ro = readOnlyFits(c, text, snap);
   if (ro === 'accounts') return sayAccounts(c, text);
   if (ro === 'intent') return execute(c, r.intent, text, snap);
-  if (r.confidence >= RULES_SURE && !['smalltalk', 'answer', 'confirm', 'decline', 'unknown'].includes(r.intent.type) && !READ_ONLY.has(r.intent.type)) return dispatch(c, text, r, snap);
-  return say(c, 'reply', cantLine(text, c.state, snap, !!c.deps.llm && !c.screened));
+  // (Anything else is routed exactly as it would be on its own, with nothing open to take it: a spend is logged, "can I afford drinks
+  // tomorrow?" gets its afford answer, a question no code answers gets the model or the honest line.)
+  const was = c.parked;
+  c.parked = true;
+  try { await route(c, text); } finally { c.parked = was; }
 }
 
 /** Review fix 2 (finding 6): the fixed read-only replies a rest after "no" may get: today, the week, the bills, the goals, the accounts. */

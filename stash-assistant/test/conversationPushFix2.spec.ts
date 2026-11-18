@@ -231,7 +231,8 @@ describe('8. useful with no model: the ordinary questions get a code answer, nev
       if (never) expect(out, q).not.toMatch(never);
       expect(out, q).not.toMatch(/here's your week/);
     }
-    for (const q of ['how much did i spend at tesco last month', 'how was last week', 'did i save the holiday photos', 'how much have i spent today on my essay']) {
+    // (Review fix 3, finding 3: "how much did i spend at tesco last month" now gets Tesco's own payments: conversationPushFix3.spec.ts.)
+    for (const q of ['how was last week', 'did i save the holiday photos', 'how much have i spent today on my essay']) {
       const out = await w.ask(q);
       expect(out, q).toMatch(/^I can't work that one out without my assistant model right now\. I can tell you /);
     }

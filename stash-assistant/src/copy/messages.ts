@@ -1,7 +1,7 @@
 // Chat copy for every outbound message (PLAN.md sections 1.2 and 1.3). One pure function per
 // message: input = engine output, output = WhatsApp text. No I/O, clock or randomness.
 import type { DayState, Goal, GoalProposal, IsoDay, Pence, Question, WeekPlan, WeekReview } from '../types';
-import { ceilToPound, floorToPound, formatExact, threshold } from '../money';
+import { floorToPound, threshold } from '../money';
 import { formatDayMonth } from '../clock';
 import {
   LIMITS, billAmount, bold, displayName, dueWhen, money, moneyLeft, optionLines, shortWeekday,
@@ -197,10 +197,10 @@ function reviewText(r: WeekReview, o: { goals: number; secondBill: boolean; bill
   const streak = r.streak >= 2 ? `, ${r.streak} weeks in a row` : '';
   const lines: string[] = [];
   let head: string;
-  // Review fix 3 (finding 2): the week's figures exactly as every other reply says them: spent in the house format (the week's status,
-  // the breakdown), what is left rounded down (moneyLeft, the leftover offer's whole pounds). With money back for things bought before
-  // the week, spent and the kind in pounds and pence, as the breakdown then says them, and the money back said beside them.
-  const f = r.moneyBack ? formatExact : money;
+  // Review fix 3 (finding 2): the week's figures exactly as the week's status says them: spent in the house format (money; it was
+  // rounded UP here, so "£113 of £162" in the review where the status had said "£112 of £162"), what is left rounded down (moneyLeft,
+  // the leftover offer's whole pounds). Money back for things bought before the week is said beside it, never netted into a kind.
+  const f = money;
   if (r.budget <= 0) {
     head = `${mine}: ${bold(`${f(r.spent)} spent`)}.`;
   } else if (r.underBudget) {

@@ -22,6 +22,7 @@ import { mapMonoTxn, type MonoTxn } from '../src/bank/mono';
 import { advanceTo } from '../src/scheduler/scheduler';
 import { buildEvalCases, promptBefore, promptNow, sizeReport, type EvalCase } from '../scripts/eval-replies';
 import { formatMoney } from '../src/money';
+import { moneyLeft } from '../src/copy/format';
 import type { ChatContext, Deps, LlmClient, Txn, UserState } from '../src/types';
 
 // ---------------------------------------------------------------------------
@@ -109,7 +110,8 @@ describe('prompt size on the fixed 12 contexts (scripts/eval-replies.ts)', () =>
 
   it('the same mocked replies still pass the guard, and every figure they use is in the smaller prompt', async () => {
     for (const c of (await cases()).filter((x) => x.kind !== 'classify')) {
-      const leftThisWeek = formatMoney(c.ctx.day.remainingWeek);
+      // (Review fix 3, finding 1: what is left is said rounded DOWN, as every fixed reply says it; the half-up form is refused.)
+      const leftThisWeek = moneyLeft(c.ctx.day.remainingWeek);
       const good = c.kind === 'afford'
         ? ['Yes, the £20 dinner fits.', `Go for it: the £20 dinner fits, and ${leftThisWeek} is left this week before it.`]
         : [`You've got ${leftThisWeek} left this week.`];

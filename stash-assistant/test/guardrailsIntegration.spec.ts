@@ -18,6 +18,7 @@ import { buildChatContext, refresh } from '../src/brain/context';
 import { buildReplySystemPrompt } from '../src/brain/prompt';
 import { guardReply } from '../src/brain/guard';
 import { formatMoney } from '../src/money';
+import { moneyLeft } from '../src/copy/format';
 import { createCategoryLibrary } from '../src/engine/categoryLibrary';
 import type { Deps, LlmClient, UserState } from '../src/types';
 
@@ -240,7 +241,8 @@ describe('what is left today is given to the model as its own figure (brain/prom
 
     it('after a spend: leftToday is today\'s amount less what was spent, and a reply may call it left; today\'s amount may not be', async () => {
         const { ctx, today } = await world('spent £4.50 on coffee');
-        const left = formatMoney(ctx.day.allowanceToday - ctx.day.spentToday);
+        // (Review fix 3, finding 1: what is left is said rounded DOWN, moneyLeft, as every fixed reply says it.)
+        const left = moneyLeft(ctx.day.allowanceToday - ctx.day.spentToday);
         const amount = formatMoney(ctx.day.allowanceToday);
         expect(ctx.day.spentToday).toBe(450);
         expect(today.leftToday).toBe(left);
