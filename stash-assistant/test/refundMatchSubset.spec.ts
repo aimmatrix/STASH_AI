@@ -514,6 +514,65 @@ describe('X8: card products, PayPal without a star, Card Factory, BP Pulse (XR7 
   }
 });
 
+// Review fix 9 (XR8 N1, N2, N4, A, B, C): [purchase, refund, want]. 'match' rows are ones e201f0a9 matched.
+const X9_ROWS: [string, string, 'match' | 'none'][] = [
+  // (N1: refund wording that names the card, never a different business.)
+  ['TESCO STORES 3317', 'TESCO STORES REFUND TO CARD ENDING 1234', 'match'],
+  ['TESCO STORES 3317', 'TESCO STORES REFUND TO CARD XXXX1234', 'match'],
+  ['TESCO STORES 3317', 'TESCO STORES REFUND TO CARD ****1234', 'match'],
+  ['TESCO STORES 3317', 'TESCO STORES REFUND TO VISA CARD', 'match'],
+  ['TESCO STORES 3317', 'TESCO STORES REFUND TO DEBIT CARD', 'match'],
+  ['CARD FACTORY 123', 'REFUND CARD FACTORY', 'match'],
+  ['TESCO STORES 3317', 'TESCO CREDIT CARD REFUND', 'none'],
+  ['TESCO STORES 3317', 'TESCO VISA CARD REFUND', 'none'],
+  // (N2: MASTERCARD as how it was paid; straight after the bare name it is the card product.)
+  ['TESCO STORES 3317 VIA MASTERCARD', 'TESCO STORES REFUND', 'match'],
+  ['TESCO STORES 3317', 'TESCO STORES 3317 MASTERCARD REFUND', 'match'],
+  ['TESCO STORES 3317', 'TESCO MASTERCARD REFUND', 'none'],
+  // (A: a shop's own credit is not the shop.)
+  ['NEXT RETAIL LTD', 'NEXT PAY REFUND', 'none'],
+  ['NEXT PAY', 'NEXT RETAIL REFUND', 'none'],
+  ['NEXT PAY', 'NEXT PAY REFUND', 'match'],
+  ['ARGOS LTD', 'ARGOS FINANCIAL REFUND', 'none'],
+  ['ARGOS FINANCIAL SERVICES', 'ARGOS REFUND', 'none'],
+  ['TESCO STORES 3317 APPLE PAY', 'TESCO STORES REFUND', 'match'],
+  // (B: two shops after a payment to PayPal itself.)
+  ['PAYPAL PAYMENT ZARA', 'PAYPAL PAYMENT H&M REFUND', 'none'],
+  ['PAYPAL INSTANT ZARA', 'PAYPAL INSTANT H&M REFUND', 'none'],
+  ['PAYPAL PAYMENT ZARA', 'PAYPAL PAYMENT ZARA REFUND', 'match'],
+  // (C: EV charging is not the petrol station.)
+  ['SHELL 4412', 'SHELL RECHARGE REFUND', 'none'],
+  ['SHELL RECHARGE', 'SHELL PETROL REFUND', 'none'],
+  ['SHELL RECHARGE', 'SHELL RECHARGE REFUND', 'match'],
+];
+
+describe('X9: card wording, MASTERCARD, a shop\'s own credit, PayPal payment names, Shell Recharge (XR8 N1, N2, A, B, C)', () => {
+  for (const [p, r, want] of X9_ROWS) {
+    it(`${p} <- ${r}: ${want === 'match' ? 'matched (as e201f0a9 did)' : 'unmatched'}`, () => {
+      const txns = [t('p', '2026-11-05', -2000, p), t('r', '2026-11-10', 1000, r, { type: 'refund' })];
+      expect(check(txns).added).toEqual([]);
+      const after = matchRefunds(txns).find((x) => x.id === 'r')?.refundOf ?? null;
+      if (want === 'match') {
+        expect(E201_MATCH(txns).find((x) => x.id === 'r')?.refundOf, 'e201f0a9 allowed it').toBe('p');
+        expect(after).toBe('p');
+      } else expect(after).toBeNull();
+    });
+  }
+  // (XR8 N4: the one-word-or-two rule asked directly, whatever the merchant keys are: a name written as one word is the same as its two
+  // words, and never the same as its first part alone. Two names that share a whole first word, "ONE STOP" and "ONE", are told apart by
+  // the merchant key, not by sameBusiness: the rows above.)
+  it('sameBusiness: one word or two', () => {
+    const same = (a: string, b: string) => sameBusiness({ description: a }, { description: b });
+    expect(same('NOWTV.COM', 'NOW TV REFUND')).toBe(true);
+    expect(same('JUST EAT.CO.UK LTD', 'JUSTEAT REFUND')).toBe(true);
+    for (const [a, b] of [['ONESTOP', 'ONE REFUND'], ['NOWTV', 'NOW REFUND'], ['JUSTEAT', 'JUST REFUND'], ['JUSTEAT', 'JUST PARK REFUND'],
+      ['NOWTV.COM', 'NOW THEN REFUND'], ['ONESTOP 1234', 'ONE CALL REFUND']] as const) {
+      expect(same(a, b), `${a} / ${b}`).toBe(false);
+      expect(same(b, a), `${b} / ${a}`).toBe(false);
+    }
+  });
+});
+
 /** Each fixture's txns as analyse() gives them to matchRefunds (after resolveMoves). */
 function fixtures(): { name: string; asOf: IsoDay; txns: Txn[] }[] {
   const out: { name: string; asOf: IsoDay; txns: Txn[] }[] = [];

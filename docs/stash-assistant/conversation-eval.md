@@ -761,3 +761,21 @@ PASS  "cheers" [thanks]
       -> Any time 😊 I'm here whenever you need me.
 
 ```
+
+## Review fix 9 (XR8: the small follow-ups)
+
+The second review of the refund and shop changes (XR8) found review fix 8 safe to merge with named fixes. All are in `src/engine/refunds.ts` unless said.
+
+- **N1 (card wording after a refund word):** "REFUND TO CARD ENDING 1234", "REFUND TO CARD XXXX1234" / "****1234", "REFUND TO VISA CARD" and "REFUND TO DEBIT CARD" are refund wording: the refund matches its own shop again. A name after CARD is still the shop's own word ("REFUND CARD FACTORY").
+- **N2 (MASTERCARD as how it was paid):** after a store number or a refund word, "(VIA) MASTERCARD" is dropped as VISA CARD is ("TESCO STORES 3317 VIA MASTERCARD"). Straight after a bare name it stays a card product ("TESCO MASTERCARD REFUND" is not Tesco the shop).
+- **N3 (`src/brain/moneyWords.ts`):** a text that already holds the stand-in character for "99p Stores" is left alone.
+- **N4 (tests):** the one-word-or-two rule is now asked of `sameBusiness` directly. Two names that share a whole first word ("ONE STOP", "ONE") are told apart by the merchant key, as before.
+- **A (decision):** a shop's own credit is its own business: "ARGOS FINANCIAL" (`financial`), and "<SHOP> PAY" when PAY is the word straight after the name ("NEXT PAY", "VERY PAY"). A payment-method tail ("TESCO STORES 3317 APPLE PAY") is not a credit product.
+- **B:** a payment to PayPal itself that names a shop after a word that is not read past ("PAYPAL PAYMENT ZARA", "PAYPAL INSTANT H&M") is the same business only when every word is the same.
+- **C:** "SHELL RECHARGE" (EV charging, `recharge`) is not Shell petrol.
+
+Decisions kept: "TESCO VISA DEBIT REFUND" matches Tesco Stores (Visa Debit is a way of paying, not a credit product).
+
+Left as they are: "using cash" / "using my card" / "via card" answer with the week (D: no reply exists for "by payment method"; a new one would be a new feature); "99 p stores £2" (with a space, E); "CARD REFUND 12345 TESCO", "PAYPAL PAYMENT EBAY" against "PAYPAL *EBAY", "REFUND TO VISA DEBIT CARD TESCO STORES" stay unmatched (G); "99p store credit £5" asks which amount.
+
+Tests: `test/refundMatchSubset.spec.ts` "X9" (23 rows and the direct one-word-or-two check); `test/hardenC1.spec.ts` (the stand-in).
