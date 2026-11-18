@@ -44,20 +44,48 @@ export function focusSpend(raw: string): string | null {
 
 const VERB_AT_START = /^(?:i\s+|we\s+|just\s+|also\s+)*(spent|paid|bought|got|grabbed|had)\b/i;
 
-/** Two spends in one text, each made to stand alone; null for anything else. */
-export function twoSpendParts(raw: string): [string, string] | null {
+/**
+ * Fix round 4 (H-3): words that make a second figure part of the first, said for someone else, on another day, or not meant: "£12 of it
+ * was wine", "£15 of that on shots", "£20 was for jay", "£10 of it was jay's", "£50 this week and £10 today", "lol jk". Such a text is
+ * never logged as separate spends (it is read as today: the menu).
+ */
+const NOT_SEPARATE = /\b(?:of (?:it|that|this|them|which|those)|(?:was|were|is|are)\b|this week|last week|this month|last month|yesterday|last night|the other day|earlier this|on (?:mon|tues|wednes|thurs|fri|satur|sun)day|lol|lmao|jk|joking|kidding|voucher|vouchers|cashback|cash back|gift ?card)/i;
+/** A figure with nothing after it, or only a time word: "£3", "£10 today", "£50 this week". No thing was named. */
+const NO_THING = /^(?:(?:i\s+|we\s+|just\s+|also\s+|another\s+)*(?:spent|paid|bought|got|grabbed|had)\s+)?(?:a\s+|another\s+)?(?:[£₦$€]\s?\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*(?:\.\d{1,2})?\s?(?:quid|pounds?))(?:\s+(?:today|now|too|as well|again|more|extra|total|in total|each time))?$/i;
+/** "for jay", "for sam": "for" and one bare word that is no thing Stash knows (no article, no category word) reads as a person. */
+const FOR_SOMEONE = /\bfor\s+(?!(?:a|an|the|my|our|some|two|three|me|us|it)\b)([\p{L}][\p{L}'-]*)\s*$/iu;
+const KNOWN_THING = /\b(?:taxi|uber|bolt|cab|bus|train|tube|tram|fuel|petrol|diesel|parking|ticket|tickets|fare|travel|flight|lunch|dinner|breakfast|brunch|coffee|latte|tea|food|snacks?|pub|drinks?|beer|wine|pizza|takeaway|meal|groceries|sandwich|cake|haircut|gym|cinema|film|games?|clothes|shoes|trainers|gifts?|presents?|books?|petrol|parking|shots|sweets|crisps|popcorn|chips|burger|kebab|cocktails?|lottery|charity)\b/i;
+
+/** Each part has its own thing: "£5 on coffee", "£6 popcorn", "a £4 latte"; never a bare figure, never "for <a person>". */
+function namesAThing(part: string): boolean {
+  if (NO_THING.test(part.trim())) return false;
+  const who = FOR_SOMEONE.exec(part)?.[1];
+  if (who && !KNOWN_THING.test(who)) return false;
+  return true;
+}
+
+/**
+ * Two or three spends in one text, each made to stand alone; null for anything else. Fix round 4 (H-3, item 10): only when EVERY part is
+ * plainly a spend of its own (its own figure and its own thing, nothing tying it to another part, to another day or to someone else).
+ */
+export function spendParts(raw: string): string[] | null {
   const text = String(raw ?? '').trim().replace(/[.!]+$/, '');
-  if (!text || NOT_PLAIN.test(text) || figures(text) !== 2 || spendVerdict(text) !== null) return null;
-  // (Never at a bare "&": "£20&£10 on lunch" is one amount glued to another, read as today.)
-  const m = /^(.+?)(?:\s*,\s*(?:and\s+)?(?:then\s+)?|\s+and\s+(?:then\s+)?(?:also\s+)?|\s+then\s+|\s+plus\s+|\s+\+\s+)(.+)$/i.exec(text);
-  if (!m) return null;
-  const [a, b] = [m[1].trim(), m[2].trim()];
-  if (figures(a) !== 1 || figures(b) !== 1) return null;
-  // The second part says its own figure first ("£5 on coffee", "£6 popcorn") or its own doing word ("spent £5 on coffee").
-  if (!/^(?:another\s+|a\s+)?[£₦$€]\s?\d/.test(b) && !VERB_AT_START.test(b)) return null;
-  const verb = VERB_AT_START.exec(a)?.[1];
-  // ("£50 jacket, paid £30 in the sale": a price, then what was paid. Only a doing word in the first part may carry to the second.)
-  if (!verb && VERB_AT_START.test(b)) return null;
-  const second = verb && !VERB_AT_START.test(b) ? `${verb.toLowerCase()} ${b.replace(/^another\s+/i, '')}` : b;
-  return [a, second];
+  const n = figures(text);
+  if (!text || NOT_PLAIN.test(text) || NOT_SEPARATE.test(text) || n < 2 || n > 3 || spendVerdict(text) !== null) return null;
+  // (Never at a bare "&" with no spaces: "£20&£10 on lunch" is one amount glued to another, read as today.)
+  const parts = text.split(/\s*,\s*(?:and\s+)?(?:then\s+)?|\s+(?:and|&)\s+(?:then\s+)?(?:also\s+)?|\s+then\s+|\s+plus\s+|\s+\+\s+/i).map((x) => x.trim()).filter(Boolean);
+  if (parts.length !== n || parts.some((x) => figures(x) !== 1) || !parts.every(namesAThing)) return null;
+  const [first, ...rest] = parts;
+  // Every later part says its own figure first ("£5 on coffee", "£6 popcorn") or its own doing word ("spent £5 on coffee").
+  if (rest.some((b) => !/^(?:another\s+|a\s+)?[£₦$€]\s?\d/.test(b) && !VERB_AT_START.test(b))) return null;
+  const verb = VERB_AT_START.exec(first)?.[1];
+  // ("£50 jacket, paid £30 in the sale": a price, then what was paid. Only a doing word in the first part may carry to the next.)
+  if (!verb && rest.some((b) => VERB_AT_START.test(b))) return null;
+  return [first, ...rest.map((b) => (verb && !VERB_AT_START.test(b) ? `${verb.toLowerCase()} ${b.replace(/^another\s+/i, '')}` : b))];
+}
+
+/** Two spends in one text, each made to stand alone; null for anything else (spendParts with exactly two parts). */
+export function twoSpendParts(raw: string): [string, string] | null {
+  const parts = spendParts(raw);
+  return parts && parts.length === 2 ? [parts[0], parts[1]] : null;
 }

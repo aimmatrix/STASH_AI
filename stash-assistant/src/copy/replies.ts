@@ -403,11 +403,15 @@ export function alreadyGone(): string {
 
 /** Fix round 3 (item 10): two spends from one text, each as "£12 lunch". */
 export function spendsLogged(items: string[]): string {
-  return `Logged ${items.join(' and ')}.`;
+  return `Logged ${listed(items)}.`;
+}
+/** Fix round 4: "£4 bus, £12 lunch and £3 coffee". */
+function listed(items: string[]): string {
+  return items.length <= 2 ? items.join(' and ') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 }
 /** Fix round 3 (item 10): the two spends one text logged, removed together. */
 export function undoneSpends(items: string[], figure: string): string {
-  return `Removed: ${items.join(' and ')}. ${figure}`;
+  return `Removed: ${listed(items)}. ${figure}`;
 }
 export function undoneSpend(i: { amount: Pence; label?: string; figure: string }): string {
   return `Removed: ${exact(i.amount)}${onWhat(i.label)}. ${i.figure}`;

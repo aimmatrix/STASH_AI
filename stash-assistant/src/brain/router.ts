@@ -88,7 +88,7 @@ import { trustTurn } from './trustTurn';
 import { parseGoalKeep, parseGoalCancel, parseGoalTargetChange } from './goalCancel';
 import { notARequest, speechAct, spendNegated } from './speechAct';
 import { spendVerdict } from './spendClause';
-import { focusSpend, twoSpendParts } from './spendFocus';
+import { focusSpend, spendParts } from './spendFocus';
 import { goalNamedIn, readGoalPick, resolveGoal } from './goalResolve';
 import { accountNamesOf, checkCommand, commandLabel, commandRun, offerFirstFits, offerGrounded, suggestFor } from './commands';
 import { standsAlone, type OpenItem } from './standsAlone';
@@ -4183,30 +4183,49 @@ export function cashId(state: Pick<UserState, 'txns' | 'undo'>, now: Date): stri
   return `${base}_${k}`;
 }
 
-/** Fix round 3 (item 10): "spent £12 on lunch and £5 on coffee": both logged, when the rules are sure of each part (spendFocus.ts). */
+/**
+ * Fix round 3 (item 10): "spent £12 on lunch and £5 on coffee": both logged, when the rules are sure of each part (spendFocus.ts).
+ * Fix round 4 (H-3, item 10): two or three parts, each plainly a spend of its own; anything else is read as today (the menu).
+ * Fix round 4 (M-2): with a bank linked, a part that looks like a payment the bank already has is asked about, one spend at a time: the
+ * other parts are logged and said first in the same message, then that one with the usual "Is that the £12 Pret…?" question.
+ */
 async function twoSpendsTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
-  const parts = twoSpendParts(raw);
+  const parts = spendParts(raw);
   if (!parts) return false;
   const read = parts.map((p) => ({ p, r: parseRules(p, { today: snap.today }) }));
   const sure = read.every(({ p, r }) => r.intent.type === 'log_spend' && r.confidence >= RULES_SURE && !r.alternatives?.length && !r.notSpend && !r.unsure
-    && (r.intent.day === undefined || r.intent.day === snap.today) && spendVerdict(p) === null);
+    && (r.intent.day === undefined || r.intent.day === snap.today) && spendVerdict(p) === null && !!spendLabel(r.intent.label, p));
   if (!sure) return false;
   const { state, deps } = c;
   const today = toLocalIsoDay(c.now, timeZoneFor(state.profile));
-  const txns: Txn[] = [];
-  const shown: string[] = [];
-  for (const { p, r } of read) {
+  const made = read.map(({ p, r }) => {
     const intent = r.intent as Extract<Intent, { type: 'log_spend' }>;
     const label = spendLabel(intent.label, p);
-    const txn: Txn = { id: cashId(state, c.now), date: today, amount: -Math.abs(intent.amount), description: (label ?? 'cash spend').toUpperCase(), type: 'cash_manual', category: intent.category ?? guessCategory(label) };
-    state.txns.push(txn);
+    return { intent, label, txn: { id: '', date: today, amount: -Math.abs(intent.amount), description: (label ?? 'cash spend').toUpperCase(), type: 'cash_manual', category: intent.category ?? guessCategory(label) } as Txn };
+  });
+  // (M-2) The bank's own payments today, as one spend's log checks them (logSpend): a part that looks like one is asked about.
+  const bankTxns = state.bank && !askedQuestion(state) ? state.txns.filter((t) => !t.id.startsWith('cash_')) : [];
+  const looks = made.filter((m) => bankTxns.length > 0 && !!(lookalikeFor(m.txn, bankTxns) ?? nearLookalikeFor(m.txn, bankTxns)));
+  if (looks.length > 1) return false; // (two parts like bank payments: read as today, never two questions at once)
+  const plain = made.filter((m) => !looks.includes(m));
+  const txns: Txn[] = [];
+  const shown: string[] = [];
+  for (const m of plain) {
+    const txn: Txn = { ...m.txn, id: cashId(state, c.now) };
+    state.txns.push(txn); // (for the next id only: afterNewTxns adds them, as for one spend)
     txns.push(txn);
-    shown.push(`${formatExact(intent.amount)}${label ? ` ${label}` : ''}`);
+    shown.push(`${formatExact(m.intent.amount)}${m.label ? ` ${m.label}` : ''}`);
   }
-  state.txns = state.txns.filter((t) => !txns.includes(t)); // (afterNewTxns adds them, as for one spend)
+  state.txns = state.txns.filter((t) => !txns.includes(t));
   await afterNewTxns(deps, c.userId, txns, { source: 'cash' });
+  remember(c, txns.length === 1 ? { kind: 'spend', txn: { ...txns[0] }, ...(plain[0].label ? { shown: plain[0].label } : {}) } : { kind: 'spends', txns: txns.map((t) => ({ ...t })), shown });
+  if (looks.length === 1) {
+    const m = looks[0];
+    c.leadNote = copy.spendsLogged(shown);
+    await logSpend(c, { amount: m.intent.amount, ...(m.label ? { label: m.label } : {}), ...(m.intent.category ? { category: m.intent.category } : {}) }, read[made.indexOf(m)].p);
+    return true;
+  }
   const after = refresh(state, c.now);
-  remember(c, { kind: 'spends', txns: txns.map((t) => ({ ...t })), shown });
   await say(c, 'reply', `${copy.spendsLogged(shown)} ${copy.spendFigure({ day: after.day, tomorrow: tomorrowDaily(after.plan, after.day) })}`);
   overSaid(state, after);
   return true;
