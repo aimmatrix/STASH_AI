@@ -77,7 +77,8 @@ describe('XR4-3 table 1: 60 plain yeses with filler work first time', () => {
         const { w, q } = await setUpQuestion(persona, kind);
         const out = await w.asks(text);
         const now = w.s().questions.find((x) => x.id === q.id)!;
-        if (now.status !== 'answered' || out.length === 0) wrong.push(`${text}: ${now.status} ${out.join(' // ')}`);
+        // (Merge M3, MR1a section 6: answered AS YES, option 1, never only "answered": a yes read as no must fail.)
+        if (now.status !== 'answered' || now.answer !== '1' || out.length === 0) wrong.push(`${text}: ${now.status} ${now.answer} ${out.join(' // ')}`);
       }
       expect(wrong).toEqual([]);
     }, 120_000);

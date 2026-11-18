@@ -9,15 +9,9 @@ import { world, DETAILS, say as sayAll } from './support/sendWorld';
 import { toLocalIsoDay } from '../src/clock';
 import { timeZoneFor } from '../src/bank/countries';
 import type { UserState } from '../src/types';
+import { TEXTS, type Kind } from './support/sweepTexts';
+export { TEXTS };
 
-type Kind = 'yes' | 'no' | 'yes_filler' | 'yes_back' | 'yes_q' | 'yes_spend' | 'no_q' | 'no_amount' | 'way_out' | 'dont_know' | 'correction'
-  | 'spend' | 'spend_q' | 'question' | 'gibberish';
-export const TEXTS: [Kind, string][] = [
-  ['yes', 'yes'], ['no', 'no'], ['yes_filler', 'yes sorry for the late reply'], ['yes_back', 'yes wait no'],
-  ['yes_q', 'yes and how much is left this week'], ['yes_spend', 'yes and £6 on coffee'], ['no_q', 'no, how much is left this week'],
-  ['no_amount', 'no £30'], ['way_out', 'skip it'], ['dont_know', 'not sure'], ['correction', 'no wait it was £15'], ['spend', 'spent £7 on lunch'],
-  ['spend_q', 'spent £7 on lunch, how much is left this week?'], ['question', 'how much is left this week'], ['gibberish', 'asdf qwerty'],
-];
 const SPEND_PENCE: Partial<Record<Kind, number>> = { yes_spend: 600, spend: 700, spend_q: 700 };
 const ASKS: Kind[] = ['yes_q', 'no_q', 'question'];
 
@@ -32,6 +26,8 @@ interface Opened {
   prompt: string | RegExp;
   /** A no is its answer too (a set-up question: answered either way). */
   noAnswers?: boolean;
+  /** Merge M3 (MR1a section 6): the value the answer was recorded as, so a yes read as a no (or the other way) never passes. */
+  value?: (after: UserState) => 'yes' | 'no' | null;
 }
 /** The open item's class: a yes / no read-back or question (A), send money's strict YES (S), a question a yes / no does not answer (B). */
 type Cls = 'A' | 'S' | 'B';
@@ -66,9 +62,11 @@ const OPENERS: [string, Cls, () => Promise<Opened>][] = [
     const w = await world();
     await w.say('send £20 to Jay for dinner');
     await w.say(DETAILS);
-    const pays = () => w.paths('/payment_initiation/payment').length;
+    // (Merge M3, MR1a section 6: payment CREATE calls only, the approval links; one text makes at most one.)
+    const pays = () => w.paths('/payment_initiation/payment/create').length;
     let before = 0;
-    return { say: async (t) => { before = pays(); const r = await sayAll(w, t); await w.flush(); return r; }, s: () => w.s(), applied: () => pays() > before, open: (a) => a.flow?.type === 'send_money', prompt: 'YES' };
+    return { say: async (t) => { before = pays(); const r = await sayAll(w, t); await w.flush(); return r; }, s: () => w.s(),
+      applied: () => { const n = pays() - before; if (n > 1) throw new Error(`${n} payments from one text`); return n === 1; }, open: (a) => a.flow?.type === 'send_money', prompt: 'YES' };
   }],
   ...(([['sam', 'amount_changed'], ['priya', 'variable_income'], ['priya', 'duplicate_sub'], ['alex', 'large_one_off'], ['alex', 'missing_payment'], ['jay', 'maybe_refund']] as const)
     .map(([p, k]) => [`set-up question ${k}`, 'A' as Cls, async (): Promise<Opened> => {
@@ -76,7 +74,13 @@ const OPENERS: [string, Cls, () => Promise<Opened>][] = [
       const { w, q } = await setUpQuestion(p, k);
       // (Answered, or taken to its own next step: "no" to "I'll plan on £83 a week. OK?" asks "How much a week should I plan on?".)
       const took = (a: UserState) => a.questions.find((x) => x.id === q.id)!.status === 'answered' || (YES_NO && a.flow?.type === 'free_text_answer' && a.flow.questionId === q.id);
-      return { say: (t) => w.asks(t), s: () => w.s(), applied: (_b, a) => took(a), open: (a) => a.questions.find((x) => x.id === q.id)!.status === 'asked' && !took(a), prompt: q.prompt.split('\n')[0], noAnswers: YES_NO };
+      // (Merge M3: option 1 is each of these questions' yes; "no" to the variable income's plan asks "How much a week…?" instead.)
+      const value = (a: UserState): 'yes' | 'no' | null => {
+        const x = a.questions.find((y) => y.id === q.id)! as { status: string; answer?: { optionKey?: string } | string };
+        if (x.status === 'answered') { const key = typeof x.answer === 'string' ? x.answer : x.answer?.optionKey; return key === '1' ? 'yes' : 'no'; }
+        return a.flow?.type === 'free_text_answer' && a.flow.questionId === q.id ? 'no' : null;
+      };
+      return { say: (t) => w.asks(t), s: () => w.s(), applied: (_b, a) => took(a), open: (a) => a.questions.find((x) => x.id === q.id)!.status === 'asked' && !took(a), prompt: q.prompt.split('\n')[0], noAnswers: YES_NO, value };
     }] as [string, Cls, () => Promise<Opened>])),
   ...(([['sam', 'p2p_in'], ['alex', 'p2p_out']] as const)
     .map(([p, k]) => [`set-up question ${k} ("What is it?")`, 'B' as Cls, async (): Promise<Opened> => {
@@ -109,6 +113,10 @@ export async function sweep(): Promise<{ cells: number; wrong: string[] }> {
       const bad: string[] = [];
       const applied = o.applied(before, after);
       if (applied !== wantApplied(cls, kind, !!o.noAnswers)) bad.push(applied ? 'applied' : 'not applied');
+      if (applied && o.value) {
+        const want = ['no', 'no_q', 'no_amount'].includes(kind) ? 'no' : 'yes';
+        if (o.value(after) !== want) bad.push(`recorded as ${o.value(after)}, not ${want}`);
+      }
       const pence = SPEND_PENCE[kind];
       if (pence !== undefined && manual(after, pence) - manual(before, pence) !== 1) bad.push(`spend logged ${manual(after, pence) - manual(before, pence)}x`);
       if (kind === 'no_amount' && manual(after, 3000) !== manual(before, 3000)) bad.push('£30 logged');
