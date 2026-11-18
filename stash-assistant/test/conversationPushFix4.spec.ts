@@ -138,6 +138,15 @@ describe('2 (H1). a yes taken back in the same text is never applied', () => {
         const before = counts(w.s());
         const out = await w.asks(text);
         const now = w.s().questions.find((x) => x.id === q.id)!;
+        // (Merge M3, MR1a finding 11, principle 3: a clear cancel after the yes, "yes no cancel", "yes never mind", does at a set-up
+        // question what a bare "cancel" does there: the question is let go in its one line, nothing answered. Before, it stayed open.)
+        if (CANCELS.includes(text)) {
+          expect(now.status, `${kind} "${text}"`).toBe('skipped');
+          expect((now as { answer?: unknown }).answer ?? null, `${kind} "${text}"`).toBeNull();
+          expect(counts(w.s()), `${kind} "${text}"`).toBe(before);
+          expect(out, `${kind} "${text}"`).toEqual(["OK, I'll leave that one."]);
+          continue;
+        }
         expect(now.status, `${kind} "${text}"`).toBe('asked');
         expect(counts(w.s()), `${kind} "${text}"`).toBe(before);
         expect(out.at(-1), `${kind} "${text}"`).toContain(q.prompt.split('\n')[0]);

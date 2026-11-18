@@ -128,6 +128,12 @@ describe('XR4-3 table 2: 60 yeses taken back apply nothing', () => {
         const before = counts(w.s());
         const out = await w.asks(text);
         const now = w.s().questions.find((x) => x.id === q.id)!;
+        // (Merge M3, MR1a finding 11: a clear cancel, "yes cancel", "yes never mind", lets a set-up question go as a bare "cancel" does:
+        // skipped in its one line, never answered. Every other take-back keeps it, asked again last.)
+        if (CANCEL.test(text)) {
+          if (now.status !== 'skipped' || (now as { answer?: unknown }).answer != null || counts(w.s()) !== before || out.length !== 1) wrong.push(`${text}: ${now.status} ${out.join(' // ')}`);
+          continue;
+        }
         if (now.status !== 'asked' || counts(w.s()) !== before || !(out.at(-1) ?? '').includes(q.prompt.split('\n')[0])) wrong.push(`${text}: ${now.status} ${out.join(' // ')}`);
       }
       expect(wrong).toEqual([]);

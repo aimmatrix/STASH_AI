@@ -99,8 +99,11 @@ describe('review fix 4 sweep 2: 30 new yes / no-then-rest texts x 4 open questio
         check(want === 'yes' ? saved && /^Got it, £48/.test(r[0]) : !saved && (want !== 'back' || cancel || /Shall I save it\?$/.test(r.at(-1) ?? '')), `split "${text}": ${r.join(' // ')}`); }
       { const w = await person(); await w.ask('save £300 for a bike by march'); const r = await w.asks(text); const saved = w.s().goals.some((g) => g.name === 'Bike');
         check(want === 'yes' ? saved && /^Done, Bike/.test(r[0]) : !saved && (want !== 'back' || cancel || /1 Yes, start it/.test(r.at(-1) ?? '')), `goal "${text}": ${r.join(' // ')}`); }
+      // (Merge M3, MR1a finding 11, principle 3: at a yes / no set-up question a cancel after the yes, "yes erm actually leave it", lets it go
+      // as a bare "cancel" does, and "nah leave it" is a way out there as at every set-up kind (skipped, never also applied as the no).)
       { const { w, q } = await setUpQuestion('sam', 'amount_changed'); const r = await w.asks(text); const st = w.s().questions.find((x) => x.id === q.id)!.status;
-        check(want === 'back' ? st === 'asked' && /Netflix/.test(r.at(-1) ?? '') : st === 'answered' && (want === 'yes' ? /plan on Netflix at £12\.99/ : /keep setting/).test(r[0]), `yes/no question "${text}": ${r.join(' // ')}`); }
+        if (cancel || text === 'nah leave it') { check(st === 'skipped' && /leave that/.test(r[0] ?? ''), `yes/no question "${text}": ${r.join(' // ')}`); }
+        else check(want === 'back' ? st === 'asked' && /Netflix/.test(r.at(-1) ?? '') : st === 'answered' && (want === 'yes' ? /plan on Netflix at £12\.99/ : /keep setting/).test(r[0]), `yes/no question "${text}": ${r.join(' // ')}`); }
       { const { w, q } = await setUpQuestion('sam', 'p2p_in'); const r = await w.asks(text); const st = w.s().questions.find((x) => x.id === q.id)!.status;
         // (Merge M2: "nah leave it" is a way-out word; by principle 3 (polish fix5 H4/M3) it lets the question go first time, in one line,
         // with nothing answered. Every other text: the question asked again, last.)
