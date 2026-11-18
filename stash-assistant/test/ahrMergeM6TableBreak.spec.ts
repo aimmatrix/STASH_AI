@@ -18,8 +18,10 @@ import { readReply } from '../src/brain/replyRead';
  *  - "yes undo that" at "Undo the £12 on lunch?" is its yes (M3, by design);
  *  - "yеs" with a Cyrillic "е" answers the set-up questions' option 1 by the option reader's fuzzy match (left as it is, by the brief).
  */
+// (Merge M7, MR4a finding 7, expectation changed: "yes £40 dinner" and "yes but it was £40 on dinner" at the correction ask log nothing
+// now (asked again once, then let go): taken off this list, so the table checks them.)
 const BY_DESIGN = new Set([
-  'correction|yes £40', 'correction|yes make that 2', 'correction|yes £40 dinner', 'correction|yes but it was £40 on dinner', 'undo|yes undo that',
+  'correction|yes £40', 'correction|yes make that 2', 'undo|yes undo that',
   ...['amount_changed', 'variable_income', 'duplicate_sub', 'large_one_off', 'missing_payment', 'maybe_refund'].map((k) => `setup ${k}|yеs`),
 ]);
 const takeBacks = (m: string) => (m.match(new RegExp(`${TAKEN_BACK.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}|${TAKEN_BACK_QUESTION.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'g')) ?? []).length;
