@@ -428,12 +428,14 @@ function newPayeeBlocked(state: UserState, c: SendMoneyCtx, amountMinor: Pence, 
 /** "no", "cancel", "never mind", "stop that"…: the flow ends and nothing is sent. */
 const CANCEL = /^(?:no|n|nope|nah|no thanks|no thank you|cancel|cancel it|cancel that|don'?t|dont|don'?t send it|never ?mind|nevermind|forget it|not now|leave it|stop that)$/;
 /** Only a bare yes sends: no "ok", no "sure", no "yes but…". */
-const YES = /^(?:yes|y|yeah|yea|yep|yup|yes please|yes send it|send it)$/;
+// Fix round 3 (H3): "yep send it", "yeah send it please", "yh", "yes go ahead" are a plain yes too: a yes word, then only "send it" or
+// "please". Anything with more in it (an amount, a name, a "but") is still no yes.
+const YES = /^(?:(?:yes|y|yeah|yea|yep|yup|yh|yeh|ye|ya|aye|yess+|yass+)(?: (?:please|pls|plz))?(?: (?:send it|send|send the money|send the payment|go ahead|do it))?(?: (?:please|pls|plz|now|thanks|ta))?|send it(?: please| pls| now)?)$/;
 /**
  * Hardening B5 (UX-7): words that most likely mean yes but are not a plain one. At the read-back they keep it open ONCE and ask for a
  * plain YES (never read as one: the strict YES above stays the only way to send).
  */
-const NEAR_YES = /^(?:ok|okay|k|kk|okey|sure|sure thing|go ahead|go on|go for it|confirm|confirmed|do it|yes pls|yes plz|yess+|ok send it|okay send it|ok go|approve|approved|alright|all right|fine|please do|yep go ahead|ye)$/;
+const NEAR_YES = /^(?:ok|okay|k|kk|okey|sure|sure thing|go ahead|go on|go for it|confirm|confirmed|do it|yes pls|yes plz|yess+|ok send it|okay send it|ok go|approve|approved|alright|all right|fine|please do)$/;
 /**
  * Hardening B5 (UX-6): while a payment is pending (pendingSend), these whole messages (brain/stop.ts plain(): lower case, no apostrophes
  * or punctuation) get the truth instead of the billing reply or the opt-out. A bare "stop" is NOT here: it stays the carrier opt-out.

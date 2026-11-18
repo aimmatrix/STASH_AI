@@ -655,16 +655,70 @@ function notSpendRes(kind: NotSpendKind, amount?: Pence): Res {
 
 const PAUSE_RE = /^(?:stop|pause|unsubscribe|mute|quit|opt out|stop it)(?:\s+(?:it|all|messages?|texts?|texting|texting me|messaging|messaging me|everything|please|now|for now|the messages|the texts))*$|^(?:stop|leave me alone|stop messaging me|stop texting me)$/;
 const RESUME_RE = /^(?:resume|start|unpause|restart|start again|start up again|unmute|turn me back on|carry on|unstop|start messages?|resume messages?|un pause)$/;
-const YES_RE = /^(?:yes|y|yeah|yea|yep|yup|ya|aye|sure|ok|okay|k|kk|yes please|do it|go ahead|go for it|confirm|confirmed|sounds good|that'?s right|thats right|correct|right|absolutely|definitely|of course|fine|alright|agreed|start it|yes start it|yes,? start it|yes start|let'?s do it|lets do it|please do|yes i do|yeah sure|sure thing|that works|works for me)$/;
-const NO_RE = /^(?:no|n|nope|nah|no thanks|no thank you|cancel|never mind|nevermind|dont|don't|not now|keep it|leave it|nope thanks|no way|not really|i'?m good)$/;
+/**
+ * Fix round 3 (C2, H3): the yes and no words, ONE list. Every handler's yes or no comes from answerOf below (parseRules' confirm and decline,
+ * yesNoOf), and the router's stale-answer check (router.ts bareAnswer) reads the same function, so a yes a handler would take can never
+ * slip past the "Stash has sent something since" check.
+ */
+export const YES_WORDS = ['yes', 'y', 'yeah', 'yea', 'yep', 'yup', 'ya', 'yh', 'yeh', 'ye', 'yee', 'yas', 'yass', 'yess', 'yesss', 'aye', 'sure', 'ok', 'okay', 'okey',
+  'k', 'kk', 'yes please', 'yes pls', 'yes plz', 'do it', 'go ahead', 'go on', 'go on then', 'go for it', 'confirm', 'confirmed', 'sounds good', "that's right",
+  'thats right', "that's correct", 'thats correct', 'correct', 'right', 'absolutely', 'definitely', 'of course', 'ofc', 'fine', 'alright', 'all right', 'agreed',
+  'start it', 'yes start it', 'yes start', "let's do it", 'lets do it', "let's go", 'lets go', 'please do', 'yes i do', 'i do', 'yeah sure', 'sure thing',
+  'that works', 'works for me', 'perfect', 'send it', 'yes send it', 'save it', 'yes it is', 'it is', 'certainly', 'deffo', 'defo', 'totally', 'indeed',
+  'yup yup', 'yes yes'];
+export const NO_WORDS = ['no', 'n', 'nope', 'nah', 'naw', 'no thanks', 'no thank you', 'cancel', 'never mind', 'nevermind', 'dont', "don't", 'do not', 'not now',
+  'keep it', 'leave it', 'nope thanks', 'no way', 'not really', "i'm good", 'im good', 'no ta', 'nah thanks', 'no cheers'];
+const wordsRe = (list: readonly string[]): RegExp => new RegExp(`^(?:${list.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/'/g, "'?")).join('|')})$`);
+const YES_RE = wordsRe(YES_WORDS);
+const NO_RE = wordsRe(NO_WORDS);
 const GREETING_RE = /^(?:hi|hello|hey|hiya|yo|hey there|hi there|hello there|good (?:morning|afternoon|evening)|morning|evening|afternoon|sup|howdy|heya|how are (?:you|u))(?: stash)?$/;
 /** "hi", "good morning", "hey stash": the whole text is a greeting (already normalised). */
 export function isGreeting(normalised: string): boolean { return GREETING_RE.test(normalised); }
 const THANKS_RE = /^(?:thanks|thank you|thx|ta|cheers|ta very much|many thanks|brilliant|great|perfect|nice|cool|lovely|awesome|amazing|good|sweet|got it|noted|cheers stash|great thanks|nice one|legend|love it)(?: stash| so much| a lot| very much| mate| a lot stash)?$/;
 // (Owner phone test, 17 Nov 2026: "what else can u help with", "what can you help me with", "how can you help".)
 const HELP_RE = /^(?:help|info|information|menu|commands|options|what can you do|what do you do|how does this work|how do i use this|how do you work|what are you|who are you|what is this|instructions|what (?:else )?can (?:you|u) (?:do|help(?: me)?(?: with)?)(?: for me)?|how (?:else )?can (?:you|u) help(?: me)?|what (?:else )?do (?:you|u) do|what are (?:you|u) for|what (?:are|r) (?:you|u) able to do)$|^help\b/;
-const NUMBER_RE = /^(?:option |number |no\.? |#|choice )?([1-9])(?:[.)])?(?: please| thanks)?$/;
+const NUMBER_RE = /^(?:option |number |no\.? |#|choice |the )?([1-9])(?:[.)])?(?: one)?(?: please| pls| plz| thanks| ta| then| mate)?$/;
 const NUMBER_WORD_RE = /^(one|two|three|four|first|second|third|fourth)$/;
+/** Fix round 3 (C2): "the first one", "option one", "number two please", "1st". */
+const PICK_RE = /^(?:the |option |number |choice )?(one|two|three|four|first|second|third|fourth|1st|2nd|3rd|4th)(?: one| option)?(?: please| pls| plz| thanks| ta| then)?$/;
+const PICK_KEY: Record<string, string> = { ...{ one: '1', two: '2', three: '3', four: '4', first: '1', second: '2', third: '3', fourth: '4' }, '1st': '1', '2nd': '2', '3rd': '3', '4th': '4' };
+/** Words that may follow a yes and keep it a plain yes: "yeah go on", "yes go for it", "yep send it", "yes that's right", "yes undo it". */
+const YES_TAIL = new Set(['please', 'pls', 'plz', 'thanks', 'thank', 'you', 'ta', 'cheers', 'mate', 'x', 'xx', 'go', 'on', 'ahead', 'for', 'it', 'do', 'send', 'save',
+  'start', 'split', 'undo', 'remove', 'delete', 'forget', 'log', 'add', 'keep', 'that', "that's", 'thats', 'is', "it's", 'its', 'right', 'fine', 'works', 'sounds',
+  'good', 'great', 'correct', 'perfect', 'i', 'all', 'everything', 'them', 'this', 'one', 'then', 'sure', 'definitely', 'absolutely', 'ok', 'okay', 'yes', 'yeah',
+  'yep', 'yup', 'lovely', 'cool', 'agreed', 'course', 'of', 'deal', 'done', 'now', 'lol', 'haha', 'mhm', 'innit', 'let', "let's", 'lets', 'ya', 'yh']);
+/** Words that may follow a no and keep it a plain no: "nah leave it", "no thanks mate", "no i don't". */
+const NO_TAIL = new Set(['please', 'pls', 'thanks', 'thank', 'you', 'ta', 'cheers', 'mate', 'x', 'not', 'now', 'right', 'leave', 'it', 'keep', "don't", 'dont', 'do',
+  'cancel', 'that', "that's", 'thats', 'fine', 'good', "i'm", 'im', 'i', 'way', 'really', 'no', 'nope', 'nah', 'all', 'forget', 'never', 'mind', 'lol', 'ok', 'okay']);
+
+export type BareAnswer = { type: 'confirm' } | { type: 'decline' } | { type: 'option'; key: string };
+
+/**
+ * Fix round 3 (C2, H3): THE reader of a bare answer: a yes, a no or an option number, alone or with words that only agree ("yeah go on",
+ * "yep send it", "1 please", "the first one", "nah leave it"). Null for anything that says more (a figure, a name, a question, a "but").
+ * parseRules' confirm, decline and numbered answers come from here; so does router.ts bareAnswer, the stale-answer check.
+ */
+export function answerOf(raw: string): BareAnswer | null {
+  const base = normaliseText(String(raw ?? '')).replace(/[.!]+$/, '').trim();
+  if (!base || /\?/.test(String(raw ?? ''))) return null;
+  for (const t of new Set([base, stripFiller(base)])) {
+    const num = t.match(NUMBER_RE);
+    if (num) return { type: 'option', key: num[1] };
+    const pick = PICK_RE.exec(t);
+    if (pick) return { type: 'option', key: PICK_KEY[pick[1]] };
+    if (YES_RE.test(t)) return { type: 'confirm' };
+    if (NO_RE.test(t)) return { type: 'decline' };
+    const words = t.split(' ').filter(Boolean);
+    if (words.length > 7) continue;
+    for (let k = Math.min(3, words.length - 1); k >= 1; k--) {
+      const head = words.slice(0, k).join(' ');
+      const rest = words.slice(k);
+      if (YES_RE.test(head) && rest.every((w) => YES_TAIL.has(w))) return { type: 'confirm' };
+      if (NO_RE.test(head) && rest.every((w) => NO_TAIL.has(w))) return { type: 'decline' };
+    }
+  }
+  return null;
+}
 const NUMBER_WORD_KEY: Record<string, string> = { one: '1', two: '2', three: '3', four: '4', first: '1', second: '2', third: '3', fourth: '4' };
 
 const SPEND_VERB = /\b(spent|spend|paid|pay|bought|buy|cost|costs|got|grabbed|picked up|had|treated|splashed)\b/;
@@ -1333,6 +1387,8 @@ export function yesNoOf(raw: string): 'confirm' | 'decline' | null {
   const t = normaliseText(String(raw ?? '')).trim();
   if (YES_RE.test(t)) return 'confirm';
   if (NO_RE.test(t)) return 'decline';
+  const a = answerOf(raw);
+  if (a?.type === 'confirm' || a?.type === 'decline') return a.type;
   const words = t.split(' ').filter(Boolean);
   for (let k = Math.min(3, words.length - 1); k >= 1; k--) {
     const head = words.slice(0, k).join(' ');
@@ -1349,6 +1405,7 @@ export function yesNoOf(raw: string): 'confirm' | 'decline' | null {
  * null when the message isn't shaped like that.
  */
 export function splitLeadingReply(raw: string): { reply: 'confirm' | 'decline'; rest: string } | null {
+  if (answerOf(raw)) return null; // (fix round 3: "yeah go on" is one answer, not a yes and then something else)
   const words = String(raw ?? '').trim().split(/\s+/);
   for (let k = Math.min(4, words.length - 2); k >= 1; k--) {
     const head = normaliseText(words.slice(0, k).join(' '));
@@ -1433,8 +1490,11 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
   if (NUMBER_WORD_RE.test(t) && hasContext) {
     return res({ type: 'answer', questionId: ctx.pendingQuestion?.id, optionKey: NUMBER_WORD_KEY[t] }, 0.9);
   }
-  if (YES_RE.test(t)) return res({ type: 'confirm' }, 0.95);
-  if (NO_RE.test(t)) return res({ type: 'decline' }, 0.95);
+  // Fix round 3 (C2, H3): the one shared reader (answerOf): "yeah go on", "yes go for it", "yh", "yes that's right" are a yes here too.
+  const yn = hasQ ? null : answerOf(t);
+  if (yn?.type === 'confirm') return res({ type: 'confirm' }, 0.95);
+  if (yn?.type === 'decline') return res({ type: 'decline' }, 0.95);
+  if (yn?.type === 'option' && hasContext) return res({ type: 'answer', questionId: ctx.pendingQuestion?.id, optionKey: yn.key }, 0.9);
 
   // Small talk, help, explain
   if (GREETING_RE.test(base)) return res({ type: 'smalltalk' }, 0.9);

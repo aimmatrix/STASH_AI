@@ -58,8 +58,9 @@ const SEQS: [string, Step[], (o: Out) => void][] = [
   ['h06 which goal?, a question, yes: no goal cancelled', ['cancel my goal', 'what can I spend today?', 'yes'], (o) => expect(o.s.goals.every((g) => g.status === 'active')).toBe(true)],
   ['h07 which goal?, 1: that one cancelled', ['cancel my goal', '1'], (o) => expect(o.s.goals.filter((g) => g.status === 'active')).toHaveLength(1)],
   ['h08 split, a question, yes: the split read-back was let go, nothing saved', ['split £30 dinner with Jay', 'what can I spend today?', 'yes'], (o) => expect(o.s.splits ?? []).toHaveLength(0)],
-  // (h09: "forget everything" while the split read-back is open gets "not sure" on the base too: unchanged, noted in the hand-back.)
-  ['h09 split, "forget everything", yes, yes: the split is never saved, nothing forgotten', [...N, 'split £30 dinner with Jay', 'forget everything', 'yes', 'yes'], (o) => { expect(notes(o.s)).toBe(2); expect(o.s.splits ?? []).toHaveLength(0); }],
+  // (h09, fix round 3 M1: "forget everything" while the split read-back is open lets the split go in one line and asks the forget
+  // question; the first "yes" answers THAT (the notes go), the second has nothing open. The split is never saved.)
+  ['h09 split, "forget everything", yes, yes: the split is never saved; the forget ask is answered', [...N, 'split £30 dinner with Jay', 'forget everything', 'yes', 'yes'], (o) => { expect(notes(o.s)).toBe(0); expect(o.s.splits ?? []).toHaveLength(0); }],
   ['h10 goal being set up, forget ask, yes, yes: no goal made', [...N, 'I want to save £500 for a bike', 'forget everything', 'yes', 'yes'], (o) => expect(o.s.goals.some((g) => g.name === 'Bike')).toBe(false)],
   ['h11 bare yes, nothing open', ['yes'], (o) => expect(o.s.txns.filter((t) => t.id.startsWith('cash_'))).toHaveLength(0)],
   ['h12 split, 31 min, yes: never saved', ['split £30 dinner with Jay', { min: 31 }, 'yes'], (o) => expect(o.s.splits ?? []).toHaveLength(0)],

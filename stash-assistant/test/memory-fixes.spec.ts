@@ -203,8 +203,11 @@ describe('round 2: the rest of "yes, …" is never dropped; a bare forget in a m
     expect(s.state.flow?.type).toBe('clarify');
     const out = await s.say('forget it');
     expect(out[0].text).not.toContain('forgotten');
-    // Task 4.1 (item 4): with no model, "forget it" is unparsed text, so it gets the "what I can do" line instead of a second menu.
-    expect(out[0].text).toContain("I'm not sure what you mean");
+    // Task 4.1 (item 4): with no model, "forget it" is unparsed text. Fix round 3 (H3): an open menu is never dropped silently: the
+    // menu is shown again under one line, instead of the "what I can do" line.
+    expect(out[0].text).toContain("I didn't catch that.");
+    expect(out[0].text).toContain('Did you mean');
+    expect(s.state.flow?.type).toBe('clarify');
     expect(s.state.memories?.[0].status).toBe('active');
   });
 });

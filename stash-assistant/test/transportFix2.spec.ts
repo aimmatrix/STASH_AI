@@ -2,6 +2,7 @@
 // its changes is answered, even when its reply did not go: a copy within 30 s is dropped and nothing is re-sent (N1); a text that waited on the same text decides from THAT turn's outcome (N2); "Stash moved on"
 // counts only what had reached the person before the copy arrived (N3); the not-current inline-reply guard never refuses a real answer to
 // an untagged question (N4); same words inside one LoopMessage thread (a). Through the real webhook routes with a fake provider fetch.
+import { QUESTION_CLOSED } from '../src/copy/interrupt';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { INLINE_NOT_CURRENT_LINE } from '../src/brain/inlineReply';
 import { TURN_FAILED } from '../src/copy/turn';
@@ -320,7 +321,10 @@ describe('N3. an asking message counts only once it had been DELIVERED before th
 describe('N4. the not-current inline-reply guard never refuses a real answer to an untagged question', () => {
   const SHORTFALL_ASK = "Is there money coming in that I'm missing? 1 Yes 2 No";
 
-  it('the question that opened the flow has no tag (sent before this deploy) and Stash said something since: an inline "yes" to it answers it', async () => {
+  // Fix round 3 (C3): an inline reply skips the "sent since" check only when its bubble is KNOWN to ask the open flow (its tag). An
+  // untagged bubble cannot be told apart from an unrelated one (a nudge): the stale-answer rule applies. This flow's question has no tag
+  // to find it by, so it is let go in one line and nothing is done (never the guard line).
+  it('the question that opened the flow has no tag (sent before this deploy) and Stash said something since: an inline "yes" to it does nothing; one line says the question closed', async () => {
     const w = await transportWorld();
     const st = w.s();
     st.flow = { type: 'shortfall', at: nowIso(w) };
@@ -331,8 +335,9 @@ describe('N4. the not-current inline-reply guard never refuses a real answer to 
     sec(w, 20);
     await w.loop('yes', 'm1', thread('LMask'));
     expect(lastSent(w)).not.toBe(INLINE_NOT_CURRENT_LINE);
-    expect(w.imSent().map((b) => String(b.text))).toContain(shortfallYes());
-    expect(w.s().flow?.type).not.toBe('shortfall');
+    expect(lastSent(w)).toBe(QUESTION_CLOSED);
+    expect(w.imSent().map((b) => String(b.text))).not.toContain(shortfallYes());
+    expect(w.s().flow?.type).toBeUndefined();
   });
 
   it('an inline "yes" to a message that asked nothing, while a different (tagged) message asks the open flow: the guard line, nothing changes', async () => {

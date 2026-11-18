@@ -14,6 +14,7 @@
 // the text is read as it is today, and the model is told what it replies to (part D3).
 import type { OutboundMessage, UserState } from '../types';
 import { bareReply, plainYesNo } from './setupAnswer';
+import { answerOf } from './rules';
 
 /** A closed question's bare answer, not used. */
 export const INLINE_CLOSED_LINE = "That question has closed, so I haven't used that answer. Tell me in words what you'd like and I'll sort it.";
@@ -29,7 +30,7 @@ const PICK_WORDS = /^(?:the )?(?:first|second|third|fourth|1st|2nd|3rd|4th|last|
 /** A reply that only answers something: a yes, no, number, amount, option or "the second one". */
 export function answerOnly(raw: string): boolean {
   const t = String(raw ?? '').toLowerCase().replace(/[.!]+$/, '').trim();
-  return bareReply(raw) || plainYesNo(raw) || PICK_WORDS.test(t);
+  return bareReply(raw) || plainYesNo(raw) || PICK_WORDS.test(t) || answerOf(raw) !== null; // (fix round 3: the shared reader too)
 }
 
 /** The open item a Stash message asked about: its tag, else a set-up question whose words it carries (one sent by the scheduler). */
