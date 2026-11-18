@@ -732,8 +732,9 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   }
   // Merge M7 (T4, MR4a finding 10): a set-up question asked BEFORE a yes / no item (the undo question, a split's read-back…) and gone quiet
   // under it (no longer open to a bare reply) comes back once that item is done or let go: asked again last, never left asked and unseen.
-  // Not when this turn asked or opened something else (that is the last question now).
-  if (c.flowAtStart && yesNoOpen(c.flowAtStart) && !state.flow && !state.goalAsk && !(knowledgeOn() && forgetAllWaiting(state)) && c.sent.length > 0
+  // Not when this turn asked or opened something else (that is the last question now), and only when this text was the reply to that
+  // item (a yes or no, however said, or a way out): a message of its own that let it go is answered as itself.
+  if (c.flowAtStart && yesNoOpen(c.flowAtStart) && !state.flow && (readReply(raw).lead !== null || wayOutWord(raw)) && !state.goalAsk && !(knowledgeOn() && forgetAllWaiting(state)) && c.sent.length > 0
     && !c.sent.some((m) => m.kind === 'question' || asksSomething(m.text))) {
     const older = state.questions.find((q) => q.status === 'asked' && q.kind !== 'basket' && q.askedAt !== undefined && q.askedAt < (c.flowAtStart?.at ?? ''));
     if (older && !openQuestion(state, c.now)) {
