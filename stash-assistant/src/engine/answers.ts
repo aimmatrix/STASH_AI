@@ -23,6 +23,18 @@ export type AnswerResult =
 
 const GENERIC_YES = /^(?:yes|yeah|yea|yep|yup|ya|y|sure|ok|okay|correct|right|definitely|absolutely|of course|fine|that'?s (?:right|fine|ok|okay|correct)|sounds good|go ahead|please do)\b/;
 const GENERIC_NO = /^(?:no|nope|nah|n|not really|not quite|negative)\b/;
+/** Merge M7 (T3, MR4a finding 3): "absolutely not", "of course not", "definitely not" are never the generic yes (it ignored the "not"). */
+const YES_TURNED = /^\S+(?: \S+)?\s+(?:not|never)\b/;
+/**
+ * Merge M7 (T3): the generic yes / no words read in a free-text answer. The router (answerPending) lets a yes / no question take one only
+ * when the one reader (brain/replyRead.ts) calls the text a plain yes or no in the same direction.
+ */
+export function genericYesNo(text: string): 'yes' | 'no' | null {
+  const t = normaliseText(text);
+  if (GENERIC_NO.test(t)) return 'no';
+  if (GENERIC_YES.test(t)) return YES_TURNED.test(t) ? null : 'yes';
+  return null;
+}
 /** Kinds whose prompt is a yes/no question (the open "what is it?" ones are not). */
 export const YES_NO_KINDS = new Set<QuestionKind>([
   'amount_changed', 'maybe_refund', 'variable_income', 'few_sightings', 'missing_payment', 'duplicate_sub', 'large_one_off',
@@ -91,8 +103,8 @@ export function matchFreeText(q: Question, text: string): { optionKey: string } 
   const num = t.match(/^(?:option |number |no\.? |#)?(\d)\s*[.)!]?$/);
   if (num && keys.includes(num[1])) return { optionKey: num[1] };
 
-  const yes = GENERIC_YES.test(t);
-  const no = GENERIC_NO.test(t);
+  const yes = genericYesNo(t) === 'yes';
+  const no = genericYesNo(t) === 'no';
 
   switch (kind) {
     case 'p2p_in': {

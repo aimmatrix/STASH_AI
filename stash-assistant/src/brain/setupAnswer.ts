@@ -94,6 +94,9 @@ export function plainSetupAnswer(raw: string, q: Question, o: { amountAsked?: bo
   // allow-listed filler after it, answers it. "yes ignore that", "yes 👎", "yes hm" do not: the router asks the question again.)
   const lead = readReply(String(raw ?? ''));
   if (lead.lead !== null && YES_NO_KINDS.has(q.kind)) return lead.kind === 'plain';
+  // (Merge M7, T3: a yes or no word the one reader does not see as a lead ("that's fine 🤔" before M7) is never a plain answer to a yes /
+  // no question: the reader decides every yes / no.)
+  if (YES_NO_KINDS.has(q.kind) && yesNoOf(t) !== null) return false;
   if (yesNoOf(t) !== null && t.split(' ').length <= 4 && !/\d|\?|\bsplit|\b(?:spent|bought|paid)\b/.test(t)) return YES_NO_KINDS.has(q.kind) || matchFreeText(q, t) !== null || o.lastAsked === true;
   // An amount: one the question takes, or the question's own figure said back ("£650" to "What's the £650 to R JONES…?", asked again).
   // Any other amount said as money ("£650") is still a reply to the question waiting, as before (asked again in simpler words, never fed

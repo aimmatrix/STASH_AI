@@ -19,7 +19,7 @@ import { tomorrowDaily } from '../engine/day';
 import { obligationTxnIds } from '../engine/analyse';
 import { isDiscretionarySpend } from '../engine/filters';
 import { activateGoal, addToGoal, proposeGoal } from '../engine/goals';
-import { YES_NO_KINDS, applyAnswer, skipQuestion } from '../engine/answers';
+import { YES_NO_KINDS, applyAnswer, genericYesNo, skipQuestion } from '../engine/answers';
 import { bankName, nextQuestion } from '../engine/questions';
 import { currentCurrency, floorToPound, foreignMoney, formatExact, formatMoney, moneyMentions, parseMoney, threshold, withCurrency } from '../money';
 import { addDays, formatDayMonth, toLocalIsoDay } from '../clock';
@@ -1758,8 +1758,11 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // question is asked again (a flow lets go on a clear cancel, "yes no cancel"). Before leadThenRest, which would apply the yes.
   if (!c.images && (await takeBackTurn(c, raw, pending, snap))) return;
   if (!c.images && !correctsLast(raw) && (await leadThenRest(c, raw, pending, snap))) return;
-  const split = !state.flow && pending && YES_NO_KINDS.has(pending.kind) && rr.intent.type !== 'confirm' && rr.intent.type !== 'decline' && setupIsLast(c, pending, raw)
+  const split0 = !state.flow && pending && YES_NO_KINDS.has(pending.kind) && rr.intent.type !== 'confirm' && rr.intent.type !== 'decline' && setupIsLast(c, pending, raw)
     ? splitLeadingReply(raw) : null;
+  // (Merge M7, T3: a yes or no the rules split off is applied only when the one reader read the same lead; its (c) and not-clear readings
+  // were taken above by takeBackTurn and leadThenRest, so a lead the reader does not see is never applied here.)
+  const split = split0 && readReply(raw).lead === split0.reply ? split0 : null;
   if (split) {
     const rest = parseRules(split.rest, { flow: state.flow, today: snap.today });
     const own = rest.confidence >= RULES_SURE && !['smalltalk', 'answer', 'confirm', 'decline', 'unknown'].includes(rest.intent.type);
@@ -4033,7 +4036,19 @@ async function answerOrStray(c: Ctx, intent: Intent, raw?: string): Promise<void
     if (skip) return skipPending(c, q);
     return answerPending(c, q, { optionKey: intent.optionKey, freeText: intent.freeText }, { attempts: 0, amountAsked: false });
   }
+  // (Merge M7, T3: a yes / no question takes a confirm or decline only when the one reader calls the text plain in the same direction.
+  // Anything else is no clear reply: nothing answered, asked again once, then left.)
+  if (raw !== undefined && YES_NO_KINDS.has(q.kind) && (intent.type === 'confirm' || intent.type === 'decline') && !sameReply(raw, intent.type)) {
+    if (await letGoOnSecond(c, q)) return;
+    q.askedAt = nowIso(c);
+    return sayLocked(c, 'question', 'question', `${askCopy.TAKEN_BACK_QUESTION}\n\n${copy.question(q, 0, 0)}`);
+  }
   return answerPending(c, q, { freeText: intent.type === 'confirm' ? 'yes' : 'no' }, { attempts: 0, amountAsked: false });
+}
+/** Merge M7 (T3): the one reader (replyRead.ts) calls the raw text a plain yes (or no) in the same direction. */
+function sameReply(raw: string, dir: 'confirm' | 'decline'): boolean {
+  const r = readReply(raw);
+  return r.lead === dir && r.kind === 'plain';
 }
 
 // ---------------------------------------------------------------------------
@@ -4075,8 +4090,16 @@ async function answerPending(
     state.flow = { type: 'free_text_answer', questionId: q.id, attempts: 1, at: nowIso(c) };
     return say(c, 'question', basketCopy.basketWhatAgain({ photos: receiptsOn() }));
   }
+  // (Merge M7, T3: at a yes / no question, free text is a yes or no only as the one reader reads it: a plain one is passed on as "yes" /
+  // "no"; a yes or no word it does not call plain ("absolutely not" is a no; "that works 🤔", "that's fine.." no clear yes) answers nothing.)
+  let freeText = input.freeText;
+  if (YES_NO_KINDS.has(q.kind) && freeText !== undefined && input.optionKey === undefined) {
+    const rd = readReply(freeText);
+    if (rd.lead !== null && rd.kind === 'plain') freeText = rd.lead === 'confirm' ? 'yes' : 'no';
+    else if (rd.lead !== null || genericYesNo(freeText) !== null) freeText = '';
+  }
   const rulesBefore = state.rules.map((x) => ({ ...x }));
-  const r = applyAnswer({ analysis, questionId: q.id, optionKey: input.optionKey, freeText: input.freeText, at: nowIso(c) });
+  const r = applyAnswer({ analysis, questionId: q.id, optionKey: input.optionKey, freeText, at: nowIso(c) });
 
   if (r.ok) {
     // What THIS answer changed in the rules, and only that: "undo the one before" must not wipe a newer answer's rules.
@@ -4313,8 +4336,11 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
   // Hardening round 4 (item 1): a text that does not plainly answer the flow's question is never its yes, no or pick.
   const answer = !c.notAnswer;
   const optionKey = answer && rr.intent.type === 'answer' ? rr.intent.optionKey : undefined;
-  const yes = answer && rr.intent.type === 'confirm';
-  const no = answer && rr.intent.type === 'decline';
+  // (Merge M7, T3: a confirm or decline the rules (or any other pattern) read is the flow's yes or no only when the one reader calls the
+  // raw text a PLAIN yes or no in the same direction: "that works 🤔", "that works.." never move the £20. flowReply passes "yes" / "no".)
+  const yes = answer && rr.intent.type === 'confirm' && sameReply(raw, 'confirm');
+  // (A way out, rewritten above to "never mind", keeps its own meaning: it lets the flow go, as its no does.)
+  const no = answer && rr.intent.type === 'decline' && (sameReply(raw, 'decline') || wayOutWord(raw));
 
   switch (flow.type) {
     case 'clarify': {
