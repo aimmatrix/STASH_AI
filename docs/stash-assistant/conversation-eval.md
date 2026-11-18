@@ -302,6 +302,72 @@ Rules-only eval (`scripts/eval-conversation.ts --no-model`): `e201f0a9` 74/98 (t
 33/44, own 41/54). The eval's lines do not cover this round's findings (the sweeps and tests above do); no line changed result. A live
 model run is still owed (no model credit).
 
+## Review fix 5 (18 Nov 2026, branch `feat/ahr-conversation-fix5`): shops and refunds only
+
+A fifth review (XR4, on `d8a927f4`) found that the fix-4 refund matching joined different businesses and that the new name reading lost
+some shops. This round fixes findings 1, 2 and 7 and the two shop-total leftovers (H2, H3 rows); the yes / no findings (3 to 6, 8) are
+fixed elsewhere. Tests: `test/refundMatchSubset.spec.ts`, `test/conversationPushFix5.spec.ts`, on the XR4 reviewer's fixture
+(`test/support/reviewXR4.ts`) plus B&Q, EE, Three, Marks & Spencer, McDonald's, Sainsbury's / JS, TfL and two Uber references.
+
+- **Finding 1, a refund matches only its own business's purchase.** `engine/refunds.ts sameKeyMatches`: each refund (oldest first) goes
+  to the latest purchase with the same merchant key AND the same business (`sameBusiness`: the same first word of the own name, short
+  forms read as the shop, processor prefixes PAYPAL / PP / SQ / SUMUP / ZETTLE / IZ / GOOGLE and a leading THE dropped, the same
+  "separate business" words such as BANK, ENERGY, MOBILE, PRIME, EATS, TRIP, OPTICIANS, PETROL, PFS, FRESH, INSURANCE, FINANCE on both
+  sides), in the lookback, with enough left to give back; if none qualifies it stays unmatched (neither spending nor income). The fix-4
+  first-word level is gone. **Decided (X6, correcting this round's first cut):** the same-business test is part of choosing the purchase,
+  not a filter on e201f0a9's choice. The first cut only ever removed an e201f0a9 match, so H&M's refund, put on Zara's purchase by
+  e201f0a9, ended up unmatched even with H&M's own purchase there: the week showed £65 more spent than the truth and H&M £60 (true £40).
+  A person who returned something to the shop they bought it from must see that money back. Every match is still a pair e201f0a9's rule
+  allows (same key, lookback, enough left); a refund never matches a different business.
+  Proof (`refundMatchSubset.spec.ts`, e201f0a9's code copied verbatim, checked independently of the branch's code): over the reviewer's
+  22 pairs, 40 more, the four personas at three dates, the plan histories, the review-fix-4 fixture and the XR4 fixture, (a) every match
+  is same key + same business + in the lookback and no purchase gives back more than it cost; (b) no refund is matched to a different
+  business; (c) every e201f0a9 same-business match is kept as it was; (d) every refund e201f0a9 put on a different business goes to the
+  latest qualifying purchase of its own business, else is unmatched. None added; personas and plan histories equal to e201f0a9's.
+  **Moved to the right purchase:** review-fix-4 fixture H&M's refund Zara → H&M and Zara's H&M → Zara (October); XR4 fixture H&M's refund
+  Next → H&M (October). **Left unmatched** (no purchase of its own business): Tesco Bank refund → Tesco Petrol; BP refund → Shell; Co-op
+  Funeralcare → Co-op food; Sainsbury's Bank → Sainsbury's; John Lewis Finance → John Lewis; H&M → Zara and Zara → H&M (single-pair cases,
+  no own purchase); Tesco PFS → Tesco Stores; Tesco → Tesco Petrol; Boots → Boots Opticians; Sainsbury's → Sainsbury's Bank; M&S → M&S
+  Bank; Amazon → Amazon Fresh; Esso → BP; Co-op Bank → Co-op food; on the XR4 fixture Tesco Bank → Tesco Petrol.
+  Week's spent against e201f0a9: personas, plan histories and goldens unchanged (matches equal; no persona has a bank-marked refund; the
+  golden transcripts pass untouched); review-fix-4 fixture £378.12, unchanged (the first cut had £443.12); XR4 fixture £1,538.88 →
+  £1,553.88 (+£15, £15 more over the week's amount: Tesco Bank's refund no longer netted into Tesco Petrol, a removed cross-business match; H&M's
+  £20 is now money back for H&M's October purchase, said beside the week, where e201f0a9 netted it into Next). The fix-4 figures are back
+  exactly as on `d8a927f4` (`conversationPushFix4.spec.ts`, `conversationSweepX4.spec.ts` identical to it): H&M this week £40 (its own £20 back), Zara
+  this week nothing with £45 money back for October, Zara in October £45, the breakdown's Shopping £59.99 and money back -£45, and the seven period figures.
+- **Finding 2, the first word of a name is never dropped.** `refunds.ts nameWords / ownName`: the first word is kept whole, digits and
+  hyphens too (CO-OP → coop, O2, 7-ELEVEN → 7eleven); after it, a word with a digit is a store number or reference and is dropped, as are
+  the bank's endings (UK, LTD, COM…). Co-op, 7-Eleven, O2 (and "02"), Three (and "3"), B&Q, M&S, H&M and EE are found by name.
+  `askAnswers.ts askBare` reads a digit name after "at" as a shop, not an amount (a small list, then any letters-and-digits word that is
+  not a time, ordinal or amount). A shop question whose shop is not found is never the week's status (`namesOther`): the honest line.
+- **Finding 7, short forms.** AMZN / AMZN MKTP / AMAZON.CO.UK / AMZ* = Amazon; MCDONALDS / MCDONALD'S / MCD; SAINSBURYS / SAINSBURY'S / JS
+  (alone or before ONLINE, GROCERY…; never "JS AUTOS"); MARKS&SPENCER / MARKS & SPENCER / M&S; TFL / TRANSPORT FOR LONDON. Each bank name
+  stays its own line ("AMZN MKTP UK £12.50" beside "AMAZON.CO.UK £19.99"). Prime is out of Amazon's total (PRIME is a different business)
+  and is its own answer when asked "amazon prime". A shop phrase with a kind's word in it is a shop when it names their payments ("tesco
+  petrol", "boots pharmacy", "tfl"); alone, the kind's word is still the kind ("petrol").
+- **H3 leftovers.** "tesco this week" = £113.99 with TESCO PETROL £30 (the Tesco Bank refund is no longer matched to it). "paypal" =
+  "£25 through PayPal this week" (every payment made through PayPal); "ebay" = £25 at eBay (the shop behind it, by its own name).
+- **11b, card references.** Lines that differ only by a last all-letters word of 3 to 6 letters (names of 3 words or more, at least two
+  such lines, never a business word such as EATS) are one line: UBER TRIP + UBER TRIP JACV + UBER TRIP HELP = "UBER TRIP £32.85".
+
+**Sweep** (`conversationPushFix5.spec.ts`, rules only, 54 new shop questions on the look-alike fixture; before = the same texts run on
+the base trees with the same fixture):
+
+| | `e201f0a9` | `d8a927f4` (fix 4) | This branch |
+|---|---|---|---|
+| Wrong (total, lines, or no shop answer) | 39 of 54 | 31 of 54 | 0 |
+| The week's status for a shop question | 3 | 7 | 0 |
+| Private mode: shop answer not behind the link | — | 18 (fall-throughs; no name leaked) | 0; 0 names or £ in plain chat |
+
+Wrong on `d8a927f4`: the week's status for co-op, 7-eleven, o2, 02, 3, foo-bar (and "here's your week" for 7 eleven); "co op" got the
+week's payment list; the honest line for the co-op, marks and spencer, marks & spencer, amazon.co.uk, tfl, transport for london, ebay,
+boots pharmacy, john lewis finance, the co-op in October; "did you mean petrol" for tesco petrol; Amazon £55 (no AMZN Mktp), amzn £13,
+M&S £12 (no MARKS&SPENCER), McDonald's £10 / £10 / mcd £3 (each one spelling), Sainsbury's £30 ×2 and js £15 (no JS line), Tesco £98.99
+(Petrol £15), "Nothing at Paypal", Uber split into UBER TRIP / UBER TRIP HELP / UBER TRIP JACV.
+
+Rules-only eval (`scripts/eval-conversation.ts --no-model`): 74/98 (tester 33/44, own 41/54), unchanged from fix 4. A live model run is
+still owed (no model credit).
+
 ## Results (live model: xAI grok-4.20-0309-non-reasoning, rig env; before the last two fix batches, old checks)
 
 | Eval | Base 6328dd37 | This branch |
