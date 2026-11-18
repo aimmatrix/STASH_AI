@@ -75,6 +75,7 @@ import { bookedChanged, clockWords, MAX_AHEAD_DAYS, NOW_SLACK_MS, readWhen, when
 import { detailsLike, nameReply, parsePayee, scrubInbox } from './payeeTurn';
 import { sortCodeProblem } from '../split/rails';
 import { answerOf, normaliseText, parseBareAmount, parseRules } from './rules';
+import { strictYesRaw } from './replyRead';
 import { guessCategory } from './intents';
 
 type Flow = Extract<NonNullable<UserState['flow']>, { type: 'send_money' }>;
@@ -530,6 +531,9 @@ function freshMessage(state: UserState, raw: string, t: string, now: Date): bool
  */
 function restOwn(state: UserState, raw: string, t: string, now: Date): boolean {
   if (freshMessage(state, raw, t, now)) return true;
+  // (Merge M4, MR2a finding 11: a short question or request of its own, "what's my balance", "remind me tomorrow", is a rest too: never
+  // lost. It is read as its own message after the one "nothing sent" line.)
+  if (/^(?:what|whats|what's|when|where|which|who|how|can|could|should|do|does|did|am|is|are|have|has|remind|tell|show|set|track|help)\b/.test(t.replace(/^(?:and|also|so|plus)\s+/, '')) && t.split(' ').filter(Boolean).length >= 2) return true;
   if (t.split(' ').filter(Boolean).length < 2 || !/[a-z]/.test(t.replace(/\b(?:k|p|quid|pounds?|pence)\b/g, ''))) return false;
   const r = parseRules(raw, { today: dayOf(state, now) });
   return r.intent.type === 'log_spend' && r.confidence >= 0.8;
@@ -540,6 +544,8 @@ function newAmountOf(t: string): number | null {
   const m = /^((?:yes|yeah|yea|yep|yup|yh|ok|okay|no|nope|nah)\b[\s,]*)?((?:(?:but|wait|hang on|hold on|oh|oops|sorry|actually|my bad|no)\s+)*)((?:it was|it'?s|its|it is|that was|should be|it should be|should have been|it should have been|i meant|meant|make it|make that|change it to|change that to|only|just)\s+)?£?(\d[\d,]*(?:\.\d{1,2})?)(?:\s+instead)?$/.exec(t);
   // (A bare amount alone is not read here: one word of a reply word, a filler or an "it was" must say it is the amount changed.)
   if (!m || !(m[1] || m[2] || m[3])) return null;
+  // (Merge M4, MR2a finding 11: "yes 1", "yes 2" is no new amount: a lone digit after a reply word is a menu number, not £1.)
+  if (!m[2] && !m[3] && !/£/.test(t) && /^\d$/.test(m[4])) return null;
   const pence = parseBareAmount(m[4]);
   return pence !== null && pence > 0 ? pence : null;
 }
@@ -673,14 +679,17 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
       return readBack(state, { ...draft, holderName: name }, { holderName: name, accountNumber: draft.accountNumber, sortCode: draft.sortCode, bank: payeeBank({ sortCode: draft.sortCode, bankName: draft.bankName }) }, c);
     }
     case 'confirm':
-      if (draft.remove) return removeAnswer(state, draft, t, c);
+      if (draft.remove) return removeAnswer(state, draft, t, raw, c);
       // A saved account read back: details instead of the YES are a different account under the same name (owner, 17 Nov).
       if (draft.payeeId && detailsLike(raw)) return takeDetails(state, flow, anotherAccount(draft), raw, c);
       // Only a bare yes sends. Hardening B5 (UX-7): a near-yes ("ok", "sure") the first time keeps the read-back and asks for a plain YES;
       // any later answer that is not YES ends it with a line that says nothing was sent. Anything else (no, cancel, "yes but £10", another
       // question) cancels with one line, as before.
       // Merge M2 (XR4-8): a yes with a question mark, "yes?", is a question, not consent: the one plain-YES ask, never a send.
-      const queried = /\?/.test(raw) && YES.test(t);
+      // Merge M4 (MR2a finding 1): the strict YES is judged on the RAW text (replyRead.ts strictYesRaw): the yes words, then only "!", one
+      // ".", a comma or a positive emoji. "yes 🤔", "yes 👎", "yes ❌", "yes..", "yes…", "yes?" normalise to "yes" but are never it: they
+      // get what a near-yes gets, the one plain-YES ask, never a link.
+      const queried = YES.test(t) && !strictYesRaw(raw, YES);
       if (!YES.test(t) || queried) {
         // Live test (17 Nov): "what did I spend today" at the read-back got only "OK, nothing sent." and the question was lost. A new
         // message (not an answer to the read-back) still ends it, nothing sent, and is then read as usual, so it is answered too.
@@ -697,8 +706,9 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
         // Merge M3 (MR1a findings 1, 7, 10): only the REST goes on (handOver), never the leading yes or no, which could otherwise land
         // on an older open question (a set-up question asked before the send). The rest counts after the one plain-YES ask too, and a
         // two-word spend ("yes and £5 coffee") is a rest. A new amount ("no wait it was £15", "yes but make it £40") is one line.
-        const lead = /^(?:yes|yeah|yea|yep|yup|yh|ok|okay|no|nope|nah)\b[\s,]*(?:(?:and|but|also|so|plus)\s+)?(.+)$/.exec(t);
-        const restRaw = lead ? String(raw).replace(/^\s*[a-z]+[\s,.!-]*(?:(?:and|but|also|so|plus)\s+)?/i, '').trim() : '';
+        // (Merge M4, MR2a finding 11: "yes & send £5 to jay", "yes + £5 coffee": the "&" or "+" joins, as "and" does.)
+        const lead = /^(?:yes|yeah|yea|yep|yup|yh|ok|okay|no|nope|nah)\b[\s,]*(?:(?:and|but|also|so|plus|&|\+)\s*)?(.+)$/.exec(t);
+        const restRaw = lead ? String(raw).replace(/^\s*[a-z]+[\s,.!-]*(?:(?:and|but|also|so|plus|&|\+)\s*)?/i, '').trim() : '';
         if (lead && c.handOver && restRaw && restOwn(state, restRaw, lead[1], c.now)) {
           await cancel(state, c, copy.cancelledReadAsNo(pounds(draft.amountMinor), draft.name));
           c.handOver(restRaw);
@@ -847,9 +857,9 @@ async function askRemove(state: UserState, draft: Draft, payee: Payee, c: SendMo
 }
 
 /** The answer to the removal question: a bare YES removes, a no keeps (and says so), anything else is read as usual. */
-async function removeAnswer(state: UserState, draft: Draft, t: string, c: SendMoneyCtx): Promise<boolean> {
+async function removeAnswer(state: UserState, draft: Draft, t: string, raw: string, c: SendMoneyCtx): Promise<boolean> {
   if (CANCEL.test(t)) return cancel(state, c, copy.payeeKept(draft.name));
-  if (!YES.test(t)) { state.flow = undefined; return false; }
+  if (!YES.test(t) || !strictYesRaw(raw, YES)) { state.flow = undefined; return false; }
   state.flow = undefined;
   const entry = (state.sendPayees ?? []).find((e) => e.id === draft.payeeId);
   const payee = entry ? open<Payee>(c.deps, c.userId, entry.sealed) : null;
