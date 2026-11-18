@@ -497,6 +497,16 @@ const LIST_PAYEES = /^(?:(?:can you |could you |please )?(?:show|list|see|view|g
  * "yes but £10", "no not now", "ok go ahead then" stay answers (they end it, or ask once); so does anything the rules can't place (the
  * scam guard's warning then rides the one "nothing sent" line, as before).
  */
+/** Merge M2 (Part C, principle 2): a yes with politeness round it, "yes sorry for the late reply", "yeah thanks mate": a near-yes. */
+const POLITE = /^(?:actually|sorry|so sorry|soz|apologies|thanks a lot|thank you|thanks|thx|ta|cheers|lol|haha+|mate|please|pls|of course|ofc|definitely|absolutely|sure|ok|okay|perfect|great|cool|no worries|no problem|for the late reply|for the delay|for the wait|x+)\b\s*/;
+function politeYes(t: string): boolean {
+  const m = /^(?:yes|yeah|yea|yep|yup|yh|yeh|ye|ya|aye)\b\s*(.*)$/.exec(t);
+  if (!m || !m[1]) return false;
+  let rest = m[1];
+  for (let i = 0; i < 8 && rest; i++) { const f = POLITE.exec(rest); if (!f || !f[0]) return false; rest = rest.slice(f[0].length); }
+  return rest === '';
+}
+
 function freshMessage(state: UserState, raw: string, t: string, now: Date): boolean {
   if (t.split(' ').filter(Boolean).length < 3) return false;
   if (/^(?:yes|yeah|yea|yeh|yh|ye|ya|yep|yup|aye|y|no|nope|nah|n|ok|okay|k|sure|fine|alright|cancel|don'?t|dont|stop|never|forget|leave|not|go|send it|do it|confirm|approve|please)\b/.test(t)) return false;
@@ -651,8 +661,16 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
           await cancel(state, c, copy.cancelledReadAsNo(pounds(draft.amountMinor), draft.name));
           return false;
         }
+        // Merge M2 (Part C, principle 4): a yes or no with a new message after it, "yes and how much is left this week", "no, spent £6 on
+        // coffee": nothing is sent (no strict YES), the read-back ends in its one line, and the text is read as usual, so the rest is
+        // answered or logged, never lost.
+        const lead = /^(?:yes|yeah|yea|yep|yup|yh|ok|okay|no|nope|nah)\b[\s,]*(?:(?:and|but|also|so)\s+)?(.+)$/.exec(t);
+        if (lead && (flow.attempts ?? 0) === 0 && freshMessage(state, lead[1], lead[1], c.now)) {
+          await cancel(state, c, copy.cancelledReadAsNo(pounds(draft.amountMinor), draft.name));
+          return false;
+        }
         if ((flow.attempts ?? 0) > 0) return cancel(state, c, copy.cancelledReadAsNo(pounds(draft.amountMinor), draft.name));
-        if (queried || NEAR_YES.test(t) || sharedYes(t, draft.name)) return askPlainYes(state, flow, draft, c);
+        if (queried || NEAR_YES.test(t) || sharedYes(t, draft.name) || politeYes(t)) return askPlainYes(state, flow, draft, c);
         return cancel(state, c);
       }
       state.flow = undefined; // before anything at Plaid: a second YES can never set up a second payment

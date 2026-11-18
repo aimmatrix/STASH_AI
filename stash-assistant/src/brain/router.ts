@@ -1277,7 +1277,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // Merge M2 (XR4-3, principle 2): a plain yes with filler or politeness round it ("yes actually", "yes sorry for the late reply", "yeah
   // no worries", "yes, of course mate") to an open yes / no read-back is read as the "yes" it is, first time. (Set-up questions read it
   // so already; send money keeps its strict YES, read before this.)
-  if (!c.parked && !c.images && raw && flowTakesYesNo(state.flow) && plainYesWithFiller(raw)) raw = 'yes';
+  if (!c.parked && !c.images && raw && (flowTakesYesNo(state.flow) || state.flow?.type === 'same_payment') && plainYesWithFiller(raw)) raw = 'yes';
   // Hardening C12: a text routed with its open item set aside (parked) sees no waiting question.
   const open = c.parked ? undefined : openQuestion(state, c.now);
   const waiting = c.parked ? undefined : latestAsked(state, c.now, FREE_TEXT_ANSWER_MS);
@@ -1368,7 +1368,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
     // of my income…" is no answer to it: it is handled as itself and the question stays open, unasked.)
     // (Merge of the conversation and polish rounds: any other yes / no with more after it, "no how much did i spend in october", goes to
     // leadThenRest below: the rest is answered and the question asked again last. Only a correction is handled as itself here.)
-    const takesYesNo = open1?.ask?.kind !== 'setup' || YES_NO_KINDS.has(open1.ask.q.kind) || !correctsLast(raw);
+    // (Merge M2, Part C: a goal asking its name, amount or date takes no yes / no: "yes and £6 on coffee" there is handled as itself, the
+    // spend logged, the goal offered again; never "I didn't catch a date" with the coffee lost.)
+    const goalNotYesNo = open1?.ask?.kind === 'goal' && open1.ask.awaiting !== 'confirm';
+    const takesYesNo = !goalNotYesNo && (open1?.ask?.kind !== 'setup' || YES_NO_KINDS.has(open1.ask.q.kind) || !correctsLast(raw));
     // (Merge M2: a yes taken back, "yes but make it £40", goes to takeBackTurn below too, where a yes / no question or read-back is open.)
     const takenBack = ((open1?.ask?.kind !== 'setup' || YES_NO_KINDS.has(open1.ask.q.kind)) && !!takesBackYes(raw, snap.today)) || noWithNewAmount(raw)
       || (flowTakesYesNo(state.flow) && yesWithOtherAmount(raw));
@@ -1444,7 +1447,14 @@ async function route(c: Ctx, raw: string): Promise<void> {
     if (await splitTurn(state, raw, { deps: c.deps, userId: c.userId, snap, now: c.now, say: (kind, text) => say(c, kind, text), remember: (change) => remember(c, change), canLogOn })) return;
   }
   if (knowledgeOn() && forgetAllWaiting(state)) {
-    const done = forgetAllReply(c, raw);
+    // Merge M2 (Part C): forgetting everything takes only the exact "yes" (run 8, task 122: as send money's YES). A yes with filler gets the
+    // near-yes line; a yes with more after it, "yes and how much is left this week", gets that line too (nothing is forgotten, and the
+    // person is told), then the rest is answered as its own message: never silence for the yes, never the rest lost.
+    const lead = !plainYesWithFiller(raw) && !takesBackYes(raw, snap.today) ? splitLeadingReply(raw) : null;
+    const restOwn = lead?.reply === 'confirm' ? lead.rest : null;
+    const near = plainYesWithFiller(raw) && normaliseText(raw).replace(/[.!]+$/, '').trim() !== 'yes';
+    const done = forgetAllReply(c, near || restOwn ? 'yeah' : raw);
+    if (done && restOwn) { await say(c, 'reply', done); return answerRest(c, restOwn, refresh(state, c.now)); }
     if (done) return say(c, 'reply', done);
   }
 
@@ -1538,7 +1548,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // (Merge M2, XR4-5: "yes but make it £40" to an open yes / no read-back or question is that question's, taken back below: never a
   // correction of an older spend.)
   const yesBack = ((flowTakesYesNo(state.flow) || (!state.flow && !!open && YES_NO_KINDS.has(open.kind))) && !!takesBackYes(raw, snap.today)?.amount)
-    || ((flowTakesYesNo(state.flow) || (!state.flow && !!open)) && noWithNewAmount(raw)) || (flowTakesYesNo(state.flow) && yesWithOtherAmount(raw));
+    || ((flowTakesYesNo(state.flow) || state.flow?.type === 'clarify' || (!state.flow && !!open)) && noWithNewAmount(raw)) || (flowTakesYesNo(state.flow) && yesWithOtherAmount(raw));
   const correction = topicOwns || yesBack ? null : (parseCorrection(raw, snap.today) ?? splitUndoRef(raw)); // (task 11.1: "undo the dinner split", SPLIT_ENABLED=1 only)
   if (state.flow?.type === 'redo' && (await redoFlow(c, raw, correction, rr, snap))) return;
   if (correction && (await correct(c, correction, snap))) return;
@@ -2507,7 +2517,7 @@ export function takesBackYes(raw: string, today: IsoDay): { cancel: boolean; aft
  */
 export function noWithNewAmount(raw: string): boolean {
   const t = normaliseText(String(raw ?? '')).replace(/[?!,;:]+/g, ' ').replace(/\.(?!\d)/g, ' ').replace(/\s+/g, ' ').trim();
-  const m = /^(?:no|nah|nope)\b\s*(?:but\s+)?(.*)$/.exec(t);
+  const m = /^(?:no|nah|nope)\b\s*(?:(?:but|wait|hang on|hold on|oh|oops|sorry|actually|my bad)\s+)*(.*)$/.exec(t);
   if (!m) return false;
   const rest = pastFillers(m[1].replace(HARMLESS, ' ').trim());
   return AMOUNT_CHANGE.test(rest) || IT_WAS_AMOUNT.test(rest);
@@ -2593,6 +2603,8 @@ async function takeBackTurn(c: Ctx, raw: string, pending: Question | undefined, 
   // To a set-up question: no answer (the amount is not what it asked); nothing applied, the question asked again.
   if (noWithNewAmount(raw)) {
     if (flowYesNo) { await flowReply(c, 'no', snap); await say(c, 'reply', AMOUNT_SEND_AGAIN); return true; }
+    // (A "did you mean" menu offering the old amount: let go in its one line, nothing logged; the same line on the new amount.)
+    if (state.flow?.type === 'clarify') { const held = state.flow; state.flow = undefined; await say(c, 'reply', `${heldLetGoLine(held)} ${AMOUNT_SEND_AGAIN}`); return true; }
     const q = !state.flow && pending && pending.status === 'asked' && pending.kind !== 'split_paid' && pending.kind !== 'basket' ? pending : undefined;
     if (q) {
       q.askedAt = nowIso(c);
