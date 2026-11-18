@@ -4081,10 +4081,13 @@ async function answerOrStray(c: Ctx, intent: Intent, raw?: string): Promise<void
   }
   return answerPending(c, q, { freeText: intent.type === 'confirm' ? 'yes' : 'no' }, { attempts: 0, amountAsked: false });
 }
-/** Merge M7 (T3): the one reader (replyRead.ts) calls the raw text a plain yes (or no) in the same direction. */
+/**
+ * Merge M7 (T3): the one reader (replyRead.ts) calls the raw text a plain yes (or no) in the same direction. A no followed by a clear cancel
+ * ("no cancel it") is the no: the cancel agrees with it.
+ */
 function sameReply(raw: string, dir: 'confirm' | 'decline'): boolean {
   const r = readReply(raw);
-  return r.lead === dir && r.kind === 'plain';
+  return r.lead === dir && (r.kind === 'plain' || (dir === 'decline' && r.kind === 'cancel'));
 }
 
 // ---------------------------------------------------------------------------
