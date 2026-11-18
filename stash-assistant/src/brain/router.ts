@@ -125,7 +125,7 @@ import { deflection, gibberish, offMoney } from './deflect';
 import { MONEY_ONLY } from '../copy/openChat';
 import { moneyish } from './deflect';
 import { errorName, maskUserId } from '../log';
-import { AMOUNT_NOT_CHANGED, MODEL_CAP, TURN_FAILED } from '../copy/turn';
+import { AMOUNT_NOT_CHANGED, AMOUNT_SEND_AGAIN, MODEL_CAP, TURN_FAILED } from '../copy/turn';
 import { MODEL_MESSAGE_MAX_CHARS, SPLIT_TURNS, SPLIT_WINDOW_MS, capInboundText, cleanModelText, looksLikePromptAttack, looksLikeSplitAttack, noteScreenedText } from './promptGuard';
 import { asPerson, modelCapReached } from './modelQuota';
 import { pickReaction } from './reaction';
@@ -1366,7 +1366,8 @@ async function route(c: Ctx, raw: string): Promise<void> {
     // leadThenRest below: the rest is answered and the question asked again last. Only a correction is handled as itself here.)
     const takesYesNo = open1?.ask?.kind !== 'setup' || YES_NO_KINDS.has(open1.ask.q.kind) || !correctsLast(raw);
     // (Merge M2: a yes taken back, "yes but make it £40", goes to takeBackTurn below too, where a yes / no question or read-back is open.)
-    const takenBack = (open1?.ask?.kind !== 'setup' || YES_NO_KINDS.has(open1.ask.q.kind)) && !!takesBackYes(raw, snap.today);
+    const takenBack = ((open1?.ask?.kind !== 'setup' || YES_NO_KINDS.has(open1.ask.q.kind)) && !!takesBackYes(raw, snap.today)) || noWithNewAmount(raw)
+      || (flowTakesYesNo(state.flow) && yesWithOtherAmount(raw));
     if (open1 && !(takesYesNo && leadsWithYesNo(raw) && (splitLeadingReply(raw) || takenBack))) {
       const { item, ask } = open1;
       // (Only when no other flow, a "did you mean" menu, owns the reply. "cancel my car goal" is the goal cancel's own, step 1-goal-cancel;
@@ -1532,7 +1533,8 @@ async function route(c: Ctx, raw: string): Promise<void> {
   const topicOwns = topicOwnsCorrection(c, raw, snap, !!waiting || !!open);
   // (Merge M2, XR4-5: "yes but make it £40" to an open yes / no read-back or question is that question's, taken back below: never a
   // correction of an older spend.)
-  const yesBack = (flowTakesYesNo(state.flow) || (!state.flow && !!open && YES_NO_KINDS.has(open.kind))) && !!takesBackYes(raw, snap.today)?.amount;
+  const yesBack = ((flowTakesYesNo(state.flow) || (!state.flow && !!open && YES_NO_KINDS.has(open.kind))) && !!takesBackYes(raw, snap.today)?.amount)
+    || ((flowTakesYesNo(state.flow) || (!state.flow && !!open)) && noWithNewAmount(raw)) || (flowTakesYesNo(state.flow) && yesWithOtherAmount(raw));
   const correction = topicOwns || yesBack ? null : (parseCorrection(raw, snap.today) ?? splitUndoRef(raw)); // (task 11.1: "undo the dinner split", SPLIT_ENABLED=1 only)
   if (state.flow?.type === 'redo' && (await redoFlow(c, raw, correction, rr, snap))) return;
   if (correction && (await correct(c, correction, snap))) return;
@@ -2470,7 +2472,7 @@ export function takesBackYes(raw: string, today: IsoDay): { cancel: boolean; aft
   if (!rest) return null;
   // (Merge M2, XR4-5: a change of amount after the yes, "yes but make it £40", "yes actually change it to £40", "yes £40 instead": no yes
   // to the read-back as it was said, principle 1. Nothing is applied; the read-back is asked again with how to change it.)
-  if (AMOUNT_CHANGE.test(rest) || /\bbut (?:(?:make it|it'?s|its|only|just) )?[£$€₦]?\d[\d,]*(?:\.\d{1,2})?k?$/.test(whole)) return { cancel: false, after: '', amount: true };
+  if (AMOUNT_CHANGE.test(rest) || /\bbut (?:(?:make it|it'?s|its|it is|it was|should be|it should be|only|just) )?[£$€₦]?\d[\d,]*(?:\.\d{1,2})?k?$/.test(whole)) return { cancel: false, after: '', amount: true };
   if (!TAKE_BACK_WORD.test(rest) && !correctionShape(rest)) {
     const read = parseRules(rest, { today });
     if (!(read.intent.type === 'decline' && read.confidence >= RULES_SURE && rest.split(' ').length <= 3)) return null;
@@ -2485,6 +2487,30 @@ export function takesBackYes(raw: string, today: IsoDay): { cancel: boolean; aft
   // ("yes wait yes", "yes actually yes go on": it ends on a yes, so it is a yes.)
   if (after && /^(?:yes|yeah|yep|yup|go on|go ahead|do it|save it|start it)\b/.test(after) && !CLEAR_CANCEL.test(after)) return null;
   return { cancel: CLEAR_CANCEL.test(rest), after };
+}
+
+/**
+ * Merge M2 (XR4-6): a no, then a new amount said as a correction: "no it was £40", "nah make it £40", "no, £40 instead". Never a spend
+ * labelled "no", never a change to an older spend while a read-back or question is open: that question's (takeBackTurn).
+ */
+export function noWithNewAmount(raw: string): boolean {
+  const t = normaliseText(String(raw ?? '')).replace(/[?!,;:]+/g, ' ').replace(/\.(?!\d)/g, ' ').replace(/\s+/g, ' ').trim();
+  const m = /^(?:no|nah|nope)\b\s*(?:but\s+)?(.*)$/.exec(t);
+  if (!m) return false;
+  const rest = pastFillers(m[1].replace(HARMLESS, ' ').trim());
+  return AMOUNT_CHANGE.test(rest) || IT_WAS_AMOUNT.test(rest);
+}
+const IT_WAS_AMOUNT = /^(?:it was|it'?s|its|it is|that was|should be|it should be|should have been|it should have been|i meant|meant) [£$€₦]?\d/;
+/**
+ * Merge M2 (XR4-5): at a flow's read-back (a split, a goal: each read back with its amount), "yes it was £40" or "yes £40" says another
+ * amount than the one read back: no yes to it. (Not to a set-up question: "yes it's £12.99 now" to "Has the price gone up?" is its yes.)
+ */
+function yesWithOtherAmount(raw: string): boolean {
+  const t = normaliseText(String(raw ?? '')).replace(/[?!,;:]+/g, ' ').replace(/\.(?!\d)/g, ' ').replace(/\s+/g, ' ').trim();
+  const head = YES_HEAD.exec(t);
+  if (!head) return false;
+  const rest = pastFillers(t.slice(head[0].length).replace(HARMLESS, ' ').trim());
+  return IT_WAS_AMOUNT.test(rest) || /^[£$€₦]?\d[\d,]*(?:\.\d{1,2})?k?$/.test(rest);
 }
 
 /**
@@ -2551,8 +2577,19 @@ async function takeBackTurn(c: Ctx, raw: string, pending: Question | undefined, 
   const { state } = c;
   const flowYesNo = flowTakesYesNo(state.flow);
   const qYesNo = !state.flow && !!pending && YES_NO_KINDS.has(pending.kind) && pending.kind !== 'split_paid';
+  // Merge M2 (XR4-6): "no it was £40" at a read-back: the no lets the flow go (nothing saved) and one line says how to use the new amount.
+  // To a set-up question: no answer (the amount is not what it asked); nothing applied, the question asked again.
+  if (noWithNewAmount(raw)) {
+    if (flowYesNo) { await flowReply(c, 'no', snap); await say(c, 'reply', AMOUNT_SEND_AGAIN); return true; }
+    const q = !state.flow && pending && pending.status === 'asked' && pending.kind !== 'split_paid' && pending.kind !== 'basket' ? pending : undefined;
+    if (q) {
+      q.askedAt = nowIso(c);
+      await sayLocked(c, 'question', 'question', YES_NO_KINDS.has(q.kind) ? `${askCopy.TAKEN_BACK_QUESTION}\n\n${copy.question(q, 0, 0)}` : copy.question(q, 0, 0));
+      return true;
+    }
+  }
   if (!flowYesNo && !qYesNo) return false;
-  const back = takesBackYes(raw, snap.today);
+  const back = takesBackYes(raw, snap.today) ?? (flowYesNo && yesWithOtherAmount(raw) ? { cancel: false, after: '', amount: true } : null);
   if (!back) return false;
   if (flowYesNo && back.cancel) {
     await flowReply(c, 'no', snap);
@@ -5045,7 +5082,9 @@ async function logSpend(
   const tomorrow = tomorrowDaily(after.plan, after.day);
   // Echo their own words ('on a haircut', not 'on haircut') when the label ends their message.
   const onPhrase = raw.toLowerCase().trim().replace(/[.!]+$/, '').match(/\bon ((?:an? |the |some |my )?[a-z][a-z' ]{0,28})$/)?.[1]?.trim();
-  const shown = label && onPhrase && onPhrase.endsWith(label.toLowerCase()) ? onPhrase : label;
+  // (Merge M2, XR4-6: never a reply word echoed in front of the label: "£5 on yes coffee" is "£5 on coffee".)
+  const shown = label && onPhrase && onPhrase.endsWith(label.toLowerCase())
+    && !/\b(?:yes|yeah|yea|yep|yup|yh|no|nah|nope|ok|okay)\b/.test(onPhrase.slice(0, -label.length)) ? onPhrase : label;
   remember(c, { kind: 'spend', txn: { ...txn }, ...(shown ? { shown } : {}) });
   // A real bank is linked and the same payment is already there: one message, the short acknowledgement and the one question
   // (yes keeps one, no keeps both). Never assumed; until they answer both count.

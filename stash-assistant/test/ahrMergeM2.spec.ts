@@ -101,3 +101,115 @@ describe('XR4-8: a yes with a question mark is a question, not consent', () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('XR4-5: a yes with another amount is never saved at the old amount', () => {
+  const CHANGES = ['yes but make it £40', 'yes actually make it £40', 'yes £40 instead', 'yes but £40', 'yes it was £40', 'yes but it was £40',
+    'yes £40', 'yeah change it to £40', 'yes lol jk', 'yes, scratch that'];
+  it.each(CHANGES)('split read-back, "%s": nothing saved or logged, the read-back asked again', async (text) => {
+    const w = await person();
+    await w.ask('split £48 dinner with jay');
+    const before = counts(w.s());
+    const out = await w.asks(text);
+    expect(counts(w.s())).toBe(before);
+    expect(out.join('\n')).not.toMatch(/Split saved|Pay me here|Got it, £/);
+    expect(out.at(-1)).toMatch(/Shall I save it\?$/);
+    if (/£40/.test(text)) expect(out.at(-1)).toMatch(/To change the amount, say no, then send it again with the new amount\./);
+    expect(w.s().flow?.type).toBe('split');
+  });
+  it.each(CHANGES)('goal read-back, "%s": the goal is not started, the read-back asked again', async (text) => {
+    const w = await person();
+    await w.ask('save £300 for a bike by march');
+    const out = await w.asks(text);
+    expect(w.s().goals.some((g) => g.name === 'Bike')).toBe(false);
+    expect(out.at(-1)).toMatch(/Bike: £300 by 1 Mar[\s\S]*1 Yes, start it/);
+    expect(w.s().flow?.type).toBe('goal');
+  });
+  for (const [persona, kind] of YES_KINDS) {
+    it(`yes/no set-up question (${kind}): none of the changed yeses answers it; asked again, last`, async () => {
+      for (const text of CHANGES.filter((x) => !/^yes(?: it was)? £40$/.test(x))) {
+        const { w, q } = await setUpQuestion(persona, kind);
+        const before = counts(w.s());
+        const out = await w.asks(text);
+        expect(w.s().questions.find((x) => x.id === q.id)!.status, `${kind} "${text}"`).toBe('asked');
+        expect(counts(w.s()), `${kind} "${text}"`).toBe(before);
+        expect(out.at(-1), `${kind} "${text}"`).toContain(q.prompt.split('\n')[0]);
+      }
+    });
+  }
+  it('"yes it\'s £12.99 now" to "Has the price gone up?" is still its yes', async () => {
+    const { w, q } = await setUpQuestion('sam', 'amount_changed');
+    const out = await w.asks("yes it's £12.99 now");
+    expect(w.s().questions.find((x) => x.id === q.id)!.status).toBe('answered');
+    expect(out[0]).toMatch(/plan on Netflix at £12\.99/);
+  });
+  it('"yes but £40 on games" is still the games spend', async () => {
+    const w = await person();
+    expect(await w.ask('yes but £40 on games')).toMatch(/^Got it, £40 on games\./);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('XR4-6: a reply word is never a spend\'s label', () => {
+  it.each(['£40 on no', '£40 on no make', '£5 on ok', '£3 on nah', '£7 on yes'])('"%s": nothing logged; asked, as a bare amount is', async (text) => {
+    const w = await person();
+    const before = counts(w.s());
+    const out = await w.ask(text);
+    expect(counts(w.s())).toBe(before);
+    expect(out).toMatch(/Did you mean one of these\?[\s\S]*1 Log £\d+ you spent/);
+    expect(out).not.toMatch(/ on (?:no|ok|nah|yes)\b/);
+  });
+  it.each([['£5 on yes coffee', /^Got it, £5 on coffee\./], ['yes and £5 coffee', /^Got it, £5 on coffee\./], ['£4 on nah a sandwich', /^Got it, £4 on (?:a )?sandwich\./]])('"%s": the thing is the label, never the reply word', async (text, want) => {
+    const w = await person();
+    expect(await w.ask(text)).toMatch(want);
+  });
+  it.each(['no it was £40', 'no make it £40', 'nah it was £40', 'yes but make it £40', 'nope it should be £40'])('nothing open, nothing logged lately, "%s": nothing logged or changed; one line', async (text) => {
+    const w = await person();
+    const before = counts(w.s());
+    const out = await w.asks(text);
+    expect(counts(w.s())).toBe(before);
+    expect(out).toEqual(["I haven't logged anything lately, so there's nothing to change."]);
+  });
+  it.each(['no it was £15', 'nah make it £15', 'no it should be £15'])('after "spent £12 on lunch", "%s" changes the lunch (logged today, the last thing done)', async (text) => {
+    const w = await person();
+    await w.ask('spent £12 on lunch');
+    const before = counts(w.s());
+    expect(await w.ask(text)).toMatch(/^Changed lunch from £12 to £15\./);
+    expect(counts(w.s())).toBe(before);
+  });
+  it('the lunch is not the last thing done: "no it was £15" asks, changes nothing', async () => {
+    const w = await person();
+    await w.ask('spent £12 on lunch');
+    await w.ask('what can i spend today');
+    const out = await w.ask('no it was £15');
+    expect(out).toMatch(/Do you mean the £12 on lunch\?/);
+    expect(w.s().txns.some((t) => t.amount === -1500)).toBe(false);
+  });
+  it.each(['no it was £40', 'no make it £40', 'nah, £40 instead'])('split read-back, "%s": the split lets go, nothing logged, one line on the new amount', async (text) => {
+    const w = await person();
+    await w.ask('split £48 dinner with jay');
+    const before = counts(w.s());
+    const out = await w.asks(text);
+    expect(counts(w.s())).toBe(before);
+    expect(out).toEqual(["OK, I haven't split it. Nothing's saved.", 'If the amount was different, send it again with the right amount.']);
+    expect(w.s().flow).toBeUndefined();
+  });
+  it('goal read-back, "no it was £400": the goal is dropped, nothing started, one line on the new amount', async () => {
+    const w = await person();
+    await w.ask('save £300 for a bike by march');
+    const out = await w.asks('no it was £400');
+    expect(w.s().goals.some((g) => g.name === 'Bike')).toBe(false);
+    expect(out.at(-1)).toBe('If the amount was different, send it again with the right amount.');
+    expect(w.s().flow).toBeUndefined();
+  });
+  for (const [persona, kind] of [...YES_KINDS, ['sam', 'p2p_in'] as [string, string]]) {
+    it(`set-up question (${kind}), "no it was £40": nothing logged, not answered, asked again last`, async () => {
+      const { w, q } = await setUpQuestion(persona, kind);
+      const before = counts(w.s());
+      const out = await w.asks('no it was £40');
+      expect(counts(w.s())).toBe(before);
+      expect(w.s().questions.find((x) => x.id === q.id)!.status).toBe('asked');
+      expect(out.at(-1)).toContain(q.prompt.split('\n')[0]);
+    });
+  }
+});

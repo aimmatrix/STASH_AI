@@ -49,7 +49,7 @@ export function focusSpend(raw: string): string | null {
 const REPLY_ONLY = /^(?:yes|yeah|yea|yep|yup|ya|ok|okay|sure|no|nope|nah)\b[\s,!.]*(?:(?:actually|sorry|lol|thanks|mate|please|wait|hmm+|erm+|um+|oh)\b[\s,!.]*)*$/i;
 
 /** "make it £40", "change that to £40", "£40", "£40 instead": an amount said back changed. */
-const CHANGE_AFTER_BUT = /^(?:(?:can you |could you |please )?(?:make|change|put|set) (?:it|that|this)\b|[£$€₦]?\d[\d,]*(?:\.\d{1,2})?k?(?: instead)?$)/i;
+const CHANGE_AFTER_BUT = /^(?:(?:can you |could you |please )?(?:make|change|put|set) (?:it|that|this)\b|(?:it was|it'?s|its|it is|should be|it should be) [£$€₦]?\d|[£$€₦]?\d[\d,]*(?:\.\d{1,2})?k?(?: instead)?$)/i;
 
 const VERB_AT_START = /^(?:i\s+|we\s+|just\s+|also\s+)*(spent|paid|bought|got|grabbed|had)\b/i;
 
