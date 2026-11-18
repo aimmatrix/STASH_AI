@@ -42,6 +42,11 @@ export function withoutCardRef(d: string): string {
 
 /** Card processors a bank writes before the shop's own name: "PAYPAL *EBAY", "SQ *CAFE BLUE", "SUMUP *JOES BARBERS". */
 const PROCESSOR_PREFIX = /^(PAYPAL|PP|SQ|SQUARE|SUMUP|SUM UP|ZETTLE|IZETTLE|IZ|GOOGLE|STRIPE)\s*\*\s*/i;
+/**
+ * Review fix 8 (XR7 finding 3): PayPal written without its "*", "PAYPAL EBAY", "PP EBAY REFUND", is through PayPal as the star form is,
+ * when a name follows. Never a payment to PayPal itself: "PAYPAL", "PAYPAL PAYMENT", "PAYPAL TRANSFER", "PAYPAL CREDIT", "PAYPAL PAY IN 3".
+ */
+const PAYPAL_SPACE = /^(PAYPAL|PP) (?!(?:PAYMENTS?|TRANSFER|TRANSFERS|PAY|CREDIT|EUROPE|UK|LTD|INSTANT|WITHDRAWAL|BALANCE)\b)(?=[A-Z])/i;
 const VIA: Record<string, string> = { paypal: 'paypal', pp: 'paypal', sq: 'square', square: 'square', sumup: 'sumup', 'sum up': 'sumup',
   zettle: 'zettle', izettle: 'zettle', iz: 'zettle', google: 'google', stripe: 'stripe' };
 /** The processors, as a shop word says them: "paypal" asked alone is every payment made through PayPal (askAnswers.ts shopPayments). */
@@ -68,8 +73,16 @@ const JS_NEXT = new Set(['online', 'smkts', 'smkt', 'supermarket', 'supermarkets
  * Review fix 7 (finding B): how it was paid, beside a refund word or as a card type, is never part of the name: "ARGOS LTD CARD REFUND",
  * "CARD REFUND NEXT DIRECTORY", "REFUND TO CARD", "TESCO STORES 3317 VISA CARD", "VISA DEBIT". Never CREDIT CARD: a credit card is its own
  * business ("SAINSBURYS CREDIT CARD REFUND" stays "SAINSBURYS CARD", not Sainsbury's the shop), so CARD stays a separate-business word.
+ * Review fix 8 (XR7 findings 1, 2, 5, 6; run on text with its spaces collapsed, see ownName):
+ * - a named card product keeps its CARD: CREDIT CARD, STORE CARD, PARTNERSHIP CARD, MASTER CARD, and VISA CARD after a bare name ("JOHN LEWIS PARTNERSHIP CARD REFUND" is
+ *   the card, not John Lewis); "<SHOP> CARD REFUND", "<SHOP> LTD CARD REFUND" is refund wording (the shop), as on e201f0a9;
+ * - CARD after a refund word only at the end or before a number ("REFUND TO CARD", "REFUND CARD 1234"), never a name's own first word
+ *   ("REFUND CARD FACTORY" is Card Factory);
+ * - VISA CARD, DEBIT CARD, VISA DEBIT only at the start, after a store number or after a refund word ("TESCO STORES 3317 VISA CARD",
+ *   "TESCO STORES REFUND VISA DEBIT"); straight after a bare name it stays ("TESCO VISA CARD REFUND" is Tesco Bank's card: CARD stays).
  */
-const CARD_WORDING = new RegExp(String.raw`(?<!\bCREDIT\s)\bCARD\s+(?=${REFUND_WORDS.source})|(?<=${REFUND_WORDS.source})\s+(?:TO\s+)?CARD\b|\b(?:VISA|DEBIT)\s+CARD\b|\bVISA\s+DEBIT\b`, 'gi');
+const RW = REFUND_WORDS.source;
+const CARD_WORDING = new RegExp(String.raw`(?<!\b(?:CREDIT|STORE|PARTNERSHIP|MASTER|VISA|DEBIT) )\bCARD (?=${RW})|(?<=${RW}) (?:TO )?CARD\b(?= ?$| \d)|(?:^|(?<=\d |${RW} ))(?:(?:VISA|DEBIT) CARD|VISA DEBIT)\b`, 'gi');
 /**
  * Review fix 7 (finding D): a payment-method word a bank writes before the name ("CONTACTLESS PAYMENT TESCO STORES", "APPLE PAY ASDA",
  * "GOOGLE PAY", "DEBIT CARD", "VISA", "))) PRET"): never the shop's first word.
@@ -95,6 +108,10 @@ const PETROL_WORDS: Record<string, string> = { pfs: 'petrol', fuel: 'petrol' };
 /** The library's group of petrol-only brands (Shell, BP, Esso, Texaco): their own petrol words and "CONNECT" (BP Connect) are the brand itself. */
 const FORECOURT_KEY = 'PETROL';
 const FORECOURT_WORDS = new Set(['petrol', 'connect']);
+/** Review fix 8 (XR7 finding 7): a word that is a petrol-only brand's own ("BP CONNECT" is BP), so a shop answer never reads it as another business. */
+export function forecourtOwnWord(line: string, word: string): boolean {
+  return FORECOURT_WORDS.has(word) && lookupMerchant(line)?.key === FORECOURT_KEY;
+}
 /** Endings a bank adds after the name: never the name's own word (and never its first word: "CO-OP", "O2" are names). */
 const NAME_TAILS = new Set(['co', 'uk', 'com', 'www', 'ltd', 'plc', 'gb', 'gbr', 'net', 'org', 'limited']);
 
@@ -105,7 +122,10 @@ const NAME_TAILS = new Set(['co', 'uk', 'com', 'www', 'ltd', 'plc', 'gb', 'gbr',
  */
 export const SEPARATE_BUSINESS_WORDS = new Set(['bank', 'loan', 'loans', 'energy', 'mobile', 'prime', 'eats', 'trip', 'one', 'opticians',
   'optician', 'petrol', 'pfs', 'fuel', 'insurance', 'finance', 'credit', 'card', 'mortgage', 'broadband', 'money', 'pet', 'vet',
-  'vets', 'hearingcare', 'funeralcare', 'fresh', 'music', 'tv', 'video', 'connect', 'sim', 'clubcard']);
+  'vets', 'hearingcare', 'funeralcare', 'fresh', 'music', 'tv', 'video', 'connect', 'sim', 'clubcard',
+  // (Review fix 8, findings 1, 7: a card product however it is spaced, "TESCO CREDITCARD", "SAINSBURYS CC", "TESCO MASTERCARD"; BP Pulse,
+  // EV charging, is not BP petrol.)
+  'cc', 'creditcard', 'storecard', 'mastercard', 'pulse']);
 
 export interface OwnName {
   /** The name's own words, lower case, short forms read as the shop ("AMZN MKTP UK*AB12C" -> ["amazon"]; "CO-OP GROUP FOOD" -> ["coop", "group", "food"]). */
@@ -137,7 +157,9 @@ export function nameWords(name: string, alias = true): string[] {
     const w = tok.replace(/[^a-z0-9&]/g, '');
     // (After the name: a store number or reference with a digit, "3317", "R245", and the bank's endings, "UK", "LTD".)
     if (!w || /\d/.test(w) || NAME_TAILS.has(w)) return;
-    out.push(alias ? PETROL_WORDS[w] ?? w : w);
+    // (Review fix 8: a web name after the first word is its first part too, "JUST EAT.CO.UK" -> "just eat", so "JUSTEAT" is the same name.)
+    const v = /^[a-z][a-z0-9&-]*\.(?:co\.uk|com|co|uk|net|org)$/.test(tok) ? tok.split('.')[0].replace(/[^a-z0-9&]/g, '') : w;
+    out.push(alias ? PETROL_WORDS[v] ?? v : v);
   });
   if (out[0] === 'the' && out.length > 1) out.shift();
   if (!alias) return out;
@@ -150,17 +172,20 @@ export function nameWords(name: string, alias = true): string[] {
 export function ownName(t: Pick<Txn, 'description' | 'counterparty'>): OwnName {
   // (Review fix 7, findings A, B, D: card wording beside a refund word first, then the refund words, then the bank's prefix, FROM and a
   // payment-method word before the name.)
-  const d = fromNameStart(withoutCardRef(t.description ?? '').replace(CARD_WORDING, ' ').replace(MONEY_BACK_WORDS, ' ').replace(/\s+/g, ' ').trim()) || (t.description ?? '');
+  // (Review fix 8, finding 1: spaces collapsed before any wording rule, so "CREDIT  CARD" is CREDIT CARD.)
+  const d = fromNameStart(withoutCardRef(t.description ?? '').replace(/\s+/g, ' ').trim().replace(CARD_WORDING, ' ').replace(MONEY_BACK_WORDS, ' ').replace(/\s+/g, ' ').trim()) || (t.description ?? '');
   // (The bank's cleaning drops a last LONDON, normalise.ts TRAILING_NOISE: said in full on a line.)
   const cleaned = merchantName({ description: d, counterparty: t.counterparty });
   const line = cleaned === 'TRANSPORT FOR' ? 'TRANSPORT FOR LONDON' : cleaned;
   if (APPLE_BILL.test(d)) return { words: ['apple.com/bill'], line };
-  const pm = PROCESSOR_PREFIX.exec(d);
+  const pm = PROCESSOR_PREFIX.exec(d) ?? PAYPAL_SPACE.exec(d);
   if (pm) {
     const via = VIA[pm[1].toLowerCase()] as string;
     const behind = d.slice(pm[0].length).trim();
     const w = behind ? nameWords(merchantName({ description: behind })) : t.counterparty ? nameWords(merchantName({ description: t.counterparty })) : [];
-    return w.length > 0 ? { words: w, via, line } : { words: [via], line };
+    if (w.length > 0) return { words: w, via, line };
+    if (!/\*/.test(pm[0])) return { words: nameWords(line), line }; // (no-star form with nothing readable behind it: the name as written)
+    return { words: [via], line };
   }
   return { words: nameWords(line), line };
 }
@@ -184,10 +209,7 @@ export function sameBusiness(a: Pick<Txn, 'description' | 'counterparty'>, b: Pi
   if (x.words.length === 0 || y.words.length === 0) return x.line === y.line;
   let xw = x.words;
   let yw = y.words;
-  // (Review fix 7, finding A: the same processor written without its "*" on one side, "PAYPAL EBAY REFUND" beside "PAYPAL *EBAY", is that
-  // processor, not the shop's first word. Only when the other side went through that very processor.)
-  if (xw[0] !== yw[0] && y.via && VIA[xw[0]] === y.via && xw.length > 1) xw = xw.slice(1);
-  else if (xw[0] !== yw[0] && x.via && VIA[yw[0]] === x.via && yw.length > 1) yw = yw.slice(1);
+  // (Review fix 8, finding 3: a no-star "PAYPAL EBAY" is read as through PayPal by ownName itself, PAYPAL_SPACE.)
   // (Review fix 7: a name written as one word on one side, "NOWTV.COM" beside "NOW TV REFUND", is the same first word.)
   if (xw[0] !== yw[0] && xw.length > 1 && xw[0] + xw[1] === yw[0]) xw = [yw[0], ...xw.slice(2)];
   else if (xw[0] !== yw[0] && yw.length > 1 && yw[0] + yw[1] === xw[0]) yw = [xw[0], ...yw.slice(2)];
