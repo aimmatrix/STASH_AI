@@ -341,7 +341,8 @@ export function isAdviceAsk(raw: string): boolean {
 
 /** True when the text asks about investing, borrowing, tax and the like. Council tax and student loan bills are not advice. */
 export function isAdviceRequest(raw: string): boolean {
-  const t = normaliseText(raw).replace(/\bcouncil tax\b/g, ' ').replace(/\bstudent loan\b/g, ' ');
+  // (Review fix 4, L2: "this tax year" is a period, not a tax question.)
+  const t = normaliseText(raw).replace(/\bcouncil tax\b/g, ' ').replace(/\bstudent loan\b/g, ' ').replace(/\btax years?\b/g, ' ');
   return ADVICE_RE.test(t) || isAdviceAsk(raw);
 }
 

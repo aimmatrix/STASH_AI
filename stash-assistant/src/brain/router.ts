@@ -997,6 +997,8 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // Hardening round 4 (item 1, rig R3-T1 GOAL-9/GOAL-10/HELP-5, R3-T2 SPLIT-10, R3-T3 MEM-2/MEM-3/OWE-4, R3-T5 EDGE-26): ONE rule for every
   // open flow (setupAnswer.ts plainAnswer). A text is that flow's only when it plainly answers what it asked; anything else is handled as
   // itself and the flow waits (a goal is offered again in one line). A bare yes, no or number answers only Stash's most recent question.
+  // Review fix 4 (L5, L6): "no yes" and "no £30" to an open read-back or question (mixedReplyTurn), before the open item is set aside.
+  if (!c.parked && !c.images && (await mixedReplyTurn(c, raw, open, snap))) return;
   if (!c.parked && !c.images) {
     const open1 = openAskOf(state, waiting ?? open);
     // ("yes, and I also spent 5 on coffee": a reply first, then the rest, is the existing step 2 below, never parked.)
@@ -2055,6 +2057,42 @@ export function takesBackYes(raw: string, today: IsoDay): { cancel: boolean; aft
   // ("yes wait yes", "yes actually yes go on": it ends on a yes, so it is a yes.)
   if (after && /^(?:yes|yeah|yep|yup|go on|go ahead|do it|save it|start it)\b/.test(after) && !CLEAR_CANCEL.test(after)) return null;
   return { cancel: CLEAR_CANCEL.test(rest), after };
+}
+
+/**
+ * Review fix 4 (L5, L6). With a read-back or a question of Stash's open: "no yes" (a no, then a yes: no reply at all) is no answer: the
+ * read-back or question is asked again. "no £30" is a no to a yes / no read-back or question, never "£30 on no": the no is applied and the
+ * bare amount is not logged (it is no plain spend: "spent £30 on lunch" is, and is read after the no as before). To a "What is it?"
+ * question it is no answer: asked again.
+ */
+const REPLY_WORD = '(?:yes|yeah|yea|yep|yup|ya|no|nah|nope)';
+async function mixedReplyTurn(c: Ctx, raw: string, pending: Question | undefined, snap: Snapshot): Promise<boolean> {
+  const { state } = c;
+  const own = (k: Question['kind']) => k === 'basket' || k === 'split_paid';
+  const flowYesNo = flowTakesYesNo(state.flow);
+  const qOpen = !state.flow && !!pending && pending.status === 'asked' && !own(pending.kind) ? pending : undefined;
+  if (!flowYesNo && !qOpen) return false;
+  const t = normaliseText(String(raw ?? '')).replace(/[?!.,;:]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const words = t.split(' ');
+  const mixed = new RegExp(`^${REPLY_WORD}(?: ${REPLY_WORD})+$`).test(t) && words.some((w) => /^(?:no|nah|nope)$/.test(w)) && words.some((w) => !/^(?:no|nah|nope)$/.test(w))
+    && /^(?:no|nah|nope)$/.test(words[0]); // ("yes no" is a yes taken back: takeBackTurn's)
+  const noAmount = /^(?:no|nah|nope)[\s,.!-]+£?\d+(?:\.\d{1,2})?$/.test(t);
+  if (!mixed && !noAmount) return false;
+  const reask = async () => {
+    if (flowYesNo && state.flow) {
+      const readBack = lastAskOf(state, state.flow);
+      await say(c, 'question', readBack && !/\/verify\//.test(readBack) ? `${askCopy.YES_OR_NO}\n\n${readBack}` : askCopy.YES_OR_NO);
+    } else if (qOpen) {
+      qOpen.askedAt = nowIso(c);
+      await sayLocked(c, 'question', 'question', copy.question(qOpen, 0, 0));
+    }
+    return true;
+  };
+  if (mixed) return reask();
+  // ("no £30": the no is the reply to a yes / no read-back or question; to a "What is it?" question, no answer: asked again.)
+  if (flowYesNo) { await handleFlow(c, 'no', { intent: { type: 'decline' }, confidence: 1, source: 'rules' }, snap); return true; }
+  if (qOpen && YES_NO_KINDS.has(qOpen.kind)) { await answerOrStray(c, { type: 'decline' }); return true; }
+  return reask();
 }
 
 async function takeBackTurn(c: Ctx, raw: string, pending: Question | undefined, snap: Snapshot): Promise<boolean> {

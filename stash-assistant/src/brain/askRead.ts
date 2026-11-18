@@ -97,7 +97,30 @@ const WEEK_AMOUNT = / weekly (?:budget|amount|allowance|limit) /g;
  * day before" (relative to the period of the last question: askAnswers.ts resolves it).
  */
 export type Period = { key: PeriodKey } | { month: number; year?: number } | { lastDays: number } | { weeksAgo: number } | { daysAgo: number }
-  | { monthsAgo: number } | { year: 'this' | 'last' } | { weekend: 'last' | 'this' } | { before: 'week' | 'month' | 'day' };
+  | { monthsAgo: number } | { year: 'this' | 'last' } | { weekend: 'last' | 'this' } | { before: 'week' | 'month' | 'day' | 'any' }
+  // Review fix 4 (L2, L3): a UK tax year (6 April on), since a day of the year, a quarter, a calendar year by number, one day of the year
+  // by name, the week before such a day, and a period still to come (no spending can be seen in it).
+  | { taxYear: 'this' | 'last' } | { since: DayName } | { quarter: number; year?: number } | { calYear: number } | { day: DayName }
+  | { weekBefore: DayName } | { future: 'week_after_next' };
+
+/** Review fix 4 (L2): days of the year a period can be named by, with their month and day. */
+export const DAY_NAMES = {
+  christmas: { m: 12, d: 25, name: 'Christmas' }, christmas_eve: { m: 12, d: 24, name: 'Christmas Eve' }, boxing_day: { m: 12, d: 26, name: 'Boxing Day' },
+  new_years_eve: { m: 12, d: 31, name: "New Year's Eve" }, new_years_day: { m: 1, d: 1, name: "New Year's Day" }, halloween: { m: 10, d: 31, name: 'Halloween' },
+  valentines: { m: 2, d: 14, name: "Valentine's Day" }, bonfire_night: { m: 11, d: 5, name: 'Bonfire Night' },
+} as const;
+export type DayName = keyof typeof DAY_NAMES;
+/** The words for each day of the year (the regex part), longest first. */
+export const DAY_WORDS: [string, DayName][] = [
+  ['christmas eve', 'christmas_eve'], ['xmas eve', 'christmas_eve'], ['christmas day', 'christmas'], ['xmas day', 'christmas'], ['christmas', 'christmas'], ['xmas', 'christmas'],
+  ['boxing day', 'boxing_day'], ["new year'?s eve", 'new_years_eve'], ["new year'?s day", 'new_years_day'], ['halloween', 'halloween'],
+  ["valentine'?s(?: day)?", 'valentines'], ['bonfire night', 'bonfire_night'], ['guy fawkes(?: night)?', 'bonfire_night'],
+];
+export const DAY_RE = DAY_WORDS.map(([w]) => w).join('|');
+function dayNameOf(w: string): DayName | null {
+  for (const [re, k] of DAY_WORDS) if (new RegExp(`^(?:${re})$`).test(w)) return k;
+  return null;
+}
 
 const COUNT_WORDS: Record<string, number> = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, couple: 2, 'a couple of': 2, 'a few': 3 };
 const COUNT = '(\\d{1,2}|a couple of|a few|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)';
@@ -106,13 +129,26 @@ const countOf = (w: string): number => (/^\d+$/.test(w) ? Number(w) : COUNT_WORD
 /** The period a text names, first found; a month by name as { month: 1..12 }. Null when none. */
 export function periodOf(raw: string): Period | null {
   // (Review fix 2: "the past fortnight" is the last 14 days.)
-  const t = ` ${tidyAsk(raw)} `.replace(/ (?:7|seven) days /g, ' 7 days ').replace(/ (?:30|thirty) days /g, ' 30 days ').replace(/ (?:past|last) fortnight /g, ' last 14 days ');
+  // (Review fix 4, L2: "this fortnight" is the 14 days to today too.)
+  const t = ` ${tidyAsk(raw)} `.replace(/ (?:7|seven) days /g, ' 7 days ').replace(/ (?:30|thirty) days /g, ' 30 days ').replace(/ (?:past|last|this|the) fortnight /g, ' last 14 days ');
   if (/ (?:same days|same time|this point|so far) last month /.test(t)) return { key: 'same_days_last_month' };
   // Review fix 3 (finding 4): "2 weeks ago", "a month ago", "three days ago"; "a fortnight ago" is two weeks.
   { const n = new RegExp(` ${COUNT} (week|day|month)s? ago `).exec(t.replace(/ a fortnight ago /g, ' 2 weeks ago '));
     if (n) { const k = countOf(n[1]); if (k >= 1 && k <= 24) return n[2] === 'week' ? { weeksAgo: k } : n[2] === 'day' ? (k === 1 ? { key: 'yesterday' } : { daysAgo: k }) : { monthsAgo: k }; } }
   { const n = / (?:past|last) (\d{1,2}) days /.exec(t); if (n && n[1] !== '7' && n[1] !== '30' && Number(n[1]) >= 2 && Number(n[1]) <= 90) return { lastDays: Number(n[1]) }; }
   if (/ (?:before|till|until|til|up to) (?:then|payday|pay day|i get paid|i'm paid|my pay|my salary|salary|pay) /.test(t)) return { key: 'before_pay' };
+  // Review fix 4 (L2, L3): a period still to come; the week before a named day; since a named day; a tax year; a quarter; one named day.
+  if (/ (?:the )?week after next /.test(t)) return { future: 'week_after_next' };
+  { const b = new RegExp(` the week (?:before|leading up to|running up to) (${DAY_RE}) `).exec(t); if (b) { const k = dayNameOf(b[1]); if (k) return { weekBefore: k }; } }
+  { const b = new RegExp(` since (${DAY_RE}) `).exec(t); if (b) { const k = dayNameOf(b[1]); if (k) return { since: k }; } }
+  if (/ (?:this|the|current|the current) tax year /.test(t)) return { taxYear: 'this' };
+  if (/ (?:last|previous|the last|the previous) tax year /.test(t)) return { taxYear: 'last' };
+  { const q = / (?:q|quarter )([1-4])(?: (20\d{2}))? /.exec(t) ?? / (?:the )?(first|second|third|fourth) quarter(?: of (20\d{2}))? /.exec(t);
+    if (q) { const n = /^\d$/.test(q[1]) ? Number(q[1]) : ({ first: 1, second: 2, third: 3, fourth: 4 } as Record<string, number>)[q[1]] ?? 0;
+      if (n >= 1) return q[2] ? { quarter: n, year: Number(q[2]) } : { quarter: n }; } }
+  { const b = new RegExp(` (?:on|over|at|for|during|in) (${DAY_RE}) `).exec(t) ?? new RegExp(`^ (${DAY_RE}) $`).exec(t); if (b) { const k = dayNameOf(b[1]); if (k) return { day: k }; } }
+  // (Review fix 4, L4: "and before that?", "and the one before?": one step back from the last period asked, whatever its unit.)
+  if (/^ (?:and |what about |how about )?(?:before that|the one before(?: that)?|the (?:one|time) before) $/.test(t)) return { before: 'any' };
   // (Review fix 4, H4: "the day before yesterday", "the week / month before last" are fixed days, read BEFORE "the day before" (relative to
   // the last question), which would otherwise take them: "today" then "the day before yesterday" was answered as yesterday.)
   if (/ the day before yesterday | the day before yday /.test(t)) return { daysAgo: 2 };
@@ -141,6 +177,9 @@ export function periodOf(raw: string): Period | null {
     const m = new RegExp(` (?:in |for |during )?${MONTHS[i]}(?: (20\\d{2}))? `).exec(t);
     if (m && !(MONTHS[i] === 'may' && !/ (?:in|for|during) may /.test(t))) return m[1] ? { month: i + 1, year: Number(m[1]) } : { month: i + 1 };
   }
+  // (Review fix 4, L2: a year by number, "in 2025". Decided: only "the week after next" is read as a period still to come; "next week",
+  // "tomorrow" keep their old readings, the room to spend and the afford answers, which already speak of them.)
+  { const y = / (?:in|for|during|of|over) (20\d{2}) | (20\d{2}) $/.exec(t); if (y) return { calYear: Number(y[1] ?? y[2]) }; }
   return null;
 }
 

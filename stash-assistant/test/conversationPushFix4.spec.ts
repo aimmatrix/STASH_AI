@@ -497,3 +497,111 @@ describe('10 (L1). the review\'s spent and left add up to the week\'s amount', (
     expect(await review(16200, 17200)).toMatch(/\*£172 of £162\*\. £10 over/);
   });
 });
+
+describe('10 (L2, L3). periods the week\'s status was given for: answered by code, or the honest line; never this week\'s status', () => {
+  // (Today is Tue 10 Nov 2026; the week runs from Mon 9 Nov.)
+  const WEEK_STATUS = /of £\d+ spent\* this week|spent\* this week/;
+  const ANSWERED: [string, RegExp][] = [
+    ['how much did i spend this fortnight', /spent in the last 14 days/],
+    ['how much did i spend this tax year', /spent this tax year so far \(from 6 Apr 2026\)/],
+    ['how much did i spend last tax year', /spent last tax year \(6 Apr 2025 to 5 Apr 2026\)/],
+    ['how much have i spent since christmas', /spent since Christmas \(25 Dec 2025\)/],
+    ['how much did i spend in q3', /spent in Q3 \(Jul to Sep\)/],
+    ['how much did i spend in q4', /spent in Q4 \(Oct to Dec\) so far/],
+    ['how much did i spend over halloween', /spent on Halloween \(Sat 31 Oct\)/],
+    ['how much did i spend in 2025', /spent in 2025/],
+    ['how much did i spend the week before christmas', /spent the week before Christmas \(18 Dec to 24 Dec 2025\)/],
+    ['what bills are due the week after next', /the week after next \(23 Nov to 29 Nov\)/],
+    ['where did my money go in q3', /Where your money went in Q3/],
+    ['how much did i spend on food this fortnight', /on food in the last 14 days/],
+  ];
+  for (const [q, want] of ANSWERED) {
+    it(`"${q}"`, async () => {
+      const w = await reviewed();
+      const out = await w.ask(q);
+      expect(out, q).toMatch(want);
+      expect(out, q).not.toMatch(WEEK_STATUS);
+    });
+  }
+  it('the week after next (spending): Stash can\'t see future spending, and offers the bills due then', async () => {
+    const w = await reviewed();
+    const out = await w.ask('how much will i spend the week after next');
+    expect(out).toMatch(/^I can't see spending that hasn't happened yet/);
+    expect(out).toMatch(/ask "what bills are due the week after next"/);
+    expect(out).not.toMatch(WEEK_STATUS);
+  });
+  it('L3: "the week before christmas" after another question is that week, never one worked out from the last question', async () => {
+    const w = await reviewed();
+    await w.ask('how much did i spend last week');
+    const out = await w.ask('how much did i spend the week before christmas');
+    expect(out).toMatch(/18 Dec to 24 Dec 2025/);
+    expect(out).not.toMatch(/weeks ago|last week/);
+  });
+  it('"this tax year" is a period, never a tax-advice refusal; tax advice is still refused', async () => {
+    const w = await reviewed();
+    expect(await w.ask('how much did i spend this tax year')).not.toMatch(/can't advise/);
+    expect(await w.ask('should i pay less tax this tax year')).toMatch(/can't advise/);
+  });
+});
+
+describe('10 (L4). "and before that?" steps back; a shop answer can be followed by a period', () => {
+  it('"and before that?" / "and the one before?" after a week, a month and a day', async () => {
+    const w = await reviewed();
+    await w.ask('how much did i spend last week');
+    expect(await w.ask('and before that?')).toMatch(/the week of 26 Oct \(2 weeks ago\)/);
+    expect(await w.ask('and the one before?')).toMatch(/the week of 19 Oct \(3 weeks ago\)/);
+    await w.ask('how much did i spend last month');
+    expect(await w.ask('and before that?')).toMatch(/in September/);
+    await w.ask('how much did i spend yesterday');
+    expect(await w.ask('and the one before?')).toMatch(/Sun 8 Nov/);
+  });
+  it('a shop answer then "and the month before?" / "and last week?": the same shop for that period', async () => {
+    const w = await reviewed();
+    await w.ask('how much did i spend on uber this month');
+    expect(await w.ask('and the month before?')).toMatch(/at Uber last month \(October\)/);
+    await w.ask('how much did i spend at tesco this week');
+    expect(await w.ask('and last week?')).toMatch(/at Tesco last week/);
+  });
+});
+
+describe('10 (L5, L6). "no yes" asks again; "no £30" is a no, never "£30 on no"', () => {
+  it('"no yes" to a "What is it?" question and to a goal read-back: asked again, nothing applied', async () => {
+    const { w, q } = await setUpQuestion('sam', 'p2p_in');
+    const out = await w.asks('no yes');
+    expect(w.s().questions.find((x) => x.id === q.id)!.status).toBe('asked');
+    expect(out.at(-1)).toContain(q.prompt.split('\n')[0]);
+    const g = await person();
+    await g.ask('save £300 for a bike by march');
+    const out2 = await g.asks('no yes');
+    expect(out2.at(-1)).toMatch(/1 Yes, start it/);
+    expect(g.s().goals.some((x) => x.name === 'Bike')).toBe(false);
+    expect(g.s().flow?.type).toBe('goal');
+  });
+  it('"no £30" after a split read-back, a goal read-back and a yes/no question: declined, nothing logged', async () => {
+    for (const setup of ['split £48 dinner with jay', 'save £300 for a bike by march']) {
+      const w = await person();
+      await w.ask(setup);
+      const n = w.s().txns.length;
+      const out = await w.ask('no £30');
+      expect(out, setup).not.toMatch(/£30 on no|Got it, £30/);
+      expect(w.s().txns.length, setup).toBe(n);
+      expect(w.s().flow, setup).toBeUndefined();
+    }
+    const { w } = await setUpQuestion('alex', 'large_one_off');
+    const n = w.s().txns.length;
+    expect(await w.ask('no £30')).not.toMatch(/£30 on no/);
+    expect(w.s().txns.length).toBe(n);
+  });
+  it('"no £30" to a "What is it?" question: no answer, asked again, nothing logged', async () => {
+    const { w, q } = await setUpQuestion('sam', 'p2p_in');
+    const n = w.s().txns.length;
+    const out = await w.asks('no £30');
+    expect(w.s().txns.length).toBe(n);
+    expect(out.at(-1)).toContain(q.prompt.split('\n')[0]);
+  });
+  it('"no spent £30 on lunch" is still the no, then the spend', async () => {
+    const w = await person();
+    await w.ask('split £48 dinner with jay');
+    expect(await w.ask('no spent £30 on lunch')).toMatch(/haven't split it[\s\S]*£30 on lunch/);
+  });
+});

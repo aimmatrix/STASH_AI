@@ -72,6 +72,11 @@ export function moneyIn(amount: string, period: string): string { return `${bold
  * Review fix 2 (finding 8): a question no code answer covers. Never this week's status in its place: what Stash can't do, then one or
  * two things it can that are near it.
  */
+// Review fix 4 (L2): spending in a period still to come.
+export function futureSpend(words: string, billsAsk: string | null): string {
+  return `I can't see spending that hasn't happened yet, so I can't say what you'll spend ${words}.${billsAsk ? ` I can tell you what bills are due then: ask "${billsAsk}".` : ''}`;
+}
+
 export function cantWorkOut(near: { what: string; ask: string }[], withModel: boolean): string {
   const lead = withModel ? "I can't work that one out right now." : "I can't work that one out without my assistant model right now.";
   const can = near.length === 2 ? `${near[0].what} or ${near[1].what}` : near[0]?.what;

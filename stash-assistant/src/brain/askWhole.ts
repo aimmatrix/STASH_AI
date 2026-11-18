@@ -7,7 +7,7 @@
 import type { Goal, UserState } from '../types';
 import { normaliseText } from './rules';
 import { CATEGORY_WORDS } from './planTurn';
-import { fixTypos, openGoals } from './askRead';
+import { DAY_RE, fixTypos, openGoals } from './askRead';
 
 const GREETING = /^(?:(?:hey|hi|hiya|hello|yo|oi|morning|evening|afternoon)(?: there| stash)?\s+)+/;
 // ("so far", "before then", "is that ok" keep their word: only the filler use is dropped.)
@@ -44,7 +44,12 @@ const MONTH = '(?:january|february|march|april|may|june|july|august|september|oc
 /** One period, as askRead.ts periodOf reads it (the shapes and periodOf agree on every period a shape lets through). */
 const AGO = '(?:\\d{1,2}|a couple of|a few|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve) (?:weeks?|days?|months?) ago|a fortnight ago';
 // (Review fix 3, finding 4: this / last year, a weekend, "N weeks ago", "the week before", a month with its year.)
-export const PERIOD = `(?:(?:so far )?(?:today|tonight|yesterday|yday|this week|last week|this month|last month)(?: so far)?|(?:in |over |during |for )?the (?:past|last) (?:week|month)|(?:in |over |for |during )?(?:the )?(?:last|past) (?:\\d{1,2}|seven|thirty) days|(?:in |over |for |during )?(?:the )?(?:last|past) fortnight|(?:in |for |during )?${MONTH}(?: 20\\d{2})?|(?:in )?the same days last month|(?:in |over |during |for )?(?:this|last|the) year(?: so far)?|so far this year|(?:in |over |during |for |on |at )?(?:the )?(?:last |previous |this )?weekend|(?:in |over |during |for )?(?:the )?(?:week|month|day) before(?: that| last| yesterday)?|(?:in |over |during |for |on )?(?:${AGO}))`;
+export const PERIOD = `(?:(?:so far )?(?:today|tonight|yesterday|yday|this week|last week|this month|last month)(?: so far)?|(?:in |over |during |for )?the (?:past|last) (?:week|month)|(?:in |over |for |during )?(?:the )?(?:last|past) (?:\\d{1,2}|seven|thirty) days|(?:in |over |for |during )?(?:the )?(?:last|past) fortnight|(?:in |for |during )?${MONTH}(?: 20\\d{2})?|(?:in )?the same days last month|(?:in |over |during |for )?(?:this|last|the) year(?: so far)?|so far this year|(?:in |over |during |for |on |at )?(?:the )?(?:last |previous |this )?weekend|(?:in |over |during |for )?(?:the )?(?:week|month|day) before(?: that| last| yesterday)?|(?:in |over |during |for |on )?(?:${AGO})`
+  // (Review fix 4, L2-L4: this fortnight, a tax year, since / on / the week before a named day, a quarter, a year by number, before that.)
+  + `|(?:in |over |during |for )?(?:this|the) fortnight|(?:in |over |during |for )?(?:this|the|the current|current|last|the last|previous|the previous) tax year(?: so far)?`
+  + `|since (?:${DAY_RE})|(?:on |over |at |for |during |in )?(?:${DAY_RE})|(?:in |over |during |for )?the week (?:before|leading up to|running up to) (?:${DAY_RE})`
+  + `|(?:in |for |during |over )?(?:q[1-4]|quarter [1-4]|the (?:first|second|third|fourth) quarter)(?: (?:of )?20\\d{2})?|(?:in |for |during |over )?20\\d{2}`
+  + `|before that|the one before(?: that)?|the (?:one|time) before)`;
 
 // (Review fix 3, finding 3: a shop or brand, "uber", is never a kind of spending: shopReply answers it from its own payments.)
 const KIND_WORDS = [...CATEGORY_WORDS.map(([w]) => w).filter((w) => !['other', 'fun', 'meals', 'subs', 'everything else', 'other stuff', 'other spending'].includes(w)),
