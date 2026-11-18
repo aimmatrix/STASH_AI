@@ -1016,7 +1016,8 @@ function forgetAllReply(c: Ctx, raw: string): string | null {
   // (the ask already kept once) closes it, and a later "yes" answers nothing.
   if (held && lastIsAsk && !c.images && t !== 'yes' && readOnlyAsk(raw)) { ask.keptMark = turnMark(state); return null; }
   const live = recent(ask.at, c.now) && !c.images && (lastIsAsk || held);
-  if (live && t === 'yes') {
+  // (Merge M2, XR4-8: "yes?" is a question, not the yes: nothing is forgotten; the near-yes line below says how.)
+  if (live && t === 'yes' && !/\?/.test(raw)) {
     closeForgetAll(state, 'answered');
     return forgetEverythingNow(state, c.now);
   }
@@ -2511,18 +2512,21 @@ async function mixedReplyTurn(c: Ctx, raw: string, pending: Question | undefined
     await answerOrStray(c, { type: 'decline' });
     return true;
   }
-  if (!mixed && !noAmount) return false;
+  // Merge M2 (XR4-8): "yes?", "ok?": a yes with a question mark is a question, not consent. Nothing is applied; the read-back or question
+  // is asked again, once, with its one line. (Send money's read-back reads its own, before this: the one plain-YES ask.)
+  const queried = /\?/.test(String(raw ?? '')) && /^(?:yes|yeah|yea|yep|yup|ya|yh|yeh|aye|ok|okay|sure)(?: (?:please|pls|then|mate))?$/.test(t);
+  if (!mixed && !noAmount && !queried) return false;
   const reask = async () => {
     if (flowYesNo && state.flow) {
       const readBack = lastAskOf(state, state.flow);
       await say(c, 'question', readBack && !/\/verify\//.test(readBack) ? `${askCopy.YES_OR_NO}\n\n${readBack}` : askCopy.YES_OR_NO);
     } else if (qOpen) {
       qOpen.askedAt = nowIso(c);
-      await sayLocked(c, 'question', 'question', copy.question(qOpen, 0, 0));
+      await sayLocked(c, 'question', 'question', queried && YES_NO_KINDS.has(qOpen.kind) ? `${askCopy.YES_OR_NO}\n\n${copy.question(qOpen, 0, 0)}` : copy.question(qOpen, 0, 0));
     }
     return true;
   };
-  if (mixed) return reask();
+  if (mixed || queried) return reask();
   // ("no £30": the no is the reply to a yes / no read-back or question; to a "What is it?" question, no answer: asked again.)
   if (flowYesNo) { await flowReply(c, 'no', snap); return true; }
   if (qOpen && YES_NO_KINDS.has(qOpen.kind)) { await answerOrStray(c, { type: 'decline' }); return true; }

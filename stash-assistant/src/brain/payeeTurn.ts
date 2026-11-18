@@ -43,6 +43,7 @@ import { currentCurrency } from '../money';
 import type { Say } from './linking';
 import { knownPayHost, payLinkAllowed, payLinkRail, payLinkRailsFor, payLinkToSave, railDisplayName, sortCodeProblem, validateBankFields } from '../split/rails';
 import * as copy from '../copy/payee';
+import { YES_OR_NO } from '../copy/ask';
 import { settleAsk, recordAsk, shouldAsk } from './knowledge';
 import { normaliseText } from './rules';
 import { holdPayeeChange } from '../lock/payeeChange';
@@ -668,7 +669,9 @@ function onlyPayLink(raw: string, currency: CurrencyCode): Extract<TypedPayee, {
 async function flowTurn(state: UserState, flow: PayeeFlow, raw: string, t: string, c: PayeeTurnCtx, currency: CurrencyCode): Promise<boolean> {
   const country = countryOf(state);
   const nowIso = c.now.toISOString();
-  const yes = YES.test(t);
+  // Merge M2 (XR4-8): "yes?" is a question, not consent: never saves; at the read-back it is asked again once.
+  const queried = /\?/.test(raw) && YES.test(t);
+  const yes = YES.test(t) && !queried;
   const no = NO.test(t);
   const notNow = NOT_NOW.test(t);
   // FAIL-SAFE (money out, rework 1): a spend, an order, a date or a money amount is read here only when its digits make complete
@@ -705,6 +708,7 @@ async function flowTurn(state: UserState, flow: PayeeFlow, raw: string, t: strin
       if (notNow) return close(state, c, copy.LEFT_FOR_NOW, 'declined');
       break;
     case 'confirm':
+      if (queried && flow.draft) { flow.at = nowIso; await sayReadBack(state, flow.draft, c, `${YES_OR_NO}\n\n`); return true; }
       if (yes && flow.draft && (flow.draft.kind === 'link' || flow.draft.accountName)) return save(state, { ...flow.draft, confirmedAt: nowIso }, c);
       if (no) {
         flow.awaiting = 'choice';

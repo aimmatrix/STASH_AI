@@ -642,7 +642,9 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
       // Only a bare yes sends. Hardening B5 (UX-7): a near-yes ("ok", "sure") the first time keeps the read-back and asks for a plain YES;
       // any later answer that is not YES ends it with a line that says nothing was sent. Anything else (no, cancel, "yes but £10", another
       // question) cancels with one line, as before.
-      if (!YES.test(t)) {
+      // Merge M2 (XR4-8): a yes with a question mark, "yes?", is a question, not consent: the one plain-YES ask, never a send.
+      const queried = /\?/.test(raw) && YES.test(t);
+      if (!YES.test(t) || queried) {
         // Live test (17 Nov): "what did I spend today" at the read-back got only "OK, nothing sent." and the question was lost. A new
         // message (not an answer to the read-back) still ends it, nothing sent, and is then read as usual, so it is answered too.
         if (freshMessage(state, raw, t, c.now)) {
@@ -650,7 +652,7 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
           return false;
         }
         if ((flow.attempts ?? 0) > 0) return cancel(state, c, copy.cancelledReadAsNo(pounds(draft.amountMinor), draft.name));
-        if (NEAR_YES.test(t) || sharedYes(t, draft.name)) return askPlainYes(state, flow, draft, c);
+        if (queried || NEAR_YES.test(t) || sharedYes(t, draft.name)) return askPlainYes(state, flow, draft, c);
         return cancel(state, c);
       }
       state.flow = undefined; // before anything at Plaid: a second YES can never set up a second payment
