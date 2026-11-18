@@ -20,7 +20,7 @@
 // to its total, money back included (openChat.ts spendingBetween). Coverage is said per linked bank. With no bank there is no money in.
 import type { Category, Goal, IsoDay, Snapshot, Txn, UserState } from '../types';
 import { isPersonToPerson, merchantName, normaliseKey } from '../engine/normalise';
-import { nameWords, ownName, PROCESSOR_NAMES, SEPARATE_BUSINESS_WORDS } from '../engine/refunds';
+import { forecourtOwnWord, nameWords, ownName, PROCESSOR_NAMES, SEPARATE_BUSINESS_WORDS } from '../engine/refunds';
 import { obligationTxnIds } from '../engine/analyse';
 import { occurrencesBetween } from '../engine/week';
 import { addDays, formatDayMonth, formatDayShort } from '../clock';
@@ -879,25 +879,30 @@ export function payInMonthReply(raw: string, state: UserState, snap: Snapshot): 
 // (Review fix 5: up to three words, "marks and spencer", "transport for london".)
 const SHOP = "([a-z0-9][a-z0-9&'.+-]*?(?: [a-z0-9&][a-z0-9&'.+-]*){0,2}?)";
 const SHOP_SHAPES = [
-  // (Review fix 7, finding E: "through", "how much did i spend through paypal": what went through a processor.)
-  `(?:and |what about |how about )?how much ${SPENT}(?: in total| altogether)?(?: {P})? (?:on|at|in|with|through) (?:my |the )?${SHOP}(?: {P})?`,
-  `(?:and |what about |how about )?what (?:did|have) i (?:spend|spent|blow|blew|blown)(?: {P})? (?:on|at|in|through) (?:my |the )?${SHOP}(?: {P})?`,
+  // (Review fix 7, finding E: "through", "how much did i spend through paypal": what went through a processor. Review fix 8, XR7 finding
+  // 4: "via paypal", "using paypal" too.)
+  `(?:and |what about |how about )?how much ${SPENT}(?: in total| altogether)?(?: {P})? (?:on|at|in|with|through|via|using) (?:my |the )?${SHOP}(?: {P})?`,
+  `(?:and |what about |how about )?what (?:did|have) i (?:spend|spent|blow|blew|blown)(?: {P})? (?:on|at|in|through|via|using) (?:my |the )?${SHOP}(?: {P})?`,
   `(?:and |what about |how about )?how much (?:money )?(?:went|has gone|have i given|did i give|have i paid|did i pay) (?:to|on) ${SHOP}(?: {P})?`,
   `(?:and |what about |how about )?how much (?:at|on) ${SHOP}(?: {P})?`,
   // (Review fix 3, sweep: "what did amazon cost me in october", "how much has netflix cost me this year".)
   `(?:and |what about |how about )?(?:what|how much) (?:did|has|have) ${SHOP} cost(?: me)?(?: {P})?`,
 ].map((x) => new RegExp(`^${x.replace(/\{P\}/g, PERIOD_RE)}$`));
 const NOT_A_SHOP = /^(?:it|that|this|them|stuff|things|everything|food|me|my|the|a|an|average|total|me in|money|spending)$/;
+/** Review fix 8: ways of paying, never a shop after "via" / "using" ("how much did i spend using cash"). A card processor (PayPal) is a shop word. */
+const PAY_METHOD_WORDS = /^(?:cash|card|cards|(?:credit|debit|bank|contactless|visa) cards?|visa|mastercard|apple ?pay|google ?pay|contactless|(?:bank )?transfers?|direct debits?|standing orders?|cheques?|my phone|phone|my watch|watch)$/;
 const words = (s: string) => s.toLowerCase().split(/[^a-z0-9&]+/).filter(Boolean);
 
 /**
  * Review fix 4 (H2): a name ending that makes it a different business from the shop the word names: "TESCO BANK LOAN" is not Tesco the
  * shop, "BOOTS OPTICIANS" is not Boots the chemist, "TESCO MOBILE" is a phone bill. Said by the person ("how much at boots opticians"),
  * it is that business. Decided: PHARMACY is the shop's own (Boots Pharmacy is Boots), so it is not on the list. Review fix 5 (finding 7):
- * PRIME too ("amazon" is the shop, Amazon Prime a subscription, its own line when asked "amazon prime").
+ * PRIME too ("amazon" is the shop, Amazon Prime a subscription, its own line when asked "amazon prime"). Review fix 8 (XR7 finding 7):
+ * PULSE too (BP Pulse, EV charging, is not BP petrol: "bp pulse" asked by name); CONNECT is never another business at a petrol-only brand
+ * ("BP CONNECT" is BP: engine/refunds.ts forecourtOwnWord), as refund matching reads it since review fix 7 (C).
  */
 const OTHER_BUSINESS = new Set(['bank', 'loan', 'loans', 'opticians', 'optician', 'insurance', 'mobile', 'energy', 'finance', 'credit', 'card',
-  'mortgage', 'broadband', 'hearingcare', 'money', 'pet', 'vet', 'vets', 'connect', 'sim', 'clubcard', 'prime', 'funeralcare']);
+  'mortgage', 'broadband', 'hearingcare', 'money', 'pet', 'vet', 'vets', 'connect', 'sim', 'clubcard', 'prime', 'funeralcare', 'pulse']);
 
 /**
  * The payments a shop word names: the merchant's own name (engine/refunds.ts ownName: short forms read as the shop, "AMZN MKTP" is Amazon;
@@ -917,10 +922,11 @@ function shopPayments(shop: string, all: readonly Txn[], billIds: ReadonlySet<st
     const o = ownName(t);
     if (via && o.via === via) return true;
     const n = o.words;
+    const other = (x: string) => OTHER_BUSINESS.has(x) && !forecourtOwnWord(o.line, x);
     const starts = n.length >= w.length && w.every((x, i) => n[i] === x);
     // (Said by the person, "tesco bank", the other business is the one asked for: all of its payments.)
-    if (starts) return n.length === w.length || w.some((x) => OTHER_BUSINESS.has(x)) || !OTHER_BUSINESS.has(n[w.length]);
-    return n[0] === joined && (n.length === 1 || !OTHER_BUSINESS.has(n[1]));
+    if (starts) return n.length === w.length || w.some((x) => OTHER_BUSINESS.has(x)) || !other(n[w.length]);
+    return n[0] === joined && (n.length === 1 || !other(n[1]));
   });
   // (A subscription is a regular payment too: "amazon" is the shop, never Amazon Prime, unless Prime is all the word names.)
   const bill = (t: Txn) => billIds.has(t.id) || t.category === 'Bills' || t.category === 'Housing' || t.category === 'Subscriptions';
@@ -961,6 +967,9 @@ function shopWordAsked(raw: string, state: UserState): string | null {
   const m = SHOP_SHAPES.map((re) => re.exec(t)).find(Boolean);
   if (!m) return null;
   const shop = m[1];
+  // (Review fix 8: after "via" / "using", a way of paying, "using cash", "via my card", "using apple pay", is no shop: not answered here, as
+  // before "via" / "using" were shop words.)
+  if (new RegExp(`\\b(?:via|using) (?:my |the |a )?${shop.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(t) && PAY_METHOD_WORDS.test(shop)) return null;
   if (NOT_A_SHOP.test(shop) || periodOf(shop) || new RegExp(`^(?:${PERIOD_RE})$`).test(shop)) return null;
   // (Review fix 5: a kind's word is a kind ("petrol", "transport"), unless the whole name is a shop of theirs: "tesco petrol", "boots
   // pharmacy", "tfl", "transport for london" name payments, so they are those shops.)
