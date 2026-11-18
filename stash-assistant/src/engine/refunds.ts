@@ -24,11 +24,6 @@ function merchantKey(t: Txn): string {
 }
 
 /**
- * Review fix 4 (M1, H2): the merchant's own name, as words: the bank's name for it (merchantName) without refund words, card references
- * (any word with a digit) or web endings ("AMAZON.CO.UK*2H7" -> "amazon"; "ZARA UK REFUND" -> "zara"; "TESCO STORES 3317" ->
- * "tesco stores"). Never the merchant library's grouping (normaliseKey gives H&M and ZARA one key, CLOTHES).
- */
-/**
  * The description without a card reference after a "*": "AMAZON.CO.UK*BMQ4T" -> "AMAZON.CO.UK" (a web name, or a reference with a digit),
  * but "UBER *EATS" stays: there the word after the "*" is the merchant's own (Uber Eats is not Uber Trip).
  */
@@ -39,14 +34,114 @@ export function withoutCardRef(d: string): string {
   const tail = d.slice(i + 1).trim();
   return /\./.test(head) || /\d/.test(tail.split(/\s+/)[0] ?? '') ? head : d;
 }
-const NAME_TAILS = new Set(['co', 'uk', 'com', 'www', 'ltd', 'plc', 'gb', 'net', 'org']);
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Review fix 5 (findings 1, 2, 7): a merchant's own name, as words, the one reading behind refund matching and shop questions.
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+/** Card processors a bank writes before the shop's own name: "PAYPAL *EBAY", "SQ *CAFE BLUE", "SUMUP *JOES BARBERS". */
+const PROCESSOR_PREFIX = /^(PAYPAL|PP|SQ|SQUARE|SUMUP|SUM UP|ZETTLE|IZETTLE|IZ|GOOGLE|STRIPE)\s*\*\s*/i;
+const VIA: Record<string, string> = { paypal: 'paypal', pp: 'paypal', sq: 'square', square: 'square', sumup: 'sumup', 'sum up': 'sumup',
+  zettle: 'zettle', izettle: 'zettle', iz: 'zettle', google: 'google', stripe: 'stripe' };
+/** Apple's billing name (App Store, Apple Music, iCloud): a subscription, never the Apple Store. */
+const APPLE_BILL = /^(?:APPLE|ITUNES)\.COM\/BILL\b/i;
+/**
+ * The known short forms of a few shops, read as the shop (finding 7). Kept small on purpose: when unsure, a name is its own shop.
+ * Leading words of the whole name first, then the first word alone.
+ */
+const LEADING_ALIASES: [RegExp, string][] = [
+  [/^marks\s*(?:&|and)\s*spencers?\b/, 'm&s'],
+  [/^transport for london\b/, 'tfl'],
+  [/^amzn\s+mktp\b/, 'amazon'],
+  [/^sainsbury'?s?\b/, 'sainsburys'],
+  [/^mc ?donald'?s?\b/, 'mcdonalds'],
+  [/^co[\s-]op\b/, 'coop'],
+];
+const FIRST_ALIASES: Record<string, string> = { amzn: 'amazon', amz: 'amazon', mcd: 'mcdonalds', mcdonalds: 'mcdonalds', sainsbury: 'sainsburys',
+  sainsburys: 'sainsburys', marksandspencer: 'm&s', '02': 'o2', '3': 'three', h3g: 'three' };
+/** "JS" is Sainsbury's only alone or before a Sainsbury's word ("JS ONLINE"), never "JS AUTOS". */
+const JS_NEXT = new Set(['online', 'smkts', 'smkt', 'supermarket', 'supermarkets', 'grocery', 'groceries', 'local']);
+/** Endings a bank adds after the name: never the name's own word (and never its first word: "CO-OP", "O2" are names). */
+const NAME_TAILS = new Set(['co', 'uk', 'com', 'www', 'ltd', 'plc', 'gb', 'gbr', 'net', 'org', 'limited']);
+
+/**
+ * Words after a shop's name that make it a different business from the shop (finding 1): "SHELL ENERGY" is not Shell petrol, "TESCO BANK"
+ * is not Tesco, "UBER EATS" is not an Uber trip, "AMAZON PRIME" is a subscription. For refund matching only: a refund and a purchase are
+ * the same business only when both have the same of these words (or neither has any).
+ */
+export const SEPARATE_BUSINESS_WORDS = new Set(['bank', 'loan', 'loans', 'energy', 'mobile', 'prime', 'eats', 'trip', 'one', 'opticians',
+  'optician', 'petrol', 'pfs', 'fuel', 'insurance', 'finance', 'credit', 'card', 'mortgage', 'broadband', 'money', 'pet', 'vet',
+  'vets', 'hearingcare', 'funeralcare', 'fresh', 'music', 'tv', 'video', 'connect', 'sim', 'clubcard']);
+
+export interface OwnName {
+  /** The name's own words, lower case, short forms read as the shop ("AMZN MKTP UK*AB12C" -> ["amazon"]; "CO-OP GROUP FOOD" -> ["coop", "group", "food"]). */
+  words: string[];
+  /** The card processor the payment went through ("paypal" for "PAYPAL *EBAY"), when the bank wrote one before the shop's name. */
+  via?: string;
+  /** The bank's own name for it, without card references or refund words ("AMAZON.CO.UK", "PAYPAL EBAY", "UBER TRIP JACV"): one line each. */
+  line: string;
+}
+
+/** A name, or a shop word someone typed, as words: what ownName gives for a merchant. */
+export function nameWords(name: string): string[] {
+  let s = name.toLowerCase().replace(/[’`]/g, "'").trim();
+  for (const [re, to] of LEADING_ALIASES) s = s.replace(re, to);
+  s = s.replace(/\s*&\s*/g, '&');
+  const raw = s.split(/[\s*]+/).filter(Boolean);
+  const out: string[] = [];
+  raw.forEach((tok) => {
+    if (out.length === 0) {
+      // (The first word is always the name's own, digits and all: "O2", "7-ELEVEN", "CO-OP"; a web name is its first part, "AMAZON.CO.UK".)
+      const w = (/^[a-z][a-z0-9&-]*\./.test(tok) && !/\/bill$/.test(tok) ? tok.split('.')[0] : tok).replace(/[^a-z0-9&]/g, '');
+      if (w) out.push(w);
+      return;
+    }
+    const w = tok.replace(/[^a-z0-9&]/g, '');
+    // (After the name: a store number or reference with a digit, "3317", "R245", and the bank's endings, "UK", "LTD".)
+    if (!w || /\d/.test(w) || NAME_TAILS.has(w)) return;
+    out.push(w);
+  });
+  if (out[0] === 'the' && out.length > 1) out.shift();
+  const a = out[0] === 'js' ? (out.length === 1 || JS_NEXT.has(out[1]) ? 'sainsburys' : undefined) : FIRST_ALIASES[out[0] ?? ''];
+  if (a) out[0] = a;
+  return out;
+}
+
+/** The merchant's own name (see OwnName). */
+export function ownName(t: Pick<Txn, 'description' | 'counterparty'>): OwnName {
+  const d = withoutCardRef(t.description ?? '').replace(MONEY_BACK_WORDS, ' ').replace(/\s+/g, ' ').trim() || (t.description ?? '');
+  const line = merchantName({ description: d, counterparty: t.counterparty });
+  if (APPLE_BILL.test(d)) return { words: ['apple.com/bill'], line };
+  const pm = PROCESSOR_PREFIX.exec(d);
+  if (pm) {
+    const via = VIA[pm[1].toLowerCase()] as string;
+    const behind = d.slice(pm[0].length).trim();
+    const w = behind ? nameWords(merchantName({ description: behind })) : t.counterparty ? nameWords(merchantName({ description: t.counterparty })) : [];
+    return w.length > 0 ? { words: w, via, line } : { words: [via], line };
+  }
+  return { words: nameWords(line), line };
+}
+
+/** Back-compatible readers (review fix 4): the own name's words, and those words as one key. */
 export function merchantNameWords(t: Pick<Txn, 'description' | 'counterparty'>): string[] {
-  // (What follows a "*" is the card reference, "AMAZON.CO.UK*BMQ4T": one merchant whatever the reference; sweep, review fix 4.)
-  const name = merchantName({ description: withoutCardRef(t.description).replace(MONEY_BACK_WORDS, ' ').replace(/\s+/g, ' ').trim() || t.description, counterparty: t.counterparty });
-  return name.toLowerCase().split(/[^a-z0-9&]+/).filter((w) => w && !/\d/.test(w) && !NAME_TAILS.has(w));
+  return ownName(t).words;
 }
 export function merchantNameKey(t: Pick<Txn, 'description' | 'counterparty'>): string {
   return merchantNameWords(t).join(' ');
+}
+
+/**
+ * Review fix 5 (finding 1): a refund and a purchase are the same business: the same first word of the own name (short forms read as the
+ * shop, processor prefixes and a leading THE dropped) and the same SEPARATE_BUSINESS_WORDS ("TESCO BANK" is not "TESCO PETROL"; "PAYPAL
+ * *DEPOP" is not "PAYPAL *EBAY"; "THE BODY SHOP" is not "THE WORKS"). Only ever narrows e201f0a9's same-key rule (see matchRefunds).
+ */
+export function sameBusiness(a: Pick<Txn, 'description' | 'counterparty'>, b: Pick<Txn, 'description' | 'counterparty'>): boolean {
+  const x = ownName(a);
+  const y = ownName(b);
+  if (x.words.length === 0 || y.words.length === 0) return x.line === y.line;
+  if (x.words[0] !== y.words[0]) return false;
+  const sep = (w: string[]) => [...new Set(w.slice(1).filter((v) => SEPARATE_BUSINESS_WORDS.has(v)))].sort().join(' ');
+  return sep(x.words) === sep(y.words);
 }
 
 function isPurchase(t: Txn): boolean {
@@ -54,47 +149,47 @@ function isPurchase(t: Txn): boolean {
 }
 
 /**
- * Review fix 4 (M1): how close a purchase's merchant is to a refund's, best first. 0: the same own name ("ZARA UK" and "ZARA REFUND",
- * both "zara"); 1: the same first word of it ("TESCO STORES 3317" and "TESCO REFUND"); 2: only the merchant library's key, and only when
- * that key is one brand ("AMZN MKTP UK" and "AMAZON.CO.UK*2H7", key AMAZON, which names the purchase), never a group of brands (H&M and
- * ZARA share CLOTHES: Zara's refund is never H&M's money back). Null: a different merchant. Decided: a refund with no purchase of its own
- * merchant stays unmatched (neither spending nor income, the existing rule) rather than be netted into another shop's purchase.
+ * e201f0a9's rule (task 2.2), unchanged: each refund (oldest first) to the latest purchase with the same merchant key, in the lookback,
+ * with enough left to give back. Refund id -> purchase id.
  */
-function closeness(r: Txn, p: Txn, names: (t: Txn) => string[], keys: (t: Txn) => string): number | null {
-  const rn = names(r);
-  const pn = names(p);
-  if (rn.length > 0 && rn.join(' ') === pn.join(' ')) return 0;
-  if (rn.length > 0 && pn.length > 0 && rn[0] === pn[0]) return 1;
-  const k = keys(r);
-  if (k !== keys(p)) return null;
-  const brand = k.toLowerCase().split(/[^a-z0-9&]+/).filter(Boolean);
-  return (pn.length > 0 && brand.includes(pn[0])) || (rn.length > 0 && brand.includes(rn[0])) ? 2 : null;
-}
-
-/** The txns with `refundOf` set on each refund that matches a purchase. Input is not changed. */
-export function matchRefunds(txns: readonly Txn[]): Txn[] {
-  const refunds = txns.filter((t) => t.type === 'refund' && t.amount > 0 && t.refundOf === undefined);
-  if (refunds.length === 0) return [...txns];
-
-  const purchases = txns.filter(isPurchase);
-  const nameCache = new Map<Txn, string[]>();
-  const keyCache = new Map<Txn, string>();
-  const names = (t: Txn) => nameCache.get(t) ?? (nameCache.set(t, merchantNameWords(t)), nameCache.get(t) as string[]);
-  const keys = (t: Txn) => keyCache.get(t) ?? (keyCache.set(t, merchantKey(t)), keyCache.get(t) as string);
+function sameKeyMatches(txns: readonly Txn[], refunds: readonly Txn[]): Map<string, string> {
+  const byKey = new Map<string, Txn[]>();
+  for (const t of txns) {
+    if (!isPurchase(t)) continue;
+    const k = merchantKey(t);
+    const list = byKey.get(k);
+    if (list) list.push(t); else byKey.set(k, [t]);
+  }
   const left = new Map<string, number>(); // what is still to be given back, per purchase
   const matched = new Map<string, string>();
   for (const r of [...refunds].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))) {
-    let best: { p: Txn; c: number } | null = null;
-    for (const p of purchases) {
-      if (!(p.date <= r.date && diffDays(p.date, r.date) <= REFUND_LOOKBACK_DAYS && (left.get(p.id) ?? -p.amount) >= r.amount)) continue;
-      const c = closeness(r, p, names, keys);
-      if (c === null) continue;
-      // (The closest merchant first; then the latest purchase; then the id, so the match never depends on the input's order.)
-      if (!best || c < best.c || (c === best.c && (p.date > best.p.date || (p.date === best.p.date && p.id < best.p.id)))) best = { p, c };
-    }
-    if (!best) continue;
-    left.set(best.p.id, (left.get(best.p.id) ?? -best.p.amount) - r.amount);
-    matched.set(r.id, best.p.id);
+    const candidates = (byKey.get(merchantKey(r)) ?? [])
+      .filter((p) => p.date <= r.date && diffDays(p.date, r.date) <= REFUND_LOOKBACK_DAYS && (left.get(p.id) ?? -p.amount) >= r.amount)
+      .sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
+    const p = candidates[0];
+    if (!p) continue;
+    left.set(p.id, (left.get(p.id) ?? -p.amount) - r.amount);
+    matched.set(r.id, p.id);
+  }
+  return matched;
+}
+
+/**
+ * The txns with `refundOf` set on each refund that matches a purchase. Input is not changed.
+ *
+ * Review fix 5 (finding 1): e201f0a9's match (same merchant key, sameKeyMatches), kept only when the two are the same business
+ * (sameBusiness). So a match is only ever REMOVED from what e201f0a9 made, never added or moved to another purchase: a refund whose
+ * e201f0a9 match was another business (Shell Energy's refund on a Shell petrol purchase, Zara's on H&M's) is left unmatched, the existing
+ * rule for a refund Stash can't place (neither spending nor income). Decided over re-matching it: a re-match is a match e201f0a9 never
+ * made, and it moves figures (obligations, recurring payments) no review has checked.
+ */
+export function matchRefunds(txns: readonly Txn[]): Txn[] {
+  const refunds = txns.filter((t) => t.type === 'refund' && t.amount > 0 && t.refundOf === undefined);
+  if (refunds.length === 0) return [...txns];
+  const byId = new Map(txns.map((t) => [t.id, t]));
+  const matched = new Map<string, string>();
+  for (const [r, p] of sameKeyMatches(txns, refunds)) {
+    if (sameBusiness(byId.get(r) as Txn, byId.get(p) as Txn)) matched.set(r, p);
   }
   if (matched.size === 0) return [...txns];
   return txns.map((t) => (matched.has(t.id) ? { ...t, refundOf: matched.get(t.id) } : t));
