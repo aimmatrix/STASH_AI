@@ -20,7 +20,7 @@
 // to its total, money back included (openChat.ts spendingBetween). Coverage is said per linked bank. With no bank there is no money in.
 import type { Category, Goal, IsoDay, Snapshot, Txn, UserState } from '../types';
 import { isPersonToPerson, merchantName, normaliseKey } from '../engine/normalise';
-import { merchantNameKey, merchantNameWords, withoutCardRef } from '../engine/refunds';
+import { nameWords, ownName, PROCESSOR_NAMES, SEPARATE_BUSINESS_WORDS } from '../engine/refunds';
 import { obligationTxnIds } from '../engine/analyse';
 import { occurrencesBetween } from '../engine/week';
 import { addDays, formatDayMonth, formatDayShort } from '../clock';
@@ -82,6 +82,12 @@ export function asksSomething(raw: string): boolean {
 }
 
 /** Every code answer's gate: it asks, carries no figure, reports no spend and is not an afford question. */
+/** The few shops whose name has a digit (a small list on purpose): "O2" (and its "02" typo), "Three" ("3"), "7-Eleven". */
+const AFTER_NAME = String.raw`(?=$|[?!.,]|\s+(?:this|last|in|on|during|since|so|today|yesterday|over|for|the|before|after)\b)`;
+const DIGIT_SHOPS = new RegExp(String.raw`\b(at|on|with|to) (?:the )?(?:o2|02|3|7[- ]?eleven)${AFTER_NAME}`, 'gi');
+/** Any other name of letters and digits after "at" ("at xyz-123"): a shop, unless it is a time, an ordinal or an amount ("at 3pm", "5th", "10k"). */
+const MIXED_NAME = new RegExp(String.raw`\b(at|on|with) (?:the )?((?=[a-z0-9-]*\d)(?=[a-z0-9-]*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*)${AFTER_NAME}`, 'gi');
+const NOT_A_NAME = /^\d+(?:am|pm|st|nd|rd|th|k|p|x|s|ish)$|^\d+(?:hrs?|mins?|days?|wks?|weeks?)$/i;
 function ask(raw: string): boolean {
   return asksSomething(raw) && askBare(raw);
 }
@@ -94,7 +100,9 @@ function askBare(raw: string): boolean {
   const figures = raw.replace(/\b(?:last|past) \d{1,2} days\b/gi, ' ').replace(/\b\d{1,2} (?:weeks?|days?|months?) ago\b/gi, ' ')
     .replace(/\b(january|february|march|april|may|june|july|august|september|october|november|december),? 20\d{2}\b/gi, '$1')
     // (Review fix 4, L2: "Q3", "in 2025" name a period too.)
-    .replace(/\b(?:q|quarter )[1-4](?: (?:of )?20\d{2})?\b/gi, ' ').replace(/\b(?:in|for|during|over|of|since) 20\d{2}\b/gi, ' ');
+    .replace(/\b(?:q|quarter )[1-4](?: (?:of )?20\d{2})?\b/gi, ' ').replace(/\b(?:in|for|during|over|of|since) 20\d{2}\b/gi, ' ')
+    // (Review fix 5, finding 2: a shop whose name has a digit, "at o2", "at 7-eleven", "at 3", names a shop, not an amount.)
+    .replace(DIGIT_SHOPS, '$1 shop').replace(MIXED_NAME, (m: string, at: string, w: string) => (NOT_A_NAME.test(w) ? m : `${at} shop`));
   return !TYPED_FIGURE.test(figures) && !reportsSpend(raw) && !AFFORD.test(tidyAsk(raw));
 }
 
@@ -868,7 +876,8 @@ export function payInMonthReply(raw: string, state: UserState, snap: Snapshot): 
 // Review fix 3 (finding 3): one shop or brand ("how much did I spend on uber in October"), never a kind's total said as the shop.
 // ---------------------------------------------------------------------------------------------------------------------------------
 
-const SHOP = "([a-z0-9][a-z0-9&'.+-]*?(?: [a-z0-9][a-z0-9&'.+-]*)??)";
+// (Review fix 5: up to three words, "marks and spencer", "transport for london".)
+const SHOP = "([a-z0-9][a-z0-9&'.+-]*?(?: [a-z0-9&][a-z0-9&'.+-]*){0,2}?)";
 const SHOP_SHAPES = [
   `(?:and |what about |how about )?how much ${SPENT}(?: in total| altogether)?(?: {P})? (?:on|at|in|with) (?:my |the )?${SHOP}(?: {P})?`,
   `(?:and |what about |how about )?what (?:did|have) i (?:spend|spent|blow|blew|blown)(?: {P})? (?:on|at|in) (?:my |the )?${SHOP}(?: {P})?`,
@@ -883,23 +892,30 @@ const words = (s: string) => s.toLowerCase().split(/[^a-z0-9&]+/).filter(Boolean
 /**
  * Review fix 4 (H2): a name ending that makes it a different business from the shop the word names: "TESCO BANK LOAN" is not Tesco the
  * shop, "BOOTS OPTICIANS" is not Boots the chemist, "TESCO MOBILE" is a phone bill. Said by the person ("how much at boots opticians"),
- * it is that business. Decided: PHARMACY is the shop's own (Boots Pharmacy is Boots), so it is not on the list.
+ * it is that business. Decided: PHARMACY is the shop's own (Boots Pharmacy is Boots), so it is not on the list. Review fix 5 (finding 7):
+ * PRIME too ("amazon" is the shop, Amazon Prime a subscription, its own line when asked "amazon prime").
  */
 const OTHER_BUSINESS = new Set(['bank', 'loan', 'loans', 'opticians', 'optician', 'insurance', 'mobile', 'energy', 'finance', 'credit', 'card',
-  'mortgage', 'broadband', 'hearingcare', 'travel', 'money', 'pet', 'vet', 'vets', 'connect', 'sim', 'clubcard']);
+  'mortgage', 'broadband', 'hearingcare', 'money', 'pet', 'vet', 'vets', 'connect', 'sim', 'clubcard', 'prime', 'funeralcare']);
 
 /**
- * The payments a shop word names: the merchant's own name starts with it, and the next word, if any, is not a different business
- * (OTHER_BUSINESS). Never a payment to a person or between their own accounts. Review fix 4 (H2): a bill or regular payment (the
+ * The payments a shop word names: the merchant's own name (engine/refunds.ts ownName: short forms read as the shop, "AMZN MKTP" is Amazon;
+ * the first word kept whole, "CO-OP", "O2", "7-ELEVEN") starts with it, and the next word, if any, is not a different business
+ * (OTHER_BUSINESS). A card processor said alone ("paypal") is every payment made through it ("PAYPAL *EBAY"); the shop behind it is found
+ * by its own name ("ebay"). Never a payment to a person or between their own accounts. Review fix 4 (H2): a bill or regular payment (the
  * engine's obligation payments, Bills and Housing) is left out whenever the word also names everyday payments ("tesco" is the shop, never
  * a Tesco loan); a word that names ONLY bills ("netflix", "puregym") is those bills. Null when none ever matches.
  */
 function shopPayments(shop: string, all: readonly Txn[], billIds: ReadonlySet<string> = new Set()): Txn[] | null {
-  const w = words(shop);
+  const w = nameWords(shop);
+  if (w.length === 0) return null;
   const joined = w.join('');
+  const via = w.length === 1 && PROCESSOR_NAMES.has(w[0]) ? w[0] : null;
   const hits = all.filter((t) => {
     if (t.amount >= 0 || isPersonToPerson(t) || t.type === 'transfer_own') return false;
-    const n = merchantNameWords(t);
+    const o = ownName(t);
+    if (via && o.via === via) return true;
+    const n = o.words;
     const starts = n.length >= w.length && w.every((x, i) => n[i] === x);
     // (Said by the person, "tesco bank", the other business is the one asked for: all of its payments.)
     if (starts) return n.length === w.length || w.some((x) => OTHER_BUSINESS.has(x)) || !OTHER_BUSINESS.has(n[w.length]);
@@ -910,6 +926,16 @@ function shopPayments(shop: string, all: readonly Txn[], billIds: ReadonlySet<st
   const everyday = hits.filter((t) => !bill(t));
   const out = everyday.length > 0 ? everyday : hits;
   return out.length > 0 ? out : null;
+}
+
+/** How a shop word is said back: "Tesco", "H&M", "O2" (asked "02"), "Co-op", "7-Eleven", "Amazon" (asked "amzn"), "PayPal". */
+const SAID_AS: Record<string, string> = { paypal: 'PayPal', sumup: 'SumUp', zettle: 'Zettle', square: 'Square', ebay: 'eBay', 'b&q': 'B&Q', 'm&s': 'M&S',
+  amazon: 'Amazon', sainsburys: "Sainsbury's", mcdonalds: "McDonald's", tfl: 'TfL', coop: 'Co-op', o2: 'O2', three: 'Three', '7eleven': '7-Eleven', ee: 'EE' };
+function shopSaid(shop: string): string {
+  const w = nameWords(shop);
+  const own = SAID_AS[w.join(' ')] ?? SAID_AS[w.join('')];
+  if (own) return own;
+  return shop.split(' ').map((x) => (/&/.test(x) || x.length <= 2 ? x.toUpperCase() : /^\d/.test(x) ? x.replace(/[a-z]/, (c) => c.toUpperCase()) : askCopy.capital(x))).join(' ');
 }
 
 /** Review fix 3 (finding 7): a word their payments are named by ("tesco", "uber"): a shop, never an answer word. */
@@ -923,18 +949,51 @@ export function namesShop(word: string, state: UserState): boolean {
  * it covers on its own line, "UBER EATS", "UBER TRIP"), said with the period; never a kind's total. A word no payment of theirs is named
  * by is not answered here (the honest line). This month when no period is named.
  */
-/** The shop word a shop question names, with that shop's payments ever. Null when the text is no shop question Stash can answer. */
-function shopAsked(raw: string, state: UserState, snap: Snapshot): { shop: string; ever: Txn[]; all: readonly Txn[] } | null {
+/**
+ * The shop word a shop question names ("how much did i spend at co-op this week" -> "co-op"), found or not. Null when the text is no shop
+ * question (a kind, a period, a goal, "it"). Review fix 5 (finding 2): such a question never falls through to the week's status
+ * (namesOther): when no payment of theirs is named by the word, it gets the honest line.
+ */
+function shopWordAsked(raw: string, state: UserState): string | null {
   if (!ask(raw)) return null;
   const t = wholeAsk(raw);
   const m = SHOP_SHAPES.map((re) => re.exec(t)).find(Boolean);
   if (!m) return null;
   const shop = m[1];
-  if (NOT_A_SHOP.test(shop) || kindsOf(shop).length > 0 || periodOf(shop) || new RegExp(`^(?:${PERIOD_RE})$`).test(shop)) return null;
+  if (NOT_A_SHOP.test(shop) || periodOf(shop) || new RegExp(`^(?:${PERIOD_RE})$`).test(shop)) return null;
+  // (Review fix 5: a kind's word is a kind ("petrol", "transport"), unless the whole name is a shop of theirs: "tesco petrol", "boots
+  // pharmacy", "tfl", "transport for london" name payments, so they are those shops.)
+  if (kindsOf(shop).length > 0) {
+    const all = state.analysis?.txns && state.analysis.txns.length > 0 ? state.analysis.txns : state.txns;
+    if (!((shop.includes(' ') || SAID_AS[nameWords(shop).join(' ')]) && shopPayments(shop, all))) return null;
+  }
   if (openGoals(state).some((g) => normaliseText(g.name).split(' ').includes(shop.split(' ')[0]))) return null;
+  return shop;
+}
+
+/** The shop word a shop question names, with that shop's payments ever. Null when the text is no shop question Stash can answer. */
+function shopAsked(raw: string, state: UserState, snap: Snapshot): { shop: string; ever: Txn[]; all: readonly Txn[] } | null {
+  const shop = shopWordAsked(raw, state);
+  if (!shop) return null;
   const all = snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns;
   const ever = shopPayments(shop, all, obligationTxnIds(snap.analysis));
   return ever ? { shop, ever, all } : null; // (a word none of their payments is named: not a shop Stash can find, the honest line instead)
+}
+
+/**
+ * Review fix 5 (L, finding 11b): a card reference without a digit after the name splits one merchant into lines ("UBER TRIP JACV",
+ * "UBER TRIP HELP"): such lines are one, by the name without that last word, when the rest of the name (two words or more) is the same
+ * and at least two such lines exist. Never a word that names a different business ("UBER EATS" stays apart from "UBER TRIP").
+ */
+function withoutLineRefs(keys: Iterable<string>): Map<string, string> {
+  const base = (k: string) => {
+    const w = k.split(' ');
+    return w.length >= 3 && /^[a-z]{3,6}$/.test(w[w.length - 1]) && !OTHER_BUSINESS.has(w[w.length - 1]) && !SEPARATE_BUSINESS_WORDS.has(w[w.length - 1]) ? w.slice(0, -1).join(' ') : null;
+  };
+  const count = new Map<string, number>();
+  const list = [...new Set(keys)];
+  for (const k of list) { const b = base(k); if (b) count.set(b, (count.get(b) ?? 0) + 1); }
+  return new Map(list.map((k) => { const b = base(k); return [k, b && (count.get(b) ?? 0) >= 2 ? b : k]; }));
 }
 
 export function shopReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
@@ -966,17 +1025,24 @@ export function shopReply(raw: string, state: UserState, snap: Snapshot): CodeRe
     else back += x.amount;
   }
   const paid = ever.filter((x) => inRange(x.date)).map((x) => ({ ...x, amount: x.amount + (netOf.get(x.id) ?? 0) })).filter((x) => x.amount < 0);
-  const name = shop.split(' ').map((x) => (/&/.test(x) || x.length <= 2 ? x.toUpperCase() : askCopy.capital(x))).join(' ');
+  const name = shopSaid(shop);
+  // (Review fix 5: a processor asked by name, "paypal", is what went THROUGH it: "£25 through PayPal", each shop behind it a line.)
+  const w = nameWords(shop);
+  const at = w.length === 1 && PROCESSOR_NAMES.has(w[0]) ? 'through' : 'at';
   const words2 = view.part ? `${range.words} (from ${formatDayMonth(view.from)})` : range.words;
   const backLine = back > 0 ? askCopy.shopBack(money(back)) : '';
-  if (paid.length === 0) return { lock: 'payments', text: [[askCopy.shopNothing(name, words2), ...notesFor(state, snap, view)].join(' '), backLine].filter(Boolean).join('\n\n') };
+  if (paid.length === 0) return { lock: 'payments', text: [[askCopy.shopNothing(name, words2, at), ...notesFor(state, snap, view)].join(' '), backLine].filter(Boolean).join('\n\n') };
   // (One line per merchant the shop word covers, "UBER EATS" and "UBER TRIP"; card references, "AMAZON.CO.UK*2H7", are one merchant.)
-  // (Review fix 4, H2: by the merchant's own name, never the library's grouping, so two names in a total are always two lines.)
+  // (Review fix 4, H2: by the merchant's own name as the bank wrote it, never the library's grouping, so two names in a total are always
+  // two lines; review fix 5: "AMZN MKTP UK" is a line of Amazon's total, beside "AMAZON.CO.UK", and a letters-only card reference is one.)
+  const lineOf = (x: Txn) => nameWords(ownName(x).line, false).join(' ');
+  const merged = withoutLineRefs(paid.map(lineOf));
   const keyOf = new Map<string, string>();
   const by = new Map<string, number>();
   for (const x of paid) {
-    const k = merchantNameKey(x);
-    const n = merchantName({ ...x, description: withoutCardRef(x.description) }); // (never the card reference)
+    const own = lineOf(x);
+    const k = merged.get(own) ?? own;
+    const n = k === own ? ownName(x).line : k.toUpperCase(); // (never the card reference)
     if (!keyOf.has(k) || n.length < (keyOf.get(k) as string).length) keyOf.set(k, n);
     by.set(k, (by.get(k) ?? 0) - x.amount);
   }
@@ -984,7 +1050,7 @@ export function shopReply(raw: string, state: UserState, snap: Snapshot): CodeRe
   const total = [...by.values()].reduce((a, b) => a + b, 0);
   const f = lineFormat(by.size > 1 ? [...by.values()] : [total], total);
   const parts = [...by.entries()].sort((a, b) => b[1] - a[1]).map(([n, v]) => `${n} ${f(v)}`);
-  return { lock: 'payments', text: [askCopy.shopSpent(f(total), name, words2, parts), notesFor(state, snap, view).join(' '), backLine].filter(Boolean).join('\n\n') };
+  return { lock: 'payments', text: [askCopy.shopSpent(f(total), name, words2, parts, at), notesFor(state, snap, view).join(' '), backLine].filter(Boolean).join('\n\n') };
 }
 
 const MONEY_IN_SHAPES = shapes([
@@ -1254,6 +1320,9 @@ export function namesOther(raw: string, state: UserState, also: 'week' | 'today'
   // ("how much do I have in savings", "what's in my pot": money held somewhere, not what is left to spend.)
   if (/ (?:in|on) (?:my |the |our )?(?:savings?|saver|isa|pots?|accounts?|bank|wallet|current account) /.test(t)) return true;
   if (/ at [a-z]+ /.test(t)) return true;
+  // (Review fix 5, finding 2: a shop question, "how much did i spend at co-op", "…at 7-eleven", "…at o2": a shop, found or not.)
+  const asked = shopWordAsked(raw, state);
+  if (asked && !GENERIC_PLACE.test(asked)) return true;
   // (Review fix 3, finding 3: a word their payments are named by, "on deliveroo", is a shop.)
   const all = state.analysis?.txns && state.analysis.txns.length > 0 ? state.analysis.txns : state.txns;
   const shop = / (?:on|at|in|with|to) (?:my |the )?([a-z0-9][a-z0-9&'.+-]*) /.exec(t);
@@ -1268,6 +1337,9 @@ export function namesOther(raw: string, state: UserState, also: 'week' | 'today'
   const thing = / (?:for|with|on|about|at|in) (?:my|the|our|a|an) ([a-z']+) /.exec(t);
   return !!thing && !/^(?:week|weekly|budget|allowance|money|spending|day|daily|cash|finances|account|accounts|bank|plan)$/.test(thing[1]);
 }
+
+/** Places that are no one shop ("at the shops", "online"): the week's status still answers them. */
+const GENERIC_PLACE = /^(?:shops?|stores?|online|town|the shops)$/;
 
 const OTHER_TIMES = / (?:black friday|cyber monday|easter|good friday|summer|winter|spring|autumn|half ?term|bank holiday|ramadan|eid|diwali|hanukkah|my birthday|the holidays|h[12]|first half|second half|this time last (?:year|month|week)|freshers?(?: week)?) /;
 

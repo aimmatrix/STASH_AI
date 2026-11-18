@@ -43,6 +43,8 @@ export function withoutCardRef(d: string): string {
 const PROCESSOR_PREFIX = /^(PAYPAL|PP|SQ|SQUARE|SUMUP|SUM UP|ZETTLE|IZETTLE|IZ|GOOGLE|STRIPE)\s*\*\s*/i;
 const VIA: Record<string, string> = { paypal: 'paypal', pp: 'paypal', sq: 'square', square: 'square', sumup: 'sumup', 'sum up': 'sumup',
   zettle: 'zettle', izettle: 'zettle', iz: 'zettle', google: 'google', stripe: 'stripe' };
+/** The processors, as a shop word says them: "paypal" asked alone is every payment made through PayPal (askAnswers.ts shopPayments). */
+export const PROCESSOR_NAMES: ReadonlySet<string> = new Set(Object.values(VIA));
 /** Apple's billing name (App Store, Apple Music, iCloud): a subscription, never the Apple Store. */
 const APPLE_BILL = /^(?:APPLE|ITUNES)\.COM\/BILL\b/i;
 /**
@@ -51,7 +53,7 @@ const APPLE_BILL = /^(?:APPLE|ITUNES)\.COM\/BILL\b/i;
  */
 const LEADING_ALIASES: [RegExp, string][] = [
   [/^marks\s*(?:&|and)\s*spencers?\b/, 'm&s'],
-  [/^transport for london\b/, 'tfl'],
+  [/^transport for(?: london)?$/, 'tfl'], // (the bank's cleaning drops a last LONDON)
   [/^amzn\s+mktp\b/, 'amazon'],
   [/^sainsbury'?s?\b/, 'sainsburys'],
   [/^mc ?donald'?s?\b/, 'mcdonalds'],
@@ -82,10 +84,14 @@ export interface OwnName {
   line: string;
 }
 
-/** A name, or a shop word someone typed, as words: what ownName gives for a merchant. */
-export function nameWords(name: string): string[] {
+/**
+ * A name, or a shop word someone typed, as words: what ownName gives for a merchant. `alias` false: the bank's own words, short forms
+ * kept as written (a line of a shop's answer: "AMZN MKTP UK" is its own line beside "AMAZON.CO.UK").
+ */
+export function nameWords(name: string, alias = true): string[] {
   let s = name.toLowerCase().replace(/[’`]/g, "'").trim();
-  for (const [re, to] of LEADING_ALIASES) s = s.replace(re, to);
+  if (alias) for (const [re, to] of LEADING_ALIASES) s = s.replace(re, to);
+  else s = s.replace(/^co[\s-]op\b/, 'coop');
   s = s.replace(/\s*&\s*/g, '&');
   const raw = s.split(/[\s*]+/).filter(Boolean);
   const out: string[] = [];
@@ -102,6 +108,7 @@ export function nameWords(name: string): string[] {
     out.push(w);
   });
   if (out[0] === 'the' && out.length > 1) out.shift();
+  if (!alias) return out;
   const a = out[0] === 'js' ? (out.length === 1 || JS_NEXT.has(out[1]) ? 'sainsburys' : undefined) : FIRST_ALIASES[out[0] ?? ''];
   if (a) out[0] = a;
   return out;
@@ -110,7 +117,9 @@ export function nameWords(name: string): string[] {
 /** The merchant's own name (see OwnName). */
 export function ownName(t: Pick<Txn, 'description' | 'counterparty'>): OwnName {
   const d = withoutCardRef(t.description ?? '').replace(MONEY_BACK_WORDS, ' ').replace(/\s+/g, ' ').trim() || (t.description ?? '');
-  const line = merchantName({ description: d, counterparty: t.counterparty });
+  // (The bank's cleaning drops a last LONDON, normalise.ts TRAILING_NOISE: said in full on a line.)
+  const cleaned = merchantName({ description: d, counterparty: t.counterparty });
+  const line = cleaned === 'TRANSPORT FOR' ? 'TRANSPORT FOR LONDON' : cleaned;
   if (APPLE_BILL.test(d)) return { words: ['apple.com/bill'], line };
   const pm = PROCESSOR_PREFIX.exec(d);
   if (pm) {
