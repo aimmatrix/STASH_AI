@@ -4,6 +4,8 @@
 // (G); Vinted got the honest line (A). The other 54 are as they were on the branch head before this round (a07ea978).
 import { describe, expect, it } from 'vitest';
 import { lookAlikes, t } from './support/reviewXR4';
+import { person } from './support/reviewX4';
+import type { IsoDay, UserState } from '../src/types';
 
 const CANT = /^I can't work that one out without my assistant model right now\./;
 const CANT_WEEK = /^I can't answer that exactly, but here's your week: /;
@@ -122,4 +124,95 @@ describe('X7: the XR5 reviewer\'s 60 shop questions', () => {
       expect(out, q).toMatch(/^That's private\. See it here: https:\/\/stash\.test\/verify\/[\w-]+$/);
     }
   }, 120_000);
+});
+
+// Review fix 8 (XR7 findings 3, 4, 7, 8, 10): the XR7 reviewer's own fixture (xr7-scratch/shops.spec.ts myFixture), rules only.
+function xr7Fixture(st: UserState, mon: IsoDay, tue: IsoDay): void {
+  st.txns.push(
+    t('m_t1', mon, -1000, 'CONTACTLESS PAYMENT TESCO STORES 3317', { category: 'Food' }), t('m_t2', tue, -500, 'APPLE PAY TESCO EXPRESS 22', { category: 'Food' }),
+    t('m_t3', tue, -300, 'GOOGLE PAY TESCO STORES 3317', { category: 'Food' }), t('m_t4', mon, -200, 'VISA DEBIT TESCO METRO', { category: 'Food' }),
+    t('m_tpfs', mon, -4000, 'TESCO PFS 4421', { category: 'Transport' }), t('m_tfuel', tue, -1500, 'TESCO FUEL', { category: 'Transport' }),
+    t('m_tbank', mon, -9000, 'TESCO BANK', { category: 'Bills' }), t('m_ppe', mon, -1200, 'POS PAYPAL *EBAY', { category: 'Shopping' }),
+    t('m_ppv', tue, -800, 'PP*VINTED', { category: 'Shopping' }), t('m_ppet', mon, -600, 'CARD PAYMENT TO PAYPAL *ETSY', { category: 'Shopping' }),
+    t('m_ppe2', tue, -400, 'PAYPAL EBAY', { category: 'Shopping' }), t('m_sq1', mon, -450, 'SQ *CAFE BLUE', { category: 'Food' }),
+    t('m_sq2', tue, -350, 'VIS SQ *CAFE BLUE', { category: 'Food' }), t('m_su', mon, -1500, 'SUMUP *JOES BARBERS', { category: 'Other' }),
+    t('m_99a', mon, -199, '99P STORES 12', { category: 'Shopping' }), t('m_99b', tue, -100, '99P STORES LTD', { category: 'Shopping' }),
+    t('m_pl', mon, -300, 'POUNDLAND 1234', { category: 'Shopping' }), t('m_shell', mon, -3000, 'SHELL 4412', { category: 'Transport' }),
+    t('m_shellen', mon, -5000, 'SHELL ENERGY', { category: 'Bills' }), t('m_bpc', mon, -2500, 'BP CONNECT 1234', { category: 'Transport' }),
+    t('m_bpp', tue, -800, 'BP PULSE 99', { category: 'Transport' }), t('m_esso', tue, -2000, 'ESSO 1234', { category: 'Transport' }),
+    t('m_asdap', mon, -3500, 'ASDA PETROL 4421', { category: 'Transport' }), t('m_asda', tue, -2222, 'ASDA STORES 4421', { category: 'Food' }),
+    t('m_o2', mon, -1500, 'O2 UK', { category: 'Bills' }), t('m_three', tue, -1000, 'THREE.CO.UK', { category: 'Bills' }),
+    t('m_7e', tue, -320, '7-ELEVEN', { category: 'Food' }), t('m_yt', mon, -1199, 'GOOGLE *YOUTUBEPREMIUM', { category: 'Subscriptions' }),
+    t('m_sa', mon, -1600, 'GOOGLE PAY SAINSBURYS S/MKTS', { category: 'Food' }), t('m_sap', tue, -2700, 'CONTACTLESS SAINSBURYS PETROL', { category: 'Transport' }),
+    t('m_mon', mon, -5000, 'MONZO', { type: 'transfer_own' }), t('m_toct', '2026-10-20', -4000, 'TESCO STORES 3317', { category: 'Food' }),
+    t('m_99oct', '2026-10-21', -250, '99P STORES 12', { category: 'Shopping' }),
+  );
+}
+async function xr7World(o: { private?: boolean } = {}) {
+  const w = await person(o);
+  const s0 = w.snap();
+  w.edit((st) => { st.txns = st.txns.filter((x) => x.date < s0.plan.countFrom); xr7Fixture(st, s0.plan.countFrom, s0.today); });
+  return w;
+}
+const PAYPAL_LINES = ['PAYPAL EBAY £16', 'PP VINTED £8', 'PAYPAL ETSY £6'];
+const X8_ROWS: Row[] = [
+  // (Finding 4: via / using, as through.)
+  ['how much did i spend through paypal this week', '*£30 through PayPal this week so far.*', PAYPAL_LINES],
+  ['how much did i spend via paypal this week', '*£30 through PayPal this week so far.*', PAYPAL_LINES],
+  ['how much did i spend using paypal this week', '*£30 through PayPal this week so far.*', PAYPAL_LINES],
+  ['what did i spend via paypal this week', '*£30 through PayPal this week so far.*', PAYPAL_LINES],
+  // (Finding 3: "PAYPAL EBAY", no star, is eBay through PayPal: £12 + £4.)
+  ['how much at ebay this week', '*£16 at eBay this week so far.*', []],
+  // (Finding 7: BP is BP CONNECT too; BP Pulse, EV charging, only when asked by name.)
+  ['how much did i spend at bp this week', '*£25 at BP this week so far.*', []],
+  ['how much did i spend at bp connect this week', '*£25 at BP Connect this week so far.*', []],
+  ['how much did i spend at bp pulse this week', '*£8 at BP Pulse this week so far.*', []],
+];
+/** The XR7 reviewer's 44 "99p" texts (xr7-scratch/money.spec.ts), each on a fresh person: what is logged ("DESCRIPTION -amount"), or null. */
+const MONEY_44: [text: string, logged: string | null][] = [
+  ['spent 99p at tesco', 'TESCO -0.99'], ['99p store 3 quid', '99P STORE -3.00'], ['£5 at 99p stores', '99P STORES -5.00'], ['99p stores £5', '99P STORES -5.00'],
+  ['spent 99p at the 99p store', '99P STORE -0.99'], ['99p', null], ['99p stores', null], ['got a 99p store bag for 50p', '99P STORE BAG -0.50'],
+  ['50p at 99p stores', '99P STORES -0.50'], ['paid 99p store £2.50 for sweets', '99P STORE SWEETS -2.50'], ['how much at 99p stores this month', null],
+  ['99p storage fee', 'STORAGE FEE -0.99'], ['99p store credit', 'STORE CREDIT -0.99'], ['spent £3 at 99p stores', '99P STORES -3.00'],
+  ['spent 3 at 99p stores', '99P STORES -3.00'], ['99p stores 4.50', null], ['spent 4.50 in 99p stores', '99P STORES -4.50'],
+  ['spent 99p in 99p stores', '99P STORES -0.99'], ['£2 99p stores', '99P STORES -2.00'], ['2 quid at the 99p store', '99P STORE -2.00'],
+  ['spent 50p', 'CASH SPEND -0.50'], ['50p store bag', 'STORE BAG -0.50'], ['paid 5p store bag', 'STORE BAG -0.05'], ['spent 99p store', null],
+  ['99p stores 3', null], ['spent 99 pence at tesco', 'TESCO -0.99'], ['99 pence store', 'STORE -0.99'], ['bought sweets at 99p stores for £1.98', 'SWEETS 99P STORES -1.98'],
+  ['1.98 at 99p stores', null], ['spent 99p on a coffee', 'COFFEE -0.99'], ['i spent 20p', 'CASH SPEND -0.20'], ['spent 10p at the store', 'STORE -0.10'],
+  ['99p at the store', 'STORE -0.99'], ['spent £1.99 at 99p stores', '99P STORES -1.99'], ['99p stores spent £2', '99P STORES -2.00'],
+  ['spent 99p store 2 quid', '99P STORE -2.00'], ['how much did i spend at 99p stores', null], ['spent 75p at 99p store', '99P STORE -0.75'],
+  ['paid 99p stores', null], ['spent 99p stores £1', '99P STORES -1.00'], ['2 quid 99p stores', '99P STORES -2.00'], ['£3 99p store', '99P STORE -3.00'],
+  ['£4 and 99p stores', '99P STORES -4.00'], ['3 pounds 99p stores', '99P STORES -3.00'],
+];
+
+describe('X8: via / using PayPal, PayPal without a star, BP Connect and Pulse; the 44 "99p" texts (XR7 findings 3, 4, 7, 8, 10)', () => {
+  it('each answer is the shop\'s own payments, never the week\'s status', async () => {
+    const w = await xr7World();
+    const wrong: string[] = [];
+    for (const [q, head, lines] of X8_ROWS) {
+      const out = await w.ask(q);
+      if (!(out.split('\n')[0] === head && JSON.stringify(bullets(out)) === JSON.stringify(lines) && !WEEK_STATUS.test(out))) wrong.push(`${q} -> ${out}`);
+    }
+    expect(wrong).toEqual([]);
+  }, 120_000);
+  it('a way of paying after via / using is no shop: answered as before (the week)', async () => {
+    const w = await xr7World();
+    for (const q of ['how much did i spend using cash this week', 'how much did i spend using my card this week']) expect(await w.ask(q), q).toMatch(WEEK_STATUS);
+  }, 60_000);
+  it('private mode: via / using PayPal, eBay, BP, BP Pulse send only the verify link', async () => {
+    const w = await xr7World({ private: true });
+    for (const [q] of X8_ROWS) expect(await w.ask(q), q).toMatch(/^That's private\. See it here: https:\/\/stash\.test\/verify\/[\w-]+$/);
+  }, 120_000);
+  it('the 44 "99p" texts: "£2 99p stores" is £2 at 99p Stores; "50p store bag" is 50p; only the name "99p store(s)" is a shop', async () => {
+    expect(MONEY_44).toHaveLength(44);
+    const wrong: string[] = [];
+    for (const [text, want] of MONEY_44) {
+      const w = await person({});
+      const before = new Set(w.s().txns.map((x) => x.id));
+      await w.ask(text);
+      const added = w.s().txns.filter((x) => !before.has(x.id)).map((x) => `${x.description} ${(x.amount / 100).toFixed(2)}`);
+      if (JSON.stringify(added) !== JSON.stringify(want === null ? [] : [want])) wrong.push(`${text} -> ${JSON.stringify(added)}`);
+    }
+    expect(wrong).toEqual([]);
+  }, 300_000);
 });
