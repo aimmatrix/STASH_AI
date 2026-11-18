@@ -139,3 +139,31 @@ describe('N11: two spends at the "did you mean" menu and the bank-duplicate ques
     expect(cashOf(w.s())).toEqual(expect.arrayContaining(['500:COFFEE', '300:BUS']));
   });
 });
+
+describe('N13, N14: narrow lows', () => {
+  it('N13: a payee step let go by a spend says its amount-free line', async () => {
+    const w = await person();
+    await w.asks('add my bank details');
+    expect(w.s().flow?.type).toBe('payee');
+    const out = await w.asks('spent £7 on lunch');
+    expect(w.s().flow?.type).not.toBe('payee');
+    expect(out.join('\n')).toMatch(/£7 on lunch/);
+    expect(out.at(-1)).toBe("I've let the earlier question go, so nothing was saved from it.");
+  });
+  it('N14 a: "spent £5 on no" at a split read-back logs nothing', async () => {
+    const w = await person();
+    await w.asks('split £48 dinner with jay');
+    const before = cashOf(w.s()).length;
+    const out = await w.asks('spent £5 on no');
+    expect(cashOf(w.s()).length).toBe(before);
+    expect(out.join('\n')).toMatch(/what was it on\?/);
+  });
+  it('N14 c: the leftover offer × "no wait it was £15": its no, and no "send it again" advice', async () => {
+    const w = await person();
+    const g = w.s().goals[0];
+    w.edit((st) => { st.flow = { type: 'leftover', amount: 2000, goalId: g.id, at: w.clock.now().toISOString() }; });
+    await w.deps.send(w.userId, 'question', `Move the £20 you didn't spend into ${g.name}?\n1 Yes\n2 Keep it`);
+    const out = await w.asks('no wait it was £15');
+    expect(out.join('\n')).not.toMatch(/send it again/);
+  });
+});

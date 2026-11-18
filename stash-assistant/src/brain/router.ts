@@ -641,7 +641,11 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   let restOnly: string | undefined;
   if (await sendMoneyTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt, sayPayeeDetails: (kind, text, o) => sayLocked(c, 'payee_details', kind, text, o), handOver: (rest) => { restOnly = rest; } })) return;
   if (restOnly !== undefined) raw = restOnly;
+  const payeeHeld = state.flow?.type === 'payee' ? state.flow : undefined;
   if (await payeeTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt })) return;
+  // Merge M4 (MR2b N13): a payee step ("How do you want to be paid?", "What name is on that account?") let go by a text of its own says
+  // its amount-free line (before a newer question): never dropped with no word, a half-entered sort code included.
+  if (payeeHeld && state.flow !== payeeHeld && !c.splitLetGo) c.splitLetGo = payeeHeld;
   // CURRENCY_FOLLOWS_ACCOUNT (task 2.4): an amount typed in the other currency ('₦500,000' on a pound Stash, '£20' on a naira one)
   // is never logged, saved as a goal or shown back with the wrong sign. FAIL-SAFE: a sentence we cannot place logs nothing and
   // gets one short line. A bare number has no currency, so it uses the account's. A paused user is not written to (route() handles
@@ -677,7 +681,8 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // Merge M3 (Part 3, decided): "spent £5 on no", "paid £5 on yes": a reply word is never the thing bought, and an unlabelled £5 is not logged
   // from it. Nothing is logged; one line asks what it was on. ("£5 on no", no spend verb, keeps the menu, XR4-6.)
   { const m = raw ? /^(?:i\s+)?(?:just\s+)?(?:spent|paid)\s+(£\d[\d,]*(?:\.\d{1,2})?)\s+on\s+(?:no|nah|nope|yes|yeah|yep|ok|okay)[\s.!]*$/i.exec(raw.trim()) : null;
-    if (m && !state.flow) return sayIt('reply', notSpendCopy.replyWordThing(m[1])); }
+    // (Merge M4, MR2b N14 a: with a split, goal or undo question open too: never an unlabelled "£5 CASH SPEND".)
+    if (m) return sayIt('reply', notSpendCopy.replyWordThing(m[1])); }
   const foreign = state.profile.paused ? null : foreignMoney(raw, mine);
   if (foreign) return sayIt('reply', afford.currencyMismatch({ typed: foreign.currency, mine, amount: foreign.pence }));
   // Hardening C1 (live 8.3): euros (a currency no account uses) were not seen at all, and the text fell to a menu.
@@ -2869,7 +2874,8 @@ async function takeBackTurn(c: Ctx, raw: string, pending: Question | undefined, 
       await fixItem(c, { type: 'amount', to, from: -spent.amount as Pence, explicit: true }, snap, spent.id);
       return true;
     }
-    if (flowYesNo) { await flowReply(c, 'no', snap); await say(c, 'reply', AMOUNT_SEND_AGAIN); return true; }
+    // (Merge M4, MR2b N14 c: the leftover offer has no amount of the person's to send again: its no only.)
+    if (flowYesNo) { const offer = state.flow?.type === 'leftover'; await flowReply(c, 'no', snap); if (!offer) await say(c, 'reply', AMOUNT_SEND_AGAIN); return true; }
     // (A "did you mean" menu offering the old amount: let go in its one line, nothing logged; the same line on the new amount.)
     if (state.flow?.type === 'clarify') { const held = state.flow; state.flow = undefined; await say(c, 'reply', `${heldLetGoLine(held)} ${AMOUNT_SEND_AGAIN}`); return true; }
     const q = !state.flow && pending && pending.status === 'asked' && pending.kind !== 'split_paid' && pending.kind !== 'basket' ? pending : undefined;
