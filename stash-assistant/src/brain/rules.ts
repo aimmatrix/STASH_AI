@@ -62,7 +62,7 @@ const QUESTION_START = /^(?:what|whats|what's|why|how|hows|how's|when|where|whic
  * resist, £15 on cake" (the last two were logged before the polish run too). Nothing else that starts with or holds a negative before
  * its amount is ever a spend: "can't afford £50 trainers", "can't wait to spend £100", "can't justify £60 on shoes".
  */
-const SPEND_REPORT = /^(?:(?:honestly|omg|ugh|wow|seriously|i|i just|i still) )?(?:can'?t|cannot|can not|couldn'?t|could not) (?:even )?believe (?:i|we) (?:just |actually |really )?(?:spent|paid|blew|dropped|forked out)\b|^(?:i |we )?(?:really |honestly )?(?:shouldn'?t|should not) have (?:spent|paid|bought|blown|dropped)\b|^(?:i |we )?(?:couldn'?t|could not) resist\b/;
+const SPEND_REPORT = /^(?:(?:honestly|omg|ugh|wow|seriously|i|i just|i still) )?(?:can'?t|cannot|can not|couldn'?t|could not) (?:even )?believe (?:i|we) (?:just |actually |really )?(?:spent|paid|blew|dropped|forked out)\b|^(?:(?:honestly|omg|ugh|wow|seriously|i|i just|i still) )?(?:can'?t|cannot|can not|couldn'?t|could not) (?:even )?believe (?:the|my|that|this|our) [a-z' ]{1,30}? (?:was|cost|came to|were)\b|^(?:i |we )?(?:really |honestly )?(?:shouldn'?t|should not) have (?:spent|paid|bought|blown|dropped)\b|^(?:i |we )?(?:couldn'?t|could not) resist\b/;
 /** A negative before the amount ("can't", "won't", "shouldn't", "mustn't", "cannot", with or without the apostrophe). */
 const NEGATIVE_MODAL = /\b(?:can'?t|cannot|can not|couldn'?t|could not|won'?t|will not|wouldn'?t|would not|shouldn'?t|should not|mustn'?t|must not)\b/;
 
@@ -162,16 +162,19 @@ const LABEL_STOP = new Set([
 /** Where a clause ends in what they typed: a comma or full stop not inside a figure, ; ! ?, or an emoji. */
 const CLAUSE_BREAK = /,(?!\d)|\.(?!\d)|[;!?]|\p{Extended_Pictographic}/gu;
 /** Polish run (rig A rows 31, 33; D 15): words that end the thing bought ("coffee btw", "a taxi lol never again", "lunch, not bad"). */
-const SPEND_LABEL_END = new Set(['lol', 'lmao', 'haha', 'hahaha', 'btw', 'tbh', 'smh', 'again', 'though', 'tho', 'but', 'which', 'so', 'because', 'cos', 'coz', 'cause', 'never', 'x', 'xx']);
+const SPEND_LABEL_END = new Set(['lol', 'lmao', 'haha', 'hahaha', 'btw', 'tbh', 'smh', 'again', 'though', 'tho', 'but', 'which', 'so', 'because', 'cos', 'coz', 'cause', 'never', 'x', 'xx',
+  'already', 'before', 'after', 'when', 'while', 'until', 'since']); // (fix round 3, N6: "on dinner before I noticed", "for the parking already")
 /** The spending word a label comes after ("didnt have breakfast so SPENT £6 on a sandwich"). */
-const LABEL_VERB = /^(?:spent|spend|spending|paid|pay|paying|bought|buy|got|grabbed|had|treated|splashed|ordered|cost|costs|blew|dropped)$/;
+const LABEL_VERB = /^(?:spent|spend|spending|paid|pay|paying|bought|buy|got|grabbed|had|treated|splashed|ordered|cost|costs|blew|dropped|spnt|spet|spen|spnd|payed|wasted|blown|splurged|forked)$/;
 const LABEL_PREP = new Set(['on', 'at', 'for', 'in']);
 /**
  * Fix round 2 (N6): never the label, wherever it stands: an interjection ("ugh £18 on uber", "omg £9 on a cocktail"), a word for being
  * charged or splurging, or a pronoun ("they charged me £12"). Kept out of LABEL_STOP: that set also counts the words around an amount
  * (how sure a spend with no spending word is) and gives the category, which must not move.
  */
-const NEVER_LABEL = /^(?:ugh|urgh|omg|oops|whoops|wow|argh|damn|ffs|oof|welp|yikes|honestly|ngl|tbh|splurged?|splurging|charged|charge|caught|came|topped|worth)$/;
+// (Fix round 3, N6: fillers, interjections, qualifiers, negatives and misspelt spending words too: "bruh £35 on a haircut", "oh well £20
+// on wine", "almost £50 on groceries", "no regrets £30 on shoes", "wasted £30 on a gym class", "spnt £15 on lunch".)
+const NEVER_LABEL = /^(?:ugh|urgh|omg|oops|whoops|wow|argh|damn|ffs|oof|welp|yikes|honestly|ngl|tbh|splurged?|splurging|charged|charge|caught|came|topped|worth|bruh|bro|oh|well|meh|idk|anyway|lol|smh|not|no|almost|nearly|barely|under|over|like|literally|basically|probably|maybe|actually|regrets?|wasted|wasting|spnt|spet|spen|spnd|payed|didn'?t|didnt|did|think|thought|know|knew|believe|never|can'?t|cant|couldn'?t|couldnt|shouldn'?t|shouldnt|would'?ve|wouldve|would|i'?d|id|we'?d|month|week|year|weekend|end|noticed|realised|realized)$/;
 /** Fix round 2 (N6): a pronoun at the front of the words left is the one who did it, never the thing ("they charged me £12"). */
 const LEAD_PRONOUN = /^(?:they|he|she|we|you)$/;
 /** Fix round 2: a word that starts a comment after the thing bought, after "and" ("on a coat and i love it", "on lunch and can't complain"). */
@@ -198,7 +201,7 @@ function wordsAround(t: string): number {
 }
 
 /** Fix round 1 (review finding 5): words that end the run of words that names the thing: never part of it ("lunch from pret"). */
-const RUN_END = new Set(['from', 'with', 'off', 'to', 'at', 'via']);
+const RUN_END = new Set(['from', 'with', 'w/', 'w', 'off', 'to', 'at', 'via']);
 /** Words after on / for / in that name the thing bought ("on lunch", "for parking", "in tips"); at / from name the shop. */
 const THING_PREP = new Set(['on', 'for', 'in']);
 const SHOP_PREP = new Set(['at', 'from']);
@@ -781,7 +784,7 @@ const STRONG_SPEND = /\b(?:spent|spend|spending|paid|pay|paying|repaid|repay|bou
 /** Money between people: owed, lent, borrowed, paid back to someone. Neither the person's income nor their spending until they say so. */
 const OWED = /\b(?:owes? me|owed me|i owe|owe|lent|lend(?:ing)?|loaned?|borrow(?:ed|ing)?|iou)\b|\b(?:paid|pay|paying|repaid|repay)\b.{0,20}\bback\b/;
 /** The speaker's own doing word owns the amount: "spent £20", "and paid £30", "I bought a £5 coffee" (never "Jo paid £12"). */
-const SPEAKER_OWNS = /(?:^|\b(?:i|we|i've|ive|we've|just|also|then|and|already|so|but|i also|i just|finally)\s+)(?:spent|paid|bought|cost me|ordered|grabbed|splashed)\s+(?:out\s+)?(?:(?:a|an|the|some|my|another|about|around|roughly|only|just)\s+)*$/;
+const SPEAKER_OWNS = /(?:^|\b(?:i|we|i've|ive|we've|just|also|then|and|already|so|but|i also|i just|finally)\s+)(?:spent|paid|bought|cost me|ordered|grabbed|splashed|dropped|blew|wasted|spnt|payed)\s+(?:out\s+)?(?:(?:a|an|the|some|my|another|about|around|roughly|only|just|like)\s+)*$/;
 /**
  * Someone else moved the money (task 8.6): "Sam sent £15 for the pizza", "my mum paid £20", "he bought the drinks, £30". The doer is the
  * first word of the sentence (after "my/the..."), or of a part after "and/but/then/so", or he/she/they anywhere; it is never the speaker
@@ -826,7 +829,7 @@ const REGULAR_NOUN = new RegExp(
 /** "£650 a month", "£50 every week": an amount with a cycle is a regular amount. */
 const RECURRING = perCurrency((MONEY_SOURCE) => new RegExp(`(?:${MONEY_SOURCE})\\s*(?:a|per|every|each)\\s+(?:week|wk|month|fortnight|year)\\b`));
 /** A price or amount being described, not paid: "went up to", "is now", "now costs". */
-const PRICE_CHANGE = /\b(?:went|goes|going|gone) (?:up|down)\b|\b(?:has|have) (?:risen|increased|dropped|fallen)\b|\b(?:increased|rose|rising|dropped|fell)\b|\b(?:is|are) now\b|\bnow costs?\b/;
+const PRICE_CHANGE = /\b(?:went|goes|going|gone) (?:up|down)\b|\b(?:has|have) (?:risen|increased|dropped|fallen)\b|\b(?:increased|rose|rising|dropped(?!\s+(?:about\s+|like\s+|another\s+)?[£₦$€]?\d)|fell)\b|\b(?:is|are) now\b|\bnow costs?\b/;
 const MONTH_NAME = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
 const WEEKDAY = '(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)';
 /**
@@ -1274,10 +1277,16 @@ function readAmount(t: string, parts: number[] = []): Reading | null {
  * FAIL-SAFE (a user's sentence): each kind logs nothing and gets one line (copy/replies.ts notASpend). Task 8.6 added savings, balances,
  * cash taken out and quoted prices; they reuse the 'answer' line ("Thanks. I haven't counted £50 as spending.").
  */
+const HABIT = /^(?:i|we)\s+(?:usually\s+|normally\s+|generally\s+|typically\s+|probably\s+|tend to\s+|always\s+)?(?:spend|pay)\b(?=.*\b(?:a|per|each|every)\s+(?:day|week|month|year|weekend|fortnight)\b)|^(?:i|we)\s+(?:usually|normally|generally|typically|always|tend to)\s+(?:spend|pay)\b/;
+const RETURNED = /\b(?:returned|took back|taken back|sent back)\b(?!\s+(?:to|from|home|on)\b)|\btook\s+(?:the|my|a|an|those|them|it)\b.{0,25}\bback\b/;
 function notSpendKind(t: string, acts: boolean, reading: Reading, parts: number[] = []): NotSpendKind | 'unsure' | null {
   const before = t.slice(0, reading.at);
   const after = t.slice(reading.end);
   const strong = STRONG_SPEND.test(t);
+  // Fix round 3 (item 10): what they usually spend ("I spend about £40 a week on food") is a habit, never a spend today: the plan line.
+  if (HABIT.test(t)) return 'plan';
+  // Fix round 3 (item 10): "returned the £40 jeans": money back, never a spend. (No money-in record exists for a typed return.)
+  if (RETURNED.test(t) && !/\b(?:spent|paid|bought)\b/.test(t)) return 'money_in';
   // The 8.6 readings (money in by meaning, another person paying) never take an amount the speaker's own doing word owns ("sold my bike,
   // spent £20 on lunch" logs the £20). FAIL-SAFE: money out the person says they spent is counted, never dropped with a line.
   const owned = SPEAKER_OWNS.test(before);
@@ -1736,7 +1745,8 @@ const AMOUNT_FORMS: { re: RegExp; to: number; from?: number; explicit: boolean }
   // "make that £15", "change it to £15"
   { re: new RegExp(`^(?:make|change|set|update|correct|fix|amend)\\s+(?:that|it|this|the last one)(?:\\s+(?:to|be|into|as))?\\s+${AMT}$`), to: 1, explicit: true },
   // "it was £15 not £12"
-  { re: new RegExp(`^${BE}\\s+(?:(?:actually|really|only|about)\\s+)?${AMT}\\s+not\\s+${AMT}$`), to: 1, from: 2, explicit: true },
+  // (fix round 3, item 10: "actually it was £18 not £12", "sorry it was £18 not £12")
+  { re: new RegExp(`^(?:(?:actually|sorry|oops|oh|no|wait)\\s+)?${BE}\\s+(?:(?:actually|really|only|about)\\s+)?${AMT}\\s+not\\s+${AMT}$`), to: 1, from: 2, explicit: true },
   // "it should be £15 (not £12)"
   { re: new RegExp(`^(?:(?:that|it|this)\\s+)?(?:should be|should have been|should'?ve been|shouldve been|was meant to be|is meant to be)\\s+${AMT}(?:\\s+not\\s+${AMT})?$`), to: 1, from: 2, explicit: true },
   // "actually £15", "it was actually £15"

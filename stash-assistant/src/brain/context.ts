@@ -399,8 +399,11 @@ export function payerNamesBack(text: string, state: UserState, snap: Snapshot): 
   // the text stays exactly as written.
   return text.split('\n').map((line) => {
     if (!/\bsomeone\b/i.test(line)) return line;
-    return line.split(/((?<=[.!?])\s+)/).map((sentence) => {
+    // (Fix round 3, N4 leftovers: ";", ":" and " - " end a clause too, and any if / when / whether / in case EARLIER in the clause
+    // makes its "someone" conditional: "If you think someone paid you £200 by mistake…", "Your landlord takes £200; someone pays you…".)
+    return line.split(/((?<=[.!?;:])\s+|\s+[-–—]\s+)/).map((sentence) => {
       if (!/\bsomeone\b/i.test(sentence) || CONDITIONAL_SOMEONE.test(sentence)) return sentence;
+      if (CONDITIONAL_BEFORE.test(sentence.slice(0, sentence.search(/\bsomeone\b/i)))) return sentence;
       const pay = PAY_SUBJECT.exec(sentence);
       const listed = LISTED_PAYER.test(sentence);
       if (!pay && !listed) return sentence;
@@ -418,6 +421,8 @@ const PAY_SUBJECT = /\bsomeone\s+(?:(?:usually|normally|always|also|should|will|
 /** Fix round 2 (N4): the income list's line: "someone" first, then when ("someone in 29 days, on Wed 9 Dec", "Someone on Fri 4 Dec"). */
 const LISTED_PAYER = /^\W*someone,?\s+(?:in \d+ days?|on (?:mon|tue|wed|thu|fri|sat|sun)|tomorrow|today|next )/i;
 /** Fix round 2 (N4): a conditional "someone": never a payer's name. */
+/** Fix round 3 (N4): a conditional word anywhere earlier in the clause ("If you think someone…", "whether someone…"). */
+const CONDITIONAL_BEFORE = /\b(?:if|when|whenever|whether|in case|unless|suppose|supposing|imagine)\b/i;
 const CONDITIONAL_SOMEONE = /\b(?:if|when|whenever|in case|unless|once|should|suppose|say)\s+someone\b/i;
 
 /**

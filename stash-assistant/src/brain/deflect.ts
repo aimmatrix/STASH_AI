@@ -98,7 +98,8 @@ function mashedWord(w: string): boolean {
   const back = [...w].reverse().join('');
   if (KEY_ROWS.some((row) => row.includes(w) || row.includes(back))) return true;
   if (/^(.)\1{3,}$/.test(w)) return true;
-  return w.length >= 6 && !/[aeiouy]/.test(w);
+  // (Fix round 3, item 11: w counts as a vowel too, as in Welsh: "Llwchwr", "cwmbran" are words.)
+  return w.length >= 6 && !/[aeiouyw]/.test(w);
 }
 
 /**

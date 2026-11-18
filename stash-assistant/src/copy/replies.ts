@@ -401,6 +401,14 @@ export function alreadyGone(): string {
   return "That one's already gone, so I haven't changed anything.";
 }
 
+/** Fix round 3 (item 10): two spends from one text, each as "£12 lunch". */
+export function spendsLogged(items: string[]): string {
+  return `Logged ${items.join(' and ')}.`;
+}
+/** Fix round 3 (item 10): the two spends one text logged, removed together. */
+export function undoneSpends(items: string[], figure: string): string {
+  return `Removed: ${items.join(' and ')}. ${figure}`;
+}
 export function undoneSpend(i: { amount: Pence; label?: string; figure: string }): string {
   return `Removed: ${exact(i.amount)}${onWhat(i.label)}. ${i.figure}`;
 }

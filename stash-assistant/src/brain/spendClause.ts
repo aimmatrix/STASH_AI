@@ -28,7 +28,7 @@ export function clausesOf(raw: string): string[] {
  * "couldn't resist", "couldn't wait", "can't complain", "won't happen again". Taken off the front of a clause (with or without a comma
  * after them: "wont lie spent £12 on lunch").
  */
-const OPENER = /^(?:(?:honestly|tbh|ok|okay|omg|ugh|oops|lol|i|we)\s+)*(?:(?:won'?t|wont|will not|can'?t|cant|cannot|can not)\s+lie|not\s+(?:gonna|going to)\s+lie|ngl|(?:couldn'?t|couldnt|could not|can'?t|cant)\s+(?:help\s+(?:it|myself|ourselves)|resist(?:\s+it)?|wait(?!\s+(?:to|for|till|until|til)\b))|can'?t\s+complain|cant\s+complain|won'?t\s+happen\s+again|wont\s+happen\s+again)\b\s*/;
+const OPENER = /^(?:(?:honestly|tbh|ok|okay|omg|ugh|oops|lol|i|we)\s+)*(?:(?:won'?t|wont|will not|can'?t|cant|cannot|can not)\s+lie|not\s+(?:gonna|going to)\s+lie|ngl|(?:couldn'?t|couldnt|could not|can'?t|cant)\s+(?:help\s+(?:it|myself|ourselves)|resist(?:\s+it)?|wait(?!\s+(?:to|for|till|until|til)\b))|can'?t\s+complain|cant\s+complain|(?:couldn'?t|couldnt|could not|can'?t|cant|cannot)\s+not|won'?t\s+happen\s+again|wont\s+happen\s+again)\b\s*/;
 
 /** The clause without its never-a-negation openers. */
 export function withoutOpeners(clause: string): string {

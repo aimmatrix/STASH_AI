@@ -453,9 +453,8 @@ const SHOULD_ASK: AskRow[] = [
   ['bought 2 tickets at £20 per ticket', '£40', '£20'],
   ['bought 4 suya at ₦1,500 each', '₦6,000', '₦1,500', 'NGN'],
   // ...two amounts spent: never only the first; the sum first, the first second
-  ['a £2 coffee and a £3 cake', '£5', '£2'],
-  ['spent £2 on coffee and £3 on cake', '£5', '£2'],
-  ['£12 lunch and £12 drinks', '£24', '£12'],
+  // (Fix round 3, item 10: "a £2 coffee and a £3 cake", "spent £2 on coffee and £3 on cake" and "£12 lunch and £12 drinks" are two
+  // spends the rules are sure of: both are logged in one reply now. Asserted in test/ahrPolishFix3Spend.spec.ts.)
   ['spent ₦2,000 on suya and ₦500 on water', '₦2,500', '₦2,000', 'NGN'],
   // 8.6 rework round 1: two plain figures spent: never only the first (the menu shows the exact figure it would log)
   ['spent 12 on lunch and 5 on coffee', '£17', '£12'],
@@ -576,7 +575,7 @@ describe('task 8.6: a model never logs a figure the rules would not (amountOf is
   const firstFigure = () => new FakeLlm({ classify: (t: string) => ({ intent: { type: 'log_spend', amount: parseMoney(t) ?? 100 }, confidence: 0.95, source: 'llm' }) });
   it.each([
     ['£10-15 on lunch'], ['spent £10 to £15 on lunch'], ['spent £ 1 500 on rent'], ['spent £1.5 m on a house'], ['paid £10 per person'],
-    ['tickets £40 each'], ['paid £20 and got £5 change'], ['3 coffees at £2.50 each'], ['a £2 coffee and a £3 cake'], ["spent £1'500 on rent"],
+    ['tickets £40 each'], ['paid £20 and got £5 change'], ['3 coffees at £2.50 each'], ["spent £1'500 on rent"], // (fix round 3: 'a £2 coffee and a £3 cake' is two sure spends now, ahrPolishFix3Spend)
   ])('%s: nothing logged', async (text) => {
     const w = await world('GBP', { llm: firstFigure() });
     const before = w.state.txns.length;

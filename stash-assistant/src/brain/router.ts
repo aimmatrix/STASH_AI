@@ -88,6 +88,7 @@ import { trustTurn } from './trustTurn';
 import { parseGoalKeep, parseGoalCancel, parseGoalTargetChange } from './goalCancel';
 import { notARequest, speechAct, spendNegated } from './speechAct';
 import { spendVerdict } from './spendClause';
+import { focusSpend, twoSpendParts } from './spendFocus';
 import { goalNamedIn, readGoalPick, resolveGoal } from './goalResolve';
 import { accountNamesOf, checkCommand, commandLabel, commandRun, offerFirstFits, offerGrounded, suggestFor } from './commands';
 import { standsAlone, type OpenItem } from './standsAlone';
@@ -375,7 +376,7 @@ export async function handleInbound(
     }
   }
   if (failure) delete state.undoQuiet;
-  if (failure) await turnFailed(c, before, failure.err);
+  if (failure) await turnFailed(c, before, failure.err, String(i.text ?? '').trim());
   // Hardening D7 (OPS-9): turns, failed turns and how long they took (wall time, model and bank calls included).
   const turnMs = Date.now() - turnStarted;
   countOp('turns');
@@ -390,7 +391,7 @@ export async function handleInbound(
  * person's record goes back to how it was before the turn, keeping only the messages in and out (they happened); and one fixed line is
  * sent, once. FAIL-SAFE: nothing here can throw back to the webhook or send a second apology; a person removed this turn is left alone.
  */
-async function turnFailed(c: Ctx, before: UserState, err: unknown): Promise<void> {
+async function turnFailed(c: Ctx, before: UserState, err: unknown, raw: string): Promise<void> {
   const { deps, userId } = c;
   deps.log?.(`turn failed (${errorName(err)}) for ${maskUserId(userId)}`);
   if (c.removed) return;
@@ -408,14 +409,17 @@ async function turnFailed(c: Ctx, before: UserState, err: unknown): Promise<void
   }
   // Fix round 2 (N3): the apology answers their own text and asks them to try again: the question put back is still the last thing
   // asked, so it does not count as Stash sending something else since (their retry answers it).
-  // Fix round 3 (C1): ONLY when nothing was sent between that question and this turn. A nudge, a reminder, an earlier apology or the
-  // "I'd sent you something else since" line already closed it; an apology never makes a stale question answerable again.
+  // Fix round 3 (C1): ONLY when nothing was sent between that question and this turn (a nudge, a reminder, an earlier apology or the
+  // "I'd sent you something else since" line already closed it: an apology never makes a stale question answerable again), AND the
+  // text that failed was itself an answer to it (a yes, no or option: the retry is that answer again). A failed turn about something
+  // else ("what can I spend today?") would have let the question go had it worked (a send read-back closes on any other text), so the
+  // apology counts as sent since and a "yes" after it answers nothing.
   const after = deps.store.get(userId);
   if (after) {
     const out = turnMark(after).outbox;
     after.turnOut = out;
     const fa = after.flowAsk;
-    if (after.flow && fa && fa.type === after.flow.type && fa.flowAt === after.flow.at && fa.out === c.outAtStart) fa.out = out;
+    if (after.flow && fa && fa.type === after.flow.type && fa.flowAt === after.flow.at && fa.out === c.outAtStart && bareAnswer(raw)) fa.out = out;
     try { deps.store.put(after); } catch { /* the record as it is stands */ }
   }
 }
@@ -599,12 +603,20 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // Hardening C1 (MON-1, MON-13, MON-14): "4 quid 50", "£12 50", "3 pound fifty", "50p", "a fiver", "for 3.5" read as the pounds and pence
   // they are (moneyWords.ts). After send money and payee details, which read their own figures; pound accounts only.
   if (mine === 'GBP' && raw) raw = moneyWords(raw);
+  // Fix round 3 (item 10): a comment before the spend ("i know i shouldn't but £40 on games") or a figure that was never spent beside the
+  // one that was ("would've been £40 but got a discount, paid £30"): only the part that reports the spend is read (spendFocus.ts).
+  if (raw && !state.flow && !isLinking(state)) raw = focusSpend(raw) ?? raw;
+  // Fix round 3 (item 10): "☕️ £3.20": an emoji alone beside the amount names the thing bought.
+  if (raw) raw = emojiThing(raw);
   // Hardening C1 (rig T5): "spent -£5 on lunch" was logged as £5. A negative amount beside a spend word is never logged.
   if (raw && negativeAmount(raw) && /\b(?:spent|spend|paid|bought|cost|log|add)\b/i.test(raw)) return sayIt('reply', notSpendCopy.NEGATIVE);
   const foreign = state.profile.paused ? null : foreignMoney(raw, mine);
   if (foreign) return sayIt('reply', afford.currencyMismatch({ typed: foreign.currency, mine, amount: foreign.pence }));
   // Hardening C1 (live 8.3): euros (a currency no account uses) were not seen at all, and the text fell to a menu.
   const euros = state.profile.paused ? null : otherCurrency(raw);
+  // Fix round 3 (item 10): "paid $25 for gas" on a pound or naira account is read as euros are today: one line, nothing logged.
+  const dollars = mine !== 'USD' && !state.profile.paused ? /(?:\$\s?\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s?(?:dollars?|usd)\b)/i.exec(raw)?.[0] : undefined;
+  if (dollars && /\b(?:spent|spend|paid|bought|cost|log|add)\b/i.test(raw)) return sayIt('reply', notSpendCopy.otherCurrency(dollars.trim(), mine === 'NGN' ? 'naira' : 'pounds'));
   if (euros && /\b(?:spent|spend|paid|bought|cost|log|add)\b/i.test(raw)) return sayIt('reply', notSpendCopy.otherCurrency(euros, mine === 'NGN' ? 'naira' : mine === 'GBP' ? 'pounds' : 'dollars'));
   // Task 10.3: a picture with no words while signing up is not read (one line); with words, linking reads the words as before.
   if (!raw && isLinking(state)) return receiptsOn() ? sayIt('reply', receiptCopy.PHOTO_DURING_SIGNUP_LINE) : undefined;
@@ -1487,6 +1499,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // 2b. A typed spend while a basket question waits (task 10.2, BASKETS_ENABLED=1 only): never logged on top of the bank payment.
   //     Run 7 final review, finding 1: count, then ask. A spend naming the visit's shop is logged first (only a sure log_spend reading;
   //     an unsure one is routed as usual and the "did you mean" menu logs it); only the visit's own amount is asked about unlogged.
+  // 2-two. Fix round 3 (item 10): two spends in one text, each sure by the rules alone: both logged in one reply, one undo for both.
+  if (!state.flow && !open && !waiting && !c.parked && !c.images && (await twoSpendsTurn(c, raw, snap))) return;
+
   const basketSpend = basketSpendCheck(state, raw, rr, c.now);
   if (basketSpend && (basketSpend.how !== 'log_ask' || sureSpend(rr))) return basketSpendTurn(c, raw, basketSpend, rr);
 
@@ -4152,6 +4167,46 @@ export function cashId(state: Pick<UserState, 'txns' | 'undo'>, now: Date): stri
   return `${base}_${k}`;
 }
 
+/** Fix round 3 (item 10): "spent £12 on lunch and £5 on coffee": both logged, when the rules are sure of each part (spendFocus.ts). */
+async function twoSpendsTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
+  const parts = twoSpendParts(raw);
+  if (!parts) return false;
+  const read = parts.map((p) => ({ p, r: parseRules(p, { today: snap.today }) }));
+  const sure = read.every(({ p, r }) => r.intent.type === 'log_spend' && r.confidence >= RULES_SURE && !r.alternatives?.length && !r.notSpend && !r.unsure
+    && (r.intent.day === undefined || r.intent.day === snap.today) && spendVerdict(p) === null);
+  if (!sure) return false;
+  const { state, deps } = c;
+  const today = toLocalIsoDay(c.now, timeZoneFor(state.profile));
+  const txns: Txn[] = [];
+  const shown: string[] = [];
+  for (const { p, r } of read) {
+    const intent = r.intent as Extract<Intent, { type: 'log_spend' }>;
+    const label = spendLabel(intent.label, p);
+    const txn: Txn = { id: cashId(state, c.now), date: today, amount: -Math.abs(intent.amount), description: (label ?? 'cash spend').toUpperCase(), type: 'cash_manual', category: intent.category ?? guessCategory(label) };
+    state.txns.push(txn);
+    txns.push(txn);
+    shown.push(`${formatExact(intent.amount)}${label ? ` ${label}` : ''}`);
+  }
+  state.txns = state.txns.filter((t) => !txns.includes(t)); // (afterNewTxns adds them, as for one spend)
+  await afterNewTxns(deps, c.userId, txns, { source: 'cash' });
+  const after = refresh(state, c.now);
+  remember(c, { kind: 'spends', txns: txns.map((t) => ({ ...t })), shown });
+  await say(c, 'reply', `${copy.spendsLogged(shown)} ${copy.spendFigure({ day: after.day, tomorrow: tomorrowDaily(after.plan, after.day) })}`);
+  overSaid(state, after);
+  return true;
+}
+
+/** Fix round 3 (item 10): an emoji standing for the thing bought, when the text is only that emoji and an amount ("☕️ £3.20"). */
+const EMOJI_THING: Record<string, string> = { '☕': 'coffee', '🍕': 'pizza', '🍔': 'burger', '🍟': 'chips', '🍺': 'beer', '🍻': 'drinks', '🍷': 'wine', '🍸': 'cocktail',
+  '🚕': 'taxi', '🚖': 'taxi', '⛽': 'petrol', '🛒': 'groceries', '🍣': 'sushi', '🎬': 'cinema', '💇': 'haircut', '🚌': 'bus', '🚆': 'train', '🥪': 'sandwich',
+  '🌯': 'wrap', '🍦': 'ice cream', '🍰': 'cake', '🧋': 'bubble tea', '🥐': 'pastry', '💐': 'flowers', '🎟': 'tickets', '🎫': 'tickets' };
+function emojiThing(raw: string): string {
+  const rest = raw.replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, ' ');
+  if (/\p{L}/u.test(rest.replace(/\b(?:quid|pounds?|p)\b/gi, '')) || !/\d/.test(rest)) return raw;
+  const found = [...raw].map((ch) => EMOJI_THING[ch]).filter(Boolean);
+  return found.length === 1 ? `${found[0]} ${rest.trim()}` : raw;
+}
+
 async function logSpend(
   c: Ctx, intent: { amount: Pence; label?: string; category?: Category; day?: IsoDay }, raw = '',
   /** Task 10.3: the amount is shown exactly ('£15.20', not '£15') in the reply, as the receipt question showed it. */
@@ -4374,6 +4429,10 @@ function describeChange(c: Ctx, rec: UndoRecord): { what: string; say: string; a
     case 'split_paid': return splitCopy.splitChangeName(ch.kind, ch.label, ch.before.name);
     case 'category_plan': return { what: 'your budget by category', say: 'undo the budget by category', text: 'budget by category plan' };
     case 'screenshot_batch': return describeScreenshotBatch(ch);
+    case 'spends': {
+      const amount = ch.txns.reduce((n, t) => n - t.amount, 0);
+      return { what: ch.shown.join(' and '), say: `undo the ${ch.shown.join(' and ')}`, amount, text: ch.txns.map((t) => t.description.toLowerCase()).join(' ') };
+    }
     case 'owe': return describeOwe(c.state, ch);
   }
 }
@@ -4584,6 +4643,13 @@ function performUndo(c: Ctx, rec: UndoRecord, ask: boolean): { kind: OutboundKin
       const done = undoCategoryPlan(state, ch);
       if (done === 'changed') return { kind: 'reply', text: planCopy.planChangedSince(), blocked: true };
       return reply(planCopy.undonePlan(done === 'restored'));
+    }
+    // Fix round 3 (item 10): both spends one text logged, together.
+    case 'spends': {
+      const ids = new Set(ch.txns.map((t) => t.id));
+      if (!state.txns.some((t) => ids.has(t.id))) return { kind: 'reply', text: copy.alreadyGone() };
+      state.txns = state.txns.filter((t) => !ids.has(t.id));
+      return reply(copy.undoneSpends(ch.shown, standing(c)));
     }
     // Task 13.1: the spends one yes added from a bank-app screenshot, all of them, and nothing else.
     case 'screenshot_batch': {

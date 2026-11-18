@@ -827,6 +827,8 @@ export type UndoChange =
   | { kind: 'category_plan'; before: CategoryPlan | null; saved: CategoryPlan }
   /** Task 13.1 (SCREENSHOT_ENABLED=1 only): the spends one yes added from a bank-app screenshot; undo removes them all (brain/screenshotTurn.ts). */
   | { kind: 'screenshot_batch'; txns: Txn[]; totalMinor: Pence }
+  /** Fix round 3 (item 10): two spends logged from one text ("spent £12 on lunch and £5 on coffee"); undo removes both. */
+  | { kind: 'spends'; txns: Txn[]; shown: string[] }
   /**
    * Run 8 task 17.3 (OWE_ENABLED=1 only): "I owe Jay £20" saved, "paid Jay", a yes to "Mark it done?", or "cancel what I owe Jay". Undo
    * puts the record back exactly as it was (`before`, an exact copy) or, for a new one (`before` null), removes it.
