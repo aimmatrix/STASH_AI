@@ -193,3 +193,61 @@ describe('findings 4, 10: converted readers apply nothing on a doubtful yes, and
   });
   // (Split-paid: test/splitPaid.spec.ts "Merge M6". The owe asks: test/run8Owe.spec.ts "Merge M6".)
 });
+
+// ---------------------------------------------------------------------------------------------------------------------------------------
+// Finding 9, with the REAL scheduler (the reviewer injected the offer with deps.send, so it was untagged): a message that asks nothing
+// never closes the leftover offer; a plain yes word moves the money (finding 8); once the offer has run out of time, "yes" is told so.
+// ---------------------------------------------------------------------------------------------------------------------------------------
+import { createStore } from '../src/store/store';
+import { createClock, londonAt } from '../src/clock';
+import { createRecordingSender } from '../src/transport/outbox';
+import { signUp } from './support/signUp';
+import { handleInbound } from '../src/brain/router';
+import { advanceTo } from '../src/scheduler/scheduler';
+import type { Deps } from '../src/types';
+
+async function reviewed() {
+  const store = createStore();
+  const clock = createClock('2026-11-09T09:00:00Z');
+  const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock) };
+  const { userId } = await signUp(deps, { name: 'Sam', phone: '+447700900123', personaId: 'sam', consent: true });
+  for (const q of store.require(userId).questions) q.status = 'answered';
+  const say = async (text: string) => (await handleInbound(deps, { userId, text, channel: 'simulator' })).map((m) => m.text);
+  await say('I want to save £400 for a holiday by March'); await say('1');
+  await advanceTo(deps, londonAt('2026-11-15', '18:00'), { everyday: false });
+  const s = () => store.require(userId);
+  expect(s().flow?.type).toBe('leftover');
+  const saved = () => (s().goals[0] as { saved?: number }).saved ?? 0;
+  return { deps, clock, userId, say, s, saved };
+}
+describe('finding 9: the leftover offer from the real weekly review', () => {
+  it('a message that asks nothing, then "yes": the offer is asked again (never closed), and the next "yes" moves the money once', async () => {
+    const w = await reviewed();
+    const before = w.saved();
+    w.clock.set(londonAt('2026-11-15', '18:05').toISOString());
+    await w.deps.send(w.userId, 'sub_reminder', 'Netflix £10.99 goes out tomorrow.');
+    w.clock.set(londonAt('2026-11-15', '18:10').toISOString());
+    const again = await w.say('yes');
+    expect(again.join('\n')).toMatch(/Move the £\d+ you didn't spend into Holiday\?/);
+    expect(w.saved()).toBe(before);
+    await w.say('yes');
+    expect(w.saved()).toBeGreaterThan(before);
+  });
+  for (const text of ['lovely', 'fine by me', '100%']) {
+    it(`"${text}" moves the money first time (was: let the offer go)`, async () => {
+      const w = await reviewed();
+      const before = w.saved();
+      await w.say(text);
+      expect(w.saved()).toBeGreaterThan(before);
+    });
+  }
+  it('timed out under a message that asked nothing: "yes" is told it timed out, nothing moved', async () => {
+    const w = await reviewed();
+    const before = w.saved();
+    w.clock.set(londonAt('2026-11-15', '18:30').toISOString());
+    await w.deps.send(w.userId, 'sub_reminder', 'Netflix £10.99 goes out tomorrow.');
+    w.clock.set(londonAt('2026-11-15', '18:45').toISOString());
+    expect((await w.say('yes')).join('\n')).toMatch(/timed out/);
+    expect(w.saved()).toBe(before);
+  });
+});

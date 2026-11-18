@@ -206,6 +206,8 @@ interface Ctx {
   outAtStart?: number;
   /** Fix round 2 (N3): the open flow's question was said again this turn, unchanged (a held flow asked again, a re-ask). */
   flowAsked?: boolean;
+  /** Merge M6 (finding 9): this bare yes found a yes / no item that had just run out of time: it says so (TIMED_OUT). */
+  flowTimedOut?: boolean;
   /** Set while answering the "yes" of "yes, and also…", so the next question waits until the rest is handled. */
   holdNextQuestion?: boolean;
   /**
@@ -1387,7 +1389,12 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // A menu or question left from earlier cannot take "1", "yes" or "no" now: the old flow is dropped and the reply is just noted.
   // (A "same payment" question keeps its own lifetime: it ends with the user's day or a newer question, see expireSamePayment.)
   const bare = rr.intent.type === 'confirm' || rr.intent.type === 'decline' || (rr.intent.type === 'answer' && !!rr.intent.optionKey);
-  if (state.flow && state.flow.type !== 'same_payment' && flowSuperseded(state, c.now, bare)) state.flow = undefined;
+  if (state.flow && state.flow.type !== 'same_payment' && flowSuperseded(state, c.now, bare)) {
+    // (Merge M6, MR3a finding 9: a yes / no read-back or offer that ran out of time under a message that asked nothing, "yes" then: one line
+    // says it timed out and nothing was saved, never the plain "Okay." as if nothing had been asked.)
+    if (bare && yesNoOpen(state.flow) && !recent(state.flow.at ?? lastSent(state)?.at, c.now)) c.flowTimedOut = true;
+    state.flow = undefined;
+  }
 
   // 1. Paused: only RESUME / START gets through.
   if (state.profile.paused && !photoBeforePause(state, c.now, !!c.images?.length)) {
@@ -3992,7 +3999,7 @@ async function answerOrStray(c: Ctx, intent: Intent, raw?: string): Promise<void
     // Polish run (rig B row 37): Stash asked something in the last OPEN_QUESTION_MS that has closed since (another message took its
     // place): one line says so. Hardening C7 (UX-1): a question asked longer ago has timed out: nothing was saved, and it says so.
     if (closedAskRecently(c.state, c.now)) return say(c, 'reply', interruptCopy.QUESTION_CLOSED);
-    return say(c, 'reply', staleQuestion(c.state) && !askedJustNow(c.state, c.now) ? interruptCopy.TIMED_OUT : afford.noted());
+    return say(c, 'reply', (staleQuestion(c.state) && !askedJustNow(c.state, c.now)) || c.flowTimedOut ? interruptCopy.TIMED_OUT : afford.noted());
   }
   if (intent.type === 'answer') {
     const skip = !intent.optionKey && intent.freeText !== undefined && /^skip$/i.test(intent.freeText.trim());
