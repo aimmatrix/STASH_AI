@@ -189,6 +189,8 @@ export function payDaysIn(month: string, days: string[]): string {
 export function shopSpent(amount: string, shop: string, period: string, parts: string[]): string {
   return parts.length > 1 ? paragraphs(`${bold(`${amount} at ${shop} ${period}.`)}`, bulletLines(parts)) : bold(`${amount} at ${shop} ${period}.`);
 }
+// Review fix 4 (H3): money back in the period for something bought from the shop before it: its own line, never netted into the total.
+export function shopBack(back: string): string { return `Money back ${back} for something bought there before.`; }
 export function shopNothing(shop: string, period: string): string { return bold(`Nothing at ${shop} ${period} that I can see.`); }
 
 // Review fix 3 (finding 6): what is left for the weekend is what is left of the week (it runs to Sunday).

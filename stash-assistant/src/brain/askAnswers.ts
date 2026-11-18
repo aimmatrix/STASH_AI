@@ -877,11 +877,26 @@ export function shopReply(raw: string, state: UserState, snap: Snapshot): CodeRe
   // (Review fix 4, C1: a shop's payments are a locked topic, 'payments': every answer about one shop, its nothing line too, goes behind
   // the verify link in private mode, as the list of single payments does.)
   if (!view) return { lock: 'payments', text: askCopy.notHeld(formatDayMonth(held), range.words) };
+  // Review fix 4 (H3): the shop's own figure, the everydaySplit rule: each of ITS purchases in the range, less the refunds matched to that
+  // purchase that landed in the range too. A refund in the range of something bought before it is its own "money back" line; a refund
+  // after the range never touches it ("how much at argos in october": October's £45, though it came back on 9 Nov). Never the kind's
+  // refunds (H&M and Zara both Shopping): only refunds matched to this shop's own payments.
   const ids = new Set(ever.map((x) => x.id));
-  const paid = spendingBetween(state, snap, view.from, range.to).txns.filter((x) => ids.has(x.id));
+  const byId = new Map(all.map((x) => [x.id, x]));
+  const inRange = (d: IsoDay) => d >= view.from && d <= range.to;
+  const netOf = new Map<string, number>();
+  let back = 0;
+  for (const x of all) {
+    if (!(x.amount > 0 && x.refundOf && ids.has(x.refundOf) && inRange(x.date))) continue;
+    const of = byId.get(x.refundOf);
+    if (of && inRange(of.date)) netOf.set(of.id, (netOf.get(of.id) ?? 0) + x.amount);
+    else back += x.amount;
+  }
+  const paid = ever.filter((x) => inRange(x.date)).map((x) => ({ ...x, amount: x.amount + (netOf.get(x.id) ?? 0) })).filter((x) => x.amount < 0);
   const name = shop.split(' ').map((x) => (/&/.test(x) || x.length <= 2 ? x.toUpperCase() : askCopy.capital(x))).join(' ');
   const words2 = view.part ? `${range.words} (from ${formatDayMonth(view.from)})` : range.words;
-  if (paid.length === 0) return { lock: 'payments', text: [askCopy.shopNothing(name, words2), ...notesFor(state, snap, view)].join(' ') };
+  const backLine = back > 0 ? askCopy.shopBack(money(back)) : '';
+  if (paid.length === 0) return { lock: 'payments', text: [[askCopy.shopNothing(name, words2), ...notesFor(state, snap, view)].join(' '), backLine].filter(Boolean).join('\n\n') };
   // (One line per merchant the shop word covers, "UBER EATS" and "UBER TRIP"; card references, "AMAZON.CO.UK*2H7", are one merchant.)
   // (Review fix 4, H2: by the merchant's own name, never the library's grouping, so two names in a total are always two lines.)
   const keyOf = new Map<string, string>();
@@ -896,7 +911,7 @@ export function shopReply(raw: string, state: UserState, snap: Snapshot): CodeRe
   const total = [...by.values()].reduce((a, b) => a + b, 0);
   const f = lineFormat(by.size > 1 ? [...by.values()] : [total], total);
   const parts = [...by.entries()].sort((a, b) => b[1] - a[1]).map(([n, v]) => `${n} ${f(v)}`);
-  return { lock: 'payments', text: [askCopy.shopSpent(f(total), name, words2, parts), notesFor(state, snap, view).join(' ')].filter(Boolean).join('\n\n') };
+  return { lock: 'payments', text: [askCopy.shopSpent(f(total), name, words2, parts), notesFor(state, snap, view).join(' '), backLine].filter(Boolean).join('\n\n') };
 }
 
 const MONEY_IN_SHAPES = shapes([

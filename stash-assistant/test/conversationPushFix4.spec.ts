@@ -274,3 +274,69 @@ describe('3 (H2). a shop\'s total is that shop only: no other business with its 
     expect(await w.ask('how much at tesco this week')).toMatch(/^\*£32(?:\.49)? at Tesco/);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('4 (H3). a shop\'s total: its purchases in the period, less only the refunds of THOSE purchases that landed in it', () => {
+  async function argos() {
+    const w = await reviewed();
+    const s0 = w.snap();
+    w.edit((st) => st.txns.push(t('c_argos', '2026-10-20', -4500, 'ARGOS', { category: 'Shopping' }), t('c_argos_r', s0.plan.countFrom, 4500, 'ARGOS REFUND', { type: 'refund', category: 'Shopping' })));
+    return w;
+  }
+  it('"argos in october": the £45 bought in October, though it came back in November', async () => {
+    const w = await argos();
+    expect(await w.ask('how much did i spend at argos in october')).toMatch(/^\*£45 at Argos in October\.\*/);
+  });
+  it('"argos this week": nothing bought, and the money back for October\'s purchase said on its own line', async () => {
+    const w = await argos();
+    const out = await w.ask('how much did i spend at argos this week');
+    expect(out).toMatch(/^\*Nothing at Argos this week/);
+    expect(out).toMatch(/Money back £45 for something bought there before\./);
+  });
+  it('H&M this week: £60 bought less its own £20 back = £40 (never Zara\'s refund)', async () => {
+    const w = await reviewed();
+    const out = await w.ask('how much did i spend at h&m this week');
+    expect(out).toMatch(/^\*£40 at H&M this week so far\.\*/);
+    expect(out).not.toMatch(/Money back/);
+  });
+  it('Zara in October: the £45 bought then (its refund landed in November); Zara this week: nothing bought, £45 back', async () => {
+    const w = await reviewed();
+    expect(await w.ask('how much did i spend at zara in october')).toMatch(/^\*£45 at Zara in October\.\*/);
+    const wk = await w.ask('how much did i spend at zara this week');
+    expect(wk).toMatch(/^\*Nothing at Zara this week/);
+    expect(wk).toMatch(/Money back £45/);
+  });
+  it('a refund in the period of a purchase in the period nets into the shop\'s own line; a later refund does not', async () => {
+    const w = await reviewed();
+    const s0 = w.snap();
+    w.edit((st) => st.txns.push(t('x_ar', s0.plan.countFrom, -3000, 'ARGOS', { category: 'Shopping' }), t('x_ar_r', s0.today, 1000, 'ARGOS REFUND', { type: 'refund', category: 'Shopping' })));
+    expect(await w.ask('how much at argos this week')).toMatch(/^\*£20 at Argos this week so far\.\*$/);
+  });
+});
+
+describe('8 (M1). a refund is matched to its own shop\'s purchase, never another shop sharing a kind', () => {
+  it('Zara\'s refund is Zara\'s purchase, H&M\'s is H&M\'s', async () => {
+    const w = await reviewed();
+    const txns = w.snap().analysis.txns;
+    expect(txns.find((x) => x.id === 'r_zara_r')?.refundOf).toBe('r_zara');
+    expect(txns.find((x) => x.id === 'r_hm_r')?.refundOf).toBe('r_hm');
+  });
+  it('a refund from a shop never bought from is left unmatched, not netted into another shop of the kind', async () => {
+    const { matchRefunds } = await import('../src/engine/refunds');
+    const out = matchRefunds([t('p', '2026-11-01', -6000, 'H&M', { category: 'Shopping' }), t('r', '2026-11-03', 2000, 'ZARA REFUND', { type: 'refund', category: 'Shopping' })]);
+    expect(out.find((x) => x.id === 'r')?.refundOf).toBeUndefined();
+  });
+  it('one brand under two names still matches ("AMZN MKTP UK" refund of an "AMAZON.CO.UK*2H7" purchase); same own name beats same first word', async () => {
+    const { matchRefunds } = await import('../src/engine/refunds');
+    const a = matchRefunds([t('p', '2026-11-01', -1999, 'AMAZON.CO.UK*2H7'), t('r', '2026-11-03', 1999, 'AMZN MKTP UK', { type: 'refund' })]);
+    expect(a.find((x) => x.id === 'r')?.refundOf).toBe('p');
+    const b = matchRefunds([t('p1', '2026-11-02', -12000, 'BOOTS OPTICIANS'), t('p2', '2026-11-01', -650, 'BOOTS'), t('r', '2026-11-03', 650, 'BOOTS REFUND', { type: 'refund' })]);
+    expect(b.find((x) => x.id === 'r')?.refundOf).toBe('p2');
+  });
+  it('the breakdown: Zara\'s £45 is money back for October, H&M netted to £40 (+ Amazon £19.99 = Shopping £59.99)', async () => {
+    const w = await reviewed();
+    const out = await w.ask('where did my money go this week');
+    expect(out).toMatch(/• Shopping £59\.99/);
+    expect(out).toMatch(/• Money back -£45/);
+  });
+});
