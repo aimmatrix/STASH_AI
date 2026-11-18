@@ -257,3 +257,31 @@ describe('XR4-10: a named day this year, today or within 14 days, is never last 
     expect(await on('2026-12-05', 'how much did i spend on christmas')).toMatch(/on Christmas \(Thu 25 Dec 2025\)/);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('polish fix5 left-overs', () => {
+  it.each(['it should have been £15 but they charged £18', "should've been £15 but they charged me £18", 'it should have been £15, they charged £18'])('"%s": the £18 charged is asked about, never a summed £33; nothing logged unasked', async (text) => {
+    const w = await person();
+    const out = await w.ask(text);
+    expect(out).not.toMatch(/£33/);
+    expect(out).toMatch(/Did you mean one of these\?\n1 Log £18 you spent/);
+    expect(w.s().txns.filter((t) => t.type === 'cash_manual')).toHaveLength(0);
+    await w.ask('1');
+    expect(w.s().txns.filter((t) => t.type === 'cash_manual').map((t) => t.amount)).toEqual([-1800]);
+  });
+  it.each(['spent £7 on lunch', '£7 on lunch', 'how much is left this week'])('split read-back, then "%s" alone: its reply, then the split\'s one let-go line', async (text) => {
+    const w = await person();
+    await w.ask('split £48 dinner with jay');
+    const out = await w.asks(text);
+    expect(out.length).toBeGreaterThanOrEqual(2);
+    expect(out.at(-1)).toBe("I've let the split question go, so that split isn't saved. Say it again if you still want it.");
+    expect(w.s().splits ?? []).toHaveLength(0);
+    expect(w.s().flow).toBeUndefined();
+  });
+  it('a new split said at the read-back replaces it, with no let-go line', async () => {
+    const w = await person();
+    await w.ask('split £48 dinner with jay');
+    const out = await w.asks('split £30 taxi with sam');
+    expect(out).toEqual(['Split £30 for the taxi: £15 each for you and Sam. Shall I save it?']);
+  });
+});

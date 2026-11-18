@@ -143,6 +143,8 @@ type Rules = ReturnType<typeof parseRules>;
 interface Ctx {
   deps: Deps;
   state: UserState;
+  /** Merge M2 (polish fix5 left-over): a split read-back let go this turn because the text was a message of its own. */
+  splitLetGo?: FlowState;
   /** Hardening C10 (UX-10): where the text came from (a tapback goes only on iMessage). */
   channel?: InboundMessage['channel'];
   /** The split question waiting at the start of this message (see routeAll); handed back only to splitTurn. */
@@ -658,6 +660,10 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   } else if (!(await reminderToggle(state, raw, sayIt)) && !(await relinkRequest(c, raw))) {
     await route(c, raw);
   }
+  // Merge M2 (polish fix5 left-over, principle 4): a split read-back let go by a message of its own ("spent £7 on lunch" while "Shall I
+  // save it?" waited) is never let go in silence: its one line, after that message's reply, as other flows do. Not when the turn opened
+  // another split or said nothing else (no reply to follow).
+  if (c.splitLetGo && state.flow?.type !== 'split' && c.sent.length > 0) await say(c, 'reply', heldLetGoLine(c.splitLetGo));
   if (state.onboarding?.step === 'goal_flow' && !state.flow) await continueAfterGoal(deps, state, c.now, sayIt);
 }
 
@@ -4076,6 +4082,7 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
       if (yes || optionKey === '1') { await splitConfirm(c, flow, 'yes', snap); return true; }
       if (no || optionKey === '2') { await splitConfirm(c, flow, 'no', snap); return true; }
       state.flow = undefined;
+      c.splitLetGo = flow; // (the text is read fresh; the split's one let-go line follows its reply, end of routeAll)
       return false;
     }
 

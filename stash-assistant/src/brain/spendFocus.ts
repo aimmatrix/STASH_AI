@@ -12,7 +12,7 @@ import { spendVerdict } from './spendClause';
 
 const FIGURE = /[£₦$€]\s?\d|\b\d+(?:\.\d{1,2})?\s?(?:quid|pounds?|p)\b/i;
 const FIGURE_COUNT = /[£₦$€]\s?\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s?(?:quid|pounds?)\b/gi;
-const PAST_SPEND = /\b(?:spent|paid|bought|blew|dropped|splashed(?: out)?|forked out|came to|cost me|ended up (?:spending|paying)|wasted|got)\b/i;
+const PAST_SPEND = /\b(?:spent|paid|bought|charged(?: me)?|blew|dropped|splashed(?: out)?|forked out|came to|cost me|ended up (?:spending|paying)|wasted|got)\b/i;
 /** A figure that was never spent: what it would have been, was going to be, or usually is. */
 const WOULD_BE = /\b(?:would|should|could|might)(?:'?ve| have)? been\b|\b(?:was|were) (?:meant|supposed|going|gonna) to (?:be|cost)\b|\b(?:was|were) gonna (?:be|cost)\b|\b(?:usually|normally) (?:costs?|is|are|£)/i;
 /** Words that make a sentence something other than a plain spend report: a question, a split, money between people, a goal… */
@@ -42,7 +42,10 @@ export function focusSpend(raw: string): string | null {
   const unspent = withFigure.filter((p) => WOULD_BE.test(p) || spendVerdict(p) === 'not_done' || spendVerdict(p) === 'negated');
   if (spent.length !== 1 || spent.length + unspent.length !== withFigure.length || NOT_PLAIN.test(spent[0])) return null;
   // (Fix round 4, item 10: "ended up paying £42" is "paid £42": "ended" is no label.)
-  return spent[0].replace(/^(?:and|then|so)\s+/i, '').replace(/^(?:(?:i|we)\s+)?ended up (?:paying|spending)\b/i, 'paid');
+  // (Merge M2, polish fix5 left-over: "should have been £15 but they charged £18": the £18 alone, as a bare amount, so it is asked about
+  // ("Log £18 you spent?"), never logged unasked and never summed with the £15.)
+  return spent[0].replace(/^(?:and|then|so)\s+/i, '').replace(/^(?:(?:i|we)\s+)?ended up (?:paying|spending)\b/i, 'paid')
+    .replace(/^(?:(?:they|he|she|it|the \w+)\s+)?charged(?:\s+(?:me|us))?\s+/i, '');
 }
 
 /** A reply and nothing more: "yes", "no", "ok", "yeah sorry". */
