@@ -510,6 +510,13 @@ export function undoLeft(): string {
   return "OK, I've left it as it is.";
 }
 /** "undo the £12 lunch" when no change like that is there to undo. */
+/** Fix round 4 (item 11): "undo the coffee" with two coffees logged lately: which one, by amount. */
+export function whichToUndo(items: { amount: Pence; label?: string }[]): string {
+  const named = items.map((i) => `the ${exact(i.amount)}${onWhat(i.label)}`);
+  const list = named.length <= 2 ? named.join(' or ') : `${named.slice(0, -1).join(', ')} or ${named[named.length - 1]}`;
+  const first = items[0];
+  return `Which one: ${list}? Say it with the amount, like "undo the ${exact(first.amount)}${first.label ? ` ${first.label}` : ''}".`;
+}
 export function noSuchChange(): string {
   return "I can't find that to undo, so I haven't changed anything.";
 }

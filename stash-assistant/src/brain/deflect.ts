@@ -92,14 +92,18 @@ const VOWELLESS_WORD = /^(?:h+m+|m+|s+h+|b+r+|g+r+|p+f+t+|p+s+t+|t+s+k+(?:t+s+k+
  * is never mashing (thnx, thnks, nvmd, kthx, hmrc, cwtch, crwth, ttfn, mmhmm, hmph), and consonant clusters in a real word never count
  * (strengths, twelfths, knightsbridge, Pszczyna). Anything not caught here goes on to the model when there is one.
  */
+/** Fix round 4 (item 11): the letter pairs and starts that make a word without a, e, i, o, u or y look Welsh (w is the vowel there). */
+const WELSH_LOOK = /ll|dd|ch|ff|rh|^(?:cw|gw|tw|dw|pw|bw|ffw|chw)/;
 function mashedWord(w: string): boolean {
   if (!/^[a-z]{4,}$/.test(w)) return false;
   if (VOWELLESS_WORD.test(w)) return false;
   const back = [...w].reverse().join('');
   if (KEY_ROWS.some((row) => row.includes(w) || row.includes(back))) return true;
   if (/^(.)\1{3,}$/.test(w)) return true;
-  // (Fix round 3, item 11: w counts as a vowel too, as in Welsh: "Llwchwr", "cwmbran" are words.)
-  return w.length >= 6 && !/[aeiouyw]/.test(w);
+  // (Fix round 3, item 11: w counts as a vowel too, as in Welsh: "Llwchwr", "cwmbran" are words.) Fix round 4 (item 11): only in a
+  // Welsh-looking word (ll, dd, ch, ff, rh, or a start like cw/gw/tw/dw/pw): "sdfwkjhg", "wkjhgfd", "qwkjhgfw" are mashing again.
+  if (w.length < 6 || /[aeiouy]/.test(w)) return false;
+  return !(/w/.test(w) && WELSH_LOOK.test(w));
 }
 
 /**

@@ -3580,6 +3580,15 @@ function heldStillOpen(state: UserState, held: FlowState, now: Date): boolean {
 
 /** The question a held flow asked, exactly as Stash sent it (the message tagged as asking it at its own time), or undefined. */
 function heldQuestionText(state: UserState, held: FlowState): string | undefined {
+  // Fix round 4 (item 11): "Undo the £12 on lunch?" asked again says the change as it stands NOW (a correction since may have made it £18).
+  if (held.type === 'undo_confirm') {
+    const rec = held.recId ? (state.undo ?? []).find((r) => r.id === held.recId && !r.undone) : undefined;
+    if (rec) {
+      const what = describeChange({ state } as Ctx, rec).what;
+      const asked = [...state.outbox].reverse().find((m) => m.asks?.key === flowKey(held))?.text ?? '';
+      return withoutNotCaught(asked).startsWith('Do you mean') ? copy.didYouMeanUndo({ what }) : copy.undoAsk({ what });
+    }
+  }
   const key = flowKey(held);
   for (let i = state.outbox.length - 1; i >= 0; i -= 1) {
     const m = state.outbox[i];
@@ -4609,7 +4618,8 @@ async function undoLast(c: Ctx, o: { older: boolean; ask: boolean }): Promise<vo
 }
 
 /** "undo the £12 lunch", "undo the £20 in Holiday", "undo my answer": the named change (the newest that fits), wherever it is in the list. */
-async function undoNamed(c: Ctx, ref: { amount?: Pence; words: string[] }): Promise<boolean> {
+async function undoNamed(c: Ctx, ref: { amount?: Pence; words: string[]; label?: 'undo' | 'other' }): Promise<boolean> {
+  if (ref.label) return undoByLabel(c, ref.words, ref.label === 'undo');
   const list = c.state.undo ?? [];
   const matches = [...list].reverse().filter((r) => {
     const d = describeChange(c, r);
@@ -4634,6 +4644,54 @@ async function undoNamed(c: Ctx, ref: { amount?: Pence; words: string[] }): Prom
     if (!out.blocked) { rec.undone = true; c.stamp = true; }
     await say(c, out.kind, out.text);
   }
+  return true;
+}
+
+/**
+ * Fix round 4 (item 11): "undo the coffee", "remove the lunch": the recent spend with that label (logged alone or as one of two or three
+ * in one text), undone on its own. None: "undo the tea" says so, "remove the reminder" is routed as before. Several: nothing changes and one line asks which, by
+ * amount. Only spends still in the undo window and after the last review.
+ */
+async function undoByLabel(c: Ctx, words: string[], undoSaid: boolean): Promise<boolean> {
+  const { state } = c;
+  const hits: { rec: UndoRecord; txn: Txn }[] = [];
+  for (const rec of [...(state.undo ?? [])].reverse()) {
+    if (rec.undone || recordLimit(c, rec) !== 'ok') continue;
+    const ch = rec.change;
+    const made = ch.kind === 'spend' ? [ch.txn] : ch.kind === 'spends' ? ch.txns : [];
+    for (const was of made) {
+      const txn = state.txns.find((t) => t.id === was.id);
+      if (!txn || hits.some((h) => h.txn.id === txn.id)) continue;
+      const text = `${itemLabel(c, txn) ?? ''} ${txn.description}`.toLowerCase();
+      if (words.every((w) => new RegExp(`\\b${w.replace(/[^a-z']/g, '')}`).test(text))) hits.push({ rec, txn });
+    }
+  }
+  // (None: "undo the tea" says so; "delete my account", "remove the reminder" are routed as before.)
+  if (hits.length === 0) {
+    if (!undoSaid) return false;
+    await say(c, 'reply', copy.noSuchChange());
+    return true;
+  }
+  if (hits.length > 1) {
+    await say(c, 'reply', copy.whichToUndo(hits.slice(0, 3).map((h) => ({ amount: -h.txn.amount, label: itemLabel(c, h.txn) }))));
+    return true;
+  }
+  const { rec, txn } = hits[0];
+  const ch = rec.change;
+  if (ch.kind === 'spends' && ch.txns.length > 1) {
+    // One of several logged together: only this one goes; the rest stay, and "undo" still takes them back together.
+    const i = ch.txns.findIndex((t) => t.id === txn.id);
+    state.txns = state.txns.filter((t) => t.id !== txn.id);
+    if (state.flow?.type === 'same_payment' && state.flow.cashId === txn.id) state.flow = undefined;
+    ch.txns = ch.txns.filter((t) => t.id !== txn.id);
+    if (i >= 0) ch.shown = ch.shown.filter((_, k) => k !== i);
+    c.stamp = true;
+    await say(c, 'reply', copy.undoneSpend({ amount: -txn.amount, label: itemLabel(c, txn), figure: standing(c) }));
+    return true;
+  }
+  const out = performUndo(c, rec, false);
+  if (!out.blocked) { rec.undone = true; c.stamp = true; }
+  await say(c, out.kind, out.text);
   return true;
 }
 

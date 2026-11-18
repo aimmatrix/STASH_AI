@@ -165,7 +165,7 @@ const CLAUSE_BREAK = /,(?!\d)|\.(?!\d)|[;!?]|\p{Extended_Pictographic}/gu;
 const SPEND_LABEL_END = new Set(['lol', 'lmao', 'haha', 'hahaha', 'btw', 'tbh', 'smh', 'again', 'though', 'tho', 'but', 'which', 'so', 'because', 'cos', 'coz', 'cause', 'never', 'x', 'xx',
   'already', 'before', 'after', 'when', 'while', 'until', 'since']); // (fix round 3, N6: "on dinner before I noticed", "for the parking already")
 /** The spending word a label comes after ("didnt have breakfast so SPENT £6 on a sandwich"). */
-const LABEL_VERB = /^(?:spent|spend|spending|paid|pay|paying|bought|buy|got|grabbed|had|treated|splashed|ordered|cost|costs|blew|dropped|spnt|spet|spen|spnd|payed|wasted|blown|splurged|forked)$/;
+const LABEL_VERB = /^(?:spent|spend|spending|paid|pay|paying|bought|buy|got|grabbed|had|treated|splashed|ordered|cost|costs|blew|dropped|spnt|spet|spen|spnd|payed|wasted|blown|splurged|forked|spnet|sepnt|speant|spendt)$/;
 const LABEL_PREP = new Set(['on', 'at', 'for', 'in']);
 /**
  * Fix round 2 (N6): never the label, wherever it stands: an interjection ("ugh £18 on uber", "omg £9 on a cocktail"), a word for being
@@ -174,7 +174,7 @@ const LABEL_PREP = new Set(['on', 'at', 'for', 'in']);
  */
 // (Fix round 3, N6: fillers, interjections, qualifiers, negatives and misspelt spending words too: "bruh £35 on a haircut", "oh well £20
 // on wine", "almost £50 on groceries", "no regrets £30 on shoes", "wasted £30 on a gym class", "spnt £15 on lunch".)
-const NEVER_LABEL = /^(?:ugh|urgh|omg|oops|whoops|wow|argh|damn|ffs|oof|welp|yikes|honestly|ngl|tbh|splurged?|splurging|charged|charge|caught|came|topped|worth|bruh|bro|oh|well|meh|idk|anyway|lol|smh|not|no|almost|nearly|barely|under|over|like|literally|basically|probably|maybe|actually|regrets?|wasted|wasting|spnt|spet|spen|spnd|payed|didn'?t|didnt|did|think|thought|know|knew|believe|never|can'?t|cant|couldn'?t|couldnt|shouldn'?t|shouldnt|would'?ve|wouldve|would|i'?d|id|we'?d|month|week|year|weekend|end|noticed|realised|realized)$/;
+const NEVER_LABEL = /^(?:ugh|urgh|omg|oops|whoops|wow|argh|damn|ffs|oof|welp|yikes|honestly|ngl|tbh|splurged?|splurging|charged|charge|caught|came|topped|worth|bruh|bro|oh|well|meh|idk|anyway|lol|smh|not|no|almost|nearly|barely|under|over|like|literally|basically|probably|maybe|actually|regrets?|wasted|wasting|spnt|spet|spen|spnd|payed|didn'?t|didnt|did|think|thought|know|knew|believe|never|can'?t|cant|couldn'?t|couldnt|shouldn'?t|shouldnt|would'?ve|wouldve|would|i'?d|id|we'?d|month|week|year|weekend|end|noticed|realised|realized|innit|bout|spnet|sepnt|speant|spendt|spet|too|aswell|by|lunchtime|teatime|bedtime|midday|noon)$/;
 /** Fix round 2 (N6): a pronoun at the front of the words left is the one who did it, never the thing ("they charged me £12"). */
 const LEAD_PRONOUN = /^(?:they|he|she|we|you)$/;
 /** Fix round 2: a word that starts a comment after the thing bought, after "and" ("on a coat and i love it", "on lunch and can't complain"). */
@@ -1749,7 +1749,7 @@ export type TxnCorrection =
 export type Correction =
   | { type: 'undo'; older: boolean }
   /** "undo the £12 lunch", "undo the £20 in Holiday", "undo my answer": names the change, so it need not be the last thing that happened. */
-  | { type: 'undo_ref'; amount?: Pence; words: string[] }
+  | { type: 'undo_ref'; amount?: Pence; words: string[]; /** Fix round 4 (item 11): "undo the coffee": only a word or two naming a recent spend ('undo' when the word was undo). */ label?: 'undo' | 'other' }
   | { type: 'wrong'; fix?: TxnCorrection }
   | TxnCorrection;
 
@@ -1769,6 +1769,7 @@ const WRONG_RE = new RegExp(
 const AMT_SRC = `(?:[£₦$€]\\s?\\d[\\d,]*(?:\\.\\d{1,2})?[km]?|\\d[\\d,]*(?:\\.\\d{1,2})?(?:\\s?(?:quid|pounds?|naira|gbp|ngn))?)`;
 const AMT = `(${AMT_SRC})`;
 const UNDO_REF_RE = new RegExp(`^(?:undo|delete|remove|scrap|take back)\\s+(?:the\\s+|my\\s+)?(?:${AMT}(?:\\s+(.+))?|(.+\\s+goal)|(answer))$`);
+const UNDO_LABEL_RE = /^(?:undo|delete|remove|scrap|take off|take back|get rid of)\s+(?:the|my|that)\s+([a-z][a-z']{1,20}(?: [a-z][a-z']{1,20})?)(?:\s+(?:one|spend|please|pls|thanks))?$/;
 const REF_STOP = new Set(['on', 'in', 'for', 'to', 'into', 'the', 'a', 'an', 'my', 'some', 'of']);
 const BE = "(?:that|it|this)(?:'?s|\\s+(?:is|was))?";
 
@@ -1951,6 +1952,13 @@ export function parseCorrection(raw: string, today: IsoDay): Correction | null {
     const words = (ref[2] ?? ref[3] ?? ref[4] ?? '').split(/\s+/).filter((w) => w && !REF_STOP.has(w));
     if (ref[1] !== undefined && amount === undefined) return null; // an amount we cannot read for certain: nothing is named
     return { type: 'undo_ref', ...(amount !== undefined ? { amount } : {}), words };
+  }
+  // Fix round 4 (item 11): "undo the coffee", "remove the lunch": a recent spend named by its label (the router finds it, or routes the
+  // text as before: "delete my account" names no spend). Never a split ("undo the dinner split": splitTurn) or a goal.
+  const byLabel = t.match(UNDO_LABEL_RE);
+  if (byLabel && !/\b(?:split|goal|goals|answer|account|data|bank|everything|all|reminders?|notifications?|messages?|card|subscription)\b/.test(byLabel[1])) {
+    const words = byLabel[1].split(/\s+/).filter((w) => w && !REF_STOP.has(w));
+    if (words.length) return { type: 'undo_ref', words, label: /^undo\b/.test(t) ? 'undo' : 'other' };
   }
   const wrong = /^(?:(?:no|nope|nah)\s+)?wrong$/.test(t) ? ([t, ''] as RegExpMatchArray) : t.match(WRONG_RE);
   if (wrong) {

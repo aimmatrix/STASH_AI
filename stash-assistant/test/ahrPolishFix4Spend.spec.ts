@@ -226,3 +226,66 @@ describe('item 10: a spend is never lost because something else was in the same 
     expect((await said(text)).logged).toEqual(want);
   });
 });
+
+describe('item 11: undo by label, the re-asked undo figure, gibberish, labels', () => {
+  const cashOf = (s: UserState) => s.txns.filter((t) => t.id.startsWith('cash_')).map((t) => `${-t.amount}:${t.description}`);
+  it.each([
+    ['undo the coffee', ['spent £12 on lunch and £5 on coffee'], ['1200:LUNCH']],
+    ['remove the lunch', ['spent £12 on lunch and £5 on coffee'], ['500:COFFEE']],
+    ['undo the lunch', ['spent £12 on lunch', 'spent £3 on coffee'], ['300:COFFEE']],
+    ['undo the coffee', ['spent £5 on coffee'], []],
+  ] as [string, string[], string[]][])('"%s" after %j', async (text, before, left) => {
+    const p = await person({ goals: TWO });
+    const r = await p.run(text, before);
+    expect(cashOf(r.now)).toEqual(left);
+    expect(r.out).toMatch(/^Removed: /);
+  });
+  it('two coffees: nothing changes, one line asks which by amount; "undo the £4 coffee" then takes that one', async () => {
+    const p = await person({ goals: TWO });
+    const r = await p.run('undo the coffee', ['spent £3 on coffee', 'spent £4 on coffee']);
+    expect(cashOf(r.now)).toEqual(['300:COFFEE', '400:COFFEE']);
+    expect(r.out).toMatch(/^Which one: the £4 on coffee or the £3 on coffee\?/);
+    const y = await p.run('undo the £4 coffee');
+    expect(cashOf(y.now)).toEqual(['300:COFFEE']);
+  });
+  it('after "undo the coffee", a bare "undo" takes back the rest of that two-spend log', async () => {
+    const p = await person({ goals: TWO });
+    const r = await p.run('undo', ['spent £12 on lunch and £5 on coffee', 'undo the coffee']);
+    expect(cashOf(r.now)).toEqual([]);
+  });
+  it('"undo the tea" with no tea: nothing changes, one line; "delete my account" is still the deletion request', async () => {
+    const p = await person({ goals: TWO });
+    const r = await p.run('undo the tea', ['spent £5 on coffee']);
+    expect(cashOf(r.now)).toEqual(['500:COFFEE']);
+    expect(r.out).toMatch(/can't find that to undo/);
+    expect((await p.run('delete my account')).out).toMatch(/Reply DELETE/);
+  });
+  it('a re-asked undo question quotes the figure as it stands after a correction', async () => {
+    const p = await person({ goals: TWO });
+    await p.say('spent £12 on lunch');
+    p.step(3600_000);
+    await p.say('what can I spend today?');
+    await p.say('undo');
+    await p.say('actually it was £18 not £12');
+    const r = await p.run('yes');
+    expect(r.out).toContain('Undo the £18 on lunch?');
+    expect(r.out).not.toContain('£12');
+  });
+  it('gibberish: w is a vowel only in a Welsh-looking word', async () => {
+    const { gibberish } = await import('../src/brain/deflect');
+    for (const g of ['sdfwkjhg', 'wkjhgfd', 'qwkjhgfw', 'jkwhdfgx']) expect(gibberish(g), g).toBe(true);
+    for (const w of ['Llwchwr', 'cwmbran', 'Pwllheli', 'crwth', 'cwtch', 'rhythm', 'hmm', 'gwrych']) expect(gibberish(w), w).toBe(false);
+  });
+  it.each([
+    ['lunch was £11 innit', 1100, 'LUNCH'], ['bout £7 on a kebab', 700, 'KEBAB'], ['spnet £14 on a takeaway', 1400, 'TAKEAWAY'],
+    ['sepnt £9 on lunch', 900, 'LUNCH'], ["we'd spent £100 by lunchtime", 10000, 'CASH SPEND'], ['spent £5 on coffee too', 500, 'COFFEE'],
+  ] as [string, number, string][])('"%s" never takes a filler as the label', async (text, amount, label) => {
+    const { logged, labels } = await said(text);
+    expect(logged).toEqual([amount]);
+    expect(labels).toEqual([label]);
+  });
+  it('"£3 on a lottery ticket" is Entertainment, never Transport', async () => {
+    const { r } = await said('£3 on a lottery ticket');
+    expect(added(r.was, r.now)[0]?.category).toBe('Entertainment');
+  });
+});
