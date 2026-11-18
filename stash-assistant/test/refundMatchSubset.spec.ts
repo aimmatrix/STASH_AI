@@ -403,6 +403,117 @@ describe('X7: real bank text (XR5 findings A-D, H)', () => {
   });
 });
 
+// Review fix 8 (XR7 findings 1, 2, 3, 5, 6, 7, JUST EAT): one purchase, one refund. 'match' rows: e201f0a9 matched it too.
+const X8_ROWS: [finding: string, purchase: string, refund: string, want: 'match' | 'none'][] = [
+  // (1: spacing never joins a card product to its shop; CC, CREDITCARD, MASTERCARD however written.)
+  ['1', 'TESCO STORES 3317', 'TESCO CREDIT  CARD REFUND', 'none'],
+  ['1', 'SAINSBURYS S/MKTS', 'SAINSBURYS CREDIT  CARD REFUND', 'none'],
+  ['1', 'M&S SIMPLY FOOD', 'M&S CREDIT  CARD REFUND', 'none'],
+  ['1', 'TESCO STORES 3317', 'tesco credit  card refund', 'none'],
+  ['1', 'TESCO STORES 3317', 'TESCO CREDIT\tCARD REFUND', 'none'],
+  ['1', 'TESCO STORES 3317', 'TESCO CREDIT CARD  REFUND', 'none'],
+  ['1', 'SAINSBURYS S/MKTS', 'SAINSBURYS CC REFUND', 'none'],
+  ['1', 'TESCO STORES 3317', 'TESCO CREDITCARD REFUND', 'none'],
+  ['1', 'TESCO STORES 3317', 'TESCO MASTERCARD REFUND', 'none'],
+  ['1', 'TESCO STORES 3317', 'TESCO MASTER CARD REFUND', 'none'],
+  ['1', 'TESCO CREDITCARD 1234', 'TESCO STORES REFUND', 'none'],
+  ['1', 'TESCO CREDIT  CARD', 'TESCO STORES 3317 REFUND', 'none'],
+  ['1', 'SAINSBURYS CC 1234', 'SAINSBURYS S/MKTS REFUND', 'none'],
+  ['1', 'TESCO CREDIT CARD', 'TESCO CREDIT  CARD REFUND', 'match'],
+  ['1', 'SAINSBURYS CC 1234', 'SAINSBURYS CC REFUND', 'match'],
+  // (2: VISA CARD / DEBIT CARD after a bare name is the shop's card; at the start, after a store number or a refund word it is how it was paid.)
+  ['2', 'TESCO STORES 3317', 'TESCO VISA CARD REFUND', 'none'],
+  ['2', 'TESCO STORES 3317', 'TESCO DEBIT CARD REFUND', 'none'],
+  ['2', 'TESCO VISA CARD', 'TESCO VISA CARD REFUND', 'match'],
+  ['2', 'TESCO STORES 3317 VISA CARD', 'TESCO STORES 3317 REFUND', 'match'],
+  ['2', 'TESCO STORES 3317', 'VISA CARD TESCO STORES REFUND', 'match'],
+  ['2', 'TESCO STORES 3317', 'TESCO STORES REFUND VISA DEBIT', 'match'],
+  // (3: PAYPAL / PP and a name, no star, is through PayPal; a payment to PayPal itself is not a shop.)
+  ['3', 'EBAY O/S 1234', 'PAYPAL EBAY REFUND', 'match'],
+  ['3', 'PAYPAL EBAY', 'PAYPAL *EBAY REFUND', 'match'],
+  ['3', 'PAYPAL *EBAY', 'PAYPAL EBAY REFUND', 'match'],
+  ['3', 'PP EBAY', 'EBAY REFUND', 'match'],
+  ['3', 'PAYPAL *EBAY', 'PAYPAL PAYMENT REFUND', 'none'],
+  ['3', 'PAYPAL *EBAY', 'PAYPAL CREDIT REFUND', 'none'],
+  ['3', 'PAYPAL *EBAY', 'PAYPAL TRANSFER REFUND', 'none'],
+  ['3', 'PAYPAL *EBAY', 'PAYPAL PAY IN 3 REFUND', 'none'],
+  // (5: CARD after a refund word is dropped only at the end or before a number, never a name's first word.)
+  ['5', 'CARD FACTORY 123', 'REFUND CARD FACTORY', 'match'],
+  ['5', 'CARD FACTORY 123', 'CARD FACTORY REFUND', 'match'],
+  ['5', 'CARDIFF CITY FC', 'CARDIFF CITY FC REFUND', 'match'],
+  ['5', 'CARDS DIRECT', 'CARDS DIRECT REFUND', 'match'],
+  ['5', 'CARD FACTORY 123', 'MOONPIG CARD REFUND', 'none'],
+  // (6, decided: a named credit product is its own business; "<SHOP> CARD REFUND" is refund wording, the shop.)
+  ['6', 'JOHN LEWIS', 'JOHN LEWIS PARTNERSHIP CARD REFUND', 'none'],
+  ['6', 'JOHN LEWIS PARTNERSHIP CARD', 'JOHN LEWIS REFUND', 'none'],
+  ['6', 'JOHN LEWIS PARTNERSHIP CARD', 'JOHN LEWIS PARTNERSHIP CARD REFUND', 'match'],
+  ['6', 'NEXT RETAIL', 'NEXT STORE CARD REFUND', 'none'],
+  ['6', 'ARGOS LTD', 'ARGOS CARD 1234', 'none'],
+  ['6', 'ARGOS CARD 1234', 'ARGOS LTD REFUND', 'none'],
+  ['6', 'NEXT RETAIL', 'NEXT CARD PAYMENT', 'none'],
+  ['6', 'ARGOS LTD', 'ARGOS CARD REFUND', 'match'],
+  ['6', 'ARGOS LTD 1234', 'ARGOS LTD CARD REFUND', 'match'],
+  ['6', 'TESCO STORES 3317', 'TESCO STORES 3317 REFUND TO CARD', 'match'],
+  // (7: BP Pulse, EV charging, is not BP petrol; BP Connect is BP.)
+  ['7', 'BP 1234', 'BP PULSE REFUND', 'none'],
+  ['7', 'BP PULSE 1234', 'BP CONNECT REFUND', 'none'],
+  ['7', 'BP CONNECT 1234', 'BP PULSE REFUND', 'none'],
+  ['7', 'BP PULSE 1234', 'BP PULSE REFUND', 'match'],
+  ['7', 'BP CONNECT 1234', 'BP REFUND', 'match'],
+  // (One word or two is the same name; the rule never joins a first word to a longer name.)
+  ['just eat', 'JUST EAT.CO.UK LTD', 'JUSTEAT REFUND', 'match'],
+  ['just eat', 'JUSTEAT', 'JUST EAT.CO.UK REFUND', 'match'],
+  ['just eat', 'ONE STOP 1234', 'ONE REFUND', 'none'],
+  ['just eat', 'ONE 1234', 'ONE STOP REFUND', 'none'],
+  ['just eat', 'NOW TV 1234', 'NOW REFUND', 'none'],
+  ['just eat', 'NOW 1234', 'NOW TV REFUND', 'none'],
+  ['just eat', 'JUST EAT 1234', 'JUST REFUND', 'none'],
+  ['just eat', 'JUST 1234', 'JUST EAT REFUND', 'none'],
+];
+
+/**
+ * Review fix 8 (XR7 finding 9): two purchases with the same merchant key, one refund. [name, older purchase, newer purchase, refund, the
+ * one it must go to]. Amounts in pence; the refund lands 10 Nov, the purchases 1 Nov (older) and 5 Nov (newer).
+ */
+const X8_TWO: [name: string, older: [string, number], newer: [string, number], refund: [string, number], want: 'older' | 'newer' | 'none'][] = [
+  // (The right business older, a different business newer: e201f0a9 took the newer one.)
+  ['credit card, not the newer store', ['TESCO CREDIT CARD', -5000], ['TESCO STORES 3317', -5000], ['TESCO CREDIT  CARD REFUND', 1000], 'older'],
+  ['Tesco visa card, not the newer store', ['TESCO VISA CARD', -5000], ['TESCO STORES 3317', -5000], ['TESCO VISA CARD REFUND', 1000], 'older'],
+  ['the store, not the newer credit card', ['TESCO STORES 3317', -5000], ['TESCO CREDITCARD 1234', -5000], ['TESCO STORES REFUND', 1000], 'older'],
+  ['BP Pulse, not the newer BP Connect', ['BP PULSE 99', -3000], ['BP CONNECT 1234', -3000], ['BP PULSE REFUND', 1000], 'older'],
+  ['BP Connect, not the newer BP Pulse', ['BP CONNECT 1234', -3000], ['BP PULSE 99', -3000], ['BP CONNECT REFUND', 1000], 'older'],
+  ['John Lewis card, not the newer store', ['JOHN LEWIS PARTNERSHIP CARD', -5000], ['JOHN LEWIS', -5000], ['JOHN LEWIS PARTNERSHIP CARD REFUND', 1000], 'older'],
+  ['Argos, not the newer Argos card', ['ARGOS LTD', -5000], ['ARGOS CARD 1234', -5000], ['ARGOS CARD REFUND', 1000], 'older'],
+  ['Sainsbury\'s, not the newer CC', ['SAINSBURYS S/MKTS', -5000], ['SAINSBURYS CC 1234', -5000], ['SAINSBURYS S/MKTS REFUND', 1000], 'older'],
+  // (Two purchases of the same business, different amounts: the latest with enough left.)
+  ['Tesco: the newer is too small', ['TESCO STORES 3317', -5000], ['TESCO STORES 3317', -2000], ['TESCO STORES REFUND', 3000], 'older'],
+  ['Tesco: the newer has enough', ['TESCO STORES 3317', -5000], ['TESCO STORES 3317', -2000], ['TESCO STORES REFUND', 1000], 'newer'],
+  ['eBay through PayPal: the newer is too small', ['PAYPAL *EBAY', -4000], ['PP*EBAY', -500], ['PAYPAL EBAY REFUND', 1000], 'older'],
+  ['Card Factory: the newer is too small', ['CARD FACTORY 123', -1500], ['CARD FACTORY 123', -800], ['REFUND CARD FACTORY', 1000], 'older'],
+];
+
+describe('X8: card products, PayPal without a star, Card Factory, BP Pulse (XR7 findings 1-3, 5-7, 9)', () => {
+  it('there are 57 one-purchase rows and 12 two-purchase rows', () => { expect(X8_ROWS).toHaveLength(57); expect(X8_TWO).toHaveLength(12); });
+  for (const [f, p, r, want] of X8_ROWS) {
+    it(`finding ${f}: ${p} <- ${JSON.stringify(r)}: ${want === 'match' ? 'matched (as e201f0a9 did)' : 'unmatched'}`, () => {
+      const txns = [t('p', '2026-11-05', -2000, p), t('r', '2026-11-10', 1000, r, { type: 'refund' })];
+      expect(check(txns).added).toEqual([]);
+      const after = matchRefunds(txns).find((x) => x.id === 'r')?.refundOf ?? null;
+      if (want === 'match') {
+        expect(E201_MATCH(txns).find((x) => x.id === 'r')?.refundOf, 'e201f0a9 allowed it').toBe('p');
+        expect(after).toBe('p');
+      } else expect(after).toBeNull();
+    });
+  }
+  for (const [name, [od, oa], [nd, na], [rd, ra], want] of X8_TWO) {
+    it(`two purchases: ${name}`, () => {
+      const txns = [t('old', '2026-11-01', oa, od), t('new', '2026-11-05', na, nd), t('r', '2026-11-10', ra, rd, { type: 'refund' })];
+      expect(check(txns).added).toEqual([]);
+      expect(matchRefunds(txns).find((x) => x.id === 'r')?.refundOf ?? null).toBe(want === 'older' ? 'old' : want === 'newer' ? 'new' : null);
+    });
+  }
+});
+
 /** Each fixture's txns as analyse() gives them to matchRefunds (after resolveMoves). */
 function fixtures(): { name: string; asOf: IsoDay; txns: Txn[] }[] {
   const out: { name: string; asOf: IsoDay; txns: Txn[] }[] = [];
