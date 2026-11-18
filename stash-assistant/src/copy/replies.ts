@@ -473,6 +473,14 @@ export function bankIsTheBanks(i: { amount: Pence; what: 'amount' | 'day' }): st
 export function cantChangeThatOne(i: { amount: Pence }): string {
   return `I can't change the ${exact(i.amount)} on its own, so I've left it.`;
 }
+/** Fix round 5 (H3): a spend said with a question while another question was open: the spend is logged; the question is asked for alone. */
+export function askAgainAlone(): string {
+  return 'Send your question again on its own and I\'ll answer it.';
+}
+/** Fix round 5 (H3): the same for a top-up said with the spend. */
+export function topUpAgainAlone(): string {
+  return 'To put money in a goal, send that on its own too.';
+}
 /** Fix round 5 (H1, L2): a new amount for a spend that is not the last thing logged today: nothing changes; the spend is named as it is. */
 export function onlyLastToday(i: { amount: Pence; label?: string }): string {
   return `That ${exact(i.amount)}${onWhat(i.label)} isn't the last thing you logged today, so I haven't changed anything.`;

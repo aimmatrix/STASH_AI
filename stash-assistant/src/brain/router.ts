@@ -209,6 +209,8 @@ interface Ctx {
   photoNote?: PhotoNote;
   /** Open item A4: a line put before the first message of the turn ("Not the £4 coffee, then."). */
   leadNote?: string;
+  /** Fix round 5 (H3): a line put after the first message of the turn (the spend's reply): "Send your question on its own…". */
+  tailNote?: string;
   /**
    * Run 8, question 175 (CATEGORY_PLAN_ENABLED=1 only): "how's food" with no plan in use is answered as before, and that answer (the
    * first message of the turn, when it asks nothing itself) ends with the one offer "Want a budget built from your spending?". Never a
@@ -733,6 +735,7 @@ async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOption
   if (note) c.photoNote = undefined;
   let out = note ? withPhotoNote(text, note) : text;
   if (c.leadNote) { out = `${c.leadNote} ${out}`; c.leadNote = undefined; }
+  if (c.tailNote) { out = `${out}\n${c.tailNote}`; c.tailNote = undefined; }
   // Run 8, question 175: the plan offer rides the first message of the turn, only a plain reply that asks nothing (planTurn withPlanOffer).
   if (c.planOffer === true) {
     c.planOffer = false;
@@ -1293,6 +1296,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // Hardening round 4 (item 1, rig R3-T1 GOAL-9/GOAL-10/HELP-5, R3-T2 SPLIT-10, R3-T3 MEM-2/MEM-3/OWE-4, R3-T5 EDGE-26): ONE rule for every
   // open flow (setupAnswer.ts plainAnswer). A text is that flow's only when it plainly answers what it asked; anything else is handled as
   // itself and the flow waits (a goal is offered again in one line). A bare yes, no or number answers only Stash's most recent question.
+  // Fix round 5 (H3): a sure spend said with a question or a top-up while a question is open: the spend alone, exactly as if sent alone
+  // (its checks, its bank question, its reply; the open question kept or let go and asked again as for any spend), and one line asks for
+  // the rest on its own. The open question is never answered by this text, and the rest is never acted on.
+  if (!c.parked && !c.images && (state.flow || open || waiting) && (await spendWithOpenQuestion(c, raw, snap, openAskOf(state, waiting ?? open)))) return;
   if (!c.parked && !c.images) {
     const open1 = openAskOf(state, waiting ?? open);
     // ("yes, and I also spent 5 on coffee": a reply first, then the rest, is the existing step 2 below, never parked.)
@@ -4294,6 +4301,37 @@ function sureTopUpPart(p: string, snap: Snapshot, state: UserState): string | nu
   return r.intent.type === 'goal_add_money' && r.confidence >= RULES_SURE && !!r.intent.goalName ? text : null;
 }
 
+/** Fix round 5 (H3): "add £30 to holiday?": a top-up said as a question (never acted on as one: it is answered as it would be alone). */
+function topUpQuestion(p: string, snap: Snapshot, state: UserState): boolean {
+  return /\?\s*$/.test(p) && sureTopUpPart(p.replace(/\?+\s*$/, ''), snap, state) !== null;
+}
+
+/**
+ * Fix round 5 (H3): with a question open, "spent £12 on lunch, how much is left today?", "spent £8 on lunch and add £30 to holiday": the
+ * sure spend part is routed as the whole message would be if it were only that (route), and its reply ends with one line asking for the
+ * rest on its own. Nothing else is read from the text. False when the text is not a sure spend plus a question or a top-up.
+ */
+async function spendWithOpenQuestion(c: Ctx, raw: string, snap: Snapshot, open1: ReturnType<typeof openAskOf>): Promise<boolean> {
+  if (figures(raw) < 1 || figures(raw) > 2) return false;
+  for (const { left, right } of cutsOf(raw)) {
+    const pairs: [string, string, 'question' | 'topup'][] = [];
+    if (/\?\s*$/.test(right) && (figures(right) === 0 || topUpQuestion(right, snap, c.state))) pairs.push([left, right, 'question']);
+    if (sureTopUpPart(right, snap, c.state)) pairs.push([left, right, 'topup']);
+    if (sureTopUpPart(left, snap, c.state)) pairs.push([right, left, 'topup']);
+    for (const [sp, , rest] of pairs) {
+      if (!sureSpendPart(sp, snap)) continue;
+      c.tailNote = rest === 'question' ? copy.askAgainAlone() : copy.topUpAgainAlone();
+      // (Set aside and asked again last, exactly as for a text of its own while a question is open: routeParked.)
+      try {
+        if (open1) await routeParked(c, sp.trim(), open1.item, open1.ask?.kind === 'setup' ? { q: open1.ask.q, reask: true } : undefined);
+        else await route(c, sp.trim());
+      } finally { c.tailNote = undefined; }
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Fix round 4 (item 10): "spent £12 on lunch, how much is left today?", "bought trainers for £65 - can I afford a meal out too?": the spend
  * is logged with its usual reply, then the question is answered as its own message. "put £50 in my holiday pot and spent £8 on lunch",
@@ -4308,7 +4346,8 @@ async function spendPlusTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boole
   };
   for (const { left, right } of cutsOf(raw)) {
     // (a) a spend, then a question about their money.
-    if (/\?\s*$/.test(right) && figures(right) === 0) {
+    // (Fix round 5, H3: "spent £8 on lunch, add £30 to holiday?": a top-up asked as a question is a question here, answered as alone.)
+    if (/\?\s*$/.test(right) && (figures(right) === 0 || topUpQuestion(right, snap, c.state))) {
       const spend = sureSpendPart(left, snap);
       if (spend) {
         await log(spend, left);

@@ -242,8 +242,8 @@ describe('M4: never a summed menu option for parts of a whole, or while a questi
     expect(menuOf(last(o))).toEqual(want);
     expect(cashOf(o.s)).toEqual([]);
   });
+  // ("spent £8 on lunch and add £30 to holiday" with a question open is H3's now: the £8 is logged alone, see below.)
   it.each([
-    ['spent £8 on lunch and add £30 to holiday', ['£8', '£30']],
     ['a £2 coffee and a £3 cake', ['£2', '£3']],
   ])('with a split read-back open, "%s": no sum offered, nothing logged until a pick', async (text, want) => {
     const o = await run(['split £30 dinner with Jay', text]);
@@ -253,5 +253,56 @@ describe('M4: never a summed menu option for parts of a whole, or while a questi
   });
   it('two spends with nothing open still log both (no menu, never the sum)', async () => {
     expect(cashOf((await run(['a £2 coffee and a £3 cake'])).s)).toEqual(['200:COFFEE', '300:CAKE']);
+  });
+});
+
+describe('H3: a spend said with a question or a top-up is never lost, open question or not', () => {
+  /** [the text, the spend in it (pence:LABEL)]. */
+  const SPEND_PLUS: [string, string][] = [
+    ['spent £12 on lunch, how much is left today?', '1200:LUNCH'], ['spent £8 on lunch, add £30 to holiday?', '800:LUNCH'],
+    ['spent £8 on lunch and add £30 to holiday', '800:LUNCH'], ['bought trainers for £65 - can I afford a meal out too?', '6500:TRAINERS'],
+    ['spent £5 on coffee, am I on track?', '500:COFFEE'], ['spent £20 on petrol, what did I spend this week?', '2000:PETROL'],
+    ['paid £15 for a haircut, how much can I spend today?', '1500:HAIRCUT'], ["bought lunch for £9, what's left this week?", '900:LUNCH'],
+    ['spent £4 on a bus, how am I doing?', '400:BUS'], ['spent £30 on groceries and put £20 in holiday', '3000:GROCERIES'],
+    ['spent £6 on a sandwich, can I afford drinks tonight?', '600:SANDWICH'], ['put £50 in my holiday pot and spent £8 on lunch', '800:LUNCH'],
+    ['spent £3 on tea, how much is left today?', '300:TEA'], ['spent £25 on dinner, how much have I spent today?', '2500:DINNER'],
+    ['spent £10 on cinema, what can I spend tomorrow?', '1000:CINEMA'], ['bought a £15 shirt, also add £30 to holiday', '1500:SHIRT'],
+    ['spent £7 on a pizza, how much is left?', '700:PIZZA'], ['spent £2 on gum, whats my budget today?', '200:GUM'],
+    ['spent £45 on shoes, can I still afford the gym?', '4500:SHOES'], ['spent £12 on lunch, how much is left this week?', '1200:LUNCH'],
+  ];
+  const OPEN: [string, Step[]][] = [['nothing open', []], ['a split read-back open', ['split £30 dinner with Jay']]];
+  const rows = OPEN.flatMap(([o, setup]) => SPEND_PLUS.map(([t, want]) => [o, t, want, setup] as [string, string, string, Step[]]));
+  it.each(rows)('%s: "%s" logs the spend alone, never a sum', async (_o, text, want, setup) => {
+    const o = await run([...setup, text]);
+    const amounts = text.match(/£\d+/g)!.map((a) => Number(a.slice(1)) * 100);
+    expect(cashOf(o.s)).toEqual([want]);
+    if (amounts.length > 1) expect(cashOf(o.s).some((c) => Number(c.split(':')[0]) === amounts.reduce((n, a) => n + a, 0))).toBe(false);
+  });
+
+  it('with the split read-back open: the spend, one line asking for the question alone, then the split asked again last; a yes saves it', async () => {
+    const o = await run(['split £30 dinner with Jay', 'spent £3 on tea, how much is left today?']);
+    expect(last(o).split('\n')).toEqual(['Got it, £3 on tea. £43 left for today.', "Send your question again on its own and I'll answer it.", 'Split £30 for dinner: £15 each for you and Jay. Shall I save it?']);
+    expect((await run(['split £30 dinner with Jay', 'spent £3 on tea, how much is left today?', 'yes'])).s.splits).toHaveLength(1);
+  });
+  it('with the goal read-back open: the open question is not answered by the text ("1" is never read from it)', async () => {
+    const o = await run(['save £500 for a bike by march', 'spent £12 on lunch, how much is left today?']);
+    expect(cashOf(o.s)).toEqual(['1200:LUNCH']);
+    expect(o.s.goals.some((g) => g.name === 'Bike')).toBe(false);
+    expect(last(o)).toMatch(/Still want the Bike goal\?/);
+  });
+  it('with the undo question open: the undo is not done by the text; asked again last', async () => {
+    const o = await run([L, { min: 40 }, 'what can I spend today?', 'undo', 'spent £3 on tea, how much is left today?']);
+    expect(cashOf(o.s)).toEqual(['1200:LUNCH', '300:TEA']);
+    expect(last(o)).toMatch(/Undo the £12 on lunch\? Reply yes or no\.$/);
+  });
+  it('a top-up with the spend while a question is open is never done: one line asks for it alone', async () => {
+    const o = await run(['split £30 dinner with Jay', 'spent £8 on lunch and add £30 to holiday']);
+    expect(goalsOf(o.s)).toEqual(G0);
+    expect(last(o)).toMatch(/To put money in a goal, send that on its own too\./);
+  });
+  it('"spent £8 on lunch, add £30 to holiday?" with nothing open: the spend is logged; the question is answered as alone (nothing moves)', async () => {
+    const o = await run(['spent £8 on lunch, add £30 to holiday?']);
+    expect(cashOf(o.s)).toEqual(['800:LUNCH']);
+    expect(goalsOf(o.s)).toEqual(G0);
   });
 });
