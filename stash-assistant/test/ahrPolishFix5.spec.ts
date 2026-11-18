@@ -228,3 +228,30 @@ describe('M1: the bank-duplicate question asked again is that question alone', (
     expect(last(o)).not.toMatch(/Got it, £12/);
   });
 });
+
+describe('M4: never a summed menu option for parts of a whole, or while a question is open', () => {
+  const menuOf = (r: string) => [...r.matchAll(/^\d Log (£[\d.,]+) you spent$/gm)].map((m) => m[1]);
+  it.each([
+    ['dinner was £60, my share was £30', ['£60', '£30']],
+    ['spent £30 on drinks and £10 of it was mine', ['£30', '£10']],
+    ['£40 shop and £15 of that was booze', ['£40', '£15']],
+    ['paid £45 for the groceries, £10 of it was cleaning stuff', ['£45', '£10']],
+    ['£30 for the meal including £5 tip', ['£30', '£5']],
+  ])('"%s": the parts only', async (text, want) => {
+    const o = await run([text]);
+    expect(menuOf(last(o))).toEqual(want);
+    expect(cashOf(o.s)).toEqual([]);
+  });
+  it.each([
+    ['spent £8 on lunch and add £30 to holiday', ['£8', '£30']],
+    ['a £2 coffee and a £3 cake', ['£2', '£3']],
+  ])('with a split read-back open, "%s": no sum offered, nothing logged until a pick', async (text, want) => {
+    const o = await run(['split £30 dinner with Jay', text]);
+    const opts = menuOf(last(o));
+    if (opts.length) expect(opts).toEqual(want);
+    expect(last(o)).not.toMatch(/£38|£5 you spent/);
+  });
+  it('two spends with nothing open still log both (no menu, never the sum)', async () => {
+    expect(cashOf((await run(['a £2 coffee and a £3 cake'])).s)).toEqual(['200:COFFEE', '300:CAKE']);
+  });
+});
