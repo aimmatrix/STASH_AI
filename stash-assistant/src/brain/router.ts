@@ -1181,6 +1181,9 @@ export function photoBeforePause(state: { profile: Pick<UserState["profile"], "p
   return age >= 0 && age <= PAUSE_PHOTO_GRACE_MS;
 }
 
+/** "When do you want it by?": the answers that mean no date (fix round 4: the wider ways out that mean the same are answers here). */
+const GOAL_NO_DATE = /^(?:skip|skip it|skip that|no rush|none|no date|not sure|dont know|don't know|dunno|i dunno|idk|no idea|later|maybe later|whenever|whatever|no|nope|n\/a)$/;
+
 async function route(c: Ctx, raw: string): Promise<void> {
   if (!raw && !c.images) return;
   const { state } = c;
@@ -1195,7 +1198,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // read as "never mind", which every flow takes as its way out. ("When will Sam pay you back?" keeps "no rush" and the like: an answer.)
   if (!c.parked && !c.images && raw && wayOutWord(raw) && normaliseText(raw).replace(/[.!]+$/, '').trim() !== 'stop'
     && (state.flow || (knowledgeOn() && forgetAllWaiting(state)))
-    && !(state.flow?.type === 'owe' && state.flow.awaiting === 'when' && readNeed(raw, snap.today) !== null)) raw = 'never mind';
+    && !(state.flow?.type === 'owe' && state.flow.awaiting === 'when' && readNeed(raw, snap.today) !== null)
+    // ("When do you want it by?" takes "skip", "later", "no idea" as its answer: no date.)
+    && !(state.flow?.type === 'goal' && state.flow.awaiting === 'date' && GOAL_NO_DATE.test(normaliseText(raw).replace(/[.!]+$/, '').trim()))) raw = 'never mind';
   // Hardening C12: a text routed with its open item set aside (parked) sees no waiting question.
   const open = c.parked ? undefined : openQuestion(state, c.now);
   const waiting = c.parked ? undefined : latestAsked(state, c.now, FREE_TEXT_ANSWER_MS);
@@ -3951,7 +3956,7 @@ async function goalInput(c: Ctx, raw: string, flow: GoalFlow, snap: Snapshot): P
     // Hardening C14 (live 8.3): a way out. "3" (the proposal's Cancel), "cancel", "never mind" leave the goal; a bare number is never
     // read as a date or an amount here.
     if (/^(?:3|cancel|cancel it|cancel that|never ?mind|nevermind|forget it|drop it|leave it|no goal|scrap it|scrap that)$/.test(norm)) return void (await cancelGoalFlow(c));
-    if (/^(?:skip|no rush|none|no date|not sure|dont know|don't know|later|whenever|no|nope|n\/a)$/.test(norm)) {
+    if (GOAL_NO_DATE.test(norm)) {
       flow.draft.targetDate = null;
     } else {
       const asSpan = /^(?:\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:day|week|month|year)s?$/.test(norm);
