@@ -595,7 +595,7 @@ Branch `feat/ahr-merge` from 7d6b2fbd. Rules only, scripted models. No `package*
   - The reviewer had 342 asked-again cells, 21 texts at all 16 kinds.
   - Kept test: `ahrMergeM7TableOrdinary.spec.ts` (first or second time, never the wrong way; the finding 9 texts first time).
 - **T1** (`ahrMergeM7Joined.spec.ts`): 40 joined texts × 9 items with an amount, 360 cells. Every one of the 20 own spends applies the yes and logs the spend once; every one of the 20 others applies and logs nothing.
-- **T3** (`ahrMergeM7Readers*.spec.ts`): 141 yes / no words × 6 forms × 3 items, 2538 cells. Applied only on the reader's plain reply in its direction:
+- **T3** (`ahrMergeM7Readers*.spec.ts`): 110 yes / no words (79 yes, 31 no) × 6 forms × 3 items, 1980 cells. Applied only on the reader's plain reply in its direction:
   - each yes word alone is the yes;
   - followed by " not" it is nothing, or the no for "absolutely / of course / definitely / certainly / defo / deffo / course not";
   - followed by " 🤔", "..", "?" or " but" it is nothing;
