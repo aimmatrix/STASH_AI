@@ -134,7 +134,8 @@ describe('2. one week, one set of figures: the review, the breakdown, kind total
     expect(review.topCategory?.category).toBe(top[0]);
     expect(review.topCategory?.spent).toBe(top[1]);
     const text = weeklyReview(review);
-    expect(text).toContain(`${money(spent)} of`);
+    // (Review fix 4, L1: when the rounded spent and left would not add up to the week, the review says both to the penny: the same figure.)
+    expect([`${money(spent)} of`, `${formatExact(spent)} of`].some((x) => text.includes(x)), text).toBe(true);
     // The status, the breakdown, the kind total and the model's facts say the same.
     expect(await w.ask('how am i doing')).toContain(`${money(spent)} of`);
     const where = await w.ask('where did my money go this week');

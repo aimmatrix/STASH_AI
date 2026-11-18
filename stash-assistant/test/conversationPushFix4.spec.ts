@@ -477,3 +477,23 @@ describe('9 (M2). a leading yes / no is dropped only before a plain question, ne
     }
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('10 (L1). the review\'s spent and left add up to the week\'s amount', () => {
+  const review = async (budget: number, spent: number) => {
+    const { weeklyReview } = await import('../src/copy/messages');
+    return weeklyReview({ weekStart: '2026-11-02', weekEnd: '2026-11-08', budget, spent, left: budget - spent, underBudget: spent <= budget, streak: spent <= budget ? 1 : 0,
+      next: { weekStart: '2026-11-09', weekEnd: '2026-11-15', available: 16200, income: 0, bills: 0, goals: 0 } as never, billsNextWeek: [], goalProgress: [] });
+  };
+  it('£112.40 of £162: said to the penny, £112.40 and £49.60, which add up (never "£112 of £162 🎉 £49 left")', async () => {
+    const out = await review(16200, 11240);
+    expect(out).toMatch(/\*£112\.40 of £162\* 🎉 £49\.60 left/);
+  });
+  it('whole figures that add up stay whole: £112 of £162, £50 left', async () => {
+    expect(await review(16200, 11200)).toMatch(/\*£112 of £162\* 🎉 £50 left/);
+  });
+  it('over: spent less the week is the over figure said', async () => {
+    expect(await review(16200, 17050)).toMatch(/\*£170\.50 of £162\*\. £8\.50 over/);
+    expect(await review(16200, 17200)).toMatch(/\*£172 of £162\*\. £10 over/);
+  });
+});
