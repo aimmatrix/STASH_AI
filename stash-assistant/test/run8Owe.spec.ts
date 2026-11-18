@@ -271,6 +271,18 @@ describe('OWE_ENABLED=1: the conversation', () => {
     clean([...first, ...second]);
   });
 
+  // Merge M6 (MR3a findings 4, 10): "Remind you then?" takes only the one reader's yes: "yes..", "yes 👎", "remind me 🤔" set nothing.
+  it('"Remind you then?" × "yes..", "yes 👎", "remind me 🤔": no reminder set', async () => {
+    for (const doubt of ['yes..', 'yes 👎', 'remind me 🤔']) {
+      const w = await world({ owe: '1' });
+      w.spend(w.remaining() - 3000);
+      await w.say('I need to pay Jay back £50');
+      await w.say('no rush');
+      await w.say(doubt);
+      expect(w.s().owes![0].remindOn, doubt).toBeUndefined();
+    }
+  });
+
   it('"I need to pay Jay back £50", not fitting, no rush: Monday is better; yes sets one reminder that goes on Monday after 9:00, once', async () => {
     const w = await world({ owe: '1' });
     w.spend(w.remaining() - 3000); // £30 left this week

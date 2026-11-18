@@ -1559,7 +1559,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
     c.wishAsk = undefined;
     const t = normaliseText(raw).replace(/[.!]+$/, '').trim();
     const amount = /^[£$€₦]?\s?\d[\d,]*(?:\.\d{1,2})?$/.test(t) ? parseBareAmount(raw) : null;
-    const yes = yesNoOf(t) === 'confirm' && plainYesNo(t);
+    const yes = plainYes(raw); // (Merge M6, finding 4: the one reader)
     if ((yes || (amount !== null && amount > 0 && amount <= threshold('amount_cap')))) {
       const name = parseGoalPhrase(`save for a ${wish.item}`, snap.today).name ?? cleanGoalName(wish.item);
       const target = amount ?? wish.amount;
@@ -1790,7 +1790,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
 
   // 2a. Atlas search (task 10.1): a find sentence, or a yes to "Want me to find some?". SEARCH_ENABLED=1 only: unset, findTurn returns
   //     false before reading anything.
-  if (await findTurn(state, raw, { deps: c.deps, userId: c.userId, snap, now: c.now, intent: rr.intent.type, say: (kind, text) => say(c, kind, text) })) return;
+  // (Merge M6, finding 4: "Want me to find some?" takes the one reader's plain yes or no only; any other yes or no is neither.)
+  const findIntent = rr.intent.type === 'confirm' || rr.intent.type === 'decline' ? (plainYes(raw) ? 'confirm' : plainNo(raw) ? 'decline' : 'unknown') : rr.intent.type;
+  if (await findTurn(state, raw, { deps: c.deps, userId: c.userId, snap, now: c.now, intent: findIntent, say: (kind, text) => say(c, kind, text) })) return;
 
   // 2b. A typed spend while a basket question waits (task 10.2, BASKETS_ENABLED=1 only): never logged on top of the bank payment.
   //     Run 7 final review, finding 1: count, then ask. A spend naming the visit's shop is logged first (only a sure log_spend reading;
@@ -1985,10 +1987,13 @@ async function topicStep(c: Ctx, raw: string, rr: Rules, snap: Snapshot, waiting
   if (!pointed && !onTopic && !!last && /\?[\s"'”’)\p{Extended_Pictographic}]*$/u.test(last.text.trim())) return false;
 
   // The goal offer ("Want me to make it a savings goal?"): yes starts the goal flow with the subject as its seed (it asks before saving).
-  if (topic.asked === 'goal' && onTopic && (rr.intent.type === 'confirm' || rr.intent.type === 'decline')) {
+  // (Merge M6, finding 4: the yes or no is the one reader's. Only a plain yes starts the goal and only a plain no declines it; a doubtful
+  // "yes 👎" or "yes can you wait" starts nothing and is read on as itself.)
+  const rdTopic = readReply(raw);
+  if (topic.asked === 'goal' && onTopic && rdTopic.lead !== null && rdTopic.kind === 'plain') {
     topic.asked = undefined;
     touchTopic(topic, c.now);
-    if (rr.intent.type === 'decline') { await sayTopic(c, topic, topicCopy.GOAL_DECLINED); return true; }
+    if (rdTopic.lead === 'decline') { await sayTopic(c, topic, topicCopy.GOAL_DECLINED); return true; }
     await startGoal(c, snap, { name: topic.label, target: topic.costMinor, ...(topic.when?.day ? { targetDate: topic.when.day } : {}) });
     return true;
   }
