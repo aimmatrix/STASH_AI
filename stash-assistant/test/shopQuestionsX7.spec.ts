@@ -169,15 +169,17 @@ const X8_ROWS: Row[] = [
   ['how much did i spend at bp pulse this week', '*£8 at BP Pulse this week so far.*', []],
 ];
 /** The XR7 reviewer's 44 "99p" texts (xr7-scratch/money.spec.ts), each on a fresh person: what is logged ("DESCRIPTION -amount"), or null. */
+// (Merge: on the combined branch the polish side's label rule applies to every shop alike: when the text names what was bought, that is
+// the label, "paid tesco £2.50 for sweets" -> SWEETS, so the two "sweets" rows are SWEETS, not "99P STORE SWEETS". The amounts are unchanged.)
 const MONEY_44: [text: string, logged: string | null][] = [
   ['spent 99p at tesco', 'TESCO -0.99'], ['99p store 3 quid', '99P STORE -3.00'], ['£5 at 99p stores', '99P STORES -5.00'], ['99p stores £5', '99P STORES -5.00'],
   ['spent 99p at the 99p store', '99P STORE -0.99'], ['99p', null], ['99p stores', null], ['got a 99p store bag for 50p', '99P STORE BAG -0.50'],
-  ['50p at 99p stores', '99P STORES -0.50'], ['paid 99p store £2.50 for sweets', '99P STORE SWEETS -2.50'], ['how much at 99p stores this month', null],
+  ['50p at 99p stores', '99P STORES -0.50'], ['paid 99p store £2.50 for sweets', 'SWEETS -2.50'], ['how much at 99p stores this month', null],
   ['99p storage fee', 'STORAGE FEE -0.99'], ['99p store credit', 'STORE CREDIT -0.99'], ['spent £3 at 99p stores', '99P STORES -3.00'],
   ['spent 3 at 99p stores', '99P STORES -3.00'], ['99p stores 4.50', null], ['spent 4.50 in 99p stores', '99P STORES -4.50'],
   ['spent 99p in 99p stores', '99P STORES -0.99'], ['£2 99p stores', '99P STORES -2.00'], ['2 quid at the 99p store', '99P STORE -2.00'],
   ['spent 50p', 'CASH SPEND -0.50'], ['50p store bag', 'STORE BAG -0.50'], ['paid 5p store bag', 'STORE BAG -0.05'], ['spent 99p store', null],
-  ['99p stores 3', null], ['spent 99 pence at tesco', 'TESCO -0.99'], ['99 pence store', 'STORE -0.99'], ['bought sweets at 99p stores for £1.98', 'SWEETS 99P STORES -1.98'],
+  ['99p stores 3', null], ['spent 99 pence at tesco', 'TESCO -0.99'], ['99 pence store', 'STORE -0.99'], ['bought sweets at 99p stores for £1.98', 'SWEETS -1.98'],
   ['1.98 at 99p stores', null], ['spent 99p on a coffee', 'COFFEE -0.99'], ['i spent 20p', 'CASH SPEND -0.20'], ['spent 10p at the store', 'STORE -0.10'],
   ['99p at the store', 'STORE -0.99'], ['spent £1.99 at 99p stores', '99P STORES -1.99'], ['99p stores spent £2', '99P STORES -2.00'],
   ['spent 99p store 2 quid', '99P STORE -2.00'], ['how much did i spend at 99p stores', null], ['spent 75p at 99p store', '99P STORE -0.75'],
