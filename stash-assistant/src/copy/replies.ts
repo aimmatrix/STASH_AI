@@ -562,6 +562,10 @@ export function staysOutOfGoal(i: { amount: Pence; name: string }): string {
 export function staysAt(i: { amount: Pence }): string {
   return `Okay, it stays at ${exact(i.amount)}.`;
 }
+/** Merge M4 (MR2b N2): "make it £0" / "it was -£5" to "Reply yes to make it £15": nothing changes, and the person is told why. */
+export function staysAtNotZero(i: { amount: Pence }): string {
+  return `I haven't changed it: it stays at ${exact(i.amount)}. To remove it, say "undo".`;
+}
 /** "the £12 was for food, not transport" and no £12 payment is in Transport: nothing is changed, and it is asked. */
 export function noneInCategory(i: { amount: Pence; category: string }): string {
   return `I can't find a ${exact(i.amount)} payment under ${i.category}. Which one do you mean?`;

@@ -1441,6 +1441,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // open flow (setupAnswer.ts plainAnswer). A text is that flow's only when it plainly answers what it asked; anything else is handled as
   // itself and the flow waits (a goal is offered again in one line). A bare yes, no or number answers only Stash's most recent question.
   // Review fix 4 (L5, L6): "no yes" and "no £30" to an open read-back or question (mixedReplyTurn), before the open item is set aside.
+  // 1-redo-ask. Merge M4 (MR2b N1, N2, N9, owner's decision): "Do you mean the £12 on lunch? Reply yes to make it £15, or no to leave it."
+  //     takes only a plain yes, a plain no, or a text naming nothing but that spend with one amount. Anything else lets it go in its one
+  //     line FIRST, nothing about that spend changes, and the text is then read as normal.
+  if (!c.parked && !c.images && raw && (await redoAskTurn(c, raw, snap))) return;
   // 1-menu. Merge M4 (MR2a finding 4): a yes or no is never an answer to "Did you mean one of these?", and it never falls through to an
   //     older question under the menu: the menu is asked again once, then let go with its line. A way out lets the menu go in its line
   //     (finding 12: never the older question too). A yes or no followed by a message of its own is read as before (that message).
@@ -1658,6 +1662,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
   const correction = topicOwns || yesBack ? null : (parseCorrection(raw, snap.today) ?? splitUndoRef(raw)); // (task 11.1: "undo the dinner split", SPLIT_ENABLED=1 only)
   if (state.flow?.type === 'redo' && (await redoFlow(c, raw, correction, rr, snap))) return;
   if (correction && (await correct(c, correction, snap))) return;
+  // 1a-pair. Merge M4 (MR2b N12): "the £12 was £15", "lunch was £15 not £12", "change the lunch to £15", "the coffee was £6" are about a
+  //     spend already logged: never a summed spend and never a second one. One spend that fits: changed (or the yes / no ask when it is not
+  //     the last thing); several: which one; none: one line, nothing logged.
+  if (!c.images && !state.flow && (await pairCorrectionTurn(c, raw, snap))) return;
 
   // 1b. "Yes, and I also spent 5 on coffee" to "Is that the £12 Pret from the bank?": the yes is answered, then the rest is handled as its own message.
   // (Merge M3, MR1a finding 4: never a yes taken back, a doubtful yes or no, or a yes / no with a new amount: takeBackTurn's, below.)
@@ -2666,6 +2674,57 @@ function yesWithOtherAmount(raw: string): boolean {
  * question it is no answer: asked again.
  */
 const REPLY_WORD = '(?:yes|yeah|yea|yep|yup|ya|no|nah|nope)';
+/** Words that leave a reply to the correction ask about the asked spend only (with its own label words and the amounts). */
+const REDO_ASK_WORDS = new Set(['yes', 'yeah', 'yep', 'yup', 'ya', 'ok', 'okay', 'sure', 'no', 'nah', 'nope', 'it', 'its', "it's", 'was', 'is', 'that', 'thats',
+  "that's", 'make', 'change', 'set', 'to', 'the', 'my', 'not', 'actually', 'i', 'meant', 'mean', 'should', 'be', 'been', 'have', 'instead', 'now', 'please', 'pls',
+  'thanks', 'just', 'only', 'really', 'one', 'it', 'oh', 'sorry', 'wait', 'of', 'course']);
+/**
+ * Merge M4 (MR2b N1, N2, N9; the owner's decisions). The answer to the correction ask. Only three things count:
+ *  1. a plain yes (replyRead.ts) with no figure: the asked spend becomes the offered amount, once;
+ *  2. a text naming nothing but the asked spend, with one amount ("yes it was £16", "the lunch was £16", "make it £16"): that amount, once,
+ *     when it is above zero and differs from the current one (the same: "it stays at £12"; zero or negative: nothing changed, said so);
+ *  3. a plain no: it stays.
+ * Anything else ("the bus was £3", "yes and £3 bus", two spends, a question, "split it with jay") lets the ask go with its one line FIRST;
+ * nothing about the asked spend changes and the text is read as normal (false). Never a spend other than the one the ask named.
+ */
+async function redoAskTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
+  const { state } = c;
+  const flow = state.flow;
+  if (flow?.type !== 'redo' || flow.item.kind !== 'amount' || !flow.item.txnId || flow.item.to === undefined) return false;
+  const item = flow.item;
+  state.flow = undefined; // (used up by this message, whatever it is)
+  const asked = state.txns.find((x) => x.id === item.txnId);
+  const letGo = async (): Promise<boolean> => { await say(c, 'reply', flow.left); return false; };
+  if (!asked || !recent(flow.at, c.now)) return false;
+  const was = -asked.amount as Pence;
+  const rd = readReply(raw);
+  const apply = async (to: Pence): Promise<boolean> => {
+    if (to > threshold('amount_cap')) { await say(c, 'reply', afford.amountTooLarge()); return true; }
+    if (to === was) { await say(c, 'reply', flow.left); return true; }
+    await fixItem(c, { type: 'amount', to, from: was, explicit: true }, snap, asked.id);
+    return true;
+  };
+  const offered = item.to as Pence;
+  if (rd.lead === 'confirm' && rd.kind === 'plain') return apply(offered);
+  if (rd.lead === 'decline' && rd.kind === 'plain') { await say(c, 'reply', flow.left); return true; }
+  // (2): the words left once reply words, the asked spend's own words and the amounts are taken out must be none.
+  const t = normaliseText(raw).replace(/[?!,;:]+/g, ' ').replace(/\.(?!\d)/g, ' ');
+  const zeroOrLess = /(?:^|\s)-\s?£?\s?\d|£\s?0+(?:\.0+)?(?!\.?\d)/.test(t);
+  const figures = [...t.matchAll(/£\s?(\d[\d,]*(?:\.\d{1,2})?)|(?:^|\s)(\d[\d,]*(?:\.\d{1,2})?)(?=\s|$)/g)].map((m) => parseBareAmount(m[1] ?? m[2])).filter((p): p is Pence => p !== null);
+  const words = t.replace(/-?£?\s?\d[\d,]*(?:\.\d{1,2})?/g, ' ').split(/\s+/).filter(Boolean);
+  const own = spendWords(c, asked);
+  const onlyIt = words.every((w) => REDO_ASK_WORDS.has(w) || own.some((tk) => sameWord(tk, w)));
+  if (!onlyIt) return letGo();
+  if (zeroOrLess) { await say(c, 'reply', copy.staysAtNotZero({ amount: was })); return true; }
+  const fresh = [...new Set(figures)].filter((p) => p !== was && p > 0);
+  // ("1" or "2" alone is no amount: a lone digit with no £ and no "it was" / "make it".)
+  if (figures.length > 0 && !/£/.test(t) && !/\b(?:was|is|be|to|make)\b/.test(t)) return letGo();
+  if (fresh.length === 1) return apply(fresh[0]);
+  if (fresh.length === 0 && figures.length > 0) { await say(c, 'reply', flow.left); return true; }
+  if (fresh.length === 0 && rd.lead === 'confirm') return apply(offered); // ("yes the lunch")
+  if (fresh.length === 0 && rd.lead === 'decline') { await say(c, 'reply', flow.left); return true; } // ("no the lunch")
+  return letGo();
+}
 /** Merge M4 (A5): the set-up question is Stash's last message before this text (word for word), or this text replies to it inline. */
 function setupIsLast(c: Ctx, q: Question, raw: string): boolean {
   const last = lastBeforeTurn(c);
@@ -5864,30 +5923,7 @@ async function redoFlow(c: Ctx, raw: string, cor: Correction | null, rr: Rules, 
   const { state } = c;
   const flow = state.flow as Extract<FlowState, { type: 'redo' }>;
   state.flow = undefined; // used up by this message, whatever it is
-  // Merge M3 (MR1b F3): the answer to "Do you mean the £12 on lunch? Reply yes to make it £15.". A yes sets the £15; a text naming one
-  // new amount ("yes it was £15", "the £12 was £15", "lunch was £15 not £12", "change the lunch to £15") sets that one; a no leaves it.
-  if (flow.item.kind === 'amount' && flow.item.txnId && flow.item.to !== undefined && recent(flow.at, c.now)) {
-    const item = flow.item;
-    const t = normaliseText(raw).replace(/[.!]+$/, '').trim();
-    const named = [...new Set(moneyMentions(raw).map((m) => m.pence))].filter((p) => p !== flow.was);
-    // (Merge M4: the one reader. A plain yes, or a yes naming only the asked spend, "yes the lunch". Never "yes 👎", "yes..", "yes?".)
-    const rd = readReply(raw);
-    const asked = state.txns.find((x) => x.id === item.txnId);
-    const namesIt = rd.lead === 'confirm' && rd.kind === 'rest' && !!asked && labelWords(rd.rest).length > 0 && labelWords(rd.rest).every((w) => spendWords(c, asked).some((tk) => sameWord(tk, w)));
-    const yes = rd.lead === 'confirm' && (rd.kind === 'plain' || namesIt);
-    const no = rr.intent.type === 'decline' && named.length === 0;
-    const about = /^(?:yes|yeah|yep|yup|ok|okay|sure|the|that|it|change|make|lunch|no)\b/.test(t) || moneyMentions(raw).some((m) => m.pence === flow.was)
-      || (!!item.txnId && new RegExp(`\\b${(state.txns.find((x) => x.id === item.txnId)?.description ?? '#').toLowerCase().replace(/[^a-z ]/g, '')}\\b`).test(t));
-    let to: Pence | null = null;
-    if (yes && named.length === 0) to = item.to ?? null;
-    else if (named.length === 1 && about && !/^(?:spent|paid|bought)\b/.test(t)) to = named[0];
-    if (to !== null) {
-      if (to > threshold('amount_cap')) { await say(c, 'reply', afford.amountTooLarge()); return true; }
-      await fixItem(c, { type: 'amount', to, from: item.from, explicit: true }, snap, item.txnId);
-      return true;
-    }
-    if (no) { await say(c, 'reply', flow.left); return true; }
-  }
+  // (Merge M4: "Do you mean the £12 on lunch? Reply yes to make it £15." is read by redoAskTurn, before anything else can take the text.)
   if (cor && (cor.type === 'undo' || cor.type === 'undo_ref' || cor.type === 'wrong')) return false;
   // A lone digit is a menu number, not an amount ("1" is not £1).
   let amount = /^\s*(?:option\s*|#)?\d\s*[.)]?\s*$/.test(raw) ? null : parseBareAmount(raw);
@@ -5920,6 +5956,57 @@ async function redoFlow(c: Ctx, raw: string, cor: Correction | null, rr: Rules, 
 function withCategory(t: Txn, category: Category | undefined): Txn {
   const { category: _was, ...rest } = t;
   return category ? { ...rest, category } : rest;
+}
+
+const PAIR_AMOUNT = /^(?:no,? |nah,? |actually,? |sorry,? )*(?:the |my |that )?£(\d[\d,]*(?:\.\d{1,2})?) (?:was|is|should (?:have )?been|should be|was meant to be) (-?)£(\d[\d,]*(?:\.\d{1,2})?)(?: not £\d[\d,]*(?:\.\d{1,2})?)?$/;
+const PAIR_LABEL = /^(?:no,? |nah,? |actually,? |sorry,? )*(?:the |my |that )?([a-z][a-z' ]{1,30}?) (?:was|is|should (?:have )?been|should be|cost) (-?)£(\d[\d,]*(?:\.\d{1,2})?) not £(\d[\d,]*(?:\.\d{1,2})?)$/;
+const CHANGE_LABEL = /^(?:please |can you |could you )?(?:change|make|set|update) (?:the |my |that )?([a-z][a-z' ]{1,30}?) (?:to |into )?(-?)£(\d[\d,]*(?:\.\d{1,2})?)$/;
+const THE_LABEL_WAS = /^(?:no,? |nah,? |actually,? |sorry,? )*(?:the |my |that )([a-z][a-z' ]{1,30}?) (?:was|should (?:have )?been|should be) (-?)£(\d[\d,]*(?:\.\d{1,2})?)$/;
+/** Merge M4 (MR2b N12): see the step 1a-pair. */
+async function pairCorrectionTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
+  const { state } = c;
+  const t = normaliseText(raw).replace(/[.!]+$/, '').trim();
+  let from: Pence | undefined;
+  let label: string | undefined;
+  let to: Pence | null = null;
+  let neg = false;
+  let bare = false;
+  let m = PAIR_AMOUNT.exec(t);
+  if (m) { from = parseBareAmount(m[1]) ?? undefined; neg = !!m[2]; to = parseBareAmount(m[3]); }
+  else if ((m = PAIR_LABEL.exec(t))) { label = m[1]; neg = !!m[2]; to = parseBareAmount(m[3]); from = parseBareAmount(m[4]) ?? undefined; }
+  else if ((m = CHANGE_LABEL.exec(t))) { label = m[1]; neg = !!m[2]; to = parseBareAmount(m[3]); }
+  else if ((m = THE_LABEL_WAS.exec(t))) { label = m[1]; neg = !!m[2]; to = parseBareAmount(m[3]); bare = true; }
+  else return false;
+  if (to === null && /£0+(?:\.0+)?(?: not £\d[\d,.]*)?$/.test(t)) to = 0 as Pence;
+  if (to === null || (from === undefined && !label)) return false;
+  const said = label ? labelWords(label) : [];
+  if (label && said.length === 0) return false;
+  const own = state.txns.filter((x) => isOwnEntry(x) && x.amount < 0 && (from === undefined || -x.amount === from)
+    && (said.length === 0 || said.every((w) => spendWords(c, x).some((tk) => sameWord(tk, w)))));
+  // (A label nobody logged, "the taxi was £15": a spend reported the usual way, routed as before. An amount pair always stays here.)
+  if (own.length === 0) {
+    if (label && from === undefined) return false;
+    await say(c, 'reply', from !== undefined ? copy.noSuchPayment({ amount: from }) : copy.whichOne({}));
+    return true;
+  }
+  const open = own.filter((x) => correctable(c, x));
+  // (Decision, ahrPolishFix5 "the reviewer's case": a bare "the lunch was £14" with no lunch logged today is today's lunch, reported the usual
+  // way: never lost. Only a text that says it is a correction ("not £12", "change the lunch to") stays here for an older one.)
+  if (bare && !open.some((x) => x.date === snap.today)) return false;
+  const named = (x: Txn) => ({ amount: -x.amount as Pence, label: itemLabel(c, x) });
+  if (open.length === 0) { const x = own[own.length - 1]; await say(c, 'reply', copy.onlyLastToday(named(x))); return true; }
+  if (neg || to <= 0) { await say(c, 'reply', copy.staysAtNotZero({ amount: -open[open.length - 1].amount as Pence })); return true; }
+  if (open.length > 1) { await say(c, 'reply', copy.whichAmount(open.slice(-3).reverse().map(named))); return true; }
+  const x = open[0];
+  if (-x.amount === to) { await say(c, 'reply', copy.staysAt({ amount: to })); return true; }
+  if (to > threshold('amount_cap')) { await say(c, 'reply', afford.amountTooLarge()); return true; }
+  // (The last thing logged today: changed. Otherwise the yes / no ask names it, as for "no it was £15".)
+  if (lastChangeToday(c, snap).some((y) => y.id === x.id) && isLastThing(c)) return fixItem(c, { type: 'amount', to, from: -x.amount as Pence, explicit: true }, snap, x.id);
+  const was = -x.amount as Pence;
+  if (x.date !== snap.today) { await say(c, 'reply', copy.onlyLastToday(named(x))); return true; }
+  state.flow = { type: 'redo', at: nowIso(c), left: copy.staysAt({ amount: was }), was, item: { kind: 'amount', from: was, txnId: x.id, to } };
+  await say(c, 'question', copy.whichOneTo({ amount: was, label: itemLabel(c, x), to }));
+  return true;
 }
 
 /** Fix round 5 (M1): "the coffee was £6" and exactly one spend of the last thing logged today has that label (whole words). */
@@ -6020,7 +6107,8 @@ function findItem(c: Ctx, fix: TxnCorrection, snap: Snapshot, pin?: string): Fou
   // The likely one, named when "that" is not certain.
   const likely = (): Found => {
     const own = [...state.txns].reverse().find((t) => isOwnEntry(t) && correctable(c, t) && t.type === 'cash_manual');
-    return { line: copy.whichOne(own ? { amount: -own.amount, label: itemLabel(c, own) } : {}), ask: true, ...(own ? { likely: own } : {}) };
+    // (Merge M4, MR2b N10: the last change was no spend, so a yes could not be about it: the plain "which one" line, no yes / no ask.)
+    return { line: copy.whichOne(own ? { amount: -own.amount, label: itemLabel(c, own) } : {}), ask: true };
   };
   if (!newest.undone && (ch.kind === 'spend' || ch.kind === 'txn_edit')) {
     const id = ch.kind === 'spend' ? ch.txn.id : ch.after.id;
