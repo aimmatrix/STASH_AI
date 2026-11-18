@@ -90,3 +90,37 @@ describe('every corpus spend has its label', () => {
     expect(label ?? '').not.toMatch(/^(?:ugh|omg|oops|splurged|charged|came out|they charged|cash spend)\b/);
   });
 });
+
+/**
+ * Fix round 3 (N6 labels): a filler, interjection, qualifier, negative or misspelt spending word is never the label; with one before the
+ * amount, the thing named after it wins ("almost £50 on groceries" -> groceries, never "almost").
+ */
+const ROUND3: [text: string, amount: number, label: string | undefined][] = [
+  ['wasted £30 on a gym class', 3000, 'gym class'],
+  ['wasted £15 on a takeaway', 1500, 'takeaway'],
+  ['spnt £15 on lunch', 1500, 'lunch'],
+  ['spet £9 on a sandwich', 900, 'sandwich'],
+  ['payed £12 for parking', 1200, 'parking'],
+  ['bruh £35 on a haircut', 3500, 'haircut'],
+  ['oh well £20 on wine', 2000, 'wine'],
+  ['no regrets £30 on shoes', 3000, 'shoes'],
+  ['spent £20 not £30 on the taxi', 2000, 'taxi'],
+  ['almost £50 on groceries', 5000, 'groceries'],
+  ['nearly £30 on petrol', 3000, 'petrol'],
+  ['nearly £30 in the end', 3000, undefined],
+  ["I'd spent £40 on dinner before I noticed", 4000, 'dinner'],
+  ['id paid £15 for the parking already', 1500, 'parking'],
+  ["didn't think I'd spend £40 but did", 4000, undefined],
+  ['spent like £20 on snacks lol', 2000, 'snacks'],
+  ['£12 lunch w/ jay', 1200, 'lunch'],
+  ['£15 for the gym this month', 1500, 'gym'],
+];
+describe('fix round 3 (N6): never a filler for the label', () => {
+  it.each(ROUND3)('"%s" -> %d, %s', (text, amount, label) => {
+    const i = parseRules(text, { today: '2026-11-10' as never }).intent as { type: string; amount?: number; label?: string };
+    expect(i.type).toBe('log_spend');
+    expect(i.amount).toBe(amount);
+    expect(i.label).toBe(label);
+    expect(label ?? '').not.toMatch(/^(?:wasted|spnt|bruh|oh well|not|almost|nearly|no regrets|didn't think|end)\b/);
+  });
+});

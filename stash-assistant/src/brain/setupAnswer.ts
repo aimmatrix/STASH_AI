@@ -6,7 +6,7 @@
 // a text handled as itself changes nothing it did not plainly ask for, and the question is still there to answer).
 import type { IsoDay, Question } from '../types';
 import { YES_NO_KINDS, matchFreeText } from '../engine/answers';
-import { buyingWish, normaliseText, parseTargetDate, yesNoOf } from './rules';
+import { answerOf, buyingWish, normaliseText, parseTargetDate, yesNoOf } from './rules';
 import { readNeed } from './oweTurn';
 
 /** "cancel", "never mind" and the like: with a set-up question open, that question is skipped (router.ts routeAll). */
@@ -120,6 +120,9 @@ export function plainYesNo(raw: string): boolean {
   const t = normaliseText(String(raw ?? '')).replace(/[.!]+$/, '').trim();
   if (!t) return false;
   if (WAY_OUT.test(t) || YES_NO_PHRASE.test(t)) return true;
+  // (Fix round 3, H3: the shared reader's yes or no, "yes go for it", "aye go on then", is a plain one too.)
+  const a = answerOf(t);
+  if (a && a.type !== 'option') return true;
   return yesNoOf(t) !== null && t.split(' ').length <= 3 && !/\d|\?/.test(t) && !OWN_THING.test(t);
 }
 

@@ -283,12 +283,12 @@ describe('fix 3: "can\'t / won\'t / shouldn\'t …" sentences never log a spend 
     ["i shouldn't have spent £60 on shoes", 6000, 'shoes'],
     ["couldn't resist, £15 on cake", 1500, 'cake'],
   ];
-  // ("blew", "dropped", "forked out" are no spending words to the rules even on their own, before and after this branch: "can't believe
-  // I dropped £35 at the pub" is not logged, and never with another figure.)
-  it.each(["couldn't believe i actually blew £200 on clothes", "can't believe I dropped £35 at the pub", "can't believe I forked out £60 for a haircut"])('"%s" is never logged wrongly', async (text) => {
+  // (Fix round 3, item 10: "blew" and "dropped £X" are spending words now, so these reports of a spend log their own figure, once.
+  // "forked out" still is not one: never logged, and never with another figure.)
+  it.each([["couldn't believe i actually blew £200 on clothes", 20000], ["can't believe I dropped £35 at the pub", 3500], ["can't believe I forked out £60 for a haircut", null]] as const)('"%s" is never logged wrongly', async (text, amount) => {
     const w = await chat();
     await w.say(text);
-    expect(cash(w.s())).toHaveLength(0);
+    expect(w.s().txns.filter((t) => t.type === 'cash_manual').map((t) => -t.amount)).toEqual(amount === null ? [] : [amount]);
   });
   it('there are at least thirty of them', () => { expect(NOT_SPENT.length).toBeGreaterThanOrEqual(30); });
   it.each(NOT_SPENT)('"%s": the rules never read a spend', async (text) => {

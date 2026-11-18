@@ -724,7 +724,8 @@ export function answerOf(raw: string): BareAnswer | null {
 }
 const NUMBER_WORD_KEY: Record<string, string> = { one: '1', two: '2', three: '3', four: '4', first: '1', second: '2', third: '3', fourth: '4' };
 
-const SPEND_VERB = /\b(spent|spend|paid|pay|bought|buy|cost|costs|got|grabbed|picked up|had|treated|splashed)\b/;
+// (Fix round 3: "wasted", "blew", "dropped £X" and the misspellings "spnt", "spet", "payed" are spending words too.)
+const SPEND_VERB = /\b(spent|spend|paid|pay|bought|buy|cost|costs|got|grabbed|picked up|had|treated|splashed|wasted|blew|spnt|spet|payed|dropped(?= (?:about |like )?[£₦$€]?\d))\b/;
 
 // ---------------------------------------------------------------------------
 // What counts as a spend (task 4.1). A sentence with an amount in it is a spend only when it says the person spent it: money in,
@@ -1000,7 +1001,7 @@ function countIn(t: string, mentions: MoneyMention[]): number | null {
 const PLAN_WORD = /\b(?:going to|gonna|about to|planning to|planning on|plan to|thinking of|thinking about|considering|hoping to|want to|wanna|need to|have to|might|(?<!\b(?:spent|paid|bought|cost|cost me|was|were) )(?:maybe|perhaps)|may(?! \d)|could|fancy|i'?ll|i will|will|would like to|i'?d like to)\b(?=.{0,40}\b[a-z]{2,}\b)/;
 const FUTURE_TIME = new RegExp(`\\b(?:tomorrow|later|next (?:week|month|year|weekend|${WEEKDAY}))\\b`);
 const NOT_YET_DOING = /\b(?:spend|spending|pay|paying|buy|buying)\b/;
-const PAST_DOING = /\b(?:spent|paid|bought|cost me|got(?! to\b)|grabbed|treated|had(?! to\b)|ordered|picked up)\b/;
+const PAST_DOING = /\b(?:spent|paid|bought|cost me|got(?! to\b)|grabbed|treated|had(?! to\b)|ordered|picked up|wasted|blew|spnt|spet|payed)\b/;
 /** An amount owned by a past doing word: "spent £12", "had a £30 dinner", "bought another 2 pints" (the text before the amount ends so). */
 const PAST_OWNS = /\b(?:spent|paid|bought|cost me|got|grabbed|had|ordered|picked up|treated myself to)\s+(?:(?:a|an|the|some|my|another|about|around|roughly|only|just|maybe|perhaps)\s+)*$/;
 const DOING = /\b(?:spent|spend|paid|pay|bought|buy|cost(?: me)?|put|save|saving|saved|add|aside)\s+(?:(?:about|around|roughly|only|just|up|maybe|perhaps)\s+)*/g;
@@ -1500,7 +1501,7 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
     return res({ type: 'answer', questionId: ctx.pendingQuestion?.id, optionKey: NUMBER_WORD_KEY[t] }, 0.9);
   }
   // Fix round 3 (C2, H3): the one shared reader (answerOf): "yeah go on", "yes go for it", "yh", "yes that's right" are a yes here too.
-  const yn = hasQ ? null : answerOf(t);
+  const yn = hasQ ? null : answerOf(base);
   if (yn?.type === 'confirm') return res({ type: 'confirm' }, 0.95);
   if (yn?.type === 'decline') return res({ type: 'decline' }, 0.95);
   if (yn?.type === 'option' && hasContext) return res({ type: 'answer', questionId: ctx.pendingQuestion?.id, optionKey: yn.key }, 0.9);
