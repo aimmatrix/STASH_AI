@@ -251,3 +251,23 @@ describe('finding 9: the leftover offer from the real weekly review', () => {
     expect(w.saved()).toBe(before);
   });
 });
+
+describe('(c) is a spend, never a request: "yes and send £5 to jay" is no clear yes', () => {
+  it('at a goal read-back: nothing started, nothing logged as "£5 on send"', async () => {
+    for (const text of ['yes and send £5 to jay', 'yes & split £30 with sam', 'yes, transfer £20 to mum']) {
+      const w = await person();
+      await w.asks('save £300 for a bike by march');
+      const before = cash(w.s());
+      await w.asks(text);
+      expect(cash(w.s()), text).toEqual(before);
+      expect(w.s().goals.some((g) => g.name === 'Bike'), text).toBe(false);
+    }
+  });
+  it('at a goal read-back, "yes and £5 on coffee" is (c): the goal starts and the coffee is logged once', async () => {
+    const w = await person();
+    await w.asks('save £300 for a bike by march');
+    await w.asks('yes and £5 on coffee');
+    expect(w.s().goals.some((g) => g.name === 'Bike')).toBe(true);
+    expect(cash(w.s()).filter((x) => /COFFEE/.test(x))).toHaveLength(1);
+  });
+});

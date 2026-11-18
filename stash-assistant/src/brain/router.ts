@@ -2669,6 +2669,8 @@ function clearRest(c: Ctx, snap: Snapshot): (r: RestRead) => boolean {
  */
 function sureSpendRest(rest: string, snap: Snapshot): Extract<Intent, { type: 'log_spend' }> | null {
   if (/\?/.test(rest) || (rest.match(/\d[\d,]*(?:\.\d{1,2})?/g) ?? []).length !== 1) return null;
+  // (A request is no spend: "send £5 to jay", "split £30 with sam" read as "£5 on send" by the rules alone.)
+  if (/^(?:i\s+)?(?:also\s+)?(?:send|sent|transfer|split|pay|owe|lend|lent|borrow|save|add|move|put|remind|cancel|undo|refund)\b/.test(rest)) return null;
   const r = parseRules(rest, { today: snap.today });
   const ok = r.intent.type === 'log_spend' && r.confidence >= RULES_SURE && !r.alternatives?.length && !r.notSpend && !r.unsure
     && (r.intent.day === undefined || r.intent.day === snap.today) && spendVerdict(rest) === null && !!spendLabel(r.intent.label, rest);
