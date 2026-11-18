@@ -1,7 +1,7 @@
 // Chat copy for every outbound message (PLAN.md sections 1.2 and 1.3). One pure function per
 // message: input = engine output, output = WhatsApp text. No I/O, clock or randomness.
 import type { DayState, Goal, GoalProposal, IsoDay, Pence, Question, WeekPlan, WeekReview } from '../types';
-import { ceilToPound, floorToPound, threshold } from '../money';
+import { floorToPound, formatExact, threshold } from '../money';
 import { formatDayMonth } from '../clock';
 import {
   LIMITS, billAmount, bold, displayName, dueWhen, money, moneyLeft, optionLines, shortWeekday,
@@ -10,6 +10,9 @@ import {
 import { todayLine } from './replies';
 import { overAlertCategoryLine, reviewTargetLine, type OverAlertCategory } from './plan';
 import type { ReminderReason } from '../scheduler/proactive';
+
+/** Review fix 4 (L1): a figure as money() says it, in pence (whole pounds from £10, else to the penny). */
+const shown = (p: Pence): Pence => (Math.abs(p) >= threshold('show_minor_below') ? Math.round(p / 100) * 100 : Math.round(p));
 
 export * from './replies';
 
@@ -197,19 +200,26 @@ function reviewText(r: WeekReview, o: { goals: number; secondBill: boolean; bill
   const streak = r.streak >= 2 ? `, ${r.streak} weeks in a row` : '';
   const lines: string[] = [];
   let head: string;
+  // Review fix 3 (finding 2): the week's figures exactly as the week's status says them: spent in the house format (money; it was
+  // rounded UP here, so "£113 of £162" in the review where the status had said "£112 of £162"), what is left rounded down (moneyLeft,
+  // the leftover offer's whole pounds). Money back for things bought before the week is said beside it, never netted into a kind.
+  const f = money;
   if (r.budget <= 0) {
-    head = `${mine}: ${bold(`${money(r.spent)} spent`)}.`;
+    head = `${mine}: ${bold(`${f(r.spent)} spent`)}.`;
   } else if (r.underBudget) {
-    // Spent rounds up and left rounds down, so the two add up to the budget and the
-    // 'left' figure matches the leftover offer (which moves whole pounds only).
-    const spentShown = r.spent >= threshold('whole_figure_from') ? ceilToPound(r.spent) : r.spent;
     const leftShown = r.leftoverOffer ? r.leftoverOffer.amount : r.left >= threshold('whole_figure_from') ? floorToPound(r.left) : r.left;
+    // Review fix 4 (L1): spent and left as said add up to the week's amount ("£112 of £162 🎉 £49 left" did not, for £112.40 spent):
+    // when the rounded figures would not, both are said to the penny ("£112.40 of £162 🎉 £49.60 left").
+    const sums = shown(r.spent) + leftShown === shown(r.budget);
     head = r.left > 0
-      ? `${mine}: ${bold(`${money(spentShown)} of ${money(r.budget)}`)} 🎉 ${money(leftShown)} left${streak}.`
-      : `${mine}: ${bold(`${money(r.spent)} of ${money(r.budget)}`)} 🎉 Spot on${streak}.`;
+      ? `${mine}: ${bold(`${sums ? f(r.spent) : formatExact(r.spent)} of ${money(r.budget)}`)} 🎉 ${sums ? money(leftShown) : formatExact(r.left)} left${streak}.`
+      : `${mine}: ${bold(`${f(r.spent)} of ${money(r.budget)}`)} 🎉 Spot on${streak}.`;
   } else {
-    head = `${mine}: ${bold(`${money(r.spent)} of ${money(r.budget)}`)}. ${money(-r.left)} over, no stress.`;
+    // (Review fix 4, L1: and spent less the week's amount is the over figure said.)
+    const sums = shown(r.spent) - shown(r.budget) === shown(-r.left);
+    head = `${mine}: ${bold(`${sums ? f(r.spent) : formatExact(r.spent)} of ${money(r.budget)}`)}. ${sums ? money(-r.left) : formatExact(-r.left)} over, no stress.`;
   }
+  if (r.moneyBack) head += ` That's after ${f(r.moneyBack)} back for things bought before the week.`;
   lines.push(head);
 
   if (o.category && r.topCategory?.target !== undefined) {
@@ -219,7 +229,7 @@ function reviewText(r: WeekReview, o: { goals: number; secondBill: boolean; bill
     const c = r.topCategory;
     const band = threshold('about_usual_band');
     const cmp = c.diff > band ? `${money(c.diff)} more than usual` : c.diff < -band ? `${money(-c.diff)} less than usual` : 'about usual';
-    lines.push(`${c.category} was ${money(c.spent)}, ${cmp}.`);
+    lines.push(`${c.category} was ${f(c.spent)}, ${cmp}.`);
   }
 
   const next: string[] = [];

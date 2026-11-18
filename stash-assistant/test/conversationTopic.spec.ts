@@ -330,7 +330,8 @@ describe('28.2 readings that are not the price', () => {
   });
 
   it('a reply that fills nothing, fake model: the model answers with the subject and the opening in its context', async () => {
-    const llm = new FakeLlm({ classify: null, reply: 'Sounds fun. Who are you going with?' });
+    // (Conversation push: a reply word for word the same as Stash's last message is never sent, so the opener gets its own reply.)
+    const llm = new FakeLlm({ classify: null, reply: (t: string) => (/not sure yet/.test(t) ? 'Sounds fun. Who are you going with?' : 'Dubai sounds great. What will it cost roughly?') });
     const w = await world(llm);
     await w.say('I want to go to Dubai');
     // Quality push (17 Nov 2026): a model reply's closing question goes as its own message (the owner's two-bubble example).

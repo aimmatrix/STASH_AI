@@ -125,7 +125,7 @@ _Under-budget week, then Sunday 18:00_
 > *£49 to spend today.* It's the last day of your week.
 
 **18:00 Stash · weekly_review**
-> Your week: *£113 of £162* 🎉 £49 left.
+> Your week: *£112.16 of £162* 🎉 £49.84 left.
 > Food was £74, £38 more than usual.
 >
 > Next week: £162, about £23 a day. Apple Music £5.99 goes out Wed 18 Nov.

@@ -112,7 +112,8 @@ const WEEK = show(has(/£\d/), has(/week/i), none(has(/Good question\. Here's wh
 // (Second review, finding 7: the answer itself, never any reply that happens to say "split".)
 const OWE = show(has(/\b(?:nobody|no one|no-one) owes you\b|\bowes? you £|\bowe you £|\bowes you\b/i));
 const MEMORY = show(has(/remember|know about you|you told me|nothing saved|nothing yet|I know|I've kept|I keep|keep things/i));
-const HELP = show(has(/Here's what you can text me|what I can do|I can help|you can (?:text|ask)/i));
+// (Conversation push, 17 Nov 2026: the help text now opens "I track your money … Text me like a mate:"; the old check only knew the old words.)
+const HELP = show(has(/Here's what you can text me|what I can do|I can help|you can (?:text|ask)|Text me like a mate|I track your money/i));
 const ADD_BANK: Check = (o) => LINK.test(o.joined) && /bank/i.test(o.joined) && !!o.after.addBank?.token && o.after.addBank.token !== o.before.addBank?.token;
 const SPEND_FOOD = showOrPlanOffer(has(/food|groceries|eating/i), has(/£\d/));
 const SPEND = show((o) => (/£\d/.test(o.joined) && /spen[dt]|spending|paid|on (?:food|groceries)|biggest/i.test(o.joined)) || /^Nothing spent\b/m.test(o.joined));

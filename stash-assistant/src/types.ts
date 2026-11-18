@@ -581,6 +581,10 @@ export interface IntentResult {
    * runs it through the rules once; it is never acted on by itself.
    */
   command?: string;
+  /** Conversation push (17 Nov 2026, the question read only): no catalogue sentence answers it exactly; the guarded open answer does. */
+  facts?: true;
+  /** Conversation push (the question read only): not a question about their money; the text goes on as before. */
+  other?: true;
 }
 
 export interface Clock { now(): Date; set(iso: IsoTime): void; advanceMinutes(n: number): void }
@@ -658,6 +662,8 @@ export interface WeekReview {
   billsNextWeek: { label: string; amount: Pence; due: IsoDay }[];
   goalProgress: { goalId: string; name: string; saved: Pence; target: Pence }[];
   leftoverOffer?: { amount: Pence; goalId: string; goalName: string }; // only when under budget and an active goal exists
+  /** Review fix 3 (finding 2): money back this week for things bought before it (spent is net of it; no kind is). */
+  moneyBack?: Pence;
 }
 
 /** A goal worked out but not yet confirmed (engine/goals.ts -> copy goalConfirm). */

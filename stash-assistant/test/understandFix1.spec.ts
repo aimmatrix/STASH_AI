@@ -197,7 +197,10 @@ describe('finding 3: add-a-bank lookalikes', () => {
 describe('finding 4: run-directly vs offer-only', () => {
   const SHOW_ONLY = new Set(['what were my top {count} spends {period}', 'show my goals', 'show my accounts', 'how much is in my {account}', 'what do I owe on my credit card', 'show my banks',
     'how much have I spent on {category}', 'what was my biggest spend {period}', 'list everything I spent {period}', "what's coming out this week",
-    'what can I spend today', 'how am I doing this week', 'how did you work that out', 'who owes me', 'what do you remember about me', 'help']);
+    'what can I spend today', 'how am I doing this week', 'how did you work that out', 'who owes me', 'what do you remember about me', 'help',
+    // Conversation push (17 Nov 2026): the question read's shapes, each a pure "show me" answered by code (brain/askAnswers.ts).
+    'how much have I spent on {category} {period}', 'where did my money go {period}', 'how much have I spent today', 'how much is left this week',
+    'how is my {goal} goal doing', 'is my {goal} goal on track', 'what bills are due before payday', 'how much money have I got']);
 
   it('every catalogue entry is classified, and only pure "show me" commands run directly', () => {
     for (const c of COMMANDS) {

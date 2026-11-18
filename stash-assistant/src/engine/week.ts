@@ -2,7 +2,7 @@
 import { addDays, daysInMonth, diffDays } from '../clock';
 import { floorToPound, threshold, THRESHOLDS } from '../money';
 import type { Cadence, Category, CategoryPlan, CategoryTarget, Goal, IsoDay, Pence, PlanCategory, Txn, WeekPlan, WeekReview } from '../types';
-import { spendEffect } from './filters';
+import { everydaySplit } from './filters';
 import { spentBetween } from './day';
 
 const DAY_STEP: Partial<Record<Cadence, number>> = { weekly: 7, fortnightly: 14, four_weekly: 28 };
@@ -122,15 +122,11 @@ export function weekReview(i: {
   const left = plan.available - spent;
   const underBudget = spent <= plan.available;
 
-  const byCategory = new Map<Category, Pence>();
-  for (const t of txns) {
-    if (t.date < plan.countFrom || t.date > plan.weekEnd) continue;
-    const effect = spendEffect(t, obligationTxnIds); // a refund takes off the category it came from (REFUND_RULE)
-    if (effect === 0) continue;
-    const c: Category = t.category ?? 'Other';
-    byCategory.set(c, (byCategory.get(c) ?? 0) + effect);
-  }
-  for (const [c, amount] of byCategory) if (amount <= 0) byCategory.delete(c);
+  // Review fix 3 (finding 2): the one split the breakdown and the model's facts use (engine/filters.ts everydaySplit): a refund of a
+  // purchase made this week is taken off that purchase's kind; money back for something bought BEFORE this week is its own figure
+  // (moneyBack), never netted into a kind, so the top kind here is the breakdown's top kind with the same figure.
+  const split = everydaySplit(txns, obligationTxnIds, plan.countFrom, plan.weekEnd);
+  const byCategory = split.byCat;
   let topCategory: WeekReview['topCategory'];
   for (const [category, amount] of [...byCategory.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))) {
     const usual = usualByCategory[category] ?? 0;
@@ -157,6 +153,7 @@ export function weekReview(i: {
     underBudget,
     streak: underBudget ? priorStreak + 1 : 0,
     ...(topCategory ? { topCategory } : {}),
+    ...(split.back > 0 ? { moneyBack: split.back } : {}),
     next: nextPlan,
     billsNextWeek: nextPlan.billsThisWeek,
     goalProgress,
