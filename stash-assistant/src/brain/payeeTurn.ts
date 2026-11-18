@@ -461,6 +461,8 @@ async function sayReadBack(state: UserState, p: PayeeDetails | TypedPayee, c: Pa
 
 const YES = /^(?:yes|y|yeah|yea|yep|yup|ya|aye|sure|ok|okay|k|go on|please do|do it|go ahead|correct|that'?s right|thats right|right|sounds good|yes please|perfect|use it|use that|use them|put it on|that'?s it|yes that'?s right)$/;
 const NO = /^(?:no|n|nope|nah|no thanks|no thank you|that'?s wrong|wrong|not right|thats wrong)$/;
+/** Merge M3 (MR1a finding 9): a cancel at the "use my bank account?" offer, said with or without a yes or no before it. */
+const OFFER_CANCEL = /^(?:(?:yes|yeah|ok|okay|nah|no|nope)\s+)?(?:(?:and|but)\s+)?(?:cancel(?: it| that| this)?|never ?mind|leave it|forget it|scrap (?:it|that)|stop)$/;
 const NOT_NOW = /^(?:not now|later|maybe later|never ?mind|nevermind|skip|skip it|leave it|forget it|no need|don'?t bother|i'?m ok|i'?m good|not yet)$/;
 /** "add my bank details", "change my pay link", "update my bank details please". */
 const START = /^(?:please |can you |could you |i want to |i'?d like to |id like to )?(?:add|change|update|edit|set up|setup|save|put in|enter|new)\s+(?:my |the )?(?:bank details|pay-? ?back details|bank account(?: details)?|account details|payment details|pay(?:ment)? link|payee details|sort code(?: and account number)?|nuban)(?: please| pls| now)?$|^(?:my )?(?:bank details|pay(?:ment)? link) (?:have|has) changed$/;
@@ -696,7 +698,19 @@ async function flowTurn(state: UserState, flow: PayeeFlow, raw: string, t: strin
       await sayReadBack(state, named, c);
       return true;
     }
-    case 'use_bank':
+    case 'use_bank': {
+      // Merge M3 (MR1a finding 9): "yes?" is a question: the offer asked again once with the yes-or-no line (a second one lets it go);
+      // a cancel said any way ("cancel", "ok cancel", "yes cancel", "nah leave it") lets it go in its usual line.
+      const offer = state.bank?.payeeOffer;
+      if (queried && offer) {
+        if ((flow.attempts ?? 0) >= 1) return close(state, c, copy.LEFT_FOR_NOW, 'declined');
+        flow.attempts = (flow.attempts ?? 0) + 1;
+        flow.at = nowIso;
+        await c.say('question', `${YES_OR_NO}\n\n${copy.offerOwn(offer.label, offer.last4)}`);
+        return true;
+      }
+      if (OFFER_CANCEL.test(t)) return close(state, c, copy.LEFT_FOR_NOW, 'declined');
+    }
       if (yes) return useOffer(state, flow, c);
       if (no) {
         delete state.bank?.payeeOffer;

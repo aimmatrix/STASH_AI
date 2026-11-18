@@ -1276,7 +1276,8 @@ const GOAL_NO_DATE = /^(?:skip|skip it|skip that|no rush|none|no date|not sure|d
  */
 /** Fix round 5 (H2 audit): at the owe's "today, this week, or no rush?" only these drop the owe; every other way out means no rush. */
 const OWE_CANCEL = /^(?:please )?(?:cancel(?: it| that)?|never ?mind|nevermind|forget it|forget that|forget about it|drop it|scrap it|scrap that|leave it|stop)$/;
-const GOAL_DATE_CANCEL = /^(?:please )?(?:3|cancel(?: it| that| the goal| this goal| goal)?|never ?mind(?: the goal| then)?|nevermind|forget it|forget the goal|forget about it|drop it|drop the goal|leave it|no goal|scrap it|scrap that|scrap the goal)$/;
+// (Merge M3, MR1a finding 11: "yes cancel", "yes and cancel", "ok cancel" at "By when?" let the goal go in its one line, as "cancel" does.)
+const GOAL_DATE_CANCEL = /^(?:(?:yes|yeah|yep|ok|okay|no|nah)\s+(?:and\s+|but\s+)?)?(?:please )?(?:3|cancel(?: it| that| the goal| this goal| goal)?|never ?mind(?: the goal| then)?|nevermind|forget it|forget the goal|forget about it|drop it|drop the goal|leave it|no goal|scrap it|scrap that|scrap the goal)$/;
 
 async function route(c: Ctx, raw: string): Promise<void> {
   if (!raw && !c.images) return;

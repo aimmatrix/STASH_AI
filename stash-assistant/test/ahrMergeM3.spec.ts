@@ -1,7 +1,7 @@
 // Merge round M3 (18 Nov 2026): review MR1a (consent and money) and MR1b (nothing lost, figures) of the merged branch. Rules only.
 import { describe, expect, it } from 'vitest';
 import { world, DETAILS, say, type World } from './support/sendWorld';
-import { setUpQuestion } from './support/reviewX4';
+import { counts, person, setUpQuestion } from './support/reviewX4';
 import { refresh } from '../src/brain/context';
 import type { UserState } from '../src/types';
 
@@ -94,5 +94,32 @@ describe('MR1a findings 7, 10: the rest at the send read-back, a new amount ther
     expect(creates(w)).toBe(0);
     expect(manual(w.s())).toEqual([]);
     expect(out).toHaveLength(1);
+  });
+});
+
+describe('MR1a finding 11: way-out words handled evenly', () => {
+  it.each(['yes cancel', 'yes and cancel', 'ok cancel', 'cancel'])('goal date question, "%s": the goal let go in its one line', async (text) => {
+    const w = await person();
+    await w.asks('save £300 for a bike');
+    expect(await w.asks(text)).toEqual(["Okay, I've dropped Bike."]);
+    expect(w.s().flow).toBeUndefined();
+    expect(w.s().goals.some((g) => g.name === 'Bike')).toBe(false);
+  });
+  it.each([['amount_changed', 'sam'], ['missing_payment', 'alex'], ['variable_income', 'priya']])('set-up %s: "cancel", "yes cancel", "ok cancel" do the same; "nah leave it" is a way out, never the no', async (kind, persona) => {
+    for (const text of ['cancel', 'yes cancel', 'ok cancel']) {
+      const { w, q } = await setUpQuestion(persona, kind);
+      const before = counts(w.s());
+      expect(await w.asks(text), text).toEqual(["OK, I'll leave that one."]);
+      const now = w.s().questions.find((x) => x.id === q.id)!;
+      expect(now.status, text).toBe('skipped');
+      expect((now as { answer?: unknown }).answer ?? null, text).toBeNull();
+      expect(counts(w.s()), text).toBe(before);
+    }
+    const { w, q } = await setUpQuestion(persona, kind);
+    const out = await w.asks('nah leave it');
+    const now = w.s().questions.find((x) => x.id === q.id)!;
+    expect(now.status).toBe('skipped');
+    expect((now as { answer?: unknown }).answer ?? null).toBeNull();
+    expect(out[0]).toMatch(/leave that out/);
   });
 });
