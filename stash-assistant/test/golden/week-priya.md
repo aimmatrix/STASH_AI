@@ -131,7 +131,7 @@ _Under-budget week, then Sunday 18:00_
 > Next week: £162, about £23 a day. Apple Music £5.99 goes out Wed 18 Nov.
 > Holiday: £25 of £400 saved.
 >
-> Move the £49 you didn't spend into Holiday?
+> Move £49 of the £49.84 you didn't spend into Holiday?
 > 1 Yes
 > 2 Keep it
 

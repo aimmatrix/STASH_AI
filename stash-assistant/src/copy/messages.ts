@@ -200,6 +200,7 @@ function reviewText(r: WeekReview, o: { goals: number; secondBill: boolean; bill
   const streak = r.streak >= 2 ? `, ${r.streak} weeks in a row` : '';
   const lines: string[] = [];
   let head: string;
+  let leftExact = false; // (the head says what is left to the penny)
   // Review fix 3 (finding 2): the week's figures exactly as the week's status says them: spent in the house format (money; it was
   // rounded UP here, so "£113 of £162" in the review where the status had said "£112 of £162"), what is left rounded down (moneyLeft,
   // the leftover offer's whole pounds). Money back for things bought before the week is said beside it, never netted into a kind.
@@ -211,6 +212,7 @@ function reviewText(r: WeekReview, o: { goals: number; secondBill: boolean; bill
     // Review fix 4 (L1): spent and left as said add up to the week's amount ("£112 of £162 🎉 £49 left" did not, for £112.40 spent):
     // when the rounded figures would not, both are said to the penny ("£112.40 of £162 🎉 £49.60 left").
     const sums = shown(r.spent) + leftShown === shown(r.budget);
+    leftExact = !sums && r.left > 0;
     head = r.left > 0
       ? `${mine}: ${bold(`${sums ? f(r.spent) : formatExact(r.spent)} of ${money(r.budget)}`)} 🎉 ${sums ? money(leftShown) : formatExact(r.left)} left${streak}.`
       : `${mine}: ${bold(`${f(r.spent)} of ${money(r.budget)}`)} 🎉 Spot on${streak}.`;
@@ -250,7 +252,10 @@ function reviewText(r: WeekReview, o: { goals: number; secondBill: boolean; bill
   }
 
   if (r.leftoverOffer) {
-    lines.push('', `Move the ${money(r.leftoverOffer.amount)} you didn't spend into ${cap(r.leftoverOffer.goalName)}?\n1 Yes\n2 Keep it`);
+    // Merge M2 (XR4-9): one figure for what is left. The offer moves whole pounds; when the head says the left to the penny ("£49.84
+    // left"), the offer says what it moves against that same figure ("Move £49 of the £49.84…"), never a second figure for the left.
+    const what = leftExact && r.leftoverOffer.amount !== r.left ? `${money(r.leftoverOffer.amount)} of the ${formatExact(r.left)}` : `the ${money(r.leftoverOffer.amount)}`;
+    lines.push('', `Move ${what} you didn't spend into ${cap(r.leftoverOffer.goalName)}?\n1 Yes\n2 Keep it`);
   }
   return lines.join('\n');
 }

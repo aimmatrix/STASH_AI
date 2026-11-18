@@ -213,3 +213,23 @@ describe('XR4-6: a reply word is never a spend\'s label', () => {
     });
   }
 });
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('XR4-9: one figure for what is left in the weekly review', () => {
+  it('every golden review: the leftover offer names the same "left" figure the head says', async () => {
+    const fs = await import('node:fs');
+    let checked = 0;
+    for (const id of ['priya', 'alex', 'jay', 'sam']) {
+      const text = fs.readFileSync(`test/golden/week-${id}.md`, 'utf8');
+      for (const block of text.split(/\*\*[^*]+· weekly_review\*\*/).slice(1)) {
+        const review = block.split(/\n\n_|\n\*\*/)[0];
+        const left = /🎉 (£[\d,.]+) left/.exec(review)?.[1];
+        const offer = /Move (.+?) you didn't spend/.exec(review)?.[1];
+        if (!left || !offer) continue;
+        checked++;
+        expect(offer, `${id}: ${review}`).toMatch(new RegExp(`(?:^the ${left.replace('.', '\\.')}$| of the ${left.replace('.', '\\.')}$)`));
+      }
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+});
