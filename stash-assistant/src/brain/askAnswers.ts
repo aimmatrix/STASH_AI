@@ -194,12 +194,19 @@ export function periodRange(p: Period, snap: Snapshot): { from: IsoDay; to: IsoD
   }
   // Merge M2 (XR4-10): a named day this year that is still to come within 14 days ("on christmas" on 20 Dec) is this year's, never last
   // year's said with its year: still to come, so nothing to see (null: the honest line).
-  const soon = (m: number, d: number): IsoDay | null => { const t = ymd(thisYear, m, d); return t > today && t <= addDays(today, 14) ? t : null; };
+  // (Merge M3, MR1b F4: next year's day too: "new year's day" asked 18 to 31 Dec is the 1 Jan to come, never this year's 1 Jan, 11 months
+  // back, said with no year.)
+  const soon = (m: number, d: number): IsoDay | null => {
+    for (const y of [thisYear, thisYear + 1]) { const t = ymd(y, m, d); if (t > today && t <= addDays(today, 14)) return t; }
+    return null;
+  };
+  // (A day answered from 300 days back or more names its year, whichever year it is.)
+  const yearSaid = (d: IsoDay) => d.slice(0, 4) !== today.slice(0, 4) || d <= addDays(today, -300);
   if ('day' in p) {
     const k = DAY_NAMES[p.day];
     if (soon(k.m, k.d)) return null;
     const d = latest(k.m, k.d);
-    return { from: d, to: d, words: `on ${k.name} (${formatDayShort(d)}${d.slice(0, 4) !== today.slice(0, 4) ? ` ${d.slice(0, 4)}` : ''})`, key: 'day' };
+    return { from: d, to: d, words: `on ${k.name} (${formatDayShort(d)}${yearSaid(d) ? ` ${d.slice(0, 4)}` : ''})`, key: 'day' };
   }
   if ('weekBefore' in p) {
     const k = DAY_NAMES[p.weekBefore];
@@ -213,7 +220,7 @@ export function periodRange(p: Period, snap: Snapshot): { from: IsoDay; to: IsoD
     }
     const d = latest(k.m, k.d);
     const from = addDays(d, -7);
-    return { from, to: addDays(d, -1), words: `the week before ${k.name} (${formatDayMonth(from)} to ${formatDayMonth(addDays(d, -1))}${d.slice(0, 4) !== today.slice(0, 4) ? ` ${d.slice(0, 4)}` : ''})`, key: 'week_before_day' };
+    return { from, to: addDays(d, -1), words: `the week before ${k.name} (${formatDayMonth(from)} to ${formatDayMonth(addDays(d, -1))}${yearSaid(d) ? ` ${d.slice(0, 4)}` : ''})`, key: 'week_before_day' };
   }
   if ('quarter' in p) {
     const QN = ['Jan to Mar', 'Apr to Jun', 'Jul to Sep', 'Oct to Dec'];
@@ -1423,6 +1430,14 @@ export function cantLine(raw: string, state: UserState, snap: Snapshot, withMode
     const billsAsk = 'what bills are due the week after next';
     const now = new Date(`${snap.today}T12:00:00Z`);
     return askCopy.futureSpend('the week after next', codeAnswer(billsAsk, state, snap, now, false) ? billsAsk : null);
+  }
+  // (Merge M3, MR1b F4 and F13 i: a named day still to come, "on new year's day" asked on 20 Dec: the same honest line, never "without my
+  // assistant model", which is not the reason.)
+  if (p && ('day' in p || 'weekBefore' in p)) {
+    const k = DAY_NAMES['day' in p ? p.day : p.weekBefore];
+    const y0 = Number(snap.today.slice(0, 4));
+    const ahead = [y0, y0 + 1].map((y) => `${y}-${String(k.m).padStart(2, '0')}-${String(k.d).padStart(2, '0')}`).some((d) => d > snap.today && d <= addDays(snap.today, 14));
+    if (ahead) return askCopy.futureSpend('day' in p ? `on ${k.name}` : `the week before ${k.name}`, null);
   }
   return askCopy.cantWorkOut(nearAsks(raw, state, snap), withModel);
 }

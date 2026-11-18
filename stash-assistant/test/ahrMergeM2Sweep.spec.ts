@@ -48,7 +48,8 @@ const OPENERS: [string, Cls, () => Promise<Opened>][] = [
   ['split read-back', 'A', () => viaPerson(['split £48 dinner with jay'], 'Shall I save it?', (b, a) => (a.splits ?? []).length > (b.splits ?? []).length, (a) => a.flow?.type === 'split')],
   ['goal read-back', 'A', () => viaPerson(['save £300 for a bike by march'], /1 Yes, start it|Still want the Bike goal/, (_b, a) => a.goals.some((g) => g.name === 'Bike'), (a) => a.flow?.type === 'goal')],
   ['goal date', 'B', () => viaPerson(['save £500 for a bike'], /[Bb]y when\?|Try a month/, (_b, a) => a.goals.some((g) => g.name === 'Bike'), (a) => a.flow?.type === 'goal' && a.flow.awaiting === 'date')],
-  ['undo question', 'A', () => viaPerson(['spent £12 on lunch', '+40min', 'what can i spend today', 'undo'], 'Undo the £12', (b, a) => manual(a, 1200) < manual(b, 1200), (a) => a.flow?.type === 'undo_confirm')],
+  // (Merge M3, MR1b F5: the undo's own yes REMOVES the spend; "no wait it was £15" changes it to £15 instead, which is not the undo.)
+  ['undo question', 'A', () => viaPerson(['spent £12 on lunch', '+40min', 'what can i spend today', 'undo'], 'Undo the £12', (b, a) => manual(a, 1200) < manual(b, 1200) && manual(a, 1500) === manual(b, 1500), (a) => a.flow?.type === 'undo_confirm')],
   // (Forgetting everything takes only the exact "yes", run 8 task 122, as send money's YES: class S.)
   ['forget everything', 'S', () => viaPerson(['remember that rent is 850', 'forget everything'], 'Reply yes to forget', (b, a) => (a.memories ?? []).filter((m) => m.status === 'active').length < (b.memories ?? []).filter((m) => m.status === 'active').length, () => false)],
   ['owe read-back', 'A', () => viaPerson(['Sam owes me £20'], 'Shall I save it?', (b, a) => (a.splits ?? []).length > (b.splits ?? []).length, (a) => a.flow?.type === 'split')],

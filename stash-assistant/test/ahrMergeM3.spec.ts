@@ -156,3 +156,62 @@ describe('MR1b F1: the menu, the bank-duplicate question and the undo question a
     });
   }
 });
+
+describe('MR1b F3: "Do you mean the £12 on lunch?" after a correction is a real yes / no', () => {
+  it.each(['yes', 'yes it was £15', 'the £12 was £15', 'lunch was £15 not £12', 'change the lunch to £15', 'yes the lunch'])('"%s": that one spend becomes £15, once; no second spend, no sum', async (text) => {
+    const w = await person();
+    await w.asks('spent £12 on lunch');
+    await w.asks('how much is left this week');
+    const ask = await w.asks('no it was £15');
+    expect(ask).toEqual(['Do you mean the £12 on lunch? Reply yes to make it £15, or no to leave it.']);
+    const n = w.s().txns.length;
+    const out = await w.asks(text);
+    expect(manual(w.s())).toEqual([-1500]);
+    expect(w.s().txns.length).toBe(n);
+    expect(out.join('\n')).toMatch(/^Changed lunch from £12 to £15\./);
+    expect(out.join('\n')).not.toMatch(/£27|Did you mean/);
+  });
+  it('"no": it stays at £12', async () => {
+    const w = await person();
+    await w.asks('spent £12 on lunch');
+    await w.asks('how much is left this week');
+    await w.asks('no it was £15');
+    expect(await w.asks('no')).toEqual(['Okay, it stays at £12.']);
+    expect(manual(w.s())).toEqual([-1200]);
+  });
+});
+
+describe('MR1b F5: "no wait it was £15" at "Undo the £12 on lunch?"', () => {
+  it.each(['no wait it was £15', 'no it was £15', 'nah make it £15'])('"%s": that spend becomes £15 in one line; the undo question closed; never "send it again"', async (text) => {
+    const w = await person();
+    await w.asks('spent £12 on lunch');
+    w.clock.set(new Date(w.clock.now().getTime() + 40 * 60_000).toISOString());
+    await w.asks('what can i spend today');
+    expect((await w.asks('undo'))[0]).toMatch(/^Undo the £12 on lunch\?/);
+    const out = await w.asks(text);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatch(/^Changed lunch from £12 to £15\./);
+    expect(out[0]).not.toMatch(/send it again/i);
+    expect(manual(w.s())).toEqual([-1500]);
+    expect(w.s().flow).toBeUndefined();
+  });
+});
+
+describe('MR1b F4: "new year\'s day" at the end of the year is the one to come', () => {
+  it.each(['2026-12-18', '2026-12-24', '2026-12-31'])('%s: the honest can\'t-see-the-future line, never this year\'s 1 Jan', async (day) => {
+    const w = await person();
+    w.clock.set(`${day}T12:00:00.000Z`);
+    const out = await w.asks("how much did i spend on new year's day");
+    expect(out).toEqual(["I can't see spending that hasn't happened yet, so I can't say what you'll spend on New Year's Day."]);
+  });
+  it('2026-12-11: 1 Jan this year, 344 days back, is answered with its year said', async () => {
+    const w = await person();
+    w.clock.set('2026-12-11T12:00:00.000Z');
+    expect((await w.asks("how much did i spend on new year's day"))[0]).toMatch(/New Year's Day \(Thu 1 Jan 2026\)/);
+  });
+  it('2027-01-02: this 1 Jan, said without a year', async () => {
+    const w = await person();
+    w.clock.set('2027-01-02T12:00:00.000Z');
+    expect((await w.asks("how much did i spend on new year's day"))[0]).toMatch(/New Year's Day \(Fri 1 Jan\)/);
+  });
+});

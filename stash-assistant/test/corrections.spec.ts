@@ -675,7 +675,8 @@ describe('only the last thing that happened is undone or corrected without being
     await sequence(async (w) => { w.clock.advanceMinutes(180); await w.say('what can I spend today?'); }, "that's wrong", 'Do you mean the £12 on lunch? Reply yes or no.');
   });
   it('"make that £15" after a question about the week', async () => {
-    await sequence(async (w) => { await w.say('how is my week going?'); }, 'make that £15', 'Do you mean the £12 on lunch? Say it with the amount, like "the £12 was food".');
+    // (Merge M3, MR1b F3: the ask is a real yes / no now, whose yes changes that spend; nothing changes until then.)
+    await sequence(async (w) => { await w.say('how is my week going?'); }, 'make that £15', 'Do you mean the £12 on lunch? Reply yes to make it £15, or no to leave it.');
   });
   it('"that was rent" after a bank payment and the alert it brought', async () => {
     const w = await sequence(async (w) => {

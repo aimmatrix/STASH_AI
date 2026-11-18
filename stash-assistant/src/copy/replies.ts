@@ -503,6 +503,11 @@ export function whichOne(i: { amount?: Pence; label?: string }): string {
   return `Do you mean the ${exact(i.amount)}${onWhat(i.label)}? Say it with the amount, like "the ${exact(i.amount)} was food".`;
 }
 
+/** Merge M3 (MR1b F3): a new amount for a spend that is not the last thing done: a yes / no question, never a dead end. */
+export function whichOneTo(i: { amount: Pence; label?: string; to: Pence }): string {
+  return `Do you mean the ${exact(i.amount)}${onWhat(i.label)}? Reply yes to make it ${exact(i.to)}, or no to leave it.`;
+}
+
 // Task 4.2, rework round 1.
 
 /** "undo" when other things have happened since: nothing changes, the likely one is named and the person says it in full. */

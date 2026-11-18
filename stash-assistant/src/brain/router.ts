@@ -2692,6 +2692,17 @@ async function takeBackTurn(c: Ctx, raw: string, pending: Question | undefined, 
   // To a set-up question: no answer (the amount is not what it asked); nothing applied, the question asked again.
   // (Merge M3, MR1a finding 4: at the bank-duplicate question, "no make it £15" changes nothing and the question is asked again, below.)
   if (noWithNewAmount(raw) && state.flow?.type !== 'same_payment') {
+    // Merge M3 (MR1b F5): at "Undo the £12 on lunch?", "no wait it was £15" changes THAT spend to £15 when it was logged today (the undo
+    // question names the last thing done), and the undo question is closed by that one line. Never "send it again" (a second log).
+    const uf = state.flow?.type === 'undo_confirm' && !state.flow.held ? state.flow : undefined;
+    const rec = uf ? (state.undo ?? []).find((r) => (uf.recId ? r.id === uf.recId : r.at === uf.recAt)) : undefined;
+    const spent = rec && !rec.undone && rec.change.kind === 'spend' ? state.txns.find((t) => rec.change.kind === 'spend' && t.id === rec.change.txn.id) : undefined;
+    const to = spent ? moneyMentions(raw).map((m) => m.pence).filter((p) => p !== -spent.amount).at(-1) : undefined;
+    if (uf && spent && to !== undefined && spent.date === snap.today && isOwnEntry(spent)) {
+      state.flow = undefined;
+      await fixItem(c, { type: 'amount', to, from: -spent.amount as Pence, explicit: true }, snap, spent.id);
+      return true;
+    }
     if (flowYesNo) { await flowReply(c, 'no', snap); await say(c, 'reply', AMOUNT_SEND_AGAIN); return true; }
     // (A "did you mean" menu offering the old amount: let go in its one line, nothing logged; the same line on the new amount.)
     if (state.flow?.type === 'clarify') { const held = state.flow; state.flow = undefined; await say(c, 'reply', `${heldLetGoLine(held)} ${AMOUNT_SEND_AGAIN}`); return true; }
@@ -5719,6 +5730,26 @@ async function redoFlow(c: Ctx, raw: string, cor: Correction | null, rr: Rules, 
   const { state } = c;
   const flow = state.flow as Extract<FlowState, { type: 'redo' }>;
   state.flow = undefined; // used up by this message, whatever it is
+  // Merge M3 (MR1b F3): the answer to "Do you mean the £12 on lunch? Reply yes to make it £15.". A yes sets the £15; a text naming one
+  // new amount ("yes it was £15", "the £12 was £15", "lunch was £15 not £12", "change the lunch to £15") sets that one; a no leaves it.
+  if (flow.item.kind === 'amount' && flow.item.txnId && flow.item.to !== undefined && recent(flow.at, c.now)) {
+    const item = flow.item;
+    const t = normaliseText(raw).replace(/[.!]+$/, '').trim();
+    const named = [...new Set(moneyMentions(raw).map((m) => m.pence))].filter((p) => p !== flow.was);
+    const yes = rr.intent.type === 'confirm' || plainYesWithFiller(raw) || (/^(?:yes|yeah|yep|yup)\b/.test(t) && !takesBackYes(raw, snap.today) && !/\?/.test(raw));
+    const no = rr.intent.type === 'decline' && named.length === 0;
+    const about = /^(?:yes|yeah|yep|yup|ok|okay|sure|the|that|it|change|make|lunch|no)\b/.test(t) || moneyMentions(raw).some((m) => m.pence === flow.was)
+      || (!!item.txnId && new RegExp(`\\b${(state.txns.find((x) => x.id === item.txnId)?.description ?? '#').toLowerCase().replace(/[^a-z ]/g, '')}\\b`).test(t));
+    let to: Pence | null = null;
+    if (yes && named.length === 0) to = item.to ?? null;
+    else if (named.length === 1 && about && !/^(?:spent|paid|bought)\b/.test(t)) to = named[0];
+    if (to !== null) {
+      if (to > threshold('amount_cap')) { await say(c, 'reply', afford.amountTooLarge()); return true; }
+      await fixItem(c, { type: 'amount', to, from: item.from, explicit: true }, snap, item.txnId);
+      return true;
+    }
+    if (no) { await say(c, 'reply', flow.left); return true; }
+  }
   if (cor && (cor.type === 'undo' || cor.type === 'undo_ref' || cor.type === 'wrong')) return false;
   // A lone digit is a menu number, not an amount ("1" is not £1).
   let amount = /^\s*(?:option\s*|#)?\d\s*[.)]?\s*$/.test(raw) ? null : parseBareAmount(raw);
@@ -5785,7 +5816,7 @@ function lastChangeToday(c: Ctx, snap: Snapshot): Txn[] {
 }
 
 /** `line` is said when it is not a correction in this place (`pass`: route it as usual instead); `ask`: it is said even for a bare sentence (it names the likely item). */
-type Found = { txn: Txn } | { line: string; pass?: true; ask?: true };
+type Found = { txn: Txn } | { line: string; pass?: true; ask?: true; /** Merge M3 (MR1b F3): the spend the ask names. */ likely?: Txn };
 
 /** Which payment a correction is about: the one named by its amount (the newest such), else the one Stash just changed. */
 function findItem(c: Ctx, fix: TxnCorrection, snap: Snapshot, pin?: string): Found {
@@ -5851,7 +5882,7 @@ function findItem(c: Ctx, fix: TxnCorrection, snap: Snapshot, pin?: string): Fou
   // The likely one, named when "that" is not certain.
   const likely = (): Found => {
     const own = [...state.txns].reverse().find((t) => isOwnEntry(t) && correctable(c, t) && t.type === 'cash_manual');
-    return { line: copy.whichOne(own ? { amount: -own.amount, label: itemLabel(c, own) } : {}), ask: true };
+    return { line: copy.whichOne(own ? { amount: -own.amount, label: itemLabel(c, own) } : {}), ask: true, ...(own ? { likely: own } : {}) };
   };
   if (!newest.undone && (ch.kind === 'spend' || ch.kind === 'txn_edit')) {
     const id = ch.kind === 'spend' ? ch.txn.id : ch.after.id;
@@ -5862,7 +5893,7 @@ function findItem(c: Ctx, fix: TxnCorrection, snap: Snapshot, pin?: string): Fou
       return { line: copy.onlyLastToday({ amount: -txn.amount, label: itemLabel(c, txn) }) };
     }
     // FAIL-SAFE: "make that £15" / "that was rent" is about the last thing that happened. With anything since, which one is not certain.
-    if (!isLastThing(c) || (from && categoryNow(txn) !== from)) return { line: copy.whichOne({ amount: -txn.amount, label: itemLabel(c, txn) }), ask: true };
+    if (!isLastThing(c) || (from && categoryNow(txn) !== from)) return { line: copy.whichOne({ amount: -txn.amount, label: itemLabel(c, txn) }), ask: true, likely: txn };
     return { txn };
   }
   // The last thing was not one payment (an answer, a goal, or it was undone): which one "that" is is not certain. Name the likely one.
@@ -5879,6 +5910,15 @@ async function fixItem(c: Ctx, fix: TxnCorrection, snap: Snapshot, pin?: string)
   const found = findItem(c, fix, snap, pin);
   if ('line' in found) {
     if (found.pass || (!fix.explicit && !found.ask)) return false;
+    // Merge M3 (MR1b F3): a new amount for the spend Stash thinks is meant: asked as a yes / no ("Reply yes to make it £15"), whose yes
+    // (or "the £12 was £15", "change the lunch to £15") changes that one spend, once. Never a second spend, never a summed amount.
+    const likely = found.ask && fix.type === 'amount' && found.likely && isOwnEntry(found.likely) && -found.likely.amount !== fix.to ? found.likely : undefined;
+    if (likely && fix.type === 'amount') {
+      const was = -likely.amount as Pence;
+      state.flow = { type: 'redo', at: nowIso(c), left: copy.staysAt({ amount: was }), was, item: { kind: 'amount', from: was, txnId: likely.id, to: fix.to } };
+      await say(c, 'question', copy.whichOneTo({ amount: was, label: itemLabel(c, likely), to: fix.to }));
+      return true;
+    }
     await say(c, 'reply', found.line);
     return true;
   }

@@ -244,12 +244,14 @@ describe('XR4-10: a named day this year, today or within 14 days, is never last 
   });
   it.each(['2026-12-12', '2026-12-17'])('%s: "the week before christmas" has not begun: the honest line, never last year\'s', async (day) => {
     const out = await on(day, 'how much did i spend the week before christmas');
-    expect(out).toMatch(/^I can't work that one out/);
+    // (Merge M3, MR1b F4 / F13 i: the honest line for a day still to come is "can't see spending that hasn't happened", not "can't work
+    // that one out without my assistant model", which is not the reason.)
+    expect(out).toMatch(/^I can't see spending that hasn't happened yet/);
     expect(out).not.toMatch(/2025|£\d/);
   });
   it.each(['2026-12-12', '2026-12-20', '2026-12-24'])('%s: "on christmas" is still to come: the honest line', async (day) => {
     const out = await on(day, 'how much did i spend on christmas');
-    expect(out).toMatch(/^I can't work that one out/);
+    expect(out).toMatch(/^I can't see spending that hasn't happened yet/); // (Merge M3, as above)
     expect(out).not.toMatch(/2025/);
   });
   it('25 Dec: "on christmas" is today; 5 Dec (20 days off): last year\'s, with its year said', async () => {
