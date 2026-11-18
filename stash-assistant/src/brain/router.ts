@@ -1180,6 +1180,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // message (a code answer, a fixed read-only reply, a change the rules read surely such as a spend, else the honest line); then any
   // question still open is asked LAST, on its own. A yes / no that answers nothing open (a "What is it?" question) is not applied: the
   // rest is answered, and that question is asked again last. Nothing is dropped and nothing is sent twice.
+  // Review fix 4 (H1): a yes taken back in the same text ("yes no wait", "yes actually dont") is never applied: the open read-back or
+  // question is asked again (a flow lets go on a clear cancel, "yes no cancel"). Before leadThenRest, which would apply the yes.
+  if (!c.images && (await takeBackTurn(c, raw, pending, snap))) return;
   if (!c.images && !correctsLast(raw) && (await leadThenRest(c, raw, pending, snap))) return;
   const split = !state.flow && pending && YES_NO_KINDS.has(pending.kind) && rr.intent.type !== 'confirm' && rr.intent.type !== 'decline'
     ? splitLeadingReply(raw) : null;
@@ -1995,6 +1998,84 @@ function flowTakesYesNo(flow: FlowState | undefined): boolean {
   if (!flow) return false;
   if (flow.type === 'goal') return flow.awaiting === 'confirm';
   return YES_NO_FLOWS[flow.type] !== undefined;
+}
+
+/**
+ * Review fix 4 (H1): a yes, then words that take it back: "yes no wait", "yes actually dont", "yes hang on", "yes actually no", "yes but
+ * no", "yes cancel", a decline or a correction. The yes is NOT applied. A clear cancel ("cancel", "scrap it", "never mind", "forget it")
+ * lets a flow go, exactly as its "no" does (a set-up question is not answered by it: a cancel is no answer, so it stays open). Anything
+ * else: nothing is saved or started; a question after the take-back ("yes wait how much is left this week") is answered as its own
+ * message, then the open read-back or question is asked again, last. Null when the text is no such thing (or ends on a plain yes again:
+ * "yes wait yes").
+ */
+const YES_HEAD = /^(?:yes|yeah|yea|yep|yup|ya|yes please|sure|ok|okay|go on|go ahead)\b[\s-]*/;
+const TAKE_BACK_WORD = /^(?:(?:but|oh|um+|erm+|hmm+|and|so|er+)\s+)*(?:no|nah|nope|wait|hang on|hold on|actually|don'?t|do not|not|cancel|scrap|never ?mind|on second thoughts?|forget (?:it|that)|stop|one sec|a sec|leave it|sorry|err?m?|hmm+)\b/;
+const NOT_A_TAKE_BACK = /^(?:no (?:problem|worries|doubt|bother)|not a problem|don'?t worry|actually (?:yes|yeah|yep|that'?s (?:right|fine|great|good)|perfect|go ahead))\b/;
+const CLEAR_CANCEL = /\b(?:cancel|scrap|never ?mind|forget (?:it|that|about it)|don'?t bother|leave it)\b/;
+export function takesBackYes(raw: string, today: IsoDay): { cancel: boolean; after: string } | null {
+  const t = normaliseText(String(raw ?? '')).replace(/[?!.,;:]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const head = YES_HEAD.exec(t);
+  if (!head) return null;
+  const rest = t.slice(head[0].length).trim();
+  if (!rest || NOT_A_TAKE_BACK.test(rest)) return null;
+  const read = parseRules(rest, { today });
+  if (!TAKE_BACK_WORD.test(rest) && !correctionShape(rest) && !(read.intent.type === 'decline' && read.confidence >= RULES_SURE)) return null;
+  // (What is left once the take-back words are dropped: "how much is left this week" of "yes wait how much is left this week".)
+  let after = rest;
+  for (let i = 0; i < 6; i++) {
+    const m = TAKE_BACK_WORD.exec(after);
+    if (!m) break;
+    after = after.slice(m[0].length).replace(/^(?:(?:a|one) (?:sec|second|minute|min)|that|it|this|a moment|mate|thoughts?)\b/, '').trim();
+  }
+  // ("yes wait yes", "yes actually yes go on": it ends on a yes, so it is a yes.)
+  if (after && /^(?:yes|yeah|yep|yup|go on|go ahead|do it|save it|start it)\b/.test(after) && !CLEAR_CANCEL.test(after)) return null;
+  return { cancel: CLEAR_CANCEL.test(rest), after };
+}
+
+async function takeBackTurn(c: Ctx, raw: string, pending: Question | undefined, snap: Snapshot): Promise<boolean> {
+  const { state } = c;
+  const flowYesNo = flowTakesYesNo(state.flow);
+  const qYesNo = !state.flow && !!pending && YES_NO_KINDS.has(pending.kind) && pending.kind !== 'split_paid';
+  if (!flowYesNo && !qYesNo) return false;
+  const back = takesBackYes(raw, snap.today);
+  if (!back) return false;
+  if (flowYesNo && back.cancel) {
+    await handleFlow(c, 'no', { intent: { type: 'decline' }, confidence: 1, source: 'rules' }, snap);
+    return true;
+  }
+  // (Nothing is applied. The flow's read-back as it was last said, found before anything else is sent this turn.)
+  const flow = state.flow;
+  const readBack = flow ? lastAskOf(state, flow) : null;
+  if (back.after && (asksQuestion(back.after) || codeFits(c, back.after, snap) || readOnlyFits(c, back.after, snap))) {
+    state.flow = undefined; // (the question is read as its own message; the flow is put back after it)
+    const was = c.holdNextQuestion;
+    c.holdNextQuestion = true;
+    try { await answerRest(c, back.after, refresh(state, c.now)); } finally { c.holdNextQuestion = was; if (flow && !state.flow) state.flow = flow; }
+  }
+  if (flow && state.flow === flow) {
+    await say(c, 'question', readBack && !/\/verify\//.test(readBack) ? `${askCopy.TAKEN_BACK}\n\n${readBack}` : `${askCopy.TAKEN_BACK} ${askCopy.YES_OR_NO}`);
+    return true;
+  }
+  if (qYesNo && pending && pending.status === 'asked') {
+    pending.askedAt = nowIso(c);
+    await sayLocked(c, 'question', 'question', `${askCopy.TAKEN_BACK_QUESTION}\n\n${copy.question(pending, 0, 0)}`);
+  }
+  return true;
+}
+
+/**
+ * Review fix 4 (H1): the open flow's own asking message as it was last sent: the newest message out, when the turn that sent it was
+ * noted as asking for this flow (state.lastAsk), or when it asks in form (a question, or numbered options). Null otherwise.
+ */
+function lastAskOf(state: UserState, flow: FlowState): string | null {
+  const out = state.outbox ?? [];
+  for (let i = out.length - 1; i >= 0; i--) {
+    const m = out[i];
+    if (m.kind === 'system') continue;
+    const text = String(m.text ?? '');
+    return state.lastAsk?.by === flowKey(flow) || m.kind === 'question' || asksQuestion(text) || /\n1 \S/.test(text) ? text : null;
+  }
+  return null;
 }
 
 /** Review fix 3 (finding 7): the yes / no, then the rest, then the open question last (see the rule at its call in route). */

@@ -137,3 +137,94 @@ describe('1 (C1). private mode: every code answer under its topic\'s lock', () =
     expect(line).not.toMatch(/Chase/);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+/** Twenty texts that say yes and then take it back (a no, a wait, a don't, a correction, a decline). None is a yes. */
+const TAKE_BACKS = ['yes no wait', 'yes actually dont', 'yes actually no', 'yes hang on', 'yes hold on a sec', 'yes wait', 'yeah no',
+  'yes nah', 'yes nope', 'yes dont', "yes don't do that", 'yes not yet', 'yes but no', 'yep actually wait', 'yes on second thoughts no',
+  'yes no hold on', 'yeah erm no', 'ok actually not now', 'yes actually make it £40', 'yes sorry no'];
+/** Clear cancels: a flow lets go (nothing saved); a set-up question stays open. */
+const CANCELS = ['yes no cancel', 'yes actually cancel that', 'yes never mind', 'yes scrap that', 'yes forget it'];
+
+/** A yes/no set-up question asked of a persona (the reviewer's f7 set-up), as the last message they got. */
+async function setUpQuestion(persona: string, kind: string) {
+  const w = await person({ persona, keepQuestions: true, seed: false });
+  const st = w.s();
+  for (const q of st.questions) if (q.status === 'asked') q.status = 'queued';
+  const q = st.questions.find((x) => x.kind === kind)!;
+  q.status = 'asked'; q.askedAt = w.clock.now().toISOString();
+  w.store.put(st);
+  await w.deps.send(w.userId, 'question', `${q.prompt}\n${q.options.map((o) => `${o.key} ${o.label}`).join('\n')}`);
+  return { w, q };
+}
+const counts = (st: UserState) => JSON.stringify({ t: st.txns.length, g: st.goals.length, s: (st.splits ?? []).length, r: (st.analysis?.rules ?? []).length, rules: (st.rules ?? []).length });
+
+describe('2 (H1). a yes taken back in the same text is never applied', () => {
+  for (const text of TAKE_BACKS) {
+    it(`split read-back, "${text}": nothing saved or logged, no pay link, the read-back asked again`, async () => {
+      const w = await person();
+      await w.ask('split £48 dinner with jay');
+      const before = counts(w.s());
+      const out = await w.asks(text);
+      expect(counts(w.s()), text).toBe(before);
+      expect(out.join('\n'), text).not.toMatch(/Split saved|Pay me here|Got it, £48/);
+      expect(out.at(-1), text).toMatch(/Shall I save it\?$/);
+      expect(w.s().flow?.type, text).toBe('split');
+    });
+    it(`goal read-back, "${text}": the goal is not started, the read-back asked again`, async () => {
+      const w = await person();
+      await w.ask('save £300 for a bike by march');
+      const goals = w.s().goals.length;
+      const out = await w.asks(text);
+      expect(w.s().goals.length, text).toBe(goals);
+      expect(out.join('\n'), text).not.toMatch(/Bike is on/);
+      expect(out.at(-1), text).toMatch(/Bike: £300 by 1 Mar[\s\S]*1 Yes, start it/);
+      expect(w.s().flow?.type, text).toBe('goal');
+    });
+  }
+  for (const text of CANCELS) {
+    it(`a clear cancel, "${text}": the split and the goal let go, nothing saved`, async () => {
+      const a = await person();
+      await a.ask('split £48 dinner with jay');
+      const before = counts(a.s());
+      expect(await a.ask(text)).not.toMatch(/Split saved|Pay me here/);
+      expect(counts(a.s())).toBe(before);
+      expect(a.s().flow).toBeUndefined();
+      const b = await person();
+      await b.ask('save £300 for a bike by march');
+      expect(await b.ask(text)).not.toMatch(/Bike is on/);
+      expect(b.s().goals.some((g) => g.name === 'Bike')).toBe(false);
+      expect(b.s().flow).toBeUndefined();
+    });
+  }
+  const KINDS: [string, string][] = [['sam', 'amount_changed'], ['priya', 'variable_income'], ['priya', 'duplicate_sub'], ['alex', 'large_one_off'],
+    ['alex', 'missing_payment'], ['jay', 'maybe_refund']];
+  for (const [persona, kind] of KINDS) {
+    it(`a yes/no set-up question (${kind}): none of the ${TAKE_BACKS.length + CANCELS.length} texts answers it; it is asked again, last`, async () => {
+      for (const text of [...TAKE_BACKS, ...CANCELS]) {
+        const { w, q } = await setUpQuestion(persona, kind);
+        const before = counts(w.s());
+        const out = await w.asks(text);
+        const now = w.s().questions.find((x) => x.id === q.id)!;
+        expect(now.status, `${kind} "${text}"`).toBe('asked');
+        expect(counts(w.s()), `${kind} "${text}"`).toBe(before);
+        expect(out.at(-1), `${kind} "${text}"`).toContain(q.prompt.split('\n')[0]);
+      }
+    });
+  }
+  it('a yes that stays a yes is still a yes ("yes please", "yes no problem", "yes actually yes")', async () => {
+    for (const text of ['yes please', 'yes no problem', 'yes actually yes']) {
+      const w = await person();
+      await w.ask('split £48 dinner with jay');
+      expect(await w.ask(text), text).toMatch(/Split saved/);
+    }
+  });
+  it('a question after the take-back is answered, then the read-back asked again, last', async () => {
+    const w = await person();
+    await w.ask('split £48 dinner with jay');
+    const out = await w.asks('yes wait how much is left this week');
+    expect(out[0]).toMatch(/left this week/);
+    expect(out.at(-1)).toMatch(/Shall I save it\?$/);
+    expect(w.s().splits ?? []).toHaveLength(0);
+  });
+});

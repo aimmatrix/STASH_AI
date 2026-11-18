@@ -193,3 +193,8 @@ export function shopNothing(shop: string, period: string): string { return bold(
 
 // Review fix 3 (finding 6): what is left for the weekend is what is left of the week (it runs to Sunday).
 export function weekendLead(sunday: string): string { return `For the weekend, it's what's left of your week, which runs to ${sunday}:`; }
+
+// Review fix 4 (H1): a yes taken back in the same text ("yes no wait"): nothing done, the read-back or question asked again.
+export const TAKEN_BACK = "Okay, I haven't done anything yet.";
+export const YES_OR_NO = "Just say yes or no when you're ready.";
+export const TAKEN_BACK_QUESTION = "Okay, I'll leave that open.";
