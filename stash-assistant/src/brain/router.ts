@@ -88,7 +88,7 @@ import { trustTurn } from './trustTurn';
 import { parseGoalKeep, parseGoalCancel, parseGoalTargetChange } from './goalCancel';
 import { notARequest, speechAct, spendNegated } from './speechAct';
 import { spendVerdict } from './spendClause';
-import { focusSpend, partThing, spendParts } from './spendFocus';
+import { cutsOf, figures, focusSpend, partThing, spendParts } from './spendFocus';
 import { goalNamedIn, readGoalPick, resolveGoal } from './goalResolve';
 import { accountNamesOf, checkCommand, commandLabel, commandRun, offerFirstFits, offerGrounded, suggestFor } from './commands';
 import { standsAlone, type OpenItem } from './standsAlone';
@@ -1516,6 +1516,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
   //     an unsure one is routed as usual and the "did you mean" menu logs it); only the visit's own amount is asked about unlogged.
   // 2-two. Fix round 3 (item 10): two spends in one text, each sure by the rules alone: both logged in one reply, one undo for both.
   if (!state.flow && !open && !waiting && !c.parked && !c.images && (await twoSpendsTurn(c, raw, snap))) return;
+  // 2-plus. Fix round 4 (item 10): a sure spend and a question, or a sure spend and a goal top-up, in one text: the spend is logged with
+  // its usual reply, then the rest is answered as its own message (a top-up with its own usual confirmation). Never summed, never lost.
+  if (!state.flow && !open && !waiting && !c.parked && !c.images && (await spendPlusTurn(c, raw, snap))) return;
 
   const basketSpend = basketSpendCheck(state, raw, rr, c.now);
   if (basketSpend && (basketSpend.how !== 'log_ask' || sureSpend(rr))) return basketSpendTurn(c, raw, basketSpend, rr);
@@ -4186,6 +4189,67 @@ export function cashId(state: Pick<UserState, 'txns' | 'undo'>, now: Date): stri
   let k = 1;
   while (used.has(`${base}_${k}`)) k += 1;
   return `${base}_${k}`;
+}
+
+/** Fix round 4 (item 10): one part of a text that is plainly one spend made today, as the rules alone read it; else null. */
+function sureSpendPart(p: string, snap: Snapshot): Extract<Intent, { type: 'log_spend' }> | null {
+  if (figures(p) !== 1 || /\?/.test(p)) return null;
+  const r = parseRules(p, { today: snap.today });
+  const ok = r.intent.type === 'log_spend' && r.confidence >= RULES_SURE && !r.alternatives?.length && !r.notSpend && !r.unsure
+    && (r.intent.day === undefined || r.intent.day === snap.today) && spendVerdict(p) === null;
+  return ok ? (r.intent as Extract<Intent, { type: 'log_spend' }>) : null;
+}
+
+/** Fix round 4 (item 10): a part that surely puts money into a goal ("add £30 to holiday", "saved £20 to holiday"), as the text to answer. */
+function sureTopUpPart(p: string, snap: Snapshot): string | null {
+  if (figures(p) !== 1 || /\?/.test(p)) return null;
+  const text = p.replace(/^(?:i\s+)?(?:also\s+)?(?:saved|save)\s+(?=[£₦$€]?\d)/i, 'add ');
+  const r = parseRules(text, { today: snap.today });
+  return r.intent.type === 'goal_add_money' && r.confidence >= RULES_SURE && !!r.intent.goalName ? text : null;
+}
+
+/**
+ * Fix round 4 (item 10): "spent £12 on lunch, how much is left today?", "bought trainers for £65 - can I afford a meal out too?": the spend
+ * is logged with its usual reply, then the question is answered as its own message. "put £50 in my holiday pot and spent £8 on lunch",
+ * "bought a £15 shirt, also add £30 to holiday": the spend is logged, then the top-up is read as its own message (it names the goal, and
+ * it gets the usual "which goal?" or confirmation when the goal is not certain). Anything less certain is read as before.
+ */
+async function spendPlusTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
+  if (figures(raw) < 1 || figures(raw) > 2) return false;
+  const log = async (intent: Extract<Intent, { type: 'log_spend' }>, part: string): Promise<void> => {
+    const label = spendLabel(intent.label, part) ?? partThing(part);
+    await logSpend(c, { amount: intent.amount, ...(label ? { label } : {}), ...(intent.category ? { category: intent.category } : {}) }, part);
+  };
+  for (const { left, right } of cutsOf(raw)) {
+    // (a) a spend, then a question about their money.
+    if (/\?\s*$/.test(right) && figures(right) === 0) {
+      const spend = sureSpendPart(left, snap);
+      if (spend) {
+        await log(spend, left);
+        if (!c.state.flow) {
+          // ("am I still on track?" is read by the rules as a week question only as an alternative: with the spend just said, that is it.)
+          const q = parseRules(right, { today: snap.today });
+          const alt = q.intent.type === 'unknown' && q.alternatives?.length === 1 && ['week_status', 'spend_today'].includes(q.alternatives[0].type) ? q.alternatives[0] : undefined;
+          await dispatch(c, right, alt ? { intent: alt, confidence: RULES_SURE, source: 'rules' } : q, refresh(c.state, c.now));
+        }
+        return true;
+      }
+    }
+    // (b) a spend and a goal top-up, in either order.
+    for (const [sp, tu] of [[left, right], [right, left]] as const) {
+      const spend = sureSpendPart(sp, snap);
+      const topUp = spend ? sureTopUpPart(tu, snap) : null;
+      if (spend && topUp) {
+        await log(spend, sp);
+        if (!c.state.flow) {
+          const r = parseRules(topUp, { today: snap.today });
+          await dispatch(c, topUp, r, refresh(c.state, c.now));
+        }
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /**

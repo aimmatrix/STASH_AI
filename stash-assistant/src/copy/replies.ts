@@ -344,7 +344,7 @@ export function shortfallNo(): string {
  * Why a text with an amount in it was NOT logged as a spend (task 4.1). One short line, never a question, and it says plainly that
  * nothing was counted. FAIL-SAFE (a user's sentence): when it might not be a spend it logs nothing and says so; it is never dropped quietly.
  */
-export type NotSpendKind = 'regular' | 'money_in' | 'owed' | 'plan' | 'other_day' | 'answer';
+export type NotSpendKind = 'regular' | 'money_in' | 'owed' | 'plan' | 'other_day' | 'answer' | 'someone_else' | 'looked';
 export function notASpend(kind: NotSpendKind, i: { amount?: Pence } = {}): string {
   // The amount exactly as typed ('£12.99', not '£13'): this line says what was NOT counted, so it must not round it.
   const it = i.amount === undefined ? 'that' : formatExact(i.amount);
@@ -355,6 +355,9 @@ export function notASpend(kind: NotSpendKind, i: { amount?: Pence } = {}): strin
     case 'plan': return `That sounds like a plan, so I haven't counted ${it} yet. Text me once you've spent it.`;
     case 'other_day': return `That doesn't sound like today, so I haven't counted ${it}. I only add what you spend today.`;
     case 'answer': return `Thanks. I haven't counted ${it} as spending.`;
+    // Fix round 4 (item 10): someone else paid ("jay paid £30 for dinner", "dinner was £60 but jay paid for it"), or it was only seen.
+    case 'someone_else': return `Sounds like someone else paid, so I haven't counted ${it} as your spending. If you paid, say "spent ${it === 'that' ? exampleMoney('lunch') : it} on…".`;
+    case 'looked': return `Sounds like you only looked, so I haven't counted ${it}. Text me if you buy it.`;
   }
 }
 

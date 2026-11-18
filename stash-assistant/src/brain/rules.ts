@@ -638,6 +638,28 @@ export function someonePaid(raw: string): { name: string; amount: Pence } | null
   return amount === null ? null : { name: m[1], amount };
 }
 
+/**
+ * Fix round 4 (item 10): someone else is the one who spent or paid: "my mate spent £50 on drinks", "jay paid £30 for dinner", "dinner
+ * was £60 but jay paid for it", "mum bought me a £20 top". The payer is "my <someone>", a word for a person, or one name-shaped word that
+ * is no filler and no shop; never I or we.
+ */
+const NOT_A_PAYER = new Set(['i', 'ive', "i've", 'id', "i'd", 'we', 'weve', "we've", 'just', 'also', 'finally', 'already', 'then', 'and', 'so', 'ok', 'okay',
+  'today', 'yesterday', 'tonight', 'lol', 'literally', 'actually', 'totally', 'only', 'still', 'oh', 'ah', 'ugh', 'omg', 'me', 'u', 'you', 'who',
+  'never', 'nearly', 'almost', 'ngl', 'honestly', 'tbh', 'think', 'probably', 'basically', 'prob', 'reckon', 'apparently', 'it', 'that', 'this',
+  'which', 'what', 'have', 'had', 'has', 'not', 'didnt', "didn't", 'havent', "haven't", 'should', 'shouldnt', "shouldn't", 'would', 'could', 'might',
+  "we'd", 'wed', 'im', "i'm", 'am', 'was', 'were', 'been', 'being', 'is', 'are', 'got', 'get', 'gets', 'getting', 'oops', 'whoops', 'welp', 'well',
+  'hmm', 'hm', 'erm', 'um', 'yeah', 'yep', 'yes', 'nah', 'no', 'damn', 'bruh', 'wow', 'haha', 'lmao', 'jeez', 'gosh', 'right', 'again', 'once',
+  'twice', 'first', 'later', 'earlier', 'now', 'all', 'both', 'cash', 'card', 'online', 'contactless', 'apple', 'already']);
+const PAYER = "(?:my\\s+[a-z']+|[a-z][a-z'-]{1,20})";
+const SOMEONE_ELSE_RE = new RegExp(`^${PAYER}\\s+(?:just\\s+|also\\s+)?(?:paid|spent|bought|treated)\\b`);
+const BUT_PAID_RE = new RegExp(`\\b(?:but|and)\\s+(${PAYER})\\s+(?:paid|got|covered|treated)(?:\\s+(?:for\\s+)?(?:it|that|this|them|me|us|everything|the lot|the bill))?(?:\\s+(?:lol|tho|though|thankfully))?$`);
+/** "saw a £40 jumper I liked", "looking at a £300 phone": only seen, nothing bought. */
+const LOOKED_RE = /^(?:i\s+|just\s+)*(?:saw|seen|spotted|looked at|looking at|eyeing(?: up)?|eyed up|browsing)\b/;
+function payerWord(w: string): boolean {
+  const first = w.replace(/^my\s+/, '');
+  return /^my\s/.test(w) || (!NOT_A_PAYER.has(first) && !NOT_A_PERSON.test(first) && !/ly$/.test(first));
+}
+
 /** Hardening C15 / C17: the not-spend reading of words alone (null: read as before; 'unsure': ask). `raw` keeps the capitals. */
 function notSpendWords(t: string, raw: string): NotSpendKind | 'unsure' | null {
   // (Saving and goal words are the goal reader's: "I want to save £500 for Italy" starts a goal, below.)
@@ -649,6 +671,15 @@ function notSpendWords(t: string, raw: string): NotSpendKind | 'unsure' | null {
   if (GOT_FROM_PERSON.test(t)) return 'money_in';
   const paid = SOMEONE_PAID.exec(String(raw ?? '').trim().replace(/[.!]+$/, ''));
   if (paid && !NOT_A_PERSON.test(paid[1])) return /\b(?:me|back)\b/.test(t) ? 'money_in' : 'unsure';
+  // Fix round 4 (item 10): someone else paid, or it was only seen (never "I paid Jay's £30", never "paid me back": money in, above).
+  // (Only where nothing else reads it: "Jo paid £12 for my lunch" is money between them, otherDoer's 'owed' line.)
+  if (!/\b(?:me back|paid me|owe|owes|split)\b/.test(t) && otherDoer(t) === null) {
+    const who = SOMEONE_ELSE_RE.exec(t);
+    if (who && payerWord(t.slice(0, who[0].search(/\s+(?:just\s+|also\s+)?(?:paid|spent|bought|treated)\b/)))) return 'someone_else';
+    const but = BUT_PAID_RE.exec(t);
+    if (but && payerWord(but[1])) return 'someone_else';
+  }
+  if (LOOKED_RE.test(t) && !PAST_SPEND.test(t.replace(LOOKED_RE, ''))) return 'looked';
   return null;
 }
 

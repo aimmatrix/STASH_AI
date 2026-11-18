@@ -159,3 +159,70 @@ describe('item 8 (M-3): a correction to a split\'s spend never changes one witho
     expect(r.now.txns.filter((t) => t.description === 'DINNER').map((t) => -t.amount)).toEqual([4000]);
   });
 });
+
+describe('item 10: a spend is never lost because something else was in the same text', () => {
+  // A spend and a question: the spend is logged with its usual reply, then the question is answered as its own message.
+  it.each([
+    ['spent £12 on lunch, how much is left today?', [1200], /left to spend today/],
+    ['just paid £20 for a haircut, am I still on track?', [2000], /of £\d+ spent\* this week/],
+    ["spent £9 on lunch. what's my week looking like?", [900], /of £\d+ spent\* this week/],
+    ['bought trainers for £65 - can I afford a meal out too?', [6500], /spent £65 today|this week/],
+  ] as [string, number[], RegExp][])('"%s"', async (text, want, answer) => {
+    const p = await person({ goals: TWO });
+    const w = p.s().outbox.length;
+    const r = await p.run(text);
+    expect(added(r.was, r.now).map((t) => -t.amount)).toEqual(want);
+    const msgs = r.now.outbox.slice(w).map((m) => m.text);
+    expect(msgs).toHaveLength(2);
+    expect(msgs[0]).toMatch(/^Got it, /);
+    expect(msgs[1]).toMatch(answer);
+  });
+
+  // Three spends and "&": all logged when every part is plainly a spend.
+  it.each([
+    ['£4 bus, £12 lunch and £3 coffee', [400, 1200, 300]],
+    ['spent £20 on drinks and £15 on food and £10 on a taxi', [2000, 1500, 1000]],
+    ['paid £30 for tickets & £8 for parking', [3000, 800]],
+  ] as [string, number[]][])('"%s"', async (text, want) => {
+    expect((await said(text)).logged).toEqual(want);
+  });
+
+  // A spend and a top-up: the spend is logged, the top-up is done as its own message; the menu never sums them.
+  it.each([
+    ['put £50 in my holiday pot and spent £8 on lunch', 800, 'Holiday', 5000, 'LUNCH'],
+    ['bought a £15 shirt, also add £30 to holiday', 1500, 'Holiday', 3000, 'SHIRT'],
+    ['spent £10 on lunch and saved £20 to holiday', 1000, 'Holiday', 2000, 'LUNCH'],
+    ['spent £5 on coffee and put £10 in my italy holiday pot', 500, 'Italy holiday', 1000, 'COFFEE'],
+  ] as [string, number, string, number, string][])('"%s"', async (text, spend, goal, top, label) => {
+    const { r, logged, labels } = await said(text);
+    expect(logged).toEqual([spend]);
+    expect(labels).toEqual([label]);
+    const was = r.was.goals.find((g) => g.name === goal)!.saved;
+    expect(r.now.goals.find((g) => g.name === goal)!.saved).toBe(was + top);
+    expect(r.out).not.toMatch(/Did you mean/);
+  });
+
+  it('"was going to cost £50, ended up paying £42" logs £42 (no label from "ended")', async () => {
+    const { logged, labels } = await said('was going to cost £50, ended up paying £42');
+    expect(logged).toEqual([4200]);
+    expect(labels).toEqual(['CASH SPEND']);
+  });
+
+  // Never logged: someone else paid, or it was only seen.
+  it.each([
+    ['saw a £40 jumper I liked', /only looked/], ['my mate spent £50 on drinks', /someone else paid/],
+    ['jay paid £30 for dinner', /someone else paid/], ['dinner was £60 but jay paid for it', /someone else paid/],
+    ['my sister bought £20 of snacks', /someone else paid|between you and someone else/], ['spotted a £90 coat', /only looked/],
+  ] as [string, RegExp][])('"%s" logs nothing, one line', async (text, line) => {
+    const { logged, out } = await said(text);
+    expect(logged).toEqual([]);
+    expect(out).toMatch(line);
+  });
+  // Guards: the speaker's own spends with a word in front stay spends.
+  it.each([
+    ['oops spent £20 on snacks', [2000]], ["we'd paid £80 for the hotel", [8000]], ['finally paid £30 for the gym', [3000]],
+    ['literally spent £12 on chips', [1200]], ['found a £15 top in the sale', [1500]], ['ugh paid £9 for parking', [900]],
+  ] as [string, number[]][])('"%s" still logs', async (text, want) => {
+    expect((await said(text)).logged).toEqual(want);
+  });
+});

@@ -14,11 +14,11 @@ const FIGURE = /[£₦$€]\s?\d|\b\d+(?:\.\d{1,2})?\s?(?:quid|pounds?|p)\b/i;
 const FIGURE_COUNT = /[£₦$€]\s?\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s?(?:quid|pounds?)\b/gi;
 const PAST_SPEND = /\b(?:spent|paid|bought|blew|dropped|splashed(?: out)?|forked out|came to|cost me|ended up (?:spending|paying)|wasted|got)\b/i;
 /** A figure that was never spent: what it would have been, was going to be, or usually is. */
-const WOULD_BE = /\b(?:would|should|could|might)(?:'?ve| have)? been\b|\b(?:was|were) (?:meant|supposed|going) to be\b|\b(?:usually|normally) (?:costs?|is|are|£)/i;
+const WOULD_BE = /\b(?:would|should|could|might)(?:'?ve| have)? been\b|\b(?:was|were) (?:meant|supposed|going|gonna) to (?:be|cost)\b|\b(?:was|were) gonna (?:be|cost)\b|\b(?:usually|normally) (?:costs?|is|are|£)/i;
 /** Words that make a sentence something other than a plain spend report: a question, a split, money between people, a goal… */
 const NOT_PLAIN = /\?|\b(?:split|owe|owes|owed|lent|borrow\w*|refund\w*|back|save|saving|savings|goal|pot|budget|transfer|send|sent|rent|bill|bills|salary|paid me|pays me|got paid|earned|won|sold|each|per|a week|a month|weekly|monthly|every|tomorrow|tonight|later|next|between|change|left|or|instead|sale|discount|off|deposit|reduced|down from)\b/i;
 
-function figures(s: string): number {
+export function figures(s: string): number {
   return (s.match(FIGURE_COUNT) ?? []).length;
 }
 
@@ -39,7 +39,8 @@ export function focusSpend(raw: string): string | null {
   const spent = withFigure.filter((p) => PAST_SPEND.test(p) && !WOULD_BE.test(p) && spendVerdict(p) === null);
   const unspent = withFigure.filter((p) => WOULD_BE.test(p) || spendVerdict(p) === 'not_done' || spendVerdict(p) === 'negated');
   if (spent.length !== 1 || spent.length + unspent.length !== withFigure.length || NOT_PLAIN.test(spent[0])) return null;
-  return spent[0].replace(/^(?:and|then|so)\s+/i, '');
+  // (Fix round 4, item 10: "ended up paying £42" is "paid £42": "ended" is no label.)
+  return spent[0].replace(/^(?:and|then|so)\s+/i, '').replace(/^(?:(?:i|we)\s+)?ended up (?:paying|spending)\b/i, 'paid');
 }
 
 const VERB_AT_START = /^(?:i\s+|we\s+|just\s+|also\s+)*(spent|paid|bought|got|grabbed|had)\b/i;
@@ -99,4 +100,21 @@ export function partThing(part: string): string | undefined {
 export function twoSpendParts(raw: string): [string, string] | null {
   const parts = spendParts(raw);
   return parts && parts.length === 2 ? [parts[0], parts[1]] : null;
+}
+
+/**
+ * Fix round 4 (item 10): the places a text may be cut into a spend and something else said with it ("spent £12 on lunch, how much is
+ * left today?", "put £50 in my holiday pot and spent £8 on lunch"): at a comma, a full stop, a dash, "and", "&" or "also". Each cut gives
+ * the part before and the part after (without a joining "and"/"also"/"then"). The router decides which, if any, it acts on.
+ */
+export function cutsOf(raw: string): { left: string; right: string }[] {
+  const text = String(raw ?? '').trim();
+  const out: { left: string; right: string }[] = [];
+  const sep = /\s*[,;]\s*(?:(?:and|also|then)\s+)*|(?<!\d)[.!]\s+|\s+[-–—]\s+|\s+(?:and|&)\s+(?:(?:also|then)\s+)?|\s+also\s+/gi;
+  for (const m of text.matchAll(sep)) {
+    const left = text.slice(0, m.index).trim().replace(/[.!,]+$/, '');
+    const right = text.slice((m.index ?? 0) + m[0].length).trim().replace(/^(?:and|also|then)\s+/i, '');
+    if (left && right) out.push({ left, right });
+  }
+  return out;
 }
