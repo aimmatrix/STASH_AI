@@ -174,7 +174,8 @@ const LABEL_PREP = new Set(['on', 'at', 'for', 'in']);
  */
 // (Fix round 3, N6: fillers, interjections, qualifiers, negatives and misspelt spending words too: "bruh £35 on a haircut", "oh well £20
 // on wine", "almost £50 on groceries", "no regrets £30 on shoes", "wasted £30 on a gym class", "spnt £15 on lunch".)
-const NEVER_LABEL = /^(?:ugh|urgh|omg|oops|whoops|wow|argh|damn|ffs|oof|welp|yikes|honestly|ngl|tbh|splurged?|splurging|charged|charge|caught|came|topped|worth|bruh|bro|oh|well|meh|idk|anyway|lol|smh|not|no|almost|nearly|barely|under|over|like|literally|basically|probably|maybe|actually|regrets?|wasted|wasting|spnt|spet|spen|spnd|payed|didn'?t|didnt|did|think|thought|know|knew|believe|never|can'?t|cant|couldn'?t|couldnt|shouldn'?t|shouldnt|would'?ve|wouldve|would|i'?d|id|we'?d|month|week|year|weekend|end|noticed|realised|realized|innit|bout|spnet|sepnt|speant|spendt|spet|too|aswell|by|lunchtime|teatime|bedtime|midday|noon)$/;
+const NEVER_LABEL = /^(?:ugh|urgh|omg|oops|whoops|wow|argh|damn|ffs|oof|welp|yikes|honestly|ngl|tbh|splurged?|splurging|charged|charge|caught|came|topped|worth|bruh|bro|oh|well|meh|idk|anyway|lol|smh|not|no|almost|nearly|barely|under|over|like|literally|basically|probably|maybe|actually|regrets?|wasted|wasting|spnt|spet|spen|spnd|payed|didn'?t|didnt|did|think|thought|know|knew|believe|never|can'?t|cant|couldn'?t|couldnt|shouldn'?t|shouldnt|would'?ve|wouldve|would|i'?d|id|we'?d|month|week|year|weekend|end|noticed|realised|realized|innit|bout|spnet|sepnt|speant|spendt|spet|too|aswell|by|lunchtime|teatime|bedtime|midday|noon|wait|also|more|cheeky)$/;
+// (Fix round 5, L5: "wait £3 on coffee too", "actually £20 more on drinks", "wait, also £4 on cake", "cheeky £7 nandos": never WAIT / MORE / ALSO / CHEEKY.)
 /** Fix round 2 (N6): a pronoun at the front of the words left is the one who did it, never the thing ("they charged me £12"). */
 const LEAD_PRONOUN = /^(?:they|he|she|we|you)$/;
 /** Fix round 2: a word that starts a comment after the thing bought, after "and" ("on a coat and i love it", "on lunch and can't complain"). */
@@ -657,7 +658,8 @@ const BUT_PAID_RE = new RegExp(`\\b(?:but|and)\\s+(${PAYER})\\s+(?:paid|got|cove
 const LOOKED_RE = /^(?:i\s+|just\s+)*(?:saw|seen|spotted|looked at|looking at|eyeing(?: up)?|eyed up|browsing)\b/;
 function payerWord(w: string): boolean {
   const first = w.replace(/^my\s+/, '');
-  return /^my\s/.test(w) || (!NOT_A_PAYER.has(first) && !NOT_A_PERSON.test(first) && !/ly$/.test(first));
+  // (Fix round 5: "mum got me a £30 jumper", "dad bought me lunch": a relation is a payer, though "mum" alone is no person for other readers.)
+  return /^my\s/.test(w) || RELATION.test(first) || (!NOT_A_PAYER.has(first) && !NOT_A_PERSON.test(first) && !/ly$/.test(first));
 }
 
 /** Hardening C15 / C17: the not-spend reading of words alone (null: read as before; 'unsure': ask). `raw` keeps the capitals. */

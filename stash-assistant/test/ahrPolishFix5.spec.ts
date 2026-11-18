@@ -306,3 +306,25 @@ describe('H3: a spend said with a question or a top-up is never lost, open quest
     expect(goalsOf(o.s)).toEqual(G0);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+import { guessCategory } from '../src/brain/intents';
+
+describe('lows: someone else got it, ticket categories, filler labels', () => {
+  it.each(['mum got me a £30 jumper', 'my mum got me a £30 jumper', 'dad bought me a £12 lunch', 'jay got me a £5 coffee'])('"%s" is not their spend', async (text) => {
+    const o = await run([text]);
+    expect(cashOf(o.s)).toEqual([]);
+    expect(last(o)).toMatch(/someone else paid|money between you and someone/);
+  });
+  it.each(['bought a £30 gift for my mum', 'got mum a £20 card', 'spent £12 on lunch with my dad'])('"%s" is still their spend', async (text) => {
+    expect(cashOf((await run([text])).s)).toHaveLength(1);
+  });
+  it('a cinema, football or Euromillions ticket is Entertainment; a train or bus ticket is Transport', () => {
+    for (const l of ['cinema ticket', 'football ticket', 'euromillions ticket', 'gig tickets', 'lottery ticket']) expect(guessCategory(l, {}), l).toBe('Entertainment');
+    for (const l of ['train ticket', 'bus ticket', 'ticket']) expect(guessCategory(l, {}), l).toBe('Transport');
+  });
+  it.each([['wait £3 on coffee too', '300:COFFEE'], ['actually £20 more on drinks', '2000:DRINKS'], ['wait, also £4 on cake', '400:CAKE'], ['cheeky £7 nandos', '700:NANDOS']])(
+    '"%s" is labelled by the thing, never WAIT / MORE / ALSO / CHEEKY', async (text, want) => {
+      expect(cashOf((await run([text])).s)).toEqual([want]);
+    });
+});

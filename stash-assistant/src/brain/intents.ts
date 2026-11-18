@@ -108,7 +108,8 @@ export function guessCategory(label: string | undefined, env: Record<string, str
   if (!label) return 'Other';
   const text = label.toLowerCase();
   // Fix round 4 (item 11): a lottery ticket, a raffle, a scratchcard is a bit of fun, never Transport (for its "ticket").
-  if (/\btickets?\b/.test(text) && /\b(?:lottery|lotto|raffle|scratch ?cards?|bingo|tombola)\b/.test(text)) return 'Entertainment';
+  // (Fix round 5, L7: a cinema, football, gig or Euromillions ticket too.)
+  if (/\btickets?\b/.test(text) && /\b(?:lottery|lotto|raffle|scratch ?cards?|bingo|tombola|euromillions|cinema|film|movie|football|match|gig|concert|theatre|theater|festival|comedy|show)\b/.test(text)) return 'Entertainment';
   // 'ticket' is in two lists; transport words win only when travel-ish context exists.
   for (const [category, re] of CATEGORY_WORDS) {
     if (!re.test(text)) continue;
