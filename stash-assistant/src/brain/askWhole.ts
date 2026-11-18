@@ -7,17 +7,17 @@
 import type { Goal, UserState } from '../types';
 import { normaliseText } from './rules';
 import { CATEGORY_WORDS } from './planTurn';
-import { openGoals } from './askRead';
+import { fixTypos, openGoals } from './askRead';
 
 const GREETING = /^(?:(?:hey|hi|hiya|hello|yo|oi|morning|evening|afternoon)(?: there| stash)?\s+)+/;
 // ("so far", "before then", "is that ok" keep their word: only the filler use is dropped.)
-const DROP = /\b(?:please|pls|plz|again|btw)\b|\bso\b(?! far)|(?<!\b(?:before|till|until|til|since|by|after|from) )\bthen\b|^(?:ok|okay) /g;
+const DROP = /\b(?:please|pls|plz|again|btw|lol|lmao|tbh|haha+|innit)\b|\bso\b(?! far)|(?<!\b(?:before|till|until|til|since|by|after|from) )\bthen\b|^(?:ok|okay) /g;
 /** Review fix 3 (finding 4): a leading yes / no / ok ("yes how much did i spend in october") is a reply word, not part of the question. */
 export const LEAD_REPLY = /^(?:(?:yes|yeah|yea|yep|yup|ya|no|nah|nope|ok|okay|sure|right|cool|alright)(?: then)?,?\s+)+/;
 
 /** The text as the shapes read it: lower case, no punctuation, greetings and the few filler words dropped, one space. */
 export function wholeAsk(raw: string): string {
-  return normaliseText(String(raw ?? '')).replace(/[?!.,;:]+/g, ' ').replace(/\bwhats\b/g, "what's").replace(/\bhows\b/g, "how's")
+  return fixTypos(normaliseText(String(raw ?? ''))).replace(/[?!.,;:]+/g, ' ').replace(/\bwhats\b/g, "what's").replace(/\bhows\b/g, "how's")
     .replace(/\bwheres\b/g, "where's").replace(/\bwhens\b/g, "when's").replace(/\bive\b/g, "i've").replace(/\bim\b/g, "i'm")
     .replace(/\s+/g, ' ').trim().replace(GREETING, '').replace(LEAD_REPLY, '').replace(GREETING, '').replace(DROP, ' ').replace(/\s+/g, ' ').trim();
 }

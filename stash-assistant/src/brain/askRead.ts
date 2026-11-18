@@ -14,9 +14,27 @@ import { CATEGORY_WORDS } from './planTurn';
 /** Words that add nothing to what is asked ("pls", "rn", "exactly"). Dropped before a text is compared with a canonical phrasing. */
 const FILLER = /\b(?:please|pls|plz|mate|stash|hey|hi|hiya|ok|okay|so|um|erm|right now|rn|atm|at the moment|now|just|quickly|quick|exactly|currently|lol|tbh|again pls)\b/g;
 
+/**
+ * Review fix 3 (sweep): the short forms and slips people type for a period or a question word ("this mnth", "in jan", "wat did i spend
+ * yday", "hw much"), read as the words the shapes and periodOf know. Whole words only; "may" and "march" are never shortened here.
+ */
+const TYPOS: [RegExp, string][] = [
+  [/\b(?:mnth|mth|mnt|monh|moth)\b/g, 'month'], [/\b(?:wk|wek|weeek)\b/g, 'week'], [/\b(?:wat|wot|wht|waht)\b/g, 'what'],
+  [/\b(?:hw|hwo|ho)\b(?= much| many| am| is| are| did| do)/g, 'how'], [/\b(?:spnd|spedn|spned)\b/g, 'spend'], [/\b(?:spnt|spet)\b/g, 'spent'],
+  [/\bjan\b/g, 'january'], [/\b(?:feb|febuary)\b/g, 'february'], [/\bapr\b/g, 'april'], [/\bjun\b/g, 'june'], [/\bjul\b/g, 'july'],
+  [/\baug\b/g, 'august'], [/\b(?:sept|sep|septmber|setpember|septemebr)\b/g, 'september'], [/\b(?:oct|ocotber|octber)\b/g, 'october'],
+  [/\b(?:nov|novmber|novemeber)\b/g, 'november'], [/\b(?:dec|decmber|decemebr)\b/g, 'december'], [/\b(?:ytd)\b/g, 'this year so far'],
+  [/\b(?:yesterdy|yesturday|yeserday)\b/g, 'yesterday'], [/\b(?:tday|tdy|todya)\b/g, 'today'],
+];
+export function fixTypos(t: string): string {
+  let out = t;
+  for (const [re, w] of TYPOS) out = out.replace(re, w);
+  return out;
+}
+
 /** Lower case, one space, no end punctuation, "what's" for "whats", filler dropped. */
 export function tidyAsk(raw: string): string {
-  return normaliseText(String(raw ?? '')).replace(/[?!.,]+/g, ' ').replace(/\bwhats\b/g, "what's").replace(/\bhows\b/g, "how's")
+  return fixTypos(normaliseText(String(raw ?? ''))).replace(/[?!.,]+/g, ' ').replace(/\bwhats\b/g, "what's").replace(/\bhows\b/g, "how's")
     .replace(FILLER, ' ').replace(/\s+/g, ' ').trim();
 }
 

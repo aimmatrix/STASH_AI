@@ -160,6 +160,76 @@ wrong (this week's status for September, last month, yesterday, payday, money in
 6 honest, 1 wrong ("the past fortnight" got the week); final 40 useful, 0 wrong. 20 more written after that and run blind: 14 useful,
 6 honest, 0 wrong (then 19/1/0 after the shapes they showed were added).
 
+## Review fix 3 (18 Nov 2026, branch `feat/ahr-conversation-fix3`)
+
+A third independent review reproduced nine findings on `45e84259`. Every fix has a test that fails on `45e84259` and passes after:
+`test/conversationPushFix3.spec.ts` (31 tests, all 31 seen failing on the base for the reported reason), plus the sweep in
+`test/conversationSweepX3.spec.ts`. The rule throughout: one figure per thing, and never a confident answer about another period,
+subject or account; when code can't answer it says so, and it never replaces a right answer the base gave.
+
+- **F1, what is left rounds down for the model too.** The model's facts (`openChat.ts moneyFacts` `leftToday`), its prompt (`prompt.ts`
+  `todaysAmount` before any spend, `leftToday`, `leftThisWeek`) and the guard's figures (`context.ts allowedNumbers` and `figureMeanings`)
+  carry a "left" figure only rounded down (`moneyLeft`) or exact: with £25.50 spent the guard passes "£204 left" and refuses "£205 left",
+  for today and the week, with and without the balance cap.
+- **F2, one split for the week.** `engine/filters.ts everydaySplit` is the one rule for spending by kind in a range, used by the Sunday
+  review (`engine/week.ts weekReview`), the code answers and the model's facts (`openChat.ts spendingBetween`): a refund of something
+  bought before the period is money back on its own line, never netted into a kind. The review says spent in the house format, as the
+  week's status does (it rounded up: "£113 of £162" in the review where the status said £112), and names the money back beside it.
+- **F3, a shop is never a kind.** "uber"/"ubers" are gone from the kind words; `askAnswers.ts shopReply` answers a shop from its own
+  payments with the period ("£95 at Uber in October", one line per merchant: Uber Eats, Uber trip), "Nothing at Tesco this week…", or
+  the honest line when no payment is named by that word.
+- **F4, the period asked.** `periodOf` reads this/last year, "N weeks/days/months ago", a fortnight ago, the week before last, a weekend
+  (last, this, over the), "the week/month/day before" (against the last question's period, `periodIn`), a month with its year, and
+  (sweep) short and misspelt months and words (`askRead.ts fixTypos`: "jan", "septmber", "mnth", "yday"…). A leading yes/no/ok is not
+  part of the question. Bills in a month are that month's; a fixed bills reply is never sent for a question naming something else
+  (`offStatus` now runs before `upcoming_bills`). "who pays me", "what money is coming in" and "when do I get paid in December" are
+  answered from the income the engine knows (locked as income in private mode); "and the week before?" with no model is answered by code
+  (`followPeriodReply`; with a model it goes to the model with the thread, as before).
+- **F5, lines add up.** When a breakdown has money back, or its rounded lines would not sum to its rounded total, every line and the
+  total are in pounds and pence (`lineFormat`); a property test over 300 random payment sets checks the displayed lines always sum to the
+  displayed total, and the period total's "spent − back = in all".
+- **F6, "what can I spend at the shops".** A place or purpose ("at the shops", "in the pub tonight", "on a date", "for the day at work") is
+  where the money goes: `roomReply` gives today's or the week's figure, and "for the weekend" is the week's (it runs to Sunday, said so).
+  A big purchase ("on a house with my salary") and "what's left on my to do list" are not this.
+- **F7, a leading yes or no.** One rule (`router.ts leadThenRest`): a yes/no that validly answers what is open (a yes/no set-up question,
+  a split's "Shall I save it?", a goal's read-back) is applied once; the rest is answered as its own message (a code answer, a fixed reply,
+  a spend, or whatever it gets alone, the honest line included, `answerRest`); a question still open is asked last. A yes/no to a "What is
+  it?" question is not applied: the rest is answered and the question asked again last. "yes pizza" (one word naming a thing bought) is
+  no longer dropped. A split read-back + "yes <question>" saves the split. Tested: 8 set-up question kinds × yes/no × 4 rests, plus the
+  split and goal read-backs.
+- **F8, no loops.** The honest line suggests only asks that a code answer or fixed reply takes (each is tried, read-only, before it is
+  offered); "December 2025" is a period, not a typed figure. Test: every suggestion from 15 can't-questions, sent back, gets a real answer.
+- **F9, coverage.** "am i spending more than i earn" says a month a bank did not cover; the same-days-last-month comparison is left out
+  when a bank starts after last month began; a bank's start is its first payment or its link day, whichever is earlier (the bank data has
+  no separate history-start date), so a quiet bank never makes this week "from Chase only".
+
+Decisions: old tests that encoded the old rules were updated (left figures rounded down in `aiContext` and `guardrailsIntegration`; Tesco
+and Amazon shop questions and two "can I spend at…" texts moved out of the off-topic list, two new off-topic texts in their place; the
+golden review now says £112). `few_sightings` has no persona that raises it, so F7 covers the other eight set-up kinds. Seen while
+testing, not changed: the merchant library keys H&M and Zara both `CLOTHES`, so a refund from one can match a purchase at the other.
+
+**Sweep** (`test/conversationSweepX3.spec.ts`): 40 new loose questions (typos, slang, "and X?" follow-ups, every shape of period, shops,
+places, purposes), rules only, two banks. Before this round's sweep fixes: 26 useful, 12 honest, **2 wrong** ("how much have i blown this
+mnth" → this week's status; "what bills are coming out in jan" → this week's bills). After: 37 useful, 3 honest ("wat did i spend yday",
+"and this weekend?" before it has happened, Deliveroo with no Deliveroo payments), 0 wrong. The reviewer's five and our 61 off-topic
+texts (`askAnswersAttack.spec.ts`) and 40 more statements and jokes of our own get no code answer.
+
+Rules-only eval (`scripts/eval-conversation.ts --no-model`). The script now accepts a breakdown's figures in pounds and pence when the
+breakdown is in that form (F5), and checks "how much did i spend on uber" as Uber's own payments, never all transport (F3).
+
+| Tree | Eval script before | Eval script after |
+|---|---|---|
+| `45e84259` (review fix 2) | 70/98 (tester 33/44, own 37/54) | 70/98 (tester 33/44, own 37/54) |
+| this branch | — | 74/98 (tester 33/44, own 41/54) |
+
+Fixed: "how much did i spend on uber", "how much have i spent at tesco this month", "and the day before?", "and this month?". 24 misses
+left, all follow-ups or loose questions that need the model, or flows this round does not touch: tester-1 "what can i do about it", "what
+about my savings goals", "and the other one?"; tester-2 "just give me the number, keep it short", "no, this month", "and today?", "split a 48
+pound dinner with my mate sam", "who owes me what now", "move 20 from chase to plaid", "and plaid?", "when is rent due"; own "what about
+transport", "and italy?", "and per day?", "and the biggest thing that wasnt a bill?", "is my spending ok this month", "what should i cut
+back on", "and the card?", "and chase?", "no i meant last week", "how much on food", "no, this month i mean", "am i ok for money til
+payday", "is my spending on food normal". No live-model run was possible (the account is out of credit).
+
 **The live figures below were measured before the last two fix batches** (the test-driven fixes on `feat/ahr-conversation` and all of
 review fix 1), and with the old, loose checks. **A live run of the final code, with the strict checks, is still owed**: the model
 account is out of credit, so none could be made.

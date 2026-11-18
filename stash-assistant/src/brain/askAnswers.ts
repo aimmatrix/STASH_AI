@@ -19,7 +19,7 @@
 // it answers only when the WHOLE text is that question (askWhole.ts: any word left over and it steps aside). A breakdown's lines add up
 // to its total, money back included (openChat.ts spendingBetween). Coverage is said per linked bank. With no bank there is no money in.
 import type { Category, Goal, IsoDay, Snapshot, Txn, UserState } from '../types';
-import { isPersonToPerson, merchantName } from '../engine/normalise';
+import { isPersonToPerson, merchantName, normaliseKey } from '../engine/normalise';
 import { occurrencesBetween } from '../engine/week';
 import { addDays, formatDayMonth, formatDayShort } from '../clock';
 import { billAmount, bold, money, moneyLeft, plural } from '../copy/format';
@@ -431,6 +431,8 @@ const TOTAL_SHAPES = shapes([
   // (Review fix 3, finding 7: "what did october cost me", "how much did last week cost".)
   `(?:and |what about |how about )?(?:what|how much) did {P} cost(?: me)?(?: in total| altogether)?`,
   `(?:and |what about |how about )?what (?:was|is) {P} (?:costing|cost) me`,
+  // (Review fix 3, sweep: "what's gone out this year so far", "what went out last week".)
+  `(?:and |what about |how about )?what(?:'s| has| have| had)? (?:gone|went) out(?: of my account)? {P}`,
 ]);
 
 /**
@@ -536,7 +538,7 @@ const ROOM_PERIOD: [RegExp, 'today' | 'week' | 'weekend'][] = [
   [/ (?:for |during )?(?:this week|the week|the rest of the week|rest of the week|the rest of this week)\b/, 'week'],
   [/ (?:for )?(?:today|tonight|the day|the evening|this evening|later)\b/, 'today'],
 ];
-const ROOM_PLACE = /^(?: (?:still|now|really|actually|realistically|then))*(?: (?:at|in|on|for|down|during|while|with|out|out on|out at|at the|in the) (?:the |a |an |my |our |some )?[a-z']+(?: [a-z']+){0,2})*$/;
+const ROOM_PLACE = /^(?: (?:still|now|really|actually|realistically|then))*(?: (?:at|in|on|for|down|during|while|with|out|out on|out at|at the|in the) (?:the |a |an |my |our |some )?[a-z']+(?: [a-z']+){0,2})*(?: (?:away|out|trip))?$/;
 
 /** The period a "what can I spend / how much do I have" question asks about, or null when the text is not one (see roomReply). */
 function roomRead(raw: string, state: UserState): { when: 'today' | 'week' | 'weekend' } | null {
@@ -772,6 +774,10 @@ const PAY_IN_SHAPES = shapes([
   `(?:and )?when (?:do|will|should) i (?:get paid|be paid|get my (?:pay|salary|wages)) (?:in|during|for) ${MONTH_WORDS}`,
   `(?:and )?when(?:'s| is) (?:my )?(?:pay|payday|pay day|salary) (?:in|during|for) ${MONTH_WORDS}`,
   `(?:and )?when am i (?:paid|getting paid) (?:in|during) ${MONTH_WORDS}`,
+  // (Review fix 3, sweep: "what's coming in this month", "what money is coming in next month", "any pay due in january".)
+  `(?:and )?(?:what|which)(?:'s| is)? (?:money |pay |income )?(?:is )?coming in ${BILL_PERIOD}`,
+  `(?:and )?(?:what|which) (?:money|pay|income)(?:'s| is)? (?:due|being paid) in ${BILL_PERIOD}`,
+  `(?:and )?(?:any|is there any) (?:pay|money|income) (?:due|coming in) ${BILL_PERIOD}`,
 ]);
 
 /** "when do I get paid in December": each pay day in that month (up to three months ahead), from the income the engine knows. */
@@ -781,13 +787,13 @@ export function payInMonthReply(raw: string, state: UserState, snap: Snapshot): 
   const range = billRange(wholeAsk(raw), snap);
   if (!range) return null;
   const month = range.words.replace(/^(?:in|for the rest of) /, '');
-  const days: string[] = [];
+  const days: { on: IsoDay; line: string }[] = [];
   for (const x of snap.analysis.incomes.filter((i) => i.status !== 'excluded' && i.nextExpected)) {
     for (const d of occurrencesBetween({ cadence: x.cadence, nextDue: x.nextExpected, ...(x.dayOfMonth ? { dayOfMonth: x.dayOfMonth } : {}) }, range.from, range.to)) {
-      days.push(`${formatDayShort(d)} (${cleanIncome(x.label)})`);
+      if (d >= snap.today) days.push({ on: d, line: `${formatDayShort(d)} (${cleanIncome(x.label)})` });
     }
   }
-  return { lock: 'income', text: askCopy.payDaysIn(month, days) };
+  return { lock: 'income', text: askCopy.payDaysIn(month, days.sort((a, b) => a.on.localeCompare(b.on)).map((x) => x.line)) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -800,6 +806,8 @@ const SHOP_SHAPES = [
   `(?:and |what about |how about )?what (?:did|have) i (?:spend|spent|blow|blew|blown)(?: {P})? (?:on|at|in) (?:my |the )?${SHOP}(?: {P})?`,
   `(?:and |what about |how about )?how much (?:money )?(?:went|has gone|have i given|did i give|have i paid|did i pay) (?:to|on) ${SHOP}(?: {P})?`,
   `(?:and |what about |how about )?how much (?:at|on) ${SHOP}(?: {P})?`,
+  // (Review fix 3, sweep: "what did amazon cost me in october", "how much has netflix cost me this year".)
+  `(?:and |what about |how about )?(?:what|how much) (?:did|has|have) ${SHOP} cost(?: me)?(?: {P})?`,
 ].map((x) => new RegExp(`^${x.replace(/\{P\}/g, PERIOD_RE)}$`));
 const NOT_A_SHOP = /^(?:it|that|this|them|stuff|things|everything|food|me|my|the|a|an|average|total|me in|money|spending)$/;
 const words = (s: string) => s.toLowerCase().split(/[^a-z0-9&]+/).filter(Boolean);
@@ -850,8 +858,16 @@ export function shopReply(raw: string, state: UserState, snap: Snapshot): CodeRe
   const name = shop.split(' ').map((x) => askCopy.capital(x)).join(' ');
   const words2 = view.part ? `${range.words} (from ${formatDayMonth(view.from)})` : range.words;
   if (paid.length === 0) return { text: [askCopy.shopNothing(name, words2), ...notesFor(state, snap, view)].join(' ') };
+  // (One line per merchant the shop word covers, "UBER EATS" and "UBER TRIP"; card references, "AMAZON.CO.UK*2H7", are one merchant.)
+  const keyOf = new Map<string, string>();
   const by = new Map<string, number>();
-  for (const x of paid) { const n = merchantName(x); by.set(n, (by.get(n) ?? 0) - x.amount); }
+  for (const x of paid) {
+    const k = normaliseKey(x);
+    const n = merchantName(x);
+    if (!keyOf.has(k) || n.length < (keyOf.get(k) as string).length) keyOf.set(k, n);
+    by.set(k, (by.get(k) ?? 0) - x.amount);
+  }
+  for (const [k, v] of [...by]) { by.delete(k); by.set(keyOf.get(k) as string, (by.get(keyOf.get(k) as string) ?? 0) + v); }
   const total = [...by.values()].reduce((a, b) => a + b, 0);
   const f = lineFormat(by.size > 1 ? [...by.values()] : [total], total);
   const parts = [...by.entries()].sort((a, b) => b[1] - a[1]).map(([n, v]) => `${n} ${f(v)}`);

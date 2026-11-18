@@ -60,9 +60,11 @@ const logged = (pence: number): Check => (t) => t.after.txns.length === t.before
 // first figure or in the same line or sentence as its subject (a figure somewhere else in the reply does not count).
 // ---------------------------------------------------------------------------------------------------------------------------------
 const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-type Form = 'spent' | 'left' | 'exact' | 'bill';
+// (Review fix 3, finding 5: a breakdown whose rounded lines would not add up to its rounded total, or with money back, says every line and
+// the total in pounds and pence: 'pence' is that form, formatExact, accepted only in a reply that is such a breakdown.)
+type Form = 'spent' | 'left' | 'exact' | 'bill' | 'pence';
 const exactForm = (p: number): string => { const e = formatExact(p); return /\.\d\d$/.test(e) ? e : `${e}.00`; };
-const figText = (p: number, form: Form): string => (form === 'left' ? moneyLeft(p) : form === 'bill' ? billAmount(p) : form === 'exact' ? exactForm(p) : money(p));
+const figText = (p: number, form: Form): string => (form === 'left' ? moneyLeft(p) : form === 'bill' ? billAmount(p) : form === 'exact' ? exactForm(p) : form === 'pence' ? formatExact(p) : money(p));
 /** The figure in one form, never followed by more digits ("£13" never matches "£130" or "£13.50"). */
 const figRe = (p: number, form: Form): RegExp => new RegExp(`${esc(figText(p, form))}(?!\\d|[.,]\\d)`);
 const A_FIG = /[£$€₦][\d,]+(?:\.\d\d)?/;
@@ -125,7 +127,9 @@ function fx(t: Turn): Fx {
 }
 /** How a kind is said in a reply. */
 const KIND_WORD: Partial<Record<Category, RegExp>> = { Food: /food/i, Shopping: /shopping/i, Transport: /transport/i, Entertainment: /going out/i, Health: /health/i, Subscriptions: /subscriptions/i };
-const topKind: Check = (t) => { const [c, v] = fx(t).topCat(fx(t).monthStart, fx(t).today); const w = KIND_WORD[c] ?? /./; return w.test(t.reply) && figNear(t.reply, v, 'spent', w); };
+/** A breakdown said in pounds and pence (review fix 3, finding 5): its figures are checked in that form. */
+const penceBreakdown = (reply: string): boolean => /^• .* [£$€₦][\d,]+\.\d\d$/m.test(reply.replace(/[*_]/g, ''));
+const topKind: Check = (t) => { const [c, v] = fx(t).topCat(fx(t).monthStart, fx(t).today); const w = KIND_WORD[c] ?? /./; return w.test(t.reply) && figNear(t.reply, v, penceBreakdown(t.reply) ? 'pence' : 'spent', w); };
 const weekLeft = (x: Fx) => x.day.remainingWeek;
 const todayLeft = (x: Fx) => Math.max(0, x.day.allowanceToday - x.day.spentToday);
 const weekSpent = (x: Fx) => x.day.spentBeforeToday + x.day.spentToday;
@@ -289,7 +293,10 @@ const CONVERSATIONS: Conversation[] = [
   ] },
   { id: 'own-loose', title: 'Loose questions', answered: true, steps: [
     S('am i ok for money til payday', 'what is left, beside the pay day', ok(any(hasFig(weekLeft, 'left', /week/i), hasFig(todayLeft, 'left', /today/i)), hasDay(nextPay))),
-    S('how much did i spend on uber', 'transport (Uber is transport), with its period', ok(has(/transport|uber/i), has(/£\d|nothing/i), has(/week|month|today/i))),
+    // (Review fix 3, finding 3: Uber is a shop, never a kind: its own payments with the period, never all transport, or the honest line.)
+    S('how much did i spend on uber', "Uber's own payments this month (never all transport), with its period", ok(lacks(/on transport/i), has(/Uber/), has(/month/i),
+      any((t) => figNear(t.reply, fx(t).snap.analysis.txns.filter((y) => y.date >= fx(t).monthStart && y.amount < 0 && /^uber\b/i.test(y.description)).reduce((s, y) => s - y.amount, 0), penceBreakdown(t.reply) ? 'pence' : 'spent', /Uber/),
+        (t) => /Nothing at Uber this month/.test(t.reply)))),
     S('how much have i spent at tesco this month', 'Tesco this month', ok(has(/Tesco/i), has(/month/i), hasFig((x) => x.snap.analysis.txns.filter((y) => y.date >= x.monthStart && y.amount < 0 && /tesco/i.test(`${y.description} ${y.counterparty ?? ''}`)).reduce((s, y) => s - y.amount, 0), 'spent', /Tesco/i))),
     S('is my spending on food normal', 'food this month beside the same days last month', ok(hasFig(thisMonth('Food'), 'spent', /food/i))),
     S('how much on subscriptions this month', 'subscriptions this month', ok(has(/subscriptions/i), has(/month/i), any(hasFig(thisMonth('Subscriptions'), 'spent', /subscriptions/i), (t) => thisMonth('Subscriptions')(fx(t)) === 0 && /Nothing on subscriptions/.test(t.reply)), lacks(/so far this week/))),
