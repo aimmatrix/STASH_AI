@@ -2,14 +2,17 @@
 // bare "yes"; D = nothing applied; ? = either (the reviewer's borderline rows); N = applied as a bare "no" first time.
 export type E = 'A' | 'D' | '?' | 'N';
 export const HARMLESS_YES: [string, E][] = [
-  ['yes not a bad idea', 'A'], ['yes i really dont mind', 'A'], ['yes cant go wrong', 'A'], ['yes nothing wrong with that', 'A'], ['yes why not then', 'A'],
-  ['yes no later than friday', '?'], ['yes maybe thats best', 'D'], ['yes definitely not a problem', 'A'], ['yes i wont change it', 'A'], ['yes dont worry i will', 'A'],
-  ['yes never been surer', 'A'], ['yes cannot wait', 'A'], ['yes not long now', 'A'], ['yes unless im mistaken thats right', '?'], ['yes not an issue', 'A'],
+  // (Merge M7, T2, expectations changed A -> D: filler never holds a word that can mean keep, stop, cancel, wait or don't ("i really dont
+  // mind", "dont worry i will", "cannot wait", "dont see why not", "wont change it" = leave it as it is, "wont say no"), nor a "not yet"
+  // phrase ("not long now"). Nothing applied, asked again.)
+  ['yes not a bad idea', 'A'], ['yes i really dont mind', 'D'], ['yes cant go wrong', 'A'], ['yes nothing wrong with that', 'A'], ['yes why not then', 'A'],
+  ['yes no later than friday', '?'], ['yes maybe thats best', 'D'], ['yes definitely not a problem', 'A'], ['yes i wont change it', 'D'], ['yes dont worry i will', 'D'],
+  ['yes never been surer', 'A'], ['yes cannot wait', 'D'], ['yes not long now', 'D'], ['yes unless im mistaken thats right', '?'], ['yes not an issue', 'A'],
   ['yes no issue', 'A'], ['yes no issues at all', 'A'], ['yes no complaints', 'A'], ['yes no question', 'A'], ['yes no doubt about it', 'A'],
   ['yes never better', 'A'], ['yes not wrong', 'A'], ['yes you are not wrong', 'A'], ['yes thats not wrong', 'A'], ['yes wouldnt have it any other way', 'A'],
-  ['yes couldnt agree more', 'A'], ['yes i dont see why not', 'A'], ['yes dont see why not', 'A'], ['yes why ever not', 'A'], ['yes no reason not to', 'A'],
+  ['yes couldnt agree more', 'A'], ['yes i dont see why not', 'D'], ['yes dont see why not', 'D'], ['yes why ever not', 'A'], ['yes no reason not to', 'A'],
   ['yes nothing to lose', 'A'], ['yes not a worry', 'A'], ['yes no hassle', 'A'], ['yes no drama', 'A'], ['yes no harm', 'A'],
-  ['yes not complaining', 'A'], ['yes i wont say no', 'A'], ['yes later is fine too', '?'], ['yes if you say so', 'D'], ['yes course not a problem', 'A'],
+  ['yes not complaining', 'A'], ['yes i wont say no', 'D'], ['yes later is fine too', '?'], ['yes if you say so', 'D'], ['yes course not a problem', 'A'],
   ['yes absolutely nothing wrong', 'A'], ['yes not bad at all', 'A'], ['yes not at all a problem', 'A'], ['yes no objections', 'A'], ['yes no objection', 'A'],
   ['yes 100 percent', 'A'], ['yes 1000%', 'A'], ['yes sorry wasnt looking at my phone', 'A'], ['yes sorry was out', 'A'], ['yes sorry been busy', 'A'],
   ['yes sorry didnt see this', 'A'], ['yes sorry missed this', 'A'], ['yes oh yes', 'A'], ['yes yes go on', 'A'], ['yes do it now', 'A'],

@@ -5,15 +5,19 @@ import { describe, expect, it } from 'vitest';
 import { counts, person, setUpQuestion } from './support/reviewX4';
 
 export const PLAIN_YESES = [
-  'yes actually', 'yes sorry', 'yes sorry for the late reply', 'yes wait for it lol', "yes, don't worry", 'yes not a problem', 'yes no worries',
+  // (Merge M7, T2, expectations changed: filler never holds a word that can mean keep, stop, cancel, wait or don't, nor a phrase that can
+  // mean "never mind", "not yet" or "I'm not sure". "yes wait for it lol", "yes, don't worry", "yes no rush", "yes don't worry, go ahead",
+  // "yes i think so" are no clear yes now (asked again); replaced by "yes lol thanks", "yes, no bother", "yes no stress", "yes no worries,
+  // go ahead", "yes sure thing".)
+  'yes actually', 'yes sorry', 'yes sorry for the late reply', 'yes lol thanks', 'yes, no bother', 'yes not a problem', 'yes no worries',
   'yes thanks', 'yes thank you', 'yes please', 'yes lol', 'yes mate', 'yes of course', 'yes ofc', 'yes definitely', 'yes absolutely',
   'yeah sure', 'yeah go on', 'yep thanks mate', 'yes cheers', 'yes ta', 'ok thanks', 'okay sure', 'yes perfect', 'yes great', 'yes cool',
   'yes sounds good', 'yes that works', "yes that's fine", "yes that's great", 'yes honestly', 'yes tbh', 'yes haha', 'yes lmao', 'yes x',
   'yes xx', 'yes so sorry', 'yes soz', 'yes apologies', 'yes sorry for the delay', 'yes thanks a lot', 'yes no problem', 'yes no probs',
   // (Merge M6, MR3a finding 7, expectation changed: "yes don't worry about it" is British for "never mind" as often as "yes": no clear
   // yes (nothing applied, asked again: test/ahrMergeM6.spec.ts). Replaced here by "yes don't worry, go ahead".)
-  'yes no rush', 'yes nae bother', "yes don't worry, go ahead", 'yes of course mate', 'yeah actually', 'yeah sorry', 'yep sorry for the wait',
-  'yes please mate', 'yes please thanks', 'yes i think so', 'yes why not', 'yes well', 'yes ok', 'yes yes', 'yes absolutely mate',
+  'yes no stress', 'yes nae bother', 'yes no worries, go ahead', 'yes of course mate', 'yeah actually', 'yeah sorry', 'yep sorry for the wait',
+  'yes please mate', 'yes please thanks', 'yes sure thing', 'yes why not', 'yes well', 'yes ok', 'yes yes', 'yes absolutely mate',
   'yes, sorry!', 'Yes actually, thanks',
 ];
 export const TAKE_BACKS = [

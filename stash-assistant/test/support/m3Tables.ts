@@ -7,10 +7,14 @@ import { timeZoneFor } from '../../src/bank/countries';
 import type { UserState } from '../../src/types';
 
 export const FILLER_YES = [
+  // (Merge M7, T2, expectations changed: filler never holds keep / stop / cancel / wait / don't, nor "never mind" / "not yet" / "not sure"
+  // phrases: "yes don't worry, do it", "yes wait for it lol", "yes i dont mind", "yes cant wait", "yes no rush", "yes i don't mind", "yes
+  // can't wait" are asked again now; replaced by "yes no worries, do it", "yes lol cheers", "yes no hassle", "yes cant go wrong", "yes no
+  // fuss", "yes no drama", "yes can't fault it".)
   // (Merge M6, MR3a finding 7, expectation changed: "yes don't worry about it" means "never mind" as often as "yes": no clear yes (nothing
   // applied, asked again: test/ahrMergeM6.spec.ts). Replaced here by "yes don't worry, do it".)
-  'yes actually', 'yes sorry', 'yes not a problem', 'yes no worries', "yes don't worry, do it", 'yes wait for it lol', 'yeah no problem',
-  'yes of course not a problem at all', 'yes i dont mind', 'yes cant wait', 'yes why not', 'yes no rush', 'yes not bad', 'yes nothing else',
+  'yes actually', 'yes sorry', 'yes not a problem', 'yes no worries', 'yes no worries, do it', 'yes lol cheers', 'yeah no problem',
+  'yes of course not a problem at all', 'yes no hassle', 'yes cant go wrong', 'yes why not', 'yes no fuss', 'yes not bad', 'yes nothing else',
   'yes no more than that', 'yes thank you so much', 'yes sorry was driving', 'yes sorry was at work', 'yes ta mate', 'yes go for it', 'yes do it',
   'yes save it', 'yes sounds great', 'yes thats right', 'yes correct', 'yes exactly', 'yes indeed', 'yes for sure', 'yes 100%', 'yes defo',
   'yes obviously', 'yes ofc mate', 'yes cheers mate', 'yes lovely', 'yes brilliant', 'yes amazing', 'yes nice one', 'yes sweet', 'yes alright',
@@ -18,7 +22,7 @@ export const FILLER_YES = [
   'yes not a problem mate', 'yeah go ahead', 'yeah why not', 'yep no worries', 'yep sure', 'yup', 'yh', 'yh go on', 'aye', 'yes 👍', 'yes!!',
   'YES.', 'Yes please 🙏', 'yes sorry for the late reply mate', 'yes sorry i forgot', 'yes sorry only just seen this', 'yes i do', 'yes it is',
   'yes please do', 'yes go on then', 'ok yes', 'okay yes please', 'sure yes', 'yes yes yes', 'yes absolutely no problem', 'yes no doubt',
-  "yes i don't mind", 'yes cant complain', "yes can't wait", 'yes not a bother', 'yes nothing more', 'yes no stress', 'yes not too bad', 'yes ok cool',
+  'yes no drama', 'yes cant complain', "yes can't fault it", 'yes not a bother', 'yes nothing more', 'yes no stress', 'yes not too bad', 'yes ok cool',
 ];
 export const TAKE_BACK = [
   'yes no', 'yeah nah', 'yes hmm no', 'yes on second thought no', 'yes. no. wait', 'yes — actually don\'t', 'yes lol jk', 'yes psych', 'yes not',

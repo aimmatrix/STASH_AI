@@ -43,15 +43,20 @@ function emoticons(s: string): string[] { return s.match(EMOTICON) ?? []; }
 
 /** The leading reply words. ("ok", "sure", "go on" lead a yes as they always have; "yes please" is one.) Longest first. */
 // (Merge M6, finding 8: "100%", "fine by me", "lovely", "great", "okey dokey" lead a yes too; "not this time", "no need" lead a no.)
-const YES_LEAD = String.raw`sure thing|okey dokey|okie dokie|okey doke|fine by me|100 ?%|100 percent|lovely|great|yes|yeah|yea|yeh|yh|yep|yup|ya|ye|aye|yess+|yass+|yas|ok|okay|sure|go on|go ahead`;
-const NO_LEAD = String.raw`no need|not (?:this time|now|today|yet|for now|right now|at the moment|atm|for me|really|interested|needed)|no|nah|nope|naw`;
+// (Merge M7, T3: "that works", "works for me", "sounds good (to me)", "that would be great" lead a yes, so "that works 🤔" and "that works.." are
+// judged here, as a yes with doubt, never applied by another reader.)
+const YES_LEAD = String.raw`sounds good to me|sounds great to me|sounds good|sounds great|that works for me|that works|works for me|that would be (?:great|lovely|brilliant|perfect|amazing|good|ideal)|that'?d be (?:great|lovely|brilliant|perfect|amazing|good|ideal)|sure thing|okey dokey|okie dokie|okey doke|fine by me|100 ?%|100 percent|lovely|great|yes|yeah|yea|yeh|yh|yep|yup|ya|ye|aye|yess+|yass+|yas|ok|okay|sure|go on|go ahead`;
+// (Merge M7, T3: "absolutely not", "of course not", "definitely not", "certainly not", "no way", "not at all" are plain noes; GENERIC_YES and
+// yesNoOf read them as a yes.)
+const NO_LEAD = String.raw`(?:absolutely|of course|definitely|certainly|defo|deffo|course) not|no way|no need|not (?:at all|this time|now|today|yet|for now|right now|at the moment|atm|for me|really|interested|needed)|no|nah|nope|naw`;
 const HEAD = new RegExp(`^(${YES_LEAD}|${NO_LEAD})(?![\\p{L}\\p{N}'])`, 'u');
 /**
  * Merge M6 (finding 8): everyday yes / no words that are a reply only as the WHOLE text (with filler round them): "absolutely", "fine",
  * "of course", "kk", "y", "n", "don't". Leading a longer text ("right, I spent £5…", "fine, whatever") they are no reply at all.
  */
-const ALONE_YES = /^(?:absolutely|definitely|defo|deffo|of course|ofc|course|certainly|alright|all right|alright then|fine|perfect|correct|right|that'?s right|thats right|that'?s correct|sounds good|sounds great|go for it|do it|please do|k|kk|y|cool|brilliant|nice one|spot on|bang on|grand|sweet|exactly|indeed|agreed|go on then)$/;
-const ALONE_NO = /^(?:n|don'?t|dont|do not|no no|nah nah)$/;
+// (Merge M7, T3: every yes word of rules.ts YES_WORDS and engine/answers.ts GENERIC_YES is read here, so the one reader decides them all.)
+const ALONE_YES = /^(?:yee|okey|confirm|confirmed|start it|let'?s do it|lets do it|let'?s go|lets go|i do|it is|send it|save it|totally|that'?s (?:fine|ok|okay)|thats (?:fine|ok|okay)|absolutely|definitely|defo|deffo|of course|ofc|course|certainly|alright|all right|alright then|fine|perfect|correct|right|that'?s right|thats right|that'?s correct|sounds good|sounds great|go for it|do it|please do|k|kk|y|cool|brilliant|nice one|spot on|bang on|grand|sweet|exactly|indeed|agreed|go on then)$/;
+const ALONE_NO = /^(?:n|don'?t|dont|do not|no no|nah nah|i'?m good|im good|negative|not quite)$/;
 
 // ---------------------------------------------------------------------------------------------------------------------------------------
 // The ALLOW-lists. Be generous: a miss here only means a plain yes is asked again once.
@@ -62,15 +67,15 @@ const ALONE_NO = /^(?:n|don'?t|dont|do not|no no|nah nah)$/;
  * are dropped first, wherever they are, so their "no" / "not" never reads as a take-back.
  */
 export const HARMLESS = new RegExp(String.raw`(?:\b(?:` + [
-  String.raw`no,? not a problem`, String.raw`no (?:problem|probs|prob|worries|worry|doubt(?: about it)?|bother|rush|stress|issues?|harm|hassle|drama|complaints?|objections?|question(?: about it)?|reason not to|fuss|bother at all)(?: at all)?`,
+  String.raw`no,? not a problem`, String.raw`no (?:problem|probs|prob|worries|worry|doubt(?: about it)?|bother|stress|issues?|harm|hassle|drama|complaints?|objections?|question(?: about it)?|reason not to|fuss|bother at all)(?: at all)?`,
   String.raw`not (?:a|an) (?:problem|bother|bad idea|issue|worry|bad shout|bad plan)`, String.raw`not at all a problem`, String.raw`not bad(?: at all)?`, String.raw`not too bad`,
-  String.raw`not at all`, String.raw`not to worry`, String.raw`not long now`, String.raw`not complaining`, String.raw`nae bother`,
+  String.raw`not complaining`, String.raw`nae bother`,
   String.raw`(?:you(?: are|'re|re)|that(?:'s| is|s)|thats) not wrong`, String.raw`not wrong`, String.raw`(?:absolutely )?nothing wrong(?: with (?:that|it|this))?`,
-  String.raw`never (?:better|been (?:surer|more sure))`, String.raw`why (?:ever )?not(?: then)?`, String.raw`(?:i )?(?:don'?t|dont|do not) see why not`,
-  String.raw`(?:can'?t|cant|cannot) (?:go wrong|wait|complain|argue(?: with that)?|fault it)`, String.raw`(?:couldn'?t|couldnt|could not) agree more`,
-  String.raw`(?:wouldn'?t|wouldnt|would not) have it any other way`, String.raw`i (?:won'?t|wont|will not) (?:say no|change it|complain)`,
-  String.raw`nothing to lose`, String.raw`(?:i )?(?:really )?(?:don'?t|dont|do not) mind`, String.raw`(?:don'?t|dont|do not) worry(?: i will)?(?! about)`,
-  String.raw`wait for it`, String.raw`nothing (?:else|more)`, String.raw`no more than that`, String.raw`that'?s all`, String.raw`thats all`,
+  String.raw`never (?:better|been (?:surer|more sure))`, String.raw`why (?:ever )?not(?: then)?`,
+  String.raw`(?:can'?t|cant|cannot) (?:go wrong|complain|argue(?: with that)?|fault it)`, String.raw`(?:couldn'?t|couldnt|could not) agree more`,
+  String.raw`(?:wouldn'?t|wouldnt|would not) have it any other way`,
+  String.raw`nothing to lose`,
+  String.raw`nothing (?:else|more)`, String.raw`no more than that`, String.raw`that'?s all`, String.raw`thats all`,
   String.raw`(?:i )?(?:was|been|i'?ve been|ive been) (?:driving|at work|working|busy|asleep|out|in a meeting|in the shower|away|offline)`,
   String.raw`i forgot`, String.raw`(?:only |just )+(?:seen|saw|got) (?:this|it|that|your message|the message)`, String.raw`(?:only )?just seen (?:this|it)`,
   String.raw`(?:i )?(?:didn'?t|didnt|did not) see (?:this|it|that|your message|the message)(?: (?:before|earlier|sooner))?`,
@@ -80,6 +85,7 @@ export const HARMLESS = new RegExp(String.raw`(?:\b(?:` + [
 
 /** Words and phrases that leave a yes a plain yes (each read off the front, repeatedly). */
 const YES_FILLER = new RegExp(String.raw`^(?:` + [
+  String.raw`(?:thanks|thank you|cheers) for (?:the|that|your) (?:reminder|nudge|heads up|message|help|check)`,
   // politeness and apology
   String.raw`actually`, String.raw`sorry(?: about that| for the (?:late reply|delay|wait|slow reply)| for being slow)?`, String.raw`so sorry`, String.raw`soz`, String.raw`apologies`,
   String.raw`for the late reply`, String.raw`for the delay`, String.raw`for the wait`, String.raw`for being slow`,
@@ -95,10 +101,14 @@ const YES_FILLER = new RegExp(String.raw`^(?:` + [
   String.raw`yes`, String.raw`yeah`, String.raw`yep`, String.raw`yup`, String.raw`yea`, String.raw`yh`, String.raw`aye`, String.raw`agreed`, String.raw`i agree`, String.raw`you bet`, String.raw`too right`,
   String.raw`go on then`, String.raw`go on`, String.raw`go ahead`, String.raw`go for it`, String.raw`do it now`, String.raw`do it`, String.raw`please do`, String.raw`lets do it`, String.raw`let'?s do it`,
   String.raw`lets go`, String.raw`let'?s go`, String.raw`crack on`, String.raw`right away`, String.raw`right now`, String.raw`now`, String.raw`then`,
-  String.raw`(?:save|start|send|split|add|use|keep|move|count|log|plan on|book|confirm) (?:it|that|this|them)(?: all| please| now)?`, String.raw`add them all`,
+  String.raw`(?:save|start|send|split|add|use|move|count|log|plan on|book|confirm) (?:it|that|this|them)(?: all| please| now)?`, String.raw`add them all`,
   String.raw`that'?s (?:fine|great|good|right|perfect|it|the one|correct|spot on|lovely|brilliant|grand|ideal|ok|okay|grand|cool)`, String.raw`thats (?:fine|great|good|right|perfect|it|the one|correct|spot on|lovely|brilliant|grand|ideal|ok|okay|cool)`,
-  String.raw`that is (?:fine|right|correct|it)`, String.raw`that works`, String.raw`works for me`, String.raw`fine by me`, String.raw`happy with that`, String.raw`(?:i'?m|im) happy(?: with that)?`,
-  String.raw`all good`, String.raw`sounds (?:good|great|perfect|fine|right|lovely|grand)`, String.raw`spot on`, String.raw`bang on`, String.raw`i think so`, String.raw`(?:i do|it is|it was|it does|i am|i have)(?! ?[£$€₦]?\d)`, String.raw`great`, String.raw`perfect`, String.raw`cool`, String.raw`nice one`, String.raw`nice`, String.raw`brilliant`,
+  // (Merge M7, finding 9: "yes that would be great", "yeah sounds good to me", "yeah that works for me", "yes do that", "yes confirm", "yes and thanks
+  // for the reminder".)
+  String.raw`that would be (?:great|lovely|brilliant|perfect|amazing|good|ideal)`, String.raw`that'?d be (?:great|lovely|brilliant|perfect|amazing|good|ideal)`,
+  String.raw`(?:that )?sounds (?:good|great|perfect|fine|right|lovely|grand)(?: to me)?`, String.raw`(?:please )?do that`, String.raw`confirm(?:ed)?`,
+  String.raw`that is (?:fine|right|correct|it)`, String.raw`that works(?: for me)?`, String.raw`works for me`, String.raw`fine by me`, String.raw`happy with that`, String.raw`(?:i'?m|im) happy(?: with that)?`,
+  String.raw`all good`, String.raw`sounds (?:good|great|perfect|fine|right|lovely|grand)`, String.raw`spot on`, String.raw`bang on`, String.raw`(?:i do|it is|it was|it does|i am|i have|it has|i did)(?=[\s,]*$)`, String.raw`great`, String.raw`perfect`, String.raw`cool`, String.raw`nice one`, String.raw`nice`, String.raw`brilliant`,
   String.raw`amazing`, String.raw`sweet`, String.raw`alright`, String.raw`all right`, String.raw`lovely`, String.raw`grand`, String.raw`ideal`, String.raw`fine`, String.raw`correct`, String.raw`right`,
   String.raw`so much`, String.raw`very much`, String.raw`at all`, String.raw`really`, String.raw`very`, String.raw`honestly`, String.raw`tbh`, String.raw`just`, String.raw`well`,
   // connectives and sounds, filler only before more words (TRAILS)
@@ -118,7 +128,14 @@ const NO_FILLER = new RegExp(String.raw`^(?:` + [
   String.raw`sorry(?: about that| for the (?:late reply|delay|wait|slow reply))?`, String.raw`so sorry`, String.raw`soz`, String.raw`apologies`, String.raw`for the late reply`, String.raw`for the delay`,
   String.raw`mate`, String.raw`bro`, String.raw`pal`, String.raw`hun`, String.raw`babe`, String.raw`love`, String.raw`dude`, String.raw`lol`, String.raw`lmao`, String.raw`haha+`, String.raw`x+`,
   String.raw`honestly`, String.raw`tbh`, String.raw`really`, String.raw`i'?m afraid`, String.raw`im afraid`, String.raw`just`, String.raw`for now`,
-  String.raw`skip it`, String.raw`leave it`, String.raw`forget it`, String.raw`never ?mind`, String.raw`(?:don'?t|dont) bother`,
+  String.raw`skip it`, String.raw`leave it as (?:it is|is)`, String.raw`leave it`, String.raw`forget it`, String.raw`never ?mind`, String.raw`(?:don'?t|dont) bother`,
+  // (Merge M7, finding 9: the no said back, "no i haven't", "no i don't", "no it isn't", "no he hasn't"; "no don't (save it)", "no keep it":
+  // after a no these agree with it. "no, thank you though".)
+  String.raw`(?:i|we) (?:haven'?t|havent|have not|don'?t|dont|do not|didn'?t|didnt|did not|wasn'?t|wasnt|was not|am not|'?m not|m not)`,
+  String.raw`(?:it|that|he|she|they|jay) (?:isn'?t|isnt|is not|wasn'?t|wasnt|was not|hasn'?t|hasnt|has not|haven'?t|havent|have not|doesn'?t|doesnt|does not|didn'?t|didnt|did not|won'?t|wont)`,
+  String.raw`(?:it|that)'?s not`, String.raw`thats not`,
+  String.raw`(?:please )?(?:don'?t|dont|do not)(?: (?:save|start|send|split|add|log|move|count|use|do|undo|cancel|change|touch|bother with) (?:it|that|this|them)(?: please)?)?`,
+  String.raw`keep (?:it|them|that|this)(?: as (?:it is|is))?`, String.raw`though`,
 ].join('|') + String.raw`)\b[\s,]*`);
 /** After a no, any of these anywhere means it is no clear no: "no ok yes", "no thanks yes please", "no actually yes", "no go ahead". */
 const NO_TURNED = /\b(?:yes|yeah|yea|yep|yup|ya|yh|aye|ok|okay|sure|go on|go ahead|go for it|do it|save it|start it|please do|maybe|probably|possibly|perhaps|i think|i guess|kind of|kinda|sort of|sorta|ish|idk|dunno|not sure|unsure)\b/;
@@ -127,7 +144,8 @@ const NO_TURNED = /\b(?:yes|yeah|yea|yep|yup|ya|yh|aye|ok|okay|sure|go on|go ahe
 // Take-back and cancel words keep their own meaning: a clear cancel still lets a flow go; a pause then a yes again ("yes wait yes") is a yes.
 // ---------------------------------------------------------------------------------------------------------------------------------------
 
-const TAKE_BACK_WORD = /^(?:give me (?:a|one) (?:min|minute|sec|second|moment|mo)|(?:just )?(?:a|one) (?:min|minute|moment|mo)|bear with(?: me)?|hang fire|let me (?:think|check|see|look)|one moment|no|nah|nope|don'?t|dont|do not|not|never|cancel|stop|abort|undo|wait|hang on|hold on|hold up|hold off|hold that(?: thought)?|scrap(?: that| it)?|scratch that|strike that|jk|j k|just kidding|just joking|kidding|joking|psych|never ?mind|nvm|on second thoughts?|second thoughts|forget (?:it|that|about it)|leave it|one sec|a sec|changed my mind|i'?ve changed my mind|oops|whoops|my bad|my mistake|wrong|that'?s wrong|thats wrong|that'?s not right|maybe|probably|possibly|perhaps|i think|i guess|i suppose|kind of|kinda|sort of|sorta|ish|idk|dunno|i dunno|i don'?t know|i dont know|not sure|unsure|or|unless|if|except|however|though|although|later|tomorrow|in a bit|in a minute|after payday|another time|some other time)\b/;
+// (Merge M7, T2: "keep it" after a yes means "leave it as it is" at an undo or a cancel: no clear yes.)
+const TAKE_BACK_WORD = /^(?:keep (?:it|them|that|this)|give me (?:a|one) (?:min|minute|sec|second|moment|mo)|(?:just )?(?:a|one) (?:min|minute|moment|mo)|bear with(?: me)?|hang fire|let me (?:think|check|see|look)|one moment|no|nah|nope|don'?t|dont|do not|not|never|cancel|stop|abort|undo|wait|hang on|hold on|hold up|hold off|hold that(?: thought)?|scrap(?: that| it)?|scratch that|strike that|jk|j k|just kidding|just joking|kidding|joking|psych|never ?mind|nvm|on second thoughts?|second thoughts|forget (?:it|that|about it)|leave it|one sec|a sec|changed my mind|i'?ve changed my mind|oops|whoops|my bad|my mistake|wrong|that'?s wrong|thats wrong|that'?s not right|maybe|probably|possibly|perhaps|i think|i guess|i suppose|kind of|kinda|sort of|sorta|ish|idk|dunno|i dunno|i don'?t know|i dont know|not sure|unsure|or|unless|if|except|however|though|although|later|tomorrow|in a bit|in a minute|after payday|another time|some other time)\b/;
 const PAUSE_WORD = /^(?:wait|hang on|hold on|hold up|one sec|a sec|hold that(?: thought)?)$/;
 export const CLEAR_CANCEL = /\b(?:cancel|scrap|never ?mind|nvm|forget (?:it|that|about it)|don'?t bother|leave it|changed my mind)\b/;
 /** "make it £40", "change it to 40", "£40 instead": the amount just read back, changed. */
@@ -174,9 +192,19 @@ export function pastYesFillers(text: string): string { return past(YES_FILLER, t
  * (thanks, mate, lol, x, please…), never by a word of agreement or certainty: "yes not at all sure" is no clear yes.
  */
 const HARMLESS_HEAD = new RegExp(String.raw`^(?:` + HARMLESS.source.slice(3, -1) + String.raw`)[\s,]*`);
-const SOFT = /^(?:thanks a lot|thank you so much|thank you very much|thanks so much|thank you|thanks|thank u|thx|ty|ta|cheers|please|pls|plz|mate|bro|pal|hun|babe|love|dude|man|lol|lmao|haha+|ha+|hehe+|x+|then|honestly|tbh|really|so much|very much|at all|go ahead|go on(?: then)?|go for it|do it|please do|yes|yeah|yep|yup|(?:save|start|send|split|add|use|keep|move|count|log|plan on|book|confirm) (?:it|that|this|them)(?: all| please| now)?)\b[\s,]*/;
+const SOFT = /^(?:thanks a lot|thank you so much|thank you very much|thanks so much|thank you|thanks|thank u|thx|ty|ta|cheers|please|pls|plz|mate|bro|pal|hun|babe|love|dude|man|lol|lmao|haha+|ha+|hehe+|x+|then|honestly|tbh|really|so much|very much|at all|go ahead|go on(?: then)?|go for it|do it|please do|yes|yeah|yep|yup|(?:save|start|send|split|add|use|move|count|log|plan on|book|confirm) (?:it|that|this|them)(?: all| please| now)?)\b[\s,]*/;
 /** Corrections of the item: a rest introduced by one of these (or holding "instead") is never a message of its own. */
 const CORRECTS = /^(?:but|it was|it'?s|its|it is|that was|that'?s|thats|make it|make that|actually|instead|not|only|just|should be|it should be|should have been|i meant|meant|no)\b|\binstead\b/;
+/**
+ * Merge M7 (T1, MR4a finding 1): a correction or approximation word ANYWHERE in what follows a yes or no: the rest may be the item said
+ * again in other words ("yes, more like £40 on food", "yes, it was for food £40", "yes, i do £40 for food"), never a message of its own.
+ */
+export const CORRECTION_ANY = /\b(?:it was|it is|it'?s|its|that was|that'?s|thats|more like|rather|closer to|nearer|about|roughly|around|approx(?:imately)?|ish|make it|make that|should be|should have been|meant|actually|instead|not|only|just|really|i do|i did)\b|-ish\b|~/;
+/**
+ * Merge M7 (T1): after a comma or full stop only an explicit spend verb starts a spend of its own ("yes, spent 5 on coffee", "yes. paid £3 for
+ * the bus"). A bare amount there ("yes, £40 on food", "yes. £40 on food") may be the item's new amount: never joined.
+ */
+export const SPEND_VERB_START = /^(?:i\s+)?(?:also\s+)?(?:spent|paid|bought|got|had|logged)\b/;
 /** Filler words that, read off before a rest, make the rest a correction of the item ("yes actually, £40", "yes but, £40 dinner"). */
 const CORRECTING_FILLER = /^(?:actually|just|but|only)$/;
 function consumeYes(text: string): { rest: string; joined: boolean; correcting: boolean } {
@@ -254,7 +282,8 @@ export function readReply(raw: string): ReplyRead {
     if (!rest) return asked || dots ? { lead, kind: 'doubt', after: '' } : { lead, kind: 'plain' };
     if (NO_TURNED.test(rest) || /\b(?:problem|probs|worries|bother)\b/.test(rest)) return { lead, kind: 'doubt', after: '' };
     if (CLEAR_CANCEL.test(rest) && rest.split(' ').length <= 3) return { lead, kind: 'cancel', after: '' };
-    const joined = (sep !== null && past(NO_FILLER, clean(sep), false) === '') || /^(?:and|also|plus)\b/.test(rest);
+    // (Merge M7, T1: as after a yes, a comma or full stop joins only a spend verb.)
+    const joined = (sep !== null && past(NO_FILLER, clean(sep), false) === '' && SPEND_VERB_START.test(rest)) || /^(?:and|also|plus)\b/.test(rest);
     return { lead, kind: 'rest', rest: rest.replace(/^(?:and|also|plus)\s+/, ''), joined, ...(amountIn(rest) ? { amount: true } : {}) };
   }
   if (hidden) return { lead, kind: 'doubt', after: '' };
@@ -288,7 +317,10 @@ export function readReply(raw: string): ReplyRead {
   // (Merge M6, findings 5, 6: a rest that corrects the item, "yes but it was £40 on dinner", "yes actually £40 dinner", "yes not at all
   // sure", "yes make it £40", is doubt: nothing applied, nothing logged; when it held an amount the line says the amount was not changed.)
   if (read.correcting || CORRECTS.test(rest)) return { lead, kind: 'doubt', after: '', ...(amountIn(rest) ? { amount: true } : {}) };
-  const joined = read.joined || (sep !== null && consumeYes(clean(sep)).rest === '');
+  // (Merge M7, T1: a correction or approximation word anywhere after the yes: no message of its own, so no clear yes.)
+  if (CORRECTION_ANY.test(t)) return { lead, kind: 'doubt', after: '', ...(amountIn(rest) ? { amount: true } : {}) };
+  // (Merge M7, T1: joined by a word, or by a comma / full stop FOLLOWED BY a spend verb. "yes £40 for the food", "yes, £40 on food": not.)
+  const joined = read.joined || (sep !== null && consumeYes(clean(sep)).rest === '' && SPEND_VERB_START.test(rest));
   return { lead, kind: 'rest', rest, joined, ...(amountIn(rest) ? { amount: true } : {}) };
 }
 

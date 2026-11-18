@@ -42,7 +42,7 @@ import { addressName, alwaysStyle, applyStyleChange, changeFromIntent, detailOf,
 import { aboutNotesOrRecap, NOTE_SHOWN_PREFIX } from './threadTalk';
 import * as styleCopy from '../copy/style';
 import { replyBubbles } from '../copy/format';
-import { normaliseKey, slugKey } from '../engine/normalise';
+import { isFamilyKey, normaliseKey, slugKey } from '../engine/normalise';
 import { forgetEverythingNow, memoryTurn, touchesMemory } from './memoryTurn';
 import { asksWhatIRemember, noteRequest } from './memory';
 import { findLimitSign, findOfferFor, findTurn, withFindOffer, findOn, readFindSentence } from './findTurn';
@@ -109,7 +109,7 @@ import { privateQuestion } from '../copy/security';
 import { asParagraphs, billsMonthReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { accountsAsk, accountsReply } from './balanceTurn';
-import { AMOUNT_CHANGE, CLEAR_CANCEL, HARMLESS, pastYesFillers, plainNo, plainYes, readReply, strictYesRaw, type RestRead } from './replyRead';
+import { AMOUNT_CHANGE, CLEAR_CANCEL, CORRECTION_ANY, HARMLESS, pastYesFillers, plainNo, plainYes, readReply, strictYesRaw, type RestRead } from './replyRead';
 import { correctionShape, correctsLast, followUpShape, goalsNamedIn, kindsOf, plainForCode, questionShape, rulesOwnQuestion } from './askRead';
 import { accountCompareReply, asksSomething as asksQuestion, cantLine, codeAnswer, gotLead, namesOther, namesShop, type CodeReply } from './askAnswers';
 import * as askCopy from '../copy/ask';
@@ -2659,9 +2659,29 @@ function clearRest(c: Ctx, snap: Snapshot): (r: RestRead) => boolean {
     if (!rest || correctionShape(rest) || parseCorrection(rest, snap.today)) return false;
     if (codeQuestion(c, rest, snap)) return true;
     if (!r.joined) return false;
+    // (Merge M7, T1: a correction or approximation word anywhere in it, "about", "more like", "it was", "i do"…: it may be the item said
+    // again, never a spend of its own.)
+    if (CORRECTION_ANY.test(normaliseText(rest))) return false;
     const spend = sureSpendRest(rest, snap);
-    return !!spend && !aboutOpenItem(c, rest, spend.amount);
+    return !!spend && !personLabel(c.state, rest, spend) && !aboutOpenItem(c, rest, spend.amount);
   };
+}
+/**
+ * Merge M7 (MR4a finding 10): a person's name alone is no spend label after a yes ("yes, and jay £5", "yes, and £5 for jay": a send or an
+ * owe, perhaps; never "£5 on jay"). A one-word label the rules cannot place (category Other) is a person when it is a family word, a
+ * name Stash already knows (a split's or an owe's person, a payee, the person's own name), or when the text does not say "on <label>".
+ */
+function personLabel(state: UserState, rest: string, spend: Extract<Intent, { type: 'log_spend' }>): boolean {
+  const label = (spend.label ?? '').trim().toLowerCase();
+  if (!label || label.includes(' ') || (spend.category && spend.category !== 'Other')) return false;
+  if (isFamilyKey(label.toUpperCase())) return true;
+  const known = new Set<string>();
+  for (const x of state.splits ?? []) for (const p of x.people ?? []) known.add(p.name.toLowerCase());
+  for (const o of state.owes ?? []) known.add(String(o.name ?? '').toLowerCase());
+  const own = state.profile.name?.trim().split(/\s+/)[0]?.toLowerCase();
+  if (own) known.add(own);
+  if (known.has(label)) return true;
+  return !new RegExp(`\\bon (?:an? |the |some |my )?${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(normaliseText(rest));
 }
 /**
  * One spend made today, with a label, as the rules alone read it (sureSpendPart's checks; a bare figure, "spent 5 on coffee", counts as

@@ -13,12 +13,14 @@ const cash = (s: UserState) => s.txns.filter((t) => t.type === 'cash_manual').ma
 // ---------------------------------------------------------------------------------------------------------------------------------------
 describe('the one reader (replyRead.ts readReply)', () => {
   const plainYes = ['yes 👍🏽', 'yes 👍🏿', 'yes 👍🏻', '👍', '👍🏽', '👌', '✅', '👍👍', 'yes ✔️', 'yes ❤︎', 'yes :)', 'yes :-)', 'yes :D', 'yes ;)', 'yes x', 'yes xx',
-    '100%', 'fine by me', 'lovely', 'great thanks', 'okey dokey', 'absolutely', 'of course', 'fine', 'kk', 'yes not at all', "yes don't worry, go ahead",
+    '100%', 'fine by me', 'lovely', 'great thanks', 'okey dokey', 'absolutely', 'of course', 'fine', 'kk',
     'yes, no worries, go ahead', 'yes of course not a problem at all'];
   const plainNo = ['no need', 'nah no need', 'not this time', 'no not yet', "don't", 'n', 'nope 👎'];
   // (Finding 6: a harmless phrase holding a negation counts only as a whole unit followed by soft filler; text emoticons are judged.)
   // (Finding 7: "yes don't worry about it", "no not a problem" are no clear reply.)
-  const notClear = ['yes not at all sure', 'yes :/', 'yes :(', 'yes :s', 'yes :|', 'yes -_-', 'yes ¯\\_(ツ)_/¯', "yes don't worry about it", 'no not a problem',
+  // (Merge M7, T2 / T3, expectations changed: "yes not at all" ("not at all" is a plain no now) and "yes don't worry, go ahead" (filler never
+  // holds don't) moved from the plain yeses to here.)
+  const notClear = ['yes not at all', "yes don't worry, go ahead", 'yes not at all sure', 'yes :/', 'yes :(', 'yes :s', 'yes :|', 'yes -_-', 'yes ¯\\_(ツ)_/¯', "yes don't worry about it", 'no not a problem',
     'no worries', 'yes​', 'yes​no', 'yes no rush, ask me next month', 'yes £40 dinner', 'yes but it was £40 on dinner', 'yes can you wait',
     'yes 🤔', 'yes..', 'yes?', 'yes but £40 on games'];
   it('plain yeses', () => { for (const t of plainYes) expect(readReply(t), t).toEqual({ lead: 'confirm', kind: 'plain' }); });
@@ -26,7 +28,9 @@ describe('the one reader (replyRead.ts readReply)', () => {
   it('never a plain reply', () => { for (const t of notClear) expect(readReply(t), t).not.toMatchObject({ kind: 'plain' }); });
   it('(c) shape: a rest is "joined" only after and / also / plus / & / + or a comma or full stop', () => {
     expect(readReply('yes and £5 on coffee')).toMatchObject({ kind: 'rest', rest: '£5 on coffee', joined: true });
-    expect(readReply('yes, £5 coffee')).toMatchObject({ kind: 'rest', joined: true });
+    // (Merge M7, T1, expectation changed: after a comma only a spend verb joins; a bare amount may be the item's new amount.)
+    expect(readReply('yes, £5 coffee')).toMatchObject({ kind: 'rest', joined: false });
+    expect(readReply('yes, spent £5 on coffee')).toMatchObject({ kind: 'rest', joined: true });
     expect(readReply('yes & £5 coffee')).toMatchObject({ kind: 'rest', joined: true });
     expect(readReply('yes. spent £5 on coffee')).toMatchObject({ kind: 'rest', joined: true });
     expect(readReply('yes £40 dinner')).toMatchObject({ kind: 'rest', joined: false });
