@@ -563,7 +563,8 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // never read as cancelling a subscription. (An open flow already keeps it: billingText.ts BARE_CANCEL_RE.)
   // Hardening round 3 (rig T2 SPLIT-5/SPLIT-7): "cancel" / "never mind" while a set-up question waits (or its "How much a week…?") skips
   // THAT question; it never answers it ("ask me one by one") and never opens billing. Stash's own split question, newer, is closed first.
-  if (!c.splitAsk && SETUP_CANCEL.test(normaliseText(raw).replace(/[.!]+$/, ''))) {
+  // (Merge M4, MR2a finding 12: not while the forget-everything ask is waiting: it is newer, and the cancel is its own.)
+  if (!c.splitAsk && SETUP_CANCEL.test(normaliseText(raw).replace(/[.!]+$/, '')) && !(knowledgeOn() && forgetAllWaiting(state))) {
     const sq = setupQuestionOpen(state, c.now);
     if (sq) {
       state.questions = state.questions.map((x) => (x.id === sq.id ? skipQuestion(x, nowIso(c)) : x));
@@ -571,7 +572,7 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
       return sayIt('reply', interruptCopy.SETUP_LEFT);
     }
   }
-  if (!state.flow && /^(?:please )?(?:cancel|cancel it|cancel that|never ?mind|nevermind|forget it)$/.test(normaliseText(raw).replace(/[.!]+$/, ''))) {
+  if (!state.flow && !(knowledgeOn() && forgetAllWaiting(state)) && /^(?:please )?(?:cancel|cancel it|cancel that|never ?mind|nevermind|forget it)$/.test(normaliseText(raw).replace(/[.!]+$/, ''))) {
     if (c.splitAsk) { c.splitAsk = undefined; return sayIt('reply', interruptCopy.DROPPED); }
     const q = openQuestion(state, c.now);
     if (q && askedJustNow(state, c.now)) {
@@ -649,6 +650,13 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   if (mine === 'GBP' && raw) raw = moneyWords(raw);
   // Fix round 3 (item 10): a comment before the spend ("i know i shouldn't but £40 on games") or a figure that was never spent beside the
   // one that was ("would've been £40 but got a discount, paid £30"): only the part that reports the spend is read (spendFocus.ts).
+  // Merge M4 (MR2a finding 6): the same "yes but £40 on games" with a flow open under the yes / no set-up question (the question is the last
+  // thing asked): the spend alone is read, the yes answers nothing, and the question is asked again last. Never applied.
+  if (raw && state.flow && !isLinking(state) && /^(?:yes|yeah|yea|yep|yup|ya|ok|okay|no|nope|nah)\b[\s,.!]*but\b/i.test(raw.trim())) {
+    const heldQ = openQuestion(state, c.now);
+    const focused = heldQ && heldQ.status === 'asked' && YES_NO_KINDS.has(heldQ.kind) && setupIsLast(c, heldQ, raw) ? focusSpend(raw) : null;
+    if (heldQ && focused && sureSpend(parseRules(focused, { today: toLocalIsoDay(c.now, timeZoneFor(state.profile)) }))) { c.butAsk = heldQ.id; restOnly = focused; raw = focused; }
+  }
   if (raw && !state.flow && !isLinking(state)) {
     const focused = focusSpend(raw);
     // (Merge M3, MR1a finding 8: "yes but £40 on games" with a yes / no set-up question open: the spend is read on its own, and the yes,
@@ -713,7 +721,8 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   if (c.butAsk) {
     const q = state.questions.find((x) => x.id === c.butAsk);
     c.butAsk = undefined;
-    if (q && q.status === 'asked' && !state.flow && !c.sent.some((m) => m.kind === 'question' || asksSomething(m.text))) {
+    // (Merge M4, MR2a finding 6: also with a flow open under it: the set-up question was the last thing asked, so it is asked again last.)
+    if (q && q.status === 'asked' && !c.sent.some((m) => m.kind === 'question' || asksSomething(m.text))) {
       q.askedAt = nowIso(c);
       await sayLocked(c, 'question', 'question', copy.question(q, 0, 0));
     }
@@ -1432,6 +1441,15 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // open flow (setupAnswer.ts plainAnswer). A text is that flow's only when it plainly answers what it asked; anything else is handled as
   // itself and the flow waits (a goal is offered again in one line). A bare yes, no or number answers only Stash's most recent question.
   // Review fix 4 (L5, L6): "no yes" and "no £30" to an open read-back or question (mixedReplyTurn), before the open item is set aside.
+  // 1-menu. Merge M4 (MR2a finding 4): a yes or no is never an answer to "Did you mean one of these?", and it never falls through to an
+  //     older question under the menu: the menu is asked again once, then let go with its line. A way out lets the menu go in its line
+  //     (finding 12: never the older question too). A yes or no followed by a message of its own is read as before (that message).
+  if (!c.parked && !c.images && raw && (await menuReplyTurn(c, raw, snap))) return;
+  // 1-last. Merge M4 (MR2a findings 5, 12, ONE place): a bare yes, no or way out answers only the LAST question asked. A yes / no set-up
+  //     question that is not Stash's last message (a double-tap "yes, yes": the first yes answered the newer item) is asked again, and
+  //     nothing is applied to it. (An exact inline reply to it still answers it; the forget-everything ask and an open flow, newer, read
+  //     the text themselves.)
+  if (!c.parked && !c.images && raw && (await notLastAskedTurn(c, raw))) return;
   if (!c.parked && !c.images && (await mixedReplyTurn(c, raw, open, snap))) return;
   // Fix round 5 (H3): a sure spend said with a question or a top-up while a question is open: the spend alone, exactly as if sent alone
   // (its checks, its bank question, its reply; the open question kept or let go and asked again as for any spend), and one line asks for
@@ -1470,7 +1488,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
       if (ask?.kind === 'setup') {
         // Fix round 5 (H4, M3): a don't-know is never an option pick (asked again once with one line of help, then let go); a way out
         // ("later", "whatever", "doesn't matter") lets the question go first time, as every other flow does.
-        if (!newer && (await setupWayOut(c, ask.q, raw))) return;
+        // (Merge M4, MR2a finding 12: with the forget-everything ask newer, a way out is that ask's, never this question's.)
+        const forgetNewer = knowledgeOn() && !!forgetAllWaiting(state) && !setupIsLast(c, ask.q, raw);
+        if (!newer && !forgetNewer && (await setupWayOut(c, ask.q, raw))) return;
         const ft = state.flow?.type === 'free_text_answer' && state.flow.questionId === ask.q.id ? state.flow : undefined;
         // Round 3 (group 1): a set-up question takes a text only when it plainly answers it; anything else is handled as itself and
         // the question is offered again in one line. (Offered again only when the question would have taken the text before: its own
@@ -1690,7 +1710,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // question is asked again (a flow lets go on a clear cancel, "yes no cancel"). Before leadThenRest, which would apply the yes.
   if (!c.images && (await takeBackTurn(c, raw, pending, snap))) return;
   if (!c.images && !correctsLast(raw) && (await leadThenRest(c, raw, pending, snap))) return;
-  const split = !state.flow && pending && YES_NO_KINDS.has(pending.kind) && rr.intent.type !== 'confirm' && rr.intent.type !== 'decline'
+  const split = !state.flow && pending && YES_NO_KINDS.has(pending.kind) && rr.intent.type !== 'confirm' && rr.intent.type !== 'decline' && setupIsLast(c, pending, raw)
     ? splitLeadingReply(raw) : null;
   if (split) {
     const rest = parseRules(split.rest, { flow: state.flow, today: snap.today });
@@ -2646,6 +2666,60 @@ function yesWithOtherAmount(raw: string): boolean {
  * question it is no answer: asked again.
  */
 const REPLY_WORD = '(?:yes|yeah|yea|yep|yup|ya|no|nah|nope)';
+/** Merge M4 (A5): the set-up question is Stash's last message before this text (word for word), or this text replies to it inline. */
+function setupIsLast(c: Ctx, q: Question, raw: string): boolean {
+  const last = lastBeforeTurn(c);
+  const head = q.prompt.split('\n')[0];
+  if (!last || last.text.includes(head) || inlineAgainstOpen(c.state, `q:${q.id}`, raw) === 'answer') return true;
+  // (Asked with no message of its own, e.g. by the scheduler: still the last thing asked unless the person has texted since, which Stash
+  // answered, or Stash has asked something else since.)
+  const since = q.askedAt;
+  if (!since) return false;
+  const outbox = c.state.outbox.slice(0, c.state.outbox.length - c.sent.length);
+  const texted = c.state.inbox.slice(0, -1).some((m) => m.at > since);
+  const askedElse = outbox.some((m) => m.at > since && m.kind !== 'system' && !m.text.includes(head) && (m.kind === 'question' || asksQuestion(m.text)));
+  return !texted && !askedElse;
+}
+/** Merge M4 (A5, A12): a reply that can only answer the last question: a yes or no that is no message of its own, a bare answer, a way out. */
+function bareReplyOnly(raw: string): boolean {
+  const rd = readReply(raw);
+  return (rd.lead !== null && rd.kind !== 'rest') || bareAnswer(raw) || wayOutWord(raw) || dontKnow(raw);
+}
+async function menuReplyTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
+  const { state } = c;
+  const flow = state.flow;
+  if (flow?.type !== 'clarify' || flow.confirm) return false;
+  const t = normaliseText(raw).replace(/[.!]+$/, '').trim();
+  const rd = readReply(raw);
+  if (wayOutWord(raw) || (rd.lead !== null && rd.kind === 'cancel') || t === 'never mind') {
+    state.flow = undefined;
+    await say(c, 'reply', heldLetGoLine(flow));
+    return true;
+  }
+  if (rd.lead === null || (rd.kind === 'rest' && ownRest(c, snap)(rd.rest))) return false;
+  const again = (flow.attempts ?? 0) < 1 ? heldQuestionText(state, flow) : null;
+  if (again) {
+    state.flow = { ...flow, attempts: (flow.attempts ?? 0) + 1, at: nowIso(c) };
+    c.flowAsked = true;
+    await say(c, 'question', `${interruptCopy.NOT_CAUGHT}\n\n${again}`);
+    return true;
+  }
+  state.flow = undefined;
+  await say(c, 'reply', heldLetGoLine(flow));
+  return true;
+}
+async function notLastAskedTurn(c: Ctx, raw: string): Promise<boolean> {
+  const { state } = c;
+  if (state.flow && !(state.flow.type === 'free_text_answer')) return false;
+  if (knowledgeOn() && forgetAllWaiting(state)) return false;
+  const q = openQuestion(state, c.now);
+  if (!q || q.status !== 'asked' || !YES_NO_KINDS.has(q.kind) || q.kind === 'split_paid' || q.kind === 'basket') return false;
+  if (state.flow?.type === 'free_text_answer' && state.flow.questionId === q.id) return false;
+  if (!bareReplyOnly(raw) || setupIsLast(c, q, raw)) return false;
+  q.askedAt = nowIso(c);
+  await sayLocked(c, 'question', 'question', copy.question(q, 0, 0));
+  return true;
+}
 async function mixedReplyTurn(c: Ctx, raw: string, pending: Question | undefined, snap: Snapshot): Promise<boolean> {
   const { state } = c;
   const own = (k: Question['kind']) => k === 'basket' || k === 'split_paid';
@@ -2748,7 +2822,8 @@ async function takeBackTurn(c: Ctx, raw: string, pending: Question | undefined, 
   const askedText = flow ? lastAskOf(state, flow) : null;
   // (The bank-duplicate question is asked again on its own, without the spend's reply it came with.)
   const readBack = flow?.type === 'same_payment' && askedText ? askedText.match(/(?:^|[.!?]\s+)((?:Is that the|Is the) [^?]*\?)\s*$/)?.[1] ?? askedText : askedText;
-  if (back.after && (asksQuestion(back.after) || codeFits(c, back.after, snap) || readOnlyFits(c, back.after, snap))) {
+  // (Merge M4: "yes but £40 on games": the spend after the "but" is a message of its own: logged, never lost; the yes applies nothing.)
+  if (back.after && (asksQuestion(back.after) || codeFits(c, back.after, snap) || readOnlyFits(c, back.after, snap) || ownRest(c, snap)(back.after))) {
     state.flow = undefined; // (the question is read as its own message; the flow is put back after it)
     const was = c.holdNextQuestion;
     c.holdNextQuestion = true;
@@ -2790,8 +2865,11 @@ async function leadThenRest(c: Ctx, raw: string, pending: Question | undefined, 
   if (!lead) return false;
   const own = (k: Question['kind']) => k === 'basket' || k === 'split_paid';
   const flowYesNo = flowTakesYesNo(state.flow);
-  const qYesNo = !state.flow && !!pending && YES_NO_KINDS.has(pending.kind) && !own(pending.kind);
-  const qOther = !state.flow && !!pending && !YES_NO_KINDS.has(pending.kind) && !own(pending.kind) ? pending : undefined;
+  // (Merge M4, MR2a finding 5: a yes / no set-up question takes the yes or no only when it is the last thing asked; otherwise the rest is
+  // answered and the question asked again last, as a "What is it?" question is.)
+  const last = !!pending && setupIsLast(c, pending, raw);
+  const qYesNo = !state.flow && !!pending && YES_NO_KINDS.has(pending.kind) && !own(pending.kind) && last;
+  const qOther = !state.flow && !!pending && (!YES_NO_KINDS.has(pending.kind) || !last) && !own(pending.kind) ? pending : undefined;
   if (!flowYesNo && !qYesNo && !qOther) return false;
   const restRead = parseRules(lead.rest, { today: snap.today });
   const restChanges = restRead.confidence >= RULES_SURE && !['smalltalk', 'answer', 'confirm', 'decline', 'unknown'].includes(restRead.intent.type) && !READ_ONLY.has(restRead.intent.type);

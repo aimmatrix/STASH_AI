@@ -1034,6 +1034,9 @@ describe('"1", "2", "yes" and "no" only answer a question that is open and recen
 
   it('only the LATEST question can take the reply', async () => {
     const w = await world();
+    // (Merge M4: the two questions are asked AFTER sign-up, as in life; backdated before it, a question with texts answered since it
+    // was asked is not the last thing asked, MR2a finding 5. Set-up only; the expectation is unchanged.)
+    w.clock.advanceMinutes(15);
     const [first, second] = w.state.questions;
     first.status = 'asked';
     first.askedAt = new Date(w.clock.now().getTime() - 10 * 60_000).toISOString();
