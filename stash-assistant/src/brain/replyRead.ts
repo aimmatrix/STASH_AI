@@ -55,8 +55,8 @@ const HEAD = new RegExp(`^(${YES_LEAD}|${NO_LEAD})(?![\\p{L}\\p{N}'])`, 'u');
  * "of course", "kk", "y", "n", "don't". Leading a longer text ("right, I spent £5…", "fine, whatever") they are no reply at all.
  */
 // (Merge M7, T3: every yes word of rules.ts YES_WORDS and engine/answers.ts GENERIC_YES is read here, so the one reader decides them all.)
-const ALONE_YES = /^(?:yee|okey|confirm|confirmed|start it|let'?s do it|lets do it|let'?s go|lets go|i do|it is|send it|save it|totally|that'?s (?:fine|ok|okay)|thats (?:fine|ok|okay)|absolutely|definitely|defo|deffo|of course|ofc|course|certainly|alright|all right|alright then|fine|perfect|correct|right|that'?s right|thats right|that'?s correct|sounds good|sounds great|go for it|do it|please do|k|kk|y|cool|brilliant|nice one|spot on|bang on|grand|sweet|exactly|indeed|agreed|go on then)$/;
-const ALONE_NO = /^(?:n|don'?t|dont|do not|no no|nah nah|i'?m good|im good|negative|not quite)$/;
+const ALONE_YES = /^(?:use it|use that|use them|put it on|yee|okey|confirm|confirmed|start it|let'?s do it|lets do it|let'?s go|lets go|i do|it is|send it|save it|totally|that'?s (?:fine|ok|okay)|thats (?:fine|ok|okay)|absolutely|definitely|defo|deffo|of course|ofc|course|certainly|alright|all right|alright then|fine|perfect|correct|right|that'?s right|thats right|that'?s correct|sounds good|sounds great|go for it|do it|please do|k|kk|y|cool|brilliant|nice one|spot on|bang on|grand|sweet|exactly|indeed|agreed|go on then)$/;
+const ALONE_NO = /^(?:n|don'?t|dont|do not|no no|nah nah|i'?m good|im good|negative|not quite|that'?s wrong|thats wrong|wrong|not right)$/;
 
 // ---------------------------------------------------------------------------------------------------------------------------------------
 // The ALLOW-lists. Be generous: a miss here only means a plain yes is asked again once.

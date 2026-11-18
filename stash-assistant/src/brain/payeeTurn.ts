@@ -688,8 +688,9 @@ async function flowTurn(state: UserState, flow: PayeeFlow, raw: string, t: strin
   const unclearYes = rd.lead === 'confirm' && notClear;
   const unclearNo = rd.lead === 'decline' && notClear && !NO.test(t);
   const queried = (YES.test(t) || unclearYes || unclearNo) && (/\?/.test(raw) || unclearYes || unclearNo) && !OFFER_CANCEL.test(t);
-  const yes = (YES.test(t) || (rd.lead === 'confirm' && rd.kind === 'plain')) && !queried;
-  const no = (NO.test(t) || (rd.lead === 'decline' && rd.kind === 'plain')) && !queried;
+  // (Merge M7, T3: the one reader decides: its own words were put into replyRead.ts. "use it 🤔", "that's it.." save nothing.)
+  const yes = rd.lead === 'confirm' && rd.kind === 'plain' && !queried;
+  const no = rd.lead === 'decline' && rd.kind === 'plain' && !queried;
   const notNow = NOT_NOW.test(t);
   // FAIL-SAFE (money out, rework 1): a spend, an order, a date or a money amount is read here only when its digits make complete
   // details with a clear account name. Otherwise it is read as usual (exactly as before the task) and a spend in it is counted.
