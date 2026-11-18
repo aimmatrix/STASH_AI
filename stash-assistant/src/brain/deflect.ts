@@ -86,10 +86,11 @@ const KEY_ROWS = ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
 const VOWELLESS_WORD = /^(?:h+m+|m+|s+h+|b+r+|g+r+|p+f+t+|p+s+t+|t+s+k+(?:t+s+k+)?|z+|x+|n+t+h|c+w+m|w+t+f|o+m+g|l+m+a+o|b+r+b|t+t+y+l|f+f+s|s+m+h|i+d+k)$/;
 
 /**
- * Fix round 1 (review finding 7): one word that cannot be a word: the WHOLE word is a run along one keyboard row (either way: "asdfgh",
- * "qwertyuiop", "lkjh"), the same letter four times or more ("jjjjj"), no vowel at all and no known vowel-less sound ("xkcdq", but never
- * "hmmm"), or five consonants in a row. "property" and "liberty" hold "erty" but are not a row run; names and non-English words have a
- * vowel pattern. Words under four letters never count.
+ * Fix round 1 (review finding 7), tightened in fix round 2 (N7): one word that is keyboard mashing, and nothing else: the WHOLE word is
+ * a run along one keyboard row (either way: "asdfgh", "qwertyuiop", "lkjh"), one letter typed four times or more ("jjjjj"), or six
+ * letters or more with no vowel that is no known vowel-less shape ("xkcdqz", never "hmmmmm"). A vowel-less word of five letters or fewer
+ * is never mashing (thnx, thnks, nvmd, kthx, hmrc, cwtch, crwth, ttfn, mmhmm, hmph), and consonant clusters in a real word never count
+ * (strengths, twelfths, knightsbridge, Pszczyna). Anything not caught here goes on to the model when there is one.
  */
 function mashedWord(w: string): boolean {
   if (!/^[a-z]{4,}$/.test(w)) return false;
@@ -97,8 +98,7 @@ function mashedWord(w: string): boolean {
   const back = [...w].reverse().join('');
   if (KEY_ROWS.some((row) => row.includes(w) || row.includes(back))) return true;
   if (/^(.)\1{3,}$/.test(w)) return true;
-  if (!/[aeiouy]/.test(w)) return true;
-  return /[bcdfghjklmnpqrstvwxz]{5,}/.test(w);
+  return w.length >= 6 && !/[aeiouy]/.test(w);
 }
 
 /**

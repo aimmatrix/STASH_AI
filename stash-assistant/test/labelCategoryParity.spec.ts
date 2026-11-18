@@ -72,3 +72,21 @@ describe('labels name the thing; amount, day and category are the base\'s', () =
     if (base?.type === 'log_spend') expect(i.category).toBe(base.category); // (never moved from the base)
   });
 });
+
+/**
+ * Fix round 2 (N6): the LABEL of every corpus row that logs (219), not just the table above. test/fixtures/labelCorpus.labels.json holds
+ * what each should be called, read row by row (the thing bought, else the shop; never an interjection, a verb or a pronoun: "ugh",
+ * "splurged", "came out", "charged", "they"); null is no label ("that cost me £25").
+ */
+const LABELS: Record<string, string | null> = JSON.parse(readFileSync(new URL('./fixtures/labelCorpus.labels.json', import.meta.url), 'utf8'));
+describe('every corpus spend has its label', () => {
+  it('covers every corpus row that logs', () => {
+    expect(Object.keys(LABELS).length).toBe(BASE.filter((r) => r.type === 'log_spend').length);
+  });
+  it.each(Object.entries(LABELS))('"%s" -> %s', (text, label) => {
+    const i = parseRules(text, { today: '2026-11-10' as never }).intent as { type: string; label?: string };
+    expect(i.type).toBe('log_spend');
+    expect(i.label ?? null).toBe(label);
+    expect(label ?? '').not.toMatch(/^(?:ugh|omg|oops|splurged|charged|came out|they charged|cash spend)\b/);
+  });
+});

@@ -104,7 +104,7 @@ const SHOULD_LOG: LogRow[] = [
   ['£30 dinner out', 3000, 'dinner out'],
   ['spent £1,200 on a laptop', 120_000, 'laptop'],
   ['bought lunch for £7.50', 750, 'lunch'],
-  ['caught the 7.45 train, cost me £12', 1200, 'caught train'],
+  ['caught the 7.45 train, cost me £12', 1200, 'train'], // (fix round 2, N6: a verb is never part of the label)
   ['paid £8 for parking till 6.30', 800, 'parking till'],
   ['spent 12.50 on lunch, only £20 left', 1250, 'lunch'],
   ['spent 25.00 on dinner plus a £5 tip', 2500, 'dinner plus tip'],
@@ -162,7 +162,7 @@ const SHOULD_LOG: LogRow[] = [
   ['made a £20 donation to charity', 2000, 'donation'],
   ['landed at Heathrow, taxi £60', 6000, 'taxi'],
   ['returned to work, lunch £8', 800, 'lunch'],
-  ['came in on the train, £12', 1200, 'came train'],
+  ['came in on the train, £12', 1200, 'train'], // (fix round 2, N6)
   // ...cash taken out is not spent, but the spend beside it is (and a withdrawal fee is a spend)
   ['took out £50 and spent £30 on drinks', 3000, 'drinks'],
   ['got £20 cash out and bought lunch £8', 800, 'lunch'],
@@ -177,8 +177,8 @@ const SHOULD_LOG: LogRow[] = [
   ['got sent a ₦20,000 bill', 2000000, 'bill', 'NGN'],
   ['the shop sold me a charger for £15', 1500, 'charger'],
   ['they sold me a £30 ticket', 3000, 'ticket'],
-  ['topped up my oyster balance £20', 2000, 'topped oyster balance'],
-  ['topped up my phone balance ₦2,000', 200000, 'topped phone balance', 'NGN'],
+  ['topped up my oyster balance £20', 2000, 'oyster balance'], // (fix round 2, N6)
+  ['topped up my phone balance ₦2,000', 200000, 'phone balance', 'NGN'], // (fix round 2, N6)
   ['balance bike £40', 4000, 'balance bike'],
   ['only got £10 of petrol', 1000, 'petrol'],
   ["I've got £40 of shopping", 4000, 'shopping'],

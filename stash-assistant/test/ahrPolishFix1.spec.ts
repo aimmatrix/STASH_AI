@@ -413,7 +413,8 @@ describe('fix 7: one-bill answers, gibberish and first names', () => {
     const { gibberish } = await import('../src/brain/deflect');
     expect(gibberish(text)).toBe(false);
   });
-  it.each(['asdfgh', 'jjjjj', 'xkcdq', 'sdfghj', 'qwertyuiop', 'zxcvb', 'asdf ghjk'])('"%s" is gibberish', async (text) => {
+  // (Fix round 2, N7: a vowel-less word of five letters or fewer is never mashing, so the five-letter 'xkcdq' became six-letter 'xkcdqz'.)
+  it.each(['asdfgh', 'jjjjj', 'xkcdqz', 'sdfghj', 'qwertyuiop', 'zxcvb', 'asdf ghjk'])('"%s" is gibberish', async (text) => {
     const { gibberish } = await import('../src/brain/deflect');
     expect(gibberish(text)).toBe(true);
   });

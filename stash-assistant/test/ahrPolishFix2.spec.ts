@@ -233,3 +233,52 @@ describe('undo after a note or a style change says undo does not cover it', () =
     expect(cash(r.now)).toHaveLength(0);
   });
 });
+
+describe('N4: a payer is named back only as the subject of a pay word, in the sentence with their figure, never in a conditional', () => {
+  const setup = async () => {
+    const { refresh, payerNamesBack } = await import('../src/brain/context');
+    const { formatMoney } = await import('../src/money');
+    const p = await person({ goals: TWO });
+    const snap = refresh(p.s(), p.clock.now());
+    const payer = snap.analysis.incomes.find((s) => s.label === 'J Smith');
+    expect(payer).toBeTruthy();
+    const back = (t: string) => payerNamesBack(t, p.s(), snap);
+    return { back, money: formatMoney(payer!.typicalAmount) };
+  };
+  it('"Someone owes you £15. Someone pays you <figure> on Friday.": only the second sentence\'s someone', async () => {
+    const { back, money } = await setup();
+    expect(back(`Someone owes you £15. Someone pays you ${money} on Friday.`)).toBe(`Someone owes you £15. J Smith pays you ${money} on Friday.`);
+  });
+  it('"If someone sends you <figure> by mistake": left as it is', async () => {
+    const { back, money } = await setup();
+    const t = `If someone sends you ${money} by mistake, tell your bank.`;
+    expect(back(t)).toBe(t);
+    const u = `When someone pays you ${money}, I'll add it to your week.`;
+    expect(back(u)).toBe(u);
+  });
+  it('the figure in one sentence and "someone pays" in another: left as it is', async () => {
+    const { back, money } = await setup();
+    const t = `You had ${money} in last month. Someone pays you most weeks.`;
+    expect(back(t)).toBe(t);
+  });
+  it('someone who is not the one paying ("you owe someone <figure>"): left as it is', async () => {
+    const { back, money } = await setup();
+    const t = `You told me you owe someone ${money}, due Friday.`;
+    expect(back(t)).toBe(t);
+  });
+  it('"Someone pays you <figure> on Friday." alone: named, as before', async () => {
+    const { back, money } = await setup();
+    expect(back(`Someone pays you ${money} on Friday.`)).toBe(`J Smith pays you ${money} on Friday.`);
+  });
+});
+
+describe('N7: gibberish is keyboard mashing only', () => {
+  it.each(['thnx', 'thnks', 'nvmd', 'kthx', 'hmrc', 'cwtch', 'crwth', 'bhtt', 'strengths', 'twelfths', 'knightsbridge', 'Pszczyna', 'mmhmm', 'hmph', 'ttfn'])('"%s" is not gibberish', async (text) => {
+    const { gibberish } = await import('../src/brain/deflect');
+    expect(gibberish(text)).toBe(false);
+  });
+  it.each(['asdfgh', 'qwertyuiop', 'lkjhg', 'jjjjj', 'xkcdqz', 'bcdfghk'])('"%s" is gibberish', async (text) => {
+    const { gibberish } = await import('../src/brain/deflect');
+    expect(gibberish(text)).toBe(true);
+  });
+});

@@ -171,7 +171,7 @@ const LABEL_PREP = new Set(['on', 'at', 'for', 'in']);
  * charged or splurging, or a pronoun ("they charged me £12"). Kept out of LABEL_STOP: that set also counts the words around an amount
  * (how sure a spend with no spending word is) and gives the category, which must not move.
  */
-const NEVER_LABEL = /^(?:ugh|urgh|omg|oops|whoops|wow|argh|damn|ffs|oof|welp|yikes|honestly|ngl|tbh|splurged?|splurging|charged|charge)$/;
+const NEVER_LABEL = /^(?:ugh|urgh|omg|oops|whoops|wow|argh|damn|ffs|oof|welp|yikes|honestly|ngl|tbh|splurged?|splurging|charged|charge|caught|came|topped|worth)$/;
 /** Fix round 2 (N6): a pronoun at the front of the words left is the one who did it, never the thing ("they charged me £12"). */
 const LEAD_PRONOUN = /^(?:they|he|she|we|you)$/;
 /** Fix round 2: a word that starts a comment after the thing bought, after "and" ("on a coat and i love it", "on lunch and can't complain"). */
