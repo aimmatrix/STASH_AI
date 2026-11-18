@@ -3613,7 +3613,13 @@ function heldQuestionText(state: UserState, held: FlowState): string | undefined
   for (let i = state.outbox.length - 1; i >= 0; i -= 1) {
     const m = state.outbox[i];
     // (Fix round 4, H-2: the question alone, never an earlier "I didn't catch that." said over it, so a re-ask never stacks.)
-    if (m.asks?.key === key && !!held.at && m.asks.flowAt === held.at) return withoutNotCaught(m.text);
+    if (m.asks?.key === key && !!held.at && m.asks.flowAt === held.at) {
+      const text = withoutNotCaught(m.text);
+      // Fix round 5 (M1): "Is that the £12 Pret from your bank?" asked again is that question alone, never the "Logged £5 coffee. Got it,
+      // £12 on lunch." it rode on (after an undo or a correction since, that line is false, and it reads as logging again).
+      if (held.type === 'same_payment') return text.match(/(?:^|[.!?]\s+)((?:Is that the|Is the) [^?]*\?)\s*$/)?.[1] ?? text;
+      return text;
+    }
   }
   if (held.type === 'goal') return interruptCopy.goalStill(held.awaiting, held.draft.name ?? held.proposal?.name, !!held.proposal && copy.goalTakesWholeWeek(held.proposal));
   // Fix round 2 (N3): a question sent outside a turn (the weekly review's leftover offer) is not tagged: the last paragraph of the message
@@ -4376,6 +4382,8 @@ async function twoSpendsTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boole
   remember(c, txns.length === 1 ? { kind: 'spend', txn: { ...txns[0] }, ...(plain[0].label ? { shown: plain[0].label } : {}) } : { kind: 'spends', txns: txns.map((t) => ({ ...t })), shown });
   if (looks.length === 1) {
     const m = looks[0];
+    const rec = (state.undo ?? [])[(state.undo ?? []).length - 1];
+    if (rec) rec.withNext = true; // (the spend about to be logged with its bank question is the same change: fix round 5, M1)
     c.leadNote = copy.spendsLogged(shown);
     await logSpend(c, { amount: m.intent.amount, ...(m.label ? { label: m.label } : {}), ...(m.intent.category ? { category: m.intent.category } : {}) }, read[made.indexOf(m)].p);
     return true;
@@ -4590,7 +4598,9 @@ async function correct(c: Ctx, cor: Correction, snap: Snapshot): Promise<boolean
   if (cor.type !== 'wrong' && (state.flow?.type === 'goal' || state.flow?.type === 'free_text_answer')) return false;
   // A bare "it was £15" / "it was for food" with a question waiting is that question's answer. It must name the amount, say "not X",
   // "make that" or "should be" to be a correction then.
-  if (!fix.explicit && latestAsked(state, c.now, FREE_TEXT_ANSWER_MS)) return false;
+  // (Fix round 5, M1: "the coffee was £6" names a spend of the last thing logged today by its label: it is no answer to the question
+  // waiting, "Is that the £12 Pret from your bank?", and never a second coffee.)
+  if (!fix.explicit && latestAsked(state, c.now, FREE_TEXT_ANSWER_MS) && !namesLastSpend(c, fix, snap)) return false;
   return fixItem(c, fix, snap);
 }
 
@@ -4963,6 +4973,12 @@ function withCategory(t: Txn, category: Category | undefined): Txn {
   return category ? { ...rest, category } : rest;
 }
 
+/** Fix round 5 (M1): "the coffee was £6" and exactly one spend of the last thing logged today has that label (whole words). */
+function namesLastSpend(c: Ctx, fix: TxnCorrection, snap: Snapshot): boolean {
+  if (fix.type !== 'amount' || !fix.label) return false;
+  const said = labelWords(fix.label);
+  return said.length > 0 && lastChangeToday(c, snap).filter((t) => said.every((w) => spendWords(c, t).some((tk) => sameWord(tk, w)))).length === 1;
+}
 /** Fix round 5 (H1): the words of a label as said ("the lunch", "my coffee"): lower case, letters only, no "the" / "a" / "my". */
 function labelWords(label: string): string[] {
   return label.toLowerCase().replace(/'/g, '').split(/[^a-z]+/).filter((w) => w && !/^(?:an?|the|my|some|of|on|for)$/.test(w));
@@ -4972,18 +4988,20 @@ function spendWords(c: Ctx, t: Txn): string[] {
   return `${itemLabel(c, t) ?? ''} ${t.description}`.toLowerCase().replace(/'/g, '').split(/[^a-z]+/).filter(Boolean);
 }
 /**
- * Fix round 5 (H1): the person's own spends in the LAST change (a spend, two or three logged together, a change to one, or a split's spend),
- * as they are now, when that change was made today (the person's day), is still in the undo window and is not undone. Else none.
+ * Fix round 5 (H1): the person's own spends in the LAST change (a spend, two or three logged together, a change to one, or a split's spend;
+ * every record the last turn left), as they are now, when that change was made today (the person's day), is still in the undo window and is not undone. Else none.
  */
 function lastChangeToday(c: Ctx, snap: Snapshot): Txn[] {
   const list = c.state.undo ?? [];
   const rec = list[list.length - 1];
   if (!rec || rec.undone || recordLimit(c, rec) !== 'ok') return [];
   if (toLocalIsoDay(new Date(rec.at), timeZoneFor(c.state.profile)) !== snap.today) return [];
-  const ch = rec.change;
-  const ids = ch.kind === 'spend' ? [ch.txn.id] : ch.kind === 'spends' ? ch.txns.map((t) => t.id) : ch.kind === 'txn_edit' ? [ch.after.id]
-    : ch.kind === 'split_new' && ch.txn ? [ch.txn.id] : [];
-  return ids.map((id) => c.state.txns.find((t) => t.id === id)).filter((t): t is Txn => !!t && t.amount < 0 && isOwnEntry(t));
+  // (One turn can leave two records: "£12 lunch and £5 coffee" with the bank's £12 Pret logs the coffee, then the lunch. Both are the last thing.)
+  const prev = list[list.length - 2];
+  const turn = prev?.withNext && prev.at === rec.at && !prev.undone ? [prev, rec] : [rec];
+  const ids = turn.flatMap(({ change: ch }) => (ch.kind === 'spend' ? [ch.txn.id] : ch.kind === 'spends' ? ch.txns.map((t) => t.id) : ch.kind === 'txn_edit' ? [ch.after.id]
+    : ch.kind === 'split_new' && ch.txn ? [ch.txn.id] : []));
+  return [...new Set(ids)].map((id) => c.state.txns.find((t) => t.id === id)).filter((t): t is Txn => !!t && t.amount < 0 && isOwnEntry(t));
 }
 
 /** `line` is said when it is not a correction in this place (`pass`: route it as usual instead); `ask`: it is said even for a bare sentence (it names the likely item). */

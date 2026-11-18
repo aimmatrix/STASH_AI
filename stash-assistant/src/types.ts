@@ -850,6 +850,8 @@ export interface UndoRecord {
   change: UndoChange;
   /** Set once it has been undone: "undo" never goes past it to an older change unless the person asks for "the one before". */
   undone?: true;
+  /** Fix round 5 (M1): logged in the same text as the next record ("£12 lunch and £5 coffee" with a bank £12 asked about): one change. */
+  withNext?: true;
 }
 
 export interface UserFlags {

@@ -204,3 +204,27 @@ describe('M6 + L1: "saved £X to <goal>" is one reading, alone or with a spend',
     expect(last(o)).not.toMatch(/can't find that goal/);
   });
 });
+
+describe('M1: the bank-duplicate question asked again is that question alone', () => {
+  const DUP: Step[] = [{ bank: [1200, 'Pret A Manger'] }, 'spent £12 on lunch and £5 on coffee'];
+  const Q = 'Is that the £12 Pret A Manger from your bank?';
+  it.each([
+    ['a nudge', [{ nudge: 'Heads up: your Holiday pot is at £50.' }]],
+    ['the reminder tick', [{ min: 1 }, { reminder: true }]],
+    ['"undo the coffee"', ['undo the coffee']],
+    ['"the coffee was £6"', ['the coffee was £6']],
+  ] as [string, Step[]][])('after %s, a "yes" gets only the question, never "Logged £5 coffee. Got it, £12 on lunch."', async (_n, between) => {
+    const o = await run([...DUP, ...between, 'yes']);
+    expect(last(o)).toBe(Q);
+    expect(last(o)).not.toMatch(/Logged|Got it/);
+  });
+  it('"the coffee was £6" with the question waiting changes the coffee (both spends are the last thing), never logs a second coffee', async () => {
+    const o = await run([...DUP, 'the coffee was £6']);
+    expect(cashOf(o.s)).toEqual(['600:COFFEE', '1200:LUNCH']);
+  });
+  it('one spend: the question asked again after an unclear text is the question alone', async () => {
+    const o = await run([{ bank: [1200, 'Pret A Manger'] }, L, 'banana phone']);
+    expect(last(o)).toMatch(/Is that the £12 Pret A Manger from your bank\?$/);
+    expect(last(o)).not.toMatch(/Got it, £12/);
+  });
+});
