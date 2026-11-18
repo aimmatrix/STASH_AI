@@ -171,6 +171,8 @@ interface Ctx {
   parked?: boolean;
   /** Merge M3 (MR1a finding 8): "yes but £40 on games" to a yes / no set-up question: the question to ask again last (its id). */
   butAsk?: string;
+  /** Merge M3 (MR1b F7): two spends read with the open item set aside (spendsWithOpenItem). */
+  allowTwo?: boolean;
   /** Hardening round 4 (item 1): the text does not plainly answer the open yes-or-no flow (setupAnswer.ts): never its yes, no or pick. */
   notAnswer?: boolean;
   /** Hardening round 4 (item 1): this turn's last asking message, and the open flow's key as it was said; saved as state.lastAsk. */
@@ -643,7 +645,10 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
     // which was no plain yes, answers nothing: the question is asked again, last, after the spend's reply.)
     const heldQ = focused && /^(?:yes|yeah|yea|yep|yup|ya|ok|okay|no|nope|nah)\b[\s,.!]*but\b/i.test(raw.trim()) ? openQuestion(state, c.now) : undefined;
     if (heldQ && heldQ.status === 'asked' && YES_NO_KINDS.has(heldQ.kind)) c.butAsk = heldQ.id;
-    raw = focused ?? raw;
+    // (Merge M3, MR1b F6: with a question open, a would-be figure beside the spent one is focused by route's spendsWithOpenItem, which
+    // keeps the question for last; focused here, the bare "£18" left would read as that question's answer.)
+    const later = !!focused && figures(raw) >= 2 && figures(focused) === 1 && !!openQuestion(state, c.now);
+    if (!later) raw = focused ?? raw;
   }
   // Fix round 3 (item 10): "☕️ £3.20": an emoji alone beside the amount names the thing bought.
   if (raw) raw = emojiThing(raw);
@@ -1399,6 +1404,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // (its checks, its bank question, its reply; the open question kept or let go and asked again as for any spend), and one line asks for
   // the rest on its own. The open question is never answered by this text, and the rest is never acted on.
   if (!c.parked && !c.images && (state.flow || open || waiting) && (await spendWithOpenQuestion(c, raw, snap, openAskOf(state, waiting ?? open)))) return;
+  // Merge M3 (MR1b F6, F7): two sure spends ("ok £12 lunch and £3 bus") or a spend said beside a figure never spent ("it should have been
+  // £15 but they charged £18") while something is open: read exactly as with nothing open (both logged, labelled; the charged £18 alone
+  // asked about), and the open item asked again last. Never a summed amount, never a lost spend, and the "ok" answers nothing.
+  if (!c.parked && !c.images && (state.flow || open || waiting) && (await spendsWithOpenItem(c, raw, snap, openAskOf(state, waiting ?? open)))) return;
   if (!c.parked && !c.images) {
     const open1 = openAskOf(state, waiting ?? open);
     // ("yes, and I also spent 5 on coffee": a reply first, then the rest, is the existing step 2 below, never parked.)
@@ -1683,7 +1692,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
   //     Run 7 final review, finding 1: count, then ask. A spend naming the visit's shop is logged first (only a sure log_spend reading;
   //     an unsure one is routed as usual and the "did you mean" menu logs it); only the visit's own amount is asked about unlogged.
   // 2-two. Fix round 3 (item 10): two spends in one text, each sure by the rules alone: both logged in one reply, one undo for both.
-  if (!state.flow && !open && !waiting && !c.parked && !c.images && (await twoSpendsTurn(c, raw, snap))) return;
+  if (!state.flow && !open && !waiting && (!c.parked || c.allowTwo) && !c.images && (await twoSpendsTurn(c, raw, snap))) return;
   // 2-plus. Fix round 4 (item 10): a sure spend and a question, or a sure spend and a goal top-up, in one text: the spend is logged with
   // its usual reply, then the rest is answered as its own message (a top-up with its own usual confirmation). Never summed, never lost.
   if (!state.flow && !open && !waiting && !c.parked && !c.images && (await spendPlusTurn(c, raw, snap))) return;
@@ -5057,6 +5066,24 @@ function topUpQuestion(p: string, snap: Snapshot, state: UserState): boolean {
  * sure spend part is routed as the whole message would be if it were only that (route), and its reply ends with one line asking for the
  * rest on its own. Nothing else is read from the text. False when the text is not a sure spend plus a question or a top-up.
  */
+async function spendsWithOpenItem(c: Ctx, raw: string, snap: Snapshot, open1: ReturnType<typeof openAskOf>): Promise<boolean> {
+  if (!open1 || figures(raw) < 2) return false;
+  const body = raw.replace(/^\s*(?:ok|okay|yes|yeah|yep|sure|no|nah|nope)\b[\s,.!-]*/i, '').trim();
+  let text: string | null = null;
+  const parts = spendParts(body);
+  if (parts && parts.every((p) => {
+    const r = parseRules(p, { today: snap.today });
+    return r.intent.type === 'log_spend' && r.confidence >= RULES_SURE && !r.alternatives?.length && !r.notSpend && !r.unsure
+      && (r.intent.day === undefined || r.intent.day === snap.today) && spendVerdict(p) === null && !!(spendLabel(r.intent.label, p) ?? partThing(p));
+  })) text = body;
+  if (!text) { const f = focusSpend(body); if (f && figures(f) === 1 && figures(body) >= 2) text = f; }
+  if (!text) return false;
+  const was = c.allowTwo;
+  c.allowTwo = true;
+  try { await routeParked(c, text, open1.item, open1.ask?.kind === 'setup' ? { q: open1.ask.q, reask: true } : undefined); } finally { c.allowTwo = was; }
+  return true;
+}
+
 async function spendWithOpenQuestion(c: Ctx, raw: string, snap: Snapshot, open1: ReturnType<typeof openAskOf>): Promise<boolean> {
   if (figures(raw) < 1 || figures(raw) > 2) return false;
   for (const { left, right } of cutsOf(raw)) {

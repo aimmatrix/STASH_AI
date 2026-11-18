@@ -239,3 +239,37 @@ describe('MR1b F2: the leftover offer and its move are capped at the goal\'s roo
       expect(out[0]).toMatch(line);
     });
 });
+
+describe('MR1b F6, F7: spends said while something is open', () => {
+  type W = Awaited<ReturnType<typeof person>>;
+  const CTX: [string, () => Promise<W>, RegExp][] = [
+    ['goal read-back', async () => { const w = await person(); await w.asks('save £300 for a bike by march'); return w; }, /Still want the Bike goal\?/],
+    ['split read-back', async () => { const w = await person(); await w.asks('split £48 dinner with jay'); return w; }, /Shall I save it\?$/],
+    ['undo question', async () => {
+      const w = await person(); await w.asks('spent £12 on lunch'); w.clock.set(new Date(w.clock.now().getTime() + 40 * 60_000).toISOString());
+      await w.asks('what can i spend today'); await w.asks('undo'); return w;
+    }, /^Undo the £12 on lunch\?/],
+    ['set-up question', async () => (await setUpQuestion('sam', 'amount_changed')).w, /Netflix went from £10\.99 to £12\.99/],
+  ];
+  for (const [name, make, again] of CTX) {
+    it.each(['ok £12 lunch and £3 bus', 'yes £12 lunch and £3 bus', '£12 lunch and £3 bus'])(`${name}, "%s": both logged once, labelled; the open item asked again last`, async (text) => {
+      const w = await make();
+      const before = manual(w.s()).length;
+      const out = await w.asks(text);
+      const added = w.s().txns.filter((t) => t.type === 'cash_manual').slice(before).map((t) => `${t.description} ${t.amount}`);
+      expect(added).toEqual(['LUNCH -1200', 'BUS -300']);
+      expect(out[0]).toMatch(/^Logged £12 lunch and £3 bus\./);
+      expect(out.at(-1)).toMatch(again);
+      expect(w.s().goals.some((g) => g.name === 'Bike')).toBe(false);
+      expect((w.s().splits ?? []).length).toBe(0);
+    });
+    it(`${name}, "it should have been £15 but they charged £18": only the charged £18 is offered; never £33 or £15; nothing logged`, async () => {
+      const w = await make();
+      const before = manual(w.s()).length;
+      const out = (await w.asks('it should have been £15 but they charged £18')).join('\n');
+      expect(out).toMatch(/1 Log £18 you spent/);
+      expect(out).not.toMatch(/£33|Log £15/);
+      expect(manual(w.s()).length).toBe(before);
+    });
+  }
+});
