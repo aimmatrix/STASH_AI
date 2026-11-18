@@ -7,65 +7,10 @@
 // The fixture is the reviewer's (their scratch tests): refunds of an earlier and an in-week purchase, an unmatched credit, own-account and
 // card transfers, two banks, Tesco Bank, Uber Eats / Trip, Amazon / Prime, Boots / Boots Opticians. "Today" is Tue 10 Nov 2026.
 import { describe, expect, it } from 'vitest';
-import { chat, DEMO_SWITCHES } from './support/chat';
-import { seedTwoBanksAndGoals } from '../src/fixtures/twoBanks';
-import { refresh } from '../src/brain/context';
+import { DEMO_SWITCHES } from './support/chat';
+import { counts, person, reviewed, setUpQuestion, t } from './support/reviewX4';
 import { cantLine } from '../src/brain/askAnswers';
 import { FakeLlm } from '../src/brain/llm';
-import type { IsoDay, Txn, UserState } from '../src/types';
-
-const SWITCHES = [...DEMO_SWITCHES, 'CATEGORY_PLAN_ENABLED'];
-
-export async function person(o: { env?: Record<string, string>; private?: boolean; switches?: string[]; persona?: string; keepQuestions?: boolean; llm?: FakeLlm | null; seed?: boolean } = {}) {
-  const w = await chat({ switches: o.switches ?? SWITCHES, llm: o.llm ?? null, ...(o.env || o.private ? { env: { ...(o.private ? { PASSKEY_ENABLED: '1' } : {}), ...(o.env ?? {}) } } : {}),
-    ...(o.persona ? { persona: o.persona } : {}), ...(o.keepQuestions ? { keepQuestions: true } : {}) });
-  w.deps.baseUrl = 'https://stash.test';
-  const st = w.s();
-  if (o.seed !== false) seedTwoBanksAndGoals(st, w.clock.now());
-  if (o.private) st.lock = { ...(st.lock ?? {}), privateSince: w.clock.now().toISOString() };
-  refresh(st, w.clock.now());
-  w.store.put(st);
-  const step = () => w.clock.set(new Date(w.clock.now().getTime() + 60_000).toISOString());
-  const ask = async (text: string) => { step(); return (await w.say(text)).join('\n//\n'); };
-  const asks = async (text: string) => { step(); return w.say(text); };
-  const snap = () => refresh(w.s(), w.clock.now());
-  const edit = (f: (st: UserState) => void) => { const s = w.s(); f(s); refresh(s, w.clock.now()); w.store.put(s); };
-  return { ...w, ask, asks, snap, edit };
-}
-
-const t = (id: string, date: IsoDay, amount: number, description: string, more: Partial<Txn> = {}): Txn => ({ id, date, amount, description, type: 'card', account: 'acc_chase_cur', ...more });
-
-/** The reviewer's fixture: `mon` is the week's first counted day, `tue` today. */
-export function fixture(st: UserState, mon: IsoDay, tue: IsoDay): void {
-  st.txns.push(
-    t('r_zara', '2026-10-20', -4500, 'ZARA UK', { category: 'Shopping' }),
-    t('r_zara_r', mon, 4500, 'ZARA REFUND', { type: 'refund', category: 'Shopping' }),
-    t('r_hm', mon, -6000, 'H&M', { category: 'Shopping' }),
-    t('r_hm_r', tue, 2000, 'H&M REFUND', { type: 'refund', category: 'Shopping' }),
-    t('r_unm', mon, 1500, 'WHSMITH REFUND', { type: 'refund', category: 'Shopping' }),
-    t('r_so', mon, -10000, 'TO SAVER', { type: 'transfer_own' }),
-    t('r_si', mon, 10000, 'FROM CURRENT', { type: 'transfer_own', account: 'acc_chase_sav' }),
-    t('r_cc_o', tue, -5000, 'PLAID CREDIT CARD PAYMENT', { type: 'transfer_own', account: 'acc_plaid_chk' }),
-    t('r_cc_i', tue, 5000, 'PAYMENT RECEIVED THANK YOU', { type: 'transfer_own', account: 'acc_plaid_cc', onCard: true }),
-    t('r_tesco', mon, -3249, 'TESCO STORES 3317', { category: 'Food' }),
-    t('r_tbank', mon, -15000, 'TESCO BANK LOAN', { category: 'Bills' }),
-    t('r_ubereats', mon, -2350, 'UBER EATS', { category: 'Food' }),
-    t('r_ubertrip', tue, -1275, 'UBER TRIP', { category: 'Transport' }),
-    t('r_amz', mon, -1999, 'AMAZON.CO.UK*2H7', { category: 'Shopping' }),
-    t('r_prime', mon, -899, 'AMAZON PRIME', { category: 'Subscriptions' }),
-    t('r_boots', tue, -650, 'BOOTS', { category: 'Health' }),
-    t('r_bootsopt', tue, -12000, 'BOOTS OPTICIANS', { category: 'Health' }),
-    t('r_pret', tue, -890, 'PRET A MANGER', { category: 'Food', account: 'acc_plaid_chk' }),
-  );
-}
-
-/** A person with the reviewer's fixture in place of this week's seeded payments. */
-export async function reviewed(o: Parameters<typeof person>[0] = {}) {
-  const w = await person(o);
-  const s0 = w.snap();
-  w.edit((st) => { st.txns = st.txns.filter((x) => x.date < s0.plan.countFrom); fixture(st, s0.plan.countFrom, s0.today); });
-  return w;
-}
 
 const LINK_LINE = /^That's private\. See it here: https:\/\/stash\.test\/verify\/[A-Za-z0-9_-]+$/;
 
@@ -145,19 +90,6 @@ const TAKE_BACKS = ['yes no wait', 'yes actually dont', 'yes actually no', 'yes 
   'yes no hold on', 'yeah erm no', 'ok actually not now', 'yes actually make it £40', 'yes sorry no'];
 /** Clear cancels: a flow lets go (nothing saved); a set-up question stays open. */
 const CANCELS = ['yes no cancel', 'yes actually cancel that', 'yes never mind', 'yes scrap that', 'yes forget it'];
-
-/** A yes/no set-up question asked of a persona (the reviewer's f7 set-up), as the last message they got. */
-async function setUpQuestion(persona: string, kind: string) {
-  const w = await person({ persona, keepQuestions: true, seed: false });
-  const st = w.s();
-  for (const q of st.questions) if (q.status === 'asked') q.status = 'queued';
-  const q = st.questions.find((x) => x.kind === kind)!;
-  q.status = 'asked'; q.askedAt = w.clock.now().toISOString();
-  w.store.put(st);
-  await w.deps.send(w.userId, 'question', `${q.prompt}\n${q.options.map((o) => `${o.key} ${o.label}`).join('\n')}`);
-  return { w, q };
-}
-const counts = (st: UserState) => JSON.stringify({ t: st.txns.length, g: st.goals.length, s: (st.splits ?? []).length, r: (st.analysis?.rules ?? []).length, rules: (st.rules ?? []).length });
 
 describe('2 (H1). a yes taken back in the same text is never applied', () => {
   for (const text of TAKE_BACKS) {
@@ -243,6 +175,22 @@ describe('3 (H2). a shop\'s total is that shop only: no other business with its 
     expect(boots).toMatch(/^\*£6\.50 at Boots this week so far\.\*$/);
     expect(await w.ask('how much at boots opticians this week')).toMatch(/^\*£120 at Boots Opticians this week so far\.\*$/);
   });
+  it('a subscription under the shop\'s name (AMAZON PRIME) is left out of "amazon"; asked by name, it is its own', async () => {
+    const w = await reviewed();
+    expect(await w.ask('how much at amazon this week')).toMatch(/^\*£20 at Amazon this week so far\.\*$/);
+    expect(await w.ask('how much on amazon prime this week')).toMatch(/^\*£8\.99 at Amazon Prime this week so far\.\*$/);
+  });
+  it('card references are one merchant: "AMAZON.CO.UK*BMQ" and "AMAZON.CO.UK*UJB" are one line', async () => {
+    const w = await reviewed();
+    const s0 = w.snap();
+    w.edit((st) => st.txns.push(t('x_a1', s0.plan.countFrom, -1000, 'AMAZON.CO.UK*BMQ4T', { category: 'Shopping' })));
+    const out = await w.ask('how much at amazon this week');
+    expect(out).toMatch(/^\*£30 at Amazon this week so far\.\*$/);
+  });
+  it('"tesco bank" asked by name is Tesco Bank\'s own payments', async () => {
+    const w = await reviewed();
+    expect(await w.ask('how much at tesco bank this week')).toMatch(/^\*£150 at Tesco Bank this week so far\.\*$/);
+  });
   it('a word that names only a regular payment is that payment ("netflix")', async () => {
     const w = await person();
     expect(await w.ask('how much did netflix cost me this year')).toMatch(/at Netflix this year/);
@@ -259,7 +207,7 @@ describe('3 (H2). a shop\'s total is that shop only: no other business with its 
   });
   it('more than one merchant name in a total: the parts always listed, and they add up to it', async () => {
     const w = await reviewed();
-    for (const q of ['how much did i spend on uber this week', 'how much at amazon this week']) {
+    for (const q of ['how much did i spend on uber this week', 'how much at uber last month']) {
       const out = await w.ask(q);
       const total = Number(/^\*£([\d.]+) at/.exec(out)![1]);
       const parts = [...out.matchAll(/• .+ £([\d.]+)$/gm)].map((m) => Number(m[1]));

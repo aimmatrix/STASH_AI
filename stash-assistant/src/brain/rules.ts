@@ -479,7 +479,7 @@ function notSpendRes(kind: NotSpendKind, amount?: Pence): Res {
 
 const PAUSE_RE = /^(?:stop|pause|unsubscribe|mute|quit|opt out|stop it)(?:\s+(?:it|all|messages?|texts?|texting|texting me|messaging|messaging me|everything|please|now|for now|the messages|the texts))*$|^(?:stop|leave me alone|stop messaging me|stop texting me)$/;
 const RESUME_RE = /^(?:resume|start|unpause|restart|start again|start up again|unmute|turn me back on|carry on|unstop|start messages?|resume messages?|un pause)$/;
-const YES_RE = /^(?:yes|y|yeah|yea|yep|yup|ya|aye|sure|ok|okay|k|kk|yes please|do it|go ahead|go for it|confirm|confirmed|sounds good|that'?s right|thats right|correct|right|absolutely|definitely|of course|fine|alright|agreed|start it|yes start it|yes,? start it|yes start|let'?s do it|lets do it|please do|yes i do|yeah sure|sure thing|that works|works for me)$/;
+const YES_RE = /^(?:yes|y|yeah|yea|yep|yup|ya|aye|sure|ok|okay|k|kk|yes please|do it|go ahead|go for it|confirm|confirmed|sounds good|that'?s right|thats right|correct|right|absolutely|definitely|of course|fine|alright|agreed|start it|yes start it|yes,? start it|yes start|let'?s do it|lets do it|please do|yes i do|yeah sure|sure thing|that works|works for me|(?:yes|yeah|yep|ok|okay|sure),? (?:do it|go ahead|go for it|save it|start it|please do))$/;
 const NO_RE = /^(?:no|n|nope|nah|no thanks|no thank you|cancel|never mind|nevermind|dont|don't|not now|keep it|leave it|nope thanks|no way|not really|i'?m good)$/;
 const GREETING_RE = /^(?:hi|hello|hey|hiya|yo|hey there|hi there|hello there|good (?:morning|afternoon|evening)|morning|evening|afternoon|sup|howdy|heya|how are (?:you|u))(?: stash)?$/;
 /** "hi", "good morning", "hey stash": the whole text is a greeting (already normalised). */
@@ -1175,7 +1175,10 @@ export function splitLeadingReply(raw: string): { reply: 'confirm' | 'decline'; 
   const words = String(raw ?? '').trim().split(/\s+/);
   for (let k = Math.min(4, words.length - 2); k >= 1; k--) {
     const head = normaliseText(words.slice(0, k).join(' '));
-    const rest = words.slice(k).join(' ').replace(/^[\s,.;:!-]+/, '').replace(/^(?:and|also|plus|but|then|oh and)\s+/i, '');
+    // (Review fix 4 sweep: polite words after the yes / no, "yeah go on, …", "yes thanks and …", "no thanks, …", are part of the reply.)
+    const rest = words.slice(k).join(' ').replace(/^[\s,.;:!-]+/, '')
+      .replace(/^(?:(?:go on|go ahead|go for it|do it|save it|start it|thanks|thank you|cheers|ta|please|pls|ok|okay|sure|not now|not today)\b[\s,.;:!-]*)+/i, '')
+      .replace(/^(?:(?:and|also|plus|but|then|oh and)\s+)+/i, '');
     if (rest.split(/\s+/).filter(Boolean).length < 2) continue;
     const reply = YES_RE.test(head) ? 'confirm' : NO_RE.test(head) ? 'decline' : null;
     if (!reply) continue;

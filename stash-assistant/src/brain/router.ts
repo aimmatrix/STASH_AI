@@ -2077,6 +2077,13 @@ async function mixedReplyTurn(c: Ctx, raw: string, pending: Question | undefined
   const mixed = new RegExp(`^${REPLY_WORD}(?: ${REPLY_WORD})+$`).test(t) && words.some((w) => /^(?:no|nah|nope)$/.test(w)) && words.some((w) => !/^(?:no|nah|nope)$/.test(w))
     && /^(?:no|nah|nope)$/.test(words[0]); // ("yes no" is a yes taken back: takeBackTurn's)
   const noAmount = /^(?:no|nah|nope)[\s,.!-]+£?\d+(?:\.\d{1,2})?$/.test(t);
+  // (Review fix 4 sweep: "nah leave it", "no thanks", "nope not now": a plain no, said politely.)
+  const politeNo = /^(?:no|nah|nope)(?: (?:thanks|thank you|ta|cheers|leave it|not now|not today|not yet|i'?m good|im ok|i'?m ok|skip it|forget it|never ?mind|you'?re ok|its ok|it'?s ok))+$/.test(t);
+  if (politeNo && (flowYesNo || (qOpen && YES_NO_KINDS.has(qOpen.kind)))) {
+    if (flowYesNo) { await handleFlow(c, 'no', { intent: { type: 'decline' }, confidence: 1, source: 'rules' }, snap); return true; }
+    await answerOrStray(c, { type: 'decline' });
+    return true;
+  }
   if (!mixed && !noAmount) return false;
   const reask = async () => {
     if (flowYesNo && state.flow) {

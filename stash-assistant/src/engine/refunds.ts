@@ -28,9 +28,21 @@ function merchantKey(t: Txn): string {
  * (any word with a digit) or web endings ("AMAZON.CO.UK*2H7" -> "amazon"; "ZARA UK REFUND" -> "zara"; "TESCO STORES 3317" ->
  * "tesco stores"). Never the merchant library's grouping (normaliseKey gives H&M and ZARA one key, CLOTHES).
  */
+/**
+ * The description without a card reference after a "*": "AMAZON.CO.UK*BMQ4T" -> "AMAZON.CO.UK" (a web name, or a reference with a digit),
+ * but "UBER *EATS" stays: there the word after the "*" is the merchant's own (Uber Eats is not Uber Trip).
+ */
+export function withoutCardRef(d: string): string {
+  const i = d.indexOf('*');
+  if (i <= 0) return d;
+  const head = d.slice(0, i).trim();
+  const tail = d.slice(i + 1).trim();
+  return /\./.test(head) || /\d/.test(tail.split(/\s+/)[0] ?? '') ? head : d;
+}
 const NAME_TAILS = new Set(['co', 'uk', 'com', 'www', 'ltd', 'plc', 'gb', 'net', 'org']);
 export function merchantNameWords(t: Pick<Txn, 'description' | 'counterparty'>): string[] {
-  const name = merchantName({ description: t.description.replace(MONEY_BACK_WORDS, ' ').replace(/\s+/g, ' ').trim() || t.description, counterparty: t.counterparty });
+  // (What follows a "*" is the card reference, "AMAZON.CO.UK*BMQ4T": one merchant whatever the reference; sweep, review fix 4.)
+  const name = merchantName({ description: withoutCardRef(t.description).replace(MONEY_BACK_WORDS, ' ').replace(/\s+/g, ' ').trim() || t.description, counterparty: t.counterparty });
   return name.toLowerCase().split(/[^a-z0-9&]+/).filter((w) => w && !/\d/.test(w) && !NAME_TAILS.has(w));
 }
 export function merchantNameKey(t: Pick<Txn, 'description' | 'counterparty'>): string {

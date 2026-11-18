@@ -20,7 +20,7 @@
 // to its total, money back included (openChat.ts spendingBetween). Coverage is said per linked bank. With no bank there is no money in.
 import type { Category, Goal, IsoDay, Snapshot, Txn, UserState } from '../types';
 import { isPersonToPerson, merchantName, normaliseKey } from '../engine/normalise';
-import { merchantNameKey, merchantNameWords } from '../engine/refunds';
+import { merchantNameKey, merchantNameWords, withoutCardRef } from '../engine/refunds';
 import { obligationTxnIds } from '../engine/analyse';
 import { occurrencesBetween } from '../engine/week';
 import { addDays, formatDayMonth, formatDayShort } from '../clock';
@@ -148,7 +148,7 @@ export function periodRange(p: Period, snap: Snapshot): { from: IsoDay; to: IsoD
     const s = shiftMonths(ms, -p.monthsAgo);
     return { from: s, to: monthEnd(s), words: `in ${MONTH_NAMES[Number(s.slice(5, 7)) - 1]}${s.slice(0, 4) !== today.slice(0, 4) ? ` ${s.slice(0, 4)}` : ''}`, key: 'month' };
   }
-  if ('year' in p) {
+  if ('year' in p && !('quarter' in p)) { // (a quarter with its year has a year too: never this branch)
     const y = Number(today.slice(0, 4)) - (p.year === 'last' ? 1 : 0);
     return p.year === 'this'
       ? { from: `${y}-01-01` as IsoDay, to: today, words: 'this year so far', key: 'year' }
@@ -901,10 +901,12 @@ function shopPayments(shop: string, all: readonly Txn[], billIds: ReadonlySet<st
     if (t.amount >= 0 || isPersonToPerson(t) || t.type === 'transfer_own') return false;
     const n = merchantNameWords(t);
     const starts = n.length >= w.length && w.every((x, i) => n[i] === x);
-    if (starts) return n.length === w.length || !OTHER_BUSINESS.has(n[w.length]);
+    // (Said by the person, "tesco bank", the other business is the one asked for: all of its payments.)
+    if (starts) return n.length === w.length || w.some((x) => OTHER_BUSINESS.has(x)) || !OTHER_BUSINESS.has(n[w.length]);
     return n[0] === joined && (n.length === 1 || !OTHER_BUSINESS.has(n[1]));
   });
-  const bill = (t: Txn) => billIds.has(t.id) || t.category === 'Bills' || t.category === 'Housing';
+  // (A subscription is a regular payment too: "amazon" is the shop, never Amazon Prime, unless Prime is all the word names.)
+  const bill = (t: Txn) => billIds.has(t.id) || t.category === 'Bills' || t.category === 'Housing' || t.category === 'Subscriptions';
   const everyday = hits.filter((t) => !bill(t));
   const out = everyday.length > 0 ? everyday : hits;
   return out.length > 0 ? out : null;
@@ -974,7 +976,7 @@ export function shopReply(raw: string, state: UserState, snap: Snapshot): CodeRe
   const by = new Map<string, number>();
   for (const x of paid) {
     const k = merchantNameKey(x);
-    const n = merchantName(x);
+    const n = merchantName({ ...x, description: withoutCardRef(x.description) }); // (never the card reference)
     if (!keyOf.has(k) || n.length < (keyOf.get(k) as string).length) keyOf.set(k, n);
     by.set(k, (by.get(k) ?? 0) - x.amount);
   }
@@ -1238,6 +1240,8 @@ export function namesOther(raw: string, state: UserState, also: 'week' | 'today'
   // (The week's status says today too, so "tonight" is within it; today's figure says nothing of the rest of the week.)
   if (p && !('key' in p && (p.key === 'typical' || p.key === 'today' || (also === 'week' && p.key === 'this_week')))) return true;
   const t = ` ${tidyAsk(raw)} `;
+  // (Review fix 4 sweep: a time Stash reads no period from, "during black friday", "in h1", "over easter": another time, never this week.)
+  if (OTHER_TIMES.test(t)) return true;
   if (AFFORD.test(t)) return false;
   // (A kind counts when an amount is asked of it: "is it normal to want a takeaway tonight" is about today, which the week's status says.)
   if (kindsOf(raw).length > 0 && / (?:how much|what did i spend|what have i spent|spent|spend|spending) /.test(t)) return true;
@@ -1265,12 +1269,14 @@ export function namesOther(raw: string, state: UserState, also: 'week' | 'today'
   return !!thing && !/^(?:week|weekly|budget|allowance|money|spending|day|daily|cash|finances|account|accounts|bank|plan)$/.test(thing[1]);
 }
 
+const OTHER_TIMES = / (?:black friday|cyber monday|easter|good friday|summer|winter|spring|autumn|half ?term|bank holiday|ramadan|eid|diwali|hanukkah|my birthday|the holidays|h[12]|first half|second half|this time last (?:year|month|week)|freshers?(?: week)?) /;
+
 /** The fixed replies' own asks: always answered (spend_today, week_status). */
 const FIXED_ASKS = new Set(['what can I spend today', 'how am I doing']);
 
 /** A period as a suggestion says it, in words periodOf reads back as the same period. */
 function askWords(p: Period, range: { words: string }): string {
-  if ('year' in p) return p.year === 'this' ? 'this year' : 'last year';
+  if ('year' in p && !('quarter' in p) && !('month' in p)) return p.year === 'this' ? 'this year' : 'last year';
   if ('weekend' in p) return p.weekend === 'this' ? 'this weekend' : 'last weekend';
   if ('key' in p && p.key === 'this_month') return 'this month';
   if ('key' in p && p.key === 'this_week') return 'this week';
