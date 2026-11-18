@@ -106,6 +106,18 @@ export type OpenAsk =
 /** Ways out an open flow always takes as its own (it then closes itself). */
 const WAY_OUT = /^(?:please )?(?:cancel|cancel it|cancel that|never ?mind|nevermind|forget it|leave it|not now|drop it|scrap it|scrap that|stop)$/;
 
+/**
+ * Fix round 4 (H-1): the wider ways out a person uses to let an open question go ("skip", "nvm", "stop asking", "move on", "whatever",
+ * "no idea"). Never a yes or a no. The router reads one, with a flow open, as "never mind": the flow closes in its own one line.
+ */
+const WAY_OUT_WIDE = /^(?:please |pls |just |ok |okay |oh |ah |nah |no )?(?:skip(?: it| that| this)?|nvm|nm|never ?mind(?: then| that)?|nevermind|later|maybe later|ask me later|drop it|drop that|move on|lets move on|let'?s move on|whatever|ignore (?:that|it|this|me)|forget it|forget that|forget about it|stop asking(?: me)?|no idea|dunno|i dunno|idk|leave it|leave that|not now|not right now|cancel that|scrap that|scrap it|not bothered|doesn'?t matter|don'?t worry(?: about it)?|dont worry(?: about it)?)(?: (?:then|thanks|thx|ta|mate|please|pls|for now|lol))*$/;
+
+/** Fix round 4 (H-1): a way out of an open question, the flow's own (WAY_OUT) or a wider one (WAY_OUT_WIDE). */
+export function wayOutWord(raw: string): boolean {
+  const t = normaliseText(String(raw ?? '')).replace(/[.!]+$/, '').trim();
+  return !!t && (WAY_OUT.test(t) || WAY_OUT_WIDE.test(t));
+}
+
 /** A plain yes or no in a few words, with nothing else in it. */
 const YES_NO_PHRASE = /^(?:yes|yeah|yep|yup|ya|y|ok|okay|sure|go on|go ahead|do it|please do|yes please|confirm|correct|that'?s right|right|fine|no|nope|nah|n|no thanks|no thank you|don'?t|dont|do not)(?: (?:please|pls|thanks|thank you|mate|add it|add them|add them all|save it|use it|use this|use that|start it|split it|keep it|do it|go ahead|that'?s fine|that works|it is|it was|it isn'?t|it wasn'?t|don'?t|leave it|that'?s it))*$|^(?:add it|add them|add them all|add all|save it|use it|use this|use that|start it|split it|keep it|leave it out|don'?t add it|don'?t split it|that works|sounds good|works for me|go for it)$/;
 

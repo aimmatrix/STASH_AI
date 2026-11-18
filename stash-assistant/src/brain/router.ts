@@ -92,7 +92,7 @@ import { focusSpend, twoSpendParts } from './spendFocus';
 import { goalNamedIn, readGoalPick, resolveGoal } from './goalResolve';
 import { accountNamesOf, checkCommand, commandLabel, commandRun, offerFirstFits, offerGrounded, suggestFor } from './commands';
 import { standsAlone, type OpenItem } from './standsAlone';
-import { asksSomething, bareReply, goalDateOnly, leadsWithYesNo, plainAnswer, plainSetupAnswer, plainYesNo, SETUP_CANCEL, type OpenAsk } from './setupAnswer';
+import { asksSomething, bareReply, goalDateOnly, leadsWithYesNo, plainAnswer, plainSetupAnswer, plainYesNo, SETUP_CANCEL, wayOutWord, type OpenAsk } from './setupAnswer';
 import * as interruptCopy from '../copy/interrupt';
 import * as balanceCopy from '../copy/balance';
 import { capByBalance } from '../engine/balanceCap';
@@ -110,7 +110,7 @@ import { asParagraphs, billsMonthReply, cheapestReply, comparisonReply, isSplitT
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { accountsReply } from './balanceTurn';
 import { sandboxTransfersTurn } from './sandboxTransfers';
-import { describeOwe, oweTurn, undoOwe } from './oweTurn';
+import { describeOwe, oweTurn, readNeed, undoOwe } from './oweTurn';
 import { largePaymentTurn } from './largePaymentTurn';
 import { changeMark, isLastTurn, onlyAnswersSince, turnMark } from './lastThing';
 import { billReply } from './billTurn';
@@ -550,7 +550,8 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
       return sayIt('reply', interruptCopy.DROPPED);
     }
   }
-  if (await billingReply(deps, state, raw, c.now, sayIt)) return;
+  // (Fix round 4, H-1: a bare "cancel" while "Reply yes to forget all of it." waits is that ask's way out, never billing.)
+  if (!(knowledgeOn() && forgetAllWaiting(state) && wayOutWord(raw)) && await billingReply(deps, state, raw, c.now, sayIt)) return;
   if (await trialReply(deps, state, raw, c.now, sayIt)) return;
   const hooks: LinkingHooks = { say: sayIt, startGoal: (seed) => startGoal(c, refresh(state, c.now), seed) };
   // Run 8 task 18.1 (BANK_REQUIRED=1 only; unset, null before reading anything): with no linked bank, or a broken link past its grace
@@ -701,15 +702,18 @@ function modelLock(c: Ctx, ctx: ReturnType<typeof buildChatContext>): void {
 async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOptions, 'threadMask'>): Promise<void> {
   // Fix round 3 (H3): an open flow is never dropped silently. A text not understood ("I'm not sure what you mean") that let the flow go
   // gets the flow's question again instead, and the flow stays open. (Send money and payee details close with their own line.)
+  // Fix round 4: at most ONCE per flow (H-1: a mark on the flow; a second unclear text lets it go and is answered as itself, with the
+  // one let-go line), never inside a parked turn (M-1: the parked item has its own outcome), and only while the flow is still open by
+  // its own clock with nothing newer asked (M-4: never a split from three days ago, never over a newer set-up question).
   const held = c.flowAtStart;
-  if (text === copy.notSure() && c.sent.length === 0 && held && !c.state.flow && held.type !== 'send_money' && held.type !== 'payee' && !c.state.menuClosed) {
-    const again = heldQuestionText(c.state, held);
+  if (text === copy.notSure() && c.sent.length === 0 && held && !c.state.flow && !c.parked && held.type !== 'send_money' && held.type !== 'payee' && !c.state.menuClosed) {
+    const again = !held.notCaught && heldStillOpen(c.state, held, c.now) ? heldQuestionText(c.state, held) : undefined;
     if (again) {
-      c.state.flow = { ...held, at: nowIso(c) } as FlowState;
+      c.state.flow = { ...held, at: nowIso(c), notCaught: true } as FlowState;
       c.flowAsked = true;
       text = `${interruptCopy.NOT_CAUGHT}\n\n${again}`;
       kind = 'question';
-    }
+    } else if (held.notCaught) text = `${text}\n\n${heldLetGoLine(held)}`;
   }
   // Security S4.4 (PASSKEY_ENABLED=1, private mode on): a locked topic is one line with a verify link; what would have been said is
   // sealed in the link and shown on the page after the check. Anyone else: c.locked is dropped and nothing changes.
@@ -1186,6 +1190,12 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // Dubai trip" close it, whatever else answers the text. SAFE DIRECTION: a subject closed by mistake costs one question again.
   if (state.topic && (CANCEL.test(normaliseText(raw)) || isForgetEverything(raw)
     || (/\b(?:forget|scrap|drop|cancel)\b/.test(normaliseText(raw)) && pointsAt(raw, state.topic, false)))) state.topic = undefined;
+  // Fix round 4 (H-1): a person is never trapped. With a flow open (or "Reply yes to forget all of it." waiting), a way out ("skip",
+  // "nvm", "stop asking", "move on", "whatever", "no idea", "forget it") lets it go first time, in the flow's own one line: the text is
+  // read as "never mind", which every flow takes as its way out. ("When will Sam pay you back?" keeps "no rush" and the like: an answer.)
+  if (!c.parked && !c.images && raw && wayOutWord(raw) && normaliseText(raw).replace(/[.!]+$/, '').trim() !== 'stop'
+    && (state.flow || (knowledgeOn() && forgetAllWaiting(state)))
+    && !(state.flow?.type === 'owe' && state.flow.awaiting === 'when' && readNeed(raw, snap.today) !== null)) raw = 'never mind';
   // Hardening C12: a text routed with its open item set aside (parked) sees no waiting question.
   const open = c.parked ? undefined : openQuestion(state, c.now);
   const waiting = c.parked ? undefined : latestAsked(state, c.now, FREE_TEXT_ANSWER_MS);
@@ -3565,7 +3575,8 @@ function heldQuestionText(state: UserState, held: FlowState): string | undefined
   const key = flowKey(held);
   for (let i = state.outbox.length - 1; i >= 0; i -= 1) {
     const m = state.outbox[i];
-    if (m.asks?.key === key && !!held.at && m.asks.flowAt === held.at) return m.text;
+    // (Fix round 4, H-2: the question alone, never an earlier "I didn't catch that." said over it, so a re-ask never stacks.)
+    if (m.asks?.key === key && !!held.at && m.asks.flowAt === held.at) return withoutNotCaught(m.text);
   }
   if (held.type === 'goal') return interruptCopy.goalStill(held.awaiting, held.draft.name ?? held.proposal?.name, !!held.proposal && copy.goalTakesWholeWeek(held.proposal));
   // Fix round 2 (N3): a question sent outside a turn (the weekly review's leftover offer) is not tagged: the last paragraph of the message
@@ -3577,6 +3588,11 @@ function heldQuestionText(state: UserState, held: FlowState): string | undefined
     if (ask && asksSomething(ask)) return ask;
   }
   return undefined;
+}
+
+/** Fix round 4 (H-2): a question as Stash asked it, without the "I didn't catch that." said in front of it. */
+function withoutNotCaught(text: string): string {
+  return text.startsWith(interruptCopy.NOT_CAUGHT) ? text.slice(interruptCopy.NOT_CAUGHT.length).replace(/^\s+/, '') : text;
 }
 
 /** Fix round 1: the one line saying a held flow was let go (nothing was saved from it). */

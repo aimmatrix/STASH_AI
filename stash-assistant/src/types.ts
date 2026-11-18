@@ -726,7 +726,7 @@ export interface Persona {
  * "yes", and a flow older than the latest question Stash asked is dropped (the newest question wins). A flow with no `at` (a save from
  * before it existed) is judged by the time of Stash's last message instead.
  */
-export type FlowState =
+export type FlowState = (
   | { type: 'goal'; awaiting: 'name' | 'target' | 'date' | 'confirm'; draft: { name?: string; target?: Pence; targetDate?: IsoDay | null }; proposal?: GoalProposal; at?: IsoTime }
   | { type: 'clarify'; originalText: string; options: Intent[]; attempts: number; at?: IsoTime;
     /** Hardening A4 (LLM-10): one option only the model read ("Log £50 on lunch? Reply yes or no."): yes runs it, no saves nothing. */
@@ -788,7 +788,13 @@ export type FlowState =
   /** 13.1: payments read from a bank-app screenshot, waiting for "Add them?". `skipped` = rows left out as already logged. Money in is never a row. */
   | { type: 'screenshot'; rows: ScreenshotRow[]; skipped: number; currency: CurrencyCode; at: IsoTime }
   /** Run 8 task 17.3 (OWE_ENABLED=1): "When does Jay need it: today, this week, or no rush?" ('when'), then "Remind you then?" ('remind'). */
-  | { type: 'owe'; awaiting: 'when' | 'remind'; oweId: string; at: IsoTime };
+  | { type: 'owe'; awaiting: 'when' | 'remind'; oweId: string; at: IsoTime }) & FlowMark;
+
+/** Fix round 4 (H-1): marks any open flow carries. */
+export interface FlowMark {
+  /** "I didn't catch that." was said once for this flow: a second unclear text lets the flow go and is answered as itself. */
+  notCaught?: true;
+}
 
 /**
  * One thing Stash changed because of the user's own message, kept so "undo" and "that's wrong" can put it back (task 4.2). Only

@@ -12,7 +12,7 @@ import { handleInbound } from '../../src/brain/router';
 import type { UserState } from '../../src/types';
 
 export type Step = string | { nudge: string } | { reminder: true } | { min: number } | { fail: string } | { inlineTo: string; text: string }
-  | { dup: string };
+  | { dup: string } | { setupQ: true };
 export const NUDGE = { nudge: 'Heads up: your Holiday pot is at £50.' };
 export const REMIND = { reminder: true } as const;
 export const MODEL_Q = 'is it normal to spend this much on food?';
@@ -72,6 +72,14 @@ export async function play(steps: Step[]): Promise<Played> {
       const live = p.s();
       const kept = live.outbox.find((x) => x.id === m.id);
       if (kept) kept.delivery = { ...(kept.delivery ?? {}), status: 'duplicate' } as never;
+      p.store.put(live);
+      continue;
+    }
+    if ('setupQ' in s) {
+      // (Fix round 4: a set-up question queued again, so the next reminder asks it: a question newer than any flow open now.)
+      const live = p.s();
+      const q = live.questions[0];
+      if (q) { q.status = 'queued'; delete q.answeredAt; delete q.answer; }
       p.store.put(live);
       continue;
     }
