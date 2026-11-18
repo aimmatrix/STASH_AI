@@ -113,11 +113,13 @@ export function periodOf(raw: string): Period | null {
     if (n) { const k = countOf(n[1]); if (k >= 1 && k <= 24) return n[2] === 'week' ? { weeksAgo: k } : n[2] === 'day' ? (k === 1 ? { key: 'yesterday' } : { daysAgo: k }) : { monthsAgo: k }; } }
   { const n = / (?:past|last) (\d{1,2}) days /.exec(t); if (n && n[1] !== '7' && n[1] !== '30' && Number(n[1]) >= 2 && Number(n[1]) <= 90) return { lastDays: Number(n[1]) }; }
   if (/ (?:before|till|until|til|up to) (?:then|payday|pay day|i get paid|i'm paid|my pay|my salary|salary|pay) /.test(t)) return { key: 'before_pay' };
-  // ("and the week before?": the week before the one last asked about.)
-  { const b = / the (week|month|day) before(?: that)? /.exec(t); if (b && !/ the (?:week|month|day) before (?:last|then|payday|pay) /.test(t)) return { before: b[1] as 'week' | 'month' | 'day' }; }
+  // (Review fix 4, H4: "the day before yesterday", "the week / month before last" are fixed days, read BEFORE "the day before" (relative to
+  // the last question), which would otherwise take them: "today" then "the day before yesterday" was answered as yesterday.)
+  if (/ the day before yesterday | the day before yday /.test(t)) return { daysAgo: 2 };
   if (/ the week before last /.test(t)) return { weeksAgo: 2 };
   if (/ the month before last /.test(t)) return { monthsAgo: 2 };
-  if (/ the day before yesterday /.test(t)) return { daysAgo: 2 };
+  // ("and the week before?": the week before the one last asked about.)
+  { const b = / the (week|month|day) before(?: that)? /.exec(t); if (b && !/ the (?:week|month|day) before (?:last|then|payday|pay|yesterday|yday) /.test(t)) return { before: b[1] as 'week' | 'month' | 'day' }; }
   // ("in the past week", "the last 7 days": the seven days to today, said as such; never the Monday-to-Sunday week before this one.)
   if (/ (?:past|last) 7 days | past week /.test(t)) return { key: 'last_7_days' };
   if (/ (?:past|last) 30 days | past month /.test(t)) return { key: 'last_30_days' };

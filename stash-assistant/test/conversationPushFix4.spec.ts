@@ -340,3 +340,32 @@ describe('8 (M1). a refund is matched to its own shop\'s purchase, never another
     expect(out).toMatch(/• Money back -£45/);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('5 (H4). a relative day is read as itself, cold and after every kind of answer, with or without a model', () => {
+  // (Today is Tue 10 Nov.)
+  const DAYS: [string, RegExp][] = [
+    ['the day before yesterday', /Sun 8 Nov/], ['2 days ago', /Sun 8 Nov/], ['two days ago', /Sun 8 Nov/], ['a couple of days ago', /Sun 8 Nov/],
+    ['three days ago', /Sat 7 Nov/], ['4 days ago', /Fri 6 Nov/], ['yesterday', /yesterday|Mon 9 Nov/], ['today', /today/],
+  ];
+  const BEFORE = ['', 'how much did i spend today', 'how much did i spend yesterday', 'how much did i spend this week', 'how much did i spend last month',
+    'how much did i spend on food last month', 'where did my money go this week', 'how much did i spend 3 days ago', 'how close am i to italy holiday'];
+  for (const llm of [false, true]) {
+    for (const before of BEFORE) {
+      it(`${llm ? 'with a model' : 'rules only'}, after "${before || '(nothing)'}"`, async () => {
+        for (const [phrase, want] of DAYS) {
+          const w = await reviewed(llm ? { llm: new FakeLlm({ classify: null, reply: 'MODEL' }) } : {});
+          if (before) await w.ask(before);
+          const out = await w.ask(`how much did i spend ${phrase}`);
+          expect(out, `${before} -> ${phrase}`).toMatch(want);
+          if (!/yesterday|today/.test(phrase)) expect(out, `${before} -> ${phrase}`).not.toMatch(/yesterday|today|MODEL/);
+        }
+      });
+    }
+  }
+  it('"and the day before?" still steps back from the last day asked about', async () => {
+    const w = await reviewed();
+    await w.ask('how much did i spend 3 days ago');
+    expect(await w.ask('and the day before?')).toMatch(/Fri 6 Nov/);
+  });
+});
