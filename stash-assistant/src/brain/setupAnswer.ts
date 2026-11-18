@@ -11,7 +11,9 @@ import { readReply } from './replyRead';
 import { readNeed } from './oweTurn';
 
 /** "cancel", "never mind" and the like: with a set-up question open, that question is skipped (router.ts routeAll). */
-export const SETUP_CANCEL = /^(?:please )?(?:cancel|cancel it|cancel that|never ?mind|nevermind|forget it|leave it|not now|drop it)$/;
+// (Merge M7, table (ii): "no cancel it" too: a way out after a no. Before, it was neither answered nor asked again. "nah leave it" keeps
+// its own way-out line, read later.)
+export const SETUP_CANCEL = /^(?:please )?(?:cancel|cancel it|cancel that|never ?mind|nevermind|forget it|leave it|not now|drop it)$|^(?:no|nah|nope),? (?:please )?cancel(?: it| that)?$/;
 
 /** A bare option reply: "1", "2.", "option 2", "#2", "two". */
 const OPTION = /^(?:option |number |no\.? |#|choice )?([1-9])(?:[.)])?$/;

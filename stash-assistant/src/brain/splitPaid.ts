@@ -565,7 +565,8 @@ export function readSplitPaidReply(state: UserState, q: Question, raw: string, o
     q.answer = '2'; // (its time is set by letSplitQuestionGo, which the router calls for let_go straight after)
     return { kind: 'let_go' };
   }
-  const pays = PAY_RE.test(said);
+  // (Merge M7, finding 2: "£10 so far" is the shape the question invites: a part paid.)
+  const pays = PAY_RE.test(said) || /\bso far\b/.test(said);
   if (amounts.length > 1 && !correction) return o.howMuchAsked ? { kind: 'let_go' } : { kind: 'how_much' };
   if (amounts.length >= 1) {
     const amount = amounts[0];

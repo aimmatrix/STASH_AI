@@ -101,7 +101,7 @@ const YES_FILLER = new RegExp(String.raw`^(?:` + [
   String.raw`yes`, String.raw`yeah`, String.raw`yep`, String.raw`yup`, String.raw`yea`, String.raw`yh`, String.raw`aye`, String.raw`agreed`, String.raw`i agree`, String.raw`you bet`, String.raw`too right`,
   String.raw`go on then`, String.raw`go on`, String.raw`go ahead`, String.raw`go for it`, String.raw`do it now`, String.raw`do it`, String.raw`please do`, String.raw`lets do it`, String.raw`let'?s do it`,
   String.raw`lets go`, String.raw`let'?s go`, String.raw`crack on`, String.raw`right away`, String.raw`right now`, String.raw`now`, String.raw`then`,
-  String.raw`(?:save|start|send|split|add|use|move|count|log|plan on|book|confirm) (?:it|that|this|them)(?: all| please| now)?`, String.raw`add them all`,
+  String.raw`(?:save|start|send|split|add|use|move|count|log|plan on|book|confirm) (?:it|that|this|them)(?: all| please| now)?`, String.raw`add them all`, String.raw`start(?=[\s,]*$)`,
   String.raw`that'?s (?:fine|great|good|right|perfect|it|the one|correct|spot on|lovely|brilliant|grand|ideal|ok|okay|grand|cool)`, String.raw`thats (?:fine|great|good|right|perfect|it|the one|correct|spot on|lovely|brilliant|grand|ideal|ok|okay|cool)`,
   // (Merge M7, finding 9: "yes that would be great", "yeah sounds good to me", "yeah that works for me", "yes do that", "yes confirm", "yes and thanks
   // for the reminder".)

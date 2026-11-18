@@ -2968,7 +2968,9 @@ async function mixedReplyTurn(c: Ctx, raw: string, pending: Question | undefined
     && /^(?:no|nah|nope)$/.test(words[0]); // ("yes no" is a yes taken back: takeBackTurn's)
   const noAmount = /^(?:no|nah|nope)[\s,.!-]+£?\d+(?:\.\d{1,2})?$/.test(t);
   // (Review fix 4 sweep: "nah leave it", "no thanks", "nope not now": a plain no, said politely.)
-  const politeNo = /^(?:no|nah|nope)(?: (?:thanks|thank you|ta|cheers|leave it|not now|not today|not yet|i'?m good|im ok|i'?m ok|skip it|forget it|never ?mind|you'?re ok|its ok|it'?s ok))+$/.test(t);
+  // (Merge M7, T3: only the one reader's plain no, or a way out: "no thanks?", "no thanks.." are no clear no.)
+  const politeNo = /^(?:no|nah|nope)(?: (?:thanks|thank you|ta|cheers|leave it|not now|not today|not yet|i'?m good|im ok|i'?m ok|skip it|forget it|never ?mind|you'?re ok|its ok|it'?s ok))+$/.test(t)
+    && (plainNo(raw) || wayOutWord(raw));
   // (Merge M3, MR1a finding 11, principle 3: "nah leave it", "no forget it" at a set-up question is a way out, the same at every kind: the
   // question is skipped in its one line, never ALSO applied as the no answer.)
   if (politeNo && qOpen && wayOutWord(raw)) { await skipPending(c, qOpen); return true; }
