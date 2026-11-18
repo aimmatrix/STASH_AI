@@ -7,7 +7,7 @@
 // Pure: no I/O, no clock.
 import { diffDays } from '../clock';
 import type { Txn } from '../types';
-import { normaliseKey, REFUND_WORDS } from './normalise';
+import { merchantName, normaliseKey, REFUND_WORDS } from './normalise';
 
 /** A refund is matched to a purchase of the same merchant made at most this many days before it. */
 export const REFUND_LOOKBACK_DAYS = 90;
@@ -21,6 +21,20 @@ function merchantKey(t: Txn): string {
     description: t.description.replace(MONEY_BACK_WORDS, ' ').replace(/\s+/g, ' ').trim() || t.description,
     counterparty: t.counterparty,
   });
+}
+
+/**
+ * Review fix 4 (M1, H2): the merchant's own name, as words: the bank's name for it (merchantName) without refund words, card references
+ * (any word with a digit) or web endings ("AMAZON.CO.UK*2H7" -> "amazon"; "ZARA UK REFUND" -> "zara"; "TESCO STORES 3317" ->
+ * "tesco stores"). Never the merchant library's grouping (normaliseKey gives H&M and ZARA one key, CLOTHES).
+ */
+const NAME_TAILS = new Set(['co', 'uk', 'com', 'www', 'ltd', 'plc', 'gb', 'net', 'org']);
+export function merchantNameWords(t: Pick<Txn, 'description' | 'counterparty'>): string[] {
+  const name = merchantName({ description: t.description.replace(MONEY_BACK_WORDS, ' ').replace(/\s+/g, ' ').trim() || t.description, counterparty: t.counterparty });
+  return name.toLowerCase().split(/[^a-z0-9&]+/).filter((w) => w && !/\d/.test(w) && !NAME_TAILS.has(w));
+}
+export function merchantNameKey(t: Pick<Txn, 'description' | 'counterparty'>): string {
+  return merchantNameWords(t).join(' ');
 }
 
 function isPurchase(t: Txn): boolean {

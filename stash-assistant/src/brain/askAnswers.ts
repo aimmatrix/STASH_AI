@@ -20,6 +20,8 @@
 // to its total, money back included (openChat.ts spendingBetween). Coverage is said per linked bank. With no bank there is no money in.
 import type { Category, Goal, IsoDay, Snapshot, Txn, UserState } from '../types';
 import { isPersonToPerson, merchantName, normaliseKey } from '../engine/normalise';
+import { merchantNameKey, merchantNameWords } from '../engine/refunds';
+import { obligationTxnIds } from '../engine/analyse';
 import { occurrencesBetween } from '../engine/week';
 import { addDays, formatDayMonth, formatDayShort } from '../clock';
 import { billAmount, bold, money, moneyLeft, plural } from '../copy/format';
@@ -814,16 +816,34 @@ const SHOP_SHAPES = [
 const NOT_A_SHOP = /^(?:it|that|this|them|stuff|things|everything|food|me|my|the|a|an|average|total|me in|money|spending)$/;
 const words = (s: string) => s.toLowerCase().split(/[^a-z0-9&]+/).filter(Boolean);
 
-/** The payments a shop word names: the merchant's name starts with it (never a payment to a person). Null when none ever matches. */
-function shopPayments(shop: string, all: readonly Txn[]): Txn[] | null {
+/**
+ * Review fix 4 (H2): a name ending that makes it a different business from the shop the word names: "TESCO BANK LOAN" is not Tesco the
+ * shop, "BOOTS OPTICIANS" is not Boots the chemist, "TESCO MOBILE" is a phone bill. Said by the person ("how much at boots opticians"),
+ * it is that business. Decided: PHARMACY is the shop's own (Boots Pharmacy is Boots), so it is not on the list.
+ */
+const OTHER_BUSINESS = new Set(['bank', 'loan', 'loans', 'opticians', 'optician', 'insurance', 'mobile', 'energy', 'finance', 'credit', 'card',
+  'mortgage', 'broadband', 'hearingcare', 'travel', 'money', 'pet', 'vet', 'vets', 'connect', 'sim', 'clubcard']);
+
+/**
+ * The payments a shop word names: the merchant's own name starts with it, and the next word, if any, is not a different business
+ * (OTHER_BUSINESS). Never a payment to a person or between their own accounts. Review fix 4 (H2): a bill or regular payment (the
+ * engine's obligation payments, Bills and Housing) is left out whenever the word also names everyday payments ("tesco" is the shop, never
+ * a Tesco loan); a word that names ONLY bills ("netflix", "puregym") is those bills. Null when none ever matches.
+ */
+function shopPayments(shop: string, all: readonly Txn[], billIds: ReadonlySet<string> = new Set()): Txn[] | null {
   const w = words(shop);
   const joined = w.join('');
   const hits = all.filter((t) => {
     if (t.amount >= 0 || isPersonToPerson(t) || t.type === 'transfer_own') return false;
-    const n = words(merchantName(t));
-    return (n.length >= w.length && w.every((x, i) => n[i] === x)) || n[0] === joined;
+    const n = merchantNameWords(t);
+    const starts = n.length >= w.length && w.every((x, i) => n[i] === x);
+    if (starts) return n.length === w.length || !OTHER_BUSINESS.has(n[w.length]);
+    return n[0] === joined && (n.length === 1 || !OTHER_BUSINESS.has(n[1]));
   });
-  return hits.length > 0 ? hits : null;
+  const bill = (t: Txn) => billIds.has(t.id) || t.category === 'Bills' || t.category === 'Housing';
+  const everyday = hits.filter((t) => !bill(t));
+  const out = everyday.length > 0 ? everyday : hits;
+  return out.length > 0 ? out : null;
 }
 
 /** Review fix 3 (finding 7): a word their payments are named by ("tesco", "uber"): a shop, never an answer word. */
@@ -846,7 +866,7 @@ export function shopReply(raw: string, state: UserState, snap: Snapshot): CodeRe
   if (NOT_A_SHOP.test(shop) || kindsOf(shop).length > 0 || periodOf(shop) || new RegExp(`^(?:${PERIOD_RE})$`).test(shop)) return null;
   if (openGoals(state).some((g) => normaliseText(g.name).split(' ').includes(shop.split(' ')[0]))) return null;
   const all = snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns;
-  const ever = shopPayments(shop, all);
+  const ever = shopPayments(shop, all, obligationTxnIds(snap.analysis));
   if (!ever) return null; // (a word none of their payments is named: not a shop Stash can find, the honest line instead)
   if (periodOf(raw) && !periodIn(raw, state)) return null;
   const p = periodIn(raw, state) ?? { key: 'this_month' as const };
@@ -859,14 +879,15 @@ export function shopReply(raw: string, state: UserState, snap: Snapshot): CodeRe
   if (!view) return { lock: 'payments', text: askCopy.notHeld(formatDayMonth(held), range.words) };
   const ids = new Set(ever.map((x) => x.id));
   const paid = spendingBetween(state, snap, view.from, range.to).txns.filter((x) => ids.has(x.id));
-  const name = shop.split(' ').map((x) => askCopy.capital(x)).join(' ');
+  const name = shop.split(' ').map((x) => (/&/.test(x) || x.length <= 2 ? x.toUpperCase() : askCopy.capital(x))).join(' ');
   const words2 = view.part ? `${range.words} (from ${formatDayMonth(view.from)})` : range.words;
   if (paid.length === 0) return { lock: 'payments', text: [askCopy.shopNothing(name, words2), ...notesFor(state, snap, view)].join(' ') };
   // (One line per merchant the shop word covers, "UBER EATS" and "UBER TRIP"; card references, "AMAZON.CO.UK*2H7", are one merchant.)
+  // (Review fix 4, H2: by the merchant's own name, never the library's grouping, so two names in a total are always two lines.)
   const keyOf = new Map<string, string>();
   const by = new Map<string, number>();
   for (const x of paid) {
-    const k = normaliseKey(x);
+    const k = merchantNameKey(x);
     const n = merchantName(x);
     if (!keyOf.has(k) || n.length < (keyOf.get(k) as string).length) keyOf.set(k, n);
     by.set(k, (by.get(k) ?? 0) - x.amount);

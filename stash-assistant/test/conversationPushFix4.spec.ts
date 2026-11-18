@@ -228,3 +228,49 @@ describe('2 (H1). a yes taken back in the same text is never applied', () => {
     expect(w.s().splits ?? []).toHaveLength(0);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('3 (H2). a shop\'s total is that shop only: no other business with its name, no bills, every part listed', () => {
+  it('"tesco" is Tesco the shop: never the £150 Tesco Bank loan', async () => {
+    const w = await reviewed();
+    const out = await w.ask('how much did i spend at tesco this week');
+    expect(out).toMatch(/^\*£32(?:\.49)? at Tesco this week so far\.\*/);
+    expect(out).not.toMatch(/BANK|LOAN|£182/);
+  });
+  it('"boots" is Boots the chemist: never Boots Opticians; asked by name, Boots Opticians is its own', async () => {
+    const w = await reviewed();
+    const boots = await w.ask('how much at boots this week');
+    expect(boots).toMatch(/^\*£6\.50 at Boots this week so far\.\*$/);
+    expect(await w.ask('how much at boots opticians this week')).toMatch(/^\*£120 at Boots Opticians this week so far\.\*$/);
+  });
+  it('a word that names only a regular payment is that payment ("netflix")', async () => {
+    const w = await person();
+    expect(await w.ask('how much did netflix cost me this year')).toMatch(/at Netflix this year/);
+  });
+  it('a phone bill under the shop\'s name (TESCO MOBILE) and a pharmacy of the shop (BOOTS PHARMACY): the bill left out, the pharmacy listed', async () => {
+    const w = await reviewed();
+    const s0 = w.snap();
+    w.edit((st) => st.txns.push(t('x_tm', s0.today, -1800, 'TESCO MOBILE', { category: 'Bills' }), t('x_bp', s0.today, -420, 'BOOTS PHARMACY', { category: 'Health' })));
+    expect(await w.ask('how much at tesco this week')).not.toMatch(/MOBILE|£50|£182/);
+    const boots = await w.ask('how much at boots this week');
+    expect(boots).toMatch(/^\*£10\.70 at Boots this week so far\.\*/);
+    expect(boots).toMatch(/• BOOTS £6\.50/);
+    expect(boots).toMatch(/• BOOTS PHARMACY £4\.20/);
+  });
+  it('more than one merchant name in a total: the parts always listed, and they add up to it', async () => {
+    const w = await reviewed();
+    for (const q of ['how much did i spend on uber this week', 'how much at amazon this week']) {
+      const out = await w.ask(q);
+      const total = Number(/^\*£([\d.]+) at/.exec(out)![1]);
+      const parts = [...out.matchAll(/• .+ £([\d.]+)$/gm)].map((m) => Number(m[1]));
+      expect(parts.length, q).toBe(2);
+      expect(Math.abs(parts.reduce((a, b) => a + b, 0) - total), q).toBeLessThan(0.005);
+    }
+  });
+  it('a transfer or a payment to a person under the word is never the shop', async () => {
+    const w = await reviewed();
+    const s0 = w.snap();
+    w.edit((st) => st.txns.push(t('x_tr', s0.today, -5000, 'TESCO SAVER', { type: 'transfer_own' })));
+    expect(await w.ask('how much at tesco this week')).toMatch(/^\*£32(?:\.49)? at Tesco/);
+  });
+});
