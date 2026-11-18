@@ -368,6 +368,129 @@ M&S £12 (no MARKS&SPENCER), McDonald's £10 / £10 / mcd £3 (each one spelling
 Rules-only eval (`scripts/eval-conversation.ts --no-model`): 74/98 (tester 33/44, own 41/54), unchanged from fix 4. A live model run is
 still owed (no model credit).
 
+## Review fix 7 (18 Nov 2026, branch `feat/ahr-conversation-fix7`): refund matching and shop questions only
+
+A sixth review (XR5, on `a07ea978`) found the fix-5 cross-business fix right, but the new same-business test stricter than real UK bank
+text: 14 of 46 real same-shop refunds that e201f0a9 matched were left unmatched, and five shop answers were wrong. This round fixes XR5
+findings A to H. The rule is unchanged: a refund matches the latest purchase with the same merchant key AND the same business, in the
+lookback, with enough left; else it stays unmatched. Every match is one e201f0a9's rule allows; none is a different business. The
+merchant key (e201f0a9's) is untouched; only how the shop's own name is read (`engine/refunds.ts ownName`, `sameBusiness`) changed.
+
+- **A, the processor after the bank's words.** `refunds.ts fromNameStart`: the bank's prefix (`normalise.ts BANK_PREFIX`, now exported:
+  CARD PAYMENT TO, VIS, POS…), a FROM ("REFUND FROM PAYPAL *EBAY" once the refund word is gone) and a payment-method word are dropped
+  from the start before the processor (PAYPAL / PP / SQ / SUMUP / ZETTLE / GOOGLE *) is read. `sameBusiness`: the same processor written
+  without its star on one side ("PAYPAL EBAY REFUND" beside "PAYPAL *EBAY") is that processor, only when the other side went through it.
+  Shop answers: eBay £32 (with VIS PAYPAL *EBAY £7), Vinted £18 (CARD PAYMENT TO PAYPAL *VINTED).
+- **B, card wording.** `refunds.ts CARD_WORDING`: CARD beside a refund word ("ARGOS LTD CARD REFUND", "CARD REFUND NEXT DIRECTORY",
+  "REFUND TO CARD") and VISA CARD / DEBIT CARD / VISA DEBIT anywhere are never part of the name. **Decided:** CARD stays a
+  separate-business word, and CREDIT CARD is never stripped: "SAINSBURYS CREDIT CARD REFUND" is not Sainsbury's the shop (where unsure,
+  no match).
+- **C, petrol.** PFS / FUEL / PETROL are one word (`nameWords`, after the first word; not in a shop answer's lines, which stay as the bank
+  wrote them). At a brand of the library's PETROL group (Shell, BP, Esso, Texaco) on both sides, a petrol word or CONNECT is the brand
+  itself (SHELL PETROL REFUND → SHELL, BP REFUND → BP CONNECT). **Decision kept from review fix 4/5:** a supermarket's petrol station is a
+  different business from its store for refund matching: a TESCO PFS refund never matches a TESCO STORES purchase and the other way
+  round (and SAINSBURYS PETROL ↔ SAINSBURYS S/MKTS stays unmatched); TESCO PFS and TESCO PETROL are now one business. In a shop answer
+  "tesco" still includes its petrol station (as fix 5 decided).
+- **D, a payment-method word first.** CONTACTLESS (PAYMENT), APPLE PAY, GOOGLE PAY, DEBIT CARD, VISA (DEBIT) and ")))" before the name
+  are dropped (`PAY_METHOD_LEAD`), in refund matching and in the shop answer: "how much at tesco this week" = £125.10 (the contactless
+  £11.11 is a TESCO STORES line).
+- **E.** `askAnswers.ts SHOP_SHAPES`: "through" ("how much did i spend through paypal this week" = £50 through PayPal).
+- **F.** "99p Stores" is a name: `brain/moneyWords.ts` no longer turns "99p stores" into "£0.99 stores" (the router reads every text
+  through it), `askBare`'s `DIGIT_SHOPS` reads "at 99p stores" as a shop, and it is said back "99p Stores". "spent 99p at tesco" is
+  still 99p.
+- **G (judgement).** "how much at tesco petrol" = £75: TESCO PFS £45 and TESCO PETROL £30 (the same petrol mapping as C). Fix 5's sweep
+  row changed accordingly (`conversationPushFix5.spec.ts`: £30 → £75, "tesco pfs" £45 → £75).
+- **From the partial run:** NOWTV.COM ↔ NOW TV REFUND match (a name written as one word on one side, `sameBusiness`). **Left as they are
+  (debatable):** AMAZON FRESH* / AMAZON MUSIC* ↔ AMAZON.CO.UK stay unmatched (FRESH and MUSIC are separate businesses); SAINSBURYS
+  PETROL ↔ SAINSBURYS S/MKTS stays unmatched (the decision in C). **Finding I left as is:** a DELIVEROO REFUND goes to a DELIVEROO PLUS
+  purchase when it is the latest, as on e201f0a9.
+- **H, tests.** `test/refundMatchSubset.spec.ts` "X7: real bank text": 32 purchase + refund pairs in the formats of A to D (the 14 XR5
+  regressions and the partial run's extra pairs), each "matched to that purchase, as e201f0a9 did"; 16 different-business pairs (the 7
+  fixed cross-matches, Tesco PFS vs Stores both ways, Sainsbury's credit card, Tesco Bank card refund, PayPal Depop without star, Shell
+  Energy, the two Amazon ones) unmatched; and the reviewer's 60 pairs. Every pair also runs the (a)–(d) check (nothing added). On `a07ea978`
+  31 of the file's 57 tests fail. The fixture check now asserts that no persona or plan history holds a refund txn, so it is no longer read as
+  proof. `test/shopQuestionsX7.spec.ts`: the reviewer's 60 shop questions (exact total and lines), amounts still amounts, and private
+  mode.
+
+**Tallies (rules only).** Reviewer's 60 pairs: 46 of 46 same-business matched (was 32), 13 of 14 different businesses unmatched (Deliveroo
+Plus unchanged), 7 of e201f0a9's cross-business matches still removed, 0 matches e201f0a9 did not allow. Partial run: 95 pairs, 0
+regressions (was 4), 0 different businesses matched; 54 probes: 4 of e201f0a9's matches dropped, all four the debatable ones below (was 22). Shop questions: right
+49 (was 43), honest can't 11 (was 12) (Vinted now found), wrong 0 (was 5); the other 54 answers identical to `a07ea978`; no other business in
+any answer. Private mode (`PASSKEY_ENABLED=1`, private on): every answer that finds payments, including through PayPal, 99p Stores, eBay,
+Vinted and Tesco, is the verify link alone; nothing locked on 6328dd37 is said in plain chat.
+
+**Week's figures.** Four personas × 52 weekly dates, the three plan histories, the review-fix-4 and XR4 fixtures (213 runs): the week's
+spent, money back, refund matches and the spending / obligations / income profile are identical to `a07ea978` (no fixture holds a refund
+the new reading moves). The golden transcripts pass unchanged.
+
+**Found, not fixed (outside this round):** XR5 finding J (in private mode the cash-log check "Is that the £7 Vis Paypal Ebay from your
+bank?" names one bank payment's shop in plain chat, `copy/linking.ts`, also on 6328dd37). In a shop answer "how much at bp" leaves out
+"BP CONNECT" (`askAnswers.ts OTHER_BUSINESS` has CONNECT); not in the reviewer's 60, left for a later round.
+
+## Review fix 8 (18 Nov 2026, branch `feat/ahr-conversation-fix8`): refund matching, shop questions, "99p stores"
+
+The XR7 review (on `591e7033`) found review fix 7 "safe to merge with named fixes": some readings were too loose (a credit card joined to
+its store) or dropped a shop's own first word. This round fixes XR7 findings 1 to 10. The rule is unchanged: a refund matches the latest
+purchase with the same merchant key AND the same business, in the lookback, with enough left; else it stays unmatched. Every match is one
+e201f0a9's rule allows; e201f0a9's 7 cross-business matches stay removed; a supermarket's petrol station stays apart from its store.
+
+- **1, spacing and card products.** `refunds.ts ownName` collapses spaces and tabs before any wording rule, so "TESCO CREDIT  CARD REFUND"
+  (two spaces, a tab, lower case) is the credit card, not Tesco. CC, CREDITCARD, STORECARD and MASTERCARD are separate-business words
+  (`SEPARATE_BUSINESS_WORDS`); CARD after CREDIT, STORE, PARTNERSHIP, MASTER, VISA or DEBIT is kept (`CARD_WORDING`).
+- **2.** VISA CARD, DEBIT CARD and VISA DEBIT are dropped as how it was paid only at the start, after a store number or after a refund
+  word ("TESCO STORES 3317 VISA CARD", "TESCO STORES REFUND VISA DEBIT"). Straight after a bare name, "TESCO VISA CARD REFUND", CARD stays:
+  Tesco Bank's card, not Tesco Stores.
+- **3.** "PAYPAL EBAY" / "PP EBAY" (no star) is read as eBay through PayPal, as the star form (`PAYPAL_SPACE`). Never a payment to PayPal
+  itself: PAYPAL, PAYPAL PAYMENT, PAYPAL TRANSFER, PAYPAL CREDIT, PAYPAL PAY IN 3. The one-sided special case in `sameBusiness` is gone.
+  "how much at ebay this week" on the reviewer's fixture = £16 (was £12); "EBAY O/S" ← "PAYPAL EBAY REFUND" matches (as on e201f0a9).
+- **4.** `askAnswers.ts SHOP_SHAPES`: "via" and "using" beside "through": "how much did i spend via / using paypal" = £30 through PayPal.
+  A way of paying after via / using ("using cash", "using my card", "via card", "using apple pay", "via bank transfer") is not a shop and
+  is answered as before (`PAY_METHOD_WORDS`).
+- **5.** CARD after a refund word is dropped only at the end or before a number ("REFUND TO CARD", "REFUND CARD 1234"): "REFUND CARD
+  FACTORY" matches Card Factory again. "CARD FACTORY REFUND", "CARDIFF CITY FC REFUND", "CARDS DIRECT REFUND" match; "MOONPIG CARD REFUND"
+  does not.
+- **6, decided.** A named credit product is its own business and never matches the shop: "JOHN LEWIS PARTNERSHIP CARD", "<SHOP> STORE
+  CARD", "<SHOP> CREDIT CARD" (however spaced), "<SHOP> CC", "<SHOP> MASTERCARD". "<SHOP> CARD REFUND", "<SHOP> LTD CARD REFUND" and
+  "REFUND TO CARD" are refund wording and match the shop, as on e201f0a9 ("ARGOS CARD REFUND" → ARGOS LTD, "NEXT CARD REFUND" → NEXT
+  RETAIL). With no refund word next to CARD ("ARGOS CARD 1234", "NEXT CARD PAYMENT") it stays its own business.
+- **7.** PULSE is a separate-business word: BP Pulse (EV charging) is not BP Connect / BP petrol, either way. In a shop answer CONNECT is
+  never another business at a petrol-only brand (`refunds.ts forecourtOwnWord`), so "how much at bp" includes BP CONNECT. **Decided:**
+  PULSE is in `OTHER_BUSINESS` too, so "bp" leaves BP Pulse out and "bp pulse" answers it by name: on the reviewer's fixture "bp" = £25
+  (BP CONNECT), "bp pulse" = £8. (The reviewer's £33 counted BP Pulse in "bp"; the brief asked for "bp pulse" to stay out of "bp".)
+- **8, 10.** `brain/moneyWords.ts`: the name "99p store(s)" is hidden from every money rule while they run (not "99p store credit"), so
+  "£2 99p stores", "2 quid 99p stores", "£3 99p store", "£4 and 99p stores", "3 pounds 99p stores" log £2 / £2 / £3 / £4 / £3 at 99p
+  Stores (was £2.99 … "STORES"). The pence rule's own guard is gone, so "50p store bag" (£0.50), "paid 5p store bag" (£0.05), "99 pence
+  store", "99p storage fee" and "99p store credit" (£0.99) are logged as on `a07ea978`.
+- **One word or two.** A web name after the first word is its first part (`nameWords`): "JUST EAT.CO.UK LTD" is "just eat", so it
+  matches "JUSTEAT REFUND" by the one-word rule that joins NOWTV and NOW TV. The rule never joins a first word to a longer name: ONE STOP ↔
+  ONE, NOW TV ↔ NOW, JUST EAT ↔ JUST stay unmatched both ways (tests).
+- **9, tests.** `test/refundMatchSubset.spec.ts` "X8": 57 one-purchase rows for findings 1, 2, 3, 5, 6, 7 and JUST EAT (both directions
+  where it applies; every match one e201f0a9 made) and 12 pairs with two same-key purchases (the right business older and a different
+  business newer, 8; two same-business purchases of different amounts, 4), each asserting which purchase the refund goes to. 32 of them
+  fail on `591e7033`. `test/shopQuestionsX7.spec.ts` "X8": on the reviewer's fixture, through / via / using PayPal (£30 with its three
+  lines), eBay £16, BP £25, BP Connect £25, BP Pulse £8; using cash / my card stay the week's answer; private mode; and the reviewer's 44
+  "99p" texts, each with what it logs (or nothing).
+
+**Left as they are (missed on every base, different merchant keys):** "SQ *THE COFFEE HOUSE" ↔ "SQ *COFFEE HOUSE", IZ ↔ IZETTLE, BP ME ↔
+BPME, ONE STOP ↔ ONESTOP, "H & M" ↔ H&M. Also unmatched on every base: "REFUND - CARD FACTORY", "REFUND TO CARD FACTORY", "CARD REFUND CARD
+FACTORY" (its key is CARD CARD FACTORY). **"paypal ebay" as a shop question is left as it is:** it now gets the honest line (was £4, the
+no-star payment alone), since PAYPAL EBAY is read as eBay. "spent 99p store" stays unlogged ("I'm not sure"; a07ea978 logged £0.99
+"STORE"; ambiguous).
+
+**Tallies (rules only).** The XR7 reviewer's 70 pairs: 35 of 35 different businesses unmatched (was 28; BP ← BP PULSE included, fixed by
+PULSE), 30 of 35 same business matched (was 27; the 5 misses are the "left as they are" list); 0 matches e201f0a9 did not allow. Probes:
+JOHN LEWIS PARTNERSHIP CARD, the double-space / tab / lower-case credit cards unmatched; ARGOS CARD and NEXT CARD REFUND matched (decision
+6). X7's FORMATS rows, the XR5 60 pairs and the 60 shop questions: unchanged (their tests pass as written). The reviewer's 42 shop
+questions: via / using PayPal £30, eBay £16, BP £25 changed, "paypal ebay" now the honest line, the other 37 identical to `591e7033`; of 9
+more probes, "what did i spend via paypal" (£30) and eBay this month (£16) changed, the other 7 identical (cash, card, apple pay, bank
+transfer after using / via unchanged); no other business in any answer. The 44 "99p" texts: the 5 wrong amounts fixed, 4 of the 5 no longer logged are
+logged again ("spent 99p store" not). Private mode (`PASSKEY_ENABLED=1`, private on): via / using PayPal, eBay, BP, BP Connect, BP Pulse
+answers are the verify link alone.
+
+**Week's figures.** Four personas × 52 weekly dates (2026), the three plan histories, the review-fix-4, XR4 and XR7 fixtures, through
+`analyse` (refund matches, spending profile, usual week, obligations, income) and through the app (the week's spent, left and today for
+each persona and fixture world): 221 runs, identical to `591e7033`.
+
 ## Results (live model: xAI grok-4.20-0309-non-reasoning, rig env; before the last two fix batches, old checks)
 
 | Eval | Base 6328dd37 | This branch |
@@ -638,3 +761,21 @@ PASS  "cheers" [thanks]
       -> Any time 😊 I'm here whenever you need me.
 
 ```
+
+## Review fix 9 (XR8: the small follow-ups)
+
+The second review of the refund and shop changes (XR8) found review fix 8 safe to merge with named fixes. All are in `src/engine/refunds.ts` unless said.
+
+- **N1 (card wording after a refund word):** "REFUND TO CARD ENDING 1234", "REFUND TO CARD XXXX1234" / "****1234", "REFUND TO VISA CARD" and "REFUND TO DEBIT CARD" are refund wording: the refund matches its own shop again. A name after CARD is still the shop's own word ("REFUND CARD FACTORY").
+- **N2 (MASTERCARD as how it was paid):** after a store number or a refund word, "(VIA) MASTERCARD" is dropped as VISA CARD is ("TESCO STORES 3317 VIA MASTERCARD"). Straight after a bare name it stays a card product ("TESCO MASTERCARD REFUND" is not Tesco the shop).
+- **N3 (`src/brain/moneyWords.ts`):** a text that already holds the stand-in character for "99p Stores" is left alone.
+- **N4 (tests):** the one-word-or-two rule is now asked of `sameBusiness` directly. Two names that share a whole first word ("ONE STOP", "ONE") are told apart by the merchant key, as before.
+- **A (decision):** a shop's own credit is its own business: "ARGOS FINANCIAL" (`financial`), and "<SHOP> PAY" when PAY is the word straight after the name ("NEXT PAY", "VERY PAY"). A payment-method tail ("TESCO STORES 3317 APPLE PAY") is not a credit product.
+- **B:** a payment to PayPal itself that names a shop after a word that is not read past ("PAYPAL PAYMENT ZARA", "PAYPAL INSTANT H&M") is the same business only when every word is the same.
+- **C:** "SHELL RECHARGE" (EV charging, `recharge`) is not Shell petrol.
+
+Decisions kept: "TESCO VISA DEBIT REFUND" matches Tesco Stores (Visa Debit is a way of paying, not a credit product).
+
+Left as they are: "using cash" / "using my card" / "via card" answer with the week (D: no reply exists for "by payment method"; a new one would be a new feature); "99 p stores £2" (with a space, E); "CARD REFUND 12345 TESCO", "PAYPAL PAYMENT EBAY" against "PAYPAL *EBAY", "REFUND TO VISA DEBIT CARD TESCO STORES" stay unmatched (G); "99p store credit £5" asks which amount.
+
+Tests: `test/refundMatchSubset.spec.ts` "X9" (23 rows and the direct one-word-or-two check); `test/hardenC1.spec.ts` (the stand-in).

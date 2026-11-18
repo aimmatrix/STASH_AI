@@ -67,3 +67,12 @@ describe('C1: moneyWords leaves other figures alone', () => {
     expect(moneyWords(t)).toBe(t);
   });
 });
+
+// Review fix 9 (XR8 N3): the stand-in character moneyWords uses for "99p Stores" is never turned into a 9 when a person typed it.
+describe('moneyWords: the 99p Stores stand-in', () => {
+  it('a typed U+E009 is left as typed; "99p stores" still keeps its name', () => {
+    expect(moneyWords('spent  on lunch')).toBe('spent  on lunch');
+    expect(moneyWords('£2 99p stores')).toBe('£2 99p stores');
+    expect(moneyWords('50p store bag')).toBe('£0.50 store bag');
+  });
+});

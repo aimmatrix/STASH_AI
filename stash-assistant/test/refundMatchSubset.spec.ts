@@ -242,6 +242,337 @@ describe('X6: a refund matches its own business\'s purchase, never another', () 
   });
 });
 
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Review fix 7 (XR5 findings A-D, H): real UK bank text. Each pair is a purchase and its refund. For a 'match' pair the property is:
+// matched to THAT purchase, and e201f0a9's rule matched it to that purchase too (so nothing is added). For a 'none' pair: unmatched.
+// Before review fix 7 every 'match' pair below was left unmatched (the 14 XR5 regressions and the partial run's extra pairs).
+// ---------------------------------------------------------------------------------------------------------------------------------
+type FormatPair = [name: string, purchase: string, refund: string, want: 'match' | 'none', counterparty?: string];
+const FORMATS: FormatPair[] = [
+  // A: a processor after the bank's prefix, after a FROM, or without its star.
+  ['A1 card payment to paypal *ebay', 'CARD PAYMENT TO PAYPAL *EBAY ON 12 NOV', 'PAYPAL *EBAY REFUND', 'match'],
+  ['A2 paypal *ebay [eBay] / refund from', 'PAYPAL *EBAY', 'REFUND FROM PAYPAL *EBAY', 'match', 'eBay'],
+  ['A3 paypal *vinted / refund from', 'PAYPAL *VINTED', 'REFUND FROM PAYPAL *VINTED', 'match'],
+  ['A4 pos sq *coffee house', 'POS SQ *COFFEE HOUSE', 'SQ *COFFEE HOUSE REFUND', 'match'],
+  ['A5 google *youtubepremium / refund from', 'GOOGLE *YOUTUBEPREMIUM', 'REFUND FROM GOOGLE *YOUTUBEPREMIUM', 'match'],
+  ['A6 vis paypal *etsy', 'VIS PAYPAL *ETSY', 'PAYPAL *ETSY REFUND', 'match'],
+  ['A7 paypal *ebay / paypal ebay refund (no star)', 'PAYPAL *EBAY', 'PAYPAL EBAY REFUND', 'match'],
+  ['A8 paypal *ebay / refund from (no counterparty)', 'PAYPAL *EBAY', 'REFUND FROM PAYPAL *EBAY', 'match'],
+  ['A9 card payment to paypal *ebay / refund from', 'CARD PAYMENT TO PAYPAL *EBAY', 'REFUND FROM PAYPAL *EBAY', 'match'],
+  ['A10 vis paypal *ebay', 'VIS PAYPAL *EBAY', 'PAYPAL *EBAY REFUND', 'match'],
+  ['A11 card payment to sq *cafe blue', 'CARD PAYMENT TO SQ *CAFE BLUE', 'SQ *CAFE BLUE REFUND', 'match'],
+  ['A12 card payment to sumup *joes barbers', 'CARD PAYMENT TO SUMUP *JOES BARBERS', 'SUMUP *JOES BARBERS REFUND', 'match'],
+  ['A13 card payment to google *youtube', 'CARD PAYMENT TO GOOGLE *YOUTUBE', 'GOOGLE *YOUTUBE REFUND', 'match'],
+  // B: card wording beside a refund word, and the card type, are never the name.
+  ['B1 argos ltd card refund', 'ARGOS LTD 1234', 'ARGOS LTD CARD REFUND', 'match'],
+  ['B2 card refund next directory', 'NEXT DIRECTORY', 'CARD REFUND NEXT DIRECTORY', 'match'],
+  ['B3 tesco stores 3317 card refund', 'TESCO STORES 3317', 'TESCO STORES 3317 CARD REFUND', 'match'],
+  ['B4 card refund tesco stores 3317', 'TESCO STORES 3317', 'CARD REFUND TESCO STORES 3317', 'match'],
+  ['B5 tesco stores 3317 visa card', 'TESCO STORES 3317 VISA CARD', 'TESCO STORES 3317 REFUND', 'match'],
+  ['B6 argos ltd / argos card refund', 'ARGOS LTD', 'ARGOS CARD REFUND', 'match'],
+  // C: petrol, PFS and fuel are one word; at Shell, BP, Esso a petrol word or CONNECT is the brand.
+  ['C1 tesco pfs / tesco petrol refund', 'TESCO PFS 3317', 'TESCO PETROL REFUND', 'match'],
+  ['C2 asda petrol / asda pfs refund', 'ASDA PETROL 4421', 'ASDA PFS REFUND', 'match'],
+  ['C3 shell / shell petrol refund', 'SHELL 4412', 'SHELL PETROL REFUND', 'match'],
+  ['C4 esso / esso fuel refund', 'ESSO 1234', 'ESSO FUEL REFUND', 'match'],
+  ['C5 morrisons fuel / morrisons petrol refund', 'MORRISONS FUEL 123', 'MORRISONS PETROL REFUND', 'match'],
+  ['C6 bp connect / bp refund', 'BP CONNECT 1234', 'BP REFUND', 'match'],
+  ['C7 esso / esso petrol refund', 'ESSO 1234', 'ESSO PETROL REFUND', 'match'],
+  // D: a payment-method word before the name is never its first word.
+  ['D1 contactless payment tesco stores', 'CONTACTLESS PAYMENT TESCO STORES 3317', 'TESCO STORES 3317 REFUND', 'match'],
+  ['D2 apple pay asda stores', 'APPLE PAY ASDA STORES 4421', 'ASDA STORES REFUND', 'match'],
+  ['D3 debit card tesco stores', 'DEBIT CARD TESCO STORES 3317', 'TESCO STORES REFUND', 'match'],
+  ['D4 contactless tesco stores / contactless refund', 'CONTACTLESS TESCO STORES 3317', 'CONTACTLESS TESCO STORES REFUND', 'match'],
+  ['D5 apple pay tesco stores', 'APPLE PAY TESCO STORES 3317', 'TESCO STORES REFUND', 'match'],
+  // The partial run: a name written as one word on one side.
+  ['nowtv.com / now tv refund', 'NOWTV.COM', 'NOW TV REFUND', 'match'],
+  // Still different businesses (the 7 XR5 fixed cross-matches, and guards on this round's readings).
+  ['x tesco bank refund vs tesco stores', 'TESCO STORES 3317', 'TESCO BANK REFUND', 'none'],
+  ['x sainsburys bank refund vs sainsburys', 'SAINSBURYS S/MKTS', 'SAINSBURYS BANK REFUND', 'none'],
+  ['x zara refund vs h&m', 'H&M 123', 'ZARA UK REFUND', 'none'],
+  ['x shell refund vs bp connect', 'BP CONNECT 1234', 'SHELL REFUND', 'none'],
+  ['x odeon refund vs vue', 'VUE CINEMAS', 'ODEON REFUND', 'none'],
+  ['x co-op funeralcare refund vs co-op food', 'CO-OP FOOD 123', 'CO-OP FUNERALCARE REFUND', 'none'],
+  ['x sainsburys petrol refund vs sainsburys store', 'SAINSBURYS S/MKTS', 'SAINSBURYS PETROL REFUND', 'none'],
+  ['x tesco pfs refund vs tesco stores (review fix 4/5 decision kept)', 'TESCO STORES 3317', 'TESCO PFS REFUND', 'none'],
+  ['x tesco stores refund vs tesco pfs', 'TESCO PFS 3317', 'CARD REFUND TESCO STORES', 'none'],
+  ['x sainsburys credit card refund vs sainsburys', 'SAINSBURYS S/MKTS', 'SAINSBURYS CREDIT CARD REFUND', 'none'],
+  ['x tesco bank card refund vs tesco stores', 'TESCO STORES 3317', 'TESCO BANK CARD REFUND', 'none'],
+  ['x paypal depop refund (no star) vs paypal *ebay', 'PAYPAL *EBAY', 'PAYPAL DEPOP REFUND', 'none'],
+  ['x shell energy refund vs shell', 'SHELL 4412', 'SHELL ENERGY REFUND', 'none'],
+  ['x contactless tesco bank refund vs tesco stores', 'CONTACTLESS TESCO STORES 3317', 'TESCO BANK REFUND', 'none'],
+  // (Debatable, left as review fix 5 has them: Amazon Fresh / Music are not AMAZON.CO.UK.)
+  ['x amazon.co.uk refund vs amazon fresh', 'AMAZON FRESH*AB12', 'AMAZON.CO.UK*CD34 REFUND', 'none'],
+  ['x amazon.co.uk refund vs amazon music', 'AMAZON MUSIC*AB12', 'AMAZON.CO.UK REFUND', 'none'],
+];
+
+/** The XR5 reviewer's 60 pairs (xr5-scratch/pairs60.spec.ts): [purchase, purchase counterparty, refund, refund counterparty, same business]. */
+const XR5_60: [string, string | undefined, string, string | undefined, boolean][] = [
+  ['CARD PAYMENT TO PAYPAL *EBAY ON 12 NOV', undefined, 'PAYPAL *EBAY REFUND', undefined, true],
+  ['PAYPAL *EBAY', 'eBay', 'REFUND FROM PAYPAL *EBAY', 'eBay', true],
+  ['PAYPAL *VINTED', undefined, 'REFUND FROM PAYPAL *VINTED', undefined, true],
+  ['POS SQ *COFFEE HOUSE', undefined, 'SQ *COFFEE HOUSE REFUND', undefined, true],
+  ['SUMUP *HAIR BY JO', undefined, 'REFUND SUMUP *HAIR BY JO', undefined, true],
+  ['ZETTLE_*CRAFT FAIR', undefined, 'ZETTLE_*CRAFT FAIR REFUND', undefined, true],
+  ['GOOGLE *YOUTUBEPREMIUM', undefined, 'REFUND FROM GOOGLE *YOUTUBEPREMIUM', undefined, true],
+  ['KLARNA*ZALANDO', undefined, 'KLARNA*ZALANDO REFUND', undefined, true],
+  ['CLEARPAY*BOOHOO', undefined, 'CLEARPAY*BOOHOO REFUND', undefined, true],
+  ['VIS PAYPAL *ETSY', undefined, 'PAYPAL *ETSY REFUND', undefined, true],
+  ['CONTACTLESS PAYMENT TESCO STORES 3317', undefined, 'TESCO STORES 3317 REFUND', undefined, true],
+  ['APPLE PAY ASDA STORES 4421', undefined, 'ASDA STORES REFUND', undefined, true],
+  ['TESCO STORES 3317 APPLEPAY', undefined, 'TESCO STORES 3317 REFUND', undefined, true],
+  ['))) PRET A MANGER 123', undefined, 'PRET A MANGER REFUND', undefined, true],
+  ['TESCO STORES 3317', undefined, 'REFUND FROM TESCO STORES 3317', undefined, true],
+  ['ARGOS LTD 1234', undefined, 'ARGOS LTD CARD REFUND', undefined, true],
+  ['NEXT DIRECTORY', undefined, 'CARD REFUND NEXT DIRECTORY', undefined, true],
+  ['BOOTS 1234', undefined, 'BOOTS 1234 RETURN', undefined, true],
+  ['ZARA UK 123', undefined, 'REVERSAL ZARA UK', undefined, true],
+  ['CURRYS 1234', undefined, 'CURRYS CREDIT', undefined, true],
+  ['MCDONALDS 1234 LEEDS', undefined, 'MCDONALDS RESTAURANT REFUND', undefined, true],
+  ['TESCO EXTRA 3317', undefined, 'TESCO EXPRESS REFUND', undefined, true],
+  ['AMAZON.CO.UK*AB12C', undefined, 'AMZN MKTP UK*CD34E REFUND', undefined, true],
+  ['AMAZON PRIME*EF56', undefined, 'AMAZON PRIME*GH78 REFUND', undefined, true],
+  ['BOOTS 1234', undefined, 'BOOTS.COM REFUND', undefined, true],
+  ['SAINSBURYS S/MKTS', undefined, 'SAINSBURYS PETROL REFUND', undefined, false],
+  ['JOHN LEWIS', undefined, 'JOHN LEWIS & PARTNERS REFUND', undefined, true],
+  ['M&S SIMPLY FOOD 0123', undefined, 'M&S REFUND', undefined, true],
+  ['ASOS.COM', undefined, 'ASOS REFUND', undefined, true],
+  ['TRAINLINE', undefined, 'TRAINLINE.COM REFUND', undefined, true],
+  ['UBER *TRIP', undefined, 'UBER *TRIP HELP.UBER.COM REFUND', undefined, true],
+  ['DELIVEROO PLUS', undefined, 'DELIVEROO REFUND', undefined, false],
+  ['DELIVEROO', undefined, 'DELIVEROO REFUND', undefined, true],
+  ['TESCO PFS 3317', undefined, 'TESCO PETROL REFUND', undefined, true],
+  ['ASDA PETROL 4421', undefined, 'ASDA PFS REFUND', undefined, true],
+  ['SHELL 4412', undefined, 'SHELL PETROL REFUND', undefined, true],
+  ['ESSO 1234', undefined, 'ESSO FUEL REFUND', undefined, true],
+  ['ONE STOP 1234', undefined, 'ONE STOP REFUND', undefined, true],
+  ['CARD FACTORY 123', undefined, 'CARD FACTORY REFUND', undefined, true],
+  ['PETS AT HOME 1234', undefined, 'PETS AT HOME REFUND', undefined, true],
+  ['MONEY SHOP 1', undefined, 'MONEY SHOP REFUND', undefined, true],
+  ['TESCO STORES 3317', undefined, 'TESCO STORES 3317 VISA CREDIT', undefined, true],
+  ['VIRGIN MEDIA', undefined, 'VIRGIN MEDIA CREDIT', undefined, true],
+  ['AMAZON MUSIC*AB12', undefined, 'AMAZON MUSIC REFUND', undefined, true],
+  ['APPLE.COM/BILL', 'Apple Music', 'APPLE.COM/BILL REFUND', 'Apple Music', true],
+  ['AMAZON.CO.UK*AB12C', undefined, 'AMAZON.CO.UK*ZZ99Q', undefined, true],
+  ['TESCO STORES 3317', undefined, 'TESCO STORES 3317', undefined, true],
+  ['PAYPAL *EBAY', undefined, 'PAYPAL *EBAY', undefined, true],
+  ['TESCO STORES 3317', undefined, 'TESCO BANK REFUND', undefined, false],
+  ['SHELL 4412', undefined, 'SHELL ENERGY REFUND', undefined, false],
+  ['UBER *TRIP', undefined, 'UBER *EATS REFUND', undefined, false],
+  ['AMAZON.CO.UK*AB12', undefined, 'AMAZON PRIME*EF56 REFUND', undefined, false],
+  ['PAYPAL *EBAY', undefined, 'PAYPAL *DEPOP REFUND', undefined, false],
+  ['H&M 123', undefined, 'ZARA UK REFUND', undefined, false],
+  ['NEXT RETAIL', undefined, 'RIVER ISLAND REFUND', undefined, false],
+  ['BP CONNECT 1234', undefined, 'SHELL REFUND', undefined, false],
+  ['SAINSBURYS S/MKTS', undefined, 'SAINSBURYS BANK REFUND', undefined, false],
+  ['VUE CINEMAS', undefined, 'ODEON REFUND', undefined, false],
+  ['NETFLIX.COM', undefined, 'DISNEY PLUS REFUND', undefined, false],
+  ['CO-OP FOOD 123', undefined, 'CO-OP FUNERALCARE REFUND', undefined, false],
+];
+
+describe('X7: real bank text (XR5 findings A-D, H)', () => {
+  const both = (p: string, r: string, pcp?: string, rcp?: string) => {
+    const txns = [t('p', '2026-11-05', -2000, p, pcp ? { counterparty: pcp } : {}), t('r', '2026-11-10', 1000, r, { type: 'refund', ...(rcp ? { counterparty: rcp } : {}) })];
+    return { txns, before: E201_MATCH(txns).find((x) => x.id === 'r')?.refundOf ?? null, after: matchRefunds(txns).find((x) => x.id === 'r')?.refundOf ?? null };
+  };
+  for (const [name, p, r, want, cp] of FORMATS) {
+    it(`${name}: ${want === 'match' ? 'matched to that purchase (as e201f0a9 did)' : 'unmatched'}`, () => {
+      const x = both(p, r, cp, cp);
+      expect(check(x.txns).added, name).toEqual([]);
+      if (want === 'match') { expect(x.before, `${name}: e201f0a9 allowed it`).toBe('p'); expect(x.after, name).toBe('p'); }
+      else expect(x.after, name).toBeNull();
+    });
+  }
+  it('the XR5 reviewer\'s 60 pairs: 46 same business all matched, 13 of 14 different businesses unmatched (Deliveroo Plus as before), none e201f0a9 did not allow', () => {
+    expect(XR5_60).toHaveLength(60);
+    const tally = { same: 0, sameMatched: 0, diff: 0, diffUnmatched: 0, notE201: 0, crossFixed: 0 };
+    const stillMatched: string[] = [];
+    for (const [p, pc, r, rc, same] of XR5_60) {
+      const x = both(p, r, pc, rc);
+      expect(check(x.txns).added, `${p} / ${r}`).toEqual([]);
+      if (x.after !== null && x.after !== x.before) tally.notE201 += 1;
+      if (same) { tally.same += 1; if (x.after === 'p') tally.sameMatched += 1; }
+      else {
+        tally.diff += 1;
+        if (x.after === null) { tally.diffUnmatched += 1; if (x.before !== null) tally.crossFixed += 1; } else stillMatched.push(`${p} / ${r}`);
+      }
+    }
+    expect(tally).toEqual({ same: 46, sameMatched: 46, diff: 14, diffUnmatched: 13, notE201: 0, crossFixed: 7 });
+    // (XR5 finding I, left as it is: a DELIVEROO REFUND goes to the latest DELIVEROO purchase, Plus or not, as on e201f0a9.)
+    expect(stillMatched).toEqual(['DELIVEROO PLUS / DELIVEROO REFUND']);
+  });
+});
+
+// Review fix 8 (XR7 findings 1, 2, 3, 5, 6, 7, JUST EAT): one purchase, one refund. 'match' rows: e201f0a9 matched it too.
+const X8_ROWS: [finding: string, purchase: string, refund: string, want: 'match' | 'none'][] = [
+  // (1: spacing never joins a card product to its shop; CC, CREDITCARD, MASTERCARD however written.)
+  ['1', 'TESCO STORES 3317', 'TESCO CREDIT  CARD REFUND', 'none'],
+  ['1', 'SAINSBURYS S/MKTS', 'SAINSBURYS CREDIT  CARD REFUND', 'none'],
+  ['1', 'M&S SIMPLY FOOD', 'M&S CREDIT  CARD REFUND', 'none'],
+  ['1', 'TESCO STORES 3317', 'tesco credit  card refund', 'none'],
+  ['1', 'TESCO STORES 3317', 'TESCO CREDIT\tCARD REFUND', 'none'],
+  ['1', 'TESCO STORES 3317', 'TESCO CREDIT CARD  REFUND', 'none'],
+  ['1', 'SAINSBURYS S/MKTS', 'SAINSBURYS CC REFUND', 'none'],
+  ['1', 'TESCO STORES 3317', 'TESCO CREDITCARD REFUND', 'none'],
+  ['1', 'TESCO STORES 3317', 'TESCO MASTERCARD REFUND', 'none'],
+  ['1', 'TESCO STORES 3317', 'TESCO MASTER CARD REFUND', 'none'],
+  ['1', 'TESCO CREDITCARD 1234', 'TESCO STORES REFUND', 'none'],
+  ['1', 'TESCO CREDIT  CARD', 'TESCO STORES 3317 REFUND', 'none'],
+  ['1', 'SAINSBURYS CC 1234', 'SAINSBURYS S/MKTS REFUND', 'none'],
+  ['1', 'TESCO CREDIT CARD', 'TESCO CREDIT  CARD REFUND', 'match'],
+  ['1', 'SAINSBURYS CC 1234', 'SAINSBURYS CC REFUND', 'match'],
+  // (2: VISA CARD / DEBIT CARD after a bare name is the shop's card; at the start, after a store number or a refund word it is how it was paid.)
+  ['2', 'TESCO STORES 3317', 'TESCO VISA CARD REFUND', 'none'],
+  ['2', 'TESCO STORES 3317', 'TESCO DEBIT CARD REFUND', 'none'],
+  ['2', 'TESCO VISA CARD', 'TESCO VISA CARD REFUND', 'match'],
+  ['2', 'TESCO STORES 3317 VISA CARD', 'TESCO STORES 3317 REFUND', 'match'],
+  ['2', 'TESCO STORES 3317', 'VISA CARD TESCO STORES REFUND', 'match'],
+  ['2', 'TESCO STORES 3317', 'TESCO STORES REFUND VISA DEBIT', 'match'],
+  // (3: PAYPAL / PP and a name, no star, is through PayPal; a payment to PayPal itself is not a shop.)
+  ['3', 'EBAY O/S 1234', 'PAYPAL EBAY REFUND', 'match'],
+  ['3', 'PAYPAL EBAY', 'PAYPAL *EBAY REFUND', 'match'],
+  ['3', 'PAYPAL *EBAY', 'PAYPAL EBAY REFUND', 'match'],
+  ['3', 'PP EBAY', 'EBAY REFUND', 'match'],
+  ['3', 'PAYPAL *EBAY', 'PAYPAL PAYMENT REFUND', 'none'],
+  ['3', 'PAYPAL *EBAY', 'PAYPAL CREDIT REFUND', 'none'],
+  ['3', 'PAYPAL *EBAY', 'PAYPAL TRANSFER REFUND', 'none'],
+  ['3', 'PAYPAL *EBAY', 'PAYPAL PAY IN 3 REFUND', 'none'],
+  // (5: CARD after a refund word is dropped only at the end or before a number, never a name's first word.)
+  ['5', 'CARD FACTORY 123', 'REFUND CARD FACTORY', 'match'],
+  ['5', 'CARD FACTORY 123', 'CARD FACTORY REFUND', 'match'],
+  ['5', 'CARDIFF CITY FC', 'CARDIFF CITY FC REFUND', 'match'],
+  ['5', 'CARDS DIRECT', 'CARDS DIRECT REFUND', 'match'],
+  ['5', 'CARD FACTORY 123', 'MOONPIG CARD REFUND', 'none'],
+  // (6, decided: a named credit product is its own business; "<SHOP> CARD REFUND" is refund wording, the shop.)
+  ['6', 'JOHN LEWIS', 'JOHN LEWIS PARTNERSHIP CARD REFUND', 'none'],
+  ['6', 'JOHN LEWIS PARTNERSHIP CARD', 'JOHN LEWIS REFUND', 'none'],
+  ['6', 'JOHN LEWIS PARTNERSHIP CARD', 'JOHN LEWIS PARTNERSHIP CARD REFUND', 'match'],
+  ['6', 'NEXT RETAIL', 'NEXT STORE CARD REFUND', 'none'],
+  ['6', 'ARGOS LTD', 'ARGOS CARD 1234', 'none'],
+  ['6', 'ARGOS CARD 1234', 'ARGOS LTD REFUND', 'none'],
+  ['6', 'NEXT RETAIL', 'NEXT CARD PAYMENT', 'none'],
+  ['6', 'ARGOS LTD', 'ARGOS CARD REFUND', 'match'],
+  ['6', 'ARGOS LTD 1234', 'ARGOS LTD CARD REFUND', 'match'],
+  ['6', 'TESCO STORES 3317', 'TESCO STORES 3317 REFUND TO CARD', 'match'],
+  // (7: BP Pulse, EV charging, is not BP petrol; BP Connect is BP.)
+  ['7', 'BP 1234', 'BP PULSE REFUND', 'none'],
+  ['7', 'BP PULSE 1234', 'BP CONNECT REFUND', 'none'],
+  ['7', 'BP CONNECT 1234', 'BP PULSE REFUND', 'none'],
+  ['7', 'BP PULSE 1234', 'BP PULSE REFUND', 'match'],
+  ['7', 'BP CONNECT 1234', 'BP REFUND', 'match'],
+  // (One word or two is the same name; the rule never joins a first word to a longer name.)
+  ['just eat', 'JUST EAT.CO.UK LTD', 'JUSTEAT REFUND', 'match'],
+  ['just eat', 'JUSTEAT', 'JUST EAT.CO.UK REFUND', 'match'],
+  ['just eat', 'ONE STOP 1234', 'ONE REFUND', 'none'],
+  ['just eat', 'ONE 1234', 'ONE STOP REFUND', 'none'],
+  ['just eat', 'NOW TV 1234', 'NOW REFUND', 'none'],
+  ['just eat', 'NOW 1234', 'NOW TV REFUND', 'none'],
+  ['just eat', 'JUST EAT 1234', 'JUST REFUND', 'none'],
+  ['just eat', 'JUST 1234', 'JUST EAT REFUND', 'none'],
+];
+
+/**
+ * Review fix 8 (XR7 finding 9): two purchases with the same merchant key, one refund. [name, older purchase, newer purchase, refund, the
+ * one it must go to]. Amounts in pence; the refund lands 10 Nov, the purchases 1 Nov (older) and 5 Nov (newer).
+ */
+const X8_TWO: [name: string, older: [string, number], newer: [string, number], refund: [string, number], want: 'older' | 'newer' | 'none'][] = [
+  // (The right business older, a different business newer: e201f0a9 took the newer one.)
+  ['credit card, not the newer store', ['TESCO CREDIT CARD', -5000], ['TESCO STORES 3317', -5000], ['TESCO CREDIT  CARD REFUND', 1000], 'older'],
+  ['Tesco visa card, not the newer store', ['TESCO VISA CARD', -5000], ['TESCO STORES 3317', -5000], ['TESCO VISA CARD REFUND', 1000], 'older'],
+  ['the store, not the newer credit card', ['TESCO STORES 3317', -5000], ['TESCO CREDITCARD 1234', -5000], ['TESCO STORES REFUND', 1000], 'older'],
+  ['BP Pulse, not the newer BP Connect', ['BP PULSE 99', -3000], ['BP CONNECT 1234', -3000], ['BP PULSE REFUND', 1000], 'older'],
+  ['BP Connect, not the newer BP Pulse', ['BP CONNECT 1234', -3000], ['BP PULSE 99', -3000], ['BP CONNECT REFUND', 1000], 'older'],
+  ['John Lewis card, not the newer store', ['JOHN LEWIS PARTNERSHIP CARD', -5000], ['JOHN LEWIS', -5000], ['JOHN LEWIS PARTNERSHIP CARD REFUND', 1000], 'older'],
+  ['Argos, not the newer Argos card', ['ARGOS LTD', -5000], ['ARGOS CARD 1234', -5000], ['ARGOS CARD REFUND', 1000], 'older'],
+  ['Sainsbury\'s, not the newer CC', ['SAINSBURYS S/MKTS', -5000], ['SAINSBURYS CC 1234', -5000], ['SAINSBURYS S/MKTS REFUND', 1000], 'older'],
+  // (Two purchases of the same business, different amounts: the latest with enough left.)
+  ['Tesco: the newer is too small', ['TESCO STORES 3317', -5000], ['TESCO STORES 3317', -2000], ['TESCO STORES REFUND', 3000], 'older'],
+  ['Tesco: the newer has enough', ['TESCO STORES 3317', -5000], ['TESCO STORES 3317', -2000], ['TESCO STORES REFUND', 1000], 'newer'],
+  ['eBay through PayPal: the newer is too small', ['PAYPAL *EBAY', -4000], ['PP*EBAY', -500], ['PAYPAL EBAY REFUND', 1000], 'older'],
+  ['Card Factory: the newer is too small', ['CARD FACTORY 123', -1500], ['CARD FACTORY 123', -800], ['REFUND CARD FACTORY', 1000], 'older'],
+];
+
+describe('X8: card products, PayPal without a star, Card Factory, BP Pulse (XR7 findings 1-3, 5-7, 9)', () => {
+  it('there are 57 one-purchase rows and 12 two-purchase rows', () => { expect(X8_ROWS).toHaveLength(57); expect(X8_TWO).toHaveLength(12); });
+  for (const [f, p, r, want] of X8_ROWS) {
+    it(`finding ${f}: ${p} <- ${JSON.stringify(r)}: ${want === 'match' ? 'matched (as e201f0a9 did)' : 'unmatched'}`, () => {
+      const txns = [t('p', '2026-11-05', -2000, p), t('r', '2026-11-10', 1000, r, { type: 'refund' })];
+      expect(check(txns).added).toEqual([]);
+      const after = matchRefunds(txns).find((x) => x.id === 'r')?.refundOf ?? null;
+      if (want === 'match') {
+        expect(E201_MATCH(txns).find((x) => x.id === 'r')?.refundOf, 'e201f0a9 allowed it').toBe('p');
+        expect(after).toBe('p');
+      } else expect(after).toBeNull();
+    });
+  }
+  for (const [name, [od, oa], [nd, na], [rd, ra], want] of X8_TWO) {
+    it(`two purchases: ${name}`, () => {
+      const txns = [t('old', '2026-11-01', oa, od), t('new', '2026-11-05', na, nd), t('r', '2026-11-10', ra, rd, { type: 'refund' })];
+      expect(check(txns).added).toEqual([]);
+      expect(matchRefunds(txns).find((x) => x.id === 'r')?.refundOf ?? null).toBe(want === 'older' ? 'old' : want === 'newer' ? 'new' : null);
+    });
+  }
+});
+
+// Review fix 9 (XR8 N1, N2, N4, A, B, C): [purchase, refund, want]. 'match' rows are ones e201f0a9 matched.
+const X9_ROWS: [string, string, 'match' | 'none'][] = [
+  // (N1: refund wording that names the card, never a different business.)
+  ['TESCO STORES 3317', 'TESCO STORES REFUND TO CARD ENDING 1234', 'match'],
+  ['TESCO STORES 3317', 'TESCO STORES REFUND TO CARD XXXX1234', 'match'],
+  ['TESCO STORES 3317', 'TESCO STORES REFUND TO CARD ****1234', 'match'],
+  ['TESCO STORES 3317', 'TESCO STORES REFUND TO VISA CARD', 'match'],
+  ['TESCO STORES 3317', 'TESCO STORES REFUND TO DEBIT CARD', 'match'],
+  ['CARD FACTORY 123', 'REFUND CARD FACTORY', 'match'],
+  ['TESCO STORES 3317', 'TESCO CREDIT CARD REFUND', 'none'],
+  ['TESCO STORES 3317', 'TESCO VISA CARD REFUND', 'none'],
+  // (N2: MASTERCARD as how it was paid; straight after the bare name it is the card product.)
+  ['TESCO STORES 3317 VIA MASTERCARD', 'TESCO STORES REFUND', 'match'],
+  ['TESCO STORES 3317', 'TESCO STORES 3317 MASTERCARD REFUND', 'match'],
+  ['TESCO STORES 3317', 'TESCO MASTERCARD REFUND', 'none'],
+  // (A: a shop's own credit is not the shop.)
+  ['NEXT RETAIL LTD', 'NEXT PAY REFUND', 'none'],
+  ['NEXT PAY', 'NEXT RETAIL REFUND', 'none'],
+  ['NEXT PAY', 'NEXT PAY REFUND', 'match'],
+  ['ARGOS LTD', 'ARGOS FINANCIAL REFUND', 'none'],
+  ['ARGOS FINANCIAL SERVICES', 'ARGOS REFUND', 'none'],
+  ['TESCO STORES 3317 APPLE PAY', 'TESCO STORES REFUND', 'match'],
+  // (B: two shops after a payment to PayPal itself.)
+  ['PAYPAL PAYMENT ZARA', 'PAYPAL PAYMENT H&M REFUND', 'none'],
+  ['PAYPAL INSTANT ZARA', 'PAYPAL INSTANT H&M REFUND', 'none'],
+  ['PAYPAL PAYMENT ZARA', 'PAYPAL PAYMENT ZARA REFUND', 'match'],
+  // (C: EV charging is not the petrol station.)
+  ['SHELL 4412', 'SHELL RECHARGE REFUND', 'none'],
+  ['SHELL RECHARGE', 'SHELL PETROL REFUND', 'none'],
+  ['SHELL RECHARGE', 'SHELL RECHARGE REFUND', 'match'],
+];
+
+describe('X9: card wording, MASTERCARD, a shop\'s own credit, PayPal payment names, Shell Recharge (XR8 N1, N2, A, B, C)', () => {
+  for (const [p, r, want] of X9_ROWS) {
+    it(`${p} <- ${r}: ${want === 'match' ? 'matched (as e201f0a9 did)' : 'unmatched'}`, () => {
+      const txns = [t('p', '2026-11-05', -2000, p), t('r', '2026-11-10', 1000, r, { type: 'refund' })];
+      expect(check(txns).added).toEqual([]);
+      const after = matchRefunds(txns).find((x) => x.id === 'r')?.refundOf ?? null;
+      if (want === 'match') {
+        expect(E201_MATCH(txns).find((x) => x.id === 'r')?.refundOf, 'e201f0a9 allowed it').toBe('p');
+        expect(after).toBe('p');
+      } else expect(after).toBeNull();
+    });
+  }
+  // (XR8 N4: the one-word-or-two rule asked directly, whatever the merchant keys are: a name written as one word is the same as its two
+  // words, and never the same as its first part alone. Two names that share a whole first word, "ONE STOP" and "ONE", are told apart by
+  // the merchant key, not by sameBusiness: the rows above.)
+  it('sameBusiness: one word or two', () => {
+    const same = (a: string, b: string) => sameBusiness({ description: a }, { description: b });
+    expect(same('NOWTV.COM', 'NOW TV REFUND')).toBe(true);
+    expect(same('JUST EAT.CO.UK LTD', 'JUSTEAT REFUND')).toBe(true);
+    for (const [a, b] of [['ONESTOP', 'ONE REFUND'], ['NOWTV', 'NOW REFUND'], ['JUSTEAT', 'JUST REFUND'], ['JUSTEAT', 'JUST PARK REFUND'],
+      ['NOWTV.COM', 'NOW THEN REFUND'], ['ONESTOP 1234', 'ONE CALL REFUND']] as const) {
+      expect(same(a, b), `${a} / ${b}`).toBe(false);
+      expect(same(b, a), `${b} / ${a}`).toBe(false);
+    }
+  });
+});
+
 /** Each fixture's txns as analyse() gives them to matchRefunds (after resolveMoves). */
 function fixtures(): { name: string; asOf: IsoDay; txns: Txn[] }[] {
   const out: { name: string; asOf: IsoDay; txns: Txn[] }[] = [];
@@ -260,9 +591,10 @@ describe('X6: every fixture in the repo', () => {
       expect(check(f.txns), f.name).toEqual({ moved: [], unmatched: [], added: [] });
       expect([...pairs(matchRefunds(f.txns))].sort(), f.name).toEqual([...pairs(E201_MATCH(f.txns))].sort());
     }
-    // (No persona or plan history has a bank-marked refund today, so refund matching changes nothing there; the golden transcripts,
-    // test/e2e.spec.ts, are the end-to-end check.)
-    expect(refunds).toBeGreaterThanOrEqual(0);
+    // (Review fix 7, XR5 finding H: no persona or plan history holds a refund txn after resolveMoves, so this check is true but says
+    // nothing about refunds. The real bank formats are checked pair by pair in 'X7: real bank text' above. If a fixture gains a refund,
+    // this count fails on purpose: look at what it changes.)
+    expect(refunds).toBe(0);
   });
 
   it('the review-fix-4 fixture and the XR4 look-alikes fixture: (a)-(d) hold; every changed e201f0a9 match listed, moved or unmatched', () => {

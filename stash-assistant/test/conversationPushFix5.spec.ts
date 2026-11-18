@@ -155,8 +155,9 @@ const SWEEP: Row[] = [
   ["how much did i spend on tfl this week", "*£8.40 at TfL this week so far.*", ["TRANSPORT FOR LONDON £5.60", "TFL TRAVEL CH £2.80"]],
   ["how much did i spend on transport for london this week", "*£8.40 at TfL this week so far.*", ["TRANSPORT FOR LONDON £5.60", "TFL TRAVEL CH £2.80"]],
   ["how much did i spend at tesco this week", "*£113.99 at Tesco this week so far.*", ["TESCO PFS £45", "TESCO STORES £32.49", "TESCO PETROL £30", "TESCO EXPRESS £6.50"]],
-  ["how much at tesco petrol this week", "*£30 at Tesco Petrol this week so far.*", []],
-  ["how much at tesco pfs this week", "*£45 at Tesco Pfs this week so far.*", []],
+  // (Review fix 7, finding G: PFS, FUEL and PETROL are one petrol station: Tesco Petrol is TESCO PFS and TESCO PETROL, never Tesco Stores.)
+  ["how much at tesco petrol this week", "*£75 at Tesco Petrol this week so far.*", ["TESCO PFS £45", "TESCO PETROL £30"]],
+  ["how much at tesco pfs this week", "*£75 at Tesco Pfs this week so far.*", ["TESCO PFS £45", "TESCO PETROL £30"]],
   ["how much did i spend at paypal this week", "*£25 through PayPal this week so far.*", []],
   ["how much did i spend at ebay this week", "*£25 at eBay this week so far.*", []],
   ["how much did i spend at depop this week", CANT, []],
