@@ -56,10 +56,18 @@ export function deflection(raw: string): string | null {
     const asked = !!pay[1];
     const name = nameIn(pay[2]);
     const amount = amountIn(pay[2]);
-    // "send help" is not a payment; "pay 4 for the cinema, £36" (no name, not asked of Stash) is the rules' own question.
-    if (!name && !(asked && amount)) return null;
+    // "send help" is not a payment; "pay 4 for the cinema, £36" (no name, not asked of Stash) is the rules' own question. "send £3" or
+    // "transfer £3" with no one named is a payment asked for, never spending "on send" (live test, 17 Nov 2026).
+    const sendVerb = /^(?:(?:hey |hi |ok |okay |so |also |and |stash,? )*)?(?:(?:can|could|will|would) (?:u|you|ya|stash)(?: please| pls| plz)? |please |pls |plz )?(?:send|transfer)\b/.test(t);
+    if (!name && !((asked || sendVerb) && amount)) return null;
     if (!sendMoneyOn()) return CANT_PAY;
     return name ? payVia(name, amount) : paySomeone(amount);
+  }
+  // "just send £3", "ok then transfer £10": a few lead words, then send/transfer and an amount. Never spending "on send".
+  const lateSend = /^(?:[\p{L}']+ ){1,3}(?:send|transfer) ([£₦$€]?\d[\d,]*(?:\.\d{1,2})?)(?: (?:quid|pounds?))?$/u.exec(t);
+  if (lateSend) {
+    if (!sendMoneyOn()) return CANT_PAY;
+    return paySomeone(amountIn(lateSend[1]));
   }
   if (BANK_ASK.test(t) && multiBankOn()) return ADD_BANK;
   if (REMIND_ASK.test(t)) return CANT_REMIND;

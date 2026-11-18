@@ -1028,13 +1028,25 @@ async function paidTurn(state: UserState, s: Extract<SplitSentence, { kind: 'pai
   return true;
 }
 
-/** "cancel the dinner split", "cancel the split with Jay". The split's page stops working (split/token.ts splitLinkLive); its spend stays. */
+/** "cancel that split" reaches back this far to the newest open split. */
+const THAT_SPLIT_MS = 60 * 60 * 1000;
+
+/** "cancel the dinner split", "cancel the split with Jay", "cancel the £30 dinner split", "cancel that split". The split's page stops working (split/token.ts splitLinkLive); its spend stays. */
 async function cancelTurn(state: UserState, s: Extract<SplitSentence, { kind: 'cancel' }>, c: SplitTurnCtx): Promise<boolean> {
-  const open = (state.splits ?? []).filter((x) => !x.cancelledAt
+  let open = (state.splits ?? []).filter((x) => !x.cancelledAt
     && (!s.label || shareWord(x.label, s.label))
-    && (!s.name || x.people.some((p) => sameFirst(p.name, s.name!))));
+    && (!s.name || x.people.some((p) => sameFirst(p.name, s.name!)))
+    && (s.totalMinor === undefined || x.totalMinor === s.totalMinor));
+  // Live test (17 Nov): "cancel that split" just after making one means that one (made in the last hour, the newest still open).
+  if (s.ref === 'that' && open.length > 1) {
+    const newest = [...open].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+    if (c.now.getTime() - Date.parse(newest.createdAt) <= THAT_SPLIT_MS) open = [newest];
+  }
   if (open.length === 0) { await c.say('reply', copy.cancelNone()); return true; }
-  if (open.length > 1) { await c.say('reply', copy.cancelWhich(open.map((x) => x.label))); return true; }
+  if (open.length > 1) {
+    await c.say('reply', copy.cancelWhich(open.map((x) => ({ label: x.label, totalMinor: x.totalMinor, currency: x.currency, names: x.people.map((p) => p.name), day: x.createdDay }))));
+    return true;
+  }
   const split = open[0];
   const before = structuredClone(split);
   split.cancelledAt = c.now.toISOString();

@@ -3865,7 +3865,15 @@ function describeChange(c: Ctx, rec: UndoRecord): { what: string; say: string; a
     case 'goal_new': return { what: `your ${ch.goalName} goal`, say: `undo the ${ch.goalName} goal`, text: `${ch.goalName} goal`.toLowerCase() };
     case 'goal_cancel': return { what: `cancelling ${ch.goal.name}`, say: `undo cancelling ${ch.goal.name}`, text: `${ch.goal.name} goal cancel`.toLowerCase() };
     case 'answer': return { what: `your answer "${ch.label}"`, say: 'undo my answer', text: `answer ${ch.label}`.toLowerCase() };
-    case 'split_new': case 'split_cancel': return splitCopy.splitChangeName(ch.kind, ch.label);
+    case 'split_new': {
+      const named = splitCopy.splitChangeName(ch.kind, ch.label);
+      // Live test (17 Nov, Terra R7c): "undo the £24 on dinner" could not find the £24 a split had logged ("I can't find that to undo").
+      // A split that logged a spend is also named by that spend's amount and words; undoing it takes back the split and the spend.
+      const txn = ch.txn && (c.state.txns.find((t) => t.id === ch.txn!.id) ?? ch.txn);
+      if (!txn) return named;
+      return { ...named, amount: -txn.amount, text: `${named.text} ${itemLabel(c, txn) ?? ''} ${txn.description}`.toLowerCase() };
+    }
+    case 'split_cancel': return splitCopy.splitChangeName(ch.kind, ch.label);
     case 'split_paid': return splitCopy.splitChangeName(ch.kind, ch.label, ch.before.name);
     case 'category_plan': return { what: 'your budget by category', say: 'undo the budget by category', text: 'budget by category plan' };
     case 'screenshot_batch': return describeScreenshotBatch(ch);
