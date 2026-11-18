@@ -84,6 +84,17 @@ export function spendParts(raw: string): string[] | null {
   return [first, ...rest.map((b) => (verb && !VERB_AT_START.test(b) ? `${verb.toLowerCase()} ${b.replace(/^another\s+/i, '')}` : b))];
 }
 
+/**
+ * The thing a part names, for a label when the rules give none ("bought a £4 card": the rules keep "card" out of labels, it is usually how
+ * someone paid). The words after the figure, without a leading on/for/at/a; undefined when there are none or more than three.
+ */
+export function partThing(part: string): string | undefined {
+  const m = /(?:[£₦$€]\s?\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*(?:\.\d{1,2})?\s?(?:quid|pounds?))\s+(.+)$/i.exec(part.trim());
+  const words = m?.[1].replace(/^(?:(?:on|for|at)\s+)?(?:(?:an?|the|some|my)\s+)?/i, '').trim();
+  if (!words || words.split(/\s+/).length > 3 || !/^[\p{L}][\p{L}' -]*$/u.test(words)) return undefined;
+  return words.toLowerCase();
+}
+
 /** Two spends in one text, each made to stand alone; null for anything else (spendParts with exactly two parts). */
 export function twoSpendParts(raw: string): [string, string] | null {
   const parts = spendParts(raw);

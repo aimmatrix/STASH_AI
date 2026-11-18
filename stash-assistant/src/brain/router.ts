@@ -88,7 +88,7 @@ import { trustTurn } from './trustTurn';
 import { parseGoalKeep, parseGoalCancel, parseGoalTargetChange } from './goalCancel';
 import { notARequest, speechAct, spendNegated } from './speechAct';
 import { spendVerdict } from './spendClause';
-import { focusSpend, spendParts } from './spendFocus';
+import { focusSpend, partThing, spendParts } from './spendFocus';
 import { goalNamedIn, readGoalPick, resolveGoal } from './goalResolve';
 import { accountNamesOf, checkCommand, commandLabel, commandRun, offerFirstFits, offerGrounded, suggestFor } from './commands';
 import { standsAlone, type OpenItem } from './standsAlone';
@@ -4199,13 +4199,13 @@ async function twoSpendsTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boole
   if (!parts) return false;
   const read = parts.map((p) => ({ p, r: parseRules(p, { today: snap.today }) }));
   const sure = read.every(({ p, r }) => r.intent.type === 'log_spend' && r.confidence >= RULES_SURE && !r.alternatives?.length && !r.notSpend && !r.unsure
-    && (r.intent.day === undefined || r.intent.day === snap.today) && spendVerdict(p) === null && !!spendLabel(r.intent.label, p));
+    && (r.intent.day === undefined || r.intent.day === snap.today) && spendVerdict(p) === null && !!(spendLabel(r.intent.label, p) ?? partThing(p)));
   if (!sure) return false;
   const { state, deps } = c;
   const today = toLocalIsoDay(c.now, timeZoneFor(state.profile));
   const made = read.map(({ p, r }) => {
     const intent = r.intent as Extract<Intent, { type: 'log_spend' }>;
-    const label = spendLabel(intent.label, p);
+    const label = spendLabel(intent.label, p) ?? partThing(p);
     return { intent, label, txn: { id: '', date: today, amount: -Math.abs(intent.amount), description: (label ?? 'cash spend').toUpperCase(), type: 'cash_manual', category: intent.category ?? guessCategory(label) } as Txn };
   });
   // (M-2) The bank's own payments today, as one spend's log checks them (logSpend): a part that looks like one is asked about.
