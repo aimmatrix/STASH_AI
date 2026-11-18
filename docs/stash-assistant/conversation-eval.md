@@ -481,8 +481,9 @@ no-star payment alone), since PAYPAL EBAY is read as eBay. "spent 99p store" sta
 PULSE), 30 of 35 same business matched (was 27; the 5 misses are the "left as they are" list); 0 matches e201f0a9 did not allow. Probes:
 JOHN LEWIS PARTNERSHIP CARD, the double-space / tab / lower-case credit cards unmatched; ARGOS CARD and NEXT CARD REFUND matched (decision
 6). X7's FORMATS rows, the XR5 60 pairs and the 60 shop questions: unchanged (their tests pass as written). The reviewer's 42 shop
-questions (+9 probes): via / using PayPal £30, eBay £16 (week and month), BP £25 changed; "paypal ebay" the honest line; the other 37
-identical to `591e7033`; no other business in any answer. The 44 "99p" texts: the 5 wrong amounts fixed, 4 of the 5 no longer logged are
+questions: via / using PayPal £30, eBay £16, BP £25 changed, "paypal ebay" now the honest line, the other 37 identical to `591e7033`; of 9
+more probes, "what did i spend via paypal" (£30) and eBay this month (£16) changed, the other 7 identical (cash, card, apple pay, bank
+transfer after using / via unchanged); no other business in any answer. The 44 "99p" texts: the 5 wrong amounts fixed, 4 of the 5 no longer logged are
 logged again ("spent 99p store" not). Private mode (`PASSKEY_ENABLED=1`, private on): via / using PayPal, eBay, BP, BP Connect, BP Pulse
 answers are the verify link alone.
 
