@@ -4647,6 +4647,12 @@ async function undoNamed(c: Ctx, ref: { amount?: Pence; words: string[]; label?:
   return true;
 }
 
+/** Fix round 5 (C1): one word of a spend's label and one the person said are the same word, allowing a plural either way ("coffees", "buses"). */
+export function sameWord(label: string, said: string): boolean {
+  if (!label || !said) return false;
+  return label === said || label === `${said}s` || label === `${said}es` || said === `${label}s` || said === `${label}es`;
+}
+
 /**
  * Fix round 4 (item 11): "undo the coffee", "remove the lunch": the recent spend with that label (logged alone or as one of two or three
  * in one text), undone on its own. None: "undo the tea" says so, "remove the reminder" is routed as before. Several: nothing changes and one line asks which, by
@@ -4655,6 +4661,7 @@ async function undoNamed(c: Ctx, ref: { amount?: Pence; words: string[]; label?:
 async function undoByLabel(c: Ctx, words: string[], undoSaid: boolean): Promise<boolean> {
   const { state } = c;
   const hits: { rec: UndoRecord; txn: Txn }[] = [];
+  let nearMiss = false;
   for (const rec of [...(state.undo ?? [])].reverse()) {
     if (rec.undone || recordLimit(c, rec) !== 'ok') continue;
     const ch = rec.change;
@@ -4662,13 +4669,18 @@ async function undoByLabel(c: Ctx, words: string[], undoSaid: boolean): Promise<
     for (const was of made) {
       const txn = state.txns.find((t) => t.id === was.id);
       if (!txn || hits.some((h) => h.txn.id === txn.id)) continue;
-      const text = `${itemLabel(c, txn) ?? ''} ${txn.description}`.toLowerCase();
-      if (words.every((w) => new RegExp(`\\b${w.replace(/[^a-z']/g, '')}`).test(text))) hits.push({ rec, txn });
+      // Fix round 5 (C1): whole words only, a plural either way ("undo the train" never takes the trainers, "the bus" never the
+      // business cards). No whole-word hit: nothing changes.
+      const tokens = `${itemLabel(c, txn) ?? ''} ${txn.description}`.toLowerCase().replace(/'/g, '').split(/[^a-z]+/).filter(Boolean);
+      const said = words.map((w) => w.replace(/[^a-z]/g, '')).filter(Boolean);
+      if (said.length && said.every((w) => tokens.some((tk) => sameWord(tk, w)))) hits.push({ rec, txn });
+      else if (said.some((w) => tokens.some((tk) => tk.includes(w) || w.includes(tk)))) nearMiss = true;
     }
   }
-  // (None: "undo the tea" says so; "delete my account", "remove the reminder" are routed as before.)
+  // (None: "undo the tea" says so; "delete my account", "remove the reminder" are routed as before. Fix round 5 (C1): "remove the bar"
+  // with only the barbers logged says so too, and changes nothing.)
   if (hits.length === 0) {
-    if (!undoSaid) return false;
+    if (!undoSaid && !nearMiss) return false;
     await say(c, 'reply', copy.noSuchChange());
     return true;
   }
