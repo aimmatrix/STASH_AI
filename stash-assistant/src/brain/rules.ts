@@ -7,6 +7,7 @@ import type { MoneyMention } from '../money';
 import { guessCategory, intentKey } from './intents';
 import type { NotSpendKind } from '../copy/replies';
 import { RECIPIENT_WORDS } from '../search/contract';
+import { beforeFigureInItsClause, openersOff, spendVerdict } from './spendClause';
 
 // ---------------------------------------------------------------------------
 // Text helpers
@@ -65,19 +66,30 @@ const SPEND_REPORT = /^(?:(?:honestly|omg|ugh|wow|seriously|i|i just|i still) )?
 /** A negative before the amount ("can't", "won't", "shouldn't", "mustn't", "cannot", with or without the apostrophe). */
 const NEGATIVE_MODAL = /\b(?:can'?t|cannot|can not|couldn'?t|could not|won'?t|will not|wouldn'?t|would not|shouldn'?t|should not|mustn'?t|must not)\b/;
 
-/** Fix round 1: starts like a question, or holds a negative before its first figure, and is no report of a spend made (SPEND_REPORT). */
-function questionOrNegative(t: string): boolean {
+/**
+ * Fix round 1: starts like a question, or holds a negative before its first figure, and is no report of a spend made (SPEND_REPORT).
+ * Fix round 2 (N2): openers that are never a negation ("won't lie", "can't lie", "couldn't wait", "can't complain": spendClause.ts) are
+ * taken off first, and a negative counts only in the CLAUSE that holds the figure: "won't lie, spent £30 on takeaway" and "couldn't
+ * help myself, £20 on sweets" are spends; "can't afford £50 trainers" is still not.
+ */
+function questionOrNegative(t: string, raw?: string): boolean {
   if (SPEND_REPORT.test(t)) return false;
-  if (QUESTION_START.test(t)) return true;
-  const figure = t.search(/[£₦$€]?\d/);
-  return NEGATIVE_MODAL.test(figure >= 0 ? t.slice(0, figure) : t);
+  const lead = openersOff(t);
+  if (lead !== t && SPEND_REPORT.test(lead)) return false;
+  if (QUESTION_START.test(lead)) return true;
+  const own = beforeFigureInItsClause(raw ?? t);
+  if (own !== undefined) return NEGATIVE_MODAL.test(own) && !SPEND_REPORT.test(own.trim());
+  const figure = lead.search(/[£₦$€]?\d/);
+  return NEGATIVE_MODAL.test(figure >= 0 ? lead.slice(0, figure) : lead);
 }
 
 /** True when the text reads as a question rather than a statement or command. */
 export function isOpenQuestion(raw: string): boolean {
   const t = stripFiller(normaliseText(raw));
   if (t.split(' ').length < 2) return false;
-  return raw.includes('?') || (QUESTION_START.test(t) && !SPEND_REPORT.test(t));
+  // (Fix round 2: "can't lie, paid £9 for parking" does not start like a question: the opener is taken off first.)
+  const lead = openersOff(t);
+  return raw.includes('?') || (QUESTION_START.test(lead) && !SPEND_REPORT.test(t) && !SPEND_REPORT.test(lead));
 }
 
 // ---------------------------------------------------------------------------
@@ -154,6 +166,16 @@ const SPEND_LABEL_END = new Set(['lol', 'lmao', 'haha', 'hahaha', 'btw', 'tbh', 
 /** The spending word a label comes after ("didnt have breakfast so SPENT £6 on a sandwich"). */
 const LABEL_VERB = /^(?:spent|spend|spending|paid|pay|paying|bought|buy|got|grabbed|had|treated|splashed|ordered|cost|costs|blew|dropped)$/;
 const LABEL_PREP = new Set(['on', 'at', 'for', 'in']);
+/**
+ * Fix round 2 (N6): never the label, wherever it stands: an interjection ("ugh £18 on uber", "omg £9 on a cocktail"), a word for being
+ * charged or splurging, or a pronoun ("they charged me £12"). Kept out of LABEL_STOP: that set also counts the words around an amount
+ * (how sure a spend with no spending word is) and gives the category, which must not move.
+ */
+const NEVER_LABEL = /^(?:ugh|urgh|omg|oops|whoops|wow|argh|damn|ffs|oof|welp|yikes|honestly|ngl|tbh|splurged?|splurging|charged|charge)$/;
+/** Fix round 2 (N6): a pronoun at the front of the words left is the one who did it, never the thing ("they charged me £12"). */
+const LEAD_PRONOUN = /^(?:they|he|she|we|you)$/;
+/** Fix round 2: a word that starts a comment after the thing bought, after "and" ("on a coat and i love it", "on lunch and can't complain"). */
+const COMMENT_START = /^(?:i|i'm|im|i've|ive|we|we're|you|it's|its|that's|thats|can'?t|cant|cannot|couldn'?t|couldnt|won'?t|wont|didn'?t|didnt|shouldn'?t|shouldnt|wouldn'?t|never|not|glad|love|loved|regret|now|still|then)$/;
 const AMOUNT_TAIL = /^(?:naira|grand|k|thousand|million|billion|quid|pounds?|bucks|dollars?|p|pence)$/;
 /** Words that are not spending but start the part a label follows ("found a £15 top", "they sold me a £30 ticket"). */
 const LABEL_ANCHOR = /^(?:found|made|sold|sent|took|won)$/;
@@ -227,9 +249,10 @@ function labelFrom(t: string, raw?: string, pence?: Pence): string | undefined {
   }
   const clauseStart = clause.findIndex((c) => c === k);
   const start = verb >= 0 ? verb + 1 : Math.max(0, clauseStart);
-  const clean = (ws: string[]): string[] => ws.join(' ').replace(AMOUNT_TOKEN(), ' ').replace(SIGNS(), ' ')
+  const clean = (ws: string[]): string[] => ws.join(' ').replace(/\b(?:came|comes|went|goes) out\b/g, ' ').replace(AMOUNT_TOKEN(), ' ').replace(SIGNS(), ' ')
     // An '&' inside a name stays ('m&s'); one standing alone or left at a word's edge once the amount is gone ('£20&£10 on lunch') is not.
-    .replace(/(?<!\p{L})&|&(?!\p{L})/gu, ' ').split(/\s+/).filter((w) => w && !LABEL_STOP.has(w));
+    .replace(/(?<!\p{L})&|&(?!\p{L})/gu, ' ').split(/\s+/).filter((w) => w && !LABEL_STOP.has(w) && !NEVER_LABEL.test(w))
+    .filter((w, i, ws) => !ws.slice(0, i + 1).every((x) => LEAD_PRONOUN.test(x)));
   /** "for my sister", "for him", "for mum": a person the thing was for, never the thing (fix round 1). */
   const forPerson = (i: number): boolean => all[i] === 'for' && (PERSON_WORD.test(all[i + 1] ?? '') || RELATION.test(all[i + 1] ?? '')
     || (/^(?:my|his|her|our|their|your|the)$/.test(all[i + 1] ?? '') && RELATION.test(all[i + 2] ?? '')));
@@ -241,6 +264,8 @@ function labelFrom(t: string, raw?: string, pence?: Pence): string | undefined {
     const out: string[] = [];
     for (let i = from; i < (o.to ?? all.length) && inK(i); i++) {
       if (SPEND_LABEL_END.has(all[i]) || (all[i] === 'and' && all[i + 1] === 'then') || RUN_END.has(all[i]) || forPerson(i)) break;
+      // (Fix round 2: "then", and "and" before a comment, end it too: "on dinner then went home", "on a coat and i love it".)
+      if (all[i] === 'then' || (all[i] === 'and' && COMMENT_START.test(all[i + 1] ?? ''))) break;
       if (o.toPrep && LABEL_PREP.has(all[i])) break;
       out.push(all[i]);
     }
@@ -270,7 +295,8 @@ function labelFrom(t: string, raw?: string, pence?: Pence): string | undefined {
     if (m) return clean(m[1].split(' ').filter((w, i, ws) => !ws.slice(0, i + 1).some((x) => RUN_END.has(x) || SPEND_LABEL_END.has(x))));
     const plain = clean(words);
     return words.length >= 1 && words.length <= 3 && plain.length >= 1 && !/\d/.test(words.join(' '))
-      && !/^(?:will|going|gonna|might|should|could|would|need|want|only|not|never|still|and|but|so|then|now|tomorrow|today|yesterday)$/.test(words[0]) ? plain : [];
+      && !/^(?:will|going|gonna|might|should|could|would|need|want|only|not|never|still|and|but|so|then|now|tomorrow|today|yesterday)$/.test(words[0])
+      && !COMMENT_START.test(words[0]) ? plain : []; // (fix round 2: "spent £30, can't afford it" has no label)
   };
   // Fix round 1 (review finding 5): the THING bought when one is named, before or after the amount; the shop (at / from) only when no
   // thing is named. With a spending word: straight after the amount ("got a £6 sandwich"), after on / for / in ("spent £5 on coffee"),
@@ -1111,7 +1137,8 @@ function readAmount(t: string, parts: number[] = []): Reading | null {
   amounts.sort((a, b) => a.index - b.index);
   const pick = (a: Amount): Reading => ({ pence: a.pence, signed: a.signed, at: a.index, end: a.end });
 
-  const planWord = PLAN_WORD.exec(t);
+  // (Fix round 2, N2: "not gonna lie" is an opener, never a plan: blanked, positions kept.)
+  const planWord = PLAN_WORD.exec(t.replace(/\bnot (?:gonna|going to) lie\b/g, (m) => ' '.repeat(m.length)));
   const planAt = planWord ? planWord.index : Infinity;
   // P1: a plan word with no past doing word before it: the whole sentence is not done yet.
   if (planWord && !PAST_DOING.test(t.slice(0, planAt))) return { ...pick(amounts[0]), plan: true };
@@ -1425,7 +1452,7 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
     const paid = SOMEONE_PAID.exec(String(raw ?? '').trim().replace(/[.!]+$/, ''));
     if (paid && !NOT_A_PERSON.test(paid[1]) && /\b(?:me|back)\b/.test(t)) return notSpendRes('money_in', parseBareAmount(t.replace(/^.*\s/, '')) ?? amount ?? undefined);
   }
-  if (amount !== null && !hasQ && !questionOrNegative(t)) {
+  if (amount !== null && !hasQ && !questionOrNegative(t, raw)) {
     const told = notSpendWords(t, raw);
     if (told === 'unsure') return { ...res({ type: 'unknown' }, 0.2), unsure: true }; // "Jay paid 10": paid you back, or for something? ask
     if (told) return notSpendRes(told, amount);
@@ -1473,7 +1500,7 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
   }
 
   // Starting a goal
-  const questionish = hasQ || questionOrNegative(t);
+  const questionish = hasQ || questionOrNegative(t, raw);
   if (/^(?:new|start|set|create|add|make)(?: me)?(?: a| another| my)?(?: new)?(?: savings?)? goal$|^(?:i )?(?:want|need|would like|'?d like) (?:to )?(?:set|start|make|create) (?:a )?(?:new )?(?:savings? )?goal$/.test(t)) {
     return res({ type: 'set_goal' }, 0.92);
   }
@@ -1548,6 +1575,9 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
   const loggable = reading && !reading.unclear && !reading.ask && !reading.offer && (reading.signed || acts) ? reading.pence : null;
   // Hardening C1 (rig T5): a spend is read only from a short sentence. A long text ending "spent 12 on lunch" logged £12 with a label made
   // of the filler; now it is asked about.
+  // Fix round 2 (N5): "nearly spent £40 on a coat", "I'd spend £20 on that", "would've paid £25": no money was spent. The plan line;
+  // nothing logged. (A negative governing the spend, or "…, glad I didn't", is the router's "haven't logged anything": spendNegated.)
+  if (loggable !== null && !questionish && spendVerdict(raw ?? t) === 'not_done') return notSpendRes('plan', loggable);
   if (loggable !== null && !questionish && t.split(' ').length > 30) return { ...res({ type: 'unknown' }, 0.2), unsure: true };
   if (loggable !== null && !questionish) {
     const on = yesterdayIn(t, ctx.today);

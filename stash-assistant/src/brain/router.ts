@@ -87,6 +87,7 @@ import { safetyTurn } from './safetyTurn';
 import { trustTurn } from './trustTurn';
 import { parseGoalKeep, parseGoalCancel, parseGoalTargetChange } from './goalCancel';
 import { notARequest, speechAct, spendNegated } from './speechAct';
+import { spendVerdict } from './spendClause';
 import { goalNamedIn, readGoalPick, resolveGoal } from './goalResolve';
 import { accountNamesOf, checkCommand, commandLabel, commandRun, offerFirstFits, offerGrounded, suggestFor } from './commands';
 import { standsAlone, type OpenItem } from './standsAlone';
@@ -1987,6 +1988,8 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
   if (rr.intent.type === 'log_spend' || rr.intent.type === 'goal_add_money') {
     const act = speechAct(raw);
     if (rr.intent.type === 'log_spend' ? spendNegated(raw) : act.negated) return say(c, 'reply', rr.intent.type === 'log_spend' ? copy.NOTHING_LOGGED : copy.NOTHING_ADDED);
+    // Fix round 2 (N5): "nearly spent £40", "I'd spend £20 on that", read as a spend by a model: no money was spent. The plan line.
+    if (rr.intent.type === 'log_spend' && spendVerdict(raw) === 'not_done') return say(c, 'reply', copy.notASpend('plan', { amount: rr.intent.amount }));
     if (act.hypothetical) { if (await openTurn(c, raw, snap)) return; return notUnderstood(c, raw, snap); }
     if (act.reported && (await askBeforeSaving(c, raw, rr.intent))) return;
   }
