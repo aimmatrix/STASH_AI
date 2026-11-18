@@ -465,3 +465,171 @@ The reviewer's lists hold **95** rows each (1425 cells), not 100 / 1500.
 - "yes, I'm at uni", "yes, going out friday", "Yeah that works I want to set a goal…" now apply nothing and note nothing (the decided rule): the person has to say the fact or the request again on its own.
 - At the payee offer a (c) rest ("yes + £5 coffee") lets the offer go (nothing saved) and logs the spend; it does not apply the yes.
 - `aboutOpenItem` reads the item from Stash's last asking text: a spend that shares a word with it ("yes and £5 on dinner" at a dinner split) is treated as about the item (asked again), by design of the rule.
+
+# Round M7 (review MR4a: the last ways round the yes / no reader)
+
+Branch `feat/ahr-merge` from 7d6b2fbd. Rules only, scripted models. No `package*.json` changes. `src/engine/refunds.ts`, `moneyWords.ts` and the shop questions in `askAnswers.ts` were not touched.
+
+| Commit | Items |
+|---|---|
+| 024d8c06 | T2, T1 (reader and `clearRest`), the reader's T3 words, finding 9 words, finding 10 (a name is no spend label) |
+| 9863723a | T3: no yes / no on an open item but the one reader's (`handleFlow`, `answerOrStray`, `answerPending`, the rules' lead split, `setupAnswer`, `genericYesNo`) |
+| 63c49e5b | Findings 2 and 8 ("Has Jay paid?") |
+| 816e6979 | Finding 7 (the correction ask and the goal pick) |
+| dd64f914 | T4: findings 6 and 10 (the forget ask and undo over a set-up question) |
+| 03d6ad64 | Finding 10: "yes what's my balance" at the bank-duplicate question |
+| a51f41a2 | T4: the older question comes back only after a reply to the newer item |
+| eafb8069 | Found by the kept tables: "no cancel it" at a set-up question, "no thanks?", "yes start", "£10 so far" |
+| aa141b5f | The kept tests |
+| 3bbdba50 | T3: the "use my bank account?" offer takes only the reader's plain yes / no |
+| f0c75374 | T3: "no cancel it" is the no at a flow and at "Has Jay paid?" (found by the table (ii) re-run) |
+| 97ca311c | "that's wrong" stays a correction (taken back out of `ALONE_NO`; the payee offer keeps it as its own no word) |
+
+## T1 to T4 as built
+
+- **T1** (finding 1). `src/brain/replyRead.ts`:
+  - `SPEND_VERB_START` (:207): after a comma or full stop only a spend verb ("spent", "paid", "bought", "got", "had", "logged") joins a rest. The yes side is at :323, the no side at :286. "yes, £40 on food", "yes. £40 on food" and "yes £40 for the food" are never joined.
+  - `CORRECTION_ANY` (:202): a correction or approximation word anywhere after the yes makes the text `doubt`, with `amount` when it has a figure (:321). The same test runs again on the rest in `router.ts:2679` `clearRest`, for both directions.
+  - "it was / it is / i do / it does / i am / i have", plus "it has / i did", are filler only as the whole tail (`YES_FILLER` :87, the `(?=[\s,]*$)` alternative).
+- **T2** (findings 4, 5). Phrases removed:
+  - `HARMLESS` (:69): "no rush", "not at all" (bare), "not to worry", "not long now", "(i) don't see why not", "can't / cannot wait", "i won't say no / change it / complain", "(i) (really) don't mind", "don't worry (i will)", "wait for it". `HARMLESS_HEAD` is built from the same list.
+  - `YES_FILLER`: "keep it / that / this / them" and "i think so" (means "I'm not sure").
+  - `SOFT` (:195): "keep it / that / this / them".
+  - `NO_FILLER` (:121): nothing removed. Its leave-it / never-mind / not-yet / skip phrases agree with the no at every item, because the no is the "leave it as it is" answer everywhere: the split not saved, the undo not done, the goal kept, the money not moved, the share left open. None of them means "not sure".
+  - `TAKE_BACK_WORD` (:148): "keep it / them / that / this" added, so "yes keep it" is no clear yes. "yes don't worry" is take-back ("don't").
+- **T3** (finding 3). `router.ts`:
+  - `sameReply` :4085.
+  - `handleFlow` :4375: a rules confirm or decline is the flow's yes or no only when it is the reader's plain reply in the same direction (a way out keeps its meaning).
+  - `answerOrStray` :4075: a set-up question is asked again once, then let go.
+  - `answerPending` :4129: free text at a yes / no question becomes "yes" / "no" only when the reader calls it plain; otherwise it answers nothing.
+  - The rules' leading-reply split (:1777).
+  - `mixedReplyTurn`'s polite no (:2971).
+  - Elsewhere: `setupAnswer.ts:99` (a yes / no word the reader does not lead with never answers a yes / no question); `engine/answers.ts:26` `genericYesNo` (never reads "absolutely / of course / definitely not" as a yes); `payeeTurn.ts:691` (only the reader's plain yes / no).
+- **T4** (findings 6, 8, 10). `router.ts`:
+  - `takeBackTurn` :3023: a not-clear reply goes to a set-up question only when it is the last thing asked and the forget ask is not waiting.
+  - `notLastAskedTurn` :2949: split-paid is no longer excluded; a newer split / goal / wish ask keeps its own reply.
+  - :733: a set-up question asked before a yes / no item, and gone quiet under it, is asked again last once a reply to that item has done it or let it go.
+
+**Words added to the reader:**
+
+| List | Added |
+|---|---|
+| `YES_LEAD` | "sounds good / great (to me)", "that works (for me)", "works for me", "that would be / that'd be great / lovely / brilliant / perfect / amazing / good / ideal" |
+| `NO_LEAD` | "absolutely / of course / definitely / certainly / defo / deffo / course not", "no way", "not at all" |
+| `ALONE_YES` | "use it / that / them", "put it on", "yee", "okey", "confirm(ed)", "start it", "let's do it", "let's go", "i do", "it is", "send it", "save it", "totally", "that's fine / ok / okay" |
+| `ALONE_NO` | "i'm good", "negative", "not quite", "that's wrong", "wrong", "not right" |
+| `YES_FILLER` | "thanks / thank you / cheers for the reminder / nudge / heads up / message / help / check"; "that would be …"; "(that) sounds good … (to me)"; "(please) do that"; "confirm(ed)"; "that works (for me)"; "start" (whole tail) |
+| `NO_FILLER` | "i / we haven't / don't / didn't / wasn't / am not"; "it / that / he / she / they / jay isn't / wasn't / hasn't / haven't / doesn't / didn't / won't"; "it's not / that's not"; "(please) don't (save / start / send / split / add / log / move / count / use / do / undo / cancel / change / touch / bother with) (it / that / this / them)"; "keep it / them / that / this (as it is)"; "leave it as it is"; "though" |
+| `SETUP_CANCEL` (`setupAnswer.ts:14`) | "no / nah / nope (,) cancel (it / that)" |
+
+## Findings
+
+1. **Done** (T1, above). Tests: `ahrMergeM7Joined.spec.ts` (40 joined texts × 9 items with an amount) and table (i).
+2. **Done.**
+   - `router.ts:1745`: a cancel after a yes is no clear yes.
+   - `splitPaid.ts:529`: never reads as a payment received:
+     - an emoji or keycap ("yes 1️⃣");
+     - a request to pay or send someone ("yes and pay jay £10");
+     - a payment joined on to a yes ("yes, and jay £5").
+   - **Decision:** the invited shapes stay: "he paid £10", "paid 10", "yes £10", "£10 so far" (added, :568).
+   - Tests: `ahrMergeM7Last.spec.ts` "finding 2".
+3. **Done** (T3, above). "that works 🤔" and "that works.." move nothing; "absolutely not", "of course not" and "definitely not" answer set-up questions as NO. Tests: `ahrMergeM7Readers{Leftover,Undo,Setup}.spec.ts` and `ahrMergeM7Last.spec.ts`.
+4. **Done** (T2). At "Undo?", "Cancel your goal?" and the leftover offer, "yes keep it" and "yes keep them" are asked again; nothing is undone, cancelled or moved.
+5. **Done** (T2). "yes don't worry" is asked again; it never cancels.
+6. **Done** (T4). Under the forget ask, "yes can you wait" gets "I haven't forgotten anything"; the older question stays asked (never skipped) and nothing is forgotten.
+7. **Done.**
+   - `redoAskTurn` (`router.ts:2834`) and the goal pick (`router.ts:5152`): a yes that is no clear reply, not (c) and not the ask's own answer changes nothing and logs nothing. It is asked again once with the take-back line; a second such reply lets it go in its line.
+   - **Decisions:** a leading no at the correction ask keeps the owner's M4 reading ("no, the dinner was £15", "no I meant yesterday" let the ask go and are read as normal). A (c) rest ("yes and £3 bus") is read as before. "yes it was £16" still sets £16.
+8. **Done** (T4). After an unrelated exchange, a bare "yes" asks "Has Jay paid?" again; the next "yes" marks it.
+9. **Done for 17 texts**, listed in the words table and asserted first time in `ahrMergeM7TableOrdinary.spec.ts` `FIRST_TIME`.
+   - **Decision, left asked again:**
+     - "yes, going out friday" and "yes, I'm at uni": only the M6 "fact" way into (c) could take them, and M6 deleted it. Bringing it back cannot be done narrowly: at a set-up question such a fact can be the answer itself.
+     - "yes send the link": a request.
+     - "ok £12 lunch and £3 bus": two spends.
+     - "yes i think so": T2.
+   - All of these work on the second try with a plain yes.
+10. **Done.**
+    - "yes, and jay £5" and "yes, and £5 for jay" log nothing (`personLabel`, `router.ts:2691`): a one-word Other label that is a family word, a known name (split people, owes, the person's own name) or not said as "on <label>".
+    - "yes, i do £40 for food" is no clear yes (T1).
+    - At the bank-duplicate question, "yes what's my balance" counts the payment once, then answers (`leadThenRest` takes it as a yes / no item, :3149).
+    - Undo over a set-up question: see T4.
+
+## Readers on an open item: the grep (`YES_RE|NO_RE|yesNoOf|answerOf|plainYesNo|intent.type === 'confirm' / 'decline'|GENERIC_YES`)
+
+**Every yes / no decision on an open item now goes through `replyRead.ts`:**
+- `readReply`, `plainYes` / `plainNo` / `sameReply`;
+- `strictYesRaw`: send money, forget everything, dormant;
+- `yesNoWords` (it lives in `replyRead.ts` and judges the raw text): home country, onboarding reminders, owe asks.
+
+**What the grep still finds, and why it is not a decision:**
+- `rules.ts` `YES_RE` / `answerOf` feed `rr.intent`. Every use of that intent on an open item now passes `sameReply`: `handleFlow`, `answerOrStray`, `answerPending`, the lead split, the polite no.
+- Gates that only ask "does this text look like a bare reply", never the decision:
+  - `router.ts:1254` `bareAnswer`;
+  - `:3648` `verifyLlm`;
+  - `:4845` `flowTakes`;
+  - `setupAnswer.ts:102` / `:176` (the "What is it?" kinds, with options).
+- The goal pick (`:5151`): a yes picks nothing; it asks the pick again.
+- `basketTurn` `BARE_YES`: asks again.
+- `splitPaid.ts:492` `YES_RE`: only inside its own reader, and only with an amount in the invited shape.
+- `sendMoneyTurn.ts:467` `sharedYes`: only chooses the "I need a plain YES" re-ask. Paying needs `strictYesRaw`.
+- `banksTurn` "Reply REMOVE" and `stop.ts` delete:
+  - each acts only on its own strict word ("REMOVE", "DELETE");
+  - their no lists only keep, the safe direction.
+
+## Tables (the reviewer's specs re-run unchanged, at the head)
+
+- **Send money** (the 180 new cells, plus the 400 and 589 earlier ones), re-run unchanged: `send4`, `mr3a/send3`, `mr2a/send2`.
+  - Every output line is identical to the reviewer's run (link URLs aside).
+  - 180/180 and 400/400 right, 0 payments on any text that is not the strict YES, 0 doubles, every follow-up YES pays once.
+  - `send2` has the same 35 own-regex rows as before.
+- **Forget everything** (`forget4`): it forgets exactly the same 20 strict yeses. The only change in the file: "YES, £5 coffee" and "yes. £4.50 coffee" no longer log the coffee (T1: a comma with a bare amount is not joined).
+- **Table (i)** (100 not-clear texts × 17 items = 1700 cells, the reviewer's `cell()` classification): **0 cells applied or logged where the review counted 99.** 40 cells still differ from the opened state, each by the rule:
+  - 14: "yes, and £48 dinner", a joined sure spend of its own at items that are not the £48 dinner. The yes is applied and the spend is logged (c).
+  - 21: set-up questions × "yes, also cancel netflix", "yes no problem, never mind", "yes don't worry, cancel". The question is skipped as a way out; nothing is answered.
+  - 5: the "use my bank account?" offer let go on "👍 but no", "👍?", "👍 wait", "✅ ❌", "👌 but wait". Nothing is saved (see "not fixed").
+  - Kept test: `ahrMergeM7TableBreak.spec.ts`, 1700 cells: nothing applied, logged or started.
+- **Table (ii)** (100 ordinary texts × 16 items = 1600 cells): no wrong direction.
+  - Asked again first time: 104 cells, all applied by a plain yes / no on the second try:
+    - 80 are 5 texts × 16 by decision: "yes send the link", "yes, going out friday", "yes, I'm at uni", "ok £12 lunch and £3 bus", "yes i think so";
+    - 24 are the variable-income no rows, whose no asks for an amount, as a bare "no" does.
+  - The reviewer had 342 asked-again cells, 21 texts at all 16 kinds.
+  - Kept test: `ahrMergeM7TableOrdinary.spec.ts` (first or second time, never the wrong way; the finding 9 texts first time).
+- **T1** (`ahrMergeM7Joined.spec.ts`): 40 joined texts × 9 items with an amount, 360 cells. Every one of the 20 own spends applies the yes and logs the spend once; every one of the 20 others applies and logs nothing.
+- **T3** (`ahrMergeM7Readers*.spec.ts`): 141 yes / no words × 6 forms × 3 items, 2538 cells. Applied only on the reader's plain reply in its direction:
+  - each yes word alone is the yes;
+  - followed by " not" it is nothing, or the no for "absolutely / of course / definitely / certainly / defo / deffo / course not";
+  - followed by " 🤔", "..", "?" or " but" it is nothing;
+  - a no word is never the yes.
+- **T4 and the second try** (`ahrMergeM7Last.spec.ts`):
+  - the forget ask, "Has Jay paid?" and undo, each over an older set-up question;
+  - the reviewer's sequences at 16 items × 2 texts: the first not-clear reply is asked again once with one take-back line; the second is let go in its line; then yes = the yes once, no = the no.
+  - The reviewer's `second`, `second-older`, `newer`, `probe2`, `readers`, `left` and `holes` specs were re-run unchanged: exit 0; outputs in `ahr-briefs` scratch.
+
+## Existing test expectations changed (each with a comment naming the item)
+
+- `ahrMergeM2Tables.spec.ts` (T2): five filler yeses replaced. "yes wait for it lol", "yes, don't worry", "yes no rush", "yes don't worry, go ahead" and "yes i think so" became "yes lol thanks", "yes, no bother", "yes no stress", "yes no worries, go ahead" and "yes sure thing".
+- `support/m3Tables.ts` (T2): seven replaced. "yes don't worry, do it", "yes wait for it lol", "yes i dont mind", "yes cant wait", "yes no rush", "yes i don't mind" and "yes can't wait" became "yes no worries, do it", "yes lol cheers", "yes no hassle", "yes cant go wrong", "yes no fuss", "yes no drama" and "yes can't fault it".
+- `support/m4Tables.ts` (T2): eight rows changed from A to D: "yes i really dont mind", "yes i wont change it", "yes dont worry i will", "yes cannot wait", "yes not long now", "yes i dont see why not", "yes dont see why not", "yes i wont say no".
+- `ahrMergeM6.spec.ts`:
+  - T2 / T3: "yes not at all" and "yes don't worry, go ahead" moved from the plain yeses to the not-clear list.
+  - T1: "yes, £5 coffee" is not joined now; "yes, spent £5 on coffee" is.
+- `ahrMergeM4Corrections.spec.ts` (finding 7): "yes but £3 bus" at the correction ask logs nothing and asks again; it used to let go and log £3 bus.
+- `ahrMergeM6TableBreak.spec.ts` (finding 7): the correction ask's "yes £40 dinner" and "yes but it was £40 on dinner" were taken off its by-design list, so they are checked now.
+
+No test whose plain yes, "yes and <spend>" or "yes, spent …" worked needed a change.
+
+## Verification
+
+- `npm run typecheck`: exit 0, scratch folder moved aside, at 97ca311c.
+- Full suite, `npx vitest run --testTimeout=60000 --exclude 'test/zz-m7/**'`, output to a file: **exit 0, 369 files passed (362 + 7 new), 14,622 tests passed, 2 skipped, 0 failed** (221 s), at 97ca311c. The tree of this docs commit is the same code.
+- `git diff 56f884e8 HEAD -- '*package*.json'`: empty.
+- Disk: 27 GB free before each suite run.
+
+## Found and not fixed
+
+- **The "use my bank account?" offer:**
+  - a (c) rest ("yes, and £48 dinner") lets the offer go and logs the spend, and does not apply the yes (as in M6);
+  - a cancel, or an emoji-only lead that is not clear ("👍 but no", "✅ ❌"), lets the offer go on the first reply with nothing applied.
+- **Set-up questions:** "yes, also cancel netflix", "yes no problem, never mind" and "yes don't worry, cancel" skip the question as a way out on the first reply, with nothing answered (the M3 cancel rule).
+- **"Has Jay paid?"** A not-clear text with no yes / no lead ("👍 but no") gets its own "Sorry, I'll ask that another way… reply with the number" re-ask. A bare "yes" after that re-ask lets the question go ("left as it is"); only "1" marks it. This was already like that before M7.
+- **Plain yes phrases the reader does not know** ("happy with that", "deal", "that's it") are asked again. This is a miss in the safe direction.
