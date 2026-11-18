@@ -3143,7 +3143,8 @@ async function leadThenRest(c: Ctx, raw: string, pending: Question | undefined, 
   const lead = splitLeadingReply(raw) ?? bareLead(raw, state);
   if (!lead) return false;
   const own = (k: Question['kind']) => k === 'basket' || k === 'split_paid';
-  const flowYesNo = flowTakesYesNo(state.flow);
+  // (Merge M7, MR4a finding 10: the bank-duplicate question too: "yes what's my balance" counts it once, then answers the question.)
+  const flowYesNo = yesNoOpen(state.flow);
   // (Merge M4, MR2a finding 5: a yes / no set-up question takes the yes or no only when it is the last thing asked; otherwise the rest is
   // answered and the question asked again last, as a "What is it?" question is.)
   const last = !!pending && setupIsLast(c, pending, raw);
