@@ -7,6 +7,7 @@
 import type { IsoDay, Question } from '../types';
 import { YES_NO_KINDS, matchFreeText } from '../engine/answers';
 import { answerOf, buyingWish, normaliseText, parseTargetDate, yesNoOf } from './rules';
+import { readReply } from './replyRead';
 import { readNeed } from './oweTurn';
 
 /** "cancel", "never mind" and the like: with a set-up question open, that question is skipped (router.ts routeAll). */
@@ -64,6 +65,16 @@ function takesAmount(q: Question, amountAsked: boolean, t: string): boolean {
 /** "no i meant …", "i meant …", "no, this month", "actually the other one": a correction of Stash's last answer (never "no thanks"). */
 const CORRECTS_LAST = /^(?:(?:no|nah|nope)[, ]+(?:i (?:meant|mean|was asking|asked)|not that|this month|last month|this week|last week|today|the other)|i (?:meant|mean)\b|what i meant\b|actually (?:i meant|the other|this|last))/;
 
+/**
+ * Merge M4: "yes it's £12.99 now" to "Netflix went from £10.99 to £12.99. Has the price gone up?": a yes that only says the question's own
+ * figure back is its plain yes. Any other figure after a yes is no clear yes (replyRead.ts).
+ */
+export function yesWithOwnFigure(raw: string, q: Question): boolean {
+  const t = normaliseText(String(raw ?? '')).replace(/[!,]+/g, ' ').replace(/\.(?!\d)/g, ' ').replace(/\s+/g, ' ').trim();
+  const m = /^(?:yes|yeah|yep|yup|ya)\b(?:\s+(?:it'?s|its|it is|it was|now|that'?s right|thats right|correct|yes|it went up to|went up to|up to|gone up to))*\s+[£$€₦]?(\d[\d,]*(?:\.\d{1,2})?)(?:\s+now)?$/.exec(t);
+  return !!m && !/\?/.test(String(raw ?? '')) && figuresIn(q.prompt).has(m[1].replace(/,/g, '').replace(/\.00$/, ''));
+}
+
 export function plainSetupAnswer(raw: string, q: Question, o: { amountAsked?: boolean; lastAsked?: boolean } = {}): boolean {
   const t = normaliseText(String(raw ?? '')).replace(/[.!]+$/, '').trim();
   if (!t) return false;
@@ -79,6 +90,10 @@ export function plainSetupAnswer(raw: string, q: Question, o: { amountAsked?: bo
   // (Merge M1: unless that "What is it?" question is the very last thing Stash sent: then the yes or no is a reply to it that answers
   // nothing, and the question's own step asks it again in simpler words. The polish rule stays for a question that waits quietly under
   // something newer: a "no" then is for whatever was asked since.)
+  // (Merge M4, the design change: at a yes / no question the yes or no is read by the one reader, replyRead.ts: only a plain one, nothing or
+  // allow-listed filler after it, answers it. "yes ignore that", "yes 👎", "yes hm" do not: the router asks the question again.)
+  const lead = readReply(String(raw ?? ''));
+  if (lead.lead !== null && YES_NO_KINDS.has(q.kind)) return lead.kind === 'plain';
   if (yesNoOf(t) !== null && t.split(' ').length <= 4 && !/\d|\?|\bsplit|\b(?:spent|bought|paid)\b/.test(t)) return YES_NO_KINDS.has(q.kind) || matchFreeText(q, t) !== null || o.lastAsked === true;
   // An amount: one the question takes, or the question's own figure said back ("£650" to "What's the £650 to R JONES…?", asked again).
   // Any other amount said as money ("£650") is still a reply to the question waiting, as before (asked again in simpler words, never fed

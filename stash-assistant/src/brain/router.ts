@@ -92,7 +92,7 @@ import { cutsOf, figures, focusSpend, partThing, spendParts } from './spendFocus
 import { goalNamedIn, readGoalPick, resolveGoal } from './goalResolve';
 import { accountNamesOf, checkCommand, commandLabel, commandRun, offerFirstFits, offerGrounded, suggestFor } from './commands';
 import { standsAlone, type OpenItem } from './standsAlone';
-import { asksSomething, bareReply, dontKnow, goalDateOnly, leadsWithYesNo, plainAnswer, plainSetupAnswer, plainYesNo, SETUP_CANCEL, wayOutWord, type OpenAsk } from './setupAnswer';
+import { asksSomething, bareReply, dontKnow, goalDateOnly, leadsWithYesNo, plainAnswer, plainSetupAnswer, plainYesNo, SETUP_CANCEL, wayOutWord, yesWithOwnFigure, type OpenAsk } from './setupAnswer';
 import * as interruptCopy from '../copy/interrupt';
 import * as balanceCopy from '../copy/balance';
 import { capByBalance } from '../engine/balanceCap';
@@ -109,6 +109,7 @@ import { privateQuestion } from '../copy/security';
 import { asParagraphs, billsMonthReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { accountsAsk, accountsReply } from './balanceTurn';
+import { AMOUNT_CHANGE, CLEAR_CANCEL, HARMLESS, pastYesFillers, plainNo, plainYes, readReply, strictYesRaw } from './replyRead';
 import { correctionShape, correctsLast, followUpShape, goalsNamedIn, kindsOf, plainForCode, questionShape, rulesOwnQuestion } from './askRead';
 import { accountCompareReply, asksSomething as asksQuestion, cantLine, codeAnswer, gotLead, namesOther, namesShop, type CodeReply } from './askAnswers';
 import * as askCopy from '../copy/ask';
@@ -1076,13 +1077,14 @@ function forgetAllReply(c: Ctx, raw: string): string | null {
   if (held && lastIsAsk && !c.images && t !== 'yes' && readOnlyAsk(raw)) { ask.keptMark = turnMark(state); return null; }
   const live = recent(ask.at, c.now) && !c.images && (lastIsAsk || held);
   // (Merge M2, XR4-8: "yes?" is a question, not the yes: nothing is forgotten; the near-yes line below says how.)
-  if (live && t === 'yes' && !/\?/.test(raw)) {
+  // (Merge M4, MR2a finding 1: the exact yes is judged on the RAW text: "yes", "Yes!", "YES.", "yes 👍"; never "yes 👎", "yes 🤔", "yes..".)
+  if (live && strictYesRaw(raw, /^yes$/)) {
     closeForgetAll(state, 'answered');
     return forgetEverythingNow(state, c.now);
   }
   closeForgetAll(state, 'declined');
   if (!live || !t) return null;
-  if (/^(?:no|nope|nah|no thanks|no thank you|cancel|stop|don'?t|do not|never ?mind|nevermind|leave it|keep it|keep them|forget it)$/.test(t)) return neverMind();
+  if (/^(?:no|nope|nah|no thanks|no thank you|cancel|stop|don'?t|do not|never ?mind|nevermind|leave it|keep it|keep them|forget it)$/.test(t) || plainNo(raw)) return neverMind();
   if (/^(?:y|ya|ye|yeah|yep|yup|yes+|sure|ok|okay|go on|go ahead|do it|confirm|correct|please)(?: (?:please|pls|do it|go ahead|thanks|thank you|mate|forget it all|all of it))*$/.test(t)) return FORGET_ALL_NOT_DONE;
   return null;
 }
@@ -1339,9 +1341,16 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // so already; send money keeps its strict YES, read before this.)
   if (!c.parked && !c.images && raw && yesNoOpen(state.flow) && plainYesWithFiller(raw)) raw = 'yes';
   // (Merge M3, MR1a finding 6: the same at a yes / no set-up question that is the last thing asked: "yes 100%", "yes nothing more".)
-  if (!c.parked && !c.images && raw && !state.flow && plainYesWithFiller(raw) && normaliseText(raw).trim() !== 'yes') {
+  if (!c.parked && !c.images && raw && !state.flow && normaliseText(raw).trim() !== 'yes') {
     const q = openQuestion(state, c.now);
-    if (q && q.status === 'asked' && YES_NO_KINDS.has(q.kind) && !(knowledgeOn() && forgetAllWaiting(state))) raw = 'yes';
+    // (Merge M4: "yes it's £12.99 now" to the question naming £12.99 is its yes too.)
+    if (q && q.status === 'asked' && YES_NO_KINDS.has(q.kind) && !(knowledgeOn() && forgetAllWaiting(state)) && (plainYesWithFiller(raw) || yesWithOwnFigure(raw, q))) raw = 'yes';
+  }
+  // (Merge M4, MR2a finding 9: a plain no with filler, "no sorry", "nah im alright", "no definitely not", is the no it is, first time. A
+  // way out, "nah leave it", keeps its own reading above and at set-up questions.)
+  if (!c.parked && !c.images && raw && plainNo(raw) && !wayOutWord(raw) && normaliseText(raw).trim() !== 'no') {
+    const q = state.flow ? undefined : openQuestion(state, c.now);
+    if (yesNoOpen(state.flow) || (q && q.status === 'asked' && YES_NO_KINDS.has(q.kind) && !(knowledgeOn() && forgetAllWaiting(state)))) raw = 'no';
   }
   // (Merge M3: "yes undo", "yes undo it" at "Undo the £12 on lunch?" is its yes; anywhere else "undo" after a yes takes it back.)
   if (!c.parked && !c.images && raw && state.flow?.type === 'undo_confirm' && /^(?:yes|yeah|yep|yup|ok|okay|sure)[\s,]+undo(?: it| that| please)*[.!]*$/i.test(raw.trim())) raw = 'yes';
@@ -1444,7 +1453,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
     const goalNotYesNo = open1?.ask?.kind === 'goal' && open1.ask.awaiting !== 'confirm';
     const takesYesNo = !goalNotYesNo && (open1?.ask?.kind !== 'setup' || YES_NO_KINDS.has(open1.ask.q.kind) || !correctsLast(raw));
     // (Merge M2: a yes taken back, "yes but make it £40", goes to takeBackTurn below too, where a yes / no question or read-back is open.)
-    const takenBack = ((open1?.ask?.kind !== 'setup' || YES_NO_KINDS.has(open1.ask.q.kind)) && (!!takesBackYes(raw, snap.today) || takesBackNo(raw))) || noWithNewAmount(raw)
+    const takenBack = ((open1?.ask?.kind !== 'setup' || YES_NO_KINDS.has(open1.ask.q.kind)) && (!!takesBackYes(raw, snap.today, ownRest(c, snap)) || takesBackNo(raw, snap.today, ownRest(c, snap)))) || noWithNewAmount(raw)
       || (yesNoOpen(state.flow) && yesWithOtherAmount(raw));
     if (open1 && !(takesYesNo && leadsWithYesNo(raw) && (splitLeadingReply(raw) || takenBack))) {
       const { item, ask } = open1;
@@ -1524,7 +1533,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
     // Merge M2 (Part C): forgetting everything takes only the exact "yes" (run 8, task 122: as send money's YES). A yes with filler gets the
     // near-yes line; a yes with more after it, "yes and how much is left this week", gets that line too (nothing is forgotten, and the
     // person is told), then the rest is answered as its own message: never silence for the yes, never the rest lost.
-    const lead = !plainYesWithFiller(raw) && !takesBackYes(raw, snap.today) ? splitLeadingReply(raw) : null;
+    const lead = !plainYesWithFiller(raw) && !takesBackYes(raw, snap.today, ownRest(c, snap)) ? splitLeadingReply(raw) : null;
     const restOwn = lead?.reply === 'confirm' ? lead.rest : null;
     const near = plainYesWithFiller(raw) && normaliseText(raw).replace(/[.!]+$/, '').trim() !== 'yes';
     const done = forgetAllReply(c, near || restOwn ? 'yeah' : raw);
@@ -1632,8 +1641,8 @@ async function route(c: Ctx, raw: string): Promise<void> {
 
   // 1b. "Yes, and I also spent 5 on coffee" to "Is that the £12 Pret from the bank?": the yes is answered, then the rest is handled as its own message.
   // (Merge M3, MR1a finding 4: never a yes taken back, a doubtful yes or no, or a yes / no with a new amount: takeBackTurn's, below.)
-  if (state.flow?.type === 'same_payment' && rr.intent.type !== 'confirm' && rr.intent.type !== 'decline' && !takesBackYes(raw, snap.today)
-    && !takesBackNo(raw) && !noWithNewAmount(raw) && !yesWithOtherAmount(raw)) {
+  if (state.flow?.type === 'same_payment' && rr.intent.type !== 'confirm' && rr.intent.type !== 'decline' && !takesBackYes(raw, snap.today, ownRest(c, snap))
+    && !takesBackNo(raw, snap.today, ownRest(c, snap)) && !noWithNewAmount(raw) && !yesWithOtherAmount(raw)) {
     const sp = splitLeadingReply(raw);
     if (sp) {
       // ("I also spent 5 on coffee": the "also" is only there to join it to the yes, it is not part of the label.)
@@ -2542,82 +2551,58 @@ function yesNoOpen(flow: FlowState | undefined): boolean {
 }
 
 /**
- * Review fix 4 (H1): a yes, then words that take it back: "yes no wait", "yes actually dont", "yes hang on", "yes actually no", "yes but
- * no", "yes cancel", a decline or a correction. The yes is NOT applied. A clear cancel ("cancel", "scrap it", "never mind", "forget it")
- * lets a flow go, exactly as its "no" does (a set-up question is not answered by it: a cancel is no answer, so it stays open). Anything
- * else: nothing is saved or started; a question after the take-back ("yes wait how much is left this week") is answered as its own
- * message, then the open read-back or question is asked again, last. Null when the text is no such thing (or ends on a plain yes again:
- * "yes wait yes").
+ * Merge M4 (the design change): THE reading of a leading yes or no is replyRead.ts readReply, for every question that takes one. These
+ * wrappers keep their old names and call sites:
+ *  - takesBackYes: a leading yes that is NOT a clear yes: a take-back or doubt ("yes no wait", "yes ignore that", "yes 👎", "yes.."), a
+ *    clear cancel ("yes cancel": `cancel`), a changed amount ("yes but make it £40": `amount`), or anything after the yes that is neither
+ *    allow-listed filler nor a message of its own (`own`, the context check: router ownRest). Null for a plain yes, or a yes followed by a
+ *    message of its own ("yes and £5 on coffee", "yes how much is left this week"), which leadThenRest applies, then answers the rest.
+ *    "yes but <a message of its own>" is no plain yes: nothing is applied, `after` carries the rest, answered on its own (takeBackTurn).
+ *  - takesBackNo: a leading no that is not a clear no ("no ok yes", "no thanks yes please", "no?", or anything not allow-listed and not a
+ *    message of its own). A correction ("no i meant…", "no it was £40") is read by its own steps, never here.
  */
 const YES_HEAD = /^(?:yes|yeah|yea|yep|yup|ya|yes please|sure|ok|okay|go on|go ahead)\b[\s-]*/;
-// Merge M1 (XR4-3): fillers and politeness after a yes never take it back ("yes actually", "yes sorry for the late reply", "yes lol",
-// "yes, of course mate"). They are read past, then a take-back must come: a real negative or stop (below). Harmless phrases that hold a
-// negative word ("no worries", "not a problem", "don't worry", "wait for it") are dropped first, wherever they are.
-// (Merge M3, MR1a finding 6: more of the same, "i don't mind", "can't wait", "can't complain", "nothing else", "nothing more", "no more
-// than that", "100%", "sorry was driving", "sorry i forgot", "only just seen this". "yes nothing more" is a yes, never a no.)
-const HARMLESS = /(?:\b(?:no (?:problem|probs|worries|worry|doubt|bother|rush|stress)|not a problem|not a bother|not bad|not too bad|not at all|not to worry|nae bother|don'?t worry(?: about it)?|dont worry(?: about it)?|wait for it|i (?:don'?t|dont|do not) mind|(?:can'?t|cant|cannot) (?:wait|complain)|nothing (?:else|more)|no more than that|that'?s all|thats all|(?:i )?was (?:driving|at work|working|busy|asleep|out|in a meeting|in the shower)|i forgot|(?:only |just )+(?:seen|saw|got) (?:this|it|that|your message)|(?:only )?just seen (?:this|it))\b|\b100 ?%|\b100 percent\b)/g;
-const TAKE_BACK_FILLER = /^(?:actually|sorry|so sorry|soz|apologies|thanks a lot|thank you so much|thanks so much|thank you|thanks|thx|ta|cheers|lol|lmao|haha+|ha+|mate|bro|hun|please|pls|plz|of course|ofc|course|definitely|absolutely|sure|ok|okay|yeah|yes|yep|but|oh|ah|um+|erm+|hmm+|er+|and|so|like|just|well|honestly|tbh|for the late reply|for the delay|for the wait|for being slow|x+|great|perfect|cool|nice one|nice|that'?s (?:fine|great|good|right|perfect)|that works|sounds good|i think so|why not|exactly|indeed|defo|deffo|def|obviously|obvs|brilliant|amazing|sweet|alright|all right|lovely|for sure|totally|so much|at all|fine|correct|right)\b[\s,]*/;
-// (Merge M3, MR1a finding 2: a bare "not" after a yes takes it back, "yes not", "yes not sure", "yes actually not", unless it is part of
-// a harmless phrase above: "not a problem", "not bad", "not at all", "not to worry".)
-// (Merge M3, MR1a findings 2, 3, 5: doubt and delay after a yes are no clear yes either: "yes maybe", "yes probably not", "yes i guess",
-// "yes idk", "yes later", "yes or no", "yes unless", "yes thats wrong", "yes oops no", "yes abort", "yes psych", "yes undo".)
-const TAKE_BACK_WORD = /^(?:no|nah|nope|don'?t|dont|do not|not|never|cancel|stop|abort|undo|wait|hang on|hold on|hold up|hold off|hold that(?: thought)?|scrap(?: that| it)?|scratch that|strike that|jk|j k|just kidding|just joking|kidding|joking|psych|never ?mind|nvm|on second thoughts?|second thoughts|forget (?:it|that|about it)|leave it|one sec|a sec|changed my mind|i'?ve changed my mind|oops|whoops|my bad|my mistake|wrong|that'?s wrong|thats wrong|that'?s not right|maybe|probably|possibly|perhaps|i think|i guess|i suppose|kind of|kinda|sort of|sorta|ish|idk|dunno|i dunno|i don'?t know|i dont know|not sure|unsure|or|unless|if|except|however|though|although|later|tomorrow|in a bit|in a minute|after payday|another time|some other time)\b/;
-// (Words after which a yes said again is a yes: "yes wait yes", "yes hang on, yes go ahead". After a negation, a doubt or a cancel,
-// "yes no go ahead", "yes don't save it", "yes maybe yes", it is no clear yes: nothing applied, asked again.)
-const PAUSE_WORD = /^(?:wait|hang on|hold on|hold up|one sec|a sec|hold that(?: thought)?)$/;
-/** "make it £40", "change it to 40", "£40 instead", "can you make that £40": the amount just read back, changed. */
-const AMOUNT_CHANGE = /^(?:(?:can you |could you |please )?(?:make|change|put|set|update|switch|bump|drop|lower|raise|up) (?:it|that|this|the (?:amount|total|split|goal|target|price|figure|bill))(?: (?:up |down )?to)? [£$€₦]?\d|[£$€₦]?\d[\d,]*(?:\.\d{1,2})?k? instead\b)/;
-const CLEAR_CANCEL = /\b(?:cancel|scrap|never ?mind|nvm|forget (?:it|that|about it)|don'?t bother|leave it|changed my mind)\b/;
-// Merge M3 (MR1a finding 2): words that are filler only when more words follow ("yes um sure", "yes but of course"). As the last word
-// a yes trails off ("yes hmm", "yes um", "yes but"): no clear yes, nothing applied, the question asked again (takesBackYes).
-const TRAILS = /^(?:but|um+|erm+|hmm+|er+|and|so)$/;
-function pastFillers(text: string): string {
-  let t = text;
-  for (let i = 0; i < 12; i++) {
-    const m = TAKE_BACK_FILLER.exec(t);
-    if (!m || !m[0]) break;
-    const next = t.slice(m[0].length).trim();
-    if (!next && TRAILS.test(m[0].replace(/[\s,]+$/, ''))) break;
-    t = next;
-  }
-  return t;
+/** Without the router's context, a rest is a message of its own when the rules are sure it is a request (never a reply or a correction). */
+function ownByRules(rest: string, today: IsoDay): boolean {
+  if (correctionShape(rest) || parseCorrection(rest, today)) return false;
+  const r = parseRules(rest, { today });
+  return r.confidence >= RULES_SURE && !['smalltalk', 'answer', 'confirm', 'decline', 'unknown'].includes(r.intent.type);
 }
-/** Merge M2 (XR4-3): a yes and nothing but filler or politeness round it: "yes actually", "yes sorry for the late reply", "ok thanks". */
+/**
+ * (c) of the design change, with the router's context: the rest after a leading yes or no is a message of its own when the rules are sure
+ * it is a request or a spend, or a code answer or a fixed read-only reply takes it (a question that stands on its own: "how much is left
+ * this week", "who pays me"). A question about the item itself ("is that right", "how much though", "which one") is none of these.
+ */
+function ownRest(c: Ctx, snap: Snapshot): (rest: string) => boolean {
+  return (rest) => {
+    if (correctionShape(rest) || parseCorrection(rest, snap.today)) return false;
+    // (A fact memory keeps, "I'm at uni", is a message of its own too: the yes is applied and the fact noted, step 2.)
+    return ownByRules(rest, snap.today) || codeFits(c, rest, snap) || !!readOnlyFits(c, rest, snap) || ownQuestion(rest) || touchesMemory(c.state, rest, snap.today, c.now);
+  };
+}
+/**
+ * A question that stands on its own ("what did i spend yesterday", "how close am i to italy"), as opposed to one about the item just
+ * asked ("is that right", "how much though", "which one", "are you sure", "what's that", "why"): three words or more, asked as a question,
+ * and pointing at nothing just said.
+ */
+const ITEM_QUESTION = /^(?:is (?:that|it|this)|are you sure|you sure|r u sure|really|which(?: one)?|how much(?: (?:is|was) (?:it|that|this))?$|what(?:'s| is| was|s)? (?:that|it|this)|why|right|correct|true|wait)\b|\b(?:though|tho|is that (?:right|correct|ok|okay)|right|is it)$/;
+function ownQuestion(rest: string): boolean {
+  const t = normaliseText(rest).replace(/[?!.,]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return t.split(' ').length >= 3 && !ITEM_QUESTION.test(t) && (asksQuestion(rest) || /^(?:what|whats|what's|when|where|which|who|how|can|could|should|do|does|did|am|is|are|will|would|have|has)\b/.test(t));
+}
+/** A plain yes: nothing, or only allow-listed filler, after it (replyRead.ts). "yes?" and "yes 👎" are not. */
 export function plainYesWithFiller(raw: string): boolean {
-  const t = normaliseText(String(raw ?? '')).replace(/[?!,;:/]+/g, ' ').replace(/\.(?!\d)/g, ' ').replace(/\s+/g, ' ').trim();
-  if (/\?/.test(String(raw ?? ''))) return false; // ("yes?" is a question: XR4-8)
-  const head = YES_HEAD.exec(t);
-  if (!head) return false;
-  return pastFillers(t.slice(head[0].length).replace(HARMLESS, ' ').replace(/\s+/g, ' ').trim()) === '';
+  return plainYes(raw);
 }
-export function takesBackYes(raw: string, today: IsoDay): { cancel: boolean; after: string; amount?: boolean } | null {
-  const t = normaliseText(String(raw ?? '')).replace(/[?!,;:/]+/g, ' ').replace(/\.(?!\d)/g, ' ').replace(/\s+/g, ' ').trim();
-  const head = YES_HEAD.exec(t);
-  if (!head) return null;
-  const whole = t.slice(head[0].length).replace(HARMLESS, ' ').replace(/\s+/g, ' ').trim();
-  const rest = pastFillers(whole);
-  if (!rest) return null;
-  if (TRAILS.test(rest)) return { cancel: false, after: '' };
-  // (Merge M2, XR4-5: a change of amount after the yes, "yes but make it £40", "yes actually change it to £40", "yes £40 instead": no yes
-  // to the read-back as it was said, principle 1. Nothing is applied; the read-back is asked again with how to change it.)
-  if (AMOUNT_CHANGE.test(rest) || /\bbut (?:(?:make it|it'?s|its|it is|it was|should be|it should be|only|just) )?[£$€₦]?\d[\d,]*(?:\.\d{1,2})?k?$/.test(whole)) return { cancel: false, after: '', amount: true };
-  if (!TAKE_BACK_WORD.test(rest) && !correctionShape(rest)) {
-    const read = parseRules(rest, { today });
-    if (!(read.intent.type === 'decline' && read.confidence >= RULES_SURE && rest.split(' ').length <= 3)) return null;
+export function takesBackYes(raw: string, today: IsoDay, own: (rest: string) => boolean = (r) => ownByRules(r, today)): { cancel: boolean; after: string; amount?: boolean } | null {
+  const r = readReply(raw);
+  if (r.lead !== 'confirm' || r.kind === 'plain') return null;
+  if (r.kind === 'rest') {
+    if (!own(r.rest)) return { cancel: false, after: '' };
+    return r.but ? { cancel: false, after: r.rest } : null;
   }
-  // (What is left once the take-back words are dropped: "how much is left this week" of "yes wait how much is left this week".)
-  let after = rest;
-  let paused = true;
-  for (let i = 0; i < 6; i++) {
-    const m = TAKE_BACK_WORD.exec(after);
-    if (!m) break;
-    if (!PAUSE_WORD.test(m[0])) paused = false;
-    after = pastFillers(after.slice(m[0].length).replace(/^(?:(?:a|one) (?:sec|second|minute|min)|that|it|this|a moment|mate|thoughts?)\b/, '').trim());
-  }
-  // ("yes wait yes", "yes actually yes go on": it ends on a yes after a pause only, so it is a yes. Merge M3, MR1a finding 5: never after
-  // a negation, "yes don't save it", "yes do not start it", "yes no go ahead".)
-  if (paused && after && /^(?:yes|yeah|yep|yup|go on|go ahead|do it|save it|start it)\b/.test(after) && !CLEAR_CANCEL.test(after)) return null;
-  return { cancel: CLEAR_CANCEL.test(rest), after };
+  if (r.kind === 'cancel') return { cancel: true, after: r.after };
+  return { cancel: false, after: r.after, ...(r.amount ? { amount: true } : {}) };
 }
 
 /**
@@ -2628,21 +2613,18 @@ export function noWithNewAmount(raw: string): boolean {
   const t = normaliseText(String(raw ?? '')).replace(/[?!,;:/]+/g, ' ').replace(/\.(?!\d)/g, ' ').replace(/\s+/g, ' ').trim();
   const m = /^(?:no|nah|nope)\b\s*(?:(?:but|wait|hang on|hold on|oh|oops|sorry|actually|my bad)\s+)*(.*)$/.exec(t);
   if (!m) return false;
-  const rest = pastFillers(m[1].replace(HARMLESS, ' ').trim());
+  const rest = pastYesFillers(m[1].replace(HARMLESS, ' ').trim());
   return AMOUNT_CHANGE.test(rest) || IT_WAS_AMOUNT.test(rest);
 }
-/**
- * Merge M3 (MR1a finding 3): a no, then a yes or a doubt: "no actually yes", "no wait yes", "no maybe", "no maybe yes", "nah probably".
- * No clear answer either way (principle 1): nothing applied, the read-back or question asked again.
- */
-export function takesBackNo(raw: string): boolean {
-  const t = normaliseText(String(raw ?? '')).replace(/[?!,;:/]+/g, ' ').replace(/\.(?!\d)/g, ' ').replace(/\s+/g, ' ').trim();
-  const m = /^(?:no|nah|nope)\b\s*(.*)$/.exec(t);
-  if (!m) return false;
-  // (Not pastFillers: it reads a yes word as filler, and the yes after the no is what matters here.)
-  let rest = m[1].replace(HARMLESS, ' ').replace(/\s+/g, ' ').trim();
-  for (let i = 0; i < 6; i++) { const p = /^(?:wait|hang on|hold on|hold up|one sec|a sec|oh|ah|oops|sorry|soz|actually|i mean|i meant|um+|erm+|hmm+|er+|well|so|lol|haha+|mate)\b\s*/.exec(rest); if (!p || !p[0]) break; rest = rest.slice(p[0].length).trim(); }
-  return /^(?:yes|yeah|yep|yup|ya|go on|go ahead|do it|save it|start it|maybe|probably|possibly|perhaps|i think|i guess|kind of|kinda|sort of|sorta|ish|idk|dunno|not sure|unsure)\b/.test(rest);
+/** Merge M3 / M4: a no that is no clear no (see above). Nothing applied, the read-back or question asked again. */
+export function takesBackNo(raw: string, today: IsoDay, own: (rest: string) => boolean = (r) => ownByRules(r, today)): boolean {
+  const r = readReply(raw);
+  if (r.lead !== 'decline') return false;
+  if (r.kind === 'doubt') return true;
+  if (r.kind !== 'rest') return false;
+  // (A correction, a new amount, "no £30", or a message of its own are read by their own steps.)
+  if (noWithNewAmount(raw) || correctsLast(raw) || /^[£$€₦]?\d[\d,]*(?:\.\d{1,2})?$/.test(r.rest)) return false;
+  return !own(r.rest);
 }
 const IT_WAS_AMOUNT = /^(?:it was|it'?s|its|it is|that was|should be|it should be|should have been|it should have been|i meant|meant) [£$€₦]?\d/;
 /**
@@ -2653,7 +2635,7 @@ function yesWithOtherAmount(raw: string): boolean {
   const t = normaliseText(String(raw ?? '')).replace(/[?!,;:/]+/g, ' ').replace(/\.(?!\d)/g, ' ').replace(/\s+/g, ' ').trim();
   const head = YES_HEAD.exec(t);
   if (!head) return false;
-  const rest = pastFillers(t.slice(head[0].length).replace(HARMLESS, ' ').trim());
+  const rest = pastYesFillers(t.slice(head[0].length).replace(HARMLESS, ' ').trim());
   return IT_WAS_AMOUNT.test(rest) || /^[£$€₦]?\d[\d,]*(?:\.\d{1,2})?k?$/.test(rest);
 }
 
@@ -2691,6 +2673,7 @@ async function mixedReplyTurn(c: Ctx, raw: string, pending: Question | undefined
   if (!mixed && !noAmount && !queried) return false;
   const reask = async () => {
     if (flowYesNo && state.flow) {
+      c.flowAsked = true; // (Merge M4, MR2a finding 10: asked again, so still answerable)
       const readBack = lastAskOf(state, state.flow);
       await say(c, 'question', readBack && !/\/verify\//.test(readBack) ? `${askCopy.YES_OR_NO}\n\n${readBack}` : askCopy.YES_OR_NO);
     } else if (qOpen) {
@@ -2750,8 +2733,8 @@ async function takeBackTurn(c: Ctx, raw: string, pending: Question | undefined, 
     }
   }
   if (!flowYesNo && !qYesNo) return false;
-  const back = takesBackYes(raw, snap.today) ?? (flowYesNo && (yesWithOtherAmount(raw) || (state.flow?.type === 'same_payment' && noWithNewAmount(raw))) ? { cancel: false, after: '', amount: true } : null)
-    ?? (takesBackNo(raw) ? { cancel: false, after: '' } : null);
+  const back = takesBackYes(raw, snap.today, ownRest(c, snap)) ?? (flowYesNo && (yesWithOtherAmount(raw) || (state.flow?.type === 'same_payment' && noWithNewAmount(raw))) ? { cancel: false, after: '', amount: true } : null)
+    ?? (takesBackNo(raw, snap.today, ownRest(c, snap)) ? { cancel: false, after: '' } : null);
   if (!back) return false;
   if (flowYesNo && back.cancel) {
     await flowReply(c, 'no', snap);
@@ -2772,6 +2755,8 @@ async function takeBackTurn(c: Ctx, raw: string, pending: Question | undefined, 
     try { await answerRest(c, back.after, refresh(state, c.now)); } finally { c.holdNextQuestion = was; if (flow && !state.flow) state.flow = flow; }
   }
   if (flow && state.flow === flow) {
+    // (Merge M4, MR2a finding 10: asked again on purpose, so it stays open and answerable: never let go as "under a newer question".)
+    c.flowAsked = true;
     const head = back.amount && flow.type !== 'same_payment' ? `${askCopy.TAKEN_BACK} ${AMOUNT_NOT_CHANGED}` : askCopy.TAKEN_BACK;
     await say(c, 'question', readBack && !/\/verify\//.test(readBack) ? `${head}\n\n${readBack}` : `${head} ${askCopy.YES_OR_NO}`);
     return true;
@@ -5807,7 +5792,11 @@ async function redoFlow(c: Ctx, raw: string, cor: Correction | null, rr: Rules, 
     const item = flow.item;
     const t = normaliseText(raw).replace(/[.!]+$/, '').trim();
     const named = [...new Set(moneyMentions(raw).map((m) => m.pence))].filter((p) => p !== flow.was);
-    const yes = rr.intent.type === 'confirm' || plainYesWithFiller(raw) || (/^(?:yes|yeah|yep|yup)\b/.test(t) && !takesBackYes(raw, snap.today) && !/\?/.test(raw));
+    // (Merge M4: the one reader. A plain yes, or a yes naming only the asked spend, "yes the lunch". Never "yes 👎", "yes..", "yes?".)
+    const rd = readReply(raw);
+    const asked = state.txns.find((x) => x.id === item.txnId);
+    const namesIt = rd.lead === 'confirm' && rd.kind === 'rest' && !!asked && labelWords(rd.rest).length > 0 && labelWords(rd.rest).every((w) => spendWords(c, asked).some((tk) => sameWord(tk, w)));
+    const yes = rd.lead === 'confirm' && (rd.kind === 'plain' || namesIt);
     const no = rr.intent.type === 'decline' && named.length === 0;
     const about = /^(?:yes|yeah|yep|yup|ok|okay|sure|the|that|it|change|make|lunch|no)\b/.test(t) || moneyMentions(raw).some((m) => m.pence === flow.was)
       || (!!item.txnId && new RegExp(`\\b${(state.txns.find((x) => x.id === item.txnId)?.description ?? '#').toLowerCase().replace(/[^a-z ]/g, '')}\\b`).test(t));

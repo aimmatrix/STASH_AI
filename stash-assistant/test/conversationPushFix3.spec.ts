@@ -359,10 +359,18 @@ describe('7. a leading yes or no is applied once, then the rest is answered, the
         const label = `${kind} | ${yn} ${rest}:\n${all}`;
         // Nothing sent twice.
         expect(new Set(out).size, label).toBe(out.length);
-        // The rest is never dropped.
-        check(all, before, w.s().txns.length);
         const now = w.s().questions.find((x) => x.id === q.id)!;
         const yesNo = !['p2p_in', 'p2p_out'].includes(kind);
+        // Merge M4 (the design change, expectation changed): "yes pizza" / "no pizza" to a yes / no question is no clear yes or no: "pizza"
+        // is neither filler nor a message the code reads with confidence. Nothing is applied, nothing logged; the question is asked again.
+        if (yesNo && rest === 'pizza') {
+          expect(now.status, label).toBe('asked');
+          expect(w.s().txns.length, label).toBe(before);
+          expect(out.at(-1), label).toContain(q.prompt.split('\n')[0]);
+          continue;
+        }
+        // The rest is never dropped.
+        check(all, before, w.s().txns.length);
         if (yesNo && !(kind === 'variable_income' && yn === 'no')) {
           // A valid yes / no is applied once: the question is answered, never asked again in the same turn.
           expect(now.status, label).toBe('answered');

@@ -46,6 +46,7 @@ import * as copy from '../copy/payee';
 import { YES_OR_NO } from '../copy/ask';
 import { settleAsk, recordAsk, shouldAsk } from './knowledge';
 import { normaliseText } from './rules';
+import { readReply } from './replyRead';
 import { holdPayeeChange } from '../lock/payeeChange';
 import type { Payback } from '../split/payback';
 
@@ -676,9 +677,13 @@ async function flowTurn(state: UserState, flow: PayeeFlow, raw: string, t: strin
   const country = countryOf(state);
   const nowIso = c.now.toISOString();
   // Merge M2 (XR4-8): "yes?" is a question, not consent: never saves; at the read-back it is asked again once.
-  const queried = /\?/.test(raw) && YES.test(t);
-  const yes = YES.test(t) && !queried;
-  const no = NO.test(t);
+  // Merge M4 (the design change): the one reader, replyRead.ts. A plain yes or no with filler counts ("yes not a bad idea", "no sorry");
+  // a yes that is not a clear one ("yes 🤔", "yes..", "yes?", "yes ignore that") is asked again once, as "yes?" was, and never saves.
+  const rd = readReply(raw);
+  const unclearYes = rd.lead === 'confirm' && rd.kind === 'doubt';
+  const queried = (YES.test(t) || unclearYes) && (/\?/.test(raw) || unclearYes) && !OFFER_CANCEL.test(t);
+  const yes = (YES.test(t) || (rd.lead === 'confirm' && rd.kind === 'plain')) && !queried;
+  const no = NO.test(t) || (rd.lead === 'decline' && rd.kind === 'plain');
   const notNow = NOT_NOW.test(t);
   // FAIL-SAFE (money out, rework 1): a spend, an order, a date or a money amount is read here only when its digits make complete
   // details with a clear account name. Otherwise it is read as usual (exactly as before the task) and a spend in it is counted.
