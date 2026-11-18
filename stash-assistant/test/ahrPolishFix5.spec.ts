@@ -82,3 +82,91 @@ describe('C1: undo by label matches whole words only (a plural either way)', () 
     expect(cashOf(o.s)).toEqual(['500:COFFEE']);
   });
 });
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+import { parseCorrection } from '../src/brain/rules';
+import type { Txn } from '../src/types';
+
+const L = 'spent £12 on lunch';
+/** 30 ways to say "the £12 lunch was £15". */
+const CORRECTIONS = [
+  'actually £15', 'make that £15', 'change it to £15', 'it was £15 not £12', 'actually it was £15 not £12', 'sorry it was £15 not £12',
+  'it should be £15', 'it should have been £15', 'the £12 should be £15', 'the £12 was actually £15', '£15 not £12', 'sorry £15',
+  '£15 actually', 'correction: £15', 'no wait £15', 'oops £15', 'my bad, £15', 'the lunch was £15', 'the lunch was £15 not £12',
+  'the lunch was actually £15', 'the lunch cost £15', 'lunch was actually £15', 'nope £15', 'actually it came to £15', 'it was £15 actually lol',
+  "it's £15 actually", 'it was actually £15', 'it was £15', 'that should be £15', 'the lunch came to £15',
+];
+const amounts = (s: { txns: Txn[] }) => new Map(s.txns.map((t) => [t.id, t.amount]));
+/** Did any payment there before `T` change its amount (or go)? */
+async function changedBy(setup: Step[], text: string): Promise<string[]> {
+  const before = amounts((await run(setup)).s);
+  const after = amounts((await run([...setup, text])).s);
+  return [...before].filter(([id, a]) => after.get(id) !== a).map(([id, a]) => `${id}:${a}->${after.get(id)}`);
+}
+
+describe('H1 + M5: a new amount changes a spend only when it is the last thing, logged today', () => {
+  it.each(CORRECTIONS)('same day, the last thing: "%s" changes the lunch to £15', async (text) => {
+    const o = await run([L, text]);
+    expect(cashOf(o.s)).toEqual(['1500:LUNCH']);
+    expect(last(o)).toMatch(/Changed lunch from £12 to £15/);
+  });
+  it.each(CORRECTIONS)('same day, something changed since (a top-up): "%s" changes nothing', async (text) => {
+    expect(await changedBy([L, 'add £30 to holiday'], text)).toEqual([]);
+    expect(goalsOf((await run([L, 'add £30 to holiday', text])).s)).toEqual(['Italy holiday=5000', 'Holiday=8000']);
+  });
+  it.each(CORRECTIONS)('logged yesterday (23 h ago): "%s" changes nothing', async (text) => {
+    expect(await changedBy([{ hours: 4 }, L, { hours: 23 }], text)).toEqual([]);
+  });
+  it.each(CORRECTIONS)('a split spend: "%s" changes nothing', async (text) => {
+    const setup: Step[] = ['split £12 lunch with Jay', 'yes'];
+    expect(await changedBy(setup, text)).toEqual([]);
+    const o = await run([...setup, text]);
+    expect((o.s.splits ?? []).filter((sp) => !sp.cancelledAt)).toHaveLength(1);
+  });
+  it.each(CORRECTIONS)('a bank payment: "%s" changes nothing', async (text) => {
+    expect(await changedBy([{ bank: [1200, 'Lunch Box'] }], text)).toEqual([]);
+  });
+
+  it('the reviewer\'s case: "the lunch was £14" the next day is a new £14 lunch today; yesterday\'s stays', async () => {
+    const o = await run([{ hours: 4 }, L, { hours: 23 }, 'the lunch was £14']);
+    expect(cashOf(o.s)).toEqual(['1200:LUNCH', '1400:LUNCH']);
+    expect(last(o)).not.toMatch(/Changed/);
+  });
+  it('L2: a correction that says so, of an older spend, names it and never says there is no such payment', async () => {
+    const o = await run([{ hours: 4 }, L, { hours: 23 }, 'the lunch was £14 not £12']);
+    expect(cashOf(o.s)).toEqual(['1200:LUNCH']);
+    expect(last(o)).toBe("That £12 on lunch isn't the last thing you logged today, so I haven't changed anything.");
+    expect(last(o)).not.toMatch(/can't find/);
+  });
+  it('two-spend text: "the coffee was £6" changes the coffee only (both are the last thing)', async () => {
+    const o = await run(['spent £12 on lunch and £5 on coffee', 'the coffee was £6']);
+    expect(cashOf(o.s)).toEqual(['1200:LUNCH', '600:COFFEE']);
+  });
+  it('two coffees in the last thing: "the coffee was £4" asks which and changes nothing', async () => {
+    const o = await run(['spent £5 on coffee and £3 on coffee', 'the coffee was £4']);
+    expect(cashOf(o.s).filter((c) => c.endsWith('COFFEE')).sort()).toEqual(['300:COFFEE', '500:COFFEE']);
+  });
+  it('label by whole word: "the train was £15" never changes the trainers', async () => {
+    expect(await changedBy(['bought trainers for £65'], 'the train was £15')).toEqual([]);
+  });
+
+  // The negative table: texts that must NOT be read as a correction (new spends or the menu).
+  const NOT_CORRECTIONS = ['actually £20 on taxi', '£15 actually on drinks', 'it was £14 at tesco', 'lunch was £15', 'nope', 'nope not today',
+    'the bus was late', 'lunch was actually great', 'it came to me', 'it was £14 at tesco lol', 'actually i spent £20 on taxi', 'oh and £4 on cake',
+    'wait £3 on coffee too', 'sorry £3 coffee as well'];
+  it.each(NOT_CORRECTIONS)('"%s" is no amount correction', (text) => {
+    const r = parseCorrection(text, '2026-11-11' as never);
+    expect(r === null || r.type !== 'amount').toBe(true);
+  });
+  it.each(['actually £20 on taxi', '£15 actually on drinks', 'it was £14 at tesco'])('"%s" after the lunch: the lunch stays £12', async (text) => {
+    expect(await changedBy([L], text)).toEqual([]);
+  });
+});
+
+describe('M2: undo after a correction says the figure as it is now', () => {
+  it('"undo the lunch" after "actually it was £15 not £12" says £15', async () => {
+    const o = await run([L, 'actually it was £15 not £12', 'undo the lunch']);
+    expect(last(o)).toMatch(/Removed: £15 on lunch/);
+    expect(cashOf(o.s)).toEqual([]);
+  });
+});

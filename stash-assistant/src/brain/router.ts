@@ -4726,12 +4726,14 @@ function performUndo(c: Ctx, rec: UndoRecord, ask: boolean): { kind: OutboundKin
       state.txns = state.txns.filter((t) => t.id !== ch.txn.id);
       // "Is that the £12 Pret from the bank?" was about this log: with it gone there is nothing to answer.
       if (state.flow?.type === 'same_payment' && state.flow.cashId === ch.txn.id) state.flow = undefined;
-      const label = itemLabel(c, ch.txn);
-      const d = ch.txn.description.toLowerCase();
-      return reply(copy.undoneSpend({ amount: -ch.txn.amount, label, figure: standing(c) }), {
-        item: { kind: 'spend', ...(d !== 'cash spend' ? { label: d } : {}), ...(ch.txn.category ? { category: ch.txn.category } : {}),
-          ...(ch.txn.date !== toLocalIsoDay(c.now, timeZoneFor(state.profile)) ? { day: ch.txn.date } : {}) },
-        left: copy.staysRemoved({ what: `the ${formatExact(-ch.txn.amount)}${label ? ` on ${label}` : ''}` }), was: -ch.txn.amount,
+      // Fix round 5 (M2): the spend as it is now (a correction since may have changed its amount), never the copy made when it was logged.
+      const now = here;
+      const label = itemLabel(c, now);
+      const d = now.description.toLowerCase();
+      return reply(copy.undoneSpend({ amount: -now.amount, label, figure: standing(c) }), {
+        item: { kind: 'spend', ...(d !== 'cash spend' ? { label: d } : {}), ...(now.category ? { category: now.category } : {}),
+          ...(now.date !== toLocalIsoDay(c.now, timeZoneFor(state.profile)) ? { day: now.date } : {}) },
+        left: copy.staysRemoved({ what: `the ${formatExact(-now.amount)}${label ? ` on ${label}` : ''}` }), was: -now.amount,
       });
     }
     case 'txn_edit': {
@@ -4869,7 +4871,12 @@ async function redoFlow(c: Ctx, raw: string, cor: Correction | null, rr: Rules, 
   const item = flow.item;
   if (item.kind === 'spend') await logSpend(c, { amount, ...(item.label ? { label: item.label } : {}), ...(item.category ? { category: item.category } : {}), ...(item.day ? { day: item.day } : {}) });
   else if (item.kind === 'goal_add') await addMoneyToGoal(c, item.goalName, amount);
-  else await fixItem(c, { type: 'amount', to: amount, from: item.from, explicit: true }, snap);
+  else {
+    // Fix round 5 (H1): the payment whose amount was just put back (the newest change, an undone amount edit), not the "last thing" rule.
+    const rec = (state.undo ?? [])[(state.undo ?? []).length - 1];
+    const pin = rec?.undone && rec.change.kind === 'txn_edit' && -rec.change.before.amount === item.from ? rec.change.before.id : undefined;
+    await fixItem(c, { type: 'amount', to: amount, from: item.from, explicit: true }, snap, pin);
+  }
   return true;
 }
 
@@ -4879,26 +4886,70 @@ function withCategory(t: Txn, category: Category | undefined): Txn {
   return category ? { ...rest, category } : rest;
 }
 
+/** Fix round 5 (H1): the words of a label as said ("the lunch", "my coffee"): lower case, letters only, no "the" / "a" / "my". */
+function labelWords(label: string): string[] {
+  return label.toLowerCase().replace(/'/g, '').split(/[^a-z]+/).filter((w) => w && !/^(?:an?|the|my|some|of|on|for)$/.test(w));
+}
+/** The words a spend goes by: the person's own words for it and its description. */
+function spendWords(c: Ctx, t: Txn): string[] {
+  return `${itemLabel(c, t) ?? ''} ${t.description}`.toLowerCase().replace(/'/g, '').split(/[^a-z]+/).filter(Boolean);
+}
+/**
+ * Fix round 5 (H1): the person's own spends in the LAST change (a spend, two or three logged together, a change to one, or a split's spend),
+ * as they are now, when that change was made today (the person's day), is still in the undo window and is not undone. Else none.
+ */
+function lastChangeToday(c: Ctx, snap: Snapshot): Txn[] {
+  const list = c.state.undo ?? [];
+  const rec = list[list.length - 1];
+  if (!rec || rec.undone || recordLimit(c, rec) !== 'ok') return [];
+  if (toLocalIsoDay(new Date(rec.at), timeZoneFor(c.state.profile)) !== snap.today) return [];
+  const ch = rec.change;
+  const ids = ch.kind === 'spend' ? [ch.txn.id] : ch.kind === 'spends' ? ch.txns.map((t) => t.id) : ch.kind === 'txn_edit' ? [ch.after.id]
+    : ch.kind === 'split_new' && ch.txn ? [ch.txn.id] : [];
+  return ids.map((id) => c.state.txns.find((t) => t.id === id)).filter((t): t is Txn => !!t && t.amount < 0 && isOwnEntry(t));
+}
+
 /** `line` is said when it is not a correction in this place (`pass`: route it as usual instead); `ask`: it is said even for a bare sentence (it names the likely item). */
 type Found = { txn: Txn } | { line: string; pass?: true; ask?: true };
 
 /** Which payment a correction is about: the one named by its amount (the newest such), else the one Stash just changed. */
-function findItem(c: Ctx, fix: TxnCorrection, snap: Snapshot): Found {
+function findItem(c: Ctx, fix: TxnCorrection, snap: Snapshot, pin?: string): Found {
   const { state } = c;
+  // (The answer to "What should it be?": about the one payment just put back, named by the flow, never found again.)
+  if (pin !== undefined) {
+    const txn = state.txns.find((t) => t.id === pin);
+    return txn ? { txn } : { line: copy.alreadyGone() };
+  }
   const ref = fix.type === 'amount' ? fix.from : fix.amount;
   const categoryNow = (t: Txn): Category | undefined => snap.analysis.txns.find((x) => x.id === t.id)?.category ?? t.category;
   const from = fix.type === 'category' ? fix.from : undefined;
   // Fix round 4 (H-5): "the lunch was £14 not £12" names the spend by its label: the newest of the person's own spends still in the undo
   // window with that label (and that amount, when one is said). None: not a correction of anything, routed as usual; outside the window
   // or with an older one only, nothing changes and the person is asked.
-  if (fix.type === 'amount' && fix.label) {
-    const want = fix.label.toLowerCase().replace(/^(?:an?|the|my|some)\s+/, '');
-    const fits = (t: Txn): boolean => t.amount < 0 && isOwnEntry(t) && (fix.from === undefined || t.amount === -fix.from)
-      && [itemLabel(c, t), t.description].some((l) => !!l && l.toLowerCase().replace(/^(?:an?|the|my|some)\s+/, '') === want);
-    const all = state.txns.map((t, i) => ({ t, i })).filter((x) => fits(x.t)).sort((a, b) => (a.t.date === b.t.date ? b.i - a.i : a.t.date < b.t.date ? 1 : -1));
-    const ok = all.filter((x) => correctable(c, x.t));
-    if (ok.length) return { txn: ok[0].t };
-    return all.length ? { line: copy.noSuchPayment({ amount: -all[0].t.amount }), ask: true } : { line: '', pass: true };
+  // Fix round 5 (H1, M5): a new amount changes a spend only when that spend is in the LAST change (nothing else logged or changed since)
+  // and that change was made TODAY (the person's day). "the lunch was £14" names it by its label, whole words only; "£15 not £12" by its
+  // amount. Anything less sure changes nothing: a plain sentence is read as it would be without this reader (a new spend where it reads
+  // as one); a sentence that says it is a correction gets one line naming the spend it found, and nothing changes.
+  if (fix.type === 'amount') {
+    const lastOnes = lastChangeToday(c, snap);
+    if (fix.label || fix.from !== undefined) {
+      const said = fix.label ? labelWords(fix.label) : [];
+      if (fix.label && said.length === 0) return { line: '', pass: true };
+      const fits = (t: Txn): boolean => (fix.from === undefined || t.amount === -fix.from)
+        && (!fix.label || said.every((w) => spendWords(c, t).some((tk) => sameWord(tk, w))));
+      const hits = lastOnes.filter(fits);
+      if (hits.length === 1) return { txn: hits[0] };
+      if (hits.length > 1) return { line: copy.whichAmount(hits.slice(0, 3).map((t) => ({ amount: -t.amount, label: itemLabel(c, t) }))), ask: true };
+      if (fix.label && !fix.explicit) return { line: '', pass: true };
+      // (L2: an older one is named as it is, never "I can't find one".)
+      const older = state.txns.map((t, i) => ({ t, i })).filter((x) => x.t.amount < 0 && fits(x.t) && (!fix.label || isOwnEntry(x.t)))
+        .sort((a, b) => (a.t.date === b.t.date ? b.i - a.i : a.t.date < b.t.date ? 1 : -1))[0]?.t;
+      if (older) {
+        const line = isOwnEntry(older) ? copy.onlyLastToday({ amount: -older.amount, label: itemLabel(c, older) }) : copy.bankIsTheBanks({ amount: -older.amount, what: 'amount' });
+        return { line, ask: true };
+      }
+      return fix.label ? { line: '', pass: true } : { line: copy.noSuchPayment({ amount: fix.from as Pence }) };
+    }
   }
   if (ref !== undefined) {
     // Newest first: by day, then the later one in the list. FAIL-SAFE: a payment from the reviewed past or older than the window is not
@@ -4931,6 +4982,10 @@ function findItem(c: Ctx, fix: TxnCorrection, snap: Snapshot): Found {
     const id = ch.kind === 'spend' ? ch.txn.id : ch.after.id;
     const txn = state.txns.find((t) => t.id === id);
     if (!txn) return { line: copy.alreadyGone() };
+    // Fix round 5 (H1): a new amount for the last thing only when it was logged today; yesterday's stays as it is.
+    if (fix.type === 'amount' && !lastChangeToday(c, snap).some((t) => t.id === txn.id)) {
+      return { line: copy.onlyLastToday({ amount: -txn.amount, label: itemLabel(c, txn) }) };
+    }
     // FAIL-SAFE: "make that £15" / "that was rent" is about the last thing that happened. With anything since, which one is not certain.
     if (!isLastThing(c) || (from && categoryNow(txn) !== from)) return { line: copy.whichOne({ amount: -txn.amount, label: itemLabel(c, txn) }), ask: true };
     return { txn };
@@ -4942,11 +4997,11 @@ function findItem(c: Ctx, fix: TxnCorrection, snap: Snapshot): Found {
 const KIND_CATEGORY: Partial<Record<CorrectionKind, Category>> = { rent: 'Housing', bill: 'Bills', savings: 'Savings' };
 
 /** Applies one correction to one payment. Returns false to let the text be routed as usual (a bare sentence with nothing to change). */
-async function fixItem(c: Ctx, fix: TxnCorrection, snap: Snapshot): Promise<boolean> {
+async function fixItem(c: Ctx, fix: TxnCorrection, snap: Snapshot, pin?: string): Promise<boolean> {
   const { state } = c;
   // "make that savings" would take it out of spending without saying so: it is the same as "that was a transfer to my savings".
   if (fix.type === 'category' && fix.to === 'Savings') fix = { type: 'kind', kind: 'savings', ...(fix.amount !== undefined ? { amount: fix.amount } : {}), explicit: fix.explicit };
-  const found = findItem(c, fix, snap);
+  const found = findItem(c, fix, snap, pin);
   if ('line' in found) {
     if (found.pass || (!fix.explicit && !found.ask)) return false;
     await say(c, 'reply', found.line);

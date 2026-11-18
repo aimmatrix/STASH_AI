@@ -153,10 +153,13 @@ describe('item 8 (M-3): a correction to a split\'s spend never changes one witho
     const r = await p.run('actually it was £40 not £30', ['split £30 dinner with Jay', 'yes']);
     expect(r.out).toBe('That £30 is split with Jay, so I\'ve left it as it is. To change it, say "cancel the dinner split", then split the new amount.');
   });
-  it('once the split is cancelled, the spend can be corrected', async () => {
+  // Fix round 5 (H1): a new amount changes only the last thing logged today. The cancel is a change since, so nothing changes (the line
+  // says which spend it found); the split's own line says to split the new amount instead.
+  it('once the split is cancelled, the spend is not the last thing: nothing changes, one line names it', async () => {
     const p = await person({ goals: TWO });
     const r = await p.run('the £30 should be £40', ['split £30 dinner with Jay', 'yes', 'cancel the dinner split']);
-    expect(r.now.txns.filter((t) => t.description === 'DINNER').map((t) => -t.amount)).toEqual([4000]);
+    expect(r.now.txns.filter((t) => t.description === 'DINNER').map((t) => -t.amount)).toEqual([3000]);
+    expect(r.out).toMatch(/isn't the last thing you logged today/);
   });
 });
 

@@ -1789,6 +1789,8 @@ const AMOUNT_FORMS: { re: RegExp; to: number; from?: number; explicit: boolean }
   { re: new RegExp(`^(?:the\\s+)?${AMT}\\s+(?:should be|should have been|should'?ve been|was actually|is actually|was really)\\s+${AMT}$`), to: 2, from: 1, explicit: true },
   // "it was £15": bare, so not a correction while a question is waiting
   { re: new RegExp(`^${BE}\\s+${AMT}$`), to: 1, explicit: false },
+  // Fix round 5 (M5): "it came to £16", "it cost £16": bare too (with "actually" round it, it is a correction)
+  { re: new RegExp(`^(?:that|it|this)\\s+(?:came to|cost)\\s+${AMT}$`), to: 1, explicit: false },
 ];
 
 const CAT_NAMES: [RegExp, Category][] = [
@@ -1866,10 +1868,12 @@ function dayFrom(t: string, today: IsoDay): TxnCorrection | null {
  * Fix round 4 (H-5): the words people put round a correction: "no wait", "sorry", "oops", "my bad", "correction:", "actually" before it,
  * "sorry", "actually", "my bad" after it. Taken off (as many as there are) so the correction itself is read; `marked` says one was there.
  */
-const CORR_LEAD = /^(?:no wait|wait|hang on|sorry|soz|oops|whoops|my bad|my mistake|correction|actually|oh|ah)(?:\s*[:,-])?\s+/;
+const CORR_LEAD = /^(?:no wait|nope|wait|hang on|sorry|soz|oops|whoops|my bad|my mistake|correction|actually|oh|ah)(?:\s*[:,-])?\s+/;
+/** Fix round 5 (M5): a laugh after it ("it was £14 actually lol") is taken off first; it marks nothing on its own. */
+const LAUGH_TAIL = /\s+(?:lol|lmao|haha+)$/;
 const CORR_TAIL = /\s+(?:sorry|soz|actually|my bad|my mistake|oops)$/;
 function correctionMarked(t: string): { core: string; marked: boolean } {
-  let core = t;
+  let core = t.replace(LAUGH_TAIL, '').trim() || t;
   let marked = false;
   for (let i = 0; i < 4; i += 1) {
     const next = core.replace(CORR_LEAD, '').replace(CORR_TAIL, '').trim();
@@ -1884,6 +1888,8 @@ const AMOUNT_NOT_RE = new RegExp(`^${AMT}\\s+not\\s+${AMT}$`);
 const AMOUNT_BARE_RE = new RegExp(`^(?:it'?s\\s+|its\\s+)?${AMT}$`);
 /** "the lunch was £14 not £12", "the coffee was actually £3": a label, then the right amount. */
 const LABEL_AMOUNT_RE = new RegExp(`^the\\s+([a-z][a-z' ]{1,30}?)\\s+(?:was|is|cost|came to)\\s+(?:actually\\s+|really\\s+|only\\s+)?${AMT}(?:\\s+not\\s+${AMT})?$`);
+/** Fix round 5 (M5): "lunch was actually £15": without "the" only with "actually" / "really" in it (a bare "lunch was £15" is a spend). */
+const LABEL_ACTUALLY_RE = new RegExp(`^([a-z][a-z' ]{1,30}?)\\s+(?:was|is|cost|came to)\\s+(?:actually|really)\\s+${AMT}(?:\\s+not\\s+${AMT})?$`);
 
 /** Fix round 4 (H-5): the correction forms this round adds, on the text with its markers taken off. */
 function markedCorrection(core: string, marked: boolean, today: IsoDay): TxnCorrection | null {
@@ -1900,13 +1906,13 @@ function markedCorrection(core: string, marked: boolean, today: IsoDay): TxnCorr
     const to = amountToken(bare[1]);
     return to === undefined ? null : { type: 'amount', to, explicit: true };
   }
-  const named = core.match(LABEL_AMOUNT_RE);
+  const named = core.match(LABEL_AMOUNT_RE) ?? core.match(LABEL_ACTUALLY_RE);
   if (named) {
     const label = named[1].trim();
     // (A category or a kind is not a label: "the bill was £60" is no correction of a spend called "bill".)
     const to = amountToken(named[2]);
     const from = amountToken(named[3]);
-    if (to === undefined || (named[3] !== undefined && from === undefined) || /^(?:it|that|this|total|price|cost|amount|bill|rent)$/.test(label)) return null;
+    if (to === undefined || (named[3] !== undefined && from === undefined) || /^(?:the\s+)?(?:it|that|this|total|price|cost|amount|bill|rent)$/.test(label)) return null;
     return { type: 'amount', to, ...(from !== undefined ? { from } : {}), label, explicit: from !== undefined || marked };
   }
   return null;

@@ -473,6 +473,16 @@ export function bankIsTheBanks(i: { amount: Pence; what: 'amount' | 'day' }): st
 export function cantChangeThatOne(i: { amount: Pence }): string {
   return `I can't change the ${exact(i.amount)} on its own, so I've left it.`;
 }
+/** Fix round 5 (H1, L2): a new amount for a spend that is not the last thing logged today: nothing changes; the spend is named as it is. */
+export function onlyLastToday(i: { amount: Pence; label?: string }): string {
+  return `That ${exact(i.amount)}${onWhat(i.label)} isn't the last thing you logged today, so I haven't changed anything.`;
+}
+/** Fix round 5 (H1): "the coffee was £4" with two coffees in the last thing logged: which one, by amount. Nothing changes. */
+export function whichAmount(items: { amount: Pence; label?: string }[]): string {
+  const named = items.map((i) => `the ${exact(i.amount)}${onWhat(i.label)}`);
+  const list = named.length <= 2 ? named.join(' or ') : `${named.slice(0, -1).join(', ')} or ${named[named.length - 1]}`;
+  return `Which one: ${list}? Say it with the amount, like "the ${exact(items[0].amount)} should be ${exact(items[0].amount + 100)}".`;
+}
 export function noSuchPayment(i: { amount: Pence }): string {
   return `I can't find a ${exact(i.amount)} payment from the last day, so I haven't changed anything.`;
 }
