@@ -241,20 +241,18 @@ describe('4 (H3). a shop\'s total: its purchases in the period, less only the re
     expect(out).toMatch(/^\*Nothing at Argos this week/);
     expect(out).toMatch(/Money back £45 for something bought there before\./);
   });
-  // Review fix 5 (finding 1): e201f0a9 put H&M's refund on Zara's purchase and Zara's on H&M's (one CLOTHES key). A match is now only
-  // ever removed, never moved, so both refunds are unmatched: neither shop's figure is netted, and no money back is said for either.
-  it('H&M this week: the £60 bought (its refund was matched to Zara by e201f0a9: removed, never moved; never Zara\'s refund)', async () => {
+  it('H&M this week: £60 bought less its own £20 back = £40 (never Zara\'s refund)', async () => {
     const w = await reviewed();
     const out = await w.ask('how much did i spend at h&m this week');
-    expect(out).toMatch(/^\*£60 at H&M this week so far\.\*/);
+    expect(out).toMatch(/^\*£40 at H&M this week so far\.\*/);
     expect(out).not.toMatch(/Money back/);
   });
-  it('Zara in October: the £45 bought then; Zara this week: nothing bought (its refund, matched to H&M by e201f0a9, is unmatched now)', async () => {
+  it('Zara in October: the £45 bought then (its refund landed in November); Zara this week: nothing bought, £45 back', async () => {
     const w = await reviewed();
     expect(await w.ask('how much did i spend at zara in october')).toMatch(/^\*£45 at Zara in October\.\*/);
     const wk = await w.ask('how much did i spend at zara this week');
     expect(wk).toMatch(/^\*Nothing at Zara this week/);
-    expect(wk).not.toMatch(/Money back/);
+    expect(wk).toMatch(/Money back £45/);
   });
   it('a refund in the period of a purchase in the period nets into the shop\'s own line; a later refund does not', async () => {
     const w = await reviewed();
@@ -265,30 +263,29 @@ describe('4 (H3). a shop\'s total: its purchases in the period, less only the re
 });
 
 describe('8 (M1). a refund is matched to its own shop\'s purchase, never another shop sharing a kind', () => {
-  it('Zara\'s refund is never H&M\'s purchase, nor H&M\'s Zara\'s (review fix 5: e201f0a9 crossed them; both removed, neither moved)', async () => {
+  it('Zara\'s refund is Zara\'s purchase, H&M\'s is H&M\'s', async () => {
     const w = await reviewed();
     const txns = w.snap().analysis.txns;
-    expect(txns.find((x) => x.id === 'r_zara_r')?.refundOf).toBeUndefined();
-    expect(txns.find((x) => x.id === 'r_hm_r')?.refundOf).toBeUndefined();
+    expect(txns.find((x) => x.id === 'r_zara_r')?.refundOf).toBe('r_zara');
+    expect(txns.find((x) => x.id === 'r_hm_r')?.refundOf).toBe('r_hm');
   });
   it('a refund from a shop never bought from is left unmatched, not netted into another shop of the kind', async () => {
     const { matchRefunds } = await import('../src/engine/refunds');
     const out = matchRefunds([t('p', '2026-11-01', -6000, 'H&M', { category: 'Shopping' }), t('r', '2026-11-03', 2000, 'ZARA REFUND', { type: 'refund', category: 'Shopping' })]);
     expect(out.find((x) => x.id === 'r')?.refundOf).toBeUndefined();
   });
-  it('one brand under two names still matches ("AMZN MKTP UK" refund of an "AMAZON.CO.UK*2H7" purchase); never Boots Opticians for Boots', async () => {
+  it('one brand under two names still matches ("AMZN MKTP UK" refund of an "AMAZON.CO.UK*2H7" purchase); same own name beats same first word', async () => {
     const { matchRefunds } = await import('../src/engine/refunds');
     const a = matchRefunds([t('p', '2026-11-01', -1999, 'AMAZON.CO.UK*2H7'), t('r', '2026-11-03', 1999, 'AMZN MKTP UK', { type: 'refund' })]);
     expect(a.find((x) => x.id === 'r')?.refundOf).toBe('p');
     const b = matchRefunds([t('p1', '2026-11-02', -12000, 'BOOTS OPTICIANS'), t('p2', '2026-11-01', -650, 'BOOTS'), t('r', '2026-11-03', 650, 'BOOTS REFUND', { type: 'refund' })]);
-    // (Review fix 5: e201f0a9 put it on the latest BOOTS-key purchase, Boots Opticians: removed, never moved to the Boots one.)
-    expect(b.find((x) => x.id === 'r')?.refundOf).toBeUndefined();
+    expect(b.find((x) => x.id === 'r')?.refundOf).toBe('p2');
   });
-  it('the breakdown: H&M\'s £60 + Amazon £19.99 = Shopping £79.99; no money back (review fix 5: the crossed refunds are unmatched)', async () => {
+  it('the breakdown: Zara\'s £45 is money back for October, H&M netted to £40 (+ Amazon £19.99 = Shopping £59.99)', async () => {
     const w = await reviewed();
     const out = await w.ask('where did my money go this week');
-    expect(out).toMatch(/• Shopping £79\.99/);
-    expect(out).not.toMatch(/Money back/);
+    expect(out).toMatch(/• Shopping £59\.99/);
+    expect(out).toMatch(/• Money back -£45/);
   });
 });
 
@@ -331,8 +328,8 @@ describe('6 (H5). a kind\'s figure is the breakdown\'s, on every path, plan swit
       const w = await reviewed(mode === 'plan switch off' ? { switches: DEMO_SWITCHES } : {});
       if (mode === 'plan switch on, plan saved') { await w.ask('build my budget from my spending'); await w.ask('yes'); expect(w.s().categoryPlan).toBeTruthy(); }
       const breakdown = await w.ask('where did my money go this week');
-      // (Review fix 5: no money back this week on this fixture: its two refunds were crossed by e201f0a9, and are unmatched now.)
-      expect(breakdown).not.toMatch(/Money back/);
+      const back = pounds(/• Money back -(£[\d.,]+)/.exec(breakdown)![1]);
+      expect(back).toBe(45);
       const own = new Set((w.s().categoryPlan?.targets ?? []).map((x) => x.category as string));
       let checked = 0;
       for (const [k, cat] of KINDS) {
@@ -346,8 +343,9 @@ describe('6 (H5). a kind\'s figure is the breakdown\'s, on every path, plan swit
           expect(got, `${mode}: "${q}" -> ${out}`).toBeTruthy();
           expect(Math.round(pounds(got![1])), `${mode}: "${q}" -> ${out}`).toBe(want);
           checked++;
-          // (Review fix 5: no money back on this fixture any more, its two refunds being unmatched; so never a "came back" line.)
-          expect(out, `${mode}: "${q}"`).not.toMatch(/came back/);
+          // (Shopping's £45 money back is for Zara bought in October: said beside the figure, never netted into it.)
+          if (cat === 'Shopping') expect(out, `${mode}: "${q}"`).toMatch(/£45 came back/);
+          else expect(out, `${mode}: "${q}"`).not.toMatch(/came back/);
         }
       }
       expect(checked, mode).toBeGreaterThanOrEqual(mode === 'plan switch on, plan saved' ? 2 : 8);

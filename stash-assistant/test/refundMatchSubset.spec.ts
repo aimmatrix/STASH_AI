@@ -1,9 +1,16 @@
-// Review fix 5 (finding 1): refund matching may only REMOVE a match e201f0a9 made, never add one or move one to another purchase.
+// Review fix X6 (corrects review fix 5, finding 1): a refund matches the latest purchase with the same merchant key that is the SAME
+// BUSINESS, in the lookback, with enough left; if none, it stays unmatched. Fix 5 only ever removed an e201f0a9 match, which left a refund
+// e201f0a9 had put on another business's purchase unmatched even when its own shop's purchase was there (H&M's money back never seen).
 //
-// e201f0a9's rule is copied below as it was (E201_MATCH, verbatim but for its name), so this file proves the property against that code,
-// not against the branch's own copy of it. Over the reviewer's 22 pairs, 40 more of ours, and every fixture in the repo (the four personas,
-// the plan histories, the two-banks seed, the review-fix-4 fixture and the XR4 reviewer's fixture), the branch's matches are a subset of
-// e201f0a9's; on the personas and plan histories they are equal (so no golden figure moves); each match removed is listed by name.
+// e201f0a9's rule is copied below as it was (E201_MATCH, verbatim but for its name), so this file checks the branch against that code,
+// not against the branch's own copy of it. Over the reviewer's 22 pairs, 40 more of ours, and every fixture in the repo (the four
+// personas, the plan histories, the review-fix-4 fixture and the XR4 reviewer's fixture):
+//   (a) every match on the branch is same key + same business + within the lookback, and no purchase gives back more than it cost;
+//   (b) no refund is matched to a different business;
+//   (c) a refund e201f0a9 matched to a same-business purchase is still matched to that same purchase;
+//   (d) a refund e201f0a9 matched to a different business is matched to a same-business purchase when one qualifies (the latest with the
+//       same key, in the lookback, with enough left), else unmatched.
+// Every e201f0a9 match that changed is listed by name, in two groups: moved to the right purchase / left unmatched.
 import { describe, expect, it } from 'vitest';
 import { diffDays } from '../src/clock';
 import { matchRefunds, REFUND_LOOKBACK_DAYS, sameBusiness } from '../src/engine/refunds';
@@ -54,6 +61,56 @@ function E201_MATCH(txns: readonly Txn[]): Txn[] {
 
 const t = (id: string, date: IsoDay, amount: number, description: string, more: Partial<Txn> = {}): Txn => ({ id, date, amount, description, type: 'card', ...more } as Txn);
 const pairs = (txns: readonly Txn[]) => new Set(txns.filter((x) => x.refundOf).map((x) => `${x.id}->${x.refundOf}`));
+
+/**
+ * Checks (a)-(d) on one set of txns, independently of the branch's code (e201f0a9's merchant key, copied above; sameBusiness), and lists
+ * how the branch differs from e201f0a9: moved ("refund: e201f0a9's purchase -> branch's"), left unmatched ("refund->e201f0a9's purchase"),
+ * and added (a match where e201f0a9 had none; none on any fixture here).
+ */
+function check(txns: readonly Txn[]): { moved: string[]; unmatched: string[]; added: string[] } {
+  const byId = new Map(txns.map((x) => [x.id, x]));
+  const branch = new Map(matchRefunds(txns).filter((x) => x.refundOf).map((x) => [x.id, x.refundOf as string]));
+  const e201 = new Map(E201_MATCH(txns).filter((x) => x.refundOf).map((x) => [x.id, x.refundOf as string]));
+  const inLookback = (r: Txn, p: Txn) => p.date <= r.date && diffDays(p.date, r.date) <= REFUND_LOOKBACK_DAYS;
+  // (a), (b): same key, same business, in the lookback, a purchase; never more back than the purchase cost.
+  const back = new Map<string, number>();
+  for (const [rid, pid] of branch) {
+    const r = byId.get(rid) as Txn;
+    const p = byId.get(pid) as Txn;
+    expect(isPurchase(p), `${rid}->${pid}`).toBe(true);
+    expect(merchantKey(p), `${rid}->${pid}: same key`).toBe(merchantKey(r));
+    expect(sameBusiness(r, p), `${rid}->${pid}: same business`).toBe(true);
+    expect(inLookback(r, p), `${rid}->${pid}: in the lookback`).toBe(true);
+    back.set(pid, (back.get(pid) ?? 0) + r.amount);
+  }
+  for (const [pid, b] of back) expect(b, `${pid}: given back`).toBeLessThanOrEqual(-(byId.get(pid) as Txn).amount);
+  // (c): e201f0a9's same-business matches are kept as they were.
+  for (const [rid, pid] of e201) if (sameBusiness(byId.get(rid) as Txn, byId.get(pid) as Txn)) expect(branch.get(rid), `${rid}: kept on ${pid}`).toBe(pid);
+  // (d): a crossed refund goes to the latest same-business purchase that qualifies (left counted from the branch's earlier matches,
+  // oldest refund first), else unmatched.
+  const left = new Map<string, number>();
+  const refunds = txns.filter((x) => x.type === 'refund' && x.amount > 0 && x.refundOf === undefined).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+  for (const r of refunds) {
+    const pid = e201.get(r.id);
+    if (pid !== undefined && !sameBusiness(r, byId.get(pid) as Txn)) {
+      const own = txns
+        .filter((p) => isPurchase(p) && merchantKey(p) === merchantKey(r) && sameBusiness(r, p) && inLookback(r, p) && (left.get(p.id) ?? -p.amount) >= r.amount)
+        .sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
+      expect(branch.get(r.id), `${r.id}: e201f0a9 put it on ${pid}`).toBe(own[0]?.id);
+    }
+    const got = branch.get(r.id);
+    if (got !== undefined) left.set(got, (left.get(got) ?? -(byId.get(got) as Txn).amount) - r.amount);
+  }
+  const moved: string[] = [];
+  const unmatched: string[] = [];
+  for (const [rid, pid] of e201) {
+    const now = branch.get(rid);
+    if (now === undefined) unmatched.push(`${rid}->${pid}`);
+    else if (now !== pid) moved.push(`${rid}: ${pid} -> ${now}`);
+  }
+  const added = [...branch].filter(([rid]) => !e201.has(rid)).map(([rid, pid]) => `${rid}->${pid}`);
+  return { moved: moved.sort(), unmatched: unmatched.sort(), added: added.sort() };
+}
 
 /** A purchase on 9 Nov and a refund of it on 10 Nov: 'match' when they are one business (and e201f0a9 matched them), 'none' otherwise. */
 type Pair = [name: string, purchase: string, refund: string, want: 'match' | 'none', amounts?: [number, number]];
@@ -137,12 +194,16 @@ function run(cases: Pair[]) {
   });
 }
 
-describe('finding 1: the branch only ever removes an e201f0a9 match', () => {
+describe('X6: a refund matches its own business\'s purchase, never another', () => {
   for (const [label, cases] of [['the reviewer\'s 22 pairs', REVIEWER], ['our 40 pairs', OURS]] as const) {
-    it(`${label}: every match is one e201f0a9 made, and each pair comes out as expected`, () => {
+    it(`${label}: (a)-(d) hold, and each pair comes out as expected`, () => {
+      for (const [name, p, r] of cases as Pair[]) {
+        const c = check([t('p', '2026-11-09', -5000, p), t('r', '2026-11-10', 1000, r, { type: 'refund' })]);
+        expect(c.added, name).toEqual([]);
+      }
       const rows = run(cases as Pair[]);
       for (const x of rows) {
-        if (x.after !== null) expect(x.before, x.name).toBe(x.after); // (subset: never a match e201f0a9 did not make)
+        // (One purchase per pair, so nothing can move: the refund keeps e201f0a9's match when it is its own business, else is unmatched.)
         const want = x.want === 'match' && x.before !== null ? 'p' : null;
         expect(x.after, `${x.name} (e201f0a9: ${x.before ?? 'unmatched'})`).toBe(want);
       }
@@ -150,9 +211,22 @@ describe('finding 1: the branch only ever removes an e201f0a9 match', () => {
   }
   it('there are 22 and 40 pairs', () => { expect(REVIEWER).toHaveLength(22); expect(OURS).toHaveLength(40); });
 
-  it('the 15 different-business pairs e201f0a9 matched and the branch no longer does (listed)', () => {
-    const removed = [...run(REVIEWER), ...run(OURS)].filter((x) => x.before !== null && x.after === null).map((x) => x.name);
-    expect(removed).toEqual(REMOVED_PAIRS);
+  it('the 15 different-business pairs e201f0a9 matched: none moved (one purchase each), all left unmatched (listed)', () => {
+    const rows = [...run(REVIEWER), ...run(OURS)];
+    expect(rows.filter((x) => x.before !== null && x.after !== null && x.after !== x.before)).toEqual([]);
+    expect(rows.filter((x) => x.before !== null && x.after === null).map((x) => x.name)).toEqual(UNMATCHED_PAIRS);
+  });
+
+  it('a refund e201f0a9 put on another business under the same key moves to its own shop\'s purchase when one qualifies', () => {
+    // (H&M's refund: e201f0a9 took the latest CLOTHES-key purchase, Zara's. Its own H&M purchase is there, so it goes there.)
+    const txns = [t('hm', '2026-11-07', -6000, 'H&M'), t('zara', '2026-11-08', -4500, 'ZARA UK'), t('r', '2026-11-10', 2000, 'H&M REFUND', { type: 'refund' })];
+    expect(E201_MATCH(txns).find((x) => x.id === 'r')?.refundOf).toBe('zara');
+    expect(matchRefunds(txns).find((x) => x.id === 'r')?.refundOf).toBe('hm');
+    expect(check(txns)).toEqual({ moved: ['r: zara -> hm'], unmatched: [], added: [] });
+    // (Its own purchase too small to give £20 back: unmatched, never Zara's.)
+    const small = [t('hm', '2026-11-07', -1000, 'H&M'), ...txns.slice(1)];
+    expect(matchRefunds(small).find((x) => x.id === 'r')?.refundOf).toBeUndefined();
+    expect(check(small)).toEqual({ moved: [], unmatched: ['r->zara'], added: [] });
   });
 
   it('sameBusiness: short forms, processors, THE, and a second business word', () => {
@@ -176,13 +250,14 @@ function fixtures(): { name: string; asOf: IsoDay; txns: Txn[] }[] {
   return out.map((f) => ({ ...f, txns: resolveMoves(f.txns, f.asOf) }));
 }
 
-describe('finding 1: every fixture in the repo', () => {
-  it('personas and plan histories: the branch\'s matches EQUAL e201f0a9\'s (no golden figure can move)', () => {
+describe('X6: every fixture in the repo', () => {
+  it('personas and plan histories: (a)-(d) hold, and the branch\'s matches EQUAL e201f0a9\'s (no golden figure can move)', () => {
     const fx = fixtures();
     expect(fx.length).toBeGreaterThan(10);
     let refunds = 0;
     for (const f of fx) {
       refunds += f.txns.filter((x) => x.type === 'refund').length;
+      expect(check(f.txns), f.name).toEqual({ moved: [], unmatched: [], added: [] });
       expect([...pairs(matchRefunds(f.txns))].sort(), f.name).toEqual([...pairs(E201_MATCH(f.txns))].sort());
     }
     // (No persona or plan history has a bank-marked refund today, so refund matching changes nothing there; the golden transcripts,
@@ -190,28 +265,27 @@ describe('finding 1: every fixture in the repo', () => {
     expect(refunds).toBeGreaterThanOrEqual(0);
   });
 
-  it('the review-fix-4 fixture and the XR4 look-alikes fixture: a subset, and every removed match listed', () => {
-    const removedOn = (fill: (st: UserState) => void) => {
+  it('the review-fix-4 fixture and the XR4 look-alikes fixture: (a)-(d) hold; every changed e201f0a9 match listed, moved or unmatched', () => {
+    const on = (fill: (st: UserState) => void) => {
       const st = { txns: [] } as unknown as UserState;
       fill(st);
-      const a = pairs(matchRefunds(st.txns));
-      const b = pairs(E201_MATCH(st.txns));
-      for (const m of a) expect(b.has(m), m).toBe(true);
-      return [...b].filter((m) => !a.has(m)).sort();
+      return check(st.txns);
     };
-    // (e201f0a9 crossed H&M and Zara: Zara's refund on H&M's purchase, H&M's on Zara's. Both are removed; neither is moved.)
-    expect(removedOn((st) => x4Fixture(st, '2026-11-09', '2026-11-10'))).toEqual(['r_hm_r->r_zara', 'r_zara_r->r_hm']);
-    expect(removedOn((st) => looksAlike(st, '2026-11-09', '2026-11-10'))).toEqual(XR4_REMOVED);
+    // (e201f0a9 crossed H&M and Zara: Zara's refund on H&M's purchase, H&M's on Zara's. Each now goes to its own shop's purchase.)
+    expect(on((st) => x4Fixture(st, '2026-11-09', '2026-11-10'))).toEqual({ moved: ['r_hm_r: r_zara -> r_hm', 'r_zara_r: r_hm -> r_zara'], unmatched: [], added: [] });
+    expect(on((st) => looksAlike(st, '2026-11-09', '2026-11-10'))).toEqual({ moved: XR4_MOVED, unmatched: XR4_UNMATCHED, added: [] });
   });
 });
 
-/** The pairs above e201f0a9 matched and the branch does not: each a different business under one merchant key. */
-const REMOVED_PAIRS: string[] = [
+/** The pairs above e201f0a9 matched and the branch does not: each a different business under one merchant key, with no purchase of its own. */
+const UNMATCHED_PAIRS: string[] = [
   'tesco bank refund vs tesco petrol', 'bp refund vs shell (same key PETROL)', 'co-op funeralcare refund vs co-op food',
   'sainsburys bank refund vs sainsburys', 'john lewis finance refund vs john lewis',
   'h&m refund vs zara (one CLOTHES key)', 'zara refund vs h&m', 'tesco pfs refund vs tesco stores', 'tesco refund vs tesco petrol',
   'boots refund vs boots opticians', 'sainsburys refund vs sainsburys bank', 'm&s refund vs m&s bank', 'amazon refund vs amazon fresh',
   'esso refund vs bp', 'co-op bank refund vs co-op food',
 ];
-/** On the XR4 fixture: H&M's refund was put on Next's purchase (one CLOTHES key), Tesco Bank's on Tesco Petrol's (one TESCO key). */
-const XR4_REMOVED = ['x_hm_r->x_next', 'x_tbank_r->x_tpet'];
+/** On the XR4 fixture: H&M's refund, put on Next's purchase by e201f0a9 (one CLOTHES key), goes to H&M's own purchase. */
+const XR4_MOVED = ['x_hm_r: x_next -> x_hm'];
+/** On the XR4 fixture: Tesco Bank's refund, put on Tesco Petrol's by e201f0a9 (one TESCO key), has no Tesco Bank purchase: unmatched. */
+const XR4_UNMATCHED = ['x_tbank_r->x_tpet'];

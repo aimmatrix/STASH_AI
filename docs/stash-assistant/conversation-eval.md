@@ -309,24 +309,32 @@ some shops. This round fixes findings 1, 2 and 7 and the two shop-total leftover
 fixed elsewhere. Tests: `test/refundMatchSubset.spec.ts`, `test/conversationPushFix5.spec.ts`, on the XR4 reviewer's fixture
 (`test/support/reviewXR4.ts`) plus B&Q, EE, Three, Marks & Spencer, McDonald's, Sainsbury's / JS, TfL and two Uber references.
 
-- **Finding 1, refund matching only ever removes an e201f0a9 match.** `engine/refunds.ts matchRefunds` is e201f0a9's rule (same merchant
-  key, latest purchase, enough left) with each match kept only when the two are the same business (`sameBusiness`: the same first word
-  of the own name, short forms read as the shop, processor prefixes PAYPAL / PP / SQ / SUMUP / ZETTLE / IZ / GOOGLE and a leading THE
-  dropped, the same "separate business" words such as BANK, ENERGY, MOBILE, PRIME, EATS, TRIP, OPTICIANS, PETROL, PFS, FRESH,
-  INSURANCE, FINANCE on both sides). The fix-4 first-word level is gone. **Decided:** a refund whose e201f0a9 match was another business
-  is left unmatched, never moved to another purchase (the existing rule for a refund Stash can't place: neither spending nor income). A
-  move would be a match e201f0a9 never made and can change obligation and recurring figures no review has checked. Cost: on the
-  review-fix-4 fixture, where e201f0a9 crossed H&M's and Zara's refunds, both are now unmatched (the fix-4 re-match is undone).
-  Proof (`refundMatchSubset.spec.ts`, e201f0a9's code copied verbatim): over the reviewer's 22 pairs, 40 more, the four personas at three
-  dates, the plan histories (all equal to e201f0a9's), the review-fix-4 fixture and the XR4 fixture, every branch match is an e201f0a9
-  match. Removed, each a different business under one key: Tesco Bank refund → Tesco Petrol; BP refund → Shell; Co-op Funeralcare →
-  Co-op food; Sainsbury's Bank → Sainsbury's; John Lewis Finance → John Lewis; H&M → Zara and Zara → H&M; Tesco PFS → Tesco Stores; Tesco →
-  Tesco Petrol; Boots → Boots Opticians; Sainsbury's → Sainsbury's Bank; M&S → M&S Bank; Amazon → Amazon Fresh; Esso → BP; Co-op Bank →
-  Co-op food; on the XR4 fixture H&M → Next and Tesco Bank → Tesco Petrol; on the review-fix-4 fixture H&M → Zara and Zara → H&M.
-  None added. Week's spent against e201f0a9: personas, plan histories and goldens unchanged (no persona has a bank-marked refund; the
-  golden transcripts pass untouched); XR4 fixture £1,538.88 → £1,573.88 (+£35: H&M's £20 off Next, Tesco Bank's £15 off Tesco Petrol);
-  review-fix-4 fixture £378.12 → £443.12 (+£65: Zara's £45 off H&M, H&M's £20 off Zara). The fix-4 tests that relied on the re-match
-  now expect both refunds unmatched (H&M £60 this week, Zara nothing and no money back; seven period figures +£65).
+- **Finding 1, a refund matches only its own business's purchase.** `engine/refunds.ts sameKeyMatches`: each refund (oldest first) goes
+  to the latest purchase with the same merchant key AND the same business (`sameBusiness`: the same first word of the own name, short
+  forms read as the shop, processor prefixes PAYPAL / PP / SQ / SUMUP / ZETTLE / IZ / GOOGLE and a leading THE dropped, the same
+  "separate business" words such as BANK, ENERGY, MOBILE, PRIME, EATS, TRIP, OPTICIANS, PETROL, PFS, FRESH, INSURANCE, FINANCE on both
+  sides), in the lookback, with enough left to give back; if none qualifies it stays unmatched (neither spending nor income). The fix-4
+  first-word level is gone. **Decided (X6, correcting this round's first cut):** the same-business test is part of choosing the purchase,
+  not a filter on e201f0a9's choice. The first cut only ever removed an e201f0a9 match, so H&M's refund, put on Zara's purchase by
+  e201f0a9, ended up unmatched even with H&M's own purchase there: the week showed £65 more spent than the truth and H&M £60 (true £40).
+  A person who returned something to the shop they bought it from must see that money back. Every match is still a pair e201f0a9's rule
+  allows (same key, lookback, enough left); a refund never matches a different business.
+  Proof (`refundMatchSubset.spec.ts`, e201f0a9's code copied verbatim, checked independently of the branch's code): over the reviewer's
+  22 pairs, 40 more, the four personas at three dates, the plan histories, the review-fix-4 fixture and the XR4 fixture, (a) every match
+  is same key + same business + in the lookback and no purchase gives back more than it cost; (b) no refund is matched to a different
+  business; (c) every e201f0a9 same-business match is kept as it was; (d) every refund e201f0a9 put on a different business goes to the
+  latest qualifying purchase of its own business, else is unmatched. None added; personas and plan histories equal to e201f0a9's.
+  **Moved to the right purchase:** review-fix-4 fixture H&M's refund Zara → H&M and Zara's H&M → Zara (October); XR4 fixture H&M's refund
+  Next → H&M (October). **Left unmatched** (no purchase of its own business): Tesco Bank refund → Tesco Petrol; BP refund → Shell; Co-op
+  Funeralcare → Co-op food; Sainsbury's Bank → Sainsbury's; John Lewis Finance → John Lewis; H&M → Zara and Zara → H&M (single-pair cases,
+  no own purchase); Tesco PFS → Tesco Stores; Tesco → Tesco Petrol; Boots → Boots Opticians; Sainsbury's → Sainsbury's Bank; M&S → M&S
+  Bank; Amazon → Amazon Fresh; Esso → BP; Co-op Bank → Co-op food; on the XR4 fixture Tesco Bank → Tesco Petrol.
+  Week's spent against e201f0a9: personas, plan histories and goldens unchanged (matches equal; no persona has a bank-marked refund; the
+  golden transcripts pass untouched); review-fix-4 fixture £378.12, unchanged (the first cut had £443.12); XR4 fixture £1,538.88 →
+  £1,553.88 (+£15, £15 more over the week's amount: Tesco Bank's refund no longer netted into Tesco Petrol, a removed cross-business match; H&M's
+  £20 is now money back for H&M's October purchase, said beside the week, where e201f0a9 netted it into Next). The fix-4 figures are back
+  exactly as on `d8a927f4` (`conversationPushFix4.spec.ts`, `conversationSweepX4.spec.ts` identical to it): H&M this week £40 (its own £20 back), Zara
+  this week nothing with £45 money back for October, Zara in October £45, the breakdown's Shopping £59.99 and money back -£45, and the seven period figures.
 - **Finding 2, the first word of a name is never dropped.** `refunds.ts nameWords / ownName`: the first word is kept whole, digits and
   hyphens too (CO-OP → coop, O2, 7-ELEVEN → 7eleven); after it, a word with a digit is a store number or reference and is dropped, as are
   the bank's endings (UK, LTD, COM…). Co-op, 7-Eleven, O2 (and "02"), Three (and "3"), B&Q, M&S, H&M and EE are found by name.

@@ -142,7 +142,7 @@ export function merchantNameKey(t: Pick<Txn, 'description' | 'counterparty'>): s
 /**
  * Review fix 5 (finding 1): a refund and a purchase are the same business: the same first word of the own name (short forms read as the
  * shop, processor prefixes and a leading THE dropped) and the same SEPARATE_BUSINESS_WORDS ("TESCO BANK" is not "TESCO PETROL"; "PAYPAL
- * *DEPOP" is not "PAYPAL *EBAY"; "THE BODY SHOP" is not "THE WORKS"). Only ever narrows e201f0a9's same-key rule (see matchRefunds).
+ * *DEPOP" is not "PAYPAL *EBAY"; "THE BODY SHOP" is not "THE WORKS"). Narrows the purchases e201f0a9's same-key rule may pick (see sameKeyMatches).
  */
 export function sameBusiness(a: Pick<Txn, 'description' | 'counterparty'>, b: Pick<Txn, 'description' | 'counterparty'>): boolean {
   const x = ownName(a);
@@ -158,8 +158,10 @@ function isPurchase(t: Txn): boolean {
 }
 
 /**
- * e201f0a9's rule (task 2.2), unchanged: each refund (oldest first) to the latest purchase with the same merchant key, in the lookback,
- * with enough left to give back. Refund id -> purchase id.
+ * e201f0a9's rule (task 2.2), narrowed to the same business (review fix X6): each refund (oldest first) to the latest purchase with the
+ * same merchant key AND the same business (sameBusiness), in the lookback, with enough left to give back. sameBusiness is applied before
+ * the latest candidate is picked, so a refund e201f0a9 put on another business's purchase goes to its own shop's purchase when one
+ * qualifies, else stays unmatched. Refund id -> purchase id.
  */
 function sameKeyMatches(txns: readonly Txn[], refunds: readonly Txn[]): Map<string, string> {
   const byKey = new Map<string, Txn[]>();
@@ -173,7 +175,7 @@ function sameKeyMatches(txns: readonly Txn[], refunds: readonly Txn[]): Map<stri
   const matched = new Map<string, string>();
   for (const r of [...refunds].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))) {
     const candidates = (byKey.get(merchantKey(r)) ?? [])
-      .filter((p) => p.date <= r.date && diffDays(p.date, r.date) <= REFUND_LOOKBACK_DAYS && (left.get(p.id) ?? -p.amount) >= r.amount)
+      .filter((p) => p.date <= r.date && diffDays(p.date, r.date) <= REFUND_LOOKBACK_DAYS && (left.get(p.id) ?? -p.amount) >= r.amount && sameBusiness(r, p))
       .sort((a, b) => b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
     const p = candidates[0];
     if (!p) continue;
@@ -186,20 +188,17 @@ function sameKeyMatches(txns: readonly Txn[], refunds: readonly Txn[]): Map<stri
 /**
  * The txns with `refundOf` set on each refund that matches a purchase. Input is not changed.
  *
- * Review fix 5 (finding 1): e201f0a9's match (same merchant key, sameKeyMatches), kept only when the two are the same business
- * (sameBusiness). So a match is only ever REMOVED from what e201f0a9 made, never added or moved to another purchase: a refund whose
- * e201f0a9 match was another business (Shell Energy's refund on a Shell petrol purchase, Zara's on H&M's) is left unmatched, the existing
- * rule for a refund Stash can't place (neither spending nor income). Decided over re-matching it: a re-match is a match e201f0a9 never
- * made, and it moves figures (obligations, recurring payments) no review has checked.
+ * Review fix X6 (corrects review fix 5, finding 1): a refund matches the latest purchase with the same merchant key that is the same
+ * business, in the lookback, with enough left (sameKeyMatches). Fix 5 took e201f0a9's match and dropped it when the two were different
+ * businesses, so a refund e201f0a9 crossed (H&M's on Zara's purchase) was left unmatched even when its own shop's purchase was there,
+ * and the person never saw that money back. Now the same-business test is part of choosing the purchase: every match is still one
+ * e201f0a9's rule allows (same key, lookback, enough left), never a different business; a refund with no same-business purchase that
+ * qualifies is left unmatched (neither spending nor income), as before.
  */
 export function matchRefunds(txns: readonly Txn[]): Txn[] {
   const refunds = txns.filter((t) => t.type === 'refund' && t.amount > 0 && t.refundOf === undefined);
   if (refunds.length === 0) return [...txns];
-  const byId = new Map(txns.map((t) => [t.id, t]));
-  const matched = new Map<string, string>();
-  for (const [r, p] of sameKeyMatches(txns, refunds)) {
-    if (sameBusiness(byId.get(r) as Txn, byId.get(p) as Txn)) matched.set(r, p);
-  }
+  const matched = sameKeyMatches(txns, refunds);
   if (matched.size === 0) return [...txns];
   return txns.map((t) => (matched.has(t.id) ? { ...t, refundOf: matched.get(t.id) } : t));
 }

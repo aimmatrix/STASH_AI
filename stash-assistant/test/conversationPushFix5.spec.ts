@@ -2,7 +2,8 @@
 // found that refund matching joined different businesses through a shared first word (finding 1), that Co-op, O2 and 7-Eleven could no
 // longer be found and got the week's status (finding 2), that "amazon" left out AMZN Mktp (finding 7), that Tesco Petrol showed £15 for
 // £30 and PayPal "nothing" for £25 at eBay through PayPal (H3 leftovers), and that a letters-only card reference split one merchant into
-// lines (11b). The principles: refund matching only ever removes an e201f0a9 match (test/refundMatchSubset.spec.ts proves it); a shop is
+// lines (11b). The principles: a refund matches only a purchase of its own business (review fix X6: the latest such purchase e201f0a9's rule
+// allows, else none; test/refundMatchSubset.spec.ts proves it); a shop is
 // found by its own name, short forms read as the shop; a shop question is never answered with the week's status.
 //
 // The fixture is the XR4 reviewer's (test/support/reviewXR4.ts) plus a few more shops below. "Today" is Tue 10 Nov 2026.
@@ -92,6 +93,14 @@ describe('4 (H3 leftovers). Tesco Petrol is its £30; PayPal is what went throug
     expect(await w.ask('how much did i spend at paypal this week')).toBe('*£25 through PayPal this week so far.*');
     expect(await w.ask('how much did i spend at ebay this week')).toBe('*£25 at eBay this week so far.*');
     expect(w.snap().analysis.txns.find((x) => x.id === 'x_pp_depop_r')?.refundOf).toBeUndefined();
+  });
+  it('X6: H&M\'s refund (put on Next\'s purchase by e201f0a9) is H&M\'s own October purchase\'s money back; Next keeps only its own', async () => {
+    const w = await shops();
+    const txns = w.snap().analysis.txns;
+    expect(txns.find((x) => x.id === 'x_hm_r')?.refundOf).toBe('x_hm');
+    expect(txns.find((x) => x.id === 'x_next_r')?.refundOf).toBe('x_next');
+    expect(await w.ask('how much did i spend at next this week')).toBe('*£40 at Next this week so far.*');
+    expect(await w.ask('how much did i spend at h&m this week')).toMatch(/Money back £20 for something bought there before\./);
   });
 });
 

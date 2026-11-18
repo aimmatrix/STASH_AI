@@ -35,12 +35,12 @@ const SHOP: [string, RegExp][] = [
   ["how much on amazon prime this month", /^\*£8\.99 at Amazon Prime this month so far\.\*/],
   ["what did amazon cost me in october", /^\*£56 at Amazon in October\.\*/],
   ["how much at amazon this month", /^\*£49 at Amazon this month so far\.\*/],
-  ["how much did i spend at h&m this week", /^\*£60 at H&M this week so far\.\*/], // (review fix 5: its refund unmatched)
+  ["how much did i spend at h&m this week", /^\*£40 at H&M this week so far\.\*/],
   ["how much at h&m in october", /^\*Nothing at H&M in October that I can see\.\*/],
   ["how much did i spend at zara this week", /^\*Nothing at Zara this week so far that I can see\.\*/],
   ["how much did i spend at zara in october", /^\*£45 at Zara in October\.\*/],
   ["how much at zara last month", /^\*£45 at Zara last month \(October\)\.\*/],
-  ["how much at h&m this month", /^\*£60 at H&M this month so far\.\*/],
+  ["how much at h&m this month", /^\*£40 at H&M this month so far\.\*/],
   ["how much did i spend at argos in october", /^\*£45 at Argos in October\.\*/],
   ["how much did i spend at argos this week", /^\*Nothing at Argos this week so far that I can see\.\*/],
   ["how much did i spend at argos this month", /^\*Nothing at Argos this month so far that I can see\.\* That only covers what I can see: befo/],
@@ -109,14 +109,12 @@ describe('review fix 4 sweep 2: 30 new yes / no-then-rest texts x 4 open questio
 });
 
 const PERIODS: [string, RegExp][] = [
-  // (Review fix 5: H&M's and Zara's refunds, crossed by e201f0a9, are unmatched: +£20 spent, no money back.)
-  ["how much did i spend over the last fortnight", /^\*£1,777 spent in the last 14 days\.\* £1,004 of it was bills\./],
+  ["how much did i spend over the last fortnight", /^\*£1,756\.75 spent in the last 14 days, £45 back: £1,711\.75 in all\.\* £1,003\.98 of it was bil/],
   ["what did i spend this fortnight on food", /^£156 on food in the last 14 days\./],
-  // (Review fix 5: +£65 below: the H&M and Zara refunds e201f0a9 crossed are unmatched.)
-  ["how much have i spent in the current tax year", /^\*£12,240 spent this tax year so far \(from 6 Apr 2026\)\.\* £7,239 of it was bills\. The most w/],
+  ["how much have i spent in the current tax year", /^\*£12,175 spent this tax year so far \(from 6 Apr 2026\)\.\* £7,239 of it was bills\. The most w/],
   ["what did i spend in the previous tax year", /^\*£8,304 spent last tax year \(6 Apr 2025 to 5 Apr 2026\) \(from 9 Nov\)\.\* £5,165 of it was bil/],
-  ["how much did i spend since xmas", /^\*£18,526 spent since Christmas \(25 Dec 2025\)\.\* £11,342 of it was bills\. The most went on f/],
-  ["how much have i spent since new years day", /^\*£18,331 spent since New Year's Day \(1 Jan\)\.\* £11,342 of it was bills\. The most went on fo/],
+  ["how much did i spend since xmas", /^\*£18,461 spent since Christmas \(25 Dec 2025\)\.\* £11,342 of it was bills\. The most went on f/],
+  ["how much have i spent since new years day", /^\*£18,266 spent since New Year's Day \(1 Jan\)\.\* £11,342 of it was bills\. The most went on fo/],
   ["how much did i spend on boxing day", /^\*£52 spent on Boxing Day \(Fri 26 Dec 2025\)\.\* The most went on other things \(£30\)\./],
   ["how much did i spend on new year's eve", /^\*£0 spent on New Year's Eve \(Wed 31 Dec 2025\)\.\*/],
   ["how much did i spend on valentines day", /^\*£26 spent on Valentine's Day \(Sat 14 Feb\)\.\* The most went on food \(£20\)\./],
@@ -126,7 +124,7 @@ const PERIODS: [string, RegExp][] = [
   ["where did my money go in q4", /^Where your money went in Q4 \(Oct to Dec\) so far:/],
   ["how much did i spend in the third quarter", /^\*£4,935 spent in Q3 \(Jul to Sep\)\.\* £3,105 of it was bills\. The most went on transport \(£55/],
   ["how much did i spend in 2024", /^I only have your payments from 9 Nov, so I can't tell you about 2024\./],
-  ["what did i spend in 2026", /^\*£18,331 spent this year so far\.\* £11,342 of it was bills\. The most went on food \(£2,033\)\./],
+  ["what did i spend in 2026", /^\*£18,266 spent this year so far\.\* £11,342 of it was bills\. The most went on food \(£2,033\)\./],
   ["how much will i spend the week after next", /^I can't see spending that hasn't happened yet, so I can't say what you'll spend the week a/],
   ["what bills have i got the week after next", /^\*Nothing due the week after next \(23 Nov to 29 Nov\) that I can see\.\*/],
   ["how much did i spend the week before halloween", /^\*£89 spent the week before Halloween \(24 Oct to 30 Oct\)\.\* The most went on food \(£55\)\./],
@@ -140,7 +138,7 @@ const PERIODS: [string, RegExp][] = [
   ["how much did i spend a fortnight ago", /^\*£1,137 spent the week of 26 Oct \(2 weeks ago\)\.\* £968 of it was bills\. The most went on fo/],
   ["how much did i spend the month before last", /^\*£1,464 spent in September\.\* £1,035 of it was bills\. The most went on food \(£175\)\./],
   ["how much did i spend the week before last", /^\*£1,137 spent the week of 26 Oct \(2 weeks ago\)\.\* £968 of it was bills\. The most went on fo/],
-  ["how much did i spend in the last 10 days", /^\*£1,697 spent in the last 10 days\.\* £1,004 of it was bills\./],
+  ["how much did i spend in the last 10 days", /^\*£1,676\.71 spent in the last 10 days, £45 back: £1,631\.71 in all\.\* £1,003\.98 of it was bil/],
   ["how much did i spend in september 2025", /^I only have your payments from 9 Nov, so I can't tell you about September 2025\./],
   ["how much did i spend this time last year", CANT],
   ["how much did i spend in the summer", CANT],
