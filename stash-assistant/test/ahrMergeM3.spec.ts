@@ -215,3 +215,27 @@ describe('MR1b F4: "new year\'s day" at the end of the year is the one to come',
     expect((await w.asks("how much did i spend on new year's day"))[0]).toMatch(/New Year's Day \(Fri 1 Jan\)/);
   });
 });
+
+describe('MR1b F2: the leftover offer and its move are capped at the goal\'s room', () => {
+  it('review text: the head says the week\'s own left; the offer names the capped amount against it', async () => {
+    const { weeklyReview } = await import('../src/copy/messages');
+    const r = { weekStart: '2026-11-09', weekEnd: '2026-11-15', budget: 16200, spent: 11216, left: 4984, underBudget: true, streak: 1,
+      next: { budget: 16200, billsThisWeek: [] }, billsNextWeek: [], goalProgress: [{ goalId: 'g1', name: 'Holiday', saved: 49000, target: 50000 }],
+      leftoverOffer: { amount: 1000, goalId: 'g1', goalName: 'Holiday' } } as never;
+    const text = weeklyReview(r);
+    expect(text).toMatch(/£49\.84 left/);
+    expect(text).toMatch(/Move £10 of the £49\.84 you didn't spend into Holiday\?/);
+  });
+  it.each([[1000, 4900, 50000, /^Done, \*£10\* moved into Holiday\. You did it! Holiday is fully saved\./], [4950, 4900, 49950, /^Done, \*£49\* moved into Holiday\.$/], [0, 4900, 50000, /^Holiday is already fully saved, so nothing moved\.$/]] as const)(
+    'room %i, offer %i: saved ends at %i, never past the target; the true amount said', async (room, amount, end, line) => {
+      const w = await person();
+      let gid = '';
+      w.edit((st) => { const g = st.goals.find((x) => x.name === 'Holiday')!; g.saved = g.target - room; gid = g.id; st.flow = { type: 'leftover', amount: amount as never, goalId: gid, at: w.clock.now().toISOString() }; });
+      await w.deps.send(w.userId, 'question', `Move £49 you didn't spend into Holiday?\n1 Yes\n2 Keep it`);
+      const out = await w.asks('1');
+      const g = w.s().goals.find((x) => x.id === gid)!;
+      expect(g.saved).toBe(end);
+      expect(g.saved).toBeLessThanOrEqual(g.target);
+      expect(out[0]).toMatch(line);
+    });
+});

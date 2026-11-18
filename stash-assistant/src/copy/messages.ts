@@ -208,7 +208,8 @@ function reviewText(r: WeekReview, o: { goals: number; secondBill: boolean; bill
   if (r.budget <= 0) {
     head = `${mine}: ${bold(`${f(r.spent)} spent`)}.`;
   } else if (r.underBudget) {
-    const leftShown = r.leftoverOffer ? r.leftoverOffer.amount : r.left >= threshold('whole_figure_from') ? floorToPound(r.left) : r.left;
+    // (Merge M3, MR1b F2: the offer can be less than what is left, capped at the goal's room: the head says the week's own left.)
+    const leftShown = r.leftoverOffer ? floorToPound(r.left) : r.left >= threshold('whole_figure_from') ? floorToPound(r.left) : r.left;
     // Review fix 4 (L1): spent and left as said add up to the week's amount ("£112 of £162 🎉 £49 left" did not, for £112.40 spent):
     // when the rounded figures would not, both are said to the penny ("£112.40 of £162 🎉 £49.60 left").
     const sums = shown(r.spent) + leftShown === shown(r.budget);
@@ -254,7 +255,10 @@ function reviewText(r: WeekReview, o: { goals: number; secondBill: boolean; bill
   if (r.leftoverOffer) {
     // Merge M2 (XR4-9): one figure for what is left. The offer moves whole pounds; when the head says the left to the penny ("£49.84
     // left"), the offer says what it moves against that same figure ("Move £49 of the £49.84…"), never a second figure for the left.
-    const what = leftExact && r.leftoverOffer.amount !== r.left ? `${money(r.leftoverOffer.amount)} of the ${formatExact(r.left)}` : `the ${money(r.leftoverOffer.amount)}`;
+    // (Merge M3, MR1b F2: an offer capped at the goal's room says what it moves against the same left: "Move £10 of the £49…".)
+    const capped = r.leftoverOffer.amount < floorToPound(r.left);
+    const what = (leftExact && r.leftoverOffer.amount !== r.left) || capped
+      ? `${money(r.leftoverOffer.amount)} of the ${leftExact ? formatExact(r.left) : money(floorToPound(r.left))}` : `the ${money(r.leftoverOffer.amount)}`;
     lines.push('', `Move ${what} you didn't spend into ${cap(r.leftoverOffer.goalName)}?\n1 Yes\n2 Keep it`);
   }
   return lines.join('\n');

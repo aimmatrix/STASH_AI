@@ -4888,12 +4888,16 @@ async function moveLeftover(c: Ctx, amount: Pence, goalId: string): Promise<void
   const { state } = c;
   const goal = state.goals.find((g) => g.id === goalId);
   if (!goal) return say(c, 'reply', copy.leftoverKept({ amount }));
+  // Merge M3 (MR1b F2): only what the goal still needs moves (the goal may have filled since the offer); the reply says the true amount.
+  amount = Math.min(amount, Math.max(0, goal.target - goal.saved)) as Pence;
+  if (amount <= 0) return say(c, 'reply', copy.leftoverGoalFull(goal.name));
   const updated = addToGoal(goal, amount);
   state.goals = state.goals.map((g) => (g.id === goal.id ? updated : g));
   remember(c, { kind: 'goal_add', goalId: goal.id, goalName: goal.name, amount, wasStatus: goal.status });
   if (updated.status === 'done') {
     const change = recomputePlan(state, c.now);
-    return say(c, 'goal_update', copy.goalUpdate({ kind: 'done', goal: updated, budgetNow: change.snapshot.plan.budget }));
+    // (Merge M3, MR1b F2: the true amount moved, then the true total.)
+    return say(c, 'goal_update', `${copy.leftoverMoved({ amount, goal: updated })} ${copy.goalUpdate({ kind: 'done', goal: updated, budgetNow: change.snapshot.plan.budget })}`);
   }
   return say(c, 'reply', copy.leftoverMoved({ amount, goal: updated }));
 }

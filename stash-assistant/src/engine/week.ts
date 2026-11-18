@@ -139,7 +139,10 @@ export function weekReview(i: {
 
   const active = goals.filter(g => g.status === 'active');
   const goalProgress = active.map(g => ({ goalId: g.id, name: g.name, saved: g.saved, target: g.target }));
-  const offerAmount = floorToPound(left);
+  // Merge M3 (MR1b F2): never more than the goal still needs: the offer names the amount that fits (whole pounds), so "1" moves exactly
+  // what was offered and the goal is never saved past its target.
+  const room = active.length > 0 ? Math.max(0, active[0].target - active[0].saved) : 0;
+  const offerAmount = Math.min(floorToPound(left), floorToPound(room));
   const leftoverOffer = underBudget && offerAmount >= threshold('leftover_min') && active.length > 0
     ? { amount: offerAmount, goalId: active[0].id, goalName: active[0].name }
     : undefined;

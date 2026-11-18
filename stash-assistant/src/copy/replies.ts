@@ -317,6 +317,11 @@ export function leftoverMoved(i: { amount: Pence; goal: Goal }): string {
   return `Done, ${bold(money(i.amount))} moved into ${i.goal.name}.`;
 }
 
+/** Merge M3 (MR1b F2): "1" to the leftover offer when the goal has filled since: nothing moves. */
+export function leftoverGoalFull(name: string): string {
+  return `${name} is already fully saved, so nothing moved.`;
+}
+
 export function leftoverKept(i: { amount: Pence }): string {
   return `Okay, ${bold(money(i.amount))} stays with you.`;
 }
