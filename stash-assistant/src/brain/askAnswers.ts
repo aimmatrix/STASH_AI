@@ -39,6 +39,7 @@ import { balancesAsOf } from './balanceTurn';
 import { capByBalance } from '../engine/balanceCap';
 import { correctionShape, followUpShape, kindsOf, oneGoalAsked, openGoals, periodOf, questionShape, rulesOwnQuestion, tidyAsk, type PeriodKey } from './askRead';
 import * as askCopy from '../copy/ask';
+import { privateModeOn } from '../lock/privateMode';
 
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
@@ -46,7 +47,7 @@ const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'Ju
  * A code answer and the private-mode lock it goes out under (router.ts sayLocked), exactly as the fixed reply for that topic:
  * 'balance' (a bank balance, or a figure capped by one), 'income' (money in, or the pay day). No lock: open in chat.
  */
-export interface CodeReply { text: string; lock?: 'balance' | 'income' }
+export interface CodeReply { text: string; lock?: 'balance' | 'income' | 'payments' }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // Does the text ask this? (review fix 1, findings 2, 7 and 12)
@@ -264,7 +265,8 @@ function coverNote(state: UserState, snap: Snapshot, from: IsoDay): string | nul
   const early = starts.filter((b) => b.from <= from);
   if (late.length === 0 || early.length === 0) return null;
   const until = late.map((b) => b.from).sort()[0];
-  return askCopy.coverNote(formatDayMonth(until), early.map((b) => b.name));
+  // (Review fix 4, C1 audit: the linked bank list is a locked topic, 'bank_list': in private mode the note says it without the banks' names.)
+  return askCopy.coverNote(formatDayMonth(until), privateModeOn(state) ? [early.length === 1 ? 'one of your banks' : 'some of your banks'] : early.map((b) => b.name));
 }
 
 /** The days of a range Stash can see: null when none (the range ends before heldFrom), else from where it starts seeing. */
@@ -852,12 +854,14 @@ export function shopReply(raw: string, state: UserState, snap: Snapshot): CodeRe
   if (!range) return null;
   const held = heldFrom(state, snap);
   const view = seen(range, held);
-  if (!view) return { text: askCopy.notHeld(formatDayMonth(held), range.words) };
+  // (Review fix 4, C1: a shop's payments are a locked topic, 'payments': every answer about one shop, its nothing line too, goes behind
+  // the verify link in private mode, as the list of single payments does.)
+  if (!view) return { lock: 'payments', text: askCopy.notHeld(formatDayMonth(held), range.words) };
   const ids = new Set(ever.map((x) => x.id));
   const paid = spendingBetween(state, snap, view.from, range.to).txns.filter((x) => ids.has(x.id));
   const name = shop.split(' ').map((x) => askCopy.capital(x)).join(' ');
   const words2 = view.part ? `${range.words} (from ${formatDayMonth(view.from)})` : range.words;
-  if (paid.length === 0) return { text: [askCopy.shopNothing(name, words2), ...notesFor(state, snap, view)].join(' ') };
+  if (paid.length === 0) return { lock: 'payments', text: [askCopy.shopNothing(name, words2), ...notesFor(state, snap, view)].join(' ') };
   // (One line per merchant the shop word covers, "UBER EATS" and "UBER TRIP"; card references, "AMAZON.CO.UK*2H7", are one merchant.)
   const keyOf = new Map<string, string>();
   const by = new Map<string, number>();
@@ -871,7 +875,7 @@ export function shopReply(raw: string, state: UserState, snap: Snapshot): CodeRe
   const total = [...by.values()].reduce((a, b) => a + b, 0);
   const f = lineFormat(by.size > 1 ? [...by.values()] : [total], total);
   const parts = [...by.entries()].sort((a, b) => b[1] - a[1]).map(([n, v]) => `${n} ${f(v)}`);
-  return { text: [askCopy.shopSpent(f(total), name, words2, parts), notesFor(state, snap, view).join(' ')].filter(Boolean).join('\n\n') };
+  return { lock: 'payments', text: [askCopy.shopSpent(f(total), name, words2, parts), notesFor(state, snap, view).join(' ')].filter(Boolean).join('\n\n') };
 }
 
 const MONEY_IN_SHAPES = shapes([
@@ -1174,7 +1178,8 @@ function nearAsks(raw: string, state: UserState, snap: Snapshot): { what: string
     out.push({ what: `where it went ${words}`, ask: `where did my money go ${words}` });
   }
   if (goal) out.push({ what: `how close you are to ${goal.name}`, ask: `how close am I to ${goal.name}` });
-  if (bank && balanceOn()) out.push({ what: `what's in ${bank.institution}`, ask: `how much is in ${bank.institution}` });
+  // (Review fix 4, C1 audit: never a bank's name in plain chat in private mode, 'bank_list'.)
+  if (bank && balanceOn() && !privateModeOn(state)) out.push({ what: `what's in ${bank.institution}`, ask: `how much is in ${bank.institution}` });
   if (/ (?:pay|pays|paid|payday|salary|wages?|income|earn|earned|came in|coming in) /.test(t) && banksOf(state).length > 0) {
     out.push({ what: 'when your next pay lands', ask: 'when do I get paid' });
     out.push({ what: 'who pays you', ask: 'who pays me' });

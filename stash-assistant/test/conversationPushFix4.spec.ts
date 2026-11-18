@@ -1,0 +1,139 @@
+// Conversation push, review fix 4 (18 Nov 2026). A fourth review reproduced ten findings on feat/ahr-conversation-fix3 (e201f0a9). Each
+// test here was written to fail on e201f0a9 and pass after. The principles: a locked topic (lock/privateMode.ts LOCKED_TOPICS: shop names
+// and single payments, balances, income, the bank list) never goes out in plain chat in private mode; a person is never told two different
+// figures for the same thing; a shop total holds only that shop's own spending in that period; nothing is saved or started on a yes the
+// person takes back; a yes's own result is sent before anything that follows it.
+//
+// The fixture is the reviewer's (their scratch tests): refunds of an earlier and an in-week purchase, an unmatched credit, own-account and
+// card transfers, two banks, Tesco Bank, Uber Eats / Trip, Amazon / Prime, Boots / Boots Opticians. "Today" is Tue 10 Nov 2026.
+import { describe, expect, it } from 'vitest';
+import { chat, DEMO_SWITCHES } from './support/chat';
+import { seedTwoBanksAndGoals } from '../src/fixtures/twoBanks';
+import { refresh } from '../src/brain/context';
+import { cantLine } from '../src/brain/askAnswers';
+import { FakeLlm } from '../src/brain/llm';
+import type { IsoDay, Txn, UserState } from '../src/types';
+
+const SWITCHES = [...DEMO_SWITCHES, 'CATEGORY_PLAN_ENABLED'];
+
+export async function person(o: { env?: Record<string, string>; private?: boolean; switches?: string[]; persona?: string; keepQuestions?: boolean; llm?: FakeLlm | null; seed?: boolean } = {}) {
+  const w = await chat({ switches: o.switches ?? SWITCHES, llm: o.llm ?? null, ...(o.env || o.private ? { env: { ...(o.private ? { PASSKEY_ENABLED: '1' } : {}), ...(o.env ?? {}) } } : {}),
+    ...(o.persona ? { persona: o.persona } : {}), ...(o.keepQuestions ? { keepQuestions: true } : {}) });
+  w.deps.baseUrl = 'https://stash.test';
+  const st = w.s();
+  if (o.seed !== false) seedTwoBanksAndGoals(st, w.clock.now());
+  if (o.private) st.lock = { ...(st.lock ?? {}), privateSince: w.clock.now().toISOString() };
+  refresh(st, w.clock.now());
+  w.store.put(st);
+  const step = () => w.clock.set(new Date(w.clock.now().getTime() + 60_000).toISOString());
+  const ask = async (text: string) => { step(); return (await w.say(text)).join('\n//\n'); };
+  const asks = async (text: string) => { step(); return w.say(text); };
+  const snap = () => refresh(w.s(), w.clock.now());
+  const edit = (f: (st: UserState) => void) => { const s = w.s(); f(s); refresh(s, w.clock.now()); w.store.put(s); };
+  return { ...w, ask, asks, snap, edit };
+}
+
+const t = (id: string, date: IsoDay, amount: number, description: string, more: Partial<Txn> = {}): Txn => ({ id, date, amount, description, type: 'card', account: 'acc_chase_cur', ...more });
+
+/** The reviewer's fixture: `mon` is the week's first counted day, `tue` today. */
+export function fixture(st: UserState, mon: IsoDay, tue: IsoDay): void {
+  st.txns.push(
+    t('r_zara', '2026-10-20', -4500, 'ZARA UK', { category: 'Shopping' }),
+    t('r_zara_r', mon, 4500, 'ZARA REFUND', { type: 'refund', category: 'Shopping' }),
+    t('r_hm', mon, -6000, 'H&M', { category: 'Shopping' }),
+    t('r_hm_r', tue, 2000, 'H&M REFUND', { type: 'refund', category: 'Shopping' }),
+    t('r_unm', mon, 1500, 'WHSMITH REFUND', { type: 'refund', category: 'Shopping' }),
+    t('r_so', mon, -10000, 'TO SAVER', { type: 'transfer_own' }),
+    t('r_si', mon, 10000, 'FROM CURRENT', { type: 'transfer_own', account: 'acc_chase_sav' }),
+    t('r_cc_o', tue, -5000, 'PLAID CREDIT CARD PAYMENT', { type: 'transfer_own', account: 'acc_plaid_chk' }),
+    t('r_cc_i', tue, 5000, 'PAYMENT RECEIVED THANK YOU', { type: 'transfer_own', account: 'acc_plaid_cc', onCard: true }),
+    t('r_tesco', mon, -3249, 'TESCO STORES 3317', { category: 'Food' }),
+    t('r_tbank', mon, -15000, 'TESCO BANK LOAN', { category: 'Bills' }),
+    t('r_ubereats', mon, -2350, 'UBER EATS', { category: 'Food' }),
+    t('r_ubertrip', tue, -1275, 'UBER TRIP', { category: 'Transport' }),
+    t('r_amz', mon, -1999, 'AMAZON.CO.UK*2H7', { category: 'Shopping' }),
+    t('r_prime', mon, -899, 'AMAZON PRIME', { category: 'Subscriptions' }),
+    t('r_boots', tue, -650, 'BOOTS', { category: 'Health' }),
+    t('r_bootsopt', tue, -12000, 'BOOTS OPTICIANS', { category: 'Health' }),
+    t('r_pret', tue, -890, 'PRET A MANGER', { category: 'Food', account: 'acc_plaid_chk' }),
+  );
+}
+
+/** A person with the reviewer's fixture in place of this week's seeded payments. */
+export async function reviewed(o: Parameters<typeof person>[0] = {}) {
+  const w = await person(o);
+  const s0 = w.snap();
+  w.edit((st) => { st.txns = st.txns.filter((x) => x.date < s0.plan.countFrom); fixture(st, s0.plan.countFrom, s0.today); });
+  return w;
+}
+
+const LINK_LINE = /^That's private\. See it here: https:\/\/stash\.test\/verify\/[A-Za-z0-9_-]+$/;
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+describe('1 (C1). private mode: every code answer under its topic\'s lock', () => {
+  it('the reviewer\'s two: a shop\'s total and its merchant lines go behind the link', async () => {
+    const w = await reviewed({ private: true });
+    for (const q of ['how much did i spend on uber this week', 'how much did i spend at tesco this week']) {
+      const out = await w.asks(q);
+      expect(out, q).toHaveLength(1);
+      expect(out[0], q).toMatch(LINK_LINE);
+      expect(out.join(' '), q).not.toMatch(/UBER|TESCO|£/);
+    }
+  });
+
+  // Each answer kind, private mode on: locked (behind the link) or plain, as its topic says. `base`: what the branch's base (6328dd37, before
+  // any code answer) sent for the same text in private mode, from a run of these texts on it: never a shop, income or balance in plain
+  // chat, because it answered none of them (mostly the week's status instead).
+  const TABLE: { kind: string; ask: string; before?: string; lock: 'locked' | 'plain'; base: string }[] = [
+    { kind: 'shop, with a total', ask: 'how much did i spend on uber this week', lock: 'locked', base: `the week's status (plain)` },
+    { kind: 'shop, nothing in the period', ask: 'how much did i spend at argos this week', lock: 'locked', base: `the week's status (plain)` },
+    { kind: 'shop, a month', ask: 'what did amazon cost me in october', lock: 'locked', base: `"can't answer exactly" + the week's status (plain)` },
+    { kind: 'a kind in a period', ask: 'how much did i spend on food last month', lock: 'plain', base: `the week's status (plain)` },
+    { kind: 'where it went', ask: 'where did my money go last month', lock: 'plain', base: `"did you mean" the accounts` },
+    { kind: 'all spending in a period', ask: 'how much did i spend last week', lock: 'plain', base: `the week's status (plain)` },
+    { kind: 'today\'s total', ask: 'how much have i spent today', lock: 'plain', base: `today's amount (plain)` },
+    { kind: 'what is left this week', ask: 'how much is left for the rest of the week', lock: 'plain', base: `the week's status (plain)` },
+    { kind: 'what is left today', ask: 'what is left for tonight', lock: 'plain', base: `"can't answer exactly" + the week's status (plain)` },
+    { kind: 'room for a place', ask: 'what can i spend at the shops today', lock: 'plain', base: `today's amount (plain)` },
+    { kind: 'one goal', ask: 'how close am i to italy holiday', lock: 'plain', base: `not understood` },
+    { kind: 'bills in a period', ask: 'what bills are due next week', lock: 'plain', base: `this week's bills (plain)` },
+    { kind: 'bills before pay', ask: 'what bills are due before payday', lock: 'locked', base: `this week's bills (plain)` },
+    { kind: 'pay days in a month', ask: 'when do i get paid in december', lock: 'locked', base: `"can't answer exactly" + the week's status (plain)` },
+    { kind: 'pay day', ask: 'when do i get paid', lock: 'locked', base: `"can't answer exactly" + the week's status (plain)` },
+    { kind: 'who pays me', ask: 'who pays me', lock: 'locked', base: `"can't answer exactly" + the week's status (plain)` },
+    { kind: 'money in', ask: 'how much came in last month', lock: 'locked', base: `"can't answer exactly" + the week's status (plain)` },
+    { kind: 'in vs out', ask: 'am i spending more than i earn', lock: 'locked', base: `"can't answer exactly" + the week's status (plain)` },
+    { kind: 'which account has most', ask: 'which account has the most money', lock: 'locked', base: `"did you mean" the accounts` },
+    { kind: 'a kind follow-up of a period', before: 'how much did i spend on food last month', ask: 'and the month before?', lock: 'plain', base: `not understood` },
+  ];
+  for (const row of TABLE) {
+    it(`${row.kind}: "${row.ask}" -> ${row.lock} (base: ${row.base})`, async () => {
+      const w = await reviewed({ private: true });
+      if (row.before) await w.ask(row.before);
+      const out = await w.asks(row.ask);
+      expect(out.length, row.ask).toBeGreaterThan(0);
+      if (row.lock === 'locked') for (const m of out) expect(m, row.ask).toMatch(LINK_LINE);
+      else {
+        expect(out[0], row.ask).not.toMatch(LINK_LINE);
+        expect(out[0], row.ask).toMatch(/£\d|Nothing|on track|saved/);
+        // (No shop or bank name in plain chat: the bank list is a locked topic too.)
+        expect(out.join('\n'), row.ask).not.toMatch(/\b(?:Chase|Plaid|TESCO|UBER|BOOTS|AMAZON)\b/);
+      }
+    });
+  }
+
+  it('a figure for a period only one bank reaches back to: the note names no bank in private mode (and does outside it)', async () => {
+    for (const priv of [true, false]) {
+      const w = await reviewed({ private: priv });
+      const out = await w.ask('where did my money go this month');
+      expect(out, `private ${priv}`).toMatch(/That only covers what I can see: before 3 Nov/);
+      if (priv) { expect(out).not.toMatch(/Chase|Plaid/); expect(out).toMatch(/from one of your banks only/); } else expect(out).toMatch(/from Chase only/);
+    }
+  });
+
+  it('the honest line never suggests a bank by name in private mode', async () => {
+    const w = await reviewed({ private: true });
+    const line = cantLine('how much did i have in chase on my birthday', w.s(), w.snap(), false);
+    expect(line).not.toMatch(/Chase/);
+  });
+});
