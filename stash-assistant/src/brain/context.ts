@@ -39,6 +39,7 @@ function styleHints(state: UserState, topic?: PromptTopic): { style: Record<stri
   return { style: { ...styleForPrompt(s), length: replyDetailFor(state, topic) }, ...(s.callMe ? { callMe: s.callMe } : {}) };
 }
 import { privateModeOn } from '../lock/privateMode';
+import { capByBalance } from '../engine/balanceCap';
 import { replyingToFor } from './replyingTo'; // transport quality push (D3)
 
 function build(state: UserState, now: Date, replan: boolean): Snapshot {
@@ -153,7 +154,8 @@ export function figureMeanings(snap: Snapshot, goals: Goal[], extra: string[] = 
   // The week's amount and today's amount are "left" only while nothing has been spent against them. Once something has, they are just
   // the amount ("£32 a day"): neither left nor over, so "£32 left" is refused (what is left is remainingWeek, said below).
   const spentWeek = day.spentBeforeToday + day.spentToday;
-  const untouchedWeek = spentWeek === 0;
+  // (Review fix 2, finding 7: once the balance caps the week, engine/balanceCap.ts, the week's amount is no longer what is left.)
+  const untouchedWeek = spentWeek === 0 && day.remainingWeek >= plan.available;
   say(plan.budget, untouchedWeek ? 'left' : 'amount'); say(plan.available, untouchedWeek ? 'left' : 'amount');
   say(day.remainingWeek, day.remainingWeek >= 0 ? 'left' : 'over');
   say(day.allowanceToday, day.spentToday === 0 ? 'left' : 'amount');
@@ -381,9 +383,14 @@ export function namesToRedact(state: UserState): [string, string][] {
  * `topic` says why the model is asked (prompt.ts PROMPT_FIELDS, THREAD_TURNS); unset is an open question. The ChatContext itself is
  * complete and unchanged whatever the topic (the number guard reads it); only the prompt built from it is cut down.
  */
-export function buildChatContext(state: UserState, snap: Snapshot, extraNumbers: string[] = [], topic?: PromptTopic): AiChatContext {
+export function buildChatContext(state: UserState, given: Snapshot, extraNumbers: string[] = [], topic?: PromptTopic): AiChatContext {
+  // Review fix 2 (finding 7): today and the week as the fixed replies give them, capped by the money in their current accounts
+  // (engine/balanceCap.ts, as spend_today and week_status do), so a model never says "£230 left" where the fixed reply says £10.
+  const cap = given.day ? capByBalance(state, given.day) : { day: given.day };
+  const snap: Snapshot = cap.cap !== undefined ? { ...given, day: cap.day } : given;
   // Security S4.4 (PASSKEY_ENABLED=1, the person turned private mode on; otherwise exactly as before): built without the locked topics.
-  if (privateModeOn(state)) return privateChatContext(state, snap, extraNumbers, topic);
+  // (A capped figure is a balance: in private mode what is left is not given to the model at all, and the guard refuses it.)
+  if (privateModeOn(state)) return privateChatContext(state, snap, extraNumbers, topic, cap.cap !== undefined ? leftFigures(cap.day) : undefined);
   const pendingQuestion = state.questions.find((q) => q.status === 'asked');
   const ctx: AiChatContext = {
     profile: state.profile,
@@ -422,6 +429,17 @@ export function buildChatContext(state: UserState, snap: Snapshot, extraNumbers:
   return ctx;
 }
 
+/** Review fix 2 (finding 7): the forms of today's and the week's figures once the balance capped them (a balance, in private mode). */
+function leftFigures(day: Snapshot['day']): Set<string> {
+  const perDay = floorToPound(Math.floor(Math.max(0, day.remainingWeek) / Math.max(1, day.daysLeftIncludingToday)));
+  const out = new Set<string>();
+  for (const p of [day.remainingWeek, day.allowanceToday, day.allowanceToday - day.spentToday, perDay]) {
+    if (!Number.isFinite(p) || p === 0) continue;
+    out.add(formatMoney(Math.abs(p))); out.add(formatExact(Math.abs(p)));
+  }
+  return out;
+}
+
 /** Words a figure from moneyFacts (openChat.ts) carries when it is a locked topic: money in, a balance, a card owed. */
 const LOCKED_FIGURE_WORDS = new Set(['earned', 'balance', 'owed']);
 
@@ -432,14 +450,14 @@ const LOCKED_FIGURE_WORDS = new Set(['earned', 'balance', 'owed']);
  * ai.privateMode so prompt.ts leaves the same out of the money facts. The number guard then refuses a reply that states an income
  * figure. Bank details, split links and names are masked as for everyone.
  */
-function privateChatContext(state: UserState, snap: Snapshot, extraNumbers: string[], topic?: PromptTopic): AiChatContext {
+function privateChatContext(state: UserState, snap: Snapshot, extraNumbers: string[], topic?: PromptTopic, hideLeft?: Set<string>): AiChatContext {
   const extra = extraNumbers.filter((e) => !LOCKED_FIGURE_WORDS.has(e.trim().split(/\s+/).pop() ?? ''));
   const lean: Snapshot = { ...snap, analysis: { ...snap.analysis, incomes: [] }, plan: { ...snap.plan, notCounted: [] } };
-  const meanings = figureMeanings(lean, state.goals, extra).filter((m) => !m.endsWith(' earned'));
+  const meanings = figureMeanings(lean, state.goals, extra).filter((m) => !m.endsWith(' earned') && !hideLeft?.has(m.split(' ')[0]));
   const kept = new Set(meanings.map((m) => m.split(' ')[0]));
   // The week's money in is in the plan itself: its figure goes unless something else (not money in) has the same value.
   const incomeForms = new Set([formatMoney(Math.abs(snap.plan.incomeWeekly)), formatExact(Math.abs(snap.plan.incomeWeekly))]);
-  const numbers = allowedNumbers(lean, state.goals, extra).filter((n) => !incomeForms.has(n) || kept.has(n));
+  const numbers = allowedNumbers(lean, state.goals, extra).filter((n) => (!incomeForms.has(n) || kept.has(n)) && !hideLeft?.has(n));
   const pendingQuestion = state.questions.find((q) => q.status === 'asked');
   const since = state.lock?.privateSince ?? '';
   const ctx: AiChatContext = {
@@ -456,7 +474,7 @@ function privateChatContext(state: UserState, snap: Snapshot, extraNumbers: stri
     recent: threadForModel(state, snap.today, { since, notes: false }),
     memory: memoryLinesForPrompt((state.memories ?? []).filter((m) => m.kind !== 'note'), snap.today, knowledgeOn() ? knowledgeLinesForPrompt(state) : []),
     replyDetail: replyDetailFor(state, topic),
-    ai: { ...(topic ? { topic } : {}), redact: namesToRedact(state), extra, privateMode: true, ...styleHints(state, topic) },
+    ai: { ...(topic ? { topic } : {}), redact: namesToRedact(state), extra, privateMode: true, ...(hideLeft ? { leftLocked: true as const } : {}), ...styleHints(state, topic) },
   };
   const replyingTo = replyingToFor(state, since); // transport (D3): only a message from after private mode went on
   if (replyingTo) ctx.replyingTo = replyingTo;

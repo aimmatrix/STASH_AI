@@ -28,7 +28,7 @@ export const BALANCE_STALE_MS = 60 * 60 * 1000;
 const BUDGET_WORDS = /\b(?:left|spend|spent|spending|remaining|spare|budget|allowance|afford|today|tonight|week|month|save|saved|saving|owe)\b/;
 const BANK_WORDS = /\b(?:balances?|account|accounts|bank|banks|current account)\b/;
 /** Words a question about the accounts may end with ("my accounts atm", "balances pls"). */
-const TAIL = /(?:\s+(?:atm|rn|right now|now|currently|at the moment|at the min|please|pls|plz|thanks|ta|mate|again|then|lol|today|for me))+$/;
+const TAIL = /(?:\s+(?:atm|rn|right now|now|currently|at the moment|at the min|please|pls|plz|thanks|ta|mate|again|then|lol|today|for me|exactly|roughly))+$/;
 const LEAD = /^(?:(?:hey|hi|yo|oi|ok|okay|so|and|stash|please|pls|quick one|right|um|erm)\s+)+/;
 
 /** Lower case, no punctuation, no filler at either end. */
@@ -86,6 +86,10 @@ export function accountsAsk(raw: string): AccountsAsk | null {
   // their linked banks or accounts by its own name (balanceTurn: bare), never a kind of account and never a goal of theirs.
   const bare = /^my ([a-z][a-z&'-]*(?: [a-z][a-z&'-]*)?)$/.exec(t);
   if (bare && !BUDGET_WORDS.test(bare[1])) return { scope: 'some', words: bare[1].split(' '), bare: true };
+  // Review fix 2 (finding 8): the short forms, "how much in chase", "how much is in plaid exactly", "what's in chase", "money in monzo":
+  // read only when the words name one of their linked banks or accounts by its own name (bare), exactly as "my chase".
+  const loose = /^(?:how much(?: money)?(?: is| is there| have i got| do i have| have i| do i have left| is left)?(?: got)? in|(?:what'?s|whats|what is) in|money in) ([a-z][a-z&'-]*(?: [a-z][a-z&'-]*)?)$/.exec(t);
+  if (loose && !BUDGET_WORDS.test(loose[1]) && !/\b(?:total|all|it|there|them|that|this|the|my|it's)\b/.test(loose[1])) return { scope: 'some', words: loose[1].split(' '), bare: true };
   for (const re of SOME_SHAPES) {
     const m = re.exec(t);
     if (!m) continue;

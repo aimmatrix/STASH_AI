@@ -15,7 +15,7 @@ import { REPLYING_TO_MAX_CHARS, REPLYING_TO_RULE } from '../transport/replyTo'; 
 import { COMMANDS_FOR_PROMPT, QUESTION_COMMANDS_FOR_PROMPT } from './commandList';
 
 /** PLAN.md section 1.3, with "inside WhatsApp" widened now Stash is on iMessage too. */
-import { OPEN_CHAT_RULES } from './openChat';
+import { LEFT_LOCKED_NOTE, OPEN_CHAT_RULES } from './openChat';
 
 export const SYSTEM_PROMPT =
   'You are Stash, a money assistant people text on WhatsApp or iMessage. Write like a sharp, warm person texting a friend about their money: '
@@ -78,6 +78,11 @@ export interface PromptHints {
    * in, balances, single payments, money moved, bank names), so a reply cannot state them; the number guard still checks every figure.
    */
   privateMode?: true;
+  /**
+   * Review fix 2 (finding 7, set by context.ts buildChatContext only): private mode, and the money in their current accounts holds today
+   * and the week down (engine/balanceCap.ts). What is left is then a balance: today's amount and what is left are not in the prompt.
+   */
+  leftLocked?: true;
   /**
    * Owner phone test, 17 Nov 2026 (classify only, set by the router): the names of their linked banks and accounts ("Chase", "Saver"),
    * never a balance or any number, so the classifier can read "how much is in my Chase" (brain/commands.ts).
@@ -357,10 +362,12 @@ export function contextForPrompt(ctx: ChatContext): Record<string, unknown> {
     today: {
       date: d.date,
       spentToday: money(d.spentToday),
-      todaysAmount: money(d.allowanceToday),
-      // Only once something has been spent today and they are not over: before that, todaysAmount is itself what is left.
-      ...(d.spentToday > 0 && d.spentToday <= d.allowanceToday ? { leftToday: money(d.allowanceToday - d.spentToday) } : {}),
-      leftThisWeek: d.remainingWeek >= 0 ? money(d.remainingWeek) : `${money(-d.remainingWeek)} over this week's amount`,
+      ...(hints.leftLocked ? { leftIsPrivate: LEFT_LOCKED_NOTE } : {
+        todaysAmount: money(d.allowanceToday),
+        // Only once something has been spent today and they are not over: before that, todaysAmount is itself what is left.
+        ...(d.spentToday > 0 && d.spentToday <= d.allowanceToday ? { leftToday: money(d.allowanceToday - d.spentToday) } : {}),
+        leftThisWeek: d.remainingWeek >= 0 ? money(d.remainingWeek) : `${money(-d.remainingWeek)} over this week's amount`,
+      }),
       daysLeftIncludingToday: d.daysLeftIncludingToday,
       overToday: d.overToday,
       overWeek: d.overWeek,

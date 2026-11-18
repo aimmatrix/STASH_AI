@@ -108,7 +108,7 @@ import { asParagraphs, billsMonthReply, cheapestReply, comparisonReply, isSplitT
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { accountsAsk, accountsReply } from './balanceTurn';
 import { correctionShape, correctsLast, followUpShape, goalsNamedIn, plainForCode, questionShape, rulesOwnQuestion } from './askRead';
-import { accountCompareReply, codeAnswer, gotLead, type CodeReply } from './askAnswers';
+import { accountCompareReply, asksSomething as asksQuestion, cantLine, codeAnswer, gotLead, namesOther, type CodeReply } from './askAnswers';
 import * as askCopy from '../copy/ask';
 import { sandboxTransfersTurn } from './sandboxTransfers';
 import { describeOwe, oweTurn, undoOwe } from './oweTurn';
@@ -172,6 +172,11 @@ interface Ctx {
   flowAtStart?: FlowState;
   /** Set while answering the "yes" of "yes, and also…", so the next question waits until the rest is handled. */
   holdNextQuestion?: boolean;
+  /**
+   * Review fix 2 (finding 6): while set, a question Stash would ask is kept here (with its lock) instead of sent, so the rest of a "no, <a
+   * question>" text is answered first and the still-open question is asked LAST, as its own message.
+   */
+  deferQuestions?: { text: string; lock?: ReplyLock }[];
   /** This turn added to or used the undo list: the conversation's length is noted at its end (state.undoTurn). */
   stamp?: boolean;
   /** The person asked to delete their data and was removed this turn: their state is not saved again. */
@@ -623,6 +628,7 @@ function modelLock(c: Ctx, ctx: ReturnType<typeof buildChatContext>): void {
 }
 
 async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOptions, 'threadMask'>): Promise<void> {
+  if (c.deferQuestions && kind === 'question') { c.deferQuestions.push({ text, ...(c.locked ? { lock: c.locked } : {}) }); c.locked = undefined; return; }
   // Security S4.4 (PASSKEY_ENABLED=1, private mode on): a locked topic is one line with a verify link; what would have been said is
   // sealed in the link and shown on the page after the check. Anyone else: c.locked is dropped and nothing changes.
   const lock = c.locked;
@@ -1163,14 +1169,27 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // Review fix 1 (finding 6): "no where did my money go last week" with "Has the price gone up?" open: the "no" is applied exactly as
   // before (it answers the question), then the rest, a question a code answer takes, is answered as its own message. Before, the code
   // answer took the whole text and the "no" was lost with the question left open.
+  // Review fix 2 (finding 6): the "no" can leave the question open (a variable income: "How much a week should I plan on?"). The rest is
+  // answered whenever a code answer or a fixed read-only reply fits it, and the question still open is asked again LAST, on its own.
   if (!state.flow && pending && YES_NO_KINDS.has(pending.kind) && !c.images) {
     const lead = splitLeadingReply(raw);
-    if (lead && !correctsLast(raw) && codeFits(c, lead.rest, refresh(state, c.now))) {
+    const fits = lead && !correctsLast(raw) ? (codeFits(c, lead.rest, refresh(state, c.now)) ? 'code' : readOnlyFits(c, lead.rest, refresh(state, c.now))) : null;
+    if (lead && fits) {
       c.holdNextQuestion = true;
-      await answerOrStray(c, { type: lead.reply });
-      c.holdNextQuestion = false;
-      const after = refresh(state, c.now);
-      if (await askedAnswerTurn(c, lead.rest, parseRules(lead.rest, { today: after.today }), after)) return;
+      c.deferQuestions = [];
+      try { await answerOrStray(c, { type: lead.reply }); } finally { c.holdNextQuestion = false; }
+      const held = c.deferQuestions;
+      c.deferQuestions = undefined;
+      const flow = state.flow;
+      state.flow = undefined; // (the rest is read as its own question; the question's flow is put back before it is asked again)
+      try {
+        const after = refresh(state, c.now);
+        const rest = parseRules(lead.rest, { today: after.today });
+        if (fits === 'code') await askedAnswerTurn(c, lead.rest, rest, after);
+        else if (fits === 'accounts') await sayAccounts(c, lead.rest);
+        else await execute(c, rest.intent, lead.rest, after);
+      } finally { if (flow && !state.flow) state.flow = flow; }
+      for (const q of held) { c.locked = q.lock; await say(c, 'question', q.text); }
       return;
     }
   }
@@ -1954,7 +1973,8 @@ async function askedAnswerTurn(c: Ctx, raw: string, rr: Rules, snap: Snapshot, o
   if (codeAnswer(raw, state, snap, c.now, withModel)) {
     const now = await currentSnapshot(c, snap);
     const code = codeAnswer(raw, state, now, c.now, withModel);
-    if (code) { await sayCode(c, code); return true; }
+    // (Review fix 2: a code answer gives figures, so the grace period's "as of" line rides it, as it rides the fixed figure replies.)
+    if (code) { if (c.asOf) c.figures = true; await sayCode(c, code); return true; }
   }
   const compared = accountCompareReply(raw, state, c.now);
   if (compared) { await sayCode(c, compared); return true; } // (security S4.4: balances are a locked topic)
@@ -1970,6 +1990,31 @@ async function askedAnswerTurn(c: Ctx, raw: string, rr: Rules, snap: Snapshot, o
     return true;
   }
   return false;
+}
+
+/**
+ * Review fix 2 (finding 8): the week's status (or today's) read for a question that names something else: another period, a kind, a goal,
+ * a bank, pay or a shop. Not when the text is one of the fixed reply's own phrasings, and not for a text that only tells Stash something.
+ */
+function offStatus(c: Ctx, raw: string, intent: 'week_status' | 'spend_today'): boolean {
+  if (!raw || rulesOwnQuestion(raw, intent) || !asksQuestion(raw)) return false;
+  return namesOther(raw, c.state, intent === 'spend_today' ? 'today' : 'week');
+}
+
+/** Review fix 2 (finding 6): the fixed read-only replies a rest after "no" may get: today, the week, the bills, the goals, the accounts. */
+const READ_ONLY = new Set<Intent['type']>(['spend_today', 'week_status', 'upcoming_bills', 'goals_list']);
+function readOnlyFits(c: Ctx, text: string, snap: Snapshot): 'intent' | 'accounts' | null {
+  if (accountsReply(c.state, text, { now: c.now })) return 'accounts';
+  const r = parseRules(text, { today: snap.today });
+  return r.confidence >= RULES_SURE && READ_ONLY.has(r.intent.type) && rulesOwnQuestion(text, r.intent.type) ? 'intent' : null;
+}
+
+/** The accounts reply as step 4-balance sends it (security S4.4: locked; one bubble per bank outside private mode). */
+async function sayAccounts(c: Ctx, raw: string): Promise<void> {
+  const bal = accountsReply(c.state, raw, { now: c.now });
+  if (!bal) return;
+  if (privateModeOn(c.state) || bal.length === 1) return sayLocked(c, 'balance', 'reply', bal.join('\n\n'));
+  for (const bubble of bal) await sayLocked(c, 'balance', 'reply', bubble);
 }
 
 /** A code answer would take this text (reads only: nothing is said or changed). */
@@ -2537,6 +2582,9 @@ async function notUnderstood(c: Ctx, raw: string, snap: Snapshot): Promise<void>
   // Words that point at something Stash can show ("anyone owe me", "my accounts thing"): "Did you mean…?".
   if (c.maybeCommand || suggestFor(raw, c.state, 2, { strongOnly: true }).length > 0) return clarify(c, raw, none);
   // About spending and the week ("is it normal to want a takeaway tonight?"): the week as it stands, saying it is not an exact answer.
+  // Review fix 2 (finding 8): a question about a period or thing (another week or month, a kind, a goal, a bank, pay, a shop) is never
+  // answered with this week's status: an honest line, with one or two things near it that Stash can answer.
+  if (asksQuestion(raw) && namesOther(raw, c.state)) return say(c, 'reply', cantLine(raw, c.state, snap, !!c.deps.llm && !c.screened));
   if (moneyish(raw) || WEEKISH.test(normaliseText(raw))) return say(c, 'reply', copy.weekForQuestion({ day: snap.day, plan: snap.plan }));
   return say(c, 'reply', copy.notSure());
 }
@@ -2666,6 +2714,9 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
   if (c.asOf && FIGURE_ANSWERS.has(intent.type)) c.figures = true; // run 8 18.1 (BANK_REQUIRED=1, grace period only)
   switch (intent.type) {
     case 'spend_today': {
+      // Review fix 2 (finding 8): today's figure is never the answer to a question about another period or a thing ("how much have I spent
+      // today on my essay", "what can I spend at tesco this month"): the honest line instead.
+      if (offStatus(c, raw, 'spend_today')) return say(c, 'reply', cantLine(raw, state, snap, !!c.deps.llm && !c.screened));
       const now = await currentSnapshot(c, snap);
       // Owner phone test, 17 Nov 2026: a bare "how much have I got" stays today's amount (as before), and with balances on hand it
       // says that is what it is, so it never reads as their bank balance.
@@ -2677,6 +2728,8 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
       return say(c, 'reply', `${styled(c, 'spend_today', copy.spendToday({ day: now.day }), now)}${tail}`);
     }
     case 'week_status': {
+      // (Review fix 2, finding 8: "how much did I spend in October" read as the week's status was a confident answer about the wrong period.)
+      if (offStatus(c, raw, 'week_status')) return say(c, 'reply', cantLine(raw, state, snap, !!c.deps.llm && !c.screened));
       const now = await currentSnapshot(c, snap);
       const capped = capByBalance(state, now.day);
       if (capped.cap !== undefined) return sayLocked(c, 'balance', 'reply', `${copy.weekStatus({ day: capped.day, plan: now.plan })}\n${balanceCopy.balanceCapLine(capped.cap)}`);

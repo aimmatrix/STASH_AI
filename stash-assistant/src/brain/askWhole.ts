@@ -1,0 +1,60 @@
+// Review fix 2 (18 Nov 2026, finding 3): a code answer is sent before any model reads the text, so it answers only when the WHOLE text
+// is its question. "where did my money go when i went to spain" is not "where did my money go"; "did i save the holiday photos" is not
+// a goal question; "how much have i spent today on my essay" is not today's total. Each answer has whole-text shapes with slots for
+// what it uses (a period, kinds of spending, a goal); a text matches only when one shape covers it from end to end, after dropping
+// greetings, please/pls, "then / again / so / ok / btw" and the end punctuation. Any other word left over: the answer steps aside.
+// Reads only.
+import type { Goal, UserState } from '../types';
+import { normaliseText } from './rules';
+import { CATEGORY_WORDS } from './planTurn';
+import { openGoals } from './askRead';
+
+const GREETING = /^(?:(?:hey|hi|hiya|hello|yo|oi|morning|evening|afternoon)(?: there| stash)?\s+)+/;
+// ("so far", "before then", "is that ok" keep their word: only the filler use is dropped.)
+const DROP = /\b(?:please|pls|plz|again|btw)\b|\bso\b(?! far)|(?<!\b(?:before|till|until|til|since|by|after|from) )\bthen\b|^(?:ok|okay) /g;
+
+/** The text as the shapes read it: lower case, no punctuation, greetings and the few filler words dropped, one space. */
+export function wholeAsk(raw: string): string {
+  return normaliseText(String(raw ?? '')).replace(/[?!.,;:]+/g, ' ').replace(/\bwhats\b/g, "what's").replace(/\bhows\b/g, "how's")
+    .replace(/\bwheres\b/g, "where's").replace(/\bwhens\b/g, "when's").replace(/\bive\b/g, "i've").replace(/\bim\b/g, "i'm")
+    .replace(/\s+/g, ' ').trim().replace(GREETING, '').replace(DROP, ' ').replace(/\s+/g, ' ').trim();
+}
+
+const MONTH = '(?:january|february|march|april|may|june|july|august|september|october|november|december)';
+/** One period, as askRead.ts periodOf reads it (the shapes and periodOf agree on every period a shape lets through). */
+export const PERIOD = `(?:(?:so far )?(?:today|tonight|yesterday|yday|this week|last week|this month|last month)(?: so far)?|(?:in |over |during |for )?the (?:past|last) (?:week|month)|(?:in |over |for |during )?(?:the )?(?:last|past) (?:\\d{1,2}|seven|thirty) days|(?:in |for |during )?${MONTH}|(?:in )?the same days last month)`;
+
+const KIND_WORDS = [...CATEGORY_WORDS.map(([w]) => w).filter((w) => !['other', 'fun', 'meals', 'subs', 'everything else', 'other stuff', 'other spending'].includes(w)),
+  'bills', 'rent', 'housing', 'coffee', 'coffees', 'takeout', 'uber'].sort((a, b) => b.length - a.length);
+const KIND = `(?:(?:my|the) )?(?:${KIND_WORDS.join('|')})`;
+/** One to three kinds of spending ("food", "food and transport", "eating out, coffee or drinks"). */
+export const KINDS = `${KIND}(?:(?:,? and|,? or|,| &) ${KIND}){0,2}`;
+
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** A goal as a question names it: by name (or a word of its name no other goal has), or "it", "that goal", "the other one". */
+export function goalSlot(state: UserState): string | null {
+  const goals: Goal[] = openGoals(state);
+  if (goals.length === 0) return null;
+  const names = new Set<string>();
+  for (const g of goals) {
+    const n = normaliseText(g.name);
+    names.add(esc(n));
+    for (const w of n.split(' ')) if (w.length > 3 && !goals.some((o) => o !== g && normaliseText(o.name).split(' ').includes(w))) names.add(esc(w));
+  }
+  const byName = [...names].sort((a, b) => b.length - a.length).map((n) => `${n}s?`).join('|');
+  return `(?:(?:my|the|our) )?(?:${byName}|it|that|that goal|this goal|that one|the other one|the other goal|the goal)(?: goal| fund| pot| savings)?`;
+}
+
+/** Builds the shapes: {P} one period, {K} the kinds, {G} a goal. A shape with {G} is dropped when they have no goal. */
+export function shapes(list: string[], o: { goal?: string | null } = {}): RegExp[] {
+  return list.filter((s) => !s.includes('{G}') || !!o.goal)
+    .map((s) => new RegExp(`^${s.replace(/\{P\}/g, PERIOD).replace(/\{K\}/g, KINDS).replace(/\{G\}/g, o.goal ?? '(?!)')}$`));
+}
+
+/** The whole text is one of these shapes, with one period at most. */
+export function wholeMatch(raw: string, list: RegExp[]): boolean {
+  const t = wholeAsk(raw);
+  if (!t || !list.some((re) => re.test(t))) return false;
+  return (` ${t} `.match(new RegExp(` ${PERIOD} `, 'g')) ?? []).length <= 1;
+}

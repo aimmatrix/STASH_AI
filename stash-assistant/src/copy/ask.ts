@@ -23,14 +23,59 @@ export function heldNote(from: string): string {
   return `I only have your payments from ${from}.`;
 }
 
+/** `total`: totalPlain, totalNet or totalBackMore (review fix 2, finding 2: the lines, money back included, add up to it). */
 export function breakdown(period: string, lines: string[], total: string, top: { what: string; amount: string } | null): string {
-  return paragraphs(`Where your money went ${period}:`, bulletLines(lines), `${total} in all.${top ? ` Leaving out bills, the most went on ${top.what} (${top.amount}).` : ''}`);
+  return paragraphs(`Where your money went ${period}:`, bulletLines(lines), `${total}${top ? ` Leaving out bills, the most went on ${top.what} (${top.amount}).` : ''}`);
+}
+export function totalPlain(total: string): string { return `${total} in all.`; }
+export function totalNet(spent: string, back: string, net: string): string { return `${spent} spent, ${back} back: ${net} in all.`; }
+export function totalBackMore(spent: string, back: string, more: string): string { return `${spent} spent, ${back} back: ${more} more came back than went out.`; }
+/** The money back line of a breakdown: refunds that landed in the period for things bought before it. */
+export function moneyBackLine(back: string): string { return `Money back -${back}`; }
+export function backForKind(back: string, what: string): string { return `${back} came back for ${what} bought before then.`; }
+
+/** Review fix 2 (finding 4): a period one linked bank's history does not reach back to. */
+export function coverNote(until: string, banks: string[]): string {
+  return `That only covers what I can see: before ${until}, from ${banks.join(' and ')} only.`;
 }
 
-export function spentToday(total: string, items: string[], after: { over: string } | { left: string }): string {
+export function spentToday(total: string, items: string[], after: { over: string } | { left: string }, back: { spent: string; back: string } | null = null): string {
   const end = 'over' in after ? `That's ${after.over} over today's amount.` : `${after.left} left for today.`;
-  if (items.length === 0) return `${bold(`${total} spent today.`)} ${end}`;
+  const backed = back ? ` (${back.spent} spent, ${back.back} back for things bought before)` : '';
+  if (items.length === 0) return backed ? `${bold(`${total} spent today`)}${backed}. ${end}` : `${bold(`${total} spent today.`)} ${end}`;
   return paragraphs(bold(`${total} spent today:`), bulletLines(items), end);
+}
+
+/** Review fix 2 (finding 8): all spending in a named period. */
+export function periodSpent(period: string, total: { total: string } | { spent: string; back: string; net: string | null; more: string | null }, bills: string | null, top: { what: string; amount: string } | null): string {
+  const lead = 'total' in total ? bold(`${total.total} spent ${period}.`)
+    : total.net !== null ? bold(`${total.spent} spent ${period}, ${total.back} back: ${total.net} in all.`)
+      : bold(`${total.spent} spent ${period}, ${total.back} back: ${total.more} more came back than went out.`);
+  const parts = [bills ? `${bills} of it was bills.` : null, top ? `The most went on ${top.what} (${top.amount}).` : null].filter(Boolean).join(' ');
+  return parts ? `${lead} ${parts}` : lead;
+}
+
+export const NO_PAY_SEEN = "I can't see a regular pay coming in yet, so I can't say when it lands.";
+export function payDay(day: string, days: number, from: string): string {
+  return `${bold(`Your next pay is due ${day}`)}${days > 0 ? ` (${days} day${days === 1 ? '' : 's'})` : ' (today)'}: ${from}.`;
+}
+
+export function billsIn(period: string, bills: string[], total: string | null): string {
+  if (bills.length === 0) return bold(`Nothing due ${period} that I can see.`);
+  return paragraphs(`Due ${period}:`, bulletLines(bills), total ? `That's ${total} in all.` : null);
+}
+
+export const NO_MONEY_IN_SEEN = "I can't see money coming in without a bank linked. Text \"link bank\" to add one.";
+export function moneyIn(amount: string, period: string): string { return `${bold(`${amount} came in ${period}.`)}`; }
+
+/**
+ * Review fix 2 (finding 8): a question no code answer covers. Never this week's status in its place: what Stash can't do, then one or
+ * two things it can that are near it.
+ */
+export function cantWorkOut(near: { what: string; ask: string }[], withModel: boolean): string {
+  const lead = withModel ? "I can't work that one out right now." : "I can't work that one out without my assistant model right now.";
+  const can = near.length === 2 ? `${near[0].what} or ${near[1].what}` : near[0]?.what;
+  return can ? `${lead} I can tell you ${can}: ask "${near[0].ask}".` : lead;
 }
 
 export function weekLeft(left: string, perDay: string | null, spent: string, of: string, sinceJoined: boolean, days: number): string {
@@ -117,6 +162,13 @@ export function accountCompare(o: {
 
 export function inOutRow(month: string, moneyIn: string, spent: string, over: boolean, soFar = false): string {
   return `${month}: ${moneyIn} in, ${spent} spent${over && !soFar ? ' (more out than in)' : ''}`;
+}
+
+/** Review fix 2 (finding 5): no bank linked, so no money in to show: spending only, and why. */
+export function outRow(month: string, spent: string): string { return `${month}: ${spent} spent`; }
+export function outOnly(rows: string[], billsThisMonth: string | null): string {
+  return paragraphs('Spending, month by month:', bulletLines(rows),
+    [billsThisMonth ? `${billsThisMonth} of this month's spending is bills and rent.` : null, "I can't see money coming in without a bank linked, so I can't set it beside this."].filter(Boolean).join(' '));
 }
 
 export function inVsOut(rows: string[], payDay: string | null, billsThisMonth: string | null): string {

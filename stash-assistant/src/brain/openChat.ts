@@ -23,6 +23,11 @@ import { obligationTxnIds } from '../engine/analyse';
 import { isRefundCredit, spendEffect } from '../engine/filters';
 import { isPersonToPerson, looksLikePerson, merchantName } from '../engine/normalise';
 import { dayWords } from './context';
+import { capByBalance } from '../engine/balanceCap';
+import { privateModeOn } from '../lock/privateMode';
+
+/** Review fix 2 (finding 7): said to the model in place of what is left, when the balance holds it down and private mode is on. */
+export const LEFT_LOCKED_NOTE = 'What is left today and this week is held down by their bank balance, which is private here: never give a figure for it; tell them to text "what can I spend today".';
 import * as listCopy from '../copy/spendList';
 
 type Env = Record<string, string | undefined>;
@@ -165,7 +170,25 @@ export function isOwnMove(t: Txn): boolean {
  * engine's obligation payments, under Housing for rent, else their own kind or Bills) are added on top, as the bills they are.
  * `txns`: the payments out counted (bills included, refunds not), for the biggest payments.
  */
-export function spendingBetween(state: UserState, snap: Snapshot, from: IsoDay, to: IsoDay): { byCat: Map<Category, number>; everydayByCat: Map<Category, number>; txns: Txn[]; total: number; everyday: number } {
+export interface Spending {
+  /** Each kind's spending in the range (bills by their own kind), a refund of a purchase made IN the range taken off its kind. */
+  byCat: Map<Category, number>;
+  everydayByCat: Map<Category, number>;
+  /** The payments out counted, each net of every refund matched to it (a fully refunded one is left out): the biggest payments. */
+  txns: Txn[];
+  /** The engine's figure: everyday spending (never below nothing, engine/day.ts) plus the bills. */
+  total: number;
+  /** The engine's everyday figure for the range (engine/day.ts spentBetween). */
+  everyday: number;
+  /** Review fix 2 (finding 2): money back that landed in the range for things bought before it (or more than a kind's spending). */
+  back: number;
+  backByCat: Map<Category, number>;
+  /** Every kind's line added up (before money back), and that less the money back: what the lines of a breakdown sum to. */
+  spent: number;
+  net: number;
+}
+
+export function spendingBetween(state: UserState, snap: Snapshot, from: IsoDay, to: IsoDay): Spending {
   const a = snap.analysis;
   const billIds = obligationTxnIds(a);
   const all = a.txns.length > 0 ? a.txns : state.txns;
@@ -173,31 +196,44 @@ export function spendingBetween(state: UserState, snap: Snapshot, from: IsoDay, 
   const inRange = all.filter((t) => t.date >= from && t.date <= to);
   const byCat = new Map<Category, number>();
   const everydayByCat = new Map<Category, number>();
-  const txns: Txn[] = [];
-  let everyday = 0;
+  const backByCat = new Map<Category, number>();
+  const bought: Txn[] = [];
   let bills = 0;
+  let back = 0;
+  const add = (m: Map<Category, number>, c: Category, v: number) => m.set(c, (m.get(c) ?? 0) + v);
   for (const t of inRange) {
     if (billIds.has(t.id)) {
       if (t.amount >= 0 || t.type === 'transfer_own' || t.category === 'Savings') continue;
       const cat: Category = t.category === 'Housing' ? 'Housing' : t.category ?? 'Bills';
-      byCat.set(cat, (byCat.get(cat) ?? 0) - t.amount);
+      add(byCat, cat, -t.amount);
       bills -= t.amount;
-      txns.push(t);
+      bought.push(t);
       continue;
     }
     const effect = spendEffect(t, billIds);
     if (effect === 0) continue;
-    // (A refund takes off the kind its purchase was bought under: the engine matched it, engine/refunds.ts.)
-    const cat: Category = (effect < 0 && t.refundOf ? byId.get(t.refundOf)?.category : undefined) ?? t.category ?? 'Other';
-    byCat.set(cat, (byCat.get(cat) ?? 0) + effect);
-    everydayByCat.set(cat, (everydayByCat.get(cat) ?? 0) + effect);
-    everyday += effect;
-    if (effect > 0) txns.push(t);
+    if (effect > 0) { add(everydayByCat, t.category ?? 'Other', effect); bought.push(t); continue; }
+    // Review fix 2 (finding 2): a refund of a purchase made in the range takes it off that purchase's kind (the purchase is netted, as
+    // before); money back for something bought BEFORE the range is its own line ("Money back"), so every kind and the total add up.
+    const of = t.refundOf ? byId.get(t.refundOf) : undefined;
+    const cat: Category = of?.category ?? t.category ?? 'Other';
+    if (of && of.date >= from && of.date <= to) add(everydayByCat, cat, effect);
+    else { back -= effect; add(backByCat, cat, -effect); }
   }
-  // (A refund can leave a kind below nothing in a range: that kind counts as nothing, never as negative spending, as the week's review.)
-  for (const m of [byCat, everydayByCat]) for (const [c, v] of m) if (v <= 0) m.delete(c);
-  everyday = Math.max(0, everyday);
-  return { byCat, everydayByCat, txns, total: everyday + bills, everyday };
+  // (A refund bigger than what is left of its kind in the range: the part beyond it is money back too, never a kind below nothing.)
+  for (const [c, v] of everydayByCat) {
+    if (v < 0) { back -= v; add(backByCat, c, -v); }
+    if (v <= 0) everydayByCat.delete(c);
+  }
+  for (const [c, v] of everydayByCat) add(byCat, c, v);
+  const gross = [...everydayByCat.values()].reduce((s, v) => s + v, 0);
+  const everyday = Math.max(0, gross - back);
+  const spent = gross + bills;
+  // (A purchase net of every refund matched to it, wherever it landed: a fully refunded one is no "biggest spend".)
+  const refunded = new Map<string, number>();
+  for (const t of all) if (t.refundOf && t.amount > 0) refunded.set(t.refundOf, (refunded.get(t.refundOf) ?? 0) + t.amount);
+  const txns = bought.map((t) => (refunded.has(t.id) ? { ...t, amount: t.amount + refunded.get(t.id)! } : t)).filter((t) => t.amount < 0);
+  return { byCat, everydayByCat, txns, total: everyday + bills, everyday, back, backByCat, spent, net: spent - back };
 }
 
 /** Each bill's due days from today to `horizon` (monthly ones on their day of the month), soonest first. Reads only. */
@@ -205,7 +241,8 @@ export function billDatesUntil(snap: Snapshot, horizon: IsoDay): { what: string;
   const out: { what: string; amount: Pence; iso: IsoDay }[] = [];
   for (const o of snap.analysis.obligations.filter((x) => x.status !== 'excluded' && x.kind !== 'savings' && x.nextDue)) {
     let d = o.nextDue as IsoDay;
-    for (let i = 0; i < 6 && d <= horizon; i++) {
+    // (Review fix 2: bounded by the horizon, so a weekly bill is listed for every week asked about, not only six.)
+    for (let i = 0; i < 60 && d <= horizon; i++) {
       if (d >= snap.today) out.push({ what: o.label, amount: o.amount, iso: d });
       if (o.cadence === 'monthly') {
         const y = Number(d.slice(0, 4)); const m = Number(d.slice(5, 7)); const dom = o.dayOfMonth ?? Number(d.slice(8, 10));
@@ -264,6 +301,20 @@ const NEEDS: Record<'sameDaysLastMonth' | 'nextPay' | 'moneyInAndSpendingByMonth
   biggestPayments: /\b(?:biggest|largest|most|top|expensive|big|where|cut|categor(?:y|ies)|going|went|go)\b/i,
 };
 
+/**
+ * Review fix 2 (finding 2): a period's total for the model, so its byCategory lines and the money back add up to it exactly. With no
+ * money back, the total as before. With money back for things bought before the period: what the kinds come to, the money back, and
+ * the net (or, when more came back than went out, that).
+ */
+function spendTotals(sp: Spending, fig: (p: Pence, word: string) => string, total: number): Record<string, string> {
+  if (sp.back <= 0) return { total: fig(total, 'spent') };
+  return {
+    total: fig(Math.max(0, sp.net), 'spent'), spentBeforeMoneyBack: fig(sp.spent, 'spent'), moneyBack: fig(sp.back, 'amount'),
+    ...(sp.net < 0 ? { moreCameBackThanWentOut: fig(-sp.net, 'amount') } : {}),
+    note: 'byCategory less moneyBack is the total; moneyBack is money back for things bought before this period.',
+  };
+}
+
 export function moneyFacts(state: UserState, snap: Snapshot, o: { ask?: string } = {}): MoneyFacts {
   const wants = (g: keyof typeof NEEDS): boolean => o.ask === undefined || NEEDS[g].test(o.ask);
   const figures = new Set<string>();
@@ -316,7 +367,7 @@ export function moneyFacts(state: UserState, snap: Snapshot, o: { ask?: string }
     }));
     spending[name] = {
       from: day(from), to: day(to),
-      total: fig(total, 'spent'),
+      ...spendTotals(sp, fig, total),
       everydayOnly: fig(everyday, 'spent'),
       byCategory: Object.fromEntries(SPEND_CATS.filter((c) => (byCat.get(c) ?? 0) > 0).map((c) => [c, fig(byCat.get(c)!, 'spent')])),
       biggestEverydaySpends: top,
@@ -459,10 +510,15 @@ export function moneyFacts(state: UserState, snap: Snapshot, o: { ask?: string }
   // each worked out here with its period said, so the guard can check every figure: today and the week as they stand, the same days
   // last month, each goal's pace, the next pay and what is due before it, money in beside spending a month at a time, and the biggest
   // payments (bills included) in each period.
-  const dd = snap.day ?? { spentToday: 0, allowanceToday: 0, spentBeforeToday: 0, remainingWeek: 0, daysLeftIncludingToday: 0 };
+  // Review fix 2 (finding 7): today and the week exactly as the fixed replies give them, capped by the money in their current accounts
+  // (engine/balanceCap.ts, as spend_today and week_status). In private mode a capped figure is a balance (a locked topic): left out.
+  const cap = snap.day ? capByBalance(state, snap.day) : null;
+  const leftLocked = cap?.cap !== undefined && privateModeOn(state);
+  const dd = cap?.day ?? { spentToday: 0, allowanceToday: 0, spentBeforeToday: 0, remainingWeek: 0, daysLeftIncludingToday: 0 };
   // (Only what CONTEXT's today block does not already hold: it has spentToday, todaysAmount, leftThisWeek and the days left.)
   const todayAndWeek = !snap.day ? null : {
-    leftToday: fig(Math.max(0, dd.allowanceToday - dd.spentToday), 'left'),
+    ...(leftLocked ? { leftIsPrivate: LEFT_LOCKED_NOTE } : { leftToday: fig(Math.max(0, dd.allowanceToday - dd.spentToday), 'left') }),
+    ...(cap?.cap !== undefined && !leftLocked ? { cappedByBankBalance: true } : {}),
     ...(dd.spentToday > dd.allowanceToday ? { overToday: fig(dd.spentToday - dd.allowanceToday, 'over') } : {}),
     spentThisWeek: fig(dd.spentBeforeToday + dd.spentToday, 'spent'),
     weekAmount: fig(plan.available, 'amount'),
@@ -471,7 +527,7 @@ export function moneyFacts(state: UserState, snap: Snapshot, o: { ask?: string }
   if (snap.day) counts.push(`${dd.daysLeftIncludingToday} days`, `${dd.daysLeftIncludingToday} day`);
   const sameDays = spendingBetween(state, snap, prevMonthStart(today), lastTo);
   const sameDaysLastMonth = !wants('sameDaysLastMonth') ? null : {
-    from: day(prevMonthStart(today)), to: day(lastTo), total: fig(sameDays.total, 'spent'), everydayOnly: fig(sameDays.everyday, 'spent'),
+    from: day(prevMonthStart(today)), to: day(lastTo), ...spendTotals(sameDays, fig, sameDays.total), everydayOnly: fig(sameDays.everyday, 'spent'),
     byCategory: Object.fromEntries(SPEND_CATS.filter((c) => (sameDays.byCat.get(c) ?? 0) > 0).map((c) => [c, fig(sameDays.byCat.get(c)!, 'spent')])),
   };
   const pay = nextPayOf(snap);
