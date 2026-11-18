@@ -92,7 +92,7 @@ import { cutsOf, figures, focusSpend, partThing, spendParts } from './spendFocus
 import { goalNamedIn, readGoalPick, resolveGoal } from './goalResolve';
 import { accountNamesOf, checkCommand, commandLabel, commandRun, offerFirstFits, offerGrounded, suggestFor } from './commands';
 import { standsAlone, type OpenItem } from './standsAlone';
-import { asksSomething, bareReply, goalDateOnly, leadsWithYesNo, plainAnswer, plainSetupAnswer, plainYesNo, SETUP_CANCEL, wayOutWord, type OpenAsk } from './setupAnswer';
+import { asksSomething, bareReply, dontKnow, goalDateOnly, leadsWithYesNo, plainAnswer, plainSetupAnswer, plainYesNo, SETUP_CANCEL, wayOutWord, type OpenAsk } from './setupAnswer';
 import * as interruptCopy from '../copy/interrupt';
 import * as balanceCopy from '../copy/balance';
 import { capByBalance } from '../engine/balanceCap';
@@ -1183,6 +1183,13 @@ export function photoBeforePause(state: { profile: Pick<UserState["profile"], "p
 
 /** "When do you want it by?": the answers that mean no date (fix round 4: the wider ways out that mean the same are answers here). */
 const GOAL_NO_DATE = /^(?:skip|skip it|skip that|no rush|none|no date|not sure|dont know|don't know|dunno|i dunno|idk|no idea|later|maybe later|whenever|whatever|no|nope|n\/a)$/;
+/**
+ * Fix round 5 (H2): at "By when? … or SKIP" only these drop the goal. Every other way out or don't-know ("skip for now", "nah skip",
+ * "idk lol", "doesn't matter", "ask me later") means no date, and the goal goes on.
+ */
+/** Fix round 5 (H2 audit): at the owe's "today, this week, or no rush?" only these drop the owe; every other way out means no rush. */
+const OWE_CANCEL = /^(?:please )?(?:cancel(?: it| that)?|never ?mind|nevermind|forget it|forget that|forget about it|drop it|scrap it|scrap that|leave it|stop)$/;
+const GOAL_DATE_CANCEL = /^(?:please )?(?:3|cancel(?: it| that| the goal| this goal| goal)?|never ?mind(?: the goal| then)?|nevermind|forget it|forget the goal|forget about it|drop it|drop the goal|leave it|no goal|scrap it|scrap that|scrap the goal)$/;
 
 async function route(c: Ctx, raw: string): Promise<void> {
   if (!raw && !c.images) return;
@@ -1196,11 +1203,16 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // Fix round 4 (H-1): a person is never trapped. With a flow open (or "Reply yes to forget all of it." waiting), a way out ("skip",
   // "nvm", "stop asking", "move on", "whatever", "no idea", "forget it") lets it go first time, in the flow's own one line: the text is
   // read as "never mind", which every flow takes as its way out. ("When will Sam pay you back?" keeps "no rush" and the like: an answer.)
-  if (!c.parked && !c.images && raw && wayOutWord(raw) && normaliseText(raw).replace(/[.!]+$/, '').trim() !== 'stop'
+  // Fix round 5 (H2 audit): "When does Sam need it: today, this week, or no rush?" takes "whatever", "doesn't matter", "skip", "dunno"
+  // as its own answer, no rush (the owe is kept, as "no rush" keeps it). Only a cancel ("cancel", "never mind", "forget it") drops it.
+  if (!c.parked && !c.images && raw && state.flow?.type === 'owe' && state.flow.awaiting === 'when' && readNeed(raw, snap.today) === null
+    && (wayOutWord(raw) || dontKnow(raw)) && !OWE_CANCEL.test(normaliseText(raw).replace(/[.!]+$/, '').trim())) raw = 'no rush';
+  // (Fix round 5: a don't-know, "not sure", is a way out of a flow too: never its answer.)
+  if (!c.parked && !c.images && raw && (wayOutWord(raw) || dontKnow(raw)) && normaliseText(raw).replace(/[.!]+$/, '').trim() !== 'stop'
     && (state.flow || (knowledgeOn() && forgetAllWaiting(state)))
     && !(state.flow?.type === 'owe' && state.flow.awaiting === 'when' && readNeed(raw, snap.today) !== null)
     // ("When do you want it by?" takes "skip", "later", "no idea" as its answer: no date.)
-    && !(state.flow?.type === 'goal' && state.flow.awaiting === 'date' && GOAL_NO_DATE.test(normaliseText(raw).replace(/[.!]+$/, '').trim()))) raw = 'never mind';
+    && !(state.flow?.type === 'goal' && state.flow.awaiting === 'date' && !GOAL_DATE_CANCEL.test(normaliseText(raw).replace(/[.!]+$/, '').trim()))) raw = 'never mind';
   // Hardening C12: a text routed with its open item set aside (parked) sees no waiting question.
   const open = c.parked ? undefined : openQuestion(state, c.now);
   const waiting = c.parked ? undefined : latestAsked(state, c.now, FREE_TEXT_ANSWER_MS);
@@ -1297,6 +1309,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
       if (inline === 'older') return say(c, 'reply', INLINE_NOT_CURRENT_LINE);
       const newer = open1.own && bareReply(raw) && lastKnown && last!.by !== open1.key && inline !== 'answer';
       if (ask?.kind === 'setup') {
+        // Fix round 5 (H4, M3): a don't-know is never an option pick (asked again once with one line of help, then let go); a way out
+        // ("later", "whatever", "doesn't matter") lets the question go first time, as every other flow does.
+        if (!newer && (await setupWayOut(c, ask.q, raw))) return;
         const ft = state.flow?.type === 'free_text_answer' && state.flow.questionId === ask.q.id ? state.flow : undefined;
         // Round 3 (group 1): a set-up question takes a text only when it plainly answers it; anything else is handled as itself and
         // the question is offered again in one line. (Offered again only when the question would have taken the text before: its own
@@ -1311,6 +1326,8 @@ async function route(c: Ctx, raw: string): Promise<void> {
         // read-back) still reach the steps that read them.
         if (newer) return routeParked(c, raw, item);
         if (!flowTakes(state, raw, ask, rr, snap.today)) c.notAnswer = true;
+      } else if (dateWayOut(ask, raw)) {
+        // Fix round 5 (H2): "stop asking", "skip for now", "idk lol" at "By when?" are its answer (no date), never set aside.
       } else if (ask && !parseGoalCancel(raw) && !parseCorrection(raw, snap.today) ? (newer || !flowTakes(state, raw, ask, rr, snap.today) || standsAlone(raw, parseRules(raw, { today: snap.today }), item)) : standsAlone(raw, parseRules(raw, { today: snap.today }), item)) {
         return routeParked(c, raw, item);
       }
@@ -3647,6 +3664,39 @@ function flowTakes(state: UserState, raw: string, ask: OpenAsk, rr: Rules, today
   return false;
 }
 
+/**
+ * Fix round 5 (H4, M3): a set-up question and a don't-know or a way out. "dunno", "idk", "not sure": asked again once with one line of
+ * help (nothing picked, nothing changed); the next one lets it go. "later", "whatever", "skip for now": let go at once. Returns false
+ * for anything else (a figure, "stop", an answer), which is read as before.
+ */
+async function setupWayOut(c: Ctx, sq: Question, raw: string): Promise<boolean> {
+  const t = normaliseText(raw).replace(/[.!]+$/, '').trim();
+  if (!t || t === 'stop' || /\d|£/.test(t)) return false;
+  const q = c.state.questions.find((x) => x.id === sq.id);
+  if (!q) return false;
+  if (dontKnow(raw)) {
+    if (!q.dontKnowAt) {
+      q.dontKnowAt = nowIso(c);
+      q.askedAt = nowIso(c);
+      if (c.state.flow?.type === 'free_text_answer' && c.state.flow.questionId === q.id) c.state.flow = undefined;
+      await say(c, 'question', interruptCopy.setupDontKnow(q));
+      return true;
+    }
+    await skipPending(c, q);
+    return true;
+  }
+  if (!wayOutWord(raw)) return false;
+  await skipPending(c, q);
+  return true;
+}
+
+/** Fix round 5 (H2): a way out or a don't-know at the goal's "By when?" that is not a cancel: the question's own answer, no date. */
+function dateWayOut(ask: OpenAsk | undefined, raw: string): boolean {
+  if (ask?.kind !== 'goal' || ask.awaiting !== 'date' || /\d|£/.test(raw)) return false;
+  const t = normaliseText(raw).replace(/[.!]+$/, '').trim();
+  return t !== 'stop' && !GOAL_DATE_CANCEL.test(t) && (wayOutWord(raw) || dontKnow(raw));
+}
+
 /** Review fix 2 (finding 6): how long a set-up question offered again stays quiet before it may be offered once more. */
 export const STILL_QUIET_MS = 24 * 60 * 60 * 1000;
 /** A text after which no "Still open: …" follows: a style change, a note, a recap or "what do you remember", small talk. */
@@ -3967,8 +4017,8 @@ async function goalInput(c: Ctx, raw: string, flow: GoalFlow, snap: Snapshot): P
   } else if (flow.awaiting === 'date') {
     // Hardening C14 (live 8.3): a way out. "3" (the proposal's Cancel), "cancel", "never mind" leave the goal; a bare number is never
     // read as a date or an amount here.
-    if (/^(?:3|cancel|cancel it|cancel that|never ?mind|nevermind|forget it|drop it|leave it|no goal|scrap it|scrap that)$/.test(norm)) return void (await cancelGoalFlow(c));
-    if (GOAL_NO_DATE.test(norm)) {
+    if (GOAL_DATE_CANCEL.test(norm)) return void (await cancelGoalFlow(c));
+    if (GOAL_NO_DATE.test(norm) || wayOutWord(raw) || dontKnow(raw)) {
       flow.draft.targetDate = null;
     } else {
       const asSpan = /^(?:\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:day|week|month|year)s?$/.test(norm);

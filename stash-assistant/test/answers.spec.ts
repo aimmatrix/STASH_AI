@@ -415,7 +415,7 @@ describe('matchFreeText', () => {
     ['p2p_in', 'birthday money', '3'],
     ['p2p_in', 'not income', '3'],
     ['p2p_in', 'something else', '3'],
-    ['p2p_in', 'dunno', '3'],
+    // (Fix round 5, H4: "dunno" is no longer option 3: a don't-know is never an option pick. See test/ahrPolishFix5Ask.spec.ts.)
     // p2p_out
     ['p2p_out', "it's my rent", '1'],
     ['p2p_out', 'rent', '1'],

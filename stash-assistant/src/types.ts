@@ -149,6 +149,8 @@ export interface Question {
   askedAt?: IsoTime;
   /** Review fix 2 (brain/router.ts setupStill): when it was last offered again as "Still open: …" (at most once a day unless asked). */
   stillShownAt?: IsoTime;
+  /** Fix round 5 (H4): when a don't-know ("dunno", "not sure") had it asked again once with a one-line help; the next one lets it go. */
+  dontKnowAt?: IsoTime;
   answeredAt?: IsoTime;
   answer?: string;
   /**

@@ -402,7 +402,8 @@ describe('rework round 1: only a plain yes closes the whole share; a part is rec
     expect(w.person(JAY)).toMatchObject({ status: 'open', paidMinor: 1000 });
   });
 
-  it.each([['no', "OK, I've left Jay's £20 for dinner as it is."], ['yes', "OK, I've left Jay's £20 for dinner as it is."], ['not sure really', "No problem, I'll leave that out for now."]])(
+  // (Fix round 5: "not sure really" is a way out of the flow, so the flow's own let-go line; nothing changes either way.)
+  it.each([['no', "OK, I've left Jay's £20 for dinner as it is."], ['yes', "OK, I've left Jay's £20 for dinner as it is."], ['not sure really', "Got it, I'll keep Jay's £20 for dinner open. Your week stays *£230*."]])(
     'after "How much did Jay pay?", "%s" (no amount) lets it go once and changes nothing', async (reply, said) => {
       const w = await nudged();
       await w.say('yes half of it');
