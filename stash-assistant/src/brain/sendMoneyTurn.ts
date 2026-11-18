@@ -73,7 +73,7 @@ import * as later from '../copy/sendLater';
 import { bookedChanged, clockWords, MAX_AHEAD_DAYS, NOW_SLACK_MS, readWhen, whenWords } from './sendWhen';
 import { detailsLike, nameReply, parsePayee, scrubInbox } from './payeeTurn';
 import { sortCodeProblem } from '../split/rails';
-import { normaliseText, parseBareAmount } from './rules';
+import { answerOf, normaliseText, parseBareAmount } from './rules';
 import { guessCategory } from './intents';
 
 type Flow = Extract<NonNullable<UserState['flow']>, { type: 'send_money' }>;
@@ -437,6 +437,18 @@ const YES = /^(?:(?:yes|y|yeah|yea|yep|yup|yh|yeh|ye|ya|aye|yess+|yass+)(?: (?:p
  */
 const NEAR_YES = /^(?:ok|okay|k|kk|okey|sure|sure thing|go ahead|go on|go for it|confirm|confirmed|do it|yes pls|yes plz|yess+|ok send it|okay send it|ok go|approve|approved|alright|all right|fine|please do)$/;
 /**
+ * Fix round 4 (H-4): a yes the shared reader takes ("yeah go on", "yes yes") or a yes naming this payee ("yes send it to jay") is a
+ * yes, never a cancel: it gets the one-time "I need a plain YES" re-ask. Never one with a figure in it, and never another name.
+ */
+const YES_TO = /^(?:yes|y|yeah|yea|yep|yup|yh|yeh|ye|ya|aye)(?: (?:please|pls|plz))? send(?: it| the money| the payment| that)? to ([\p{L}][\p{L}'-]*)(?: (?:please|pls|plz|now|thanks))?$/u;
+function sharedYes(t: string, payee: string): boolean {
+  if (/\d/.test(t)) return false;
+  if (answerOf(t)?.type === 'confirm') return true;
+  const to = YES_TO.exec(t)?.[1];
+  return !!to && to.toLowerCase() === (payee.trim().split(/\s+/)[0] ?? '').toLowerCase();
+}
+
+/**
  * Hardening B5 (UX-6): while a payment is pending (pendingSend), these whole messages (brain/stop.ts plain(): lower case, no apostrophes
  * or punctuation) get the truth instead of the billing reply or the opt-out. A bare "stop" is NOT here: it stays the carrier opt-out.
  */
@@ -600,7 +612,7 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
       // question) cancels with one line, as before.
       if (!YES.test(t)) {
         if ((flow.attempts ?? 0) > 0) return cancel(state, c, copy.cancelledReadAsNo(pounds(draft.amountMinor), draft.name));
-        if (NEAR_YES.test(t)) return askPlainYes(state, flow, draft, c);
+        if (NEAR_YES.test(t) || sharedYes(t, draft.name)) return askPlainYes(state, flow, draft, c);
         return cancel(state, c);
       }
       state.flow = undefined; // before anything at Plaid: a second YES can never set up a second payment
