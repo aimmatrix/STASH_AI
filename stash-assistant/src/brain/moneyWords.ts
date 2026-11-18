@@ -21,8 +21,8 @@ export function moneyWords(raw: string, sign = '£'): string {
   // "3 pound fifty", "£4 fifty"
   t = t.replace(new RegExp(`(?<![\\d.,])(?:£\\s?)?(\\d{1,6})\\s?(?:quid|pounds?|£)?\\s+(?:and\\s+)?(${PENCE_WORD})\\b(?!\\s*(?:pounds?|quid|people|times|days?|weeks?))`, 'gi'),
     (m, a: string, w: string) => (/£|quid|pound/i.test(m) ? `${sign}${a}.${UNITS[w.toLowerCase()]}` : m));
-  // "50p", "99 pence" on their own
-  t = t.replace(/(?<![\d.,£])(\d{1,2})\s?(?:p|pence)\b/gi, (_m, p: string) => `${sign}0.${p.padStart(2, '0')}`);
+  // "50p", "99 pence" on their own (review fix 7, F: never "99p Stores", a shop's name: "how much at 99p stores")
+  t = t.replace(/(?<![\d.,£])(\d{1,2})\s?(?:p|pence)\b(?!\s+stores?\b)/gi, (_m, p: string) => `${sign}0.${p.padStart(2, '0')}`);
   // "a fiver", "a tenner", "two fivers"
   t = t.replace(/\b(?:a|one)\s+fiver\b/gi, `${sign}5`).replace(/\b(?:a|one)\s+tenner\b/gi, `${sign}10`).replace(/\bfiver\b/gi, `${sign}5`).replace(/\btenner\b/gi, `${sign}10`);
   // "for 3.5", "cost 3.5": one decimal is tenths of a pound

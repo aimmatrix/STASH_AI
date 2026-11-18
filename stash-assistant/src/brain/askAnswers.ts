@@ -82,9 +82,9 @@ export function asksSomething(raw: string): boolean {
 }
 
 /** Every code answer's gate: it asks, carries no figure, reports no spend and is not an afford question. */
-/** The few shops whose name has a digit (a small list on purpose): "O2" (and its "02" typo), "Three" ("3"), "7-Eleven". */
+/** The few shops whose name has a digit (a small list on purpose): "O2" (and its "02" typo), "Three" ("3"), "7-Eleven", "99p Stores" (review fix 7, F). */
 const AFTER_NAME = String.raw`(?=$|[?!.,]|\s+(?:this|last|in|on|during|since|so|today|yesterday|over|for|the|before|after)\b)`;
-const DIGIT_SHOPS = new RegExp(String.raw`\b(at|on|with|to) (?:the )?(?:o2|02|3|7[- ]?eleven)${AFTER_NAME}`, 'gi');
+const DIGIT_SHOPS = new RegExp(String.raw`\b(at|on|with|to) (?:the )?(?:o2|02|3|7[- ]?eleven|99p stores?)${AFTER_NAME}`, 'gi');
 /** Any other name of letters and digits after "at" ("at xyz-123"): a shop, unless it is a time, an ordinal or an amount ("at 3pm", "5th", "10k"). */
 const MIXED_NAME = new RegExp(String.raw`\b(at|on|with) (?:the )?((?=[a-z0-9-]*\d)(?=[a-z0-9-]*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*)${AFTER_NAME}`, 'gi');
 const NOT_A_NAME = /^\d+(?:am|pm|st|nd|rd|th|k|p|x|s|ish)$|^\d+(?:hrs?|mins?|days?|wks?|weeks?)$/i;
@@ -879,8 +879,9 @@ export function payInMonthReply(raw: string, state: UserState, snap: Snapshot): 
 // (Review fix 5: up to three words, "marks and spencer", "transport for london".)
 const SHOP = "([a-z0-9][a-z0-9&'.+-]*?(?: [a-z0-9&][a-z0-9&'.+-]*){0,2}?)";
 const SHOP_SHAPES = [
-  `(?:and |what about |how about )?how much ${SPENT}(?: in total| altogether)?(?: {P})? (?:on|at|in|with) (?:my |the )?${SHOP}(?: {P})?`,
-  `(?:and |what about |how about )?what (?:did|have) i (?:spend|spent|blow|blew|blown)(?: {P})? (?:on|at|in) (?:my |the )?${SHOP}(?: {P})?`,
+  // (Review fix 7, finding E: "through", "how much did i spend through paypal": what went through a processor.)
+  `(?:and |what about |how about )?how much ${SPENT}(?: in total| altogether)?(?: {P})? (?:on|at|in|with|through) (?:my |the )?${SHOP}(?: {P})?`,
+  `(?:and |what about |how about )?what (?:did|have) i (?:spend|spent|blow|blew|blown)(?: {P})? (?:on|at|in|through) (?:my |the )?${SHOP}(?: {P})?`,
   `(?:and |what about |how about )?how much (?:money )?(?:went|has gone|have i given|did i give|have i paid|did i pay) (?:to|on) ${SHOP}(?: {P})?`,
   `(?:and |what about |how about )?how much (?:at|on) ${SHOP}(?: {P})?`,
   // (Review fix 3, sweep: "what did amazon cost me in october", "how much has netflix cost me this year".)
@@ -930,7 +931,7 @@ function shopPayments(shop: string, all: readonly Txn[], billIds: ReadonlySet<st
 
 /** How a shop word is said back: "Tesco", "H&M", "O2" (asked "02"), "Co-op", "7-Eleven", "Amazon" (asked "amzn"), "PayPal". */
 const SAID_AS: Record<string, string> = { paypal: 'PayPal', sumup: 'SumUp', zettle: 'Zettle', square: 'Square', ebay: 'eBay', 'b&q': 'B&Q', 'm&s': 'M&S',
-  amazon: 'Amazon', sainsburys: "Sainsbury's", mcdonalds: "McDonald's", tfl: 'TfL', coop: 'Co-op', o2: 'O2', three: 'Three', '7eleven': '7-Eleven', ee: 'EE' };
+  amazon: 'Amazon', sainsburys: "Sainsbury's", mcdonalds: "McDonald's", tfl: 'TfL', coop: 'Co-op', o2: 'O2', three: 'Three', '7eleven': '7-Eleven', ee: 'EE', '99p stores': '99p Stores' };
 function shopSaid(shop: string): string {
   const w = nameWords(shop);
   const own = SAID_AS[w.join(' ')] ?? SAID_AS[w.join('')];
