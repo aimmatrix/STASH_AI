@@ -31,7 +31,8 @@ const SEQS: [string, Step[], (o: Out) => void][] = [
   ['u04 31 min + a question: asks; yes removes', ['spent £12 on lunch', { min: 31 }, 'how is my week going?', 'undo', 'yes'], (o) => { expect(o.replies[2]).toBe('Undo the £12 on lunch? Reply yes or no.'); expect(lunch(o.s)).toEqual([]); }],
   ['u05 a second spend: undo takes the newest', ['spent £12 on lunch', 'spent £3 on coffee', 'undo'], (o) => expect(lunch(o.s)).toEqual(['1200:LUNCH'])],
   ['u06 daily on between: asks; no keeps it', ['spent £12 on lunch', 'daily on', 'undo', 'no'], (o) => { expect(o.replies[2]).toMatch(/^Undo the £12 on lunch\?/); expect(lunch(o.s)).toEqual(['1200:LUNCH']); }],
-  ['u07 a note between: asks', ['spent £12 on lunch', N[0], 'undo'], (o) => { expect(last(o)).toMatch(/^Undo the £12 on lunch\?/); expect(lunch(o.s)).toHaveLength(1); }],
+  // (Fix round 2: the note is the newest change and undo does not cover notes: it says so instead of offering the lunch.)
+  ['u07 a note between: the note line, lunch kept', ['spent £12 on lunch', N[0], 'undo'], (o) => { expect(last(o)).toMatch(/^I can't undo a note: say "forget /); expect(lunch(o.s)).toHaveLength(1); }],
   ['u08 top-up, status, undo: at once', ['put £20 into holiday', 'how is my week going?', 'undo'], (o) => expect(last(o)).toMatch(/^Took £20 back out of Holiday/)],
   ['u09 cancel, show goals, undo: back at once', ['cancel my Italy holiday goal', 'show my goals', 'undo'], (o) => expect(o.s.goals.find((g) => g.name === 'Italy holiday')?.status).toBe('active')],
   ['u10 undo twice: second says already', ['spent £12 on lunch', 'undo', 'undo'], (o) => { expect(lunch(o.s)).toEqual([]); expect(last(o)).not.toMatch(/Removed/); }],

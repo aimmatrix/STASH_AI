@@ -20,6 +20,7 @@
 // the day's message could not carry stays owed (brain/memory.ts eventsOwed) and goes first thing.
 import type { BankSync, Deps, IsoDay, IsoTime, OutboundKind, OutboundMessage, Pence, Question, SendOptions, SendRoute, Snapshot, Txn, UserState, WeekReview } from '../types';
 import * as copy from '../copy/messages';
+import { markFlowAsked } from '../brain/lastThing';
 import { billAmount, checkMessage, dueWhen, LIMITS } from '../copy/format';
 import { refresh, releaseStaleQuestion } from '../brain/context';
 import { afterNewTxns } from '../brain/events';
@@ -512,12 +513,15 @@ async function sendProactive(c: Ctx, parts: Part[]): Promise<boolean> {
   }
   let text = withSplitNotes(c, composed.kind, composed.text);
   if (MAY_CARRY_QUESTION.has(composed.lead.kind) && !composed.lead.noQueuedQuestion) text = withQuestion(c, composed.kind, text);
+  const flowBefore = state.flow;
   for (const p of composed.carried) p.done?.();
   for (const p of composed.left) p.unsent?.();
   const question = c.question;
   delete c.question;
   if (privateModeOn(state)) c.held = heldFromParts(composed.text, composed.carried, text, question); // security S4.4 (private mode only)
   const message = await claimDayAndSend(c, exempt, () => send(c, composed.kind, text));
+  // Fix round 2 (N3): a part that opened a flow (the leftover offer) asked it in this message: noted once it is in the thread.
+  if (state.flow && state.flow !== flowBefore) markFlowAsked(state);
   if (c.carried) { splitQuestionCarriedBy(c.carried, message.id); delete c.carried; }
   if (second && !wasRefused(message)) delete state.flags.plainReminderDay;
   for (const p of composed.carried) p.afterSend?.(message);
@@ -586,6 +590,7 @@ async function sendTemplate(c: Ctx, parts: Part[], route: Extract<SendRoute, { v
     await send(c, kind, text, { template }); // recorded as no_template; nothing leaves the process
     return false;
   }
+  const flowBefore = c.state.flow;
   (lead.templateDone ?? lead.done)?.();
   const others = parts.filter((p) => p !== lead);
   for (const p of others) p.unsent?.();
@@ -593,6 +598,7 @@ async function sendTemplate(c: Ctx, parts: Part[], route: Extract<SendRoute, { v
   // (A lead that keeps its full text for after their reply, the weekly review, is not held as well: it would be said twice.)
   if (hiddenTpl) c.held = lead.templateDone ? {} : heldFromParts(lead.lead, [lead], lead.lead);
   const message = await claimDayAndSend(c, exempt, () => send(c, kind, text, { template }));
+  if (c.state.flow && c.state.flow !== flowBefore) markFlowAsked(c.state); // (fix round 2, N3: as above)
   if (second && !wasRefused(message)) delete state.flags.plainReminderDay;
   lead.afterSend?.(message);
   if (lead.kind === 'review' && !wasRefused(message)) track(deps, state, 'review_sent', {}, `review_sent:${c.day}`);

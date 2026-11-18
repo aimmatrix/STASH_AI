@@ -480,6 +480,16 @@ export function didYouMeanUndo(i: { what: string }): string {
 export function undoAsk(i: { what: string }): string {
   return `Undo ${i.what}? Reply yes or no.`;
 }
+/**
+ * Fix round 2: "undo" when the newest change was a note or a change to how Stash replies, which undo does not cover. Nothing changes; an
+ * older spend is never offered in its place.
+ */
+export function undoNotCovered(i: { kind: 'note' | 'style'; label?: string; plan?: boolean }): string {
+  if (i.kind === 'style') return 'I can\'t undo a change to how I reply: say "normal replies" to go back to the usual.';
+  const label = i.label ? (/^[A-Z][a-z]/.test(i.label) ? i.label[0].toLowerCase() + i.label.slice(1) : i.label) : '';
+  const what = i.plan ? 'a plan you told me' : 'a note';
+  return label ? `I can't undo ${what}: say "forget ${label}" to remove it.` : `I can't undo ${what}: say "forget" and what it is to remove it.`;
+}
 /** "no" to "Do you mean the £4 on coffee?". */
 export function undoLeft(): string {
   return "OK, I've left it as it is.";

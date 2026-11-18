@@ -948,6 +948,22 @@ export interface UserState {
    */
   undoQuiet?: true;
   /**
+   * Fix round 2 (N3): when the open flow last asked its question: its type and own time, and how many messages Stash had sent by the end
+   * of that turn (the thread's outbox length, trimmed ones counted). Any message Stash sends after it (a reminder, a nudge, an urgent
+   * note, a reply to another text) means a bare answer is no longer an answer to it (router.ts otherSentSinceAsked). Absent on older saves
+   * and for a flow set outside a turn (the scheduler's leftover offer): the flow's own time is used then.
+   */
+  flowAsk?: { type: FlowState['type']; flowAt?: IsoTime; out: number };
+  /** Fix round 2: the outbox length at the end of the person's last turn: anything above it was sent by Stash on its own since. */
+  turnOut?: number;
+  /**
+   * Fix round 2 (N1): a menu or yes/no question let go when Stash asked something newer over it (router.ts routeParked), and the outbox
+   * length then. A bare number or yes that the newer question does not take gets one line saying that menu closed. Read once.
+   */
+  menuClosed?: { at: IsoTime; out: number; /** a numbered "did you mean" menu (else a yes/no question) */ menu: boolean };
+  /** Fix round 2: the newest change the person made was a note or a reply-style change (which undo does not cover), or an undoable one. */
+  newestChange?: 'note' | 'style' | 'undoable';
+  /**
    * Hardening round 4 (item 1): what Stash's most recent question in a reply was for: the open item it (re)asked (`q:<id>` a set-up
    * question, `flow:<type>` a flow), or 'other' (anything else that asked something: "How much did Bill pay you?"). A bare yes, no or
    * number answers an open item only when its question is that most recent one (brain/router.ts route). Absent on older saves.

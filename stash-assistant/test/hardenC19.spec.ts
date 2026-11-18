@@ -58,6 +58,8 @@ describe('C19: photos', () => {
     const w = await world();
     expect(await w.photo(TESCO())).toEqual(["Got your Tesco receipt, 5 items. Add this £15.20 to today's spending?"]);
     expect(await w.photo(TESCO())).toEqual(['I already have your Tesco receipt.']);
+    // (Fix round 2, N3: "I already have…" came after the question, so a bare yes gets the question again; the next yes logs it.)
+    expect(await w.say('yes')).toEqual(["Got your Tesco receipt, 5 items. Add this £15.20 to today's spending?"]);
     expect((await w.say('yes'))[0]).toMatch(/^Got it, £15\.20 on Tesco/);
     expect(await w.photo(TESCO())).toEqual(['I already have your Tesco receipt.']);
   });

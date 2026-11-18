@@ -35,6 +35,7 @@ import {
 import { amountOf, cleanGoalName, normaliseText, parseRules } from './rules';
 import { homeQuestionFor } from './homeTurn';
 import { firstNameOf } from './prompt';
+import { markFlowAsked } from './lastThing';
 
 /** How many clarifying questions the first chat may ask, one per answer (same as onboard.ts). */
 const FIRST_QUESTIONS = 3;
@@ -422,6 +423,7 @@ async function finishOnboarding(state: UserState, now: Date, say: Say): Promise<
   if (refresh(state, now).plan.shortfall) {
     await say('question', copy.shortfallQuestion());
     state.flow = { type: 'shortfall', at: now.toISOString() };
+    markFlowAsked(state); // (fix round 2: asked just now, by the message above)
     state.flags.onboardingQuestionsAsked = 1;
     return;
   }

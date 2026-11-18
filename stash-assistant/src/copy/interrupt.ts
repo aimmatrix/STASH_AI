@@ -34,6 +34,16 @@ export function heldLetGo(kind: 'goal' | 'split' | 'other', name?: string): stri
   return "I've let the earlier question go, so nothing was saved from it.";
 }
 
+/**
+ * Fix round 2 (N3): a bare answer to a send-money read-back (or its details or "which one" question) after Stash had sent something else
+ * since: the question was closed, nothing was set up.
+ */
+export const SENT_SINCE_SEND = "I'd sent you something else since, so I haven't sent anything. Say it again if you still want to.";
+/** Fix round 2 (N3): the same for the person's own payee details read back ("Put it on your split pages?"): nothing was saved. */
+export const SENT_SINCE_PAYEE = "I'd sent you something else since, so I haven't saved anything. Say it again if you still want to.";
+/** Fix round 2 (N1): a bare answer to a menu that was dropped when Stash asked something newer. Nothing was done from it. */
+export const MENU_CLOSED = "That menu closed when I asked you something else, so I haven't done anything from it. Say it again if you still want it.";
+
 /** Hardening C8 (UX-5): "cancel" while a question waited (a split's "who with?", a set-up question). The question is closed. */
 export const DROPPED = 'Okay, dropped that.';
 

@@ -62,3 +62,13 @@ export function onlyAnswersSince(state: Pick<UserState, 'inbox' | 'outbox' | 'th
   const firstIn = inFrom < state.inbox.length - 1 ? state.inbox[inFrom].at : undefined;
   return state.outbox.slice(outFrom).every((m) => ANSWER_KINDS.has(m.kind) && !!firstIn && m.at >= firstIn);
 }
+
+/**
+ * Fix round 2 (N3): the open flow's question has just been sent (by the scheduler, sign-up or linking, outside a turn): what the thread
+ * looked like then, so any message Stash sends after it means a bare answer is no longer an answer to it (router.ts otherSentSinceAsked).
+ */
+export function markFlowAsked(state: UserState): void {
+  const flow = state.flow;
+  if (!flow) return;
+  state.flowAsk = { type: flow.type, ...(flow.at ? { flowAt: flow.at } : {}), out: threadLength(state).outbox };
+}

@@ -662,7 +662,8 @@ describe('only the last thing that happened is undone or corrected without being
     return w;
   };
 
-  it('a plan told to Stash in between', async () => { await sequence(async (w) => { await w.say("I'm going out for drinks on Friday"); }, 'undo'); });
+  // (Fix round 2: the plan is the newest change and undo does not cover plans: it says so, never offering the older lunch.)
+  it('a plan told to Stash in between', async () => { await sequence(async (w) => { await w.say("I'm going out for drinks on Friday"); }, 'undo', 'I can\'t undo a plan you told me: say "forget night out" to remove it.'); });
   it('a setting changed in between', async () => { await sequence(async (w) => { await w.say('daily off'); }, 'undo'); });
   it('a setting turned on in between', async () => { await sequence(async (w) => { await w.say('daily on'); }, 'undo'); });
   it('a skipped question in between', async () => {
