@@ -162,7 +162,14 @@ describe('with a model: the question read comes first, and costs one call', () =
     const out = await w.ask('and plaid?');
     expect(out).toMatch(/Plaid Checking: £18\.00/);
     expect(out).toMatch(/£54\.20 owed/);
-    expect(llm.classifyCalls.length - before).toBe(1);
+    // (Gemini replies, 19 Nov 2026: "and plaid?" straight after a balances reply is now read by code, router.ts balanceFollowUp, so it
+    // costs no model call at all; a follow-up after anything else is still the model's question read, below.)
+    expect(llm.classifyCalls.length - before).toBe(0);
+    expect(llm.replyCalls).toHaveLength(0);
+    const before2 = llm.classifyCalls.length;
+    await w.ask('how much did i spend on food last month');
+    await w.ask('and plaid?');
+    expect(llm.classifyCalls.length - before2).toBeGreaterThanOrEqual(1);
     expect(llm.classifyCalls.at(-1)!.ctx).toMatchObject({ ai: { topic: 'question' } });
     expect(llm.replyCalls).toHaveLength(0);
   });
@@ -312,7 +319,7 @@ describe('the facts a question needs, worked out by the engine', () => {
     expect(f.nextPay.from).toBe(pay.label);
     for (const b of f.nextPay.billsDueBeforeIt) expect(typeof b.due).toBe('string');
     expect(f.moneyInAndSpendingByMonth).toHaveLength(4);
-    expect(f.moneyInAndSpendingByMonth[0].month).toMatch(/so far$/);
+    expect(f.moneyInAndSpendingByMonth.at(-1).month).toMatch(/so far$/); // (Gemini replies: the last full month first, this month last)
     expect(f.todayAndWeek).toMatchObject({ weekAmount: formatMoney(snap.plan.available) });
     expect(f.spending.sameDaysLastMonth.from).toMatch(/Oct$/);
     expect(Object.keys(f.biggestPayments)).toEqual(['thisWeek', 'lastWeek', 'thisMonth', 'lastMonth']);

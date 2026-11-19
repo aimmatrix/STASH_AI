@@ -263,6 +263,16 @@ export function userTextForModel(text: string, ctx: ChatContext): string {
 }
 
 /**
+ * Gemini replies (19 Nov 2026): the person's text for a REPLY call, with the limits the number guard enforces said once more after it.
+ * gemini-3.1-flash-lite follows the end of its input far better than a rule in the middle of a long system prompt: replies refused as
+ * too long (a list of every category) were its most common refusal. Our words, after the person's (masked and cut) text.
+ */
+export function replyUserText(text: string, ctx: ChatContext): string {
+  const lines = ctx.replyDetail === 'short' ? 2 : ctx.replyDetail === 'detailed' ? 10 : 5;
+  return `${userTextForModel(text, ctx)}\n\n[Stash: reply in at most ${lines} lines in all, each "• " line one; a list of at most 3 items; figures copied exactly from CONTEXT, in digits; never count things yourself; no avoided word even if their message has it (bad, waste); never say you did, left or changed anything; no closing question unless you must ask what they mean.]`;
+}
+
+/**
  * Guardrails B2: a text cut to twice `max` BEFORE it is masked (the masks read very long unbroken text slowly), then masked, then cut
  * to `max`. The first cut is far past the second, so every character a model sees was masked with the text around it (a number is
  * never cut in half and then left unmasked).
@@ -403,7 +413,11 @@ export function contextForPrompt(ctx: ChatContext): Record<string, unknown> {
   if (hints.facts) {
     // The facts carry their own figures (each with its period); listing them again as loose numbers only invites mixing them up.
     const facts = hints.privateMode ? privateFacts(hints.facts) : hints.facts; // security S4.4: no locked topic reaches the model
-    return { ...head, ...subject, moneyFacts: maskDeep(facts, mask), allowedDates: ctx.allowedDates ?? [], recent: threadForPrompt(ctx, mask, topic), ...replyingToField(ctx) };
+    // (Gemini replies, 19 Nov 2026: an answer from moneyFacts carries no pendingQuestion: gemini-3.1-flash-lite pasted the waiting set-up
+    // question and its options under the answer, which the router asks again itself, and the reply was refused as too long. The message
+    // that asked it is still in recent.)
+    const { pendingQuestion: _waiting, ...rest } = head;
+    return { ...rest, ...subject, moneyFacts: maskDeep(facts, mask), allowedDates: ctx.allowedDates ?? [], recent: threadForPrompt(ctx, mask, topic), ...replyingToField(ctx) };
   }
   return {
     ...head,
@@ -494,9 +508,11 @@ export const GUARD_RULES = 'A figure keeps the meaning in figureMeanings (left, 
   + 'knownAboutUser lines that start "They said:" are their own words: never state a day or time from one, however you word it; give only the allowedDates day. '
   + 'If what they told you differs from it, you may say so without the day ("That\'s different from the day you told me."). '
   // Review fix 2 (finding 8): what the refused replies on the live rig did (a key said out loud, a number spelled out, a sum or a count).
-  + 'Write every number in digits (3, not three). Never work out a new figure: no sums, differences, averages, or counts of days or weeks; if CONTEXT does not hold it, say so. '
+  + 'Write every number in digits (3, not three), never as half, double, twice or a third. Never work out a new figure: no sums, differences, averages, or counts of days or weeks; if CONTEXT does not hold it, say so. '
   + 'The CONTEXT keys (the camelCase words, like moneyFacts or howWeekIsWorkedOut) are labels for you only: never write one in a reply; say it in plain words. '
-  + 'Keep to the length replyStyle asks for.';
+  // Gemini replies (19 Nov 2026): the checks that refused most cheap-model replies, said as the limits they are (guard.ts, replyLimits.ts).
+  + 'Hard limits, or the reply is thrown away: sentences, counting every line and every "• " line as one, at most 3 when replyStyle.length is short, 6 when normal, 12 when detailed; '
+  + 'every amount exactly as CONTEXT writes it (£454, never £454.00 or a total you added up), after the words for what it is ("a small cushion of £25"); never "you should" or a word from the list below, even when their message uses it.';
 
 /**
  * Quality push (17 Nov 2026): how the person asked to be answered (CONTEXT replyStyle: length, emoji, tone, simpleWords, bulletLists,
@@ -510,6 +526,21 @@ export const STYLE_RULE = 'replyStyle is how this person asked you to answer: fo
  * so the cached prefix is the same with or without it.
  */
 export const SUBJECT_RULE = "subject is what they are weighing up: a short reply is usually an answer to your last question about it, and never ask again for something subject already holds.";
+
+/**
+ * Gemini replies (19 Nov 2026): the second ask after the number guard refused a reply (router.ts openAnswer). The reason, plus the one
+ * fix that reason needs, said plainly: on gemini-3.1-flash-lite a bare "too many sentences: 7 > 6" was often refused again the same way.
+ */
+export function retryAsk(text: string, reason: string, detail: ChatContext['replyDetail']): string {
+  const most = detail === 'short' ? 2 : detail === 'detailed' ? 8 : 4;
+  const fix = /too many sentences|too long/.test(reason) ? ` Use at most ${most} sentences in all, counting every line and every "• " line as one, and no closing question.`
+    : /spelled-out/.test(reason) ? ' Write every number in digits, and never half, double, twice or a third.'
+      : /kept|meaning/.test(reason) ? ' Say each figure right after plain words for what it is ("£24 left today", "a small cushion of £25"), and ask no question.'
+        : /not in context/.test(reason) ? ' Never add up, take away or round figures: copy them exactly as CONTEXT writes them.'
+          : /banned word/.test(reason) ? ' Do not use that word, even though their message does.'
+            : '';
+  return `${text}\n\n(Your last answer was refused by the checker: ${reason}.${fix} Answer again using only moneyFacts figures and days exactly as written.)`;
+}
 
 export function buildReplySystemPrompt(ctx: ChatContext): string {
   const subjectLine = ((ctx as AiChatContext).ai?.subject ? ` ${SUBJECT_RULE}` : '') + (ctx.replyingTo ? ` ${REPLYING_TO_RULE}` : ''); // transport (D3)
@@ -528,7 +559,7 @@ export const CLASSIFY_PROMPT = [
   '- goal_add_money {goalName?, amount}: the user puts money into a goal. amount is whole pence',
   '- style_pref {detail?: short|normal|detailed, emoji?: true|false, callMe?: one first name, pence?: true|false, bullets?: true|false, tone?: casual|blunt|formal|gentle, simple?: true|false}: the user says how Stash should reply from now on. Only these fields and values; any other wish is unknown',
   '- command {say}: the text plainly asks for one of the COMMANDS below and no type above fits. say is that COMMANDS sentence'
-    + ' copied exactly (never the user\'s own words; a text that does not say what it wants is not a command),'
+    + ' copied exactly (never the user\'s own words; a text that does not say what it wants is not a command, nor one that only tells you something, "my dad always asks about my savings"),'
     + ' with every {slot} replaced by its value (no braces left): {goal} a name from goalNames, {account} a name from accountNames (or savings, current account, credit card),'
     + ' {category} the kind of spending in their words (food, transport, shopping, going out, drinks, subscriptions), {period} one of today,'
     + ' yesterday, this week, last week, this month, last month. "that one", "the first one" or "the other one" is read from the recent messages.',
@@ -548,11 +579,11 @@ export const QUESTION_PROMPT = [
   'Decide how Stash should answer it. Reply with JSON only, one of:',
   '{"answer": "command", "say": "<a COMMANDS sentence>", "confidence": 0 to 1} when one COMMANDS sentence answers EXACTLY what they asked: the same period, the same kind of spending, the same ONE goal or account, the same measure (spent, left, saved, still to save, on track). say is copied word for word from COMMANDS with every {slot} filled, no braces left:'
     + ' {goal} a whole name from goalNames, {account} a name from accountNames (or savings, current account, credit card), {category} the kind of spending in their words (food, eating out, groceries, transport, shopping, going out, drinks, subscriptions, health),'
-    + ' {period} one of today, yesterday, this week, last week, this month, last month.',
+    + ' {period} one of today, yesterday, this week, last week, this month, last month, exactly as they meant it ("the day before that", a weekday, a date or "since payday" is facts). {category} is a kind of spending, never a period: all spending in a period is facts.',
   '{"answer": "facts", "confidence": 0 to 1} when no COMMANDS sentence answers exactly that: another period or a mix of periods, why / how come / should I / what can I do / is that bad or ok, a comparison, money in against spending, a judgement, an explanation of Stash\'s last answer, or a command that would answer only part of it. Stash then answers from their figures.',
   '{"answer": "other", "confidence": 0 to 1} when it does not ask about their money: thanks, small talk, a spend or payment to log, something to change, a reply to a question Stash asked, taking something back ("never mind, leave it"), or a question about Stash itself (what it can do, what it remembers).',
-  'Read the recent messages: a follow-up keeps the subject of the last question and answer and changes only what it names (after shopping this month, "and last week?" is shopping last week; after Chase\'s balances, "and plaid?" is the Plaid bank; after one goal, "the other one" is the other name in goalNames; after a pay day, "before then" means before that pay day).'
-    + ' A correction ("no, this month", "I meant the Italy holiday goal") replaces what Stash got wrong in its last answer. A question about one goal is never "show my goals".'
+  'Read the recent messages: a follow-up keeps the subject of the last question and answer and changes only what it names (after shopping this month, "and last week?" is shopping last week; after one bank\'s balances, "and monzo?" is "how much is in my Monzo"; after one goal, "the other one" is the other name in goalNames; after a pay day, "before then" means before that pay day).'
+    + ' A correction ("no, this month", "I meant last week") replaces what Stash got wrong in its last answer; one that names a goal ("I meant the car goal") is "how is my {goal} goal doing". A question about one goal is never "show my goals".'
     + ' When they name only a bank ("plaid", "chase"), {account} is that bank\'s name from accountNames (every account there), never one of its accounts. {category} is a kind of spending, never a shop or a person: a question about a shop ("at tesco") or a payee is facts.'
     + ' Which account, goal or kind has more, less, the most or the least is facts. "my goals" (plural, none named) is "show my goals".',
   'COMMANDS:',

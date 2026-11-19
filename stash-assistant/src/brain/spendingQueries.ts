@@ -10,10 +10,14 @@ import { normaliseText } from './rules';
 export function spendingQuery(raw: string, snap: Snapshot): string | null {
   const t = normaliseText(raw).replace(/^(?:(?:please|stash|hey|hi)\s+|(?:can|could) you\s+|tell me\s+|show me\s+)+/, '');
   const PERIOD = String.raw`(today|yesterday|this week|last week|this month|last month|ever|of all time|(?:in |over )?(?:the )?(?:last|past) \d{1,2} days)`;
-  const match = t.match(new RegExp(String.raw`^(?:(?:what(?:'s|s| was| is)|which was|which is) (?:my |the )?|my |the )?(?:biggest|largest|highest|most expensive)(?: single)? (?:expense|purchase|payment|transaction|spend)(?: ${PERIOD})?$`));
+  // (Gemini replies, 19 Nov 2026: "and the biggest thing that wasnt a bill?", "biggest spend apart from bills": the everyday biggest, which
+  // this reply already is. Before, "bill" made it the bills due this week.)
+  const NOT_BILL = String.raw`(?: (?:that|which) (?:wasn'?t|was not|isn'?t|is not|wasnt|isnt) (?:a )?bills?| (?:not counting|excluding|apart from|other than|besides|except|that's not|thats not) (?:the |my )?bills?| (?:that|which) (?:wasn'?t|wasnt|isn'?t|isnt) (?:rent|a bill or rent))?`;
+  const match = t.replace(/[?!.]+$/, '').match(new RegExp(String.raw`^(?:and |so |ok |okay )?(?:(?:what(?:'s|s| was| is)|which was|which is) (?:my |the )?|my |the )?(?:biggest|largest|highest|most expensive)(?: single)? (?:expense|purchase|payment|transaction|spend|thing(?: i (?:bought|paid for|spent on))?)${NOT_BILL}(?: ${PERIOD})?${NOT_BILL}$`));
   // Second review (17 Nov 2026, finding 6d): "what were my top 5 spends this month", "my 5 biggest spends in the last 30 days".
   const top = match ? null : t.match(new RegExp(String.raw`^(?:what (?:were|are|was) )?(?:my |the )?(?:top (\d{1,2})|(\d{1,2}) (?:biggest|largest))(?: biggest| largest)? (?:spends|expenses|purchases|payments|transactions)(?: ${PERIOD})?$`));
   if (!match && !top) return null;
+  if (match && /\bthing$/.test(t.replace(/[?!.]+$/, ''))) return null; // ("biggest thing" alone says nothing about spending)
   const count = top ? Number(top[1] ?? top[2]) : 1;
   if (top && (count < 2 || count > 10)) return null;
   const rawPeriod = (match ? match[1] : top![3]) ?? 'this month';

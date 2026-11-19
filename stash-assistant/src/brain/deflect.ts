@@ -5,7 +5,7 @@
 import { formatMoney, moneyMentions, currentCurrency, CURRENCY_SYMBOL } from '../money';
 import { sendMoneyOn } from '../features';
 import { multiBankOn } from '../bank/banks';
-import { ADD_BANK, CANT_PAY, CANT_REMIND, MONEY_ONLY, payVia, paySomeone } from '../copy/openChat';
+import { ADD_BANK, CANT_MOVE_OWN, CANT_PAY, CANT_REMIND, MONEY_ONLY, payVia, paySomeone } from '../copy/openChat';
 import { normaliseText } from './rules';
 
 /** Asking for something that is not about money at all. */
@@ -72,6 +72,32 @@ export function deflection(raw: string): string | null {
   if (BANK_ASK.test(t) && multiBankOn()) return ADD_BANK;
   if (REMIND_ASK.test(t)) return CANT_REMIND;
   return null;
+}
+
+/** The kinds of account a side of a move may name instead of an account's own name. */
+const OWN_KIND = /^(?:savings?|saver|current|checking|credit card|card|isa|easy access)(?: account| pot)?$/;
+/** "move 20 from chase to plaid", "can you transfer £50 from my current account to savings": from one named place to another. */
+const OWN_MOVE = /^(?:(?:can|could|will|would) (?:u|you)(?: please| pls| plz)? |please |pls |plz )?(?:move|transfer|shift|send|put)\s+(?:[£₦$€]?\d[\d,]*(?:\.\d{1,2})?(?:\s*(?:quid|pounds?|k))?\s+|(?:some )?money\s+|it\s+)?(?:over\s+)?from\s+(.+?)\s+(?:to|into|in to|over to)\s+(.+?)(?:\s+(?:please|pls|plz|for me))?[?!.]*$/;
+
+/**
+ * Gemini replies (19 Nov 2026): a request to move money between the person's OWN accounts ("move 20 from chase to plaid"). Stash cannot
+ * do it (send money is only to another person, approved in their bank), so one fixed line, before any model or the pay-someone line
+ * (which read "plaid" as a person). Both sides must name one of their banks or accounts (accountNames, as commands.ts gives them) or a
+ * kind of account, and neither a goal: "move 20 from italy to holiday" is not this. Reads only; null for anything else.
+ */
+export function ownAccountsMove(raw: string, accountNames: readonly string[], goalNames: readonly string[]): string | null {
+  const m = OWN_MOVE.exec(normaliseText(raw).replace(/\s+/g, ' ').trim());
+  if (!m) return null;
+  const known = new Set(accountNames.map((n) => normaliseText(n).trim()).filter(Boolean));
+  const goals = new Set(goalNames.map((n) => normaliseText(n).trim()).filter(Boolean));
+  const side = (s: string): boolean => {
+    const w = s.replace(/^(?:my|the|our)\s+/, '').replace(/\s+account$/, '').trim();
+    if (!w || goals.has(w) || goals.has(s.trim())) return false;
+    // (A bank said by its own word, "plaid" for Royal Bank of Plaid: one word of a known name, never a word every bank shares.)
+    return OWN_KIND.test(w) || known.has(w) || known.has(`${w} account`)
+      || (/^[a-z]{3,}$/.test(w) && !/^(?:bank|royal|of|the|and|account|building|society|mutual|national)$/.test(w) && [...known].some((n) => n.split(' ').includes(w)));
+  };
+  return side(m[1]) && side(m[2]) ? CANT_MOVE_OWN : null;
 }
 
 /** A request that is not about money (a poem, a joke, a website, the weather): MONEY_ONLY, or null. */

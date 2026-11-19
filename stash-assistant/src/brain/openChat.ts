@@ -389,7 +389,7 @@ export function moneyFacts(state: UserState, snap: Snapshot, o: { ask?: string }
     const total = sp.total;
     const everyday = sp.everyday;
     const top = sp.txns.filter((t) => !billIds.has(t.id)).sort((x, y) => x.amount - y.amount).slice(0, 3).map((t) => ({
-      what: merchantName(t), amount: fig(t.amount, 'spent'), on: day(t.date),
+      what: shopForModel(t), amount: fig(t.amount, 'spent'), on: day(t.date),
     }));
     spending[name] = {
       from: day(from), to: day(to),
@@ -408,7 +408,7 @@ export function moneyFacts(state: UserState, snap: Snapshot, o: { ask?: string }
     return {
       day: day(d), ...(when ? { is: when } : {}),
       total: fig(items.reduce((sum, t) => sum - t.amount, 0), 'spent'),
-      items: items.slice(0, 8).map((t) => ({ what: merchantName(t), amount: fig(t.amount, 'spent') })),
+      items: items.slice(0, 8).map((t) => ({ what: shopForModel(t), amount: fig(t.amount, 'spent') })),
     };
   });
 
@@ -570,13 +570,15 @@ export function moneyFacts(state: UserState, snap: Snapshot, o: { ask?: string }
   })() : null;
   const monthEnd = (start: IsoDay): IsoDay => { const y = Number(start.slice(0, 4)); const m = Number(start.slice(5, 7)); return `${start.slice(0, 8)}${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}` as IsoDay; };
   const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-  const monthStarts = [monthStart(today), prevMonthStart(today), prevMonthStart(prevMonthStart(today)), prevMonthStart(prevMonthStart(prevMonthStart(today)))];
+  // (Gemini replies, 19 Nov 2026: the last full month first, this month so far last. gemini-3.1-flash-lite led "am I spending more than I
+  // earn" with whichever month came first, and this month so far, before pay lands, says yes for nearly everyone.)
+  const monthStarts = [prevMonthStart(today), prevMonthStart(prevMonthStart(today)), prevMonthStart(prevMonthStart(prevMonthStart(today))), monthStart(today)];
   const moneyInAndSpendingByMonth = !wants('moneyInAndSpendingByMonth') ? null : monthStarts.map((start, i) => {
-    const to = i === 0 ? today : monthEnd(start);
+    const to = i === monthStarts.length - 1 ? today : monthEnd(start);
     const sp = spendingBetween(state, snap, start, to);
     const moneyIn = moneyInBetween(state, snap, start, to);
     return {
-      month: `${MONTH_NAMES[Number(start.slice(5, 7)) - 1]}${i === 0 ? ' so far' : ''}`,
+      month: `${MONTH_NAMES[Number(start.slice(5, 7)) - 1]}${i === monthStarts.length - 1 ? ' so far' : ''}`,
       moneyIn: fig(moneyIn, 'earned'), spent: fig(sp.total, 'spent'), billsSpent: fig(sp.total - sp.everyday, 'spent'), everydaySpent: fig(sp.everyday, 'spent'),
       spentIs: sp.total > moneyIn ? 'more than came in' : sp.total < moneyIn ? 'less than came in' : 'the same as came in',
     };
@@ -584,7 +586,7 @@ export function moneyFacts(state: UserState, snap: Snapshot, o: { ask?: string }
   const biggestPayments: Record<string, unknown> = {};
   if (wants('biggestPayments')) for (const [name, from, to] of periods.slice(0, 4)) {
     biggestPayments[name] = spendingBetween(state, snap, from, to).txns.sort((x, y) => x.amount - y.amount).slice(0, 3)
-      .map((t) => ({ what: merchantName(t), amount: fig(t.amount, 'spent'), on: day(t.date) }));
+      .map((t) => ({ what: shopForModel(t), amount: fig(t.amount, 'spent'), on: day(t.date) }));
   }
 
   return {
@@ -610,18 +612,21 @@ export function moneyFacts(state: UserState, snap: Snapshot, o: { ask?: string }
 }
 
 /** Added to the reply system prompt when moneyFacts are present. */
-export const OPEN_CHAT_RULES = 'moneyFacts holds their bills, income, paydays and spending by category and period: use it for questions about those, quoting its figures and days exactly as written, saying the period (this week, last month). '
+export const OPEN_CHAT_RULES = 'moneyFacts holds their bills, income, paydays and spending by kind and period: quote its figures and days exactly as written, each in the same sentence as what it is and its period ("£143 on food this month"). '
   + 'You cannot log, change, save, move or buy anything: to log a spend they text e.g. "spent £12 on lunch". '
-  + 'For "why is my budget X" use howWeekIsWorkedOut and name every part (cushion included), each with its own words: set aside for bills, set aside for goals, a small cushion (never "kept" or "saved" for the cushion). For more/less questions use comparisons and follow its sayItLike wording (more or less exactly as given), and never compare one category month so far with a whole month; a partial period is never compared with a whole one. For bills left this month use billsStillToComeThisMonth only; for bills today or tomorrow use billsDueToday / billsDueTomorrow exactly (an empty list means none); for a month use every entry in billsByMonth for that month. For savings per month use perMonthAverage. If today or the week is already over, say so plainly and never start with yes. Never write a field name (like nowIs or moneyFacts) in a reply. Never call them on track or doing well unless the figures say so. '
-  + 'Never guess what a payment was for (a night out, a gift) from its name; say only what the record shows. '
-  + 'Never offer to do something you cannot do here (send links, buy, set reminders), and never say you did something (sent, saved, paid, linked, logged, set up, cancelled): only Stash\'s own code does those. '
-  + 'Never write a link, a web address or a phone number. '
-  + 'The recent thread is the conversation so far: read a follow-up ("which of those", "and last month?", "why?") as being about what was just said, and answer from your own earlier messages. '
-  + 'Give a day as written (e.g. "Mon 30 Nov"), never a count of days or weeks you worked out (an income\'s daysUntilNext may be said as written). '
-  + 'Talk only about their money and what Stash can do. For a hello or thanks answer briefly; for anything not about their money (poems, jokes, stories, facts, other apps or websites) say in one line that you only help with money. '
   // Conversation push (17 Nov 2026, tester D): answer what was asked, in the period asked, about the one thing asked.
   + 'Answer exactly what was asked in the first sentence: the period, kind, one goal or one bank they named (spending.<period>; todayAndWeek; a goal\'s onTrack, shortBy, neededPerWeek; nextPay.billsDueBeforeIt for before payday; biggestPayments). One goal asked: that goal only. '
-  + 'Money in beside spending: moneyInAndSpendingByMonth, each spentIs as written (the current month is only so far; pay may not have landed, see nextPay). Food is groceries and eating out together: say so if they asked about eating out. '
+  // Gemini replies (19 Nov 2026): the questions the cheap model answered from the wrong fact, each pointed at its fact.
+  + 'Their week\'s amount is week.canSpendThisWeek. For "why is my budget X" use howWeekIsWorkedOut (a full week) and name every part in its own words: set aside for bills, set aside for goals, a small cushion of £X (never "kept" or "saved" for the cushion). '
+  + '"Am I ok (for money, till payday)?" and "what will I have left after the bills?": lead with today.leftThisWeek and leftToday, which already have the bills set aside; then nextPay. '
+  + 'Money in beside spending ("am I spending more than I earn", "why am I always broke"): lead with the last full month in moneyInAndSpendingByMonth, by its name; the current month is only so far and pay may not have landed. '
+  + '"What should I cut back on" or "what can I do about it" (about their money): the kinds with the most everyday spending this month, biggest first, with figures, then any up on last month; say what the figures show, never what they should do. '
+  + 'For more or less use comparisons and its sayItLike wording; a partial period is never compared with a whole one. Bills left this month: billsStillToComeThisMonth only; today or tomorrow: billsDueToday / billsDueTomorrow exactly (empty means none); a month: every billsByMonth entry for it. Savings per month: perMonthAverage. If today or the week is already over, say so plainly and never start with yes. Never call them on track or doing well unless the figures say so. '
+  + 'Never guess what a payment was for (a night out, a gift) from its name. Food is groceries and eating out together: say so if they asked about eating out. '
+  + 'Never offer to do something you cannot do here (send links, buy, set reminders), and never say you did, changed or left something (sent, saved, paid, linked, logged, set up, cancelled): only Stash\'s own code does those. Never write a link, a web address or a phone number. '
+  + 'Read a follow-up ("which of those", "and last month?", "why?") as about what was just said, answering from your own earlier messages in recent. '
+  + 'Give a day as written (e.g. "Mon 30 Nov"), never a count of days or weeks you worked out (an income\'s daysUntilNext may be said as written). '
+  + 'For a hello or thanks answer briefly; for anything not about their money (poems, jokes, stories, facts, other apps or websites) say in one line that you only help with money. '
   + '"Is that bad / ok?" judges what was just said: yes or no from the figures, and why, in a sentence or two. '
   + 'Asked to explain your last message or say more: explain what its figures mean and why in new words, starting with the new part; never restate it. '
   + 'If moneyFacts does not hold the answer, say so briefly and offer what you can tell them.';
@@ -677,6 +682,15 @@ export function comparisonReply(raw: string, f: MoneyFacts): string | null {
  * "List everything I spent this week / today / yesterday": every item, by day, with the payee as the bank shows it (the person's own
  * data, so a person's name is shown here; it is only hidden from the model). Answered by code. Null when the text is not that ask.
  */
+/**
+ * Gemini replies (19 Nov 2026): a shop's name as moneyFacts gives it to a model, with a web ending dropped ("ASOS.COM" -> "ASOS"). The
+ * guard refuses any reply with a web address in it (an unsafe reply), so an answer naming "ASOS.COM" was thrown away and the router's
+ * fallback answered something else ("and the biggest thing that wasnt a bill?" got the bills due this week).
+ */
+function shopForModel(t: Txn): string {
+  return merchantName(t).replace(/\b([A-Za-z0-9-]+)\.(?:co\.uk|com|net|org|io|uk|co)\b/gi, '$1');
+}
+
 /** A payment's name in a list. A payment to a person shows as "Bank transfer" (privacy: the thread a model may read never holds a
  *  person's name; Terra round 7 saw "someone" from the model, which reads worse). */
 function payLabel(x: Txn): string {

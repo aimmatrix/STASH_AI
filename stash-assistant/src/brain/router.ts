@@ -8,7 +8,7 @@ import { countOp, maxOp } from '../opsCounters';
 import { dropSandboxCopies } from '../bank/sandboxCopies';
 import type {
   AnswerRule, Category, Deps, FlowState, Goal, GoalProposal, InboundMessage, Intent, IntentResult, IsoDay, OutboundKind, OutboundMessage, Pence, Question, Snapshot,
-  LlmClient, SendOptions, Txn, UndoChange, UndoRecord, UserState, VisionImage,
+  LlmClient, SendOptions, SplitDraft, Txn, UndoChange, UndoRecord, UserState, VisionImage,
 } from '../types';
 import * as copy from '../copy/messages';
 import * as afford from '../copy/afford';
@@ -37,7 +37,7 @@ import { asOfLine, bankRequiredHelp, samePaymentAsk, samePaymentNearAsk, samePay
 import { trialReply } from './trial';
 import { billingReply } from './billingText';
 import { learnFromUser } from '../engine/categoryLibrary';
-import { hasBankDetails, maskForModel, preCut, userTextForModel } from './prompt';
+import { hasBankDetails, maskForModel, preCut, retryAsk, userTextForModel } from './prompt';
 import { addressName, alwaysStyle, applyStyleChange, changeFromIntent, detailOf, migrateStyle, readStylePref, recapAsked, recapReply, roleplayWish, styleAnswer, styleOf, type MainAnswer, type StyleRead } from './replyStyle';
 import { aboutNotesOrRecap, NOTE_SHOWN_PREFIX } from './threadTalk';
 import * as styleCopy from '../copy/style';
@@ -123,7 +123,7 @@ import { budgetRemoveReply, planAutoTurn, planFlowTurn, planOfferDue, planOfferF
 import * as planCopy from '../copy/plan';
 import * as modelRead from '../copy/modelRead';
 import { adviceReason, guardReply, unsafeReason } from './guard';
-import { deflection, gibberish, offMoney } from './deflect';
+import { deflection, gibberish, offMoney, ownAccountsMove } from './deflect';
 import { MONEY_ONLY } from '../copy/openChat';
 import { moneyish } from './deflect';
 import { errorName, maskUserId } from '../log';
@@ -145,6 +145,8 @@ type Rules = ReturnType<typeof parseRules>;
 interface Ctx {
   deps: Deps;
   state: UserState;
+  /** Gemini replies (19 Nov 2026): a correction's command answer that would be Stash's last reply again gets this line first (say). */
+  repeatLead?: { last: string; line: string };
   /** Merge M2 (polish fix5 left-over): a split read-back let go this turn because the text was a message of its own. */
   splitLetGo?: FlowState;
   /** Merge M4 (MR2b N7): the held item's let-go line was already said, before a newer question. */
@@ -860,6 +862,13 @@ async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOption
       kind = 'question';
     } else if (held.notCaught) text = `${text}\n\n${heldLetGoLine(held)}`;
   }
+  // Gemini replies (19 Nov 2026): "no, this month" after an answer that was already this month's gets that answer again, the same words.
+  // Said back with no word on it, the correction reads as ignored: one line says it was already that, then the answer.
+  if (c.repeatLead && c.sent.length === 0) {
+    const flat = (x: string) => x.replace(/[*_]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+    if (flat(text) === flat(c.repeatLead.last)) text = `${c.repeatLead.line}\n\n${text}`;
+    c.repeatLead = undefined;
+  }
   // (Review fix 3, finding 7: while a flow's yes is applied, a message after its first question keeps its place behind that question.)
   // (Review fix 4, H6: the yes's own result is never held: a message that says what was done and then asks ("Split saved: Jay owes you
   // £24. Forward the next message to Jay. How should people pay you back? …") goes now up to its question; only the question is held,
@@ -1510,6 +1519,13 @@ async function route(c: Ctx, raw: string): Promise<void> {
       return;
     }
   }
+  // (Gemini replies, 19 Nov: "sam" at "Split £48: £24 each for you and Sam. Shall I save it?" names who the read-back already holds. It
+  // is no yes, so nothing is saved, and no message of its own either, so the split is not let go: asked again once, then let go.)
+  if (!c.parked && !c.images && raw && state.flow?.type === 'split' && state.flow.awaiting === 'confirm' && splitNamesOnly(raw, state.flow.draft)) {
+    if (await letGoOnSecond(c, undefined)) return;
+    await askAgainNotClear(c, undefined, raw);
+    return;
+  }
   const justAsked = !c.parked && !waiting && !state.flow && askedJustNow(state, c.now);
   const rr = parseRules(raw, { pendingQuestion: waiting, flow: state.flow, today: snap.today, justAsked });
   // Conversation memory (15 Nov): the one-hop ask-back. With CONVO_TOPIC_ENABLED=1 the kept subject is read first (topicStep, before
@@ -2013,13 +2029,41 @@ async function route(c: Ctx, raw: string): Promise<void> {
   //     After every step that changes something or answers an open question, before the fixed replies that read by keyword.
   //     A plain question a code answer reads in full (askRead.ts plainForCode: one period, nothing compared or judged, no follow-up) is
   //     the rules' own: answered by code with no model call. A follow-up, a correction or anything looser is read by the model first.
+  // (Gemini replies, 19 Nov 2026: "move 20 from chase to plaid", between their own accounts, is one fixed line, never a model's.)
+  { const own = ownAccountsMove(raw, accountNamesOf(state), state.goals.map((g) => g.name)); if (own) { c.readOnly = true; return say(c, 'reply', own); } }
+  // (Gemini replies, 19 Nov 2026: "no i meant the italy holiday goal" names one goal and nothing else: that goal's status, by code. The
+  // model kept the on-track answer it had just given, on every model; the status leads with what is saved and still to save.)
+  if (!c.rewritten && !state.flow) {
+    const goal = goalCorrection(raw, state);
+    if (goal) {
+      const last = lastSent(state)?.text;
+      if (last) c.repeatLead = { last, line: alreadyLine(raw, state) };
+      const ran = await runCommand(c, `how is my ${goal.name} goal doing`);
+      c.repeatLead = undefined;
+      if (ran) return;
+    }
+  }
+  // (Gemini replies, 19 Nov 2026: "and chase?" straight after a balances reply is that bank's balances, to the penny, by code. The model's
+  // open answer gave rounded figures from its facts, or a total it added up, which the guard refused.)
+  if (!c.rewritten && !state.flow) {
+    const bal = balanceFollowUp(raw, state, c.now);
+    if (bal) {
+      if (privateModeOn(state) || bal.length === 1) return sayLocked(c, 'balance', 'reply', bal.join('\n\n'));
+      for (const bubble of bal) await sayLocked(c, 'balance', 'reply', bubble);
+      return;
+    }
+  }
   if ((followUpShape(raw) && normaliseText(raw).split(' ').length >= 2) || correctionShape(raw)) c.noRepeat = true;
   const plainAsk = !c.images && plainForCode(raw);
   if (plainAsk && (await askedAnswerTurn(c, raw, rr, snap, { waiting: !!waiting || !!open }))) return;
   if (!c.images && (await questionTurn(c, raw, rr, snap, !!waiting || !!open))) return;
   // (After the model: whatever it gave was not usable, so the code's own judgement of "is that bad?" may answer too.)
   // (Review fix 1, self-attack: the model was asked when questionTurn stored its read, even an empty one, c.classified null.)
-  if (!c.images && !plainAsk && (await askedAnswerTurn(c, raw, rr, snap, { modelTried: c.classified !== undefined || c.openTried === raw, waiting: !!waiting || !!open }))) return;
+  // (Gemini replies, 19 Nov 2026: a plain ask the model was asked about too, and whose answer the guard refused twice, gets the code
+  // answers that wait for the model ("when do I get paid?" got "Here's how I got £230 for your week" on gemini-3.1-flash-lite.)
+  // (Only when the open answer itself was tried: a question read that failed leaves the plain ask to the rules and the open answer, as before.)
+  const modelTried = c.classified !== undefined || c.openTried === raw;
+  if (!c.images && (!plainAsk || c.openTried === raw) && (await askedAnswerTurn(c, raw, rr, snap, { modelTried, waiting: !!waiting || !!open }))) return;
 
   // 4-balance. BALANCE_ENABLED=1 only: "what's my balance", "how much is in my account", a bare "balance" get each linked account's
   //     balance as the bank last gave it (bank/balances.ts), from stored figures, no model. A sentence with a figure ("my balance is
@@ -2546,6 +2590,7 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
   // OPEN_CHAT_ENABLED: a status question that asked something the fixed line cannot answer ("food last month", "when do I get paid").
   // (Owner phone test, 17 Nov 2026: a plain ask for the goals list, "what am I saving for", is the fixed list, not a model's summary.)
   if (!c.rewritten && OPEN_STATUS.has(rr.intent.type) && needsOpenAnswer(raw) && !(rr.intent.type === 'goals_list' && goalsListAsk(normaliseText(raw)))
+    && !(rr.intent.type === 'week_status' && WEEK_SPENT_ONLY.test(normaliseText(raw).replace(/[?!.]+$/, '').trim()))
     && await openAnswer(c, raw, snap)) return;
   // Second review (17 Nov 2026): a question is never a command. A spend or money into a goal is never saved from a text that negates
   // it ("dont put £20 into holiday", "i never spent 20 on lunch"), asks what would happen ("what if i put £20 into holiday"); someone
@@ -2648,6 +2693,12 @@ async function askBeforeSaving(c: Ctx, raw: string, intent: Extract<Intent, { ty
 const QUESTIONISH = /\?|^(?:what|whats|what's|when|where|which|who|why|how|can|could|should|would|is|are|am|do|does|did|will|tell|show|give|any)\b/i;
 const SHOP_NOT_GOAL = /\b(?:present|gift|ideas?|show me|find|looking for|recommend|suggest|options|max|around|perfume|shoes|trainers|watch(?:es)?|headphones|phone|laptop|dress|jacket|bag)\b/i;
 const SPENT_WORD = /\b(?:spent|paid|bought|cost|costs|was|were|on (?:lunch|dinner|breakfast|coffee))\b/i;
+/**
+ * Gemini replies (19 Nov 2026): "how much have I spent this week", nothing else named, is the week's own fixed line (spent against the
+ * week's amount, since they joined when they joined this week). The open answer gave a different figure (the calendar week's payments,
+ * from before they joined), so the same question got two different totals depending on the wording.
+ */
+const WEEK_SPENT_ONLY = /^(?:so |and |ok |okay )?(?:how much|what) (?:have i|did i|i've|ive|i have) (?:spent|spend)(?: so far)? this week(?: so far)?(?: then)?$/;
 const OPEN_STATUS = new Set(['spend_today', 'week_status', 'upcoming_bills', 'explain', 'help', 'smalltalk', 'goals_list']);
 
 /** Intents that change something or answer something open: a text the rules read as one of these is never read by questionTurn. */
@@ -2688,7 +2739,13 @@ async function questionTurn(c: Ctx, raw: string, rr: Rules, snap: Snapshot, wait
     if (sentence && /^(?:how is my .+ goal doing|is my .+ goal on track)$/.test(sentence) && /\bgoals\b/.test(normaliseText(raw)) && goalsNamedIn(raw, state.goals).length === 0) sentence = 'show my goals';
     // (An 'offer' command, a change, is never run from here: dispatch offers it in "Did you mean…?" exactly as before.)
     if (sentence && commandRun(sentence) === 'offer') return false;
-    if (sentence && read.confidence >= COMMAND_MAYBE && (await runCommand(c, sentence))) return true;
+    if (sentence && read.confidence >= COMMAND_MAYBE) {
+      const last = correctionShape(raw) ? lastSent(state)?.text : undefined;
+      if (last) c.repeatLead = { last, line: alreadyLine(raw, state) };
+      const ran = await runCommand(c, sentence);
+      c.repeatLead = undefined;
+      if (ran) return true;
+    }
     // (A sentence the catalogue refused, or that no fixed handler took: the open answer, when there is one.)
     return openTurn(c, raw, snap);
   }
@@ -3319,8 +3376,56 @@ function lastAskOf(state: UserState, flow: FlowState): string | null {
   return null;
 }
 
+/**
+ * Gemini replies (19 Nov 2026): a correction that names one of their goals and nothing else ("no i meant the italy holiday goal",
+ * "i meant the holiday one"). The goal, or null.
+ */
+function goalCorrection(raw: string, state: UserState): Goal | null {
+  if (!correctsLast(raw)) return null;
+  const goals = goalsNamedIn(raw, state.goals);
+  if (goals.length !== 1) return null;
+  const name = normaliseText(goals[0].name);
+  const rest = normaliseText(raw).replace(/[?!.,]+/g, ' ').replace(name, ' ')
+    .replace(/\b(?:no|nah|nope|sorry|i|meant|mean|what|was|asking|about|actually|the|my|goal|one|savings?|pot|please|for)\b/g, ' ').trim();
+  return rest === '' ? goals[0] : null;
+}
+
+/** Gemini replies (19 Nov 2026): "and chase?" / "what about plaid" right after Stash said balances: that bank's or account's, or null. */
+const BALANCE_FOLLOW = /^(?:and|what about|how about|and what about)\s+(?:my |the |in )?([a-z][a-z&'-]*(?: [a-z][a-z&'-]*)?)$/;
+function balanceFollowUp(raw: string, state: UserState, now: Date): string[] | null {
+  const m = BALANCE_FOLLOW.exec(normaliseText(raw).replace(/[?!.]+$/, '').trim());
+  if (!m) return null;
+  // (Stash's last message, or the one before a "Still open:" line that followed it. A long list's last bubble carries the "as of".)
+  const said = state.outbox.filter((x) => x.kind !== 'system');
+  const last = (/^Still open:/.test(said.at(-1)?.text ?? '') ? said.at(-2) : said.at(-1))?.text ?? '';
+  if (!/\bas of \d/.test(last) || !/£\d[\d,]*\.\d\d/.test(last)) return null;
+  return accountsReply(state, `my ${m[1]}`, { now });
+}
+
+/** Gemini replies (19 Nov 2026): what a correction asked for, when Stash's answer to it was already that ("That was already for this month."). */
+function alreadyLine(raw: string, state: UserState): string {
+  const t = normaliseText(raw);
+  const period = /\b(today|yesterday|this week|last week|this month|last month)\b/.exec(t)?.[1];
+  if (period) return `That was already for ${period}.`;
+  const goals = goalsNamedIn(raw, state.goals);
+  if (goals.length === 1) return `That was already your ${goals[0].name} goal.`;
+  return 'That was already the one you asked about.';
+}
+
 /** An option said in words only, "one", "first", "the first one", "option two": a pick, never a yes (see its use in route). */
 const PICK_WORD_ONLY = /^(?:the |option |number |choice )?(?:one|two|first|second|1st|2nd)(?: one| option)?(?: please| pls| plz| thanks| ta| then)?$/;
+/**
+ * Gemini replies (19 Nov 2026): the text is only the name or names a split read-back already holds ("sam", "with sam", "me and sam",
+ * "sam and jay"), each a whole first name or whole name of someone in the draft. Anything more (a figure, another name, a verb) is not.
+ */
+export function splitNamesOnly(raw: string, draft: SplitDraft): boolean {
+  const names = new Set(draft.people.flatMap((p) => { const n = normaliseText(p.name).trim(); return n ? [n, n.split(' ')[0]] : []; }));
+  if (names.size === 0) return false;
+  const t = normaliseText(raw).replace(/[.!]+$/, '').replace(/^(?:(?:just|only|with|me and|me &|and|its|it's|it is)\s+)+/, '').trim();
+  const parts = t.split(/\s*(?:,|&|\band\b)\s*/).map((x) => x.trim()).filter(Boolean);
+  return parts.length > 0 && parts.every((x) => names.has(x));
+}
+
 /** Merge M6 (MR3a finding 2): the open item's question without a take-back or yes-or-no line said over it: a re-ask never stacks. */
 const RE_ASK_HEADS = [askCopy.TAKEN_BACK, askCopy.TAKEN_BACK_QUESTION, askCopy.YES_OR_NO, interruptCopy.NOT_CAUGHT];
 function bareAsk(text: string | null): string | null {
@@ -3522,7 +3627,7 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot, o: { redo?: boole
   // weeks") is said again correctly. A second rejection falls back to the router's own reply.
   let reason: string | null = null;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const ask = reason === null ? text : `${text}\n\n(Your last answer was refused by the checker: ${reason}. Answer again using only moneyFacts figures and days exactly as written.)`;
+    const ask = reason === null ? text : retryAsk(text, reason, ctx.replyDetail);
     const reply = await deps.llm.reply(ask, ctx);
     if (reply === null) return false;
     const verdict = guardReply(reply, ctx);
