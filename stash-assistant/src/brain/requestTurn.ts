@@ -1,0 +1,186 @@
+// Pay requests and the pay profile in the chat (owner request, 19 Nov 2026). REQUESTS_ENABLED=1 with SPLIT_ENABLED=1 only: with either
+// unset `requestTurn` returns false before reading anything and the router behaves exactly as before.
+//
+//   "can you create me a request for £20"     -> "Here's your £20 request: <link>  Send it to whoever is paying…"
+//   "request £20 from Jay for tickets"        -> the same, "for tickets", "Send it to Jay"
+//   "pull up my payment profile" / "my QR"    -> "Here's your pay QR code: <link>  Show it to whoever's paying you…"
+//   "show my bank details"                    -> the same (the page shows them, ready to copy, with the QR code)
+//   "my requests"                             -> the open ones, with their links
+//   "cancel my request"                       -> the newest open one ends; its link shows the dead page
+// No pay-back details confirmed yet: the request (or QR) is kept waiting and the details question is asked in the same message
+// (payeeTurn.ts openPayeeAsk); once the details are saved, payeeTurn.ts sends the links that waited (takeWaiting).
+//
+// Rules only: nothing here goes to a model. The amount is read by money.ts (one amount, read whole, in the account's own currency; else
+// one line and nothing made). The links carry 128-bit tokens; the pages behind them show only the first name, the amount, what for and
+// the CONFIRMED details (request/page.ts). Rule C: Stash never moves or holds money.
+import type { CurrencyCode, Deps, OutboundKind, Pence, UserState } from '../types';
+import { requestsOn } from '../features';
+import { hasUnclearMoney, foreignMoney, moneyMentions } from '../money';
+import { normaliseText } from './rules';
+import { currencyOf, openPayeeAsk, payeeCountry, payeeUsable } from './payeeTurn';
+import {
+  createRequest, ensureProfile, openRequests, profileQrLinkFor, requestLinkFor, requestLive,
+} from '../request/token';
+import { pageAmount } from '../split/page';
+import * as copy from '../copy/request';
+
+export type RequestAsk =
+  | { kind: 'create'; amountMinor?: Pence; problem?: 'unclear' | 'foreign' | 'two'; label?: string; fromName?: string }
+  | { kind: 'profile' }
+  | { kind: 'list' }
+  | { kind: 'cancel' };
+
+/** Words before the ask that change nothing ("hey stash can you…", "I'd like to…"). */
+const LEAD = /^(?:(?:hey|hi|hiya|hello|yo|ok|okay|so|right|stash|please|pls|just|quickly|quick)\s+|(?:can|could|would|will) (?:you|u)\s+|(?:i want|i'?d like|id like|i need|i wanna|want|need|help me|let me|i'?m going|im going)(?: to)?\s+|(?:let'?s|lets)\s+)+/;
+/** Words after the ask that change nothing. */
+const TAIL = /(?:\s+(?:please|pls|plz|thanks|thank you|ta|for me|now|real quick|quickly|asap))+$/;
+
+/** Words that are never the payer's name after "from" ("from my account", "from work"). */
+const NOT_A_NAME = new Set(['me', 'my', 'you', 'your', 'him', 'her', 'them', 'us', 'it', 'the', 'a', 'an', 'someone', 'somebody', 'anyone',
+  'anybody', 'people', 'everyone', 'friends', 'friend', 'work', 'home', 'today', 'tomorrow', 'tonight', 'now', 'last', 'this', 'that']);
+
+const PROFILE = new RegExp(
+  '^(?:(?:pull|bring|call|bring me|pull me) up|show(?: me)?|send(?: me)?|give(?: me)?|share|get(?: me)?|open|display|generate|make(?: me)?|create(?: me)?|where(?: is|\'?s))?\\s*' +
+  '(?:my|me my|a|me a)\\s+' +
+  '(?:pay(?:ment)?(?: profile| qr(?: code)?| card| page| code)|qr(?: code)?|(?:bank|banking|account|payment|pay)(?: account)? details|bank info)' +
+  '(?:\\s+(?:qr(?: code)?|page|profile|card))?$',
+);
+const PROFILE_BARE = /^(?:pay(?:ment)? (?:profile|qr(?: code)?)|qr code|my qr)$/;
+const LIST = /^(?:(?:show|list|see|view|check)(?: me)?\s+)?(?:my|all my|the|all the)\s+(?:open\s+|payment\s+|pay\s+|money\s+)?requests$|^(?:what|which) requests (?:do i have|are) (?:open|out)$/;
+const CANCEL = /^(?:cancel|delete|remove|close|stop|scrap|bin)\s+(?:my|the|that)\s+(?:last\s+|latest\s+|newest\s+|new\s+)?(?:payment\s+|pay\s+|money\s+)?request$/;
+/** "request £20 …" (the verb): needs an amount, else it is not read here ("request a callback"). */
+const VERB = /^request\s+(?!for\b)(.+)$/;
+/** "create me a request for £20", "make a payment link for 20", "send a request to Jay for £20" (the noun): asks for the amount if none. */
+const NOUN = /^(create|make|send|set up|setup|generate|give|get|do|draft|build|start|raise|open)(?:\s+(?:me|us))?\s+(?:a|an|the|another|one)?\s*(?:new\s+)?((?:payment|pay|money)\s+(?:request|link)|request(?:\s+link)?)(?:\s+(.*))?$/;
+
+/** Reads a message as a request ask, by rules alone, or null. Pure. */
+export function parseRequestAsk(raw: string, currency: CurrencyCode): RequestAsk | null {
+  let t = normaliseText(raw).replace(/[?!.]+$/, '').trim();
+  for (let i = 0; i < 3; i++) t = t.replace(LEAD, '').replace(TAIL, '').trim();
+  if (!t) return null;
+  if (PROFILE.test(t) || PROFILE_BARE.test(t)) return { kind: 'profile' };
+  if (LIST.test(t)) return { kind: 'list' };
+  if (CANCEL.test(t)) return { kind: 'cancel' };
+  const verb = t.match(VERB);
+  const noun = verb ? null : t.match(NOUN);
+  if (!verb && !noun) return null;
+  let rest = (verb ? verb[1] : noun?.[3] ?? '').trim();
+  // The original text of the rest, for the money reader (it reads signs and words like "quid" itself; normaliseText keeps them).
+  const scanned = moneyMentions(rest);
+  if (verb && scanned.length === 0) return null;
+  if (hasUnclearMoney(rest)) return { kind: 'create', problem: 'unclear' };
+  if (scanned.length > 1) return { kind: 'create', problem: 'two' };
+  if (foreignMoney(rest, currency)) return { kind: 'create', problem: 'foreign' };
+  let amountMinor: Pence | undefined;
+  if (scanned.length === 1) {
+    const m = scanned[0];
+    amountMinor = m.pence;
+    rest = `${rest.slice(0, m.index).replace(/\b(?:for|of)\s*$/, '')} ${rest.slice(m.end)}`.replace(/\s+/g, ' ').trim();
+  }
+  // Who it is from: "from Jay", "off Jay"; with "send a request to Jay", "to Jay".
+  let fromName: string | undefined;
+  const sendTo = noun && noun[1] === 'send' ? rest.match(/^to\s+([\p{L}][\p{L}'’-]{0,23})\b/u) : null;
+  const from = sendTo ?? rest.match(/\b(?:from|off)\s+([\p{L}][\p{L}'’-]{0,23})\b/u);
+  if (from && !NOT_A_NAME.has(from[1])) {
+    fromName = from[1];
+    rest = rest.replace(from[0], ' ').replace(/\s+/g, ' ').trim();
+  }
+  // What it is for: "for tickets". Never a pronoun or an amount.
+  let label: string | undefined;
+  const lab = rest.match(/\bfor\s+(.+)$/);
+  if (lab) {
+    const words = lab[1].replace(/\b(?:and|then)\s+(?:send|share|text|give)\b.*$/, '').trim();
+    if (words && !/^(?:me|you|him|her|them|us|it|that|this)$/.test(words) && !/\d/.test(words) && words.length <= 40) label = words;
+  }
+  return { kind: 'create', ...(amountMinor ? { amountMinor } : {}), ...(label ? { label } : {}), ...(fromName ? { fromName } : {}) };
+}
+
+/** The most one request may be, in minor units, by currency (a typo like "request £20000" gets one line, nothing made). */
+export function requestMax(currency: CurrencyCode): Pence {
+  return (currency === 'NGN' ? 10_000_000 : 10_000) * 100;
+}
+
+export interface RequestTurnCtx {
+  deps: Deps;
+  now: Date;
+  /** Signing up (brain/linking.ts isLinking): nothing is made then. */
+  linking: boolean;
+  /** Says a line whose link leads to the person's bank details (router.ts sayLocked 'payee_details': private mode keeps it behind Face ID). */
+  sayDetails: (kind: OutboundKind, text: string) => Promise<void>;
+  say: (kind: OutboundKind, text: string) => Promise<void>;
+}
+
+const base = (deps: Deps) => deps.baseUrl ?? '';
+
+/** Returns true when the message was a request or pay-profile ask and has been answered. See the top of the file. */
+export async function requestTurn(state: UserState, raw: string, c: RequestTurnCtx): Promise<boolean> {
+  if (!requestsOn() || !raw || state.profile.paused || c.linking) return false;
+  const currency = currencyOf(state);
+  const ask = parseRequestAsk(raw, currency);
+  if (!ask) return false;
+  if (!payeeCountry(state)) { await c.say('reply', copy.REQUEST_NOT_HERE); return true; }
+
+  if (ask.kind === 'list') {
+    const items = openRequests(state, c.now).map((r) => ({
+      amountMinor: r.amountMinor, currency: r.currency, ...(r.label ? { label: r.label } : {}), ...(r.fromName ? { fromName: r.fromName } : {}),
+      claimed: r.status === 'claimed', link: requestLinkFor(base(c.deps), r.token),
+    }));
+    await (items.length ? c.sayDetails('reply', copy.requestList(items.slice(0, 10))) : c.say('reply', copy.requestList([])));
+    return true;
+  }
+  if (ask.kind === 'cancel') {
+    const latest = openRequests(state, c.now)[0];
+    if (!latest) { await c.say('reply', copy.NO_REQUEST_TO_CANCEL); return true; }
+    latest.status = 'cancelled';
+    latest.closedAt = c.now.toISOString();
+    delete latest.waitsForDetails;
+    await c.say('reply', copy.requestCancelled(latest.amountMinor, latest.currency, latest.label));
+    return true;
+  }
+  if (ask.kind === 'profile') {
+    const profile = ensureProfile(state, c.now);
+    if (!payeeUsable(state)) {
+      profile.waitsForDetails = true;
+      await c.say('question', copy.profileNeedsDetails(openPayeeAsk(state, c.now)));
+      return true;
+    }
+    delete profile.waitsForDetails;
+    await c.sayDetails('reply', copy.profileMade(profileQrLinkFor(base(c.deps), profile.token)));
+    return true;
+  }
+  // create
+  if (ask.problem === 'foreign') { await c.say('reply', copy.REQUEST_FOREIGN); return true; }
+  if (ask.problem || !ask.amountMinor) { await c.say('question', copy.REQUEST_NO_AMOUNT); return true; }
+  if (ask.amountMinor > requestMax(currency)) { await c.say('reply', copy.REQUEST_TOO_BIG(pageAmount(requestMax(currency), currency))); return true; }
+  const request = createRequest(state, {
+    amountMinor: ask.amountMinor, currency, now: c.now,
+    ...(ask.label ? { label: ask.label } : {}), ...(ask.fromName ? { fromName: ask.fromName } : {}),
+  });
+  if (!payeeUsable(state)) {
+    request.waitsForDetails = true;
+    await c.say('question', copy.requestNeedsDetails(request.amountMinor, request.currency, openPayeeAsk(state, c.now)));
+    return true;
+  }
+  await c.sayDetails('reply', copy.requestMade(request, requestLinkFor(base(c.deps), request.token)));
+  return true;
+}
+
+/**
+ * Pay-back details were just saved (payeeTurn.ts save): the requests and the QR code that waited for them, as one line to add to the
+ * "Saved." reply, or ''. Each is handed out once (the mark is removed). Only live requests; nothing with the flag off.
+ */
+export function takeWaiting(state: UserState, deps: Pick<Deps, 'baseUrl'>, now: Date): string {
+  if (!requestsOn() || !payeeUsable(state)) return '';
+  const items = (state.requests ?? []).filter((r) => r.waitsForDetails && requestLive(r, now)).map((r) => {
+    delete r.waitsForDetails;
+    return { kind: 'request' as const, amountMinor: r.amountMinor, currency: r.currency, ...(r.label ? { label: r.label } : {}), link: requestLinkFor(deps.baseUrl ?? '', r.token) };
+  });
+  for (const r of state.requests ?? []) delete r.waitsForDetails;
+  let qr: string | undefined;
+  if (state.payProfile?.waitsForDetails && !state.payProfile.endedAt) {
+    delete state.payProfile.waitsForDetails;
+    qr = profileQrLinkFor(deps.baseUrl ?? '', state.payProfile.token);
+  }
+  if (!items.length && !qr) return '';
+  return copy.readyNow(items, qr);
+}

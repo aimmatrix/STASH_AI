@@ -24,6 +24,7 @@
 import { randomUUID } from 'node:crypto';
 import type { BankProviderId, BankSync, Deps, IsoDay, IsoTime, OutboundMessage, PendingRevoke, SplitBill, UserState } from '../types';
 import { removeUser } from './identity';
+import { endRequestPages } from '../request/token';
 import { banksOf, multiBankOn, revokeRecord } from '../bank/banks';
 import { maskUserId } from '../log';
 import { track } from '../analytics';
@@ -157,6 +158,8 @@ export async function handleOptOut(deps: Deps, state: UserState, raw: string): P
   if (STOP_RE.test(t)) {
     const hadSplitLinks = (state.splits ?? []).some((s) => splitLinkLive(s, now)); // hardening C10 (UX-8): said in the confirmation
     endSplitPages(state);
+    // Pay requests and the pay profile (19 Nov 2026): every request page and the QR page end for good too (written only if ever made).
+    if (state.requests?.length || state.payProfile) endRequestPages(state, now);
     if (state.profile.stopped) { clearOwed(state, now); return done(); } // already stopped: no second confirmation
     state.profile.stopped = true;
     state.profile.stoppedAt = now.toISOString();
