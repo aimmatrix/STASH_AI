@@ -82,6 +82,12 @@ export function questionShape(raw: string): boolean {
 export type PeriodKey = 'today' | 'yesterday' | 'this_week' | 'last_week' | 'this_month' | 'last_month' | 'same_days_last_month' | 'before_pay'
   | 'last_7_days' | 'last_30_days' | 'typical';
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+/** A month by name or short name, as typed ("march", "mar", "sept"). */
+const MONTH_RE = 'january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec';
+function monthNumOf(w: string): number {
+  const i = MONTHS.findIndex((m) => m === w || m.startsWith(w));
+  return i >= 0 ? i + 1 : 0;
+}
 
 /**
  * A typical amount, not a period (review fix 1, finding 9): "what do I spend on food a month", "my monthly spend", "per week", "usually",
@@ -100,8 +106,11 @@ export type Period = { key: PeriodKey } | { month: number; year?: number } | { l
   | { monthsAgo: number } | { year: 'this' | 'last' } | { weekend: 'last' | 'this' } | { before: 'week' | 'month' | 'day' | 'any' }
   // Review fix 4 (L2, L3): a UK tax year (6 April on), since a day of the year, a quarter, a calendar year by number, one day of the year
   // by name, the week before such a day, and a period still to come (no spending can be seen in it).
-  | { taxYear: 'this' | 'last' } | { since: DayName } | { quarter: number; year?: number } | { calYear: number } | { day: DayName }
-  | { weekBefore: DayName } | { future: 'week_after_next' };
+  | { taxYear: 'this' | 'last' } | { since: DayName } | { quarter: number; year?: number } | { calYear: number }
+  | { weekBefore: DayName } | { future: 'week_after_next' }
+  // Open items (19 Nov, MR2b N14 f, g, F8): a named day said as last / this / next year's or with its year ("last christmas", "christmas
+  // 2025", "next christmas"), and a date by day and month ("5 march 2026", "1st jan", "jan 1"). `dayYear` / `y`: the year typed.
+  | { day: DayName; dayYear?: number; which?: 'last' | 'this' | 'next' } | { date: { m: number; d: number; y?: number } };
 
 /** Review fix 4 (L2): days of the year a period can be named by, with their month and day. */
 export const DAY_NAMES = {
@@ -113,7 +122,7 @@ export type DayName = keyof typeof DAY_NAMES;
 /** The words for each day of the year (the regex part), longest first. */
 export const DAY_WORDS: [string, DayName][] = [
   ['christmas eve', 'christmas_eve'], ['xmas eve', 'christmas_eve'], ['christmas day', 'christmas'], ['xmas day', 'christmas'], ['christmas', 'christmas'], ['xmas', 'christmas'],
-  ['boxing day', 'boxing_day'], ["new year'?s eve", 'new_years_eve'], ["new year'?s day", 'new_years_day'], ['halloween', 'halloween'],
+  ['boxing day', 'boxing_day'], ["new year'?s eve", 'new_years_eve'], ['nye', 'new_years_eve'], ["new year'?s day", 'new_years_day'], ['nyd', 'new_years_day'], ['halloween', 'halloween'],
   ["valentine'?s(?: day)?", 'valentines'], ['bonfire night', 'bonfire_night'], ['guy fawkes(?: night)?', 'bonfire_night'],
 ];
 export const DAY_RE = DAY_WORDS.map(([w]) => w).join('|');
@@ -146,7 +155,20 @@ export function periodOf(raw: string): Period | null {
   { const q = / (?:q|quarter )([1-4])(?: (20\d{2}))? /.exec(t) ?? / (?:the )?(first|second|third|fourth) quarter(?: of (20\d{2}))? /.exec(t);
     if (q) { const n = /^\d$/.test(q[1]) ? Number(q[1]) : ({ first: 1, second: 2, third: 3, fourth: 4 } as Record<string, number>)[q[1]] ?? 0;
       if (n >= 1) return q[2] ? { quarter: n, year: Number(q[2]) } : { quarter: n }; } }
-  { const b = new RegExp(` (?:on|over|at|for|during|in) (${DAY_RE}) `).exec(t) ?? new RegExp(`^ (${DAY_RE}) $`).exec(t); if (b) { const k = dayNameOf(b[1]); if (k) return { day: k }; } }
+  // (Open items, 19 Nov: "last christmas", "this christmas", "next christmas", "christmas 2025", "on boxing day last year": read before the
+  // plain named day.)
+  { const b = new RegExp(` (?:(?:on|over|at|for|during|in|by|until|till|before) )?(?:(last|this|next) )(${DAY_RE})(?: (20\\d{2}))? `).exec(t)
+      ?? new RegExp(` (?:(?:on|over|at|for|during|in|by|until|till|before) )?()(${DAY_RE}) (20\\d{2}) `).exec(t);
+    if (b) { const k = dayNameOf(b[2]); if (k) return { day: k, ...(b[1] ? { which: b[1] as 'last' | 'this' | 'next' } : {}), ...(b[3] ? { dayYear: Number(b[3]) } : {}) }; } }
+  { const b = new RegExp(` (?:on|over|at|for|during|in) (${DAY_RE}) `).exec(t) ?? new RegExp(`^ (?:what about |how about |and )?(${DAY_RE}) $`).exec(t); if (b) { const k = dayNameOf(b[1]); if (k) return { day: k }; } }
+  // (Open items, 19 Nov: a date by day and month, "on 5 march 2026", "the 1st of jan", "jan 1st", "by 1st jan".)
+  { const mon = `(${MONTH_RE})`;
+    const a = new RegExp(` (?:the )?(\\d{1,2})(?:st|nd|rd|th)?(?: of)? ${mon}(?: (20\\d{2}))? `).exec(t);
+    const b = a ? null : new RegExp(` ${mon} (?:the )?(\\d{1,2})(?:st|nd|rd|th)?(?:,)?(?: (20\\d{2}))? `).exec(t);
+    const d = a ? Number(a[1]) : b ? Number(b[2]) : 0;
+    const m = a ? monthNumOf(a[2]) : b ? monthNumOf(b[1]) : 0;
+    const y = a ? a[3] : b ? b[3] : undefined;
+    if (d >= 1 && d <= 31 && m >= 1) return { date: { m, d, ...(y ? { y: Number(y) } : {}) } }; }
   // (Review fix 4, L4: "and before that?", "and the one before?": one step back from the last period asked, whatever its unit.)
   if (/^ (?:and |what about |how about )?(?:before that|the one before(?: that)?|the (?:one|time) before) $/.test(t)) return { before: 'any' };
   // (Review fix 4, H4: "the day before yesterday", "the week / month before last" are fixed days, read BEFORE "the day before" (relative to

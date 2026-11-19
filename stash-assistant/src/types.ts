@@ -751,7 +751,8 @@ export type FlowState = (
   | { type: 'undo_confirm'; recAt: IsoTime; at: IsoTime; /** Polish run: the flow that was open when "undo" asked; open again once the undo question is answered. */ held?: FlowState;
       /** Polish run (live rig): the words naming the change asked about; several changes can share one time on a clock that stands still. */ recSay?: string;
       /** Fix round 1: the id of the record asked about (UndoRecord.id): a yes removes exactly that one. */ recId?: string }
-  | { type: 'free_text_answer'; questionId: string; attempts: number; at?: IsoTime; /** Hardening round 3: "How much a week should I plan on?" was asked. */ amount?: true }
+  | { type: 'free_text_answer'; questionId: string; attempts: number; at?: IsoTime; /** Hardening round 3: "How much a week should I plan on?" was asked. */ amount?: true;
+    /** Open items (19 Nov): "How much did Jay pay?" was asked (a split_paid question), not the simpler second try. */ howMuch?: true }
   /** "Is that the £12 Pret from the bank?" asked after a cash log that looks like a payment already synced (yes: keep one, no: keep both). */
   | { type: 'same_payment'; cashId: string; bankId: string; at: IsoTime; day: IsoDay }
   /** "Your bills come to more than I can see coming in. Is there money I'm missing? 1 Yes 2 No" asked once at sign-up when bills and goals come to more than the money Stash can see (PLAN.md section 2, "The week"). */

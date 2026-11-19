@@ -44,6 +44,7 @@ import type { Say } from './linking';
 import { knownPayHost, payLinkAllowed, payLinkRail, payLinkRailsFor, payLinkToSave, railDisplayName, sortCodeProblem, validateBankFields } from '../split/rails';
 import * as copy from '../copy/payee';
 import { YES_OR_NO } from '../copy/ask';
+import { SEPARATE_SPEND } from '../copy/turn';
 import { settleAsk, recordAsk, shouldAsk } from './knowledge';
 import { normaliseText } from './rules';
 import { readReply, type RestRead } from './replyRead';
@@ -688,7 +689,14 @@ async function flowTurn(state: UserState, flow: PayeeFlow, raw: string, t: strin
   // (Review MR5a A2: "use it", "use that", "save it", "put it on" are a yes HERE, where the offer is to use or save the account.)
   const rd = readReply(raw, OFFER_VERBS);
   const notClear = rd.lead !== null && (rd.kind === 'doubt' || (rd.kind === 'rest' && !(c.clear?.(rd) ?? false)));
-  const unclearYes = rd.lead === 'confirm' && notClear;
+  // (Open items, 19 Nov, M7 left: at the "use my bank account?" offer a yes with a spend joined on, "yes, and £48 dinner", is asked again
+  // once like any unclear yes, with the line to send the spend on its own: never the offer let go with the yes unsaid. Emoji with only
+  // yes / no / but round them, "👍 but no", "✅ ❌", is asked again once too.)
+  const joinedSpend = flow.awaiting === 'use_bank' && rd.lead === 'confirm' && rd.kind === 'rest' && !notClear;
+  const emojiMix = flow.awaiting === 'use_bank' && /\p{Extended_Pictographic}/u.test(raw)
+    && raw.replace(/[\p{Extended_Pictographic}\u{FE0F}\u{FE0E}\u{1F3FB}-\u{1F3FF}\u200D]/gu, ' ').toLowerCase().split(/[\s,.!]+/).filter(Boolean).every((w) => /^(?:but|and|or|no|yes|not|nah|yeah|ok)$/.test(w))
+    && !(rd.lead !== null && rd.kind === 'plain');
+  const unclearYes = rd.lead === 'confirm' && (notClear || joinedSpend);
   const unclearNo = rd.lead === 'decline' && notClear && !NO.test(t);
   const queried = (YES.test(t) || unclearYes || unclearNo) && (/\?/.test(raw) || unclearYes || unclearNo) && !OFFER_CANCEL.test(t);
   // (Merge M7, T3: the one reader decides the yes: its own words were put into replyRead.ts. "use it 🤔", "that's it.." save nothing.
@@ -722,11 +730,11 @@ async function flowTurn(state: UserState, flow: PayeeFlow, raw: string, t: strin
       // Merge M3 (MR1a finding 9): "yes?" is a question: the offer asked again once with the yes-or-no line (a second one lets it go);
       // a cancel said any way ("cancel", "ok cancel", "yes cancel", "nah leave it") lets it go in its usual line.
       const offer = state.bank?.payeeOffer;
-      if (queried && offer) {
+      if ((queried || emojiMix) && offer) {
         if ((flow.attempts ?? 0) >= 1) return close(state, c, copy.LEFT_FOR_NOW, 'declined');
         flow.attempts = (flow.attempts ?? 0) + 1;
         flow.at = nowIso;
-        await c.say('question', `${YES_OR_NO}\n\n${copy.offerOwn(offer.label, offer.last4)}`);
+        await c.say('question', `${YES_OR_NO}${joinedSpend ? ` ${SEPARATE_SPEND}` : ''}\n\n${copy.offerOwn(offer.label, offer.last4)}`);
         return true;
       }
       if (OFFER_CANCEL.test(t)) return close(state, c, copy.LEFT_FOR_NOW, 'declined');

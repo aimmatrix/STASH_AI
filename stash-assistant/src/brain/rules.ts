@@ -174,7 +174,8 @@ const LABEL_PREP = new Set(['on', 'at', 'for', 'in']);
  */
 // (Fix round 3, N6: fillers, interjections, qualifiers, negatives and misspelt spending words too: "bruh £35 on a haircut", "oh well £20
 // on wine", "almost £50 on groceries", "no regrets £30 on shoes", "wasted £30 on a gym class", "spnt £15 on lunch".)
-const NEVER_LABEL = /^(?:ugh|urgh|omg|oops|whoops|wow|argh|damn|ffs|oof|welp|yikes|honestly|ngl|tbh|splurged?|splurging|charged|charge|caught|came|topped|worth|bruh|bro|oh|well|meh|idk|anyway|lol|smh|not|no|almost|nearly|barely|under|over|like|literally|basically|probably|maybe|actually|regrets?|wasted|wasting|spnt|spet|spen|spnd|payed|didn'?t|didnt|did|think|thought|know|knew|believe|never|can'?t|cant|couldn'?t|couldnt|shouldn'?t|shouldnt|would'?ve|wouldve|would|i'?d|id|we'?d|month|week|year|weekend|end|noticed|realised|realized|innit|bout|spnet|sepnt|speant|spendt|spet|too|aswell|by|lunchtime|teatime|bedtime|midday|noon|wait|also|more|cheeky|yes|yeah|yea|yep|yup|yh|nah|nope|ok|okay)$/;
+const NEVER_LABEL = /^(?:ugh|urgh|omg|oops|whoops|wow|argh|damn|ffs|oof|welp|yikes|honestly|ngl|tbh|splurged?|splurging|charged|charge|caught|came|topped|worth|bruh|bro|oh|well|meh|idk|anyway|lol|smh|not|no|almost|nearly|barely|under|over|like|literally|basically|probably|maybe|actually|regrets?|wasted|wasting|spnt|spet|spen|spnd|payed|didn'?t|didnt|did|think|thought|know|knew|believe|never|can'?t|cant|couldn'?t|couldnt|shouldn'?t|shouldnt|would'?ve|wouldve|would|i'?d|id|we'?d|month|week|year|weekend|end|noticed|realised|realized|innit|bout|spnet|sepnt|speant|spendt|spet|too|aswell|by|lunchtime|teatime|bedtime|midday|noon|wait|also|more|cheeky|yes|yeah|yea|yep|yup|yh|nah|nope|ok|okay|that'?s|thats|it'?s|there'?s|theres|here'?s|heres)$/;
+// (Open items, 19 Nov: "that's £20 on shoes" is shoes, never THAT'S.)
 // (Fix round 5, L5: "wait £3 on coffee too", "actually £20 more on drinks", "wait, also £4 on cake", "cheeky £7 nandos": never WAIT / MORE / ALSO / CHEEKY.)
 // (Merge M2, XR4-6: a reply word is never the label: "£5 on yes coffee" is coffee, "yes and £5 coffee" is coffee.)
 /** Merge M2 (XR4-6): words around an amount that are all reply words ("£40 on no", "£40 on no make", "£5 on ok"): no thing named. */
@@ -1804,6 +1805,8 @@ const amountToken = (tok: string | undefined): Pence | undefined => (tok === und
 
 const AMOUNT_FORMS: { re: RegExp; to: number; from?: number; explicit: boolean }[] = [
   // "make that £15", "change it to £15"
+  // (Open items, 19 Nov: "log it as £15", "put it down as £15", "count it as £15": the last spend's new amount, never "£15 on as".)
+  { re: new RegExp(`^(?:log|put|record|count|enter|save|mark|have)\\s+(?:that|it|this|the last one)(?:\\s+down)?\\s+as\\s+${AMT}$`), to: 1, explicit: true },
   { re: new RegExp(`^(?:make|change|set|update|correct|fix|amend)\\s+(?:that|it|this|the last one)(?:\\s+(?:to|be|into|as))?\\s+${AMT}$`), to: 1, explicit: true },
   // "it was £15 not £12"
   // (fix round 3, item 10: "actually it was £18 not £12", "sorry it was £18 not £12")
@@ -1916,6 +1919,7 @@ const AMOUNT_BARE_RE = new RegExp(`^(?:it'?s\\s+|its\\s+)?${AMT}$`);
 /** "the lunch was £14 not £12", "the coffee was actually £3": a label, then the right amount. */
 const LABEL_AMOUNT_RE = new RegExp(`^the\\s+([a-z][a-z' ]{1,30}?)\\s+(?:was|is|cost|came to)\\s+(?:actually\\s+|really\\s+|only\\s+)?${AMT}(?:\\s+not\\s+${AMT})?$`);
 /** Fix round 5 (M5): "lunch was actually £15": without "the" only with "actually" / "really" in it (a bare "lunch was £15" is a spend). */
+const LABEL_BARE_RE = new RegExp(`^([a-z][a-z' ]{1,30}?)\\s+(?:was|is|cost|came to)\\s+${AMT}$`);
 const LABEL_ACTUALLY_RE = new RegExp(`^([a-z][a-z' ]{1,30}?)\\s+(?:was|is|cost|came to)\\s+(?:actually|really)\\s+${AMT}(?:\\s+not\\s+${AMT})?$`);
 
 /** Fix round 4 (H-5): the correction forms this round adds, on the text with its markers taken off. */
@@ -1932,6 +1936,12 @@ function markedCorrection(core: string, marked: boolean, today: IsoDay): TxnCorr
   if (bare) {
     const to = amountToken(bare[1]);
     return to === undefined ? null : { type: 'amount', to, explicit: true };
+  }
+  // (Open items, 19 Nov, MR2b N11: "actually lunch was £15": said as a fix, the label needs no "the".)
+  const bareNamed = marked ? core.match(LABEL_BARE_RE) : null;
+  if (bareNamed && !/^(?:it|that|this|total|price|cost|amount|bill|rent|i|we|you|he|she|they)$/.test(bareNamed[1].trim())) {
+    const to = amountToken(bareNamed[2]);
+    if (to !== undefined) return { type: 'amount', to, label: bareNamed[1].trim(), explicit: true };
   }
   const named = core.match(LABEL_AMOUNT_RE) ?? core.match(LABEL_ACTUALLY_RE);
   if (named) {
