@@ -106,7 +106,8 @@ describe('gemini client: request shape', () => {
 
   it('classify asks for JSON', async () => {
     const { fn, calls } = fakeFetch(() => okResponse(geminiBody('{"intent":{"type":"week_status"},"confidence":0.9}')));
-    const llm = createGeminiClient({ apiKey: KEY, model: 'm', fetchImpl: fn });
+    // Temperature goes only to the 2.5 and 3.1 families (gemini.ts geminiTemperatureFor).
+    const llm = createGeminiClient({ apiKey: KEY, model: 'gemini-3.1-flash-lite', fetchImpl: fn });
     await llm.classify('how is it going', ctx);
     expect(calls[0].body.generationConfig.responseMimeType).toBe('application/json');
     expect(calls[0].body.generationConfig.temperature).toBe(0.3);
@@ -216,7 +217,7 @@ describe('createLlm and FakeLlm', () => {
   it('builds a client with GEMINI_MODEL or the default model', async () => {
     const a = fakeFetch(() => okResponse(geminiBody('hi')));
     await createLlm({ GEMINI_API_KEY: KEY }, a.fn)?.reply('x', ctx);
-    expect(a.calls[0].url).toContain('/models/gemini-2.5-flash:generateContent');
+    expect(a.calls[0].url).toContain('/models/gemini-3.1-flash-lite:generateContent');
     const b = fakeFetch(() => okResponse(geminiBody('hi')));
     await createLlm({ GEMINI_API_KEY: KEY, GEMINI_MODEL: 'gemini-other' }, b.fn)?.reply('x', ctx);
     expect(b.calls[0].url).toContain('/models/gemini-other:generateContent');

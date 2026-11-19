@@ -212,8 +212,17 @@ export const GROCERY_DEADLINE_MS = 25_000;
  */
 export const SEND_CAP_TO_SEARCH = true;
 
-const MAX_SOURCES_FOR_MODEL = 24;
-const MAX_SOURCE_CHARS = 1_000;
+/**
+ * Search results shown to model pass 1, in round-robin order across the scopes (so 16 is the top 4 of each of the 4). Was 24: pass 1
+ * is paid on EVERY find, and it may return at most 14 candidates, of which at most MAX_PAGES_TO_READ (10, one per shop) are read, so
+ * results 17 to 24 (each scope's 5th and 6th) were rarely more than tokens. A third less pass-1 input per find (19 Nov 2026).
+ */
+export const MAX_SOURCES_FOR_MODEL = 16;
+/**
+ * Each result's excerpt in pass 1. Kept at 1,000 on purpose: the price quote pass 1 copies is what lets pickPagesToVerify skip an
+ * over-budget page BEFORE paying for its read and its pass-2 call; a shorter excerpt would hide prices and buy more reads than it saves.
+ */
+export const MAX_SOURCE_CHARS = 1_000;
 const MAX_PAGE_CHARS = 6_000;
 /** Stock and delivery lines from the whole page that the excerpts left out. */
 const MAX_EXTRA_LINES_CHARS = 1_500;

@@ -1969,6 +1969,37 @@ export interface ModelMeta {
   pausedUntilMs?: Partial<Record<'claude' | 'openai' | 'gemini' | 'xai', number>>;
   /** The UTC day the "80% of the ceiling" operator line went out (once a day). */
   warnedDay?: IsoDay;
+  /** Tokens and estimated cost for `day`, per kind of call (brain/modelQuota.ts recordUsage). Numbers only. */
+  usage?: Partial<Record<LlmCallKind, ModelUsageDay>>;
+}
+
+/** The kinds of model call (brain/llmUsage.ts wrapLlm). */
+export type LlmCallKind = 'classify' | 'reply' | 'categorise' | 'structured' | 'vision';
+
+/**
+ * What one provider answer cost in tokens (Gemini usageMetadata), told by an adapter that reads it. `input` is the whole prompt,
+ * `cached` the part of it read from the cache (already inside `input`), `thought` the thinking tokens (billed as output). The model id
+ * is the configured one; it is shown to the operator only when it reads as a model name (llmUsage.ts modelLabel).
+ */
+export interface LlmUsage {
+  kind: LlmCallKind;
+  model: string;
+  input: number;
+  cached: number;
+  output: number;
+  thought: number;
+}
+
+/** One kind's running totals for a UTC day. The cost is in billionths of a US dollar, only for calls whose model has a price. */
+export interface ModelUsageDay {
+  calls: number;
+  input: number;
+  cached: number;
+  output: number;
+  thought: number;
+  costNanoUsd: number;
+  /** Calls on a model with no entry in brain/modelPrices.ts: counted, never guessed at. */
+  unpricedCalls: number;
 }
 
 export interface UserState {

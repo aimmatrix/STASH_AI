@@ -1,11 +1,36 @@
 // Hardening D7 (OPS-9, OPS-13): what the model is asked, counted and logged, so a dead or slow provider shows up in the counters and the
 // logs instead of only as quieter replies. Never the text, the prompt or the answer: the kind of call, how long it took, whether it
-// answered, and (per turn) the masked user id. The provider clients do not return token counts through LlmClient, so none are logged.
+// answered, and (per turn) the masked user id. Gemini move (19 Nov 2026): an adapter that reads token counts (gemini.ts onUsage) tells
+// them to noteUsage, and the per-call line adds them with the model id. Providers that do not report tokens (openai.ts, claude.ts) leave
+// the line as it was; they can report later through the same onUsage seam.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { countOp } from '../opsCounters';
 import { maskUserId } from '../log';
-import type { LlmClient } from '../types';
+import type { LlmCallKind, LlmClient, LlmUsage } from '../types';
 
-export type LlmCallKind = 'classify' | 'reply' | 'categorise' | 'structured' | 'vision';
+export type { LlmCallKind } from '../types';
+
+/** The answers' token counts gathered during one logged call (loggedLlm), in memory, for its one line. */
+const COLLECTOR = new AsyncLocalStorage<LlmUsage[]>();
+
+/** An adapter's token counts for the call being made, if a logged call is gathering them. Never throws. */
+export function noteUsage(u: LlmUsage): void {
+  try { COLLECTOR.getStore()?.push(u); } catch { /* metering never changes an answer */ }
+}
+
+/** The model id as the operator may see it: a Gemini model name, else a placeholder (a key pasted into GEMINI_MODEL is never logged). */
+export function modelLabel(model: string): string {
+  const m = model.trim().toLowerCase().replace(/^models\//, '');
+  return /^gemini-[a-z0-9.-]{1,60}$/.test(m) ? m : 'unnamed model';
+}
+
+/** ", 1234 in (0 cached), 56 out, 0 thought, gemini-3.1-flash-lite": the tokens of every answer in the call, summed. */
+export function usageText(list: readonly LlmUsage[]): string {
+  if (list.length === 0) return '';
+  const sum = (k: 'input' | 'cached' | 'output' | 'thought') => list.reduce((t, u) => t + u[k], 0);
+  const models = [...new Set(list.map((u) => modelLabel(u.model)))].join('+');
+  return `, ${sum('input')} in (${sum('cached')} cached), ${sum('output')} out, ${sum('thought')} thought, ${models}`;
+}
 type Around = <T>(kind: LlmCallKind, call: () => Promise<T | null>) => Promise<T | null>;
 
 /** The same client with every call passed through `around` (the optional methods only where the client has them). */
@@ -35,18 +60,24 @@ export function countedLlm(llm: LlmClient): LlmClient {
   });
 }
 
-/** One log line per call made during a person's turn: kind, time, answered or not, the masked user id. */
+/**
+ * One log line per call made during a person's turn: kind, time, answered or not, the masked user id, and (when the adapter reports
+ * them) the tokens and the model id.
+ */
 export function loggedLlm(llm: LlmClient, userId: string, log: ((line: string) => void) | undefined, wallNow: () => number = Date.now): LlmClient {
   if (!log) return llm;
   return wrapLlm(llm, async (kind, call) => {
     const started = wallNow();
     let answered = false;
+    const usage: LlmUsage[] = [];
     try {
-      const out = await call();
+      const out = await COLLECTOR.run(usage, call);
       answered = out !== null;
       return out;
     } finally {
-      log(`model call: ${kind} ${wallNow() - started} ms, ${answered ? 'answered' : 'no answer'}, for ${maskUserId(userId)}`);
+      let tokens = '';
+      try { tokens = usageText(usage); } catch { tokens = ''; }
+      log(`model call: ${kind} ${wallNow() - started} ms, ${answered ? 'answered' : 'no answer'}, for ${maskUserId(userId)}${tokens}`);
     }
   });
 }

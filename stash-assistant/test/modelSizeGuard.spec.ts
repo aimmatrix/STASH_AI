@@ -142,7 +142,8 @@ describe('B2: the caps sit above the largest request the code makes today', () =
     const llm = { structured: async (s: string, u: string) => { cap.system = s; cap.user = u; return { candidates: [], offer: null, readings: [] }; } };
     const signal = new AbortController().signal;
     const wanted = [`Wanted item: ${x(120)}`, `Must have: ${Array.from({ length: 5 }, () => x(40)).join('; ')}`, 'Currency: GBP. Country: GB. Quantity: 99. Condition wanted: new, refurbished or used.'].join('\n');
-    // pipeline.ts passOne: MAX_SOURCES_FOR_MODEL (24) results, each title cut to 160 and text to MAX_SOURCE_CHARS (1,000).
+    // pipeline.ts passOne: MAX_SOURCES_FOR_MODEL (16 since 19 Nov 2026; 24 is kept here as the older, larger bound) results, each title
+    // cut to 160 and text to MAX_SOURCE_CHARS (1,000).
     const listing = Array.from({ length: 24 }, (_, i) => `[SOURCE ${i}] ${neutralize(x(500), 160)}\n${neutralize(x(5_000), 1_000)}`).join('\n\n');
     await modelJson({ llm, system: PASS1_INSTRUCTION, prompt: `${wanted}\n\n<data id="${x(32)}">\n${listing}\n</data>`, schema: PASS1_SCHEMA, timeoutMs: 5_000, requiredKey: 'candidates', signal });
     record('json pass1', cap.system.length + cap.user.length);

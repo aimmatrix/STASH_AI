@@ -139,6 +139,8 @@ export interface BuildServerOptions {
     bank?: { truelayer: boolean; mono: boolean };
     /** Hardening D7: the in-process counters, shown only on the detailed view (HEALTH_SECRET). */
     counters?: () => Record<string, number>;
+    /** Gemini move: today's model calls, tokens and estimated cost (brain/modelQuota.ts usageToday), detailed view only. Numbers only. */
+    modelToday?: () => unknown;
   };
   /** Longest a messaging webhook waits for the brain before answering (Twilio and LoopMessage give up at 15s). */
   webhookWaitMs?: number;
@@ -615,7 +617,12 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     if (!healthDetailAllowed(env, req.headers[HEALTH_SECRET_HEADER])) return reply.code(h.ok ? 200 : 503).send({ ok: h.ok, status: h.status, version: h.version });
     // S5.4 (SECURITY_WATCH_ENABLED=1 only): plain counts for the hour, nothing about a person.
     const counters = o.health?.counters?.();
-    return reply.code(h.ok ? 200 : 503).send({ ...h, ...(watch.on ? { security: watch.counts() } : {}), ...(counters ? { counters } : {}) });
+    // A total that cannot be read leaves the view as it was: metering never breaks the health answer.
+    let modelToday: unknown;
+    try { modelToday = o.health?.modelToday?.(); } catch { modelToday = undefined; }
+    return reply.code(h.ok ? 200 : 503).send({
+      ...h, ...(watch.on ? { security: watch.counts() } : {}), ...(counters ? { counters } : {}), ...(modelToday !== undefined ? { modelToday } : {}),
+    });
   });
 
   // ---- paid waitlist (Stripe Checkout) ---------------------------------------

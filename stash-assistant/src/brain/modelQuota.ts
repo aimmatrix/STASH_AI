@@ -25,7 +25,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { modelLimits, type ModelLimits } from '../features';
 import { createRateLimiter } from '../server/rateLimit';
-import type { CategoriseItem, ChatContext, IsoDay, LlmClient, ModelMeta, ModelUse, UserState, VisionImage } from '../types';
+import type { CategoriseItem, ChatContext, IsoDay, LlmCallKind, LlmClient, LlmUsage, ModelMeta, ModelUsageDay, ModelUse, UserState, VisionImage } from '../types';
+import { PRICES_CHECKED, PRICES_SOURCE, estimateNanoUsd } from './modelPrices';
 
 type Env = Record<string, string | undefined>;
 /** The provider names (llm.ts Provider), kept here as a plain union so this file needs nothing from llm.ts. */
@@ -101,14 +102,88 @@ export function modelUseFor(use: ModelUse | undefined, day: IsoDay): ModelUse {
   return { day, calls: countOf(use.calls), images: countOf(use.images) };
 }
 
-/** The service's use for today (UTC), keeping any pause still running and today's warning mark. */
+/** The kinds of call the daily token totals are kept for, in the order they are shown. */
+export const USAGE_KINDS: readonly LlmCallKind[] = ['classify', 'reply', 'categorise', 'structured', 'vision'];
+
+/** A stored token total: a whole number from 0 up. Anything else reads as 0 (these numbers are shown, never used to allow a call). */
+const tally = (v: unknown): number => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : 0);
+
+/** Today's token totals as stored, each kind checked; a kind with nothing stored is left out. */
+function usageOf(raw: unknown): ModelMeta['usage'] {
+  const out: NonNullable<ModelMeta['usage']> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const kind of USAGE_KINDS) {
+    const k = (raw as Record<string, Partial<ModelUsageDay> | undefined>)[kind];
+    if (!k || typeof k !== 'object') continue;
+    out[kind] = {
+      calls: tally(k.calls), input: tally(k.input), cached: tally(k.cached), output: tally(k.output), thought: tally(k.thought),
+      costNanoUsd: tally(k.costNanoUsd), unpricedCalls: tally(k.unpricedCalls),
+    };
+  }
+  return out;
+}
+
+/** The service's use for today (UTC), keeping any pause still running, today's warning mark and today's token totals. */
 export function modelMetaFor(meta: ModelMeta | undefined, nowMs: number): ModelMeta {
   const day = utcDay(nowMs);
   const paused: ModelMeta['pausedUntilMs'] = {};
   for (const [p, until] of Object.entries(meta?.pausedUntilMs ?? {})) if (typeof until === 'number' && until > nowMs) paused[p as ModelProvider] = until;
   const pause = Object.keys(paused).length > 0 ? { pausedUntilMs: paused } : {};
   if (!meta || meta.day !== day) return { day, requests: 0, ...pause };
-  return { day, requests: countOf(meta.requests), ...pause, ...(meta.warnedDay === day ? { warnedDay: day } : {}) };
+  const usage = usageOf(meta.usage);
+  return {
+    day, requests: countOf(meta.requests), ...pause, ...(meta.warnedDay === day ? { warnedDay: day } : {}),
+    ...(usage && Object.keys(usage).length > 0 ? { usage } : {}),
+  };
+}
+
+/** Today's model use for the operator (the detailed health view): numbers only, never a person, a text or a key. */
+export interface ModelUsageToday {
+  day: IsoDay;
+  /** Provider requests today (MODEL_DAILY_CEILING counts these; a 400 retried by gemini.ts is two). */
+  requests: number;
+  calls: number;
+  inputTokens: number;
+  cachedTokens: number;
+  outputTokens: number;
+  thoughtTokens: number;
+  /** Estimated US dollars for the priced calls (brain/modelPrices.ts), null when no call today had a price. */
+  estimatedUsd: number | null;
+  unpricedCalls: number;
+  pricesChecked: string;
+  pricesSource: string;
+  byKind: Partial<Record<LlmCallKind, { calls: number; inputTokens: number; cachedTokens: number; outputTokens: number; thoughtTokens: number; estimatedUsd: number | null; unpricedCalls: number }>>;
+  /** The same, as one line. */
+  summary: string;
+}
+
+const usd = (nano: number): number => Math.round(nano / 1e3) / 1e6;
+
+/** Today's totals from the stored meta (see ModelUsageToday). */
+export function modelUsageToday(meta: ModelMeta | undefined, nowMs: number): ModelUsageToday {
+  const g = modelMetaFor(meta, nowMs);
+  const byKind: ModelUsageToday['byKind'] = {};
+  const t = { calls: 0, input: 0, cached: 0, output: 0, thought: 0, nano: 0, priced: 0, unpriced: 0 };
+  for (const kind of USAGE_KINDS) {
+    const k = g.usage?.[kind];
+    if (!k) continue;
+    const priced = k.calls - Math.min(k.unpricedCalls, k.calls);
+    byKind[kind] = {
+      calls: k.calls, inputTokens: k.input, cachedTokens: k.cached, outputTokens: k.output, thoughtTokens: k.thought,
+      estimatedUsd: priced > 0 ? usd(k.costNanoUsd) : null, unpricedCalls: k.unpricedCalls,
+    };
+    t.calls += k.calls; t.input += k.input; t.cached += k.cached; t.output += k.output; t.thought += k.thought;
+    t.nano += k.costNanoUsd; t.priced += priced; t.unpriced += k.unpricedCalls;
+  }
+  const estimatedUsd = t.priced > 0 ? usd(t.nano) : null;
+  const kinds = USAGE_KINDS.filter((k) => byKind[k]).map((k) => `${k} ${byKind[k]!.calls}`).join(', ');
+  const summary = `today (UTC ${g.day}): ${t.calls} calls, ${t.input} input tokens (${t.cached} cached), ${t.output} output tokens (${t.thought} thought), `
+    + `${estimatedUsd === null ? 'no cost estimate' : `about $${estimatedUsd.toFixed(4)}`}${t.unpriced > 0 ? ` (${t.unpriced} calls on a model with no price)` : ''}`
+    + `${kinds ? `; by kind: ${kinds}` : ''}`;
+  return {
+    day: g.day, requests: g.requests, calls: t.calls, inputTokens: t.input, cachedTokens: t.cached, outputTokens: t.output, thoughtTokens: t.thought,
+    estimatedUsd, unpricedCalls: t.unpriced, pricesChecked: PRICES_CHECKED, pricesSource: PRICES_SOURCE, byKind, summary,
+  };
 }
 
 /**
@@ -140,6 +215,11 @@ export interface ProviderGate {
    * answer from several senders pauses it briefly; a 2xx ends a run.
    */
   status(provider: ModelProvider, status: number): void;
+  /**
+   * Gemini move (19 Nov 2026): an answer's token counts (numbers and the model id only), added to today's totals per kind of call.
+   * Optional so a gate written before it still fits. Never throws; a total that cannot be saved is skipped.
+   */
+  usage?(provider: ModelProvider, usage: LlmUsage): void;
 }
 
 export interface ModelGuard {
@@ -150,6 +230,8 @@ export interface ModelGuard {
   wrap(llm: LlmClient | null): LlmClient | null;
   /** One start-up line with the limits in force (numbers only). */
   startupLine(): string;
+  /** Today's model calls, tokens and estimated cost, for the detailed health view. Numbers only. */
+  usageToday(): ModelUsageToday;
 }
 
 export interface ModelGuardOptions {
@@ -215,6 +297,22 @@ export function createModelGuard(o: ModelGuardOptions): ModelGuard {
         o.store.setMeta({ model: { ...g, pausedUntilMs: { ...(g.pausedUntilMs ?? {}), [provider]: until } } });
         log(`[model] ${provider} ${status === NO_ANSWER_STATUS ? 'did not answer' : `answered ${status}`}: ${provider} is skipped for ${ms === AUTH_PAUSE_MS ? 'an hour' : 'a minute'}.${ms === AUTH_PAUSE_MS ? ' Check its key and account.' : ''}`);
       } catch { /* a pause that cannot be saved: the next answer tries again */ }
+    },
+    usage(_provider, u) {
+      // SAFE DIRECTION: metering never changes an answer or throws into a turn; anything wrong here is dropped.
+      try {
+        if (!u || !(USAGE_KINDS as readonly string[]).includes(u.kind)) return;
+        const t = now();
+        const g = readMeta(t);
+        const prev = g.usage?.[u.kind] ?? { calls: 0, input: 0, cached: 0, output: 0, thought: 0, costNanoUsd: 0, unpricedCalls: 0 };
+        const n = { input: tally(u.input), cached: tally(u.cached), output: tally(u.output), thought: tally(u.thought) };
+        const cost = estimateNanoUsd({ model: String(u.model ?? ''), ...n }, g.day);
+        const next: ModelUsageDay = {
+          calls: prev.calls + 1, input: prev.input + n.input, cached: prev.cached + n.cached, output: prev.output + n.output,
+          thought: prev.thought + n.thought, costNanoUsd: prev.costNanoUsd + (cost ?? 0), unpricedCalls: prev.unpricedCalls + (cost === null ? 1 : 0),
+        };
+        o.store.setMeta({ model: { ...g, usage: { ...(g.usage ?? {}), [u.kind]: next } } });
+      } catch { /* a total that cannot be saved is skipped */ }
     },
   };
 
@@ -286,6 +384,7 @@ export function createModelGuard(o: ModelGuardOptions): ModelGuard {
     limits,
     gate,
     wrap,
+    usageToday: () => modelUsageToday(o.store.getMeta().model, now()),
     startupLine: () => `Model limits: ${limits.MODEL_CALLS_PER_PERSON_DAY} calls and ${limits.MODEL_IMAGES_PER_PERSON_DAY} photo reads per person per day, `
       + `${limits.MODEL_CALLS_PER_PERSON_MINUTE} calls per person per minute, ${limits.MODEL_DAILY_CEILING} provider requests per day in all (UTC days), `
       + `the last fifth of them for people under ${RESERVE_LIGHT_CALLS} calls that day; `
