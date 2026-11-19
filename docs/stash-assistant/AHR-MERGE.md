@@ -674,3 +674,19 @@ Left as they are:
 - "confirm", "it is", "i do" are plain yeses at every yes / no question, "Has Jay paid?" included.
 - "k, spent £40 on dinner" / "absolutely, spent £40 on dinner": the reader sees no yes, so it is a spend said alone: logged, and the open split let go with its line (as "spent £40 on dinner" alone).
 - A joined spend that is refused as "about the item" is not logged later by itself: the person is told nothing was done and how to change the amount.
+
+## Round M10 (review MR7a)
+
+The seventh review (MR7a) found round M9's five fixes made, send money right (120 of 120), and three new class A paths that M9's own change opened: the line that turns the question's own action said back into "yes" ran before anything checked which question was asked last. Fixed here; the reviewer's own probes were re-run on the result.
+
+- **A1 (critical: forget everything on a text that is not the exact yes).** With a goal's read-back still open under "Reply yes to forget all of it.", "save it", "start it", "yes save it" (new in M9) and "yes please", "ok fine", "yes that's fine", "sure" (older: the filler-yes rewrite) were rewritten to "yes" and forgot everything. Neither rewrite runs while the forget ask is waiting (`route`, `src/brain/router.ts`): that ask takes the exact yes only. The reviewer's forget probe: 18 wrong forgets, now 0; the 9 that remain are the exact "yes".
+- **A2 (a verb meant for a read-back answered a newer question).** "save it" at a split's read-back with "Was it a refund?" sent after it answered the refund question. The verb rewrite now runs only while the read-back is still the last thing asked (`!otherSentSinceAsked`): otherwise nothing is applied.
+- **A3 / B1 / B2 (`askAgainNotClear`).** After an unclear pick a flow is asked again, and marked as asked, only when its own question is still the last thing Stash said: not under the forget ask, not once anything else was sent since, not once it has timed out. Otherwise the one line only. "1?" then "yes" under the forget ask starts no goal; a nudge is never re-shown as the question; a three-day-old read-back is not shown again.
+
+Tests: `test/ahrMergeM10.spec.ts` (the forget ask over a goal read-back, a newer set-up question after a split's and a goal's read-back, a timed-out read-back).
+
+Left as they are (from MR7a, class B unless said):
+- An unclear pick ("1?") is asked again each time it is sent, not let go on the second.
+- "ok that's fine by me", "ok that is fine", "sure that's ok" are asked again once (a plain yes then works).
+- A joined spend refused as "about the item" ("yes and £15 on pizza" at a split saying "£24 each") is not logged later by itself, and the reply talks about changing the amount.
+- Class A, older, medium: a meal word neither list knows ("yes and £40 on tapas" at a £48 dinner split) is still its own spend; "log it as £15" logs "£15 on as"; "one" or "first" at "Shall I save it?" saves the split.

@@ -1359,16 +1359,22 @@ function numberWithDoubt(raw: string): boolean {
  * Review MR6a: after a pick or reply that was not clear, the open item is asked again in the same reply, so it is still the last thing
  * asked and the number or yes alone then answers it at once.
  */
-async function askAgainNotClear(c: Ctx, q: Question | undefined): Promise<void> {
+async function askAgainNotClear(c: Ctx, q: Question | undefined, raw: string): Promise<void> {
   const { state } = c;
   const flow = state.flow;
-  if (flow) {
+  // (Review MR7a A3, B1, B2: a flow is asked again, and marked as asked, only when its OWN question is still the last thing Stash said:
+  // not under the forget-everything ask, not once anything else was sent since, not once it has timed out. Otherwise the one line only,
+  // and nothing is marked: a later "yes" answers whatever really is the last question, or nothing.)
+  const forgetWaiting = knowledgeOn() && !!forgetAllWaiting(state);
+  if (flow && !forgetWaiting && !otherSentSinceAsked(c) && !flowSuperseded(state, c.now, true)) {
     const ask = bareAsk(lastAskOf(state, flow));
-    c.flowAsked = true;
-    await say(c, 'question', ask && !/\/verify\//.test(ask) ? `${askCopy.TAKEN_BACK}\n\n${ask}` : askCopy.TAKEN_BACK);
-    return;
+    if (ask && !/\/verify\//.test(ask)) {
+      c.flowAsked = true;
+      await say(c, 'question', `${askCopy.TAKEN_BACK}\n\n${ask}`);
+      return;
+    }
   }
-  if (q && q.status === 'asked') {
+  if (!flow && !forgetWaiting && q && q.status === 'asked' && setupIsLast(c, q, raw)) {
     q.askedAt = nowIso(c);
     await sayLocked(c, 'question', 'question', `${askCopy.TAKEN_BACK_QUESTION}\n\n${copy.question(q, 0, 0)}`);
     return;
@@ -1419,7 +1425,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // Merge M2 (XR4-3, principle 2): a plain yes with filler or politeness round it ("yes actually", "yes sorry for the late reply", "yeah
   // no worries", "yes, of course mate") to an open yes / no read-back is read as the "yes" it is, first time. (Set-up questions read it
   // so already; send money keeps its strict YES, read before this.)
-  if (!c.parked && !c.images && raw && yesNoOpen(state.flow) && plainYesWithFiller(raw)) raw = 'yes';
+  // (Review MR7a A1: never while "Reply yes to forget all of it." is waiting: that ask takes the exact yes only, and a rewrite here would
+  // hand it "yes" for "yes please" or "ok fine" said with a read-back still open under it.)
+  if (!c.parked && !c.images && raw && yesNoOpen(state.flow) && !(knowledgeOn() && forgetAllWaiting(state)) && plainYesWithFiller(raw)) raw = 'yes';
   // (Merge M3, MR1a finding 6: the same at a yes / no set-up question that is the last thing asked: "yes 100%", "yes nothing more".)
   if (!c.parked && !c.images && raw && !state.flow && normaliseText(raw).trim() !== 'yes') {
     const q = openQuestion(state, c.now);
@@ -1436,14 +1444,19 @@ async function route(c: Ctx, raw: string): Promise<void> {
   if (!c.parked && !c.images && raw && state.flow?.type === 'undo_confirm' && /^(?:yes|yeah|yep|yup|ok|okay|sure)[\s,]+undo(?: it| that| please)*[.!]*$/i.test(raw.trim())) raw = 'yes';
   // (Review MR6a: "save it", "yes save it" at "Shall I save it?", "yes start it" at a goal's read-back, "yes move it" at the leftover offer:
   // the question's own action said back is its yes.)
-  if (!c.parked && !c.images && raw && normaliseText(raw).trim() !== 'yes') { const v = verbsFor(state); if (v && plainYes(raw, v) && !plainYes(raw)) raw = 'yes'; }
+  // (Review MR7a A1, A2: only while that read-back is still the last thing asked: never under the forget-everything ask, and never once
+  // Stash has sent anything since, a newer question above all: "save it" is then no answer to that one.)
+  if (!c.parked && !c.images && raw && normaliseText(raw).trim() !== 'yes' && !(knowledgeOn() && forgetAllWaiting(state)) && !otherSentSinceAsked(c)) {
+    const v = verbsFor(state);
+    if (v && plainYes(raw, v) && !plainYes(raw)) raw = 'yes';
+  }
   // Hardening C12: a text routed with its open item set aside (parked) sees no waiting question.
   const open = c.parked ? undefined : openQuestion(state, c.now);
   const waiting = c.parked ? undefined : latestAsked(state, c.now, FREE_TEXT_ANSWER_MS);
   // (Review MR5a A6: an option number with a doubt mark, "1 🤔", "1?", "1..", "1 👎", is no clear pick: nothing is chosen, and what is open
   // stays open for the number alone.)
   if (!c.parked && !c.images && raw && numberWithDoubt(raw) && (state.flow || open || waiting || state.goalAsk || state.splitAsk || state.wishAsk)) {
-    await askAgainNotClear(c, waiting ?? open);
+    await askAgainNotClear(c, waiting ?? open, raw);
     return;
   }
   const justAsked = !c.parked && !waiting && !state.flow && askedJustNow(state, c.now);
