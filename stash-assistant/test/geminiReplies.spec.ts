@@ -80,3 +80,14 @@ describe('moving money between their own accounts', () => {
     expect(CANT_MOVE_OWN).not.toMatch(/—/);
   });
 });
+
+describe('"how much have I spent this week" is the week\'s own line', () => {
+  it('the same total as "how much is left this week" says, never a model\'s other figure', async () => {
+    const llm = new FakeLlm({ classify: null, reply: 'You have spent £40 this week.' });
+    const w = await person(llm);
+    const out = await w.ask('how much have i spent this week');
+    expect(out).toMatch(/spent\*? (?:since you joined )?this week/);
+    expect(out).not.toMatch(/£40\b/);
+    expect(llm.replyCalls.length).toBe(0);
+  });
+});

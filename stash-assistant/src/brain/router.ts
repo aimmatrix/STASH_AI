@@ -2555,6 +2555,7 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
   // OPEN_CHAT_ENABLED: a status question that asked something the fixed line cannot answer ("food last month", "when do I get paid").
   // (Owner phone test, 17 Nov 2026: a plain ask for the goals list, "what am I saving for", is the fixed list, not a model's summary.)
   if (!c.rewritten && OPEN_STATUS.has(rr.intent.type) && needsOpenAnswer(raw) && !(rr.intent.type === 'goals_list' && goalsListAsk(normaliseText(raw)))
+    && !(rr.intent.type === 'week_status' && WEEK_SPENT_ONLY.test(normaliseText(raw).replace(/[?!.]+$/, '').trim()))
     && await openAnswer(c, raw, snap)) return;
   // Second review (17 Nov 2026): a question is never a command. A spend or money into a goal is never saved from a text that negates
   // it ("dont put £20 into holiday", "i never spent 20 on lunch"), asks what would happen ("what if i put £20 into holiday"); someone
@@ -2657,6 +2658,12 @@ async function askBeforeSaving(c: Ctx, raw: string, intent: Extract<Intent, { ty
 const QUESTIONISH = /\?|^(?:what|whats|what's|when|where|which|who|why|how|can|could|should|would|is|are|am|do|does|did|will|tell|show|give|any)\b/i;
 const SHOP_NOT_GOAL = /\b(?:present|gift|ideas?|show me|find|looking for|recommend|suggest|options|max|around|perfume|shoes|trainers|watch(?:es)?|headphones|phone|laptop|dress|jacket|bag)\b/i;
 const SPENT_WORD = /\b(?:spent|paid|bought|cost|costs|was|were|on (?:lunch|dinner|breakfast|coffee))\b/i;
+/**
+ * Gemini replies (19 Nov 2026): "how much have I spent this week", nothing else named, is the week's own fixed line (spent against the
+ * week's amount, since they joined when they joined this week). The open answer gave a different figure (the calendar week's payments,
+ * from before they joined), so the same question got two different totals depending on the wording.
+ */
+const WEEK_SPENT_ONLY = /^(?:so |and |ok |okay )?(?:how much|what) (?:have i|did i|i've|ive|i have) (?:spent|spend)(?: so far)? this week(?: so far)?(?: then)?$/;
 const OPEN_STATUS = new Set(['spend_today', 'week_status', 'upcoming_bills', 'explain', 'help', 'smalltalk', 'goals_list']);
 
 /** Intents that change something or answer something open: a text the rules read as one of these is never read by questionTurn. */
