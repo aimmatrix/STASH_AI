@@ -28,6 +28,7 @@
 // money-in rules. An answer is kept on its question, for that one credit: never a rule about the payer ("credits from J OKAFOR are
 // repayments" would be too broad: the unsafe direction).
 import type { CurrencyCode, Deps, IsoTime, Question, SplitBill, SplitPerson, Txn, TxnType, UserState } from '../types';
+import { doubtMarks } from './replyRead';
 import { QUESTION_OPTION_KEYS } from '../types';
 import { addDays, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
@@ -521,6 +522,16 @@ export function readSplitPaidReply(state: UserState, q: Question, raw: string, o
   if (!a || !hit || !owing(hit.split, hit.person)) return null;
   const t = raw.toLowerCase().replace(/[’‘`]/g, "'").replace(/\s+/g, ' ').trim().replace(/[.!?]+$/, '');
   if (!t || /^[12]\s*[.)]?$/.test(t)) return null; // an option number: the usual answer path
+  // (Merge M6, MR3a finding 10: a question or a doubt is never a payment. "did he pay?", "has he paid?", "yes he paid 🤔", "paid.." are not
+  // read here, judged on the raw text by the one reader (replyRead.ts doubtMarks); the usual answer path, which reads a yes or no only by
+  // replyRead.ts readReply, takes them: nothing is recorded.)
+  if (doubtMarks(raw) || /^(?:did|has|have|is|was|does|do)\b/.test(t)) return null;
+  // (Merge M7, MR4a finding 2: a keycap or any other emoji is never an amount ("yes 1️⃣" is not "Jay paid £1"); a request to pay or send
+  // someone ("yes and pay jay £10", "send him 10") is never a payment received. Neither is read here.)
+  const who = hit.person.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // (Nor a payment joined on to a yes, "yes, and jay £5": the invited shapes are "he paid £10", "£10 so far", "yes £10", "paid 10".)
+  if (/[\u20E3\p{Extended_Pictographic}]/u.test(raw) || /\b(?:and|also|plus)\b|[&+]/.test(t) || /(?:^|\b(?:yes|yeah|yep|ok|okay|and|also|then|please|pls|can you|could you|to)\s+)(?:pay|send|transfer|give|lend)\b/.test(t)
+    || new RegExp(`\\b(?:pay|send|transfer|give|lend)\\s+(?:him|her|them|${who})\\b`).test(t)) return null;
   if (hasUnclearMoney(raw)) return o.howMuchAsked ? { kind: 'let_go' } : null;
   const { amounts, rest } = amountsIn(t);
   const name = hit.person.name.toLowerCase();
@@ -554,7 +565,8 @@ export function readSplitPaidReply(state: UserState, q: Question, raw: string, o
     q.answer = '2'; // (its time is set by letSplitQuestionGo, which the router calls for let_go straight after)
     return { kind: 'let_go' };
   }
-  const pays = PAY_RE.test(said);
+  // (Merge M7, finding 2: "£10 so far" is the shape the question invites: a part paid.)
+  const pays = PAY_RE.test(said) || /\bso far\b/.test(said);
   if (amounts.length > 1 && !correction) return o.howMuchAsked ? { kind: 'let_go' } : { kind: 'how_much' };
   if (amounts.length >= 1) {
     const amount = amounts[0];

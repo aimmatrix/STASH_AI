@@ -402,7 +402,8 @@ describe('rework round 1: only a plain yes closes the whole share; a part is rec
     expect(w.person(JAY)).toMatchObject({ status: 'open', paidMinor: 1000 });
   });
 
-  it.each([['no', "OK, I've left Jay's £20 for dinner as it is."], ['yes', "OK, I've left Jay's £20 for dinner as it is."], ['not sure really', "No problem, I'll leave that out for now."]])(
+  // (Fix round 5: "not sure really" is a way out of the flow, so the flow's own let-go line; nothing changes either way.)
+  it.each([['no', "OK, I've left Jay's £20 for dinner as it is."], ['yes', "OK, I've left Jay's £20 for dinner as it is."], ['not sure really', "Got it, I'll keep Jay's £20 for dinner open. Your week stays *£230*."]])(
     'after "How much did Jay pay?", "%s" (no amount) lets it go once and changes nothing', async (reply, said) => {
       const w = await nudged();
       await w.say('yes half of it');
@@ -448,6 +449,16 @@ describe('rework round 1: only a plain yes closes the whole share; a part is rec
 
   it.each(['i paid 20', 'i gave him 20', 'he got 20', "she's received 20", 'he paid her 20', 'i sent 10', "i've transferred 20"])(
     'round 2: "%s" is not money from them to the person: the share stays open', async (reply) => {
+      const w = await nudged();
+      expect(readSplitPaidReply(w.s(), w.waiting()[0], reply, { howMuchAsked: false }), reply).toBeNull();
+      await w.say(reply);
+      expect(w.person(JAY).status).toBe('open');
+      expect(w.person(JAY).paidMinor ?? 0).toBe(0);
+    });
+
+  // Merge M6 (MR3a finding 10): a question or a doubtful yes is never "paid" (judged on the raw text by the one reader, replyRead.ts).
+  it.each(['did he pay?', 'has he paid?', 'did he pay', 'has jay paid', 'yes he paid 🤔', 'he paid..', 'yes 👎', 'yes?'])(
+    'Merge M6: "%s" never marks the share paid', async (reply) => {
       const w = await nudged();
       expect(readSplitPaidReply(w.s(), w.waiting()[0], reply, { howMuchAsked: false }), reply).toBeNull();
       await w.say(reply);

@@ -17,7 +17,7 @@ import { startSendLaterTimer, stopSendLaterTimer } from '../brain/sendLater';
 import { migrateJsonToSqlite } from '../store/migrate';
 import { createSqliteStore, DATA_DB_ENV, StoreError, type SqliteStore } from '../store/sqlite';
 import { normalisePhone } from '../store/store';
-import { channelOf, createSender, imessageStatus, whatsappStatus } from '../transport';
+import { SEND_ORDER_GAP_MS, channelOf, createSender, imessageStatus, whatsappStatus } from '../transport';
 import { imessageAllowList, loopConfig } from '../transport/loopmessage';
 import { allowList, twilioConfig } from '../transport/twilio';
 import type { Deps } from '../types';
@@ -117,7 +117,7 @@ const { log, guardLog } = createLogSinks({
   },
 });
 
-const send = createSender({ store, clock, env, log });
+const send = createSender({ store, clock, env, log, orderGapMs: SEND_ORDER_GAP_MS }); // transport (E): two sends to one person start 600 ms apart at least
 // Hardening D3 (OPS-6): iMessages the old process left 'queued' (its pacer is gone) are marked not sent, before anything new can queue.
 sweepQueuedSends(store, log);
 // Hardening D3 (OPS-2): every turn and background job a request starts is tracked, so shutdown can wait for it before closing the store.

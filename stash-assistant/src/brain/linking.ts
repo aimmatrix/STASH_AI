@@ -9,6 +9,7 @@
 // they can reply, each at most two short sentences (test/onboardingTrim.spec.ts holds the measure).
 // Every figure comes from the engine; copy/linking.ts holds the words.
 import type { BankSync, Channel, CountryCode, Deps, IsoDay, Obligation, OutboundKind, Pence, Profile, SendOptions, Txn, UserState } from '../types';
+import { yesNoWords } from './replyRead';
 import * as copy from '../copy/messages';
 import * as lc from '../copy/linking';
 import { longDay } from '../copy/billing';
@@ -34,6 +35,8 @@ import {
 } from './identity';
 import { amountOf, cleanGoalName, normaliseText, parseRules } from './rules';
 import { homeQuestionFor } from './homeTurn';
+import { firstNameOf } from './prompt';
+import { markFlowAsked } from './lastThing';
 
 /** How many clarifying questions the first chat may ask, one per answer (same as onboard.ts). */
 const FIRST_QUESTIONS = 3;
@@ -250,7 +253,7 @@ export async function startBankOnboarding(
   await withCurrency(profile.currency, async () => {
     // A founder is free for months, not 7 days: their first message says so (no date in the beta). Everyone else: the free-week line.
     const founder = founderIntro(profile);
-    await deps.send(i.userId, 'intro', lc.intro(profile.name, founder ? { until: founder.endDay ? longDay(founder.endDay) : null } : undefined));
+    await deps.send(i.userId, 'intro', lc.intro(firstNameOf(profile.name), founder ? { until: founder.endDay ? longDay(founder.endDay) : null } : undefined));
     if (country) await deps.send(i.userId, 'link', lc.linkAsk(country, linkUrl(deps, state.onboarding!.linkToken), true));
     else await deps.send(i.userId, 'link', lc.askCountry());
   });
@@ -343,10 +346,12 @@ export async function linkingReply(deps: Deps, state: UserState, raw: string, no
       return true;
     }
     case 'reminders': {
-      if (YES.test(norm)) {
+      // (Merge M6, MR3a finding 10: read by the one reader on the raw text, replyRead.ts yesNoWords: "yes 👎", "yes.." are asked again.)
+      const yn = yesNoWords(raw, norm.replace(/[.!]+$/, ''), YES, NO);
+      if (yn === 'yes') {
         state.flags.subReminders = true;
         await h.say('reply', lc.remindersOn());
-      } else if (NO.test(norm) || REMIND_LATER.test(norm.replace(/[.!]+$/, ''))) {
+      } else if (yn === 'no' || (yn === null && REMIND_LATER.test(norm.replace(/[.!]+$/, '')))) {
         state.flags.subReminders = false;
         await h.say('reply', lc.remindersOff());
       } else {
@@ -421,6 +426,7 @@ async function finishOnboarding(state: UserState, now: Date, say: Say): Promise<
   if (refresh(state, now).plan.shortfall) {
     await say('question', copy.shortfallQuestion());
     state.flow = { type: 'shortfall', at: now.toISOString() };
+    markFlowAsked(state); // (fix round 2: asked just now, by the message above)
     state.flags.onboardingQuestionsAsked = 1;
     return;
   }

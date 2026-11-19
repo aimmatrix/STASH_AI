@@ -332,13 +332,15 @@ describe('change an item', () => {
     expect(w.day().spentToday).toBe(1500);
   });
 
-  it('"it was £15 not £12" changes the £12 one, not the newest', async () => {
+  // Fix round 5 (H1): a new amount changes only a spend in the last thing logged today. The £12 lunch is not the last thing (the coffee
+  // came since), so nothing changes and one line names it.
+  it('"it was £15 not £12" with the coffee logged since: nothing changes, the lunch is named', async () => {
     const w = await world();
     await w.say('I spent £12 on lunch');
     await w.say('I spent £5 on coffee');
     const reply = await w.one('it was £15 not £12');
-    expect(reply).toMatch(/^Changed lunch from £12 to £15\./);
-    expect(w.cash().map((t) => t.amount).sort()).toEqual([-1500, -500]);
+    expect(reply).toBe("That £12 on lunch isn't the last thing you logged today, so I haven't changed anything.");
+    expect(w.cash().map((t) => t.amount).sort()).toEqual([-1200, -500]);
   });
 
   it('a correction can be undone (one level back to the old figure)', async () => {
@@ -591,15 +593,26 @@ describe('with a flow or a question open', () => {
     expect(w.state.flow?.type).toBe('goal');
   });
 
-  it('undo with a goal flow open names the spend (Stash spoke since); saying it in full takes it back and leaves the flow', async () => {
+  it('undo with a goal flow open stops setting up the goal and says so; it never reaches back to the spend; saying it in full takes it back', async () => {
     const w = await world();
     await w.say('I spent £12 on lunch');
     await w.say('I want to save for a holiday');
-    expect(await w.one('undo')).toBe('Do you mean the £12 on lunch? Say "undo the £12 on lunch".');
+    expect(await w.one('undo')).toMatch(/^Okay, I've stopped setting up (?:the \w+ |that )goal\. Nothing was saved\.$/);
     expect(w.cash()).toHaveLength(1);
-    expect(w.state.flow?.type).toBe('goal');
+    expect(w.state.flow).toBeUndefined();
+    expect(w.state.goals).toHaveLength(0);
     expect(await w.one('undo the £12 on lunch')).toMatch(/^Removed: £12 on lunch/);
-    expect(w.state.flow?.type).toBe('goal');
+    expect(w.cash()).toHaveLength(0);
+  });
+
+  it('undo with a goal flow open after a while: the same (the goal being set up is what "undo" means)', async () => {
+    const w = await world();
+    await w.say('I spent £12 on lunch');
+    w.clock.advanceMinutes(45);
+    await w.say('I want to save £500 for a bike');
+    expect(await w.one('undo')).toBe("Okay, I've stopped setting up the Bike goal. Nothing was saved.");
+    expect(w.cash()).toHaveLength(1);
+    expect(w.state.flow).toBeUndefined();
   });
 
   it('undoing a log that a "same payment" question is about drops the question', async () => {
@@ -620,7 +633,7 @@ describe('with a flow or a question open', () => {
 // Rework round 1
 // ---------------------------------------------------------------------------
 
-const NAMES_LUNCH = 'Do you mean the £12 on lunch? Reply yes, or say \"undo the £12 on lunch".';
+const NAMES_LUNCH = 'Undo the £12 on lunch? Reply yes or no.';
 
 describe('"that\'s wrong" is only a correction on its own or with a fix', () => {
   it.each(["that's wrong of him", "it's wrong to spend so much"])('"%s" is not a correction and the lunch stays', async (s) => {
@@ -638,8 +651,8 @@ describe('"that\'s wrong" is only a correction on its own or with a fix', () => 
 
 describe('only the last thing that happened is undone or corrected without being named', () => {
   /** The lunch is logged, then `between` happens; then `then` is said: the lunch must be unchanged and named. */
-  const sequence = async (between: (w: World) => Promise<void>, then: string, expectLine = NAMES_LUNCH) => {
-    const w = await world();
+  const sequence = async (between: (w: World) => Promise<void>, then: string, expectLine = NAMES_LUNCH, opts: { keepQuestions?: boolean } = {}) => {
+    const w = await world(opts);
     await w.say('I spent £12 on lunch');
     await between(w);
     const after = JSON.stringify(w.cash());
@@ -651,14 +664,19 @@ describe('only the last thing that happened is undone or corrected without being
     return w;
   };
 
-  it('a plan told to Stash in between', async () => { await sequence(async (w) => { await w.say("I'm going out for drinks on Friday"); }, 'undo'); });
+  // (Fix round 2: the plan is the newest change and undo does not cover plans: it says so, never offering the older lunch.)
+  it('a plan told to Stash in between', async () => { await sequence(async (w) => { await w.say("I'm going out for drinks on Friday"); }, 'undo', 'I can\'t undo a plan you told me: say "forget night out" to remove it.'); });
   it('a setting changed in between', async () => { await sequence(async (w) => { await w.say('daily off'); }, 'undo'); });
-  it('a skipped question in between', async () => { await sequence(async (w) => { await w.say('skip'); }, 'undo'); });
+  it('a setting turned on in between', async () => { await sequence(async (w) => { await w.say('daily on'); }, 'undo'); });
+  it('a skipped question in between', async () => {
+    await sequence(async (w) => { expect(w.state.questions.some((q) => q.status === 'asked')).toBe(true); await w.say('skip'); }, 'undo', NAMES_LUNCH, { keepQuestions: true });
+  });
   it('"that\'s wrong" three hours later after another question', async () => {
-    await sequence(async (w) => { w.clock.advanceMinutes(180); await w.say('what can I spend today?'); }, "that's wrong");
+    await sequence(async (w) => { w.clock.advanceMinutes(180); await w.say('what can I spend today?'); }, "that's wrong", 'Do you mean the £12 on lunch? Reply yes or no.');
   });
   it('"make that £15" after a question about the week', async () => {
-    await sequence(async (w) => { await w.say('how is my week going?'); }, 'make that £15', 'Do you mean the £12 on lunch? Say it with the amount, like "the £12 was food".');
+    // (Merge M3, MR1b F3: the ask is a real yes / no now, whose yes changes that spend; nothing changes until then.)
+    await sequence(async (w) => { await w.say('how is my week going?'); }, 'make that £15', 'Do you mean the £12 on lunch? Reply yes to make it £15, or no to leave it.');
   });
   it('"that was rent" after a bank payment and the alert it brought', async () => {
     const w = await sequence(async (w) => {
@@ -673,8 +691,12 @@ describe('only the last thing that happened is undone or corrected without being
     await sequence(async (w) => { await w.deps.send(w.userId, 'reply', 'Quick reminder.'); }, 'delete that');
   });
 
+  it('a read-only question in between and more than 30 minutes: asked (polish run: within 30 minutes it is undone at once)', async () => {
+    await sequence(async (w) => { w.clock.advanceMinutes(31); await w.say('how is my week going?'); }, 'undo');
+  });
+
   it('naming it in full works however much has happened since', async () => {
-    const w = await sequence(async (w) => { await w.say('how is my week going?'); }, 'undo');
+    const w = await sequence(async (w) => { await w.say('daily on'); }, 'undo');
     expect(await w.one('undo the £12 on lunch')).toMatch(/^Removed: £12 on lunch\./);
     expect(w.cash()).toHaveLength(0);
   });
@@ -708,8 +730,9 @@ describe('only the last thing that happened is undone or corrected without being
     await w.say('I want to save £400 for a holiday');
     for (let i = 0; i < 4 && w.state.flow; i++) await w.say(w.state.flow.type === 'goal' && w.state.flow.awaiting === 'date' ? 'skip' : '1');
     await w.say('put £20 in holiday');
+    w.clock.advanceMinutes(31);
     await w.say('how is my week going?');
-    expect(await w.one('undo')).toBe('Do you mean the £20 you put in Holiday? Say "undo the £20 in Holiday".');
+    expect(await w.one('undo')).toBe('Undo the £20 you put in Holiday? Reply yes or no.');
     expect(await w.one('undo the £20 in holiday')).toMatch(/^Took £20 back out of /);
     expect(await w.one('undo my answer')).toMatch(/^Undone: your answer/);
   });
@@ -760,17 +783,22 @@ describe('the window is exact for corrections that name an amount', () => {
     w.clock.advanceMinutes(UNDO_WINDOW_MS / 60_000 + 1);
     expect(await w.one('undo')).toMatch(/nothing to undo/);
     expect(await w.one('the £12 was rent, not spending')).toBe("I can't find a £12 payment from the last day, so I haven't changed anything.");
-    expect(await w.one('the £12 should be £15')).toBe("I can't find a £12 payment from the last day, so I haven't changed anything.");
+    // (Fix round 5, L2: the £12 lunch is there, only older: it is named, never "I can't find one".)
+    expect(await w.one('the £12 should be £15')).toBe("That £12 on lunch isn't the last thing you logged today, so I haven't changed anything.");
     expect(await w.one('the £12 was for food, not transport')).toMatch(/^I can't find a £12 payment/);
     expect(w.cash().map((t) => t.amount)).toEqual([-1200]);
     expect(w.day().spentToday).toBe(0); // (it is from yesterday's log, but still a spend on its day)
   });
 
-  it('a minute inside the window they are applied', async () => {
+  // Fix round 5 (H1): inside the window but on the next day, a new amount is refused (only the last thing logged TODAY changes); a kind
+  // or category correction still has the whole window.
+  it('a minute inside the window (the next day): a new amount is refused, a category is applied', async () => {
     const w = await world();
     await w.say('I spent £12 on lunch');
     w.clock.advanceMinutes(UNDO_WINDOW_MS / 60_000 - 1);
-    expect(await w.one('the £12 should be £15')).toMatch(/^Changed lunch from £12 to £15\./);
+    expect(await w.one('the £12 should be £15')).toMatch(/isn't the last thing you logged today/);
+    expect(w.cash().map((t) => t.amount)).toEqual([-1200]);
+    expect(await w.one('the £12 was for transport, not food')).toMatch(/^Moved the £12/);
   });
 
   it('a bank payment is touched only when its whole day is after the day the window starts', async () => {
@@ -904,7 +932,7 @@ describe('"<name> goal" names a goal that was started, never a top-up', () => {
     await w.say('put £20 in holiday');
     expect(await w.one('undo the holiday goal')).toMatch(/^You've put money in Holiday since/);
     expect(w.state.goals).toHaveLength(1);
-    expect(await w.one('undo the one before')).toBe('Do you mean your Holiday goal? Reply yes, or say \"undo the Holiday goal".'); // (something was said since)
+    expect(await w.one('undo the one before')).toBe('Undo your Holiday goal? Reply yes or no.'); // (something was said since)
     expect(w.state.goals).toHaveLength(1);
     await w.say('undo the £20 in holiday');
     expect(await w.one('undo the holiday goal')).toMatch(/^Removed your .* goal\./);
@@ -972,14 +1000,16 @@ describe('owner test, 16 Nov 2026: a yes to "Do you mean the £12 on lunch?" und
   it('yes removes that one spend; no leaves it; anything else is read as usual', async () => {
     const yes = await world();
     await yes.say('I spent £12 on lunch');
+    yes.clock.advanceMinutes(31);
     await yes.say('what can I spend today?');
-    expect(await yes.one('undo')).toBe('Do you mean the £12 on lunch? Reply yes, or say "undo the £12 on lunch".');
+    expect(await yes.one('undo')).toBe('Undo the £12 on lunch? Reply yes or no.');
     expect(yes.cash()).toHaveLength(1);
     expect(await yes.one('yes')).toMatch(/^Removed: £12 on lunch\./);
     expect(yes.cash()).toHaveLength(0);
 
     const no = await world();
     await no.say('I spent £12 on lunch');
+    no.clock.advanceMinutes(31);
     await no.say('what can I spend today?');
     await no.say('undo');
     expect(await no.one('no')).toBe("OK, I've left it as it is.");
@@ -988,6 +1018,7 @@ describe('owner test, 16 Nov 2026: a yes to "Do you mean the £12 on lunch?" und
 
     const other = await world();
     await other.say('I spent £12 on lunch');
+    other.clock.advanceMinutes(31);
     await other.say('what can I spend today?');
     await other.say('undo');
     await other.say('I spent £3 on coffee');

@@ -5,7 +5,8 @@
  * S6.2 / S2.2 (owner question C1, default wording): the one reply to a card number, password, PIN or one-time code typed in chat
  * (SECRET_GUARD_ENABLED=1, brain/secretTurn.ts). Nothing from the message is saved.
  */
-export const SECRET_REPLY = "Don't send me that. I never need card numbers, passwords, PINs or codes.";
+// (Polish run, rig B row 22: it also says the secret was not kept; the inbox copy is replaced by a placeholder, secretTurn.ts.)
+export const SECRET_REPLY = "Don't send me that. I haven't kept it, and I never need card numbers, passwords, PINs or codes.";
 
 /** What such a message becomes in the person's inbox once read (never kept as typed; the same mechanism as payee details). */
 export const SECRET_INBOX_PLACEHOLDER = '[private details removed]';

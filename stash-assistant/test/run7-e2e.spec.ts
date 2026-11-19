@@ -474,6 +474,9 @@ describe('adversarial: sentences, amounts and currencies', () => {
     await w.say('undo');
     await w.say('split £60 dinner with Jay and Priya');
     await w.say('undo');            // during the question: the question is still open
+    // (Fix round 2, N3: "nothing to undo" was said after the question, so the first yes gets the question again; the next one saves.)
+    expect((await w.say('yes'))[0].text).toMatch(/Shall I save it\?$/);
+    expect(w.s().splits ?? []).toHaveLength(0);
     await w.say('yes');
     expect(w.s().splits).toHaveLength(1);
     await w.say('undo');
@@ -484,12 +487,16 @@ describe('adversarial: sentences, amounts and currencies', () => {
     expect(w.figs()).toEqual(before);
   });
 
-  it('a split confirmation open, a find in between: the find does not touch it and the yes still saves it once', async () => {
+  it('a split confirmation open, a find in between: the find does not touch it; the yes gets the question again, the next saves it once', async () => {
     const w = await fresh();
     await w.say('split £60 dinner with Jay and Priya');
     const before = w.figs();
     await w.say('find me headphones under £40');
     expect(w.figs()).toEqual(before);
+    // (Fix round 2, N3: the find's reply came after the question, so a bare yes is asked again first.)
+    const again = (await w.say('yes')).map((m) => m.text).join('\n');
+    expect(again).toMatch(/Shall I save it\?$/);
+    expect(w.s().splits ?? []).toHaveLength(0);
     await w.say('yes');
     expect(w.s().splits).toHaveLength(1);
     expect(w.s().txns.filter((t) => t.amount === -6000)).toHaveLength(1);

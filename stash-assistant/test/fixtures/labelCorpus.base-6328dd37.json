@@ -1,0 +1,1758 @@
+[
+ {
+  "text": "I spent £12 on lunch",
+  "type": "log_spend",
+  "amount": 1200,
+  "day": null,
+  "category": "Food",
+  "label": "lunch"
+ },
+ {
+  "text": "spent 4.50 on coffee",
+  "type": "log_spend",
+  "amount": 450,
+  "day": null,
+  "category": "Food",
+  "label": "coffee"
+ },
+ {
+  "text": "paid £35 for a taxi",
+  "type": "log_spend",
+  "amount": 3500,
+  "day": null,
+  "category": "Transport",
+  "label": "taxi"
+ },
+ {
+  "text": "coffee £3.50",
+  "type": "log_spend",
+  "amount": 350,
+  "day": null,
+  "category": "Food",
+  "label": "coffee"
+ },
+ {
+  "text": "£8 haircut",
+  "type": "log_spend",
+  "amount": 800,
+  "day": null,
+  "category": "Health",
+  "label": "haircut"
+ },
+ {
+  "text": "lunch was £9",
+  "type": "log_spend",
+  "amount": 900,
+  "day": null,
+  "category": "Food",
+  "label": "lunch"
+ },
+ {
+  "text": "that cost me £25",
+  "type": "log_spend",
+  "amount": 2500,
+  "day": null,
+  "category": null,
+  "label": null
+ },
+ {
+  "text": "bought shoes for £60",
+  "type": "log_spend",
+  "amount": 6000,
+  "day": null,
+  "category": "Shopping",
+  "label": "shoes"
+ },
+ {
+  "text": "treated myself to a £14 takeaway",
+  "type": "log_spend",
+  "amount": 1400,
+  "day": null,
+  "category": "Food",
+  "label": "takeaway"
+ },
+ {
+  "text": "grabbed a sandwich for £4",
+  "type": "log_spend",
+  "amount": 400,
+  "day": null,
+  "category": "Food",
+  "label": "sandwich"
+ },
+ {
+  "text": "uber home £18",
+  "type": "log_spend",
+  "amount": 1800,
+  "day": null,
+  "category": "Transport",
+  "label": "uber home"
+ },
+ {
+  "text": "just spent £20 on petrol",
+  "type": "log_spend",
+  "amount": 2000,
+  "day": null,
+  "category": "Transport",
+  "label": "petrol"
+ },
+ {
+  "text": "I paid 12 quid for a haircut",
+  "type": "log_spend",
+  "amount": 1200,
+  "day": null,
+  "category": "Health",
+  "label": "haircut"
+ },
+ {
+  "text": "£45 on groceries today",
+  "type": "log_spend",
+  "amount": 4500,
+  "day": null,
+  "category": "Food",
+  "label": "groceries"
+ },
+ {
+  "text": "2 coffees £7",
+  "type": "log_spend",
+  "amount": 700,
+  "day": null,
+  "category": "Other",
+  "label": "coffees"
+ },
+ {
+  "text": "3 pints cost me £16.50",
+  "type": "log_spend",
+  "amount": 1650,
+  "day": null,
+  "category": "Other",
+  "label": "pints"
+ },
+ {
+  "text": "cinema tickets were £22",
+  "type": "log_spend",
+  "amount": 2200,
+  "day": null,
+  "category": "Entertainment",
+  "label": "cinema tickets"
+ },
+ {
+  "text": "bus fare £2.80",
+  "type": "log_spend",
+  "amount": 280,
+  "day": null,
+  "category": "Transport",
+  "label": "bus fare"
+ },
+ {
+  "text": "spent 20 on 3 coffees",
+  "type": "log_spend",
+  "amount": 2000,
+  "day": null,
+  "category": "Other",
+  "label": "coffees"
+ },
+ {
+  "text": "had a £6.50 breakfast",
+  "type": "log_spend",
+  "amount": 650,
+  "day": null,
+  "category": "Food",
+  "label": "breakfast"
+ },
+ {
+  "text": "£3 coffee",
+  "type": "log_spend",
+  "amount": 300,
+  "day": null,
+  "category": "Food",
+  "label": "coffee"
+ },
+ {
+  "text": "spent £5 on a bus",
+  "type": "log_spend",
+  "amount": 500,
+  "day": null,
+  "category": "Transport",
+  "label": "bus"
+ },
+ {
+  "text": "paid £12.99 for netflix",
+  "type": "log_spend",
+  "amount": 1299,
+  "day": null,
+  "category": "Other",
+  "label": "netflix"
+ },
+ {
+  "text": "£30 dinner out",
+  "type": "log_spend",
+  "amount": 3000,
+  "day": null,
+  "category": "Food",
+  "label": "dinner out"
+ },
+ {
+  "text": "spent £1,200 on a laptop",
+  "type": "log_spend",
+  "amount": 120000,
+  "day": null,
+  "category": "Other",
+  "label": "laptop"
+ },
+ {
+  "text": "bought lunch for £7.50",
+  "type": "log_spend",
+  "amount": 750,
+  "day": null,
+  "category": "Food",
+  "label": "lunch"
+ },
+ {
+  "text": "caught the 7.45 train, cost me £12",
+  "type": "log_spend",
+  "amount": 1200,
+  "day": null,
+  "category": "Transport",
+  "label": "caught train"
+ },
+ {
+  "text": "paid £8 for parking till 6.30",
+  "type": "log_spend",
+  "amount": 800,
+  "day": null,
+  "category": "Transport",
+  "label": "parking till"
+ },
+ {
+  "text": "spent 12.50 on lunch, only £20 left",
+  "type": "log_spend",
+  "amount": 1250,
+  "day": null,
+  "category": "Food",
+  "label": "lunch left"
+ },
+ {
+  "text": "spent 25.00 on dinner plus a £5 tip",
+  "type": "log_spend",
+  "amount": 2500,
+  "day": null,
+  "category": "Food",
+  "label": "dinner plus tip"
+ },
+ {
+  "text": "I spent £20 on what might be the worst pizza",
+  "type": "log_spend",
+  "amount": 2000,
+  "day": null,
+  "category": "Food",
+  "label": "what might be worst pizza"
+ },
+ {
+  "text": "paid £12 for lunch, will do better tomorrow",
+  "type": "log_spend",
+  "amount": 1200,
+  "day": null,
+  "category": "Food",
+  "label": "lunch will do better tomorrow"
+ },
+ {
+  "text": "bought a £30 top I may return",
+  "type": "log_spend",
+  "amount": 3000,
+  "day": null,
+  "category": "Other",
+  "label": "top may return"
+ },
+ {
+  "text": "spent £8 on lunch, could have been worse",
+  "type": "log_spend",
+  "amount": 800,
+  "day": null,
+  "category": "Food",
+  "label": "lunch could have been worse"
+ },
+ {
+  "text": "spent 20 on lunch",
+  "type": "log_spend",
+  "amount": 2000,
+  "day": null,
+  "category": "Food",
+  "label": "lunch"
+ },
+ {
+  "text": "paid 15 for lunch",
+  "type": "log_spend",
+  "amount": 1500,
+  "day": null,
+  "category": "Food",
+  "label": "lunch"
+ },
+ {
+  "text": "bought 2 coffees for £7",
+  "type": "log_spend",
+  "amount": 700,
+  "day": null,
+  "category": "Other",
+  "label": "coffees"
+ },
+ {
+  "text": "spent £15 on the best burger I could find",
+  "type": "log_spend",
+  "amount": 1500,
+  "day": null,
+  "category": "Food",
+  "label": "best burger could find"
+ },
+ {
+  "text": "paid £40 for petrol, will last the week",
+  "type": "log_spend",
+  "amount": 4000,
+  "day": null,
+  "category": "Transport",
+  "label": "petrol will last week"
+ },
+ {
+  "text": "spent £25 on a gift she will love",
+  "type": "log_spend",
+  "amount": 2500,
+  "day": null,
+  "category": "Shopping",
+  "label": "gift she will love"
+ },
+ {
+  "text": "bought a £5 coffee, fancy one",
+  "type": "log_spend",
+  "amount": 500,
+  "day": null,
+  "category": "Food",
+  "label": "coffee fancy one"
+ },
+ {
+  "text": "got a £6 sandwich, might get a drink later",
+  "type": "log_spend",
+  "amount": 600,
+  "day": null,
+  "category": "Food",
+  "label": "sandwich might get drink later"
+ },
+ {
+  "text": "bought lunch for £8, will spend £30 tonight",
+  "type": "log_spend",
+  "amount": 800,
+  "day": null,
+  "category": "Food",
+  "label": "lunch will"
+ },
+ {
+  "text": "got a £3 coffee, going to spend £20 on dinner later",
+  "type": "log_spend",
+  "amount": 300,
+  "day": null,
+  "category": "Food",
+  "label": "coffee going dinner later"
+ },
+ {
+  "text": "spent ₦2,000 on suya, will spend ₦5,000 tomorrow",
+  "type": "log_spend",
+  "amount": 200000,
+  "day": null,
+  "category": "Other",
+  "label": "suya will tomorrow"
+ },
+ {
+  "text": "got a ₦1,500 shawarma, might get drinks later",
+  "type": "log_spend",
+  "amount": 150000,
+  "day": null,
+  "category": "Food",
+  "label": "shawarma might get drinks late"
+ },
+ {
+  "text": "bought 2 pints for £9, going to get 2 more",
+  "type": "log_spend",
+  "amount": 900,
+  "day": null,
+  "category": "Other",
+  "label": "pints going get more"
+ },
+ {
+  "text": "paid £12, will pay 20 tomorrow",
+  "type": "log_spend",
+  "amount": 1200,
+  "day": null,
+  "category": "Other",
+  "label": "will tomorrow"
+ },
+ {
+  "text": "had a £10 pizza, might get dessert",
+  "type": "log_spend",
+  "amount": 1000,
+  "day": null,
+  "category": "Food",
+  "label": "pizza might get dessert"
+ },
+ {
+  "text": "paid £4 for 3 coffees",
+  "type": "log_spend",
+  "amount": 400,
+  "day": null,
+  "category": "Other",
+  "label": "coffees"
+ },
+ {
+  "text": "spent ₦2,500 on lunch",
+  "type": "log_spend",
+  "amount": 250000,
+  "day": null,
+  "category": "Food",
+  "label": "lunch"
+ },
+ {
+  "text": "₦1,500 on transport",
+  "type": "log_spend",
+  "amount": 150000,
+  "day": null,
+  "category": "Other",
+  "label": "transport"
+ },
+ {
+  "text": "paid 3000 naira for data",
+  "type": "log_spend",
+  "amount": 300000,
+  "day": null,
+  "category": "Other",
+  "label": "data"
+ },
+ {
+  "text": "spent 3000 on suya",
+  "type": "log_spend",
+  "amount": 300000,
+  "day": null,
+  "category": "Other",
+  "label": "suya"
+ },
+ {
+  "text": "spent £1 500 on rent",
+  "type": "log_spend",
+  "amount": 150000,
+  "day": null,
+  "category": "Other",
+  "label": "rent"
+ },
+ {
+  "text": "spent £5 000 on a car",
+  "type": "log_spend",
+  "amount": 500000,
+  "day": null,
+  "category": "Other",
+  "label": "car"
+ },
+ {
+  "text": "paid 2 500 quid for the car",
+  "type": "log_spend",
+  "amount": 250000,
+  "day": null,
+  "category": "Other",
+  "label": "car"
+ },
+ {
+  "text": "spent £3 grand on a car",
+  "type": "log_spend",
+  "amount": 300000,
+  "day": null,
+  "category": "Other",
+  "label": "car"
+ },
+ {
+  "text": "spent ₦5 thousand on food",
+  "type": "log_spend",
+  "amount": 500000,
+  "day": null,
+  "category": "Food",
+  "label": "food"
+ },
+ {
+  "text": "paid 5 thousand naira for data",
+  "type": "log_spend",
+  "amount": 500000,
+  "day": null,
+  "category": "Other",
+  "label": "data"
+ },
+ {
+  "text": "paid ₦2 billion for land",
+  "type": "log_spend",
+  "amount": 200000000000,
+  "day": null,
+  "category": "Other",
+  "label": "land"
+ },
+ {
+  "text": "spent £20 on lunch this morning",
+  "type": "log_spend",
+  "amount": 2000,
+  "day": null,
+  "category": "Food",
+  "label": "lunch"
+ },
+ {
+  "text": "saved £5 and spent £12 on lunch",
+  "type": "log_spend",
+  "amount": 1200,
+  "day": null,
+  "category": "Food",
+  "label": "saved lunch"
+ },
+ {
+  "text": "lunch paid £12",
+  "type": "log_spend",
+  "amount": 1200,
+  "day": null,
+  "category": "Food",
+  "label": "lunch"
+ },
+ {
+  "text": "petrol paid £40",
+  "type": "log_spend",
+  "amount": 4000,
+  "day": null,
+  "category": "Transport",
+  "label": "petrol"
+ },
+ {
+  "text": "rent paid £1,250",
+  "type": "log_spend",
+  "amount": 125000,
+  "day": null,
+  "category": "Other",
+  "label": "rent"
+ },
+ {
+  "text": "uber paid £20",
+  "type": "log_spend",
+  "amount": 2000,
+  "day": null,
+  "category": "Transport",
+  "label": "uber"
+ },
+ {
+  "text": "card paid £30 for petrol",
+  "type": "log_spend",
+  "amount": 3000,
+  "day": null,
+  "category": "Transport",
+  "label": "petrol"
+ },
+ {
+  "text": "me and Sam paid £30 for dinner",
+  "type": "log_spend",
+  "amount": 3000,
+  "day": null,
+  "category": "Food",
+  "label": "sam dinner"
+ },
+ {
+  "text": "he paid for drinks and I paid £20 for food",
+  "type": "log_spend",
+  "amount": 2000,
+  "day": null,
+  "category": "Food",
+  "label": "he drinks food"
+ },
+ {
+  "text": "spent £5 in tips",
+  "type": "log_spend",
+  "amount": 500,
+  "day": null,
+  "category": "Other",
+  "label": "tips"
+ },
+ {
+  "text": "paid £10 in tips",
+  "type": "log_spend",
+  "amount": 1000,
+  "day": null,
+  "category": "Other",
+  "label": "tips"
+ },
+ {
+  "text": "found a £15 top in the sale",
+  "type": "log_spend",
+  "amount": 1500,
+  "day": null,
+  "category": "Other",
+  "label": "found top sale"
+ },
+ {
+  "text": "made a £50 payment on my credit card",
+  "type": "log_spend",
+  "amount": 5000,
+  "day": null,
+  "category": "Other",
+  "label": "made payment credit"
+ },
+ {
+  "text": "made a £20 donation to charity",
+  "type": "log_spend",
+  "amount": 2000,
+  "day": null,
+  "category": "Other",
+  "label": "made donation charity"
+ },
+ {
+  "text": "landed at Heathrow, taxi £60",
+  "type": "log_spend",
+  "amount": 6000,
+  "day": null,
+  "category": "Transport",
+  "label": "landed heathrow taxi"
+ },
+ {
+  "text": "returned to work, lunch £8",
+  "type": "log_spend",
+  "amount": 800,
+  "day": null,
+  "category": "Food",
+  "label": "returned work lunch"
+ },
+ {
+  "text": "came in on the train, £12",
+  "type": "log_spend",
+  "amount": 1200,
+  "day": null,
+  "category": "Transport",
+  "label": "came train"
+ },
+ {
+  "text": "took out £50 and spent £30 on drinks",
+  "type": "log_spend",
+  "amount": 3000,
+  "day": null,
+  "category": "Food",
+  "label": "took out drinks"
+ },
+ {
+  "text": "got £20 cash out and bought lunch £8",
+  "type": "log_spend",
+  "amount": 800,
+  "day": null,
+  "category": "Food",
+  "label": "out lunch"
+ },
+ {
+  "text": "cash withdrawal fee £2",
+  "type": "log_spend",
+  "amount": 200,
+  "day": null,
+  "category": "Other",
+  "label": "withdrawal fee"
+ },
+ {
+  "text": "taxi £12 back home",
+  "type": "log_spend",
+  "amount": 1200,
+  "day": null,
+  "category": "Transport",
+  "label": "taxi back home"
+ },
+ {
+  "text": "train £30 back to leeds",
+  "type": "log_spend",
+  "amount": 3000,
+  "day": null,
+  "category": "Transport",
+  "label": "train back leeds"
+ },
+ {
+  "text": "bolt ₦3,500 back home",
+  "type": "log_spend",
+  "amount": 350000,
+  "day": null,
+  "category": "Transport",
+  "label": "bolt back home"
+ },
+ {
+  "text": "got sent a £60 parking fine",
+  "type": "log_spend",
+  "amount": 6000,
+  "day": null,
+  "category": "Transport",
+  "label": "sent parking fine"
+ },
+ {
+  "text": "was sent a £40 bill for the repair",
+  "type": "log_spend",
+  "amount": 4000,
+  "day": null,
+  "category": "Bills",
+  "label": "sent bill repair"
+ },
+ {
+  "text": "got sent a ₦20,000 bill",
+  "type": "log_spend",
+  "amount": 2000000,
+  "day": null,
+  "category": "Bills",
+  "label": "sent bill"
+ },
+ {
+  "text": "the shop sold me a charger for £15",
+  "type": "log_spend",
+  "amount": 1500,
+  "day": null,
+  "category": "Food",
+  "label": "shop sold charger"
+ },
+ {
+  "text": "they sold me a £30 ticket",
+  "type": "log_spend",
+  "amount": 3000,
+  "day": null,
+  "category": "Transport",
+  "label": "they sold ticket"
+ },
+ {
+  "text": "topped up my oyster balance £20",
+  "type": "log_spend",
+  "amount": 2000,
+  "day": null,
+  "category": "Transport",
+  "label": "topped oyster balance"
+ },
+ {
+  "text": "topped up my phone balance ₦2,000",
+  "type": "log_spend",
+  "amount": 200000,
+  "day": null,
+  "category": "Other",
+  "label": "topped phone balance"
+ },
+ {
+  "text": "balance bike £40",
+  "type": "log_spend",
+  "amount": 4000,
+  "day": null,
+  "category": "Other",
+  "label": "balance bike"
+ },
+ {
+  "text": "only got £10 of petrol",
+  "type": "log_spend",
+  "amount": 1000,
+  "day": null,
+  "category": "Transport",
+  "label": "petrol"
+ },
+ {
+  "text": "I've got £40 of shopping",
+  "type": "log_spend",
+  "amount": 4000,
+  "day": null,
+  "category": "Food",
+  "label": "shopping"
+ },
+ {
+  "text": "lunch £15 on me",
+  "type": "log_spend",
+  "amount": 1500,
+  "day": null,
+  "category": "Food",
+  "label": "lunch"
+ },
+ {
+  "text": "window cleaner £15 cash in hand",
+  "type": "log_spend",
+  "amount": 1500,
+  "day": null,
+  "category": "Other",
+  "label": "window cleaner hand"
+ },
+ {
+  "text": "won £5 but spent £10 on tickets",
+  "type": "log_spend",
+  "amount": 1000,
+  "day": null,
+  "category": "Entertainment",
+  "label": "won but tickets"
+ },
+ {
+  "text": "got £20 from mum and spent £8 on lunch",
+  "type": "log_spend",
+  "amount": 800,
+  "day": null,
+  "category": "Food",
+  "label": "from mum lunch"
+ },
+ {
+  "text": "got £20 from mum, lunch £8",
+  "type": "log_spend",
+  "amount": 800,
+  "day": null,
+  "category": "Food",
+  "label": "from mum lunch"
+ },
+ {
+  "text": "got ₦10,000 from my aunt and spent ₦3,000 on suya",
+  "type": "log_spend",
+  "amount": 300000,
+  "day": null,
+  "category": "Other",
+  "label": "from aunt suya"
+ },
+ {
+  "text": "won £50 at bingo then spent £20 on drinks",
+  "type": "log_spend",
+  "amount": 2000,
+  "day": null,
+  "category": "Food",
+  "label": "won bingo then drinks"
+ },
+ {
+  "text": "sold my bike for £100 and bought a £30 helmet",
+  "type": "log_spend",
+  "amount": 3000,
+  "day": null,
+  "category": "Other",
+  "label": "sold bike helmet"
+ },
+ {
+  "text": "sold my old phone for ₦50,000, spent ₦5,000 on data",
+  "type": "log_spend",
+  "amount": 500000,
+  "day": null,
+  "category": "Other",
+  "label": "sold old phone data"
+ },
+ {
+  "text": "got paid £1200 and spent £40 on a takeaway",
+  "type": "log_spend",
+  "amount": 4000,
+  "day": null,
+  "category": "Food",
+  "label": "takeaway"
+ },
+ {
+  "text": "my bonus came in so bought £60 trainers",
+  "type": "log_spend",
+  "amount": 6000,
+  "day": null,
+  "category": "Shopping",
+  "label": "bonus came so trainers"
+ },
+ {
+  "text": "cab £25 back to the hotel",
+  "type": "log_spend",
+  "amount": 2500,
+  "day": null,
+  "category": "Transport",
+  "label": "cab back hotel"
+ },
+ {
+  "text": "mum sent me £50, petrol £30",
+  "type": "log_spend",
+  "amount": 3000,
+  "day": null,
+  "category": "Transport",
+  "label": "mum sent petrol"
+ },
+ {
+  "text": "found £10 and bought a £4 coffee",
+  "type": "log_spend",
+  "amount": 400,
+  "day": null,
+  "category": "Food",
+  "label": "found coffee"
+ },
+ {
+  "text": "made £40 in tips, spent £15 on food",
+  "type": "log_spend",
+  "amount": 1500,
+  "day": null,
+  "category": "Food",
+  "label": "made tips food"
+ },
+ {
+  "text": "my salary landed, paid ₦15,000 for transport",
+  "type": "log_spend",
+  "amount": 1500000,
+  "day": null,
+  "category": "Other",
+  "label": "salary landed transport"
+ },
+ {
+  "text": "balance top up £10",
+  "type": "log_spend",
+  "amount": 1000,
+  "day": null,
+  "category": "Other",
+  "label": "balance top"
+ },
+ {
+  "text": "I've got £20 left after spending £15 on lunch",
+  "type": "log_spend",
+  "amount": 1500,
+  "day": null,
+  "category": "Food",
+  "label": "left after lunch"
+ },
+ {
+  "text": "only got ₦2,000 of airtime",
+  "type": "log_spend",
+  "amount": 200000,
+  "day": null,
+  "category": "Other",
+  "label": "airtime"
+ },
+ {
+  "text": "I have £30 on me, spent £12 on lunch",
+  "type": "log_spend",
+  "amount": 1200,
+  "day": null,
+  "category": "Food",
+  "label": "have lunch"
+ },
+ {
+  "text": "saved £20 and spent £15 on a top",
+  "type": "log_spend",
+  "amount": 1500,
+  "day": null,
+  "category": "Other",
+  "label": "saved top"
+ },
+ {
+  "text": "drinks were £24, won £10 on the quiz",
+  "type": "log_spend",
+  "amount": 2400,
+  "day": null,
+  "category": "Food",
+  "label": "drinks won quiz"
+ },
+ {
+  "text": "drinks were ₦8,000, won ₦2,000 on the quiz",
+  "type": "log_spend",
+  "amount": 800000,
+  "day": null,
+  "category": "Food",
+  "label": "drinks won quiz"
+ },
+ {
+  "text": "chops ₦4,000 on me",
+  "type": "log_spend",
+  "amount": 400000,
+  "day": null,
+  "category": "Other",
+  "label": "chops"
+ },
+ {
+  "text": "the cashier sold me a £3 bag",
+  "type": "log_spend",
+  "amount": 300,
+  "day": null,
+  "category": "Shopping",
+  "label": "cashier sold bag"
+ },
+ {
+  "text": "they sold me a ₦6,000 ticket",
+  "type": "log_spend",
+  "amount": 600000,
+  "day": null,
+  "category": "Transport",
+  "label": "they sold ticket"
+ },
+ {
+  "text": "pocket money £10, spent £6 on sweets",
+  "type": "log_spend",
+  "amount": 600,
+  "day": null,
+  "category": "Other",
+  "label": "pocket money sweets"
+ },
+ {
+  "text": "£500 bonus and bought a £200 tv",
+  "type": "log_spend",
+  "amount": 20000,
+  "day": null,
+  "category": "Other",
+  "label": "bonus tv"
+ },
+ {
+  "text": "my salary of ₦150,000 came in, paid ₦20,000 for rent",
+  "type": "log_spend",
+  "amount": 2000000,
+  "day": null,
+  "category": "Other",
+  "label": "salary came rent"
+ },
+ {
+  "text": "got sent ₦5,000 by my brother, bolt ₦2,500",
+  "type": "log_spend",
+  "amount": 250000,
+  "day": null,
+  "category": "Transport",
+  "label": "sent by brother bolt"
+ },
+ {
+  "text": "won the raffle, keke ₦500",
+  "type": "log_spend",
+  "amount": 50000,
+  "day": null,
+  "category": "Other",
+  "label": "won raffle keke"
+ },
+ {
+  "text": "didnt have breakfast so spent £6 on a sandwich",
+  "type": "log_spend",
+  "amount": 600,
+  "day": null,
+  "category": "Food",
+  "label": "didnt have breakfast so sandwi"
+ },
+ {
+  "text": "cant believe i spent £40 on dinner",
+  "type": "log_spend",
+  "amount": 4000,
+  "day": null,
+  "category": "Food",
+  "label": "cant believe dinner"
+ },
+ {
+  "text": "can't believe I spent £40 on dinner",
+  "type": "unknown"
+ },
+ {
+  "text": "spent £12 on lunch, not bad",
+  "type": "log_spend",
+  "amount": 1200,
+  "day": null,
+  "category": "Food",
+  "label": "lunch not bad"
+ },
+ {
+  "text": "no way, spent £60 on shoes",
+  "type": "log_spend",
+  "amount": 6000,
+  "day": null,
+  "category": "Shopping",
+  "label": "no way shoes"
+ },
+ {
+  "text": "just spent 4.50 on a coffee cash btw",
+  "type": "log_spend",
+  "amount": 450,
+  "day": null,
+  "category": "Food",
+  "label": "coffee btw"
+ },
+ {
+  "text": "i spent 20 on a taxi lol never again",
+  "type": "log_spend",
+  "amount": 2000,
+  "day": null,
+  "category": "Transport",
+  "label": "taxi lol never again"
+ },
+ {
+  "text": "just spent £15 at tesco, should have gone to aldi",
+  "type": "log_spend",
+  "amount": 1500,
+  "day": null,
+  "category": "Other",
+  "label": "tesco should have gone aldi"
+ },
+ {
+  "text": "spent £12 on lunch",
+  "type": "log_spend",
+  "amount": 1200,
+  "day": null,
+  "category": "Food",
+  "label": "lunch"
+ },
+ {
+  "text": "spent 12 on lunch",
+  "type": "log_spend",
+  "amount": 1200,
+  "day": null,
+  "category": "Food",
+  "label": "lunch"
+ },
+ {
+  "text": "£12 on lunch",
+  "type": "log_spend",
+  "amount": 1200,
+  "day": null,
+  "category": "Food",
+  "label": "lunch"
+ },
+ {
+  "text": "spent £5 on coffee",
+  "type": "log_spend",
+  "amount": 500,
+  "day": null,
+  "category": "Food",
+  "label": "coffee"
+ },
+ {
+  "text": "spent £10 on fish and chips",
+  "type": "log_spend",
+  "amount": 1000,
+  "day": null,
+  "category": "Food",
+  "label": "fish chips"
+ },
+ {
+  "text": "spent £8 on lunch at pret",
+  "type": "log_spend",
+  "amount": 800,
+  "day": null,
+  "category": "Food",
+  "label": "lunch pret"
+ },
+ {
+  "text": "paid £20 for parking",
+  "type": "log_spend",
+  "amount": 2000,
+  "day": null,
+  "category": "Transport",
+  "label": "parking"
+ },
+ {
+  "text": "bought a coffee for £3",
+  "type": "log_spend",
+  "amount": 300,
+  "day": null,
+  "category": "Food",
+  "label": "coffee"
+ },
+ {
+  "text": "spent £30 in primark",
+  "type": "log_spend",
+  "amount": 3000,
+  "day": null,
+  "category": "Other",
+  "label": "primark"
+ },
+ {
+  "text": "spent £25 at m&s",
+  "type": "log_spend",
+  "amount": 2500,
+  "day": null,
+  "category": "Other",
+  "label": "m&s"
+ },
+ {
+  "text": "spent £9 on a haircut tbh",
+  "type": "log_spend",
+  "amount": 900,
+  "day": null,
+  "category": "Health",
+  "label": "haircut tbh"
+ },
+ {
+  "text": "spent £14 on pizza haha",
+  "type": "log_spend",
+  "amount": 1400,
+  "day": null,
+  "category": "Food",
+  "label": "pizza haha"
+ },
+ {
+  "text": "spent £3 on a meal deal smh",
+  "type": "log_spend",
+  "amount": 300,
+  "day": null,
+  "category": "Food",
+  "label": "meal deal smh"
+ },
+ {
+  "text": "spent £50 on a jacket though",
+  "type": "log_spend",
+  "amount": 5000,
+  "day": null,
+  "category": "Shopping",
+  "label": "jacket though"
+ },
+ {
+  "text": "spent £7 on a burrito but it was worth it",
+  "type": "log_spend",
+  "amount": 700,
+  "day": null,
+  "category": "Other",
+  "label": "burrito but worth"
+ },
+ {
+  "text": "spent £4 on snacks and then went home",
+  "type": "log_spend",
+  "amount": 400,
+  "day": null,
+  "category": "Food",
+  "label": "snacks then went home"
+ },
+ {
+  "text": "spent £6 on a sandwich which was rubbish",
+  "type": "log_spend",
+  "amount": 600,
+  "day": null,
+  "category": "Food",
+  "label": "sandwich which rubbish"
+ },
+ {
+  "text": "spent £11 on a cinema ticket because i was bored",
+  "type": "log_spend",
+  "amount": 1100,
+  "day": null,
+  "category": "Transport",
+  "label": "cinema ticket because bored"
+ },
+ {
+  "text": "spent £6 on a sandwich so hungry",
+  "type": "log_spend",
+  "amount": 600,
+  "day": null,
+  "category": "Food",
+  "label": "sandwich so hungry"
+ },
+ {
+  "text": "spent £5 on coffee again",
+  "type": "log_spend",
+  "amount": 500,
+  "day": null,
+  "category": "Food",
+  "label": "coffee again"
+ },
+ {
+  "text": "spent £20 on drinks 🍻",
+  "type": "log_spend",
+  "amount": 2000,
+  "day": null,
+  "category": "Food",
+  "label": "drinks"
+ },
+ {
+  "text": "ugh spent £18 on a takeaway. never again",
+  "type": "log_spend",
+  "amount": 1800,
+  "day": null,
+  "category": "Food",
+  "label": "ugh takeaway never again"
+ },
+ {
+  "text": "honestly spent £35 on groceries at lidl",
+  "type": "log_spend",
+  "amount": 3500,
+  "day": null,
+  "category": "Food",
+  "label": "honestly groceries lidl"
+ },
+ {
+  "text": "had a rough day so spent £6 on chocolate",
+  "type": "log_spend",
+  "amount": 600,
+  "day": null,
+  "category": "Other",
+  "label": "rough day so chocolate"
+ },
+ {
+  "text": "spent £12.50 on a sandwich and crisps",
+  "type": "log_spend",
+  "amount": 1250,
+  "day": null,
+  "category": "Food",
+  "label": "sandwich crisps"
+ },
+ {
+  "text": "spent £45 on a birthday present for my sister",
+  "type": "log_spend",
+  "amount": 4500,
+  "day": null,
+  "category": "Shopping",
+  "label": "birthday present sister"
+ },
+ {
+  "text": "spent £100 on a very expensive pair of running trainers",
+  "type": "log_spend",
+  "amount": 10000,
+  "day": null,
+  "category": "Other",
+  "label": "very expensive pair running tr"
+ },
+ {
+  "text": "spent £2 on a supercalifragilisticexpialidocious lolly",
+  "type": "log_spend",
+  "amount": 200,
+  "day": null,
+  "category": "Other",
+  "label": "supercalifragilisticexpialidoc"
+ },
+ {
+  "text": "bought lunch for £8",
+  "type": "log_spend",
+  "amount": 800,
+  "day": null,
+  "category": "Food",
+  "label": "lunch"
+ },
+ {
+  "text": "£20 on petrol",
+  "type": "log_spend",
+  "amount": 2000,
+  "day": null,
+  "category": "Transport",
+  "label": "petrol"
+ },
+ {
+  "text": "spent £15 on uber",
+  "type": "log_spend",
+  "amount": 1500,
+  "day": null,
+  "category": "Transport",
+  "label": "uber"
+ },
+ {
+  "text": "grabbed a coffee for £3.50",
+  "type": "log_spend",
+  "amount": 350,
+  "day": null,
+  "category": "Food",
+  "label": "coffee"
+ },
+ {
+  "text": "bought petrol for £50 at shell",
+  "type": "log_spend",
+  "amount": 5000,
+  "day": null,
+  "category": "Transport",
+  "label": "petrol shell"
+ },
+ {
+  "text": "bought groceries for £45 at aldi",
+  "type": "log_spend",
+  "amount": 4500,
+  "day": null,
+  "category": "Food",
+  "label": "groceries aldi"
+ },
+ {
+  "text": "bought lunch for £8 with jay",
+  "type": "log_spend",
+  "amount": 800,
+  "day": null,
+  "category": "Food",
+  "label": "lunch jay"
+ },
+ {
+  "text": "got a sandwich for £4 from tesco",
+  "type": "log_spend",
+  "amount": 400,
+  "day": null,
+  "category": "Food",
+  "label": "sandwich from tesco"
+ },
+ {
+  "text": "bought a present for £20 for my sister",
+  "type": "log_spend",
+  "amount": 2000,
+  "day": null,
+  "category": "Shopping",
+  "label": "present sister"
+ },
+ {
+  "text": "got lunch £8 at pret",
+  "type": "log_spend",
+  "amount": 800,
+  "day": null,
+  "category": "Food",
+  "label": "lunch pret"
+ },
+ {
+  "text": "spent £12. lunch",
+  "type": "log_spend",
+  "amount": 1200,
+  "day": null,
+  "category": "Food",
+  "label": "lunch"
+ },
+ {
+  "text": "i spent £12, it was on lunch",
+  "type": "log_spend",
+  "amount": 1200,
+  "day": null,
+  "category": "Food",
+  "label": "lunch"
+ },
+ {
+  "text": "bought a coffee for £3 from costa",
+  "type": "log_spend",
+  "amount": 300,
+  "day": null,
+  "category": "Food",
+  "label": "coffee from costa"
+ },
+ {
+  "text": "got dinner £25 with sam",
+  "type": "log_spend",
+  "amount": 2500,
+  "day": null,
+  "category": "Food",
+  "label": "dinner sam"
+ },
+ {
+  "text": "paid £30 for drinks with the team",
+  "type": "log_spend",
+  "amount": 3000,
+  "day": null,
+  "category": "Food",
+  "label": "drinks team"
+ },
+ {
+  "text": "bought flowers for £15 for my mum",
+  "type": "log_spend",
+  "amount": 1500,
+  "day": null,
+  "category": "Other",
+  "label": "flowers mum"
+ },
+ {
+  "text": "got a taxi for £18 from the station",
+  "type": "log_spend",
+  "amount": 1800,
+  "day": null,
+  "category": "Transport",
+  "label": "taxi from station"
+ },
+ {
+  "text": "spent £40 on food at tesco",
+  "type": "log_spend",
+  "amount": 4000,
+  "day": null,
+  "category": "Food",
+  "label": "food tesco"
+ },
+ {
+  "text": "bought shoes for £60 from next",
+  "type": "log_spend",
+  "amount": 6000,
+  "day": null,
+  "category": "Shopping",
+  "label": "shoes from next"
+ },
+ {
+  "text": "got a haircut for £15 at the barbers",
+  "type": "log_spend",
+  "amount": 1500,
+  "day": null,
+  "category": "Health",
+  "label": "haircut barbers"
+ },
+ {
+  "text": "paid £9 for a pizza from dominos",
+  "type": "log_spend",
+  "amount": 900,
+  "day": null,
+  "category": "Food",
+  "label": "pizza from dominos"
+ },
+ {
+  "text": "bought a book for £8 off amazon",
+  "type": "log_spend",
+  "amount": 800,
+  "day": null,
+  "category": "Shopping",
+  "label": "book off amazon"
+ },
+ {
+  "text": "got trainers £70 off asos",
+  "type": "log_spend",
+  "amount": 7000,
+  "day": null,
+  "category": "Shopping",
+  "label": "trainers off asos"
+ },
+ {
+  "text": "spent £22 on a gift for my brother",
+  "type": "log_spend",
+  "amount": 2200,
+  "day": null,
+  "category": "Shopping",
+  "label": "gift brother"
+ },
+ {
+  "text": "paid £6 for parking at the hospital",
+  "type": "log_spend",
+  "amount": 600,
+  "day": null,
+  "category": "Transport",
+  "label": "parking hospital"
+ },
+ {
+  "text": "bought a train ticket for £35 to london",
+  "type": "log_spend",
+  "amount": 3500,
+  "day": null,
+  "category": "Transport",
+  "label": "train ticket london"
+ },
+ {
+  "text": "spent £50 on a train to manchester",
+  "type": "log_spend",
+  "amount": 5000,
+  "day": null,
+  "category": "Transport",
+  "label": "train manchester"
+ },
+ {
+  "text": "got a meal deal £3.50 from boots",
+  "type": "log_spend",
+  "amount": 350,
+  "day": null,
+  "category": "Food",
+  "label": "meal deal from boots"
+ },
+ {
+  "text": "paid £100 for car insurance",
+  "type": "log_spend",
+  "amount": 10000,
+  "day": null,
+  "category": "Bills",
+  "label": "car insurance"
+ },
+ {
+  "text": "bought milk for £1.20 at the corner shop",
+  "type": "log_spend",
+  "amount": 120,
+  "day": null,
+  "category": "Food",
+  "label": "milk corner shop"
+ },
+ {
+  "text": "spent £14 at the cinema with friends",
+  "type": "log_spend",
+  "amount": 1400,
+  "day": null,
+  "category": "Entertainment",
+  "label": "cinema friends"
+ },
+ {
+  "text": "bought a jacket for £45 for him",
+  "type": "log_spend",
+  "amount": 4500,
+  "day": null,
+  "category": "Shopping",
+  "label": "jacket him"
+ },
+ {
+  "text": "got breakfast £7 with mum",
+  "type": "log_spend",
+  "amount": 700,
+  "day": null,
+  "category": "Food",
+  "label": "breakfast mum"
+ },
+ {
+  "text": "£12 lunch with jay",
+  "type": "log_spend",
+  "amount": 1200,
+  "day": null,
+  "category": "Food",
+  "label": "lunch jay"
+ },
+ {
+  "text": "lunch with jay £15",
+  "type": "log_spend",
+  "amount": 1500,
+  "day": null,
+  "category": "Food",
+  "label": "lunch jay"
+ },
+ {
+  "text": "coffee £3 at pret",
+  "type": "log_spend",
+  "amount": 300,
+  "day": null,
+  "category": "Food",
+  "label": "coffee pret"
+ },
+ {
+  "text": "taxi £20 from the airport",
+  "type": "log_spend",
+  "amount": 2000,
+  "day": null,
+  "category": "Transport",
+  "label": "taxi from airport"
+ },
+ {
+  "text": "£30 groceries from lidl",
+  "type": "log_spend",
+  "amount": 3000,
+  "day": null,
+  "category": "Food",
+  "label": "groceries from lidl"
+ },
+ {
+  "text": "dinner £40 at nandos",
+  "type": "log_spend",
+  "amount": 4000,
+  "day": null,
+  "category": "Food",
+  "label": "dinner nandos"
+ },
+ {
+  "text": "spent £5 on coffee with a friend",
+  "type": "log_spend",
+  "amount": 500,
+  "day": null,
+  "category": "Food",
+  "label": "coffee friend"
+ },
+ {
+  "text": "paid £60 for a gym membership",
+  "type": "log_spend",
+  "amount": 6000,
+  "day": null,
+  "category": "Health",
+  "label": "gym membership"
+ },
+ {
+  "text": "bought a £10 gift for jay",
+  "type": "log_spend",
+  "amount": 1000,
+  "day": null,
+  "category": "Shopping",
+  "label": "gift jay"
+ },
+ {
+  "text": "spent £8 on lunch from greggs",
+  "type": "log_spend",
+  "amount": 800,
+  "day": null,
+  "category": "Food",
+  "label": "lunch from greggs"
+ },
+ {
+  "text": "bought fuel for £55 at bp",
+  "type": "log_spend",
+  "amount": 5500,
+  "day": null,
+  "category": "Transport",
+  "label": "fuel bp"
+ },
+ {
+  "text": "paid £3 for a bus to work",
+  "type": "log_spend",
+  "amount": 300,
+  "day": null,
+  "category": "Transport",
+  "label": "bus work"
+ },
+ {
+  "text": "spent £18 on a takeaway from deliveroo",
+  "type": "log_spend",
+  "amount": 1800,
+  "day": null,
+  "category": "Food",
+  "label": "takeaway from deliveroo"
+ },
+ {
+  "text": "got a £4 coffee from starbucks",
+  "type": "log_spend",
+  "amount": 400,
+  "day": null,
+  "category": "Food",
+  "label": "coffee from starbucks"
+ },
+ {
+  "text": "bought vegetables for £6 at the market",
+  "type": "log_spend",
+  "amount": 600,
+  "day": null,
+  "category": "Other",
+  "label": "vegetables market"
+ },
+ {
+  "text": "i spent £20, it was on petrol",
+  "type": "log_spend",
+  "amount": 2000,
+  "day": null,
+  "category": "Transport",
+  "label": "petrol"
+ },
+ {
+  "text": "spent £15. pizza",
+  "type": "log_spend",
+  "amount": 1500,
+  "day": null,
+  "category": "Food",
+  "label": "pizza"
+ },
+ {
+  "text": "paid £25. it was for a haircut",
+  "type": "log_spend",
+  "amount": 2500,
+  "day": null,
+  "category": "Health",
+  "label": "haircut"
+ },
+ {
+  "text": "got £12 worth of petrol at esso",
+  "type": "log_spend",
+  "amount": 1200,
+  "day": null,
+  "category": "Transport",
+  "label": "worth petrol esso"
+ },
+ {
+  "text": "spent £9 at mcdonalds with the kids",
+  "type": "log_spend",
+  "amount": 900,
+  "day": null,
+  "category": "Other",
+  "label": "mcdonalds kids"
+ },
+ {
+  "text": "bought a phone case for £12 from argos",
+  "type": "log_spend",
+  "amount": 1200,
+  "day": null,
+  "category": "Shopping",
+  "label": "phone case from argos"
+ },
+ {
+  "text": "spent £35 at boots for medicine",
+  "type": "log_spend",
+  "amount": 3500,
+  "day": null,
+  "category": "Health",
+  "label": "boots medicine"
+ },
+ {
+  "text": "bought medicine for £8 at the pharmacy",
+  "type": "log_spend",
+  "amount": 800,
+  "day": null,
+  "category": "Health",
+  "label": "medicine pharmacy"
+ },
+ {
+  "text": "paid £70 for the electric bill",
+  "type": "log_spend",
+  "amount": 7000,
+  "day": null,
+  "category": "Bills",
+  "label": "electric bill"
+ },
+ {
+  "text": "spent £16 on cinema tickets for me and sam",
+  "type": "log_spend",
+  "amount": 1600,
+  "day": null,
+  "category": "Entertainment",
+  "label": "cinema tickets sam"
+ },
+ {
+  "text": "bought cat food for £11 at pets at home",
+  "type": "log_spend",
+  "amount": 1100,
+  "day": null,
+  "category": "Food",
+  "label": "cat food pets home"
+ }
+]

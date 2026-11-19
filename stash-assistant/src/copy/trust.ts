@@ -29,4 +29,4 @@ export const TRUST_EXPORT_OFF = "I can't send a copy of your data from the chat 
 export const TRUST_NO_ADMIN = "I can't change how Stash works from this chat. Ask me anything about your money.";
 
 /** C16: "are you a robot", "are you a real person", "am I talking to a human", "are you AI". */
-export const TRUST_BOT = "I'm Stash, an automated assistant, not a person. What can I help with?";
+export const TRUST_BOT = "I'm Stash, an automated money assistant, not a person. I keep track of your spending and bills and tell you what you can spend, in plain words.\n\nWhat can I help with?";

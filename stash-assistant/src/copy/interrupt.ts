@@ -21,6 +21,38 @@ export function goalLetGo(name?: string): string {
 /** Hardening C7 (UX-1): a bare yes or number after Stash's question timed out. Nothing saved. */
 export const TIMED_OUT = "That question timed out, so I haven't saved anything. Tell me again and I'll ask afresh.";
 
+/** Fix round 3 (H3): a text not understood while a question was open: the question is asked again under this line, never dropped. */
+export const NOT_CAUGHT = "I didn't catch that.";
+/** Polish run (rig B row 37): a bare yes or number after Stash's question closed (something else was said since). Nothing changed. */
+export const QUESTION_CLOSED = "That question has closed, so I haven't changed anything. Ask me again if you still want it.";
+
+/**
+ * Fix round 1 (review finding 4): a question that waited under "Undo …? Reply yes or no." and is not asked again (it timed out on its
+ * own clock, or the reply was a message of its own) is let go, in one line. Nothing was saved from it.
+ */
+/** Merge M3 (MR1b F1): a "did you mean" menu offering to log a spend, let go by a text of its own. */
+export function menuLetGo(amount: string): string {
+  return `I haven't logged the ${amount}.`;
+}
+/** Merge M3 (MR1b F1): "Is that the £12 … from your bank?" let go by a text of its own. */
+export const SAME_PAYMENT_LET_GO = "I've kept both.";
+
+export function heldLetGo(kind: 'goal' | 'split' | 'other', name?: string): string {
+  if (kind === 'goal') return goalLetGo(name);
+  if (kind === 'split') return "I've let the split question go, so that split isn't saved. Say it again if you still want it.";
+  return "I've let the earlier question go, so nothing was saved from it.";
+}
+
+/**
+ * Fix round 2 (N3): a bare answer to a send-money read-back (or its details or "which one" question) after Stash had sent something else
+ * since: the question was closed, nothing was set up.
+ */
+export const SENT_SINCE_SEND = "I'd sent you something else since, so I haven't sent anything. Say it again if you still want to.";
+/** Fix round 2 (N3): the same for the person's own payee details read back ("Put it on your split pages?"): nothing was saved. */
+export const SENT_SINCE_PAYEE = "I'd sent you something else since, so I haven't saved anything. Say it again if you still want to.";
+/** Fix round 2 (N1): a bare answer to a menu that was dropped when Stash asked something newer. Nothing was done from it. */
+export const MENU_CLOSED = "That menu closed when I asked you something else, so I haven't done anything from it. Say it again if you still want it.";
+
 /** Hardening C8 (UX-5): "cancel" while a question waited (a split's "who with?", a set-up question). The question is closed. */
 export const DROPPED = 'Okay, dropped that.';
 
@@ -39,6 +71,16 @@ export function setupStill(q: Question): string {
   const pick = options.length ? ` Reply ${options.length > 1 ? `${options.slice(0, -1).join(', ')} or ${options[options.length - 1]}` : options[0]}, or SKIP.` : ' Or reply SKIP.';
   return `Still open: ${singleQuestionMark(q.prompt)}${pick}`;
 }
+
+/** Fix round 5 (H4): "dunno" / "not sure" to a set-up question: asked again once, with one line of help. Nothing is picked. */
+export function setupDontKnow(q: Question): string {
+  const options = q.options.map((o) => `${o.key} for ${lowerFirst(o.label)}`);
+  const pick = options.length ? ` Reply ${options.length > 1 ? `${options.slice(0, -1).join(', ')} or ${options[options.length - 1]}` : options[0]}, or SKIP.` : ' Or reply SKIP.';
+  return `No problem. Pick the closest, or SKIP and I'll leave it out. ${singleQuestionMark(q.prompt)}${pick}`;
+}
+
+/** Review fix 2 (finding 6): "any questions for me?" with nothing waiting on them. */
+export const NOTHING_OPEN = "Nothing's waiting on you right now. Ask me anything about your money.";
 
 /** Hardening round 3: the "How much a week should I plan on?" offered again in one line. */
 export const SETUP_AMOUNT_STILL = 'Still open: how much a week should I plan on? Reply with an amount like £150, or SKIP.';

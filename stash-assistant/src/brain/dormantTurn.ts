@@ -13,6 +13,7 @@
 // FAIL-SAFE (showing data): an unreadable time counts as dormant (lock/dormant.ts); a passkey that cannot be checked just now is not
 // replaced by a weaker proof.
 import type { Deps, IsoTime, OutboundKind, UserState } from '../types';
+import { strictYesRaw } from './replyRead';
 import { dormantOn, isDormant, DORMANT_FRESH_START_MS } from '../lock/dormant';
 import { passkeysOf } from '../lock/passkey';
 import { createVerifyLink } from '../lock/verifyLink';
@@ -37,6 +38,11 @@ export interface DormantTurnCtx {
   say: (kind: OutboundKind, text: string) => Promise<void>;
   /** The old record was removed this turn (the router must not save it back). */
   removed: () => void;
+  /**
+   * Review finding 5: the text is a bare answer EXACTLY inline-replying to an older Stash message, not the fresh-start offer: its "yes"
+   * belongs to that message and never starts fresh (removeUser). The offer is let go and the usual dormant line goes instead.
+   */
+  yesElsewhere?: boolean;
 }
 
 export async function dormantTurn(state: UserState, raw: string, c: DormantTurnCtx, env: Env = process.env): Promise<boolean> {
@@ -51,8 +57,11 @@ export async function dormantTurn(state: UserState, raw: string, c: DormantTurnC
   const asked = Date.parse(lock.freshStartAskedAt ?? '');
   // Rework 1: a record with any billing (a subscription record, a payment on file, or founder months) is never removed by a fresh start:
   // unsure counts as keep (FAIL-SAFE, deleting to save keeping). It gets the try-later line instead; nothing of it is shown.
-  if (Number.isFinite(asked) && YES_RE.test(t) && billingHeld(state, c.now)) { delete lock.freshStartAskedAt; await c.say('reply', copy.DORMANT_TRY_LATER); return true; }
-  if (Number.isFinite(asked) && c.now.getTime() - asked >= 0 && c.now.getTime() - asked <= DORMANT_FRESH_START_MS && YES_RE.test(t)) {
+  // (Merge M6, MR3a finding 10: a fresh start removes everything, so it takes the strict YES on the raw text, replyRead.ts strictYesRaw:
+  // "yes 👎", "yes..", "yes?" are not it.)
+  const yes = YES_RE.test(t) && strictYesRaw(String(raw ?? ''), YES_RE) && !c.yesElsewhere;
+  if (Number.isFinite(asked) && yes && billingHeld(state, c.now)) { delete lock.freshStartAskedAt; await c.say('reply', copy.DORMANT_TRY_LATER); return true; }
+  if (Number.isFinite(asked) && c.now.getTime() - asked >= 0 && c.now.getTime() - asked <= DORMANT_FRESH_START_MS && yes) {
     await c.say('reply', copy.DORMANT_FRESH_START_DONE);
     removeUser(c.deps, state.profile.userId);
     c.removed();

@@ -9,7 +9,8 @@ import { signUp } from './support/signUp';
 import { handleInbound } from '../src/brain/router';
 import { advanceTo } from '../src/scheduler/scheduler';
 import { buildChatContext, refresh } from '../src/brain/context';
-import { guardReply, shortenReply, MAX_REPLY_WORDS } from '../src/brain/guard';
+import { guardReply, shortenReply } from '../src/brain/guard';
+import { REPLY_LIMITS } from '../src/brain/replyStyle';
 import { YES_NO_KINDS } from '../src/engine/answers';
 import type { ChatContext, Deps, OutboundMessage } from '../src/types';
 
@@ -34,13 +35,15 @@ describe('a waiting question is answered before memory reads the rest', () => {
     return { ...s, q: q! };
   }
 
-  it('"yes, going out friday": answer_ack, question answered, plan saved, at most one question', async () => {
+  it('"yes, going out friday": no clear yes: nothing answered, no plan saved, the question asked again', async () => {
+    // (Merge M6, MR3a finding 1, the decided rule, expectation changed: after a yes, only a joined sure spend of its own or a question the
+    // code answers with confidence makes it a clear yes. A plan, a fact, or "can I afford…" (the honest "I can't answer that exactly" line,
+    // no confident answer) is not: nothing is applied, nothing is noted, and the question is asked again.)
     const { say, state, q } = await withYesNo();
     const out = await say('yes, going out friday');
-    expect(out[0].kind).toBe('answer_ack');
-    expect(state.questions.find((x) => x.id === q.id)?.status).toBe('answered');
-    expect(state.memories?.some((m) => m.kind === 'event' && m.day === '2026-11-13' && m.status === 'active')).toBe(true);
-    expect(questions(out)).toBeLessThanOrEqual(1);
+    expect(state.questions.find((x) => x.id === q.id)?.status).toBe('asked');
+    expect(state.memories ?? []).toEqual([]);
+    expect(out.at(-1)?.text).toContain(q.prompt.split('\n')[0]);
   });
 
   it('a plain "yes" still just answers the question', async () => {
@@ -74,23 +77,24 @@ describe('shortening keeps figures whole', () => {
   // (still over 40 words, so the cut to whole sentences still happens).
   const tail = ' That is plenty for a quiet one so enjoy it and do not worry about the rest of the week at all.';
   const longTail = tail.repeat(2);
+  // Quality push (17 Nov 2026): the 40-word cut is now the 'short' length (a person who asked for short replies); the default is longer.
   function ctx(allowed: string[]): ChatContext {
-    return { ...({} as ChatContext), allowedNumbers: allowed };
+    return { ...({} as ChatContext), allowedNumbers: allowed, replyDetail: 'short' };
   }
   it('a £ decimal and a ₦ decimal in a long reply are kept exactly', () => {
     const gbp = guardReply(`You have £493.85 this week.${longTail}`, ctx(['£493.85']));
     expect(gbp.ok && gbp.text).toBe('You have £493.85 this week. That is plenty for a quiet one so enjoy it and do not worry about the rest of the week at all.');
     const ngn = guardReply(`You have ₦1,250.50 left.${longTail}`, ctx(['₦1,250.50']));
     expect(ngn.ok && ngn.text.startsWith('You have ₦1,250.50 left. ')).toBe(true);
-    expect(ngn.ok && ngn.text.split(/\s+/).length).toBeLessThanOrEqual(MAX_REPLY_WORDS);
+    expect(ngn.ok && ngn.text.split(/\s+/).length).toBeLessThanOrEqual(REPLY_LIMITS.short.words);
   });
   it('shortenReply never splits inside a figure or after an abbreviation', () => {
     const t = `Your rent is £493.85 a month, e.g. the flat on St. James Road costs ₦1,250.50 a day.${tail.repeat(3)}`;
-    const out = shortenReply(t)!;
+    const out = shortenReply(t, REPLY_LIMITS.short.words)!;
     expect(out).toContain('£493.85');
     expect(out).toContain('₦1,250.50');
     expect(out.startsWith('Your rent is £493.85 a month, e.g. the flat on St. James Road costs ₦1,250.50 a day.')).toBe(true);
-    expect(shortenReply(`Try e.g. a coffee.${tail.repeat(3)}`)!.startsWith('Try e.g. a coffee. That is plenty')).toBe(true);
+    expect(shortenReply(`Try e.g. a coffee.${tail.repeat(3)}`, REPLY_LIMITS.short.words)!.startsWith('Try e.g. a coffee. That is plenty')).toBe(true);
   });
   it('a made-up figure is still rejected, before and after the cut', () => {
     expect(guardReply(`You have £493.85 this week.${longTail}`, ctx(['£493.80'])).ok).toBe(false);
@@ -112,8 +116,10 @@ describe('forget and delete leave a waiting flow alone', () => {
     await s.say('save for a holiday');
     expect(s.state.flow).toBeDefined();
     const out = await s.say('forget it');
-    expect(out[0].text).toBe('I need an amount, like £400. How much do you want to save?');
-    expect(s.state.flow).toBeDefined();
+    // Fix round 4 (H-1): a way out lets an open question go first time, in the flow's own one line (never a memory "forgotten").
+    expect(out[0].text).toBe("Okay, I've dropped Holiday.");
+    expect(s.state.flow).toBeUndefined();
+    expect(s.state.memories?.[0]?.status ?? 'active').toBe('active');
   });
   // (Task 5.1: "delete my account" is now the data-deletion request, test/stop.spec.ts; this keeps the same check with another delete-ish text.)
   it('"delete the usual stuff" falls through to normal routing, not "I don\'t have that saved"', async () => {
@@ -166,31 +172,37 @@ describe('round 2: the rest of "yes, …" is never dropped; a bare forget in a m
     return { ...s, q };
   }
 
-  it('"yes, can I afford drinks tomorrow?": answer_ack plus the afford answer, one question at most', async () => {
+  it('"yes, can I afford drinks tomorrow?": no clear yes (no confident code answer): asked again', async () => {
+    // (Merge M6, MR3a finding 1, the decided rule, expectation changed: after a yes, only a joined sure spend of its own or a question the
+    // code answers with confidence makes it a clear yes. A plan, a fact, or "can I afford…" (the honest "I can't answer that exactly" line,
+    // no confident answer) is not: nothing is applied, nothing is noted, and the question is asked again.)
     const { say, state, q } = await jayWithYesNo();
     const out = await say('yes, can I afford drinks tomorrow?');
-    expect(out[0].kind).toBe('answer_ack');
-    expect(state.questions.find((x) => x.id === q.id)?.status).toBe('answered');
-    expect(out.length).toBeGreaterThanOrEqual(2);
-    expect(out[1].kind).toBe('reply');
-    expect(out[1].text).toContain("Here's what I know");
-    expect(questions(out)).toBeLessThanOrEqual(1);
+    expect(state.questions.find((x) => x.id === q.id)?.status).toBe('asked');
+    expect(state.memories ?? []).toEqual([]);
+    expect(out.at(-1)?.text).toContain(q.prompt.split('\n')[0]);
   });
 
-  it('"yes, going out friday" still answers, saves the plan and notes it', async () => {
-    const { say, state } = await jayWithYesNo();
+  it('"yes, going out friday": no clear yes: nothing saved, asked again', async () => {
+    // (Merge M6, MR3a finding 1, the decided rule, expectation changed: after a yes, only a joined sure spend of its own or a question the
+    // code answers with confidence makes it a clear yes. A plan, a fact, or "can I afford…" (the honest "I can't answer that exactly" line,
+    // no confident answer) is not: nothing is applied, nothing is noted, and the question is asked again.)
+    const { say, state, q } = await jayWithYesNo();
     const out = await say('yes, going out friday');
-    expect(out.map((m) => m.kind)).toEqual(['answer_ack', 'reply']);
-    expect(out[1].text).toMatch(/night out on Fri/);
-    expect(state.memories?.some((m) => m.kind === 'event' && m.day === '2026-11-13')).toBe(true);
+    expect(state.questions.find((x) => x.id === q.id)?.status).toBe('asked');
+    expect(state.memories ?? []).toEqual([]);
+    expect(out.at(-1)?.text).toContain(q.prompt.split('\n')[0]);
   });
 
-  it('"yes, I\'m at uni" answers, saves the fact quietly and adds nothing', async () => {
+  it('"yes, I\'m at uni": no clear yes: nothing saved, asked again', async () => {
+    // (Merge M6, MR3a finding 1, the decided rule, expectation changed: after a yes, only a joined sure spend of its own or a question the
+    // code answers with confidence makes it a clear yes. A plan, a fact, or "can I afford…" (the honest "I can't answer that exactly" line,
+    // no confident answer) is not: nothing is applied, nothing is noted, and the question is asked again.)
     const { say, state, q } = await jayWithYesNo();
     const out = await say("yes, I'm at uni");
-    expect(out.map((m) => m.kind)).toEqual(['answer_ack']);
-    expect(state.questions.find((x) => x.id === q.id)?.status).toBe('answered');
-    expect(state.memories?.map((m) => m.label)).toEqual(['University student']);
+    expect(state.questions.find((x) => x.id === q.id)?.status).toBe('asked');
+    expect(state.memories ?? []).toEqual([]);
+    expect(out.at(-1)?.text).toContain(q.prompt.split('\n')[0]);
   });
 
   it('a bare "forget it" in an open "did you mean" menu re-shows the menu and keeps the plan', async () => {
@@ -201,8 +213,11 @@ describe('round 2: the rest of "yes, …" is never dropped; a bare forget in a m
     expect(s.state.flow?.type).toBe('clarify');
     const out = await s.say('forget it');
     expect(out[0].text).not.toContain('forgotten');
-    // Task 4.1 (item 4): with no model, "forget it" is unparsed text, so it gets the "what I can do" line instead of a second menu.
-    expect(out[0].text).toContain("I'm not sure what you mean");
+    // Fix round 4 (H-1): "forget it" is a way out: the menu goes first time, in one line, and no note is forgotten (it was re-asked
+    // under "I didn't catch that." in fix round 3, which trapped people).
+    expect(out[0].text).not.toContain("I didn't catch that.");
+    expect(out[0].text).not.toContain('Did you mean');
+    expect(s.state.flow).toBeUndefined();
     expect(s.state.memories?.[0].status).toBe('active');
   });
 });

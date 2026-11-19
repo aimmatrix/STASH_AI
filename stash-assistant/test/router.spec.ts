@@ -65,7 +65,7 @@ describe('inbound plumbing', () => {
     const { say } = await setup();
     expect(texts(await say('how am I doing'))).toContain('£0 of £230 spent');
     expect(texts(await say("what's coming out"))).toContain('Coming out this week');
-    expect(texts(await say('help'))).toContain('what you can text me');
+    expect(texts(await say('help'))).toContain('what you can spend. Text me like a mate'); // (quality push: the help reply rewritten)
     expect(texts(await say('why'))).toContain('how I got');
     expect(texts(await say('hi'))).toContain('Hi Sam');
     expect(texts(await say('thanks'))).toContain('Any time');
@@ -619,10 +619,11 @@ describe('goals', () => {
     await say('save £50 for a bike by march');
     await say('1');
     expect(state.goals).toHaveLength(2);
+    // (Owner phone test, 17 Nov 2026: one numbered question naming the goals, answered by the next message.)
     const ask = await say('add £5 to my goal');
-    expect(ask[0].text).toContain('Did you mean');
-    expect(ask[0].text).toContain('1 Add £5 to Gift');
-    expect(ask[0].text).toContain('2 Add £5 to Bike');
+    expect(ask[0].text).toContain('Which goal should the £5 go into?');
+    expect(ask[0].text).toContain('1 Gift (');
+    expect(ask[0].text).toContain('2 Bike (');
     const before = state.goals.map((g) => g.saved);
     expect(state.goals.map((g) => g.saved)).toEqual(before); // nothing moved yet
     await say('2');
@@ -662,14 +663,17 @@ describe('goals', () => {
     expect(state.goals[0].saved).toBe(6400);
   });
 
-  it('leftover: other messages are answered and the offer stays open', async () => {
+  // (Merge M4, MR2b F12, the owner's decision, expectation changed: the offer no longer waits unasked under a text of its own; it is let
+  // go with its amount-free line, after the answer.)
+  it('leftover: other messages are answered and the offer is let go with its line', async () => {
     const { say, state } = await setup();
     await say('save £400 for a holiday by march');
     await say('1');
     state.flow = { type: 'leftover', amount: 3200, goalId: state.goals[0].id };
     const out = await say('how am I doing');
     expect(out[0].text).toContain('spent');
-    expect(state.flow).toMatchObject({ type: 'leftover' });
+    expect(out.at(-1)?.text).toBe("I've let the earlier question go, so nothing was saved from it.");
+    expect(state.flow).toBeUndefined();
   });
 });
 
@@ -798,19 +802,20 @@ describe('open questions: can I afford...', () => {
 
     const bad = new FakeLlm({ reply: 'You have £777 this week.' });
     const b = await setup({ llm: bad });
+    // Owner phone test, 17 Nov 2026: never "Good question. Here's what I know:"; a spending question gets the week, said plainly as not exact.
     const out = await b.say('is it normal to want a takeaway tonight?');
-    expect(out[0].text).toContain("Good question. Here's what I know:");
+    expect(out[0].text).toContain("I can't answer that exactly, but here's your week:");
     expect(b.state.guardLog).toHaveLength(1);
 
     const c = await setup({ llm: null });
-    expect((await c.say('is it normal to want a takeaway tonight?'))[0].text).toContain("Good question. Here's what I know:");
+    expect((await c.say('is it normal to want a takeaway tonight?'))[0].text).toContain("I can't answer that exactly, but here's your week:");
   });
 
   it('an LLM reply with two questions is rejected', async () => {
     const llm = new FakeLlm({ reply: 'You have £230. Want to save some? Or spend it?' });
     const { say, state } = await setup({ llm });
     const out = await say('is it normal to want a takeaway tonight?');
-    expect(out[0].text).toContain('Good question');
+    expect(out[0].text).toContain("here's your week"); // (owner phone test, 17 Nov 2026: was "Good question")
     expect(state.guardLog[0].reason).toContain("more than one '?'");
   });
 });
@@ -884,16 +889,17 @@ describe('copy/afford wording', () => {
 });
 
 describe('real iMessage test, 9 Nov (jay)', () => {
-  it('"Yeah that works I want set a goal…" answers the question AND starts the goal, holding the next question', async () => {
+  // (Merge M6, MR3a finding 1, the decided rule, expectation changed: a request after the yes is neither a joined sure spend nor a question
+  // the code answers, so "Yeah that works I want set a goal…" is no clear yes: nothing is applied and nothing is started; the question is
+  // asked again. The goal said on its own still starts, below.)
+  it('"Yeah that works I want set a goal…" is no clear yes: nothing answered, no goal started, the question asked again', async () => {
     const { say, state } = await setup({ persona: 'jay', startIso: '2026-11-09T16:41:00Z' });
     const asked = state.questions.find((q) => q.status === 'asked');
     expect(asked).toBeDefined();
     const out = await say('Yeah that works I want set a goal for £500 next summary to go Italy');
-    expect(kinds(out)).toEqual(['answer_ack', 'goal_confirm']);
-    expect(state.questions.find((q) => q.id === asked!.id)?.status).toBe('answered');
-    expect(state.questions.some((q) => q.status === 'asked')).toBe(false); // question 2 waits its turn
-    expect(texts(out)).toContain('Italy');
-    expect(state.flow).toMatchObject({ type: 'goal', awaiting: 'confirm', draft: { name: 'Italy', target: 50000, targetDate: '2027-06-01' } });
+    expect(state.questions.find((q) => q.id === asked!.id)?.status).toBe('asked');
+    expect(state.flow?.type).not.toBe('goal');
+    expect(texts(out)).toContain(asked!.prompt.split('\n')[0]);
   });
 
   it('"I want to set a goal to save £500 so I can go to Italy" knows what it is for', async () => {

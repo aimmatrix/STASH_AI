@@ -220,7 +220,7 @@ describe('POST /api/sim/inbound', () => {
   it('sends the text as the user on the simulator channel', async () => {
     const r = await post('/api/sim/inbound', { userId: 'u1', text: 'what can I spend today?' });
     expect(r.json()).toEqual({ ok: true });
-    expect(calls.inbound[0][0]).toEqual({ userId: 'u1', text: 'what can I spend today?', channel: 'simulator' });
+    expect(calls.inbound[0][0]).toEqual({ userId: 'u1', text: 'what can I spend today?', channel: 'simulator', noDuplicateCheck: true }); // the simulator page never drops a repeat (its clock stands still)
   });
   it('validates and 404s', async () => {
     expect((await post('/api/sim/inbound', { userId: 'u1', text: '   ' })).statusCode).toBe(400);
@@ -350,7 +350,7 @@ describe('POST /webhooks/twilio', () => {
     expect(r.headers['content-type']).toContain('text/xml');
     expect(r.body).toBe(EMPTY);
     expect(calls.inbound).toHaveLength(1);
-    expect(calls.inbound[0][0]).toEqual({ phone: ALLOWED, text: 'what can I spend today?', channel: 'whatsapp' });
+    expect(calls.inbound[0][0]).toEqual({ phone: ALLOWED, text: 'what can I spend today?', channel: 'whatsapp', providerId: 'SM1', claimed: expect.any(String) });
   });
 
   it('builds the signed URL from the forwarded proto and host when PUBLIC_BASE_URL is unset', async () => {

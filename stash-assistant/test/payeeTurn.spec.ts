@@ -212,7 +212,7 @@ describe('asked once when a split is saved, then read back masked and saved on a
     const second = await w.say('yes');
     clean(second);
     expect(second[0].kind).toBe('reply');
-    expect(second[0].text).toMatch(/Split saved: .*\. The page doesn't show how to pay you yet\. Say "add my pay-back details" to put them on\.$/);
+    expect(second[0].text).toMatch(/Split saved: [^]*\.\n\nThe page doesn't show how to pay you yet\. Say "add my pay-back details" to put them on\.$/);
     expect(second[0].text).not.toMatch(/\?/);
     // Even once it has run out (ignored), it is not asked again.
     w.later(25 * 60);
@@ -454,6 +454,43 @@ describe('the linked bank\'s own account is offered first (provider fields NOT V
     await v.split();
     expect(texts(await v.say('yes'))).toEqual([copy.offerUnreadable('GB')]);
     expect(v.s().payee).toBeUndefined();
+  });
+
+  // Merge M3 (MR1a finding 9): the "use my bank account?" offer reads "yes?", the cancel words and a spend said with the yes.
+  async function offered() {
+    const vault = createVault({ BANK_TOKEN_KEY: TEST_KEY });
+    const w = await world({ deps: { bank: { providers: {} as never, vault } } });
+    vi.stubEnv('SPLIT_ENABLED', '1');
+    w.s().bank = bankStateFrom(linked(), { vault, userId: w.userId, today: MON, now: w.clock.now() })!;
+    await w.split();
+    return w;
+  }
+  it('M3: "yes?" to the offer asks it again once with the yes-or-no line; nothing saved; a second "yes?" lets it go', async () => {
+    const w = await offered();
+    const again = texts(await w.say('yes?'));
+    expect(again).toHaveLength(1);
+    expect(again[0]).toMatch(/yes or no[\s\S]*Use your Monzo account ending 4321 for people to pay you back\?$/);
+    expect(w.s().payee).toBeUndefined();
+    expect(w.s().flow?.type).toBe('payee');
+    expect(texts(await w.say('yes?'))).toEqual([copy.LEFT_FOR_NOW]);
+    expect(w.s().flow).toBeUndefined();
+    expect(w.s().payee).toBeUndefined();
+  });
+  it.each(['cancel', 'ok cancel', 'yes cancel', 'nah leave it'])('M3: "%s" to the offer lets it go in its one line; nothing saved', async (text) => {
+    const w = await offered();
+    expect(texts(await w.say(text))).toEqual([copy.LEFT_FOR_NOW]);
+    expect(w.s().flow).toBeUndefined();
+    expect(w.s().payee).toBeUndefined();
+  });
+  // (Merge M6, MR3a finding 5, the decided rule, expectation changed: a rest introduced by "but" is a correction of the item, never a
+  // message of its own: nothing is saved AND nothing is logged; the offer is asked again once. Said on its own, the spend is logged.)
+  it('M6: "yes but £40 on games" to the offer: nothing saved, nothing logged, the offer asked again', async () => {
+    const w = await offered();
+    const before = w.s().txns.length;
+    const out = texts(await w.say('yes but £40 on games')).join('\n');
+    expect(w.s().payee).toBeUndefined();
+    expect(w.s().txns.length).toBe(before);
+    expect(out).toMatch(/Use your/);
   });
 });
 

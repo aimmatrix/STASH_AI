@@ -123,7 +123,7 @@ describe('shortenReply', () => {
     expect(out.split(/\s+/).length).toBeLessThanOrEqual(MAX_REPLY_WORDS);
   });
   it('rejects a single run-on sentence', () => {
-    expect(shortenReply(`${'word '.repeat(60)}.`)).toBeNull();
+    expect(shortenReply(`${'word '.repeat(80)}.`)).toBeNull(); // (quality push: over the 70-word default)
   });
 });
 
@@ -181,9 +181,10 @@ describe('in the chat', () => {
     await say('just got back from uni');
     await say('drinks tmrw');
     const [list] = await say('what do you remember about me?');
-    expect(list.text).toBe('I know: Drinks tomorrow · University student. To remove one, say forget and what it is.');
+    // Quality push (17 Nov 2026): the shared list layout (copy/memory.ts rememberedList).
+    expect(list.text).toBe("Here's what I know:\n\n• Drinks tomorrow\n• University student\n\nTo remove one, say forget and what it is.");
     expect((await say('forget the drinks'))[0].text).toBe('Done, forgotten.');
-    expect((await say('what do you know about me'))[0].text).toBe('I know: University student. To remove one, say forget and what it is.');
+    expect((await say('what do you know about me'))[0].text).toBe("Here's what I know:\n\n• University student\n\nTo remove one, say forget and what it is.");
     expect((await say('forget everything'))[0].text).toBe('Done, forgotten.');
   });
 

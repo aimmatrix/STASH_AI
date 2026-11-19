@@ -74,7 +74,8 @@ import * as later from '../copy/sendLater';
 import { bookedChanged, clockWords, MAX_AHEAD_DAYS, NOW_SLACK_MS, readWhen, whenWords } from './sendWhen';
 import { detailsLike, nameReply, parsePayee, scrubInbox } from './payeeTurn';
 import { sortCodeProblem } from '../split/rails';
-import { normaliseText, parseBareAmount, parseRules } from './rules';
+import { answerOf, normaliseText, parseBareAmount, parseRules } from './rules';
+import { strictYesRaw } from './replyRead';
 import { guessCategory } from './intents';
 
 type Flow = Extract<NonNullable<UserState['flow']>, { type: 'send_money' }>;
@@ -107,6 +108,12 @@ export interface SendMoneyCtx {
   say: Say;
   /** Security S4.4: the list of saved payees is a locked topic in private mode (router.ts sayLocked). Left out: said as usual. */
   sayPayeeDetails?: Say;
+  /**
+   * Merge M3 (MR1a finding 1): the read-back ended on a yes or no with a message after it ("yes and how much is left this week"). Only
+   * that rest goes on to be read (router.ts routeAll), with nothing open under it able to take it: the leading yes or no answered the
+   * read-back, the last thing asked, and nothing older. Left out: the whole text is read on, as before.
+   */
+  handOver?: (rest: string) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -442,12 +449,26 @@ function newPayeeBlocked(state: UserState, c: SendMoneyCtx, amountMinor: Pence, 
 /** "no", "cancel", "never mind", "stop that"…: the flow ends and nothing is sent. */
 const CANCEL = /^(?:no|n|nope|nah|no thanks|no thank you|cancel|cancel it|cancel that|don'?t|dont|don'?t send it|never ?mind|nevermind|forget it|not now|leave it|stop that)$/;
 /** Only a bare yes sends: no "ok", no "sure", no "yes but…". */
-const YES = /^(?:yes|y|yeah|yea|yep|yup|yes please|yes send it|send it)$/;
+// Fix round 3 (H3): "yep send it", "yeah send it please", "yh", "yes go ahead" are a plain yes too: a yes word, then only "send it" or
+// "please". Anything with more in it (an amount, a name, a "but") is still no yes.
+const YES = /^(?:(?:yes|y|yeah|yea|yep|yup|yh|yeh|ye|ya|aye|yess+|yass+)(?: (?:please|pls|plz))?(?: (?:send it|send|send the money|send the payment|go ahead|do it))?(?: (?:please|pls|plz|now|thanks|ta))?|send it(?: please| pls| now)?)$/;
 /**
  * Hardening B5 (UX-7): words that most likely mean yes but are not a plain one. At the read-back they keep it open ONCE and ask for a
  * plain YES (never read as one: the strict YES above stays the only way to send).
  */
-const NEAR_YES = /^(?:ok|okay|k|kk|okey|sure|sure thing|go ahead|go on|go for it|confirm|confirmed|do it|yes pls|yes plz|yess+|ok send it|okay send it|ok go|approve|approved|alright|all right|fine|please do|yep go ahead|ye)$/;
+const NEAR_YES = /^(?:ok|okay|k|kk|okey|sure|sure thing|go ahead|go on|go for it|confirm|confirmed|do it|yes pls|yes plz|yess+|ok send it|okay send it|ok go|approve|approved|alright|all right|fine|please do)$/;
+/**
+ * Fix round 4 (H-4): a yes the shared reader takes ("yeah go on", "yes yes") or a yes naming this payee ("yes send it to jay") is a
+ * yes, never a cancel: it gets the one-time "I need a plain YES" re-ask. Never one with a figure in it, and never another name.
+ */
+const YES_TO = /^(?:yes|y|yeah|yea|yep|yup|yh|yeh|ye|ya|aye)(?: (?:please|pls|plz))? send(?: it| the money| the payment| that)? to ([\p{L}][\p{L}'-]*)(?: (?:please|pls|plz|now|thanks))?$/u;
+function sharedYes(t: string, payee: string): boolean {
+  if (/\d/.test(t)) return false;
+  if (answerOf(t)?.type === 'confirm') return true;
+  const to = YES_TO.exec(t)?.[1];
+  return !!to && to.toLowerCase() === (payee.trim().split(/\s+/)[0] ?? '').toLowerCase();
+}
+
 /**
  * Hardening B5 (UX-6): while a payment is pending (pendingSend), these whole messages (brain/stop.ts plain(): lower case, no apostrophes
  * or punctuation) get the truth instead of the billing reply or the opt-out. A bare "stop" is NOT here: it stays the carrier opt-out.
@@ -483,12 +504,50 @@ const LIST_PAYEES = /^(?:(?:can you |could you |please )?(?:show|list|see|view|g
  * "yes but £10", "no not now", "ok go ahead then" stay answers (they end it, or ask once); so does anything the rules can't place (the
  * scam guard's warning then rides the one "nothing sent" line, as before).
  */
+/** Merge M2 (Part C, principle 2): a yes with politeness round it, "yes sorry for the late reply", "yeah thanks mate": a near-yes. */
+const POLITE = /^(?:actually|sorry|so sorry|soz|apologies|thanks a lot|thank you|thanks|thx|ta|cheers|lol|haha+|mate|please|pls|of course|ofc|definitely|absolutely|sure|ok|okay|perfect|great|cool|no worries|no problem|for the late reply|for the delay|for the wait|x+)\b\s*/;
+function politeYes(t: string): boolean {
+  const m = /^(?:yes|yeah|yea|yep|yup|yh|yeh|ye|ya|aye)\b\s*(.*)$/.exec(t);
+  if (!m || !m[1]) return false;
+  let rest = m[1];
+  for (let i = 0; i < 8 && rest; i++) { const f = POLITE.exec(rest); if (!f || !f[0]) return false; rest = rest.slice(f[0].length); }
+  return rest === '';
+}
+
 function freshMessage(state: UserState, raw: string, t: string, now: Date): boolean {
   if (t.split(' ').filter(Boolean).length < 3) return false;
-  if (/^(?:yes|yeah|yea|yep|yup|y|no|nope|nah|n|ok|okay|k|sure|fine|alright|cancel|don'?t|dont|stop|never|forget|leave|not|go|send it|do it|confirm|approve|please)\b/.test(t)) return false;
+  if (/^(?:yes|yeah|yea|yeh|yh|ye|ya|yep|yup|aye|y|no|nope|nah|n|ok|okay|k|sure|fine|alright|cancel|don'?t|dont|stop|never|forget|leave|not|go|send it|do it|confirm|approve|please)\b/.test(t)) return false;
   if (readSendSentence(raw)) return true;
   const r = parseRules(raw, { today: dayOf(state, now) });
-  return r.intent.type !== 'unknown' && r.intent.type !== 'answer' && r.confidence >= 0.8;
+  // (Merge M1: a yes or no the rules read, "yh go on", "aye go on then", is an answer to the read-back, never a new message: a near-yes
+  // gets the one plain-YES ask, principle 2; only the strict YES sends.)
+  return !['unknown', 'answer', 'confirm', 'decline', 'smalltalk'].includes(r.intent.type) && r.confidence >= 0.8;
+}
+
+/**
+ * Merge M3 (MR1a finding 7): the rest after a yes or no at the read-back is a message of its own: a request (freshMessage) or a spend the
+ * rules are sure of, even in two words ("£5 coffee"). A bare amount ("yes £40", "yes but £40") is never a spend here: it changes the
+ * amount read back, and nothing is sent.
+ */
+function restOwn(state: UserState, raw: string, t: string, now: Date): boolean {
+  if (freshMessage(state, raw, t, now)) return true;
+  // (Merge M4, MR2a finding 11: a short question or request of its own, "what's my balance", "remind me tomorrow", is a rest too: never
+  // lost. It is read as its own message after the one "nothing sent" line.)
+  if (/^(?:what|whats|what's|when|where|which|who|how|can|could|should|do|does|did|am|is|are|have|has|remind|tell|show|set|track|help)\b/.test(t.replace(/^(?:and|also|so|plus)\s+/, '')) && t.split(' ').filter(Boolean).length >= 2) return true;
+  if (t.split(' ').filter(Boolean).length < 2 || !/[a-z]/.test(t.replace(/\b(?:k|p|quid|pounds?|pence)\b/g, ''))) return false;
+  const r = parseRules(raw, { today: dayOf(state, now) });
+  return r.intent.type === 'log_spend' && r.confidence >= 0.8;
+}
+
+/** Merge M3 (MR1a finding 10): "no wait it was £15", "nah make it £15", "yes but make it £40", "yes £40": the amount said instead. */
+function newAmountOf(t: string): number | null {
+  const m = /^((?:yes|yeah|yea|yep|yup|yh|ok|okay|no|nope|nah)\b[\s,]*)?((?:(?:but|wait|hang on|hold on|oh|oops|sorry|actually|my bad|no)\s+)*)((?:it was|it'?s|its|it is|that was|should be|it should be|should have been|it should have been|i meant|meant|make it|make that|change it to|change that to|only|just)\s+)?£?(\d[\d,]*(?:\.\d{1,2})?)(?:\s+instead)?$/.exec(t);
+  // (A bare amount alone is not read here: one word of a reply word, a filler or an "it was" must say it is the amount changed.)
+  if (!m || !(m[1] || m[2] || m[3])) return null;
+  // (Merge M4, MR2a finding 11: "yes 1", "yes 2" is no new amount: a lone digit after a reply word is a menu number, not £1.)
+  if (!m[2] && !m[3] && !/£/.test(t) && /^\d$/.test(m[4])) return null;
+  const pence = parseBareAmount(m[4]);
+  return pence !== null && pence > 0 ? pence : null;
 }
 
 export async function sendMoneyTurn(state: UserState, raw: string, c: SendMoneyCtx): Promise<boolean> {
@@ -620,21 +679,43 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
       return readBack(state, { ...draft, holderName: name }, { holderName: name, accountNumber: draft.accountNumber, sortCode: draft.sortCode, bank: payeeBank({ sortCode: draft.sortCode, bankName: draft.bankName }) }, c);
     }
     case 'confirm':
-      if (draft.remove) return removeAnswer(state, draft, t, c);
+      if (draft.remove) return removeAnswer(state, draft, t, raw, c);
       // A saved account read back: details instead of the YES are a different account under the same name (owner, 17 Nov).
       if (draft.payeeId && detailsLike(raw)) return takeDetails(state, flow, anotherAccount(draft), raw, c);
       // Only a bare yes sends. Hardening B5 (UX-7): a near-yes ("ok", "sure") the first time keeps the read-back and asks for a plain YES;
       // any later answer that is not YES ends it with a line that says nothing was sent. Anything else (no, cancel, "yes but £10", another
       // question) cancels with one line, as before.
-      if (!YES.test(t)) {
+      // Merge M2 (XR4-8): a yes with a question mark, "yes?", is a question, not consent: the one plain-YES ask, never a send.
+      // Merge M4 (MR2a finding 1): the strict YES is judged on the RAW text (replyRead.ts strictYesRaw): the yes words, then only "!", one
+      // ".", a comma or a positive emoji. "yes 🤔", "yes 👎", "yes ❌", "yes..", "yes…", "yes?" normalise to "yes" but are never it: they
+      // get what a near-yes gets, the one plain-YES ask, never a link.
+      const queried = YES.test(t) && !strictYesRaw(raw, YES);
+      if (!YES.test(t) || queried) {
         // Live test (17 Nov): "what did I spend today" at the read-back got only "OK, nothing sent." and the question was lost. A new
         // message (not an answer to the read-back) still ends it, nothing sent, and is then read as usual, so it is answered too.
+        // (Merge M3, MR1a finding 10: a new amount, "no wait it was £15", "make it £40": one line, nothing sent, how to send it.)
+        const changed = newAmountOf(t);
+        if (changed !== null && changed !== draft.amountMinor) return cancel(state, c, copy.newAmountNotSent(pounds(changed), draft.name));
         if (freshMessage(state, raw, t, c.now)) {
           await cancel(state, c, copy.cancelledReadAsNo(pounds(draft.amountMinor), draft.name));
           return false;
         }
+        // Merge M2 (Part C, principle 4): a yes or no with a new message after it, "yes and how much is left this week", "no, spent £6 on
+        // coffee": nothing is sent (no strict YES), the read-back ends in its one line, and the text is read as usual, so the rest is
+        // answered or logged, never lost.
+        // Merge M3 (MR1a findings 1, 7, 10): only the REST goes on (handOver), never the leading yes or no, which could otherwise land
+        // on an older open question (a set-up question asked before the send). The rest counts after the one plain-YES ask too, and a
+        // two-word spend ("yes and £5 coffee") is a rest. A new amount ("no wait it was £15", "yes but make it £40") is one line.
+        // (Merge M4, MR2a finding 11: "yes & send £5 to jay", "yes + £5 coffee": the "&" or "+" joins, as "and" does.)
+        const lead = /^(?:yes|yeah|yea|yep|yup|yh|ok|okay|no|nope|nah)\b[\s,]*(?:(?:and|but|also|so|plus|&|\+)\s*)?(.+)$/.exec(t);
+        const restRaw = lead ? String(raw).replace(/^\s*[a-z]+[\s,.!-]*(?:(?:and|but|also|so|plus|&|\+)\s*)?/i, '').trim() : '';
+        if (lead && c.handOver && restRaw && restOwn(state, restRaw, lead[1], c.now)) {
+          await cancel(state, c, copy.cancelledReadAsNo(pounds(draft.amountMinor), draft.name));
+          c.handOver(restRaw);
+          return false;
+        }
         if ((flow.attempts ?? 0) > 0) return cancel(state, c, copy.cancelledReadAsNo(pounds(draft.amountMinor), draft.name));
-        if (NEAR_YES.test(t)) return askPlainYes(state, flow, draft, c);
+        if (queried || NEAR_YES.test(t) || sharedYes(t, draft.name) || politeYes(t)) return askPlainYes(state, flow, draft, c);
         return cancel(state, c);
       }
       state.flow = undefined; // before anything at Plaid: a second YES can never set up a second payment
@@ -776,9 +857,9 @@ async function askRemove(state: UserState, draft: Draft, payee: Payee, c: SendMo
 }
 
 /** The answer to the removal question: a bare YES removes, a no keeps (and says so), anything else is read as usual. */
-async function removeAnswer(state: UserState, draft: Draft, t: string, c: SendMoneyCtx): Promise<boolean> {
+async function removeAnswer(state: UserState, draft: Draft, t: string, raw: string, c: SendMoneyCtx): Promise<boolean> {
   if (CANCEL.test(t)) return cancel(state, c, copy.payeeKept(draft.name));
-  if (!YES.test(t)) { state.flow = undefined; return false; }
+  if (!YES.test(t) || !strictYesRaw(raw, YES)) { state.flow = undefined; return false; }
   state.flow = undefined;
   const entry = (state.sendPayees ?? []).find((e) => e.id === draft.payeeId);
   const payee = entry ? open<Payee>(c.deps, c.userId, entry.sealed) : null;

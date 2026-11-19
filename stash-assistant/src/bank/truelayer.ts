@@ -78,7 +78,7 @@ export function tlOwnDetails(n: TlAccount['account_number']): { sortCode: string
   return /^\d{6}$/.test(sortCode) && /^\d{8}$/.test(accountNumber) ? { sortCode, accountNumber } : undefined;
 }
 interface TlCard { account_id: string; card_type?: string; display_name?: string; currency?: string; provider?: { display_name?: string } }
-interface TlBalance { current?: number; available?: number; currency?: string }
+interface TlBalance { current?: number; available?: number; credit_limit?: number; currency?: string }
 export interface TlTxn {
   transaction_id: string; timestamp: string; description?: string; amount: number; currency?: string;
   transaction_type?: 'DEBIT' | 'CREDIT' | string; transaction_category?: string; merchant_name?: string;
@@ -312,6 +312,8 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, rawFetch: Fetch = f
       const pull = async (kind: 'accounts' | 'cards', id: string): Promise<{ balance: Pence | null; txns: TlTxn[] }> => {
         const [bal] = await list<TlBalance>(access, `/data/v1/${kind}/${id}/balance`).catch(() => [] as TlBalance[]);
         const items = await list<TlTxn>(access, `/data/v1/${kind}/${id}/transactions?from=${from}&to=${to}`).catch(() => [] as TlTxn[]);
+        // (A card's figure is read by trueLayerCardBalance: owed unless the data proves it is in credit.)
+        if (kind === 'cards') return { balance: bal ? trueLayerCardBalance(bal) : null, txns: items };
         return { balance: bal?.current !== undefined ? toMinor(bal.current) : null, txns: items };
       };
 
@@ -325,7 +327,7 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, rawFetch: Fetch = f
       for (const c of cards) {
         const got = await pull('cards', c.account_id);
         const issuer = c.provider?.display_name?.trim();
-        linked.push({ id: c.account_id, name: c.display_name ?? 'Card', type: 'CREDIT_CARD', currency: c.currency ?? 'GBP', balance: got.balance === null ? null : -Math.abs(got.balance), used: true, ...(issuer ? { issuer } : {}) });
+        linked.push({ id: c.account_id, name: c.display_name ?? 'Card', type: 'CREDIT_CARD', currency: c.currency ?? 'GBP', balance: got.balance, used: true, ...(issuer ? { issuer } : {}) });
         const name = cardNameOf(c.display_name, issuer);
         txns.push(...got.txns.map((t) => mapTrueLayerTxn(t, ownNames, { id: c.account_id, card: true, ...(name ? { name } : {}) })));
       }
@@ -405,7 +407,8 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, rawFetch: Fetch = f
             const [bal] = await list<TlBalance>(access, `/data/v1/${card ? 'cards' : 'accounts'}/${a.id}/balance`);
             if (!bal) continue;
             const minor = typeof bal.current === 'number' ? toMinor(bal.current) : null;
-            balances.push({ id: a.id, balance: minor === null ? null : card ? -Math.abs(minor) : minor, currency: bal.currency ?? 'GBP' });
+            // (Second review, finding 3: a card is owed unless the data proves it is in credit: trueLayerCardBalance.)
+            balances.push({ id: a.id, balance: card ? trueLayerCardBalance(bal) : minor, currency: bal.currency ?? 'GBP' });
           } catch { /* left out: the held balance stays */ }
         }
       }
@@ -453,4 +456,20 @@ export function createTrueLayer(cfg: TrueLayerConfig | null, rawFetch: Fetch = f
       }
     },
   };
+}
+
+/**
+ * Second review (17 Nov 2026, finding 3): a TrueLayer card's balance as Stash keeps it (negative = owed, positive = in credit).
+ * TrueLayer documents a card's `current` as the amount spent on the card (positive when owed) but does not say what sign a card IN
+ * CREDIT has, and a provider that sends an owed card as negative would otherwise show debt as "£X in credit". So a card is in credit
+ * only when the data PROVES it: `available` greater than `credit_limit` (both given), and then by exactly that difference. Anything
+ * else is owed (or nothing), exactly as before the accounts work: -|current|. Plaid documents the sign and keeps its own reading
+ * (bank/plaid.ts plaidBalance).
+ */
+export function trueLayerCardBalance(bal: Pick<TlBalance, 'current' | 'available' | 'credit_limit'>): Pence | null {
+  const num = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
+  if (num(bal.available) && num(bal.credit_limit) && toMinor(bal.available) > toMinor(bal.credit_limit)) return toMinor(bal.available) - toMinor(bal.credit_limit);
+  if (!num(bal.current)) return null;
+  const owed = Math.abs(toMinor(bal.current));
+  return owed === 0 ? 0 : -owed;
 }

@@ -6,7 +6,7 @@ import type { Analysis, CountryCode, Goal, IsoDay, Obligation, Pence, WeekPlan }
 import { OCCURRENCES_PER_YEAR } from '../types';
 import { COUNTRIES, COUNTRY_LIST, countryList } from '../bank/countries';
 import { addDays, diffDays, weekdayName } from '../clock';
-import { bold, billAmount, CATEGORY_EMOJI, day, displayName, money, plural } from './format';
+import { bold, billAmount, CATEGORY_EMOJI, day, displayName, listBlock, money, plural } from './format';
 import { sym } from '../money';
 import { isRefundCredit } from '../engine/filters';
 
@@ -231,8 +231,11 @@ export function digestFigures(a: Analysis, today: IsoDay): DigestFigures {
   const out = Math.max(0, recent.filter((t) => t.amount < 0 && t.category !== 'Savings').reduce((s, t) => s - t.amount, 0) - refunded);
   const inn = recent.filter((t) => t.amount > 0 && t.type !== 'refund').reduce((s, t) => s + t.amount, 0);
   const byCat = new Map<string, Pence>();
+  // (Review fix 4, H5, one rule everywhere (engine/filters.ts everydaySplit): a refund only takes off a kind when what it gives back was
+  // bought in the same days; money back for something bought before them is in the net total, never taken off a kind.)
+  const recentIds = new Set(recent.map((t) => t.id));
   for (const t of recent) {
-    if (t.category === 'Savings' || (t.amount >= 0 && !refunds.includes(t))) continue;
+    if (t.category === 'Savings' || (t.amount >= 0 && !(refunds.includes(t) && recentIds.has(t.refundOf as string)))) continue;
     const c = t.category ?? 'Other';
     byCat.set(c, (byCat.get(c) ?? 0) - t.amount);
   }
@@ -304,14 +307,9 @@ export function subscriptions(a: Analysis, today: IsoDay): string | null {
     .filter((o) => o.nextDue && diffDays(today, o.nextDue) >= 0)
     .sort((x, y) => (x.nextDue ?? '').localeCompare(y.nextDue ?? '') || y.amount - x.amount);
   if (subs.length === 0) return null;
-  const lines = subs.slice(0, MAX_SUB_LINES).map((o) => `• ${o.label} ${billAmount(o.amount)}, ${day(o.nextDue as IsoDay)}`);
+  const lines = subs.slice(0, MAX_SUB_LINES).map((o) => `${o.label} ${billAmount(o.amount)}, ${day(o.nextDue as IsoDay)}`);
   if (subs.length > MAX_SUB_LINES) lines.push(`and ${subs.length - MAX_SUB_LINES} more`);
-  return [
-    'Your subscriptions and when they next come out:',
-    ...lines,
-    '',
-    'Want a reminder the day before each one? Reply yes or no.',
-  ].join('\n');
+  return listBlock('Your subscriptions and when they next come out:', lines, 'Want a reminder the day before each one? Reply yes or no.');
 }
 
 export function remindersOn(): string {
@@ -329,7 +327,7 @@ export function remindersAgain(): string {
 /** The day-before reminder. */
 export function subReminder(items: { label: string; amount: Pence }[], when: 'tomorrow' | 'today' = 'tomorrow'): string {
   if (items.length === 1) return `Heads up: ${items[0].label} ${billAmount(items[0].amount)} comes out ${when}.`;
-  return `Heads up, coming out ${when}:\n${items.map((i) => `• ${i.label} ${billAmount(i.amount)}`).join('\n')}`;
+  return listBlock(`Heads up, coming out ${when}:`, items.map((i) => `${i.label} ${billAmount(i.amount)}`));
 }
 
 // ---------------------------------------------------------------------------

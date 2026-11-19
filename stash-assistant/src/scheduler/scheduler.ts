@@ -20,6 +20,7 @@
 // the day's message could not carry stays owed (brain/memory.ts eventsOwed) and goes first thing.
 import type { BankSync, Deps, IsoDay, IsoTime, OutboundKind, OutboundMessage, Pence, Question, SendOptions, SendRoute, Snapshot, Txn, UserState, WeekReview } from '../types';
 import * as copy from '../copy/messages';
+import { markFlowAsked } from '../brain/lastThing';
 import { billAmount, checkMessage, dueWhen, LIMITS } from '../copy/format';
 import { refresh, releaseStaleQuestion } from '../brain/context';
 import { afterNewTxns } from '../brain/events';
@@ -57,6 +58,7 @@ import { everPaid } from '../billing/subscription';
 import { adoptEarlyLink } from '../bank/state';
 import { banksOf, multiBankOn } from '../bank/banks';
 import { disconnectStopped, stoppedNoRead } from '../bank/stopped'; // run 9 task 21.3 (STOP_BANK_ENABLED=1 only)
+import { addressName } from '../brain/replyStyle'; // review fix 1: the name they asked to be called, passed in (never swapped into text)
 import { isDormant } from '../lock/dormant'; // security S4.5 (DORMANT_GUARD=1 only)
 import { hiddenFormText, hiddenTemplateFor } from '../lock/hiddenForm';
 import { heldOfKind, LOCKED_PARTS, privateModeOn, privateProactive, type HeldParts } from '../lock/privateMode'; // security S4.4 (PASSKEY_ENABLED=1 only)
@@ -511,12 +513,15 @@ async function sendProactive(c: Ctx, parts: Part[]): Promise<boolean> {
   }
   let text = withSplitNotes(c, composed.kind, composed.text);
   if (MAY_CARRY_QUESTION.has(composed.lead.kind) && !composed.lead.noQueuedQuestion) text = withQuestion(c, composed.kind, text);
+  const flowBefore = state.flow;
   for (const p of composed.carried) p.done?.();
   for (const p of composed.left) p.unsent?.();
   const question = c.question;
   delete c.question;
   if (privateModeOn(state)) c.held = heldFromParts(composed.text, composed.carried, text, question); // security S4.4 (private mode only)
   const message = await claimDayAndSend(c, exempt, () => send(c, composed.kind, text));
+  // Fix round 2 (N3): a part that opened a flow (the leftover offer) asked it in this message: noted once it is in the thread.
+  if (state.flow && state.flow !== flowBefore) markFlowAsked(state);
   if (c.carried) { splitQuestionCarriedBy(c.carried, message.id); delete c.carried; }
   if (second && !wasRefused(message)) delete state.flags.plainReminderDay;
   for (const p of composed.carried) p.afterSend?.(message);
@@ -585,6 +590,7 @@ async function sendTemplate(c: Ctx, parts: Part[], route: Extract<SendRoute, { v
     await send(c, kind, text, { template }); // recorded as no_template; nothing leaves the process
     return false;
   }
+  const flowBefore = c.state.flow;
   (lead.templateDone ?? lead.done)?.();
   const others = parts.filter((p) => p !== lead);
   for (const p of others) p.unsent?.();
@@ -592,6 +598,7 @@ async function sendTemplate(c: Ctx, parts: Part[], route: Extract<SendRoute, { v
   // (A lead that keeps its full text for after their reply, the weekly review, is not held as well: it would be said twice.)
   if (hiddenTpl) c.held = lead.templateDone ? {} : heldFromParts(lead.lead, [lead], lead.lead);
   const message = await claimDayAndSend(c, exempt, () => send(c, kind, text, { template }));
+  if (c.state.flow && c.state.flow !== flowBefore) markFlowAsked(c.state); // (fix round 2, N3: as above)
   if (second && !wasRefused(message)) delete state.flags.plainReminderDay;
   lead.afterSend?.(message);
   if (lead.kind === 'review' && !wasRefused(message)) track(deps, state, 'review_sent', {}, `review_sent:${c.day}`);
@@ -1068,7 +1075,7 @@ function heldOverTold(c: Ctx, info: HeldOver): void {
 /** The held alert as a template: today's form, yesterday's, or the dated one for an older day. */
 function heldOverTemplate(c: Ctx, info: HeldOver, snap: Snapshot) {
   if (info.day === c.day) return tpl.overAlertTemplate(snap.day);
-  if (info.day === addDays(c.day, -1)) return tpl.overYesterdayTemplate(c.state.profile.name, info.spent, info.allowance);
+  if (info.day === addDays(c.day, -1)) return tpl.overYesterdayTemplate(addressName(c.state), info.spent, info.allowance);
   return tpl.overOnDayTemplate(info.day, info.spent, info.allowance);
 }
 
@@ -1087,7 +1094,7 @@ async function tellHeldOver(c: Ctx, info: HeldOver, snap: Snapshot): Promise<voi
   const text = info.day === c.day
     ? copy.overAlert({ day: snap.day, tomorrow: tomorrowDaily(snap.plan, snap.day) })
     : info.day === addDays(c.day, -1)
-      ? copy.dailyReminder({ name: state.profile.name, day: snap.day, billsSoon: [], today: c.day, heldOver: { spent: info.spent, allowance: info.allowance } })
+      ? copy.dailyReminder({ name: addressName(state), day: snap.day, billsSoon: [], today: c.day, heldOver: { spent: info.spent, allowance: info.allowance } })
       // Older: the dated template's own words (templates.ts), the same inside the window as outside it.
       : template ? tpl.renderTemplate(template) : null;
   if (!text) return;
@@ -1173,7 +1180,7 @@ async function dailyReminder(c: Ctx): Promise<void> {
   }
 
   const base = copy.dailyReminder({
-    name: state.profile.name, day: snap.day, billsSoon, today: c.day, why,
+    name: addressName(state), day: snap.day, billsSoon, today: c.day, why,
     ...(held && yesterday ? { heldOver: { spent: held.spent, allowance: held.allowance } } : {}),
   });
   // It carries a promised event text still owed today. Outside the WhatsApp window, with an alert held, its template is the alert's own
@@ -1181,7 +1188,7 @@ async function dailyReminder(c: Ctx): Promise<void> {
   let told = false;
   const reminder: Part = {
     kind: 'reminder', lead: base, important: why !== null,
-    template: held ? heldOverTemplate(c, held, snap) : tpl.dailyMorningTemplate(state.profile.name, snap.day, why ? { reason: why, today: c.day } : null),
+    template: held ? heldOverTemplate(c, held, snap) : tpl.dailyMorningTemplate(addressName(state), snap.day, why ? { reason: why, today: c.day } : null),
     afterSend: (m) => {
       told = !tpl.deliveryNotSent(m) && (m.delivery?.template !== undefined || textCarries);
       // It went and was the day's one message: a promised part may still go today as a second (promisedAfterPlainReminder).
@@ -1272,18 +1279,18 @@ function weeklyReviewParts(c: Ctx, snap: Snapshot): Part[] {
       settle();
       flags.heldReview = {
         day: c.day, review, templated: true,
-        ...(review.leftoverOffer ? { flow: { amount: review.leftoverOffer.amount, goalId: review.leftoverOffer.goalId } } : {}),
+        ...(review.leftoverOffer ? { flow: { amount: review.leftoverOffer.amount, goalId: review.leftoverOffer.goalId, weekStart: review.weekStart, left: review.left } } : {}),
       };
     },
     done: () => {
       settle();
-      if (review.leftoverOffer) state.flow = { type: 'leftover', amount: review.leftoverOffer.amount, goalId: review.leftoverOffer.goalId, at: c.at.toISOString() };
+      if (review.leftoverOffer) state.flow = { type: 'leftover', amount: review.leftoverOffer.amount, goalId: review.leftoverOffer.goalId, weekStart: review.weekStart, left: review.left, at: c.at.toISOString() };
     },
     unsent: () => {
       settle();
       flags.heldReview = {
         day: c.day, review,
-        ...(review.leftoverOffer ? { flow: { amount: review.leftoverOffer.amount, goalId: review.leftoverOffer.goalId } } : {}),
+        ...(review.leftoverOffer ? { flow: { amount: review.leftoverOffer.amount, goalId: review.leftoverOffer.goalId, weekStart: review.weekStart, left: review.left } } : {}),
       };
     },
     // Task 12.3: the free-text review with its one prompt chosen again (reviewPrompt). The template, the held review and an unsent
@@ -1335,7 +1342,7 @@ function reviewPrompt(c: Ctx, snap: Snapshot, review: WeekReview):
     done: () => {
       told = true;
       prompt?.done();
-      if (offerShown && review.leftoverOffer) c.state.flow = { type: 'leftover', amount: review.leftoverOffer.amount, goalId: review.leftoverOffer.goalId, at: c.at.toISOString() };
+      if (offerShown && review.leftoverOffer) c.state.flow = { type: 'leftover', amount: review.leftoverOffer.amount, goalId: review.leftoverOffer.goalId, weekStart: review.weekStart, left: review.left, at: c.at.toISOString() };
     },
   };
 }

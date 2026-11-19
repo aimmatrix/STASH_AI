@@ -32,7 +32,7 @@ describe('goal cancel by its whole name, when another goal\'s name contains it',
 
   it('no name with two goals still asks which and changes nothing', async () => {
     const w = await twoGoals();
-    expect(await say(w, 'cancel my goal')).toMatch(/^Which goal\?/);
+    expect(await say(w, 'cancel my goal')).toMatch(/^Which goal should I cancel\?\n1 Italy holiday \(.*\)\n2 Holiday \(/); // (17 Nov: numbered, answerable)
     expect(w.s().goals.filter((g) => g.status === 'active')).toHaveLength(2);
   });
 });

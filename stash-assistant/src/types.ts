@@ -4,6 +4,7 @@
 // Times (IsoTime) are UTC ISO strings, e.g. Date#toISOString().
 
 import type { MemoryItem } from './brain/memory';
+import type { ReplyStyle } from './brain/replyStyle';
 
 export type Pence = number;     // minor units: pence for GBP, kobo for NGN
 export type CurrencyCode = 'GBP' | 'NGN' | 'CAD' | 'USD';
@@ -146,6 +147,12 @@ export interface Question {
   impactWeekly: Pence;      // how far the answer could move the weekly budget
   status: 'queued' | 'asked' | 'answered' | 'skipped';
   askedAt?: IsoTime;
+  /** Review fix 2 (brain/router.ts setupStill): when it was last offered again as "Still open: …" (at most once a day unless asked). */
+  stillShownAt?: IsoTime;
+  /** Review MR5a A7: set with askedAt when the question's clock is kept running while it waits quietly under a note or small talk (never re-shown then). */
+  quietAt?: IsoTime;
+  /** Fix round 5 (H4): when a don't-know ("dunno", "not sure") had it asked again once with a one-line help; the next one lets it go. */
+  dontKnowAt?: IsoTime;
   answeredAt?: IsoTime;
   answer?: string;
   /**
@@ -476,10 +483,37 @@ export interface OutboundMessage {
      * template_cap: not sent, WhatsApp only: outside the window, and today's one template has already gone (MAX_TEMPLATES_A_DAY);
      * refused: the provider answered and said no (an HTTP 4xx, or LoopMessage's success: false). Not sent. A timeout or no answer is NOT this.
      */
-    status?: 'held' | 'sending' | 'queued' | 'unverified' | 'dropped' | 'stopped' | 'no_window' | 'no_template' | 'template_cap' | 'refused';
+    status?: 'held' | 'sending' | 'queued' | 'unverified' | 'dropped' | 'stopped' | 'no_window' | 'no_template' | 'template_cap' | 'refused' | 'duplicate';
     /** WhatsApp outside the 24-hour window: the approved template this went (or would have gone) as, and its language. */
     template?: { name: string; lang: TemplateLang };
+    /** iMessage only: it went as an inline reply to the person's text with this provider id (LoopMessage reply_to_id; transport/replyTo.ts). */
+    replyToId?: string;
   };
+  /**
+   * Transport (duplicate replies): how many messages the person had sent when this one was recorded (threadLength inbox). The sender's
+   * last check compares it: the same words again with nothing from the person in between is not sent twice (transport/index.ts).
+   */
+  inMark?: number;
+  /**
+   * Transport (inline replies, rule step): the open item this message asked about, as the router names it in state.lastAsk ('q:<id>',
+   * 'flow:<type>'), and that flow's own `at` (a newer flow of the same type is a different question). Set once the turn ends.
+   */
+  asks?: { key: string; flowAt?: IsoTime };
+  /** Transport: the person's tapbacks on this message (LoopMessage message_reaction), newest last, at most a few. Never read as an answer. */
+  reactions?: { reaction: string; at: IsoTime }[];
+}
+
+/**
+ * Transport: the earlier message an inbound text is an inline reply to ("reply" on a message in iMessage, a quoted reply on WhatsApp).
+ * `id` is the stored message's own id when it was found; `providerId` the provider's id it came with. `inferred`: LoopMessage only names
+ * the first message of a reply thread, and this one was taken to be Stash's latest message in that thread (never used by a rule).
+ */
+export interface MessageRef {
+  from: 'stash' | 'user';
+  id?: string;
+  providerId?: string;
+  at?: IsoTime;
+  inferred?: true;
 }
 
 export interface InboundMessage {
@@ -489,6 +523,16 @@ export interface InboundMessage {
    * Where they are, never the bytes: image bytes are never written to the store, the outbox or a log (BUILD-LOOP-RESUME-4 privacy lines).
    */
   media?: InboundMedia[];
+  /** Transport: the provider's id for this text (LoopMessage message_id, Twilio MessageSid). Absent for the simulator. */
+  providerId?: string;
+  /** Transport: the earlier message this text is an inline reply to, when the provider said so and it was found. */
+  replyTo?: MessageRef;
+  /**
+   * Transport (LoopMessage only): the reply thread this text was sent in, as the provider named it: `root` its first message's id
+   * (`thread.initial_message_id`), `id` the thread's own id when given. Kept so a later text in the same thread knows it is not the first
+   * to join it (transport/replyTo.ts resolveReplyTo: a thread's root names the message tapped only while nothing else has joined it).
+   */
+  thread?: { root: string; id?: string };
 }
 
 /** One picture (or other file) attached to an inbound message: the provider's URL and the content type it declared. */
@@ -503,6 +547,8 @@ export type Intent =
   | { type: 'goals_list' } | { type: 'goal_add_money'; goalName?: string; amount: Pence }
   | { type: 'daily_on' } | { type: 'daily_off' } | { type: 'pause' } | { type: 'resume' }
   | { type: 'explain' } | { type: 'help' } | { type: 'smalltalk' } | { type: 'unknown' }
+  /** Quality push (17 Nov 2026), from the classifier only: how they want replies, for wording the rules (brain/replyStyle.ts) do not read. */
+  | { type: 'style_pref'; detail?: ReplyDetail; emoji?: boolean; callMe?: string; pence?: boolean; bullets?: boolean; tone?: 'casual' | 'blunt' | 'formal' | 'gentle'; simple?: boolean }
   // Run 7 (task 9.1): declared only. Neither the rules (brain/rules.ts) nor a model (brain/intents.ts IntentSchema) produce these yet;
   // the router treats one exactly as 'unknown' until the task that owns it wires it in. Every amount and day here is read by the rules
   // from the person's own words, never by a model (rule 9: no model produces a figure).
@@ -531,7 +577,19 @@ export type IntentRun7 =
   /** 13.2: "I've got £120 until the 15th". An answer only: it never replaces the week. */
   | { type: 'runway'; amountMinor?: Pence; until?: IsoDay };
 
-export interface IntentResult { intent: Intent; confidence: number; source: 'rules' | 'llm' }
+export interface IntentResult {
+  intent: Intent; confidence: number; source: 'rules' | 'llm';
+  /**
+   * Owner phone test, 17 Nov 2026 (brain/commands.ts): the classifier's "they meant this", a sentence from Stash's own catalogue
+   * ("show my accounts", "cancel my Italy holiday goal"), set only with intent 'unknown'. The router checks it against the catalogue and
+   * runs it through the rules once; it is never acted on by itself.
+   */
+  command?: string;
+  /** Conversation push (17 Nov 2026, the question read only): no catalogue sentence answers it exactly; the guarded open answer does. */
+  facts?: true;
+  /** Conversation push (the question read only): not a question about their money; the text goes on as before. */
+  other?: true;
+}
 
 export interface Clock { now(): Date; set(iso: IsoTime): void; advanceMinutes(n: number): void }
 export interface Transport { send(msg: OutboundMessage, to: Profile): Promise<OutboundMessage['delivery']> }
@@ -565,6 +623,9 @@ export interface CategoriseItem { key: string; example: string; direction: 'in' 
 export type DescriptionKind = 'merchant' | 'person' | 'own_transfer' | 'fee' | 'cash' | 'other';
 export interface CategoriseResult { key: string; category: Category; kind: DescriptionKind; confidence: number }
 
+/** How long the person wants replies (brain/replyStyle.ts): short, normal (the default) or detailed. */
+export type ReplyDetail = 'short' | 'normal' | 'detailed';
+
 export interface ChatContext {
   profile: Profile;
   week: WeekPlan;
@@ -572,12 +633,18 @@ export interface ChatContext {
   goals: Goal[];
   pendingQuestion?: Question;
   allowedNumbers: string[]; // every formatted figure the reply may mention
-  recent: { from: 'user' | 'stash'; text: string }[]; // last 8 turns
+  /** The conversation, oldest first (context.ts threadForModel: up to THREAD_TURNS.open turns within a character budget). `when` is when it
+   *  was said, in words ('today 14:02', 'yesterday 18:10', 'Mon 10 Nov'); the guard reads its days as days the context gave. */
+  recent: { from: 'user' | 'stash'; text: string; when?: string }[];
+  /** How long a model reply may be (brain/replyStyle.ts REPLY_LIMITS; the person's own "keep it short" / "more detail"). Unset: normal. */
+  replyDetail?: ReplyDetail;
   memory?: string[];        // what they told Stash ('University student', 'Night out on Fri'); words only, never figures, dates as words
   /** What each allowed figure IS, as the engine said it ('£14 over', '£230 left', '£18 spent'). The guard rejects a reply that gives a figure another meaning. */
   figureMeanings?: string[];
   /** The dates, days and times a reply may use, as words ('Fri', 'Sat 15 Nov'). The guard rejects any other date, day or time. */
   allowedDates?: string[];
+  /** Transport: the person's message is an inline reply to this earlier message (masked and cut to a few hundred characters for a prompt). */
+  replyingTo?: { from: 'user' | 'stash'; text: string };
 }
 
 // ===========================================================================
@@ -599,6 +666,8 @@ export interface WeekReview {
   billsNextWeek: { label: string; amount: Pence; due: IsoDay }[];
   goalProgress: { goalId: string; name: string; saved: Pence; target: Pence }[];
   leftoverOffer?: { amount: Pence; goalId: string; goalName: string }; // only when under budget and an active goal exists
+  /** Review fix 3 (finding 2): money back this week for things bought before it (spent is net of it; no kind is). */
+  moneyBack?: Pence;
 }
 
 /** A goal worked out but not yet confirmed (engine/goals.ts -> copy goalConfirm). */
@@ -667,14 +736,21 @@ export interface Persona {
  * "yes", and a flow older than the latest question Stash asked is dropped (the newest question wins). A flow with no `at` (a save from
  * before it existed) is judged by the time of Stash's last message instead.
  */
-export type FlowState =
+export type FlowState = (
   | { type: 'goal'; awaiting: 'name' | 'target' | 'date' | 'confirm'; draft: { name?: string; target?: Pence; targetDate?: IsoDay | null }; proposal?: GoalProposal; at?: IsoTime }
   | { type: 'clarify'; originalText: string; options: Intent[]; attempts: number; at?: IsoTime;
     /** Hardening A4 (LLM-10): one option only the model read ("Log £50 on lunch? Reply yes or no."): yes runs it, no saves nothing. */
-    confirm?: true }
-  | { type: 'leftover'; amount: Pence; goalId: string; at?: IsoTime }
+    confirm?: true;
+    /**
+     * Owner phone test, 17 Nov 2026: a choice that is a catalogue sentence (brain/commands.ts), by position; '' where the choice is
+     * options[i] instead. Picked, it is run through the rules once like the classifier's rewrite (router.ts runCommand).
+     */
+    commands?: string[] }
+  | { type: 'leftover'; amount: Pence; goalId: string; at?: IsoTime; /** Merge M4 (MR2b N3): the week offered from, and its left then. */ weekStart?: IsoDay; left?: Pence }
   /** Owner test, 16 Nov 2026: "undo" with something in between asked "Do you mean the £4 on coffee?"; a yes undoes that one change (UndoRecord.at). */
-  | { type: 'undo_confirm'; recAt: IsoTime; at: IsoTime }
+  | { type: 'undo_confirm'; recAt: IsoTime; at: IsoTime; /** Polish run: the flow that was open when "undo" asked; open again once the undo question is answered. */ held?: FlowState;
+      /** Polish run (live rig): the words naming the change asked about; several changes can share one time on a clock that stands still. */ recSay?: string;
+      /** Fix round 1: the id of the record asked about (UndoRecord.id): a yes removes exactly that one. */ recId?: string }
   | { type: 'free_text_answer'; questionId: string; attempts: number; at?: IsoTime; /** Hardening round 3: "How much a week should I plan on?" was asked. */ amount?: true }
   /** "Is that the £12 Pret from the bank?" asked after a cash log that looks like a payment already synced (yes: keep one, no: keep both). */
   | { type: 'same_payment'; cashId: string; bankId: string; at: IsoTime; day: IsoDay }
@@ -686,7 +762,8 @@ export type FlowState =
    * reply is not an answer or comes too late: the item stays as it is now.
    */
   | { type: 'redo'; at: IsoTime; left: string; /** The amount that was taken back: "it was £15 not £12" names it. */ was: Pence;
-      item: { kind: 'spend'; label?: string; category?: Category; /** the day the spend was on, when it was not today */ day?: IsoDay } | { kind: 'goal_add'; goalName: string } | { kind: 'amount'; from: Pence } }
+      item: { kind: 'spend'; label?: string; category?: Category; /** the day the spend was on, when it was not today */ day?: IsoDay } | { kind: 'goal_add'; goalName: string } | { kind: 'amount'; from: Pence;
+        /** Merge M3 (MR1b F3): "Do you mean the £12 on lunch? Reply yes to make it £15.": that spend, and the amount a yes sets. */ txnId?: string; to?: Pence } }
   // Run 7 (task 9.1): declared only, nothing starts these flows yet (the router drops one it finds, as it does any flow it does not handle).
   /**
    * 10.2 / 10.4: a basket question is open ("What did you get?", "Same as usual?", "Do you have a Clubcard?"). 'part_of' (task 10.2):
@@ -722,7 +799,13 @@ export type FlowState =
   /** 13.1: payments read from a bank-app screenshot, waiting for "Add them?". `skipped` = rows left out as already logged. Money in is never a row. */
   | { type: 'screenshot'; rows: ScreenshotRow[]; skipped: number; currency: CurrencyCode; at: IsoTime }
   /** Run 8 task 17.3 (OWE_ENABLED=1): "When does Jay need it: today, this week, or no rush?" ('when'), then "Remind you then?" ('remind'). */
-  | { type: 'owe'; awaiting: 'when' | 'remind'; oweId: string; at: IsoTime };
+  | { type: 'owe'; awaiting: 'when' | 'remind'; oweId: string; at: IsoTime }) & FlowMark;
+
+/** Fix round 4 (H-1): marks any open flow carries. */
+export interface FlowMark {
+  /** "I didn't catch that." was said once for this flow: a second unclear text lets the flow go and is answered as itself. */
+  notCaught?: true;
+}
 
 /**
  * One thing Stash changed because of the user's own message, kept so "undo" and "that's wrong" can put it back (task 4.2). Only
@@ -761,6 +844,8 @@ export type UndoChange =
   | { kind: 'category_plan'; before: CategoryPlan | null; saved: CategoryPlan }
   /** Task 13.1 (SCREENSHOT_ENABLED=1 only): the spends one yes added from a bank-app screenshot; undo removes them all (brain/screenshotTurn.ts). */
   | { kind: 'screenshot_batch'; txns: Txn[]; totalMinor: Pence }
+  /** Fix round 3 (item 10): two spends logged from one text ("spent £12 on lunch and £5 on coffee"); undo removes both. */
+  | { kind: 'spends'; txns: Txn[]; shown: string[] }
   /**
    * Run 8 task 17.3 (OWE_ENABLED=1 only): "I owe Jay £20" saved, "paid Jay", a yes to "Mark it done?", or "cancel what I owe Jay". Undo
    * puts the record back exactly as it was (`before`, an exact copy) or, for a new one (`before` null), removes it.
@@ -768,10 +853,14 @@ export type UndoChange =
   | { kind: 'owe'; oweId: string; name: string; what: 'new' | 'paid' | 'cancel'; before: OweRecord | null; noOwesBefore?: true };
 
 export interface UndoRecord {
+  /** Fix round 1: the record's own id (absent on older saves): the undo question names exactly this one, whatever shares its time. */
+  id?: string;
   at: IsoTime;
   change: UndoChange;
   /** Set once it has been undone: "undo" never goes past it to an older change unless the person asks for "the one before". */
   undone?: true;
+  /** Fix round 5 (M1): logged in the same text as the next record ("£12 lunch and £5 coffee" with a bank £12 asked about): one change. */
+  withNext?: true;
 }
 
 export interface UserFlags {
@@ -833,7 +922,7 @@ export interface UserFlags {
   subRemindersOwed?: { key: string; label: string; amount: Pence; day: IsoDay }[];
   /** A Sunday review that could not go that day (the day's one message had gone): the text is kept and goes at the next allowed time. */
   heldReview?: {
-    day: IsoDay; review: WeekReview; flow?: { amount: Pence; goalId: string };
+    day: IsoDay; review: WeekReview; flow?: { amount: Pence; goalId: string; weekStart?: IsoDay; left?: Pence };
     /** Its headline already went as the WhatsApp weekly template: the full text waits for the 24-hour window (it is never a second template). */
     templated?: true;
   };
@@ -869,6 +958,33 @@ export interface UserState {
    */
   undoTurn?: { inbox: number; outbox: number };
   /**
+   * Polish run (17 Nov 2026): what the person's own data looked like (brain/lastThing.ts changeMark) at the end of that turn. A bare "undo"
+   * within UNDO_DIRECT_MS acts directly while it is still the same: only read-only messages came in between. Absent on older saves.
+   */
+  undoChange?: string;
+  /**
+   * Fix round 1 (review finding 2): every text from the person since that turn was a read-only question or small talk (router.ts
+   * READ_ONLY: the show and status answers and the code-built answers), and every reply to them changed nothing. Anything else clears it.
+   * A bare "undo" acts at once only while it is set (with the change under UNDO_DIRECT_MS old and nothing open). Absent on older saves.
+   */
+  undoQuiet?: true;
+  /**
+   * Fix round 2 (N3): when the open flow last asked its question: its type and own time, and how many messages Stash had sent by the end
+   * of that turn (the thread's outbox length, trimmed ones counted). Any message Stash sends after it (a reminder, a nudge, an urgent
+   * note, a reply to another text) means a bare answer is no longer an answer to it (router.ts otherSentSinceAsked). Absent on older saves
+   * and for a flow set outside a turn (the scheduler's leftover offer): the flow's own time is used then.
+   */
+  flowAsk?: { type: FlowState['type']; flowAt?: IsoTime; out: number };
+  /** Fix round 2: the outbox length at the end of the person's last turn: anything above it was sent by Stash on its own since. */
+  turnOut?: number;
+  /**
+   * Fix round 2 (N1): a menu or yes/no question let go when Stash asked something newer over it (router.ts routeParked), and the outbox
+   * length then. A bare number or yes that the newer question does not take gets one line saying that menu closed. Read once.
+   */
+  menuClosed?: { at: IsoTime; out: number; /** a numbered "did you mean" menu (else a yes/no question) */ menu: boolean };
+  /** Fix round 2: the newest change the person made was a note or a reply-style change (which undo does not cover), or an undoable one. */
+  newestChange?: 'note' | 'style' | 'undoable';
+  /**
    * Hardening round 4 (item 1): what Stash's most recent question in a reply was for: the open item it (re)asked (`q:<id>` a set-up
    * question, `flow:<type>` a flow), or 'other' (anything else that asked something: "How much did Bill pay you?"). A bare yes, no or
    * number answers an open item only when its question is that most recent one (brain/router.ts route). Absent on older saves.
@@ -879,8 +995,17 @@ export interface UserState {
     mark: { inbox: number; outbox: number };
     asked: string[];
   };
+  /**
+   * Transport (duplicate texts, server/dedupe.ts): the last text that came in from the person, as a fingerprint (a hash of its normalised
+   * words, attachments, inline-reply target and app; never the words), when it came in, its claim token, Stash's last outbox message id
+   * then (`mark`), and `kept` once its turn kept its changes without telling them to try again. Kept on the record so a restart still knows it; a failed turn's rollback keeps it (router
+   * BACKGROUND_KEYS).
+   */
+  textSeen?: { fp: string; at: IsoTime; token: string; mark?: string; kept?: true };
   /** What Stash noticed in their texts: plans with a day, lasting facts (brain/memory.ts). Absent on older saves. */
   memories?: MemoryItem[];
+  /** How they asked Stash to reply ("more detail", "no emojis", "call me Sam"): brain/replyStyle.ts. Absent = every default. */
+  replyStyle?: ReplyStyle;
   /** Present once a real bank is linked: the encrypted credential and the sync state (bank/sync.ts). Absent for demo personas. */
   bank?: BankSync;
   /**
@@ -958,6 +1083,12 @@ export interface AskedEntry {
   at: IsoTime;
   /** Absent while the question is still waiting. Answered or declined: never asked again. Ignored IGNORES_TO_STOP times: stops. */
   outcome?: 'answered' | 'declined' | 'ignored';
+  /**
+   * Polish run, fix round 1: "Reply yes to forget all of it." was kept open across ONE question about what Stash remembers (router.ts
+   * forgetAllReply): the conversation's length when that question came in. It stays open only while nothing else came in and every
+   * message Stash sent since is a plain reply that asks nothing.
+   */
+  keptMark?: { inbox: number; outbox: number };
 }
 
 /** Where a shown price came from (rule A). Only 'receipt' and 'typed' may enter the shared price book; 'search' stays with the person. */
@@ -1343,6 +1474,11 @@ export interface SendOptions {
   template?: TemplateCall;
   /** Words sent but never kept in the thread (transport/outbox.ts recordOutbound): travels with THIS message only. */
   threadMask?: ThreadMask;
+  /**
+   * Transport: iMessage only, an answer within an inbound turn: send it as an inline reply to the person's text with this provider id
+   * (LoopMessage reply_to_id). Set only by server/inbound.ts when the text answered is no longer the person's newest; never proactive.
+   */
+  replyToId?: string;
 }
 
 /**
@@ -1445,6 +1581,7 @@ export const SCENARIOS = [
   { id: 'resume', label: 'Resume', hint: 'Texts RESUME' },
   { id: 'plus_day', label: '+1 day', hint: 'Advance the clock a day, firing what is due' },
   { id: 'plus_week', label: '+1 week', hint: 'Advance the clock a week, firing what is due' },
+  { id: 'two_banks_goals', label: 'Two banks and goals', hint: 'Links Chase and Royal Bank of Plaid (4 accounts, one a card) and adds the goals Italy holiday and Holiday' },
   { id: 'reset', label: 'Reset', hint: 'Wipe this user' },
 ] as const;
 export type ScenarioId = (typeof SCENARIOS)[number]['id'];
@@ -1525,6 +1662,13 @@ export interface UserState {
    * phone"." The very next message only: a plain yes, or just an amount, starts that goal (the goal flow then asks what it still needs).
    */
   wishAsk?: { item: string; amount?: Pence; at: IsoTime };
+  /**
+   * Owner phone test, 17 Nov 2026 (brain/goalResolve.ts): Stash just asked which goal ("Which goal should I cancel? 1 Italy holiday
+   * 2 Holiday", kind 'pick') or for a yes before a change only a model or a loose name read ("Cancel your Italy holiday goal? Reply yes
+   * or no.", kind 'confirm'). The very next message only, and only while that ask is still Stash's last message (`mark`, the outbox
+   * length just after it): any other reply drops it and is read as itself, so it can never loop. `goalIds` in the order offered.
+   */
+  goalAsk?: { kind: 'pick' | 'confirm'; action: 'cancel' | 'add'; goalIds: string[]; amount?: Pence; at: IsoTime; mark: number };
   /**
    * Live test, 17 Nov 2026: the last find's item words (names and amounts taken out), so "my limit is £80" or "under £50" right after
    * it searches that item again with the new limit. `askedLimit`: Stash asked for the limit ("I couldn't read that limit"), so a bare

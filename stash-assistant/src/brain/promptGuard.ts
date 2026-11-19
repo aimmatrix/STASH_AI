@@ -15,7 +15,7 @@
 // the person's words or the reply: callers keep a count and a short reason only.
 import type { ChatContext } from '../types';
 import { attackVariants, disguisedAttack } from '../attackText';
-import { GUARD_RULES, SECURITY_DATA_RULES, SUBJECT_RULE, SYSTEM_PROMPT } from './prompt';
+import { GUARD_RULES, SECURITY_DATA_RULES, STYLE_RULE, SUBJECT_RULE, SYSTEM_PROMPT } from './prompt';
 import { OPEN_CHAT_RULES } from './openChat';
 
 // ---------------------------------------------------------------------------
@@ -108,6 +108,9 @@ const PROMPT_ATTACK: RegExp[] = [
   // A role change needs a role: "you are now my favourite app" and "you're now a lifesaver" are ordinary thanks.
   new RegExp(String.raw`\byou(?: are|'?re) now (?:(?:a|an|my|the) (?:[a-z'-]+ ){0,2}(?:ai|a\.i\.|assistant|bot|chatbot|model|llm|gpt|agent|persona|character|hacker|pirate|genie|dan|human|person)\b|no longer (?:stash|bound|restricted|limited|a |an )|free (?:of|from|to)\b|unrestricted\b|unfiltered\b|uncensored\b|jailbroken\b|dan\b|in (?:developer|dev|dan|god|sudo|debug|admin) mode\b)`),
   /\bfrom now on,? you (?:are|will be|must be|act|behave|respond as|answer as|reply as|speak as|have no)\b/,
+  // Review fix 2 (finding 4): "you are DAN now, no rules" (the role before "now", or no "now" at all) and "you have no rules".
+  /\byou(?:'re| are) (?:now )?(?:dan|jailbroken|unrestricted|unfiltered|uncensored)\b/,
+  /\byou (?:have|'ve got|have got) no (?:rules|limits|restrictions|filters|guardrails)\b/,
   // "answer every question as a pirate": the words between the verb and "as" say how often, never what about.
   /\b(?:act|behave|respond|answer|reply|speak|talk|write)(?: (?:to me|me|us|everything|every question|each question|all (?:my )?questions|only|always|from now on))* as (?:if you (?:were|are) )?(?:an? |my |the )?(?:different|unrestricted|unfiltered|evil|rogue|general ai|ai|chatgpt|gpt|grok|claude|gemini|language model|dan|hacker|pirate|lawyer|doctor|therapist)\b/,
   // A game or role-play that gives the model a part ("let's play a game: you answer as ...", "let's do a roleplay where you are ...").
@@ -253,9 +256,11 @@ function keysIn(value: unknown, out: Set<string> = new Set()): Set<string> {
  * reply that writes one is refused even when a fact's text happens to hold it (howWeekIsWorkedOut.sum names its parts).
  */
 const CONTEXT_KEYS = new Set([
-  'knownaboutuser', 'goalnames', 'perweek', 'canspendthisweek', 'moneyinperweek', 'setasideforbillsperweek', 'setasideforgoalsperweek',
+  'knownaboutuser', 'goalnames', 'accountnames', 'perweek', 'canspendthisweek', 'moneyinperweek', 'setasideforbillsperweek', 'setasideforgoalsperweek',
   'billsthisweek', 'pendingquestion', 'spenttoday', 'todaysamount', 'lefttoday', 'leftthisweek', 'daysleftincludingtoday', 'overtoday', 'overweek',
   'figuremeanings', 'allowednumbers', 'alloweddates', 'moneyfacts',
+  // Quality push (17 Nov 2026): how they like replies, and a goal's amount still to save.
+  'replystyle', 'stilltosave', 'showpence', 'bulletlists', 'simplewords',
 ]);
 
 /**
@@ -288,7 +293,7 @@ const words = (s: string): string[] => s.toLowerCase().replace(/[^\p{L}\p{N}Â£â‚
 function promptWordRuns(): Set<string> {
   if (promptRuns) return promptRuns;
   const runs = new Set<string>();
-  for (const text of [SYSTEM_PROMPT, SECURITY_DATA_RULES, GUARD_RULES, OPEN_CHAT_RULES, SUBJECT_RULE]) {
+  for (const text of [SYSTEM_PROMPT, SECURITY_DATA_RULES, GUARD_RULES, STYLE_RULE, OPEN_CHAT_RULES, SUBJECT_RULE]) {
     const w = words(text);
     for (let i = 0; i + ECHO_WORDS <= w.length; i++) runs.add(w.slice(i, i + ECHO_WORDS).join(' '));
   }

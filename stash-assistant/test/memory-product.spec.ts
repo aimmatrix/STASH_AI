@@ -80,7 +80,8 @@ describe('evening-before event text and the product rules', () => {
 describe('shorter replies never let a model-made number through', () => {
   it('shortening only removes whole sentences, so it cannot add a figure', async () => {
     const { state } = await setup();
-    const ctx = buildChatContext(state, refresh(state, new Date('2026-11-09T10:00:00Z')));
+    // Quality push (17 Nov 2026): the 40-word cut is the 'short' length now (a person who asked for short replies).
+    const ctx = { ...buildChatContext(state, refresh(state, new Date('2026-11-09T10:00:00Z'))), replyDetail: 'short' as const };
     // Task 4.3: three sentences at most (more is rejected, not cut); this one is still far over 40 words, so the cut happens.
     const long = `You have £230 this week. ${'That is plenty for a quiet one so enjoy it and do not worry about the rest of the week at all. '.repeat(2)}`.trim();
     const v = guardReply(long, ctx);
@@ -104,11 +105,13 @@ describe('shorter replies never let a model-made number through', () => {
   });
 
   it('a wordy model answer in the chat is cut to whole sentences and still passes the guard', async () => {
-    const llm = new FakeLlm({ reply: `You have £230 this week. ${'Treat yourself and enjoy it a lot, you have plenty of room for it this week without worrying. '.repeat(2)}`.trim() });
+    // Quality push (17 Nov 2026): the default length is 'normal' (70 words, 6 sentences); this answer is 5 sentences and over 70 words.
+    const llm = new FakeLlm({ reply: `You have £230 this week. ${'Treat yourself and enjoy it a lot, you have plenty of room for it this week without worrying. '.repeat(4)}`.trim() });
     const { say } = await setup(llm);
     const out = await say('is it normal to want a takeaway tonight?'); // (hardening round 4: an afford answer no longer calls a model, so an open question reaches it)
     expect(out).toHaveLength(1);
-    expect(out[0].text.split(/\s+/).length).toBeLessThanOrEqual(40);
+    expect(out[0].text.split(/\s+/).length).toBeLessThanOrEqual(70);
+    expect(out[0].text.split(/\s+/).length).toBeGreaterThan(40);
     expect(out[0].text.startsWith('You have £230 this week.')).toBe(true);
   });
 });

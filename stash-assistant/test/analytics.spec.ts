@@ -320,6 +320,9 @@ describe('4. events fire once each in a simulated week', () => {
 
     // Answers to the questions Stash asked (1 = the first option each time).
     await w.text('a', '1');
+    // (Five seconds on: the second "1" answers the NEXT question, which Ana has had time to read. Sent in the same instant it would be a
+    // double tap of the first answer and dropped: server/dedupe.ts QUESTION_READ_MS.)
+    w.at(new Date(new Date(deps.clock.now()).getTime() + 5000).toISOString());
     await w.text('a', '1');
     await w.text('b', '1');
     await w.text('c', '1');
@@ -338,7 +341,13 @@ describe('4. events fire once each in a simulated week', () => {
     await w.tick(day(11, '08:00'));
     w.at(day(11, '10:00'));
     await w.text('b', 'STOP');
+    const optouts = () => store.require(w.id('b')).outbox.filter((m) => m.kind === 'optout').length;
+    expect(optouts()).toBe(1);
+    // (A minute later, well outside the duplicate-text window: and STOP is never a duplicate anyway, server/dedupe.ts neverDuplicate.)
+    w.at(day(11, '10:01'));
     await w.text('b', 'stop');
+    expect(optouts()).toBe(1); // already stopped: no second confirmation
+    expect(store.require(w.id('b')).inbox.filter((m) => /^stop$/i.test(m.text))).toHaveLength(2); // but the text was read (one inbound event each)
     for (const iso of slots(11, ['13:00', '18:00', '20:30'])) await w.tick(iso);
 
     // Thu: Cat pays (Stripe's checkout webhook).

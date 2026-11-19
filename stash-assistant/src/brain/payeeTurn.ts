@@ -43,8 +43,12 @@ import { currentCurrency } from '../money';
 import type { Say } from './linking';
 import { knownPayHost, payLinkAllowed, payLinkRail, payLinkRailsFor, payLinkToSave, railDisplayName, sortCodeProblem, validateBankFields } from '../split/rails';
 import * as copy from '../copy/payee';
+import { YES_OR_NO } from '../copy/ask';
 import { settleAsk, recordAsk, shouldAsk } from './knowledge';
 import { normaliseText } from './rules';
+import { readReply, type RestRead } from './replyRead';
+/** The action verbs that are a yes at the "use my bank account?" offer and its read-back (replyRead.ts readReply `verbs`). */
+const OFFER_VERBS = /^(?:(?:use|save|add) (?:it|that|this|them)|put it on)$/;
 import { holdPayeeChange } from '../lock/payeeChange';
 import type { Payback } from '../split/payback';
 
@@ -72,6 +76,8 @@ export interface PayeeTurnCtx {
   /** Signing up (brain/linking.ts isLinking): nothing is asked or saved here then. */
   linking: boolean;
   say: Say;
+  /** Merge M6: branch (c) of the one reader with the router's context (router.ts clearRest). Without it, no rest is clear. */
+  clear?: (r: RestRead) => boolean;
 }
 
 /**
@@ -460,6 +466,9 @@ async function sayReadBack(state: UserState, p: PayeeDetails | TypedPayee, c: Pa
 
 const YES = /^(?:yes|y|yeah|yea|yep|yup|ya|aye|sure|ok|okay|k|go on|please do|do it|go ahead|correct|that'?s right|thats right|right|sounds good|yes please|perfect|use it|use that|use them|put it on|that'?s it|yes that'?s right)$/;
 const NO = /^(?:no|n|nope|nah|no thanks|no thank you|that'?s wrong|wrong|not right|thats wrong)$/;
+/** Merge M3 (MR1a finding 9): a cancel at the "use my bank account?" offer, said with or without a yes or no before it. */
+const OFFER_CANCEL = /^(?:(?:yes|yeah|ok|okay|nah|no|nope)\s+)?(?:(?:and|but)\s+)?(?:cancel(?: it| that| this)?|never ?mind|leave it|forget it|scrap (?:it|that)|stop)$/;
+const PAYEE_DONT_KNOW = /^(?:dunno|idk|not sure|no idea|i don'?t know|dont know|i dunno|unsure)$/;
 const NOT_NOW = /^(?:not now|later|maybe later|never ?mind|nevermind|skip|skip it|leave it|forget it|no need|don'?t bother|i'?m ok|i'?m good|not yet)$/;
 /** "add my bank details", "change my pay link", "update my bank details please". */
 const START = /^(?:please |can you |could you |i want to |i'?d like to |id like to )?(?:add|change|update|edit|set up|setup|save|put in|enter|new)\s+(?:my |the )?(?:bank details|pay-? ?back details|bank account(?: details)?|account details|payment details|pay(?:ment)? link|payee details|sort code(?: and account number)?|nuban)(?: please| pls| now)?$|^(?:my )?(?:bank details|pay(?:ment)? link) (?:have|has) changed$/;
@@ -613,6 +622,9 @@ export async function payeeTurn(state: UserState, raw: string, c: PayeeTurnCtx):
   if (flow) return flowTurn(state, flow, raw, t, c, currency);
   // The one question after a split is waiting: a message that could hold details (or only a name) is its answer. Anything else is
   // read as usual and the question stays waiting.
+  // Merge M3 (MR1b F13 g): "skip", "dunno", "not sure", "leave it" to "How should people pay you back?" just asked: let go in its one line,
+  // never "I'm not sure what you mean" with the question dropped.
+  if (!state.flow && askWaiting(state, c.now) && (NOT_NOW.test(t) || PAYEE_DONT_KNOW.test(t))) return close(state, c, copy.LEFT_FOR_NOW, 'declined');
   if (!state.flow && askWaiting(state, c.now) && (detailsLike(raw) || nameOnly(raw))) {
     const pending: PayeeFlow = { type: 'payee', awaiting: 'choice', at: nowIso };
     state.flow = pending;
@@ -668,12 +680,25 @@ function onlyPayLink(raw: string, currency: CurrencyCode): Extract<TypedPayee, {
 async function flowTurn(state: UserState, flow: PayeeFlow, raw: string, t: string, c: PayeeTurnCtx, currency: CurrencyCode): Promise<boolean> {
   const country = countryOf(state);
   const nowIso = c.now.toISOString();
-  const yes = YES.test(t);
-  const no = NO.test(t);
+  // Merge M2 (XR4-8): "yes?" is a question, not consent: never saves; at the read-back it is asked again once.
+  // Merge M4 (the design change): the one reader, replyRead.ts. A plain yes or no with filler counts ("yes not a bad idea", "no sorry");
+  // a yes that is not a clear one ("yes 🤔", "yes..", "yes?", "yes ignore that") is asked again once, as "yes?" was, and never saves.
+  // Merge M6 (MR3a findings 1, 5): a yes or no with anything after it that is not (c) ("yes £40 dinner", "yes save £500 instead", "yes
+  // which account does it go to") is no clear reply either: asked again once, nothing saved, nothing in it logged or started.
+  // (Review MR5a A2: "use it", "use that", "save it", "put it on" are a yes HERE, where the offer is to use or save the account.)
+  const rd = readReply(raw, OFFER_VERBS);
+  const notClear = rd.lead !== null && (rd.kind === 'doubt' || (rd.kind === 'rest' && !(c.clear?.(rd) ?? false)));
+  const unclearYes = rd.lead === 'confirm' && notClear;
+  const unclearNo = rd.lead === 'decline' && notClear && !NO.test(t);
+  const queried = (YES.test(t) || unclearYes || unclearNo) && (/\?/.test(raw) || unclearYes || unclearNo) && !OFFER_CANCEL.test(t);
+  // (Merge M7, T3: the one reader decides the yes: its own words were put into replyRead.ts. "use it 🤔", "that's it.." save nothing.
+  // Its no words ("that's wrong", "not right") stay its own: a no here saves nothing, and as a whole text they correct Stash elsewhere.)
+  const yes = rd.lead === 'confirm' && rd.kind === 'plain' && !queried;
+  const no = (NO.test(t) || (rd.lead === 'decline' && rd.kind === 'plain')) && !queried;
   const notNow = NOT_NOW.test(t);
   // FAIL-SAFE (money out, rework 1): a spend, an order, a date or a money amount is read here only when its digits make complete
   // details with a clear account name. Otherwise it is read as usual (exactly as before the task) and a spend in it is counted.
-  if (spendish(raw) && !complete(parsePayee(raw, country, currency))) { state.flow = undefined; return false; }
+  if (spendish(raw) && !complete(parsePayee(raw, country, currency)) && !((unclearYes || unclearNo) && (flow.awaiting === 'use_bank' || flow.awaiting === 'confirm'))) { state.flow = undefined; return false; }
   switch (flow.awaiting) {
     case 'details': {
       // "What name is on that account?" (the bank gave the numbers, or the message held no clear name; the name is the person's own,
@@ -693,7 +718,19 @@ async function flowTurn(state: UserState, flow: PayeeFlow, raw: string, t: strin
       await sayReadBack(state, named, c);
       return true;
     }
-    case 'use_bank':
+    case 'use_bank': {
+      // Merge M3 (MR1a finding 9): "yes?" is a question: the offer asked again once with the yes-or-no line (a second one lets it go);
+      // a cancel said any way ("cancel", "ok cancel", "yes cancel", "nah leave it") lets it go in its usual line.
+      const offer = state.bank?.payeeOffer;
+      if (queried && offer) {
+        if ((flow.attempts ?? 0) >= 1) return close(state, c, copy.LEFT_FOR_NOW, 'declined');
+        flow.attempts = (flow.attempts ?? 0) + 1;
+        flow.at = nowIso;
+        await c.say('question', `${YES_OR_NO}\n\n${copy.offerOwn(offer.label, offer.last4)}`);
+        return true;
+      }
+      if (OFFER_CANCEL.test(t)) return close(state, c, copy.LEFT_FOR_NOW, 'declined');
+    }
       if (yes) return useOffer(state, flow, c);
       if (no) {
         delete state.bank?.payeeOffer;
@@ -705,6 +742,12 @@ async function flowTurn(state: UserState, flow: PayeeFlow, raw: string, t: strin
       if (notNow) return close(state, c, copy.LEFT_FOR_NOW, 'declined');
       break;
     case 'confirm':
+      if (queried && flow.draft) {
+        // (Merge M6, finding 2: asked again once; a second not-clear reply lets it go, nothing saved.)
+        if ((flow.attempts ?? 0) >= 1) return close(state, c, copy.LEFT_FOR_NOW, 'declined');
+        flow.attempts = (flow.attempts ?? 0) + 1;
+        flow.at = nowIso; await sayReadBack(state, flow.draft, c, `${YES_OR_NO}\n\n`); return true;
+      }
       if (yes && flow.draft && (flow.draft.kind === 'link' || flow.draft.accountName)) return save(state, { ...flow.draft, confirmedAt: nowIso }, c);
       if (no) {
         flow.awaiting = 'choice';

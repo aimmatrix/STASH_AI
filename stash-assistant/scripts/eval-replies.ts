@@ -31,7 +31,9 @@ export interface EvalCase { id: string; personaId: string; kind: EvalKind; text:
 /** Tuesday 10 Nov 2026, 10:00 UTC: mid-week, a pending question from sign-up, nothing spent today yet. */
 export const EVAL_START = '2026-11-10T10:00:00Z';
 export const EVAL_TEXTS: Record<EvalKind, string> = {
-  classify: 'what about the other one?',
+  // (Conversation push, 17 Nov 2026: a question or follow-up such as "what about the other one?" is now read by the question prompt,
+  // router.ts questionTurn; this text is one the classifier itself still reads, so the classify prompt keeps being measured.)
+  classify: 'hmm the second one',
   afford: 'can I afford a £20 dinner tonight?',
   open: 'is it normal to spend this much on food?',
 };

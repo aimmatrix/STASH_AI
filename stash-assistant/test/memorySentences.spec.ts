@@ -481,7 +481,7 @@ describe('the memory list wording', () => {
   it('tells the person how to remove one', async () => {
     const { say } = await setup();
     await say('drinks tmrw');
-    expect((await say('what do you remember about me?'))[0].text).toBe('I know: Drinks tomorrow. To remove one, say forget and what it is.');
+    expect((await say('what do you remember about me?'))[0].text).toBe("Here's what I know:\n\n• Drinks tomorrow\n\nTo remove one, say forget and what it is."); // (quality push: list layout)
   });
 });
 

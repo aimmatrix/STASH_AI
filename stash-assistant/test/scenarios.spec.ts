@@ -64,7 +64,7 @@ const jayBillFirstRun = () => (jayBill ??= (async () => {
 
 describe('every button on the panel is handled', () => {
   it('has an implementation for each scenario id', async () => {
-    expect(SCENARIOS.length).toBe(26);
+    expect(SCENARIOS.length).toBe(27); // (17 Nov 2026: + two_banks_goals, simulator only)
     // Sign Jay up once; every scenario then gets its own fresh copy of that signed-up, settled user (a scenario
     // changes its user and the clock, so none may share one). Signing up is not what this test is about.
     const template = await world({ persona: 'jay' });

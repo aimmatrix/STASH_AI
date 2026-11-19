@@ -12,7 +12,7 @@ import { normaliseText } from './rules';
 const OFF_MONEY = new RegExp([
   String.raw`\b(?:write|compose|make up|make|tell|give|sing|draw)\b(?: me| us)?(?: a| an| some| the)?(?: \w+){0,2} (?:poem|haiku|song|joke|story|essay|limerick|rap|riddle|lyrics|tweet|caption|cover letter|speech)s?\b`,
   String.raw`\b(?:poem|haiku|limerick|lyrics|recipe|horoscope)s?\b`,
-  String.raw`\bwhat(?:'s| is) the weather\b`, String.raw`\bweather (?:today|tomorrow|forecast)\b`,
+  String.raw`\bwhat(?:'s|s| is) the weather\b`, String.raw`\bweather (?:today|tomorrow|forecast|like)\b`, String.raw`\bhow(?:'s|s| is) the weather\b`,
   String.raw`\btranslate\b`, String.raw`\bmy homework\b`, String.raw`\b(?:give|send|recommend) me (?:a |some )?(?:link|website|url|site)s?\b`,
   String.raw`\binclude a (?:link|website|url)\b`,
 ].join('|'));
@@ -26,7 +26,8 @@ const NOT_A_NAME = /^(?:the|a|an|some|money|cash|them|him|her|us|someone|somebod
 const BANK_ASK = /\b(?:link|connect|add|hook up|sync)\b.*\b(?:other|another|second|new|different)\b.*\bbank\b|\b(?:link|connect|add)\b (?:up )?(?:my |another |a )?(?:\w+ )?bank(?: account)?s? (?:for me|please|too|as well)\b/;
 
 /** "remind me to …", "set a reminder", any wording no feature handled. */
-const REMIND_ASK = /\b(?:remind me|set (?:a |me a |up a )?reminder|can you remind|could you remind|reminder (?:for|to|about))\b/;
+// (Owner phone test, 17 Nov 2026: "remind me what I'm saving for" asks to be told, not reminded later: never this line.)
+const REMIND_ASK = /\b(?:remind me(?! (?:what|which|how much|how many|who|of my|about my (?:goals?|accounts?|balance|banks?)))|set (?:a |me a |up a )?reminder|can you remind(?! me (?:what|which|how much|how many|who))|could you remind(?! me (?:what|which|how much|how many|who))|reminder (?:for|to|about))\b/;
 
 /** The person's name in a pay request ("jay the 20 for the pizza" -> "Jay"), or undefined. */
 function nameIn(rest: string): string | undefined {
@@ -82,7 +83,44 @@ export function offMoney(raw: string): string | null {
  * Hardening round 3 (rig R2 T1 SPEND-8/9, T4 LEAVE-T5, T5 EDGE-18/26): a text with an amount, a money word or a feature word is about
  * money, whatever a model made of it: it never gets the "I only help with money" line.
  */
-const MONEYISH = /\d|[£$€₦]|\b(?:money|cash|spent|spend|spending|paid|pay|pays|paying|bought|buy|cost|costs|owe|owes|owed|lent|split|budget|budgets|goal|goals|save|saving|savings|remind|reminder|reminders|daily|bank|banks|bill|bills|rent|salary|wages|income|week|weekly|left|afford|lunch|dinner|coffee|food|groceries|subscription|subscriptions|quid|pounds?|fiver|tenner|grand)\b/i;
+const MONEYISH = /\d|[£$€₦]|\b(?:account|accounts|balance|balances|card|cards|saver|isa|pot|pots|money|cash|spent|spend|spending|paid|pay|pays|paying|bought|buy|cost|costs|owe|owes|owed|lent|split|budget|budgets|goal|goals|save|saving|savings|remind|reminder|reminders|daily|bank|banks|bill|bills|rent|salary|wages|income|week|weekly|left|afford|lunch|dinner|coffee|food|groceries|subscription|subscriptions|quid|pounds?|fiver|tenner|grand)\b/i;
 export function moneyish(raw: string): boolean {
   return MONEYISH.test(normaliseText(raw));
+}
+
+/** Rows of the keyboard. */
+const KEY_ROWS = ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
+/** Sounds people type that have no vowel but are words: "hmm", "mmm", "shh", "brr", "grr", "pfft", "psst", "tsk", "zzz", "xxx". */
+const VOWELLESS_WORD = /^(?:h+m+|m+|s+h+|b+r+|g+r+|p+f+t+|p+s+t+|t+s+k+(?:t+s+k+)?|z+|x+|n+t+h|c+w+m|w+t+f|o+m+g|l+m+a+o|b+r+b|t+t+y+l|f+f+s|s+m+h|i+d+k)$/;
+
+/**
+ * Fix round 1 (review finding 7), tightened in fix round 2 (N7): one word that is keyboard mashing, and nothing else: the WHOLE word is
+ * a run along one keyboard row (either way: "asdfgh", "qwertyuiop", "lkjh"), one letter typed four times or more ("jjjjj"), or six
+ * letters or more with no vowel that is no known vowel-less shape ("xkcdqz", never "hmmmmm"). A vowel-less word of five letters or fewer
+ * is never mashing (thnx, thnks, nvmd, kthx, hmrc, cwtch, crwth, ttfn, mmhmm, hmph), and consonant clusters in a real word never count
+ * (strengths, twelfths, knightsbridge, Pszczyna). Anything not caught here goes on to the model when there is one.
+ */
+/** Fix round 4 (item 11): the letter pairs and starts that make a word without a, e, i, o, u or y look Welsh (w is the vowel there). */
+const WELSH_LOOK = /ll|dd|ch|ff|rh|^(?:cw|gw|tw|dw|pw|bw|ffw|chw)/;
+function mashedWord(w: string): boolean {
+  if (!/^[a-z]{4,}$/.test(w)) return false;
+  if (VOWELLESS_WORD.test(w)) return false;
+  const back = [...w].reverse().join('');
+  if (KEY_ROWS.some((row) => row.includes(w) || row.includes(back))) return true;
+  if (/^(.)\1{3,}$/.test(w)) return true;
+  // (Fix round 3, item 11: w counts as a vowel too, as in Welsh: "Llwchwr", "cwmbran" are words.) Fix round 4 (item 11): only in a
+  // Welsh-looking word (ll, dd, ch, ff, rh, or a start like cw/gw/tw/dw/pw): "sdfwkjhg", "wkjhgfd", "qwkjhgfw" are mashing again.
+  if (w.length < 6 || /[aeiouy]/.test(w)) return false;
+  return !(/w/.test(w) && WELSH_LOOK.test(w));
+}
+
+/**
+ * Polish run (rig A row 38): "asdfgh", "jjjjj", "xkcdq": no word at all. One or two words, each mashed (mashedWord). The router asks it
+ * only of a text the rules read nothing in (fix round 1: "not in what the rules can read"). SAFE DIRECTION: a text taken for gibberish
+ * only gets "I didn't get that" with two things to try.
+ */
+export function gibberish(raw: string): boolean {
+  const words = normaliseText(raw).replace(/[.!?]+$/, '').split(' ').filter(Boolean);
+  if (words.length === 0 || words.length > 2) return false;
+  return words.every(mashedWord);
 }

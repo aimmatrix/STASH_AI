@@ -228,3 +228,21 @@ describe('weekReview', () => {
     expect(r.topCategory?.category).toBe('Food');
   });
 });
+
+describe('Merge M3 (MR1b F2): the leftover offer never moves more than the goal still needs', () => {
+  const txns = [txn('2026-11-09', 40, 'Food'), txn('2026-11-11', 34, 'Food'), txn('2026-11-12', 20, 'Transport'), txn('2026-11-14', 104, 'Shopping')];
+  it('£32 left, £10 of room: the offer is £10', () => {
+    const r = weekReview({ ...base, txns, goals: [{ ...holiday, saved: 39000 }] });
+    expect(r.left).toBe(3200);
+    expect(r.leftoverOffer?.amount).toBe(1000);
+  });
+  it('£32 left, £10.50 of room: whole pounds, £10', () => {
+    expect(weekReview({ ...base, txns, goals: [{ ...holiday, saved: 38950 }] }).leftoverOffer?.amount).toBe(1000);
+  });
+  it('£0.50 of room: no offer', () => {
+    expect(weekReview({ ...base, txns, goals: [{ ...holiday, saved: 39950 }] }).leftoverOffer).toBeUndefined();
+  });
+  it('plenty of room: unchanged, the whole pounds left', () => {
+    expect(weekReview({ ...base, txns }).leftoverOffer?.amount).toBe(3200);
+  });
+});

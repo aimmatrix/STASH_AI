@@ -153,7 +153,8 @@ describe('D2 (SRV-2): LoopMessage texts need a message_id', () => {
     expect(inbound).toEqual([]);
     expect(logs).toContain('imessage inbound refused: no message id');
     await hook({ event: 'message_inbound', contact: ALLOWED, text: 'YES', webhook_id: 'w2', message_id: 'm2' });
-    expect(inbound).toEqual([{ phone: ALLOWED, text: 'YES', channel: 'imessage' }]);
+    // (Transport: the provider's id rides along, and the duplicate check's claim token.)
+    expect(inbound).toEqual([{ phone: ALLOWED, text: 'YES', channel: 'imessage', providerId: 'm2', claimed: expect.any(String) }]);
     await app.close();
   });
 });

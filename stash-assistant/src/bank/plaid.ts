@@ -429,11 +429,15 @@ export function plaidAccountKind(a: Pick<PlaidAccount, 'type' | 'subtype'>): { u
 
 const toMinor = (major: number): Pence => Math.round(major * 100);
 
-/** An account's current balance in minor units as Stash keeps it: a credit account's positive balance is what is owed, so negative. */
+/**
+ * An account's current balance in minor units as Stash keeps it: a credit account's positive balance is what is owed, so negative.
+ * Review fix (17 Nov 2026, finding 8a): Plaid gives a credit account in credit as a NEGATIVE current balance (the lender owes them);
+ * that is kept positive (in credit), never folded into "owed" as -Math.abs did.
+ */
 export function plaidBalance(a: PlaidAccount): Pence | null {
   const current = a.balances?.current;
   if (typeof current !== 'number' || !Number.isFinite(current)) return null;
-  return plaidAccountKind(a).type === 'CREDIT_CARD' ? -Math.abs(toMinor(current)) : toMinor(current);
+  return plaidAccountKind(a).type === 'CREDIT_CARD' ? 0 - toMinor(current) : toMinor(current);
 }
 
 export function createPlaid(

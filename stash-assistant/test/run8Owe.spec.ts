@@ -271,6 +271,18 @@ describe('OWE_ENABLED=1: the conversation', () => {
     clean([...first, ...second]);
   });
 
+  // Merge M6 (MR3a findings 4, 10): "Remind you then?" takes only the one reader's yes: "yes..", "yes 👎", "remind me 🤔" set nothing.
+  it('"Remind you then?" × "yes..", "yes 👎", "remind me 🤔": no reminder set', async () => {
+    for (const doubt of ['yes..', 'yes 👎', 'remind me 🤔']) {
+      const w = await world({ owe: '1' });
+      w.spend(w.remaining() - 3000);
+      await w.say('I need to pay Jay back £50');
+      await w.say('no rush');
+      await w.say(doubt);
+      expect(w.s().owes![0].remindOn, doubt).toBeUndefined();
+    }
+  });
+
   it('"I need to pay Jay back £50", not fitting, no rush: Monday is better; yes sets one reminder that goes on Monday after 9:00, once', async () => {
     const w = await world({ owe: '1' });
     w.spend(w.remaining() - 3000); // £30 left this week
@@ -385,11 +397,11 @@ describe('OWE_ENABLED=1: the conversation', () => {
     expect(v.s().flow).toBeUndefined();
   });
 
-  it('a named undo: the "Do you mean" line gives words that work when typed', async () => {
+  it('a named undo still works; a bare undo after another change asks one yes/no (polish run)', async () => {
     const w = await world({ owe: '1' });
     await w.say('I owe Jay £20');
     await w.say('today');
-    expect(await w.reply('undo')).toBe('Do you mean the £20 you owe Jay? Reply yes, or say \"undo the £20 I owe Jay".');
+    expect(await w.reply('undo')).toBe('Undo the £20 you owe Jay? Reply yes or no.');
     expect(await w.reply('undo the £20 I owe Jay')).toBe('Removed the £20 you owe Jay.');
     expect(w.s().owes).toBeUndefined();
   });
@@ -447,6 +459,18 @@ describe('a bank payment out to Jay: asks, never done without a yes, counted onc
     expect(await w.reply('undo')).toBe('You owe Jay £20 again.');
     expect(w.week()).toBe(before + 2000);
     clean(w.sent);
+  });
+
+  // Merge M6 (MR3a findings 4, 10): the owe asks read a yes or no by the one reader (replyRead.ts): a doubtful yes is never "done".
+  it('"Mark it done?" × "yes 👎", "yes..", "yes?", "yes can you wait": still open; then "yes" ticks it off once', async () => {
+    for (const doubt of ['yes 👎', 'yes..', 'yes?', 'yes can you wait']) {
+      const w = await owing();
+      await w.land(payOut('p1', 'JAY OKAFOR'));
+      await w.say(doubt);
+      expect(w.s().owes![0].status, doubt).toBe('open');
+      expect(await w.reply('yes'), doubt).toBe("Ticked off: you've paid Jay £20 for dinner.");
+      expect(w.s().owes![0].status, doubt).toBe('paid');
+    }
   });
 
   it('a no leaves it open and never asks about that payment again', async () => {

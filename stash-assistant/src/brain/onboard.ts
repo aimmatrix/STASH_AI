@@ -15,6 +15,8 @@ import { newUserId } from './identity';
 import { track } from '../analytics';
 import { channelOf } from '../transport';
 import { hasTextedFirst, SIGN_UP_KINDS } from '../transport/trust';
+import { firstNameOf } from './prompt';
+import { markFlowAsked } from './lastThing';
 
 /** personaId for the launch flow: no demo bank, they link a real one in the chat. */
 export const BANK_IN_CHAT = 'bank';
@@ -102,7 +104,7 @@ export async function onboardUser(
   const total = Math.min(ONBOARDING_QUESTIONS, queued.length);
 
   await deps.send(userId, 'welcome', copy.welcome({
-    name,
+    name: firstNameOf(name), // (polish run: the first name only, as everywhere Stash addresses them)
     plan: snap.plan,
     allowanceToday: snap.day.allowanceToday,
     usualWeek: snap.usualWeek,
@@ -114,6 +116,7 @@ export async function onboardUser(
   if (snap.plan.shortfall) {
     await deps.send(userId, 'question', copy.shortfallQuestion());
     state.flow = { type: 'shortfall', at: nowIso };
+    markFlowAsked(state); // (fix round 2: asked just now, by the message above)
     state.flags.onboardingQuestionsAsked = 1;
     store.put(state);
     return { userId };

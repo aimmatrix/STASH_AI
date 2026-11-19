@@ -3,7 +3,7 @@
 import type { DayState, Goal, IncomeStream, IsoDay, Obligation, Pence, Question, WeekPlan } from '../types';
 import { floorToPound, formatExact } from '../money';
 import { formatDayMonth } from '../clock';
-import { bold, billAmount, displayName, dueWhen, exampleMoney, money, moneyLeft, optionLines, singleQuestionMark } from './format';
+import { bold, billAmount, displayName, dueWhen, exampleMoney, listBlock, money, moneyLeft, optionLines, paragraphs, singleQuestionMark } from './format';
 
 const NEXT_WEEK = 'Next week starts fresh on Monday.';
 
@@ -63,7 +63,7 @@ export function upcomingBills(i: { bills: { label: string; amount: Pence; due: I
   const shown = bills.slice(0, 8);
   const lines = shown.map((b) => `${b.label} ${billAmount(b.amount)}, ${dueWhen(b.due, i.today, false)}`);
   if (bills.length > shown.length) lines.push(`and ${bills.length - shown.length} more`);
-  return `Coming out this week:\n${lines.join('\n')}\nAll already set aside.`;
+  return listBlock('Coming out this week:', lines, 'All already set aside.');
 }
 
 /** Just the acknowledgement: "Got it, £12 on lunch." (when a question follows in the same message). */
@@ -105,14 +105,26 @@ function goalLine(g: Goal): string {
   return line;
 }
 
+/** Polish run (rig D row 41): "how much have i saved for italy": that one goal, and what is still to save. */
+export function goalOne(g: Goal): string {
+  const toGo = g.target - g.saved;
+  return `${goalLine(g)}.${g.status !== 'done' && toGo > 0 && g.saved > 0 ? ` ${money(toGo)} still to save.` : ''}`;
+}
+
 export function goalsList(i: { goals: Goal[] }): string {
   const goals = i.goals.filter((g) => g.status !== 'pending_confirm');
   if (goals.length === 0) return `No goals yet. Text something like "save ${exampleMoney('goal')} for a holiday by March".`;
   const shown = goals.slice(0, 5);
   const lines = shown.map(goalLine);
   if (goals.length > shown.length) lines.push(`and ${goals.length - shown.length} more`);
-  return `Your goals:\n${lines.join('\n')}`;
+  return listBlock(GOALS_LIST_HEAD, lines);
 }
+
+/** Owner phone test, 17 Nov 2026: "how much have I got" is read as today's amount; with a bank's balances on hand, it says so. */
+export const BUDGET_NOT_BALANCE = 'That\'s your spending money for today. Text "my accounts" for what\'s in your bank.';
+
+/** The goals list's first line (router.ts reads "cancel the first one" against the list only straight after it). */
+export const GOALS_LIST_HEAD = 'Your goals:';
 
 /**
  * The one question each missing goal piece needs. With `known`, it first says back
@@ -202,19 +214,25 @@ export function pausedNotice(): string {
 
 /** No '?' anywhere: the quoted examples are plain phrases. */
 /** `extra`: hardening C10 (UX-9), one example line for each switched-on feature (brain/router.ts helpExtras), before the Sunday line. */
-export function help(extra: string[] = []): string {
-  return [
-    "Here's what you can text me:",
-    '"what can I spend today" for today\'s amount',
-    '"how am I doing" for your week so far',
-    '"what\'s coming out" for bills due this week',
-    '"how did you work that out" for the money in and the bills set aside',
-    `"I spent ${exampleMoney('lunch')} on lunch" to log cash`,
-    `"save ${exampleMoney('goal')} for a holiday by March" to start a goal`,
-    '"daily on" for a morning text, or "pause" to stop messages',
-    ...extra,
-    'I send a recap of your week every Sunday.',
-  ].join('\n');
+/** What is switched on, for the help reply's grouped lines (router.ts helpFeatures). */
+export interface HelpFeatures { receipts?: boolean; split?: boolean; send?: boolean; find?: boolean }
+
+/**
+ * "help" / "what can you do". Review fix 1 (finding 8a): one intro line, about six lines that group what Stash does (each with one
+ * example), and one closing line that says there is more. (Was 13 lines and 583 characters with the demo switches on: a full screen.)
+ */
+export function help(f: HelpFeatures = {}): string {
+  const lunch = exampleMoney('lunch');
+  const friends = [f.split && `"split ${lunch} lunch with Jay"`, f.send && `"send ${lunch} to Jay"`].filter(Boolean).join(' or ');
+  return listBlock('I track your money and tell you what you can spend. Text me like a mate:', [
+    'Your week: "how am I doing", "what\'s coming out"',
+    `Log cash: "spent ${lunch} on lunch"${f.receipts ? ' or a receipt photo' : ''}`,
+    `Goals: "save ${exampleMoney('goal')} for a holiday by March"`,
+    ...(friends ? [`Friends: ${friends}`] : []),
+    ...(f.find ? ['Deals: "find cheap trainers"'] : []),
+    'Morning text: "daily on"',
+    'Your figure: "how did you work that out"',
+  ], 'I send a recap every Sunday. Ask me anything about your money.');
 }
 
 function cleanLabel(label: string): string {
@@ -226,24 +244,26 @@ export function explain(i: { plan: WeekPlan; incomes: IncomeStream[]; obligation
   const p = i.plan;
   const counted = i.incomes.filter((s) => s.counted).map((s) => cleanLabel(s.label));
   const from = counted.length > 0 ? ` (${counted.slice(0, 2).join(' and ')}${counted.length > 2 ? ' and more' : ''})` : '';
-  const lines: string[] = [`Here's how I got ${bold(money(p.budget))} for your week:`];
-  lines.push(`💼 Money in: about ${money(p.incomeWeekly)} a week${from}`);
-  lines.push(`🏠 Set aside for bills: ${money(p.obligationsWeekly)} a week`);
-  if (p.goalsWeekly > 0) lines.push(`🎯 Set aside for goals: ${money(p.goalsWeekly)} a week`);
-  lines.push(`🛟 Small cushion: ${money(p.buffer)}`);
+  // Quality push (17 Nov 2026): the heading, a blank line, the parts one per line, then any notes after a blank line.
+  const parts: string[] = [`💼 Money in: about ${money(p.incomeWeekly)} a week${from}`];
+  parts.push(`🏠 Set aside for bills: ${money(p.obligationsWeekly)} a week`);
+  if (p.goalsWeekly > 0) parts.push(`🎯 Set aside for goals: ${money(p.goalsWeekly)} a week`);
+  parts.push(`🛟 Small cushion: ${money(p.buffer)}`);
+  const notes: string[] = [];
   if (p.shortfall || p.budget <= 0) {
-    lines.push(`Your bills come to more than I can see coming in, so I've set your week at ${money(0)} for now.`);
+    notes.push(`Your bills come to more than I can see coming in, so I've set your week at ${money(0)} for now.`);
   }
   if (p.prorated) {
-    lines.push(`You joined part way through the week, so ${money(p.available)} is left of it.`);
+    notes.push(`You joined part way through the week, so ${money(p.available)} is left of it.`);
   }
   const first = p.notCounted[0];
-  if (first) lines.push(`I haven't counted the ${money(first.amount)} from ${first.label} yet.`);
-  return lines.join('\n');
+  if (first) notes.push(`I haven't counted the ${money(first.amount)} from ${first.label} yet.`);
+  return paragraphs(`Here's how I got ${bold(money(p.budget))} for your week:`, parts.join('\n'), notes.join('\n'));
 }
 
 export function smalltalk(i: { name: string }): string {
-  return `Hi ${displayName(i.name) || 'there'} 😊 I'm here whenever you need me. Text "what can I spend today" or "help".`;
+  // Owner phone test, 17 Nov 2026: "Hi Alex Carter 😊" read like a form letter: the first name only.
+  return `Hi ${displayName(i.name).split(' ')[0] || 'there'} 😊 I'm here whenever you need me. Text "what can I spend today" or "help".`;
 }
 
 /** Exactly one '?'. */
@@ -284,11 +304,37 @@ export function fallbackKnown(i: { day: DayState; plan: WeekPlan }): string {
   return `Good question. Here's what I know: ${weekStatus(i)}`;
 }
 
+/**
+ * Owner phone test, 17 Nov 2026 (replaces fallbackKnown in the router): a spending question Stash cannot answer exactly gets the week as
+ * it stands, saying plainly that it is not an exact answer. A question about anything else never gets this (router.ts notUnderstood).
+ */
+export function weekForQuestion(i: { day: DayState; plan: WeekPlan }): string {
+  return `I can't answer that exactly, but here's your week: ${weekStatus(i)}`;
+}
+
 /** Assumes nothing about whether goal.saved already includes the amount, so it shows only the move. */
 export function leftoverMoved(i: { amount: Pence; goal: Goal }): string {
   return `Done, ${bold(money(i.amount))} moved into ${i.goal.name}.`;
 }
 
+/** Merge M3 (MR1b F2): "1" to the leftover offer when the goal has filled since: nothing moves. */
+export function leftoverGoalFull(name: string): string {
+  return `${name} is already fully saved, so nothing moved.`;
+}
+
+/** Merge M4 (MR2b N3): a yes to a leftover offer from a week that has ended: nothing moves. */
+export function leftoverWeekEnded(): string {
+  return "That week has ended, so I haven't moved anything.";
+}
+/** Merge M4 (MR2b N3): a yes after spending since the offer, with nothing (or too little) left this week now: nothing moves. */
+export function leftoverNoneNow(): string {
+  return "You've spent since I asked, so there's nothing left this week to move. I haven't moved anything.";
+}
+/** Merge M4 (MR2b N3): a yes after the week's left changed since the offer: the offer said again with today's figures. */
+export function leftoverAgain(i: { amount: Pence; left: Pence; goalName: string }): string {
+  const what = i.amount < i.left ? `${money(i.amount)} of it` : 'it';
+  return `You've spent since I asked, so this week has ${money(i.left)} left now. Move ${what} into ${i.goalName}?\n1 Yes\n2 Keep it`;
+}
 export function leftoverKept(i: { amount: Pence }): string {
   return `Okay, ${bold(money(i.amount))} stays with you.`;
 }
@@ -316,7 +362,7 @@ export function shortfallNo(): string {
  * Why a text with an amount in it was NOT logged as a spend (task 4.1). One short line, never a question, and it says plainly that
  * nothing was counted. FAIL-SAFE (a user's sentence): when it might not be a spend it logs nothing and says so; it is never dropped quietly.
  */
-export type NotSpendKind = 'regular' | 'money_in' | 'owed' | 'plan' | 'other_day' | 'answer';
+export type NotSpendKind = 'regular' | 'money_in' | 'owed' | 'plan' | 'other_day' | 'answer' | 'someone_else' | 'looked';
 export function notASpend(kind: NotSpendKind, i: { amount?: Pence } = {}): string {
   // The amount exactly as typed ('£12.99', not '£13'): this line says what was NOT counted, so it must not round it.
   const it = i.amount === undefined ? 'that' : formatExact(i.amount);
@@ -327,6 +373,9 @@ export function notASpend(kind: NotSpendKind, i: { amount?: Pence } = {}): strin
     case 'plan': return `That sounds like a plan, so I haven't counted ${it} yet. Text me once you've spent it.`;
     case 'other_day': return `That doesn't sound like today, so I haven't counted ${it}. I only add what you spend today.`;
     case 'answer': return `Thanks. I haven't counted ${it} as spending.`;
+    // Fix round 4 (item 10): someone else paid ("jay paid £30 for dinner", "dinner was £60 but jay paid for it"), or it was only seen.
+    case 'someone_else': return `Sounds like someone else paid, so I haven't counted ${it} as your spending. If you paid, say "spent ${it === 'that' ? exampleMoney('lunch') : it} on…".`;
+    case 'looked': return `Sounds like you only looked, so I haven't counted ${it}. Text me if you buy it.`;
   }
 }
 
@@ -373,6 +422,18 @@ export function alreadyGone(): string {
   return "That one's already gone, so I haven't changed anything.";
 }
 
+/** Fix round 3 (item 10): two spends from one text, each as "£12 lunch". */
+export function spendsLogged(items: string[]): string {
+  return `Logged ${listed(items)}.`;
+}
+/** Fix round 4: "£4 bus, £12 lunch and £3 coffee". */
+function listed(items: string[]): string {
+  return items.length <= 2 ? items.join(' and ') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+/** Fix round 3 (item 10): the two spends one text logged, removed together. */
+export function undoneSpends(items: string[], figure: string): string {
+  return `Removed: ${listed(items)}. ${figure}`;
+}
 export function undoneSpend(i: { amount: Pence; label?: string; figure: string }): string {
   return `Removed: ${exact(i.amount)}${onWhat(i.label)}. ${i.figure}`;
 }
@@ -430,6 +491,24 @@ export function bankIsTheBanks(i: { amount: Pence; what: 'amount' | 'day' }): st
 export function cantChangeThatOne(i: { amount: Pence }): string {
   return `I can't change the ${exact(i.amount)} on its own, so I've left it.`;
 }
+/** Fix round 5 (H3): a spend said with a question while another question was open: the spend is logged; the question is asked for alone. */
+export function askAgainAlone(): string {
+  return 'Send your question again on its own and I\'ll answer it.';
+}
+/** Fix round 5 (H3): the same for a top-up said with the spend. */
+export function topUpAgainAlone(): string {
+  return 'To put money in a goal, send that on its own too.';
+}
+/** Fix round 5 (H1, L2): a new amount for a spend that is not the last thing logged today: nothing changes; the spend is named as it is. */
+export function onlyLastToday(i: { amount: Pence; label?: string }): string {
+  return `That ${exact(i.amount)}${onWhat(i.label)} isn't the last thing you logged today, so I haven't changed anything.`;
+}
+/** Fix round 5 (H1): "the coffee was £4" with two coffees in the last thing logged: which one, by amount. Nothing changes. */
+export function whichAmount(items: { amount: Pence; label?: string }[]): string {
+  const named = items.map((i) => `the ${exact(i.amount)}${onWhat(i.label)}`);
+  const list = named.length <= 2 ? named.join(' or ') : `${named.slice(0, -1).join(', ')} or ${named[named.length - 1]}`;
+  return `Which one: ${list}? Say it with the amount, like "the ${exact(items[0].amount)} should be ${exact(items[0].amount + 100)}".`;
+}
 export function noSuchPayment(i: { amount: Pence }): string {
   return `I can't find a ${exact(i.amount)} payment from the last day, so I haven't changed anything.`;
 }
@@ -442,17 +521,43 @@ export function whichOne(i: { amount?: Pence; label?: string }): string {
   return `Do you mean the ${exact(i.amount)}${onWhat(i.label)}? Say it with the amount, like "the ${exact(i.amount)} was food".`;
 }
 
+/** Merge M3 (MR1b F3): a new amount for a spend that is not the last thing done: a yes / no question, never a dead end. */
+export function whichOneTo(i: { amount: Pence; label?: string; to: Pence }): string {
+  return `Do you mean the ${exact(i.amount)}${onWhat(i.label)}? Reply yes to make it ${exact(i.to)}, or no to leave it.`;
+}
+
 // Task 4.2, rework round 1.
 
 /** "undo" when other things have happened since: nothing changes, the likely one is named and the person says it in full. */
-export function didYouMeanUndo(i: { what: string; say: string }): string {
-  return `Do you mean ${i.what}? Reply yes, or say "${i.say}".`;
+export function didYouMeanUndo(i: { what: string }): string {
+  return `Do you mean ${i.what}? Reply yes or no.`;
+}
+/** Polish run: a bare "undo" with something changed since, or after a while: one yes/no question naming the newest change. */
+export function undoAsk(i: { what: string }): string {
+  return `Undo ${i.what}? Reply yes or no.`;
+}
+/**
+ * Fix round 2: "undo" when the newest change was a note or a change to how Stash replies, which undo does not cover. Nothing changes; an
+ * older spend is never offered in its place.
+ */
+export function undoNotCovered(i: { kind: 'note' | 'style'; label?: string; plan?: boolean }): string {
+  if (i.kind === 'style') return 'I can\'t undo a change to how I reply: say "normal replies" to go back to the usual.';
+  const label = i.label ? (/^[A-Z][a-z]/.test(i.label) ? i.label[0].toLowerCase() + i.label.slice(1) : i.label) : '';
+  const what = i.plan ? 'a plan you told me' : 'a note';
+  return label ? `I can't undo ${what}: say "forget ${label}" to remove it.` : `I can't undo ${what}: say "forget" and what it is to remove it.`;
 }
 /** "no" to "Do you mean the £4 on coffee?". */
 export function undoLeft(): string {
   return "OK, I've left it as it is.";
 }
 /** "undo the £12 lunch" when no change like that is there to undo. */
+/** Fix round 4 (item 11): "undo the coffee" with two coffees logged lately: which one, by amount. */
+export function whichToUndo(items: { amount: Pence; label?: string }[]): string {
+  const named = items.map((i) => `the ${exact(i.amount)}${onWhat(i.label)}`);
+  const list = named.length <= 2 ? named.join(' or ') : `${named.slice(0, -1).join(', ')} or ${named[named.length - 1]}`;
+  const first = items[0];
+  return `Which one: ${list}? Say it with the amount, like "undo the ${exact(first.amount)}${first.label ? ` ${first.label}` : ''}".`;
+}
 export function noSuchChange(): string {
   return "I can't find that to undo, so I haven't changed anything.";
 }
@@ -469,6 +574,10 @@ export function staysOutOfGoal(i: { amount: Pence; name: string }): string {
 }
 export function staysAt(i: { amount: Pence }): string {
   return `Okay, it stays at ${exact(i.amount)}.`;
+}
+/** Merge M4 (MR2b N2): "make it £0" / "it was -£5" to "Reply yes to make it £15": nothing changes, and the person is told why. */
+export function staysAtNotZero(i: { amount: Pence }): string {
+  return `I haven't changed it: it stays at ${exact(i.amount)}. To remove it, say "undo".`;
 }
 /** "the £12 was for food, not transport" and no £12 payment is in Transport: nothing is changed, and it is asked. */
 export function noneInCategory(i: { amount: Pence; category: string }): string {
@@ -502,3 +611,7 @@ export function betaSignupNote(waitlistUrl: string | null): string {
     ? `Stash is open to early-access members until launch: if that's you, text from the number you joined with. Not on it yet? Join the waitlist: ${waitlistUrl}`
     : "Stash is open to early-access members until launch: if that's you, text from the number you joined with.";
 }
+
+/** Second review (17 Nov 2026): "i never spent 20 on lunch", "dont put £20 into holiday": a negated change saves nothing. */
+export const NOTHING_LOGGED = 'OK, I haven\'t logged anything. If I logged something wrong, say "undo".';
+export const NOTHING_ADDED = "OK, I haven't added anything to your goals.";

@@ -418,7 +418,7 @@ describe('the name is written the way it was typed (all-lower-case names get cap
     const { store, deps } = setup();
     const { userId } = await onboardUser(deps, { name: 'mary-jane smith', phone: PHONE, personaId: 'bank', consent: true, email: 'a@example.com' });
     expect(store.require(userId).profile.name).toBe('Mary-Jane Smith');
-    expect(store.require(userId).outbox[0].text).toContain('Hey Mary-Jane Smith 👋');
+    expect(store.require(userId).outbox[0].text).toContain('Hey Mary-Jane 👋'); // (polish run: first name only)
   });
 
   it('a name typed with its own capitals is left alone', async () => {

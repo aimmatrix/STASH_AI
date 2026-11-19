@@ -6,7 +6,8 @@ import { createClock } from '../src/clock';
 import { createRecordingSender } from '../src/transport/outbox';
 import { signUp } from './support/signUp';
 import { handleInbound } from '../src/brain/router';
-import { buildChatContext, memoryLinesForPrompt, refresh } from '../src/brain/context';
+import { buildChatContext, MEMORY_LINES_MAX, memoryLinesForPrompt, refresh } from '../src/brain/context';
+import { NOTHING_KEPT } from '../src/copy/memory';
 import { buildClassifySystemPrompt, buildReplySystemPrompt } from '../src/brain/prompt';
 import { createOpenAiClient } from '../src/brain/openai';
 import { checkMessage } from '../src/copy/format';
@@ -346,7 +347,7 @@ describe('"what do you remember" and "forget", with BASKETS_ENABLED=1', () => {
     await w.say('I usually shop at Aldi');
     w.state().payee = confirmedPayee;
     const reply = await w.say('what do you remember');
-    expect(reply).toMatch(/^I know: .*University student/);
+    expect(reply).toMatch(/^Here's what I know:\n\n• University student/); // (quality push: the shared list layout)
     expect(reply).toContain('Has a Clubcard');
     expect(reply).toContain('Shops at Aldi');
     expect(reply).toMatch(/your pay-back details ending 4821/i);
@@ -365,7 +366,7 @@ describe('"what do you remember" and "forget", with BASKETS_ENABLED=1', () => {
     const parts = Array.from({ length: 80 }, (_, i) => `Something kept number ${i}`);
     const text = rememberedAll(parts);
     expect(text.length).toBeLessThanOrEqual(600);
-    expect(text).toMatch(/\(and \d+ more\)\. To remove one, say forget and what it is\.$/);
+    expect(text).toMatch(/\(and \d+ more\)\n\nTo remove one, say forget and what it is\.$/); // (quality push: list layout)
     expect(checkMessage(text, 'reply')).toEqual([]);
   });
 
@@ -582,8 +583,9 @@ describe('the masked context: contacts and payee details never reach a prompt', 
     }
   });
 
-  it('knowledge sits under the existing cap of 8, after plans and facts', () => {
-    const facts = Array.from({ length: 7 }, (_, i) => ({ id: `m${i}`, kind: 'fact' as const, key: `fact:${i}`, label: `Fact ${i}`, at: NOW, status: 'active' as const }));
+  // Quality push (17 Nov 2026): the cap is MEMORY_LINES_MAX (14 now: notes the person asked Stash to keep need room too).
+  it('knowledge sits under the cap (MEMORY_LINES_MAX), after plans and facts', () => {
+    const facts = Array.from({ length: MEMORY_LINES_MAX - 1 }, (_, i) => ({ id: `m${i}`, kind: 'fact' as const, key: `fact:${i}`, label: `Fact ${i}`, at: NOW, status: 'active' as const }));
     expect(memoryLinesForPrompt(facts, '2026-11-09', ['Has a Clubcard', 'Lives alone'])).toEqual([...facts.map((f) => f.label), 'Has a Clubcard']);
     expect(memoryLinesForPrompt([], '2026-11-09', ['Has a Clubcard'])).toEqual(['Has a Clubcard']);
   });
@@ -614,7 +616,7 @@ describe('with every flag unset nothing changes', () => {
     const w = await setup({ flags: {} });
     expect(await w.say("I've got a Clubcard")).toBe('I\'m not sure what you mean. Try "I spent £12 on lunch" or "what can I spend today".');
     expect(await w.say('stop asking about Tesco')).toBe('I\'m not sure what you mean. Try "I spent £12 on lunch" or "what can I spend today".');
-    expect(await w.say('what do you remember')).toBe('Nothing yet. I only keep things that help with your money, like plans coming up.');
+    expect(await w.say('what do you remember')).toBe(NOTHING_KEPT); // (quality push: it now says how to ask Stash to keep something)
     w.state().payee = confirmedPayee;
     expect(await w.say('forget my bank details')).toBe('I\'m not sure what you mean. Try "I spent £12 on lunch" or "what can I spend today".');
     expect(w.state().payee).toEqual(confirmedPayee);

@@ -501,8 +501,11 @@ describe('run 10 follow-up: words first, the photo a few seconds later (live iMe
     await w.text('what can I spend today');
     await held;
     const out = w.replies().slice(before);
-    expect(out).toHaveLength(2);
+    // (Merge M2, polish fix5 left-over: the split read-back let go by the new text is never let go in silence: its one line follows the
+    // new text's reply. Was 2 messages; the order asserted is unchanged.)
+    expect(out).toHaveLength(3);
     expect(out[0]).toMatch(/^Split £4 for coffee/);
+    expect(out[2]).toMatch(/^I've let the split question go/);
     expect(w.timers.pending()).toBe(0);
   });
 

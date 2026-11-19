@@ -26,7 +26,7 @@ import { createWaitlist } from '../src/server/waitlist';
 import { createStore, newUserState } from '../src/store/store';
 import { createRecordingSender } from '../src/transport/outbox';
 import { computeSignature, sendWhatsApp } from '../src/transport/twilio';
-import type { Deps, Store, UserView } from '../src/types';
+import type { Clock, Deps, Store, UserView } from '../src/types';
 import { ADMIN_SECRET } from './support/admin';
 
 const BASE = 'https://stash.example.test';
@@ -83,12 +83,12 @@ function wall(start = 1_800_000_000_000) {
   return { now: () => t, advance: (ms: number) => { t += ms; } };
 }
 
-async function boot(env: Env, o: { store?: Store; now?: () => number; logs?: string[]; onSubscriptionPaid?: (t: string) => Promise<void> } = {}) {
+async function boot(env: Env, o: { store?: Store; now?: () => number; logs?: string[]; onSubscriptionPaid?: (t: string) => Promise<void>; clock?: Clock } = {}) {
   const store = o.store ?? createStore();
   if (!o.store) seed(store);
   const rec = recorder();
   const app = await buildServer({
-    store, clock: createClock('2026-11-09T09:00:00.000Z'), handlers: rec.handlers, env, webDir,
+    store, clock: o.clock ?? createClock('2026-11-09T09:00:00.000Z'), handlers: rec.handlers, env, webDir,
     waitlist: createWaitlist(), now: o.now, log: (l) => o.logs?.push(l),
     stripeFetch: (async () => new Response(JSON.stringify({ id: 'cs_test_abcdefghijkl', url: 'https://checkout.stripe.com/x' }), { status: 200 })) as typeof fetch,
     ...(o.onSubscriptionPaid ? { onSubscriptionPaid: o.onSubscriptionPaid } : {}),
@@ -346,17 +346,24 @@ describe('Twilio webhook', () => {
     const b = await boot(PROVIDERS, { store, now: w.now });
     expect((await twilio(b.app, p)).statusCode).toBe(200);
     expect(b.count('inbound')).toBe(0);
-    // A different MessageSid is a new message.
-    await twilio(b.app, twilioParams('SMnew'));
+    // A different MessageSid is a new message. // (A different text: the same words again within 30 seconds are a duplicate, server/dedupe.ts.)
+    await twilio(b.app, twilioParams('SMnew', ALLOWED, 'and my bills?'));
     expect(b.count('inbound')).toBe(1);
   });
   it('forgets a MessageSid after the age limit', async () => {
     const w = wall();
-    const t = await boot(PROVIDERS, { now: w.now });
+    // The server's clock moves with the wall clock: the identical request a week later is far outside the duplicate-text window too, so
+    // only the replay guard could refuse it (and it has forgotten the MessageSid).
+    const clock = createClock(new Date(w.now()).toISOString());
+    const t = await boot(PROVIDERS, { now: w.now, clock });
     const p = twilioParams('SMold');
     await twilio(t.app, p);
+    expect(t.count('inbound')).toBe(1);
+    await twilio(t.app, p); // still remembered: refused
+    expect(t.count('inbound')).toBe(1);
     w.advance(SEEN_ID_TTL_MS + 1000);
-    await twilio(t.app, p);
+    clock.set(new Date(w.now()).toISOString());
+    await twilio(t.app, p); // the very same request, replayed
     expect(t.count('inbound')).toBe(2);
   });
   it('drops texts past 30 a minute from one number, says "slow down" once (hardening A2), and other numbers are unaffected', async () => {
@@ -364,7 +371,7 @@ describe('Twilio webhook', () => {
     const logs: string[] = [];
     const t = await boot(PROVIDERS, { now: w.now, logs });
     for (let i = 0; i < INBOUND_PER_SENDER.limit + 5; i++) {
-      const r = await twilio(t.app, twilioParams(`SMflood${i}`));
+      const r = await twilio(t.app, twilioParams(`SMflood${i}`, ALLOWED, `what can I spend today? (${i})`)); // (A different text: the same words again within 30 seconds are a duplicate, server/dedupe.ts.)
       expect(r.statusCode).toBe(200);
       expect(r.body).toBe('<?xml version="1.0" encoding="UTF-8"?><Response></Response>');
     }
@@ -377,7 +384,7 @@ describe('Twilio webhook', () => {
     expect(logs.some((l) => l.includes('rate limit'))).toBe(true);
     expect(logs.join('\n')).not.toContain('what can I spend');
     w.advance(61_000);
-    await twilio(t.app, twilioParams('SMlater'));
+    await twilio(t.app, twilioParams('SMlater', ALLOWED, 'what can I spend today? (later)'));
     expect(t.count('inbound')).toBe(INBOUND_PER_SENDER.limit + 2);
     expect(t.count('slowDown')).toBe(1);
   });
@@ -410,22 +417,22 @@ describe('LoopMessage webhook', () => {
     const b = await boot(PROVIDERS, { store });
     await loop(b.app, loopText({ webhook_id: 'w1', message_id: 'm1' }));
     expect(b.count('inbound')).toBe(0);
-    await loop(b.app, loopText({ webhook_id: 'w3', message_id: 'm2' }));
+    await loop(b.app, loopText({ webhook_id: 'w3', message_id: 'm2', text: 'and my bills?' })); // (A different text: the same words again within 30 seconds are a duplicate, server/dedupe.ts.)
     expect(b.count('inbound')).toBe(1);
   });
   it('drops texts past 30 a minute from one number, and still answers 200', async () => {
     const w = wall();
     const t = await boot(PROVIDERS, { now: w.now });
     for (let i = 0; i < INBOUND_PER_SENDER.limit + 3; i++) {
-      expect((await loop(t.app, loopText({ webhook_id: `wf${i}`, message_id: `mf${i}` }))).statusCode).toBe(200);
+      expect((await loop(t.app, loopText({ webhook_id: `wf${i}`, message_id: `mf${i}`, text: `how much today? (${i})` }))).statusCode).toBe(200); // (A different text: the same words again within 30 seconds are a duplicate, server/dedupe.ts.)
     }
     expect(t.count('inbound')).toBe(INBOUND_PER_SENDER.limit);
     expect(t.calls.filter((c) => c.name === 'slowDown').map((c) => c.args[0])).toEqual([{ phone: ALLOWED, channel: 'imessage' }]);
     w.advance(61_000);
-    await loop(t.app, loopText({ webhook_id: 'wlater', message_id: 'mlater' }));
+    await loop(t.app, loopText({ webhook_id: 'wlater', message_id: 'mlater', text: 'how much today? (later)' }));
     expect(t.count('inbound')).toBe(INBOUND_PER_SENDER.limit + 1);
     // A new window, a new flood: one more line.
-    for (let i = 0; i < INBOUND_PER_SENDER.limit + 2; i++) await loop(t.app, loopText({ webhook_id: `wg${i}`, message_id: `mg${i}` }));
+    for (let i = 0; i < INBOUND_PER_SENDER.limit + 2; i++) await loop(t.app, loopText({ webhook_id: `wg${i}`, message_id: `mg${i}`, text: `how much today? (g${i})` }));
     expect(t.count('slowDown')).toBe(2);
   });
 });

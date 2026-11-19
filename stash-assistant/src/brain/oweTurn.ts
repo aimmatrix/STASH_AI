@@ -22,6 +22,7 @@
 // PRIVACY: first names only ("Jay Smith" keeps "Jay"); no bank detail is ever stored on a record or put in a message (the check names
 // the friend as the person typed them, never the bank's payee text). Records are never put in a model prompt or a log.
 import type { CurrencyCode, IsoDay, OweRecord, Pence, Snapshot, UndoChange, UserState } from '../types';
+import { yesNoWords } from './replyRead';
 import { oweOn } from '../features';
 import { hasUnclearMoney, moneyMentions } from '../money';
 import { addDays, diffDays, localMinutes, toLocalIsoDay, weekdayOf, weekStartOf } from '../clock';
@@ -300,8 +301,11 @@ function flowTurn(state: UserState, flow: Extract<NonNullable<UserState['flow']>
     state.flow = line.asks ? { type: 'owe', awaiting: 'remind', oweId: r.id, at: ctx.now.toISOString() } : undefined;
     return { kind: line.asks ? 'question' : 'reply', reply: line.text };
   }
-  const yes = ctx.answer === 'yes' || /^(?:yes|yeah|yep|ok|okay|sure|please do|go on|remind me|yes please)$/.test(raw.trim().toLowerCase().replace(/[.!]+$/, ''));
-  const no = !yes && (ctx.answer === 'no' || /^(?:no|nope|no thanks|don'?t|dont bother|no need)$/.test(raw.trim().toLowerCase().replace(/[.!]+$/, '')));
+  // (Merge M6, MR3a finding 4: the yes / no is the one reader's (router: replyRead.ts plainYes / plainNo); these word lists only add the
+  // ask's own words, judged on the raw text by the one reader too: "yes..", "remind me 🤔" are no yes.)
+  const own = raw.trim().toLowerCase().replace(/[.!]+$/, '');
+  const yes = ctx.answer === 'yes' || yesNoWords(raw, own, /^(?:yes|yeah|yep|ok|okay|sure|please do|go on|remind me|yes please)$/, null) === 'yes';
+  const no = !yes && (ctx.answer === 'no' || yesNoWords(raw, own, null, /^(?:no|nope|no thanks|don'?t|dont bother|no need)$/) === 'no');
   if (!yes && !no) return null;
   state.flow = undefined;
   if (no || !r.payOn) return { kind: 'reply', reply: copy.noReminder(r.name) };

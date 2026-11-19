@@ -5,12 +5,15 @@
 // Pure: rules only, no model. FAIL-SAFE direction: when in doubt the text is NOT the answer (a set-up answer changes the week's figure;
 // a text handled as itself changes nothing it did not plainly ask for, and the question is still there to answer).
 import type { IsoDay, Question } from '../types';
-import { matchFreeText } from '../engine/answers';
-import { buyingWish, normaliseText, parseTargetDate, yesNoOf } from './rules';
+import { YES_NO_KINDS, matchFreeText } from '../engine/answers';
+import { answerOf, buyingWish, normaliseText, parseTargetDate, yesNoOf } from './rules';
+import { readReply } from './replyRead';
 import { readNeed } from './oweTurn';
 
 /** "cancel", "never mind" and the like: with a set-up question open, that question is skipped (router.ts routeAll). */
-export const SETUP_CANCEL = /^(?:please )?(?:cancel|cancel it|cancel that|never ?mind|nevermind|forget it|leave it|not now|drop it)$/;
+// (Merge M7, table (ii): "no cancel it" too: a way out after a no. Before, it was neither answered nor asked again. "nah leave it" keeps
+// its own way-out line, read later.)
+export const SETUP_CANCEL = /^(?:please )?(?:cancel|cancel it|cancel that|never ?mind|nevermind|forget it|leave it|not now|drop it)$|^(?:no|nah|nope),? (?:please )?cancel(?: it| that)?$/;
 
 /** A bare option reply: "1", "2.", "option 2", "#2", "two". */
 const OPTION = /^(?:option |number |no\.? |#|choice )?([1-9])(?:[.)])?$/;
@@ -61,15 +64,42 @@ function takesAmount(q: Question, amountAsked: boolean, t: string): boolean {
  * nothing that makes it something of its own (a spend, a split, a request, a command, a question, another figure). `amountAsked`: the
  * question's "How much a week should I plan on?" was asked.
  */
-export function plainSetupAnswer(raw: string, q: Question, o: { amountAsked?: boolean } = {}): boolean {
+/** "no i meant …", "i meant …", "no, this month", "actually the other one": a correction of Stash's last answer (never "no thanks"). */
+const CORRECTS_LAST = /^(?:(?:no|nah|nope)[, ]+(?:i (?:meant|mean|was asking|asked)|not that|this month|last month|this week|last week|today|the other)|i (?:meant|mean)\b|what i meant\b|actually (?:i meant|the other|this|last))/;
+
+/**
+ * Merge M4: "yes it's £12.99 now" to "Netflix went from £10.99 to £12.99. Has the price gone up?": a yes that only says the question's own
+ * figure back is its plain yes. Any other figure after a yes is no clear yes (replyRead.ts).
+ */
+export function yesWithOwnFigure(raw: string, q: Question): boolean {
+  const t = normaliseText(String(raw ?? '')).replace(/[!,]+/g, ' ').replace(/\.(?!\d)/g, ' ').replace(/\s+/g, ' ').trim();
+  const m = /^(?:yes|yeah|yep|yup|ya)\b(?:\s+(?:it'?s|its|it is|it was|now|that'?s right|thats right|correct|yes|it went up to|went up to|up to|gone up to))*\s+[£$€₦]?(\d[\d,]*(?:\.\d{1,2})?)(?:\s+now)?$/.exec(t);
+  return !!m && !/\?/.test(String(raw ?? '')) && figuresIn(q.prompt).has(m[1].replace(/,/g, '').replace(/\.00$/, ''));
+}
+
+export function plainSetupAnswer(raw: string, q: Question, o: { amountAsked?: boolean; lastAsked?: boolean } = {}): boolean {
   const t = normaliseText(String(raw ?? '')).replace(/[.!]+$/, '').trim();
   if (!t) return false;
   const opt = OPTION.exec(t)?.[1] ?? OPTION_WORD[t];
   // (A number the question does not list, "7", is still a reply to it: it is asked again in simpler words, never guessed.)
   if (opt) return true;
   if (SKIP.test(t)) return true;
+  // Conversation push (17 Nov 2026, tester D: "no i meant the italy holiday goal" got "Sorry, I'll ask that another way…"): a correction
+  // of Stash's last answer, or a question of their own, is never a set-up answer; it is answered as itself.
+  if (CORRECTS_LAST.test(t) || (/^(?:what|whats|what's|when|where|which|who|why|how|am|is|are|do|does|did|can|could|should)\b/.test(t) && t.split(' ').length >= 3)) return false;
   // A yes or no, said as one ("yes", "yeah go on then", "no thanks"): never one that carries a figure, a spend, a split or a question.
-  if (yesNoOf(t) !== null && t.split(' ').length <= 4 && !/\d|\?|\bsplit|\b(?:spent|bought|paid)\b/.test(t)) return true;
+  // (Polish run, item 8: only where the question takes a yes or no; "no" to "What is it? 1 Part of my income…" is not its answer.)
+  // (Merge M1: unless that "What is it?" question is the very last thing Stash sent: then the yes or no is a reply to it that answers
+  // nothing, and the question's own step asks it again in simpler words. The polish rule stays for a question that waits quietly under
+  // something newer: a "no" then is for whatever was asked since.)
+  // (Merge M4, the design change: at a yes / no question the yes or no is read by the one reader, replyRead.ts: only a plain one, nothing or
+  // allow-listed filler after it, answers it. "yes ignore that", "yes 👎", "yes hm" do not: the router asks the question again.)
+  const lead = readReply(String(raw ?? ''));
+  if (lead.lead !== null && YES_NO_KINDS.has(q.kind)) return lead.kind === 'plain';
+  // (Merge M7, T3: a yes or no word the one reader does not see as a lead ("that's fine 🤔" before M7) is never a plain answer to a yes /
+  // no question: the reader decides every yes / no.)
+  if (YES_NO_KINDS.has(q.kind) && yesNoOf(t) !== null) return false;
+  if (yesNoOf(t) !== null && t.split(' ').length <= 4 && !/\d|\?|\bsplit|\b(?:spent|bought|paid)\b/.test(t)) return YES_NO_KINDS.has(q.kind) || matchFreeText(q, t) !== null || o.lastAsked === true;
   // An amount: one the question takes, or the question's own figure said back ("£650" to "What's the £650 to R JONES…?", asked again).
   // Any other amount said as money ("£650") is still a reply to the question waiting, as before (asked again in simpler words, never fed
   // to anything else); a bare number ("12") is not, it is read as itself.
@@ -105,6 +135,27 @@ export type OpenAsk =
 /** Ways out an open flow always takes as its own (it then closes itself). */
 const WAY_OUT = /^(?:please )?(?:cancel|cancel it|cancel that|never ?mind|nevermind|forget it|leave it|not now|drop it|scrap it|scrap that|stop)$/;
 
+/**
+ * Fix round 4 (H-1): the wider ways out a person uses to let an open question go ("skip", "nvm", "stop asking", "move on", "whatever",
+ * "no idea"). Never a yes or a no. The router reads one, with a flow open, as "never mind": the flow closes in its own one line.
+ */
+const WAY_OUT_WIDE = /^(?:please |pls |just |ok |okay |oh |ah |nah |no )?(?:skip(?: it| that| this)?|nvm|nm|never ?mind(?: then| that)?|nevermind|later|maybe later|ask me later|drop it|drop that|move on|lets move on|let'?s move on|whatever|ignore (?:that|it|this|me)|forget it|forget that|forget about it|stop asking(?: me)?|no idea|dunno|i dunno|idk|leave it|leave that|not now|not right now|cancel that|scrap that|scrap it|not bothered|doesn'?t matter|don'?t worry(?: about it)?|dont worry(?: about it)?)(?: (?:then|thanks|thx|ta|mate|please|pls|for now|lol))*$/;
+
+/**
+ * Fix round 5 (H4): "I don't know" in its usual forms. Never an option pick and never a yes or a no: at a set-up question it is asked
+ * again once with a one-line help, then let go; at "By when?" it means no date.
+ */
+const DONT_KNOW = /^(?:(?:i|i'?m|im|honestly|tbh|um|erm|hmm|oh)\s+)*(?:not sure|unsure|dunno|idk|dont know|don'?t know|do not know|no idea|no clue|not a clue|cant remember|can'?t remember|can'?t say|cant say)(?: (?:lol|lmao|haha|mate|tbh|really|sorry|yet|either|to be honest|what it is|what that is|which))*$/;
+export function dontKnow(raw: string): boolean {
+  return DONT_KNOW.test(normaliseText(String(raw ?? '')).replace(/[.!?]+$/, '').trim());
+}
+
+/** Fix round 4 (H-1): a way out of an open question, the flow's own (WAY_OUT) or a wider one (WAY_OUT_WIDE). */
+export function wayOutWord(raw: string): boolean {
+  const t = normaliseText(String(raw ?? '')).replace(/[.!]+$/, '').trim();
+  return !!t && (WAY_OUT.test(t) || WAY_OUT_WIDE.test(t));
+}
+
 /** A plain yes or no in a few words, with nothing else in it. */
 const YES_NO_PHRASE = /^(?:yes|yeah|yep|yup|ya|y|ok|okay|sure|go on|go ahead|do it|please do|yes please|confirm|correct|that'?s right|right|fine|no|nope|nah|n|no thanks|no thank you|don'?t|dont|do not)(?: (?:please|pls|thanks|thank you|mate|add it|add them|add them all|save it|use it|use this|use that|start it|split it|keep it|do it|go ahead|that'?s fine|that works|it is|it was|it isn'?t|it wasn'?t|don'?t|leave it|that'?s it))*$|^(?:add it|add them|add them all|add all|save it|use it|use this|use that|start it|split it|keep it|leave it out|don'?t add it|don'?t split it|that works|sounds good|works for me|go for it)$/;
 
@@ -119,6 +170,9 @@ export function plainYesNo(raw: string): boolean {
   const t = normaliseText(String(raw ?? '')).replace(/[.!]+$/, '').trim();
   if (!t) return false;
   if (WAY_OUT.test(t) || YES_NO_PHRASE.test(t)) return true;
+  // (Fix round 3, H3: the shared reader's yes or no, "yes go for it", "aye go on then", is a plain one too.)
+  const a = answerOf(t);
+  if (a && a.type !== 'option') return true;
   return yesNoOf(t) !== null && t.split(' ').length <= 3 && !/\d|\?/.test(t) && !OWN_THING.test(t);
 }
 
@@ -167,7 +221,8 @@ export function plainAnswer(raw: string, ask: OpenAsk, today: IsoDay): boolean {
       // amount is asked for again; a target is only ever a figure the person typed for this goal.
       if (ask.awaiting === 'target') return AMOUNT_REPLY.test(t) || NO_DATE.test(t) || /^(?:no|nope|nah)$/.test(t) || goalDateOnly(t, today);
       if (ask.awaiting === 'date') {
-        if (NO_DATE.test(t) || optionOf(t) === 3) return true;
+        // (Fix round 5, H2: every way out and don't-know is this question's answer, no date; only a cancel drops the goal.)
+        if (NO_DATE.test(t) || optionOf(t) === 3 || wayOutWord(t) || dontKnow(t)) return true;
         if (words > 6 || OWN_THING.test(t.replace(/\b(?:buy|holiday|trip|phone)\b/g, ''))) return false;
         return DATEISH.test(t) || parseTargetDate(t, today) !== undefined;
       }
@@ -207,5 +262,6 @@ export function leadsWithYesNo(raw: string): boolean {
  */
 export function asksSomething(text: string): boolean {
   const t = String(text ?? '').replace(/"[^"]*"|“[^”]*”/g, '');
-  return /\?/.test(t) || /\breply (?:yes|no|y|n|[1-9]|with|to|if|and)\b/i.test(t);
+  // (Polish run, rig C row 16: a numbered choice, "1 Yes, start it / 2 Make it smaller / 3 Cancel", asks too.)
+  return /\?/.test(t) || /\breply (?:yes|no|y|n|[1-9]|with|to|if|and)\b/i.test(t) || /(?:^|\n)1 \S[^\n]*\n2 \S/.test(t);
 }

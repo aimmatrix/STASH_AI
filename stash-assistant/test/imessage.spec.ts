@@ -80,7 +80,9 @@ describe('loopmessage client', () => {
       .toEqual({ type: 'failed', webhookId: undefined, messageId: 'LM9', errorCode: 100 });
     expect(parseLoopWebhook({ event: 'message_inbound', contact: 'sam@icloud.com', text: 'hi' }).type).toBe('ignore');
     expect(parseLoopWebhook({ event: 'message_inbound', contact: ALLOWED, text: 'hi', group: { id: 'g' } }).type).toBe('ignore');
-    expect(parseLoopWebhook({ event: 'message_reaction', contact: ALLOWED, reaction: 'like' }).type).toBe('ignore');
+    // Transport (D5): a tapback is read as a 'reaction' (recorded, never answered); one with no reaction is ignored.
+    expect(parseLoopWebhook({ event: 'message_reaction', contact: ALLOWED, reaction: 'like' }).type).toBe('reaction');
+    expect(parseLoopWebhook({ event: 'message_reaction', contact: ALLOWED }).type).toBe('ignore');
     expect(parseLoopWebhook({ event: 'message_inbound', contact: ALLOWED, text: '   ' }).type).toBe('ignore');
     expect(parseLoopWebhook(null).type).toBe('ignore');
   });
@@ -249,7 +251,7 @@ describe('POST /webhooks/loopmessage', () => {
     const body = { event: 'message_inbound', contact: ALLOWED, text: 'how much today?', webhook_id: 'w1', message_id: 'm1' };
     expect((await hook(s.app, body)).json()).toEqual({ ok: true });
     await hook(s.app, body); // LoopMessage retry
-    expect(s.inbound).toEqual([{ phone: ALLOWED, text: 'how much today?', channel: 'imessage' }]);
+    expect(s.inbound).toEqual([{ phone: ALLOWED, text: 'how much today?', channel: 'imessage', providerId: 'm1', claimed: expect.any(String) }]);
   });
 
   it('answers 200 but ignores strangers, groups and reactions', async () => {

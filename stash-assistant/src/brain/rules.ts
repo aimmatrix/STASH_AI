@@ -7,6 +7,7 @@ import type { MoneyMention } from '../money';
 import { guessCategory, intentKey } from './intents';
 import type { NotSpendKind } from '../copy/replies';
 import { RECIPIENT_WORDS } from '../search/contract';
+import { beforeFigureInItsClause, openersOff, spendVerdict } from './spendClause';
 
 // ---------------------------------------------------------------------------
 // Text helpers
@@ -55,11 +56,40 @@ const NUMBER_WORDS: Record<string, number> = {
 
 const QUESTION_START = /^(?:what|whats|what's|why|how|hows|how's|when|where|which|who|can|could|should|would|will|is|are|am|do|does|did|any)\b/;
 
+/**
+ * Fix round 1 (review finding 3): the only sentences with a "can't"-type start that report a spend already made: "can't believe I
+ * (just) spent £40", "couldn't believe we paid £90" (I or we, then a spending word), "I shouldn't have spent £60" and "couldn't
+ * resist, £15 on cake" (the last two were logged before the polish run too). Nothing else that starts with or holds a negative before
+ * its amount is ever a spend: "can't afford £50 trainers", "can't wait to spend £100", "can't justify £60 on shoes".
+ */
+const SPEND_REPORT = /^(?:(?:honestly|omg|ugh|wow|seriously|i|i just|i still) )?(?:can'?t|cannot|can not|couldn'?t|could not) (?:even )?believe (?:i|we) (?:just |actually |really )?(?:spent|paid|blew|dropped|forked out)\b|^(?:(?:honestly|omg|ugh|wow|seriously|i|i just|i still) )?(?:can'?t|cannot|can not|couldn'?t|could not) (?:even )?believe (?:the|my|that|this|our) [a-z' ]{1,30}? (?:was|cost|came to|were)\b|^(?:i |we )?(?:really |honestly )?(?:shouldn'?t|should not) have (?:spent|paid|bought|blown|dropped)\b|^(?:i |we )?(?:couldn'?t|could not) resist\b/;
+/** A negative before the amount ("can't", "won't", "shouldn't", "mustn't", "cannot", with or without the apostrophe). */
+const NEGATIVE_MODAL = /\b(?:can'?t|cannot|can not|couldn'?t|could not|won'?t|will not|wouldn'?t|would not|shouldn'?t|should not|mustn'?t|must not)\b/;
+
+/**
+ * Fix round 1: starts like a question, or holds a negative before its first figure, and is no report of a spend made (SPEND_REPORT).
+ * Fix round 2 (N2): openers that are never a negation ("won't lie", "can't lie", "couldn't wait", "can't complain": spendClause.ts) are
+ * taken off first, and a negative counts only in the CLAUSE that holds the figure: "won't lie, spent £30 on takeaway" and "couldn't
+ * help myself, £20 on sweets" are spends; "can't afford £50 trainers" is still not.
+ */
+function questionOrNegative(t: string, raw?: string): boolean {
+  if (SPEND_REPORT.test(t)) return false;
+  const lead = openersOff(t);
+  if (lead !== t && SPEND_REPORT.test(lead)) return false;
+  if (QUESTION_START.test(lead)) return true;
+  const own = beforeFigureInItsClause(raw ?? t);
+  if (own !== undefined) return NEGATIVE_MODAL.test(own) && !SPEND_REPORT.test(own.trim());
+  const figure = lead.search(/[£₦$€]?\d/);
+  return NEGATIVE_MODAL.test(figure >= 0 ? lead.slice(0, figure) : lead);
+}
+
 /** True when the text reads as a question rather than a statement or command. */
 export function isOpenQuestion(raw: string): boolean {
   const t = stripFiller(normaliseText(raw));
   if (t.split(' ').length < 2) return false;
-  return raw.includes('?') || QUESTION_START.test(t);
+  // (Fix round 2: "can't lie, paid £9 for parking" does not start like a question: the opener is taken off first.)
+  const lead = openersOff(t);
+  return raw.includes('?') || (QUESTION_START.test(lead) && !SPEND_REPORT.test(t) && !SPEND_REPORT.test(lead));
 }
 
 // ---------------------------------------------------------------------------
@@ -129,13 +159,169 @@ const LABEL_STOP = new Set([
   'picked', 'up', 'grabbed', 'treated', 'myself', 'log', 'add', 'put', 'down', 'were', 'is', 'are',
 ]);
 
-function labelFrom(t: string): string | undefined {
-  // An '&' inside a name stays ('m&s'); one standing alone or left at a word's edge once the amount is gone ('£20&£10 on lunch',
-  // '£12&change') is not part of the label.
-  const words = t.replace(AMOUNT_TOKEN(), ' ').replace(SIGNS(), ' ').replace(/(?<!\p{L})&|&(?!\p{L})/gu, ' ').split(/\s+/).filter((w) => w && !LABEL_STOP.has(w));
+/** Where a clause ends in what they typed: a comma or full stop not inside a figure, ; ! ?, or an emoji. */
+const CLAUSE_BREAK = /,(?!\d)|\.(?!\d)|[;!?]|\p{Extended_Pictographic}/gu;
+/** Polish run (rig A rows 31, 33; D 15): words that end the thing bought ("coffee btw", "a taxi lol never again", "lunch, not bad"). */
+const SPEND_LABEL_END = new Set(['lol', 'lmao', 'haha', 'hahaha', 'btw', 'tbh', 'smh', 'again', 'though', 'tho', 'but', 'which', 'so', 'because', 'cos', 'coz', 'cause', 'never', 'x', 'xx',
+  'already', 'before', 'after', 'when', 'while', 'until', 'since']); // (fix round 3, N6: "on dinner before I noticed", "for the parking already")
+/** The spending word a label comes after ("didnt have breakfast so SPENT £6 on a sandwich"). */
+const LABEL_VERB = /^(?:spent|spend|spending|paid|pay|paying|bought|buy|got|grabbed|had|treated|splashed|ordered|cost|costs|blew|dropped|spnt|spet|spen|spnd|payed|wasted|blown|splurged|forked|spnet|sepnt|speant|spendt)$/;
+const LABEL_PREP = new Set(['on', 'at', 'for', 'in']);
+/**
+ * Fix round 2 (N6): never the label, wherever it stands: an interjection ("ugh £18 on uber", "omg £9 on a cocktail"), a word for being
+ * charged or splurging, or a pronoun ("they charged me £12"). Kept out of LABEL_STOP: that set also counts the words around an amount
+ * (how sure a spend with no spending word is) and gives the category, which must not move.
+ */
+// (Fix round 3, N6: fillers, interjections, qualifiers, negatives and misspelt spending words too: "bruh £35 on a haircut", "oh well £20
+// on wine", "almost £50 on groceries", "no regrets £30 on shoes", "wasted £30 on a gym class", "spnt £15 on lunch".)
+const NEVER_LABEL = /^(?:ugh|urgh|omg|oops|whoops|wow|argh|damn|ffs|oof|welp|yikes|honestly|ngl|tbh|splurged?|splurging|charged|charge|caught|came|topped|worth|bruh|bro|oh|well|meh|idk|anyway|lol|smh|not|no|almost|nearly|barely|under|over|like|literally|basically|probably|maybe|actually|regrets?|wasted|wasting|spnt|spet|spen|spnd|payed|didn'?t|didnt|did|think|thought|know|knew|believe|never|can'?t|cant|couldn'?t|couldnt|shouldn'?t|shouldnt|would'?ve|wouldve|would|i'?d|id|we'?d|month|week|year|weekend|end|noticed|realised|realized|innit|bout|spnet|sepnt|speant|spendt|spet|too|aswell|by|lunchtime|teatime|bedtime|midday|noon|wait|also|more|cheeky|yes|yeah|yea|yep|yup|yh|nah|nope|ok|okay)$/;
+// (Fix round 5, L5: "wait £3 on coffee too", "actually £20 more on drinks", "wait, also £4 on cake", "cheeky £7 nandos": never WAIT / MORE / ALSO / CHEEKY.)
+// (Merge M2, XR4-6: a reply word is never the label: "£5 on yes coffee" is coffee, "yes and £5 coffee" is coffee.)
+/** Merge M2 (XR4-6): words around an amount that are all reply words ("£40 on no", "£40 on no make", "£5 on ok"): no thing named. */
+const REPLY_AROUND = /^(?:yes|yeah|yea|yep|yup|yh|ya|no|nah|nope|ok|okay|sure|but|make|it|was|and|then|so|actually)$/;
+const REPLY_HEAD = /^(?:yes|yeah|yea|yep|yup|yh|ya|no|nah|nope|ok|okay|sure)$/;
+/** Fix round 2 (N6): a pronoun at the front of the words left is the one who did it, never the thing ("they charged me £12"). */
+const LEAD_PRONOUN = /^(?:they|he|she|we|you)$/;
+/** Fix round 2: a word that starts a comment after the thing bought, after "and" ("on a coat and i love it", "on lunch and can't complain"). */
+const COMMENT_START = /^(?:i|i'm|im|i've|ive|we|we're|you|it's|its|that's|thats|can'?t|cant|cannot|couldn'?t|couldnt|won'?t|wont|didn'?t|didnt|shouldn'?t|shouldnt|wouldn'?t|never|not|glad|love|loved|regret|now|still|then)$/;
+const AMOUNT_TAIL = /^(?:naira|grand|k|thousand|million|billion|quid|pounds?|bucks|dollars?|p|pence)$/;
+/** Words that are not spending but start the part a label follows ("found a £15 top", "they sold me a £30 ticket"). */
+const LABEL_ANCHOR = /^(?:found|made|sold|sent|took|won)$/;
+/** How long a label may be: cut at a word, never inside one. */
+const LABEL_MAX = 30;
+
+/**
+ * Every word around the amount but filler (LABEL_STOP), as the label was before the polish run (6328dd37). Fix round 1 (review
+ * finding 5): a spend's CATEGORY is still guessed from exactly these words, so a cleaner label never moves a spend to another category
+ * ("bought petrol for £50 at shell" stays Transport though its label is now "petrol"), and how sure a spend with no spending word is
+ * still goes by how many there are (wordsAround).
+ */
+function wordsLabel(t: string): string {
+  return t.replace(AMOUNT_TOKEN(), ' ').replace(SIGNS(), ' ').replace(/(?<!\p{L})&|&(?!\p{L})/gu, ' ').split(/\s+/).filter((w) => w && !LABEL_STOP.has(w)).join(' ').slice(0, 30).trim();
+}
+
+/** How many words the text holds beyond the amount and filler (LABEL_STOP): a short text with no spending word is still a spend. */
+function wordsAround(t: string): number {
+  return wordsLabel(t).split(' ').filter(Boolean).length;
+}
+
+/** Fix round 1 (review finding 5): words that end the run of words that names the thing: never part of it ("lunch from pret"). */
+const RUN_END = new Set(['from', 'with', 'w/', 'w', 'off', 'to', 'at', 'via']);
+/** Words after on / for / in that name the thing bought ("on lunch", "for parking", "in tips"); at / from name the shop. */
+const THING_PREP = new Set(['on', 'for', 'in']);
+const SHOP_PREP = new Set(['at', 'from']);
+const PERSON_WORD = /^(?:me|him|her|them|us|you|myself|himself|herself|themselves|everyone|everybody)$/;
+const RELATION = /^(?:mum|mom|mam|mother|dad|father|parents?|sister|sis|brother|bro|wife|husband|partner|boyfriend|girlfriend|bf|gf|sons?|daughters?|kids?|children|child|baby|nan|nana|gran|grandma|grandad|grandpa|grandparents|aunt|auntie|uncle|cousins?|niece|nephew|friends?|mates?|colleagues?|boss|flatmates?|housemates?|neighbours?|family|fiance|fiancee)$/;
+
+/** For each word of `t` (normalised, maybe with filler or a day taken out), which clause of `raw` it came from. */
+function clausesOf(t: string[], raw: string | undefined): number[] {
+  if (!raw) return t.map(() => 0);
+  const src = raw.split(CLAUSE_BREAK).flatMap((part, k) => normaliseText(part).split(' ').filter(Boolean).map((w) => ({ w, k })));
+  let j = 0;
+  let last = 0;
+  return t.map((w) => {
+    let i = j;
+    while (i < src.length && src[i].w !== w) i++;
+    if (i >= src.length) return last; // (a word not found as typed stays in the clause before it)
+    j = i + 1;
+    last = src[i].k;
+    return last;
+  });
+}
+
+/** How a payment was made, never the thing bought ("window cleaner £15 cash in hand", "£12 lunch on my card"). */
+const PAID_BY = /\b(?:cash in hand|in cash|with cash|by cash|by card|with (?:my |the )?card|on (?:my |the )?(?:debit |credit )?card)\b/g;
+
+/**
+ * Polish run (17 Nov 2026, rig A rows 31 and 33, D row 15): the label is the thing bought or the shop, read in the clause that holds the
+ * amount logged (`pence`; a clause ends at a comma, a full stop or an emoji): the words straight after the amount ("a £15 top"), else
+ * the words after on / at / for / in, up to a word like lol, btw, tbh, again, though, but, which, so, because or "and then"; else the
+ * words between the spending word and the amount ("bought a coffee for £3"); else the words before the spending word ("lunch paid £12").
+ * Words before the spending word are never part of it when the thing comes after it ("cant believe i spent £40 on dinner" -> "dinner").
+ * Never cut inside a word (LABEL_MAX at a word).
+ */
+function labelFrom(t: string, raw?: string, pence?: Pence): string | undefined {
+  const all = t.replace(PAID_BY, ' ').split(/\s+/).filter(Boolean);
+  const clause = clausesOf(all, raw);
+  const valueOf = (w: string): Pence | null => parseMoney(w) ?? (/^\d[\d,]*(?:\.\d{1,2})?$/.test(w) ? parseBareAmount(w) : null);
+  let amountAt = pence !== undefined ? all.findIndex((w) => valueOf(w) === pence) : -1;
+  if (amountAt < 0) amountAt = all.findIndex((w) => valueOf(w) !== null);
+  const k = amountAt >= 0 ? clause[amountAt] : clause[0];
+  const inK = (i: number) => clause[i] === k;
+  // The spending word nearest before the amount, in its clause.
+  let verb = -1;
+  for (let i = 0; i < (amountAt >= 0 ? amountAt : all.length); i++) {
+    if (!inK(i)) continue;
+    if (LABEL_VERB.test(all[i]) || LABEL_ANCHOR.test(all[i])) verb = i;
+    else if (all[i] === 'up' && all[i - 1] === 'picked') verb = i;
+  }
+  const clauseStart = clause.findIndex((c) => c === k);
+  const start = verb >= 0 ? verb + 1 : Math.max(0, clauseStart);
+  const clean = (ws: string[]): string[] => ws.join(' ').replace(/\b(?:came|comes|went|goes) out\b/g, ' ').replace(AMOUNT_TOKEN(), ' ').replace(SIGNS(), ' ')
+    // An '&' inside a name stays ('m&s'); one standing alone or left at a word's edge once the amount is gone ('£20&£10 on lunch') is not.
+    // (Merge M3, Part 3: "make up" is one thing bought: its "up" is no filler there.)
+    .replace(/(?<!\p{L})&|&(?!\p{L})/gu, ' ').split(/\s+/).filter((w, i, ws) => w && (!LABEL_STOP.has(w) || (w === 'up' && ws[i - 1] === 'make')) && !NEVER_LABEL.test(w))
+    .filter((w, i, ws) => !ws.slice(0, i + 1).every((x) => LEAD_PRONOUN.test(x)));
+  /** "for my sister", "for him", "for mum": a person the thing was for, never the thing (fix round 1). */
+  const forPerson = (i: number): boolean => all[i] === 'for' && (PERSON_WORD.test(all[i + 1] ?? '') || RELATION.test(all[i + 1] ?? '')
+    || (/^(?:my|his|her|our|their|your|the)$/.test(all[i + 1] ?? '') && RELATION.test(all[i + 2] ?? '')));
+  /**
+   * Words from `from` while still in the amount's clause, until an end word, "and then", a word that never belongs to the thing
+   * (RUN_END: from / with / off / to / at) or "for <a person>" (fix round 1); with `toPrep`, at on / for / in too.
+   */
+  const run = (from: number, o: { toPrep?: boolean; to?: number } = {}): string[] => {
+    const out: string[] = [];
+    for (let i = from; i < (o.to ?? all.length) && inK(i); i++) {
+      if (SPEND_LABEL_END.has(all[i]) || (all[i] === 'and' && all[i + 1] === 'then') || RUN_END.has(all[i]) || forPerson(i)) break;
+      // (Fix round 2: "then", and "and" before a comment, end it too: "on dinner then went home", "on a coat and i love it".)
+      if (all[i] === 'then' || (all[i] === 'and' && COMMENT_START.test(all[i + 1] ?? ''))) break;
+      if (o.toPrep && LABEL_PREP.has(all[i])) break;
+      out.push(all[i]);
+    }
+    return out;
+  };
+  // (The rest of a figure written in words, "3000 naira", "£3 grand", "₦5 thousand", is part of the amount.)
+  let past = amountAt + 1;
+  while (past < all.length && AMOUNT_TAIL.test(all[past])) past++;
+  const afterAmount = () => (amountAt >= start ? clean(run(past, { toPrep: true })) : []);
+  /** The words after the first of `preps` (from the spending word on) that give any. */
+  const afterPrep = (preps: ReadonlySet<string>) => () => {
+    for (let i = start; i < all.length && inK(i); i++) {
+      if (!preps.has(all[i]) || forPerson(i)) continue;
+      const after = clean(run(i + 1));
+      if (after.length) return after;
+    }
+    return [];
+  };
+  const between = () => clean(run(start, { to: amountAt >= start ? amountAt : all.length }));
+  /**
+   * Fix round 1: nothing in the amount's clause, and the next clause only says what it was ("spent £12. lunch", "i spent £12, it was
+   * on lunch"): its words. A next clause that says something else ("paid £12, will pay 20 tomorrow") gives none.
+   */
+  const nextClause = () => {
+    const words = all.filter((_, i) => clause[i] === k + 1);
+    const m = /^(?:(?:it|that|this) (?:was|is)|it'?s|was) (?:on |for |at |in )?(.+)$/.exec(words.join(' '));
+    if (m) return clean(m[1].split(' ').filter((w, i, ws) => !ws.slice(0, i + 1).some((x) => RUN_END.has(x) || SPEND_LABEL_END.has(x))));
+    const plain = clean(words);
+    return words.length >= 1 && words.length <= 3 && plain.length >= 1 && !/\d/.test(words.join(' '))
+      && !/^(?:will|going|gonna|might|should|could|would|need|want|only|not|never|still|and|but|so|then|now|tomorrow|today|yesterday)$/.test(words[0])
+      && !COMMENT_START.test(words[0]) ? plain : []; // (fix round 2: "spent £30, can't afford it" has no label)
+  };
+  // Fix round 1 (review finding 5): the THING bought when one is named, before or after the amount; the shop (at / from) only when no
+  // thing is named. With a spending word: straight after the amount ("got a £6 sandwich"), after on / for / in ("spent £5 on coffee"),
+  // between the spending word and the amount ("bought petrol for £50 at shell"), the shop, then the words before the spending word
+  // ("lunch paid £12"). With none: before the amount ("taxi £12 back home"), after it ("£12 lunch"), then the shop.
+  const tries: (() => string[])[] = verb >= 0
+    ? [afterAmount, afterPrep(THING_PREP), between, afterPrep(SHOP_PREP), () => clean(all.slice(Math.max(0, clauseStart), verb)), nextClause]
+    : [between, afterAmount, afterPrep(THING_PREP), afterPrep(SHOP_PREP), nextClause];
+  // (Last, a word glued to the amount itself: "£12&change" -> "change".)
+  tries.push(() => clean(all.slice(0, amountAt >= 0 ? amountAt : all.length)), () => (amountAt >= 0 ? clean([all[amountAt]]) : []));
+  let words: string[] = [];
+  for (const f of tries) { words = f(); if (words.length) break; }
   if (words.length === 0) return undefined;
-  const label = words.join(' ').slice(0, 30).trim();
-  return label.length > 0 ? label : undefined;
+  let label = words[0];
+  for (const w of words.slice(1)) { if (label.length + 1 + w.length > LABEL_MAX) break; label += ` ${w}`; }
+  return label;
 }
 
 // ---------------------------------------------------------------------------
@@ -341,7 +527,8 @@ export function isAdviceAsk(raw: string): boolean {
 
 /** True when the text asks about investing, borrowing, tax and the like. Council tax and student loan bills are not advice. */
 export function isAdviceRequest(raw: string): boolean {
-  const t = normaliseText(raw).replace(/\bcouncil tax\b/g, ' ').replace(/\bstudent loan\b/g, ' ');
+  // (Review fix 4, L2: "this tax year" is a period, not a tax question.)
+  const t = normaliseText(raw).replace(/\bcouncil tax\b/g, ' ').replace(/\bstudent loan\b/g, ' ').replace(/\btax years?\b/g, ' ');
   return ADVICE_RE.test(t) || isAdviceAsk(raw);
 }
 
@@ -458,6 +645,29 @@ export function someonePaid(raw: string): { name: string; amount: Pence } | null
   return amount === null ? null : { name: m[1], amount };
 }
 
+/**
+ * Fix round 4 (item 10): someone else is the one who spent or paid: "my mate spent £50 on drinks", "jay paid £30 for dinner", "dinner
+ * was £60 but jay paid for it", "mum bought me a £20 top". The payer is "my <someone>", a word for a person, or one name-shaped word that
+ * is no filler and no shop; never I or we.
+ */
+const NOT_A_PAYER = new Set(['i', 'ive', "i've", 'id', "i'd", 'we', 'weve', "we've", 'just', 'also', 'finally', 'already', 'then', 'and', 'so', 'ok', 'okay',
+  'today', 'yesterday', 'tonight', 'lol', 'literally', 'actually', 'totally', 'only', 'still', 'oh', 'ah', 'ugh', 'omg', 'me', 'u', 'you', 'who',
+  'never', 'nearly', 'almost', 'ngl', 'honestly', 'tbh', 'think', 'probably', 'basically', 'prob', 'reckon', 'apparently', 'it', 'that', 'this',
+  'which', 'what', 'have', 'had', 'has', 'not', 'didnt', "didn't", 'havent', "haven't", 'should', 'shouldnt', "shouldn't", 'would', 'could', 'might',
+  "we'd", 'wed', 'im', "i'm", 'am', 'was', 'were', 'been', 'being', 'is', 'are', 'got', 'get', 'gets', 'getting', 'oops', 'whoops', 'welp', 'well',
+  'hmm', 'hm', 'erm', 'um', 'yeah', 'yep', 'yes', 'nah', 'no', 'damn', 'bruh', 'wow', 'haha', 'lmao', 'jeez', 'gosh', 'right', 'again', 'once',
+  'twice', 'first', 'later', 'earlier', 'now', 'all', 'both', 'cash', 'card', 'online', 'contactless', 'apple', 'already']);
+const PAYER = "(?:my\\s+[a-z']+|[a-z][a-z'-]{1,20})";
+const SOMEONE_ELSE_RE = new RegExp(`^${PAYER}\\s+(?:just\\s+|also\\s+)?(?:paid|spent|bought|treated|got|covered)\\b`);
+const BUT_PAID_RE = new RegExp(`\\b(?:but|and)\\s+(${PAYER})\\s+(?:paid|got|covered|treated)(?:\\s+(?:for\\s+)?(?:it|that|this|them|me|us|everything|the lot|the bill))?(?:\\s+(?:lol|tho|though|thankfully))?$`);
+/** "saw a £40 jumper I liked", "looking at a £300 phone": only seen, nothing bought. */
+const LOOKED_RE = /^(?:i\s+|just\s+)*(?:saw|seen|spotted|looked at|looking at|eyeing(?: up)?|eyed up|browsing)\b/;
+function payerWord(w: string): boolean {
+  const first = w.replace(/^my\s+/, '');
+  // (Fix round 5: "mum got me a £30 jumper", "dad bought me lunch": a relation is a payer, though "mum" alone is no person for other readers.)
+  return /^my\s/.test(w) || RELATION.test(first) || (!NOT_A_PAYER.has(first) && !NOT_A_PERSON.test(first) && !/ly$/.test(first));
+}
+
 /** Hardening C15 / C17: the not-spend reading of words alone (null: read as before; 'unsure': ask). `raw` keeps the capitals. */
 function notSpendWords(t: string, raw: string): NotSpendKind | 'unsure' | null {
   // (Saving and goal words are the goal reader's: "I want to save £500 for Italy" starts a goal, below.)
@@ -469,6 +679,15 @@ function notSpendWords(t: string, raw: string): NotSpendKind | 'unsure' | null {
   if (GOT_FROM_PERSON.test(t)) return 'money_in';
   const paid = SOMEONE_PAID.exec(String(raw ?? '').trim().replace(/[.!]+$/, ''));
   if (paid && !NOT_A_PERSON.test(paid[1])) return /\b(?:me|back)\b/.test(t) ? 'money_in' : 'unsure';
+  // Fix round 4 (item 10): someone else paid, or it was only seen (never "I paid Jay's £30", never "paid me back": money in, above).
+  // (Only where nothing else reads it: "Jo paid £12 for my lunch" is money between them, otherDoer's 'owed' line.)
+  if (!/\b(?:me back|paid me|owe|owes|split)\b/.test(t) && otherDoer(t) === null) {
+    const who = SOMEONE_ELSE_RE.exec(t);
+    if (who && payerWord(t.slice(0, who[0].search(/\s+(?:just\s+|also\s+)?(?:paid|spent|bought|treated|got|covered)\b/)))) return 'someone_else';
+    const but = BUT_PAID_RE.exec(t);
+    if (but && payerWord(but[1])) return 'someone_else';
+  }
+  if (LOOKED_RE.test(t) && !PAST_SPEND.test(t.replace(LOOKED_RE, ''))) return 'looked';
   return null;
 }
 
@@ -478,18 +697,75 @@ function notSpendRes(kind: NotSpendKind, amount?: Pence): Res {
 
 const PAUSE_RE = /^(?:stop|pause|unsubscribe|mute|quit|opt out|stop it)(?:\s+(?:it|all|messages?|texts?|texting|texting me|messaging|messaging me|everything|please|now|for now|the messages|the texts))*$|^(?:stop|leave me alone|stop messaging me|stop texting me)$/;
 const RESUME_RE = /^(?:resume|start|unpause|restart|start again|start up again|unmute|turn me back on|carry on|unstop|start messages?|resume messages?|un pause)$/;
-const YES_RE = /^(?:yes|y|yeah|yea|yep|yup|ya|aye|sure|ok|okay|k|kk|yes please|do it|go ahead|go for it|confirm|confirmed|sounds good|that'?s right|thats right|correct|right|absolutely|definitely|of course|fine|alright|agreed|start it|yes start it|yes,? start it|yes start|let'?s do it|lets do it|please do|yes i do|yeah sure|sure thing|that works|works for me)$/;
-const NO_RE = /^(?:no|n|nope|nah|no thanks|no thank you|cancel|never mind|nevermind|dont|don't|not now|keep it|leave it|nope thanks|no way|not really|i'?m good)$/;
+/**
+ * Fix round 3 (C2, H3): the yes and no words, ONE list. Every handler's yes or no comes from answerOf below (parseRules' confirm and decline,
+ * yesNoOf), and the router's stale-answer check (router.ts bareAnswer) reads the same function, so a yes a handler would take can never
+ * slip past the "Stash has sent something since" check.
+ */
+export const YES_WORDS = ['yes', 'y', 'yeah', 'yea', 'yep', 'yup', 'ya', 'yh', 'yeh', 'ye', 'yee', 'yas', 'yass', 'yess', 'yesss', 'aye', 'sure', 'ok', 'okay', 'okey',
+  'k', 'kk', 'yes please', 'yes pls', 'yes plz', 'do it', 'go ahead', 'go on', 'go on then', 'go for it', 'confirm', 'confirmed', 'sounds good', "that's right",
+  'thats right', "that's correct", 'thats correct', 'correct', 'right', 'absolutely', 'definitely', 'of course', 'ofc', 'fine', 'alright', 'all right', 'agreed',
+  'start it', 'yes start it', 'yes start', "let's do it", 'lets do it', "let's go", 'lets go', 'please do', 'yes i do', 'i do', 'yeah sure', 'sure thing',
+  'that works', 'works for me', 'perfect', 'send it', 'yes send it', 'save it', 'yes it is', 'it is', 'certainly', 'deffo', 'defo', 'totally', 'indeed',
+  'yup yup', 'yes yes'];
+export const NO_WORDS = ['no', 'n', 'nope', 'nah', 'naw', 'no thanks', 'no thank you', 'cancel', 'never mind', 'nevermind', 'dont', "don't", 'do not', 'not now',
+  'keep it', 'leave it', 'nope thanks', 'no way', 'not really', "i'm good", 'im good', 'no ta', 'nah thanks', 'no cheers'];
+const wordsRe = (list: readonly string[]): RegExp => new RegExp(`^(?:${list.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/'/g, "'?")).join('|')})$`);
+// (Review fix 4 sweep, conversation: "yes do it", "ok, go ahead", "sure save it": a yes word and a go-ahead said together are a yes.)
+const YES_RE = new RegExp(`${wordsRe(YES_WORDS).source}|^(?:yes|yeah|yep|ok|okay|sure),? (?:do it|go ahead|go for it|save it|start it|please do)$`);
+const NO_RE = wordsRe(NO_WORDS);
 const GREETING_RE = /^(?:hi|hello|hey|hiya|yo|hey there|hi there|hello there|good (?:morning|afternoon|evening)|morning|evening|afternoon|sup|howdy|heya|how are (?:you|u))(?: stash)?$/;
 /** "hi", "good morning", "hey stash": the whole text is a greeting (already normalised). */
 export function isGreeting(normalised: string): boolean { return GREETING_RE.test(normalised); }
 const THANKS_RE = /^(?:thanks|thank you|thx|ta|cheers|ta very much|many thanks|brilliant|great|perfect|nice|cool|lovely|awesome|amazing|good|sweet|got it|noted|cheers stash|great thanks|nice one|legend|love it)(?: stash| so much| a lot| very much| mate| a lot stash)?$/;
-const HELP_RE = /^(?:help|info|information|menu|commands|options|what can you do|what do you do|how does this work|how do i use this|how do you work|what are you|who are you|what is this|instructions)$|^help\b/;
-const NUMBER_RE = /^(?:option |number |no\.? |#|choice )?([1-9])(?:[.)])?(?: please| thanks)?$/;
+// (Owner phone test, 17 Nov 2026: "what else can u help with", "what can you help me with", "how can you help".)
+const HELP_RE = /^(?:help|info|information|menu|commands|options|what can you do|what do you do|how does this work|how do i use this|how do you work|what are you|who are you|what is this|instructions|what (?:else )?can (?:you|u) (?:do|help(?: me)?(?: with)?)(?: for me)?|how (?:else )?can (?:you|u) help(?: me)?|what (?:else )?do (?:you|u) do|what are (?:you|u) for|what (?:are|r) (?:you|u) able to do)$|^help\b/;
+const NUMBER_RE = /^(?:option |number |no\.? |#|choice |the )?([1-9])(?:[.)])?(?: one)?(?: please| pls| plz| thanks| ta| then| mate)?$/;
 const NUMBER_WORD_RE = /^(one|two|three|four|first|second|third|fourth)$/;
+/** Fix round 3 (C2): "the first one", "option one", "number two please", "1st". */
+const PICK_RE = /^(?:the |option |number |choice )?(one|two|three|four|first|second|third|fourth|1st|2nd|3rd|4th)(?: one| option)?(?: please| pls| plz| thanks| ta| then)?$/;
+const PICK_KEY: Record<string, string> = { ...{ one: '1', two: '2', three: '3', four: '4', first: '1', second: '2', third: '3', fourth: '4' }, '1st': '1', '2nd': '2', '3rd': '3', '4th': '4' };
+/** Words that may follow a yes and keep it a plain yes: "yeah go on", "yes go for it", "yep send it", "yes that's right", "yes undo it". */
+const YES_TAIL = new Set(['please', 'pls', 'plz', 'thanks', 'thank', 'you', 'ta', 'cheers', 'mate', 'x', 'xx', 'go', 'on', 'ahead', 'for', 'it', 'do', 'send', 'save',
+  'start', 'split', 'undo', 'remove', 'delete', 'forget', 'log', 'add', 'keep', 'that', "that's", 'thats', 'is', "it's", 'its', 'right', 'fine', 'works', 'sounds',
+  'good', 'great', 'correct', 'perfect', 'i', 'all', 'everything', 'them', 'this', 'one', 'then', 'sure', 'definitely', 'absolutely', 'ok', 'okay', 'yes', 'yeah',
+  'yep', 'yup', 'lovely', 'cool', 'agreed', 'course', 'of', 'deal', 'done', 'now', 'lol', 'haha', 'mhm', 'innit', 'let', "let's", 'lets', 'ya', 'yh']);
+/** Words that may follow a no and keep it a plain no: "nah leave it", "no thanks mate", "no i don't". */
+const NO_TAIL = new Set(['please', 'pls', 'thanks', 'thank', 'you', 'ta', 'cheers', 'mate', 'x', 'not', 'now', 'right', 'leave', 'it', 'keep', "don't", 'dont', 'do',
+  'cancel', 'that', "that's", 'thats', 'fine', 'good', "i'm", 'im', 'i', 'way', 'really', 'no', 'nope', 'nah', 'all', 'forget', 'never', 'mind', 'lol', 'ok', 'okay']);
+
+export type BareAnswer = { type: 'confirm' } | { type: 'decline' } | { type: 'option'; key: string };
+
+/**
+ * Fix round 3 (C2, H3): THE reader of a bare answer: a yes, a no or an option number, alone or with words that only agree ("yeah go on",
+ * "yep send it", "1 please", "the first one", "nah leave it"). Null for anything that says more (a figure, a name, a question, a "but").
+ * parseRules' confirm, decline and numbered answers come from here; so does router.ts bareAnswer, the stale-answer check.
+ */
+export function answerOf(raw: string): BareAnswer | null {
+  const base = normaliseText(String(raw ?? '')).replace(/[.!]+$/, '').trim();
+  if (!base || /\?/.test(String(raw ?? ''))) return null;
+  for (const t of new Set([base, stripFiller(base)])) {
+    const num = t.match(NUMBER_RE);
+    if (num) return { type: 'option', key: num[1] };
+    const pick = PICK_RE.exec(t);
+    if (pick) return { type: 'option', key: PICK_KEY[pick[1]] };
+    if (YES_RE.test(t)) return { type: 'confirm' };
+    if (NO_RE.test(t)) return { type: 'decline' };
+    const words = t.split(' ').filter(Boolean);
+    if (words.length > 7) continue;
+    for (let k = Math.min(3, words.length - 1); k >= 1; k--) {
+      const head = words.slice(0, k).join(' ');
+      const rest = words.slice(k);
+      if (YES_RE.test(head) && rest.every((w) => YES_TAIL.has(w))) return { type: 'confirm' };
+      if (NO_RE.test(head) && rest.every((w) => NO_TAIL.has(w))) return { type: 'decline' };
+    }
+  }
+  return null;
+}
 const NUMBER_WORD_KEY: Record<string, string> = { one: '1', two: '2', three: '3', four: '4', first: '1', second: '2', third: '3', fourth: '4' };
 
-const SPEND_VERB = /\b(spent|spend|paid|pay|bought|buy|cost|costs|got|grabbed|picked up|had|treated|splashed)\b/;
+// (Fix round 3: "wasted", "blew", "dropped £X" and the misspellings "spnt", "spet", "payed" are spending words too.)
+const SPEND_VERB = /\b(spent|spend|paid|pay|bought|buy|cost|costs|got|grabbed|picked up|had|treated|splashed|wasted|blew|spnt|spet|payed|dropped(?= (?:about |like )?[£₦$€]?\d))\b/;
 
 // ---------------------------------------------------------------------------
 // What counts as a spend (task 4.1). A sentence with an amount in it is a spend only when it says the person spent it: money in,
@@ -549,7 +825,7 @@ const STRONG_SPEND = /\b(?:spent|spend|spending|paid|pay|paying|repaid|repay|bou
 /** Money between people: owed, lent, borrowed, paid back to someone. Neither the person's income nor their spending until they say so. */
 const OWED = /\b(?:owes? me|owed me|i owe|owe|lent|lend(?:ing)?|loaned?|borrow(?:ed|ing)?|iou)\b|\b(?:paid|pay|paying|repaid|repay)\b.{0,20}\bback\b/;
 /** The speaker's own doing word owns the amount: "spent £20", "and paid £30", "I bought a £5 coffee" (never "Jo paid £12"). */
-const SPEAKER_OWNS = /(?:^|\b(?:i|we|i've|ive|we've|just|also|then|and|already|so|but|i also|i just|finally)\s+)(?:spent|paid|bought|cost me|ordered|grabbed|splashed)\s+(?:out\s+)?(?:(?:a|an|the|some|my|another|about|around|roughly|only|just)\s+)*$/;
+const SPEAKER_OWNS = /(?:^|\b(?:i|we|i've|ive|we've|just|also|then|and|already|so|but|i also|i just|finally)\s+)(?:spent|paid|bought|cost me|ordered|grabbed|splashed|dropped|blew|wasted|spnt|payed)\s+(?:out\s+)?(?:(?:a|an|the|some|my|another|about|around|roughly|only|just|like)\s+)*$/;
 /**
  * Someone else moved the money (task 8.6): "Sam sent £15 for the pizza", "my mum paid £20", "he bought the drinks, £30". The doer is the
  * first word of the sentence (after "my/the..."), or of a part after "and/but/then/so", or he/she/they anywhere; it is never the speaker
@@ -594,7 +870,7 @@ const REGULAR_NOUN = new RegExp(
 /** "£650 a month", "£50 every week": an amount with a cycle is a regular amount. */
 const RECURRING = perCurrency((MONEY_SOURCE) => new RegExp(`(?:${MONEY_SOURCE})\\s*(?:a|per|every|each)\\s+(?:week|wk|month|fortnight|year)\\b`));
 /** A price or amount being described, not paid: "went up to", "is now", "now costs". */
-const PRICE_CHANGE = /\b(?:went|goes|going|gone) (?:up|down)\b|\b(?:has|have) (?:risen|increased|dropped|fallen)\b|\b(?:increased|rose|rising|dropped|fell)\b|\b(?:is|are) now\b|\bnow costs?\b/;
+const PRICE_CHANGE = /\b(?:went|goes|going|gone) (?:up|down)\b|\b(?:has|have) (?:risen|increased|dropped|fallen)\b|\b(?:increased|rose|rising|dropped(?!\s+(?:about\s+|like\s+|another\s+)?[£₦$€]?\d)|fell)\b|\b(?:is|are) now\b|\bnow costs?\b/;
 const MONTH_NAME = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
 const WEEKDAY = '(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)';
 /**
@@ -765,7 +1041,7 @@ function countIn(t: string, mentions: MoneyMention[]): number | null {
 const PLAN_WORD = /\b(?:going to|gonna|about to|planning to|planning on|plan to|thinking of|thinking about|considering|hoping to|want to|wanna|need to|have to|might|(?<!\b(?:spent|paid|bought|cost|cost me|was|were) )(?:maybe|perhaps)|may(?! \d)|could|fancy|i'?ll|i will|will|would like to|i'?d like to)\b(?=.{0,40}\b[a-z]{2,}\b)/;
 const FUTURE_TIME = new RegExp(`\\b(?:tomorrow|later|next (?:week|month|year|weekend|${WEEKDAY}))\\b`);
 const NOT_YET_DOING = /\b(?:spend|spending|pay|paying|buy|buying)\b/;
-const PAST_DOING = /\b(?:spent|paid|bought|cost me|got(?! to\b)|grabbed|treated|had(?! to\b)|ordered|picked up)\b/;
+const PAST_DOING = /\b(?:spent|paid|bought|cost me|got(?! to\b)|grabbed|treated|had(?! to\b)|ordered|picked up|wasted|blew|spnt|spet|payed)\b/;
 /** An amount owned by a past doing word: "spent £12", "had a £30 dinner", "bought another 2 pints" (the text before the amount ends so). */
 const PAST_OWNS = /\b(?:spent|paid|bought|cost me|got|grabbed|had|ordered|picked up|treated myself to)\s+(?:(?:a|an|the|some|my|another|about|around|roughly|only|just|maybe|perhaps)\s+)*$/;
 const DOING = /\b(?:spent|spend|paid|pay|bought|buy|cost(?: me)?|put|save|saving|saved|add|aside)\s+(?:(?:about|around|roughly|only|just|up|maybe|perhaps)\s+)*/g;
@@ -796,7 +1072,9 @@ type Amount = { pence: Pence; index: number; end: number; signed: boolean; unsig
  * (P1-P4). `conflict`: two spent amounts disagree (S2, S3). `offer`: log nothing and offer these two figures (E1, M1). `unclear`: a figure
  * that cannot be read whole (U1; `pence` is 0 and never shown). `ask`: log nothing and ask, naming no figure (E1, M1).
  */
-type Reading = { pence: Pence; signed: boolean; at: number; end: number; conflict?: Pence; plan?: true; offer?: [Pence, Pence]; unclear?: true; ask?: true };
+type Reading = { pence: Pence; signed: boolean; at: number; end: number; conflict?: Pence; plan?: true; offer?: [Pence, Pence]; unclear?: true; ask?: true;
+  /** Fix round 5 (M4): the M1 sum's two parts (the doing word's first), so a menu can offer the parts instead of their sum. */
+  parts?: [Pence, Pence]; /** the offer's first figure is a sum of two or more spent (M1, M2) */ summed?: true };
 
 /** Does a saving word own this amount ("saved £5", "put £20 aside")? */
 function savedAt(t: string, a: { index: number; end: number }): boolean {
@@ -906,6 +1184,8 @@ function spendAt(t: string, parts: number[], a: { index: number; end: number }):
 }
 /** Money in or held named within two words after an amount (spendAt). */
 const INCOME_NEAR = new RegExp(`^(?:\\s+[\\p{L}'-]+){0,2}?\\s+(?:${INCOME_NOUN}|rebate|bursary|scholarship|grant|student loan|refunded|reimburse\\w*|[\\p{L}]+ money|in (?:my|the) (?:account|bank))(?![\\p{L}])`, 'u');
+/** Fix round 5 (M4): the second figure is part of the first: "£10 of it", "of that", "my share", "including a £5 tip", "within that". */
+const PART_OF_WHOLE = /\b(?:of (?:it|that|this|which|them)|my (?:share|bit|half|part|portion)|(?:was|were) mine|including|incl|inc|within that|out of that|of the total)\b/;
 /** "my balance is £300", "I've got £20", "£20 left": money the person HAS at this amount. Never summed with, or picked over, a spend. */
 const BALANCE_BEFORE = /\bbalance\s+(?:is|was|of|now|is now|says)\s+(?:(?:only|about|around|just|still)\s+)*$/;
 const heldAt = (t: string, a: { index: number; end: number }): boolean => {
@@ -959,7 +1239,8 @@ function readAmount(t: string, parts: number[] = []): Reading | null {
   amounts.sort((a, b) => a.index - b.index);
   const pick = (a: Amount): Reading => ({ pence: a.pence, signed: a.signed, at: a.index, end: a.end });
 
-  const planWord = PLAN_WORD.exec(t);
+  // (Fix round 2, N2: "not gonna lie" is an opener, never a plan: blanked, positions kept.)
+  const planWord = PLAN_WORD.exec(t.replace(/\bnot (?:gonna|going to) lie\b/g, (m) => ' '.repeat(m.length)));
   const planAt = planWord ? planWord.index : Infinity;
   // P1: a plan word with no past doing word before it: the whole sentence is not done yet.
   if (planWord && !PAST_DOING.test(t.slice(0, planAt))) return { ...pick(amounts[0]), plan: true };
@@ -1014,7 +1295,8 @@ function readAmount(t: string, parts: number[] = []): Reading | null {
     if (spent.some((a) => CHANGE_AFTER.test(t.slice(a.end)))) return { ...pick(first), ask: true };
     const sum = several.reduce((n, a) => n + a.pence, 0);
     // The second option is the amount the doing word owns, when one does ("£50 jacket, paid £30 in the sale": £80 or £30, never £50).
-    return { ...pick(first), offer: [sum, first.pence] };
+    const other = several.length === 2 ? several.find((a) => a !== first) : undefined;
+    return { ...pick(first), offer: [sum, first.pence], summed: true, ...(other ? { parts: [first.pence, other.pence] as [Pence, Pence] } : {}) };
   }
   // M2 (rework round 1): no signed amount, and two or more plain figures spent ("spent 12 on lunch and 5 on coffee", "lunch 8.99 and
   // coffee 3.50", "paid 1500 for transport and 700 for data"): the sum first, the first second. Never only the first.
@@ -1022,7 +1304,9 @@ function readAmount(t: string, parts: number[] = []): Reading | null {
   if (!spent.some((a) => a.signed) && plain.length >= 2) {
     const firstPlain = doing && plain.includes(doing) ? doing : plain[0];
     if (spent.some((a) => CHANGE_AFTER.test(t.slice(a.end)))) return { ...pick(firstPlain), ask: true };
-    return { ...pick(firstPlain), offer: [plain.reduce((n, a) => n + a.pence, 0), firstPlain.pence] };
+    const otherPlain = plain.length === 2 ? plain.find((a) => a !== firstPlain) : undefined;
+    return { ...pick(firstPlain), offer: [plain.reduce((n, a) => n + a.pence, 0), firstPlain.pence], summed: true,
+      ...(otherPlain ? { parts: [firstPlain.pence, otherPlain.pence] as [Pence, Pence] } : {}) };
   }
   if (doing) return pick(doing); // S1
   // S3: the first signed amount (not a saving, when there is another); a different unsigned one ('coffee 4.50 and a £3 muffin') is a conflict.
@@ -1041,10 +1325,16 @@ function readAmount(t: string, parts: number[] = []): Reading | null {
  * FAIL-SAFE (a user's sentence): each kind logs nothing and gets one line (copy/replies.ts notASpend). Task 8.6 added savings, balances,
  * cash taken out and quoted prices; they reuse the 'answer' line ("Thanks. I haven't counted £50 as spending.").
  */
+const HABIT = /^(?:i|we)\s+(?:usually\s+|normally\s+|generally\s+|typically\s+|probably\s+|tend to\s+|always\s+)?(?:spend|pay)\b(?=.*\b(?:a|per|each|every)\s+(?:day|week|month|year|weekend|fortnight)\b)|^(?:i|we)\s+(?:usually|normally|generally|typically|always|tend to)\s+(?:spend|pay)\b/;
+const RETURNED = /\b(?:returned|took back|taken back|sent back)\b(?!\s+(?:to|from|home|on)\b)|\btook\s+(?:the|my|a|an|those|them|it)\b.{0,25}\bback\b/;
 function notSpendKind(t: string, acts: boolean, reading: Reading, parts: number[] = []): NotSpendKind | 'unsure' | null {
   const before = t.slice(0, reading.at);
   const after = t.slice(reading.end);
   const strong = STRONG_SPEND.test(t);
+  // Fix round 3 (item 10): what they usually spend ("I spend about £40 a week on food") is a habit, never a spend today: the plan line.
+  if (HABIT.test(t)) return 'plan';
+  // Fix round 3 (item 10): "returned the £40 jeans": money back, never a spend. (No money-in record exists for a typed return.)
+  if (RETURNED.test(t) && !/\b(?:spent|paid|bought)\b/.test(t)) return 'money_in';
   // The 8.6 readings (money in by meaning, another person paying) never take an amount the speaker's own doing word owns ("sold my bike,
   // spent £20 on lunch" logs the £20). FAIL-SAFE: money out the person says they spent is counted, never dropped with a line.
   const owned = SPEAKER_OWNS.test(before);
@@ -1154,6 +1444,8 @@ export function yesNoOf(raw: string): 'confirm' | 'decline' | null {
   const t = normaliseText(String(raw ?? '')).trim();
   if (YES_RE.test(t)) return 'confirm';
   if (NO_RE.test(t)) return 'decline';
+  const a = answerOf(raw);
+  if (a?.type === 'confirm' || a?.type === 'decline') return a.type;
   const words = t.split(' ').filter(Boolean);
   for (let k = Math.min(3, words.length - 1); k >= 1; k--) {
     const head = words.slice(0, k).join(' ');
@@ -1170,10 +1462,14 @@ export function yesNoOf(raw: string): 'confirm' | 'decline' | null {
  * null when the message isn't shaped like that.
  */
 export function splitLeadingReply(raw: string): { reply: 'confirm' | 'decline'; rest: string } | null {
+  if (answerOf(raw)) return null; // (fix round 3: "yeah go on" is one answer, not a yes and then something else)
   const words = String(raw ?? '').trim().split(/\s+/);
   for (let k = Math.min(4, words.length - 2); k >= 1; k--) {
     const head = normaliseText(words.slice(0, k).join(' '));
-    const rest = words.slice(k).join(' ').replace(/^[\s,.;:!-]+/, '').replace(/^(?:and|also|plus|but|then|oh and)\s+/i, '');
+    // (Review fix 4 sweep: polite words after the yes / no, "yeah go on, …", "yes thanks and …", "no thanks, …", are part of the reply.)
+    const rest = words.slice(k).join(' ').replace(/^[\s,.;:!-]+/, '')
+      .replace(/^(?:(?:go on|go ahead|go for it|do it|save it|start it|thanks|thank you|cheers|ta|please|pls|ok|okay|sure|not now|not today)\b[\s,.;:!-]*)+/i, '')
+      .replace(/^(?:(?:and|also|plus|but|then|oh and)\s+)+/i, '');
     if (rest.split(/\s+/).filter(Boolean).length < 2) continue;
     const reply = YES_RE.test(head) ? 'confirm' : NO_RE.test(head) ? 'decline' : null;
     if (!reply) continue;
@@ -1197,6 +1493,31 @@ function weakSignals(t: string, amount: Pence | null): Intent[] {
   if (/\b(how|why|work|worked)\b/.test(t)) add({ type: 'explain' });
   if (/\b(help|what can|menu)\b/.test(t)) add({ type: 'help' });
   return out;
+}
+
+/** Words a goals question may end with ("my goals atm", "what goals do I have currently"). */
+const GOALS_TAIL = String.raw`(?:\s+(?:atm|rn|right now|now|currently|at the moment|at the min|so far|then|again|pls|please|thanks|lol|going|doing|looking|looking like|coming along|status|update|progress|list|please))*`;
+const GOALS_ASK: RegExp[] = [
+  // "what are my goals atm", "whats my goals looking like", "what r my savings goals", "which goals have i got"
+  new RegExp(String.raw`^(?:what|which|wat|wot|whats|what's|wats)(?:\s+(?:are|r|is|were))?(?:\s+(?:my|me|all my|all of my))?\s+(?:current\s+|savings?\s+)?goals?(?:\s+(?:do|have|did|hav)\s+i(?:\s+(?:have|got|hav|set|set up|got going))?(?:\s+got)?)?${GOALS_TAIL}$`),
+  // "do i have any goals", "have i got any goals", "have i set any goals"
+  new RegExp(String.raw`^(?:do|have|did)\s+i(?:\s+(?:have|got|hav|set|set up|still have))?(?:\s+got)?\s+(?:any|some|my)?\s*(?:savings?\s+)?goals?(?:\s+(?:set|set up|on|going|running))?${GOALS_TAIL}$`),
+  // "my goals atm", "my savings goals please"
+  new RegExp(String.raw`^(?:my|me)\s+(?:savings?\s+)?goals?${GOALS_TAIL}$`),
+  // "show me my goals", "can i see my goals", "list my goals pls", "give me my goals"
+  new RegExp(String.raw`^(?:(?:can|could|may)\s+i\s+)?(?:show|list|see|check|view|give|send|pull up)(?:\s+(?:me|us))?(?:\s+(?:all|all of|both of))?\s+(?:my|the|me my)\s+(?:current\s+|savings?\s+)?goals?${GOALS_TAIL}$`),
+  // "how are my goals looking", "hows my savings goals"
+  new RegExp(String.raw`^(?:how|hows|how's)(?:\s+(?:are|is|r))?\s+(?:my|all my)\s+(?:savings?\s+)?goals?${GOALS_TAIL}$`),
+  // "how close am i to my goals", "how far off my goals am i", "where am i with my goals", "how am i doing on my goals"
+  /^(?:how close am i to|how far am i from|where am i (?:with|at with|on)|how am i (?:doing|getting on) (?:on|with)) (?:my|all my) (?:savings? )?goals?$/,
+  // "what am i saving for", "what am i saving up for", "remind me what im saving for", "what's my saving for"
+  /^(?:remind me )?what (?:am i|i'?m|im|are we) sav(?:ing|in) (?:up )?(?:for|towards?)(?: again| atm| rn| right now| now)?$/,
+];
+
+/** Owner phone test, 17 Nov 2026: a plain ask to see their goals, in everyday words. Never with "your", an amount or a doing word. */
+export function goalsListAsk(t: string): boolean {
+  if (/\b(?:your|ur|you)\b/.test(t) || /\b(?:set|start|new|create|add|make|cancel|delete|remove|drop|scrap|stop)\s+(?:a|an|another|my|the)?\s*(?:new\s+)?goal/.test(t)) return false;
+  return GOALS_ASK.some((re) => re.test(t));
 }
 
 /** Does this text clearly ask for one of the "other" intents (not an answer to a question)? */
@@ -1229,8 +1550,11 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
   if (NUMBER_WORD_RE.test(t) && hasContext) {
     return res({ type: 'answer', questionId: ctx.pendingQuestion?.id, optionKey: NUMBER_WORD_KEY[t] }, 0.9);
   }
-  if (YES_RE.test(t)) return res({ type: 'confirm' }, 0.95);
-  if (NO_RE.test(t)) return res({ type: 'decline' }, 0.95);
+  // Fix round 3 (C2, H3): the one shared reader (answerOf): "yeah go on", "yes go for it", "yh", "yes that's right" are a yes here too.
+  const yn = hasQ ? null : answerOf(base);
+  if (yn?.type === 'confirm') return res({ type: 'confirm' }, 0.95);
+  if (yn?.type === 'decline') return res({ type: 'decline' }, 0.95);
+  if (yn?.type === 'option' && hasContext) return res({ type: 'answer', questionId: ctx.pendingQuestion?.id, optionKey: yn.key }, 0.9);
 
   // Small talk, help, explain
   if (GREETING_RE.test(base)) return res({ type: 'smalltalk' }, 0.9);
@@ -1248,7 +1572,7 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
     const paid = SOMEONE_PAID.exec(String(raw ?? '').trim().replace(/[.!]+$/, ''));
     if (paid && !NOT_A_PERSON.test(paid[1]) && /\b(?:me|back)\b/.test(t)) return notSpendRes('money_in', parseBareAmount(t.replace(/^.*\s/, '')) ?? amount ?? undefined);
   }
-  if (amount !== null && !hasQ && !QUESTION_START.test(t)) {
+  if (amount !== null && !hasQ && !questionOrNegative(t, raw)) {
     const told = notSpendWords(t, raw);
     if (told === 'unsure') return { ...res({ type: 'unknown' }, 0.2), unsure: true }; // "Jay paid 10": paid you back, or for something? ask
     if (told) return notSpendRes(told, amount);
@@ -1268,7 +1592,7 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
 
   // Goals
   if (/^(?:my )?goals?$|^(?:show|list|see|check|view|what are|how are|how'?s|hows|how is)(?: me)?(?: all)?(?: of)? (?:my )?(?:savings? )?goals?(?: going| doing)?$/.test(t)
-    || /\bhow much (?:have i|did i|i'?ve) (?:saved|put (?:away|aside))\b/.test(t) || /^(?:my )?savings$/.test(t)) {
+    || /\bhow much (?:have i|did i|i'?ve) (?:saved|put (?:away|aside))\b/.test(t) || /^(?:my )?savings$/.test(t) || (amount === null && goalsListAsk(t))) {
     return res({ type: 'goals_list' }, t === 'goal' ? 0.6 : 0.92, t === 'goal' ? [{ type: 'set_goal' }] : undefined);
   }
 
@@ -1285,6 +1609,7 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
     || /\bhow much (?:have i|did i|i'?ve|i have) (?:spent|spend|used)\b/.test(t)
     || /\bhow much\b.*\b(?:left|remaining|spare)\b/.test(t)
     || /^(?:status|my week|this week|week|my status|summary|balance|my balance|progress|how much left|what'?s left|whats left)$/.test(t)
+    || /^(?:what'?s|whats|what is|show me|how is|how'?s|hows) (?:my|the) week(?: (?:looking|like|looking like|at|so far|been))?$/.test(t)
     || /\bwhat'?s (?:left|remaining)\b/.test(t) || /\bam i (?:on track|ok|okay|over|under|doing ok|overspending)\b/.test(t) || /\bweek so far\b/.test(t)) {
     if (/\btoday\b/.test(t) && /\b(left|remaining|spare)\b/.test(t)) return res({ type: 'spend_today' }, 0.85);
     return res({ type: 'week_status' }, 0.92);
@@ -1295,7 +1620,7 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
   }
 
   // Starting a goal
-  const questionish = hasQ || QUESTION_START.test(t);
+  const questionish = hasQ || questionOrNegative(t, raw);
   if (/^(?:new|start|set|create|add|make)(?: me)?(?: a| another| my)?(?: new)?(?: savings?)? goal$|^(?:i )?(?:want|need|would like|'?d like) (?:to )?(?:set|start|make|create) (?:a )?(?:new )?(?:savings? )?goal$/.test(t)) {
     return res({ type: 'set_goal' }, 0.92);
   }
@@ -1356,7 +1681,12 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
   // A bare amount and a signed amount that disagree, and no doing word says which is the spend: log NOTHING and ask (both are offered).
   // The same for a price each (E1: the total, then the price) and two amounts spent (M1: the sum, then the first).
   // FAIL-SAFE: never pick one of two amounts for the person.
-  const pair = reading?.offer ?? (reading?.conflict !== undefined ? [reading.pence, reading.conflict] : undefined);
+  // Fix round 5 (M4): never a summed option when the second figure is part of the first ("dinner was £60, my share was £30", "£40 shop
+  // and £15 of that was booze") or while a question is open (with a split read-back open, "spent £8 on lunch and add £30 to holiday" was
+  // "Log £38"): the parts are offered instead; with three or more figures, nothing is offered and it is asked about.
+  const partsOnly = reading?.summed === true && (hasContext || PART_OF_WHOLE.test(t));
+  if (partsOnly && !reading?.parts && !questionish) return { ...res({ type: 'unknown' }, 0.2), unsure: true };
+  const pair = (partsOnly ? reading?.parts : undefined) ?? reading?.offer ?? (reading?.conflict !== undefined ? [reading.pence, reading.conflict] : undefined);
   if (pair && !questionish) {
     const on = yesterdayIn(t, ctx.today);
     const both: Intent[] = [{ type: 'log_spend', amount: pair[0], ...(on ? { day: on } : {}) }, { type: 'log_spend', amount: pair[1], ...(on ? { day: on } : {}) }];
@@ -1370,15 +1700,25 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
   const loggable = reading && !reading.unclear && !reading.ask && !reading.offer && (reading.signed || acts) ? reading.pence : null;
   // Hardening C1 (rig T5): a spend is read only from a short sentence. A long text ending "spent 12 on lunch" logged £12 with a label made
   // of the filler; now it is asked about.
+  // Fix round 2 (N5): "nearly spent £40 on a coat", "I'd spend £20 on that", "would've paid £25": no money was spent. The plan line;
+  // nothing logged. (A negative governing the spend, or "…, glad I didn't", is the router's "haven't logged anything": spendNegated.)
+  if (loggable !== null && !questionish && spendVerdict(raw ?? t) === 'not_done') return notSpendRes('plan', loggable);
   if (loggable !== null && !questionish && t.split(' ').length > 30) return { ...res({ type: 'unknown' }, 0.2), unsure: true };
   if (loggable !== null && !questionish) {
     const on = yesterdayIn(t, ctx.today);
-    const label = labelFrom(on ? withoutYesterday(t) : withoutYesterdayRef(t));
-    const labelWords = label ? label.split(' ').length : 0;
-    const intent: Intent = { type: 'log_spend', amount: loggable, ...(label ? { label, category: guessCategory(label) as Category } : {}), ...(on ? { day: on } : {}) };
+    const label = labelFrom(on ? withoutYesterday(t) : withoutYesterdayRef(t), raw, loggable);
+    // (How sure a spend with no spending word is still goes by every word left around the amount, as before the polish run: a long
+    // sentence with no "spent" is asked about, whatever its label now is.)
+    const labelWords = wordsAround(on ? withoutYesterday(t) : withoutYesterdayRef(t));
+    // (Fix round 1, review finding 5: the category from every word around the amount, as before the label rewrite: never moved by it.)
+    const basis = wordsLabel(on ? withoutYesterday(t) : withoutYesterdayRef(t));
+    // (Merge M2, XR4-6: only reply words around the amount name no thing: asked about, as a bare "£40" is; never "£40 on no".)
+    const around = basis.split(' ').filter(Boolean);
+    const replyOnly = around.length > 0 && around.every((w) => REPLY_AROUND.test(w)) && around.some((w) => REPLY_HEAD.test(w));
+    const intent: Intent = { type: 'log_spend', amount: loggable, ...(label && !replyOnly ? { label } : {}), ...(basis ? { category: guessCategory(basis) as Category } : {}), ...(on ? { day: on } : {}) };
     if (SPEND_VERB.test(t)) return res(intent, 0.9);
-    if (labelWords >= 1 && labelWords <= 3) return res(intent, 0.85);
-    if (labelWords === 0) {
+    if (labelWords >= 1 && labelWords <= 3 && !replyOnly) return res(intent, 0.85);
+    if (labelWords === 0 || replyOnly) {
       const others = weakSignals(t, loggable).filter((i) => i.type !== 'log_spend');
       const alts: Intent[] = [{ type: 'goal_add_money', amount: loggable }, ...others];
       return res(intent, 0.55, alts.slice(0, 2), true);
@@ -1425,7 +1765,8 @@ export function isLoneAmount(raw: string): boolean {
 export type CorrectionKind = 'rent' | 'bill' | 'income' | 'savings' | 'own' | 'other';
 export type TxnCorrection =
   | { type: 'kind'; kind: CorrectionKind; amount?: Pence; explicit: boolean }
-  | { type: 'amount'; to: Pence; from?: Pence; explicit: boolean }
+  /** Fix round 4 (H-5): `label`: "the lunch was £14 not £12" names the spend by its label; only a recent spend of the person's own with that label is the one. */
+  | { type: 'amount'; to: Pence; from?: Pence; label?: string; explicit: boolean }
   | { type: 'category'; to: Category; from?: Category; amount?: Pence; explicit: boolean }
   | { type: 'day'; day: IsoDay; word: string; amount?: Pence; explicit: boolean };
 /**
@@ -1435,7 +1776,7 @@ export type TxnCorrection =
 export type Correction =
   | { type: 'undo'; older: boolean }
   /** "undo the £12 lunch", "undo the £20 in Holiday", "undo my answer": names the change, so it need not be the last thing that happened. */
-  | { type: 'undo_ref'; amount?: Pence; words: string[] }
+  | { type: 'undo_ref'; amount?: Pence; words: string[]; /** Fix round 4 (item 11): "undo the coffee": only a word or two naming a recent spend ('undo' when the word was undo). */ label?: 'undo' | 'other' }
   | { type: 'wrong'; fix?: TxnCorrection }
   | TxnCorrection;
 
@@ -1455,6 +1796,7 @@ const WRONG_RE = new RegExp(
 const AMT_SRC = `(?:[£₦$€]\\s?\\d[\\d,]*(?:\\.\\d{1,2})?[km]?|\\d[\\d,]*(?:\\.\\d{1,2})?(?:\\s?(?:quid|pounds?|naira|gbp|ngn))?)`;
 const AMT = `(${AMT_SRC})`;
 const UNDO_REF_RE = new RegExp(`^(?:undo|delete|remove|scrap|take back)\\s+(?:the\\s+|my\\s+)?(?:${AMT}(?:\\s+(.+))?|(.+\\s+goal)|(answer))$`);
+const UNDO_LABEL_RE = /^(?:undo|delete|remove|scrap|take off|take back|get rid of)\s+(?:the|my|that)\s+([a-z][a-z']{1,20}(?: [a-z][a-z']{1,20})?)(?:\s+(?:one|spend|please|pls|thanks))?$/;
 const REF_STOP = new Set(['on', 'in', 'for', 'to', 'into', 'the', 'a', 'an', 'my', 'some', 'of']);
 const BE = "(?:that|it|this)(?:'?s|\\s+(?:is|was))?";
 
@@ -1464,7 +1806,8 @@ const AMOUNT_FORMS: { re: RegExp; to: number; from?: number; explicit: boolean }
   // "make that £15", "change it to £15"
   { re: new RegExp(`^(?:make|change|set|update|correct|fix|amend)\\s+(?:that|it|this|the last one)(?:\\s+(?:to|be|into|as))?\\s+${AMT}$`), to: 1, explicit: true },
   // "it was £15 not £12"
-  { re: new RegExp(`^${BE}\\s+(?:(?:actually|really|only|about)\\s+)?${AMT}\\s+not\\s+${AMT}$`), to: 1, from: 2, explicit: true },
+  // (fix round 3, item 10: "actually it was £18 not £12", "sorry it was £18 not £12")
+  { re: new RegExp(`^(?:(?:actually|sorry|oops|oh|no|wait)\\s+)?${BE}\\s+(?:(?:actually|really|only|about)\\s+)?${AMT}\\s+not\\s+${AMT}$`), to: 1, from: 2, explicit: true },
   // "it should be £15 (not £12)"
   { re: new RegExp(`^(?:(?:that|it|this)\\s+)?(?:should be|should have been|should'?ve been|shouldve been|was meant to be|is meant to be)\\s+${AMT}(?:\\s+not\\s+${AMT})?$`), to: 1, from: 2, explicit: true },
   // "actually £15", "it was actually £15"
@@ -1473,6 +1816,8 @@ const AMOUNT_FORMS: { re: RegExp; to: number; from?: number; explicit: boolean }
   { re: new RegExp(`^(?:the\\s+)?${AMT}\\s+(?:should be|should have been|should'?ve been|was actually|is actually|was really)\\s+${AMT}$`), to: 2, from: 1, explicit: true },
   // "it was £15": bare, so not a correction while a question is waiting
   { re: new RegExp(`^${BE}\\s+${AMT}$`), to: 1, explicit: false },
+  // Fix round 5 (M5): "it came to £16", "it cost £16": bare too (with "actually" round it, it is a correction)
+  { re: new RegExp(`^(?:that|it|this)\\s+(?:came to|cost)\\s+${AMT}$`), to: 1, explicit: false },
 ];
 
 const CAT_NAMES: [RegExp, Category][] = [
@@ -1546,6 +1891,60 @@ function dayFrom(t: string, today: IsoDay): TxnCorrection | null {
   return { type: 'day', day, word, ...(amount !== undefined ? { amount } : {}), explicit: true };
 }
 
+/**
+ * Fix round 4 (H-5): the words people put round a correction: "no wait", "sorry", "oops", "my bad", "correction:", "actually" before it,
+ * "sorry", "actually", "my bad" after it. Taken off (as many as there are) so the correction itself is read; `marked` says one was there.
+ */
+const CORR_LEAD = /^(?:no wait|nope|wait|hang on|sorry|soz|oops|whoops|my bad|my mistake|correction|actually|oh|ah)(?:\s*[:,-])?\s+/;
+/** Fix round 5 (M5): a laugh after it ("it was £14 actually lol") is taken off first; it marks nothing on its own. */
+const LAUGH_TAIL = /\s+(?:lol|lmao|haha+)$/;
+const CORR_TAIL = /\s+(?:sorry|soz|actually|my bad|my mistake|oops)$/;
+function correctionMarked(t: string): { core: string; marked: boolean } {
+  let core = t.replace(LAUGH_TAIL, '').trim() || t;
+  let marked = false;
+  for (let i = 0; i < 4; i += 1) {
+    const next = core.replace(CORR_LEAD, '').replace(CORR_TAIL, '').trim();
+    if (next === core || !next) break;
+    core = next;
+    marked = true;
+  }
+  return { core, marked };
+}
+/** "£15 not £12", and, with a marker round it, a bare "£15" ("correction: £16", "£15 actually", "sorry £15"). */
+const AMOUNT_NOT_RE = new RegExp(`^${AMT}\\s+not\\s+${AMT}$`);
+const AMOUNT_BARE_RE = new RegExp(`^(?:it'?s\\s+|its\\s+)?${AMT}$`);
+/** "the lunch was £14 not £12", "the coffee was actually £3": a label, then the right amount. */
+const LABEL_AMOUNT_RE = new RegExp(`^the\\s+([a-z][a-z' ]{1,30}?)\\s+(?:was|is|cost|came to)\\s+(?:actually\\s+|really\\s+|only\\s+)?${AMT}(?:\\s+not\\s+${AMT})?$`);
+/** Fix round 5 (M5): "lunch was actually £15": without "the" only with "actually" / "really" in it (a bare "lunch was £15" is a spend). */
+const LABEL_ACTUALLY_RE = new RegExp(`^([a-z][a-z' ]{1,30}?)\\s+(?:was|is|cost|came to)\\s+(?:actually|really)\\s+${AMT}(?:\\s+not\\s+${AMT})?$`);
+
+/** Fix round 4 (H-5): the correction forms this round adds, on the text with its markers taken off. */
+function markedCorrection(core: string, marked: boolean, today: IsoDay): TxnCorrection | null {
+  const body = bodyCorrection(core, today);
+  if (body) return body.type === 'amount' && marked ? { ...body, explicit: true } : body;
+  const not = core.match(AMOUNT_NOT_RE);
+  if (not) {
+    const to = amountToken(not[1]);
+    const from = amountToken(not[2]);
+    return to === undefined || from === undefined ? null : { type: 'amount', to, from, explicit: true };
+  }
+  const bare = marked ? core.match(AMOUNT_BARE_RE) : null;
+  if (bare) {
+    const to = amountToken(bare[1]);
+    return to === undefined ? null : { type: 'amount', to, explicit: true };
+  }
+  const named = core.match(LABEL_AMOUNT_RE) ?? core.match(LABEL_ACTUALLY_RE);
+  if (named) {
+    const label = named[1].trim();
+    // (A category or a kind is not a label: "the bill was £60" is no correction of a spend called "bill".)
+    const to = amountToken(named[2]);
+    const from = amountToken(named[3]);
+    if (to === undefined || (named[3] !== undefined && from === undefined) || /^(?:the\s+)?(?:it|that|this|total|price|cost|amount|bill|rent)$/.test(label)) return null;
+    return { type: 'amount', to, ...(from !== undefined ? { from } : {}), label, explicit: from !== undefined || marked };
+  }
+  return null;
+}
+
 function bodyCorrection(t: string, today: IsoDay): TxnCorrection | null {
   for (const f of AMOUNT_FORMS) {
     const m = t.match(f.re);
@@ -1587,6 +1986,13 @@ export function parseCorrection(raw: string, today: IsoDay): Correction | null {
     if (ref[1] !== undefined && amount === undefined) return null; // an amount we cannot read for certain: nothing is named
     return { type: 'undo_ref', ...(amount !== undefined ? { amount } : {}), words };
   }
+  // Fix round 4 (item 11): "undo the coffee", "remove the lunch": a recent spend named by its label (the router finds it, or routes the
+  // text as before: "delete my account" names no spend). Never a split ("undo the dinner split": splitTurn) or a goal.
+  const byLabel = t.match(UNDO_LABEL_RE);
+  if (byLabel && !/\b(?:split|goal|goals|answer|account|data|bank|everything|all|reminders?|notifications?|messages?|card|subscription)\b/.test(byLabel[1])) {
+    const words = byLabel[1].split(/\s+/).filter((w) => w && !REF_STOP.has(w));
+    if (words.length) return { type: 'undo_ref', words, label: /^undo\b/.test(t) ? 'undo' : 'other' };
+  }
   const wrong = /^(?:(?:no|nope|nah)\s+)?wrong$/.test(t) ? ([t, ''] as RegExpMatchArray) : t.match(WRONG_RE);
   if (wrong) {
     const rest = stripFiller((wrong[1] ?? '').trim());
@@ -1598,7 +2004,15 @@ export function parseCorrection(raw: string, today: IsoDay): Correction | null {
     // else, not an undo: it is not a correction at all (FAIL-SAFE: nothing is removed on a sentence that only starts like one).
     return /^(?:sorry|my bad|i'?m sorry)$/.test(rest) ? { type: 'wrong' } : null;
   }
-  return bodyCorrection(t, today);
+  // Merge M2 (XR4-6): "no it was £40", "nah make it £15", "yes but make it £40": a reply word before an amount correction leads it; never
+  // a spend labelled "no". (Only an amount said as a correction: "no £30" alone stays a no and an amount, read by the open question.)
+  const replyLead = /^(?:no|nah|nope|yes|yeah|yep|ok|okay)[\s,]+(?:but\s+)?(.+)$/.exec(t);
+  if (replyLead) {
+    const body = bodyCorrection(stripFiller(replyLead[1].trim()), today);
+    if (body?.type === 'amount') return { ...body, explicit: true };
+  }
+  const { core, marked } = correctionMarked(t);
+  return markedCorrection(core, marked, today);
 }
 
 // ---------------------------------------------------------------------------
@@ -1725,9 +2139,9 @@ const SPLIT_REF = /^(?:that|this|it|that one|this one|the bill|that bill|this bi
 /** What a split is never of, when no amount is said ("split shift", "split ends", "split the difference", "split my time"). */
 const NOT_A_SPLIT_LABEL = /\b(?:shifts?|ends?|screens?|seconds?|decisions?|peas?|lips?|personality|personalities|hairs?|difference|time|times|week|weekend|days?|votes?|atoms?|woods?|logs?|rocks?|seams?|trousers|jeans|pants|heads?|nails?|lanes?|squats?|workouts?|routines?|legs?|sides?|group|team|class|room|up)\b/;
 /** "with my friend, " before a name ("with my friend, Muhammad £100"): dropped so the name is read. Never before "and", "for", "at"... */
-const FRIEND_BEFORE_NAME = /\b(with|between|among|amongst|and|&|,) (?:my |our )?(?<rel>best friend|bestie|friends?|mates?|pals?|buddy|buddies|flatmates?|housemates?|roommates?|colleagues?|coworkers?|workmates?)(?<comma>,?) (?=(?<word>\p{L}[\p{L}'-]*)(?:(?<after> §| and |, | & | (?:for|on|at) )|(?<end>$)|))/giu;
+const FRIEND_BEFORE_NAME = /\b(with|between|among|amongst|and|&|,) (?:my |our )?(?<rel>best friend|bestie|friends?|mates?|pals?|buddy|buddies|flatmates?|housemates?|roommates?|colleagues?|coworkers?|workmates?|brothers?|sisters?|cousins?|bro|sis)(?<comma>,?) (?=(?<word>\p{L}[\p{L}'-]*)(?:(?<after> §| and |, | & | (?:for|on|at) )|(?<end>$)|))/giu;
 /** Sign-offs and filler that are never a name, even typed with a capital ("with my mates, Cheers"). */
-const NOT_A_NAME_AFTER_FRIEND = /^(?:cheers|thanks|thank|ta|lol|lmao|haha|yeah|yes|innit|xx+|x|mate|pls|please|monthly|weekly|via|as|fifty|evenly|equally|straight|again|too|also|tonight|today)$/i;
+const NOT_A_NAME_AFTER_FRIEND = /^(?:cheers|thanks|thank|ta|lol|lmao|haha|yeah|yes|innit|xx+|x|mate|pls|please|monthly|weekly|via|as|fifty|evenly|equally|straight|again|too|also|tonight|today|tomorrow|yesterday|later|after|first|instead|then|now|here|there)$/i;
 
 /**
  * "with my friend, Muhammad £100" -> "with Muhammad £100". The relationship words are dropped only when what follows is plainly a
@@ -1741,8 +2155,9 @@ function dropFriendWords(o: string, t: string): { o: string; t: string } {
     const word = m.groups?.word ?? '';
     const after = m.groups?.after ?? (m.groups?.end === '' ? '' : undefined); // an optional empty group never captures in JS: $ is its own branch
     if (after === undefined || /'s$/i.test(word) || NOT_A_NAME_AFTER_FRIEND.test(word) || NOT_A_NAME.has(word.toLowerCase())) continue;
-    // A lowercase word is a name only after ONE friend and a comma ("my friend, muhammad"), or before the amount. "my mates lol" is not.
-    const one = !/(?:s|buddies)$/i.test(m.groups?.rel ?? '') && m.groups?.comma === ',';
+    // A lowercase word is a name only after ONE friend ("my friend, muhammad", polish run: "my mate sam", "my brother jay"), or before
+    // the amount. "my mates lol" is not (more than one, and a sign-off).
+    const one = !/(?:s|buddies)$/i.test(m.groups?.rel ?? '') || /^(?:bro|sis)$/i.test(m.groups?.rel ?? '');
     if (!/^\p{Lu}/u.test(word) && after !== ' §' && !one) continue;
     const start = (m.index ?? 0) + m[1].length + 1;
     cuts.push([start, (m.index ?? 0) + m[0].length]);
@@ -1944,7 +2359,8 @@ export function parseSplit(raw: string): SplitSentence | null {
   };
 
   // "who owes me", "who hasn't paid me back"
-  if (/^(?:who owes me(?: money| anything)?|who still owes me(?: money| anything)?|who(?:'s| has|s)? (?:not |n't )?paid(?: me)?(?: back)?(?: yet)?|who hasn'?t paid(?: me)?(?: back)?(?: yet)?|what am i owed|what'?s owed to me|what do people owe me|(?:show |see |list )?(?:me )?my splits|my open splits|open splits|splits)$/.test(t)) {
+  // (Owner phone test, 17 Nov 2026: "does anyone owe me", "anyone owe me money", "how much am I owed", "who owes me what".)
+  if (/^(?:(?:does |do )?(?:any ?one|anybody|people|someone|somebody) (?:still )?owes? me(?: money| anything)?|is (?:any ?one|anybody) owing me(?: money| anything)?|who owes me what|how much (?:am i owed|do people owe me|is owed to me)|who (?:do i|should i) (?:need to )?chase(?: for money)?|who owes me(?: money| anything)?|who still owes me(?: money| anything)?|who(?:'s| has|s)? (?:not |n't )?paid(?: me)?(?: back)?(?: yet)?|who hasn'?t paid(?: me)?(?: back)?(?: yet)?|what am i owed|what'?s owed to me|what do people owe me|(?:show |see |list )?(?:me )?my splits|my open splits|open splits|splits)$/.test(t)) {
     return { kind: 'list' };
   }
   // "I owe Jay £20", "I still owe £20 to Jay": money the person owes (out of scope, owner question).

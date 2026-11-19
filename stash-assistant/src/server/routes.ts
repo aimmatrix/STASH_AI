@@ -57,6 +57,9 @@ import {
   imessageStartHref, loopConfig, parseLoopWebhook, sendIMessage, verifyLoopWebhook,
 } from '../transport/loopmessage';
 import { recordFailureByProviderId, threadLength } from '../transport/outbox';
+import { recordReaction } from '../transport/replyTo';
+import { claimText, finishedText } from './dedupe';
+import { maskUserId } from '../log';
 import { sendWhatsApp, twilioConfig, twilioMedia, twilioMediaAuth, verifySignature } from '../transport/twilio';
 import { featureOn } from '../features';
 import { IMESSAGE_READY_CAP_MS, IMESSAGE_TYPING_HOLD_MS, LOOP_NO_RECENT_CHAT, reactIMessage, reactWhatsApp, typingIMessage, typingWhatsApp, typingWhile, WHATSAPP_TYPING_MS, type CallOpts } from '../transport/presence';
@@ -442,6 +445,49 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     if (typingOn) ready = typingWhile(ended, (c) => typingWhatsApp(cfg, p.messageId, providerFetch, c), { everyMs: WHATSAPP_TYPING_MS - 3_000, maxShows: 2, onFail: fail('typing'), replied });
     if (reaction) void reactWhatsApp().then((r) => { if (!r.ok) log(`whatsapp reaction ${REACTION_EMOJI[reaction]}: not sent (${r.error})`); });
     return { ready, finish };
+  };
+
+  /**
+   * Transport part A at the webhook door, before the typing bubble (server/dedupe.ts claimText): 'duplicate' to drop it now, or this
+   * text's claim: `token` resolves to the claim to run, or null when it waited for the same text's turn and that turn was answered.
+   * `replyTo`: the provider id of the message it is an inline reply to (part of the fingerprint). Null for a number with no account.
+   */
+  const claimAtDoor = (phone: string, text: string, media: InboundMessage['media'], channel: Channel, replyTo: string | undefined): { userId: string; token: Promise<string | null> } | 'duplicate' | null => {
+    const who = store.findByPhone(phone);
+    if (!who) return null;
+    const c = claimText({ store, userId: who.profile.userId, text, channel, media: media ?? [], ...(replyTo ? { replyTo } : {}), now: clock.now(), log });
+    return c === null ? 'duplicate' : { userId: who.profile.userId, token: Promise.resolve(c) };
+  };
+
+  /**
+   * The work for one webhook text once it is through the door: (for the brain) wait out a claim on the same text, show the typing bubble,
+   * run it, and release a claim its turn never finished (as not kept: the same words again then run). finishedText acts only on this
+   * text's own claim, and only if nothing finished it already. The promise never rejects.
+   */
+  const doorWork = (o2: {
+    claim: { userId: string; token: Promise<string | null> } | null; viaBrain: boolean; app: 'whatsapp' | 'imessage'; phone: string; messageId: string; text: string;
+    run: (claimed: string | undefined) => Promise<unknown>; failed: string;
+  }): Promise<void> => (o2.claim?.token ?? Promise.resolve(undefined))
+    .then(async (token) => {
+      if (token === null) return; // the same text, answered while this one waited
+      const pres = o2.viaBrain ? presence({ app: o2.app, phone: o2.phone, messageId: o2.messageId, text: o2.text }) : { ready: Promise.resolve(), finish: () => {} };
+      try {
+        await pres.ready;
+        await o2.run(token);
+      } finally {
+        pres.finish();
+        if (o2.claim && token) finishedText(store, o2.claim.userId, token, false);
+      }
+    })
+    .catch((err) => { log(`${o2.failed} (${errorName(err)})`); });
+  /** LOOP_SHAPE_LOG=1: one line per thread or reaction webhook with its KEYS and ids only (never words), to confirm the real shape live. */
+  const shapeLog = env.LOOP_SHAPE_LOG === '1';
+  const logLoopShape = (body: unknown): void => {
+    const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+    const thread = b.thread && typeof b.thread === 'object' ? b.thread as Record<string, unknown> : null;
+    if (!thread && b.event !== 'message_reaction') return;
+    const idsOf = (o: Record<string, unknown>) => Object.entries(o).filter(([k, v]) => /id$/i.test(k) && typeof v === 'string').map(([k, v]) => `${k}=${String(v).slice(0, 64)}`);
+    log(`loopmessage shape: event=${String(b.event ?? '')} keys=[${Object.keys(b).join(',')}] ids=[${idsOf(b).join(',')}]${thread ? ` thread.keys=[${Object.keys(thread).join(',')}] thread.ids=[${idsOf(thread).join(',')}]` : ''}`);
   };
 
   const waitlist = o.waitlist ?? createWaitlist({ file: join(dirname(webDir), 'data', 'waitlist.json'), onWarn: log });
@@ -842,14 +888,14 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
         const b = parse(simInboundMediaBody, req.body);
         userOr404(b.userId);
         const photos = simPhotos(b.image ? [b.image, ...(b.images ?? [])].slice(0, MAX_IMAGES) : (b.images ?? []));
-        await run(() => handlers.inbound({ userId: b.userId, text: b.text ?? '', channel: 'simulator', ...(photos ? { photos } : {}) }));
+        await run(() => handlers.inbound({ userId: b.userId, text: b.text ?? '', channel: 'simulator', noDuplicateCheck: true, ...(photos ? { photos } : {}) }));
         return { ok: true };
       });
     } else {
       sub.post('/api/sim/inbound', async (req) => {
         const b = parse(simInboundBody, req.body);
         userOr404(b.userId);
-        await run(() => handlers.inbound({ userId: b.userId, text: b.text, channel: 'simulator' }));
+        await run(() => handlers.inbound({ userId: b.userId, text: b.text, channel: 'simulator', noDuplicateCheck: true }));
         return { ok: true };
       });
     }
@@ -882,6 +928,20 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       userOr404(req.params.id);
       await run(() => handlers.setIMessage(req.params.id, b.on));
       return { ok: true, enabled: b.on };
+    });
+
+    // Transport quality push: the LoopMessage webhook for the local rig (this admin scope: SIMULATOR=1 and the admin secret only). Post the
+    // JSON LoopMessage would: the same text twice, an inline reply (thread.initial_message_id = a message id from /api/users/:id/thread),
+    // a message_reaction. It runs the webhook's own path (loopBody below) minus the LoopMessage secret and the iMessage allow-list: the rest
+    // of the entry check (inbound.ts admitInbound: a whole number, waitlist holding mode) still runs, and the person needs an account.
+    // REFUSED (409) while LoopMessage is set up on this server: a text posted here would be answered over REAL iMessage (to a number that
+    // is on the allow-list), which this route must never do by accident. (A SIMULATOR=1 demo may well carry a LoopMessage key for its real
+    // webhook, so the server is not refused at start the way server/liveGuard.ts refuses live banks; only this route is.)
+    sub.post('/api/sim/loopmessage', async (req, reply) => {
+      if (loopConfig(env)) {
+        return reply.code(409).send({ error: 'LoopMessage is set up on this server, so replies would go to real iMessage. Use this route on the local rig (no LOOPMESSAGE_API_KEY).' });
+      }
+      return loopBody(req.body, { sim: true });
     });
 
     sub.post('/api/scenario', async (req) => {
@@ -976,17 +1036,23 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
 
     // Replies go out through the REST API (so they land in the outbox), not TwiML.
     // Wait for the brain, but never past the cap: Twilio times out at 15 seconds.
-    const pres = door === 'brain' ? presence({ app: 'whatsapp', phone: from, messageId: sid, text: body }) : { ready: Promise.resolve(), finish: () => {} };
-    const work = pres.ready
-      .then(() => door === 'brain'
+    // Transport part A: the same text again from the same person moments after the first was answered: 200 and nothing else; while the
+    // first is still being answered it waits for it (server/dedupe.ts)
+    // (no typing bubble, no turn). Twilio part D1: OriginalRepliedMessageSid names the message a WhatsApp reply quotes (last 7 days).
+    const quoted = typeof params.OriginalRepliedMessageSid === 'string' && params.OriginalRepliedMessageSid.trim() ? params.OriginalRepliedMessageSid.trim() : '';
+    const claim = door === 'brain' ? claimAtDoor(from, body, media, 'whatsapp', quoted || undefined) : null;
+    if (claim === 'duplicate') return xml(reply);
+    const work = doorWork({
+      claim, viaBrain: door === 'brain', app: 'whatsapp', phone: from, messageId: sid, text: body, failed: 'webhook inbound failed',
+      run: (claimed) => (door === 'brain'
         ? handlers.inbound({
           phone: from, text: body, channel: 'whatsapp',
+          ...(sid ? { providerId: sid } : {}), ...(quoted ? { replyToRef: { providerId: quoted, exact: true } } : {}), ...(claimed ? { claimed } : {}),
           // The pictures are fetched inside the person's lane (server/inbound.ts), with the account's basic auth sent to api.twilio.com only.
           ...(media.length > 0 ? { photos: { media, loadImages: () => fetchMedia(media, { provider: 'twilio', fetchImpl: mediaFetch, auth: twilioMediaAuth(cfg) }) } } : {}),
         })
-        : sendDoorLine(door, 'whatsapp', from, body))
-      .catch((err) => { log(`webhook inbound failed (${errorName(err)})`); });
-    void work.finally(pres.finish);
+        : sendDoorLine(door, 'whatsapp', from, body)),
+    });
     let timer: NodeJS.Timeout | undefined;
     const cap = new Promise<void>((resolve) => { timer = setTimeout(resolve, o.webhookWaitMs ?? 10_000); });
     await Promise.race([work, cap]);
@@ -1006,7 +1072,21 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       if (cfg) watch.webhookSignatureFailed(); // S5.4: set up, and the shared secret was wrong or missing (a count only)
       return reply.code(403).send({ error: 'This request was not sent by LoopMessage.' });
     }
-    const ev = parseLoopWebhook(req.body, { media: mediaOn });
+    return loopBody(req.body, { sim: false });
+  });
+
+  /**
+   * One LoopMessage webhook body, after its Authorization check (or, for the simulator's own copy of this route, after the admin check).
+   * `sim`: SIMULATOR=1's POST /api/sim/loopmessage: the person needs an account, not a place on the iMessage allow-list (the rest of
+   * admitInbound runs), a message_id is made up when the body has none, and the replies go to the simulator (the route refuses while a
+   * LoopMessage key is set). Everything else is the real path.
+   */
+  const loopBody = async (body: unknown, mode: { sim: boolean }): Promise<{ ok: true }> => {
+    /** The entry check (inbound.ts admitInbound); for the simulator's route, as if the number were on the iMessage allow-list. */
+    const loopDoor = (phone: string, text: string): InboundDoor => (mode.sim
+      ? (store.findByPhone(phone) ? admitInbound({ env: { ...env, ALLOWED_IMESSAGE_NUMBERS: phone }, store, now: clock.now(), app: 'imessage', phone, text }) : 'ignore')
+      : admitInbound({ env, store, now: clock.now(), app: 'imessage', phone, text }));
+    const ev = parseLoopWebhook(body, { media: mediaOn });
     if (ev.webhookId && !replay.firstTime('loopmessage', `hook:${ev.webhookId}`)) return { ok: true };
     if (ev.type === 'failed') {
       recordFailureByProviderId(store, ev.messageId, `iMessage didn't deliver this${ev.errorCode ? ` (code ${ev.errorCode})` : ''}.`);
@@ -1014,13 +1094,27 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       return { ok: true };
     }
     if (ev.type === 'ignore') return { ok: true };
+    if (shapeLog) logLoopShape(body);
+    if (ev.type === 'reaction') {
+      // Transport part D5: a tapback on a Stash message is recorded against it, silently: no turn, no reply, never read as an answer.
+      const who = store.findByPhone(ev.phone);
+      const door = who ? loopDoor(ev.phone, '') : 'ignore';
+      if (!who || door !== 'brain' || who.profile.stopped) return { ok: true };
+      const at = clock.now().toISOString();
+      const onto = recordReaction(store, who.profile.userId, { providerId: ev.messageId, text: ev.text, reaction: ev.reaction, at });
+      countOp('tapbacksIn');
+      log(`imessage tapback from ${maskUserId(who.profile.userId)}: ${onto ? 'recorded' : 'no stored message matched'}${onto ? '' : ` (message id ${ev.messageId ? 'given' : 'missing'})`}`);
+      return { ok: true };
+    }
     // Hardening D2 (SRV-2): LoopMessage puts a message_id on every inbound text; one without it is not LoopMessage's and could dodge the
     // replay guard, so it is answered 200 and nothing else (a 4xx would only make a real sender retry). LoopMessage's webhook carries no
     // send time, so there is no age check to make here.
+    if (!ev.messageId && mode.sim) ev.messageId = `sim_${clock.now().getTime().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
     if (!ev.messageId) { log('imessage inbound refused: no message id'); return { ok: true }; }
+    if (ev.oddThreadKeys) log(`loopmessage shape: thread without a readable message id (keys: ${ev.oddThreadKeys.join(', ')})`);
     ev.text = capInboundText(ev.text); // guardrails: cut at the door (promptGuard.ts MAX_INBOUND_CHARS), before anything reads it
     // Not on the allow-list: ignored. With `*`, a number not let in gets at most the one line (inbound.ts admitInbound).
-    const door = admitInbound({ env, store, now: clock.now(), app: 'imessage', phone: ev.phone, text: ev.text });
+    const door = loopDoor(ev.phone, ev.text);
     if (door === 'ignore') return { ok: true };
     // MEDIA_ENABLED=1 only (task 9.4): a picture-only message goes only through the 'brain' door. Unset, parseLoopWebhook never
     // returns one (a message with no text is ignored there, as before).
@@ -1029,24 +1123,33 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     if (ev.messageId && !replay.firstTime('loopmessage', `msg:${ev.messageId}`)) return { ok: true }; // same text, new webhook id
     if (!inboundBySender.take(ev.phone).ok) { tooFast(door, 'imessage', ev.phone); return { ok: true }; }
     if (door === 'holding') { runHolding('imessage', ev.phone, ev.text); return { ok: true }; } // task 8.9: never the brain
+    // Transport part A: the same text again from the same person moments after the first was answered: nothing more (while the first is
+    // still being answered, it waits for it: server/dedupe.ts).
+    // (The message it inline-replies to is part of the fingerprint: "yes" to one message and "yes" to another are two texts.)
+    const claim = door === 'brain' ? claimAtDoor(ev.phone, ev.text, media, 'imessage', ev.replyTo?.providerId) : null;
+    if (claim === 'duplicate') return { ok: true };
 
-    const pres = door === 'brain' ? presence({ app: 'imessage', phone: ev.phone, messageId: ev.messageId ?? '', text: ev.text }) : { ready: Promise.resolve(), finish: () => {} };
-    const work = pres.ready
-      .then(() => door === 'brain'
+    const messageId = ev.messageId;
+    const replyTo = ev.replyTo;
+    const text = ev.text;
+    const work = doorWork({
+      claim, viaBrain: door === 'brain', app: 'imessage', phone: ev.phone, messageId, text, failed: 'imessage inbound failed',
+      run: (claimed) => (door === 'brain'
         ? handlers.inbound({
-          phone: ev.phone, text: ev.text, channel: 'imessage',
+          phone: ev.phone, text, channel: 'imessage', providerId: messageId,
+          ...(replyTo ? { replyToRef: { providerId: replyTo.providerId, exact: replyTo.exact, ...(replyTo.threadId ? { threadId: replyTo.threadId } : {}) } } : {}),
+          ...(claimed ? { claimed } : {}),
           // NOT VERIFIED: LoopMessage's attachment URLs are assumed fetchable without the API key (it is never sent with them).
           ...(media.length > 0 ? { photos: { media, loadImages: () => fetchMedia(media, { provider: 'loopmessage', fetchImpl: mediaFetch }) } } : {}),
         })
-        : sendDoorLine(door, 'imessage', ev.phone, ev.text))
-      .catch((err) => { log(`imessage inbound failed (${errorName(err)})`); });
-    void work.finally(pres.finish);
+        : sendDoorLine(door, 'imessage', ev.phone, text)),
+    });
     let timer: NodeJS.Timeout | undefined;
     const cap = new Promise<void>((resolve) => { timer = setTimeout(resolve, o.webhookWaitMs ?? 10_000); });
     await Promise.race([work, cap]);
     clearTimeout(timer);
     return { ok: true };
-  });
+  };
 
   o.register?.(app);
   return app;
