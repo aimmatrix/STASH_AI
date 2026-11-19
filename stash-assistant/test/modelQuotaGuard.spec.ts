@@ -358,7 +358,7 @@ describe('B5: the whole service per day, and a provider that answers 401 / 402 /
 
   it('one start-up line lists the limits in force, numbers only', () => {
     const { store } = memoryStore();
-    expect(createModelGuard({ store, env: {} }).startupLine()).toBe('Model limits: 400 calls and 20 photo reads per person per day, 60 calls per person per minute, 20000 provider requests per day in all (UTC days), the last fifth of them for people under 40 calls that day; a provider answering 401/402 is skipped for an hour; after 5 answers of 403/429 in a row from 2 or more senders, for a minute.');
+    expect(createModelGuard({ store, env: {} }).startupLine()).toBe('Model limits: estimated model spend $0.10 per person per day and $5.00 per day in all (0 = no model), 400 calls and 20 photo reads per person per day, 60 calls per person per minute, 20000 provider requests per day in all (UTC days), the last fifth of each day\'s requests and spend for people under 40 calls that day; a provider answering 401/402 is skipped for an hour; after 5 answers of 403/429 in a row from 2 or more senders, for a minute.');
   });
 });
 

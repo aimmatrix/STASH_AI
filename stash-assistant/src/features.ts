@@ -332,3 +332,50 @@ export function modelLimits(env: Env): ModelLimits {
   }
   return out;
 }
+
+// ---------------------------------------------------------------------------
+// Spend caps (19 Nov 2026): the model's estimated cost, in US dollars, per person and for the whole service per UTC day
+// (src/brain/modelQuota.ts). Estimated from each answer's real token counts (brain/modelPrices.ts).
+// ---------------------------------------------------------------------------
+
+/**
+ * Defaults, in US dollars a UTC day (figures as in MODEL_LIMIT_DEFAULTS above):
+ *  - MODEL_SPEND_PER_PERSON_DAY_USD 0.10. A heavy ordinary day: 10 texts reaching the model at about $0.003 each (classify $0.0004 +
+ *    reply up to $0.0025) = $0.03, two finds at up to $0.0125 = $0.025, three photos at up to $0.0015 = $0.0045: about $0.06, so
+ *    $0.10 leaves two thirds again of room (a day of four finds is about $0.085 and still fits). The ceiling is checked before each
+ *    call and the answer that crosses it is still delivered, so the most one person can cost is $0.10 plus the calls already in
+ *    flight when it is crossed: at most two finds' page reads (about $0.025) and a reply, about $0.13 in all, under $0.15.
+ *  - MODEL_DAILY_SPEND_USD 5. The owner's emergency brake, not a growth limit: about 80 people having a heavy day ($5 / $0.06), or
+ *    about 40 people each hammering it to their own ceiling, with the scheduler and bank sync on top (a few cents a day). The one
+ *    operator line at 80% goes at $4: time to raise it, or to look at who is using the day up, before the model stops for everyone.
+ *    The last fifth ($1) is kept for people who have made under RESERVE_LIGHT_CALLS calls that day (brain/modelQuota.ts).
+ * '0' turns the model off for that scope (a kill switch): for every person with MODEL_SPEND_PER_PERSON_DAY_USD=0, for the whole
+ * service with MODEL_DAILY_SPEND_USD=0. The rules and the templates still answer.
+ */
+export const MODEL_SPEND_DEFAULTS = {
+  MODEL_SPEND_PER_PERSON_DAY_USD: 0.1,
+  MODEL_DAILY_SPEND_USD: 5,
+} as const;
+
+export type ModelSpendName = keyof typeof MODEL_SPEND_DEFAULTS;
+/** The spend ceilings in billionths of a US dollar (nano-dollars, the unit brain/modelPrices.ts estimates in). */
+export type ModelSpendLimits = Record<ModelSpendName, number>;
+
+/** The largest value a spend ceiling takes from the environment, in US dollars; above it the default applies. */
+export const MODEL_SPEND_MAX_USD = 100_000;
+
+/**
+ * The spend ceilings, in nano-dollars. Each env value that is a plain decimal number of dollars ('0.05', '2', '12.5'; at most six
+ * decimal places) from 0 to MODEL_SPEND_MAX_USD overrides its default; '0' allows no model at all for that scope. FAIL-SAFE: anything
+ * else (unset, '', '-1', '1e3', '$5', '.5', '5,00', 'lots', too large) keeps the default; it is never read as "no limit".
+ */
+export function modelSpendLimits(env: Env): ModelSpendLimits {
+  const out = {} as ModelSpendLimits;
+  for (const name of Object.keys(MODEL_SPEND_DEFAULTS) as ModelSpendName[]) {
+    const raw = env[name]?.trim();
+    const n = raw && /^\d{1,6}(\.\d{1,6})?$/.test(raw) ? Number(raw) : NaN;
+    const usd = Number.isFinite(n) && n >= 0 && n <= MODEL_SPEND_MAX_USD ? n : MODEL_SPEND_DEFAULTS[name];
+    out[name] = Math.round(usd * 1e9);
+  }
+  return out;
+}

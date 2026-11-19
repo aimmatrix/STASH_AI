@@ -44,3 +44,21 @@ export function estimateNanoUsd(u: Pick<LlmUsage, 'model' | 'input' | 'cached' |
   const usd = (u.input - cached) * p.input + cached * (p.cachedInput ?? p.input) + (u.output + u.thought) * p.output;
   return Math.round(usd * 1000);
 }
+
+/**
+ * Spend caps (19 Nov 2026): the dearest price in the table, input and output each at their highest (any model, any day), cached input
+ * at the full input price. A model with no price is counted toward MODEL_SPEND_PER_PERSON_DAY_USD and MODEL_DAILY_SPEND_USD at THIS
+ * price, never at zero: a model id that slips past the table (a "-latest" alias, a preview) must not make the money ceilings blind.
+ * The operator's estimate (estimateNanoUsd) still shows such calls as unpriced rather than guess a figure for them.
+ */
+export const DEAREST_PRICE: Price = (() => {
+  const all = Object.values(GEMINI_PRICES).flat();
+  return { input: Math.max(...all.map((p) => p.input)), output: Math.max(...all.map((p) => p.output)) };
+})();
+
+/** What one answer counts toward the spend ceilings, in nano-dollars: its estimate, or at DEAREST_PRICE when its model has none. */
+export function spendNanoUsd(u: Pick<LlmUsage, 'model' | 'input' | 'cached' | 'output' | 'thought'>, day: IsoDay): number {
+  const priced = estimateNanoUsd(u, day);
+  if (priced !== null) return priced;
+  return Math.round((u.input * DEAREST_PRICE.input + (u.output + u.thought) * DEAREST_PRICE.output) * 1000);
+}
