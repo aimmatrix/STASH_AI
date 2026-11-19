@@ -141,7 +141,7 @@ describe('S3.1 old message text', () => {
       return texts(await handleInbound(d2, { userId, text: '', channel: 'simulator', images }));
     };
     const plain = await run(false);
-    expect(plain).toEqual(['I already have your Tesco receipt.']);
+    expect(plain).toEqual(['I already have your Tesco receipt (£15.20).']);
     expect(await run(true)).toEqual(plain);
   });
 

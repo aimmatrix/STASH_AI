@@ -88,13 +88,17 @@ function nextBill(snap: Snapshot): { label: string; amount: Pence; when: string 
   return b ? { label: b.label, amount: b.amount, when: dueWhen(b.due, snap.today) } : null;
 }
 
+/** The kinds of everyday spending this month so far, most first (never "other"). Empty in the first days of a month. */
+function kindsByMost(state: UserState, snap: Snapshot): { name: string; amount: Pence }[] {
+  const monthStart = `${snap.today.slice(0, 8)}01` as typeof snap.today;
+  if (diffDays(monthStart, snap.today) < 3) return []; // (the first days of a month say too little)
+  const s = spendingBetween(state, snap, monthStart, snap.today);
+  return [...s.everydayByCat.entries()].filter(([c, v]) => v > 0 && !!KIND[c]).sort((a, b) => b[1] - a[1]).map(([c, v]) => ({ name: KIND[c]!, amount: v }));
+}
+
 /** The kind with the most everyday spending this month so far (never "other"), or null. */
 function topKind(state: UserState, snap: Snapshot): { name: string; amount: Pence } | null {
-  const monthStart = `${snap.today.slice(0, 8)}01` as typeof snap.today;
-  if (diffDays(monthStart, snap.today) < 3) return null; // (the first days of a month say too little)
-  const s = spendingBetween(state, snap, monthStart, snap.today);
-  const top = [...s.everydayByCat.entries()].filter(([c, v]) => v > 0 && !!KIND[c]).sort((a, b) => b[1] - a[1])[0];
-  return top ? { name: KIND[top[0]]!, amount: top[1] } : null;
+  return kindsByMost(state, snap)[0] ?? null;
 }
 
 /** The worry reply: a kind line, one fact from their figures, one offer. Three sentences. */
@@ -131,8 +135,14 @@ export function ackReply(lastText: string | undefined): string {
   return lastWasWorry(lastText) ? worryCopy.ACK_AFTER_WORRY : worryCopy.ACK;
 }
 
-/** Asked for the practical things again straight after them: never the same reply twice; the bills line instead. */
-export function nextAgain(snap: Snapshot): string {
+/**
+ * Asked for the practical things again straight after them: never the same reply twice, and still something to act on (live retest,
+ * 19 Nov 2026: "just tell me what to do with my money" got only "That's the main thing for now" and a bill that was covered). The next
+ * biggest kind of everyday spending and where to see the rest; with no second kind, the bills line.
+ */
+export function nextAgain(state: UserState, snap: Snapshot): string {
+  const second = kindsByMost(state, snap)[1];
+  if (second) return `${worryCopy.NEXT_AGAIN_LEAD} ${worryCopy.stepNextKind(second.name, money(second.amount))} ${worryCopy.SEE_REST}`;
   const bill = nextBill(snap);
   return `${worryCopy.NEXT_AGAIN_LEAD} ${bill ? worryCopy.billCovered(bill.label, billAmount(bill.amount), bill.when) : worryCopy.BILLS_ASIDE}`;
 }
