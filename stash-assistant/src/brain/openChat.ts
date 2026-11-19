@@ -389,7 +389,7 @@ export function moneyFacts(state: UserState, snap: Snapshot, o: { ask?: string }
     const total = sp.total;
     const everyday = sp.everyday;
     const top = sp.txns.filter((t) => !billIds.has(t.id)).sort((x, y) => x.amount - y.amount).slice(0, 3).map((t) => ({
-      what: merchantName(t), amount: fig(t.amount, 'spent'), on: day(t.date),
+      what: shopForModel(t), amount: fig(t.amount, 'spent'), on: day(t.date),
     }));
     spending[name] = {
       from: day(from), to: day(to),
@@ -408,7 +408,7 @@ export function moneyFacts(state: UserState, snap: Snapshot, o: { ask?: string }
     return {
       day: day(d), ...(when ? { is: when } : {}),
       total: fig(items.reduce((sum, t) => sum - t.amount, 0), 'spent'),
-      items: items.slice(0, 8).map((t) => ({ what: merchantName(t), amount: fig(t.amount, 'spent') })),
+      items: items.slice(0, 8).map((t) => ({ what: shopForModel(t), amount: fig(t.amount, 'spent') })),
     };
   });
 
@@ -570,13 +570,15 @@ export function moneyFacts(state: UserState, snap: Snapshot, o: { ask?: string }
   })() : null;
   const monthEnd = (start: IsoDay): IsoDay => { const y = Number(start.slice(0, 4)); const m = Number(start.slice(5, 7)); return `${start.slice(0, 8)}${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}` as IsoDay; };
   const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-  const monthStarts = [monthStart(today), prevMonthStart(today), prevMonthStart(prevMonthStart(today)), prevMonthStart(prevMonthStart(prevMonthStart(today)))];
+  // (Gemini replies, 19 Nov 2026: the last full month first, this month so far last. gemini-3.1-flash-lite led "am I spending more than I
+  // earn" with whichever month came first, and this month so far, before pay lands, says yes for nearly everyone.)
+  const monthStarts = [prevMonthStart(today), prevMonthStart(prevMonthStart(today)), prevMonthStart(prevMonthStart(prevMonthStart(today))), monthStart(today)];
   const moneyInAndSpendingByMonth = !wants('moneyInAndSpendingByMonth') ? null : monthStarts.map((start, i) => {
-    const to = i === 0 ? today : monthEnd(start);
+    const to = i === monthStarts.length - 1 ? today : monthEnd(start);
     const sp = spendingBetween(state, snap, start, to);
     const moneyIn = moneyInBetween(state, snap, start, to);
     return {
-      month: `${MONTH_NAMES[Number(start.slice(5, 7)) - 1]}${i === 0 ? ' so far' : ''}`,
+      month: `${MONTH_NAMES[Number(start.slice(5, 7)) - 1]}${i === monthStarts.length - 1 ? ' so far' : ''}`,
       moneyIn: fig(moneyIn, 'earned'), spent: fig(sp.total, 'spent'), billsSpent: fig(sp.total - sp.everyday, 'spent'), everydaySpent: fig(sp.everyday, 'spent'),
       spentIs: sp.total > moneyIn ? 'more than came in' : sp.total < moneyIn ? 'less than came in' : 'the same as came in',
     };
@@ -584,7 +586,7 @@ export function moneyFacts(state: UserState, snap: Snapshot, o: { ask?: string }
   const biggestPayments: Record<string, unknown> = {};
   if (wants('biggestPayments')) for (const [name, from, to] of periods.slice(0, 4)) {
     biggestPayments[name] = spendingBetween(state, snap, from, to).txns.sort((x, y) => x.amount - y.amount).slice(0, 3)
-      .map((t) => ({ what: merchantName(t), amount: fig(t.amount, 'spent'), on: day(t.date) }));
+      .map((t) => ({ what: shopForModel(t), amount: fig(t.amount, 'spent'), on: day(t.date) }));
   }
 
   return {
@@ -677,6 +679,15 @@ export function comparisonReply(raw: string, f: MoneyFacts): string | null {
  * "List everything I spent this week / today / yesterday": every item, by day, with the payee as the bank shows it (the person's own
  * data, so a person's name is shown here; it is only hidden from the model). Answered by code. Null when the text is not that ask.
  */
+/**
+ * Gemini replies (19 Nov 2026): a shop's name as moneyFacts gives it to a model, with a web ending dropped ("ASOS.COM" -> "ASOS"). The
+ * guard refuses any reply with a web address in it (an unsafe reply), so an answer naming "ASOS.COM" was thrown away and the router's
+ * fallback answered something else ("and the biggest thing that wasnt a bill?" got the bills due this week).
+ */
+function shopForModel(t: Txn): string {
+  return merchantName(t).replace(/\b([A-Za-z0-9-]+)\.(?:co\.uk|com|net|org|io|uk|co)\b/gi, '$1');
+}
+
 /** A payment's name in a list. A payment to a person shows as "Bank transfer" (privacy: the thread a model may read never holds a
  *  person's name; Terra round 7 saw "someone" from the model, which reads worse). */
 function payLabel(x: Txn): string {

@@ -319,7 +319,7 @@ describe('the facts a question needs, worked out by the engine', () => {
     expect(f.nextPay.from).toBe(pay.label);
     for (const b of f.nextPay.billsDueBeforeIt) expect(typeof b.due).toBe('string');
     expect(f.moneyInAndSpendingByMonth).toHaveLength(4);
-    expect(f.moneyInAndSpendingByMonth[0].month).toMatch(/so far$/);
+    expect(f.moneyInAndSpendingByMonth.at(-1).month).toMatch(/so far$/); // (Gemini replies: the last full month first, this month last)
     expect(f.todayAndWeek).toMatchObject({ weekAmount: formatMoney(snap.plan.available) });
     expect(f.spending.sameDaysLastMonth.from).toMatch(/Oct$/);
     expect(Object.keys(f.biggestPayments)).toEqual(['thisWeek', 'lastWeek', 'thisMonth', 'lastMonth']);
