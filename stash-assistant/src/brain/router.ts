@@ -105,7 +105,7 @@ import { dataViewOn } from '../lock/export';
 import { noteScamLine, scamLineFor } from './scamGuard';
 import { privateModeOn, revealLine, type ReplyLock } from '../lock/privateMode';
 import { helpWithNotMe } from '../lock/notMe';
-import { privateQuestion } from '../copy/security';
+import { privateForgetAsk, privateQuestion } from '../copy/security';
 import { asParagraphs, billsMonthReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { accountsAsk, accountsReply } from './balanceTurn';
@@ -264,6 +264,8 @@ interface Ctx {
    * turn that produced it (sayLocked). say() uses it once: in private mode the message is sealed behind a verify link; otherwise ignored.
    */
   locked?: ReplyLock;
+  /** With `locked: 'question'`: the masked line to send instead of the payment-question line (the forget-everything ask). */
+  lockedLine?: (url: string) => string;
   /** Security S6.3 (SCAM_GUARD_ENABLED=1): the warning line, added by say() to the first message of this turn it fits on (never its own message). */
   scam?: string;
   /**
@@ -789,6 +791,12 @@ function sayMemory(c: Ctx, raw: string, text: string): Promise<void> {
   const notes = (c.state.memories ?? []).some((m) => m.kind === 'note' && m.status === 'active');
   if (notes && privateModeOn(c.state)) {
     if (asksWhatIRemember(raw)) return sayLocked(c, 'unclassified', 'reply', text);
+    // (Reply edges, 19 Nov: the ask goes out masked in its own words, ending "Reply yes to forget all of it.", so the exact yes can answer
+    // it. It used to go as the payment-question line, which the forget step never saw as the ask: "forget everything" could not finish.)
+    if (isForgetEverything(raw) && text.trim().endsWith(FORGET_ALL_ASK_END)) {
+      c.lockedLine = (url) => privateForgetAsk(url, FORGET_ALL_ASK_END);
+      return sayLocked(c, 'question', 'reply', text);
+    }
     if (isForgetEverything(raw)) return sayLocked(c, 'question', 'reply', text);
   }
   return say(c, 'reply', text);
@@ -863,10 +871,12 @@ async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOption
   // Security S4.4 (PASSKEY_ENABLED=1, private mode on): a locked topic is one line with a verify link; what would have been said is
   // sealed in the link and shown on the page after the check. Anyone else: c.locked is dropped and nothing changes.
   const lock = c.locked;
+  const lockedLine = c.lockedLine;
   c.locked = undefined;
+  c.lockedLine = undefined;
   if (lock && privateModeOn(c.state)) {
     // A question about one of their payments stays a question: read on the page, answered here as usual.
-    text = lock === 'question' ? revealLine(c.deps, c.state, text, privateQuestion) : revealLine(c.deps, c.state, text);
+    text = lock === 'question' ? revealLine(c.deps, c.state, text, lockedLine ?? privateQuestion) : revealLine(c.deps, c.state, text);
     kind = lock === 'question' ? 'question' : 'reply';
   }
   // (Review fix 1, finding 11: the "nothing more to add" rule is for a MODEL's answer only, openAnswer. A fixed or code answer always goes,
@@ -1435,6 +1445,13 @@ async function route(c: Ctx, raw: string): Promise<void> {
     const q = openQuestion(state, c.now);
     // (Merge M4: "yes it's £12.99 now" to the question naming £12.99 is its yes too.)
     if (q && q.status === 'asked' && YES_NO_KINDS.has(q.kind) && !(knowledgeOn() && forgetAllWaiting(state)) && (plainYesWithFiller(raw) || yesWithOwnFigure(raw, q))) raw = 'yes';
+  }
+  // (Reply edges, 19 Nov: an option number said with the same answer in words, "1 yes", "yes 1", "2 no", at a question whose options are
+  // "1 Yes…" / "2 No… / Not yet": the number. Both must agree: "1 no" is asked again. Same guards as the yes rewrite above.)
+  if (!c.parked && !c.images && raw && !state.flow && !(knowledgeOn() && forgetAllWaiting(state))) {
+    const q = openQuestion(state, c.now);
+    const pick = q && q.status === 'asked' ? agreeingOption(raw, q) : null;
+    if (pick) raw = pick;
   }
   // (Merge M4, MR2a finding 9: a plain no with filler, "no sorry", "nah im alright", "no definitely not", is the no it is, first time. A
   // way out, "nah leave it", keeps its own reading above and at set-up questions.)
@@ -2826,13 +2843,28 @@ function aboutOpenItem(c: Ctx, rest: string, amount: Pence): boolean {
   if (!moneyMentions(asked).some((m) => amount >= m.pence * 0.6 && amount <= m.pence * 1.4)) return false;
   const kindOf = (w: string): Category => (EATING_OUT.has(w) ? 'Food' : guessCategory(w));
   const kinds = new Set<Category>(own.map(kindOf).filter((k) => k !== 'Other'));
-  if (kinds.size === 0 || ![...theirs].some((w) => kinds.has(kindOf(w)))) return false;
+  // (Reply edges: the label as a whole too: the categoriser knows "phone case", not "phone" or "case".)
+  if (own.length > 1) { const whole = guessCategory(own.join(' ')); if (whole !== 'Other') kinds.add(whole); }
+  // (Reply edges, 19 Nov: "yes and £40 on tapas" at a £48 dinner split. At an item about a meal, a label no list or categoriser knows,
+  // near the item's amount, may well be the meal said again: unsure, so never a spend of its own. Fails safe: the person is told nothing
+  // was logged. At any other item ("yes and £13 on a phone case" at "Sam owes you £20") it is its own spend, as before.)
+  // (Closer than the known-kind band: within about 20% of the meal's amount. "£40 on tapas" at £48 is; "£8 on a magazine" at "Undo the £12
+  // on lunch?" and "£13 on a phone case" at "Has Jay paid the £20 for dinner?" are not, and stay spends of their own.)
+  if (kinds.size === 0) {
+    return own.length > 0 && [...theirs].some((w) => EATING_OUT.has(w) || OCCASION.has(w))
+      && moneyMentions(asked).some((m) => amount >= m.pence * 0.8 && amount <= m.pence * 1.2);
+  }
+  if (![...theirs].some((w) => kinds.has(kindOf(w)))) return false;
   const mine = own.filter((w) => OCCASION.has(w));
   const asks = [...theirs].filter((w) => OCCASION.has(w));
   return !(mine.length > 0 && asks.length > 0 && mine.every((w) => !asks.includes(w)));
 }
 /** Words for a meal out the categoriser may not know: the same kind of thing as a dinner, a lunch, a meal. */
-const EATING_OUT = new Set(['curry', 'restaurant', 'takeaway', 'sushi', 'burger', 'burgers', 'kebab', 'noodles', 'pizza', 'thai', 'indian', 'chinese', 'italian', 'nandos', 'meal', 'dinner', 'lunch', 'brunch', 'breakfast', 'supper', 'food', 'pub']);
+const EATING_OUT = new Set(['curry', 'restaurant', 'takeaway', 'sushi', 'burger', 'burgers', 'kebab', 'noodles', 'pizza', 'thai', 'indian', 'chinese', 'italian', 'nandos', 'meal', 'dinner', 'lunch', 'brunch', 'breakfast', 'supper', 'food', 'pub',
+  // (Reply edges, 19 Nov: more words for a meal out. A list is never whole: a word the categoriser does not know at all is handled in aboutOpenItem.)
+  'tapas', 'ramen', 'pho', 'steak', 'steakhouse', 'wings', 'tacos', 'burrito', 'burritos', 'mezze', 'dimsum', 'bbq', 'grill', 'bistro', 'brasserie', 'diner', 'buffet',
+  'carvery', 'roast', 'chippy', 'kfc', 'mcdonalds', 'wagamama', 'greek', 'turkish', 'mexican', 'japanese', 'korean', 'vietnamese', 'lebanese', 'spanish', 'french',
+  'pasta', 'paella', 'dumplings', 'bao', 'poke', 'shawarma', 'falafel', 'gyros', 'fajitas', 'nachos', 'starters', 'mains', 'dessert', 'desserts', 'meze']);
 const OCCASION = new Set(['breakfast', 'brunch', 'lunch', 'dinner', 'tea', 'supper', 'coffee', 'coffees', 'snack', 'snacks', 'drinks', 'pint', 'pints', 'takeaway', 'dessert']);
 const GENERAL_THING = new Set(['meal', 'meals', 'food', 'bill', 'bills', 'total', 'lot', 'whole', 'thing', 'things', 'stuff', 'order', 'tab', 'check', 'cheque', 'payment', 'purchase',
   'item', 'items', 'cost', 'price', 'amount', 'share', 'half', 'part', 'rest', 'same', 'one', 'that', 'this', 'drinks', 'round', 'shop', 'shopping', 'trip', 'night', 'evening']);
@@ -4157,17 +4189,20 @@ async function answerOrStray(c: Ctx, intent: Intent, raw?: string): Promise<void
     return say(c, 'reply', afford.noted());
   }
   // "1", "yes" and "no" need the question to be open and recent; a sentence in the person's own words is taken for up to a day.
-  const q = intent.type === 'answer' && !intent.optionKey ? latestAsked(c.state, c.now, FREE_TEXT_ANSWER_MS) : openQuestion(c.state, c.now);
+  // (Reply edges, 19 Nov, MR8a A2: a plain yes or no with filler, "yes 100%", "no sorry", "yeah no worries", is a "yes" / "no", not a
+  // sentence of their own: it needs the question open and recent too. Past the window it gets the bare reply's line, never an answer.)
+  const yn = intent.type === 'answer' && !intent.optionKey && raw !== undefined ? plainLead(raw) : null;
+  const q = intent.type === 'answer' && !intent.optionKey && !yn ? latestAsked(c.state, c.now, FREE_TEXT_ANSWER_MS) : openQuestion(c.state, c.now);
   if (!q) {
     // Polish run (live eval, "and last week?" after "what did i spend on food"): words that are no bare reply, read as an answer with
     // nothing open, are never told a question timed out; they are read as a message of their own.
-    if (intent.type === 'answer' && raw !== undefined && !bareReply(raw)) {
+    if (intent.type === 'answer' && raw !== undefined && !bareReply(raw) && !yn) {
       const snap = refresh(c.state, c.now);
       if (await openTurn(c, raw, snap)) return;
       return notUnderstood(c, raw, snap);
     }
     { const line = closedLine(); if (line) return say(c, 'reply', line); }
-    if (intent.type === 'decline') return say(c, 'reply', afford.noted());
+    if (intent.type === 'decline' || yn === 'decline') return say(c, 'reply', afford.noted());
     // Polish run (rig B row 37): Stash asked something in the last OPEN_QUESTION_MS that has closed since (another message took its
     // place): one line says so. Hardening C7 (UX-1): a question asked longer ago has timed out: nothing was saved, and it says so.
     if (closedAskRecently(c.state, c.now)) return say(c, 'reply', interruptCopy.QUESTION_CLOSED);
@@ -4186,6 +4221,26 @@ async function answerOrStray(c: Ctx, intent: Intent, raw?: string): Promise<void
     return sayLocked(c, 'question', 'question', `${askCopy.TAKEN_BACK_QUESTION}\n\n${copy.question(q, 0, 0)}`);
   }
   return answerPending(c, q, { freeText: intent.type === 'confirm' ? 'yes' : 'no' }, { attempts: 0, amountAsked: false });
+}
+/** "1 yes" / "yes 1" / "2 no" where option 1 reads "Yes…" and option 2 "No…" / "Not yet": that option's key. Anything else: null. */
+function agreeingOption(raw: string, q: Question): string | null {
+  const [o1, o2] = q.options ?? [];
+  if (!o1 || !o2 || o1.key !== '1' || o2.key !== '2' || !/^yes\b/i.test(o1.label) || !/^(?:no|not)\b/i.test(o2.label)) return null;
+  // (Letters, digits, spaces and plain marks only: a keycap "1️⃣" or any other emoji is never the option, as at "Has Jay paid?" before.)
+  if (doubtMarks(raw) || !/^[\p{L}\d\s.,!)']+$/u.test(raw.trim())) return null;
+  const t = normaliseText(raw).replace(/[.,!)]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const m = /^(?:([12]) (.+)|(.+?) ([12]))$/.exec(t);
+  if (!m) return null;
+  const key = m[1] ?? m[4];
+  const words = m[2] ?? m[3];
+  const r = readReply(words);
+  if (r.lead === null || r.kind !== 'plain') return null;
+  return (key === '1' && r.lead === 'confirm') || (key === '2' && r.lead === 'decline') ? key : null;
+}
+/** The direction of a plain yes or no with filler round it ("yes 100%", "no sorry"), by the one reader; null for anything else. */
+function plainLead(raw: string): 'confirm' | 'decline' | null {
+  const r = readReply(raw);
+  return r.lead !== null && r.kind === 'plain' ? r.lead : null;
 }
 /**
  * Merge M7 (T3): the one reader (replyRead.ts) calls the raw text a plain yes (or no) in the same direction. A no followed by a clear cancel

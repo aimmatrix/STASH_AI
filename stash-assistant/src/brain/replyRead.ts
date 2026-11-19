@@ -58,7 +58,7 @@ const HEAD = new RegExp(`^(${YES_LEAD}|${NO_LEAD})(?![\\p{L}\\p{N}'])`, 'u');
 // (Review MR5a A1: "that's ok", "that's fine" alone often mean "no thanks, leave it": never a yes on their own; filler after a real yes.
 // A2: a verb yes, "save it", "start it", "use it", "send it", names an action: alone it is a yes only where the caller says the question is
 // about that action (readReply's `verbs`); at "Undo the £12?" or "Cancel your goal?" it would mean the opposite.)
-const ALONE_YES = /^(?:yee|okey|confirm|confirmed|let'?s do it|lets do it|let'?s go|lets go|i do|it is|totally|absolutely|definitely|defo|deffo|of course|ofc|course|certainly|alright|all right|alright then|fine|perfect|correct|right|that'?s right|thats right|that'?s correct|sounds good|sounds great|go for it|do it|please do|k|kk|y|cool|brilliant|nice one|spot on|bang on|grand|sweet|exactly|indeed|agreed|go on then)$/;
+const ALONE_YES = /^(?:yee|okey|confirm|confirmed|let'?s do it|lets do it|let'?s go|lets go|i do|it is|totally|absolutely|definitely|defo|deffo|of course|ofc|course|certainly|alright|all right|alright then|fine|perfect|correct|right|that'?s right|thats right|that'?s correct|sounds good|sounds great|go for it|do it|please do|k|kk|y|cool|brilliant|nice one|spot on|bang on|grand|sweet|exactly|indeed|agreed|go on then|alright go on|alright go ahead|all right go on|that'?s (?:great|perfect|brilliant|lovely|spot on)|thats (?:great|perfect|brilliant|lovely|spot on))$/;
 // (Review MR5a A4: "i'm good" and "not quite" are no answer to a question of fact, "Was it a refund?": never a no on their own.)
 const ALONE_NO = /^(?:n|don'?t|dont|do not|no no|nah nah|negative)$/;
 /** The action verbs a yes may carry: "save it", "start it", "use that". A yes only where the caller passes them (readReply `verbs`). */
@@ -94,7 +94,7 @@ export const HARMLESS = new RegExp(String.raw`(?:\b(?:` + [
 /** Words and phrases that leave a yes a plain yes (each read off the front, repeatedly). */
 const YES_FILLER = new RegExp(String.raw`^(?:` + [
   String.raw`(?:thanks|thank you|cheers) for (?:the|that|your) (?:reminder|nudge|heads up|message|help|check)`, String.raw`(?:thanks|thank you|cheers) for (?:that|this|asking|checking)`,
-  String.raw`(?:please )?do that`, String.raw`that'?s fine by me`, String.raw`thats fine by me`, String.raw`sounds about right`,
+  String.raw`(?:please )?do that`, String.raw`that'?s fine (?:by|with) me`, String.raw`thats fine (?:by|with) me`, String.raw`that is fine (?:by|with) me`, String.raw`fine with me`, String.raw`sounds about right`,
   // politeness and apology
   String.raw`actually`, String.raw`sorry(?: about that| for the (?:late reply|delay|wait|slow reply)| for being slow)?`, String.raw`so sorry`, String.raw`soz`, String.raw`apologies`,
   String.raw`for the late reply`, String.raw`for the delay`, String.raw`for the wait`, String.raw`for being slow`,
@@ -128,6 +128,12 @@ const TRAILS = /^(?:but|um+|erm+|hmm+|er+|and|so)$/;
 
 /** After a no: words that leave it a plain no ("no thanks", "nah im alright", "no definitely not", "no sorry for the late reply"). */
 const NO_FILLER = new RegExp(String.raw`^(?:` + [
+  // (Reply edges, 19 Nov: "never mind" is read before "never", so "no never mind" is a plain no, not "no" + "mind". "no not quite", "no i
+  // don't think so", "no that's not right", "no he hasn't paid yet": the no said again.)
+  // (Each only as the whole rest: "no not quite, £40" or "no he hasn't paid £10" may be a correction, so no plain no.)
+  String.raw`never ?mind`, String.raw`not quite(?=[\s,]*$)`, String.raw`(?:i )?(?:don'?t|dont|do not) think so(?=[\s,]*$)`,
+  String.raw`(?:that'?s|thats|that is|it'?s|its|it is) not (?:right|correct|true|it)(?=[\s,]*$)`,
+  String.raw`(?:it|that|he|she|they|[a-z]+) (?:hasn'?t|hasnt|has not|haven'?t|havent|have not|didn'?t|didnt|did not)(?: paid(?: (?:me|it|that))?)?(?: yet)?(?=[\s,]*$)`,
   String.raw`no need`, String.raw`no way`, String.raw`no`, String.raw`nah`, String.raw`nope`, String.raw`naw`, String.raw`not really`, String.raw`not now`, String.raw`not today`, String.raw`not this time`, String.raw`not yet`, String.raw`not for now`,
   String.raw`not at the moment`, String.raw`not at the min(?:ute)?`, String.raw`not atm`, String.raw`not right now`, String.raw`not for me`, String.raw`not interested`, String.raw`not needed`, String.raw`no need`,
   String.raw`(?:definitely|absolutely|certainly|of course|course|really|honestly) not`, String.raw`not at all`, String.raw`no way`, String.raw`never`, String.raw`(?:i'?d|id) rather not`, String.raw`rather not`,
@@ -308,7 +314,7 @@ export function readReply(raw: string, verbs?: RegExp): ReplyRead {
   if (hidden) return { lead, kind: 'doubt', after: '' };
   // (A doubtful emoji or emoticon, "?" or trailing dots make the yes no clear yes, whatever else is said.)
   // (Review MR6a C3: "ok that's fine", "ok that's ok": behind the weakest yes lead this is A1's "no thanks, leave it" again. No clear yes.)
-  if (/^(?:ok|okay|k|kk|sure|fine by me)$/.test(head[1]) && /^(?:that'?s|thats|that is|it'?s|its) (?:fine|ok|okay|alright|all right)\b/.test(t)) return { lead, kind: 'doubt', after: '' };
+  if (/^(?:ok|okay|k|kk|sure|fine by me)$/.test(head[1]) && /^(?:that'?s|thats|that is|it'?s|its) (?:fine|ok|okay|alright|all right)\b(?! (?:by|with) me\b)/.test(t)) return { lead, kind: 'doubt', after: '' };
   const read = consumeYes(t, verbs);
   const rest = read.rest;
   if (!rest) return badEmoji || asked || dots || read.but ? { lead, kind: 'doubt', after: '' } : { lead, kind: 'plain' };

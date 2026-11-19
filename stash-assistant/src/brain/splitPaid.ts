@@ -522,6 +522,9 @@ export function readSplitPaidReply(state: UserState, q: Question, raw: string, o
   if (!a || !hit || !owing(hit.split, hit.person)) return null;
   const t = raw.toLowerCase().replace(/[’‘`]/g, "'").replace(/\s+/g, ' ').trim().replace(/[.!?]+$/, '');
   if (!t || /^[12]\s*[.)]?$/.test(t)) return null; // an option number: the usual answer path
+  // (Reply edges, 19 Nov, MR8a A4: an option number with a yes or no word round it, "1 yes", "yes 1", "2 no", "1 yes he has", is the
+  // option, never "Jay paid £1". Not read here: the usual answer path takes it. An amount is written with £ or more digits: "yes £1".)
+  if (/^(?:(?:yes|yeah|yep|yup|ok|okay|no|nope|nah)[\s,]+)?[12]\s*[.)]?(?:[\s,]+(?:yes|yeah|yep|yup|ok|okay|no|nope|nah)\b.*)?$/.test(t) && /\b(?:yes|yeah|yep|yup|ok|okay|no|nope|nah)\b/.test(t)) return null;
   // (Merge M6, MR3a finding 10: a question or a doubt is never a payment. "did he pay?", "has he paid?", "yes he paid 🤔", "paid.." are not
   // read here, judged on the raw text by the one reader (replyRead.ts doubtMarks); the usual answer path, which reads a yes or no only by
   // replyRead.ts readReply, takes them: nothing is recorded.)
@@ -579,6 +582,9 @@ export function readSplitPaidReply(state: UserState, q: Question, raw: string, o
   if (o.howMuchAsked) return { kind: 'let_go' };
   if (part) return { kind: 'how_much' };
   if (pays) return { kind: 'yes' };
+  // (Reply edges, 19 Nov: the yes said back with this person, "yes he has", "yes jay has", "yeah they did", is the yes to this question
+  // only: the generic reader does not take it, as "yes she has" means nothing at "Undo the £12 on lunch?".)
+  if (new RegExp(`^(?:yes|yeah|yep|yup|ya|yea|aye)[\\s,]+(?:he|she|they|${esc})(?:'s|'ve)?\\s+(?:has|have|did)(?:\\s+(?:already|yes))?$`).test(t)) return { kind: 'yes' };
   return null; // a bare "yes": the usual answer path (it must be recent)
 }
 
