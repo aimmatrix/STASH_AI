@@ -407,13 +407,14 @@ describe('7 (H6). a yes\'s own result goes first; only the question that follows
     expect(out[0]).toMatch(/Bike is on/);
     expect(out[1]).toMatch(/£12 on lunch/);
   });
-  it('a plain yes is unchanged: one message saved + question, then the forward message', async () => {
+  it('a plain yes: what was saved, the forward message, then the pay-back question last (rehearsal fix 3)', async () => {
     const w = await person();
     await w.ask('split £48 dinner with jay');
     const out = await w.asks('yes');
-    expect(out).toHaveLength(2);
-    expect(out[0]).toMatch(/Split saved: [\s\S]*\s+How should people pay you back\?/); // (Merge M2: lines on their own lines, polish rig D row 35)
+    expect(out).toHaveLength(3);
+    expect(out[0]).toMatch(/Split saved: [\s\S]*Forward the next message and its link to Jay\.$/); // (Merge M2: lines on their own lines, polish rig D row 35)
     expect(out[1]).toMatch(/^Dinner, £24\. Pay me here/);
+    expect(out[2]).toMatch(/^How should people pay you back\?/);
   });
 });
 

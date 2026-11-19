@@ -229,7 +229,9 @@ describe('141/162: the rails table, per currency', () => {
     expect(knownPayHost(LINKS.paystack)).toBe('paystack.com'); // known only to answer it
     expect(knownPayHost('https://example.com/pay/zq')).toBeNull();
     expect(copy.askHow('NG')).not.toMatch(/pay link|paystack|monzo/i);
-    expect(copy.askHow('GB')).toMatch(/monzo\.me/);
+    // (Rehearsal fix 3: the apps by name, never an example address a phone reads as a link.)
+    expect(copy.askHow('GB')).toMatch(/Monzo, PayPal, Revolut or Wise pay link/);
+    expect(copy.askHow('GB')).not.toMatch(/\.me\b|\/|https?:/i);
   });
 });
 
@@ -281,9 +283,9 @@ describe('141/162: in the chat', () => {
 
     const saved = await w.split();
     clean(saved);
-    expect(saved[0].kind).toBe('question');
-    expect(saved[0].text.endsWith(copy.linkRetired('Paystack', 'GB', 'GBP'))).toBe(true);
-    expect(saved[0].text).not.toContain('paystack.com');
+    expect(saved.at(-1)!.kind).toBe('question');
+    expect(saved.at(-1)!.text).toBe(copy.linkRetired('Paystack', 'GB', 'GBP'));
+    expect(saved.map((m) => m.text).join(' ')).not.toContain('paystack.com');
     expect(w.s().payee).toEqual(old); // kept
     const view = buildSplitView(w.s(), w.s().splits![0]);
     expect(view.payee).toBeNull(); // not shown
@@ -304,7 +306,7 @@ describe('141/162: in the chat', () => {
     st.payee = { kind: 'link', url: 'https://cash.app/$zq', savedAt: now, confirmedAt: now }; // Cash App on a pound account
     w.store.put(st);
     const first = await w.split();
-    expect(first[0].text.endsWith(copy.linkRetired('Cash App', 'GB', 'GBP'))).toBe(true);
+    expect(first.at(-1)!.text).toBe(copy.linkRetired('Cash App', 'GB', 'GBP'));
     await w.say('not now');
     const second = await w.split('split £30 taxi with Max');
     expect(second[0].text).toContain(copy.LATER);
@@ -567,7 +569,7 @@ describe('review finding 5: the bank-details question after a removed link is as
     st.payee = { kind: 'link', url: 'https://paystack.com/pay/ada', savedAt: now, confirmedAt: now };
     w.store.put(st);
     const first = await w.split();
-    expect(first[0].text.endsWith(copy.linkRetired('Paystack', 'GB', 'GBP'))).toBe(true);
+    expect(first.at(-1)!.text).toBe(copy.linkRetired('Paystack', 'GB', 'GBP'));
     for (const [i, t] of ['split £30 taxi with Max', 'split £20 lunch with Ola', 'split £10 coffee with Tom'].entries()) {
       w.clock.set(new Date(w.clock.now().getTime() + (i + 1) * 3 * 24 * 3600_000).toISOString()); // days apart: the first went unanswered
       const next = await w.split(t);

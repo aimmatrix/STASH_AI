@@ -959,13 +959,18 @@ export function splitLink(deps: Deps, split: SplitBill): string {
   return splitLinkFor(deps.baseUrl ?? 'http://localhost:4400', split.token);
 }
 
-/** The "Split saved" line (with the payee hook's line) and the one message to forward. */
-export function splitSavedMessages(state: UserState, split: SplitBill, o: { deps: Deps; now: Date; asking: boolean }): { saved: string; asks: boolean; forward: string } {
+/**
+ * The "Split saved" line, the one message to forward, and the payee hook's question when it asks one (`question`).
+ * Rehearsal fix 3 (19 Nov live run): the question is no longer the end of the "Split saved" message. It goes LAST, whole, in a message of
+ * its own after the message to forward and its link, so what was saved, the message to forward and the question each arrive in one piece
+ * and in that order (a line that asks nothing still ends the "Split saved" message).
+ */
+export function splitSavedMessages(state: UserState, split: SplitBill, o: { deps: Deps; now: Date; asking: boolean }): { saved: string; asks: boolean; forward: string; question?: string } {
   const hook = afterSplitSaved(state, split, { now: o.now, asking: o.asking });
   const asks = !!hook?.asks && !o.asking;
-  const saved = `${copy.savedLine({ people: split.people, currency: split.currency })}${hook && (!hook.asks || asks) ? `\n\n${hook.text}` : ''}`;
+  const saved = `${copy.savedLine({ people: split.people, currency: split.currency })}${hook && !hook.asks ? `\n\n${hook.text}` : ''}`;
   const forward = copy.forwardText({ ...(split.label ? { label: split.label } : {}), people: split.people, currency: split.currency, link: splitLink(o.deps, split) });
-  return { saved, asks, forward };
+  return { saved, asks: false, forward, ...(asks && hook ? { question: hook.text } : {}) };
 }
 
 // ---------------------------------------------------------------------------

@@ -50,6 +50,12 @@ export const DUPLICATE_REPLY_WINDOW_MS = 10 * 60 * 1000;
  * near-simultaneous messages arrive in order, so a two-part reply is spaced by a little more than a typing beat.
  */
 export const SEND_ORDER_GAP_MS = 600;
+/**
+ * Rehearsal fix 3 (19 Nov live run): iMessage shows a link as a bubble of its own with a preview it fetches first, so the next message
+ * could land before it ("Dinner, £24. Pay me here:", then the next message, then the link). On iMessage, the message after one that
+ * holds a link starts at least this long after it. Only when the order gap is on (the live server); nothing waits with no gap.
+ */
+export const LINK_PREVIEW_GAP_MS = 2_000;
 /** LoopMessage's spacing for messages to people who haven't texted recently. */
 export const IMESSAGE_COLD_GAP_MS = 2 * 60 * 1000;
 
@@ -88,6 +94,8 @@ export function createSender(o: {
   retryDelaysMs?: number[];
   /** Least time between the starts of two sends to one person (part E). Default 0; the live server passes SEND_ORDER_GAP_MS. */
   orderGapMs?: number;
+  /** Rehearsal fix 3: least time after an iMessage holding a link before the next send to that person starts (with orderGapMs on). Default LINK_PREVIEW_GAP_MS. */
+  linkGapMs?: number;
 }): Sender {
   const { store, clock, env, fetchImpl, log } = o;
   const retryDelays = o.retryDelaysMs ?? SEND_RETRY_DELAYS_MS;
@@ -117,14 +125,19 @@ export function createSender(o: {
    * the gap is 0). Each caller awaits its turn in the chain, then calls the provider.
    */
   const orderGap = Math.max(0, o.orderGapMs ?? 0);
+  const linkGap = Math.max(orderGap, o.linkGapMs ?? LINK_PREVIEW_GAP_MS);
   const chains = new Map<string, Promise<void>>();
   const startedAt = new Map<string, number>();
-  const inOrder = (userId: string): Promise<void> => {
+  /** The last send started to this person was an iMessage holding a link (rehearsal fix 3: the next one waits linkGap). */
+  const linkBefore = new Map<string, boolean>();
+  const inOrder = (userId: string, iMessageText?: string): Promise<void> => {
     if (orderGap === 0) return Promise.resolve();
     const turn = (chains.get(userId) ?? Promise.resolve()).then(async () => {
-      const left = (startedAt.get(userId) ?? -Infinity) + orderGap - Date.now();
+      const gap = linkBefore.get(userId) ? linkGap : orderGap;
+      const left = (startedAt.get(userId) ?? -Infinity) + gap - Date.now();
       if (left > 0) await new Promise((r) => setTimeout(r, left));
       startedAt.set(userId, Date.now());
+      linkBefore.set(userId, iMessageText !== undefined && /https?:\/\//i.test(iMessageText));
     });
     chains.set(userId, turn);
     void turn.then(() => { if (chains.get(userId) === turn) chains.delete(userId); });
@@ -160,7 +173,7 @@ export function createSender(o: {
   const deliverIMessage = async (userId: string, kind: string, messageId: string, phone: string, text: string, replyToId?: string): Promise<Delivery> => {
     const cfg = loopConfig(env);
     if (!cfg) return { channel: 'simulator', ok: true };
-    if (orderGap > 0) await inOrder(userId); // (no await at all with no gap: a send starts exactly as before)
+    if (orderGap > 0) await inOrder(userId, text); // (no await at all with no gap: a send starts exactly as before)
     const stop = blocked(userId, kind, messageId, 'imessage');
     if (stop) return stop;
     const r = await withRetry(userId, 'imessage', kind, () => sendIMessage(cfg, phone, text, fetchImpl, replyToId ? { replyToId } : {}));

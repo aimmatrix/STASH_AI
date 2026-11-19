@@ -89,7 +89,7 @@ describe('a new split, read back and saved on a yes', () => {
     const spentBefore = w.spent();
     const out = await w.say('yes');
     clean([...ask, ...out]);
-    expect(out).toHaveLength(2);
+    expect(out).toHaveLength(3);
     const split = w.s().splits![0];
     expect(split).toMatchObject({
       label: 'dinner', currency: 'GBP', totalMinor: 6000, ownShareMinor: 2000, createdDay: MON, createdAt: w.clock.now().toISOString(), tokenAt: w.clock.now().toISOString(),
@@ -103,9 +103,11 @@ describe('a new split, read back and saved on a yes', () => {
     const txn = w.s().txns.find((t) => t.id === split.spendTxnId)!;
     expect(txn.amount).toBe(-6000);
     expect(w.s().txns.filter((t) => t.amount === -6000)).toHaveLength(1);
-    // (task 11.2 filled the PAYEE_HOOK: with no details saved, the first split asks how to be paid, once, as this message's one question)
-    expect(out[0].text).toMatch(/^Got it, £60 on dinner\. .*\n\nSplit saved: Jay and Priya owe you £20 each\.\n\nForward the next message and its link to them\.\n\nHow should people pay you back\? Send a pay link like monzo\.me\/yourname, or your sort code, account number and the name on the account\.$/);
+    // (task 11.2 filled the PAYEE_HOOK: with no details saved, the first split asks how to be paid, once. Rehearsal fix 3: what was
+    // saved, then the message to forward, then the question last, whole, in a message of its own.)
+    expect(out[0].text).toMatch(/^Got it, £60 on dinner\. .*\n\nSplit saved: Jay and Priya owe you £20 each\.\n\nForward the next message and its link to them\.$/);
     expect(out[1].text).toBe(`Dinner, £20 each. Pay me here: ${BASE}/s/${split.token}`);
+    expect(out[2]).toMatchObject({ kind: 'question', text: 'How should people pay you back? Send your Monzo, PayPal, Revolut or Wise pay link, or your sort code, account number and the name on the account.' });
     // 11.3's page finds it by that token.
     expect(findSplitByToken(w.store, split.token, w.clock.now())?.split.id).toBe(split.id);
   });
@@ -265,9 +267,9 @@ describe('a split never logs a spend twice', () => {
     clean(out);
     // (task 11.2: the message's one question is now the first split's "How should people pay you back?"; the same-payment question
     // about the Dishoom payment is still not asked)
-    expect(out[0].kind).toBe('question');
-    expect(out[0].text).not.toMatch(/from your bank\?|Dishoom/);
-    expect(out[0].text).toMatch(/How should people pay you back\? [^?]*$/);
+    expect(out.at(-1)!.kind).toBe('question');
+    expect(out.map((m) => m.text).join(' ')).not.toMatch(/from your bank\?|Dishoom/);
+    expect(out.at(-1)!.text).toMatch(/^How should people pay you back\? [^?]*$/);
     expect(w.s().flow).toBeUndefined();
     expect(w.s().txns.filter((t) => t.amount === -6000)).toHaveLength(2);
     // (an ordinary typed £60 still gets the same-payment question: only that one log skips it)

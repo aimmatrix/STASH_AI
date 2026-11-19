@@ -4782,6 +4782,8 @@ async function splitConfirm(c: Ctx, flow: Extract<FlowState, { type: 'split' }>,
     ...(made.noSplitsBefore ? { noSplitsBefore: true as const } : {}), ...(made.noKnowledgeBefore ? { noKnowledgeBefore: true as const } : {}),
   });
   await say(c, 'reply', lines.forward);
+  // Rehearsal fix 3: the pay-back question last, whole, after the message to forward and its link.
+  if (lines.question) await say(c, 'question', lines.question);
 }
 
 /**
