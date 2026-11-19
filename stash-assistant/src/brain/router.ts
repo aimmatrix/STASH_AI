@@ -26,7 +26,7 @@ import { addDays, formatDayMonth, localMinutes, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { recordInbound } from '../transport/outbox';
 import { track } from '../analytics';
-import { buildChatContext, dayWords, namesToRedact, payerNamesBack, recomputePlan, refresh, threadTurns } from './context';
+import { buildChatContext, dayWords, namesToRedact, noSomeonePayee, payerNamesBack, recomputePlan, refresh, threadTurns } from './context';
 import { spendingQuery } from './spendingQueries';
 import { afterNewTxns } from './events';
 import { continueAfterGoal, isLinking, linkingReply, relinkMessage, relinkUrl, reminderToggle, type LinkingHooks, type Say } from './linking';
@@ -3693,7 +3693,8 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot, o: { redo?: boole
     if (reply === null) return false;
     const verdict = guardReply(reply, ctx);
     // (Polish run, rig D row 19: a payer the model saw as 'someone' is named back for the person, payerNamesBack; not in private mode.)
-    const shown = verdict.ok ? (privateModeOn(state) ? verdict.text : payerNamesBack(verdict.text, state, snap)) : '';
+    // (Live findings L8: a payee seen only as 'someone' is said as a payment, never "£7.40 at someone".)
+    const shown = verdict.ok ? noSomeonePayee(privateModeOn(state) ? verdict.text : payerNamesBack(verdict.text, state, snap)) : '';
     if (verdict.ok && !shown.trim()) return false;
     // Conversation push (tester D: "can u explain that a bit more" got the same answer again): a reply word for word the same as Stash's
     // last message is never sent. Asked once more with that reason; the same again, the plain "nothing more to add" line.
@@ -4315,7 +4316,7 @@ async function llmOrTemplate(
     const reply = await deps.llm.reply(userTextForModel(raw, ctx), ctx);
     if (reply !== null) {
       const verdict = guardReply(reply, ctx);
-      if (verdict.ok) { modelLock(c, ctx); return sayBubbles(c, finish(verdict.text)); }
+      if (verdict.ok) { modelLock(c, ctx); return sayBubbles(c, finish(noSomeonePayee(verdict.text))); } // (live findings L8)
       const at = nowIso(c);
       state.guardLog.push({ at, reply, reason: verdict.reason });
       // The rejected reply is model text: a live server must not keep it. Whoever builds `deps` decides where it may go: `guardLog`

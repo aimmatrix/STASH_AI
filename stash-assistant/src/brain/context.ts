@@ -403,6 +403,29 @@ export function namesToRedact(state: UserState): [string, string][] {
  * "£2000" or "£200.50") or next day, and fits exactly ONE masked payer. Every other line, fitting none or several, stays exactly as
  * written: no line is ever left out.
  */
+/**
+ * Live findings L8 (19 Nov 2026): a payment whose payee the model only saw as 'someone' (namesToRedact) was written back as "£7.40 at
+ * someone", "£1,400 to someone", "£7.99 for someone", "• someone £7.40". Said as a payment instead: "a £7.40 payment", "• A payment,
+ * £7.40". Run after payerNamesBack (a payer it can name is named). Words only: no figure or day is added, removed or changed.
+ */
+export function noSomeonePayee(text: string): string {
+  if (!/\bsomeone\b/i.test(text)) return text;
+  const FIG = '[£₦$€]\\s?\\d[\\d,]*(?:\\.\\d{1,2})?';
+  return text
+    // "• someone £7.40", "• someone: £7.40", "• Someone - £7.40"
+    .replace(new RegExp(`(^|\\n)(\\s*[•*-]\\s*)someone\\s*[:,–-]?\\s*(?=${FIG})`, 'gi'), '$1$2A payment, ')
+    // "you spent £7.40 at someone", "paid £20 to someone": the figure stays with its verb, the payee goes
+    .replace(new RegExp(`\\b(spent|paid|sent|spend|pay|send|spending|paying)\\s+(${FIG})\\s+(?:at|to|for|with)\\s+someone\\b`, 'gi'), '$1 $2')
+    // "£7.40 at someone", "a £1,400 payment to someone", "£7.99 for someone"
+    .replace(new RegExp(`(\\ban?\\s+)?(${FIG})(\\s+(?:payment|transfer|spend))?\\s+(?:at|to|for|with|from)\\s+someone\\b`, 'gi'), (_m, art: string | undefined, fig: string) => `${art ?? 'a '}${fig} payment`)
+    // "• £7.50 someone" (a figure, then the masked payee): "• £7.50, a payment"
+    .replace(new RegExp(`(${FIG})\\s+someone\\b`, 'gi'), '$1, a payment')
+    // "a payment to someone of £200", "another payment from someone"
+    .replace(/\b(payments?|transfers?|spends?)\s+(?:at|to|for|with|from)\s+someone\b/gi, '$1')
+    // a line that now starts "a £7.40 payment" after a bullet or at the start
+    .replace(/(^|\n)(\s*[•*-]\s*)a (?=[£₦$€]\s?\d)/g, '$1$2A ');
+}
+
 export function payerNamesBack(text: string, state: UserState, snap: Snapshot): string {
   if (!/\bsomeone\b/i.test(text)) return text;
   const masked = namesToRedact(state).filter(([, to]) => to === PERSON_STAND_IN).map(([n]) => n);

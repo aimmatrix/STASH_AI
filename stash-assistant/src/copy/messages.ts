@@ -7,7 +7,7 @@ import {
   LIMITS, billAmount, bold, displayName, dueWhen, money, moneyLeft, optionLines, shortWeekday,
   singleQuestionMark, weekChange, day as fmtDay,
 } from './format';
-import { todayLine } from './replies';
+import { overTail, todayLine } from './replies';
 import { overAlertCategoryLine, reviewTargetLine, type OverAlertCategory } from './plan';
 import type { ReminderReason } from '../scheduler/proactive';
 
@@ -220,7 +220,8 @@ function reviewText(r: WeekReview, o: { goals: number; secondBill: boolean; bill
   } else {
     // (Review fix 4, L1: and spent less the week's amount is the over figure said.)
     const sums = shown(r.spent) - shown(r.budget) === shown(-r.left);
-    head = `${mine}: ${bold(`${sums ? f(r.spent) : formatExact(r.spent)} of ${money(r.budget)}`)}. ${sums ? money(-r.left) : formatExact(-r.left)} over, no stress.`;
+    // (Live findings L9: "no stress" only for a small overshoot, replies.ts overTail.)
+    head = `${mine}: ${bold(`${sums ? f(r.spent) : formatExact(r.spent)} of ${money(r.budget)}`)}. ${sums ? money(-r.left) : formatExact(-r.left)} over${overTail(-r.left, r.budget) === ', no stress' ? ', no stress' : ''}.`;
   }
   if (r.moneyBack) head += ` That's after ${f(r.moneyBack)} back for things bought before the week.`;
   lines.push(head);

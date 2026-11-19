@@ -384,7 +384,7 @@ describe('7 (H6). a yes\'s own result goes first; only the question that follows
         const out = await w.asks(`yes${rest.startsWith(',') ? '' : ' '}${rest}`);
         const label = out.join('\n//\n');
         // (Merge M2: the polish branch put the split's lines on their own lines, rig D row 35; the order asserted is unchanged.)
-        expect(out[0], label).toMatch(/^Got it, £48 on dinner\. [\s\S]*Split saved: Jay owes you £24\.\s+Forward the next message to Jay\.$/);
+        expect(out[0], label).toMatch(/^Got it, £48 on dinner\. [\s\S]*Split saved: Jay owes you £24\.\s+Forward the next message and its link to Jay\.$/);
         expect(out[1], label).toMatch(/^Dinner, £24\. Pay me here: /);
         expect(out.slice(2, -1).join('\n'), label).toMatch(want);
         expect(out.at(-1), label).toMatch(/^How should people pay you back\?/);

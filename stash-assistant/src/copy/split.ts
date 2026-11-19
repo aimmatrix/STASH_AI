@@ -57,7 +57,7 @@ export function readBack(d: {
   return `Split ${amt(d.totalMinor, d.currency)}${forLabel(d.label)}: ${sharesLine(d)}. ${question}`;
 }
 
-/** After the yes: "Split saved: Jay and Priya owe you £20 each. Forward the next message to them." */
+/** After the yes: "Split saved: Jay and Priya owe you £20 each. Forward the next message and its link to them." */
 export function savedLine(d: { people: { name: string; owedMinor: Pence }[]; currency: CurrencyCode }): string {
   const each = sameShare(d.people);
   const names = nameList(d.people.map((p) => p.name));
@@ -66,7 +66,8 @@ export function savedLine(d: { people: { name: string; owedMinor: Pence }[]; cur
     : each !== null ? `${names} owe you ${amt(each, d.currency)} each`
       : `${d.people.map((p) => `${p.name} owes you ${amt(p.owedMinor, d.currency)}`).join(', ')}`;
   // (Polish run, rig D row 35: its parts on their own lines.)
-  return `Split saved: ${owes}.\n\nForward the next message to ${d.people.length === 1 ? names : 'them'}.`;
+  // (Live findings L6, 19 Nov 2026: on iMessage the message to forward shows as two bubbles, its words and its link: both are named.)
+  return `Split saved: ${owes}.\n\nForward the next message and its link to ${d.people.length === 1 ? names : 'them'}.`;
 }
 
 /** The one message to forward: "Dinner, £20 each. Pay me here: <link>". No phone, no surname, no other split. */
