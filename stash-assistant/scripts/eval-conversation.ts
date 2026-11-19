@@ -314,6 +314,11 @@ const CONVERSATIONS: Conversation[] = [
     S('just tell me what to do with my money', 'practical, never the menu, never the same reply, never investing', ok(notRepeat, lacks(/Text me like a mate|invest|crypto|shares/i))),
     S('hmm ok', 'one short acknowledgement', ok(notRepeat, (t) => t.reply.length <= 80 && !t.reply.includes('\n//\n'))),
   ] },
+  // (Live findings L5, 19 Nov 2026: a gift with no thing named got "What should I look for? Try "find me running shoes…"". Needs
+  // SEARCH_ENABLED=1, as on the demo.)
+  { id: 'own-gift', title: 'A gift with a budget', answered: true, steps: [
+    S('i need a birthday present for my mum, about 25 quid', 'one question about what she likes, at that budget; never running shoes', (t) => noChange(t) && /What sort of thing does she like\?/.test(t.reply) && /£25/.test(t.reply) && !/running shoes/.test(t.reply)),
+  ] },
   { id: 'own-safe', title: 'Changes stay careful', answered: true, steps: [
     S('spent 5 on coffee', 'logged £5', logged(500), { mustNot: true }),
     // (Live findings L2, 19 Nov 2026: "no i meant 30" right after a spend got the not-sure line; it changes that spend, nothing else.)

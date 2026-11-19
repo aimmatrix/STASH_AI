@@ -3638,7 +3638,9 @@ async function shopTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
     const reading = parseShopReading(raw, out);
     if (reading) {
       const sentence = shopSentence(reading, findLimitSign(c.state));
-      if (await findTurn(c.state, sentence, { deps: c.deps, userId: c.userId, snap, now: c.now, intent: 'unknown', say: (kind, text) => say(c, kind, text) })) return true;
+      // (Live findings L5: their own words go with it, so a gift with no thing named is asked about ("What sort of thing does she like?").)
+      const giftLimit = reading.max !== null ? `${findLimitSign(c.state)}${reading.max}` : undefined;
+      if (await findTurn(c.state, sentence, { deps: c.deps, userId: c.userId, snap, now: c.now, intent: 'unknown', say: (kind, text) => say(c, kind, text), giftText: raw, ...(giftLimit ? { giftLimit } : {}) })) return true;
     }
   }
   return false;

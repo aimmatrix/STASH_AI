@@ -58,6 +58,13 @@ export function findWhat(currency = 'GBP'): string {
   return `What should I look for? Try "find me running shoes under ${exampleLimits(currency).one}".`;
 }
 
+/** Live findings L5: a gift with no thing named ("a birthday present for my mum, about 25 quid"): one question, what they like. */
+export const GIFT_ASK_LEAD = 'What sort of thing';
+export function findGiftWhat(who: 'she' | 'he' | 'they', limit?: string): string {
+  const verb = who === 'they' ? 'do they like' : `does ${who} like`;
+  return `${GIFT_ASK_LEAD} ${verb}? I'll look for gift ideas${limit ? ` around ${limit}` : ''}.`;
+}
+
 /** A typed limit that could not be read whole ("under £ 1 500", "£10-ish"). No limit is guessed. `currency` as findWhat. */
 export function findUnclearAmount(currency = 'GBP'): string {
   const e = exampleLimits(currency);
