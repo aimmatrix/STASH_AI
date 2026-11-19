@@ -53,6 +53,8 @@ describe('lean reply facts', () => {
     expect(keys('did i spend more on food than last month')).toContain('comparisons');
     expect(keys('what should i cut back on')).toContain('comparisons');
     expect(keys('what did i spend on thursday')).toContain('dayByDay');
+    expect(keys('which day do I spend the most?')).toContain('dayByDay');
+    expect(keys('what day of the week is worst')).toContain('dayByDay');
     expect(keys('did i move money to my savings')).toContain('moneyMovedLastSevenDays');
     expect(keys('is it enough for rent')).toContain('bankBalancesAsLastRead');
     expect(keys('and chase?')).toContain('bankBalancesAsLastRead');
