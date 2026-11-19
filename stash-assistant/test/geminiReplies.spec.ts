@@ -8,7 +8,7 @@ import { refresh } from '../src/brain/context';
 import { ownAccountsMove } from '../src/brain/deflect';
 import { splitNamesOnly } from '../src/brain/router';
 import { CANT_MOVE_OWN } from '../src/copy/openChat';
-import type { SplitDraft } from '../src/types';
+import type { IntentResult, SplitDraft } from '../src/types';
 
 async function person(llm: FakeLlm | null = null) {
   const w = await chat({ switches: [...DEMO_SWITCHES, 'SPLIT_ENABLED', 'OWE_ENABLED'], llm });
@@ -19,6 +19,8 @@ async function person(llm: FakeLlm | null = null) {
   const ask = async (text: string) => { w.clock.set(new Date(w.clock.now().getTime() + 60_000).toISOString()); return (await w.say(text)).join('\n//\n'); };
   return { ...w, ask };
 }
+
+const command = (say: string): IntentResult => ({ intent: { type: 'unknown' }, confidence: 0.9, source: 'llm', command: say });
 
 describe('a split read-back answered with only the name it already holds', () => {
   const draft = { currency: 'GBP', totalMinor: 4800, ownShareMinor: 2400, people: [{ name: 'Sam', owedMinor: 2400 }] } as SplitDraft;
@@ -89,5 +91,23 @@ describe('"how much have I spent this week" is the week\'s own line', () => {
     expect(out).toMatch(/spent\*? (?:since you joined )?this week/);
     expect(out).not.toMatch(/£40\b/);
     expect(llm.replyCalls.length).toBe(0);
+  });
+});
+
+describe('a correction whose answer is the last reply again', () => {
+  it('"no, this month" after this month\'s answer says it was already this month, then the answer', async () => {
+    const llm = new FakeLlm({ classify: (t: string) => (/shopping|this month/.test(t) ? command('how much have I spent on shopping this month') : null), reply: null });
+    const w = await person(llm);
+    const first = await w.ask('how much on shopping this month');
+    expect(first).toMatch(/on shopping this month/);
+    const again = await w.ask('no, this month');
+    expect(again).toBe(`That was already for this month.\n\n${first}`);
+  });
+
+  it('a correction with a new answer is said as it is', async () => {
+    const llm = new FakeLlm({ classify: (t: string) => (/last month/.test(t) ? command('how much have I spent on shopping last month') : command('how much have I spent on shopping this month')), reply: null });
+    const w = await person(llm);
+    await w.ask('how much on shopping this month');
+    expect(await w.ask('no, last month')).not.toMatch(/^That was already/);
   });
 });

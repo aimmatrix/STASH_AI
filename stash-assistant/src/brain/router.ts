@@ -145,6 +145,8 @@ type Rules = ReturnType<typeof parseRules>;
 interface Ctx {
   deps: Deps;
   state: UserState;
+  /** Gemini replies (19 Nov 2026): a correction's command answer that would be Stash's last reply again gets this line first (say). */
+  repeatLead?: { last: string; line: string };
   /** Merge M2 (polish fix5 left-over): a split read-back let go this turn because the text was a message of its own. */
   splitLetGo?: FlowState;
   /** Merge M4 (MR2b N7): the held item's let-go line was already said, before a newer question. */
@@ -859,6 +861,13 @@ async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOption
       text = `${interruptCopy.NOT_CAUGHT}\n\n${again}`;
       kind = 'question';
     } else if (held.notCaught) text = `${text}\n\n${heldLetGoLine(held)}`;
+  }
+  // Gemini replies (19 Nov 2026): "no, this month" after an answer that was already this month's gets that answer again, the same words.
+  // Said back with no word on it, the correction reads as ignored: one line says it was already that, then the answer.
+  if (c.repeatLead && c.sent.length === 0) {
+    const flat = (x: string) => x.replace(/[*_]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+    if (flat(text) === flat(c.repeatLead.last)) text = `${c.repeatLead.line}\n\n${text}`;
+    c.repeatLead = undefined;
   }
   // (Review fix 3, finding 7: while a flow's yes is applied, a message after its first question keeps its place behind that question.)
   // (Review fix 4, H6: the yes's own result is never held: a message that says what was done and then asks ("Split saved: Jay owes you
@@ -2704,7 +2713,13 @@ async function questionTurn(c: Ctx, raw: string, rr: Rules, snap: Snapshot, wait
     if (sentence && /^(?:how is my .+ goal doing|is my .+ goal on track)$/.test(sentence) && /\bgoals\b/.test(normaliseText(raw)) && goalsNamedIn(raw, state.goals).length === 0) sentence = 'show my goals';
     // (An 'offer' command, a change, is never run from here: dispatch offers it in "Did you mean…?" exactly as before.)
     if (sentence && commandRun(sentence) === 'offer') return false;
-    if (sentence && read.confidence >= COMMAND_MAYBE && (await runCommand(c, sentence))) return true;
+    if (sentence && read.confidence >= COMMAND_MAYBE) {
+      const last = correctionShape(raw) ? lastSent(state)?.text : undefined;
+      if (last) c.repeatLead = { last, line: alreadyLine(raw, state) };
+      const ran = await runCommand(c, sentence);
+      c.repeatLead = undefined;
+      if (ran) return true;
+    }
     // (A sentence the catalogue refused, or that no fixed handler took: the open answer, when there is one.)
     return openTurn(c, raw, snap);
   }
@@ -3333,6 +3348,16 @@ function lastAskOf(state: UserState, flow: FlowState): string | null {
     return state.lastAsk?.by === flowKey(flow) || m.kind === 'question' || asksQuestion(text) || /\n1 \S/.test(text) ? text : null;
   }
   return null;
+}
+
+/** Gemini replies (19 Nov 2026): what a correction asked for, when Stash's answer to it was already that ("That was already for this month."). */
+function alreadyLine(raw: string, state: UserState): string {
+  const t = normaliseText(raw);
+  const period = /\b(today|yesterday|this week|last week|this month|last month)\b/.exec(t)?.[1];
+  if (period) return `That was already for ${period}.`;
+  const goals = goalsNamedIn(raw, state.goals);
+  if (goals.length === 1) return `That was already your ${goals[0].name} goal.`;
+  return 'That was already the one you asked about.';
 }
 
 /** An option said in words only, "one", "first", "the first one", "option two": a pick, never a yes (see its use in route). */
