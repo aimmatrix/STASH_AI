@@ -17,6 +17,7 @@ import { privateModeOn } from '../lock/privateMode';
 import { billAmount, dueWhen, money, moneyLeft } from '../copy/format';
 import { spendingBetween } from './openChat';
 import { WORRY_LEADS, worryCopy } from '../copy/worry';
+import { SHORT_MONTH_LEAD } from '../copy/ask';
 
 /** Lower case, curly quotes plain, "dont" / "don't" the same, no end punctuation. */
 function plain(raw: string): string {
@@ -62,6 +63,22 @@ const ACK = /^(?:(?:hmm+|hm+|mm+|ah+|oh+|ahh+|ohh+)\s+(?:ok|okay|okey|k|right|i 
 export function plainAck(raw: string): boolean {
   const t = plain(raw);
   return !!t && !t.includes('?') && ACK.test(t);
+}
+
+/**
+ * Rehearsal fix 6 (19 Nov live run): "what can i do about it" straight after the skint answer repeated the same list of kinds with no
+ * action. "what can I do about it / that / this", "how do I fix that", "how do I stop that (happening)": asking what to DO about what
+ * Stash just said. Routed to the practical things only right after a money-shortfall answer or a money worry (router.ts feelingTurn);
+ * anywhere else it is left to the model with the thread, as before.
+ */
+const FIX_IT = /^(?:(?:so|ok|okay|right|well|but|and|hmm|alright)\s+)?(?:what\s+(?:can|could|should|do)\s+i\s+(?:do|change)\s+about\s+(?:it|that|this)|what\s+do\s+i\s+do\s+about\s+(?:it|that|this)|how\s+(?:do|can|could|should)\s+i\s+(?:fix|stop|change|sort out|sort|improve)\s+(?:it|that|this)(?:\s+out)?(?:\s+happening)?)(?:\s+then|\s+now)?$/;
+export function fixItFollowUp(raw: string): boolean {
+  return FIX_IT.test(plain(raw).replace(/\?+$/, '').trim());
+}
+/** The last thing Stash said was a money-shortfall answer: the last-full-month answer, or money in beside spending month by month. */
+export function lastWasShortfall(lastText: string | undefined): boolean {
+  const t = String(lastText ?? '');
+  return SHORT_MONTH_LEAD.test(t) || t.startsWith('Money in and spending, month by month:') || t.startsWith('Spending, month by month:');
 }
 
 /** The last thing Stash said was a worry reply or the practical things (this module's own lines). */

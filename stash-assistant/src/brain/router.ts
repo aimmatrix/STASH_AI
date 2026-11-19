@@ -79,7 +79,7 @@ import { notMeSendTurn, sendMoneyTurn } from './sendMoneyTurn';
 import { scheduledListTurn } from './sendLater';
 import { secretTurn } from './secretTurn';
 import { crisisReply } from './crisisTurn';
-import { ackReply, helpAgain, lastWasWorry, moneyWorry, nextAgain, nextSteps, plainAck, vagueFollowUp, worryReply } from './worryTurn';
+import { ackReply, fixItFollowUp, helpAgain, lastWasShortfall, lastWasWorry, moneyWorry, nextAgain, nextSteps, plainAck, vagueFollowUp, worryReply } from './worryTurn';
 import { dormantTurn } from './dormantTurn';
 import { lockTurn } from './lockTurn';
 import { privateTurn } from './privateTurn';
@@ -1319,6 +1319,8 @@ async function feelingTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean
   if (moneyWorry(raw)) { c.readOnly = true; await say(c, 'reply', lastWasWorry(last?.text) ? stepsOrAgain : worryReply(raw, state, snap)); return true; }
   const vague = vagueFollowUp(raw);
   if (vague && (vague.money || talking)) { c.readOnly = true; await say(c, 'reply', stepsOrAgain); return true; }
+  // (Rehearsal fix 6: "what can i do about it" right after a money-shortfall answer or a money worry: the practical things, by code.)
+  if (talking && fixItFollowUp(raw) && (lastWasShortfall(last!.text) || lastWasWorry(last!.text))) { c.readOnly = true; await say(c, 'reply', stepsOrAgain); return true; }
   if (plainAck(raw) && talking && !asksSomething(last!.text)) { c.readOnly = true; await say(c, 'reply', ackReply(last!.text)); return true; }
   return false;
 }
@@ -2125,14 +2127,14 @@ async function route(c: Ctx, raw: string): Promise<void> {
     // (Their own note about pay, "I get paid on the 25th", rides it in their words, as it rode the model's answer: router.ts noteLineFor.)
     if (pd) { if (c.asOf) c.figures = true; c.readOnly = true; await sayCode(c, { ...pd, text: withNoteLine(pd.text, noteLineFor(state, raw, c.now)) }); return; }
   }
-  const plainAsk = !c.images && plainForCode(raw);
-  if (plainAsk && (await askedAnswerTurn(c, raw, rr, snap, { waiting: !!waiting || !!open }))) return;
   // (Rehearsal fix 5, 19 Nov live run: "why am i always skint by the end of the month" is the code's own, model or not: the last full
   // month, never "this month so far" (askAnswers.ts shortMonthReply). Read the same way as the pay day above.)
   if (!c.images && !waiting && !open && shortMonthReply(raw, state, snap)) {
     const sm = shortMonthReply(raw, state, await currentSnapshot(c, snap));
     if (sm) { if (c.asOf) c.figures = true; c.readOnly = true; await sayCode(c, sm); return; }
   }
+  const plainAsk = !c.images && plainForCode(raw);
+  if (plainAsk && (await askedAnswerTurn(c, raw, rr, snap, { waiting: !!waiting || !!open }))) return;
   if (!c.images && (await questionTurn(c, raw, rr, snap, !!waiting || !!open))) return;
   // (After the model: whatever it gave was not usable, so the code's own judgement of "is that bad?" may answer too.)
   // (Review fix 1, self-attack: the model was asked when questionTurn stored its read, even an empty one, c.classified null.)
