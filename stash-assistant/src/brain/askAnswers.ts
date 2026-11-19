@@ -799,8 +799,9 @@ export function billsBeforePayReply(raw: string, state: UserState, snap: Snapsho
 }
 
 const PAYDAY_SHAPES = shapes([
-  `(?:and )?when (?:do|will|should) i (?:next )?(?:get paid|be paid|get my (?:pay|salary|wages))(?: next)?`,
-  `(?:and )?when(?:'s| is) (?:my )?(?:next )?(?:payday|pay day|pay|salary|pay date)(?: due)?`,
+  `(?:and )?when (?:do|will|should) i (?:next )?(?:get paid|be paid|get my (?:pay|salary|wages))(?: next)?(?: again)?`,
+  `(?:and )?when(?:'s|s| is) (?:my )?(?:next )?(?:payday|pay day|pay|salary|pay date)(?: due)?(?: again)?`,
+  `(?:and )?what day (?:do|will) i (?:next )?(?:get paid|be paid)(?: next)?`,
   `(?:and )?when am i (?:next )?(?:paid|getting paid)(?: next)?`,
   `(?:and )?when(?:'s| is| are) my (?:next )?(?:wages|salary|pay) due`,
   `(?:and )?when does my (?:next )?(?:pay|salary|wages?) (?:come in|land|arrive|go in|come)`,
@@ -816,7 +817,13 @@ export function payDayReply(raw: string, state: UserState, snap: Snapshot): Code
   if (banksOf(state).length === 0) return { text: askCopy.NO_MONEY_IN_SEEN };
   const pay = nextPayOf(snap);
   if (!pay) return { lock: 'income', text: askCopy.NO_PAY_SEEN };
-  return { lock: 'income', text: askCopy.payDay(formatDayShort(pay.on), diffDays(snap.today, pay.on), pay.label) };
+  // (Live findings L4, 19 Nov 2026: with several incomes the model read "when do i get paid" as `explain`. The soonest first, then
+  // each other income the engine expects, by name with its next day: at most three in all.)
+  const others = snap.analysis.incomes
+    .filter((x) => x.status !== 'excluded' && x.nextExpected && x.nextExpected >= snap.today && !(x.label === pay.label && x.nextExpected === pay.on))
+    .sort((x, y) => (x.nextExpected! < y.nextExpected! ? -1 : x.nextExpected! > y.nextExpected! ? 1 : y.typicalAmount - x.typicalAmount))
+    .slice(0, 2).map((x) => askCopy.payAlso(x.label, formatDayShort(x.nextExpected!)));
+  return { lock: 'income', text: askCopy.payDay(formatDayShort(pay.on), diffDays(snap.today, pay.on), pay.label, others) };
 }
 
 const MONTH_WORDS = '(?:january|february|march|april|may|june|july|august|september|october|november|december)';
@@ -1339,7 +1346,7 @@ export function inVsOutReply(raw: string, state: UserState, snap: Snapshot): Cod
 // one whose read came back empty, the follow-up goes to it with the thread, conversationTopic 28.4.)
 export function codeAnswer(raw: string, state: UserState, snap: Snapshot, now: Date, withModel: boolean, follow = !withModel): CodeReply | null {
   // (The pay day goes to the model when there is one: its answer shows their own note about pay too, router.ts noteLineFor.)
-  return goalReply(raw, state, snap) ?? billsBeforePayReply(raw, state, snap) ?? payInMonthReply(raw, state, snap) ?? (withModel ? null : payDayReply(raw, state, snap))
+  return goalReply(raw, state, snap) ?? billsBeforePayReply(raw, state, snap) ?? payInMonthReply(raw, state, snap) ?? payDayReply(raw, state, snap) /* (live findings L4: the code's own, model or not) */
     ?? billsInPeriodReply(raw, state, snap) ?? incomeReply(raw, state, snap)
     ?? periodSpentReply(raw, state, snap) ?? weekLeftReply(raw, state, snap) ?? todayLeftReply(raw, state, snap) ?? roomReply(raw, state, snap)
     ?? shopReply(raw, state, snap) ?? kindPeriodReply(raw, state, snap) ?? breakdownReply(raw, state, snap) ?? moneyInReply(raw, state, snap) ?? inVsOutReply(raw, state, snap)

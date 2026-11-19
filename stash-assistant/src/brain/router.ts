@@ -113,7 +113,7 @@ import { runwayOn, runwayTurn } from './runwayTurn';
 import { accountsAsk, accountsReply } from './balanceTurn';
 import { AMOUNT_CHANGE, CLEAR_CANCEL, CORRECTION_ANY, HARMLESS, pastYesFillers, plainNo, plainYes, readReply, strictYesRaw, type RestRead, doubtMarks } from './replyRead';
 import { correctionShape, correctsLast, followUpShape, goalsNamedIn, kindsOf, plainForCode, questionShape, rulesOwnQuestion } from './askRead';
-import { accountCompareReply, asksSomething as asksQuestion, cantLine, codeAnswer, gotLead, namesOther, namesShop, type CodeReply } from './askAnswers';
+import { accountCompareReply, asksSomething as asksQuestion, cantLine, codeAnswer, gotLead, namesOther, namesShop, payDayReply, type CodeReply } from './askAnswers';
 import * as askCopy from '../copy/ask';
 import { sandboxTransfersTurn } from './sandboxTransfers';
 import { describeOwe, oweTurn, readNeed, undoOwe } from './oweTurn';
@@ -2105,6 +2105,14 @@ async function route(c: Ctx, raw: string): Promise<void> {
     }
   }
   if ((followUpShape(raw) && normaliseText(raw).split(' ').length >= 2) || correctionShape(raw)) c.noRepeat = true;
+  // (Live findings L4, 19 Nov 2026: "when do i get paid" on an account with several incomes went to the model, which read it as
+  // `explain` and sent the week's sum. A pay-day question is the code's own for every account, before any model: the soonest pay, the
+  // other incomes with their next day, or plainly that none is seen and what would help.)
+  if (!c.images && payDayReply(raw, state, snap)) {
+    const pd = payDayReply(raw, state, await currentSnapshot(c, snap));
+    // (Their own note about pay, "I get paid on the 25th", rides it in their words, as it rode the model's answer: router.ts noteLineFor.)
+    if (pd) { if (c.asOf) c.figures = true; c.readOnly = true; await sayCode(c, { ...pd, text: withNoteLine(pd.text, noteLineFor(state, raw, c.now)) }); return; }
+  }
   const plainAsk = !c.images && plainForCode(raw);
   if (plainAsk && (await askedAnswerTurn(c, raw, rr, snap, { waiting: !!waiting || !!open }))) return;
   if (!c.images && (await questionTurn(c, raw, rr, snap, !!waiting || !!open))) return;

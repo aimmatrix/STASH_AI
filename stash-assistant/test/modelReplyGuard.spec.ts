@@ -79,7 +79,7 @@ describe('B4: refusals (promptGuard.ts replyLeak)', () => {
     process.env.OPEN_CHAT_ENABLED = '1';
     const llm = new FakeLlm({ classify: null, reply: null });
     const w = await world(llm);
-    await w.say('when do I get paid?'); // (conversation push: a kind in a period is now answered by code, brain/askAnswers.ts)
+    await w.say('is my pay enough to cover everything?'); // (conversation push: a kind in a period is now answered by code, brain/askAnswers.ts; live findings L4: so is "when do I get paid?", before any model)
     const ctx = llm.replyCalls.at(-1)!.ctx;
     expect((ctx as { ai?: { facts?: unknown } }).ai?.facts).toBeDefined();
     const keys = new Set<string>();
@@ -157,7 +157,7 @@ describe('B4: every llm.reply call site goes through the guard', () => {
     process.env.OPEN_CHAT_ENABLED = '1';
     const llm = new FakeLlm({ classify: null, reply: "As an AI made by xAI, I'd say you spent a lot on food." });
     const w = await world(llm);
-    const out = await w.say('when do I get paid?'); // (conversation push: a kind in a period is now answered by code, brain/askAnswers.ts)
+    const out = await w.say('is my pay enough to cover everything?'); // (conversation push: a kind in a period is now answered by code, brain/askAnswers.ts; live findings L4: so is "when do I get paid?")
     expect(llm.replyCalls.length).toBeGreaterThanOrEqual(1);
     expect(out.map((m) => m.text).join(' ')).not.toMatch(/xAI|As an AI/);
     expect(w.state().guardLog.at(-1)?.reason).toMatch(/what model/);
