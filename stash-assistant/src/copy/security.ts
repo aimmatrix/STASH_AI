@@ -95,6 +95,11 @@ export const privateLockedRest = (url: string): string => `The rest is private. 
 export const PRIVATE_LOCKED_LATER = "That's private, and I can't open it just now. Try again later.";
 /** A question about one of their payments (it names the payer or shop and the amount): read on the page, answered here as usual. */
 export const privateQuestion = (url: string): string => `Quick one about one of your payments. See it here, then reply in this chat: ${url}`;
+/**
+ * Reply edges, 19 Nov (MR8a, private mode): the "forget everything" ask, whose list of what goes may name a locked topic. Says nothing of
+ * the list, and ends with the ask's own words, so the exact "yes" here answers it.
+ */
+export const privateForgetAsk = (url: string, end: string): string => `This will forget everything I remember about you. See the list here first: ${url} ${end}`;
 /** "private mode on" while still signing up: the questions about their payments come first. */
 export const PRIVATE_AFTER_SETUP = "You can turn on private mode once you're set up.";
 
