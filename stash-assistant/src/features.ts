@@ -26,6 +26,7 @@ export const FEATURE_FLAGS = [
   'HOME_COUNTRY_ENABLED',  // owner request (17 Nov 2026): the country a person lives in (assumed from their bank's currency, asked once, saved) decides where Stash searches (bank/markets.ts, brain/homeTurn.ts)
   'NORTH_AMERICA_BANKS_ENABLED', // owner request (17 Nov 2026): Canadian and US banks through Plaid; Canada and the US can be picked at signup and in the chat (bank/countries.ts countryList)
   'SEND_LATER_ENABLED',    // owner request (17 Nov 2026): "send £20 to Jay tomorrow at 11am": the approval link is texted at that time (brain/sendLater.ts; needs SEND_MONEY_ENABLED)
+  'REQUESTS_ENABLED',      // owner request (19 Nov 2026): "request £20" makes a pay link, "my pay QR" shows a QR code of the person's pay page (brain/requestTurn.ts; needs SPLIT_ENABLED)
 ] as const;
 
 export type FeatureFlag = (typeof FEATURE_FLAGS)[number];
@@ -63,6 +64,11 @@ export function northAmericaBanksOn(env: Env = process.env): boolean {
 /** SEND_MONEY_ENABLED (brain/sendMoneyTurn.ts). Off unless exactly '1'. */
 export function sendMoneyOn(env: Env = process.env): boolean {
   return featureOn(env, 'SEND_MONEY_ENABLED');
+}
+
+/** REQUESTS_ENABLED (brain/requestTurn.ts, server/requestRoutes.ts): only with SPLIT_ENABLED too (it uses the payback details). */
+export function requestsOn(env: Env = process.env): boolean {
+  return featureOn(env, 'SPLIT_ENABLED') && featureOn(env, 'REQUESTS_ENABLED');
 }
 
 /** SEND_LATER_ENABLED (brain/sendLater.ts): only with SEND_MONEY_ENABLED too. Off unless exactly '1'. */

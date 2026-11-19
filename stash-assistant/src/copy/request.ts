@@ -1,0 +1,69 @@
+// Words for pay requests and the pay profile (owner request, 19 Nov 2026; brain/requestTurn.ts). One '?' at most per message; kind,
+// plain words (copy/format.ts checkMessage). PRIVACY: no line holds a sort code, an account number or the account name; the links carry
+// unguessable tokens, and the pages behind them show only what split/page.ts allows.
+import type { PayRequest } from '../types';
+import { pageAmount } from '../split/page';
+import { displayName } from './format';
+
+const amountOf = (minor: number, currency: PayRequest['currency']) => pageAmount(minor, currency);
+const forWhat = (label?: string) => (label ? ` for ${label}` : '');
+
+/** A request made, with its link. */
+export function requestMade(r: Pick<PayRequest, 'amountMinor' | 'currency' | 'label' | 'fromName'>, link: string): string {
+  const who = r.fromName ? displayName(r.fromName) : '';
+  return `Here's your ${amountOf(r.amountMinor, r.currency)} request${forWhat(r.label)}:\n${link}\n` +
+    `Send it to ${who || 'whoever is paying'}. They'll see the amount and your bank details, ready to copy.`;
+}
+
+/** No usable pay-back details yet: the request waits for them; the details question follows in the same message. */
+export function requestNeedsDetails(minor: number, currency: PayRequest['currency'], ask: string): string {
+  return `I'll make your ${amountOf(minor, currency)} request as soon as I know where the money should go. ${ask}`;
+}
+
+/** The pay profile's QR page. */
+export function profileMade(link: string): string {
+  return `Here's your pay QR code:\n${link}\nShow it to whoever's paying you. They scan it with their camera and get your bank details, ready to copy.`;
+}
+
+/** No usable details yet for the pay profile. */
+export function profileNeedsDetails(ask: string): string {
+  return `I'll make your pay QR code as soon as I know where the money should go. ${ask}`;
+}
+
+/** After the details are saved: the request(s) and QR that waited for them. */
+export function readyNow(items: { kind: 'request'; amountMinor: number; currency: PayRequest['currency']; label?: string; link: string }[], qrLink?: string): string {
+  const lines: string[] = [];
+  for (const r of items) lines.push(`Your ${amountOf(r.amountMinor, r.currency)} request${forWhat(r.label)} is ready:\n${r.link}`);
+  if (qrLink) lines.push(`Your pay QR code is ready:\n${qrLink}`);
+  return lines.join('\n\n');
+}
+
+/** The payer tapped "I've paid" on a request page. Never counted as money in: the person checks their bank. */
+export function requestClaimedLine(r: Pick<PayRequest, 'amountMinor' | 'currency' | 'label' | 'fromName' | 'ref'>): string {
+  const who = r.fromName ? displayName(r.fromName) : 'Someone';
+  return `${who} says they've paid your ${amountOf(r.amountMinor, r.currency)} request${forWhat(r.label)}. ` +
+    `Check your bank for the reference ${r.ref}.`;
+}
+
+/** "my requests": the open ones, newest first. */
+export function requestList(items: { amountMinor: number; currency: PayRequest['currency']; label?: string; fromName?: string; claimed: boolean; link: string }[]): string {
+  if (items.length === 0) return 'You have no open requests. Say "request £20" to make one.';
+  const rows = items.map((r, i) => {
+    const bits = [`${i + 1}. ${amountOf(r.amountMinor, r.currency)}${forWhat(r.label)}`];
+    if (r.fromName) bits.push(`from ${displayName(r.fromName)}`);
+    if (r.claimed) bits.push('(marked as paid)');
+    return `${bits.join(' ')}\n${r.link}`;
+  });
+  return `Your open requests:\n${rows.join('\n')}`;
+}
+
+/** "cancel my request": the newest open one is closed; its link stops working. */
+export function requestCancelled(minor: number, currency: PayRequest['currency'], label?: string): string {
+  return `Done. Your ${amountOf(minor, currency)} request${forWhat(label)} is cancelled and its link no longer works.`;
+}
+
+export const NO_REQUEST_TO_CANCEL = 'You have no open requests to cancel.';
+export const REQUEST_NO_AMOUNT = 'How much should the request be for? Say something like "request £20 for tickets".';
+export const REQUEST_TOO_BIG = (max: string) => `I can make requests up to ${max}. Say a smaller amount.`;
+export const REQUEST_NOT_HERE = "I can't make pay requests for Canadian or US banks yet.";
+export const REQUEST_FOREIGN = "Requests are in your account's own currency. Say the amount again in it.";

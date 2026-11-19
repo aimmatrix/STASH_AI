@@ -920,7 +920,7 @@ export function createSplit(state: UserState, draft: SplitDraft, o: { now: Date;
   const noKnowledgeBefore = state.knowledge === undefined;
   seq = (seq + 1) % 1_000_000;
   const id = `sp_${o.now.getTime().toString(36)}_${seq.toString(36)}`;
-  const taken = new Set((state.splits ?? []).flatMap((s) => s.people.map((p) => p.ref)));
+  const taken = new Set([...(state.splits ?? []).flatMap((s) => s.people.map((p) => p.ref)), ...(state.requests ?? []).map((r) => r.ref)]);
   const people: SplitPerson[] = draft.people.map((p, i) => ({ name: p.name, owedMinor: p.owedMinor, status: 'open', ref: uniqueRef(id, i, p.name, taken) }));
   const at = o.now.toISOString();
   const split: SplitBill = {

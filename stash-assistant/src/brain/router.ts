@@ -66,6 +66,7 @@ import * as splitCopy from '../copy/split';
 import * as splitPaidCopy from '../copy/splitPaid';
 import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
 import { payeeTurn } from './payeeTurn';
+import { requestTurn, takeWaiting } from './requestTurn';
 import { notMeSendTurn, sendMoneyTurn } from './sendMoneyTurn';
 import { scheduledListTurn } from './sendLater';
 import { secretTurn } from './secretTurn';
@@ -468,7 +469,11 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // SEND_LATER_ENABLED=1 only: "scheduled payments" lists what is booked (payees and amounts: a locked topic in private mode).
   if (!isLinking(state) && await scheduledListTurn(deps, state, raw, c.now, (kind, text) => sayLocked(c, 'payee_details', kind, text))) return;
   if (await sendMoneyTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt, sayPayeeDetails: (kind, text, o) => sayLocked(c, 'payee_details', kind, text, o) })) return;
-  if (await payeeTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt })) return;
+  if (await payeeTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt, afterSave: () => takeWaiting(state, deps, c.now) })) return;
+  // Owner request, 19 Nov 2026 (REQUESTS_ENABLED=1 with SPLIT_ENABLED=1 only; unset, requestTurn returns false before reading anything):
+  // "request £20 from Jay", "show my pay QR", "my requests", "cancel my request". Rules only, after payeeTurn (so bank details typed in
+  // the same breath are never read here) and before the spend rules (so "request £20" is never logged as a spend).
+  if (await requestTurn(state, raw, { deps, now: c.now, linking: isLinking(state), say: sayIt, sayDetails: (kind, text) => sayLocked(c, 'payee_details', kind, text) })) return;
   // CURRENCY_FOLLOWS_ACCOUNT (task 2.4): an amount typed in the other currency ('₦500,000' on a pound Stash, '£20' on a naira one)
   // is never logged, saved as a goal or shown back with the wrong sign. FAIL-SAFE: a sentence we cannot place logs nothing and
   // gets one short line. A bare number has no currency, so it uses the account's. A paused user is not written to (route() handles

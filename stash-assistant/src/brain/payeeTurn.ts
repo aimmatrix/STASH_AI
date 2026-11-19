@@ -72,6 +72,8 @@ export interface PayeeTurnCtx {
   /** Signing up (brain/linking.ts isLinking): nothing is asked or saved here then. */
   linking: boolean;
   say: Say;
+  /** Pay requests (19 Nov 2026, brain/requestTurn.ts takeWaiting): after details are saved, the links that waited for them, or ''. */
+  afterSave?: () => string;
 }
 
 /**
@@ -806,8 +808,19 @@ async function save(state: UserState, payee: PayeeDetails, c: PayeeTurnCtx): Pro
   settleAsk(state, PAYEE_ASK_KEY, 'answered', c.now);
   if (held) { await c.say('reply', held); return true; }
   const hintLink = payee.kind !== 'link' && countryOf(state) === 'GB' && !state.payLinks?.length;
-  await c.say('reply', copy.saved(shownNow(state), hintLink));
+  const waiting = c.afterSave?.() ?? '';
+  await c.say('reply', waiting ? `${copy.saved(shownNow(state), false)}\n\n${waiting}` : copy.saved(shownNow(state), hintLink));
   return true;
+}
+
+/**
+ * Pay requests (19 Nov 2026, brain/requestTurn.ts): "request £20" or "my pay QR" with no usable details yet opens the details question,
+ * exactly as "add my bank details" does (START above), and returns its words for the caller's one message.
+ */
+export function openPayeeAsk(state: UserState, now: Date): string {
+  const offer = state.payee?.confirmedAt ? undefined : state.bank?.payeeOffer;
+  state.flow = { type: 'payee', awaiting: offer ? 'use_bank' : 'choice', at: now.toISOString() };
+  return offer ? copy.offerOwn(offer.label, offer.last4) : copy.askHow(countryOf(state));
 }
 
 /** "Use your Monzo account ending 4821…?" yes: the sealed details are opened (bank vault) and the name is asked for. */
