@@ -67,9 +67,12 @@ export function receiptKeptOnly(i: { shop: string | null; count: number }): stri
   return `${Got(i.shop, i.count)} I've kept the items, but I only add spending from today or yesterday.`;
 }
 
-/** The same receipt again. */
-export function receiptAlreadyHave(i: { shop: string | null }): string {
-  return `I already have ${whose(i.shop)}.`;
+/**
+ * The same receipt again. Its total is said when the receipt has one (live retest, 19 Nov 2026: a receipt sent again with "how much was
+ * this" got only "I already have your Co-op receipt." and the question went unanswered).
+ */
+export function receiptAlreadyHave(i: { shop: string | null; total?: Pence }): string {
+  return i.total !== undefined && i.total > 0 ? `I already have ${whose(i.shop)} (${formatExact(i.total)}).` : `I already have ${whose(i.shop)}.`;
 }
 
 /** "No" to "Add this £15.20 to today's spending?". */

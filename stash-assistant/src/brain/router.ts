@@ -1304,7 +1304,7 @@ async function feelingTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean
   // (Never the same reply twice in a row: a second worry straight after the first gets the practical things; asked again after those,
   // one short line.)
   const steps = nextSteps(state, snap);
-  const stepsOrAgain = last?.text === steps ? nextAgain(snap) : steps;
+  const stepsOrAgain = last?.text === steps ? nextAgain(state, snap) : steps;
   if (moneyWorry(raw)) { c.readOnly = true; await say(c, 'reply', lastWasWorry(last?.text) ? stepsOrAgain : worryReply(raw, state, snap)); return true; }
   const vague = vagueFollowUp(raw);
   if (vague && (vague.money || talking)) { c.readOnly = true; await say(c, 'reply', stepsOrAgain); return true; }

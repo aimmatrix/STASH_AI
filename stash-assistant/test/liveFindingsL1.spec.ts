@@ -82,6 +82,9 @@ describe('in the chat', () => {
     expect(just).not.toMatch(MENU);
     expect(just).not.toBe(idk); // never the same reply twice in a row
     expect(just).not.toMatch(/invest|crypto|bitcoin|shares|isa/i);
+    // (Live retest, 19 Nov 2026: asked again, it still gives something to act on: the next biggest kind and where to see the rest.)
+    expect(just).toMatch(/^One more thing worth a look\. .+ is your next biggest everyday spend this month \(£[\d,]+\)\. Say "where did my money go this month" to see the rest\.$/);
+    expect(sentences(just)).toBeLessThanOrEqual(3);
 
     const ack = await w.ask('hmm ok');
     expect(ack).toBe("Okay. I'm here whenever you want to go through it.");

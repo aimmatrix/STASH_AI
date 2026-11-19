@@ -57,11 +57,11 @@ describe('C19: photos', () => {
   it('rig T5 EDGE-11: the same receipt twice is offered once; the question stays open', async () => {
     const w = await world();
     expect(await w.photo(TESCO())).toEqual(["Got your Tesco receipt, 5 items. Add this £15.20 to today's spending?"]);
-    expect(await w.photo(TESCO())).toEqual(['I already have your Tesco receipt.']);
+    expect(await w.photo(TESCO())).toEqual(['I already have your Tesco receipt (£15.20).']);
     // (Fix round 2, N3: "I already have…" came after the question, so a bare yes gets the question again; the next yes logs it.)
     expect(await w.say('yes')).toEqual(["Got your Tesco receipt, 5 items. Add this £15.20 to today's spending?"]);
     expect((await w.say('yes'))[0]).toMatch(/^Got it, £15\.20 on Tesco/);
-    expect(await w.photo(TESCO())).toEqual(['I already have your Tesco receipt.']);
+    expect(await w.photo(TESCO())).toEqual(['I already have your Tesco receipt (£15.20).']);
   });
   it('rig T3 PHOTO-10: undo after a photo log removes it and says so', async () => {
     const w = await world();

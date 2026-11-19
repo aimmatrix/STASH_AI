@@ -153,3 +153,13 @@ describe('words about a picture, the picture a moment later', () => {
     expect(w.timers.pending()).toBe(0);
   });
 });
+
+// Live retest (19 Nov 2026): a receipt sent again with "how much was this" got "I already have your Co-op receipt." and no amount.
+import { receiptAlreadyHave } from '../src/copy/receipt';
+describe('the same receipt again says its total', () => {
+  it('with a total, and without one', () => {
+    expect(receiptAlreadyHave({ shop: 'Co-op', total: 1140 })).toBe('I already have your Co-op receipt (£11.40).');
+    expect(receiptAlreadyHave({ shop: 'Co-op' })).toBe('I already have your Co-op receipt.');
+    expect(receiptAlreadyHave({ shop: null, total: 0 })).toBe('I already have your receipt.');
+  });
+});

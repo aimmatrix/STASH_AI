@@ -482,7 +482,7 @@ describe('132: a receipt short of its total by a tax-shaped gap', () => {
     const logged = await w.say('yes');
     expect(logged[0].text).toMatch(/^Got it, £15\.20 on Pret/);
     expect(w.spent()).toBe(before + 1520);
-    expect(texts(await w.photo())).toEqual(['I already have your Pret receipt.']);
+    expect(texts(await w.photo())).toEqual(['I already have your Pret receipt (£15.20).']);
     expect(w.s().baskets).toHaveLength(1);
   });
 
@@ -736,7 +736,7 @@ describe('rework 2, finding 1: a re-sent receipt is recognised after its key mov
     await w.photo();
     const before = w.spent();
     const again = await w.photo();
-    expect(texts(again)).toEqual(['I already have your Tesco receipt.']);
+    expect(texts(again)).toEqual(['I already have your Tesco receipt (£5.60).']);
     expect(w.s().baskets).toHaveLength(1);
     expect(w.s().flow).toBeUndefined();
     expect(findAt(w, 'TESCO', 'semi skimmed milk 2.272l')).toEqual([]);
@@ -753,7 +753,7 @@ describe('rework 2, finding 1: a re-sent receipt is recognised after its key mov
     expect(w.s().baskets![0]).toMatchObject({ shopKey: 'TESCO EXPRESS', txnId: 'b_late' });
     const before = w.spent();
     const again = await w.photo();
-    expect(texts(again)).toEqual(['I already have your Tesco receipt.']);
+    expect(texts(again)).toEqual(['I already have your Tesco receipt (£5.60).']);
     expect(w.s().baskets).toHaveLength(1);
     expect(findAt(w, 'TESCO', 'semi skimmed milk 2.272l')).toEqual([]);
     await w.say('yes');

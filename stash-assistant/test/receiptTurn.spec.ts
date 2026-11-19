@@ -180,7 +180,7 @@ describe('a Tesco receipt with Clubcard savings', () => {
     await w.photo();
     await w.say('yes');
     const again = await w.photo();
-    expect(texts(again)).toEqual(['I already have your Tesco receipt.']);
+    expect(texts(again)).toEqual(['I already have your Tesco receipt (£15.20).']);
     expect(w.s().baskets).toHaveLength(1);
     expect(w.store.prices.size()).toBe(5);
   });
