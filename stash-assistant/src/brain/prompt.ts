@@ -416,8 +416,12 @@ export function contextForPrompt(ctx: ChatContext): Record<string, unknown> {
     // (Gemini replies, 19 Nov 2026: an answer from moneyFacts carries no pendingQuestion: gemini-3.1-flash-lite pasted the waiting set-up
     // question and its options under the answer, which the router asks again itself, and the reply was refused as too long. The message
     // that asked it is still in recent.)
-    const { pendingQuestion: _waiting, ...rest } = head;
-    return { ...rest, ...subject, moneyFacts: maskDeep(facts, mask), allowedDates: ctx.allowedDates ?? [], recent: threadForPrompt(ctx, mask, topic), ...replyingToField(ctx) };
+    // (Item 8, 19 Nov 2026, cost: Gemini caches a request's leading tokens while they are byte-identical to an earlier request's. What
+    // changes with each text goes last: `today`, and in moneyFacts the groups a spend changes at once (FACTS_LAST). Every fact is still
+    // sent; only the order changed. A fuller reorder (finished periods before running ones, the rules moved) shared more of the request
+    // but gemini-3.1-flash-lite then refused 7-20% of open answers against 0% before, so only these moves were kept.)
+    const { pendingQuestion: _waiting, today, ...rest } = head;
+    return { ...rest, moneyFacts: lastOf(maskDeep(facts, mask), FACTS_LAST), today, ...subject, allowedDates: ctx.allowedDates ?? [], recent: threadForPrompt(ctx, mask, topic), ...replyingToField(ctx) };
   }
   return {
     ...head,
@@ -428,6 +432,16 @@ export function contextForPrompt(ctx: ChatContext): Record<string, unknown> {
     recent: threadForPrompt(ctx, mask, topic),
     ...replyingToField(ctx),
   };
+}
+
+/** Item 8: the moneyFacts groups that change with every spend, sent last (in this order); the rest keep their order before them. */
+export const FACTS_LAST = ['comparisons', 'dayByDay', 'todayAndWeek'];
+/** The same object with `keys` moved to the end, in that order. Nothing is added or removed. */
+export function lastOf(o: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(o)) if (!keys.includes(k)) out[k] = v;
+  for (const k of keys) if (k in o) out[k] = o[k];
+  return out;
 }
 
 /** Transport (D3): `replyingTo`, masked as a turn is and cut to REPLYING_TO_MAX_CHARS, last in CONTEXT (it changes every message). */
@@ -543,9 +557,12 @@ export function retryAsk(text: string, reason: string, detail: ChatContext['repl
 }
 
 export function buildReplySystemPrompt(ctx: ChatContext): string {
+  // (Item 8, 19 Nov 2026, cost: the rules for a kept subject and an inline reply come and go between two texts, so they are said after
+  // CONTEXT, where their presence never changes the part two requests share.)
   const subjectLine = ((ctx as AiChatContext).ai?.subject ? ` ${SUBJECT_RULE}` : '') + (ctx.replyingTo ? ` ${REPLYING_TO_RULE}` : ''); // transport (D3)
-  if ((ctx as AiChatContext).ai?.facts) return `${SYSTEM_PROMPT} ${SECURITY_RULES} ${OPEN_CHAT_RULES} ${GUARD_RULES} ${STYLE_RULE} ${AVOID_WORDS}${subjectLine}\n\nCONTEXT:\n${JSON.stringify(contextForPrompt(ctx))}`;
-  return `${SYSTEM_PROMPT} ${SECURITY_RULES} ${GUARD_RULES} ${STYLE_RULE} ${AVOID_WORDS}${subjectLine}\n\nCONTEXT:\n${JSON.stringify(contextForPrompt(ctx))}`;
+  const after = subjectLine ? `\n\n${subjectLine.trim()}` : '';
+  if ((ctx as AiChatContext).ai?.facts) return `${SYSTEM_PROMPT} ${SECURITY_RULES} ${OPEN_CHAT_RULES} ${GUARD_RULES} ${STYLE_RULE} ${AVOID_WORDS}\n\nCONTEXT:\n${JSON.stringify(contextForPrompt(ctx))}${after}`;
+  return `${SYSTEM_PROMPT} ${SECURITY_RULES} ${GUARD_RULES} ${STYLE_RULE} ${AVOID_WORDS}\n\nCONTEXT:\n${JSON.stringify(contextForPrompt(ctx))}${after}`;
 }
 
 export const CLASSIFY_PROMPT = [
