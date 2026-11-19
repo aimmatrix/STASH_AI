@@ -528,7 +528,7 @@ export const CLASSIFY_PROMPT = [
   '- goal_add_money {goalName?, amount}: the user puts money into a goal. amount is whole pence',
   '- style_pref {detail?: short|normal|detailed, emoji?: true|false, callMe?: one first name, pence?: true|false, bullets?: true|false, tone?: casual|blunt|formal|gentle, simple?: true|false}: the user says how Stash should reply from now on. Only these fields and values; any other wish is unknown',
   '- command {say}: the text plainly asks for one of the COMMANDS below and no type above fits. say is that COMMANDS sentence'
-    + ' copied exactly (never the user\'s own words; a text that does not say what it wants is not a command),'
+    + ' copied exactly (never the user\'s own words; a text that does not say what it wants is not a command, nor one that only tells you something, "my dad always asks about my savings"),'
     + ' with every {slot} replaced by its value (no braces left): {goal} a name from goalNames, {account} a name from accountNames (or savings, current account, credit card),'
     + ' {category} the kind of spending in their words (food, transport, shopping, going out, drinks, subscriptions), {period} one of today,'
     + ' yesterday, this week, last week, this month, last month. "that one", "the first one" or "the other one" is read from the recent messages.',
@@ -548,11 +548,11 @@ export const QUESTION_PROMPT = [
   'Decide how Stash should answer it. Reply with JSON only, one of:',
   '{"answer": "command", "say": "<a COMMANDS sentence>", "confidence": 0 to 1} when one COMMANDS sentence answers EXACTLY what they asked: the same period, the same kind of spending, the same ONE goal or account, the same measure (spent, left, saved, still to save, on track). say is copied word for word from COMMANDS with every {slot} filled, no braces left:'
     + ' {goal} a whole name from goalNames, {account} a name from accountNames (or savings, current account, credit card), {category} the kind of spending in their words (food, eating out, groceries, transport, shopping, going out, drinks, subscriptions, health),'
-    + ' {period} one of today, yesterday, this week, last week, this month, last month.',
+    + ' {period} one of today, yesterday, this week, last week, this month, last month, exactly as they meant it ("the day before that", a weekday, a date or "since payday" is facts). {category} is a kind of spending, never a period: all spending in a period is facts.',
   '{"answer": "facts", "confidence": 0 to 1} when no COMMANDS sentence answers exactly that: another period or a mix of periods, why / how come / should I / what can I do / is that bad or ok, a comparison, money in against spending, a judgement, an explanation of Stash\'s last answer, or a command that would answer only part of it. Stash then answers from their figures.',
   '{"answer": "other", "confidence": 0 to 1} when it does not ask about their money: thanks, small talk, a spend or payment to log, something to change, a reply to a question Stash asked, taking something back ("never mind, leave it"), or a question about Stash itself (what it can do, what it remembers).',
-  'Read the recent messages: a follow-up keeps the subject of the last question and answer and changes only what it names (after shopping this month, "and last week?" is shopping last week; after Chase\'s balances, "and plaid?" is the Plaid bank; after one goal, "the other one" is the other name in goalNames; after a pay day, "before then" means before that pay day).'
-    + ' A correction ("no, this month", "I meant the Italy holiday goal") replaces what Stash got wrong in its last answer. A question about one goal is never "show my goals".'
+  'Read the recent messages: a follow-up keeps the subject of the last question and answer and changes only what it names (after shopping this month, "and last week?" is shopping last week; after one bank\'s balances, "and monzo?" is "how much is in my Monzo"; after one goal, "the other one" is the other name in goalNames; after a pay day, "before then" means before that pay day).'
+    + ' A correction ("no, this month", "I meant last week") replaces what Stash got wrong in its last answer; one that names a goal ("I meant the car goal") is "how is my {goal} goal doing". A question about one goal is never "show my goals".'
     + ' When they name only a bank ("plaid", "chase"), {account} is that bank\'s name from accountNames (every account there), never one of its accounts. {category} is a kind of spending, never a shop or a person: a question about a shop ("at tesco") or a payee is facts.'
     + ' Which account, goal or kind has more, less, the most or the least is facts. "my goals" (plural, none named) is "show my goals".',
   'COMMANDS:',
