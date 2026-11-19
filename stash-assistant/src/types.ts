@@ -959,6 +959,12 @@ export interface UserState {
    */
   undoTurn?: { inbox: number; outbox: number };
   /**
+   * Rehearsal fix 2 (19 Nov): how long the conversation was at the end of the last turn in which an undo ACTED (a change was put back).
+   * A plain "undo" while the conversation is exactly that long again (plus the message being read) goes one further back, as "undo the
+   * one before" does (router.ts undoLast). Absent on older saves: a second "undo" then says it is already undone.
+   */
+  undoneTurn?: { inbox: number; outbox: number };
+  /**
    * Polish run (17 Nov 2026): what the person's own data looked like (brain/lastThing.ts changeMark) at the end of that turn. A bare "undo"
    * within UNDO_DIRECT_MS acts directly while it is still the same: only read-only messages came in between. Absent on older saves.
    */

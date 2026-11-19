@@ -142,7 +142,9 @@ describe('undo the last thing', () => {
     await w.say('I spent £12 on lunch');
     expect(await w.one('undo')).toMatch(/^Removed: £12 on lunch\./);
     expect(w.cash().map((t) => t.amount)).toEqual([-500]);
-    // undoing twice does not take a second item
+    // (Rehearsal fix 2, 19 Nov: a plain "undo" straight after an undo means the one before, as "undo the one before" does. With
+    // anything in between it still takes nothing more.)
+    await w.say('how much can I spend today?');
     const again = await w.one('undo');
     expect(again).toMatch(/already undone/);
     expect(w.cash().map((t) => t.amount)).toEqual([-500]);
@@ -737,13 +739,14 @@ describe('only the last thing that happened is undone or corrected without being
     expect(await w.one('undo my answer')).toMatch(/^Undone: your answer/);
   });
 
-  it('"undo" right after an undo and "the one before" still go one at a time', async () => {
+  it('"undo" right after an undo goes one further back (rehearsal fix 2), one at a time, then says there is nothing before', async () => {
     const w = await world();
     await w.say('I spent £5 on coffee');
     await w.say('I spent £12 on lunch');
     await w.say('undo');
-    expect(await w.one('undo')).toMatch(/already undone/);
-    expect(await w.one('undo the one before')).toMatch(/^Removed: £5 on coffee\./);
+    expect(await w.one('undo')).toMatch(/^Removed: £5 on coffee\./);
+    expect(w.cash()).toHaveLength(0);
+    expect(await w.one('undo')).toMatch(/nothing before that/i);
   });
 });
 

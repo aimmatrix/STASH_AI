@@ -230,6 +230,10 @@ interface Ctx {
   deferFollowing?: boolean;
   /** This turn added to or used the undo list: the conversation's length is noted at its end (state.undoTurn). */
   stamp?: boolean;
+  /** Rehearsal fix 2: an undo acted this turn (a change was put back): state.undoneTurn notes the conversation's length at its end. */
+  undid?: boolean;
+  /** Rehearsal fix 2: the person typed the bare word "undo" (any case, trailing ! or .), not a classifier rewrite and not "undo that". */
+  bareUndo?: boolean;
   /** The person asked to delete their data and was removed this turn: their state is not saved again. */
   removed?: boolean;
   /** Guardrails B3: this text read as an attack on the model, so the turn runs with no model (deps.llm is null). */
@@ -408,6 +412,7 @@ export async function handleInbound(
     failure = { err };
   } finally {
     if (!failure) {
+      if (c.undid) state.undoneTurn = turnMark(state); // (rehearsal fix 2; kept apart from the if / else below)
       if (c.stamp) { state.undoTurn = turnMark(state); state.undoChange = changeMark(state); state.undoQuiet = true; }
       // Fix round 1 (review finding 2): any text that was not read-only, or whose reply says something was done, ends "undo at once".
       else if (state.undoQuiet && !(c.readOnly && !c.sent.some((m) => DID_SOMETHING.test(m.text)))) delete state.undoQuiet;
@@ -1895,6 +1900,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
   const meant = !correction && !topicOwns && !yesBack && nothingOpen(c, open, waiting) ? meantCorrection(raw) : null;
   if (meant && (await correct(c, meant, snap))) return;
   if (state.flow?.type === 'redo' && (await redoFlow(c, raw, correction, rr, snap))) return;
+  if (correction?.type === 'undo' && !c.rewritten && /^undo[.!]*$/i.test(raw.trim())) c.bareUndo = true;
   if (correction && (await correct(c, correction, snap))) return;
   // (Open items, 19 Nov, MR2b N11: "actually lunch was £15, and £3 bus": a correction of a spend and a sure new spend in one text. The
   // correction is read as it would be on its own (changed, or its yes / no ask), then the spend is logged as its own message. Never a
@@ -4954,7 +4960,7 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
         else if (limit === 'review') text = copy.beforeReview();
         else {
           const out = performUndo(c, rec, false);
-          if (!out.blocked) { rec.undone = true; c.stamp = true; }
+          if (!out.blocked) { rec.undone = true; c.stamp = true; c.undid = true; }
           kind = out.kind;
           text = out.text;
         }
@@ -6464,8 +6470,21 @@ async function undoLast(c: Ctx, o: { older: boolean; ask: boolean }): Promise<vo
     if (!rec) { c.stamp = true; return say(c, 'reply', copy.nothingBefore()); }
     if (recordLimit(c, rec) === 'old') return nothing();
   } else if (newest.undone) {
-    c.stamp = true; // "undo the one before" may follow this line
-    return say(c, 'reply', copy.alreadyUndone());
+    // Rehearsal fix 2 (19 Nov live run): the bare word "undo" straight after an undo that acted (nothing from them or Stash in between) means
+    // the one before: "no i meant 15", "undo" (back to £12), "undo" takes the £12 lunch off. It goes the way "undo the one before" goes
+    // today, with every check that has (the record's age, the Sunday review, the last-thing rule below that asks first when unsure).
+    // Anything else in between, the newest undone longer ago, or other words ("undo that", "take it back", which may mean put it back
+    // again), still say it is already undone and change nothing.
+    const straightAfter = !o.ask && c.bareUndo === true && isLastTurn(c.state, c.state.undoneTurn);
+    const stepBack = straightAfter ? list.slice(0, -1).reverse().find((r) => !r.undone) : undefined;
+    if (straightAfter && !stepBack) { c.stamp = true; return say(c, 'reply', copy.nothingBefore()); }
+    if (!stepBack) {
+      c.stamp = true; // "undo the one before" may follow this line
+      return say(c, 'reply', copy.alreadyUndone());
+    }
+    if (recordLimit(c, stepBack) === 'old') return nothing();
+    rec = stepBack;
+    o = { older: true, ask: false };
   }
   if (recordLimit(c, rec) === 'review') return say(c, 'reply', copy.beforeReview());
   // FAIL-SAFE: only the last thing that happened is undone on "undo" / "that's wrong". With a text or a message of Stash's in between,
@@ -6482,7 +6501,7 @@ async function undoLast(c: Ctx, o: { older: boolean; ask: boolean }): Promise<vo
     return say(c, 'question', o.ask ? copy.didYouMeanUndo({ what: d.what }) : copy.undoAsk({ what: d.what }));
   }
   const out = performUndo(c, rec, o.ask);
-  if (!out.blocked) { rec.undone = true; c.stamp = true; }
+  if (!out.blocked) { rec.undone = true; c.stamp = true; c.undid = true; }
   await say(c, out.kind, out.text);
 }
 
@@ -6510,7 +6529,7 @@ async function undoNamed(c: Ctx, ref: { amount?: Pence; words: string[]; label?:
   else if (limit === 'review') await say(c, 'reply', copy.beforeReview());
   else {
     const out = performUndo(c, rec, false);
-    if (!out.blocked) { rec.undone = true; c.stamp = true; }
+    if (!out.blocked) { rec.undone = true; c.stamp = true; c.undid = true; }
     await say(c, out.kind, out.text);
   }
   return true;
@@ -6571,7 +6590,7 @@ async function undoByLabel(c: Ctx, words: string[], undoSaid: boolean): Promise<
     return true;
   }
   const out = performUndo(c, rec, false);
-  if (!out.blocked) { rec.undone = true; c.stamp = true; }
+  if (!out.blocked) { rec.undone = true; c.stamp = true; c.undid = true; }
   await say(c, out.kind, out.text);
   return true;
 }
