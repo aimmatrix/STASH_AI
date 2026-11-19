@@ -462,7 +462,7 @@ describe('goals', () => {
     const confirm = await say('march');
     expect(kinds(confirm)).toEqual(['goal_confirm']);
     expect(confirm[0].text).toContain('£400 by 1 Mar is *£25 a week*');
-    expect(confirm[0].text).toContain(`Your week goes from £${budgetBefore / 100} to £${budgetBefore / 100 - 25}`);
+    expect(confirm[0].text).toContain(`Your weekly amount goes from £${budgetBefore / 100} to £${budgetBefore / 100 - 25} from now on`);
     expect(confirm[0].text).toContain('1 Yes, start it');
     expect(state.flow).toMatchObject({ type: 'goal', awaiting: 'confirm' });
     expect(state.goals).toHaveLength(0); // only confirm activates

@@ -79,7 +79,7 @@ import { notMeSendTurn, sendMoneyTurn } from './sendMoneyTurn';
 import { scheduledListTurn } from './sendLater';
 import { secretTurn } from './secretTurn';
 import { crisisReply } from './crisisTurn';
-import { ackReply, helpAgain, lastWasWorry, moneyWorry, nextAgain, nextSteps, plainAck, vagueFollowUp, worryReply } from './worryTurn';
+import { ackReply, fixItFollowUp, helpAgain, lastWasShortfall, lastWasWorry, moneyWorry, nextAgain, nextSteps, plainAck, vagueFollowUp, worryReply } from './worryTurn';
 import { dormantTurn } from './dormantTurn';
 import { lockTurn } from './lockTurn';
 import { privateTurn } from './privateTurn';
@@ -113,7 +113,7 @@ import { runwayOn, runwayTurn } from './runwayTurn';
 import { accountsAsk, accountsReply } from './balanceTurn';
 import { AMOUNT_CHANGE, CLEAR_CANCEL, CORRECTION_ANY, HARMLESS, pastYesFillers, plainNo, plainYes, readReply, strictYesRaw, type RestRead, doubtMarks } from './replyRead';
 import { correctionShape, correctsLast, followUpShape, goalsNamedIn, kindsOf, plainForCode, questionShape, rulesOwnQuestion } from './askRead';
-import { accountCompareReply, asksSomething as asksQuestion, cantLine, codeAnswer, gotLead, namesOther, namesShop, payDayReply, type CodeReply } from './askAnswers';
+import { accountCompareReply, asksSomething as asksQuestion, cantLine, codeAnswer, gotLead, namesOther, namesShop, payDayReply, shortMonthReply, type CodeReply } from './askAnswers';
 import * as askCopy from '../copy/ask';
 import { sandboxTransfersTurn } from './sandboxTransfers';
 import { describeOwe, oweTurn, readNeed, undoOwe } from './oweTurn';
@@ -230,6 +230,10 @@ interface Ctx {
   deferFollowing?: boolean;
   /** This turn added to or used the undo list: the conversation's length is noted at its end (state.undoTurn). */
   stamp?: boolean;
+  /** Rehearsal fix 2: an undo acted this turn (a change was put back): state.undoneTurn notes the conversation's length at its end. */
+  undid?: boolean;
+  /** Rehearsal fix 2: the person typed the bare word "undo" (any case, trailing ! or .), not a classifier rewrite and not "undo that". */
+  bareUndo?: boolean;
   /** The person asked to delete their data and was removed this turn: their state is not saved again. */
   removed?: boolean;
   /** Guardrails B3: this text read as an attack on the model, so the turn runs with no model (deps.llm is null). */
@@ -408,6 +412,7 @@ export async function handleInbound(
     failure = { err };
   } finally {
     if (!failure) {
+      if (c.undid) state.undoneTurn = turnMark(state); // (rehearsal fix 2; kept apart from the if / else below)
       if (c.stamp) { state.undoTurn = turnMark(state); state.undoChange = changeMark(state); state.undoQuiet = true; }
       // Fix round 1 (review finding 2): any text that was not read-only, or whose reply says something was done, ends "undo at once".
       else if (state.undoQuiet && !(c.readOnly && !c.sent.some((m) => DID_SOMETHING.test(m.text)))) delete state.undoQuiet;
@@ -1314,6 +1319,8 @@ async function feelingTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean
   if (moneyWorry(raw)) { c.readOnly = true; await say(c, 'reply', lastWasWorry(last?.text) ? stepsOrAgain : worryReply(raw, state, snap)); return true; }
   const vague = vagueFollowUp(raw);
   if (vague && (vague.money || talking)) { c.readOnly = true; await say(c, 'reply', stepsOrAgain); return true; }
+  // (Rehearsal fix 6: "what can i do about it" right after a money-shortfall answer or a money worry: the practical things, by code.)
+  if (talking && fixItFollowUp(raw) && (lastWasShortfall(last!.text) || lastWasWorry(last!.text))) { c.readOnly = true; await say(c, 'reply', stepsOrAgain); return true; }
   if (plainAck(raw) && talking && !asksSomething(last!.text)) { c.readOnly = true; await say(c, 'reply', ackReply(last!.text)); return true; }
   return false;
 }
@@ -1895,6 +1902,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
   const meant = !correction && !topicOwns && !yesBack && nothingOpen(c, open, waiting) ? meantCorrection(raw) : null;
   if (meant && (await correct(c, meant, snap))) return;
   if (state.flow?.type === 'redo' && (await redoFlow(c, raw, correction, rr, snap))) return;
+  if (correction?.type === 'undo' && !c.rewritten && /^undo[.!]*$/i.test(raw.trim())) c.bareUndo = true;
   if (correction && (await correct(c, correction, snap))) return;
   // (Open items, 19 Nov, MR2b N11: "actually lunch was £15, and £3 bus": a correction of a spend and a sure new spend in one text. The
   // correction is read as it would be on its own (changed, or its yes / no ask), then the spend is logged as its own message. Never a
@@ -2118,6 +2126,12 @@ async function route(c: Ctx, raw: string): Promise<void> {
     const pd = payDayReply(raw, state, await currentSnapshot(c, snap));
     // (Their own note about pay, "I get paid on the 25th", rides it in their words, as it rode the model's answer: router.ts noteLineFor.)
     if (pd) { if (c.asOf) c.figures = true; c.readOnly = true; await sayCode(c, { ...pd, text: withNoteLine(pd.text, noteLineFor(state, raw, c.now)) }); return; }
+  }
+  // (Rehearsal fix 5, 19 Nov live run: "why am i always skint by the end of the month" is the code's own, model or not: the last full
+  // month, never "this month so far" (askAnswers.ts shortMonthReply). Read the same way as the pay day above.)
+  if (!c.images && !waiting && !open && shortMonthReply(raw, state, snap)) {
+    const sm = shortMonthReply(raw, state, await currentSnapshot(c, snap));
+    if (sm) { if (c.asOf) c.figures = true; c.readOnly = true; await sayCode(c, sm); return; }
   }
   const plainAsk = !c.images && plainForCode(raw);
   if (plainAsk && (await askedAnswerTurn(c, raw, rr, snap, { waiting: !!waiting || !!open }))) return;
@@ -4630,7 +4644,7 @@ async function answerPending(
     track(c.deps, state, 'question_answered', { kind: q.kind }, q.id);
     const change = recomputePlan(state, c.now);
     // Security S4.4 (private mode only): the note names the payer or shop ("I'll count ZED QUARTERMAINE as income"): left out.
-    const ack = copy.answerAck({ before: change.before, after: change.after, note: privateModeOn(state) ? undefined : r.note });
+    const ack = copy.answerAck({ before: change.before, after: change.after, note: privateModeOn(state) ? undefined : r.note, prorated: change.snapshot.plan.prorated });
     await say(c, 'answer_ack', mode.lead ? `${mode.lead} ${ack}` : ack);
     // Task 10.4 (BASKETS_ENABLED=1): a basket answer with words is priced after this turn, and the priced lines follow as one reply.
     if (r.question.kind === 'basket') startBasketPricing(state, r.question, { deps: c.deps, userId: c.userId });
@@ -4776,6 +4790,8 @@ async function splitConfirm(c: Ctx, flow: Extract<FlowState, { type: 'split' }>,
     ...(made.noSplitsBefore ? { noSplitsBefore: true as const } : {}), ...(made.noKnowledgeBefore ? { noKnowledgeBefore: true as const } : {}),
   });
   await say(c, 'reply', lines.forward);
+  // Rehearsal fix 3: the pay-back question last, whole, after the message to forward and its link.
+  if (lines.question) await say(c, 'question', lines.question);
 }
 
 /**
@@ -4954,7 +4970,7 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
         else if (limit === 'review') text = copy.beforeReview();
         else {
           const out = performUndo(c, rec, false);
-          if (!out.blocked) { rec.undone = true; c.stamp = true; }
+          if (!out.blocked) { rec.undone = true; c.stamp = true; c.undid = true; }
           kind = out.kind;
           text = out.text;
         }
@@ -4997,7 +5013,7 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
         if (optionKey === '2') return confirmGoal(c, snap, 'smaller');
         if (no || optionKey === '3') return confirmGoal(c, snap, 'cancel');
         if (side) return false;
-        if (flow.proposal) { flow.at = nowIso(c); await say(c, 'goal_confirm', copy.goalConfirm(flow.proposal, { signUp: linkingGoal(c) })); }
+        if (flow.proposal) { flow.at = nowIso(c); await say(c, 'goal_confirm', copy.goalConfirm(flow.proposal, { signUp: linkingGoal(c), leftThisWeek: leftWithGoal(c, flow.proposal) })); }
         return true;
       }
       if (side) return false;
@@ -5684,7 +5700,19 @@ async function advanceGoal(c: Ctx, snap: Snapshot): Promise<void> {
   }
   flow.awaiting = 'confirm';
   flow.proposal = proposal;
-  return say(c, 'goal_confirm', copy.goalConfirm(proposal, { signUp: linkingGoal(c) }));
+  return say(c, 'goal_confirm', copy.goalConfirm(proposal, { signUp: linkingGoal(c), leftThisWeek: leftWithGoal(c, proposal) }));
+}
+
+/**
+ * Rehearsal fix 4: what would be left of THIS week with the proposed goal on, by the engine itself (the same re-plan activate runs, on a
+ * copy of the person's state: nothing of theirs changes). Undefined when it cannot be worked out (the plan then names only the weekly amount).
+ */
+function leftWithGoal(c: Ctx, proposal: GoalProposal): Pence | undefined {
+  try {
+    const trial = structuredClone(c.state);
+    trial.goals.push(activateGoal(proposal, 'g_trial', nowIso(c)));
+    return recomputePlan(trial, c.now).snapshot.day.remainingWeek;
+  } catch { return undefined; }
 }
 
 async function goalInput(c: Ctx, raw: string, flow: GoalFlow, snap: Snapshot): Promise<void> {
@@ -5749,7 +5777,7 @@ async function confirmGoal(c: Ctx, snap: Snapshot, choice: 'start' | 'smaller' |
 
   if (choice === 'start') {
     // Hardening C2 (MON-8): a goal that would take the whole week is not started by a yes; the proposal is shown again.
-    if (copy.goalTakesWholeWeek(proposal) && !linkingGoal(c)) { flow.at = nowIso(c); await say(c, 'goal_confirm', copy.goalConfirm(proposal)); return true; }
+    if (copy.goalTakesWholeWeek(proposal) && !linkingGoal(c)) { flow.at = nowIso(c); await say(c, 'goal_confirm', copy.goalConfirm(proposal, { leftThisWeek: leftWithGoal(c, proposal) })); return true; }
     await activate(c, proposal);
     return true;
   }
@@ -5781,7 +5809,7 @@ async function activate(c: Ctx, proposal: GoalProposal): Promise<void> {
   state.flow = undefined;
   remember(c, { kind: 'goal_new', goalId: goal.id, goalName: goal.name });
   const change = recomputePlan(state, c.now);
-  if (!linkingGoal(c)) await say(c, 'goal_update', copy.goalUpdate({ kind: 'started', goal, budgetNow: change.snapshot.plan.budget }));
+  if (!linkingGoal(c)) await say(c, 'goal_update', copy.goalUpdate({ kind: 'started', goal, budgetNow: change.snapshot.plan.budget, leftThisWeek: change.snapshot.day.remainingWeek }));
 }
 
 async function addMoneyToGoal(c: Ctx, goalName: string | undefined, amount: Pence): Promise<void> {
@@ -6464,8 +6492,21 @@ async function undoLast(c: Ctx, o: { older: boolean; ask: boolean }): Promise<vo
     if (!rec) { c.stamp = true; return say(c, 'reply', copy.nothingBefore()); }
     if (recordLimit(c, rec) === 'old') return nothing();
   } else if (newest.undone) {
-    c.stamp = true; // "undo the one before" may follow this line
-    return say(c, 'reply', copy.alreadyUndone());
+    // Rehearsal fix 2 (19 Nov live run): the bare word "undo" straight after an undo that acted (nothing from them or Stash in between) means
+    // the one before: "no i meant 15", "undo" (back to £12), "undo" takes the £12 lunch off. It goes the way "undo the one before" goes
+    // today, with every check that has (the record's age, the Sunday review, the last-thing rule below that asks first when unsure).
+    // Anything else in between, the newest undone longer ago, or other words ("undo that", "take it back", which may mean put it back
+    // again), still say it is already undone and change nothing.
+    const straightAfter = !o.ask && c.bareUndo === true && isLastTurn(c.state, c.state.undoneTurn);
+    const stepBack = straightAfter ? list.slice(0, -1).reverse().find((r) => !r.undone) : undefined;
+    if (straightAfter && !stepBack) { c.stamp = true; return say(c, 'reply', copy.nothingBefore()); }
+    if (!stepBack) {
+      c.stamp = true; // "undo the one before" may follow this line
+      return say(c, 'reply', copy.alreadyUndone());
+    }
+    if (recordLimit(c, stepBack) === 'old') return nothing();
+    rec = stepBack;
+    o = { older: true, ask: false };
   }
   if (recordLimit(c, rec) === 'review') return say(c, 'reply', copy.beforeReview());
   // FAIL-SAFE: only the last thing that happened is undone on "undo" / "that's wrong". With a text or a message of Stash's in between,
@@ -6482,7 +6523,7 @@ async function undoLast(c: Ctx, o: { older: boolean; ask: boolean }): Promise<vo
     return say(c, 'question', o.ask ? copy.didYouMeanUndo({ what: d.what }) : copy.undoAsk({ what: d.what }));
   }
   const out = performUndo(c, rec, o.ask);
-  if (!out.blocked) { rec.undone = true; c.stamp = true; }
+  if (!out.blocked) { rec.undone = true; c.stamp = true; c.undid = true; }
   await say(c, out.kind, out.text);
 }
 
@@ -6510,7 +6551,7 @@ async function undoNamed(c: Ctx, ref: { amount?: Pence; words: string[]; label?:
   else if (limit === 'review') await say(c, 'reply', copy.beforeReview());
   else {
     const out = performUndo(c, rec, false);
-    if (!out.blocked) { rec.undone = true; c.stamp = true; }
+    if (!out.blocked) { rec.undone = true; c.stamp = true; c.undid = true; }
     await say(c, out.kind, out.text);
   }
   return true;
@@ -6571,7 +6612,7 @@ async function undoByLabel(c: Ctx, words: string[], undoSaid: boolean): Promise<
     return true;
   }
   const out = performUndo(c, rec, false);
-  if (!out.blocked) { rec.undone = true; c.stamp = true; }
+  if (!out.blocked) { rec.undone = true; c.stamp = true; c.undid = true; }
   await say(c, out.kind, out.text);
   return true;
 }
@@ -6652,7 +6693,7 @@ function performUndo(c: Ctx, rec: UndoRecord, ask: boolean): { kind: OutboundKin
       // (an answered question may no longer be in the list once its answer applies: it is put back, then the engine re-reads everything.)
       state.questions = state.questions.some((x) => x.id === reopened.id) ? state.questions.map((x) => (x.id === reopened.id ? reopened : x)) : [...state.questions, reopened];
       const change = recomputePlan(state, c.now);
-      const week = weekChange(change.before, change.after);
+      const week = weekChange(change.before, change.after, { prorated: change.snapshot.plan.prorated });
       const undone = copy.undoneAnswer({ label: ch.label, week });
       // "that's wrong": ask the question again, as the one question of this message. A plain undo only says it is open again.
       // Security S4.4 (private mode only): the question names a payment, so it is a link line.

@@ -35,9 +35,9 @@ describe('C12: a goal proposal open (live 8.3)', () => {
     await w.say('save £400 for a holiday by March'); await w.say('1');
     await w.say('save £500 for a bike by March');
     const out = await w.say('cancel my holiday goal');
-    expect(out[0]).toMatch(/^Okay, I've dropped Holiday\. Your week is back to \*£230\*/);
+    expect(out[0]).toMatch(/^Okay, I've dropped Holiday\. Your weekly amount is back to \*£230\*/);
     // live 8.2: the open proposal is worked out again from the restored week (it said "from £205" before the cancel).
-    expect(out[1]).toMatch(/^Bike: £500 by 1 Mar is \*£32 a week\*\. Your week goes from £230 to £198\./);
+    expect(out[1]).toMatch(/^Bike: £500 by 1 Mar is \*£32 a week\*\. Your weekly amount goes from £230 to £198 from now on, which leaves £[\d,]+ for the rest of this week\./);
     expect(w.s().goals).toEqual([]);
   });
 });

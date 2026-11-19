@@ -62,6 +62,14 @@ export function requestCancelled(minor: number, currency: PayRequest['currency']
   return `Done. Your ${amountOf(minor, currency)} request${forWhat(label)} is cancelled and its link no longer works.`;
 }
 
+/**
+ * Rehearsal fix 7 (19 Nov live run): "cancel my request" when the newest one was still waiting for pay-back details. It was never made
+ * and no link went out, so nothing "no longer works": say what is true.
+ */
+export function requestNotMade(minor: number, currency: PayRequest['currency'], label?: string): string {
+  return `Okay, I won't make your ${amountOf(minor, currency)} request${forWhat(label)}. It was still waiting for your pay-back details, so no link was sent.`;
+}
+
 export const NO_REQUEST_TO_CANCEL = 'You have no open requests to cancel.';
 export const REQUEST_NO_AMOUNT = 'How much should the request be for? Say something like "request £20 for tickets".';
 export const REQUEST_TOO_BIG = (max: string) => `I can make requests up to ${max}. Say a smaller amount.`;

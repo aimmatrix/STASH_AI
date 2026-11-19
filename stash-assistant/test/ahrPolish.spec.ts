@@ -369,7 +369,8 @@ describe('9. wording and layout', () => {
     expect(ask).toMatch(/^Split £48 .*you and Sam\. Shall I save it\?$/);
     const saved = (await p.run('yes')).out;
     expect(saved).toMatch(/Split saved: Sam owes you £24\.\n\nForward the next message and its link to Sam\./);
-    expect(saved).toMatch(/\n\nHow should people pay you back\?/);
+    // (Rehearsal fix 3: the pay-back question goes last, in a message of its own, after the message to forward.)
+    expect(saved).toMatch(/Pay me here: [^\n]*\n+How should people pay you back\?[^\n]*$/);
   });
   it.each(['split £30 pizza with my friend Jay', 'split £30 pizza with my flatmate Jay', 'split £30 pizza with my brother Jay'])('g. "%s" names Jay', async (t) => {
     const p = await person({ goals: TWO });

@@ -1299,6 +1299,47 @@ const IN_VS_OUT_SHAPES = shapes([
 ]);
 
 /**
+ * Rehearsal fix 5 (19 Nov live run): "why am i always skint / broke / short / out of money by the end of the month". A question about a
+ * pattern, so it is answered from the last FULL month (money in, bills, everyday spending, what was left, the biggest everyday kind),
+ * by code, model or not (router.ts runs it before any model, as it does pay day). "This month so far" always looks like more out than in
+ * before pay day, and the model led with it every run. Money in leaves out every payment the person said is not income (an excluded
+ * income stream's payments). Null (the month-by-month answer below, or the model) when there is no bank, no full month seen, or nothing
+ * came in that month.
+ */
+const SHORT_MONTH_SHAPES = shapes([
+  `(?:but |so |and )?why (?:am i|do i|i'm|im|is it i'm|is it that i'm|is it that i am) (?:always |so |still |constantly |forever |usually |often |every month )?(?:broke|skint|short|short of money|out of money|running out of money|run out of money|running low|low on money|strapped)(?: by| at| before| towards| near| come)?(?: the end of (?:the|every|each|my) month| every month| month end| the month end| payday| pay day| all the time)?`,
+  `(?:but |so |and )?why do i (?:always |usually |often )?(?:run out of money|run short|end up (?:broke|skint|short))(?: by| at| before| towards)?(?: the end of (?:the|every|each|my) month| every month| payday| pay day)?`,
+  `(?:but |so |and )?how come (?:i'm|i am|im) (?:always |so |still |usually )?(?:broke|skint|short|out of money)(?: by| at| before)?(?: the end of (?:the|every|each|my) month| every month| payday)?`,
+]);
+const SHORT_KIND: Partial<Record<Category, string>> = { Food: 'Food', Transport: 'Transport', Shopping: 'Shopping', Entertainment: 'Going out', Health: 'Health', Subscriptions: 'Subscriptions' };
+
+export function shortMonthReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
+  if (!ask(raw) || !wholeMatch(raw, SHORT_MONTH_SHAPES)) return null;
+  if (banksOf(state).length === 0) return null;
+  const start = shiftMonths(monthStart(snap.today), -1);
+  const end = monthEnd(start);
+  const view = seen({ from: start, to: end }, heldFrom(state, snap));
+  if (!view || view.part) return null;
+  const notIncome = new Set(snap.analysis.incomes.filter((s) => s.status === 'excluded').flatMap((s) => s.txnIds));
+  const inn = moneyInBetween(state, snap, start, end, notIncome);
+  if (inn <= 0) return null;
+  const sp = spendingBetween(state, snap, start, end);
+  if (sp.total === 0) return null;
+  const bills = sp.total - sp.everyday;
+  const top = [...sp.everydayByCat.entries()].filter(([c, v]) => v > 0 && !!SHORT_KIND[c]).sort((a, b) => b[1] - a[1])[0];
+  const diff = inn - sp.total;
+  // (The lines a person reads add up: whole pounds when the rounded figures do, else pounds and pence, lineFormat.)
+  const f = lineFormat([inn, -bills, -sp.everyday], diff, sp.back);
+  return {
+    lock: 'income',
+    text: askCopy.shortMonth({
+      month: MONTH_NAMES[Number(start.slice(5, 7)) - 1], moneyIn: f(inn), bills: bills > 0 ? f(bills) : null, everyday: f(sp.everyday),
+      left: diff > 0 ? f(diff) : null, over: diff < 0 ? f(-diff) : null, top: top ? { name: SHORT_KIND[top[0]]!, amount: money(top[1]) } : null,
+    }),
+  };
+}
+
+/**
  * "am I spending more than I earn", "why am I always broke": money in beside spending, a month at a time, by the engine. Money in is a
  * locked topic: in private mode the whole answer goes behind the link, as the money-in breakdown does (lock 'income').
  * Review fix 2 (finding 5): with no bank linked Stash cannot see money coming in, so it is left out, never said as "£0 in".
@@ -1349,7 +1390,7 @@ export function codeAnswer(raw: string, state: UserState, snap: Snapshot, now: D
   return goalReply(raw, state, snap) ?? billsBeforePayReply(raw, state, snap) ?? payInMonthReply(raw, state, snap) ?? payDayReply(raw, state, snap) /* (live findings L4: the code's own, model or not) */
     ?? billsInPeriodReply(raw, state, snap) ?? incomeReply(raw, state, snap)
     ?? periodSpentReply(raw, state, snap) ?? weekLeftReply(raw, state, snap) ?? todayLeftReply(raw, state, snap) ?? roomReply(raw, state, snap)
-    ?? shopReply(raw, state, snap) ?? kindPeriodReply(raw, state, snap) ?? breakdownReply(raw, state, snap) ?? moneyInReply(raw, state, snap) ?? inVsOutReply(raw, state, snap)
+    ?? shopReply(raw, state, snap) ?? kindPeriodReply(raw, state, snap) ?? breakdownReply(raw, state, snap) ?? moneyInReply(raw, state, snap) ?? shortMonthReply(raw, state, snap) ?? inVsOutReply(raw, state, snap)
     ?? (follow ? followPeriodReply(raw, state, snap) : null) ?? (withModel ? null : judgeReply(raw, state, snap, now));
 }
 

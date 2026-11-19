@@ -36,7 +36,7 @@ describe('A. the same text twice from the same person', () => {
     const w = await transportWorld();
     const inBefore = w.s().inbox.length;
     await w.loop('how much can I spend today?', 'm1');
-    sec(w, 4);
+    sec(w, 2); // a double tap: the answer left a moment ago, not yet read (rule 6 lets a copy through once it has been there 3 s)
     await w.loop('How much can I spend today', 'm2');
     expect(w.imSent()).toHaveLength(1);
     expect(w.s().inbox.length).toBe(inBefore + 1);
@@ -59,7 +59,7 @@ describe('A. the same text twice from the same person', () => {
   it('a spend typed twice quickly is logged once', async () => {
     const w = await transportWorld();
     await w.loop('spent £5 on coffee', 'm1');
-    sec(w, 3);
+    sec(w, 2);
     await w.loop('spent £5 on coffee', 'm2');
     expect(cash(w)).toBe(1);
     expect(w.imSent()).toHaveLength(1);
@@ -150,7 +150,7 @@ describe('A. the same text twice from the same person', () => {
     forgetRunning(w.store);
     const w2 = await transportWorld({ store: w.store });
     w2.clock.set(w.clock.now().toISOString());
-    sec(w2, 5);
+    sec(w2, 2);
     await w2.loop('how much can I spend today?', 'm2');
     expect(w2.imSent()).toHaveLength(0);
     // The old process stopped mid-turn (no outcome on the record): after a restart the same text is answered.

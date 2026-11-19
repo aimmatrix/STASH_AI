@@ -95,10 +95,10 @@ export function appendQuestion(text: string, q: Question): string {
  * `note` goes before the figure. A note that starts with "I" ("I'll...", "I won't...", "I've...") joins "Got it" with a comma, so the
  * text stays two sentences; any other note keeps "Got it." as its own (a third short sentence, as it was).
  */
-export function answerAck(i: { before: Pence; after: Pence; note?: string }): string {
+export function answerAck(i: { before: Pence; after: Pence; note?: string; prorated?: boolean }): string {
   const note = i.note?.trim() ?? '';
   const lead = /^I(?:'ll|\u2019ll| won't| won\u2019t|'ve|\u2019ve| will| have)\b/.test(note) ? `Got it, ${note}` : note ? `Got it. ${note}` : 'Got it.';
-  return `${lead} ${weekChange(i.before, i.after)}`;
+  return `${lead} ${weekChange(i.before, i.after, { prorated: i.prorated })}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -290,9 +290,23 @@ export function goalTakesWholeWeek(p: GoalProposal): boolean {
   return p.budgetBefore > 0 && p.budgetAfter <= 0;
 }
 
-/** `signUp`: a goal named while linking, where the budget message that follows explains a £0 week, so it may still be started. */
-export function goalConfirm(p: GoalProposal, o: { signUp?: boolean } = {}): string {
-  const change = `Your week goes from ${money(p.budgetBefore)} to ${money(p.budgetAfter)}.`;
+/**
+ * What is left of THIS week, said beside the weekly amount (rehearsal fix 4): "which leaves £79 for the rest of this week". The engine's
+ * own remainingWeek; nothing left: "which leaves nothing more to spend this week".
+ */
+function restOfWeek(left: Pence | undefined): string {
+  if (left === undefined) return '';
+  return left > 0 ? `, which leaves ${money(left)} for the rest of this week` : ', which leaves nothing more to spend this week';
+}
+
+/**
+ * `signUp`: a goal named while linking, where the budget message that follows explains a £0 week, so it may still be started.
+ * Rehearsal fix 4 (19 Nov live run): "Your week goes from £230 to £190" read as a mistake beside "£119 left this week" (the full weekly
+ * amount beside what is left of a week they joined part-way through). It now names the weekly amount, and `leftThisWeek` (the engine's
+ * remainingWeek with this goal on) says what that leaves for the rest of THIS week.
+ */
+export function goalConfirm(p: GoalProposal, o: { signUp?: boolean; leftThisWeek?: Pence } = {}): string {
+  const change = `Your weekly amount goes from ${money(p.budgetBefore)} to ${money(p.budgetAfter)} from now on${restOfWeek(o.leftThisWeek)}.`;
   const already = p.saved > 0 ? ` You've already got ${money(p.saved)}.` : '';
   const named = `${p.name}: `; // say which goal, so "£500 by 1 Jun" isn't a mystery in a busy chat
   let first: string;
@@ -318,9 +332,11 @@ export function goalConfirm(p: GoalProposal, o: { signUp?: boolean } = {}): stri
 
 export function goalUpdate(i: {
   kind: 'started' | 'added' | 'done' | 'cancelled' | 'kept'; goal?: Goal; amount?: Pence; budgetNow?: Pence;
+  /** Rehearsal fix 4: the engine's remainingWeek now, said after the weekly amount on 'started'. */
+  leftThisWeek?: Pence;
 }): string {
   const name = i.goal?.name ?? 'your goal';
-  const week = i.budgetNow !== undefined ? ` Your week is now ${money(i.budgetNow)}.` : '';
+  const week = i.budgetNow !== undefined ? ` Your weekly amount is now ${money(i.budgetNow)}${i.kind === 'started' ? restOfWeek(i.leftThisWeek) : ''}.` : '';
   switch (i.kind) {
     case 'started': {
       const per = i.goal ? ` with ${bold(`${money(i.goal.weeklyContribution)} a week`)} set aside` : '';
@@ -336,11 +352,11 @@ export function goalUpdate(i: {
       return `You did it! ${name} is fully saved.${target} 🎉${week}`;
     }
     case 'cancelled': {
-      const back = i.budgetNow !== undefined ? ` Your week is back to ${bold(money(i.budgetNow))}.` : '';
+      const back = i.budgetNow !== undefined ? ` Your weekly amount is back to ${bold(money(i.budgetNow))}.` : '';
       return `Okay, I've dropped ${name}.${back}`;
     }
     case 'kept': {
-      const stays = i.budgetNow !== undefined ? ` Your week stays ${bold(money(i.budgetNow))}.` : '';
+      const stays = i.budgetNow !== undefined ? ` Your weekly amount stays ${bold(money(i.budgetNow))}.` : '';
       return `Okay, ${name} stays as it is.${stays}`;
     }
   }

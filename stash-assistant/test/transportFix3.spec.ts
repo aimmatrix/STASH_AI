@@ -165,9 +165,13 @@ describe('H1 / M1. nothing old is ever re-sent after a newer reply', () => {
     sec(w, 5);
     await w.loop('yes', 'y2');
     await pause();
-    expect(asked(w).slice(before)).toEqual(afterFirst); // the copy sent nothing at all
+    // (Rehearsal fix 3: the pay-back question is now a message of its own, delivered after the forward message. A "yes" 5 s later
+    // comes after a delivered question, so it runs as a text of its own (rule 3): it never saves the split again, and nothing
+    // already sent (the saved line, the message to forward) is sent again.)
+    const late = asked(w).slice(before + afterFirst.length);
+    for (const t of afterFirst) expect(late).not.toContain(t);
+    expect(late.some((t) => /Pay me here/.test(t))).toBe(false);
     expect(w.s().splits ?? []).toHaveLength(1);
-    expect(opsCounts().duplicateTexts).toBe(1);
   });
 });
 
@@ -321,8 +325,9 @@ describe('L1. a turn that told them to try again is not answered: the retry runs
 describe('the decision table, cell by cell, through the webhook', () => {
   type Outcome = 'running' | 'kept+sent' | 'kept+not sent' | 'kept+said try again' | 'rolled back';
   const outcomes: Outcome[] = ['running', 'kept+sent', 'kept+not sent', 'kept+said try again', 'rolled back'];
+  // Rule 6 (rehearsal fix): 'kept+sent' runs inside the window too: its answer reached them 4 s before the copy, so they typed it again.
   const expectRun = (o: Outcome, after: boolean, askedBefore: boolean): boolean =>
-    askedBefore || o === 'kept+said try again' || o === 'rolled back' || (after && o !== 'running');
+    askedBefore || o === 'kept+sent' || o === 'kept+said try again' || o === 'rolled back' || (after && o !== 'running');
   for (const o of outcomes) {
     for (const after of [false, true]) {
       for (const askedBefore of [false, true]) {

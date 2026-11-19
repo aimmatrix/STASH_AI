@@ -25,11 +25,15 @@ export function linkDropped(currency: CurrencyCode): string {
 /** What the person's own message is replaced with in their inbox once Stash has read bank details from it (never kept as typed). */
 export const INBOX_PLACEHOLDER = '[bank details]';
 
-/** The one question: a pay link, or the account details. Naira: bank details only (owner question 141, no pay link). */
+/**
+ * The one question: a pay link, or the account details. Naira: bank details only (owner question 141, no pay link).
+ * Rehearsal fix 3 (19 Nov live run): the pay link is named by its apps, never by an example address. iMessage cut the old example
+ * ("monzo.me/yourname") out into a link bubble of its own and tore the question in half; this copy holds nothing a phone reads as a link.
+ */
 export function askHow(country: CountryCode): string {
   return country === 'NG'
     ? 'How should people pay you back? Send your bank, account number and the name on the account.'
-    : 'How should people pay you back? Send a pay link like monzo.me/yourname, or your sort code, account number and the name on the account.';
+    : `How should people pay you back? Send your ${PAY_LINK_NAMES} pay link, or your sort code, account number and the name on the account.`;
 }
 
 /**

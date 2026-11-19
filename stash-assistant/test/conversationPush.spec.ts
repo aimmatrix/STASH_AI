@@ -184,7 +184,8 @@ describe('with a model: the question read comes first, and costs one call', () =
   it('"facts": the guarded open answer writes it, with the question\'s fact groups; a word-for-word repeat is never sent', async () => {
     const llm = new FakeLlm({ classify: read('facts'), reply: 'You spend more than comes in some months.' });
     const w = await person(llm);
-    expect(await w.ask('why am i always broke by the end of the month')).toBe('You spend more than comes in some months.');
+    // (Rehearsal fix 5: "why am i always broke by the end of the month" is now the code's own, last full month; another open "why".)
+    expect(await w.ask('why do i never have any money left')).toBe('You spend more than comes in some months.');
     expect((llm.replyCalls.at(-1)!.ctx as { ai?: { facts?: Record<string, unknown> } }).ai?.facts).toHaveProperty('moneyInAndSpendingByMonth');
     // The same words again to a follow-up: asked once more, then the plain line.
     expect(await w.ask('is that bad?')).toBe(askCopy.NOTHING_MORE);

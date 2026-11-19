@@ -73,7 +73,7 @@ _Set a goal_
 > I want to save £400 for a holiday by March
 
 **08:30 Stash · goal_confirm**
-> Holiday: £400 by 1 Mar is *£25 a week*. Your week goes from £230 to £205.
+> Holiday: £400 by 1 Mar is *£25 a week*. Your weekly amount goes from £230 to £205 from now on, which leaves £81 for the rest of this week.
 > 1 Yes, start it
 > 2 Make it smaller
 > 3 Cancel
@@ -84,7 +84,7 @@ _You text "1"_
 > 1
 
 **08:30 Stash · goal_update**
-> Done, Holiday is on with *£25 a week* set aside. Your week is now £205.
+> Done, Holiday is on with *£25 a week* set aside. Your weekly amount is now £205, which leaves £81 for the rest of this week.
 
 _Ask a question_
 

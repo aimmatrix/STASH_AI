@@ -420,14 +420,14 @@ describe('questions', () => {
 describe('goals', () => {
   it('goalConfirm with a date', () => {
     expect(copy.goalConfirm(proposal())).toBe(
-      'Holiday: £400 by 1 Mar is *£25 a week*. Your week goes from £230 to £205.\n1 Yes, start it\n2 Make it smaller\n3 Cancel',
+      'Holiday: £400 by 1 Mar is *£25 a week*. Your weekly amount goes from £230 to £205 from now on.\n1 Yes, start it\n2 Make it smaller\n3 Cancel',
     );
   });
 
   it('goalConfirm suggested', () => {
     const text = copy.goalConfirm(proposal({ suggested: true, targetDate: undefined, weeklyContribution: 2300, weeks: 18, budgetAfter: 20700 }));
     expect(text).toBe(
-      "Holiday: £400 at *£23 a week* takes about 18 weeks. Your week goes from £230 to £207.\n1 Yes, start it\n2 Make it smaller\n3 Cancel",
+      "Holiday: £400 at *£23 a week* takes about 18 weeks. Your weekly amount goes from £230 to £207 from now on.\n1 Yes, start it\n2 Make it smaller\n3 Cancel",
     );
     expect(copy.goalConfirm(proposal({ suggested: true, targetDate: undefined, weeks: 1 }))).toContain('takes about 1 week.');
   });
@@ -446,13 +446,13 @@ describe('goals', () => {
   });
 
   it('goalUpdate kinds', () => {
-    expect(copy.goalUpdate({ kind: 'started', goal: goal(), budgetNow: 20500 })).toBe('Done, Holiday is on with *£25 a week* set aside. Your week is now £205.');
+    expect(copy.goalUpdate({ kind: 'started', goal: goal(), budgetNow: 20500 })).toBe('Done, Holiday is on with *£25 a week* set aside. Your weekly amount is now £205.');
     expect(copy.goalUpdate({ kind: 'added', goal: goal({ saved: 17000 }), amount: 5000 })).toBe("Added £50 to Holiday. You've got *£170 of £400*.");
     expect(copy.goalUpdate({ kind: 'done', goal: goal({ saved: 40000, status: 'done' }), budgetNow: 23000 })).toBe(
-      'You did it! Holiday is fully saved. *£400* saved. 🎉 Your week is now £230.',
+      'You did it! Holiday is fully saved. *£400* saved. 🎉 Your weekly amount is now £230.',
     );
-    expect(copy.goalUpdate({ kind: 'cancelled', goal: goal(), budgetNow: 23000 })).toBe("Okay, I've dropped Holiday. Your week is back to *£230*.");
-    expect(copy.goalUpdate({ kind: 'kept', goal: goal(), budgetNow: 20500 })).toBe('Okay, Holiday stays as it is. Your week stays *£205*.');
+    expect(copy.goalUpdate({ kind: 'cancelled', goal: goal(), budgetNow: 23000 })).toBe("Okay, I've dropped Holiday. Your weekly amount is back to *£230*.");
+    expect(copy.goalUpdate({ kind: 'kept', goal: goal(), budgetNow: 20500 })).toBe('Okay, Holiday stays as it is. Your weekly amount stays *£205*.');
   });
 
   it('goalsList and goalAsk', () => {

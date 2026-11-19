@@ -291,10 +291,11 @@ export function nextPayOf(snap: Snapshot): { label: string; on: IsoDay; amount: 
  * Money in between two days: payments in that are not their own money moved between their accounts and not into savings. Reads only.
  * (A refund matched to its purchase is not: it lowers spending instead. Any other money in is, so the prompt says "money in", never "pay".)
  */
-export function moneyInBetween(state: UserState, snap: Snapshot, from: IsoDay, to: IsoDay): number {
+export function moneyInBetween(state: UserState, snap: Snapshot, from: IsoDay, to: IsoDay, skip?: ReadonlySet<string>): number {
   const txns = snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns;
   // (Review fix 1, finding 5: a refund matched to a purchase already takes that purchase off spending, so it is never money in as well.)
-  return txns.filter((t) => t.amount > 0 && t.date >= from && t.date <= to && t.type !== 'transfer_own' && t.category !== 'Savings' && !isRefundCredit(t)).reduce((s, t) => s + t.amount, 0);
+  // (Rehearsal fix 5: `skip`, payments left out by id: the ones the person said are not income.)
+  return txns.filter((t) => t.amount > 0 && t.date >= from && t.date <= to && t.type !== 'transfer_own' && t.category !== 'Savings' && !isRefundCredit(t) && !skip?.has(t.id)).reduce((s, t) => s + t.amount, 0);
 }
 
 /** Whole weeks from `today` to `day` (rounded, never below 0): the same count moneyFacts gives a goal. */

@@ -175,8 +175,9 @@ describe('asked once when a split is saved, then read back masked and saved on a
     const w = await world();
     const saved = await w.split();
     clean(saved);
-    expect(saved[0].kind).toBe('question');
-    expect(saved[0].text.endsWith(copy.askHow('GB'))).toBe(true);
+    // (Rehearsal fix 3: the question is the last message, whole, after the message to forward.)
+    expect(saved.at(-1)!.kind).toBe('question');
+    expect(saved.at(-1)!.text).toBe(copy.askHow('GB'));
     expect(askWaiting(w.s(), w.clock.now())).toBe(true);
     expect(w.s().flow).toBeUndefined(); // no flow kept for it (the ledger holds the question)
 
@@ -429,7 +430,7 @@ describe('the linked bank\'s own account is offered first (provider fields NOT V
     w.s().bank = bankStateFrom(linked(), { vault, userId: w.userId, today: MON, now: w.clock.now() })!;
     const saved = await w.split();
     clean(saved);
-    expect(saved[0].text.endsWith('Use your Monzo account ending 4321 for people to pay you back?')).toBe(true);
+    expect(saved.at(-1)!.text).toBe('Use your Monzo account ending 4321 for people to pay you back?');
     expect(texts(await w.say('yes'))).toEqual([copy.ASK_NAME]);
     expect(w.s().payee).toBeUndefined();
     expect(texts(await w.say(NAME))).toEqual(['Saved. Your split pages now show your account ending 4321. Send your Monzo or PayPal pay link too and I\'ll add a pay button.']);
