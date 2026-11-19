@@ -9,6 +9,7 @@ import { handleInbound } from '../src/brain/router';
 import { refresh } from '../src/brain/context';
 import { checkMessage } from '../src/copy/format';
 import { signUp } from './support/signUp';
+import { claimRequest } from '../src/request/token';
 import type { Deps } from '../src/types';
 
 afterEach(() => vi.unstubAllEnvs());
@@ -31,7 +32,14 @@ async function world() {
     for (const m of out) expect(checkMessage(m.text, m.kind), m.text).toEqual([]);
     return out.map((m) => m.text).join('\n');
   };
-  return { say, s: () => store.require(userId) };
+  /** The payer taps "I've paid" on the request page for this amount (request/token.ts claimRequest). */
+  const markPaid = (minor: number) => {
+    const st = store.require(userId);
+    const r = st.requests?.find((x) => x.amountMinor === minor && x.status === 'open');
+    if (!r || claimRequest(r, clock.now()) !== 'claimed') throw new Error('no open request to mark');
+    store.put(st);
+  };
+  return { say, s: () => store.require(userId), markPaid };
 }
 
 describe('rehearsal 7: cancelling a request that was never made says so', () => {
@@ -55,5 +63,50 @@ describe('rehearsal 7: cancelling a request that was never made says so', () => 
     await w.say('yes');
     await w.say('request £20 for tickets');
     expect(await w.say('cancel my request')).toBe('Done. Your £20 request for tickets is cancelled and its link no longer works.');
+  });
+});
+
+// Small nits (19 Nov 2026): "cancel my request" cancelled the newest request even when the payer had already marked it as paid.
+describe('cancel my request: the newest one not marked as paid', () => {
+  async function made() {
+    const w = await world();
+    await w.say('04-00-04 12345678 Sam Carter');
+    await w.say('yes');
+    await w.say('request £15 for lunch');
+    await w.say('request £20 for tickets');
+    return w;
+  }
+  const status = (w: Awaited<ReturnType<typeof world>>) => Object.fromEntries((w.s().requests ?? []).map((r) => [r.amountMinor, r.status]));
+
+  it('the newest is marked as paid: the one before it is cancelled, the paid one is left alone', async () => {
+    const w = await made();
+    w.markPaid(2000);
+    expect(await w.say('cancel my request')).toBe('Done. Your £15 request for lunch is cancelled and its link no longer works.');
+    expect(status(w)).toEqual({ 1500: 'cancelled', 2000: 'claimed' });
+  });
+
+  it('every open request is marked as paid: says so, nothing changes', async () => {
+    const w = await made();
+    w.markPaid(2000);
+    w.markPaid(1500);
+    const before = JSON.stringify(w.s().requests);
+    expect(await w.say('cancel my request')).toBe("Your requests are all marked as paid, so I haven't cancelled any.");
+    expect(JSON.stringify(w.s().requests)).toBe(before);
+  });
+
+  it('only one, marked as paid: names it, nothing changes', async () => {
+    const w = await world();
+    await w.say('04-00-04 12345678 Sam Carter');
+    await w.say('yes');
+    await w.say('request £20 for tickets');
+    w.markPaid(2000);
+    expect(await w.say('cancel my latest request')).toBe("Your £20 request for tickets is marked as paid, so I haven't cancelled it.");
+    expect(status(w)).toEqual({ 2000: 'claimed' });
+  });
+
+  it('none marked as paid: the newest is cancelled, as before', async () => {
+    const w = await made();
+    expect(await w.say('cancel my request')).toBe('Done. Your £20 request for tickets is cancelled and its link no longer works.');
+    expect(status(w)).toEqual({ 1500: 'open', 2000: 'cancelled' });
   });
 });

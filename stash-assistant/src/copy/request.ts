@@ -71,6 +71,12 @@ export function requestNotMade(minor: number, currency: PayRequest['currency'], 
 }
 
 export const NO_REQUEST_TO_CANCEL = 'You have no open requests to cancel.';
+/** Small nits (19 Nov 2026): "cancel my request" when every open request is marked as paid. Nothing is cancelled. */
+export function requestsAllPaid(only?: Pick<PayRequest, 'amountMinor' | 'currency' | 'label'>): string {
+  return only
+    ? `Your ${amountOf(only.amountMinor, only.currency)} request${forWhat(only.label)} is marked as paid, so I haven't cancelled it.`
+    : "Your requests are all marked as paid, so I haven't cancelled any.";
+}
 export const REQUEST_NO_AMOUNT = 'How much should the request be for? Say something like "request £20 for tickets".';
 export const REQUEST_TOO_BIG = (max: string) => `I can make requests up to ${max}. Say a smaller amount.`;
 export const REQUEST_NOT_HERE = "I can't make pay requests for Canadian or US banks yet.";

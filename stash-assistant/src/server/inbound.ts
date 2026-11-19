@@ -173,6 +173,18 @@ function newerArrived(store: Store, id: string, mine: number | undefined): boole
 }
 
 /**
+ * Small nits (19 Nov 2026): when each person last sent a picture, in this process (ms on the store's clock). Words about a picture
+ * ("what's this") are held for a photo only when one came in from them within PHOTO_LIKELY_MS (holdMsFor). In memory only: after a restart
+ * nothing is held until they send a picture again, which only means an answer straight away.
+ */
+const lastPhotoAt = new WeakMap<Store, Map<string, number>>();
+function notePhoto(store: Store, id: string, at: number): void {
+  let m = lastPhotoAt.get(store);
+  if (!m) { m = new Map(); lastPhotoAt.set(store, m); }
+  m.set(id, at);
+}
+
+/**
  * Part D4: the sender for one inbound turn on iMessage. A message to the person whose text this turn answers goes as an inline reply to that
  * text (LoopMessage reply_to_id) when, at the moment it goes, a newer text from them has come in. Anything else is sent exactly as before:
  * another person, WhatsApp, the simulator, a text with no provider id, and every proactive message (they never use this sender).
@@ -190,6 +202,7 @@ function answerSender(deps: Deps, id: string, i: InboundInput): SendFn {
 }
 
 function routeKnown(deps: Deps, send: Pick<Sender, 'flushHeld'>, i: InboundInput, id: string): Promise<void> {
+  if (i.photos && i.photos.media.length > 0) notePhoto(deps.store, id, deps.clock.now().getTime());
   // Live check, 16 Nov: a photo and "pause" sent together came in as ONE message (the word as the photo's caption). A caption is read only
   // for split words and amounts, so "pause" was dropped and the person was never paused. A command word as a caption is its own turn:
   // the picture alone first (no wait: the words are already here), then the command, in order, in the person's lane.
@@ -459,17 +472,27 @@ const ABOUT_PHOTO_RE = /^(?:(?:and|so|ok|okay|hey|hi)[,\s]+)?(?:how much (?:was|
  * picture is on its way: a LoopMessage text webhook carries no attachment count or link to the photo sent with it (they are two separate
  * webhooks, the words usually first), and on WhatsApp a caption arrives IN the picture's own message (Twilio Body with NumMedia), so
  * nothing is waiting. So the hold is a fixed time, the shortest that still catches the photo: in the live runs the caption came 1 to 2 s
- * before the image, and 4 s is twice the slowest of those. "what's this" sent with NO photo is answered after 4 s instead of 8. A split
+ * before the image, and 4 s is twice the slowest of those. Held only when a photo is likely (PHOTO_LIKELY_MS, below). A split
  * sentence keeps the full PHOTO_TEXT_WAIT_MS (a photo ~9 s behind "split this with Jay" was seen live on 16 Nov). Never longer than
  * PHOTO_TEXT_WAIT_MS (an operator who set that lower gets the lower one).
  */
 export const PHOTO_QUESTION_WAIT_MS = 4_000;
 
 /**
+ * Small nits (19 Nov 2026, live): "what's this" with no photo still sat in silence for the hold. Neither adapter says a photo is coming
+ * (LoopMessage's docs list no attachment field on a text webhook), so the only sign a photo is likely is the person sending pictures
+ * just now. Words about a picture are held only when a picture came in from them within this long; otherwise they are answered at once,
+ * with the same reply the hold would have given after it ran out. Why this is safe: the live L11 bug (words answered about the PREVIOUS
+ * receipt) needs an earlier picture to bind to, and a picture within this window keeps the hold. A first picture whose words arrive
+ * ahead of it gets the words answered, then the picture read on its own (as before L11's hold). A split sentence keeps its own hold.
+ */
+export const PHOTO_LIKELY_MS = 10 * 60_000;
+
+/**
  * Is this a text shape that is held, and for how long: a split sentence pointing back with no amount (textWaitMs), or words about a
  * picture (ABOUT_PHOTO_RE, at most PHOTO_QUESTION_WAIT_MS), from someone whose photo would be read? 0: not held.
  */
-function holdMsFor(state: NonNullable<ReturnType<Store['get']>>, i: InboundInput, now: Date): number {
+function holdMsFor(state: NonNullable<ReturnType<Store['get']>>, i: InboundInput, now: Date, photoAt?: number): number {
   const text = String(i.text ?? '').trim();
   if (!text || (i.photos && i.photos.media.length > 0)) return 0;
   const s = splitOn() ? parseSplitWords(text) : null;
@@ -487,12 +510,14 @@ function holdMsFor(state: NonNullable<ReturnType<Store['get']>>, i: InboundInput
   const flowStops = !!state.flow && state.flow.type !== 'receipt_log';
   if (flowStops || state.splitAsk || state.questions.some((q) => q.status === 'asked' && (q.kind === 'basket' || q.kind === 'split_paid'))) return 0;
   if (hasHeld(state) || !photosRead(state, '', now)) return 0;
-  return splitBack ? textWaitMs() : Math.min(textWaitMs(), PHOTO_QUESTION_WAIT_MS);
+  if (splitBack) return textWaitMs();
+  const photoLikely = photoAt !== undefined && now.getTime() - photoAt >= 0 && now.getTime() - photoAt <= PHOTO_LIKELY_MS;
+  return photoLikely ? Math.min(textWaitMs(), PHOTO_QUESTION_WAIT_MS) : 0;
 }
 
 function holdSplitText(deps: Deps, send: Pick<Sender, 'flushHeld'>, i: InboundInput, id: string): Promise<void> | null {
   const state = deps.store.get(id);
-  const waitMs = state ? holdMsFor(state, i, deps.clock.now()) : 0;
+  const waitMs = state ? holdMsFor(state, i, deps.clock.now(), lastPhotoAt.get(deps.store)?.get(id)) : 0;
   if (!state || waitMs <= 0) return null;
   const timers = deps.timers ?? REAL_TIMERS;
   let settle: (work: Promise<void>) => void = () => {};

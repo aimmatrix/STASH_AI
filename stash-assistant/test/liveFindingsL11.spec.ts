@@ -9,7 +9,7 @@ import { createRecordingSender } from '../src/transport/outbox';
 import { FakeLlm } from '../src/brain/llm';
 import { handleInbound } from '../src/brain/router';
 import { refresh } from '../src/brain/context';
-import { flushHeldPhotos, mergePhotos, photoWaitMs, PHOTO_QUESTION_WAIT_MS, PHOTO_TEXT_WAIT_LIMIT_MS, PHOTO_TEXT_WAIT_MS, PHOTO_WAIT_LIMIT_MS, PHOTO_WAIT_MAX_MS, PHOTO_WAIT_MS, receiveInbound, textWaitMs, isCaptionCommand, type InboundPhotos } from '../src/server/inbound';
+import { flushHeldPhotos, mergePhotos, photoWaitMs, PHOTO_LIKELY_MS, PHOTO_QUESTION_WAIT_MS, PHOTO_TEXT_WAIT_LIMIT_MS, PHOTO_TEXT_WAIT_MS, PHOTO_WAIT_LIMIT_MS, PHOTO_WAIT_MAX_MS, PHOTO_WAIT_MS, receiveInbound, textWaitMs, isCaptionCommand, type InboundPhotos } from '../src/server/inbound';
 import { PHOTO_CONTEXT_BACK_MS, textBeforePhoto } from '../src/brain/splitTurn';
 import { MAX_IMAGES } from '../src/media/fetch';
 import { landAs } from '../src/bank/banks';
@@ -94,12 +94,22 @@ const settle = async () => { for (let k = 0; k < 20; k += 1) await Promise.resol
 
 const PIZZA = { kind: 'receipt', screenshot: null, receipt: { merchant: 'Pizza Place', total: 33.6, currency: 'GBP', date: MON, line_items: [L('Pizza', 22), L('Lemonade', 5.8), L('Lemonade', 5.8)], tax: 0, service: 0, discount: 0, loyalty_scheme: null } };
 
+/** A receipt photo read and declined just now: a photo from this person is likely again (server/inbound.ts PHOTO_LIKELY_MS). */
+async function recentPhoto(w: Awaited<ReturnType<typeof world>>): Promise<void> {
+  const p = w.photo();
+  await settle();
+  w.timers.advance(PHOTO_WAIT_MS);
+  await p;
+  await w.text('no');
+}
+
 // Live retest (19 Nov 2026): "what's this" with NO photo waited the full 8 s. Neither adapter says a photo is coming (server/inbound.ts
 // PHOTO_QUESTION_WAIT_MS), so words about a picture now wait 4 s (twice the slowest caption-to-photo gap seen live); a split sentence keeps 8 s.
 describe('how long words about a picture wait', () => {
-  it('no photo: answered after 4 s, not 8', async () => {
+  it('a photo from them just now, then words with no photo: answered after 4 s, not 8', async () => {
     flags();
     const w = await world();
+    await recentPhoto(w);
     for (const t of ["what's this", 'how much was this', 'log this']) {
       const before = w.replies().length;
       const held = w.text(t);
@@ -117,6 +127,7 @@ describe('how long words about a picture wait', () => {
   it('the photo 3.5 s after the words is still caught: ONE reply about it', async () => {
     flags();
     const w = await world();
+    await recentPhoto(w);
     const before = w.replies().length;
     const held = w.text('how much was this');
     await settle();
@@ -128,7 +139,7 @@ describe('how long words about a picture wait', () => {
     expect(out[0]).toMatch(/£15\.20/);
   });
 
-  it('a split sentence still waits the full PHOTO_TEXT_WAIT_MS', async () => {
+  it('a split sentence still waits the full PHOTO_TEXT_WAIT_MS (with no photo just before, too)', async () => {
     flags();
     const w = await world();
     const before = w.replies().length;
@@ -146,12 +157,87 @@ describe('how long words about a picture wait', () => {
     flags();
     vi.stubEnv('PHOTO_TEXT_WAIT_MS', '1500');
     const w = await world();
+    await recentPhoto(w);
     const before = w.replies().length;
     const held = w.text("what's this");
     await settle();
     w.timers.advance(1500);
     await held;
     expect(w.replies().length).toBeGreaterThan(before);
+  });
+});
+
+// Small nits (19 Nov 2026, live): "what's this" from someone who sent no photo still sat in silence for the hold. The hold is now only
+// for someone who sent a picture within PHOTO_LIKELY_MS; anyone else is answered at once, with the reply the hold gave when it ran out.
+describe('words about a picture are held only when a photo is likely', () => {
+  it('no photo from them yet: "what\'s this" is answered at once, nothing waits', async () => {
+    flags();
+    const w = await world();
+    for (const t of ["what's this", 'how much was this', 'log this', 'is this right']) {
+      const before = w.replies().length;
+      await w.text(t);
+      expect(w.replies().length, t).toBeGreaterThan(before);
+      expect(w.timers.pending(), t).toBe(0);
+    }
+  });
+
+  it('the same reply as the hold gave when no photo came (only sooner)', async () => {
+    flags();
+    const now = await world();
+    const b1 = now.replies().length;
+    await now.text("what's this");
+    const held = await world();
+    await recentPhoto(held);
+    const b2 = held.replies().length;
+    const p = held.text("what's this");
+    await settle();
+    held.timers.advance(PHOTO_QUESTION_WAIT_MS);
+    await p;
+    expect(now.replies().slice(b1)).toEqual(held.replies().slice(b2));
+  });
+
+  it('a photo more than PHOTO_LIKELY_MS ago: answered at once', async () => {
+    flags();
+    const w = await world();
+    await recentPhoto(w);
+    w.later(PHOTO_LIKELY_MS + 1000);
+    const before = w.replies().length;
+    await w.text('how much was this');
+    expect(w.replies().length).toBeGreaterThan(before);
+    expect(w.timers.pending()).toBe(0);
+  });
+
+  it('a photo a few minutes ago: held, and the next photo is read with the words (ONE reply about it)', async () => {
+    flags();
+    let next: unknown = PIZZA;
+    const w = await world(() => next);
+    await recentPhoto(w);
+    w.later(5 * 60_000);
+    next = TESCO;
+    const before = w.replies().length;
+    const held = w.text('how much was this');
+    await settle();
+    expect(w.replies()).toHaveLength(before);
+    w.timers.advance(2000);
+    await w.photo();
+    await held;
+    const out = w.replies().slice(before);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatch(/£15\.20/);
+  });
+
+  it('a first photo whose words arrive ahead of it: the words are answered, then the photo is read on its own', async () => {
+    flags();
+    const w = await world();
+    const before = w.replies().length;
+    await w.text('how much was this');
+    const p = w.photo();
+    await settle();
+    w.timers.advance(PHOTO_WAIT_MS);
+    await p;
+    const out = w.replies().slice(before);
+    expect(out).toHaveLength(2);
+    expect(out[1]).toMatch(/£15\.20/);
   });
 });
 
@@ -185,6 +271,7 @@ describe('words about a picture, the picture a moment later', () => {
   it('no photo comes: the words are read alone when the wait ends, as before', async () => {
     flags();
     const w = await world();
+    await recentPhoto(w);
     const before = w.replies().length;
     const held = w.text("what's this");
     await settle();

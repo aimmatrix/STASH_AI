@@ -6,7 +6,7 @@
 //   "pull up my payment profile" / "my QR"    -> "Here's your pay QR code: <link>  Show it to whoever's paying you…"
 //   "show my bank details"                    -> the same (the page shows them, ready to copy, with the QR code)
 //   "my requests"                             -> the open ones, with their links
-//   "cancel my request"                       -> the newest open one ends; its link shows the dead page
+//   "cancel my request"                       -> the newest open one not marked as paid ends; its link shows the dead page
 // No pay-back details confirmed yet: the request (or QR) is kept waiting and the details question is asked in the same message
 // (payeeTurn.ts openPayeeAsk); once the details are saved, payeeTurn.ts sends the links that waited (takeWaiting).
 //
@@ -129,7 +129,11 @@ export async function requestTurn(state: UserState, raw: string, c: RequestTurnC
     return true;
   }
   if (ask.kind === 'cancel') {
-    const latest = openRequests(state, c.now)[0];
+    // (Small nits, 19 Nov 2026: the newest UNPAID one. A request the payer has marked as paid is never cancelled by "cancel my request";
+    // with only those left, say so and change nothing.)
+    const live = openRequests(state, c.now);
+    const latest = live.find((r) => r.status === 'open');
+    if (!latest && live.length > 0) { await c.say('reply', copy.requestsAllPaid(live.length === 1 ? live[0] : undefined)); return true; }
     if (!latest) { await c.say('reply', copy.NO_REQUEST_TO_CANCEL); return true; }
     const neverMade = latest.waitsForDetails === true; // (rehearsal fix 7: waiting for pay-back details, so never handed out)
     latest.status = 'cancelled';
