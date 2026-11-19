@@ -2025,6 +2025,35 @@ export function parseCorrection(raw: string, today: IsoDay): Correction | null {
   return markedCorrection(core, marked, today);
 }
 
+/**
+ * Live findings L2 (19 Nov 2026): the plain words a person uses right after logging a spend to fix its amount, which parseCorrection does
+ * not read: "no i meant 30", "i meant 30", "i meant £30 not £20", "no 30", "no, 30", "no sorry 30". The router reads these ONLY with
+ * nothing open (no flow, question, read-back or ask of any kind), and hands them to the same correct() / fixItem path as "actually it
+ * was 30", so which spend may change, the time window and the yes / no ask when it is not the last thing are exactly that path's.
+ * With anything open, "no 30" stays a no and an amount for the open question to read, as before. Null for anything else, and for a
+ * bare 1 to 4 (an option number).
+ */
+const MEANT_RE = new RegExp(`^(?:(?:no|nah|nope)[\\s,.]+)?(?:sorry[\\s,.]+)?(?:i\\s+)?meant\\s+${AMT}(?:\\s+not\\s+${AMT})?$`);
+const NO_AMOUNT_RE = new RegExp(`^(?:no|nah|nope)[\\s,.]+(?:sorry[\\s,.]+)?${AMT}$`);
+export function meantCorrection(raw: string): Correction | null {
+  const t = normaliseText(raw ?? '').replace(/[.!]+$/, '').trim();
+  // (A bare 1 to 4 with no currency, "no 1", "i meant 2", reads as an option number, never a new amount.)
+  if (!t || /(?:^|\s)[1-4]$/.test(t)) return null;
+  const m = t.match(MEANT_RE);
+  if (m) {
+    const to = amountToken(m[1]);
+    const from = m[2] !== undefined ? amountToken(m[2]) : undefined;
+    if (to === undefined || (m[2] !== undefined && from === undefined)) return null;
+    return { type: 'amount', to, ...(from !== undefined ? { from } : {}), explicit: true };
+  }
+  const n = t.match(NO_AMOUNT_RE);
+  if (n) {
+    const to = amountToken(n[1]);
+    return to === undefined ? null : { type: 'amount', to, explicit: true };
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Find sentences (task 10.1). Read only when SEARCH_ENABLED=1: the router's find hook (brain/findTurn.ts) is the only caller, and it
 // returns before calling this with the flag off.

@@ -136,7 +136,7 @@ import { receiptShopShown } from '../receipts/receipt';
 import { ownWordsTurn } from './ownWordsTurn';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
-  amountOf, buyingWish, someonePaid, goalsListAsk, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, isLoneAmount, parseCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf, answerOf, isAdviceAsk,
+  amountOf, buyingWish, someonePaid, goalsListAsk, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, isLoneAmount, parseCorrection, meantCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf, answerOf, isAdviceAsk,
   type Correction, type CorrectionKind, type Topic, type TxnCorrection,
   parseSplitReply, isOpenQuestion,
 } from './rules';
@@ -1279,6 +1279,20 @@ function lastSaidBefore(c: Ctx): OutboundMessage | undefined {
   return c.state.outbox.slice(0, c.state.outbox.length - c.sent.length).reverse().find((m) => m.kind !== 'system');
 }
 
+/**
+ * Live findings L2: nothing at all is open for this text to answer: no flow (now or when the turn began), no text handled as itself, no
+ * question asked or waiting, no wish, goal or split ask, no forget-everything ask, no kept subject still live, and Stash's last message
+ * asks nothing. Only then may "no 30" be a correction of the spend just logged.
+ */
+function nothingOpen(c: Ctx, open: unknown, waiting: unknown): boolean {
+  const { state } = c;
+  if (c.images || c.rewritten || state.flow || c.flowAtStart || c.parked || c.notAnswer || open || waiting || c.wishAsk || state.wishAsk || state.goalAsk
+    || state.splitAsk || c.splitAsk || forgetAllWaiting(state) || openQuestion(state, c.now) || latestAsked(state, c.now, FREE_TEXT_ANSWER_MS)) return false;
+  if (state.topic && topicLive(state.topic, c.now)) return false;
+  const last = lastSaidBefore(c);
+  return !last || !asksSomething(last.text);
+}
+
 /** Live findings L1: how long after Stash's last message a vague "what now" or a "hmm ok" is still part of that conversation. */
 const FEELING_TALK_MS = 30 * 60_000;
 
@@ -1870,6 +1884,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
   const yesBack = ((yesNoOpen(state.flow) || (!state.flow && !!open && YES_NO_KINDS.has(open.kind))) && !!takesBackYes(raw, snap.today)?.amount)
     || ((yesNoOpen(state.flow) || state.flow?.type === 'clarify' || (!state.flow && !!open)) && noWithNewAmount(raw)) || (yesNoOpen(state.flow) && yesWithOtherAmount(raw));
   const correction = topicOwns || yesBack ? null : (parseCorrection(raw, snap.today) ?? splitUndoRef(raw)); // (task 11.1: "undo the dinner split", SPLIT_ENABLED=1 only)
+  // (Live findings L2, 19 Nov 2026: "no i meant 30", "i meant 30", "no 30" right after a spend reach the same correct() path as "actually
+  // it was 30", ONLY with nothing open at all: with any question, read-back or ask open, the text is read exactly as before.)
+  const meant = !correction && !topicOwns && !yesBack && nothingOpen(c, open, waiting) ? meantCorrection(raw) : null;
+  if (meant && (await correct(c, meant, snap))) return;
   if (state.flow?.type === 'redo' && (await redoFlow(c, raw, correction, rr, snap))) return;
   if (correction && (await correct(c, correction, snap))) return;
   // (Open items, 19 Nov, MR2b N11: "actually lunch was £15, and £3 bus": a correction of a spend and a sure new spend in one text. The

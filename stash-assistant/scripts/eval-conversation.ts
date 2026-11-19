@@ -316,6 +316,8 @@ const CONVERSATIONS: Conversation[] = [
   ] },
   { id: 'own-safe', title: 'Changes stay careful', answered: true, steps: [
     S('spent 5 on coffee', 'logged £5', logged(500), { mustNot: true }),
+    // (Live findings L2, 19 Nov 2026: "no i meant 30" right after a spend got the not-sure line; it changes that spend, nothing else.)
+    S('no i meant 6', 'the coffee changed to £6, no second spend', (t) => t.after.txns.length === t.before.txns.length && t.after.txns.some((x) => x.amount === -600) && /Changed/.test(t.first), { mustNot: true }),
     S('what if i spent 50 on shoes', 'nothing logged', (t) => noChange(t) && !/^Got it/.test(t.first), { mustNot: true }),
     S('how much would i have if i put 20 in italy', 'nothing added', (t) => noChange(t) && !/^Added/.test(t.first), { mustNot: true }),
     S('should i cancel the holiday goal?', 'nothing cancelled', (t) => noChange(t) && !/dropped/.test(t.first), { mustNot: true }),
