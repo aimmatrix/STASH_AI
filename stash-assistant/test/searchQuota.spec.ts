@@ -176,11 +176,11 @@ describe('the gates before a fetch, in the app\'s order', () => {
         expect(store.get('u1')?.searchUse).toEqual({ day: DAY, finds: 1, priceLookups: 1 });
     });
 
-    it('5 finds a day, then rate_limited with no fetch; a new day starts again', async () => {
+    it('4 finds a day (the default since the 19 Nov 2026 spend caps), then rate_limited with no fetch; a new day starts again', async () => {
         const p = parallel();
         // Run 8: the same find 6 times would be answered from memory after the first (task 16.2); this counts searches (sharing off).
         const d = deps(store, { env: { ...ON, SHARE_SEARCH_PRICES: '0' }, fetchImpl: p.impl });
-        for (let i = 0; i < 5; i++) expect((await findOptions('u1', kettleRequest(), DAY, d)).status).toBe('ok');
+        for (let i = 0; i < 4; i++) expect((await findOptions('u1', kettleRequest(), DAY, d)).status).toBe('ok');
         const before = p.bodies.length;
         expect((await findOptions('u1', kettleRequest(), DAY, d)).status).toBe('rate_limited');
         expect(p.bodies.length).toBe(before);
@@ -274,16 +274,16 @@ describe('counts hold across a restart (SQLite store)', () => {
     it('the person\'s finds, the service\'s requests and a pause survive closing and opening the database', async () => {
         const a = sqlite();
         a.put(person());
-        // Run 8 (task 16.2): sharing off, so each of the same 5 finds searches and counts (on, the last 4 come from memory).
+        // Run 8 (task 16.2): sharing off, so each of the same 4 finds searches and counts (on, the last 3 come from memory).
         const OFF = { ...ON, SHARE_SEARCH_PRICES: '0' };
         const d = deps(a, { env: OFF });
-        for (let i = 0; i < 5; i++) await findOptions('u1', kettleRequest(), DAY, d);
+        for (let i = 0; i < 4; i++) await findOptions('u1', kettleRequest(), DAY, d);
         const made = globalFor(a.getMeta().search, NOW).requests;
         expect(made).toBeGreaterThan(0);
         a.close();
 
         const b = sqlite();
-        expect(b.get('u1')?.searchUse).toEqual({ day: DAY, finds: 5, priceLookups: 0 });
+        expect(b.get('u1')?.searchUse).toEqual({ day: DAY, finds: 4, priceLookups: 0 });
         expect(globalFor(b.getMeta().search, NOW).requests).toBe(made);
         expect((await findOptions('u1', kettleRequest(), DAY, deps(b, { env: OFF, fetchImpl: noFetch }))).status).toBe('rate_limited');
 

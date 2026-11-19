@@ -1958,6 +1958,11 @@ export interface ModelUse {
   calls: number;
   /** Photo reads that day. */
   images: number;
+  /**
+   * Spend caps (19 Nov 2026): the estimated model cost of this person's texts that day, in billionths of a US dollar
+   * (MODEL_SPEND_PER_PERSON_DAY_USD; brain/modelPrices.ts spendNanoUsd). Absent until the first answer that reports its tokens.
+   */
+  nanoUsd?: number;
 }
 
 /** The whole service's model use, kept in store meta so it holds across a restart (MODEL_DAILY_CEILING). */
@@ -1972,6 +1977,15 @@ export interface ModelMeta {
   warnedDay?: IsoDay;
   /** Tokens and estimated cost for `day`, per kind of call (brain/modelQuota.ts recordUsage). Numbers only. */
   usage?: Partial<Record<LlmCallKind, ModelUsageDay>>;
+  /**
+   * Spend caps (19 Nov 2026): the whole service's estimated model cost that day in nano-dollars (MODEL_DAILY_SPEND_USD), unpriced
+   * models counted at the dearest price (brain/modelPrices.ts spendNanoUsd). Absent: the sum of `usage` costNanoUsd.
+   */
+  spendNanoUsd?: number;
+  /** The UTC day the "80% of the daily model spend" operator line went out (once a day). */
+  spendWarnedDay?: IsoDay;
+  /** The UTC day the "daily model spend reached" operator line went out (once a day). */
+  spendReachedDay?: IsoDay;
 }
 
 /** The kinds of model call (brain/llmUsage.ts wrapLlm). */

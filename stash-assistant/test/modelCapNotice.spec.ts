@@ -51,6 +51,19 @@ describe('model limit notice (PR #314 limits, A9 line)', () => {
     expect(await w.say('hmm the thing about stuff')).not.toContain(MODEL_CAP);
     expect(modelCapReached(w.s(), w.store, w.clock.now().getTime(), {})).toBe(false);
   });
+  it('spend caps (19 Nov 2026): at MODEL_SPEND_PER_PERSON_DAY_USD no model is called, and the line is said once that day', async () => {
+    const w = await world({ MODEL_SPEND_PER_PERSON_DAY_USD: '0.05' });
+    const st = w.s();
+    st.modelUse = { day: '2026-11-10', calls: 3, images: 0, nanoUsd: 50_000_000 }; // $0.05 of model spend already today
+    w.store.put(st);
+    expect(await w.say('hmm the thing about stuff')).toContain(MODEL_CAP);
+    expect(w.fake.classifyCalls.length + w.fake.replyCalls.length).toBe(0);
+    expect(await w.say('and the other thing then')).not.toContain(MODEL_CAP); // once a day
+    expect(w.fake.classifyCalls.length + w.fake.replyCalls.length).toBe(0);
+    w.clock.set(londonAt('2026-11-11', '12:00').toISOString());
+    expect(await w.say('hmm the thing about stuff')).not.toContain(MODEL_CAP);
+    expect(w.fake.classifyCalls.length + w.fake.replyCalls.length).toBeGreaterThan(0); // a new UTC day: the model again
+  });
   it('the service ceiling counts too', async () => {
     const w = await world({ MODEL_DAILY_CEILING: '0' });
     expect(modelCapReached(w.s(), { getMeta: () => ({}) }, w.clock.now().getTime(), { MODEL_DAILY_CEILING: '0' })).toBe(true);

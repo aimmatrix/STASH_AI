@@ -14,6 +14,15 @@
 //    round 2: a 5xx or no answer at all (a timeout, a network failure: status 0) counts toward the same run, by the same rules.
 //    A paused provider is skipped, so a chain goes to the next one and a lone provider answers null.
 //
+//  - Spend caps (19 Nov 2026), in US dollars: MODEL_SPEND_PER_PERSON_DAY_USD per person and MODEL_DAILY_SPEND_USD for the whole
+//    service per UTC day, from each answer's real token counts (gate.usage, brain/modelPrices.ts spendNanoUsd; a model with no price
+//    counts at the dearest price in the table, never at zero). Checked BEFORE a call (allowed while the spend so far is under the
+//    ceiling), recorded AFTER each answer: a call's cost cannot be known before it is made, so the answer that crosses the ceiling is
+//    still delivered and the next call is not made. The person is the same one the call counts are kept for (asPerson), so a find
+//    that runs on after the turn is charged to whoever asked; calls outside any person count for the service only. Only answers that
+//    report their tokens are charged: today the Gemini adapter (gemini.ts onUsage); Grok, OpenAI and Claude report none, so for them
+//    the request counts are the only limits.
+//
 // Over any limit the call answers null without a request: the existing "the model gave nothing" path, where the rules and the
 // templates reply. Nothing here logs a person's words, an id, a key or a response body: names, statuses and counts only.
 //
@@ -23,10 +32,10 @@
 //
 // SAFE DIRECTION throughout: a count that cannot be read or saved counts as reached (no call). The cost is a plainer reply.
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { modelLimits, type ModelLimits } from '../features';
+import { modelLimits, modelSpendLimits, type ModelLimits, type ModelSpendLimits } from '../features';
 import { createRateLimiter } from '../server/rateLimit';
 import type { CategoriseItem, ChatContext, IsoDay, LlmCallKind, LlmClient, LlmUsage, ModelMeta, ModelUsageDay, ModelUse, UserState, VisionImage } from '../types';
-import { PRICES_CHECKED, PRICES_SOURCE, estimateNanoUsd } from './modelPrices';
+import { PRICES_CHECKED, PRICES_SOURCE, estimateNanoUsd, spendNanoUsd } from './modelPrices';
 
 type Env = Record<string, string | undefined>;
 /** The provider names (llm.ts Provider), kept here as a plain union so this file needs nothing from llm.ts. */
@@ -47,10 +56,10 @@ export const SOFT_FAIL_SOURCES = 2;
 export const NO_ANSWER_STATUS = 0;
 /** A 403 / 429, a 5xx or no answer: one failure in a run that may pause the provider for a minute (never on one sender alone). */
 const softFail = (status: number): boolean => status === 403 || status === 429 || status === NO_ANSWER_STATUS || (status >= 500 && status <= 599);
-/** The share of MODEL_DAILY_CEILING at which the one operator line goes out. */
+/** The share of MODEL_DAILY_CEILING (and of MODEL_DAILY_SPEND_USD) at which the one operator line goes out. */
 export const CEILING_WARN_SHARE = 0.8;
 /**
- * The share of MODEL_DAILY_CEILING kept back for people who have used little today, and how many calls "little" is (about twenty
+ * The share of MODEL_DAILY_CEILING, and of MODEL_DAILY_SPEND_USD, kept back for people who have used little today, and how many calls "little" is (about twenty
  * texts). Inside it, a person past that many calls is answered from the templates, so the accounts that used the day up cannot also
  * take its end and a person who has barely texted still gets the model.
  */
@@ -96,10 +105,21 @@ export function utcDay(nowMs: number): IsoDay {
 /** A count as stored: a whole number from 0 up. Anything else reads as spent (SAFE DIRECTION), never as zero. */
 const countOf = (v: unknown): number => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : Number.MAX_SAFE_INTEGER);
 
-/** A person's use for `day`: a count from another day starts again at zero. */
+/** A person's use for `day`: a count from another day starts again at zero. A spend that does not read is spent (SAFE DIRECTION). */
 export function modelUseFor(use: ModelUse | undefined, day: IsoDay): ModelUse {
   if (!use || use.day !== day) return { day, calls: 0, images: 0 };
-  return { day, calls: countOf(use.calls), images: countOf(use.images) };
+  return { day, calls: countOf(use.calls), images: countOf(use.images), ...(use.nanoUsd !== undefined ? { nanoUsd: countOf(use.nanoUsd) } : {}) };
+}
+
+/** A person's estimated model spend for the day of `use` (from modelUseFor), in nano-dollars: 0 before their first metered answer. */
+const personSpendOf = (use: ModelUse): number => use.nanoUsd ?? 0;
+
+/** The service's estimated model spend for the day of `g` (from modelMetaFor), in nano-dollars. */
+export function serviceSpendOf(g: ModelMeta): number {
+  if (g.spendNanoUsd !== undefined) return g.spendNanoUsd;
+  let sum = 0;
+  for (const kind of USAGE_KINDS) sum += g.usage?.[kind]?.costNanoUsd ?? 0;
+  return sum;
 }
 
 /** The kinds of call the daily token totals are kept for, in the order they are shown. */
@@ -134,6 +154,9 @@ export function modelMetaFor(meta: ModelMeta | undefined, nowMs: number): ModelM
   return {
     day, requests: countOf(meta.requests), ...pause, ...(meta.warnedDay === day ? { warnedDay: day } : {}),
     ...(usage && Object.keys(usage).length > 0 ? { usage } : {}),
+    ...(meta.spendNanoUsd !== undefined ? { spendNanoUsd: countOf(meta.spendNanoUsd) } : {}),
+    ...(meta.spendWarnedDay === day ? { spendWarnedDay: day } : {}),
+    ...(meta.spendReachedDay === day ? { spendReachedDay: day } : {}),
   };
 }
 
@@ -155,12 +178,51 @@ export interface ModelUsageToday {
   byKind: Partial<Record<LlmCallKind, { calls: number; inputTokens: number; cachedTokens: number; outputTokens: number; thoughtTokens: number; estimatedUsd: number | null; unpricedCalls: number }>>;
   /** The same, as one line. */
   summary: string;
+  /**
+   * Spend caps: each ceiling in force, what is used and what is left today. The service's figures only; per person, the limits in
+   * force and never anyone's use. Absent when the limits are not known (modelUsageToday called without them).
+   */
+  ceilings?: ModelCeilingsToday;
+}
+
+export interface ModelCeilingsToday {
+  /** MODEL_DAILY_SPEND_USD: the estimate the ceiling counts (a model with no price at the dearest price), so it can exceed estimatedUsd. */
+  spendUsd: { limit: number; used: number; left: number; warnAt: number };
+  /** MODEL_DAILY_CEILING: provider requests. */
+  requests: { limit: number; used: number; left: number };
+  /** The per-person limits in force (settings, not anyone's use). */
+  perPerson: { spendUsd: number; calls: number; images: number; callsPerMinute: number };
+  /** The same, as one line. */
+  summary: string;
 }
 
 const usd = (nano: number): number => Math.round(nano / 1e3) / 1e6;
+/** A ceiling in dollars for a line: two places when that is exact ("5.00", "0.10"), else as set ("0.005"). */
+const capText = (nano: number): string => (nano % 10_000_000 === 0 ? (nano / 1e9).toFixed(2) : String(usd(nano)));
+/** A spend so far for a line, to a hundredth of a cent. */
+const spendText = (nano: number): string => (nano / 1e9).toFixed(4);
 
-/** Today's totals from the stored meta (see ModelUsageToday). */
-export function modelUsageToday(meta: ModelMeta | undefined, nowMs: number): ModelUsageToday {
+/** The limits the health view shows beside today's use. */
+export interface CeilingLimits { limits: ModelLimits; spend: ModelSpendLimits }
+
+function ceilingsOf(g: ModelMeta, l: CeilingLimits, extraNano = 0): ModelCeilingsToday {
+  const spent = serviceSpendOf(g) + extraNano;
+  const cap = l.spend.MODEL_DAILY_SPEND_USD;
+  const reqCap = l.limits.MODEL_DAILY_CEILING;
+  const spendUsd = { limit: usd(cap), used: usd(spent), left: usd(Math.max(0, cap - spent)), warnAt: usd(Math.ceil(cap * CEILING_WARN_SHARE)) };
+  const requests = { limit: reqCap, used: g.requests, left: Math.max(0, reqCap - g.requests) };
+  const perPerson = {
+    spendUsd: usd(l.spend.MODEL_SPEND_PER_PERSON_DAY_USD), calls: l.limits.MODEL_CALLS_PER_PERSON_DAY,
+    images: l.limits.MODEL_IMAGES_PER_PERSON_DAY, callsPerMinute: l.limits.MODEL_CALLS_PER_PERSON_MINUTE,
+  };
+  const summary = `ceilings today (UTC ${g.day}): spend about $${spendText(spent)} of $${capText(cap)} (about $${spendText(Math.max(0, cap - spent))} left), `
+    + `${requests.used} of ${reqCap} provider requests (${requests.left} left); per person $${capText(l.spend.MODEL_SPEND_PER_PERSON_DAY_USD)}, `
+    + `${perPerson.calls} calls, ${perPerson.images} photo reads a day and ${perPerson.callsPerMinute} calls a minute`;
+  return { spendUsd, requests, perPerson, summary };
+}
+
+/** Today's totals from the stored meta (see ModelUsageToday); with `limits`, the ceilings too. */
+export function modelUsageToday(meta: ModelMeta | undefined, nowMs: number, limits?: CeilingLimits, extraNano = 0): ModelUsageToday {
   const g = modelMetaFor(meta, nowMs);
   const byKind: ModelUsageToday['byKind'] = {};
   const t = { calls: 0, input: 0, cached: 0, output: 0, thought: 0, nano: 0, priced: 0, unpriced: 0 };
@@ -183,20 +245,23 @@ export function modelUsageToday(meta: ModelMeta | undefined, nowMs: number): Mod
   return {
     day: g.day, requests: g.requests, calls: t.calls, inputTokens: t.input, cachedTokens: t.cached, outputTokens: t.output, thoughtTokens: t.thought,
     estimatedUsd, unpricedCalls: t.unpriced, pricesChecked: PRICES_CHECKED, pricesSource: PRICES_SOURCE, byKind, summary,
+    ...(limits ? { ceilings: ceilingsOf(g, limits, extraNano) } : {}),
   };
 }
 
 /**
- * Has this person, or the whole service, reached a daily model limit (UTC day)? Read only; counts nothing. The router uses it to say
+ * Has this person, or the whole service, reached a daily model limit (UTC day): a call count or a spend ceiling? Read only; counts nothing. The router uses it to say
  * "quick answers only for the rest of today" once (copy/turn.ts MODEL_CAP): the limits themselves are enforced by createModelGuard.
  * FAIL-SAFE: a count that cannot be read answers false (no notice; the limit itself still holds).
  */
 export function modelCapReached(state: UserState, store: Pick<ModelStore, 'getMeta'>, nowMs: number, env: Env = process.env as Env): boolean {
   try {
     const limits = modelLimits(env);
+    const spend = modelSpendLimits(env);
     const use = modelUseFor(state.modelUse, utcDay(nowMs));
-    if (use.calls >= limits.MODEL_CALLS_PER_PERSON_DAY) return true;
-    return modelMetaFor(store.getMeta().model, nowMs).requests >= limits.MODEL_DAILY_CEILING;
+    if (use.calls >= limits.MODEL_CALLS_PER_PERSON_DAY || personSpendOf(use) >= spend.MODEL_SPEND_PER_PERSON_DAY_USD) return true;
+    const g = modelMetaFor(store.getMeta().model, nowMs);
+    return g.requests >= limits.MODEL_DAILY_CEILING || serviceSpendOf(g) >= spend.MODEL_DAILY_SPEND_USD;
   } catch {
     return false;
   }
@@ -224,13 +289,15 @@ export interface ProviderGate {
 
 export interface ModelGuard {
   readonly limits: ModelLimits;
+  /** The spend ceilings in force, in nano-dollars (features.ts modelSpendLimits). */
+  readonly spend: ModelSpendLimits;
   /** For createLlm (llm.ts): every provider request passes it. */
   readonly gate: ProviderGate;
   /** The client as the router sees it: each call first passes the person's limits. Null stays null. */
   wrap(llm: LlmClient | null): LlmClient | null;
   /** One start-up line with the limits in force (numbers only). */
   startupLine(): string;
-  /** Today's model calls, tokens and estimated cost, for the detailed health view. Numbers only. */
+  /** Today's model calls, tokens and estimated cost, and each ceiling with what is used and left, for the detailed health view. Numbers only. */
   usageToday(): ModelUsageToday;
 }
 
@@ -245,16 +312,33 @@ export interface ModelGuardOptions {
 
 export function createModelGuard(o: ModelGuardOptions): ModelGuard {
   const limits = modelLimits(o.env ?? (process.env as Env));
+  const spend = modelSpendLimits(o.env ?? (process.env as Env));
   const now = o.now ?? Date.now;
   const log = o.log ?? (() => {});
   const perMinute = createRateLimiter({ limit: limits.MODEL_CALLS_PER_PERSON_MINUTE, windowMs: 60_000, now });
   /** The UTC day a "person reached a daily limit" line last went, per kind: at most one such line a day, never who. */
-  const personLineDay: { calls?: IsoDay; images?: IsoDay } = {};
+  const personLineDay: { calls?: IsoDay; images?: IsoDay; spend?: IsoDay } = {};
 
   const readMeta = (t: number): ModelMeta => modelMetaFor(o.store.getMeta().model, t);
-  /** True when only the reserve is left today and this person has already made RESERVE_LIGHT_CALLS calls or more (`calls` = theirs so far). */
-  const heldForOthers = (t: number, calls: number): boolean =>
-    calls >= RESERVE_LIGHT_CALLS && limits.MODEL_DAILY_CEILING - readMeta(t).requests <= Math.floor(limits.MODEL_DAILY_CEILING * CEILING_RESERVE_SHARE);
+  // SAFE DIRECTION for a spend that could not be saved: it is kept here and counted in every check until a later save carries it
+  // (in memory: a restart loses at most the few answers whose save failed).
+  let serviceUnsaved: { day: IsoDay; nano: number } | null = null;
+  const personUnsaved = new Map<string, { day: IsoDay; nano: number }>();
+  const unsaved = (u: { day: IsoDay; nano: number } | null | undefined, day: IsoDay): number => (u && u.day === day ? u.nano : 0);
+  /** The service's spend today, the unsaved part included. */
+  const serviceSpendNow = (g: ModelMeta): number => serviceSpendOf(g) + unsaved(serviceUnsaved, g.day);
+  /** A person's spend today, the unsaved part included. */
+  const personSpendNow = (userId: string, use: ModelUse): number => personSpendOf(use) + unsaved(personUnsaved.get(userId), use.day);
+  /**
+   * True when only the reserve is left today (of the requests or of the spend) and this person has already made RESERVE_LIGHT_CALLS
+   * calls or more (`calls` = theirs so far).
+   */
+  const heldForOthers = (t: number, calls: number): boolean => {
+    if (calls < RESERVE_LIGHT_CALLS) return false;
+    const g = readMeta(t);
+    if (limits.MODEL_DAILY_CEILING - g.requests <= Math.floor(limits.MODEL_DAILY_CEILING * CEILING_RESERVE_SHARE)) return true;
+    return spend.MODEL_DAILY_SPEND_USD - serviceSpendNow(g) <= Math.floor(spend.MODEL_DAILY_SPEND_USD * CEILING_RESERVE_SHARE);
+  };
   /** The run of 403 / 429 answers each provider is in (in memory: a restart starts again, which only ever means no pause). */
   const softFails = new Map<ModelProvider, { count: number; sources: Set<string> }>();
 
@@ -265,6 +349,7 @@ export function createModelGuard(o: ModelGuardOptions): ModelGuard {
         const g = readMeta(t);
         if (g.pausedUntilMs?.[provider] !== undefined) return false;
         if (g.requests >= limits.MODEL_DAILY_CEILING) return false;
+        if (serviceSpendNow(g) >= spend.MODEL_DAILY_SPEND_USD) return false; // checked before; the answer that crosses it was delivered
         const requests = g.requests + 1;
         const warn = g.warnedDay !== g.day && requests >= Math.ceil(limits.MODEL_DAILY_CEILING * CEILING_WARN_SHARE);
         o.store.setMeta({ model: { ...g, requests, ...(warn ? { warnedDay: g.day } : {}) } });
@@ -311,10 +396,53 @@ export function createModelGuard(o: ModelGuardOptions): ModelGuard {
           calls: prev.calls + 1, input: prev.input + n.input, cached: prev.cached + n.cached, output: prev.output + n.output,
           thought: prev.thought + n.thought, costNanoUsd: prev.costNanoUsd + (cost ?? 0), unpricedCalls: prev.unpricedCalls + (cost === null ? 1 : 0),
         };
-        o.store.setMeta({ model: { ...g, usage: { ...(g.usage ?? {}), [u.kind]: next } } });
+        // Spend caps: the whole answer counts toward the ceilings, a model with no price at the dearest price (never at zero).
+        const charge = spendNanoUsd({ model: String(u.model ?? ''), ...n }, g.day);
+        recordPersonSpend(g.day, charge);
+        const carried = unsaved(serviceUnsaved, g.day);
+        const before = serviceSpendOf(g) + carried;
+        const after = before + charge;
+        const cap = spend.MODEL_DAILY_SPEND_USD;
+        const warn = g.spendWarnedDay !== g.day && after >= Math.ceil(cap * CEILING_WARN_SHARE) && cap > 0;
+        const reached = g.spendReachedDay !== g.day && after >= cap && cap > 0;
+        try {
+          o.store.setMeta({ model: {
+            ...g, usage: { ...(g.usage ?? {}), [u.kind]: next }, spendNanoUsd: after,
+            ...(warn ? { spendWarnedDay: g.day } : {}), ...(reached ? { spendReachedDay: g.day } : {}),
+          } });
+          serviceUnsaved = null;
+        } catch {
+          serviceUnsaved = { day: g.day, nano: carried + charge }; // SAFE DIRECTION: still counted until a later save carries it
+          return;
+        }
+        if (warn) log(`[model] about $${spendText(after)} of the $${capText(cap)} daily model spend used today (UTC); at the limit every reply comes from the templates until tomorrow.`);
+        if (reached) log(`[model] the $${capText(cap)} daily model spend was reached today (UTC), about $${spendText(after)}; every reply comes from the templates until tomorrow.`);
       } catch { /* a total that cannot be saved is skipped */ }
     },
   };
+
+  /** Adds an answer's spend to the person whose text is being handled, if any. Never throws; a spend not saved is kept in memory. */
+  function recordPersonSpend(day: IsoDay, charge: number): void {
+    const userId = currentPerson();
+    if (userId === undefined) return; // no person (the scheduler, bank sync): the service's spend only
+    const carried = unsaved(personUnsaved.get(userId), day);
+    let state: UserState | undefined;
+    let before: ModelUse | undefined;
+    try {
+      state = o.store.get(userId);
+      if (!state) throw new Error('no record');
+      before = state.modelUse;
+      const use = modelUseFor(before, day);
+      state.modelUse = { ...use, nanoUsd: personSpendOf(use) + carried + charge };
+      o.store.put(state);
+      personUnsaved.delete(userId);
+    } catch {
+      // Not saved: the record goes back as it was (so the router's own save cannot write it AND this carry count it twice), and the
+      // spend is kept here, counted in every check until a later save carries it. SAFE DIRECTION.
+      if (state) state.modelUse = before;
+      personUnsaved.set(userId, { day, nano: carried + charge });
+    }
+  }
 
   /** One call for the person whose text is being handled, saved before it is made. False = no call. */
   const takePerson = (image: boolean): boolean => {
@@ -328,16 +456,19 @@ export function createModelGuard(o: ModelGuardOptions): ModelGuard {
       const day = utcDay(t);
       const use = modelUseFor(state.modelUse, day);
       if (heldForOthers(t, use.calls)) return false;
-      const kind: 'calls' | 'images' | null = use.calls >= limits.MODEL_CALLS_PER_PERSON_DAY ? 'calls'
-        : image && use.images >= limits.MODEL_IMAGES_PER_PERSON_DAY ? 'images' : null;
+      const kind: 'calls' | 'images' | 'spend' | null = use.calls >= limits.MODEL_CALLS_PER_PERSON_DAY ? 'calls'
+        : personSpendNow(userId, use) >= spend.MODEL_SPEND_PER_PERSON_DAY_USD ? 'spend'
+          : image && use.images >= limits.MODEL_IMAGES_PER_PERSON_DAY ? 'images' : null;
       if (kind) {
         if (personLineDay[kind] !== day) {
           personLineDay[kind] = day;
-          log(`[model] a person reached the daily limit of ${kind === 'calls' ? `${limits.MODEL_CALLS_PER_PERSON_DAY} model calls` : `${limits.MODEL_IMAGES_PER_PERSON_DAY} photo reads`} (UTC day); their replies come from the templates until tomorrow.`);
+          const what = kind === 'calls' ? `${limits.MODEL_CALLS_PER_PERSON_DAY} model calls`
+            : kind === 'spend' ? `$${capText(spend.MODEL_SPEND_PER_PERSON_DAY_USD)} of model spend` : `${limits.MODEL_IMAGES_PER_PERSON_DAY} photo reads`;
+          log(`[model] a person reached the daily limit of ${what} (UTC day); their replies come from the templates until tomorrow.`);
         }
         return false;
       }
-      state.modelUse = { day, calls: use.calls + 1, images: use.images + (image ? 1 : 0) };
+      state.modelUse = { ...use, calls: use.calls + 1, images: use.images + (image ? 1 : 0) };
       o.store.put(state);
       return perMinute.take(userId).ok;
     } catch {
@@ -366,13 +497,15 @@ export function createModelGuard(o: ModelGuardOptions): ModelGuard {
         const n = Number.isSafeInteger(calls) && calls > 0 ? calls : 1;
         const g = readMeta(t);
         if (g.requests + n > limits.MODEL_DAILY_CEILING) return false;
+        if (serviceSpendNow(g) >= spend.MODEL_DAILY_SPEND_USD) return false;
         const userId = currentPerson();
         if (userId === undefined) return true;
         if (!perMinute.peek(userId)) return false;
         const state = o.store.get(userId);
         if (!state) return false;
-        const used = modelUseFor(state.modelUse, utcDay(t)).calls;
-        return !heldForOthers(t, used) && used + n <= limits.MODEL_CALLS_PER_PERSON_DAY;
+        const use = modelUseFor(state.modelUse, utcDay(t));
+        if (personSpendNow(userId, use) >= spend.MODEL_SPEND_PER_PERSON_DAY_USD) return false;
+        return !heldForOthers(t, use.calls) && use.calls + n <= limits.MODEL_CALLS_PER_PERSON_DAY;
       } catch {
         return false;
       }
@@ -382,12 +515,17 @@ export function createModelGuard(o: ModelGuardOptions): ModelGuard {
 
   return {
     limits,
+    spend,
     gate,
     wrap,
-    usageToday: () => modelUsageToday(o.store.getMeta().model, now()),
-    startupLine: () => `Model limits: ${limits.MODEL_CALLS_PER_PERSON_DAY} calls and ${limits.MODEL_IMAGES_PER_PERSON_DAY} photo reads per person per day, `
+    usageToday: () => {
+      const t = now();
+      return modelUsageToday(o.store.getMeta().model, t, { limits, spend }, unsaved(serviceUnsaved, utcDay(t)));
+    },
+    startupLine: () => `Model limits: estimated model spend $${capText(spend.MODEL_SPEND_PER_PERSON_DAY_USD)} per person per day and `
+      + `$${capText(spend.MODEL_DAILY_SPEND_USD)} per day in all (0 = no model), ${limits.MODEL_CALLS_PER_PERSON_DAY} calls and ${limits.MODEL_IMAGES_PER_PERSON_DAY} photo reads per person per day, `
       + `${limits.MODEL_CALLS_PER_PERSON_MINUTE} calls per person per minute, ${limits.MODEL_DAILY_CEILING} provider requests per day in all (UTC days), `
-      + `the last fifth of them for people under ${RESERVE_LIGHT_CALLS} calls that day; `
+      + `the last fifth of each day's requests and spend for people under ${RESERVE_LIGHT_CALLS} calls that day; `
       + `a provider answering 401/402 is skipped for an hour; after ${SOFT_FAIL_STREAK} answers of 403/429 in a row from ${SOFT_FAIL_SOURCES} or more senders, for a minute.`,
   };
 }
