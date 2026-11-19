@@ -37,7 +37,7 @@ Cost, one conversation-eval run on lite, all model calls: input tokens 281k -> 2
 | tester-1 "what can i do about it" | lite | prompt (named beside "what should I cut back on") |
 | own-where "what should i cut back on", "is my spending ok this month" | lite | prompt and the reply line (limits, no "you should") |
 | own-pay "how much will i have left after them", "am i ok", "til payday" | lite | prompt (named facts) and pendingQuestion no longer pasted under answers |
-| own-pay "am i spending more than i earn" | lite | facts order (last full month first); passes in 4 of the last 5 runs |
+| own-pay "am i spending more than i earn" | lite | facts order (last full month first); passes in all 5 lite runs since (failed in 2 of 6 before) |
 | eval-open "when do I get paid?" | lite | rules bug fixed: after two refusals a plain ask gets its code answer, never "Here's how I got £230" |
 | understanding not-7 "my mum keeps asking about my accounts" | lite | prompt (a text that only tells something is not a command) |
 
