@@ -74,6 +74,7 @@ import * as splitCopy from '../copy/split';
 import * as splitPaidCopy from '../copy/splitPaid';
 import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
 import { payeeTurn } from './payeeTurn';
+import { requestTurn, takeWaiting } from './requestTurn';
 import { notMeSendTurn, sendMoneyTurn } from './sendMoneyTurn';
 import { scheduledListTurn } from './sendLater';
 import { secretTurn } from './secretTurn';
@@ -648,7 +649,11 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   if (await sendMoneyTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt, sayPayeeDetails: (kind, text, o) => sayLocked(c, 'payee_details', kind, text, o), handOver: (rest) => { restOnly = rest; } })) return;
   if (restOnly !== undefined) raw = restOnly;
   const payeeHeld = state.flow?.type === 'payee' ? state.flow : undefined;
-  if (await payeeTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt, clear: (r) => clearRest(c, refresh(state, c.now))(r) })) return;
+  if (await payeeTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt, clear: (r) => clearRest(c, refresh(state, c.now))(r), afterSave: () => takeWaiting(state, deps, c.now) })) return;
+  // Owner request, 19 Nov 2026 (REQUESTS_ENABLED=1 with SPLIT_ENABLED=1 only; unset, requestTurn returns false before reading anything):
+  // "request £20 from Jay", "show my pay QR", "my requests", "cancel my request". Rules only, after payeeTurn (so bank details typed in
+  // the same breath are never read here) and before the spend rules (so "request £20" is never logged as a spend).
+  if (await requestTurn(state, raw, { deps, now: c.now, linking: isLinking(state), say: sayIt, sayDetails: (kind, text) => sayLocked(c, 'payee_details', kind, text) })) return;
   // Merge M4 (MR2b N13): a payee step ("How do you want to be paid?", "What name is on that account?") let go by a text of its own says
   // its amount-free line (before a newer question): never dropped with no word, a half-entered sort code included.
   if (payeeHeld && state.flow !== payeeHeld && !c.splitLetGo) c.splitLetGo = payeeHeld;

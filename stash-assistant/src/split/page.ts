@@ -81,6 +81,17 @@ function publicPayee(p: PayeeDetails | undefined, currencies: readonly (Currency
  * The only data the page gets. Security run S4.3: the payback details come through split/payback.ts currentPayback (the old ones while a
  * change waits for its check or hold; with PASSKEY_ENABLED unset exactly state.payee and state.payLinks, as before).
  */
+export function publicPayback(state: UserState, now: Date, currency: CurrencyCode): { payee: PublicPayee | null; links: { url: string }[] } {
+  const shown = currentPayback(state, now);
+  return {
+    payee: publicPayee(shown.payee, [state.profile.currency, currency]),
+    links: (shown.payLinks ?? [])
+      .map((l) => publicPayee(l, [state.profile.currency, currency]))
+      .filter((l): l is Extract<PublicPayee, { kind: 'link' }> => l?.kind === 'link')
+      .map((l) => ({ url: l.url })),
+  };
+}
+
 export function buildSplitView(state: UserState, split: SplitBill, now: Date = new Date()): SplitPageView {
   const shown = currentPayback(state, now);
   const label = String(split.label ?? '').replace(/\s+/g, ' ').trim();
@@ -104,15 +115,15 @@ export function buildSplitView(state: UserState, split: SplitBill, now: Date = n
   };
 }
 
-const capital = (s: string) => (s ? s[0].toLocaleUpperCase('en-GB') + s.slice(1) : s);
+export const capital = (s: string) => (s ? s[0].toLocaleUpperCase('en-GB') + s.slice(1) : s);
 const title = (v: SplitPageView) => (v.label ? capital(v.label) : 'A shared bill');
 const listHref = (token: string) => `/s/${encodeURIComponent(token)}`;
 const personHref = (token: string, ref: string) => `${listHref(token)}/${encodeURIComponent(ref)}`;
 
 /** Small stroke icons, drawn inline (the CSP allows no inline style, but SVG attributes are markup). Decorative: hidden from readers. */
-const svg = (d: string, cls = 'icon') =>
+export const svg = (d: string, cls = 'icon') =>
   `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${d}</svg>`;
-const ICON = {
+export const ICON = {
   chevron: svg('<path d="M9 18l6-6-6-6"/>', 'icon chevron'),
   back: svg('<path d="M15 18l-6-6 6-6"/>'),
   check: svg('<path d="M20 6L9 17l-5-5"/>', 'icon tick-small'),
@@ -120,6 +131,10 @@ const ICON = {
   linkOff: svg('<path d="M9 17H7a5 5 0 0 1 0-10h2"/><path d="M15 7h2a5 5 0 0 1 4 8"/><path d="M8 12h3"/><path d="M3 3l18 18"/>', 'icon notice-icon'),
   clock: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', 'icon notice-icon'),
   retry: svg('<path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/>', 'icon notice-icon'),
+  // Pay requests and the pay profile (request/page.ts, 19 Nov 2026).
+  qrSmall: svg('<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 17h4v4h-4"/>'),
+  camera: svg('<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>', 'icon cam'),
+  share: svg('<path d="M12 15V3"/><path d="M7 8l5-5 5 5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>'),
 };
 
 /** The first letter of a name, for its round badge. Escaped where written. */
@@ -130,10 +145,10 @@ const tint = (name: string) => {
   for (const ch of name) h = (h * 31 + (ch.codePointAt(0) ?? 0)) >>> 0;
   return `av-${(h % 4) + 1}`;
 };
-const badge = (name: string, cls = tint(name)) => `<span class="av ${cls}" aria-hidden="true">${esc(initial(name))}</span>`;
+export const badge = (name: string, cls = tint(name)) => `<span class="av ${cls}" aria-hidden="true">${esc(initial(name))}</span>`;
 
 /** The big tick at the top of a "you've paid" view: a circle that pops in and a tick that draws itself. */
-const DONE_TICK = `<div class="done-mark" aria-hidden="true"><span class="done-halo"></span><span class="done-circle">${
+export const DONE_TICK = `<div class="done-mark" aria-hidden="true"><span class="done-halo"></span><span class="done-circle">${
   svg('<path class="draw" d="M20 6L9 17l-5-5"/>', 'icon done-icon')}</span></div>`;
 
 /** The whole document. Same head on every page, the generic one included. */
@@ -163,11 +178,11 @@ export function renderSplitList(v: SplitPageView): string {
 <ul class="people">${rows}</ul>`);
 }
 
-const field = (label: string, shown: string, copy: string | null) =>
+export const field = (label: string, shown: string, copy: string | null) =>
   `<div class="field"><div class="field-text"><span class="field-label">${esc(label)}</span><span class="field-value">${esc(shown)}</span></div>${
     copy === null ? '' : `<button type="button" class="copy" data-copy="${esc(copy)}" aria-label="${esc(`Copy ${label.toLowerCase()}`)}" hidden>Copy</button>`}</div>`;
 
-const sortCodeShown = (s: string) => {
+export const sortCodeShown = (s: string) => {
   const d = s.replace(/\D/g, '');
   return d.length === 6 ? `${d.slice(0, 2)}-${d.slice(2, 4)}-${d.slice(4)}` : s;
 };
@@ -186,7 +201,7 @@ function linkButtons(urls: string[], v: SplitPageView, p: SplitPagePerson): { ht
   return { html, hint };
 }
 
-function howToPay(v: SplitPageView, p: SplitPagePerson): string {
+export function howToPay(v: SplitPageView, p: SplitPagePerson): string {
   const extra = (v.links ?? []).map((l) => l.url);
   if (extra.length > 0 && v.payee?.kind !== 'link') {
     const bank = v.payee ? bankBlock(v, p) : '';

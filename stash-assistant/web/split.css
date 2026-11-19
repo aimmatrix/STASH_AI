@@ -24,6 +24,10 @@
   --av3-bg: #ece8fd; --av3-ink: #5126b8;
   --av4-bg: #fdf1d8; --av4-ink: #7a4a00;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --hero-a: #124a3d;
+  --hero-b: #1f6f5c;
+  --hero-c: #2b8a72;
+  --hero-shadow: rgba(31, 111, 92, 0.28);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -48,6 +52,10 @@
     --av2-bg: #3a1a29; --av2-ink: #f5a9cb;
     --av3-bg: #261f45; --av3-ink: #c4b5fd;
     --av4-bg: #3a2a0c; --av4-ink: #fcd38a;
+    --hero-a: #0d3a30;
+    --hero-b: #175a4a;
+    --hero-c: #23775f;
+    --hero-shadow: rgba(0, 0, 0, 0.4);
   }
 }
 
@@ -205,6 +213,44 @@ a.row:hover .chevron { transform: translateX(3px); }
 .quiet-link { display: flex; align-items: center; justify-content: center; min-height: 2.75rem; margin-top: 0.75rem; color: var(--brand); text-decoration: none; font-weight: 600; }
 .quiet-link:hover { color: var(--brand-hover); }
 
+.quiet-link .icon { width: 1.125rem; height: 1.125rem; margin-right: 0.375rem; }
+
+/* Pay requests and the pay profile (/r/<token>, /p/<token>; owner request, 19 Nov 2026). Same tokens, same motion rules. */
+.hero {
+  position: relative; isolation: isolate; overflow: hidden;
+  margin: 0.25rem 0 0.75rem; padding: 1.375rem 1.25rem 1.5rem; border-radius: 1.75rem;
+  color: #ffffff; background: linear-gradient(150deg, var(--hero-a) 0%, var(--hero-b) 58%, var(--hero-c) 100%);
+  box-shadow: 0 1rem 2.25rem var(--hero-shadow);
+}
+.hero::before, .hero::after { content: ""; position: absolute; z-index: -1; border-radius: 50%; background: rgba(255, 255, 255, 0.08); }
+.hero::before { width: 12rem; height: 12rem; right: -4rem; top: -5rem; }
+.hero::after { width: 7rem; height: 7rem; right: 3.5rem; bottom: -4.5rem; background: rgba(255, 255, 255, 0.06); }
+.hero-who { display: flex; align-items: center; gap: 0.625rem; margin: 0; font-size: 0.9375rem; font-weight: 500; overflow-wrap: anywhere; }
+.av-hero { background: rgba(255, 255, 255, 0.2); color: #ffffff; width: 1.875rem; height: 1.875rem; font-size: 0.8125rem; }
+.hero-amount { margin: 1rem 0 0.125rem; font-size: 3.75rem; line-height: 1.02; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; color: #ffffff; animation: count-in 0.7s var(--ease) 0.15s backwards; }
+.hero-for { margin: 0; font-size: 1.0625rem; color: rgba(255, 255, 255, 0.9); overflow-wrap: anywhere; }
+
+.profile-hero { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 1rem 0 0.5rem; }
+.profile-hero h1 { margin-top: 1rem; }
+.profile-hero .lead { margin-top: 0; }
+.av-xl { width: 5rem; height: 5rem; font-size: 2rem; background: linear-gradient(150deg, var(--hero-a), var(--hero-c)); color: #ffffff; box-shadow: 0 0 0 0.375rem var(--brand-wash), 0 0.75rem 1.5rem var(--hero-shadow); animation: pop 0.5s cubic-bezier(0.3, 1.6, 0.5, 1) backwards; }
+
+.qr-page { display: flex; flex-direction: column; text-align: center; align-items: stretch; }
+.qr-page .eyebrow { justify-content: center; }
+.qr-page h1 { margin-top: 0.75rem; }
+.qr-page .lead { margin-top: 0; }
+/* The code stays dark on white in dark mode too: every camera reads it that way. */
+.qr-card { margin: 1.25rem auto 1.25rem; width: 100%; max-width: 19rem; padding: 1.125rem 1.125rem 0.875rem; border-radius: 1.75rem; background: #ffffff; border: 1px solid var(--line); box-shadow: 0 1.25rem 2.5rem rgba(20, 20, 20, 0.1); animation: pop 0.5s cubic-bezier(0.3, 1.4, 0.5, 1) 0.1s backwards; }
+.qr { display: block; width: 100%; height: auto; }
+.qr-bg { fill: #ffffff; }
+.qr-fg { fill: #101211; }
+.qr-caption { display: flex; align-items: center; justify-content: center; gap: 0.375rem; margin: 0.625rem 0 0; color: #5f6368; font-size: 0.875rem; }
+.qr-caption .icon { width: 1rem; height: 1rem; }
+.or + .fields { margin-top: 0.75rem; }
+.btn[hidden] { display: none; }
+.btn .icon { width: 1.25rem; height: 1.25rem; }
+.share[data-copied="1"] { background: var(--ok-ink); }
+
 /* A link that does not work, too many tries, a refused tap: one soft icon above the words. */
 .notice { display: flex; align-items: center; justify-content: center; width: 5.5rem; height: 5.5rem; margin: 3rem auto 1.25rem; border-radius: 50%; background: var(--muted-bg); color: var(--muted); }
 .notice-icon { width: 2.25rem; height: 2.25rem; stroke-width: 1.8; }
@@ -218,6 +264,7 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px soli
 @keyframes pop-tick { from { opacity: 0; transform: rotate(45deg) scale(0.4); } }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes draw { from { stroke-dashoffset: 48; } }
+@keyframes count-in { from { opacity: 0; transform: translateY(0.5rem) scale(0.96); } }
 @keyframes halo { from { transform: scale(0.6); opacity: 0.9; } to { transform: scale(1.6); opacity: 0; } }
 
 @media (prefers-reduced-motion: reduce) {

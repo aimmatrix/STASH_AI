@@ -1047,6 +1047,10 @@ export interface UserState {
   modelCapNoticed?: IsoDay;
   /** Run 8 task 17.3 (OWE_ENABLED=1 only): money the person says they owe someone ("I owe Jay £20"). Absent until the first one. */
   owes?: OweRecord[];
+  /** Owner request, 19 Nov 2026 (REQUESTS_ENABLED=1 only): "request £20": a link anyone can be sent to pay the person (request/token.ts). */
+  requests?: PayRequest[];
+  /** Owner request, 19 Nov 2026 (REQUESTS_ENABLED=1 only): the person's pay profile page and its QR code (/p/<token>). Made on first ask. */
+  payProfile?: PayProfile;
 }
 
 // ===========================================================================
@@ -1241,6 +1245,42 @@ export interface SplitBill {
   /** The spend it belongs to, when known (a logged spend or a bank payment). */
   spendTxnId?: string;
   cancelledAt?: IsoTime;
+}
+
+/**
+ * Owner request, 19 Nov 2026 (REQUESTS_ENABLED=1): money the person asked for with a link ("request £20 from Jay for tickets"). The page
+ * (/r/<token>) shows the person's confirmed payback details (split/payback.ts currentPayback, read live), the amount and the reference.
+ * Rule C: Stash never moves or holds money; "I've paid" on the page is only what the payer says.
+ */
+export interface PayRequest {
+  id: string;
+  amountMinor: Pence;
+  currency: CurrencyCode;
+  /** What it is for, as typed ('tickets'). */
+  label?: string;
+  /** Who it is from, first name as typed ('Jay'), when said. The link can still be forwarded to anyone. */
+  fromName?: string;
+  /** 'STASH-XXXX', unique within the person's splits and requests. */
+  ref: string;
+  /** 128-bit page token (/r/<token>). */
+  token: string;
+  tokenAt: IsoTime;
+  status: 'open' | 'claimed' | 'paid' | 'cancelled';
+  createdAt: IsoTime;
+  claimedAt?: IsoTime;
+  closedAt?: IsoTime;
+  /** Made before any pay-back details were confirmed: its link is sent once they are (brain/payeeTurn.ts save). */
+  waitsForDetails?: true;
+}
+
+/** Owner request, 19 Nov 2026 (REQUESTS_ENABLED=1): the pay profile page (/p/<token>) and its QR code. Ended for good by STOP. */
+export interface PayProfile {
+  token: string;
+  tokenAt: IsoTime;
+  /** STOP ended it: the page is the dead-link page, and the next ask makes a new token. */
+  endedAt?: IsoTime;
+  /** Asked for before any pay-back details were confirmed: its link is sent once they are (brain/payeeTurn.ts save). */
+  waitsForDetails?: true;
 }
 
 /** A split being read back for a yes (FlowState 'split'). */
