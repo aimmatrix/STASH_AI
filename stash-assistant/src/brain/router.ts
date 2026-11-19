@@ -4636,7 +4636,7 @@ async function answerPending(
     track(c.deps, state, 'question_answered', { kind: q.kind }, q.id);
     const change = recomputePlan(state, c.now);
     // Security S4.4 (private mode only): the note names the payer or shop ("I'll count ZED QUARTERMAINE as income"): left out.
-    const ack = copy.answerAck({ before: change.before, after: change.after, note: privateModeOn(state) ? undefined : r.note });
+    const ack = copy.answerAck({ before: change.before, after: change.after, note: privateModeOn(state) ? undefined : r.note, prorated: change.snapshot.plan.prorated });
     await say(c, 'answer_ack', mode.lead ? `${mode.lead} ${ack}` : ack);
     // Task 10.4 (BASKETS_ENABLED=1): a basket answer with words is priced after this turn, and the priced lines follow as one reply.
     if (r.question.kind === 'basket') startBasketPricing(state, r.question, { deps: c.deps, userId: c.userId });
@@ -5005,7 +5005,7 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
         if (optionKey === '2') return confirmGoal(c, snap, 'smaller');
         if (no || optionKey === '3') return confirmGoal(c, snap, 'cancel');
         if (side) return false;
-        if (flow.proposal) { flow.at = nowIso(c); await say(c, 'goal_confirm', copy.goalConfirm(flow.proposal, { signUp: linkingGoal(c) })); }
+        if (flow.proposal) { flow.at = nowIso(c); await say(c, 'goal_confirm', copy.goalConfirm(flow.proposal, { signUp: linkingGoal(c), leftThisWeek: leftWithGoal(c, flow.proposal) })); }
         return true;
       }
       if (side) return false;
@@ -5692,7 +5692,19 @@ async function advanceGoal(c: Ctx, snap: Snapshot): Promise<void> {
   }
   flow.awaiting = 'confirm';
   flow.proposal = proposal;
-  return say(c, 'goal_confirm', copy.goalConfirm(proposal, { signUp: linkingGoal(c) }));
+  return say(c, 'goal_confirm', copy.goalConfirm(proposal, { signUp: linkingGoal(c), leftThisWeek: leftWithGoal(c, proposal) }));
+}
+
+/**
+ * Rehearsal fix 4: what would be left of THIS week with the proposed goal on, by the engine itself (the same re-plan activate runs, on a
+ * copy of the person's state: nothing of theirs changes). Undefined when it cannot be worked out (the plan then names only the weekly amount).
+ */
+function leftWithGoal(c: Ctx, proposal: GoalProposal): Pence | undefined {
+  try {
+    const trial = structuredClone(c.state);
+    trial.goals.push(activateGoal(proposal, 'g_trial', nowIso(c)));
+    return recomputePlan(trial, c.now).snapshot.day.remainingWeek;
+  } catch { return undefined; }
 }
 
 async function goalInput(c: Ctx, raw: string, flow: GoalFlow, snap: Snapshot): Promise<void> {
@@ -5757,7 +5769,7 @@ async function confirmGoal(c: Ctx, snap: Snapshot, choice: 'start' | 'smaller' |
 
   if (choice === 'start') {
     // Hardening C2 (MON-8): a goal that would take the whole week is not started by a yes; the proposal is shown again.
-    if (copy.goalTakesWholeWeek(proposal) && !linkingGoal(c)) { flow.at = nowIso(c); await say(c, 'goal_confirm', copy.goalConfirm(proposal)); return true; }
+    if (copy.goalTakesWholeWeek(proposal) && !linkingGoal(c)) { flow.at = nowIso(c); await say(c, 'goal_confirm', copy.goalConfirm(proposal, { leftThisWeek: leftWithGoal(c, proposal) })); return true; }
     await activate(c, proposal);
     return true;
   }
@@ -5789,7 +5801,7 @@ async function activate(c: Ctx, proposal: GoalProposal): Promise<void> {
   state.flow = undefined;
   remember(c, { kind: 'goal_new', goalId: goal.id, goalName: goal.name });
   const change = recomputePlan(state, c.now);
-  if (!linkingGoal(c)) await say(c, 'goal_update', copy.goalUpdate({ kind: 'started', goal, budgetNow: change.snapshot.plan.budget }));
+  if (!linkingGoal(c)) await say(c, 'goal_update', copy.goalUpdate({ kind: 'started', goal, budgetNow: change.snapshot.plan.budget, leftThisWeek: change.snapshot.day.remainingWeek }));
 }
 
 async function addMoneyToGoal(c: Ctx, goalName: string | undefined, amount: Pence): Promise<void> {
@@ -6673,7 +6685,7 @@ function performUndo(c: Ctx, rec: UndoRecord, ask: boolean): { kind: OutboundKin
       // (an answered question may no longer be in the list once its answer applies: it is put back, then the engine re-reads everything.)
       state.questions = state.questions.some((x) => x.id === reopened.id) ? state.questions.map((x) => (x.id === reopened.id ? reopened : x)) : [...state.questions, reopened];
       const change = recomputePlan(state, c.now);
-      const week = weekChange(change.before, change.after);
+      const week = weekChange(change.before, change.after, { prorated: change.snapshot.plan.prorated });
       const undone = copy.undoneAnswer({ label: ch.label, week });
       // "that's wrong": ask the question again, as the one question of this message. A plain undo only says it is open again.
       // Security S4.4 (private mode only): the question names a payment, so it is a link line.

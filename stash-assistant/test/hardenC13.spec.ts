@@ -19,7 +19,7 @@ describe('C13: cancel and delete by rule', () => {
     const before = w.s().plan!.budget;
     const out = await w.say(text);
     expect(w.s().goals).toEqual([]);
-    expect(out.join('\n')).toMatch(/dropped Holiday\. Your week is back to \*£230\*/);
+    expect(out.join('\n')).toMatch(/dropped Holiday\. Your weekly amount is back to \*£230\*/);
     expect(w.s().plan!.budget).toBeGreaterThan(before); // the plan is rebuilt at once
     expect(await w.say('what are my goals')).toEqual([expect.stringMatching(/^No goals yet/)]);
   });

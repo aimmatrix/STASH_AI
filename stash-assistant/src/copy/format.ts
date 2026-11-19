@@ -187,11 +187,16 @@ export function singleQuestionMark(text: string): string {
   return text.slice(0, last).replace(/\?/g, '.') + text.slice(last);
 }
 
-/** 'Your week is now *£214*, up £46.' / '..., down £12.' / 'Your week stays *£230*.' */
-export function weekChange(before: Pence, after: Pence): string {
-  if (after > before) return `Your week is now ${bold(money(after))}, up ${money(after - before)}.`;
-  if (after < before) return `Your week is now ${bold(money(after))}, down ${money(before - after)}.`;
-  return `Your week stays ${bold(money(after))}.`;
+/**
+ * 'Your week is now *£214*, up £46.' / '..., down £12.' / 'Your week stays *£230*.'
+ * Rehearsal fix 4 (19 Nov live run): `prorated` (they joined this week, so this week's amount counts only from the day they joined):
+ * 'This week's amount, from the day you joined, stays *£131*.', so it is never read as the full weekly amount a goal plan names.
+ */
+export function weekChange(before: Pence, after: Pence, o: { prorated?: boolean } = {}): string {
+  const subject = o.prorated ? "This week's amount, from the day you joined," : 'Your week';
+  if (after > before) return `${subject} is now ${bold(money(after))}, up ${money(after - before)}.`;
+  if (after < before) return `${subject} is now ${bold(money(after))}, down ${money(before - after)}.`;
+  return `${subject} stays ${bold(money(after))}.`;
 }
 
 // ---------------------------------------------------------------------------

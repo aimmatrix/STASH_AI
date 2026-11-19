@@ -25,7 +25,7 @@ describe('R4 item 2: delete my goal with a draft of the same name', () => {
     const w = await holidayAndDraft();
     expect(await goalsList(w)).toMatch(/Holiday: £20 of £400 saved/);
     const out = (await w.say('delete my goal')).join('\n');
-    expect(out).toMatch(/^Okay, I've dropped Holiday\. Your week is back to \*£\d+\*\. I've stopped setting up the new one too\.$/);
+    expect(out).toMatch(/^Okay, I've dropped Holiday\. Your weekly amount is back to \*£\d+\*\. I've stopped setting up the new one too\.$/);
     expect(w.s().goals.filter((g) => g.status === 'active')).toEqual([]);
     expect(w.s().flow).toBeUndefined();
     expect(await goalsList(w)).toMatch(/^No goals yet/);
