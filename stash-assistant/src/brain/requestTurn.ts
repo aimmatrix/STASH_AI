@@ -131,10 +131,11 @@ export async function requestTurn(state: UserState, raw: string, c: RequestTurnC
   if (ask.kind === 'cancel') {
     const latest = openRequests(state, c.now)[0];
     if (!latest) { await c.say('reply', copy.NO_REQUEST_TO_CANCEL); return true; }
+    const neverMade = latest.waitsForDetails === true; // (rehearsal fix 7: waiting for pay-back details, so never handed out)
     latest.status = 'cancelled';
     latest.closedAt = c.now.toISOString();
     delete latest.waitsForDetails;
-    await c.say('reply', copy.requestCancelled(latest.amountMinor, latest.currency, latest.label));
+    await c.say('reply', neverMade ? copy.requestNotMade(latest.amountMinor, latest.currency, latest.label) : copy.requestCancelled(latest.amountMinor, latest.currency, latest.label));
     return true;
   }
   if (ask.kind === 'profile') {
