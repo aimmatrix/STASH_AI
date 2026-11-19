@@ -92,6 +92,20 @@ export const LEFT_FOR_NOW = 'OK, nothing saved. Say "add my pay-back details" an
 export const GAVE_UP = 'I\'ll leave it for now. Say "add my pay-back details" when you\'re ready.';
 /** The split is saved but the question cannot be asked now (the message already asks one, or it was asked before). */
 export const LATER = `${PAYEE_NOT_YET} Say "add my pay-back details" to put them on.`;
+/**
+ * Owner, 19 Nov 2026 (live): "what are my pay-back details" with none saved went to a model, which answered "I have no pay-back details
+ * for you. I only help with your money…". The details are never sent to a model (see the top), so it could not have answered with them
+ * saved either. Code answers now: none saved says how to set them up.
+ */
+export const NONE_YET = 'You haven\'t set up pay-back details yet. Say "add my pay-back details" to put them on.';
+/** The same question with details saved: the masked form only ("your account ending 5678 and your Monzo link"), never a name or a full number. */
+export function showSaved(shownNow: string): string {
+  return `People pay you back to ${shownNow}. Say "change my pay-back details" to swap them.`;
+}
+/** The same question when the only thing saved is a pay link split pages no longer show. `railName` is the app's name, never the link. */
+export function showRetired(railName: string): string {
+  return `${railName ? `Your ${railName} link` : 'Your pay link'} can't go on your split pages any more. Say "add my pay-back details" to put new ones on.`;
+}
 /** NORTH_AMERICA_BANKS_ENABLED: someone banking in Canada or the US. Pay-back details are UK sort codes and Nigerian accounts only. */
 export const NOT_HERE = "I can't add pay-back details for Canadian or US banks yet, so tell people how to pay you back yourself.";
 /** "Use your Monzo account…?" yes, but the sealed details could not be opened. */

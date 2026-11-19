@@ -38,7 +38,7 @@
 //    the person only: the thread records the masked form from the start (sayReadBack), so the name never reaches context.ts recentTurns (a
 //    model), a log line, an analytics event or a template.
 import type { CountryCode, CurrencyCode, Deps, FlowState, OutboundKind, PayeeDetails, UserState } from '../types';
-import { featureOn } from '../features';
+import { featureOn, requestsOn } from '../features';
 import { currentCurrency } from '../money';
 import type { Say } from './linking';
 import { knownPayHost, payLinkAllowed, payLinkRail, payLinkRailsFor, payLinkToSave, railDisplayName, sortCodeProblem, validateBankFields } from '../split/rails';
@@ -478,6 +478,34 @@ const START = /^(?:please |can you |could you |i want to |i'?d like to |id like 
 /** The bank details named as the whole thing to forget (the words knowledge.ts BANK_DETAILS_RE reads), or "forget everything". */
 const FORGET = /^(?:please |pls |can you |could you )?(?:forget|don'?t remember|delete|stop remembering|remove|clear)\s+(?:about )?(?:my |the )?(?:bank details|pay-? ?back details|bank account(?: details)?|account details|sort code(?: and account number)?|account number|pay(?:ment)? link|payment details|bank info|nuban|payee details|everything|it all|all of it)(?: about me| you know(?: about me)?)?(?: please| pls| now| thanks)?$/;
 /** Only a name, written as a name (each word capitalised): the numbers are still to come. */
+/**
+ * Owner, 19 Nov 2026 (live): a question about the saved pay-back details ("what are my pay-back details", "do you have my bank details",
+ * "show me my pay link", "how do people pay me back"). Answered by code (showLine): the details never reach a model, so a model can only
+ * guess. "account details" is left out on purpose: "show my account details" may mean the linked accounts.
+ */
+const SHOW_THING = "(?:bank details|pay-? ?back details|payment details|payee details|pay(?:ment)? link|bank info)";
+const SHOW_LEAD = '^(?:please |pls |can you |could you |can i |could i )?(?:';
+const SHOW_TAIL = ')(?: please| pls| thanks)?$';
+/** The question forms: always answered here. */
+const SHOW = new RegExp(SHOW_LEAD
+  + `(?:what(?:'?s| is| are)|whats) (?:my|the) (?:saved |current )?${SHOW_THING}(?: (?:do )?you have(?: (?:for|on) me)?| again)?`
+  + `|(?:what|which) ${SHOW_THING} (?:do you have|have you got|are saved|have i (?:set up|saved|added|given you))(?: (?:for|on) me)?`
+  + `|(?:do|did|have) (?:you|i) (?:have|got|save|saved|set up|add|added|give|given you) (?:my|any) ${SHOW_THING}(?: (?:saved|set up|yet|on file))*`
+  + `|have i (?:set up|added|saved|given you) (?:my|any) ${SHOW_THING}(?: yet)?`
+  + `|how (?:do|can|will) (?:people|friends|they) pay me back`
+  + `|(?:which|what) account (?:do|will) (?:people|friends|they) pay me back (?:to|into)`
+  + SHOW_TAIL);
+/**
+ * The asking forms ("show me my bank details"). With pay requests on (REQUESTS_ENABLED) these belong to the pay QR code
+ * (requestTurn.ts PROFILE, which runs after this), so they are answered here only with requests off.
+ */
+const SHOW_CMD = new RegExp(SHOW_LEAD
+  + `(?:show(?: me)?|tell me|remind me(?: of)?|check|see|view) (?:my|the) (?:saved |current )?${SHOW_THING}(?: (?:do )?you have(?: (?:for|on) me)?| again)?`
+  + SHOW_TAIL);
+/** A question about what is saved, to answer here. */
+function showAsked(t: string): boolean {
+  return SHOW.test(t) || (!requestsOn() && SHOW_CMD.test(t));
+}
 const NAME_ONLY = /^[\p{Lu}][\p{L}'’.-]*(?:\s+[\p{Lu}][\p{L}'’.-]*){1,3}$/u;
 /** Not a name, whatever its shape: a question or a request. */
 const NOT_A_NAME = /^(?:who|what|whats|how|when|why|where|which|can|could|should|is|are|do|does|did|will|would|show|tell|split|cancel|undo|forget|spent|spend|paid|pay|log|add|remove|delete|stop|start|help|thanks|thank|ok|okay|hi|hey|hello|yes|no)\b/i;
@@ -606,7 +634,7 @@ export async function payeeTurn(state: UserState, raw: string, c: PayeeTurnCtx):
   // Canada or the US: no pay-back details at all. "add my bank details" gets one plain line; everything else is read as usual.
   if (!payeeCountry(state)) {
     if (flow) state.flow = undefined;
-    if (START.test(t) && !state.profile.paused && !c.linking) { await c.say('reply', copy.NOT_HERE); return true; }
+    if ((START.test(t) || showAsked(t)) && !state.profile.paused && !c.linking) { await c.say('reply', copy.NOT_HERE); return true; }
     return false;
   }
   // Paused or signing up: nothing is asked or saved here, but bank details are still not kept as typed.
@@ -616,6 +644,9 @@ export async function payeeTurn(state: UserState, raw: string, c: PayeeTurnCtx):
     return false;
   }
   const currency = currencyOf(state);
+  // (Owner, 19 Nov: a question about what is saved is answered here, masked, and changes nothing. With a payee flow open it is left to
+  // that flow, as before.)
+  if (!flow && showAsked(t)) { await c.say('reply', showLine(state)); return true; }
   if (START.test(t)) {
     const offer = state.payee?.confirmedAt ? undefined : state.bank?.payeeOffer;
     state.flow = { type: 'payee', awaiting: offer ? 'use_bank' : 'choice', at: nowIso };
@@ -836,6 +867,28 @@ function afterKeep(state: UserState, payee: PayeeDetails): Payback {
   const copyOf = { payee: state.payee, payLinks: state.payLinks, profile: state.profile } as UserState;
   keepPayee(copyOf, payee);
   return { payee: copyOf.payee, payLinks: copyOf.payLinks };
+}
+
+/**
+ * Owner, 19 Nov 2026: the answer to "what are my pay-back details". Only what split pages really show (confirmed, and usable in this
+ * currency), masked: the last four digits or the app's name. Nothing saved: how to set them up. Never a name, a full number or a link.
+ */
+function showLine(state: UserState): string {
+  const currency = currencyOf(state);
+  const parts: string[] = [];
+  const p = state.payee;
+  if (p?.confirmedAt && (p.kind !== 'link' || payLinkAllowed(p.url, currency) !== null)) {
+    const main = shown(p);
+    parts.push('last4' in main ? `your account ending ${main.last4}` : `your ${main.railName} link`);
+  }
+  for (const l of state.payLinks ?? []) {
+    if (l.confirmedAt && payLinkAllowed(l.url, currency) !== null) parts.push(`your ${railDisplayName(payLinkRail(l.url)?.rail ?? null)} link`);
+  }
+  if (parts.length === 0) {
+    const gone = retiredLink(state);
+    return gone ? copy.showRetired(appNameOf(gone.url)) : copy.NONE_YET;
+  }
+  return copy.showSaved(parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`);
 }
 
 /** What split pages show now, in words: "your account ending 5678 and your Monzo link". */
