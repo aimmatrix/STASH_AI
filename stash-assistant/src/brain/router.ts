@@ -2031,6 +2031,28 @@ async function route(c: Ctx, raw: string): Promise<void> {
   //     the rules' own: answered by code with no model call. A follow-up, a correction or anything looser is read by the model first.
   // (Gemini replies, 19 Nov 2026: "move 20 from chase to plaid", between their own accounts, is one fixed line, never a model's.)
   { const own = ownAccountsMove(raw, accountNamesOf(state), state.goals.map((g) => g.name)); if (own) { c.readOnly = true; return say(c, 'reply', own); } }
+  // (Gemini replies, 19 Nov 2026: "no i meant the italy holiday goal" names one goal and nothing else: that goal's status, by code. The
+  // model kept the on-track answer it had just given, on every model; the status leads with what is saved and still to save.)
+  if (!c.rewritten && !state.flow) {
+    const goal = goalCorrection(raw, state);
+    if (goal) {
+      const last = lastSent(state)?.text;
+      if (last) c.repeatLead = { last, line: alreadyLine(raw, state) };
+      const ran = await runCommand(c, `how is my ${goal.name} goal doing`);
+      c.repeatLead = undefined;
+      if (ran) return;
+    }
+  }
+  // (Gemini replies, 19 Nov 2026: "and chase?" straight after a balances reply is that bank's balances, to the penny, by code. The model's
+  // open answer gave rounded figures from its facts, or a total it added up, which the guard refused.)
+  if (!c.rewritten && !state.flow) {
+    const bal = balanceFollowUp(raw, state, c.now);
+    if (bal) {
+      if (privateModeOn(state) || bal.length === 1) return sayLocked(c, 'balance', 'reply', bal.join('\n\n'));
+      for (const bubble of bal) await sayLocked(c, 'balance', 'reply', bubble);
+      return;
+    }
+  }
   if ((followUpShape(raw) && normaliseText(raw).split(' ').length >= 2) || correctionShape(raw)) c.noRepeat = true;
   const plainAsk = !c.images && plainForCode(raw);
   if (plainAsk && (await askedAnswerTurn(c, raw, rr, snap, { waiting: !!waiting || !!open }))) return;
@@ -3348,6 +3370,32 @@ function lastAskOf(state: UserState, flow: FlowState): string | null {
     return state.lastAsk?.by === flowKey(flow) || m.kind === 'question' || asksQuestion(text) || /\n1 \S/.test(text) ? text : null;
   }
   return null;
+}
+
+/**
+ * Gemini replies (19 Nov 2026): a correction that names one of their goals and nothing else ("no i meant the italy holiday goal",
+ * "i meant the holiday one"). The goal, or null.
+ */
+function goalCorrection(raw: string, state: UserState): Goal | null {
+  if (!correctsLast(raw)) return null;
+  const goals = goalsNamedIn(raw, state.goals);
+  if (goals.length !== 1) return null;
+  const name = normaliseText(goals[0].name);
+  const rest = normaliseText(raw).replace(/[?!.,]+/g, ' ').replace(name, ' ')
+    .replace(/\b(?:no|nah|nope|sorry|i|meant|mean|what|was|asking|about|actually|the|my|goal|one|savings?|pot|please|for)\b/g, ' ').trim();
+  return rest === '' ? goals[0] : null;
+}
+
+/** Gemini replies (19 Nov 2026): "and chase?" / "what about plaid" right after Stash said balances: that bank's or account's, or null. */
+const BALANCE_FOLLOW = /^(?:and|what about|how about|and what about)\s+(?:my |the |in )?([a-z][a-z&'-]*(?: [a-z][a-z&'-]*)?)$/;
+function balanceFollowUp(raw: string, state: UserState, now: Date): string[] | null {
+  const m = BALANCE_FOLLOW.exec(normaliseText(raw).replace(/[?!.]+$/, '').trim());
+  if (!m) return null;
+  // (Stash's last message, or the one before a "Still open:" line that followed it. A long list's last bubble carries the "as of".)
+  const said = state.outbox.filter((x) => x.kind !== 'system');
+  const last = (/^Still open:/.test(said.at(-1)?.text ?? '') ? said.at(-2) : said.at(-1))?.text ?? '';
+  if (!/\bas of \d/.test(last) || !/£\d[\d,]*\.\d\d/.test(last)) return null;
+  return accountsReply(state, `my ${m[1]}`, { now });
 }
 
 /** Gemini replies (19 Nov 2026): what a correction asked for, when Stash's answer to it was already that ("That was already for this month."). */

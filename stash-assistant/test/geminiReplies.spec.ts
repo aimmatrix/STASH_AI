@@ -111,3 +111,51 @@ describe('a correction whose answer is the last reply again', () => {
     expect(await w.ask('no, last month')).not.toMatch(/^That was already/);
   });
 });
+
+describe('a correction that names one goal', () => {
+  it('"no i meant the italy holiday goal" is that goal\'s status, by code, with no model call', async () => {
+    const llm = new FakeLlm({ classify: command('is my Italy holiday goal on track'), reply: null });
+    const w = await person(llm);
+    await w.ask('am i on track for italy');
+    const calls = llm.classifyCalls.length;
+    const out = await w.ask('no i meant the italy holiday goal');
+    expect(out).toMatch(/^\*Italy holiday: £200 of £1,200 saved, £1,000 to go\.\*/);
+    expect(llm.classifyCalls.length).toBe(calls);
+  });
+
+  it('a correction with more than the goal in it is not read here', async () => {
+    const llm = new FakeLlm({ classify: null, reply: null });
+    const w = await person(llm);
+    await w.ask('am i on track for italy');
+    const calls = llm.classifyCalls.length;
+    await w.ask('no i meant how much i spent on the italy holiday last month');
+    expect(llm.classifyCalls.length).toBeGreaterThan(calls);
+  });
+});
+
+describe('"and chase?" straight after balances', () => {
+  it('that bank\'s balances to the penny, no model call; after anything else it is not read here', async () => {
+    const llm = new FakeLlm({ classify: null, reply: 'Your Chase accounts have £544 in total.' });
+    const w = await person(llm);
+    await w.ask('how much is in plaid');
+    const calls = llm.classifyCalls.length + llm.replyCalls.length;
+    const out = await w.ask('and chase?');
+    expect(out).toMatch(/Current account: £454\.34/);
+    expect(out).toMatch(/Saver: £90\.00/);
+    expect(out).not.toMatch(/Plaid Checking/);
+    expect(llm.classifyCalls.length + llm.replyCalls.length).toBe(calls);
+    await w.ask('how much did i spend on food last month');
+    const after = llm.classifyCalls.length;
+    await w.ask('and chase?');
+    expect(llm.classifyCalls.length).toBeGreaterThan(after);
+  });
+});
+
+describe('"the biggest thing that wasn\'t a bill"', () => {
+  it('is the everyday biggest spend, never the bills due', async () => {
+    const w = await person();
+    const out = await w.ask('and the biggest thing that wasnt a bill?');
+    expect(out).toMatch(/^Your biggest spend this month was £39\.80 at ASOS\.COM/);
+    expect(out).not.toMatch(/Coming out/);
+  });
+});
