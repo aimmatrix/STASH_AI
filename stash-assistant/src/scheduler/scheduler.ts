@@ -38,6 +38,7 @@ import { splitOn } from '../brain/splitTurn';
 import { occurrencesBetween, weekReview } from '../engine/week';
 import { generateDay, isEverydayDescription } from '../fixtures/generate';
 import { getPersona } from '../fixtures/personas';
+import { applyDemoFeed, demoBanksOnly } from '../fixtures/demoBanks';
 import { addDays, diffDays, localAt, localMinutes, localParts, toIsoDay, toLocalIsoDay, weekdayOf } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import * as copy2 from '../copy/linking';
@@ -882,8 +883,10 @@ async function bankFeed(c: Ctx, opts: AdvanceOptions): Promise<void> {
     if (!opts.silent && liveFor(c)) await sendOwed(c, ['relink']);
     return;
   }
-  // A user with a real bank linked reads it for real (bank/sync.ts); the persona replay below is for the demo people only.
-  if (c.state.bank) {
+  // A user with a real bank linked reads it for real (bank/sync.ts); the persona replay below is for the demo people only. Demo account
+  // (scripts/seed-demo-persona.ts): a persona whose banks are ALL made-up demo ones (fixtures/demoBanks.ts, no credential) has nothing to
+  // sync, so its persona day keeps landing below. Any other bank (plaid, truelayer, mono) takes this path exactly as before.
+  if (c.state.bank && !demoBanksOnly(c.state)) {
     const out = await syncBank(c.deps, c.userId, c.at, { reason: 'daily', ...(opts.silent ? { silent: true } : {}) });
     c.sent.push(...out.messages);
     // The bank just ended the consent: the one re-link text goes now if the daily rule allows, otherwise it stays owed.
@@ -896,6 +899,8 @@ async function bankFeed(c: Ctx, opts: AdvanceOptions): Promise<void> {
     return;
   }
   const txns = feedTxns(c.state, c.day, opts.everyday !== false);
+  // Demo banks only: the current account moves by the day's net and every "as of" becomes this feed (nothing for anyone else).
+  if (applyDemoFeed(c.state, txns, c.at)) c.deps.store.put(c.state);
   if (txns.length === 0) return;
   c.sent.push(...(await afterNewTxns(c.deps, c.userId, txns, { source: 'bank', ...(opts.silent ? { silent: true } : {}) })));
 }
@@ -912,14 +917,15 @@ function catchUpFeeds(deps: Deps, state: UserState, today: IsoDay, opts: Advance
   // Nothing lands while they are linking a bank or after an unpaid trial (as in fireSlot).
   if (isLinking(state)) return;
   // A real bank has no day-by-day replay to catch up: the next sync reads everything since the last good one
-  // (bank/sync.ts), and the days before today land silently there.
-  if (state.bank) return;
+  // (bank/sync.ts), and the days before today land silently there. Demo banks only (fixtures/demoBanks.ts): caught up like a persona.
+  if (state.bank && !demoBanksOnly(state)) return;
   const first = addDays(last, 1) < addDays(today, -MAX_JUMP_DAYS) ? addDays(today, -MAX_JUMP_DAYS) : addDays(last, 1);
   let added = false;
   for (let d = first; d < today; d = addDays(d, 1)) {
     if (updatesStopped(state.profile, localAt(d, FEED, tz))) continue;
     const txns = feedTxns(state, d, opts.everyday !== false);
     if (txns.length > 0) { state.txns.push(...txns); added = true; }
+    if (applyDemoFeed(state, txns, localAt(d, FEED, tz))) added = true;
   }
   if (added) deps.store.put(state);
 }

@@ -146,6 +146,11 @@ type Rules = ReturnType<typeof parseRules>;
 interface Ctx {
   deps: Deps;
   state: UserState;
+  /**
+   * Live retest, 19 Nov 2026: a way out ("never mind") let the correction ask go with its one line ("Okay, it stays at £20."). That line is
+   * the acknowledgement, so the stray-reply "Okay. Text "help"…" the same text would also get is not sent (say). Wording only.
+   */
+  letGoAck?: true;
   /** Gemini replies (19 Nov 2026): a correction's command answer that would be Stash's last reply again gets this line first (say). */
   repeatLead?: { last: string; line: string };
   /** Merge M2 (polish fix5 left-over): a split read-back let go this turn because the text was a message of its own. */
@@ -848,6 +853,7 @@ async function letGoLinesFirst(c: Ctx): Promise<void> {
   for (const line of lines) c.sent.push(await c.deps.send(c.userId, 'reply', line));
 }
 async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOptions, 'threadMask'>): Promise<void> {
+  if (c.letGoAck && text === afford.noted()) return; // (live retest 19 Nov: one acknowledgement, the let-go line already said it)
   // Fix round 3 (H3): an open flow is never dropped silently. A text not understood ("I'm not sure what you mean") that let the flow go
   // gets the flow's question again instead, and the flow stays open. (Send money and payee details close with their own line.)
   // Fix round 4: at most ONCE per flow (H-1: a mark on the flow; a second unclear text lets it go and is answered as itself, with the
@@ -3130,7 +3136,12 @@ async function redoAskTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean
   const item = flow.item;
   state.flow = undefined; // (used up by this message, whatever it is)
   const asked = state.txns.find((x) => x.id === item.txnId);
-  const letGo = async (): Promise<boolean> => { await say(c, 'reply', flow.left); return false; };
+  const letGo = async (): Promise<boolean> => {
+    // ("never mind", "leave it", "forget it": its line is the whole answer; the text is still read as normal, so nothing else changes.)
+    if (wayOutWord(raw) && normaliseText(raw).replace(/[.!]+$/, '').trim() !== 'stop') c.letGoAck = true;
+    await say(c, 'reply', flow.left);
+    return false;
+  };
   if (!asked || !recent(flow.at, c.now)) return false;
   const was = -asked.amount as Pence;
   const rd = readReply(raw);

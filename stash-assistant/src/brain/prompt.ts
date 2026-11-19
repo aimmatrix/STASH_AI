@@ -420,7 +420,9 @@ export function contextForPrompt(ctx: ChatContext): Record<string, unknown> {
     // changes with each text goes last: `today`, and in moneyFacts the groups a spend changes at once (FACTS_LAST). Every fact is still
     // sent; only the order changed. A fuller reorder (finished periods before running ones, the rules moved) shared more of the request
     // but gemini-3.1-flash-lite then refused 7-20% of open answers against 0% before, so only these moves were kept.)
-    const { pendingQuestion: _waiting, today, ...rest } = head;
+    // (Cost, 19 Nov 2026: their goals are sent once, in moneyFacts.goals, which holds every figure of the goals above and their pace. The
+    // guard still reads the goals from the context itself, so what it allows is unchanged.)
+    const { pendingQuestion: _waiting, goals: _inFacts, today, ...rest } = head;
     return { ...rest, moneyFacts: lastOf(maskDeep(facts, mask), FACTS_LAST), today, ...subject, allowedDates: ctx.allowedDates ?? [], recent: threadForPrompt(ctx, mask, topic), ...replyingToField(ctx) };
   }
   return {
