@@ -79,6 +79,7 @@ import { notMeSendTurn, sendMoneyTurn } from './sendMoneyTurn';
 import { scheduledListTurn } from './sendLater';
 import { secretTurn } from './secretTurn';
 import { crisisReply } from './crisisTurn';
+import { ackReply, helpAgain, lastWasWorry, moneyWorry, nextAgain, nextSteps, plainAck, vagueFollowUp, worryReply } from './worryTurn';
 import { dormantTurn } from './dormantTurn';
 import { lockTurn } from './lockTurn';
 import { privateTurn } from './privateTurn';
@@ -1273,6 +1274,30 @@ function lastBeforeTurn(c: Ctx): OutboundMessage | undefined {
   return c.state.outbox[c.state.outbox.length - 1 - c.sent.length];
 }
 
+/** Live findings L1: Stash's last message before this turn that the person saw as a message (never a system line). */
+function lastSaidBefore(c: Ctx): OutboundMessage | undefined {
+  return c.state.outbox.slice(0, c.state.outbox.length - c.sent.length).reverse().find((m) => m.kind !== 'system');
+}
+
+/** Live findings L1: how long after Stash's last message a vague "what now" or a "hmm ok" is still part of that conversation. */
+const FEELING_TALK_MS = 30 * 60_000;
+
+/** Live findings L1 (brain/worryTurn.ts): a money worry, a vague "what now", an acknowledgement. Rules only; nothing changes. */
+async function feelingTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
+  const { state } = c;
+  const last = lastSaidBefore(c);
+  const talking = !!last && recent(last.at, c.now, FEELING_TALK_MS);
+  // (Never the same reply twice in a row: a second worry straight after the first gets the practical things; asked again after those,
+  // one short line.)
+  const steps = nextSteps(state, snap);
+  const stepsOrAgain = last?.text === steps ? nextAgain(snap) : steps;
+  if (moneyWorry(raw)) { c.readOnly = true; await say(c, 'reply', lastWasWorry(last?.text) ? stepsOrAgain : worryReply(raw, state, snap)); return true; }
+  const vague = vagueFollowUp(raw);
+  if (vague && (vague.money || talking)) { c.readOnly = true; await say(c, 'reply', stepsOrAgain); return true; }
+  if (plainAck(raw) && talking && !asksSomething(last!.text)) { c.readOnly = true; await say(c, 'reply', ackReply(last!.text)); return true; }
+  return false;
+}
+
 /**
  * Fix round 2: a bare answer: yes, no, ok, a number or a near-yes ("sure", "go ahead"): it can only answer the last thing asked.
  * Fix round 3 (C2): read by the SAME function every handler takes its yes, no or option from (rules.ts answerOf), plus anything else a
@@ -2021,6 +2046,14 @@ async function route(c: Ctx, raw: string): Promise<void> {
   if (state.flow?.type === 'receipt_log' && (await topicBesideFlow(c, raw, rr, snap))) return;
   // 4. An active flow gets first go.
   if (state.flow && (await handleFlow(c, raw, rr, snap))) return;
+
+  // 4-feel. Live findings L1 (19 Nov 2026, real iMessage): "im so stressed about money" got a paragraph of arithmetic, "idk what to do"
+  //     and "just tell me what to do with my money" the help menu twice, "hmm ok" the long arithmetic again. With nothing open, by rules
+  //     (brain/worryTurn.ts): a money worry gets one kind line, one fact from their figures and one offer; a vague "what now" in a
+  //     conversation (or one naming their money) gets one or two practical things from their figures; an acknowledgement that is no yes
+  //     ("hmm ok", "fair enough") right after an answer gets one short line. crisisTurn.ts ran before all of this and still wins.
+  if (!c.images && !c.rewritten && !state.flow && !c.flowAtStart && !c.parked && !c.notAnswer && !open && !waiting && !c.wishAsk && !state.goalAsk
+    && !state.splitAsk && !forgetAllWaiting(state) && (await feelingTurn(c, raw, snap))) return;
 
   // 4-ask. Conversation push (17 Nov 2026, tester D: "it repeatedly answered questions with the wrong period or lost the subject of a
   //     follow-up"). A question the rules do not own EXACTLY is read by the model first (questionTurn: a catalogue sentence, or the
@@ -3638,7 +3671,9 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot, o: { redo?: boole
     // last message is never sent. Asked once more with that reason; the same again, the plain "nothing more to add" line.
     // (A re-answer at a new length that comes out the same is simply not sent again: the style line says what changed. A fresh question
     // whose answer came out as the last message falls back to the rules' reply; only a follow-up gets the plain "nothing more" line.)
-    if (verdict.ok && sameAsLastSent(state, shown)) {
+    // (Live findings L1, 19 Nov 2026: "hmm ok" got the same long arithmetic again behind a new first sentence, which the word-for-word
+    // check let through. nearRepeat also catches that, and a long paragraph said again.)
+    if (verdict.ok && (sameAsLastSent(state, shown) || nearRepeat(state, shown))) {
       if (o.redo) return false;
       if (attempt === 0) { reason = 'it repeated your last message word for word: say something new about it, or say plainly there is nothing more to add'; continue; }
       if (!c.noRepeat) return false;
@@ -3684,6 +3719,21 @@ function afterRestated(state: UserState, text: string): string | null {
   while (k < paras.length && flat(acc).length < b.length) { acc = acc ? `${acc}\n\n${paras[k]}` : paras[k]; k++; }
   const rest = paras.slice(k).join('\n\n').trim();
   return flat(acc).toLowerCase() === b.toLowerCase() && rest.length >= 40 ? rest : null;
+}
+
+/**
+ * Live findings L1 (19 Nov 2026): a reply that says one of Stash's last three messages again behind a new first sentence ("I understand
+ * it's a lot to take in. You are currently £2,240 over…" after "I understand, and I can see why… You are currently £2,240 over…"), or
+ * whose main part is a long paragraph said word for word before. Short replies are never caught (a figure said again is fine).
+ */
+export function nearRepeat(state: UserState, text: string): boolean {
+  const said = state.outbox.filter((m) => m.kind !== 'system').slice(-3).map((m) => m.text);
+  const flat = (x: string) => x.replace(/[*_]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const body = (x: string) => flat(x).replace(/^[^.!?]*[.!?]\s+/, '');
+  const mine = flat(text);
+  const mineBody = body(text);
+  const paras = text.split(/\n\s*\n/).map(flat).filter((p) => p.length >= 80 && p.length >= mine.length * 0.5);
+  return said.some((s) => (mineBody.length >= 80 && mineBody !== mine && mineBody === body(s)) || paras.some((p) => flat(s).includes(p)));
 }
 
 /** Conversation push: the same words (spacing, case and *bold* aside) as Stash's last message to them. */
@@ -4289,8 +4339,12 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
       // month at school": the code answer for bills in a month took the first, the honest line takes what it could not.)
       if (offStatus(c, raw, 'upcoming_bills')) return say(c, 'reply', cantLine(raw, state, snap, !!c.deps.llm && !c.screened));
       return say(c, 'reply', styled(c, 'upcoming_bills', copy.upcomingBills({ bills: snap.plan.billsThisWeek, today: snap.today }), snap));
-    case 'help': // (P4 audit, PASSKEY_ENABLED=1 only: one more line naming NOT ME while a security notice is recent; unset, exactly help())
-      return say(c, 'reply', helpWithNotMe(state, copy.help(helpFeatures()), c.now));
+    case 'help': { // (P4 audit, PASSKEY_ENABLED=1 only: one more line naming NOT ME while a security notice is recent; unset, exactly help())
+      // (Live findings L1, 19 Nov 2026: never the menu twice in a row. Straight after it, one line pointing at where to start.)
+      const menu = helpWithNotMe(state, copy.help(helpFeatures()), c.now);
+      if (lastSaidBefore(c)?.text === menu) return say(c, 'reply', helpAgain());
+      return say(c, 'reply', menu);
+    }
     case 'explain': // (security S4.4: it says the money coming in: a locked topic)
       return sayLocked(c, 'income', 'reply', copy.explain({ plan: snap.plan, incomes: snap.analysis.incomes, obligations: snap.analysis.obligations }));
     case 'daily_on':
