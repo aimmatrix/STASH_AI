@@ -2,7 +2,7 @@
 // Both calls return null on timeout, network error, a non-2xx reply or unusable output,
 // and the router then uses a template. The API key is only ever sent as a header and
 // is never logged.
-import type { CategoriseItem, LlmClient, VisionImage } from '../types';
+import type { CategoriseItem, LlmCallKind, LlmClient, LlmUsage, VisionImage } from '../types';
 import { countOp } from '../opsCounters';
 import { STRUCTURED_MAX_TOKENS, VISION_MAX_TOKENS, VISION_TIMEOUT_MS, VISION_USER_TEXT, parseModelJson, sendableImages, toBase64 } from '../media/vision';
 import {
@@ -73,6 +73,18 @@ interface GeminiPart { text?: unknown; thought?: unknown }
 interface GeminiResponse {
   candidates?: { content?: { parts?: GeminiPart[] }; finishReason?: unknown }[];
   promptFeedback?: { blockReason?: unknown };
+  usageMetadata?: Record<string, unknown>;
+}
+
+/**
+ * The token counts of an answer (usageMetadata), or null when it carries none. promptTokenCount already includes the cached part;
+ * thoughtsTokenCount bills as output. A count that is missing or not a whole number reads as 0.
+ */
+export function geminiUsage(body: unknown): Omit<LlmUsage, 'kind' | 'model'> | null {
+  const u = (body as GeminiResponse | null)?.usageMetadata;
+  if (!u || typeof u !== 'object') return null;
+  const n = (v: unknown): number => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : 0);
+  return { input: n(u.promptTokenCount), cached: n(u.cachedContentTokenCount), output: n(u.candidatesTokenCount), thought: n(u.thoughtsTokenCount) };
 }
 
 /**
@@ -113,6 +125,11 @@ export function createGeminiClient(o: {
    * day like any provider request and is skipped when the provider is paused or the day is used up. Absent: always allowed.
    */
   allowRetry?: () => boolean;
+  /**
+   * Told the token counts of every answer that carries them (numbers and the model id; never text), for the operator's per-call line
+   * and daily totals (llm.ts). A listener that throws is ignored: metering never changes an answer.
+   */
+  onUsage?: (usage: LlmUsage) => void;
 }): LlmClient {
   const timeoutMs = o.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const urlFor = (model: string) => `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
@@ -120,7 +137,7 @@ export function createGeminiClient(o: {
   const plainModels = new Set<string>();
 
   /** `user` is the user turn: text, or (vision, task 9.4) a list of parts with the images as inlineData base64. */
-  async function call(kind: ModelCallKind, model: string, rawSystem: string, rawUser: string | unknown[], json: boolean, maxOutputTokens = 300, waitMs = timeoutMs): Promise<string | null> {
+  async function call(meter: LlmCallKind, kind: ModelCallKind, model: string, rawSystem: string, rawUser: string | unknown[], json: boolean, maxOutputTokens = 300, waitMs = timeoutMs): Promise<string | null> {
     // Security run S2.2: the one choke point (modelSafe.ts). In strict mode (tests) an unsafe payload throws: no request, null.
     let system: string; let user: string | unknown[];
     try { ({ system, user } = assertModelSafe({ kind, system: rawSystem, user: rawUser })); } catch { return null; }
@@ -173,7 +190,15 @@ export function createGeminiClient(o: {
       }
       tell(res.status);
       if (!res.ok) return null;
-      return geminiAnswerText(await res.json());
+      const body: unknown = await res.json();
+      // Tokens are billed for an answer whatever its finishReason, so they are told before the answer is judged.
+      if (o.onUsage) {
+        try {
+          const u = geminiUsage(body);
+          if (u) o.onUsage({ kind: meter, model, ...u });
+        } catch { /* metering never changes an answer */ }
+      }
+      return geminiAnswerText(body);
     })().catch(() => { if (!controller.signal.aborted) noAnswer(); return null; });
     try {
       return await Promise.race([run, timedOut]);
@@ -186,22 +211,22 @@ export function createGeminiClient(o: {
   const visionModel = o.visionModel?.trim() || o.model;
   return {
     async classify(text, ctx) {
-      const out = await call('chat', o.model, buildClassifySystemPrompt(ctx), userTextForModel(text, ctx), true);
+      const out = await call('classify', 'chat', o.model, buildClassifySystemPrompt(ctx), userTextForModel(text, ctx), true);
       return out === null ? null : parseClassification(out);
     },
     async reply(text, ctx) {
-      const out = await call('chat', replyModel, buildReplySystemPrompt(ctx), userTextForModel(text, ctx), false);
+      const out = await call('reply', 'chat', replyModel, buildReplySystemPrompt(ctx), userTextForModel(text, ctx), false);
       return out === null ? null : out.trim();
     },
     async categorise(items: CategoriseItem[]) {
       if (items.length === 0) return [];
       // A batch is slower than a chat reply and runs while the user waits for the digest, not mid-chat.
-      const out = await call('categorise', o.model, CATEGORISE_PROMPT, JSON.stringify({ items }), true, 60 * items.length + 200, 30_000);
+      const out = await call('categorise', 'categorise', o.model, CATEGORISE_PROMPT, JSON.stringify({ items }), true, 60 * items.length + 200, 30_000);
       return out === null ? null : parseCategorisation(out);
     },
     // Task 9.4: JSON out, the caller validates. Any failure (timeout, non-2xx, empty, not JSON) is null.
     async structured(system: string, user: string) {
-      const out = await call('json', o.model, system, user, true, STRUCTURED_MAX_TOKENS);
+      const out = await call('structured', 'json', o.model, system, user, true, STRUCTURED_MAX_TOKENS);
       return out === null ? null : parseModelJson(out);
     },
     // Task 9.4: the images go as inlineData base64 inside this one request, in memory; nothing else is kept.
@@ -212,7 +237,7 @@ export function createGeminiClient(o: {
         ...usable.map((i) => ({ inlineData: { mimeType: i.contentType, data: toBase64(i.bytes) } })),
         { text: VISION_USER_TEXT },
       ];
-      const out = await call('vision', visionModel, system, parts, true, VISION_MAX_TOKENS, o.visionTimeoutMs ?? VISION_TIMEOUT_MS);
+      const out = await call('vision', 'vision', visionModel, system, parts, true, VISION_MAX_TOKENS, o.visionTimeoutMs ?? VISION_TIMEOUT_MS);
       return out === null ? null : parseModelJson(out);
     },
   };

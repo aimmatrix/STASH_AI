@@ -184,7 +184,7 @@ const packageVersion = (() => { try { return String((JSON.parse(readFileSync(joi
 
 const app = await buildServer({
   store, clock, handlers, env, webDir: join(ROOT, 'web'), llm: llm !== null, log,
-  health: { version: versionFrom(env, packageVersion), clock: clockMode.mode, ticker, bank: { truelayer: providers.truelayer.configured, mono: providers.mono.configured }, counters: () => opsCounts() },
+  health: { version: versionFrom(env, packageVersion), clock: clockMode.mode, ticker, bank: { truelayer: providers.truelayer.configured, mono: providers.mono.configured }, counters: () => opsCounts(), modelToday: () => modelGuard.usageToday() },
   // Task 11.4: the request page's first "I've paid" queues "Jay says they've paid the £20. Has it arrived?" (SPLIT_ENABLED=1 only).
   register: (a) => registerLinkRoutes(a, { deps, providers, env, baseUrl, log, onSplitClaimed: splitClaimedHook(deps), onBackground: (p) => { void inflight.track(p); } }),
   // Every signed subscription event: what each one means is decided in billing/stripeEvents.ts (checks the payment, never grants on a mismatch).
