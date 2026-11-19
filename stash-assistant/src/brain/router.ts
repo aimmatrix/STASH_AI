@@ -8,7 +8,7 @@ import { countOp, maxOp } from '../opsCounters';
 import { dropSandboxCopies } from '../bank/sandboxCopies';
 import type {
   AnswerRule, Category, Deps, FlowState, Goal, GoalProposal, InboundMessage, Intent, IntentResult, IsoDay, OutboundKind, OutboundMessage, Pence, Question, Snapshot,
-  LlmClient, SendOptions, Txn, UndoChange, UndoRecord, UserState, VisionImage,
+  LlmClient, SendOptions, SplitDraft, Txn, UndoChange, UndoRecord, UserState, VisionImage,
 } from '../types';
 import * as copy from '../copy/messages';
 import * as afford from '../copy/afford';
@@ -1509,6 +1509,13 @@ async function route(c: Ctx, raw: string): Promise<void> {
       await askAgainNotClear(c, undefined, raw);
       return;
     }
+  }
+  // (Gemini replies, 19 Nov: "sam" at "Split £48: £24 each for you and Sam. Shall I save it?" names who the read-back already holds. It
+  // is no yes, so nothing is saved, and no message of its own either, so the split is not let go: asked again once, then let go.)
+  if (!c.parked && !c.images && raw && state.flow?.type === 'split' && state.flow.awaiting === 'confirm' && splitNamesOnly(raw, state.flow.draft)) {
+    if (await letGoOnSecond(c, undefined)) return;
+    await askAgainNotClear(c, undefined, raw);
+    return;
   }
   const justAsked = !c.parked && !waiting && !state.flow && askedJustNow(state, c.now);
   const rr = parseRules(raw, { pendingQuestion: waiting, flow: state.flow, today: snap.today, justAsked });
@@ -3321,6 +3328,18 @@ function lastAskOf(state: UserState, flow: FlowState): string | null {
 
 /** An option said in words only, "one", "first", "the first one", "option two": a pick, never a yes (see its use in route). */
 const PICK_WORD_ONLY = /^(?:the |option |number |choice )?(?:one|two|first|second|1st|2nd)(?: one| option)?(?: please| pls| plz| thanks| ta| then)?$/;
+/**
+ * Gemini replies (19 Nov 2026): the text is only the name or names a split read-back already holds ("sam", "with sam", "me and sam",
+ * "sam and jay"), each a whole first name or whole name of someone in the draft. Anything more (a figure, another name, a verb) is not.
+ */
+export function splitNamesOnly(raw: string, draft: SplitDraft): boolean {
+  const names = new Set(draft.people.flatMap((p) => { const n = normaliseText(p.name).trim(); return n ? [n, n.split(' ')[0]] : []; }));
+  if (names.size === 0) return false;
+  const t = normaliseText(raw).replace(/[.!]+$/, '').replace(/^(?:(?:just|only|with|me and|me &|and|its|it's|it is)\s+)+/, '').trim();
+  const parts = t.split(/\s*(?:,|&|\band\b)\s*/).map((x) => x.trim()).filter(Boolean);
+  return parts.length > 0 && parts.every((x) => names.has(x));
+}
+
 /** Merge M6 (MR3a finding 2): the open item's question without a take-back or yes-or-no line said over it: a re-ask never stacks. */
 const RE_ASK_HEADS = [askCopy.TAKEN_BACK, askCopy.TAKEN_BACK_QUESTION, askCopy.YES_OR_NO, interruptCopy.NOT_CAUGHT];
 function bareAsk(text: string | null): string | null {

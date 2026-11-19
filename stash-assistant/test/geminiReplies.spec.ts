@@ -1,0 +1,55 @@
+// Gemini replies (19 Nov 2026): the conversation eval's misses that every model shared were rules bugs, not the model. Each is fixed by
+// code and pinned here, with a fake model that would answer differently, so the fix holds whatever the model says.
+import { describe, expect, it } from 'vitest';
+import { chat, DEMO_SWITCHES } from './support/chat';
+import { FakeLlm } from '../src/brain/llm';
+import { seedTwoBanksAndGoals } from '../src/fixtures/twoBanks';
+import { refresh } from '../src/brain/context';
+import { splitNamesOnly } from '../src/brain/router';
+import type { SplitDraft } from '../src/types';
+
+async function person(llm: FakeLlm | null = null) {
+  const w = await chat({ switches: [...DEMO_SWITCHES, 'SPLIT_ENABLED', 'OWE_ENABLED'], llm });
+  const st = w.s();
+  seedTwoBanksAndGoals(st, w.clock.now());
+  refresh(st, w.clock.now());
+  w.store.put(st);
+  const ask = async (text: string) => { w.clock.set(new Date(w.clock.now().getTime() + 60_000).toISOString()); return (await w.say(text)).join('\n//\n'); };
+  return { ...w, ask };
+}
+
+describe('a split read-back answered with only the name it already holds', () => {
+  const draft = { currency: 'GBP', totalMinor: 4800, ownShareMinor: 2400, people: [{ name: 'Sam', owedMinor: 2400 }] } as SplitDraft;
+
+  it('reads names only, never more', () => {
+    for (const t of ['sam', 'Sam.', 'with sam', 'just sam', 'me and sam']) expect(splitNamesOnly(t, draft), t).toBe(true);
+    for (const t of ['yes', 'sam yes', 'jay', 'sam and jay', 'sam owes me', 'sam 20', '']) expect(splitNamesOnly(t, draft), t).toBe(false);
+    const two = { ...draft, people: [{ name: 'Sam', owedMinor: 1600 }, { name: 'Jay Patel', owedMinor: 1600 }] } as SplitDraft;
+    expect(splitNamesOnly('sam and jay', two)).toBe(true);
+    expect(splitNamesOnly('jay patel and sam', two)).toBe(true);
+  });
+
+  it('nothing is saved, the read-back is asked again; a plain yes then saves it', async () => {
+    const llm = new FakeLlm({ classify: null, reply: 'I only help with money.' });
+    const w = await person(llm);
+    expect(await w.ask('split a 48 pound dinner with my mate sam')).toMatch(/£24 each for you and Sam\. Shall I save it\?/);
+    const txns = w.s().txns.length;
+    const again = await w.ask('sam');
+    expect(again).toMatch(/^Okay, I haven't done anything yet\.\n\nSplit £48 for dinner: £24 each for you and Sam\. Shall I save it\?$/);
+    expect(w.s().txns.length).toBe(txns);
+    expect(w.s().flow?.type).toBe('split');
+    expect(llm.classifyCalls.length + llm.replyCalls.length).toBe(0);
+    expect(await w.ask('yes')).toMatch(/Split saved: Sam owes you £24/);
+  });
+
+  it('a second names-only reply lets the split go in its own line, nothing saved', async () => {
+    const w = await person();
+    await w.ask('split a 48 pound dinner with my mate sam');
+    await w.ask('sam');
+    const txns = w.s().txns.length;
+    const out = await w.ask('sam');
+    expect(out).toMatch(/split/i);
+    expect(w.s().flow).toBeUndefined();
+    expect(w.s().txns.length).toBe(txns);
+  });
+});
