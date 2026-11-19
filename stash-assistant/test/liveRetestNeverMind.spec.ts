@@ -1,0 +1,43 @@
+// Live retest (19 Nov 2026): "never mind" at the correction ask got two acknowledgements: "Okay, it stays at £20." and then the stray-reply
+// "Okay. Text "help" any time to see what I can do.". One bubble now; what is saved is exactly as before (nothing changes).
+import { describe, expect, it } from 'vitest';
+import { chat, DEMO_SWITCHES } from './support/chat';
+
+async function atTheAsk() {
+  const w = await chat({ switches: DEMO_SWITCHES });
+  const say = async (t: string) => { w.clock.set(new Date(w.clock.now().getTime() + 60_000).toISOString()); return w.say(t); };
+  await say('spent 20 on shoes');
+  await say('how much have i spent today');
+  expect(await say('no i meant 30')).toEqual(['Do you mean the £20 on shoes? Reply yes to make it £30, or no to leave it.']);
+  return { ...w, say };
+}
+const saved = (s: ReturnType<Awaited<ReturnType<typeof chat>>['s']>) => JSON.stringify({ txns: s.txns.map((t) => [t.id, t.amount, t.description]), goals: s.goals, flow: s.flow ?? null, q: s.questions.map((q) => q.status), undo: (s.undo ?? []).length });
+
+describe('a way out at the correction ask: one acknowledgement', () => {
+  it.each(['never mind', 'nevermind', 'never mind thanks', 'leave it', 'forget it', 'nvm', 'cancel', 'drop it', 'Never mind!'])('%s', async (t) => {
+    const w = await atTheAsk();
+    const out = await w.say(t);
+    expect(out).toEqual(['Okay, it stays at £20.']);
+    expect(w.s().txns.find((x) => x.description.toLowerCase().includes('shoes'))?.amount).toBe(-2000);
+    expect(w.s().flow).toBeUndefined();
+  });
+
+  it('the same state as the plain "no" (nothing applied either way)', async () => {
+    const a = await atTheAsk();
+    const b = await atTheAsk();
+    expect(await a.say('no')).toEqual(['Okay, it stays at £20.']);
+    await b.say('never mind');
+    expect(saved(b.s())).toBe(saved(a.s()));
+  });
+
+  it('"stop" is never read as a way out of the ask (it stays the opt-out it is)', async () => {
+    const w = await atTheAsk();
+    const out = (await w.say('stop')).join(' ');
+    expect(out).not.toBe('Okay, it stays at £20.');
+  });
+
+  it('"Okay. Text "help"…" still answers a stray "never mind" with nothing open', async () => {
+    const w = await chat({ switches: DEMO_SWITCHES });
+    expect(await w.say('never mind')).toEqual(['Okay. Text "help" any time to see what I can do.']);
+  });
+});
