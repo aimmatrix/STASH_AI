@@ -148,3 +148,41 @@ lines." With no quantities it is as before ("4 items.").
 
 `DUPLICATES-REPLYTO-PHONE-TEST.md` now describes `dedupe.ts` as it is after PR #357 (rule 6: the same text typed again once Stash's answer
 has reached the person and been there 3 s is answered; a double tap or a provider retry is still dropped), with a new step 3b.
+
+# Small nits: one "never mind" bubble, no silent wait for a photo, cancel skips paid requests, send timeouts (19 Nov 2026)
+
+Branch `fix/assistant-small-nits` from `feat/stash-assistant-product` @ 1d62ebe1. No dependency changes, no new flags or env vars, no model
+calls (fake model only).
+
+## 1. "never mind" at the correction ask: one bubble
+
+The correction ask ("Do you mean the £20 on shoes? Reply yes to make it £30, or no to leave it.") let go with its line and handed the
+text on to normal routing, so anything but an exact way-out word got a second line: "Okay. Text "help"…" or "I'm not sure what you
+mean…". The earlier fix (fb755660, `letGoAck`) only muted the first of those, and only for exact way-out words. Now the ask answers a
+let-go text itself, the same as a plain no (router.ts `settlesAsk`): way-out words (never "stop"), "I don't know", a plain acknowledgement,
+"it's fine" / "all good" / "no worries" / "keep it" / "leave it as it is", or any of these with "never mind" and softeners ("oops never
+mind", "never mind, my mistake"). `letGoAck` is gone. A text with a figure, a spend or a question of its own is read as before.
+
+Hunt table (2 ways in, "no i meant 30" and "actually it was 30" × 97 texts, 194 cells, base 1d62ebe1 vs this branch): saved data changed in
+0 cells, open flow or question in 0; replies changed in 42 cells, all of them the second bubble going. Still two bubbles: "no it was 20
+never mind" (it has a figure, so it is read as before).
+
+## 2. Words about a photo with no photo: answered at once
+
+`PHOTO_LIKELY_MS` = 10 minutes (server/inbound.ts). Words about a picture are held for `PHOTO_QUESTION_WAIT_MS` only when this person sent a
+picture within the last 10 minutes. Otherwise they are answered at once, with the reply the hold gave when it ran out. Neither adapter
+says a photo is coming, and recent pictures are the only sign we have. The L11 bug (words answered about the PREVIOUS receipt) needs an
+earlier picture, and that picture keeps the hold. Trade: a first picture whose words arrive ahead of it gets the words answered, then the
+picture read on its own (two replies, as before L11). A split sentence keeps its own hold. The last-picture time is in memory, so after a
+restart nothing is held until the next picture.
+
+## 3. "cancel my request" skips requests marked as paid
+
+It cancels the newest request not marked as paid. If every open request is marked as paid, Stash says so ("Your £20 request for tickets is
+marked as paid, so I haven't cancelled it." / "Your requests are all marked as paid, so I haven't cancelled any.") and changes nothing.
+
+## 4. LoopMessage send timeouts: unchanged
+
+LoopMessage's docs (loopmessage.com/apidocs: send-message, statuses, webhooks) list no idempotency or dedupe key on send. `passthrough` is
+only echoed back on webhooks. The status lookup takes the `message_id` from the send's response, which a timed-out send never gets. So a
+retry could send the text twice, and timed-out sends are still not retried (comment in transport/loopmessage.ts).

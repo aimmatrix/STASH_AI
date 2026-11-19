@@ -94,6 +94,9 @@ export async function sendIMessage(
     const message = timedOut ? `timed out after ${SEND_TIMEOUT_MS / 1000} seconds` : err instanceof Error ? err.message : 'unknown error';
     const r: SendResult = { ok: false, error: scrub(`Could not reach LoopMessage: ${message}`), code: timedOut ? 'timed out' : 'no answer' };
     if (!timedOut && neverReached(err)) r.retryable = true; // only a send that never reached LoopMessage (PR #333 review); a 5xx, reset or timeout may have gone
+    // (Small nits, 19 Nov 2026: a timed-out send stays unretried. LoopMessage's send API (loopmessage.com/apidocs/send-message) takes no
+    // idempotency or dedupe key: `passthrough` is only echoed back on webhooks. Its status lookup (GET /api/v1/message/status/{id}/) needs
+    // the message_id from a send's response, which a timed-out send never got. So a retry could send the text twice.)
     return r;
   }
 }

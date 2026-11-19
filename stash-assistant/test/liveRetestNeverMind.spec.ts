@@ -22,6 +22,25 @@ describe('a way out at the correction ask: one acknowledgement', () => {
     expect(w.s().flow).toBeUndefined();
   });
 
+  // Small nits (19 Nov 2026, live): still two bubbles for a let-go with more words in it. The ask now answers these itself (redoAskTurn
+  // settlesAsk) instead of saying its line and handing the text on to the stray-reply or not-understood line.
+  it.each(['Never mind, leave it', 'never mind it\u2019s fine', 'oops never mind', 'sorry never mind', 'never mind, my mistake', 'actually never mind',
+    "it's fine", 'all good', 'no worries', 'keep it', 'leave it as it is', 'fair enough', 'not sure'])('%s: one bubble, nothing changed', async (t) => {
+    const w = await atTheAsk();
+    const b = await atTheAsk();
+    expect(await w.say(t)).toEqual(['Okay, it stays at £20.']);
+    await b.say('no');
+    expect(saved(w.s())).toBe(saved(b.s()));
+  });
+
+  it('a text with something of its own is still read after the ask lets go', async () => {
+    const w = await atTheAsk();
+    const out = await w.say('spent 5 on coffee');
+    expect(out[0]).toBe('Okay, it stays at £20.');
+    expect(out.length).toBeGreaterThan(1);
+    expect(w.s().txns.some((x) => x.amount === -500)).toBe(true);
+  });
+
   it('the same state as the plain "no" (nothing applied either way)', async () => {
     const a = await atTheAsk();
     const b = await atTheAsk();

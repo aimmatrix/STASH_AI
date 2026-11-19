@@ -146,11 +146,6 @@ type Rules = ReturnType<typeof parseRules>;
 interface Ctx {
   deps: Deps;
   state: UserState;
-  /**
-   * Live retest, 19 Nov 2026: a way out ("never mind") let the correction ask go with its one line ("Okay, it stays at £20."). That line is
-   * the acknowledgement, so the stray-reply "Okay. Text "help"…" the same text would also get is not sent (say). Wording only.
-   */
-  letGoAck?: true;
   /** Gemini replies (19 Nov 2026): a correction's command answer that would be Stash's last reply again gets this line first (say). */
   repeatLead?: { last: string; line: string };
   /** Merge M2 (polish fix5 left-over): a split read-back let go this turn because the text was a message of its own. */
@@ -858,7 +853,6 @@ async function letGoLinesFirst(c: Ctx): Promise<void> {
   for (const line of lines) c.sent.push(await c.deps.send(c.userId, 'reply', line));
 }
 async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOptions, 'threadMask'>): Promise<void> {
-  if (c.letGoAck && text === afford.noted()) return; // (live retest 19 Nov: one acknowledgement, the let-go line already said it)
   // Fix round 3 (H3): an open flow is never dropped silently. A text not understood ("I'm not sure what you mean") that let the flow go
   // gets the flow's question again instead, and the flow stays open. (Send money and payee details close with their own line.)
   // Fix round 4: at most ONCE per flow (H-1: a mark on the flow; a second unclear text lets it go and is answered as itself, with the
@@ -3134,6 +3128,24 @@ const REPLY_WORD = '(?:yes|yeah|yea|yep|yup|ya|no|nah|nope)';
 const REDO_ASK_WORDS = new Set(['yes', 'yeah', 'yep', 'yup', 'ya', 'ok', 'okay', 'sure', 'no', 'nah', 'nope', 'it', 'its', "it's", 'was', 'is', 'that', 'thats',
   "that's", 'make', 'change', 'set', 'to', 'the', 'my', 'not', 'actually', 'i', 'meant', 'mean', 'should', 'be', 'been', 'have', 'instead', 'now', 'please', 'pls',
   'thanks', 'just', 'only', 'really', 'one', 'it', 'oh', 'sorry', 'wait', 'of', 'course']);
+/** Words that only soften a let-go ("oops never mind", "never mind, my mistake", "ok forget it"); never a figure or a thing of their own. */
+const SETTLE_FILLER = /\b(?:sorry|soz|oops|whoops|actually|oh|ah|ok|okay|no|nah|nope|thanks|thank you|thx|ta|cheers|then|lol|haha|mate|please|pls|just|my mistake|my bad|ignore me|wrong one)\b/g;
+/** "It stays as it is" in its usual forms. */
+const SETTLE_PHRASE = /^(?:(?:it'?s|its|that'?s|thats) (?:fine|ok|okay|all good|alright|right as it is|fine as it is)|all good|no worries|no problem|no probs|fine|keep it|keep it as it is|keep it as is|leave it as it is|leave it as is|leave it be|it can stay|it stays)$/;
+/**
+ * Small nits (19 Nov 2026, live): a reply to the correction ask that only lets it go: a way out ("never mind", "leave it", "nvm", never
+ * "stop", which stays the opt-out), "I don't know", a plain acknowledgement ("fair enough"), "it's fine" / "all good" / "keep it", or any of
+ * these with "never mind" and softeners around them ("oops never mind", "never mind, leave it", "sorry never mind it's fine"). Anything
+ * with a figure, a spend or a question of its own is not this (it is read as before).
+ */
+function settlesAsk(raw: string): boolean {
+  const t = normaliseText(String(raw ?? '')).replace(/[.!]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!t || t === 'stop' || /\d|\?/.test(t)) return false;
+  if (wayOutWord(t) || dontKnow(t) || plainAck(t) || SETTLE_PHRASE.test(t)) return true;
+  const rest = t.replace(/\b(?:never ?mind|nevermind|nvm|nm)\b/g, ' ').replace(SETTLE_FILLER, ' ').replace(/\s+/g, ' ').trim();
+  if (!rest) return /\b(?:never ?mind|nevermind|nvm|nm)\b/.test(t); // (softeners alone, "oops", "sorry", are no let-go)
+  return SETTLE_PHRASE.test(rest) || wayOutWord(rest);
+}
 /**
  * Merge M4 (MR2b N1, N2, N9; the owner's decisions). The answer to the correction ask. Only three things count:
  *  1. a plain yes (replyRead.ts) with no figure: the asked spend becomes the offered amount, once;
@@ -3150,12 +3162,7 @@ async function redoAskTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean
   const item = flow.item;
   state.flow = undefined; // (used up by this message, whatever it is)
   const asked = state.txns.find((x) => x.id === item.txnId);
-  const letGo = async (): Promise<boolean> => {
-    // ("never mind", "leave it", "forget it": its line is the whole answer; the text is still read as normal, so nothing else changes.)
-    if (wayOutWord(raw) && normaliseText(raw).replace(/[.!]+$/, '').trim() !== 'stop') c.letGoAck = true;
-    await say(c, 'reply', flow.left);
-    return false;
-  };
+  const letGo = async (): Promise<boolean> => { await say(c, 'reply', flow.left); return false; };
   if (!asked || !recent(flow.at, c.now)) return false;
   const was = -asked.amount as Pence;
   const rd = readReply(raw);
@@ -3168,6 +3175,9 @@ async function redoAskTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean
   const offered = item.to as Pence;
   if (rd.lead === 'confirm' && rd.kind === 'plain') return apply(offered);
   if (rd.lead === 'decline' && rd.kind === 'plain') { await say(c, 'reply', flow.left); return true; }
+  // (Small nits, 19 Nov 2026, live: "never mind" here got two bubbles. A text that only lets the ask go is answered by the ask alone, the
+  // same as a plain no; before, the ask said its line and handed the text on, and the stray-reply or not-understood line came too.)
+  if (settlesAsk(raw)) { await say(c, 'reply', flow.left); return true; }
   // (2): the words left once reply words, the asked spend's own words and the amounts are taken out must be none.
   const t = normaliseText(raw).replace(/[?!,;:]+/g, ' ').replace(/\.(?!\d)/g, ' ');
   const zeroOrLess = /(?:^|\s)-\s?£?\s?\d|£\s?0+(?:\.0+)?(?!\.?\d)/.test(t);
