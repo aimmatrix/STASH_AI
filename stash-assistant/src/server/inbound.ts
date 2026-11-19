@@ -454,15 +454,29 @@ function releaseText(store: Store, id: string, h: HeldText): void {
  */
 const ABOUT_PHOTO_RE = /^(?:(?:and|so|ok|okay|hey|hi)[,\s]+)?(?:how much (?:was|is|did|does) (?:this|that|it)(?: one| receipt| cost| come to| come to in total)?|how much (?:was|is) (?:the|my) receipt|what(?:'s|s| is| was) (?:this|that)(?: one| receipt| for)?|what did (?:this|that|it) (?:cost|come to)|what(?:'s|s| is) the total(?: on (?:this|that|it))?|(?:log|add|save|scan|read|check) (?:this|that|it|this receipt|that receipt|the receipt)(?: (?:for me|please|pls))?|is (?:this|that) right|(?:here(?:'s|s| is) )?(?:the|my) receipt)[\s?.!]*$/i;
 
-/** Is this a text shape that is held: a split sentence pointing back with no amount, or words about a picture (ABOUT_PHOTO_RE), from someone whose photo would be read? */
-function holdableSplitText(state: NonNullable<ReturnType<Store['get']>>, i: InboundInput, now: Date): boolean {
+/**
+ * Live retest, 19 Nov 2026: how long words about a picture (ABOUT_PHOTO_RE) wait for it, in ms. Neither LoopMessage nor Twilio says a
+ * picture is on its way: a LoopMessage text webhook carries no attachment count or link to the photo sent with it (they are two separate
+ * webhooks, the words usually first), and on WhatsApp a caption arrives IN the picture's own message (Twilio Body with NumMedia), so
+ * nothing is waiting. So the hold is a fixed time, the shortest that still catches the photo: in the live runs the caption came 1 to 2 s
+ * before the image, and 4 s is twice the slowest of those. "what's this" sent with NO photo is answered after 4 s instead of 8. A split
+ * sentence keeps the full PHOTO_TEXT_WAIT_MS (a photo ~9 s behind "split this with Jay" was seen live on 16 Nov). Never longer than
+ * PHOTO_TEXT_WAIT_MS (an operator who set that lower gets the lower one).
+ */
+export const PHOTO_QUESTION_WAIT_MS = 4_000;
+
+/**
+ * Is this a text shape that is held, and for how long: a split sentence pointing back with no amount (textWaitMs), or words about a
+ * picture (ABOUT_PHOTO_RE, at most PHOTO_QUESTION_WAIT_MS), from someone whose photo would be read? 0: not held.
+ */
+function holdMsFor(state: NonNullable<ReturnType<Store['get']>>, i: InboundInput, now: Date): number {
   const text = String(i.text ?? '').trim();
-  if (!text || (i.photos && i.photos.media.length > 0)) return false;
+  if (!text || (i.photos && i.photos.media.length > 0)) return 0;
   const s = splitOn() ? parseSplitWords(text) : null;
   const splitBack = s?.kind === 'new' && s.ref === 'that' && s.totalMinor === undefined;
   // (Live findings L11, 19 Nov 2026: a receipt photo then "how much was this" 1.5 s later was answered about the PREVIOUS receipt: the
   // words came first and only a split sentence was held. A question or ask about a picture with no amount is held the same way.)
-  if (!splitBack && !ABOUT_PHOTO_RE.test(text)) return false;
+  if (!splitBack && !ABOUT_PHOTO_RE.test(text)) return 0;
   // Something it could be the answer to: never held (it is read now, as without the wait).
   // (Hardening round 3, rig T5 EDGE-10: a set-up question left asked can never take a split text (brain/setupAnswer.ts), so it no longer
   // stops the hold; only the questions that read texts themselves do: a basket's "What did you get?" and a split's "Has Jay paid?".)
@@ -471,13 +485,15 @@ function holdableSplitText(state: NonNullable<ReturnType<Store['get']>>, i: Inbo
   // seconds later was read back a second time. Held, the photo that follows within the wait is the split's one bill, asked about once.
   // (No photo: the text is read alone when the wait ends, exactly as before.)
   const flowStops = !!state.flow && state.flow.type !== 'receipt_log';
-  if (flowStops || state.splitAsk || state.questions.some((q) => q.status === 'asked' && (q.kind === 'basket' || q.kind === 'split_paid'))) return false;
-  return !hasHeld(state) && photosRead(state, '', now);
+  if (flowStops || state.splitAsk || state.questions.some((q) => q.status === 'asked' && (q.kind === 'basket' || q.kind === 'split_paid'))) return 0;
+  if (hasHeld(state) || !photosRead(state, '', now)) return 0;
+  return splitBack ? textWaitMs() : Math.min(textWaitMs(), PHOTO_QUESTION_WAIT_MS);
 }
 
 function holdSplitText(deps: Deps, send: Pick<Sender, 'flushHeld'>, i: InboundInput, id: string): Promise<void> | null {
   const state = deps.store.get(id);
-  if (!state || !holdableSplitText(state, i, deps.clock.now())) return null;
+  const waitMs = state ? holdMsFor(state, i, deps.clock.now()) : 0;
+  if (!state || waitMs <= 0) return null;
   const timers = deps.timers ?? REAL_TIMERS;
   let settle: (work: Promise<void>) => void = () => {};
   const done = new Promise<void>((resolve, reject) => { settle = (work) => { work.then(resolve, reject); }; });
@@ -485,7 +501,7 @@ function holdSplitText(deps: Deps, send: Pick<Sender, 'flushHeld'>, i: InboundIn
   h.timer = timers.set(() => {
     if (heldTexts.get(deps.store)?.get(id) !== h) return;
     void runText(deps.store, id, h).catch(logged(deps));
-  }, textWaitMs());
+  }, waitMs);
   let m = heldTexts.get(deps.store);
   if (!m) { m = new Map(); heldTexts.set(deps.store, m); }
   m.set(id, h);

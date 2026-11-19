@@ -9,7 +9,7 @@ import { createRecordingSender } from '../src/transport/outbox';
 import { FakeLlm } from '../src/brain/llm';
 import { handleInbound } from '../src/brain/router';
 import { refresh } from '../src/brain/context';
-import { flushHeldPhotos, mergePhotos, photoWaitMs, PHOTO_TEXT_WAIT_LIMIT_MS, PHOTO_TEXT_WAIT_MS, PHOTO_WAIT_LIMIT_MS, PHOTO_WAIT_MAX_MS, PHOTO_WAIT_MS, receiveInbound, textWaitMs, isCaptionCommand, type InboundPhotos } from '../src/server/inbound';
+import { flushHeldPhotos, mergePhotos, photoWaitMs, PHOTO_QUESTION_WAIT_MS, PHOTO_TEXT_WAIT_LIMIT_MS, PHOTO_TEXT_WAIT_MS, PHOTO_WAIT_LIMIT_MS, PHOTO_WAIT_MAX_MS, PHOTO_WAIT_MS, receiveInbound, textWaitMs, isCaptionCommand, type InboundPhotos } from '../src/server/inbound';
 import { PHOTO_CONTEXT_BACK_MS, textBeforePhoto } from '../src/brain/splitTurn';
 import { MAX_IMAGES } from '../src/media/fetch';
 import { landAs } from '../src/bank/banks';
@@ -93,6 +93,67 @@ async function world(vision: unknown = TESCO) {
 const settle = async () => { for (let k = 0; k < 20; k += 1) await Promise.resolve(); await new Promise((r) => setImmediate(r)); };
 
 const PIZZA = { kind: 'receipt', screenshot: null, receipt: { merchant: 'Pizza Place', total: 33.6, currency: 'GBP', date: MON, line_items: [L('Pizza', 22), L('Lemonade', 5.8), L('Lemonade', 5.8)], tax: 0, service: 0, discount: 0, loyalty_scheme: null } };
+
+// Live retest (19 Nov 2026): "what's this" with NO photo waited the full 8 s. Neither adapter says a photo is coming (server/inbound.ts
+// PHOTO_QUESTION_WAIT_MS), so words about a picture now wait 4 s (twice the slowest caption-to-photo gap seen live); a split sentence keeps 8 s.
+describe('how long words about a picture wait', () => {
+  it('no photo: answered after 4 s, not 8', async () => {
+    flags();
+    const w = await world();
+    for (const t of ["what's this", 'how much was this', 'log this']) {
+      const before = w.replies().length;
+      const held = w.text(t);
+      await settle();
+      w.timers.advance(PHOTO_QUESTION_WAIT_MS - 1);
+      await settle();
+      expect(w.replies(), t).toHaveLength(before);
+      w.timers.advance(1);
+      await held;
+      expect(w.replies().length, t).toBeGreaterThan(before);
+      expect(w.timers.pending()).toBe(0);
+    }
+  });
+
+  it('the photo 3.5 s after the words is still caught: ONE reply about it', async () => {
+    flags();
+    const w = await world();
+    const before = w.replies().length;
+    const held = w.text('how much was this');
+    await settle();
+    w.timers.advance(3500);
+    await w.photo();
+    await held;
+    const out = w.replies().slice(before);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatch(/£15\.20/);
+  });
+
+  it('a split sentence still waits the full PHOTO_TEXT_WAIT_MS', async () => {
+    flags();
+    const w = await world();
+    const before = w.replies().length;
+    const held = w.text('split this with Jay');
+    await settle();
+    w.timers.advance(PHOTO_QUESTION_WAIT_MS + 1);
+    await settle();
+    expect(w.replies()).toHaveLength(before);
+    w.timers.advance(PHOTO_TEXT_WAIT_MS);
+    await held;
+    expect(w.replies().length).toBeGreaterThan(before);
+  });
+
+  it('PHOTO_TEXT_WAIT_MS set lower than 4 s: the lower one', async () => {
+    flags();
+    vi.stubEnv('PHOTO_TEXT_WAIT_MS', '1500');
+    const w = await world();
+    const before = w.replies().length;
+    const held = w.text("what's this");
+    await settle();
+    w.timers.advance(1500);
+    await held;
+    expect(w.replies().length).toBeGreaterThan(before);
+  });
+});
 
 describe('words about a picture, the picture a moment later', () => {
   it('"how much was this" then the photo 2 s later: ONE reply, about THIS receipt (not the one before)', async () => {
