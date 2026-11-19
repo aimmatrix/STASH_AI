@@ -1,6 +1,6 @@
 # PRIVACY POLICY
 
-Last updated November 17, 2026
+Last updated November 19, 2026
 
 This Privacy Notice for Stash AI Ltd ('we', 'us', or 'our') describes how and why we might access, collect, store, use, and/or share ('process') your personal information when you use our services ('Services'), including when you:
 
@@ -250,13 +250,13 @@ Stash Assistant is our money helper that you talk to on WhatsApp or iMessage. Th
 
 **Why we use it.** To reply to you, to show and explain your spending, to read the receipts you send, to find prices, to remind you of things you asked about, and to keep the service working and safe.
 
-**Photos.** We send each photo to our AI model provider, xAI, to be read. We keep what a receipt says (the shop, the day, the total and the items) in your own record. We do not keep the balance shown on a banking app screen. We never keep the photo itself. It is held in memory while it is read, then it is gone.
+**Photos.** We send each photo to our AI model provider, Google (the paid Gemini API), to be read. We keep what a receipt says (the shop, the day, the total and the items) in your own record. We do not keep the balance shown on a banking app screen. We never keep the photo itself. It is held in memory while it is read, then it is gone.
 
 **Sending money.** If you ask Stash to send money ("send £20 to Jay"), we ask for the payee's name, sort code and account number and read the payment back to you. Only after you reply YES do we pass the payee's details, the amount and a reference to Plaid, with your name and phone number, which Plaid needs to set up a payment in your name. Plaid then shows you the payment, and you approve it yourself in your bank's app or website. Stash never moves money without your approval at your bank, never holds your money, and never sees your bank login. We keep each payee's details encrypted, and show only the last 4 digits of their account in our messages. We never send them to our AI model provider. We keep a record of each payment you set up (the amount, the day and whether it went through) in your own record.
 
 **Shopping searches.** We send Parallel only the item words, a price range you typed, the shop and your country (the country you live in, or until you tell us, the country your bank is in). We never send your phone number, your bank data or who you are. Before a search is sent, we remove phone numbers, email addresses and account numbers, and we remove names where we can.
 
-**Our AI model provider.** Our AI model provider is xAI. Our software can also work with other providers, but we would update this notice before switching to any of them.
+**Our AI model provider.** Our AI model provider is Google, through its paid Gemini API. Google does not use what we send to train or improve its models. Our software can also work with other providers, but we would update this notice before switching to any of them.
 
 **Who helps us run the assistant.**
 
@@ -265,12 +265,12 @@ Stash Assistant is our money helper that you talk to on WhatsApp or iMessage. Th
 | Twilio (WhatsApp and text messages) | Your phone number and the messages between you and Stash, including photos you send | Until deleted. Records show for 13 months (400 days) by default; older records are not deleted unless the account sets a shorter period. Photos and other media older than 13 months are deleted for good. After a delete request, message text can stay in backups for up to 30 days. |
 | Meta (WhatsApp, which we use through Twilio) | Your WhatsApp messages with Stash | Message data for at most 30 days, so a message can be resent. Identifiers are deleted within 30 days of a message's last status update. |
 | LoopMessage (iMessage) | Your phone number and your iMessages with Stash, including photos you send | By default, message history up to 6 months, webhook history up to 30 days and request logs up to 14 days. A customer can set a shorter time. |
-| xAI (Grok API, our AI model provider) | Your messages and recent chat, with numbers and account details removed first, and photos you send | Stored encrypted for 30 days to check for abuse, then deleted automatically. Not used to train its models. |
+| Google (Gemini API, our AI model provider) | Your messages and recent chat, with numbers and account details removed first, and photos you send | Logged for a limited time only to detect and prevent misuse and for legal requests. Not used to train or improve Google's models. It may be processed in any country where Google has facilities. |
 | Parallel Web Systems Inc. (shopping search) | Only the item words, a price range you typed, the shop and your country. Not your phone number, your bank data or who you are, and we remove names from the words where we can | Stored encrypted in data centres in the United States. Parallel does not publish how long it keeps search requests. Under its standard terms it may use searches and results, not linked to any person, to train and improve its models. |
 | TrueLayer (open banking) | Read-only access to the bank accounts you link, with your consent | Under its own terms. Your consent lasts up to 90 days, and you renew it. |
 | Plaid (open banking and payments) | Read-only access to the bank accounts you link, with your consent. If you send money from the chat: the payee's name, sort code and account number, the amount and reference, and your name and phone number, to set up the payment you approve at your bank | Under its own terms. Your consent to read your accounts lasts up to 90 days, and you renew it. |
 
-We have data processing agreements with xAI, Twilio and LoopMessage. Parallel, TrueLayer and Plaid work for us as processors on their standard terms; we have not signed a separate agreement with them. Some of these providers process data outside the UK. Parallel stores data in the United States.
+We have data processing agreements with Google (for the Gemini API), Twilio and LoopMessage. Parallel, TrueLayer and Plaid work for us as processors on their standard terms; we have not signed a separate agreement with them. Some of these providers process data outside the UK. Parallel stores data in the United States.
 
 **How long Stash keeps it.**
 
