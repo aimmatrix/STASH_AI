@@ -73,6 +73,40 @@ describe('M10 (MR7a A2): a newer set-up question sent after a read-back', () => 
   }
 });
 
+/** "Undo the £12 on lunch? Reply yes or no.": asked when the spend is no longer the thing just done (40 minutes and another text later). */
+async function toUndoQuestion(w: { asks: (t: string) => Promise<string[]>; clock: { now: () => Date; set: (iso: string) => void } }): Promise<void> {
+  await w.asks('spent £12 on lunch');
+  w.clock.set(new Date(w.clock.now().getTime() + 40 * 60_000).toISOString());
+  await w.asks('what can i spend today');
+  await w.asks('undo');
+}
+
+describe('M10 (MR8a A1): "yes undo it" with a newer set-up question out', () => {
+  for (const text of ['yes undo it', 'yes, undo it', 'yes undo', 'ok undo', 'yeah undo that', 'sure undo it please']) {
+    it(`"${text}": the refund question is not answered`, async () => {
+      const { w, q } = await setUpQuestion('jay', 'maybe_refund');
+      w.edit((st) => { const x = st.questions.find((y) => y.id === q.id)!; x.status = 'queued'; delete (x as { askedAt?: string }).askedAt; });
+      await toUndoQuestion(w);
+      expect(w.s().flow?.type).toBe('undo_confirm');
+      w.clock.set(new Date(w.clock.now().getTime() + 60_000).toISOString());
+      w.edit((st) => { const x = st.questions.find((y) => y.id === q.id)!; x.status = 'asked'; x.askedAt = w.clock.now().toISOString(); });
+      await w.deps.send(w.userId, 'question', `${q.prompt}\n${q.options.map((o) => `${o.key} ${o.label}`).join('\n')}`);
+      await w.asks(text);
+      const x = w.s().questions.find((y) => y.id === q.id)!;
+      expect(x.status).toBe('asked');
+      expect(x.answer).toBeUndefined();
+    }, 120_000);
+  }
+  it('with the undo question still last, "yes undo it" undoes', async () => {
+    const w = await person();
+    await toUndoQuestion(w);
+    expect(w.s().flow?.type).toBe('undo_confirm');
+    const n = w.s().txns.filter((t) => t.description === 'LUNCH').length;
+    await w.asks('yes undo it');
+    expect(w.s().txns.filter((t) => t.description === 'LUNCH').length).toBe(n - 1);
+  }, 120_000);
+});
+
 describe('M10 (MR7a B2): a timed-out read-back is not shown again', () => {
   it('"1?" three days later: one line, no read-back, nothing saved', async () => {
     const w = await person();
@@ -82,4 +116,20 @@ describe('M10 (MR7a B2): a timed-out read-back is not shown again', () => {
     expect(out.join('\n')).not.toMatch(/Shall I save it\?/);
     expect((w.s().splits ?? []).length).toBe(0);
   }, 120_000);
+});
+
+describe('M10 (MR8a A3): "Has Jay paid?" under the forget-everything ask', () => {
+  for (const text of ['1', 'one', 'first', '£5']) {
+    it(`"${text}" sent to the forget ask marks nothing paid`, async () => {
+      const { OPENERS, appliedSig } = await import('./support/m7Tables');
+      const o = await OPENERS.splitpaid();
+      await o.say('remember that rent is 850');
+      const ask = await o.say('forget everything');
+      expect(ask.join('\n')).toMatch(/Reply yes to forget all of it\.$/);
+      const before = appliedSig(o.s());
+      await o.say(text);
+      expect(appliedSig(o.s())).toBe(before);
+      expect((o.s().memories ?? []).filter((m) => m.status === 'active').length).toBe(1);
+    }, 120_000);
+  }
 });

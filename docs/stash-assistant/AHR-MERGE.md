@@ -690,3 +690,20 @@ Left as they are (from MR7a, class B unless said):
 - "ok that's fine by me", "ok that is fine", "sure that's ok" are asked again once (a plain yes then works).
 - A joined spend refused as "about the item" ("yes and £15 on pizza" at a split saying "£24 each") is not logged later by itself, and the reply talks about changing the amount.
 - Class A, older, medium: a meal word neither list knows ("yes and £40 on tapas" at a £48 dinner split) is still its own spend; "log it as £15" logs "£15 on as"; "one" or "first" at "Shall I save it?" saves the split.
+
+## Round M11 (review MR8a)
+
+The eighth review (MR8a) found round M10's fixes right and no new class A path: forget everything had 0 wrong forgets in 2,820 cells, send money was 200 of 200. Its verdict was "safe to merge with one named fix"; that fix and one more are made here.
+
+- **A1 (the named fix).** "yes undo it", "ok undo", "yeah undo that" at "Undo the £12 on lunch?" with a newer set-up question sent after it answered the newer question. The "yes undo" rewrite now runs only while the undo question is still the last thing asked (`!otherSentSinceAsked`, `route`, `src/brain/router.ts`). Already there since round M3.
+- **A3.** With "Has Jay paid the £20?" waiting under the forget-everything ask, "1", "one", "first" or "£5" sent to that ask marked Jay paid or recorded £5. A text that arrives while the forget ask is waiting is never read by the split-paid step (`Ctx.forgetWasAsked`), and a bare reply the forget ask does not take gets the "I haven't forgotten anything" line and answers nothing older.
+
+Tests: `test/ahrMergeM10.spec.ts` (the "yes undo" forms with a newer question out, and with the undo question still last; "Has Jay paid?" under the forget ask).
+
+The reviewer listed all 16 places the person's text is rewritten before a question reads it: 14 are safe by construction or by the guards of round M10; the two holes were the ones fixed here (the "yes undo" rewrite) and A2 below.
+
+Left as they are (from MR8a):
+- **A2 (medium, older).** A set-up question past its 30-minute window still takes a yes or no WITH filler ("yes 100%", "no sorry") as a free-text answer for a day, while a bare "yes" / "1" / "no" gets "That question timed out".
+- **A4 (low, older).** "1 yes" at "Has Jay paid?" records a £1 part payment.
+- Class B, new in M10, low: with a nudge after a leftover or screenshot offer, "move it" / "log it" gets "Just say yes or no when you're ready." without showing the question again; with a newer set-up question over a flow, "1?" then "1" re-asks the newer question and drops the flow without its line.
+- Class B, older: in private mode "forget everything" cannot be completed (the ask goes out masked, and "yes" then gets "That question has closed"). Nothing is forgotten, so it fails safe; it needs its own wording.

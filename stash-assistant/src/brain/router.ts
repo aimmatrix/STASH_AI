@@ -178,6 +178,8 @@ interface Ctx {
   pickLetGo?: boolean;
   /** Merge M3 (MR1b sweep): "Reply yes to forget all of it." was closed by this text: its line follows the reply. */
   forgetLetGo?: boolean;
+  /** Review MR8a A3: "Reply yes to forget all of it." was waiting when this text came in: the text was sent to that ask, to nothing older. */
+  forgetWasAsked?: boolean;
   /** Merge M3 (MR1b F7): two spends read with the open item set aside (spendsWithOpenItem). */
   allowTwo?: boolean;
   /** Merge M3: a question said with a spend while something was open, answered after the spend (spendWithOpenQuestion). */
@@ -1441,8 +1443,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
     if (yesNoOpen(state.flow) || (q && q.status === 'asked' && YES_NO_KINDS.has(q.kind) && !(knowledgeOn() && forgetAllWaiting(state)))) raw = 'no';
   }
   // (Merge M3: "yes undo", "yes undo it" at "Undo the £12 on lunch?" is its yes; anywhere else "undo" after a yes takes it back.)
-  // (Review MR7a A1: as the rewrites above, never while the forget-everything ask is waiting.)
-  if (!c.parked && !c.images && raw && state.flow?.type === 'undo_confirm' && !(knowledgeOn() && forgetAllWaiting(state)) && /^(?:yes|yeah|yep|yup|ok|okay|sure)[\s,]+undo(?: it| that| please)*[.!]*$/i.test(raw.trim())) raw = 'yes';
+  // (Review MR7a A1: as the rewrites above, never while the forget-everything ask is waiting. Review MR8a A1: and only while the undo
+  // question is still the last thing asked: with a newer question out, "yes undo it" is no answer to that one.)
+  if (!c.parked && !c.images && raw && state.flow?.type === 'undo_confirm' && !(knowledgeOn() && forgetAllWaiting(state)) && !otherSentSinceAsked(c) && /^(?:yes|yeah|yep|yup|ok|okay|sure)[\s,]+undo(?: it| that| please)*[.!]*$/i.test(raw.trim())) raw = 'yes';
   // (Review MR6a: "save it", "yes save it" at "Shall I save it?", "yes start it" at a goal's read-back, "yes move it" at the leftover offer:
   // the question's own action said back is its yes.)
   // (Review MR7a A1, A2: only while that read-back is still the last thing asked: never under the forget-everything ask, and never once
@@ -1663,6 +1666,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
     if (await splitTurn(state, raw, { deps: c.deps, userId: c.userId, snap, now: c.now, say: (kind, text) => say(c, kind, text), remember: (change) => remember(c, change), canLogOn })) return;
   }
   if (knowledgeOn() && forgetAllWaiting(state)) {
+    c.forgetWasAsked = true;
     // Merge M2 (Part C): forgetting everything takes only the exact "yes" (run 8, task 122: as send money's YES). A yes with filler gets the
     // near-yes line; a yes with more after it, "yes and how much is left this week", gets that line too (nothing is forgotten, and the
     // person is told), then the rest is answered as its own message: never silence for the yes, never the rest lost.
@@ -1675,6 +1679,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
     const done = forgetAllReply(c, near || restOwn ? 'yeah' : raw);
     if (done && restOwn) { await say(c, 'reply', done); return answerRest(c, restOwn, refresh(state, c.now)); }
     if (done) return say(c, 'reply', done);
+    // (Review MR8a A3: a bare reply sent to the forget ask that it did not take, "1", "one", "first", answers nothing older either: with
+    // "Has Jay paid?" waiting under it, nothing is marked paid. One line says nothing was forgotten.)
+    if (bareReplyOnly(raw) && state.questions.some((q) => q.status === 'asked' && q.kind === 'split_paid')) return say(c, 'reply', FORGET_ALL_NOT_DONE);
     // (Merge M3, MR1b sweep: the ask closed by a text of its own is never closed in silence: its line follows that text's reply.)
     // (A bare answer, "1", "ok", gets its own one line that says nothing was done: no second line then.)
     if (!forgetAllWaiting(state) && !bareAnswer(raw)) c.forgetLetGo = true;
@@ -1806,7 +1813,8 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // 1c. Task 11.4 (SPLIT_ENABLED=1, a split_paid question waiting): "yes half of it", "yes 10", "paid 10", "Jay paid £10" are read for
   //     that one share first: a part is recorded (never logged as a spend), a part word with no amount asks once how much, a plain
   //     "he paid me back" answers yes. Anything else returns null and is routed as usual. Unset, none waits, so nothing changes.
-  if (waiting?.kind === 'split_paid' && (!state.flow || state.flow.type === 'free_text_answer')) {
+  // (Review MR8a A3: never under the forget-everything ask: "1", "one", "£5" sent to that ask mark nothing paid.)
+  if (waiting?.kind === 'split_paid' && (!state.flow || state.flow.type === 'free_text_answer') && !c.forgetWasAsked) {
     const howMuchAsked = state.flow?.type === 'free_text_answer' && state.flow.questionId === waiting.id && state.flow.attempts >= 1;
     const read = readSplitPaidReply(state, waiting, raw, { howMuchAsked });
     if (read) return splitPaidReplyTurn(c, waiting, read);
