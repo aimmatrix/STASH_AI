@@ -12,6 +12,9 @@ export const OPS_COUNTERS = [
   // Transport quality push: a text dropped as the same as the one before (server/dedupe.ts), a reply not sent twice (transport/index.ts),
   // a person's tapback on a Stash message recorded (server/routes.ts). Counts only.
   'duplicateTexts', 'duplicateReplies', 'tapbacksIn',
+  // Gemini answers not used (brain/gemini.ts geminiAnswerText): a blocked prompt or no candidate, an answer cut off at maxOutputTokens,
+  // one stopped for any other reason (SAFETY, RECITATION, ...); and a 400 that sent the safety net's plain second request.
+  'modelBlocked', 'modelCutOff', 'modelStopped', 'modelRetries',
 ] as const;
 export type OpsCounter = typeof OPS_COUNTERS[number];
 
@@ -45,7 +48,8 @@ export const DAILY_SUMMARY_HOUR_UTC = 8;
 export function summaryLine(c: Record<OpsCounter, number> = opsCounts()): string {
   const avg = (total: number, n: number) => (n > 0 ? Math.round(total / n) : 0);
   return `daily summary (since start): turns ${c.turns} (${c.turnsFailed} failed, avg ${avg(c.turnMsTotal, c.turns)} ms, max ${c.turnMsMax} ms), `
-    + `model calls ${c.modelCalls} (${c.modelNulls} no answer, ${c.modelBreakerSkips} skipped by the breaker), `
+    + `model calls ${c.modelCalls} (${c.modelNulls} no answer, ${c.modelBreakerSkips} skipped by the breaker, ${c.modelBlocked} blocked, `
+    + `${c.modelCutOff} cut off, ${c.modelStopped} stopped early, ${c.modelRetries} retried after a 400), `
     + `sends ${c.sends} (${c.sendFailures} failed, ${c.sendRetries} retried), rate-limited ${c.rateLimited}, `
     + `ticks ${c.ticks} (avg ${avg(c.tickMsTotal, c.ticks)} ms, max ${c.tickMsMax} ms), backups ${c.backups} (${c.backupFailures} failed), `
     + `duplicate texts ${c.duplicateTexts}, duplicate replies held back ${c.duplicateReplies}, tapbacks ${c.tapbacksIn}`;

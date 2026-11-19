@@ -161,7 +161,7 @@ describe('P1/P2 audit: every Stash token path is masked in a log line', () => {
 //    2026 a new paid-tier project stores requests by default for 55 days (ai.google.dev/api/generate-content, .../docs/logs-datasets).
 //  - OpenAI /v1/chat/completions: `store` (boolean, documented default false; platform reference "Create chat completion").
 //  - xAI /v1/chat/completions (legacy, stateless): no such field documented, so nothing is added (an unknown field could be refused).
-// Guard off: the bodies are exactly as before.
+// Guard off: the OpenAI and xAI bodies are exactly as before; Gemini sends store: false on every request regardless (19 Nov 2026).
 // ---------------------------------------------------------------------------------------------------------------------------------
 const ctx: ChatContext = {
   profile: {
@@ -201,7 +201,7 @@ async function oneReply(env: Record<string, string>) {
   return t.sent;
 }
 
-describe('P1/P2 audit: provider "do not store" controls (PROVIDER_GUARD=1 only)', () => {
+describe('P1/P2 audit: provider "do not store" controls (PROVIDER_GUARD=1; Gemini always)', () => {
   it('Gemini: store false on every request with the guard on', async () => {
     const sent = await oneReply({ GEMINI_API_KEY: 'gem-key-audit-0001', PROVIDER_GUARD: '1', CONFIRMED_PROVIDERS: 'gemini' });
     expect(sent.length).toBe(2);
@@ -220,11 +220,18 @@ describe('P1/P2 audit: provider "do not store" controls (PROVIDER_GUARD=1 only)'
     for (const s of sent) expect('store' in s.body).toBe(false);
   });
 
-  it('guard off: no request carries a store field (the base bodies)', async () => {
-    const envs: Record<string, string>[] = [{ GEMINI_API_KEY: 'gem-key-audit-0001' }, { OPENAI_API_KEY: 'sk-audit-0003' }, { XAI_API_KEY: 'xai-key-audit-0002' }];
+  it('guard off: OpenAI and xAI carry no store field (the base bodies)', async () => {
+    const envs: Record<string, string>[] = [{ OPENAI_API_KEY: 'sk-audit-0003' }, { XAI_API_KEY: 'xai-key-audit-0002' }];
     for (const env of envs) {
       for (const s of await oneReply(env)) expect('store' in s.body).toBe(false);
     }
+  });
+
+  // Gemini move (19 Nov 2026): personal money data and receipt photos, so every Gemini request opts out of request logging, guard or not.
+  it('guard off: Gemini still sends store false on every request', async () => {
+    const sent = await oneReply({ GEMINI_API_KEY: 'gem-key-audit-0001' });
+    expect(sent.length).toBe(2);
+    for (const s of sent) expect(s.body.store).toBe(false);
   });
 });
 

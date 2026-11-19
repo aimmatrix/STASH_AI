@@ -59,7 +59,19 @@ function build(p: Provider, env: Env, fetchImpl?: typeof fetch, gate?: ProviderG
   }
   const apiKey = env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;
-  return createGeminiClient({ apiKey, model: env.GEMINI_MODEL?.trim() || DEFAULT_MODEL, ...(providerGuardOn(env) ? { noStore: true } : {}), ...f });
+  // Every Gemini request carries `store: false` (gemini.ts), guard or no guard. GEMINI_REPLY_MODEL / GEMINI_VISION_MODEL (unset: GEMINI_MODEL)
+  // pick the model for reply / vision alone; GEMINI_THINKING overrides the thinking setting chosen by the model id (gemini.ts geminiThinkingFor).
+  const opt = (name: string): string | undefined => env[name]?.trim() || undefined;
+  return createGeminiClient({
+    apiKey,
+    model: opt('GEMINI_MODEL') ?? DEFAULT_MODEL,
+    ...(opt('GEMINI_REPLY_MODEL') ? { replyModel: opt('GEMINI_REPLY_MODEL') } : {}),
+    ...(opt('GEMINI_VISION_MODEL') ? { visionModel: opt('GEMINI_VISION_MODEL') } : {}),
+    ...(opt('GEMINI_THINKING') ? { thinking: opt('GEMINI_THINKING') } : {}),
+    // The safety net's second request after a 400 passes the gate like a first one: one more from the service's day, none when paused.
+    ...(gate ? { allowRetry: () => gate.allow(p) } : {}),
+    ...f,
+  });
 }
 
 /**
