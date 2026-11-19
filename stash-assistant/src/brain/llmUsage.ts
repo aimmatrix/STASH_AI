@@ -1,12 +1,13 @@
 // Hardening D7 (OPS-9, OPS-13): what the model is asked, counted and logged, so a dead or slow provider shows up in the counters and the
 // logs instead of only as quieter replies. Never the text, the prompt or the answer: the kind of call, how long it took, whether it
 // answered, and (per turn) the masked user id. Gemini move (19 Nov 2026): an adapter that reads token counts (gemini.ts onUsage) tells
-// them to noteUsage, and the per-call line adds them with the model id. Providers that do not report tokens (openai.ts, claude.ts) leave
-// the line as it was; they can report later through the same onUsage seam.
+// them to noteUsage, and the per-call line adds them with the model id. Finish build (19 Nov): openai.ts (OpenAI and Grok) and claude.ts
+// report through the same onUsage seam.
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { countOp } from '../opsCounters';
 import { maskUserId } from '../log';
 import type { LlmCallKind, LlmClient, LlmUsage } from '../types';
+import { MODEL_PRICES } from './modelPrices';
 
 export type { LlmCallKind } from '../types';
 
@@ -18,10 +19,13 @@ export function noteUsage(u: LlmUsage): void {
   try { COLLECTOR.getStore()?.push(u); } catch { /* metering never changes an answer */ }
 }
 
-/** The model id as the operator may see it: a Gemini model name, else a placeholder (a key pasted into GEMINI_MODEL is never logged). */
+/**
+ * The model id as the operator may see it: a Gemini model name or a priced model id (modelPrices.ts MODEL_PRICES: Grok, Claude), else a
+ * placeholder (a key pasted into GEMINI_MODEL, OPENAI_MODEL and the like is never logged).
+ */
 export function modelLabel(model: string): string {
   const m = model.trim().toLowerCase().replace(/^models\//, '');
-  return /^gemini-[a-z0-9.-]{1,60}$/.test(m) ? m : 'unnamed model';
+  return /^(?:gemini|gpt|grok|claude)-[a-z0-9.-]{1,60}$/.test(m) || /^o\d[a-z0-9.-]{0,40}$/.test(m) || Object.prototype.hasOwnProperty.call(MODEL_PRICES, m) ? m : 'unnamed model';
 }
 
 /** ", 1234 in (0 cached), 56 out, 0 thought, gemini-3.1-flash-lite": the tokens of every answer in the call, summed. */

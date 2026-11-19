@@ -19,9 +19,11 @@
 //    counts at the dearest price in the table, never at zero). Checked BEFORE a call (allowed while the spend so far is under the
 //    ceiling), recorded AFTER each answer: a call's cost cannot be known before it is made, so the answer that crosses the ceiling is
 //    still delivered and the next call is not made. The person is the same one the call counts are kept for (asPerson), so a find
-//    that runs on after the turn is charged to whoever asked; calls outside any person count for the service only. Only answers that
-//    report their tokens are charged: today the Gemini adapter (gemini.ts onUsage); Grok, OpenAI and Claude report none, so for them
-//    the request counts are the only limits.
+//    that runs on after the turn is charged to whoever asked; calls outside any person count for the service only. Every provider
+//    is charged (finish build, 19 Nov): Gemini from usageMetadata (gemini.ts), Grok and OpenAI from the `usage` block (openai.ts),
+//    Claude from the Messages API `usage` (claude.ts), each through the same onUsage seam. A model with no price (gpt-4o-mini and
+//    every OpenAI model today) is charged at FALLBACK_PRICE, and an answer with no usage block at all is charged from the
+//    characters sent and the most output the request allowed, at the same rate (modelPrices.ts estimateUsage): none runs free.
 //
 // Over any limit the call answers null without a request: the existing "the model gave nothing" path, where the rules and the
 // templates reply. Nothing here logs a person's words, an id, a key or a response body: names, statuses and counts only.
@@ -390,7 +392,8 @@ export function createModelGuard(o: ModelGuardOptions): ModelGuard {
         const t = now();
         const g = readMeta(t);
         const prev = g.usage?.[u.kind] ?? { calls: 0, input: 0, cached: 0, output: 0, thought: 0, costNanoUsd: 0, unpricedCalls: 0 };
-        const n = { input: tally(u.input), cached: tally(u.cached), output: tally(u.output), thought: tally(u.thought) };
+        const n = { input: tally(u.input), cached: tally(u.cached), output: tally(u.output), thought: tally(u.thought),
+          ...(u.cacheWrite ? { cacheWrite: tally(u.cacheWrite) } : {}), ...(u.estimated ? { estimated: true as const } : {}) };
         const cost = estimateNanoUsd({ model: String(u.model ?? ''), ...n }, g.day);
         const next: ModelUsageDay = {
           calls: prev.calls + 1, input: prev.input + n.input, cached: prev.cached + n.cached, output: prev.output + n.output,

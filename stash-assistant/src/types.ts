@@ -2008,7 +2008,7 @@ export interface ModelMeta {
 export type LlmCallKind = 'classify' | 'reply' | 'categorise' | 'structured' | 'vision';
 
 /**
- * What one provider answer cost in tokens (Gemini usageMetadata), told by an adapter that reads it. `input` is the whole prompt,
+ * What one provider answer cost in tokens (Gemini usageMetadata, the OpenAI-compatible and Anthropic `usage` block), told by an adapter that reads it. `input` is the whole prompt,
  * `cached` the part of it read from the cache (already inside `input`), `thought` the thinking tokens (billed as output). The model id
  * is the configured one; it is shown to the operator only when it reads as a model name (llmUsage.ts modelLabel).
  */
@@ -2019,6 +2019,16 @@ export interface LlmUsage {
   cached: number;
   output: number;
   thought: number;
+  /**
+   * Finish build (19 Nov): input tokens WRITTEN to a prompt cache (Anthropic cache_creation_input_tokens), already inside `input`, billed
+   * above the input price. Absent: none.
+   */
+  cacheWrite?: number;
+  /**
+   * Finish build (19 Nov): the answer carried no usage block, so these counts are worked out from the request (brain/modelPrices.ts
+   * estimateUsage): the spend caps charge them at the fallback rate, and the operator's estimate shows the call as unpriced.
+   */
+  estimated?: true;
 }
 
 /** One kind's running totals for a UTC day. The cost is in billionths of a US dollar, only for calls whose model has a price. */
