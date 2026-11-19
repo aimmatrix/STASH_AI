@@ -78,9 +78,9 @@ Change the key at the provider first, then put the new one in Railway's variable
 | Twilio | `TWILIO_AUTH_TOKEN` | console.twilio.com, Account, API keys and tokens: make a secondary auth token, promote it, then delete the old one. |
 | LoopMessage | `LOOPMESSAGE_API_KEY`, `LOOPMESSAGE_WEBHOOK_SECRET` | the LoopMessage dashboard: new API key and new webhook secret. |
 | Stripe | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | dashboard.stripe.com, Developers, API keys: roll the secret key; Webhooks: roll the signing secret. |
-| xAI | `XAI_API_KEY` | console.x.ai, API keys: make a new key, delete the old one. |
+| Google (Gemini API, the model) | `GEMINI_API_KEY` | aistudio.google.com, API keys (or the Google Cloud console, APIs and services, Credentials): make a new key, delete the old one. |
 | Parallel | `PARALLEL_API_KEY` | the Parallel platform, API keys: make a new key, delete the old one. |
-| Others, if set | `OPENAI_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY` | each provider's API keys page. With `PROVIDER_GUARD=1` an unconfirmed one is never called, but a leaked key is still yours to delete. |
+| Others, if set | `XAI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | each provider's API keys page. With `PROVIDER_GUARD=1` an unconfirmed one is never called, but a leaked key is still yours to delete. |
 
 `[OWNER: check each menu name the first time; these were written from the providers' usual layouts, not checked live.]`
 
@@ -207,7 +207,7 @@ Before `WAITLIST_MODE` is turned off and before `PASSKEY_ENABLED=1` goes on in p
 
 One at a time, in this order, each after a backup and a day of watching the log. Every one is off unless exactly `1`: `true`, `yes` or `1 ` with a space leave it OFF. After setting one, check its start-up log line (for `PROVIDER_GUARD`, the "not confirmed, not used" line names every keyed provider that is skipped).
 
-1. `PROVIDER_GUARD` (with `CONFIRMED_PROVIDERS` set first, for example `xai`)
+1. `PROVIDER_GUARD` (with `CONFIRMED_PROVIDERS` set first, for example `gemini`)
 2. `SECRET_GUARD_ENABLED`
 3. `SECURITY_WATCH_ENABLED`
 4. `PASSKEY_ENABLED` (after section 10)
@@ -235,7 +235,7 @@ answer to "can you move my money" follows it. Owner question 235: should a payme
 2. Paid hosting in a UK or EU region before real people, with the data disk backed up off the server.
 3. Plaid: the licence cover in the signed contract, production access, and the consent screen naming Plaid.
 4. ICO registration for STASH AI LTD (the data protection fee).
-5. Data processing agreements: xAI (signed), Parallel (not signed), Twilio, LoopMessage, Stripe, Plaid.
+5. Data processing agreements: Google for the Gemini API (to confirm: the model provider from 19 Nov 2026), xAI (signed, while its key is set), Parallel (not signed), Twilio, LoopMessage, Stripe, Plaid.
 6. An independent penetration test before launch (it covers the Face ID check, written in this codebase), and Cyber Essentials.
 7. A verified WhatsApp business profile.
 8. Publish the security page (`docs/security-page.md`) and the privacy policy changes (`docs/privacy-additions.md`) once approved,
