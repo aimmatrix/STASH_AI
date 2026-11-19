@@ -271,7 +271,8 @@ describe('personal data in the reply and classify calls', () => {
       expect(reply.system).toContain('£1,250');
       expect(reply.system).toContain('₦150,000');
       expect(reply.system).toContain('4.50 on coffee');
-      expect(reply.user).toBe('is it normal to spend this much on food? ring [phone]');
+      // (Gemini replies, 19 Nov 2026: the Gemini reply call adds Stash's own line of limits after the person's masked text.)
+      expect(reply.user.replace(/\n\n\[Stash: [^\]]*\]$/, '')).toBe('is it normal to spend this much on food? ring [phone]');
     }
   });
 

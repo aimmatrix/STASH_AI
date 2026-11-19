@@ -6,7 +6,7 @@ import type { CategoriseItem, LlmCallKind, LlmClient, LlmUsage, VisionImage } fr
 import { countOp } from '../opsCounters';
 import { STRUCTURED_MAX_TOKENS, VISION_MAX_TOKENS, VISION_TIMEOUT_MS, VISION_USER_TEXT, parseModelJson, sendableImages, toBase64 } from '../media/vision';
 import {
-  CATEGORISE_PROMPT, buildClassifySystemPrompt, buildReplySystemPrompt, parseCategorisation, parseClassification, userTextForModel,
+  CATEGORISE_PROMPT, buildClassifySystemPrompt, buildReplySystemPrompt, parseCategorisation, parseClassification, replyUserText, userTextForModel,
 } from './prompt';
 import { assertModelSafe, type ModelCallKind } from './modelSafe';
 
@@ -215,7 +215,7 @@ export function createGeminiClient(o: {
       return out === null ? null : parseClassification(out);
     },
     async reply(text, ctx) {
-      const out = await call('reply', 'chat', replyModel, buildReplySystemPrompt(ctx), userTextForModel(text, ctx), false);
+      const out = await call('reply', 'chat', replyModel, buildReplySystemPrompt(ctx), replyUserText(text, ctx), false);
       return out === null ? null : out.trim();
     },
     async categorise(items: CategoriseItem[]) {

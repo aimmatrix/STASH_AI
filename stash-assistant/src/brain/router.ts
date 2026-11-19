@@ -37,7 +37,7 @@ import { asOfLine, bankRequiredHelp, samePaymentAsk, samePaymentNearAsk, samePay
 import { trialReply } from './trial';
 import { billingReply } from './billingText';
 import { learnFromUser } from '../engine/categoryLibrary';
-import { hasBankDetails, maskForModel, preCut, userTextForModel } from './prompt';
+import { hasBankDetails, maskForModel, preCut, retryAsk, userTextForModel } from './prompt';
 import { addressName, alwaysStyle, applyStyleChange, changeFromIntent, detailOf, migrateStyle, readStylePref, recapAsked, recapReply, roleplayWish, styleAnswer, styleOf, type MainAnswer, type StyleRead } from './replyStyle';
 import { aboutNotesOrRecap, NOTE_SHOWN_PREFIX } from './threadTalk';
 import * as styleCopy from '../copy/style';
@@ -3623,7 +3623,7 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot, o: { redo?: boole
   // weeks") is said again correctly. A second rejection falls back to the router's own reply.
   let reason: string | null = null;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const ask = reason === null ? text : `${text}\n\n(Your last answer was refused by the checker: ${reason}. Answer again using only moneyFacts figures and days exactly as written.)`;
+    const ask = reason === null ? text : retryAsk(text, reason, ctx.replyDetail);
     const reply = await deps.llm.reply(ask, ctx);
     if (reply === null) return false;
     const verdict = guardReply(reply, ctx);

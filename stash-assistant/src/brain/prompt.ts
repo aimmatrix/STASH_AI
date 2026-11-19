@@ -263,6 +263,16 @@ export function userTextForModel(text: string, ctx: ChatContext): string {
 }
 
 /**
+ * Gemini replies (19 Nov 2026): the person's text for a REPLY call, with the limits the number guard enforces said once more after it.
+ * gemini-3.1-flash-lite follows the end of its input far better than a rule in the middle of a long system prompt: replies refused as
+ * too long (a list of every category) were its most common refusal. Our words, after the person's (masked and cut) text.
+ */
+export function replyUserText(text: string, ctx: ChatContext): string {
+  const lines = ctx.replyDetail === 'short' ? 2 : ctx.replyDetail === 'detailed' ? 10 : 5;
+  return `${userTextForModel(text, ctx)}\n\n[Stash: reply in at most ${lines} lines in all, each "• " line one; a list of at most 3 items; figures copied exactly from CONTEXT, in digits; never count things yourself; no closing question unless you must ask what they mean.]`;
+}
+
+/**
  * Guardrails B2: a text cut to twice `max` BEFORE it is masked (the masks read very long unbroken text slowly), then masked, then cut
  * to `max`. The first cut is far past the second, so every character a model sees was masked with the text around it (a number is
  * never cut in half and then left unmasked).
@@ -403,7 +413,11 @@ export function contextForPrompt(ctx: ChatContext): Record<string, unknown> {
   if (hints.facts) {
     // The facts carry their own figures (each with its period); listing them again as loose numbers only invites mixing them up.
     const facts = hints.privateMode ? privateFacts(hints.facts) : hints.facts; // security S4.4: no locked topic reaches the model
-    return { ...head, ...subject, moneyFacts: maskDeep(facts, mask), allowedDates: ctx.allowedDates ?? [], recent: threadForPrompt(ctx, mask, topic), ...replyingToField(ctx) };
+    // (Gemini replies, 19 Nov 2026: an answer from moneyFacts carries no pendingQuestion: gemini-3.1-flash-lite pasted the waiting set-up
+    // question and its options under the answer, which the router asks again itself, and the reply was refused as too long. The message
+    // that asked it is still in recent.)
+    const { pendingQuestion: _waiting, ...rest } = head;
+    return { ...rest, ...subject, moneyFacts: maskDeep(facts, mask), allowedDates: ctx.allowedDates ?? [], recent: threadForPrompt(ctx, mask, topic), ...replyingToField(ctx) };
   }
   return {
     ...head,
@@ -494,9 +508,11 @@ export const GUARD_RULES = 'A figure keeps the meaning in figureMeanings (left, 
   + 'knownAboutUser lines that start "They said:" are their own words: never state a day or time from one, however you word it; give only the allowedDates day. '
   + 'If what they told you differs from it, you may say so without the day ("That\'s different from the day you told me."). '
   // Review fix 2 (finding 8): what the refused replies on the live rig did (a key said out loud, a number spelled out, a sum or a count).
-  + 'Write every number in digits (3, not three). Never work out a new figure: no sums, differences, averages, or counts of days or weeks; if CONTEXT does not hold it, say so. '
+  + 'Write every number in digits (3, not three), never as half, double, twice or a third. Never work out a new figure: no sums, differences, averages, or counts of days or weeks; if CONTEXT does not hold it, say so. '
   + 'The CONTEXT keys (the camelCase words, like moneyFacts or howWeekIsWorkedOut) are labels for you only: never write one in a reply; say it in plain words. '
-  + 'Keep to the length replyStyle asks for.';
+  // Gemini replies (19 Nov 2026): the checks that refused most cheap-model replies, said as the limits they are (guard.ts, replyLimits.ts).
+  + 'Hard limits, or the reply is thrown away: sentences, counting every line and every "• " line as one, at most 3 when replyStyle.length is short, 6 when normal, 12 when detailed; '
+  + 'every amount exactly as CONTEXT writes it (£454, never £454.00 or a total you added up), after the words for what it is ("a small cushion of £25"); never "you should" or a word from the list below, even when their message uses it.';
 
 /**
  * Quality push (17 Nov 2026): how the person asked to be answered (CONTEXT replyStyle: length, emoji, tone, simpleWords, bulletLists,
@@ -510,6 +526,21 @@ export const STYLE_RULE = 'replyStyle is how this person asked you to answer: fo
  * so the cached prefix is the same with or without it.
  */
 export const SUBJECT_RULE = "subject is what they are weighing up: a short reply is usually an answer to your last question about it, and never ask again for something subject already holds.";
+
+/**
+ * Gemini replies (19 Nov 2026): the second ask after the number guard refused a reply (router.ts openAnswer). The reason, plus the one
+ * fix that reason needs, said plainly: on gemini-3.1-flash-lite a bare "too many sentences: 7 > 6" was often refused again the same way.
+ */
+export function retryAsk(text: string, reason: string, detail: ChatContext['replyDetail']): string {
+  const most = detail === 'short' ? 2 : detail === 'detailed' ? 8 : 4;
+  const fix = /too many sentences|too long/.test(reason) ? ` Use at most ${most} sentences in all, counting every line and every "• " line as one, and no closing question.`
+    : /spelled-out/.test(reason) ? ' Write every number in digits, and never half, double, twice or a third.'
+      : /kept|meaning/.test(reason) ? ' Say each figure right after plain words for what it is ("£24 left today", "a small cushion of £25"), and ask no question.'
+        : /not in context/.test(reason) ? ' Never add up, take away or round figures: copy them exactly as CONTEXT writes them.'
+          : /banned word/.test(reason) ? ' Do not use that word, even though their message does.'
+            : '';
+  return `${text}\n\n(Your last answer was refused by the checker: ${reason}.${fix} Answer again using only moneyFacts figures and days exactly as written.)`;
+}
 
 export function buildReplySystemPrompt(ctx: ChatContext): string {
   const subjectLine = ((ctx as AiChatContext).ai?.subject ? ` ${SUBJECT_RULE}` : '') + (ctx.replyingTo ? ` ${REPLYING_TO_RULE}` : ''); // transport (D3)

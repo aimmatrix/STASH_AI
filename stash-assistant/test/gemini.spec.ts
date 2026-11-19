@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { SYSTEM_PROMPT, createGeminiClient, parseClassification } from '../src/brain/gemini';
 import { FakeLlm, createLlm } from '../src/brain/llm';
 import { parseIntent } from '../src/brain/intents';
+import { replyUserText } from '../src/brain/prompt';
 import type { ChatContext } from '../src/types';
 
 const ctx: ChatContext = {
@@ -61,7 +62,9 @@ describe('gemini client: request shape', () => {
     expect(headers['x-goog-api-key']).toBe(KEY);
     expect(headers['content-type']).toBe('application/json');
 
-    expect(body.contents).toEqual([{ role: 'user', parts: [{ text: 'how much have I got?' }] }]);
+    // (Gemini replies, 19 Nov 2026: a reply's user turn is the text, then Stash's line of the guard's limits: prompt.ts replyUserText.)
+    expect(body.contents).toEqual([{ role: 'user', parts: [{ text: replyUserText('how much have I got?', ctx) }] }]);
+    expect(replyUserText('how much have I got?', ctx)).toMatch(/^how much have I got\?\n\n\[Stash: reply in at most 5 lines/);
     expect(body.generationConfig.temperature).toBe(0.3);
     expect(body.generationConfig.maxOutputTokens).toBe(300);
     expect(body.generationConfig.responseMimeType).toBeUndefined();
