@@ -17,6 +17,8 @@ export const paySomeone = (amount?: string): string => `To pay someone, say "sen
 
 /** Send money off: nothing can be paid from the chat. */
 export const CANT_PAY = "I can't send money for you. Your bank's app can do it in a minute.";
+/** "move 20 from chase to plaid": money between their own accounts (Gemini replies, 19 Nov 2026). */
+export const CANT_MOVE_OWN = "I can't move money between your accounts. Your bank's app can do it in a minute.";
 
 /** "connect my other bank account for me" with multi-bank on, when the bank step did not read it. */
 export const ADD_BANK = 'To add another bank, say "add a bank".';

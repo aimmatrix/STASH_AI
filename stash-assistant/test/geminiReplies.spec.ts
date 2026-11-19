@@ -5,7 +5,9 @@ import { chat, DEMO_SWITCHES } from './support/chat';
 import { FakeLlm } from '../src/brain/llm';
 import { seedTwoBanksAndGoals } from '../src/fixtures/twoBanks';
 import { refresh } from '../src/brain/context';
+import { ownAccountsMove } from '../src/brain/deflect';
 import { splitNamesOnly } from '../src/brain/router';
+import { CANT_MOVE_OWN } from '../src/copy/openChat';
 import type { SplitDraft } from '../src/types';
 
 async function person(llm: FakeLlm | null = null) {
@@ -51,5 +53,30 @@ describe('a split read-back answered with only the name it already holds', () =>
     expect(out).toMatch(/split/i);
     expect(w.s().flow).toBeUndefined();
     expect(w.s().txns.length).toBe(txns);
+  });
+});
+
+describe('moving money between their own accounts', () => {
+  const accounts = ['Chase', 'Current account', 'Saver', 'Royal Bank of Plaid', 'Plaid Checking', 'Plaid Credit Card'];
+  const goals = ['Italy holiday', 'Holiday'];
+
+  it('both sides their own banks or accounts: the fixed line; a goal, a person or a question: not this', () => {
+    for (const t of ['move 20 from chase to plaid', 'transfer £50 from my current account to savings', 'can you move money from chase to my saver', 'move £100 from plaid checking to chase please']) {
+      expect(ownAccountsMove(t, accounts, goals), t).toBe(CANT_MOVE_OWN);
+    }
+    for (const t of ['move 20 to holiday', 'put £20 into holiday', 'send 20 from chase to sam', 'how do i move money from chase to plaid', 'move 20 from chase to holiday']) {
+      expect(ownAccountsMove(t, accounts, goals), t).toBeNull();
+    }
+    expect(ownAccountsMove('move 20 from chase to savings', accounts, ['Savings'])).toBeNull();
+  });
+
+  it('is answered with no model call and nothing changed', async () => {
+    const llm = new FakeLlm({ classify: null, reply: 'I only help with money.' });
+    const w = await person(llm);
+    const goals = JSON.stringify(w.s().goals);
+    expect(await w.ask('move 20 from chase to plaid')).toBe(CANT_MOVE_OWN);
+    expect(llm.classifyCalls.length + llm.replyCalls.length).toBe(0);
+    expect(JSON.stringify(w.s().goals)).toBe(goals);
+    expect(CANT_MOVE_OWN).not.toMatch(/—/);
   });
 });

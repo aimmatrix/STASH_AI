@@ -123,7 +123,7 @@ import { budgetRemoveReply, planAutoTurn, planFlowTurn, planOfferDue, planOfferF
 import * as planCopy from '../copy/plan';
 import * as modelRead from '../copy/modelRead';
 import { adviceReason, guardReply, unsafeReason } from './guard';
-import { deflection, gibberish, offMoney } from './deflect';
+import { deflection, gibberish, offMoney, ownAccountsMove } from './deflect';
 import { MONEY_ONLY } from '../copy/openChat';
 import { moneyish } from './deflect';
 import { errorName, maskUserId } from '../log';
@@ -2020,6 +2020,8 @@ async function route(c: Ctx, raw: string): Promise<void> {
   //     After every step that changes something or answers an open question, before the fixed replies that read by keyword.
   //     A plain question a code answer reads in full (askRead.ts plainForCode: one period, nothing compared or judged, no follow-up) is
   //     the rules' own: answered by code with no model call. A follow-up, a correction or anything looser is read by the model first.
+  // (Gemini replies, 19 Nov 2026: "move 20 from chase to plaid", between their own accounts, is one fixed line, never a model's.)
+  { const own = ownAccountsMove(raw, accountNamesOf(state), state.goals.map((g) => g.name)); if (own) { c.readOnly = true; return say(c, 'reply', own); } }
   if ((followUpShape(raw) && normaliseText(raw).split(' ').length >= 2) || correctionShape(raw)) c.noRepeat = true;
   const plainAsk = !c.images && plainForCode(raw);
   if (plainAsk && (await askedAnswerTurn(c, raw, rr, snap, { waiting: !!waiting || !!open }))) return;
