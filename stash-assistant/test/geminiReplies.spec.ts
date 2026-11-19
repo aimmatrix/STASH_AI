@@ -159,3 +159,14 @@ describe('"the biggest thing that wasn\'t a bill"', () => {
     expect(out).not.toMatch(/Coming out/);
   });
 });
+
+describe('a plain question whose model answer the guard refused twice', () => {
+  it('"when do I get paid?" gets the pay day by code, never another fixed reply', async () => {
+    const llm = new FakeLlm({ classify: { intent: { type: 'unknown' }, confidence: 0.9, source: 'llm', facts: true }, reply: 'You have 2 regular payments coming in.' });
+    const w = await person(llm);
+    const out = await w.ask('when do I get paid?');
+    expect(llm.replyCalls.length).toBe(2);
+    expect(out).toMatch(/Your next pay is due Mon 30 Nov/);
+    expect(out).not.toMatch(/Here's how I got/);
+  });
+});

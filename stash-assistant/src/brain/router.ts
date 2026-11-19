@@ -2059,7 +2059,11 @@ async function route(c: Ctx, raw: string): Promise<void> {
   if (!c.images && (await questionTurn(c, raw, rr, snap, !!waiting || !!open))) return;
   // (After the model: whatever it gave was not usable, so the code's own judgement of "is that bad?" may answer too.)
   // (Review fix 1, self-attack: the model was asked when questionTurn stored its read, even an empty one, c.classified null.)
-  if (!c.images && !plainAsk && (await askedAnswerTurn(c, raw, rr, snap, { modelTried: c.classified !== undefined || c.openTried === raw, waiting: !!waiting || !!open }))) return;
+  // (Gemini replies, 19 Nov 2026: a plain ask the model was asked about too, and whose answer the guard refused twice, gets the code
+  // answers that wait for the model ("when do I get paid?" got "Here's how I got £230 for your week" on gemini-3.1-flash-lite.)
+  // (Only when the open answer itself was tried: a question read that failed leaves the plain ask to the rules and the open answer, as before.)
+  const modelTried = c.classified !== undefined || c.openTried === raw;
+  if (!c.images && (!plainAsk || c.openTried === raw) && (await askedAnswerTurn(c, raw, rr, snap, { modelTried, waiting: !!waiting || !!open }))) return;
 
   // 4-balance. BALANCE_ENABLED=1 only: "what's my balance", "how much is in my account", a bare "balance" get each linked account's
   //     balance as the bank last gave it (bank/balances.ts), from stored figures, no model. A sentence with a figure ("my balance is
