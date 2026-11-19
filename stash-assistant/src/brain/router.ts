@@ -113,7 +113,7 @@ import { runwayOn, runwayTurn } from './runwayTurn';
 import { accountsAsk, accountsReply } from './balanceTurn';
 import { AMOUNT_CHANGE, CLEAR_CANCEL, CORRECTION_ANY, HARMLESS, pastYesFillers, plainNo, plainYes, readReply, strictYesRaw, type RestRead, doubtMarks } from './replyRead';
 import { correctionShape, correctsLast, followUpShape, goalsNamedIn, kindsOf, plainForCode, questionShape, rulesOwnQuestion } from './askRead';
-import { accountCompareReply, asksSomething as asksQuestion, cantLine, codeAnswer, gotLead, namesOther, namesShop, payDayReply, type CodeReply } from './askAnswers';
+import { accountCompareReply, asksSomething as asksQuestion, cantLine, codeAnswer, gotLead, namesOther, namesShop, payDayReply, shortMonthReply, type CodeReply } from './askAnswers';
 import * as askCopy from '../copy/ask';
 import { sandboxTransfersTurn } from './sandboxTransfers';
 import { describeOwe, oweTurn, readNeed, undoOwe } from './oweTurn';
@@ -2127,6 +2127,12 @@ async function route(c: Ctx, raw: string): Promise<void> {
   }
   const plainAsk = !c.images && plainForCode(raw);
   if (plainAsk && (await askedAnswerTurn(c, raw, rr, snap, { waiting: !!waiting || !!open }))) return;
+  // (Rehearsal fix 5, 19 Nov live run: "why am i always skint by the end of the month" is the code's own, model or not: the last full
+  // month, never "this month so far" (askAnswers.ts shortMonthReply). Read the same way as the pay day above.)
+  if (!c.images && !waiting && !open && shortMonthReply(raw, state, snap)) {
+    const sm = shortMonthReply(raw, state, await currentSnapshot(c, snap));
+    if (sm) { if (c.asOf) c.figures = true; c.readOnly = true; await sayCode(c, sm); return; }
+  }
   if (!c.images && (await questionTurn(c, raw, rr, snap, !!waiting || !!open))) return;
   // (After the model: whatever it gave was not usable, so the code's own judgement of "is that bad?" may answer too.)
   // (Review fix 1, self-attack: the model was asked when questionTurn stored its read, even an empty one, c.classified null.)

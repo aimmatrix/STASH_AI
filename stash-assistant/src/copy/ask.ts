@@ -183,6 +183,20 @@ export function outOnly(rows: string[], billsThisMonth: string | null): string {
     [billsThisMonth ? `${billsThisMonth} of this month's spending is bills and rent.` : null, "I can't see money coming in without a bank linked, so I can't set it beside this."].filter(Boolean).join(' '));
 }
 
+/**
+ * Rehearsal fix 5 (19 Nov live run): "why am i always skint by the end of the month" is about a pattern, so it is answered from the last
+ * FULL month (this month so far always looks like more out than in before pay day). Four short lines at most, ending with the one
+ * biggest kind of everyday spending. Every figure is the engine's own; money they said is not income is not in "came in".
+ */
+export const SHORT_MONTH_LEAD = /^In [A-Z][a-z]+, your last full month, /;
+export function shortMonth(i: { month: string; moneyIn: string; bills: string | null; everyday: string; left: string | null; over: string | null; top: { name: string; amount: string } | null }): string {
+  const lines = [`In ${i.month}, your last full month, ${i.moneyIn} came in.`];
+  lines.push(i.bills ? `Bills and rent took ${i.bills} and everyday spending ${i.everyday}.` : `Everyday spending took ${i.everyday}.`);
+  lines.push(i.over ? `That's ${i.over} more than came in.` : i.left ? `That left ${i.left}.` : 'That left nothing over.');
+  if (i.top) lines.push(`${i.top.name} was your biggest everyday spend (${i.top.amount}).`);
+  return lines.join('\n');
+}
+
 export function inVsOut(rows: string[], payDay: string | null, billsThisMonth: string | null): string {
   return paragraphs('Money in and spending, month by month:', bulletLines(rows),
     [billsThisMonth ? `${billsThisMonth} of this month's spending is bills and rent, most of it early in the month.` : null, payDay ? `Your next pay lands ${payDay}.` : null].filter(Boolean).join(' '));
