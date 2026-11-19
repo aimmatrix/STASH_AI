@@ -106,7 +106,7 @@ import { noteScamLine, scamLineFor } from './scamGuard';
 import { privateModeOn, revealLine, type ReplyLock } from '../lock/privateMode';
 import { helpWithNotMe } from '../lock/notMe';
 import { privateForgetAsk, privateQuestion } from '../copy/security';
-import { asParagraphs, billsMonthReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence } from './openChat';
+import { asParagraphs, billsMonthReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence, worthShopRead } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { accountsAsk, accountsReply } from './balanceTurn';
 import { AMOUNT_CHANGE, CLEAR_CANCEL, CORRECTION_ANY, HARMLESS, pastYesFillers, plainNo, plainYes, readReply, strictYesRaw, type RestRead, doubtMarks } from './replyRead';
@@ -3453,7 +3453,8 @@ function sayCode(c: Ctx, code: CodeReply): Promise<void> {
 /** OPEN_CHAT_ENABLED with a model: a shopping request in any wording goes to the ordinary find; anything else gets a guarded answer. */
 async function openTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
   if (!openChatOn() || !c.deps.llm || hasBankDetails(raw) || isSplitTalk(raw)) return false;
-  if (mayBeShopping(raw) && await shopTurn(c, raw, snap)) return true;
+  // (A text plainly about their own money is not sent for a shop reading: the answer was always "not a search", openChat.ts worthShopRead.)
+  if (worthShopRead(raw) && await shopTurn(c, raw, snap)) return true;
   return openAnswer(c, raw, snap);
 }
 

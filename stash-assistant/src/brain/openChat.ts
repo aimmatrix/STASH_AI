@@ -96,6 +96,38 @@ export function mayBeShopping(raw: string): boolean {
   return SHOP_HINT.test(raw);
 }
 
+/**
+ * A text plainly about the person's OWN money: their spending, bills, budget, pay, balance, goals or accounts. SHOP_HINT matches these
+ * too ("SHOW me what I spent on coffee", "why is my BUDGET so low", "where do I GET paid next"), and each one cost a SHOP_PROMPT call
+ * whose answer was always "not a search" (the prompt itself says so) and was thrown away.
+ */
+const OWN_MONEY = new RegExp([
+  String.raw`\bmy\s+(?:[a-z]+\s+)?(?:spending|spend|spends|budgets?|bills?|pay|payday|pay day|paycheque|paycheck|payslip|salary|wages?|income|balance|accounts?|bank|savings?|goals?|pots?|money|cash|transactions?|payments?|purchases|rent|mortgage|subscriptions?|direct debits?|standing orders?|overdraft|card|statement|allowance|limit|debts?|loans?|week|month|summary|report|recap|outgoings|incomings|finances?|funds)\b`,
+  String.raw`\b(?:i|we|im|ive)(?:'ve|'m| am| have| had| was| were| been)?\s+(?:spent|spend|spending|paid|pay|owe|owed|earned|earn|earning|saved|save|saving|got paid|get paid|charged|overspent|overspending)\b`,
+  String.raw`\b(?:did|have|had|am|do|can|could|will)\s+(?:i|we)\s+(?:spend|spent|pay|paid|afford|save|saved|earn|earned|owe|get paid|been)\b`,
+  String.raw`\bhow much (?:money )?(?:(?:did|have|do|can|will|should|am) (?:i|we)\b|is left\b|left\b)`,
+  String.raw`\b(?:spent|spending|spend|paid)\s+(?:on|at|in|for|with|this|last|so far|today|yesterday)\b`,
+  String.raw`\b(?:pay ?day|salary|wages|payslip|bank balance|direct debits?|standing orders?|transactions|outgoings|safe to spend|left to spend|left this week|left this month|left for the week|left today)\b`,
+  String.raw`\b(?:next|last|this)\s+(?:pay|payday|pay day|paycheck|paycheque)\b`,
+  String.raw`\b(?:bills|(?:need|have|got) to pay\b(?! for\b))`,
+].join('|'), 'i');
+
+/**
+ * A plain buying ask, which wins over OWN_MONEY ("best laptop for my budget", "I need headphones, my budget is £50", "a gift for my mum
+ * that I can pay for monthly"): when in doubt the text is read, as before.
+ */
+const SHOP_STRONG = /\b(?:buy|buying|purchase|gifts?|presents?|deals?|for sale|in stock|recommend\w*|suggest\w*|find me|looking for|shop(?:ping)? for|where (?:can|do|should) (?:i|we) (?:get|find|buy)\b(?! paid)|(?:for|within) (?:my|a|a tight) budget|budget (?:is|of|around|about|up to|max)|(?:under|below|between|around|about) [£₦$]\s?\d)/i;
+
+/**
+ * Worth a SHOP_PROMPT call: a buying or browsing word (mayBeShopping), and not a text plainly about the person's own money unless it
+ * also asks plainly to buy. Only the shop reading's call is skipped: the open answer for that text runs exactly as before.
+ */
+export function worthShopRead(raw: string): boolean {
+  const t = String(raw ?? '').replace(/[‘’]/g, "'");
+  if (!SHOP_HINT.test(t)) return false;
+  return SHOP_STRONG.test(t) || !OWN_MONEY.test(t);
+}
+
 // ---------------------------------------------------------------------------
 // 2. The engine's facts for an open question
 // ---------------------------------------------------------------------------
