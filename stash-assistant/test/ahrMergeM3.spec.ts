@@ -290,7 +290,8 @@ describe('MR1b F6, F7: spends said while something is open', () => {
       const added = w.s().txns.filter((t) => t.type === 'cash_manual').slice(before).map((t) => `${t.description} ${t.amount}`);
       expect(added).toEqual(['LUNCH -1200', 'BUS -300']);
       expect(out[0]).toMatch(/^Logged £12 lunch and £3 bus\./);
-      expect(out.at(-1)).toMatch(again);
+      // (Open items, 19 Nov, MR2b N14 b: with a second £12 lunch now logged, the undo question names its own by the time it was logged.)
+      expect(out.at(-1)).toMatch(new RegExp(again.source.replace('Undo the £12 on lunch\\?', 'Undo the £12 on lunch(?: you logged at \\d\\d:\\d\\d)?\\?')));
       expect(w.s().goals.some((g) => g.name === 'Bike')).toBe(false);
       expect((w.s().splits ?? []).length).toBe(0);
     });

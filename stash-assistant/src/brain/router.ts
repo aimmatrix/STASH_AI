@@ -22,7 +22,7 @@ import { activateGoal, addToGoal, proposeGoal } from '../engine/goals';
 import { YES_NO_KINDS, applyAnswer, genericYesNo, skipQuestion } from '../engine/answers';
 import { bankName, nextQuestion } from '../engine/questions';
 import { currentCurrency, floorToPound, foreignMoney, formatExact, formatMoney, moneyMentions, parseMoney, threshold, withCurrency } from '../money';
-import { addDays, formatDayMonth, toLocalIsoDay } from '../clock';
+import { addDays, formatDayMonth, localMinutes, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { recordInbound } from '../transport/outbox';
 import { track } from '../analytics';
@@ -126,7 +126,7 @@ import { deflection, gibberish, offMoney } from './deflect';
 import { MONEY_ONLY } from '../copy/openChat';
 import { moneyish } from './deflect';
 import { errorName, maskUserId } from '../log';
-import { AMOUNT_NOT_CHANGED, AMOUNT_SEND_AGAIN, MODEL_CAP, TURN_FAILED } from '../copy/turn';
+import { AMOUNT_NOT_CHANGED, AMOUNT_SEND_AGAIN, MODEL_CAP, SEPARATE_SPEND, TURN_FAILED } from '../copy/turn';
 import { MODEL_MESSAGE_MAX_CHARS, SPLIT_TURNS, SPLIT_WINDOW_MS, capInboundText, cleanModelText, looksLikePromptAttack, looksLikeSplitAttack, noteScreenedText } from './promptGuard';
 import { asPerson, modelCapReached } from './modelQuota';
 import { pickReaction } from './reaction';
@@ -882,6 +882,14 @@ async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOption
   // (Review fix 1, finding 11: the "nothing more to add" rule is for a MODEL's answer only, openAnswer. A fixed or code answer always goes,
   // however alike: "what can I spend today" asked twice gets its figure twice.)
   // Merge M4 (MR2b N7, principle 5): an item let go this turn says its one line BEFORE a newer question, never after it.
+  // (Open items, 19 Nov, MR2b F1 a: a new split asked over a split read-back that was open ("split £30 taxi with sam" over the £48 dinner):
+  // the old one is let go in its one line, before the new question. A changed amount or person of the same split is no new split.)
+  { const was = c.flowAtStart; const now = c.state.flow;
+    if ((kind === 'question' || asksSomething(text)) && !c.parked && !c.images && !c.splitLetGo && was?.type === 'split' && now?.type === 'split' && now !== was
+      && (was.draft.label ?? '') !== (now.draft.label ?? '') && was.draft.totalMinor !== now.draft.totalMinor) {
+      c.splitLetGo = was; c.splitLetGoSaid = true;
+      c.sent.push(await c.deps.send(c.userId, 'reply', splitCopy.splitReplaced({ amount: was.draft.totalMinor, label: was.draft.label, currency: was.draft.currency })));
+    } }
   if (kind === 'question' || asksSomething(text)) await letGoLinesFirst(c);
   if (c.letGo && !c.letGo.said && c.state.flow && c.state.flow !== c.letGo.held && c.state.flow.type !== 'goal' && asksSomething(text)) {
     c.letGo.said = true;
@@ -1386,7 +1394,11 @@ async function askAgainNotClear(c: Ctx, q: Question | undefined, raw: string): P
       return;
     }
   }
-  if (!flow && !forgetWaiting && q && q.status === 'asked' && setupIsLast(c, q, raw)) {
+  // (Open items, 19 Nov, MR8a B2: also with a read-back open under it: the newer set-up question is the last thing asked, so it is the one
+  // asked again, and a following "1" answers it.)
+  if (!forgetWaiting && q && q.status === 'asked' && setupIsLast(c, q, raw)) {
+    // (The read-back under it is let go now, in its own line said before the question.)
+    if (flow && yesNoOpen(flow)) { state.flow = undefined; if (!c.splitLetGo) c.splitLetGo = flow; }
     q.askedAt = nowIso(c);
     await sayLocked(c, 'question', 'question', `${askCopy.TAKEN_BACK_QUESTION}\n\n${copy.question(q, 0, 0)}`);
     return;
@@ -1477,8 +1489,21 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // (Review MR5a A6: an option number with a doubt mark, "1 🤔", "1?", "1..", "1 👎", is no clear pick: nothing is chosen, and what is open
   // stays open for the number alone.)
   if (!c.parked && !c.images && raw && numberWithDoubt(raw) && (state.flow || open || waiting || state.goalAsk || state.splitAsk || state.wishAsk)) {
+    // (Open items, 19 Nov, MR7a B3: asked again once; a second unclear pick in a row lets the item go in its own line, as a second unclear
+    // yes does. Never a third time.)
+    if (await letGoOnSecond(c, waiting ?? open)) return;
     await askAgainNotClear(c, waiting ?? open, raw);
     return;
+  }
+  // (Open items, 19 Nov, MR7a: "one", "first", "the first one" at a yes / no read-back that shows no numbered options, "Shall I save it?":
+  // no pick and no yes. Nothing saved; asked again once, then let go.)
+  if (!c.parked && !c.images && raw && state.flow && yesNoOpen(state.flow) && PICK_WORD_ONLY.test(normaliseText(raw).replace(/[.!]+$/, '').trim())) {
+    const ask = lastAskOf(state, state.flow);
+    if (!ask || !/(?:^|\n)1 \S/.test(ask)) {
+      if (await letGoOnSecond(c, undefined)) return;
+      await askAgainNotClear(c, undefined, raw);
+      return;
+    }
   }
   const justAsked = !c.parked && !waiting && !state.flow && askedJustNow(state, c.now);
   const rr = parseRules(raw, { pendingQuestion: waiting, flow: state.flow, today: snap.today, justAsked });
@@ -1493,6 +1518,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
     // (Merge M6, MR3a finding 9: a yes / no read-back or offer that ran out of time under a message that asked nothing, "yes" then: one line
     // says it timed out and nothing was saved, never the plain "Okay." as if nothing had been asked.)
     if (bare && yesNoOpen(state.flow) && !recent(state.flow.at ?? lastSent(state)?.at, c.now)) c.flowTimedOut = true;
+    // (Open items, 19 Nov, MR8a B2: a read-back let go because a newer set-up question was asked over it, and this text answers that
+    // question: the read-back's one let-go line follows, never dropped silently.)
+    else if (yesNoOpen(state.flow) && !c.splitLetGo && recent(state.flow.at ?? lastSent(state)?.at, c.now)) c.splitLetGo = state.flow;
     state.flow = undefined;
   }
 
@@ -1798,6 +1826,24 @@ async function route(c: Ctx, raw: string): Promise<void> {
   const correction = topicOwns || yesBack ? null : (parseCorrection(raw, snap.today) ?? splitUndoRef(raw)); // (task 11.1: "undo the dinner split", SPLIT_ENABLED=1 only)
   if (state.flow?.type === 'redo' && (await redoFlow(c, raw, correction, rr, snap))) return;
   if (correction && (await correct(c, correction, snap))) return;
+  // (Open items, 19 Nov, MR2b N11: "actually lunch was £15, and £3 bus": a correction of a spend and a sure new spend in one text. The
+  // correction is read as it would be on its own (changed, or its yes / no ask), then the spend is logged as its own message. Never a
+  // menu of summed amounts. Only with nothing open, and only when both halves read surely.)
+  // (Only when the turn STARTED with no flow: at the correction ask itself, "lunch was £15 and £3 bus" is that ask's business, never a
+  // second lunch.)
+  if (!correction && !c.images && !state.flow && !c.flowAtStart && !c.parked && !open) {
+    const pair = correctionThenSpend(raw, snap.today);
+    // (No such spend to correct, or "lunch was £15 and £3 bus" with nothing logged: when the whole text is no sure spend, each half that is
+    // one is logged as its own message, never the summed-amount menu.)
+    const both = pair && !!rr.alternatives?.length && /^(?:(?:actually|no|oh)\s+)?(?:the\s+|my\s+)?[a-z][a-z' ]{1,30}?\s+(?:was|is|cost|came to)\s+[£$€₦]?\d/i.test(pair.first)
+      && sureSpendText(pair.first.replace(/^(?:actually|no|oh)\s+/i, ''), snap.today);
+    if (pair && ((pair.cor && (await correct(c, pair.cor, snap))) || (both && (await answerRest(c, pair.first, snap), true)))) {
+      const was = c.holdNextQuestion;
+      c.holdNextQuestion = true;
+      try { await answerRest(c, pair.spend, refresh(state, c.now)); } finally { c.holdNextQuestion = was; }
+      return;
+    }
+  }
   // 1a-pair. Merge M4 (MR2b N12): "the £12 was £15", "lunch was £15 not £12", "change the lunch to £15", "the coffee was £6" are about a
   //     spend already logged: never a summed spend and never a second one. One spend that fits: changed (or the yes / no ask when it is not
   //     the last thing); several: which one; none: one line, nothing logged.
@@ -1832,7 +1878,8 @@ async function route(c: Ctx, raw: string): Promise<void> {
   //     "he paid me back" answers yes. Anything else returns null and is routed as usual. Unset, none waits, so nothing changes.
   // (Review MR8a A3: never under the forget-everything ask: "1", "one", "£5" sent to that ask mark nothing paid.)
   if (waiting?.kind === 'split_paid' && (!state.flow || state.flow.type === 'free_text_answer') && !c.forgetWasAsked) {
-    const howMuchAsked = state.flow?.type === 'free_text_answer' && state.flow.questionId === waiting.id && state.flow.attempts >= 1;
+    // (Open items, 19 Nov: only after "How much did Jay pay?". After the simpler second try of the question itself a "yes" is its yes.)
+    const howMuchAsked = state.flow?.type === 'free_text_answer' && state.flow.questionId === waiting.id && state.flow.attempts >= 1 && state.flow.howMuch === true;
     const read = readSplitPaidReply(state, waiting, raw, { howMuchAsked });
     if (read) return splitPaidReplyTurn(c, waiting, read);
     // Merge M6 (MR3a finding 10): a yes or no that is no clear reply ("yes 👎", "yes?", "yes can you wait") never answers "Has Jay paid?":
@@ -2748,6 +2795,24 @@ function yesNoOpen(flow: FlowState | undefined): boolean {
  */
 const YES_HEAD = /^(?:yes|yeah|yea|yep|yup|ya|yes please|sure|ok|okay|go on|go ahead)\b[\s-]*/;
 /** Without the router's context: (c) only for a joined sure spend the rules read alone (never a reply or a correction). */
+/** "actually lunch was £15, and £3 bus": the correction half and the spend half, each sure on its own; else null. */
+function correctionThenSpend(raw: string, today: IsoDay): { cor: Correction | null; first: string; spend: string } | null {
+  const m = /^(.+?)(?:\s*,\s*|\s+)(?:and|also|plus|&|\+)\s+(.+)$/i.exec(String(raw ?? '').trim());
+  if (!m || /\?/.test(raw)) return null;
+  const first = m[1].replace(/[,.]+$/, '').trim();
+  if (figures(first) !== 1) return null;
+  const c0 = parseCorrection(first, today);
+  const cor = c0 && c0.type === 'amount' && (c0.explicit || c0.label) ? c0 : null;
+  const spend = m[2].replace(/^(?:also|i\s+)\s*/i, '').trim();
+  if (correctionShape(spend) || parseCorrection(spend, today) || !sureSpendText(spend, today)) return null;
+  return cor || sureSpendText(first.replace(/^(?:actually|no|oh)\s+/i, ''), today) ? { cor, first, spend } : null;
+}
+/** One sure spend of today, by the rules alone. */
+function sureSpendText(text: string, today: IsoDay): boolean {
+  if (figures(text) !== 1) return false;
+  const p = parseRules(text, { today });
+  return p.intent.type === 'log_spend' && p.confidence >= RULES_SURE && !p.alternatives?.length && !p.notSpend && !p.unsure && (p.intent.day === undefined || p.intent.day === today);
+}
 function spendByRules(r: RestRead, today: IsoDay): boolean {
   if (!r.joined || figures(r.rest) !== 1 || /\?/.test(r.rest) || correctionShape(r.rest) || parseCorrection(r.rest, today)) return false;
   const p = parseRules(r.rest, { today });
@@ -2872,11 +2937,13 @@ const GENERAL_THING = new Set(['meal', 'meals', 'food', 'bill', 'bills', 'total'
 export function plainYesWithFiller(raw: string): boolean {
   return plainYes(raw);
 }
-export function takesBackYes(raw: string, today: IsoDay, own: (r: RestRead) => boolean = (r) => spendByRules(r, today)): { cancel: boolean; after: string; amount?: boolean } | null {
+export function takesBackYes(raw: string, today: IsoDay, own: (r: RestRead) => boolean = (r) => spendByRules(r, today)): { cancel: boolean; after: string; amount?: boolean; separate?: boolean } | null {
   const r = readReply(raw);
   if (r.lead !== 'confirm' || r.kind === 'plain') return null;
   // (Merge M6: a rest that is not (c) is no clear yes; when it held an amount the line says the amount was not changed.)
-  if (r.kind === 'rest') return own(r) ? null : { cancel: false, after: '', ...(r.amount ? { amount: true } : {}) };
+  // (Open items, 19 Nov: a joined spend refused as maybe the item, "yes and £15 on pizza" at a split, says how to log it on its own, not
+  // how to change the amount.)
+  if (r.kind === 'rest') return own(r) ? null : { cancel: false, after: '', ...(r.amount ? { amount: true } : {}), ...(r.joined && r.amount && spendByRules(r, today) ? { separate: true } : {}) };
   if (r.kind === 'cancel') return { cancel: true, after: r.after };
   return { cancel: false, after: r.after, ...(r.amount ? { amount: true } : {}) };
 }
@@ -3125,7 +3192,9 @@ async function mixedReplyTurn(c: Ctx, raw: string, pending: Question | undefined
     if (flowYesNo && state.flow) {
       c.flowAsked = true; // (Merge M4, MR2a finding 10: asked again, so still answerable)
       const readBack = bareAsk(lastAskOf(state, state.flow));
-      await say(c, 'question', readBack && !/\/verify\//.test(readBack) ? `${askCopy.YES_OR_NO}\n\n${readBack}` : askCopy.YES_OR_NO);
+      // (Open items, 19 Nov, MR8a B1: Stash said something after the flow's question, a nudge: closed, as a bare yes there is.)
+      if (!readBack) { state.flow = undefined; await say(c, 'reply', interruptCopy.QUESTION_CLOSED); return true; }
+      await say(c, 'question', !/\/verify\//.test(readBack) ? `${askCopy.YES_OR_NO}\n\n${readBack}` : askCopy.YES_OR_NO);
     } else if (qOpen) {
       qOpen.askedAt = nowIso(c);
       await sayLocked(c, 'question', 'question', queried && YES_NO_KINDS.has(qOpen.kind) ? `${askCopy.YES_OR_NO}\n\n${copy.question(qOpen, 0, 0)}` : copy.question(qOpen, 0, 0));
@@ -3213,10 +3282,13 @@ async function takeBackTurn(c: Ctx, raw: string, pending: Question | undefined, 
     c.holdNextQuestion = true;
     try { await answerRest(c, back.after, refresh(state, c.now)); } finally { c.holdNextQuestion = was; if (flow && !state.flow) state.flow = flow; }
   }
+  // (Open items, 19 Nov, MR8a B1: "move it" with a nudge sent after the leftover offer: closed, as a bare "yes" there is. Never a
+  // yes-or-no line that does not show the question.)
+  if (flow && state.flow === flow && !askedText) { state.flow = undefined; await say(c, 'reply', interruptCopy.QUESTION_CLOSED); return true; }
   if (flow && state.flow === flow) {
     // (Merge M4, MR2a finding 10: asked again on purpose, so it stays open and answerable: never let go as "under a newer question".)
     c.flowAsked = true;
-    const head = back.amount && flow.type !== 'same_payment' ? `${askCopy.TAKEN_BACK} ${AMOUNT_NOT_CHANGED}` : askCopy.TAKEN_BACK;
+    const head = 'separate' in back && back.separate ? `${askCopy.TAKEN_BACK} ${SEPARATE_SPEND}` : back.amount && flow.type !== 'same_payment' ? `${askCopy.TAKEN_BACK} ${AMOUNT_NOT_CHANGED}` : askCopy.TAKEN_BACK;
     await say(c, 'question', readBack && !/\/verify\//.test(readBack) ? `${head}\n\n${readBack}` : `${head} ${askCopy.YES_OR_NO}`);
     return true;
   }
@@ -3242,6 +3314,8 @@ function lastAskOf(state: UserState, flow: FlowState): string | null {
   return null;
 }
 
+/** An option said in words only, "one", "first", "the first one", "option two": a pick, never a yes (see its use in route). */
+const PICK_WORD_ONLY = /^(?:the |option |number |choice )?(?:one|two|first|second|1st|2nd)(?: one| option)?(?: please| pls| plz| thanks| ta| then)?$/;
 /** Merge M6 (MR3a finding 2): the open item's question without a take-back or yes-or-no line said over it: a re-ask never stacks. */
 const RE_ASK_HEADS = [askCopy.TAKEN_BACK, askCopy.TAKEN_BACK_QUESTION, askCopy.YES_OR_NO, interruptCopy.NOT_CAUGHT];
 function bareAsk(text: string | null): string | null {
@@ -4224,6 +4298,8 @@ async function answerOrStray(c: Ctx, intent: Intent, raw?: string): Promise<void
 }
 /** "1 yes" / "yes 1" / "2 no" where option 1 reads "Yes…" and option 2 "No…" / "Not yet": that option's key. Anything else: null. */
 function agreeingOption(raw: string, q: Question): string | null {
+  const echoed = labelEcho(raw, q);
+  if (echoed) return echoed;
   const [o1, o2] = q.options ?? [];
   if (!o1 || !o2 || o1.key !== '1' || o2.key !== '2' || !/^yes\b/i.test(o1.label) || !/^(?:no|not)\b/i.test(o2.label)) return null;
   // (Letters, digits, spaces and plain marks only: a keycap "1️⃣" or any other emoji is never the option, as at "Has Jay paid?" before.)
@@ -4236,6 +4312,28 @@ function agreeingOption(raw: string, q: Question): string | null {
   const r = readReply(words);
   if (r.lead === null || r.kind !== 'plain') return null;
   return (key === '1' && r.lead === 'confirm') || (key === '2' && r.lead === 'decline') ? key : null;
+}
+/**
+ * Open items (19 Nov): an option's own words said back, with or without its yes / no: "yes it was a refund", "yes a refund", "no it's
+ * income" at "Was it a refund? 1 Yes, a refund 2 No, it's income". That option's key; a yes or no that disagrees with the option's own
+ * ("no a refund") or any doubt mark: null.
+ */
+function labelEcho(raw: string, q: Question): string | null {
+  if (!q.options?.length || doubtMarks(raw) || !/^[\p{L}\d\s.,!'’]+$/u.test(raw.trim())) return null;
+  const t = normaliseText(raw).replace(/[.,!]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const lead = /^(yes|yeah|yep|yup|no|nope|nah)\b\s*/.exec(t);
+  const dir = lead ? (/^n/.test(lead[1]) ? 'no' : 'yes') : null;
+  const core = (s: string) => s.replace(/^(?:it was|it'?s|its|it is|that was|that'?s|thats|was|is)\s+/, '').replace(/^(?:a|an|the)\s+/, '').trim();
+  const said = core(lead ? t.slice(lead[0].length) : t);
+  if (!said) return null;
+  for (const o of q.options) {
+    const l = normaliseText(o.label).replace(/[.,!]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const own = /^(yes|no)\b\s*/.exec(l);
+    if (!own) continue;
+    if (dir && dir !== own[1]) continue;
+    if (core(l.slice(own[0].length)) === said) return o.key;
+  }
+  return null;
 }
 /** The direction of a plain yes or no with filler round it ("yes 100%", "no sorry"), by the one reader; null for anything else. */
 function plainLead(raw: string): 'confirm' | 'decline' | null {
@@ -4295,7 +4393,9 @@ async function answerPending(
   let freeText = input.freeText;
   if (YES_NO_KINDS.has(q.kind) && freeText !== undefined && input.optionKey === undefined) {
     const rd = readReply(freeText);
-    if (rd.lead !== null && rd.kind === 'plain') freeText = rd.lead === 'confirm' ? 'yes' : 'no';
+    const echoed = labelEcho(freeText, q);
+    if (echoed) { input = { optionKey: echoed }; freeText = undefined; }
+    else if (rd.lead !== null && rd.kind === 'plain') freeText = rd.lead === 'confirm' ? 'yes' : 'no';
     else if (rd.lead !== null || genericYesNo(freeText) !== null) freeText = '';
   }
   const rulesBefore = state.rules.map((x) => ({ ...x }));
@@ -4354,7 +4454,7 @@ async function splitPaidReplyTurn(c: Ctx, q: Question, read: SplitPaidReply): Pr
   if (!a) return say(c, 'reply', afford.noted());
   if (read.kind === 'yes') return answerPending(c, q, { optionKey: '1' }, { attempts: 0, amountAsked: false });
   if (read.kind === 'how_much') {
-    state.flow = { type: 'free_text_answer', questionId: q.id, attempts: 1, at: nowIso(c) };
+    state.flow = { type: 'free_text_answer', questionId: q.id, attempts: 1, at: nowIso(c), howMuch: true };
     return say(c, 'question', splitPaidCopy.howMuch(a));
   }
   state.flow = undefined;
@@ -6080,7 +6180,15 @@ function describeChange(c: Ctx, rec: UndoRecord): { what: string; say: string; a
       const label = itemLabel(c, txn);
       const amount = -txn.amount;
       const tail = label ? ` on ${label}` : '';
-      return { what: `the ${formatExact(amount)}${tail}`, say: `undo the ${formatExact(amount)}${tail}`, amount, text: `${label ?? ''} ${txn.description}`.toLowerCase() };
+      // (Open items, 19 Nov, MR2b N14 b: another spend of the same amount and label logged since, "£12 lunch" twice: the undo question names
+      // this one by the time it was logged, so "Undo the £12 on lunch?" never stands for two.)
+      const tz = timeZoneFor(c.state.profile);
+      const at = localMinutes(new Date(rec.at), tz);
+      // (Only when the time tells them apart: two logged in the same minute are named as before.)
+      const twin = c.state.txns.some((t) => t.id !== txn.id && t.amount === txn.amount && isOwnEntry(t) && t.date === txn.date && itemLabel(c, t) === label
+        && !(c.state.undo ?? []).some((r) => r !== rec && r.change.kind === 'spend' && r.change.txn.id === t.id && localMinutes(new Date(r.at), tz) === at));
+      const when = twin ? ` you logged at ${String(Math.floor(at / 60)).padStart(2, '0')}:${String(at % 60).padStart(2, '0')}` : '';
+      return { what: `the ${formatExact(amount)}${tail}${when}`, say: `undo the ${formatExact(amount)}${tail}`, amount, text: `${label ?? ''} ${txn.description}`.toLowerCase() };
     }
     case 'goal_add': return goalLine(ch.goalName, ch.amount);
     case 'goal_new': return { what: `your ${ch.goalName} goal`, say: `undo the ${ch.goalName} goal`, text: `${ch.goalName} goal`.toLowerCase() };
@@ -6456,10 +6564,11 @@ async function pairCorrectionTurn(c: Ctx, raw: string, snap: Snapshot): Promise<
   let to: Pence | null = null;
   let neg = false;
   let bare = false;
+  let order = false;
   let m = PAIR_AMOUNT.exec(t);
   if (m) { from = parseBareAmount(m[1]) ?? undefined; neg = !!m[2]; to = parseBareAmount(m[3]); }
   else if ((m = PAIR_LABEL.exec(t))) { label = m[1]; neg = !!m[2]; to = parseBareAmount(m[3]); from = parseBareAmount(m[4]) ?? undefined; }
-  else if ((m = CHANGE_LABEL.exec(t))) { label = m[1]; neg = !!m[2]; to = parseBareAmount(m[3]); }
+  else if ((m = CHANGE_LABEL.exec(t))) { label = m[1]; neg = !!m[2]; to = parseBareAmount(m[3]); order = true; }
   else if ((m = THE_LABEL_WAS.exec(t))) { label = m[1]; neg = !!m[2]; to = parseBareAmount(m[3]); bare = true; }
   else return false;
   if (to === null && /£0+(?:\.0+)?(?: not £\d[\d,.]*)?$/.test(t)) to = 0 as Pence;
@@ -6470,6 +6579,13 @@ async function pairCorrectionTurn(c: Ctx, raw: string, snap: Snapshot): Promise<
     && (said.length === 0 || said.every((w) => spendWords(c, x).some((tk) => sameWord(tk, w)))));
   // (A label nobody logged, "the taxi was £15": a spend reported the usual way, routed as before. An amount pair always stays here.)
   if (own.length === 0) {
+    // (Open items, 19 Nov, MR2b N12: "make the dinner £20" with no dinner logged is an order to change one, never a spend called "make
+    // dinner": one line, nothing done.)
+    if (label && from === undefined && order && to !== null && to > 0 && !/^(?:it|that|this|goal|target|budget|week|weekly|limit|plan|rent|bills?|salary|pay|income|wages?|savings|allowance)$/.test(label.trim())
+      && !state.goals.some((g) => sameWord(normaliseText(g.name), label ?? ''))) {
+      await say(c, 'reply', copy.noSuchLabel({ label, amount: to }));
+      return true;
+    }
     if (label && from === undefined) return false;
     await say(c, 'reply', from !== undefined ? copy.noSuchPayment({ amount: from }) : copy.whichOne({}));
     return true;
@@ -6593,7 +6709,11 @@ function findItem(c: Ctx, fix: TxnCorrection, snap: Snapshot, pin?: string): Fou
   const likely = (): Found => {
     const own = [...state.txns].reverse().find((t) => isOwnEntry(t) && correctable(c, t) && t.type === 'cash_manual');
     // (Merge M4, MR2b N10: the last change was no spend, so a yes could not be about it: the plain "which one" line, no yes / no ask.)
-    return { line: copy.whichOne(own ? { amount: -own.amount, label: itemLabel(c, own) } : {}), ask: true };
+    // (Open items, 19 Nov, MR2b N14 e: a new amount for a split's spend says how a split is changed; any other new amount gets an amount
+    // example, never "the £48 was food".)
+    const split = own && fix.type === 'amount' ? (state.splits ?? []).find((sp) => sp.spendTxnId === own.id && !sp.cancelledAt) : undefined;
+    if (own && split) return { line: splitCopy.splitSpendFixed({ amount: -own.amount as Pence, label: split.label, names: split.people.map((p) => p.name), currency: split.currency }) };
+    return { line: copy.whichOne(own ? { amount: -own.amount, label: itemLabel(c, own), ...(fix.type === 'amount' ? { to: fix.to } : {}) } : {}), ask: true };
   };
   if (!newest.undone && (ch.kind === 'spend' || ch.kind === 'txn_edit')) {
     const id = ch.kind === 'spend' ? ch.txn.id : ch.after.id;
@@ -6620,6 +6740,13 @@ async function fixItem(c: Ctx, fix: TxnCorrection, snap: Snapshot, pin?: string)
   if (fix.type === 'category' && fix.to === 'Savings') fix = { type: 'kind', kind: 'savings', ...(fix.amount !== undefined ? { amount: fix.amount } : {}), explicit: fix.explicit };
   const found = findItem(c, fix, snap, pin);
   if ('line' in found) {
+    // (Open items, 19 Nov, MR2b N12: "the holiday was £15" just after "add £20 to holiday": that was money into a goal, not a spend. Never
+    // a £15 "holiday" spend: one line says how to change it.)
+    if (fix.type === 'amount' && fix.label && !pin) {
+      const into = [...(state.undo ?? [])].reverse().find((r) => !r.undone && r.change.kind === 'goal_add' && recent(r.at, c.now, OPEN_QUESTION_MS)
+        && sameWord(normaliseText(r.change.goalName), normaliseText(fix.label ?? '').replace(/^(?:the|my)\s+/, '')));
+      if (into && into.change.kind === 'goal_add') { await say(c, 'reply', copy.goalAddNotSpend({ amount: into.change.amount, name: into.change.goalName })); return true; }
+    }
     if (found.pass || (!fix.explicit && !found.ask)) return false;
     // Merge M3 (MR1b F3): a new amount for the spend Stash thinks is meant: asked as a yes / no ("Reply yes to make it £15"), whose yes
     // (or "the £12 was £15", "change the lunch to £15") changes that one spend, once. Never a second spend, never a summed amount.

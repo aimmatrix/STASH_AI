@@ -516,8 +516,10 @@ export function dayNotAllowed(): string {
   return "I can only move it to a day this week that I'm counting, so I've left it.";
 }
 /** Not sure which item "that" is: nothing is changed; the likely one is named. */
-export function whichOne(i: { amount?: Pence; label?: string }): string {
+export function whichOne(i: { amount?: Pence; label?: string; to?: Pence }): string {
   if (i.amount === undefined) return `I'm not sure which one you mean. Try "the ${exampleMoney('lunch')} was food" with its amount.`;
+  // (Open items, 19 Nov: a new amount gets an amount example: "the £48 was £60", never "the £48 was food".)
+  if (i.to !== undefined) return `Do you mean the ${exact(i.amount)}${onWhat(i.label)}? Say it with both amounts, like "the ${exact(i.amount)} was ${exact(i.to)}".`;
   return `Do you mean the ${exact(i.amount)}${onWhat(i.label)}? Say it with the amount, like "the ${exact(i.amount)} was food".`;
 }
 
@@ -568,6 +570,15 @@ export function thenTellMe(undone: string): string {
 /** The reply to "What should it be?" was not an answer (or came too late): the item stays as it is now. */
 export function staysRemoved(i: { what: string }): string {
   return `Okay, ${i.what} stays removed.`;
+}
+/** Open items (19 Nov): "make the dinner £20" and no dinner logged lately. Nothing changed, nothing logged. */
+export function noSuchLabel(i: { label: string; amount: Pence }): string {
+  const l = i.label.replace(/^(?:the|my)\s+/, '');
+  return `I can't see a ${l} logged lately to change. To log one, say "${formatExact(i.amount)} on ${l}".`;
+}
+/** Open items (19 Nov): "the holiday was £15" just after £20 went into the Holiday goal. Nothing changed. */
+export function goalAddNotSpend(i: { amount: Pence; name: string }): string {
+  return `That ${formatExact(i.amount)} went into ${i.name}, so it isn't a spend. To change it, say "undo", then add the right amount.`;
 }
 export function staysOutOfGoal(i: { amount: Pence; name: string }): string {
   return `Okay, the ${exact(i.amount)} stays out of ${i.name}.`;

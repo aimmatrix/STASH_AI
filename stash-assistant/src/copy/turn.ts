@@ -12,6 +12,8 @@ export const MODEL_CAP = 'Quick answers only for the rest of today. Fuller ones 
 
 /** Merge M2 (XR4-5): a yes with a new amount ("yes but make it £40") at a read-back. Nothing was saved; said before the read-back again. */
 export const AMOUNT_NOT_CHANGED = "To change the amount, say no, then send it again with the new amount.";
+/** Open items (19 Nov): a spend joined to a yes that may be the item said again ("yes and £15 on pizza" at a split): nothing logged. */
+export const SEPARATE_SPEND = "If that was a separate spend, send it on its own and I'll log it.";
 
 /** Merge M2 (XR4-6): "no it was £40" at a read-back: after the flow's own let-go line. Nothing was saved. */
 export const AMOUNT_SEND_AGAIN = 'If the amount was different, send it again with the right amount.';

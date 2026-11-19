@@ -101,6 +101,11 @@ function askBare(raw: string): boolean {
     .replace(/\b(january|february|march|april|may|june|july|august|september|october|november|december),? 20\d{2}\b/gi, '$1')
     // (Review fix 4, L2: "Q3", "in 2025" name a period too.)
     .replace(/\b(?:q|quarter )[1-4](?: (?:of )?20\d{2})?\b/gi, ' ').replace(/\b(?:in|for|during|over|of|since) 20\d{2}\b/gi, ' ')
+    // (Open items, 19 Nov: a date by day and month, "5 march 2026", "the 3rd of november", "nov 8th", and a named day's year, "christmas
+    // 2025", name a day, not an amount.)
+    .replace(/\b\d{1,2}(?:st|nd|rd|th)?(?: of)? (?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)\b(?:,? 20\d{2}\b)?/gi, ' ')
+    .replace(/\b(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec) (?:the )?\d{1,2}(?:st|nd|rd|th)?\b(?:,? 20\d{2}\b)?/gi, ' ')
+    .replace(/\b(christmas(?: day| eve)?|xmas|boxing day|new year'?s (?:day|eve)|nye|halloween|valentine'?s(?: day)?|bonfire night) 20\d{2}\b/gi, '$1')
     // (Review fix 5, finding 2: a shop whose name has a digit, "at o2", "at 7-eleven", "at 3", names a shop, not an amount.)
     .replace(DIGIT_SHOPS, '$1 shop').replace(MIXED_NAME, (m: string, at: string, w: string) => (NOT_A_NAME.test(w) ? m : `${at} shop`));
   return !TYPED_FIGURE.test(figures) && !reportsSpend(raw) && !AFFORD.test(tidyAsk(raw));
@@ -202,6 +207,21 @@ export function periodRange(p: Period, snap: Snapshot): { from: IsoDay; to: IsoD
   };
   // (A day answered from 300 days back or more names its year, whichever year it is.)
   const yearSaid = (d: IsoDay) => d.slice(0, 4) !== today.slice(0, 4) || d <= addDays(today, -300);
+  // (Open items, 19 Nov: a named day with its year or as last / this / next year's, and a date by day and month. One still to come has no
+  // spending to see (null: the honest line); "last christmas" is the latest one before today.)
+  if ('date' in p) {
+    const { m, d: dd, y } = p.date;
+    const d = y !== undefined ? ymd(y, m, dd) : latest(m, dd);
+    if (Number.isNaN(Date.parse(`${d}T12:00:00Z`)) || new Date(`${d}T12:00:00Z`).getUTCDate() !== dd || d > today) return null;
+    return { from: d, to: d, words: `on ${formatDayShort(d)}${yearSaid(d) || y !== undefined ? ` ${d.slice(0, 4)}` : ''}`, key: 'day' };
+  }
+  if ('day' in p && (p.which || p.dayYear !== undefined)) {
+    const k = DAY_NAMES[p.day];
+    const d = p.dayYear !== undefined ? ymd(p.dayYear, k.m, k.d) : p.which === 'last' ? (latest(k.m, k.d) < today ? latest(k.m, k.d) : ymd(thisYear - 1, k.m, k.d))
+      : p.which === 'this' ? ymd(thisYear, k.m, k.d) : null;
+    if (!d || d > today) return null;
+    return { from: d, to: d, words: `on ${k.name} ${d.slice(0, 4)} (${formatDayShort(d)})`, key: 'day' };
+  }
   if ('day' in p) {
     const k = DAY_NAMES[p.day];
     if (soon(k.m, k.d)) return null;
@@ -1121,7 +1141,8 @@ function periodWords(p: Period, own: string): string {
   // (Review fix 4, L2.)
   if ('taxYear' in p) return `${p.taxYear} tax year`;
   if ('since' in p) return `since ${DAY_NAMES[p.since].name.toLowerCase()}`;
-  if ('day' in p) return `on ${DAY_NAMES[p.day].name.toLowerCase()}`;
+  if ('day' in p) return `on ${p.which ? `${p.which} ` : ''}${DAY_NAMES[p.day].name.toLowerCase()}${p.dayYear !== undefined ? ` ${p.dayYear}` : ''}`;
+  if ('date' in p) return `on ${p.date.d} ${MONTH_NAMES[p.date.m - 1].toLowerCase()}${p.date.y !== undefined ? ` ${p.date.y}` : ''}`;
   if ('weekBefore' in p) return `the week before ${DAY_NAMES[p.weekBefore].name.toLowerCase()}`;
   if ('quarter' in p) return `in q${p.quarter}${p.year !== undefined ? ` ${p.year}` : ''}`;
   if ('calYear' in p) return `in ${p.calYear}`;
@@ -1441,8 +1462,26 @@ export function cantLine(raw: string, state: UserState, snap: Snapshot, withMode
     const year = /\b((?:19|20)\d{2})\b/.exec(raw)?.[1];
     const pastNamed = (!!year && Number(year) < y0) || /\blast\b|\bago\b/i.test(raw);
     if (ahead && !pastNamed) return askCopy.futureSpend('day' in p ? `on ${k.name}` : `the week before ${k.name}`, null);
+    // (Open items, 19 Nov: "next christmas", "this christmas" still to come, "christmas 2027": still to come, the same honest line.)
+    if ('day' in p) {
+      const y = p.dayYear ?? (p.which === 'next' ? (`${y0}-${String(k.m).padStart(2, '0')}-${String(k.d).padStart(2, '0')}` > snap.today ? y0 : y0 + 1) : p.which === 'this' ? y0 : undefined);
+      const d = y !== undefined ? `${y}-${String(k.m).padStart(2, '0')}-${String(k.d).padStart(2, '0')}` : undefined;
+      if (d && d > snap.today) return HAVE_ASK.test(raw) ? askCopy.futureHave(`by ${k.name}`) : askCopy.futureSpend(`on ${k.name}`, null);
+    }
+  }
+  // (Open items, 19 Nov: a date still to come, "on 1st jan", "by 3 december 2027": the same honest line.)
+  if (p && 'date' in p) {
+    const y0 = Number(snap.today.slice(0, 4));
+    const { m, d, y } = p.date;
+    const at = (yy: number) => `${yy}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const day = y !== undefined ? at(y) : at(y0) > snap.today && at(y0) <= addDays(snap.today, 60) ? at(y0) : at(y0 + 1) <= addDays(snap.today, 60) ? at(y0 + 1) : null;
+    const words = `${d} ${MONTH_NAMES[m - 1]}${y !== undefined ? ` ${y}` : ''}`;
+    if (day && day > snap.today) return HAVE_ASK.test(raw) ? askCopy.futureHave(`by ${words}`) : askCopy.futureSpend(`on ${words}`, null);
   }
   return askCopy.cantWorkOut(nearAsks(raw, state, snap), withModel);
 }
+
+/** "how much will I have", "how much would I have saved": a forecast of money held, not of spending. */
+const HAVE_ASK = /\b(?:will|would|could|should) i (?:have|save|have saved|be left with|have left)\b/i;
 
 export const _test = { periodRange, bold, plural, lastFigureOf };

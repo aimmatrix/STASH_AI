@@ -280,10 +280,11 @@ describe('polish fix5 left-overs', () => {
     expect(w.s().splits ?? []).toHaveLength(0);
     expect(w.s().flow).toBeUndefined();
   });
-  it('a new split said at the read-back replaces it, with no let-go line', async () => {
+  // (Open items, 19 Nov, MR2b F1 a: the old split now gets its one line before the new question. Was: replaced with no line.)
+  it('a new split said at the read-back replaces it, with the old one\'s let-go line first', async () => {
     const w = await person();
     await w.ask('split £48 dinner with jay');
     const out = await w.asks('split £30 taxi with sam');
-    expect(out).toEqual(['Split £30 for the taxi: £15 each for you and Sam. Shall I save it?']);
+    expect(out).toEqual(["I've let the £48 dinner split go, so it isn't saved.", 'Split £30 for the taxi: £15 each for you and Sam. Shall I save it?']);
   });
 });

@@ -723,3 +723,40 @@ Tests: `test/replyEdges.spec.ts` (31 of its cases fail on 5b5dbd4d).
 Ordinary-reply table (215 everyday replies with extra words × 17 open items, the MR4a/MR5a harness): asked again 416 → 247 cells (11.4% → 6.8%), not counting the no at "How much a week should I plan on?" which correctly asks the amount. 96 of the 247 are the yes said back with a person ("yes he has", "yes he paid") at questions that are not about someone paying, kept unclear on purpose. The rest is by the earlier rounds' decisions: "that's fine", "it's fine", "i'm good", "not quite" alone and "ok that is fine" / "sure that's ok" (each can mean "no thanks, leave it"), "yes i think so" (a hedge), "yes 1" where the options are not "Yes / No".
 
 Hunt table (MR5a and MR6a hunters plus 60 new ones aimed at this round, × 19 open items, 4,085 cells, before and after): the only cells that now apply something are the intended ones ("1 yes", "yes 1", "1 yes please", "2 no" where the options read "1 Yes… / 2 No…"). The first draft of this round also took "yes she paid" and "yes that was" as a plain yes everywhere (it undid the lunch at "Undo the £12 on lunch?") and "no not quite, £40" as a no plus a "£40 on quite" spend; both were taken out before commit.
+
+## Open items (19 Nov 2026, after PR #347)
+
+Branch `fix/assistant-open-items` from `feat/stash-assistant-product` @6e3fcb53. Every item the rounds above still listed as left open, rules only. No `package*.json` changes.
+
+**Replies to questions**
+- **Plain yeses the reader did not know:** "happy with that", "deal", "sounds like a plan", "let's do that", "go for it then" alone are plain yeses (`replyRead.ts` `ALONE_YES`). With "?" or a doubtful emoji they are not.
+- **"one", "first", "the first one", "option one" at a read-back with no numbered options** ("Shall I save it?") save nothing: asked again once, then let go (M10 class A).
+- **"1?" sent twice (MR7a B3):** asked again once, then let go in the item's own line, as a second unclear yes is (`route`, `letGoOnSecond`).
+- **A verb after a nudge (MR8a B1):** "move it" with a nudge sent after the leftover offer gets "That question has closed…", as a bare "yes" there does; never "Just say yes or no" without the question.
+- **A newer set-up question over a read-back (MR8a B2):** "1?" asks the newer question again and lets the read-back go in its line; a bare "1" answers the newer question and the read-back's line follows. Never dropped silently.
+- **"Has Jay paid?" after its simpler second try (M7):** a bare "yes" is its yes (Jay marked paid); before, the second-try flag was read as "How much did Jay pay?" and the yes let the question go (`howMuch` on the flow).
+- **An option's own words said back:** "yes it was a refund", "yes a refund", "a refund", "no it's income" answer "Was it a refund? 1 Yes, a refund 2 No, it's income", also after the 30-minute window (a sentence of their own). "no a refund", "yes a refund 🤔", "a refund?" answer nothing (`labelEcho`).
+- **The "use my bank account?" offer (M6, M7):** "yes, and £48 dinner" is asked again once with the separate-spend line (it was: offer let go, the yes unsaid, the dinner logged); "👍 but no", "✅ ❌" are asked again once (it was: let go on the first reply).
+- **A joined spend refused as maybe the item** ("yes and £15 on pizza" at a split): the line is "If that was a separate spend, send it on its own and I'll log it.", not how to change the amount.
+- **A new split over an open split read-back (MR2b F1 a):** "I've let the £48 dinner split go, so it isn't saved." before the new question (not with a photo, whose reply already says it replaces).
+
+**Spends and corrections**
+- **"log it as £15", "put it down as £3"** change the last spend (it was a £15 spend labelled "as"); with nothing logged, one line.
+- **"that's £20 on shoes"** is labelled shoes (it was THAT'S).
+- **"make the dinner £20" with no dinner logged:** one line, nothing logged (it was a £20 "make dinner" spend). With a dinner logged it changes it, as before.
+- **"the holiday was £15" just after "add £20 to holiday" (MR2b N12):** "That £20 went into Holiday, so it isn't a spend…": nothing logged (it was a £15 "holiday" spend).
+- **"actually lunch was £15, and £3 bus" (MR2b N11):** the lunch changed (or its yes / no ask), then the bus logged; "lunch was £15 and £3 bus" with nothing logged logs both. It was the summed-amount menu. Only when the turn started with nothing open: at the correction ask itself the menu stays (a first draft logged a second lunch there; the hunt table caught it).
+- **"no it was £60" after a split was saved (MR2b N14 e):** "That £48 is split with Jay… say 'cancel the dinner split', then split the new amount." Any other new amount gets an amount example ("the £48 was £60"), never "the £48 was food".
+- **The undo question with a second identical spend logged (MR2b N14 b):** "Undo the £12 on lunch you logged at 12:01?", so it never stands for two (only when the times differ).
+
+**Named days and dates (MR2b N14 f, g, F8)**
+- "last christmas", "christmas 2025", "boxing day last year", "on nye", "5 march 2026", "the 3rd of november", "nov 8th" get that day's figure. "next christmas", "this christmas" still to come, "1st jan" to come get the honest line; "how much will I have by next Christmas" gets "I can't tell what you'll have by Christmas: I only see money that has already come in and gone out." (`askRead.ts` `periodOf`, `askWhole.ts` `PERIOD`, `askAnswers.ts`).
+
+Tests: `test/openItems.spec.ts`. Kept tests changed, each with a comment: `ahrMergeM2.spec.ts` (the new split's let-go line), `ahrMergeM3.spec.ts` (the undo question's time), `ahrMergeM4Corrections.spec.ts` D ("the holiday was £15" now logs nothing).
+
+Left as they are, by decision:
+- "yes it's £45" / "yes make it £20" at "Do you mean the £12 on lunch? Reply yes to make it £15" change it to the amount the person said (their stated amount; undo is offered as for any change).
+- "yes and £40 on a curry" at "Has Jay paid the £20?" marks Jay paid and logs the £40 (both said plainly).
+- "k, spent £40 on dinner" at a dinner split logs the dinner and lets the split go, as "spent £40 on dinner" alone does.
+- "that's fine", "it's fine", "i'm good", "not quite" alone, "ok that's fine", "yes i think so" are asked again (each can mean "no thanks, leave it", or is a hedge).
+- "yes, also cancel netflix" at a set-up question skips it (the cancel rule).

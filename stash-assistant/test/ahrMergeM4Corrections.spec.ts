@@ -72,8 +72,9 @@ const OTHER: [string, string[], string[], string[], RegExp?][] = [
   ['D last change a top-up: no yes / no ask', ['spent £12 on lunch', 'add £20 to holiday', 'no it was £15'], ['yes'], [L12]],
   ['D no', ['spent £12 on lunch', 'add £20 to holiday', 'no it was £15'], ['no'], [L12]],
   ['D no the holiday', ['spent £12 on lunch', 'add £20 to holiday', 'no it was £15'], ['no the holiday'], [L12]],
-  // ("the holiday was £15" after a top-up: not asserted beyond the lunch: it is logged as a £15 spend, as before; found and not fixed.)
-  ['D the holiday was £15', ['spent £12 on lunch', 'add £20 to holiday', 'no it was £15'], ['the holiday was £15'], [L12, '1500:HOLIDAY']],
+  // ("the holiday was £15" after a top-up. Open items, 19 Nov: fixed: the £20 went into a goal, so nothing is logged and one line says how
+  // to change it. Was: logged as a £15 "holiday" spend.)
+  ['D the holiday was £15', ['spent £12 on lunch', 'add £20 to holiday', 'no it was £15'], ['the holiday was £15'], [L12], /went into Holiday, so it isn't a spend/],
   ['E2 bank £12 + coffee: the ask names the coffee, a yes changes it', ['!pret', 'spent £4 on coffee', Q], ['no it was £15', 'yes'], ['1500:COFFEE']],
   ['F2 split £24 → £30: asked, nothing changed', ['split £24 lunch with jay', 'yes', Q], ['the £24 was £30'], ['2400:LUNCH'], /Do you mean the £24 on lunch\?/],
   ['I4 the ask names the £9 lunch', ['spent £12 on lunch', 'spent £9 on lunch', Q, 'no it was £15'], ['the lunch was £15'], [L12, '1500:LUNCH']],

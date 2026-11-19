@@ -283,3 +283,8 @@ export function splitSpendFixed(i: { amount: Pence; label: string; names: string
   const what = i.label ? `${i.label} split` : 'split';
   return `That ${pageAmount(i.amount, i.currency)} is split with ${nameList(i.names)}, so I've left it as it is. To change it, say "cancel the ${what}", then split the new amount.`;
 }
+
+/** Open items (19 Nov, MR2b F1 a): a new split asked while another split's read-back was open: the old one is not saved. */
+export function splitReplaced(i: { amount: Pence; label?: string; currency: CurrencyCode }): string {
+  return `I've let the ${amt(i.amount, i.currency)}${i.label ? ` ${i.label}` : ''} split go, so it isn't saved.`;
+}

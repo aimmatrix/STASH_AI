@@ -73,6 +73,10 @@ export function moneyIn(amount: string, period: string): string { return `${bold
  * two things it can that are near it.
  */
 // Review fix 4 (L2): spending in a period still to come.
+/** Open items (19 Nov): "how much will I have by next Christmas": no forecast is made; what can be asked instead. */
+export function futureHave(words: string): string {
+  return `I can't tell what you'll have ${words}: I only see money that has already come in and gone out. Ask "what can I spend this week" for now.`;
+}
 export function futureSpend(words: string, billsAsk: string | null): string {
   return `I can't see spending that hasn't happened yet, so I can't say what you'll spend ${words}.${billsAsk ? ` I can tell you what bills are due then: ask "${billsAsk}".` : ''}`;
 }
