@@ -69,7 +69,7 @@ import * as receiptCopy from '../copy/receipt';
 import { handleOptOut, plain } from './stop';
 import { banksTurn } from './banksTurn';
 import { banksOf, multiBankOn } from '../bank/banks';
-import { createSplit, parseSplitFamily, parseSplitWords, photoSplitOn, splitAnswer, splitFromReceipt, splitOn, splitSavedMessages, splitTurn, splitUndoRef, textBeforePhoto, undoSplitCancel, undoSplitNew, undoSplitPaid, splitLeft, type SplitAnswer } from './splitTurn';
+import { createSplit, parseSplitFamily, parseSplitWords, photoSplitOn, splitAnswer, splitFromReceipt, splitOn, splitSavedMessages, splitTurn, splitUndoRef, heldBySplit, textBeforePhoto, undoSplitCancel, undoSplitNew, undoSplitPaid, splitLeft, type SplitAnswer } from './splitTurn';
 import * as splitCopy from '../copy/split';
 import * as splitPaidCopy from '../copy/splitPaid';
 import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
@@ -3381,7 +3381,7 @@ async function takeBackTurn(c: Ctx, raw: string, pending: Question | undefined, 
   if (noWithNewAmount(raw) && state.flow?.type !== 'same_payment') {
     // Merge M3 (MR1b F5): at "Undo the £12 on lunch?", "no wait it was £15" changes THAT spend to £15 when it was logged today (the undo
     // question names the last thing done), and the undo question is closed by that one line. Never "send it again" (a second log).
-    const uf = state.flow?.type === 'undo_confirm' && !state.flow.held ? state.flow : undefined;
+    const uf = state.flow?.type === 'undo_confirm' && !state.flow.held && !state.flow.ownTxnId ? state.flow : undefined;
     const rec = uf ? (state.undo ?? []).find((r) => (uf.recId ? r.id === uf.recId : r.at === uf.recAt)) : undefined;
     const spent = rec && !rec.undone && rec.change.kind === 'spend' ? state.txns.find((t) => rec.change.kind === 'spend' && t.id === rec.change.txn.id) : undefined;
     const to = spent ? moneyMentions(raw).map((m) => m.pence).filter((p) => p !== -spent.amount).at(-1) : undefined;
@@ -4953,6 +4953,13 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
       // "yes" later can never save it without being asked.
       state.flow = undefined;
       const held = flow.held;
+      // Finish build (19 Nov, hunt table): an undo question is answered only while it is open (OPEN_QUESTION_MS on its own clock). A bare
+      // "yes" was already held to that (flowSuperseded); a yes joined to a spend ("yes, and £48 dinner") 40 minutes on still undid the
+      // change. Now it undoes nothing and the text is read as a fresh message.
+      if (!recent(flow.at, c.now)) {
+        if (held) await say(c, 'reply', heldLetGoLine(held));
+        return false;
+      }
       if (!yes && !no) { // anything else is a fresh message; nothing changes
         if (held) await say(c, 'reply', heldLetGoLine(held));
         else c.splitLetGo = flow; // (Merge M3, MR1b F1: the undo question's own let-go line follows the reply)
@@ -4961,6 +4968,7 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
       let kind: OutboundKind = 'reply';
       let text: string;
       if (no) text = copy.undoLeft();
+      else if (flow.ownTxnId) text = removeOwnConfirmed(c, flow.ownTxnId); // (finish build: no undo record behind it)
       else {
         // (The record the question named, by its own id; an older save without ids: the newest made at that time and named that way.)
         const rec = flow.recId ? (state.undo ?? []).find((r) => r.id === flow.recId && !r.undone)
@@ -6444,6 +6452,11 @@ function describeChange(c: Ctx, rec: UndoRecord): { what: string; say: string; a
       return { what: ch.shown.join(' and '), say: `undo the ${ch.shown.join(' and ')}`, amount, text: ch.txns.map((t) => t.description.toLowerCase()).join(' ') };
     }
     case 'owe': return describeOwe(c.state, ch);
+    // (No amount: "undo the £12 on lunch" never puts back a spend just removed; "undo" does.)
+    case 'spend_removed': {
+      const what = `removing the ${formatExact(-ch.txn.amount)}${ch.shown ? ` on ${ch.shown}` : ''}`;
+      return { what, say: `undo ${what}`, text: `removed ${ch.shown ?? ''} ${ch.txn.description}`.toLowerCase() };
+    }
   }
 }
 
@@ -6539,6 +6552,9 @@ async function undoNamed(c: Ctx, ref: { amount?: Pence; words: string[]; label?:
   });
   // Terra round 6: "undo the pizza split" after "undo" put a cancelled split back means the split itself, not the cancel already undone.
   const rec = matches.find((r) => !r.undone) ?? matches[0];
+  // Finish build (19 Nov, live): the change has left the undo list (UNDO_KEEP, UNDO_WINDOW_MS) but the spend is still there: their own
+  // log with that amount and words is found and asked about first (removeOwnLog). Only a clear yes removes it.
+  if ((!rec || recordLimit(c, rec) === 'old') && ref.amount !== undefined && (await removeOwnLog(c, { amount: ref.amount, words: ref.words }))) return true;
   if (!rec) {
     // "undo the £12 lunch" with no such change says so. Something that only looks like it ("delete my savings goal") is routed as usual.
     if (ref.amount === undefined) return false;
@@ -6590,6 +6606,8 @@ async function undoByLabel(c: Ctx, words: string[], undoSaid: boolean): Promise<
   // (None: "undo the tea" says so; "delete my account", "remove the reminder" are routed as before. Fix round 5 (C1): "remove the bar"
   // with only the barbers logged says so too, and changes nothing.)
   if (hits.length === 0) {
+    // (Finish build, 19 Nov: none in the undo list, but one of their own logs from the last 14 days has that label: asked first.)
+    if (await removeOwnLog(c, { words })) return true;
     if (!undoSaid && !nearMiss) return false;
     await say(c, 'reply', copy.noSuchChange());
     return true;
@@ -6615,6 +6633,96 @@ async function undoByLabel(c: Ctx, words: string[], undoSaid: boolean): Promise<
   if (!out.blocked) { rec.undone = true; c.stamp = true; c.undid = true; }
   await say(c, out.kind, out.text);
   return true;
+}
+
+/** Finish build (19 Nov): how far back "undo the £12 on lunch" looks among their own logs once the undo list has nothing for it. */
+export const OWN_LOOKBACK_DAYS = 14;
+const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+/** Words said with "remove the £12 on lunch" that name no spend. */
+const REMOVE_FILLER = new Set(['please', 'pls', 'thanks', 'thx', 'one', 'spend', 'spends', 'spent', 'that', 'i', 'logged', 'entry', 'from', 'last', 'x']);
+
+/**
+ * Finish build (19 Nov): the day said with a removal ("from Thu 19 Nov", "from thu", "yesterday", "today"), taken out of the words.
+ * Returns the words left and, when a day was said, a test for it. A weekday on its own fits every such day in the window.
+ */
+export function dayInWords(words: string[], today: IsoDay): { words: string[]; onDay?: (d: IsoDay) => boolean } {
+  const tests: ((d: IsoDay) => boolean)[] = [];
+  const rest: string[] = [];
+  const wd = (w: string) => WEEKDAYS.findIndex((x) => w === x || w === `${x}s` || (w.length > 3 && `${x}${({ sun: 'day', mon: 'day', tue: 'sday', wed: 'nesday', thu: 'rsday', fri: 'day', sat: 'urday' } as Record<string, string>)[x]}` === w));
+  const mo = (w: string) => MONTHS.findIndex((x) => w === x || (w.length > 3 && w.startsWith(x)));
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    const n = /^(\d{1,2})(?:st|nd|rd|th)?$/.exec(w);
+    if (w === 'today') { tests.push((d) => d === today); continue; }
+    if (w === 'yesterday') { tests.push((d) => d === addDays(today, -1)); continue; }
+    if (wd(w) >= 0) { const k = wd(w); tests.push((d) => new Date(`${d}T12:00:00Z`).getUTCDay() === k); continue; }
+    if (n && i + 1 < words.length && mo(words[i + 1]) >= 0) {
+      const dd = Number(n[1]); const mm = mo(words[i + 1]) + 1;
+      tests.push((d) => Number(d.slice(8, 10)) === dd && Number(d.slice(5, 7)) === mm); i++; continue;
+    }
+    if (mo(w) >= 0 && i + 1 < words.length && /^\d{1,2}(?:st|nd|rd|th)?$/.test(words[i + 1])) {
+      const dd = Number(words[i + 1].replace(/\D/g, '')); const mm = mo(w) + 1;
+      tests.push((d) => Number(d.slice(8, 10)) === dd && Number(d.slice(5, 7)) === mm); i++; continue;
+    }
+    rest.push(w);
+  }
+  return { words: rest, ...(tests.length ? { onDay: (d: IsoDay) => tests.every((f) => f(d)) } : {}) };
+}
+
+/**
+ * Finish build (19 Nov, live): "undo the £12 on lunch" after more than UNDO_KEEP other changes (or a day later) found nothing to undo,
+ * though the spend was still there. When the undo list has nothing for it, this looks at the person's OWN logs (isOwnEntry: typed or
+ * added by them, never a bank row) from the last OWN_LOOKBACK_DAYS with that amount and every word said (whole words), and never at a
+ * log a split or a receipt holds (taking it alone would leave the split or receipt pointing at nothing; "undo the dinner split" does
+ * that). One: ONE yes/no naming it with its day, always (no undo record is behind it, so it is never removed straight away). Several:
+ * which one, by day; nothing changes. One from before the last Sunday review: says so; nothing changes. None: false, and the caller
+ * says what it said before. Never more than one item.
+ */
+async function removeOwnLog(c: Ctx, ref: { amount?: Pence; words: string[] }): Promise<boolean> {
+  const { state } = c;
+  const today = toLocalIsoDay(c.now, timeZoneFor(state.profile));
+  const { words, onDay } = dayInWords(ref.words, today);
+  const said = words.map((w) => w.replace(/'/g, '').replace(/[^a-z]/g, '')).filter((w) => w && !REMOVE_FILLER.has(w));
+  if (ref.amount === undefined && said.length === 0) return false;
+  // (A goal, a split or an answer is never a spend of theirs: those keep their own paths.)
+  if (said.some((w) => /^(?:goal|goals|split|splits|answer|bill|bills)$/.test(w))) return false;
+  const from = addDays(today, -(OWN_LOOKBACK_DAYS - 1));
+  const held = new Set((state.baskets ?? []).map((b) => b.txnId).filter((id): id is string => !!id));
+  const fits = state.txns.map((t, i) => ({ t, i })).filter(({ t }) => isOwnEntry(t) && t.type === 'cash_manual' && t.amount < 0
+    && t.date >= from && t.date <= today && !held.has(t.id) && !heldBySplit(state, t.id)
+    && (ref.amount === undefined || -t.amount === ref.amount)
+    && said.every((w) => spendWords(c, t).some((tk) => sameWord(tk, w)))
+    && (!onDay || onDay(t.date)));
+  if (fits.length === 0) return false;
+  const reviewed = lastReviewDay(c);
+  const open = fits.filter(({ t }) => reviewed === undefined || t.date > reviewed)
+    .sort((a, b) => (a.t.date === b.t.date ? b.i - a.i : a.t.date < b.t.date ? 1 : -1)).map(({ t }) => t);
+  if (open.length === 0) { await say(c, 'reply', copy.beforeReview()); return true; }
+  const named = (t: Txn) => ({ amount: -t.amount as Pence, label: itemLabel(c, t), day: t.date });
+  if (open.length > 1) { await say(c, 'reply', copy.whichToRemove(open.slice(0, 3).map(named))); return true; }
+  const t = open[0];
+  const now = state.flow;
+  const keep = now?.type === 'undo_confirm' ? now.held : now;
+  const n = named(t);
+  state.flow = { type: 'undo_confirm', recAt: nowIso(c), at: nowIso(c), ownTxnId: t.id, recSay: `remove the ${formatExact(n.amount)}${n.label ? ` on ${n.label}` : ''} from ${t.date}`, ...(keep ? { held: keep } : {}) };
+  await say(c, 'question', copy.removeOwnAsk(n));
+  return true;
+}
+
+/** Finish build (19 Nov): a clear yes to "Remove the £12 on lunch from Thu 19 Nov?": exactly that log goes, checked again now. */
+function removeOwnConfirmed(c: Ctx, txnId: string): string {
+  const { state } = c;
+  const t = state.txns.find((x) => x.id === txnId);
+  if (!t || !isOwnEntry(t) || t.type !== 'cash_manual' || t.amount >= 0 || heldBySplit(state, t.id) || (state.baskets ?? []).some((b) => b.txnId === t.id)) return copy.alreadyGone();
+  const reviewed = lastReviewDay(c);
+  if (reviewed !== undefined && t.date <= reviewed) return copy.beforeReview();
+  const label = itemLabel(c, t);
+  state.txns = state.txns.filter((x) => x.id !== t.id);
+  if (state.flow?.type === 'same_payment' && state.flow.cashId === t.id) state.flow = undefined;
+  // (So "undo" straight after puts it back, exactly as it was.)
+  remember(c, { kind: 'spend_removed', txn: { ...t }, ...(label ? { shown: label } : {}) });
+  return copy.undoneSpend({ amount: -t.amount as Pence, label, figure: standing(c) });
 }
 
 /** Put one change back. Returns the one line to say (and, for a re-opened question with `ask`, its kind). */
@@ -6746,6 +6854,12 @@ function performUndo(c: Ctx, rec: UndoRecord, ask: boolean): { kind: OutboundKin
     case 'owe': {
       const line = undoOwe(state, ch);
       return line ? reply(line) : { kind: 'reply', text: copy.alreadyGone() };
+    }
+    // Finish build (19 Nov): a log removed by a yes comes back exactly as it was (never twice).
+    case 'spend_removed': {
+      if (state.txns.some((t) => t.id === ch.txn.id)) return { kind: 'reply', text: copy.alreadyGone() };
+      state.txns = [...state.txns, { ...ch.txn }];
+      return reply(copy.putBackSpend({ amount: -ch.txn.amount as Pence, label: ch.shown, figure: standing(c) }));
     }
   }
 }

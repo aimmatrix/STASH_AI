@@ -137,7 +137,7 @@ export function splitTxn(state: UserState, split: SplitBill): Txn | undefined {
 }
 
 /** A payment a split still holds (a cancelled split lets its payment go), the merged bank payment of a split's text log included. */
-function heldBySplit(state: UserState, txnId: string): boolean {
+export function heldBySplit(state: UserState, txnId: string): boolean {
   return (state.splits ?? []).some((s) => !s.cancelledAt && (s.spendTxnId === txnId || splitTxn(state, s)?.id === txnId));
 }
 

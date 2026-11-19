@@ -3,7 +3,7 @@
 import type { DayState, Goal, IncomeStream, IsoDay, Obligation, Pence, Question, WeekPlan } from '../types';
 import { floorToPound, formatExact } from '../money';
 import { formatDayMonth } from '../clock';
-import { bold, billAmount, displayName, dueWhen, exampleMoney, listBlock, money, moneyLeft, optionLines, paragraphs, singleQuestionMark } from './format';
+import { bold, billAmount, day, displayName, dueWhen, exampleMoney, listBlock, money, moneyLeft, optionLines, paragraphs, singleQuestionMark } from './format';
 
 const NEXT_WEEK = 'Next week starts fresh on Monday.';
 
@@ -570,6 +570,24 @@ export function whichToUndo(items: { amount: Pence; label?: string }[]): string 
   const list = named.length <= 2 ? named.join(' or ') : `${named.slice(0, -1).join(', ')} or ${named[named.length - 1]}`;
   const first = items[0];
   return `Which one: ${list}? Say it with the amount, like "undo the ${exact(first.amount)}${first.label ? ` ${first.label}` : ''}".`;
+}
+/**
+ * Finish build (19 Nov): "undo the £12 on lunch" found no change to undo, but one spend they logged themselves fits. Nothing changes
+ * until a clear yes.
+ */
+export function removeOwnAsk(i: { amount: Pence; label?: string; day: IsoDay }): string {
+  return `Remove the ${exact(i.amount)}${onWhat(i.label)} from ${day(i.day)}? Reply yes or no.`;
+}
+/** Finish build (19 Nov): several of their own logs fit: which one, by day. Nothing changes. */
+export function whichToRemove(items: { amount: Pence; label?: string; day: IsoDay }[]): string {
+  const named = items.map((i) => `the ${exact(i.amount)}${onWhat(i.label)} from ${day(i.day)}`);
+  const list = named.length <= 2 ? named.join(' or ') : `${named.slice(0, -1).join(', ')} or ${named[named.length - 1]}`;
+  const first = items[0];
+  return `Which one: ${list}? Say it with the day, like "remove the ${exact(first.amount)}${onWhat(first.label)} from ${day(first.day)}".`;
+}
+/** Finish build (19 Nov): "undo" after a removal: the spend is back. */
+export function putBackSpend(i: { amount: Pence; label?: string; figure: string }): string {
+  return `Put back: ${exact(i.amount)}${onWhat(i.label)}. ${i.figure}`;
 }
 export function noSuchChange(): string {
   return "I can't find that to undo, so I haven't changed anything.";

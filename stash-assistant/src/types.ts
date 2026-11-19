@@ -750,7 +750,12 @@ export type FlowState = (
   /** Owner test, 16 Nov 2026: "undo" with something in between asked "Do you mean the £4 on coffee?"; a yes undoes that one change (UndoRecord.at). */
   | { type: 'undo_confirm'; recAt: IsoTime; at: IsoTime; /** Polish run: the flow that was open when "undo" asked; open again once the undo question is answered. */ held?: FlowState;
       /** Polish run (live rig): the words naming the change asked about; several changes can share one time on a clock that stands still. */ recSay?: string;
-      /** Fix round 1: the id of the record asked about (UndoRecord.id): a yes removes exactly that one. */ recId?: string }
+      /** Fix round 1: the id of the record asked about (UndoRecord.id): a yes removes exactly that one. */ recId?: string;
+      /**
+       * Finish build (19 Nov): no undo record is behind this question. "undo the £12 on lunch" found nothing in the undo list, so the
+       * person's own log (a cash_ entry, no bank row) with that amount and words was found instead: a yes removes exactly that one.
+       */
+      ownTxnId?: string }
   | { type: 'free_text_answer'; questionId: string; attempts: number; at?: IsoTime; /** Hardening round 3: "How much a week should I plan on?" was asked. */ amount?: true;
     /** Open items (19 Nov): "How much did Jay pay?" was asked (a split_paid question), not the simpler second try. */ howMuch?: true }
   /** "Is that the £12 Pret from the bank?" asked after a cash log that looks like a payment already synced (yes: keep one, no: keep both). */
@@ -845,6 +850,11 @@ export type UndoChange =
   | { kind: 'category_plan'; before: CategoryPlan | null; saved: CategoryPlan }
   /** Task 13.1 (SCREENSHOT_ENABLED=1 only): the spends one yes added from a bank-app screenshot; undo removes them all (brain/screenshotTurn.ts). */
   | { kind: 'screenshot_batch'; txns: Txn[]; totalMinor: Pence }
+  /**
+   * Finish build (19 Nov): one of the person's own logs removed by a yes to "Remove the £12 on lunch from Thu 19 Nov?" (it had no undo
+   * record left): undo puts that exact spend back.
+   */
+  | { kind: 'spend_removed'; txn: Txn; shown?: string }
   /** Fix round 3 (item 10): two spends logged from one text ("spent £12 on lunch and £5 on coffee"); undo removes both. */
   | { kind: 'spends'; txns: Txn[]; shown: string[] }
   /**
