@@ -269,7 +269,7 @@ export function userTextForModel(text: string, ctx: ChatContext): string {
  */
 export function replyUserText(text: string, ctx: ChatContext): string {
   const lines = ctx.replyDetail === 'short' ? 2 : ctx.replyDetail === 'detailed' ? 10 : 5;
-  return `${userTextForModel(text, ctx)}\n\n[Stash: reply in at most ${lines} lines in all, each "• " line one; a list of at most 3 items; figures copied exactly from CONTEXT, in digits; never count things yourself; no closing question unless you must ask what they mean.]`;
+  return `${userTextForModel(text, ctx)}\n\n[Stash: reply in at most ${lines} lines in all, each "• " line one; a list of at most 3 items; figures copied exactly from CONTEXT, in digits; never count things yourself; no avoided word even if their message has it (bad, waste); never say you did, left or changed anything; no closing question unless you must ask what they mean.]`;
 }
 
 /**
