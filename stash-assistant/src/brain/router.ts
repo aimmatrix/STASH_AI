@@ -1441,7 +1441,8 @@ async function route(c: Ctx, raw: string): Promise<void> {
     if (yesNoOpen(state.flow) || (q && q.status === 'asked' && YES_NO_KINDS.has(q.kind) && !(knowledgeOn() && forgetAllWaiting(state)))) raw = 'no';
   }
   // (Merge M3: "yes undo", "yes undo it" at "Undo the £12 on lunch?" is its yes; anywhere else "undo" after a yes takes it back.)
-  if (!c.parked && !c.images && raw && state.flow?.type === 'undo_confirm' && /^(?:yes|yeah|yep|yup|ok|okay|sure)[\s,]+undo(?: it| that| please)*[.!]*$/i.test(raw.trim())) raw = 'yes';
+  // (Review MR7a A1: as the rewrites above, never while the forget-everything ask is waiting.)
+  if (!c.parked && !c.images && raw && state.flow?.type === 'undo_confirm' && !(knowledgeOn() && forgetAllWaiting(state)) && /^(?:yes|yeah|yep|yup|ok|okay|sure)[\s,]+undo(?: it| that| please)*[.!]*$/i.test(raw.trim())) raw = 'yes';
   // (Review MR6a: "save it", "yes save it" at "Shall I save it?", "yes start it" at a goal's read-back, "yes move it" at the leftover offer:
   // the question's own action said back is its yes.)
   // (Review MR7a A1, A2: only while that read-back is still the last thing asked: never under the forget-everything ask, and never once
