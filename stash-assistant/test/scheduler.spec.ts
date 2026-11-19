@@ -390,7 +390,9 @@ describe('Sunday 18:00 weekly review', () => {
     await afterNewTxns(w.deps, w.userId, [spend('big-2', '2026-11-17', 40000)], { source: 'bank' });
     await advanceTo(w.deps, at('2026-11-22', '18:00'), NO_FEED);
     const second = w.ofKind('weekly_review')[1];
-    expect(second.text).toContain('over, no stress');
+    // (Live findings L9, 19 Nov 2026: £170 over a £230 week is no small overshoot: the figure is said plainly, no "no stress".)
+    expect(second.text).toContain('£170 over.');
+    expect(second.text).not.toContain('no stress');
     expect(w.state.flags.streak).toBe(0);
   });
 

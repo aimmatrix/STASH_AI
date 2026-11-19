@@ -368,7 +368,7 @@ describe('9. wording and layout', () => {
     const ask = (await p.run('split a 48 pound dinner with my mate sam')).out;
     expect(ask).toMatch(/^Split £48 .*you and Sam\. Shall I save it\?$/);
     const saved = (await p.run('yes')).out;
-    expect(saved).toMatch(/Split saved: Sam owes you £24\.\n\nForward the next message to Sam\./);
+    expect(saved).toMatch(/Split saved: Sam owes you £24\.\n\nForward the next message and its link to Sam\./);
     expect(saved).toMatch(/\n\nHow should people pay you back\?/);
   });
   it.each(['split £30 pizza with my friend Jay', 'split £30 pizza with my flatmate Jay', 'split £30 pizza with my brother Jay'])('g. "%s" names Jay', async (t) => {

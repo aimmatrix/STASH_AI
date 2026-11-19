@@ -1,0 +1,143 @@
+// Live findings L1 (19 Nov 2026, real iMessage on the demo): "im so stressed about money" got a paragraph of arithmetic, "idk what to
+// do" and "just tell me what to do with my money" got the whole help menu twice in a row, and "hmm ok" got the long arithmetic again.
+//
+// Three readings, by rules only (no model is asked, nothing is saved, logged or changed):
+//  - a money WORRY said as a feeling ("im so stressed about money", "i'm skint", "money is really worrying me"): one short kind line that
+//    does not minimise or lecture, ONE concrete thing from their own figures, and one short offer. Three sentences at most.
+//  - a VAGUE follow-up ("idk what to do", "so what now", "just tell me what to do with my money"): one or two practical things from
+//    their own figures, never investing. Said with nothing going on it is left to the router as before (the help menu), except the
+//    ones that name their money, which always get the practical things.
+//  - an ACKNOWLEDGEMENT after an answer ("hmm ok", "fair enough", "makes sense"): one short line, never the last answer again.
+// crisisTurn.ts (self-harm, acute distress) runs before all of this and still wins: "drowning", "cant cope" never reach here.
+// FAIL-SAFE (a user's sentence): a text that could be a question, a request or anything with an amount in it is left to the router.
+import type { Category, Pence, Snapshot, UserState } from '../types';
+import { diffDays } from '../clock';
+import { capByBalance } from '../engine/balanceCap';
+import { privateModeOn } from '../lock/privateMode';
+import { billAmount, dueWhen, money, moneyLeft } from '../copy/format';
+import { spendingBetween } from './openChat';
+import { WORRY_LEADS, worryCopy } from '../copy/worry';
+
+/** Lower case, curly quotes plain, "dont" / "don't" the same, no end punctuation. */
+function plain(raw: string): string {
+  return String(raw ?? '').toLowerCase().replace(/[’‘`]/g, "'").replace(/'/g, '').replace(/[!.…]+$/g, '').replace(/\s+/g, ' ').trim();
+}
+
+/** The feeling words. "drowning", "cant cope", "panicking about money" are crisisTurn.ts's (acute distress) and never get here. */
+const FEELING = /\b(?:stress(?:ed|ing|es|ful)?|worr(?:ied|ying|ies|y)|anxious|anxiety|scared|terrified|frightened|overwhelm(?:ed|ing)|struggling|freaking out|panicky|ashamed|embarrassed|gutted|depressed|down about|fed up|sick of (?:being )?(?:broke|skint)|on edge)\b/;
+/** Words that are a money worry on their own ("im skint", "i'm broke again"). */
+const BROKE = /\b(?:broke|skint|brassic|hard up|strapped|money (?:is|s) (?:so |really |super )?tight|tight on money|no money|out of money|running out of money|behind on (?:my )?(?:bills|rent)|in (?:a lot of )?debt|always short)\b/;
+const MONEY = /\b(?:money|cash|finances?|bills?|rent|debt|debts|spending|overdraft|bank|budget|payday|card)\b/;
+/** Someone else's worry ("my mum is stressed about money") is not theirs to be answered so. */
+const OTHER_PERSON = /\b(?:he|she|they|hes|shes|theyre|mum|mom|dad|mother|father|partner|wife|husband|boyfriend|girlfriend|bf|gf|friend|mate|brother|sister|son|daughter|flatmate|housemate|boss)\b/;
+/** A question or request lead: "why am i always skint", "am i broke", "how do i stop being broke" are questions with their own answers. */
+const QUESTION_LEAD = /^(?:why|how|what|when|where|which|who|can|could|should|would|will|is|am|are|do|does|did|was|were|have|has|any|show|tell|give|help)\b/;
+/** Words that show a request of another kind inside it ("stressed, can I afford a coat", "skint, find me a cheap kettle"). */
+const ASKS_MORE = /\?|\b(?:afford|find|search|split|send|pay|owe|owes|save for|goal|spent|spend £|log|undo|remind)\b|[£₦$€]\s?\d|\b\d+(?:\.\d+)?\s?(?:quid|pounds?|k)\b/;
+
+/** Is this text a money worry said as a feeling, about themselves? */
+export function moneyWorry(raw: string): boolean {
+  const t = plain(raw);
+  if (!t || t.length > 160 || QUESTION_LEAD.test(t) || ASKS_MORE.test(t) || OTHER_PERSON.test(t)) return false;
+  if (BROKE.test(t)) return true;
+  return FEELING.test(t) && MONEY.test(t);
+}
+
+/** A vague follow-up: what to do next. `money`: it names their money, so it gets the practical things even with nothing going on. */
+const VAGUE = /^(?:(?:so|ok|okay|right|hmm|um|well|but)\s+)?(?:(?:i\s+)?(?:idk|dunno|dont know|do not know|have no idea|no idea)\s+what\s+(?:to do|i should do|im meant to do)|what\s+(?:do|should|can)\s+i\s+do(?:\s+now)?|what\s+now|now\s+what|(?:just\s+)?tell\s+me\s+what\s+(?:to do|i should do))(?:\s+(?:with|about)\s+(?:my\s+)?(?:money|finances|spending))?(?:\s+then|\s+now)?$/;
+const VAGUE_MONEY = /\b(?:with|about)\s+(?:my\s+)?(?:money|finances|spending)\b/;
+export function vagueFollowUp(raw: string): { money: boolean } | null {
+  const t = plain(raw).replace(/\?+$/, '').trim();
+  if (!t || /\b(?:about (?:it|that|this))\b/.test(t)) return null; // ("what can i do about it": the model answers it with the thread, as before)
+  if (!VAGUE.test(t)) return null;
+  return { money: VAGUE_MONEY.test(t) };
+}
+
+/**
+ * An acknowledgement that is no yes ("hmm ok", "fair enough", "makes sense", "i see", "ah right"). "ok", "okay", "right", "alright",
+ * "sure" are read as a yes by the rules and keep their own reply (afford.ts noted, or the yes to what is open). A bare "hmm" is no
+ * acknowledgement (it is thinking): it keeps its reply too.
+ */
+const ACK = /^(?:(?:hmm+|hm+|mm+|ah+|oh+|ahh+|ohh+)\s+(?:ok|okay|okey|k|right|i see|fair|fair enough|got it|gotcha)|(?:ok|okay)\s+(?:fair|fair enough|i see|makes sense|that makes sense|gotcha|got you)|fair enough|fair|makes sense|that makes sense|i see|i get it|gotcha|got you|understood|right ok|right okay|right i see)(?:\s+(?:then|thanks|cheers|mate))?$/;
+export function plainAck(raw: string): boolean {
+  const t = plain(raw);
+  return !!t && !t.includes('?') && ACK.test(t);
+}
+
+/** The last thing Stash said was a worry reply or the practical things (this module's own lines). */
+export function lastWasWorry(lastText: string | undefined): boolean {
+  const t = String(lastText ?? '');
+  return WORRY_LEADS.some((l) => t.startsWith(l)) || t.startsWith(worryCopy.NEXT_LEAD) || t.startsWith(worryCopy.NEXT_AGAIN_LEAD);
+}
+
+const KIND: Partial<Record<Category, string>> = { Food: 'Food', Transport: 'Transport', Shopping: 'Shopping', Entertainment: 'Going out', Health: 'Health', Subscriptions: 'Subscriptions', Other: '' };
+
+/** The week's figures as the fixed week reply gives them (capped by the balance when that holds them down: then not said here). */
+function weekLeft(state: UserState, snap: Snapshot): { left: Pence; perDay: Pence; over: boolean } | null {
+  if (privateModeOn(state)) return null;
+  const capped = capByBalance(state, snap.day);
+  if (capped.cap !== undefined) return null; // (what is left is a balance then: a locked topic, said only by the week reply)
+  const d = capped.day;
+  const perDay = Math.floor(Math.max(0, d.remainingWeek) / Math.max(1, d.daysLeftIncludingToday) / 100) * 100;
+  return { left: d.remainingWeek, perDay: d.daysLeftIncludingToday > 1 ? perDay : 0, over: d.remainingWeek <= 0 };
+}
+
+/** The next bill due this week (today on), soonest first. */
+function nextBill(snap: Snapshot): { label: string; amount: Pence; when: string } | null {
+  const b = [...(snap.plan.billsThisWeek ?? [])].filter((x) => x.due >= snap.today).sort((a, b2) => (a.due < b2.due ? -1 : a.due > b2.due ? 1 : 0))[0];
+  return b ? { label: b.label, amount: b.amount, when: dueWhen(b.due, snap.today) } : null;
+}
+
+/** The kind with the most everyday spending this month so far (never "other"), or null. */
+function topKind(state: UserState, snap: Snapshot): { name: string; amount: Pence } | null {
+  const monthStart = `${snap.today.slice(0, 8)}01` as typeof snap.today;
+  if (diffDays(monthStart, snap.today) < 3) return null; // (the first days of a month say too little)
+  const s = spendingBetween(state, snap, monthStart, snap.today);
+  const top = [...s.everydayByCat.entries()].filter(([c, v]) => v > 0 && !!KIND[c]).sort((a, b) => b[1] - a[1])[0];
+  return top ? { name: KIND[top[0]]!, amount: top[1] } : null;
+}
+
+/** The worry reply: a kind line, one fact from their figures, one offer. Three sentences. */
+export function worryReply(raw: string, state: UserState, snap: Snapshot): string {
+  const t = plain(raw);
+  const lead = BROKE.test(t) ? worryCopy.LEAD_BROKE : worryCopy.LEAD_STRESS;
+  const w = weekLeft(state, snap);
+  const bill = nextBill(snap);
+  let fact: string;
+  if (w && !w.over) fact = w.perDay > 0 ? worryCopy.leftWeek(moneyLeft(w.left), money(w.perDay)) : worryCopy.leftWeekOnly(moneyLeft(w.left));
+  else if (bill) fact = worryCopy.billCovered(bill.label, billAmount(bill.amount), bill.when);
+  else fact = worryCopy.BILLS_ASIDE;
+  return `${lead} ${fact} ${worryCopy.OFFER}`;
+}
+
+/** One or two practical things from their own figures. Never investing, never a product. */
+export function nextSteps(state: UserState, snap: Snapshot): string {
+  const w = weekLeft(state, snap);
+  const top = topKind(state, snap);
+  const lines: string[] = [];
+  if (w && !w.over && w.perDay > 0) lines.push(worryCopy.stepPerDay(money(w.perDay), moneyLeft(w.left)));
+  else if (w && !w.over) lines.push(worryCopy.stepLeftOnly(moneyLeft(w.left)));
+  else if (w) lines.push(worryCopy.STEP_OVER);
+  if (top) lines.push(worryCopy.stepTopKind(top.name, money(top.amount)));
+  if (lines.length < 2) {
+    const bill = nextBill(snap);
+    lines.push(bill ? worryCopy.billCovered(bill.label, billAmount(bill.amount), bill.when) : worryCopy.BILLS_ASIDE);
+  }
+  return `${worryCopy.NEXT_LEAD} ${lines.slice(0, 2).join(' ')}`;
+}
+
+/** The acknowledgement: after a worry reply or the practical things, a line that keeps the door open; else a plain one. */
+export function ackReply(lastText: string | undefined): string {
+  return lastWasWorry(lastText) ? worryCopy.ACK_AFTER_WORRY : worryCopy.ACK;
+}
+
+/** Asked for the practical things again straight after them: never the same reply twice; the bills line instead. */
+export function nextAgain(snap: Snapshot): string {
+  const bill = nextBill(snap);
+  return `${worryCopy.NEXT_AGAIN_LEAD} ${bill ? worryCopy.billCovered(bill.label, billAmount(bill.amount), bill.when) : worryCopy.BILLS_ASIDE}`;
+}
+
+/** Help asked again straight after the help menu: never the menu twice in a row. */
+export function helpAgain(): string {
+  return worryCopy.HELP_AGAIN;
+}

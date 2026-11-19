@@ -287,7 +287,7 @@ describe('notes: "remember that …"', () => {
     expect(await w.say('remember that I get paid on the 25th')).toEqual(['Got it, I\'ll remember: "I get paid on the 25th". Say "what do you remember" to see everything I keep.']);
     await w.say('remember that my rent goes up to £900 in January');
     expect((await w.say('what do you remember'))[0]).toContain('• I get paid on the 25th');
-    await w.say('when do I get paid?');
+    await w.say('is my pay enough to cover everything?'); // (live findings L4: "when do I get paid?" is the code's own now, before any model)
     const ctx = llm.replyCalls.at(-1)!.ctx;
     // Review fix 2: a note is a pinned message of theirs: the same masking as a turn (a turn keeps its amounts, so the note does too).
     expect(ctx.memory).toEqual(expect.arrayContaining(['They said: I get paid on the 25th', 'They said: My rent goes up to £900 in January']));

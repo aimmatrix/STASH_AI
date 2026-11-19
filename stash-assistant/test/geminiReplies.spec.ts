@@ -165,7 +165,8 @@ describe('a plain question whose model answer the guard refused twice', () => {
     const llm = new FakeLlm({ classify: { intent: { type: 'unknown' }, confidence: 0.9, source: 'llm', facts: true }, reply: 'You have 2 regular payments coming in.' });
     const w = await person(llm);
     const out = await w.ask('when do I get paid?');
-    expect(llm.replyCalls.length).toBe(2);
+    // (Live findings L4, 19 Nov 2026: a pay-day question is the code's own for every account, before any model: no model call at all now.)
+    expect(llm.replyCalls.length).toBe(0);
     expect(out).toMatch(/Your next pay is due Mon 30 Nov/);
     expect(out).not.toMatch(/Here's how I got/);
   });

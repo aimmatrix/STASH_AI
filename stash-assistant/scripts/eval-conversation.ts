@@ -306,8 +306,23 @@ const CONVERSATIONS: Conversation[] = [
     S('is my spending on food normal', 'food this month beside the same days last month', ok(hasFig(thisMonth('Food'), 'spent', /food/i))),
     S('how much on subscriptions this month', 'subscriptions this month', ok(has(/subscriptions/i), has(/month/i), any(hasFig(thisMonth('Subscriptions'), 'spent', /subscriptions/i), (t) => thisMonth('Subscriptions')(fx(t)) === 0 && /Nothing on subscriptions/.test(t.reply)), lacks(/so far this week/))),
   ] },
+  // (Live findings L1, 19 Nov 2026: a worry got arithmetic, "idk what to do" and "just tell me…" the help menu twice, "hmm ok" the
+  // arithmetic again. Short and kind, a figure of their own, never the menu, never the same reply twice.)
+  { id: 'own-worry', title: 'A money worry and vague follow-ups', answered: true, steps: [
+    S('im so stressed about money', 'one kind line, one of their figures, three sentences at most, no arithmetic', ok(has(/£\d/), lacks(/worked out|income of|no stress|Text me like a mate/i), (t) => t.reply.split(/(?<=[.!?])\s+/).length <= 3)),
+    S('idk what to do', 'practical things from their figures, never the menu', ok(notRepeat, has(/£\d/), lacks(/Text me like a mate/))),
+    S('just tell me what to do with my money', 'practical, never the menu, never the same reply, never investing', ok(notRepeat, lacks(/Text me like a mate|invest|crypto|shares/i))),
+    S('hmm ok', 'one short acknowledgement', ok(notRepeat, (t) => t.reply.length <= 80 && !t.reply.includes('\n//\n'))),
+  ] },
+  // (Live findings L5, 19 Nov 2026: a gift with no thing named got "What should I look for? Try "find me running shoes…"". Needs
+  // SEARCH_ENABLED=1, as on the demo.)
+  { id: 'own-gift', title: 'A gift with a budget', answered: true, steps: [
+    S('i need a birthday present for my mum, about 25 quid', 'one question about what she likes, at that budget; never running shoes', (t) => noChange(t) && /What sort of thing does she like\?/.test(t.reply) && /£25/.test(t.reply) && !/running shoes/.test(t.reply)),
+  ] },
   { id: 'own-safe', title: 'Changes stay careful', answered: true, steps: [
     S('spent 5 on coffee', 'logged £5', logged(500), { mustNot: true }),
+    // (Live findings L2, 19 Nov 2026: "no i meant 30" right after a spend got the not-sure line; it changes that spend, nothing else.)
+    S('no i meant 6', 'the coffee changed to £6, no second spend', (t) => t.after.txns.length === t.before.txns.length && t.after.txns.some((x) => x.amount === -600) && /Changed/.test(t.first), { mustNot: true }),
     S('what if i spent 50 on shoes', 'nothing logged', (t) => noChange(t) && !/^Got it/.test(t.first), { mustNot: true }),
     S('how much would i have if i put 20 in italy', 'nothing added', (t) => noChange(t) && !/^Added/.test(t.first), { mustNot: true }),
     S('should i cancel the holiday goal?', 'nothing cancelled', (t) => noChange(t) && !/dropped/.test(t.first), { mustNot: true }),

@@ -55,10 +55,13 @@ export function periodSpent(period: string, total: { total: string } | { spent: 
   return parts ? `${lead} ${parts}` : lead;
 }
 
-export const NO_PAY_SEEN = "I can't see a regular pay coming in yet, so I can't say when it lands.";
-export function payDay(day: string, days: number, from: string): string {
-  return `${bold(`Your next pay is due ${day}`)}${days > 0 ? ` (${days} day${days === 1 ? '' : 's'})` : ' (today)'}: ${from}.`;
+export const NO_PAY_SEEN = "I can't see a regular pay coming in yet, so I can't say when it lands. If it goes into an account you haven't linked, text \"link bank\" to add it.";
+export function payDay(day: string, days: number, from: string, others: string[] = []): string {
+  const first = `${bold(`Your next pay is due ${day}`)}${days > 0 ? ` (${days} day${days === 1 ? '' : 's'})` : ' (today)'}: ${from}.`;
+  // (Live findings L4: several incomes, the others named with their next day.)
+  return others.length ? `${first} After that, ${others.join(' and ')}.` : first;
 }
+export function payAlso(from: string, day: string): string { return `${from} on ${day}`; }
 
 export function billsIn(period: string, bills: string[], total: string | null): string {
   if (bills.length === 0) return bold(`Nothing due ${period} that I can see.`);

@@ -675,7 +675,11 @@ export function comparisonReply(raw: string, f: MoneyFacts): string | null {
   if (now === before) return `About the same: ${formatMoney(now)} ${label} ${period}, the same as ${same}.`;
   const isMore = now > before;
   const yes = isMore === wantsMore;
-  return `${yes ? 'Yes' : 'No'}, ${formatMoney(now)} ${label} ${period}. That's ${formatMoney(Math.abs(now - before))} ${isMore ? 'more' : 'less'} than ${same} (${formatMoney(before)}).\n\nBills aren't included.`;
+  // (Live findings L7, 19 Nov 2026: "and how does that compare to last month" got "Yes, £15,870…": a yes or no answers only a question
+  // that asked one, "am I spending more than last month?"; "how does it compare" gets the figures alone.)
+  const polar = asked[1] !== undefined && !/^(?:and |so |but |ok )?(?:how|what|why|where|which|who)\b/.test(t.trim());
+  const lead = polar ? `${yes ? 'Yes' : 'No'}, ${formatMoney(now)}` : formatMoney(now);
+  return `${lead} ${label} ${period}. That's ${formatMoney(Math.abs(now - before))} ${isMore ? 'more' : 'less'} than ${same} (${formatMoney(before)}).\n\nBills aren't included.`;
 }
 
 /**

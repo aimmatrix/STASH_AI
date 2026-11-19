@@ -33,6 +33,17 @@ export function spendToday(i: { day: DayState }): string {
   return todayLine(i.day);
 }
 
+/**
+ * Live findings L9 (19 Nov 2026): "That's £1,692 over, no stress." read as dismissive at that size. "no stress" is kept only for a small
+ * overshoot: up to a fifth of the week's amount (£32 on a £230 week: a meal out more than planned, made up next week). Past that it is
+ * a real dent and the line says the figure plainly, with no comment. A fifth, not a tenth: the weekly review's ordinary overshoots
+ * (one takeaway, a round of drinks) stay light; a week gone by more than its own fifth is not something to wave away.
+ */
+export const SMALL_OVER_SHARE = 0.2;
+export function overTail(over: Pence, budget: Pence): string {
+  return budget > 0 && over <= budget * SMALL_OVER_SHARE ? ', no stress' : " this week's amount";
+}
+
 /** 'how am I doing' */
 export function weekStatus(i: { day: DayState; plan: WeekPlan }): string {
   const d = i.day;
@@ -44,7 +55,7 @@ export function weekStatus(i: { day: DayState; plan: WeekPlan }): string {
   // Hardening C2 (MON-10): a £0 week with nothing spent is explained, never "you've used all of this week's amount".
   if (budget <= 0 && spent === 0) return `Your week is ${money(0)} for now: your bills come to more than I can see coming in. Text "why" to see how I worked it out.`;
   if (d.remainingWeek < 0) {
-    return `${head} this week. That's ${money(-d.remainingWeek)} over, no stress. ${NEXT_WEEK}`;
+    return `${head} this week. That's ${money(-d.remainingWeek)} over${overTail(-d.remainingWeek, budget)}. ${NEXT_WEEK}`;
   }
   if (d.remainingWeek === 0) {
     return `${head} this week. That's all of this week's amount. ${NEXT_WEEK}`;

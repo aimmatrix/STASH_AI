@@ -448,12 +448,21 @@ function releaseText(store: Store, id: string, h: HeldText): void {
   (h.deps.timers ?? REAL_TIMERS).clear(h.timer);
 }
 
-/** Is this the one text shape that is held: a split sentence pointing back with no amount, from someone whose photo would be read? */
+/**
+ * Live findings L11: words about a picture just sent, with no amount and nothing else in them: "how much was this", "what's this",
+ * "what did it cost", "log this", "add this receipt", "is this right". Pointing back ("this", "that", "it", "the receipt") is required.
+ */
+const ABOUT_PHOTO_RE = /^(?:(?:and|so|ok|okay|hey|hi)[,\s]+)?(?:how much (?:was|is|did|does) (?:this|that|it)(?: one| receipt| cost| come to| come to in total)?|how much (?:was|is) (?:the|my) receipt|what(?:'s|s| is| was) (?:this|that)(?: one| receipt| for)?|what did (?:this|that|it) (?:cost|come to)|what(?:'s|s| is) the total(?: on (?:this|that|it))?|(?:log|add|save|scan|read|check) (?:this|that|it|this receipt|that receipt|the receipt)(?: (?:for me|please|pls))?|is (?:this|that) right|(?:here(?:'s|s| is) )?(?:the|my) receipt)[\s?.!]*$/i;
+
+/** Is this a text shape that is held: a split sentence pointing back with no amount, or words about a picture (ABOUT_PHOTO_RE), from someone whose photo would be read? */
 function holdableSplitText(state: NonNullable<ReturnType<Store['get']>>, i: InboundInput, now: Date): boolean {
   const text = String(i.text ?? '').trim();
-  if (!text || (i.photos && i.photos.media.length > 0) || !splitOn()) return false;
-  const s = parseSplitWords(text);
-  if (s?.kind !== 'new' || s.ref !== 'that' || s.totalMinor !== undefined) return false;
+  if (!text || (i.photos && i.photos.media.length > 0)) return false;
+  const s = splitOn() ? parseSplitWords(text) : null;
+  const splitBack = s?.kind === 'new' && s.ref === 'that' && s.totalMinor === undefined;
+  // (Live findings L11, 19 Nov 2026: a receipt photo then "how much was this" 1.5 s later was answered about the PREVIOUS receipt: the
+  // words came first and only a split sentence was held. A question or ask about a picture with no amount is held the same way.)
+  if (!splitBack && !ABOUT_PHOTO_RE.test(text)) return false;
   // Something it could be the answer to: never held (it is read now, as without the wait).
   // (Hardening round 3, rig T5 EDGE-10: a set-up question left asked can never take a split text (brain/setupAnswer.ts), so it no longer
   // stops the hold; only the questions that read texts themselves do: a basket's "What did you get?" and a split's "Has Jay paid?".)

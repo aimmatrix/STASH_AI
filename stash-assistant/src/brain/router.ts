@@ -26,7 +26,7 @@ import { addDays, formatDayMonth, localMinutes, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { recordInbound } from '../transport/outbox';
 import { track } from '../analytics';
-import { buildChatContext, dayWords, namesToRedact, payerNamesBack, recomputePlan, refresh, threadTurns } from './context';
+import { buildChatContext, dayWords, namesToRedact, noSomeonePayee, payerNamesBack, recomputePlan, refresh, threadTurns } from './context';
 import { spendingQuery } from './spendingQueries';
 import { afterNewTxns } from './events';
 import { continueAfterGoal, isLinking, linkingReply, relinkMessage, relinkUrl, reminderToggle, type LinkingHooks, type Say } from './linking';
@@ -79,6 +79,7 @@ import { notMeSendTurn, sendMoneyTurn } from './sendMoneyTurn';
 import { scheduledListTurn } from './sendLater';
 import { secretTurn } from './secretTurn';
 import { crisisReply } from './crisisTurn';
+import { ackReply, helpAgain, lastWasWorry, moneyWorry, nextAgain, nextSteps, plainAck, vagueFollowUp, worryReply } from './worryTurn';
 import { dormantTurn } from './dormantTurn';
 import { lockTurn } from './lockTurn';
 import { privateTurn } from './privateTurn';
@@ -112,7 +113,7 @@ import { runwayOn, runwayTurn } from './runwayTurn';
 import { accountsAsk, accountsReply } from './balanceTurn';
 import { AMOUNT_CHANGE, CLEAR_CANCEL, CORRECTION_ANY, HARMLESS, pastYesFillers, plainNo, plainYes, readReply, strictYesRaw, type RestRead, doubtMarks } from './replyRead';
 import { correctionShape, correctsLast, followUpShape, goalsNamedIn, kindsOf, plainForCode, questionShape, rulesOwnQuestion } from './askRead';
-import { accountCompareReply, asksSomething as asksQuestion, cantLine, codeAnswer, gotLead, namesOther, namesShop, type CodeReply } from './askAnswers';
+import { accountCompareReply, asksSomething as asksQuestion, cantLine, codeAnswer, gotLead, namesOther, namesShop, payDayReply, type CodeReply } from './askAnswers';
 import * as askCopy from '../copy/ask';
 import { sandboxTransfersTurn } from './sandboxTransfers';
 import { describeOwe, oweTurn, readNeed, undoOwe } from './oweTurn';
@@ -135,7 +136,7 @@ import { receiptShopShown } from '../receipts/receipt';
 import { ownWordsTurn } from './ownWordsTurn';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
-  amountOf, buyingWish, someonePaid, goalsListAsk, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, isLoneAmount, parseCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf, answerOf, isAdviceAsk,
+  amountOf, buyingWish, someonePaid, goalsListAsk, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, isLoneAmount, parseCorrection, meantCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf, answerOf, isAdviceAsk,
   type Correction, type CorrectionKind, type Topic, type TxnCorrection,
   parseSplitReply, isOpenQuestion,
 } from './rules';
@@ -1273,6 +1274,44 @@ function lastBeforeTurn(c: Ctx): OutboundMessage | undefined {
   return c.state.outbox[c.state.outbox.length - 1 - c.sent.length];
 }
 
+/** Live findings L1: Stash's last message before this turn that the person saw as a message (never a system line). */
+function lastSaidBefore(c: Ctx): OutboundMessage | undefined {
+  return c.state.outbox.slice(0, c.state.outbox.length - c.sent.length).reverse().find((m) => m.kind !== 'system');
+}
+
+/**
+ * Live findings L2: nothing at all is open for this text to answer: no flow (now or when the turn began), no text handled as itself, no
+ * question asked or waiting, no wish, goal or split ask, no forget-everything ask, no kept subject still live, and Stash's last message
+ * asks nothing. Only then may "no 30" be a correction of the spend just logged.
+ */
+function nothingOpen(c: Ctx, open: unknown, waiting: unknown): boolean {
+  const { state } = c;
+  if (c.images || c.rewritten || state.flow || c.flowAtStart || c.parked || c.notAnswer || open || waiting || c.wishAsk || state.wishAsk || state.goalAsk
+    || state.splitAsk || c.splitAsk || forgetAllWaiting(state) || openQuestion(state, c.now) || latestAsked(state, c.now, FREE_TEXT_ANSWER_MS)) return false;
+  if (state.topic && topicLive(state.topic, c.now)) return false;
+  const last = lastSaidBefore(c);
+  return !last || !asksSomething(last.text);
+}
+
+/** Live findings L1: how long after Stash's last message a vague "what now" or a "hmm ok" is still part of that conversation. */
+const FEELING_TALK_MS = 30 * 60_000;
+
+/** Live findings L1 (brain/worryTurn.ts): a money worry, a vague "what now", an acknowledgement. Rules only; nothing changes. */
+async function feelingTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
+  const { state } = c;
+  const last = lastSaidBefore(c);
+  const talking = !!last && recent(last.at, c.now, FEELING_TALK_MS);
+  // (Never the same reply twice in a row: a second worry straight after the first gets the practical things; asked again after those,
+  // one short line.)
+  const steps = nextSteps(state, snap);
+  const stepsOrAgain = last?.text === steps ? nextAgain(snap) : steps;
+  if (moneyWorry(raw)) { c.readOnly = true; await say(c, 'reply', lastWasWorry(last?.text) ? stepsOrAgain : worryReply(raw, state, snap)); return true; }
+  const vague = vagueFollowUp(raw);
+  if (vague && (vague.money || talking)) { c.readOnly = true; await say(c, 'reply', stepsOrAgain); return true; }
+  if (plainAck(raw) && talking && !asksSomething(last!.text)) { c.readOnly = true; await say(c, 'reply', ackReply(last!.text)); return true; }
+  return false;
+}
+
 /**
  * Fix round 2: a bare answer: yes, no, ok, a number or a near-yes ("sure", "go ahead"): it can only answer the last thing asked.
  * Fix round 3 (C2): read by the SAME function every handler takes its yes, no or option from (rules.ts answerOf), plus anything else a
@@ -1845,6 +1884,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
   const yesBack = ((yesNoOpen(state.flow) || (!state.flow && !!open && YES_NO_KINDS.has(open.kind))) && !!takesBackYes(raw, snap.today)?.amount)
     || ((yesNoOpen(state.flow) || state.flow?.type === 'clarify' || (!state.flow && !!open)) && noWithNewAmount(raw)) || (yesNoOpen(state.flow) && yesWithOtherAmount(raw));
   const correction = topicOwns || yesBack ? null : (parseCorrection(raw, snap.today) ?? splitUndoRef(raw)); // (task 11.1: "undo the dinner split", SPLIT_ENABLED=1 only)
+  // (Live findings L2, 19 Nov 2026: "no i meant 30", "i meant 30", "no 30" right after a spend reach the same correct() path as "actually
+  // it was 30", ONLY with nothing open at all: with any question, read-back or ask open, the text is read exactly as before.)
+  const meant = !correction && !topicOwns && !yesBack && nothingOpen(c, open, waiting) ? meantCorrection(raw) : null;
+  if (meant && (await correct(c, meant, snap))) return;
   if (state.flow?.type === 'redo' && (await redoFlow(c, raw, correction, rr, snap))) return;
   if (correction && (await correct(c, correction, snap))) return;
   // (Open items, 19 Nov, MR2b N11: "actually lunch was £15, and £3 bus": a correction of a spend and a sure new spend in one text. The
@@ -2022,6 +2065,14 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // 4. An active flow gets first go.
   if (state.flow && (await handleFlow(c, raw, rr, snap))) return;
 
+  // 4-feel. Live findings L1 (19 Nov 2026, real iMessage): "im so stressed about money" got a paragraph of arithmetic, "idk what to do"
+  //     and "just tell me what to do with my money" the help menu twice, "hmm ok" the long arithmetic again. With nothing open, by rules
+  //     (brain/worryTurn.ts): a money worry gets one kind line, one fact from their figures and one offer; a vague "what now" in a
+  //     conversation (or one naming their money) gets one or two practical things from their figures; an acknowledgement that is no yes
+  //     ("hmm ok", "fair enough") right after an answer gets one short line. crisisTurn.ts ran before all of this and still wins.
+  if (!c.images && !c.rewritten && !state.flow && !c.flowAtStart && !c.parked && !c.notAnswer && !open && !waiting && !c.wishAsk && !state.goalAsk
+    && !state.splitAsk && !forgetAllWaiting(state) && (await feelingTurn(c, raw, snap))) return;
+
   // 4-ask. Conversation push (17 Nov 2026, tester D: "it repeatedly answered questions with the wrong period or lost the subject of a
   //     follow-up"). A question the rules do not own EXACTLY is read by the model first (questionTurn: a catalogue sentence, or the
   //     guarded open answer); then the code answers for what a question names (askedAnswerTurn: a kind in a period, one goal, today's
@@ -2054,6 +2105,14 @@ async function route(c: Ctx, raw: string): Promise<void> {
     }
   }
   if ((followUpShape(raw) && normaliseText(raw).split(' ').length >= 2) || correctionShape(raw)) c.noRepeat = true;
+  // (Live findings L4, 19 Nov 2026: "when do i get paid" on an account with several incomes went to the model, which read it as
+  // `explain` and sent the week's sum. A pay-day question is the code's own for every account, before any model: the soonest pay, the
+  // other incomes with their next day, or plainly that none is seen and what would help.)
+  if (!c.images && payDayReply(raw, state, snap)) {
+    const pd = payDayReply(raw, state, await currentSnapshot(c, snap));
+    // (Their own note about pay, "I get paid on the 25th", rides it in their words, as it rode the model's answer: router.ts noteLineFor.)
+    if (pd) { if (c.asOf) c.figures = true; c.readOnly = true; await sayCode(c, { ...pd, text: withNoteLine(pd.text, noteLineFor(state, raw, c.now)) }); return; }
+  }
   const plainAsk = !c.images && plainForCode(raw);
   if (plainAsk && (await askedAnswerTurn(c, raw, rr, snap, { waiting: !!waiting || !!open }))) return;
   if (!c.images && (await questionTurn(c, raw, rr, snap, !!waiting || !!open))) return;
@@ -3579,7 +3638,9 @@ async function shopTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
     const reading = parseShopReading(raw, out);
     if (reading) {
       const sentence = shopSentence(reading, findLimitSign(c.state));
-      if (await findTurn(c.state, sentence, { deps: c.deps, userId: c.userId, snap, now: c.now, intent: 'unknown', say: (kind, text) => say(c, kind, text) })) return true;
+      // (Live findings L5: their own words go with it, so a gift with no thing named is asked about ("What sort of thing does she like?").)
+      const giftLimit = reading.max !== null ? `${findLimitSign(c.state)}${reading.max}` : undefined;
+      if (await findTurn(c.state, sentence, { deps: c.deps, userId: c.userId, snap, now: c.now, intent: 'unknown', say: (kind, text) => say(c, kind, text), giftText: raw, ...(giftLimit ? { giftLimit } : {}) })) return true;
     }
   }
   return false;
@@ -3632,13 +3693,16 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot, o: { redo?: boole
     if (reply === null) return false;
     const verdict = guardReply(reply, ctx);
     // (Polish run, rig D row 19: a payer the model saw as 'someone' is named back for the person, payerNamesBack; not in private mode.)
-    const shown = verdict.ok ? (privateModeOn(state) ? verdict.text : payerNamesBack(verdict.text, state, snap)) : '';
+    // (Live findings L8: a payee seen only as 'someone' is said as a payment, never "£7.40 at someone".)
+    const shown = verdict.ok ? noSomeonePayee(privateModeOn(state) ? verdict.text : payerNamesBack(verdict.text, state, snap)) : '';
     if (verdict.ok && !shown.trim()) return false;
     // Conversation push (tester D: "can u explain that a bit more" got the same answer again): a reply word for word the same as Stash's
     // last message is never sent. Asked once more with that reason; the same again, the plain "nothing more to add" line.
     // (A re-answer at a new length that comes out the same is simply not sent again: the style line says what changed. A fresh question
     // whose answer came out as the last message falls back to the rules' reply; only a follow-up gets the plain "nothing more" line.)
-    if (verdict.ok && sameAsLastSent(state, shown)) {
+    // (Live findings L1, 19 Nov 2026: "hmm ok" got the same long arithmetic again behind a new first sentence, which the word-for-word
+    // check let through. nearRepeat also catches that, and a long paragraph said again.)
+    if (verdict.ok && (sameAsLastSent(state, shown) || nearRepeat(state, shown))) {
       if (o.redo) return false;
       if (attempt === 0) { reason = 'it repeated your last message word for word: say something new about it, or say plainly there is nothing more to add'; continue; }
       if (!c.noRepeat) return false;
@@ -3684,6 +3748,21 @@ function afterRestated(state: UserState, text: string): string | null {
   while (k < paras.length && flat(acc).length < b.length) { acc = acc ? `${acc}\n\n${paras[k]}` : paras[k]; k++; }
   const rest = paras.slice(k).join('\n\n').trim();
   return flat(acc).toLowerCase() === b.toLowerCase() && rest.length >= 40 ? rest : null;
+}
+
+/**
+ * Live findings L1 (19 Nov 2026): a reply that says one of Stash's last three messages again behind a new first sentence ("I understand
+ * it's a lot to take in. You are currently £2,240 over…" after "I understand, and I can see why… You are currently £2,240 over…"), or
+ * whose main part is a long paragraph said word for word before. Short replies are never caught (a figure said again is fine).
+ */
+export function nearRepeat(state: UserState, text: string): boolean {
+  const said = state.outbox.filter((m) => m.kind !== 'system').slice(-3).map((m) => m.text);
+  const flat = (x: string) => x.replace(/[*_]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const body = (x: string) => flat(x).replace(/^[^.!?]*[.!?]\s+/, '');
+  const mine = flat(text);
+  const mineBody = body(text);
+  const paras = text.split(/\n\s*\n/).map(flat).filter((p) => p.length >= 80 && p.length >= mine.length * 0.5);
+  return said.some((s) => (mineBody.length >= 80 && mineBody !== mine && mineBody === body(s)) || paras.some((p) => flat(s).includes(p)));
 }
 
 /** Conversation push: the same words (spacing, case and *bold* aside) as Stash's last message to them. */
@@ -4237,7 +4316,7 @@ async function llmOrTemplate(
     const reply = await deps.llm.reply(userTextForModel(raw, ctx), ctx);
     if (reply !== null) {
       const verdict = guardReply(reply, ctx);
-      if (verdict.ok) { modelLock(c, ctx); return sayBubbles(c, finish(verdict.text)); }
+      if (verdict.ok) { modelLock(c, ctx); return sayBubbles(c, finish(noSomeonePayee(verdict.text))); } // (live findings L8)
       const at = nowIso(c);
       state.guardLog.push({ at, reply, reason: verdict.reason });
       // The rejected reply is model text: a live server must not keep it. Whoever builds `deps` decides where it may go: `guardLog`
@@ -4289,8 +4368,12 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
       // month at school": the code answer for bills in a month took the first, the honest line takes what it could not.)
       if (offStatus(c, raw, 'upcoming_bills')) return say(c, 'reply', cantLine(raw, state, snap, !!c.deps.llm && !c.screened));
       return say(c, 'reply', styled(c, 'upcoming_bills', copy.upcomingBills({ bills: snap.plan.billsThisWeek, today: snap.today }), snap));
-    case 'help': // (P4 audit, PASSKEY_ENABLED=1 only: one more line naming NOT ME while a security notice is recent; unset, exactly help())
-      return say(c, 'reply', helpWithNotMe(state, copy.help(helpFeatures()), c.now));
+    case 'help': { // (P4 audit, PASSKEY_ENABLED=1 only: one more line naming NOT ME while a security notice is recent; unset, exactly help())
+      // (Live findings L1, 19 Nov 2026: never the menu twice in a row. Straight after it, one line pointing at where to start.)
+      const menu = helpWithNotMe(state, copy.help(helpFeatures()), c.now);
+      if (lastSaidBefore(c)?.text === menu) return say(c, 'reply', helpAgain());
+      return say(c, 'reply', menu);
+    }
     case 'explain': // (security S4.4: it says the money coming in: a locked topic)
       return sayLocked(c, 'income', 'reply', copy.explain({ plan: snap.plan, incomes: snap.analysis.incomes, obligations: snap.analysis.obligations }));
     case 'daily_on':

@@ -274,7 +274,30 @@ export interface FindCtx {
   /** The router's say: records and sends through deps.send. */
   say: (kind: OutboundKind, text: string) => Promise<void>;
   env?: Env;
+  /** Live findings L5: the person's own words (who the gift is for), when `raw` is a sentence built from a model's shop reading. */
+  giftText?: string;
+  /** Live findings L5: the limit the shop reading took from their words, as "£25". */
+  giftLimit?: string;
 }
+
+/** A gift, present or "something for" someone, with no thing named. */
+const GIFT_RE = /\b(?:gifts?|presents?|stocking fillers?|something (?:nice )?for (?:my|her|him|them|a))\b/i;
+const SHE = /\b(?:mum|mom|mam|mother|sister|sis|nan|nana|gran|granny|grandma|girlfriend|gf|wife|fiancee|fiancée|auntie|aunty|aunt|niece|daughter|her)\b/i;
+const HE = /\b(?:dad|father|brother|bro|grandad|granddad|grandpa|boyfriend|bf|husband|fiance|fiancé|uncle|nephew|son|him)\b/i;
+/**
+ * Live findings L5: the one question for a gift with no thing named ("a birthday present for my mum, about 25 quid"), and the gift kept
+ * (state.findFollow) so their answer ("she likes gardening") is searched as "<that> gifts" at the same limit. Null: not a gift.
+ */
+export function giftQuestion(state: UserState, text: string, now: Date, limit?: string): string | null {
+  if (!GIFT_RE.test(text)) return null;
+  const typed = limit ?? (text.match(/[£₦$€]\s?\d[\d,]*(?:\.\d{1,2})?/)?.[0] ?? (text.match(/\b(\d[\d,]*)\s?(?:quid|pounds?)\b/i) ? `£${text.match(/\b(\d[\d,]*)\s?(?:quid|pounds?)\b/i)![1]}` : undefined));
+  const who = SHE.test(text) ? 'she' : HE.test(text) ? 'he' : 'they';
+  state.findFollow = { phrase: 'gift ideas', at: now.toISOString(), gift: typed ? { limit: typed.replace(/\s+/g, '') } : {} };
+  return copy.findGiftWhat(who, typed?.replace(/\s+/g, ''));
+}
+
+/** What they said the person likes, after the gift question: "she likes gardening", "he's into football", or just "gardening". */
+const LIKES_RE = /^(?:(?:she|he|they|mum|dad|my\s+\w+)(?:'s|s| is| are)?\s+(?:really\s+)?(?:likes?|loves?|into|enjoys?|a fan of|mad about|obsessed with)\s+|(?:something\s+)?(?:for|with|about)\s+)?([a-z][a-z' &-]{1,40}?)$/i;
 
 /**
  * The router's find hook. True when the text was a find (or a yes to the find offer) and is fully answered here, false to route it
@@ -315,6 +338,12 @@ export async function findTurn(state: UserState, raw: string, ctx: FindCtx): Pro
   const wide = homeCountryOn(env);
   // HOME_COUNTRY_ENABLED=1: a place Stash cannot search yet gets its one line before anything else about the sentence. No fetch.
   if (wide && !isSupportedMarket(market.country, market.currency, true)) { await ctx.say('reply', marketLine(env, market.country)); return true; }
+  // (Live findings L5, 19 Nov 2026: "i need a birthday present for my mum, about 25 quid" got "What should I look for? Try "find me
+  // running shoes…"". A gift with no thing named gets one question, what they like; the answer is searched as gift ideas at that limit.)
+  if (reading.kind === 'skip' && reading.reason === 'no_query') {
+    const gift = giftQuestion(state, ctx.giftText ?? followed ?? raw, ctx.now, ctx.giftLimit);
+    if (gift) { await ctx.say('reply', gift); return true; }
+  }
   if (reading.kind === 'skip') {
     await ctx.say('reply', wide ? skipLine(reading.reason, market)
       : reading.reason === 'no_query' ? copy.findWhat() : reading.reason === 'unsupported_market' ? copy.findOnlyUk() : copy.findUnclearAmount());
@@ -346,6 +375,15 @@ export function followUpFind(state: UserState, raw: string, now: Date): string |
   const at = Date.parse(f.at);
   if (!Number.isFinite(at) || now.getTime() - at > FIND_FOLLOW_MS || now.getTime() < at) return null;
   const t = String(raw ?? '').replace(/[’‘`]/g, "'").replace(/\s+/g, ' ').trim().replace(/[\s?.!]+$/, '').replace(/^(?:ok(?:ay)?|so|and|well|hmm|actually|sorry)[,!.]?\s+/i, '');
+  // (Live findings L5: the answer to the gift question, the last thing Stash said: "<what they like> gifts" at the limit typed.)
+  if (f.gift) {
+    const lastOut = state.outbox[state.outbox.length - 1];
+    const likes = lastOut?.text.startsWith(copy.GIFT_ASK_LEAD) ? LIKES_RE.exec(t) : null;
+    const what = likes?.[1]?.trim().replace(/^(?:a|an|the)\s+/i, '');
+    if (what && what.split(' ').length <= 4 && !/\b(?:spent|spend|paid|left|owe|budget|bill|bills|week|today|money|nothing|no|not|dont|don't|idk|dunno|never ?mind|cancel)\b/i.test(what))
+      return `find ${what} gifts${f.gift.limit ? ` up to ${f.gift.limit}` : ''}`;
+    return null;
+  }
   const max = FOLLOW_MAX_RE.exec(t);
   if (max) return `find ${f.phrase} up to ${(max[1] ?? max[2] ?? max[3]).replace(/\s+/g, '')}`;
   if (FOLLOW_AS_TYPED_RE.test(t)) return `find ${f.phrase} ${t}`;

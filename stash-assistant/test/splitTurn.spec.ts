@@ -104,7 +104,7 @@ describe('a new split, read back and saved on a yes', () => {
     expect(txn.amount).toBe(-6000);
     expect(w.s().txns.filter((t) => t.amount === -6000)).toHaveLength(1);
     // (task 11.2 filled the PAYEE_HOOK: with no details saved, the first split asks how to be paid, once, as this message's one question)
-    expect(out[0].text).toMatch(/^Got it, £60 on dinner\. .*\n\nSplit saved: Jay and Priya owe you £20 each\.\n\nForward the next message to them\.\n\nHow should people pay you back\? Send a pay link like monzo\.me\/yourname, or your sort code, account number and the name on the account\.$/);
+    expect(out[0].text).toMatch(/^Got it, £60 on dinner\. .*\n\nSplit saved: Jay and Priya owe you £20 each\.\n\nForward the next message and its link to them\.\n\nHow should people pay you back\? Send a pay link like monzo\.me\/yourname, or your sort code, account number and the name on the account\.$/);
     expect(out[1].text).toBe(`Dinner, £20 each. Pay me here: ${BASE}/s/${split.token}`);
     // 11.3's page finds it by that token.
     expect(findSplitByToken(w.store, split.token, w.clock.now())?.split.id).toBe(split.id);
@@ -175,7 +175,7 @@ describe('a split never logs a spend twice', () => {
     expect(w.s().txns.length).toBe(n);
     const logged = w.s().txns.find((t) => t.amount === -2450)!;
     expect(w.s().splits![0].spendTxnId).toBe(logged.id);
-    expect(out[0].text).toMatch(/^Split saved: Jay owes you £12\.25\.\n\nForward the next message to Jay\./);
+    expect(out[0].text).toMatch(/^Split saved: Jay owes you £12\.25\.\n\nForward the next message and its link to Jay\./);
   });
 
   it('a typed amount that matches the spend just logged uses it ("spent £60 on dinner", then "split £60 dinner with Jay")', async () => {
