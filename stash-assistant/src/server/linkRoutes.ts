@@ -33,6 +33,7 @@ import { stripeConfig, StripeError, stripeWhy, type Fetch } from './stripe';
 import { createRateLimiter, LINK_PAGE_PER_IP } from './rateLimit';
 import { adminSecretProblem, createAdminAuth, simulatorOn } from './adminAuth';
 import { registerSplitRoutes, type SplitRoutesOptions } from './splitRoutes';
+import { registerRequestRoutes } from './requestRoutes';
 import { featureOn } from '../features';
 import { registerVerifyRoutes } from './verifyRoutes';
 import { registerExportRoutes } from './exportRoutes';
@@ -499,6 +500,10 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
   // ---- split a bill: the request page (task 11.3) ---------------------------------------------------------------------------
   // Nothing at all unless SPLIT_ENABLED=1 (server/splitRoutes.ts).
   registerSplitRoutes(app, { deps, env, baseUrl: o.baseUrl, ...(o.now ? { now: o.now } : {}), log, ...(o.onSplitClaimed ? { onClaimed: o.onSplitClaimed } : {}) });
+
+  // ---- pay requests and the pay profile (owner request, 19 Nov 2026) ----------------------------------------------------------
+  // Nothing at all unless REQUESTS_ENABLED=1 and SPLIT_ENABLED=1 (server/requestRoutes.ts).
+  registerRequestRoutes(app, { deps, env, baseUrl: o.baseUrl, ...(o.now ? { now: o.now } : {}), log });
 
   // ---- security run S4.1: the Face ID page (/verify/<token>) ----------------------------------------------------------------
   // Nothing at all unless PASSKEY_ENABLED=1 (server/verifyRoutes.ts).
