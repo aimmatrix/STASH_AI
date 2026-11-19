@@ -383,7 +383,7 @@ describe('(a) the same words inside ONE LoopMessage thread', () => {
     const w = await transportWorld();
     stashSaid(w, 'Logged £5 lunch.', 'LMa');
     await w.loop('spent £3 on coffee', 'm1', thread('LMa'));
-    sec(w, 3);
+    sec(w, 2);
     await w.loop('spent £3 on coffee', 'm2', thread('LMa'));
     expect(cash(w)).toBe(1);
     expect(opsCounts().duplicateTexts).toBe(1);

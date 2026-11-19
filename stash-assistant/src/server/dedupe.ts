@@ -18,10 +18,13 @@
 //  4. the copy is not a text that always runs (neverDuplicate: STOP, START, HELP, DELETE, anything isOptOutInput takes, crisis, NOT ME);
 //  5. the first turn did not end by telling the person to try again: any line in TRY_AGAIN_LINES recorded since the first text arrived
 //     (in the turn, or after it, like a shop search that fails in the background) makes the first text NOT answered.
+//  6. (rehearsal fix, 19 Nov) a copy that came AFTER the first turn ended is dropped only while the person has not yet seen an answer:
+//     no message from Stash delivered since the first text and there at least QUESTION_READ_MS. Before this rule an "undo" typed again
+//     19 s after its reply was silently dropped. A copy that came WHILE the first turn ran still waits and is dropped (rule 2).
 //
 // CONSEQUENCES, plainly:
 //  (i)   if Stash's reply to the first text failed to send, a copy within 30 s is still dropped and the person sees nothing more; after
-//        30 s the same text runs again like any new text. Nothing is ever logged twice inside the window. Nothing is ever re-sent.
+//        30 s the same text runs again like any new text. Once a reply HAS reached them (3 s or more before the copy), the copy runs. Nothing is ever logged twice inside the window. Nothing is ever re-sent.
 //  (ii)  a text merged into another message (words + a held photo, a held split text + the photo after it) counts as kept when the merged
 //        turn kept its changes (server/inbound.ts shares the merged turn's report), so a copy of it that waited is dropped.
 //  (iii) ONE server process: `running` (texts mid-turn) lives in memory. With two processes a copy reaching the other one mid-turn would
@@ -106,6 +109,21 @@ const askedSince = (state: UserState, mark: string | undefined, now: Date): bool
   sentSince(state, mark).some((m) => m.delivery?.ok === true && now.getTime() - Date.parse(m.at) >= QUESTION_READ_MS
     && (m.kind === 'question' || !!m.asks || asksSomething(m.text)));
 
+/**
+ * Rule 6 (rehearsal fix, 19 Nov): the person had SEEN the whole answer before the copy came: Stash sent at least one message since `mark`,
+ * every one of them was delivered (the provider accepted it), and the newest was recorded at least QUESTION_READ_MS before `now`. Then
+ * the same words again are typed on purpose ("undo", then "undo" once more; "yes", "no", "never mind" sent again after the reply) and run
+ * as a new text. A true double delivery never gets here: the provider's own retry carries the same message id (replayGuard.ts drops it at
+ * the door), and a double tap or a phone posting twice lands while the first turn is still running (it waits and is dropped) or within
+ * moments of its reply leaving (not yet read: dropped). A reply that failed, was refused or is still going counts as not seen, so a
+ * resend after a missing answer is still dropped inside the window (consequence i).
+ */
+const answerSeenSince = (state: UserState, mark: string | undefined, now: Date): boolean => {
+  const since = sentSince(state, mark);
+  if (since.length === 0 || since.some((m) => m.delivery?.ok !== true)) return false;
+  return now.getTime() - Math.max(...since.map((m) => Date.parse(m.at))) >= QUESTION_READ_MS;
+};
+
 /** Rule 5: a try-again line recorded since `mark` (whatever became of its delivery). */
 const triedAgainSince = (state: UserState, mark: string | undefined): boolean => sentSince(state, mark).some((m) => isTryAgain(m.text));
 
@@ -141,7 +159,9 @@ export function claimText(o: ClaimInput): string | null | Promise<string | null>
     const run = runningOf(o.store).get(prev.token);
     if (run) return waitFor(o, fp, prev.token, run);
     const age = o.now.getTime() - Date.parse(prev.at);
-    if (prev.kept && age >= 0 && age <= DUPLICATE_TEXT_WINDOW_MS) return dropped(o, `${Math.round(age / 1000)}s after the first`);
+    if (prev.kept && age >= 0 && age <= DUPLICATE_TEXT_WINDOW_MS && !answerSeenSince(state, prev.mark, o.now)) {
+      return dropped(o, `${Math.round(age / 1000)}s after the first`);
+    }
   }
   return claimNew(o.store, fp, o.now, state).token;
 }

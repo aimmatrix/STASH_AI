@@ -321,8 +321,9 @@ describe('L1. a turn that told them to try again is not answered: the retry runs
 describe('the decision table, cell by cell, through the webhook', () => {
   type Outcome = 'running' | 'kept+sent' | 'kept+not sent' | 'kept+said try again' | 'rolled back';
   const outcomes: Outcome[] = ['running', 'kept+sent', 'kept+not sent', 'kept+said try again', 'rolled back'];
+  // Rule 6 (rehearsal fix): 'kept+sent' runs inside the window too: its answer reached them 4 s before the copy, so they typed it again.
   const expectRun = (o: Outcome, after: boolean, askedBefore: boolean): boolean =>
-    askedBefore || o === 'kept+said try again' || o === 'rolled back' || (after && o !== 'running');
+    askedBefore || o === 'kept+sent' || o === 'kept+said try again' || o === 'rolled back' || (after && o !== 'running');
   for (const o of outcomes) {
     for (const after of [false, true]) {
       for (const askedBefore of [false, true]) {
