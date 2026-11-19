@@ -10,6 +10,18 @@
       "destination": "https://stashai-production.up.railway.app/assets/split.:ext"
     },
     {
+      "source": "/r/:path*",
+      "destination": "https://stashai-production.up.railway.app/r/:path*"
+    },
+    {
+      "source": "/p/:path*",
+      "destination": "https://stashai-production.up.railway.app/p/:path*"
+    },
+    {
+      "source": "/assets/img/logo-:size(128|512).png",
+      "destination": "https://stashai-production.up.railway.app/assets/img/logo-:size.png"
+    },
+    {
       "source": "/join/:code",
       "has": [
         {
