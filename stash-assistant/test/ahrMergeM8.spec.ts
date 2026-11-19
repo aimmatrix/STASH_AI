@@ -10,7 +10,8 @@ const NOT_CLEAR: Record<string, { items: string[]; texts: string[] }> = {
     texts: ["that's ok", "that's okay", "that's fine", 'thats ok', 'thats fine'],
   },
   'A2: a verb yes is a yes only where the question is about that action': {
-    items: ['undo', 'leftover', 'bank-dup', 'setup maybe_refund'],
+    // (Review MR6a: at the leftover offer, "save it" and "move it" ARE its yes: see ahrMergeM9.spec.ts. Not listed here.)
+    items: ['undo', 'bank-dup', 'setup maybe_refund'],
     texts: ['save it', 'start it', 'use it', 'send it', 'yes save it', 'yes log it', 'yes add it', 'yes start it', 'yes use it'],
   },
   'A3: a lead only the rules read ("right, …", "fine 🤔 …") applies nothing': {
@@ -77,7 +78,8 @@ describe('M8 (MR5a): the plain forms still work first time', () => {
   }, 900_000);
 
   it('the reader: verbs are a yes only with the question\'s own verbs; "no not at the min" is a plain no', () => {
-    expect(readReply('save it')).toEqual({ lead: null });
+    // (Review MR6a: a verb alone without the question's verbs is a yes that is not clear, asked again: never a message of its own.)
+    expect(readReply('save it')).toEqual({ lead: 'confirm', kind: 'doubt', after: '' });
     expect(readReply('yes save it')).toMatchObject({ lead: 'confirm', kind: 'rest' });
     expect(readReply('save it', /^save it$/)).toEqual({ lead: 'confirm', kind: 'plain' });
     expect(readReply('yes save it', /^save it$/)).toEqual({ lead: 'confirm', kind: 'plain' });

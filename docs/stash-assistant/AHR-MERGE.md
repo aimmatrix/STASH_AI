@@ -653,3 +653,24 @@ Tests: `test/ahrMergeM8.spec.ts` (each finding at the items it was found at, the
 The reviewer's specs on this head: its table of not-clear replies applies nothing for every A1 to A8 text; what still "applies" there are plain yes words by design ("confirm", "sounds good", "that works", "totally"), plain noes, and a joined spend at an item it is not about. Its ordinary-reply table: 199 of 1,800 cells asked again (was 300), none in the wrong direction. Its send-money output is identical line for line.
 
 Left as they are: "i do" / "it is" / "confirm" are plain yeses at every yes / no question, "Has Jay paid?" included; a joined spend lets the "use my bank account?" offer go without applying the yes; that offer is let go on the first unclear reply.
+
+## Round M9 (review MR6a)
+
+The sixth review of the yes / no reader (MR6a) found round M8's eight findings closed (A5 and A6 only in part), no new way to apply something on an unclear reply, send money and forget-everything right, and two things M8 made worse for ordinary replies. Fixed here; the reviewer's own specs were re-run on the result.
+
+- **C1 (an option pick with a doubt mark, in words).** "one?", "1 please?", "1 thanks?", "option 1 please?", "first one?", "the first one?", "1st?" pick nothing, as "1?" and "1 🤔" (`numberWithDoubt`, `src/brain/router.ts`). A figure of two digits or more ("30?") is no option and is left to the question that asked for an amount.
+- **The second try (new in M8, fixed).** After an unclear pick the open item is asked again in the same reply (`askAgainNotClear`), so it is still the last thing asked: "1?" then "1" applies at once. The "Send just the number to choose." line is gone (it was wrong at a yes / no question).
+- **C2 (the item said again in a specific word).** "yes and £40 on a curry", "yes and £40 on the meal out", "yes, paid £40 at the restaurant" at a £48 dinner split: a joined spend of the item's own kind AND near one of its amounts (within about 40%) may be that item: nothing applied, nothing logged (`aboutOpenItem`, `EATING_OUT`, `OCCASION`). A small one ("yes also £4 on a sandwich"), another kind ("yes. bought a £15 shirt") or a different named occasion ("yes and £12 lunch" at a dinner) is still its own spend.
+- **C3 ("ok that's fine", "ok that's ok").** Behind the weakest yes lead this is "no thanks, leave it" again: no clear yes (`replyRead.ts`). "yes that's fine" is still a yes.
+- **Verbs (M8's cost, fixed).** The question's own action said back is its yes: "save it" / "yes save it" at a split's or owe's "Shall I save it?", "start it" at a goal's read-back, "move it" / "save it" at the leftover offer, "add them" after a screenshot, "log it" after a receipt, "use it" for a plan (`verbsFor`, read once at the top of `route`). A verb alone anywhere else ("save it" at "Undo the £12 on lunch?") is a yes that is not clear: asked again once, never read as a message of its own that lets the item go.
+
+Tests: `test/ahrMergeM9.spec.ts`. Updated with comments: `test/ahrMergeM8.spec.ts`, `test/support/m7Readers.ts` (at the leftover offer "save it" is the question's own action).
+
+The reviewer's specs on this head: its table of hunters applies nothing for C1 to C3 at the split, owe, goal, leftover, set-up and "Has Jay paid?" items; its "1?" then "1" sequences apply on the second message; its send-money output is identical line for line.
+
+Left as they are:
+- "yes and £40 on a curry" at "Has Jay paid the £20 for dinner?" marks Jay paid and logs the £40 (the question names £20, so the £40 is not near its amount).
+- A word for a meal out that the categoriser and `EATING_OUT` do not know is still read as its own spend.
+- "confirm", "it is", "i do" are plain yeses at every yes / no question, "Has Jay paid?" included.
+- "k, spent £40 on dinner" / "absolutely, spent £40 on dinner": the reader sees no yes, so it is a spend said alone: logged, and the open split let go with its line (as "spent £40 on dinner" alone).
+- A joined spend that is refused as "about the item" is not logged later by itself: the person is told nothing was done and how to change the amount.

@@ -273,6 +273,9 @@ export function readReply(raw: string, verbs?: RegExp): ReplyRead {
       return bad || /\?|\.\.|…|[\u200B-\u200D\u2060\uFEFF\u00AD]/.test(lower) ? { lead: 'confirm', kind: 'doubt', after: '' } : { lead: 'confirm', kind: 'plain' };
     }
     if (ALONE_NO.test(whole)) return { lead: 'decline', kind: 'plain' };
+    // (Review MR6a: an action verb alone, "save it", "start it", where the caller did not say the question is about that action: a yes
+    // that is not clear, asked again once: never read as a message of its own that lets the open item go.)
+    if (whole && VERB_ALONE.test(alone)) return { lead: 'confirm', kind: 'doubt', after: '' };
     return { lead: null };
   }
   const lead: 'confirm' | 'decline' = new RegExp(`^(?:${NO_LEAD})$`).test(head[1]) ? 'decline' : 'confirm';
@@ -304,6 +307,8 @@ export function readReply(raw: string, verbs?: RegExp): ReplyRead {
   }
   if (hidden) return { lead, kind: 'doubt', after: '' };
   // (A doubtful emoji or emoticon, "?" or trailing dots make the yes no clear yes, whatever else is said.)
+  // (Review MR6a C3: "ok that's fine", "ok that's ok": behind the weakest yes lead this is A1's "no thanks, leave it" again. No clear yes.)
+  if (/^(?:ok|okay|k|kk|sure|fine by me)$/.test(head[1]) && /^(?:that'?s|thats|that is|it'?s|its) (?:fine|ok|okay|alright|all right)\b/.test(t)) return { lead, kind: 'doubt', after: '' };
   const read = consumeYes(t, verbs);
   const rest = read.rest;
   if (!rest) return badEmoji || asked || dots || read.but ? { lead, kind: 'doubt', after: '' } : { lead, kind: 'plain' };

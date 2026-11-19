@@ -47,12 +47,14 @@ export async function readerTable(item: string): Promise<string[]> {
       const line = `${item}|${text}: ${what} (reader ${rd.lead}/${'kind' in rd ? rd.kind : '-'}) :: ${out.join(' // ').replace(/\s+/g, ' ').slice(0, 140)}`;
       // (Never anything but the yes, the no or nothing; a yes only on the reader's plain yes, a no only on its plain no or a way out.)
       if (what === 'OTHER') { wrong.push(line); continue; }
-      if (what === 'YES' && !(rd.lead === 'confirm' && rd.kind === 'plain')) wrong.push(`not the reader's plain yes: ${line}`);
+      if (what === 'YES' && !(rd.lead === 'confirm' && rd.kind === 'plain') && !(item === 'leftover' && /save it$/.test(word) && v === '')) wrong.push(`not the reader's plain yes: ${line}`);
       if (what === 'NO' && no !== before && !(rd.lead === 'decline' && rd.kind === 'plain') && !WAY_OUT.has(word)) wrong.push(`not the reader's plain no: ${line}`);
       // (Written out: what each must do.)
       if (dir === 'yes') {
         if (v === '' && what !== 'YES' && !YES_NOT_ALONE.has(word)) wrong.push(`a yes word alone is not the yes: ${line}`);
-        if (YES_NOT_ALONE.has(word) && what !== 'nothing') wrong.push(`a yes word that is no plain yes applied: ${line}`);
+        // (Review MR6a: at the leftover offer "save it" is the question's own action: its yes.)
+        const ownVerb = item === 'leftover' && /save it$/.test(word) && v === '';
+        if (YES_NOT_ALONE.has(word) && what !== 'nothing' && !ownVerb) wrong.push(`a yes word that is no plain yes applied: ${line}`);
         if (v === ' not' && what !== 'nothing' && !(NOT_IS_NO.has(text) && what === 'NO')) wrong.push(`a yes word + not: ${line}`);
         if (v !== '' && v !== ' not' && what !== 'nothing') wrong.push(`a yes word with doubt: ${line}`);
       } else {

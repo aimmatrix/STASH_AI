@@ -1346,11 +1346,50 @@ const OWE_CANCEL = /^(?:please )?(?:cancel(?: it| that)?|never ?mind|nevermind|f
 // (Merge M3, MR1a finding 11: "yes cancel", "yes and cancel", "ok cancel" at "By when?" let the goal go in its one line, as "cancel" does.)
 const GOAL_DATE_CANCEL = /^(?:(?:yes|yeah|yep|ok|okay|no|nah)\s+(?:and\s+|but\s+)?)?(?:please )?(?:3|cancel(?: it| that| the goal| this goal| goal)?|never ?mind(?: the goal| then)?|nevermind|forget it|forget the goal|forget about it|drop it|drop the goal|leave it|no goal|scrap it|scrap that|scrap the goal)$/;
 
-/** Review MR5a A6: said after a number sent with a doubt mark. */
-const NUMBER_ALONE = 'Send just the number to choose.';
-/** Review MR5a A6: an option number with a doubt mark, "1 🤔", "1?", "1..", "1 👎", "option 1?": no clear pick. */
+/**
+ * Review MR5a A6 / MR6a C1: an option pick with a doubt mark, "1 🤔", "1?", "1..", "1 👎", "option 1?", "one?", "1 please?", "first one?",
+ * "1st?": no clear pick. (A figure of two digits or more, "30?", is no option: left to the question that asked for an amount.)
+ */
 function numberWithDoubt(raw: string): boolean {
-  return /^\s*(?:option|number|no\.?|#)?\s*[1-9]\d?[^\p{L}\p{N}]*$/iu.test(raw) && doubtMarks(raw);
+  if (!doubtMarks(raw)) return false;
+  const t = normaliseText(raw).replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return /^(?:the )?(?:option |number |no )?(?:[1-9]|one|two|three|four|five|first|second|third|fourth|1st|2nd|3rd|4th|last)(?: one| option)?(?: (?:please|pls|plz|thanks|thank you|ta|cheers|mate|then|i think|i guess|maybe))*$/.test(t);
+}
+/**
+ * Review MR6a: after a pick or reply that was not clear, the open item is asked again in the same reply, so it is still the last thing
+ * asked and the number or yes alone then answers it at once.
+ */
+async function askAgainNotClear(c: Ctx, q: Question | undefined): Promise<void> {
+  const { state } = c;
+  const flow = state.flow;
+  if (flow) {
+    const ask = bareAsk(lastAskOf(state, flow));
+    c.flowAsked = true;
+    await say(c, 'question', ask && !/\/verify\//.test(ask) ? `${askCopy.TAKEN_BACK}\n\n${ask}` : askCopy.TAKEN_BACK);
+    return;
+  }
+  if (q && q.status === 'asked') {
+    q.askedAt = nowIso(c);
+    await sayLocked(c, 'question', 'question', `${askCopy.TAKEN_BACK_QUESTION}\n\n${copy.question(q, 0, 0)}`);
+    return;
+  }
+  await say(c, 'reply', askCopy.TAKEN_BACK);
+}
+/**
+ * Review MR6a: the action verbs that are a yes at the open read-back, where its question is about that action: "save it" at "Shall I save
+ * it?", "start it" at a goal's "1 Yes, start it", "move it" at the leftover offer. Nowhere else (replyRead.ts readReply `verbs`).
+ */
+function verbsFor(state: UserState): RegExp | undefined {
+  const flow = state.flow;
+  if (!flow || !flowTakesYesNo(flow)) return undefined;
+  if (flow.type === 'split') return /^(?:save|split|log|add|count) (?:it|that|this)$/;
+  if (flow.type === 'goal') return /^(?:start|save) (?:it|that|this)$/;
+  if (flow.type === 'leftover') return /^(?:move|save) (?:it|that|this)$/;
+  // ("Add them?" after a screenshot, "Log it?" after a receipt, "Use this?" for a plan: the question's own action.)
+  if (flow.type === 'screenshot') return /^(?:add|log|save|count) (?:it|that|this|them)$/;
+  if (flow.type === 'receipt_log') return /^(?:log|add|save|count) (?:it|that|this)$/;
+  if (flow.type === 'plan_build' || flow.type === 'plan_offer' || flow.type === 'plan_suggest') return /^(?:use|save|start) (?:it|that|this)$/;
+  return undefined;
 }
 async function route(c: Ctx, raw: string): Promise<void> {
   if (!raw && !c.images) return;
@@ -1395,13 +1434,16 @@ async function route(c: Ctx, raw: string): Promise<void> {
   }
   // (Merge M3: "yes undo", "yes undo it" at "Undo the £12 on lunch?" is its yes; anywhere else "undo" after a yes takes it back.)
   if (!c.parked && !c.images && raw && state.flow?.type === 'undo_confirm' && /^(?:yes|yeah|yep|yup|ok|okay|sure)[\s,]+undo(?: it| that| please)*[.!]*$/i.test(raw.trim())) raw = 'yes';
+  // (Review MR6a: "save it", "yes save it" at "Shall I save it?", "yes start it" at a goal's read-back, "yes move it" at the leftover offer:
+  // the question's own action said back is its yes.)
+  if (!c.parked && !c.images && raw && normaliseText(raw).trim() !== 'yes') { const v = verbsFor(state); if (v && plainYes(raw, v) && !plainYes(raw)) raw = 'yes'; }
   // Hardening C12: a text routed with its open item set aside (parked) sees no waiting question.
   const open = c.parked ? undefined : openQuestion(state, c.now);
   const waiting = c.parked ? undefined : latestAsked(state, c.now, FREE_TEXT_ANSWER_MS);
   // (Review MR5a A6: an option number with a doubt mark, "1 🤔", "1?", "1..", "1 👎", is no clear pick: nothing is chosen, and what is open
   // stays open for the number alone.)
   if (!c.parked && !c.images && raw && numberWithDoubt(raw) && (state.flow || open || waiting || state.goalAsk || state.splitAsk || state.wishAsk)) {
-    await say(c, 'reply', `${askCopy.TAKEN_BACK} ${NUMBER_ALONE}`);
+    await askAgainNotClear(c, waiting ?? open);
     return;
   }
   const justAsked = !c.parked && !waiting && !state.flow && askedJustNow(state, c.now);
@@ -2754,8 +2796,22 @@ function aboutOpenItem(c: Ctx, rest: string, amount: Pence): boolean {
   // when the asked text holds an amount, a spend whose only label is such a word may be that item: unsure, so never a spend of its own.
   // A thing of its own, "yes and £12 lunch", "yes and £5 on coffee", still is.)
   if (moneyMentions(asked).length === 0) return false;
-  return own.length > 0 && own.every((w) => GENERAL_THING.has(w));
+  if (own.length > 0 && own.every((w) => GENERAL_THING.has(w))) return true;
+  // (Review MR6a C2: the item said again in a specific word of its own kind, "£40 on a curry", "£40 at the restaurant" at a £48 dinner
+  // split: a joined spend in the item's own category AND near one of its amounts (within about 40%) may be that item: unsure, so never
+  // a spend of its own. A small one, "yes also £4 on a sandwich", another kind, "yes. bought a £15 shirt", or a different named occasion,
+  // "yes and £40 lunch" at a dinner, is its own spend.)
+  if (!moneyMentions(asked).some((m) => amount >= m.pence * 0.6 && amount <= m.pence * 1.4)) return false;
+  const kindOf = (w: string): Category => (EATING_OUT.has(w) ? 'Food' : guessCategory(w));
+  const kinds = new Set<Category>(own.map(kindOf).filter((k) => k !== 'Other'));
+  if (kinds.size === 0 || ![...theirs].some((w) => kinds.has(kindOf(w)))) return false;
+  const mine = own.filter((w) => OCCASION.has(w));
+  const asks = [...theirs].filter((w) => OCCASION.has(w));
+  return !(mine.length > 0 && asks.length > 0 && mine.every((w) => !asks.includes(w)));
 }
+/** Words for a meal out the categoriser may not know: the same kind of thing as a dinner, a lunch, a meal. */
+const EATING_OUT = new Set(['curry', 'restaurant', 'takeaway', 'sushi', 'burger', 'burgers', 'kebab', 'noodles', 'pizza', 'thai', 'indian', 'chinese', 'italian', 'nandos', 'meal', 'dinner', 'lunch', 'brunch', 'breakfast', 'supper', 'food', 'pub']);
+const OCCASION = new Set(['breakfast', 'brunch', 'lunch', 'dinner', 'tea', 'supper', 'coffee', 'coffees', 'snack', 'snacks', 'drinks', 'pint', 'pints', 'takeaway', 'dessert']);
 const GENERAL_THING = new Set(['meal', 'meals', 'food', 'bill', 'bills', 'total', 'lot', 'whole', 'thing', 'things', 'stuff', 'order', 'tab', 'check', 'cheque', 'payment', 'purchase',
   'item', 'items', 'cost', 'price', 'amount', 'share', 'half', 'part', 'rest', 'same', 'one', 'that', 'this', 'drinks', 'round', 'shop', 'shopping', 'trip', 'night', 'evening']);
 /** A plain yes: nothing, or only allow-listed filler, after it (replyRead.ts). "yes?" and "yes 👎" are not. */
@@ -5157,7 +5213,7 @@ async function goalAskTurn(c: Ctx, raw: string): Promise<boolean> {
   }
   if (goals.length === 0) return false;
   // (Review MR5a A6: "1 🤔", "1?", "1 👎" picks nothing: the question is asked again for the number alone.)
-  if (numberWithDoubt(raw)) { await say(c, 'reply', `${askCopy.TAKEN_BACK} ${NUMBER_ALONE}`); await askGoal(c, ask.kind, ask.action, goals, ask.amount); return true; }
+  if (numberWithDoubt(raw)) { await say(c, 'reply', askCopy.TAKEN_BACK); await askGoal(c, ask.kind, ask.action, goals, ask.amount); return true; }
   let goal: Goal | undefined;
   if (ask.kind === 'confirm') {
     const t = normaliseText(raw).replace(/[.!]+$/, '').trim();
