@@ -7,7 +7,7 @@
 // runShoppingPipeline (src/search/pipeline.ts): validate → search → extract → verify → select, Parallel faked by an injected fetch.
 
 import { describe, expect, it } from 'vitest';
-import { neutralize, PASS1_INSTRUCTION, PASS1_TIMEOUT_MS, PRICE_MAX_AGE_SECONDS, runShoppingPipeline, type PipelineTraceEvent } from '../src/search/pipeline';
+import { MAX_SOURCE_CHARS, MAX_SOURCES_FOR_MODEL, neutralize, PASS1_INSTRUCTION, PASS1_TIMEOUT_MS, PRICE_MAX_AGE_SECONDS, runShoppingPipeline, type PipelineTraceEvent } from '../src/search/pipeline';
 import { sanitizeShoppingRequest } from '../src/search/offers';
 import type { ShoppingRequestV1 } from '../src/search/contract';
 
@@ -28,6 +28,8 @@ const KETTLE_PAGE = '# Quest 1.7 Litre Electric Kettle\nIn stock\n£14.99\nStand
 interface World {
     redirects?: Record<string, string>;
     searchResults?: { url: string; title?: string; excerpts: string[] }[];
+    /** Per search call, in the order the calls arrive (one per scope): each scope its own results. Absent: searchResults for all. */
+    searchBatches?: { url: string; title?: string; excerpts: string[] }[][];
     pages?: Record<string, string | 'hang' | 'fail'>;
     /** Whole-page text per URL (Extract full_content). Absent = none returned. */
     fullPages?: Record<string, string>;
@@ -53,6 +55,7 @@ function json(body: unknown, status = 200): Response {
 
 function fakeFetch(w: World) {
     const calls: string[] = [];
+    let searches = 0;
     const impl = (async (input: string, init: RequestInit) => {
         const url = String(input);
         calls.push(url);
@@ -61,7 +64,8 @@ function fakeFetch(w: World) {
             const retailers = Boolean(body.advanced_settings?.source_policy);
             const status = retailers ? w.failSearch?.retailers : w.failSearch?.open;
             if (status) return json({}, status);
-            return json({ results: (w.searchResults ?? []).map((r) => ({ title: 'T', publish_date: null, ...r })) });
+            const batch = w.searchBatches?.[searches++] ?? w.searchResults ?? [];
+            return json({ results: batch.map((r) => ({ title: 'T', publish_date: null, ...r })) });
         }
         if (url.endsWith('/v1/extract')) {
             const target = body.urls[0] as string;
@@ -379,6 +383,28 @@ describe('runShoppingPipeline', () => {
             const result = await runShoppingPipeline(request(), { parallelKey: 'P', llm: f.llm, fetchImpl: f.impl });
             expect(f.calls.filter((c) => c.endsWith('/v1/search'))).toHaveLength(4);
             expect(result.counts.sources).toBe(w.searchResults!.length);
+        });
+
+        // Wasted calls (19 Nov 2026): pass 1 runs on every find; it sees the top 16 results (4 per scope), not 24.
+        it('pass 1 sees at most MAX_SOURCES_FOR_MODEL results, each excerpt at most MAX_SOURCE_CHARS', async () => {
+            expect(MAX_SOURCES_FOR_MODEL).toBe(16);
+            expect(MAX_SOURCE_CHARS).toBe(1_000);
+            const w = baseWorld();
+            w.searchBatches = Array.from({ length: 4 }, (_, b) => Array.from({ length: 10 }, (_, i) => ({
+                url: `https://www.shop${b}x${i}.co.uk/p/qx${i}`, excerpts: [`Kettle ${b}.${i} £14.99 ${'x'.repeat(2_000)}`],
+            })));
+            const { result, modelCalls } = await run(w);
+            expect(result.counts.sources).toBe(16);
+            const pass1 = modelCalls.find((c) => c.system.startsWith(PASS1_INSTRUCTION))!;
+            expect(pass1.user.match(/\[SOURCE \d+\]/g)).toHaveLength(16);
+            expect(pass1.user).toContain('[SOURCE 15]');
+            expect(pass1.user).not.toContain('[SOURCE 16]');
+            expect(pass1.user).not.toMatch(/x{1001}/);
+            // Round-robin: the top 4 of every scope, never one scope's 5th.
+            for (let b = 0; b < 4; b++) {
+                expect(pass1.user).toContain(`Kettle ${b}.3 `);
+                expect(pass1.user).not.toContain(`Kettle ${b}.4 `);
+            }
         });
 
         it('one search failing costs recall, not the search; all of them failing is an error', async () => {
