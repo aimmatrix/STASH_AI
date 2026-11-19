@@ -434,18 +434,19 @@ function keepReceipt(state: UserState, o: { fresh: Basket; lines: readonly Produ
     noteLoyalty(k, state, scheme, lines);
   }
   const count = itemCount(basket); // 16 Nov 2026: two pizzas are two items
+  const printed = basket.items.length; // (finish build: said beside the count when a quantity makes them differ)
   const total = basket.totalMinor ?? 0;
 
   const found = findReceiptPayment(state, basket);
   if (found) {
     const answered = linkPayment(k, state, basket, found.txn);
-    return { kind: 'reply', text: answered ? copy.receiptAnswersBasket({ shop, count, total }) : copy.receiptLinked({ shop, count, total, from: found.from }) };
+    return { kind: 'reply', text: answered ? copy.receiptAnswersBasket({ shop, count, lines: printed, total }) : copy.receiptLinked({ shop, count, lines: printed, total, from: found.from }) };
   }
   // A cash log of the same total that does not name the shop: asked once, never assumed (finding 1).
   const cash = cashToAsk(state, basket);
   if (cash) {
     state.flow = { type: 'receipt_log', basketId: basket.id, amountMinor: total, currency: k.mine, day: basket.day, label: shop ?? 'shopping', at: k.now.toISOString(), cashId: cash.id };
-    return { kind: 'question', text: copy.receiptCashAsk({ shop, count, total, what: cashWords(cash) }) };
+    return { kind: 'question', text: copy.receiptCashAsk({ shop, count, lines: printed, total, what: cashWords(cash) }) };
   }
   return addQuestion(state, basket, { today: k.today, canLogOn: k.canLogOn, now: k.now, mine: k.mine });
 }
@@ -457,11 +458,12 @@ const basketShop = (b: Basket): string | null => (b.shopKey ? b.shop : null);
 function addQuestion(state: UserState, basket: Basket, o: { today: IsoDay; canLogOn: (day: IsoDay) => boolean; now: Date; mine: CurrencyCode }): { kind: OutboundKind; text: string } {
   const shop = basketShop(basket);
   const count = itemCount(basket); // 16 Nov 2026: two pizzas are two items
+  const printed = basket.items.length; // (finish build: said beside the count when a quantity makes them differ)
   const total = basket.totalMinor ?? 0;
   const when = basket.day === o.today ? 'today' : basket.day === addDays(o.today, -1) ? 'yesterday' : null;
-  if (!when || !o.canLogOn(basket.day) || total <= 0) return { kind: 'reply', text: copy.receiptKeptOnly({ shop, count }) };
+  if (!when || !o.canLogOn(basket.day) || total <= 0) return { kind: 'reply', text: copy.receiptKeptOnly({ shop, count, lines: printed }) };
   state.flow = { type: 'receipt_log', basketId: basket.id, amountMinor: total, currency: o.mine, day: basket.day, label: shop ?? 'shopping', at: o.now.toISOString() };
-  return { kind: 'question', text: copy.receiptAddAsk({ shop, count, total, when }) };
+  return { kind: 'question', text: copy.receiptAddAsk({ shop, count, lines: printed, total, when }) };
 }
 
 export type ReceiptFlowAction =
