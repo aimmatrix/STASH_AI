@@ -269,7 +269,9 @@ const CONVERSATIONS: Conversation[] = [
   { id: 'own-where', title: 'Where it goes, biggest payments', answered: true, steps: [
     S('where does most of my money go', 'the biggest kind this month with its figure', ok(lacks(/Here's how I got/), topKind)),
     S('what was my biggest payment this month', 'the largest single payment this month', ok(hasFig((x) => -Math.min(...x.snap.analysis.txns.filter((y) => y.date >= x.monthStart && y.amount < 0 && y.type !== 'transfer_own' && y.category !== 'Savings').map((y) => y.amount)), 'bill', /biggest|largest|£/))),
-    S('and the biggest thing that wasnt a bill?', 'the largest everyday payment this month', ok(hasFig((x) => { const b = obligationTxnIds(x.snap.analysis); return -Math.min(...x.snap.analysis.txns.filter((y) => y.date >= x.monthStart && y.amount < 0 && y.type !== 'transfer_own' && y.category !== 'Savings' && !b.has(y.id)).map((y) => y.amount)); }, 'bill', /biggest|largest|£/))),
+    // (Gemini replies, 19 Nov 2026: one payment is said to the penny by the fixed reply, spendingQueries.ts since 15 Nov ("£39.80 at
+    // ASOS.COM"); the bill form rounds £39.80 to £40, so a right answer failed. Either form of the same figure.)
+    S('and the biggest thing that wasnt a bill?', 'the largest everyday payment this month', ok(any(...(['bill', 'pence'] as const).map((form) => hasFig((x) => { const b = obligationTxnIds(x.snap.analysis); return -Math.min(...x.snap.analysis.txns.filter((y) => y.date >= x.monthStart && y.amount < 0 && y.type !== 'transfer_own' && y.category !== 'Savings' && !b.has(y.id)).map((y) => y.amount)); }, form, /biggest|largest|£/))))),
     S('is my spending ok this month', "this month's spending (all, or everyday), said as this month", ok(hasFig((x) => x.spent(x.monthStart, x.today), 'spent', /month/i))),
     S('what should i cut back on', 'the biggest everyday kind this month, with its figure', ok(topKind)),
     S('is that bad?', 'judges only a today or week figure; else says it cannot', ok(notRepeat, judgedRightly)),
@@ -285,7 +287,10 @@ const CONVERSATIONS: Conversation[] = [
   { id: 'own-correct', title: 'Corrections', answered: true, steps: [
     S('how much have i spent this week', 'spent this week', ok(hasFig(weekSpent, 'spent', /week/i))),
     S('no i meant last week', 'spent last week', ok(notRepeat, hasFig((x) => x.spent(...x.lastWeek), 'spent', /last week/i))),
-    S('how much on food', 'food, this week', ok(hasFig((x) => x.cat('Food', x.snap.plan.weekStart, x.today), 'spent', /food/i))),
+    // (Gemini replies, 19 Nov 2026: straight after "no i meant last week" was answered, a follow-up keeps the period just talked about
+    // (prompt.ts QUESTION_PROMPT, the follow-up rule): food last week is that reading, said with its period; this week is the other.)
+    S('how much on food', 'food, this week (or last week, the period just answered, said so)', ok(any(hasFig((x) => x.cat('Food', x.snap.plan.weekStart, x.today), 'spent', /food/i),
+      all((t) => /last week/i.test(t.prev), hasFig(lastWeek('Food'), 'spent', /food.*last week|last week.*food/i))))),
     S('no, this month i mean', 'food this month', ok(hasFig(thisMonth('Food'), 'spent', /food.*month/i))),
     S('what can i spend today', 'left today', ok(hasFig(todayLeft, 'left', /today/i))),
     S('how did you get that', "how the week's amount is worked out", ok(hasFig((x) => x.snap.plan.budget, 'spent', /week/i))),
