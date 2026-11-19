@@ -206,12 +206,12 @@ describe('A4: a failed search is given back only a few times a day (plan gap 6, 
         const d = deps(store, { fetchImpl: p.impl });
         const statuses: string[] = [];
         for (let i = 0; i < 12; i++) statuses.push((await findOptions('u1', kettleRequest(), DAY, d)).status);
-        // 5 finds a day + 3 given back = 8 failed searches, then rate_limited with no fetch.
-        expect(statuses).toEqual([...Array(8).fill('error'), ...Array(4).fill('rate_limited')]);
-        expect(store.get('u1')?.searchUse?.finds).toBe(5);
-        // The kettle searches 3 shop lists: 3 requests a failed find, 24 in all. Before, this went on until the service's 500 were gone.
-        expect(p.bodies.length).toBe(24);
-        expect(requestsToday(store)).toBe(24);
+        // 4 finds a day + 3 given back = 7 failed searches, then rate_limited with no fetch.
+        expect(statuses).toEqual([...Array(7).fill('error'), ...Array(5).fill('rate_limited')]);
+        expect(store.get('u1')?.searchUse?.finds).toBe(4);
+        // The kettle searches 3 shop lists: 3 requests a failed find, 21 in all. Before, this went on until the service's 500 were gone.
+        expect(p.bodies.length).toBe(21);
+        expect(requestsToday(store)).toBe(21);
     });
 
     it('a lookup that always fails: 6 are given back (one whole basket), then each stays spent', async () => {
@@ -457,7 +457,7 @@ describe('guardrails: one person cannot use the service\'s day up (PARALLEL_PER_
 
     it('normal use is unchanged: a full day of finds and a basket of lookups never meets the default', async () => {
         const d = deps(store);
-        for (let i = 0; i < 5; i++) expect((await findOptions('u1', kettleRequest(), DAY, d)).status).toBe('ok');
+        for (let i = 0; i < searchLimits({}).SEARCH_PER_PERSON_DAY; i++) expect((await findOptions('u1', kettleRequest(), DAY, d)).status).toBe('ok');
         for (let i = 0; i < 6; i++) expect((await lookupGroceryPrice('u1', milk, d)).status).toBe('ok');
         expect(personRequests(store, 'u1', NOW)).toBeLessThan(SEARCH_GUARD_DEFAULTS.PARALLEL_PER_PERSON_DAY);
     });
@@ -517,7 +517,7 @@ describe('guardrails: one person cannot use the service\'s day up (PARALLEL_PER_
             expect(personRequests(store, 'u1', NOW)).toBe(6);
         });
 
-        it('the default leaves a new person their 5 finds a day at what a find really uses (15 requests each, measured live)', () => {
+        it('the default leaves a new person every find of their day at what a find really uses (15 requests each, measured live)', () => {
             expect(SEARCH_GUARD_DEFAULTS.PARALLEL_PER_NEW_PERSON_DAY).toBeGreaterThanOrEqual(searchLimits({}).SEARCH_PER_PERSON_DAY * 15);
             expect(SEARCH_GUARD_DEFAULTS.PARALLEL_PER_NEW_PERSON_DAY).toBeLessThan(SEARCH_GUARD_DEFAULTS.PARALLEL_PER_PERSON_DAY);
         });

@@ -57,8 +57,8 @@ describe('featureOn: every run 7 flag is off unless it is exactly "1"', () => {
 });
 
 describe('searchLimits (task 9.5 limits)', () => {
-  it('defaults: 5 finds and 20 price lookups per person a day, 500 Parallel requests a day', () => {
-    expect(SEARCH_LIMIT_DEFAULTS).toEqual({ SEARCH_PER_PERSON_DAY: 5, PRICE_LOOKUPS_PER_PERSON_DAY: 20, PARALLEL_DAILY_CEILING: 500 });
+  it('defaults: 4 finds and 20 price lookups per person a day, 500 Parallel requests a day', () => {
+    expect(SEARCH_LIMIT_DEFAULTS).toEqual({ SEARCH_PER_PERSON_DAY: 4, PRICE_LOOKUPS_PER_PERSON_DAY: 20, PARALLEL_DAILY_CEILING: 500 });
     expect(searchLimits({})).toEqual(SEARCH_LIMIT_DEFAULTS);
   });
 

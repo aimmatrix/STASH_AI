@@ -55,7 +55,7 @@ function memoryStore(): { store: ModelStore & { puts: number; failPut?: boolean 
 
 describe('B5: the limits read from the environment (features.ts modelLimits)', () => {
   it('defaults, a plain whole number overrides, 0 allows none, anything else keeps the default', () => {
-    expect(modelLimits({})).toEqual({ MODEL_CALLS_PER_PERSON_DAY: 400, MODEL_IMAGES_PER_PERSON_DAY: 20, MODEL_CALLS_PER_PERSON_MINUTE: 60, MODEL_DAILY_CEILING: 20_000 });
+    expect(modelLimits({})).toEqual({ MODEL_CALLS_PER_PERSON_DAY: 150, MODEL_IMAGES_PER_PERSON_DAY: 10, MODEL_CALLS_PER_PERSON_MINUTE: 50, MODEL_DAILY_CEILING: 10_000 });
     expect(modelLimits({ MODEL_CALLS_PER_PERSON_DAY: '25', MODEL_DAILY_CEILING: '0' })).toMatchObject({ MODEL_CALLS_PER_PERSON_DAY: 25, MODEL_DAILY_CEILING: 0 });
     for (const bad of ['', ' ', '5.5', '-1', '1e3', 'lots', '99999999', ' 2 0']) {
       expect(modelLimits({ MODEL_CALLS_PER_PERSON_DAY: bad }).MODEL_CALLS_PER_PERSON_DAY, bad).toBe(MODEL_LIMIT_DEFAULTS.MODEL_CALLS_PER_PERSON_DAY);
@@ -358,7 +358,7 @@ describe('B5: the whole service per day, and a provider that answers 401 / 402 /
 
   it('one start-up line lists the limits in force, numbers only', () => {
     const { store } = memoryStore();
-    expect(createModelGuard({ store, env: {} }).startupLine()).toBe('Model limits: estimated model spend $0.10 per person per day and $5.00 per day in all (0 = no model), 400 calls and 20 photo reads per person per day, 60 calls per person per minute, 20000 provider requests per day in all (UTC days), the last fifth of each day\'s requests and spend for people under 40 calls that day; a provider answering 401/402 is skipped for an hour; after 5 answers of 403/429 in a row from 2 or more senders, for a minute.');
+    expect(createModelGuard({ store, env: {} }).startupLine()).toBe('Model limits: estimated model spend $0.10 per person per day and $5.00 per day in all (0 = no model), 150 calls and 10 photo reads per person per day, 50 calls per person per minute, 10000 provider requests per day in all (UTC days), the last fifth of each day\'s requests and spend for people under 40 calls that day; a provider answering 401/402 is skipped for an hour; after 5 answers of 403/429 in a row from 2 or more senders, for a minute.');
   });
 });
 

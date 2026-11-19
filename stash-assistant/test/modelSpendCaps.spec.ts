@@ -287,7 +287,7 @@ describe('MODEL_DAILY_SPEND_USD', () => {
 describe('what the operator sees', () => {
   it('the start-up line names the money ceilings', () => {
     const line = createModelGuard({ store: memoryStore(), env: {} }).startupLine();
-    expect(line).toMatch(/^Model limits: estimated model spend \$0\.10 per person per day and \$5\.00 per day in all \(0 = no model\), 400 calls/);
+    expect(line).toMatch(/^Model limits: estimated model spend \$0\.10 per person per day and \$5\.00 per day in all \(0 = no model\), 150 calls/);
     expect(createModelGuard({ store: memoryStore(), env: { MODEL_SPEND_PER_PERSON_DAY_USD: '0.05', MODEL_DAILY_SPEND_USD: '12.5' } }).startupLine())
       .toContain('$0.05 per person per day and $12.50 per day in all');
   });
@@ -305,9 +305,9 @@ describe('what the operator sees', () => {
     const body = res.json() as { modelToday: { ceilings: Record<string, unknown> } };
     expect(body.modelToday.ceilings).toEqual({
       spendUsd: { limit: 5, used: 0.0025, left: 4.9975, warnAt: 4 },
-      requests: { limit: 20_000, used: 1, left: 19_999 },
-      perPerson: { spendUsd: 0.1, calls: 400, images: 20, callsPerMinute: 60 },
-      summary: 'ceilings today (UTC 2026-11-19): spend about $0.0025 of $5.00 (about $4.9975 left), 1 of 20000 provider requests (19999 left); per person $0.10, 400 calls, 20 photo reads a day and 60 calls a minute',
+      requests: { limit: 10_000, used: 1, left: 9_999 },
+      perPerson: { spendUsd: 0.1, calls: 150, images: 10, callsPerMinute: 50 },
+      summary: 'ceilings today (UTC 2026-11-19): spend about $0.0025 of $5.00 (about $4.9975 left), 1 of 10000 provider requests (9999 left); per person $0.10, 150 calls, 10 photo reads a day and 50 calls a minute',
     });
     expect(res.body).not.toMatch(/u_a|u_b/);
     await app.close();

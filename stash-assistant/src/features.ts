@@ -174,9 +174,13 @@ export function relinkGraceDays(env: Env = process.env): number {
   return n >= 1 && n <= 90 ? n : RELINK_GRACE_DAYS_DEFAULT;
 }
 
-/** Task 9.5 defaults: product finds per person per day, grocery price lookups per person per day, Parallel requests per day in all. */
+/**
+ * Task 9.5 defaults: product finds per person per day, grocery price lookups per person per day, Parallel requests per day in all.
+ * Spend caps (19 Nov 2026): SEARCH_PER_PERSON_DAY 4 (was 5). A heavy ordinary day is two finds; four leaves two spare, and at up to
+ * about $0.0125 of model reading each (four = $0.05) a day of them still fits under MODEL_SPEND_PER_PERSON_DAY_USD with chat on top.
+ */
 export const SEARCH_LIMIT_DEFAULTS = {
-  SEARCH_PER_PERSON_DAY: 5,
+  SEARCH_PER_PERSON_DAY: 4,
   PRICE_LOOKUPS_PER_PERSON_DAY: 20,
   PARALLEL_DAILY_CEILING: 500,
 } as const;
@@ -219,9 +223,10 @@ export function searchLimits(env: Env): SearchLimits {
  *    search back, not the requests it spent). 150 = five heavy finds (24 requests each) and thirty lookup requests: more than a full
  *    ordinary day, and less than a third of PARALLEL_DAILY_CEILING, so no one person can use the service's day up.
  *  - PARALLEL_PER_NEW_PERSON_DAY: the same, for an account in its first 24 hours (search/quota.ts NEW_ACCOUNT_HOURS). 90 = the 5
- *    finds a day anyone has at what a find really uses (11 to 15 requests each, measured live: run 8's 100 for 9 finds and the
- *    17 Nov 2026 check's 58 for 4) with a basket of lookups on top, so a new person never meets it; a batch of accounts made to
- *    use the service's day up still gets far less out of each one. (60, the first value, would have cut a new person's fifth find.)
+ *    finds a day anyone had when it was set (SEARCH_PER_PERSON_DAY is 4 since 19 Nov 2026) at what a find really uses (11 to 15
+ *    requests each, measured live: run 8's 100 for 9 finds and the 17 Nov 2026 check's 58 for 4) with a basket of
+ *    lookups on top, so a new person never meets it; a batch of accounts made to use the service's day up still gets far less out
+ *    of each one. (60, the first value, would have cut a new person's fifth find.)
  */
 export const SEARCH_GUARD_DEFAULTS = {
   PARALLEL_PER_FIND_MAX: 27,
@@ -297,20 +302,27 @@ export function secretGuardOn(env: Env = process.env): boolean {
 // ---------------------------------------------------------------------------
 
 /**
- * Defaults, each set above what ordinary use reaches:
- *  - MODEL_CALLS_PER_PERSON_DAY: model calls one person's texts may cause in a UTC day (chat, the shop reading, the search pipeline's
- *    page reads). A heavy day is about 345: 50 texts at 3 calls each, 8 finds (5, and 3 given back) at up to 21 calls each, 26 grocery
- *    lookups at 1 each.
- *  - MODEL_IMAGES_PER_PERSON_DAY: photos read for one person in a UTC day (one call each; there was no daily photo cap before).
- *  - MODEL_CALLS_PER_PERSON_MINUTE: one find makes up to 21 calls (one search reading and up to 20 page reads) in about 40 seconds, two
- *    finds may run at once (42) and a basket prices up to 6 items at once, so 60 leaves room for those and a few texts in the same minute.
- *  - MODEL_DAILY_CEILING: provider requests for the whole service in a UTC day (people, the scheduler and bank sync together).
+ * Spend caps (19 Nov 2026): the request counts below are a backstop; the money ceilings further down are the real brake. Measured
+ * on gemini-3.1-flash-lite ($0.25 per 1M input tokens, $1.50 per 1M output): an open reply about $0.0013 to $0.0025 (5,000 to
+ * 10,000 input tokens), a classify about $0.0004 (1,400), one product find up to about $0.0125 (up to 21 calls, about 50,000 tokens
+ * in all), a photo read about $0.001 to $0.0015 (2,000 to 4,000).
+ *
+ * A heavy ordinary day for one person: about 30 texts, a third reaching the model (10 x (classify + reply) = about 25 calls), two
+ * finds (42 calls), three photos (3 calls) and a basket of grocery lookups (about 20 calls): about 90 calls.
+ *  - MODEL_CALLS_PER_PERSON_DAY 150: that heavy day (about 90) with room, and a day of SEARCH_PER_PERSON_DAY finds (4 x 21 = 84)
+ *    with 25 chat calls and a basket on top (about 130) still fits. Was 400.
+ *  - MODEL_IMAGES_PER_PERSON_DAY 10: three photos is a heavy day; ten leaves room for a few receipts and screenshots. Was 20.
+ *  - MODEL_CALLS_PER_PERSON_MINUTE 50: one find makes up to 21 calls (one search reading and up to 20 page reads) in about 40
+ *    seconds and two finds may run at once (42), so 50 leaves room for those and a basket price or a text in the same minute. Was 60.
+ *  - MODEL_DAILY_CEILING 10000: provider requests for the whole service in a UTC day (people, the scheduler and bank sync together).
+ *    MODEL_DAILY_SPEND_USD's $5 is about 80 heavy days at about 90 calls each (7,200) plus the scheduler and bank sync, so 10,000
+ *    stops the service only when the calls are unusually cheap ones; the money ceiling is what stops it first. Was 20000.
  */
 export const MODEL_LIMIT_DEFAULTS = {
-  MODEL_CALLS_PER_PERSON_DAY: 400,
-  MODEL_IMAGES_PER_PERSON_DAY: 20,
-  MODEL_CALLS_PER_PERSON_MINUTE: 60,
-  MODEL_DAILY_CEILING: 20_000,
+  MODEL_CALLS_PER_PERSON_DAY: 150,
+  MODEL_IMAGES_PER_PERSON_DAY: 10,
+  MODEL_CALLS_PER_PERSON_MINUTE: 50,
+  MODEL_DAILY_CEILING: 10_000,
 } as const;
 
 export type ModelLimitName = keyof typeof MODEL_LIMIT_DEFAULTS;
