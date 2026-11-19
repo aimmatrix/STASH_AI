@@ -169,10 +169,27 @@ export interface OwedRow { name: string; leftMinor: Pence; label?: string; claim
 /** At most this many people are listed; the rest are counted. */
 export const OWED_ROWS_SHOWN = 6;
 
+/**
+ * Live findings L3 (19 Nov 2026): six entries oldest first then "and 6 more" hid a split saved a minute ago. Now one line per person, in
+ * the order `rows` gives (newest split first, splitTurn.ts owedRows): one split as before ("Jay £24 for dinner"); several as their total
+ * ("Jay £43.20 across 4 splits"). Past six people, how many more people.
+ */
 export function whoOwes(rows: OwedRow[], currency: CurrencyCode): string {
   if (rows.length === 0) return 'Nobody owes you anything right now.';
-  const shown = rows.slice(0, OWED_ROWS_SHOWN).map((r) => `${r.name} ${amt(r.leftMinor, currency)}${forLabel(r.label)}${r.claimed ? ' (says paid)' : ''}`);
-  const more = rows.length > OWED_ROWS_SHOWN ? `, and ${rows.length - OWED_ROWS_SHOWN} more` : '';
+  const people = new Map<string, OwedRow[]>();
+  for (const r of rows) {
+    const key = r.name.trim().toLowerCase();
+    people.set(key, [...(people.get(key) ?? []), r]);
+  }
+  const lines = [...people.values()].map((rs) => {
+    const total = rs.reduce((n, r) => n + r.leftMinor, 0);
+    const claimed = rs.filter((r) => r.claimed).length;
+    const says = claimed === 0 ? '' : claimed === rs.length ? ' (says paid)' : ` (says paid for ${claimed === 1 ? 'one' : claimed})`;
+    return rs.length === 1 ? `${rs[0].name} ${amt(total, currency)}${forLabel(rs[0].label)}${says}` : `${rs[0].name} ${amt(total, currency)} across ${rs.length} splits${says}`;
+  });
+  const shown = lines.slice(0, OWED_ROWS_SHOWN);
+  const left = lines.length - shown.length;
+  const more = left > 0 ? `, and ${left} more ${left === 1 ? 'person' : 'people'}` : '';
   return `Owed to you: ${shown.join(', ')}${more}.`;
 }
 

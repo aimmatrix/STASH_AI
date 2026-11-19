@@ -975,13 +975,17 @@ export function splitSavedMessages(state: UserState, split: SplitBill, o: { deps
 const leftOf = (p: SplitPerson): Pence => Math.max(0, p.owedMinor - Math.max(0, p.paidMinor ?? 0));
 const owing = (p: SplitPerson): boolean => (p.status === 'open' || p.status === 'claimed') && leftOf(p) > 0;
 
+/** Live findings L3 (19 Nov 2026): newest split first, so one saved a minute ago is always in what "who owes me" shows. */
 export function owedRows(state: UserState): copy.OwedRow[] {
-  const rows: copy.OwedRow[] = [];
+  const rows: (copy.OwedRow & { at: string; i: number })[] = [];
+  let i = 0;
   for (const s of state.splits ?? []) {
+    i += 1;
     if (s.cancelledAt) continue;
-    for (const p of s.people) if (owing(p)) rows.push({ name: p.name, leftMinor: leftOf(p), ...(s.label ? { label: s.label } : {}), claimed: p.status === 'claimed' });
+    for (const p of s.people) if (owing(p)) rows.push({ name: p.name, leftMinor: leftOf(p), ...(s.label ? { label: s.label } : {}), claimed: p.status === 'claimed', at: s.createdAt ?? s.createdDay ?? '', i });
   }
-  return rows;
+  // (Newest first by when the split was made; the same moment keeps the order they were saved in, newest first.)
+  return rows.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : b.i - a.i)).map(({ at: _at, i: _i, ...r }) => r);
 }
 
 /**
