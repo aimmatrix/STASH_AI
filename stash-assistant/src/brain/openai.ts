@@ -3,7 +3,8 @@
 // error, a non-2xx reply, a refusal, a cut-off answer or unusable output, and the router
 // (or the next provider in the chain) then takes over. The API key only ever goes in the
 // Authorization header and is never logged.
-import type { CategoriseItem, LlmClient, VisionImage } from '../types';
+import type { CategoriseItem, LlmCallKind, LlmClient, LlmUsage, VisionImage } from '../types';
+import { estimateUsage } from './modelPrices';
 import { DEFAULT_TIMEOUT_MS } from './gemini';
 import { assertModelSafe, type ModelCallKind } from './modelSafe';
 import { STRUCTURED_MAX_TOKENS, VISION_MAX_TOKENS, VISION_TIMEOUT_MS, VISION_USER_TEXT, parseModelJson, sendableImages, toBase64 } from '../media/vision';
@@ -45,9 +46,43 @@ export interface OpenAiOptions {
    * model guard can leave this provider alone after a 401 / 402, or a run of 403 / 429 (brain/modelQuota.ts). Absent: nothing is told.
    */
   onStatus?: (status: number) => void;
+  /**
+   * Finish build (19 Nov): told each answer's token counts (the `usage` block; none: worked out from the request, modelPrices.ts
+   * estimateUsage), for the per-call log line and the spend caps (llm.ts). A listener that throws is ignored.
+   */
+  onUsage?: (usage: LlmUsage) => void;
 }
 
-interface ChatResponse { choices?: { message?: { content?: unknown; refusal?: unknown }; finish_reason?: unknown }[] }
+interface ChatResponse { choices?: { message?: { content?: unknown; refusal?: unknown }; finish_reason?: unknown }[]; usage?: Record<string, unknown> }
+
+/**
+ * Finish build (19 Nov): the token counts of an OpenAI-compatible answer (OpenAI and xAI): prompt_tokens (the cached part,
+ * prompt_tokens_details.cached_tokens, is inside it) and completion_tokens (reasoning tokens, completion_tokens_details.reasoning_tokens,
+ * are inside it and shown as thought). Null when the answer carries no usage block. A count that is missing or not a whole number reads as 0.
+ */
+export function openAiUsage(body: unknown): Omit<LlmUsage, 'kind' | 'model'> | null {
+  const u = (body as ChatResponse | null)?.usage;
+  if (!u || typeof u !== 'object') return null;
+  const n = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : 0);
+  const sub = (o: unknown, k: string): unknown => (o && typeof o === 'object' ? (o as Record<string, unknown>)[k] : undefined);
+  const completion = n(u.completion_tokens);
+  const thought = Math.min(completion, n(sub(u.completion_tokens_details, 'reasoning_tokens')));
+  const input = n(u.prompt_tokens);
+  return { input, cached: Math.min(input, n(sub(u.prompt_tokens_details, 'cached_tokens'))), output: completion - thought, thought };
+}
+
+/** The characters a request sends (text parts), and its images, for an estimate when the answer reports no tokens. */
+function sentSize(system: string, user: string | unknown[]): { chars: number; images: number } {
+  if (typeof user === 'string') return { chars: system.length + user.length, images: 0 };
+  let chars = system.length;
+  let images = 0;
+  for (const p of user) {
+    const part = p as { type?: unknown; text?: unknown };
+    if (part?.type === 'image_url') images += 1;
+    else if (typeof part?.text === 'string') chars += part.text.length;
+  }
+  return { chars, images };
+}
 
 const EFFORTS = ['minimal', 'low', 'medium', 'high'];
 
@@ -61,7 +96,7 @@ export function createOpenAiClient(o: OpenAiOptions): LlmClient {
   const effort = !reasoning || asked === '' ? '' : asked !== undefined && EFFORTS.includes(asked) ? asked : 'low';
 
   /** `user` is the user turn: text, or (vision, task 9.4) a list of content parts with the images as base64 data URLs. */
-  async function call(kind: ModelCallKind, rawSystem: string, rawUser: string | unknown[], json: boolean, maxTokens = 300, waitMs = timeoutMs): Promise<string | null> {
+  async function call(meter: LlmCallKind, kind: ModelCallKind, rawSystem: string, rawUser: string | unknown[], json: boolean, maxTokens = 300, waitMs = timeoutMs): Promise<string | null> {
     // Security run S2.2: the one choke point (modelSafe.ts). In strict mode (tests) an unsafe payload throws: no request, null.
     let system: string; let user: string | unknown[];
     try { ({ system, user } = assertModelSafe({ kind, system: rawSystem, user: rawUser })); } catch { return null; }
@@ -75,6 +110,16 @@ export function createOpenAiClient(o: OpenAiOptions): LlmClient {
     const timedOut = new Promise<null>((resolve) => {
       timer = setTimeout(() => { noAnswer(); controller.abort(); resolve(null); }, waitMs);
     });
+    const maxOut = reasoning ? maxTokens + REASONING_TOKEN_HEADROOM : maxTokens;
+    // Finish build (19 Nov): every 2xx answer is metered, its usage block or (none) an upper-bound estimate, before it is judged:
+    // tokens are billed whatever the finish_reason.
+    const meterAnswer = (body: unknown): void => {
+      if (!o.onUsage) return;
+      try {
+        const u = openAiUsage(body);
+        o.onUsage(u ? { kind: meter, model: o.model, ...u } : estimateUsage({ kind: meter, model: o.model, ...sentSize(system, user), maxOutput: maxOut }));
+      } catch { /* metering never changes an answer */ }
+    };
     const run = (async (): Promise<string | null> => {
       const res = await fetchImpl(o.endpoint ?? OPENAI_URL, {
         method: 'POST',
@@ -83,7 +128,7 @@ export function createOpenAiClient(o: OpenAiOptions): LlmClient {
           model: o.model,
           messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
           ...(reasoning ? {} : { temperature: 0.3 }),
-          max_completion_tokens: reasoning ? maxTokens + REASONING_TOKEN_HEADROOM : maxTokens,
+          max_completion_tokens: maxOut,
           ...(effort ? { reasoning_effort: effort } : {}),
           ...(json ? { response_format: { type: 'json_object' } } : {}),
           ...(o.noStore ? { store: false } : {}),
@@ -93,7 +138,9 @@ export function createOpenAiClient(o: OpenAiOptions): LlmClient {
       told = true;
       try { o.onStatus?.(res.status); } catch { /* a listener never changes the answer */ }
       if (!res.ok) return null;
-      const body = (await res.json()) as ChatResponse;
+      let body: ChatResponse;
+      try { body = (await res.json()) as ChatResponse; } catch (e) { meterAnswer(null); throw e; }
+      meterAnswer(body);
       const choice = body?.choices?.[0];
       if (!choice || choice.message?.refusal || choice.finish_reason === 'length') return null;
       const text = choice.message?.content;
@@ -108,22 +155,22 @@ export function createOpenAiClient(o: OpenAiOptions): LlmClient {
 
   return {
     async classify(text, ctx) {
-      const out = await call('chat', buildClassifySystemPrompt(ctx), userTextForModel(text, ctx), true);
+      const out = await call('classify', 'chat', buildClassifySystemPrompt(ctx), userTextForModel(text, ctx), true);
       return out === null ? null : parseClassification(out);
     },
     async reply(text, ctx) {
-      const out = await call('chat', buildReplySystemPrompt(ctx), userTextForModel(text, ctx), false);
+      const out = await call('reply', 'chat', buildReplySystemPrompt(ctx), userTextForModel(text, ctx), false);
       return out === null ? null : out.trim();
     },
     async categorise(items: CategoriseItem[]) {
       if (items.length === 0) return [];
       // Same prompt, token budget and 30s wait as the Gemini client: a batch runs while the user waits for the digest.
-      const out = await call('categorise', CATEGORISE_PROMPT, JSON.stringify({ items }), true, 60 * items.length + 200, 30_000);
+      const out = await call('categorise', 'categorise', CATEGORISE_PROMPT, JSON.stringify({ items }), true, 60 * items.length + 200, 30_000);
       return out === null ? null : parseCategorisation(out);
     },
     // Task 9.4: JSON out, the caller validates. Any failure (timeout, non-2xx, refusal, cut off, not JSON) is null.
     async structured(system: string, user: string) {
-      const out = await call('json', system, user, true, STRUCTURED_MAX_TOKENS);
+      const out = await call('structured', 'json', system, user, true, STRUCTURED_MAX_TOKENS);
       return out === null ? null : parseModelJson(out);
     },
     // Task 9.4: the images go as base64 data URLs inside this one request, in memory; nothing else is kept.
@@ -134,7 +181,7 @@ export function createOpenAiClient(o: OpenAiOptions): LlmClient {
         ...usable.map((i) => ({ type: 'image_url', image_url: { url: `data:${i.contentType};base64,${toBase64(i.bytes)}` } })),
         { type: 'text', text: VISION_USER_TEXT },
       ];
-      const out = await call('vision', system, parts, true, VISION_MAX_TOKENS, o.visionTimeoutMs ?? VISION_TIMEOUT_MS);
+      const out = await call('vision', 'vision', system, parts, true, VISION_MAX_TOKENS, o.visionTimeoutMs ?? VISION_TIMEOUT_MS);
       return out === null ? null : parseModelJson(out);
     },
   };

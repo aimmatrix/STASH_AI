@@ -76,3 +76,75 @@ mono bank (or a demo record holding a credential) takes exactly the old path (`t
 - Order: the groups sent only to some questions come after the ones always sent; the running groups stay last (266a393d). Shared prefix on
   the cache fixture: 0.591 (0.593 before).
 - Not cut: `allowedDates` (the guard rule tells the model to use only those days).
+
+# Finish build: remove an older own spend, caps for every provider, receipt counts (19 Nov 2026)
+
+Branch `fix/assistant-finish` from `feat/stash-assistant-product` @ 5309ada1. No dependency changes, no new flags or env vars, no model
+calls (fake model only). `replyRead.ts` is unchanged and is still the one yes/no reader.
+
+## 1. "undo the £12 on lunch" after the undo list has moved on
+
+Live, 19 Nov: a spend logged, then more than six other changes (`UNDO_KEEP` = 6) or a day (`UNDO_WINDOW_MS`), then "undo the £12 on lunch"
+said "I can't find that to undo". Now, when the undo list has nothing for a text that names a change by amount (and words) or by label,
+Stash looks at the person's OWN logs (`isOwnEntry`, cash entries only) from the last 14 days with that amount and every word said
+(router.ts `removeOwnLog`). Never a bank payment, a spend a split or a receipt holds, a bill, a goal or anyone's split share.
+
+| found | Stash says | changes |
+|---|---|---|
+| one | "Remove the £12 on lunch from Tue 10 Nov? Reply yes or no." (always asked, even for the newest: no undo record is behind it) | nothing until a clear yes |
+| a clear yes, while the question is open | "Removed: £12 on lunch. <today's figure>" | that one log; "undo" straight after puts it back ("Put back: £12 on lunch. …") |
+| no, anything unclear, or a yes after 30 minutes | the usual undo-question lines | nothing |
+| several | "Which one: the £12 on lunch from Tue 10 Nov or the £12 on lunch from Sat 7 Nov? Say it with the day, like "remove the £12 on lunch from Tue 10 Nov"." | nothing; the day said picks one, then the yes/no is asked |
+| only from before the last Sunday review | "That was before your Sunday review, so I've left it as it is." | nothing |
+| none | "I can't find that to undo, so I haven't changed anything." (as before) | nothing |
+
+Found by the hunt and fixed for EVERY undo question (it was on the base too): a yes joined to a spend ("yes, and £48 dinner") 40 minutes
+after "Undo the £12 on lunch?" still undid the change. An undo question now takes a yes only on its own clock (`OPEN_QUESTION_MS`); a bare
+"yes" was already held to it.
+
+### Hunt table (base 5309ada1 vs this branch)
+
+29 account states x 231 texts = 6,699 cells. States: the 17 open items of the M7 tables (split, owe, goal, undo, forget, bank-dup,
+leftover, clarify, goalconfirm, splitpaid, use_bank, six set-up questions) and 12 new ones: lunch logged then 7 more changes (`moved-on`),
+the same with the removal question open (`moved-on-ask`) and 40 minutes after it (`moved-on-ask-late`), two £12 lunches, a lunch 3 days
+ago, one 15 days ago, a bank £12 Pret only, the lunch held by a split, the lunch held by a receipt, one from before the Sunday review, one
+just logged, and a goal top-up after the lunch. Texts: 31 undo-family texts (amount, label, day, other amounts, goals, splits, answers,
+"undo", "yes", "no"), the reviewer's 100 not-clear replies and 105 ordinary yes/no replies.
+
+- Saved data differs from the base in 120 cells, all in the two "question open" states, and in one direction only:
+  - 63 at `moved-on-ask`: the lunch removed by a reply the one reader calls a plain yes. Every one of them already undoes at the existing
+    "Undo the £12 on lunch?" question (no reply removes here that does not undo there). One is "yes, and £48 dinner": the lunch removed and
+    the dinner logged, as at every undo question.
+  - 57 (28 fresh, 29 late): the base SAVED something the branch does not. The base had no question open, so "yes, and £5 coffee", "yes,
+    and add £50 to holiday", "yes, going out friday" and the like were logged, added or noted; on the branch the open question holds them
+    ("Okay, I haven't done anything yet.").
+- `moved-on-ask-late` (40 minutes on): zero removals.
+- The other 27 states: no saved-data change in any cell. The bank payment, the split's lunch, the receipt's lunch and the 15-day-old one
+  are never offered (`bank-lunch` and `stale-lunch` are identical to the base in every cell; at `split-lunch` and `receipt-lunch` only
+  "undo the £3 on coffee" now asks, about a coffee).
+- Open question changed in 225 cells: the removal question asked by an undo-family text (`moved-on` 14, `old-lunch` 12, `goal-holiday` 14,
+  one each in `two-lunches`, `fresh-lunch`, `split-lunch`, `receipt-lunch`: 44) or kept open instead of let go at the two question
+  states (181).
+- Replies changed without a state change in 151 cells: "Which one: … from <day>" (`two-lunches`, 12), "before your Sunday review"
+  (`reviewed-lunch`, 12), and the question states' own lines.
+
+## 2. Spend caps count every provider
+
+`openai.ts` (OpenAI and Grok) and `claude.ts` read the `usage` block every answer carries and report it through the same `onUsage` seam as
+Gemini, so `MODEL_SPEND_PER_PERSON_DAY_USD` and `MODEL_DAILY_SPEND_USD` trip on any provider. Prices (modelPrices.ts): Grok
+grok-4.20-0309-non-reasoning $1.25 / $2.50; Claude claude-opus-5-5 $4 / $20 (cached $0.20; Anthropic's list price, not from the repo).
+No OpenAI price is written anywhere in the repo, so gpt-4o-mini has no row and is charged at `FALLBACK_PRICE`, the dearest row ($4 / $20,
+far above its real price). An answer with no usage block is charged from the characters sent (3 per token, 3,000 tokens a photo) and the
+most output the request allowed, at the same rate. The defaults were sized for gemini-3.1-flash-lite: on claude-opus-5-5 a reply costs
+about 15 times as much, so with Claude as the main model the $0.10 per-person day lasts a handful of replies.
+
+## 3. Receipt item count
+
+The count already added quantities on purpose (16 Nov, "two pizzas are two items"), the same everywhere (`receiptTurn.ts itemCount`, the
+only count shown). Kept; when a quantity makes it differ from the lines printed, the reply says both: "Got your Pret receipt, 5 items on 4
+lines." With no quantities it is as before ("4 items.").
+
+## 4. Docs
+
+`DUPLICATES-REPLYTO-PHONE-TEST.md` now describes `dedupe.ts` as it is after PR #357 (rule 6: the same text typed again once Stash's answer
+has reached the person and been there 3 s is answered; a double tap or a provider retry is still dropped), with a new step 3b.

@@ -4,9 +4,14 @@
 import type { CurrencyCode, Pence } from '../types';
 import { currentCurrency, formatExact } from '../money';
 
-const items = (n: number): string => `${n} ${n === 1 ? 'item' : 'items'}`;
+/**
+ * "5 items": the things bought, a line's quantity counted ("Lemonade x2" is two; brain/receiptTurn.ts itemCount). Finish build (19 Nov,
+ * live): four lines with one "x2" read as "5 items" against the four on the paper, so when quantities make the count differ from the
+ * lines printed, both are said: "5 items on 4 lines".
+ */
+const items = (n: number, lines?: number): string => `${n} ${n === 1 ? 'item' : 'items'}${lines !== undefined && lines > 0 && lines !== n ? ` on ${lines} ${lines === 1 ? 'line' : 'lines'}` : ''}`;
 const whose = (shop: string | null): string => (shop ? `your ${shop} receipt` : 'your receipt');
-const Got = (shop: string | null, n: number): string => `Got ${whose(shop)}, ${items(n)}.`;
+const Got = (shop: string | null, n: number, lines?: number): string => `Got ${whose(shop)}, ${items(n, lines)}.`;
 
 /** A picture that is not a receipt or a banking app screen. */
 export const PHOTO_OTHER_LINE = "That doesn't look like a receipt. I can read receipts from shops and restaurants.";
@@ -47,24 +52,24 @@ export function receiptOtherCurrency(i: { code: string; mine: CurrencyCode }): s
 }
 
 /** Linked silently to the bank payment or the spend they logged: nothing new is counted. */
-export function receiptLinked(i: { shop: string | null; count: number; total: Pence; from: 'bank' | 'cash' }): string {
+export function receiptLinked(i: { shop: string | null; count: number; lines?: number; total: Pence; from: 'bank' | 'cash' }): string {
   const what = i.from === 'bank' ? 'the payment from your bank' : 'what you told me';
-  return `${Got(i.shop, i.count)} It matches the ${formatExact(i.total)} in ${what}, so it's already counted.`;
+  return `${Got(i.shop, i.count, i.lines)} It matches the ${formatExact(i.total)} in ${what}, so it's already counted.`;
 }
 
 /** The receipt answered the waiting basket question ("What did you get?"). */
-export function receiptAnswersBasket(i: { shop: string | null; count: number; total: Pence }): string {
-  return `Thanks, that's ${i.shop ? `your ${i.shop} shop` : 'that shop'}: ${items(i.count)} for ${formatExact(i.total)}. It's already counted.`;
+export function receiptAnswersBasket(i: { shop: string | null; count: number; lines?: number; total: Pence }): string {
+  return `Thanks, that's ${i.shop ? `your ${i.shop} shop` : 'that shop'}: ${items(i.count, i.lines)} for ${formatExact(i.total)}. It's already counted.`;
 }
 
 /** No payment matches: the one question. Nothing is logged without the yes. */
-export function receiptAddAsk(i: { shop: string | null; count: number; total: Pence; when: 'today' | 'yesterday' }): string {
-  return `${Got(i.shop, i.count)} Add this ${formatExact(i.total)} to ${i.when}'s spending?`;
+export function receiptAddAsk(i: { shop: string | null; count: number; lines?: number; total: Pence; when: 'today' | 'yesterday' }): string {
+  return `${Got(i.shop, i.count, i.lines)} Add this ${formatExact(i.total)} to ${i.when}'s spending?`;
 }
 
 /** No payment matches and the receipt is from a day Stash does not add to (older than yesterday, or before the last review). */
-export function receiptKeptOnly(i: { shop: string | null; count: number }): string {
-  return `${Got(i.shop, i.count)} I've kept the items, but I only add spending from today or yesterday.`;
+export function receiptKeptOnly(i: { shop: string | null; count: number; lines?: number }): string {
+  return `${Got(i.shop, i.count, i.lines)} I've kept the items, but I only add spending from today or yesterday.`;
 }
 
 /**
@@ -89,8 +94,8 @@ export function receiptAlreadyCounted(i: { total: Pence }): string {
 }
 
 /** A cash log of the same total that does not name the shop: "Is this the £15.20 taxi you told me about?" (one question). */
-export function receiptCashAsk(i: { shop: string | null; count: number; total: Pence; what: string | null }): string {
-  return `${Got(i.shop, i.count)} Is this the ${formatExact(i.total)}${i.what ? ` ${i.what}` : ''} you told me about?`;
+export function receiptCashAsk(i: { shop: string | null; count: number; lines?: number; total: Pence; what: string | null }): string {
+  return `${Got(i.shop, i.count, i.lines)} Is this the ${formatExact(i.total)}${i.what ? ` ${i.what}` : ''} you told me about?`;
 }
 
 /** Yes to that: the receipt goes with the log, nothing new is counted. */

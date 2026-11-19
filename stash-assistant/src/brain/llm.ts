@@ -3,7 +3,7 @@
 // unless a provider client is built with a real fetch.
 import { featureOn, providerAllowed, providerGuardOn } from '../features';
 import { safeEcho, structuredLine } from '../log';
-import type { CategoriseItem, ChatContext, IntentResult, LlmClient, VisionImage } from '../types';
+import type { CategoriseItem, ChatContext, IntentResult, LlmClient, LlmUsage, VisionImage } from '../types';
 import { DEFAULT_CLAUDE_MODEL, createClaudeClient } from './claude';
 import { breakerLlm, noteUsage } from './llmUsage';
 import { DEFAULT_MODEL, createGeminiClient } from './gemini';
@@ -29,6 +29,9 @@ const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 function build(p: Provider, env: Env, fetchImpl?: typeof fetch, gate?: ProviderGate): LlmClient | null {
   // Guardrails B5: with a gate, each adapter reports a non-2xx status (the number only) so a 401 / 402 / 403 / 429 pauses the provider.
   const f = { ...(fetchImpl ? { fetchImpl } : {}), ...(gate ? { onStatus: (status: number) => gate.status(p, status) } : {}) };
+  // Each answer's token counts, from every provider (finish build, 19 Nov: not only Gemini): to the per-call log line (llmUsage.ts
+  // loggedLlm) and, with a gate, to today's totals and the spend caps (modelQuota.ts).
+  const onUsage = (u: LlmUsage): void => { noteUsage(u); try { gate?.usage?.(p, u); } catch { /* metering never changes an answer */ } };
   if (p === 'claude') {
     const apiKey = env.ANTHROPIC_API_KEY?.trim();
     if (!apiKey) return null;
@@ -37,13 +40,14 @@ function build(p: Provider, env: Env, fetchImpl?: typeof fetch, gate?: ProviderG
       apiKey,
       model: env.ANTHROPIC_MODEL?.trim() || DEFAULT_CLAUDE_MODEL,
       ...(e && EFFORTS.includes(e) ? { effort: e } : {}),
+      onUsage,
       ...f,
     });
   }
   if (p === 'xai') {
     const apiKey = env.XAI_API_KEY?.trim();
     if (!apiKey) return null;
-    return createOpenAiClient({ apiKey, model: env.XAI_MODEL?.trim() || DEFAULT_XAI_MODEL, endpoint: XAI_URL, ...f });
+    return createOpenAiClient({ apiKey, model: env.XAI_MODEL?.trim() || DEFAULT_XAI_MODEL, endpoint: XAI_URL, onUsage, ...f });
   }
   if (p === 'openai') {
     const apiKey = env.OPENAI_API_KEY?.trim();
@@ -54,6 +58,7 @@ function build(p: Provider, env: Env, fetchImpl?: typeof fetch, gate?: ProviderG
       ...(env.OPENAI_REASONING_EFFORT !== undefined ? { reasoningEffort: env.OPENAI_REASONING_EFFORT.trim() } : {}),
       // P1/P2 audit (PROVIDER_GUARD=1 only): the documented per-request "do not store" field. Guard off: the body is as before.
       ...(providerGuardOn(env) ? { noStore: true } : {}),
+      onUsage,
       ...f,
     });
   }
@@ -71,7 +76,7 @@ function build(p: Provider, env: Env, fetchImpl?: typeof fetch, gate?: ProviderG
     // The safety net's second request after a 400 passes the gate like a first one: one more from the service's day, none when paused.
     ...(gate ? { allowRetry: () => gate.allow(p) } : {}),
     // Each answer's token counts: to the per-call log line (llmUsage.ts loggedLlm) and, with a gate, to today's totals (modelQuota.ts).
-    onUsage: (u) => { noteUsage(u); try { gate?.usage?.(p, u); } catch { /* metering never changes an answer */ } },
+    onUsage,
     ...f,
   });
 }
