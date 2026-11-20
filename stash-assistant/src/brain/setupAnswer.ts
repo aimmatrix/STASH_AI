@@ -210,8 +210,13 @@ export function plainAnswer(raw: string, ask: OpenAsk, today: IsoDay): boolean {
     case 'goal': {
       // A word or two with no figure and nothing of its own ("lots", "purple", "hmm what") is the goal's, to ask again in simpler words.
       // (Never a date at the amount step: "March" is handled as itself.)
-      const vague = ask.awaiting !== 'name' && words <= 3 && !/\d/.test(t) && !OWN_THING.test(t) && !NOT_A_NAME.test(t) && !(ask.awaiting === 'target' && DATEISH.test(t));
+      // (Terra round 3, S3, L#E1: "cheers love" is thanks, never a try at a date: it is answered as itself and the goal waits quietly.)
+      const vague = ask.awaiting !== 'name' && words <= 3 && !/\d/.test(t) && !OWN_THING.test(t) && !NOT_A_NAME.test(t) && !(ask.awaiting === 'target' && DATEISH.test(t)) && !ACK_OR_THANKS.test(t);
       if (vague) return true;
+      // (Terra round 3, S3, R#10: "Yes please." to "How much do you want to save?" is the goal's: its question is asked again, plainly.)
+      if ((ask.awaiting === 'target' || ask.awaiting === 'date') && /^(?:yes|yeah|yep|yup|ya|yh|sure|ok|okay|go on|please|yes please|yeah please|yes pls|yeah go on|yes go on|ok go on|yes go)$/.test(t)) return true;
+      // (Terra round 3, S3, L#22: "make it august instead", "how about august", "august then" at "By when?" are a date.)
+      if (ask.awaiting === 'date' && goalDateWords(t, today) !== null) return true;
       if (ask.awaiting === 'confirm') {
         const n = optionOf(t);
         if (n !== null) return n <= 3;
@@ -233,6 +238,25 @@ export function plainAnswer(raw: string, ask: OpenAsk, today: IsoDay): boolean {
       return words <= 6 && !/\d/.test(t) && !NOT_A_NAME.test(t) && yesNoOf(t) === null && !plainYesNo(t) && buyingWish(raw) === null;
     }
   }
+}
+
+/** Terra round 3 (S3): thanks or an ok said on its own: never an answer to a goal's question. */
+const ACK_OR_THANKS = /^(?:cheers|thanks|thank you|thanx|thx|ta|ty|nice|cool|lovely|great|brill|brilliant|sound|safe|ok|okay|k|kk|lol|haha+|nice one|perfect|sweet|love it|legend|amazing|awesome|night|gn|bye|later|ttyl)(?: (?:love|mate|bro|hun|babe|x+|so much|a lot|very much|pal|then|lol|stash|g))*$/;
+
+/** Words said around a date that change nothing about it: "make it august instead", "how about march then", "lets say june please". */
+const DATE_LEAD = /^(?:(?:no|nah|wait|actually|hmm+|ok|okay|oh|um+|erm+|sorry|right|so|and|but|ah)\s+)*(?:(?:lets|let'?s|let us|how about|what about|can we|could we|can it be|could it be|can we do|could we do|make it|make that|change it to|change that to|change to|go with|go for|do|say|maybe|probably|i think|i reckon|i'?d say|id say|rather|better|sometime in|some time in|aim for|aiming for|hopefully)\s+)*/;
+const DATE_TAIL = /(?:\s+(?:instead|then|please|pls|actually|rather|is better|would be better|works better|works|is fine|is good|is ok|thanks|ta|maybe|i think|probably|lol|tbh|now|time|if possible|if thats ok|if that'?s ok|would be good|would be great|ideally|at the latest|latest))*$/;
+
+/**
+ * Terra round 3 (S3, L#22): the date in an answer to "By when?" said with words around it ("make it august instead", "how about march then",
+ * "lets say june please"): the date's own words ("august"), or null when what is left is not a date the goal reads. Pure.
+ */
+export function goalDateWords(raw: string, today: IsoDay): string | null {
+  const t = normaliseText(String(raw ?? '')).replace(/[.!?]+$/, '').trim();
+  if (!t || t.split(' ').length > 9 || /[£$€₦]/.test(t)) return null;
+  const core = t.replace(DATE_LEAD, '').replace(DATE_TAIL, '').trim();
+  if (!core || core.split(' ').length > 4 || /\b(?:spent|spend|bought|paid|split|owe)\b/.test(core)) return null;
+  return parseTargetDate(core, today) !== undefined ? core : null;
 }
 
 /** Just a deadline for a goal, with no figure and nothing of its own: "March", "by March", "next summer", "in 3 months". */

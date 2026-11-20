@@ -102,7 +102,7 @@ import { cutsOf, figures, focusSpend, partThing, spendParts } from './spendFocus
 import { goalNamedIn, readGoalPick, resolveGoal } from './goalResolve';
 import { accountNamesOf, checkCommand, commandLabel, commandRun, offerFirstFits, offerGrounded, suggestFor } from './commands';
 import { standsAlone, type OpenItem } from './standsAlone';
-import { asksSomething, bareReply, dontKnow, goalDateOnly, leadsWithYesNo, plainAnswer, plainSetupAnswer, plainYesNo, SETUP_CANCEL, wayOutWord, yesWithOwnFigure, type OpenAsk } from './setupAnswer';
+import { asksSomething, bareReply, dontKnow, goalDateOnly, goalDateWords, leadsWithYesNo, plainAnswer, plainSetupAnswer, plainYesNo, SETUP_CANCEL, wayOutWord, yesWithOwnFigure, type OpenAsk } from './setupAnswer';
 import * as interruptCopy from '../copy/interrupt';
 import * as balanceCopy from '../copy/balance';
 import { capByBalance } from '../engine/balanceCap';
@@ -119,6 +119,8 @@ import { privateForgetAsk, privateQuestion } from '../copy/security';
 import { asParagraphs, billsMonthReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence, worthShopRead } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { budgetWhyAsked, firstDataAnswer } from './dataAnswers';
+import { spendNet } from './spendNet';
+import { howToReply } from './howToTurn';
 import { accountsAsk, accountsReply } from './balanceTurn';
 import { AMOUNT_CHANGE, CLEAR_CANCEL, CORRECTION_ANY, HARMLESS, pastYesFillers, plainNo, plainYes, readReply, strictYesRaw, type RestRead, doubtMarks } from './replyRead';
 import { correctionShape, correctsLast, followUpShape, goalsNamedIn, kindsOf, plainForCode, questionShape, rulesOwnQuestion } from './askRead';
@@ -589,6 +591,9 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
     if (about) { c.readOnly = true; return sayIt('reply', about); }
     const guide = updatesStopped(state.profile, c.now) ? null : guidanceReply(state, raw, c.now, snapFor);
     if (guide) { c.readOnly = true; return sayIt('reply', guide); }
+    // Terra round 3 (S2): how to do something Stash does ("what do i need to do to send money"): the words to text, never a model's no.
+    const howTo = howToReply(state, raw);
+    if (howTo) { c.readOnly = true; return sayIt('reply', howTo); }
   }
   c.scam = scamLineFor(state, raw, c.now) ?? undefined; // security S6.3 (SCAM_GUARD_ENABLED=1 only; unset, always undefined)
   // Intent push (20 Nov 2026, brain/offer.ts): Stash's last message offered something ("Want to see where your money went this month?").
@@ -947,13 +952,17 @@ async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOption
   // its own clock with nothing newer asked (M-4: never a split from three days ago, never over a newer set-up question).
   const held = c.flowAtStart;
   if (text === copy.notSure() && c.sent.length === 0 && held && !c.state.flow && !c.parked && held.type !== 'send_money' && held.type !== 'payee' && !c.state.menuClosed) {
-    const again = !held.notCaught && heldStillOpen(c.state, held, c.now) ? heldQuestionText(c.state, held) : undefined;
+    // Terra round 3 (S3, T#10): "Log £7.80 on 2 pints at the union? Reply yes or no." then "ordered dominos 22 split with my flatmate" got
+    // "I didn't catch that." and the same ask. A yes or no question only takes a yes or no (or an edit of itself, read before this); a
+    // message of its own (its own figure, a question, a sentence) is a new text: it is answered as itself and the ask is let go in one line.
+    const own = ((held.type === 'clarify' && !!held.confirm) || yesNoOpen(held)) && ownMessage(c.state.inbox[c.state.inbox.length - 1]?.text ?? '');
+    const again = !own && !held.notCaught && heldStillOpen(c.state, held, c.now) ? heldQuestionText(c.state, held) : undefined;
     if (again) {
       c.state.flow = { ...held, at: nowIso(c), notCaught: true } as FlowState;
       c.flowAsked = true;
       text = `${interruptCopy.NOT_CAUGHT}\n\n${again}`;
       kind = 'question';
-    } else if (held.notCaught) text = `${text}\n\n${heldLetGoLine(held)}`;
+    } else if (held.notCaught || own) text = `${text}\n\n${heldLetGoLine(held)}`;
   }
   // Gemini replies (19 Nov 2026): "no, this month" after an answer that was already this month's gets that answer again, the same words.
   // Said back with no word on it, the correction reads as ignored: one line says it was already that, then the answer.
@@ -1664,6 +1673,14 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // (Review MR7a A1: never while "Reply yes to forget all of it." is waiting: that ask takes the exact yes only, and a rewrite here would
   // hand it "yes" for "yes please" or "ok fine" said with a read-back still open under it.)
   if (!c.parked && !c.images && raw && yesNoOpen(state.flow) && !(knowledgeOn() && forgetAllWaiting(state)) && plainYesWithFiller(raw)) raw = 'yes';
+  // Terra round 3 (S2, T#E3): "undo that lunch i didnt buy it" got the model's "I cannot change or remove any spending". The reason said
+  // after a removal changes nothing about it: the removal is read without it ("undo that lunch"), exactly as if sent alone.
+  if (!c.images && raw) { const cut = removalWithoutReason(raw); if (cut) raw = cut; }
+  // Terra round 3 (S3, L#22): "make it august instead" at "By when?" is the date, read as its own words ("august"), never a correction.
+  if (!c.parked && !c.images && raw && state.flow?.type === 'goal' && state.flow.awaiting === 'date' && !GOAL_DATE_CANCEL.test(normaliseText(raw).replace(/[.!]+$/, '').trim())) {
+    const said = goalDateWords(raw, snap.today);
+    if (said) raw = said;
+  }
   // (Merge M3, MR1a finding 6: the same at a yes / no set-up question that is the last thing asked: "yes 100%", "yes nothing more".)
   if (!c.parked && !c.images && raw && !state.flow && normaliseText(raw).trim() !== 'yes') {
     const q = openQuestion(state, c.now);
@@ -2849,6 +2866,12 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
     // (each asked or logged only when picked), never handed to the open answer (which said "Can't cancel goals or log spends").
     if (twoPartChanges(c, raw, snap.today)) return clarify(c, raw, rr);
     if (c.askedBack && deps.llm && !hasBankDetails(raw)) return handleTopic(c, raw, { kind: 'open' }, snap);
+    // Terra round 3 (S2): one amount and a thing that nothing above took ("screwfix 43.20 for parts", "spent 20 of the cash on lunch") is a
+    // spend in words nobody planned for: read back with a yes or no (brain/spendNet.ts), never refused and never guessed at by the open answer.
+    // (Only when the rules read no spend at all: a spend they half read keeps its own "Did you mean" menu, as before.)
+    const rulesSawSpend = [first.intent, ...(first.alternatives ?? []), rr.intent, ...(rr.alternatives ?? [])].some((x) => x.type === 'log_spend' || x.type === 'goal_add_money' || x.type === 'set_goal');
+    const net = !c.images && !state.flow && !rulesSawSpend && !first.notSpend && !first.unsure && !hasBankDetails(raw) ? spendNet(raw, snap.today) : null;
+    if (net && (await askBeforeSaving(c, raw, { type: 'log_spend', amount: net.amount, ...(net.label ? { label: net.label } : {}), ...(net.day ? { day: net.day } : {}) }))) return;
     if (await openTurn(c, raw, snap)) return;
     // No model and the rules found nothing worth offering: say what Stash can do (with an example), not a menu of guesses. A text
     // holding bank details was not read by a model either (above), so it gets the same line.
@@ -4148,7 +4171,8 @@ function refusedTopic(raw: string, state: UserState): Intent['type'] | null {
   const t = normaliseText(raw);
   if (/\b(?:bills?|subscriptions?|direct debits?|coming out|due|rent|council tax|netflix|spotify)\b/.test(t)) return 'upcoming_bills';
   if (/\b(?:goals?|saving for|savings?)\b/.test(t) && state.goals.some((g) => g.status === 'active')) return 'goals_list';
-  if (/\b(?:paid|pay ?day|salary|wages|income|money (?:in|coming in)|budget|worked out|why is my week)\b/.test(t)) return 'explain';
+  // (Terra round 3, S1: "when was my pension last paid" got the week's sum. Only a text about how the week was worked out gets it now.)
+  if (/\b(?:budget|worked out|why is my week|weekly amount|money (?:in|coming in))\b/.test(t) && modelReadFits('explain', raw)) return 'explain';
   if (/\b(?:today|daily|a day|per day|afford)\b/.test(t)) return 'spend_today';
   if (/\b(?:spend\w*|spent|week|doing|on track|left)\b/.test(t)) return 'week_status';
   return null;
@@ -4399,10 +4423,36 @@ export function verifyLlm(r: IntentResult, raw: string, today: IsoDay, pending?:
     if (goal.targetDate !== undefined && goal.targetDate !== parseTargetDate(raw, today)) delete next.targetDate;
     intent = next;
   }
+  // Terra round 3 (S1): the model read "wait did u log the monster or nah", "can your staff read this conversation" and "how does this even
+  // work" as `explain` (the week's sum was sent), "dont count work stuff in my budget" as a reply style, and "how do I stop the messages if
+  // I go on holiday" as `help` (the menu). Each of those needs its own words in the text; otherwise the text is an open question.
+  if (!modelReadFits(intent.type, raw)) return null;
   let confidence = Math.max(0, Math.min(1, r.confidence));
   // Pausing someone's messages on a guess would be a bad surprise.
   if (intent.type === 'pause' && confidence < 0.9) confidence = Math.min(confidence, 0.55);
   return { intent, confidence, source: 'llm' };
+}
+
+/** Terra round 3 (S1): words that ask how the week's amount was worked out ("why is it so low", "how did you get £230", "break it down"). */
+const EXPLAIN_ASK = /\b(?:why|how (?:did|do|does|is|was|come|'?s)|how comes?|work(?:ed|s)? (?:it |that |this |my \w+ )?out|calculat\w*|figure[ds]? (?:it|that|this) out|come up with|come from|break ?down|break (?:it|that|this) down|explain|maths|math|workings?)\b/;
+const EXPLAIN_ABOUT = /\b(?:budget|amount|allowance|figure|number|limit|sum|week|weekly|daily|a day|per day|today|that|it|this|so (?:low|little|much|high|small|tight)|less|more|only)\b|£?\s?\d/;
+/** Their words are about something else: an action ("did you log it"), a person, their data or messages, or how Stash itself works. */
+const EXPLAIN_NOT = /\b(?:log|logged|add|added|count|counted|charge|charged|remove|removed|delete|deleted|send|sent|split|owe|owes|owed|staff|read|see|private|privacy|data|messages?|conversation|chat|texts?|safe|secure|human|person|people|son|daughter|wife|husband)\b|\bhow (?:does|do) (?:this|it|stash|the app|you)(?: even| actually| all)? work\b/;
+/** Words about how Stash replies (length, tone, emoji, plain words): a model's reply-style reading needs one of them. */
+const STYLE_WORDS = /\b(?:repl(?:y|ies|ying)|respon(?:d|ses?)|answers?|messages?|texts?|talk(?:ing)?|speak(?:ing)?|writ(?:e|ing)|words?|emojis?|short(?:er)?|long(?:er)?|brief(?:er)?|detail\w*|simple|simpler|plain(?:er)?|casual|formal|chatty|tone|bullets?|bullet points|sentences?|jargon|language|lists?|explain (?:things|stuff|more|less)|less waffle|waffle|dumb it down|like a mate|like a friend|sound like)\b/;
+/** Words that ask for help or what Stash can do: a model's `help` reading needs one of them. */
+const HELP_WORDS = /\b(?:help|menu|commands?|what (?:can|do) (?:you|u|stash) do|what can i (?:say|ask|do|text)|how (?:do i|to) use|options|features|instructions|what are you|what is (?:this|stash)|how does (?:this|it|stash|the app) (?:even |actually )?work|lost|confused|stuck|guide)\b/;
+
+/** Not knowing what to do or say, as the whole text ("idk what to do", "what now"): a help read fits it too. */
+const HELP_VAGUE = /^(?:(?:so|ok|okay|um+|erm+|hmm+|right|well)\s+)*(?:(?:idk|i dont know|i don'?t know|dunno|not sure|no idea) what (?:to|i should|im meant to|i'?m meant to) (?:do|say|ask|text)(?: now| here| next| with this)?|what do i do(?: now| here| next)?|what now|now what|where do i (?:start|begin)|how do i (?:start|begin)|what do i (?:say|text|ask)|what should i (?:do|say|text|ask)(?: now| here| next)?)$/;
+
+/** Terra round 3 (S1): a model's explain, reply-style or help reading is kept only when the text has words for it. Pure. */
+export function modelReadFits(type: Intent['type'], raw: string): boolean {
+  const t = normaliseText(raw ?? '');
+  if (type === 'explain') return EXPLAIN_ASK.test(t) && EXPLAIN_ABOUT.test(t) && !EXPLAIN_NOT.test(t);
+  if (type === 'style_pref') return STYLE_WORDS.test(t);
+  if (type === 'help') return HELP_WORDS.test(t) || HELP_VAGUE.test(t.replace(/[?!.]+/g, '').trim());
+  return true;
 }
 
 /** Hardening A4 (LLM-11): every word of `words` (letters and digits, two or more) is in the person's text. */
@@ -5608,6 +5658,26 @@ function heldQuestionText(state: UserState, held: FlowState): string | undefined
   return undefined;
 }
 
+/**
+ * Terra round 3 (S3): a text that is a message of its own, never a try at answering a yes or no: its own figure, a question, or a sentence
+ * of five words or more. ("hmm", "wdym", "what?" stay a try: the question is asked again once.) Pure.
+ */
+export function ownMessage(raw: string): boolean {
+  const t = normaliseText(String(raw ?? '')).replace(/[.!]+$/, '').trim();
+  if (!t) return false;
+  const words = t.split(' ').length;
+  if (/\d/.test(t) && words >= 2) return true;
+  if (words >= 3 && QUESTIONISH.test(String(raw).trim())) return true;
+  return words >= 5;
+}
+
+/** Terra round 3 (S2, T#E3): a removal, then why ("remove the coffee, it was a mistake"): the removal alone, or null. Pure. */
+const REMOVAL_REASON = /^((?:(?:please|pls|can you|could you|just|oh|ah|oops|wait|actually|no)\s+)*(?:undo|remove|delete|take off|take out|get rid of|scrap|bin|cancel) (?:that|the|my|this|that last|the last) [a-z' ]{2,30}?)(?:\s*[,.;-]\s*|\s+)(?:(?:cos|because|coz|as|since|cause)\s+)?(?:i (?:didnt|didn't|did not|never) (?:buy|bought|get|got|spend|spent|have|had|order|ordered|pay for|paid for|actually buy) (?:it|that|them|one|on it)|(?:it|that|this) (?:was|were|is) (?:a mistake|wrong|not me|a typo|refunded|cancelled|returned|a dupe|a duplicate|never bought)|(?:it |that )?(?:never happened|didnt happen|didn't happen|did not happen)|(?:it was |that was )?(?:by mistake|my bad|my mistake|the wrong one|wrong one|not mine|a mistake)|i made a mistake|i got (?:a |it )?refunded|got refunded|typo|mistake)(?:\s+(?:lol|sorry|soz|tbh|please|pls|thanks|x+))*[.!]*$/i;
+export function removalWithoutReason(raw: string): string | null {
+  const m = REMOVAL_REASON.exec(String(raw ?? '').trim().replace(/[’‘]/g, "'"));
+  return m ? m[1].trim() : null;
+}
+
 /** Fix round 4 (H-2): a question as Stash asked it, without the "I didn't catch that." said in front of it. */
 function withoutNotCaught(text: string): string {
   return text.startsWith(interruptCopy.NOT_CAUGHT) ? text.slice(interruptCopy.NOT_CAUGHT.length).replace(/^\s+/, '') : text;
@@ -5618,7 +5688,7 @@ function heldLetGoLine(held: FlowState): string {
   // (Merge M3, MR1b F1: each item's own line when it is let go by a text of its own.)
   if (held.type === 'clarify') {
     const spend = held.options.find((o) => o.type === 'log_spend');
-    return spend && spend.type === 'log_spend' ? interruptCopy.menuLetGo(money(spend.amount)) : interruptCopy.heldLetGo('other');
+    return spend && spend.type === 'log_spend' ? interruptCopy.menuLetGo(formatExact(spend.amount)) : interruptCopy.heldLetGo('other');
   }
   if (held.type === 'same_payment') return interruptCopy.SAME_PAYMENT_LET_GO;
   if (held.type === 'undo_confirm') return copy.undoLeft();
@@ -6046,7 +6116,8 @@ async function goalInput(c: Ctx, raw: string, flow: GoalFlow, snap: Snapshot): P
     // "it's for Abu Dhabi", "a trip to Italy": the phrase parser finds the name inside a
     // sentence; a bare reply ("Abu Dhabi") is the name as typed.
     const name = parseGoalPhrase(raw, snap.today).name ?? cleanGoalName(raw);
-    if (!name) return say(c, 'reply', copy.goalAsk('name'));
+    // (Terra round 3, S3, L#E1: each re-ask here is the goal's own question, so a "cancel" next is the goal's: c.flowAsked.)
+    if (!name) { c.flowAsked = true; return say(c, 'reply', copy.goalAsk('name')); }
     flow.draft.name = name;
   } else if (flow.awaiting === 'target') {
     // Hardening round 5 (rig R4-T1 GOAL-5): "March" at "How much do you want to save?" was handed to the model, which offered "Holiday
@@ -6056,10 +6127,11 @@ async function goalInput(c: Ctx, raw: string, flow: GoalFlow, snap: Snapshot): P
       const date = parseTargetDate(normaliseText(raw), snap.today);
       if (date) flow.draft.targetDate = date;
       flow.at = nowIso(c);
+      c.flowAsked = true;
       return say(c, 'reply', copy.goalAsk('target', { name: flow.draft.name, ...(date ? { by: date } : {}) }));
     }
     const target = parseBareAmount(raw) ?? amountOf(raw);
-    if (!target || target > threshold('amount_cap')) return say(c, 'reply', afford.goalTargetAgain());
+    if (!target || target > threshold('amount_cap')) { c.flowAsked = true; return say(c, 'reply', afford.goalTargetAgain()); }
     flow.draft.target = target;
   } else if (flow.awaiting === 'date') {
     // Hardening C14 (live 8.3): a way out. "3" (the proposal's Cancel), "cancel", "never mind" leave the goal; a bare number is never
@@ -6070,7 +6142,7 @@ async function goalInput(c: Ctx, raw: string, flow: GoalFlow, snap: Snapshot): P
     } else {
       const asSpan = /^(?:\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:day|week|month|year)s?$/.test(norm);
       const date = parseTargetDate(asSpan ? `in ${norm}` : raw, snap.today);
-      if (!date) return say(c, 'reply', afford.goalDateAgain());
+      if (!date) { c.flowAsked = true; return say(c, 'reply', afford.goalDateAgain()); }
       flow.draft.targetDate = date;
     }
   }
