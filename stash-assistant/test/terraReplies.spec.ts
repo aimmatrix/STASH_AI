@@ -198,7 +198,7 @@ describe('E. general money guidance instead of "I can\'t advise" (T2#7, T2#8, T2
       expect(r, t).toBe(cantAdvise());
     }
     expect(cantAdvise()).toMatch(/regulated financial advice/);
-    expect(cantAdvise()).toMatch(/put aside/);
+    expect(cantAdvise()).toMatch(/MoneyHelper/); // (merge of PRs #366-#368: the merged line names MoneyHelper, not "put aside")
   });
 
   it('"explain like im 5" right after a question explains simply and saves nothing (T2#16)', async () => {
@@ -237,7 +237,7 @@ describe('E. features behind flags are routed to the code, or the real reason is
     expect(req).not.toMatch(/cannot send requests/i);
     const pay = await w.ask('pay my mum 50 on friday');
     expect(pay).not.toMatch(/only help with money|cannot send money or set reminders/i);
-    expect(pay).toMatch(/linked UK bank|Mum/);
+    expect(pay).toMatch(/linked UK bank|UK bank linked|Mum/); // (merge of PRs #366-#368: the send-money gate's own line)
     const owe = await w.ask('i owe klarna 120 due next friday');
     expect(owe).toMatch(/I can only note money you owe a person/);
     const remind = await w.ask('remind me friday to pay it');

@@ -429,7 +429,7 @@ const BUDGET_SET = new RegExp('^(?:'
 /** "delete jay from payees", "take jay off my saved people": the remove-payee step's own sentence (it asks YES before removing). */
 const PAYEE_REMOVE = new RegExp(`^(?:remove|delete|forget|take|drop|get rid of) ${NAME} (?:from|off) (?:my |the )?(?:payees|payee list|saved people|people i can pay|contacts|list)$`);
 /** "add a payee", "save jay's bank details", "add jay as a payee": a person is saved the first time they are paid (router.ts says how). */
-const PAYEE_ADD = /^(?:add|save|create|set up|new)(?: a| an| new)? (?:payee|contact|recipient|person to pay)$|^(?:save|store|keep|add) [a-z][a-z'-]{0,23}(?:'s| s)? (?:bank |account |payment )?details$|^add [a-z][a-z'-]{0,23} as (?:a )?(?:payee|contact|recipient)$/;
+const PAYEE_ADD = /^(?:add|save|create|set up|new)(?: a| an| new)? (?:payee|contact|recipient|person to pay)$|^(?:save|store|keep|add) (?!(?:my|our|me|mine|your)\b)[a-z][a-z'-]{0,23}(?:'s| s)? (?:bank |account |payment )?details$|^add [a-z][a-z'-]{0,23} as (?:a )?(?:payee|contact|recipient)$/;
 
 function smallRewrite(t: string, c: Ctx): ActionRewrite | null {
   if (BUDGET_SET.test(t)) return { kind: 'budget', sentence: '' };

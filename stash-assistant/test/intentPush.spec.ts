@@ -71,9 +71,10 @@ describe('the owner\'s conversation, 20 Nov 2026', () => {
 
   it('a money product is still not advised on, and the offer under it is real', async () => {
     const w = await demo();
-    expect(await w.ask('should i invest in crypto')).toMatch(/^I can't advise on money products like that.*Want to see this month\?$/);
+    // (Merge of PRs #366-#368: the can't-advise line is the Terra one, with the reason and MoneyHelper; its offer is the same.)
+    expect(await w.ask('should i invest in crypto')).toMatch(/^I can't tell you which to pick.*regulated financial advice.*Want to see this month\?$/);
     expect(await w.ask('go on')).toMatch(/^Where your money went this month so far:/);
-    expect(await w.ask('should i open an isa')).toMatch(/can't advise/);
+    expect(await w.ask('should i open an isa')).toMatch(/regulated financial advice/);
     expect(await w.ask('no thanks')).toBe("No problem. I'm here if you need anything.");
   });
 
