@@ -625,6 +625,41 @@ function weekLeftOf(state: UserState, snap: Snapshot): CodeReply {
   return dayReply(askCopy.weekLeft(moneyLeft(d.remainingWeek), perDay > 0 ? money(perDay) : null, money(spent), money(snap.plan.available), snap.plan.prorated, days), cap);
 }
 
+// Known-bugs fix (20 Nov 2026): "what is my weekly budget now" went to the model, which sometimes gave the full week's figure in the
+// week a person joined (£229) where every other reply counts the week since they joined (£196). The amount is worked out by code now:
+// this week's figure first, the full week beside it when they differ, then what is spent and left (as the week's status gives them).
+const NOW_TAIL = '(?: (?:now|right now|rn|atm|at the moment|currently|these days|at the mo))?';
+const FOR_WEEK = '(?: (?:for|this|per|a|each) (?:the |this |a )?week)';
+const WEEKLY = "(?:weekly |week'?s )";
+// ("budget" alone means the week's: it is the only budget Stash keeps. "amount", "allowance" and "limit" alone could be today's figure or
+// a payment limit, so they need "weekly" before them or "this week" after.)
+const BUDGET_WORD = '(?:budget|spending money)';
+const LOOSE_WORD = '(?:amount|allowance|spending limit|limit)';
+const ASKS_MY = "(?:and |but )?(?:what'?s|what is|what was|how much is|how much'?s|how much was|remind me|tell me|show me) my";
+const WEEK_BUDGET_SHAPES = shapes([
+  `${ASKS_MY} (?:${WEEKLY}|current |new )?${BUDGET_WORD}${FOR_WEEK}?${NOW_TAIL}`,
+  `${ASKS_MY} ${WEEKLY}${LOOSE_WORD}${FOR_WEEK}?${NOW_TAIL}`,
+  `${ASKS_MY} ${LOOSE_WORD}${FOR_WEEK}${NOW_TAIL}`,
+  `(?:and |but )?(?:what'?s|what is|how much is) (?:the ${WEEKLY}|this week'?s )(?:${BUDGET_WORD}|${LOOSE_WORD})${NOW_TAIL}`,
+  `(?:and |but )?(?:what'?s|what is|how much is) the ${BUDGET_WORD}${FOR_WEEK}${NOW_TAIL}`,
+  `(?:my )?${WEEKLY}(?:${BUDGET_WORD}|${LOOSE_WORD})${NOW_TAIL}`,
+]);
+
+/** "what is my weekly budget now": this week's amount, by code (the engine's figure, never a model's). */
+export function weekBudgetReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
+  if (!askBare(raw) || !wholeMatch(raw, WEEK_BUDGET_SHAPES)) return null;
+  const p = periodOf(raw);
+  if (p && !('key' in p && p.key === 'this_week')) return null;
+  const { day: d, cap } = dayOf(state, snap);
+  const plan = snap.plan;
+  // (A £0 week is explained by the week's status itself: "your bills come to more than I can see coming in".)
+  if (plan.available <= 0) return dayReply(weekStatus({ day: d, plan }), cap);
+  const spent = d.spentBeforeToday + d.spentToday;
+  const full = plan.prorated && plan.budget !== plan.available ? money(plan.budget) : null;
+  return dayReply(askCopy.weekBudget(money(plan.available), full, money(spent), d.remainingWeek >= 0 ? moneyLeft(d.remainingWeek) : null,
+    d.remainingWeek < 0 ? money(-d.remainingWeek) : null), cap);
+}
+
 const TODAY = '(?:today|for today|for the day|tonight)';
 const TODAY_LEFT_SHAPES = shapes([
   `(?:and |but )?(?:any |anything |any money |money |cash )?(?:left|remaining)(?: to spend)? ${TODAY}`,
@@ -1389,7 +1424,7 @@ export function codeAnswer(raw: string, state: UserState, snap: Snapshot, now: D
   // (The pay day goes to the model when there is one: its answer shows their own note about pay too, router.ts noteLineFor.)
   return goalReply(raw, state, snap) ?? billsBeforePayReply(raw, state, snap) ?? payInMonthReply(raw, state, snap) ?? payDayReply(raw, state, snap) /* (live findings L4: the code's own, model or not) */
     ?? billsInPeriodReply(raw, state, snap) ?? incomeReply(raw, state, snap)
-    ?? periodSpentReply(raw, state, snap) ?? weekLeftReply(raw, state, snap) ?? todayLeftReply(raw, state, snap) ?? roomReply(raw, state, snap)
+    ?? periodSpentReply(raw, state, snap) ?? weekLeftReply(raw, state, snap) ?? weekBudgetReply(raw, state, snap) ?? todayLeftReply(raw, state, snap) ?? roomReply(raw, state, snap)
     ?? shopReply(raw, state, snap) ?? kindPeriodReply(raw, state, snap) ?? breakdownReply(raw, state, snap) ?? moneyInReply(raw, state, snap) ?? shortMonthReply(raw, state, snap) ?? inVsOutReply(raw, state, snap)
     ?? (follow ? followPeriodReply(raw, state, snap) : null) ?? (withModel ? null : judgeReply(raw, state, snap, now));
 }

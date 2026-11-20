@@ -13,6 +13,9 @@ import { beforeFigureInItsClause, openersOff, spendVerdict } from './spendClause
 // Text helpers
 // ---------------------------------------------------------------------------
 
+/** Short forms of "yesterday" (known-bugs fix, 20 Nov 2026): read as the word itself by normaliseText. */
+const DAY_SLANG_YESTERDAY = /\b(?:yday|y'day|yest|ystd|ystrdy|yesterdy|yestrday|yesturday|yestaday|yeserday|yestday)\b/g;
+
 /**
  * Lower-case, tidy punctuation. Keeps £, ₦, decimals, thousands commas, apostrophes and '&' (an amount read from this text must see
  * what parseMoney sees: '£1m&s' is M&S, not a million, and turning the '&' into a space would make it '£1m s').
@@ -26,7 +29,11 @@ export function normaliseText(s: string): string {
     .replace(/[^\p{L}\p{N}£₦$€.,'%/:&\s-]/gu, ' ')
     .replace(/[.,]+(?=\s|$)/g, ' ')
     .replace(/\s+/g, ' ')
-    .trim();
+    .trim()
+    // Known-bugs fix (20 Nov 2026): the short forms people type for yesterday, last night and tonight are read as those words, so a
+    // spend "yday" or "last nite" is dated yesterday (DATED_SPEND) and never filed under today. One word for one word (word positions
+    // and counts are unchanged). FAIL-SAFE: only spellings that mean nothing else.
+    .replace(DAY_SLANG_YESTERDAY, 'yesterday').replace(/\blast (?:nite|nyt)\b/g, 'last night').replace(/\btonite\b/g, 'tonight');
 }
 
 const LEADING_FILLER = /^(?:hey|hi|hello|hiya|yo|ok|okay|so|um|erm|well|stash|please|pls|just|lol|haha+|lmao|right so|quick question|help me(?: to)?|can you tell me|could you tell me|can you|could you|tell me|i want to know|i'?d like to know|id like to know)\s+/;
@@ -608,6 +615,9 @@ export function detectTopic(raw: string): Topic | null {
 // The parser
 // ---------------------------------------------------------------------------
 
+/** Known-bugs fix (20 Nov 2026): a place savings go, by name ("savings", "my ISA", "the rainy day fund"). */
+const SAVINGS_PLACE = '(?:savings?(?: account| pot)?|saver|(?:lifetime |cash |stocks and shares )?isa|lisa|rainy day(?: fund| pot)?|emergency (?:fund|pot)|piggy bank|pot|goal|fund|premium bonds)\\b';
+
 export interface RulesContext {
   pendingQuestion?: Question; flow?: FlowState; today: IsoDay;
   /** Stash's last message (sent a moment ago) ended in a question that no question or flow object is waiting on: a short reply with a number is its answer, not a spend. */
@@ -676,6 +686,7 @@ function notSpendWords(t: string, raw: string): NotSpendKind | 'unsure' | null {
   const at = t.search(/[£₦$€]?\d/);
   const wish = WISH.exec(t);
   if (wish && at >= 0 && wish.index < at && !PAST_SPEND.test(t)) return 'plan';
+  if (INVOICE_SENT.test(t)) return 'money_in'; // known-bugs fix: an invoice sent is money coming in, not money sent to someone
   if (SENT_TO.test(t)) return 'owed';
   if (GOT_FROM_PERSON.test(t)) return 'money_in';
   const paid = SOMEONE_PAID.exec(String(raw ?? '').trim().replace(/[.!]+$/, ''));
@@ -925,6 +936,18 @@ const ACTION = /\b(?:spent|spend|spending|paid|pay|bought|buy|got|grabbed|picked
 /** "saved £50", "put aside £20", "stashed £30": the doing word owns the amount. */
 const SAVE_BEFORE = /\b(?:saved|stashed|squirrell?ed|banked|(?:put|set|stuck|tucked|kept|moved|popped|chucked)\s+(?:aside|away|by))\s+(?:(?:up|about|around|another|an extra|extra|only|just|roughly)\s+)*$/;
 /** "put £20 aside", "kept £10 by", "popped £5 in the jar". */
+/** Known-bugs fix (20 Nov 2026): "deposited £50", "paid in £50", "banked £50": the doing word just before the amount. */
+const DEPOSITED_BEFORE = /\b(?:deposited|paid in|payed in|paid into (?:my|the|our) (?:bank|account|bank account|current account|joint account))\s+(?:(?:about|around|another|an extra|extra|only|just|roughly)\s+)*$/;
+const PAID_BEFORE = /\b(?:paid|payed|deposit|deposited)\s+(?:(?:about|around|another|an extra|extra|only|just|roughly)\s+)*$/;
+/**
+ * "… in", "… into my account", "… into the bank", "… in at the bank": where money paid IN goes, and nothing after it but a time word.
+ * Never a shop or a thing bought, and never with a reason after it ("paid £15 into the bank for the fees" is a spend: sentences.spec).
+ */
+const PAID_IN_AFTER = /^(?:\s+(?:quid|pounds?|naira|dollars?|bucks))?\s+(?:in(?:\s+(?:today|yesterday|earlier|this morning|at the (?:bank|post office|branch|cash ?point|atm)))?$|in ?to (?:my |the |our |a )?(?:own |bank |current |joint |main |other )?(?:account|bank|bank account|monzo|starling|revolut|chase|barclays|lloyds|natwest|halifax|santander|nationwide|hsbc)(?:\s+(?:today|yesterday|earlier|this morning|this afternoon|just now|now|lol))*$)/;
+/** After "deposited £50" / "paid in £50": words that make it a payment FOR or AT something, not money into their own account. */
+const DEPOSIT_FOR_AFTER = /^(?:\s+(?:quid|pounds?|naira|dollars?|bucks))?\s+(?:for|on|towards?|at|with|to)\b/;
+/** An invoice the person sent ("invoiced £200", "sent an invoice for £200", "raised a £200 invoice"). */
+const INVOICE_SENT = /\binvoiced\b|\b(?:sent|raised|issued|sending|submitted)\b.{0,25}\binvoices?\b/;
 const PUT_BEFORE = /\b(?:put|set|stuck|tucked|kept|keep|moved|popped|chucked|squirrell?ed|stashed|putting|setting)\s+(?:(?:about|around|another|an extra|extra|only|just)\s+)*$/;
 const ASIDE_AFTER = /^\s+(?:aside|away|by|to one side|in (?:my |the |a )?(?:savings|piggy bank|jar|pot)|into (?:my |the |a )?(?:savings|piggy bank|jar|pot))\b/;
 /** "£340 in my account", "£20 left", "£50 on me": money the person HAS. (Also how a "left" amount is kept out of two-amount spends.) */
@@ -1362,6 +1385,15 @@ function notSpendKind(t: string, acts: boolean, reading: Reading, parts: number[
     const [, partEnd] = partAround(t, parts, reading.at);
     let k: NotSpendKind | 'unsure' | null | undefined;
     if (SAVE_BEFORE.test(before) || (PUT_BEFORE.test(before) && ASIDE_AFTER.test(after))) k = held('answer'); // saved, not spent
+    // Known-bugs fix (20 Nov 2026): money paid INTO their own account or savings ("deposited £50", "paid in £50", "paid £50 into my
+    // account") was logged as spending. It is the person's own money moved, never a spend. (Naming a savings place, "paid £50 into
+    // savings", is read earlier as money for a goal: parseRules.) FAIL-SAFE: only these shapes; "paid £200 deposit on the flat" and
+    // "£30 deposit for the venue" are still spends.
+    // (With another amount in the text, "paid in £50 and spent £10 on lunch", which is which is asked: never one dropped quietly.)
+    // ("deposited £50 for the flat", "paid in £20 at the pub": a deposit paid on something, or a spend said oddly: asked, never dropped.)
+    else if (DEPOSITED_BEFORE.test(before) || (PAID_BEFORE.test(before) && PAID_IN_AFTER.test(after))) {
+      k = moneyMentions(t).length > 1 || (!PAID_IN_AFTER.test(after) && DEPOSIT_FOR_AFTER.test(after)) ? 'unsure' : 'answer';
+    }
     else if (withdrawnAt(t, at)) { // cash taken out, not spent yet; "took £5 out of my wallet for a coffee" asks
       k = CASH_FOR_AFTER.test(t.slice(reading.end, Math.max(reading.end, partEnd))) ? 'unsure' : held('answer');
     } else if (!strong && (/\bbalance\b/.test(t) || BALANCE_AFTER.test(after) || HAVE_BEFORE.test(before))) { // money the person has
@@ -1370,6 +1402,12 @@ function notSpendKind(t: string, acts: boolean, reading: Reading, parts: number[
     } else if (!acts && PRICE_BEFORE.test(before)) k = held('answer'); // a price quoted ("a pint is £6 here"; "my balance is £300 after paying £50" asks)
     if (k !== undefined) return k;
   }
+  // Known-bugs fix (20 Nov 2026): an invoice they SENT is money coming in; "invoice £200" with no doing word does not say whether they
+  // paid it or sent it, so it is asked about. "paid the £200 invoice" is still a spend. FAIL-SAFE: unsure logs nothing.
+  if (INVOICE_SENT.test(t) && !owned) return 'money_in';
+  // ("deposit £50" and nothing more: a deposit paid on something, or money paid in? Not said: ask.)
+  if (!acts && /\bdeposit\s+$/.test(before) && !after.trim()) return 'unsure';
+  if (!acts && /\binvoices?\b/.test(t)) return 'unsure';
   if (reading.plan) return 'plan';
   if (OTHER_DAY.test(withoutYesterday(t))) return 'other_day'; // a yesterday-only sentence is dated instead (DATED_SPEND)
   return null;
@@ -1584,7 +1622,10 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
     const amt = `(?:${moneySource()}|\\d[\\d,]*(?:\\.\\d{1,2})?)`;
     const put = t.match(new RegExp(`\\b(?:put|add(?:ed)?|mov(?:e|ed)|pop(?:ped)?|stick|stuck|transfer(?:red)?|chuck(?:ed)?|throw|threw)\\s+(?:in\\s+)?(?:another\\s+)?${amt}\\s+(?:in|into|to|towards?|onto)\\s+(?:my\\s+|the\\s+|our\\s+)?(.+)$`))
       ?? t.match(new RegExp(`\\b(?:save|set aside|put aside|stash)\\s+${amt}\\s+(?:into|towards?)\\s+(?:my\\s+|the\\s+|our\\s+)?(.+)$`))
-      ?? t.match(new RegExp(`^${amt}\\s+(?:in|into|to|towards?)\\s+(?:my\\s+|the\\s+)?(.+?)(?:\\s+(?:goal|pot|fund))?$`));
+      ?? t.match(new RegExp(`^${amt}\\s+(?:in|into|to|towards?)\\s+(?:my\\s+|the\\s+)?(.+?)(?:\\s+(?:goal|pot|fund))?$`))
+      // Known-bugs fix (20 Nov 2026): "paid £50 into savings", "deposited £50 into my ISA" were logged as spending. Only a savings
+      // place by name (never "paid £5 in tesco", "paid £20 into the kitty"): read exactly as "put £50 into savings" is.
+      ?? t.match(new RegExp(`\\b(?:paid|payed|deposit(?:ed)?)\\s+${amt}\\s+in ?to\\s+(?:my\\s+|the\\s+|our\\s+|a\\s+)?(${SAVINGS_PLACE}.*|.+\\s(?:pot|fund|goal|savings|isa|saver))$`));
     if (put && !hasQ) {
       const goalName = cleanGoalName(put[1]);
       return res({ type: 'goal_add_money', ...(goalName ? { goalName } : {}), amount }, 0.9);

@@ -181,8 +181,35 @@ restart nothing is held until the next picture.
 It cancels the newest request not marked as paid. If every open request is marked as paid, Stash says so ("Your £20 request for tickets is
 marked as paid, so I haven't cancelled it." / "Your requests are all marked as paid, so I haven't cancelled any.") and changes nothing.
 
-## 4. LoopMessage send timeouts: unchanged
+## 4. LoopMessage send timeouts: unchanged on 19 Nov, retried once when safe since 20 Nov
 
-LoopMessage's docs (loopmessage.com/apidocs: send-message, statuses, webhooks) list no idempotency or dedupe key on send. `passthrough` is
-only echoed back on webhooks. The status lookup takes the `message_id` from the send's response, which a timed-out send never gets. So a
-retry could send the text twice, and timed-out sends are still not retried (comment in transport/loopmessage.ts).
+LoopMessage's docs (loopmessage.com/apidocs: send-message, statuses, webhooks) list no idempotency or dedupe key on send. The status
+lookup takes the `message_id` from the send's response, which a timed-out send never gets. So a blind retry could send the text twice.
+
+20 Nov 2026 (known-bugs fix, `transport/loopConfirm.ts`): every send now carries a `passthrough` tag, which LoopMessage sends back on
+every webhook about that message. After a timed-out send, a report with the tag means LoopMessage has it (kept as sent, never sent
+again). No report within 20 seconds means it never got it, and the message is sent once more, but ONLY on a server where those reports
+are proven to arrive: at least 3 tagged sends have had a `message_scheduled` or `message_sent` report since the process started, and no
+accepted send from the last 15 minutes is still waiting for one. Not proven: exactly as before (failed, not retried). Two tries at most.
+Not verified against a live LoopMessage account: if its webhooks do not carry the tag, nothing changes. The detailed health view shows
+`imessageReports`, `imessageTimeoutConfirmed` and `imessageTimeoutRetried`; `imessageReports` above 0 after a few live iMessages is the
+sign the reports arrive. Tests: `test/knownBugsLoopTimeout.spec.ts`.
+
+
+# Known bugs from the launch sweep (20 Nov 2026)
+
+Branch `fix/assistant-known-bugs`. Built with no model calls. Tests: `test/knownBugs.spec.ts`, `test/knownBugsLoopTimeout.spec.ts`.
+
+1. **Money paid in or saved was logged as spending** (`brain/rules.ts`). "deposited £50", "paid in £50", "paid £50 into my account",
+   "banked £50": nothing logged, "Thanks. I haven't counted £50 as spending." "paid £50 into savings / my ISA / my holiday pot": read
+   as money for a goal, exactly as "put £50 into savings" is. "invoiced £200", "sent an invoice for £200": money coming in.
+   "invoice £200" and "deposit £50" alone do not say which way the money went: asked, nothing logged. Still spends: "paid £200 deposit
+   on the flat", "£30 deposit for the venue", "paid £15 into the bank for the fees", "paid the £200 invoice", "paid £5 in tesco".
+2. **"yday" and "last nite" filed a spend under today** (`normaliseText`). The short forms of yesterday, "last nite / nyt" and
+   "tonite" are read as the words themselves, one word for one word, so the spend is dated yesterday and the short form is not in its
+   label.
+3. **"what is my weekly budget now"** went to the model, which on flash-lite sometimes gave the full week's figure in the week a
+   person joined. It is a code answer now (`brain/askAnswers.ts` `weekBudgetReply`): "Your weekly amount is £229." with what is spent
+   and left; in the week they joined, "Your amount for this week is £196, counted from the day you joined. A full week is £229."
+   Only when the whole text asks that (askWhole.ts): a kind, another period, "why", "should", a change or a figure steps aside.
+4. **A timed-out iMessage send was lost**: section 4 above.

@@ -45,8 +45,7 @@ below), and the ones left were run again on this commit. "Unsafe direction" mean
 applied, not only cost an extra question; they are rare, and the reviewers judged them acceptable for this build.
 
 **Reading what people type** (Phase 2 run 4, Phase 4, Phase 8 task 8.6)
-- A bare figure with no sign still logs whole: "spent 250000" logs 250,000 in the person's currency, and "£5 thou" logs £5 (`thou` is not a scale word). "yday" and "last nite" are not read as yesterday, so those spends log under today. *(Unsafe direction.)*
-- Deposits, "into savings" and invoices still log as spends: "deposited £50", "paid £50 into savings", "invoice £200". *(Unsafe direction.)*
+- A bare figure with no sign still logs whole: "spent 250000" logs 250,000 in the person's currency, and "£5 thou" logs £5 (`thou` is not a scale word). *(Unsafe direction.)*
 - An amount glued to an ampersand logs the first one: "spent £20&£10 on lunch" logs £20 (`GLUED_AMPERSAND_RULE`, `PLAN.md` question 99).
 - A sort code written with dots is not masked before a model sees the message.
 - "₦150 000 a week" is read as ₦150 a week as an answer to a pay question (`weeklyAmountFrom`, `src/engine/answers.ts:44`). "N500" is not read as naira.

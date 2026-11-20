@@ -97,6 +97,17 @@ export function weekLeft(left: string, perDay: string | null, spent: string, of:
   );
 }
 
+/**
+ * Known-bugs fix (20 Nov 2026): "what is my weekly budget now". The amount for THIS week first (in the week they joined, the part of
+ * it counted since they joined, with the full week's figure beside it), then where it stands. One of `left` / `over` is given.
+ */
+export function weekBudget(of: string, fullWeek: string | null, spent: string, left: string | null, over: string | null): string {
+  const head = fullWeek
+    ? `${bold(`Your amount for this week is ${of}`)}, counted from the day you joined. A full week is ${fullWeek}.`
+    : bold(`Your weekly amount is ${of}.`);
+  return paragraphs(head, over ? `${spent} of it spent so far, so you're ${over} over.` : `${spent} of it spent so far, ${left} left.`);
+}
+
 export function weekOver(over: string, spent: string, of: string, sinceJoined: boolean): string {
   return `${bold(`Nothing left this week: you're ${over} over.`)} ${spent} of ${of} spent${sinceJoined ? ' since you joined' : ''}. Next week starts fresh.`;
 }
