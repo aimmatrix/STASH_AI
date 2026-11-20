@@ -56,3 +56,17 @@ export const COMMANDS: readonly Command[] = [
 export const COMMANDS_FOR_PROMPT = COMMANDS.filter((c) => !c.only).map((c) => `  "${c.shape}" (${c.for})`).join('\n');
 /** Conversation push: the whole catalogue, for the question read (prompt.ts QUESTION_PROMPT). */
 export const QUESTION_COMMANDS_FOR_PROMPT = COMMANDS.map((c) => `  "${c.shape}" (${c.for})`).join('\n');
+
+/**
+ * Say it how you like (20 Nov 2026, brain/actionWords.ts checkActionSay): things Stash DOES, for a text the rules could not read. The
+ * classifier may answer one of these as a command; code then checks every figure and name is one the person typed, and the action
+ * runs with its own read-back, yes and bank approval (a send is never set up before a bare YES; money moves only when they approve it
+ * in their bank). Stable text, so the prompt's cached prefix does not change.
+ */
+export const ACTIONS_FOR_PROMPT = [
+  '  "send {amount} to {name}" (pay someone; may end "for {label}")',
+  '  "request {amount} from {name}" (ask someone to pay them; may end "for {label}")',
+  '  "send money to {name}", "request money from {name}" (no amount said)',
+  '  "split {amount} with {name}" (share a bill; one or more people)',
+  '  "show my pay QR", "my payees"',
+].join('\n');

@@ -75,7 +75,10 @@ import * as splitPaidCopy from '../copy/splitPaid';
 import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
 import { payeeTurn } from './payeeTurn';
 import { requestTurn, takeWaiting } from './requestTurn';
-import { notMeSendTurn, sendMoneyTurn } from './sendMoneyTurn';
+import { canSend, notMeSendTurn, sendMoneyTurn } from './sendMoneyTurn';
+import { amountWords, checkActionSay, readActionWords, type ActionRewrite } from './actionWords';
+import * as actionCopy from '../copy/actionWords';
+import { NEEDS_BANK } from '../copy/sendMoney';
 import { scheduledListTurn } from './sendLater';
 import { secretTurn } from './secretTurn';
 import { crisisReply } from './crisisTurn';
@@ -120,7 +123,7 @@ import { describeOwe, oweTurn, readNeed, undoOwe } from './oweTurn';
 import { largePaymentTurn } from './largePaymentTurn';
 import { changeMark, isLastTurn, onlyAnswersSince, turnMark } from './lastThing';
 import { billReply } from './billTurn';
-import { budgetRemoveReply, planAutoTurn, planFlowTurn, planOfferDue, planOfferFlowTurn, planSuggestFlowTurn, planSuggestTurn, planTurn, readPlanSentence, undoCategoryPlan, withPlanOffer } from './planTurn';
+import { budgetRemoveReply, planAutoTurn, planFlowTurn, planOfferDue, planOfferFitsBudgetAsk, planOfferFlowTurn, planSuggestFlowTurn, planSuggestTurn, planTurn, readPlanSentence, undoCategoryPlan, withPlanOffer } from './planTurn';
 import * as planCopy from '../copy/plan';
 import * as modelRead from '../copy/modelRead';
 import { adviceReason, guardReply, unsafeReason } from './guard';
@@ -158,6 +161,8 @@ interface Ctx {
   splitAsk?: UserState['splitAsk'];
   /** Hardening round 5 (rig R4-T1 GOAL-10): the wish Stash just asked about, for this message only. */
   wishAsk?: UserState['wishAsk'];
+  /** Say it how you like (brain/actionWords.ts): the "How much do you want to send Jay?" Stash just asked, for this message only. */
+  sendAsk?: UserState['sendAsk'];
   /** Owner phone test, 17 Nov 2026: "Which goal…?" or "Cancel your … goal?" Stash just asked, for this message only (goalAskTurn). */
   goalAsk?: UserState['goalAsk'];
   /**
@@ -327,6 +332,8 @@ const UNDO_KEEP = 6;
 /** The best-guess threshold below which Stash asks instead of acting (PLAN.md section 8.1). */
 const ACT_ABOVE = 0.6;
 const RULES_SURE = 0.7;
+/** Say it how you like: how long "How much do you want to send Jay?" waits for just an amount. */
+const SEND_ASK_MS = 15 * 60 * 1000;
 /**
  * Guardrails B3: the person's texts just before this one, oldest first: at most SPLIT_TURNS, each within SPLIT_WINDOW_MS. The text
  * being handled is the newest in the inbox once it is recorded, and is left out.
@@ -567,6 +574,9 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // Hardening round 5 (rig R4-T1 GOAL-10): "Want to save for it?" is answered by the very next message only (route, step 1-wish).
   c.wishAsk = state.wishAsk;
   state.wishAsk = undefined;
+  // Say it how you like (brain/actionWords.ts): "How much do you want to send Jay?" is answered by the very next message only.
+  c.sendAsk = state.sendAsk;
+  state.sendAsk = undefined;
   // Owner phone test, 17 Nov 2026: "Which goal should I cancel? 1 … 2 …" / "Cancel your … goal?" is answered by the very next message only.
   c.goalAsk = state.goalAsk;
   state.goalAsk = undefined;
@@ -648,6 +658,32 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
       // "send £20 to jay" is a new send (its own read-back), never a spend labelled "YES SEND".
       const lead = splitLeadingReply(raw);
       if (lead) raw = lead.rest;
+    }
+  }
+  // Say it how you like (owner, 20 Nov 2026; brain/actionWords.ts): the everyday wording of an action ("can you send jay 20 quid please",
+  // "ask Jay for £20", "me and Jay split £60", "top up holiday by 20", "remove that spend") is rewritten, word for word from what they
+  // typed, into the one sentence that action reads, before any handler reads the text. Rules only, no model; a rewrite is kept only when
+  // that action's own reader takes it, and each action keeps its read-back, yes and bank approval. Not while linking a bank (its own
+  // step reads every message) and never for a photo's words.
+  if (raw && !c.images && !c.rewritten && !isLinking(state)) {
+    const sendAsk = c.sendAsk && recent(c.sendAsk.at, c.now, SEND_ASK_MS) ? c.sendAsk : undefined;
+    c.sendAsk = undefined;
+    const lone = sendAsk && isLoneAmount(raw) ? parseBareAmount(raw) ?? amountWords(normaliseText(raw)) : null;
+    if (sendAsk && lone) raw = `send ${formatExact(lone)} to ${sendAsk.name}`;
+    else {
+      const plain = readActionWords(raw, { state, now: c.now, today: toLocalIsoDay(c.now, timeZoneFor(state.profile)) });
+      if (plain?.kind === 'send_ask' && plain.name) {
+        if (!canSend(state, deps)) return sayIt('reply', NEEDS_BANK);
+        state.sendAsk = { name: plain.name, at: nowIso(c) };
+        return sayIt('question', actionCopy.sendHowMuch(plain.name));
+      }
+      if (plain?.kind === 'payee_add') return sayIt('reply', actionCopy.PAYEE_ADD);
+      if (plain?.kind === 'budget') {
+        const snapNow = refresh(state, c.now);
+        const offered = planOfferFitsBudgetAsk(state, snapNow, c.now) ? withPlanOffer(state, actionCopy.BUDGET_FIXED, c.now) : undefined;
+        return offered ? sayIt('question', offered) : sayIt('reply', `${actionCopy.BUDGET_FIXED} ${actionCopy.BUDGET_GOAL}`);
+      }
+      if (plain) raw = plain.sentence;
     }
   }
   if (!isLinking(state) && await scheduledListTurn(deps, state, raw, c.now, (kind, text) => sayLocked(c, 'payee_details', kind, text))) return;
@@ -2603,7 +2639,11 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
       // Owner phone test, 17 Nov 2026 (brain/commands.ts): "they meant this" from Stash's own catalogue, run through the rules once.
       // Review fix (17 Nov 2026, findings 4 and 5): only a 'show' command runs on the model's word, and only for a text that carries
       // nothing else (no amount, no request the rules read, no second request); anything else is at most offered ("Did you mean…?").
-      if (result?.command && !c.rewritten) {
+      // Say it how you like (20 Nov 2026, brain/actionWords.ts): an ACTIONS sentence ("send £20 to Jay") for a wording the rules missed,
+      // checked in code (every figure and name typed by them) and run through that action's own step, with its read-back and yes.
+      const action = result?.command && !c.rewritten ? checkActionSay(result.command, raw, { state, now: c.now, today: snap.today }) : null;
+      if (action && result!.confidence >= COMMAND_SURE && (await runAction(c, action))) return;
+      if (result?.command && !c.rewritten && !action) {
         let sentence = checkCommand(result.command, raw, state);
         // Second review (17 Nov 2026, finding 4): a change ('offer': cancel a goal, add a bank) is never offered for a text that negates
         // it ("don't cancel my holiday goal"), reports someone else's words ("my wife said cancel…") or asks what would happen if.
@@ -2737,6 +2777,33 @@ async function runCommand(c: Ctx, sentence: string): Promise<boolean> {
     c.rewritten = undefined;
     c.commandMiss = undefined;
   }
+}
+
+/**
+ * Say it how you like (20 Nov 2026, brain/actionWords.ts): the classifier's checked ACTIONS sentence, run through that action's own step
+ * once, with no model (c.rewritten). A send gets its read-back and needs a bare YES (then their bank's approval); a split asks "Shall I
+ * save it?"; a request makes a link they choose to share. True when that step answered; false (nothing said) and the text goes on.
+ */
+async function runAction(c: Ctx, a: ActionRewrite): Promise<boolean> {
+  const { deps, state } = c;
+  const sentBefore = c.sent.length;
+  const sayIt: Say = (kind, text, o) => say(c, kind, text, o);
+  if (a.kind === 'send_ask' && a.name) {
+    if (!canSend(state, deps)) { await sayIt('reply', NEEDS_BANK); return true; }
+    state.sendAsk = { name: a.name, at: nowIso(c) };
+    await sayIt('question', actionCopy.sendHowMuch(a.name));
+    return true;
+  }
+  if (a.kind === 'send' || a.kind === 'payees') {
+    const done = await sendMoneyTurn(state, a.sentence, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt, sayPayeeDetails: (kind, text, o) => sayLocked(c, 'payee_details', kind, text, o), handOver: () => undefined });
+    return done && c.sent.length > sentBefore;
+  }
+  if (a.kind === 'request' || a.kind === 'pay_qr') {
+    const done = await requestTurn(state, a.sentence, { deps, now: c.now, linking: isLinking(state), say: sayIt, sayDetails: (kind, text) => sayLocked(c, 'payee_details', kind, text) });
+    return done && c.sent.length > sentBefore;
+  }
+  if (a.kind === 'split') return runCommand(c, a.sentence);
+  return false;
 }
 
 /**

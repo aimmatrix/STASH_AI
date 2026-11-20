@@ -12,7 +12,7 @@ import { maskSecrets } from './secretTurn';
 import { MODEL_MEMORY_MAX_CHARS, MODEL_MESSAGE_MAX_CHARS, MODEL_TURN_MAX_CHARS, cleanModelText, contextLine, withoutSplitAttacks } from './promptGuard';
 import { z } from 'zod';
 import { REPLYING_TO_MAX_CHARS, REPLYING_TO_RULE } from '../transport/replyTo'; // transport quality push (D3)
-import { COMMANDS_FOR_PROMPT, QUESTION_COMMANDS_FOR_PROMPT } from './commandList';
+import { ACTIONS_FOR_PROMPT, COMMANDS_FOR_PROMPT, QUESTION_COMMANDS_FOR_PROMPT } from './commandList';
 
 /** PLAN.md section 1.3, with "inside WhatsApp" widened now Stash is on iMessage too. */
 import { LEFT_LOCKED_NOTE, OPEN_CHAT_RULES } from './openChat';
@@ -584,6 +584,9 @@ export const CLASSIFY_PROMPT = [
     + ' yesterday, this week, last week, this month, last month. "that one", "the first one" or "the other one" is read from the recent messages.',
   'COMMANDS:',
   COMMANDS_FOR_PROMPT,
+  // Say it how you like (20 Nov 2026, brain/actionWords.ts): what Stash does, however it is worded ("can u sort jay out with 20 quid").
+  'ACTIONS (a command too, when the text asks Stash to do one, however worded; {amount} as written with its sign, {name} and {label} their words):',
+  ACTIONS_FOR_PROMPT,
   'Only use figures the user wrote. If you are not sure, answer unknown with a low confidence. Never invent anything.',
 ].join('\n');
 /**
