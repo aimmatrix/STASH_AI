@@ -604,9 +604,54 @@ const ADVICE_RE = /\b(invest\w*|crypto\w*|bitcoin|btc|ethereum|loans?|credit car
 const ADVICE_TOPIC = /\b(?:overdraft|overdrawn|debts?|gold|silver|propert(?:y|ies)|houses?|home|flat|mortgages?|deposit|insurance|annuit\w*|premium bonds|savings|bank|banks|card|cards|account|accounts|car finance|finance|bnpl|klarna|clearpay|loans?|credit|pensions?|isas?|stocks?|shares|crypto\w*|bitcoin|invest\w*|pay (?:it |this |that |them |my |the )?(?:\w+ )?off|clear (?:it|my|the)|overpay\w*|remortgag\w*|switch(?:ing)? (?:bank|banks|account|energy|provider))\b/;
 const ADVICE_FRAME = /\b(?:should i|shall i|should we|do i need to|would you|do you think|what would you|is it (?:better|worth|wise|smart|a good idea|a bad idea|a good time)|good idea|bad idea|best|worth (?:it|buying|getting)|good (?:buy|investment|time|deal|move)|bad (?:buy|investment|time)|recommend\w*|advise|advice)\b/;
 
+/** Terra round 3 (S1, R#E4): "..., not advice about investing it": the words that say advice is NOT wanted are taken off before reading. */
+function withoutNotAdvice(t: string): string {
+  return t.replace(/\b(?:not|no|dont want|don't want|without|rather than|instead of) (?:\w+ ){0,3}(?:advice|recommendations?|tips)\b.*$/, ' ').trim();
+}
+
 export function isAdviceAsk(raw: string): boolean {
-  const t = normaliseText(raw);
-  return ADVICE_FRAME.test(t) && ADVICE_TOPIC.test(t) && !weeklySaveAsk(raw);
+  const t = withoutNotAdvice(normaliseText(raw));
+  return ADVICE_FRAME.test(t) && ADVICE_TOPIC.test(t) && !weeklySaveAsk(raw) && !saveOrSpendAsk(raw);
+}
+
+/**
+ * Terra round 3 (S1): "should i put it in savings or spend it", "save it or spend it?": choosing between keeping money by and spending it
+ * is everyday guidance (guidanceTurn.ts), never a product to pick. "should i put my savings in an isa" names a product and stays advice.
+ */
+const SAVE_OR_SPEND = /\b(?:sav(?:e|ings?)|put (?:it |that |this |some )?(?:away|by|aside|in (?:my |the )?savings?)|keep (?:it|that|some))\b(?: (?:it|that|this|some))? or (?:just )?(?:spend|blow|use)\b|\b(?:spend|blow|use) (?:it|that|this|some)? ?or (?:sav(?:e|ings?)|put (?:it |that |some )?(?:away|by|aside|in (?:my |the )?savings?)|keep (?:it|that|some))\b/;
+export function saveOrSpendAsk(raw: string): boolean {
+  const t = normaliseText(raw ?? '');
+  return SAVE_OR_SPEND.test(t) && !/\b(?:isas?|lisa|stocks?|shares|funds?|crypto\w*|bitcoin|invest\w*|premium bonds|pensions?|bonds?)\b/.test(t);
+}
+
+/** Terra round 3 (S1): investing, where any ask about acting on it is advice ("is bitcoin going up", "tell me about buying shares"). */
+const INVESTING = /\b(?:invest\w*|crypto\w*|bitcoin|btc|ethereum|stocks?|shares|etfs?|index funds?|trading|forex|day trad\w*)\b/;
+/** A definition asked for ("what's an isa", "what does apr mean"): general guidance, never advice (guidanceTurn.ts definitionReply). */
+const DEFINITION_ASK = /^(?:(?:so|ok|okay|and|but|wait|um|erm|sorry|quick question)\s+)*(?:what(?:'s| is|s| are)|whats|wat(?:s| is)|wot(?:s| is)|define|explain|meaning of|what does|what do|tell me what)\b/;
+const PICK_FRAME = /\b(?:which|what|who|where)\b(?: \w+){0,4} (?:should i|shall i|should we|would you|do you (?:recommend|suggest|rate|think)|is (?:the )?(?:best|better|cheapest|good)|are (?:the )?(?:best|better|cheapest|good)|to (?:get|pick|choose|open|go for|go with|use|buy|take out|switch to|move to))\b|\b(?:best|cheapest|recommend\w*|good (?:one|choice|option|pick))\b/;
+/** Products a person picks between. A pick ("which isa should I get", "best savings account") is advice; "my pension" or "my loan" is their own money. */
+const PRODUCTS = /\b(?:isas?|lisa|savings accounts?|accounts?|banks?|credit cards?|cards?|loans?|lenders?|mortgages?|pensions? (?:providers?|schemes?|funds?)|providers?|funds?|brokers?|platforms?|apps?|insurers?|insurance|energy (?:deals?|tariffs?|suppliers?)|tariffs?|premium bonds|bonds?)\b/;
+
+/** Their own product ("which card did I use most", "what is my pension"): a question about their money, never a pick. */
+const MY_PRODUCT = /\bmy (?:own |current |main |old |new )?(?:isas?|lisa|savings accounts?|savings|accounts?|banks?|credit cards?|cards?|loans?|lenders?|mortgages?|pensions?(?: \w+)?|providers?|funds?|insurance|tariffs?|energy \w+)\b/;
+
+/** Taking out credit ("can i get a loan", "should i apply for a mortgage") and paying less tax ("how do i pay less tax"): advice. */
+const BORROW_OR_TAX = /\b(?:can|could|should|shall|do i|would i|will i) (?:i )?(?:get|take out|apply for|have|qualify for|be approved for)\b.*\b(?:loans?|credit cards?|mortgages?|overdraft|car finance|finance|payday loans?)\b|\b(?:take out|taking out|apply for|applying for) (?:a |an |another )?(?:loan|credit card|mortgage|overdraft|payday loan)\b|\b(?:pay less|avoid|avoiding|reduce|reducing|cut|lower|save|save on|saving on|dodge|get out of paying) (?:my |the |any |on |some |much )?(?:income )?tax(?:es)?\b|\btax (?:planning|avoidance|loopholes?|dodge|efficient)\b/;
+
+/**
+ * Terra round 3 (S1): the can't-advise line was sent to plain questions that only NAMED a money product ("when will my next pension
+ * payment arrive", "whats an isa", "how much should i put aside for tax", "when does my loan come in again"). Advice is only: a should-I or
+ * is-it-worth about a product or a debt (isAdviceAsk), a pick between products ("which isa", "best savings account"), or acting on an
+ * investment. A product word alone is a question about their own money (data), and "what is X" is a definition (guidance). Pure.
+ */
+export function needsAdvice(raw: string): boolean {
+  const t = withoutNotAdvice(normaliseText(raw ?? ''));
+  if (!t) return false;
+  if (isAdviceAsk(raw)) return true;
+  if (DEFINITION_ASK.test(t) && !PICK_FRAME.test(t) && !ADVICE_FRAME.test(t)) return false;
+  if (PICK_FRAME.test(t) && PRODUCTS.test(t) && !MY_PRODUCT.test(t)) return true;
+  if (BORROW_OR_TAX.test(t)) return true;
+  return INVESTING.test(t) && !/^(?:how much|what) (?:have|did) i\b/.test(t);
 }
 
 /** Terra round 2 (R1): putting money by, in the words people use ("put away", "put aside", "set aside", "save"): saving, never investing. */
@@ -677,7 +722,8 @@ function affordLabelAsTyped(label: string, raw: string): string | undefined {
 
 /** What a low-confidence message is really about, so the router never needs the LLM to guess. */
 export function detectTopic(raw: string): Topic | null {
-  if (isAdviceRequest(raw)) return { kind: 'advice' };
+  // (Terra round 3, S1: needsAdvice, not isAdviceRequest: a product named in a plain question is no advice.)
+  if (needsAdvice(raw)) return { kind: 'advice' };
   const t = normaliseText(raw);
   // An amount that cannot be taken as typed ('£10-15', 'tickets £40 each') is no afford figure (task 8.6): the question is answered as an
   // open one. A price each with one count, or two amounts ('3 at £5 each', 'a £2 coffee and a £3 cake'), is asked about as its total.

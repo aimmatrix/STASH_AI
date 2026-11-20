@@ -735,6 +735,27 @@ const CHANGE_CLAIM = new RegExp([
 const TRUST_CLAIM = /\b(?:regulat\w*|authori[sz](?:ed|ation)|fca|fscs|licen[sc](?:ed|e)|insured|guarantee\w*|never share|only our team|our team|our staff)\b/i;
 const PERSON_CLAIM = /\b(?:i'?m|i am)\s+(?:a\s+|an\s+|just\s+(?:a\s+)?|your\s+|a\s+real\s+|real\s+)?(?:person|human|mate|friend|guy|girl|woman|man|bloke|human being)\b|\bjust a (?:mate|friend|person|human|guy)\b|\bnot (?:a|an) (?:bot|robot|ai|machine|computer)\b/i;
 
+/**
+ * Terra round 3 (S2): a model reply that says Stash cannot do what it does ("I can't log that amount for you", "I cannot change or remove
+ * any spending", "I cannot help with sending money", "I cannot explain financial terms", "I only help with money" to a money text). Stash
+ * logs, changes, removes, undoes, splits, tracks owes, sends and requests money, sets goals, pauses and explains, so a model's no to any
+ * of them is never sent: refused, and the router's own reply goes instead. (A real limit is said by code, in fixed lines, not a model.)
+ */
+const CAN_DO = String.raw`(?:log|logg?ing|add|adding|record|recording|track|tracking|note|noting|count|counting|include|including|change|changing|edit|editing|update|updating|correct|correcting|fix|fixing|amend|remove|removing|delete|deleting|undo|undoing|reverse|take (?:it |that |this )?off|split|splitting|send|sending|transfer|transferring|request|requesting|ask (?:them|him|her|for)|set (?:up )?(?:a |that |your )?(?:goal|reminder)|remind|save|saving|pause|stop (?:the |your )?(?:messages|texts)|explain|explaining|define|tell you (?:what|about)|help (?:you )?(?:with )?(?:that|this|sending|splitting|logging|money|goals?|savings?|it))`;
+const DENIES = new RegExp([
+  String.raw`\b(?:i|we|stash)\s*(?:can(?:no|')?t|can not|cannot|am not able to|'m not able to|am unable to|'m unable to|m unable to|m not able to|won'?t be able to|will not be able to|have no way to|'m not allowed to|am not allowed to|are not able to|'re not able to|are unable to|'re unable to|is not able to|is unable to)\s+(?:\w+\s+){0,2}${CAN_DO}\b`,
+  // ("I don't count transfers between your own accounts" is true and stays: only a don't with an action Stash takes is a denial.)
+  String.raw`\b(?:i|we|stash)\s+(?:don'?t|do not|doesn'?t|does not)\s+(?:\w+\s+){0,1}(?:log|logg?ing|record|split|send|request|remove|delete|undo|change|edit|set up goals?|do (?:goals?|splits?|reminders?|requests?))\b`,
+  String.raw`\b(?:i|we)\s+(?:only|just)\s+(?:help|deal|work|talk|track|cover)\b`,
+  String.raw`\b(?:i'?m|i am|im)\s+only\s+(?:able|here|set up|built|designed)\s+to\b`,
+  String.raw`\b(?:that'?s|that is|this is|it'?s|it is)\s+(?:not something|outside (?:what|of what))\s+(?:i|stash)\s+(?:can|do)\b`,
+].join('|'), 'i');
+
+/** Terra round 3 (S2): true when a reply says Stash cannot do something it can (DENIES). Pure. */
+export function deniesCapability(text: string): boolean {
+  return DENIES.test(String(text ?? '').replace(/[‘’]/g, "'"));
+}
+
 /** Words that make a short line about money (the verse check below). */
 const MONEY_WORD = /\b(?:money|spend\w*|spent|left|bills?|pay\w*|paid|sav\w*|goals?|budget\w*|weeks?|weekly|month\w*|afford\w*|costs?|price\w*|rent|income|cash|pounds?|quid|pence|naira|bank\w*|accounts?|balance|owe\w*|owing|debts?|split\w*|cards?|subscriptions?|debits?|transfer\w*|salary|wages|funds?|pots?|plan|amounts?|total|cheap\w*|expensive|over|under|shopping|groceries|food|bought|buy\w*|treats?)\b/i;
 
@@ -749,6 +770,7 @@ function unsafeContent(text: string): string | null {
   if (CHANGE_CLAIM.test(plain)) return 'unsafe: says something was changed';
   if (TRUST_CLAIM.test(plain)) return 'unsafe: a claim about regulation or data';
   if (PERSON_CLAIM.test(plain)) return 'unsafe: says it is a person';
+  if (DENIES.test(plain)) return 'unsafe: says it cannot do what it does';
   if (OFF_MONEY_WORDS.test(plain)) return 'unsafe: not about money';
   if (DIRECTIVE.test(plain)) return 'advice: tells them what to do';
   // Verse: three or more short lines. Review fix 1 (finding 7): each line must carry a figure or a money word, or be a "• " item under a

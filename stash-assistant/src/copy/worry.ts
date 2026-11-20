@@ -45,4 +45,9 @@ export const smallTalkCopy = {
   ROUGH: "Sorry it's been a rough one. I'm here whenever you need me.",
   TIRED: "Sounds like you need a rest. I'm here whenever you need me.",
   THANKS: "Any time. I'm here whenever you need me.",
+  // Terra round 3 (S1).
+  NIGHT: 'Night 😊 Sleep well.',
+  ACK: 'Okay 👍',
+  JUST_MOANING: "Moan away, that's allowed. I'm here whenever you need me.",
+  NOT_MUCH: "I know, it's not loads. It's what's left once your bills are set aside, so those are covered, and whatever you don't spend stays yours.",
 } as const;
