@@ -331,7 +331,17 @@ export const FAMILY_NAMES: Readonly<Record<string, string>> = {
   flatmate: 'Flatmate', housemate: 'Housemate', roommate: 'Roommate', boss: 'Boss', colleague: 'Colleague', workmate: 'Workmate',
   partner: 'Partner', boyfriend: 'Boyfriend', girlfriend: 'Girlfriend', husband: 'Husband', wife: 'Wife', neighbour: 'Neighbour',
   neighbor: 'Neighbour', landlord: 'Landlord', landlady: 'Landlady',
+  // (Terra round 5, F1: "lent my niece 20".)
+  niece: 'Niece', nephew: 'Nephew',
 };
+
+/**
+ * Terra round 5 (F1): "mate", "friend" and "pal" name the person only at the very start, with "my" or "our", before what they owe or paid
+ * ("my mate owes me £6 for cinema ticket", "my mate paid me £20"). Never anywhere else: "cheers mate", "split it with my mate Jay" (Jay),
+ * "my mates" are read as before.
+ */
+const FRIEND_NAMES: Readonly<Record<string, string>> = { mate: 'Mate', friend: 'Friend', pal: 'Pal', buddy: 'Buddy', bestie: 'Bestie' };
+const FRIEND_FIRST = /^((?:(?:hey|hi|so|ok|okay|oh|btw|and|also)\s+)*)(?:my|our)\s+(mate|friend|pal|buddy|bestie)(?=\s+(?:still\s+)?owes\s+me\b|(?:'s|\s+has|\s+just|\s+finally|\s+already)*\s+(?:paid|payed|sent|transferred|gave)\s+me\b)/i;
 
 /** The name a family word is kept as ('Mum'), or null. */
 export function familyName(word: string): string | null {
@@ -340,7 +350,7 @@ export function familyName(word: string): string | null {
 
 /** True when a split name is one of the family names (it is kept as said, never as a contact: no relationship is stored as knowledge). */
 export function isFamilyName(name: string): boolean {
-  return Object.values(FAMILY_NAMES).includes(String(name ?? '').trim());
+  return Object.values(FAMILY_NAMES).includes(String(name ?? '').trim()) || Object.values(FRIEND_NAMES).includes(String(name ?? '').trim());
 }
 
 /** Stand-ins rules.ts parseSplit reads as first names (letters only, never a real name), one per family name. */
@@ -387,6 +397,8 @@ const NANA_NAME = `${STAND_IN}keepnana`;
 /** The name a split keeps for a parsed name: a stand-in back to its family name, a bare family word ("Father") to its name ("Dad"). */
 function keptName(n: string): string {
   if (n.toLowerCase() === NANA_NAME.toLowerCase()) return 'Nana';
+  const friend = Object.values(FRIEND_NAMES).find((f) => standInFor(f).toLowerCase() === n.toLowerCase());
+  if (friend) return friend;
   const hit = Object.values(FAMILY_NAMES).find((f) => standInFor(f).toLowerCase() === n.toLowerCase());
   return hit ?? familyName(n) ?? n;
 }
@@ -407,7 +419,8 @@ function withNames(s: SplitSentence): SplitSentence {
  * ("father", "mother", "nanna") is kept as its family name too ("Dad", "Mum", "Nan"), the same as "my father". Pure.
  */
 export function parseSplitFamily(raw: string): SplitSentence | null {
-  const text = String(raw ?? '');
+  const said = String(raw ?? '');
+  const text = said.replace(FRIEND_FIRST, (_m, lead: string, word: string) => `${lead}${standInFor(FRIEND_NAMES[word.toLowerCase()])}`);
   const swapped = text.replace(FAMILY_CHUNK, (_m, my: string | undefined, word: string, after?: string) => {
     if (after && nameAfterFamily(after)) return after; // "my uncle Bob": Bob
     const stand = !my && word === 'Nana' ? NANA_NAME : standInFor(familyName(word) ?? word);

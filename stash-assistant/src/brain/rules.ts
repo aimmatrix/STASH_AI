@@ -571,13 +571,7 @@ export function parseGoalPhrase(raw: string, today: IsoDay, original: string = r
   const paceRead = perPeriod && !unclear ? t.match(new RegExp(`(${AMOUNT_TOKEN().source})\\s*${PACE_WORDS}`))
     ?? t.match(new RegExp(`\\b(?:a|per|every|each)\\s+(week|month|fortnight)\\s+(${AMOUNT_TOKEN().source})`)) : null;
   // ([amount, unit] whichever way round it was said; "monthly" / "pcm" -> month, "every 2 weeks" / "fortnightly" -> fortnight.)
-  const pace = paceRead ? (() => {
-    const amountFirst = new RegExp(`^${AMOUNT_TOKEN().source}$`).test(paceRead[1].trim());
-    const fig = amountFirst ? paceRead[1] : paceRead[2];
-    const unit = (amountFirst ? paceRead[0].slice(paceRead[1].length) : paceRead[1]).trim();
-    const u = /month|pcm/.test(unit) ? 'month' : /fortnight|2 weeks|two weeks/.test(unit) ? 'fortnight' : 'week';
-    return [paceRead[0], fig, u] as const;
-  })() : null;
+  const pace = paceRead ? paceParts(paceRead) : null;
   // (Intent push, 20 Nov 2026: "in July" is when, never part of the name: "Dubai", not "Dubai in July".)
   const stop = '(?=\\s+(?:need|needs|i need|want|wants|costing|which|about|around|roughly|worth|by|before|until|till|in\\s+\\d|in\\s+(?:a|an|one|two|three|four|five|six)\\b|in\\s+(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|the summer|summer|spring|autumn|winter|easter)\\b|at christmas|on|from|next|this|for|that|and|so)\\b|$)';
   // "so I can go to Italy", "to go Italy", "so we can buy a car"
@@ -612,15 +606,64 @@ export function parseGoalPhrase(raw: string, today: IsoDay, original: string = r
       }
     }
   }
-  const date = parseTargetDate(t, today);
+  // (Terra round 5, F3: "20 quid a fortnight" is how fast, never "in a fortnight": the pace's own words are no date.)
+  const date = parseTargetDate(pace ? t.replace(pace[0], ' ') : t, today);
   if (date) out.targetDate = date;
   if (pace && date && out.target === undefined) {
     const each = parseMoney(pace[1]) ?? parseBareAmount(pace[1]);
-    const days = (Date.parse(`${date}T12:00:00Z`) - Date.parse(`${today}T12:00:00Z`)) / 86_400_000;
-    const times = pace[2] === 'month' ? Math.round(days / 30.44) : pace[2] === 'fortnight' ? Math.floor(days / 14) : Math.floor(days / 7);
+    const times = paceTimes(pace[2], today, date);
     if (each && each > 0 && times >= 1) out.target = each * times;
   }
   return out;
+}
+
+/** [the pace as said, its figure, its unit] from a pace match, whichever way round it was said. */
+function paceParts(paceRead: RegExpMatchArray): readonly [string, string, GoalPace['unit']] {
+  const amountFirst = new RegExp(`^${AMOUNT_TOKEN().source}$`).test(paceRead[1].trim());
+  const fig = amountFirst ? paceRead[1] : paceRead[2];
+  const unit = (amountFirst ? paceRead[0].slice(paceRead[1].length) : paceRead[1]).trim();
+  const u = /month|pcm/.test(unit) ? 'month' : /fortnight|2 weeks|two weeks/.test(unit) ? 'fortnight' : 'week';
+  return [paceRead[0], fig, u] as const;
+}
+
+/** How many times a pace is paid from today to a date ("£25 a week" to a date 13 weeks off: 13). */
+export function paceTimes(unit: GoalPace['unit'], today: IsoDay, date: IsoDay): number {
+  const days = (Date.parse(`${date}T12:00:00Z`) - Date.parse(`${today}T12:00:00Z`)) / 86_400_000;
+  return unit === 'month' ? Math.round(days / 30.44) : unit === 'fortnight' ? Math.floor(days / 14) : Math.floor(days / 7);
+}
+
+/** A goal's pace: how much each week, fortnight or month. */
+export interface GoalPace { each: Pence; unit: 'week' | 'month' | 'fortnight' }
+
+/** Terra round 5 (F3): how long a goal said only as a pace runs ("save 25 a week for festival tickets"), unless a date is said. */
+export const PACE_DEFAULT_MONTHS = 3;
+
+/**
+ * Terra round 5 (F3): the pace in a goal sentence ("save 25 a week for festival tickets" -> £25 a week), or null (no pace, or a figure
+ * that cannot be read whole).
+ */
+export function goalPaceOf(raw: string): GoalPace | null {
+  const t = normaliseText(raw);
+  if (hasUnclearMoney(t)) return null;
+  const m = t.match(new RegExp(`(${AMOUNT_TOKEN().source})\\s*${PACE_WORDS}`)) ?? t.match(new RegExp(`\\b(?:a|per|every|each)\\s+(week|month|fortnight)\\s+(${AMOUNT_TOKEN().source})`));
+  if (!m) return null;
+  const [, fig, unit] = paceParts(m);
+  const each = parseMoney(fig) ?? parseBareAmount(fig);
+  return each && each > 0 ? { each, unit } : null;
+}
+
+/**
+ * Terra round 5 (F3): a new pace for the goal being set up, said on its own: "make it 30 a week", "30 a week instead", "can we do 30 a
+ * week", "actually 40 a month", "up it to 30 a week", "change it to £30 weekly". Null for anything else.
+ */
+export function goalPaceChange(raw: string): GoalPace | null {
+  const t = normaliseText(raw).replace(/[?!.]+$/, '').trim()
+    .replace(/^(?:(?:no|nah|ok|okay|actually|hmm|wait|oh|erm|um|sorry|so|right|yeah|yes|maybe)\s+)+/, '')
+    .replace(/^(?:make it|make that|change it to|change that to|change to|can we do|could we do|can i do|could i do|let'?s do|lets do|i'?ll do|ill do|do|go for|up it to|drop it to|put it at|set it to|bump it to|i want to do|i'?d rather do|rather|how about|what about)\s+/, '')
+    .replace(/\s+(?:instead|then|please|pls|actually|thanks|ta)$/, '');
+  const pace = goalPaceOf(t);
+  if (!pace) return null;
+  return new RegExp(`^(?:£?\\d{1,6}(?:\\.\\d{1,2})?(?:\\s?(?:quid|pounds?))?|a tenner|a fiver)\\s*${PACE_WORDS}$|^(?:a|per|every|each)\\s+(?:week|month|fortnight)\\s+£?\\d{1,6}(?:\\.\\d{1,2})?$`).test(t) ? pace : null;
 }
 
 // ---------------------------------------------------------------------------

@@ -332,3 +332,9 @@ export function oweNotSavedYet(d: { label?: string; totalMinor: Pence; people: {
   const p = d.people[0];
   return `${p.name} owes you ${amt(p.owedMinor, d.currency)}${forLabel(d.label)}, not saved yet. Reply yes to save it.`;
 }
+
+// Terra round 5 (F1): "Cousin owes you £50. Shall I save it?" then "he gave me 20 of it back": what is still owed, asked again.
+export function owePartUnsaved(d: { label?: string; people: { name: string; owedMinor: Pence }[]; currency: CurrencyCode }, paid: Pence): string {
+  const p = d.people[0];
+  return `Got it, ${amt(paid, d.currency)} back, so ${p.name} owes you ${amt(p.owedMinor, d.currency)}${forLabel(d.label)}. Shall I save it?`;
+}

@@ -519,6 +519,11 @@ export function thenAskWhat(undone: string): string {
 export function changedAmount(i: { label?: string; from: Pence; to: Pence; figure: string }): string {
   return `Changed ${i.label ?? 'it'} from ${exact(i.from)} to ${exact(i.to)}. ${i.figure}`;
 }
+/** Terra round 5 (F2): "the cocktails were actually 9 each": every one changed ("Changed both cocktails from £8 to £9 each."). */
+export function changedEach(i: { count: number; label: string; from?: Pence; to: Pence; figure: string }): string {
+  const which = i.count === 2 ? `both ${i.label}` : `all ${i.count} ${i.label}`;
+  return `Changed ${which}${i.from !== undefined ? ` from ${exact(i.from)}` : ''} to ${exact(i.to)} each. ${i.figure}`;
+}
 export function changedCategory(i: { amount: Pence; label?: string; from: string; to: string }): string {
   return `Moved the ${exact(i.amount)}${onWhat(i.label)} from ${i.from} to ${i.to}.`;
 }

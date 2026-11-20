@@ -14,6 +14,9 @@ const OPENER = /^(?:(?:bro|bruh|mate|pls|please|plz|yo|oi|hey|hi|just|um|erm|can
 /** A reply word first ("ok £12 lunch and £3 bus", "yes delete it"): it may answer what is open, so the text is read as before. */
 const REPLY_FIRST = /^(?:yes|yeah|yea|yep|yup|yh|ya|no|nah|nope|ok|okay|sure|fine|alright|cool)\b/;
 
+/** Words said at the end for their sound ("innit", "lol", "tbh"), taken off before a spend is read. */
+const FILLER_TAIL = /(?:\s+(?:innit|init|lol|lmao|haha+|tbh|fr|ngl|x+|bruv))+$/;
+
 /** A figure as typed with no sign: "5", "5.50", "1,250", "1.2k". */
 const FIG = '(\\d{1,3}(?:,\\d{3})+(?:\\.\\d{1,2})?|\\d{1,6}(?:\\.\\d{1,2})?k?)';
 const SIGN = '([£€$])?';
@@ -115,7 +118,8 @@ function eachTotal(t0: string): string | null {
  * pret, £8 at greggs and £4.50 at costa": each logged on its own, router twoSpendsTurn).
  */
 export function spendWording(raw: string): string | null {
-  const t0 = normaliseText(raw ?? '').replace(/[.!]+$/, '').trim();
+  // (Terra round 5, F2: "parts for the boiler 43.20 innit": a word said at the end for its sound changes nothing about the spend.)
+  const t0 = normaliseText(raw ?? '').replace(/[.!]+$/, '').trim().replace(FILLER_TAIL, '').trim();
   if (!t0 || /\?/.test(raw ?? '') || REPLY_FIRST.test(t0)) return null;
   const base = t0.replace(OPENER, '');
   const spelled = spelledAmounts(base);
@@ -226,6 +230,17 @@ function removalAmount(t: string): string | undefined {
 /** Words that ask for a spend to go: removed, not counted, a mistake. */
 const REMOVE_WORD = /\b(?:undo|delete|remove|cancel|scrap|bin|get rid of|take (?:it |that )?off|take (?:it |that )?out)\b/;
 const NOT_SPENT = /\b(?:(?:i\s+)?(?:didn'?t|did not|never)\s+(?:spend|spent)\s+(?:it|that|this)|(?:don'?t|do not|dont)\s+count\s+(?:it|that|this)|(?:shouldn'?t|should not)\s+(?:have\s+)?(?:been\s+)?(?:counted|logged|added)|(?:was|is|it'?s|its|that'?s|thats)\s+a\s+(?:typo|mistake)|(?:it'?s|its|that'?s|thats|it was|that was)\s+(?:a\s+)?work\s+(?:expense|thing|cost)|(?:i'?ll|ill|i will|i'm|im)\s+(?:claim|claiming|expense|expensing)\s+(?:it|that)\s+back)\b/;
+/** The whole text says the spend just logged is not to be counted (Terra round 5, F2). */
+const NOT_LOGGED = new RegExp('^(?:'
+  + "(?:don'?t|dont|do not|no need to)\\s+(?:log|count|add|include|record|track|keep)\\s+(?:that|it|this)(?:\\s+one)?(?:\\s+(?:then|after all|in))?"
+  + "|(?:that|this|it)(?:\\s+one)?\\s+(?:doesn'?t|does not|shouldn'?t|should not|won'?t|wont|dont|don'?t)\\s+count"
+  + '|take (?:that|it|this)(?: one)? (?:off|out)'
+  + '|(?:i\\s+)?(?:paid|got it|bought it|paid for it|paid for that|got that)\\s+(?:with|using|on)\\s+(?:a\\s+|my\\s+|some\\s+)?(?:gift ?cards?|vouchers?|gift vouchers?|points|clubcard points|nectar points|store credit)'
+  + "|(?:it was|it'?s|its|that was)\\s+(?:on|with|paid with|paid on|paid for with|bought with)\\s+(?:a\\s+|my\\s+)?(?:gift ?card|voucher|gift voucher|store credit|points)"
+  + '|(?:i\\s+)?used\\s+(?:a\\s+|my\\s+)?(?:gift ?card|voucher|gift voucher|store credit|points)(?:\\s+(?:for it|for that|on it|on that))?'
+  + ')$');
+/** A reason said after it ("…, it was a gift card", "… cos i returned it"): it changes nothing about the removal. */
+const REASON_TAIL = /\s+(?:it was|it'?s|its|was|i used|used|i paid with|paid with|cos|coz|cause|because|bc|as|since|i returned it|returned it|i got it free|got it free|it was free|my mate paid|someone else paid)\b.*$/;
 /** Never about a spend: a goal, the account, a bank, a subscription, a split, a reminder. */
 const NOT_A_SPEND_REMOVAL = /\b(?:first|second|third|fourth|other one|both|goal|goals|pot|account|data|bank|everything|all|reminders?|notifications?|messages?|texts?|subscriptions?|membership|split|disney|netflix|spotify|plan|budget|direct debit|standing order|payment to|transfer)\b/;
 
@@ -247,6 +262,13 @@ export function dontCountWording(raw: string): boolean {
  */
 export function removalWording(raw: string): string | null {
   let t = normaliseText(raw ?? '').replace(/[.!?]+$/, '').trim().replace(OPENER, '');
+  // (Terra round 5, F2: "nah dont log that, it was a gift card", "no take that off", "oops that one doesn't count", "paid with a voucher":
+  // the spend just talked about is not theirs to count. A reply word first is no reply to anything here, and the reason after it changes
+  // nothing. "it was a gift card" alone may be what was bought: read as before.)
+  {
+    const core = t.replace(/^(?:(?:nah|no|nope|actually|oh|oops|whoops|wait|hmm|ah|sorry|soz|ok|okay)\s+)+/, '');
+    if (NOT_LOGGED.test(core) || NOT_LOGGED.test(core.replace(REASON_TAIL, '').trim())) return 'undo that';
+  }
   // (Terra round 4, H2: "nah delete the brother one", "no scrap the oyster one": a no before a removal that names its spend is no reply
   // to anything: the removal. A bare "no delete it" stays a reply, read as before.)
   const lead = /^(?:nah|no|nope|actually|oh|ok|okay)\s+(?=(?:delete|remove|scrap|undo|cancel|bin|get rid of)\s+(?:the|that|my)\s+[a-z][a-z']+(?:\s+[a-z][a-z']+)?\s+(?:one|spend|entry)$)/.exec(t);

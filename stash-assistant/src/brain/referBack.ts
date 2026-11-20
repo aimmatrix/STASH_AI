@@ -160,7 +160,7 @@ export function pronounRead(t0: string): PronounRead | null {
   if (new RegExp(`^${P_SUBJ}(?:'?s|'ve| has| have| just| finally| already| now)*\\s+(?:paid|payed|sent|transferred|given|gave|repaid|settled|squared)(?:\\s+(?:me|it|that|the money|the cash|up|back|me back|it back|the money back|me the money|me it|me what (?:he|she|they) owed?|what (?:he|she|they) owed?|(?:his|her|their) (?:share|half|bit)))*${P_TAIL}$`).test(t)) return { kind: 'paid_me' };
   if (new RegExp(`^(?:i\\s+)?(?:got|received|had)\\s+(?:it|the money|the cash|my money|paid)\\s+(?:back\\s+)?(?:from\\s+)${P_OBJ}${P_TAIL}$`).test(t)) return { kind: 'paid_me' };
   if (new RegExp(`^(?:i(?:'ve| have|ve)?\\s+)?(?:just\\s+|finally\\s+|already\\s+)?(?:paid|payed|sent|transferred|repaid|paid back|gave)\\s+${P_OBJ}(?:\\s+(?:back|the money|it|the cash|what i owed?|my share))*${P_TAIL}$`).test(t)) return { kind: 'i_paid' };
-  if (new RegExp(`^(?:how much|what)\\s+(?:does|do|did)\\s+${P_SUBJ}\\s+(?:still\\s+)?owe(?:\\s+me)?(?:\\s+(?:now|again|then|still))?$|^(?:has|have|did)\\s+${P_SUBJ}\\s+(?:paid|pay|sent|send)(?:\\s+(?:me|it|up|back|me back))*(?:\\s+yet)?$|^(?:is|are)\\s+${P_SUBJ}\\s+still\\s+owing(?:\\s+me)?$`).test(t)) return { kind: 'owed_list' };
+  if (new RegExp(`^(?:how much|what)\\s+(?:does|do|did)\\s+${P_SUBJ}\\s+(?:still\\s+)?owe(?:\\s+me)?(?:\\s+(?:now|again|then|still))?$|^(?:has|have|did)\\s+${P_SUBJ}\\s+(?:paid|pay|sent|send)(?:\\s+(?:me|it|up|back|me back))*(?:\\s+yet)?$|^(?:is|are)\\s+${P_SUBJ}\\s+still\\s+owing(?:\\s+me)?$|^(?:how much\\s+(?:is|are)|what(?:'s|s|\\s+is|\\s+are))\\s+${P_SUBJ}\\s+(?:still\\s+)?owing(?:\\s+me)?(?:\\s+(?:now|still))?$`).test(t)) return { kind: 'owed_list' };
   return null;
 }
 
@@ -220,4 +220,182 @@ export function unsavedOweRead(t0: string, name: string): 'paid' | 'asked' | nul
   const whoP = `(?:${who}|she|he|they)`;
   if (new RegExp(`^(?:how much|what)\\s+(?:does|do|did)\\s+${whoP}\\s+(?:still\\s+)?owe(?:\\s+me)?(?:\\s+(?:again|now|then|still))?$|^(?:does|is|do|are)\\s+${whoP}\\s+(?:still\\s+)?(?:owe|owes|owing)(?:\\s+me)?(?:\\s+(?:anything|money|much))?$|^(?:how much is|how much are|what'?s|whats)\\s+${whoP}\\s+(?:still\\s+)?(?:owing|in for)(?:\\s+me)?$|^who\\s+(?:still\\s+)?owes\\s+me(?:\\s+(?:money|anything|what))?$`).test(t)) return 'asked';
   return null;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Terra round 5 (20 Nov 2026, FINDINGS-ROUND5 F1, F2): lending said without "owes me" up front, a part paid back, and follow-ups that
+// point at the last spend(s): "another one", "the cocktails were 9 each", "forget the second one".
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+/** People money is lent to, said with "my" / "the" ("my cousin", "the boss"). "mate", "friend", "pal" only ever with "my" or "our". */
+const LEND_PERSON = '(?:little|big|older|younger|best|twin|step)?\\s*(mate|friend|pal|buddy|bestie|cousin|uncle|auntie|aunty|aunt|colleague|workmate|boss|flatmate|housemate|roommate|brother|sister|bro|sis|mum|mom|mam|dad|nan|nana|gran|grandma|grandad|grandpa|son|daughter|partner|boyfriend|girlfriend|husband|wife|neighbour|neighbor|niece|nephew)';
+/** Words that are never a person's name in a lending sentence ("lent out 20", "lent it 20"). */
+const NOT_LENT_TO = /^(?:out|up|it|that|this|them|him|her|me|you|us|money|cash|some|someone|somebody|everyone|back|over|a|an|the|my|our|his|their|on|for|to|from|off|of|in|at|and|loads|lots|quid|pounds?|tenner|fiver|score|grand|half|all|again|too|today|yesterday|tonight|sth|smth|something|mum's|dad's)$/;
+/** Slang amounts: "a tenner", "a fiver", "a score", "a grand". */
+const SLANG_AMT = '(?:a\\s+)?(tenner|fiver|score|grand|pony|ton)';
+const SLANG: Record<string, number> = { tenner: 10, fiver: 5, score: 20, grand: 1000, pony: 25, ton: 100 };
+/** A lent amount: a figure (group 1) or a slang word (group 2). */
+const LENT_AMT = `(?:${AMT}|${SLANG_AMT})`;
+/** The thing it was for, one to four words, no figure. */
+const FOR_THING = "(?:a |an |the |his |her |their |some |my )?([a-z][a-z'&-]*(?:\\s+[a-z][a-z'&-]*){0,3}?)";
+/** "he owes me", "she'll pay me back", "they're paying me back", "i'll get it back": the money is coming back. */
+const OWES_BACK = "(?:(?:and|but|so)\\s+)?(?:(?:he|she|they|[a-z]+)(?:'ll|'d|'s|'re|\\s+will|\\s+would|\\s+is|\\s+are|\\s+said\\s+(?:he|she|they)(?:'d|'ll|\\s+would|\\s+will))?\\s+(?:owes|owe|still owes|will owe|pay|paying|gonna pay|going to pay|promised to pay)\\s+me(?:\\s+(?:back|it|for it|for that|later|tomorrow|next week|on payday|at the weekend))*|i'?ll get it back|ill get it back|getting it back|(?:he|she|they)(?:'s|'re| is| are)? (?:gonna|going to) pay (?:it )?back)";
+const LEND_LEAD = /^(?:(?:so|ok|okay|oh|btw|also|and|just|right|update|um|erm|fyi)\s+)+/;
+const LEND_TAIL = /(?:\s+(?:lol|haha|tbh|btw|x+|innit|again|today|yesterday|last night|earlier|the other day|last week|this morning|tonight))+$/;
+
+/** The person said as the split code reads it ("my cousin", "jay"), or null when it is no person. */
+function lentTo(my: string | undefined, word: string | undefined, name: string | undefined): string | null {
+  if (word) return `${my && my !== 'the' ? my : 'my'} ${word === 'bro' ? 'brother' : word === 'sis' ? 'sister' : word}`;
+  if (name && !NOT_LENT_TO.test(name) && !/\d/.test(name)) return name;
+  return null;
+}
+/** The figure as "£50" ("a tenner" -> "£10"). */
+function lentFig(fig: string | undefined, slang: string | undefined): string | null {
+  if (fig) return fig.startsWith('£') ? fig : `£${fig}`;
+  return slang && SLANG[slang] ? `£${SLANG[slang]}` : null;
+}
+/** What it was for, as a label, or '' (never a pronoun, a time or money word). */
+function lentFor(raw: string | undefined): string | null {
+  if (!raw) return '';
+  const w = raw.trim();
+  if (/\d/.test(w) || /^(?:it|that|this|them|him|her|me|now|later|today|tonight|tomorrow|ages|a bit|a while|the week|the month|cash|money)$/.test(w)) return null;
+  return w;
+}
+
+/**
+ * Money lent, said the everyday ways, as the split code's one owed sentence ("my cousin owes me £50", "jay owes me £6 for cinema ticket"):
+ *   "lent my cousin 50", "loaned my mate 20", "lent 50 to my cousin", "spotted my mate a tenner", "subbed jay 20 for the train",
+ *   "my brother borrowed 40 off me", "covered my sister's bus fare 5", "covered my mate 12 for lunch",
+ *   "paid 6 for a cinema ticket for my mate, he owes me", "bought my mate a pint 5 he owes me", "paid for jay's ticket 6, he'll pay me back".
+ * Buying something for someone counts as lending only when the text says it is coming back ("he owes me", "she'll pay me back"); a lend
+ * word ("lent", "loaned", "spotted", "covered", "borrowed off me") says so itself. Null for anything else (read as before). `t`: normalised.
+ */
+export function lentWording(t0: string): string | null {
+  let t = t0.replace(/[.!]+$/, '').trim().replace(LEND_LEAD, '');
+  for (let i = 0; i < 2; i++) t = t.replace(LEND_TAIL, '').trim();
+  if (!t || /\?/.test(t) || t.split(' ').length > 22) return null;
+  const P = `(?:(my|our|the)\\s+${LEND_PERSON}|([a-z][a-z'-]{1,20}))`;
+  const POSS = `(?:(my|our|the)\\s+${LEND_PERSON}'s|([a-z][a-z-]{1,20})'s)`;
+  const say = (my: string | undefined, word: string | undefined, name: string | undefined, fig: string | undefined, slang: string | undefined, thing?: string): string | null => {
+    const who = lentTo(my, word?.trim(), name);
+    const amount = lentFig(fig, slang);
+    const label = lentFor(thing);
+    if (!who || !amount || label === null) return null;
+    // ("mate" or "friend" with no "my": never a person: "cheers mate", "lent mate 20".)
+    if (!word && name && /^(?:mate|friend|pal|buddy|bro|sis|bestie)$/.test(name)) return null;
+    return `${who} owes me ${amount}${label ? ` for ${label}` : ''}`;
+  };
+  const back = `(?:\\s+${OWES_BACK})`;
+  let m: RegExpMatchArray | null;
+  // "lent my cousin 50", "spotted my mate a tenner", "subbed jay 20 for the train" (and an owe said after it, "...he'll pay me back")
+  m = t.match(new RegExp(`^(?:i\\s+)?(?:just\\s+|have\\s+|'ve\\s+)?(?:lent|leant|loaned|lend|loan|spotted|fronted|subbed|sub|advanced|bailed out)\\s+${P}\\s+${LENT_AMT}(?:\\s+(?:for|towards)\\s+${FOR_THING})?${back}?$`));
+  if (m) return say(m[1], m[2], m[3], m[4], m[5], m[6]);
+  // "lent 50 to my cousin", "loaned a tenner to jay for the bus"
+  m = t.match(new RegExp(`^(?:i\\s+)?(?:just\\s+)?(?:lent|leant|loaned|fronted|advanced|spotted)\\s+${LENT_AMT}\\s+to\\s+${P}(?:\\s+(?:for|towards)\\s+${FOR_THING})?${back}?$`));
+  if (m) return say(m[3], m[4], m[5], m[1], m[2], m[6]);
+  // "my brother borrowed 40 off me", "jay borrowed a tenner from me for the bus"
+  m = t.match(new RegExp(`^${P}\\s+(?:just\\s+|has\\s+|'s\\s+)?(?:borrowed|borrowed|has borrowed|nicked)\\s+${LENT_AMT}\\s+(?:off|from|of|off of)\\s+me(?:\\s+(?:for|towards)\\s+${FOR_THING})?$`));
+  if (m) return say(m[1], m[2], m[3], m[4], m[5], m[6]);
+  // "covered my sister's bus fare 5", "covered jay's lunch £12" (and "paid for my mate's ticket 6, he owes me": the owe said)
+  m = t.match(new RegExp(`^(?:i\\s+)?(?:just\\s+)?(covered|paid for|bought|got|sorted)\\s+${POSS}\\s+${FOR_THING}\\s+(?:for\\s+)?${LENT_AMT}(${back})?$`));
+  if (m && (m[1] === 'covered' || m[8])) return say(m[2], m[3], m[4], m[6], m[7], m[5]);
+  // "covered my mate 12 for lunch", "covered jay for lunch 12"
+  m = t.match(new RegExp(`^(?:i\\s+)?(?:just\\s+)?covered\\s+${P}\\s+${LENT_AMT}\\s+for\\s+${FOR_THING}${back}?$`));
+  if (m) return say(m[1], m[2], m[3], m[4], m[5], m[6]);
+  m = t.match(new RegExp(`^(?:i\\s+)?(?:just\\s+)?covered\\s+${P}\\s+for\\s+${FOR_THING}\\s+${LENT_AMT}${back}?$`));
+  if (m) return say(m[1], m[2], m[3], m[5], m[6], m[4]);
+  // With the owe said: "paid 6 for a cinema ticket for my mate, he owes me", "spent 12 on lunch for jay she'll pay me back"
+  m = t.match(new RegExp(`^(?:i\\s+)?(?:just\\s+)?(?:paid|spent|put|forked out|shelled out)\\s+${LENT_AMT}\\s+(?:for|on)\\s+${FOR_THING}\\s+for\\s+${P}${back}$`));
+  if (m) return say(m[4], m[5], m[6], m[1], m[2], m[3]);
+  // "bought my mate a pint 5 he owes me", "got jay a ticket for 6, she'll pay me back"
+  m = t.match(new RegExp(`^(?:i\\s+)?(?:just\\s+)?(?:bought|got|paid for|grabbed|ordered)\\s+${P}\\s+${FOR_THING}\\s+(?:for\\s+)?${LENT_AMT}${back}$`));
+  if (m) return say(m[1], m[2], m[3], m[5], m[6], m[4]);
+  // "got a ticket for my mate 6 he owes me", "bought a pint for jay for 5, he'll pay me back"
+  m = t.match(new RegExp(`^(?:i\\s+)?(?:just\\s+)?(?:bought|got|paid for|grabbed|ordered)\\s+${FOR_THING}\\s+for\\s+${P}\\s+(?:for\\s+)?${LENT_AMT}${back}$`));
+  if (m) return say(m[2], m[3], m[4], m[5], m[6], m[1]);
+  return null;
+}
+
+/** A part paid back: a figure ("£20") or half of what is left. */
+export type PartPaid = { amount: string } | { half: true };
+
+/**
+ * Terra round 5 (F1): part of an owe paid back, said with a pronoun or the person's own word: "he gave me 20 of it back", "she paid me
+ * back 20", "he paid back half", "my cousin sent me 20 of it", "got 20 of it back", "got 20 back from him". Null for anything else (a
+ * whole repayment, "he paid me back", is pronounRead's). `name`: the person as the owe names them ("Cousin"), when known. `t`: normalised.
+ */
+export function partPaidRead(t0: string, name?: string): PartPaid | null {
+  const t = t0.replace(/[.!]+$/, '').trim().replace(/^(?:(?:oh|ah|ok|okay|so|update|btw|and|right|good news|yay|nice)\s+)+/, '')
+    .replace(/(?:\s+(?:now|already|today|yesterday|just now|this morning|earlier|lol|haha|btw|tbh|tho|x+|at least|so far))+$/, '');
+  if (!t || t.split(' ').length > 14) return null;
+  const who = name ? `|(?:(?:my|the|our)\\s+)?${name.toLowerCase().replace(/[^a-z' -]/g, '')}` : '';
+  const SUBJ = `(?:he|she|they${who})(?:'s|'ve|\\s+has|\\s+have|\\s+just|\\s+finally|\\s+already|\\s+now)*`;
+  const VERB = '(?:paid|payed|gave|given|sent|transferred|repaid|handed|bunged)';
+  const FIG = `(${AMT}|half|a tenner|a fiver)`;
+  const read = (fig: string): PartPaid | null => {
+    if (fig === 'half') return { half: true };
+    const slang = /^a (tenner|fiver)$/.exec(fig);
+    if (slang) return { amount: `£${SLANG[slang[1]]}` };
+    const f = fig.replace(/\s?(?:quid|pounds?|p)$/, '');
+    return /\d/.test(f) ? { amount: f.startsWith('£') ? f : `£${f}` } : null;
+  };
+  let m: RegExpMatchArray | null;
+  // "he gave me 20 of it back", "she paid me back 20", "he paid 20 back", "he sent me half of it", "he's paid back half"
+  m = t.match(new RegExp(`^${SUBJ}\\s+${VERB}\\s+(?:me\\s+)?(?:back\\s+)?${FIG}(?:\\s+of\\s+(?:it|that|the money|what (?:he|she|they) owes?))?(?:\\s+back)?(?:\\s+(?:of it|so far))?$`));
+  // ("she sent 20" alone, no "me", no "back", no "of it": read as before.)
+  if (m && /\b(?:me|back|of it|of that|of the money|half)\b/.test(t)) return read(m[1]);
+  // "got 20 of it back", "got 20 back from him", "i've had 20 back off her"
+  m = t.match(new RegExp(`^(?:i\\s+)?(?:'ve\\s+|ve\\s+|have\\s+)?(?:got|had|received|been given|been paid)\\s+${FIG}(?:\\s+of\\s+it)?\\s+back(?:\\s+(?:from|off)\\s+(?:him|her|them${who}))?$`));
+  if (m) return read(m[1]);
+  return null;
+}
+
+/** "another one", "same again", "and another 8 lol", "x2": one more of the spend just logged; `amount` when a new figure is said. */
+export function sameAgainRead(t0: string): { amount?: string } | null {
+  const t = t0.replace(/[.!]+$/, '').trim().replace(/(?:\s+(?:lol|haha+|lmao|oops|ugh|tbh|x+|innit|mate|again lol|too|as well|aswell))+$/, '');
+  if (!t || t.split(' ').length > 8) return null;
+  const lead = '(?:(?:oh|ah|and|plus|then|oops|also|ok|okay|so|right|whoops|ffs)\\s+)*';
+  const had = '(?:(?:i\\s+)?(?:had|got|bought|grabbed|ordered|dropped|spent)\\s+)?';
+  if (new RegExp(`^${lead}${had}(?:another|one more|another one|1 more|same again|the same again|same again please|another of (?:those|them|them lot)|one more of (?:those|them)|x2|again)$`).test(t)) return {};
+  const m = t.match(new RegExp(`^${lead}${had}another\\s+${AMT}$`));
+  return m ? { amount: m[1].startsWith('£') ? m[1] : `£${m[1]}` } : null;
+}
+
+/**
+ * "the cocktails were actually 9 each", "they were 9 each", "each cocktail was 9", "both were 9 not 8": a new amount for each of the
+ * spends of one thing just logged. `label` when said (the word as typed, "cocktails"). Null for anything else. `t`: normalised.
+ */
+export function eachFixRead(t0: string): { label?: string; amount: string } | null {
+  const t = t0.replace(/[.!]+$/, '').trim().replace(/^(?:(?:oh|ah|actually|sorry|soz|oops|wait|no|nah|correction|so|um|erm)\s+)+/, '')
+    .replace(/(?:\s+(?:actually|sorry|soz|my bad|lol|tbh|x+))+$/, '');
+  const amt = (a: string): string => (a.startsWith('£') ? a : `£${a}`);
+  let m = t.match(new RegExp(`^(?:the\\s+|my\\s+|those\\s+|both\\s+(?:the\\s+)?)?(?:\\d\\s+|two\\s+)?([a-z][a-z'&-]*s)\\s+(?:were|was|are|cost)\\s+(?:actually\\s+|really\\s+)?${AMT}\\s+each(?:\\s+not\\s+${AMT}(?:\\s+each)?)?$`));
+  if (m && !/^(?:they|these|those|things|ones|drinks?s)$/.test(m[1])) return { label: m[1], amount: amt(m[2]) };
+  m = t.match(new RegExp(`^(?:they|both|both of them|them|those|the two|the 2)\\s+(?:were|was|are|cost)\\s+(?:actually\\s+|really\\s+)?${AMT}\\s+each(?:\\s+not\\s+${AMT}(?:\\s+each)?)?$|^(?:both|both of them)\\s+(?:were|was|cost)\\s+(?:actually\\s+)?${AMT}(?:\\s+not\\s+${AMT})?$`));
+  if (m) return { amount: amt(m[1] ?? m[3]) };
+  m = t.match(new RegExp(`^each\\s+([a-z][a-z'&-]*)\\s+(?:was|is|cost)\\s+(?:actually\\s+)?${AMT}(?:\\s+not\\s+${AMT})?$`));
+  if (m) return { label: m[1], amount: amt(m[2]) };
+  return null;
+}
+
+const ORDINALS: Record<string, number | 'last'> = { first: 1, '1st': 1, second: 2, '2nd': 2, third: 3, '3rd': 3, last: 'last', latest: 'last' };
+
+/**
+ * "forget the second one", "delete the first cocktail", "scrap the 2nd one", "the second one didn't happen", "remove the last cocktail":
+ * one of the spends just logged, by its place. `label` when a thing is said. Null for anything else. `t`: normalised.
+ */
+export function ordinalRemovalRead(t0: string): { nth: number | 'last'; label?: string } | null {
+  const t = t0.replace(/[.!]+$/, '').trim().replace(/^(?:(?:oh|ah|actually|sorry|oops|wait|no|nah|nope|ok|okay|and|please|pls|can you|could you)\s+)+/, '')
+    .replace(/(?:\s+(?:please|pls|thanks|lol|tbh|x+|then|too))+$/, '');
+  const ORD = '(first|1st|second|2nd|third|3rd|last|latest)';
+  const THE = "(?:the\\s+|that\\s+)";
+  const WHAT = "(?:\\s+(one|spend|entry|([a-z][a-z'&-]*)))";
+  let m = t.match(new RegExp(`^(?:forget|delete|remove|scrap|bin|cancel|undo|drop|ditch|get rid of|take off|lose|ignore)\\s+${THE}${ORD}${WHAT}(?:\\s+(?:one|i logged|i added))?$`));
+  if (!m) m = t.match(new RegExp(`^${THE}${ORD}${WHAT}\\s+(?:didn'?t happen|did not happen|was a mistake|is wrong|was wrong|shouldn'?t be there|doesn'?t count|is a duplicate|was a duplicate|was a typo)$`));
+  if (!m) return null;
+  // ("delete the second goal", "the first week was hard": never a spend.)
+  if (m[3] && /^(?:time|times|week|day|month|year|goal|goals|pot|bill|split|question|message|text|reminder|payment|transfer|option|page|bank|card|account)$/.test(m[3])) return null;
+  const nth = ORDINALS[m[1]];
+  const label = m[3] && !/^(?:one|spend|entry|thing|item|log)$/.test(m[3]) ? m[3] : undefined;
+  return { nth, ...(label ? { label } : {}) };
 }

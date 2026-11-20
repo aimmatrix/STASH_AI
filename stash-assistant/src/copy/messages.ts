@@ -324,7 +324,12 @@ export function goalWeeklyAnswer(p: GoalProposal): string {
   return `${money(p.weeklyContribution)} a week gets you ${money(p.target)} ${when}. ${reply}`;
 }
 
-export function goalConfirm(p: GoalProposal, o: { signUp?: boolean; leftThisWeek?: Pence } = {}): string {
+/** Terra round 5 (F3): a goal said only as a pace: how long it runs, and how to change it. */
+export function goalPaceNote(pace: { each: Pence; unit: 'week' | 'month' | 'fortnight' }, months: number): string {
+  return `I've set it for ${months} months at ${money(pace.each)} a ${pace.unit}. Say a date or a total if you want it different.`;
+}
+
+export function goalConfirm(p: GoalProposal, o: { signUp?: boolean; leftThisWeek?: Pence; note?: string } = {}): string {
   const change = `Your weekly amount goes from ${money(p.budgetBefore)} to ${money(p.budgetAfter)} from now on${restOfWeek(o.leftThisWeek)}.`;
   const already = p.saved > 0 ? ` You've already got ${money(p.saved)}.` : '';
   const named = `${p.name}: `; // say which goal, so "£500 by 1 Jun" isn't a mystery in a busy chat
@@ -336,6 +341,7 @@ export function goalConfirm(p: GoalProposal, o: { signUp?: boolean; leftThisWeek
   } else {
     first = `${named}${money(p.target)} by ${goalDay(p.targetDate, p.weeks)} is ${bold(`${money(p.weeklyContribution)} a week`)}. ${change}${already}`;
   }
+  if (o.note) first = `${first}\n${o.note}`;
   // Hardening C2 (MON-8): a goal that takes the whole weekly amount is never offered as "Yes, start it".
   const start = goalTakesWholeWeek(p) && !o.signUp ? '' : '1 Yes, start it\n';
   if (p.tooTight && p.laterDate && p.laterWeekly !== undefined) {

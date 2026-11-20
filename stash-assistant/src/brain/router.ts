@@ -8,7 +8,7 @@ import { countOp, maxOp } from '../opsCounters';
 import { dropSandboxCopies } from '../bank/sandboxCopies';
 import type {
   AnswerRule, Category, Deps, FlowState, Goal, GoalProposal, InboundMessage, Intent, IntentResult, IsoDay, OutboundKind, OutboundMessage, Pence, Question, Snapshot,
-  LlmClient, SendOptions, SplitDraft, Txn, UndoChange, UndoRecord, UserState, VisionImage,
+  LlmClient, SendOptions, SplitDraft, SplitPerson, Txn, UndoChange, UndoRecord, UserState, VisionImage,
 } from '../types';
 import * as copy from '../copy/messages';
 import * as afford from '../copy/afford';
@@ -24,7 +24,7 @@ import { bankName, nextQuestion } from '../engine/questions';
 import { currentCurrency, floorToPound, foreignMoney, formatExact, formatMoney, moneyMentions, parseMoney, threshold, withCurrency } from '../money';
 import { addDays, formatDayMonth, formatDayShort, localMinutes, toLocalIsoDay } from '../clock';
 import { amountFixWording, dontCountWording, logAskReply, removalWording, spendWording, splitWording } from './plainWords';
-import { asksWorkCost, moreSpendWording, pronounRead, rangeSpendWording, unsavedOweRead, workCostRef, workKeptOut } from './referBack';
+import { asksWorkCost, eachFixRead, lentWording, moreSpendWording, ordinalRemovalRead, partPaidRead, pronounRead, rangeSpendWording, sameAgainRead, unsavedOweRead, workCostRef, workKeptOut } from './referBack';
 import * as workCopy from '../copy/workCost';
 import { asksCashLeft, cashLeft, keepCashOut, liveCashOut, readCashOut, readCashSpend } from './cashOut';
 import * as cashCopy from '../copy/cashOut';
@@ -76,7 +76,7 @@ import * as receiptCopy from '../copy/receipt';
 import { handleOptOut, plain } from './stop';
 import { banksTurn } from './banksTurn';
 import { banksOf, multiBankOn } from '../bank/banks';
-import { createSplit, familyName, parseSplitFamily, parseSplitWords, photoSplitOn, splitAnswer, splitFromReceipt, splitOn, splitSavedMessages, splitTurn, splitUndoRef, heldBySplit, textBeforePhoto, undoSplitCancel, undoSplitNew, undoSplitPaid, splitLeft, type SplitAnswer } from './splitTurn';
+import { createSplit, familyName, isFamilyName, parseSplitFamily, parseSplitWords, photoSplitOn, splitAnswer, splitFromReceipt, splitOn, splitSavedMessages, splitTurn, splitUndoRef, heldBySplit, textBeforePhoto, undoSplitCancel, undoSplitNew, undoSplitPaid, splitLeft, type SplitAnswer } from './splitTurn';
 import * as splitCopy from '../copy/split';
 import * as splitPaidCopy from '../copy/splitPaid';
 import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
@@ -156,7 +156,7 @@ import { receiptShopShown } from '../receipts/receipt';
 import { ownWordsTurn } from './ownWordsTurn';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
-  CONVERT_ASK, amountOf, buyingWish, someonePaid, goalsListAsk, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, isLoneAmount, parseCorrection, meantCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf, answerOf, isAdviceAsk, weeklySaveAsk,
+  CONVERT_ASK, amountOf, buyingWish, someonePaid, goalsListAsk, cleanGoalName, detectTopic, goalPaceChange, goalPaceOf, paceTimes, PACE_DEFAULT_MONTHS, isGreeting, normaliseText, parseBareAmount, isLoneAmount, parseCorrection, meantCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf, answerOf, isAdviceAsk, weeklySaveAsk,
   type Correction, type CorrectionKind, type Topic, type TxnCorrection,
   parseSplitReply, isOpenQuestion,
 } from './rules';
@@ -823,7 +823,7 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // save it?" waited) is never let go in silence: its one line, after that message's reply, as other flows do. Not when the turn opened
   // another split or said nothing else (no reply to follow).
   // (Merge M3, MR1b F1: the same for the "did you mean" menu, the bank-duplicate question, the undo question and the leftover offer.)
-  if (c.splitLetGo && !c.splitLetGoSaid && state.flow?.type !== c.splitLetGo.type && c.sent.length > 0) await say(c, 'reply', heldLetGoLine(c.splitLetGo));
+  if (c.splitLetGo && !c.splitLetGoSaid && state.flow?.type !== c.splitLetGo.type && c.sent.length > 0) { const line = letGoAfterReply(c.splitLetGo); if (line) await say(c, 'reply', line); }
   if (c.redoHeld) {
     // Terra round 4 (H7): the correction ask set aside for this message: asked again now, unless this turn asked something newer, opened
     // a flow, or took the spend away or changed it (then there is nothing left to ask).
@@ -969,7 +969,7 @@ function modelLock(c: Ctx, ctx: ReturnType<typeof buildChatContext>): void {
 async function letGoLinesFirst(c: Ctx): Promise<void> {
   const { state } = c;
   const lines: string[] = [];
-  if (c.splitLetGo && !c.splitLetGoSaid && state.flow?.type !== c.splitLetGo.type) { c.splitLetGoSaid = true; lines.push(heldLetGoLine(c.splitLetGo)); }
+  if (c.splitLetGo && !c.splitLetGoSaid && state.flow?.type !== c.splitLetGo.type) { c.splitLetGoSaid = true; const line = letGoAfterReply(c.splitLetGo); if (line) lines.push(line); }
   if (c.forgetLetGo && !forgetAllWaiting(state)) { c.forgetLetGo = undefined; lines.push(FORGET_ALL_LET_GO); }
   if (c.pickLetGo && !state.goalAsk) { c.pickLetGo = undefined; lines.push(goalCancelCopy.goalKept()); }
   // (Terra round 4, H7: a correction ask set aside for a message of its own that asks something newer: its line first, as before.)
@@ -995,7 +995,8 @@ async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOption
       text = `${interruptCopy.NOT_CAUGHT}\n\n${again}`;
       kind = 'question';
     } else if (held.notCaught || own) {
-      text = `${text}\n\n${heldLetGoLine(held)}`;
+      const line = letGoAfterReply(held);
+      if (line) text = `${text}\n\n${line}`;
       // (Terra round 4, hB: the split's let-go line was said here AND again at the end of the turn. Said once.)
       if (c.splitLetGo && c.splitLetGo.type === held.type) c.splitLetGoSaid = true;
     }
@@ -1751,9 +1752,14 @@ async function route(c: Ctx, raw: string): Promise<void> {
     const removal = own ? null : removalWording(raw);
     // (Terra round 3, S4: "and 4 on a monster" after a spend, and "spent like 15 or 16 on lunch idk", logged at the higher figure.)
     const said = normaliseText(raw);
-    const plain = (splitOn() ? splitWording(raw) ?? oneSplitWording(raw, normaliseText) : null) ?? amountFixWording(raw) ?? removal
+    // Terra round 5 (F2): "the cocktails were actually 9 each", "forget the second one": the spends just logged, by code.
+    if (!/\?/.test(raw) && ((await eachFixTurn(c, said, snap)) || (await ordinalRemovalTurn(c, said, snap)))) return;
+    // (Terra round 5, F1: "he gave me 20 of it back" with one person owing: that part paid; "lent my cousin 50", "paid 6 for a cinema ticket
+    // for my mate, he owes me": the owe, read back as "Cousin owes you £50. Shall I save it?". F2: "and another 8 lol", "same again": one
+    // more of the spend just logged.)
+    const plain = partPaidNamed(c, said) ?? (splitOn() ? (/\?/.test(raw) ? null : lentWording(said)) ?? splitWording(raw) ?? oneSplitWording(raw, normaliseText) : null) ?? amountFixWording(raw) ?? removal
       // (A fix the correction code reads, "the lunch came to £15", is never read as a new spend.)
-      ?? (own ? null : moreSpendWording(said) ?? rangeSpendWording(said) ?? everydaySpend(c, raw) ?? workIncomeWording(raw, normaliseText)) ?? spendWording(raw);
+      ?? (own ? null : sameAgainNamed(c, raw, said, snap) ?? moreSpendWording(said) ?? rangeSpendWording(said) ?? everydaySpend(c, raw) ?? workIncomeWording(raw, normaliseText)) ?? spendWording(raw);
     if (plain && plain === removal && plain === 'undo that') c.spendUndo = true;
     if (plain) raw = plain;
     else { const named = pronounNamed(c, said) ?? workCostNamed(c, said, snap); if (named) raw = named; }
@@ -2976,7 +2982,11 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
       }
     }
     // Still unsure and it reads as a question: answer it from the context (LLM) or with what we know.
-    if (topic && (rr.confidence < ACT_ABOVE || rr.intent.type === 'unknown')) return handleTopic(c, raw, topic, snap);
+    // (Terra round 5, F2: "parts for the boiler 43 innit", a thing and an amount said as a statement, is a spend: read back below, never
+    // the open answer, which answered it live as an afford question, "Spending £43 is more than the £32 you've got left today".)
+    const statedSpend = topic?.kind === 'open' && !QUESTIONISH.test(raw) && !/\?/.test(raw) && !c.images && !state.flow && !first.notSpend && !first.unsure
+      && !hasBankDetails(raw) && spendNet(raw, snap.today) !== null;
+    if (topic && !statedSpend && (rr.confidence < ACT_ABOVE || rr.intent.type === 'unknown')) return handleTopic(c, raw, topic, snap);
   }
 
   if (rr.confidence < ACT_ABOVE || rr.intent.type === 'unknown') {
@@ -4929,7 +4939,7 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
     case 'set_goal': {
       // Run 10 live retest (C10, CONVO_TOPIC_ENABLED=1 only): "save £500 for it by March" names the thing said just before.
       const name = intent.name ?? (topicOn() ? goalNameFromBefore(state, raw, c.now, snap.today) : undefined);
-      return startGoal(c, snap, { name, target: intent.target, targetDate: intent.targetDate });
+      return startGoal(c, snap, paceSeed(raw, snap.today, { name, target: intent.target, targetDate: intent.targetDate }));
     }
     case 'goal_add_money':
       return addMoneyToGoal(c, intent.goalName, intent.amount);
@@ -5506,11 +5516,26 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
     }
 
     case 'goal': {
+      // Terra round 5 (F3): "make it 30 a week" while the goal is being set up: the new pace, to the same date (or PACE_DEFAULT_MONTHS
+      // when none was said), read back again. Never the goal let go.
+      const newPace = flow.awaiting !== 'name' ? goalPaceChange(raw) : null;
+      if (newPace) {
+        const defaulted = !flow.draft.targetDate || !!flow.draft.pace?.defaulted;
+        const date = flow.draft.targetDate || paceEnd(snap.today);
+        const times = paceTimes(newPace.unit, snap.today, date);
+        if (times >= 1) {
+          flow.draft = { ...flow.draft, target: (newPace.each * times) as Pence, targetDate: date, pace: { ...newPace, ...(defaulted ? { defaulted: true as const } : {}) } };
+          flow.proposal = undefined;
+          await advanceGoal(c, snap);
+          return true;
+        }
+      }
       // A fresh goal request ("make me a goal for £1500 Abu Dhabi") is not the answer to
       // "What's it for?": a named goal with an amount replaces the half-finished one, and
       // a single new piece (just a name, just an amount) fills in the draft.
       if (rr.intent.type === 'set_goal' && rr.confidence >= 0.85 && (rr.intent.name || rr.intent.target !== undefined)) {
-        const i = rr.intent;
+        // (Terra round 5, F3: "save 25 a week for festival tickets" said again: its pace is its total, as when it was first said.)
+        const i = { ...rr.intent, ...paceSeed(raw, snap.today, { name: rr.intent.name, target: rr.intent.target, targetDate: rr.intent.targetDate }) };
         flow.draft = i.name && i.target !== undefined
           ? { name: i.name, target: i.target, ...(i.targetDate ? { targetDate: i.targetDate } : {}) }
           : {
@@ -5519,6 +5544,7 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
             ...(i.target !== undefined ? { target: i.target } : {}),
             ...(i.targetDate ? { targetDate: i.targetDate } : {}),
           };
+        if (i.pace) flow.draft.pace = i.pace;
         flow.proposal = undefined;
         await advanceGoal(c, snap);
         return true;
@@ -5633,6 +5659,19 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
       // Terra round 4 (H3): "Flatmate owes you £30 for the internet. Shall I save it?" then "she's paid me back now": nothing to save, said
       // so; "how much does my sister owe me": the owe being asked about, still open (never "Nobody owes you anything").
       if (flow.draft.owed && flow.draft.people.length === 1) {
+        // Terra round 5 (F1): "Cousin owes you £50. Shall I save it?" then "he gave me 20 of it back": what is still owed, asked again.
+        const part = partPaidRead(normaliseText(raw), flow.draft.people[0].name);
+        const p = flow.draft.people[0];
+        const paid = part ? ('half' in part ? Math.round(p.owedMinor / 2) : parseMoney(part.amount)) : null;
+        if (paid !== null && paid > 0) {
+          if (paid >= p.owedMinor) { state.flow = undefined; await say(c, 'reply', splitCopy.OWE_REPAID_UNSAVED); return true; }
+          const left = (p.owedMinor - paid) as Pence;
+          const draft = { ...flow.draft, totalMinor: (flow.draft.totalMinor === p.owedMinor ? left : flow.draft.totalMinor) as Pence, people: [{ ...p, owedMinor: left }] };
+          state.flow = { ...flow, draft, at: nowIso(c) };
+          c.flowAsked = true;
+          await say(c, 'question', splitCopy.owePartUnsaved(draft, paid as Pence));
+          return true;
+        }
         const about = unsavedOweRead(normaliseText(raw), flow.draft.people[0].name);
         if (about === 'paid') { state.flow = undefined; await say(c, 'reply', splitCopy.OWE_REPAID_UNSAVED); return true; }
         if (about === 'asked') { state.flow = { ...flow, at: nowIso(c) }; c.flowAsked = true; await say(c, 'question', splitCopy.oweNotSavedYet(flow.draft)); return true; }
@@ -5841,6 +5880,16 @@ export function removalWithoutReason(raw: string): string | null {
 /** Fix round 4 (H-2): a question as Stash asked it, without the "I didn't catch that." said in front of it. */
 function withoutNotCaught(text: string): string {
   return text.startsWith(interruptCopy.NOT_CAUGHT) ? text.slice(interruptCopy.NOT_CAUGHT.length).replace(/^\s+/, '') : text;
+}
+
+/**
+ * Terra round 5 (F4): the let-go line said after the reply to a message of its own, or undefined. A "Did you mean one of these?" menu
+ * that offered nothing to save (no spend to log, no yes / no) is let go quietly: "I've let the earlier question go, so nothing was saved
+ * from it." named a question the person never saw as one.
+ */
+function letGoAfterReply(held: FlowState): string | undefined {
+  if (held.type === 'clarify' && !held.confirm && !held.options.some((o) => o.type === 'log_spend')) return undefined;
+  return heldLetGoLine(held);
 }
 
 /** Fix round 1: the one line saying a held flow was let go (nothing was saved from it). */
@@ -6223,15 +6272,34 @@ async function goalAskTurn(c: Ctx, raw: string): Promise<boolean> {
   return true;
 }
 
-async function startGoal(
-  c: Ctx, snap: Snapshot, seed: { name?: string; target?: Pence; targetDate?: IsoDay },
-): Promise<void> {
+type GoalSeed = { name?: string; target?: Pence; targetDate?: IsoDay; pace?: GoalPaceDraft };
+type GoalPaceDraft = NonNullable<Extract<FlowState, { type: 'goal' }>['draft']['pace']>;
+
+async function startGoal(c: Ctx, snap: Snapshot, seed: GoalSeed): Promise<void> {
   c.state.flow = {
     type: 'goal', awaiting: 'name',
-    draft: { name: seed.name, target: seed.target, ...(seed.targetDate ? { targetDate: seed.targetDate } : {}) },
+    draft: { name: seed.name, target: seed.target, ...(seed.targetDate ? { targetDate: seed.targetDate } : {}), ...(seed.pace ? { pace: seed.pace } : {}) },
     at: nowIso(c),
   };
   await advanceGoal(c, snap);
+}
+
+/** Terra round 5 (F3): the day a goal said only as a pace runs to (PACE_DEFAULT_MONTHS, in whole weeks: 13). */
+const paceEnd = (today: IsoDay): IsoDay => addDays(today, Math.round((PACE_DEFAULT_MONTHS * 365.25) / 12 / 7) * 7);
+
+/**
+ * Terra round 5 (F3): "want to save 25 a week for festival tickets" (a pace, no total, no date) is enough to start: it runs
+ * PACE_DEFAULT_MONTHS (the read-back says so), so the total is the pace times that. A pace with a date keeps the total the rules worked
+ * out; either way the pace is kept, so "make it 30 a week" changes it.
+ */
+function paceSeed(raw: string, today: IsoDay, seed: GoalSeed): GoalSeed {
+  const pace = goalPaceOf(raw);
+  if (!pace) return seed;
+  if (seed.target !== undefined) return seed.targetDate ? { ...seed, pace } : seed;
+  const date = seed.targetDate ?? paceEnd(today);
+  const times = paceTimes(pace.unit, today, date);
+  if (times < 1) return seed;
+  return { ...seed, target: (pace.each * times) as Pence, targetDate: date, pace: { ...pace, ...(seed.targetDate ? {} : { defaulted: true as const }) } };
 }
 
 /** Ask for the next missing piece (name, then amount, then date), or show the plan once there is enough. */
@@ -6255,7 +6323,8 @@ async function advanceGoal(c: Ctx, snap: Snapshot): Promise<void> {
   }
   flow.awaiting = 'confirm';
   flow.proposal = proposal;
-  return say(c, 'goal_confirm', copy.goalConfirm(proposal, { signUp: linkingGoal(c), leftThisWeek: leftWithGoal(c, proposal) }));
+  const note = d.pace?.defaulted ? copy.goalPaceNote(d.pace, PACE_DEFAULT_MONTHS) : undefined;
+  return say(c, 'goal_confirm', copy.goalConfirm(proposal, { signUp: linkingGoal(c), leftThisWeek: leftWithGoal(c, proposal), ...(note ? { note } : {}) }));
 }
 
 /**
@@ -7214,6 +7283,13 @@ async function undoByLabel(c: Ctx, words: string[], undoSaid: boolean): Promise<
     return true;
   }
   const { rec, txn } = hits[0];
+  await undoOneSpend(c, rec, txn);
+  return true;
+}
+
+/** One spend taken off: alone, or the one of several logged together (the rest stay, and "undo" still takes them back together). */
+async function undoOneSpend(c: Ctx, rec: UndoRecord, txn: Txn): Promise<void> {
+  const { state } = c;
   const ch = rec.change;
   if (ch.kind === 'spends' && ch.txns.length > 1) {
     // One of several logged together: only this one goes; the rest stay, and "undo" still takes them back together.
@@ -7224,12 +7300,11 @@ async function undoByLabel(c: Ctx, words: string[], undoSaid: boolean): Promise<
     if (i >= 0) ch.shown = ch.shown.filter((_, k) => k !== i);
     c.stamp = true;
     await say(c, 'reply', copy.undoneSpend({ amount: -txn.amount, label: itemLabel(c, txn), figure: standing(c) }));
-    return true;
+    return;
   }
   const out = performUndo(c, rec, false);
   if (!out.blocked) { rec.undone = true; c.stamp = true; c.undid = true; }
   await say(c, out.kind, out.text);
-  return true;
 }
 
 /** Finish build (19 Nov): how far back "undo the £12 on lunch" looks among their own logs once the undo list has nothing for it. */
@@ -7889,6 +7964,120 @@ function pronounNamed(c: Ctx, said: string): string | null {
     .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))[0];
   const owing = newest?.people.filter((p) => p.status === 'open' || p.status === 'claimed') ?? [];
   return owing.length === 1 ? `${owing[0].name} paid me` : null;
+}
+
+/** The one person still owing on the newest open split or owe-to-me, or undefined (several, or none). */
+function oneOwing(c: Ctx): SplitPerson | undefined {
+  const newest = (c.state.splits ?? []).filter((sp) => !sp.cancelledAt && sp.people.some((p) => p.status === 'open' || p.status === 'claimed'))
+    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))[0];
+  const owing = newest?.people.filter((p) => p.status === 'open' || p.status === 'claimed') ?? [];
+  return owing.length === 1 ? owing[0] : undefined;
+}
+
+/**
+ * Terra round 5 (F1): "he gave me 20 of it back", "she paid back half", "my cousin sent me 20 of it": part of what the one person still
+ * owing owes, said again as "Cousin paid me £20" (half: of what is left), so the split code ticks it off (with its undo). Null otherwise.
+ */
+function partPaidNamed(c: Ctx, said: string): string | null {
+  if (!splitOn()) return null;
+  const p = oneOwing(c);
+  if (!p) return null;
+  const read = partPaidRead(said, p.name);
+  if (!read) return null;
+  const left = p.owedMinor - (p.paidMinor ?? 0);
+  const amount = 'half' in read ? Math.round(left / 2) : parseMoney(read.amount);
+  if (!amount || amount <= 0) return null;
+  // ("Mate", "Friend": the split code reads them as a person only with "my" in front.)
+  const who = isFamilyName(p.name) && !familyName(p.name) ? `my ${p.name.toLowerCase()}` : p.name;
+  return `${who} paid me ${formatExact(amount as Pence)}`;
+}
+
+/**
+ * Terra round 5 (F2): "and another 8 lol", "another one", "same again", "x2" straight after a spend was logged (nothing else since): one
+ * more of that spend, said as "spent £8 on a cocktail" (the new figure when one is said). Null otherwise.
+ */
+function sameAgainNamed(c: Ctx, raw: string, said: string, snap: Snapshot): string | null {
+  if (/\?/.test(raw)) return null;
+  const again = sameAgainRead(said);
+  if (!again || !isLastThing(c)) return null;
+  const last = lastChangeToday(c, snap);
+  const label = last.length === 1 ? itemLabel(c, last[0]) : undefined;
+  if (!label) return null;
+  return `spent ${again.amount ?? formatExact(-last[0].amount as Pence)} on ${label}`;
+}
+
+/** Terra round 5 (F2): the person's own spends logged today and still changeable, oldest first, each with the record that logged it. */
+function todaysOwnSpends(c: Ctx, snap: Snapshot): { rec: UndoRecord; txn: Txn }[] {
+  const out: { rec: UndoRecord; txn: Txn }[] = [];
+  const tz = timeZoneFor(c.state.profile);
+  for (const rec of c.state.undo ?? []) {
+    if (rec.undone || recordLimit(c, rec) !== 'ok' || toLocalIsoDay(new Date(rec.at), tz) !== snap.today) continue;
+    const made = rec.change.kind === 'spend' ? [rec.change.txn] : rec.change.kind === 'spends' ? rec.change.txns : [];
+    for (const was of made) {
+      const txn = c.state.txns.find((t) => t.id === was.id);
+      if (txn && txn.amount < 0 && isOwnEntry(txn) && correctable(c, txn) && !out.some((o) => o.txn.id === txn.id)) out.push({ rec, txn });
+    }
+  }
+  return out;
+}
+
+/** The spends that share the words of `label` (a plural either way: "cocktails" finds each "a cocktail"). */
+function sameThing(c: Ctx, list: { rec: UndoRecord; txn: Txn }[], label: string): { rec: UndoRecord; txn: Txn }[] {
+  const words = labelWords(label);
+  return words.length ? list.filter((x) => words.every((w) => spendWords(c, x.txn).some((tk) => sameWord(tk, w)))) : [];
+}
+
+/**
+ * Terra round 5 (F2): "the cocktails were actually 9 each", "they were 9 each", "both were 9": every spend of that thing logged today
+ * gets the new amount (each its own undo). Only with two or more of them; one is an ordinary fix, read as before. A split's spend is
+ * never changed on its own (as the one-spend fix).
+ */
+async function eachFixTurn(c: Ctx, said: string, snap: Snapshot): Promise<boolean> {
+  const read = eachFixRead(said);
+  if (!read) return false;
+  const to = parseMoney(read.amount);
+  if (!to || to <= 0 || to > threshold('amount_cap')) return false;
+  const today = todaysOwnSpends(c, snap);
+  const lastLabel = lastChangeToday(c, snap).map((t) => itemLabel(c, t)).find(Boolean);
+  const label = read.label ?? lastLabel;
+  if (!label) return false;
+  const hits = sameThing(c, today, label).map((x) => x.txn);
+  if (hits.length < 2 || hits.some((t) => (c.state.splits ?? []).some((sp) => sp.spendTxnId === t.id && !sp.cancelledAt))) return false;
+  const from = hits.every((t) => t.amount === hits[0].amount) ? (-hits[0].amount as Pence) : undefined;
+  const change = hits.filter((t) => -t.amount !== to);
+  if (!change.length) { await say(c, 'reply', copy.alreadyThat({ what: `${formatExact(to)} each` })); return true; }
+  for (const txn of change) {
+    const after = { ...txn, amount: -to };
+    c.state.txns = c.state.txns.map((t) => (t.id === txn.id ? after : t));
+    if (c.state.flow?.type === 'same_payment' && c.state.flow.cashId === txn.id) c.state.flow = undefined;
+    remember(c, { kind: 'txn_edit', what: 'amount', before: txn, after });
+  }
+  const shown = read.label ?? (labelWords(label).join(' ').replace(/(?<!s)$/, 's'));
+  await say(c, 'reply', copy.changedEach({ count: hits.length, label: shown, ...(from !== undefined ? { from } : {}), to: to as Pence, figure: standing(c) }));
+  return true;
+}
+
+/**
+ * Terra round 5 (F2): "forget the second one", "delete the first cocktail", "the second one didn't happen", "scrap the last one": one of
+ * the spends logged today by its place. Counted among the newest spend's thing when it was logged more than once ("dropped 8 on a
+ * cocktail", "another one", then "forget the second one" is the second cocktail), else among today's spends. At least two to count
+ * among; anything else is read as before.
+ */
+async function ordinalRemovalTurn(c: Ctx, said: string, snap: Snapshot): Promise<boolean> {
+  const read = ordinalRemovalRead(said);
+  if (!read) return false;
+  let list = todaysOwnSpends(c, snap);
+  if (read.label) list = sameThing(c, list, read.label);
+  else {
+    const newest = list[list.length - 1];
+    const same = newest ? sameThing(c, list, itemLabel(c, newest.txn) ?? '') : [];
+    if (same.length >= 2) list = same;
+  }
+  if (list.length < 2) return false;
+  const pick = read.nth === 'last' ? list[list.length - 1] : list[read.nth - 1];
+  if (!pick) return false;
+  await undoOneSpend(c, pick.rec, pick.txn);
+  return true;
 }
 
 /**

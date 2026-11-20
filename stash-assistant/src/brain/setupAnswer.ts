@@ -6,7 +6,7 @@
 // a text handled as itself changes nothing it did not plainly ask for, and the question is still there to answer).
 import type { IsoDay, Question } from '../types';
 import { YES_NO_KINDS, matchFreeText } from '../engine/answers';
-import { answerOf, buyingWish, normaliseText, parseTargetDate, yesNoOf } from './rules';
+import { answerOf, buyingWish, normaliseText, parseTargetDate, yesNoOf, goalPaceChange } from './rules';
 import { readReply } from './replyRead';
 import { readNeed } from './oweTurn';
 
@@ -213,6 +213,8 @@ export function plainAnswer(raw: string, ask: OpenAsk, today: IsoDay): boolean {
       // (Terra round 3, S3, L#E1: "cheers love" is thanks, never a try at a date: it is answered as itself and the goal waits quietly.)
       const vague = ask.awaiting !== 'name' && words <= 3 && !/\d/.test(t) && !OWN_THING.test(t) && !NOT_A_NAME.test(t) && !(ask.awaiting === 'target' && DATEISH.test(t)) && !ACK_OR_THANKS.test(t);
       if (vague) return true;
+      // (Terra round 5, F3: "make it 30 a week", "30 a week instead" while the goal is set up: its new pace.)
+      if (ask.awaiting !== 'name' && goalPaceChange(raw) !== null) return true;
       // (Terra round 3, S3, R#10: "Yes please." to "How much do you want to save?" is the goal's: its question is asked again, plainly.)
       if ((ask.awaiting === 'target' || ask.awaiting === 'date') && /^(?:yes|yeah|yep|yup|ya|yh|sure|ok|okay|go on|please|yes please|yeah please|yes pls|yeah go on|yes go on|ok go on|yes go)$/.test(t)) return true;
       // (Terra round 3, S3, L#22: "make it august instead", "how about august", "august then" at "By when?" are a date.)
