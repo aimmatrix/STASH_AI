@@ -69,7 +69,8 @@ describe('M3 sweep: an older question underneath × 15 text kinds: only the last
         if (out.length === 0) bad.push('no reply');
         if (o.creates) {
           const n = o.creates() - before;
-          if (n !== (kind === 'yes' ? 1 : 0)) bad.push(`${n} payments`);
+          // (Fast transfer, owner 20 Nov 2026: a polite yes, "yes sorry for the late reply", is a yes at the send read-back too.)
+          if (n !== (kind === 'yes' || kind === 'yes_filler' ? 1 : 0)) bad.push(`${n} payments`);
         }
         if (bad.length) wrong.push(`${name} × ${kind} "${text}": ${bad.join(', ')} :: ${out.join(' // ').replace(/\n/g, ' ').slice(0, 200)}`);
       }

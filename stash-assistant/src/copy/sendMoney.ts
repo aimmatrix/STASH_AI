@@ -19,8 +19,9 @@ export function askHolder(name: string): string {
  * when Stash is sure of it (bank/payeeBank.ts). `otherAccount`: a saved account was used without a choice, so the person is told how to
  * pay a different one of theirs instead.
  */
-export function readBack(d: { amount: string; who: string; last4: string; reason?: string; bank?: string; otherAccount?: boolean; sortCode?: string; later?: { when: string; ending: string } }): string {
-  const reason = d.reason ? ` for ${d.reason}` : '';
+export function readBack(d: { amount: string; who: string; last4: string; reason?: string; bank?: string; otherAccount?: boolean; sortCode?: string; later?: { when: string; ending: string }; from?: string }): string {
+  // Fast transfer (20 Nov 2026): "from Monzo": the bank they pay from, picked when the approval link opens.
+  const reason = `${d.reason ? ` for ${d.reason}` : ''}${d.from ? ` from ${d.from}` : ''}`;
   const other = d.otherAccount ? '\nTo pay a different account, send me its details instead.' : '';
   // Hardening B3 (DAT-3): a new payee (sortCode given) shows the sort code and says the name is only the one the person gave.
   const account = d.sortCode ? `${d.bank ? `${d.bank}, ` : ''}sort code ${sortCodeWords(d.sortCode)}, account ending ${d.last4}` : accountWords(d.last4, d.bank);
@@ -87,8 +88,9 @@ const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 /** Hardening B5 (UX-13): the second line of the approval message. */
 export const NOTHING_UNTIL_APPROVED = 'Nothing is sent until you approve it there.';
 
-export function approve(amount: string, name: string, url: string): string {
-  return `Tap to approve the ${amount} to ${name} in your bank: ${url}\n${NOTHING_UNTIL_APPROVED}`;
+export function approve(amount: string, name: string, url: string, from?: string): string {
+  const pick = from && from !== 'your current account' ? ` Pick ${from} when it asks for your bank.` : '';
+  return `Tap to approve the ${amount} to ${name} in your bank: ${url}\n${NOTHING_UNTIL_APPROVED}${pick}`;
 }
 
 /** Hardening B5 (UX-7): a near-yes ("ok", "sure") at the read-back: asked once for a plain YES, the amount and payee stated again. */
@@ -97,8 +99,9 @@ export function plainYes(amount: string, who: string, last4: string): string {
 }
 
 /** Hardening B5 (UX-7): a second answer that was not YES ends the read-back. */
-export function cancelledReadAsNo(amount: string, name: string): string {
-  return `OK, nothing sent. Say "send ${amount} to ${name}" to start again.`;
+export function cancelledReadAsNo(_amount: string, _name: string): string {
+  // Fast transfer (owner, 20 Nov 2026): never "say send £30 to Muhammad": the person just said it. Plainly, nothing was sent.
+  return CANCELLED;
 }
 
 /** Merge M3 (MR1a finding 10): a new amount said at the read-back ("no wait it was £15"): nothing sent, and how to send that one. */
@@ -233,3 +236,36 @@ export const GAVE_UP = "I'll leave it for now. Nothing was sent.";
 export function notALink(name: string): string {
   return `I need ${name}'s sort code and account number, not a link.`;
 }
+
+// Fast transfer (owner, 20 Nov 2026): a send in 2-3 texts, a new payee in 5 at most, and payees saved when asked.
+
+/** The name on its own came first: only the numbers are asked for. */
+export function needNumbers(name: string): string {
+  return `Got it. What's ${name === 'their' ? 'their' : `${name}'s`} sort code and account number?`;
+}
+
+/** "add a payee" with no one named. */
+export const ASK_SAVE_DETAILS = "Who do you want to save? Send me their full name, sort code and account number.";
+
+/** A payee saved without a payment. `who` is the holder's name (to the person) or the nickname (the thread). */
+export function savedPayee(who: string, name: string, last4: string, bank?: string): string {
+  const first = name.trim().split(/\s+/)[0] || name;
+  return `Saved ${who} (${accountWords(last4, bank)}). Next time just text "pay ${first} £20" and I'll set it up.`;
+}
+
+/** The account was already saved (under this or another name). */
+export function alreadySaved(name: string, last4: string): string {
+  return `${name} (account ending ${last4}) is already saved. Text "pay ${name.trim().split(/\s+/)[0]} £20" whenever you want to pay them.`;
+}
+
+/** "save them" at a saved payee's read-back. */
+export function alreadySavedSend(name: string, amount: string): string {
+  return `${name} is already saved. Reply YES to send the ${amount}.`;
+}
+
+/** After "save them" at a new payee's read-back. */
+export function stillSend(amount: string): string {
+  return `Still want to send the ${amount}? Reply YES.`;
+}
+
+export const COULD_NOT_SAVE = "I couldn't save those details. Send me their full name, sort code and account number again.";

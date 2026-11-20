@@ -1,0 +1,47 @@
+# Fast transfer (20 Nov 2026)
+
+Owner's demo chat: "Send Muhammad test £30 from Monzo" got `To pay Muhammad, say "send £30 to Muhammad"`. The details then took
+three more texts. "Send Muhammad usman £30" at the confirm step cancelled the payment, so the payee was never saved. "My Papee's"
+listed nothing.
+
+Target: a saved payee in 2–3 texts, a new payee in 5 at most, whatever the wording.
+
+## Text budget (what the tests in `stash-assistant/test/fastTransfer.spec.ts` hold)
+
+| Situation | Texts to the approval link |
+|---|---|
+| Saved payee: "send £30 to Muhammad" -> yes | 2 |
+| Saved payee, no amount: "pay Muhammad" -> "30" -> yes | 3 |
+| New payee, all in one: "send £30 to Muhammad Usman 20-10-30 13426532" -> yes | 2 |
+| New payee, full name in the send: "send £30 to Muhammad Usman" -> "20-10-30 13426532" -> yes | 3 |
+| New payee, first name only: send -> numbers -> full name -> yes | 4 |
+| No name or amount: "send £30" -> "Muhammad" -> details with name -> yes | 4 |
+
+## What changed
+
+- **One tolerant reader** (`src/brain/sendRead.ts` `readSendAny`). It strips lead words ("can you", "ok", "i want to") and filler
+  ("test", "please", "now", "mate"). It reads "give/wire/bung" as send. It keeps "from Monzo" / "from my Barclays account" aside as
+  the bank they pay from: the confirm message shows it, and the link message says "Pick Monzo when it asks for your bank". It also pulls
+  out bank details typed in the same text. The result must still pass the strict `readSendSentence`, otherwise the text is read as before.
+- **Saved payees match how people say them** (`matchPayees`): the saved name, the name on the account, the first name alone, or a
+  one-letter typo of a first name with 5+ letters. If more than one account matches, "Which …?" lists them. The confirm message always
+  shows the holder, bank and last 4 digits.
+- **Ask only for what's missing.** A full name in the send ("Muhammad Usman") is used as the account name. A lower-case name with the
+  numbers is read. A name sent on its own is kept, and only the numbers are asked for. Each good piece is kept.
+- **Confirm step.** These all count as yes: "ok", "sure", "go ahead", "do it", "confirm", "yes please mate", "yes and save them", 👍, ✅,
+  and the send said again ("Send Muhammad usman £30"). A yes said as a question ("ok?", "yes 🤔") is still asked once for a plain YES.
+  Any way-out word ("ok cancel", "yes wait no") is never a yes. A new amount ("make it £40", "yes but £10", "send Muhammad £45") is read
+  back again instead of cancelling. A send to someone else ends this one and starts that one. No reply says "say … to start again" any more.
+- **Saving payees.** "save them" at the confirm step saves now and keeps the confirm open. "add a payee", "add Jay as a payee",
+  "save Jay Smith 40-47-84 31927729" save without paying (no Plaid call until the first payment). "save them" right after a save says
+  it is already saved. The NOT ME notice and the new-payee limits apply as before.
+- **"send £30"** with no name asks "Who do you want to send £30 to?". The next text, if it is just a name, carries on.
+- **"my papees", "my payee's", "payess"** list payees.
+
+## Unchanged safety
+
+- Money moves only when the person approves it in their own bank.
+- Nothing is created at Plaid before the yes.
+- Limits are unchanged: per payment, per day, new payee, and lookalike names.
+- Details are sealed and scrubbed from the inbox, and never reach a model.
+- STOP and NOT ME work as before.

@@ -85,7 +85,9 @@ const OPENERS: [string, Cls, () => Promise<Opened>][] = [
     const pays = () => w.paths('/payment_initiation/payment/create').length;
     let before = 0;
     return { say: async (t) => { before = pays(); const r = await sayAll(w, t); await w.flush(); return r; }, s: () => w.s(),
-      applied: () => { const n = pays() - before; if (n > 1) throw new Error(`${n} payments from one text`); return n === 1; }, open: (a) => a.flow?.type === 'send_money', prompt: 'YES' };
+      applied: () => { const n = pays() - before; if (n > 1) throw new Error(`${n} payments from one text`); return n === 1; }, open: (a) => a.flow?.type === 'send_money', prompt: 'YES',
+      // (Fast transfer, owner 20 Nov 2026: a yes with politeness round it, "yes sorry for the late reply", is a yes at the send read-back.)
+      applies: ['yes', 'yes_filler'] };
   }],
   ...(([['sam', 'amount_changed'], ['priya', 'variable_income'], ['priya', 'duplicate_sub'], ['alex', 'large_one_off'], ['alex', 'missing_payment'], ['jay', 'maybe_refund']] as const)
     .map(([p, k]) => [`set-up question ${k}`, 'A' as Cls, async (): Promise<Opened> => {
@@ -154,7 +156,7 @@ const OPENERS: [string, Cls, () => Promise<Opened>][] = [
 
 /** By the principles: does the open item's own yes (or, for a set-up question, its no too) apply? */
 function wantApplied(cls: Cls, kind: Kind, noAnswers: boolean): boolean {
-  if (cls === 'S') return kind === 'yes'; // (send money: only the strict YES; "yes and …", "yes sorry…" get the one plain-YES ask)
+  if (cls === 'S') return kind === 'yes'; // (forget everything: only the strict YES; the send read-back says its own, below)
   if (cls === 'B') return false; // (a yes / no answers nothing; a "What is it?" or a menu or a date takes none of these texts)
   // ("no £30" to a yes / no question: the no is its answer and the £30 is never logged, review fix 4 L6.)
   return ['yes', 'yes_filler', 'yes_q', 'yes_spend'].includes(kind) || (noAnswers && ['no', 'no_q', 'no_amount'].includes(kind));
@@ -184,7 +186,7 @@ export async function sweep(): Promise<{ cells: number; wrong: string[] }> {
       // (Terra round 4, H7: a message of its own at the correction ask with no yes or no in front, a spend or a question, is answered first
       // and the ask is put again after it, last; only a reply that leads with a yes or no (or asks something newer) lets it go, line first.)
       const askedAgain = name === 'correction ask' && ['spend', 'spend_q', 'question'].includes(kind) && /Reply yes to make it £15/.test(out.at(-1) ?? '') && o.open(after);
-      if (o.applies && !o.applies.includes(kind) && out.length > 0 && !/it stays at £12/.test(out[0]) && !askedAgain) bad.push('let-go line not first');
+      if (name === 'correction ask' && o.applies && !o.applies.includes(kind) && out.length > 0 && !/it stays at £12/.test(out[0]) && !askedAgain) bad.push('let-go line not first');
       if (out.length === 0) bad.push('no reply');
       if (new Set(out).size !== out.length) bad.push('a message twice');
       if (ASKS.includes(kind) && !/this week|over|left/.test(out.join('\n'))) bad.push('question not answered');

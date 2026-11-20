@@ -48,8 +48,20 @@ describe('B5 / UX-6: cancel words while a payment is pending', () => {
   });
 });
 
+// Fast transfer (owner, 20 Nov 2026): "ok", "sure", "go ahead" are a yes at the read-back (the bank approval is the consent); a yes said
+// as a question ("ok?", "sure?") still gets the one plain-YES ask.
 describe('B5 / UX-7: near-yes words at the read-back', () => {
   for (const t of ['ok', 'sure', 'go ahead', 'Okay', 'confirm', 'do it']) {
+    it(`"${t}" sends, exactly as YES does`, async () => {
+      const w = await world();
+      await w.say('send £20 to Jay');
+      await w.say(DETAILS);
+      expect(await w.say(t)).toContain(LINK_URL);
+      expect(w.s().flow).toBeUndefined();
+    });
+  }
+
+  for (const t of ['ok?', 'sure?']) {
     it(`"${t}" keeps the read-back open once and asks for a plain YES; YES then sends`, async () => {
       const w = await world();
       await w.say('send £20 to Jay');
@@ -61,12 +73,12 @@ describe('B5 / UX-7: near-yes words at the read-back', () => {
     });
   }
 
-  it('a second non-YES ends it and says nothing was sent', async () => {
+  it('a second doubtful yes ends it and says nothing was sent', async () => {
     const w = await world();
     await w.say('send £20 to Jay');
     await w.say(DETAILS);
-    await w.say('ok');
-    expect(await w.say('sure')).toBe(copy.cancelledReadAsNo('£20', 'Jay'));
+    await w.say('ok?');
+    expect(await w.say('sure?')).toBe(copy.CANCELLED);
     expect(w.s().flow).toBeUndefined();
     await w.say('YES');
     expect(w.paths()).toEqual([]);
@@ -76,7 +88,7 @@ describe('B5 / UX-7: near-yes words at the read-back', () => {
     const w = await world();
     await w.say('send £20 to Jay');
     await w.say(DETAILS);
-    await w.say('ok');
+    await w.say('ok?');
     expect(w.sent().at(-1)).toBe(copy.plainYes('£20', 'Jay', '7729'));
   });
 
@@ -97,6 +109,7 @@ describe('B5 / UX-13: the approval message', () => {
 
   it('the words', () => {
     expect(copy.plainYes('£20', 'Jay Smith', '7729')).toBe('To send it I need a plain YES. Reply YES to send £20 to Jay Smith (account ending 7729), or CANCEL.');
-    expect(copy.cancelledReadAsNo('£20', 'Jay')).toBe('OK, nothing sent. Say "send £20 to Jay" to start again.');
+    // (Fast transfer: never "say send £20 to Jay": they just said it.)
+    expect(copy.cancelledReadAsNo('£20', 'Jay')).toBe('OK, nothing sent.');
   });
 });
