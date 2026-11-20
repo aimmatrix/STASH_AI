@@ -459,7 +459,8 @@ describe('finding 8', () => {
     const w = await chat({ switches: DEMO_SWITCHES, llm });
     // (Terra test, 20 Nov 2026: "what subscriptions do I have?" is answered by code now, brain/dataAnswers.ts subscriptionsReply; a bills
     // question no code answer reads is the one that reaches the model here.)
-    const out = await w.say('which bills do I pay?');
+    // (Terra round 3, S6: "which bills do I pay?" is the complete list by code now, brain/moreAnswers.ts; this bills question is not.)
+    const out = await w.say('which bills do I pay the most for?');
     expect(llm.replyCalls.length).toBeGreaterThanOrEqual(2);
     expect(out.join('\n')).not.toMatch(/Good question/);
     expect(out.join('\n')).toMatch(/Coming out|Nothing else is due|due/i);

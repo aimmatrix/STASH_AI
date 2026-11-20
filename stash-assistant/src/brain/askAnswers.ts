@@ -534,6 +534,18 @@ export function kindPeriodReply(raw: string, state: UserState, snap: Snapshot): 
   return { text: [lines.join('\n'), extra.join(' ')].filter(Boolean).join('\n\n') };
 }
 
+/** Terra round 3 (S6): what went on one kind (or one part of a kind, "groceries") between two days, as kindPeriodReply counts it. */
+export function kindSpent(k: { word: string; category: string }, state: UserState, snap: Snapshot, from: IsoDay, to: IsoDay): number {
+  const sp = spendingBetween(state, snap, from, to);
+  const sub = SUB_KIND[k.word];
+  return sub ? subSpent(sp, sub, obligationTxnIds(snap.analysis)) : sp.byCat.get(k.category as Category) ?? 0;
+}
+/** Terra round 3 (S6): a kind as kindPeriodReply's answer names it ("eating out and takeaways", "groceries", "food"). */
+export function kindSaid(k: { word: string; category: string }): string {
+  const sub = SUB_KIND[k.word];
+  return sub ? SUB_SAID[sub] : CAT_NAME[k.category] ?? k.word;
+}
+
 /** A figure as the house format shows it, in pounds ("£1,250" -> 1250). */
 function poundsOf(shown: string): number { return Number(shown.replace(/[^\d.]/g, '')); }
 

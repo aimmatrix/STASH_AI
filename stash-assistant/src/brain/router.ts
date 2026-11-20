@@ -136,7 +136,9 @@ import { sandboxTransfersTurn } from './sandboxTransfers';
 import { describeOwe, oweTurn, readNeed, undoOwe } from './oweTurn';
 import { largePaymentTurn } from './largePaymentTurn';
 import { changeMark, isLastTurn, onlyAnswersSince, turnMark } from './lastThing';
-import { billReply } from './billTurn';
+import { billNamed, billReply } from './billTurn';
+import { bankTwiceReply, moreAnswer } from './moreAnswers';
+import { productReply } from './productTurn';
 import { budgetRemoveReply, planAutoTurn, planFlowTurn, planOfferDue, planOfferFitsBudgetAsk, planOfferFlowTurn, planSuggestFlowTurn, planSuggestTurn, planTurn, readPlanSentence, undoCategoryPlan, withPlanOffer } from './planTurn';
 import * as planCopy from '../copy/plan';
 import * as modelRead from '../copy/modelRead';
@@ -584,6 +586,12 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   if (await dataTurn(state, raw, { deps, now: c.now, say: sayIt })) return; // security S6.1 (DATA_VIEW_ENABLED=1 only): what data, export
   if (await safetyTurn(raw, sayIt)) return; // security S6.2 (SAFETY_ANSWERS_ENABLED=1 only): straight answers about safety
   // Hardening C22 / C16, always on: regulation, data, admin and "are you a robot" get fixed lines, never a model, before any open question.
+  // Terra round 3 (S6, brain/productTurn.ts): "is my information kept private", "can your staff read this", "can my son see my spending",
+  // "how do I stop the messages on holiday", "what can you not do", "how does this even work": fixed answers before trust's data line.
+  if (raw && !c.images && !state.profile.paused) {
+    const product = productReply(state, raw, () => refresh(state, c.now));
+    if (product) { c.readOnly = true; return sayIt('reply', product); }
+  }
   if (await trustTurn(raw, sayIt, { dataView: dataViewOn() })) return;
   // Terra stress test (20 Nov 2026, FINDINGS.md section E), always on, rules only: questions about Stash itself (price, who made it, a
   // human, deleting, age, cancelling a subscription elsewhere, setting the weekly amount) and general money guidance (simple sums,
@@ -2102,6 +2110,16 @@ async function route(c: Ctx, raw: string): Promise<void> {
 
   // Terra fix (20 Nov 2026): a goal waiting for its yes changed ("actually make it 600"), "did you save that trip thing?", "what was the
   // question again", "on food" naming the spend just logged, and "did u add that twice?".
+  // 1-more. Terra round 3 (S6, brain/moreAnswers.ts): bills ahead or all of them, one bill by name, money in by period, on average or by
+  //     name (pension, loan), spending in a period in any wording, a follow-up's kind kept, what-ifs, Christmas, exact pence, a worry about
+  //     one bill. By code from the engine's figures, before any model, before a what-if's amount can be logged as a spend ("if i spent 10
+  //     now how much would i have left") or kept as a plan ("enough for a 60 night out saturday"), and before the worry line. Read-only
+  //     readers that take a text only when nothing in it is left over, so an answer, a correction or a spend is never one of them.
+  if (!c.images && !c.rewritten && !state.flow && moreAnswer(raw, state, snap, c.now)) {
+    const more = moreAnswer(raw, state, await currentSnapshot(c, snap), c.now);
+    // (One bill by name carries their own note about it, as the one-bill answer below always has: router.ts noteLineFor.)
+    if (more) { if (c.asOf) c.figures = true; c.readOnly = true; await sayCode(c, billNamed(raw) ? { ...more, text: withNoteLine(more.text, noteLineFor(state, raw, c.now)) } : more); return; }
+  }
   if (!c.images && !state.flow && (await labelFollowUpTurn(c, raw))) return;
   if (!c.images && (!state.flow || PLAIN_WORDS_FLOWS.has(state.flow.type)) && (await twiceTurn(c, raw))) return;
   if (await planAutoTurn(state, raw, { snap, now: c.now, say: (kind, text) => say(c, kind, text) })) return; // run 8 task 18.2 (PLAN_AUTO_ENABLED=1 only): "undo" a small plan change, "stop changing my budget"
@@ -7409,7 +7427,12 @@ async function twiceTurn(c: Ctx, raw: string): Promise<boolean> {
     if (!lastTxn) return false;
     fits = own.filter((x) => x.amount === lastTxn.amount && x.description === lastTxn.description);
   }
-  if (fits.length === 0) { await say(c, 'reply', copy.NOT_LOGGED_TWICE); return true; }
+  if (fits.length === 0) {
+    // (Terra round 3, S6: "I think I may have been charged twice by Tesco on Tuesday" is about the BANK's payments: those are checked.)
+    const bank = bankTwiceReply(raw, state, today);
+    if (bank) { c.readOnly = true; await sayLocked(c, 'payments', 'reply', bank); return true; }
+    await say(c, 'reply', copy.NOT_LOGGED_TWICE); return true;
+  }
   // The newest fit, and its copies: the same amount and name within a day of it.
   const newest = [...fits].sort((a, b) => (a.date === b.date ? state.txns.indexOf(b) - state.txns.indexOf(a) : a.date < b.date ? 1 : -1))[0];
   const near = (d: IsoDay) => d === newest.date || d === addDays(newest.date, 1) || d === addDays(newest.date, -1);
