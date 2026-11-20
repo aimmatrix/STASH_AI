@@ -276,3 +276,15 @@ describe('with no model at all, the same answers', () => {
     expect(plain(await w.ask('show me everything over 100 this month'))).toMatch(/payments over £100/);
   });
 });
+
+describe('one shop, whatever else is going on', () => {
+  it('"how much on uber eats this month" with a live subject is Uber Eats\' own payments this month, never food this week', async () => {
+    const w = await world('priya');
+    const s = w.s();
+    s.topic = { kind: 'open', label: 'uber eats', at: w.clock.now().toISOString(), outId: 'x' } as never;
+    w.store.put(s);
+    const reply = plain(await w.ask('how much on uber eats this month'));
+    expect(reply).toMatch(/Uber Eats this month so far/);
+    expect(reply).not.toMatch(/this week|£999/);
+  });
+});

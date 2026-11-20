@@ -17,9 +17,9 @@ import { formatExact, floorToPound } from '../money';
 import { obligationTxnIds } from '../engine/analyse';
 import { isPersonToPerson, looksLikePerson, merchantName } from '../engine/normalise';
 import { shapes, wholeAsk, wholeMatch } from './askWhole';
-import { periodOf, tidyAsk } from './askRead';
+import { correctionShape, periodOf, tidyAsk } from './askRead';
 import {
-  ask, askBare, dayOf, followPeriodReply, heldFrom, lineFormat, MONTH_NAMES, monthStart, notesFor, periodIn, periodRange, seen, seesMoneyIn, shiftMonths,
+  ask, askBare, dayOf, followPeriodReply, shopReply, heldFrom, lineFormat, MONTH_NAMES, monthStart, notesFor, periodIn, periodRange, seen, seesMoneyIn, shiftMonths,
   type CodeReply,
 } from './askAnswers';
 import { billDatesUntil, moneyInBetween, nextPayOf, spendingBetween } from './openChat';
@@ -402,7 +402,14 @@ function namesBill(t: string, o: Obligation): boolean {
 export function firstDataAnswer(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
   // ("and last weekend?" straight after a question a code answer took: the same question for that period, by code too, so its figures
   // are the code's, never a model's from the thread.)
-  return topDayReply(raw, state, snap) ?? followPeriodReply(raw, state, snap) ?? overAmountReply(raw, state, snap) ?? averageCompareReply(raw, state, snap)
+  // (Not a correction, "no, this month", which the router answers with "that was already for this month"; not today or yesterday, whose
+  // follow-up to a spend list is a list, read by the model with the thread.)
+  const p = periodOf(raw);
+  const follow = !correctionShape(raw) && !(p && 'key' in p && (p.key === 'today' || p.key === 'yesterday'));
+  return topDayReply(raw, state, snap) ?? (follow ? followPeriodReply(raw, state, snap) : null) ?? overAmountReply(raw, state, snap) ?? averageCompareReply(raw, state, snap)
     ?? leftBeforePayReply(raw, state, snap) ?? incomeCompareReply(raw, state, snap) ?? payCadenceReply(raw, state, snap)
-    ?? runwayAskReply(raw, state, snap) ?? subscriptionsReply(raw, state, snap) ?? priceRiseReply(raw, state, snap);
+    ?? runwayAskReply(raw, state, snap) ?? subscriptionsReply(raw, state, snap) ?? priceRiseReply(raw, state, snap)
+    // ("how much on uber eats this month" while a subject was live went to the model, which said "£0 on food so far this week": one
+    // shop's payments are the code's whatever else is going on.)
+    ?? shopReply(raw, state, snap);
 }
