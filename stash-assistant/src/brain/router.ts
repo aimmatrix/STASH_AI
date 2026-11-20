@@ -23,7 +23,7 @@ import { YES_NO_KINDS, applyAnswer, genericYesNo, skipQuestion } from '../engine
 import { bankName, nextQuestion } from '../engine/questions';
 import { currentCurrency, floorToPound, foreignMoney, formatExact, formatMoney, moneyMentions, parseMoney, threshold, withCurrency } from '../money';
 import { addDays, formatDayMonth, formatDayShort, localMinutes, toLocalIsoDay } from '../clock';
-import { amountFixWording, removalWording, spendWording } from './plainWords';
+import { amountFixWording, dontCountWording, removalWording, spendWording, splitWording } from './plainWords';
 import { timeZoneFor } from '../bank/countries';
 import { recordInbound } from '../transport/outbox';
 import { track } from '../analytics';
@@ -85,7 +85,7 @@ import { secretTurn } from './secretTurn';
 import { crisisReply } from './crisisTurn';
 import { acceptsOffer, declinesOffer, liveOffer, offerFor } from './offer';
 import { OFFER_DECLINED } from '../copy/offer';
-import { ackReply, fixItFollowUp, helpAgain, improveAsk, improveReply, lastWasShortfall, lastWasWorry, moneyWorry, nextAgain, nextSteps, plainAck, SEE_MONTH_COMMAND, vagueFollowUp, worryReply } from './worryTurn';
+import { ackReply, fixItFollowUp, helpAgain, improveAsk, improveReply, lastWasShortfall, lastWasWorry, moneyWorry, nextAgain, nextSteps, plainAck, SEE_MONTH_COMMAND, smallTalkReply, vagueFollowUp, worryReply } from './worryTurn';
 import { dormantTurn } from './dormantTurn';
 import { lockTurn } from './lockTurn';
 import { privateTurn } from './privateTurn';
@@ -146,7 +146,7 @@ import { receiptShopShown } from '../receipts/receipt';
 import { ownWordsTurn } from './ownWordsTurn';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
-  CONVERT_ASK, amountOf, buyingWish, someonePaid, goalsListAsk, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, isLoneAmount, parseCorrection, meantCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf, answerOf, isAdviceAsk,
+  CONVERT_ASK, amountOf, buyingWish, someonePaid, goalsListAsk, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, isLoneAmount, parseCorrection, meantCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf, answerOf, isAdviceAsk, weeklySaveAsk,
   type Correction, type CorrectionKind, type Topic, type TxnCorrection,
   parseSplitReply, isOpenQuestion,
 } from './rules';
@@ -243,6 +243,8 @@ interface Ctx {
   undid?: boolean;
   /** Rehearsal fix 2: the person typed the bare word "undo" (any case, trailing ! or .), not a classifier rewrite and not "undo that". */
   bareUndo?: boolean;
+  /** Terra round 2 (R5): the undo came from a spend's removal wording ("dont count it", "cancel the last thing i logged"): only a spend change is its target. */
+  spendUndo?: boolean;
   /** The person asked to delete their data and was removed this turn: their state is not saved again. */
   removed?: boolean;
   /** Guardrails B3: this text read as an attack on the model, so the turn runs with no model (deps.llm is null). */
@@ -1643,11 +1645,17 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // "20 at pret, 8 at greggs and 4.50 at costa", "2 coffees 3.40 each"), of a removal ("cancel the last thing i logged", "undo that 100
   // quid i didnt spend it") and of an amount fix ("nah spotify was 6.99 actually") are read as the plain form the rules and the undo code
   // already read surely (brain/plainWords.ts). Never while a question waits for a typed answer (plainWordsAllowed).
+  // Terra round 2 (R5): "its a work expense, dont count it" at "Want it counted anyway? Reply yes or no." (a spend read-back) is its no,
+  // never an undo of something older (a set-up answer minutes before).
+  if (!c.parked && !c.images && raw && state.flow?.type === 'clarify' && state.flow.confirm && state.flow.options[0]?.type === 'log_spend' && dontCountWording(raw)) raw = 'no';
   if (!c.images && raw && !c.rewritten && plainWordsAllowed(c)) {
     // (A removal the correction code already reads, "undo the one before", is left exactly as typed.)
     const own = !!parseCorrection(raw, snap.today) || !!meantCorrection(raw);
     // ("nah spotify was 6.99 actually" is read by it with the label "nah spotify": the plain form names the spend.)
-    const plain = amountFixWording(raw) ?? (own ? null : removalWording(raw)) ?? spendWording(raw);
+    // (Terra round 2, R3: "dinner was 84 split between 4 of us, i paid" is the split it describes, "split £84 dinner 4 ways", read first.)
+    const removal = own ? null : removalWording(raw);
+    const plain = (splitOn() ? splitWording(raw) : null) ?? amountFixWording(raw) ?? removal ?? spendWording(raw);
+    if (plain && plain === removal && plain === 'undo that') c.spendUndo = true;
     if (plain) raw = plain;
   }
   // Merge M2 (XR4-3, principle 2): a plain yes with filler or politeness round it ("yes actually", "yes sorry for the late reply", "yeah
@@ -1891,6 +1899,8 @@ async function route(c: Ctx, raw: string): Promise<void> {
         if (!flowTakes(state, raw, ask, rr, snap.today)) c.notAnswer = true;
       } else if (dateWayOut(ask, raw)) {
         // Fix round 5 (H2): "stop asking", "skip for now", "idk lol" at "By when?" are its answer (no date), never set aside.
+      } else if (ask?.kind === 'goal' && !newer && state.flow?.type === 'goal' && state.flow.awaiting === 'confirm' && !!state.flow.proposal && weeklySaveAsk(raw)) {
+        // Terra round 2 (R1): "how much do i need to put away each week for that" asks about the read-back itself: its own (handleFlow).
       } else if (ask && !parseGoalCancel(raw) && !parseCorrection(raw, snap.today) ? (newer || !flowTakes(state, raw, ask, rr, snap.today) || standsAlone(raw, parseRules(raw, { today: snap.today }), item)) : standsAlone(raw, parseRules(raw, { today: snap.today }), item)) {
         return routeParked(c, raw, item);
       }
@@ -2227,6 +2237,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // 4. An active flow gets first go.
   if (state.flow && (await handleFlow(c, raw, rr, snap))) return;
 
+  // 4-small. Terra round 2 (R2): "dont judge me", "sorry, long day", "ugh", "thanks for listening": one short kind line by code, never a
+  //     model's line with their figures after it. Also with a goal set aside (parked): the goal is offered again after it as usual.
+  if (!c.images && !c.rewritten && !state.flow) { const small = smallTalkReply(raw); if (small) { c.readOnly = true; return say(c, 'reply', small); } }
   // 4-feel. Live findings L1 (19 Nov 2026, real iMessage): "im so stressed about money" got a paragraph of arithmetic, "idk what to do"
   //     and "just tell me what to do with my money" the help menu twice, "hmm ok" the long arithmetic again. With nothing open, by rules
   //     (brain/worryTurn.ts): a money worry gets one kind line, one fact from their figures and one offer; a vague "what now" in a
@@ -3510,6 +3523,13 @@ async function menuReplyTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boole
   await say(c, 'reply', heldLetGoLine(flow));
   return true;
 }
+/** The no to a one-option read-back: nothing saved; Terra round 2 (R5): the claim-back question's no says the spend stays out of their week. */
+function confirmNoLine(flow: Extract<FlowState, { type: 'clarify' }>): string {
+  const opt = flow.options[0];
+  if (opt?.type === 'log_spend' && CLAIM_BACK.test(normaliseText(flow.originalText))) return notSpendCopy.claimBackKept(formatExact(opt.amount), spendLabel(opt.label, flow.originalText));
+  return modelRead.NOTHING_SAVED;
+}
+
 async function confirmAskTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
   const { state } = c;
   const flow = state.flow;
@@ -3519,15 +3539,15 @@ async function confirmAskTurn(c: Ctx, raw: string, snap: Snapshot): Promise<bool
   if (rd.kind === 'plain') {
     state.flow = undefined;
     if (rd.lead === 'confirm') await execute(c, flow.options[0], flow.originalText, snap);
-    else await say(c, 'reply', modelRead.NOTHING_SAVED);
+    else await say(c, 'reply', confirmNoLine(flow));
     return true;
   }
-  if (rd.kind === 'cancel' && rd.lead === 'decline') { state.flow = undefined; await say(c, 'reply', modelRead.NOTHING_SAVED); return true; }
+  if (rd.kind === 'cancel' && rd.lead === 'decline') { state.flow = undefined; await say(c, 'reply', confirmNoLine(flow)); return true; }
   if (rd.kind === 'rest' && clearRest(c, snap)(rd)) {
     // ((c): the yes or no, then the rest read alone.)
     state.flow = undefined;
     if (rd.lead === 'confirm') await execute(c, flow.options[0], flow.originalText, snap);
-    else await say(c, 'reply', modelRead.NOTHING_SAVED);
+    else await say(c, 'reply', confirmNoLine(flow));
     await answerRest(c, rd.rest, refresh(state, c.now));
     return true;
   }
@@ -5147,7 +5167,12 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
       if (flow.confirm) {
         // (Merge M6, MR3a finding 4: the one reader. Only a plain yes saves it (confirmAskTurn reads every other yes or no first).)
         if (plainYes(raw) || (yes && raw === 'yes') || /^1[.!]?$/.test(raw.trim())) { await execute(c, flow.options[0], flow.originalText, snap); return true; }
-        if (plainNo(raw) || (no && raw === 'no')) { await say(c, 'reply', modelRead.NOTHING_SAVED); return true; }
+        if (plainNo(raw) || (no && raw === 'no')) {
+          await say(c, 'reply', confirmNoLine(flow));
+          return true;
+        }
+        // Terra round 2 (R5): an emoji or a laugh ("😂😂😂") is never this yes or no: it is answered as chat and the question stays open.
+        if (side || /^[\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{1F3FB}-\u{1F3FF}\s]+$/u.test(raw.trim())) { state.flow = { ...flow, at: nowIso(c) }; return false; }
         return false;
       }
       if (n >= 1 && n <= flow.options.length) {
@@ -5296,6 +5321,8 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
         if (yes || optionKey === '1') return confirmGoal(c, snap, 'start');
         if (optionKey === '2') return confirmGoal(c, snap, 'smaller');
         if (no || optionKey === '3') return confirmGoal(c, snap, 'cancel');
+        // Terra round 2 (R1): "how much do i need to put away each week for that": the read-back's own weekly figure, and what to reply.
+        if (flow.proposal && weeklySaveAsk(raw)) { flow.at = nowIso(c); flow.reminded = true; await say(c, 'goal_confirm', copy.goalWeeklyAnswer(flow.proposal)); return true; }
         if (side) return false;
         // Terra fix (20 Nov 2026, T2#13, #20, #21): "dont judge me", "you're useless", "sorry, long day" got the whole goal card again. Only
         // a text that asks to see it again ("what?", "options?") does; anything else is answered as itself and the goal waits quietly.
@@ -6780,6 +6807,9 @@ function undoCertain(c: Ctx, rec: UndoRecord, newest: UndoRecord, o: { older: bo
   return state.undoQuiet === true && onlyAnswersSince(state, state.undoTurn) && !!state.undoChange && state.undoChange === changeMark(state);
 }
 
+/** Terra round 2 (R5): the undo records that are a spend logged or changed. */
+const SPEND_CHANGES = new Set<UndoChange['kind']>(['spend', 'spends', 'txn_edit', 'screenshot_batch']);
+
 async function undoLast(c: Ctx, o: { older: boolean; ask: boolean }): Promise<void> {
   // Fix round 1 (review finding 2): "undo" while a goal is being set up stops setting it up, the thing they are in the middle of, and
   // says so. It never reaches back to an older change ("undo the £12 on lunch" still does, by name).
@@ -6800,6 +6830,18 @@ async function undoLast(c: Ctx, o: { older: boolean; ask: boolean }): Promise<vo
   const nothing = () => say(c, 'reply', o.ask ? copy.wrongNothing() : copy.nothingToUndo());
   const newest = list[list.length - 1];
   if (!newest || recordLimit(c, newest) === 'old') return nothing();
+  // Terra round 2 (R5): "its a work expense, dont count it" is about the newest SPEND, never a set-up answer, a goal or anything else
+  // changed since: that spend is the one asked about (or nothing to undo when there is none).
+  if (c.spendUndo && !o.older && !SPEND_CHANGES.has(newest.change.kind)) {
+    const spend = [...list].reverse().find((r) => SPEND_CHANGES.has(r.change.kind));
+    if (!spend || spend.undone || recordLimit(c, spend) === 'old') return nothing();
+    if (recordLimit(c, spend) === 'review') return say(c, 'reply', copy.beforeReview());
+    const d = describeChange(c, spend);
+    const now = c.state.flow;
+    const held = now?.type === 'undo_confirm' ? now.held : now;
+    c.state.flow = { type: 'undo_confirm', recAt: spend.at, recSay: d.say, ...(spend.id ? { recId: spend.id } : {}), at: nowIso(c), ...(held ? { held } : {}) };
+    return say(c, 'question', copy.undoAsk({ what: d.what }));
+  }
   let rec: UndoRecord | undefined = newest;
   if (o.older) {
     rec = list.slice(0, -1).reverse().find((r) => !r.undone);

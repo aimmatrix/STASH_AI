@@ -171,6 +171,49 @@ export function spendWording(raw: string): string | null {
   return !cmd && spelled !== base ? spelled : null;
 }
 
+/** A count of people: "4", "four". */
+const COUNT = '(\\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)';
+const countOf = (w: string): number | undefined => (/^\d+$/.test(w) ? Number(w) : NUM_UNITS[w] ?? (w === 'ten' ? 10 : undefined));
+/** A money figure with its words ("84", "£84", "84 quid"). */
+const MONEY = `${SIGN}(\\d{1,5}(?:\\.\\d{1,2})?)(?:\\s?(?:quid|pounds?))?`;
+/** The thing a bill was for: one to three words, no figure, no person or money word. */
+const BILL_THING = "([a-z][a-z'&-]*(?:\\s+[a-z][a-z'&-]*){0,2})";
+const OTHERS = '(?:mates|friends|people|others|colleagues|of them|pals|guys|girls|lads|family members|workmates|housemates|flatmates)';
+const TOTAL = '(?:total|in total|altogether|all in|all together|overall)';
+const I_PAID = '(?:i paid|i paid for it|i paid it|i covered it|i got it|i paid the lot|i paid for everyone|paid by me)';
+
+/**
+ * Terra round 2 (R3): the everyday ways people say they paid a bill shared by several ("dinner was 84 split between 4 of us, i paid", "split
+ * the bill 4 ways, 84 total", "we were 4, i paid 84 for dinner", "i covered dinner for 3 mates, 60 total"), said the way the split code
+ * reads surely: "split £84 dinner 4 ways" (it asks who with, then reads back each share). Null for anything else. Pure.
+ */
+export function splitWording(raw: string): string | null {
+  const t = normaliseText(raw ?? '').replace(/[.!]+$/, '').trim().replace(OPENER, '').replace(/\s*,\s*/g, ' ');
+  if (!t || /\?/.test(raw ?? '') || REPLY_FIRST.test(t) || t.split(' ').length > 18) return null;
+  const say = (sign: string | undefined, fig: string, ways: number | undefined, thing?: string): string | null => {
+    if (!ways || ways < 2 || ways > 10 || Number(fig) <= 0) return null;
+    const what = thing?.replace(/^(?:the|a|an|our|my)\s+/, '').trim();
+    if (what && (NOT_A_THING.test(what) || /^(?:bill|cost|total|tab|it|that|this)$/.test(what))) return `split ${signed(sign, fig)} ${ways} ways`;
+    return `split ${signed(sign, fig)}${what ? ` ${what}` : ''} ${ways} ways`;
+  };
+  // "dinner was 84 split between 4 of us, i paid", "the meal came to £84 split 4 ways and i paid"
+  let m = new RegExp(`^(?:the\\s+|our\\s+)?${BILL_THING}\\s+(?:was|came to|cost|cost us|were)\\s+${MONEY}\\s+(?:and\\s+)?(?:we\\s+)?(?:split|shared|divided)(?:\\s+it)?\\s+(?:between|among|by|with)?\\s*${COUNT}(?:\\s+of us|\\s+ways|\\s+people)?(?:\\s+(?:and\\s+|but\\s+)?${I_PAID})?$`).exec(t);
+  if (m) return say(m[2], m[3], countOf(m[4]), m[1]);
+  // "split the bill 4 ways 84 total", "split dinner 4 ways, £84 in total"
+  m = new RegExp(`^split\\s+(?:the\\s+|our\\s+)?(bill|cost|total|tab|dinner|lunch|meal|food|drinks|takeaway|taxi|uber|pizza|breakfast|brunch)\\s+${COUNT}\\s+ways\\s+${MONEY}(?:\\s+${TOTAL})?$`).exec(t);
+  if (m) return say(m[3], m[4], countOf(m[2]), m[1]);
+  // "we were 4, i paid 84 for dinner", "there were 4 of us and i paid £84 for dinner"
+  m = new RegExp(`^(?:we were|there were|there was)\\s+${COUNT}(?:\\s+of us)?\\s+(?:and\\s+)?i\\s+(?:paid|covered|spent)\\s+${MONEY}(?:\\s+(?:for|on)\\s+(?:the\\s+)?${BILL_THING})?$`).exec(t);
+  if (m) return say(m[2], m[3], countOf(m[1]), m[4]);
+  // "i paid 84 for dinner for 4 of us", "i paid £84 for dinner for the 4 of us"
+  m = new RegExp(`^i\\s+(?:paid|covered|spent)\\s+${MONEY}\\s+(?:for|on)\\s+(?:the\\s+)?${BILL_THING}\\s+for\\s+(?:the\\s+|all\\s+)?${COUNT}\\s+of us$`).exec(t);
+  if (m) return say(m[1], m[2], countOf(m[4]), m[3]);
+  // "i covered dinner for 3 mates, 60 total", "i paid for drinks for 3 friends 45 in total": three others and me, four ways.
+  m = new RegExp(`^i\\s+(?:covered|paid for|got|bought|picked up)\\s+(?:the\\s+)?${BILL_THING}\\s+for\\s+(?:me\\s+and\\s+)?(?:my\\s+)?${COUNT}\\s+${OTHERS}\\s+${MONEY}(?:\\s+${TOTAL})?$`).exec(t);
+  if (m) { const n = countOf(m[2]); return say(m[3], m[4], n === undefined ? undefined : n + 1, m[1]); }
+  return null;
+}
+
 /** A figure for a removal: "100 quid", "£1,000,000", "that million", "a grand". */
 function removalAmount(t: string): string | undefined {
   if (/\b(?:that|the|a)\s+million\b/.test(t)) return '£1000000';
@@ -184,6 +227,17 @@ const REMOVE_WORD = /\b(?:undo|delete|remove|cancel|scrap|bin|get rid of|take (?
 const NOT_SPENT = /\b(?:(?:i\s+)?(?:didn'?t|did not|never)\s+(?:spend|spent)\s+(?:it|that|this)|(?:don'?t|do not|dont)\s+count\s+(?:it|that|this)|(?:shouldn'?t|should not)\s+(?:have\s+)?(?:been\s+)?(?:counted|logged|added)|(?:was|is|it'?s|its|that'?s|thats)\s+a\s+(?:typo|mistake)|(?:it'?s|its|that'?s|thats|it was|that was)\s+(?:a\s+)?work\s+(?:expense|thing|cost)|(?:i'?ll|ill|i will|i'm|im)\s+(?:claim|claiming|expense|expensing)\s+(?:it|that)\s+back)\b/;
 /** Never about a spend: a goal, the account, a bank, a subscription, a split, a reminder. */
 const NOT_A_SPEND_REMOVAL = /\b(?:first|second|third|fourth|other one|both|goal|goals|pot|account|data|bank|everything|all|reminders?|notifications?|messages?|texts?|subscriptions?|membership|split|disney|netflix|spotify|plan|budget|direct debit|standing order|payment to|transfer)\b/;
+
+/**
+ * Terra round 2 (R5): "its a work expense, dont count it", "dont count it", "leave it out", "no dont count that": the whole text says not
+ * to count the spend being talked about, with no figure and nothing else asked. At a "Want it counted anyway? Reply yes or no." it is the no.
+ */
+export function dontCountWording(raw: string): boolean {
+  const t = normaliseText(raw ?? '').replace(/[.!]+$/, '').trim();
+  if (!t || /\d|\?/.test(raw ?? '') || t.split(' ').length > 12 || NOT_A_SPEND_REMOVAL.test(t)) return false;
+  if (/\b(?:do|please|pls)\s+count\b|\bcount it anyway\b/.test(t) && !/\b(?:don'?t|dont|do not)\s+count\b/.test(t)) return false;
+  return NOT_SPENT.test(t) || /\b(?:leave|keep) (?:it|that|this) out\b|\b(?:don'?t|dont|do not) (?:log|add|include|record) (?:it|that|this)\b|\bnot (?:spending|my spending|my money)\b/.test(t);
+}
 
 /**
  * "cancel the last thing i logged", "its a work expense, dont count it", "undo that 100 quid i didnt spend it", "that million was a typo can

@@ -547,7 +547,21 @@ const ADVICE_FRAME = /\b(?:should i|shall i|should we|do i need to|would you|do 
 
 export function isAdviceAsk(raw: string): boolean {
   const t = normaliseText(raw);
-  return ADVICE_FRAME.test(t) && ADVICE_TOPIC.test(t);
+  return ADVICE_FRAME.test(t) && ADVICE_TOPIC.test(t) && !weeklySaveAsk(raw);
+}
+
+/** Terra round 2 (R1): putting money by, in the words people use ("put away", "put aside", "set aside", "save"): saving, never investing. */
+const SAVE_WORDS = /\b(?:save|saving|put (?:away|aside|by|back)|set (?:aside|away)|stash|put (?:in|into) (?:my |the )?(?:savings|it|that|the pot|pot)|squirrel away)\b/;
+const PER_WEEK = /\b(?:a|each|every|per) (?:week|wk)\b|\bweekly\b|\bfor (?:that|it|this|the goal|this goal|that goal)\b/;
+/**
+ * Terra round 2 (R1): "how much do i need to put away each week for that", "how much should i put aside each week", "how much do i need to
+ * save a week": asking the weekly amount a goal takes. No figure in it (a figure is a goal or a top-up of its own). Pure.
+ */
+export function weeklySaveAsk(raw: string): boolean {
+  const t = normaliseText(raw ?? '').replace(/\?+$/, '').trim();
+  if (!t || /\d/.test(t) || t.split(' ').length > 16) return false;
+  if (/^(?:(?:so|ok|okay|and|but|right|wait)\s+)?how much (?:a|per|each) week(?: is (?:that|it))?$/.test(t)) return true;
+  return /^(?:(?:so|ok|okay|and|but|right|wait)\s+)?(?:how much|what)\b/.test(t) && SAVE_WORDS.test(t) && PER_WEEK.test(t);
 }
 
 /** True when the text asks about investing, borrowing, tax and the like. Council tax and student loan bills are not advice. */

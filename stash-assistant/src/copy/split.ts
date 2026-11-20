@@ -105,7 +105,13 @@ export function whoWith(): string {
 }
 
 /** Asking who a split is with, saying what Stash already has: "Who's the £60 for dinner with? Just the names is fine, like "Jay and Priya"." */
-export function askWho(totalMinor: Pence | undefined, currency: CurrencyCode, label?: string): string {
+export function askWho(totalMinor: Pence | undefined, currency: CurrencyCode, label?: string, ways?: number): string {
+  // Terra round 2 (R3): with the number of ways known and an even split, the shares first ("£84 for dinner split 4 ways is £21 each, so the
+  // other 3 owe you £63."), then who they are.
+  if (totalMinor !== undefined && ways !== undefined && ways >= 2 && totalMinor % ways === 0) {
+    const each = totalMinor / ways;
+    return `${amt(totalMinor, currency)}${forLabel(label)} split ${ways} ways is ${amt(each, currency)} each, so the other ${ways - 1} owe you ${amt(each * (ways - 1), currency)}. Who are they? Just the names is fine, like "Jay and Priya".`;
+  }
   const what = totalMinor !== undefined ? `the ${amt(totalMinor, currency)}${forLabel(label)}` : label ? `the ${label}` : 'it';
   return `Who are you splitting ${what} with? Just the names is fine, like "Jay and Priya".`;
 }

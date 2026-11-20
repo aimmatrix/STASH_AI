@@ -495,7 +495,7 @@ async function askForRest(state: UserState, known: Omit<SplitAsk, 'at'>, c: Spli
   } else if (known.names?.length && needsAmount) {
     await c.say('question', known.ref === 'that' && !known.label ? copy.whichAmount(known.names, options, currency) : copy.askAmount(known.names, known.label));
   }
-  else await c.say('question', copy.askWho(known.totalMinor, currency, known.label));
+  else await c.say('question', copy.askWho(known.totalMinor, currency, known.label, known.names?.length ? undefined : known.ways));
   return true;
 }
 
@@ -575,7 +575,8 @@ export async function splitTurn(state: UserState, raw: string, c: SplitTurnCtx):
       // "split the bill with them" right after Stash asked: what it already had (the £100) is kept.
       const totalMinor = s.totalMinor ?? before?.totalMinor;
       const label = s.label ?? before?.label;
-      const ways = splitWaysOf(raw).ways ?? before?.ways;
+      // (Terra round 2, R3: a new amount is a new bill: the ways of the one asked before are not carried onto it.)
+      const ways = splitWaysOf(raw).ways ?? (s.totalMinor === undefined || s.totalMinor === before?.totalMinor ? before?.ways : undefined);
       return askForRest(state, { ...(totalMinor !== undefined ? { totalMinor } : {}), ...(label ? { label } : {}), ...(ways ? { ways } : {}), ...(s.ref && totalMinor === undefined ? { ref: s.ref } : {}) }, c);
     }
     case 'new':

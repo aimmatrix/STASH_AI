@@ -207,8 +207,9 @@ describe('C. an open question never swallows or nags', () => {
     const w = await world();
     await w.say('i want to save 500 for a trip to barcelona by june');
     expect(await w.say('actually make it 600')).toMatch(/^Trip to barcelona: £600 by 1 Jun/);
+    // (Terra round 2, R1: the weekly figure is the read-back's own, answered by code with what to reply; it was parked as a side question.)
     const first = await w.say('how much do i need to put away each week for that');
-    expect(first).toMatch(/Still want the Trip to barcelona goal\?/);
+    expect(first).toMatch(/^£\d+ a week gets you £600 by 1 Jun\. Reply 1 to start it\.$/);
     for (const t of ['lol i spent 60 on a night out oops', 'dont judge me', "you're useless", 'sorry, long day']) {
       const out = await w.say(t);
       expect(out, t).not.toMatch(/Still want the Trip|Yes, start it/);

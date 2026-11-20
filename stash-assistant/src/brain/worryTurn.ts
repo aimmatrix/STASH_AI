@@ -16,7 +16,7 @@ import { capByBalance } from '../engine/balanceCap';
 import { privateModeOn } from '../lock/privateMode';
 import { billAmount, dueWhen, money, moneyLeft } from '../copy/format';
 import { spendingBetween } from './openChat';
-import { WORRY_LEADS, worryCopy } from '../copy/worry';
+import { WORRY_LEADS, smallTalkCopy, worryCopy } from '../copy/worry';
 import { SHORT_MONTH_LEAD } from '../copy/ask';
 
 /** Lower case, curly quotes plain, "dont" / "don't" the same, no end punctuation. */
@@ -222,4 +222,27 @@ export function nextAgain(state: UserState, snap: Snapshot): string {
 /** Help asked again straight after the help menu: never the menu twice in a row. */
 export function helpAgain(): string {
   return worryCopy.HELP_AGAIN;
+}
+
+/**
+ * Terra round 2 (R2): "dont judge me" and "sorry, long day" got a kind line from the model and then a dump of their figures. A feeling, an
+ * apology or small talk said on its own (the whole text, nothing asked, no figure) gets one short kind line here, by code, and nothing
+ * else. crisisTurn.ts runs first and still wins; a money worry ("im so stressed about money") is moneyWorry's. Null for anything else.
+ */
+const LOL = '(?:(?:lol|lmao|haha+|ha|omg|oh|ah|aw|ugh|soz)\\s+)*';
+const SMALL_TALK: [RegExp, string][] = [
+  [new RegExp(`^${LOL}(?:please |pls )?(?:dont|do not) judge(?: me)?(?: (?:lol|haha+|pls|please))?$`), smallTalkCopy.NO_JUDGING],
+  [new RegExp(`^${LOL}(?:(?:sorry|soz|sry|my bad|oops|whoops|my mistake|apologies)\\s*)+(?:(?:its been |it'?s been |been |just |had )?(?:a )?(?:long|rough|bad|hard|busy|tough|mad) (?:day|week|one|night|shift))$`), smallTalkCopy.SORRY_DAY],
+  [new RegExp(`^${LOL}(?:(?:sorry|soz|sry|my bad|oops|whoops|my mistake|apologies|sorry about that|sorry for that|sorry for being (?:rude|grumpy|moody|short))\\s*)+(?:lol|haha+|x+)?$`), smallTalkCopy.SORRY],
+  [new RegExp(`^${LOL}(?:ugh+|urgh+|argh+|sigh|meh|bleh|ffs)$`), smallTalkCopy.ROUGH],
+  [new RegExp(`^${LOL}(?:(?:its been |it'?s been |been |having |had |what )?(?:a )?(?:long|rough|bad|hard|tough|shit|crap|horrible|awful|mad|busy) (?:day|week|one|night|shift)(?: (?:today|honestly|tbh|lol))?)$`), smallTalkCopy.ROUGH],
+  [new RegExp(`^${LOL}(?:i'?m|im|i am|feeling|feel|so|really|just|proper|absolutely|soo+)(?: (?:so|really|soo+|proper|just|absolutely|super))* (?:tired|exhausted|knackered|shattered|drained|wiped out|done in)(?: (?:today|tonight|lol|tbh|honestly))?$`), smallTalkCopy.TIRED],
+  [new RegExp(`^${LOL}(?:(?:thanks|thank you|ty|cheers|thx) (?:for (?:listening|being there|that|the chat|hearing me out|understanding|being patient|your patience)|anyway)|appreciate (?:it|you|that))(?: (?:x+|lol|mate|stash))?$`), smallTalkCopy.THANKS],
+];
+export function smallTalkReply(raw: string): string | null {
+  if (String(raw ?? '').includes('?')) return null; // ("sorry?" is "what did you say", never an apology)
+  const t = plain(raw).replace(/[,!]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!t || t.length > 60 || /\d|[£₦$€]/.test(t)) return null;
+  for (const [re, line] of SMALL_TALK) if (re.test(t)) return line;
+  return null;
 }

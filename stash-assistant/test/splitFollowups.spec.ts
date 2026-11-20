@@ -126,7 +126,7 @@ describe('Terra review of PR #253', () => {
   it('a newer split question retires the older read-back: "yes" never saves the old split', async () => {
     const w = await world();
     await w.say('split £20 with Alex');
-    expect(await w.say('split £90 three ways')).toMatch(/Who are you splitting the £90 with/);
+    expect(await w.say('split £90 three ways')).toMatch(/^£90 split 3 ways is £30 each, so the other 2 owe you £60\. Who are they\?/); // (Terra round 2, R3: the shares said first)
     await w.say('yes');
     expect(w.s().splits).toBeUndefined();
   });
