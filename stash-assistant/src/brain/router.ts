@@ -82,6 +82,7 @@ import * as splitPaidCopy from '../copy/splitPaid';
 import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
 import { payeeTurn } from './payeeTurn';
 import { requestTurn, takeWaiting } from './requestTurn';
+import { remindTurn } from './remindTurn';
 import { canSend, notMeSendTurn, readSendSentence, sendMoneyTurn } from './sendMoneyTurn';
 import { amountWords, checkActionSay, readActionWords, type ActionRewrite } from './actionWords';
 import * as actionCopy from '../copy/actionWords';
@@ -101,7 +102,7 @@ import { safetyTurn } from './safetyTurn';
 import { aboutReply } from './aboutTurn';
 import { guidanceReply } from './guidanceTurn';
 import { trustTurn } from './trustTurn';
-import { parseGoalKeep, parseGoalCancel, parseGoalTargetChange } from './goalCancel';
+import { parseGoalKeep, parseGoalCancel, parseGoalCancelAfterList, parseGoalRemoveThe, parseGoalTargetChange } from './goalCancel';
 import { notARequest, speechAct, spendNegated } from './speechAct';
 import { spendVerdict } from './spendClause';
 import { cutsOf, figures, focusSpend, partThing, spendParts } from './spendFocus';
@@ -746,6 +747,10 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
     }
   }
   if (!isLinking(state) && await scheduledListTurn(deps, state, raw, c.now, (kind, text) => sayLocked(c, 'payee_details', kind, text))) return;
+  // Open wordings (20 Nov 2026; SPLIT_ENABLED=1 only, brain/remindTurn.ts): "remind Jay to pay me", "nudge Jay", "chase Jay for the money":
+  // what Jay still owes and one message to forward with Jay's own link. Stash never messages Jay; nothing is saved. Before the send step,
+  // so "send Jay a reminder" is never read as a payment to Jay, and never while a flow is open.
+  if (await remindTurn(state, raw, { deps, now: c.now, linking: isLinking(state), say: sayIt, sayDetails: (kind, text) => sayLocked(c, 'payee_details', kind, text) })) return;
   // Merge M3 (MR1a finding 1): a yes or no that ended the send read-back hands on only the rest of the text, read with nothing open under
   // it able to take it (answerRest, parked): the leading yes or no answered the read-back, never an older open question.
   let restOnly: string | undefined;
@@ -2222,6 +2227,8 @@ async function route(c: Ctx, raw: string): Promise<void> {
   if (state.flow?.type === 'redo' && (await redoFlow(c, raw, correction, rr, snap))) return;
   if (correction?.type === 'undo' && !c.rewritten && /^undo[.!]*$/i.test(raw.trim())) c.bareUndo = true;
   if (correction && (await correct(c, correction, snap))) return;
+  // Open wordings (20 Nov 2026): "remove the holiday" with no holiday spend to take off: their Holiday goal, asked about first.
+  if ((!correction || correction.type === 'undo_ref') && !state.flow && !c.images && (await removeGoalAfterSpend(c, raw))) return;
   // (Open items, 19 Nov, MR2b N11: "actually lunch was £15, and £3 bus": a correction of a spend and a sure new spend in one text. The
   // correction is read as it would be on its own (changed, or its yes / no ask), then the spend is logged as its own message. Never a
   // menu of summed amounts. Only with nothing open, and only when both halves read surely.)
@@ -6177,7 +6184,9 @@ async function goalCancelTurn(c: Ctx, raw: string): Promise<boolean> {
     if (match.kind === 'one') { await say(c, 'reply', goalCancelCopy.goalStays(match.goal.name)); return true; }
     if (match.kind === 'many') { await say(c, 'reply', goalCancelCopy.goalStays()); return true; }
   }
-  const ask = parseGoalCancel(raw, c.state.goals.filter((g) => g.status !== 'done').map((g) => g.name));
+  const goalNames = c.state.goals.filter((g) => g.status !== 'done').map((g) => g.name);
+  // (Open wordings, 20 Nov 2026: straight after the goals list, "stop the holiday", "get rid of the car" too: asked about first.)
+  const ask = parseGoalCancel(raw, goalNames) ?? (goalsListJustSent(c) ? parseGoalCancelAfterList(raw, goalNames) : null);
   if (!ask) return false;
   const { state } = c;
   // Second review (17 Nov 2026, finding 6b): "stop saving for a bit" is a break, never a goal called "a bit": nothing changes, one line.
@@ -6235,6 +6244,21 @@ async function goalCancelTurn(c: Ctx, raw: string): Promise<boolean> {
 const GOALS_LIST_ANSWER_MS = 5 * 60 * 1000;
 
 /** Stash's LAST message is the goals list, sent within 5 minutes: "the first one" points at it (and is still only asked about). */
+/**
+ * Open wordings (20 Nov 2026): "remove the holiday", "remove my holiday" (goalCancel.ts parseGoalRemoveThe), read only once no spend of
+ * that name was found to remove (the correction step runs first). One running goal of that whole name: "Cancel your Holiday goal? Reply
+ * yes or no."; nothing changes without the yes.
+ */
+async function removeGoalAfterSpend(c: Ctx, raw: string): Promise<boolean> {
+  const running = c.state.goals.filter((g) => g.status === 'active' || g.status === 'paused');
+  const ask = parseGoalRemoveThe(raw, running.map((g) => g.name));
+  if (!ask?.name) return false;
+  const match = resolveGoal(running, ask.name);
+  if (match.kind !== 'one') return false;
+  await askGoal(c, 'confirm', 'cancel', [match.goal]);
+  return true;
+}
+
 function goalsListJustSent(c: Ctx): boolean {
   const last = lastSent(c.state);
   return !!last && recent(last.at, c.now, GOALS_LIST_ANSWER_MS) && last.text.startsWith(copy.GOALS_LIST_HEAD);

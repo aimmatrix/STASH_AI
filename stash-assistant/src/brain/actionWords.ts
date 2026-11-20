@@ -28,6 +28,7 @@ import { normaliseText, parseCorrection, parseRules } from './rules';
 import { readSendSentence } from './sendMoneyTurn';
 import { readWhen } from './sendWhen';
 import { parseRequestAsk } from './requestTurn';
+import { hasOpenOwedBy, parseRemindAsk } from './remindTurn';
 import { parseSplitWords, splitOn } from './splitTurn';
 import { resolveGoal } from './goalResolve';
 import { notARequest } from './speechAct';
@@ -490,6 +491,10 @@ function readActionWordsOnce(raw: string, c: Ctx): ActionRewrite | null {
   const own = ownNames(c.state);
   // (A question mark on a spend or money into a goal is a question, never a log: "add 12 for lunch?" is read as before.)
   const asked = raw.includes('?');
+  // (Open wordings, 20 Nov 2026: "remind Jay to pay me 20", "ask Jay to pay me back" while Jay already owes a share or a request: a
+  // reminder of what is open (brain/remindTurn.ts), never a second request for the same money.)
+  const remind = parseRemindAsk(raw);
+  if (remind && hasOpenOwedBy(c.state, remind.name, c.now)) return null;
   const found = sendRewrite(t, c, own) ?? requestRewrite(t, own) ?? splitRewrite(t, own) ?? (asked ? null : goalAddRewrite(t, c))
     ?? goalRewrite(t, c) ?? (asked ? null : logRewrite(t, c, own)) ?? smallRewrite(t, c);
   if (!found) return null;

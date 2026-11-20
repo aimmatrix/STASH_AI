@@ -78,8 +78,31 @@ subscription, read as before).
 Also fixed: "add my bank details" (their own pay-back details) was answered as adding a person to pay; "my", "our" and "your" are
 never a person's name there (the same line as the Terra branch, so the two merge cleanly).
 
-Still not covered: "remind jay to pay me" / "nudge jay" (there is no on-demand reminder yet; it gets a "Did you mean" menu), "remove the
-holiday" (with "the" it may be a spend, so it is left), "stop holiday" / "close holiday" (stop may mean a pause).
+Still not covered after part 2 (all three done in part 3 below): "remind jay to pay me" / "nudge jay", "remove the holiday",
+"stop holiday" / "close holiday".
+
+## Part 3 (20 Nov 2026): the last three
+
+| They say | Before | Now |
+|---|---|---|
+| "remind jay to pay me", "nudge jay", "chase jay for the money", "send jay a reminder", "can you remind jay he owes me" (Jay owes a split share or a pay request) | a "Did you mean" menu, "I'm not sure what you mean", or 'To pay Jay, say "send £12 to Jay"' | "Jay owes you £30 for dinner. I can't message Jay myself, so forward the next message to them." then "Hi Jay, just a reminder about the £30 for dinner. You can pay me here: <Jay's own link>" |
+| "remind jay about the tickets", "chase jay for the £30" | the same | only what matches (nothing matches: everything Jay owes, each named) |
+| "remind jay to pay me" with nothing open for Jay | a "Did you mean" menu | 'I can't see anything Jay owes you. To ask Jay for money, say "request £20 from Jay".' |
+| "remove the holiday", "remove my holiday", "get rid of the holiday" (no holiday spend to remove) | "I'm not sure what you mean" | "Cancel your Holiday goal? Reply yes or no." |
+| "stop holiday", "close holiday" | "I'm not sure what you mean" | the same question (goals cannot be paused, so a cancel is the only change they can mean; "no" keeps it) |
+| "stop the holiday", "close the holiday", "ditch my holiday" straight after "my goals" | "I'm not sure what you mean" | the same question |
+
+The reminder (`src/brain/remindTurn.ts`, SPLIT_ENABLED=1 only) only reads what is saved: nothing is saved, changed or logged, Stash never
+messages Jay (rule C), and the link is the one already handed out for that share (Jay's own page) or request. "ask Jay to pay me back" and
+"remind Jay to pay me 20" remind while Jay already owes, instead of making a second request; with nothing open they are the request they
+were before. "nudge jay" about someone Stash has no record of, or a shop ("chase amazon"), is read as before. Not read: "remind me to pay
+jay", "chase my refund", "chase the bank", "nudge me tomorrow", and anything while a question's flow is open.
+
+Goals (`src/brain/goalCancel.ts`): "remove the holiday" is read only AFTER a holiday spend was looked for, so with one logged it still
+removes the spend. People are never read this way ("remove the kids" stays ordinary English even with a Kids goal). "stop the holiday"
+with no goals list just sent stays ordinary English, like the pinned "stop the car". Every one of these asks first.
+
+Part 3 changed no existing test; its tests are `test/openWordings.spec.ts`.
 
 ## Tests changed on purpose
 
