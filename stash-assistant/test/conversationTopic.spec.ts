@@ -58,7 +58,8 @@ describe("28.1/28.2 the owner's Dubai case", () => {
   it('three hops with a model: Dubai is remembered, "about £1000" is the trip\'s cost (not "haven\'t counted"), nothing logged', async () => {
     const w = await world(askingModel());
     const before = w.txns();
-    expect(await w.say('I want to go to Dubai')).toBe('When are you thinking of going?');
+    // (Intent push, 20 Nov 2026: a new subject is opened by code, never a model: it named another goal live.)
+    expect(await w.say('I want to go to Dubai')).toBe(topicCopy.opening({ kind: 'trip', label: 'Dubai trip' }));
     await w.say('in March');
     const out = await w.say('about £1000');
     expect(out).not.toMatch(/haven't counted/);
@@ -70,7 +71,7 @@ describe("28.1/28.2 the owner's Dubai case", () => {
   it('three hops with no model: Stash asks when, then the cost, then answers over the weeks to March', async () => {
     const w = await world();
     const before = w.txns();
-    expect(await w.say('I want to go to Dubai')).toBe(topicCopy.ASK_WHEN);
+    expect(await w.say('I want to go to Dubai')).toBe(topicCopy.opening({ kind: 'trip', label: 'Dubai trip' }));
     expect(await w.say('in March')).toBe(topicCopy.ASK_COST);
     const out = await w.say('about £1000');
     expect(out).toMatch(/^A £1,000 Dubai trip in 16 weeks is about £63 a week, which would leave you \*£\d+\* a week to spend\. Want me to make it a savings goal\?$/);
@@ -118,7 +119,7 @@ describe("28.1/28.2 the owner's Dubai case", () => {
 
   it('lower case and no "to": "im thinking of going dubai" opens the Dubai trip', async () => {
     const w = await world();
-    expect(await w.say('im thinking of going dubai')).toBe(topicCopy.ASK_WHEN);
+    expect(await w.say('im thinking of going dubai')).toBe(topicCopy.opening({ kind: 'trip', label: 'Dubai trip' }));
     expect(w.st().topic?.label).toBe('Dubai trip');
   });
 
@@ -551,7 +552,7 @@ describe('review round 1: real spends, goals, splits and balance questions are n
 
   it('finding 1: "I paid £400 for the Dubai flights today" after the WHEN question logs one spend', async () => {
     const w = await world();
-    expect(await w.say('I want to go to Dubai')).toBe(topicCopy.ASK_WHEN);
+    expect(await w.say('I want to go to Dubai')).toBe(topicCopy.opening({ kind: 'trip', label: 'Dubai trip' }));
     const before = w.txns();
     await w.say('I paid £400 for the Dubai flights today');
     expect(w.txns()).toBe(before + 1);
@@ -643,8 +644,8 @@ describe('review round 2: after Stash asks the cost, a reply with no spending wo
   }
   for (const text of ['about £1000 for flights and hotel', '£1k for me and my mates', '£1000 for flights', 'hotel £600']) {
     it(`fake model asking the cost: "${text}" is the trip's cost, nothing logged`, async () => {
-      const w = await world(askingModel(['When are you thinking of going?', 'How much do you think it will cost?']));
-      await w.say('I want to go to Dubai');
+      const w = await world(askingModel(['How much do you think it will cost?']));
+      await w.say('I want to go to Dubai'); // (opened by code: the model is first asked at the next text)
       await w.say('with my mates'); // the model asks the cost
       const before = w.txns();
       const out = await w.say(text);

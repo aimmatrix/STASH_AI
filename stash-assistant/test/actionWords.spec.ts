@@ -9,7 +9,8 @@ import { CLASSIFY_PROMPT } from '../src/brain/prompt';
 import type { UserState } from '../src/types';
 
 const SWITCHES = [...DEMO_SWITCHES, 'REQUESTS_ENABLED', 'SEND_LATER_ENABLED', 'CATEGORY_PLAN_ENABLED'];
-const NEEDS_BANK = 'Sending money needs a linked UK bank first.';
+// (Intent push, 20 Nov 2026: no bank that can pay is said with the offer to add one; a yes sends the link.)
+const NEEDS_BANK = 'To send money I need your UK bank linked first. Want me to send you a link? It takes about a minute.';
 
 afterEach(() => { vi.unstubAllEnvs(); });
 

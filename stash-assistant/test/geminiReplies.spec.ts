@@ -76,7 +76,8 @@ describe('moving money between their own accounts', () => {
     const llm = new FakeLlm({ classify: null, reply: 'I only help with money.' });
     const w = await person(llm);
     const goals = JSON.stringify(w.s().goals);
-    expect(await w.ask('move 20 from chase to plaid')).toBe(CANT_MOVE_OWN);
+    // (Intent push, 20 Nov 2026: the account it goes to is named.)
+    expect(await w.ask('move 20 from chase to plaid')).toBe("Royal Bank of Plaid is one of your own accounts. I can't move money between your own accounts yet, but your Chase app can do it in a minute.");
     expect(llm.classifyCalls.length + llm.replyCalls.length).toBe(0);
     expect(JSON.stringify(w.s().goals)).toBe(goals);
     expect(CANT_MOVE_OWN).not.toMatch(/—/);

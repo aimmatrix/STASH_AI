@@ -6,6 +6,19 @@ import { money } from './format';
 /** A trip with no time said yet. */
 export const ASK_WHEN = 'When are you thinking of going?';
 
+/**
+ * Intent push (20 Nov 2026, owner on the demo): "I want to go to Dubai in July" was handed to a model, which answered with the person's
+ * OTHER goal ("To reach your £600 goal for your Dubai trip by 1 Mar…"). A new subject is now opened by code: said back, then the one
+ * thing missing is asked. `when` is the time as the person gave it ("in July", "in 4 weeks").
+ */
+export function opening(t: { kind: 'trip' | 'purchase' | 'plan'; label: string; when?: { text: string } }, o: { asked?: boolean } = {}): string {
+  // (A question about it, "can I afford a new phone?", needs only the cost to be answered: asked plainly, as before.)
+  if (o.asked && !(t.kind === 'trip' && !t.when)) return ASK_COST;
+  if (t.kind === 'trip' && !t.when) return `${t.label}, nice. When are you thinking of going?`;
+  if (t.kind === 'trip') return `${t.label} ${t.when!.text}, nice. I'll work out how it fits your money. Roughly how much will it cost all in?`;
+  return `${t.label.charAt(0).toUpperCase()}${t.label.slice(1)}${t.when ? ` ${t.when.text}` : ''}, got it. I'll work out how it fits your money. Roughly how much will it cost?`;
+}
+
 /** The cost is the one thing missing ("can I afford it", or only the when was given). */
 export const ASK_COST = 'Roughly how much will it cost?';
 

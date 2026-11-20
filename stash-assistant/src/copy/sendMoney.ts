@@ -152,7 +152,30 @@ export function notAPerson(name: string, amount: string): string {
   return `${name} isn't someone I can pay. If you spent ${amount} there, say "spent ${amount} at ${name}".`;
 }
 
+/**
+ * Intent push (20 Nov 2026): one good piece of the details kept, the other asked for on its own. `wrong`: they typed that piece and it
+ * did not read (the line says so); otherwise it was just missing.
+ */
+export function needAccount(sort: string, wrong = false): string {
+  return wrong
+    ? `Got the sort code ${sort}. That account number doesn't look right though: UK account numbers are 8 digits. Can you check it?`
+    : `Got the sort code ${sort}. What's the account number? It's 8 digits.`;
+}
+export function needSort(last4: string, wrong = false): string {
+  return wrong
+    ? `Got the account number ending ${last4}. That sort code doesn't look right though: UK sort codes are 6 digits, like 12-34-56. Can you check it?`
+    : `Got the account number ending ${last4}. What's the sort code? It's 6 digits, like 12-34-56.`;
+}
+
 export const NEEDS_BANK = 'Sending money needs a linked UK bank first.';
+/** Intent push (20 Nov 2026): no bank linked at all; the yes is taken (brain/offer.ts) and sends the link. */
+export const NEEDS_BANK_LINK = 'To send money I need your UK bank linked first. Want me to send you a link? It takes about a minute.';
+/** Banks linked, none of them able to pay (read-only or sample banks). */
+export const NEEDS_PAY_BANK = "To send money I need a UK bank I can pay from, and the banks you've linked can't do that yet. Want me to send you a link to add one? It takes about a minute.";
+/** Once a bank that can pay is linked, the send that waited for it is offered again (bank/sync.ts). */
+export function carryOn(what: string): string {
+  return `Want me to carry on with "${what}"?`;
+}
 export const NOT_POUNDS = 'I can only send pounds, from a linked UK bank.';
 /** NORTH_AMERICA_BANKS_ENABLED: someone banking in Canada or the US ('Canadian banks', 'US banks'). */
 export function notHere(banks: string): string {

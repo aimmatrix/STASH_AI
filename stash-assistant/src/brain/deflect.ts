@@ -7,6 +7,10 @@ import { sendMoneyOn } from '../features';
 import { multiBankOn } from '../bank/banks';
 import { ADD_BANK, CANT_MOVE_OWN, CANT_PAY, CANT_REMIND, MONEY_ONLY, payVia, paySomeone } from '../copy/openChat';
 import { normaliseText } from './rules';
+import { nearWord } from './ownAccounts';
+
+/** Words every bank's name may share: never one bank's own word. */
+const SHARED_NAME_WORD = /^(?:bank|royal|of|the|and|account|building|society|mutual|national|card|credit|current|checking|savings?|saver|isa|easy|access)$/;
 
 /** Asking for something that is not about money at all. */
 const OFF_MONEY = new RegExp([
@@ -47,14 +51,38 @@ function amountIn(rest: string): string | undefined {
   return Number.isFinite(n) && n > 0 ? `${CURRENCY_SYMBOL[currentCurrency()]}${bare[1].replace(/\.00$/, '')}` : undefined;
 }
 
+/**
+ * Intent push (20 Nov 2026, owner on the demo): "transfer £30 to frenway", "can u pay jay the 20" got 'To pay Jay, say "send £20 to
+ * Jay"': Stash knew exactly what was meant and asked them to type it again. With send money on, such a request with a person and an
+ * amount is now read AS that send (the same read-back and strict YES follow). Null for anything else, or with send money off.
+ */
+export function payAskAsSend(raw: string, goalNames: readonly string[] = []): string | null {
+  if (!sendMoneyOn()) return null;
+  const t = normaliseText(raw).replace(/\s+/g, ' ').trim();
+  const pay = t.match(PAY_ASK);
+  if (!pay) return null;
+  // (A time or day in it is send-later's to read, whole: never dropped by a rewrite. "send …" is send money's own sentence.)
+  if (/^(?:[\p{L}',]+ ){0,6}?send\b/u.test(t) && !/\b(?:pay|transfer|give)\b/.test(t)) return null;
+  if (/\b(?:today|tonight|tomorrow|tmrw|monday|tuesday|wednesday|thursday|friday|saturday|sunday|next|later|morning|afternoon|evening|minutes?|hours?|days?|weeks?|am|pm|o'?clock|noon|midnight|at \d|on the|by \d|in \d)\b|\d(?:am|pm)\b|\d:\d/u.test(t)) return null;
+  const name = nameIn(pay[2]);
+  const amount = amountIn(pay[2]);
+  if (!name || !amount) return null;
+  // ("transfer £20 to holiday" is a goal top-up, read by the rules as before; "to savings" and the like are their own accounts.)
+  const n = name.toLowerCase();
+  if (goalNames.some((g) => normaliseText(g).split(/\s+/).includes(n)) || /^(?:savings?|saver|isa|pot|goal|current|checking|card)$/.test(n)) return null;
+  return `send ${amount} to ${name}`;
+}
+
 /** The fixed line for a text that asks Stash to do something it cannot do here, or null. */
-export function deflection(raw: string): string | null {
+export function deflection(raw: string, goalNames: readonly string[] = []): string | null {
   const t = normaliseText(raw).replace(/\s+/g, ' ').trim();
   if (!t) return null;
   const pay = t.match(PAY_ASK);
   if (pay) {
     const asked = !!pay[1];
     const name = nameIn(pay[2]);
+    // (Intent push: "transfer £20 to holiday" names a goal: the rules' top-up, never a person to pay.)
+    if (name && goalNames.some((g) => normaliseText(g).split(/\s+/).includes(name.toLowerCase()))) return null;
     const amount = amountIn(pay[2]);
     // "send help" is not a payment; "pay 4 for the cinema, £36" (no name, not asked of Stash) is the rules' own question. "send £3" or
     // "transfer £3" with no one named is a payment asked for, never spending "on send" (live test, 17 Nov 2026).
@@ -86,6 +114,15 @@ const OWN_MOVE = /^(?:(?:can|could|will|would) (?:u|you)(?: please| pls| plz)? |
  * kind of account, and neither a goal: "move 20 from italy to holiday" is not this. Reads only; null for anything else.
  */
 export function ownAccountsMove(raw: string, accountNames: readonly string[], goalNames: readonly string[]): string | null {
+  return ownMoveSides(raw, accountNames, goalNames) ? CANT_MOVE_OWN : null;
+}
+
+/**
+ * The two sides of a move between their own accounts ("from current of oakbridge", "to frenway"), or null. Intent push (20 Nov 2026):
+ * a side may name a kind of account beside the bank ("current of oakbridge", "my oakbridge current"), and a bank's own word may carry a
+ * typo ("frenway" for Fernway).
+ */
+export function ownMoveSides(raw: string, accountNames: readonly string[], goalNames: readonly string[]): { from: string; to: string } | null {
   const m = OWN_MOVE.exec(normaliseText(raw).replace(/\s+/g, ' ').trim());
   if (!m) return null;
   const known = new Set(accountNames.map((n) => normaliseText(n).trim()).filter(Boolean));
@@ -94,10 +131,17 @@ export function ownAccountsMove(raw: string, accountNames: readonly string[], go
     const w = s.replace(/^(?:my|the|our)\s+/, '').replace(/\s+account$/, '').trim();
     if (!w || goals.has(w) || goals.has(s.trim())) return false;
     // (A bank said by its own word, "plaid" for Royal Bank of Plaid: one word of a known name, never a word every bank shares.)
-    return OWN_KIND.test(w) || known.has(w) || known.has(`${w} account`)
-      || (/^[a-z]{3,}$/.test(w) && !/^(?:bank|royal|of|the|and|account|building|society|mutual|national)$/.test(w) && [...known].some((n) => n.split(' ').includes(w)));
+    if (OWN_KIND.test(w) || known.has(w) || known.has(`${w} account`)) return true;
+    // (A bank said by its own word, "plaid" for Royal Bank of Plaid: one word of a known name, never a word every bank shares. Intent
+    // push: every word of the side is a kind of account or a bank's own word, "current of oakbridge", and a typo counts, "frenway".)
+    const own = [...known].flatMap((n) => n.split(' ')).filter((x) => /^[a-z]{3,}$/.test(x) && !SHARED_NAME_WORD.test(x));
+    const said = w.split(' ').filter((x) => x && !/^(?:my|the|our|of|from|at|in|on|account|acc)$/.test(x));
+    if (said.length === 0 || said.length > 4) return false;
+    const kind = (x: string) => /^(?:savings?|saver|current|checking|credit|card|isa|easy|access|pot)$/.test(x);
+    const bankWord = (x: string) => /^[a-z]{3,}$/.test(x) && !SHARED_NAME_WORD.test(x) && own.some((o) => nearWord(x, o));
+    return said.some(bankWord) && said.every((x) => kind(x) || bankWord(x));
   };
-  return side(m[1]) && side(m[2]) ? CANT_MOVE_OWN : null;
+  return side(m[1]) && side(m[2]) ? { from: m[1], to: m[2] } : null;
 }
 
 /** A request that is not about money (a poem, a joke, a website, the weather): MONEY_ONLY, or null. */

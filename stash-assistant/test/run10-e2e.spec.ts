@@ -232,7 +232,7 @@ describe('journey 3: the Dubai subject with a receipt photo in the middle', () =
   it('"I want to go to Dubai" -> "in March" -> a receipt photo (answered as a receipt) -> "about £1000" still fills the cost; nothing logged from it', async () => {
     const w = await world({ plaid: false, switches: true });
     await w.text('I want to go to Dubai');
-    expect(w.replies().at(-1)).toBe(topicCopy.ASK_WHEN);
+    expect(w.replies().at(-1)).toBe(topicCopy.opening({ kind: 'trip', label: 'Dubai trip' }));
     w.later(30_000);
     await w.text('in March');
     expect(w.replies().at(-1)).toBe(topicCopy.ASK_COST);
@@ -297,7 +297,7 @@ describe('journey 3: the receipt question is kept, and still answered by yes / n
   it('the when slot: "in March" while the receipt question waits (Stash asked when) fills the when, asks the cost, keeps the receipt question', async () => {
     const w = await world({ plaid: false, switches: true });
     await w.text('I want to go to Dubai');
-    expect(w.replies().at(-1)).toBe(topicCopy.ASK_WHEN);
+    expect(w.replies().at(-1)).toBe(topicCopy.opening({ kind: 'trip', label: 'Dubai trip' }));
     w.later(30_000);
     const held = w.photo();
     w.later(8_000);

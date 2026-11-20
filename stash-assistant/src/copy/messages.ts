@@ -330,6 +330,14 @@ export function goalConfirm(p: GoalProposal, o: { signUp?: boolean; leftThisWeek
   return `${first}${tight}\n1 Yes, start it\n2 Make it smaller\n3 Cancel`;
 }
 
+/**
+ * Intent push (20 Nov 2026): "yes" to a goal that would take the whole weekly amount (no "1 Yes, start it" was offered). One line says
+ * why it can't start as it is and what to reply, never the same proposal again.
+ */
+export function goalWholeWeekYes(p: GoalProposal, o: { leftThisWeek?: Pence } = {}): string {
+  return `That would leave you nothing to spend each week, so I can't start it like that.\n\n${goalConfirm(p, o)}`;
+}
+
 export function goalUpdate(i: {
   kind: 'started' | 'added' | 'done' | 'cancelled' | 'kept'; goal?: Goal; amount?: Pence; budgetNow?: Pence;
   /** Rehearsal fix 4: the engine's remainingWeek now, said after the weekly amount on 'started'. */

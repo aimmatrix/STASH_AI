@@ -52,7 +52,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type { CurrencyCode, Deps, OutboundKind, Pence, ScheduledSend, SendRecord, UserState } from '../types';
 import { plaidConfig } from '../bank/plaid';
 import { createPlaidPayments, PaymentError, type PlaidPayments } from '../bank/plaidPayments';
-import { banksOf } from '../bank/banks';
+import { banksOf, multiBankOn } from '../bank/banks';
 import { bankNamedIn, payeeBank } from '../bank/payeeBank';
 import { COUNTRIES, timeZoneFor } from '../bank/countries';
 import { toLocalIsoDay } from '../clock';
@@ -77,6 +77,8 @@ import { sortCodeProblem } from '../split/rails';
 import { answerOf, normaliseText, parseBareAmount, parseRules } from './rules';
 import { strictYesRaw } from './replyRead';
 import { guessCategory } from './intents';
+import { ownAccountNamed, payFromBank } from './ownAccounts';
+import { ownAccountPay } from '../copy/openChat';
 
 type Flow = Extract<NonNullable<UserState['flow']>, { type: 'send_money' }>;
 
@@ -114,6 +116,8 @@ export interface SendMoneyCtx {
    * read-back, the last thing asked, and nothing older. Left out: the whole text is read on, as before.
    */
   handOver?: (rest: string) => void;
+  /** Intent push (brain/offer.ts): the next message said offers this sentence ("add a bank"); a yes to it runs it. */
+  offer?: (command: string) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -580,7 +584,25 @@ export async function sendMoneyTurn(state: UserState, raw: string, c: SendMoneyC
     await c.say('reply', copy.notAPerson(read.name, pounds(read.amountMinor)));
     return true;
   }
+  // Intent push (20 Nov 2026, owner on the demo): "send £39 to frenway" named their OWN card (with a typo). Said plainly, before any
+  // bank question, unless they saved someone to pay under that name.
+  // (Intent push: "transfer £20 to holiday" names their Holiday GOAL: a top-up, read by the rules, never a person to pay.)
+  const goalNamed = state.goals.some((g) => (g.status === 'active' || g.status === 'paused') && g.name.toLowerCase() === read.name.toLowerCase());
+  if (goalNamed && !(c.deps.bank?.vault && findPayees(state, c, read.name).length > 0)) return false;
+  const own = read.currency === 'GBP' ? ownAccountNamed(state, read.name) : null;
+  if (own && !(c.deps.bank?.vault && findPayees(state, c, read.name).length > 0)) {
+    await c.say('reply', ownAccountPay({ bank: own.bank, card: own.card, from: payFromBank(state, own.bank), ...(own.owed ? { owed: formatExact(own.owed) } : {}) }));
+    return true;
+  }
   const stop = blocked(state, c, read) ?? (booking ? bookingBlocked(state, c, booking.dueAt) : null);
+  // Intent push (20 Nov 2026): no bank that can pay yet. Said plainly with the one thing to do, offered (a yes sends the link), and the
+  // send is remembered for a short while, so once a bank that can pay is linked Stash offers to carry on with it (bank/sync.ts).
+  if (stop === copy.NEEDS_BANK && multiBankOn() && !(state.onboarding && state.onboarding.step !== 'done')) {
+    state.sendWaiting = { text: raw.trim().slice(0, 200), at: c.now.toISOString() };
+    c.offer?.('add a bank');
+    await c.say('question', banksOf(state).length > 0 ? copy.NEEDS_PAY_BANK : copy.NEEDS_BANK_LINK);
+    return true;
+  }
   if (stop) { await c.say('reply', stop); return true; }
   const saved = findPayees(state, c, read.name);
   // Security audit (16 Nov, PASSKEY_ENABLED=1): a new name that could pass for a saved payee is refused before any detail is asked.
@@ -767,7 +789,21 @@ const anotherAccount = (d: Draft): Draft => ({
  * already saved under this name is that saved one (no second recipient at Plaid).
  */
 async function takeDetails(state: UserState, flow: Flow, draft: Draft, raw: string, c: SendMoneyCtx): Promise<boolean> {
-  const p = parsePayee(raw, 'GB', 'GBP');
+  // Intent push (20 Nov 2026, owner on the demo): "125423 12312332132" (a good sort code, an account number with too many digits) got
+  // "That account number doesn't look right", then "12332123" got "That sort code doesn't look right": the good sort code was lost.
+  // Each good piece is now kept (sealed, like the rest of the draft) and only the missing or wrong one is asked for.
+  const p = parsePayee(withHeldPieces(raw, draft), 'GB', 'GBP');
+  if ('refused' in p) {
+    const got = piecesIn(raw);
+    const sortCode = draft.sortCode ?? (got.sortCode && !sortCodeProblem(got.sortCode) ? got.sortCode : undefined);
+    const accountNumber = draft.accountNumber ?? got.accountNumber;
+    const gained = (!draft.sortCode && !!sortCode) || (!draft.accountNumber && !!accountNumber);
+    if (gained && (!sortCode || !accountNumber)) {
+      flow.sealed = seal(c, { ...draft, ...(sortCode ? { sortCode } : {}), ...(accountNumber ? { accountNumber } : {}) });
+      const wrong = /\d{5,}/.test(raw.replace(/(?<![\d-])\d{8}(?![\d-])/g, ' ').replace(/(?<![\d-])\d{2}[-. ]?\d{2}[-. ]?\d{2}(?![\d-])/g, ' ')) || /\d{2}[-. ]\d{2}/.test(raw.replace(/(?<![\d-])\d{2}[-. ]?\d{2}[-. ]?\d{2}(?![\d-])/g, ' '));
+      return retry(state, flow, c, sortCode ? copy.needAccount(shownSort(sortCode), wrong) : copy.needSort(accountNumber!.slice(-4), wrong));
+    }
+  }
   if ('refused' in p) return retry(state, flow, c, payeeCopy.refused(p.refused === 'link_host' || p.refused === 'link_https' || p.refused === 'link_naira' ? 'unclear' : p.refused, 'GB'));
   if (p.kind !== 'gb_bank') return retry(state, flow, c, copy.notALink(draft.name));
   if (sortCodeProblem(p.sortCode)) return retry(state, flow, c, copy.badSortCode(p.sortCode));
@@ -787,6 +823,23 @@ async function takeDetails(state: UserState, flow: Flow, draft: Draft, raw: stri
   }
   return readBack(state, next, { holderName: p.accountName, accountNumber: p.accountNumber, sortCode: p.sortCode, bank: payeeBank({ sortCode: p.sortCode, bankName: typedBank }) }, c);
 }
+
+/** A UK sort code (6 digits, with or without dashes or spaces) and an 8-digit account number in a message, each only when plain. */
+function piecesIn(raw: string): { sortCode?: string; accountNumber?: string } {
+  const t = String(raw ?? '');
+  const accounts = t.match(/(?<![\d-])\d{8}(?![\d-])/g) ?? [];
+  const sorts = [...t.replace(/(?<![\d-])\d{8}(?![\d-])/g, ' ').matchAll(/(?<![\d-])(\d{2})[-. ]?(\d{2})[-. ]?(\d{2})(?![\d-])/g)].map((m) => `${m[1]}${m[2]}${m[3]}`);
+  return { ...(sorts.length === 1 ? { sortCode: sorts[0] } : {}), ...(accounts.length === 1 ? { accountNumber: accounts[0] } : {}) };
+}
+
+/** The message with the pieces already given put back in front of it, when it does not give them again. */
+function withHeldPieces(raw: string, draft: Draft): string {
+  const got = piecesIn(raw);
+  const front = [!got.sortCode && draft.sortCode ? draft.sortCode : '', !got.accountNumber && draft.accountNumber ? draft.accountNumber : ''].filter(Boolean).join(' ');
+  return front ? `${front} ${raw}` : raw;
+}
+
+const shownSort = (six: string): string => `${six.slice(0, 2)}-${six.slice(2, 4)}-${six.slice(4, 6)}`;
 
 /** What a read-back shows of a saved account. */
 const shownOf = (p: Payee): Shown => ({ holderName: p.holderName, accountNumber: p.accountNumber, bank: payeeBank(p) });

@@ -1720,6 +1720,14 @@ export interface UserState {
    */
   wishAsk?: { item: string; amount?: Pence; at: IsoTime };
   /**
+   * Intent push (20 Nov 2026, brain/offer.ts): Stash's last message offered to do something ("Want to see where your money went this
+   * month?"). `command` is the sentence the router runs when the very next message takes it up ("yes please"); `outId` is the message that
+   * offered it, so any newer message ends it.
+   */
+  offer?: { command: string; at: IsoTime; outId: string };
+  /** Intent push (20 Nov 2026): a send asked for before any bank could pay ("send £20 to Jay"), offered again once one is linked. */
+  sendWaiting?: { text: string; at: IsoTime };
+  /**
    * Say it how you like (20 Nov 2026, brain/actionWords.ts): Stash just asked "How much do you want to send Jay?" for "send money to Jay".
    * The very next message only: just an amount ("20", "£20", "a tenner") is read as "send £20 to Jay" (its read-back and YES as always).
    */
