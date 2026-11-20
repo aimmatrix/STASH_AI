@@ -225,20 +225,22 @@ describe('S2b. one amount and a thing nothing else took: read back, never refuse
     'lunch', '20', 'running 5k tomorrow',
   ])('not a spend: "%s"', (t) => { expect(spendNet(t, TODAY)).toBeNull(); });
 
-  it('"screwfix 43.20 for parts" with the live model\'s refusal: the read-back, and yes logs it', async () => {
-    const t = 'screwfix 43.20 for parts';
+  // (Terra round 4: these two were red on fix/assistant-terra-combined @ff0e1b5c, the round 3 merge. "screwfix 43.20 for parts" is now
+  // logged at once by the S5 shop shape (spendShapes.ts), and "spent 20 of the cash on lunch" with no cash kept is an ordinary spend (S5
+  // cashOut.ts): least friction, both. The read-back is shown with a wording no shape reads.)
+  it('"parts for the boiler 43.20 innit" with the live model\'s refusal: the read-back, and yes logs it', async () => {
+    const t = 'parts for the boiler 43.20 innit';
     const w = await world({ reply: { [t]: "I can't log that amount for you, but you have £26 left." } });
-    expect(await w.say(t)).toBe('Log £43.20 on parts at Screwfix? Reply yes or no.');
+    expect(await w.say(t)).toBe('Log £43.20 on parts for the boiler? Reply yes or no.');
     expect(w.cash()).toEqual([]);
-    expect(await w.say('yes')).toMatch(/^Got it, £43\.20 on parts at Screwfix\./);
-    expect(w.cash()).toEqual([{ amount: 4320, what: 'parts at screwfix' }]);
+    expect(await w.say('yes')).toMatch(/^Got it, £43\.20 on parts for the boiler\./);
+    expect(w.cash()).toEqual([{ amount: 4320, what: 'parts for the boiler' }]);
   });
 
-  it('"spent 20 of the cash on lunch": the read-back; no logs nothing', async () => {
+  it('"spent 20 of the cash on lunch" with no cash kept: logged at once, never refused', async () => {
     const w = await world({ reply: { 'spent 20 of the cash on lunch': 'I cannot log that cash spend for you.' } });
-    expect(await w.say('spent 20 of the cash on lunch')).toBe('Log £20 on lunch? Reply yes or no.');
-    await w.say('no');
-    expect(w.cash()).toEqual([]);
+    expect(await w.say('spent 20 of the cash on lunch')).toMatch(/^Got it, £20 on lunch\./);
+    expect(w.cash()).toEqual([{ amount: 2000, what: 'lunch' }]);
   });
 });
 
@@ -252,22 +254,23 @@ describe('S3a. a yes or no ask only takes a yes or no; a message of its own lets
     'the weather is rubbish today honestly', 'can you remind me what my rent is',
   ])('"%s" after "Log £43.20…?": answered as itself, never "I didn\'t catch that" and the ask again', async (t) => {
     const w = await world();
-    await w.say('screwfix 43.20 for parts');
+    await w.say('parts for the boiler 43.20 innit');
     const out = await w.say(t);
     expect(out).not.toMatch(/I didn't catch that/);
-    expect(out).not.toMatch(/Log £43\.20 on parts at Screwfix\? Reply yes or no\.$/);
+    expect(out).not.toMatch(/Log £43\.20 on parts for the boiler\? Reply yes or no\.$/);
   });
 
   it('the let-go line keeps the pence', async () => {
     const w = await world();
-    await w.say('screwfix 43.20 for parts');
-    expect(await w.say('ordered dominos 22 split with my flatmate')).toMatch(/I haven't logged the £43\.20\.$/);
+    await w.say('parts for the boiler 43.20 innit');
+    // (Red at @ff0e1b5c: the line was never said. It goes BEFORE the split's newer question, as every let-go line does (Merge M4 N7).)
+    expect(await w.say('ordered dominos 22 split with my flatmate')).toMatch(/^I haven't logged the £43\.20\.\n\/\/\nSplit £22/);
   });
 
   it.each(['hmm', 'wdym', 'eh'])('"%s" is a try at it: asked again once', async (t) => {
     const w = await world();
-    await w.say('screwfix 43.20 for parts');
-    expect(await w.say(t)).toBe("I didn't catch that.\n\nLog £43.20 on parts at Screwfix? Reply yes or no.");
+    await w.say('parts for the boiler 43.20 innit');
+    expect(await w.say(t)).toBe("I didn't catch that.\n\nLog £43.20 on parts for the boiler? Reply yes or no.");
     expect(await w.say('yes')).toMatch(/^Got it, £43\.20/);
   });
 

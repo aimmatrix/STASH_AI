@@ -83,9 +83,9 @@ describe('S4. a fix to a logged spend, named by its thing, in any wording', () =
     const w = await world();
     await w.say('spent 6.40 on coffee and a croissant');
     await w.say('spent 3 on parking');
-    expect(await w.say('no wait it was the coffee that was wrong, it was 6.90')).toMatch(/^Do you mean the £6\.40 on coffee croissant\? Reply yes to make it £6\.90/);
-    expect(await w.say('yes')).toMatch(/^Changed coffee croissant from £6\.40 to £6\.90/);
-    expect(w.cash()).toEqual([[690, 'COFFEE CROISSANT'], [300, 'PARKING']]);
+    expect(await w.say('no wait it was the coffee that was wrong, it was 6.90')).toMatch(/^Do you mean the £6\.40 on coffee and a croissant\? Reply yes to make it £6\.90/);
+    expect(await w.say('yes')).toMatch(/^Changed coffee and a croissant from £6\.40 to £6\.90/);
+    expect(w.cash()).toEqual([[690, 'COFFEE AND A CROISSANT'], [300, 'PARKING']]);
   });
 });
 
@@ -191,7 +191,7 @@ describe('S5. everyday spend shapes', () => {
     'savings 50 for the holiday', 'it came to 20'])('"%s" is not one', (text) => { expect(everydaySpendWording(text, normaliseText)).toBeNull(); });
 
   it.each([
-    ['coffee and a croissant came to 6.40', [[640, 'COFFEE CROISSANT']]],
+    ['coffee and a croissant came to 6.40', [[640, 'COFFEE AND A CROISSANT']]], // (Terra round 4, H2: the joining words stay)
     ['van insurance 89 went out', [[8900, 'VAN INSURANCE']]],
     ['screwfix 43.20 for parts', [[4320, 'SCREWFIX PARTS']]],
     ['paid the flatmate 25 for the electric', [[2500, 'ELECTRIC']]],

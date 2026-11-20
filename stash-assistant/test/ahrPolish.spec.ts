@@ -96,7 +96,7 @@ describe('3. a spend\'s label is the thing bought or the shop, nothing around it
     ['spent 12 on lunch', 'lunch'],
     ['£12 on lunch', 'lunch'],
     ['spent £5 on coffee', 'coffee'],
-    ['spent £10 on fish and chips', 'fish chips'],
+    ['spent £10 on fish and chips', 'fish and chips'], // (Terra round 4, H2: the joining word stays; was "fish chips")
     ['spent £8 on lunch at pret', 'lunch at pret'], // (Terra round 2, R6: the shop is kept)
     ['paid £20 for parking', 'parking'],
     ['bought a coffee for £3', 'coffee'],
@@ -116,9 +116,9 @@ describe('3. a spend\'s label is the thing bought or the shop, nothing around it
     ['ugh spent £18 on a takeaway. never again', 'takeaway'],
     ['honestly spent £35 on groceries at lidl', 'groceries at lidl'],
     ['had a rough day so spent £6 on chocolate', 'chocolate'],
-    ['spent £12.50 on a sandwich and crisps', 'sandwich crisps'],
+    ['spent £12.50 on a sandwich and crisps', 'sandwich and crisps'],
     ['spent £45 on a birthday present for my sister', 'birthday present'],
-    ['spent £100 on a very expensive pair of running trainers', 'very expensive pair running'],
+    ['spent £100 on a very expensive pair of running trainers', 'very expensive pair of running'],
     ['spent £2 on a supercalifragilisticexpialidocious lolly', 'supercalifragilisticexpialidocious'],
     ['bought lunch for £8', 'lunch'],
     ['£20 on petrol', 'petrol'],

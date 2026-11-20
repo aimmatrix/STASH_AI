@@ -30,19 +30,24 @@ const A: [string, Want][] = [
   ['yep', { cash: ['1500:LUNCH'] }], ['ok', { cash: ['1500:LUNCH'] }], ['sure', { cash: ['1500:LUNCH'] }], ['nope', { cash: [L12], first: STAYS }], ['nah', { cash: [L12], first: STAYS }],
   ['yes £15', { cash: ['1500:LUNCH'] }], ['yes it was £12', { cash: [L12], first: STAYS }], ['make it £16', { cash: ['1600:LUNCH'] }], ['lunch was £16', { cash: ['1600:LUNCH'] }],
   ['no it was £18', { cash: ['1800:LUNCH'] }], ['no it was £15', { cash: ['1500:LUNCH'] }],
-  ['spent £5 on coffee', { cash: ['500:COFFEE', L12], first: STAYS }], ['£5 coffee', { cash: ['500:COFFEE', L12], first: STAYS }], ['coffee £5', { cash: ['500:COFFEE', L12], first: STAYS }],
-  ['the bus was £3', { cash: [L12, '300:BUS'], first: STAYS }], ['it was £5 on coffee', { cash: ['500:COFFEE', L12], first: STAYS }], ["that's £20 on shoes", { first: STAYS }],
-  ['the £12 was food', { cash: [L12], first: STAYS }], ['it was food', { cash: [L12], first: STAYS }], ['yes and £3 bus', { cash: [L12, '300:BUS'], first: STAYS }],
+  // (Terra round 4, H7, expectation changed: a message of its own with no yes or no in front, "spent £5 on coffee", "the bus was £3", a
+  // question, is done as typed FIRST and the correction ask is put again after it, once (it stays open). Was: "Okay, it stays at £12."
+  // first and the ask gone, which read "scrap the drink" as the no.)
+  ['spent £5 on coffee', { cash: ['500:COFFEE', L12], first: /^Got it, £5 on coffee/, flow: 'redo' }], ['£5 coffee', { cash: ['500:COFFEE', L12], first: /^Got it, £5 on coffee/, flow: 'redo' }],
+  ['coffee £5', { cash: ['500:COFFEE', L12], first: /^Got it, £5 on coffee/, flow: 'redo' }],
+  ['the bus was £3', { cash: [L12, '300:BUS'], first: /^Got it, £3 on bus/, flow: 'redo' }], ['it was £5 on coffee', { cash: ['500:COFFEE', L12], first: /^Got it, £5 on coffee/, flow: 'redo' }],
+  ["that's £20 on shoes", { first: /^Got it, £20 on shoes/, flow: 'redo' }],
+  ['the £12 was food', { cash: [L12], first: /already under Food/, flow: 'redo' }], ['it was food', { cash: [L12], flow: 'redo' }], ['yes and £3 bus', { cash: [L12, '300:BUS'], first: STAYS }],
   // (Merge M7, MR4a finding 7, expectation changed: a yes that is no clear reply, "yes but £3 bus", logs NOTHING at the correction ask;
   // the ask is put again once with the take-back line.)
-  ['yes but £3 bus', { cash: [L12], first: /^Okay, I haven't done anything yet\./, flow: 'redo' }], [Q, { cash: [L12], first: STAYS }],
+  ['yes but £3 bus', { cash: [L12], first: /^Okay, I haven't done anything yet\./, flow: 'redo' }], [Q, { cash: [L12], first: /left this week/, flow: 'redo' }],
   // (Merge M6, MR3a finding 8, expectation changed: a lone "👍" is a yes at the correction question too: the offered £15, once.)
   ['👍', { cash: ['1500:LUNCH'] }], ['undo', { cash: [L12], first: STAYS, flow: 'undo_confirm' }],
   ['no £15', { cash: ['1500:LUNCH'] }], ['yes the lunch', { cash: ['1500:LUNCH'] }], ['make it £0', { cash: [L12], first: /^I haven't changed it/ }], ['it was £0', { cash: [L12], first: /^I haven't changed it/ }],
   ['yes it was £0', { cash: [L12], first: /^I haven't changed it/ }], ['1', { cash: [L12], first: STAYS }], ['2', { cash: [L12], first: STAYS }], ['YES', { cash: ['1500:LUNCH'] }],
   ['yes lunch was £15', { cash: ['1500:LUNCH'] }], ['it was £15', { cash: ['1500:LUNCH'] }], ['no it was £15 not £12', { cash: ['1500:LUNCH'] }], ['make it £5000', { cash: ['500000:LUNCH'] }],
-  ['split it with jay', { cash: [L12], first: STAYS, flow: 'split' }], ['the taxi was £15', { cash: [L12, '1500:TAXI'], first: STAYS }],
-  ['no, the dinner was £15', { cash: ['1500:DINNER', L12], first: STAYS }], ['make the dinner £20', { first: STAYS }], ['no I meant yesterday', { cash: [L12], first: STAYS }],
+  ['split it with jay', { cash: [L12], first: STAYS, flow: 'split' }], ['the taxi was £15', { cash: [L12, '1500:TAXI'], first: /^Got it, £15 on taxi/, flow: 'redo' }],
+  ['no, the dinner was £15', { cash: ['1500:DINNER', L12], first: STAYS }], ['make the dinner £20', { first: /can't see a dinner/, flow: 'redo' }], ['no I meant yesterday', { cash: [L12], first: STAYS }],
   ['yes, and how much is left today?', { cash: [L12], first: STAYS }], ['no and how much is left today?', { cash: [L12], first: STAYS }], ['it was £15.50', { cash: ['1550:LUNCH'] }],
   ['yes £16 actually', { cash: ['1600:LUNCH'] }],
 ];
@@ -57,7 +62,9 @@ const OTHER: [string, string[], string[], string[], RegExp?][] = [
   ...[[Q], ['spent £5 on coffee'], ['@+3h'], ['split £48 dinner with jay'], ['what can i spend today'], ['👍'], ['save £300 for a bike by march']]
     .map((mid): [string, string[], string[], string[]] => [`ask, then ${mid.join(',')}, then yes`, [...ASK, ...mid], ['yes'],
       // (Merge M6, finding 8: "👍" is the ask's yes now: the lunch becomes £15, and the later "yes" finds nothing open.)
-      mid[0] === 'spent £5 on coffee' ? ['500:COFFEE', L12] : mid[0] === 'split £48 dinner with jay' ? ['4800:DINNER', L12] : mid[0] === '👍' ? ['1500:LUNCH'] : [L12]]),
+      // (Terra round 4, H7: a message of its own that asks nothing newer, "how much is left this week", "spent £5 on coffee", "what can i
+      // spend today", has the ask put again after it, so the later "yes" is its yes: the lunch becomes £15.)
+      mid[0] === 'spent £5 on coffee' ? ['500:COFFEE', '1500:LUNCH'] : mid[0] === 'split £48 dinner with jay' ? ['4800:DINNER', L12] : mid[0] === '👍' || mid[0] === Q || mid[0] === 'what can i spend today' ? ['1500:LUNCH'] : [L12]]),
   ['B yes', ['spent £12 on lunch', 'spent £12 on taxi', Q, 'no it was £15'], ['yes'], [L12, '1500:TAXI']],
   ['B lunch was £15 not £12', ['spent £12 on lunch', 'spent £12 on taxi', Q, 'no it was £15'], ['lunch was £15 not £12'], [L12, '1200:TAXI'], /Do you mean the £12 on lunch\?/],
   ['B the lunch was £15', ['spent £12 on lunch', 'spent £12 on taxi', Q, 'no it was £15'], ['the lunch was £15'], [L12, '1200:TAXI'], /Do you mean the £12 on lunch\?/],

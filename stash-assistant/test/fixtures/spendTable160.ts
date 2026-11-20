@@ -70,7 +70,7 @@ export const LOG: LogRow[] = [
   ['spent £8 on lunch at pret', 800, 'lunch at pret', 'Food'],
   ['spent £15 on a book', 1500, 'book', 'Shopping'],
   ['paid £3.20 for the bus', 320, 'bus', 'Transport'],
-  ['spent £100 on a new phone case and charger', 10000, 'new phone case charger', 'Shopping'],
+  ['spent £100 on a new phone case and charger', 10000, 'new phone case and charger', 'Shopping'], // (Terra round 4, H2: was 'new phone case charger')
   ['bought a £20 top', 2000, 'top', 'Other'],
   ['spent £35 at boots for medicine', 3500, 'medicine', 'Health'],
   ['i spent £12, it was on lunch', 1200, 'lunch', 'Food'],

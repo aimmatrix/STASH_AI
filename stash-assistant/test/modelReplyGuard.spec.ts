@@ -106,7 +106,9 @@ describe('B4: normal replies are unchanged', () => {
       expect(replyLeak(reply, ctx), reply).toBeNull();
     }
     expect(guardReply(`You've got ${left} left this week.`, ctx)).toMatchObject({ ok: true });
-    expect(guardReply('Sorry, I can only help with your money, spending, bills, goals and shopping finds.', ctx)).toMatchObject({ ok: true });
+    // (Terra round 4, H1, expectation changed: "I can only help with…" from a model is a denial and is refused; the router's own line goes
+    // instead (the money-only line only to a text that is really off-topic, the neutral one otherwise). It reached money texts as an answer.)
+    expect(guardReply('Sorry, I can only help with your money, spending, bills, goals and shopping finds.', ctx)).toMatchObject({ ok: false });
   });
 
   it("a shop's web-style name, or a brand that is also a model's name, may be repeated when the engine's own data holds it", async () => {
