@@ -616,7 +616,8 @@ describe('with every flag unset nothing changes', () => {
     const w = await setup({ flags: {} });
     expect(await w.say("I've got a Clubcard")).toBe('I\'m not sure what you mean. Try "I spent £12 on lunch" or "what can I spend today".');
     expect(await w.say('stop asking about Tesco')).toBe('I\'m not sure what you mean. Try "I spent £12 on lunch" or "what can I spend today".');
-    expect(await w.say('what do you remember')).toBe(NOTHING_KEPT); // (quality push: it now says how to ask Stash to keep something)
+    // (Terra test, 20 Nov 2026: with nothing noted, what Stash keeps anyway is said, never "Nothing yet.": copy/memory.ts keptBasics.)
+    expect(await w.say('what do you remember')).toMatch(/^Here's what I keep:\n\n• Your name: /);
     w.state().payee = confirmedPayee;
     expect(await w.say('forget my bank details')).toBe('I\'m not sure what you mean. Try "I spent £12 on lunch" or "what can I spend today".');
     expect(w.state().payee).toEqual(confirmedPayee);

@@ -11,7 +11,7 @@ import { DAY_RE, fixTypos, openGoals } from './askRead';
 
 const GREETING = /^(?:(?:hey|hi|hiya|hello|yo|oi|morning|evening|afternoon)(?: there| stash)?\s+)+/;
 // ("so far", "before then", "is that ok" keep their word: only the filler use is dropped.)
-const DROP = /\b(?:please|pls|plz|again|btw|lol|lmao|tbh|haha+|innit)\b|\bso\b(?! far)|(?<!\b(?:before|till|until|til|since|by|after|from) )\bthen\b|^(?:ok|okay) /g;
+const DROP = /\b(?:please|pls|plz|again|btw|lol|lmao|tbh|haha+|innit|bro|bruv|fr|ngl|fam)\b|\bso\b(?! far)|(?<!\b(?:before|till|until|til|since|by|after|from) )\bthen\b|^(?:ok|okay) /g;
 /** Review fix 3 (finding 4): a leading yes / no / ok ("yes how much did i spend in october") is a reply word, not part of the question. */
 export const LEAD_REPLY = /^(?:(?:yes|yeah|yea|yep|yup|ya|no|nah|nope|ok|okay|sure|right|cool|alright)(?: then)?,?\s+)+/;
 

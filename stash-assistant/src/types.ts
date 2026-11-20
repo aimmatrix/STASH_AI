@@ -1745,7 +1745,9 @@ export interface UserState {
    * "£80" is the answer too. Read for FIND_FOLLOW_MS only (brain/findTurn.ts).
    */
   /** Live findings L5: `gift` when Stash asked what a gift's person likes (brain/findTurn.ts giftQuestion), with the limit they typed. */
-  findFollow?: { phrase: string; at: IsoTime; askedLimit?: boolean; gift?: { limit?: string } };
+  findFollow?: { phrase: string; at: IsoTime; askedLimit?: boolean; gift?: { limit?: string };
+    /** Terra test (20 Nov 2026): the cheapest price the last result showed (minor units, the search's currency), for "any cheaper?". */
+    cheapest?: number; currency?: string };
   splitAsk?: { totalMinor?: Pence; names?: string[]; label?: string; ref?: 'that'; /** "three ways": how many people with the person */ ways?: number; at: IsoTime;
     /**
      * Run 10 task 26.2 (PHOTO_SPLIT_ENABLED=1 only): the payments of a bank screenshot Stash asked about ("Which one do you want to split

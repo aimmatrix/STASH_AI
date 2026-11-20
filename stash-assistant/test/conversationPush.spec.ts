@@ -84,7 +84,8 @@ describe('the code answers lead with what was asked, in the period asked (no mod
     expect(out).toMatch(/this month so far/);
     expect(out).not.toMatch(/this week/);
     expect(out).toContain(month > 0 ? formatMoney(month) : 'Nothing on shopping');
-    expect(await w.ask('what did i blow on eating out last month')).toMatch(/last month \(October\)[\s\S]*eating out and groceries together/);
+    // (Terra test, 20 Nov 2026: eating out is its own payments now, never all food said as it.)
+    expect(await w.ask('what did i blow on eating out last month')).toMatch(/on eating out and takeaways last month \(October\)/);
   });
 
   // (Review fix 2, finding 1: spent in the house format, as the week's status and every fixed reply say it: £12.50 is "£13".)

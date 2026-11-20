@@ -81,6 +81,12 @@ export function rememberedParts(items: MemoryItem[], today: IsoDay): string[] {
   return items.slice(0, 16).map((m) => (m.kind === 'event' && m.day ? `${m.label} ${when(m.day, today)}` : m.label));
 }
 
+/** Terra test (20 Nov 2026): "what do you know about me" with nothing noted: what Stash keeps anyway (brain/memoryTurn.ts keptBasics). */
+export function keptBasics(lines: string[]): string {
+  if (lines.length === 0) return NOTHING_KEPT;
+  return listBlock(`Here's what I keep:`, lines, `Nothing else is noted yet. Say "remember that…" and I'll keep it.`);
+}
+
 export const NOTHING_KEPT = `Nothing yet. I only keep things that help with your money, like plans coming up. Say "remember that…" and I'll keep it.`;
 
 /**
