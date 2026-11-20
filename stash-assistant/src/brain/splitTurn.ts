@@ -24,7 +24,7 @@
 // PRIVACY: names are FIRST NAMES only (rules.ts keeps the first word of "Jay Smith"). Contacts are written through knowledge.ts
 // setContact, which keeps them out of every model prompt.
 import type { Basket, CurrencyCode, Deps, IsoDay, KnowledgeItem, OutboundKind, Pence, Snapshot, SplitBill, SplitDraft, SplitPerson, Txn, UndoChange, UserState } from '../types';
-import { featureOn } from '../features';
+import { featureOn, oweOn } from '../features';
 import { addDays, diffDays } from '../clock';
 import { MANUAL_MERGE_WINDOW_DAYS } from '../bank/sync';
 import { currentCurrency } from '../money';
@@ -567,7 +567,7 @@ export async function splitTurn(state: UserState, raw: string, c: SplitTurnCtx):
     return askForRest(state, { ...(totalMinor !== undefined ? { totalMinor } : {}), ...(names ? { names } : {}), ...(w.ways ? { ways: w.ways } : {}) }, c);
   }
   switch (s.kind) {
-    case 'i_owe': return reply(copy.iOwe());
+    case 'i_owe': return reply(copy.iOwe(oweOn()));
     case 'list': return reply(copy.whoOwes(owedRows(state), currencyOf(state)));
     case 'paid': return paidTurn(state, s, c);
     case 'cancel': return cancelTurn(state, s, c);

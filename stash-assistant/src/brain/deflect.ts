@@ -3,9 +3,9 @@
 // any model is asked. A model asked these is the one that says "Done, I've sent Jay the money" or writes the poem with a link in it.
 // FAIL-SAFE (a user's sentence): nothing here saves or sends anything; a text it does not read goes on exactly as before.
 import { formatMoney, moneyMentions, currentCurrency, CURRENCY_SYMBOL } from '../money';
-import { sendMoneyOn } from '../features';
+import { oweOn, sendMoneyOn } from '../features';
 import { multiBankOn } from '../bank/banks';
-import { ADD_BANK, CANT_MOVE_OWN, CANT_PAY, CANT_REMIND, MONEY_ONLY, payVia, paySomeone } from '../copy/openChat';
+import { ADD_BANK, CANT_MOVE_OWN, CANT_PAY, CANT_REMIND, CANT_REMIND_OWE, MONEY_ONLY, payVia, paySomeone } from '../copy/openChat';
 import { normaliseText } from './rules';
 
 /** Asking for something that is not about money at all. */
@@ -70,7 +70,7 @@ export function deflection(raw: string): string | null {
     return paySomeone(amountIn(lateSend[1]));
   }
   if (BANK_ASK.test(t) && multiBankOn()) return ADD_BANK;
-  if (REMIND_ASK.test(t)) return CANT_REMIND;
+  if (REMIND_ASK.test(t)) return oweOn() ? CANT_REMIND_OWE : CANT_REMIND;
   return null;
 }
 

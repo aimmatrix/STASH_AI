@@ -91,8 +91,12 @@ export function notSaved(owed = false): string {
   return "OK, I haven't split it. Nothing's saved.";
 }
 
-/** "I owe Jay £20": out of scope (owner question). */
-export function iOwe(): string {
+/**
+ * "I owe Jay £20": out of scope (owner question). With OWE_ENABLED people are read by brain/oweTurn.ts first, so what gets here is
+ * owed to a company ("i owe klarna 120", Terra stress test T2#27): the line says the real reason, and that the payment still counts.
+ */
+export function iOwe(owe = false): string {
+  if (owe) return 'I can only note money you owe a person, like "I owe Jay £20", so I haven\'t saved that. When the payment leaves your bank, I\'ll count it.';
   return "I only keep track of money people owe you, so I haven't saved that.";
 }
 

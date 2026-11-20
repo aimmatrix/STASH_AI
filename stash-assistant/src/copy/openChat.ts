@@ -25,3 +25,8 @@ export const ADD_BANK = 'To add another bank, say "add a bank".';
 
 /** "remind me to pay rent on friday": no feature sets that reminder. */
 export const CANT_REMIND = 'I can\'t set reminders for that. Try "what bills are coming up?"';
+/**
+ * Terra stress test (20 Nov 2026, T2#28): with OWE_ENABLED the one reminder Stash can set is for money owed to a person, so the line
+ * says that (the real reason) instead of claiming no reminders at all.
+ */
+export const CANT_REMIND_OWE = 'The only reminder I can set is for money you owe a friend: say "I owe Jay £20" and I\'ll find a good day to pay and remind you. For anything else, a reminder on your phone is the surest way.';
