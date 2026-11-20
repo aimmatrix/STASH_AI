@@ -41,9 +41,9 @@ Cost, one conversation-eval run on lite, all model calls: input tokens 281k -> 2
 | eval-open "when do I get paid?" | lite | rules bug fixed: after two refusals a plain ask gets its code answer, never "Here's how I got £230" |
 | understanding not-7 "my mum keeps asking about my accounts" | lite | prompt (a text that only tells something is not a command) |
 
-Still open on lite: tester-1 "why am i always broke by the end of the month" (leads with November so far, every lite run) and
-"what is my weekly budget now" (says the full week's £229, the check wants this week's £196 since they joined; 3.6 and 3.8 say
-£196). Understanding two-1 / two-2 ("coffee 3.20 and what about my goals") fail about once a run: the reply answers the goals
+Still open on lite: tester-1 "why am i always broke by the end of the month" (leads with November so far, every lite run).
+("what is my weekly budget now" said the full week's £229 where the check wants this week's £196 since they joined; since 20 Nov 2026
+it is answered by code, askAnswers.ts weekBudgetReply, so no model gives that figure.) Understanding two-1 / two-2 ("coffee 3.20 and what about my goals") fail about once a run: the reply answers the goals
 half; that line logs a spend, so it was not touched.
 
 ## Prompt sizes (characters)
