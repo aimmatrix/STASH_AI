@@ -23,6 +23,14 @@ export function stillSearching(): string {
 }
 
 /**
+ * Terra round 2 (R4): "any cheaper?" while the search still runs: no second search; the running one already looks at the low end, and
+ * keeps to the limit they said.
+ */
+export function stillLookingCheaper(forWhat: string, limited: boolean): string {
+  return `Your search for ${forWhat} is still running. I'll send you the cheapest I find${limited ? ', all under that' : ''}.`;
+}
+
+/**
  * An item Stash will not search for: adult products, weapons, vapes and tobacco, alcohol, gambling products (search/blocked.ts; one
  * line for all of them, task 15.2). Advice never gets here: it gets the usual "can't advise" line.
  */

@@ -700,3 +700,43 @@ describe('Terra G: late results, a new ask, "any cheaper?"', () => {
     expect(sent.map((m) => m.text).join('\n')).not.toMatch(/only help with money/);
   });
 });
+
+// Terra round 2 (R4, 20 Nov 2026, live rig with the real search and SEARCH_PER_PERSON_DAY=2): "any cheaper?" while the kettle search ran
+// started a second search with the £30 limit dropped ("find cheap a cheap kettle", where the £48 kettle came from); the result landed under
+// two later texts with no label (the rig's clock stamped them all alike) and with the home question tacked on.
+describe('Terra round 2 (R4): one search at a time, its limit kept, a late result labelled', () => {
+  const say = (w: World, text: string) => handleInbound(w.deps, { userId: w.userId, text, channel: 'simulator' });
+  it('"any cheaper?" during the search is no second search; the late result says what it was for, keeps the limit and asks nothing', async () => {
+    useEnv({ ...SEARCH_ENV, SEARCH_PER_PERSON_DAY: '2', HOME_COUNTRY_ENABLED: '1' });
+    const w = await world();
+    let release!: () => void;
+    w.parallel.hold = new Promise<void>((r) => { release = r; });
+    const before = w.outbox().length;
+    // (The clock is never moved: every text has the same time, as on the rig.)
+    await say(w, 'find me a cheap kettle under 30');
+    const cheaper = await say(w, 'any cheaper?');
+    expect(cheaper.map((m) => m.text)).toEqual(['Your search for kettle under £30 is still running. I\'ll send you the cheapest I find, all under that.']);
+    await say(w, 'how much left today');
+    release();
+    await findsSettled();
+    const sent = w.outbox().slice(before).map((m) => m.text);
+    const results = sent.filter((t) => t.includes('https://'));
+    expect(results).toHaveLength(1);
+    expect(results[0]).toMatch(/^Your search for kettle under £30: here are 2 I found:/);
+    expect(results[0]).not.toMatch(/Is that right|which country/);
+    // Every search request kept the £30 limit (no search without it was ever sent).
+    const searches = w.parallel.bodies.filter((b) => b.includes('search_queries'));
+    expect(searches.length).toBeGreaterThan(0);
+    for (const b of searches) expect(b).toMatch(/under £30/);
+    expect(w.state().findFollow).toMatchObject({ limit: '£30' });
+  });
+
+  it('"any cheaper?" after a search that showed nothing searches the same thing, cheap, under the same limit (never "cheap a cheap")', async () => {
+    const { followUpFind } = await import('../src/brain/findTurn');
+    const now = new Date(START);
+    const state = { findFollow: { phrase: 'a cheap kettle', at: START, limit: '£30' }, outbox: [] } as unknown as UserState;
+    expect(followUpFind(state, 'any cheaper?', now)).toBe('find cheap kettle under £30');
+    const shown = { findFollow: { phrase: 'a cheap kettle', at: START, limit: '£30', cheapest: 1499, currency: 'GBP' }, outbox: [] } as unknown as UserState;
+    expect(followUpFind(shown, 'any cheaper?', now)).toBe('find kettle under £14.99');
+  });
+});

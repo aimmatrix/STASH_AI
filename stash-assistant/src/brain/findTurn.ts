@@ -309,6 +309,13 @@ export async function findTurn(state: UserState, raw: string, ctx: FindCtx): Pro
   if (!findOn(env)) return false;
 
   const pending = activeFinds.get(ctx.deps.store)?.get(ctx.userId);
+  // Terra round 2 (R4): "any cheaper?" while the search still runs is never a second search (live: it dropped the £30 limit and showed a
+  // £48 kettle): the running one is the answer, and it keeps to the limit said.
+  const running = pending?.size ? latestRequest.get(ctx.deps.store)?.get(ctx.userId) : undefined;
+  if (running && CHEAPER_RE.test(String(raw ?? '').replace(/[’‘`]/g, "'").replace(/\s+/g, ' ').trim().replace(/[\s?.!]+$/, '').replace(/^(?:ok(?:ay)?|so|and|well|hmm|actually|sorry)[,!.]?\s+/i, ''))) {
+    await ctx.say('reply', copy.stillLookingCheaper(searchedFor(running), running.budgetSource !== 'unknown' && !!running.priceMax));
+    return true;
+  }
   if (pending?.size && /^(?:any (?:update|updates|luck|results|news)(?: on (?:the |my )?search)?|(?:are you |you )?still (?:searching|looking)|what about (?:the |my )?search|is (?:the |my )?search (?:done|ready)|(?:what'?s|what is) (?:the |my )?search status|(?:have|did) you (?:found|find) (?:anything|it|anything yet)|where (?:are|is) (?:the |my )?(?:results|search)|(?:how'?s|how is) (?:the |my )?search(?: going)?)[?!.\s]*$/i.test(raw.trim())) {
     await ctx.say('reply', copy.stillSearching());
     return true;
@@ -405,8 +412,10 @@ export function followUpFind(state: UserState, raw: string, now: Date): string |
   // (Terra test, 20 Nov 2026: "any cheaper?" after a result: the same thing, under the cheapest price it showed. Before any result,
   // "cheap <item>" again, which the search reads as wanting the low end.)
   if (CHEAPER_RE.test(t)) {
-    if (f.cheapest && f.cheapest > 0) return `find ${f.phrase} under ${formatAnyCurrency(f.cheapest / minorUnitFactor(f.currency ?? 'GBP'), f.currency ?? 'GBP').replace(/\.00$/, '')}`;
-    return `find cheap ${f.phrase}`;
+    // (Terra round 2, R4: never "cheap a cheap kettle", and never past the limit the last search was given.)
+    const item = f.phrase.replace(/^(?:(?:a|an|the|some)\s+)?(?:(?:cheap|cheapest|budget|affordable)\s+)+/i, '').trim() || f.phrase;
+    if (f.cheapest && f.cheapest > 0) return `find ${item} under ${formatAnyCurrency(f.cheapest / minorUnitFactor(f.currency ?? 'GBP'), f.currency ?? 'GBP').replace(/\.00$/, '')}`;
+    return `find cheap ${item}${f.limit ? ` under ${f.limit}` : ''}`;
   }
   const max = FOLLOW_MAX_RE.exec(t);
   if (max) return `find ${f.phrase} up to ${(max[1] ?? max[2] ?? max[3]).replace(/\s+/g, '')}`;
@@ -431,7 +440,9 @@ function rememberFind(state: UserState, text: string, reading: FindReading, now:
   const phrase = findPhrase(text);
   const item = phrase ? withoutNames(phrase, ownNames(state)).replace(KEPT_AMOUNT_RE, ' ').replace(/\s+/g, ' ').replace(/[\s,:-]+$/, '').trim() : '';
   if (!item) { delete state.findFollow; return; }
-  state.findFollow = { phrase: item, at: now.toISOString(), ...(reading.kind === 'skip' ? { askedLimit: true } : {}) };
+  const cap = reading.kind === 'search' && reading.request.budgetSource !== 'unknown' && reading.request.priceMax ? reading.request.priceMax.minor : null;
+  const limit = cap && reading.kind === 'search' ? formatAnyCurrency(cap / minorUnitFactor(reading.request.currency), reading.request.currency).replace(/\.00$/, '') : undefined;
+  state.findFollow = { phrase: item, at: now.toISOString(), ...(reading.kind === 'skip' ? { askedLimit: true } : {}), ...(limit ? { limit } : {}) };
 }
 
 /** Searches still running, so a test (or a clean shutdown) can wait for their second reply. */
@@ -445,6 +456,10 @@ const requestKey = (r: ShoppingRequestV1): string => JSON.stringify({ ...r, quer
  * nothing when it returns ("i need a birthday present" got the kettle list). Scoped to the store, as activeFinds.
  */
 const latestFind = new WeakMap<Deps['store'], Map<string, string>>();
+/** Terra round 2 (R4): each person's latest search request (what "any cheaper?" during it is told it keeps to). Scoped as latestFind. */
+const latestRequest = new WeakMap<Deps['store'], Map<string, ShoppingRequestV1>>();
+/** How many texts the person has sent, trimmed ones counted (a late result is one with a text after its own, whatever the clock says). */
+const textsIn = (s: UserState): number => (s.inbox?.length ?? 0) + (s.threadTrimmed?.inbox ?? 0);
 
 /** Resolves when every search started so far has sent (or dropped) its second reply. */
 export async function findsSettled(): Promise<void> {
@@ -482,7 +497,11 @@ async function runFind(state: UserState, request: ShoppingRequestV1, ctx: FindCt
   let latest = latestFind.get(deps.store);
   if (!latest) { latest = new Map(); latestFind.set(deps.store, latest); }
   latest.set(userId, key);
-  const startedAt = ctx.now.getTime();
+  let requests = latestRequest.get(deps.store);
+  if (!requests) { requests = new Map(); latestRequest.set(deps.store, requests); }
+  requests.set(userId, request);
+  // (Terra round 2, R4: counted by texts, not by the clock: a rig or a quick burst stamps several texts with the same time.)
+  const textsAtStart = textsIn(state);
   const phraseAtStart = state.findFollow?.phrase;
   const clear = () => { pending!.delete(key); if (!pending!.size) people!.delete(userId); };
   try { await ctx.say('reply', copy.lookingNow()); } catch (e) { clear(); throw e; }
@@ -502,7 +521,7 @@ async function runFind(state: UserState, request: ShoppingRequestV1, ctx: FindCt
     // (A newer search replaced this one: its result would answer something they no longer asked.)
     if (latestFind.get(deps.store)?.get(userId) !== key) return;
     // (They texted again while it ran: the result says what it was for, so it never reads as the answer to that text.)
-    const late = (fresh.inbox ?? []).some((m) => Date.parse(m.at) > startedAt);
+    const late = textsIn(fresh) > textsAtStart;
     // The week as it is NOW, not at the start of the turn: the person may have logged a spend, or a bank payment may have landed,
     // while the search ran. Read from the re-read state when the reply is composed; if it cannot be read, no leave line at all.
     let remainingWeek: Pence | null;
@@ -519,7 +538,8 @@ async function runFind(state: UserState, request: ShoppingRequestV1, ctx: FindCt
     // paragraph (never on a refusal, "Looking now." or a "nothing passed my checks"). Asking records it, so it is asked only when a
     // result with HOME_QUESTION_ROOM after it fits (options are dropped from the end to make room, inside FIND_LIMIT).
     let tail: string | undefined;
-    if (wide) {
+    // (Terra round 2, R4: never on a late result: a question riding under an unrelated text reads as a reply to that text.)
+    if (wide && !late) {
       const probe = 'x'.repeat(HOME_QUESTION_ROOM);
       if (resultText(result, request, remainingWeek, nowMs, tz, { wide, late, tail: probe }).endsWith(`\n\n${probe}`)) {
         const question = homeQuestionFor(fresh, deps.clock.now(), env);
