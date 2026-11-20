@@ -192,8 +192,9 @@ again). No report within 20 seconds means it never got it, and the message is se
 are proven to arrive: at least 3 tagged sends have had a `message_scheduled` or `message_sent` report since the process started, and no
 accepted send from the last 15 minutes is still waiting for one. Not proven: exactly as before (failed, not retried). Two tries at most.
 Not verified against a live LoopMessage account: if its webhooks do not carry the tag, nothing changes. The detailed health view shows
-`imessageReports`, `imessageTimeoutConfirmed` and `imessageTimeoutRetried`; `imessageReports` above 0 after a few live iMessages is the
-sign the reports arrive. Tests: `test/knownBugsLoopTimeout.spec.ts`.
+`imessageReports` (every tagged report), `imessageReportsAccepted` (the ones that arm the retry), `imessageTimeoutConfirmed` and
+`imessageTimeoutRetried`. Live on the demo, 20 Nov 2026: 9 tagged reports for 9 sends, so LoopMessage does echo the tag; the log line
+`imessage report kind seen: <event>` names the kind it sends. Tests: `test/knownBugsLoopTimeout.spec.ts`.
 
 
 # Known bugs from the launch sweep (20 Nov 2026)

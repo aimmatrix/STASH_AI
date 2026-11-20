@@ -17,7 +17,9 @@ export const OPS_COUNTERS = [
   'modelBlocked', 'modelCutOff', 'modelStopped', 'modelRetries',
   // Known-bugs fix (20 Nov 2026, transport/loopConfirm.ts): LoopMessage's reports on our own sends that carried our tag; a timed-out
   // iMessage send its report then confirmed (kept, not sent again); a timed-out send with no report that was sent once more.
-  'imessageReports', 'imessageTimeoutConfirmed', 'imessageTimeoutRetried',
+  // (imessageReportsAccepted: the reports that came when LoopMessage took the message in, message_scheduled or message_sent. Only these
+  // arm the retry; a server that only ever sees delivered reports never retries.)
+  'imessageReports', 'imessageReportsAccepted', 'imessageTimeoutConfirmed', 'imessageTimeoutRetried',
 ] as const;
 export type OpsCounter = typeof OPS_COUNTERS[number];
 
@@ -56,7 +58,7 @@ export function summaryLine(c: Record<OpsCounter, number> = opsCounts()): string
     + `sends ${c.sends} (${c.sendFailures} failed, ${c.sendRetries} retried), rate-limited ${c.rateLimited}, `
     + `ticks ${c.ticks} (avg ${avg(c.tickMsTotal, c.ticks)} ms, max ${c.tickMsMax} ms), backups ${c.backups} (${c.backupFailures} failed), `
     + `duplicate texts ${c.duplicateTexts}, duplicate replies held back ${c.duplicateReplies}, tapbacks ${c.tapbacksIn}, `
-    + `imessage reports ${c.imessageReports} (${c.imessageTimeoutConfirmed} timed-out sends confirmed, ${c.imessageTimeoutRetried} sent again)`;
+    + `imessage reports ${c.imessageReports} (${c.imessageReportsAccepted} on acceptance, ${c.imessageTimeoutConfirmed} timed-out sends confirmed, ${c.imessageTimeoutRetried} sent again)`;
 }
 
 /** Hardening D7 (OPS-9): logs summaryLine() once a UTC day, at the first call at or after DAILY_SUMMARY_HOUR_UTC. */

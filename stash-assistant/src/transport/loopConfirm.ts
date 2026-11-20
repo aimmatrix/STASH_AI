@@ -16,8 +16,9 @@
 // though LoopMessage holds the message. FAIL-SAFE: unsure whether the first send went means NOT retried.
 //
 // NOT verified against a live LoopMessage account (the docs only): if its webhooks do not carry the tag, or no accepted report is ever
-// sent, `proven()` stays false and nothing changes from before. Counters (opsCounters): imessageReports, imessageTimeoutConfirmed,
-// imessageTimeoutRetried.
+// sent, `proven()` stays false and nothing changes from before. Counters (opsCounters): imessageReports (every tagged report),
+// imessageReportsAccepted (the accepted kind, the only ones that arm the retry), imessageTimeoutConfirmed, imessageTimeoutRetried. The
+// first report of each event name is logged once per process (the event name only), so the kind LoopMessage sends can be read.
 
 /** How long a timed-out send waits for LoopMessage's report before it is taken as never received. */
 export const CONFIRM_WAIT_MS = 20_000;
@@ -27,6 +28,9 @@ const KEEP_MS = 15 * 60 * 1000;
 const TAG = 'stash:';
 /** The reports that come when LoopMessage takes a message in (not when the phone gets it). */
 const ACCEPTED_EVENTS = new Set(['message_scheduled', 'message_sent']);
+
+/** Is this report the kind that comes as soon as LoopMessage takes a message in (the only kind that proves anything: see the top)? */
+export function isAcceptedReport(event: string): boolean { return ACCEPTED_EVENTS.has(event); }
 
 export interface LoopReport { messageId?: string; failed: boolean }
 

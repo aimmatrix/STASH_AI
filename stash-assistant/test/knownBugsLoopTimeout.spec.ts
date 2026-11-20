@@ -60,6 +60,19 @@ describe('every iMessage send carries a tag LoopMessage echoes back', () => {
     expect(w.imSent().length).toBe(before.sends);
     expect(w.s().inbox.length).toBe(before.inbox);
     expect(opsCounts().imessageReports).toBe(1);
+    expect(opsCounts().imessageReportsAccepted).toBe(1);
+  });
+
+  it('a delivered report is counted, but not as an accepted one; each kind is logged once, by name only', async () => {
+    const w = await world();
+    await say(w, 'hello there');
+    const tag = String(w.imSent().at(-1)!.passthrough);
+    await report(w, 'message_delivered', tag, 'LMd1');
+    await report(w, 'message_delivered', tag, 'LMd2');
+    expect(opsCounts().imessageReports).toBe(2);
+    expect(opsCounts().imessageReportsAccepted).toBe(0);
+    const lines = w.logs.filter((l) => l.startsWith('imessage report kind seen'));
+    expect(lines).toEqual(['imessage report kind seen: message_delivered']);
   });
 
   it('a report with no tag, or a tag that is not ours, is ignored', async () => {
