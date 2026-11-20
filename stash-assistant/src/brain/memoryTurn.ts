@@ -3,7 +3,7 @@
 // was about it (forget, "what do you remember", or just telling Stash about a plan). Anything
 // else carries on to the normal routing, with the memory saved quietly.
 import type { IsoDay, Snapshot, UserState } from '../types';
-import { addDays, localParts } from '../clock';
+import { addDays, formatDayMonth, localParts } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { normaliseText } from './rules';
 import * as copy from '../copy/memory';
@@ -32,6 +32,21 @@ import {
 
 /** The evening-before text goes at 18:00 London; after that a plan for tomorrow gets its figures straight away. */
 export const EVE_HOUR = 18;
+
+/** What Stash keeps for anyone, for "what do you know about me" with nothing noted: their name, goals, bank payments and bills. */
+export function keptBasics(state: UserState): string[] {
+  const name = styleOf(state).callMe ?? state.profile.name.trim().split(/\s+/)[0];
+  const goals = state.goals.filter((g) => g.status === 'active' || g.status === 'paused').map((g) => g.name);
+  const bankTxns = state.txns.filter((t) => t.type !== 'cash_manual');
+  const first = bankTxns.reduce<string | null>((m, t) => (!m || t.date < m ? t.date : m), null);
+  const logged = state.txns.length - bankTxns.length;
+  return [
+    ...(name ? [`Your name: ${name}`] : []),
+    ...(first ? [`Your bank payments, from ${formatDayMonth(first as IsoDay)} ${first.slice(0, 4)}, and the bills and pay I spot in them`] : []),
+    ...(logged > 0 ? [`${logged === 1 ? 'One spend' : `${logged} spends`} you logged with me`] : []),
+    ...(goals.length > 0 ? [`Your goal${goals.length === 1 ? '' : 's'}: ${goals.join(', ')}`] : []),
+  ];
+}
 
 export function memoriesOf(state: UserState): MemoryItem[] {
   if (!Array.isArray(state.memories)) state.memories = [];
@@ -114,13 +129,17 @@ export function memoryTurn(
   if (asksWhatIRemember(raw)) {
     // Quality push: how they like replies is its own short list (brain/replyStyle.ts).
     const style = styleLines(styleOf(state));
-    if (!o.knowledge) return copy.remembered(activeMemories(memories, today), today, style);
-    const payee = payeeLineShown(state.payee);
-    return knowledgeCopy.rememberedAll([
+    const payee = o.knowledge ? payeeLineShown(state.payee) : null;
+    const parts = [
       ...copy.rememberedParts(activeMemories(memories, today), today),
-      ...knowledgeLinesShown(state),
+      ...(o.knowledge ? knowledgeLinesShown(state) : []),
       ...(payee ? [payee.charAt(0).toUpperCase() + payee.slice(1)] : []),
-    ], style);
+    ];
+    // (Terra test, 20 Nov 2026: "what do you know about me" got "Nothing yet." from an account with a bank's payments, goals and a name.
+    // With nothing noted, what Stash does keep is said: no figure, no bank's name, nothing private mode locks.)
+    if (parts.length === 0 && style.length === 0) return copy.keptBasics(keptBasics(state));
+    if (!o.knowledge) return copy.remembered(activeMemories(memories, today), today, style);
+    return knowledgeCopy.rememberedAll(parts, style);
   }
   // Quality push: "remember that I get paid on the 25th" is kept in their own words (memory.ts captureNote). While a flow waits for its
   // answer the text is that answer (as for plans below), so it is not read as a note.
