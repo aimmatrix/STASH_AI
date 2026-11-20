@@ -45,11 +45,14 @@ describe('A5: live 17 Nov texts', () => {
     expect(w.llm.replyCalls).toHaveLength(0);
   });
 
-  it('"can u pay jay the 20 for the pizza please": the send-money words, not a weekly status', async () => {
+  // Say it how you like (owner, 20 Nov 2026: "it needs certain prompting, which is horrible"): the wording is no longer answered with
+  // 'To pay Jay, say "send £20 to Jay"'; it IS that send (brain/actionWords.ts), with the send's own read-back and YES. Never a model.
+  it('"can u pay jay the 20 for the pizza please": the send itself, not a weekly status or "say it this way"', async () => {
     const w = await world('Done, I\'ve sent Jay the money.');
     const out = await w.say('can u pay jay the 20 for the pizza please');
-    // (Intent push, 20 Nov 2026: read as the send it plainly is, never "say send £20 to Jay"; this person has no bank that can pay yet.)
-    expect(out).toEqual(['To send money I need your UK bank linked first. Want me to send you a link? It takes about a minute.']);
+    const plain = await world('Done, I\'ve sent Jay the money.');
+    expect(out).toEqual(await plain.say('send £20 to Jay for the pizza'));
+    expect(out.join(' ')).not.toMatch(/To pay Jay, say/);
     expect(w.llm.replyCalls).toHaveLength(0);
   });
 

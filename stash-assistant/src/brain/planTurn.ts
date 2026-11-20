@@ -611,6 +611,17 @@ export function planOfferDue(state: UserState, raw: string, snap: Snapshot, now:
 }
 
 /**
+ * Say it how you like (20 Nov 2026, brain/actionWords.ts): "set my weekly budget to £200" may carry the same one offer when no plan is in
+ * use, it was never made, nothing is waiting and the engine could build a ready plan now. Reads only.
+ */
+export function planOfferFitsBudgetAsk(state: UserState, snap: Snapshot, now: Date, env: Env = process.env): boolean {
+  if (!planOn(env) || reviewPlanOf(state, env) || state.flow || moneyQuestionOpen(state, now)) return false;
+  if ((state.asked ?? []).some((e) => e.key.toLowerCase() === PLAN_OFFER_KEY) || !shouldAsk(state, PLAN_OFFER_KEY, now)) return false;
+  const build = categoryPlanFromAnalysis(snap.analysis, { weeklyFigure: snap.plan.budget, currency: accountCurrency(state), today: snap.today });
+  return build.plan.status === 'ready' && build.plan.targets.length > 0;
+}
+
+/**
  * The answer with the offer as its last line, opening the plan_offer flow and recording the ask, or undefined (nothing changes: the
  * answer goes as it is). Only an answer with no question of its own carries it (one '?' a message), and only when the whole still
  * passes checkMessage as a question. FAIL-SAFE: never a second message.

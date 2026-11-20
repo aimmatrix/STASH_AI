@@ -93,6 +93,8 @@ export const LOG: LogRow[] = [
   ['paid £12 for parking, would rather not have', 1200, 'parking', 'Transport'],
   ['spent £5 on coffee, might get another later', 500, 'coffee', 'Food'],
   ['spent £30 on drinks so cant go out tomorrow', 3000, 'drinks', 'Entertainment'],
+  // Say it how you like (owner, 20 Nov 2026, brain/actionWords.ts): "forked out" is a spending word, so it is logged (was MENU).
+  ['forked out £80 for car repairs', 8000, 'car repairs', 'Other'],
 ];
 
 export const NOT: NotRow[] = [
@@ -186,5 +188,4 @@ export const NOT: NotRow[] = [
 
 export const MENU: string[] = [
   "couldn't resist £8 on sweets at tesco",
-  'forked out £80 for car repairs',
 ];
