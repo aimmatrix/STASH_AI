@@ -336,7 +336,8 @@ describe('143: family words are names on a split', () => {
     // Unchanged: a family word that is not a name.
     ['split up with my brother', null],
     ['split my time between mum and dad', null],
-    ['split £60 with my boyfriend', null],
+    // (Terra round 3, S5: one person they live or work with is a name now, "my boyfriend" as "Boyfriend". Was null: that was the bug.)
+    ['split £60 with my boyfriend', { kind: 'new', totalMinor: 6000, names: ['Boyfriend'] }],
     ['split £60 with my mum yesterday', null],
   ];
 

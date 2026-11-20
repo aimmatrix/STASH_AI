@@ -110,9 +110,16 @@ describe('H1 + M5: a new amount changes a spend only when it is the last thing, 
     expect(cashOf(o.s)).toEqual(['1500:LUNCH']);
     expect(last(o)).toMatch(/Changed lunch from £12 to £15/);
   });
-  it.each(CORRECTIONS)('same day, something changed since (a top-up): "%s" changes nothing', async (text) => {
+  // (Terra round 3, S4: a fix that names today's spend by its thing AND its old amount is certain, so it changes that spend with things in
+  // between: "the lunch was £15 not £12" was "changes nothing" here, which was the bug (R#20). Every less sure wording still changes nothing.)
+  it.each(CORRECTIONS.filter((t) => t !== 'the lunch was £15 not £12'))('same day, something changed since (a top-up): "%s" changes nothing', async (text) => {
     expect(await changedBy([L, 'add £30 to holiday'], text)).toEqual([]);
     expect(goalsOf((await run([L, 'add £30 to holiday', text])).s)).toEqual(['Italy holiday=5000', 'Holiday=8000']);
+  });
+  it('same day, a top-up since: "the lunch was £15 not £12" names the lunch surely and changes it; the goals stay', async () => {
+    const o = await run([L, 'add £30 to holiday', 'the lunch was £15 not £12']);
+    expect(cashOf(o.s)).toEqual(['1500:LUNCH']);
+    expect(goalsOf(o.s)).toEqual(['Italy holiday=5000', 'Holiday=8000']);
   });
   it.each(CORRECTIONS)('logged yesterday (23 h ago): "%s" changes nothing', async (text) => {
     expect(await changedBy([{ hours: 4 }, L, { hours: 23 }], text)).toEqual([]);
