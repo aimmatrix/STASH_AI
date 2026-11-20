@@ -131,6 +131,61 @@ export function worryReply(raw: string, state: UserState, snap: Snapshot): strin
   return `${lead} ${fact} ${worryCopy.OFFER}`;
 }
 
+/**
+ * Intent push (20 Nov 2026, owner on the demo): "What would you suggest to make my finance better" got "I can't advise on that". Asking
+ * how to do better with their OWN money (spend less, save more, budget better) is not product advice: it gets the practical things from
+ * their figures (improveReply). A money product named in it (investing, a loan, a pension, a mortgage, debt) is left to the advice and
+ * debt lines as before.
+ */
+const IMPROVE = new RegExp([
+  String.raw`\b(?:what (?:would|do|could|can|should) (?:you|u) (?:suggest|recommend|advise)|what do (?:you|u) suggest|any (?:tips|suggestions|ideas|advice|pointers)|(?:give|got) (?:me )?(?:some |any )?(?:tips|suggestions|ideas|advice|pointers)|(?:tips|suggestions|ideas|advice) (?:for|on|to|about|how))\b`,
+  String.raw`\bhow (?:can|do|could|should|would|might) (?:i|we) (?:improve|fix|sort out|sort|get (?:better|on top of)|be better|do better|save (?:more|money|up|a bit|some)|spend less|cut (?:back|down)|budget|stop (?:overspending|spending so much|wasting money)|manage (?:my |our )?(?:money|finances|spending)|get (?:my|our) (?:finances|money|spending) (?:in order|sorted|on track|under control))\b`,
+  String.raw`\b(?:make|get) (?:my|our) (?:finances?|money|spending|budget|money situation) (?:better|healthier|in order|sorted|on track|under control)\b`,
+  String.raw`\bimprove (?:my|our) (?:finances?|money|spending|budget|savings?|money situation|situation)\b`,
+  String.raw`\b(?:help me|i want to|i need to|i'?d like to|want to|need to|trying to) (?:save (?:more|money)|spend less|cut (?:back|down)|budget better|be better with (?:my )?money|get better with (?:my )?money|sort (?:out )?my (?:finances|money))\b`,
+  String.raw`\bwhere (?:can|could|should) i (?:save|cut back|cut down|spend less)\b`,
+  String.raw`^(?:can you |could you |please )?help me (?:to )?(?:budget|save|plan my money|with my (?:budget|budgeting|money|finances|spending))\b`,
+  String.raw`^(?:i need |i want )?(?:help|some help) (?:with )?(?:my )?(?:budget(?:ing)?|money|finances|saving)$`,
+].join('|'));
+/** The first form ("what would you suggest") only counts when it is about doing better with money. */
+const IMPROVE_SUBJECT = /\b(?:financ\w*|money|spending|spend|save|saving|savings|budget\w*|better|improve|cut|tips?)\b/;
+/** A money product or debt named: the advice line (or the debt-help line), never this. */
+const PRODUCT = /\b(?:invest\w*|isas?|pensions?|crypto\w*|bitcoin|stocks?|shares|etfs?|mortgages?|remortgag\w*|loans?|credit cards?|overdraft|debts?|tax(?:es)?|propert(?:y|ies)|house|gold|premium bonds|insurance|interest rates?)\b/;
+export function improveAsk(raw: string): boolean {
+  const t = plain(raw).replace(/\?+$/, '').trim();
+  if (!t || t.length > 160 || PRODUCT.test(t) || OTHER_PERSON.test(t) || /[£₦$€]\s?\d|\d/.test(t)) return false;
+  if (/\bsav(?:e|ing)\s+(?:up\s+)?(?:for|towards?)\b/.test(t)) return false; // ("help me save for a car" is a goal)
+  if (!IMPROVE.test(t)) return false;
+  return IMPROVE_SUBJECT.test(t);
+}
+
+/** The goal line for the practical things: what they already put aside, or the offer to start. */
+function goalStep(state: UserState): string {
+  const active = state.goals.filter((g) => g.status === 'active' && (g.weeklyContribution ?? 0) > 0);
+  if (active.length === 0) return worryCopy.STEP_START_GOAL;
+  const g = [...active].sort((a, b) => (b.weeklyContribution ?? 0) - (a.weeklyContribution ?? 0))[0];
+  return active.length === 1 ? worryCopy.stepGoalOn(g.name, money(g.weeklyContribution ?? 0)) : worryCopy.stepGoalsOn(active.length, money(active.reduce((s, x) => s + (x.weeklyContribution ?? 0), 0)));
+}
+
+/** "How do I make my finances better": up to three things from their own figures, as a short list, then the offer to see the month. */
+export function improveReply(state: UserState, snap: Snapshot): string {
+  const w = weekLeft(state, snap);
+  const top = topKind(state, snap);
+  const lines: string[] = [];
+  if (w && !w.over && w.perDay > 0) lines.push(worryCopy.stepPerDay(money(w.perDay), moneyLeft(w.left)));
+  else if (w && !w.over) lines.push(worryCopy.stepLeftOnly(moneyLeft(w.left)));
+  else if (w) lines.push(worryCopy.STEP_OVER);
+  if (top) {
+    const quarter = Math.floor(top.amount / 4 / 100) * 100;
+    lines.push(quarter >= 500 ? worryCopy.stepTrim(top.name, money(top.amount), money(quarter)) : worryCopy.stepTopKind(top.name, money(top.amount)));
+  }
+  lines.push(goalStep(state));
+  return `${worryCopy.IMPROVE_LEAD}\n${lines.slice(0, 3).map((l) => `• ${l}`).join('\n')}\n\n${worryCopy.SEE_MONTH_OFFER}`;
+}
+
+/** The sentence a yes to SEE_MONTH_OFFER runs (brain/offer.ts). */
+export const SEE_MONTH_COMMAND = 'where did my money go this month';
+
 /** One or two practical things from their own figures. Never investing, never a product. */
 export function nextSteps(state: UserState, snap: Snapshot): string {
   const w = weekLeft(state, snap);

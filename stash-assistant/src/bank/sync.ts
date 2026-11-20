@@ -44,10 +44,12 @@ import { bankStateFrom } from './state';
 import { syncBankPause } from '../billing/bankPause';
 import { applyConsentEnd } from './consent';
 import { applySyncBalances } from './balances';
-import { balanceOn } from '../features';
+import { balanceOn, sendMoneyOn } from '../features';
 import { isDollar } from '../money';
 import { passkeyOn } from '../lock/config';
 import { NOTICE_NOT_YOU } from '../copy/security';
+import * as smCopy from '../copy/sendMoney';
+import { canSend } from '../brain/sendMoneyTurn';
 import { bankRelinkedTemplate, deliveryNotSent } from '../transport/templates';
 import { ConsentError, LinkError, SyncError, type LinkedBank, type SyncResult } from './types';
 import { KEY_ENV, VaultError, type Vault } from './vault';
@@ -782,6 +784,14 @@ export async function landBank(
     // that was linked): the answer to their own finished bank page, never a message of its own. Unset: exactly as before.
     : await deps.send(userId, 'bank_linked', withNotice(withPay(target ? bc.bankReplaced(label) : bc.bankAdded(label))));
   if (deliveryNotSent(done)) deps.log?.(`bank landed ${maskUserId(userId)}: the confirmation was not sent (${done.delivery?.status})`);
+  // Intent push (20 Nov 2026): a send asked for in the last 30 minutes, before any bank could pay, is offered again now one can (a yes
+  // runs it as typed: brain/offer.ts; the read-back and YES still come before anything is set up).
+  const waiting = state.sendWaiting;
+  delete state.sendWaiting;
+  if (waiting && mode.kind !== 'relink' && !deliveryNotSent(done) && now.getTime() - Date.parse(waiting.at) <= 30 * 60_000 && sendMoneyOn() && canSend(state, deps)) {
+    const ask = await deps.send(userId, 'question', smCopy.carryOn(waiting.text));
+    if (ask?.id && !deliveryNotSent(ask)) state.offer = { command: waiting.text, at: now.toISOString(), outId: ask.id };
+  }
   if (stillThere(deps, state)) deps.store.put(state);
   return { added: fresh.length, merged: m.merged, outcome: target ? 'replaced' : 'added' };
 }

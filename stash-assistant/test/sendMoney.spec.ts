@@ -471,7 +471,8 @@ describe('payee details stay private', () => {
   it('a bad sort code is refused in one line and nothing is kept', async () => {
     const w = await world();
     await w.say('send £20 to Jay');
-    expect(await w.say(`40-47 ${ACCOUNT} Jay Smith`)).toBe("That sort code doesn't look right. UK sort codes are 6 digits, like 12-34-56. Can you check it?");
+    // (Intent push, 20 Nov 2026: the good account number is kept, sealed like the rest of the draft, and only the sort code asked again.)
+    expect(await w.say(`40-47 ${ACCOUNT} Jay Smith`)).toBe("Got the account number ending 7729. That sort code doesn't look right though: UK sort codes are 6 digits, like 12-34-56. Can you check it?");
     expect(JSON.stringify(w.s())).not.toContain(ACCOUNT);
   });
 
@@ -662,5 +663,37 @@ describe('"my payees": everyone saved, one line each', () => {
     vi.unstubAllEnvs();
     const off = await world({ env: { SEND_MONEY_ENABLED: '' } });
     expect(await off.say('my payees')).not.toContain('pay yet');
+  });
+});
+
+// ===========================================================================
+// Intent push (20 Nov 2026, owner on the demo): the details typed in pieces are kept; no bank that can pay is said plainly and offered.
+describe('intent push: details in pieces, no bank that can pay', () => {
+  it('a good sort code beside a bad account number is kept; the account number then the name finish it', async () => {
+    const w = await world();
+    expect(await w.say('Send £20 to bruh')).toBe("What's Bruh's sort code, account number and the name on their account?");
+    expect(await w.say('125423 12312332132')).toBe("Got the sort code 12-54-23. That account number doesn't look right though: UK account numbers are 8 digits. Can you check it?");
+    expect(await w.say('12332123')).toMatch(/name on (?:their|the|Bruh's) account|What name/i);
+    const back = await w.say('Bruh Smith');
+    expect(back).toMatch(/^Send £20 to Bruh Smith \(sort code 12-54-23, account ending 2123\)/);
+    expect(w.paths()).toEqual([]);
+  });
+
+  it('the account number first, then the sort code', async () => {
+    const w = await world();
+    await w.say('send £20 to bruh');
+    expect(await w.say('12332123')).toBe("Got the account number ending 2123. What's the sort code? It's 6 digits, like 12-34-56.");
+    expect(await w.say('12-54-23 Bruh Smith')).toMatch(/^Send £20 to Bruh Smith \(sort code 12-54-23, account ending 2123\)/);
+  });
+
+  it('no bank that can pay: one plain line with the offer; "yes" sends the link to add one', async () => {
+    const w = await world({ link: 'none', env: { MULTI_BANK_ENABLED: '1' } });
+    const no = await w.say('send £20 to Jay');
+    expect(no).toMatch(/^To send money I need/);
+    expect(no).toMatch(/Want me to send you a link/);
+    const link = await w.say('yes please');
+    expect(link).toMatch(/link/i);
+    expect(link).toMatch(/https?:\/\//);
+    expect(w.paths()).toEqual([]);
   });
 });

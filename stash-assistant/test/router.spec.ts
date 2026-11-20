@@ -834,7 +834,7 @@ describe('advice topics', () => {
     const { say } = await setup({ llm });
     const out = await say(text);
     expect(out).toHaveLength(1);
-    expect(out[0].text).toBe("I can't advise on that, but I can show you what you've got to spend.");
+    expect(out[0].text).toBe("I can't advise on money products like that, but MoneyHelper (moneyhelper.org.uk) gives free, impartial help. I can show you where your money's going, though. Want to see this month?");
     expect(llm.replyCalls).toHaveLength(0);
     expect(llm.classifyCalls).toHaveLength(0);
   });

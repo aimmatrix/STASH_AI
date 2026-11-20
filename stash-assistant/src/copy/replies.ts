@@ -308,7 +308,8 @@ export function skipped(): string {
 }
 
 export function cantAdvise(): string {
-  return "I can't advise on that, but I can show you what you've got to spend.";
+  // Intent push (20 Nov 2026): the offer is a real one now (a yes shows the month, brain/offer.ts), and it says where advice can be had.
+  return "I can't advise on money products like that, but MoneyHelper (moneyhelper.org.uk) gives free, impartial help. I can show you where your money's going, though. Want to see this month?";
 }
 
 export function fallbackKnown(i: { day: DayState; plan: WeekPlan }): string {

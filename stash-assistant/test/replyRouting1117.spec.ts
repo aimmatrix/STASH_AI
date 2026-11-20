@@ -31,7 +31,7 @@ describe('send money', () => {
   it('an account number with the wrong length says what UK numbers look like and asks again', async () => {
     const w = await withJayTest();
     await sayAll(w, 'send £3 to Muhammad in 1 minute');
-    expect(await sayAll(w, '003618 162629178')).toBe("That account number doesn't look right. UK account numbers are 8 digits. Can you check it?");
+    expect(await sayAll(w, '003618 162629178')).toBe("Got the sort code 00-36-18. That account number doesn't look right though: UK account numbers are 8 digits. Can you check it?");
   });
 
   it('"Jay test send £3" after a refused account number is a send to the saved Jay test, never logged', async () => {

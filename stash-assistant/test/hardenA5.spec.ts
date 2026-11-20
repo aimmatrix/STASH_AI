@@ -48,7 +48,8 @@ describe('A5: live 17 Nov texts', () => {
   it('"can u pay jay the 20 for the pizza please": the send-money words, not a weekly status', async () => {
     const w = await world('Done, I\'ve sent Jay the money.');
     const out = await w.say('can u pay jay the 20 for the pizza please');
-    expect(out).toEqual(['To pay Jay, say "send £20 to Jay".']);
+    // (Intent push, 20 Nov 2026: read as the send it plainly is, never "say send £20 to Jay"; this person has no bank that can pay yet.)
+    expect(out).toEqual(['To send money I need your UK bank linked first. Want me to send you a link? It takes about a minute.']);
     expect(w.llm.replyCalls).toHaveLength(0);
   });
 

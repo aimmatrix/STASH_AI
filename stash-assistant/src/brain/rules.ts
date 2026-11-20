@@ -482,7 +482,8 @@ export function parseGoalPhrase(raw: string, today: IsoDay, original: string = r
   // "£50 a week for a wedding" is how fast, not how much: leave the target to be asked.
   const perPeriod = new RegExp(`(?:${AMOUNT_TOKEN().source})\\s*(?:a|per|every|each)\\s+(?:week|wk|month|fortnight)\\b|\\b(?:weekly|monthly)\\b`).test(t);
   if (target !== null && target > 0 && !perPeriod) out.target = target;
-  const stop = '(?=\\s+(?:by|before|until|till|in\\s+\\d|in\\s+(?:a|an|one|two|three|four|five|six)\\b|on|from|next|this|for|that|and|so)\\b|$)';
+  // (Intent push, 20 Nov 2026: "in July" is when, never part of the name: "Dubai", not "Dubai in July".)
+  const stop = '(?=\\s+(?:by|before|until|till|in\\s+\\d|in\\s+(?:a|an|one|two|three|four|five|six)\\b|in\\s+(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|the summer|summer|spring|autumn|winter|easter)\\b|at christmas|on|from|next|this|for|that|and|so)\\b|$)';
   // "so I can go to Italy", "to go Italy", "so we can buy a car"
   {
     const lead = '\\b(?:so (?:that )?(?:i|we) can|so i could|in order to|to)\\s+';
@@ -498,7 +499,7 @@ export function parseGoalPhrase(raw: string, today: IsoDay, original: string = r
   }
   // "goal: £800 holiday", "new pot £300 christmas": the words left over are the name.
   if (!out.name) {
-    const bare = t.match(/^(?:new |start (?:a )?|set (?:a )?)?(?:savings? )?(?:goal|pot|fund)\b:?\s*(.+)$/);
+    const bare = t.match(/^(?:new |start (?:a )?|set (?:a )?|(?:please )?add (?:a |another )?(?:new )?)?(?:savings? )?(?:goal|pot|fund)\b:?\s*(.+)$/);
     if (bare) {
       const words = bare[1].replace(AMOUNT_TOKEN(), ' ').replace(SIGNS(), ' ').split(/\s+/)
         .filter((w) => w && !['for', 'of', 'to', 'a', 'an', 'my', 'the', 'by', 'in'].includes(w) && !MONTHS[w]);
@@ -1666,7 +1667,7 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
   if (/^(?:new|start|set|create|add|make)(?: me)?(?: a| another| my)?(?: new)?(?: savings?)? goal$|^(?:i )?(?:want|need|would like|'?d like) (?:to )?(?:set|start|make|create) (?:a )?(?:new )?(?:savings? )?goal$/.test(t)) {
     return res({ type: 'set_goal' }, 0.92);
   }
-  const startsGoal = /\b(?:set|start|make|create|open)\s+(?:me\s+)?(?:up\s+)?(?:a\s+|an\s+|another\s+|my\s+)?(?:new\s+)?(?:savings?\s+)?(?:goal|pot|fund)\b/.test(t)
+  const startsGoal = /\b(?:set|start|make|create|open)\s+(?:me\s+)?(?:up\s+)?(?:a\s+|an\s+|another\s+|my\s+)?(?:new\s+)?(?:savings?\s+)?(?:goal|pot|fund)\b|^(?:please\s+)?add\s+(?:a\s+|an\s+|another\s+)?(?:new\s+)?(?:savings?\s+)?(?:goal|pot)\b/.test(t)
     || (amount !== null && /^(?:new\s+)?(?:savings?\s+)?(?:goal|pot)\b/.test(t));
   // "I need £200 for my mum's birthday", "want to go to Italy, need about £500": money wanted, not spent.
   const wantsMoneyFor = (parseMoney(t) ?? amount) !== null && /\b(?:need|needs|want|wanna|hoping|trying|gotta)\b/.test(t)

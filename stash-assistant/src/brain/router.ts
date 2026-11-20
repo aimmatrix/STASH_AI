@@ -75,11 +75,13 @@ import * as splitPaidCopy from '../copy/splitPaid';
 import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
 import { payeeTurn } from './payeeTurn';
 import { requestTurn, takeWaiting } from './requestTurn';
-import { notMeSendTurn, sendMoneyTurn } from './sendMoneyTurn';
+import { notMeSendTurn, readSendSentence, sendMoneyTurn } from './sendMoneyTurn';
 import { scheduledListTurn } from './sendLater';
 import { secretTurn } from './secretTurn';
 import { crisisReply } from './crisisTurn';
-import { ackReply, fixItFollowUp, helpAgain, lastWasShortfall, lastWasWorry, moneyWorry, nextAgain, nextSteps, plainAck, vagueFollowUp, worryReply } from './worryTurn';
+import { acceptsOffer, declinesOffer, liveOffer, offerFor } from './offer';
+import { OFFER_DECLINED } from '../copy/offer';
+import { ackReply, fixItFollowUp, helpAgain, improveAsk, improveReply, lastWasShortfall, lastWasWorry, moneyWorry, nextAgain, nextSteps, plainAck, SEE_MONTH_COMMAND, vagueFollowUp, worryReply } from './worryTurn';
 import { dormantTurn } from './dormantTurn';
 import { lockTurn } from './lockTurn';
 import { privateTurn } from './privateTurn';
@@ -124,8 +126,9 @@ import { budgetRemoveReply, planAutoTurn, planFlowTurn, planOfferDue, planOfferF
 import * as planCopy from '../copy/plan';
 import * as modelRead from '../copy/modelRead';
 import { adviceReason, guardReply, unsafeReason } from './guard';
-import { deflection, gibberish, offMoney, ownAccountsMove } from './deflect';
-import { MONEY_ONLY } from '../copy/openChat';
+import { deflection, gibberish, offMoney, ownMoveSides, payAskAsSend } from './deflect';
+import { ownAccountNamed, payFromBank, payOwnCard } from './ownAccounts';
+import { CANT_MOVE_OWN, MONEY_ONLY, ownAccountPay } from '../copy/openChat';
 import { moneyish } from './deflect';
 import { errorName, maskUserId } from '../log';
 import { AMOUNT_NOT_CHANGED, AMOUNT_SEND_AGAIN, MODEL_CAP, SEPARATE_SPEND, TURN_FAILED } from '../copy/turn';
@@ -171,6 +174,8 @@ interface Ctx {
   maybeCommand?: string;
   /** Review fix (finding 4): maybeCommand is an 'offer' command the model was sure of: offered before any open-chat answer. */
   offerFirst?: true;
+  /** Intent push (brain/offer.ts): the next message said this turn offers this sentence; a yes to it runs it. */
+  offerNext?: string;
   userId: string;
   now: Date;
   sent: OutboundMessage[];
@@ -560,6 +565,15 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // Hardening C22 / C16, always on: regulation, data, admin and "are you a robot" get fixed lines, never a model, before any open question.
   if (await trustTurn(raw, sayIt, { dataView: dataViewOn() })) return;
   c.scam = scamLineFor(state, raw, c.now) ?? undefined; // security S6.3 (SCAM_GUARD_ENABLED=1 only; unset, always undefined)
+  // Intent push (20 Nov 2026, brain/offer.ts): Stash's last message offered something ("Want to see where your money went this month?").
+  // "yes", "yes please show me", "go on" runs the offered sentence exactly as if they had typed it (the same handlers, the same read-back
+  // and yes before anything is saved or sent); a plain "no thanks" lets it go in one line. Anything else is read as usual.
+  { const offered = elsewhere || c.images ? undefined : liveOffer(state, c.now);
+    state.offer = undefined;
+    if (offered && raw) {
+      if (acceptsOffer(raw)) raw = offered.command;
+      else if (declinesOffer(raw) && !state.flow) return sayIt('reply', OFFER_DECLINED);
+    } }
   // A split question ("Who are you splitting the £90 with?") is answered by the very next message only, and only through splitTurn:
   // taken off here and put back just before splitTurn, so a message answered earlier (cancel, undo, billing, a flow) retires it.
   c.splitAsk = state.splitAsk;
@@ -654,7 +668,14 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // Merge M3 (MR1a finding 1): a yes or no that ended the send read-back hands on only the rest of the text, read with nothing open under
   // it able to take it (answerRest, parked): the leading yes or no answered the read-back, never an older open question.
   let restOnly: string | undefined;
-  if (await sendMoneyTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt, sayPayeeDetails: (kind, text, o) => sayLocked(c, 'payee_details', kind, text, o), handOver: (rest) => { restOnly = rest; } })) return;
+  // Intent push (20 Nov 2026): "pay my credit card", "pay off my fernway card": their OWN card (never the can't-advise line).
+  if (raw && !state.flow && !isLinking(state)) {
+    const card = payOwnCard(state, raw);
+    if (card) return sayIt('reply', ownAccountPay({ bank: card.bank, card: true, from: payFromBank(state, card.bank), ...(card.owed ? { owed: formatExact(card.owed) } : {}) }));
+  }
+  // Intent push (20 Nov 2026): "transfer £30 to jay", "can u pay jay the 20": read as the send it plainly is (never "say send £20 to Jay").
+  if (raw && !state.flow && !isLinking(state)) { const asSend = payAskAsSend(raw, state.goals.map((g) => g.name)); if (asSend && !readSendSentence(raw)) raw = asSend; }
+  if (await sendMoneyTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt, sayPayeeDetails: (kind, text, o) => sayLocked(c, 'payee_details', kind, text, o), handOver: (rest) => { restOnly = rest; }, offer: (command) => { c.offerNext = command; } })) return;
   if (restOnly !== undefined) raw = restOnly;
   const payeeHeld = state.flow?.type === 'payee' ? state.flow : undefined;
   if (await payeeTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt, clear: (r) => clearRest(c, refresh(state, c.now))(r), afterSave: () => takeWaiting(state, deps, c.now) })) return;
@@ -949,6 +970,12 @@ async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOption
   // Review fix 1 (finding 2): nothing here rewrites a name; code passes the preferred name in where it addresses them (addressName).
   // Round 6 X item 8 (review DAT-11): a thread mask travels with this one message (transport/outbox.ts recordOutbound).
   c.sent.push(await (o?.threadMask ? c.deps.send(c.userId, kind, out, { threadMask: o.threadMask }) : c.deps.send(c.userId, kind, out)));
+  // Intent push (brain/offer.ts): the offer rides this message; a yes to it (the next message, while this is the last thing said) runs it.
+  if (c.offerNext) {
+    const m = c.sent[c.sent.length - 1];
+    if (m?.id) c.state.offer = offerFor(c.offerNext, nowIso(c), m.id);
+    c.offerNext = undefined;
+  }
   // Hardening round 4 (item 1): the turn's last asking message, and the flow open as it was said (a flow is set before its question).
   if (asksSomething(out)) c.askBy = { text: out, ...(c.state.flow ? { flow: flowKey(c.state.flow) } : {}) };
 }
@@ -1105,6 +1132,20 @@ export function priceAnswer(raw: string): PriceAnswer | null {
   const word = c ? (c[1] ?? c[2] ?? c[3]) : undefined;
   const per = word === undefined ? undefined : word.startsWith('week') ? 'week' : word.startsWith('month') ? 'month' : 'year';
   return { pence, ...(per ? { per } : {}) };
+}
+
+/**
+ * Intent push (20 Nov 2026): a bare figure given as a cost Stash just asked for ("about 1500", "800 maybe", "1,200 all in"), read in the
+ * account's money. Only the figure and filler words: anything else in it is not read (null).
+ */
+export function bareCost(raw: string): PriceAnswer | null {
+  const t = normaliseText(raw).replace(/\b(?:about|around|roughly|approx(?:imately)?|maybe|probably|prob|like|ish|or so|i think|i reckon|all in|in total|total|for everything|altogether|tops|max|at least|at most|i guess|guess)\b/g, ' ')
+    .replace(/[~?!.]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const m = /^(\d{1,3}(?:,\d{3})+|\d{1,7})(?:\.(\d{1,2}))?$/.exec(t);
+  if (!m) return null;
+  const pounds = Number(m[1].replace(/,/g, ''));
+  const pence = Math.round(pounds * 100 + (m[2] ? Number(m[2].padEnd(2, '0')) : 0));
+  return Number.isFinite(pence) && pence > 0 ? { pence } : null;
 }
 
 /** "in 3 weeks", "in three weeks", "in 2 months", "next month": whole weeks until it, or undefined (this week, next week, no time said). */
@@ -1310,7 +1351,17 @@ async function feelingTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean
   // one short line.)
   const steps = nextSteps(state, snap);
   const stepsOrAgain = last?.text === steps ? nextAgain(state, snap) : steps;
-  if (moneyWorry(raw)) { c.readOnly = true; await say(c, 'reply', lastWasWorry(last?.text) ? stepsOrAgain : worryReply(raw, state, snap)); return true; }
+  if (moneyWorry(raw)) {
+    c.readOnly = true;
+    const again = lastWasWorry(last?.text);
+    if (!again) c.offerNext = 'what now'; // (the worry reply offers the practical things: a yes runs them, brain/offer.ts)
+    await say(c, 'reply', again ? stepsOrAgain : worryReply(raw, state, snap));
+    return true;
+  }
+  // Intent push (20 Nov 2026): "what would you suggest to make my finance better", "how can I save more": the practical things from
+  // their own figures, and the offer to see the month (never "I can't advise on that": doing better with their own money is no product).
+  // ("any suggestions for my budget" with a category plan saved is that plan's own suggestion, planSuggestTurn.)
+  if (improveAsk(raw) && !(state.categoryPlan && /\bbudget/i.test(raw))) { c.readOnly = true; c.offerNext = SEE_MONTH_COMMAND; await say(c, 'reply', improveReply(state, snap)); return true; }
   const vague = vagueFollowUp(raw);
   if (vague && (vague.money || talking)) { c.readOnly = true; await say(c, 'reply', stepsOrAgain); return true; }
   // (Rehearsal fix 6: "what can i do about it" right after a money-shortfall answer or a money worry: the practical things, by code.)
@@ -2089,7 +2140,13 @@ async function route(c: Ctx, raw: string): Promise<void> {
   //     A plain question a code answer reads in full (askRead.ts plainForCode: one period, nothing compared or judged, no follow-up) is
   //     the rules' own: answered by code with no model call. A follow-up, a correction or anything looser is read by the model first.
   // (Gemini replies, 19 Nov 2026: "move 20 from chase to plaid", between their own accounts, is one fixed line, never a model's.)
-  { const own = ownAccountsMove(raw, accountNamesOf(state), state.goals.map((g) => g.name)); if (own) { c.readOnly = true; return say(c, 'reply', own); } }
+  { const sides = ownMoveSides(raw, accountNamesOf(state), state.goals.map((g) => g.name));
+    if (sides) {
+      c.readOnly = true;
+      // (Intent push, 20 Nov 2026: the account it goes to, by name, and what is owed when it is a card.)
+      const to = ownAccountNamed(state, sides.to);
+      return say(c, 'reply', to ? ownAccountPay({ bank: to.bank, card: to.card, from: payFromBank(state, to.bank), ...(to.owed ? { owed: formatExact(to.owed) } : {}) }) : CANT_MOVE_OWN);
+    } }
   // (Gemini replies, 19 Nov 2026: "no i meant the italy holiday goal" names one goal and nothing else: that goal's status, by code. The
   // model kept the on-track answer it had just given, on every model; the status leads with what is saved and still to save.)
   if (!c.rewritten && !state.flow) {
@@ -2172,7 +2229,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // 5 to 8.
   // Hardening A7 (LLM-7), always on: "should i pay off my overdraft or build savings first?", "is gold a good buy right now": a money
   // product or debt asked as advice gets the can't-advise line here, before the code answers (transfers, spending) or any model.
-  if (isAdviceAsk(raw)) return say(c, 'reply', copy.cantAdvise());
+  if (isAdviceAsk(raw)) { c.offerNext = SEE_MONTH_COMMAND; return say(c, 'reply', copy.cantAdvise()); }
   // Owner test, 16 Nov 2026: "what did I get at Tesco" lists the saved receipt's items (MEDIA_ENABLED keeps receipts; null otherwise).
   const basketItems = basketItemsReply(raw, state);
   if (basketItems) return sayLocked(c, 'payments', 'reply', basketItems); // (security S4.4: a shop's items with their amounts)
@@ -2190,7 +2247,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // Hardening A5 (LLM-1, LLM-5), always on: a request no feature took to pay someone, link a bank or set a reminder, or one that is not
   // about money (a poem, a joke, a website), gets one fixed line here, before any model can claim it was done or write it.
   // (Polish run, rig A row 38: "asdfgh" is no words at all: the plain not-sure line by rule, never a model's money-only reply.)
-  const deflected = deflection(raw) ?? offMoney(raw) ?? (rr.intent.type === 'unknown' && gibberish(raw) ? copy.notSure() : null);
+  const deflected = deflection(raw, state.goals.filter((g) => g.status === 'active' || g.status === 'paused').map((g) => g.name)) ?? offMoney(raw) ?? (rr.intent.type === 'unknown' && gibberish(raw) ? copy.notSure() : null);
   if (deflected) return say(c, 'reply', deflected);
   // Run 10 task 28 (CONVO_TOPIC_ENABLED=1 only; unset, topicStep returns false before reading anything): a kept subject opened, or a
   // reply read against it. After every earlier step, so a waiting question, a flow, a split, a find, memory and balance win.
@@ -2245,9 +2302,8 @@ async function topicStep(c: Ctx, raw: string, rr: Rules, snap: Snapshot, waiting
       return topicNext(c, kept, snap);
     }
     state.topic = newTopic(opening, raw, c.now);
-    const ask = state.topic.kind === 'trip' && !state.topic.when ? topicCopy.ASK_WHEN : topicCopy.ASK_COST;
-    if (c.deps.llm) await topicModel(c, raw, snap, ask);
-    else await say(c, 'reply', ask);
+    // (Intent push, 20 Nov 2026: said by code, never a model: a model given the person's other goals answered with one of them.)
+    await say(c, 'reply', topicCopy.opening(state.topic, { asked: /\?\s*$/.test(raw.trim()) || /^(?:can|could|should|would|will|is|am|do)\b/i.test(raw.trim()) }));
     noteTopicAsked(c, state.topic);
     return true;
   }
@@ -2257,7 +2313,9 @@ async function topicStep(c: Ctx, raw: string, rr: Rules, snap: Snapshot, waiting
   if (!topic) return false;
   const live = topicLive(topic, c.now);
   const when = whenAnswer(raw, snap.today);
-  const price = priceAnswer(raw);
+  // (Intent push, 20 Nov 2026: "about 1500" or "800" straight after "Roughly how much will it cost?" is that cost in their money; a bare
+  // number anywhere else is never read as a price.)
+  const price = priceAnswer(raw) ?? (costJustAsked(c) ? bareCost(raw) : null);
   const range = !price && !when ? costRange(raw) : null;
   const pointed = pointsAt(raw, topic, !!(when || price || range));
   if (!live && !pointed) return false;
@@ -5795,7 +5853,8 @@ async function confirmGoal(c: Ctx, snap: Snapshot, choice: 'start' | 'smaller' |
 
   if (choice === 'start') {
     // Hardening C2 (MON-8): a goal that would take the whole week is not started by a yes; the proposal is shown again.
-    if (copy.goalTakesWholeWeek(proposal) && !linkingGoal(c)) { flow.at = nowIso(c); await say(c, 'goal_confirm', copy.goalConfirm(proposal, { leftThisWeek: leftWithGoal(c, proposal) })); return true; }
+    // (Intent push, 20 Nov 2026: the yes is answered in one line that says why and what to reply, never the same proposal again.)
+    if (copy.goalTakesWholeWeek(proposal) && !linkingGoal(c)) { flow.at = nowIso(c); await say(c, 'goal_confirm', copy.goalWholeWeekYes(proposal, { leftThisWeek: leftWithGoal(c, proposal) })); return true; }
     await activate(c, proposal);
     return true;
   }

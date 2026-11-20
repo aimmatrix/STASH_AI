@@ -20,6 +20,16 @@ export const CANT_PAY = "I can't send money for you. Your bank's app can do it i
 /** "move 20 from chase to plaid": money between their own accounts (Gemini replies, 19 Nov 2026). */
 export const CANT_MOVE_OWN = "I can't move money between your accounts. Your bank's app can do it in a minute.";
 
+/**
+ * Intent push (20 Nov 2026): money to one of their OWN accounts, named (typos included): what it is, what to do, and what they owe on a
+ * card. `from`: another of their banks with an everyday account. `owed`: formatted ('£142.50').
+ */
+export function ownAccountPay(i: { bank: string; card: boolean; from?: string; owed?: string }): string {
+  const app = i.from ? `your ${i.from} app` : "your bank's app";
+  if (i.card) return `${i.bank} is your own card, so I can't pay it off from here yet. You can pay it from ${app} in a minute.${i.owed ? ` You owe ${i.owed} on it right now.` : ''}`;
+  return `${i.bank} is one of your own accounts. I can't move money between your own accounts yet, but ${app} can do it in a minute.`;
+}
+
 /** "connect my other bank account for me" with multi-bank on, when the bank step did not read it. */
 export const ADD_BANK = 'To add another bank, say "add a bank".';
 
