@@ -752,7 +752,7 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
   if (detailsLike(raw)) scrubInbox(state, raw);
   switch (flow.awaiting) {
     case 'details': {
-      if (CANCEL.test(t)) return cancel(state, c);
+      if (CANCEL.test(t)) return cancel(state, c, draft.save ? copy.SAVE_CANCELLED : copy.CANCELLED);
       if (detailsLike(raw)) return takeDetails(state, flow, draft, raw, c);
       const name = nameReply(raw);
       // Fast transfer (owner, 20 Nov 2026): the full name on its own first ("Muhammad Usman") is kept, and only the numbers are asked for.
@@ -770,7 +770,7 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
       return false;
     }
     case 'holder': {
-      if (CANCEL.test(t)) return cancel(state, c);
+      if (CANCEL.test(t)) return cancel(state, c, draft.save ? copy.SAVE_CANCELLED : copy.CANCELLED);
       if (detailsLike(raw)) return retry(state, flow, c, payeeCopy.JUST_NAME);
       // Fast transfer: the send said again with the full name ("Send Muhammad usman £30"): that name is the one on the account.
       const again = draft.save ? null : readSendAny(raw, state);
@@ -985,7 +985,7 @@ async function saveNow(state: UserState, d: Draft, c: SendMoneyCtx): Promise<boo
   if (!validDetails(payee)) return cancel(state, c, copy.COULD_NOT_SAVE);
   keepPayee(state, c, payee);
   const last4 = payee.accountNumber.slice(-4);
-  const notice = `\n${copy.newPayeeNotice(d.name)}`;
+  const notice = `\n${copy.NOT_YOU}`;
   const full = copy.savedPayee(payee.holderName, d.name, last4, payeeBank(payee)) + notice;
   await c.say('reply', full, { threadMask: { full, kept: copy.savedPayee(d.name, d.name, last4) + notice } });
   return true;
@@ -1002,8 +1002,8 @@ async function saveAtReadBack(state: UserState, flow: Flow, draft: Draft, c: Sen
   const id = keepPayee(state, c, payee);
   const { holderName: _h, sortCode: _s, accountNumber: _a, bankName: _b, another: _o, ...rest } = draft;
   flow.sealed = seal(c, { ...rest, payeeId: id });
-  const full = `${copy.savedPayee(payee.holderName, draft.name, payee.accountNumber.slice(-4), payeeBank(payee))}\n${copy.newPayeeNotice(draft.name)}\n${copy.stillSend(amount)}`;
-  await c.say('question', full, { threadMask: { full, kept: `${copy.savedPayee(draft.name, draft.name, payee.accountNumber.slice(-4))}\n${copy.newPayeeNotice(draft.name)}\n${copy.stillSend(amount)}` } });
+  const full = `${copy.savedPayee(payee.holderName, draft.name, payee.accountNumber.slice(-4), payeeBank(payee))}\n${copy.NOT_YOU}\n${copy.stillSend(amount)}`;
+  await c.say('question', full, { threadMask: { full, kept: `${copy.savedPayee(draft.name, draft.name, payee.accountNumber.slice(-4))}\n${copy.NOT_YOU}\n${copy.stillSend(amount)}` } });
   return true;
 }
 

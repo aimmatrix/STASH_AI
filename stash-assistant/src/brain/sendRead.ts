@@ -28,8 +28,9 @@ export interface SendRead extends SendSentence {
 const LEAD = /^(?:(?:hey|hi|hello|yo|ok|okay|right|so|also|and|then|now|just|stash|please|pls|plz|kindly|quickly|go ahead and|can you|can u|could you|could u|would you|will you|i want to|i wanna|i need to|i'd like to|id like to|i would like to|let's|lets|lemme|let me)[,]?\s+)+/i;
 const VERB_SWAP = /^(?:give|wire|bung|zap|ping|e-?transfer|bank transfer|make a (?:payment|transfer) of|do a (?:payment|transfer) of)\s+/i;
 const STARTS_SEND = /^(?:send|transfer|pay)\b/i;
-/** Words that are never part of a send: said around it. "for test" is a reason and is kept. */
-const FILLER = /(?<!\bfor)\s+(?:as a test|a test|test|testing|tester|please|pls|plz|now|rn|asap|right now|quickly|real quick|thanks|thank you|thx|ta|cheers|mate|bro|bruv|fam|x+)(?=\s|$)/gi;
+/** Words that are never part of a send: said around it. "for test" is a reason and is kept. Never a word that is also a surname
+ * ("Terra Tester", Terra live test 20 Nov): stripping it turned the name into "Terra" and cost a text. */
+const FILLER = /(?<!\bfor)\s+(?:as a test|a test|test|testing|please|pls|plz|now|rn|asap|right now|quickly|real quick|thanks|thank you|thx|ta|cheers|mate|bro|bruv|fam|x+)(?=\s|$)/gi;
 
 /** A UK sort code (6 digits, with dashes, dots or spaces between the pairs) and an 8-digit account number, each only when plain. */
 export function detailPieces(raw: string): { sortCode?: string; accountNumber?: string } {

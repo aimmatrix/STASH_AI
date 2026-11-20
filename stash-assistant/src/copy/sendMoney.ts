@@ -206,11 +206,16 @@ export function newPayeeCap(max: string): string {
 }
 
 export const CANCELLED = 'OK, nothing sent.';
+/** A save-only flow ("add a payee") cancelled: nothing was going to be sent. */
+export const SAVE_CANCELLED = 'OK, nothing saved.';
 
 // Hardening B1 (DAT-1, DAT-7): the new-payee notice and the NOT ME rule (brain/sendMoneyTurn.ts notMeSendTurn), whatever PASSKEY_ENABLED
 // is. The notice ends with copy/security.ts NOTICE_NOT_YOU's words, so lock/notMe.ts recentNotice still sees it.
 
 /** The last line of the reply that goes out when a new person to pay is saved (the approval link, or "couldn't set up"). */
+/** The NOT ME line alone, after a line that already says who was saved ("Saved Jo Bloggs …"): the full notice would say it twice. */
+export const NOT_YOU = 'Not you? Reply NOT ME.';
+
 export function newPayeeNotice(name: string): string {
   return `I've saved ${name} as someone you can pay. Not you? Reply NOT ME.`;
 }

@@ -45,3 +45,13 @@ Target: a saved payee in 2–3 texts, a new payee in 5 at most, whatever the wor
 - Limits are unchanged: per payment, per day, new payee, and lookalike names.
 - Details are sealed and scrubbed from the inbox, and never reach a model.
 - STOP and NOT ME work as before.
+
+## Terra live test (20 Nov 2026, 22:40 UTC, demo @e443d9f6)
+
+25 texts over iMessage. Passed: the owner's wording in 2 texts, "pay muhammad" -> amount -> read-back, "make it £3", "ok cancel",
+a typo with 👍, a new payee by first name in 4 texts (saved at the YES), "add a payee", "send £1" -> who -> "sure" in 3 texts, a switch
+to another person at the read-back. Fixed after it:
+- "Tester" was stripped as filler, so "Terra Tester" became "Terra" and the name was asked again. Filler never holds a word that is
+  also a surname now.
+- A save repeated itself ("Saved Jo Bloggs …" then "I've saved Jo Bloggs …"): the saved line is followed by "Not you? Reply NOT ME." only.
+- Cancelling "add a payee" said "OK, nothing sent."; it says "OK, nothing saved." now.
