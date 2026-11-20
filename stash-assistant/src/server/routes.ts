@@ -94,6 +94,7 @@ import { sendDeadLink } from './deadLink';
 import { HEALTH_SECRET_HEADER, healthDetailAllowed } from './health';
 import { createSecurityCounters, useSecurityCounters } from './securityCounters';
 import { countOp } from '../opsCounters';
+import { loopConfirm } from '../transport/loopConfirm';
 
 export interface AppHandlers {
   onboard(i: { name: string; phone: string; personaId: string; consent: boolean; channel: Channel; email?: string }): Promise<{ userId: string }>;
@@ -1095,7 +1096,13 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       : admitInbound({ env, store, now: clock.now(), app: 'imessage', phone, text }));
     const ev = parseLoopWebhook(body, { media: mediaOn });
     if (ev.webhookId && !replay.firstTime('loopmessage', `hook:${ev.webhookId}`)) return { ok: true };
+    // Known-bugs fix (20 Nov 2026): LoopMessage's reports on our own sends tell the sender which messages it has (loopConfirm.ts).
+    if (ev.type === 'status') {
+      if (loopConfirm().reported(ev.event, ev.passthrough, ev.messageId)) countOp('imessageReports');
+      return { ok: true };
+    }
     if (ev.type === 'failed') {
+      if (loopConfirm().reported('message_failed', ev.passthrough, ev.messageId)) countOp('imessageReports');
       recordFailureByProviderId(store, ev.messageId, `iMessage didn't deliver this${ev.errorCode ? ` (code ${ev.errorCode})` : ''}.`);
       log(`imessage delivery failed${ev.errorCode ? ` (code ${ev.errorCode})` : ''}`);
       return { ok: true };

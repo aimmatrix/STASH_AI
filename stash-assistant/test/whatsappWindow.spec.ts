@@ -627,7 +627,8 @@ describe('9. iMessage has no window', () => {
     expect(send.route?.('u1')).toEqual({ via: 'free' });
     await send('u1', 'weekly_review', 'Your week: £198 of £230', { template: { name: 'stash_weekly_recap', vars: ['£198', '£230', '£230', '£32'] } });
     await new Promise((r) => setTimeout(r, 0));
-    expect(bodies).toEqual([{ contact: UK, text: 'Your week: £198 of £230' }]);
+    // (Known-bugs fix, 20 Nov 2026: every iMessage send also carries its own tag, transport/loopConfirm.ts.)
+    expect(bodies).toEqual([{ contact: UK, text: 'Your week: £198 of £230', passthrough: expect.stringMatching(/^stash:/) }]);
     expect(store.require('u1').flags.lastTemplateDay).toBeUndefined();
   });
 });

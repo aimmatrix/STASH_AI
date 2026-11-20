@@ -62,12 +62,14 @@ export async function sendIMessage(
   text: string,
   fetchImpl: typeof fetch = fetch,
   /** Transport (inline replies): `replyToId` sends it as an inline reply to that inbound message_id (LoopMessage `reply_to_id`, documented). */
-  o: { replyToId?: string } = {},
+  /** `passthrough`: a tag LoopMessage sends back on every webhook about this message (documented; transport/loopConfirm.ts). */
+  o: { replyToId?: string; passthrough?: string } = {},
 ): Promise<SendResult> {
   const scrub = (s: string) => s.split(cfg.apiKey).join('[hidden]');
   const body: Record<string, string> = { contact: normalisePhone(toE164), text };
   if (cfg.sender) body.sender = cfg.sender;
   if (o.replyToId) body.reply_to_id = o.replyToId;
+  if (o.passthrough) body.passthrough = o.passthrough;
   try {
     return await withSendTimeout(async (signal) => {
       const res = await fetchImpl(SEND_URL, {
@@ -94,9 +96,9 @@ export async function sendIMessage(
     const message = timedOut ? `timed out after ${SEND_TIMEOUT_MS / 1000} seconds` : err instanceof Error ? err.message : 'unknown error';
     const r: SendResult = { ok: false, error: scrub(`Could not reach LoopMessage: ${message}`), code: timedOut ? 'timed out' : 'no answer' };
     if (!timedOut && neverReached(err)) r.retryable = true; // only a send that never reached LoopMessage (PR #333 review); a 5xx, reset or timeout may have gone
-    // (Small nits, 19 Nov 2026: a timed-out send stays unretried. LoopMessage's send API (loopmessage.com/apidocs/send-message) takes no
-    // idempotency or dedupe key: `passthrough` is only echoed back on webhooks. Its status lookup (GET /api/v1/message/status/{id}/) needs
-    // the message_id from a send's response, which a timed-out send never got. So a retry could send the text twice.)
+    // (A timed-out send is never retried HERE: LoopMessage's send API (docs.loopmessage.com, send-message) takes no idempotency or dedupe
+    // key, and its status lookup needs the message_id a timed-out send never got. The sender (transport/index.ts deliverIMessage) may
+    // send it once more, but only when LoopMessage's own reports, which echo `passthrough`, show it never got the first: loopConfirm.ts.)
     return r;
   }
 }
@@ -123,7 +125,13 @@ export type LoopEvent =
     /** The keys of a `thread` object that did not hold a readable id (for one operator line: keys only, never values). */
     oddThreadKeys?: string[];
   }
-  | { type: 'failed'; webhookId?: string; messageId: string; errorCode?: number }
+  | { type: 'failed'; webhookId?: string; messageId: string; errorCode?: number; /** our tag on the send, echoed back (loopConfirm.ts) */ passthrough?: string }
+  /**
+   * Known-bugs fix (20 Nov 2026): LoopMessage's report on one of OUR sends that is not a failure (message_scheduled, message_sent,
+   * message_delivered), with the `passthrough` tag the send carried (DOCUMENTED: sent "alongside all webhooks associated with the outbound
+   * message"). Never a turn and never answered: it only tells the sender LoopMessage has that message (transport/loopConfirm.ts).
+   */
+  | { type: 'status'; webhookId?: string; event: string; passthrough: string; messageId?: string }
   /**
    * Transport (tapbacks): a person's reaction on a message. DOCUMENTED: event `message_reaction` with `contact`, `reaction` (love, like,
    * dislike, laugh, emphasize, question, or an emoji) and `message_id`; the docs' example also carries `text`. ASSUMED: `message_id` is the
@@ -183,7 +191,15 @@ export function parseLoopWebhook(body: unknown, o: { media?: boolean } = {}): Lo
     if (typeof b.message_id !== 'string') return { type: 'ignore', webhookId, reason: 'failure without a message id' };
     const out: LoopEvent = { type: 'failed', webhookId, messageId: b.message_id };
     if (typeof b.error_code === 'number') out.errorCode = b.error_code;
+    const tag = str(b.passthrough);
+    if (tag) out.passthrough = tag;
     return out;
+  }
+  if (event === 'message_scheduled' || event === 'message_sent' || event === 'message_delivered') {
+    const tag = str(b.passthrough);
+    if (!tag) return { type: 'ignore', webhookId, reason: `event ${event}` };
+    const messageId = str(b.message_id);
+    return { type: 'status', webhookId, event, passthrough: tag.slice(0, 200), ...(messageId ? { messageId } : {}) };
   }
   if (event !== 'message_inbound' && event !== 'message_reaction') return { type: 'ignore', webhookId, reason: `event ${event || 'unknown'}` };
   if (b.group && typeof b.group === 'object') return { type: 'ignore', webhookId, reason: 'group chat' };

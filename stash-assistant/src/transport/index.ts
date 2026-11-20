@@ -27,6 +27,7 @@ import { toLocalIsoDay } from '../clock';
 import { SIGN_UP_KINDS, allowListAdmits, hasTextedFirst, type AllowList } from './trust';
 import { LINK_TTL_MS, newToken, tokenLive } from '../brain/identity';
 import { countOp } from '../opsCounters';
+import { loopConfirm, type LoopConfirm } from './loopConfirm';
 
 /**
  * Hardening D4 (OPS-3): a reply the provider provably did not accept (a 5xx, or no connection at all; never a timeout or a 4xx) is tried
@@ -96,6 +97,8 @@ export function createSender(o: {
   orderGapMs?: number;
   /** Rehearsal fix 3: least time after an iMessage holding a link before the next send to that person starts (with orderGapMs on). Default LINK_PREVIEW_GAP_MS. */
   linkGapMs?: number;
+  /** Known-bugs fix: LoopMessage's reports on our sends (default: the live server's shared registry; tests pass their own). */
+  confirm?: LoopConfirm;
 }): Sender {
   const { store, clock, env, fetchImpl, log } = o;
   const retryDelays = o.retryDelaysMs ?? SEND_RETRY_DELAYS_MS;
@@ -176,7 +179,33 @@ export function createSender(o: {
     if (orderGap > 0) await inOrder(userId, text); // (no await at all with no gap: a send starts exactly as before)
     const stop = blocked(userId, kind, messageId, 'imessage');
     if (stop) return stop;
-    const r = await withRetry(userId, 'imessage', kind, () => sendIMessage(cfg, phone, text, fetchImpl, replyToId ? { replyToId } : {}));
+    const confirm = o.confirm ?? loopConfirm();
+    const tag = confirm.tag(messageId);
+    const attempt = () => sendIMessage(cfg, phone, text, fetchImpl, { ...(replyToId ? { replyToId } : {}), passthrough: tag });
+    let r = await withRetry(userId, 'imessage', kind, attempt);
+    if (r.ok) confirm.sent(tag);
+    // Known-bugs fix (20 Nov 2026): a send that TIMED OUT may or may not have reached LoopMessage. Its report (which echoes our tag) says
+    // which: a report means it has the message (kept, or failed if it says so; never sent again); none within the wait, on a server where
+    // those reports are proven to arrive, means it never got it, and the message goes once more. Anything unsure: as before, not retried.
+    for (let again = 0; !r.ok && r.code === 'timed out' && again < 2; again += 1) {
+      const proven = confirm.proven(); // read BEFORE the wait: this send's own missing report must not count against it
+      // (Not proven: no waiting at all. A report that is already in still counts; otherwise the send is failed at once, as before.)
+      const report = proven ? await confirm.wait(tag) : confirm.seen(tag);
+      if (report) {
+        countOp('imessageTimeoutConfirmed');
+        log?.(`imessage ${kind} to ${maskUserId(userId)}: the send timed out, but LoopMessage reported it ${report.failed ? 'failed' : 'has it'}`);
+        r = report.failed ? { ok: false, error: "iMessage didn't deliver this.", code: 'not delivered' } : { ok: true, ...(report.messageId ? { providerId: report.messageId } : {}) };
+        break;
+      }
+      if (again > 0 || !proven) break;
+      const stopped = blocked(userId, kind, messageId, 'imessage'); // they texted STOP (or were deleted) during the wait: nothing more goes
+      if (stopped) return stopped;
+      countOp('imessageTimeoutRetried');
+      countOp('sendRetries');
+      log?.(`imessage ${kind} to ${maskUserId(userId)}: the send timed out and LoopMessage never reported it, sending once more`);
+      r = await attempt();
+      if (r.ok) confirm.sent(tag);
+    }
     const d = deliveryOf('imessage', r);
     if (replyToId && r.ok) d.replyToId = replyToId;
     log?.(`imessage ${kind} to ${maskUserId(userId)}: ${r.ok ? 'sent' : `failed (${r.code ?? 'error'})`}`);
