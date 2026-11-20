@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeLlm } from '../src/brain/llm';
 import { handleInbound } from '../src/brain/router';
-import { findsSettled, readFindSentence, resultText, checkedOffer, findKey, withoutNames } from '../src/brain/findTurn';
+import { findsSettled, readFindSentence, resultText, checkedOffer, findKey, withoutNames, withLimitSign } from '../src/brain/findTurn';
 import { refresh } from '../src/brain/context';
 import { setContact } from '../src/brain/knowledge';
 import { createClock, formatDayMonth } from '../src/clock';
@@ -636,5 +636,67 @@ describe('the result text', () => {
     expect(showableLink('https://shop.co.uk/p/kettle?utm_source=x&gclid=1')).toBe('https://shop.co.uk/p/kettle');
     expect(showableLink('https://shop.co.uk/p/kettle?variant=123')).toBeNull();
     expect(showableLink('http://shop.co.uk/p/kettle')).toBeNull();
+  });
+});
+
+// Terra test (20 Nov 2026), section G: a result that lands after the person texted again says what it was for; a new search replaces one
+// still running; "any cheaper?" refines the last search; "under 30" is a limit.
+describe('Terra G: late results, a new ask, "any cheaper?"', () => {
+  const later = (w: World, min = 1) => (w.deps.clock as unknown as { set: (iso: string) => void }).set(new Date(w.deps.clock.now().getTime() + min * 60_000).toISOString());
+  const say = (w: World, text: string) => handleInbound(w.deps, { userId: w.userId, text, channel: 'simulator' });
+
+  it('a result after another text says what it was for; one before any other text reads as before', async () => {
+    useEnv(SEARCH_ENV);
+    const w = await world();
+    let release!: () => void;
+    w.parallel.hold = new Promise<void>((r) => { release = r; });
+    const before = w.outbox().length;
+    await say(w, 'find me a cheap kettle under 30');
+    later(w);
+    await say(w, 'how much left today');
+    release();
+    await findsSettled();
+    const result = w.outbox().slice(before).map((m) => m.text).at(-1)!;
+    expect(result).toMatch(/^Your search for kettle under £30: here are 2 I found:/);
+    const w2 = await world();
+    const quick = await w2.text('find me a kettle under £30');
+    expect(quick.at(-1)!.text).toMatch(/^Here are 2 I found:/);
+  });
+
+  it('"under 30" is the limit: the request carries £30', () => {
+    expect(withLimitSign('find me a cheap kettle under 30', 'GBP')).toBe('find me a cheap kettle under £30');
+    expect(withLimitSign('headphones up to 40 quid', 'GBP')).toBe('headphones up to £40');
+    for (const t of ['a tv under 50 inches', 'a tent for 2 people', 'a bag under 10kg', 'find me a kettle under £30']) expect(withLimitSign(t, 'GBP')).toBe(t);
+    const r = readFindSentence(withLimitSign('find me a cheap kettle under 30', 'GBP'), { names: [], currency: 'GBP', country: 'GB' });
+    expect(r?.kind === 'search' && r.request.priceMax?.minor).toBe(3000);
+  });
+
+  it('a new search replaces one still running: the old result is never sent', async () => {
+    useEnv(SEARCH_ENV);
+    const w = await world();
+    let release!: () => void;
+    w.parallel.hold = new Promise<void>((r) => { release = r; });
+    const before = w.outbox().length;
+    await say(w, 'find me a kettle under £30');
+    later(w);
+    await say(w, 'find me an electric kettle under £25');
+    release();
+    await findsSettled();
+    const sent = w.outbox().slice(before).map((m) => m.text);
+    const results = sent.filter((t) => t.includes('https://'));
+    expect(results).toHaveLength(1);
+    expect(results[0]).toMatch(/^Your search for electric kettle under £25: |^Here are/);
+  });
+
+  it('"any cheaper?" after a result searches the same thing under its cheapest price shown', async () => {
+    useEnv(SEARCH_ENV);
+    const w = await world();
+    await w.text('find me a kettle under £30');
+    expect(w.state().findFollow).toMatchObject({ phrase: 'a kettle', cheapest: 1499, currency: 'GBP' });
+    const calls = w.parallel.bodies.length;
+    const sent = await w.text('any cheaper?');
+    expect(sent[0].text).toBe(lookingNow());
+    expect(w.parallel.bodies.slice(calls).join(' ')).toMatch(/kettle/);
+    expect(sent.map((m) => m.text).join('\n')).not.toMatch(/only help with money/);
   });
 });

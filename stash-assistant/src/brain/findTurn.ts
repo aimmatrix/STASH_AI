@@ -45,6 +45,7 @@ import { FIND_CHECKED_NOTE_HOURS, checkedOffer, findOptions, keptFind, offerSeen
 import type { KeptFindOption } from '../store/finds';
 import { WRAPPED_REPLY_MAX, affiliateOn, wrapFindReply } from '../search/affiliate';
 import * as copy from '../copy/find';
+import { formatMoney as formatAnyCurrency, minorUnitFactor } from '../search/money';
 import { LIMITS } from '../copy/format';
 import { refresh } from './context';
 import { homeQuestionFor } from './homeTurn';
@@ -331,9 +332,11 @@ export async function findTurn(state: UserState, raw: string, ctx: FindCtx): Pro
   const market = findMarket(state, env);
   // "my limit is £80", "under £50", "£30 to £50" just after a find: the same item again with that limit (live test, 17 Nov 2026).
   const followed = followUpFind(state, raw, ctx.now);
-  const reading = readFindSentence(followed ?? raw, { names: ownNames(state), ...market });
+  // (Terra test, 20 Nov 2026: "find me a cheap kettle under 30" showed a £48 kettle: a bare number after "under" is the limit.)
+  const said = withLimitSign(followed ?? raw, market.currency);
+  const reading = readFindSentence(said, { names: ownNames(state), ...market });
   if (!reading) return false;
-  rememberFind(state, followed ?? raw, reading, ctx.now);
+  rememberFind(state, said, reading, ctx.now);
   if (reading.kind === 'blocked') { await ctx.say('reply', copy.findBlocked()); return true; }
   const wide = homeCountryOn(env);
   // HOME_COUNTRY_ENABLED=1: a place Stash cannot search yet gets its one line before anything else about the sentence. No fetch.
@@ -341,7 +344,7 @@ export async function findTurn(state: UserState, raw: string, ctx: FindCtx): Pro
   // (Live findings L5, 19 Nov 2026: "i need a birthday present for my mum, about 25 quid" got "What should I look for? Try "find me
   // running shoes…"". A gift with no thing named gets one question, what they like; the answer is searched as gift ideas at that limit.)
   if (reading.kind === 'skip' && reading.reason === 'no_query') {
-    const gift = giftQuestion(state, ctx.giftText ?? followed ?? raw, ctx.now, ctx.giftLimit);
+    const gift = giftQuestion(state, ctx.giftText ?? said, ctx.now, ctx.giftLimit);
     if (gift) { await ctx.say('reply', gift); return true; }
   }
   if (reading.kind === 'skip') {
@@ -353,6 +356,21 @@ export async function findTurn(state: UserState, raw: string, ctx: FindCtx): Pro
   // SEND_CAP_TO_SEARCH, task 15.2).
   await runFind(state, reading.request, ctx, env, true);
   return true;
+}
+
+/** "any cheaper?", "anything cheaper", "got any cheaper ones", "cheaper ones pls", "something cheaper": the last find, cheaper. */
+const CHEAPER_RE = /^(?:(?:any|anything|something|got any|have you got any|are there any|is there anything|can you find|find|show me|any more|got anything)\s+)?(?:a bit\s+|even\s+|any\s+)?cheaper(?:\s+(?:ones?|options?|ones? pls|ones? please|stuff|alternatives?|versions?))?(?:\s+than (?:that|those|these|them))?(?:\s+(?:pls|please|mate))?$/i;
+
+const SIGN: Record<string, string> = { GBP: '£', USD: '$', CAD: '$', AUD: '$', NZD: '$', EUR: '€', NGN: '₦' };
+/**
+ * "under 30", "up to 50", "max 25", "less than 40 quid": a bare number after a limit word is an amount in the search's currency, given its
+ * sign so the search reads it as the limit. Never a size or a count ("under 50 inches", "for 2 people", "under 10kg"). Pure.
+ */
+export function withLimitSign(text: string, currency: string): string {
+  const sign = SIGN[currency];
+  if (!sign) return text;
+  return text.replace(/\b(under|below|less than|up to|upto|max(?:imum)?|no more than|at most|cheaper than|around|about|roughly|budget(?: of| is)?)\s+(\d[\d,]*(?:\.\d{1,2})?)(?:\s?(?:quid|pounds?|bucks|dollars?|euros?))?(?!\s*(?:%|percent|cm|mm|m\b|kg|g\b|lbs?|litres?|liters?|l\b|inch|inches|in\b|"|'|w\b|watts?|gb|tb|mb|hz|v\b|volts?|packs?|pk|x\b|pcs|pieces|items|people|persons|years?|yrs?|months?|days?|hours?|hrs?|mins?|minutes|seconds|calories|kcal|miles?|km|ft|feet|metres?|meters?|-?\s?(?:year|month|day|hour|inch|seat|piece|cup)))(?![\d.,]|k\b)/gi,
+    (_m, word: string, n: string) => `${word} ${sign}${n}`);
 }
 
 /** How long after a find a limit on its own ("my limit is £80") still refines it. */
@@ -383,6 +401,12 @@ export function followUpFind(state: UserState, raw: string, now: Date): string |
     if (what && what.split(' ').length <= 4 && !/\b(?:spent|spend|paid|left|owe|budget|bill|bills|week|today|money|nothing|no|not|dont|don't|idk|dunno|never ?mind|cancel)\b/i.test(what))
       return `find ${what} gifts${f.gift.limit ? ` up to ${f.gift.limit}` : ''}`;
     return null;
+  }
+  // (Terra test, 20 Nov 2026: "any cheaper?" after a result: the same thing, under the cheapest price it showed. Before any result,
+  // "cheap <item>" again, which the search reads as wanting the low end.)
+  if (CHEAPER_RE.test(t)) {
+    if (f.cheapest && f.cheapest > 0) return `find ${f.phrase} under ${formatAnyCurrency(f.cheapest / minorUnitFactor(f.currency ?? 'GBP'), f.currency ?? 'GBP').replace(/\.00$/, '')}`;
+    return `find cheap ${f.phrase}`;
   }
   const max = FOLLOW_MAX_RE.exec(t);
   if (max) return `find ${f.phrase} up to ${(max[1] ?? max[2] ?? max[3]).replace(/\s+/g, '')}`;
@@ -416,6 +440,11 @@ const inFlight = new Set<Promise<void>>();
 // status request or suppress this person's request. Removed in finally on failure too.
 const activeFinds = new WeakMap<Deps['store'], Map<string, Set<string>>>();
 const requestKey = (r: ShoppingRequestV1): string => JSON.stringify({ ...r, query: r.query.toLowerCase(), mustHaves: [...r.mustHaves].sort() });
+/**
+ * Terra test (20 Nov 2026): each person's latest search. A new search replaces the one before it: an older search still running sends
+ * nothing when it returns ("i need a birthday present" got the kettle list). Scoped to the store, as activeFinds.
+ */
+const latestFind = new WeakMap<Deps['store'], Map<string, string>>();
 
 /** Resolves when every search started so far has sent (or dropped) its second reply. */
 export async function findsSettled(): Promise<void> {
@@ -450,6 +479,11 @@ async function runFind(state: UserState, request: ShoppingRequestV1, ctx: FindCt
 
   if (!pending) { pending = new Set(); people.set(userId, pending); }
   pending.add(key);
+  let latest = latestFind.get(deps.store);
+  if (!latest) { latest = new Map(); latestFind.set(deps.store, latest); }
+  latest.set(userId, key);
+  const startedAt = ctx.now.getTime();
+  const phraseAtStart = state.findFollow?.phrase;
   const clear = () => { pending!.delete(key); if (!pending!.size) people!.delete(userId); };
   try { await ctx.say('reply', copy.lookingNow()); } catch (e) { clear(); throw e; }
   const job = (async () => {
@@ -465,6 +499,10 @@ async function runFind(state: UserState, request: ShoppingRequestV1, ctx: FindCt
     // or paused while it ran: nothing more is sent (FAIL-SAFE: no late reply when unsure it is still wanted).
     const fresh = deps.store.get(userId);
     if (!fresh || fresh !== state || fresh.profile.stopped || fresh.profile.paused) return;
+    // (A newer search replaced this one: its result would answer something they no longer asked.)
+    if (latestFind.get(deps.store)?.get(userId) !== key) return;
+    // (They texted again while it ran: the result says what it was for, so it never reads as the answer to that text.)
+    const late = (fresh.inbox ?? []).some((m) => Date.parse(m.at) > startedAt);
     // The week as it is NOW, not at the start of the turn: the person may have logged a spend, or a bank payment may have landed,
     // while the search ran. Read from the re-read state when the reply is composed; if it cannot be read, no leave line at all.
     let remainingWeek: Pence | null;
@@ -476,21 +514,27 @@ async function runFind(state: UserState, request: ShoppingRequestV1, ctx: FindCt
     const wide = homeCountryOn(env);
     const nowMs = Date.now();
     const tz = timeZoneFor(fresh.profile);
-    let text = resultText(result, request, remainingWeek, nowMs, tz, { wide });
+    let text = resultText(result, request, remainingWeek, nowMs, tz, { wide, late });
     // HOME_COUNTRY_ENABLED=1: the one-time "where do you live" question rides on the first result that shows options, as its last
     // paragraph (never on a refusal, "Looking now." or a "nothing passed my checks"). Asking records it, so it is asked only when a
     // result with HOME_QUESTION_ROOM after it fits (options are dropped from the end to make room, inside FIND_LIMIT).
     let tail: string | undefined;
     if (wide) {
       const probe = 'x'.repeat(HOME_QUESTION_ROOM);
-      if (resultText(result, request, remainingWeek, nowMs, tz, { wide, tail: probe }).endsWith(`\n\n${probe}`)) {
+      if (resultText(result, request, remainingWeek, nowMs, tz, { wide, late, tail: probe }).endsWith(`\n\n${probe}`)) {
         const question = homeQuestionFor(fresh, deps.clock.now(), env);
         if (question) {
           deps.store.put(fresh);
-          const asked = resultText(result, request, remainingWeek, nowMs, tz, { wide, tail: question });
+          const asked = resultText(result, request, remainingWeek, nowMs, tz, { wide, late, tail: question });
           if (asked.endsWith(`\n\n${question}`)) { text = asked; tail = question; }
         }
       }
+    }
+    // ("any cheaper?" next refines this search below its cheapest price shown: kept with the search's words, when those are still the last.)
+    const cheapest = shownPrices(result, request);
+    if (cheapest !== null && fresh.findFollow && fresh.findFollow.phrase === phraseAtStart && !fresh.findFollow.gift) {
+      fresh.findFollow = { ...fresh.findFollow, cheapest, currency: request.currency };
+      deps.store.put(fresh);
     }
     // Task 23.2 (AFFILIATE_ENABLED=1 with SKIMLINKS_ID): the reply is final above; only now are its product links wrapped, for the
     // person only. Off: the reply goes exactly as before.
@@ -525,6 +569,7 @@ export function resultText(
     remainingWeek: foreign ? null : remainingWeek,
     ...(foreign ? { note: copy.findPricesIn(request.currency) } : {}),
     ...(extra.tail ? { tail: extra.tail } : {}),
+    ...(extra.late ? { forWhat: searchedFor(request) } : {}),
   };
   const cap = request.budgetSource !== 'unknown' && request.priceMax ? request.priceMax : null;
   const nothing = copy.findNothing({ cap: cap?.minor ?? null, inclusive: cap?.inclusive, ...(foreign ? { currency: request.currency } : {}) });
@@ -546,6 +591,24 @@ export interface ResultExtra {
   wide?: boolean;
   /** A last paragraph (the home question), kept inside FIND_LIMIT by dropping options; left off when even one option leaves no room. */
   tail?: string;
+  /** Terra test (20 Nov 2026): the result is late (they texted again meanwhile): the head says what it was for (copy/find.ts findResult). */
+  late?: boolean;
+}
+
+/** The cheapest price among the options a result shows (the first three that pass the checks), or null when it shows none. */
+function shownPrices(result: FindResult | null, request: ShoppingRequestV1): number | null {
+  if (!result || (result.status !== 'ok' && result.status !== 'partial')) return null;
+  const prices = result.kept
+    ? result.kept.options.filter((o) => o.priceMinor > 0).slice(0, 3).map((o) => o.priceMinor)
+    : [...result.offers, ...result.unconfirmedDelivery].filter((o) => checkedOffer(o, request)).slice(0, 3).map((o) => o.itemPriceMinor);
+  const ok = prices.filter((p) => Number.isFinite(p) && p > 0);
+  return ok.length > 0 ? Math.min(...ok) : null;
+}
+
+/** What a search was for, as a late result's head says it: "kettle", "kettle under £30". */
+export function searchedFor(request: ShoppingRequestV1): string {
+  const max = request.budgetSource !== 'unknown' && request.priceMax ? request.priceMax.minor : null;
+  return `${request.query}${max ? ` ${request.priceMax?.inclusive ? 'up to' : 'under'} ${formatAnyCurrency(max / minorUnitFactor(request.currency), request.currency)}` : ''}`;
 }
 
 /**
