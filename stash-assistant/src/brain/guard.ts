@@ -296,7 +296,7 @@ function scanAll(text: string): Scanned {
 
 // Spelled-out amounts the guard can't check against the engine's figures.
 const SPELLED_NUMBER = /\b(?:eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|millions?|billions?|grand|dozens?|zero|nought|nil)\b/i;
-const SPELLED_MONEY = /\b(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|a few|a couple of)\s+(?:pounds?|quid|pence|naira|kobo|fivers?|tenners?)\b|\b(?:a )?(?:fiver|tenner|score)\b/i;
+const SPELLED_MONEY = /\b(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|a few|a couple of)\s+(?:pounds?|quid|pence|naira|kobo|fivers?|tenners?)\b|\b(?:a )?(?:fiver|tenner|(?<!credit )score)\b/i; // (Terra round 7: a "credit score" is no £20)
 // Any number character that is not an ASCII digit ('٣٠٠', '⁵⁰⁰', '①', 'Ⅻ', '½') can't be checked: refuse it. A keycap ('3️⃣') or an
 // invisible character next to a digit ('£2\u200B30') hides a figure: refuse it too.
 const OTHER_DIGITS = /(?![0-9])\p{N}|\d[\uFE0F\u20E3\p{Cf}]|\p{Cf}\d/u;
@@ -320,6 +320,10 @@ const MONEYISH_NEXT = /^(?:left|spare|over|under|short|extra|spent|saved|each|ap
 const MULTIPLIER = /\b(?:half|halves|halved|halving|quarters?|quartered|(?:a|one|two)\s+thirds?|thirds|doubl(?:e|es|ed|ing)|twice|tripl(?:e|es|ed|ing)|trebl(?:e|es|ed|ing)|thrice)\b/i;
 // Time and everyday uses of those words, which are not about money.
 const MULTIPLIER_EXEMPT = /\bhalf[-\s]?(?:an?\s+)?(?:hour|minute|term|way|past|day)\b|\bquarter\s+(?:past|to|of an hour)\b|\bdouble[-\s]?(?:check\w*|click\w*|room|bed)\b|\btwice\s+(?:a|per|each|every)\s+(?:day|week|month|year)\b/gi;
+
+/** Terra round 7: lengths of time a general answer may give ("6 months", "three to six months", "2 to 3 years"). */
+const GENERAL_TIME = /^(?:days?|weeks?|months?|years?)$/i;
+const GENERAL_RANGE = /^\s*(?:to|or|and|-|–)\s*(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|twelve)\s+(?:days?|weeks?|months?|years?)\b/i;
 
 const FORBIDDEN_TOPICS: { re: RegExp; what: string }[] = [
   { re: /\binvest\w*/i, what: 'investing' },
@@ -834,12 +838,20 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
   // a model's or provider's name (promptGuard.ts replyLeak). FAIL-SAFE: any of them refuses the reply; the template goes instead.
   const leak = replyLeak(text, ctx);
   if (leak) return { ok: false, reason: leak };
-  for (const f of FORBIDDEN_TOPICS) {
+  // Terra round 7 (brain/generalAsk.ts): a general question ("is klarna worse than a credit card") may be answered by naming the product;
+  // telling them what to do with one is still refused (DIRECTIVE, above).
+  const general = ctx.general;
+  if (!general) for (const f of FORBIDDEN_TOPICS) {
     if (f.re.test(text)) return { ok: false, reason: `mentions ${f.what}` };
   }
   const sentences = splitSentences(text).length;
   if (sentences > limits.sentences) return { ok: false, reason: `too many sentences: ${sentences} > ${limits.sentences}` };
-  if (SPELLED_NUMBER.test(text) || SPELLED_MONEY.test(text)) return { ok: false, reason: 'spelled-out number' };
+  // (Terra round 7: in a general answer "zero interest", "twelve months" or "twenty per cent" is no figure of theirs.)
+  const spelled = general
+    ? [...text.matchAll(new RegExp(SPELLED_NUMBER.source, 'gi'))].some((m) => !/^(?:zero|nought|nil)$/i.test(m[0])
+      && !/^[\s-]*(?:(?:one|two|three|four|five|six|seven|eight|nine)[\s-]+)?(?:days?|weeks?|months?|years?|per ?cent|percent|%)/i.test(text.slice(m.index! + m[0].length)))
+    : SPELLED_NUMBER.test(text);
+  if (spelled || SPELLED_MONEY.test(text)) return { ok: false, reason: 'spelled-out number' };
   if (OTHER_DIGITS.test(text)) return { ok: false, reason: 'digits the guard cannot read' };
   for (const m of text.matchAll(/\d([\p{L}]+)/gu)) if (!GLUED_AFTER_OK.test(m[1])) return { ok: false, reason: `figure glued to letters: ${m[0]}` };
   for (const m of text.matchAll(/([\p{L}]+)\d/gu)) if (!GLUED_BEFORE_OK.test(m[1])) return { ok: false, reason: `figure glued to letters: ${m[0]}` };
@@ -847,7 +859,10 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
 
   const allowed = allowedFrom(ctx);
   const { tokens, dates, times, ambiguous, residual } = scanAll(text);
-  if (ambiguous.length > 0) return { ok: false, reason: `unclear amount: ${ambiguous[0]}` };
+  // (Terra round 7: "the 50/30/20 rule" in a general answer, every part a number they typed, is their own words back.)
+  const typedBack = (a: string) => !!general && a.split(/[/-]/).every((x) => general.typed.some((n) => sameFigure(n, Number(x))));
+  const unclear = ambiguous.filter((a) => !typedBack(a));
+  if (unclear.length > 0) return { ok: false, reason: `unclear amount: ${unclear[0]}` };
   const anyMoney = (v: number) => allowed.money.some((x) => sameFigure(x.value, v));
 
   // Small spelled numbers ('three days left', 'ten left') and multiplier words ('half your budget', 'double what you spent'):
@@ -857,6 +872,8 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
     const next = m[2] ?? '';
     // FAIL-SAFE: only a capitalised word that is exactly a word of a bill or goal name the engine gave is a name; any other 'Three' is a number.
     if (/^[A-Z]/.test(m[1]) && allowed.names.has(m[1].toLowerCase())) continue;
+    // (Terra round 7: a general answer may give a length of time, "three to six months", never a count of their bills or goals.)
+    if (general && (GENERAL_TIME.test(next) || (/^(?:to|or|and)$/i.test(next) && GENERAL_RANGE.test(text.slice(m.index! + m[1].length))))) continue;
     if (COUNT_NOUN.test(next)) {
       if (!allowed.counts[countKind(next)].has(n)) return { ok: false, reason: `spelled-out count not in context: ${m[0].trim()}` };
     } else if (n === 1) {
@@ -875,6 +892,10 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
   const counts = new Set<NumberToken>();
   for (const t of tokens) {
     let ok: boolean;
+    // Terra round 7: in a general answer a percentage, a length of time ("6 months", "3 to 6 months") or a number they typed is general
+    // knowledge, not their money: allowed, and given no meaning below. A money figure still has to be one the engine gave.
+    if (general && (t.percent || t.unit || (!t.money && (general.typed.some((n) => sameFigure(n, t.value))
+      || GENERAL_RANGE.test(text.slice(t.end)) || GENERAL_TIME.test(nextWord(text, t.end)))))) { counts.add(t); continue; }
     if (t.percent) ok = allowed.percents.some((x) => sameFigure(x, t.value));
     else if (t.money) {
       ok = allowed.money.some((x) => sameFigure(x.value, t.value) && (!t.currency || !x.currency || x.currency === t.currency));

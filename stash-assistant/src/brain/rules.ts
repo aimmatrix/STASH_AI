@@ -688,8 +688,14 @@ function withoutNotAdvice(t: string): string {
 
 export function isAdviceAsk(raw: string): boolean {
   const t = withoutNotAdvice(normaliseText(raw));
-  return ADVICE_FRAME.test(t) && ADVICE_TOPIC.test(t) && !weeklySaveAsk(raw) && !saveOrSpendAsk(raw);
+  return ADVICE_FRAME.test(t) && ADVICE_TOPIC.test(t) && !weeklySaveAsk(raw) && !saveOrSpendAsk(raw) && !RULE_OF_THUMB.test(t);
 }
+
+/**
+ * Terra round 7 (brain/generalAsk.ts): "how many months of savings should i have for emergencies", "how much should i keep in savings for
+ * a rainy day": a rule of thumb anyone may be told (the open answer), never a product to pick. Naming a product ("in an isa") stays advice.
+ */
+const RULE_OF_THUMB = /^(?:how much|how many (?:months?|weeks?)|what(?:'s| is|s)? (?:a )?(?:good|normal|sensible|decent) (?:amount|number))\b(?!.*\b(?:isas?|lisa|pensions?|stocks?|shares|(?<!emergency |rainy day )funds?|crypto\w*|bitcoin|invest\w*|premium bonds|bonds?|accounts?)\b).*\bshould (?:i|you|people|someone|we) (?:have|keep|hold|put (?:away|by|aside)|save|set aside)\b.*\b(?:emergenc\w*|rainy day|buffer|cushion|savings|saved)\b/;
 
 /**
  * Terra round 3 (S1): "should i put it in savings or spend it", "save it or spend it?": choosing between keeping money by and spending it

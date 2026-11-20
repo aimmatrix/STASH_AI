@@ -11,6 +11,12 @@ export const MONEY_ONLY = 'I only help with your money, spending, bills and goal
  */
 export const NOT_FOLLOWED = "Sorry, I didn't follow that one. Could you say it another way?";
 
+/**
+ * Terra round 7 (router.ts generalTurn): a general money question ("what happens if i miss a direct debit") the model could not answer
+ * this time. Never their week's figures, a menu or the can't-advise line: they asked nothing about those.
+ */
+export const GENERAL_MISS = "Sorry, I couldn't put a clear answer together for that one just now. Could you ask me again in a minute?";
+
 /** "can u pay jay the 20" with send money on: the words that start it. `amount` is formatted ('£20'). */
 export const payVia = (name: string, amount?: string): string => {
   const a = amount ?? exampleMoney('lunch');

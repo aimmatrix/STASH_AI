@@ -560,7 +560,9 @@ export function retryAsk(text: string, reason: string, detail: ChatContext['repl
           : /banned word/.test(reason) ? ' Do not use that word, even though their message does.'
             // Terra round 6 (G1): a denial is asked once more, pointed at the answer (router.ts openAnswer DENIAL_REASON).
             : /cannot do what it does/.test(reason) ? ' Answer the question itself: from moneyFacts where it has the figures, else in plain general words about money. Never say what you cannot or only do.'
-              : '';
+              // Terra round 7: a general question's answer that said what to do (router.ts openAnswer, general only).
+              : /^advice:/.test(reason) ? ' Explain how it works in plain general words; never say what they should do or what is best.'
+                : '';
   return `${text}\n\n(Your last answer was refused by the checker: ${reason}.${fix} Answer again using only moneyFacts figures and days exactly as written.)`;
 }
 
@@ -593,6 +595,8 @@ export const CLASSIFY_PROMPT = [
   // Say it how you like (20 Nov 2026, brain/actionWords.ts): what Stash does, however it is worded ("can u sort jay out with 20 quid").
   'ACTIONS (a command too, when the text asks Stash to do one, however worded; {amount} as written with its sign, {name} and {label} their words):',
   ACTIONS_FOR_PROMPT,
+  // Terra round 7 (brain/generalAsk.ts): "is klarna worse than a credit card" was read as the card command, "whats the 50 30 20 rule" as week_status.
+  'A general money question (how X works, what if, X vs Y, a rule of thumb): unknown, not a command.',
   'Only use figures the user wrote. If you are not sure, answer unknown with a low confidence. Never invent anything.',
 ].join('\n');
 /**
@@ -608,7 +612,7 @@ export const QUESTION_PROMPT = [
   '{"answer": "command", "say": "<a COMMANDS sentence>", "confidence": 0 to 1} when one COMMANDS sentence answers EXACTLY what they asked: the same period, the same kind of spending, the same ONE goal or account, the same measure (spent, left, saved, still to save, on track). say is copied word for word from COMMANDS with every {slot} filled, no braces left:'
     + ' {goal} a whole name from goalNames, {account} a name from accountNames (or savings, current account, credit card), {category} the kind of spending in their words (food, eating out, groceries, transport, shopping, going out, drinks, subscriptions, health),'
     + ' {period} one of today, yesterday, this week, last week, this month, last month, exactly as they meant it ("the day before that", a weekday, a date or "since payday" is facts). {category} is a kind of spending, never a period: all spending in a period is facts.',
-  '{"answer": "facts", "confidence": 0 to 1} when no COMMANDS sentence answers exactly that: another period or a mix of periods, why / how come / should I / what can I do / is that bad or ok, a comparison, money in against spending, a judgement, an explanation of Stash\'s last answer, or a command that would answer only part of it. Stash then answers from their figures.',
+  '{"answer": "facts", "confidence": 0 to 1} when no COMMANDS sentence answers exactly that: another period or a mix of periods, why / how come / should I / what can I do / is that bad or ok, a comparison, money in against spending, a judgement, an explanation of Stash\'s last answer, a command that would answer only part of it, or a general money question (how X works, what happens if, a rule of thumb). Stash then answers from their figures.',
   '{"answer": "other", "confidence": 0 to 1} when it does not ask about their money: thanks, small talk, a spend or payment to log, something to change, a reply to a question Stash asked, taking something back ("never mind, leave it"), or a question about Stash itself (what it can do, what it remembers).',
   'Read the recent messages: a follow-up keeps the subject of the last question and answer and changes only what it names (after shopping this month, "and last week?" is shopping last week; after one bank\'s balances, "and monzo?" is "how much is in my Monzo"; after one goal, "the other one" is the other name in goalNames; after a pay day, "before then" means before that pay day).'
     + ' A correction ("no, this month", "I meant last week") replaces what Stash got wrong in its last answer; one that names a goal ("I meant the car goal") is "how is my {goal} goal doing". A question about one goal is never "show my goals".'

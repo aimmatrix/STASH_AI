@@ -645,6 +645,9 @@ export interface ChatContext {
   allowedDates?: string[];
   /** Transport: the person's message is an inline reply to this earlier message (masked and cut to a few hundred characters for a prompt). */
   replyingTo?: { from: 'user' | 'stash'; text: string };
+  /** Terra round 7 (brain/generalAsk.ts): a general money question. The guard lets the reply explain a product, give a percentage, a
+   *  length of time or a number they typed (`typed`); never a money figure the engine did not give. Never in a prompt. */
+  general?: { typed: number[] };
 }
 
 // ===========================================================================

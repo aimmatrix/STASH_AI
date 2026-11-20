@@ -145,7 +145,8 @@ import * as modelRead from '../copy/modelRead';
 import { adviceReason, DENIAL_REASON, guardReply, unsafeReason } from './guard';
 import { deflection, gibberish, offMoney, ownMoveSides, payAskAsSend } from './deflect';
 import { ownAccountNamed, payFromBank, payOwnCard } from './ownAccounts';
-import { CANT_MOVE_OWN, MONEY_ONLY, NOT_FOLLOWED, ownAccountPay } from '../copy/openChat';
+import { CANT_MOVE_OWN, GENERAL_MISS, MONEY_ONLY, NOT_FOLLOWED, ownAccountPay } from '../copy/openChat';
+import { dropClosingOffer, generalMoneyAsk, typedNumbers } from './generalAsk';
 import { moneyish, moneyTalk } from './deflect';
 import { errorName, maskUserId } from '../log';
 import { AMOUNT_NOT_CHANGED, AMOUNT_SEND_AGAIN, MODEL_CAP, SEPARATE_SPEND, TURN_FAILED } from '../copy/turn';
@@ -156,7 +157,7 @@ import { receiptShopShown } from '../receipts/receipt';
 import { ownWordsTurn } from './ownWordsTurn';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
-  CONVERT_ASK, amountOf, buyingWish, someonePaid, goalsListAsk, cleanGoalName, detectTopic, goalPaceChange, goalPaceOf, paceTimes, PACE_DEFAULT_MONTHS, isGreeting, normaliseText, parseBareAmount, isLoneAmount, parseCorrection, meantCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf, answerOf, isAdviceAsk, weeklySaveAsk,
+  CONVERT_ASK, amountOf, buyingWish, someonePaid, goalsListAsk, cleanGoalName, detectTopic, goalPaceChange, goalPaceOf, paceTimes, PACE_DEFAULT_MONTHS, isGreeting, normaliseText, parseBareAmount, isLoneAmount, parseCorrection, meantCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf, answerOf, isAdviceAsk, needsAdvice, weeklySaveAsk,
   type Correction, type CorrectionKind, type Topic, type TxnCorrection,
   parseSplitReply, isOpenQuestion,
 } from './rules';
@@ -2407,6 +2408,12 @@ async function route(c: Ctx, raw: string): Promise<void> {
   if (!c.images && !c.rewritten && !state.flow && !c.flowAtStart && !c.parked && !c.notAnswer && !open && !waiting && !c.wishAsk && !state.goalAsk
     && !state.splitAsk && !forgetAllWaiting(state) && (await feelingTurn(c, raw, snap))) return;
 
+  // 4-general. Terra round 7 (brain/generalAsk.ts): a general money question ("what happens if i miss a direct debit", "is klarna worse
+  //     than a credit card", "whats the 50 30 20 rule") goes to the open answer before any data reader ("direct debit" -> this week's
+  //     bills), menu, model read or fallback. Its reply is checked as a general one (guard.ts `general`). Nothing usable from the model:
+  //     one plain line, never the week's figures, the "Try ..." line, a card menu or the can't-advise line. A pick stays advice.
+  if (await generalTurn(c, raw, snap)) return;
+
   // 4-ask. Conversation push (17 Nov 2026, tester D: "it repeatedly answered questions with the wrong period or lost the subject of a
   //     follow-up"). A question the rules do not own EXACTLY is read by the model first (questionTurn: a catalogue sentence, or the
   //     guarded open answer); then the code answers for what a question names (askedAnswerTurn: a kind in a period, one goal, today's
@@ -4140,6 +4147,21 @@ async function openTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
   return openAnswer(c, raw, snap);
 }
 
+/**
+ * Terra round 7 (brain/generalAsk.ts generalMoneyAsk): a general money question, with a model, nothing open and no pick asked for, is the
+ * open answer's. True when it was answered (or the plain miss line was said); false leaves it to the router as before (no model, a flow,
+ * bank details, split talk, advice, a screened text).
+ */
+async function generalTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
+  const { deps, state } = c;
+  if (c.images || c.rewritten || c.screened || state.flow || !deps.llm || !openChatOn()) return false;
+  if (!generalMoneyAsk(raw) || hasBankDetails(raw) || isSplitTalk(raw) || needsAdvice(raw) || offMoney(raw) !== null) return false;
+  if (await openAnswer(c, raw, snap)) return true;
+  c.readOnly = true;
+  await say(c, 'reply', GENERAL_MISS);
+  return true;
+}
+
 /** OPEN_CHAT_ENABLED: the model says whether the text asks to find something to buy; if so, the ordinary find runs. */
 async function shopTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
   if (!openChatOn() || !c.deps.llm || hasBankDetails(raw)) return false;
@@ -4196,6 +4218,10 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot, o: { redo?: boole
   const counts = [...facts.counts, ...(privateModeOn(state) ? [] : facts.incomeCounts ?? [])];
   ctx.allowedNumbers = [...new Set([...ctx.allowedNumbers, ...counts.map((n) => n.split(' ')[0]), ...said])];
   ctx.ai = { ...(ctx.ai ?? {}), facts: facts.prompt };
+  // Terra round 7: a general money question's reply is checked as a general one (guard.ts): it may name a product, a percentage, a length
+  // of time or a number they typed; a money figure is still only the engine's.
+  const general = generalMoneyAsk(raw);
+  if (general) ctx.general = { typed: typedNumbers(raw) };
   const text = userTextForModel(raw, ctx);
   // One retry: the checker's reason goes back with the question, so a figure said with the wrong meaning or a day counted ("in two
   // weeks") is said again correctly. A second rejection falls back to the router's own reply.
@@ -4227,7 +4253,10 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot, o: { redo?: boole
     if (verdict.ok) {
       c.readOnly = true; // (fix round 1: a model's answer to an open question changes nothing)
       modelLock(c, ctx);
-      await sayBubbles(c, withNoteLine(asParagraphs(fresh ?? shown), noteLineFor(state, raw, c.now)));
+      // (Terra round 7: a general answer's closing offer of their figures, "Do you want to see your spending for this month?", is dropped:
+      // off the subject, and no yes to it would be taken.)
+      const answer = fresh ?? shown;
+      await sayBubbles(c, withNoteLine(asParagraphs(general ? dropClosingOffer(answer) ?? answer : answer), noteLineFor(state, raw, c.now)));
       return true;
     }
     reason = verdict.reason;
@@ -4238,6 +4267,11 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot, o: { redo?: boole
     // Terra round 6 (G1): a reply that only says Stash cannot (or only) do something is a wrong no, not unsafe content: asked once more
     // with that reason (retryAsk points it at the answer). The second reply goes through the same guard; a second no falls through below.
     if (verdict.reason === DENIAL_REASON && attempt === 0) continue;
+    // Terra round 7: a general question's reply that told them what to do ("it's best to pay on time") is asked once more for how it
+    // works; a second one is the plain miss line (generalTurn), never the can't-advise line for a question that asked no pick.
+    if (general && adviceReason(verdict.reason)) { if (attempt === 0) continue; return false; }
+    // (A general question's unsafe reply, a link or a claim: no second ask, and the plain miss line, never "I didn't follow" or money-only.)
+    if (general && unsafeReason(verdict.reason)) return false;
     // Hardening A5: a link, a phone number, a claim that something was done, or content that is not money is never asked again: the
     // person gets the one fixed line (never a status they did not ask for).
     // Hardening round 3: a text about money ("lunch 12", "Bill paid me", "stop the reminders") never gets the off-money line because a
