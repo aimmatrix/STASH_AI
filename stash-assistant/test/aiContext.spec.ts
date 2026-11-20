@@ -104,7 +104,10 @@ describe('prompt size on the fixed 12 contexts (scripts/eval-replies.ts)', () =>
       `  average ${(report.averageSaved * 100).toFixed(1)}% smaller`].join('\n'));
     // (Quality push, 17 Nov 2026: was 25%. The classifier now carries the catalogue of things Stash can do, the reply prompt the reply-style
     // rule and the reply-to line, each added on purpose; measured 24.2% after them. Every context is still smaller than before the diet.)
-    expect(report.averageSaved).toBeGreaterThanOrEqual(0.22);
+    // (Terra round 7, 20 Nov 2026: was 22%, measured right at it @ff4fb294. The classifier now says a general money question is unknown,
+    // never a command ("is klarna worse than a credit card" was read as the card command): +93 characters on purpose, under the round's
+    // +5% budget for that prompt; measured 21.9% after it.)
+    expect(report.averageSaved).toBeGreaterThanOrEqual(0.215);
     for (const r of report.rows) expect(r.after, r.id).toBeLessThan(r.before);
   });
 
