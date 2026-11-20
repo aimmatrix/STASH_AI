@@ -8,6 +8,7 @@
 //   "bought a birthday card for £3.50 and sent her £20 in it"                   -> spent £3.50 on birthday card and £20 on a gift
 // Pure. The router uses it where it uses plainWords.ts (never while a question waits for a typed answer).
 // FAIL-SAFE (a user's sentence): anything these shapes do not match whole is null and read exactly as before.
+import { guessCategory } from './intents';
 
 /** A figure as typed: "6.40", "£6.40", "43", "1,250", "6.40 quid". */
 const FIG = '£?(\\d{1,3}(?:,\\d{3})+(?:\\.\\d{1,2})?|\\d{1,6}(?:\\.\\d{1,2})?)(?:\\s?(?:quid|pounds?))?';
@@ -19,7 +20,13 @@ const TAIL = /\s+(?:today|this morning|just now|earlier|earlier today|ugh|lol|bt
 /** Never what was bought: money in or out, a person, a time, a goal, a reply word. */
 const NOT_A_THING = /\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tue|tues|wed|thu|thurs|fri|sat|sun|weekend|tonight|morning|night|it|that|this|they|which|me|you|him|her|them|us|week|weeks|month|months|year|years|day|days|today|tonight|yesterday|tomorrow|savings?|goal|pot|isa|budget|limit|left|back|owe|owes|owed|wages?|salary|income|refund|cash|pocket money|interest|each|per|yes|no|what|how|why|when|which|who)\b/;
 /** People a payment can go to that are no shop: "the flatmate", "my mate", "my landlord". */
-const PERSON = '(?:(?:the|my|our)\\s+)?(?:flatmate|housemate|roommate|mate|friend|pal|landlord|landlady|boss|brother|sister|mum|mom|dad|nan|gran|cousin|partner|boyfriend|girlfriend|neighbour|neighbor|colleague|bro|sis)';
+const PERSON = '(?:(?:the|my|our)\\s+)?(?:flatmate|housemate|roommate|mate|friend|pal|landlord|landlady|boss|brother|sister|mum|mom|dad|nan|gran|cousin|partner|boyfriend|girlfriend|neighbour|neighbor|colleague|bro|sis|son|daughter|kid|niece|nephew|uncle|aunt|auntie|grandma|grandad|grandpa|wife|husband)';
+/** Family and friends money is handed to ("gave my brother 20 cash"): the person, never a shop. Only with "my" or "the". */
+const GIVEN_TO = '(?:my|the|our)\\s+(?:little\\s+|big\\s+|younger\\s+|older\\s+)?(flatmate|housemate|roommate|mate|friend|pal|brother|sister|mum|mom|dad|nan|gran|cousin|partner|boyfriend|girlfriend|neighbour|neighbor|colleague|son|daughter|kid|kids|niece|nephew|uncle|aunt|auntie|grandma|grandad|grandpa|wife|husband)';
+/** Cards and meters people put money on ("put 50 on my oyster", "topped up the gas meter 20"): a spend, never a goal top-up. */
+const TOP_UP_ON = '(oyster(?:\\s+card)?|travel\\s?card|bus\\s+pass|bus\\s+card|train\\s+card|tfl|metro\\s+card|(?:gas|electric|electricity|leccy|prepay|prepayment)(?:\\s+(?:meter|key|card))?|meter|(?:gas|electric|leccy)\\s+key|phone|phone\\s+credit|sim|mobile|starbucks(?:\\s+card)?|costa(?:\\s+card)?|parking(?:\\s+app)?|ringgo|paybyphone|school\\s+dinners?|dinner\\s+money|lunch\\s+card|laundry(?:\\s+card)?|steam(?:\\s+wallet)?|xbox|playstation|psn|roblox|fortnite)';
+/** When it was, as said at the end ("yesterday", "last night"): kept, so the spend goes on that day. */
+const WHEN_SAID = '(?:\\s+(yesterday|last night|yesterday (?:morning|afternoon|evening)|this morning|today|earlier|earlier today|tonight|just now))?';
 /** People a gift can go to. */
 const GIFT_TO = '(?:her|him|them|my\\s+[a-z]+|the\\s+[a-z]+)';
 
@@ -78,6 +85,35 @@ export function everydaySpendWording(raw: string, normalise: (s: string) => stri
     const thing = plainThing(m[3]);
     if (shop && thing) return `spent ${money(m[2])} on ${shop} ${thing}`;
   }
+
+  // Terra round 4 (H2): "bought tyres for the car 180 yesterday", "ordered a new kettle 25", "picked up paint for the bathroom 30": the
+  // thing, maybe who or what it was for, then the figure. Logged at once (the day kept), never read back.
+  const day = (w: string | undefined): string => (w && /^(?:yesterday|last night|yesterday )/.test(w) ? ' yesterday' : '');
+  m = t.match(new RegExp(`^(?:i\\s+)?(?:just\\s+)?(bought|ordered|purchased|picked up|got|grabbed)\\s+(?:a\\s+|an\\s+|some\\s+|the\\s+|my\\s+|new\\s+|a\\s+new\\s+)?${THING}((?:\\s+for\\s+(?:the|my|our|a)\\s+[a-z][a-z'&-]*(?:\\s+[a-z][a-z'&-]*)?)?)\\s+(?:for\\s+)?${FIG}${WHEN_SAID}$`));
+  if (m) {
+    const thing = plainThing(m[2]);
+    const forWhat = m[3].trim();
+    // ("got wages 500", "got tips 40": "got" only with something people buy, never money in.)
+    const bought = m[1] !== 'got' && m[1] !== 'grabbed' || (thing && guessCategory(thing) !== 'Other');
+    const forPerson = new RegExp(`^for\\s+${GIVEN_TO}$`).test(forWhat);
+    // ("bought tyres for work 180", "picked up parts for the job 43": a work cost, said the way the router leaves one out and asks.)
+    const work = /^(.+?)\s+for\s+(?:work|(?:the|a|my)\s+(?:job|client|customer|business|van))$/.exec(thing ?? '') ?? (/^for\s+(?:work|(?:the|a|my)\s+(?:job|client|customer|business|van))$/.test(forWhat) ? [thing, thing] : null);
+    if (thing && work?.[1] && plainThing(work[1])) return `spent ${money(m[4])} on ${plainThing(work[1])} for work${day(m[5])}`;
+    if (thing && bought && !/\b(?:paid|refund|back|change|cash|tips?|wages?|salary)\b/.test(thing) && !forPerson && !/\b(?:work|job|business|client|van)\b/.test(forWhat)) {
+      return `spent ${money(m[4])} on ${thing}${forWhat ? ` ${forWhat}` : ''}${day(m[5])}`;
+    }
+  }
+  // "put 50 on my oyster", "topped up my oyster 30", "put a tenner on the gas meter", "30 on my oyster": money on a card or meter.
+  {
+    const a = t.match(new RegExp(`^(?:i\\s+)?(?:just\\s+)?(?:put|stuck|loaded|added|chucked|popped)\\s+${FIG}\\s+(?:on|onto)\\s+(?:my|the|our)\\s+${TOP_UP_ON}${WHEN_SAID}$`));
+    const b = a ? null : t.match(new RegExp(`^(?:i\\s+)?(?:just\\s+)?(?:topped up|top up|topped-up|loaded|recharged)\\s+(?:my|the|our)\\s+${TOP_UP_ON}\\s+(?:with\\s+|by\\s+)?${FIG}${WHEN_SAID}$`));
+    if (a) return `spent ${money(a[1])} on ${a[2]}${day(a[3])}`;
+    if (b) return `spent ${money(b[2])} on ${b[1]}${day(b[3])}`;
+  }
+  // "gave my brother 20 cash", "handed my mum a tenner", "sent my sister 15": money given to family or a friend, logged at once with who
+  // it went to (undo takes it back; "he owes me it" saves it as owed instead).
+  m = t.match(new RegExp(`^(?:i\\s+)?(?:just\\s+)?(?:gave|handed|slipped|bunged)\\s+${GIVEN_TO}\\s+${FIG}(?:\\s+(?:in\\s+)?cash)?${WHEN_SAID}$`));
+  if (m) return `spent ${money(m[2])} on ${m[1]}${day(m[3])}`;
 
   // "paid the flatmate 25 for the electric", "gave my mate 10 for petrol", "sent my landlord 650 for rent": money to a person for a thing.
   m = t.match(new RegExp(`^(?:i\\s+)?(?:just\\s+)?(?:paid|gave|sent|transferred)\\s+${PERSON}\\s+${FIG}\\s+(?:for|towards)\\s+(?:the\\s+|my\\s+|our\\s+|a\\s+|some\\s+)?${THING}$`));

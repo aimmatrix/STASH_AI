@@ -7,6 +7,7 @@
 // FAIL-SAFE (a user's sentence): anything these shapes do not match whole is returned as null and read exactly as before.
 import { normaliseText } from './rules';
 import { guessCategory } from './intents';
+import { fixByNameCanon, WORK_FOR } from './referBack';
 
 /** Openers that carry nothing ("bro log petrol 20", "pls add 5 coffee"). */
 const OPENER = /^(?:(?:bro|bruh|mate|pls|please|plz|yo|oi|hey|hi|just|um|erm|can you|could you|can u|could u|cn u)\s+)+/;
@@ -245,7 +246,11 @@ export function dontCountWording(raw: string): boolean {
  * it is not certain (or not the last thing). Null for anything else ("cancel my disney+", "delete my account" are not about a spend).
  */
 export function removalWording(raw: string): string | null {
-  const t = normaliseText(raw ?? '').replace(/[.!?]+$/, '').trim().replace(OPENER, '');
+  let t = normaliseText(raw ?? '').replace(/[.!?]+$/, '').trim().replace(OPENER, '');
+  // (Terra round 4, H2: "nah delete the brother one", "no scrap the oyster one": a no before a removal that names its spend is no reply
+  // to anything: the removal. A bare "no delete it" stays a reply, read as before.)
+  const lead = /^(?:nah|no|nope|actually|oh|ok|okay)\s+(?=(?:delete|remove|scrap|undo|cancel|bin|get rid of)\s+(?:the|that|my)\s+[a-z][a-z']+(?:\s+[a-z][a-z']+)?\s+(?:one|spend|entry)$)/.exec(t);
+  if (lead) t = t.slice(lead[0].length);
   if (!t || t.split(' ').length > 16 || REPLY_FIRST.test(t)) return null;
   const remove = REMOVE_WORD.test(t);
   const notSpent = NOT_SPENT.test(t);
@@ -278,4 +283,56 @@ export function amountFixWording(raw: string): string | null {
   const thing = m[2].trim();
   if (!marked || /^(?:it|that|this|which|what|there)$/.test(thing) || NOT_A_THING.test(thing)) return null;
   return `the ${thing} was ${m[4] ?? '£'}${m[5]}`;
+}
+
+/** What a reply to an unconfirmed "Log £X on Y? Reply yes or no." says, when it says it in its own words (Terra round 4, H2). */
+export type LogAskReply =
+  | { kind: 'no' }
+  | { kind: 'work' }
+  | { kind: 'amount'; amount: string }
+  /** It names another spend by its thing ("nah delete the brother one" while oyster is asked): that thing. */
+  | { kind: 'other'; label: string; remove: boolean };
+
+/** Softeners round a reply ("nah", "tbh", "lol", "actually"), taken off before it is read. */
+const ASK_LEAD = /^(?:(?:nah|no|nope|oh|ah|ok|okay|actually|wait|sorry|soz|oops|hmm|um|erm|tbh|honestly|so|yeah|yea|well|mate|bro|right|hang on|hold on|on second thoughts?)\s+)+/;
+const ASK_TAIL = /(?:\s+(?:tbh|tho|though|lol|haha|btw|actually|really|mate|bro|thanks|thx|ta|cheers|please|pls|sorry|soz|then|now|anyway|x+))+$/;
+/** Ways of saying "don't log it" to the read-back: never a removal of anything older (nothing was logged). */
+const SKIP_IT = /^(?:scrap|bin|drop|cancel|delete|remove|forget|ditch|kill|skip|ignore|lose|leave|undo)(?: (?:it|that|this|that one|this one|the lot|all that))?(?: (?:then|off|out))?$|^(?:don'?t|dont|do not|no need to|no need|not worth it|not worth)(?: (?:bother|worry|log|add|save|record|count|track|include|keep|put))?(?: (?:it|that|this|that one|in|down))*(?: (?:then|after all|in))?$|^(?:never ?mind|nevermind|nvm|nm|not that|no need|not that one|changed my mind|i'?ve changed my mind|change of plan|on second thoughts?|that'?s wrong|thats wrong|wrong|it'?s fine|its fine|leave it out|keep it out|take it off|i didn'?t|i didnt|didn'?t happen|didnt happen)$/;
+
+/**
+ * Terra round 4 (H2): a reply to "Log £180 on tyres for the car? Reply yes or no." in the person's own words. "scrap it", "dont bother",
+ * "nah delete the oyster one" (its own thing) are the no; "that was for work tbh", "its a work expense", "i'll claim it back" leave it out
+ * as a work cost; "the oyster one was 40 not 50", "make it 40", "it was 40", "40 not 50" are the ask again with that amount; a removal
+ * that names ANOTHER thing ("nah delete the brother one") is returned as that thing, for the router to answer. Null for anything else
+ * (read as before). `label`: the ask's own thing.
+ */
+export function logAskReply(raw: string, label: string | undefined): LogAskReply | null {
+  const typed = normaliseText(raw ?? '').replace(/[.!]+$/, '').trim();
+  if (!typed || /\?/.test(raw ?? '') || typed.split(' ').length > 14) return null;
+  let t = typed;
+  for (let i = 0; i < 3; i++) t = t.replace(ASK_LEAD, '').replace(ASK_TAIL, '').trim();
+  if (!t) return null;
+  const own = (said: string): boolean => {
+    const a = said.replace(/^(?:the|my|that|this)\s+/, '').replace(/\s+(?:one|spend|entry|thing|purchase)$/, '').split(/\s+/).filter((w) => w.length > 2 && !/^(?:for|the|and|on|at)$/.test(w));
+    const b = (label ?? '').toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 2);
+    return a.length > 0 && a.some((w) => b.some((x) => x === w || x.startsWith(w) || w.startsWith(x)));
+  };
+  // (A work cost: "that was for work tbh", "it's a work expense", "for the van", "i'll claim it back", "work thing".)
+  if (new RegExp(`^(?:(?:that|it|this|that one|this one|the [a-z]+(?: [a-z]+)?(?: one)?)\\s+(?:was|is|were|'s|s)\\s+|(?:it'?s|its|that'?s|thats)\\s+)?(?:all\\s+|actually\\s+|really\\s+|just\\s+)?(?:${WORK_FOR})$`).test(t)
+    || /^(?:i'?ll|ill|i will|i'?m|im|i am|gonna|going to)\s+(?:claim|claiming|expense|expensing|put|putting)\s+(?:it|that|this)\s+(?:back|on (?:my )?expenses|through (?:work|expenses))$|^(?:work|business|job)\s+(?:paid|pays|is paying|will pay)(?:\s+for it)?$/.test(t)) {
+    const named = /^the ([a-z]+(?: [a-z]+)?)(?: one)? /.exec(t)?.[1];
+    return !named || own(named) ? { kind: 'work' } : null;
+  }
+  if (SKIP_IT.test(t) || dontCountWording(t)) return { kind: 'no' };
+  // (A removal of a thing by name: the ask's own thing is the no; another thing is handed back.)
+  const named = /^(?:delete|remove|scrap|cancel|undo|bin|drop|forget|ditch|skip|don'?t log|dont log|do not log)\s+(?:the|that|my)\s+([a-z][a-z']{1,20}(?: (?!one\b|spend\b|entry\b|thing\b)[a-z][a-z']{1,20})?)(?:\s+(?:one|spend|entry|thing))?(?:\s+(?:then|too|as well))?$/.exec(t);
+  if (named) return own(named[1]) ? { kind: 'no' } : { kind: 'other', label: named[1], remove: true };
+  // (A new amount for the ask: "the oyster one was 40 not 50", "make it 40", "it was 40", "40 not 50", "should be 40", "40 actually".)
+  const canon = fixByNameCanon(t);
+  const fix = canon ? /^(?:actually )?the (.+?) was (£[\d,.]+)/.exec(canon) : null;
+  if (fix) return own(fix[1]) ? { kind: 'amount', amount: fix[2] } : { kind: 'other', label: fix[1], remove: false };
+  const bare = /^(?:(?:make|change|put) (?:it|that)(?: to)?|(?:it|that) (?:was|is|should be|should have been|was only|was actually)|should be|(?:i )?meant|it'?s|its)?\s*(£?\d{1,5}(?:\.\d{1,2})?)(?:\s?(?:quid|pounds?))?(?:\s+not\s+£?\d{1,5}(?:\.\d{1,2})?)?(?:\s+(?:actually|instead|sorry|then))?$/.exec(t);
+  // (A figure alone, "40" or "£40", is read as before: never taken as this.)
+  if (bare && !/^£?\d{1,5}(?:\.\d{1,2})?$/.test(typed)) return { kind: 'amount', amount: bare[1].startsWith('£') ? bare[1] : `£${bare[1]}` };
+  return null;
 }

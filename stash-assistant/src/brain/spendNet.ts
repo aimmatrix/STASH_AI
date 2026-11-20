@@ -51,7 +51,8 @@ function oneAmount(t: string, raw: string): Pence | null {
 
 /** "screwfix for parts" -> "parts at Screwfix"; otherwise the words left once the figure and filler are taken out, as typed. */
 function labelOf(t: string, raw: string): string | undefined {
-  const words = t.replace(NUMBER, ' ').replace(/[^a-z0-9' ]+/g, ' ').split(/\s+/).filter(Boolean);
+  // (Terra round 4, H2: a giving or loading word is never the thing: "gave my brother 20" is brother, "put 50 on my oyster" is oyster.)
+  const words = t.replace(NUMBER, ' ').replace(/[^a-z0-9' ]+/g, ' ').split(/\s+/).filter(Boolean).filter((w) => !GIVE_WORD.has(w));
   const kept = words.filter((w) => !FILLER.has(w));
   if (kept.length === 0 || kept.length > 5) return undefined;
   const shopFor = /^([a-z][a-z'&]+)\s+(?:£|₦|\$|€)?\d[\d.]*(?:\s?(?:quid|pounds?))?\s+(?:for|on)\s+(?:some |the |a |an )?([a-z][a-z' ]{1,30})$/.exec(t);
@@ -61,8 +62,19 @@ function labelOf(t: string, raw: string): string | undefined {
     const shop = typed(shopFor[1]);
     if (thing) return `${thing} at ${shop.charAt(0).toUpperCase()}${shop.slice(1)}`;
   }
-  return kept.map(typed).join(' ');
+  // (Terra round 4, H2: a joining word between two words of the thing stays: "tyres for the car", "sandwich and crisps".)
+  const out: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (!FILLER.has(w)) { out.push(typed(w)); continue; }
+    if (!/^(?:and|for|of)$/.test(w) || out.length === 0 || FILLER.has(words[i - 1] ?? 'and')) continue;
+    let j = i + 1;
+    while (j < words.length && /^(?:the|a|an|my|some)$/.test(words[j])) j++;
+    if (j < words.length && !FILLER.has(words[j])) { out.push(...words.slice(i, j)); i = j - 1; }
+  }
+  return out.join(' ');
 }
+const GIVE_WORD = new Set(['gave', 'give', 'handed', 'hand', 'put', 'stuck', 'loaded', 'chucked', 'popped', 'topped', 'top', 'bunged', 'slipped']);
 
 /**
  * The spend to read back, or null when the text is not plainly one: one amount, a thing (a word of three letters or more that is not
