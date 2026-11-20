@@ -86,6 +86,19 @@ export function spendLoggedShort(i: { amount: Pence; label?: string }): string {
   return `Got it, ${money(i.amount)}${i.label ? ` on ${i.label}` : ''}.`;
 }
 
+/**
+ * Terra fix (20 Nov 2026, T1#6, #7, #10): a spend dated on a day before this week's amount started counting (before they joined, or the
+ * budget week before this one, not yet wrapped up): logged on its day, and this week's figures do not move.
+ */
+export function datedBeforeWeek(i: { joined: boolean }): string {
+  return i.joined ? "That was before you joined, so this week's amount stays as it is." : "That was last week, so this week's amount stays as it is.";
+}
+
+/** Terra fix: a spend dated in a week the Sunday review has already wrapped up: nothing logged, and what can be added is said. */
+export function datedReviewedWeek(amount: Pence): string {
+  return `That was in last week, which I've already wrapped up, so I haven't added ${money(amount)}. Anything from this week I can add: say the day, like "on Monday".`;
+}
+
 /** Where today stands after a spend: "£20 left for today.", the over-today line, or the over-the-week line (engine figures). */
 export function spendFigure(i: { day: DayState; tomorrow: { amount: Pence; days: number } | null }): string {
   const d = i.day;
@@ -418,7 +431,7 @@ export function notASpend(kind: NotSpendKind, i: { amount?: Pence } = {}): strin
     case 'money_in': return `That's money coming in, not spending, so I haven't counted ${it}.`;
     case 'owed': return `That's money between you and someone else, so I haven't counted ${it} as spending.`;
     case 'plan': return `That sounds like a plan, so I haven't counted ${it} yet. Text me once you've spent it.`;
-    case 'other_day': return `That doesn't sound like today, so I haven't counted ${it}. I only add what you spend today.`;
+    case 'other_day': return `That doesn't sound like today, so I haven't counted ${it}. I can add a spend from the last few days: say the day, like "spent £5 on lunch on Monday".`;
     case 'answer': return `Thanks. I haven't counted ${it} as spending.`;
     // Fix round 4 (item 10): someone else paid ("jay paid £30 for dinner", "dinner was £60 but jay paid for it"), or it was only seen.
     case 'someone_else': return `Sounds like someone else paid, so I haven't counted ${it} as your spending. If you paid, say "spent ${it === 'that' ? exampleMoney('lunch') : it} on…".`;
@@ -614,6 +627,25 @@ export function whichToUndo(items: { amount: Pence; label?: string }[]): string 
 export function removeOwnAsk(i: { amount: Pence; label?: string; day: IsoDay }): string {
   return `Remove the ${exact(i.amount)}${onWhat(i.label)} from ${day(i.day)}? Reply yes or no.`;
 }
+/** Terra fix (20 Nov 2026, T1#27, T3#30): "on food" straight after "spent 20": the spend now has its name. */
+export function spendNamed(i: { amount: Pence; label: string }): string {
+  return `Got it, that ${exact(i.amount)} was on ${i.label}.`;
+}
+/** Terra fix (T1#E2, T1#32, T4#E4): "did you add that twice?": one copy only, said with its day. */
+export function inOnce(i: { amount: Pence; label?: string; day: IsoDay }): string {
+  return `No, the ${exact(i.amount)}${onWhat(i.label)} is in once, on ${day(i.day)}.`;
+}
+/** Terra fix: two of their own logs of the same spend: one can go. */
+export function inTwice(i: { amount: Pence; label?: string; day: IsoDay }): string {
+  return `Yes, the ${exact(i.amount)}${onWhat(i.label)} is in twice on ${day(i.day)}. Remove one? Reply yes or no.`;
+}
+/** Terra fix: their log and the bank's payment of the same amount, the same day or the day after. */
+export function inBankToo(i: { amount: Pence; label?: string; day: IsoDay; bank: string }): string {
+  return `It might be: you logged ${exact(i.amount)}${onWhat(i.label)} and your bank has ${exact(i.amount)} at ${i.bank} too. Remove yours? Reply yes or no.`;
+}
+/** Terra fix: nothing logged that fits. */
+export const NOT_LOGGED_TWICE = "I can't see that one logged at all, so it isn't in twice. Text the amount and what it was on if you want it added.";
+
 /** Finish build (19 Nov): several of their own logs fit: which one, by day. Nothing changes. */
 export function whichToRemove(items: { amount: Pence; label?: string; day: IsoDay }[]): string {
   const named = items.map((i) => `the ${exact(i.amount)}${onWhat(i.label)} from ${day(i.day)}`);

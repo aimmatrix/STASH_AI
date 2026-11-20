@@ -22,7 +22,8 @@ import { activateGoal, addToGoal, proposeGoal } from '../engine/goals';
 import { YES_NO_KINDS, applyAnswer, genericYesNo, skipQuestion } from '../engine/answers';
 import { bankName, nextQuestion } from '../engine/questions';
 import { currentCurrency, floorToPound, foreignMoney, formatExact, formatMoney, moneyMentions, parseMoney, threshold, withCurrency } from '../money';
-import { addDays, formatDayMonth, localMinutes, toLocalIsoDay } from '../clock';
+import { addDays, formatDayMonth, formatDayShort, localMinutes, toLocalIsoDay } from '../clock';
+import { amountFixWording, removalWording, spendWording } from './plainWords';
 import { timeZoneFor } from '../bank/countries';
 import { recordInbound } from '../transport/outbox';
 import { track } from '../analytics';
@@ -145,7 +146,7 @@ import { receiptShopShown } from '../receipts/receipt';
 import { ownWordsTurn } from './ownWordsTurn';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
-  amountOf, buyingWish, someonePaid, goalsListAsk, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, isLoneAmount, parseCorrection, meantCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf, answerOf, isAdviceAsk,
+  CONVERT_ASK, amountOf, buyingWish, someonePaid, goalsListAsk, cleanGoalName, detectTopic, isGreeting, normaliseText, parseBareAmount, isLoneAmount, parseCorrection, meantCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf, answerOf, isAdviceAsk,
   type Correction, type CorrectionKind, type Topic, type TxnCorrection,
   parseSplitReply, isOpenQuestion,
 } from './rules';
@@ -775,8 +776,8 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   const euros = state.profile.paused ? null : otherCurrency(raw);
   // Fix round 3 (item 10): "paid $25 for gas" on a pound or naira account is read as euros are today: one line, nothing logged.
   const dollars = mine !== 'USD' && !state.profile.paused ? /(?:\$\s?\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s?(?:dollars?|usd)\b)/i.exec(raw)?.[0] : undefined;
-  if (dollars && /\b(?:spent|spend|paid|bought|cost|log|add)\b/i.test(raw)) return sayIt('reply', notSpendCopy.otherCurrency(dollars.trim(), mine === 'NGN' ? 'naira' : 'pounds'));
-  if (euros && /\b(?:spent|spend|paid|bought|cost|log|add)\b/i.test(raw)) return sayIt('reply', notSpendCopy.otherCurrency(euros, mine === 'NGN' ? 'naira' : mine === 'GBP' ? 'pounds' : 'dollars'));
+  if (dollars && (/\b(?:spent|spend|paid|bought|cost|log|add)\b/i.test(raw) || FOREIGN_ON.test(raw))) return sayIt('reply', notSpendCopy.otherCurrency(dollars.trim(), mine === 'NGN' ? 'naira' : 'pounds'));
+  if (euros && (/\b(?:spent|spend|paid|bought|cost|log|add)\b/i.test(raw) || FOREIGN_ON.test(raw))) return sayIt('reply', notSpendCopy.otherCurrency(euros, mine === 'NGN' ? 'naira' : mine === 'GBP' ? 'pounds' : 'dollars'));
   // Task 10.3: a picture with no words while signing up is not read (one line); with words, linking reads the words as before.
   if (!raw && isLinking(state)) return receiptsOn() ? sayIt('reply', receiptCopy.PHOTO_DURING_SIGNUP_LINE) : undefined;
   if (!raw && !c.images) return;
@@ -1117,6 +1118,23 @@ function staleQuestion(state: UserState): boolean {
   return !!last && (/\?[\s"'”’)\p{Extended_Pictographic}]*$/u.test(last.text.trim()) || /(?:^|\n)1 \S.*\n2 \S/.test(last.text));
 }
 
+/**
+ * Terra fix (20 Nov 2026): may the text be read in its plain wording (brain/plainWords.ts)? Not while a flow waits for typed words (a goal's
+ * name or amount, an owe, a split, a free-text answer), not while a set-up question without numbered choices waits ("How much is your
+ * rent?": "rent 650" is its answer), and not straight after Stash asked about a price or an amount. A menu, a yes / no read-back or an
+ * undo question never takes a spend as its answer, so those leave it free.
+ */
+const PLAIN_WORDS_FLOWS = new Set<FlowState['type']>(['clarify', 'same_payment', 'undo_confirm', 'leftover', 'shortfall']);
+function plainWordsAllowed(c: Ctx): boolean {
+  const { state } = c;
+  if (c.parked) return true;
+  if (state.flow && !PLAIN_WORDS_FLOWS.has(state.flow.type)) return false;
+  const waiting = latestAsked(state, c.now, FREE_TEXT_ANSWER_MS);
+  if (waiting && waiting.options.length < 2) return false;
+  const last = lastSent(state);
+  return !(askedJustNow(state, c.now) && last && /\b(?:how much|cost|costs|price|amount|figure)\b|£/i.test(last.text) && !/Reply yes or no\.?$/.test(last.text.trim()));
+}
+
 /** Stash's last message, sent within OPEN_QUESTION_MS, ends in a question mark ("How much is your rent?"). */
 function askedJustNow(state: UserState, now: Date): boolean {
   const last = lastSent(state);
@@ -1272,7 +1290,8 @@ function forgetAllReply(c: Ctx, raw: string): string | null {
 function retagSameFlow(state: UserState, start: FlowState | undefined): void {
   const end = state.flow;
   if (!start || !end || start === end || start.type !== end.type || !start.at || !end.at || start.at === end.at) return;
-  const strip = (f: FlowState) => JSON.stringify({ ...f, at: undefined });
+  // (Terra fix: the goal's "reminded" mark is no change to the question itself.)
+  const strip = (f: FlowState) => JSON.stringify({ ...f, at: undefined, reminded: undefined });
   if (strip(start) !== strip(end)) return;
   const key = flowKey(end);
   for (const m of state.outbox) if (m.asks?.key === key && m.asks.flowAt === start.at) m.asks = { key, flowAt: end.at };
@@ -1620,6 +1639,17 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // Fix round 5 (M6): "saved £20 to holiday" alone is the same top-up as said with a spend: "add £20 to holiday" (an exactly named goal
   // adds at once, a near name asks, as "add" does). "saved £20 in the sale" names no goal and is read as before.
   if (!c.images && raw) { const toGoal = savedToGoal(raw, state); if (toGoal) raw = toGoal; }
+  // Terra fix (20 Nov 2026, FINDINGS A, B): everyday wordings of a spend ("5.50 coffee", "log petrol 20", "twelve pounds on a takeaway",
+  // "20 at pret, 8 at greggs and 4.50 at costa", "2 coffees 3.40 each"), of a removal ("cancel the last thing i logged", "undo that 100
+  // quid i didnt spend it") and of an amount fix ("nah spotify was 6.99 actually") are read as the plain form the rules and the undo code
+  // already read surely (brain/plainWords.ts). Never while a question waits for a typed answer (plainWordsAllowed).
+  if (!c.images && raw && !c.rewritten && plainWordsAllowed(c)) {
+    // (A removal the correction code already reads, "undo the one before", is left exactly as typed.)
+    const own = !!parseCorrection(raw, snap.today) || !!meantCorrection(raw);
+    // ("nah spotify was 6.99 actually" is read by it with the label "nah spotify": the plain form names the spend.)
+    const plain = amountFixWording(raw) ?? (own ? null : removalWording(raw)) ?? spendWording(raw);
+    if (plain) raw = plain;
+  }
   // Merge M2 (XR4-3, principle 2): a plain yes with filler or politeness round it ("yes actually", "yes sorry for the late reply", "yeah
   // no worries", "yes, of course mate") to an open yes / no read-back is read as the "yes" it is, first time. (Set-up questions read it
   // so already; send money keeps its strict YES, read before this.)
@@ -1761,6 +1791,12 @@ async function route(c: Ctx, raw: string): Promise<void> {
   if (!c.parked && !c.images) {
     if (await styleAlwaysTurn(c, raw, snap)) return;
     if (await openQuestionsAsk(c, raw)) return;
+    // Terra fix (20 Nov 2026, FINDINGS C): read before any open item can take the text or set it aside. A goal waiting for its yes
+    // changed ("actually make it 600"), "did you save that trip thing?", "what was the question again".
+    if (await goalEditTurn(c, raw, snap)) return;
+    if (await goalSavedAskTurn(c, raw)) return;
+    if (await repeatQuestionTurn(c, raw)) return;
+    if (await splitAmountAskTurn(c, raw)) return;
   }
 
   // 1-alone. Hardening C12: while a goal is being set up or a set-up question waits, a text that plainly stands alone (a spend, a status
@@ -1994,6 +2030,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
     if (place) return say(c, 'reply', homeUnknownCopy.HOME_NOT_CHANGED);
   }
 
+  // Terra fix (20 Nov 2026): a goal waiting for its yes changed ("actually make it 600"), "did you save that trip thing?", "what was the
+  // question again", "on food" naming the spend just logged, and "did u add that twice?".
+  if (!c.images && !state.flow && (await labelFollowUpTurn(c, raw))) return;
+  if (!c.images && (!state.flow || PLAIN_WORDS_FLOWS.has(state.flow.type)) && (await twiceTurn(c, raw))) return;
   if (await planAutoTurn(state, raw, { snap, now: c.now, say: (kind, text) => say(c, kind, text) })) return; // run 8 task 18.2 (PLAN_AUTO_ENABLED=1 only): "undo" a small plan change, "stop changing my budget"
   // 1a. Undo and correct (task 4.2): "undo", "that's wrong", "that was rent, not spending", "make that £15". They are about what Stash
   // just changed, so they come before memory and before any open flow or question (which they must not answer by accident).
@@ -2658,6 +2698,13 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
     if (splitOn() && amountOf(raw) === null && SPLIT_NO_AMOUNT.test(t.replace(/[.!]+$/, ''))) return say(c, 'question', notSpendCopy.SPLIT_HOW_MUCH);
   // Hardening C17 (rig T2 SPLIT-5): "Jay paid 10" with no split or IOU for Jay: paid back, or bought something? Asked; nothing logged.
   { const paid = someonePaid(raw); if (paid) return say(c, 'reply', notSpendCopy.whoPaid(paid.name, paid.amount)); }
+  // Terra fix (20 Nov 2026, T4#29): "my wife spent 60 on our joint card on clothes": the household's money, so asked (yes counts it).
+  if (first.notSpend?.kind === 'someone_else' && first.notSpend.amount && JOINT_MONEY.test(normaliseText(raw))) {
+    const label = jointLabel(raw);
+    const intent: Extract<Intent, { type: 'log_spend' }> = { type: 'log_spend', amount: first.notSpend.amount, ...(label ? { label, category: guessCategory(label) } : {}) };
+    c.state.flow = { type: 'clarify', originalText: label ? `spent ${formatExact(intent.amount)} on ${label}` : raw, options: [intent], attempts: 0, at: nowIso(c), confirm: true };
+    return say(c, 'question', notSpendCopy.jointCardAsk(formatExact(intent.amount), label));
+  }
   if (first.notSpend) return say(c, 'reply', copy.notASpend(first.notSpend.kind, { amount: first.notSpend.amount }));
   }
 
@@ -2696,6 +2743,21 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
     return say(c, 'reply', findNotYet()); // (hardening C11: "yet", not "right now")
   }
 
+  // Terra fix (20 Nov 2026, T5#36, T5#13, T5#15): a conversion is no spend; "spent 0 on lunch" logs nothing and says so; "spent 12.345
+  // on coffee" asks about the figure to the penny (the yes logs it). Nothing is logged without the person's yes.
+  if (CONVERT_ASK.test(normaliseText(raw))) return say(c, 'reply', notSpendCopy.CONVERT_LINE);
+  if (first.intent.type !== 'log_spend' && /\b(?:spent|paid|spend)\s+£?\s?0(?:\.0{1,2})?(?=\s|$)/.test(normaliseText(raw))) return say(c, 'reply', notSpendCopy.ZERO_SPEND);
+  if (first.unsure) {
+    const longFig = /(?<![\d.,])(\d{1,6})\.(\d{3,4})(?![\d])/.exec(raw);
+    if (longFig && (raw.match(/\d+(?:\.\d+)?/g) ?? []).length === 1) {
+      const pence = Number(longFig[1]) * 100 + Math.round(Number(longFig[2]) / 10 ** (longFig[2].length - 2)); // (from the digits: 12.505 is £12.51)
+      const read = pence > 0 ? parseRules(raw.replace(longFig[0], (pence / 100).toFixed(2)), { today: snap.today }) : null;
+      if (read && read.intent.type === 'log_spend' && read.confidence >= RULES_SURE && !read.notSpend) {
+        c.state.flow = { type: 'clarify', originalText: raw, options: [read.intent], attempts: 0, at: nowIso(c), confirm: true };
+        return say(c, 'question', notSpendCopy.pennyAsk(formatExact(read.intent.amount), spendLabel(read.intent.label, raw)));
+      }
+    }
+  }
   // An amount the rules cannot take as typed ('£10-15', '£ 1 500', 'tickets £40 each'): never sent to a model to guess a figure; the
   // not-sure line asks the person to say it again (task 8.6). FAIL-SAFE (a user's sentence): nothing logged.
   if (first.unsure) {
@@ -2811,6 +2873,11 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
     if (rr.intent.type === 'log_spend' && spendVerdict(raw) === 'not_done') return say(c, 'reply', copy.notASpend('plan', { amount: rr.intent.amount }));
     if (act.hypothetical) { if (await openTurn(c, raw, snap)) return; return notUnderstood(c, raw, snap); }
     if (act.reported && (await askBeforeSaving(c, raw, rr.intent))) return;
+    // Terra fix (20 Nov 2026, T5#21): "…for work which ill claim back": left out of their week, and asked whether to count it anyway.
+    if (rr.intent.type === 'log_spend' && CLAIM_BACK.test(normaliseText(raw)) && !spendConfirmedNow(c, rr.intent.amount)) {
+      c.state.flow = { type: 'clarify', originalText: raw, options: [rr.intent], attempts: 0, at: nowIso(c), confirm: true };
+      return say(c, 'question', notSpendCopy.claimBackAsk(formatExact(rr.intent.amount), spendLabel(rr.intent.label, raw)));
+    }
   }
   // Hardening A4 (LLM-10): a spend or goal top-up that only the model read is asked about first; the rules' own reads act as before.
   if ((rr.source === 'llm' || c.rewritten) && (rr.intent.type === 'log_spend' || rr.intent.type === 'goal_add_money') && (await askBeforeSaving(c, raw, rr.intent))) return;
@@ -2924,6 +2991,20 @@ async function askBeforeSaving(c: Ctx, raw: string, intent: Extract<Intent, { ty
   c.state.flow = { type: 'clarify', originalText: raw, options: [intent], attempts: 0, at: nowIso(c), confirm: true };
   await say(c, 'question', ask);
   return true;
+}
+
+/** Terra fix (20 Nov 2026, T4#20): "€25 on a train ticket in paris": a spend in another currency said with no spending word. */
+const FOREIGN_ON = /^\s*(?:[€$]\s?\d[\d,.]*|\d[\d,.]*\s?(?:euros?|dollars?|eur|usd))\s+(?:on|at|for)\s+[a-z]/i;
+/** Terra fix (20 Nov 2026, T5#21): a cost their work pays back. */
+const CLAIM_BACK = /\b(?:claim(?:ing)?|expens(?:e|ing))\s+(?:it\s+|that\s+|this\s+|them\s+)?back\b|\bclaim(?:ing)? (?:it |that )?(?:back )?(?:on|from) (?:expenses|work)\b|\bon (?:my )?expenses\b|\b(?:work|my boss|my company|the company|my job|my employer) (?:is |are |will |'ll )?(?:paying|pay|reimburs\w*|cover\w*) (?:me )?(?:back|for it|it back)\b|\bget (?:it|that) back from work\b/;
+/** Terra fix (T4#29): money they share with someone. */
+const JOINT_MONEY = /\b(?:joint|our (?:card|account|money)|shared (?:card|account))\b/;
+/** "…on our joint card on clothes": the thing, never the card. */
+function jointLabel(raw: string): string | undefined {
+  const t = normaliseText(raw).replace(/[.!?]+$/, '');
+  const ons = [...t.matchAll(/\b(?:on|for)\s+((?:a |an |some |the )?[a-z][a-z' ]{1,25}?)(?=\s+(?:on|for|with|using|at)\b|$)/g)].map((m) => m[1].trim());
+  const thing = ons.find((x) => !/\b(?:card|account|joint|money|our|my)\b/.test(x));
+  return thing?.replace(/^(?:a|an|some|the)\s+/, '') || undefined;
 }
 
 const QUESTIONISH = /\?|^(?:what|whats|what's|when|where|which|who|why|how|can|could|should|would|is|are|am|do|does|did|will|tell|show|give|any)\b/i;
@@ -4615,6 +4696,12 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
       return;
     }
     case 'log_spend':
+      // Terra fix (20 Nov 2026, T5#14): "spent 1000000 on a car" was counted at once and swamped every figure after it. A spend over
+      // £10,000, or over ten full weeks' amount (and £1,000 or more), is asked about first; the yes counts it (bigSpendConfirmed).
+      if (bigSpend(intent.amount, snap) && !spendConfirmedNow(c, intent.amount)) {
+        state.flow = { type: 'clarify', originalText: raw, options: [intent], attempts: 0, at: nowIso(c), confirm: true };
+        return say(c, 'question', notSpendCopy.bigSpendAsk(formatExact(intent.amount), spendLabel(intent.label, raw)));
+      }
       return logSpend(c, intent, raw);
     case 'set_goal': {
       // Run 10 live retest (C10, CONVO_TOPIC_ENABLED=1 only): "save £500 for it by March" names the thing said just before.
@@ -4634,6 +4721,20 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
     case 'plan_build': case 'category_status': case 'suggestions': case 'runway':
       return clarify(c, raw, { intent: { type: 'unknown' }, confidence: 0, source: 'rules' });
   }
+}
+
+/** Terra fix (20 Nov 2026, T5#14): a spend so big against their week that it is asked about before it is counted. */
+// (In each currency's own units, from its amount cap: £10,000 and £1,000; ₦20m and ₦2m.)
+const BIG_SPEND_WEEKS = 10;
+function bigSpend(amount: Pence, snap: Snapshot): boolean {
+  const cap = threshold('amount_cap');
+  const week = Math.max(0, snap.plan.budget);
+  return amount > cap / 100 || (amount >= cap / 1000 && week > 0 && amount > week * BIG_SPEND_WEEKS);
+}
+/** The yes to that question (or to any "Log £X…? Reply yes or no." for this amount) is what this turn is carrying out. */
+function spendConfirmedNow(c: Ctx, amount: Pence): boolean {
+  const f = c.flowAtStart;
+  return f?.type === 'clarify' && !!f.confirm && f.options[0]?.type === 'log_spend' && f.options[0].amount === amount;
 }
 
 /** A number, yes, no or free text with a question waiting. With nothing waiting it is just acknowledged. */
@@ -5196,6 +5297,14 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
         if (optionKey === '2') return confirmGoal(c, snap, 'smaller');
         if (no || optionKey === '3') return confirmGoal(c, snap, 'cancel');
         if (side) return false;
+        // Terra fix (20 Nov 2026, T2#13, #20, #21): "dont judge me", "you're useless", "sorry, long day" got the whole goal card again. Only
+        // a text that asks to see it again ("what?", "options?") does; anything else is answered as itself and the goal waits quietly.
+        // (Handled as itself with the goal set aside, routeParked: the goal is offered again in one line the first time, then waits.)
+        if (!SHOW_AGAIN.test(normaliseText(raw).replace(/[?!.]+$/, '').trim()) && !linkingGoal(c)) {
+          const goalItem = c.parked ? undefined : openAskOf(state, undefined)?.item;
+          if (goalItem?.kind === 'goal') { await routeParked(c, raw, goalItem); return true; }
+          return false;
+        }
         if (flow.proposal) { flow.at = nowIso(c); await say(c, 'goal_confirm', copy.goalConfirm(flow.proposal, { signUp: linkingGoal(c), leftThisWeek: leftWithGoal(c, flow.proposal) })); }
         return true;
       }
@@ -5641,6 +5750,9 @@ async function routeParked(c: Ctx, raw: string, item: OpenItem, setup?: { q: Que
     state.flow = { ...held, at: nowIso(c) };
     // A goal was cancelled in between (live 8.2): the proposal's "your week goes from…" is stale, so it is worked out again.
     if (held.awaiting === 'confirm' && held.proposal && goalsChanged) { (state.flow as GoalFlow).proposal = undefined; return advanceGoal(c, refresh(state, c.now)); }
+    // Terra fix (20 Nov 2026, T2#11-#21, T4#33-#40): offered again ONCE under other texts; after that it waits quietly for its answer.
+    if (held.reminded) return;
+    (state.flow as GoalFlow).reminded = true;
     await say(c, 'question', interruptCopy.goalStill(held.awaiting, held.draft.name ?? held.proposal?.name, !!held.proposal && copy.goalTakesWholeWeek(held.proposal)));
     return;
   }
@@ -6411,9 +6523,18 @@ async function logSpend(
   const today = toLocalIsoDay(c.now, timeZoneFor(state.profile));
   // A day that is not today and not a counted day of this week: nothing is logged, one line (FAIL-SAFE: never filed under today).
   const dated = intent.day !== undefined && intent.day !== today ? intent.day : undefined;
+  // Terra fix (20 Nov 2026, T1#6, #7, #10): a day of the last week that this week's amount does not count (before they joined, or the
+  // budget week before, not yet wrapped up by a Sunday review) is logged on that day with one line saying this week's figures stay as they
+  // are. A day in a reviewed week, a future day, or one over a week ago: nothing logged, one line. FAIL-SAFE: never filed under today.
+  let outsideWeek: 'joined' | 'week' | undefined;
   if (dated !== undefined && !datedSpendAllowed(c, dated, refresh(state, c.now))) {
-    return say(c, 'reply', copy.notASpend('other_day', { amount: intent.amount }));
+    const reviewed = lastReviewDay(c);
+    if (dated > today || dated < addDays(today, -7)) return say(c, 'reply', copy.notASpend('other_day', { amount: intent.amount }));
+    if (reviewed !== undefined && dated <= reviewed) return say(c, 'reply', copy.datedReviewedWeek(intent.amount));
+    const snap0 = refresh(state, c.now);
+    outsideWeek = dated < snap0.plan.weekStart ? 'week' : 'joined';
   }
+  const onDay = (s: string): string => (dated === undefined ? s : s.replace(/\.$/, dated === addDays(today, -1) ? ' yesterday.' : ` on ${formatDayShort(dated)}.`));
   const txn: Txn = {
     id: cashId(state, c.now),
     date: dated ?? today,
@@ -6451,13 +6572,17 @@ async function logSpend(
   // A spend put on yesterday says so ("Got it, £20 on lunch yesterday."); the figure after it is today's, with yesterday's spend counted.
   const logged = copy.spendLoggedShort({ amount: intent.amount, ...(shown ? { label: shown } : {}) });
   const tail = o.tail?.(false);
+  if (outsideWeek) {
+    await say(c, tail?.asks ? 'question' : 'reply', shown$(`${onDay(logged)} ${copy.datedBeforeWeek({ joined: outsideWeek === 'joined' })}`) + (tail ? `${tail.para ? '\n\n' : ' '}${tail.text}` : ''));
+    return;
+  }
   // Live recheck K3: a log carrying another answer (o.brief: the receipt's question) says only "Got it, £4 on coffee." before it, so the
   // reply stays short; the day's figure (and any over-budget line, not marked said) comes with the next answer that gives one.
   if (o.brief) {
-    await say(c, tail?.asks ? 'question' : 'reply', shown$(dated ? logged.replace(/\.$/, ' yesterday.') : logged) + (tail ? `${tail.para ? '\n\n' : ' '}${tail.text}` : ''));
+    await say(c, tail?.asks ? 'question' : 'reply', shown$(onDay(logged)) + (tail ? `${tail.para ? '\n\n' : ' '}${tail.text}` : ''));
     return;
   }
-  await say(c, tail?.asks ? 'question' : 'reply', shown$(dated ? `${logged.replace(/\.$/, ' yesterday.')} ${copy.spendFigure({ day: after.day, tomorrow })}`
+  await say(c, tail?.asks ? 'question' : 'reply', shown$(dated ? `${onDay(logged)} ${copy.spendFigure({ day: after.day, tomorrow })}`
     : copy.spendLogged({ amount: intent.amount, ...(shown ? { label: shown } : {}), day: after.day, tomorrow })) + (tail ? `${tail.para ? '\n\n' : ' '}${tail.text}` : ''));
   overSaid(state, after);
 }
@@ -6883,6 +7008,187 @@ async function removeOwnLog(c: Ctx, ref: { amount?: Pence; words: string[] }): P
   const n = named(t);
   state.flow = { type: 'undo_confirm', recAt: nowIso(c), at: nowIso(c), ownTxnId: t.id, recSay: `remove the ${formatExact(n.amount)}${n.label ? ` on ${n.label}` : ''} from ${t.date}`, ...(keep ? { held: keep } : {}) };
   await say(c, 'question', copy.removeOwnAsk(n));
+  return true;
+}
+
+/** Terra fix (20 Nov 2026): texts that ask for an open goal read-back to be shown again. */
+const SHOW_AGAIN = /^(?:(?:hm+|um+|erm|uh+|sorry|wait|so|what|wat|huh|eh|pardon|which|again)\s*)+$|^(?:options|the options|what are the options|what were the options|show me again|say again|what do i reply|what do i say|i don'?t understand|i dont get it)$/;
+
+/**
+ * Terra fix (20 Nov 2026, T2#10): "actually make it 600", "make it £600 by july", "600 instead", "change it to 600" while a goal waits for
+ * its yes: the waiting goal changes and its read-back is worked out again. Nothing starts without the yes. Null for anything else.
+ */
+const GOAL_EDIT = /^(?:(?:actually|no|nah|ok|okay|wait|sorry|hmm|erm|um|can you|could you|pls|please|lets|let'?s|or)\s+)*(?:(?:make|change|set|put|bump|up|raise|lower|drop)\s+(?:it|that|the target|the goal|the amount|this)(?:\s+(?:up|down))?(?:\s+(?:to|as|at))?\s+|(?:go for|do)\s+)?(?:£\s?)?(\d[\d,]*(?:\.\d{1,2})?k?)?(?:\s+(?:instead|then|please|pls))?(?:\s+(?:by|for|before|until|in)\s+(.+))?$/;
+function goalEdit(raw: string, today: IsoDay): { target?: Pence; date?: IsoDay } | null {
+  const t = normaliseText(raw).replace(/[.!]+$/, '').trim();
+  const m = GOAL_EDIT.exec(t);
+  if (!m || (!m[1] && !m[2])) return null;
+  // (an edit word, or "instead"/"actually": "600" alone is no edit, and 1 to 3 are the card's own options)
+  if (!/\b(?:make|change|set|put|bump|up|raise|lower|drop|instead|actually|go for|do)\b/.test(t)) return null;
+  const target = m[1] ? (parseBareAmount(m[1].replace(/k$/, '000')) ?? undefined) : undefined;
+  if (m[1] && (target === undefined || target < 1000)) return null;
+  const date = m[2] ? parseTargetDate(`by ${m[2]}`, today) : undefined;
+  if (m[2] && !date) return null;
+  return { ...(target !== undefined ? { target } : {}), ...(date ? { date } : {}) };
+}
+async function goalEditTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> {
+  const flow = c.state.flow;
+  if (flow?.type !== 'goal' || (flow.awaiting !== 'confirm' && flow.awaiting !== 'date')) return false;
+  const edit = goalEdit(raw, snap.today);
+  if (!edit) return false;
+  if (edit.target !== undefined) flow.draft.target = edit.target;
+  if (edit.date) flow.draft.targetDate = edit.date;
+  flow.proposal = undefined;
+  flow.reminded = undefined;
+  flow.at = nowIso(c);
+  await advanceGoal(c, snap);
+  return true;
+}
+
+/**
+ * Terra fix (20 Nov 2026, T2#E1): "wait did u actually save that trip thing", "have you started my bike goal?": answered by code. A goal
+ * still waiting for its yes is said to be waiting (and how to start it); a running one is said with what is saved; none: how to start one.
+ */
+const GOAL_SAVED_ASK = /^(?:so |wait |hang on |hold on |um |erm |sorry )*(?:did|have|has|haven'?t|didn'?t) (?:u|you|ya) (?:actually |even |really |definitely |already )?(?:save|saved|start|started|set up|setup|set|make|made|create|created|add|added|keep|kept)\s+(?:up\s+)?(?:that|the|my|this|a|an)?\s*(.*)$/;
+async function goalSavedAskTurn(c: Ctx, raw: string): Promise<boolean> {
+  const { state } = c;
+  const t = normaliseText(raw).replace(/[?!.]+$/, '').trim();
+  const m = GOAL_SAVED_ASK.exec(t);
+  if (!m) return false;
+  const rest = m[1].trim();
+  const flow = state.flow?.type === 'goal' ? state.flow : undefined;
+  const draftName = flow?.proposal?.name ?? flow?.draft.name;
+  const running = state.goals.filter((g) => g.status === 'active' || g.status === 'paused');
+  const named = running.filter((g) => rest.split(' ').some((w) => w.length > 2 && g.name.toLowerCase().split(/\s+/).some((n) => sameWord(n, w))));
+  const aboutGoal = /\b(?:goal|trip|thing|pot|saving|savings|holiday|fund|plan)\b/.test(rest) || named.length > 0
+    || (!!draftName && rest.split(' ').some((w) => w.length > 2 && draftName.toLowerCase().includes(w)));
+  if (!aboutGoal) return false;
+  if (flow && draftName && flow.awaiting === 'confirm' && (named.length === 0 || named.every((g) => g.name.toLowerCase() !== draftName.toLowerCase()))) {
+    flow.at = nowIso(c);
+    flow.reminded = true;
+    await say(c, 'question', interruptCopy.goalNotStarted(draftName));
+    return true;
+  }
+  const goal = named[0] ?? (running.length === 1 ? running[0] : undefined);
+  if (goal) { await say(c, 'reply', interruptCopy.goalRunning(goal.name, money(goal.saved), money(goal.target))); return true; }
+  await say(c, 'reply', interruptCopy.NO_GOAL_STARTED);
+  return true;
+}
+
+/**
+ * Terra fix (20 Nov 2026, T5#8): "what was the question again", "what did you ask", "say that again": the open question is asked again
+ * word for word (a flow's own question, or a set-up question, or one skipped in the last half hour, which is opened again so "1" next
+ * answers it). Nothing asked: one line.
+ */
+const REPEAT_ASK = /^(?:sorry |wait |um |erm |hmm |so |ok |okay )*(?:what was|whats|what'?s|what is|wats|wot was) (?:the|that|ur|your) question(?: again)?$|^(?:what did (?:you|u) (?:ask|say)(?: me)?(?: again)?|(?:can you )?(?:say|ask) (?:that|it|the question) again|repeat (?:that|the question|it|the last question)(?: please| pls)?|what question|which question|what were you asking(?: me)?|what was i meant to answer)$/;
+const SKIPPED_REOPEN_MS = 30 * 60 * 1000;
+async function repeatQuestionTurn(c: Ctx, raw: string): Promise<boolean> {
+  const { state } = c;
+  if (!REPEAT_ASK.test(normaliseText(raw).replace(/[?!.]+$/, '').trim())) return false;
+  const flow = state.flow;
+  const again = flow ? heldQuestionText(state, flow) ?? lastAskOf(state, flow) : undefined;
+  if (flow && again) { state.flow = { ...flow, at: nowIso(c) } as FlowState; c.flowAsked = true; await say(c, 'question', withoutNotCaught(again)); return true; }
+  const asked = state.questions.filter((q) => q.status === 'asked' && q.kind !== 'basket').sort((a, b) => ((a.askedAt ?? '') < (b.askedAt ?? '') ? 1 : -1))[0];
+  const skipped = state.questions.filter((q) => q.status === 'skipped' && q.answeredAt && c.now.getTime() - Date.parse(q.answeredAt) <= SKIPPED_REOPEN_MS)
+    .sort((a, b) => ((a.answeredAt ?? '') < (b.answeredAt ?? '') ? 1 : -1))[0];
+  const q = asked ?? skipped;
+  if (!q) { await say(c, 'reply', interruptCopy.NOTHING_ASKED); return true; }
+  const open: Question = { ...q, status: 'asked', askedAt: nowIso(c) };
+  delete open.answeredAt;
+  state.questions = state.questions.map((x) => (x.id === q.id ? open : x));
+  await sayLocked(c, 'question', 'question', copy.question(open, 0, 0));
+  return true;
+}
+
+/**
+ * Terra fix (20 Nov 2026, T1#31): "how much was that one" while a split read-back waits: the figure, and the read-back asked again (the
+ * split stays open), never "I've let the split question go".
+ */
+const HOW_MUCH_THAT = /^(?:wait |sorry |so |um |erm )*(?:how much|what) (?:was|is|were|came to) (?:that|it|that one|this|this one|the total|the bill|the receipt|the meal|they)(?: one)?(?: again)?(?: in total| altogether)?$/;
+async function splitAmountAskTurn(c: Ctx, raw: string): Promise<boolean> {
+  const flow = c.state.flow;
+  if (flow?.type !== 'split' || flow.awaiting !== 'confirm' || !HOW_MUCH_THAT.test(normaliseText(raw).replace(/[?!.]+$/, '').trim())) return false;
+  const again = heldQuestionText(c.state, flow) ?? lastAskOf(c.state, flow);
+  if (!again) return false;
+  c.state.flow = { ...flow, at: nowIso(c) };
+  c.flowAsked = true;
+  const what = flow.draft.label ? ` (${flow.draft.label})` : '';
+  await say(c, 'question', `That one was ${money(flow.draft.totalMinor)}${what}.\n\n${withoutNotCaught(again)}`);
+  return true;
+}
+
+/**
+ * Terra fix (20 Nov 2026, T1#27, T3#30): "spent 20" then "on food", "it was for a new tyre", "for petrol": the words name the spend just
+ * logged, which had no name. Only straight after it (nothing since: isLastThing), only a spend of their own with no name yet, and only a
+ * few words that name a thing. Its name and category change; undo still removes the spend as it was logged.
+ */
+const LABEL_FOLLOW = /^(?:(?:oh|oops|sorry|and|ah|yeah|yes|it was|that was|it'?s|its|that'?s|thats|was|twas|which was|mostly|all)\s+)*(?:on|for|at)\s+((?:a |an |the |some |my |new |a new )*[a-z][a-z' &-]{1,30})$/;
+async function labelFollowUpTurn(c: Ctx, raw: string): Promise<boolean> {
+  const { state } = c;
+  const t = normaliseText(raw).replace(/[.!]+$/, '').trim();
+  const m = LABEL_FOLLOW.exec(t);
+  if (!m || /\d/.test(t) || !isLastThing(c)) return false;
+  const words = m[1].trim();
+  const label = words.replace(/^(?:(?:a|an|the|some|my)\s+)+/, '').trim();
+  if (!label || label.split(' ').length > 4 || /^(?:it|that|this|me|you|them|us|him|her|now|today|real|sure|fun|work|nothing|what|which)$/.test(label)) return false;
+  const rec = [...(state.undo ?? [])].reverse().find((r) => !r.undone);
+  if (!rec || rec.change.kind !== 'spend') return false;
+  const id = rec.change.txn.id;
+  const txn = state.txns.find((x) => x.id === id);
+  if (!txn || !isOwnEntry(txn) || txn.description !== 'CASH SPEND') return false;
+  txn.description = label.toUpperCase();
+  txn.category = guessCategory(label);
+  rec.change = { ...rec.change, txn: { ...rec.change.txn, description: txn.description, category: txn.category }, shown: words };
+  c.stamp = true; // (the spend is still the last thing: "undo" next removes it without asking which)
+  await say(c, 'reply', copy.spendNamed({ amount: -txn.amount as Pence, label: words }));
+  return true;
+}
+
+/**
+ * Terra fix (20 Nov 2026, T1#E2, T1#32, T4#E4): "did u add that twice?", "was the nandos one added twice?", "was that 40 quid at
+ * sainsburys counted twice?". Answered by code from their own logs (the one named by its amount or words, else the one just logged): in
+ * once (with its day), in twice (one can go, yes / no), or theirs and the bank's both (theirs can go, yes / no). Nothing changes without a yes.
+ */
+const TWICE_ASK = /\b(?:twice|two times|double(?:d)?(?:[- ]?(?:counted|logged|added|charged))?|duplicate[ds]?|in there twice|counted again|added again|logged again)\b/;
+async function twiceTurn(c: Ctx, raw: string): Promise<boolean> {
+  const { state } = c;
+  const t = normaliseText(raw).replace(/[.!?]+$/, '').trim();
+  if (!TWICE_ASK.test(t) || !/\b(?:add|added|log|logged|count|counted|in|put|charged|record|recorded|twice)\b/.test(t) || t.split(' ').length > 16) return false;
+  if (/\b(?:goal|split|bill|direct debit|subscription|netflix)\b/.test(t)) return false;
+  const today = toLocalIsoDay(c.now, timeZoneFor(state.profile));
+  const from = addDays(today, -(OWN_LOOKBACK_DAYS - 1));
+  const amount = (() => { const m = /(?:^|\s)[£$€]?(\d[\d,]*(?:\.\d{1,2})?)(?:\s?(?:quid|pounds?))?(?=\s|$)/.exec(t); return m ? Math.round(Number(m[1].replace(/,/g, '')) * 100) : undefined; })();
+  const stop = new Set(['did', 'u', 'you', 'ya', 'add', 'added', 'that', 'it', 'this', 'twice', 'was', 'the', 'one', 'wait', 'counted', 'count', 'logged', 'log', 'in', 'on', 'at',
+    'for', 'quid', 'pounds', 'pound', 'there', 'double', 'get', 'got', 'has', 'have', 'been', 'is', 'my', 'a', 'an', 'again', 'put', 'times', 'two', 'you', 'have', 'hey',
+    'and', 'or', 'did', 'stash', 'charged', 'me', 'i', 'think', 'just', 'check', 'can', 'pls', 'please', 'bro', 'mate', 'so', 'by', 'mistake']);
+  const said = t.split(' ').map((w) => w.replace(/[^a-z]/g, '')).filter((w) => w && !stop.has(w) && !/^\d/.test(w));
+  const own = state.txns.filter((x) => isOwnEntry(x) && x.amount < 0 && x.date >= from && x.date <= today);
+  const byWords = (x: Txn) => said.every((w) => spendWords(c, x).some((tk) => sameWord(tk, w)));
+  let fits = own.filter((x) => (amount === undefined || -x.amount === amount) && byWords(x));
+  // ("that 40 quid at sainsburys" logged as "£40 on groceries": the amount alone, when the words name nothing logged)
+  if (fits.length === 0 && amount !== undefined) fits = own.filter((x) => -x.amount === amount);
+  if (amount === undefined && said.length === 0) {
+    const rec = [...(state.undo ?? [])].reverse().find((r) => !r.undone && (r.change.kind === 'spend' || r.change.kind === 'spends'));
+    const last = rec?.change.kind === 'spend' ? rec.change.txn : rec?.change.kind === 'spends' ? rec.change.txns[rec.change.txns.length - 1] : undefined;
+    const lastTxn = last ? own.find((x) => x.id === last.id) : undefined;
+    if (!lastTxn) return false;
+    fits = own.filter((x) => x.amount === lastTxn.amount && x.description === lastTxn.description);
+  }
+  if (fits.length === 0) { await say(c, 'reply', copy.NOT_LOGGED_TWICE); return true; }
+  // The newest fit, and its copies: the same amount and name within a day of it.
+  const newest = [...fits].sort((a, b) => (a.date === b.date ? state.txns.indexOf(b) - state.txns.indexOf(a) : a.date < b.date ? 1 : -1))[0];
+  const near = (d: IsoDay) => d === newest.date || d === addDays(newest.date, 1) || d === addDays(newest.date, -1);
+  const copies = own.filter((x) => x.amount === newest.amount && x.description === newest.description && near(x.date));
+  const n = { amount: -newest.amount as Pence, label: itemLabel(c, newest), day: newest.date };
+  const keep = state.flow?.type === 'undo_confirm' ? state.flow.held : state.flow;
+  const ask = (text: string) => {
+    state.flow = { type: 'undo_confirm', recAt: nowIso(c), at: nowIso(c), ownTxnId: newest.id, recSay: `remove the ${formatExact(n.amount)}${n.label ? ` on ${n.label}` : ''} from ${newest.date}`, ...(keep ? { held: keep } : {}) };
+    return say(c, 'question', text);
+  };
+  if (copies.length > 1) { await ask(copy.inTwice(n)); return true; }
+  const bankTwin = state.txns.find((x) => !isOwnEntry(x) && x.amount === newest.amount && near(x.date));
+  if (bankTwin) { await ask(copy.inBankToo({ ...n, bank: sentenceCase(bankTwin.counterparty ?? bankTwin.description) })); return true; }
+  await say(c, 'reply', copy.inOnce(n));
   return true;
 }
 

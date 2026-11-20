@@ -33,8 +33,14 @@ export function normaliseText(s: string): string {
     // Known-bugs fix (20 Nov 2026): the short forms people type for yesterday, last night and tonight are read as those words, so a
     // spend "yday" or "last nite" is dated yesterday (DATED_SPEND) and never filed under today. One word for one word (word positions
     // and counts are unchanged). FAIL-SAFE: only spellings that mean nothing else.
-    .replace(DAY_SLANG_YESTERDAY, 'yesterday').replace(/\blast (?:nite|nyt)\b/g, 'last night').replace(/\btonite\b/g, 'tonight');
+    .replace(DAY_SLANG_YESTERDAY, 'yesterday').replace(/\blast (?:nite|nyt)\b/g, 'last night').replace(/\btonite\b/g, 'tonight')
+    // Terra fix (20 Nov 2026, T1#11): the misspellings of "spent" and "paid" people type ("spnt 15 on gym") are read as the word, so the
+    // spend is logged as "spent 15 on gym" is. One word for one word; only spellings that mean nothing else.
+    .replace(SPENT_TYPO, 'spent').replace(/\bpayed\b/g, 'paid');
 }
+
+/** Terra fix (20 Nov 2026): typed forms of "spent" (normaliseText). */
+const SPENT_TYPO = /\b(?:spnt|spet|spnet|sepnt|speant|spendt|spentt|sprnt|spwnt|soent|spejt)\b/g;
 
 const LEADING_FILLER = /^(?:hey|hi|hello|hiya|yo|ok|okay|so|um|erm|well|stash|please|pls|just|lol|haha+|lmao|right so|quick question|help me(?: to)?|can you tell me|could you tell me|can you|could you|tell me|i want to know|i'?d like to know|id like to know)\s+/;
 const TRAILING_FILLER = /\s+(?:please|pls|thanks|thank you|thx|ta|mate|stash)$/;
@@ -423,6 +429,8 @@ export function parseTargetDate(raw: string, today: IsoDay): IsoDay | undefined 
     else result = addMonthsTo(today, n * 12);
   } else if (/\bchristmas\b|\bxmas\b/.test(t)) {
     result = nextOccurrence(12, 25, today);
+  } else if (/\bend of next year\b/.test(t)) { // (Terra fix, T4#32: "by end of next year" is 31 Dec of next year, never 1 Jan)
+    result = iso(ty + 1, 12, 31);
   } else if (/\bnext year\b|\bnew year\b/.test(t)) {
     result = iso(ty + 1, 1, 1);
   } else if (/\bend of (?:the )?year\b|\byear end\b/.test(t)) {
@@ -453,7 +461,8 @@ export function cleanGoalName(raw: string, original: string = raw): string | und
     .replace(new RegExp(`${MONEY_SOURCE}|(?:\\$|€)\\s*\\d[\\d,]*(?:\\.\\d+)?\\s*k?\\b`, 'gi'), ' ')
     .replace(/[^\p{L}\p{N}\s'&-]/gu, ' ').replace(/\s+/g, ' ').trim();
   n = n.replace(/^(?:it'?s |its |that'?s |for |a |an |my |the |our |some )+/, '');
-  n = n.replace(/\s+(?:goal|fund|pot|savings?)$/, '').trim();
+  // (Terra fix: "emergency fund" and "rainy day fund" are names in their own right: the "fund" stays.)
+  if (!/^(?:emergency|rainy day) (?:fund|pot)$/.test(n)) n = n.replace(/\s+(?:goal|fund|pot|savings?)$/, '').trim();
   if (!/\p{L}/u.test(n) || n.length === 0) return undefined;
   if (['it', 'goal', 'goals', 'savings', 'saving', 'that', 'this'].includes(n)) return undefined;
   if (n.length > 30) {
@@ -499,9 +508,16 @@ export function parseGoalPhrase(raw: string, today: IsoDay, original: string = r
   }
   // "goal: £800 holiday", "new pot £300 christmas": the words left over are the name.
   if (!out.name) {
-    const bare = t.match(/^(?:new |start (?:a )?|set (?:a )?|(?:please )?add (?:a |another )?(?:new )?)?(?:savings? )?(?:goal|pot|fund)\b:?\s*(.+)$/);
+    const bare = t.match(/^(?:new |start (?:a )?|set (?:a )?|set up (?:a )?|make (?:a )?|create (?:a )?|(?:please )?add (?:a |another )?(?:new )?)?(?:savings? )?(?:goal|pot|fund)\b:?\s*(.+)$/);
     if (bare) {
-      const words = bare[1].replace(AMOUNT_TOKEN(), ' ').replace(SIGNS(), ' ').split(/\s+/)
+      // Terra fix (20 Nov 2026, T4#32): "set a goal: emergency fund 2000 by end of next year". The name is the words before the date
+      // ("by…", "for June"), and a bare figure of two or more digits in it is the target (no other figure was read).
+      const head = bare[1].split(/\s+(?:by|before|until|till|in \d|in (?:a|an|one|two|three|four|five|six)\b|next|this)\b/)[0];
+      if (out.target === undefined && !perPeriod && !unclear) {
+        const fig = head.match(/(?:^|\s)(\d{2,9}(?:\.\d{1,2})?)(?:\s?(?:quid|pounds?))?(?=\s|$)/);
+        if (fig && (head.match(/\d+/g) ?? []).length === 1) out.target = Math.round(Number(fig[1]) * 100);
+      }
+      const words = head.replace(AMOUNT_TOKEN(), ' ').replace(SIGNS(), ' ').split(/\s+/)
         .filter((w) => w && !['for', 'of', 'to', 'a', 'an', 'my', 'the', 'by', 'in'].includes(w) && !MONTHS[w]);
       if (words.length >= 1 && words.length <= 3) {
         const name = cleanGoalName(words.join(' '), original);
@@ -907,15 +923,44 @@ const YESTERDAY = /\b(?<!before )(?:yesterday(?:'s)?(?:\s+(?:morning|afternoon|e
 const YESTERDAY_REF = /\b(?:(?:just |exactly )?(?:the )?same as|(?:just )?like|unlike|as|(?<!(?:more|less|extra|over|under) )than|compared (?:to|with))\s+(?:(?:i did|we did|it was|on)\s+)?(?:yesterday(?:'s)?|last night)\b/g;
 const YESTERDAY_UNCLEAR = /\b(?:since|until|till|from)\s+(?:yesterday|last night)\b|\b(?:more|less|extra|over|under)\s+than\s+(?:yesterday|last night)\b/;
 const withoutYesterdayRef = (t: string): string => t.replace(YESTERDAY_REF, ' ').replace(/\s+/g, ' ').trim();
-const withoutYesterday = (t: string): string => withoutYesterdayRef(t).replace(YESTERDAY, ' ').replace(/\s+/g, ' ').trim();
+/**
+ * Terra fix (20 Nov 2026, T1#10): a day of the last week named by its weekday ("on saturday", "last friday", "sunday night", "on sat"), or
+ * "the day before yesterday" / "2 days ago", dates the spend on that day, as "yesterday" does: the router logs it there (DATED_SPEND).
+ * Only a weekday said as WHEN: after "on" or "last", or before a part of the day ("sunday roast £15" is a thing; "until friday" is not when).
+ * "on friday" said on a Friday is today. FAIL-SAFE: anything else naming a day stays OTHER_DAY (one line, nothing logged).
+ */
+const PAST_WEEKDAY = /\b(?:(?<!(?:until|till|til|by|before|for|next|this|from|after)\s+)(?:on|last|this past)\s+(monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)(?:\s+(?:morning|afternoon|evening|night|lunchtime|lunch))?|(?<!(?:until|till|til|by|before|for|next|this|from|after)\s+)(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+(?:morning|afternoon|evening|night|lunchtime))\b/;
+const DAYS_AGO = /\b(?:the day before yesterday|(2|3|4|5|6|two|three|four|five|six|a couple of|couple of) days ago)\b/;
+const AGO_N: Record<string, number> = { 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, two: 2, three: 3, four: 4, five: 5, six: 6, 'a couple of': 2, 'couple of': 2 };
+function pastDayPhrase(t: string, today: IsoDay): { day: IsoDay; cut: string } | undefined {
+  const ago = DAYS_AGO.exec(t);
+  const wd = ago ? null : PAST_WEEKDAY.exec(t);
+  const m = ago ?? wd;
+  if (!m) return undefined;
+  const rest = `${t.slice(0, m.index)} ${t.slice(m.index + m[0].length)}`.replace(/\s+/g, ' ').trim();
+  // (one day named only: "on saturday and sunday", "last friday or saturday" are not one day)
+  if (/\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\bon (?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)\b/.test(rest) || DAYS_AGO.test(rest)) return undefined;
+  if (ago) return { day: addDays(today, -(ago[1] ? AGO_N[ago[1]] : 2)), cut: rest };
+  const name = wd![1] ?? wd![2];
+  const want = GOAL_WEEKDAYS[name];
+  const now = new Date(`${today}T12:00:00Z`).getUTCDay() || 7;
+  const back = /^last\b/.test(wd![0]) ? (((now - want + 7) % 7) || 7) : ((now - want + 7) % 7);
+  return { day: addDays(today, -back), cut: rest };
+}
+const withoutPastDay = (t: string, today?: IsoDay): string => (today ? pastDayPhrase(t, today)?.cut ?? t : t);
+const withoutYesterday = (t: string, today?: IsoDay): string => withoutPastDay(withoutYesterdayRef(t).replace(YESTERDAY, ' ').replace(/\s+/g, ' ').trim(), today);
 /** Words that say today. A sentence naming both yesterday and today ("£10 yesterday and £5 today") asks (rework round 1). */
 const TODAY_WORD = /\b(?:today|tonight|this (?:morning|afternoon|evening|lunchtime)|earlier today|just now)\b/;
 /** Yesterday's day when the sentence names yesterday (as the time of the spend) and no other day (not today either), else undefined. */
 function yesterdayIn(t: string, today: IsoDay): IsoDay | undefined {
   if (YESTERDAY_UNCLEAR.test(t)) return undefined;
   const own = withoutYesterdayRef(t);
-  const rest = withoutYesterday(t);
-  return rest !== own && !OTHER_DAY.test(rest) && !TODAY_WORD.test(rest) ? addDays(today, -1) : undefined;
+  const rest = withoutYesterdayRef(t).replace(YESTERDAY, ' ').replace(/\s+/g, ' ').trim();
+  if (rest !== own) return !pastDayPhrase(rest, today) && !OTHER_DAY.test(rest) && !TODAY_WORD.test(rest) ? addDays(today, -1) : undefined;
+  // (Terra fix: a weekday of the last week, or "2 days ago"; "on friday" said on a Friday is today, no day.)
+  const past = pastDayPhrase(own, today);
+  if (!past || OTHER_DAY.test(past.cut) || TODAY_WORD.test(past.cut)) return undefined;
+  return past.day === today ? undefined : past.day;
 }
 /**
  * The day a spend in this text is on, for a reading that did not come from these rules (a model's log, router.ts verifyLlm): `{ day }` for
@@ -927,7 +972,7 @@ export function spendDayIn(raw: string, today: IsoDay): { day?: IsoDay } | 'othe
   if (YESTERDAY_UNCLEAR.test(t)) return 'other';
   const day = yesterdayIn(t, today);
   if (day) return { day };
-  return OTHER_DAY.test(withoutYesterdayRef(t)) ? 'other' : {};
+  return OTHER_DAY.test(withoutPastDay(withoutYesterdayRef(t), today)) ? 'other' : {};
 }
 const OTHER_DAY = new RegExp(`\\blast (?:week|month|year|weekend|night|${WEEKDAY})\\b|\\byesterday'?s?\\b|\\b(?:the )?(?:night|day|evening) before(?: last| yesterday)?\\b|\\bthe other (?:day|night)\\b|\\b(?:over|at) the weekend\\b|\\bthe previous (?:day|night|evening)\\b|\\bearlier (?:this|in the) week\\b|\\b(?:\\d+|a|an|one|two|three|few|couple of) (?:days?|nights?|weeks?|months?|years?) ago\\b|\\b(?:in|last|next|this|since|back in|during) ${MONTH_NAME}\\b|\\bon ${WEEKDAY}s?\\b|\\bon the \\d{1,2}(?:st|nd|rd|th)\\b|\\bon (?:the )?\\d{1,2}(?:st|nd|rd|th)?(?: of)? ${MONTH_NAME}\\b|\\bon ${MONTH_NAME} \\d{1,2}(?:st|nd|rd|th)?\\b|\\bon \\d{1,2}/\\d{1,2}(?:/\\d{2,4})?\\b`); // (hardening C1, rig T5: "on 3 Nov" too)
 /** The person did it: they spent, paid, bought, had. (Not "cost"/"costs": "my rent costs £650" describes a bill.) */
@@ -1352,7 +1397,7 @@ function readAmount(t: string, parts: number[] = []): Reading | null {
  */
 const HABIT = /^(?:i|we)\s+(?:usually\s+|normally\s+|generally\s+|typically\s+|probably\s+|tend to\s+|always\s+)?(?:spend|pay)\b(?=.*\b(?:a|per|each|every)\s+(?:day|week|month|year|weekend|fortnight)\b)|^(?:i|we)\s+(?:usually|normally|generally|typically|always|tend to)\s+(?:spend|pay)\b/;
 const RETURNED = /\b(?:returned|took back|taken back|sent back)\b(?!\s+(?:to|from|home|on)\b)|\btook\s+(?:the|my|a|an|those|them|it)\b.{0,25}\bback\b/;
-function notSpendKind(t: string, acts: boolean, reading: Reading, parts: number[] = []): NotSpendKind | 'unsure' | null {
+function notSpendKind(t: string, acts: boolean, reading: Reading, parts: number[] = [], today?: IsoDay): NotSpendKind | 'unsure' | null {
   const before = t.slice(0, reading.at);
   const after = t.slice(reading.end);
   const strong = STRONG_SPEND.test(t);
@@ -1410,7 +1455,7 @@ function notSpendKind(t: string, acts: boolean, reading: Reading, parts: number[
   if (!acts && /\bdeposit\s+$/.test(before) && !after.trim()) return 'unsure';
   if (!acts && /\binvoices?\b/.test(t)) return 'unsure';
   if (reading.plan) return 'plan';
-  if (OTHER_DAY.test(withoutYesterday(t))) return 'other_day'; // a yesterday-only sentence is dated instead (DATED_SPEND)
+  if (OTHER_DAY.test(withoutYesterday(t, today))) return 'other_day'; // a yesterday-only sentence is dated instead (DATED_SPEND)
   return null;
 }
 
@@ -1618,6 +1663,9 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
     if (told) return notSpendRes(told, amount);
   }
 
+  // Terra fix (20 Nov 2026, T5#36): "convert 100 pounds to euros", "how much is £50 in dollars": a sum, never a spend (the router says so).
+  if (CONVERT_ASK.test(t)) return res({ type: 'unknown' }, 0.2);
+
   // Putting money into a goal (before goal creation: 'put £20 in holiday')
   if (amount !== null) {
     const amt = `(?:${moneySource()}|\\d[\\d,]*(?:\\.\\d{1,2})?)`;
@@ -1698,13 +1746,13 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
   // router asks (amountOf is null for it, so no model reading can log it either). FAIL-SAFE (a user's sentence).
   if (reading?.unclear && !questionish) return { ...res({ type: 'unknown' }, 0.2), unsure: true };
   if (reading && !questionish) {
-    const why = notSpendKind(t, acts, reading, readParts);
+    const why = notSpendKind(t, acts, reading, readParts, ctx.today);
     // A not-spend reason beside a spend that is not the amount picked (THE SPEND SIGNAL): ask, never "haven't counted".
     if (why === 'unsure') return { ...res({ type: 'unknown' }, 0.2), unsure: true };
     // "got £8 for my lunch": got it, or spent it? Not said: ask (FAIL-SAFE: never the money-in line, never dropped).
     if (!why && GOT_FOR_UNSURE().test(t) && !SPEAKER_OWNS.test(t.slice(0, reading.at))) return { ...res({ type: 'unknown' }, 0.2), unsure: true };
     // Two days in one sentence ("£10 yesterday and £5 today"): which amount is which day is not said, so ask (rework round 1).
-    if (!why && withoutYesterday(t) !== withoutYesterdayRef(t) && TODAY_WORD.test(withoutYesterday(t))) return { ...res({ type: 'unknown' }, 0.2), unsure: true };
+    if (!why && withoutYesterday(t, ctx.today) !== withoutYesterdayRef(t) && TODAY_WORD.test(withoutYesterday(t, ctx.today))) return { ...res({ type: 'unknown' }, 0.2), unsure: true };
     // "spent £50 since yesterday", "£20 more than yesterday": which day, or which figure, is not said (YESTERDAY_UNCLEAR): ask.
     if (!why && YESTERDAY_UNCLEAR.test(t)) return { ...res({ type: 'unknown' }, 0.2), unsure: true };
     // A question is waiting and the text is not about doing something ("it's my rent, £650"): it is the answer, and the answer code reads
@@ -1749,12 +1797,12 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
   if (loggable !== null && !questionish && t.split(' ').length > 30) return { ...res({ type: 'unknown' }, 0.2), unsure: true };
   if (loggable !== null && !questionish) {
     const on = yesterdayIn(t, ctx.today);
-    const label = labelFrom(on ? withoutYesterday(t) : withoutYesterdayRef(t), raw, loggable);
+    const label = labelFrom(on ? withoutYesterday(t, ctx.today) : withoutPastDay(withoutYesterdayRef(t), ctx.today), raw, loggable);
     // (How sure a spend with no spending word is still goes by every word left around the amount, as before the polish run: a long
     // sentence with no "spent" is asked about, whatever its label now is.)
-    const labelWords = wordsAround(on ? withoutYesterday(t) : withoutYesterdayRef(t));
+    const labelWords = wordsAround(on ? withoutYesterday(t, ctx.today) : withoutPastDay(withoutYesterdayRef(t), ctx.today));
     // (Fix round 1, review finding 5: the category from every word around the amount, as before the label rewrite: never moved by it.)
-    const basis = wordsLabel(on ? withoutYesterday(t) : withoutYesterdayRef(t));
+    const basis = wordsLabel(on ? withoutYesterday(t, ctx.today) : withoutPastDay(withoutYesterdayRef(t), ctx.today));
     // (Merge M2, XR4-6: only reply words around the amount name no thing: asked about, as a bare "£40" is; never "£40 on no".)
     const around = basis.split(' ').filter(Boolean);
     const replyOnly = around.length > 0 && around.every((w) => REPLY_AROUND.test(w)) && around.some((w) => REPLY_HEAD.test(w));
@@ -1784,6 +1832,9 @@ export function parseRules(raw: string, ctx: RulesContext): Res {
   const alternatives = weakSignals(t, loggable);
   return res({ type: 'unknown' }, alternatives.length ? 0.3 : 0.15, alternatives);
 }
+
+/** Terra fix (20 Nov 2026, T5#36): a currency conversion asked for: never a spend. */
+export const CONVERT_ASK = /^(?:can you |could you |pls |please )?(?:convert|exchange|change)\b.*\b(?:to|into|in)\s+(?:euros?|eur|dollars?|usd|naira|yen|pesos?|francs?|rupees?|lira|zloty|dirhams?|pounds?|gbp|sterling)\b|^(?:how much|what) is [£€$]?\d[\d,.]*(?:\s?(?:pounds?|quid|euros?|dollars?))? (?:in|to) (?:euros?|eur|dollars?|usd|naira|yen|pounds?|gbp)\b/;
 
 /** Round 6 X item 2: the whole text is one figure, with or without a currency sign ("12", "£12", "12.50", "1,200"). */
 export const LONE_AMOUNT = /^[£$€₦]?\s?\d[\d,]*(?:\.\d{1,2})?$/;

@@ -737,7 +737,9 @@ export interface Persona {
  * before it existed) is judged by the time of Stash's last message instead.
  */
 export type FlowState = (
-  | { type: 'goal'; awaiting: 'name' | 'target' | 'date' | 'confirm'; draft: { name?: string; target?: Pence; targetDate?: IsoDay | null }; proposal?: GoalProposal; at?: IsoTime }
+  | { type: 'goal'; awaiting: 'name' | 'target' | 'date' | 'confirm'; draft: { name?: string; target?: Pence; targetDate?: IsoDay | null }; proposal?: GoalProposal; at?: IsoTime;
+    /** Terra fix (20 Nov 2026): offered again once under another text already ("Still want the Bike goal?"): never again until answered. */
+    reminded?: true }
   | { type: 'clarify'; originalText: string; options: Intent[]; attempts: number; at?: IsoTime;
     /** Hardening A4 (LLM-10): one option only the model read ("Log £50 on lunch? Reply yes or no."): yes runs it, no saves nothing. */
     confirm?: true;

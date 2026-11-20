@@ -567,7 +567,9 @@ async function asWithFlagOff(t: string, o: { country?: 'NG' } = {}) {
   const w = await world({ flag: null });
   if (o.country) w.s().profile.country = o.country;
   const n = w.s().txns.length;
-  const out = await w.say(t);
+  let out = await w.say(t);
+  // (Terra fix, 20 Nov 2026: a spend over ten full weeks' amount is asked about first; the yes logs it as typed.)
+  if (/^That's a big one: /.test(texts(out)[0] ?? '')) out = await w.say('yes');
   return { texts: texts(out), logged: logged(n, w.s()) };
 }
 
@@ -642,7 +644,8 @@ describe('rework 1: a spend, an order, a date or a note is never read as bank de
     w.s().profile.country = 'NG';
     await w.split();
     const n = w.s().txns.length;
-    const out = await w.say(ng);
+    let out = await w.say(ng);
+    if (/^That's a big one: /.test(out[0]?.text ?? '')) out = await w.say('yes'); // (Terra fix: asked first, as with the flag unset)
     for (const m of out) expect(m.text).not.toMatch(/doesn't look right/);
     expect(logged(n, w.s())).toEqual(offNg.logged);
 

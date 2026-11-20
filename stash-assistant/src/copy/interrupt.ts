@@ -88,3 +88,12 @@ export const SETUP_AMOUNT_STILL = 'Still open: how much a week should I plan on?
 function lowerFirst(s: string): string {
   return /^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s;
 }
+
+/** Terra fix (20 Nov 2026, T2#E1): "did you actually save that trip thing?" with the goal still waiting for a yes. */
+export const goalNotStarted = (name: string): string => `Not yet: the ${name} goal isn't started. Reply 1 to start it, or 3 to cancel.`;
+/** Terra fix: the goal asked about is running. */
+export const goalRunning = (name: string, saved: string, target: string): string => `Yes, ${name} is running: ${saved} of ${target} saved so far.`;
+/** Terra fix: no goal started, none waiting. */
+export const NO_GOAL_STARTED = 'No, I haven\'t started a goal. Say something like "save £500 for a trip by June" and I\'ll set it up.';
+/** Terra fix (T5#8): "what was the question again" with nothing asked. */
+export const NOTHING_ASKED = "I haven't asked you anything just now. Ask me anything about your money.";

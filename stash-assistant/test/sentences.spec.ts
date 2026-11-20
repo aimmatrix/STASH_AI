@@ -418,10 +418,9 @@ const SHOULD_NOT_LOG: NoLogRow[] = [
   ['the tickets are £40 each', 'answer', '£40'],
   ['a pint is £6 here', 'answer', '£6'],
   // ...another day: never filed under today
-  ['spent £20 on lunch yesterday', 'other_day', '£20'],
-  ['spent £20 on drinks last night', 'other_day', '£20'],
+  // (Terra fix, 20 Nov 2026, T1#6, T1#7: yesterday, before they joined, is logged on that day and leaves this week's figures as they are:
+  // asserted below.)
   ['spent £15 on food the night before', 'other_day', '£15'],
-  ['had a ₦3,000 shawarma yesterday evening', 'other_day', '₦3,000', 'NGN'],
   // ...and a question about a price each is asked about as its total, never the price alone
   ['can I afford 3 at £5 each?', 'afford', '£15'],
 ];
@@ -446,10 +445,8 @@ const SHOULD_ASK: AskRow[] = [
   ['paid 3 for parking, ₦1,500', '₦1,500', '₦3', 'NGN'],
   ['spent 20 on lunch, paid £5 for parking', '£5', '£20'],
   // task 8.6: a price each with one clear count: never the price alone; the total first, the price second
-  ['3 coffees at £2.50 each', '£7.50', '£2.50'],
-  ['bought 3 coffees at £2.50 each', '£7.50', '£2.50'],
+  // (Terra fix, 20 Nov 2026, T3#28: "3 coffees at £2.50 each" and "four beers at £5 each" say their total plainly: logged as it, below.)
   ['£3 coffee x2', '£6', '£3'],
-  ['four beers at £5 each', '£20', '£5'],
   ['bought 2 tickets at £20 per ticket', '£40', '£20'],
   ['bought 4 suya at ₦1,500 each', '₦6,000', '₦1,500', 'NGN'],
   // ...two amounts spent: never only the first; the sum first, the first second
@@ -457,10 +454,8 @@ const SHOULD_ASK: AskRow[] = [
   // spends the rules are sure of: both are logged in one reply now. Asserted in test/ahrPolishFix3Spend.spec.ts.)
   ['spent ₦2,000 on suya and ₦500 on water', '₦2,500', '₦2,000', 'NGN'],
   // 8.6 rework round 1: two plain figures spent: never only the first (the menu shows the exact figure it would log)
-  ['spent 12 on lunch and 5 on coffee', '£17', '£12'],
-  ['paid 30 for petrol and 5 for parking', '£35', '£30'],
-  ['spent 12 on lunch, 5 on coffee', '£17', '£12'],
-  ['lunch 8.99 and coffee 3.50', '£12.49', '£8.99'],
+  // (Terra fix, 20 Nov 2026, T1#3, T1#28: "spent 12 on lunch and 5 on coffee", "lunch 8.99 and coffee 3.50" are two plain spends: each is
+  // logged, below.)
   ['paid 1500 for transport and 700 for data', '₦2,200', '₦1,500', 'NGN'],
   // 8.6 fixer follow-up: "back" beside a trip is not money in; the second figure is the one the doing word owns, never a price alone (finding 5)
   ['£6 bus there and £6 back', '£12', '£6'],
@@ -482,12 +477,41 @@ describe('the sentence table', () => {
   it.each(SHOULD_LOG)('logs "%s" as %i (%s)', async (text, amount, label, currency) => {
     const w = await world(currency ?? 'GBP');
     const before = w.state.txns.length;
-    const out = await w.say(text);
+    let out = await w.say(text);
+    // (Terra fix, 20 Nov 2026, T5#14: a spend over ten full weeks' amount is asked about first; the yes logs it as typed.)
+    if (/^That's a big one: /.test(out[0]?.text ?? '')) out = await w.say('yes');
     expect(out.length).toBeGreaterThanOrEqual(1);
     expect(out[0].text).toMatch(/^Got it, /);
     const txns = w.store.require(w.userId).txns;
     expect(txns).toHaveLength(before + 1);
     expect(txns.at(-1)).toMatchObject({ amount: -amount, type: 'cash_manual', description: (label ?? 'cash spend').toUpperCase() });
+  });
+
+  // Terra fix (20 Nov 2026, T3#28, T1#3, T1#28): a count with a price each, and two plain spends, are logged as said: the total, or each part.
+  it.each([
+    ['3 coffees at £2.50 each', [750]], ['bought 3 coffees at £2.50 each', [750]], ['four beers at £5 each', [2000]],
+    ['spent 12 on lunch and 5 on coffee', [1200, 500]], ['paid 30 for petrol and 5 for parking', [3000, 500]], ['spent 12 on lunch, 5 on coffee', [1200, 500]],
+    ['lunch 8.99 and coffee 3.50', [899, 350]],
+  ] as [string, number[]][])('logs "%s" as said', async (text, amounts) => {
+    const w = await world();
+    const before = w.state.txns.length;
+    const out = await w.say(text);
+    expect(out[0].text).toMatch(/^(?:Got it,|Logged) /);
+    const txns = w.store.require(w.userId).txns;
+    expect(txns.slice(before).map((t) => -t.amount)).toEqual(amounts);
+  });
+
+  // Terra fix (20 Nov 2026, T1#6, T1#7): yesterday, the day before they joined, is logged on that day; this week's amount does not move.
+  it.each([
+    ['spent £20 on lunch yesterday', 2000, 'GBP'], ['spent £20 on drinks last night', 2000, 'GBP'], ['had a ₦3,000 shawarma yesterday evening', 300000, 'NGN'],
+  ] as [string, number, CurrencyCode][])('logs "%s" on yesterday, outside this week', async (text, amount, currency) => {
+    const w = await world(currency);
+    const before = refresh(w.state, w.clock.now());
+    const out = await w.say(text);
+    expect(out[0].text).toMatch(/^Got it, .* yesterday\. That was last week, so this week's amount stays as it is\.$/);
+    const txns = w.store.require(w.userId).txns;
+    expect(txns.at(-1)).toMatchObject({ amount: -amount, type: 'cash_manual', date: '2026-11-08' });
+    expect(refresh(w.store.require(w.userId), w.clock.now()).day.remainingWeek).toBe(before.day.remainingWeek);
   });
 
   it.each(SHOULD_ASK)('does NOT log "%s": asks which, %s or %s (never the count on its own)', async (text, first, second, currency) => {
@@ -575,7 +599,8 @@ describe('task 8.6: a model never logs a figure the rules would not (amountOf is
   const firstFigure = () => new FakeLlm({ classify: (t: string) => ({ intent: { type: 'log_spend', amount: parseMoney(t) ?? 100 }, confidence: 0.95, source: 'llm' }) });
   it.each([
     ['£10-15 on lunch'], ['spent £10 to £15 on lunch'], ['spent £ 1 500 on rent'], ['spent £1.5 m on a house'], ['paid £10 per person'],
-    ['tickets £40 each'], ['paid £20 and got £5 change'], ['3 coffees at £2.50 each'], ["spent £1'500 on rent"], // (fix round 3: 'a £2 coffee and a £3 cake' is two sure spends now, ahrPolishFix3Spend)
+    ['tickets £40 each'], ['paid £20 and got £5 change'], ["spent £1'500 on rent"], // (fix round 3: 'a £2 coffee and a £3 cake' is two sure spends now, ahrPolishFix3Spend)
+    // (Terra fix, 20 Nov 2026: '3 coffees at £2.50 each' is the rules' own £7.50 now, never the model's first figure: 'logs "%s" as said' above.)
   ])('%s: nothing logged', async (text) => {
     const w = await world('GBP', { llm: firstFigure() });
     const before = w.state.txns.length;
@@ -645,25 +670,29 @@ describe('task 8.6 follow-up (DATED_SPEND): "yesterday" and "last night" go on y
     expect(cash(w)).toEqual([expect.objectContaining({ amount: -500, date: '2026-11-10' })]);
   });
 
-  it('yesterday not in this week (Monday: Sunday was last week), or before they joined: nothing logged, one line (never today)', async () => {
+  // Terra fix (20 Nov 2026, T1#6, T1#7): a day of the last week outside this week's counted days is logged on THAT day (never today), and
+  // this week's figures stay as they are. (It used to be refused: "I only add what you spend today", a dead end.)
+  it('yesterday not in this week (Monday: Sunday was last week), or before they joined: logged on that day, this week unchanged (never today)', async () => {
     const monday = await world(); // START is a Monday
+    const left = refresh(monday.state, monday.clock.now()).day.remainingWeek;
     const a = await monday.say('spent £20 on lunch yesterday');
-    expect(a[0].text).toMatch(REPLY.other_day);
-    expect(cash(monday)).toHaveLength(0);
+    expect(a[0].text).toBe("Got it, £20 on lunch yesterday. That was last week, so this week's amount stays as it is.");
+    expect(cash(monday)).toEqual([expect.objectContaining({ amount: -2000, date: '2026-11-08' })]);
+    expect(refresh(monday.store.require(monday.userId), monday.clock.now()).day.remainingWeek).toBe(left);
     const store = createStore();
     const clock = createClock(WED);
     const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock) };
     const { userId } = await signUp(deps, { name: 'Sam', phone: '+447700900123', personaId: 'sam', consent: true }); // joined Wednesday
     for (const q of store.require(userId).questions) q.status = 'skipped';
     const out = await handleInbound(deps, { userId, text: 'spent £20 on drinks last night', channel: 'simulator' });
-    expect(out[0].text).toMatch(REPLY.other_day);
-    expect(store.require(userId).txns.filter((t) => t.type === 'cash_manual')).toHaveLength(0);
+    expect(out[0].text).toBe("Got it, £20 on drinks yesterday. That was before you joined, so this week's amount stays as it is.");
+    expect(store.require(userId).txns.filter((t) => t.type === 'cash_manual')).toEqual([expect.objectContaining({ amount: -2000, date: '2026-11-10' })]);
   });
 
   it('yesterday on or before the last Sunday review is not logged either', async () => {
     const w = await wednesday();
     await w.deps.send(w.userId, 'weekly_review', 'Your week in review.'); // a review sent now (Wednesday): yesterday is before it
-    expect((await w.say('spent £20 on lunch yesterday'))[0].text).toMatch(REPLY.other_day);
+    expect((await w.say('spent £20 on lunch yesterday'))[0].text).toMatch(/^That was in last week, which I've already wrapped up, so I haven't added £20\./);
     expect(cash(w)).toHaveLength(0);
   });
 
@@ -673,8 +702,13 @@ describe('task 8.6 follow-up (DATED_SPEND): "yesterday" and "last night" go on y
       await w.say(text);
       expect(cash(w), text).toEqual([expect.objectContaining({ amount: -2000, date: '2026-11-11' })]);
     }
-    for (const text of ['spent £15 on food the night before', 'spent £15 on lunch on monday', 'spent £15 on lunch the other day',
-      'spent £15 at the weekend', 'spent £15 on food the day before yesterday']) {
+    // (Terra fix, 20 Nov 2026, T1#10: "on monday" and "the day before yesterday" name one day of the last week: logged on it, Monday.)
+    for (const text of ['spent £15 on lunch on monday', 'spent £15 on food the day before yesterday']) {
+      const w = await wednesday();
+      await w.say(text);
+      expect(cash(w), text).toEqual([expect.objectContaining({ amount: -1500, date: '2026-11-09' })]);
+    }
+    for (const text of ['spent £15 on food the night before', 'spent £15 on lunch the other day', 'spent £15 at the weekend']) {
       const w = await wednesday();
       expect((await w.say(text))[0].text, text).toMatch(REPLY.other_day);
       expect(cash(w), text).toHaveLength(0);
@@ -708,12 +742,20 @@ describe('8.6 rework round 1: a model\'s log never picks a day or one of two fig
     await w.say('yes');
     expect(cash(w)).toEqual([expect.objectContaining({ amount: -amount, date: '2026-11-10' })]);
   });
-  it.each([['lunch 8.99 on monday'], ['lunch 8.99 and coffee 3.50'], ['spent 12 on lunch and 5 on coffee'], ['8.99 yesterday and 3.50 today']])(
+  it.each([['lunch 8.99 on monday'], ['8.99 yesterday and 3.50 today']])(
     '%s: no model log is taken', async (text) => {
       const w = await world('GBP', { llm: firstFigure() });
       w.clock.set(WED);
       await w.say(text);
       expect(cash(w)).toHaveLength(0);
+    });
+  // (Terra fix, 20 Nov 2026, T1#3: two plain spends are the rules' own: each part logged as typed, never the model's one figure.)
+  it.each([['lunch 8.99 and coffee 3.50', [899, 350]], ['spent 12 on lunch and 5 on coffee', [1200, 500]]] as [string, number[]][])(
+    '%s: the rules log each part, no model log is taken', async (text, amounts) => {
+      const w = await world('GBP', { llm: firstFigure() });
+      w.clock.set(WED);
+      await w.say(text);
+      expect(cash(w).map((t) => -t.amount)).toEqual(amounts);
     });
 });
 
@@ -752,9 +794,15 @@ describe('a sentence about a bill, money in, a debt, a plan or another day is no
     ['she owes me £30', 'owed'], ['I borrowed £20 from Jo', 'owed'], ['I lent my brother £40', 'owed'],
     ['thinking of buying a £200 jacket', 'plan'], ['I will spend £50 tomorrow', 'plan'], ['planning to pay £80 next week', 'plan'],
     ['gonna get a £15 haircut', 'plan'],
-    ['dinner was £30 last week', 'other_day'], ['drinks were £25 last friday', 'other_day'], ['spent £40 on friday', 'other_day'],
-    ['£12 was £12 three days ago', 'other_day'],
+    ['dinner was £30 last week', 'other_day'],
   ];
+  // Terra fix (20 Nov 2026, T1#10): one day of the last week named by its weekday is that day (the router logs it there, or says why not).
+  it.each([['drinks were £25 last friday', 2500], ['spent £40 on friday', 4000]] as [string, number][])('%s -> a spend on Fri 6 Nov', (text, amount) => {
+    expect(parseRules(text, { today: '2026-11-09' }).intent).toMatchObject({ type: 'log_spend', amount, day: '2026-11-06' });
+  });
+  it('"£12 was £12 three days ago" is still never logged as it stands', () => {
+    expect(parseRules('£12 was £12 three days ago', { today: '2026-11-09' }).intent.type).toBe('unknown');
+  });
   it.each(NOT)('%s -> %s, never log_spend', (text, kind) => {
     const r = parseRules(text, { today: '2026-11-09' });
     expect(r.notSpend?.kind).toBe(kind);
