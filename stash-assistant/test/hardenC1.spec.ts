@@ -33,7 +33,7 @@ describe('C1: never logged', () => {
     ['spent €20 on lunch', /^I only count pounds, so I haven't counted €20\./],
     ['spent -£5 on lunch', /^I can't log a negative amount\./],
     ['spent £12 on lunch on 3 Nov', /^That doesn't sound like today, so I haven't counted £12\./],
-    ['spent £12 on lunch last Tuesday', /^That doesn't sound like today/],
+    ['spent £12 on lunch two weeks ago', /^That doesn't sound like today/], // (Terra fix: "last Tuesday", a day of the last week, is logged on it)
   ])('"%s"', async (text, line) => {
     const w = await chat();
     const n = w.s().txns.length;
@@ -51,10 +51,13 @@ describe('C1: never logged', () => {
     const w = await chat();
     await w.say('save £500 for a bike by March');
     const n = w.s().txns.length;
+    // (Terra fix, 20 Nov 2026, T2#11-#21: the proposal is offered again once, under the first spend; after that it waits quietly.)
+    let i = 0;
     for (const t of ['spent 4 quid 50 on coffee', 'spent £12 50 on lunch', 'spent 50p on a bag', 'bought a coffee for 3.5', 'spent a fiver on lunch', 'spent 3 pound fifty on a snack']) {
       const out = await w.say(t);
       expect(out[0]).toMatch(/^Got it, £/);
-      expect(out[1]).toMatch(/^Still want the Bike goal\?/);
+      if (i++ === 0) expect(out[1]).toMatch(/^Still want the Bike goal\?/);
+      else expect(out).toHaveLength(1);
     }
     expect(w.s().txns.length).toBe(n + 6);
     const euro = await w.say('spent €20 on lunch');
