@@ -94,7 +94,7 @@ import { sendDeadLink } from './deadLink';
 import { HEALTH_SECRET_HEADER, healthDetailAllowed } from './health';
 import { createSecurityCounters, useSecurityCounters } from './securityCounters';
 import { countOp } from '../opsCounters';
-import { loopConfirm } from '../transport/loopConfirm';
+import { isAcceptedReport, loopConfirm } from '../transport/loopConfirm';
 
 export interface AppHandlers {
   onboard(i: { name: string; phone: string; personaId: string; consent: boolean; channel: Channel; email?: string }): Promise<{ userId: string }>;
@@ -1089,6 +1089,8 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
    * admitInbound runs), a message_id is made up when the body has none, and the replies go to the simulator (the route refuses while a
    * LoopMessage key is set). Everything else is the real path.
    */
+  /** The LoopMessage report event names already logged by this process (known-bugs fix: one line each, the name only). */
+  const reportKindsSeen = new Set<string>();
   const loopBody = async (body: unknown, mode: { sim: boolean }): Promise<{ ok: true }> => {
     /** The entry check (inbound.ts admitInbound); for the simulator's route, as if the number were on the iMessage allow-list. */
     const loopDoor = (phone: string, text: string): InboundDoor => (mode.sim
@@ -1098,7 +1100,12 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     if (ev.webhookId && !replay.firstTime('loopmessage', `hook:${ev.webhookId}`)) return { ok: true };
     // Known-bugs fix (20 Nov 2026): LoopMessage's reports on our own sends tell the sender which messages it has (loopConfirm.ts).
     if (ev.type === 'status') {
-      if (loopConfirm().reported(ev.event, ev.passthrough, ev.messageId)) countOp('imessageReports');
+      if (loopConfirm().reported(ev.event, ev.passthrough, ev.messageId)) {
+        countOp('imessageReports');
+        if (isAcceptedReport(ev.event)) countOp('imessageReportsAccepted');
+        // (Once per process per event name, and the name only: which kind of report LoopMessage sends decides whether the retry can arm.)
+        if (!reportKindsSeen.has(ev.event)) { reportKindsSeen.add(ev.event); log(`imessage report kind seen: ${ev.event}`); }
+      }
       return { ok: true };
     }
     if (ev.type === 'failed') {
