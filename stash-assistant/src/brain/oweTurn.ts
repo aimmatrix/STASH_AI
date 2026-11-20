@@ -83,7 +83,8 @@ const NOT_A_NAME = new Set([
 function nameOf(chunk: string, typed: string): string | null {
   const words = chunk.trim().split(/\s+/).filter(Boolean);
   const typedWords = typed.trim().split(/\s+/).filter(Boolean);
-  if (words[0] === 'my') { words.shift(); typedWords.shift(); }
+  // (Terra round 3: "the landlord", "the flatmate" too: a person word, kept as its name.)
+  if (words[0] === 'my' || (words[0] === 'the' && words.length === 2 && familyName(words[1]))) { words.shift(); typedWords.shift(); }
   // Review round 1, finding 4: a title is skipped ("Mr Jay Okafor" is Jay); a title and a surname only ("Dr Smith") is no first name: not read.
   if (words.length > 0 && NAME_TITLES.has(words[0].replace(/\.$/, ''))) {
     words.shift(); typedWords.shift();
@@ -150,7 +151,7 @@ export function readOweSentence(raw: string): OweSentence | null {
   }
 
   // New: "I owe Jay £20 (for dinner)", "I owe £20 to Jay", "I need to pay Jay back £20 (for dinner)", "I need to pay back Jay £20"
-  const who = `(?<name>(?:my )?(?:(?:dr|mr|mrs|ms|miss|mx|prof|sir|dame|lord|lady)\\.? )?${N}(?: ${N})?)`;
+  const who = `(?<name>(?:my |the )?(?:(?:dr|mr|mrs|ms|miss|mx|prof|sir|dame|lord|lady)\\.? )?${N}(?: ${N})?)`;
   const forWhat = `(?: (?:for|from) (?<label>${L}))?`;
   const must = '^(?:i )?(?:need|have|got|gotta|must) (?:to )?pay';
   const owes = [

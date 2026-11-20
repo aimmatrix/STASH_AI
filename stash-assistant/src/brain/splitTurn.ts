@@ -325,6 +325,12 @@ export const FAMILY_NAMES: Readonly<Record<string, string>> = {
   nan: 'Nan', nana: 'Nan', nanna: 'Nan', gran: 'Gran', granny: 'Gran', grandma: 'Grandma', grandmother: 'Grandma',
   grandad: 'Grandad', granddad: 'Grandad', grandpa: 'Grandpa', grandfather: 'Grandad',
   auntie: 'Auntie', aunty: 'Auntie', aunt: 'Auntie', uncle: 'Uncle', cousin: 'Cousin', son: 'Son', daughter: 'Daughter',
+  // Terra round 3 (S5): any one person they share a home, a job or a life with works like a name ("flatmate owes me 25 for the electric",
+  // "split 22 with my flatmate", "my boss paid me back"). One person only: "my mates" stays no name. "mate" and "friend" are kept out
+  // (a sign-off, "cheers mate", and "my friend Jay" names Jay): rules.ts drops them before a name.
+  flatmate: 'Flatmate', housemate: 'Housemate', roommate: 'Roommate', boss: 'Boss', colleague: 'Colleague', workmate: 'Workmate',
+  partner: 'Partner', boyfriend: 'Boyfriend', girlfriend: 'Girlfriend', husband: 'Husband', wife: 'Wife', neighbour: 'Neighbour',
+  neighbor: 'Neighbour', landlord: 'Landlord', landlady: 'Landlady',
 };
 
 /** The name a family word is kept as ('Mum'), or null. */
@@ -353,7 +359,7 @@ const CHUNK_END = String.raw`(?=\s*[?.!]*\s*$|\s*[,&+]|\s+(?:${CHUNK_END_WORDS})
  * another chunk ("Jay's son", "the mum present") is never matched (review of 17.2, finding 2).
  */
 const FAMILY_CHUNK = new RegExp(
-  String.raw`${CHUNK_START}(?:(my|our)\s+)?(${FAMILY_WORDS})(?:\s+(?!(?:${CHUNK_END_WORDS}|${FAMILY_WORDS})\b)(\p{L}[\p{L}'-]{0,29}))?${CHUNK_END}`,
+  String.raw`${CHUNK_START}(?:(my|our|the)\s+)?(${FAMILY_WORDS})(?:\s+(?!(?:${CHUNK_END_WORDS}|${FAMILY_WORDS})\b)(\p{L}[\p{L}'-]{0,29}))?${CHUNK_END}`,
   'giu',
 );
 

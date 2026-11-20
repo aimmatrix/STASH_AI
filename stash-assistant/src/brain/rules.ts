@@ -8,6 +8,7 @@ import { guessCategory, intentKey } from './intents';
 import type { NotSpendKind } from '../copy/replies';
 import { RECIPIENT_WORDS } from '../search/contract';
 import { beforeFigureInItsClause, openersOff, spendVerdict } from './spendClause';
+import { fixByNameCanon } from './referBack';
 
 // ---------------------------------------------------------------------------
 // Text helpers
@@ -472,6 +473,12 @@ export function parseTargetDate(raw: string, today: IsoDay): IsoDay | undefined 
     else result = addMonthsTo(today, n * 12);
   } else if (/\bchristmas\b|\bxmas\b/.test(t)) {
     result = nextOccurrence(12, 25, today);
+  } else if ((m = t.match(new RegExp(`\\b${MONTH_RE}\\s+(?:of\\s+)?next year\\b|\\bnext year\\s+(?:in\\s+|by\\s+)?${MONTH_RE}\\b`)))) {
+    // (Terra round 3, S5: "by august next year" is 1 Aug of next year, never 1 Jan.)
+    result = iso(ty + 1, MONTHS[m[1] ?? m[2]], 1);
+  } else if ((m = t.match(new RegExp(`\\b(?:next|this coming|the coming|coming)\\s+${MONTH_RE}\\b`)))) {
+    // (Terra round 3, S5: "need 3k by next september": the next September to come.)
+    result = nextOccurrence(MONTHS[m[1]], 1, today);
   } else if (/\bend of next year\b/.test(t)) { // (Terra fix, T4#32: "by end of next year" is 31 Dec of next year, never 1 Jan)
     result = iso(ty + 1, 12, 31);
   } else if (/\bnext year\b|\bnew year\b/.test(t)) {
@@ -534,8 +541,11 @@ export function parseGoalPhrase(raw: string, today: IsoDay, original: string = r
   // "£50 a week for a wedding" is how fast, not how much: leave the target to be asked.
   const perPeriod = new RegExp(`(?:${AMOUNT_TOKEN().source})\\s*(?:a|per|every|each)\\s+(?:week|wk|month|fortnight)\\b|\\b(?:weekly|monthly)\\b`).test(t);
   if (target !== null && target > 0 && !perPeriod) out.target = target;
+  // Terra round 3 (S5): "save £50 a month towards a holiday next summer": a pace and a date say the target too (the pace times the whole
+  // months, or weeks, to that date), so it is offered rather than asked for. A pace with no date still asks how much, as before.
+  const pace = perPeriod && !unclear ? t.match(new RegExp(`(${AMOUNT_TOKEN().source})\\s*(?:a|per|every|each)\\s+(week|wk|month|fortnight)\\b`)) : null;
   // (Intent push, 20 Nov 2026: "in July" is when, never part of the name: "Dubai", not "Dubai in July".)
-  const stop = '(?=\\s+(?:by|before|until|till|in\\s+\\d|in\\s+(?:a|an|one|two|three|four|five|six)\\b|in\\s+(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|the summer|summer|spring|autumn|winter|easter)\\b|at christmas|on|from|next|this|for|that|and|so)\\b|$)';
+  const stop = '(?=\\s+(?:need|needs|i need|want|wants|costing|which|about|around|roughly|worth|by|before|until|till|in\\s+\\d|in\\s+(?:a|an|one|two|three|four|five|six)\\b|in\\s+(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|the summer|summer|spring|autumn|winter|easter)\\b|at christmas|on|from|next|this|for|that|and|so)\\b|$)';
   // "so I can go to Italy", "to go Italy", "so we can buy a car"
   {
     const lead = '\\b(?:so (?:that )?(?:i|we) can|so i could|in order to|to)\\s+';
@@ -570,6 +580,12 @@ export function parseGoalPhrase(raw: string, today: IsoDay, original: string = r
   }
   const date = parseTargetDate(t, today);
   if (date) out.targetDate = date;
+  if (pace && date && out.target === undefined) {
+    const each = parseMoney(pace[1]) ?? parseBareAmount(pace[1]);
+    const days = (Date.parse(`${date}T12:00:00Z`) - Date.parse(`${today}T12:00:00Z`)) / 86_400_000;
+    const times = pace[2] === 'month' ? Math.round(days / 30.44) : pace[2] === 'fortnight' ? Math.floor(days / 14) : Math.floor(days / 7);
+    if (each && each > 0 && times >= 1) out.target = each * times;
+  }
   return out;
 }
 
@@ -2006,6 +2022,8 @@ const KIND_WORDS: [CorrectionKind, string][] = [
   ['bill', '(?:bills?|direct debits?|standing orders?|subscriptions?|council tax|utility bills?|utilit(?:y|ies))'],
   ['income', '(?:income|pay|wages?|salary|money (?:coming )?in|paid in)'],
   ['savings', '(?:(?:a )?(?:transfer|payment|move) (?:to|into) (?:my )?(?:savings(?: pot| account)?|saving|pot|isa)|(?:savings(?: pot| account)?|saving|pot|isa))'],
+  // (Terra round 3, S5: "the £70 was for work", "it was a work cost": a cost of their job, out of their everyday spending.)
+  ['other', '(?:(?:work|business|job)(?: (?:cost|expense|thing|purchase|stuff))?|expense)'],
   ['own', '(?:(?:a )?(?:transfer|move)(?: (?:to|between) (?:my )?(?:own|other|another)(?: accounts?)?)?|(?:to|into) (?:my )?(?:own|other) account|between my accounts|my own (?:account|money))'],
 ];
 const NOT_SPEND = '(?:a\\s+)?(?:spend|spending|spent)';
@@ -2176,7 +2194,14 @@ export function parseCorrection(raw: string, today: IsoDay): Correction | null {
     if (body?.type === 'amount') return { ...body, explicit: true };
   }
   const { core, marked } = correctionMarked(t);
-  return markedCorrection(core, marked, today);
+  const read = markedCorrection(core, marked, today);
+  if (read) return read;
+  // Terra round 3 (S4): a fix named by its thing in any wording ("I made a mistake earlier, the butcher was £12.40 not £14.20", "it was
+  // the coffee that was wrong, it was 6.90", "change the butcher expense from £14.20 to £12.40"): read as its plain form.
+  const canon = fixByNameCanon(t);
+  if (!canon) return null;
+  const again = correctionMarked(canon);
+  return markedCorrection(again.core, again.marked, today);
 }
 
 /**

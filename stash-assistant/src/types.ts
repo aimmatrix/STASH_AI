@@ -1752,6 +1752,12 @@ export interface UserState {
     cheapest?: number; currency?: string;
     /** Terra round 2 (R4): the limit the search was given, as the search read it ("£30"): "any cheaper?" never searches past it. */
     limit?: string };
+  /**
+   * Terra round 3 (S5): cash they said they took out ("took out 100 cash for the week"), and what they said they spent from it ("spent 20
+   * of the cash on lunch"). The withdrawal is counted as spending when it leaves the bank, so spends from it are never counted again: they
+   * are only kept here, for "how much of the cash is left". Replaced by the next withdrawal said.
+   */
+  cashOut?: { amountMinor: Pence; at: IsoTime; spends: { amountMinor: Pence; label?: string; at: IsoTime }[] };
   splitAsk?: { totalMinor?: Pence; names?: string[]; label?: string; ref?: 'that'; /** "three ways": how many people with the person */ ways?: number; at: IsoTime;
     /**
      * Run 10 task 26.2 (PHOTO_SPLIT_ENABLED=1 only): the payments of a bank screenshot Stash asked about ("Which one do you want to split
