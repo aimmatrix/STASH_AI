@@ -77,12 +77,16 @@ const signed = (sign: string | undefined, fig: string): string => `${sign ?? '£
 
 interface Part { sign?: string; fig: string; prep?: string; thing: string; /** the figure came first */ first?: true }
 
+/** A buying word before the thing ("grabbed a", "just bought some"): never part of its label. */
+const BUY_LEAD = /^(?:i\s+)?(?:just\s+)?(?:grabbed|bought|ordered|picked up|got myself|treated myself to|had)\s+(?:(?:a|an|some|the|my|me a|myself a)\s+)?/;
+
 /** One spend part: "5.50 coffee", "tesco 34.67", "20 at pret", "£3.20 meal deal". */
 function partOf(x: string): Part | null {
   const a = new RegExp(`^${SIGN}${FIG}\\s+(?:(on|at|for|in)\\s+)?${THING}$`).exec(x);
   if (a) return { ...(a[1] ? { sign: a[1] } : {}), fig: a[2], ...(a[3] ? { prep: a[3] } : {}), thing: a[4], first: true };
   const b = new RegExp(`^${THING}\\s+${SIGN}${FIG}$`).exec(x);
-  if (b) return { ...(b[2] ? { sign: b[2] } : {}), fig: b[3], thing: b[1] };
+  // (Terra round 6, G5: "grabbed a burrito 9.50" is £9.50 on "burrito", never on "grabbed a burrito": the buying word and its "a" go.)
+  if (b) return { ...(b[2] ? { sign: b[2] } : {}), fig: b[3], thing: b[1].replace(BUY_LEAD, '') || b[1] };
   return null;
 }
 

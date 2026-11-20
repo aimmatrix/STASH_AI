@@ -333,6 +333,9 @@ export const FAMILY_NAMES: Readonly<Record<string, string>> = {
   neighbor: 'Neighbour', landlord: 'Landlord', landlady: 'Landlady',
   // (Terra round 5, F1: "lent my niece 20".)
   niece: 'Niece', nephew: 'Nephew',
+  // (Terra round 6, G4: "I bought my grandson a bike for £120, he's paying me back £20 a month".)
+  grandson: 'Grandson', granddaughter: 'Granddaughter', grandkid: 'Grandkid', grandchild: 'Grandchild', stepson: 'Stepson', stepdaughter: 'Stepdaughter',
+  godson: 'Godson', goddaughter: 'Goddaughter',
 };
 
 /**

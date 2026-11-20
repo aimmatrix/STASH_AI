@@ -228,7 +228,7 @@ export function unsavedOweRead(t0: string, name: string): 'paid' | 'asked' | nul
 // ---------------------------------------------------------------------------------------------------------------------------------
 
 /** People money is lent to, said with "my" / "the" ("my cousin", "the boss"). "mate", "friend", "pal" only ever with "my" or "our". */
-const LEND_PERSON = '(?:little|big|older|younger|best|twin|step)?\\s*(mate|friend|pal|buddy|bestie|cousin|uncle|auntie|aunty|aunt|colleague|workmate|boss|flatmate|housemate|roommate|brother|sister|bro|sis|mum|mom|mam|dad|nan|nana|gran|grandma|grandad|grandpa|son|daughter|partner|boyfriend|girlfriend|husband|wife|neighbour|neighbor|niece|nephew)';
+const LEND_PERSON = '(?:little|big|older|younger|best|twin|step)?\\s*(mate|friend|pal|buddy|bestie|cousin|uncle|auntie|aunty|aunt|colleague|workmate|boss|flatmate|housemate|roommate|brother|sister|bro|sis|mum|mom|mam|dad|nan|nana|gran|grandma|grandad|grandpa|son|daughter|partner|boyfriend|girlfriend|husband|wife|neighbour|neighbor|niece|nephew|grandson|granddaughter|grandkid|grandchild|stepson|stepdaughter|godson|goddaughter)';
 /** Words that are never a person's name in a lending sentence ("lent out 20", "lent it 20"). */
 const NOT_LENT_TO = /^(?:out|up|it|that|this|them|him|her|me|you|us|money|cash|some|someone|somebody|everyone|back|over|a|an|the|my|our|his|their|on|for|to|from|off|of|in|at|and|loads|lots|quid|pounds?|tenner|fiver|score|grand|half|all|again|too|today|yesterday|tonight|sth|smth|something|mum's|dad's)$/;
 /** Slang amounts: "a tenner", "a fiver", "a score", "a grand". */
@@ -239,7 +239,7 @@ const LENT_AMT = `(?:${AMT}|${SLANG_AMT})`;
 /** The thing it was for, one to four words, no figure. */
 const FOR_THING = "(?:a |an |the |his |her |their |some |my )?([a-z][a-z'&-]*(?:\\s+[a-z][a-z'&-]*){0,3}?)";
 /** "he owes me", "she'll pay me back", "they're paying me back", "i'll get it back": the money is coming back. */
-const OWES_BACK = "(?:(?:and|but|so)\\s+)?(?:(?:he|she|they|[a-z]+)(?:'ll|'d|'s|'re|\\s+will|\\s+would|\\s+is|\\s+are|\\s+said\\s+(?:he|she|they)(?:'d|'ll|\\s+would|\\s+will))?\\s+(?:owes|owe|still owes|will owe|pay|paying|gonna pay|going to pay|promised to pay)\\s+me(?:\\s+(?:back|it|for it|for that|later|tomorrow|next week|on payday|at the weekend))*|i'?ll get it back|ill get it back|getting it back|(?:he|she|they)(?:'s|'re| is| are)? (?:gonna|going to) pay (?:it )?back)";
+const OWES_BACK = "(?:(?:and|but|so)\\s+)?(?:(?:he|she|they|[a-z]+)(?:'ll|'d|'s|'re|\\s+will|\\s+would|\\s+is|\\s+are|\\s+said\\s+(?:he|she|they)(?:'d|'ll|\\s+would|\\s+will))?\\s+(?:owes|owe|still owes|will owe|pay|paying|gonna pay|going to pay|promised to pay)\\s+me(?:\\s+(?:back|it|for it|for that|later|tomorrow|next week|next month|on payday|at the weekend|soon|this week|this month|bit by bit|monthly|weekly))*|i'?ll get it back|ill get it back|getting it back|(?:he|she|they)(?:'s|'re| is| are)? (?:gonna|going to) pay (?:it )?back)";
 const LEND_LEAD = /^(?:(?:so|ok|okay|oh|btw|also|and|just|right|update|um|erm|fyi)\s+)+/;
 const LEND_TAIL = /(?:\s+(?:lol|haha|tbh|btw|x+|innit|again|today|yesterday|last night|earlier|the other day|last week|this morning|tonight))+$/;
 
@@ -316,6 +316,27 @@ export function lentWording(t0: string): string | null {
   return null;
 }
 
+/** Terra round 6 (G4): a repayment plan said after the owe ("he's paying me back £20 a month", ", paying 50 a week"). */
+export type RepayPlan = { rest: string; each: string; unit: 'week' | 'month' | 'fortnight'; who: 'he' | 'she' | 'they' };
+const PLAN_TAIL = new RegExp(String.raw`\s+(?:and\s+|but\s+|so\s+)?(?:(he|she|they)(?:'s|'re|'ll|\s+is|\s+are|\s+will|\s+said\s+(?:he|she|they)(?:'ll|\s+will|'d|\s+would))?(?:\s+be)?\s+)?`
+  + String.raw`(?:paying|pay|giving|sending|gonna pay|going to pay)(?:\s+(?:me|it|me it|it to me))?(?:\s+back)?(?:\s+(?:at|in))?\s+${AMT}\s+(?:a|per|each|every)\s+(week|month|fortnight)(?:\s+(?:till|until)\s+(?:it'?s|its)\s+(?:paid|done|cleared)(?:\s+off)?)?$`);
+
+/**
+ * Terra round 6 (G4): "I bought my grandson a bike for £120, he's paying me back £20 a month", "my son owes me 300, paying 50 a week": the
+ * plan, and the text without it (with "he'll pay me back" kept where a pronoun said it, so the lending readers still see the owe). `t`:
+ * normalised. Null when no plan is said at the end.
+ */
+export function repayPlanOf(t0: string): RepayPlan | null {
+  const t = t0.replace(/[.!]+$/, '').trim();
+  const m = PLAN_TAIL.exec(t);
+  if (!m || m.index === 0) return null;
+  const each = m[2] ?? '';
+  if (!each || !/\d/.test(each)) return null;
+  const who = (m[1] as RepayPlan['who'] | undefined) ?? 'they';
+  const rest = `${t.slice(0, m.index).trim()}${m[1] ? ` ${m[1]}'ll pay me back` : ''}`;
+  return { rest, each: each.startsWith('£') ? each : `£${each}`, unit: m[3] as RepayPlan['unit'], who };
+}
+
 /** A part paid back: a figure ("£20") or half of what is left. */
 export type PartPaid = { amount: string } | { half: true };
 
@@ -351,14 +372,27 @@ export function partPaidRead(t0: string, name?: string): PartPaid | null {
 }
 
 /** "another one", "same again", "and another 8 lol", "x2": one more of the spend just logged; `amount` when a new figure is said. */
-export function sameAgainRead(t0: string): { amount?: string } | null {
-  const t = t0.replace(/[.!]+$/, '').trim().replace(/(?:\s+(?:lol|haha+|lmao|oops|ugh|tbh|x+|innit|mate|again lol|too|as well|aswell))+$/, '');
+/** Terra round 6 (G5): a day said and then taken back in the same text ("tomorrow, no wait today"): the day meant. */
+const DAY_FIX = /\b(?:today|tonight|tomorrow|yesterday)\s+(?:(?:no|nah|nope|sorry|oops|erm|um)\s+)*(?:wait|i mean|i meant|actually|scratch that)\s+(today|tonight|tomorrow|yesterday)\b/;
+/** What the spend was for and when, said after "same again" ("for my lunch", "today", "for lunch today"). */
+const AGAIN_FOR = /(?:\s+(?:for|with)\s+(?:my\s+|the\s+|me\s+)?(?:lunch|dinner|breakfast|brekkie|tea|supper|snack|lunchtime|dinnertime|elevenses|coffee break))?(?:\s+(today|tonight|now|this morning|this afternoon|this evening|yesterday|last night|tomorrow))?$/;
+
+export function sameAgainRead(t0: string): { amount?: string; yesterday?: true } | null {
+  let t = t0.replace(/[.!]+$/, '').trim().replace(/(?:\s+(?:lol|haha+|lmao|oops|ugh|tbh|x+|innit|mate|again lol|too|as well|aswell))+$/, '');
+  // (Terra round 6, G5: "same again for my lunch tomorrow, no wait today": the day taken back, then what it was for and the day go.)
+  t = t.replace(DAY_FIX, '$1');
+  const when = AGAIN_FOR.exec(t);
+  const day = when?.[1];
+  // (A day still to come is no spend yet: "same again tomorrow" is left as it was read before.)
+  if (day === 'tomorrow') return null;
+  if (when && when[0]) t = t.slice(0, when.index).trim();
+  const past = day === 'yesterday' || day === 'last night' ? { yesterday: true as const } : {};
   if (!t || t.split(' ').length > 8) return null;
   const lead = '(?:(?:oh|ah|and|plus|then|oops|also|ok|okay|so|right|whoops|ffs)\\s+)*';
   const had = '(?:(?:i\\s+)?(?:had|got|bought|grabbed|ordered|dropped|spent)\\s+)?';
-  if (new RegExp(`^${lead}${had}(?:another|one more|another one|1 more|same again|the same again|same again please|another of (?:those|them|them lot)|one more of (?:those|them)|x2|again)$`).test(t)) return {};
+  if (new RegExp(`^${lead}${had}(?:another|one more|another one|1 more|same again|the same again|same again please|another of (?:those|them|them lot)|one more of (?:those|them)|x2|again|same as (?:before|earlier|that|that one|last time)|the same as (?:before|earlier|that)|ditto)$`).test(t)) return { ...past };
   const m = t.match(new RegExp(`^${lead}${had}another\\s+${AMT}$`));
-  return m ? { amount: m[1].startsWith('£') ? m[1] : `£${m[1]}` } : null;
+  return m ? { amount: m[1].startsWith('£') ? m[1] : `£${m[1]}`, ...past } : null;
 }
 
 /**

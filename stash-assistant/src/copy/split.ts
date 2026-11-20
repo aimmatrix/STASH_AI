@@ -297,6 +297,11 @@ export function whichRow(names: string[], options: { amountMinor: Pence; label: 
 }
 
 /** Puts a plain line into a read-back before its closing question, so the question stays the last thing said. */
+/** Terra round 6 (G4): a repayment plan said with an owe, on its read-back: how each part is taken off. Nothing is scheduled. */
+export function repayPlanLine(each: string, unit: 'week' | 'month' | 'fortnight', example: string): string {
+  return `Paying back ${each} a ${unit}: when some comes in, text "${example}" and I'll take it off.`;
+}
+
 export function beforeQuestion(text: string, line: string | undefined): string {
   if (!line) return text;
   const cut = text.lastIndexOf('. ');

@@ -37,6 +37,11 @@ export function menuLetGo(amount: string): string {
 /** Merge M3 (MR1b F1): "Is that the £12 … from your bank?" let go by a text of its own. */
 export const SAME_PAYMENT_LET_GO = "I've kept both.";
 
+/** Terra round 6 (G6): an owe read back and let go unsaved ("Mate owes you £15 for petrol. Shall I save it?"): never called a split. */
+export function oweLetGo(who: string, amount: string, label?: string): string {
+  return `I haven't saved ${who} owing you ${amount}${label ? ` for ${label}` : ''}. Say it again if you still want it.`;
+}
+
 export function heldLetGo(kind: 'goal' | 'split' | 'other', name?: string): string {
   if (kind === 'goal') return goalLetGo(name);
   if (kind === 'split') return "I've let the split question go, so that split isn't saved. Say it again if you still want it.";

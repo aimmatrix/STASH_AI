@@ -18,7 +18,7 @@
 //
 // The router runs moreAnswer before any model and before the worry and small-talk lines (only when no flow is open). Reads only: nothing
 // is logged, saved or changed. Null: not one of these, and the text goes on exactly as before.
-import type { IsoDay, Obligation, Pence, Snapshot, Txn, UserState } from '../types';
+import type { FlowState, IsoDay, Obligation, Pence, Snapshot, Txn, UserState } from '../types';
 import { addDays, diffDays, formatDayMonth, formatDayShort } from '../clock';
 import { billAmount, bold, money, moneyLeft } from '../copy/format';
 import { formatExact, moneyMentions } from '../money';
@@ -35,7 +35,7 @@ import {
 } from './askAnswers';
 import { billDatesUntil, spendingBetween } from './openChat';
 import { billNamed, billReply, billsNamed } from './billTurn';
-import { detectTopic, normaliseText } from './rules';
+import { detectTopic, normaliseText, parseTargetDate } from './rules';
 import * as afford from '../copy/afford';
 import { balancesOf } from '../bank/balances';
 import { balanceOn } from '../features';
@@ -287,7 +287,33 @@ const PAYER_ASK = [
   /^how much (?:money )?(?:did|have|has) i (?:get|got|had|receive|received) from (.+?)$/,
   /^how much (?:money )?(?:came|has come|come) in from (.+?)$/,
   /^(?:what|how much) (?:did|have) (.+?) (?:send|give|pay|transfer)(?:ed)? me$/,
+  // Terra round 6 (G3): earned or paid by a payer they name ("how much did i earn at the cafe", "what did i get paid by uber").
+  /^(?:how much|what) (?:money )?(?:did|have) i (?:earn|earned|make|made|get paid|been paid|got paid) (?:from|at|by|with|off) (.+?)$/,
+  /^what (?:did|have) i (?:get|got|had|receive|received) from (.+?)$/,
 ];
+
+/**
+ * Terra round 6 (G3): a payer named by any word of its name or by what it is to them ("the cafe" = BEAN THERE CAFE LTD, "uber" = UBER BV,
+ * "my work" or "my job" = the salary or wages). Each word they used must be a whole word of the stream's name; none of these words alone
+ * is a payer ("the", "my", "ltd"). Null when no stream, or more than one, matches.
+ */
+const PAYER_FILLER = new Set(['the', 'my', 'a', 'an', 'from', 'at', 'ltd', 'limited', 'plc', 'llp', 'inc', 'co', 'uk', 'payments', 'payment', 'money', 'job', 'jobs']);
+const WORK_WORDS = /^(?:my |the )?(?:work|job|main job|employer|boss|company|workplace|day job|office)$/;
+function streamPayer(who: string, snap: Snapshot): { say: string; ids: ReadonlySet<string> } | null {
+  const streams = snap.analysis.incomes.filter((x) => x.status !== 'excluded');
+  const named = (x: (typeof streams)[number]) => ({ say: cleanIncome(x.label), ids: new Set(x.txnIds) });
+  if (WORK_WORDS.test(who)) {
+    const pay = streams.filter((x) => x.kind === 'salary' || x.kind === 'wages').sort((a, b) => b.typicalAmount - a.typicalAmount);
+    return pay.length >= 1 ? named(pay[0]) : null;
+  }
+  const want = who.toLowerCase().replace(/[^a-z0-9& ]+/g, ' ').split(/\s+/).filter((w) => w && !PAYER_FILLER.has(w));
+  if (want.length === 0) return null;
+  const hits = streams.filter((x) => {
+    const have = new Set(cleanIncome(x.label).toLowerCase().replace(/[^a-z0-9& ]+/g, ' ').split(/\s+/).map((w) => w.replace(/s$/, '')));
+    return want.every((w) => have.has(w.replace(/s$/, '')));
+  });
+  return hits.length === 1 ? named(hits[0]) : null;
+}
 
 /** "how much did my parents send me last month": the money in from the people named (by their payments' own names), in the period. */
 function payerIncomeReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
@@ -298,8 +324,11 @@ function payerIncomeReply(raw: string, state: UserState, snap: Snapshot): CodeRe
   let who: string | undefined;
   for (const re of PAYER_ASK) { const m = re.exec(core); if (m) { who = m[1].trim(); break; } }
   if (!who) return null;
-  const payer = PAYERS.find((p) => p.words.test(who as string));
-  if (!payer) return null;
+  const family = PAYERS.find((p) => p.words.test(who as string));
+  const stream = family ? null : streamPayer(who, snap);
+  if (!family && !stream) return null;
+  const payer = family ? { say: family.say, is: (x: Txn) => family.match.test(`${x.counterparty ?? ''} ${x.description ?? ''} ${merchantName(x)}`) }
+    : { say: (stream as { say: string }).say, is: (x: Txn) => (stream as { ids: ReadonlySet<string> }).ids.has(x.id) };
   if (!seesMoneyIn(state)) return { text: "I can't see money coming in without a bank linked. Text \"link bank\" to add one." };
   const p = pm ? periodIn(t, state) : null;
   if (pm && (!p || ('key' in p && (p.key === 'typical' || p.key === 'before_pay')))) return null;
@@ -308,7 +337,7 @@ function payerIncomeReply(raw: string, state: UserState, snap: Snapshot): CodeRe
   const view = seen(range, heldFrom(state, snap));
   if (!view) return null;
   const txns = snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns;
-  const from = txns.filter((x) => x.amount > 0 && x.type !== 'transfer_own' && !isRefundCredit(x) && payer.match.test(`${x.counterparty ?? ''} ${x.description ?? ''} ${merchantName(x)}`))
+  const from = txns.filter((x) => x.amount > 0 && x.type !== 'transfer_own' && !isRefundCredit(x) && payer.is(x))
     .sort((a, b) => (a.date < b.date ? 1 : -1));
   const words2 = view.part ? `${range.words} (from ${formatDayMonth(view.from)})` : range.words;
   if (from.length === 0) return { lock: 'income', text: `I can't see any money from ${payer.say} coming into your bank. If it goes into an account you haven't linked, text "link bank" to add it.` };
@@ -567,6 +596,75 @@ function christmasReply(raw: string, state: UserState, snap: Snapshot): CodeRepl
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
+// Terra round 6 (G2): "how much will i have by easter", "will i have enough by march", "how much will i have saved by summer": the
+// Christmas projection above for any named day (Easter, Good Friday, summer, the end of the month, a month, the new year, their birthday
+// when Stash knows it), with what each goal (and a goal just offered) would hold by then.
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+/** The ask: what they will have (or have saved, or can spend) by a day. Never a spend in the past or a price. */
+const BY_ASK = /\b(?:how much (?:will|would|do|could|shall) i (?:have|got|be able to spend|get to spend|have saved|have left|have to spend)|how much (?:money )?(?:will|would) i (?:have|have got)|how much (?:will|would) (?:i )?(?:be left|there be|have saved)|what (?:will|would) i have|will i (?:still )?have (?:enough|anything|much|any money|money)|how much can i spend (?:between now and|until|till|up to|before)|how much (?:will|would) i (?:have )?saved?|will i (?:be ok|be okay|be alright|be fine|make it|run out|be skint|be broke))\b/;
+const BY_WORD = /\b(?:by|before|until|till|til|for|at|on|up to|between now and|come)\b|\bin (?:\d+|a|one|two|three|four|five|six) (?:weeks?|months?)\b/;
+const BY_NOT = /\b(?:spent|bought|since|last|cost|costs|price|christmas|xmas|crimbo|chrimbo|payday|pay day|paid|get paid)\b/;
+
+/** Easter Sunday of a year (the Gregorian computus). */
+function easterOf(y: number): IsoDay {
+  const a = y % 19; const b = Math.floor(y / 100); const c = y % 100; const d = Math.floor(b / 4); const e = b % 4;
+  const f = Math.floor((b + 8) / 25); const g = Math.floor((b - f + 1) / 3); const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4); const k = c % 4; const l = (32 + 2 * e + 2 * i - h - k) % 7; const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31); const day = ((h + l - 7 * m + 114) % 31) + 1;
+  return `${y}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}` as IsoDay;
+}
+
+/** The named day in the text, on or after tomorrow, and how to say it; null when none is named (or a birthday Stash does not know). */
+function namedDay(t: string, state: UserState, today: IsoDay): { iso: IsoDay; said: string } | null {
+  const y = Number(today.slice(0, 4));
+  const next = (f: (yr: number) => IsoDay): IsoDay => (f(y) > today ? f(y) : f(y + 1));
+  if (/\beaster\b/.test(t)) { const iso = next(easterOf); return { iso, said: `Easter (${formatDayShort(iso)})` }; }
+  if (/\bgood friday\b/.test(t)) { const iso = next((yr) => addDays(easterOf(yr), -2)); return { iso, said: `Good Friday (${formatDayShort(iso)})` }; }
+  if (/\b(?:my )?(?:birthday|bday|b-day)\b/.test(t)) {
+    const b = (state.memories ?? []).filter((m) => m.kind === 'event' && m.status === 'active' && /^birthday$/i.test(m.label) && m.day && m.day > today)
+      .sort((p, q) => ((p.day ?? '') < (q.day ?? '') ? -1 : 1))[0];
+    return b?.day ? { iso: b.day as IsoDay, said: `your birthday (${formatDayShort(b.day as IsoDay)})` } : null;
+  }
+  if (!/\b(?:summer|end of (?:the |this )?month|month end|next month|end of (?:the )?year|new year|next year|in \d+ (?:weeks?|months?)|in (?:a|one|two|three|four|five|six) (?:weeks?|months?)|january|february|march|april|may|june|july|august|september|october|november|december)\b/.test(t)) return null;
+  const iso = parseTargetDate(t, today);
+  return iso ? { iso, said: formatDayShort(iso) } : null;
+}
+
+function byDayReply(raw: string, state: UserState, snap: Snapshot, held?: FlowState): CodeReply | null {
+  const t = normaliseText(raw).replace(/[?!.,]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!BY_ASK.test(t) || !BY_WORD.test(t) || BY_NOT.test(t) || t.split(' ').length > 18) return null;
+  // (A figure is another question; so is a year, "by easter 2030": only the next one is projected.)
+  if (/\d/.test(t.replace(/\bin \d+ (?:weeks?|months?)\b/g, ' '))) return null;
+  const when = namedDay(t, state, snap.today);
+  if (!when || when.iso <= snap.today || diffDays(snap.today, when.iso) > 400) return null;
+  const { day: d, cap } = dayOf(state, snap);
+  const plan = snap.plan;
+  const weeks = Math.floor(diffDays(snap.today, when.iso) / 7);
+  // What each goal would hold then: saved now plus its weekly amount for each whole week to go, never past its target.
+  const goalLines: string[] = [];
+  for (const g of state.goals.filter((x) => x.status === 'active' && x.weeklyContribution > 0)) {
+    const by = Math.min(g.target, g.saved + g.weeklyContribution * weeks);
+    goalLines.push(by >= g.target ? `Your ${g.name} goal would be done by then (${money(g.target)}).`
+      : `Your ${g.name} goal would have about ${money(by)} saved by then (${money(g.weeklyContribution)} a week).`);
+  }
+  // (A goal just offered and not yet started, "put away 20 a week for a new laptop": what it would hold, if they start it.)
+  const f = state.flow ?? held;
+  const offered = f && f.type === 'goal' && f.awaiting === 'confirm' && f.proposal && f.proposal.weeklyContribution > 0 ? f.proposal : null;
+  if (offered && !state.goals.some((g) => g.status === 'active' && g.name.toLowerCase() === offered.name.toLowerCase())) {
+    const by = Math.min(offered.target, offered.saved + offered.weeklyContribution * weeks);
+    goalLines.push(by >= offered.target ? `If you start the ${offered.name} goal, it would be done by then (${money(offered.target)}).`
+      : `If you start the ${offered.name} goal, it would have about ${money(by)} by then (${money(offered.weeklyContribution)} a week).`);
+  }
+  if (plan.budget <= 0 || plan.shortfall) {
+    return dayReply([`It could be tight before ${when.said}: right now your bills come to more than I can see coming in, so there's no weekly amount to spend. Text "why" to see how I worked it out.`, ...goalLines].join('\n\n'), cap);
+  }
+  const { total } = spendableUntil(snap, d.remainingWeek, when.iso);
+  const lead = `Between now and ${when.said} you've got about ${bold(money(total))} to spend if you keep to your weekly amount: ${d.remainingWeek > 0 ? `${moneyLeft(d.remainingWeek)} left this week, then ` : ''}${money(plan.budget)} a week. Your bills are set aside before that.`;
+  return dayReply([lead, ...goalLines].join('\n\n'), cap);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
 // "How much exactly have I spent today, in pounds and pence?"
 // ---------------------------------------------------------------------------------------------------------------------------------
 
@@ -651,12 +749,12 @@ function billWorryReply(raw: string, state: UserState, snap: Snapshot): CodeRepl
  * The S6 answer for a text, or null. Order: the what-ifs and Christmas (they carry amounts and worry words other answers would misread),
  * bills, money in, spending, then the exact figures and the bill worry. Reads only.
  */
-export function moreAnswer(raw: string, state: UserState, snap: Snapshot, now: Date): CodeReply | null {
+export function moreAnswer(raw: string, state: UserState, snap: Snapshot, now: Date, held?: FlowState): CodeReply | null {
   if (!raw || String(raw).length > 240) return null;
   // (A leading yes or no answers whatever Stash asked: the router applies it first and then routes the rest, which comes back here on its
   // own, router.ts leadThenRest. Never answered whole here, or the yes would be lost.)
   if (/^(?:yes|yeah|yea|yep|yup|ya|yh|no|nah|nope|sure|go on|please do)\b/.test(normaliseText(raw))) return null;
-  return doubleChargeReply(raw, state, snap) ?? whatIfReply(raw, state, snap, now) ?? christmasReply(raw, state, snap)
+  return doubleChargeReply(raw, state, snap) ?? whatIfReply(raw, state, snap, now) ?? christmasReply(raw, state, snap) ?? byDayReply(raw, state, snap, held)
     ?? billsAheadReply(raw, state, snap) ?? allBillsReply(raw, state, snap) ?? oneBillReply(raw, state, snap)
     ?? namedIncomeReply(raw, state, snap) ?? payerIncomeReply(raw, state, snap) ?? averageIncomeReply(raw, state, snap) ?? earnedReply(raw, state, snap)
     ?? compareFollowUp(raw, state, snap) ?? tooMuchReply(raw, state, snap) ?? periodSpendReply(raw, state, snap)
@@ -727,4 +825,4 @@ export function bankTwiceReply(raw: string, state: UserState, today: IsoDay): st
   return `I can see ${inDays.length} ${name} payments ${when}, each a different amount: ${inDays.map((x) => `${formatExact(-x.amount)} on ${formatDayShort(x.date)}`).join(', ')}. None of them looks like a copy of another.`;
 }
 
-export const _test = { amountIn, whatIfRead, leftOver, words, christmasFrom, spendableUntil, chargeDay };
+export const _test = { amountIn, whatIfRead, leftOver, words, christmasFrom, spendableUntil, chargeDay, easterOf, namedDay, byDayReply };
