@@ -79,6 +79,8 @@ import { strictYesRaw } from './replyRead';
 import { guessCategory } from './intents';
 import { ownAccountNamed, payFromBank } from './ownAccounts';
 import { ownAccountPay } from '../copy/openChat';
+import { detailPieces, looseHolder, readSendAny, type SendPieces } from './sendRead';
+import { nearWord } from './ownAccounts';
 
 type Flow = Extract<NonNullable<UserState['flow']>, { type: 'send_money' }>;
 
@@ -264,6 +266,10 @@ interface Draft {
   /** SEND_LATER_ENABLED=1: the link goes at this time (brain/sendWhen.ts); `targetAt`: the time named after "by". */
   dueAt?: string;
   targetAt?: string;
+  /** Fast transfer (20 Nov 2026): the bank they said they pay from ("from Monzo"); shown back, picked when the approval link opens. */
+  fromBank?: string;
+  /** Fast transfer: "save Jay as a payee": the details are saved once complete, no payment (amountMinor 0, never sent). */
+  save?: boolean;
 }
 type Saved = { id: string; payee: Payee };
 
@@ -296,6 +302,34 @@ function savedPayees(state: UserState, c: SendMoneyCtx): Saved[] {
 /** Every saved account under this name (case and spaces aside), in the order saved. */
 function findPayees(state: UserState, c: SendMoneyCtx, name: string): Saved[] {
   return savedPayees(state, c).filter((s) => keyOf(s.payee.name) === keyOf(name));
+}
+
+/**
+ * Fast transfer (owner, 20 Nov 2026): the saved accounts a name typed in a send means. "Muhammad" was saved from "send £30 to Muhammad"
+ * with the holder "Muhammad Usman": "send £30 to Muhammad Usman" must find it, and so must "send £30 to muhammad" for a payee saved as
+ * "Muhammad Usman". In order, the first that finds any: the saved name; the name on the account; for ONE word typed, the first word of
+ * either; a one-word typo of five letters or more of either first word. More than one account found: "Which …?" lists them. The read-back shows the
+ * holder's name, bank and last four digits before anything is set up, so a wrong match is seen and never paid without a YES.
+ */
+function matchPayees(state: UserState, c: SendMoneyCtx, name: string): Saved[] {
+  const all = savedPayees(state, c);
+  const k = keyOf(name);
+  const exact = all.filter((s) => keyOf(s.payee.name) === k);
+  if (exact.length > 0) return exact;
+  const holder = all.filter((s) => keyOf(s.payee.holderName) === k);
+  if (holder.length > 0) return holder;
+  if (k.split(' ').length !== 1) return [];
+  const firsts = (s: Saved): string[] => [keyOf(s.payee.name).split(' ')[0], keyOf(s.payee.holderName).split(' ')[0]];
+  const first = all.filter((s) => firsts(s).includes(k));
+  if (first.length > 0 || k.length < 5) return first;
+  return all.filter((s) => firsts(s).some((w) => w.length >= 5 && nearWord(k, w)));
+}
+
+/** The name typed at the read-back is this draft's person (its saved name, its holder, or either's first word). */
+function samePerson(draft: Draft, holder: string | undefined, typed: string): boolean {
+  const k = keyOf(typed);
+  const names = [draft.name, holder].filter((n): n is string => !!n).map(keyOf);
+  return names.includes(k) || (k.split(' ').length === 1 && names.some((n) => n.split(' ')[0] === k));
 }
 
 // Hardening B3 (DAT-3): the basic UK sort-code check lives in split/rails.ts (hardening C17: the pay-back details use it too).
@@ -499,6 +533,8 @@ export function pendingCancelReply(state: UserState, plainText: string, now: Dat
  */
 const REMOVE_PAYEE = /^(?:please |can you |could you )?(?:remove|forget|delete)( (?:the )?payee)? (\p{L}[\p{L}'-]*(?: \p{L}[\p{L}'-]*){0,2}?)( (?:from|off) (?:my|the) (?:saved )?(?:payees|payee list|people (?:i can pay|to pay))| as (?:a )?payee)?(?: please| pls)?$/u;
 /** "my payees", "list all the current payees I have", "who can I pay" (normaliseText: lower case, no '?'). */
+/** Fast transfer: "my papees", "my payee's", "payess", "my payes": the payee list asked with a slip of the thumb. */
+const payeeTypos = (t: string): string => t.replace(/\b(?:papees|papee'?s|payes|payess|paeyes|payyes|payeez|payies|pyees|payee'?s|pay ees|payee s)\b/g, 'payees');
 const LIST_PAYEES = /^(?:(?:can you |could you |please )?(?:show|list|see|view|give|tell)(?: me)?(?: all)?(?: of)? )?(?:all )?(?:my |the )?(?:saved |current )?(?:payees|people (?:i can pay|to pay|i pay|i(?:'ve| have) saved))(?: i have| i've got| ive got| saved| please| pls)*$|^(?:who|what) (?:are my payees|can i (?:pay|send money to))$/;
 
 /**
@@ -571,17 +607,25 @@ export async function sendMoneyTurn(state: UserState, raw: string, c: SendMoneyC
     return false;
   }
   // "my payees": answered whatever flow is open, which stays as it was (so "Which Muhammad Usman?" can still be answered after it).
-  if (LIST_PAYEES.test(normaliseText(raw))) { await listPayees(state, c); return true; }
+  // (Fast transfer: "my papees", "my payee's", "payess" too.)
+  if (LIST_PAYEES.test(payeeTypos(normaliseText(raw)))) { await listPayees(state, c); return true; }
   if (await removeTurn(state, raw, c)) return true;
   // A flow that did not take the text has ended (flowTurn returns false only after dropping it): the text is read fresh below, so
   // "send £3 to Jay" after a refused account number is a new send, not passed on to be read as something else (live test, 17 Nov).
   if (flow && await flowTurn(state, flow, raw, c)) return true;
+  // Fast transfer: "save Jay as a payee", "add a payee", "save Jay Smith 40-47-84 31927729": saved without paying. Not with another
+  // flow open (its question takes the text).
+  if (!state.flow && await saveCommandTurn(state, raw, c)) return true;
   // SEND_LATER_ENABLED=1: "send £20 to Jay tomorrow at 11am": the time is read off (brain/sendWhen.ts) and the rest read as a send.
-  const when = sendLaterOn() ? readWhen(raw, c.now, timeZoneFor(state.profile), (rest) => !!readSendSentence(asSend(rest))) : null;
+  const when = sendLaterOn() ? readWhen(raw, c.now, timeZoneFor(state.profile), (rest) => !!readSendAny(asSend(rest), state)) : null;
   if (when === 'past') { await c.say('reply', later.PAST); return true; }
   if (when === 'too_far') { await c.say('reply', later.tooFar(MAX_AHEAD_DAYS)); return true; }
-  const read = readSendSentence(when ? asSend(when.rest) : raw);
+  // Fast transfer (owner, 20 Nov 2026): any everyday wording of a send ("Send Muhammad test £30 from Monzo", details in the same text),
+  // tidied by brain/sendRead.ts and read by the same strict reader.
+  const read = readSendAny(when ? asSend(when.rest) : raw, state);
   if (!read) return false;
+  // PRIVACY: details typed in the send itself leave the inbox like those typed at the question.
+  if (read.pieces) scrubInbox(state, raw);
   const booking = when && when.dueAt.getTime() - c.now.getTime() > NOW_SLACK_MS ? when : null;
   // Hardening B6 (UX-12): a shop, brand or bill is never a person to pay (unless the person saved someone under exactly that name).
   if (read.currency === 'GBP' && looksLikeAShop(state, read.name) && !(c.deps.bank?.vault && findPayees(state, c, read.name).length > 0)) {
@@ -608,7 +652,7 @@ export async function sendMoneyTurn(state: UserState, raw: string, c: SendMoneyC
     return true;
   }
   if (stop) { await c.say('reply', stop); return true; }
-  const saved = findPayees(state, c, read.name);
+  const saved = matchPayees(state, c, read.name);
   // Security audit (16 Nov, PASSKEY_ENABLED=1): a new name that could pass for a saved payee is refused before any detail is asked.
   if (saved.length === 0 && passkeyOn() && lookalikeName(state, c, read.name)) { await c.say('reply', PAYEE_NAME_LOOKALIKE); return true; }
   // Hardening B4: someone new over the new-payee cap is refused before any detail is asked.
@@ -617,11 +661,33 @@ export async function sendMoneyTurn(state: UserState, raw: string, c: SendMoneyC
   const draft: Draft = {
     name: read.name, amountMinor: read.amountMinor, ...(read.reason ? { reason: read.reason } : {}),
     ...(booking ? { dueAt: booking.dueAt.toISOString(), ...(booking.targetAt ? { targetAt: booking.targetAt.toISOString() } : {}) } : {}),
+    ...(read.fromBank ? { fromBank: read.fromBank } : {}),
   };
-  if (saved.length === 1) return readBack(state, { ...draft, payeeId: saved[0].id }, shownOf(saved[0].payee), c, { otherAccount: true });
-  if (saved.length > 1) return askWhich(state, draft, saved, c);
-  state.flow = { type: 'send_money', awaiting: 'details', sealed: seal(c, draft), at: c.now.toISOString() };
-  await c.say('question', copy.askDetails(draft.name));
+  return startWith(state, draft, saved, read.pieces, c);
+}
+
+/**
+ * Fast transfer: a send (or a save) read, with what is saved under its name and what was typed with it, goes straight to the step it
+ * still needs: a saved account's read-back, "Which …?", the read-back of details typed in the same text, or ONE question for what is
+ * missing. Details typed for an account already saved (under any name) are that saved account.
+ */
+async function startWith(state: UserState, draft: Draft, saved: Saved[], pieces: SendPieces | undefined, c: SendMoneyCtx): Promise<boolean> {
+  if (pieces?.sortCode && pieces.accountNumber) {
+    const same = (draft.save ? savedPayees(state, c) : saved).find((s) => sameAccount(s.payee, { sortCode: pieces.sortCode!, accountNumber: pieces.accountNumber! }));
+    if (same && draft.save) return cancel(state, c, copy.alreadySaved(same.payee.name, same.payee.accountNumber.slice(-4)));
+    if (same) return readBack(state, { ...draft, name: same.payee.name, payeeId: same.id }, shownOf(same.payee), c);
+    const next: Draft = { ...draft, ...(saved.length > 0 ? { another: true } : {}), sortCode: pieces.sortCode, accountNumber: pieces.accountNumber, ...(pieces.holderName ? { holderName: pieces.holderName } : {}) };
+    const flow: Flow = { type: 'send_money', awaiting: 'details', sealed: seal(c, next), at: c.now.toISOString() };
+    state.flow = flow;
+    return completeDetails(state, flow, next, c);
+  }
+  if (!draft.save && saved.length === 1) return readBack(state, { ...draft, name: saved[0].payee.name, payeeId: saved[0].id }, shownOf(saved[0].payee), c, { otherAccount: true });
+  if (!draft.save && saved.length > 1) return askWhich(state, draft, saved, c);
+  const held: Draft = { ...draft, ...(pieces?.sortCode ? { sortCode: pieces.sortCode } : {}), ...(pieces?.accountNumber ? { accountNumber: pieces.accountNumber } : {}) };
+  state.flow = { type: 'send_money', awaiting: 'details', sealed: seal(c, held), at: c.now.toISOString() };
+  if (held.sortCode) { await c.say('question', copy.needAccount(shownSort(held.sortCode))); return true; }
+  if (held.accountNumber) { await c.say('question', copy.needSort(held.accountNumber.slice(-4))); return true; }
+  await c.say('question', draft.name ? copy.askDetails(draft.name) : copy.ASK_SAVE_DETAILS);
   return true;
 }
 
@@ -678,7 +744,7 @@ async function retry(state: UserState, flow: Flow, c: SendMoneyCtx, line: string
 async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyCtx): Promise<boolean> {
   const t = normaliseText(raw);
   const draft = open<Draft>(c.deps, c.userId, flow.sealed);
-  if (!draft || typeof draft.name !== 'string' || !(draft.amountMinor > 0 || draft.remove)) {
+  if (!draft || typeof draft.name !== 'string' || !(draft.amountMinor > 0 || draft.remove || draft.save)) {
     // FAIL-SAFE: a flow that cannot be read is dropped and the message read as usual; nothing is sent.
     state.flow = undefined;
     return false;
@@ -688,7 +754,17 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
     case 'details': {
       if (CANCEL.test(t)) return cancel(state, c);
       if (detailsLike(raw)) return takeDetails(state, flow, draft, raw, c);
-      if (nameReply(raw)) return retry(state, flow, c, payeeCopy.allTogether('GB'));
+      const name = nameReply(raw);
+      // Fast transfer (owner, 20 Nov 2026): the full name on its own first ("Muhammad Usman") is kept, and only the numbers are asked for.
+      if (typeof name === 'string') {
+        scrubInbox(state, raw);
+        const held: Draft = { ...draft, holderName: name };
+        flow.sealed = seal(c, held);
+        flow.at = c.now.toISOString();
+        await c.say('question', held.sortCode ? copy.needAccount(shownSort(held.sortCode)) : held.accountNumber ? copy.needSort(held.accountNumber.slice(-4)) : copy.needNumbers(draft.name || name));
+        return true;
+      }
+      if (name === 'one_word') return retry(state, flow, c, payeeCopy.allTogether('GB'));
       // Anything else is a fresh message, read as usual. Nothing was set up.
       state.flow = undefined;
       return false;
@@ -696,58 +772,82 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
     case 'holder': {
       if (CANCEL.test(t)) return cancel(state, c);
       if (detailsLike(raw)) return retry(state, flow, c, payeeCopy.JUST_NAME);
+      // Fast transfer: the send said again with the full name ("Send Muhammad usman £30"): that name is the one on the account.
+      const again = draft.save ? null : readSendAny(raw, state);
+      if (again && again.amountMinor === draft.amountMinor && samePerson(draft, undefined, again.name.split(' ')[0]) && again.name.split(' ').length >= 2) {
+        return completeDetails(state, flow, { ...draft, holderName: again.name }, c);
+      }
       const name = nameReply(raw);
       // Security audit (16 Nov): the holder's name typed on its own leaves the inbox like the numbers do (payeeTurn.ts does the same at
       // its own name question), so it never reaches a model, a later turn or the old-message text (PRIVACY above).
       if (name) scrubInbox(state, raw);
       if (name === 'one_word') return retry(state, flow, c, payeeCopy.FULL_NAME);
       if (!name || !draft.sortCode || !draft.accountNumber) { state.flow = undefined; return false; }
-      return readBack(state, { ...draft, holderName: name }, { holderName: name, accountNumber: draft.accountNumber, sortCode: draft.sortCode, bank: payeeBank({ sortCode: draft.sortCode, bankName: draft.bankName }) }, c);
+      return completeDetails(state, flow, { ...draft, holderName: name }, c);
     }
-    case 'confirm':
+    case 'confirm': {
       if (draft.remove) return removeAnswer(state, draft, t, raw, c);
-      // A saved account read back: details instead of the YES are a different account under the same name (owner, 17 Nov).
-      if (draft.payeeId && detailsLike(raw)) return takeDetails(state, flow, anotherAccount(draft), raw, c);
-      // Only a bare yes sends. Hardening B5 (UX-7): a near-yes ("ok", "sure") the first time keeps the read-back and asks for a plain YES;
-      // any later answer that is not YES ends it with a line that says nothing was sent. Anything else (no, cancel, "yes but £10", another
-      // question) cancels with one line, as before.
-      // Merge M2 (XR4-8): a yes with a question mark, "yes?", is a question, not consent: the one plain-YES ask, never a send.
-      // Merge M4 (MR2a finding 1): the strict YES is judged on the RAW text (replyRead.ts strictYesRaw): the yes words, then only "!", one
-      // ".", a comma or a positive emoji. "yes 🤔", "yes 👎", "yes ❌", "yes..", "yes…", "yes?" normalise to "yes" but are never it: they
-      // get what a near-yes gets, the one plain-YES ask, never a link.
-      const queried = YES.test(t) && !strictYesRaw(raw, YES);
-      if (!YES.test(t) || queried) {
-        // Live test (17 Nov): "what did I spend today" at the read-back got only "OK, nothing sent." and the question was lost. A new
-        // message (not an answer to the read-back) still ends it, nothing sent, and is then read as usual, so it is answered too.
-        // (Merge M3, MR1a finding 10: a new amount, "no wait it was £15", "make it £40": one line, nothing sent, how to send it.)
-        const changed = newAmountOf(t);
-        if (changed !== null && changed !== draft.amountMinor) return cancel(state, c, copy.newAmountNotSent(pounds(changed), draft.name));
-        if (freshMessage(state, raw, t, c.now)) {
-          await cancel(state, c, copy.cancelledReadAsNo(pounds(draft.amountMinor), draft.name));
-          return false;
-        }
-        // Merge M2 (Part C, principle 4): a yes or no with a new message after it, "yes and how much is left this week", "no, spent £6 on
-        // coffee": nothing is sent (no strict YES), the read-back ends in its one line, and the text is read as usual, so the rest is
-        // answered or logged, never lost.
-        // Merge M3 (MR1a findings 1, 7, 10): only the REST goes on (handOver), never the leading yes or no, which could otherwise land
-        // on an older open question (a set-up question asked before the send). The rest counts after the one plain-YES ask too, and a
-        // two-word spend ("yes and £5 coffee") is a rest. A new amount ("no wait it was £15", "yes but make it £40") is one line.
-        // (Merge M4, MR2a finding 11: "yes & send £5 to jay", "yes + £5 coffee": the "&" or "+" joins, as "and" does.)
-        const lead = /^(?:yes|yeah|yea|yep|yup|yh|ok|okay|no|nope|nah)\b[\s,]*(?:(?:and|but|also|so|plus|&|\+)\s*)?(.+)$/.exec(t);
-        const restRaw = lead ? String(raw).replace(/^\s*[a-z]+[\s,.!-]*(?:(?:and|but|also|so|plus|&|\+)\s*)?/i, '').trim() : '';
-        if (lead && c.handOver && restRaw && restOwn(state, restRaw, lead[1], c.now)) {
-          await cancel(state, c, copy.cancelledReadAsNo(pounds(draft.amountMinor), draft.name));
-          c.handOver(restRaw);
-          return false;
-        }
-        if ((flow.attempts ?? 0) > 0) return cancel(state, c, copy.cancelledReadAsNo(pounds(draft.amountMinor), draft.name));
-        if (queried || NEAR_YES.test(t) || sharedYes(t, draft.name) || politeYes(t)) return askPlainYes(state, flow, draft, c);
-        return cancel(state, c);
+      // A saved account read back: details instead of the YES are a different account under the same name (owner, 17 Nov). A new
+      // payee's read-back: details typed again are a correction of them (fast transfer).
+      if (detailsLike(raw)) return takeDetails(state, flow, draft.payeeId ? anotherAccount(draft) : { ...anotherAccount(draft), another: !!draft.another }, raw, c);
+      if (CANCEL.test(t)) return cancel(state, c);
+      // Merge M2 (XR4-8) / M4 (MR2a finding 1): a yes that is a question or a doubt ("yes?", "yes 🤔", "yes..") is never consent: asked once
+      // for a plain YES (replyRead.ts strictYesRaw), and a second one ends it.
+      // Fast transfer (owner, 20 Nov 2026): "ok", "sure", "go ahead", "yes please mate", "yes and save them", "👍", and the send said again
+      // ("Send Muhammad usman £30") are all a yes. The money still moves only when they approve it in their own bank (SAFETY above).
+      // A yes said with a doubt ("ok?", "yes 🤔", "sure..") is a question, as before: asked once, a second one ends it.
+      const yesWords = !NOT_YES.test(t) && (YES.test(t) || NEAR_YES.test(t) || YES_SAVE.test(t) || sharedYes(t, draft.name) || politeYes(t));
+      const thumbs = /^(?:👍|👌|✅|✔️?|🙏|👍🏻|👍🏼|👍🏽|👍🏾|👍🏿)+$/u.test(String(raw).trim());
+      if (yesWords && !thumbs && !strictYesRaw(raw, /\p{L}/u)) return (flow.attempts ?? 0) > 0 ? cancel(state, c) : askPlainYes(state, flow, draft, c);
+      const holder = holderOf(state, draft, c);
+      const again = readSendAny(raw, state);
+      const restated = !!again && samePerson(draft, holder, again.name);
+      if (yesWords || thumbs || (restated && again!.amountMinor === draft.amountMinor)) {
+        state.flow = undefined; // before anything at Plaid: a second YES can never set up a second payment
+        // SEND_LATER_ENABLED=1: a time still ahead is booked; nothing at Plaid until then. One gone meanwhile goes now, as usual.
+        if (laterStill(draft, c.now)) return book(state, draft, c);
+        return execute(state, draft, c);
       }
-      state.flow = undefined; // before anything at Plaid: a second YES can never set up a second payment
-      // SEND_LATER_ENABLED=1: a time still ahead is booked; nothing at Plaid until then. One gone meanwhile goes now, as usual.
-      if (laterStill(draft, c.now)) return book(state, draft, c);
-      return execute(state, draft, c);
+      // Fast transfer: "save them" at the read-back saves the payee and keeps the read-back open for the YES.
+      if (SAVE_THEM.test(t)) return saveAtReadBack(state, flow, draft, c);
+      // Fast transfer: a new amount ("make it £40", "no wait £15", "send Muhammad £40") is read back again, never a restart.
+      const changed = restated ? again!.amountMinor : newAmountOf(t);
+      if (changed !== null && changed !== draft.amountMinor) {
+        const { ref: _ref, ...rest } = draft;
+        const shown = shownFor(state, draft, c);
+        if (!shown) return cancel(state, c, copy.COULD_NOT);
+        return readBack(state, { ...rest, amountMinor: changed }, shown, c);
+      }
+      // Fast transfer: a send to someone else at the read-back ("send £5 to Sam", "yes send £50 to jay"): this one ends (nothing sent) and
+      // that send starts at once, never passed on to be read as anything else.
+      const leadRest = /^(?:yes|yeah|yea|yep|yup|yh|ok|okay|no|nope|nah)\b[\s,]*(?:(?:and|but|also|so|plus|&|\+)\s*)?/i;
+      const restSend = !again && leadRest.test(t) ? readSendAny(String(raw).trim().replace(leadRest, ''), state) : null;
+      if (restSend && samePerson(draft, holder, restSend.name) && restSend.amountMinor !== draft.amountMinor) {
+        const { ref: _ref, ...rest } = draft;
+        const shown = shownFor(state, draft, c);
+        if (!shown) return cancel(state, c, copy.COULD_NOT);
+        return readBack(state, { ...rest, amountMinor: restSend.amountMinor }, shown, c);
+      }
+      if (again || restSend) {
+        await cancel(state, c);
+        return sendMoneyTurn(state, again ? raw : String(raw).trim().replace(leadRest, ''), c);
+      }
+      // Live test (17 Nov): a new message at the read-back (not an answer to it) ends it, nothing sent, and is then read as usual.
+      if (freshMessage(state, raw, t, c.now)) {
+        await cancel(state, c);
+        return false;
+      }
+      // Merge M2 (Part C, principle 4) / M3 (MR1a findings 1, 7, 10): a yes or no with a message of its own after it: the read-back ends
+      // in its one line and only the REST is read on (handOver), never the leading yes or no.
+      const lead = /^(?:yes|yeah|yea|yep|yup|yh|ok|okay|no|nope|nah)\b[\s,]*(?:(?:and|but|also|so|plus|&|\+)\s*)?(.+)$/.exec(t);
+      const restRaw = lead ? String(raw).replace(/^\s*[a-z]+[\s,.!-]*(?:(?:and|but|also|so|plus|&|\+)\s*)?/i, '').trim() : '';
+      if (lead && c.handOver && restRaw && restOwn(state, restRaw, lead[1], c.now)) {
+        await cancel(state, c);
+        c.handOver(restRaw);
+        return false;
+      }
+      return cancel(state, c);
+    }
     case 'pick': {
       if (CANCEL.test(t)) return draft.remove ? cancel(state, c, copy.payeeKept(draft.name)) : cancel(state, c);
       if (detailsLike(raw)) return draft.remove ? retry(state, flow, c, copy.pickAgain(draft.choices?.length ?? 2)) : takeDetails(state, flow, anotherAccount(draft), raw, c);
@@ -785,7 +885,34 @@ async function askPlainYes(state: UserState, flow: Flow, draft: Draft, c: SendMo
 const anotherAccount = (d: Draft): Draft => ({
   name: d.name, amountMinor: d.amountMinor, ...(d.reason ? { reason: d.reason } : {}), another: true,
   ...(d.dueAt ? { dueAt: d.dueAt, ...(d.targetAt ? { targetAt: d.targetAt } : {}) } : {}),
+  ...(d.fromBank ? { fromBank: d.fromBank } : {}), ...(d.save ? { save: true } : {}),
 });
+
+/** The name on the account of a draft: its saved payee's, or the one typed for a new payee. */
+function holderOf(state: UserState, draft: Draft, c: SendMoneyCtx): string | undefined {
+  const e = draft.payeeId ? (state.sendPayees ?? []).find((p) => p.id === draft.payeeId) : undefined;
+  const p = e ? open<Payee>(c.deps, c.userId, e.sealed) : null;
+  return p?.holderName ?? draft.holderName;
+}
+
+/** What a read-back of this draft shows (a saved payee's short form, a new payee's with the sort code), or null when it cannot be read. */
+function shownFor(state: UserState, draft: Draft, c: SendMoneyCtx): Shown | null {
+  if (draft.payeeId) {
+    const e = (state.sendPayees ?? []).find((p) => p.id === draft.payeeId);
+    const p = e ? open<Payee>(c.deps, c.userId, e.sealed) : null;
+    return validDetails(p) ? shownOf(p) : null;
+  }
+  if (!draft.holderName || !draft.sortCode || !draft.accountNumber) return null;
+  return { holderName: draft.holderName, accountNumber: draft.accountNumber, sortCode: draft.sortCode, bank: payeeBank({ sortCode: draft.sortCode, bankName: draft.bankName }) };
+}
+
+/** Fast transfer: a way-out word anywhere ("ok cancel", "yes wait", "sure but not now") means the text is never a yes. */
+const NOT_YES = /\b(?:cancel|no|nope|nah|don'?t|dont|stop|wait|hold on|hang on|not|never|later|but)\b/;
+/** Fast transfer: "yes and save them", "yes save the payee", "ok save them too": a yes (a new payee is saved at the YES anyway). */
+const YES_SAVE = /^(?:yes|yeah|yea|yep|yup|yh|ok|okay|sure|go ahead)(?: please| pls)?(?: (?:and|&|\+|but|also))? (?:save|add|keep)(?: (?:it|them|him|her|this|that|the payee|payee|this payee|their details|the details|the account|as a payee|for next time|too|as well))*(?: please| pls| thanks)?$/;
+/** Fast transfer: "save them", "just save the payee", "save them but don't send": saved now, the read-back stays open. */
+const SAVE_THEM = /^(?:(?:just|please|pls|can you|could you|can u)\s+)?(?:save|store)(?: (?:it|them|him|her|this|that|the payee|payee|this payee|this person|their details|the details|the account|as a payee|to my payees|for next time|for later|first|for now|instead|but don'?t send(?: it)?|don'?t send(?: it)?|without sending(?: it)?|please|pls))*$|^add (?:them|him|her) (?:as a payee|to my payees)$/;
+
 
 /**
  * Sort code, account number and (maybe) the holder's name, typed at the details question or, for a different account, at the read-back or
@@ -803,29 +930,129 @@ async function takeDetails(state: UserState, flow: Flow, draft: Draft, raw: stri
     const accountNumber = draft.accountNumber ?? got.accountNumber;
     const gained = (!draft.sortCode && !!sortCode) || (!draft.accountNumber && !!accountNumber);
     if (gained && (!sortCode || !accountNumber)) {
-      flow.sealed = seal(c, { ...draft, ...(sortCode ? { sortCode } : {}), ...(accountNumber ? { accountNumber } : {}) });
+      // (Fast transfer: a name typed beside the one piece is kept too.)
+      const typed = looseHolder(raw);
+      flow.sealed = seal(c, { ...draft, ...(sortCode ? { sortCode } : {}), ...(accountNumber ? { accountNumber } : {}), ...(typeof typed === 'string' && !draft.holderName ? { holderName: typed } : {}) });
       const wrong = /\d{5,}/.test(raw.replace(/(?<![\d-])\d{8}(?![\d-])/g, ' ').replace(/(?<![\d-])\d{2}[-. ]?\d{2}[-. ]?\d{2}(?![\d-])/g, ' ')) || /\d{2}[-. ]\d{2}/.test(raw.replace(/(?<![\d-])\d{2}[-. ]?\d{2}[-. ]?\d{2}(?![\d-])/g, ' '));
       return retry(state, flow, c, sortCode ? copy.needAccount(shownSort(sortCode), wrong) : copy.needSort(accountNumber!.slice(-4), wrong));
     }
   }
   if ('refused' in p) return retry(state, flow, c, payeeCopy.refused(p.refused === 'link_host' || p.refused === 'link_https' || p.refused === 'link_naira' ? 'unclear' : p.refused, 'GB'));
-  if (p.kind !== 'gb_bank') return retry(state, flow, c, copy.notALink(draft.name));
+  if (p.kind !== 'gb_bank') return retry(state, flow, c, copy.notALink(draft.name || 'their'));
   if (sortCodeProblem(p.sortCode)) return retry(state, flow, c, copy.badSortCode(p.sortCode));
-  const already = findPayees(state, c, draft.name).find((s) => sameAccount(s.payee, p));
+  // The same account as one already saved (under this name, or for a save or a new name: under any name) is that saved one.
+  // (A save: under any name, so one account is never saved twice. A send: under this name, as before.)
+  const already = (draft.save ? savedPayees(state, c) : draft.name ? findPayees(state, c, draft.name) : []).find((s) => sameAccount(s.payee, p));
   if (already) {
-    const { another: _another, ...rest } = draft;
-    return readBack(state, { ...rest, payeeId: already.id }, shownOf(already.payee), c);
+    if (draft.save) return cancel(state, c, copy.alreadySaved(already.payee.name, already.payee.accountNumber.slice(-4)));
+    const { another: _another, holderName: _h, sortCode: _s, accountNumber: _a, bankName: _b, ...rest } = draft;
+    return readBack(state, { ...rest, name: already.payee.name, payeeId: already.id }, shownOf(already.payee), c);
   }
   const typedBank = bankNamedIn(p.accountName ? raw.split(p.accountName).join(' ') : raw);
-  const next: Draft = { ...draft, sortCode: p.sortCode, accountNumber: p.accountNumber, ...(p.accountName ? { holderName: p.accountName } : {}), ...(typedBank ? { bankName: typedBank } : {}) };
-  if (!p.accountName) {
+  // Fast transfer (owner, 20 Nov 2026): a name typed in any case ("13426532 muhammad usman") is the name on the account; else a name
+  // given earlier in this flow; else (completeDetails) the full name the send used.
+  const loose = p.accountName ? '' : looseHolder(raw);
+  const holderName = p.accountName || (typeof loose === 'string' ? loose : '') || draft.holderName;
+  const next: Draft = { ...draft, sortCode: p.sortCode, accountNumber: p.accountNumber, ...(holderName ? { holderName } : {}), ...(typedBank ? { bankName: typedBank } : {}) };
+  if (holderName && holderName !== draft.holderName && holderName !== p.accountName) scrubInbox(state, raw);
+  return completeDetails(state, flow, next, c);
+}
+
+/**
+ * Fast transfer: the numbers are in. The name on the account is the one typed, or the full name the send itself used ("send £30 to
+ * Muhammad Usman": two words or more, so it is the account name, not a nickname); otherwise it is asked for, once. Then the read-back
+ * (a send) or the payee saved (a save).
+ */
+async function completeDetails(state: UserState, flow: Flow, next: Draft, c: SendMoneyCtx): Promise<boolean> {
+  const holderName = next.holderName ?? (next.name.trim().split(/\s+/).length >= 2 ? next.name : undefined);
+  if (!holderName || !next.sortCode || !next.accountNumber) {
     flow.awaiting = 'holder';
     flow.sealed = seal(c, next);
     flow.at = c.now.toISOString();
-    await c.say('question', copy.askHolder(draft.name));
+    await c.say('question', next.name ? copy.askHolder(next.name) : payeeCopy.FULL_NAME);
     return true;
   }
-  return readBack(state, next, { holderName: p.accountName, accountNumber: p.accountNumber, sortCode: p.sortCode, bank: payeeBank({ sortCode: p.sortCode, bankName: typedBank }) }, c);
+  const done: Draft = { ...next, holderName, name: next.name || holderName };
+  if (done.save) return saveNow(state, done, c);
+  return readBack(state, done, { holderName, accountNumber: done.accountNumber!, sortCode: done.sortCode!, bank: payeeBank({ sortCode: done.sortCode!, bankName: done.bankName }) }, c);
+}
+
+/** Fast transfer: a payee saved without a payment ("save Jay as a payee"). The notice and NOT ME rules of a new payee apply (B1). */
+async function saveNow(state: UserState, d: Draft, c: SendMoneyCtx): Promise<boolean> {
+  state.flow = undefined;
+  if (passkeyOn() && lookalikeName(state, c, d.name, d.another)) return cancel(state, c, PAYEE_NAME_LOOKALIKE);
+  const payee: Payee = { name: d.name, holderName: d.holderName ?? '', sortCode: d.sortCode ?? '', accountNumber: d.accountNumber ?? '', ...(d.bankName ? { bankName: d.bankName } : {}) };
+  if (!validDetails(payee)) return cancel(state, c, copy.COULD_NOT_SAVE);
+  keepPayee(state, c, payee);
+  const last4 = payee.accountNumber.slice(-4);
+  const notice = `\n${copy.newPayeeNotice(d.name)}`;
+  const full = copy.savedPayee(payee.holderName, d.name, last4, payeeBank(payee)) + notice;
+  await c.say('reply', full, { threadMask: { full, kept: copy.savedPayee(d.name, d.name, last4) + notice } });
+  return true;
+}
+
+/** Fast transfer: "save them" at a read-back. A new payee is saved now (Plaid hears of them at the YES); the read-back stays open. */
+async function saveAtReadBack(state: UserState, flow: Flow, draft: Draft, c: SendMoneyCtx): Promise<boolean> {
+  const amount = pounds(draft.amountMinor);
+  flow.at = c.now.toISOString();
+  if (draft.payeeId) { await c.say('question', copy.alreadySavedSend(draft.name, amount)); return true; }
+  if (passkeyOn() && lookalikeName(state, c, draft.name, draft.another)) return cancel(state, c, PAYEE_NAME_LOOKALIKE);
+  const payee: Payee = { name: draft.name, holderName: draft.holderName ?? '', sortCode: draft.sortCode ?? '', accountNumber: draft.accountNumber ?? '', ...(draft.bankName ? { bankName: draft.bankName } : {}) };
+  if (!validDetails(payee)) return cancel(state, c, copy.COULD_NOT_SAVE);
+  const id = keepPayee(state, c, payee);
+  const { holderName: _h, sortCode: _s, accountNumber: _a, bankName: _b, another: _o, ...rest } = draft;
+  flow.sealed = seal(c, { ...rest, payeeId: id });
+  const full = `${copy.savedPayee(payee.holderName, draft.name, payee.accountNumber.slice(-4), payeeBank(payee))}\n${copy.newPayeeNotice(draft.name)}\n${copy.stillSend(amount)}`;
+  await c.say('question', full, { threadMask: { full, kept: `${copy.savedPayee(draft.name, draft.name, payee.accountNumber.slice(-4))}\n${copy.newPayeeNotice(draft.name)}\n${copy.stillSend(amount)}` } });
+  return true;
+}
+
+/** "add a payee", "new payee", "save a contact": no name. */
+const SAVE_ASK = /^(?:please |pls |can you |could you |can u |i want to |i wanna |i'?d like to |id like to )?(?:save|add|store|create|set up|setup|make|new)(?: a| an| new| a new| another)? (?:payee|contact|recipient|person to pay|someone to pay|beneficiary|person i pay)(?: for me)?(?: please| pls)?$/;
+/** "add Jay as a payee", "save Jay's details", "save Jay Smith as someone I can pay", "add Jay to my payees". */
+const SAVE_NAMED = /^(?:please |pls |can you |could you |can u )?(?:save|add|store|keep)(?: a (?:payee|contact) called)? (\p{L}[\p{L}'-]*(?: \p{L}[\p{L}'-]*){0,2}?)(?:'s| s)?(?: (?:bank |account |payment )?details| (?:as|to) (?:a |my |the )?(?:payees?|contacts?|recipients?|saved people|people i (?:can )?pay|someone (?:i can|to) pay|person to pay))(?: please| pls)?$/u;
+/** "save them", "save the payee": with no read-back open, about the last person saved or paid. */
+const SAVE_THAT = /^(?:(?:please|pls|can you|could you|can u)\s+)?(?:save|add) (?:them|him|her|the payee|that payee|this payee|this person|their details|the details|that account)(?: (?:as a payee|to my payees|for next time|please|pls))*$/;
+/** How long after a payee was saved "save them" is answered as about them. */
+const SAVE_THAT_MS = 60 * 60 * 1000;
+
+/**
+ * Fast transfer (owner, 20 Nov 2026: "I asked it to save the payee, it isn't"): a person to pay saved WITHOUT a payment. "add a payee"
+ * asks for the name and details in one question; "add Jay as a payee" asks for Jay's; "save Jay Smith 40-47-84 31927729" saves at once.
+ * Not while signing up; never the person's own details ("add my bank details" is payeeTurn's); nothing at Plaid until the first payment.
+ */
+async function saveCommandTurn(state: UserState, raw: string, c: SendMoneyCtx): Promise<boolean> {
+  const plainRaw = String(raw ?? '').replace(/[’‘`]/g, "'").replace(/\s+/g, ' ').trim().replace(/[.!]+$/, '');
+  const pieces = detailPieces(plainRaw);
+  const hasPieces = !!(pieces.sortCode || pieces.accountNumber);
+  const firstDigit = hasPieces ? plainRaw.search(/\d/) : -1;
+  const head = normaliseText(firstDigit > 0 ? plainRaw.slice(0, firstDigit) : plainRaw).replace(/[?!.]+$/, '').trim();
+  let name: string | undefined;
+  if (SAVE_ASK.test(head)) name = '';
+  else {
+    const m = SAVE_NAMED.exec(head) ?? (hasPieces ? /^(?:please |pls |can you |could you )?(?:save|add|store)(?: (?:payee|contact))? (\p{L}[\p{L}'-]*(?: \p{L}[\p{L}'-]*){0,3}?)(?: as (?:a )?payee)?$/u.exec(head) : null);
+    if (m) {
+      const words = m[1].split(' ');
+      if (words.some((w) => NOT_A_PERSON.has(w) || /^(?:my|mine|me|our|own|lunch|coffee|spend|spending|goal)$/.test(w))) return false;
+      name = words.map(titled).join(' ');
+    }
+  }
+  if (name === undefined) {
+    if (!SAVE_THAT.test(head) || hasPieces) return false;
+    const recent = (state.sendPayees ?? []).filter((e) => e.at && c.now.getTime() - Date.parse(e.at) < SAVE_THAT_MS).at(-1);
+    const p = recent ? open<Payee>(c.deps, c.userId, recent.sealed) : null;
+    if (p && validDetails(p)) { await c.say('reply', copy.alreadySaved(p.name, p.accountNumber.slice(-4))); return true; }
+    name = '';
+  }
+  if (c.linking) return false;
+  if (!canSend(state, c.deps)) { await c.say('reply', copy.NEEDS_BANK); return true; }
+  if (hasPieces) scrubInbox(state, raw);
+  const tail = hasPieces ? plainRaw.slice(plainRaw.search(/\d/)) : '';
+  const typed = hasPieces ? looseHolder(tail.replace(/^.*\d/s, '')) : null;
+  // A name typed with the details is the account name when the command named no one ("save 40-47-84 31927729 Jay Smith").
+  const draft: Draft = { name: name || (typeof typed === 'string' ? typed : ''), amountMinor: 0, save: true };
+  const holder = typeof typed === 'string' ? typed : name && name.split(' ').length >= 2 ? name : undefined;
+  return startWith(state, draft, [], hasPieces ? { ...pieces, ...(holder ? { holderName: holder } : {}) } : undefined, c);
 }
 
 /** A UK sort code (6 digits, with or without dashes or spaces) and an 8-digit account number in a message, each only when plain. */
@@ -952,7 +1179,7 @@ async function readBack(state: UserState, read: Draft, shown: Shown, c: SendMone
   state.flow = { type: 'send_money', awaiting: 'confirm', sealed: seal(c, draft), at: c.now.toISOString() };
   const base = {
     amount: pounds(draft.amountMinor), last4: shown.accountNumber.slice(-4), ...(draft.reason ? { reason: draft.reason } : {}),
-    ...(o.otherAccount ? { otherAccount: true } : {}), ...laterWords(state, draft, c.now),
+    ...(o.otherAccount ? { otherAccount: true } : {}), ...laterWords(state, draft, c.now), ...(draft.fromBank ? { from: draft.fromBank } : {}),
   };
   const full = copy.readBack({ ...base, who: shown.holderName, ...(shown.bank ? { bank: shown.bank } : {}), ...(shown.sortCode ? { sortCode: shown.sortCode } : {}) });
   await c.say('question', full, { threadMask: { full, kept: copy.readBack({ ...base, who: draft.name }) } });
@@ -1063,8 +1290,8 @@ async function setUp(state: UserState, draft: Draft, payee: Payee, savedId: stri
     const paymentId = record.paymentId;
     const url = await api.approvalLink({ paymentId, plaidUserId, completionUrl: `${(c.deps.baseUrl ?? 'http://localhost:4400').replace(/\/+$/, '')}/send/back` });
     const amount = pounds(draft.amountMinor);
-    const full = copy.approve(amount, draft.name, url) + notice;
-    await c.say('reply', full, { threadMask: { full, kept: copy.approve(amount, draft.name, copy.LINK_STAND_IN) + notice } });
+    const full = copy.approve(amount, draft.name, url, draft.fromBank) + notice;
+    await c.say('reply', full, { threadMask: { full, kept: copy.approve(amount, draft.name, copy.LINK_STAND_IN, draft.fromBank) + notice } });
   } catch (err) {
     logFailure(c, step, err);
     if (record && step === 'link') record.status = 'not_sent'; // never approved: without the link nothing can move

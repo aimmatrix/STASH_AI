@@ -363,6 +363,26 @@ const ACT_ABOVE = 0.6;
 const RULES_SURE = 0.7;
 /** Say it how you like: how long "How much do you want to send Jay?" waits for just an amount. */
 const SEND_ASK_MS = 15 * 60 * 1000;
+
+/**
+ * Fast transfer (owner, 20 Nov 2026): "send £30", "can you transfer 30 quid please", "pay £30": a send with an amount and no one named
+ * (send money on). The amount in pence, or null. A bare "pay 30" with no £ is not one ("pay 30 for parking" is a spend's wording).
+ */
+function sendAmountOnly(raw: string): number | null {
+  if (!sendMoneyOn()) return null;
+  const t = normaliseText(raw).replace(/[?!.]+$/, '').trim();
+  const m = /^(?:(?:hey|hi|ok|okay|alright|so|right|then|now|stash|just|please|pls|kindly|quickly|go on|go ahead and|can you|could you|can u|could u|i want to|i wanna|i need to|i'?d like to|id like to)\s+)*(?:send|transfer|pay)\s+(?:over\s+)?(£\s?\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*(?:\.\d{1,2})?\s?(?:quid|pounds?))(?:\s+(?:please|pls|plz|now|for me))?$/.exec(t);
+  if (!m) return null;
+  const pence = moneyMentions(m[1])[0]?.pence ?? parseBareAmount(m[1].replace(/\s?(?:quid|pounds?)$/, ''));
+  return pence && pence > 0 ? pence : null;
+}
+
+/** Fast transfer: the reply to "Who do you want to send £30 to?": a name alone (one to three words), or null. */
+function loneName(raw: string): string | null {
+  const s = String(raw ?? '').trim().replace(/^(?:to\s+)/i, '').replace(/[.!]+$/, '');
+  if (!/^\p{L}[\p{L}'-]*(?: \p{L}[\p{L}'-]*){0,2}$/u.test(s)) return null;
+  return readSendSentence(`send £1 to ${s}`)?.name ?? null;
+}
 /**
  * Guardrails B3: the person's texts just before this one, oldest first: at most SPLIT_TURNS, each within SPLIT_WINDOW_MS. The text
  * being handled is the newest in the inbox once it is recorded, and is left out.
@@ -728,8 +748,11 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   if (raw && !c.images && !c.rewritten && !isLinking(state)) {
     const sendAsk = c.sendAsk && recent(c.sendAsk.at, c.now, SEND_ASK_MS) ? c.sendAsk : undefined;
     c.sendAsk = undefined;
-    const lone = sendAsk && isLoneAmount(raw) ? parseBareAmount(raw) ?? amountWords(normaliseText(raw)) : null;
+    const lone = sendAsk?.name && isLoneAmount(raw) ? parseBareAmount(raw) ?? amountWords(normaliseText(raw)) : null;
+    // Fast transfer (owner, 20 Nov 2026): "send £30" got "Who do you want to send £30 to?": the very next message, a name alone, is who.
+    const who = sendAsk?.amountMinor && !sendAsk.name ? loneName(raw) : null;
     if (sendAsk && lone) raw = `send ${formatExact(lone)} to ${sendAsk.name}`;
+    else if (sendAsk?.amountMinor && who) raw = `send ${formatExact(sendAsk.amountMinor)} to ${who}`;
     else {
       const plain = readActionWords(raw, { state, now: c.now, today: toLocalIsoDay(c.now, timeZoneFor(state.profile)) });
       if (plain?.kind === 'send_ask' && plain.name) {
@@ -737,13 +760,14 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
         state.sendAsk = { name: plain.name, at: nowIso(c) };
         return sayIt('question', actionCopy.sendHowMuch(plain.name));
       }
-      if (plain?.kind === 'payee_add') return sayIt('reply', actionCopy.PAYEE_ADD);
+      // Fast transfer (owner, 20 Nov 2026): "add a payee" saves one now (brain/sendMoneyTurn.ts saveCommandTurn), read as typed below.
+      if (plain?.kind === 'payee_add' && !sendMoneyOn()) return sayIt('reply', actionCopy.PAYEE_ADD);
       if (plain?.kind === 'budget') {
         const snapNow = refresh(state, c.now);
         const offered = planOfferFitsBudgetAsk(state, snapNow, c.now) ? withPlanOffer(state, actionCopy.BUDGET_FIXED, c.now) : undefined;
         return offered ? sayIt('question', offered) : sayIt('reply', `${actionCopy.BUDGET_FIXED} ${actionCopy.BUDGET_GOAL}`);
       }
-      if (plain) raw = plain.sentence;
+      if (plain && plain.kind !== 'payee_add') raw = plain.sentence;
     }
   }
   if (!isLinking(state) && await scheduledListTurn(deps, state, raw, c.now, (kind, text) => sayLocked(c, 'payee_details', kind, text))) return;
@@ -761,6 +785,15 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   }
   // Intent push (20 Nov 2026): "transfer £30 to jay", "can u pay jay the 20": read as the send it plainly is (never "say send £20 to Jay").
   if (raw && !state.flow && !isLinking(state)) { const asSend = payAskAsSend(raw, state.goals.map((g) => g.name)); if (asSend && !readSendSentence(raw)) raw = asSend; }
+  // Fast transfer (owner, 20 Nov 2026): "send £30", "transfer 30 quid please": an amount and no one named. Who to, in one question.
+  if (raw && !state.flow && !isLinking(state)) {
+    const amountOnly = sendAmountOnly(raw);
+    if (amountOnly !== null) {
+      if (!canSend(state, deps)) return noPayBank(c);
+      state.sendAsk = { name: '', amountMinor: amountOnly, at: nowIso(c) };
+      return sayIt('question', actionCopy.sendWho(formatExact(amountOnly)));
+    }
+  }
   if (await sendMoneyTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt, sayPayeeDetails: (kind, text, o) => sayLocked(c, 'payee_details', kind, text, o), handOver: (rest) => { restOnly = rest; }, offer: (command) => { c.offerNext = command; } })) return;
   if (restOnly !== undefined) raw = restOnly;
   const payeeHeld = state.flow?.type === 'payee' ? state.flow : undefined;

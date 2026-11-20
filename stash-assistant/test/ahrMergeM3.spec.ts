@@ -49,7 +49,8 @@ describe('MR1a finding 1: a yes at the send read-back never answers an older ope
 
   it.each(ROWS)('after the one plain-YES ask, "%s": nothing sent, the rest is read, never lost', async (text, rest, spend) => {
     const { w, qid } = await sendOverSetup();
-    const ask = await say(w, 'yes please mate'); await w.flush();
+    // (Fast transfer, 20 Nov 2026: "yes please mate" now sends; a yes said as a question still gets the one plain-YES ask.)
+    const ask = await say(w, 'yes?'); await w.flush();
     expect(ask.join('\n')).toMatch(/plain YES/);
     const out = await say(w, text); await w.flush();
     expect(creates(w)).toBe(0);
@@ -74,16 +75,17 @@ describe('MR1a finding 1: a yes at the send read-back never answers an older ope
 
 describe('MR1a findings 7, 10: the rest at the send read-back, a new amount there', () => {
   it.each([['no wait it was £15', '£15'], ['no make it £15', '£15'], ['yes but make it £40', '£40'], ['make it £40', '£40'], ['yes £40', '£40'], ['no it was £15', '£15']])(
-    '"%s": one line, nothing sent, how to send the new amount', async (text, amount) => {
+    '"%s": the new amount read back, nothing sent yet (fast transfer, 20 Nov 2026: never a restart)', async (text, amount) => {
       const w = await world();
       await w.say('spent £12 on lunch');
       await w.say('send £20 to Jay for dinner');
       await w.say(DETAILS);
       const out = await say(w, text); await w.flush();
       expect(creates(w)).toBe(0);
-      expect(out).toEqual([`OK, nothing sent. Say "send ${amount} to Jay" to send the new amount.`]);
+      expect(out).toHaveLength(1);
+      expect(out[0]).toMatch(new RegExp(`^Send ${amount} to Jay Smith \\(sort code 40-47-84, account ending 7729\\) for dinner\\?`));
       expect(manual(w.s())).toEqual([-1200]);
-      expect(w.s().flow).toBeUndefined();
+      expect(w.s().flow).toMatchObject({ type: 'send_money', awaiting: 'confirm' });
     });
 
   it('"yes but £40" is no spend: nothing logged, nothing sent', async () => {

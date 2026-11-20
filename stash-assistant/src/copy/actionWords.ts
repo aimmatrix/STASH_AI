@@ -2,6 +2,8 @@
 
 /** "send money to Jay" with no amount: the amount is asked for; the next message, just an amount, is the send. */
 export const sendHowMuch = (name: string): string => `How much do you want to send ${name}?`;
+/** Fast transfer (20 Nov 2026): "send £30" with no one named. */
+export const sendWho = (amount: string): string => `Who do you want to send ${amount} to?`;
 
 /** "set my weekly budget to £200": the weekly amount comes from their pay and bills; no figure can be set. */
 export const BUDGET_FIXED = "Your weekly amount is worked out from your pay and bills, so I can't set it to a number.";

@@ -59,7 +59,7 @@ describe('send money', () => {
     const w = await withJayTest();
     for (const t of ['send £3', 'just send £3']) {
       const txns = w.s().txns.length;
-      expect(await sayAll(w, t)).toBe('To pay someone, say "send £3 to" and their name.');
+      expect(await sayAll(w, t)).toBe('Who do you want to send £3 to?');
       expect(w.s().txns.length).toBe(txns);
     }
   });

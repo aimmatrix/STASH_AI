@@ -323,7 +323,8 @@ describe('cancel and anything but a yes', () => {
   });
 
   // Hardening B5 (UX-7): "ok" moved out of this list: a near-yes now asks once for a plain YES (test/hardenB5PendingWords.spec.ts).
-  for (const answer of ['no', 'cancel', 'maybe later', 'yes but £10']) {
+  // (Fast transfer, 20 Nov 2026: "yes but £10" now reads £10 back, nothing created yet: test/fastTransfer.spec.ts.)
+  for (const answer of ['no', 'cancel', 'maybe later']) {
     it(`"${answer}" at the read-back cancels with one line and creates nothing`, async () => {
       const w = await world();
       await w.say('send £20 to Jay');

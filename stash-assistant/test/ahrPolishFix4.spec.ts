@@ -136,21 +136,26 @@ describe('sends (guard: already held on affed043): a way out cancels a payment r
 });
 
 describe('H-4: a plain yes at the send read-back is never a cancel', () => {
-  it.each(['yeah go on', 'yes yes', 'yes send it to jay', 'yh go on', 'aye go on then', 'yeah sure', 'Yes send it to Jay please'])('"%s" asks for the plain YES once, and YES then sends', async (ph) => {
+  // Fast transfer (owner, 20 Nov 2026): these are a yes, so they send at once, exactly as a plain yes does (no plain-YES ask).
+  it.each(['yeah go on', 'yes yes', 'yes send it to jay', 'yh go on', 'aye go on then', 'yeah sure', 'Yes send it to Jay please'])('"%s" sends, exactly as a plain yes', async (ph) => {
     const r = await playSend([ph]);
-    expect(r.payments).toBe(0);
-    expect(r.replies[0]).not.toMatch(/nothing sent/i);
-    expect(r.replies[0]).toMatch(/YES/);
-    expect(r.w.s().flow?.type).toBe('send_money');
-    const y = await playSend([ph, 'yes']);
-    expect(y.payments).toBeGreaterThan(0);
-    expect(y.payments).toBe((await playSend(['yes'])).payments); // one payment, exactly as a plain yes makes it
+    expect(r.payments).toBeGreaterThan(0);
+    expect(r.payments).toBe((await playSend(['yes'])).payments); // one payment, exactly as a plain yes makes it
+    expect(r.w.s().flow).toBeUndefined();
   });
 
-  it.each(['yes send it to sam', 'yes but make it £25', 'yes send £50 to jay'])('"%s" still sends nothing and is not read as a yes', async (ph) => {
+  it('"yes send it to sam" sends nothing and is not read as a yes', async () => {
+    const r = await playSend(['yes send it to sam']);
+    expect(r.payments).toBe(0);
+    const y = await playSend(['yes send it to sam', 'yes']);
+    expect(y.payments).toBe(0);
+  });
+
+  it.each(['yes but make it £25', 'yes send £50 to jay'])('"%s" reads the new amount back; nothing is sent until the yes to it', async (ph) => {
     const r = await playSend([ph]);
     expect(r.payments).toBe(0);
+    expect(r.replies.join('\n')).toMatch(/Send £(?:25|50) to Jay/);
     const y = await playSend([ph, 'yes']);
-    expect(y.payments).toBe(0);
+    expect(y.payments).toBe((await playSend(['yes'])).payments);
   });
 });

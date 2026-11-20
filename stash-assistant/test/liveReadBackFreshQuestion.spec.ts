@@ -17,7 +17,7 @@ describe('a new message at the read-back', () => {
   it('ends the payment with one line and answers the question too', async () => {
     const w = await atReadBack();
     const out = await say(w, 'what did I spend today');
-    expect(out[0]).toBe('OK, nothing sent. Say "send £20 to Jay" to start again.');
+    expect(out[0]).toBe('OK, nothing sent.');
     expect(out.length).toBeGreaterThan(1);
     expect(out.slice(1).join('\n')).not.toMatch(/nothing sent/);
     expect(w.s().flow).toBeUndefined();
@@ -26,7 +26,7 @@ describe('a new message at the read-back', () => {
   it('a new send is read as a new send', async () => {
     const w = await atReadBack();
     const out = await say(w, 'send £5 to Sam');
-    expect(out[0]).toBe('OK, nothing sent. Say "send £20 to Jay" to start again.');
+    expect(out[0]).toBe('OK, nothing sent.');
     expect(out.slice(1).join('\n')).toMatch(/Sam/);
   });
 
@@ -36,7 +36,8 @@ describe('a new message at the read-back', () => {
     expect(await w.say('YES')).not.toMatch(/Tap to approve/);
   });
 
-  for (const answer of ['no', 'cancel', 'no not now', 'yes but £10', 'dont send it']) {
+  // (Fast transfer, 20 Nov 2026: "yes but £10" now reads £10 back instead; see test/fastTransfer.spec.ts.)
+  for (const answer of ['no', 'cancel', 'no not now', 'dont send it']) {
     it(`"${answer}" still just ends it with one line`, async () => {
       const w = await atReadBack();
       const out = await say(w, answer);
@@ -45,8 +46,8 @@ describe('a new message at the read-back', () => {
     });
   }
 
-  it('"ok" still asks once for a plain YES', async () => {
+  it('"ok?" still asks once for a plain YES ("ok" is a yes since fast transfer)', async () => {
     const w = await atReadBack();
-    expect(await w.say('ok')).toMatch(/^To send it I need a plain YES/);
+    expect(await w.say('ok?')).toMatch(/^To send it I need a plain YES/);
   });
 });

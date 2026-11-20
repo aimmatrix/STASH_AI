@@ -51,9 +51,12 @@ const STRICT: [string, boolean, boolean][] = [
 ];
 describe('the strict YES on the raw text (findings 2, 11)', () => {
   it('the reader agrees with the list', () => { for (const [t, pays] of STRICT) expect(strictYesRaw(t, /^yes$/), t).toBe(pays); });
+  /** Fast transfer (owner, 20 Nov 2026): a thumbs-up or a tick alone is a yes at the send read-back (the bank approval is the consent). */
+  const THUMBS = new Set(['👍', '👍🏽', '✅']);
   it('send money: exactly the listed texts pay, once; every other one gets the plain-YES ask and a YES then pays once', async () => {
     const wrong: string[] = [];
-    for (const [text, pays] of STRICT) {
+    for (const [text, listed] of STRICT) {
+      const pays = listed || THUMBS.has(text);
       const w = await world({ env: { SPLIT_ENABLED: '1' } });
       await w.say('send £20 to Jay for dinner');
       await w.say(DETAILS);

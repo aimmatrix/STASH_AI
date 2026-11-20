@@ -182,7 +182,8 @@ describe('through the router: the action happens', () => {
 
   it('"save jay\'s bank details" says how a person is saved, never opens a savings goal', async () => {
     const w = await person();
-    expect((await w.say("save jay's bank details")).join(' ')).toMatch(/^I save someone the first time you pay them/);
+    // (Fast transfer, 20 Nov 2026: a payee can be saved without paying; with no bank that can pay, that is said plainly.)
+    expect((await w.say("save jay's bank details")).join(' ')).toMatch(/^Sending money needs a linked UK bank first\.|^What's Jay's sort code/);
     expect(w.s().flow?.type).not.toBe('goal');
   });
 
