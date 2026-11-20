@@ -137,9 +137,9 @@ export function thanks(): string {
   return "Any time 😊 I'm here whenever you need me.";
 }
 
-/** A stray "yes", "no" or number with nothing waiting for it. */
+/** A stray "yes", "no" or number with nothing waiting for it. Terra stress test (20 Nov 2026): a plain okay back, never the help pointer. */
 export function noted(): string {
-  return 'Okay. Text "help" any time to see what I can do.';
+  return 'Okay 👍';
 }
 
 export function noGoalYet(): string {

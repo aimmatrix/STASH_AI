@@ -556,7 +556,7 @@ describe('replies', () => {
   it('fixed phrases', () => {
     expect(copy.paused()).toBe("Paused. I won't message you. Text RESUME to start again.");
     expect(copy.pausedNotice()).toBe("I'm paused. Text RESUME to start again.");
-    expect(copy.cantAdvise()).toBe("I can't advise on money products like that, but MoneyHelper (moneyhelper.org.uk) gives free, impartial help. I can show you where your money's going, though. Want to see this month?");
+    expect(copy.cantAdvise()).toBe("I can't tell you which to pick or what to invest in, as that's regulated financial advice. MoneyHelper (moneyhelper.org.uk) gives free, impartial help. I can show you where your money's going, though. Want to see this month?");
     expect(copy.shortfallQuestion()).toBe("Your bills come to more than I can see coming in. Is there money I'm missing?\n1 Yes\n2 No, it's tight right now");
     expect(copy.didYouMean({ options: [{ key: '1', label: 'What you can spend today' }, { key: '2', label: 'How your week is going' }] })).toBe(
       'Did you mean one of these?\n1 What you can spend today\n2 How your week is going\n3 Neither', // hardening C10: "Neither" added

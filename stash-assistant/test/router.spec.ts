@@ -7,6 +7,7 @@ import { signUp } from './support/signUp';
 import { handleInbound } from '../src/brain/router';
 import { FakeLlm } from '../src/brain/llm';
 import * as afford from '../src/copy/afford';
+import { cantAdvise } from '../src/copy/replies';
 import type { Deps, IntentResult, LlmClient, OutboundMessage } from '../src/types';
 
 type PersonaId = 'sam' | 'priya' | 'jay' | 'alex';
@@ -211,8 +212,8 @@ describe('answering questions', () => {
     const { say } = await setup();
     await say('1');
     await say('1');
-    expect(texts(await say('2'))).toContain('Okay.');
-    expect(texts(await say('yes'))).toContain('Okay.');
+    expect(texts(await say('2'))).toContain('Okay 👍');
+    expect(texts(await say('yes'))).toContain('Okay 👍');
   });
 });
 
@@ -325,7 +326,8 @@ describe('hardening C10 (UX-10): emoji, rude and gibberish texts, and "neither"'
   it('emoji only, no tapback (reactions off): one friendly line, no menu, no model', async () => {
     const llm = new FakeLlm({ classify: null });
     const { say } = await setup({ settled: true, llm });
-    for (const t of ['👍', '😂😂', '🙃']) expect((await say(t)).map((m) => m.text)).toEqual(['Got it. Text help to see what I can do.']);
+    // (Terra stress test, 20 Nov 2026: the help pointer is gone from these lines; the old wording was the finding.)
+    for (const [t, line] of [['👍', '👍'], ['😂😂', '😄'], ['🙃', '👍']]) expect((await say(t)).map((m) => m.text)).toEqual([line]);
     expect(llm.classifyCalls).toHaveLength(0);
   });
 
@@ -335,9 +337,9 @@ describe('hardening C10 (UX-10): emoji, rude and gibberish texts, and "neither"'
     const say = (text: string) => handleInbound(deps, { userId, text, channel: 'imessage' });
     expect(await say('👍')).toEqual([]);
     expect(await say('😂')).toEqual([]);
-    expect((await say('🙃')).map((m) => m.text)).toEqual(['Got it. Text help to see what I can do.']);
+    expect((await say('🙃')).map((m) => m.text)).toEqual(['👍']);
     // WhatsApp gets no tapback, so the line
-    expect((await handleInbound(deps, { userId, text: '👍', channel: 'whatsapp' })).map((m) => m.text)).toEqual(['Got it. Text help to see what I can do.']);
+    expect((await handleInbound(deps, { userId, text: '👍', channel: 'whatsapp' })).map((m) => m.text)).toEqual(['👍']);
   });
 
   it('a rude text gets one kind line, not a menu, with or without a model', async () => {
@@ -834,7 +836,8 @@ describe('advice topics', () => {
     const { say } = await setup({ llm });
     const out = await say(text);
     expect(out).toHaveLength(1);
-    expect(out[0].text).toBe("I can't advise on money products like that, but MoneyHelper (moneyhelper.org.uk) gives free, impartial help. I can show you where your money's going, though. Want to see this month?");
+    expect(out[0].text).toBe(cantAdvise());
+    expect(out[0].text).toMatch(/regulated financial advice/); // (Terra stress test, 20 Nov 2026: the refusal says why)
     expect(llm.replyCalls).toHaveLength(0);
     expect(llm.classifyCalls).toHaveLength(0);
   });
@@ -875,7 +878,7 @@ describe('copy/afford wording', () => {
     [afford.goalDateAgain(), `I didn't catch a date. Try a month like "March", or reply SKIP.`],
     [afford.newThingLead(), 'I spotted something new.'],
     [afford.thanks(), "Any time 😊 I'm here whenever you need me."],
-    [afford.noted(), 'Okay. Text "help" any time to see what I can do.'],
+    [afford.noted(), 'Okay 👍'],
     [afford.noGoalYet(), 'You don\'t have a goal yet. Text something like "save £400 for a holiday by March" to start one.'],
     [afford.goalNotFound({ names: ['Holiday', 'Bike'] }), "I can't find that goal. You've got Holiday, Bike."],
     [afford.goalAlreadyDone({ name: 'Holiday' }), 'Holiday is already fully saved 🎉'],

@@ -34,7 +34,7 @@ import { bankRequiredTurn, givesFigure } from './bankRequired';
 import { adoptEarlyLink } from '../bank/state';
 import { lookalikeFor, nearLookalikeFor, ON_DEMAND_WAIT_MS, syncBank } from '../bank/sync';
 import { asOfLine, bankRequiredHelp, samePaymentAsk, samePaymentNearAsk, samePaymentNo, samePaymentYes } from '../copy/linking';
-import { trialReply } from './trial';
+import { trialReply, updatesStopped } from './trial';
 import { billingReply } from './billingText';
 import { learnFromUser } from '../engine/categoryLibrary';
 import { hasBankDetails, maskForModel, preCut, retryAsk, userTextForModel } from './prompt';
@@ -91,6 +91,8 @@ import { privateTurn } from './privateTurn';
 import { dataTurn } from './dataTurn';
 import { homeTurn } from './homeTurn';
 import { safetyTurn } from './safetyTurn';
+import { aboutReply } from './aboutTurn';
+import { guidanceReply } from './guidanceTurn';
 import { trustTurn } from './trustTurn';
 import { parseGoalKeep, parseGoalCancel, parseGoalTargetChange } from './goalCancel';
 import { notARequest, speechAct, spendNegated } from './speechAct';
@@ -571,6 +573,19 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   if (await safetyTurn(raw, sayIt)) return; // security S6.2 (SAFETY_ANSWERS_ENABLED=1 only): straight answers about safety
   // Hardening C22 / C16, always on: regulation, data, admin and "are you a robot" get fixed lines, never a model, before any open question.
   if (await trustTurn(raw, sayIt, { dataView: dataViewOn() })) return;
+  // Terra stress test (20 Nov 2026, FINDINGS.md section E), always on, rules only: questions about Stash itself (price, who made it, a
+  // human, deleting, age, cancelling a subscription elsewhere, setting the weekly amount) and general money guidance (simple sums,
+  // credit cards, Klarna, an overdraft, making money last, a habit, "explain like im 5" after an answer) get written answers with the
+  // real facts and their own figures, before any open question or model can say "I only help with money" (aboutTurn.ts, guidanceTurn.ts).
+  if (raw && !c.images && !state.profile.paused) {
+    // (The week is worked out only for a text one of them reads: refresh is not free, and most texts are neither.)
+    let snapNow: Snapshot | undefined;
+    const snapFor = (): Snapshot => (snapNow ??= refresh(state, c.now));
+    const about = aboutReply(state, raw, c.now, snapFor);
+    if (about) { c.readOnly = true; return sayIt('reply', about); }
+    const guide = updatesStopped(state.profile, c.now) ? null : guidanceReply(state, raw, c.now, snapFor);
+    if (guide) { c.readOnly = true; return sayIt('reply', guide); }
+  }
   c.scam = scamLineFor(state, raw, c.now) ?? undefined; // security S6.3 (SCAM_GUARD_ENABLED=1 only; unset, always undefined)
   // Intent push (20 Nov 2026, brain/offer.ts): Stash's last message offered something ("Want to see where your money went this month?").
   // "yes", "yes please show me", "go on" runs the offered sentence exactly as if they had typed it (the same handlers, the same read-back
@@ -2682,7 +2697,7 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
   // tapback already answered an emoji: no text. Otherwise one friendly line, or for rudeness one kind line; never a menu, never a model.
   if (rr.intent.type === 'unknown' && !c.images) {
     const small = smallTalk(raw);
-    if (small === 'emoji') return tapbackSent(c, raw) ? undefined : say(c, 'reply', copy.emojiOnly());
+    if (small === 'emoji') return tapbackSent(c, raw) ? undefined : say(c, 'reply', copy.emojiOnly(raw));
     if (small === 'rude') return say(c, 'reply', copy.rudeReply());
   }
 

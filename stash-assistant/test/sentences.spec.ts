@@ -30,7 +30,7 @@ import * as copy from '../src/copy/messages';
 import * as affordCopy from '../src/copy/afford';
 import { TIMED_OUT } from '../src/copy/interrupt';
 // Hardening C7 (UX-1): a bare "yes" or number after Stash's question has timed out now says so; a plain "no" is still just noted.
-const lateLine = (text: string): string => (text === 'no' ? 'Okay. Text "help" any time to see what I can do.' : TIMED_OUT);
+const lateLine = (text: string): string => (text === 'no' ? 'Okay 👍' : TIMED_OUT); // (Terra stress test, 20 Nov 2026: no help pointer)
 import type { CurrencyCode, Deps, OutboundMessage } from '../src/types';
 
 const START = '2026-11-09T10:00:00Z'; // a Monday

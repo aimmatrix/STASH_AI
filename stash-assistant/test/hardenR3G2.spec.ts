@@ -139,7 +139,8 @@ describe('R3 G2.7: a bare "." or emoji (T5 EDGE-1)', () => {
   it.each(['.', '🙂', '...'])('"%s" gets one friendly line, never a budget figure from a model', async (text) => {
     const llm = new FakeLlm({ classify: null, reply: "£32 to spend today, £197 left this week. What's up?" });
     const w = await chat({ switches: SWITCHES, llm });
-    expect(await w.say(text)).toEqual(['Got it. Text help to see what I can do.']);
+    // (Terra stress test, 20 Nov 2026: the help pointer is gone from these lines; the old wording was the finding.)
+    expect(await w.say(text)).toEqual([text === '🙂' ? '👍' : "I'm here. Tell me what you need."]);
     expect(llm.replyCalls).toHaveLength(0);
   });
 });

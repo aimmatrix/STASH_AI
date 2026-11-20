@@ -288,9 +288,17 @@ export function neitherPicked(): string {
   return 'OK. Tell me what you were after in your own words, or text help.';
 }
 
-/** Hardening C10 (UX-10): a message of emoji only, when no tapback answered it. */
-export function emojiOnly(): string {
-  return 'Got it. Text help to see what I can do.';
+/**
+ * Hardening C10 (UX-10): a message of emoji only, when no tapback answered it. Terra stress test (20 Nov 2026, FINDINGS.md section D):
+ * never the help pointer. A laugh gets a smile back, a lone "?" or "." asks what they need, anything else a thumbs up.
+ */
+export function emojiOnly(raw = ''): string {
+  const t = String(raw).trim();
+  if (/^[?？]+$/.test(t)) return "Sorry if that wasn't clear. Tell me what you'd like to know and I'll answer it.";
+  if (/^[.…,]+$/.test(t)) return "I'm here. Tell me what you need.";
+  if (/[😂🤣😆😅😄😁😹]/u.test(t)) return '😄';
+  if (/[❤️💕💖💗😍🥰😘♥]/u.test(t)) return '😊';
+  return '👍';
 }
 
 /** Hardening C10 (UX-10): a short rude message. One kind line, nothing else. */
@@ -307,9 +315,13 @@ export function skipped(): string {
   return "No problem, I'll leave that out for now.";
 }
 
+/**
+ * Terra stress test (20 Nov 2026, FINDINGS.md section E): the refusal says why in one line (it would be regulated advice) and offers
+ * the affordability side instead. General guidance (credit cards, Klarna, an overdraft) is answered before this (brain/guidanceTurn.ts).
+ */
 export function cantAdvise(): string {
-  // Intent push (20 Nov 2026): the offer is a real one now (a yes shows the month, brain/offer.ts), and it says where advice can be had.
-  return "I can't advise on money products like that, but MoneyHelper (moneyhelper.org.uk) gives free, impartial help. I can show you where your money's going, though. Want to see this month?";
+  // Intent push + Terra stress test (20 Nov 2026): says why (regulated advice), where free advice is, and makes a real offer (a yes shows the month, brain/offer.ts).
+  return "I can't tell you which to pick or what to invest in, as that's regulated financial advice. MoneyHelper (moneyhelper.org.uk) gives free, impartial help. I can show you where your money's going, though. Want to see this month?";
 }
 
 export function fallbackKnown(i: { day: DayState; plan: WeekPlan }): string {

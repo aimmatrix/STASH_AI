@@ -66,7 +66,16 @@ export function parseRequestAsk(raw: string, currency: CurrencyCode): RequestAsk
   if (!verb && !noun) return null;
   let rest = (verb ? verb[1] : noun?.[3] ?? '').trim();
   // The original text of the rest, for the money reader (it reads signs and words like "quid" itself; normaliseText keeps them).
-  const scanned = moneyMentions(rest);
+  let scanned = moneyMentions(rest);
+  // Terra stress test (20 Nov 2026, T3#19): "request 15 from sarah for the cinema" names its amount with no sign; a bare figure first
+  // (or straight after "for") is that amount, in the account's own currency. Nothing else is read as one ("request a callback").
+  if (scanned.length === 0) {
+    const bare = /^(?:(?:for|of)\s+)?(\d{1,5}(?:\.\d{1,2})?)(?=\s|$)/.exec(rest);
+    if (bare) {
+      const start = bare[0].length - bare[1].length;
+      scanned = [{ pence: Math.round(Number(bare[1]) * 100), currency, index: start, end: bare[0].length }] as typeof scanned;
+    }
+  }
   if (verb && scanned.length === 0) return null;
   if (hasUnclearMoney(rest)) return { kind: 'create', problem: 'unclear' };
   if (scanned.length > 1) return { kind: 'create', problem: 'two' };
