@@ -770,6 +770,8 @@ export type FlowState = (
    * reply is not an answer or comes too late: the item stays as it is now.
    */
   | { type: 'redo'; at: IsoTime; left: string; /** The amount that was taken back: "it was £15 not £12" names it. */ was: Pence;
+      /** Terra round 4 (H7): the ask was set aside once for a message of its own and asked again after it; a second one lets it go. */
+      held?: true;
       item: { kind: 'spend'; label?: string; category?: Category; /** the day the spend was on, when it was not today */ day?: IsoDay } | { kind: 'goal_add'; goalName: string } | { kind: 'amount'; from: Pence;
         /** Merge M3 (MR1b F3): "Do you mean the £12 on lunch? Reply yes to make it £15.": that spend, and the amount a yes sets. */ txnId?: string; to?: Pence } }
   // Run 7 (task 9.1): declared only, nothing starts these flows yet (the router drops one it finds, as it does any flow it does not handle).

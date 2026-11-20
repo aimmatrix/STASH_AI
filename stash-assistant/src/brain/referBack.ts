@@ -173,7 +173,10 @@ export const WORK_FOR = "(?:for\\s+)?(?:work|(?:the|a|my)\\s+(?:[a-z]+\\s+)?(?:j
  * spend and takes it out of their spending (undo puts it back). Null for anything else.
  */
 export function workCostRef(t0: string): { amount?: string; label?: string } | null {
-  const t = t0.replace(/[.!]+$/, '').trim().replace(/^(?:(?:oh|ah|btw|also|and|actually|fyi|just so you know|right)\s+)+/, '');
+  const t = t0.replace(/[.!]+$/, '').trim().replace(/^(?:(?:oh|ah|btw|also|and|actually|fyi|just so you know|right|tbh|oh wait|wait|sorry|nah|no)\s+)+/, '')
+    .replace(/(?:\s+(?:tbh|tho|though|lol|btw|actually|really|to be fair|tbf|fyi|x+))+$/, '');
+  // (Terra round 4, H2: "that was for work tbh", "it was a work expense", "that's for work": the spend just logged, no name or amount.)
+  if (new RegExp(`^(?:that|it|this|that one|this one)\\s+(?:was|is|were)\\s+(?:(?:all|actually|really|just)\\s+)?(?:${WORK_FOR})$|^(?:that'?s|thats|it'?s|its)\\s+(?:(?:all|actually|really|just)\\s+)?(?:${WORK_FOR})$`).test(t)) return {};
   const m = t.match(new RegExp(`^(?:that|the|my)\\s+(?:(?:£?(\\d{1,5}(?:\\.\\d{1,2})?)(?:\\s?quid)?)\\s+)?(?:(?:on|for|at)\\s+)?(?:(?:the|my)\\s+)?([a-z][a-z'&-]*(?:\\s+(?!one\\b|spend\\b|payment\\b)[a-z][a-z'&-]*)?)?\\s*(?:(?:one|spend|payment)\\s+)?(?:£?(\\d{1,5}(?:\\.\\d{1,2})?)\\s+)?(?:was|is|were)\\s+(?:(?:all|actually|really|just)\\s+)?(?:${WORK_FOR})$`));
   if (!m) return null;
   const amount = m[1] ?? m[3];
@@ -196,4 +199,25 @@ export function workKeptOut(t0: string): boolean {
   return new RegExp(`^(?:please\\s+|pls\\s+|can you\\s+|could you\\s+)?(?:don'?t|dont|do not|never|stop)\\s+(?:count(?:ing)?|includ(?:e|ing)|add(?:ing)?|track(?:ing)?)\\s+${work}(?:\\s+(?:in|as part of|towards|against)\\s+(?:my\\s+|the\\s+)?(?:budget|spending|week|weekly amount|money))?$`).test(t)
     || new RegExp(`^(?:please\\s+)?(?:leave|keep)\\s+${work}\\s+out(?:\\s+of\\s+(?:my\\s+|the\\s+)?(?:budget|spending|week))?$`).test(t)
     || new RegExp(`^${work}\\s+(?:shouldn'?t|should not|doesn'?t|does not|don'?t|do not|won'?t)\\s+(?:count|be counted|go in)(?:\\s+(?:in|towards|against)\\s+(?:my\\s+|the\\s+)?(?:budget|spending|week))?$`).test(t);
+}
+
+/**
+ * Terra round 4 (H3): a text about the one person in an owe that is read back but not saved yet ("Flatmate owes you £30 for the internet.
+ * Shall I save it?"): 'paid' when they say that person has paid it back ("she's paid me back now", "flatmate paid me already", "got it
+ * back"), 'asked' when they ask what that person owes ("how much does my sister owe me", "what does she owe me", "who owes me"). Null for
+ * anything else. `name`: the person as the read-back names them ("Sister"). `t`: normalised.
+ */
+export function unsavedOweRead(t0: string, name: string): 'paid' | 'asked' | null {
+  const t = t0.replace(/[.!?]+$/, '').trim().replace(/^(?:(?:oh|ah|ok|okay|actually|wait|so|well|nah|no|haha|lol|update|btw|good news)\s+)+/, '');
+  if (!t || /\d/.test(t)) return null;
+  const who = `(?:(?:my|the|our)\\s+)?${name.toLowerCase().replace(/[^a-z' -]/g, '')}`;
+  const tail = '(?:\\s+(?:now|already|today|yesterday|just now|this morning|earlier|lol|haha|btw|tbh|actually|tho|though|x+|in full|at last|finally))*';
+  const read = pronounRead(t);
+  if (read?.kind === 'paid_me') return 'paid';
+  if (read?.kind === 'owed_list') return 'asked';
+  if (new RegExp(`^${who}(?:'?s|\\s+has|\\s+have|\\s+just|\\s+finally|\\s+already|\\s+now)*\\s+(?:paid|payed|sent|transferred|given|gave|repaid|settled|squared)(?:\\s+(?:me|it|up|back|me back|it back|the money|the money back|me the money|me it))*${tail}$`).test(t)) return 'paid';
+  if (new RegExp(`^(?:(?:she|he|they|it|that)(?:'?s|\\s+has|\\s+have|'ve|\\s+was|\\s+is)?\\s+)?(?:already\\s+|just\\s+)?(?:been\\s+)?(?:paid|sorted|settled)(?:\\s+(?:back|up|off))?(?:\\s+(?:already|now|in full))*$|^(?:already\\s+)?paid\\s+(?:me\\s+)?back(?:\\s+already)?$|^(?:i\\s+)?(?:(?:'ve|ve|have)\\s+)?(?:already\\s+)?(?:got|had|received)\\s+(?:it|the money|my money|paid)\\s+back(?:\\s+from\\s+(?:her|him|them|${who}))?${tail}$`).test(t)) return 'paid';
+  const whoP = `(?:${who}|she|he|they)`;
+  if (new RegExp(`^(?:how much|what)\\s+(?:does|do|did)\\s+${whoP}\\s+(?:still\\s+)?owe(?:\\s+me)?(?:\\s+(?:again|now|then|still))?$|^(?:does|is|do|are)\\s+${whoP}\\s+(?:still\\s+)?(?:owe|owes|owing)(?:\\s+me)?(?:\\s+(?:anything|money|much))?$|^(?:how much is|how much are|what'?s|whats)\\s+${whoP}\\s+(?:still\\s+)?(?:owing|in for)(?:\\s+me)?$|^who\\s+(?:still\\s+)?owes\\s+me(?:\\s+(?:money|anything|what))?$`).test(t)) return 'asked';
+  return null;
 }

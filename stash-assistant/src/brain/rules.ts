@@ -315,11 +315,24 @@ function labelFrom(t: string, raw?: string, pence?: Pence): string | undefined {
   }
   const clauseStart = clause.findIndex((c) => c === k);
   const start = verb >= 0 ? verb + 1 : Math.max(0, clauseStart);
-  const clean = (ws: string[]): string[] => ws.join(' ').replace(/\b(?:came|comes|went|goes) out\b/g, ' ').replace(AMOUNT_TOKEN(), ' ').replace(SIGNS(), ' ')
-    // An '&' inside a name stays ('m&s'); one standing alone or left at a word's edge once the amount is gone ('£20&£10 on lunch') is not.
+  const clean = (ws: string[]): string[] => {
+    const toks = ws.join(' ').replace(/\b(?:came|comes|went|goes) out\b/g, ' ').replace(AMOUNT_TOKEN(), ' ').replace(SIGNS(), ' ')
+      // An '&' inside a name stays ('m&s'); one standing alone or left at a word's edge once the amount is gone ('£20&£10 on lunch') is not.
+      .replace(/(?<!\p{L})&|&(?!\p{L})/gu, ' ').split(/\s+/).filter(Boolean);
     // (Merge M3, Part 3: "make up" is one thing bought: its "up" is no filler there.)
-    .replace(/(?<!\p{L})&|&(?!\p{L})/gu, ' ').split(/\s+/).filter((w, i, ws) => w && (!LABEL_STOP.has(w) || (w === 'up' && ws[i - 1] === 'make')) && !NEVER_LABEL.test(w))
-    .filter((w, i, ws) => !ws.slice(0, i + 1).every((x) => LEAD_PRONOUN.test(x)));
+    const kept = toks.map((w, i) => (!LABEL_STOP.has(w) || (w === 'up' && toks[i - 1] === 'make')) && !NEVER_LABEL.test(w));
+    // Terra round 4 (H2): a joining word between two words of the thing stays, with its "the" / "a": "tyres for the car", "sandwich and
+    // crisps", "bag of crisps" (were "tyres car", "sandwich crisps").
+    const out: string[] = [];
+    for (let i = 0; i < toks.length; i++) {
+      if (kept[i]) { out.push(toks[i]); continue; }
+      if (!/^(?:and|for|of)$/.test(toks[i]) || out.length === 0 || !kept[i - 1]) continue;
+      let j = i + 1;
+      while (j < toks.length && /^(?:the|a|an|my|some|our)$/.test(toks[j]) && !kept[j]) j++;
+      if (j < toks.length && kept[j] && !/^(?:me|him|her|them|us|you)$/.test(toks[j])) { out.push(...toks.slice(i, j)); i = j - 1; }
+    }
+    return out.filter((w, i, all) => !all.slice(0, i + 1).every((x) => LEAD_PRONOUN.test(x)));
+  };
   /** "for my sister", "for him", "for mum": a person the thing was for, never the thing (fix round 1). */
   const forPerson = (i: number): boolean => all[i] === 'for' && (PERSON_WORD.test(all[i + 1] ?? '') || RELATION.test(all[i + 1] ?? '')
     || (/^(?:my|his|her|our|their|your|the)$/.test(all[i + 1] ?? '') && RELATION.test(all[i + 2] ?? '')));
@@ -471,6 +484,11 @@ export function parseTargetDate(raw: string, today: IsoDay): IsoDay | undefined 
     else if (m[2] === 'week') result = addDays(today, n * 7);
     else if (m[2] === 'month') result = addMonthsTo(today, n);
     else result = addMonthsTo(today, n * 12);
+  } else if ((m = t.match(/\b(?:christmas|xmas|crimbo)\s+(?:of\s+)?(20\d{2})\b/))) {
+    result = iso(Number(m[1]), 12, 25); // (Terra round 4, H4: "christmas 2027")
+  } else if (/\b(?:christmas|xmas|crimbo)\s+(?:of\s+)?next year\b|\bnext year'?s?\s+(?:christmas|xmas)\b|\bnext (?:christmas|xmas|crimbo)\b|\b(?:christmas|xmas) after (?:this one|next)\b/.test(t)) {
+    // Terra round 4 (H4): "for Christmas next year", "next Christmas": the Christmas of next year, never the one coming in six weeks.
+    result = iso(ty + 1, 12, 25);
   } else if (/\bchristmas\b|\bxmas\b/.test(t)) {
     result = nextOccurrence(12, 25, today);
   } else if ((m = t.match(new RegExp(`\\b${MONTH_RE}\\s+(?:of\\s+)?next year\\b|\\bnext year\\s+(?:in\\s+|by\\s+)?${MONTH_RE}\\b`)))) {
@@ -511,6 +529,8 @@ export function cleanGoalName(raw: string, original: string = raw): string | und
     .replace(new RegExp(`${MONEY_SOURCE}|(?:\\$|€)\\s*\\d[\\d,]*(?:\\.\\d+)?\\s*k?\\b`, 'gi'), ' ')
     .replace(/[^\p{L}\p{N}\s'&-]/gu, ' ').replace(/\s+/g, ' ').trim();
   n = n.replace(/^(?:it'?s |its |that'?s |for |a |an |my |the |our |some )+/, '');
+  // (Terra round 4, H4: "for next Christmas", "this summer's holiday": when, never part of the name.)
+  n = n.replace(/^(?:next|this|this coming|the next)\s+(?=(?:christmas|xmas|crimbo|summer|birthday|holiday)\b)/, '');
   // (Terra fix: "emergency fund" and "rainy day fund" are names in their own right: the "fund" stays.)
   if (!/^(?:emergency|rainy day) (?:fund|pot)$/.test(n)) n = n.replace(/\s+(?:goal|fund|pot|savings?)$/, '').trim();
   if (!/\p{L}/u.test(n) || n.length === 0) return undefined;
@@ -527,6 +547,9 @@ export function cleanGoalName(raw: string, original: string = raw): string | und
   return out.charAt(0).toUpperCase() + out.slice(1);
 }
 
+/** Terra round 4 (H4): a pace said after an amount ("£40 every month", "40 quid monthly", "£25 a fortnight", "£10 every two weeks"). */
+const PACE_WORDS = '(?:(?:a|per|every|each)\\s+(?:week|wk|month|fortnight)\\b|every\\s+(?:2|two)\\s+weeks\\b|(?:weekly|monthly|fortnightly|pcm|pw|p/m|p/w)\\b)';
+
 /** Pulls name / target / date out of a goal phrase. Each part is undefined when not said. */
 export function parseGoalPhrase(raw: string, today: IsoDay, original: string = raw): { name?: string; target?: Pence; targetDate?: IsoDay } {
   const t = normaliseText(raw);
@@ -539,11 +562,22 @@ export function parseGoalPhrase(raw: string, today: IsoDay, original: string = r
     if (m) target = Math.round(Number(m[1]) * 100);
   }
   // "£50 a week for a wedding" is how fast, not how much: leave the target to be asked.
-  const perPeriod = new RegExp(`(?:${AMOUNT_TOKEN().source})\\s*(?:a|per|every|each)\\s+(?:week|wk|month|fortnight)\\b|\\b(?:weekly|monthly)\\b`).test(t);
+  // (Terra round 4, H4: every way of saying a pace: "every month", "a month", "per month", "each month", "monthly", "a week", "every week",
+  // "weekly", "a fortnight", "fortnightly", "every 2 weeks", "every two weeks", "pcm", "pw".)
+  const perPeriod = new RegExp(`(?:${AMOUNT_TOKEN().source})\\s*${PACE_WORDS}|\\b(?:weekly|monthly|fortnightly)\\b|\\b(?:a|per|every|each) (?:week|month|fortnight)\\s+(?:${AMOUNT_TOKEN().source})`).test(t);
   if (target !== null && target > 0 && !perPeriod) out.target = target;
   // Terra round 3 (S5): "save £50 a month towards a holiday next summer": a pace and a date say the target too (the pace times the whole
   // months, or weeks, to that date), so it is offered rather than asked for. A pace with no date still asks how much, as before.
-  const pace = perPeriod && !unclear ? t.match(new RegExp(`(${AMOUNT_TOKEN().source})\\s*(?:a|per|every|each)\\s+(week|wk|month|fortnight)\\b`)) : null;
+  const paceRead = perPeriod && !unclear ? t.match(new RegExp(`(${AMOUNT_TOKEN().source})\\s*${PACE_WORDS}`))
+    ?? t.match(new RegExp(`\\b(?:a|per|every|each)\\s+(week|month|fortnight)\\s+(${AMOUNT_TOKEN().source})`)) : null;
+  // ([amount, unit] whichever way round it was said; "monthly" / "pcm" -> month, "every 2 weeks" / "fortnightly" -> fortnight.)
+  const pace = paceRead ? (() => {
+    const amountFirst = new RegExp(`^${AMOUNT_TOKEN().source}$`).test(paceRead[1].trim());
+    const fig = amountFirst ? paceRead[1] : paceRead[2];
+    const unit = (amountFirst ? paceRead[0].slice(paceRead[1].length) : paceRead[1]).trim();
+    const u = /month|pcm/.test(unit) ? 'month' : /fortnight|2 weeks|two weeks/.test(unit) ? 'fortnight' : 'week';
+    return [paceRead[0], fig, u] as const;
+  })() : null;
   // (Intent push, 20 Nov 2026: "in July" is when, never part of the name: "Dubai", not "Dubai in July".)
   const stop = '(?=\\s+(?:need|needs|i need|want|wants|costing|which|about|around|roughly|worth|by|before|until|till|in\\s+\\d|in\\s+(?:a|an|one|two|three|four|five|six)\\b|in\\s+(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec|the summer|summer|spring|autumn|winter|easter)\\b|at christmas|on|from|next|this|for|that|and|so)\\b|$)';
   // "so I can go to Italy", "to go Italy", "so we can buy a car"
@@ -2163,7 +2197,8 @@ function markedCorrection(core: string, marked: boolean, today: IsoDay): TxnCorr
   }
   const named = core.match(LABEL_AMOUNT_RE) ?? core.match(LABEL_ACTUALLY_RE);
   if (named) {
-    const label = named[1].trim();
+    // (Terra round 4, H2: "the oyster one was 40 not 50": "one" only says it is an entry, never part of its name.)
+    const label = named[1].trim().replace(/\s+(?:one|spend|entry|item|purchase|payment|expense)$/, '');
     // (A category or a kind is not a label: "the bill was £60" is no correction of a spend called "bill".)
     const to = amountToken(named[2]);
     const from = amountToken(named[3]);

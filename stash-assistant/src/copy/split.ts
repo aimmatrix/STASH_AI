@@ -323,3 +323,12 @@ export const splitInOnce = (total: string, of: string): string => `No, the ${tot
 export const splitTwiceMaybe = (total: string, of: string): string => `It might be: I can see two payments of ${total}${of} around that day.`;
 export const splitNotInYet = (total: string, of: string): string => `No, the ${total}${of} isn't in your spending yet. Saving the split adds it once.`;
 export const splitNotIn = (total: string, of: string): string => `No, the ${total}${of} isn't in your spending at all, so it can't be in twice.`;
+
+// Terra round 4 (H3): "Jay owes you £15 for the takeaway. Shall I save it?" and then…
+/** "she's paid me back now": nothing left to save. */
+export const OWE_REPAID_UNSAVED = "Nice, so nothing to save. I've left it.";
+/** "how much does my sister owe me": the owe still being asked about. */
+export function oweNotSavedYet(d: { label?: string; totalMinor: Pence; people: { name: string; owedMinor: Pence }[]; currency: CurrencyCode }): string {
+  const p = d.people[0];
+  return `${p.name} owes you ${amt(p.owedMinor, d.currency)}${forLabel(d.label)}, not saved yet. Reply yes to save it.`;
+}

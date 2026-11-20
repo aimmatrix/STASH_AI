@@ -78,6 +78,12 @@ export const guidanceCopy = {
   DEFINE_STANDING_ORDER: "A standing order is a fixed amount you tell your bank to send on a set day, like rent to a landlord. Only you can change or stop it.",
   DEFINE_INFLATION: "Inflation is prices going up over time, so the same money buys a bit less each year.",
   DEFINE_NI: "National Insurance is a tax on what you earn from work, on top of Income Tax. It builds your right to the State Pension and some benefits.",
+  // Terra round 4 (H6): two terms people mix up, side by side ("what's the difference between a debit and credit card").
+  DEFINE_DEBIT_CARD: "A debit card spends your own money straight from your current account, so you can only spend what's there (or your overdraft).",
+  DEFINE_DEBIT_VS_CREDIT: "A debit card spends your own money, straight from your current account. A credit card spends the bank's money: you pay it back later, and if you don't clear the whole bill each month you pay interest on what's left.",
+  DEFINE_DD_VS_SO: "A direct debit lets a company take what it's owed from your account, and the amount can change. A standing order is a fixed amount you tell your bank to send on a set day, and only you can change it.",
+  DEFINE_APR_VS_AER: "APR is what borrowing costs you in a year, with the interest and most fees in. AER is what savings earn you in a year, counting interest on interest. Low APR is good for borrowing; high AER is good for saving.",
+  DEFINE_ISA_VS_LISA: "Any ISA lets your savings grow with no tax on them, up to £20,000 a tax year. A Lifetime ISA is a kind of ISA for a first home or later life: up to £4,000 a year with 25% added by the government, but a charge if you take it out for anything else.",
   DEFINE_PENSION: "A pension is money put away for when you stop working. A workplace pension takes a bit from your pay, your employer adds some, and you get tax relief on what goes in.",
 
   // Terra round 3 (S1): "should i put it in savings or spend it".

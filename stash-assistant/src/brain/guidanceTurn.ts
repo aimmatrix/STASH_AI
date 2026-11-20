@@ -240,6 +240,7 @@ const TERMS: [RegExp, keyof typeof copy][] = [
   [/(?:an? |my |the )?(?:arranged |unarranged )?overdraft/, 'DEFINE_OVERDRAFT'],
   [/(?:a |my |the )?credit (?:score|rating|file)/, 'DEFINE_CREDIT_SCORE'],
   [/(?:a |the )?direct debits?/, 'DEFINE_DIRECT_DEBIT'],
+  [/(?:a |the |my )?debit cards?/, 'DEFINE_DEBIT_CARD'],
   [/(?:a |the )?standing orders?/, 'DEFINE_STANDING_ORDER'],
   [/inflation/, 'DEFINE_INFLATION'],
   [/(?:national insurance|ni)/, 'DEFINE_NI'],
@@ -248,8 +249,38 @@ const TERMS: [RegExp, keyof typeof copy][] = [
 const DEFINE_HEAD = String.raw`(?:what(?:'s| is|s)|whats|wats|wots?|wat is|wot is|what are|whats an?|define|explain|meaning of|whats the meaning of|what's the meaning of|tell me what|what exactly is|whats? actually|wtf is|so what is|what even is|whats even)`;
 const DEFINE_TAIL = String.raw`(?: then| exactly| actually| again| even| mean| means| stand for| stands for| is| are| all about| about| in simple terms| simply| like)*`;
 
+/**
+ * Terra round 4 (H6): two terms asked about together ("what's the difference between a debit and credit card", "debit vs credit card",
+ * "is a direct debit the same as a standing order", "apr or aer what's the difference"). Each pair by its two words, either order.
+ */
+const PAIRS: [RegExp, RegExp, keyof typeof copy][] = [
+  [/debit(?: cards?)?/, /credit(?: cards?)?/, 'DEFINE_DEBIT_VS_CREDIT'],
+  [/direct debits?/, /standing orders?/, 'DEFINE_DD_VS_SO'],
+  [/apr/, /aer/, 'DEFINE_APR_VS_AER'],
+  [/(?:cash |normal |regular |an? )?isas?/, /(?:lifetime isas?|lisas?)/, 'DEFINE_ISA_VS_LISA'],
+];
+const ART = '(?:(?:an?|the|my) )?';
+function pairReply(t: string): string | null {
+  for (const [a, b, key] of PAIRS) {
+    for (const [x, y] of [[a, b], [b, a]] as const) {
+      const both = `${ART}(?:${x.source})(?: cards?)? (?:and|vs|versus|v|or|compared to|compared with) ${ART}(?:${y.source})`;
+      const shapes = [
+        new RegExp(`^(?:what(?:'s| is|s)|whats|wats|wots|explain|tell me|so what(?:'s| is)) (?:the )?(?:difference|diff|differences) (?:between|of|with) ${both}(?: is| are| then| exactly| actually)*$`),
+        new RegExp(`^(?:the )?(?:difference|diff) (?:between )?${both}$`),
+        new RegExp(`^${both}(?: (?:what(?:'s| is|s)|whats) the (?:difference|diff))?$`),
+        new RegExp(`^(?:how is|how's|hows|how does) ${ART}(?:${x.source}) (?:different (?:from|to)|differ from|compare (?:to|with)) ${ART}(?:${y.source})$`),
+        new RegExp(`^(?:is|are) ${ART}(?:${x.source}) (?:the same as|like|different (?:from|to)) ${ART}(?:${y.source})$`),
+      ];
+      if (shapes.some((re) => re.test(t))) return copy[key] as string;
+    }
+  }
+  return null;
+}
+
 /** "whats an isa", "what's interest", "what does APR mean", "explain overdrafts", "isa meaning". Null for anything else (a pick stays advice). */
 function definitionReply(t: string): string | null {
+  const pair = pairReply(t);
+  if (pair) return pair;
   for (const [term, key] of TERMS) {
     const word = term.source;
     const shapes = [

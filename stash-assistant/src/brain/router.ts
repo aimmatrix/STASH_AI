@@ -23,8 +23,8 @@ import { YES_NO_KINDS, applyAnswer, genericYesNo, skipQuestion } from '../engine
 import { bankName, nextQuestion } from '../engine/questions';
 import { currentCurrency, floorToPound, foreignMoney, formatExact, formatMoney, moneyMentions, parseMoney, threshold, withCurrency } from '../money';
 import { addDays, formatDayMonth, formatDayShort, localMinutes, toLocalIsoDay } from '../clock';
-import { amountFixWording, dontCountWording, removalWording, spendWording, splitWording } from './plainWords';
-import { asksWorkCost, moreSpendWording, pronounRead, rangeSpendWording, workCostRef, workKeptOut } from './referBack';
+import { amountFixWording, dontCountWording, logAskReply, removalWording, spendWording, splitWording } from './plainWords';
+import { asksWorkCost, moreSpendWording, pronounRead, rangeSpendWording, unsavedOweRead, workCostRef, workKeptOut } from './referBack';
 import * as workCopy from '../copy/workCost';
 import { asksCashLeft, cashLeft, keepCashOut, liveCashOut, readCashOut, readCashSpend } from './cashOut';
 import * as cashCopy from '../copy/cashOut';
@@ -145,8 +145,8 @@ import * as modelRead from '../copy/modelRead';
 import { adviceReason, guardReply, unsafeReason } from './guard';
 import { deflection, gibberish, offMoney, ownMoveSides, payAskAsSend } from './deflect';
 import { ownAccountNamed, payFromBank, payOwnCard } from './ownAccounts';
-import { CANT_MOVE_OWN, MONEY_ONLY, ownAccountPay } from '../copy/openChat';
-import { moneyish } from './deflect';
+import { CANT_MOVE_OWN, MONEY_ONLY, NOT_FOLLOWED, ownAccountPay } from '../copy/openChat';
+import { moneyish, moneyTalk } from './deflect';
 import { errorName, maskUserId } from '../log';
 import { AMOUNT_NOT_CHANGED, AMOUNT_SEND_AGAIN, MODEL_CAP, SEPARATE_SPEND, TURN_FAILED } from '../copy/turn';
 import { MODEL_MESSAGE_MAX_CHARS, SPLIT_TURNS, SPLIT_WINDOW_MS, capInboundText, cleanModelText, looksLikePromptAttack, looksLikeSplitAttack, noteScreenedText } from './promptGuard';
@@ -172,6 +172,8 @@ interface Ctx {
   splitLetGo?: FlowState;
   /** Merge M4 (MR2b N7): the held item's let-go line was already said, before a newer question. */
   splitLetGoSaid?: boolean;
+  /** Terra round 4 (H7): a correction ask set aside for a message of its own, asked again once that message is answered. */
+  redoHeld?: Extract<FlowState, { type: 'redo' }>;
   /** Hardening C10 (UX-10): where the text came from (a tapback goes only on iMessage). */
   channel?: InboundMessage['channel'];
   /** The split question waiting at the start of this message (see routeAll); handed back only to splitTurn. */
@@ -822,6 +824,20 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // another split or said nothing else (no reply to follow).
   // (Merge M3, MR1b F1: the same for the "did you mean" menu, the bank-duplicate question, the undo question and the leftover offer.)
   if (c.splitLetGo && !c.splitLetGoSaid && state.flow?.type !== c.splitLetGo.type && c.sent.length > 0) await say(c, 'reply', heldLetGoLine(c.splitLetGo));
+  if (c.redoHeld) {
+    // Terra round 4 (H7): the correction ask set aside for this message: asked again now, unless this turn asked something newer, opened
+    // a flow, or took the spend away or changed it (then there is nothing left to ask).
+    const held = c.redoHeld;
+    c.redoHeld = undefined;
+    const item = held.item;
+    const txn = item.kind === 'amount' && item.txnId ? state.txns.find((x) => x.id === item.txnId) : undefined;
+    const asked = c.sent.some((m) => m.kind === 'question' || asksSomething(m.text));
+    if (item.kind === 'amount' && item.to !== undefined && txn && -txn.amount === item.from && !state.flow && !asked && c.sent.length > 0) {
+      state.flow = { ...held, at: nowIso(c) };
+      c.flowAsked = true;
+      await say(c, 'question', copy.whichOneTo({ amount: item.from as Pence, label: itemLabel(c, txn), to: item.to as Pence }));
+    }
+  }
   if (c.forgetLetGo) {
     c.forgetLetGo = undefined;
     // (Not after a reply that asked something: that question stays the last thing said.)
@@ -956,6 +972,8 @@ async function letGoLinesFirst(c: Ctx): Promise<void> {
   if (c.splitLetGo && !c.splitLetGoSaid && state.flow?.type !== c.splitLetGo.type) { c.splitLetGoSaid = true; lines.push(heldLetGoLine(c.splitLetGo)); }
   if (c.forgetLetGo && !forgetAllWaiting(state)) { c.forgetLetGo = undefined; lines.push(FORGET_ALL_LET_GO); }
   if (c.pickLetGo && !state.goalAsk) { c.pickLetGo = undefined; lines.push(goalCancelCopy.goalKept()); }
+  // (Terra round 4, H7: a correction ask set aside for a message of its own that asks something newer: its line first, as before.)
+  if (c.redoHeld) { lines.push(c.redoHeld.left); c.redoHeld = undefined; }
   for (const line of lines) c.sent.push(await c.deps.send(c.userId, 'reply', line));
 }
 async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOptions, 'threadMask'>): Promise<void> {
@@ -965,7 +983,7 @@ async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOption
   // one let-go line), never inside a parked turn (M-1: the parked item has its own outcome), and only while the flow is still open by
   // its own clock with nothing newer asked (M-4: never a split from three days ago, never over a newer set-up question).
   const held = c.flowAtStart;
-  if (text === copy.notSure() && c.sent.length === 0 && held && !c.state.flow && !c.parked && held.type !== 'send_money' && held.type !== 'payee' && !c.state.menuClosed) {
+  if ((text === copy.notSure() || text === NOT_FOLLOWED) && c.sent.length === 0 && held && !c.state.flow && !c.parked && held.type !== 'send_money' && held.type !== 'payee' && !c.state.menuClosed) {
     // Terra round 3 (S3, T#10): "Log £7.80 on 2 pints at the union? Reply yes or no." then "ordered dominos 22 split with my flatmate" got
     // "I didn't catch that." and the same ask. A yes or no question only takes a yes or no (or an edit of itself, read before this); a
     // message of its own (its own figure, a question, a sentence) is a new text: it is answered as itself and the ask is let go in one line.
@@ -976,7 +994,11 @@ async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOption
       c.flowAsked = true;
       text = `${interruptCopy.NOT_CAUGHT}\n\n${again}`;
       kind = 'question';
-    } else if (held.notCaught || own) text = `${text}\n\n${heldLetGoLine(held)}`;
+    } else if (held.notCaught || own) {
+      text = `${text}\n\n${heldLetGoLine(held)}`;
+      // (Terra round 4, hB: the split's let-go line was said here AND again at the end of the turn. Said once.)
+      if (c.splitLetGo && c.splitLetGo.type === held.type) c.splitLetGoSaid = true;
+    }
   }
   // Gemini replies (19 Nov 2026): "no, this month" after an answer that was already this month's gets that answer again, the same words.
   // Said back with no word on it, the correction reads as ignored: one line says it was already that, then the answer.
@@ -1019,7 +1041,10 @@ async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOption
       && (was.draft.label ?? '') !== (now.draft.label ?? '') && was.draft.totalMinor !== now.draft.totalMinor) {
       c.splitLetGo = was; c.splitLetGoSaid = true;
       c.sent.push(await c.deps.send(c.userId, 'reply', splitCopy.splitReplaced({ amount: was.draft.totalMinor, label: was.draft.label, currency: was.draft.currency })));
-    } }
+    }
+    // (Terra round 4: a "Log £43.20 on parts? Reply yes or no." read-back replaced by a newer question of another kind, "ordered dominos 22
+    // split with my flatmate": its one line first, "I haven't logged the £43.20.", never dropped in silence.)
+    if ((kind === 'question' || asksSomething(text)) && !c.parked && !c.images && !c.splitLetGo && was?.type === 'clarify' && was.confirm && now && now !== was && now.type !== 'clarify') c.splitLetGo = was; }
   if (kind === 'question' || asksSomething(text)) await letGoLinesFirst(c);
   if (c.letGo && !c.letGo.said && c.state.flow && c.state.flow !== c.letGo.held && c.state.flow.type !== 'goal' && asksSomething(text)) {
     c.letGo.said = true;
@@ -1670,6 +1695,36 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // already read surely (brain/plainWords.ts). Never while a question waits for a typed answer (plainWordsAllowed).
   // Terra round 2 (R5): "its a work expense, dont count it" at "Want it counted anyway? Reply yes or no." (a spend read-back) is its no,
   // never an undo of something older (a set-up answer minutes before).
+  // Terra round 4 (H2): the other everyday replies to that read-back: "scrap it", "dont bother", "nah delete the oyster one" (no); "that was
+  // for work tbh" (left out as a work cost); "the oyster one was 40 not 50", "make it 40" (asked again with that amount); "nah delete the
+  // brother one" naming an earlier read-back that was never logged (said so, and this one asked again).
+  if (!c.parked && !c.images && raw && state.flow?.type === 'clarify' && state.flow.confirm && state.flow.options[0]?.type === 'log_spend') {
+    const flow = state.flow;
+    const opt = flow.options[0] as Extract<Intent, { type: 'log_spend' }>;
+    const label = spendLabel(opt.label, flow.originalText);
+    const reply = logAskReply(raw, label);
+    // (The claim-back question, "Want it counted anyway?", keeps its own no line: "Okay, the £X on Y stays out.")
+    const claimBack = CLAIM_BACK.test(normaliseText(flow.originalText)) || WORK_COST.test(normaliseText(flow.originalText));
+    if ((reply?.kind === 'no' || reply?.kind === 'work') && claimBack) { state.flow = undefined; return say(c, 'reply', confirmNoLine(flow)); }
+    if (reply?.kind === 'no') { state.flow = undefined; return say(c, 'reply', modelRead.notLogged(formatExact(opt.amount), label)); }
+    if (reply?.kind === 'work') { state.flow = undefined; return say(c, 'reply', modelRead.workLeftOut(formatExact(opt.amount), label)); }
+    if (reply?.kind === 'amount') {
+      const to = parseMoney(reply.amount);
+      if (to !== null && to > 0 && to <= threshold('amount_cap')) {
+        state.flow = { ...flow, options: [{ ...opt, amount: to }], at: nowIso(c) };
+        c.flowAsked = true;
+        return say(c, 'question', modelRead.logAsk(formatExact(to), label));
+      }
+    }
+    if (reply?.kind === 'other' && reply.remove) {
+      const earlier = unloggedAsk(c, reply.label);
+      if (earlier) {
+        state.flow = { ...flow, at: nowIso(c) };
+        c.flowAsked = true;
+        return say(c, 'question', `${modelRead.neverLogged(earlier.amount, earlier.label)}\n\n${modelRead.logAsk(formatExact(opt.amount), label)}`);
+      }
+    }
+  }
   if (!c.parked && !c.images && raw && state.flow?.type === 'clarify' && state.flow.confirm && state.flow.options[0]?.type === 'log_spend' && dontCountWording(raw)) raw = 'no';
   // Terra round 3 (S5): cash taken out, spent from, and what is left of it (brain/cashOut.ts).
   if (!c.images && raw && !c.rewritten && plainWordsAllowed(c)) {
@@ -2115,7 +2170,11 @@ async function route(c: Ctx, raw: string): Promise<void> {
   //     one bill. By code from the engine's figures, before any model, before a what-if's amount can be logged as a spend ("if i spent 10
   //     now how much would i have left") or kept as a plan ("enough for a 60 night out saturday"), and before the worry line. Read-only
   //     readers that take a text only when nothing in it is left over, so an answer, a correction or a spend is never one of them.
-  if (!c.images && !c.rewritten && !state.flow && moreAnswer(raw, state, snap, c.now)) {
+  // (Terra round 4, H6: also with a "Did you mean…?" menu open: "when's my student loan due in" after one is its own question, never a
+  // pick, so it is answered here and the menu let go in its one line; it got this week's bills before.)
+  const menuOpen = state.flow?.type === 'clarify' && !state.flow.confirm && !bareReplyOnly(raw);
+  if (!c.images && !c.rewritten && (!state.flow || menuOpen) && moreAnswer(raw, state, snap, c.now)) {
+    if (menuOpen && state.flow) { if (!c.splitLetGo) c.splitLetGo = state.flow; state.flow = undefined; }
     const more = moreAnswer(raw, state, await currentSnapshot(c, snap), c.now);
     // (One bill by name carries their own note about it, as the one-bill answer below always has: router.ts noteLineFor.)
     if (more) { if (c.asOf) c.figures = true; c.readOnly = true; await sayCode(c, billNamed(raw) ? { ...more, text: withNoteLine(more.text, noteLineFor(state, raw, c.now)) } : more); return; }
@@ -3520,6 +3579,14 @@ async function redoAskTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean
   state.flow = undefined; // (used up by this message, whatever it is)
   const asked = state.txns.find((x) => x.id === item.txnId);
   const letGo = async (): Promise<boolean> => { await say(c, 'reply', flow.left); return false; };
+  // Terra round 4 (H7): "scrap the drink" while "Do you mean the £10 on lunch? Reply yes to make it £12" waits is an instruction of its
+  // own: done as typed, and the ask is put again after it (once; a second such message lets it go in its line, as before). Never read as
+  // the no ("Okay, it stays at £10." came first and the ask was gone).
+  const setAside = async (): Promise<boolean> => {
+    if (flow.held || readReply(raw).lead !== null) return letGo();
+    c.redoHeld = { ...flow, held: true };
+    return false;
+  };
   if (!asked || !recent(flow.at, c.now)) return false;
   const was = -asked.amount as Pence;
   const rd = readReply(raw);
@@ -3555,7 +3622,7 @@ async function redoAskTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean
     await say(c, 'question', `${askCopy.TAKEN_BACK}${amount ? ` ${AMOUNT_NOT_CHANGED}` : ''}\n\n${copy.whichOneTo({ amount: was, label: itemLabel(c, asked), to: offered })}`);
     return true;
   }
-  if (!onlyIt) return letGo();
+  if (!onlyIt) return setAside();
   if (zeroOrLess) { await say(c, 'reply', copy.staysAtNotZero({ amount: was })); return true; }
   const fresh = [...new Set(figures)].filter((p) => p !== was && p > 0);
   // ("1" or "2" alone is no amount: a lone digit with no £ and no "it was" / "make it".)
@@ -4126,7 +4193,16 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot, o: { redo?: boole
     // Hardening round 3: a text about money ("lunch 12", "Bill paid me", "stop the reminders") never gets the off-money line because a
     // model's reply to it was refused: the router's own reply goes instead.
     if (unsafeReason(verdict.reason) && !adviceReason(verdict.reason) && moneyish(raw)) return false;
-    if (unsafeReason(verdict.reason)) { await say(c, 'reply', adviceReason(verdict.reason) ? copy.cantAdvise() : MONEY_ONLY); return true; }
+    if (adviceReason(verdict.reason)) { await say(c, 'reply', copy.cantAdvise()); return true; }
+    // Terra round 4 (H1): the money-only line only for a text that really is about something else. A text about what was just said, an
+    // action on a spend, money between people ("that was for work tbh", "nah delete the brother one"), or one sent while a question of
+    // Stash's is open, gets the neutral line (and the open question once more: say).
+    if (unsafeReason(verdict.reason)) {
+      const offTopic = !!offMoney(raw) || verdict.reason === 'unsafe: not about money'
+        || (!moneyTalk(raw) && !c.flowAtStart && !state.flow && !openQuestion(state, c.now));
+      await say(c, 'reply', offTopic ? MONEY_ONLY : NOT_FOLLOWED);
+      return true;
+    }
   }
   return false;
 }
@@ -5300,6 +5376,9 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
         }
         // Terra round 2 (R5): an emoji or a laugh ("😂😂😂") is never this yes or no: it is answered as chat and the question stays open.
         if (side || /^[\p{Extended_Pictographic}\u{FE0F}\u{200D}\u{1F3FB}-\u{1F3FF}\s]+$/u.test(raw.trim())) { state.flow = { ...flow, at: nowIso(c) }; return false; }
+        // (Terra round 3 S3, fixed in round 4: a message of its own lets the read-back go in its one line, "I haven't logged the £43.20.",
+        // after its reply or before a newer question; it was let go with no word when that reply was not the not-understood line.)
+        if (!c.splitLetGo) c.splitLetGo = flow;
         return false;
       }
       if (n >= 1 && n <= flow.options.length) {
@@ -5551,6 +5630,13 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
       if (answer && /\b(?:cancel|never ?mind|forget it|don'?t split|do not split|stop)\b/.test(normaliseText(raw)) && !yes) { await splitConfirm(c, flow, 'cancel', snap); return true; }
       if (yes || optionKey === '1') { await splitConfirm(c, flow, 'yes', snap); return true; }
       if (no || optionKey === '2') { await splitConfirm(c, flow, 'no', snap); return true; }
+      // Terra round 4 (H3): "Flatmate owes you £30 for the internet. Shall I save it?" then "she's paid me back now": nothing to save, said
+      // so; "how much does my sister owe me": the owe being asked about, still open (never "Nobody owes you anything").
+      if (flow.draft.owed && flow.draft.people.length === 1) {
+        const about = unsavedOweRead(normaliseText(raw), flow.draft.people[0].name);
+        if (about === 'paid') { state.flow = undefined; await say(c, 'reply', splitCopy.OWE_REPAID_UNSAVED); return true; }
+        if (about === 'asked') { state.flow = { ...flow, at: nowIso(c) }; c.flowAsked = true; await say(c, 'question', splitCopy.oweNotSavedYet(flow.draft)); return true; }
+      }
       state.flow = undefined;
       c.splitLetGo = flow; // (the text is read fresh; the split's one let-go line follows its reply, end of routeAll)
       return false;
@@ -6405,6 +6491,25 @@ const DETAIL_DIGITS = /\d(?:[ .-]?\d){5,}/g;
  * numbers is never kept, shown or said back. Any other label loses runs of 6 or more digits. The amount is untouched (money out is
  * still counted).
  */
+/**
+ * Terra round 4 (H2): an earlier "Log £20 on brother? Reply yes or no." (in Stash's last few messages) whose thing is `said` and that was
+ * never logged (no yes followed it): its amount and thing, or null.
+ */
+function unloggedAsk(c: Ctx, said: string): { amount: string; label: string } | null {
+  const words = labelWords(said).filter((w) => !/^(?:one|spend|entry|thing)$/.test(w));
+  if (words.length === 0) return null;
+  for (const m of [...c.state.outbox].slice(-8).reverse()) {
+    const ask = /^Log (£[\d,]+(?:\.\d{2})?) on (.+)\? Reply yes or no\.$/.exec(m.text.trim().split('\n').pop() ?? '');
+    if (!ask) continue;
+    const own = labelWords(ask[2]);
+    if (!words.every((w) => own.some((x) => sameWord(x, w)))) continue;
+    const pence = parseMoney(ask[1]);
+    const logged = (c.state.undo ?? []).some((u) => u.at >= m.at && !u.undone && u.change.kind === 'spend' && -u.change.txn.amount === pence);
+    return logged ? null : { amount: ask[1], label: ask[2] };
+  }
+  return null;
+}
+
 function spendLabel(label: string | undefined, raw: string): string | undefined {
   const l = label?.trim();
   if (!l) return undefined;
@@ -7752,11 +7857,15 @@ function workCostNamed(c: Ctx, said: string, snap: Snapshot): string | null {
   const ref = workCostRef(said);
   if (!ref) return null;
   if (ref.amount) return `the £${ref.amount} was for work`;
+  // (Terra round 4, H2: "that was for work tbh" names neither: the one spend the last change logged, today.)
+  if (!ref.label) {
+    const last = lastChangeToday(c, snap);
+    return last.length === 1 ? `the ${formatExact(-last[0].amount as Pence)} was for work` : null;
+  }
   const words = labelWords(ref.label ?? '');
   if (!words.length) return null;
   const hit = c.state.txns.map((t, i) => ({ t, i })).filter((x) => x.t.amount < 0 && correctable(c, x.t) && words.every((w) => spendWords(c, x.t).some((tk) => sameWord(tk, w))))
     .sort((a, b) => (a.t.date === b.t.date ? b.i - a.i : a.t.date < b.t.date ? 1 : -1))[0]?.t;
-  void snap;
   return hit ? `the ${formatExact(-hit.amount as Pence)} was for work` : null;
 }
 

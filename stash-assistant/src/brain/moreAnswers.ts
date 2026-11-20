@@ -274,6 +274,53 @@ function namedIncomeReply(raw: string, state: UserState, snap: Snapshot): CodeRe
   return { lock: 'income', text: `Your last ${named.say} (${name}) was ${formatExact(last.amount)}, on ${formatDayShort(last.date)}.${next ? ` The next should land on ${formatDayShort(next)}.` : ''}` };
 }
 
+/** Terra round 4 (H6): the people who send money by the words people use for them, and the words a payment from them carries. */
+const PAYERS: { words: RegExp; say: string; match: RegExp }[] = [
+  { words: /^(?:my )?(?:parents|mum and dad|mom and dad|mam and dad|folks|family|fam)$/, say: 'your parents', match: /\b(?:mum|mom|mam|mother|dad|father|parents?|mum and dad)\b/i },
+  { words: /^(?:my )?(?:mum|mom|mam|mother|mummy|mommy)$/, say: 'your mum', match: /\b(?:mum|mom|mam|mother)\b/i },
+  { words: /^(?:my )?(?:dad|father|daddy|pops)$/, say: 'your dad', match: /\b(?:dad|father)\b/i },
+  { words: /^(?:my )?(?:nan|nana|nanna|gran|granny|grandma|grandmother|grandad|grandpa|grandfather|grandparents)$/, say: 'your grandparents', match: /\b(?:nan|nana|gran|granny|grandma|grandad|grandpa|grandparents?)\b/i },
+];
+/** "how much did my parents send me last month", "what did mum give me this month", "how much have i had from my dad in october". */
+const PAYER_ASK = [
+  /^(?:how much|what)(?: money)? (?:did|has|have|does|do) (.+?) (?:send|sent|give|given|gave|pay|paid|transfer|transferred|put in|bung|bunged)(?: me| to me| into my (?:account|bank))?(?: (?:in total|altogether|overall))?$/,
+  /^how much (?:money )?(?:did|have|has) i (?:get|got|had|receive|received) from (.+?)$/,
+  /^how much (?:money )?(?:came|has come|come) in from (.+?)$/,
+  /^(?:what|how much) (?:did|have) (.+?) (?:send|give|pay|transfer)(?:ed)? me$/,
+];
+
+/** "how much did my parents send me last month": the money in from the people named (by their payments' own names), in the period. */
+function payerIncomeReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
+  const t = words(raw).replace(/^(?:can you (?:tell me|check) |tell me |please )/, '');
+  if (!asks(raw) || /\d/.test(raw.replace(/\b20\d{2}\b/g, ''))) return null;
+  const pm = PERIOD_RE.exec(t);
+  const core = (pm ? t.replace(pm[0], ' ') : t).replace(/\s+/g, ' ').trim();
+  let who: string | undefined;
+  for (const re of PAYER_ASK) { const m = re.exec(core); if (m) { who = m[1].trim(); break; } }
+  if (!who) return null;
+  const payer = PAYERS.find((p) => p.words.test(who as string));
+  if (!payer) return null;
+  if (!seesMoneyIn(state)) return { text: "I can't see money coming in without a bank linked. Text \"link bank\" to add one." };
+  const p = pm ? periodIn(t, state) : null;
+  if (pm && (!p || ('key' in p && (p.key === 'typical' || p.key === 'before_pay')))) return null;
+  const range = p ? periodRange(p, snap) : periodRange({ key: 'this_month' as const }, snap);
+  if (!range) return null;
+  const view = seen(range, heldFrom(state, snap));
+  if (!view) return null;
+  const txns = snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns;
+  const from = txns.filter((x) => x.amount > 0 && x.type !== 'transfer_own' && !isRefundCredit(x) && payer.match.test(`${x.counterparty ?? ''} ${x.description ?? ''} ${merchantName(x)}`))
+    .sort((a, b) => (a.date < b.date ? 1 : -1));
+  const words2 = view.part ? `${range.words} (from ${formatDayMonth(view.from)})` : range.words;
+  if (from.length === 0) return { lock: 'income', text: `I can't see any money from ${payer.say} coming into your bank. If it goes into an account you haven't linked, text "link bank" to add it.` };
+  const inRange = from.filter((x) => x.date >= view.from && x.date <= range.to);
+  if (inRange.length === 0) return { lock: 'income', text: `Nothing from ${payer.say} came in ${words2}. The last was ${formatExact(from[0].amount)} on ${formatDayShort(from[0].date)}.` };
+  const total = inRange.reduce((sum, x) => sum + x.amount, 0);
+  const same = inRange.every((x) => x.amount === inRange[0].amount);
+  const parts = inRange.length === 1 ? ` It came on ${formatDayShort(inRange[0].date)}.` : same ? ` That was ${inRange.length} payments of ${formatExact(inRange[0].amount)}.`
+    : ` That was ${inRange.length} payments: ${inRange.slice(0, 5).map((x) => `${formatExact(x.amount)} on ${formatDayShort(x.date)}`).join(', ')}${inRange.length > 5 ? ' and more' : ''}.`;
+  return { lock: 'income', text: `${bold(`${formatExact(total)} came in from ${payer.say} ${words2}.`)}${parts}` };
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------------
 // Spending in a period, said any way; "too much on food"; "is that more or less than October?"
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -376,7 +423,22 @@ const NOW_WORD = /\b(?:now|today|tonight|right now|rn|this evening|this afternoo
 const WHAT_IF = /\b(?:if i|what if i|what if|say i|suppose i|supposing i|assuming i|imagine i|were i to|let'?s say i)\b/;
 const IF_SPEND = /\b(?:spend|spent|spending|buy|bought|get|got|pay|paid|blow|blew|drop|use|used|do|did|go|went|grab|order|ordered|treat myself|splash out)\b/;
 const ASKS_LEFT = /\b(?:left|leave|leaves|remain|remaining|have|got|be|afford|ok|okay|fine|enough|over|still|happen|change|mean|then|what about)\b|\?\s*$/;
-const FOLLOW_IF = /^(?:(?:ok|okay|and|so|but|right|hmm|fine|alright) )?(?:(?:what|how) (?:if|about if|bout if) i (?:only |just )?(?:spend|spent|do|did|went|go|keep it to|stick to|cap it at|make it)|(?:what|how) (?:about|bout) (?:only |just )?(?:£|\d)|if i (?:only|just) (?:spend|do|did)|(?:only|just) £?\d+(?:\.\d\d)?(?: then)?$|£?\d+(?:\.\d\d)? instead$|make it £?\d)/;
+// (Terra round 4, H5: the new amount said about the thing itself, "what about if it was 80", "and if it was 80", "what if it only cost 80",
+// "or 80?", "would 80 be ok", "say 80 then", "80 instead?": a what-if or afford answer asked again with that amount.)
+const FOLLOW_IF = new RegExp('^(?:(?:ok|okay|and|so|but|right|hmm|fine|alright|or|well|oh|ah|nah|no) )*(?:'
+  + '(?:what|how) (?:if|about if|bout if) i (?:only |just )?(?:spend|spent|do|did|went|go|keep it to|stick to|cap it at|make it|spend only|paid|pay)'
+  + '|(?:what|how) (?:about|bout) (?:only |just )?(?:£|\\d)'
+  + '|(?:(?:what|how) (?:about |bout )?)?if (?:it|that|this|they|the [a-z]+|it all) (?:was|were|is|was only|were only|is only|only|cost|costs|only cost|came to|comes to|came in at|ended up|ended up being|was just) (?:at |about |around |like )?(?:only |just )?(?:£|\\d)'
+  + '|if i (?:only|just) (?:spend|spent|do|did|pay|paid)'
+  + '|(?:only|just) £?\\d+(?:\\.\\d\\d)?(?: quid| pounds)?(?: then)?$'
+  + '|£?\\d+(?:\\.\\d\\d)?(?: quid| pounds)? instead$'
+  + '|make it £?\\d|say £?\\d+(?:\\.\\d\\d)?(?: quid| pounds)?(?: then| instead)?$'
+  + '|(?:would|could|will|can) (?:it be |i do |i manage |i go )?£?\\d+(?:\\.\\d\\d)?(?: quid| pounds)? (?:be )?(?:ok|okay|fine|alright|better|doable|work|instead)'
+  + '|(?:is|what about) £?\\d+(?:\\.\\d\\d)?(?: quid| pounds)? (?:ok|okay|fine|alright|better|doable)(?: then| instead)?$'
+  + '|(?:a |the )?cheaper one (?:at|for) £?\\d'
+  + ')');
+/** "80?", "£80?", "80 quid?": a bare new amount asked straight after a what-if or afford answer. */
+const BARE_FOLLOW = /^(?:(?:and|or|so|ok|okay|hmm|what about|how about)\s+)?£?\d{1,5}(?:\.\d{1,2})?(?:\s?(?:quid|pounds?))?\s*\?+$/;
 const AFFORD_ASK = /\b(?:afford|(?:can|could|would|will) i (?:go|do|have|get|spend|manage|treat|stretch to|run to|justify)|is it (?:ok|okay|fine|alright) (?:if|to)|would (?:it|that) be (?:ok|okay|fine|alright)|have i got enough|do i have enough|enough (?:for|to))\b/;
 /** A regular cost, a cost weeks away or a price for later: the existing afford answers (spread over weeks, a monthly cost) keep these. */
 const AFFORD_ELSEWHERE = /\b(?:a|per|each|every) (?:month|week|year)\b|\b(?:monthly|weekly|yearly)\b|\bin \d+ (?:weeks?|months?)\b|\bnext (?:month|year)\b|\bby (?:christmas|xmas|march|april|may|june|july|august|september|october|november|december|january|february)\b/;
@@ -391,7 +453,7 @@ function whatIfRead(raw: string, followOn: boolean): WhatIf | null {
   if (!amount) return null;
   const hypothetical = WHAT_IF.test(t) && IF_SPEND.test(t) && (ASKS_LEFT.test(t) || /^(?:(?:so|ok|okay|and|but|right|hmm) )?(?:what if|say|suppose|supposing|imagine)\b/.test(t));
   const affordAsk = AFFORD_ASK.test(t) && !AFFORD_ELSEWHERE.test(t);
-  if (!hypothetical && !affordAsk && !(followOn && FOLLOW_IF.test(t))) return null;
+  if (!hypothetical && !affordAsk && !(followOn && (FOLLOW_IF.test(t) || BARE_FOLLOW.test(String(raw ?? '').trim().toLowerCase())))) return null;
   const day = /\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/.exec(t)?.[1];
   const when: 'today' | 'week' = NOW_WORD.test(t) && !DAY_WORD.test(t.replace(/\btoday\b/g, '')) ? 'today' : 'week';
   const label = /\b(?:go(?:ing)? out|night out|drinks|a night|out out)\b/.test(t) ? 'night out' : undefined;
@@ -422,7 +484,8 @@ function whatIfReply(raw: string, state: UserState, snap: Snapshot, now: Date): 
   if (topic?.kind === 'afford' && !WHAT_IF.test(normaliseText(raw))) return null;
   // ("what if i only spend 40" straight after "can i afford to go out saturday, probably about 60": the same day and thing, a new amount.)
   const t = normaliseText(raw).replace(/[?!.,]+/g, ' ').replace(/\s+/g, ' ').trim();
-  const q = before && FOLLOW_IF.test(t) && !NOW_WORD.test(t) && !DAY_WORD.test(t) ? { ...before, amount: read.amount } : read;
+  const follow = FOLLOW_IF.test(t) || BARE_FOLLOW.test(String(raw ?? '').trim().toLowerCase());
+  const q = before && follow && !NOW_WORD.test(t) && !DAY_WORD.test(t) ? { ...before, amount: read.amount } : read;
   const { day: d, cap } = dayOf(state, snap);
   const leftToday = d.allowanceToday - d.spentToday;
   const leftWeek = d.remainingWeek;
@@ -595,7 +658,7 @@ export function moreAnswer(raw: string, state: UserState, snap: Snapshot, now: D
   if (/^(?:yes|yeah|yea|yep|yup|ya|yh|no|nah|nope|sure|go on|please do)\b/.test(normaliseText(raw))) return null;
   return doubleChargeReply(raw, state, snap) ?? whatIfReply(raw, state, snap, now) ?? christmasReply(raw, state, snap)
     ?? billsAheadReply(raw, state, snap) ?? allBillsReply(raw, state, snap) ?? oneBillReply(raw, state, snap)
-    ?? namedIncomeReply(raw, state, snap) ?? averageIncomeReply(raw, state, snap) ?? earnedReply(raw, state, snap)
+    ?? namedIncomeReply(raw, state, snap) ?? payerIncomeReply(raw, state, snap) ?? averageIncomeReply(raw, state, snap) ?? earnedReply(raw, state, snap)
     ?? compareFollowUp(raw, state, snap) ?? tooMuchReply(raw, state, snap) ?? periodSpendReply(raw, state, snap)
     ?? exactReply(raw, state, snap) ?? billWorryReply(raw, state, snap);
 }
