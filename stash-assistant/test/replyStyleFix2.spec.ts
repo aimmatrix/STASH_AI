@@ -457,7 +457,9 @@ describe('finding 8', () => {
   it('both attempts refused: the bills answer for a bills question, not the generic line', async () => {
     const llm = new FakeLlm({ classify: null, reply: 'You have 9 subscriptions costing £412.' });
     const w = await chat({ switches: DEMO_SWITCHES, llm });
-    const out = await w.say('what subscriptions do I have?');
+    // (Terra test, 20 Nov 2026: "what subscriptions do I have?" is answered by code now, brain/dataAnswers.ts subscriptionsReply; a bills
+    // question no code answer reads is the one that reaches the model here.)
+    const out = await w.say('which bills do I pay?');
     expect(llm.replyCalls.length).toBeGreaterThanOrEqual(2);
     expect(out.join('\n')).not.toMatch(/Good question/);
     expect(out.join('\n')).toMatch(/Coming out|Nothing else is due|due/i);

@@ -502,7 +502,8 @@ describe('replies', () => {
       "You've spent £47 today, £15 over today's £32. You've got *£183 for the rest of the week*.",
     );
     expect(copy.spendToday({ day: dayState({ remainingWeek: -1200, overToday: true, overWeek: true }) })).toBe(
-      "You're *£12 past this week's amount*. Next week starts fresh on Monday.",
+      // (Terra test, 20 Nov 2026: "how much left today" with the week gone says today's figure first.)
+      "*Nothing left for today*: you're £12 past this week's amount. Next week starts fresh on Monday.",
     );
     expect(copy.spendToday({ day: dayState({ allowanceToday: 0, remainingWeek: 0 }) })).toContain('*£0 to spend today.*');
     expect(copy.spendToday({ day: dayState({ allowanceToday: 0, remainingWeek: 300 }) })).toContain('a light day helps');
@@ -588,7 +589,8 @@ describe('replies', () => {
     });
     expect(rich).toContain('Set aside for goals: £25 a week');
     expect(rich).toContain('set your week at £0 for now');
-    expect(rich).toContain('You joined part way');
+    // (Terra test, 20 Nov 2026: a £0 week says nothing of the part week; one with an amount says this week's own amount, terraData.spec.ts.)
+    expect(rich).not.toContain('You joined');
     expect(rich).toContain("I haven't counted the £200 from J SMITH yet.");
     expect(rich).toContain('ACME LTD and X and more');
   });

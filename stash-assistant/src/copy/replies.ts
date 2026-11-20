@@ -28,8 +28,12 @@ export function todayLine(d: DayState): string {
   return `${head} ${moneyLeft(d.remainingWeek)} left this week.`;
 }
 
-/** 'what can I spend today' */
+/**
+ * 'what can I spend today'. Terra test (20 Nov 2026): with the week already gone, "how much left today" got only the week's overspend; it
+ * now says today's figure first (nothing), then the week.
+ */
 export function spendToday(i: { day: DayState }): string {
+  if (i.day.overWeek) return `${bold('Nothing left for today')}: you're ${money(-i.day.remainingWeek)} past this week's amount. ${NEXT_WEEK}`;
   return todayLine(i.day);
 }
 
@@ -250,22 +254,41 @@ function cleanLabel(label: string): string {
   return label.replace(/^(salary|wages|pay|income|allowance|benefit|student loan)\s+from\s+/i, '');
 }
 
-/** How the week was worked out, in plain words. Only figures from the plan. */
-export function explain(i: { plan: WeekPlan; incomes: IncomeStream[]; obligations: Obligation[] }): string {
+/**
+ * How the week was worked out, in plain words. Only figures from the plan.
+ * Terra test (20 Nov 2026): the parts must add up to the figure. In the house format when the rounded parts do; else every part in
+ * pounds and pence, with the pence the week drops said (the week is rounded down to the pound, engine/budget.ts). In the week they
+ * joined, this week's own amount is said as that (never "your weekly amount"), with the day it counts from. `day`: asked about the daily
+ * amount, how today's figure comes from the week.
+ */
+export function explain(i: { plan: WeekPlan; incomes: IncomeStream[]; obligations: Obligation[]; day?: DayState }): string {
   const p = i.plan;
   const counted = i.incomes.filter((s) => s.counted).map((s) => cleanLabel(s.label));
   const from = counted.length > 0 ? ` (${counted.slice(0, 2).join(' and ')}${counted.length > 2 ? ' and more' : ''})` : '';
+  const exact = p.incomeWeekly - p.obligationsWeekly - p.goalsWeekly - p.buffer;
+  const pounds = (x: Pence) => Number(money(x).replace(/[^\d.]/g, ''));
+  const adds = p.shortfall || p.budget <= 0
+    || pounds(p.incomeWeekly) - pounds(p.obligationsWeekly) - (p.goalsWeekly > 0 ? pounds(p.goalsWeekly) : 0) - pounds(p.buffer) === pounds(p.budget);
+  const f = adds ? money : formatExact;
   // Quality push (17 Nov 2026): the heading, a blank line, the parts one per line, then any notes after a blank line.
-  const parts: string[] = [`💼 Money in: about ${money(p.incomeWeekly)} a week${from}`];
-  parts.push(`🏠 Set aside for bills: ${money(p.obligationsWeekly)} a week`);
-  if (p.goalsWeekly > 0) parts.push(`🎯 Set aside for goals: ${money(p.goalsWeekly)} a week`);
-  parts.push(`🛟 Small cushion: ${money(p.buffer)}`);
+  const parts: string[] = [`💼 Money in: about ${f(p.incomeWeekly)} a week${from}`];
+  parts.push(`🏠 Set aside for bills: ${f(p.obligationsWeekly)} a week`);
+  if (p.goalsWeekly > 0) parts.push(`🎯 Set aside for goals: ${f(p.goalsWeekly)} a week`);
+  parts.push(`🛟 Small cushion: ${f(p.buffer)}`);
   const notes: string[] = [];
   if (p.shortfall || p.budget <= 0) {
     notes.push(`Your bills come to more than I can see coming in, so I've set your week at ${money(0)} for now.`);
+  } else if (!adds && exact !== p.budget) {
+    notes.push(`That comes to ${formatExact(exact)}, rounded down to ${money(p.budget)}.`);
   }
-  if (p.prorated) {
-    notes.push(`You joined part way through the week, so ${money(p.available)} is left of it.`);
+  if (p.prorated && p.budget > 0 && !p.shortfall) {
+    notes.push(`You joined on ${formatDayMonth(p.countFrom)}, so this week only counts the days from then: ${money(p.available)} for this week. Next week is the full ${money(p.budget)}.`);
+  }
+  const d = i.day;
+  if (d && !p.shortfall && p.budget > 0) {
+    notes.push(d.overWeek || d.remainingWeek <= 0
+      ? `This week's amount is used up, so there's nothing for today. Next week starts fresh on Monday.`
+      : `Today's amount is ${money(d.allowanceToday)}: what was left of this week this morning, shared over the ${d.daysLeftIncludingToday} day${d.daysLeftIncludingToday === 1 ? '' : 's'} left.`);
   }
   const first = p.notCounted[0];
   if (first) notes.push(`I haven't counted the ${money(first.amount)} from ${first.label} yet.`);

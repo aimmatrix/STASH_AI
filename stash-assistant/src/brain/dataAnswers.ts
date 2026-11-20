@@ -1,0 +1,408 @@
+// Terra test (20 Nov 2026): data questions the model answered with figures that did not add up, or answered about another period or
+// thing ("what was my most expensive day" said £59 then listed £64; "how does this week compare to my average" compared last week;
+// "how much will i have left before payday" gave this week; "is my income down" gave spending; "im paid every 4 weeks, does my budget
+// know that" got the week's status; "how long will my money last" said Stash cannot track it; "do i have any subscriptions" listed
+// Klarna and insurance; "show me everything over 100 this month" was not understood; "netflix went up again" got three months of £13).
+// Each is answered here by code, from the engine's own figures, model or not (router.ts runs firstDataAnswer before any model, as it does
+// the pay day). Every list's lines add up to the figure it leads with; every answer says its period. Reads only: nothing is logged,
+// saved or changed. Null: not this question, and the text goes on as before.
+//
+// The same gates as askAnswers.ts: the WHOLE text is the question (askWhole.ts shapes), a figure is never read as a question unless the
+// shape takes one (the over-£X filter), and a locked topic (private mode) is said with its lock: single payments 'payments', money in and
+// the pay day 'income', a balance 'balance'.
+import type { IsoDay, Obligation, Pence, Snapshot, Txn, UserState } from '../types';
+import { addDays, diffDays, formatDayMonth, formatDayShort } from '../clock';
+import { billAmount, money, moneyLeft } from '../copy/format';
+import { formatExact, floorToPound } from '../money';
+import { obligationTxnIds } from '../engine/analyse';
+import { isPersonToPerson, looksLikePerson, merchantName } from '../engine/normalise';
+import { shapes, wholeAsk, wholeMatch } from './askWhole';
+import { periodOf, tidyAsk } from './askRead';
+import {
+  ask, askBare, dayOf, followPeriodReply, heldFrom, lineFormat, MONTH_NAMES, monthStart, notesFor, periodIn, periodRange, seen, seesMoneyIn, shiftMonths,
+  type CodeReply,
+} from './askAnswers';
+import { billDatesUntil, moneyInBetween, nextPayOf, spendingBetween } from './openChat';
+import { balancesOf } from '../bank/balances';
+import { runwayOn } from './runwayTurn';
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// "why is my daily amount so low": how the week was worked out (the fixed explain reply), model or not.
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+const AMOUNT_WORD = "(?:daily |weekly |week'?s |today'?s |day'?s )?(?:budget|amount|allowance|spending money|limit|figure)";
+const BUDGET_WHY_SHAPES = shapes([
+  `(?:but |so |and )?why(?: is|'s| has) (?:my|the|this week'?s|today'?s) ${AMOUNT_WORD}(?: (?:so|this|that|too|really|gone|got|been|always|only|still))*(?: (?:low|small|little|tight|high|big|much|down|less))?(?: (?:this week|today|now))?`,
+  `(?:but |so |and )?why (?:do|have) i (?:only )?(?:get|got|have) (?:so little|such a (?:low|small) (?:budget|amount))(?: (?:a day|a week|today|this week))?`,
+  `(?:but |so |and )?how (?:is|did you work out|do you work out|was) my ${AMOUNT_WORD}(?: worked out| work out| calculated)?`,
+]);
+
+/** "why is my daily amount so low", "why is my budget so tight": the explain reply's question. (The router runs that reply.) */
+export function budgetWhyAsked(raw: string): boolean {
+  return wholeMatch(raw, BUDGET_WHY_SHAPES) && !/\d/.test(raw);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// The most expensive day in a period (this month unless named).
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+const TOP_DAY_SHAPES = shapes([
+  `(?:and )?(?:what|which)(?:'s| was| is| has been| day was| day is)? (?:my|the) (?:most expensive|priciest|biggest|worst|dearest|biggest spending|highest spending) day(?: {P})?`,
+  `(?:and )?(?:what|which) day (?:did|have) i spend (?:the )?most(?: money)?(?: on)?(?: {P})?`,
+  `(?:and )?(?:my )?(?:most expensive|biggest spending|priciest) day(?: {P})?`,
+  `(?:and )?when did i spend (?:the )?most(?: money)?(?: {P})?`,
+]);
+
+/**
+ * "what was my most expensive day": the day with the most everyday spending in the period (bills and rent left out: rent day would win
+ * every month), and the next two, biggest first, so the figure said first is the biggest one shown.
+ */
+export function topDayReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
+  if (!ask(raw) || !wholeMatch(raw, TOP_DAY_SHAPES)) return null;
+  if (periodOf(raw) && !periodIn(raw, state)) return null;
+  const p = periodIn(raw, state) ?? { key: 'this_month' as const };
+  const range = periodRange(p, snap);
+  if (!range || range.from === range.to) return null;
+  const view = seen(range, heldFrom(state, snap));
+  if (!view) return null;
+  // (One read of the period: each everyday payment, net of refunds matched to it, by its day. Bills and rent are left out.)
+  const bills = obligationTxnIds(snap.analysis);
+  const byDay = new Map<IsoDay, Pence>();
+  for (const x of spendingBetween(state, snap, view.from, range.to).txns) {
+    if (bills.has(x.id) || x.category === 'Housing') continue;
+    byDay.set(x.date, (byDay.get(x.date) ?? 0) - x.amount);
+  }
+  const days = [...byDay.entries()].filter(([, v]) => v > 0).map(([d, v]) => ({ d, v }));
+  const words = view.part ? `${range.words} (from ${formatDayMonth(view.from)})` : range.words;
+  if (days.length === 0) return { text: `Nothing spent ${words}, leaving out bills.` };
+  days.sort((a, b) => b.v - a.v || (a.d < b.d ? -1 : 1));
+  const [top, ...rest] = days.slice(0, 3);
+  const lead = `Your most expensive day ${words} was ${formatDayShort(top.d)}: ${money(top.v)}, leaving out bills and rent.`;
+  const next = rest.length > 0 ? `Next biggest:\n${rest.map((x) => `• ${formatDayShort(x.d)}: ${money(x.v)}`).join('\n')}` : null;
+  return { text: [lead, next, notesFor(state, snap, view).join(' ')].filter(Boolean).join('\n\n') };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// "show me everything over 100 this month": each payment out over an amount in a period (this month unless named).
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+const AMT = "(?:£\\s?)?(\\d[\\d,]*(?:\\.\\d{1,2})?)(k)?(?: ?(?:quid|pounds|pound|gbp|squid))?";
+const OVER = '(?:over|above|more than|bigger than|larger than|greater than|at least|>)';
+const OVER_HEADS = [
+  `(?:(?:can you |could you )?(?:show me|list|give me|tell me|what are|what were|what's|what is|find|get me)(?: all)? )?(?:everything|anything|all|any|all the|any of the|the)?(?: payments?| spends?| spending| purchases?| transactions?| things| stuff| items?| bills?)?(?: (?:i(?:'ve)? (?:spent|bought|paid)|i spent|that went out|that cost|costing|going out))?`,
+  `(?:what|which) (?:did|have) i (?:spend|spent|buy|bought|pay|paid)(?: on anything)?`,
+  `(?:did|have) i (?:spend|spent|buy|bought|pay|paid) (?:anything|any)`,
+];
+const OVER_RES = OVER_HEADS.map((h) => new RegExp(`^${h} ${OVER} ${AMT}(?: (?:each|a time))?(?: (.+))?$`));
+
+/** The payments out over a typed amount in a period: every one (bills too), biggest first, with their total. Single payments: locked. */
+export function overAmountReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
+  const t = wholeAsk(raw).replace(/£ /g, '£');
+  let m: RegExpExecArray | null = null;
+  for (const re of OVER_RES) { m = re.exec(t); if (m) break; }
+  if (!m) return null;
+  const rest = (m[3] ?? '').trim();
+  if (rest && !periodOf(rest)) return null; // (only a period may follow the amount)
+  if (rest && periodOf(rest) && !wholeMatch(rest, shapes(['{P}']))) return null;
+  const amount = Math.round(Number(m[1].replace(/,/g, '')) * (m[2] ? 1000 : 1) * 100);
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  const p = rest ? periodIn(rest, state) : { key: 'this_month' as const };
+  if (!p) return null;
+  const range = periodRange(p, snap);
+  if (!range) return null;
+  const view = seen(range, heldFrom(state, snap));
+  if (!view) return null;
+  const sp = spendingBetween(state, snap, view.from, range.to);
+  const words = view.part ? `${range.words} (from ${formatDayMonth(view.from)})` : range.words;
+  const big = sp.txns.filter((x) => -x.amount > amount).sort((a, b) => a.amount - b.amount || (a.date < b.date ? -1 : 1));
+  if (big.length === 0) return { lock: 'payments', text: `Nothing over ${money(amount)} ${words}.` };
+  const shown = big.slice(0, 8);
+  const total = big.reduce((s, x) => s - x.amount, 0);
+  const f = lineFormat(big.map((x) => -x.amount), total);
+  const lines = shown.map((x) => `• ${formatDayShort(x.date)}: ${f(-x.amount)} ${nameOf(x)}`);
+  if (big.length > shown.length) lines.push(`• and ${big.length - shown.length} more, ${f(big.slice(shown.length).reduce((s, x) => s - x.amount, 0))} in all`);
+  const head = `${big.length === 1 ? 'One payment' : `${big.length} payments`} over ${money(amount)} ${words}${big.length > 1 ? `, ${f(total)} in all` : ''}:`;
+  return { lock: 'payments', text: `${head}\n\n${lines.join('\n')}` };
+}
+
+/** A payment's name in a list: a logged spend as they said it, a payment to a person as "Bank transfer" (openChat.ts payLabel). */
+function nameOf(x: Txn): string {
+  if (x.type === 'cash_manual') return merchantName(x) || x.description;
+  if (isPersonToPerson(x) || (x.type !== 'card' && looksLikePerson(x))) return 'Bank transfer';
+  return (merchantName(x) || x.description).replace(/\b([A-Za-z0-9-]+)\.(?:co\.uk|com|net|org|io|uk|co)\b/gi, '$1');
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// "how does this week compare to my average": this week (or month) so far beside the same days of the weeks (months) before.
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+const AVG = "(?:my |the )?(?:average|usual|normal|typical)(?: week| month| spending| spend)?";
+const AVG_SHAPES = shapes([
+  `(?:and )?how (?:does|is|has) (?:this|my) (week|month)(?: so far)? (?:compare|comparing|compared|stack up|stacking up|looking|look|gone|going)(?: (?:to|with|against|next to|beside))? ${AVG}`,
+  `(?:and )?how (?:does|is) (?:my )?spending (?:this )?(week|month)(?: so far)? (?:compare|compared|looking)(?: (?:to|with|against))? ${AVG}`,
+  `(?:and )?(?:is|am) (?:this )?(week|month)?(?:i )?(?:spending )?(?:above|below|over|under|more than|less than) ${AVG}(?: this (week|month))?`,
+  `(?:and )?this (week|month)(?: so far)? (?:vs|versus|v|compared to|compared with|against) ${AVG}`,
+  `(?:and )?am i (?:spending )?(?:above|below|over|under|more than|less than) ${AVG} this (week|month)`,
+]);
+
+/**
+ * Everyday spending this week (or month) so far beside the average of the same days over the last four weeks (three months) Stash saw.
+ * Bills are left out (they fall on their own days). The difference is worked out from the two figures shown, so they add up.
+ */
+export function averageCompareReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
+  if (!askBare(raw)) return null;
+  const t = wholeAsk(raw);
+  let unit: 'week' | 'month' | null = null;
+  for (const re of AVG_SHAPES) { const m = re.exec(t); if (m) { unit = (m.slice(1).find(Boolean) as 'week' | 'month' | undefined) ?? 'week'; break; } }
+  if (!unit) return null;
+  const held = heldFrom(state, snap);
+  const today = snap.today;
+  const from = unit === 'week' ? snap.plan.weekStart : monthStart(today);
+  const span = diffDays(from, today);
+  const now = spendingBetween(state, snap, from, today).everyday;
+  const before: Pence[] = [];
+  for (let i = 1; i <= (unit === 'week' ? 4 : 3); i++) {
+    const s = unit === 'week' ? addDays(from, -7 * i) : shiftMonths(from, -i);
+    if (s < held) break;
+    before.push(spendingBetween(state, snap, s, addDays(s, span)).everyday);
+  }
+  if (before.length === 0) return null;
+  const avg = Math.round(before.reduce((a, b) => a + b, 0) / before.length);
+  const days = unit === 'week' ? `${formatDayShort(from).slice(0, 3)} to ${formatDayShort(today).slice(0, 3)}` : `${formatDayMonth(from)} to ${formatDayMonth(today)}`;
+  const n = before.length;
+  const over = unit === 'week' ? `the last ${n === 1 ? 'week' : `${n} weeks`}` : `the last ${n === 1 ? 'month' : `${n} months`}`;
+  const [a, b] = [money(now), money(avg)];
+  const gap = Math.round(Math.abs(Number(a.replace(/[^\d.]/g, '')) - Number(b.replace(/[^\d.]/g, ''))) * 100);
+  const gapSaid = gap % 100 === 0 ? money(gap) : formatExact(gap);
+  const verdict = gap === 0 ? 'about the same as usual' : `${gapSaid} ${now > avg ? 'more' : 'less'} than usual`;
+  return { text: `${a} spent this ${unit} so far (${days}). Your average for the same days over ${over} is ${b}, so that's ${verdict}.\n\nBills aren't included.` };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// "how much will i have left before payday": what is left to spend from today until the day before the next pay.
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+const PAY_WORDS = "(?:payday|pay day|i get paid|i'm paid|im paid|my (?:next )?pay(?: day)?|my (?:next )?salary|my (?:next )?wages|pay comes in|i next get paid)";
+const BEFORE_PAY_SHAPES = shapes([
+  `(?:and )?how much (?:will|do|would|have) i (?:have|got|get)(?: got)?(?: left)?(?: to spend)? (?:before|till|until|til|up to|to last till|to last until) ${PAY_WORDS}`,
+  `(?:and )?how much (?:money )?(?:is|will be|will i have) left (?:before|till|until|til) ${PAY_WORDS}`,
+  `(?:and )?how much can i (?:still )?spend (?:before|till|until|til) ${PAY_WORDS}`,
+  `(?:and )?what(?:'s| is| will be| will i have) left (?:before|till|until|til) ${PAY_WORDS}`,
+  `(?:and )?what can i spend (?:before|till|until|til) ${PAY_WORDS}`,
+]);
+
+/**
+ * What is left to spend before the next pay: what is left this week, plus each later week's share for its days before pay day (the full
+ * week's amount over seven days, rounded down). The bills are already set aside in both, so this is spending money. Says the pay day,
+ * so it goes as income (private mode).
+ */
+export function leftBeforePayReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
+  if (!askBare(raw) || !wholeMatch(raw, BEFORE_PAY_SHAPES)) return null;
+  if (!seesMoneyIn(state)) return null;
+  const pay = nextPayOf(snap);
+  if (!pay || pay.on <= snap.today) return null;
+  const { day: d, cap } = dayOf(state, snap);
+  const lastDay = addDays(pay.on, -1);
+  const weekEnd = snap.plan.weekEnd;
+  const left = Math.max(0, d.remainingWeek);
+  const parts: { line: string; v: Pence }[] = [];
+  if (lastDay <= weekEnd) {
+    // (Pay lands this week: the days before it, out of the days left.)
+    const share = floorToPound(Math.floor((left * (diffDays(snap.today, lastDay) + 1)) / Math.max(1, d.daysLeftIncludingToday)));
+    parts.push({ line: `Today to ${formatDayShort(lastDay)}: ${money(share)}`, v: share });
+  } else {
+    const thisWeek = floorToPound(left);
+    parts.push({ line: `Left this week: ${money(thisWeek)}`, v: thisWeek });
+    for (let s = addDays(weekEnd, 1); s <= lastDay; s = addDays(s, 7)) {
+      const e = addDays(s, 6) < lastDay ? addDays(s, 6) : lastDay;
+      const days = diffDays(s, e) + 1;
+      const v = floorToPound(Math.floor((snap.plan.budget * days) / 7));
+      parts.push({ line: days === 7 ? `Week of ${formatDayMonth(s)}: ${money(v)}` : `${formatDayShort(s)} to ${formatDayShort(e)}: ${money(v)}`, v });
+    }
+  }
+  const total = parts.reduce((s, x) => s + x.v, 0);
+  const lead = `About ${moneyLeft(total)} to spend before your next pay on ${formatDayShort(pay.on)}.`;
+  const lines = parts.length > 1 ? parts.map((x) => `• ${x.line}`).join('\n') : null;
+  const text = [lead, lines, 'Your bills are already set aside.'].filter(Boolean).join('\n\n');
+  return cap !== undefined ? { text, lock: 'balance' } : { text, lock: 'income' };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// "is my income down compared to last month": money in this month so far beside the same days last month.
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+const INCOME_WORD = '(?:income|pay|earnings|wages|money coming in|money in)';
+const INCOME_CMP_SHAPES = shapes([
+  `(?:and )?(?:is|has) my ${INCOME_WORD} (?:gone )?(?:down|up|lower|higher|less|more|dropped|fallen|risen)(?: (?:compared to|compared with|than|on|from|vs|versus|against) last month)?`,
+  `(?:and )?(?:have|did) i (?:earned?|made|got paid|been paid) (?:more|less)(?: this month)? (?:than|compared to|compared with|vs) last month`,
+  `(?:and )?am i (?:earning|making|getting paid) (?:more|less)(?: this month)? (?:than|compared to|compared with|vs) last month`,
+  `(?:and )?how (?:does|is) my ${INCOME_WORD}(?: this month)? (?:compare|comparing|compared|looking)(?: (?:to|with|against))? last month`,
+  `(?:and )?${INCOME_WORD} this month (?:vs|versus|compared to|compared with) last month`,
+]);
+
+/** Money in this month so far, the same days last month, and all of last month. Income: locked in private mode. */
+export function incomeCompareReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
+  if (!askBare(raw) || !wholeMatch(raw, INCOME_CMP_SHAPES)) return null;
+  if (!seesMoneyIn(state)) return null;
+  const today = snap.today;
+  const ms = monthStart(today);
+  const last = shiftMonths(ms, -1);
+  const lastEnd = addDays(ms, -1);
+  if (heldFrom(state, snap) > last) return null;
+  const span = diffDays(ms, today);
+  const sameTo = addDays(last, span) > lastEnd ? lastEnd : addDays(last, span);
+  const notIncome = new Set(snap.analysis.incomes.filter((s) => s.status === 'excluded').flatMap((s) => s.txnIds));
+  const now = moneyInBetween(state, snap, ms, today, notIncome);
+  const same = moneyInBetween(state, snap, last, sameTo, notIncome);
+  const whole = moneyInBetween(state, snap, last, lastEnd, notIncome);
+  const [a, b] = [money(now), money(same)];
+  const gap = Math.round(Math.abs(Number(a.replace(/[^\d.]/g, '')) - Number(b.replace(/[^\d.]/g, ''))) * 100);
+  const gapSaid = gap % 100 === 0 ? money(gap) : formatExact(gap);
+  const lastName = MONTH_NAMES[Number(last.slice(5, 7)) - 1];
+  const lead = gap === 0 ? `About the same: ${a} has come in this month so far, as by the same day last month.`
+    : now < same ? `Yes, it's down so far: ${a} has come in this month, ${gapSaid} less than by the same day last month (${b}).`
+      : `No, it's up so far: ${a} has come in this month, ${gapSaid} more than by the same day last month (${b}).`;
+  const pay = nextPayOf(snap);
+  const tail = [`In all of ${lastName}, ${money(whole)} came in.`, pay && pay.on > today && pay.on <= addDays(monthStart(shiftMonths(ms, 1)), -1) ? `Your next pay is due ${formatDayShort(pay.on)}.` : null].filter(Boolean).join(' ');
+  return { lock: 'income', text: `${lead}\n\n${tail}` };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// "im paid every 4 weeks, does my budget know that": how often Stash sees their main pay, and how the week counts it.
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+const CADENCE_SAID: [RegExp, string][] = [
+  [/\b(?:every (?:4|four) weeks|four[- ]?weekly|4[- ]?weekly|every 28 days)\b/, 'four_weekly'],
+  [/\b(?:every (?:2|two) weeks|fortnightly|every fortnight|bi-?weekly)\b/, 'fortnightly'],
+  [/\b(?:weekly|every week|each week|once a week)\b/, 'weekly'],
+  [/\b(?:monthly|every month|each month|once a month)\b/, 'monthly'],
+];
+const CADENCE_WORDS: Record<string, string> = { weekly: 'every week', fortnightly: 'every two weeks', four_weekly: 'every four weeks', monthly: 'every month', quarterly: 'every three months', termly: 'once a term', yearly: 'once a year' };
+const PAY_CADENCE_RE = /^(?:(?:i'?m|im|i am|i get|i'?m getting|i get|we'?re|we get) paid (every (?:4|four|2|two) weeks|four[- ]?weekly|4[- ]?weekly|fortnightly|every fortnight|bi-?weekly|weekly|every week|monthly|every month|once a month)(?:,? (?:so )?(?:does|do|is|has|did) (?:my (?:budget|week|weekly amount|plan)|stash|you|it) (?:know|knows|get|account for|take(?:s)? that into account|work that out|counted|count it)(?: (?:that|this|it))?(?: (?:right|properly|correctly))?)?|(?:do|does) (?:you|stash|my budget) know (?:i'?m|im|i am|i get) paid (every (?:4|four|2|two) weeks|four[- ]?weekly|fortnightly|weekly|monthly)|how often (?:do|am) i (?:get )?paid|how often (?:does|is) my (?:pay|salary|wages) (?:come in|paid))$/;
+
+/** Reads only. Income: locked in private mode. */
+export function payCadenceReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
+  const t = tidyAsk(raw);
+  const m = PAY_CADENCE_RE.exec(t);
+  if (!m) return null;
+  if (!seesMoneyIn(state)) return null;
+  const main = snap.analysis.incomes.filter((x) => x.status !== 'excluded' && x.kind !== 'person').sort((a, b) => b.weeklyEstimate - a.weeklyEstimate)[0];
+  if (!main) return null;
+  const said = m[1] ?? m[2];
+  const theirs = said ? CADENCE_SAID.find(([re]) => re.test(said))?.[1] : undefined;
+  const who = main.label.replace(/^(?:salary|wages|pay|income|allowance|benefit|student loan)\s+from\s+/i, '');
+  const how = CADENCE_WORDS[main.cadence];
+  const next = main.nextExpected && main.nextExpected >= snap.today ? `, next on ${formatDayShort(main.nextExpected)}` : '';
+  const seenLine = how ? `I see your pay from ${who} ${how}, about ${money(main.typicalAmount)}${next}.` : `I see your pay from ${who}, about ${money(main.typicalAmount)}${next}, but not yet on a regular day.`;
+  const week = `Your weekly amount counts it as about ${money(snap.plan.incomeWeekly)} a week.`;
+  if (!theirs) return { lock: 'income', text: `${seenLine} ${week}` };
+  if (main.cadence === theirs) return { lock: 'income', text: `Yes. ${seenLine} ${week}` };
+  return { lock: 'income', text: `Not quite: ${seenLine.charAt(0).toLowerCase()}${seenLine.slice(1)} If it really comes ${CADENCE_WORDS[theirs]}, I'll pick that up as the next ones land. ${week}` };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// "how long will my money last (if i dont work next week)": what Stash can say, and the runway sentence it can work out.
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+const LAST_RE = /^(?:and |so |but )?(?:how long (?:will|would|is|does|can|could) (?:my (?:money|cash|savings|balance)|what i(?:'ve| have) got|it) (?:last|go|stretch|keep me going|be enough)(?: me)?|how long can i (?:last|survive|go|manage|get by|keep going)(?: (?:on|with) (?:what i(?:'ve| have)(?: got)?|my money))?|how many (?:days|weeks) (?:will|would|can) (?:my money|it|i) (?:last|go|manage))(?: (?:for|if|when|without|with no|once) .+)?$/;
+
+/**
+ * RUNWAY_ENABLED=1 only. Stash works out a runway from what they have and till when ("£300 has to last till Fri 4 Dec", runwayTurn.ts);
+ * it does not guess their balance. With a balance read from their bank, that figure is said; without, it says it can't see one. Then the
+ * sentence to send, and the bills due in the next week.
+ */
+export function runwayAskReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
+  if (!runwayOn() || !LAST_RE.test(tidyAsk(raw))) return null;
+  const bal = balancesOf(state).rows.filter((r) => !r.card && r.currency === (state.profile.currency ?? 'GBP') && !/sav|isa/i.test(`${r.type ?? ''} ${r.account}`));
+  const total = bal.reduce((s, r) => s + r.balance, 0);
+  const has = bal.length > 0 && total > 0;
+  const until = formatDayShort(addDays(snap.today, 14));
+  const ask = `Tell me what you've got and till when, like "${has ? moneyLeft(total) : '£300'} has to last till ${until}", and I'll work out what that gives you a day.`;
+  const bills = billDatesUntil(snap, addDays(snap.today, 6));
+  const billLine = bills.length > 0 ? `Bills due in the next week: ${bills.map((b) => `${b.what} ${billAmount(b.amount)} ${b.iso === snap.today ? 'today' : formatDayShort(b.iso)}`).join(', ')}.` : null;
+  const lead = has
+    ? `You've ${moneyLeft(total)} in your current account${bal.length > 1 ? 's' : ''}.`
+    : `I can't see how much you've got in the bank, so I can't say how long it lasts.`;
+  const text = [`${lead} ${ask}`, billLine].filter(Boolean).join('\n\n');
+  return has ? { lock: 'balance', text } : { text };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Subscriptions: the regular payments the engine reads as subscriptions, never every bill.
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+const SUBS = '(?:subscriptions|subs|subscription services|streaming services|memberships)';
+const SUBS_SHAPES = shapes([
+  `(?:and )?(?:do i have|have i got|am i paying for|am i paying) (?:any )?${SUBS}(?: (?:that )?i (?:don'?t|do not|never|barely|hardly) use| i'?m not using| i forgot about)?`,
+  `(?:and )?(?:what|which) ${SUBS} (?:do i have|have i got|am i paying(?: for)?|do i pay(?: for)?|are there)(?: (?:that )?i (?:don'?t|do not|never|barely|hardly) use)?`,
+  `(?:and )?(?:what|which) (?:are|r) my ${SUBS}`,
+  `(?:and )?(?:list|show me|show)(?: all)? my ${SUBS}`,
+  `(?:and )?(?:my )?${SUBS}`,
+  `(?:and )?how much (?:is going|goes|do i spend|am i spending|do i pay|am i paying|is spent|do i put|have i got going out) on ${SUBS}(?: (?:a|per|each|every) month| in total| altogether)?`,
+  `(?:and )?how much (?:are|do) my ${SUBS} cost(?: me)?(?: (?:a|per|each|every) month| in total| altogether)?`,
+  `(?:and )?what do i spend on ${SUBS}(?: (?:a|per|each|every) month)?`,
+]);
+const PER: Record<string, string> = { weekly: 'a week', fortnightly: 'every two weeks', four_weekly: 'every four weeks', monthly: 'a month', quarterly: 'a quarter', yearly: 'a year', termly: 'a term' };
+
+/** The subscriptions the engine sees, each with its price and how often, and their monthly total when every one is monthly. */
+export function subscriptionsReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
+  if (!askBare(raw) || !wholeMatch(raw, SUBS_SHAPES)) return null;
+  const all = snap.analysis.obligations.filter((o) => o.status !== 'excluded' && o.kind !== 'savings');
+  const subs = all.filter((o) => o.kind === 'subscription').sort((a, b) => b.amount - a.amount);
+  const unused = /\b(?:don'?t|do not|never|barely|hardly|not) (?:use|using)\b|\bforgot about\b/.test(wholeAsk(raw));
+  if (subs.length === 0) {
+    const bills = all.filter((o) => o.kind !== 'housing').sort((a, b) => b.amount - a.amount).slice(0, 4);
+    const tail = bills.length > 0 ? ` Your regular bills are ${bills.map((o) => `${o.label} ${billAmount(o.amount)}`).join(', ').replace(/, ([^,]*)$/, ' and $1')}, but those aren't subscriptions.` : '';
+    return { text: `I can't see any subscriptions (like Netflix or Spotify) coming out of your bank.${tail}` };
+  }
+  const monthly = subs.every((o) => o.cadence === 'monthly');
+  // (With a total, every line in pounds and pence, so the lines add up to it.)
+  const f = monthly && subs.length > 1 ? formatExact : billAmount;
+  const lines = subs.map((o) => `• ${o.label} ${f(o.amount)} ${PER[o.cadence] ?? ''}`.trimEnd());
+  const total = subs.reduce((s, o) => s + o.amount, 0);
+  const head = unused
+    ? `I can't tell which ones you use, but these are your subscriptions:`
+    : `Your subscriptions${monthly ? `, ${formatExact(total)} a month in all` : ''}:`;
+  const end = unused ? `Cancel any you don't use with the company itself; once it stops coming out, I stop setting it aside.` : null;
+  const totalLine = unused && monthly ? `${formatExact(total)} a month in all.` : null;
+  return { text: [head, lines.join('\n'), [totalLine, end].filter(Boolean).join(' ')].filter(Boolean).join('\n\n') };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// "netflix went up again": the price Stash last saw for that bill, and what it does when the new one comes out.
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+const ROSE = /\b(?:(?:went|gone|has gone|is going|have gone|are going|going) up|has risen|rose|risen|increased|put (?:the|their|its|my) prices? up|price (?:rise|increase|hike|went up)|more expensive|costs? more|hiked)\b/;
+
+/** One bill or subscription named, said to have gone up: acknowledged, its last price and day said, nothing changed. */
+export function priceRiseReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
+  const t = ` ${tidyAsk(raw)} `;
+  if (!ROSE.test(t) || /\d/.test(raw)) return null;
+  const named = snap.analysis.obligations.filter((o) => o.status !== 'excluded' && namesBill(t, o));
+  if (named.length !== 1) return null;
+  const o = named[0];
+  const byId = new Map((snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns).map((x) => [x.id, x]));
+  const last = o.txnIds.map((id) => byId.get(id)).filter((x): x is Txn => !!x).sort((a, b) => (a.date < b.date ? 1 : -1))[0];
+  const seenAt = last ? ` (${formatDayShort(last.date)})` : '';
+  return { text: `That's annoying. ${o.label} last came out at ${billAmount(last ? -last.amount : o.amount)}${seenAt}. When it comes out at the new price, I'll spot it and set that aside instead.` };
+}
+
+/** Does the text name this bill: its label's words, or the merchant key's first word ("netflix", "spotify", "sky")? */
+function namesBill(t: string, o: Obligation): boolean {
+  const words = [o.label.toLowerCase(), o.key.toLowerCase(), o.key.toLowerCase().split(' ')[0]].filter((w) => w.length >= 2);
+  return words.some((w) => t.includes(` ${w} `) || t.includes(` ${w}'s `) || t.includes(` ${w.replace(/\+$/, '')} `));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+/**
+ * The answers above, in order, for the router to send before any model reads the text (router.ts: as the pay day). Each one only when
+ * the whole text is its question. (budgetWhyAsked is the router's own: it runs the fixed explain reply.)
+ */
+export function firstDataAnswer(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
+  // ("and last weekend?" straight after a question a code answer took: the same question for that period, by code too, so its figures
+  // are the code's, never a model's from the thread.)
+  return topDayReply(raw, state, snap) ?? followPeriodReply(raw, state, snap) ?? overAmountReply(raw, state, snap) ?? averageCompareReply(raw, state, snap)
+    ?? leftBeforePayReply(raw, state, snap) ?? incomeCompareReply(raw, state, snap) ?? payCadenceReply(raw, state, snap)
+    ?? runwayAskReply(raw, state, snap) ?? subscriptionsReply(raw, state, snap) ?? priceRiseReply(raw, state, snap);
+}

@@ -110,6 +110,7 @@ import { helpWithNotMe } from '../lock/notMe';
 import { privateForgetAsk, privateQuestion } from '../copy/security';
 import { asParagraphs, billsMonthReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence, worthShopRead } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
+import { budgetWhyAsked, firstDataAnswer } from './dataAnswers';
 import { accountsAsk, accountsReply } from './balanceTurn';
 import { AMOUNT_CHANGE, CLEAR_CANCEL, CORRECTION_ANY, HARMLESS, pastYesFillers, plainNo, plainYes, readReply, strictYesRaw, type RestRead, doubtMarks } from './replyRead';
 import { correctionShape, correctsLast, followUpShape, goalsNamedIn, kindsOf, plainForCode, questionShape, rulesOwnQuestion } from './askRead';
@@ -2126,6 +2127,17 @@ async function route(c: Ctx, raw: string): Promise<void> {
   if (!c.images && !waiting && !open && shortMonthReply(raw, state, snap)) {
     const sm = shortMonthReply(raw, state, await currentSnapshot(c, snap));
     if (sm) { if (c.asOf) c.figures = true; c.readOnly = true; await sayCode(c, sm); return; }
+  }
+  // (Terra test, 20 Nov 2026: data questions the model answered with figures that did not add up, or about another period or thing: the
+  // most expensive day, everything over £100, this week beside the average, what is left before payday, income beside last month, how
+  // often pay comes, how long money lasts, subscriptions, a price rise, and "why is my daily amount so low". The code's own, model or
+  // not, each only when the whole text is that question (brain/dataAnswers.ts).)
+  if (!c.images && !state.flow) {
+    if (budgetWhyAsked(raw)) { c.readOnly = true; return execute(c, { type: 'explain' }, raw, snap); }
+    if (firstDataAnswer(raw, state, snap)) {
+      const fd = firstDataAnswer(raw, state, await currentSnapshot(c, snap));
+      if (fd) { if (c.asOf) c.figures = true; c.readOnly = true; await sayCode(c, fd); return; }
+    }
   }
   const plainAsk = !c.images && plainForCode(raw);
   if (plainAsk && (await askedAnswerTurn(c, raw, rr, snap, { waiting: !!waiting || !!open }))) return;
@@ -4410,7 +4422,9 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
       return say(c, 'reply', menu);
     }
     case 'explain': // (security S4.4: it says the money coming in: a locked topic)
-      return sayLocked(c, 'income', 'reply', copy.explain({ plan: snap.plan, incomes: snap.analysis.incomes, obligations: snap.analysis.obligations }));
+      // (Terra test, 20 Nov 2026: "why is my daily amount so low" also gets how today's figure comes from the week.)
+      return sayLocked(c, 'income', 'reply', copy.explain({ plan: snap.plan, incomes: snap.analysis.incomes, obligations: snap.analysis.obligations,
+        ...(/\b(?:daily|day|today|today'?s|tdy|per day|a day)\b/i.test(raw) ? { day: snap.day } : {}) }));
     case 'daily_on':
       state.profile.dailyReminders = true;
       return say(c, 'reply', copy.dailyOn());
