@@ -378,7 +378,7 @@ function lookalikeName(state: UserState, c: SendMoneyCtx, name: string, another 
 // ---------------------------------------------------------------------------
 
 /** A bank linked through Plaid (with its credential), Plaid set up, a vault, and a pound account. */
-function canSend(state: UserState, deps: Deps): boolean {
+export function canSend(state: UserState, deps: Deps): boolean {
   if (!plaidConfig(process.env) || !deps.bank?.vault) return false;
   if ((state.profile.currency ?? 'GBP') !== 'GBP' || (state.profile.country && state.profile.country !== 'GB')) return false;
   return banksOf(state).some((b) => b.provider === 'plaid' && !!b.credential);

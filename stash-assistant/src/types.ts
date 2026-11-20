@@ -1720,6 +1720,11 @@ export interface UserState {
    */
   wishAsk?: { item: string; amount?: Pence; at: IsoTime };
   /**
+   * Say it how you like (20 Nov 2026, brain/actionWords.ts): Stash just asked "How much do you want to send Jay?" for "send money to Jay".
+   * The very next message only: just an amount ("20", "£20", "a tenner") is read as "send £20 to Jay" (its read-back and YES as always).
+   */
+  sendAsk?: { name: string; at: IsoTime };
+  /**
    * Owner phone test, 17 Nov 2026 (brain/goalResolve.ts): Stash just asked which goal ("Which goal should I cancel? 1 Italy holiday
    * 2 Holiday", kind 'pick') or for a yes before a change only a model or a loose name read ("Cancel your Italy holiday goal? Reply yes
    * or no.", kind 'confirm'). The very next message only, and only while that ask is still Stash's last message (`mark`, the outbox
