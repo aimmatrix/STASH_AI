@@ -193,6 +193,37 @@ describe('saving a payee without paying', () => {
   });
 });
 
+describe('Terra live test (20 Nov 22:43 UTC) fixes', () => {
+  it('a surname that is also a filler word stays in the name: "Terra Tester" is read back in one text, then saved', async () => {
+    const w = await world();
+    const back = await w.say('send £1 to Terra Tester 60-84-07 12345678');
+    expect(back).toMatch(/^Send £1 to Terra Tester \(Chase, sort code 60-84-07, account ending 5678\)\?/);
+    const saved = await w.say('save them');
+    expect(saved).toMatch(/^Saved Terra Tester \(Chase account ending 5678\)/);
+    expect(saved).not.toContain("I've saved");
+    expect(saved).toContain('Not you? Reply NOT ME.\nStill want to send the £1? Reply YES.');
+    expect(await w.say('no')).toBe('OK, nothing sent.');
+    expect(await w.say('my payees')).toMatch(/Terra Tester: Chase account ending 5678/);
+    expect(created(w)).toBe(0);
+  });
+
+  it('a save on its own says it once, with the NOT ME line', async () => {
+    const w = await world();
+    const saved = await w.say('save Jay Smith 40-47-84 31927729');
+    expect(saved.match(/saved/gi)).toHaveLength(1);
+    expect(saved.endsWith('Not you? Reply NOT ME.')).toBe(true);
+  });
+
+  it('cancelling a save says nothing was saved (not "nothing sent")', async () => {
+    const w = await world();
+    await w.say('add a payee');
+    expect(await w.say('cancel')).toBe('OK, nothing saved.');
+    await w.say('add Jay as a payee');
+    expect(await w.say('cancel')).toBe('OK, nothing saved.');
+    expect(w.s().sendPayees ?? []).toHaveLength(0);
+  });
+});
+
 describe('safety: nothing is read as a send that is not one', () => {
   it('the tidy reader leaves other things alone', async () => {
     const w = await world();
@@ -203,6 +234,7 @@ describe('safety: nothing is read as a send that is not one', () => {
     }
     expect(readSendAny('Send Muhammad test £30 from Monzo', st)).toMatchObject({ name: 'Muhammad', amountMinor: 3000, fromBank: 'Monzo' });
     expect(readSendAny('can you give jay 20 quid please', st)).toMatchObject({ name: 'Jay', amountMinor: 2000 });
+    expect(readSendAny('send £1 to Terra Tester 60-84-07 12345678', st)).toMatchObject({ name: 'Terra Tester' });
     expect(readSendAny('send £30 to Muhammad Usman 20-10-30 13426532', st)).toMatchObject({ name: 'Muhammad Usman', pieces: { sortCode: '201030', accountNumber: '13426532' } });
   });
 });
