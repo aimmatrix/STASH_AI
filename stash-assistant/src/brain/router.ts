@@ -7192,6 +7192,9 @@ async function labelFollowUpTurn(c: Ctx, raw: string): Promise<boolean> {
  * once (with its day), in twice (one can go, yes / no), or theirs and the bank's both (theirs can go, yes / no). Nothing changes without a yes.
  */
 const TWICE_ASK = /\b(?:twice|two times|double(?:d)?(?:[- ]?(?:counted|logged|added|charged))?|duplicate[ds]?|in there twice|counted again|added again|logged again)\b/;
+/** Terra round 2 (R6): words in a spend's label that name nothing ("groceries at sainsbury's": the "at"). */
+const LINK_WORDS = new Set(['at', 'from', 'the', 'and', 'for', 'with', 'some', 'new']);
+
 async function twiceTurn(c: Ctx, raw: string): Promise<boolean> {
   const { state } = c;
   const t = normaliseText(raw).replace(/[.!?]+$/, '').trim();
@@ -7220,7 +7223,12 @@ async function twiceTurn(c: Ctx, raw: string): Promise<boolean> {
   // The newest fit, and its copies: the same amount and name within a day of it.
   const newest = [...fits].sort((a, b) => (a.date === b.date ? state.txns.indexOf(b) - state.txns.indexOf(a) : a.date < b.date ? 1 : -1))[0];
   const near = (d: IsoDay) => d === newest.date || d === addDays(newest.date, 1) || d === addDays(newest.date, -1);
-  const copies = own.filter((x) => x.amount === newest.amount && x.description === newest.description && near(x.date));
+  // (Terra round 2, R6: "spent fourty on groceries" then "spent 40 on groceries at sainsburys" is the same thing said twice: a copy is the
+  // same amount near the same day that names the same thing (a shared word) or files under the same kind, not only the same words.)
+  const sameThing = (a: Txn, b: Txn): boolean => a.description === b.description
+    || spendWords(c, a).some((w) => w.length >= 3 && !LINK_WORDS.has(w) && spendWords(c, b).some((v) => sameWord(v, w)))
+    || (!!a.category && a.category !== 'Other' && a.category === b.category);
+  const copies = own.filter((x) => x.amount === newest.amount && near(x.date) && sameThing(x, newest));
   const n = { amount: -newest.amount as Pence, label: itemLabel(c, newest), day: newest.date };
   const keep = state.flow?.type === 'undo_confirm' ? state.flow.held : state.flow;
   const ask = (text: string) => {
@@ -7228,7 +7236,13 @@ async function twiceTurn(c: Ctx, raw: string): Promise<boolean> {
     return say(c, 'question', text);
   };
   if (copies.length > 1) { await ask(copy.inTwice(n)); return true; }
-  const bankTwin = state.txns.find((x) => !isOwnEntry(x) && x.amount === newest.amount && near(x.date));
+  // (Terra round 2, R6: a bank payment is the same one only when it names the same shop or thing, or files under the same kind: £40 at a
+  // cash machine is no £40 at Sainsbury's.)
+  const bankWords = (x: Txn): string[] => `${x.counterparty ?? ''} ${x.description}`.toLowerCase().replace(/'/g, '').split(/[^a-z]+/).filter((w) => w.length >= 3);
+  const ownWords = [...spendWords(c, newest), ...said].filter((w) => w.length >= 3 && !LINK_WORDS.has(w));
+  const bankTwin = state.txns.find((x) => !isOwnEntry(x) && x.amount === newest.amount && near(x.date)
+    && (bankWords(x).some((w) => ownWords.some((v) => sameWord(w, v) || w.startsWith(v) || v.startsWith(w)))
+      || (!!x.category && x.category !== 'Other' && x.category === newest.category)));
   if (bankTwin) { await ask(copy.inBankToo({ ...n, bank: sentenceCase(bankTwin.counterparty ?? bankTwin.description) })); return true; }
   await say(c, 'reply', copy.inOnce(n));
   return true;

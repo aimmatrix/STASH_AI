@@ -123,9 +123,9 @@ describe('A. money in, other currencies, sums and odd figures', () => {
   it('a work cost they will claim back is left out unless they say to count it', async () => {
     const w = await world();
     expect(await w.say('spent 30 on petrol at shell at 7am this morning using my credit card for work which ill claim back'))
-      .toBe("You'll claim that back, so I've left £30 on petrol out of your week. Want it counted anyway? Reply yes or no.");
+      .toBe("You'll claim that back, so I've left £30 on petrol at shell out of your week. Want it counted anyway? Reply yes or no."); // (round 2, R6: the shop kept)
     expect(w.cash()).toEqual([]);
-    expect(await w.say('yes')).toMatch(/^Got it, £30 on petrol\./);
+    expect(await w.say('yes')).toMatch(/^Got it, £30 on petrol at shell\./);
   });
 
   it('a partner\'s spend on a joint card is asked about, and yes counts it', async () => {
@@ -190,7 +190,7 @@ describe('B. corrections, undo and delete reach the right item', () => {
   it('"was that 40 quid at sainsburys counted twice?" finds the £40 logged as groceries', async () => {
     const w = await world();
     await w.say('spent 40 on grocceries at sainsburys');
-    expect(await w.say('was that 40 quid at sainsburys counted twice?')).toMatch(/^No, the £40 on grocceries is in once/);
+    expect(await w.say('was that 40 quid at sainsburys counted twice?')).toMatch(/^No, the £40 on groceries at sainsbury's is in once/); // (round 2, R6: the typo mended, the shop kept)
   });
 
   it('removal wordings that are not about a spend are left alone', () => {

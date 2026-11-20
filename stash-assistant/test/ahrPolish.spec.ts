@@ -97,7 +97,7 @@ describe('3. a spend\'s label is the thing bought or the shop, nothing around it
     ['£12 on lunch', 'lunch'],
     ['spent £5 on coffee', 'coffee'],
     ['spent £10 on fish and chips', 'fish chips'],
-    ['spent £8 on lunch at pret', 'lunch'],
+    ['spent £8 on lunch at pret', 'lunch at pret'], // (Terra round 2, R6: the shop is kept)
     ['paid £20 for parking', 'parking'],
     ['bought a coffee for £3', 'coffee'],
     ['spent £30 in primark', 'primark'],
@@ -114,7 +114,7 @@ describe('3. a spend\'s label is the thing bought or the shop, nothing around it
     ['spent £5 on coffee again', 'coffee'],
     ['spent £20 on drinks 🍻', 'drinks'],
     ['ugh spent £18 on a takeaway. never again', 'takeaway'],
-    ['honestly spent £35 on groceries at lidl', 'groceries'],
+    ['honestly spent £35 on groceries at lidl', 'groceries at lidl'],
     ['had a rough day so spent £6 on chocolate', 'chocolate'],
     ['spent £12.50 on a sandwich and crisps', 'sandwich crisps'],
     ['spent £45 on a birthday present for my sister', 'birthday present'],

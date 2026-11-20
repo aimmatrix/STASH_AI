@@ -17,7 +17,7 @@ describe('rehearsal 2: a second plain "undo" straight after an undo means the on
     expect(lunch(w).map((t) => t.amount)).toEqual([-1200]);
     const second = (await w.asks('undo')).join(' | ');
     console.log(`REPLY undo #2: ${second}`);
-    expect(second).toMatch(/^Removed: £12 on lunch\./);
+    expect(second).toMatch(/^Removed: £12 on lunch at pret\./); // (Terra round 2, R6: the shop is kept)
     expect(lunch(w)).toHaveLength(0);
     // and once more: nothing before it, nothing changes
     expect((await w.asks('undo')).join(' ')).toMatch(/nothing before that/i);

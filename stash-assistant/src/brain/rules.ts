@@ -36,7 +36,50 @@ export function normaliseText(s: string): string {
     .replace(DAY_SLANG_YESTERDAY, 'yesterday').replace(/\blast (?:nite|nyt)\b/g, 'last night').replace(/\btonite\b/g, 'tonight')
     // Terra fix (20 Nov 2026, T1#11): the misspellings of "spent" and "paid" people type ("spnt 15 on gym") are read as the word, so the
     // spend is logged as "spent 15 on gym" is. One word for one word; only spellings that mean nothing else.
-    .replace(SPENT_TYPO, 'spent').replace(/\bpayed\b/g, 'paid');
+    .replace(SPENT_TYPO, 'spent').replace(/\bpayed\b/g, 'paid')
+    // Terra round 2 (R6): the common misspellings of everyday things ("grocceries") are read as the word, so the spend is labelled and
+    // filed as "groceries" is. One word for one word; only spellings that mean nothing else.
+    .replace(THING_TYPO, (w) => THING_FIX[w] ?? w);
+}
+
+/** Terra round 2 (R6): typed forms of everyday things (normaliseText). */
+const THING_FIX: Record<string, string> = {
+  grocceries: 'groceries', grocerys: 'groceries', grocries: 'groceries', groceires: 'groceries', grocieries: 'groceries', grocereis: 'groceries',
+  grocceris: 'groceries', groceriess: 'groceries', groceris: 'groceries', grocerries: 'groceries', groseries: 'groceries', grocerie: 'groceries',
+  resturant: 'restaurant', restaraunt: 'restaurant', restraunt: 'restaurant', resteraunt: 'restaurant',
+  takeway: 'takeaway', takaway: 'takeaway', takeawy: 'takeaway', takeawya: 'takeaway',
+  petorl: 'petrol', pertol: 'petrol', petrl: 'petrol',
+  sandwhich: 'sandwich', sanwich: 'sandwich', sandwitch: 'sandwich',
+  brekfast: 'breakfast', breakfest: 'breakfast', breakfeast: 'breakfast', breakfat: 'breakfast',
+  coffe: 'coffee', cofee: 'coffee', coffie: 'coffee',
+  shoping: 'shopping', clohtes: 'clothes', cloths: 'clothes',
+};
+const THING_TYPO = new RegExp(`\\b(?:${Object.keys(THING_FIX).join('|')})\\b`, 'g');
+
+/** Terra round 2 (R6): the shops a spend's label keeps when said straight after the thing ("groceries at sainsburys"), as people write them. */
+const SHOP_SHOWN: Record<string, string> = {
+  sainsburys: "sainsbury's", "sainsbury's": "sainsbury's", tesco: 'tesco', asda: 'asda', aldi: 'aldi', lidl: 'lidl', morrisons: 'morrisons',
+  waitrose: 'waitrose', 'co-op': 'co-op', coop: 'co-op', iceland: 'iceland', 'm&s': 'm&s', boots: 'boots', superdrug: 'superdrug', primark: 'primark',
+  pret: 'pret', greggs: 'greggs', costa: 'costa', starbucks: 'starbucks', nandos: "nando's", "nando's": "nando's", mcdonalds: "mcdonald's",
+  "mcdonald's": "mcdonald's", maccies: 'maccies', kfc: 'kfc', subway: 'subway', wetherspoons: 'wetherspoons', spoons: 'spoons', shell: 'shell',
+  bp: 'bp', esso: 'esso', texaco: 'texaco', amazon: 'amazon', argos: 'argos', ikea: 'ikea', 'b&m': 'b&m', wilko: 'wilko', zara: 'zara',
+  'h&m': 'h&m', next: 'next', 'tk maxx': 'tk maxx', poundland: 'poundland', 'home bargains': 'home bargains', lush: 'lush', 'pizza express': 'pizza express',
+};
+const SHOP_AFTER = new RegExp(`^\\s+(?:at|from)\\s+(?:the\\s+)?(${Object.keys(SHOP_SHOWN).map((k) => k.replace(/[&'-]/g, (c) => `\\${c}`)).join('|')})(?=\\s|$)`);
+
+/**
+ * Terra round 2 (R6): "spent 40 on groceries at sainsburys" keeps the shop: "groceries at sainsbury's". Only a known shop said straight
+ * after the thing; never a time or a place ("at 7am", "at work", "at home"). The category was guessed from every word already.
+ */
+function withShop(r: Res, t: string): Res {
+  if (r.intent.type !== 'log_spend' || !r.intent.label) return r;
+  const label = r.intent.label;
+  const at = t.lastIndexOf(label);
+  if (at < 0) return r;
+  const m = SHOP_AFTER.exec(t.slice(at + label.length));
+  const shop = m ? SHOP_SHOWN[m[1]] : undefined;
+  if (!shop || label.includes(shop) || label.includes(m![1]) || `${label} at ${shop}`.length > LABEL_MAX) return r;
+  return { ...r, intent: { ...r.intent, label: `${label} at ${shop}` } };
 }
 
 /** Terra fix (20 Nov 2026): typed forms of "spent" (normaliseText). */
@@ -1621,6 +1664,10 @@ export function goalsListAsk(t: string): boolean {
 
 /** Does this text clearly ask for one of the "other" intents (not an answer to a question)? */
 export function parseRules(raw: string, ctx: RulesContext): Res {
+  return withShop(parseRulesRead(raw, ctx), normaliseText(raw ?? ''));
+}
+
+function parseRulesRead(raw: string, ctx: RulesContext): Res {
   const base = normaliseText(raw ?? '');
   if (!base) return res({ type: 'unknown' }, 0);
   const hasQ = (raw ?? '').includes('?');
