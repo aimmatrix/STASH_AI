@@ -224,6 +224,48 @@ describe('Terra live test (20 Nov 22:43 UTC) fixes', () => {
   });
 });
 
+describe('owner, 20 Nov 23:17: "I want to transfer to Ammad usman for £1" was read as a plan', () => {
+  const WORDINGS: Array<[string, string]> = [
+    ['I want to transfer to Ammad usman for £1', '£1'], ['I want to transfer £1 to ammad usman', '£1'], ['Transfer £1 to Ammad usman', '£1'],
+    ['transfer to ammad usman £1', '£1'], ['send to ammad usman £1 please', '£1'], ['make a transfer to ammad usman for £1', '£1'],
+    ['pay ammad usman for £1', '£1'], ['transfer £1 into ammad usman account', '£1'], ["transfer £1 to ammad usman's account", '£1'],
+    ['can you transfer £1 for me to ammad usman', '£1'], ["I'm sending £1 to ammad usman", '£1'], ['Ammad usman £1 transfer please', '£1'],
+    ['can I transfer £1 to ammad usman', '£1'], ['hey can i send ammad usman £1', '£1'], ['please transfer 1 pound to ammad usman', '£1'],
+    ['send ammad usman a pound', '£1'], ['send ammad usman a fiver', '£5'], ['transfer twenty quid to ammad usman', '£20'],
+    ['transfer £1.50 to ammad usman', '£1.50'], ['Transfer £1 to Ammad Usman from Monzo', '£1'],
+  ];
+  it.each(WORDINGS)('"%s": the full name is taken as the name on the account; only the numbers are asked; %s read back', async (words, amount) => {
+    const w = await world();
+    expect(await w.say(words)).toBe("What's Ammad Usman's sort code and account number?");
+    expect(await w.say('20-10-30 13426532')).toMatch(new RegExp(`^Send ${amount.replace('.', '\\.')} to Ammad Usman \\(Barclays, sort code 20-10-30, account ending 6532\\)`));
+    expect(created(w)).toBe(0);
+  });
+
+  it('a full name: 3 texts to the link; a first name alone still asks for the name on the account', async () => {
+    const w = await world();
+    expect((await textsToLink(w, ['I want to transfer to Ammad usman for £1', '20-10-30 13426532', 'yes'])).n).toBe(3);
+    const w2 = await world();
+    expect(await w2.say('I want to transfer £1 to ammad')).toBe("What's Ammad's sort code, account number and the name on their account?");
+  });
+
+  it('"I want to transfer to ammad usman" with no amount asks how much', async () => {
+    const w = await world();
+    expect(await w.say('I want to transfer to ammad usman')).toBe('How much do you want to send Ammad Usman?');
+  });
+
+  it.each(['uber £12 transfer', 'netflix £10 payment', "I'm paying £20 for parking", 'pay rent for £600', 'tesco £20 send', 'pay the bill for £50',
+    'transferred £20 to jay', 'coffee £3', 'lunch with jay £12'])('"%s" is not a send', async (t) => {
+    const w = await world();
+    await w.say(t);
+    expect(w.s().flow?.type).not.toBe('send_money');
+  });
+
+  it('"send to savings £20" never names "To" as a person', async () => {
+    const w = await world();
+    expect(await w.say('send to savings £20')).not.toMatch(/\bTo pay To\b/);
+  });
+});
+
 describe('safety: nothing is read as a send that is not one', () => {
   it('the tidy reader leaves other things alone', async () => {
     const w = await world();

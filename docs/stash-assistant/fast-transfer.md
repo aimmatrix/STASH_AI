@@ -55,3 +55,17 @@ to another person at the read-back. Fixed after it:
   also a surname now.
 - A save repeated itself ("Saved Jo Bloggs …" then "I've saved Jo Bloggs …"): the saved line is followed by "Not you? Reply NOT ME." only.
 - Cancelling "add a payee" said "OK, nothing sent."; it says "OK, nothing saved." now.
+
+## Any order, the name taken as given (owner, 20 Nov 2026, 23:17 UTC)
+
+"I want to transfer to Ammad usman for £1" was read as a plan, and "Transfer £1 to Ammad usman" still asked for "the name on their
+account". Now:
+- The tolerant reader also takes the name before the amount ("transfer to Ammad usman for £1", "send to jay £5"), "make a transfer to",
+  "into … account", "for me", "I'm sending", the verb last ("Ammad usman £1 transfer please"), and amounts in words ("a pound", "a fiver",
+  "twenty quid"). "can i" / "i'm gonna" / "help me" lead words.
+- A full name in the send is the name on the account: only "What's Ammad Usman's sort code and account number?" is asked. One word
+  ("transfer £1 to ammad") still asks for the name on the account, the one case where it does not add up.
+- "I want to transfer to ammad usman" (no amount) asks how much.
+- The router no longer rewrites a send it can read ("Transfer £1 to Ammad Usman from Monzo" kept the full name).
+- Unchanged: "uber £12 transfer", "netflix £10 payment", "I'm paying £20 for parking", "pay rent for £600", "transferred £20 to jay" are
+  not sends.

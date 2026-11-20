@@ -687,7 +687,8 @@ async function startWith(state: UserState, draft: Draft, saved: Saved[], pieces:
   state.flow = { type: 'send_money', awaiting: 'details', sealed: seal(c, held), at: c.now.toISOString() };
   if (held.sortCode) { await c.say('question', copy.needAccount(shownSort(held.sortCode))); return true; }
   if (held.accountNumber) { await c.say('question', copy.needSort(held.accountNumber.slice(-4))); return true; }
-  await c.say('question', draft.name ? copy.askDetails(draft.name) : copy.ASK_SAVE_DETAILS);
+  // Owner (20 Nov 2026): a full name in the text is the person's name; the name is asked for only when one word was given.
+  await c.say('question', !draft.name ? copy.ASK_SAVE_DETAILS : draft.name.trim().split(/\s+/).length >= 2 ? copy.askNumbers(draft.name) : copy.askDetails(draft.name));
   return true;
 }
 

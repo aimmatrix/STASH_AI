@@ -166,8 +166,8 @@ const SEND_AMT_NAME = new RegExp(`^${SEND_VERB} (${AMT}) (?:over )?to ${NAME}${S
 const PAY_BACK = new RegExp(`^pay (?:back )?${NAME}(?: back)? (${AMT})(?: back)?${SEND_REST}$`);
 const OWE_PAY = new RegExp(`^i owe ${NAME} (${AMT})(?: for ([a-z][a-z' ]{1,30}?))?(?:,| and| so)? (?:(?:can|could) (?:you|u) |please |pls |just )?(?:pay|send|transfer)(?: (?:him|her|them|it|that))?(?: (?:back|over))?$`);
 const SCHEDULE = new RegExp(`^(?:schedule|book|set up|setup) (?:a (?:payment|transfer) of )?(${AMT}) (?:to|for) ${NAME}${SEND_REST}$`);
-/** A person named and no amount: "send money to Jay", "send Jay some money", "pay Jay", "transfer money to Jay". */
-const SEND_NO_AMOUNT = new RegExp(`^(?:(?:send|transfer|give|wire) (?:some )?(?:money|cash|funds) (?:over )?to ${NAME}|(?:send|transfer|give) ${NAME} (?:some )?(?:money|cash)|pay ${NAME}(?: back)?)$`);
+/** A person named and no amount: "send money to Jay", "send Jay some money", "pay Jay", "transfer money to Jay", "transfer to Jay". */
+const SEND_NO_AMOUNT = new RegExp(`^(?:(?:send|transfer|give|wire) (?:some )?(?:money|cash|funds) (?:over )?to ${NAME}|(?:send|transfer|wire) (?:over )?to ${NAME}|(?:send|transfer|give) ${NAME} (?:some )?(?:money|cash)|pay ${NAME}(?: back)?)$`);
 
 function sendRewrite(t: string, c: Ctx, own: Set<string>): ActionRewrite | null {
   if (!sendMoneyOn() || /\bfrom\b/.test(t)) return null; // (from one of their accounts to another: never a send to a person, rule 3)

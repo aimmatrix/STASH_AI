@@ -23,8 +23,8 @@ const OFF_MONEY = new RegExp([
 
 /** A request for Stash to pay, send or transfer money to someone (never a spend already made: "paid", "sent"). */
 const PAY_ASK = /^(?:hey |hi |ok |okay |so |also |and |stash,? )*((?:can|could|will|would) (?:u|you|ya|stash)(?: please| pls| plz)? |please |pls |plz )?(?:pay|send|transfer|give|venmo|bank transfer)\s+(?!off\b|back\b|down\b|for\b|my\b|me\b|it\b|bills?\b|rent\b|tax\b|in\b|out\b|less\b|more\b)(.+)$/;
-/** Words after "pay" that are not a person. */
-const NOT_A_NAME = /^(?:the|a|an|some|money|cash|them|him|her|us|someone|somebody|people|everyone|it|this|that|what|all|back|off|help|links?|pics?|photos?|details|over|word|messages?|texts?|emails?|now|today|tomorrow|please|pls|plz|£|\$|₦|\d)$/;
+/** Words after "pay" that are not a person ("send to savings £20" used to get 'To pay To, say …'). */
+const NOT_A_NAME = /^(?:to|into|my|savings?|saver|isa|pot|goal|the|a|an|some|money|cash|them|him|her|us|someone|somebody|people|everyone|it|this|that|what|all|back|off|help|links?|pics?|photos?|details|over|word|messages?|texts?|emails?|now|today|tomorrow|please|pls|plz|£|\$|₦|\d)$/;
 
 /** "link/connect/add my other bank (account)", any wording the bank step did not take. */
 const BANK_ASK = /\b(?:link|connect|add|hook up|sync)\b.*\b(?:other|another|second|new|different)\b.*\bbank\b|\b(?:link|connect|add)\b (?:up )?(?:my |another |a )?(?:\w+ )?bank(?: account)?s? (?:for me|please|too|as well)\b/;

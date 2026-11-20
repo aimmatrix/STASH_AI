@@ -527,7 +527,7 @@ describe('one name, more than one account', () => {
   const MU_CHASE = '60-84-07 12345678 Muhammad Usman';
   const MU_MONZO = '04-00-04 87654321 Muhammad Usman';
   const MU_SANTANDER = '09-01-28 11223344 Muhammad Usman';
-  const ASK_MU = "What's Muhammad Usman's sort code, account number and the name on their account?";
+  const ASK_MU = "What's Muhammad Usman's sort code and account number?";
   const OTHER = '\nTo pay a different account, send me its details instead.';
   const back = (amount: string, account: string) => `Send ${amount} to Muhammad Usman (${account})? Reply YES and I'll send you a link to approve it in your bank.`;
   /** Hardening B3: a NEW account's read-back: bank, sort code, last four, and the unchecked-name line. */
