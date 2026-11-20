@@ -39,6 +39,11 @@ export function whatsappWindow(latest: string): string {
 
 export const NONE = 'You have no payments booked.';
 
+/** "cancel the payment to Jay" with nothing booked or waiting for Jay. */
+export function noneTo(name: string): string {
+  return `There's no payment to ${name} booked or waiting, so nothing will be sent.`;
+}
+
 /** "scheduled payments": the list, soonest first. */
 export function list(items: { amount: string; name: string; when: string }[]): string {
   if (items.length === 1) return `Booked: ${items[0].amount} to ${items[0].name}, ${items[0].when}. To stop it, say "cancel 1".`;
