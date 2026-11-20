@@ -138,12 +138,59 @@ function parseGoalCancelText(raw: string, goalNames: readonly string[]): GoalCan
   return null;
 }
 
-/** The softer verbs, read only before a goal's whole name (no determiner). */
-const SOFT_NAMED = String.raw`(?:remove|get rid of|ditch)`;
+/**
+ * The softer verbs, read only before a goal's whole name (no determiner). Open wordings (20 Nov 2026): "stop holiday", "close holiday"
+ * too. Goals cannot be paused (copy/goalCancel.ts savingBreak), so the only change they can mean is a cancel, and it is asked about first.
+ */
+const SOFT_NAMED = String.raw`(?:remove|get rid of|ditch|stop|close)`;
 /** The text is exactly one goal's whole name (case and spacing aside). */
 function wholeGoalName(name: string, goalNames: readonly string[]): boolean {
   const said = normaliseText(name).replace(/\s+/g, ' ').trim();
   return goalNames.some((n) => normaliseText(n).replace(/\s+/g, ' ').trim() === said);
+}
+
+/** The sentence with its fillers and its "can you" taken off, or null when it is a what-if, someone else's words or a negation. */
+function commandText(raw: string): string | null {
+  const act = speechAct(raw);
+  if (act.hypothetical || act.reported || act.negated) return null;
+  let t = normaliseText(String(raw ?? '')).replace(/[?!.]+$/, '').trim();
+  t = t.replace(FILLER, '').replace(QUESTION_LEAD, '').replace(FILLER, '').trim();
+  t = t.replace(/\s+(?:please|pls|now|for me|thanks)$/, '').trim();
+  return t && t.split(' ').length <= 9 ? t : null;
+}
+
+/**
+ * People and pets: "remove the kids" is never a goal by this shape, even with a goal called Kids ("cancel the kids goal" and "remove kids"
+ * still are). Test/understandFix1.spec.ts pins "remove the kids" as ordinary English.
+ */
+const PEOPLE = /^(?:kids?|children|child|bab(?:y|ies)|family|wife|husband|partner|mum|mom|dad|parents?|boyfriend|girlfriend|friends?|boss|dogs?|cats?|pupp(?:y|ies)|kittens?|pets?)$/;
+
+/**
+ * Open wordings (20 Nov 2026): "remove the holiday", "get rid of my holiday": a "the" or "my" and then a goal's WHOLE name, never
+ * people ("remove the kids"). The router reads this only AFTER a spend of that name was looked for and none found (router.ts
+ * removeGoalAfterSpend): "remove the holiday" with a holiday spend logged still removes the spend. Always asked about first. Pure.
+ */
+export function parseGoalRemoveThe(raw: string, goalNames: readonly string[]): GoalCancelAsk | null {
+  const t = commandText(raw);
+  const m = t ? /^(?:remove|get rid of) (?:the|my) (.+)$/.exec(t) : null;
+  if (!m) return null;
+  const name = m[1].trim();
+  if (PEOPLE.test(name) || !wholeGoalName(name, goalNames)) return null;
+  return { name, all: false, explicit: false };
+}
+
+/**
+ * Open wordings (20 Nov 2026): straight after Stash listed the goals, "stop the holiday", "get rid of the car", "close the italy one",
+ * "ditch my gym": any cancel-like verb, a "the" or "my", and only words of one goal's name. The router reads this only when the goals list
+ * was the last thing Stash sent (router.ts goalsListJustSent); with no list, "stop the car" stays ordinary English. Asked about first. Pure.
+ */
+export function parseGoalCancelAfterList(raw: string, goalNames: readonly string[]): GoalCancelAsk | null {
+  const t = commandText(raw);
+  const m = t ? new RegExp(String.raw`^${VERB} ${DET}(.+?)(?: one| pot| fund)?$`).exec(t) : null;
+  if (!m) return null;
+  const name = m[1].trim();
+  if (POINTER.test(name) || !onlyGoalWords(name, goalNames)) return null;
+  return { name, all: false, explicit: false };
 }
 
 /**
