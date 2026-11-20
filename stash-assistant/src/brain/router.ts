@@ -84,6 +84,7 @@ import { payeeTurn } from './payeeTurn';
 import { requestTurn, takeWaiting } from './requestTurn';
 import { remindTurn } from './remindTurn';
 import { canSend, notMeSendTurn, readSendSentence, sendMoneyTurn } from './sendMoneyTurn';
+import { readSendAny } from './sendRead';
 import { amountWords, checkActionSay, readActionWords, type ActionRewrite } from './actionWords';
 import * as actionCopy from '../copy/actionWords';
 import { NEEDS_BANK, NEEDS_BANK_LINK, NEEDS_PAY_BANK } from '../copy/sendMoney';
@@ -784,7 +785,7 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
     if (card) return sayIt('reply', ownAccountPay({ bank: card.bank, card: true, from: payFromBank(state, card.bank), ...(card.owed ? { owed: formatExact(card.owed) } : {}) }));
   }
   // Intent push (20 Nov 2026): "transfer £30 to jay", "can u pay jay the 20": read as the send it plainly is (never "say send £20 to Jay").
-  if (raw && !state.flow && !isLinking(state)) { const asSend = payAskAsSend(raw, state.goals.map((g) => g.name)); if (asSend && !readSendSentence(raw)) raw = asSend; }
+  if (raw && !state.flow && !isLinking(state)) { const asSend = payAskAsSend(raw, state.goals.map((g) => g.name)); if (asSend && !readSendAny(raw, state)) raw = asSend; }
   // Fast transfer (owner, 20 Nov 2026): "send £30", "transfer 30 quid please": an amount and no one named. Who to, in one question.
   if (raw && !state.flow && !isLinking(state)) {
     const amountOnly = sendAmountOnly(raw);

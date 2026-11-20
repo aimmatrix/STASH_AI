@@ -15,7 +15,8 @@ import type { UserState } from '../types';
 import { bankNamedIn } from '../bank/payeeBank';
 import { nameReply } from './payeeTurn';
 import { ownAccountNamed } from './ownAccounts';
-import { readSendSentence, type SendSentence } from './sendMoneyTurn';
+import { looksLikeAShop, readSendSentence, type SendSentence } from './sendMoneyTurn';
+import { amountWords } from './actionWords';
 
 export interface SendPieces { sortCode?: string; accountNumber?: string; holderName?: string }
 export interface SendRead extends SendSentence {
@@ -25,8 +26,40 @@ export interface SendRead extends SendSentence {
   pieces?: SendPieces;
 }
 
-const LEAD = /^(?:(?:hey|hi|hello|yo|ok|okay|right|so|also|and|then|now|just|stash|please|pls|plz|kindly|quickly|go ahead and|can you|can u|could you|could u|would you|will you|i want to|i wanna|i need to|i'd like to|id like to|i would like to|let's|lets|lemme|let me)[,]?\s+)+/i;
-const VERB_SWAP = /^(?:give|wire|bung|zap|ping|e-?transfer|bank transfer|make a (?:payment|transfer) of|do a (?:payment|transfer) of)\s+/i;
+const LEAD = /^(?:(?:hey|hi|hello|yo|ok|okay|right|so|also|and|then|now|just|stash|please|pls|plz|kindly|quickly|go ahead and|can you|can u|could you|could u|would you|will you|can i|could i|may i|i want to|i wanna|i need to|i have to|i gotta|gotta|i'd like to|id like to|i would like to|i want you to|i need you to|i'd like you to|help me|i'm going to|im going to|i'm gonna|im gonna|gonna|let's|lets|lemme|let me)[,]?\s+)+/i;
+/** Other ways of saying "send" at the start; "make a transfer to Jay for £1" reads as "send to Jay for £1" (reordered below). */
+const VERB_SWAP = /^(?:give|wire|bung|zap|ping|e-?transfer|bank transfer|(?:i'm|im|i am) (?:sending|transferring)|(?:make|do|send) a (?:payment|transfer|bank transfer) of|(?:make|do|send) a (?:payment|transfer|bank transfer)(?=\s+to\s))\s*/i;
+/** One amount as typed, after the words for one were turned into figures (amountsAsFigures). */
+const AMT = String.raw`(?:[£$€]\s?\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*(?:\.\d{1,2})?(?:\s?(?:quid|pounds?|gbp))?)`;
+/** A person: one to three words, never a joining word ("Ammad usman for £1" is Ammad Usman). The strict reader checks it again. */
+const PERSON = String.raw`((?!(?:to|for|into)\b)\p{L}[\p{L}'-]*(?: (?!(?:for|to|into|from|account|acc|bank)\b)\p{L}[\p{L}'-]*){0,2})`;
+const SPELLED = String.raw`(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ -](?:one|two|three|four|five|six|seven|eight|nine))?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|(?:a |one )?hundred)`;
+
+/** "a pound", "a quid", "a fiver", "a tenner", "twenty quid", "five pounds" as figures ("£1", "£5", "£10", "£20", "£5"). */
+function amountsAsFigures(s: string): string {
+  const pounds = (minor: number | null, whole: string): string => (minor && minor > 0 ? `£${minor % 100 === 0 ? minor / 100 : (minor / 100).toFixed(2)}` : whole);
+  return s
+    .replace(/\b(?:a|one) (?:pound|quid)\b/gi, '£1')
+    .replace(/\b(?:a )?fiver\b/gi, '£5')
+    .replace(/\b(?:a )?tenner\b/gi, '£10')
+    .replace(new RegExp(String.raw`\b(${SPELLED}) (?:quid|pounds?)\b`, 'giu'), (whole, n: string) => pounds(amountWords(`${n.toLowerCase()} pounds`), whole));
+}
+
+/**
+ * The same send in another order, as the strict reader reads it ("send <amount> to <name>"), or the text as it was:
+ *   "transfer to Ammad Usman for £1", "send to jay £5"  ->  "send £1 to Ammad Usman", "send £5 to jay";
+ *   "transfer £1 into ammad usman account"            ->  "send £1 to ammad usman";
+ *   "pay ammad usman for £1"                          ->  "pay ammad usman £1".
+ */
+function reordered(s: string): string {
+  let m = new RegExp(String.raw`^(?:send|transfer|pay) (?:money |cash )?(?:over |across )?(?:to|into) ${PERSON}(?:'s)?(?: (?:account|acc|bank account|bank))? (?:for )?(${AMT})$`, 'iu').exec(s);
+  if (m) return `send ${m[2]} to ${m[1]}`;
+  m = new RegExp(String.raw`^(?:send|transfer|pay) (${AMT}) (?:over |across )?(?:to|into) ${PERSON}(?:'s)? (?:account|acc|bank account|bank)$`, 'iu').exec(s);
+  if (m) return `send ${m[1]} to ${m[2]}`;
+  m = new RegExp(String.raw`^(send|transfer|pay) ${PERSON} for (${AMT})$`, 'iu').exec(s);
+  if (m) return `${m[1]} ${m[2]} ${m[3]}`;
+  return s;
+}
 const STARTS_SEND = /^(?:send|transfer|pay)\b/i;
 /** Words that are never part of a send: said around it. "for test" is a reason and is kept. Never a word that is also a surname
  * ("Terra Tester", Terra live test 20 Nov): stripping it turned the name into "Terra" and cost a text. */
@@ -71,7 +104,10 @@ export function readSendAny(raw: string, state: UserState): SendRead | null {
   if (!s || s.length > 200 || /\n/.test(s)) return null;
   // A negation or a what-if is never a send ("don't send Jay £20", "what if I paid Jay £20").
   if (/\b(?:don'?t|do not|dont|never|not|what if|if i|should i|would it|did i|have i|i paid|i sent|i transferred)\b/i.test(s)) return null;
-  s = s.replace(LEAD, '').replace(VERB_SWAP, 'send ');
+  s = amountsAsFigures(s.replace(LEAD, '').replace(VERB_SWAP, 'send ').replace(/\s+/g, ' ').trim());
+  // The name and the amount first, the verb last: "Ammad usman £1 transfer please" (owner, 20 Nov 2026: it was logged as spending).
+  const last = new RegExp(String.raw`^${PERSON} (${AMT}) (?:bank )?(?:transfer|send)(?: (?:please|pls|plz|now|asap|thanks|thank you|cheers))*$`, 'iu').exec(s);
+  if (last && !looksLikeAShop(state, last[1])) s = `send ${last[2]} to ${last[1]}`;
   if (!STARTS_SEND.test(s)) return null;
   // The details typed in the same message: the send is what comes before the first of them; a name after the last is the holder.
   const pieces: SendPieces = detailPieces(s);
@@ -96,8 +132,9 @@ export function readSendAny(raw: string, state: UserState): SendRead | null {
     .replace(/^(send|transfer|pay)\s+(?:over|across)\s+/i, '$1 ')
     .replace(/\s+(?:over|across)\s+to\s+/i, ' to ')
     .replace(/(\p{L})'s (?:account|acc|bank(?: account)?)\b/giu, '$1')
+    .replace(/\s+for me(?=\s|$)/gi, '')
     .replace(/\s+/g, ' ').trim();
-  const read = readSendSentence(s);
+  const read = readSendSentence(reordered(s));
   if (!read) return null;
   const has = pieces.sortCode || pieces.accountNumber;
   return { ...read, ...(fromBank ? { fromBank } : {}), ...(has ? { pieces } : {}) };

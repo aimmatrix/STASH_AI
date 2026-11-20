@@ -10,6 +10,11 @@ export function askDetails(name: string): string {
   return `What's ${name}'s sort code, account number and the name on their account?`;
 }
 
+/** A full name was in the send ("transfer £1 to Ammad Usman"): it is the name on the account, so only the numbers are asked for. */
+export function askNumbers(name: string): string {
+  return `What's ${name}'s sort code and account number?`;
+}
+
 export function askHolder(name: string): string {
   return `What name is on ${name}'s account?`;
 }
