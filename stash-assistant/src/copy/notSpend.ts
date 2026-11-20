@@ -38,3 +38,18 @@ export const otherCurrency = (typed: string, mine: string): string => `I only co
  * logged, no goal started: the way to save for it, with their price, or an example one. `example` is the example price's text ("£300").
  */
 export const wish = (item: string, price: string): string => `Want to save for it? Say "save ${price} for ${/^[aeiou]/.test(item) ? 'an' : /[^s]s$/.test(item) ? 'some' : 'a'} ${item}".`;
+
+/** Terra fix (20 Nov 2026, T5#14): a spend far bigger than their usual week is checked before it is counted. */
+export const bigSpendAsk = (amount: string, label?: string): string => `That's a big one: ${amount}${label ? ` on ${label}` : ''}. Shall I count it? Reply yes or no.`;
+/** Terra fix (T5#21): a work cost they will claim back is left out of their week unless they say to count it. */
+export const claimBackAsk = (amount: string, label?: string): string => `You'll claim that back, so I've left ${amount}${label ? ` on ${label}` : ''} out of your week. Want it counted anyway? Reply yes or no.`;
+/** Terra round 2 (R5): "dont count it" (or no) to the claim-back question: it stays out. */
+export const claimBackKept = (amount: string, label?: string): string => `Okay, the ${amount}${label ? ` on ${label}` : ''} stays out.`;
+/** Terra fix (T4#29): a partner's spend on a joint card is the household's money: asked, never assumed either way. */
+export const jointCardAsk = (amount: string, label?: string): string => `Was that from money you share? Reply yes to count ${amount}${label ? ` on ${label}` : ''}, or no to leave it out.`;
+/** Terra fix (T5#36): a conversion asked for. Nothing logged. */
+export const CONVERT_LINE = "I can't convert between currencies, so I haven't logged anything. I count spending in pounds.";
+/** Terra fix (T5#13): "spent 0 on lunch". */
+export const ZERO_SPEND = "£0 is nothing to log, so I haven't added anything.";
+/** Terra fix (T5#15): "spent 12.345 on coffee": the figure to the penny is asked about. */
+export const pennyAsk = (amount: string, label?: string): string => `Did you mean ${amount}${label ? ` on ${label}` : ''}? Reply yes or no.`;

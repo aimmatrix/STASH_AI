@@ -85,7 +85,8 @@ describe('gemini client: request shape', () => {
       + 'Length follows replyStyle.length: short = one line; normal = up to about 60 words; detailed = up to about 140 words, with the specifics. '
       + 'knownAboutUser is what they told you before: use it when it helps, in a few words, never "I remember". '
       + 'recent is the chat so far, oldest first, each with when it was said: use it for follow-ups; for "what did we talk about yesterday" use only the turns whose when is that day. '
-      + "Never give investment, credit or tax advice. If you're unsure what they mean, ask.",
+      // (Terra round 6, G1: the advice rule says what advice is, a pick or a should; the old blanket line made the cheap model deny overdraft questions.)
+      + "Never pick an investment, credit or tax product or say what to do with one; explaining how one works is fine. If you're unsure what they mean, ask.",
     );
   });
 

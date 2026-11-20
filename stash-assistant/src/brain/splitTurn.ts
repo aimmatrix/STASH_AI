@@ -24,7 +24,7 @@
 // PRIVACY: names are FIRST NAMES only (rules.ts keeps the first word of "Jay Smith"). Contacts are written through knowledge.ts
 // setContact, which keeps them out of every model prompt.
 import type { Basket, CurrencyCode, Deps, IsoDay, KnowledgeItem, OutboundKind, Pence, Snapshot, SplitBill, SplitDraft, SplitPerson, Txn, UndoChange, UserState } from '../types';
-import { featureOn } from '../features';
+import { featureOn, oweOn } from '../features';
 import { addDays, diffDays } from '../clock';
 import { MANUAL_MERGE_WINDOW_DAYS } from '../bank/sync';
 import { currentCurrency } from '../money';
@@ -325,7 +325,26 @@ export const FAMILY_NAMES: Readonly<Record<string, string>> = {
   nan: 'Nan', nana: 'Nan', nanna: 'Nan', gran: 'Gran', granny: 'Gran', grandma: 'Grandma', grandmother: 'Grandma',
   grandad: 'Grandad', granddad: 'Grandad', grandpa: 'Grandpa', grandfather: 'Grandad',
   auntie: 'Auntie', aunty: 'Auntie', aunt: 'Auntie', uncle: 'Uncle', cousin: 'Cousin', son: 'Son', daughter: 'Daughter',
+  // Terra round 3 (S5): any one person they share a home, a job or a life with works like a name ("flatmate owes me 25 for the electric",
+  // "split 22 with my flatmate", "my boss paid me back"). One person only: "my mates" stays no name. "mate" and "friend" are kept out
+  // (a sign-off, "cheers mate", and "my friend Jay" names Jay): rules.ts drops them before a name.
+  flatmate: 'Flatmate', housemate: 'Housemate', roommate: 'Roommate', boss: 'Boss', colleague: 'Colleague', workmate: 'Workmate',
+  partner: 'Partner', boyfriend: 'Boyfriend', girlfriend: 'Girlfriend', husband: 'Husband', wife: 'Wife', neighbour: 'Neighbour',
+  neighbor: 'Neighbour', landlord: 'Landlord', landlady: 'Landlady',
+  // (Terra round 5, F1: "lent my niece 20".)
+  niece: 'Niece', nephew: 'Nephew',
+  // (Terra round 6, G4: "I bought my grandson a bike for £120, he's paying me back £20 a month".)
+  grandson: 'Grandson', granddaughter: 'Granddaughter', grandkid: 'Grandkid', grandchild: 'Grandchild', stepson: 'Stepson', stepdaughter: 'Stepdaughter',
+  godson: 'Godson', goddaughter: 'Goddaughter',
 };
+
+/**
+ * Terra round 5 (F1): "mate", "friend" and "pal" name the person only at the very start, with "my" or "our", before what they owe or paid
+ * ("my mate owes me £6 for cinema ticket", "my mate paid me £20"). Never anywhere else: "cheers mate", "split it with my mate Jay" (Jay),
+ * "my mates" are read as before.
+ */
+const FRIEND_NAMES: Readonly<Record<string, string>> = { mate: 'Mate', friend: 'Friend', pal: 'Pal', buddy: 'Buddy', bestie: 'Bestie' };
+const FRIEND_FIRST = /^((?:(?:hey|hi|so|ok|okay|oh|btw|and|also)\s+)*)(?:my|our)\s+(mate|friend|pal|buddy|bestie)(?=\s+(?:still\s+)?owes\s+me\b|(?:'s|\s+has|\s+just|\s+finally|\s+already)*\s+(?:paid|payed|sent|transferred|gave)\s+me\b)/i;
 
 /** The name a family word is kept as ('Mum'), or null. */
 export function familyName(word: string): string | null {
@@ -334,7 +353,7 @@ export function familyName(word: string): string | null {
 
 /** True when a split name is one of the family names (it is kept as said, never as a contact: no relationship is stored as knowledge). */
 export function isFamilyName(name: string): boolean {
-  return Object.values(FAMILY_NAMES).includes(String(name ?? '').trim());
+  return Object.values(FAMILY_NAMES).includes(String(name ?? '').trim()) || Object.values(FRIEND_NAMES).includes(String(name ?? '').trim());
 }
 
 /** Stand-ins rules.ts parseSplit reads as first names (letters only, never a real name), one per family name. */
@@ -353,7 +372,7 @@ const CHUNK_END = String.raw`(?=\s*[?.!]*\s*$|\s*[,&+]|\s+(?:${CHUNK_END_WORDS})
  * another chunk ("Jay's son", "the mum present") is never matched (review of 17.2, finding 2).
  */
 const FAMILY_CHUNK = new RegExp(
-  String.raw`${CHUNK_START}(?:(my|our)\s+)?(${FAMILY_WORDS})(?:\s+(?!(?:${CHUNK_END_WORDS}|${FAMILY_WORDS})\b)(\p{L}[\p{L}'-]{0,29}))?${CHUNK_END}`,
+  String.raw`${CHUNK_START}(?:(my|our|the)\s+)?(${FAMILY_WORDS})(?:\s+(?!(?:${CHUNK_END_WORDS}|${FAMILY_WORDS})\b)(\p{L}[\p{L}'-]{0,29}))?${CHUNK_END}`,
   'giu',
 );
 
@@ -381,6 +400,8 @@ const NANA_NAME = `${STAND_IN}keepnana`;
 /** The name a split keeps for a parsed name: a stand-in back to its family name, a bare family word ("Father") to its name ("Dad"). */
 function keptName(n: string): string {
   if (n.toLowerCase() === NANA_NAME.toLowerCase()) return 'Nana';
+  const friend = Object.values(FRIEND_NAMES).find((f) => standInFor(f).toLowerCase() === n.toLowerCase());
+  if (friend) return friend;
   const hit = Object.values(FAMILY_NAMES).find((f) => standInFor(f).toLowerCase() === n.toLowerCase());
   return hit ?? familyName(n) ?? n;
 }
@@ -401,7 +422,8 @@ function withNames(s: SplitSentence): SplitSentence {
  * ("father", "mother", "nanna") is kept as its family name too ("Dad", "Mum", "Nan"), the same as "my father". Pure.
  */
 export function parseSplitFamily(raw: string): SplitSentence | null {
-  const text = String(raw ?? '');
+  const said = String(raw ?? '');
+  const text = said.replace(FRIEND_FIRST, (_m, lead: string, word: string) => `${lead}${standInFor(FRIEND_NAMES[word.toLowerCase()])}`);
   const swapped = text.replace(FAMILY_CHUNK, (_m, my: string | undefined, word: string, after?: string) => {
     if (after && nameAfterFamily(after)) return after; // "my uncle Bob": Bob
     const stand = !my && word === 'Nana' ? NANA_NAME : standInFor(familyName(word) ?? word);
@@ -495,7 +517,7 @@ async function askForRest(state: UserState, known: Omit<SplitAsk, 'at'>, c: Spli
   } else if (known.names?.length && needsAmount) {
     await c.say('question', known.ref === 'that' && !known.label ? copy.whichAmount(known.names, options, currency) : copy.askAmount(known.names, known.label));
   }
-  else await c.say('question', copy.askWho(known.totalMinor, currency, known.label));
+  else await c.say('question', copy.askWho(known.totalMinor, currency, known.label, known.names?.length ? undefined : known.ways));
   return true;
 }
 
@@ -567,7 +589,7 @@ export async function splitTurn(state: UserState, raw: string, c: SplitTurnCtx):
     return askForRest(state, { ...(totalMinor !== undefined ? { totalMinor } : {}), ...(names ? { names } : {}), ...(w.ways ? { ways: w.ways } : {}) }, c);
   }
   switch (s.kind) {
-    case 'i_owe': return reply(copy.iOwe());
+    case 'i_owe': return reply(copy.iOwe(oweOn()));
     case 'list': return reply(copy.whoOwes(owedRows(state), currencyOf(state)));
     case 'paid': return paidTurn(state, s, c);
     case 'cancel': return cancelTurn(state, s, c);
@@ -575,7 +597,8 @@ export async function splitTurn(state: UserState, raw: string, c: SplitTurnCtx):
       // "split the bill with them" right after Stash asked: what it already had (the £100) is kept.
       const totalMinor = s.totalMinor ?? before?.totalMinor;
       const label = s.label ?? before?.label;
-      const ways = splitWaysOf(raw).ways ?? before?.ways;
+      // (Terra round 2, R3: a new amount is a new bill: the ways of the one asked before are not carried onto it.)
+      const ways = splitWaysOf(raw).ways ?? (s.totalMinor === undefined || s.totalMinor === before?.totalMinor ? before?.ways : undefined);
       return askForRest(state, { ...(totalMinor !== undefined ? { totalMinor } : {}), ...(label ? { label } : {}), ...(ways ? { ways } : {}), ...(s.ref && totalMinor === undefined ? { ref: s.ref } : {}) }, c);
     }
     case 'new':

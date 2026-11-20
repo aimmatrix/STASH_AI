@@ -91,8 +91,12 @@ export function notSaved(owed = false): string {
   return "OK, I haven't split it. Nothing's saved.";
 }
 
-/** "I owe Jay £20": out of scope (owner question). */
-export function iOwe(): string {
+/**
+ * "I owe Jay £20": out of scope (owner question). With OWE_ENABLED people are read by brain/oweTurn.ts first, so what gets here is
+ * owed to a company ("i owe klarna 120", Terra stress test T2#27): the line says the real reason, and that the payment still counts.
+ */
+export function iOwe(owe = false): string {
+  if (owe) return 'I can only note money you owe a person, like "I owe Jay £20", so I haven\'t saved that. When the payment leaves your bank, I\'ll count it.';
   return "I only keep track of money people owe you, so I haven't saved that.";
 }
 
@@ -101,7 +105,13 @@ export function whoWith(): string {
 }
 
 /** Asking who a split is with, saying what Stash already has: "Who's the £60 for dinner with? Just the names is fine, like "Jay and Priya"." */
-export function askWho(totalMinor: Pence | undefined, currency: CurrencyCode, label?: string): string {
+export function askWho(totalMinor: Pence | undefined, currency: CurrencyCode, label?: string, ways?: number): string {
+  // Terra round 2 (R3): with the number of ways known and an even split, the shares first ("£84 for dinner split 4 ways is £21 each, so the
+  // other 3 owe you £63."), then who they are.
+  if (totalMinor !== undefined && ways !== undefined && ways >= 2 && totalMinor % ways === 0) {
+    const each = totalMinor / ways;
+    return `${amt(totalMinor, currency)}${forLabel(label)} split ${ways} ways is ${amt(each, currency)} each, so the other ${ways - 1} owe you ${amt(each * (ways - 1), currency)}. Who are they? Just the names is fine, like "Jay and Priya".`;
+  }
   const what = totalMinor !== undefined ? `the ${amt(totalMinor, currency)}${forLabel(label)}` : label ? `the ${label}` : 'it';
   return `Who are you splitting ${what} with? Just the names is fine, like "Jay and Priya".`;
 }
@@ -287,6 +297,11 @@ export function whichRow(names: string[], options: { amountMinor: Pence; label: 
 }
 
 /** Puts a plain line into a read-back before its closing question, so the question stays the last thing said. */
+/** Terra round 6 (G4): a repayment plan said with an owe, on its read-back: how each part is taken off. Nothing is scheduled. */
+export function repayPlanLine(each: string, unit: 'week' | 'month' | 'fortnight', example: string): string {
+  return `Paying back ${each} a ${unit}: when some comes in, text "${example}" and I'll take it off.`;
+}
+
 export function beforeQuestion(text: string, line: string | undefined): string {
   if (!line) return text;
   const cut = text.lastIndexOf('. ');
@@ -305,4 +320,26 @@ export function splitSpendFixed(i: { amount: Pence; label: string; names: string
 /** Open items (19 Nov, MR2b F1 a): a new split asked while another split's read-back was open: the old one is not saved. */
 export function splitReplaced(i: { amount: Pence; label?: string; currency: CurrencyCode }): string {
   return `I've let the ${amt(i.amount, i.currency)}${i.label ? ` ${i.label}` : ''} split go, so it isn't saved.`;
+}
+
+// Terra round 2 (R7): "was the nandos one added twice?" with the split read-back open: whether the bill is in their spending (the
+// read-back is asked again under it).
+export const splitInOnce = (total: string, of: string): string => `No, the ${total}${of} is in your spending once.`;
+export const splitTwiceMaybe = (total: string, of: string): string => `It might be: I can see two payments of ${total}${of} around that day.`;
+export const splitNotInYet = (total: string, of: string): string => `No, the ${total}${of} isn't in your spending yet. Saving the split adds it once.`;
+export const splitNotIn = (total: string, of: string): string => `No, the ${total}${of} isn't in your spending at all, so it can't be in twice.`;
+
+// Terra round 4 (H3): "Jay owes you £15 for the takeaway. Shall I save it?" and then…
+/** "she's paid me back now": nothing left to save. */
+export const OWE_REPAID_UNSAVED = "Nice, so nothing to save. I've left it.";
+/** "how much does my sister owe me": the owe still being asked about. */
+export function oweNotSavedYet(d: { label?: string; totalMinor: Pence; people: { name: string; owedMinor: Pence }[]; currency: CurrencyCode }): string {
+  const p = d.people[0];
+  return `${p.name} owes you ${amt(p.owedMinor, d.currency)}${forLabel(d.label)}, not saved yet. Reply yes to save it.`;
+}
+
+// Terra round 5 (F1): "Cousin owes you £50. Shall I save it?" then "he gave me 20 of it back": what is still owed, asked again.
+export function owePartUnsaved(d: { label?: string; people: { name: string; owedMinor: Pence }[]; currency: CurrencyCode }, paid: Pence): string {
+  const p = d.people[0];
+  return `Got it, ${amt(paid, d.currency)} back, so ${p.name} owes you ${amt(p.owedMinor, d.currency)}${forLabel(d.label)}. Shall I save it?`;
 }

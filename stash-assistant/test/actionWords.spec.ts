@@ -176,7 +176,7 @@ describe('through the router: the action happens', () => {
   it('"set my weekly budget to £200" gets an honest line, never "£200 on weekly budget"', async () => {
     const w = await person();
     const out = (await w.say('set my weekly budget to £200')).join(' ');
-    expect(out).toMatch(/^Your weekly amount is worked out from your pay and bills/);
+    expect(out).toMatch(/^Your weekly amount is (?:£[\d,]+, )?worked out from your (?:pay|money in) and (?:your )?bills/); // (merge of PRs #366-#368: the figure is said too)
     expect(out).not.toMatch(/on weekly budget/);
   });
 

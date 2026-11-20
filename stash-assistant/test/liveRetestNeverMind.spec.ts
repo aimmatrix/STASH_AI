@@ -33,12 +33,18 @@ describe('a way out at the correction ask: one acknowledgement', () => {
     expect(saved(w.s())).toBe(saved(b.s()));
   });
 
-  it('a text with something of its own is still read after the ask lets go', async () => {
+  // (Terra round 4, H7, expectation changed: a text of its own is done first and the ask is put again after it, once; was "Okay, it stays
+  // at £20." first and the ask gone.)
+  it('a text with something of its own is still read, and the ask is put again after it', async () => {
     const w = await atTheAsk();
     const out = await w.say('spent 5 on coffee');
-    expect(out[0]).toBe('Okay, it stays at £20.');
-    expect(out.length).toBeGreaterThan(1);
+    expect(out[0]).toMatch(/^Got it, £5 on coffee/);
+    expect(out.at(-1)).toMatch(/Reply yes to make it/);
     expect(w.s().txns.some((x) => x.amount === -500)).toBe(true);
+    expect(w.s().flow?.type).toBe('redo');
+    // (A second text of its own lets it go, in its line first, as before.)
+    expect((await w.say('spent 3 on a drink'))[0]).toBe('Okay, it stays at £20.');
+    expect(w.s().flow).toBeUndefined();
   });
 
   it('the same state as the plain "no" (nothing applied either way)', async () => {
@@ -55,8 +61,8 @@ describe('a way out at the correction ask: one acknowledgement', () => {
     expect(out).not.toBe('Okay, it stays at £20.');
   });
 
-  it('"Okay. Text "help"…" still answers a stray "never mind" with nothing open', async () => {
+  it('"Okay 👍" answers a stray "never mind" with nothing open (Terra stress test, 20 Nov 2026: no help pointer)', async () => {
     const w = await chat({ switches: DEMO_SWITCHES });
-    expect(await w.say('never mind')).toEqual(['Okay. Text "help" any time to see what I can do.']);
+    expect(await w.say('never mind')).toEqual(['Okay 👍']);
   });
 });

@@ -28,8 +28,12 @@ export function todayLine(d: DayState): string {
   return `${head} ${moneyLeft(d.remainingWeek)} left this week.`;
 }
 
-/** 'what can I spend today' */
+/**
+ * 'what can I spend today'. Terra test (20 Nov 2026): with the week already gone, "how much left today" got only the week's overspend; it
+ * now says today's figure first (nothing), then the week.
+ */
 export function spendToday(i: { day: DayState }): string {
+  if (i.day.overWeek) return `${bold('Nothing left for today')}: you're ${money(-i.day.remainingWeek)} past this week's amount. ${NEXT_WEEK}`;
   return todayLine(i.day);
 }
 
@@ -80,6 +84,19 @@ export function upcomingBills(i: { bills: { label: string; amount: Pence; due: I
 /** Just the acknowledgement: "Got it, £12 on lunch." (when a question follows in the same message). */
 export function spendLoggedShort(i: { amount: Pence; label?: string }): string {
   return `Got it, ${money(i.amount)}${i.label ? ` on ${i.label}` : ''}.`;
+}
+
+/**
+ * Terra fix (20 Nov 2026, T1#6, #7, #10): a spend dated on a day before this week's amount started counting (before they joined, or the
+ * budget week before this one, not yet wrapped up): logged on its day, and this week's figures do not move.
+ */
+export function datedBeforeWeek(i: { joined: boolean }): string {
+  return i.joined ? "That was before you joined, so this week's amount stays as it is." : "That was last week, so this week's amount stays as it is.";
+}
+
+/** Terra fix: a spend dated in a week the Sunday review has already wrapped up: nothing logged, and what can be added is said. */
+export function datedReviewedWeek(amount: Pence): string {
+  return `That was in last week, which I've already wrapped up, so I haven't added ${money(amount)}. Anything from this week I can add: say the day, like "on Monday".`;
 }
 
 /** Where today stands after a spend: "£20 left for today.", the over-today line, or the over-the-week line (engine figures). */
@@ -250,22 +267,41 @@ function cleanLabel(label: string): string {
   return label.replace(/^(salary|wages|pay|income|allowance|benefit|student loan)\s+from\s+/i, '');
 }
 
-/** How the week was worked out, in plain words. Only figures from the plan. */
-export function explain(i: { plan: WeekPlan; incomes: IncomeStream[]; obligations: Obligation[] }): string {
+/**
+ * How the week was worked out, in plain words. Only figures from the plan.
+ * Terra test (20 Nov 2026): the parts must add up to the figure. In the house format when the rounded parts do; else every part in
+ * pounds and pence, with the pence the week drops said (the week is rounded down to the pound, engine/budget.ts). In the week they
+ * joined, this week's own amount is said as that (never "your weekly amount"), with the day it counts from. `day`: asked about the daily
+ * amount, how today's figure comes from the week.
+ */
+export function explain(i: { plan: WeekPlan; incomes: IncomeStream[]; obligations: Obligation[]; day?: DayState }): string {
   const p = i.plan;
   const counted = i.incomes.filter((s) => s.counted).map((s) => cleanLabel(s.label));
   const from = counted.length > 0 ? ` (${counted.slice(0, 2).join(' and ')}${counted.length > 2 ? ' and more' : ''})` : '';
+  const exact = p.incomeWeekly - p.obligationsWeekly - p.goalsWeekly - p.buffer;
+  const pounds = (x: Pence) => Number(money(x).replace(/[^\d.]/g, ''));
+  const adds = p.shortfall || p.budget <= 0
+    || pounds(p.incomeWeekly) - pounds(p.obligationsWeekly) - (p.goalsWeekly > 0 ? pounds(p.goalsWeekly) : 0) - pounds(p.buffer) === pounds(p.budget);
+  const f = adds ? money : formatExact;
   // Quality push (17 Nov 2026): the heading, a blank line, the parts one per line, then any notes after a blank line.
-  const parts: string[] = [`💼 Money in: about ${money(p.incomeWeekly)} a week${from}`];
-  parts.push(`🏠 Set aside for bills: ${money(p.obligationsWeekly)} a week`);
-  if (p.goalsWeekly > 0) parts.push(`🎯 Set aside for goals: ${money(p.goalsWeekly)} a week`);
-  parts.push(`🛟 Small cushion: ${money(p.buffer)}`);
+  const parts: string[] = [`💼 Money in: about ${f(p.incomeWeekly)} a week${from}`];
+  parts.push(`🏠 Set aside for bills: ${f(p.obligationsWeekly)} a week`);
+  if (p.goalsWeekly > 0) parts.push(`🎯 Set aside for goals: ${f(p.goalsWeekly)} a week`);
+  parts.push(`🛟 Small cushion: ${f(p.buffer)}`);
   const notes: string[] = [];
   if (p.shortfall || p.budget <= 0) {
     notes.push(`Your bills come to more than I can see coming in, so I've set your week at ${money(0)} for now.`);
+  } else if (!adds && exact !== p.budget) {
+    notes.push(`That comes to ${formatExact(exact)}, rounded down to ${money(p.budget)}.`);
   }
-  if (p.prorated) {
-    notes.push(`You joined part way through the week, so ${money(p.available)} is left of it.`);
+  if (p.prorated && p.budget > 0 && !p.shortfall) {
+    notes.push(`You joined on ${formatDayMonth(p.countFrom)}, so this week only counts the days from then: ${money(p.available)} for this week. Next week is the full ${money(p.budget)}.`);
+  }
+  const d = i.day;
+  if (d && !p.shortfall && p.budget > 0) {
+    notes.push(d.overWeek || d.remainingWeek <= 0
+      ? `This week's amount is used up, so there's nothing for today. Next week starts fresh on Monday.`
+      : `Today's amount is ${money(d.allowanceToday)}: what was left of this week this morning, shared over the ${d.daysLeftIncludingToday} day${d.daysLeftIncludingToday === 1 ? '' : 's'} left.`);
   }
   const first = p.notCounted[0];
   if (first) notes.push(`I haven't counted the ${money(first.amount)} from ${first.label} yet.`);
@@ -288,9 +324,17 @@ export function neitherPicked(): string {
   return 'OK. Tell me what you were after in your own words, or text help.';
 }
 
-/** Hardening C10 (UX-10): a message of emoji only, when no tapback answered it. */
-export function emojiOnly(): string {
-  return 'Got it. Text help to see what I can do.';
+/**
+ * Hardening C10 (UX-10): a message of emoji only, when no tapback answered it. Terra stress test (20 Nov 2026, FINDINGS.md section D):
+ * never the help pointer. A laugh gets a smile back, a lone "?" or "." asks what they need, anything else a thumbs up.
+ */
+export function emojiOnly(raw = ''): string {
+  const t = String(raw).trim();
+  if (/^[?？]+$/.test(t)) return "Sorry if that wasn't clear. Tell me what you'd like to know and I'll answer it.";
+  if (/^[.…,]+$/.test(t)) return "I'm here. Tell me what you need.";
+  if (/[😂🤣😆😅😄😁😹]/u.test(t)) return '😄';
+  if (/[❤️💕💖💗😍🥰😘♥]/u.test(t)) return '😊';
+  return '👍';
 }
 
 /** Hardening C10 (UX-10): a short rude message. One kind line, nothing else. */
@@ -307,9 +351,13 @@ export function skipped(): string {
   return "No problem, I'll leave that out for now.";
 }
 
+/**
+ * Terra stress test (20 Nov 2026, FINDINGS.md section E): the refusal says why in one line (it would be regulated advice) and offers
+ * the affordability side instead. General guidance (credit cards, Klarna, an overdraft) is answered before this (brain/guidanceTurn.ts).
+ */
 export function cantAdvise(): string {
-  // Intent push (20 Nov 2026): the offer is a real one now (a yes shows the month, brain/offer.ts), and it says where advice can be had.
-  return "I can't advise on money products like that, but MoneyHelper (moneyhelper.org.uk) gives free, impartial help. I can show you where your money's going, though. Want to see this month?";
+  // Intent push + Terra stress test (20 Nov 2026): says why (regulated advice), where free advice is, and makes a real offer (a yes shows the month, brain/offer.ts).
+  return "I can't tell you which to pick or what to invest in, as that's regulated financial advice. MoneyHelper (moneyhelper.org.uk) gives free, impartial help. I can show you where your money's going, though. Want to see this month?";
 }
 
 export function fallbackKnown(i: { day: DayState; plan: WeekPlan }): string {
@@ -383,7 +431,7 @@ export function notASpend(kind: NotSpendKind, i: { amount?: Pence } = {}): strin
     case 'money_in': return `That's money coming in, not spending, so I haven't counted ${it}.`;
     case 'owed': return `That's money between you and someone else, so I haven't counted ${it} as spending.`;
     case 'plan': return `That sounds like a plan, so I haven't counted ${it} yet. Text me once you've spent it.`;
-    case 'other_day': return `That doesn't sound like today, so I haven't counted ${it}. I only add what you spend today.`;
+    case 'other_day': return `That doesn't sound like today, so I haven't counted ${it}. I can add a spend from the last few days: say the day, like "spent £5 on lunch on Monday".`;
     case 'answer': return `Thanks. I haven't counted ${it} as spending.`;
     // Fix round 4 (item 10): someone else paid ("jay paid £30 for dinner", "dinner was £60 but jay paid for it"), or it was only seen.
     case 'someone_else': return `Sounds like someone else paid, so I haven't counted ${it} as your spending. If you paid, say "spent ${it === 'that' ? exampleMoney('lunch') : it} on…".`;
@@ -470,6 +518,11 @@ export function thenAskWhat(undone: string): string {
 
 export function changedAmount(i: { label?: string; from: Pence; to: Pence; figure: string }): string {
   return `Changed ${i.label ?? 'it'} from ${exact(i.from)} to ${exact(i.to)}. ${i.figure}`;
+}
+/** Terra round 5 (F2): "the cocktails were actually 9 each": every one changed ("Changed both cocktails from £8 to £9 each."). */
+export function changedEach(i: { count: number; label: string; from?: Pence; to: Pence; figure: string }): string {
+  const which = i.count === 2 ? `both ${i.label}` : `all ${i.count} ${i.label}`;
+  return `Changed ${which}${i.from !== undefined ? ` from ${exact(i.from)}` : ''} to ${exact(i.to)} each. ${i.figure}`;
 }
 export function changedCategory(i: { amount: Pence; label?: string; from: string; to: string }): string {
   return `Moved the ${exact(i.amount)}${onWhat(i.label)} from ${i.from} to ${i.to}.`;
@@ -579,6 +632,25 @@ export function whichToUndo(items: { amount: Pence; label?: string }[]): string 
 export function removeOwnAsk(i: { amount: Pence; label?: string; day: IsoDay }): string {
   return `Remove the ${exact(i.amount)}${onWhat(i.label)} from ${day(i.day)}? Reply yes or no.`;
 }
+/** Terra fix (20 Nov 2026, T1#27, T3#30): "on food" straight after "spent 20": the spend now has its name. */
+export function spendNamed(i: { amount: Pence; label: string }): string {
+  return `Got it, that ${exact(i.amount)} was on ${i.label}.`;
+}
+/** Terra fix (T1#E2, T1#32, T4#E4): "did you add that twice?": one copy only, said with its day. */
+export function inOnce(i: { amount: Pence; label?: string; day: IsoDay }): string {
+  return `No, the ${exact(i.amount)}${onWhat(i.label)} is in once, on ${day(i.day)}.`;
+}
+/** Terra fix: two of their own logs of the same spend: one can go. */
+export function inTwice(i: { amount: Pence; label?: string; day: IsoDay }): string {
+  return `Yes, the ${exact(i.amount)}${onWhat(i.label)} is in twice on ${day(i.day)}. Remove one? Reply yes or no.`;
+}
+/** Terra fix: their log and the bank's payment of the same amount, the same day or the day after. */
+export function inBankToo(i: { amount: Pence; label?: string; day: IsoDay; bank: string }): string {
+  return `It might be: you logged ${exact(i.amount)}${onWhat(i.label)} and your bank has ${exact(i.amount)} at ${i.bank} too. Remove yours? Reply yes or no.`;
+}
+/** Terra fix: nothing logged that fits. */
+export const NOT_LOGGED_TWICE = "I can't see that one logged at all, so it isn't in twice. Text the amount and what it was on if you want it added.";
+
 /** Finish build (19 Nov): several of their own logs fit: which one, by day. Nothing changes. */
 export function whichToRemove(items: { amount: Pence; label?: string; day: IsoDay }[]): string {
   const named = items.map((i) => `the ${exact(i.amount)}${onWhat(i.label)} from ${day(i.day)}`);
@@ -612,6 +684,14 @@ export function goalAddNotSpend(i: { amount: Pence; name: string }): string {
 }
 export function staysOutOfGoal(i: { amount: Pence; name: string }): string {
   return `Okay, the ${exact(i.amount)} stays out of ${i.name}.`;
+}
+/** Terra round 2 (R7): a refund of part of a spend they logged with Stash: take it off? */
+export function refundTakeOffAsk(i: { refund: Pence; amount: Pence; label?: string }): string {
+  return `Take ${exact(i.refund)} off the ${exact(i.amount)}${onWhat(i.label)} you logged? Reply yes or no.`;
+}
+/** Terra round 2 (R7): a refund of all of a spend they logged with Stash: remove it? */
+export function refundRemoveAsk(i: { amount: Pence; label?: string }): string {
+  return `You logged ${exact(i.amount)}${onWhat(i.label)}: remove it? Reply yes or no.`;
 }
 export function staysAt(i: { amount: Pence }): string {
   return `Okay, it stays at ${exact(i.amount)}.`;

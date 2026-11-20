@@ -65,12 +65,12 @@ export const LOG: LogRow[] = [
   ['coffee £3', 300, 'coffee', 'Food'],
   ['spent £40 on petrol', 4000, 'petrol', 'Transport'],
   ['bought groceries for £45 at aldi', 4500, 'groceries', 'Food'],
-  ['£30 groceries from lidl', 3000, 'groceries', 'Food'],
+  ['£30 groceries from lidl', 3000, 'groceries at lidl', 'Food'], // (Terra round 2, R6: the shop kept)
   ['paid £25 for the cinema', 2500, 'cinema', 'Entertainment'],
-  ['spent £8 on lunch at pret', 800, 'lunch', 'Food'],
+  ['spent £8 on lunch at pret', 800, 'lunch at pret', 'Food'],
   ['spent £15 on a book', 1500, 'book', 'Shopping'],
   ['paid £3.20 for the bus', 320, 'bus', 'Transport'],
-  ['spent £100 on a new phone case and charger', 10000, 'new phone case charger', 'Shopping'],
+  ['spent £100 on a new phone case and charger', 10000, 'new phone case and charger', 'Shopping'], // (Terra round 4, H2: was 'new phone case charger')
   ['bought a £20 top', 2000, 'top', 'Other'],
   ['spent £35 at boots for medicine', 3500, 'medicine', 'Health'],
   ['i spent £12, it was on lunch', 1200, 'lunch', 'Food'],

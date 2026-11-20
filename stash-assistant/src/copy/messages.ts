@@ -305,7 +305,31 @@ function restOfWeek(left: Pence | undefined): string {
  * amount beside what is left of a week they joined part-way through). It now names the weekly amount, and `leftThisWeek` (the engine's
  * remainingWeek with this goal on) says what that leaves for the rest of THIS week.
  */
-export function goalConfirm(p: GoalProposal, o: { signUp?: boolean; leftThisWeek?: Pence } = {}): string {
+/**
+ * Terra round 2 (R7): a goal date more than about ten months away says its year ("by 31 Dec 2027"): a bare "31 Dec" read as six weeks off.
+ * `weeks` is the proposal's weeks to the date; a nearer date ("by 1 Jun" in November) reads plainly as the next one and stays short.
+ */
+function goalDay(day: IsoDay, weeks: number): string {
+  return weeks > 43 ? `${formatDayMonth(day)} ${day.slice(0, 4)}` : formatDayMonth(day);
+}
+
+/**
+ * Terra round 2 (R1): "how much do I need to put away each week for that" with a goal read-back open: the read-back's own weekly figure in
+ * one line, and what to reply (never the can't-advise line: putting money aside is saving, not investing).
+ */
+export function goalWeeklyAnswer(p: GoalProposal): string {
+  const when = !p.suggested && p.targetDate ? `by ${goalDay(p.targetDate, p.weeks)}`
+    : p.weeks > 104 ? `in about ${Math.round(p.weeks / 52)} years` : `in about ${p.weeks} ${p.weeks === 1 ? 'week' : 'weeks'}`;
+  const reply = goalTakesWholeWeek(p) ? 'That takes your whole weekly amount, so reply 2 to make it smaller.' : 'Reply 1 to start it.';
+  return `${money(p.weeklyContribution)} a week gets you ${money(p.target)} ${when}. ${reply}`;
+}
+
+/** Terra round 5 (F3): a goal said only as a pace: how long it runs, and how to change it. */
+export function goalPaceNote(pace: { each: Pence; unit: 'week' | 'month' | 'fortnight' }, months: number): string {
+  return `I've set it for ${months} months at ${money(pace.each)} a ${pace.unit}. Say a date or a total if you want it different.`;
+}
+
+export function goalConfirm(p: GoalProposal, o: { signUp?: boolean; leftThisWeek?: Pence; note?: string } = {}): string {
   const change = `Your weekly amount goes from ${money(p.budgetBefore)} to ${money(p.budgetAfter)} from now on${restOfWeek(o.leftThisWeek)}.`;
   const already = p.saved > 0 ? ` You've already got ${money(p.saved)}.` : '';
   const named = `${p.name}: `; // say which goal, so "£500 by 1 Jun" isn't a mystery in a busy chat
@@ -315,12 +339,13 @@ export function goalConfirm(p: GoalProposal, o: { signUp?: boolean; leftThisWeek
     const weeks = p.weeks > 104 ? `about ${Math.round(p.weeks / 52)} years` : p.weeks === 1 ? 'about 1 week' : `about ${p.weeks} weeks`;
     first = `${named}${money(p.target)} at ${bold(`${money(p.weeklyContribution)} a week`)} takes ${weeks}. ${change}${already}`;
   } else {
-    first = `${named}${money(p.target)} by ${formatDayMonth(p.targetDate)} is ${bold(`${money(p.weeklyContribution)} a week`)}. ${change}${already}`;
+    first = `${named}${money(p.target)} by ${goalDay(p.targetDate, p.weeks)} is ${bold(`${money(p.weeklyContribution)} a week`)}. ${change}${already}`;
   }
+  if (o.note) first = `${first}\n${o.note}`;
   // Hardening C2 (MON-8): a goal that takes the whole weekly amount is never offered as "Yes, start it".
   const start = goalTakesWholeWeek(p) && !o.signUp ? '' : '1 Yes, start it\n';
   if (p.tooTight && p.laterDate && p.laterWeekly !== undefined) {
-    const later = formatDayMonth(p.laterDate);
+    const later = p.weeks > 43 ? goalDay(p.laterDate, p.weeks) : formatDayMonth(p.laterDate);
     const lead = start ? 'That leaves less than half what you usually spend.' : 'That takes your whole weekly amount.';
     return `${first}\n${lead} ${later} at ${money(p.laterWeekly)} a week is easier.\n`
       + `${start}2 Use ${later} instead\n3 Cancel`;

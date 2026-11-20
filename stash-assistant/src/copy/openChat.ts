@@ -5,6 +5,17 @@ import { exampleMoney } from './format';
 /** Off money (a poem, a joke, a website) or a refused model reply: what Stash does, with one example. */
 // (Polish run, rig A row 37: the money-only line plus one concrete thing to try.)
 export const MONEY_ONLY = 'I only help with your money, spending, bills and goals. Try "what can I spend today?"';
+/**
+ * Terra round 4 (H1): a text about their money (or about what was just said) that no reader took and whose model reply was refused. Never
+ * the money-only line: that told "that was for work tbh" and "nah delete the brother one" they had asked about something else.
+ */
+export const NOT_FOLLOWED = "Sorry, I didn't follow that one. Could you say it another way?";
+
+/**
+ * Terra round 7 (router.ts generalTurn): a general money question ("what happens if i miss a direct debit") the model could not answer
+ * this time. Never their week's figures, a menu or the can't-advise line: they asked nothing about those.
+ */
+export const GENERAL_MISS = "Sorry, I couldn't put a clear answer together for that one just now. Could you ask me again in a minute?";
 
 /** "can u pay jay the 20" with send money on: the words that start it. `amount` is formatted ('£20'). */
 export const payVia = (name: string, amount?: string): string => {
@@ -35,3 +46,8 @@ export const ADD_BANK = 'To add another bank, say "add a bank".';
 
 /** "remind me to pay rent on friday": no feature sets that reminder. */
 export const CANT_REMIND = 'I can\'t set reminders for that. Try "what bills are coming up?"';
+/**
+ * Terra stress test (20 Nov 2026, T2#28): with OWE_ENABLED the one reminder Stash can set is for money owed to a person, so the line
+ * says that (the real reason) instead of claiming no reminders at all.
+ */
+export const CANT_REMIND_OWE = 'The only reminder I can set is for money you owe a friend: say "I owe Jay £20" and I\'ll find a good day to pay and remind you. For anything else, a reminder on your phone is the surest way.';

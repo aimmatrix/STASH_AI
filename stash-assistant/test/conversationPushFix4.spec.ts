@@ -505,8 +505,8 @@ describe('10 (L2, L3). periods the week\'s status was given for: answered by cod
   });
   it('"this tax year" is a period, never a tax-advice refusal; tax advice is still refused', async () => {
     const w = await reviewed();
-    expect(await w.ask('how much did i spend this tax year')).not.toMatch(/can't advise/);
-    expect(await w.ask('should i pay less tax this tax year')).toMatch(/can't advise/);
+    expect(await w.ask('how much did i spend this tax year')).not.toMatch(/regulated financial advice/);
+    expect(await w.ask('should i pay less tax this tax year')).toMatch(/regulated financial advice/);
   });
 });
 

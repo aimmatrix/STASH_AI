@@ -7,7 +7,7 @@
 // said. A wrongly missed plan costs one evening text; a wrongly saved one sends a text about something that is not happening.
 import { describe, expect, it } from 'vitest';
 import { createStore } from '../src/store/store';
-import { createClock, londonAt } from '../src/clock';
+import { createClock, londonAt, toLocalIsoDay } from '../src/clock';
 import { createRecordingSender } from '../src/transport/outbox';
 import { signUp } from './support/signUp';
 import { handleInbound } from '../src/brain/router';
@@ -182,11 +182,13 @@ describe('in the chat: no plan reply and no evening text', () => {
     expect(state.memories ?? []).toEqual([]);
   });
 
+  // (Terra fix, 20 Nov 2026, T1#10: "last friday" is a day of the last week: the spend goes on THAT Friday, never today.)
   it('"drinks were £25 last friday" is not logged as today\'s spending and no text goes out on Thursday evening', async () => {
     const { deps, say, state } = await setup();
+    const today = toLocalIsoDay(deps.clock.now(), 'Europe/London');
     const out = await say('drinks were £25 last friday');
     expect(out[0].text).not.toContain('Nice, drinks');
-    expect(state.txns.filter((t) => t.type === 'cash_manual')).toEqual([]);
+    expect(state.txns.filter((t) => t.type === 'cash_manual' && t.date === today)).toEqual([]);
     const sent = await advanceTo(deps, londonAt('2026-11-12', '19:00'), { everyday: false });
     expect(sent.filter((m) => m.kind === 'event_eve')).toEqual([]);
   });

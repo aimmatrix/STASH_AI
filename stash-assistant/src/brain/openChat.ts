@@ -230,10 +230,14 @@ export function spendingBetween(state: UserState, snap: Snapshot, from: IsoDay, 
   const bought: Txn[] = [];
   let bills = 0;
   const add = (m: Map<Category, number>, c: Category, v: number) => m.set(c, (m.get(c) ?? 0) + v);
+  // (Terra test, 20 Nov 2026: rent paid to a person, "R JONES", is a bill whose payment has no kind of its own ("Other"): it was listed
+  // as "other things" and called the most spent outside bills. A bill is rent and housing when the engine reads it as housing, else
+  // bills, unless its payment has a kind of its own.)
+  const housing = new Set(a.obligations.filter((o) => o.kind === 'housing' || /\b(?:rent|mortgage|landlord|lettings)\b/i.test(o.label)).flatMap((o) => o.txnIds));
   for (const t of inRange) {
     if (!billIds.has(t.id)) continue;
     if (t.amount >= 0 || t.type === 'transfer_own' || t.category === 'Savings') continue;
-    const cat: Category = t.category === 'Housing' ? 'Housing' : t.category ?? 'Bills';
+    const cat: Category = t.category === 'Housing' || housing.has(t.id) ? 'Housing' : !t.category || t.category === 'Other' ? 'Bills' : t.category;
     add(byCat, cat, -t.amount);
     bills -= t.amount;
     bought.push(t);
@@ -455,7 +459,11 @@ export function moneyFacts(state: UserState, snap: Snapshot, o: { ask?: string }
   const howWeekIsWorkedOut = {
     moneyInPerWeek: fig(plan.incomeWeekly, 'earned'), billsSetAsidePerWeek: fig(plan.obligationsWeekly, 'spent'),
     goalsSetAsidePerWeek: fig(plan.goalsWeekly, 'saved'), smallCushion: fig(plan.buffer, 'amount'), weeklyAmount: fig(plan.budget, 'amount'),
-    sum: 'weeklyAmount = moneyInPerWeek - billsSetAsidePerWeek - goalsSetAsidePerWeek - smallCushion',
+    sum: 'weeklyAmount = moneyInPerWeek - billsSetAsidePerWeek - goalsSetAsidePerWeek - smallCushion, rounded down to the pound',
+    // (Terra test, 20 Nov 2026: in the week they joined the model called this week's part amount "your weekly amount of £98" beside the
+    // full week's parts, which make £230. This week's own figure is said apart, with the day it counts from.)
+    ...(plan.prorated && plan.budget > 0 ? { thisWeekOnly: { amount: fig(plan.available, 'amount'), countsFrom: day(plan.countFrom),
+      note: 'They joined part way through this week, so this week counts only the days from countsFrom: never call this amount their weekly amount; the full week is weeklyAmount.' } } : {}),
   };
   const spendBetween = (from: IsoDay, to: IsoDay, everyday: boolean) => { const sp = spendingBetween(state, snap, from, to); return everyday ? sp.everyday : sp.total; };
   const daysIn = Math.round((Date.parse(today) - Date.parse(monthStart(today))) / 86_400_000);
@@ -640,7 +648,8 @@ export function moneyFacts(state: UserState, snap: Snapshot, o: { ask?: string }
 
 /** Added to the reply system prompt when moneyFacts are present. */
 export const OPEN_CHAT_RULES = 'moneyFacts holds their bills, income, paydays and spending by kind and period: quote its figures and days exactly as written, each in the same sentence as what it is and its period ("£143 on food this month"). '
-  + 'You cannot log, change, save, move or buy anything: to log a spend they text e.g. "spent £12 on lunch". '
+  // (Terra round 6, G1: "You cannot log, change..." taught the model to open with "I cannot"; that only Stash's code acts is said below.)
+  + 'To log a spend they text e.g. "spent £12 on lunch". '
   // Conversation push (17 Nov 2026, tester D): answer what was asked, in the period asked, about the one thing asked.
   + 'Answer exactly what was asked in the first sentence: the period, kind, one goal or one bank they named (spending.<period>; todayAndWeek; a goal\'s onTrack, shortBy, neededPerWeek; nextPay.billsDueBeforeIt for before payday; biggestPayments). One goal asked: that goal only. '
   // Gemini replies (19 Nov 2026): the questions the cheap model answered from the wrong fact, each pointed at its fact.
@@ -653,10 +662,14 @@ export const OPEN_CHAT_RULES = 'moneyFacts holds their bills, income, paydays an
   + 'Never offer to do something you cannot do here (send links, buy, set reminders), and never say you did, changed or left something (sent, saved, paid, linked, logged, set up, cancelled): only Stash\'s own code does those. Never write a link, a web address or a phone number. '
   + 'Read a follow-up ("which of those", "and last month?", "why?") as about what was just said, answering from your own earlier messages in recent. '
   + 'Give a day as written (e.g. "Mon 30 Nov"), never a count of days or weeks you worked out (an income\'s daysUntilNext may be said as written). '
-  + 'For a hello or thanks answer briefly; for anything not about their money (poems, jokes, stories, facts, other apps or websites) say in one line that you only help with money. '
+  + 'For a hello or thanks answer briefly; for anything not about money at all (poems, jokes, stories, other apps or websites) say in one line that you\'re here for their money. '
   + '"Is that bad / ok?" judges what was just said: yes or no from the figures, and why, in a sentence or two. '
   + 'Asked to explain your last message or say more: explain what its figures mean and why in new words, starting with the new part; never restate it. '
-  + 'If moneyFacts does not hold the answer, say so briefly and offer what you can tell them.';
+  // Terra round 6 (G1): "If moneyFacts does not hold the answer, say so" made every general question a denial ("I cannot tell you how much
+  // you will have by Easter... I can only tell you about..."), which the guard refuses. A money question is answered, from the figures it has.
+  + 'A money question moneyFacts does not cover (a term, is an overdraft or card costly, pros and cons): answer in plain general words, with their figures where they fit; facts, never what they should do. '
+  + 'A later date ("by Easter", "by March"): give what leads there (week.canSpendThisWeek, a goal\'s saved and perWeek) and the date asked, never a total you made. '
+  + 'Never open with what you cannot do, and never write "I only" or "I can only".';
 
 /** A long reply reads as short paragraphs in a chat bubble: one sentence each once it runs past about two lines. */
 export function asParagraphs(text: string): string {
@@ -725,6 +738,9 @@ function shopForModel(t: Txn): string {
 /** A payment's name in a list. A payment to a person shows as "Bank transfer" (privacy: the thread a model may read never holds a
  *  person's name; Terra round 7 saw "someone" from the model, which reads worse). */
 function payLabel(x: Txn): string {
+  // (Terra test, 20 Nov 2026: a spend they logged, "uber home was like 14 quid", is listed under its own name, never as "Bank transfer":
+  // its two words only looked like a person's name.)
+  if (x.type === 'cash_manual') return merchantName(x) || x.description;
   if (isPersonToPerson(x) || (x.type !== 'card' && looksLikePerson(x))) return 'Bank transfer';
   // A shop name that is a web address ("GUMTREE.COM", "AMAZON.CO.UK") becomes a link preview in Messages and splits the list: drop the ending.
   return (merchantName(x) || x.description).replace(/\b([A-Za-z0-9-]+)\.(?:co\.uk|com|net|org|io|uk|co)\b/gi, '$1');

@@ -24,8 +24,16 @@ export function heldNote(from: string): string {
 }
 
 /** `total`: totalPlain, totalNet or totalBackMore (review fix 2, finding 2: the lines, money back included, add up to it). */
-export function breakdown(period: string, lines: string[], total: string, top: { what: string; amount: string } | null): string {
-  return paragraphs(`Where your money went ${period}:`, bulletLines(lines), `${total}${top ? ` Leaving out bills, the most went on ${top.what} (${top.amount}).` : ''}`);
+/**
+ * Terra test (20 Nov 2026): "Leaving out bills, the most went on other things (£810)" under a list led by rent (£1,120) read as wrong.
+ * The biggest line is said first, plainly; when that is bills or rent, the biggest everyday kind after it.
+ */
+export function breakdown(period: string, lines: string[], total: string, top: { what: string; amount: string } | null,
+  biggest: { what: string; amount: string; bills: boolean } | null = null): string {
+  const most = biggest && biggest.bills
+    ? ` The most went on ${biggest.what} (${biggest.amount}).${top ? ` Leaving out bills and rent, it was ${top.what} (${top.amount}).` : ''}`
+    : top ? ` The most went on ${top.what} (${top.amount}).` : '';
+  return paragraphs(`Where your money went ${period}:`, bulletLines(lines), `${total}${most}`);
 }
 export function totalPlain(total: string): string { return `${total} in all.`; }
 export function totalNet(spent: string, back: string, net: string): string { return `${spent} spent, ${back} back: ${net} in all.`; }

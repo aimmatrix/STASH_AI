@@ -16,7 +16,7 @@ import { capByBalance } from '../engine/balanceCap';
 import { privateModeOn } from '../lock/privateMode';
 import { billAmount, dueWhen, money, moneyLeft } from '../copy/format';
 import { spendingBetween } from './openChat';
-import { WORRY_LEADS, worryCopy } from '../copy/worry';
+import { WORRY_LEADS, smallTalkCopy, worryCopy } from '../copy/worry';
 import { SHORT_MONTH_LEAD } from '../copy/ask';
 
 /** Lower case, curly quotes plain, "dont" / "don't" the same, no end punctuation. */
@@ -59,7 +59,7 @@ export function vagueFollowUp(raw: string): { money: boolean } | null {
  * "sure" are read as a yes by the rules and keep their own reply (afford.ts noted, or the yes to what is open). A bare "hmm" is no
  * acknowledgement (it is thinking): it keeps its reply too.
  */
-const ACK = /^(?:(?:hmm+|hm+|mm+|ah+|oh+|ahh+|ohh+)\s+(?:ok|okay|okey|k|right|i see|fair|fair enough|got it|gotcha)|(?:ok|okay)\s+(?:fair|fair enough|i see|makes sense|that makes sense|gotcha|got you)|fair enough|fair|makes sense|that makes sense|i see|i get it|gotcha|got you|understood|right ok|right okay|right i see)(?:\s+(?:then|thanks|cheers|mate))?$/;
+const ACK = /^(?:(?:hmm+|hm+|mm+|ah+|oh+|ahh+|ohh+)\s+(?:ok|okay|okey|k|right|i see|fair|fair enough|got it|gotcha)|(?:ok|okay)\s+(?:fair|fair enough|i see|makes sense|that makes sense|gotcha|got you)|fair enough|fair|makes sense|that makes sense|i see|i get it|gotcha|got you|understood|right ok|right okay|right i see|sound|sound as|safe|bet|say less|ight|aight|sweet as|nice one|ok sound|okay sound|ok safe)(?:\s+(?:then|thanks|cheers|mate|bro))?$/;
 export function plainAck(raw: string): boolean {
   const t = plain(raw);
   return !!t && !t.includes('?') && ACK.test(t);
@@ -222,4 +222,35 @@ export function nextAgain(state: UserState, snap: Snapshot): string {
 /** Help asked again straight after the help menu: never the menu twice in a row. */
 export function helpAgain(): string {
   return worryCopy.HELP_AGAIN;
+}
+
+/**
+ * Terra round 2 (R2): "dont judge me" and "sorry, long day" got a kind line from the model and then a dump of their figures. A feeling, an
+ * apology or small talk said on its own (the whole text, nothing asked, no figure) gets one short kind line here, by code, and nothing
+ * else. crisisTurn.ts runs first and still wins; a money worry ("im so stressed about money") is moneyWorry's. Null for anything else.
+ */
+const LOL = '(?:(?:lol|lmao|haha+|ha|omg|oh|ah|aw|ugh|soz)\\s+)*';
+const SMALL_TALK: [RegExp, string][] = [
+  [new RegExp(`^${LOL}(?:please |pls )?(?:dont|do not) judge(?: me)?(?: (?:lol|haha+|pls|please))?$`), smallTalkCopy.NO_JUDGING],
+  [new RegExp(`^${LOL}(?:(?:sorry|soz|sry|my bad|oops|whoops|my mistake|apologies)\\s*)+(?:(?:its been |it'?s been |been |just |had )?(?:a )?(?:long|rough|bad|hard|busy|tough|mad) (?:day|week|one|night|shift))$`), smallTalkCopy.SORRY_DAY],
+  [new RegExp(`^${LOL}(?:(?:sorry|soz|sry|my bad|oops|whoops|my mistake|apologies|sorry about that|sorry for that|sorry for being (?:rude|grumpy|moody|short))\\s*)+(?:lol|haha+|x+)?$`), smallTalkCopy.SORRY],
+  [new RegExp(`^${LOL}(?:ugh+|urgh+|argh+|sigh|meh|bleh|ffs)$`), smallTalkCopy.ROUGH],
+  [new RegExp(`^${LOL}(?:(?:its been |it'?s been |been |having |had |what )?(?:a )?(?:long|rough|bad|hard|tough|shit|crap|horrible|awful|mad|busy) (?:day|week|one|night|shift)(?: (?:today|honestly|tbh|lol))?)$`), smallTalkCopy.ROUGH],
+  [new RegExp(`^${LOL}(?:i'?m|im|i am|feeling|feel|so|really|just|proper|absolutely|soo+)(?: (?:so|really|soo+|proper|just|absolutely|super))* (?:tired|exhausted|knackered|shattered|drained|wiped out|done in)(?: (?:today|tonight|lol|tbh|honestly))?$`), smallTalkCopy.TIRED],
+  [new RegExp(`^${LOL}(?:(?:thanks|thank you|ty|cheers|thx) (?:for (?:listening|being there|that|the chat|hearing me out|understanding|being patient|your patience)|anyway)|appreciate (?:it|you|that))(?: (?:x+|lol|mate|stash))?$`), smallTalkCopy.THANKS],
+  // Terra round 3 (S1, T#30, D#30, T#26, T#6): "gn" got the greeting, "sound" the balance, "nah im fine just moaning" a list of spends and
+  // "bruh thats not much" the figures again. A goodnight, a UK "ok" ("sound", "safe", "bet"), a moan said to be only a moan, and a sigh
+  // at the amount each get one kind line, no figures.
+  [new RegExp(`^${LOL}(?:cheers|thanks|thank you|thanx|ta|thx|ty|nice one|ta very much)(?: (?:love|hun|babe|pet|darling|duck|me duck|mate|bro|pal|g|x+|so much|a lot|very much|stash|again))+$`), smallTalkCopy.THANKS],
+  [new RegExp(`^${LOL}(?:ok(?:ay)? |right |anyway |well )?(?:gn+|g ?n ?x+|gnight|g'?night|nite|nighty? ?night|night(?: night)?|good ?night|nn|sleep (?:well|tight)|(?:i'?m |im )?(?:off to|going to|heading to|gonna go to|gotta go to) (?:bed|sleep)|(?:time for|off to) bed)(?: (?:all|then|now|x+|mate|bro|stash|love|lol|everyone))*$`), smallTalkCopy.NIGHT],
+  [new RegExp(`^${LOL}(?:sound|sound (?:mate|bro|one|as|that|cheers|thanks)|safe|safe (?:bro|mate|g)|bet|say less|ight|aight|alright cool|cool cool|kk+|nice one|ok sound|ok safe|sweet as|righto|right o|ok cool|okay cool)(?: (?:mate|bro|g|lol|x+|then|thanks|cheers|ta))*$`), smallTalkCopy.ACK],
+  [new RegExp(`^${LOL}(?:(?:nah|no|na|nope|its fine|it'?s fine|all good|honestly|im fine|i'?m fine|i'?m ok(?:ay)?|im ok(?:ay)?|ignore me|dont mind me|don'?t worry)\\s*)*(?:(?:i'?m |im |i was |was |just |only |i'?m just |im just |i was just )+)(?:moaning|venting|ranting|having a (?:moan|rant|vent|whinge)|whinging|complaining|letting off steam|being dramatic|being moody|saying)(?: (?:lol|haha+|tbh|honestly|mate|x+|about it|innit))*$`), smallTalkCopy.JUST_MOANING],
+  [new RegExp(`^${LOL}(?:bruh+|bro|wow|man|mate|damn|dang|great|brilliant|ffs|jeez|blimey|well|oof|yikes|welp)?\\s*(?:that'?s|thats|thats|its|it'?s|that is|it is)? ?(?:not (?:much|a lot|loads|great|very much)|(?:so |really |pretty |very |well )?(?:little|low|tiny|small|nothing|rubbish|depressing|grim|tight|bleak))(?: (?:is it|innit|then|tbh|honestly|lol|haha+|mate|bro|man|for a week|for the week|to live on))*$`), smallTalkCopy.NOT_MUCH],
+];
+export function smallTalkReply(raw: string): string | null {
+  if (String(raw ?? '').includes('?')) return null; // ("sorry?" is "what did you say", never an apology)
+  const t = plain(raw).replace(/[,!]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!t || t.length > 60 || /\d|[£₦$€]/.test(t)) return null;
+  for (const [re, line] of SMALL_TALK) if (re.test(t)) return line;
+  return null;
 }

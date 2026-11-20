@@ -136,7 +136,8 @@ describe('4. "partly seen" is per linked bank', () => {
 describe('5. no bank linked: money in is never said as "£0 in"', () => {
   it('"am i spending more than i earn" with no bank leaves money in out and says why', async () => {
     const w = await person({ seed: false });
-    w.edit((st) => { delete st.bank; st.moreBanks = []; });
+    // (Terra test, 20 Nov 2026: a launch-flow person, personaId 'bank'; a demo persona's own history shows its money in, seesMoneyIn.)
+    w.edit((st) => { delete st.bank; st.moreBanks = []; st.profile.personaId = 'bank'; });
     const out = await w.ask('am i spending more than i earn?');
     expect(out).not.toMatch(/£[\d,.]+ in,|£0 in/);
     expect(out).toMatch(/can't see money coming in without a bank linked/);

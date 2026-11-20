@@ -49,7 +49,8 @@ const SWEEP: [string, RegExp][] = [
   ['where did my money go last month', /Where your money went last month \(October\)/],
   ['and the month before?', /Where your money went in September/],
   ['how much on transport the past fortnight', /on transport in the last 14 days/],
-  ['how much did i spend on eating out over the weekend', /on food last weekend \(7 Nov to 8 Nov\)/],
+  // (Terra test, 20 Nov 2026: eating out is its own payments, never all food said as it.)
+  ['how much did i spend on eating out over the weekend', /on eating out and takeaways last weekend \(7 Nov to 8 Nov\)/],
   ['how close am i to my holiday', /still to save for Holiday/],
   ['how much is left this week tbh', /left this week/],
   ['how much did i spend the week before last', /spent the week of 26 Oct \(2 weeks ago\)/],

@@ -35,10 +35,11 @@ interface Row { fn: string; run: Fn; claims: string[]; others: string[] }
 const TABLE: Row[] = [
   {
     fn: 'kindPeriodReply', run: (r, st, sn) => kindPeriodReply(r, st, sn),
-    claims: ['how much on food this month', 'what did i spend on transport last week?', 'what did i blow on eating out this month', 'shopping in october?'],
+    // (Terra test, 20 Nov 2026: a typical month is answered now, from the last full months: "what do i usually spend on food a month?".)
+    claims: ['how much on food this month', 'what did i spend on transport last week?', 'what did i blow on eating out this month', 'shopping in october?', 'what do i usually spend on food a month?'],
     others: ['set a food budget this month', 'should i spend less on food this month?', 'is my food spending this month normal?', 'can i afford food shopping this week?',
       'spent 20 on food this month', 'i spent loads on food last month lol', "what's my food limit this month", 'how much should i save on food this month',
-      'food this month vs last month?', 'why is food so high this month?', 'what do i usually spend on food a month?', 'spent twenty quid on food yesterday?'],
+      'food this month vs last month?', 'why is food so high this month?', 'spent twenty quid on food yesterday?'],
   },
   {
     fn: 'breakdownReply', run: (r, st, sn) => breakdownReply(r, st, sn),
@@ -332,7 +333,9 @@ describe('review fix 2: the new answers on the edge data', () => {
 
   it('no bank linked: no pay day, no money in said as a figure, a period before what Stash holds is said as such', async () => {
     const w = await world({ seed: false, noModel: true });
-    w.edit((s) => { delete s.bank; s.moreBanks = []; });
+    // (Terra test, 20 Nov 2026: a launch-flow person, personaId 'bank'. A demo persona's own history with no bank record now shows its money
+    // in: brain/askAnswers.ts seesMoneyIn.)
+    w.edit((s) => { delete s.bank; s.moreBanks = []; s.profile.personaId = 'bank'; });
     expect(payDayReply('when do i get paid', w.s(), w.snap())).toEqual({ text: askCopy.NO_MONEY_IN_SEEN });
     expect(await w.ask('how much came in last month')).toMatch(/can't see money coming in without a bank linked/);
     const held = heldFrom(w.s(), w.snap());

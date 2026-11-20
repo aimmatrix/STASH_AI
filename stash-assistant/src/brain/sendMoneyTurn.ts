@@ -211,8 +211,12 @@ export function readSendSentence(raw: string): SendSentence | null {
   const a = AMOUNT_FIRST.exec(s);
   const b = a ? null : NAME_FIRST.exec(s);
   const l = a || b ? null : NAME_LEAD.exec(s);
-  const [amountTok, nameTok, reasonTok] = a ? [a[1], a[2], a[3]] : b ? [b[2], b[1], b[3]] : l ? [l[2], l[1], l[3]] : [];
-  if (!amountTok || !nameTok) return null;
+  const [amountTok, typedName, reasonTok] = a ? [a[1], a[2], a[3]] : b ? [b[2], b[1], b[3]] : l ? [l[2], l[1], l[3]] : [];
+  if (!amountTok || !typedName) return null;
+  // Terra stress test (20 Nov 2026, T3#20): "pay my mum 50 on friday" is a payment to Mum. "my" before a family word is dropped; "my
+  // rent", "my card" and the rest still never read as a person (NOT_A_PERSON below).
+  const family = /^my\s+(mum|mam|mom|mummy|mother|dad|daddy|father|nan|nana|nanna|gran|granny|grandma|grandad|grandpa|sister|sis|brother|bro|auntie|aunty|aunt|uncle|cousin|wife|husband|partner|boyfriend|girlfriend|son|daughter|stepdad|stepmum|flatmate|housemate)$/i.exec(typedName.trim());
+  const nameTok = family ? family[1] : typedName;
   const words = nameTok.split(/\s+/);
   if (l && words.some((w) => NOT_LEAD.has(w.toLowerCase()))) return null;
   if (words.some((w) => NOT_A_PERSON.has(w.toLowerCase()))) return null;

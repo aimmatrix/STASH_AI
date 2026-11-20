@@ -550,7 +550,7 @@ describe('limits', () => {
 
   it('who with is not said: one question, nothing saved', async () => {
     const w = await world();
-    expect(texts(await w.say('split £90 three ways'))).toEqual([copy.askWho(9000, 'GBP')]);
+    expect(texts(await w.say('split £90 three ways'))).toEqual([copy.askWho(9000, 'GBP', undefined, 3)]); // (Terra round 2, R3: with the shares)
     expect(texts(await w.say('split £60 between us'))).toEqual([copy.askWho(6000, 'GBP')]);
     expect(w.s().flow).toBeUndefined();
   });

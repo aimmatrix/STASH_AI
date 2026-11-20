@@ -12,13 +12,16 @@ import { normaliseText } from './rules';
 import { CATEGORY_WORDS } from './planTurn';
 
 /** Words that add nothing to what is asked ("pls", "rn", "exactly"). Dropped before a text is compared with a canonical phrasing. */
-const FILLER = /\b(?:please|pls|plz|mate|stash|hey|hi|hiya|ok|okay|so|um|erm|right now|rn|atm|at the moment|now|just|quickly|quick|exactly|currently|lol|tbh|again pls)\b/g;
+// (Terra test, 20 Nov 2026: "bro how much did i blow on takeaways last week fr": bro, bruv, fr, ngl and fam are filler too.)
+const FILLER = /\b(?:please|pls|plz|mate|stash|hey|hi|hiya|ok|okay|so|um|erm|right now|rn|atm|at the moment|now|just|quickly|quick|exactly|currently|lol|tbh|again pls|bro|bruv|fr|ngl|fam)\b/g;
 
 /**
  * Review fix 3 (sweep): the short forms and slips people type for a period or a question word ("this mnth", "in jan", "wat did i spend
  * yday", "hw much"), read as the words the shapes and periodOf know. Whole words only; "may" and "march" are never shortened here.
  */
 const TYPOS: [RegExp, string][] = [
+  // (Terra test, 20 Nov 2026: "hw mch lft tdy". Before "hw", which reads "how" only before "much".)
+  [/\b(?:mch|muh|mutch)\b/g, 'much'], [/\b(?:lft|lef)\b(?= (?:today|for|this|to|of|in|on|till|until|after|tdy|tday)\b|$)/g, 'left'],
   [/\b(?:mnth|mth|mnt|monh|moth)\b/g, 'month'], [/\b(?:wk|wek|weeek)\b/g, 'week'], [/\b(?:wat|wot|wht|waht)\b/g, 'what'],
   [/\b(?:hw|hwo|ho)\b(?= much| many| am| is| are| did| do)/g, 'how'], [/\b(?:spnd|spedn|spned)\b/g, 'spend'], [/\b(?:spnt|spet)\b/g, 'spent'],
   [/\bjan\b/g, 'january'], [/\b(?:feb|febuary)\b/g, 'february'], [/\bapr\b/g, 'april'], [/\bjun\b/g, 'june'], [/\bjul\b/g, 'july'],
@@ -214,12 +217,26 @@ export function kindsOf(raw: string): { word: string; category: string }[] {
   const words: [string, string][] = ([...CATEGORY_WORDS.filter(([w]) => !['other', 'fun', 'meals', 'subs', 'everything else', 'other stuff', 'other spending'].includes(w)).map(([w, c]) => [w, c] as [string, string]),
     ['bills', 'Bills'], ['rent', 'Housing'], ['housing', 'Housing'], ['coffee', 'Food'], ['coffees', 'Food'], ['takeout', 'Food']] as [string, string][])
     .sort((a, b) => b[0].length - a[0].length);
+  // (Terra test, 20 Nov 2026: "groceries vs eating out" names two parts of food, each kept: a part of a kind, SUB_KIND, is its own.)
+  const keyOf = (w: string, c: string) => SUB_KIND[w] ?? c;
   for (const [w, c] of words) {
     const re = new RegExp(` ${w.replace(/ /g, ' ')} `);
-    if (re.test(t)) { if (!out.some((o) => o.category === c)) out.push({ word: w, category: c }); t = t.replace(re, ' '); }
+    if (re.test(t)) { if (!out.some((o) => keyOf(o.word, o.category) === keyOf(w, c))) out.push({ word: w, category: c }); t = t.replace(re, ' '); }
   }
   return out;
 }
+
+/**
+ * Terra test (20 Nov 2026): the words that name PART of a kind of spending, answered from the payments themselves (askAnswers.ts
+ * subKindOf): eating out and groceries are parts of food, fuel and petrol a part of transport.
+ */
+export type SubKind = 'eating_out' | 'groceries' | 'fuel';
+export const SUB_KIND: Readonly<Record<string, SubKind>> = {
+  'eating out': 'eating_out', restaurants: 'eating_out', takeaways: 'eating_out', takeaway: 'eating_out', takeout: 'eating_out',
+  takeouts: 'eating_out', 'dining out': 'eating_out', 'meals out': 'eating_out', lunches: 'eating_out', coffee: 'eating_out', coffees: 'eating_out',
+  groceries: 'groceries', grocery: 'groceries', 'food shopping': 'groceries', 'grocery shopping': 'groceries',
+  fuel: 'fuel', petrol: 'fuel',
+};
 
 /** Goals as the person has them (active or paused). */
 export function openGoals(state: UserState): Goal[] {

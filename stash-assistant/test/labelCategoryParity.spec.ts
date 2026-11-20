@@ -48,7 +48,7 @@ const TABLE: [text: string, amount: number, day: string | null, category: string
   ['got dinner £25 with sam', 2500, null, 'Food', 'dinner'],
   ['paid £30 for drinks with the team', 3000, null, 'Food', 'drinks'],
   ['bought flowers for £15 for my mum', 1500, null, 'Other', 'flowers'],
-  ['spent £40 on food at tesco', 4000, null, 'Food', 'food'],
+  ['spent £40 on food at tesco', 4000, null, 'Food', 'food at tesco'], // (Terra round 2, R6: a known shop straight after the thing is kept)
   ['bought a book for £8 off amazon', 800, null, 'Shopping', 'book'],
   ['spent £22 on a gift for my brother', 2200, null, 'Shopping', 'gift'],
   ['spent £16 on cinema tickets for me and sam', 1600, null, 'Entertainment', 'cinema tickets'],
@@ -56,9 +56,9 @@ const TABLE: [text: string, amount: number, day: string | null, category: string
   ['spent £35 at boots for medicine', 3500, null, 'Health', 'medicine'],
   ['bought a train ticket for £35 to london', 3500, null, 'Transport', 'train ticket'],
   ['lunch with jay £15', 1500, null, 'Food', 'lunch'],
-  ['£30 groceries from lidl', 3000, null, 'Food', 'groceries'],
+  ['£30 groceries from lidl', 3000, null, 'Food', 'groceries at lidl'],
   ['spent £25 at m&s', 2500, null, 'Other', 'm&s'],
-  ['spent £8 on lunch at pret', 800, null, 'Food', 'lunch'],
+  ['spent £8 on lunch at pret', 800, null, 'Food', 'lunch at pret'],
   ['paid £12, will pay 20 tomorrow', 1200, null, 'Other', undefined],
 ];
 describe('labels name the thing; amount, day and category are the base\'s', () => {

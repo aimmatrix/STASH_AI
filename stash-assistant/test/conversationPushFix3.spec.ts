@@ -140,7 +140,8 @@ describe('2. one week, one set of figures: the review, the breakdown, kind total
     expect(await w.ask('how am i doing')).toContain(`${money(spent)} of`);
     const where = await w.ask('where did my money go this week');
     expect(where, where).toMatch(either(top[1]));
-    expect(where).toMatch(new RegExp(`the most went on ${top[0] === 'Shopping' ? 'shopping' : top[0].toLowerCase()}`));
+    // (Terra test, 20 Nov 2026: the biggest line is said plainly first; after bills or rent, the biggest everyday kind.)
+    expect(where).toMatch(new RegExp(`(?:the most went on|leaving out bills and rent, it was) ${top[0] === 'Shopping' ? 'shopping' : top[0].toLowerCase()}`, 'i'));
     const kind = top[0] === 'Shopping' ? 'shopping' : top[0].toLowerCase();
     expect(await w.ask(`how much did i spend on ${kind} this week`)).toMatch(either(top[1]));
     const facts = moneyFacts(st, snap).prompt as { spending: Record<string, { byCategory: Record<string, string> }> };
@@ -226,7 +227,8 @@ describe('4. the period asked is the period answered: never this week for anothe
     expect(locked).not.toMatch(/ACME|£2,140/);
     expect(locked).toMatch(/stash\.test/);
     const none = await person({ seed: false });
-    none.edit((st) => { delete st.bank; st.moreBanks = []; });
+    // (Terra test, 20 Nov 2026: a launch-flow person, personaId 'bank'; a demo persona's own history shows its money in, seesMoneyIn.)
+    none.edit((st) => { delete st.bank; st.moreBanks = []; st.profile.personaId = 'bank'; });
     expect(await none.ask('who pays me')).toMatch(/can't see money coming in without a bank linked/);
   });
 });

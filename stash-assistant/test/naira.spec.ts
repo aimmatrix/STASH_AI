@@ -187,6 +187,7 @@ describe('1b. rework round 1: a single "m" is a million only when attached; a sp
     // (£1.5m is above the pound cap of £1,000,000, so a pound user gets the cap line; £1m, exactly the cap, is logged.)
     const flat = await world('GBP');
     await flat.say('spent £1m on a flat');
+    await flat.say('yes'); // (Terra fix, 20 Nov 2026: over £10,000 is asked about first; the yes logs it)
     expect(flat.store.require(flat.userId).txns.at(-1)).toMatchObject({ amount: -100_000_000 });
     const over = await world('GBP');
     const overOut = await over.say('spent £1.5m on a flat');
@@ -232,6 +233,7 @@ describe('1b. rework round 1: a single "m" is a million only when attached; a sp
     expect(ngn.store.require(ngn.userId).txns.at(-1)).toMatchObject({ amount: -150_000_000 });
     // and exactly the cap is allowed
     await gbp.say('spent £1,000,000 on a house');
+    await gbp.say('yes'); // (Terra fix: over £10,000 is asked about first; the yes logs it)
     expect(gbp.store.require(gbp.userId).txns.at(-1)).toMatchObject({ amount: -100_000_000 });
   });
 });

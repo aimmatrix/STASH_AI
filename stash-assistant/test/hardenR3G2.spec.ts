@@ -24,11 +24,12 @@ describe('R3 G2.1: the off-money line never answers a money text (T1 SPEND-8/9, 
     });
   }
 
-  it('"lunch 12" is asked about, then logged on yes', async () => {
+  // Terra fix (20 Nov 2026, T1#2, T1#4, T3#10): "lunch 12" is a thing and a figure, plainly a spend: logged at once (it is undoable), never
+  // "Log £12 on lunch? Reply yes or no.".
+  it('"lunch 12" is logged at once', async () => {
     const w = await chat({ switches: SWITCHES, llm: refusedModels()[0] });
-    expect(await w.say('lunch 12')).toEqual(['Log £12 on lunch? Reply yes or no.']);
     const before = w.s().txns.length;
-    expect((await w.say('yes'))[0]).toMatch(/^Got it, £12 on lunch/);
+    expect((await w.say('lunch 12'))[0]).toMatch(/^Got it, £12 on lunch/);
     expect(w.s().txns.length).toBe(before + 1);
   });
 
@@ -55,7 +56,15 @@ describe('R3 G2.1: the off-money line never answers a money text (T1 SPEND-8/9, 
     expect(JSON.stringify(w.s().txns)).toBe(before);
   });
 
-  it.each(['spent 12.505', 'spent 2,50'])('"%s" gets the unclear-amount line and logs nothing', async (text) => {
+  // (Terra fix, 20 Nov 2026, T5#15: "spent 12.505" asks about £12.51, logging nothing until the yes.)
+  it('"spent 12.505" asks about the figure to the penny and logs nothing yet', async () => {
+    const w = await chat({ switches: SWITCHES, llm: refusedModels()[0] });
+    const before = w.s().txns.length;
+    expect(await w.say('spent 12.505')).toEqual(['Did you mean £12.51? Reply yes or no.']);
+    expect(w.s().txns.length).toBe(before);
+    expect((await w.say('yes'))[0]).toMatch(/^Got it, £12\.51\./);
+  });
+  it.each(['spent 2,50'])('"%s" gets the unclear-amount line and logs nothing', async (text) => {
     const w = await chat({ switches: SWITCHES, llm: refusedModels()[0] });
     const before = w.s().txns.length;
     expect(await w.say(text)).toEqual(['I\'m not sure what you mean. Try "I spent £12 on lunch" or "what can I spend today".']);
@@ -139,7 +148,8 @@ describe('R3 G2.7: a bare "." or emoji (T5 EDGE-1)', () => {
   it.each(['.', '🙂', '...'])('"%s" gets one friendly line, never a budget figure from a model', async (text) => {
     const llm = new FakeLlm({ classify: null, reply: "£32 to spend today, £197 left this week. What's up?" });
     const w = await chat({ switches: SWITCHES, llm });
-    expect(await w.say(text)).toEqual(['Got it. Text help to see what I can do.']);
+    // (Terra stress test, 20 Nov 2026: the help pointer is gone from these lines; the old wording was the finding.)
+    expect(await w.say(text)).toEqual([text === '🙂' ? '👍' : "I'm here. Tell me what you need."]);
     expect(llm.replyCalls).toHaveLength(0);
   });
 });

@@ -181,7 +181,10 @@ export async function sweep(): Promise<{ cells: number; wrong: string[] }> {
       if (pence !== undefined && manual(after, pence) - manual(before, pence) !== 1) bad.push(`spend logged ${manual(after, pence) - manual(before, pence)}x`);
       if (kind === 'no_amount' && !o.applies?.includes('no_amount') && manual(after, 3000) !== manual(before, 3000)) bad.push('£30 logged');
       if (kind === 'correction' && after.txns.length > before.txns.length) bad.push('new spend logged');
-      if (o.applies && !o.applies.includes(kind) && out.length > 0 && !/it stays at £12/.test(out[0])) bad.push('let-go line not first');
+      // (Terra round 4, H7: a message of its own at the correction ask with no yes or no in front, a spend or a question, is answered first
+      // and the ask is put again after it, last; only a reply that leads with a yes or no (or asks something newer) lets it go, line first.)
+      const askedAgain = name === 'correction ask' && ['spend', 'spend_q', 'question'].includes(kind) && /Reply yes to make it £15/.test(out.at(-1) ?? '') && o.open(after);
+      if (o.applies && !o.applies.includes(kind) && out.length > 0 && !/it stays at £12/.test(out[0]) && !askedAgain) bad.push('let-go line not first');
       if (out.length === 0) bad.push('no reply');
       if (new Set(out).size !== out.length) bad.push('a message twice');
       if (ASKS.includes(kind) && !/this week|over|left/.test(out.join('\n'))) bad.push('question not answered');

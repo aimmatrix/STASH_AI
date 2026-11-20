@@ -502,7 +502,8 @@ describe('replies', () => {
       "You've spent £47 today, £15 over today's £32. You've got *£183 for the rest of the week*.",
     );
     expect(copy.spendToday({ day: dayState({ remainingWeek: -1200, overToday: true, overWeek: true }) })).toBe(
-      "You're *£12 past this week's amount*. Next week starts fresh on Monday.",
+      // (Terra test, 20 Nov 2026: "how much left today" with the week gone says today's figure first.)
+      "*Nothing left for today*: you're £12 past this week's amount. Next week starts fresh on Monday.",
     );
     expect(copy.spendToday({ day: dayState({ allowanceToday: 0, remainingWeek: 0 }) })).toContain('*£0 to spend today.*');
     expect(copy.spendToday({ day: dayState({ allowanceToday: 0, remainingWeek: 300 }) })).toContain('a light day helps');
@@ -556,7 +557,7 @@ describe('replies', () => {
   it('fixed phrases', () => {
     expect(copy.paused()).toBe("Paused. I won't message you. Text RESUME to start again.");
     expect(copy.pausedNotice()).toBe("I'm paused. Text RESUME to start again.");
-    expect(copy.cantAdvise()).toBe("I can't advise on money products like that, but MoneyHelper (moneyhelper.org.uk) gives free, impartial help. I can show you where your money's going, though. Want to see this month?");
+    expect(copy.cantAdvise()).toBe("I can't tell you which to pick or what to invest in, as that's regulated financial advice. MoneyHelper (moneyhelper.org.uk) gives free, impartial help. I can show you where your money's going, though. Want to see this month?");
     expect(copy.shortfallQuestion()).toBe("Your bills come to more than I can see coming in. Is there money I'm missing?\n1 Yes\n2 No, it's tight right now");
     expect(copy.didYouMean({ options: [{ key: '1', label: 'What you can spend today' }, { key: '2', label: 'How your week is going' }] })).toBe(
       'Did you mean one of these?\n1 What you can spend today\n2 How your week is going\n3 Neither', // hardening C10: "Neither" added
@@ -588,7 +589,8 @@ describe('replies', () => {
     });
     expect(rich).toContain('Set aside for goals: £25 a week');
     expect(rich).toContain('set your week at £0 for now');
-    expect(rich).toContain('You joined part way');
+    // (Terra test, 20 Nov 2026: a £0 week says nothing of the part week; one with an amount says this week's own amount, terraData.spec.ts.)
+    expect(rich).not.toContain('You joined');
     expect(rich).toContain("I haven't counted the £200 from J SMITH yet.");
     expect(rich).toContain('ACME LTD and X and more');
   });

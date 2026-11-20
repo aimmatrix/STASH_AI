@@ -23,6 +23,14 @@ export function stillSearching(): string {
 }
 
 /**
+ * Terra round 2 (R4): "any cheaper?" while the search still runs: no second search; the running one already looks at the low end, and
+ * keeps to the limit they said.
+ */
+export function stillLookingCheaper(forWhat: string, limited: boolean): string {
+  return `Your search for ${forWhat} is still running. I'll send you the cheapest I find${limited ? ', all under that' : ''}.`;
+}
+
+/**
  * An item Stash will not search for: adult products, weapons, vapes and tobacco, alcohol, gambling products (search/blocked.ts; one
  * line for all of them, task 15.2). Advice never gets here: it gets the usual "can't advise" line.
  */
@@ -285,6 +293,11 @@ export function findResult(i: {
    * for it inside FIND_LIMIT; when even one option leaves no room, the result goes without it (the caller checks with endsWith).
    */
   tail?: string;
+  /**
+   * Terra test (20 Nov 2026): what the search was for ("kettle, under £30"), said first when the result lands after the person has
+   * texted again, so it never reads as the answer to that later text.
+   */
+  forWhat?: string;
 }): string | null {
   const lines: { o: FindOptionView; line: string }[] = [];
   for (const o of i.options) {
@@ -299,7 +312,8 @@ export function findResult(i: {
     const cheapest = totals.every((t): t is Pence => t !== null) ? Math.min(...totals) : null;
     const week = i.remainingWeek;
     const left = cheapest !== null && week !== null && week > 0 && week - cheapest >= 0 ? week - cheapest : null;
-    const head = `${n === 1 ? 'Here is one I found' : `Here are ${n} I found`}${i.checked ? findCheckedNote(i.checked) : ''}:`;
+    const found = i.forWhat ? `${n === 1 ? 'here is one I found' : `here are ${n} I found`}` : `${n === 1 ? 'Here is one I found' : `Here are ${n} I found`}`;
+    const head = `${i.forWhat ? `Your search for ${i.forWhat}: ` : ''}${found}${i.checked ? findCheckedNote(i.checked) : ''}:`;
     const text = [head, ...shown.map((x) => x.line), ...(left !== null ? [findLeaves({ left, single: n === 1 })] : []), ...(i.note ? [i.note] : [])].join('\n');
     if (i.tail) {
       const withTail = `${text}\n\n${i.tail}`;

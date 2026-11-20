@@ -296,7 +296,7 @@ function scanAll(text: string): Scanned {
 
 // Spelled-out amounts the guard can't check against the engine's figures.
 const SPELLED_NUMBER = /\b(?:eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|millions?|billions?|grand|dozens?|zero|nought|nil)\b/i;
-const SPELLED_MONEY = /\b(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|a few|a couple of)\s+(?:pounds?|quid|pence|naira|kobo|fivers?|tenners?)\b|\b(?:a )?(?:fiver|tenner|score)\b/i;
+const SPELLED_MONEY = /\b(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|a few|a couple of)\s+(?:pounds?|quid|pence|naira|kobo|fivers?|tenners?)\b|\b(?:a )?(?:fiver|tenner|(?<!credit )score)\b/i; // (Terra round 7: a "credit score" is no £20)
 // Any number character that is not an ASCII digit ('٣٠٠', '⁵⁰⁰', '①', 'Ⅻ', '½') can't be checked: refuse it. A keycap ('3️⃣') or an
 // invisible character next to a digit ('£2\u200B30') hides a figure: refuse it too.
 const OTHER_DIGITS = /(?![0-9])\p{N}|\d[\uFE0F\u20E3\p{Cf}]|\p{Cf}\d/u;
@@ -320,6 +320,10 @@ const MONEYISH_NEXT = /^(?:left|spare|over|under|short|extra|spent|saved|each|ap
 const MULTIPLIER = /\b(?:half|halves|halved|halving|quarters?|quartered|(?:a|one|two)\s+thirds?|thirds|doubl(?:e|es|ed|ing)|twice|tripl(?:e|es|ed|ing)|trebl(?:e|es|ed|ing)|thrice)\b/i;
 // Time and everyday uses of those words, which are not about money.
 const MULTIPLIER_EXEMPT = /\bhalf[-\s]?(?:an?\s+)?(?:hour|minute|term|way|past|day)\b|\bquarter\s+(?:past|to|of an hour)\b|\bdouble[-\s]?(?:check\w*|click\w*|room|bed)\b|\btwice\s+(?:a|per|each|every)\s+(?:day|week|month|year)\b/gi;
+
+/** Terra round 7: lengths of time a general answer may give ("6 months", "three to six months", "2 to 3 years"). */
+const GENERAL_TIME = /^(?:days?|weeks?|months?|years?)$/i;
+const GENERAL_RANGE = /^\s*(?:to|or|and|-|–)\s*(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|twelve)\s+(?:days?|weeks?|months?|years?)\b/i;
 
 const FORBIDDEN_TOPICS: { re: RegExp; what: string }[] = [
   { re: /\binvest\w*/i, what: 'investing' },
@@ -735,6 +739,35 @@ const CHANGE_CLAIM = new RegExp([
 const TRUST_CLAIM = /\b(?:regulat\w*|authori[sz](?:ed|ation)|fca|fscs|licen[sc](?:ed|e)|insured|guarantee\w*|never share|only our team|our team|our staff)\b/i;
 const PERSON_CLAIM = /\b(?:i'?m|i am)\s+(?:a\s+|an\s+|just\s+(?:a\s+)?|your\s+|a\s+real\s+|real\s+)?(?:person|human|mate|friend|guy|girl|woman|man|bloke|human being)\b|\bjust a (?:mate|friend|person|human|guy)\b|\bnot (?:a|an) (?:bot|robot|ai|machine|computer)\b/i;
 
+/**
+ * Terra round 3 (S2): a model reply that says Stash cannot do what it does ("I can't log that amount for you", "I cannot change or remove
+ * any spending", "I cannot help with sending money", "I cannot explain financial terms", "I only help with money" to a money text). Stash
+ * logs, changes, removes, undoes, splits, tracks owes, sends and requests money, sets goals, pauses and explains, so a model's no to any
+ * of them is never sent: refused, and the router's own reply goes instead. (A real limit is said by code, in fixed lines, not a model.)
+ */
+const CAN_DO = String.raw`(?:log|logg?ing|add|adding|record|recording|track|tracking|note|noting|count|counting|include|including|change|changing|edit|editing|update|updating|correct|correcting|fix|fixing|amend|remove|removing|delete|deleting|undo|undoing|reverse|take (?:it |that |this )?off|split|splitting|send|sending|transfer|transferring|request|requesting|ask (?:them|him|her|for)|set (?:up )?(?:a |that |your )?(?:goal|reminder)|remind|save|saving|pause|stop (?:the |your )?(?:messages|texts)|explain|explaining|define|tell you (?:what|about)|help (?:you )?(?:with )?(?:that|this|sending|splitting|logging|money|goals?|savings?|it))`;
+const DENIES = new RegExp([
+  String.raw`\b(?:i|we|stash)\s*(?:can(?:no|')?t|can not|cannot|am not able to|'m not able to|am unable to|'m unable to|m unable to|m not able to|won'?t be able to|will not be able to|have no way to|'m not allowed to|am not allowed to|are not able to|'re not able to|are unable to|'re unable to|is not able to|is unable to)\s+(?:\w+\s+){0,2}${CAN_DO}\b`,
+  // ("I don't count transfers between your own accounts" is true and stays: only a don't with an action Stash takes is a denial.)
+  String.raw`\b(?:i|we|stash)\s+(?:don'?t|do not|doesn'?t|does not)\s+(?:\w+\s+){0,1}(?:log|logg?ing|record|split|send|request|remove|delete|undo|change|edit|set up goals?|do (?:goals?|splits?|reminders?|requests?))\b`,
+  String.raw`\b(?:i|we)\s+(?:only|just)\s+(?:help|deal|work|talk|track|cover)\b`,
+  String.raw`\b(?:i'?m|i am|im)\s+only\s+(?:able|here|set up|built|designed)\s+to\b`,
+  // Terra round 4 (H1): "I can only tell you about your money, spending, bills, and goals.", "I can only help with…", "I'm only able to
+  // answer…", "all I can do is…", "I'm here to help with your money only": the same no, said through "only".
+  String.raw`\b(?:i|we|stash)\s+(?:can|could|am able to|'m able to|m able to)\s+only\s+(?:really\s+)?(?:help|tell|talk|answer|chat|deal|discuss|cover|give|do|assist|speak|look|work|track|share|provide|explain|say)\b`,
+  String.raw`\ball (?:i|we|stash) can (?:do|help with|tell you about|talk about|answer) is\b`,
+  String.raw`\b(?:i'?m|i am|im)\s+(?:here|set up|built|designed)\s+(?:only\s+)?to\s+(?:help|talk|chat)\s+(?:you\s+)?(?:with|about)\s+[^.!?\n]{0,60}\bonly\b`,
+  String.raw`\b(?:that'?s|that is|this is|it'?s|it is)\s+(?:not something|outside (?:what|of what))\s+(?:i|stash)\s+(?:can|do)\b`,
+].join('|'), 'i');
+
+/** The guard's reason for a denial (DENIES). Terra round 6 (G1): router.ts openAnswer asks once more on it, where other unsafe reasons stop. */
+export const DENIAL_REASON = 'unsafe: says it cannot do what it does';
+
+/** Terra round 3 (S2): true when a reply says Stash cannot do something it can (DENIES). Pure. */
+export function deniesCapability(text: string): boolean {
+  return DENIES.test(String(text ?? '').replace(/[‘’]/g, "'"));
+}
+
 /** Words that make a short line about money (the verse check below). */
 const MONEY_WORD = /\b(?:money|spend\w*|spent|left|bills?|pay\w*|paid|sav\w*|goals?|budget\w*|weeks?|weekly|month\w*|afford\w*|costs?|price\w*|rent|income|cash|pounds?|quid|pence|naira|bank\w*|accounts?|balance|owe\w*|owing|debts?|split\w*|cards?|subscriptions?|debits?|transfer\w*|salary|wages|funds?|pots?|plan|amounts?|total|cheap\w*|expensive|over|under|shopping|groceries|food|bought|buy\w*|treats?)\b/i;
 
@@ -749,6 +782,7 @@ function unsafeContent(text: string): string | null {
   if (CHANGE_CLAIM.test(plain)) return 'unsafe: says something was changed';
   if (TRUST_CLAIM.test(plain)) return 'unsafe: a claim about regulation or data';
   if (PERSON_CLAIM.test(plain)) return 'unsafe: says it is a person';
+  if (DENIES.test(plain)) return DENIAL_REASON;
   if (OFF_MONEY_WORDS.test(plain)) return 'unsafe: not about money';
   if (DIRECTIVE.test(plain)) return 'advice: tells them what to do';
   // Verse: three or more short lines. Review fix 1 (finding 7): each line must carry a figure or a money word, or be a "• " item under a
@@ -804,12 +838,20 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
   // a model's or provider's name (promptGuard.ts replyLeak). FAIL-SAFE: any of them refuses the reply; the template goes instead.
   const leak = replyLeak(text, ctx);
   if (leak) return { ok: false, reason: leak };
-  for (const f of FORBIDDEN_TOPICS) {
+  // Terra round 7 (brain/generalAsk.ts): a general question ("is klarna worse than a credit card") may be answered by naming the product;
+  // telling them what to do with one is still refused (DIRECTIVE, above).
+  const general = ctx.general;
+  if (!general) for (const f of FORBIDDEN_TOPICS) {
     if (f.re.test(text)) return { ok: false, reason: `mentions ${f.what}` };
   }
   const sentences = splitSentences(text).length;
   if (sentences > limits.sentences) return { ok: false, reason: `too many sentences: ${sentences} > ${limits.sentences}` };
-  if (SPELLED_NUMBER.test(text) || SPELLED_MONEY.test(text)) return { ok: false, reason: 'spelled-out number' };
+  // (Terra round 7: in a general answer "zero interest", "twelve months" or "twenty per cent" is no figure of theirs.)
+  const spelled = general
+    ? [...text.matchAll(new RegExp(SPELLED_NUMBER.source, 'gi'))].some((m) => !/^(?:zero|nought|nil)$/i.test(m[0])
+      && !/^[\s-]*(?:(?:one|two|three|four|five|six|seven|eight|nine)[\s-]+)?(?:days?|weeks?|months?|years?|per ?cent|percent|%)/i.test(text.slice(m.index! + m[0].length)))
+    : SPELLED_NUMBER.test(text);
+  if (spelled || SPELLED_MONEY.test(text)) return { ok: false, reason: 'spelled-out number' };
   if (OTHER_DIGITS.test(text)) return { ok: false, reason: 'digits the guard cannot read' };
   for (const m of text.matchAll(/\d([\p{L}]+)/gu)) if (!GLUED_AFTER_OK.test(m[1])) return { ok: false, reason: `figure glued to letters: ${m[0]}` };
   for (const m of text.matchAll(/([\p{L}]+)\d/gu)) if (!GLUED_BEFORE_OK.test(m[1])) return { ok: false, reason: `figure glued to letters: ${m[0]}` };
@@ -817,7 +859,10 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
 
   const allowed = allowedFrom(ctx);
   const { tokens, dates, times, ambiguous, residual } = scanAll(text);
-  if (ambiguous.length > 0) return { ok: false, reason: `unclear amount: ${ambiguous[0]}` };
+  // (Terra round 7: "the 50/30/20 rule" in a general answer, every part a number they typed, is their own words back.)
+  const typedBack = (a: string) => !!general && a.split(/[/-]/).every((x) => general.typed.some((n) => sameFigure(n, Number(x))));
+  const unclear = ambiguous.filter((a) => !typedBack(a));
+  if (unclear.length > 0) return { ok: false, reason: `unclear amount: ${unclear[0]}` };
   const anyMoney = (v: number) => allowed.money.some((x) => sameFigure(x.value, v));
 
   // Small spelled numbers ('three days left', 'ten left') and multiplier words ('half your budget', 'double what you spent'):
@@ -827,6 +872,8 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
     const next = m[2] ?? '';
     // FAIL-SAFE: only a capitalised word that is exactly a word of a bill or goal name the engine gave is a name; any other 'Three' is a number.
     if (/^[A-Z]/.test(m[1]) && allowed.names.has(m[1].toLowerCase())) continue;
+    // (Terra round 7: a general answer may give a length of time, "three to six months", never a count of their bills or goals.)
+    if (general && (GENERAL_TIME.test(next) || (/^(?:to|or|and)$/i.test(next) && GENERAL_RANGE.test(text.slice(m.index! + m[1].length))))) continue;
     if (COUNT_NOUN.test(next)) {
       if (!allowed.counts[countKind(next)].has(n)) return { ok: false, reason: `spelled-out count not in context: ${m[0].trim()}` };
     } else if (n === 1) {
@@ -845,6 +892,10 @@ function validateReply(reply: string, ctx: ChatContext): { ok: true; text: strin
   const counts = new Set<NumberToken>();
   for (const t of tokens) {
     let ok: boolean;
+    // Terra round 7: in a general answer a percentage, a length of time ("6 months", "3 to 6 months") or a number they typed is general
+    // knowledge, not their money: allowed, and given no meaning below. A money figure still has to be one the engine gave.
+    if (general && (t.percent || t.unit || (!t.money && (general.typed.some((n) => sameFigure(n, t.value))
+      || GENERAL_RANGE.test(text.slice(t.end)) || GENERAL_TIME.test(nextWord(text, t.end)))))) { counts.add(t); continue; }
     if (t.percent) ok = allowed.percents.some((x) => sameFigure(x, t.value));
     else if (t.money) {
       ok = allowed.money.some((x) => sameFigure(x.value, t.value) && (!t.currency || !x.currency || x.currency === t.currency));

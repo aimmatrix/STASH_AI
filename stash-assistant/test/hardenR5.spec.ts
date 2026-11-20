@@ -173,7 +173,7 @@ describe('R5 item 5: general rule, with a set-up question open', () => {
     ['Bill paid me', /^How much did Bill pay you\?/],
     ['I split a pizza', /^How much was it, and who with\?/],
     ['I want a new phone', /^Want to save for it\?/],
-    ['lunch 12', /^Log £12 on lunch\? Reply yes or no\.$/],
+    ['spent 12.505 on lunch', /^Did you mean £12\.51 on lunch\? Reply yes or no\.$/], // (Terra fix: "lunch 12" is logged at once now)
     ['save for a holiday', /How much do you want to save\?$/],
   ])('"%s": the reply asks, no "Still open" line follows, and lastAsk is that question', async (text, asked) => {
     const { asksSomething } = await import('../src/brain/setupAnswer');

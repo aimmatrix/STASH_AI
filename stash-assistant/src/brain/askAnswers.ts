@@ -31,7 +31,7 @@ import { spendToday, weekStatus } from '../copy/replies';
 import { dropLead, goalSlot, PERIOD as PERIOD_RE, shapes, wholeAsk, wholeMatch } from './askWhole';
 import type { Period } from './askRead';
 import { planOn } from './planTurn';
-import { normaliseText } from './rules';
+import { normaliseText, parseRules } from './rules';
 import { billDatesUntil, goalPace, moneyInBetween, nextPayOf, spendingBetween, type Spending } from './openChat';
 import { balancesOf, type BalanceRow } from '../bank/balances';
 import { banksOf } from '../bank/banks';
@@ -39,11 +39,12 @@ import { balanceOn } from '../features';
 import { accountAmount, balanceCapLine, safeAccountName } from '../copy/balance';
 import { balancesAsOf } from './balanceTurn';
 import { capByBalance } from '../engine/balanceCap';
+import { SUB_KIND, type SubKind } from './askRead';
 import { correctionShape, DAY_NAMES, followUpShape, kindsOf, oneGoalAsked, openGoals, periodOf, questionShape, rulesOwnQuestion, tidyAsk, type PeriodKey } from './askRead';
 import * as askCopy from '../copy/ask';
 import { privateModeOn } from '../lock/privateMode';
 
-const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+export const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 /**
  * A code answer and the private-mode lock it goes out under (router.ts sayLocked), exactly as the fixed reply for that topic:
@@ -88,14 +89,14 @@ const DIGIT_SHOPS = new RegExp(String.raw`\b(at|on|with|to) (?:the )?(?:o2|02|3|
 /** Any other name of letters and digits after "at" ("at xyz-123"): a shop, unless it is a time, an ordinal or an amount ("at 3pm", "5th", "10k"). */
 const MIXED_NAME = new RegExp(String.raw`\b(at|on|with) (?:the )?((?=[a-z0-9-]*\d)(?=[a-z0-9-]*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*)${AFTER_NAME}`, 'gi');
 const NOT_A_NAME = /^\d+(?:am|pm|st|nd|rd|th|k|p|x|s|ish)$|^\d+(?:hrs?|mins?|days?|wks?|weeks?)$/i;
-function ask(raw: string): boolean {
+export function ask(raw: string): boolean {
   return asksSomething(raw) && askBare(raw);
 }
 /**
  * Review fix 2: the same gate without the question form, for shapes that can only be a question when they cover the whole text ("bills
  * next week", "money left this week", "next payday"). ("the last 14 days" names a period, not an amount.)
  */
-function askBare(raw: string): boolean {
+export function askBare(raw: string): boolean {
   // (Review fix 3, finding 8: "December 2025" and "2 weeks ago" name a period, not an amount.)
   const figures = raw.replace(/\b(?:last|past) \d{1,2} days\b/gi, ' ').replace(/\b\d{1,2} (?:weeks?|days?|months?) ago\b/gi, ' ')
     .replace(/\b(january|february|march|april|may|june|july|august|september|october|november|december),? 20\d{2}\b/gi, '$1')
@@ -115,12 +116,12 @@ function askBare(raw: string): boolean {
 // Periods, and what Stash can see
 // ---------------------------------------------------------------------------------------------------------------------------------
 
-function monthStart(day: IsoDay): IsoDay { return `${day.slice(0, 8)}01` as IsoDay; }
-function monthEnd(start: IsoDay): IsoDay {
+export function monthStart(day: IsoDay): IsoDay { return `${day.slice(0, 8)}01` as IsoDay; }
+export function monthEnd(start: IsoDay): IsoDay {
   const y = Number(start.slice(0, 4)); const m = Number(start.slice(5, 7));
   return `${start.slice(0, 8)}${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}` as IsoDay;
 }
-function shiftMonths(start: IsoDay, n: number): IsoDay {
+export function shiftMonths(start: IsoDay, n: number): IsoDay {
   const y = Number(start.slice(0, 4)); const m = Number(start.slice(5, 7)) - 1 + n;
   const yy = y + Math.floor(m / 12); const mm = ((m % 12) + 12) % 12;
   return `${yy}-${String(mm + 1).padStart(2, '0')}-01` as IsoDay;
@@ -350,6 +351,18 @@ export function heldFrom(state: UserState, snap: Snapshot): IsoDay {
 }
 
 /**
+ * Terra test (20 Nov 2026): can Stash see money coming in? With a bank linked, yes. With none, only for a demo person whose history came
+ * with their persona (the simulator's accounts: no bank record, but a bank's payments, and "no bank linked" beside them read as nonsense)
+ * and who never linked or removed one. A launch person with no bank (or one removed) sees no new money coming in, so still none; cash
+ * logs alone never show money in.
+ */
+export function seesMoneyIn(state: UserState): boolean {
+  if (banksOf(state).length > 0) return true;
+  if (state.profile.personaId === 'bank' /* (onboard.ts BANK_IN_CHAT: the launch flow) */ || (state.removedBanks?.length ?? 0) > 0) return false;
+  return state.txns.some((t) => t.type !== 'cash_manual' && t.amount > 0);
+}
+
+/**
  * Review fix 2 (finding 4): the first day Stash sees each linked bank: the oldest payment on that bank's accounts (or, with none yet,
  * the day it was linked). One bank's history can start long after another's.
  */
@@ -381,19 +394,18 @@ function coverNote(state: UserState, snap: Snapshot, from: IsoDay): string | nul
 }
 
 /** The days of a range Stash can see: null when none (the range ends before heldFrom), else from where it starts seeing. */
-function seen(range: { from: IsoDay; to: IsoDay }, held: IsoDay): { from: IsoDay; part: boolean } | null {
+export function seen(range: { from: IsoDay; to: IsoDay }, held: IsoDay): { from: IsoDay; part: boolean } | null {
   if (held > range.to) return null;
   return held > range.from ? { from: held, part: true } : { from: range.from, part: false };
 }
 
 /** What is said beside a figure about the days it covers: part of the period (heldNote), or one bank only before a day (coverNote). */
-function notesFor(state: UserState, snap: Snapshot, view: { from: IsoDay; part: boolean }): string[] {
+export function notesFor(state: UserState, snap: Snapshot, view: { from: IsoDay; part: boolean }): string[] {
   return [view.part ? askCopy.heldNote(formatDayMonth(view.from)) : null, coverNote(state, snap, view.from)].filter((x): x is string => !!x);
 }
 
 /** How a category is said back: the word they used when it is the category's own, else the category's plain name. */
 const CAT_NAME: Record<string, string> = { Food: 'food', Transport: 'transport', Shopping: 'shopping', Entertainment: 'going out', Health: 'health', Subscriptions: 'subscriptions', Bills: 'bills', Housing: 'rent and housing', Other: 'other things' };
-const FOOD_OUT = ['eating out', 'restaurants', 'takeaways', 'takeaway', 'coffee', 'dining out', 'meals out', 'lunches', 'takeout', 'takeouts', 'coffees'];
 
 /**
  * Review fix 3 (finding 5): how a set of lines and their total are said so the lines a person reads add up to the total they read: the
@@ -430,7 +442,38 @@ const KIND_SHAPES = shapes([
   `(?:and |what about |how about )?(?:my )?spending on {K}(?: {P})?`,
   `(?:and |what about |how about )?(?:how much|what) did {K} cost(?: me)?(?: {P})?`,
   `(?:and |what about |how about )?{K} {P}`,
+  // (Terra test, 20 Nov 2026: "groceries vs eating out this month", "how much do i spend on petrol a month".)
+  `(?:and |what about |how about )?(?:my )?{K} (?:vs|versus|v|compared to|compared with|against) {K}(?: {P})?`,
+  `(?:and |what about |how about )?how much (?:do|does|did) (?:i|we) (?:usually |normally |typically )?(?:spend|put|blow) on {K}${'(?: (?:a|per|each|every) (?:month|week)| (?:usually|normally|typically|on average))'}`,
+  `(?:and |what about |how about )?what (?:do|does) (?:i|we) (?:usually |normally |typically )?(?:spend|put|blow) on {K}${'(?: (?:a|per|each|every) (?:month|week)| (?:usually|normally|typically|on average))'}`,
 ]);
+
+const KIND_VS_SHAPES = shapes([`(?:and |what about |how about )?(?:my )?{K} (?:vs|versus|v|compared to|compared with|against) {K}(?: {P})?`]);
+
+/** The parts of food and transport a person can ask about (askRead.ts SUB_KIND), as a reply says them. */
+const SUB_SAID: Record<SubKind, string> = { eating_out: 'eating out and takeaways', groceries: 'groceries', fuel: 'fuel' };
+/** The supermarkets' merchant keys (fixtures/merchants.ts): their Food payments are groceries; any other Food payment is eating out. */
+const GROCER_KEYS = new Set(['TESCO', 'SAINSBURYS', 'LIDL', 'ALDI', 'ASDA', 'WAITROSE', 'MORRISONS', 'CO-OP', 'OCADO', 'ICELAND', 'M&S']);
+const FUEL_WORDS = /\b(?:fuel|petrol|diesel|pfs|filling station|forecourt)\b/i;
+const GROCERY_WORDS = /\b(?:groceries|grocery|grocerys|food shop(?:ping)?|big shop|weekly shop|supermarket|shopping for food)\b/i;
+
+/**
+ * Terra test (20 Nov 2026): the part of a kind a payment is. Fuel: a petrol brand (Shell, BP, Esso, Texaco) or the bank's or their own
+ * words for fuel ("TESCO PFS", "fuel 45"). Food: a supermarket, or their own words for a food shop, is groceries; any other food is eating
+ * out (a cafe, a takeaway, Uber Eats). Bills are never a part of these. Null: none of them.
+ */
+export function subKindOf(t: Txn): SubKind | null {
+  if (t.category === 'Bills' || t.category === 'Housing') return null;
+  const text = `${t.description ?? ''} ${t.counterparty ?? ''}`;
+  if (FUEL_WORDS.test(text) || (t.category === 'Transport' && normaliseKey(t) === 'PETROL')) return 'fuel';
+  if (t.category !== 'Food') return null;
+  return GROCER_KEYS.has(normaliseKey(t)) || GROCERY_WORDS.test(text) ? 'groceries' : 'eating_out';
+}
+
+/** What went on one part of a kind between two days: its payments (each net of refunds matched to it, spendingBetween). */
+function subSpent(sp: Spending, sub: SubKind, billIds: ReadonlySet<string>): number {
+  return sp.txns.filter((t) => !billIds.has(t.id) && subKindOf(t) === sub).reduce((s, t) => s - t.amount, 0);
+}
 
 /**
  * "how much on shopping this month", "what did I blow on eating out this month", "food last month?": each kind named, in the period
@@ -438,11 +481,15 @@ const KIND_SHAPES = shapes([
  * amount ("a month", "usually") is not a period: left to the model.
  */
 export function kindPeriodReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
-  if (!ask(raw) || !wholeMatch(raw, KIND_SHAPES)) return null;
-  const kinds = kindsOf(raw).filter((k) => k.category !== 'Bills' && k.category !== 'Housing');
+  // ("groceries vs eating out this month" asks, though it has no question word.)
+  if (!(ask(raw) || (askBare(raw) && wholeMatch(raw, KIND_VS_SHAPES))) || !wholeMatch(raw, KIND_SHAPES)) return null;
+  const asked = ` ${tidyAsk(raw)} `;
+  const kinds = kindsOf(raw).filter((k) => k.category !== 'Bills' && k.category !== 'Housing')
+    .sort((a, b) => asked.indexOf(` ${a.word} `) - asked.indexOf(` ${b.word} `)); // (in the order they were asked)
   if (periodOf(raw) && !periodIn(raw, state)) return null; // ("the week before" with no week before it to count from)
   const p = periodIn(raw, state) ?? { key: 'this_week' as const };
   if (kinds.length === 0 || kinds.length > 3 || kinds.length !== kindsOf(raw).length) return null;
+  if ('key' in p && p.key === 'typical') return typicalKindReply(raw, kinds, state, snap);
   const range = periodRange(p, snap);
   if (!range) return null;
   if (range.key === 'this_week' && planOn()) return null;
@@ -450,10 +497,19 @@ export function kindPeriodReply(raw: string, state: UserState, snap: Snapshot): 
   const view = seen(range, held);
   if (!view) return { text: askCopy.notHeld(formatDayMonth(held), range.words) };
   const sp = spendingBetween(state, snap, view.from, range.to);
+  const billIds = obligationTxnIds(snap.analysis);
   const part = view.part ? ` (from ${formatDayMonth(view.from)})` : '';
+  // (Terra test, 20 Nov 2026: a part of a kind, "eating out", "groceries", "fuel", is that part's own payments, never all food or all
+  // transport said as it.)
+  const valueOf = (k: { word: string; category: string }, s: Spending) => {
+    const sub = SUB_KIND[k.word];
+    return sub ? subSpent(s, sub, billIds) : s.byCat.get(k.category as Category) ?? 0;
+  };
   const lines = kinds.map((k) => {
-    const v = sp.byCat.get(k.category as Category) ?? 0;
-    const said = FOOD_OUT.includes(k.word) ? 'food' : CAT_NAME[k.category] ?? k.word;
+    const sub = SUB_KIND[k.word];
+    const v = valueOf(k, sp);
+    const said = sub ? SUB_SAID[sub] : CAT_NAME[k.category] ?? k.word;
+    if (sub) return v > 0 ? `${money(v)} on ${said} ${range.words}${part}.` : `Nothing on ${said} ${range.words}${part}.`;
     const back = sp.backByCat.get(k.category as Category) ?? 0;
     const lead = v > 0 ? `${money(v)} on ${said} ${range.words}${part}.` : `Nothing on ${said} ${range.words}${part}.`;
     // (Review fix 2, finding 2: money back for that kind bought before the period is said beside it, never taken off silently.)
@@ -467,13 +523,58 @@ export function kindPeriodReply(raw: string, state: UserState, snap: Snapshot): 
     // (Only when Stash saw all of those days last month: a part it could not see is no "less than".)
     // (Review fix 3, finding 9: and every linked bank saw them: a bank that starts later would make last month look smaller.)
     if (held <= s && !coverNote(state, snap, s)) {
-      const now = sp.byCat.get(kinds[0].category as Category) ?? 0;
-      const before = spendingBetween(state, snap, s, to).byCat.get(kinds[0].category as Category) ?? 0;
-      if (now !== before) extra.push(`That's ${money(Math.abs(now - before))} ${now > before ? 'more' : 'less'} than the same days last month (${money(before)}).`);
+      const now = valueOf(kinds[0], sp);
+      const before = valueOf(kinds[0], spendingBetween(state, snap, s, to));
+      // (Terra test, 20 Nov 2026: "£158 ... £42 less than ... (£199)": the difference is said so the two figures shown add up to it.)
+      const [shownNow, shownBefore] = [money(now), money(before)];
+      const gap = Math.round(Math.abs(poundsOf(shownNow) - poundsOf(shownBefore)) * 100);
+      if (gap > 0) extra.push(`That's ${gap % 100 === 0 ? money(gap) : formatExact(gap)} ${now > before ? 'more' : 'less'} than the same days last month (${shownBefore}).`);
     }
   }
-  if (kinds.some((k) => FOOD_OUT.includes(k.word))) extra.push(askCopy.FOOD_TOGETHER);
   return { text: [lines.join('\n'), extra.join(' ')].filter(Boolean).join('\n\n') };
+}
+
+/** Terra round 3 (S6): what went on one kind (or one part of a kind, "groceries") between two days, as kindPeriodReply counts it. */
+export function kindSpent(k: { word: string; category: string }, state: UserState, snap: Snapshot, from: IsoDay, to: IsoDay): number {
+  const sp = spendingBetween(state, snap, from, to);
+  const sub = SUB_KIND[k.word];
+  return sub ? subSpent(sp, sub, obligationTxnIds(snap.analysis)) : sp.byCat.get(k.category as Category) ?? 0;
+}
+/** Terra round 3 (S6): a kind as kindPeriodReply's answer names it ("eating out and takeaways", "groceries", "food"). */
+export function kindSaid(k: { word: string; category: string }): string {
+  const sub = SUB_KIND[k.word];
+  return sub ? SUB_SAID[sub] : CAT_NAME[k.category] ?? k.word;
+}
+
+/** A figure as the house format shows it, in pounds ("£1,250" -> 1250). */
+function poundsOf(shown: string): number { return Number(shown.replace(/[^\d.]/g, '')); }
+
+/**
+ * Terra test (20 Nov 2026): "how much do i spend on petrol a month": a typical month, from the last three full months Stash saw (each
+ * listed, so the average can be checked). Fewer than one full month seen: null (the model, or the honest line).
+ */
+function typicalKindReply(raw: string, kinds: { word: string; category: string }[], state: UserState, snap: Snapshot): CodeReply | null {
+  if (kinds.length !== 1) return null;
+  const k = kinds[0];
+  const weekly = /\b(?:a|per|each|every) week\b/.test(wholeAsk(raw));
+  const held = heldFrom(state, snap);
+  const billIds = obligationTxnIds(snap.analysis);
+  const sub = SUB_KIND[k.word];
+  const months: { name: string; v: number }[] = [];
+  for (const back of [3, 2, 1]) {
+    const s = shiftMonths(monthStart(snap.today), -back);
+    if (held > s) continue;
+    const sp = spendingBetween(state, snap, s, monthEnd(s));
+    months.push({ name: MONTH_NAMES[Number(s.slice(5, 7)) - 1], v: sub ? subSpent(sp, sub, billIds) : sp.byCat.get(k.category as Category) ?? 0 });
+  }
+  if (months.length === 0) return null;
+  const said = sub ? SUB_SAID[sub] : CAT_NAME[k.category] ?? k.word;
+  const avg = Math.round(months.reduce((s, m) => s + m.v, 0) / months.length);
+  if (avg === 0) return { text: `Nothing on ${said} in the last ${months.length === 1 ? 'month' : `${months.length} months`} that I can see.` };
+  const head = weekly
+    ? `About ${money(Math.round((avg * 12) / 52))} a week on ${said}, from the last ${months.length === 1 ? 'month' : `${months.length} months`}.`
+    : `About ${money(avg)} a month on ${said}${months.length > 1 ? `, on average over the last ${months.length} months` : ' (last month)'}.`;
+  return { text: [head, months.length > 1 ? months.map((m) => `• ${m.name}: ${money(m.v)}`).join('\n') : null].filter(Boolean).join('\n\n') };
 }
 
 const BREAKDOWN_SHAPES = shapes([
@@ -517,17 +618,19 @@ export function breakdownReply(raw: string, state: UserState, snap: Snapshot): C
   if (sp.back > 0) lines.push(askCopy.moneyBackLine(f(sp.back)));
   const everyday = rows.filter(([c]) => c !== 'Bills' && c !== 'Housing');
   const top = everyday[0];
-  const text = askCopy.breakdown(words, lines, totalWords(sp, f), top ? { what: CAT_NAME[top[0]] ?? top[0].toLowerCase(), amount: f(top[1]) } : null);
+  const first = rows[0];
+  const text = askCopy.breakdown(words, lines, totalWords(sp, f), top ? { what: CAT_NAME[top[0]] ?? top[0].toLowerCase(), amount: f(top[1]) } : null,
+    first ? { what: CAT_NAME[first[0]] ?? first[0].toLowerCase(), amount: f(first[1]), bills: first[0] === 'Bills' || first[0] === 'Housing' } : null);
   return { text: [text, notes.join(' ')].filter(Boolean).join('\n\n') };
 }
 
 /** Today and the week as the fixed replies give them: capped by the money in their current accounts (then a locked topic). */
-function dayOf(state: UserState, snap: Snapshot): { day: Snapshot['day']; cap?: number } {
+export function dayOf(state: UserState, snap: Snapshot): { day: Snapshot['day']; cap?: number } {
   const capped = capByBalance(state, snap.day);
   return capped.cap !== undefined ? { day: capped.day, cap: capped.cap } : { day: snap.day };
 }
 /** A today or week answer: locked and with the cap line when the balance capped it, exactly as the spend_today and week_status replies. */
-function dayReply(text: string, cap: number | undefined): CodeReply {
+export function dayReply(text: string, cap: number | undefined): CodeReply {
   return cap !== undefined ? { text: `${text}\n${balanceCapLine(cap)}`, lock: 'balance' } : { text };
 }
 
@@ -672,7 +775,9 @@ const TODAY_LEFT_SHAPES = shapes([
 
 /** Review fix 2 (finding 8): "left today?", "money left for today": the fixed spend_today reply itself, so its figures are the same. */
 export function todayLeftReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
-  if (!askBare(raw) || !wholeMatch(raw, TODAY_LEFT_SHAPES) || rulesOwnQuestion(raw, 'spend_today')) return null;
+  if (!askBare(raw) || !wholeMatch(raw, TODAY_LEFT_SHAPES)) return null;
+  // (Terra test, 20 Nov 2026: "hw mch lft tdy" reads as the fixed question here, but the rules cannot read it, so the code answers it.)
+  if (rulesOwnQuestion(raw, 'spend_today') && parseRules(raw, { today: snap.today }).intent.type === 'spend_today') return null;
   const { day: d, cap } = dayOf(state, snap);
   return dayReply(spendToday({ day: d }), cap);
 }
@@ -849,7 +954,7 @@ const PAYDAY_SHAPES = shapes([
 export function payDayReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
   if (!askBare(raw) || !wholeMatch(raw, PAYDAY_SHAPES)) return null;
   // (No bank linked: Stash cannot see money coming in, so it never names a pay day it cannot see, as money in says, finding 5.)
-  if (banksOf(state).length === 0) return { text: askCopy.NO_MONEY_IN_SEEN };
+  if (!seesMoneyIn(state)) return { text: askCopy.NO_MONEY_IN_SEEN };
   const pay = nextPayOf(snap);
   if (!pay) return { lock: 'income', text: askCopy.NO_PAY_SEEN };
   // (Live findings L4, 19 Nov 2026: with several incomes the model read "when do i get paid" as `explain`. The soonest first, then
@@ -919,7 +1024,7 @@ const cleanIncome = (label: string) => label.replace(/^(?:salary|wages|pay|incom
 /** "who pays me", "what money is coming in": each income Stash counts or sees, with its usual amount and next day. Income: locked. */
 export function incomeReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
   if (!askBare(raw) || !wholeMatch(raw, INCOME_SHAPES) || periodOf(raw)) return null;
-  if (banksOf(state).length === 0) return { text: askCopy.NO_MONEY_IN_SEEN };
+  if (!seesMoneyIn(state)) return { text: askCopy.NO_MONEY_IN_SEEN };
   const rows = snap.analysis.incomes.filter((x) => x.status !== 'excluded')
     .sort((a, b) => b.typicalAmount - a.typicalAmount).slice(0, 6)
     .map((x) => `${cleanIncome(x.label)}: about ${money(x.typicalAmount)}${CADENCE_WORDS[x.cadence] ? ` ${CADENCE_WORDS[x.cadence]}` : ''}${x.nextExpected && x.nextExpected >= snap.today ? `, next due ${formatDayShort(x.nextExpected)}` : ''}`);
@@ -940,7 +1045,7 @@ const PAY_IN_SHAPES = shapes([
 /** "when do I get paid in December": each pay day in that month (up to three months ahead), from the income the engine knows. */
 export function payInMonthReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
   if (!askBare(raw) || !wholeMatch(raw, PAY_IN_SHAPES)) return null;
-  if (banksOf(state).length === 0) return { text: askCopy.NO_MONEY_IN_SEEN };
+  if (!seesMoneyIn(state)) return { text: askCopy.NO_MONEY_IN_SEEN };
   const range = billRange(wholeAsk(raw), snap);
   if (!range) return null;
   const month = range.words.replace(/^(?:in|for the rest of) /, '');
@@ -1158,7 +1263,7 @@ export function moneyInReply(raw: string, state: UserState, snap: Snapshot): Cod
   if (!askBare(raw) || !wholeMatch(raw, MONEY_IN_SHAPES)) return null;
   const p = periodIn(raw, state);
   if (!p || ('key' in p && (p.key === 'typical' || p.key === 'before_pay'))) return null;
-  if (banksOf(state).length === 0) return { text: askCopy.NO_MONEY_IN_SEEN };
+  if (!seesMoneyIn(state)) return { text: askCopy.NO_MONEY_IN_SEEN };
   const range = periodRange(p, snap);
   if (!range) return null;
   const held = heldFrom(state, snap);
@@ -1350,7 +1455,7 @@ const SHORT_KIND: Partial<Record<Category, string>> = { Food: 'Food', Transport:
 
 export function shortMonthReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
   if (!ask(raw) || !wholeMatch(raw, SHORT_MONTH_SHAPES)) return null;
-  if (banksOf(state).length === 0) return null;
+  if (!seesMoneyIn(state)) return null;
   const start = shiftMonths(monthStart(snap.today), -1);
   const end = monthEnd(start);
   const view = seen({ from: start, to: end }, heldFrom(state, snap));
@@ -1381,7 +1486,7 @@ export function shortMonthReply(raw: string, state: UserState, snap: Snapshot): 
  */
 export function inVsOutReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
   if (!ask(raw) || !wholeMatch(raw, IN_VS_OUT_SHAPES)) return null;
-  const seesIn = banksOf(state).length > 0;
+  const seesIn = seesMoneyIn(state);
   const ms = monthStart(snap.today);
   const held = heldFrom(state, snap);
   const rows: string[] = [];
@@ -1500,7 +1605,7 @@ function nearAsks(raw: string, state: UserState, snap: Snapshot): { what: string
   const t = ` ${tidyAsk(raw)} `;
   const goal = openGoals(state).find((g) => t.includes(` ${normaliseText(g.name)} `)) ?? (/ goals? | sav(?:e|ed|ing) /.test(t) ? openGoals(state)[0] : undefined);
   const bank = banksOf(state).find((b) => b.institution && t.includes(` ${normaliseText(b.institution).split(' ')[0]} `));
-  if (kind) { const said = FOOD_OUT.includes(kind.word) ? 'food' : CAT_NAME[kind.category] ?? kind.word; out.push({ what: `what went on ${said} ${words ?? 'this month'}`, ask: `how much on ${said} ${words ?? 'this month'}` }); }
+  if (kind) { const said = SUB_KIND[kind.word] ? SUB_SAID[SUB_KIND[kind.word]] : CAT_NAME[kind.category] ?? kind.word; out.push({ what: `what went on ${said} ${words ?? 'this month'}`, ask: `how much on ${said} ${words ?? 'this month'}` }); }
   if (words) {
     out.push({ what: `how much you spent ${words}`, ask: `how much did I spend ${words}` });
     out.push({ what: `where it went ${words}`, ask: `where did my money go ${words}` });

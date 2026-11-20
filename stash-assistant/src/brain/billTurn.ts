@@ -23,6 +23,8 @@ const KINDS: { words: RegExp; name: string; say: string; payees: RegExp; plain?:
   { words: /^gym$/, name: 'gym', say: 'a gym payment', payees: /\b(?:gym|puregym|the gym|david lloyd|nuffield|fitness)\b/, plain: true },
   { words: /^(?:tv licence|tv license|telly licence)$/, name: 'TV licence', say: 'a TV licence', payees: /\btv licen[cs]e\b/, plain: true },
   { words: /^(?:car insurance|insurance)$/, name: 'insurance', say: 'an insurance payment', payees: /\binsurance\b/, plain: true },
+  // (Terra round 3, S6: "when is my tax bill" got this week's bills. Income tax paid to HMRC; council tax has its own line above.)
+  { words: /^(?:tax|income tax|self assessment|hmrc|tax return)$/, name: 'tax bill', say: 'a tax bill', payees: /\b(?:hmrc|hm revenue|self assessment)\b/, plain: true },
 ];
 /** Fix round 1: words that make a payment a different kind of thing ("phone INSURANCE" is no phone bill) unless the question says them. */
 const OTHER_KIND = /\b(?:insurance|protection|cover|repairs?|warranty|care plan|loan|finance)\b/;
@@ -37,7 +39,10 @@ export function billNamed(raw: string): { name: string; ask: 'when' | 'how_much'
   const t = normaliseText(raw).replace(/[?.!]+$/, '').replace(/^(?:hey |hi |stash |so |and |ok |okay |quick question )+/, '').trim();
   const m = t.match(/^when(?:'s| is| does| do| will| are)? (?:my |the |our )?(.+?)(?: bill| payment)? (?:due|come out|comes out|coming out|go out|goes out|going out|leave|leaving|taken|get taken|paid|being paid)(?: next| this month| again)?$/)
     ?? t.match(/^when do (?:i|we) pay (?:my |the |our )?(.+?)(?: bill)?(?: next| this month)?$/)
-    ?? t.match(/^what day (?:is|does) (?:my |the )?(.+?)(?: bill)? (?:due|come out|go out)$/);
+    ?? t.match(/^what day (?:is|does) (?:my |the )?(.+?)(?: bill)? (?:due|come out|go out)$/)
+    // (Terra round 3, S6: "when is my tax bill", "when's the vodafone payment", "when is my next phone bill": the bill word says which.)
+    ?? t.match(/^when(?:'s|s| is| will| does| do)? (?:my |the |our )?(?:next )?(.+?) (?:bill|payment|direct debit|instalment|installment)(?: due| next| due next| going out| coming out| out)?$/)
+    ?? t.match(/^when(?:'s|s| is)? (?:my |the |our )?next (.+?)(?: bill| payment)?(?: due)?$/);
   if (m) return clean(m[1], 'when');
   const h = t.match(/^how much (?:is|are|was|does|do) (?:my |the |our )?(.+?)(?: bill| payment)?(?: cost| come to| each month| a month| per month)?$/);
   if (h) {
@@ -59,6 +64,9 @@ function clean(name: string, ask: 'when' | 'how_much' | 'paid'): { name: string;
   if (n.split(' ').length > 4) return null;
   return { name: n, ask };
 }
+
+/** The bills that answer to `name` (Terra round 3: also the bill worry answer's, brain/moreAnswers.ts). */
+export function billsNamed(obligations: readonly Obligation[], name: string): Obligation[] { return matching(obligations, name); }
 
 /** The bills that answer to `name`: by the words of their own name or payee, or by the kind of bill the word names. */
 function matching(obligations: readonly Obligation[], name: string): Obligation[] {

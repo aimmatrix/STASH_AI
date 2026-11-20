@@ -33,3 +33,21 @@ export const worryCopy = {
   ACK_AFTER_WORRY: "Okay. I'm here whenever you want to go through it.",
   HELP_AGAIN: 'That\'s the list. Try "how am I doing" to start, or tell me what\'s on your mind.',
 } as const;
+
+/**
+ * Terra round 2 (R2): a feeling, an apology or small talk with nothing asked ("dont judge me", "sorry, long day", "ugh", "thanks for
+ * listening"): one short kind line and nothing else, never figures.
+ */
+export const smallTalkCopy = {
+  NO_JUDGING: "No judging here, ever. I'm just here to help with the numbers.",
+  SORRY: 'No need to be sorry at all.',
+  SORRY_DAY: "No need to be sorry. Sounds like a long day, so go easy on yourself. I'm here whenever you need me.",
+  ROUGH: "Sorry it's been a rough one. I'm here whenever you need me.",
+  TIRED: "Sounds like you need a rest. I'm here whenever you need me.",
+  THANKS: "Any time. I'm here whenever you need me.",
+  // Terra round 3 (S1).
+  NIGHT: 'Night 😊 Sleep well.',
+  ACK: 'Okay 👍',
+  JUST_MOANING: "Moan away, that's allowed. I'm here whenever you need me.",
+  NOT_MUCH: "I know, it's not loads. It's what's left once your bills are set aside, so those are covered, and whatever you don't spend stays yours.",
+} as const;

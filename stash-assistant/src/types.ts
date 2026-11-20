@@ -645,6 +645,9 @@ export interface ChatContext {
   allowedDates?: string[];
   /** Transport: the person's message is an inline reply to this earlier message (masked and cut to a few hundred characters for a prompt). */
   replyingTo?: { from: 'user' | 'stash'; text: string };
+  /** Terra round 7 (brain/generalAsk.ts): a general money question. The guard lets the reply explain a product, give a percentage, a
+   *  length of time or a number they typed (`typed`); never a money figure the engine did not give. Never in a prompt. */
+  general?: { typed: number[] };
 }
 
 // ===========================================================================
@@ -737,7 +740,11 @@ export interface Persona {
  * before it existed) is judged by the time of Stash's last message instead.
  */
 export type FlowState = (
-  | { type: 'goal'; awaiting: 'name' | 'target' | 'date' | 'confirm'; draft: { name?: string; target?: Pence; targetDate?: IsoDay | null }; proposal?: GoalProposal; at?: IsoTime }
+  | { type: 'goal'; awaiting: 'name' | 'target' | 'date' | 'confirm'; draft: { name?: string; target?: Pence; targetDate?: IsoDay | null;
+    /** Terra round 5 (F3): the pace it was said as ("£25 a week"); `defaulted` when no date was said and it runs PACE_DEFAULT_MONTHS. */
+    pace?: { each: Pence; unit: 'week' | 'month' | 'fortnight'; defaulted?: true } }; proposal?: GoalProposal; at?: IsoTime;
+    /** Terra fix (20 Nov 2026): offered again once under another text already ("Still want the Bike goal?"): never again until answered. */
+    reminded?: true }
   | { type: 'clarify'; originalText: string; options: Intent[]; attempts: number; at?: IsoTime;
     /** Hardening A4 (LLM-10): one option only the model read ("Log £50 on lunch? Reply yes or no."): yes runs it, no saves nothing. */
     confirm?: true;
@@ -768,6 +775,8 @@ export type FlowState = (
    * reply is not an answer or comes too late: the item stays as it is now.
    */
   | { type: 'redo'; at: IsoTime; left: string; /** The amount that was taken back: "it was £15 not £12" names it. */ was: Pence;
+      /** Terra round 4 (H7): the ask was set aside once for a message of its own and asked again after it; a second one lets it go. */
+      held?: true;
       item: { kind: 'spend'; label?: string; category?: Category; /** the day the spend was on, when it was not today */ day?: IsoDay } | { kind: 'goal_add'; goalName: string } | { kind: 'amount'; from: Pence;
         /** Merge M3 (MR1b F3): "Do you mean the £12 on lunch? Reply yes to make it £15.": that spend, and the amount a yes sets. */ txnId?: string; to?: Pence } }
   // Run 7 (task 9.1): declared only, nothing starts these flows yet (the router drops one it finds, as it does any flow it does not handle).
@@ -1745,7 +1754,17 @@ export interface UserState {
    * "£80" is the answer too. Read for FIND_FOLLOW_MS only (brain/findTurn.ts).
    */
   /** Live findings L5: `gift` when Stash asked what a gift's person likes (brain/findTurn.ts giftQuestion), with the limit they typed. */
-  findFollow?: { phrase: string; at: IsoTime; askedLimit?: boolean; gift?: { limit?: string } };
+  findFollow?: { phrase: string; at: IsoTime; askedLimit?: boolean; gift?: { limit?: string };
+    /** Terra test (20 Nov 2026): the cheapest price the last result showed (minor units, the search's currency), for "any cheaper?". */
+    cheapest?: number; currency?: string;
+    /** Terra round 2 (R4): the limit the search was given, as the search read it ("£30"): "any cheaper?" never searches past it. */
+    limit?: string };
+  /**
+   * Terra round 3 (S5): cash they said they took out ("took out 100 cash for the week"), and what they said they spent from it ("spent 20
+   * of the cash on lunch"). The withdrawal is counted as spending when it leaves the bank, so spends from it are never counted again: they
+   * are only kept here, for "how much of the cash is left". Replaced by the next withdrawal said.
+   */
+  cashOut?: { amountMinor: Pence; at: IsoTime; spends: { amountMinor: Pence; label?: string; at: IsoTime }[] };
   splitAsk?: { totalMinor?: Pence; names?: string[]; label?: string; ref?: 'that'; /** "three ways": how many people with the person */ ways?: number; at: IsoTime;
     /**
      * Run 10 task 26.2 (PHOTO_SPLIT_ENABLED=1 only): the payments of a bank screenshot Stash asked about ("Which one do you want to split

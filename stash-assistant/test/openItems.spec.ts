@@ -181,7 +181,8 @@ describe('named days and dates', () => {
     ['how much did i spend last christmas', /spent on Christmas 2025/], ['what did i spend on christmas 2025', /spent on Christmas 2025/],
     ['what did i spend on 5 march 2026', /spent on Thu 5 Mar 2026/], ['what did i spend on the 3rd of november', /spent on Tue 3 Nov/],
     ['what did i spend on nov 8th', /spent on Sun 8 Nov/], ['what did i spend on nye', /New Year's Eve/],
-    ['how much will i have by next christmas', /can't tell what you'll have by Christmas/], ['how much will i have by 1st jan', /can't tell what you'll have by 1 January/],
+    // (Terra round 3, S6 T#14: Christmas is projected from the weekly amount and the bills now, brain/moreAnswers.ts christmasReply.)
+    ['how much will i have by next christmas', /shouldn't run out before Christmas|could be tight/], ['how much will i have by 1st jan', /can't tell what you'll have by 1 January/],
     ['what did i spend this christmas', /hasn't happened yet/],
   ] as const) {
     it(`"${t}"`, async () => {
