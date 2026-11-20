@@ -225,11 +225,13 @@ describe('S2b. one amount and a thing nothing else took: read back, never refuse
     'lunch', '20', 'running 5k tomorrow',
   ])('not a spend: "%s"', (t) => { expect(spendNet(t, TODAY)).toBeNull(); });
 
+  // (Terra round 5, F2: the tester's "parts for the boiler 43.20 innit" is now logged at once, as "parts for the boiler 43.20" always was:
+  // "innit" said for its sound changes nothing. The read-back is shown with a guess word, "i think", which still asks first.)
   // (Terra round 4: these two were red on fix/assistant-terra-combined @ff0e1b5c, the round 3 merge. "screwfix 43.20 for parts" is now
   // logged at once by the S5 shop shape (spendShapes.ts), and "spent 20 of the cash on lunch" with no cash kept is an ordinary spend (S5
   // cashOut.ts): least friction, both. The read-back is shown with a wording no shape reads.)
-  it('"parts for the boiler 43.20 innit" with the live model\'s refusal: the read-back, and yes logs it', async () => {
-    const t = 'parts for the boiler 43.20 innit';
+  it('"parts for the boiler 43.20 i think" with the live model\'s refusal: the read-back, and yes logs it', async () => {
+    const t = 'parts for the boiler 43.20 i think';
     const w = await world({ reply: { [t]: "I can't log that amount for you, but you have £26 left." } });
     expect(await w.say(t)).toBe('Log £43.20 on parts for the boiler? Reply yes or no.');
     expect(w.cash()).toEqual([]);
@@ -254,7 +256,7 @@ describe('S3a. a yes or no ask only takes a yes or no; a message of its own lets
     'the weather is rubbish today honestly', 'can you remind me what my rent is',
   ])('"%s" after "Log £43.20…?": answered as itself, never "I didn\'t catch that" and the ask again', async (t) => {
     const w = await world();
-    await w.say('parts for the boiler 43.20 innit');
+    await w.say('parts for the boiler 43.20 i think');
     const out = await w.say(t);
     expect(out).not.toMatch(/I didn't catch that/);
     expect(out).not.toMatch(/Log £43\.20 on parts for the boiler\? Reply yes or no\.$/);
@@ -262,14 +264,14 @@ describe('S3a. a yes or no ask only takes a yes or no; a message of its own lets
 
   it('the let-go line keeps the pence', async () => {
     const w = await world();
-    await w.say('parts for the boiler 43.20 innit');
+    await w.say('parts for the boiler 43.20 i think');
     // (Red at @ff0e1b5c: the line was never said. It goes BEFORE the split's newer question, as every let-go line does (Merge M4 N7).)
     expect(await w.say('ordered dominos 22 split with my flatmate')).toMatch(/^I haven't logged the £43\.20\.\n\/\/\nSplit £22/);
   });
 
   it.each(['hmm', 'wdym', 'eh'])('"%s" is a try at it: asked again once', async (t) => {
     const w = await world();
-    await w.say('parts for the boiler 43.20 innit');
+    await w.say('parts for the boiler 43.20 i think');
     expect(await w.say(t)).toBe("I didn't catch that.\n\nLog £43.20 on parts for the boiler? Reply yes or no.");
     expect(await w.say('yes')).toMatch(/^Got it, £43\.20/);
   });

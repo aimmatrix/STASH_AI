@@ -939,10 +939,13 @@ describe('more natural goal phrasings (9 Nov)', () => {
     expect(texts(out)).not.toContain('Did you mean');
   });
 
-  it('"£50 a week for a wedding" is a pace, not the target, so the target is asked', async () => {
+  // (Terra round 5, F3: this pinned the old behaviour, a pace alone asked "How much do you want to save?" and "make it 30 a week" then
+  // dropped the goal. A pace is enough: it runs 3 months (said so), and the pace is never taken as the target.)
+  it('"£50 a week for a wedding" is a pace, not the target: it runs 3 months, said so', async () => {
     const { out, flow } = await goalDraft('id like to put away £50 a week for a wedding');
-    expect(flow).toMatchObject({ type: 'goal', awaiting: 'target', draft: { name: 'Wedding' } });
-    expect(out[0].text).toBe('Wedding, got it. How much do you want to save?');
+    expect(flow).toMatchObject({ type: 'goal', awaiting: 'confirm', draft: { name: 'Wedding', target: 65000, pace: { each: 5000, unit: 'week', defaulted: true } } });
+    expect(out[0].text).toMatch(/^Wedding: £650 by .* is \*£50 a week\*\./);
+    expect(out[0].text).toContain("I've set it for 3 months at £50 a week.");
   });
 
   it('a follow-up question says back what it already understood', async () => {

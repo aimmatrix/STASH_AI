@@ -144,7 +144,7 @@ describe('H2c. replies to an unconfirmed "Log £X on Y?"', () => {
   });
   it.each(['nah delete it', 'no delete that'])('"%s" stays a reply (read as before)', (t) => { expect(removalWording(t)).toBeNull(); });
 
-  const ASKED = 'parts for the boiler 43.20 innit';
+  const ASKED = 'parts for the boiler 43.20 i think';
   it.each(['scrap it', 'dont bother', 'nah delete the boiler one', 'forget it', "nah don't log it"])('"%s" at the read-back: not logged, said so', async (t) => {
     const w = await world();
     expect(await w.say(ASKED)).toBe('Log £43.20 on parts for the boiler? Reply yes or no.');
