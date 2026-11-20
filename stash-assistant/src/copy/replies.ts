@@ -680,6 +680,14 @@ export function goalAddNotSpend(i: { amount: Pence; name: string }): string {
 export function staysOutOfGoal(i: { amount: Pence; name: string }): string {
   return `Okay, the ${exact(i.amount)} stays out of ${i.name}.`;
 }
+/** Terra round 2 (R7): a refund of part of a spend they logged with Stash: take it off? */
+export function refundTakeOffAsk(i: { refund: Pence; amount: Pence; label?: string }): string {
+  return `Take ${exact(i.refund)} off the ${exact(i.amount)}${onWhat(i.label)} you logged? Reply yes or no.`;
+}
+/** Terra round 2 (R7): a refund of all of a spend they logged with Stash: remove it? */
+export function refundRemoveAsk(i: { amount: Pence; label?: string }): string {
+  return `You logged ${exact(i.amount)}${onWhat(i.label)}: remove it? Reply yes or no.`;
+}
 export function staysAt(i: { amount: Pence }): string {
   return `Okay, it stays at ${exact(i.amount)}.`;
 }

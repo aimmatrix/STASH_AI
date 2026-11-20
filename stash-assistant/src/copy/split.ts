@@ -316,3 +316,10 @@ export function splitSpendFixed(i: { amount: Pence; label: string; names: string
 export function splitReplaced(i: { amount: Pence; label?: string; currency: CurrencyCode }): string {
   return `I've let the ${amt(i.amount, i.currency)}${i.label ? ` ${i.label}` : ''} split go, so it isn't saved.`;
 }
+
+// Terra round 2 (R7): "was the nandos one added twice?" with the split read-back open: whether the bill is in their spending (the
+// read-back is asked again under it).
+export const splitInOnce = (total: string, of: string): string => `No, the ${total}${of} is in your spending once.`;
+export const splitTwiceMaybe = (total: string, of: string): string => `It might be: I can see two payments of ${total}${of} around that day.`;
+export const splitNotInYet = (total: string, of: string): string => `No, the ${total}${of} isn't in your spending yet. Saving the split adds it once.`;
+export const splitNotIn = (total: string, of: string): string => `No, the ${total}${of} isn't in your spending at all, so it can't be in twice.`;

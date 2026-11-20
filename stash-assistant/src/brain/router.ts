@@ -2718,6 +2718,9 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
     c.state.flow = { type: 'clarify', originalText: label ? `spent ${formatExact(intent.amount)} on ${label}` : raw, options: [intent], attempts: 0, at: nowIso(c), confirm: true };
     return say(c, 'question', notSpendCopy.jointCardAsk(formatExact(intent.amount), label));
   }
+  // Terra round 2 (R7): "got a refund of 30 from asos" with an ASOS spend they logged with Stash: offered off that spend (a yes changes
+  // it, with undo); anything else is the money-in line as before.
+  if (first.notSpend?.kind === 'money_in' && first.notSpend.amount && /\brefund/.test(normaliseText(raw)) && (await refundOfferTurn(c, raw, first.notSpend.amount))) return;
   if (first.notSpend) return say(c, 'reply', copy.notASpend(first.notSpend.kind, { amount: first.notSpend.amount }));
   }
 
@@ -7149,14 +7152,40 @@ async function repeatQuestionTurn(c: Ctx, raw: string): Promise<boolean> {
 const HOW_MUCH_THAT = /^(?:wait |sorry |so |um |erm )*(?:how much|what) (?:was|is|were|came to) (?:that|it|that one|this|this one|the total|the bill|the receipt|the meal|they)(?: one)?(?: again)?(?: in total| altogether)?$/;
 async function splitAmountAskTurn(c: Ctx, raw: string): Promise<boolean> {
   const flow = c.state.flow;
-  if (flow?.type !== 'split' || flow.awaiting !== 'confirm' || !HOW_MUCH_THAT.test(normaliseText(raw).replace(/[?!.]+$/, '').trim())) return false;
+  if (flow?.type !== 'split' || flow.awaiting !== 'confirm') return false;
+  const t = normaliseText(raw).replace(/[?!.]+$/, '').trim();
+  const howMuch = HOW_MUCH_THAT.test(t);
+  // Terra round 2 (R7): "wait was the nandos one added twice?" is about the bill being split: answered, and the read-back asked again
+  // (never "I've let the split question go"). Only with no other figure named.
+  const twice = !howMuch && TWICE_ASK.test(t) && /\b(?:add|added|log|logged|count|counted|in|put|charged|twice)\b/.test(t) && t.split(' ').length <= 14
+    && (moneyMentions(t).every((m) => m.pence === flow.draft.totalMinor)) && !/\b(?:goal|bill|direct debit|subscription)\b/.test(t);
+  if (!howMuch && !twice) return false;
   const again = heldQuestionText(c.state, flow) ?? lastAskOf(c.state, flow);
   if (!again) return false;
   c.state.flow = { ...flow, at: nowIso(c) };
   c.flowAsked = true;
   const what = flow.draft.label ? ` (${flow.draft.label})` : '';
-  await say(c, 'question', `That one was ${money(flow.draft.totalMinor)}${what}.\n\n${withoutNotCaught(again)}`);
+  // (Terra round 2, R7: the receipt's pence, "£36.30", never rounded to "£36".)
+  const total = formatExact(flow.draft.totalMinor);
+  const line = howMuch ? `That one was ${total}${what}.` : splitTwiceLine(c.state, flow.draft, total);
+  // (Asked straight after one of these answers, the read-back is said once, never with the answer before it again.)
+  const parts = withoutNotCaught(again).split(/\n\s*\n/);
+  while (parts.length > 1 && /^(?:That one was |No, the |It might be: I can see two payments)/.test(parts[0])) parts.shift();
+  await say(c, 'question', `${line}\n\n${parts.join('\n\n')}`);
   return true;
+}
+
+/** Terra round 2 (R7): is the bill being split in their spending, and how often? From the payment it is tied to, or the read-back's own rule. */
+function splitTwiceLine(state: UserState, draft: SplitDraft, total: string): string {
+  const of = draft.label ? ` for ${draft.label}` : '';
+  const tied = draft.spendTxnId ?? draft.askTxnId;
+  const t = tied ? state.txns.find((x) => x.id === tied) : undefined;
+  if (t) {
+    const near = (d: IsoDay) => d === t.date || d === addDays(t.date, 1) || d === addDays(t.date, -1);
+    const same = state.txns.filter((x) => x.amount === t.amount && near(x.date));
+    return same.length > 1 ? splitCopy.splitTwiceMaybe(total, of) : splitCopy.splitInOnce(total, of);
+  }
+  return draft.logOnYes ? splitCopy.splitNotInYet(total, of) : splitCopy.splitNotIn(total, of);
 }
 
 /**
@@ -7192,6 +7221,39 @@ async function labelFollowUpTurn(c: Ctx, raw: string): Promise<boolean> {
  * once (with its day), in twice (one can go, yes / no), or theirs and the bank's both (theirs can go, yes / no). Nothing changes without a yes.
  */
 const TWICE_ASK = /\b(?:twice|two times|double(?:d)?(?:[- ]?(?:counted|logged|added|charged))?|duplicate[ds]?|in there twice|counted again|added again|logged again)\b/;
+/** Words in a refund text that name no shop or thing ("got a refund of 30 from asos": only "asos"). */
+const REFUND_FILLER = new Set(['got', 'get', 'had', 'have', 'just', 'a', 'an', 'the', 'my', 'of', 'from', 'for', 'on', 'back', 'refund', 'refunded', 'refunds',
+  'me', 'i', 'ive', 'was', 'were', 'quid', 'pounds', 'pound', 'money', 'finally', 'today', 'yesterday', 'it', 'that', 'this', 'and', 'some', 'partial', 'full']);
+
+/**
+ * Terra round 2 (R7): a refund that names a spend they logged with Stash ("got a refund of 30 from asos", a £45 ASOS log in the last
+ * OWN_LOOKBACK_DAYS): one yes / no to take it off that spend (less than it: its amount goes down; all of it: the spend is removed). The
+ * money-in line leads, so they know it is not counted as spending either way. False when no one log fits (the caller says the line alone).
+ */
+async function refundOfferTurn(c: Ctx, raw: string, refund: Pence): Promise<boolean> {
+  const { state } = c;
+  const said = normaliseText(raw).replace(/[£$€]?\d[\d,]*(?:\.\d{1,2})?/g, ' ').split(/\s+/).map((w) => w.replace(/[^a-z&]/g, '')).filter((w) => w.length >= 3 && !REFUND_FILLER.has(w));
+  if (said.length === 0) return false;
+  const today = toLocalIsoDay(c.now, timeZoneFor(state.profile));
+  const from = addDays(today, -(OWN_LOOKBACK_DAYS - 1));
+  const fits = state.txns.filter((x) => isOwnEntry(x) && x.type === 'cash_manual' && x.amount < 0 && -x.amount >= refund && x.date >= from && x.date <= today
+    && !heldBySplit(state, x.id) && said.some((w) => spendWords(c, x).some((tk) => sameWord(tk, w))));
+  if (fits.length !== 1) return false;
+  const x = fits[0];
+  const was = -x.amount as Pence;
+  const label = itemLabel(c, x);
+  const lead = copy.notASpend('money_in', { amount: refund });
+  if (refund === was) {
+    const keep = state.flow;
+    state.flow = { type: 'undo_confirm', recAt: nowIso(c), at: nowIso(c), ownTxnId: x.id, recSay: `remove the ${formatExact(was)}${label ? ` on ${label}` : ''} from ${x.date}`, ...(keep ? { held: keep } : {}) };
+    await say(c, 'question', `${lead} ${copy.refundRemoveAsk({ amount: was, label })}`);
+    return true;
+  }
+  state.flow = { type: 'redo', at: nowIso(c), left: copy.staysAt({ amount: was }), was, item: { kind: 'amount', from: was, txnId: x.id, to: (was - refund) as Pence } };
+  await say(c, 'question', `${lead} ${copy.refundTakeOffAsk({ refund, amount: was, label })}`);
+  return true;
+}
+
 /** Terra round 2 (R6): words in a spend's label that name nothing ("groceries at sainsbury's": the "at"). */
 const LINK_WORDS = new Set(['at', 'from', 'the', 'and', 'for', 'with', 'some', 'new']);
 
