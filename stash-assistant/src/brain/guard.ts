@@ -748,6 +748,11 @@ const DENIES = new RegExp([
   String.raw`\b(?:i|we|stash)\s+(?:don'?t|do not|doesn'?t|does not)\s+(?:\w+\s+){0,1}(?:log|logg?ing|record|split|send|request|remove|delete|undo|change|edit|set up goals?|do (?:goals?|splits?|reminders?|requests?))\b`,
   String.raw`\b(?:i|we)\s+(?:only|just)\s+(?:help|deal|work|talk|track|cover)\b`,
   String.raw`\b(?:i'?m|i am|im)\s+only\s+(?:able|here|set up|built|designed)\s+to\b`,
+  // Terra round 4 (H1): "I can only tell you about your money, spending, bills, and goals.", "I can only help with…", "I'm only able to
+  // answer…", "all I can do is…", "I'm here to help with your money only": the same no, said through "only".
+  String.raw`\b(?:i|we|stash)\s+(?:can|could|am able to|'m able to|m able to)\s+only\s+(?:really\s+)?(?:help|tell|talk|answer|chat|deal|discuss|cover|give|do|assist|speak|look|work|track|share|provide|explain|say)\b`,
+  String.raw`\ball (?:i|we|stash) can (?:do|help with|tell you about|talk about|answer) is\b`,
+  String.raw`\b(?:i'?m|i am|im)\s+(?:here|set up|built|designed)\s+(?:only\s+)?to\s+(?:help|talk|chat)\s+(?:you\s+)?(?:with|about)\s+[^.!?\n]{0,60}\bonly\b`,
   String.raw`\b(?:that'?s|that is|this is|it'?s|it is)\s+(?:not something|outside (?:what|of what))\s+(?:i|stash)\s+(?:can|do)\b`,
 ].join('|'), 'i');
 

@@ -158,6 +158,18 @@ export function moneyish(raw: string): boolean {
   return MONEYISH.test(normaliseText(raw));
 }
 
+/**
+ * Terra round 4 (H1): words that make a text part of the money conversation though it names no money: a reference back to what was just
+ * said ("that was for work tbh", "nah delete the brother one", "what about if it was 80"), or something Stash does to a spend, a goal or
+ * a record ("scrap", "log", "change", "leave it out"), or money between people ("my parents sent me"). Such a text whose model reply was
+ * refused gets the neutral "say it another way" line, never the money-only line.
+ */
+const ABOUT_THE_CHAT = /\b(?:that|it|this)\s+(?:was|is|were|one|ones)\b|\b(?:that'?s|it'?s|its|thats)\b|\b(?:the|that|this|my)\s+[a-z]+\s+one\b|\b(?:earlier|instead|actually|work|job|expenses?|claim|delete|remove|scrap|undo|cancel|log|logged|add|added|change|changed|fix|edit|correct|wrong|mistake|typo|leave|skip|forget|bother|send|sent|sends|gave|give|given|transfer\w*|earn\w*|made|make|paid|back|refund\w*|parents?|mum|mom|dad|brother|sister|flatmate|mate|partner|loan|card|due|debit|credit|bought|got)\b/;
+export function moneyTalk(raw: string): boolean {
+  const t = normaliseText(raw);
+  return MONEYISH.test(t) || ABOUT_THE_CHAT.test(t);
+}
+
 /** Rows of the keyboard. */
 const KEY_ROWS = ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
 /** Sounds people type that have no vowel but are words: "hmm", "mmm", "shh", "brr", "grr", "pfft", "psst", "tsk", "zzz", "xxx". */

@@ -5,6 +5,11 @@ import { exampleMoney } from './format';
 /** Off money (a poem, a joke, a website) or a refused model reply: what Stash does, with one example. */
 // (Polish run, rig A row 37: the money-only line plus one concrete thing to try.)
 export const MONEY_ONLY = 'I only help with your money, spending, bills and goals. Try "what can I spend today?"';
+/**
+ * Terra round 4 (H1): a text about their money (or about what was just said) that no reader took and whose model reply was refused. Never
+ * the money-only line: that told "that was for work tbh" and "nah delete the brother one" they had asked about something else.
+ */
+export const NOT_FOLLOWED = "Sorry, I didn't follow that one. Could you say it another way?";
 
 /** "can u pay jay the 20" with send money on: the words that start it. `amount` is formatted ('£20'). */
 export const payVia = (name: string, amount?: string): string => {
