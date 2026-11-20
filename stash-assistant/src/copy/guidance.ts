@@ -64,4 +64,27 @@ export const guidanceCopy = {
   ELI5_CREDIT_SCORE: 'A credit score is like a school report on how you pay money back. Paying on time makes it better.',
   ELI5_SAVINGS: 'Saving is putting a bit away now so future you has it when you need it.',
   ELI5_FALLBACK: "Sure. Tell me which bit didn't make sense and I'll put it simply.",
+
+  // Terra round 3 (S1, S2): "whats an isa", "what's interest", "what does apr mean": plain definitions, true for anyone, no product named.
+  DEFINE_ISA: "An ISA is a savings or investing account you pay no tax on: no tax on the interest or the growth. You can put in up to £20,000 each tax year across all your ISAs. A cash ISA is plain savings; a stocks and shares ISA is investing, so it can go down as well as up.",
+  DEFINE_LISA: "A Lifetime ISA is for a first home or for later life. You open it between 18 and 39, put in up to £4,000 a year, and the government adds 25% on top. Taking money out for anything else usually costs a 25% charge.",
+  DEFINE_INTEREST: "Interest is the price of borrowing money, or what you earn for saving it. Borrow £100 at 20% a year and it costs about £20 a year on top; save £100 at 4% and you earn about £4.",
+  DEFINE_COMPOUND: "Compound interest is interest on your interest: each time interest is added, the next lot is worked out on the bigger total. It helps savings grow, and it makes debt you don't pay off grow faster.",
+  DEFINE_APR: "APR is the yearly cost of borrowing, with the interest and most fees in. The lower it is, the cheaper the borrowing: at 25% APR, every £100 left unpaid for a year costs about £25.",
+  DEFINE_AER: "AER is the yearly interest a savings account pays, counting interest on interest. £1,000 at 4% AER earns about £40 over a year.",
+  DEFINE_OVERDRAFT: "An overdraft lets you spend more than is in your account, down to a set limit. It's borrowing, and most banks charge interest for every day you're in it, often around 35 to 40% a year.",
+  DEFINE_CREDIT_SCORE: "A credit score is how lenders judge the way you handle borrowing. Paying on time, staying under your limits and being on the electoral roll help it; missed payments hurt it. You can check yours free with the credit reference agencies.",
+  DEFINE_DIRECT_DEBIT: "A direct debit lets a company take a payment from your account when it's due, and the amount can change. If one goes wrong, the Direct Debit Guarantee gets your money back, and you can cancel one in your banking app.",
+  DEFINE_STANDING_ORDER: "A standing order is a fixed amount you tell your bank to send on a set day, like rent to a landlord. Only you can change or stop it.",
+  DEFINE_INFLATION: "Inflation is prices going up over time, so the same money buys a bit less each year.",
+  DEFINE_NI: "National Insurance is a tax on what you earn from work, on top of Income Tax. It builds your right to the State Pension and some benefits.",
+  DEFINE_PENSION: "A pension is money put away for when you stop working. A workplace pension takes a bit from your pay, your employer adds some, and you get tax relief on what goes in.",
+
+  // Terra round 3 (S1): "should i put it in savings or spend it".
+  saveOrSpend: (left: string | null) => left
+    ? `That's your call, but a simple rule: keep what your week needs (${left} left this week), then put some of the rest by, even a little, so it's there when something comes up. Want a goal for it? Say "save £100 for a rainy day".`
+    : `That's your call, but a simple rule: keep what your week needs, then put some of the rest by, even a little, so it's there when something comes up. Want a goal for it? Say "save £100 for a rainy day".`,
+
+  // Terra round 3 (S1): "how much should i put aside for tax" (self-employed).
+  TAX_SET_ASIDE: "A simple rule many self-employed people use: put aside about 25 to 30% of your profit (what you make after work costs) for Income Tax and National Insurance. HMRC's online calculator gives a closer figure. Want it kept as a goal? Say \"save £1,200 for tax by January\".",
 } as const;

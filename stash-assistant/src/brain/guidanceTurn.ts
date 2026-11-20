@@ -10,7 +10,7 @@
 // why. Rules only: nothing is saved, changed or sent to a model. FAIL-SAFE (a user's sentence): a text that is not plainly one of these
 // is left exactly where it went before; "is it better to clear my credit card or my overdraft" is still advice.
 import type { Snapshot, UserState } from '../types';
-import { normaliseText } from './rules';
+import { normaliseText, saveOrSpendAsk } from './rules';
 import { money, moneyLeft } from '../copy/format';
 import { privateModeOn } from '../lock/privateMode';
 import { runwayOn } from './runwayTurn';
@@ -225,6 +225,46 @@ function eli5Reply(t: string, state: UserState, snap: Snapshot, now: Date, f: Fi
   return copy.ELI5_FALLBACK;
 }
 
+// ---------------------------------------------------------------------------
+// Terra round 3 (S1, S2): definitions, save or spend, putting aside for tax
+// ---------------------------------------------------------------------------
+
+/** The terms defined, longest first so "compound interest" wins over "interest". Each: the words, and its line. */
+const TERMS: [RegExp, keyof typeof copy][] = [
+  [/(?:lifetime isa|lisa)/, 'DEFINE_LISA'],
+  [/(?:(?:a |an )?(?:cash |stocks and shares |stocks & shares )?isa|individual savings account)/, 'DEFINE_ISA'],
+  [/compound(?:ing)? interest/, 'DEFINE_COMPOUND'],
+  [/(?:an? )?apr/, 'DEFINE_APR'],
+  [/(?:an? )?aer/, 'DEFINE_AER'],
+  [/(?:(?:a |an |my |the )?)(?:interest|interest rates?)/, 'DEFINE_INTEREST'],
+  [/(?:an? |my |the )?(?:arranged |unarranged )?overdraft/, 'DEFINE_OVERDRAFT'],
+  [/(?:a |my |the )?credit (?:score|rating|file)/, 'DEFINE_CREDIT_SCORE'],
+  [/(?:a |the )?direct debits?/, 'DEFINE_DIRECT_DEBIT'],
+  [/(?:a |the )?standing orders?/, 'DEFINE_STANDING_ORDER'],
+  [/inflation/, 'DEFINE_INFLATION'],
+  [/(?:national insurance|ni)/, 'DEFINE_NI'],
+  [/(?:a |the )?(?:workplace )?pension/, 'DEFINE_PENSION'],
+];
+const DEFINE_HEAD = String.raw`(?:what(?:'s| is|s)|whats|wats|wots?|wat is|wot is|what are|whats an?|define|explain|meaning of|whats the meaning of|what's the meaning of|tell me what|what exactly is|whats? actually|wtf is|so what is|what even is|whats even)`;
+const DEFINE_TAIL = String.raw`(?: then| exactly| actually| again| even| mean| means| stand for| stands for| is| are| all about| about| in simple terms| simply| like)*`;
+
+/** "whats an isa", "what's interest", "what does APR mean", "explain overdrafts", "isa meaning". Null for anything else (a pick stays advice). */
+function definitionReply(t: string): string | null {
+  for (const [term, key] of TERMS) {
+    const word = term.source;
+    const shapes = [
+      new RegExp(String.raw`^${DEFINE_HEAD} (?:an? |the )?(?:${word})s?${DEFINE_TAIL}$`),
+      new RegExp(String.raw`^what (?:does|do|is) (?:an? |the )?(?:${word})s?(?: actually| even| exactly)? (?:mean|stand for|do)$`),
+      new RegExp(String.raw`^(?:${word})s?(?: meaning| definition| means what| is what| explained)$`),
+      new RegExp(String.raw`^(?:can you |could you |pls |please )?(?:explain|tell me about|tell me what) (?:an? |the )?(?:${word})s?(?: is| are| means| simply| in simple terms)*$`),
+    ];
+    if (shapes.some((re) => re.test(t))) return copy[key] as string;
+  }
+  return null;
+}
+
+const TAX_ASIDE = /^(?:how much|what) (?:\w+ )?(?:should|do|shall|would|must) i (?:need to )?(?:put|set|keep|save|stash|put by|hold) (?:away |aside |back |by )?(?:(?:for|towards) (?:my |the )?(?:tax|taxes|tax bill|self assessment|hmrc)|(?:my )?(?:tax|taxes))(?: bill)?(?: each month| a month| every month| a week| each week| from (?:each|every) job| from my jobs?)?$|^how much tax (?:should|do) i (?:put|set|keep|save) (?:away|aside|back|by)\b.*$|^(?:how much|what %|what percent(?:age)?) (?:of (?:my |what i )?(?:earn|make|earnings|income|pay) )?(?:should|do) i (?:save|put aside|set aside|put away|keep) for (?:tax|taxes)$/;
+
 /**
  * The written guidance for this text, or null when it is not one of these questions. Reads only. `snapFor` works the week out, and is
  * called only once a reader has matched (refresh is not free).
@@ -245,5 +285,10 @@ export function guidanceReply(state: UserState, raw: string, now: Date, snapFor:
   if (ALLOWANCE.test(t)) return allowanceReply(t, snapFor());
   if (LAST.test(t) && LAST_ASK.test(t)) return makeLastReply(t, snapFor(), f());
   if (HABIT_ASK.test(t) && HABIT_SPEND.test(t)) return habitReply(t, snapFor(), f());
+  // Terra round 3 (S1, S2): a definition, save or spend, putting aside for tax.
+  const define = definitionReply(t);
+  if (define) return define;
+  if (saveOrSpendAsk(t) && t.split(' ').length <= 16 && !/\d/.test(t)) return copy.saveOrSpend(f().left);
+  if (TAX_ASIDE.test(t)) return copy.TAX_SET_ASIDE;
   return null;
 }
