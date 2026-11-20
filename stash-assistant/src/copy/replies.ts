@@ -288,9 +288,17 @@ export function neitherPicked(): string {
   return 'OK. Tell me what you were after in your own words, or text help.';
 }
 
-/** Hardening C10 (UX-10): a message of emoji only, when no tapback answered it. */
-export function emojiOnly(): string {
-  return 'Got it. Text help to see what I can do.';
+/**
+ * Hardening C10 (UX-10): a message of emoji only, when no tapback answered it. Terra stress test (20 Nov 2026, FINDINGS.md section D):
+ * never the help pointer. A laugh gets a smile back, a lone "?" or "." asks what they need, anything else a thumbs up.
+ */
+export function emojiOnly(raw = ''): string {
+  const t = String(raw).trim();
+  if (/^[?？]+$/.test(t)) return "Sorry if that wasn't clear. Tell me what you'd like to know and I'll answer it.";
+  if (/^[.…,]+$/.test(t)) return "I'm here. Tell me what you need.";
+  if (/[😂🤣😆😅😄😁😹]/u.test(t)) return '😄';
+  if (/[❤️💕💖💗😍🥰😘♥]/u.test(t)) return '😊';
+  return '👍';
 }
 
 /** Hardening C10 (UX-10): a short rude message. One kind line, nothing else. */
@@ -307,8 +315,12 @@ export function skipped(): string {
   return "No problem, I'll leave that out for now.";
 }
 
+/**
+ * Terra stress test (20 Nov 2026, FINDINGS.md section E): the refusal says why in one line (it would be regulated advice) and offers
+ * the affordability side instead. General guidance (credit cards, Klarna, an overdraft) is answered before this (brain/guidanceTurn.ts).
+ */
 export function cantAdvise(): string {
-  return "I can't advise on that, but I can show you what you've got to spend.";
+  return "I can't tell you which to pick or what to invest in, as that's regulated financial advice and I'm not allowed to give it. I can show you what you could put aside without touching your bills, though.";
 }
 
 export function fallbackKnown(i: { day: DayState; plan: WeekPlan }): string {

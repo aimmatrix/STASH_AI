@@ -55,8 +55,8 @@ describe('a way out at the correction ask: one acknowledgement', () => {
     expect(out).not.toBe('Okay, it stays at £20.');
   });
 
-  it('"Okay. Text "help"…" still answers a stray "never mind" with nothing open', async () => {
+  it('"Okay 👍" answers a stray "never mind" with nothing open (Terra stress test, 20 Nov 2026: no help pointer)', async () => {
     const w = await chat({ switches: DEMO_SWITCHES });
-    expect(await w.say('never mind')).toEqual(['Okay. Text "help" any time to see what I can do.']);
+    expect(await w.say('never mind')).toEqual(['Okay 👍']);
   });
 });
