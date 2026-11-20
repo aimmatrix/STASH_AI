@@ -131,7 +131,19 @@ function parseGoalCancelText(raw: string, goalNames: readonly string[]): GoalCan
   // "cancel my italy holiday", "scrap holiday": a strong verb first, and only words of a goal of theirs after it.
   m = new RegExp(String.raw`^${STRONG} ${DET}(.+)$`).exec(t);
   if (m && onlyGoalWords(m[1].trim(), goalNames)) return { name: m[1].trim(), all: false, explicit: false };
+  // Action words gaps (20 Nov 2026): "remove holiday", "get rid of house deposit": a softer verb, read only when NOTHING but one goal's
+  // WHOLE name follows (no "the", no "my": "remove the kids", "remove the car seat" stay ordinary English). Asked about first.
+  m = new RegExp(String.raw`^${SOFT_NAMED} (.+)$`).exec(t);
+  if (m && wholeGoalName(m[1].trim(), goalNames)) return { name: m[1].trim(), all: false, explicit: false };
   return null;
+}
+
+/** The softer verbs, read only before a goal's whole name (no determiner). */
+const SOFT_NAMED = String.raw`(?:remove|get rid of|ditch)`;
+/** The text is exactly one goal's whole name (case and spacing aside). */
+function wholeGoalName(name: string, goalNames: readonly string[]): boolean {
+  const said = normaliseText(name).replace(/\s+/g, ' ').trim();
+  return goalNames.some((n) => normaliseText(n).replace(/\s+/g, ' ').trim() === said);
 }
 
 /**
