@@ -19,12 +19,12 @@
 //   "cancel the scheduled payment" -> cancelled. These are read in brain/stop.ts BEFORE billing, so "cancel the payment" never opens
 //   the subscription page while a payment is booked.
 import type { Deps, OutboundKind, ScheduledSend, UserState, WaitTimers } from '../types';
-import { sendLaterOn } from '../features';
+import { sendLaterOn, sendMoneyOn } from '../features';
 import { timeZoneFor } from '../bank/countries';
 import { errorName, maskUserId } from '../log';
 import * as later from '../copy/sendLater';
 import { PENDING_NOTHING_MOVES } from '../copy/sendMoney';
-import { bookingLabel, fireBooking, pendingSend, tellMissed, waitingBookings } from './sendMoneyTurn';
+import { bookingLabel, fireBooking, looksLikeAShop, pendingSend, readSendSentence, tellMissed, waitingBookings } from './sendMoneyTurn';
 import { onBookedChange, whenWords } from './sendWhen';
 import { normaliseText } from './rules';
 
@@ -244,4 +244,20 @@ export function scheduledCancelReply(deps: Deps, state: UserState, t: string, no
     return pendingSend(state, now) ? `${line}\n${PENDING_NOTHING_MOVES}` : line;
   }
   return null;
+}
+
+/**
+ * Action words gaps (20 Nov 2026): "cancel the payment to Jay", "cancel the £20 to Jay" with nothing booked to Jay (brain/stop.ts, after
+ * scheduledCancelReply and the live-link reply). It was "I'm not sure what you mean", and "cancel the £20 to jay" was logged as £20 spent
+ * "on cancel". Said plainly; a link already out cannot be pulled back, so that is said as the live-link reply says it. Null: not that
+ * shape, or not a person ("cancel my payment to netflix" is a subscription, read as before).
+ */
+export function cancelNothingBookedReply(state: UserState, t: string, now: Date): string | null {
+  if (!sendMoneyOn() || state.profile.stopped || state.flags.deleteAskedAt || state.flow?.type === 'send_money') return null;
+  const named = CANCEL_NAMED.exec(t);
+  if (!named) return null;
+  const read = readSendSentence(`send £1 to ${named[3].trim().replace(/\s+/g, ' ')}`);
+  if (!read || looksLikeAShop(state, read.name)) return null;
+  if (pendingSend(state, now)) return PENDING_NOTHING_MOVES;
+  return later.noneTo(read.name);
 }

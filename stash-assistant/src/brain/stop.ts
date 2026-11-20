@@ -40,7 +40,7 @@ import { ON_DEMAND_WAIT_MS, syncBank } from '../bank/sync';
 import { banksTurn } from './banksTurn';
 import { relinkUrl } from './linking';
 import { pendingCancelReply } from './sendMoneyTurn';
-import { scheduledCancelReply } from './sendLater';
+import { cancelNothingBookedReply, scheduledCancelReply } from './sendLater';
 import { splitLinkLive } from '../split/token';
 import { plaidConfig, plaidUserRef } from '../bank/plaid';
 import { PaymentError, removePlaidUser } from '../bank/plaidPayments';
@@ -153,6 +153,9 @@ export async function handleOptOut(deps: Deps, state: UserState, raw: string): P
   if (laterLine) { sent.push(await deps.send(userId, 'reply', laterLine)); return done(); }
   const pendingLine = pendingCancelReply(state, t, now);
   if (pendingLine) { sent.push(await deps.send(userId, 'reply', pendingLine)); return done(); }
+  // Action words gaps (20 Nov 2026): "cancel the payment to Jay" with nothing booked for Jay is said plainly, never logged as a spend.
+  const noneLine = cancelNothingBookedReply(state, t, now);
+  if (noneLine) { sent.push(await deps.send(userId, 'reply', noneLine)); return done(); }
 
   // 1. STOP, from any state. Pending numbers, mid-link, mid-question, paused, trial, paid, unpaid: all the same.
   if (STOP_RE.test(t)) {

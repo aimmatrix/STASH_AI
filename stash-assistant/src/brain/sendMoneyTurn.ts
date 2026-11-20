@@ -178,7 +178,7 @@ const COMMON_SHOPS = new Set([
  * direct debit (its cleaned name, or the first words of the bank text), a word the category guesser reads as spending ("lunch", "uber",
  * "gym"), or one of COMMON_SHOPS. A name seen only as a bank transfer (a person) is never one.
  */
-function looksLikeAShop(state: UserState, name: string): boolean {
+export function looksLikeAShop(state: UserState, name: string): boolean {
   const n = name.trim().toLowerCase().replace(/\s+/g, ' ');
   if (COMMON_SHOPS.has(n) || guessCategory(n) !== 'Other') return true;
   const words = n.split(' ').length;

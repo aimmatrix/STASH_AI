@@ -38,7 +38,7 @@ import { timeZoneFor } from '../bank/countries';
 
 export type ActionKind =
   | 'send' | 'send_ask' | 'request' | 'split' | 'goal' | 'goal_add' | 'log' | 'undo' | 'daily_on' | 'daily_off' | 'pause' | 'resume'
-  | 'pay_qr' | 'payees' | 'budget' | 'payee_add' | 'payee_remove';
+  | 'pay_qr' | 'payees' | 'budget' | 'payee_add' | 'payee_remove' | 'wrong';
 
 export interface ActionRewrite {
   kind: ActionKind;
@@ -158,7 +158,8 @@ function openGoals(state: UserState): Goal[] {
 
 const SEND_VERB = '(?:send|transfer|pay|give|wire|bung|ping|zap)(?: over| across)?';
 /** "for pizza", "tomorrow", "for pizza on friday": what may follow a send. */
-const SEND_REST = '((?: (?:for|towards) [a-z][^£₦$€\\d]{0,40}?)?(?: (?:tomorrow|today|tonight|on [a-z0-9 ]{2,20}|at [a-z0-9: ]{1,12}|next [a-z]{3,9}|this [a-z]{3,9}|in \\d{1,2} (?:hours?|days?|mins?|minutes?)))*)';
+// (Action words gaps, 20 Nov 2026: "at the end of the month" and "over the weekend" too; brain/sendWhen.ts reads each.)
+const SEND_REST = '((?: (?:for|towards) [a-z][^£₦$€\\d]{0,40}?)?(?: (?:(?:at )?(?:the )?end of (?:the |this )?month|over the weekend|tomorrow|today|tonight|on [a-z0-9 ]{2,20}|at [a-z0-9: ]{1,12}|next [a-z]{3,9}|this [a-z]{3,9}|in \\d{1,2} (?:hours?|days?|mins?|minutes?|weeks?)))*)';
 const SEND_NAME_AMT = new RegExp(`^${SEND_VERB} ${NAME} (${AMT})(?: back)?${SEND_REST}$`);
 const SEND_AMT_NAME = new RegExp(`^${SEND_VERB} (${AMT}) (?:over )?to ${NAME}${SEND_REST}$`);
 const PAY_BACK = new RegExp(`^pay (?:back )?${NAME}(?: back)? (${AMT})(?: back)?${SEND_REST}$`);
@@ -412,6 +413,21 @@ const RESUME = /^(?:you can |please )?(?:start|carry on|keep|go back to) (?:text
 // (Not "how do people pay me back": the payee step answers that with the details they saved.)
 const PAY_QR = /^(?:send|show|give|get) me (?:my )?(?:pay(?:ment)?|money|request) (?:link|page|code)$|^(?:my )?pay(?:ment)? link$/;
 const PAYEES = /^(?:show|list|see|view|who are|check)?(?: me)? ?(?:my |all my |the )?(?:saved )?(?:people|contacts|recipients|payees|beneficiaries)(?: i can (?:pay|send (?:money )?to)| i'?ve saved| you have| saved)?$/;
+/**
+ * Action words gaps (20 Nov 2026): "who have i paid before", "who have i sent money to", "people i've paid": the people they have paid
+ * through Stash are the saved payees. Only the whole question: "who did i pay the most", "who have i paid this week" are about spending.
+ */
+const WHO_PAID = /^(?:who|which people) (?:have i|did i|do i)(?: ever| already)? (?:paid|pay|sent money to|send money to|transferred money to|sent money)(?: before| already| in the past| so far| (?:through|with|using) (?:you|stash))?$|^(?:the )?(?:people|everyone|everybody) i(?:'?ve| have)? (?:paid|sent money to)(?: before| so far)?$/;
+
+/**
+ * Action words gaps (20 Nov 2026): "oops wrong amount", "that's the wrong amount", "i put the wrong price": the newest spend's amount is
+ * wrong. Read as "that's wrong" (router.ts correct): the last thing logged comes off and Stash asks what it should be; with any doubt
+ * about which one, it asks first, exactly as "that's wrong" does. Never while something is open (a read-back reads its own replies).
+ */
+const OOPS = '(?:(?:oops|whoops|oh|ah|argh|ugh|damn|sorry|my bad|no|nope),? )*';
+const WRONG_AMOUNT = new RegExp(`^${OOPS}(?:(?:that'?s|that is|thats|it'?s|it is|its|that was|it was) )?(?:the |a )?wrong (?:amount|price|figure|number|total|sum)(?: sorry)?$`
+  + `|^${OOPS}i (?:put|typed|entered|wrote|said|logged|added|gave you|put in|typed in) (?:in )?(?:the |a )?wrong (?:amount|price|figure|number|total)$`
+  + `|^${OOPS}(?:the |that )?(?:amount|price|figure|number|total) (?:is|was|'?s) (?:wrong|incorrect|not right)$`);
 
 /**
  * "set my weekly budget to £200", "lower my budget", "budget £50 a week on food": the weekly amount is worked out from pay and bills, so
@@ -444,7 +460,8 @@ function smallRewrite(t: string, c: Ctx): ActionRewrite | null {
   if (PAUSE.test(t) && !c.state.profile.paused) return { kind: 'pause', sentence: 'pause' };
   if (RESUME.test(t) && c.state.profile.paused) return { kind: 'resume', sentence: 'resume' };
   if (requestsOn() && splitOn() && PAY_QR.test(t) && parseRequestAsk('show my pay qr', 'GBP')?.kind === 'profile') return { kind: 'pay_qr', sentence: 'show my pay QR' };
-  if (sendMoneyOn() && PAYEES.test(t) && !/^(?:people|contacts)$/.test(t)) return { kind: 'payees', sentence: 'my payees' };
+  if (sendMoneyOn() && (PAYEES.test(t) || WHO_PAID.test(t)) && !/^(?:people|contacts)$/.test(t)) return { kind: 'payees', sentence: 'my payees' };
+  if (WRONG_AMOUNT.test(t) && !c.state.flow && parseCorrection("that's wrong", c.today)?.type === 'wrong') return { kind: 'wrong', sentence: "that's wrong" };
   return null;
 }
 

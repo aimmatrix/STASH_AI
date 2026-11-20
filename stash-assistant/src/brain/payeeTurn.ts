@@ -493,6 +493,8 @@ const SHOW = new RegExp(SHOW_LEAD
   + `|(?:do|did|have) (?:you|i) (?:have|got|save|saved|set up|add|added|give|given you) (?:my|any) ${SHOW_THING}(?: (?:saved|set up|yet|on file))*`
   + `|have i (?:set up|added|saved|given you) (?:my|any) ${SHOW_THING}(?: yet)?`
   + `|how (?:do|can|will) (?:people|friends|they) pay me back`
+  // Action words gaps (20 Nov 2026): "how do people pay me", "how can someone pay me", "how do my friends send me money".
+  + `|how (?:do|can|will|would|should) (?:people|friends|my friends|mates|my mates|they|someone|somebody|anyone|others) (?:pay me|send me (?:money|cash))(?: back)?`
   + `|(?:which|what) account (?:do|will) (?:people|friends|they) pay me back (?:to|into)`
   + SHOW_TAIL);
 /**

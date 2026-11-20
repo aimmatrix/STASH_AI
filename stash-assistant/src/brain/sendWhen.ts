@@ -6,6 +6,8 @@
 //   "tomorrow", "tomorrow morning", "tonight", "this evening", "on Friday", "next Friday"         (no time: morning 09:00, afternoon
 //   "at 3pm", "at 15:30", "by 11am", "tomorrow at 11", "tomorrow by 11am", "11am tomorrow",     14:00, evening 18:00, tonight 20:00,
 //   "Friday 9am", "at noon", "at midnight"                                                       a plain day 09:00)
+//   "next week" (its Monday), "at the weekend" (Saturday), "at the end of the month", "on the 1st", "on 1 December", "on December 1st"
+//   (each at 09:00 unless a time is said; one that is today with no time is an ordinary send)
 //   and the same at the start: "tomorrow at 11 send £20 to Jay".
 // "by 11am" sends the link BY_LEAD_MS (15 minutes) before, so there is time to approve it; the read-back says the real time it goes.
 // Times are the person's own wall clock (bank/countries.ts timeZoneFor). An hour with no am/pm: 7 to 11 is morning, 12 is noon, 1 to 6
@@ -46,7 +48,15 @@ const UNIT = String.raw`(seconds?|secs?|minutes?|mins?|m|hours?|hrs?|h|days?|wee
 const REL = String.raw`in\s+(?:(half an hour|an hour and a half|a couple of minutes|a few minutes)|${NUM}\s*${UNIT})`;
 const WEEKDAY = String.raw`(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)`;
 const PART = String.raw`(?:morning|afternoon|evening|night)`;
-const DAY = String.raw`(today|tonight|tomorrow(?:\s+${PART})?|tmrw|tmr|tomoz|2moro|this\s+${PART}|(?:on\s+|next\s+|this\s+)?${WEEKDAY}(?:\s+${PART})?)`;
+const MONTH = String.raw`(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`;
+const ORD = String.raw`\d{1,2}(?:st|nd|rd|th)`;
+/**
+ * Action words gaps (20 Nov 2026): "next week", "at the weekend", "at the end of the month", "on the 1st", "on 1 December", "on the 1st of
+ * December", "on December 1st". No capturing groups inside (the shapes count groups); dayOf reads the words.
+ */
+const DATE = String.raw`(?:on\s+the\s+|on\s+|the\s+)${ORD}(?:\s+of)?(?:\s+${MONTH})?|(?:on\s+)?${ORD}(?:\s+of)?\s+${MONTH}|(?:on\s+)?\d{1,2}\s+${MONTH}|(?:on\s+)?${MONTH}\s+(?:the\s+)?\d{1,2}(?:st|nd|rd|th)?`;
+const WIDE = String.raw`next\s+week|(?:at|on|over|this)\s+(?:the\s+)?weekend|(?:at\s+)?(?:the\s+)?end\s+of\s+(?:the\s+|this\s+)?month|${DATE}`;
+const DAY = String.raw`(${WIDE}|today|tonight|tomorrow(?:\s+${PART})?|tmrw|tmr|tomoz|2moro|this\s+${PART}|(?:on\s+|next\s+|this\s+)?${WEEKDAY}(?:\s+${PART})?)`;
 const TIME = String.raw`(noon|midday|midnight|\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm|a\.m\.?|p\.m\.?)?)`;
 /** A time that is plainly a time on its own (no "at" before it): it has am/pm, minutes, or is a word. */
 const STRICT_TIME = String.raw`(noon|midday|midnight|\d{1,2}(?:[:.]\d{2})\s*(?:am|pm|a\.m\.?|p\.m\.?)?|\d{1,2}\s*(?:am|pm|a\.m\.?|p\.m\.?))`;
@@ -107,6 +117,8 @@ function resolve(p: Parts, now: Date, tz: string): { dueAt: Date; targetAt?: Dat
   const dayWord = p.day?.toLowerCase().replace(/\s+/g, ' ').trim();
   const day = dayWord ? dayOf(dayWord, today, now, tz) : undefined;
   if (dayWord && !day) return null;
+  // A date, the weekend or the month's end that is today, with no time: not later, an ordinary send ("on the 16th" on the 16th).
+  if (dayWord && day === today && !p.time && wideDay(dayWord)) return { dueAt: now };
   const part = dayWord ? partOf(dayWord) : undefined;
   let hhmm: string | null;
   if (p.time) {
@@ -151,7 +163,42 @@ function relMs(r: NonNullable<Parts['rel']>): number | null {
 
 const WEEKDAY_NUM: Record<string, number> = { mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6, sun: 7 };
 
+const WIDE_RE = new RegExp(String.raw`^(?:${WIDE})$`);
+/** One of the wider day words: a date, "next week", the weekend, the month's end. */
+const wideDay = (w: string): boolean => WIDE_RE.test(w);
+
+const MONTH_NUM: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+const daysIn = (y: number, m: number): number => new Date(Date.UTC(y, m, 0)).getUTCDate();
+const isoOf = (y: number, m: number, d: number): IsoDay => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}` as IsoDay;
+
+/**
+ * "next week": its Monday. "the weekend": the coming Saturday (today on a Saturday or Sunday). "the end of the month": its last day.
+ * A date: "the 1st" is the next 1st (today counts); with a month, that day this year, or next year once it has gone. A day the month
+ * does not have ("the 31st" in November) is undefined: nothing is guessed.
+ */
+function wideDayOf(w: string, today: IsoDay, now: Date, tz: string): IsoDay | undefined {
+  const weekday = localParts(now, tz).weekday; // 1 Monday .. 7 Sunday
+  if (/^next week$/.test(w)) return addDays(today, 8 - weekday);
+  if (/weekend$/.test(w)) return weekday >= 6 ? today : addDays(today, 6 - weekday);
+  const [y, m, d] = today.split('-').map(Number);
+  if (/end of/.test(w)) return isoOf(y, m, daysIn(y, m));
+  const num = /(\d{1,2})/.exec(w);
+  if (!num) return undefined;
+  const dd = Number(num[1]);
+  const monthWord = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/.exec(w.replace(/\d{1,2}(?:st|nd|rd|th)?/g, ' '));
+  if (dd < 1 || dd > 31) return undefined;
+  if (monthWord) {
+    const mm = MONTH_NUM[monthWord[1]];
+    const year = mm < m || (mm === m && dd < d) ? y + 1 : y;
+    return dd <= daysIn(year, mm) ? isoOf(year, mm, dd) : undefined;
+  }
+  // No month: this month when the day is still ahead (or today), else next month.
+  const [ny, nm] = dd >= d ? [y, m] : m === 12 ? [y + 1, 1] : [y, m + 1];
+  return dd <= daysIn(ny, nm) ? isoOf(ny, nm, dd) : undefined;
+}
+
 function dayOf(w: string, today: IsoDay, now: Date, tz: string): IsoDay | undefined {
+  if (wideDay(w)) return wideDayOf(w, today, now, tz);
   if (w === 'today' || w === 'tonight' || w.startsWith('this ') && !/\b(mon|tue|wed|thu|fri|sat|sun)/.test(w)) return today;
   if (/^(tomorrow|tmrw|tmr|tomoz|2moro)/.test(w)) return addDays(today, 1);
   const m = /^(on |next |this )?(mon|tue|wed|thu|fri|sat|sun)/.exec(w);

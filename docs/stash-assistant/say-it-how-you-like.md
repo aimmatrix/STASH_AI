@@ -49,14 +49,41 @@ intents and about 25 "show me" commands: no action at all was in its list. A pro
 | Development probe: action wordings that failed (147 action wordings in all) | 62 failing | 55 of the 62 fixed, 0 new failures |
 | Held-out wordings never used while building | 6 of 29 | 29 of 29 |
 
-Still not covered: "pay jay 20 next week" and "schedule £20 to Jay on the 1st" (the send-later reader takes "tomorrow" or "on friday",
-not "next week" or a date); "remove holiday" (no word "goal"); "oops wrong amount"; "who have i paid before"; "how do people pay me"
-with no pay-back details saved; "cancel the payment to jay" with nothing booked. "add a payee" / "save Jay's bank details" now say how a
-person is saved (the first time they are paid) instead of opening a savings goal; "delete jay from payees" reaches the remove-payee step
-(it asks YES first).
+Left open by part 1 and done in part 2 (below): "pay jay 20 next week", "schedule £20 to Jay on the 1st", "remove holiday", "oops wrong
+amount", "who have i paid before", "how do people pay me" with no pay-back details saved, "cancel the payment to jay" with nothing
+booked. "add a payee" / "save Jay's bank details" now say how a person is saved (the first time they are paid) instead of opening a
+savings goal; "delete jay from payees" reaches the remove-payee step (it asks YES first).
+
+## Part 2 (20 Nov 2026): the wordings part 1 left open
+
+| They say | Before | Now |
+| --- | --- | --- |
+| "pay jay 20 next week", "send £20 to Jay on the 1st", "on 1 December", "at the weekend", "at the end of the month" | `To pay Jay, say "send £20 to Jay"`; "schedule £20 to Jay on the 1st" got "I only add what you spend today" | The read-back names the day and time ("on Mon 23 Nov at 9am"); YES books it, as "tomorrow" or "on friday" always did |
+| "cancel the payment to jay" with nothing booked | "I'm not sure what you mean"; "cancel the £20 to jay" was LOGGED as £20 spent "on cancel" | "There's no payment to Jay booked or waiting, so nothing will be sent." (with a link out: the truth about the link) |
+| "who have i paid before", "who have i sent money to", "people i've paid" | a model guess or the weekly explainer | the saved payees, the same as "my payees" |
+| "oops wrong amount", "that's the wrong amount", "i put the wrong price" | "I'm not sure what you mean" | the same as "that's wrong": the last spend comes off and Stash asks what it should be; the next amount is it |
+| "remove holiday", "get rid of house deposit" (a goal's whole name, no "goal") | "I'm not sure what you mean" | "Cancel your Holiday goal? Reply yes or no." |
+| "how do people pay me", "how can someone pay me" | a model reply ("I can't work that one out") | the pay-back details answer, the same as "how do people pay me back" |
+
+How the days are read (`src/brain/sendWhen.ts`): "next week" is its Monday; "the weekend" the coming Saturday; "the end of the month"
+its last day; "the 1st" the next 1st (today counts); a date with a month this year, or next year once it has gone. Each at 9am unless a
+time is said ("on the 1st at 3pm"). One that is today with no time is an ordinary send now. Past 31 days ahead: "I can book a payment
+up to 31 days ahead." A day the month does not have ("the 31st" in November) is not guessed. The read-back always says the exact day
+and nothing is booked without YES.
+
+Kept as ordinary English on purpose: "remove the kids", "remove the car seat", "get rid of the car" (a determiner, or more than the
+goal's name); "who did i pay the most", "who have i paid this week" (spending questions); "cancel my payment to netflix" (a shop or
+subscription, read as before).
+
+Also fixed: "add my bank details" (their own pay-back details) was answered as adding a person to pay; "my", "our" and "your" are
+never a person's name there (the same line as the Terra branch, so the two merge cleanly).
+
+Still not covered: "remind jay to pay me" / "nudge jay" (there is no on-demand reminder yet; it gets a "Did you mean" menu), "remove the
+holiday" (with "the" it may be a spend, so it is left), "stop holiday" / "close holiday" (stop may mean a pause).
 
 ## Tests changed on purpose
 
 - `test/hardenA5.spec.ts`: "can u pay jay the 20 for the pizza please" is now the send itself (same reply as "send £20 to Jay for the
   pizza"), not 'To pay Jay, say "send £20 to Jay"'.
 - `test/fixtures/spendTable160.ts`: "forked out £80 for car repairs" is logged (was a "Did you mean" menu).
+- Part 2 changed no existing test.
