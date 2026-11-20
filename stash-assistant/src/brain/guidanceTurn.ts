@@ -106,6 +106,21 @@ const OVERDRAFT = new RegExp([
   String.raw`^how (?:do|can) i stop (?:being overdrawn|living in my overdraft|using my overdraft)$`,
 ].join('|'));
 
+/**
+ * Terra round 6 (G1): "is it bad to use my overdraft", "is being in my overdraft ok", "are overdrafts bad": how using one works and what it
+ * costs, for anyone. Not a pick and not a should ("should i use my overdraft" stays the can't-advise line); getting out of one is OVERDRAFT.
+ */
+const OD = String.raw`(?:my |an |the |your |me )?(?:arranged |unarranged )?overdraft`;
+const OD_JUDGE = String.raw`(?:bad|that bad|so bad|ok|okay|alright|fine|safe|risky|expensive|costly|dear|dangerous|a bad idea|a good idea|bad for me|bad for my credit(?: score)?)`;
+const OD_USE = String.raw`(?:use|using|be in|being in|go into|going into|dip into|dipping into|live in|living in|rely on|relying on|stay in|staying in|go overdrawn|going overdrawn|be overdrawn|being overdrawn)`;
+const OD_WHEN = String.raw`(?: a lot| sometimes| every month| each month| all the time| now and then| for a bit| for a few days| till payday| until payday| this month)?`;
+const OVERDRAFT_USE = new RegExp([
+  String.raw`^(?:is it|is it really|would it be|it is) ${OD_JUDGE} (?:to |if i )?${OD_USE}(?: into| in| on)? ?(?:${OD})?${OD_WHEN}$`,
+  String.raw`^(?:is|are) (?:using |being in |living in )?${OD}s? ${OD_JUDGE}${OD_WHEN}$`,
+  String.raw`^how (?:bad|expensive|costly) (?:is|are) (?:using |being in )?${OD}s?${OD_WHEN}$`,
+  String.raw`^(?:is|are) ${OD_USE} (?:${OD})s? ${OD_JUDGE}$`,
+].join('|'));
+
 const LAST = /\b(?:make|making) (?:it|my money|this|that|the money|my loan|my student loan|the loan|my cash|my wages|my pay|it all|what i have|what ive got|my budget) last\b|\b(?:stretch|spread) (?:it|my money|my loan|my student loan|the loan|what i have)(?: out)?\b/;
 const LAST_ASK = /\b(?:how|help|tips?|ways?|best way|can you)\b/;
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
@@ -310,6 +325,7 @@ export function guidanceReply(state: UserState, raw: string, now: Date, snapFor:
   const bnpl = BNPL.exec(t);
   if (bnpl) return `${copy.bnpl(BNPL_NAMES[bnpl[1]] ?? 'Buy now, pay later')} ${copy.bnplStillSpending(money(4000), money(12000))}`;
   if (OVERDRAFT.test(t)) return copy.overdraft(f().left);
+  if (OVERDRAFT_USE.test(t)) return copy.overdraftUse(f().left);
   if (MAKE_MONEY.test(t)) return copy.MAKE_MONEY;
   if (DECIDE.test(t)) return copy.decide(f().left);
   if (ELI5.test(t)) return eli5Reply(t, state, snapFor(), now, f());

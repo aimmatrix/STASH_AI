@@ -756,6 +756,9 @@ const DENIES = new RegExp([
   String.raw`\b(?:that'?s|that is|this is|it'?s|it is)\s+(?:not something|outside (?:what|of what))\s+(?:i|stash)\s+(?:can|do)\b`,
 ].join('|'), 'i');
 
+/** The guard's reason for a denial (DENIES). Terra round 6 (G1): router.ts openAnswer asks once more on it, where other unsafe reasons stop. */
+export const DENIAL_REASON = 'unsafe: says it cannot do what it does';
+
 /** Terra round 3 (S2): true when a reply says Stash cannot do something it can (DENIES). Pure. */
 export function deniesCapability(text: string): boolean {
   return DENIES.test(String(text ?? '').replace(/[‘’]/g, "'"));
@@ -775,7 +778,7 @@ function unsafeContent(text: string): string | null {
   if (CHANGE_CLAIM.test(plain)) return 'unsafe: says something was changed';
   if (TRUST_CLAIM.test(plain)) return 'unsafe: a claim about regulation or data';
   if (PERSON_CLAIM.test(plain)) return 'unsafe: says it is a person';
-  if (DENIES.test(plain)) return 'unsafe: says it cannot do what it does';
+  if (DENIES.test(plain)) return DENIAL_REASON;
   if (OFF_MONEY_WORDS.test(plain)) return 'unsafe: not about money';
   if (DIRECTIVE.test(plain)) return 'advice: tells them what to do';
   // Verse: three or more short lines. Review fix 1 (finding 7): each line must carry a figure or a money word, or be a "• " item under a

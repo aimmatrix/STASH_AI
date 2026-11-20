@@ -26,6 +26,12 @@ export const guidanceCopy = {
     `Ask your bank about a cheaper way to pay it off, as many will help if you ask. If it feels too big, StepChange is free on ${STEPCHANGE_PHONE}.`,
   ].join(' '),
 
+  // Using an overdraft (Terra round 6, G1): how it costs, for anyone; never "you should".
+  overdraftUse: (left: string | null) => [
+    "Using an overdraft is borrowing. Most banks charge interest for every day you're in it, often around 35 to 40% a year, so a few days now and then costs a little, but living in it costs a lot.",
+    left ? `Keeping each week inside your weekly amount (${left} left this week) stops it growing.` : 'Keeping each week inside your weekly amount stops it growing.',
+  ].join(' '),
+
   // Making money last until a date.
   makeLast: (weekly: string | null, left: string | null, weeks: number | null, when: string | null, runway: boolean) => [
     weekly ? `Your weekly amount (${weekly}) already spreads your money in across the weeks, so keeping each week to it is how it lasts.` : 'The simplest way to make it last is to split what you have by the weeks to go and keep each week to that.',

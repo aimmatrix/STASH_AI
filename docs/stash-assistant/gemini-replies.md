@@ -65,3 +65,24 @@ The open answer's CONTEXT is smaller: no pendingQuestion (gemini-3.1-flash-lite 
 - Reason-specific retry wording (`retryAsk`) and the facts changes (shop names without ".COM", months ordered) removed whole
   classes of refusals.
 - `GEMINI_RETRY_MODEL` (a stronger model for the second attempt) was not built: refused-twice is 0 in both final lite runs.
+
+## Terra round 6 (20 Nov 2026): the denials' source
+
+The third hidden Terra set passed about 10 of 20: when no code path took a text, gemini-3.1-flash-lite wrote a denial ("I only help with
+money...", "I cannot tell you how much you will have by Easter... I can only tell you about..."), the round-3 guard refused it, and the person
+got "Sorry, I didn't follow that one." The prompt taught those denials:
+
+| where | before | after |
+|---|---|---|
+| SECURITY_SCOPE_RULE | only this person's money | their money and money in general |
+| SYSTEM_PROMPT | "Never give investment, credit or tax advice." | never pick a product or say what to do with one; explaining how one works is fine |
+| OPEN_CHAT_RULES | "You cannot log, change, save, move or buy anything" | how a spend is logged (only Stash's code acts, said once below it) |
+| OPEN_CHAT_RULES | off-topic: "say ... you only help with money"; no answer in moneyFacts: "say so briefly" | general money questions answered in plain words (facts, never a should); a later date from what leads there; never "I only" / "I can only" |
+| GUARD_RULES | "if CONTEXT does not hold it, say so" | name the missing figure in a few words and answer the rest |
+| replyUserText (after their text) | limits only | plus "answer what they asked...; never say what you can't or only do" |
+
+Code: a reply refused only as a denial (guard.ts DENIAL_REASON) is asked once more (router.ts openAnswer, retryAsk's fix line); every other
+unsafe reason still stops at the first refusal. The guard is unchanged.
+
+Size: open answer (fixed rules + the line after their text) 6636 -> 7138 characters (+7.6%); plain reply 3455 -> 3665 (+6.1%). Proved by
+prompt tests (test/terraRound6.spec.ts G1); the live effect needs a live check (no model calls were made).

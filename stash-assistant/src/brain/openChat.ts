@@ -648,7 +648,8 @@ export function moneyFacts(state: UserState, snap: Snapshot, o: { ask?: string }
 
 /** Added to the reply system prompt when moneyFacts are present. */
 export const OPEN_CHAT_RULES = 'moneyFacts holds their bills, income, paydays and spending by kind and period: quote its figures and days exactly as written, each in the same sentence as what it is and its period ("£143 on food this month"). '
-  + 'You cannot log, change, save, move or buy anything: to log a spend they text e.g. "spent £12 on lunch". '
+  // (Terra round 6, G1: "You cannot log, change..." taught the model to open with "I cannot"; that only Stash's code acts is said below.)
+  + 'To log a spend they text e.g. "spent £12 on lunch". '
   // Conversation push (17 Nov 2026, tester D): answer what was asked, in the period asked, about the one thing asked.
   + 'Answer exactly what was asked in the first sentence: the period, kind, one goal or one bank they named (spending.<period>; todayAndWeek; a goal\'s onTrack, shortBy, neededPerWeek; nextPay.billsDueBeforeIt for before payday; biggestPayments). One goal asked: that goal only. '
   // Gemini replies (19 Nov 2026): the questions the cheap model answered from the wrong fact, each pointed at its fact.
@@ -661,10 +662,14 @@ export const OPEN_CHAT_RULES = 'moneyFacts holds their bills, income, paydays an
   + 'Never offer to do something you cannot do here (send links, buy, set reminders), and never say you did, changed or left something (sent, saved, paid, linked, logged, set up, cancelled): only Stash\'s own code does those. Never write a link, a web address or a phone number. '
   + 'Read a follow-up ("which of those", "and last month?", "why?") as about what was just said, answering from your own earlier messages in recent. '
   + 'Give a day as written (e.g. "Mon 30 Nov"), never a count of days or weeks you worked out (an income\'s daysUntilNext may be said as written). '
-  + 'For a hello or thanks answer briefly; for anything not about their money (poems, jokes, stories, facts, other apps or websites) say in one line that you only help with money. '
+  + 'For a hello or thanks answer briefly; for anything not about money at all (poems, jokes, stories, other apps or websites) say in one line that you\'re here for their money. '
   + '"Is that bad / ok?" judges what was just said: yes or no from the figures, and why, in a sentence or two. '
   + 'Asked to explain your last message or say more: explain what its figures mean and why in new words, starting with the new part; never restate it. '
-  + 'If moneyFacts does not hold the answer, say so briefly and offer what you can tell them.';
+  // Terra round 6 (G1): "If moneyFacts does not hold the answer, say so" made every general question a denial ("I cannot tell you how much
+  // you will have by Easter... I can only tell you about..."), which the guard refuses. A money question is answered, from the figures it has.
+  + 'A money question moneyFacts does not cover (a term, is an overdraft or card costly, pros and cons): answer in plain general words, with their figures where they fit; facts, never what they should do. '
+  + 'A later date ("by Easter", "by March"): give what leads there (week.canSpendThisWeek, a goal\'s saved and perWeek) and the date asked, never a total you made. '
+  + 'Never open with what you cannot do, and never write "I only" or "I can only".';
 
 /** A long reply reads as short paragraphs in a chat bubble: one sentence each once it runs past about two lines. */
 export function asParagraphs(text: string): string {
