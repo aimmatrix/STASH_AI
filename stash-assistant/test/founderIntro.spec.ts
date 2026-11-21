@@ -18,7 +18,14 @@ const FOUNDER_NG = '+2348012345678';
 const STRANGER = '+447700900999';
 const FOUNDER_EMAIL = 'founder@example.com';
 const START = '2026-11-09T09:00:00Z';
-const FIRST = "Hey Sam 👋 I'm Stash: I'll tell you what you can spend each week, send a recap every Sunday, and answer when you text me.";
+// Owner, 21 Nov 2026: the welcome thanks them and lists what Stash does (copy/linking.ts introFeatures; no feature switches set here).
+const FIRST = [
+  "Hey Sam 👋 Thank you for joining Stash, I'm so glad you're here.",
+  "Here's what I can do when you text me:",
+  '• Manage your money and keep track of what you spend',
+  '• Weekly budgets, with daily insights and a weekly recap every Sunday',
+  '• Save up for goals',
+].join('\n');
 const STANDARD = `${FIRST}\nYou get 7 days free, no card needed.`;
 const BETA = `${FIRST}\nYou have early access, so Stash is free until three months after launch, no card needed.`;
 const dated = (day: string) => `${FIRST}\nYou have early access, so Stash is free until ${day}, no card needed.`;

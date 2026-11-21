@@ -1,7 +1,8 @@
 // Linking a real bank inside the chat (the launch flow):
 //
-//   website sign-up -> intro -> country (from the phone number, correctable)
+//   website sign-up -> intro (what Stash does) -> country (from the phone number, correctable)
 //   -> link -> the bank approves -> "approved" notification -> reading
+//   -> (REQUESTS_ENABLED=1) the payment profile: the bank's own account offered, or the details asked for
 //   -> digest + "saving for something?" -> (goal) -> weekly budget
 //   -> subscriptions with dates + "reminders?" -> first clarifying question -> done
 //
@@ -37,6 +38,7 @@ import { amountOf, cleanGoalName, normaliseText, parseRules } from './rules';
 import { homeQuestionFor } from './homeTurn';
 import { firstNameOf } from './prompt';
 import { markFlowAsked } from './lastThing';
+import { signupPayeeAsk } from './payeeTurn';
 
 /** How many clarifying questions the first chat may ask, one per answer (same as onboard.ts). */
 const FIRST_QUESTIONS = 3;
@@ -253,7 +255,7 @@ export async function startBankOnboarding(
   await withCurrency(profile.currency, async () => {
     // A founder is free for months, not 7 days: their first message says so (no date in the beta). Everyone else: the free-week line.
     const founder = founderIntro(profile);
-    await deps.send(i.userId, 'intro', lc.intro(firstNameOf(profile.name), founder ? { until: founder.endDay ? longDay(founder.endDay) : null } : undefined));
+    await deps.send(i.userId, 'intro', lc.intro(firstNameOf(profile.name), founder ? { until: founder.endDay ? longDay(founder.endDay) : null } : undefined, { country }));
     if (country) await deps.send(i.userId, 'link', lc.linkAsk(country, linkUrl(deps, state.onboarding!.linkToken), true));
     else await deps.send(i.userId, 'link', lc.askCountry());
   });
@@ -469,7 +471,7 @@ export async function completeLink(deps: Deps, state: UserState, linked: LinkedB
     await revokeLinked(deps, linked, userId);
     return;
   }
-  const say: Say = async (kind, text) => { await deps.send(userId, kind, text); };
+  const say: Say = async (kind, text, o) => { await deps.send(userId, kind, text, o); };
   const cashCurrency = state.profile.currency;
 
   state.profile.currency = linked.currency;
@@ -508,11 +510,15 @@ export async function completeLink(deps: Deps, state: UserState, linked: LinkedB
       deps.log?.(`categorise ${maskUserId(userId)}: rules ${res.stats.fromRules}, library ${res.stats.fromLibrary}, ai ${res.stats.fromAi}, unknown ${res.stats.unresolved}, ai calls ${res.stats.aiCalls}`);
     }
     if (!stillThere(deps, state)) return;
-    const snap = refresh(state, now);
-    ob.step = 'goal';
-    // Hardening C9 (UX-4): the week's figure rides on the digest, before the goal question.
-    const weekly = snap.plan.shortfall || snap.plan.budget <= 0 ? undefined : snap.plan.available;
-    await say('digest', lc.digest({ ...lc.digestFigures(snap.analysis, snap.today), ...(weekly !== undefined ? { weekly } : {}) }));
+    // Owner, 21 Nov 2026 (REQUESTS_ENABLED=1 only; otherwise null and the digest follows as before): the payment profile first, so the
+    // payment link works from day one. Its answer (router.ts, afterSignupPayee) brings the digest.
+    const profile = signupPayeeAsk(state, now);
+    if (profile) {
+      ob.step = 'payee';
+      await say('question', profile.text, profile.threadMask ? { threadMask: profile.threadMask } : undefined);
+      return;
+    }
+    await sendFirstLook(state, now, say);
   });
   // Deleted at any point while the bank was being read: nothing is saved back, and the bank is told to let go.
   if (!stillThere(deps, state)) { await revokeLinked(deps, linked, userId); return; }
@@ -532,6 +538,26 @@ export function linkedHistory(
   if (logs.length === 0) return { txns: imported, cash: [] };
   const m = mergeFetched(logs, imported, { pendingComplete: false, mergeCash: o.mergeCash, today: o.today });
   return { txns: m.added, cash: m.kept };
+}
+
+/** The first look at their money (the digest, ending with the goal question): the step after the bank is read (and the payment profile). */
+async function sendFirstLook(state: UserState, now: Date, say: Say): Promise<void> {
+  const ob = state.onboarding!;
+  const snap = refresh(state, now);
+  ob.step = 'goal';
+  // Hardening C9 (UX-4): the week's figure rides on the digest, before the goal question.
+  const weekly = snap.plan.shortfall || snap.plan.budget <= 0 ? undefined : snap.plan.available;
+  await say('digest', lc.digest({ ...lc.digestFigures(snap.analysis, snap.today), ...(weekly !== undefined ? { weekly } : {}) }));
+}
+
+/**
+ * Owner, 21 Nov 2026: after a text at sign-up's payment-profile step (router.ts). While the payee flow is still open (the name or a
+ * read-back is being asked) nothing more happens. Once it is closed (saved, skipped, given up, or let go by a text about something else,
+ * which router.ts answers first) the first look follows: sign-up never stalls on it.
+ */
+export async function afterSignupPayee(state: UserState, now: Date, say: Say): Promise<void> {
+  if (state.onboarding?.step !== 'payee' || state.flow?.type === 'payee') return;
+  await withCurrency(state.profile.currency, () => sendFirstLook(state, now, say));
 }
 
 /** The link didn't work: say why in plain words and send a fresh one. */
