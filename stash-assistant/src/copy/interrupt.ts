@@ -102,3 +102,17 @@ export const goalRunning = (name: string, saved: string, target: string): string
 export const NO_GOAL_STARTED = 'No, I haven\'t started a goal. Say something like "save £500 for a trip by June" and I\'ll set it up.';
 /** Terra fix (T5#8): "what was the question again" with nothing asked. */
 export const NOTHING_ASKED = "I haven't asked you anything just now. Ask me anything about your money.";
+
+// Owner test, 21 Nov 2026 (brain/shelf.ts): a question set aside unanswered is kept, so a reply to it later picks it back up.
+/** The kept question's one line, on iMessage and WhatsApp (where a message can be replied to): said instead of the let-go line. */
+export const KEPT_ASIDE = "I've put the earlier question aside, so nothing's saved from it yet. Reply to it whenever you're ready.";
+/** The same for a split read-back. */
+export const KEPT_SPLIT = "I've put the split question aside, so that split isn't saved yet. Reply to it whenever you're ready.";
+/** Added after another item's own let-go line ("I haven't logged the £12."), when that item is kept. */
+export const KEPT_SUFFIX = "Reply to it whenever you're ready.";
+/** A send-money read-back picked back up (an inline reply, or a while later): always asked again before anything happens. */
+export const RESUME_SEND = 'Picking that payment back up. To be safe, here it is again:';
+/** A send-money read-back answered long after it was asked, with nothing in between: asked again, fresh. */
+export const STALE_SEND = 'That was a while ago, so to be safe, here it is again:';
+/** A set-aside question offered again once the thing that replaced it is over, or asked for ("where were we"). */
+export const STILL_FROM_EARLIER = 'Still open from earlier:';

@@ -1129,7 +1129,8 @@ describe('"1", "2", "yes" and "no" only answer a question that is open and recen
     const stale = await world();
     await stale.say('save £400 for a holiday by march');
     expect(stale.state.flow).toMatchObject({ type: 'goal', awaiting: 'confirm' });
-    stale.clock.advanceMinutes(OPEN_QUESTION_MS / 60_000 + 1);
+    // (Owner test, 21 Nov 2026, brain/shelf.ts: still the last thing said, so a late yes answers it up to a day; after that it timed out.)
+    stale.clock.advanceMinutes(24 * 60 + 1);
     expect((await stale.say('yes'))[0].text).toBe(TIMED_OUT);
     expect(stale.store.require(stale.userId).goals).toHaveLength(0);
 

@@ -117,12 +117,14 @@ describe('C3: an inline reply skips the "sent since" check only on the bubble th
     const o = await play([SPLIT, NUDGE, { inlineTo: 'Shall I save it?', text: 'yes' }]);
     expect(splits(o.s)).toBe(1);
   });
-  it('send money: nudge, inline "yes" to the read-back, or to the nudge: no payment, the closed line', async () => {
-    for (const inlineTo of ['Jay', 'Heads up']) {
-      const r = await playSend(['NUDGE', { inlineTo, text: 'yes' }]);
-      expect(r.payments, inlineTo).toBe(0);
-      expect(r.replies.at(-1), inlineTo).toBe(interruptCopy.SENT_SINCE_SEND);
-    }
+  it('send money: nudge, inline "yes" to the nudge: no payment, the closed line; to the read-back: no payment, asked again', async () => {
+    const r = await playSend(['NUDGE', { inlineTo: 'Heads up', text: 'yes' }]);
+    expect(r.payments).toBe(0);
+    expect(r.replies.at(-1)).toBe(interruptCopy.SENT_SINCE_SEND);
+    // (Owner test, 21 Nov 2026, brain/shelf.ts: a reply to the read-back itself picks it back up, and it is asked again before anything.)
+    const back = await playSend(['NUDGE', { inlineTo: 'Jay', text: 'yes' }]);
+    expect(back.payments).toBe(0);
+    expect(back.replies.at(-1)?.startsWith(interruptCopy.RESUME_SEND)).toBe(true);
   });
 });
 

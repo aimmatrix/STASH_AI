@@ -163,6 +163,13 @@ export function pruneMessageText(state: UserState, now: Date, days: number): num
     n += stale.length;
   }
   if (oldSendFlow(state, cutoff)) { state.flow = undefined; n += 1; }
+  // (Owner test, 21 Nov 2026, brain/shelf.ts: set-aside questions, a send's sealed details among them, go with the old message text.)
+  if (state.shelf?.some((e) => timeOf(e.at) < cutoff)) {
+    const left = state.shelf.filter((e) => !(timeOf(e.at) < cutoff));
+    n += state.shelf.length - left.length;
+    if (left.length) state.shelf = left;
+    else delete state.shelf;
+  }
   return n;
 }
 
