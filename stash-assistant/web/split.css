@@ -1,61 +1,62 @@
-/* The split request page (/s/<token>, task 11.3; redesigned 2026-11-15). Served only with SPLIT_ENABLED=1. System fonts, our own
+/* The split request page (/s/<token>, task 11.3; redesigned 2026-11-15; sprout look 2026-11-21). Served only with SPLIT_ENABLED=1. System fonts, our own
    logo, no external assets, no inline styles (the CSP forbids them). Rem sizes and wrapping rows: it holds at large text and on a
    320px phone. One filled button per view. Every animation and transition stops under prefers-reduced-motion. */
 
+/* The sprout look (21 Nov 2026, owner): the colours of the sprout logo and the stashai.co.uk home page. Cream page, paper cards,
+   forest green actions, sage accents. Headlines use the system's rounded face (SF Pro Rounded on Apple) at a heavy weight: the CSP
+   loads no outside fonts, so Bricolage Grotesque from the home page is not used here. */
 :root {
-  --bg: #f7f7f5;
-  --card: #ffffff;
-  --ink: #141414;
-  --muted: #5f6368;
-  --line: #e4e4e0;
-  --line-soft: #ececE8;
-  --hover: #fafaf8;
-  --brand: #1f6f5c;
-  --brand-hover: #1a604f;
-  --brand-ink: #ffffff;
-  --brand-soft: #cfe3dc;
-  --brand-wash: #eef6f3;
-  --ok-bg: #e3f4ec;
-  --ok-ink: #0a5a35;
-  --muted-bg: #efefeb;
-  --shadow: 0 1px 2px rgba(20, 20, 20, 0.04);
-  --av1-bg: #e3f4ec; --av1-ink: #0a5a35;
-  --av2-bg: #fde7f1; --av2-ink: #9d1858;
-  --av3-bg: #ece8fd; --av3-ink: #5126b8;
-  --av4-bg: #fdf1d8; --av4-ink: #7a4a00;
+  --bg: #f5efe4;
+  --card: #fffdf8;
+  --ink: #1f3a30;
+  --muted: #55625a;
+  --line: #e4daca;
+  --line-soft: #eee6d8;
+  --hover: #f8f3ea;
+  --brand: #2b4d3f;
+  --brand-hover: #24453a;
+  --brand-ink: #f5efe4;
+  --brand-soft: #d3e4c8;
+  --brand-wash: #e8f0e1;
+  --ok-bg: #d3e4c8;
+  --ok-ink: #24453a;
+  --muted-bg: #ece4d6;
+  --shadow: none;
+  --av1-bg: #d3e4c8; --av1-ink: #24453a;
+  --av2-bg: #f6e0d6; --av2-ink: #8a3a1c;
+  --av3-bg: #e3e3f3; --av3-ink: #3f3f86;
+  --av4-bg: #f3e6c4; --av4-ink: #6b4a05;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --hero-a: #124a3d;
-  --hero-b: #1f6f5c;
-  --hero-c: #2b8a72;
-  --hero-shadow: rgba(31, 111, 92, 0.28);
+  --hero: #2b4d3f;
+  --hero-ink: #f5efe4;
+  --hero-sub: #d3e4c8;
+  --display: ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #101211;
-    --card: #181b1a;
-    --ink: #eef0ef;
-    --muted: #a3aaa7;
-    --line: #2f3532;
-    --line-soft: #262b29;
-    --hover: #1d2120;
-    --brand: #3fb594;
-    --brand-hover: #52c4a3;
-    --brand-ink: #06261d;
-    --brand-soft: #2c5a4c;
-    --brand-wash: #17302a;
-    --ok-bg: #12301f;
-    --ok-ink: #9fe0bd;
-    --muted-bg: #222725;
-    --shadow: none;
-    --av1-bg: #12301f; --av1-ink: #9fe0bd;
-    --av2-bg: #3a1a29; --av2-ink: #f5a9cb;
-    --av3-bg: #261f45; --av3-ink: #c4b5fd;
-    --av4-bg: #3a2a0c; --av4-ink: #fcd38a;
-    --hero-a: #0d3a30;
-    --hero-b: #175a4a;
-    --hero-c: #23775f;
-    --hero-shadow: rgba(0, 0, 0, 0.4);
+    --bg: #14211c;
+    --card: #1b2b25;
+    --ink: #f2ede3;
+    --muted: #a9b5ad;
+    --line: #2e4038;
+    --line-soft: #263731;
+    --hover: #21332c;
+    --brand: #aec8a4;
+    --brand-hover: #c2d8b8;
+    --brand-ink: #14211c;
+    --brand-soft: #3a5546;
+    --brand-wash: #22352d;
+    --ok-bg: #2f4a3c;
+    --ok-ink: #d3e4c8;
+    --muted-bg: #24352e;
+    --av1-bg: #2f4a3c; --av1-ink: #d3e4c8;
+    --av2-bg: #4a2a1f; --av2-ink: #f3c1aa;
+    --av3-bg: #2c2c4a; --av3-ink: #c9c9f0;
+    --av4-bg: #46381a; --av4-ink: #f0d79a;
+    --hero: #24453a;
+    --hero-ink: #f5efe4;
+    --hero-sub: #c2d8b8;
   }
 }
 
@@ -81,10 +82,10 @@ body {
 .split > :nth-child(6) { animation-delay: 240ms; }
 .split > :nth-child(n+7) { animation-delay: 290ms; }
 
-.brand { display: flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; margin-bottom: 1rem; font-size: 0.9375rem; font-weight: 700; letter-spacing: -0.01em; }
-.brand-mark { width: 1.5rem; height: 1.5rem; border-radius: 0.4rem; background: url("/assets/img/logo-128.png") center / cover no-repeat; }
+.brand { display: flex; align-items: center; gap: 0.625rem; min-height: 2.75rem; margin-bottom: 1rem; font-family: var(--display); font-size: 1.25rem; font-weight: 800; letter-spacing: -0.02em; color: var(--ink); }
+.brand-mark { width: 2rem; height: 2rem; border-radius: 0.5rem; background: url("/assets/img/logo-128.png") center / cover no-repeat; }
 
-h1 { font-size: 2rem; line-height: 1.2; letter-spacing: -0.02em; margin: 0.25rem 0 0.5rem; overflow-wrap: anywhere; }
+h1 { font-family: var(--display); font-weight: 800; font-size: 2.25rem; line-height: 1.1; letter-spacing: -0.03em; margin: 0.25rem 0 0.5rem; overflow-wrap: anywhere; }
 /* Tight vertical rhythm (owner, 15 Nov, Terra round 8): app buttons + bank details must leave "I've paid" in view. */
 h2 { font-size: 1.125rem; margin: 1.25rem 0 0.5rem; overflow-wrap: anywhere; }
 p { margin: 0.5rem 0; }
@@ -153,17 +154,18 @@ a.row:hover .chevron { transform: translateX(3px); }
   line-height: 1.2;
   color: var(--brand);
   background: transparent;
-  border: 1.5px solid var(--brand-soft);
-  border-radius: 0.875rem;
+  border: 1.5px solid var(--brand);
+  border-radius: 999px;
   cursor: pointer;
   transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, transform 0.16s ease;
 }
-.copy { display: inline-flex; align-items: center; justify-content: center; gap: 0.375rem; min-height: 2.5rem; min-width: 5.5rem; padding: 0.5rem 0.875rem; }
-.copy:hover, .btn-outline:hover { background: var(--brand-wash); }
+/* Copy: a soft sage pill. Copied: it fills forest green and a small tick pops in before the word. */
+.copy { display: inline-flex; align-items: center; justify-content: center; gap: 0.375rem; min-height: 2.75rem; min-width: 5.75rem; padding: 0.5rem 1rem; background: var(--brand-wash); border-color: transparent; color: var(--brand-hover); }
+.copy:hover { background: var(--brand-soft); }
+.btn-outline:hover { background: var(--brand-wash); }
 .copy:active, .btn-outline:active { transform: scale(0.97); }
 .copy[hidden] { display: none; }
-/* Copied: the button turns green and a small tick pops in before the word. */
-.copy[data-copied="1"] { background: var(--ok-bg); border-color: var(--ok-bg); color: var(--ok-ink); }
+.copy[data-copied="1"] { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
 .copy[data-copied="1"]::before { content: ""; width: 0.375rem; height: 0.7rem; margin: -0.2rem 0.125rem 0 0; border: solid currentColor; border-width: 0 2.5px 2.5px 0; transform: rotate(45deg); animation: pop-tick 0.35s cubic-bezier(0.3, 1.6, 0.5, 1) backwards; }
 .btn-outline { display: block; width: 100%; margin: 0.5rem 0 1rem; padding: 0.875rem 1rem; text-align: center; text-decoration: none; min-height: 3rem; }
 
@@ -178,8 +180,8 @@ a.row:hover .chevron { transform: translateX(3px); }
 /* The one filled button: last on the page, full width. */
 /* The one filled button stays in view at the bottom of the screen (owner, 15 Nov, Terra round 8). */
 .paid { position: sticky; bottom: 0; z-index: 1; margin: 1.25rem -1.25rem 0; padding: 0.75rem 1.25rem calc(0.75rem + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--line-soft); }
-.btn { display: flex; align-items: center; justify-content: center; gap: 0.625rem; width: 100%; min-height: 3.5rem; padding: 0.875rem 1rem; border: 0; border-radius: 1.125rem; background: var(--brand); color: var(--brand-ink); font: inherit; font-size: 1.0625rem; font-weight: 600; line-height: 1.2; cursor: pointer; transition: background-color 0.2s ease, box-shadow 0.2s ease, transform 0.16s ease; }
-.btn:hover { background: var(--brand-hover); box-shadow: 0 0.5rem 1.25rem rgba(31, 111, 92, 0.22); }
+.btn { display: flex; align-items: center; justify-content: center; gap: 0.625rem; width: 100%; min-height: 3.5rem; padding: 0.875rem 1rem; border: 0; border-radius: 999px; background: var(--brand); color: var(--brand-ink); font: inherit; font-size: 1.0625rem; font-weight: 600; line-height: 1.2; cursor: pointer; transition: background-color 0.2s ease, transform 0.16s ease; }
+.btn:hover { background: var(--brand-hover); }
 .btn:active { transform: scale(0.98); }
 .btn:disabled { opacity: 0.75; cursor: default; box-shadow: none; transform: none; }
 /* While "I've paid" is on its way: a small spinner before the words. */
@@ -216,35 +218,43 @@ a.row:hover .chevron { transform: translateX(3px); }
 .quiet-link .icon { width: 1.125rem; height: 1.125rem; margin-right: 0.375rem; }
 
 /* Pay requests and the pay profile (/r/<token>, /p/<token>; owner request, 19 Nov 2026). Same tokens, same motion rules. */
+/* The request card: flat forest green, cream words, two faint sage leaves drawn in CSS in the corner. */
 .hero {
   position: relative; isolation: isolate; overflow: hidden;
   margin: 0.25rem 0 0.75rem; padding: 1.375rem 1.25rem 1.5rem; border-radius: 1.75rem;
-  color: #ffffff; background: linear-gradient(150deg, var(--hero-a) 0%, var(--hero-b) 58%, var(--hero-c) 100%);
-  box-shadow: 0 1rem 2.25rem var(--hero-shadow);
+  color: var(--hero-ink); background: var(--hero);
 }
-.hero::before, .hero::after { content: ""; position: absolute; z-index: -1; border-radius: 50%; background: rgba(255, 255, 255, 0.08); }
-.hero::before { width: 12rem; height: 12rem; right: -4rem; top: -5rem; }
-.hero::after { width: 7rem; height: 7rem; right: 3.5rem; bottom: -4.5rem; background: rgba(255, 255, 255, 0.06); }
+.hero::before, .hero::after { content: ""; position: absolute; z-index: -1; background: var(--hero-sub); opacity: 0.16; }
+.hero::before { width: 6rem; height: 4rem; right: -0.75rem; top: 0.75rem; border-radius: 0 100% 0 100%; transform: rotate(-18deg); }
+.hero::after { width: 4.25rem; height: 2.75rem; right: 4.5rem; top: 2.5rem; border-radius: 100% 0 100% 0; transform: rotate(14deg); opacity: 0.1; }
 .hero-who { display: flex; align-items: center; gap: 0.625rem; margin: 0; font-size: 0.9375rem; font-weight: 500; overflow-wrap: anywhere; }
-.av-hero { background: rgba(255, 255, 255, 0.2); color: #ffffff; width: 1.875rem; height: 1.875rem; font-size: 0.8125rem; }
-.hero-amount { margin: 1rem 0 0.125rem; font-size: 3.75rem; line-height: 1.02; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; color: #ffffff; animation: count-in 0.7s var(--ease) 0.15s backwards; }
-.hero-for { margin: 0; font-size: 1.0625rem; color: rgba(255, 255, 255, 0.9); overflow-wrap: anywhere; }
+.av-hero { background: var(--hero-sub); color: #24453a; width: 1.875rem; height: 1.875rem; font-size: 0.8125rem; }
+.hero-amount { margin: 1rem 0 0.125rem; font-family: var(--display); font-weight: 800; font-size: 3.75rem; line-height: 1.02; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; color: var(--hero-ink); animation: count-in 0.7s var(--ease) 0.15s backwards; }
+.hero-for { margin: 0; font-size: 1.0625rem; color: var(--hero-sub); overflow-wrap: anywhere; }
 
-.profile-hero { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 1rem 0 0.5rem; }
-.profile-hero h1 { margin-top: 1rem; }
+.profile-hero { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 0.5rem 0 1.25rem; }
+.profile-hero h1 { margin-top: 0.875rem; font-size: 2.5rem; }
 .profile-hero .lead { margin-top: 0; }
-.av-xl { width: 5rem; height: 5rem; font-size: 2rem; background: linear-gradient(150deg, var(--hero-a), var(--hero-c)); color: #ffffff; box-shadow: 0 0 0 0.375rem var(--brand-wash), 0 0.75rem 1.5rem var(--hero-shadow); animation: pop 0.5s cubic-bezier(0.3, 1.6, 0.5, 1) backwards; }
+.av-xl { width: 4.5rem; height: 4.5rem; font-family: var(--display); font-size: 2rem; font-weight: 800; background: var(--av1-bg); color: var(--av1-ink); animation: pop 0.5s cubic-bezier(0.3, 1.6, 0.5, 1) backwards; }
+/* The profile's bank details: rows a little roomier, the numbers bigger. */
+.profile-hero ~ .fields .field { padding: 0.75rem 0.75rem 0.75rem 1.125rem; }
+.profile-hero ~ .fields .field-value { font-size: 1.1875rem; }
+.fields + .or { margin-top: 1.5rem; }
 
 .qr-page { display: flex; flex-direction: column; text-align: center; align-items: stretch; }
 .qr-page .eyebrow { justify-content: center; }
 .qr-page h1 { margin-top: 0.75rem; }
 .qr-page .lead { margin-top: 0; }
 /* The code stays dark on white in dark mode too: every camera reads it that way. */
-.qr-card { margin: 1.25rem auto 1.25rem; width: 100%; max-width: 19rem; padding: 1.125rem 1.125rem 0.875rem; border-radius: 1.75rem; background: #ffffff; border: 1px solid var(--line); box-shadow: 0 1.25rem 2.5rem rgba(20, 20, 20, 0.1); animation: pop 0.5s cubic-bezier(0.3, 1.4, 0.5, 1) 0.1s backwards; }
+.qr-card { margin: 1.25rem auto 1.25rem; width: 100%; max-width: 19rem; padding: 1.125rem 1.125rem 0.875rem; border-radius: 1.75rem; background: #ffffff; border: 1px solid var(--line); animation: pop 0.5s cubic-bezier(0.3, 1.4, 0.5, 1) 0.1s backwards; }
+.qr-code { position: relative; }
 .qr { display: block; width: 100%; height: auto; }
 .qr-bg { fill: #ffffff; }
-.qr-fg { fill: #101211; }
-.qr-caption { display: flex; align-items: center; justify-content: center; gap: 0.375rem; margin: 0.625rem 0 0; color: #5f6368; font-size: 0.875rem; }
+.qr-fg { fill: #1f3a30; }
+/* The sprout in the middle of the code, on a white tile (ECC level Q keeps the code readable under it; checked with Apple's reader). */
+.qr-logo { position: absolute; left: 50%; top: 50%; width: 19%; aspect-ratio: 1; transform: translate(-50%, -50%); padding: 2.5%; border-radius: 22%; background: #ffffff; }
+.qr-logo::before { content: ""; display: block; width: 100%; height: 100%; border-radius: 22%; background: url("/assets/img/logo-128.png") center / cover no-repeat; }
+.qr-caption { display: flex; align-items: center; justify-content: center; gap: 0.375rem; margin: 0.625rem 0 0; color: #55625a; font-size: 0.875rem; }
 .qr-caption .icon { width: 1rem; height: 1rem; }
 .or + .fields { margin-top: 0.75rem; }
 .btn[hidden] { display: none; }
