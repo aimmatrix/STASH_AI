@@ -2,6 +2,7 @@
 // rules parser, LLM classifier when the rules are unsure, "Did you mean...", execute.
 // Numbers come from the engine, words from copy/ (or a guarded LLM reply).
 import { loggedLlm } from './llmUsage';
+import { SHELF_KEEP_MS, newestShelved, pruneShelf, reopen, restoreShelved, shelfKey, shelvable, shelve, shelvedFor } from './shelf'; // owner test 21 Nov: set-aside questions
 import { INLINE_NOT_CURRENT_LINE, answerOnly, asksOpenFlow, closedInlineAnswer, exactInlineBareTarget, inlineAgainstOpen, inlineElsewhere, inlineNotForOpenFlow, tagAskingMessage } from './inlineReply'; // transport quality push (D2)
 import { DORMANT_FRESH_START_ASK } from '../copy/security';
 import { countOp, maxOp } from '../opsCounters';
@@ -80,10 +81,10 @@ import { createSplit, familyName, isFamilyName, parseSplitFamily, parseSplitWord
 import * as splitCopy from '../copy/split';
 import * as splitPaidCopy from '../copy/splitPaid';
 import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
-import { dropSignupPayeeAsk, payeeTurn } from './payeeTurn';
+import { PAYEE_FLOW_MS, dropSignupPayeeAsk, payeeTurn } from './payeeTurn';
 import { requestTurn, takeWaiting } from './requestTurn';
 import { remindTurn } from './remindTurn';
-import { canSend, notMeSendTurn, readSendSentence, sendMoneyTurn } from './sendMoneyTurn';
+import { SEND_FLOW_MS, canSend, notMeSendTurn, readSendSentence, sendMoneyTurn } from './sendMoneyTurn';
 import { readSendAny } from './sendRead';
 import { amountWords, checkActionSay, readActionWords, type ActionRewrite } from './actionWords';
 import * as actionCopy from '../copy/actionWords';
@@ -206,6 +207,12 @@ interface Ctx {
   sent: OutboundMessage[];
   /** Hardening C12: this text stands alone while something was open; it is being routed with that open item set aside. */
   parked?: boolean;
+  /** brain/shelf.ts: this turn picked a set-aside (or stale) question back up; it is the open flow again. */
+  resumed?: boolean;
+  /** brain/shelf.ts: this flow was let go with the "kept" line: it goes on the shelf at the end of the turn. */
+  keptAside?: FlowState;
+  /** brain/shelf.ts: nothing this turn lets go is kept (a crisis reply). */
+  noShelf?: boolean;
   /** Terra round 6 (G4): a repayment plan said with an owe ("he's paying me back £20 a month"): said on the owe's read-back. */
   repayPlan?: RepayPlan;
   /** Terra round 6 (G2): the flow set aside while a text is routed on its own (routeParked): a goal just offered, for "how much will I have by Easter". */
@@ -455,6 +462,10 @@ export async function handleInbound(
     } else {
       // Guardrails B5 (modelQuota.ts): every model call this turn starts, a find that runs on after it included, counts for this person.
       await asPerson(userId, () => withCurrency(state.profile.currency, () => routeAll(c, String(i.text ?? '').trim())));
+      // Owner test, 21 Nov 2026 (brain/shelf.ts): a question this text set aside unanswered is kept; one that another flow replaced in
+      // silence is offered again once that flow is over.
+      if (!c.removed) shelveSetAside(c, String(i.text ?? '').trim());
+      if (!c.removed) await reofferShelved(c);
       if (c.photoNote) {
         const line = photoNoteAlone(c.photoNote);
         c.photoNote = undefined; // said alone: not added to itself
@@ -594,7 +605,11 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // Hardening A6 (LLM-3), always on: self-harm or acute distress gets one fixed reply before ANY other reading (paused, signing up, an
   // open question, owe, split, send money, a find, a model). Nothing is saved; no model is called.
   const crisis = crisisReply(state, raw);
-  if (crisis) { state.flow = undefined; return sayIt('reply', crisis); }
+  if (crisis) { state.flow = undefined; c.noShelf = true; return sayIt('reply', crisis); }
+  // Owner test, 21 Nov 2026 (brain/shelf.ts): an inline reply to a question set aside (or one gone stale) picks it back up; so does a reply,
+  // however late, to a question that is still the last thing Stash said. A payment's read-back is asked again first, never acted on.
+  if (await resumeInline(c, raw)) return;
+  if (await wakeLastAsk(c, raw)) return;
   // Transport (D2), review finding 5: an inline reply is read against the message it EXACTLY points at before any handler that takes a bare
   // yes, no or number (dormant's fresh start, the private-mode release, a bank's "Reply REMOVE", send money, payee details, the flows).
   //  - a bare answer to a question that has closed: one fixed line, nothing changes (a send-money confirmation replaced or expired among them);
@@ -889,7 +904,7 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // save it?" waited) is never let go in silence: its one line, after that message's reply, as other flows do. Not when the turn opened
   // another split or said nothing else (no reply to follow).
   // (Merge M3, MR1b F1: the same for the "did you mean" menu, the bank-duplicate question, the undo question and the leftover offer.)
-  if (c.splitLetGo && !c.splitLetGoSaid && state.flow?.type !== c.splitLetGo.type && c.sent.length > 0) { const line = letGoAfterReply(c.splitLetGo); if (line) await say(c, 'reply', line); }
+  if (c.splitLetGo && !c.splitLetGoSaid && state.flow?.type !== c.splitLetGo.type && c.sent.length > 0) { const line = letGoAfterReply(c.splitLetGo, c); if (line) await say(c, 'reply', line); }
   if (c.redoHeld) {
     // Terra round 4 (H7): the correction ask set aside for this message: asked again now, unless this turn asked something newer, opened
     // a flow, or took the spend away or changed it (then there is nothing left to ask).
@@ -1035,7 +1050,7 @@ function modelLock(c: Ctx, ctx: ReturnType<typeof buildChatContext>): void {
 async function letGoLinesFirst(c: Ctx): Promise<void> {
   const { state } = c;
   const lines: string[] = [];
-  if (c.splitLetGo && !c.splitLetGoSaid && state.flow?.type !== c.splitLetGo.type) { c.splitLetGoSaid = true; const line = letGoAfterReply(c.splitLetGo); if (line) lines.push(line); }
+  if (c.splitLetGo && !c.splitLetGoSaid && state.flow?.type !== c.splitLetGo.type) { c.splitLetGoSaid = true; const line = letGoAfterReply(c.splitLetGo, c); if (line) lines.push(line); }
   if (c.forgetLetGo && !forgetAllWaiting(state)) { c.forgetLetGo = undefined; lines.push(FORGET_ALL_LET_GO); }
   if (c.pickLetGo && !state.goalAsk) { c.pickLetGo = undefined; lines.push(goalCancelCopy.goalKept()); }
   // (Terra round 4, H7: a correction ask set aside for a message of its own that asks something newer: its line first, as before.)
@@ -1061,11 +1076,17 @@ async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOption
       text = `${interruptCopy.NOT_CAUGHT}\n\n${again}`;
       kind = 'question';
     } else if (held.notCaught || own) {
-      const line = letGoAfterReply(held);
+      const line = letGoAfterReply(held, c);
       if (line) text = `${text}\n\n${line}`;
       // (Terra round 4, hB: the split's let-go line was said here AND again at the end of the turn. Said once.)
       if (c.splitLetGo && c.splitLetGo.type === held.type) c.splitLetGoSaid = true;
     }
+  }
+  // Owner test, 21 Nov 2026 ("Put it in split pages" got "I'm not sure"): a text not understood with nothing open, while a question set
+  // aside earlier is still kept: that question, picked back up, instead of the not-sure line.
+  if ((text === copy.notSure() || text === NOT_FOLLOWED) && c.sent.length === 0 && !c.state.flow && !c.parked && !c.resumed) {
+    const back = takeShelvedAsk(c);
+    if (back) { text = back; kind = 'question'; }
   }
   // Gemini replies (19 Nov 2026): "no, this month" after an answer that was already this month's gets that answer again, the same words.
   // Said back with no word on it, the correction reads as ignored: one line says it was already that, then the answer.
@@ -1513,6 +1534,132 @@ function otherSentSinceAsked(c: Ctx): boolean {
 function inlineToOpenFlow(state: UserState, raw: string): boolean {
   const target = exactInlineBareTarget(state, raw);
   return !!target && asksOpenFlow(state, target);
+}
+
+// ---- Owner test, 21 Nov 2026: picking a question back up (brain/shelf.ts) ------------------------------------------------------------
+
+/** How long a flow's own question stays answerable as it is (its own clock: send money and payee details keep their own). */
+function flowLife(flow: FlowState): number {
+  if (flow.type === 'send_money') return SEND_FLOW_MS;
+  if (flow.type === 'payee') return PAYEE_FLOW_MS;
+  return OPEN_QUESTION_MS;
+}
+
+/** A send-money read-back picked back up is asked again unless the text says no, a way out, or something new (a figure, details). */
+function sendAskedAgain(flow: FlowState, raw: string): boolean {
+  return flow.type === 'send_money' && flow.awaiting === 'confirm' && !plainNo(raw) && !wayOutWord(raw) && !/\d/.test(raw);
+}
+
+/**
+ * The newest text is an EXACT inline reply to a Stash message that asked a flow (its tag): that question is picked back up when it was set
+ * aside (the shelf), or is still open but stale or closed by later messages (send money and payee details close on any message after
+ * them). It is then the open flow on a fresh clock and the text is read as its answer. A send-money read-back is asked again first (true:
+ * nothing else this turn). False: routed as usual (a question still fresh, one never set aside, or no inline reply).
+ */
+async function resumeInline(c: Ctx, raw: string): Promise<boolean> {
+  const { state } = c;
+  pruneShelf(state, c.now);
+  const ref = state.inbox.at(-1)?.replyTo;
+  if (!raw || c.images || !ref || ref.from !== 'stash' || ref.inferred || !ref.id) return false;
+  const target = state.outbox.find((m) => m.id === ref.id);
+  const tag = target?.asks;
+  if (!target || !tag?.flowAt || !tag.key.startsWith('flow:')) return false;
+  const outMark = c.outAtStart ?? turnMark(state).outbox;
+  const flow = state.flow;
+  let open: FlowState;
+  if (flow && shelfKey(flow) === tag.key && flow.at === tag.flowAt) {
+    if (recent(flow.at, c.now, flowLife(flow)) && !otherSentSinceAsked(c)) return false; // (a plain reply to it already answers it)
+    if (!recent(flow.at, c.now, SHELF_KEEP_MS)) return false;
+    open = reopen(state, flow, nowIso(c), outMark);
+  } else {
+    const entry = shelvedFor(state, tag.key, tag.flowAt, c.now);
+    if (!entry) return false;
+    open = restoreShelved(state, entry, c.now, outMark);
+  }
+  c.resumed = true;
+  if (sendAskedAgain(open, raw)) {
+    const again = heldQuestionText(state, open) ?? target.text;
+    c.flowAsked = true;
+    await say(c, 'question', `${interruptCopy.RESUME_SEND}\n\n${withoutNotCaught(again)}`);
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Coming back later: the open flow's question is still the last thing Stash said and nothing came from them since, but it is older than
+ * its own clock (under SHELF_KEEP_MS). It is answered as if just asked; a send-money read-back is asked again first (true).
+ */
+const WAKE_SKIP = new Set<FlowState['type']>(['free_text_answer', 'undo_confirm', 'redo', 'clarify', 'same_payment']);
+async function wakeLastAsk(c: Ctx, raw: string): Promise<boolean> {
+  const { state } = c;
+  const flow = state.flow;
+  // (Not an undo or a correction ask, a "did you mean" menu or the bank-duplicate question: each keeps its own clock, a late yes there
+  // could remove or log the wrong thing.)
+  if (c.resumed || c.images || !raw || !flow?.at || WAKE_SKIP.has(flow.type)) return false;
+  if (recent(flow.at, c.now, flowLife(flow)) || !recent(flow.at, c.now, SHELF_KEEP_MS)) return false;
+  const last = lastBeforeTurn(c);
+  if (!last?.asks || last.asks.key !== shelfKey(flow) || last.asks.flowAt !== flow.at) return false;
+  const prevIn = state.inbox.at(-2);
+  if (prevIn && prevIn.at > last.at) return false;
+  if (state.questions.some((q) => q.status === 'asked' && !!q.askedAt && q.askedAt > flow.at!)) return false;
+  const open = reopen(state, flow, nowIso(c), c.outAtStart ?? turnMark(state).outbox);
+  c.resumed = true;
+  if (sendAskedAgain(open, raw)) {
+    const again = heldQuestionText(state, open) ?? last.text;
+    c.flowAsked = true;
+    await say(c, 'question', `${interruptCopy.STALE_SEND}\n\n${withoutNotCaught(again)}`);
+    return true;
+  }
+  return false;
+}
+
+/**
+ * End of turn: the flow open when the turn began was set aside unanswered: let go with the "kept" line (keptAside), or replaced in
+ * silence by a flow of another kind while the text was no answer to it (a yes, no, number or way out answered it). It goes on the shelf.
+ */
+function shelveSetAside(c: Ctx, raw: string): void {
+  const { state } = c;
+  const was = c.flowAtStart;
+  if (!was?.at || c.noShelf) return;
+  const end = state.flow;
+  if (end && (end === was || end.type === was.type)) return;
+  const kept = c.keptAside;
+  if (kept && shelfKey(kept) === shelfKey(was) && kept.at === was.at) { shelve(state, was, 'let_go', c.now); return; }
+  if (!end || (c.channel !== 'imessage' && c.channel !== 'whatsapp')) return;
+  if (answerOnly(raw) || wayOutWord(raw) || plainNo(raw) || plainYes(raw) || readReply(raw).lead !== null) return;
+  shelve(state, was, 'replaced', c.now);
+}
+
+/**
+ * End of turn: the flow that silently replaced a question (it was open when this turn began) is over now, nothing is open and this turn
+ * asked nothing: the question it replaced is offered again, once, as it was asked ("Still open from earlier: …"), on a fresh clock.
+ * Only within OPEN_QUESTION_MS of being set aside, and never one set aside by this very turn.
+ */
+async function reofferShelved(c: Ctx): Promise<void> {
+  const { state } = c;
+  if (!c.flowAtStart || state.flow || c.askBy || c.sent.length === 0 || c.noShelf) return;
+  if (c.sent.some((m) => m.kind === 'question' || asksSomething(m.text))) return;
+  const e = newestShelved(state, c.now, OPEN_QUESTION_MS);
+  if (!e || e.how !== 'replaced' || e.at === nowIso(c)) return;
+  const open = restoreShelved(state, e, c.now, turnMark(state).outbox);
+  const q = heldQuestionText(state, open);
+  if (!q) { state.flow = undefined; return; }
+  c.flowAsked = true;
+  await say(c, 'question', `${interruptCopy.STILL_FROM_EARLIER} ${withoutNotCaught(q)}`);
+}
+
+/** "where were we" / "what was the question" or a text not understood, with nothing open: the newest set-aside question, asked again. */
+function takeShelvedAsk(c: Ctx): string | undefined {
+  const { state } = c;
+  if (state.flow || c.noShelf) return undefined;
+  const e = newestShelved(state, c.now);
+  if (!e || e.at === nowIso(c)) return undefined;
+  const open = restoreShelved(state, e, c.now, turnMark(state).outbox);
+  const q = heldQuestionText(state, open);
+  if (!q) { state.flow = undefined; return undefined; }
+  c.flowAsked = true;
+  return `${interruptCopy.STILL_FROM_EARLIER} ${withoutNotCaught(q)}`;
 }
 
 /** Fix round 2: Stash's last message before this turn (undefined when there is none). */
@@ -6077,9 +6224,23 @@ function withoutNotCaught(text: string): string {
  * that offered nothing to save (no spend to log, no yes / no) is let go quietly: "I've let the earlier question go, so nothing was saved
  * from it." named a question the person never saw as one.
  */
-function letGoAfterReply(held: FlowState): string | undefined {
+function letGoAfterReply(held: FlowState, c?: Ctx): string | undefined {
   if (held.type === 'clarify' && !held.confirm && !held.options.some((o) => o.type === 'log_spend')) return undefined;
-  return heldLetGoLine(held);
+  return c ? keptOrLetGo(c, held) : heldLetGoLine(held);
+}
+
+/**
+ * Owner test, 21 Nov 2026 (brain/shelf.ts): on iMessage and WhatsApp, where a message can be replied to, a question let go by a text of its
+ * own is KEPT (set aside, marked for the shelf at the end of the turn) and its one line says so; anywhere else, or for a question that
+ * cannot be kept, the let-go line as before.
+ */
+function keptOrLetGo(c: Ctx, held: FlowState): string {
+  const base = heldLetGoLine(held);
+  if ((c.channel !== 'imessage' && c.channel !== 'whatsapp') || c.noShelf || held.type === 'same_payment' || !shelvable(c.state, held, 'let_go')) return base;
+  c.keptAside = held;
+  if (base === interruptCopy.heldLetGo('other')) return interruptCopy.KEPT_ASIDE;
+  if (base === interruptCopy.heldLetGo('split')) return interruptCopy.KEPT_SPLIT;
+  return `${base} ${interruptCopy.KEPT_SUFFIX}`;
 }
 
 /** Fix round 1: the one line saying a held flow was let go (nothing was saved from it). */
@@ -6246,12 +6407,14 @@ async function routeParked(c: Ctx, raw: string, item: OpenItem, setup?: { q: Que
     if (asked) {
       if (held.type === 'goal') { state.flow = held; return; }
       state.menuClosed = { at: nowIso(c), out: turnMark(state).outbox, menu: held.type === 'clarify' && !held.confirm };
+      // (Owner test, 21 Nov 2026: let go under the newer question, but kept: an inline reply to it later picks it back up.)
+      if ((c.channel === 'imessage' || c.channel === 'whatsapp') && shelvable(state, held, 'let_go')) c.keptAside = held;
       return;
     }
     // Fix round 1 (review finding 4): any other flow is open again only when it is asked again now, on its own clock; else let go.
     if (held.type !== 'goal') {
       const again = heldStillOpen(state, held, c.now) ? heldQuestionText(state, held) : undefined;
-      if (again) { state.flow = held; await say(c, 'question', again); } else if (!(armed && c.splitLetGoSaid)) await say(c, 'reply', heldLetGoLine(held));
+      if (again) { state.flow = held; await say(c, 'question', again); } else if (!(armed && c.splitLetGoSaid)) await say(c, 'reply', keptOrLetGo(c, held));
       return;
     }
     state.flow = { ...held, at: nowIso(c) };
@@ -7666,7 +7829,7 @@ async function goalSavedAskTurn(c: Ctx, raw: string): Promise<boolean> {
  * word for word (a flow's own question, or a set-up question, or one skipped in the last half hour, which is opened again so "1" next
  * answers it). Nothing asked: one line.
  */
-const REPEAT_ASK = /^(?:sorry |wait |um |erm |hmm |so |ok |okay )*(?:what was|whats|what'?s|what is|wats|wot was) (?:the|that|ur|your) question(?: again)?$|^(?:what did (?:you|u) (?:ask|say)(?: me)?(?: again)?|(?:can you )?(?:say|ask) (?:that|it|the question) again|repeat (?:that|the question|it|the last question)(?: please| pls)?|what question|which question|what were you asking(?: me)?|what was i meant to answer)$/;
+const REPEAT_ASK = /^(?:sorry |wait |um |erm |hmm |so |ok |okay )*(?:what was|whats|what'?s|what is|wats|wot was) (?:the|that|ur|your) question(?: again)?$|^(?:sorry |wait |um |erm |hmm |so |ok |okay )*(?:where were we|where was i|where did we (?:leave off|get to)|what were we (?:doing|on|talking about)|(?:go )?back to (?:that|it|the (?:earlier|last|other|previous) (?:question|one|thing)|what we were doing))(?: again)?$|^(?:what did (?:you|u) (?:ask|say)(?: me)?(?: again)?|(?:can you )?(?:say|ask) (?:that|it|the question) again|repeat (?:that|the question|it|the last question)(?: please| pls)?|what question|which question|what were you asking(?: me)?|what was i meant to answer)$/;
 const SKIPPED_REOPEN_MS = 30 * 60 * 1000;
 async function repeatQuestionTurn(c: Ctx, raw: string): Promise<boolean> {
   const { state } = c;
@@ -7675,6 +7838,9 @@ async function repeatQuestionTurn(c: Ctx, raw: string): Promise<boolean> {
   const again = flow ? heldQuestionText(state, flow) ?? lastAskOf(state, flow) : undefined;
   if (flow && again) { state.flow = { ...flow, at: nowIso(c) } as FlowState; c.flowAsked = true; await say(c, 'question', withoutNotCaught(again)); return true; }
   const asked = state.questions.filter((q) => q.status === 'asked' && q.kind !== 'basket').sort((a, b) => ((a.askedAt ?? '') < (b.askedAt ?? '') ? 1 : -1))[0];
+  // (Owner test, 21 Nov 2026: "where were we" with a question set aside since the newest set-up question: that one, picked back up.)
+  const shelved = !flow ? newestShelved(state, c.now) : undefined;
+  if (shelved && !(asked?.askedAt && asked.askedAt > shelved.at)) { const back = takeShelvedAsk(c); if (back) { await say(c, 'question', back); return true; } }
   const skipped = state.questions.filter((q) => q.status === 'skipped' && q.answeredAt && c.now.getTime() - Date.parse(q.answeredAt) <= SKIPPED_REOPEN_MS)
     .sort((a, b) => ((a.answeredAt ?? '') < (b.answeredAt ?? '') ? 1 : -1))[0];
   const q = asked ?? skipped;

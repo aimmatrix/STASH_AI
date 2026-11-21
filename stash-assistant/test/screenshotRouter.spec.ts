@@ -122,14 +122,15 @@ describe('the answer to "Add them?" through the router', () => {
     expect(w.week()).toBe(before + 1820);
   });
 
-  it('a yes after 30 minutes adds nothing', async () => {
+// (Owner test, 21 Nov 2026, brain/shelf.ts: a late answer to the question that is still the last thing said answers it, up to SHELF_KEEP_MS.)
+  it('a yes after 30 minutes, nothing said since, still adds them', async () => {
     on();
     const w = await world();
     const before = w.week();
     await w.photo();
     w.clock.set(londonAt(WED, '12:31').toISOString());
     await w.say('yes');
-    expect(w.week()).toBe(before);
+    expect(w.week()).not.toBe(before);
   });
 
   it('SCREENSHOT_ENABLED switched off between the question and the yes: nothing added', async () => {

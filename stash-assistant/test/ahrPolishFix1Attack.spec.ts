@@ -63,7 +63,8 @@ const SEQS: [string, Step[], (o: Out) => void][] = [
   ['h09 split, "forget everything", yes, yes: the split is never saved; the forget ask is answered', [...N, 'split £30 dinner with Jay', 'forget everything', 'yes', 'yes'], (o) => { expect(notes(o.s)).toBe(0); expect(o.s.splits ?? []).toHaveLength(0); }],
   ['h10 goal being set up, forget ask, yes, yes: no goal made', [...N, 'I want to save £500 for a bike', 'forget everything', 'yes', 'yes'], (o) => expect(o.s.goals.some((g) => g.name === 'Bike')).toBe(false)],
   ['h11 bare yes, nothing open', ['yes'], (o) => expect(o.s.txns.filter((t) => t.id.startsWith('cash_'))).toHaveLength(0)],
-  ['h12 split, 31 min, yes: never saved', ['split £30 dinner with Jay', { min: 31 }, 'yes'], (o) => expect(o.s.splits ?? []).toHaveLength(0)],
+  // (Owner test, 21 Nov 2026, brain/shelf.ts: the read-back is still the last thing said, so a late yes answers it.)
+  ['h12 split, 31 min, yes: saved (still the last thing said)', ['split £30 dinner with Jay', { min: 31 }, 'yes'], (o) => expect(o.s.splits ?? []).toHaveLength(1)],
   ['s01 bought petrol for £50 at shell', ['bought petrol for £50 at shell'], (o) => expect(o.s.txns.find((t) => t.id.startsWith('cash_'))).toMatchObject({ amount: -5000, description: 'PETROL', category: 'Transport' })],
   ['s02 cant afford £50 trainers: an afford answer, nothing logged', ['cant afford £50 trainers'], (o) => { expect(lunch(o.s)).toEqual([]); expect(last(o)).toMatch(/£50 trainers/); }],
   ['s03 can\'t believe I spent £40 on dinner: logged', ["can't believe I spent £40 on dinner"], (o) => expect(lunch(o.s)).toEqual(['4000:DINNER'])],

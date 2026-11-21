@@ -157,13 +157,13 @@ describe('a new split, read back and saved on a yes', () => {
     expect(w.s().flow).toBeUndefined();
   });
 
-  it('a yes after 30 minutes does not save it', async () => {
+// (Owner test, 21 Nov 2026, brain/shelf.ts: a late answer to the question that is still the last thing said answers it, up to SHELF_KEEP_MS.)
+  it('a yes after 30 minutes, nothing said since, still saves it', async () => {
     const w = await world();
     await w.say('split £60 dinner with Jay and Priya');
     w.later(31);
     await w.say('yes');
-    expect(w.s().splits).toBeUndefined();
-    expect(w.s().txns.some((t) => t.amount === -6000)).toBe(false);
+    expect(w.s().splits).toHaveLength(1);
   });
 });
 

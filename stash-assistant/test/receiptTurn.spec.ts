@@ -158,9 +158,9 @@ describe('a Tesco receipt with Clubcard savings', () => {
     const late = await world();
     await late.photo();
     late.clock.set(londonAt(MON, '12:31').toISOString());
+    // (Owner test, 21 Nov 2026: a late yes to the question still last said answers it, brain/shelf.ts.)
     await late.say('yes');
-    expect(late.spent()).toBe(before);
-    expect(late.s().txns.some((t) => t.type === 'cash_manual' && t.amount === -1520)).toBe(false);
+    expect(late.s().txns.some((t) => t.type === 'cash_manual' && t.amount === -1520)).toBe(true);
   });
 
   it('with knowledge on (BASKETS_ENABLED), the Clubcard savings note that the person has a Clubcard; off, nothing is noted', async () => {

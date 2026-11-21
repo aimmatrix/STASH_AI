@@ -558,6 +558,9 @@ function politeYes(t: string): boolean {
   return rest === '';
 }
 
+/** Owner test (21 Nov 2026): a text at the read-back that starts as a request of its own ("add my pay back details"). */
+const REQUEST_START = /^(?:(?:can|could) (?:you|u) |please |pls )?(?:add|change|update|put|delete|remove|save my|set up|setup|show|give|tell|start|turn|i want|i need|i'?d like|whats|what's|what|how|when|where|why|who|which)\b/;
+
 function freshMessage(state: UserState, raw: string, t: string, now: Date): boolean {
   if (t.split(' ').filter(Boolean).length < 3) return false;
   if (/^(?:yes|yeah|yea|yeh|yh|ye|ya|yep|yup|aye|y|no|nope|nah|n|ok|okay|k|sure|fine|alright|cancel|don'?t|dont|stop|never|forget|leave|not|go|send it|do it|confirm|approve|please)\b/.test(t)) return false;
@@ -845,6 +848,13 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
       if (lead && c.handOver && restRaw && restOwn(state, restRaw, lead[1], c.now)) {
         await cancel(state, c);
         c.handOver(restRaw);
+        return false;
+      }
+      // Owner test (21 Nov 2026): "Add my pay back details" at the read-back got "OK, nothing sent." and nothing else: the request was lost.
+      // A request or question of its own (restOwn, or one that starts with a request word) ends the read-back and is read as usual; the
+      // read-back is kept (brain/shelf.ts), so a reply to it later picks it back up and asks it again.
+      if (restOwn(state, raw, t, c.now) || (REQUEST_START.test(t) && t.split(' ').filter(Boolean).length >= 3)) {
+        await cancel(state, c);
         return false;
       }
       return cancel(state, c);

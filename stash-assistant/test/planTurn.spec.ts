@@ -283,12 +283,13 @@ describe('"build my budget from my spending"', () => {
     expect(w.s().categoryPlan).toBeUndefined();
   });
 
-  it('a bare yes after OPEN_QUESTION_MS saves nothing', async () => {
+// (Owner test, 21 Nov 2026, brain/shelf.ts: a late answer to the question that is still the last thing said answers it, up to SHELF_KEEP_MS.)
+  it('a bare yes after OPEN_QUESTION_MS, nothing said since, still answers the read-back', async () => {
     const w = await world();
     await w.say('build my budget from my spending');
     w.later(31);
     await w.say('yes');
-    expect(w.s().categoryPlan).toBeUndefined();
+    expect(w.s().categoryPlan).toBeDefined();
   });
 
   it('a yes with the flag switched off since saves nothing (the flow is dropped as before)', async () => {

@@ -823,6 +823,19 @@ export type FlowState = (
   | { type: 'owe'; awaiting: 'when' | 'remind'; oweId: string; at: IsoTime }) & FlowMark;
 
 /** Fix round 4 (H-1): marks any open flow carries. */
+/** brain/shelf.ts: one question set aside unanswered, kept so a reply to it later picks it back up. */
+export interface ShelvedFlow {
+  /** The tag its asking message carries (OutboundMessage.asks): 'flow:<type>' and the flow's own time when asked. */
+  key: string;
+  flowAt: IsoTime;
+  /** The flow exactly as it was when set aside (send money: still sealed, never plain). */
+  flow: FlowState;
+  /** When it was set aside. */
+  at: IsoTime;
+  /** 'replaced': another flow took over in silence; 'let_go': a text of its own let it go (with its one line). */
+  how: 'replaced' | 'let_go';
+}
+
 export interface FlowMark {
   /** "I didn't catch that." was said once for this flow: a second unclear text lets the flow go and is answered as itself. */
   notCaught?: true;
@@ -1007,6 +1020,11 @@ export interface UserState {
    * and for a flow set outside a turn (the scheduler's leftover offer): the flow's own time is used then.
    */
   flowAsk?: { type: FlowState['type']; flowAt?: IsoTime; out: number };
+  /**
+   * Owner test, 21 Nov 2026 (brain/shelf.ts): questions set aside by a text of their own (a transfer typed while "Put it on your split
+   * pages?" waited), kept SHELF_KEEP_MS so an inline reply to that question, or "where were we", picks it back up. Newest last.
+   */
+  shelf?: ShelvedFlow[];
   /** Fix round 2: the outbox length at the end of the person's last turn: anything above it was sent by Stash on its own since. */
   turnOut?: number;
   /**
