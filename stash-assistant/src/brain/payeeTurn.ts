@@ -81,6 +81,8 @@ export interface PayeeTurnCtx {
   afterSave?: () => string;
   /** Merge M6: branch (c) of the one reader with the router's context (router.ts clearRest). Without it, no rest is clear. */
   clear?: (r: RestRead) => boolean;
+  /** Owner, 21 Nov 2026: the payment-profile step of sign-up (brain/linking.ts signupPayeeAsk): its own words for the read-back and the save. */
+  signup?: boolean;
 }
 
 /**
@@ -458,9 +460,10 @@ function shown(p: PayeeDetails | TypedPayee, withName = false): { last4: string;
  * for a moment). Review of 17.2, finding 4.
  */
 async function sayReadBack(state: UserState, p: PayeeDetails | TypedPayee, c: PayeeTurnCtx, lead = ''): Promise<void> {
-  const full = `${lead}${copy.readBack(shown(p, true))}`;
+  const o = { signup: c.signup };
+  const full = `${lead}${copy.readBack(shown(p, true), o)}`;
   // Round 6 X item 8 (review DAT-11): the mask travels with this message, never left waiting per person.
-  await c.say('question', full, { threadMask: { full, kept: `${lead}${copy.readBack(shown(p))}` } });
+  await c.say('question', full, { threadMask: { full, kept: `${lead}${copy.readBack(shown(p), o)}` } });
 }
 
 // ---------------------------------------------------------------------------
@@ -769,7 +772,7 @@ async function flowTurn(state: UserState, flow: PayeeFlow, raw: string, t: strin
         if ((flow.attempts ?? 0) >= 1) return close(state, c, copy.LEFT_FOR_NOW, 'declined');
         flow.attempts = (flow.attempts ?? 0) + 1;
         flow.at = nowIso;
-        await c.say('question', `${YES_OR_NO}${joinedSpend ? ` ${SEPARATE_SPEND}` : ''}\n\n${copy.offerOwn(offer.label, offer.last4)}`);
+        await c.say('question', `${YES_OR_NO}${joinedSpend ? ` ${SEPARATE_SPEND}` : ''}\n\n${c.signup ? copy.profileOffer(offer.label, offer.last4) : copy.offerOwn(offer.label, offer.last4)}`);
         return true;
       }
       if (OFFER_CANCEL.test(t)) return close(state, c, copy.LEFT_FOR_NOW, 'declined');
@@ -777,9 +780,10 @@ async function flowTurn(state: UserState, flow: PayeeFlow, raw: string, t: strin
       if (yes) return useOffer(state, flow, c);
       if (no) {
         delete state.bank?.payeeOffer;
+        delete flow.signupName;
         flow.awaiting = 'choice';
         flow.at = nowIso;
-        await c.say('question', copy.askHow(country));
+        await c.say('question', c.signup ? copy.profileOther(country) : copy.askHow(country));
         return true;
       }
       if (notNow) return close(state, c, copy.LEFT_FOR_NOW, 'declined');
@@ -913,6 +917,7 @@ async function save(state: UserState, payee: PayeeDetails, c: PayeeTurnCtx): Pro
   settleBankAsk(state, 'answered', c.now);
   settleAsk(state, PAYEE_ASK_KEY, 'answered', c.now);
   if (held) { await c.say('reply', held); return true; }
+  if (c.signup) { await c.say('reply', copy.profileSaved(shownNow(state), requestsOn())); return true; }
   const hintLink = payee.kind !== 'link' && countryOf(state) === 'GB' && !state.payLinks?.length;
   const waiting = c.afterSave?.() ?? '';
   await c.say('reply', waiting ? `${copy.saved(shownNow(state), false)}\n\n${waiting}` : copy.saved(shownNow(state), hintLink));
@@ -927,6 +932,32 @@ export function openPayeeAsk(state: UserState, now: Date): string {
   const offer = state.payee?.confirmedAt ? undefined : state.bank?.payeeOffer;
   state.flow = { type: 'payee', awaiting: offer ? 'use_bank' : 'choice', at: now.toISOString() };
   return offer ? copy.offerOwn(offer.label, offer.last4) : copy.askHow(countryOf(state));
+}
+
+/**
+ * Owner, 21 Nov 2026: the payment-profile question of sign-up, right after the bank links (brain/linking.ts). REQUESTS_ENABLED=1 only
+ * (it is what the payment link and requests use), for a UK or Nigerian bank with nothing usable saved yet; otherwise null and sign-up is
+ * exactly as before. It opens the payee flow and records the one ask (PAYEE_ASK_KEY), so the after-split question is not asked again.
+ *  - the bank gave the account's own number (BankSync.payeeOffer): "Shall I use your Monzo account ending 4821, in the name Sam Rivers?",
+ *    the name only when the sign-up name is a full name (nameReply); one yes saves it. The thread keeps the offer without the name.
+ *  - else: the details are asked for, with "or reply skip".
+ */
+export function signupPayeeAsk(state: UserState, now: Date, env: Env = process.env): { text: string; threadMask?: { full: string; kept: string } } | null {
+  if (!requestsOn(env) || !payeeCountry(state) || payeeUsable(state) || state.profile.paused) return null;
+  const offer = state.bank?.payeeOffer;
+  const named = offer ? nameReply(state.profile.name ?? '') : null;
+  const signupName = typeof named === 'string' && named !== 'one_word' ? named : undefined;
+  state.flow = { type: 'payee', awaiting: offer ? 'use_bank' : 'choice', at: now.toISOString(), ...(signupName ? { signupName } : {}) };
+  recordAsk(state, PAYEE_ASK_KEY, 'asked', now);
+  if (!offer) return { text: copy.profileAsk(countryOf(state)) };
+  const text = copy.profileOffer(offer.label, offer.last4, signupName);
+  return signupName ? { text, threadMask: { full: text, kept: copy.profileOffer(offer.label, offer.last4) } } : { text };
+}
+
+/** Sign-up's payment-profile question was let go by a text that was about something else: settled, so it is not left waiting. */
+export function dropSignupPayeeAsk(state: UserState, now: Date): void {
+  if (state.flow?.type === 'payee') state.flow = undefined;
+  if ((state.asked ?? []).some((e) => e.key === PAYEE_ASK_KEY && !e.outcome)) settleAsk(state, PAYEE_ASK_KEY, 'ignored', now);
 }
 
 /** "Use your Monzo account ending 4821…?" yes: the sealed details are opened (bank vault) and the name is asked for. */
@@ -946,7 +977,9 @@ async function useOffer(state: UserState, flow: PayeeFlow, c: PayeeTurnCtx): Pro
     ? { kind: 'gb_bank', accountName: '', sortCode: opened.sortCode, accountNumber: opened.accountNumber, source: 'bank', savedAt: nowIso }
     : { kind: 'ng_bank', accountName: '', bankName: opened.bankName, nuban: opened.nuban, source: 'bank', savedAt: nowIso };
   flow.at = nowIso;
-  await c.say('question', copy.ASK_NAME);
+  // Sign-up (owner, 21 Nov 2026): the offer named their sign-up name, so the yes was to the account AND the name: saved in one step.
+  if (flow.signupName) return save(state, { ...flow.draft, accountName: flow.signupName, confirmedAt: nowIso }, c);
+  await c.say('question', c.signup ? copy.PROFILE_ASK_NAME : copy.ASK_NAME);
   return true;
 }
 
