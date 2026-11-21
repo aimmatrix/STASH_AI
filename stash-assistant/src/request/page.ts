@@ -87,7 +87,7 @@ export function requestShell(pageTitle: string, body: string, preview: Preview, 
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
-<meta name="color-scheme" content="light dark"><meta name="theme-color" content="#1f6f5c">
+<meta name="color-scheme" content="light dark"><meta name="theme-color" content="#f5efe4" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#14211c" media="(prefers-color-scheme: dark)">
 <title>${esc(pageTitle)}</title>
 <meta property="og:site_name" content="Stash"><meta property="og:type" content="website">
 <meta property="og:title" content="${esc(preview.title)}"><meta property="og:description" content="${esc(preview.description)}">
@@ -147,7 +147,11 @@ function profilePreview(v: { asker: string }): Preview {
   return { title: `Pay ${capital(v.asker)}`, description: `${capital(v.asker)}'s bank details, ready to copy.` };
 }
 
-/** Pay-app buttons with no amount ("Open Monzo"), then the bank details to copy. No reference: the profile is not one payment. */
+/**
+ * The bank details to copy first, then pay-app buttons with no amount ("Pay with Monzo"). No reference: the profile is not one payment.
+ * Details first on the profile (sprout redesign, 21 Nov 2026): with no amount to fill, the copyable details are the main thing; a request
+ * page keeps apps first (split/page.ts howToPay), where the app link carries the amount.
+ */
 function profilePay(v: ProfileView): string {
   const asker = esc(v.asker);
   const urls = [...(v.payee?.kind === 'link' ? [v.payee.url] : []), ...v.links.map((l) => l.url)];
@@ -165,10 +169,10 @@ function profilePay(v: ProfileView): string {
     bank = `<div class="fields">${field('Bank', p.bankName, null)}${field('Name', p.accountName, p.accountName)}${
       field('Account number', p.nuban, p.nuban.replace(/\D/g, ''))}</div>`;
   }
-  if (apps && bank) return `<h2 class="pay-title">Pay ${asker} with an app</h2><div class="apps">${apps}</div><p class="or"><span>or by bank transfer</span></p>${bank}`;
-  if (bank) return `<h2 class="pay-title">Bank transfer</h2>${bank}<p class="hint">Copy each detail into your banking app.</p>`;
-  if (apps) return `<h2 class="pay-title">Pay ${asker}</h2><div class="apps">${apps}</div>`;
-  return `<h2 class="pay-title">How to pay</h2><p class="hint">Ask ${asker} how they'd like to be paid.</p>`;
+  if (apps && bank) return `${bank}<p class="or"><span>or pay with an app</span></p><div class="apps">${apps}</div>`;
+  if (bank) return `${bank}<p class="hint">Copy each detail into your banking app.</p>`;
+  if (apps) return `<div class="apps">${apps}</div>`;
+  return `<p class="hint">Ask ${asker} how they'd like to be paid.</p>`;
 }
 
 /** /p/<token>: who, and how to pay them. */
@@ -189,7 +193,7 @@ function qrView(o: { title: string; heading: string; sub: string; asker: string;
   const code = qrSvg(encodeQr(o.target, { ecc: 'Q' }), esc(`QR code: ${o.heading}`));
   const body = `<section class="qr-page"><p class="eyebrow">${badge(o.asker, 'av-brand')}<span>${esc(capital(o.asker))} · Stash</span></p>` +
     `<h1>${esc(o.heading)}</h1><p class="lead">${esc(o.sub)}</p>` +
-    `<figure class="qr-card">${code}<figcaption class="qr-caption">${ICON.camera}Point your phone camera here</figcaption></figure>` +
+    `<figure class="qr-card"><div class="qr-code">${code}<span class="qr-logo" aria-hidden="true"></span></div><figcaption class="qr-caption">${ICON.camera}Point your phone camera here</figcaption></figure>` +
     `<button type="button" class="btn share" data-share-url="${esc(o.target)}" data-share-title="${esc(o.preview.title)}" hidden>${ICON.share}Share link</button>` +
     `<a class="quiet-link" href="${esc(o.back)}">${esc(o.backText)}</a></section>`;
   return requestShell(o.title, body, o.preview, o.imageBase);
