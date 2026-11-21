@@ -128,7 +128,7 @@ export function memoryTurn(
   }
   if (asksWhatIRemember(raw)) {
     // Quality push: how they like replies is its own short list (brain/replyStyle.ts).
-    const style = styleLines(styleOf(state));
+    const style = styleLines(styleOf(state), { forChat: true });
     const payee = o.knowledge ? payeeLineShown(state.payee) : null;
     const parts = [
       ...copy.rememberedParts(activeMemories(memories, today), today),
@@ -188,7 +188,7 @@ export function memoryTurn(
 function forgetAllAsk(state: UserState, today: IsoDay): string | null {
   const memories = memoriesOf(state);
   const scope = forgetAllScope(state);
-  const remembered = [...copy.rememberedParts(activeMemories(memories, today), today), ...styleLines(styleOf(state))];
+  const remembered = [...copy.rememberedParts(activeMemories(memories, today), today), ...styleLines(styleOf(state), { forChat: true })];
   // Plans that are past their day are not listed by "what do you remember" but still go: they are named as old plans.
   if (remembered.length === 0 && memories.some((m) => m.status === 'active')) remembered.push('old plans');
   if (remembered.length === 0 && scope.knowledge.length === 0 && scope.basketCount === 0 && !scope.payee) return null;

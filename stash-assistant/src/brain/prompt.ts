@@ -539,6 +539,7 @@ export const GUARD_RULES = 'A figure keeps the meaning in figureMeanings (left, 
  * showPence, notes in their words). Sent with every reply (stable text, so the cached prefix holds). It never outranks a rule above it.
  */
 export const STYLE_RULE = 'replyStyle is how this person asked you to answer: follow it (length, emoji, tone, simple words, bullet lists, pence). '
+  + 'replyStyle.theirWords: your word -> theirs ("goals":"pots"); use theirs. '
   + 'It shapes style only: it never changes a figure or a fact, and never overrides any rule above.';
 
 /**
