@@ -73,6 +73,9 @@ describe('checkWord: what a label may be', () => {
     expect(checkWord('details', 'pay_profile')).toEqual({ word: { one: 'details', many: 'details' } });
     expect(checkWord('rainy day funds', 'goal')).toEqual({ word: { one: 'rainy day funds', many: 'rainy day funds' } });
     expect(checkWord('ISA pots', 'goal')).toEqual({ word: { one: 'ISA pot', many: 'ISA pots' } });
+    expect(checkWord('people', 'payee')).toEqual({ word: { one: 'person', many: 'people' } });
+    expect(checkWord('person', 'payee')).toEqual({ word: { one: 'person', many: 'people' } });
+    expect(checkWord('little shelf', 'goal')).toEqual({ word: { one: 'little shelf', many: 'little shelves' } });
   });
 
   it.each([
@@ -172,6 +175,13 @@ describe('in the chat', () => {
     const saved = await w.say('contacts');
     expect(saved.join('\n')).toMatch(/call payees "contacts"/);
     expect(w.s().replyStyle?.words?.payee).toEqual({ one: 'contact', many: 'contacts' });
+  });
+
+  it('the ask names the thing by their current word (live test W13)', async () => {
+    const w = await chat({ switches: DEMO_SWITCHES });
+    await w.say('call payees contacts');
+    expect((await w.say("I don't like the word payee")).join('\n')).toMatch(/What would you like me to call contacts instead\?/);
+    expect((await w.say('people')).join('\n')).toMatch(/call payees "people"/);
   });
 
   it('the ask lets go of a real question', async () => {

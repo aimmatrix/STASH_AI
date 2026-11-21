@@ -92,10 +92,16 @@ export function wordCleared(id: TermId): string {
 
 export const WORDS_CLEARED = `OK, I'm back to my usual words for everything.`;
 
-/** "stop saying payees": the one question, answered by the next text. */
-export function wordAsk(id: TermId): string {
+/** The thing as they call it now: their word when they gave one ("contacts", "your details"), else Stash's ("payees"). */
+function labelNow(id: TermId, now?: TheirWord): string {
   const t = TERMS[id];
-  return `Sure. What would you like me to call ${protect(t.label)} instead?`;
+  if (!now) return t.label;
+  return `${t.label.startsWith('your ') ? 'your ' : ''}${said(id, now)}`;
+}
+
+/** "stop saying payees": the one question, answered by the next text. (Live test W13: it named payees after they had become contacts.) */
+export function wordAsk(id: TermId, now?: TheirWord): string {
+  return `Sure. What would you like me to call ${protect(labelNow(id, now))} instead?`;
 }
 
 export const WORD_ASK_DROPPED = `No problem, I'll leave it as it is.`;
