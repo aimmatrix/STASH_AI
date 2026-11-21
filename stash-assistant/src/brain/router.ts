@@ -4693,7 +4693,7 @@ async function wordsTurn(c: Ctx, raw: string): Promise<boolean> {
   if ('clear' in read) { setWord(state, read.clear, null, c.now); await say(c, 'reply', styleCopy.wordCleared(read.clear)); return true; }
   if ('ask' in read) {
     state.wordsAsk = { term: read.ask, at: nowIso(c) };
-    await say(c, 'question', styleCopy.wordAsk(read.ask));
+    await say(c, 'question', styleCopy.wordAsk(read.ask, current[read.ask]));
     return true;
   }
   return saveWord(c, read.set, checkWord(read.typed, read.set, ownNamesFor(state), current));

@@ -127,13 +127,22 @@ const STRIP_TAIL = /(?:\s+(?:please|pls|plz|instead|thanks|thank you|thx|ta|chee
 /** Uncountable endings and words: kept the same for one and many ("savings", "details"). */
 const NO_PLURAL = /(?:ings|ails|ss|ics|ney|ff|info|stuff|cash|stash|pay|data|money|funds)$/;
 
+const IRREGULAR: Record<string, string> = { person: 'people', child: 'children', man: 'men', woman: 'women', mouse: 'mice', goose: 'geese',
+  foot: 'feet', tooth: 'teeth', leaf: 'leaves', life: 'lives', knife: 'knives', wife: 'wives', half: 'halves', shelf: 'shelves', wolf: 'wolves' };
+
 /** "pots" -> pot / pots; "pot" -> pot / pots; "savings" -> savings / savings. Last word only for two or three words. */
 function forms(word: string, countable: boolean): TheirWord {
   if (!countable) return { one: word, many: word };
   const parts = word.split(' ');
   const last = parts.pop()!;
   const head = parts.length ? `${parts.join(' ')} ` : '';
-  if (NO_PLURAL.test(last.toLowerCase())) return { one: word, many: word };
+  const lowLast = last.toLowerCase();
+  // (Live test, 21 Nov 2026: "people" became "peoples".) Irregular plurals, either way round.
+  const many0 = IRREGULAR[lowLast];
+  if (many0) return { one: word, many: head + many0 };
+  const one0 = Object.keys(IRREGULAR).find((k) => IRREGULAR[k] === lowLast);
+  if (one0) return { one: head + one0, many: word };
+  if (NO_PLURAL.test(lowLast)) return { one: word, many: word };
   if (/s$/i.test(last) && last.length > 3) {
     const one = /ies$/i.test(last) ? `${last.slice(0, -3)}y` : /(?:ches|shes|xes|ses)$/i.test(last) ? last.slice(0, -2) : last.slice(0, -1);
     return { one: head + one, many: word };
