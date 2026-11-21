@@ -2,6 +2,7 @@
 // one line that says what changed and, the first time, how to change it back. No emoji (they may just have asked for none).
 import type { StyleChange, StyleRefusal } from '../brain/replyStyle';
 import type { NoteRefusal } from '../brain/memory';
+import { protect, TERMS, type TermId, type TheirWord, type WordRefusal } from '../brain/theirWords';
 
 const BACK_TO_NORMAL = 'Say "normal replies" any time to change it back.';
 const UNDO_ALL = 'Say "forget how I like replies" any time to undo it.';
@@ -69,4 +70,39 @@ export function noteRefused(why: NoteRefusal): string {
   if (why === 'instruction') return `Notes are for things about you and your money, so I can't keep one that tells me what to do or say.`;
   if (why === 'too_long') return `That's a bit long for me to keep. Can you say it in a few words?`;
   return `I'm keeping 10 notes already. Say forget and one of them to make room.`;
+}
+
+// ---------------------------------------------------------------------------
+// Their words for Stash's things (brain/theirWords.ts)
+// ---------------------------------------------------------------------------
+
+const said = (id: TermId, w: TheirWord) => (TERMS[id].one === TERMS[id].many ? w.one : w.many);
+
+/** "call goals pots" kept. Says the word as it will be used, and how to undo it. */
+export function wordSaved(id: TermId, w: TheirWord): string {
+  const t = TERMS[id];
+  return `Done, I'll call ${protect(t.label)} "${said(id, w)}" from now on, and I'll know what you mean when you say it. Say "use your normal words" any time to change it back.`;
+}
+
+/** "call goals goals again". */
+export function wordCleared(id: TermId): string {
+  const t = TERMS[id];
+  return `OK, back to "${protect(t.one === t.many ? t.one : t.many)}".`;
+}
+
+export const WORDS_CLEARED = `OK, I'm back to my usual words for everything.`;
+
+/** "stop saying payees": the one question, answered by the next text. */
+export function wordAsk(id: TermId): string {
+  const t = TERMS[id];
+  return `Sure. What would you like me to call ${protect(t.label)} instead?`;
+}
+
+export const WORD_ASK_DROPPED = `No problem, I'll leave it as it is.`;
+
+export function wordRefused(why: WordRefusal, takenBy?: TermId): string {
+  if (why === 'taken' && takenBy) return `I already use that word for ${protect(TERMS[takenBy].label)}, so it would get confusing. Pick another one?`;
+  if (why === 'own_name') return `That's the name of one of your goals or accounts, so it would get confusing. Pick another one?`;
+  if (why === 'reserved') return `I need that word for something else, sorry. Pick another one?`;
+  return `I can't use that one, sorry. Pick a word or two, like "pots" or "my details".`;
 }
