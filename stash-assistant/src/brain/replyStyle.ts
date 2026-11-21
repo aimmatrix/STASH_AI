@@ -24,6 +24,7 @@ import { normaliseText } from './rules';
 import { looksLikePromptAttack } from './promptGuard';
 import { asksWhatIRemember, noteRequest } from './memory';
 import { firstNameOf } from './prompt';
+import { hasWords, wordsForPrompt, wordsLines, wordsOf, type TheirWords } from './theirWords';
 
 export type { ReplyDetail } from '../types';
 export { stripEmoji } from '../copy/format';
@@ -46,6 +47,8 @@ export interface ReplyStyle {
   tone?: ReplyTone;
   /** Plain, simple words. */
   simple?: true;
+  /** Their own words for Stash's things ("call goals pots"): brain/theirWords.ts. Checked labels only, never an instruction. */
+  words?: TheirWords;
   /** When it last changed. */
   at?: IsoTime;
 }
@@ -72,6 +75,8 @@ export function styleOf(state: Pick<UserState, 'replyStyle'>): ReplyStyle {
   if (s.bullets === true) out.bullets = true;
   if (typeof s.tone === 'string' && (TONES as readonly string[]).includes(s.tone)) out.tone = s.tone as ReplyTone;
   if (s.simple === true) out.simple = true;
+  const words = wordsOf(s.words);
+  if (hasWords(words)) out.words = words;
   if (typeof s.at === 'string') out.at = s.at as IsoTime;
   return out;
 }
@@ -97,7 +102,7 @@ export function addressName(state: Pick<UserState, 'replyStyle' | 'profile'>): s
 
 /** True when nothing is set (every field at its default). */
 export function isDefaultStyle(s: ReplyStyle): boolean {
-  return !s.detail && s.emoji !== false && !s.callMe && !s.pence && !s.bullets && !s.tone && !s.simple;
+  return !s.detail && s.emoji !== false && !s.callMe && !s.pence && !s.bullets && !s.tone && !s.simple && !hasWords(s.words);
 }
 
 // ---------------------------------------------------------------------------
@@ -441,7 +446,7 @@ export function forgetStyle(state: UserState): boolean {
 const TONE_LINE: Record<ReplyTone, string> = { casual: 'Talk like a friend', blunt: 'Be blunt', formal: 'Be more formal', gentle: 'Be gentle' };
 
 /** The short lines "what do you remember" lists under "How you like replies". Fixed wording only: nothing they typed. */
-export function styleLines(s: ReplyStyle): string[] {
+export function styleLines(s: ReplyStyle, o: { forChat?: boolean } = {}): string[] {
   const out: string[] = [];
   if (s.detail === 'detailed') out.push('More detail in replies');
   if (s.detail === 'short') out.push('Short replies');
@@ -451,6 +456,7 @@ export function styleLines(s: ReplyStyle): string[] {
   if (s.bullets) out.push('Bullet points for lists');
   if (s.tone) out.push(TONE_LINE[s.tone]);
   if (s.simple) out.push('Explain things simply');
+  out.push(...wordsLines(s.words, o));
   return out;
 }
 
@@ -466,6 +472,7 @@ export function styleForPrompt(s: ReplyStyle): Record<string, unknown> {
     ...(s.bullets ? { bulletLists: true } : {}),
     ...(s.tone ? { tone: s.tone } : {}),
     ...(s.simple ? { simpleWords: true } : {}),
+    ...(wordsForPrompt(s.words) ? { theirWords: wordsForPrompt(s.words) } : {}),
   };
 }
 

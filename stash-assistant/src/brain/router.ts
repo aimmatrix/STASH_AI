@@ -157,6 +157,7 @@ import { asPerson, modelCapReached } from './modelQuota';
 import { pickReaction } from './reaction';
 import { receiptShopShown } from '../receipts/receipt';
 import { ownWordsTurn } from './ownWordsTurn';
+import { checkWord, clearWords, declinesAsk, readAskAnswer, readWords, setWord, wordsIn, wordsOf, WORDS_ASK_MS, type TermId, type WordCheck } from './theirWords';
 import { guessCategory, intentKey, intentLabel, parseIntent } from './intents';
 import {
   CONVERT_ASK, amountOf, buyingWish, someonePaid, goalsListAsk, cleanGoalName, detectTopic, goalPaceChange, goalPaceOf, paceTimes, PACE_DEFAULT_MONTHS, isGreeting, normaliseText, parseBareAmount, isLoneAmount, parseCorrection, meantCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf, answerOf, isAdviceAsk, needsAdvice, weeklySaveAsk,
@@ -614,6 +615,14 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   if (await notMeSendTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt })) return; // hardening B1: NOT ME, a rule
   if (await dataTurn(state, raw, { deps, now: c.now, say: sayIt })) return; // security S6.1 (DATA_VIEW_ENABLED=1 only): what data, export
   if (await safetyTurn(raw, sayIt)) return; // security S6.2 (SAFETY_ANSWERS_ENABLED=1 only): straight answers about safety
+  // Their words (owner, 21 Nov 2026; brain/theirWords.ts): "call my payment profile details", "call goals pots", "stop saying payees".
+  // Read after the security steps above (dormant, private mode, lock, NOT ME, data). A rename is read in every situation (an open flow stays open, untouched); then what they typed is read in Stash's own words, so
+  // "show my pots" is "show my goals" to every reader below. Rules only; never a photo's words.
+  if (raw && !c.images) {
+    if (await wordsTurn(c, raw)) return;
+    const plain = state.replyStyle?.words && !state.flow && !isLinking(state) ? wordsIn(raw, state.replyStyle.words, ownNamesFor(state)) : null;
+    if (plain) raw = plain;
+  }
   // Hardening C22 / C16, always on: regulation, data, admin and "are you a robot" get fixed lines, never a model, before any open question.
   // Terra round 3 (S6, brain/productTurn.ts): "is my information kept private", "can your staff read this", "can my son see my spending",
   // "how do I stop the messages on holiday", "what can you not do", "how does this even work": fixed answers before trust's data line.
@@ -4500,6 +4509,59 @@ async function recapTurn(c: Ctx, raw: string, snap: Snapshot): Promise<boolean> 
 function recapTurns(state: UserState): { text: string; day: string }[] {
   const tz = timeZoneFor(state.profile);
   return state.inbox.slice(0, -1).filter((m) => m.text.trim() !== '').map((m) => ({ text: m.text.trim(), day: toLocalIsoDay(new Date(m.at), tz) }));
+}
+
+/**
+ * Their words (brain/theirWords.ts): a rename, or the answer to "What would you like me to call payees instead?" (the very next text
+ * only, within WORDS_ASK_MS). True when it answered. A text that is neither is left to routing exactly as it was.
+ */
+async function wordsTurn(c: Ctx, raw: string): Promise<boolean> {
+  const { state } = c;
+  const current = wordsOf(state.replyStyle?.words);
+  const ask = state.wordsAsk;
+  state.wordsAsk = undefined;
+  const read = readWords(raw, current);
+  if (!read && ask && recent(ask.at, c.now, WORDS_ASK_MS)) {
+    if (declinesAsk(raw)) { await say(c, 'reply', styleCopy.WORD_ASK_DROPPED); return true; }
+    const typed = readAskAnswer(raw);
+    const checked = typed ? checkWord(typed, ask.term, ownNamesFor(state), current) : null;
+    if (!checked || ('refused' in checked && (checked.refused === 'shape' || checked.refused === 'not_a_label'))) return false;
+    return saveWord(c, ask.term, checked);
+  }
+  if (!read) return false;
+  if ('clearAll' in read) { clearWords(state, c.now); await say(c, 'reply', styleCopy.WORDS_CLEARED); return true; }
+  if ('clear' in read) { setWord(state, read.clear, null, c.now); await say(c, 'reply', styleCopy.wordCleared(read.clear)); return true; }
+  if ('ask' in read) {
+    state.wordsAsk = { term: read.ask, at: nowIso(c) };
+    await say(c, 'question', styleCopy.wordAsk(read.ask));
+    return true;
+  }
+  return saveWord(c, read.set, checkWord(read.typed, read.set, ownNamesFor(state), current));
+}
+
+/** Their goals' and accounts' names: never a label, never read as Stash's word. (A bank record without its accounts gives none.) */
+function ownNamesFor(state: UserState): string[] {
+  let accounts: string[] = [];
+  try { accounts = accountNamesOf(state); } catch { accounts = []; }
+  return [...(state.goals ?? []).map((g) => g.name), ...accounts];
+}
+
+async function saveWord(c: Ctx, term: TermId, checked: WordCheck): Promise<boolean> {
+  const { state } = c;
+  if ('same' in checked) {
+    if (wordsOf(state.replyStyle?.words)[term]) setWord(state, term, null, c.now);
+    await say(c, 'reply', styleCopy.wordCleared(term));
+    return true;
+  }
+  if ('refused' in checked) {
+    // (A word that would clash keeps the question open for one more try.)
+    if (checked.refused !== 'not_a_label') state.wordsAsk = { term, at: nowIso(c) };
+    await say(c, 'question', styleCopy.wordRefused(checked.refused, checked.takenBy));
+    return true;
+  }
+  setWord(state, term, checked.word, c.now);
+  await say(c, 'reply', styleCopy.wordSaved(term, checked.word));
+  return true;
 }
 
 /**

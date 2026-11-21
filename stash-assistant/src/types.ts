@@ -1741,6 +1741,8 @@ export interface UserState {
    * The very next message only: just an amount ("20", "£20", "a tenner") is read as "send £20 to Jay" (its read-back and YES as always).
    */
   sendAsk?: { name: string; at: IsoTime; amountMinor?: Pence };
+  /** Their words (21 Nov 2026, brain/theirWords.ts): Stash just asked "What would you like me to call payees instead?". Next text only. */
+  wordsAsk?: { term: import('./brain/theirWords').TermId; at: IsoTime };
   /**
    * Owner phone test, 17 Nov 2026 (brain/goalResolve.ts): Stash just asked which goal ("Which goal should I cancel? 1 Italy holiday
    * 2 Holiday", kind 'pick') or for a yes before a change only a model or a loose name read ("Cancel your Italy holiday goal? Reply yes

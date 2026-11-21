@@ -3,6 +3,7 @@
 import { track } from '../analytics';
 import { inboundTextToKeep } from '../brain/secretTurn';
 import { stripEmoji } from '../copy/format';
+import { unprotect, wordsOut } from '../brain/theirWords';
 import type { Clock, InboundMessage, OutboundKind, OutboundMessage, SendOptions, Store, ThreadMask, UserState } from '../types';
 
 let seq = 0;
@@ -51,6 +52,9 @@ export function recordOutbound(store: Store, clock: Clock, userId: string, kind:
   // text), and never a WhatsApp template (its body is the approved one; only this thread copy is styled). Nothing else is changed.
   const noEmoji = state.replyStyle?.emoji === false && kind !== 'optout';
   if (noEmoji) text = stripEmoji(text);
+  // (Their words: the copy marks the few words that must go exactly as written, brain/theirWords.ts protect; the thread never has the marks.)
+  const marked = text;
+  text = unprotect(text);
   const message: OutboundMessage = {
     id: nextId('out', clock), userId, kind, text: threadText(text, mask, noEmoji ? stripEmoji : undefined), at: clock.now().toISOString(),
     inMark: threadLength(state).inbox, // transport: what the person had sent by now (the sender's duplicate-reply check reads it)
@@ -58,6 +62,10 @@ export function recordOutbound(store: Store, clock: Clock, userId: string, kind:
   state.outbox.push(message);
   trimThread(state);
   store.put(state);
+  // Their words (brain/theirWords.ts, 21 Nov 2026): "call goals pots" changes Stash's own word in what is SENT, every message, here for
+  // the same reason as the emoji. The thread keeps Stash's own words, so every check of "was this the message I asked with" still holds
+  // (a model is told their words in CONTEXT replyStyle.theirWords). Never the STOP/HELP legal text.
+  if (kind !== 'optout' && state.replyStyle?.words) text = wordsOut(marked, state.replyStyle.words);
   const sent = message.text === text ? message : { ...message, text };
   store.emit({ type: 'message', userId, message: sent });
   return sent;
