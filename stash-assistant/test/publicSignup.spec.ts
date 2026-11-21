@@ -656,7 +656,7 @@ describe('rework 3: two different sign-ups for a never-texted number', () => {
 
     await twilio(t.app, FOUNDER, 'Hi Stash', 'SM1');
     const sent = bodies(t.calls);
-    expect(sent[0]).toMatch(/^Hey there 👋 I'm Stash:/);
+    expect(sent[0]).toMatch(/^Hey there 👋 Thank you for joining Stash/);
     expect(sent.join('\n')).not.toContain('Mallory');
 
     const pay = await t.app.inject({ method: 'GET', url: `/pay/${t.store.findByPhone(FOUNDER)!.profile.payToken}` });

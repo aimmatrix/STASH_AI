@@ -36,7 +36,7 @@ import { track } from '../analytics';
 import { buildChatContext, dayWords, namesToRedact, noSomeonePayee, payerNamesBack, recomputePlan, refresh, threadTurns } from './context';
 import { spendingQuery } from './spendingQueries';
 import { afterNewTxns } from './events';
-import { continueAfterGoal, isLinking, linkingReply, relinkMessage, relinkUrl, reminderToggle, type LinkingHooks, type Say } from './linking';
+import { afterSignupPayee, continueAfterGoal, isLinking, linkingReply, relinkMessage, relinkUrl, reminderToggle, type LinkingHooks, type Say } from './linking';
 import { bankRequiredTurn, givesFigure } from './bankRequired';
 import { adoptEarlyLink } from '../bank/state';
 import { lookalikeFor, nearLookalikeFor, ON_DEMAND_WAIT_MS, syncBank } from '../bank/sync';
@@ -80,7 +80,7 @@ import { createSplit, familyName, isFamilyName, parseSplitFamily, parseSplitWord
 import * as splitCopy from '../copy/split';
 import * as splitPaidCopy from '../copy/splitPaid';
 import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
-import { payeeTurn } from './payeeTurn';
+import { dropSignupPayeeAsk, payeeTurn } from './payeeTurn';
 import { requestTurn, takeWaiting } from './requestTurn';
 import { remindTurn } from './remindTurn';
 import { canSend, notMeSendTurn, readSendSentence, sendMoneyTurn } from './sendMoneyTurn';
@@ -798,6 +798,16 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   if (await sendMoneyTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt, sayPayeeDetails: (kind, text, o) => sayLocked(c, 'payee_details', kind, text, o), handOver: (rest) => { restOnly = rest; }, offer: (command) => { c.offerNext = command; } })) return;
   if (restOnly !== undefined) raw = restOnly;
   const payeeHeld = state.flow?.type === 'payee' ? state.flow : undefined;
+  // Owner, 21 Nov 2026: sign-up's payment-profile step (brain/linking.ts signupPayeeAsk) is a payee flow of its own: read here as one, then
+  // the sign-up moves on (afterSignupPayee: nothing while a name or read-back is asked; the first look once it is closed). A text about
+  // something else lets the question go and is read as usual (below, as at the goal step); the first look follows its answer.
+  if (raw && state.onboarding?.step === 'payee' && !state.profile.paused) {
+    if (await payeeTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: false, signup: true, say: sayIt, clear: (r) => clearRest(c, refresh(state, c.now))(r) })) {
+      await afterSignupPayee(state, c.now, sayIt);
+      return;
+    }
+    dropSignupPayeeAsk(state, c.now);
+  }
   if (await payeeTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt, clear: (r) => clearRest(c, refresh(state, c.now))(r), afterSave: () => takeWaiting(state, deps, c.now) })) return;
   // Owner request, 19 Nov 2026 (REQUESTS_ENABLED=1 with SPLIT_ENABLED=1 only; unset, requestTurn returns false before reading anything):
   // "request £20 from Jay", "show my pay QR", "my requests", "cancel my request". Rules only, after payeeTurn (so bank details typed in
@@ -805,7 +815,8 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   if (await requestTurn(state, raw, { deps, now: c.now, linking: isLinking(state), say: sayIt, sayDetails: (kind, text) => sayLocked(c, 'payee_details', kind, text) })) return;
   // Merge M4 (MR2b N13): a payee step ("How do you want to be paid?", "What name is on that account?") let go by a text of its own says
   // its amount-free line (before a newer question): never dropped with no word, a half-entered sort code included.
-  if (payeeHeld && state.flow !== payeeHeld && !c.splitLetGo) c.splitLetGo = payeeHeld;
+  // (Owner, 21 Nov 2026: not sign-up's payment-profile question: the first look follows at once, so no let-go line is needed.)
+  if (payeeHeld && state.flow !== payeeHeld && !c.splitLetGo && state.onboarding?.step !== 'payee') c.splitLetGo = payeeHeld;
   // CURRENCY_FOLLOWS_ACCOUNT (task 2.4): an amount typed in the other currency ('₦500,000' on a pound Stash, '£20' on a naira one)
   // is never logged, saved as a goal or shown back with the wrong sign. FAIL-SAFE: a sentence we cannot place logs nothing and
   // gets one short line. A bare number has no currency, so it uses the account's. A paused user is not written to (route() handles
@@ -853,6 +864,8 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
     const used = await linkingReply(deps, state, raw, c.now, hooks);
     if (!used) {
       await route(c, raw);
+      // (Owner, 21 Nov 2026: the payment-profile question was let go above; sign-up carries on with the first look.)
+      if (state.onboarding?.step === 'payee' && state.flow?.type !== 'payee') await afterSignupPayee(state, c.now, sayIt);
       // Hardening C9 (UX-3): a text that was not a goal, at the sign-up goal question, was answered as itself; the goal question is
       // offered again in one line, unless that answer asked something or opened something of its own.
       const asked = c.sent.slice(sentBefore).some((m) => m.kind === 'question' || asksSomething(m.text));

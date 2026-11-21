@@ -8,6 +8,7 @@ import { COUNTRIES, COUNTRY_LIST, countryList } from '../bank/countries';
 import { addDays, diffDays, weekdayName } from '../clock';
 import { bold, billAmount, CATEGORY_EMOJI, day, displayName, listBlock, money, plural } from './format';
 import { sym } from '../money';
+import { requestsOn, sendLaterOn, sendMoneyOn } from '../features';
 import { isRefundCredit } from '../engine/filters';
 
 export const TRIAL_DAYS = 7;
@@ -31,11 +32,32 @@ export function alreadySetUp(): string {
  * (owner decision, 11 Nov 2026): `founder.until` null = the beta, where no end date is named; otherwise their last free day, written
  * out ("15 April 2027"). The caller decides who is a founder (billing/founders.ts founderIntro); everyone else gets the free-week line.
  */
-export function intro(name: string, founder?: { until: string | null }): string {
+export function intro(
+  name: string, founder?: { until: string | null },
+  o: { country?: CountryCode | null; env?: Record<string, string | undefined> } = {},
+): string {
   return [
-    `Hey ${displayName(name) || 'there'} 👋 I'm Stash: I'll tell you what you can spend each week, send a recap every Sunday, and answer when you text me.`,
+    `Hey ${displayName(name) || 'there'} 👋 Thank you for joining Stash, I'm so glad you're here.`,
+    "Here's what I can do when you text me:",
+    ...introFeatures(o.country ?? null, o.env ?? process.env).map((f) => `• ${f}`),
     founder ? introFounderLine(founder.until) : `You get ${TRIAL_DAYS} days free, no card needed.`,
   ].join('\n');
+}
+
+/**
+ * Owner, 21 Nov 2026: what the welcome lists. Only what this person can really use: sending money and booking payments need a UK bank
+ * and their switches (SEND_MONEY_ENABLED, SEND_LATER_ENABLED); the payment link and requests need REQUESTS_ENABLED and a UK or Nigerian
+ * bank. The budget, the insights and goals are always there. Bullets are not counted as sentences (test/onboardingTrim.spec.ts).
+ */
+export function introFeatures(country: CountryCode | null, env: Record<string, string | undefined> = process.env): string[] {
+  const uk = country === 'GB';
+  const out: string[] = [];
+  if (uk && sendMoneyOn(env)) out.push(`Send money: just text "send ${sym()}20 to Jay"`);
+  out.push(uk && sendLaterOn(env) ? 'Manage your money and schedule payments for later' : 'Manage your money and keep track of what you spend');
+  out.push('Weekly budgets, with daily insights and a weekly recap every Sunday');
+  out.push('Save up for goals');
+  if (requestsOn(env) && (country === 'GB' || country === 'NG')) out.push('A payment link to send people, or a request for an amount, so they can pay you by transfer');
+  return out;
 }
 
 /** A founder's own second sentence of the intro: free until their last free day, or (the beta, no date yet) until three months after launch. */

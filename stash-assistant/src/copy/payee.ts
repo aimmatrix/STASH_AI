@@ -8,6 +8,7 @@
 import type { CountryCode, CurrencyCode } from '../types';
 import { payLinkNames } from '../split/rails';
 import { PAYEE_NOT_YET } from './split';
+import { sym } from '../money';
 
 /** The pay links a pound account may use, in words (split/rails.ts PAY_LINK_RAILS): "Monzo, PayPal, Revolut or Wise". */
 export const PAY_LINK_NAMES = payLinkNames('GBP');
@@ -56,6 +57,8 @@ export function offerOwn(label: string, last4: string): string {
 }
 
 export const ASK_NAME = "What name is on that account? I'll show it on your split pages.";
+/** Sign-up's payment profile (owner, 21 Nov 2026): the same question, about the payment link. */
+export const PROFILE_ASK_NAME = "What name is on that account? People's banks check it when they pay you.";
 export const JUST_NAME = 'Just the name on the account, please.';
 /** One word came back for the account name ("Great"): a payer's bank checks the full name. */
 export const FULL_NAME = 'Please send the full name on the account, first name and surname.';
@@ -66,12 +69,51 @@ export const OFFER_FORGOTTEN = "Done. I won't offer your bank account for your s
  * The read-back, waiting for a yes. With the account name (owner question 149): "Got it: A KHAN, account ending 4821. Put it on your
  * split pages?", the name exactly as typed. Without one it is the masked form, which is also what the thread keeps (see the top).
  */
-export function readBack(d: { last4: string; accountName?: string } | { railName: string }): string {
-  if (!('last4' in d)) return `Got it: your ${d.railName} link. Put it on your split pages?`;
+export function readBack(d: { last4: string; accountName?: string } | { railName: string }, o: { signup?: boolean } = {}): string {
+  const ask = o.signup ? 'Use it for your payment profile?' : 'Put it on your split pages?';
+  if (!('last4' in d)) return `Got it: your ${d.railName} link. ${ask}`;
   const name = String(d.accountName ?? '').replace(/\s+/g, ' ').trim();
   return name
-    ? `Got it: ${name}, account ending ${d.last4}. Put it on your split pages?`
-    : `Got it: the account ending ${d.last4}. Put it on your split pages?`;
+    ? `Got it: ${name}, account ending ${d.last4}. ${ask}`
+    : `Got it: the account ending ${d.last4}. ${ask}`;
+}
+
+// ---------------------------------------------------------------------------
+// The payment profile at sign-up (owner, 21 Nov 2026; brain/linking.ts, REQUESTS_ENABLED=1 only)
+// ---------------------------------------------------------------------------
+// Right after the bank links: the account people pay when the person sends their payment link or a request. When the bank gave the
+// account's own number (Plaid Auth, TrueLayer, Mono) it is offered, with the sign-up name when that is a full name, so one yes sets it
+// up. Otherwise the person is asked to type the details. Two sentences at most (test/onboardingTrim.spec.ts).
+
+const PROFILE_LEAD = "Let's set up your payment profile, so people can pay you from your link.";
+
+/** The bank gave the account's number. `name`: the sign-up name, when it is a full name (shown to the person only; the thread is masked). */
+export function profileOffer(label: string, last4: string, name?: string): string {
+  const which = /^your bank$/i.test(label) ? 'your account' : `your ${label} account`;
+  return `${PROFILE_LEAD} Shall I use ${which} ending ${last4}${name ? `, in the name ${name}` : ''}?`;
+}
+
+/** No number from the bank: ask for the details, with the way out. */
+export function profileAsk(country: CountryCode): string {
+  return `${PROFILE_LEAD} ${profileDetailsLine(country)}`;
+}
+
+/** "no" to the bank's account: the details of the account they want instead. */
+export function profileOther(country: CountryCode): string {
+  return `No problem. ${profileDetailsLine(country)}`;
+}
+
+function profileDetailsLine(country: CountryCode): string {
+  return country === 'NG'
+    ? 'Send your bank, account number and the name on the account, or reply skip.'
+    : 'Send your sort code, account number and the name on the account, or reply skip.';
+}
+
+/** Saved at sign-up. `shownNow` is the masked form ("your account ending 4821"). `requests`: say how to use it. */
+export function profileSaved(shownNow: string, requests: boolean): string {
+  return requests
+    ? `Done, your payment profile uses ${shownNow}. Text "request ${sym() === '₦' ? '₦5,000' : `${sym()}20`}" any time for a link people can pay.`
+    : `Done, your payment profile uses ${shownNow}.`;
 }
 
 /** Owner, 15 Nov 2026: after bank details are saved, a pay link can go beside them (a button on the split page). */

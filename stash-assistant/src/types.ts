@@ -357,7 +357,8 @@ export interface FounderPauseRecord {
  * country -> link -> (bank approves) reading -> goal -> reminders -> done.
  */
 export interface OnboardingState {
-  step: 'country' | 'link' | 'reading' | 'goal' | 'goal_flow' | 'reminders' | 'done';
+  /** 'payee' (owner, 21 Nov 2026): the payment-profile question right after the bank links, before the first look at their money. */
+  step: 'country' | 'link' | 'reading' | 'payee' | 'goal' | 'goal_flow' | 'reminders' | 'done';
   country?: CountryCode;
   provider?: BankProviderId;
   /** One-time token in the link URL and the provider's state/ref. */
@@ -791,7 +792,12 @@ export type FlowState = (
   /** 11.2: asking how the person wants to be paid, or reading their details back masked for a yes. Never sent to a model. */
   | { type: 'payee'; awaiting: 'choice' | 'use_bank' | 'details' | 'confirm'; splitId?: string; draft?: PayeeDetails; at: IsoTime;
       /** Task 11.2: details that were refused in this flow so far (it closes after PAYEE_TRIES). */
-      attempts?: number }
+      attempts?: number;
+      /**
+       * Owner, 21 Nov 2026 (the sign-up payment profile, brain/linking.ts): the person's sign-up name, offered as the name on the bank's
+       * own account, so a yes saves it in one step. Their own name, shown only to them; the thread keeps the offer masked.
+       */
+      signupName?: string }
   /**
    * Owner question 1 (SEND_MONEY_ENABLED=1 only, brain/sendMoneyTurn.ts): "send £20 to Jay". 'details' waits for Jay's sort code,
    * account number and holder name; 'holder' for the name alone; 'confirm' for a bare YES to the read-back; 'pick' for which of two or
