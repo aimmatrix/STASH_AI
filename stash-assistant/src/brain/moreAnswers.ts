@@ -20,7 +20,7 @@
 // is logged, saved or changed. Null: not one of these, and the text goes on exactly as before.
 import type { FlowState, IsoDay, Obligation, Pence, Snapshot, Txn, UserState } from '../types';
 import { addDays, diffDays, formatDayMonth, formatDayShort } from '../clock';
-import { billAmount, bold, money, moneyLeft } from '../copy/format';
+import { billAmount, bold, money, moneyLeft, ordinal } from '../copy/format';
 import { formatExact, moneyMentions } from '../money';
 import { moneyWords } from './moneyWords';
 import { amountWords } from './actionWords';
@@ -111,10 +111,45 @@ function allBillsReply(raw: string, state: UserState, snap: Snapshot): CodeReply
   // ("is that all my bills": a follow-up about the last list, which is this list too.)
   const bills = billsKept(snap);
   if (bills.length === 0) return { text: "I can't see any regular bills going out of your bank yet. When one goes out twice, I'll spot it and set it aside for you." };
-  const rows = bills.map((o) => `• ${o.label}: ${billAmount(o.amount)}${CADENCE_SAID[o.cadence] ? ` ${CADENCE_SAID[o.cadence]}` : ''}${o.nextDue && o.nextDue >= snap.today ? `, next ${formatDayShort(o.nextDue as IsoDay)}` : ''}`);
   const monthly = Math.round(bills.reduce((s, o) => s + o.weeklyEquivalent, 0) * 52 / 12);
-  const set = bills.every((o) => o.counted) ? ' All set aside before your weekly amount.' : '';
-  return { text: `Your regular bills (${bills.length}):\n\n${rows.join('\n')}\n\nAbout ${money(monthly)} a month in all.${set}` };
+  const set = bills.every((o) => o.counted) ? 'All set aside before your weekly amount.' : null;
+  const head = bills.length === 1 ? `Your 1 regular bill comes to about ${money(monthly)} a month.` : `Your ${bills.length} regular bills come to about ${money(monthly)} a month.`;
+  return { text: [head, ...billMonths(bills, snap.today), set].filter(Boolean).join('\n\n') };
+}
+
+/**
+ * The bills as a calendar (owner, 22 Nov 2026: the old list read "Rent: £850 a month, next Tue 1 Dec" on every line, so each bill
+ * wrapped over two lines in iMessage, every date was underlined by the phone, and "Rent", "Insurance" and "Insurance" could not be told
+ * apart). Now: soonest first under a month name, one short line each, the day at the start so the lines line up ("• 1st: Rent £850"),
+ * "a month" said once in the heading and only other cadences on the line, and a name two bills share gets the payee after it.
+ */
+function billMonths(bills: Obligation[], today: IsoDay): string[] {
+  const names = new Map<string, number>();
+  for (const o of bills) names.set(o.label, (names.get(o.label) ?? 0) + 1);
+  const nameOf = (o: Obligation) => {
+    if ((names.get(o.label) ?? 0) < 2) return o.label;
+    const payee = titleOf(o.key);
+    return payee && payee.toLowerCase() !== o.label.toLowerCase() && !payee.toLowerCase().includes(o.label.toLowerCase()) ? `${o.label} (${payee})` : o.label;
+  };
+  const line = (o: Obligation) => `${nameOf(o)} ${billAmount(o.amount)}${o.cadence !== 'monthly' && CADENCE_SAID[o.cadence] ? ` ${CADENCE_SAID[o.cadence]}` : ''}`;
+  const dated = bills.filter((o) => o.nextDue && o.nextDue >= today)
+    .sort((a, b) => (a.nextDue! < b.nextDue! ? -1 : a.nextDue! > b.nextDue! ? 1 : b.amount - a.amount || (a.label < b.label ? -1 : 1)));
+  const undated = bills.filter((o) => !(o.nextDue && o.nextDue >= today));
+  const blocks: string[] = [];
+  let month = '';
+  let rows: string[] = [];
+  for (const o of dated) {
+    const [y, m, d] = o.nextDue!.split('-').map(Number);
+    const name = `${MONTH_NAMES[m - 1]}${y !== Number(today.slice(0, 4)) ? ` ${y}` : ''}`;
+    if (name !== month) {
+      if (rows.length) blocks.push(`${month}\n${rows.join('\n')}`);
+      month = name; rows = [];
+    }
+    rows.push(`• ${ordinal(d)}: ${line(o)}`);
+  }
+  if (rows.length) blocks.push(`${month}\n${rows.join('\n')}`);
+  if (undated.length) blocks.push(`No date yet\n${undated.map((o) => `• ${line(o)}`).join('\n')}`);
+  return blocks;
 }
 
 /** "when is my tax bill", "when's the vodafone payment", "how much is my phone bill": that one bill (brain/billTurn.ts), before any model. */
@@ -825,4 +860,4 @@ export function bankTwiceReply(raw: string, state: UserState, today: IsoDay): st
   return `I can see ${inDays.length} ${name} payments ${when}, each a different amount: ${inDays.map((x) => `${formatExact(-x.amount)} on ${formatDayShort(x.date)}`).join(', ')}. None of them looks like a copy of another.`;
 }
 
-export const _test = { amountIn, whatIfRead, leftOver, words, christmasFrom, spendableUntil, chargeDay, easterOf, namedDay, byDayReply };
+export const _test = { allBillsReply, amountIn, whatIfRead, leftOver, words, christmasFrom, spendableUntil, chargeDay, easterOf, namedDay, byDayReply };
