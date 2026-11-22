@@ -78,13 +78,33 @@ describe('S6 bills: the week asked about, the complete list, one bill by name', 
     for (const t of texts) {
       const w = await person('alex');
       const out = await w.say(t);
-      expect(out, t).toMatch(/^Your regular bills \(5\):/);
+      expect(out, t).toMatch(/^Your 5 regular bills come to about £[\d,]+ a month\./);
       replies.add(out);
     }
     expect(replies.size).toBe(1);
     const only = [...replies][0];
     for (const bill of ['Mortgage', 'R Jones', 'Energy', 'Broadband', 'Disney+']) expect(only).toContain(bill);
-    expect(only).toMatch(/About £[\d,]+ a month in all\./);
+    // Owner, 22 Nov 2026: a calendar, soonest first, one short line each with the day first; dates are never 'Tue 1 Dec' on a line.
+    expect(only).toContain('December\n• 1st: Mortgage £1,120\n• 2nd: R Jones £650\n• 9th: Broadband £32\n• 14th: Energy £110');
+    expect(only).toContain('No date yet\n• Disney+ £7.99');
+    expect(only).not.toMatch(/a month,|next (?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)/);
+  });
+
+  it('the bill list: other cadences said on the line, and two bills with one name told apart by who is paid', () => {
+    const today = '2026-11-22' as never;
+    const ob = (key: string, label: string, amount: number, nextDue: string, cadence = 'monthly') =>
+      ({ id: key, key, label, kind: 'bill', category: 'Bills', cadence, amount, weeklyEquivalent: Math.round(cadence === 'yearly' ? amount / 52 : amount * 12 / 52), nextDue, txnIds: [], confidence: 1, status: 'assumed', counted: true, reasons: [] });
+    const snap = { today, analysis: { obligations: [
+      ob('AVIVA', 'Insurance', 7_900, '2026-12-10'), ob('DIRECT LINE', 'Insurance', 3_900, '2026-12-12'), ob('PUREGYM', 'PureGym', 2_500, '2026-12-03'),
+      ob('TV LICENCE', 'TV Licence', 16_950, '2027-03-01', 'yearly'),
+    ] } } as never;
+    const out = more.allBillsReply('list my bills', {} as never, snap)!.text;
+    expect(out).toBe([
+      'Your 4 regular bills come to about £157 a month.',
+      'December\n• 3rd: PureGym £25\n• 10th: Insurance (Aviva) £79\n• 12th: Insurance (Direct Line) £39',
+      'March 2027\n• 1st: TV Licence £170 a year',
+      'All set aside before your weekly amount.',
+    ].join('\n\n'));
   });
 
   it('near misses for the list: one bill, the biggest, this week, a change', async () => {
