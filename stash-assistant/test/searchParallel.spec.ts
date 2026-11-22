@@ -350,7 +350,7 @@ describe('search scopes', () => {
         const general = buildSearchPayload(input, 'retail_general').advanced_settings.source_policy;
         expect(tech?.include_domains).toContain('johnlewis.com');
         expect(general?.include_domains).toContain('diy.com');
-        expect(tech?.include_domains.some((d) => general?.include_domains.includes(d))).toBe(false);
+        expect(tech?.include_domains?.some((d) => general?.include_domains?.includes(d))).toBe(false);
     });
 
     it('stays within the cheap tier: extra results cost $0.001 each past 10', () => {

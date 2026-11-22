@@ -477,7 +477,7 @@ describe('136: a find waits longer for pages; so does a basket\'s grocery lookup
     expect(store.require('u1').searchUse?.finds).toBe(0);
   });
 
-  it('a grocery lookup has its own 12 s read (Parallel is told 11) inside a 25 s deadline (Tesco pages timed out at 5 s)', async () => {
+  it('a grocery lookup has its own 25 s read (Parallel is told 24) inside a 30 s deadline (Tesco pages timed out at 5 s, then at 12 s)', async () => {
     const store = createStore();
     store.put(person());
     const tesco = fixture.pages['tesco-clubcard'].url;
@@ -487,12 +487,12 @@ describe('136: a find waits longer for pages; so does a basket\'s grocery lookup
       .then((r) => { status = r.status; });
     await vi.advanceTimersByTimeAsync(GROCERY_PAGE_READ_TIMEOUT_MS + 500);
     expect(f.extractBodies).toHaveLength(1);
-    expect((f.extractBodies[0].advanced_settings as { fetch_policy: { timeout_seconds: number } }).fetch_policy.timeout_seconds).toBe(11);
+    expect((f.extractBodies[0].advanced_settings as { fetch_policy: { timeout_seconds: number } }).fetch_policy.timeout_seconds).toBe(24);
     expect(f.abortedAt).toHaveLength(1);
     expect(f.abortedAt[0] - T0).toBeGreaterThanOrEqual(GROCERY_PAGE_READ_TIMEOUT_MS);
     expect(f.abortedAt[0] - T0).toBeLessThan(GROCERY_PAGE_READ_TIMEOUT_MS + 500);
     expect(status).toBe('error');
-    expect(GROCERY_DEADLINE_MS).toBe(25_000);
+    expect(GROCERY_DEADLINE_MS).toBe(30_000);
   });
 });
 

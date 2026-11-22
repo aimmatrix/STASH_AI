@@ -301,15 +301,15 @@ describe('groceryPrice: what it will not do', () => {
         await expect(world({ found: [], hangSearch: true }).run('milk', 'Tesco', { deadlineMs: 200 })).rejects.toMatchObject({ kind: 'timeout' });
         expect(Date.now() - t0).toBeLessThan(2_000);
         expect(OVERALL_DEADLINE_MS).toBe(15_000);
-        expect(GROCERY_DEADLINE_MS).toBe(25_000);
+        expect(GROCERY_DEADLINE_MS).toBe(30_000);
     });
 
     it('a page read is given GROCERY_PAGE_READ_TIMEOUT_MS (Parallel is told a second less), not the 5 s that lost Tesco pages', async () => {
         const w = world({ found: ['tesco-clubcard'], readable: ['tesco-clubcard'], readings: () => [reading()] });
         await w.run('semi skimmed milk', 'Tesco', { nowMs: Date.now() });
         const extract = w.bodies.find((b) => b.url.endsWith('/v1/extract'))!;
-        expect(GROCERY_PAGE_READ_TIMEOUT_MS).toBe(12_000);
-        expect(extract.body.advanced_settings.fetch_policy.timeout_seconds).toBe(11);
+        expect(GROCERY_PAGE_READ_TIMEOUT_MS).toBe(25_000);
+        expect(extract.body.advanced_settings.fetch_policy.timeout_seconds).toBe(24);
     });
 });
 

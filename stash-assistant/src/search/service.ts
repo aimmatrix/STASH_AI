@@ -53,6 +53,7 @@ import {
     type SearchStore,
 } from './quota';
 import { anyLooksLikeInstruction, looksLikeInstruction } from './queryGuard';
+import { sharedHostHealth, type HostHealth } from './hostHealth';
 
 type Env = Record<string, string | undefined>;
 
@@ -85,6 +86,8 @@ export interface SearchDeps {
      * line on a 401/402/403: the status only, never a query, item, person or key. Required, so the line is never dropped.
      */
     log: (line: string) => void;
+    /** Shops refusing page reads, remembered across finds (search/hostHealth.ts). Unset = the service's shared one. */
+    hostHealth?: HostHealth;
     /**
      * The person's own earlier results (their basket records), read only when mayReuse(). With SEARCH_REUSE 'off' it is never
      * called. It is keyed by the person, so one person's result can never answer another's.
@@ -201,6 +204,7 @@ export async function findOptions(userId: string, raw: ShoppingRequestV1, today:
                 deadlineMs: FIND_DEADLINE_MS, pageReadMs: FIND_PAGE_READ_TIMEOUT_MS, optionsResponseMs: FIND_OPTIONS_RESPONSE_MS,
                 pageMaxAgeSeconds: 600,
                 typedCap: opts.typedCap === true, sendCap: opts.sendCap,
+                hostHealth: deps.hostHealth ?? sharedHostHealth,
             });
         } catch (e) {
             refundFailedSearch(deps.store, userId, today, 'finds', counting.made, now(), guard);
