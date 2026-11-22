@@ -120,7 +120,7 @@ describe('the limits read the environment the way searchLimits does', () => {
     it('defaults, and the per-find cap is the most the find pipeline makes today', () => {
         expect(searchGuardLimits({})).toEqual(SEARCH_GUARD_DEFAULTS);
         expect(SEARCH_GUARD_DEFAULTS).toEqual({
-            PARALLEL_PER_FIND_MAX: 27, PARALLEL_PER_LOOKUP_MAX: 2, PARALLEL_PER_MINUTE: 120, FINDS_IN_FLIGHT_PER_PERSON: 2,
+            PARALLEL_PER_FIND_MAX: 28, PARALLEL_PER_LOOKUP_MAX: 2, PARALLEL_PER_MINUTE: 120, FINDS_IN_FLIGHT_PER_PERSON: 2,
             FIND_REFUNDS_PER_PERSON_DAY: 3, LOOKUP_REFUNDS_PER_PERSON_DAY: 6, PARALLEL_PER_PERSON_DAY: 150, PARALLEL_PER_NEW_PERSON_DAY: 90,
         });
         expect(SEARCH_GUARD_DEFAULTS.PARALLEL_PER_FIND_MAX).toBe(FIND_MAX_PARALLEL_REQUESTS);
@@ -129,7 +129,7 @@ describe('the limits read the environment the way searchLimits does', () => {
     it('a plain whole number overrides ("0" too); FAIL-SAFE: anything else keeps the default, never "no limit"', () => {
         expect(searchGuardLimits({ PARALLEL_PER_MINUTE: ' 30 ', FIND_REFUNDS_PER_PERSON_DAY: '0' })).toMatchObject({ PARALLEL_PER_MINUTE: 30, FIND_REFUNDS_PER_PERSON_DAY: 0 });
         for (const v of ['', 'lots', '-1', '5.5', '1e3', 'Infinity', '9999999', '100001']) {
-            expect(searchGuardLimits({ PARALLEL_PER_FIND_MAX: v }).PARALLEL_PER_FIND_MAX, JSON.stringify(v)).toBe(27);
+            expect(searchGuardLimits({ PARALLEL_PER_FIND_MAX: v }).PARALLEL_PER_FIND_MAX, JSON.stringify(v)).toBe(28);
         }
     });
 

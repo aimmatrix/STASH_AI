@@ -212,7 +212,7 @@ export function searchLimits(env: Env): SearchLimits {
 
 /**
  * Security run A4 defaults, each set so an ordinary search never meets it:
- *  - PARALLEL_PER_FIND_MAX: Parallel requests one find may make. 27 = the most the find pipeline makes today
+ *  - PARALLEL_PER_FIND_MAX: Parallel requests one find may make. 28 = the most the find pipeline makes today
  *    (search/pipeline.ts FIND_MAX_PARALLEL_REQUESTS; a test keeps the two equal).
  *  - PARALLEL_PER_LOOKUP_MAX: Parallel requests one grocery lookup may make (it makes one search and one extract).
  *  - PARALLEL_PER_MINUTE: Parallel requests a minute for the whole service (Parallel's own limit is 600).
@@ -229,7 +229,7 @@ export function searchLimits(env: Env): SearchLimits {
  *    of each one. (60, the first value, would have cut a new person's fifth find.)
  */
 export const SEARCH_GUARD_DEFAULTS = {
-  PARALLEL_PER_FIND_MAX: 27,
+  PARALLEL_PER_FIND_MAX: 28,
   PARALLEL_PER_LOOKUP_MAX: 2,
   PARALLEL_PER_MINUTE: 120,
   FINDS_IN_FLIGHT_PER_PERSON: 2,

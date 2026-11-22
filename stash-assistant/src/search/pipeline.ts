@@ -72,6 +72,7 @@ import type { LlmClient } from '../types';
 import { maskForSearch, withoutPeople } from './intent';
 import { scopesForQuery } from './keywords';
 import { minorUnitFactor } from './money';
+import { READS_TO_GIVE_UP, isRefusal, shopHost, type HostHealth } from './hostHealth';
 import {
     ParallelError,
     capPhrase,
@@ -177,10 +178,17 @@ export const MAX_TOTAL_READS = 14;
  * Security run A4: the most Parallel requests one find can make today. One search per scope (at most SEARCH_SCOPES), one extract
  * per category page (MAX_LISTINGS_TO_READ) and one per product page read. Reads stop at MAX_TOTAL_READS, but the readers that were
  * waiting on an empty queue can each pass the stop check before any of them counts its start, so up to MAX_PAGES_TO_VERIFY - 1
- * more can begin: 4 + 4 + 14 + 5 = 27. The per-find cap (features.ts PARALLEL_PER_FIND_MAX) defaults to this, so an ordinary find
- * never meets it.
+ * more can begin, and one fallback search when a shop refuses its reads (RECOVERY_SEARCHES): 4 + 4 + 14 + 5 + 1 = 28. The per-find
+ * cap (features.ts PARALLEL_PER_FIND_MAX) defaults to this, so an ordinary find never meets it.
  */
-export const FIND_MAX_PARALLEL_REQUESTS = SEARCH_SCOPES.length + MAX_LISTINGS_TO_READ + MAX_TOTAL_READS + MAX_PAGES_TO_VERIFY - 1;
+export const RECOVERY_SEARCHES = 1;
+export const FIND_MAX_PARALLEL_REQUESTS = SEARCH_SCOPES.length + MAX_LISTINGS_TO_READ + MAX_TOTAL_READS + MAX_PAGES_TO_VERIFY - 1 + RECOVERY_SEARCHES;
+/**
+ * The fallback search (22 Nov 2026: Currys filled a whole earbuds search and refused every read, so the find came back empty). When a
+ * shop's reads are given up (hostHealth.ts READS_TO_GIVE_UP) and what is left cannot make TARGET_OPTIONS, one more open-web search
+ * runs that leaves the refusing shops out, if at least this much time is left for it, its pass 1 and a read.
+ */
+export const RECOVERY_MIN_MS = 14_000;
 
 // ── A find in the chat waits longer (task 15.2, owner question 136, 12 Nov 2026) ──
 // The run 7 live check lost 9 of 12 product pages to the read limit. A find's answer already comes as a second message, so a find
@@ -199,10 +207,12 @@ export const FIND_OPTIONS_RESPONSE_MS = 32_000;
 // The live check lost about half of Tesco's product page reads to the 5 s read limit (Parallel answered "timeout"; Aldi, Asda, Lidl,
 // Sainsbury's and Waitrose never did). A basket's prices already come as a second message, after the webhook, and its lines are
 // looked up side by side, so a basket waits once for the slowest line: grocery.ts groceryLookup runs with these two.
+// 22 Nov 2026: 12 s was still too short. A first (uncached) read of a Tesco or Asda product page took 11 to 21 s live, so 17 of 20
+// eval lines came back with no price; the same pages a minute later (Parallel's copy from that read) took under a second.
 /** Longest one grocery page read may take (Parallel is told a second less). Still capped by the deadline. */
-export const GROCERY_PAGE_READ_TIMEOUT_MS = 12_000;
-/** One grocery lookup's whole deadline (search, page read, model). */
-export const GROCERY_DEADLINE_MS = 25_000;
+export const GROCERY_PAGE_READ_TIMEOUT_MS = 25_000;
+/** One grocery lookup's whole deadline (search, page read, model): the read, the search before it and the model after it. */
+export const GROCERY_DEADLINE_MS = 30_000;
 
 /**
  * Task 15.2 (owner question 127): a cap the person typed goes to Parallel as part of the search's objective ("under £50"). This
@@ -265,6 +275,11 @@ export interface ShoppingPipelineDeps {
     typedCap?: boolean;
     /** Override SEND_CAP_TO_SEARCH (the 19.2 live check measures with and without). */
     sendCap?: boolean;
+    /**
+     * Shops refusing page reads, shared across finds (hostHealth.ts). Cold shops are left out of the searches and never read; every
+     * read here reports to it. Unset (tests, evals): nothing is remembered between finds; the per-find give-up still applies.
+     */
+    hostHealth?: HostHealth;
 }
 
 /**
@@ -302,6 +317,9 @@ export type PipelineTraceEvent =
     }
     | { stage: 'pass1'; ok: boolean; ms: number; candidates?: number; picked?: number; error?: string }
     | { stage: 'listing'; host: string; ok: boolean; ms: number; links?: number; reason?: string; doneAtMs: number }
+    /** A shop given up for this find (its reads were refused), and the fallback search that leaves such shops out. */
+    | { stage: 'give_up'; host: string; doneAtMs: number }
+    | { stage: 'recovery'; ok: boolean; ms: number; excluded: number; results?: number; picked?: number; error?: string; doneAtMs: number }
     | {
         stage: 'page';
         index: number;
@@ -831,8 +849,11 @@ export async function runShoppingPipeline(
         // 1. Parallel search, every scope at once. One scope failing costs recall,
         // not the search; all of them failing is an error.
         let t = now();
+        const health = deps.hostHealth;
+        const coldAtStart = health?.coldHosts(now()) ?? [];
+        const isCold = (url: string) => !!health && health.isCold(shopHost(url), now());
         const settled = await Promise.allSettled((deps.searchScopes ?? scopesFor(request.query, request.country)).map((scope) =>
-            parallelSearch(parallel, queryInput, { timeoutMs: budget(SEARCH_TIMEOUT_MS), signal: abort.signal, scope })));
+            parallelSearch(parallel, queryInput, { timeoutMs: budget(SEARCH_TIMEOUT_MS), signal: abort.signal, scope, excludeDomains: coldAtStart })));
         timings.searchMs = now() - t;
         const answered = settled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
         if (answered.length === 0) {
@@ -855,6 +876,7 @@ export async function runShoppingPipeline(
                 const page = list[i];
                 if (!page || seen.has(page.url)) continue;
                 seen.add(page.url);
+                if (isCold(page.url)) continue;
                 if (looksLikeNonProductUrl(page.url) || urlIsNamedAfterQuery(page.url, request.query)) {
                     categoryPages.push(page);
                     continue;
@@ -989,6 +1011,88 @@ export async function runShoppingPipeline(
         const haveChoice = () =>
             (acceptedOffers >= TARGET_OPTIONS && shopsWithOffers.size >= TARGET_SHOPS) ||
             acceptedOffers >= ENOUGH_FROM_ONE_SHOP;
+        // A shop that refuses this find's reads (hostHealth.ts): given up after READS_TO_GIVE_UP refusals with no read that worked,
+        // so its other pages stop taking the reading slots, and (once) a fallback search without the refusing shops.
+        const refusedReads = new Map<string, number>();
+        const readWorked = new Set<string>();
+        const givenUp = new Set<string>();
+        const readingNow = new Map<string, number>();
+        const skipHost = (url: string) => givenUp.has(shopHost(url)) || isCold(url);
+        let recovery: Promise<void> | null = null;
+        let activeReaders = 0;
+        /** Pages still able to give an offer: queued or being read, from a shop not given up. */
+        const liveLeft = () =>
+            queue.filter((i) => !skipHost(sources[i].url)).length +
+            [...readingNow].reduce((n, [h, k]) => n + (givenUp.has(h) ? 0 : k), 0);
+        const runRecovery = async () => {
+            feedsPending++;
+            const began = now();
+            const exclude = [...new Set([...givenUp, ...coldAtStart])];
+            try {
+                const found = await parallelSearch(parallel, queryInput, {
+                    timeoutMs: budget(SEARCH_TIMEOUT_MS), signal: abort.signal, scope: 'open', excludeDomains: exclude,
+                });
+                const fresh: ParallelPage[] = [];
+                const freshCategories: ParallelPage[] = [];
+                for (const page of found) {
+                    if (seen.has(page.url) || skipHost(page.url)) continue;
+                    seen.add(page.url);
+                    if (looksLikeNonProductUrl(page.url) || urlIsNamedAfterQuery(page.url, request.query)) { freshCategories.push(page); continue; }
+                    if (isReadBlockedHost(page.url)) continue;
+                    fresh.push(page);
+                }
+                startListings(freshCategories);
+                const added = fresh.slice(0, MAX_SOURCES_FOR_MODEL).map(toSource);
+                let picked: number[] = [];
+                if (added.length) {
+                    const stageOne = await passOne(deps, request, added, nonce, budget(PASS1_FAILOVER_TIMEOUT_MS), abort.signal);
+                    picked = pickPagesToVerify(stageOne, added, request, MAX_PAGES_TO_READ, (url) => isReadBlockedHost(url) || skipHost(url));
+                    const base = sources.length;
+                    sources.push(...added);
+                    picked.forEach((i, order) => enqueue(base + i, harvestedReadPriority(added[i].url) - 1 - order / 100));
+                    if (picked.length < MIN_PICKS_WITHOUT_LISTINGS) {
+                        const productPages = new Set(stageOne.filter((c) => c.looksLikeProductPage === true).map((c) => c.sourceIndex));
+                        startListings(added.filter((_, i) => !productPages.has(i)));
+                    }
+                }
+                trace({ stage: 'recovery', ok: true, ms: now() - began, excluded: exclude.length, results: added.length, picked: picked.length, doneAtMs: now() - startedAt });
+            } catch (e) {
+                trace({
+                    stage: 'recovery', ok: false, ms: now() - began, excluded: exclude.length,
+                    error: e instanceof ParallelError ? e.kind : e instanceof Error ? e.name : 'unknown', doneAtMs: now() - startedAt,
+                });
+            }
+            feedsPending--;
+            wakeReaders();
+            // Readers that already stopped (nothing was left to read) come back for what it added.
+            const idle = MAX_PAGES_TO_VERIFY - activeReaders;
+            if (queue.length > 0 && idle > 0) await Promise.allSettled(Array.from({ length: idle }, reader));
+        };
+        const maybeRecover = () => {
+            if (recovery || givenUp.size === 0 || abort.signal.aborted || deadlineAt - now() < RECOVERY_MIN_MS) return;
+            if (acceptedOffers + liveLeft() >= TARGET_OPTIONS) return;
+            recovery = runRecovery();
+        };
+        const noteRead = (url: string, failure: unknown) => {
+            const h = shopHost(url);
+            if (!h) return;
+            if (failure === null) {
+                readWorked.add(h);
+                health?.worked(h, now());
+                return;
+            }
+            // Only the shop's own refusal counts: never a model timeout, never the find's own deadline ending the read.
+            if (abort.signal.aborted || !(failure instanceof UnreadablePage || failure instanceof ParallelError)) return;
+            if (!isRefusal(failure.message)) return;
+            health?.failed(h, now());
+            const n = (refusedReads.get(h) ?? 0) + 1;
+            refusedReads.set(h, n);
+            if (n >= READS_TO_GIVE_UP && !readWorked.has(h) && !givenUp.has(h)) {
+                givenUp.add(h);
+                trace({ stage: 'give_up', host: h, doneAtMs: now() - startedAt });
+            }
+            maybeRecover();
+        };
         const onAccepted = (shop: string) => {
             acceptedOffers++;
             shopsWithOffers.add(shop);
@@ -1004,6 +1108,8 @@ export async function runShoppingPipeline(
         const readPage = async (idx: number) => {
             const pt: PageTimings = {};
             const host = hostOfUrl(sources[idx].url);
+            const key = shopHost(sources[idx].url);
+            readingNow.set(key, (readingNow.get(key) ?? 0) + 1);
             const detail = () => ({
                 source: pt.source, readFailure: pt.readFailure, stockChange: pt.stockChange,
                 extractMs: pt.extractMs, pass2Ms: pt.pass2Ms,
@@ -1014,6 +1120,7 @@ export async function runShoppingPipeline(
                 );
                 // null = the page was read and is not a usable single-product page.
                 counts.pagesRead++;
+                noteRead(sources[idx].url, null);
                 if (cand) {
                     verified.push(cand);
                     const n = normalizeOfferCandidate(cand, request, new Date(now()).toISOString());
@@ -1032,9 +1139,13 @@ export async function runShoppingPipeline(
                     reason: e instanceof Error ? `${e.name}: ${e.message.slice(0, 160)}` : 'unknown',
                     ...detail(), doneAtMs: now() - startedAt,
                 });
+                readingNow.set(key, Math.max(0, (readingNow.get(key) ?? 1) - 1));
+                noteRead(sources[idx].url, e);
+                return;
             } finally {
                 finished++;
             }
+            readingNow.set(key, Math.max(0, (readingNow.get(key) ?? 1) - 1));
         };
         const inFlight: Promise<void>[] = [];
         /** The next page to read, waiting for category pages if they may still add one. */
@@ -1042,12 +1153,25 @@ export async function runShoppingPipeline(
             for (;;) {
                 if (stopStarting()) return null;
                 const idx = queue.shift();
-                if (idx !== undefined) return idx;
+                if (idx !== undefined) {
+                    if (skipHost(sources[idx].url)) continue;
+                    return idx;
+                }
+                // Nothing left: a shop that refused its reads may have hidden the others, so look once more without it.
+                if (feedsPending === 0) maybeRecover();
                 if (feedsPending === 0) return null;
                 await new Promise<void>((resolve) => { waiting.push(resolve); });
             }
         };
         const reader = async () => {
+            activeReaders++;
+            try {
+                await readLoop();
+            } finally {
+                activeReaders--;
+            }
+        };
+        const readLoop = async () => {
             for (;;) {
                 const idx = await nextPage();
                 if (idx === null) return;
@@ -1063,7 +1187,16 @@ export async function runShoppingPipeline(
             }
         };
         const readers = Array.from({ length: MAX_PAGES_TO_VERIFY }, reader);
-        const allRead = Promise.allSettled([...readers, passOneDone]).then(() => Promise.allSettled(inFlight));
+        // Every read, and the fallback search with the reads it adds, however late they start.
+        const allRead = Promise.allSettled([...readers, passOneDone]).then(async () => {
+            let reads = -1;
+            let fallback: Promise<void> | null = null;
+            while (reads !== inFlight.length || fallback !== recovery) {
+                reads = inFlight.length;
+                fallback = recovery;
+                await Promise.allSettled([...inFlight, ...(fallback ? [fallback] : [])]);
+            }
+        });
         // Belt and braces: the abort signal ends the calls; this guarantees we return.
         let backstop: ReturnType<typeof setTimeout> | undefined;
         await Promise.race([

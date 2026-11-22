@@ -3,3 +3,8 @@
 globalThis.fetch = (async () => {
   throw new Error('Network is disabled in tests: inject a fake fetch.');
 }) as typeof fetch;
+
+// The running service remembers shops that refuse page reads across finds (src/search/hostHealth.ts); each test starts with none.
+import { beforeEach } from 'vitest';
+import { sharedHostHealth } from '../src/search/hostHealth';
+beforeEach(() => sharedHostHealth.clear());

@@ -640,7 +640,7 @@ export interface GroceryPriceDeps {
     llm: Pick<LlmClient, 'structured'>;
     fetchImpl?: typeof fetch;
     now?: () => number;
-    /** Overall deadline; defaults to GROCERY_DEADLINE_MS (25 s). */
+    /** Overall deadline; defaults to GROCERY_DEADLINE_MS (30 s). */
     deadlineMs?: number;
     /** Coarse, non-sensitive trace (no item, no page text). */
     trace?: (event: GroceryTraceEvent) => void;

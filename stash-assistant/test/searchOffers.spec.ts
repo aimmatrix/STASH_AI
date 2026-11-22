@@ -28,6 +28,51 @@ describe('current product sale price', () => {
     it.each(['NOW £5.50 with Clubcard', 'NOW £5.50 per month', 'NOW from £5.50', 'Save £5.50', 'WAS £5.50', 'NOW €5.50'])('does not override an ordinary price with %s', (text) => {
         expect(currentPagePrice(text, 'GBP')).toEqual({ kind: 'unlabelled' });
     });
+
+    // Live 22 Nov 2026: Decathlon's trainers page. The shoe's own card has its "was" price and saving on the same line, and a
+    // "Get the bundle" rail sells £6.99 shorts. The find showed the trainers at £6.99.
+    const decathlon = [
+        "# Men's Trail Running Shoe New Balance Fresh Foam x Garoe V2 Grey Blue",
+        'Select a size',
+        'UK 11.5 - EU 46.5',
+        'Current price £74.99 Former price £109.99 £35 off',
+        '[Shipping costs may apply](https://www.decathlon.co.uk/c/lp/shopping-and-delivery-options)',
+        'Add to basket Loading...',
+        '## Get the bundle',
+        '[](https://www.decathlon.co.uk/p/kiprun-men-s-running-shorts-black-run-100/346892/c382m8817443)',
+        "Kiprun Men's Running Shorts Black - Run 100",
+        'Current price £6.99',
+        '[](https://www.decathlon.co.uk/p/running-socks-kiprun-essential-black/11690/c1m8296178)',
+        'Running Socks KIPRUN Essential Black',
+        'Current price £3.99 £1.33/unit',
+        'Total Current price £85.97',
+        '## Gearing up for race day?',
+        '[GO ISOTONIC ENERGY GELS - 7 x 60ml](https://www.decathlon.co.uk/p/go-isotonic-energy-gels-7-x-60ml/X8347916/m8347916)',
+        'Current price £7.99 Former price £11.99 33% off',
+    ].join('\n');
+    it("takes the product's own price beside its was price and saving, never a bundle item's or a card's", () => {
+        expect(currentPagePrice(decathlon, 'GBP')).toEqual({ kind: 'price', minor: 7499, quote: 'Current price £74.99 Former price £109.99 £35 off' });
+    });
+    it('a price straight under a link to another product page is that product\'s card', () => {
+        const text = '# Kettle\nNOW £24.99\n[Toaster 2 slice white](https://shop.example.co.uk/p/toaster-12345)\nNOW £19.99';
+        expect(currentPagePrice(text, 'GBP')).toMatchObject({ kind: 'price', minor: 2499 });
+    });
+    it.each([
+        ['Current price £74.99 Former price £109.99 £35 off', 7499],
+        ['NOW £3.99 £1.33/unit', 399],
+        ['Now £40.00 Was £50.00 (Save 20%)', 4000],
+        ['Sale price £20 RRP £30 Save £10', 2000],
+    ])('reads %s as the current price', (line, minor) => {
+        expect(currentPagePrice(`# Item\n${line}`, 'GBP')).toMatchObject({ kind: 'price', minor });
+    });
+    it.each([
+        'Current price £74.99 Former price £9.99',
+        'Current price £74.99 £35 off when you buy 2',
+        'NOW £5.50 £29',
+        'NOW £20 Save £25',
+    ])('does not trust %s', (line) => {
+        expect(currentPagePrice(`# Item\n${line}`, 'GBP')).toEqual({ kind: 'unlabelled' });
+    });
 });
 import {
     isSamePage,

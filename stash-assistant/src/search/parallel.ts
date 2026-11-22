@@ -223,9 +223,27 @@ export interface ParallelSearchPayload {
     advanced_settings: {
         location?: string;
         max_results: number;
-        source_policy?: { include_domains: string[] };
+        /** One of the two, never both. */
+        source_policy?: { include_domains?: string[]; exclude_domains?: string[] };
     };
 }
+
+/** Most shop domains one search may leave out (shops refusing page reads, search/hostHealth.ts). */
+export const MAX_EXCLUDED_DOMAINS = 8;
+const DOMAIN_RE = /^(?=.{4,100}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+
+/** Shop domains as a search may carry them: lower-case hostnames without "www.", well formed, deduplicated, at most MAX_EXCLUDED_DOMAINS. */
+export function cleanDomains(domains: readonly string[] | undefined): string[] {
+    const out: string[] = [];
+    for (const d of domains ?? []) {
+        const h = typeof d === 'string' ? d.trim().toLowerCase().replace(/^www\./, '') : '';
+        if (DOMAIN_RE.test(h) && !out.includes(h)) out.push(h);
+        if (out.length >= MAX_EXCLUDED_DOMAINS) break;
+    }
+    return out;
+}
+
+const onAnyDomain = (domain: string, list: readonly string[]) => list.some((d) => domain === d || domain.endsWith(`.${d}`));
 
 /**
  * The UK retailer lists apply to a UK search only (and to one with no country, as before). Every other market searches the open web:
@@ -246,7 +264,12 @@ function placeWords(country: string): { buy: string; in: string } {
     return name ? { buy: name.replace(/^the /i, ''), in: name } : { buy: country, in: country };
 }
 
-export function buildSearchPayload(input: ParallelQueryInput, scope: SearchScope = 'open'): ParallelSearchPayload {
+export function buildSearchPayload(
+    input: ParallelQueryInput,
+    scope: SearchScope = 'open',
+    /** Shops to leave out (they refuse page reads): public shop domains only, never anything about the person. */
+    excludeDomains: readonly string[] = [],
+): ParallelSearchPayload {
     const i = cleanInput(input);
     const must = i.mustHaves.join(' ');
     const base = `${i.query} ${must}`.trim();
@@ -269,7 +292,12 @@ export function buildSearchPayload(input: ParallelQueryInput, scope: SearchScope
     // Documented: lowercase ISO 3166-1 alpha-2 ("gb", not "uk"). Geo-targeting
     // is a hint, not proof of local pricing; offers are validated independently.
     if (i.country) advanced.location = i.country.toLowerCase();
-    if (scope !== 'open' && retailerListsApply(i.country)) advanced.source_policy = { include_domains: [...RETAILER_DOMAINS[scope]] };
+    const exclude = cleanDomains(excludeDomains);
+    if (scope !== 'open' && retailerListsApply(i.country)) {
+        advanced.source_policy = { include_domains: RETAILER_DOMAINS[scope].filter((d) => !onAnyDomain(d, exclude)) };
+    } else if (exclude.length) {
+        advanced.source_policy = { exclude_domains: exclude };
+    }
 
     return {
         search_queries: queries,
@@ -405,6 +433,8 @@ export function payloadWithinBounds(path: string, body: unknown): boolean {
         if (b.mode !== 'fast') return false;
         if (typeof total !== 'number' || !(total > 0 && total <= MAX_SEARCH_CHARS_TOTAL)) return false;
         const maxResults = adv?.max_results;
+        const exclude = asRecord(adv?.source_policy)?.exclude_domains;
+        if (exclude !== undefined && !(Array.isArray(exclude) && exclude.length <= MAX_EXCLUDED_DOMAINS && exclude.every((d) => typeof d === 'string' && DOMAIN_RE.test(d)))) return false;
         return typeof maxResults === 'number' && Number.isInteger(maxResults) && maxResults >= 1 && maxResults <= MAX_SEARCH_RESULTS;
     }
     if (path === '/v1/extract') {
@@ -556,6 +586,8 @@ export function parsePages(raw: unknown, maxExcerptChars: number): ParallelPage[
 export interface SearchCallOptions extends CallOptions {
     /** Default 'open' (the whole web). */
     scope?: SearchScope;
+    /** Shop domains to leave out (cleanDomains). A list scope just drops them from its list. */
+    excludeDomains?: readonly string[];
 }
 
 export async function parallelSearch(
@@ -563,7 +595,10 @@ export async function parallelSearch(
     input: ParallelQueryInput,
     call: SearchCallOptions,
 ): Promise<ParallelPage[]> {
-    const payload = buildSearchPayload(input, call.scope ?? 'open');
+    const payload = buildSearchPayload(input, call.scope ?? 'open', call.excludeDomains);
+    // A list scope whose every shop is left out has nothing to search: nothing is sent.
+    const policy = payload.advanced_settings.source_policy;
+    if (policy?.include_domains && policy.include_domains.length === 0) return [];
     // The CLEANED query (A1): words that clean to nothing, or that read as an instruction, are never searched.
     if (!payload.search_queries.length || !payloadWords(input.query, MAX_QUERY_CHARS, MAX_QUERY_WORDS)) throw new ParallelError('bad_request');
     const raw = await postJson(opts, '/v1/search', payload, call);

@@ -961,7 +961,11 @@ export interface StockSignals {
 const OTHER_PRODUCTS_TITLE =
     '(?:related (?:products?|items?|categor(?:y|ies))|you (?:may|might|could) (?:also )?(?:like|love|need)|customers? (?:also|who)|' +
     'people (?:also|who)|also (?:bought|viewed|like)|recently viewed|frequently bought|bought together|similar (?:products|items)|' +
-    'more from|complete the look|goes well with|popular searches|my wish ?list|recommended (?:for you|products?|items?|accessories)|recommendations)';
+    'more from|complete the look|goes well with|popular searches|my wish ?list|recommended (?:for you|products?|items?|accessories)|recommendations|' +
+    // Bundles and add-ons sell OTHER products beside this one (live 22 Nov 2026: Decathlon's "Get the bundle" put a pair of
+    // £6.99 shorts above the trainers' own price card).
+    'get the bundle|buy the bundle|bundle (?:and|&) save|shop the (?:look|set|bundle)|pairs? (?:well )?with|you(?:\'|’)ll also need|' +
+    'don(?:\'|’)t forget)';
 
 /** A plain line that IS such a title. Short and starting with it, so "Recommended by 98% of customers" does not qualify. */
 const OTHER_PRODUCTS_LINE_RE = new RegExp(`^(?:recommended|${OTHER_PRODUCTS_TITLE}\\b[^.!?£]{0,40})\\W*$`, 'i');
@@ -1107,22 +1111,87 @@ export function productPageLines(pageText: string): string[] {
 
 export type CurrentPagePrice = { kind: 'price'; minor: number; quote: string } | { kind: 'ambiguous' } | { kind: 'unlabelled' };
 
+/**
+ * A line that is only a link (or links) to a product page: the top of another product's price card. The link text is empty or a
+ * product name (3+ words), and the target names a product ("/p/…", "/products/…", a long id), so "[Size guide](…)" or a brand
+ * link is not one.
+ */
+const PRODUCT_CARD_LINK_RE = /^(?:[*+-]\s+)?(?:!?\[(?:|[^\]\s]+(?:\s+[^\]\s]+){2,}[^\]]*)\]\(https?:\/\/[^)\s]*(?:\/(?:products?|p|dp|item|itm)\/|\/p\d+|\.prd\b|\d{5,})[^)\s]*\)\s*)+$/i;
+
+/** A saving, a "was" price or a unit price after the current price, each in its usual words. */
+const TAIL_SEPARATOR_RE = /^[\s|,·•–—-]+/;
+const TAIL_WAS_RE = /^(?:former price|previous price|original price|usual price|regular price|was|rrp|ssp)\s*:?\s*/i;
+const TAIL_SAVE_PERCENT_RE = /^(?:\(\s*)?(?:save\s+)?\d{1,2}\s?%\s*(?:off)?(?:\s*\))?/i;
+const TAIL_UNIT_RE = /^\s*(?:\/|per)\s*(?:unit|each|ea|kg|g|100\s?g|l|litre|liter|ml|100\s?ml|m|metre|meter|pack|sheet|wash)\b\s*\)?/i;
+
+/**
+ * True when what follows the current price is nothing, or only plain words about the SAME offer: a higher "was"/former/RRP price,
+ * the saving ("£35 off", "Save £10", "33% off") or a unit price ("£1.33/unit"). Anything else (a condition, "per month", "with
+ * Clubcard", another product's name) is false, so the line is not trusted as this product's current price.
+ */
+export function priceTailIsPlain(tail: string, currentMinor: number, currency: string): boolean {
+    let rest = tail.slice(0, 200);
+    for (let guard = 0; guard < 8; guard++) {
+        rest = rest.replace(TAIL_SEPARATOR_RE, '');
+        if (!rest) return true;
+        const was = TAIL_WAS_RE.exec(rest);
+        if (was) {
+            const after = rest.slice(was[0].length);
+            const t = moneyTokens(after, currency)[0];
+            if (!t || t.start !== 0 || t.minor <= currentMinor) return false;
+            rest = after.slice(t.end);
+            continue;
+        }
+        const pct = TAIL_SAVE_PERCENT_RE.exec(rest);
+        if (pct && pct[0].trim()) { rest = rest.slice(pct[0].length); continue; }
+        const save = /^(?:\(\s*)?save\s*:?\s*/i.exec(rest);
+        const body = save ? rest.slice(save[0].length) : rest.replace(/^\(\s*/, '');
+        const t = moneyTokens(body, currency)[0];
+        if (!t || t.start !== 0 || !markerFitsCurrency(t.marker, currency)) return false;
+        const after = body.slice(t.end);
+        const off = /^\s*off\b\s*\)?/i.exec(after);
+        const unit = TAIL_UNIT_RE.exec(after);
+        if (save || off) {
+            // A saving is less than the price it comes off.
+            if (t.minor >= currentMinor) return false;
+            rest = off ? after.slice(off[0].length) : after.replace(/^\s*\)/, '');
+            continue;
+        }
+        if (unit) { rest = after.slice(unit[0].length); continue; }
+        return false;
+    }
+    return false;
+}
+
 /** An explicit ordinary NOW/sale price on this product, never the "was", saving,
  * related products, delivery or a conditional member/voucher price. Repeated
  * mobile/desktop copies must agree; different variant prices are not guessed at. */
 export function currentPagePrice(pageText: string, currency: string): CurrentPagePrice {
     const prices = new Map<number, string>();
-    for (const line of productPageLines(pageText)) {
+    // Raw lines, so a price card's own link line ("[](https://…/other-product)") can be seen above it.
+    const rawLines = pageText.split('\n').map((l) => l.trim()).filter(Boolean);
+    const ownLines = new Set(productPageLines(pageText));
+    let lastCardLinkAt = -10;
+    for (let i = 0; i < rawLines.length; i++) {
+        const raw = rawLines[i].slice(0, MAX_LINE_CHARS);
+        if (PRODUCT_CARD_LINK_RE.test(raw)) { lastCardLinkAt = i; continue; }
+        const line = raw.replace(MARKDOWN_LINK_RE, '$1').trim();
+        if (!ownLines.has(line)) continue;
         const clean = line.replace(/\\([.£€$])/g, '$1').replace(/[*_`#]/g, '').trim();
         const label = /^(?:now|sale price|current price|offer price|our price)\s*:?\s*/i.exec(clean);
         if (!label) continue;
+        // A price straight under a link to a product page is that product's card ("You may also like" rails a site does not
+        // title): another product's price, never this one's.
+        if (i - lastCardLinkAt <= 2) continue;
         const amount = clean.slice(label[0].length).trim();
         const tokens = moneyTokens(amount, currency);
-        if (tokens.length !== 1) continue;
+        if (tokens.length < 1) continue;
         const token = tokens[0];
-        // Nothing except the marked amount: a member condition, instalment,
-        // range or another product's words cannot silently become a sale price.
-        if (token.start !== 0 || amount.slice(token.end).trim() || !markerFitsCurrency(token.marker, currency)) continue;
+        // Nothing except the marked amount, or the marked amount and a plain "was" price above it / its saving / its unit price
+        // ("Current price £74.99 Former price £109.99 £35 off", "NOW £3.99 £1.33/unit"): a member condition, instalment, range or
+        // another product's words cannot silently become a sale price.
+        if (token.start !== 0 || !markerFitsCurrency(token.marker, currency)) continue;
+        if (!priceTailIsPlain(amount.slice(token.end), token.minor, currency)) continue;
         prices.set(token.minor, clean);
     }
     if (prices.size > 1) return { kind: 'ambiguous' };
