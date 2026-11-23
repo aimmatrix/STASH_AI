@@ -2,8 +2,10 @@
 // "One link, many payers": the person drops one link in their group chat, each player pays and adds their first name.
 // One '?' at most per message; kind, plain words, British English (copy/format.ts checkMessage). Stash never confirms money arrived and
 // never moves or holds it (rule C): a payer's tap is what they SAY, and the person checks their bank.
-// PRIVACY: payer names are other people's first names. They are shown to the person here and on the page, and never sent to a model
-// (brain/context.ts namesToRedact).
+// PRIVACY: payer names are other people's first names. They are shown to the person here and on the page, and never kept in the thread
+// a model may read: every line that carries one is sent with its `masked` form as the thread's copy (SendOptions.threadMask). They are
+// NOT added to the names masked everywhere (brain/context.ts namesToRedact): a payer called Will or Bill would then blank "will" and
+// "bill" out of everything a model sees and says.
 import type { PayRequest } from '../types';
 import { capital, pageAmount } from '../split/page';
 import { displayName, exampleAmount } from './format';
@@ -49,31 +51,37 @@ const named = (r: Group) => (r.label ? r.label : `your ${each(r)} link`);
 const head = (r: Group) => (r.label ? `${capital(r.label)}, ${each(r)}` : `Your ${each(r)} link`);
 const have = (n: number) => (n === 1 ? 'has' : 'have');
 
-/** "who's paid": the count and the names, in the order they said so. */
-export function groupTally(r: Group, names: string[]): string {
+/** "who's paid": the count and the names, in the order they said so. `masked`: the thread's copy, the same line with no names. */
+export function groupTally(r: Group, names: string[], masked = false): string {
   if (names.length === 0) return `Nobody has marked ${named(r)} as paid yet.`;
   const n = names.length;
-  const who = nameList(names);
+  const who = masked ? '' : ` ${nameList(names)}.`;
   if (r.expected) {
-    if (n === r.expected) return `${head(r)}: all ${n} have paid. ${who}.`;
-    if (n > r.expected) return `${head(r)}: ${n} have paid, more than the ${r.expected} you said. ${who}.`;
-    return `${head(r)}: ${n} of ${r.expected} ${have(n)} paid. ${who}. ${r.expected - n} still to pay.`;
+    if (n === r.expected) return `${head(r)}: all ${n} have paid.${who}`;
+    if (n > r.expected) return `${head(r)}: ${n} have paid, more than the ${r.expected} you said.${who}`;
+    return `${head(r)}: ${n} of ${r.expected} ${have(n)} paid.${who} ${r.expected - n} still to pay.`;
   }
-  return `${head(r)}: ${n} ${have(n)} paid. ${who}.`;
+  return `${head(r)}: ${n} ${have(n)} paid.${who}`;
 }
 
-/** "who hasn't paid": Stash only knows who said they have; it never names who has not. */
-export function groupUnpaid(r: Group, names: string[]): string {
+/** After "who owes me": the tally with no names (that reply has no thread copy of its own), and where the names are. */
+export function groupOwedLine(r: Group, count: number): string {
+  const tally = groupTally(r, Array.from({ length: count }, () => ''), true);
+  return count > 0 ? `${tally} Say "who's paid" for the names.` : tally;
+}
+
+/** "who hasn't paid": Stash only knows who said they have; it never names who has not. `masked`: the thread's copy, with no names. */
+export function groupUnpaid(r: Group, names: string[], masked = false): string {
   const n = names.length;
   if (n === 0) {
     return r.expected ? `All ${r.expected} still to pay${forWhat(r.label)}. Nobody has marked it as paid yet.` : `Nobody has marked ${named(r)} as paid yet.`;
   }
   const who = nameList(names);
   if (r.expected) {
-    if (n >= r.expected) return `Everyone has paid${forWhat(r.label)}: ${n} of ${r.expected}. ${who}.`;
-    return `${r.expected - n} of ${r.expected} still to pay${forWhat(r.label)}. I only know who has: ${who}.`;
+    if (n >= r.expected) return masked ? `Everyone has paid${forWhat(r.label)}: ${n} of ${r.expected}.` : `Everyone has paid${forWhat(r.label)}: ${n} of ${r.expected}. ${who}.`;
+    return masked ? `${r.expected - n} of ${r.expected} still to pay${forWhat(r.label)}.` : `${r.expected - n} of ${r.expected} still to pay${forWhat(r.label)}. I only know who has: ${who}.`;
   }
-  return `I only know who has paid${forWhat(r.label)}: ${who}.`;
+  return masked ? `${n} ${have(n)} said they've paid${forWhat(r.label)}.` : `I only know who has paid${forWhat(r.label)}: ${who}.`;
 }
 
 /** Added after a group answer when splits are owed too, so "who's paid" never hides them. */
@@ -118,6 +126,11 @@ export function groupNotMade(r: Group): string {
 /** "cancel the dinner link" with nothing open by that name. Nothing changed. */
 export function noRequestNamed(label: string): string {
   return `I can't find an open request or link for ${label}. Say "my requests" to see them.`;
+}
+
+/** "who's paid for chess" with group links open and none by that name. */
+export function noGroupNamed(label: string): string {
+  return `I can't find a group link for ${label}. Say "my requests" to see them.`;
 }
 
 /** Bare "cancel my request" when the only one left is a group link people have paid on: kept (the named form closes it). */

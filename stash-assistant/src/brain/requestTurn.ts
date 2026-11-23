@@ -15,7 +15,7 @@
 // the CONFIRMED details (request/page.ts). Rule C: Stash never moves or holds money.
 // Group links (owner request, 23 Nov 2026; GROUP_REQUEST_ENABLED=1 only): "request £5 each for football" and its tally, take-off, "again"
 // and named cancel are read first, by groupRequestTurn.ts; unset, it returns false before reading anything.
-import type { CurrencyCode, Deps, OutboundKind, Pence, UserState } from '../types';
+import type { CurrencyCode, Deps, OutboundKind, Pence, SendOptions, UserState } from '../types';
 import { requestsOn } from '../features';
 import { hasUnclearMoney, foreignMoney, moneyMentions } from '../money';
 import { normaliseText } from './rules';
@@ -120,7 +120,8 @@ export interface RequestTurnCtx {
   linking: boolean;
   /** Says a line whose link leads to the person's bank details (router.ts sayLocked 'payee_details': private mode keeps it behind Face ID). */
   sayDetails: (kind: OutboundKind, text: string) => Promise<void>;
-  say: (kind: OutboundKind, text: string) => Promise<void>;
+  /** `o.threadMask`: words the person gets that the thread keeps masked (a group link's payer names). */
+  say: (kind: OutboundKind, text: string, o?: Pick<SendOptions, 'threadMask'>) => Promise<void>;
 }
 
 const base = (deps: Deps) => deps.baseUrl ?? '';

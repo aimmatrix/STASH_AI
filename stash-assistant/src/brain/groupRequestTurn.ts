@@ -19,7 +19,8 @@
 // "request £20 from Jay" are read exactly as before. A tally, a take-off or "again" is read only when a live group link fits it; else
 // false, and the text goes on as before ("who's paid" with no group link is still the split list, "Jay hasn't paid" with an open split
 // from Jay is still the split's). Rule C: Stash never moves or holds money, and never confirms a payment arrived.
-// PRIVACY: payer names are other people's first names: said to the person, never sent to a model (brain/context.ts namesToRedact).
+// PRIVACY: payer names are other people's first names: said to the person, never kept in the thread a model may read (each line that
+// carries one goes with its no-name form as the thread's copy, SendOptions.threadMask; copy/groupRequest.ts says why not namesToRedact).
 import type { CurrencyCode, Pence, PayRequest, UserState } from '../types';
 import { groupRequestsOn } from '../features';
 import { foreignMoney, hasUnclearMoney, moneyMentions } from '../money';
@@ -56,8 +57,12 @@ const BARE_GROUP = new RegExp(`^${GROUP_NOUN}(?:\\s+(.*))?$`);
 /** Who the head count is: "from 14", "from 14 people", "from the 14 of us", "for 14 players". */
 const PEOPLE = '(?:people|players|persons|friends|mates|guys|lads|girls|boys|of us|of you|of them|others|folks|in the group)';
 const COUNT = new RegExp(`(?:^|\\s)(?:from|between)\\s+(?:the\\s+|all\\s+)?(\\d{1,3})(?:\\s+${PEOPLE})?(?=\\s|$)|(?:^|\\s)for\\s+(?:the\\s+|all\\s+)?(\\d{1,3})\\s+${PEOPLE}(?=\\s|$)`);
+/** A group of people, as an organiser names one: "the lads", "the football lads", "the office", "all the parents". */
+const CROWD = '(?:lads|boys|girls|guys|ladies|team|squad|group|group chat|players|others|parents|mums|dads|office|family|gang|crew|mates|friends|kids|housemates|flatmates|class|club|band|neighbours|colleagues|cousins|table)';
+/** Everyone, as an organiser says it: "everyone", "we all", "each of the lads", "all of us", "the team". */
+const ALL = `(?:everyone|everybody|every one|you all|them all|we all|(?:each|all) of (?:us|you|them)|(?:each|all) of the (?:[\\p{L}'-]+\\s+){0,2}${CROWD}|each (?:person|player|one)|(?:all )?the (?:[\\p{L}'-]+\\s+){0,2}${CROWD})`;
 /** "from everyone", "from the group": no one person, no count. */
-const EVERYONE = /(?:^|\s)from\s+(?:everyone|everybody|all of (?:you|us|them)|them all|people|the (?:group|group chat|team|squad|lads|boys|girls))(?=\s|$)/;
+const EVERYONE = new RegExp(`(?:^|\\s)(?:from|off)\\s+(?:${ALL}|people)(?=\\s|$)`, 'u');
 
 const TALLY = /^(?:so\s+)?who(?:'s|s| has| have)?\s+(?:already\s+)?paid(?:\s+(?:for\s+)?(?:the\s+)?(.+))?$/;
 const HOW_MANY = /^how many(?:\s+(?:people|players|of them|have|has))*\s+(?:paid|marked it as paid|said they'?ve paid)(?:\s+(?:for\s+)?(?:the\s+)?(.+))?$/;
@@ -168,6 +173,65 @@ function parseCreate(t: string, currency: CurrencyCode): Extract<GroupAsk, { kin
   return { kind: 'create', ...(amountMinor ? { amountMinor } : {}), ...(label ? { label } : {}), ...(expected ? { expected } : {}) };
 }
 
+/** Everyone, or a head count of them: "the 8 of us", "all 8 of us". */
+const WHO = `(?:${ALL}|(?:the\\s+|all\\s+)?(?<n>\\d{1,2})\\s+of\\s+(?:us|you|them))`;
+const PAY = '(?:pay|send|give|transfer|chip in|put in)';
+/** "get everyone to pay me £6 for footy", "ask the lads to send £4 each for the pitch", "get the office to chip in £5 each". */
+const GET_ALL = new RegExp(`^(?:get|ask|have|tell|make)\\s+${WHO}\\s+to\\s+(?:all\\s+|each\\s+)?${PAY}(?:\\s+(?:me|us))?\\s+(?<rest>.+)$`, 'u');
+/** "ask everyone for £6 for footy", "ask all the parents for 12 quid each for the kids party". */
+const ASK_ALL = new RegExp(`^ask\\s+${WHO}\\s+for\\s+(?<rest>.+)$`, 'u');
+/** "can everyone chip in a tenner for the meal", "could we all chip in £10". A plain "the kids pay £3 for lunch" (no asking word) is not one. */
+const CHIP_ALL = new RegExp(`^(?:(?<modal>can|could|will|would|should)\\s+)?${WHO}\\s+(?:all\\s+|each\\s+)?(?:please\\s+)?(?<verb>${PAY})(?:\\s+(?:me|us))?\\s+(?<rest>.+)$`, 'u');
+/** "everyone owes me a fiver for the birthday dinner". */
+const OWES_ALL = new RegExp(`^${WHO}\\s+owes?\\s+(?:me|us)\\s+(?<rest>.+)$`, 'u');
+/** "sort a link so the boys can pay 30 quid each for the stag weekend", "(need) a link for everyone to pay £5 for football". */
+const LINK_SO = new RegExp(`^(?:(?:sort|make|create|set up|setup|get|do|send|generate)(?:\\s+(?:me|us))?(?:\\s+out)?\\s+)?(?:a|the)\\s+(?:(?:payment|pay|group|money)\\s+)?link\\s+(?:so|for)\\s+(?:that\\s+)?${WHO}\\s+(?:can|could|to)\\s+(?:all\\s+|each\\s+)?${PAY}(?:\\s+(?:me|us))?\\s+(?<rest>.+)$`, 'u');
+/** "collect £4 from everyone for the pitch", "(need) £4 off each of the lads for the pitch", "(need) 6 from the 8 of us for football". */
+const OFF_ALL = new RegExp(`^(?:(?<verb>request|collect|get|grab|take|raise|gather)\\s+)?(?<amount>.+?)\\s+(?:off|from)\\s+${WHO}(?:\\s+(?<rest>.*))?$`, 'u');
+
+/**
+ * An amount standing at the start of `s` (one money mention, or a bare figure), with what follows it; or null. A bare figure ("6", no
+ * sign and no "quid") counts only when nothing, a group word or "for" follows it ("ask the office for 2 days off" is no amount).
+ */
+function leadingAmount(s: string, currency: CurrencyCode): { amount: string; tail: string } | null {
+  const text = currency === 'GBP' ? moneyWords(s) : s;
+  const found = moneyMentions(text);
+  if (found.length === 1 && text.slice(0, found[0].index).trim() === '') return { amount: text.slice(0, found[0].end).trim(), tail: text.slice(found[0].end).trim() };
+  if (found.length > 0) return null;
+  const bare = /^(\d{1,5}(?:\.\d{1,2})?)(?=\s|$)/.exec(text);
+  if (!bare) return null;
+  const tail = text.slice(bare[0].length).trim();
+  return tail === '' || EACH_START.test(tail) || /^for\s/.test(tail) ? { amount: bare[1], tail } : null;
+}
+
+/**
+ * Live tests (Terra, 23 Nov 2026): "get everyone to pay me £6 for footy" made a single request, "need £4 off each of the lads for the
+ * pitch" was read as a goal, and "can everyone chip in a tenner for Jess birthday meal", "get the office to chip in £5 each for the
+ * leaving gift", "need 6 from the 8 of us for football", "everyone owes me a fiver for the birthday dinner" and "sort a link so the boys
+ * can pay 30 quid each for the stag weekend" got no link. An ask that names EVERYONE (or a head count of them) as the payer is a group
+ * link: said here as "request £6 each [from 8 people] for footy", then read by parseCreate like any other.
+ * FAIL-SAFE: an amount must stand where the ask puts it; "£20 from everyone for my birthday" with no asking word (it may be money that
+ * already came) and "the kids pay £3 for lunch" (no "can", no "chip in") are not read here. `asked`: the words taken off the front held
+ * "need" or "want".
+ */
+function everyoneForm(t: string, currency: CurrencyCode, asked: boolean): string | null {
+  const said = (a: { amount: string; tail: string } | null, n: string | undefined, extra = '') => {
+    if (!a) return null;
+    const tail = `${a.tail.replace(EACH_START, '').trim()} ${extra}`.trim();
+    return `request ${a.amount} each${n ? ` from ${n} people` : ''}${tail ? ` ${tail}` : ''}`;
+  };
+  const m = GET_ALL.exec(t) ?? ASK_ALL.exec(t) ?? OWES_ALL.exec(t) ?? LINK_SO.exec(t);
+  if (m?.groups) return said(leadingAmount(m.groups.rest, currency), m.groups.n);
+  const chip = CHIP_ALL.exec(t);
+  if (chip?.groups && (chip.groups.modal || /^(?:chip in|put in)$/.test(chip.groups.verb))) return said(leadingAmount(chip.groups.rest, currency), chip.groups.n);
+  const off = OFF_ALL.exec(t);
+  if (off?.groups && (off.groups.verb || asked)) {
+    const a = leadingAmount(off.groups.amount, currency);
+    return a && a.tail.replace(EACH_START, '').trim() === '' ? said(a, off.groups.n, off.groups.rest ?? '') : null;
+  }
+  return null;
+}
+
 /** Reads a message as a group link ask, by rules alone, or null. Pure. */
 export function parseGroupAsk(raw: string, currency: CurrencyCode): GroupAsk | null {
   if (typeof raw !== 'string' || !raw.trim() || raw.length > 200) return null;
@@ -205,7 +269,10 @@ export function parseGroupAsk(raw: string, currency: CurrencyCode): GroupAsk | n
     if (said && SELF.test(said)) return null;
     return { kind: 'remove', name: notPaid[1], via: 'not_paid', ...(said && !LIST_WORD.test(said) ? { label: said } : {}) };
   }
-  return parseCreate(t, currency);
+  const norm = normaliseText(raw);
+  const asked = /\b(?:need|want)\b/.test(norm.slice(0, Math.max(0, norm.indexOf(t))));
+  const everyone = everyoneForm(t, currency, asked);
+  return parseCreate(everyone ?? t, currency);
 }
 
 /** Does what they said name this request ("football" for "5-a-side football", "the football" for "football")? */
@@ -240,7 +307,7 @@ function splitsOwed(state: UserState): boolean {
 export function groupOwedNote(state: UserState, now: Date): string {
   if (!groupRequestsOn()) return '';
   const g = liveGroups(state, now)[0];
-  return g ? copy.groupTally(g, payerNames(g)) : '';
+  return g ? copy.groupOwedLine(g, payerNames(g).length) : '';
 }
 
 const base = (c: RequestTurnCtx) => c.deps.baseUrl ?? '';
@@ -269,13 +336,23 @@ export async function groupRequestTurn(state: UserState, raw: string, currency: 
   const ask = parseGroupAsk(raw, currency);
   if (!ask) return false;
   const say = (text: string) => c.say('reply', text).then(() => true as const);
+  /** A line with payer names: the person gets `full`, the thread keeps `kept` (no names). */
+  const sayNamed = (full: string, kept: string) => (full === kept ? say(full) : c.say('reply', full, { threadMask: { full, kept } }).then(() => true as const));
 
   if (ask.kind === 'tally') {
     const groups = liveGroups(state, c.now);
     const g = ask.label ? groups.find((r) => labelMatches(r.label, ask.label!)) : groups[0];
+    // Live test (Terra, 23 Nov 2026): "who's paid for underwater chess" with group links open went on to a model. A name no group link
+    // and no split has: one plain line. (A split's name, or no group link at all: read as before.)
+    if (!g && ask.label && groups.length > 0 && !(state.splits ?? []).some((s) => !s.cancelledAt && labelMatches(s.label, ask.label!))) {
+      return say(copy.noGroupNamed(ask.label));
+    }
     if (!g) return false;
-    const text = ask.unpaid ? copy.groupUnpaid(g, payerNames(g)) : copy.groupTally(g, payerNames(g));
-    return say(splitsOwed(state) ? `${text}\n\n${copy.SPLITS_TOO}` : text);
+    const line = (masked: boolean) => {
+      const text = ask.unpaid ? copy.groupUnpaid(g, payerNames(g), masked) : copy.groupTally(g, payerNames(g), masked);
+      return splitsOwed(state) ? `${text}\n\n${copy.SPLITS_TOO}` : text;
+    };
+    return sayNamed(line(false), line(true));
   }
 
   if (ask.kind === 'remove') {
@@ -290,7 +367,7 @@ export async function groupRequestTurn(state: UserState, raw: string, currency: 
     if (!g) return say(copy.payerNotOnList(ask.name, pool[0]));
     const shown = (g.payers ?? []).find((p) => samePayer(p.name, ask.name))?.name ?? ask.name;
     removePayer(g, ask.name);
-    return say(copy.payerRemoved(shown, g));
+    return sayNamed(copy.payerRemoved(shown, g), copy.payerRemoved('someone', g));
   }
 
   if (ask.kind === 'cancel') {

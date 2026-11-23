@@ -1337,7 +1337,7 @@ export interface PayRequest {
   expected?: number;
   /**
    * Group only: who said on the page they've paid, in order, first names as typed (cleaned: letters, space, hyphen, apostrophe). Other
-   * people's names: never sent to a model (brain/context.ts namesToRedact), shown only on the page and to the person.
+   * people's names: shown only on the page and to the person; the thread a model may read keeps each line without them (threadMask).
    */
   payers?: { name: string; at: IsoTime }[];
 }

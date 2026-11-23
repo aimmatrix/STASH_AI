@@ -58,11 +58,20 @@ function originOf(url: string): string | null {
   try { return new URL(url).origin; } catch { return null; }
 }
 
+/**
+ * Live test (Terra, 23 Nov 2026): 13 players tapping one after another from ONE address got "Too many tries" from the fourth on
+ * (SPLIT_PAGE_PER_IP is 30 a minute, about four hits a person). A group link is opened by a whole team at once, often on one Wi-Fi or
+ * one mobile network address, so with GROUP_REQUEST_ENABLED=1 the request pages take this many hits a minute from one address. A page
+ * token is 128 bits, and a group link's list has its own cap (request/token.ts groupCap), so this is not what keeps a prober out.
+ */
+export const GROUP_PAGE_PER_IP = { limit: 150, windowMs: 60 * 1000 };
+
 export function registerRequestRoutes(app: FastifyInstance, o: RequestRoutesOptions): void {
   if (!requestsOn(o.env)) return;
   const { deps } = o;
   const log = o.log ?? (() => {});
-  const byIp = createRateLimiter({ ...SPLIT_PAGE_PER_IP, now: o.now ?? Date.now, byAddress: true });
+  const groupsOn = groupRequestsOn(o.env);
+  const byIp = createRateLimiter({ ...(groupsOn ? GROUP_PAGE_PER_IP : SPLIT_PAGE_PER_IP), now: o.now ?? Date.now, byAddress: true });
   const ownOrigin = originOf(o.baseUrl);
   const linkBase = o.env?.SPLIT_LINK_BASE_URL?.trim() || '';
   const linkOrigin = linkBase ? originOf(linkBase) : null;
@@ -80,12 +89,13 @@ export function registerRequestRoutes(app: FastifyInstance, o: RequestRoutesOpti
   // (PASSKEY_ENABLED=1) gets the hidden form and the real line (amount, payer, reference) is held, released on their next text. Neither
   // switch on: exactly the line, as before.
   // (Group links, 23 Nov 2026: a payer's line goes by exactly this road too, `tell`, with the same kind: no new template, no new rule.)
-  const tell = async (state: UserState, text: string) => {
+  // (`kept`: the thread's copy of a line that names a payer: the same line with no name, SendOptions.threadMask.)
+  const tell = async (state: UserState, text: string, kept?: string) => {
     const userId = state.profile.userId;
     const at = deps.clock.now();
     if (isDormant(state, at, {}, o.env)) { await deps.send(userId, 'reply', hiddenFormText('reply')); return; }
     const hidden = privateProactive(state, at, 'reply', { locked: text }, undefined, o.env);
-    if (!hidden) { await deps.send(userId, 'reply', text); return; }
+    if (!hidden) { await deps.send(userId, 'reply', text, kept && kept !== text ? { threadMask: { full: text, kept } } : undefined); return; }
     const m = await deps.send(userId, 'reply', hidden.text);
     if (deliveryNotSent(m) || deps.store.get(userId) !== state) return; // kept only when the hidden form really went
     hidden.hold();
@@ -93,8 +103,10 @@ export function registerRequestRoutes(app: FastifyInstance, o: RequestRoutesOpti
   };
   const notify = o.onClaimed ?? ((state: UserState, request: PayRequest) => tell(state, requestClaimedLine(request)));
   const notifyGroup = o.onGroupPaid
-    ?? ((state: UserState, request: PayRequest, name: string) => tell(state, groupPaidLine(request, name, (request.payers ?? []).length)));
-  const groupsOn = groupRequestsOn(o.env);
+    ?? ((state: UserState, request: PayRequest, name: string) => {
+      const count = (request.payers ?? []).length;
+      return tell(state, groupPaidLine(request, name, count), groupPaidLine(request, 'Someone', count));
+    });
 
   /** A live request whose person can still be paid, or nothing. */
   const requestHit = (raw: unknown) => {
@@ -146,8 +158,8 @@ export function registerRequestRoutes(app: FastifyInstance, o: RequestRoutesOpti
       if (added === 'duplicate') return send(reply, 409, renderRequest(hit.view, o.baseUrl, { problem: 'duplicate', typed: name }));
       if (added === 'full') return send(reply, 409, renderRequest(hit.view, o.baseUrl, { problem: 'full' }));
       deps.store.put(hit.state);
+      const place = (hit.request.payers ?? []).length; // (read before the note is sent: another name can be added while it goes)
       try { await notifyGroup(hit.state, hit.request, name); } catch (err) { log(`group request note failed (${errorName(err)})`); }
-      const place = (hit.request.payers ?? []).length;
       return reply.code(303).headers(headers).header('Location', `/r/${encodeURIComponent(hit.request.token)}?paid=${place}`).send('');
     }
     if (claimRequest(hit.request, deps.clock.now()) === 'claimed') {

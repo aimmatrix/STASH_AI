@@ -390,10 +390,6 @@ export function namesToRedact(state: UserState): [string, string][] {
   // in everything a model sees (the recent chat "I owe Jay £20 for dinner" included). The notes themselves never reach a prompt.
   // SAFE DIRECTION: a shop or word that is also an owe name is replaced too (a reply is a little less specific); the name never goes.
   if (!OWE_NAMES_TO_MODEL) for (const r of state.owes ?? []) add(r.name);
-  // Group links (23 Nov 2026, privacy, always on): every name a payer typed on a group link's page, on any request kept (live or closed),
-  // is 'someone' in everything a model sees (the tally replies and the "Jay says they've paid" notes in the recent chat included).
-  // The request records themselves never reach a prompt.
-  for (const r of state.requests ?? []) for (const p of r.payers ?? []) { add(p.name); add(p.name.split(' ')[0]); } // ("Jay S": and "Jay")
   const full = state.profile.name?.trim().replace(/\s+/g, ' ') ?? '';
   const first = firstNameOf(full);
   if (full && full !== first) out.set(full.toUpperCase(), first);

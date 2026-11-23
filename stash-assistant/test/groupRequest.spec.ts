@@ -36,7 +36,11 @@ async function world(o: { group?: boolean; details?: boolean } = {}) {
   if (o.group !== false) vi.stubEnv('GROUP_REQUEST_ENABLED', '1');
   const store = createStore();
   const clock = createClock('2026-11-09T09:00:00Z');
-  const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock), baseUrl: BASE, log: () => {}, guardLog: () => {} };
+  // (`sent`: what the person gets. The outbox is the thread's copy: a line with a payer's name is kept there without the name.)
+  const sent: OutboundMessage[] = [];
+  const record = createRecordingSender(store, clock);
+  const send: Deps['send'] = async (...a) => { const m = await record(...a); sent.push(m); return m; };
+  const deps: Deps = { store, clock, llm: null, send, baseUrl: BASE, log: () => {}, guardLog: () => {} };
   const { userId } = await signUp(deps, { name: 'Sam Carter', phone: '+447700900123', personaId: 'sam', consent: true });
   const st = store.require(userId);
   for (const q of st.questions) q.status = 'answered';
@@ -46,7 +50,7 @@ async function world(o: { group?: boolean; details?: boolean } = {}) {
   const s = () => store.require(userId);
   const say = async (text: string) => handleInbound(deps, { userId, text, channel: 'simulator' });
   if (o.details !== false) { await say('04-00-04 12345678 Sam Carter'); await say('yes'); }
-  return { store, clock, deps, userId, s, say };
+  return { store, clock, deps, userId, s, say, sent };
 }
 
 async function server(deps: Deps, env: Record<string, string> = ON) {
@@ -263,7 +267,7 @@ describe('who has paid, in the chat', () => {
     expect(all(await w.say('how many have paid'))).toBe(all(out));
     expect(all(await w.say("who hasn't paid"))).toBe('11 of 14 still to pay for football. I only know who has: Jay, Sam and Priya.');
     const owes = await w.say('who owes me');
-    expect(all(owes)).toBe('Nobody owes you anything right now.\n\nFootball, £5 each: 3 of 14 have paid. Jay, Sam and Priya. 11 still to pay.');
+    expect(all(owes)).toBe('Nobody owes you anything right now.\n\nFootball, £5 each: 3 of 14 have paid. 11 still to pay. Say "who\'s paid" for the names.');
     const list = await w.say('my requests');
     expect(all(list)).toMatch(/1\. £5 each for football \(3 of 14 paid\)\nhttps:\/\/stash\.example\/r\//);
   });
@@ -526,20 +530,21 @@ describe('the note to the person', () => {
   it('one line per new name, the count, the check-your-bank line; "That\'s all 2." when the count is reached', async () => {
     const { w, tap } = await made('request £5 each from 2 for football');
     await tap('Jay');
-    const note = w.s().outbox.at(-1)!;
+    const note = w.sent.at(-1)!;
     expect(note.kind).toBe('reply');
+    expect(w.s().outbox.at(-1)!.text).toMatch(/^Someone says they've paid £5 for football\. That's 1 of 2\. /); // the thread's copy
     expect(note.text).toMatch(/^Jay says they've paid £5 for football\. That's 1 of 2\. Check your bank for the reference STASH-[A-Z0-9]+\.$/);
     expect(checkMessage(note.text, note.kind)).toEqual([]);
     await tap('sam');
-    expect(w.s().outbox.at(-1)!.text).toMatch(/^Sam says they've paid £5 for football\. That's all 2\. /);
+    expect(w.sent.at(-1)!.text).toMatch(/^Sam says they've paid £5 for football\. That's all 2\. /);
     await tap('Priya');
-    expect(w.s().outbox.at(-1)!.text).toMatch(/That's 3, more than the 2 you said\./);
+    expect(w.sent.at(-1)!.text).toMatch(/That's 3, more than the 2 you said\./);
   });
 
   it('no head count: "That\'s 1 so far."', async () => {
     const { w, tap } = await made('request £5 each for football');
     await tap('Jay');
-    expect(w.s().outbox.at(-1)!.text).toMatch(/^Jay says they've paid £5 for football\. That's 1 so far\. Check your bank/);
+    expect(w.sent.at(-1)!.text).toMatch(/^Jay says they've paid £5 for football\. That's 1 so far\. Check your bank/);
   });
 
   async function routed(env: Record<string, string>) {
@@ -604,18 +609,114 @@ describe('data', () => {
 });
 
 describe('payer names never reach a model', () => {
-  it('the recent chat (the note and the tally), the prompts and the person\'s own text carry "someone" for them', async () => {
+  it('the person is told the names; the thread a model may read keeps the same lines with no names', async () => {
     const { w, tap } = await made();
     await tap('Zebedee'); await tap('Quentin Q');
-    await w.say("who's paid");
+    const sentBefore = w.s().outbox.length;
+    const told = [...(await w.say("who's paid")), ...(await w.say("who hasn't paid")), ...(await w.say('take Zebedee off football'))];
+    expect(all(told)).toMatch(/Zebedee and Quentin Q/); // what the person gets
+    expect(all(told)).toContain("OK, I've taken Zebedee off the football list.");
     const st = w.s();
-    expect(st.outbox.some((m) => /Zebedee/.test(m.text))).toBe(true); // the person is told
-    expect(namesToRedact(st)).toEqual(expect.arrayContaining([['ZEBEDEE', 'someone'], ['QUENTIN Q', 'someone'], ['QUENTIN', 'someone']]));
-    recordInbound(w.store, w.clock, w.userId, 'did zebedee pay for football?', 'simulator');
+    expect(st.outbox.length).toBeGreaterThan(sentBefore);
+    // The kept thread: the two payer notes, the tally, the unpaid line and the take-off line, none with a payer's name.
+    const kept = st.outbox.map((m) => m.text).join('\n');
+    expect(kept).not.toMatch(/zebedee|quentin/i);
+    expect(kept).toContain("Someone says they've paid £5 for football. That's 1 of 14.");
+    expect(kept).toContain('Football, £5 each: 2 of 14 have paid. 12 still to pay.');
+    expect(kept).toContain('12 of 14 still to pay for football.');
+    expect(kept).toContain("OK, I've taken Someone off the football list.");
     const ctx = buildChatContext(w.s(), refresh(w.s(), w.clock.now()));
     for (const text of [buildReplySystemPrompt(ctx), buildClassifySystemPrompt(ctx), JSON.stringify(contextForPrompt(ctx))]) {
-      expect(text).not.toMatch(/zebedee|quentin/i);
+      expect(text).not.toMatch(/quentin/i); // (the person's own "take Zebedee off football" is their words, kept as any text of theirs)
     }
-    expect(userTextForModel('did zebedee pay for football?', ctx)).toBe('did someone pay for football?');
+  });
+
+  it('a payer called Will or Bill does not blank "will" and "bill" out of what a model sees', async () => {
+    const { w, tap } = await made();
+    await tap('Will'); await tap('Bill');
+    const names = namesToRedact(w.s()).map(([from]) => from);
+    expect(names).not.toContain('WILL');
+    expect(names).not.toContain('BILL');
+    recordInbound(w.store, w.clock, w.userId, 'will my bill go out before payday?', 'simulator');
+    const ctx = buildChatContext(w.s(), refresh(w.s(), w.clock.now()));
+    expect(userTextForModel('will my bill go out before payday?', ctx)).toBe('will my bill go out before payday?');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// live test fixes (Terra, 23 Nov 2026)
+// ---------------------------------------------------------------------------
+
+describe('live test fixes', () => {
+  it('an ask that names everyone as the payer is a group link', () => {
+    const rows: [string, number, string][] = [
+      ['get everyone to pay me £6 for footy', 600, 'footy'],
+      ['need £4 off each of the lads for the pitch', 400, 'pitch'],
+      ['I need £4 from everyone for the pitch', 400, 'pitch'],
+      ['collect £4 from everyone for the pitch', 400, 'pitch'],
+      ['ask everyone for £6 for footy', 600, 'footy'],
+      ['ask the lads to send £4 each for the pitch', 400, 'pitch'],
+      ['request £5 from everyone for football', 500, 'football'],
+      ['can you get the team to pay a fiver for kit please', 500, 'kit'],
+      // (Terra's second run, 23 Nov 2026: eight wordings of its own that got no link.)
+      ['collect 7 quid each from the football lads for the pitch', 700, 'pitch'],
+      ['can everyone chip in a tenner for Jess birthday meal', 1000, 'jess birthday meal'],
+      ['get the office to chip in £5 each for the leaving gift', 500, 'leaving gift'],
+      ['ask all the parents for 12 quid each for the kids party', 1200, 'kids party'],
+      ['everyone owes me a fiver for the birthday dinner', 500, 'birthday dinner'],
+      ['sort a link so the boys can pay 30 quid each for the stag weekend', 3000, 'stag weekend'],
+      ['could we all chip in a tenner for Sarah leaving present', 1000, 'sarah leaving present'],
+      ['get the parents to pay £8 each for the kids party', 800, 'kids party'],
+      ['I need a link for everyone to pay £5 for football', 500, 'football'],
+    ];
+    for (const [text, amountMinor, label] of rows) {
+      expect(parseGroupAsk(text, 'GBP'), text).toEqual({ kind: 'create', amountMinor, label });
+    }
+    expect(parseGroupAsk('need 6 from the 8 of us for football', 'GBP')).toEqual({ kind: 'create', amountMinor: 600, label: 'football', expected: 8 });
+    expect(parseGroupAsk('get the 8 of us to pay £6 for football', 'GBP')).toEqual({ kind: 'create', amountMinor: 600, label: 'football', expected: 8 });
+  });
+
+  it('near misses of those are not read here', () => {
+    for (const text of ['£20 from everyone for my birthday', 'I got £20 from everyone for my birthday', 'get everyone to pay me back',
+      "take £5 off everyone's bill", 'everyone paid me £5', 'request £20 from Jay for tickets', 'get Jay to pay me £6 for footy',
+      'the kids pay £3 for lunch', 'ask the office for 2 days off', 'can everyone pay me back', 'could we all chip in for a present',
+      'everyone owes me', 'we all paid £5 for parking', 'get the team to send me their details', 'the lads owe me a pint']) {
+      expect(parseGroupAsk(text, 'GBP'), text).toBeNull();
+    }
+  });
+
+  it('"get everyone to pay me £6 for footy" makes the link in the chat', async () => {
+    const w = await world();
+    const out = all(await w.say('get everyone to pay me £6 for footy'));
+    expect(out).toMatch(/^Here's your £6 each link for footy:\n/);
+    expect(group(w)).toHaveLength(1);
+    expect(w.s().goals.length).toBe(0);
+  });
+
+  it('"who\'s paid for <a name no link has>" with a group link open: one plain line', async () => {
+    const { w } = await made();
+    expect(all(await w.say("who's paid for underwater chess"))).toBe('I can\'t find a group link for underwater chess. Say "my requests" to see them.');
+  });
+
+  it('a name typed in lower case shows with its capital on the page, as in the chat', async () => {
+    const { tap, app, token } = await made();
+    expect((await tap('priya')).statusCode).toBe(303);
+    const page = (await app.inject({ method: 'GET', url: `/r/${token}?paid=1` })).body;
+    expect(page).toContain('<li>Priya</li>');
+    expect(page).toContain('Thanks, Priya.');
+    const again = await tap('PRIYA');
+    expect(again.statusCode).toBe(409);
+    expect(again.body).toContain('Priya is already on the list. If you&#39;re a different Priya, add your initial, like &quot;Priya S&quot;.');
+  });
+
+  it('a whole team on one address is not turned away; with the switch off the limit is as before', async () => {
+    const { app, token, w } = await made();
+    for (let i = 0; i < 60; i++) expect((await app.inject({ method: 'GET', url: `/r/${token}` })).statusCode, String(i)).toBe(200);
+    const single = tokenIn(all(await w.say('request £20 for tickets')))!;
+    const off = await server(w.deps, { SPLIT_ENABLED: '1', REQUESTS_ENABLED: '1' });
+    const codes: number[] = [];
+    for (let i = 0; i < 31; i++) codes.push((await off.inject({ method: 'GET', url: `/r/${single}` })).statusCode);
+    expect(codes.slice(0, 30).every((c) => c === 200)).toBe(true);
+    expect(codes[30]).toBe(429);
   });
 });

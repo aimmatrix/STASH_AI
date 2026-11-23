@@ -20,6 +20,7 @@ import type { CurrencyCode, PayRequest, UserState } from '../types';
 import { GROUP_PAYERS_MAX, PAYER_NAME_MAX, groupCap } from './token';
 import { encodeQr, qrSvg } from './qr';
 import { payLinkFor } from '../split/rails';
+import { displayName } from '../copy/format';
 import {
   DONE_TICK, ICON, SAFETY_LINE, badge, capital, esc, field, firstName, howToPay, pageAmount, publicPayback, sortCodeShown,
   type PublicPayee, type SplitPagePerson, type SplitPageView,
@@ -77,7 +78,8 @@ export function buildRequestView(state: UserState, r: PayRequest, now: Date): Re
     links: pay.links,
     ...(r.group ? {
       group: {
-        payers: (r.payers ?? []).slice(0, GROUP_PAYERS_MAX).map((p) => clip(clean(p.name), PAYER_NAME_MAX)),
+        // (Live test, 23 Nov 2026: "priya" on the page, "Priya" in the chat. The same form in both: a lower-case name gets its capital.)
+        payers: (r.payers ?? []).slice(0, GROUP_PAYERS_MAX).map((p) => displayName(clip(clean(p.name), PAYER_NAME_MAX))),
         ...(r.expected ? { expected: r.expected } : {}),
         full: (r.payers ?? []).length >= groupCap(r),
       },
@@ -189,7 +191,9 @@ function problemLine(v: RequestView, note: GroupPageNote): string {
   switch (note.problem) {
     case 'bad_name': return 'Type your first name, letters only.';
     case 'duplicate': {
-      const name = capital(note.typed ?? '');
+      // (The name as the list has it: "PRIYA" typed again is told about "Priya".)
+      const typed = note.typed ?? '';
+      const name = v.group?.payers.find((n) => n.toLocaleLowerCase('en-GB') === typed.toLocaleLowerCase('en-GB')) ?? capital(typed);
       return `${name} is already on the list. If you're a different ${name}, add your initial, like "${name} S".`;
     }
     default: return '';
