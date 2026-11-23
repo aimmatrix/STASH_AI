@@ -180,6 +180,23 @@ describe('R3-3: "forget" takes the note out of the thread too', () => {
   });
 });
 
+describe('live test 23 Nov: "forget that" straight after a note forgets the note, even with a set-up question still open', () => {
+  it('is never read as "skip" for the older question', async () => {
+    const w = await world({ keepQuestions: true });
+    const first = await w.say("remember that my sister's wedding costs me 400");
+    expect(first[0]).toMatch(/^Got it, I'll remember/);
+    const reply = await w.say('forget that');
+    expect(reply[0]).toBe('Done, forgotten.');
+    expect(reply.join('\n')).not.toMatch(/leave that out/);
+    expect((await w.say('what do you remember')).join('\n')).not.toMatch(/wedding/i);
+  });
+  it('"forget that" with no note just saved keeps its old meaning', async () => {
+    const w = await world({ keepQuestions: true });
+    await w.say('what can i spend today');
+    expect((await w.say('forget that')).join('\n')).not.toMatch(/Done, forgotten/);
+  });
+});
+
 describe('R6-3: figures from a bank not read lately say so, once an hour', () => {
   const bank = (o: { status: 'ok' | 'needs_relink'; lastSyncAt: string }) => (s: UserState) => {
     s.bank = { provider: 'truelayer', accounts: [], ownNames: [], status: o.status, relinkToken: 'tok123', relinkTokenAt: '2026-11-10T11:00:00.000Z', lastSyncDay: o.lastSyncAt.slice(0, 10), lastSyncAt: o.lastSyncAt };
@@ -336,10 +353,18 @@ describe('R3-13: the FCA line answers questions about Stash, not about other fir
       expect(trustAnswer(text)).toBe(TRUST_FCA);
     });
   it.each(['is klarna fca regulated', 'is this lender licensed', 'is monzo authorised by the fca', 'is clearpay regulated?'])(
-    '"%s" is not answered with Stash\'s own line', async (text) => {
+    '"%s" is not answered with Stash\'s own line, and still gets a plain answer', async (text) => {
       const { trustAnswer } = await import('../src/brain/trustTurn');
-      expect(trustAnswer(text)).toBeNull();
+      const { TRUST_FCA, TRUST_OTHER_FIRM, TRUST_OTHER_FIRM_UK } = await import('../src/copy/trust');
+      expect(trustAnswer(text)).not.toBe(TRUST_FCA);
+      expect([TRUST_OTHER_FIRM, TRUST_OTHER_FIRM_UK]).toContain(trustAnswer(text));
     });
+  it('live test 23 Nov: a model reading "got 20 quid to spend" as a spend is not taken; a real spend still is', async () => {
+    const { verifyLlm } = await import('../src/brain/router');
+    const llm = (intent: object) => ({ intent, confidence: 0.8, source: 'llm' }) as never;
+    expect(verifyLlm(llm({ type: 'log_spend', amount: 2000, label: 'spend' }), 'got 20 quid to spend', '2026-11-23')).toBeNull();
+    expect(verifyLlm(llm({ type: 'log_spend', amount: 2000, label: 'lunch' }), 'spent 20 quid on lunch', '2026-11-23')).not.toBeNull();
+  });
 });
 
 describe('R3-8: an open question while the AI service is paused gets a plain "trouble" line', () => {

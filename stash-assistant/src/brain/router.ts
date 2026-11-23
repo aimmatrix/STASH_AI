@@ -166,6 +166,7 @@ import {
   CONVERT_ASK, amountOf, buyingWish, someonePaid, goalsListAsk, cleanGoalName, detectTopic, goalPaceChange, goalPaceOf, paceTimes, PACE_DEFAULT_MONTHS, isGreeting, normaliseText, parseBareAmount, isLoneAmount, parseCorrection, meantCorrection, parseGoalPhrase, parseRules, parseTargetDate, spendDayIn, splitLeadingReply, yesNoOf, answerOf, isAdviceAsk, needsAdvice, weeklySaveAsk,
   type Correction, type CorrectionKind, type Topic, type TxnCorrection,
   parseSplitReply, isOpenQuestion,
+  affordUnmarked,
 } from './rules';
 
 type Rules = ReturnType<typeof parseRules>;
@@ -1726,6 +1727,13 @@ function lastBeforeTurn(c: Ctx): OutboundMessage | undefined {
   return c.state.outbox[c.state.outbox.length - 1 - c.sent.length];
 }
 
+/** "forget that" / "forget this" (no thing named) when the last thing Stash said was that it saved a note: the note is what they mean. */
+function forgetsJustSaved(c: Ctx, raw: string): boolean {
+  const t = normaliseText(raw).replace(/[.!]+$/, '').trim();
+  if (!/^(?:(?:ok(?:ay)?|oh|no|nah|actually|just|please|pls|sorry|wait) )*forget (?:that|this)(?: one)?(?: (?:please|pls|thanks|thank you))*$/.test(t)) return false;
+  return lastSaidBefore(c)?.text.startsWith("Got it, I'll remember") === true;
+}
+
 /** Live findings L1: Stash's last message before this turn that the person saw as a message (never a system line). */
 function lastSaidBefore(c: Ctx): OutboundMessage | undefined {
   return c.state.outbox.slice(0, c.state.outbox.length - c.sent.length).reverse().find((m) => m.kind !== 'system');
@@ -1943,6 +1951,13 @@ async function route(c: Ctx, raw: string): Promise<void> {
   const { state } = c;
   const snap = refresh(state, c.now); // (run 10 task 28.1: a subject older than TOPIC_KEEP_MS is deleted here, context.ts build)
   expireSamePayment(c, snap.today);
+  // Live test (23 Nov 2026): "remember that ..." -> "Got it, I'll remember that." -> "forget that" was read as "skip" for an older set-up
+  // question still open, so the note stayed and the reply ("I'll leave that out") read as if it had gone. Straight after a note is saved,
+  // "forget that" is about the note: memory reads it first, whatever else is open (which stays open).
+  if (!c.parked && !c.images && raw && forgetsJustSaved(c, raw)) {
+    const forgot = memoryTurn(state, raw, { snap, now: c.now, flowActive: false, rulesSure: true, intent: 'unknown', knowledge: knowledgeOn() });
+    if (forgot) return sayMemory(c, raw, forgot);
+  }
   // Run 10 task 28.1 (a subject exists only with CONVO_TOPIC_ENABLED=1): "never mind", "forget it", "forget everything", "forget the
   // Dubai trip" close it, whatever else answers the text. SAFE DIRECTION: a subject closed by mistake costs one question again.
   if (state.topic && (CANCEL.test(normaliseText(raw)) || isForgetEverything(raw)
@@ -4935,6 +4950,9 @@ export function verifyLlm(r: IntentResult, raw: string, today: IsoDay, pending?:
   if (!intent) return null;
   // Hardening A3 (LLM-2): a model's yes or no is the person's only when a rule sees the same yes or no in their text.
   if ((intent.type === 'confirm' || intent.type === 'decline') && yesNoOf(raw) !== intent.type) return null;
+  // Live test (23 Nov 2026): "got 20 quid to spend" was read by the model as a spend ("Log £20 on spend?"). Money they HAVE to spend, or
+  // ask whether they can spend, is never a spend they made: the rules' own reading stands.
+  if (intent.type === 'log_spend' && affordUnmarked(normaliseText(raw).replace(/[.!?]+$/, '').trim())) return null;
   if (intent.type === 'answer') {
     const said = normaliseText(raw);
     const key = intent.optionKey;
