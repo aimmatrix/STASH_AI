@@ -272,7 +272,30 @@ export function help(f: HelpFeatures = {}): string {
     ...(f.find ? ['Deals: "find cheap trainers"'] : []),
     'Morning text: "daily on"',
     'Your figure: "how did you work that out"',
-  ], 'I send a recap every Sunday. Ask me anything about your money. Text STOP any time to stop.'); // (R7-12: the word that works)
+  ], HELP_CLOSING); // (R7-12: the word that works)
+}
+
+/** What CORE_THREE_ENABLED's help names (copy/linking.ts coreFeatureSet decides it, with the welcome's gating). */
+export interface CoreHelpFeatures { send: boolean; later: boolean; paid: boolean; group: boolean; balance: boolean }
+
+/** The help reply's closing line, the same in both menus (R7-12: the word that works). */
+const HELP_CLOSING = 'I send a recap every Sunday. Ask me anything about your money. Text STOP any time to stop.';
+
+/**
+ * CORE_THREE_ENABLED=1 (owner decision, 23 Nov 2026): "help" / "what can you do" leads with the three core features, gated as the welcome
+ * is (send money: a UK bank and SEND_MONEY_ENABLED; get paid: REQUESTS_ENABLED and a UK or Nigerian bank). No goals, budgets, search,
+ * baskets or receipts as things to try (they still answer when asked). No '?' anywhere, as help(); the closing line is help()'s own.
+ */
+export function coreHelp(f: CoreHelpFeatures): string {
+  const twenty = exampleAmount(2_000, 'lunch');
+  const lines: string[] = [];
+  if (f.send) lines.push(f.later ? `Send money, now or on a day you pick: "send ${twenty} to Jay" or "send ${twenty} to Jay tomorrow at 11am"` : `Send money: "send ${twenty} to Jay"`);
+  if (f.paid) {
+    const group = f.group ? `, or one link for a group: "request ${exampleAmount(500, 'haircut')} each for football"` : '';
+    lines.push(`Get paid: "request ${twenty} from Jay" or "split ${exampleAmount(6_000, 'jacket')} dinner with Jay"${group}`);
+  }
+  lines.push(`Know where you stand: "can I afford a ${exampleAmount(6_000, 'jacket')} jacket", ${f.balance ? '"what\'s my balance"' : '"how am I doing"'} or "what did I spend this month"`);
+  return listBlock("Here's what I can do when you text me:", lines, HELP_CLOSING);
 }
 
 function cleanLabel(label: string): string {
@@ -421,8 +444,11 @@ export function leftoverKept(i: { amount: Pence }): string {
  * OWNER QUESTION: the welcome / budget message has just said the first sentence too; drop it here if that reads as saying it twice.
  */
 export function shortfallQuestion(): string {
-  return "Your bills come to more than I can see coming in. Is there money I'm missing?\n1 Yes\n2 No, it's tight right now";
+  return `Your bills come to more than I can see coming in. ${SHORTFALL_ASK}`;
 }
+
+/** The question half of shortfallQuestion. CORE_THREE_ENABLED=1: it ends the first look's budget part (copy/linking.ts budget `ask`). */
+export const SHORTFALL_ASK = "Is there money I'm missing?\n1 Yes\n2 No, it's tight right now";
 
 /** "1 Yes" to the shortfall question. Nothing is counted on a word: Stash only counts money it can see (OWNER QUESTION: should "yes" ask for an amount?). */
 export function shortfallYes(): string {

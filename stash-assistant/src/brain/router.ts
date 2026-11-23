@@ -14,7 +14,7 @@ import type {
 import * as copy from '../copy/messages';
 import * as afford from '../copy/afford';
 import { exampleMoney, limitFor, money, weekChange } from '../copy/format';
-import { balanceOn, featureOn, oweOn, sendMoneyOn } from '../features';
+import { balanceOn, coreThreeOn, featureOn, oweOn, sendMoneyOn } from '../features';
 import { balancesOf } from '../bank/balances';
 import { tomorrowDaily } from '../engine/day';
 import { obligationTxnIds } from '../engine/analyse';
@@ -37,7 +37,7 @@ import { track } from '../analytics';
 import { buildChatContext, dayWords, namesToRedact, noSomeonePayee, payerNamesBack, recomputePlan, refresh, threadTurns } from './context';
 import { spendingQuery } from './spendingQueries';
 import { afterNewTxns } from './events';
-import { afterSignupPayee, continueAfterGoal, isLinking, linkingReply, relinkMessage, relinkUrl, reminderToggle, type LinkingHooks, type Say } from './linking';
+import { afterSignupPayee, continueAfterGoal, coreGoalLetGo, isLinking, linkingReply, relinkMessage, relinkUrl, reminderToggle, type LinkingHooks, type Say } from './linking';
 import { bankRequiredTurn, givesFigure } from './bankRequired';
 import { adoptEarlyLink } from '../bank/state';
 import { lookalikeFor, nearLookalikeFor, ON_DEMAND_WAIT_MS, syncBank } from '../bank/sync';
@@ -841,7 +841,7 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // something else lets the question go and is read as usual (below, as at the goal step); the first look follows its answer.
   if (raw && state.onboarding?.step === 'payee' && !state.profile.paused) {
     if (await payeeTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: false, signup: true, say: sayIt, clear: (r) => clearRest(c, refresh(state, c.now))(r) })) {
-      await afterSignupPayee(state, c.now, sayIt);
+      await afterSignupPayee(state, c.now, sayIt, deps);
       return;
     }
     dropSignupPayeeAsk(state, c.now);
@@ -903,11 +903,16 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
     if (!used) {
       await route(c, raw);
       // (Owner, 21 Nov 2026: the payment-profile question was let go above; sign-up carries on with the first look.)
-      if (state.onboarding?.step === 'payee' && state.flow?.type !== 'payee') await afterSignupPayee(state, c.now, sayIt);
+      if (state.onboarding?.step === 'payee' && state.flow?.type !== 'payee') await afterSignupPayee(state, c.now, sayIt, deps);
       // Hardening C9 (UX-3): a text that was not a goal, at the sign-up goal question, was answered as itself; the goal question is
       // offered again in one line, unless that answer asked something or opened something of its own.
       const asked = c.sent.slice(sentBefore).some((m) => m.kind === 'question' || asksSomething(m.text));
-      if (state.onboarding?.step === 'goal' && !state.flow && !asked && !state.profile.paused) await say(c, 'question', linkingCopy.goalStill());
+      // CORE_THREE_ENABLED=1 (owner decision, 23 Nov 2026): never offered again. Someone still at the goal question from before the switch
+      // went on finishes sign-up the core way instead, when the turn has room for one more message (brain/linking.ts coreGoalLetGo).
+      if (state.onboarding?.step === 'goal' && !state.flow && !asked && !state.profile.paused) {
+        if (coreThreeOn()) await coreGoalLetGo(deps, state, c.now, sayIt, c.sent.length <= 1);
+        else await say(c, 'question', linkingCopy.goalStill());
+      }
     }
   } else if (restOnly !== undefined) {
     await answerRest(c, raw, refresh(state, c.now));
@@ -5343,7 +5348,8 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
       return say(c, 'reply', styled(c, 'upcoming_bills', copy.upcomingBills({ bills: snap.plan.billsThisWeek, today: snap.today }), snap));
     case 'help': { // (P4 audit, PASSKEY_ENABLED=1 only: one more line naming NOT ME while a security notice is recent; unset, exactly help())
       // (Live findings L1, 19 Nov 2026: never the menu twice in a row. Straight after it, one line pointing at where to start.)
-      const menu = helpWithNotMe(state, copy.help(helpFeatures()), c.now);
+      // CORE_THREE_ENABLED=1 (owner decision, 23 Nov 2026): the three core features first, gated as the welcome is (copy/replies.ts coreHelp).
+      const menu = helpWithNotMe(state, coreThreeOn() ? copy.coreHelp(linkingCopy.coreFeatureSet(state.profile.country ?? null)) : copy.help(helpFeatures()), c.now);
       if (lastSaidBefore(c)?.text === menu) return say(c, 'reply', helpAgain());
       return say(c, 'reply', menu);
     }

@@ -6,9 +6,10 @@ import type { Analysis, CountryCode, Goal, IsoDay, Obligation, Pence, WeekPlan }
 import { OCCURRENCES_PER_YEAR } from '../types';
 import { COUNTRIES, COUNTRY_LIST, countryList } from '../bank/countries';
 import { addDays, diffDays, weekdayName } from '../clock';
-import { bold, billAmount, CATEGORY_EMOJI, day, displayName, exampleMoney, listBlock, money, plural } from './format';
+import { bold, billAmount, CATEGORY_EMOJI, day, displayName, exampleAmount, exampleMoney, listBlock, money, plural } from './format';
 import { sym } from '../money';
-import { requestsOn, sendLaterOn, sendMoneyOn } from '../features';
+import { balanceOn, coreThreeOn, groupRequestsOn, requestsOn, sendLaterOn, sendMoneyOn } from '../features';
+import { SHORTFALL_ASK, type CoreHelpFeatures } from './replies';
 import { isRefundCredit } from '../engine/filters';
 
 export const TRIAL_DAYS = 7;
@@ -51,6 +52,7 @@ export function intro(
  * bank. The budget, the insights and goals are always there. Bullets are not counted as sentences (test/onboardingTrim.spec.ts).
  */
 export function introFeatures(country: CountryCode | null, env: Record<string, string | undefined> = process.env): string[] {
+  if (coreThreeOn(env)) return coreIntroFeatures(country, env);
   const uk = country === 'GB';
   const out: string[] = [];
   if (uk && sendMoneyOn(env)) out.push(`Send money: just text "send ${sym()}20 to Jay"`);
@@ -58,6 +60,36 @@ export function introFeatures(country: CountryCode | null, env: Record<string, s
   out.push('Weekly budgets, with daily insights and a weekly recap every Sunday');
   out.push('Save up for goals');
   if (requestsOn(env) && (country === 'GB' || country === 'NG')) out.push('A payment link to send people, or a request for an amount, so they can pay you by transfer');
+  return out;
+}
+
+/**
+ * CORE_THREE_ENABLED=1 (owner decision, 23 Nov 2026): what this person can use of the three core features, with the welcome's gating
+ * (sending money and booking payments need a UK bank; the payment link and requests need REQUESTS_ENABLED and a UK or Nigerian bank).
+ * Knowing where you stand is always there. The help reply (copy/replies.ts coreHelp) reads the same set.
+ */
+export function coreFeatureSet(country: CountryCode | null, env: Record<string, string | undefined> = process.env): CoreHelpFeatures {
+  const send = country === 'GB' && sendMoneyOn(env);
+  const paid = requestsOn(env) && (country === 'GB' || country === 'NG');
+  return { send, later: send && sendLaterOn(env), paid, group: paid && groupRequestsOn(env), balance: balanceOn(env) };
+}
+
+/**
+ * CORE_THREE_ENABLED=1: the welcome's list, at most three bullets, each only when this person can really use it. Amounts are in the
+ * account's own currency (exampleAmount: word for word on a pound account). The third bullet carries the Sunday recap the intro always
+ * named (test/onboardingTrim.spec.ts "nothing the intro used to say is lost").
+ */
+function coreIntroFeatures(country: CountryCode | null, env: Record<string, string | undefined>): string[] {
+  const f = coreFeatureSet(country, env);
+  const out: string[] = [];
+  const send = `just text "send ${exampleAmount(2_000, 'lunch')} to Jay"`;
+  if (f.send) out.push(f.later ? `Send money, now or on a day you pick: ${send}` : `Send money: ${send}`);
+  if (f.paid) {
+    out.push(f.group
+      ? `Get paid: one link for a friend or a whole group, like "request ${exampleAmount(500, 'haircut')} each for football"`
+      : 'Get paid: a payment link or a request for an amount, so people can pay you by transfer');
+  }
+  out.push('Know where you stand: ask "can I afford it?" any time, and get a recap every Sunday');
   return out;
 }
 
@@ -307,6 +339,24 @@ function joinList(parts: string[]): string {
 
 /** First look at their money, ending with the goal question. */
 export function digest(f: DigestFigures): string {
+  const lines = digestLines(f);
+  // Hardening C9 (UX-4): the first figure they want comes with the digest, before the goal question (never behind it).
+  if (f.weekly !== undefined && f.weekly > 0) lines.push(`• You can spend about ${bold(money(f.weekly))} this week`);
+  lines.push('', `Is there something you're saving for? Tell me like "${sym()}${sym() === '₦' ? '200,000' : '400'} for a holiday by March", or reply skip.`);
+  return lines.join('\n');
+}
+
+/**
+ * CORE_THREE_ENABLED=1 (owner decision, 23 Nov 2026): the whole first look in ONE message: the last month (no week bullet, no goal
+ * question) and then the budget (`budgetText`, budget() below), so the turn the bank comes back in stays at two messages (bank_linked and
+ * this, or the payment profile's answer and this). Its prose is the budget's two sentences at most (the label and bullets are not counted).
+ */
+export function firstLook(f: DigestFigures, budgetText: string): string {
+  return [...digestLines(f), '', budgetText].join('\n');
+}
+
+/** The digest's heading and bullets: the last 30 days out, in and the subscriptions. */
+function digestLines(f: DigestFigures): string[] {
   const lines = ["Here's your last month:"];
   if (f.out > 0) {
     const where = f.top.length
@@ -320,10 +370,7 @@ export function digest(f: DigestFigures): string {
   lines.push(f.subs > 0
     ? `• ${plural(f.subs, 'subscription', 'subscriptions')}, about ${money(f.subsMonthly)} a month`
     : "• No subscriptions that I can see");
-  // Hardening C9 (UX-4): the first figure they want comes with the digest, before the goal question (never behind it).
-  if (f.weekly !== undefined && f.weekly > 0) lines.push(`• You can spend about ${bold(money(f.weekly))} this week`);
-  lines.push('', `Is there something you're saving for? Tell me like "${sym()}${sym() === '₦' ? '200,000' : '400'} for a holiday by March", or reply skip.`);
-  return lines.join('\n');
+  return lines;
 }
 
 /**
@@ -332,14 +379,16 @@ export function digest(f: DigestFigures): string {
  * ("No goal for now"). A goal that was set is always named, even when it takes the week to nothing (never "your bills come to more
  * than I can see" on its own while a goal is part of why).
  */
-export function budget(i: { plan: WeekPlan; allowanceToday: Pence; goals: Goal[]; goalDropped?: boolean }): string {
+export function budget(i: { plan: WeekPlan; allowanceToday: Pence; goals: Goal[]; goalDropped?: boolean; ask?: boolean }): string {
   const { plan } = i;
   const active = i.goals.filter((g) => g.status === 'active' && g.weeklyContribution > 0);
   const goalName = active.length === 1 ? `your ${active[0].name.toLowerCase()} goal` : 'your goals';
   if (plan.shortfall || plan.budget <= 0) {
     const bills = active.length > 0 ? `Your bills and ${goalName}` : 'Your bills';
     const lead = i.goalDropped ? `No goal for now, and ${bills.charAt(0).toLowerCase()}${bills.slice(1)}` : bills;
-    return `${lead} come to more than I can see coming in, so I've set your week at ${bold(money(0))} for now. Text me if I've missed some money coming in.`;
+    // CORE_THREE_ENABLED=1 (`ask`): the shortfall question itself ends the message (its 1 / 2 answer the 'shortfall' flow), so it is the
+    // one question of the sign-up turn and never a third message.
+    return `${lead} come to more than I can see coming in, so I've set your week at ${bold(money(0))} for now. ${i.ask ? SHORTFALL_ASK : "Text me if I've missed some money coming in."}`;
   }
   const spend = `you can spend about ${bold(money(plan.available))} this week, roughly ${bold(money(i.allowanceToday))} a day.`;
   const lines = [i.goalDropped ? `No goal for now, so ${spend}` : `${spend.charAt(0).toUpperCase()}${spend.slice(1)}`];
