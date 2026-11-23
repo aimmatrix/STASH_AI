@@ -27,6 +27,7 @@ export const FEATURE_FLAGS = [
   'NORTH_AMERICA_BANKS_ENABLED', // owner request (17 Nov 2026): Canadian and US banks through Plaid; Canada and the US can be picked at signup and in the chat (bank/countries.ts countryList)
   'SEND_LATER_ENABLED',    // owner request (17 Nov 2026): "send £20 to Jay tomorrow at 11am": the approval link is texted at that time (brain/sendLater.ts; needs SEND_MONEY_ENABLED)
   'REQUESTS_ENABLED',      // owner request (19 Nov 2026): "request £20" makes a pay link, "my pay QR" shows a QR code of the person's pay page (brain/requestTurn.ts; needs SPLIT_ENABLED)
+  'GROUP_REQUEST_ENABLED', // owner request (23 Nov 2026): "request £5 each for football" makes ONE link many people pay and mark paid (brain/groupRequestTurn.ts; needs REQUESTS_ENABLED)
 ] as const;
 
 export type FeatureFlag = (typeof FEATURE_FLAGS)[number];
@@ -69,6 +70,15 @@ export function sendMoneyOn(env: Env = process.env): boolean {
 /** REQUESTS_ENABLED (brain/requestTurn.ts, server/requestRoutes.ts): only with SPLIT_ENABLED too (it uses the payback details). */
 export function requestsOn(env: Env = process.env): boolean {
   return featureOn(env, 'SPLIT_ENABLED') && featureOn(env, 'REQUESTS_ENABLED');
+}
+
+/**
+ * GROUP_REQUEST_ENABLED (brain/groupRequestTurn.ts, server/requestRoutes.ts): the group link, "one link, many payers". Only with
+ * requestsOn() too (it is a pay request with a name list). Off: every group wording is read exactly as before and a group request page
+ * (made while it was on) is the dead-link page.
+ */
+export function groupRequestsOn(env: Env = process.env): boolean {
+  return requestsOn(env) && featureOn(env, 'GROUP_REQUEST_ENABLED');
 }
 
 /** SEND_LATER_ENABLED (brain/sendLater.ts): only with SEND_MONEY_ENABLED too. Off unless exactly '1'. */

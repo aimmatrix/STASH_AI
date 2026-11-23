@@ -187,6 +187,21 @@ a.row:hover .chevron { transform: translateX(3px); }
 /* While "I've paid" is on its way: a small spinner before the words. */
 .paid[data-sent="1"] .btn::before { content: ""; width: 1rem; height: 1rem; border-radius: 50%; border: 2.5px solid currentColor; border-right-color: transparent; animation: spin 0.8s linear infinite; }
 
+/* A group link (23 Nov 2026): the name field and "I've paid" sit in the page, not stuck to the bottom (a label, a field and a button
+   would cover too much of a small screen at large text), then the list of who has paid. */
+.group-paid { position: static; margin: 1.5rem 0 0; padding: 0; background: none; border-top: 0; }
+.name-label { display: block; margin-bottom: 0.375rem; font-weight: 600; }
+.name-input { display: block; width: 100%; min-height: 3rem; margin: 0 0 0.75rem; padding: 0.625rem 0.875rem; border: 1.5px solid var(--line); border-radius: 0.875rem; background: var(--card); color: var(--ink); font: inherit; }
+.name-input:focus-visible { outline: 3px solid var(--brand); outline-offset: 2px; border-color: var(--brand); }
+.name-input[aria-invalid="true"] { border-color: var(--av2-ink); }
+.name-note { margin: -0.25rem 0 0.75rem; color: var(--av2-ink); font-weight: 600; overflow-wrap: anywhere; }
+.group-full { margin-top: 1.5rem; }
+.payers { margin-top: 1.75rem; }
+.payers .pay-title { margin-bottom: 0.5rem; }
+.payer-list { margin: 0; padding: 0.25rem 0 0.25rem 2.25rem; border: 1px solid var(--line); border-radius: 1.25rem; background: var(--card); }
+.payer-list li { padding: 0.5rem 1rem 0.5rem 0.25rem; font-weight: 600; overflow-wrap: anywhere; }
+.payer-list li + li { border-top: 1px solid var(--line-soft); }
+
 /* After "I've paid", and when all paid: a tick that draws itself inside a circle that pops in. */
 .done { display: flex; flex-direction: column; align-items: center; text-align: center; padding-top: 2.5rem; }
 .done h1 { margin-top: 1.25rem; font-size: 1.75rem; }

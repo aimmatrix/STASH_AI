@@ -34,4 +34,5 @@ export const EXPORT_SECTIONS: Record<string, string> = {
   paybackDetails: 'Your pay-back details',
   moneySent: 'Money sent',
   sendPayees: 'People you pay',
+  payRequests: 'Pay requests and group links',
 };

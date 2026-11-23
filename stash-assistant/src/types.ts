@@ -1328,6 +1328,18 @@ export interface PayRequest {
   closedAt?: IsoTime;
   /** Made before any pay-back details were confirmed: its link is sent once they are (brain/payeeTurn.ts save). */
   waitsForDetails?: true;
+  /**
+   * Owner request, 23 Nov 2026 (GROUP_REQUEST_ENABLED=1): a group link, "£5 each for football". One link, many payers: each adds a first
+   * name and taps "I've paid". `status` stays 'open' while it collects (a tap never makes it 'claimed').
+   */
+  group?: true;
+  /** Group only: how many people the person said it is for (2 to 50), when they said. Never asked for. */
+  expected?: number;
+  /**
+   * Group only: who said on the page they've paid, in order, first names as typed (cleaned: letters, space, hyphen, apostrophe). Other
+   * people's names: shown only on the page and to the person; the thread a model may read keeps each line without them (threadMask).
+   */
+  payers?: { name: string; at: IsoTime }[];
 }
 
 /** Owner request, 19 Nov 2026 (REQUESTS_ENABLED=1): the pay profile page (/p/<token>) and its QR code. Ended for good by STOP. */

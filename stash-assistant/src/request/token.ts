@@ -97,10 +97,13 @@ function uniqueRequestRef(state: UserState, id: string): string {
   return `STASH-${String(n).padStart(4, '0')}`;
 }
 
-/** Makes and keeps a new request. Keeps at most REQUESTS_OPEN_MAX open (the oldest open one is cancelled) and REQUESTS_KEPT in all. */
+/**
+ * Makes and keeps a new request. Keeps at most REQUESTS_OPEN_MAX open (the oldest open one is cancelled) and REQUESTS_KEPT in all.
+ * `group` (GROUP_REQUEST_ENABLED=1): a group link, with the head count when one was said (`expected`, 2 to 50).
+ */
 export function createRequest(
   state: UserState,
-  o: { amountMinor: Pence; currency: CurrencyCode; label?: string; fromName?: string; now: Date },
+  o: { amountMinor: Pence; currency: CurrencyCode; label?: string; fromName?: string; group?: boolean; expected?: number; now: Date },
 ): PayRequest {
   seq = (seq + 1) % 1_000_000;
   const id = `rq_${o.now.getTime().toString(36)}_${seq.toString(36)}`;
@@ -116,6 +119,7 @@ export function createRequest(
     tokenAt: at,
     status: 'open',
     createdAt: at,
+    ...(o.group ? { group: true as const, ...(o.expected ? { expected: o.expected } : {}) } : {}),
   };
   const list = (state.requests ??= []);
   const open = list.filter((r) => requestLive(r, o.now));
@@ -138,11 +142,76 @@ export function openRequests(state: UserState, now: Date): PayRequest[] {
   return (state.requests ?? []).filter((r) => requestLive(r, now)).reverse();
 }
 
+// ---- group links (owner request, 23 Nov 2026; GROUP_REQUEST_ENABLED=1) ---------------------------------------------------------------
+
+/** A head count said with a group link: 2 to 50 people. */
+export const GROUP_EXPECTED_MIN = 2;
+export const GROUP_EXPECTED_MAX = 50;
+/** Names one group link takes with no head count said. */
+export const GROUP_PAYERS_DEFAULT = 30;
+/** Names one group link takes at most (a head count of 50, plus GROUP_PAYERS_SPARE). */
+export const GROUP_PAYERS_MAX = 55;
+/** A list with a head count takes this many more names than the count (a late joiner, a "Jay S"), up to GROUP_PAYERS_MAX. */
+export const GROUP_PAYERS_SPARE = 5;
+/** The longest payer name, in characters (the page's maxlength). */
+export const PAYER_NAME_MAX = 24;
+
+/** The most names this group link takes: the head count plus GROUP_PAYERS_SPARE, else GROUP_PAYERS_DEFAULT; never above GROUP_PAYERS_MAX. */
+export function groupCap(r: Pick<PayRequest, 'expected'>): number {
+  const n = r.expected && Number.isSafeInteger(r.expected) && r.expected > 0 ? r.expected + GROUP_PAYERS_SPARE : GROUP_PAYERS_DEFAULT;
+  return Math.min(n, GROUP_PAYERS_MAX);
+}
+
+/**
+ * A payer's first name as typed on the page, cleaned, or null. FAIL-SAFE (another person's text): trimmed, spaces collapsed, curly
+ * apostrophes made plain; then only letters (any language, with their accents: Zoë, Siân), spaces, hyphens and apostrophes, starting
+ * with a letter, 1 to PAYER_NAME_MAX characters. Anything else (a tag, a link, a figure, an emoji) is refused whole, never trimmed to fit.
+ */
+export function cleanPayerName(raw: unknown): string | null {
+  if (typeof raw !== 'string' || raw.length > 200) return null;
+  const s = raw.normalize('NFC').replace(/[’‘`]/g, "'").replace(/\s+/g, ' ').trim();
+  if (!s || [...s].length > PAYER_NAME_MAX) return null;
+  // (A combining mark is part of the letter before it in some scripts: kept, never first.)
+  return /^\p{L}[\p{L}\p{M}' -]*$/u.test(s) ? s : null;
+}
+
+/** The same first name, any case ("jay" is "Jay"). */
+export const samePayer = (a: string, b: string): boolean =>
+  a.normalize('NFC').toLocaleLowerCase('en-GB') === b.normalize('NFC').toLocaleLowerCase('en-GB');
+
+export type PayerAdd = 'added' | 'duplicate' | 'full';
+
+/** "I've paid" with a name on a group link: added once, in order. The same name again, or a full list, changes nothing. Mutates. */
+export function addPayer(request: PayRequest, name: string, now: Date): PayerAdd {
+  const list = (request.payers ??= []);
+  if (list.some((p) => samePayer(p.name, name))) return 'duplicate';
+  if (list.length >= groupCap(request)) return 'full';
+  list.push({ name, at: now.toISOString() as IsoTime });
+  return 'added';
+}
+
+/** Takes a name off a group link ("take Jay off football"). True when it was there. Mutates. */
+export function removePayer(request: PayRequest, name: string): boolean {
+  const list = request.payers ?? [];
+  const i = list.findIndex((p) => samePayer(p.name, name));
+  if (i < 0) return false;
+  list.splice(i, 1);
+  return true;
+}
+
+/** The live group links, newest first. */
+export function liveGroups(state: UserState, now: Date): PayRequest[] {
+  return openRequests(state, now).filter((r) => r.group === true);
+}
+
 export type RequestClaim = 'claimed' | 'unchanged';
 
-/** "I've paid" on a request page: an OPEN request becomes 'claimed' (once; a second tap changes nothing). Mutates; the caller saves. */
+/**
+ * "I've paid" on a request page: an OPEN request becomes 'claimed' (once; a second tap changes nothing). Mutates; the caller saves.
+ * A group link is never claimed (its payers are added by addPayer).
+ */
 export function claimRequest(request: PayRequest, now: Date): RequestClaim {
-  if (request.status !== 'open') return 'unchanged';
+  if (request.status !== 'open' || request.group) return 'unchanged';
   request.status = 'claimed';
   request.claimedAt = now.toISOString() as IsoTime;
   return 'claimed';
