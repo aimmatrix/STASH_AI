@@ -28,7 +28,8 @@ const REPORTED = /\b(?:said|says|saying|told me|tells me|telling me|thinks|recko
 
 /** A question about the change rather than a request for it. */
 const HYPOTHETICAL_START = /^(?:what|whats|what's|wat|wot|why|how|should|shoud|shud|shld|shall|if|suppose|supposing|imagine|say i|hypothetically|would (?!you\b|u\b)|is it|isnt it|isn't it|is that|would it|would i|would that|would there|does it|does that|do i|did i|when|wondering|i wonder|thinking (?:of|about)|considering|maybe i should|im thinking|i'?m thinking)\b/;
-const HYPOTHETICAL_ANY = /\b(?:wh?at happens if|wot happens if|what would happen|wh?at if|should i|shoud i|shud i|should we|what do you think|what d'?you think|wdyt|or not|good idea|bad idea|shall i|shall we|is it (?:worth|a good idea|wise|smart|bad|ok|okay|better|sensible)|would it be|do i (?:need|have) to|how (?:do|can|would|should|to) i|if i|in case i|whether (?:to|i should))\b/;
+const HYPOTHETICAL_ANY = /\b(?:wh?at happens if|wot happens if|what would happen|wh?at if|should i|shoud i|shud i|should we|what do you think|what d'?you think|wdyt|or not|good idea|bad idea|shall i|shall we|is it (?:worth|a good idea|wise|smart|bad|ok|okay|better|sensible)|would it be|do i (?:need|have) to|how (?:do|can|would|should|to) i|if i|in case i|whether (?:to|i should)|can (?:i|we) (?:still )?(?:afford|spend)|could (?:i|we) afford|(?:ok|okay|alright|fine) (?:for me )?to spend|(?:is|would) (?:that|it|this) (?:be )?enough)\b/;
+// (Production readiness R1-3: the last five, an afford question with no "?", are never a spend made, whoever read the text.)
 
 /** A request put as a question: "?" anywhere at the end, or "can I / could I / can you / could you / would you / will you / may I". */
 const QUESTION_START = /^(?:(?:please|pls|ok|okay|hey|stash|so|and|but)\s+)*(?:can|could|would|will|may|might)\s+(?:i|you|u|we)\b/;

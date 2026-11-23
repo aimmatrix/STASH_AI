@@ -5,6 +5,7 @@
 // outbox.ts THREAD_KEEP, 200 each way) is not found, and a message whose words were blanked by record retention (store/recordRetention.ts,
 // 30 days) is found with empty words (its reference still resolves; there is just nothing to show a model).
 import type { InboundMessage, IsoTime, MessageRef, OutboundMessage, Store, UserState } from '../types';
+import { plainForIMessage } from './loopmessage';
 
 /** The stored message with this id: the provider's id first (either way), then Stash's own message id (the simulator's webhook uses those). */
 export function findMessage(state: Pick<UserState, 'inbox' | 'outbox'>, id: string): { from: 'stash'; message: OutboundMessage } | { from: 'user'; message: InboundMessage } | null {
@@ -88,7 +89,8 @@ export function recordReaction(store: Store, userId: string, r: { providerId?: s
   }
   if (!target && r.text) {
     const words = r.text.trim();
-    target = state.outbox.slice(-20).reverse().find((m) => m.text.trim() === words && m.delivery?.status !== 'duplicate');
+    // (R8-2: iMessage was sent the words without the bold stars, so the stored words are compared in that form too.)
+    target = state.outbox.slice(-20).reverse().find((m) => (m.text.trim() === words || plainForIMessage(m.text).trim() === words) && m.delivery?.status !== 'duplicate');
   }
   if (!target) return null;
   const removing = r.reaction.startsWith('-');

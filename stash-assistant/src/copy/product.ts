@@ -10,7 +10,7 @@
 //   - can't move money without approval at the bank, no regulated advice: docs/security-page.md never-without-approval, copy cantAdvise;
 //   - the only reminder is for money owed to a friend (router.ts, the reminder deflection line).
 // Short, plain, kind. No em dashes.
-import { bold, money } from './format';
+import { bold, money, poundAccount } from './format';
 
 export const productCopy = {
   PRIVATE: 'Yes. Your bank payments and our chat are private to you: nobody else using Stash can see them, and Stash never sells your data. '
@@ -31,7 +31,8 @@ export const productCopy = {
     "Here's what I can't do:",
     '',
     "• Move money without your OK. I can't approve a payment: you always do that in your bank's app.",
-    '• Tell you which product, fund or account to pick. That\'s regulated advice, so I point you to MoneyHelper.',
+    // R8-6: MoneyHelper is a UK service; anyone else is pointed at a licensed adviser (a pound account is a UK one).
+    `• Tell you which product, fund or account to pick. That's regulated advice, so ${poundAccount() ? 'I point you to MoneyHelper' : 'a licensed adviser is the one to ask'}.`,
     "• See accounts you haven't linked, or cash, unless you tell me about it.",
     `• Set reminders, except ${o.owe ? 'for money you owe a friend' : 'the morning and Sunday texts'}.`,
     '',

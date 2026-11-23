@@ -5,8 +5,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TRY_AGAIN_LINES } from '../src/server/dedupe';
 import { receiveInbound } from '../src/server/inbound';
-import { TURN_FAILED } from '../src/copy/turn';
-import { findFailed } from '../src/copy/find';
+import { LAST_REPLY_AGAIN, TURN_FAILED } from '../src/copy/turn';
+import { findFailed, findOff } from '../src/copy/find';
 import { createRecordingSender, threadLength } from '../src/transport/outbox';
 import { opsCounts, resetOpsCounts } from '../src/opsCounters';
 import { createStore } from '../src/store/store';
@@ -117,7 +117,10 @@ describe('C1. a copy that waited never wipes the record: later copies within 30 
 });
 
 describe('H1 / M1. nothing old is ever re-sent after a newer reply', () => {
-  it('undo: first reply refused, a copy waits, "undo" comes: the person gets only "Removed", never a stale "Got it"; no rows', async () => {
+  // Production readiness R5-1 (23 Nov 2026): a reply that never reached the person now goes again ONCE when they next text, flagged
+  // ("My last message may not have reached you. Here it is again:") and BEFORE the answer to the new text, never after it. So the refused
+  // "Got it" below now arrives once, flagged, ahead of "Removed" / the taxi reply (these two tests pinned that it never arrived at all).
+  it('undo: first reply refused, a copy waits, "undo" comes: the lost "Got it" goes once, flagged, before "Removed"; never after it; no rows', async () => {
     const w = await transportWorld({ webhookWaitMs: 20 });
     const h = holdThenRefuse(w);
     await w.loop(SANDWICH, 'a1');
@@ -130,13 +133,17 @@ describe('H1 / M1. nothing old is ever re-sent after a newer reply', () => {
     await vi.waitFor(() => expect(received(w).some((t) => /^Removed/.test(t))).toBe(true));
     await pause(100);
     expect(cash(w)).toBe(0);
-    expect(received(w).filter((t) => GOT_IT.test(t))).toHaveLength(0);
-    expect(asked(w).filter((t) => GOT_IT.test(t))).toHaveLength(1); // the refused first try only
+    expect(received(w).filter((t) => GOT_IT.test(t))).toHaveLength(1); // the stored reply, delivered by the flagged resend
+    expect(asked(w).filter((t) => GOT_IT.test(t))).toHaveLength(1); // the refused first try only (the resend starts with its flag line)
+    const again = asked(w).findIndex((t) => t.startsWith(`${LAST_REPLY_AGAIN}\n\nGot it, £4.50 on a sandwich`));
+    expect(again).toBeGreaterThan(0);
+    expect(asked(w).filter((t) => t.startsWith(LAST_REPLY_AGAIN))).toHaveLength(1);
+    expect(again).toBeLessThan(asked(w).findIndex((t) => /^Removed/.test(t)));
     expect(asked(w).at(-1)).toMatch(/^Removed/);
     expect(opsCounts().duplicateTexts).toBe(1);
   });
 
-  it('taxi: first reply refused, a copy waits, a taxi spend comes: the taxi reply is the last thing sent; two rows', async () => {
+  it('taxi: first reply refused, a copy waits, a taxi spend comes: the lost reply goes once, flagged, then the taxi reply last; two rows', async () => {
     const w = await transportWorld({ webhookWaitMs: 20 });
     const h = holdThenRefuse(w);
     await w.loop(SANDWICH, 'a1');
@@ -151,7 +158,9 @@ describe('H1 / M1. nothing old is ever re-sent after a newer reply', () => {
     expect(cash(w)).toBe(2);
     expect(asked(w).filter((t) => GOT_IT.test(t))).toHaveLength(1);
     expect(asked(w).at(-1)).toMatch(/taxi/);
-    expect(received(w).filter((t) => /sandwich/.test(t))).toHaveLength(0);
+    expect(received(w).filter((t) => /sandwich/.test(t))).toHaveLength(1); // the stored reply, delivered once by the flagged resend
+    expect(asked(w).filter((t) => t.startsWith(LAST_REPLY_AGAIN))).toHaveLength(1);
+    expect(asked(w).findIndex((t) => t.startsWith(LAST_REPLY_AGAIN))).toBeLessThan(asked(w).length - 1);
   });
 
   it('M1: a split "yes" whose first reply failed: the copy is dropped, so nothing arrives out of order', async () => {
@@ -289,10 +298,10 @@ describe('L1. a turn that told them to try again is not answered: the retry runs
     expect(TRY_AGAIN_LINES.has("I couldn't reach the shops just now. Try again in a bit.")).toBe(true);
   });
 
-  it('in the turn: "I can\'t search shops right now. Try again later." then the same text at 5 s runs', async () => {
+  it('in the turn: the search-off line (findOff) then the same text at 5 s runs', async () => {
     const w = await transportWorld({ switches: ['SEARCH_ENABLED'] });
     await w.loop(KETTLE, 'k1');
-    expect(asked(w).at(-1)).toMatch(/Try again later/);
+    expect(asked(w).at(-1)).toBe(findOff()); // (R8-11: it now says when, "Ask me again tomorrow")
     sec(w, 5);
     await w.loop(KETTLE, 'k2');
     expect(inboxCount(w, KETTLE)).toBe(2);

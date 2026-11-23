@@ -48,6 +48,8 @@ import { passkeyOn } from './config';
 import { PASSKEY_TRUST_MS, strongCredential } from './strength';
 import { undoPayeeChange } from './payeeChange';
 import * as copy from '../copy/security';
+import { bookingsCancelled } from '../copy/sendMoney';
+import { bookedChanged } from '../brain/sendWhen';
 
 type Env = Record<string, string | undefined>;
 
@@ -122,6 +124,10 @@ export function notMe(state: UserState, normalised: string, now: Date, env: Env 
     state.sendPayees = state.sendPayees.filter((p) => !youngPayee(p, now));
     if (state.sendPayees.length === 0) delete state.sendPayees;
   }
+  // Production readiness (R2-4): payments booked for later (whoever booked them) are cancelled too, and the reply says how many.
+  let booked = 0;
+  for (const b of state.scheduledSends ?? []) if (b.status === 'waiting') { b.status = 'cancelled'; booked += 1; }
+  if (booked > 0) bookedChanged();
   delete state.verifyLinks;
   if (state.passkey) {
     delete state.passkey.challenge;
@@ -131,7 +137,8 @@ export function notMe(state: UserState, normalised: string, now: Date, env: Env 
   }
   const lock = (state.lock ??= {});
   const recent = (lock.notMeAt ?? []).filter((a) => within(a, now, NOT_ME_RATE_WINDOW_MS));
-  const reply = recent.length < NOT_ME_REPLIES_PER_DAY ? (send ? copy.NOT_ME_DONE_SEND : copy.NOT_ME_DONE) : null;
+  const done = send ? copy.NOT_ME_DONE_SEND : copy.NOT_ME_DONE;
+  const reply = recent.length < NOT_ME_REPLIES_PER_DAY ? (booked > 0 ? `${done}\n${bookingsCancelled(booked)}` : done) : null;
   lock.notMeAt = [...recent, now.toISOString() as IsoTime].slice(-NOT_ME_REPLIES_PER_DAY);
   return { handled: true, reply };
 }

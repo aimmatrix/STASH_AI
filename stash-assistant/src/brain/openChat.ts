@@ -25,6 +25,7 @@ import { everydaySplit, isRefundCredit } from '../engine/filters';
 import { isPersonToPerson, looksLikePerson, merchantName } from '../engine/normalise';
 import { dayWords } from './context';
 import { capByBalance } from '../engine/balanceCap';
+import { goalReviewsBefore } from '../engine/goals';
 import { privateModeOn } from '../lock/privateMode';
 
 /** Review fix 2 (finding 7): said to the model in place of what is left, when the balance holds it down and private mode is on. */
@@ -283,11 +284,16 @@ export function billDatesUntil(snap: Snapshot, horizon: IsoDay): { what: string;
   return out.sort((x, y) => (x.iso < y.iso ? -1 : x.iso > y.iso ? 1 : y.amount - x.amount));
 }
 
+const PAY_KINDS = new Set(['salary', 'wages', 'benefit', 'allowance', 'student_loan']);
+
 /** Their next pay: the soonest expected income from today on (an excluded one never), or null. */
 export function nextPayOf(snap: Snapshot): { label: string; on: IsoDay; amount: Pence } | null {
-  const next = snap.analysis.incomes
+  const ahead = snap.analysis.incomes
     .filter((s) => s.status !== 'excluded' && s.nextExpected && s.nextExpected >= snap.today)
-    .sort((x, y) => (x.nextExpected! < y.nextExpected! ? -1 : x.nextExpected! > y.nextExpected! ? 1 : y.typicalAmount - x.typicalAmount))[0];
+    .sort((x, y) => (x.nextExpected! < y.nextExpected! ? -1 : x.nextExpected! > y.nextExpected! ? 1 : y.typicalAmount - x.typicalAmount));
+  // Production readiness (R4-6): "payday" is their pay: a counted salary, wages, benefit, allowance or student loan first. A flatmate's
+  // transfer or an uncounted side stream is named only when no counted pay is expected.
+  const next = ahead.find((s) => s.counted && PAY_KINDS.has(s.kind)) ?? ahead.find((s) => s.counted) ?? ahead[0];
   return next ? { label: next.label, on: next.nextExpected as IsoDay, amount: next.typicalAmount } : null;
 }
 
@@ -302,9 +308,12 @@ export function moneyInBetween(state: UserState, snap: Snapshot, from: IsoDay, t
   return txns.filter((t) => t.amount > 0 && t.date >= from && t.date <= to && t.type !== 'transfer_own' && t.category !== 'Savings' && !isRefundCredit(t) && !skip?.has(t.id)).reduce((s, t) => s + t.amount, 0);
 }
 
-/** Whole weeks from `today` to `day` (rounded, never below 0): the same count moneyFacts gives a goal. */
+/**
+ * The weeks to a goal's day, never below 0. Production readiness (R4-5): the one shared count, the Sunday reviews before the day
+ * (engine/goals.ts goalReviewsBefore), the same one the proposal used, so a goal just set up is on track.
+ */
 export function weeksUntilDay(today: IsoDay, day: IsoDay): number {
-  return Math.max(0, Math.round((Date.parse(day) - Date.parse(today)) / (7 * 86_400_000)));
+  return goalReviewsBefore(today, day);
 }
 
 /** A goal's pace, worked out by the engine: what it reaches by its day at the weekly amount, and what a week would need. Null without a day. */
@@ -542,7 +551,7 @@ export function moneyFacts(state: UserState, snap: Snapshot, o: { ask?: string }
     .map(({ value: _v, ...r }) => r) : [];
 
   const goals = state.goals.filter((g) => g.status === 'active' || g.status === 'paused').map((g) => {
-    const weeks = g.targetDate ? Math.max(0, Math.round((Date.parse(g.targetDate) - Date.parse(today)) / (7 * 86_400_000))) : null;
+    const weeks = g.targetDate ? weeksUntilDay(today, g.targetDate) : null; // R4-5: the shared count
     const months = g.targetDate ? Math.max(0, Math.round((Date.parse(g.targetDate) - Date.parse(today)) / (30.44 * 86_400_000))) : null;
     if (weeks !== null) counts.push(`${weeks} weeks`, `${weeks} week`);
     if (months !== null) counts.push(`${months} months`, `${months} month`);

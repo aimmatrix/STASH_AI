@@ -337,14 +337,15 @@ describe('A4: the requests one find or lookup may make', () => {
 });
 
 describe('A4: finds in flight per person, and requests a minute for the service', () => {
-    it('a third find while two of theirs run is "not now" (disabled): no fetch, nothing spent; another person is not held up', async () => {
+    // (Production readiness R7-6, Builder F: "not now" for a minute is its own status, 'busy', so the reply can say "in a minute".)
+    it('a third find while two of theirs run is "not now" (busy): no fetch, nothing spent; another person is not held up', async () => {
         let open: () => void = () => {};
         const hold = new Promise<void>((r) => { open = r; });
         store.put(person('u2'));
         const d = deps(store, { fetchImpl: parallel({ hold }).impl });
         const first = findOptions('u1', kettleRequest(), DAY, d);
         const second = findOptions('u1', kettleRequest({ query: 'toaster' }), DAY, d);
-        expect((await findOptions('u1', kettleRequest({ query: 'microwave' }), DAY, { ...d, fetchImpl: noFetch })).status).toBe('disabled');
+        expect((await findOptions('u1', kettleRequest({ query: 'microwave' }), DAY, { ...d, fetchImpl: noFetch })).status).toBe('busy');
         expect(store.get('u1')?.searchUse?.finds).toBe(2);
         const other = findOptions('u2', kettleRequest(), DAY, d);
         open();
@@ -385,7 +386,7 @@ describe('A4: finds in flight per person, and requests a minute for the service'
         const c = countingFetch((async () => json({})) as unknown as typeof fetch, store, () => NOW, searchLimits(env), () => {}, { perMinute: 2 });
         await c.fetch('https://api.parallel.ai/v1/search');
         await c.fetch('https://api.parallel.ai/v1/search');
-        expect((await findOptions('u1', kettleRequest(), DAY, deps(store, { env, fetchImpl: noFetch }))).status).toBe('disabled');
+        expect((await findOptions('u1', kettleRequest(), DAY, deps(store, { env, fetchImpl: noFetch }))).status).toBe('busy'); // (R7-6: a find says "in a minute")
         expect((await lookupGroceryPrice('u1', milk, deps(store, { env, fetchImpl: noFetch }))).status).toBe('disabled');
         expect(store.get('u1')?.searchUse).toBeUndefined();
     });

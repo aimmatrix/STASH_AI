@@ -56,6 +56,22 @@ const BOT = new RegExp([
   String.raw`^(?:who|what) (?:are|r) (?:you|u)$`,
 ].join('|'));
 
+/**
+ * Production readiness (R3-13): the FCA line is about Stash. A regulator question that names Stash ("are you fca regulated", "is this app
+ * authorised") or names nothing else gets it; one about another firm ("is klarna fca regulated", "is this lender licensed") does not.
+ */
+const NAMES_ME = /\b(?:you|u|stash|stash'?s|this app|the app|your app|yous)\b/;
+const ASK_WORDS = new Set([
+  'is', 'are', 'r', 'am', 'was', 'do', 'does', 'did', 'have', 'has', 'can', 'will', 'would', 'could', 'should', 'be', 'been', 'get', 'got',
+  'by', 'with', 'under', 'the', 'a', 'an', 'of', 'in', 'on', 'for', 'to', 'and', 'or', 'not', 'so', 'it', 'this', 'that', 'its', "it's",
+  'properly', 'actually', 'really', 'fully', 'officially', 'legally', 'even', 'still', 'what', 'which', 'who', 'how', 'any', 'all',
+  'fca', 'pra', 'uk', 'financial', 'conduct', 'authority', 'regulated', 'regulation', 'regulations', 'regulator', 'regulators',
+  'authorised', 'authorized', 'authorisation', 'authorization', 'licensed', 'licenced', 'registered', 'safe', 'secure', 'legit', 'legal',
+]);
+function aboutStash(t: string): boolean {
+  return NAMES_ME.test(t) || t.split(/\s+/).every((w) => ASK_WORDS.has(w));
+}
+
 const LEAD = /^(?:hey|hi|hello|ok|okay|so|um|erm|stash|quick question|just wondering|honestly|seriously|be honest|wait|sorry|but)\s+/;
 const TAIL = /\s+(?:please|pls|though|then|honestly|tho|really|actually|lol)$/;
 
@@ -66,7 +82,7 @@ export function trustAnswer(raw: string, o: { dataView: boolean } = { dataView: 
   if (!t || t.split(/\s+/).length > MAX_WORDS) return null;
   if (BOT.test(t)) return copy.TRUST_BOT;
   if (ADMIN.test(t)) return copy.TRUST_NO_ADMIN;
-  if (FCA.test(t)) return copy.TRUST_FCA;
+  if (FCA.test(t)) return aboutStash(t) ? copy.TRUST_FCA : null;
   if (REGULATED.test(t)) return copy.TRUST_REGULATED;
   if (EXPORT.test(t)) return o.dataView ? null : copy.TRUST_EXPORT_OFF;
   if (SELL.test(t)) return copy.TRUST_NO_SELL;

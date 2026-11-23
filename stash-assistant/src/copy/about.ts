@@ -4,6 +4,8 @@
 // (brain/stop.ts) and the age rule (PRIVACY_POLICY.md section 9: 13 and over, a parent or guardian's okay under 18).
 // Short, plain, kind. No em dashes.
 
+import { exampleAmount } from './format';
+
 export const SUPPORT_EMAIL = 'support@stashai.co.uk';
 /** PRIVACY_POLICY.md section 9: the minimum age to use Stash. */
 export const MIN_AGE = 13;
@@ -29,7 +31,7 @@ export const aboutCopy = {
     `I can't cancel subscriptions for you, as Stash can only read your bank. You can cancel ${name} ${where}.${amount ? ` That saves ${amount} each time.` : ''} Once it stops, I'll stop counting it.`,
 
   budgetLower: (budget: string, target: string, diff: string) =>
-    `Your weekly amount is ${budget}, worked out from your money in and your bills, so I can't set it by hand. To keep to ${target}, put the other ${diff} a week towards a goal (try "save £200 for a rainy day by March") and I'll take it off each week.`,
+    `Your weekly amount is ${budget}, worked out from your money in and your bills, so I can't set it by hand. To keep to ${target}, put the other ${diff} a week towards a goal (try "save ${exampleAmount(20_000, 'goal')} for a rainy day by March") and I'll take it off each week.`,
   budgetHigher: (budget: string) =>
     `I can't raise your weekly amount: ${budget} is what's left after your bills and a small cushion, so spending more would eat into your bill money.`,
   BUDGET_NO_FIGURE: "I can't set your weekly amount by hand: I work it out from your money in and your bills, so it stays true. To spend less than it, start a goal for the difference and I'll take it off each week.",

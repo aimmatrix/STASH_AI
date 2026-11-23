@@ -123,8 +123,10 @@ const wordsOf = (s: string): string[] => s.toLowerCase().split(/[^\p{L}\p{N}]+/u
  */
 const SAVINGS_TYPE = /SAV|ISA|POT|DEPOSIT/i;
 const CURRENT_TYPE = /TRANSACTION|CURRENT|CHECKING/i;
+/** R4-10: an account's name says savings by whole words ("Easy Saver", "Cash ISA", "Holiday pot"), never by letters inside a name ("Louisa", "Isabel"). */
+const SAVINGS_NAME = /\b(?:savings?|saver|isa|lisa|pots?|reserve)\b/i;
 const KIND_WORDS: [RegExp, (r: BalanceRow) => boolean][] = [
-  [/^(?:saving|saver|isa|save|pot)$/, (r) => !r.card && (SAVINGS_TYPE.test(r.type ?? '') || (!CURRENT_TYPE.test(r.type ?? '') && /sav|isa|pot|reserve/i.test(r.account)))],
+  [/^(?:saving|saver|isa|save|pot)$/, (r) => !r.card && (SAVINGS_TYPE.test(r.type ?? '') || (!CURRENT_TYPE.test(r.type ?? '') && SAVINGS_NAME.test(r.account)))],
   [/^(?:current|checking|everyday|main|spending|daily)$/, (r) => !r.card && (CURRENT_TYPE.test(r.type ?? '') || (!SAVINGS_TYPE.test(r.type ?? '') && /current|checking|everyday|main|spending/i.test(r.account)))],
   [/^(?:card|credit|creditcard|amex|visa|mastercard)$/, (r) => r.card],
 ];

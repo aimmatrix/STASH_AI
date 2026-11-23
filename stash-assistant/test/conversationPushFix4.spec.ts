@@ -294,7 +294,7 @@ describe('8 (M1). a refund is matched to its own shop\'s purchase, never another
     const w = await reviewed();
     const out = await w.ask('where did my money go this week');
     expect(out).toMatch(/• Shopping £59\.99/);
-    expect(out).toMatch(/• Money back -£45/);
+    expect(out).toMatch(/• Money back £45$/m); // (R8-16: no minus sign in a text)
   });
 });
 
@@ -337,7 +337,7 @@ describe('6 (H5). a kind\'s figure is the breakdown\'s, on every path, plan swit
       const w = await reviewed(mode === 'plan switch off' ? { switches: DEMO_SWITCHES } : {});
       if (mode === 'plan switch on, plan saved') { await w.ask('build my budget from my spending'); await w.ask('yes'); expect(w.s().categoryPlan).toBeTruthy(); }
       const breakdown = await w.ask('where did my money go this week');
-      const back = pounds(/• Money back -(£[\d.,]+)/.exec(breakdown)![1]);
+      const back = pounds(/• Money back (£[\d.,]+)/.exec(breakdown)![1]);
       expect(back).toBe(45);
       const own = new Set((w.s().categoryPlan?.targets ?? []).map((x) => x.category as string));
       let checked = 0;

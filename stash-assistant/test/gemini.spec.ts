@@ -86,7 +86,9 @@ describe('gemini client: request shape', () => {
       + 'knownAboutUser is what they told you before: use it when it helps, in a few words, never "I remember". '
       + 'recent is the chat so far, oldest first, each with when it was said: use it for follow-ups; for "what did we talk about yesterday" use only the turns whose when is that day. '
       // (Terra round 6, G1: the advice rule says what advice is, a pick or a should; the old blanket line made the cheap model deny overdraft questions.)
-      + "Never pick an investment, credit or tax product or say what to do with one; explaining how one works is fine. If you're unsure what they mean, ask.",
+      + "Never pick an investment, credit or tax product or say what to do with one; explaining how one works is fine. If you're unsure what they mean, ask. "
+      // R8-3 (23 Nov 2026): no markdown or em dashes.
+      + 'Plain text only: no asterisks, no # headings, no em dashes.',
     );
   });
 

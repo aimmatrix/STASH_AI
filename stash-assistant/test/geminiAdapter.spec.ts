@@ -168,11 +168,16 @@ describe('gemini safety net: a 400 is retried once, plain', () => {
     expect(t.calls).toHaveLength(4); // still tries the full settings first
   });
 
-  it('only a 400: a 429, 500 or 403 is never retried', async () => {
-    for (const status of [403, 429, 500]) {
+  // Production readiness (R3-8) changed this: a 429 or a 5xx is now sent once more (prodReadyGemini.spec.ts); a 403 still never is.
+  it('the plain safety net is for a 400 only; a 403 is never retried, a 429 or 500 once (not plain)', async () => {
+    const t403 = fakeFetch(() => bad(403));
+    expect(await createGeminiClient({ apiKey: 'k', model: 'm', fetchImpl: t403.fn, retryDelayMs: 0 }).reply('x', ctx)).toBeNull();
+    expect(t403.calls).toHaveLength(1);
+    for (const status of [429, 500]) {
       const t = fakeFetch(() => bad(status));
-      expect(await createGeminiClient({ apiKey: 'k', model: 'm', fetchImpl: t.fn }).reply('x', ctx)).toBeNull();
-      expect(t.calls).toHaveLength(1);
+      expect(await createGeminiClient({ apiKey: 'k', model: 'm', fetchImpl: t.fn, retryDelayMs: 0 }).reply('x', ctx)).toBeNull();
+      expect(t.calls).toHaveLength(2);
+      expect(t.calls[1].body.generationConfig.thinkingConfig).toEqual(t.calls[0].body.generationConfig.thinkingConfig);
     }
   });
 

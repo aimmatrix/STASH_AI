@@ -42,7 +42,7 @@ import { applyDemoFeed, demoBanksOnly } from '../fixtures/demoBanks';
 import { addDays, diffDays, localAt, localMinutes, localParts, toIsoDay, toLocalIsoDay, weekdayOf } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import * as copy2 from '../copy/linking';
-import { dueTomorrow, isLinking, relinkMessage } from '../brain/linking';
+import { dueTomorrow, finishStuckReading, isLinking, relinkMessage } from '../brain/linking';
 import { promisedLater } from '../brain/promised';
 import { founderClock, settleTrialPrice, trialDue, trialPhase, updatesStopped } from '../brain/trial';
 import { founderPausePlan, settleFounderPause } from '../billing/founderPause';
@@ -64,7 +64,7 @@ import { isDormant } from '../lock/dormant'; // security S4.5 (DORMANT_GUARD=1 o
 import { hiddenFormText, hiddenTemplateFor } from '../lock/hiddenForm';
 import { heldOfKind, LOCKED_PARTS, privateModeOn, privateProactive, type HeldParts } from '../lock/privateMode'; // security S4.4 (PASSKEY_ENABLED=1 only)
 import { bankRequiredTick, lockedOut, reapproving } from '../brain/bankRequired'; // run 8 task 18.1, run 9 task 20.3 (BANK_REQUIRED=1 only)
-import { EOD, EVENING, FEED, HELD, lastFeedDay, planTick, recordSlotKeys, REMINDER, SLOTS } from './slots';
+import { EOD, EVENING, FEED, HELD, lastFeedDay, planTick, recordSlotKeys, REMINDER, SLOTS, slotKey } from './slots';
 import { capExempt, composeProactive, EVENT_TEXT_HOUR, MAY_CARRY_QUESTION, MESSAGE_KIND, PROMISED, proactiveAllowed, reminderImportance, templateLead, type Part, type ReminderFacts } from './proactive';
 import * as tpl from '../transport/templates';
 import { planOn, reviewAutoChange, reviewPlanOf, reviewSuggestion, suggestionOffered } from '../brain/planTurn';
@@ -371,6 +371,7 @@ export async function tickAll(deps: Deps, now: Date = deps.clock.now(), opts: Ti
   await sendMoneyTick(deps, now); // hardening B7 (DAT-14): pending payments no check in this process watches; SEND_MONEY_ENABLED=1 only
   try { await sendLaterTick(deps, now); } catch (err) { deps.log?.(`booked payments not fired (${safeError(err)})`); } // SEND_LATER_ENABLED=1 only
   try { await pendingRevokeTick(deps, now); } catch (err) { deps.log?.(`kept bank revokes not tried (${safeError(err)})`); } // hardening B9 (DAT-6)
+  try { await finishStuckReading(deps, now); } catch (err) { deps.log?.(`tick failed: sign-ups left reading not finished (${safeError(err)})`); } // R7-2
   const ms = Date.now() - started;
   if (ms >= TICK_SLOW_LOG_MS || late > 0 || skipped > 0) {
     deps.log?.(`tick: ${users.length} users in ${ms} ms${late ? `, ${late} past the ${Math.round(budget / 1000)} s limit` : ''}${skipped ? `, ${skipped} still running from an earlier tick` : ''}`);
@@ -381,7 +382,11 @@ export async function tickAll(deps: Deps, now: Date = deps.clock.now(), opts: Ti
 async function fireSlot(c: Ctx, hhmm: string, opts: AdvanceOptions): Promise<void> {
   const { state } = c;
   // 18:00: the evening message. It also carries the trial messages, which go out whatever else is happening
-  // (website sign-ups, even while still linking a bank), so it decides for itself who is live.
+  // (website sign-ups, even while still linking a bank), so it decides for itself who is live. (Production readiness R7-3: not before
+  // the bank link itself, when the free week has not started: brain/trial.ts trialStepToday.)
+  // Production readiness (R6-3): today's 13:00 bank read failed: it is tried once more now, before the evening message, so tonight's
+  // figures are not built on old data. The 18:00 slot runs once a day, so this is the one retry.
+  if (hhmm === EVENING && feedRetryDue(c)) await bankFeed(c, opts);
   if (hhmm === EVENING) return evening(c);
   // Run 9 task 21.3 (STOP_BANK_ENABLED=1 only; unset, a stopped person's bank is read as before): no bank read while stopped. After
   // STOPPED_DISCONNECT_DAYS every bank is disconnected, silently (bank/stopped.ts).
@@ -862,6 +867,17 @@ function heldPayParts(c: Ctx, snap?: Snapshot): Part[] {
 // ---------------------------------------------------------------------------
 
 /** The transactions the persona's bank feed brings for a day (none until the day after sign-up). */
+/**
+ * Production readiness (R6-3): a real bank whose read today (the 13:00 slot ran) did not land: a working bank not read today. The same
+ * guards as the 13:00 read (not while stopped with STOP_BANK_ENABLED, still linking, after an unpaid trial, or locked out).
+ */
+function feedRetryDue(c: Ctx): boolean {
+  const { state } = c;
+  if (!state.bank || demoBanksOnly(state) || stoppedNoRead(state) || isLinking(state) || updatesStopped(state.profile, c.at) || lockedOut(state, c.at)) return false;
+  if (!(state.flags.slotsFired ?? []).includes(slotKey(c.userId, 'feed', c.day))) return false;
+  return banksOf(state).some((b) => b.status === 'ok' && b.lastSyncDay !== c.day);
+}
+
 function feedTxns(state: UserState, day: IsoDay, everyday: boolean): Txn[] {
   const persona = getPersona(state.profile.personaId);
   const joinDay = toLocalIsoDay(new Date(state.profile.joinedAt), timeZoneFor(state.profile));
@@ -888,6 +904,7 @@ async function bankFeed(c: Ctx, opts: AdvanceOptions): Promise<void> {
   // sync, so its persona day keeps landing below. Any other bank (plaid, truelayer, mono) takes this path exactly as before.
   if (c.state.bank && !demoBanksOnly(c.state)) {
     const out = await syncBank(c.deps, c.userId, c.at, { reason: 'daily', ...(opts.silent ? { silent: true } : {}) });
+    if (out.status === 'failed') countOp('bankSyncFailures'); // R6-3: a count only
     c.sent.push(...out.messages);
     // The bank just ended the consent: the one re-link text goes now if the daily rule allows, otherwise it stays owed.
     // Run 8 task 18.1 (BANK_REQUIRED=1 only; unset, false and nothing changes): one re-link line a day in the grace period, or the re-approval.
@@ -1259,7 +1276,8 @@ function weeklyReviewParts(c: Ctx, snap: Snapshot): Part[] {
   if (flags.reviewSentWeek === plan.weekStart) return [];
 
   // The week's goal money was set aside from this week's budget: it's now saved.
-  state.goals = state.goals.map((g) => (g.status === 'active' && g.weeklyContribution > 0 ? addToGoal(g, g.weeklyContribution) : g));
+  // (Production readiness, R4-12: never past the target: £980 of £1,000 with £50 a week saves £20 and is done, never "£1,030 of £1,000".)
+  state.goals = state.goals.map((g) => (g.status === 'active' && g.weeklyContribution > 0 ? addToGoal(g, Math.min(g.weeklyContribution, Math.max(0, g.target - g.saved))) : g));
 
   const nextPlan = planWeek({
     incomes: analysis.incomes, obligations: analysis.obligations, goals: state.goals,

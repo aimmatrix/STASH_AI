@@ -579,7 +579,8 @@ export function resultText(
 ): string {
   if (!result || result.status === 'error') return copy.findFailed();
   if (result.status === 'rate_limited') return copy.findQuotaUsed();
-  if (result.status === 'disabled') return copy.findOff();
+  if (result.status === 'disabled' || result.status === 'ceiling') return copy.findOff();
+  if (result.status === 'busy') return copy.findBusy(); // (R7-6: the minute's burst, or another of their finds still running)
   if (result.status === 'unsupported_market') return extra.wide ? copy.findNotThere(placeName(request.country)) : copy.findOnlyUk();
   // HOME_COUNTRY_ENABLED=1, a search in another currency than the person's own (a UK bank, living in Canada): prices show in that
   // currency, and the leave line (their week is in their own currency; Stash never converts) gives way to one note saying so.

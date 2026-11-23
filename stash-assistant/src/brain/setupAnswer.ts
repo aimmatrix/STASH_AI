@@ -73,7 +73,7 @@ const CORRECTS_LAST = /^(?:(?:no|nah|nope)[, ]+(?:i (?:meant|mean|was asking|ask
  */
 export function yesWithOwnFigure(raw: string, q: Question): boolean {
   const t = normaliseText(String(raw ?? '')).replace(/[!,]+/g, ' ').replace(/\.(?!\d)/g, ' ').replace(/\s+/g, ' ').trim();
-  const m = /^(?:yes|yeah|yep|yup|ya)\b(?:\s+(?:it'?s|its|it is|it was|now|that'?s right|thats right|correct|yes|it went up to|went up to|up to|gone up to))*\s+[£$€₦]?(\d[\d,]*(?:\.\d{1,2})?)(?:\s+now)?$/.exec(t);
+  const m = /^(?:yes|yeah|yep|yup|ya)\b(?:\s+(?:it'?s|it is|it was|now|that'?s right|correct|yes|it went up to|went up to|up to|gone up to))*\s+[£$€₦]?(\d[\d,]*(?:\.\d{1,2})?)(?:\s+now)?$/.exec(t);
   return !!m && !/\?/.test(String(raw ?? '')) && figuresIn(q.prompt).has(m[1].replace(/,/g, '').replace(/\.00$/, ''));
 }
 
@@ -145,7 +145,7 @@ const WAY_OUT_WIDE = /^(?:please |pls |just |ok |okay |oh |ah |nah |no )?(?:skip
  * Fix round 5 (H4): "I don't know" in its usual forms. Never an option pick and never a yes or a no: at a set-up question it is asked
  * again once with a one-line help, then let go; at "By when?" it means no date.
  */
-const DONT_KNOW = /^(?:(?:i|i'?m|im|honestly|tbh|um|erm|hmm|oh)\s+)*(?:not sure|unsure|dunno|idk|dont know|don'?t know|do not know|no idea|no clue|not a clue|cant remember|can'?t remember|can'?t say|cant say)(?: (?:lol|lmao|haha|mate|tbh|really|sorry|yet|either|to be honest|what it is|what that is|which))*$/;
+const DONT_KNOW = /^(?:(?:i|i'?m|honestly|tbh|um|erm|hmm|oh)\s+)*(?:not sure|unsure|dunno|idk|dont know|don'?t know|do not know|no idea|no clue|not a clue|cant remember|can'?t remember|can'?t say|cant say)(?: (?:lol|lmao|haha|mate|tbh|really|sorry|yet|either|to be honest|what it is|what that is|which))*$/;
 export function dontKnow(raw: string): boolean {
   return DONT_KNOW.test(normaliseText(String(raw ?? '')).replace(/[.!?]+$/, '').trim());
 }
@@ -177,7 +177,7 @@ export function plainYesNo(raw: string): boolean {
 }
 
 /** An amount said as one, with a little filler: "£600", "about 600", "1k", "a grand", "£1,200 total", "it's £600". */
-const AMOUNT_REPLY = /^(?:(?:about|around|roughly|maybe|say|probably|like|just|only|it'?s|its|it is|i'?d say|id say|aiming for|target|make it|let'?s say|lets say)\s+)*(?:[£$€₦]?\s?\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|[£$€₦]?\s?\d+(?:\.\d{1,2})?)\s?(?:k|grand|quid|pounds?)?(?:\s+(?:ish|or so|total|in total|all in|please|pls|tops|max|maybe))*$|^(?:about |around |roughly |maybe |say )?(?:a|one) grand$/;
+const AMOUNT_REPLY = /^(?:(?:about|around|roughly|maybe|say|probably|like|just|only|it'?s|it is|i'?d say|aiming for|target|make it|let'?s say)\s+)*(?:[£$€₦]?\s?\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|[£$€₦]?\s?\d+(?:\.\d{1,2})?)\s?(?:k|grand|quid|pounds?)?(?:\s+(?:ish|or so|total|in total|all in|please|pls|tops|max|maybe))*$|^(?:about |around |roughly |maybe |say )?(?:a|one) grand$/;
 
 /** Words a goal's name never is: a request, a command, a question, a spend, a split, a memory instruction. */
 const NOT_A_NAME = /\?|^(?:help|menu|info|information|hi|hello|hey|thanks|thank you|undo|stop|pause|resume|start|daily (?:on|off)|reminders? (?:on|off)|delete|remove|export|link|balance|goals?|my goals?|what|whats|how|when|where|why|who|which|is|are|am|do|does|did|can|could|should|will|tell|show|list|give|find|send|pay|transfer|cancel|change|update|set|turn|switch)\b|\b(?:forget|remember|spent|spend|spending|bought|split|splitting|owe|owes|owed|lent|paid|sort code|account number|budget|reminders?)\b/;

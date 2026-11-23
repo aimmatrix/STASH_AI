@@ -116,6 +116,8 @@ async function postMessage(
       const short = typeof json.code === 'number' || (typeof json.code === 'string' && /^\d{1,6}$/.test(json.code)) ? `Twilio ${json.code}` : `HTTP ${res.status}`;
       const r: SendResult = { ok: false, error: scrub(`Twilio rejected the message${code}: ${message}`), code: short };
       if (res.status >= 400 && res.status < 500) r.refused = true;
+      // Production readiness R5-1: a rate limit (HTTP 429, Twilio error 20429) certainly created nothing: tried again after the backoff.
+      if (res.status === 429 || json.code === 20429 || json.code === '20429') r.retryable = true;
       return r;
     });
   } catch (err) {

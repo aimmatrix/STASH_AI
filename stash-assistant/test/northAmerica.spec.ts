@@ -104,7 +104,8 @@ describe('switch off: exactly as before', () => {
     for (const v of ['0', 'true', '', ' 1']) expect(lc.askCountry({ NORTH_AMERICA_BANKS_ENABLED: v })).toBe('Which country do you bank in?\n1 The UK\n2 Nigeria');
   });
 
-  it('a +1 number decides nothing and is asked the two-option question; "Canada" is asked again', async () => {
+  // Production readiness (R7-10): "Canada" with the switch off is told once that only the UK and Nigeria work for now, then asked again.
+  it('a +1 number decides nothing and is asked the two-option question; "Canada" is told once, then asked again', async () => {
     expect(countryFromPhone(TORONTO)).toBeUndefined();
     const w = world();
     const { userId } = await onboardUser(w.deps, { name: 'Sam', phone: TORONTO, personaId: 'bank', consent: true, email: 'sam@example.com' });
@@ -115,7 +116,9 @@ describe('switch off: exactly as before', () => {
     const after = w.store.require(userId);
     expect(after.onboarding!.step).toBe('country');
     expect(after.profile.country).toBeUndefined();
-    expect(lastText(after)).toBe('Which country do you bank in?\n1 The UK\n2 Nigeria');
+    expect(lastText(after)).toBe(lc.countryNotYet());
+    await handleInbound(w.deps, { userId, text: 'Canada', channel: 'simulator' });
+    expect(lastText(w.store.require(userId))).toBe('Which country do you bank in?\n1 The UK\n2 Nigeria');
   });
 
   it('Plaid refuses a Canadian or US link before any request', async () => {

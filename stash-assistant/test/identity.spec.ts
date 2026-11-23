@@ -17,6 +17,7 @@ import { createStore } from '../src/store/store';
 import { createClock } from '../src/clock';
 import { createRecordingSender } from '../src/transport/outbox';
 import { createSender } from '../src/transport';
+import { plainForIMessage } from '../src/transport/loopmessage';
 import { onboardUser } from '../src/brain/onboard';
 import { completeLink, findByLinkToken, findByPayToken, findPayer, linkUrl, payUrl } from '../src/brain/linking';
 import { handleInbound } from '../src/brain/router';
@@ -27,6 +28,7 @@ import { createProviders } from '../src/bank';
 import { createCategoryLibrary, learnFromUser } from '../src/engine/categoryLibrary';
 import { runScenario } from '../src/scheduler/scenarios';
 import { registerLinkRoutes } from '../src/server/linkRoutes';
+import { createVault } from '../src/bank/vault';
 import { buildServer, type AppHandlers } from '../src/server/routes';
 import { signStripePayload } from '../src/server/stripe';
 import { createWaitlist } from '../src/server/waitlist';
@@ -57,11 +59,13 @@ async function pages(env: Env = {}, f: typeof fetch = globalThis.fetch as typeof
   const store = createStore();
   const clock = createClock(MON);
   const library = createCategoryLibrary();
-  const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock), library, baseUrl: BASE };
+  const providers = createProviders(env, f, () => clock.now());
+  // (Production readiness R6-2, Builder F: a server always has a vault; with none, a real bank's credential is not kept and the link is
+  // refused. A test vault keeps it, as the simulator does.)
+  const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock), library, baseUrl: BASE, bank: { providers, vault: createVault({ VITEST: '1' }) } };
   const pending: Promise<void>[] = [];
   const app = fastify();
   await app.register(formbody);
-  const providers = createProviders(env, f, () => clock.now());
   registerLinkRoutes(app, { deps, providers, env, baseUrl: BASE, onBackground: (p) => { pending.push(p); } });
   return { store, clock, deps, app, providers, library, done: () => Promise.all(pending) };
 }
@@ -807,8 +811,10 @@ describe('6b. held messages are released once, even when two first texts arrive 
       await settle();
       release();
       await Promise.all([a, b]);
-      expect(w.sent.filter((m) => m.text === welcome)).toHaveLength(1);
-      expect(w.sent.filter((m) => m.text === question)).toHaveLength(1);
+      // (Production readiness R8-2: iMessage is sent the words without the bold stars; the thread keeps them.)
+      const went = (t: string) => (app === 'imessage' ? plainForIMessage(t) : t);
+      expect(w.sent.filter((m) => m.text === went(welcome))).toHaveLength(1);
+      expect(w.sent.filter((m) => m.text === went(question))).toHaveLength(1);
       expect(w.store.require(userId).outbox.slice(0, 2).every((m) => m.delivery?.ok === true)).toBe(true);
       // The second text was read after the welcome, as an ordinary text.
       expect(w.store.require(userId).inbox.map((m) => m.text)).toEqual(['Hi', 'Stash']);

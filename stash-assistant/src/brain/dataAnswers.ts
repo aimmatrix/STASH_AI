@@ -19,7 +19,7 @@ import { isPersonToPerson, looksLikePerson, merchantName } from '../engine/norma
 import { shapes, wholeAsk, wholeMatch } from './askWhole';
 import { correctionShape, periodOf, tidyAsk } from './askRead';
 import {
-  ask, askBare, dayOf, followPeriodReply, shopReply, heldFrom, lineFormat, MONTH_NAMES, monthStart, notesFor, periodIn, periodRange, seen, seesMoneyIn, shiftMonths,
+  ask, askBare, dayOf, followPeriodReply, shopReply, heldFrom, lineFormat, MONTH_NAMES, monthEnd, monthStart, notesFor, periodIn, periodRange, seen, seesMoneyIn, shiftMonths,
   type CodeReply,
 } from './askAnswers';
 import { billDatesUntil, moneyInBetween, nextPayOf, spendingBetween } from './openChat';
@@ -164,7 +164,9 @@ export function averageCompareReply(raw: string, state: UserState, snap: Snapsho
   for (let i = 1; i <= (unit === 'week' ? 4 : 3); i++) {
     const s = unit === 'week' ? addDays(from, -7 * i) : shiftMonths(from, -i);
     if (s < held) break;
-    before.push(spendingBetween(state, snap, s, addDays(s, span)).everyday);
+    // (Production readiness, R4-7: the same days of a shorter month stop at its end: 31 Mar never reads 1 to 3 March as "February".)
+    const end = unit === 'month' && addDays(s, span) > monthEnd(s) ? monthEnd(s) : addDays(s, span);
+    before.push(spendingBetween(state, snap, s, end).everyday);
   }
   if (before.length === 0) return null;
   const avg = Math.round(before.reduce((a, b) => a + b, 0) / before.length);
@@ -277,7 +279,7 @@ const CADENCE_SAID: [RegExp, string][] = [
   [/\b(?:weekly|every week|each week|once a week)\b/, 'weekly'],
   [/\b(?:monthly|every month|each month|once a month)\b/, 'monthly'],
 ];
-const CADENCE_WORDS: Record<string, string> = { weekly: 'every week', fortnightly: 'every two weeks', four_weekly: 'every four weeks', monthly: 'every month', quarterly: 'every three months', termly: 'once a term', yearly: 'once a year' };
+const CADENCE_WORDS: Record<string, string> = { weekly: 'every week', fortnightly: 'every two weeks', semi_monthly: 'twice a month', four_weekly: 'every four weeks', monthly: 'every month', quarterly: 'every three months', termly: 'once a term', yearly: 'once a year' };
 const PAY_CADENCE_RE = /^(?:(?:i'?m|im|i am|i get|i'?m getting|i get|we'?re|we get) paid (every (?:4|four|2|two) weeks|four[- ]?weekly|4[- ]?weekly|fortnightly|every fortnight|bi-?weekly|weekly|every week|monthly|every month|once a month)(?:,? (?:so )?(?:does|do|is|has|did) (?:my (?:budget|week|weekly amount|plan)|stash|you|it) (?:know|knows|get|account for|take(?:s)? that into account|work that out|counted|count it)(?: (?:that|this|it))?(?: (?:right|properly|correctly))?)?|(?:do|does) (?:you|stash|my budget) know (?:i'?m|im|i am|i get) paid (every (?:4|four|2|two) weeks|four[- ]?weekly|fortnightly|weekly|monthly)|how often (?:do|am) i (?:get )?paid|how often (?:does|is) my (?:pay|salary|wages) (?:come in|paid))$/;
 
 /** Reads only. Income: locked in private mode. */
@@ -304,6 +306,9 @@ export function payCadenceReply(raw: string, state: UserState, snap: Snapshot): 
 // "how long will my money last (if i dont work next week)": what Stash can say, and the runway sentence it can work out.
 // ---------------------------------------------------------------------------------------------------------------------------------
 
+/** R4-10: savings by whole word (type 'savings', "Easy Saver", "Cash ISA"), never the letters inside a name ("Louisa", "Isabel"). */
+const SAVINGS_WORDS = /\b(?:savings?|saver|isa|lisa)\b/i;
+
 const LAST_RE = /^(?:and |so |but )?(?:how long (?:will|would|is|does|can|could) (?:my (?:money|cash|savings|balance)|what i(?:'ve| have) got|it) (?:last|go|stretch|keep me going|be enough)(?: me)?|how long can i (?:last|survive|go|manage|get by|keep going)(?: (?:on|with) (?:what i(?:'ve| have)(?: got)?|my money))?|how many (?:days|weeks) (?:will|would|can) (?:my money|it|i) (?:last|go|manage))(?: (?:for|if|when|without|with no|once) .+)?$/;
 
 /**
@@ -313,7 +318,8 @@ const LAST_RE = /^(?:and |so |but )?(?:how long (?:will|would|is|does|can|could)
  */
 export function runwayAskReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
   if (!runwayOn() || !LAST_RE.test(tidyAsk(raw))) return null;
-  const bal = balancesOf(state).rows.filter((r) => !r.card && r.currency === (state.profile.currency ?? 'GBP') && !/sav|isa/i.test(`${r.type ?? ''} ${r.account}`));
+  // (Production readiness, R4-10: a savings account by its type, or by whole words in its name: "Louisa's account" is not an ISA.)
+  const bal = balancesOf(state).rows.filter((r) => !r.card && r.currency === (state.profile.currency ?? 'GBP') && !SAVINGS_WORDS.test(`${r.type ?? ''} ${r.account}`));
   const total = bal.reduce((s, r) => s + r.balance, 0);
   const has = bal.length > 0 && total > 0;
   const until = formatDayShort(addDays(snap.today, 14));

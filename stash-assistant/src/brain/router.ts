@@ -22,7 +22,7 @@ import { isDiscretionarySpend } from '../engine/filters';
 import { activateGoal, addToGoal, proposeGoal } from '../engine/goals';
 import { YES_NO_KINDS, applyAnswer, genericYesNo, skipQuestion } from '../engine/answers';
 import { bankName, nextQuestion } from '../engine/questions';
-import { currentCurrency, floorToPound, foreignMoney, formatExact, formatMoney, moneyMentions, parseMoney, threshold, withCurrency } from '../money';
+import { CURRENCY_SYMBOL, currentCurrency, floorToPound, foreignMoney, formatExact, formatMoney, moneyMentions, parseMoney, threshold, withCurrency } from '../money';
 import { addDays, formatDayMonth, formatDayShort, localMinutes, toLocalIsoDay } from '../clock';
 import { amountFixWording, dontCountWording, logAskReply, removalWording, spendWording, splitWording } from './plainWords';
 import { asksWorkCost, eachFixRead, lentWording, moreSpendWording, ordinalRemovalRead, partPaidRead, pronounRead, rangeSpendWording, repayPlanOf, sameAgainRead, unsavedOweRead, workCostRef, workKeptOut, type RepayPlan } from './referBack';
@@ -31,7 +31,7 @@ import { asksCashLeft, cashLeft, keepCashOut, liveCashOut, readCashOut, readCash
 import * as cashCopy from '../copy/cashOut';
 import { CASH_IN_HAND, GIFT_IN, everydaySpendWording, oneSplitWording, paidPersonWord, workIncomeWording } from './spendShapes';
 import * as moneyInCopy from '../copy/moneyIn';
-import { timeZoneFor } from '../bank/countries';
+import { countryFor, timeZoneFor } from '../bank/countries';
 import { recordInbound } from '../transport/outbox';
 import { track } from '../analytics';
 import { buildChatContext, dayWords, namesToRedact, noSomeonePayee, payerNamesBack, recomputePlan, refresh, threadTurns } from './context';
@@ -41,7 +41,7 @@ import { afterSignupPayee, continueAfterGoal, isLinking, linkingReply, relinkMes
 import { bankRequiredTurn, givesFigure } from './bankRequired';
 import { adoptEarlyLink } from '../bank/state';
 import { lookalikeFor, nearLookalikeFor, ON_DEMAND_WAIT_MS, syncBank } from '../bank/sync';
-import { asOfLine, bankRequiredHelp, samePaymentAsk, samePaymentNearAsk, samePaymentNo, samePaymentYes } from '../copy/linking';
+import { asOfDay, asOfLine, bankRequiredHelp, samePaymentAsk, samePaymentNearAsk, samePaymentNo, samePaymentYes } from '../copy/linking';
 import { trialReply, updatesStopped } from './trial';
 import { billingReply } from './billingText';
 import { learnFromUser } from '../engine/categoryLibrary';
@@ -50,6 +50,7 @@ import { addressName, alwaysStyle, applyStyleChange, changeFromIntent, detailOf,
 import { aboutNotesOrRecap, NOTE_SHOWN_PREFIX } from './threadTalk';
 import * as styleCopy from '../copy/style';
 import { replyBubbles } from '../copy/format';
+import { watchModelFailures } from './modelOutcome';
 import { isFamilyKey, normaliseKey, slugKey } from '../engine/normalise';
 import { forgetEverythingNow, memoryTurn, touchesMemory } from './memoryTurn';
 import { asksWhatIRemember, noteRequest } from './memory';
@@ -57,7 +58,7 @@ import { findLimitSign, findOfferFor, findTurn, withFindOffer, findOn, readFindS
 import { findNotYet } from '../copy/find';
 import { closeForgetAll, forgetAllWaiting, isForgetEverything, knowledgeOn } from './knowledge';
 import {
-  ASKS_AFFORD, ASKS_SAVE, TOPIC_GOAL_OFFER, askedIn, costRange, costReply, newTopic, pointsAt, readOpening, sameSubject, topicLive, topicOn, touchTopic, whenAnswer,
+  ASKS_AFFORD, ASKS_SAVE, TOPIC_GOAL_OFFER, askedIn, costRange, costReply, costUsesWeekLeft, newTopic, pointsAt, readOpening, sameSubject, topicLive, topicOn, touchTopic, whenAnswer,
   type ConversationTopic,
   goalNameFromBefore,
   TOPIC_CLOSE,
@@ -91,7 +92,7 @@ import * as actionCopy from '../copy/actionWords';
 import { NEEDS_BANK, NEEDS_BANK_LINK, NEEDS_PAY_BANK } from '../copy/sendMoney';
 import { scheduledListTurn } from './sendLater';
 import { secretTurn } from './secretTurn';
-import { crisisReply } from './crisisTurn';
+import { crisisClearsFlow, crisisReply } from './crisisTurn';
 import { acceptsOffer, declinesOffer, liveOffer, offerFor } from './offer';
 import { OFFER_DECLINED } from '../copy/offer';
 import { ackReply, fixItFollowUp, helpAgain, improveAsk, improveReply, lastWasShortfall, lastWasWorry, moneyWorry, nextAgain, nextSteps, plainAck, SEE_MONTH_COMMAND, smallTalkReply, vagueFollowUp, worryReply } from './worryTurn';
@@ -154,7 +155,8 @@ import { moneyish, moneyTalk } from './deflect';
 import { errorName, maskUserId } from '../log';
 import { AMOUNT_NOT_CHANGED, AMOUNT_SEND_AGAIN, MODEL_CAP, SEPARATE_SPEND, TURN_FAILED } from '../copy/turn';
 import { MODEL_MESSAGE_MAX_CHARS, SPLIT_TURNS, SPLIT_WINDOW_MS, capInboundText, cleanModelText, looksLikePromptAttack, looksLikeSplitAttack, noteScreenedText } from './promptGuard';
-import { asPerson, modelCapReached } from './modelQuota';
+import { asPerson, modelCapReached, modelMetaFor } from './modelQuota';
+import { configuredProviders } from './llm';
 import { pickReaction } from './reaction';
 import { receiptShopShown } from '../receipts/receipt';
 import { ownWordsTurn } from './ownWordsTurn';
@@ -310,6 +312,8 @@ interface Ctx {
   askedBack?: string;
   /** Run 8 task 18.1 review round 1 (finding 4): this turn is answering with Stash's own figures (FIGURE_ANSWERS): only then is asOf added. */
   figures?: boolean;
+  /** Production readiness (R6-3): the bank has not been read for a while; the first message with a figure ends with this one line. */
+  staleBank?: string;
   /**
    * Security S4.4 (PASSKEY_ENABLED=1, a person in private mode): the NEXT message said is a locked topic (lock/privateMode.ts), set by the
    * turn that produced it (sayLocked). say() uses it once: in private mode the message is sealed behind a verify link; otherwise ignored.
@@ -330,6 +334,8 @@ interface Ctx {
   openTried?: string;
   /** Conversation push: questionTurn's read of this text (null: the model gave nothing): dispatch uses it instead of classifying again. */
   classified?: IntentResult | null;
+  /** Production readiness (R3-8, Builder F): a model call this turn gave nothing because the provider failed (modelOutcome.ts). */
+  modelFailed?: boolean;
 }
 
 /** Run 8 task 18.1: the answers that state Stash's figures from the bank (the day, the week, the bills, how it was worked out). */
@@ -380,7 +386,7 @@ const SEND_ASK_MS = 15 * 60 * 1000;
 function sendAmountOnly(raw: string): number | null {
   if (!sendMoneyOn()) return null;
   const t = normaliseText(raw).replace(/[?!.]+$/, '').trim();
-  const m = /^(?:(?:hey|hi|ok|okay|alright|so|right|then|now|stash|just|please|pls|kindly|quickly|go on|go ahead and|can you|could you|can u|could u|i want to|i wanna|i need to|i'?d like to|id like to)\s+)*(?:send|transfer|pay)\s+(?:over\s+)?(£\s?\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*(?:\.\d{1,2})?\s?(?:quid|pounds?))(?:\s+(?:please|pls|plz|now|for me))?$/.exec(t);
+  const m = /^(?:(?:hey|hi|ok|okay|alright|so|right|then|now|stash|just|please|pls|kindly|quickly|go on|go ahead and|can you|could you|can u|could u|i want to|i wanna|i need to|i'?d like to)\s+)*(?:send|transfer|pay)\s+(?:over\s+)?(£\s?\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*(?:\.\d{1,2})?\s?(?:quid|pounds?))(?:\s+(?:please|pls|plz|now|for me))?$/.exec(t);
   if (!m) return null;
   const pence = moneyMentions(m[1])[0]?.pence ?? parseBareAmount(m[1].replace(/\s?(?:quid|pounds?)$/, ''));
   return pence && pence > 0 ? pence : null;
@@ -406,6 +412,12 @@ function textsJustBefore(state: UserState, text: string, nowMs: number): string[
 const SIDE_REQUESTS = new Set<Intent['type']>([
   'pause', 'resume', 'daily_on', 'daily_off', 'help', 'explain', 'spend_today', 'week_status', 'upcoming_bills', 'goals_list', 'smalltalk',
 ]);
+
+/** "spent 0", "paid £0", "spent ₦0.00": a zero spend, with no sign, a pound sign or the account's own sign. */
+function zeroSpendSaid(t: string): boolean {
+  const own = CURRENCY_SYMBOL[currentCurrency()].replace(/[$]/g, '\\$&');
+  return new RegExp(`\\b(?:spent|paid|spend)\\s+(?:£|${own})?\\s?0(?:\\.0{1,2})?(?=\\s|$)`).test(t);
+}
 
 // ---------------------------------------------------------------------------
 // Entry
@@ -605,7 +617,8 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // Hardening A6 (LLM-3), always on: self-harm or acute distress gets one fixed reply before ANY other reading (paused, signing up, an
   // open question, owe, split, send money, a find, a model). Nothing is saved; no model is called.
   const crisis = crisisReply(state, raw);
-  if (crisis) { state.flow = undefined; c.noShelf = true; return sayIt('reply', crisis); }
+  // (Production readiness R3-1: only the self-harm and life-level replies drop an open flow; the debt, abuse and gambling ones leave it.)
+  if (crisis) { if (crisisClearsFlow(state, raw)) state.flow = undefined; c.noShelf = true; return sayIt('reply', crisis); }
   // Owner test, 21 Nov 2026 (brain/shelf.ts): an inline reply to a question set aside (or one gone stale) picks it back up; so does a reply,
   // however late, to a question that is still the last thing Stash said. A payment's read-back is asked again first, never acted on.
   if (await resumeInline(c, raw)) return;
@@ -786,11 +799,11 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
         return sayIt('question', actionCopy.sendHowMuch(plain.name));
       }
       // Fast transfer (owner, 20 Nov 2026): "add a payee" saves one now (brain/sendMoneyTurn.ts saveCommandTurn), read as typed below.
-      if (plain?.kind === 'payee_add' && !sendMoneyOn()) return sayIt('reply', actionCopy.PAYEE_ADD);
+      if (plain?.kind === 'payee_add' && !sendMoneyOn()) return sayIt('reply', actionCopy.payeeAddLine());
       if (plain?.kind === 'budget') {
         const snapNow = refresh(state, c.now);
         const offered = planOfferFitsBudgetAsk(state, snapNow, c.now) ? withPlanOffer(state, actionCopy.BUDGET_FIXED, c.now) : undefined;
-        return offered ? sayIt('question', offered) : sayIt('reply', `${actionCopy.BUDGET_FIXED} ${actionCopy.BUDGET_GOAL}`);
+        return offered ? sayIt('question', offered) : sayIt('reply', `${actionCopy.BUDGET_FIXED} ${actionCopy.budgetGoalLine()}`);
       }
       if (plain && plain.kind !== 'payee_add') raw = plain.sentence;
     }
@@ -866,7 +879,7 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // Fix round 3 (item 10): "☕️ £3.20": an emoji alone beside the amount names the thing bought.
   if (raw) raw = emojiThing(raw);
   // Hardening C1 (rig T5): "spent -£5 on lunch" was logged as £5. A negative amount beside a spend word is never logged.
-  if (raw && negativeAmount(raw) && /\b(?:spent|spend|paid|bought|cost|log|add)\b/i.test(raw)) return sayIt('reply', notSpendCopy.NEGATIVE);
+  if (raw && negativeAmount(raw) && /\b(?:spent|spend|paid|bought|cost|log|add)\b/i.test(raw)) return sayIt('reply', notSpendCopy.negativeLine());
   // Merge M3 (Part 3, decided): "spent £5 on no", "paid £5 on yes": a reply word is never the thing bought, and an unlabelled £5 is not logged
   // from it. Nothing is logged; one line asks what it was on. ("£5 on no", no spend verb, keeps the menu, XR4-6.)
   { const m = raw ? /^(?:i\s+)?(?:just\s+)?(?:spent|paid)\s+(£\d[\d,]*(?:\.\d{1,2})?)\s+on\s+(?:no|nah|nope|yes|yeah|yep|ok|okay)[\s.!]*$/i.exec(raw.trim()) : null;
@@ -893,7 +906,7 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
       // Hardening C9 (UX-3): a text that was not a goal, at the sign-up goal question, was answered as itself; the goal question is
       // offered again in one line, unless that answer asked something or opened something of its own.
       const asked = c.sent.slice(sentBefore).some((m) => m.kind === 'question' || asksSomething(m.text));
-      if (state.onboarding?.step === 'goal' && !state.flow && !asked && !state.profile.paused) await say(c, 'question', linkingCopy.GOAL_STILL);
+      if (state.onboarding?.step === 'goal' && !state.flow && !asked && !state.profile.paused) await say(c, 'question', linkingCopy.goalStill());
     }
   } else if (restOnly !== undefined) {
     await answerRest(c, raw, refresh(state, c.now));
@@ -966,8 +979,20 @@ function noPayBank(c: Ctx): Promise<void> {
 }
 
 /** Their bank link has ended and they ask for the link again ("link", "reconnect"): it is sent, and the unprompted text is no longer owed. */
+// Production readiness (R1-4): the everyday ways to ask for it too, while a bank needs linking again: "send me a new link", "resend the
+// link", "reconnect my bank", "my bank isnt connecting", "my bank link expired". A short text with a link or connect word and a bank, new,
+// again or send word; never one that says not to, holds a figure, or is a crisis (that reply runs first, routeAll).
+const RELINK_ASK = /^(?:link|re-?link|reconnect|new link|send (?:it|the link) again|resend|again)$/;
+const RELINK_WORD = /\b(?:re-?link\w*|re-?connect\w*|link|links|linking|linked|connect\w*|connection)\b/;
+const RELINK_WITH = /\b(?:bank|banks|again|new|send|resend|re-?send|expired?|expiring|broken|broke|working|stopped|fix|another|account|accounts)\b/;
+const RELINK_NOT = /\b(?:don'?t|dont|do not|no need|never|stop|unlink|disconnect|remove|delete|cancel)\b/;
+function relinkWords(state: UserState, raw: string): boolean {
+  const t = normaliseText(raw).replace(/[.!?]+$/, '').trim();
+  if (RELINK_ASK.test(t)) return true;
+  return t.split(' ').length <= 12 && !/\d/.test(t) && RELINK_WORD.test(t) && RELINK_WITH.test(t) && !RELINK_NOT.test(t) && !crisisReply(state, raw);
+}
 async function relinkRequest(c: Ctx, raw: string): Promise<boolean> {
-  if (!/^(?:link|re-?link|reconnect|new link|send (?:it|the link) again|resend|again)$/.test(normaliseText(raw))) return false;
+  if (!relinkWords(c.state, raw)) return false;
   adoptEarlyLink(c.state, c.now); // linked before live sync existed: this is their way to it
   // Run 9 task 21.1 (MULTI_BANK_ENABLED=1): the first broken bank of several. Unset: state.bank, as before.
   const bank = multiBankOn() ? banksOf(c.state).find((b) => b.status === 'needs_relink' && b.relinkToken) : c.state.bank;
@@ -991,10 +1016,39 @@ async function currentSnapshot(c: Ctx, snap: Snapshot): Promise<Snapshot> {
   const read = syncBank(c.deps, c.userId, c.now, { reason: 'on_demand', silent: true }).catch(() => null);
   try {
     const out = await Promise.race([read, slow]);
-    return out && out.status === 'ok' ? refresh(c.state, c.now) : snap;
+    const fresh = out && out.status === 'ok' ? refresh(c.state, c.now) : snap;
+    noteStaleBank(c);
+    return fresh;
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Production readiness (R6-3): how old the bank's figures may be before an answer says so. */
+const STALE_BANK_MS = 36 * 3_600_000;
+/** ...and how long after saying it the line is left off ("not on every message within the hour"). */
+const STALE_BANK_QUIET_MS = 3_600_000;
+
+/**
+ * Production readiness (R6-3): an answer from bank data that could not be read lately says so, in one line, with the next step. A bank
+ * that needs linking again, or whose last good read is older than STALE_BANK_MS. Not in the grace period (BANK_REQUIRED=1 says its own
+ * "as of" line), and not again within STALE_BANK_QUIET_MS of the last time.
+ */
+function noteStaleBank(c: Ctx): void {
+  if (c.asOf) return;
+  const banks = banksOf(c.state);
+  if (banks.length === 0) return;
+  const nowMs = c.now.getTime();
+  const relink = banks.some((b) => b.status === 'needs_relink');
+  const lastAt = banks.map((b) => (b.lastSyncAt ? Date.parse(b.lastSyncAt) : NaN)).filter(Number.isFinite).sort((a, b) => a - b)[0];
+  // (A bank with no read time at all is left alone unless it needs linking again: nothing shows it is old.)
+  const old = lastAt !== undefined && nowMs - lastAt > STALE_BANK_MS;
+  if (!relink && !old) return;
+  if (c.state.outbox.some((m) => m.text.includes(copy.STALE_BANK_MARK) && nowMs - Date.parse(m.at) < STALE_BANK_QUIET_MS)) return;
+  const today = toLocalIsoDay(c.now, c.state.profile.tz);
+  const since = lastAt === undefined ? null : asOfDay(toLocalIsoDay(new Date(lastAt), c.state.profile.tz), today);
+  c.staleBank = copy.staleBank({ since, relink });
+  c.figures = true;
 }
 
 /**
@@ -1155,6 +1209,11 @@ async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOption
   if (c.asOf && c.figures && kind === 'reply' && givesFigure(out) && `${out}\n${asOfLine(c.asOf)}`.length <= limitFor(kind)) {
     out = `${out}\n${asOfLine(c.asOf)}`;
     c.asOf = undefined;
+  }
+  // Production readiness (R6-3): the same for figures from a bank not read lately, outside the grace period.
+  if (c.staleBank && c.figures && kind === 'reply' && givesFigure(out) && `${out}\n${c.staleBank}`.length <= limitFor(kind)) {
+    out = `${out}\n${c.staleBank}`;
+    c.staleBank = undefined;
   }
   // Security S6.3 (SCAM_GUARD_ENABLED=1): the warning rides the first message of the turn it fits on; none fits -> it is not said.
   if (c.scam && `${out}\n${c.scam}`.length <= limitFor(kind)) {
@@ -1947,7 +2006,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
     const taken = readCashOut(said);
     if (taken !== null) { keepCashOut(state, taken, nowIso(c)); return say(c, 'reply', cashCopy.cashTaken(taken)); }
     const pot = liveCashOut(state, c.now);
-    if (asksCashLeft(said)) return say(c, 'reply', pot ? cashCopy.cashLeftLine(cashLeft(pot), pot.amountMinor, pot.spends) : cashCopy.NO_CASH_KEPT);
+    if (asksCashLeft(said)) return say(c, 'reply', pot ? cashCopy.cashLeftLine(cashLeft(pot), pot.amountMinor, pot.spends) : cashCopy.noCashKeptLine());
     const fromCash = readCashSpend(said);
     if (fromCash && pot) {
       const left = cashLeft(pot);
@@ -1994,7 +2053,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // Terra round 3 (S5): "is screwfix a work cost or does it count", "dont count work stuff in my budget": how a work cost is left out.
   if (!c.images && raw && !c.rewritten) {
     const t = normaliseText(raw);
-    if (workKeptOut(t)) return say(c, 'reply', workCopy.WORK_KEPT_OUT);
+    if (workKeptOut(t)) return say(c, 'reply', workCopy.workKeptOutLine());
     if (asksWorkCost(t) && !/\d/.test(t)) {
       const shop = /^(?:is|was|are|does|do|should)\s+(?:the\s+|my\s+|that\s+)?([a-z][a-z'&-]*(?:\s+(?!an?\b)[a-z][a-z'&-]*)?)\s+(?:a\s+|an\s+)?(?:work|business|job|count|for)\b/.exec(t)?.[1];
       return say(c, 'reply', workCopy.workCostHow(shop && !/^(?:it|that|this|they|work|my|stuff)$/.test(shop) ? shop : undefined));
@@ -2100,8 +2159,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
       delete state.profile.pausedAt;
       state.flags.pausedNoticeSent = false;
       await say(c, 'reply', copy.resumed({ day: snap.day }));
-    } else if (pausedNoticeDue(state, c.now)) {
-      // Hardening C10 (UX-14): at most once a day, not once ever, so a person who forgot the word is told it again.
+    } else {
+      // Hardening C10 (UX-14): told again, so a person who forgot the word is not left in silence. Production readiness (R1-6): every
+      // message they send gets the one line (they spoke first; silence for a day read as broken).
       state.flags.pausedNoticeSent = true;
       state.flags.pausedNoticeAt = nowIso(c);
       await say(c, 'system', copy.pausedNotice());
@@ -2732,7 +2792,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // 5 to 8.
   // Hardening A7 (LLM-7), always on: "should i pay off my overdraft or build savings first?", "is gold a good buy right now": a money
   // product or debt asked as advice gets the can't-advise line here, before the code answers (transfers, spending) or any model.
-  if (isAdviceAsk(raw)) { c.offerNext = SEE_MONTH_COMMAND; return say(c, 'reply', copy.cantAdvise()); }
+  if (isAdviceAsk(raw)) { c.offerNext = SEE_MONTH_COMMAND; return say(c, 'reply', copy.cantAdvise(adviceCountry(c.state))); }
   // Owner test, 16 Nov 2026: "what did I get at Tesco" lists the saved receipt's items (MEDIA_ENABLED keeps receipts; null otherwise).
   const basketItems = basketItemsReply(raw, state);
   if (basketItems) return sayLocked(c, 'payments', 'reply', basketItems); // (security S4.4: a shop's items with their amounts)
@@ -2756,7 +2816,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // reply read against it. After every earlier step, so a waiting question, a flow, a split, a find, memory and balance win.
   if (await topicStep(c, raw, rr, snap, !!waiting || !!open, topicOwns)) return;
   // Hardening C10 (UX-17, rig T5): "j'ai dépensé 12 pour le déjeuner" got a menu of guesses. Plainly another language: one line.
-  if (rr.confidence < RULES_SURE && NOT_ENGLISH.test(normaliseText(raw))) return say(c, 'reply', interruptCopy.ENGLISH_ONLY);
+  if (rr.confidence < RULES_SURE && NOT_ENGLISH.test(normaliseText(raw))) return say(c, 'reply', interruptCopy.englishOnlyLine());
   await dispatch(c, raw, rr, snap);
 }
 
@@ -2987,7 +3047,10 @@ async function topicNext(c: Ctx, topic: ConversationTopic, snap: Snapshot, o: { 
     await sayTopic(c, topic, topicCopy.ASK_COST);
     return true;
   }
-  let text = costReply(topic, { weekBudget: snap.plan.budget, remainingWeek: snap.day.remainingWeek, daysLeft: snap.day.daysLeftIncludingToday });
+  // (Production readiness R4-3: what is left this week is kept to the money in their current accounts, as everywhere else.)
+  const capped = capByBalance(c.state, snap.day);
+  let text = costReply(topic, { weekBudget: snap.plan.budget, remainingWeek: capped.day.remainingWeek, daysLeft: snap.day.daysLeftIncludingToday });
+  if (capped.cap !== undefined && costUsesWeekLeft(topic)) { text = `${text}\n${balanceCopy.balanceCapLine(capped.cap)}`; c.locked = 'balance'; }
   topic.asked = undefined;
   // Owner question 9 (TOPIC_GOAL_OFFER): once per subject, never for a regular cost, never on a reply that already asks something.
   if (TOPIC_GOAL_OFFER && o.offer !== false && !topic.goalOffered && !topic.per && !text.includes('?')) {
@@ -3084,7 +3147,7 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
     }
     // Hardening round 4 (item 1, rig R3-T2 SPLIT-10): "I split a pizza", "we split the bill" (no amount, nobody named) is never a set-up
     // answer and never the bills list: how much and who with is asked in one line. Nothing logged.
-    if (splitOn() && amountOf(raw) === null && SPLIT_NO_AMOUNT.test(t.replace(/[.!]+$/, ''))) return say(c, 'question', notSpendCopy.SPLIT_HOW_MUCH);
+    if (splitOn() && amountOf(raw) === null && SPLIT_NO_AMOUNT.test(t.replace(/[.!]+$/, ''))) return say(c, 'question', notSpendCopy.splitHowMuchLine());
   // Hardening C17 (rig T2 SPLIT-5): "Jay paid 10" with no split or IOU for Jay: paid back, or bought something? Asked; nothing logged.
   { const paid = someonePaid(raw); if (paid) return say(c, 'reply', notSpendCopy.whoPaid(paid.name, paid.amount)); }
   // Terra fix (20 Nov 2026, T4#29): "my wife spent 60 on our joint card on clothes": the household's money, so asked (yes counts it).
@@ -3138,8 +3201,9 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
 
   // Terra fix (20 Nov 2026, T5#36, T5#13, T5#15): a conversion is no spend; "spent 0 on lunch" logs nothing and says so; "spent 12.345
   // on coffee" asks about the figure to the penny (the yes logs it). Nothing is logged without the person's yes.
-  if (CONVERT_ASK.test(normaliseText(raw))) return say(c, 'reply', notSpendCopy.CONVERT_LINE);
-  if (first.intent.type !== 'log_spend' && /\b(?:spent|paid|spend)\s+£?\s?0(?:\.0{1,2})?(?=\s|$)/.test(normaliseText(raw))) return say(c, 'reply', notSpendCopy.ZERO_SPEND);
+  if (CONVERT_ASK.test(normaliseText(raw))) return say(c, 'reply', notSpendCopy.convertLine());
+  // (Production readiness F, R8-5: the account's own sign too, so "spent ₦0" or "spent $0" gets the same line as "spent £0".)
+  if (first.intent.type !== 'log_spend' && zeroSpendSaid(normaliseText(raw))) return say(c, 'reply', notSpendCopy.zeroSpendLine());
   if (first.unsure) {
     const longFig = /(?<![\d.,])(\d{1,6})\.(\d{3,4})(?![\d])/.exec(raw);
     if (longFig && (raw.match(/\d+(?:\.\d+)?/g) ?? []).length === 1) {
@@ -3186,7 +3250,7 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
       if (!ctx.ai?.privateMode) ctx.ai = { ...(ctx.ai ?? {}), accountNames: accountNamesOf(state) };
       // (Conversation push: a question questionTurn already had read is not sent to the model again; its read is used here.)
       // (Not when the read said "other", not a money question: the classifier, which knows the intents, reads it as before.)
-      const result = c.classified !== undefined && !c.classified?.other ? c.classified : await deps.llm.classify(userTextForModel(raw, ctx), ctx);
+      const result = c.classified !== undefined && !c.classified?.other ? c.classified : await watchedModel(c, () => deps.llm!.classify(userTextForModel(raw, ctx), ctx));
       // Owner phone test, 17 Nov 2026 (brain/commands.ts): "they meant this" from Stash's own catalogue, run through the rules once.
       // Review fix (17 Nov 2026, findings 4 and 5): only a 'show' command runs on the model's word, and only for a text that carries
       // nothing else (no amount, no request the rules read, no second request); anything else is at most offered ("Did you mean…?").
@@ -3481,7 +3545,7 @@ async function questionTurn(c: Ctx, raw: string, rr: Rules, snap: Snapshot, wait
 
   const ctx = buildChatContext(state, snap, [], 'question');
   if (!ctx.ai?.privateMode) ctx.ai = { ...(ctx.ai ?? {}), accountNames: accountNamesOf(state) };
-  const read = await deps.llm.classify(userTextForModel(raw, ctx), ctx);
+  const read = await watchedModel(c, () => deps.llm!.classify(userTextForModel(raw, ctx), ctx));
   // (Whatever the read, dispatch never asks the model to classify this text again: it reuses this read, c.classified.)
   c.classified = read;
   if (!read) return false;
@@ -4438,7 +4502,7 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot, o: { redo?: boole
   let reason: string | null = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     const ask = reason === null ? text : retryAsk(text, reason, ctx.replyDetail);
-    const reply = await deps.llm.reply(ask, ctx);
+    const reply = await watchedModel(c, () => deps.llm!.reply(ask, ctx));
     if (reply === null) return false;
     const verdict = guardReply(reply, ctx);
     // (Polish run, rig D row 19: a payer the model saw as 'someone' is named back for the person, payerNamesBack; not in private mode.)
@@ -4471,7 +4535,7 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot, o: { redo?: boole
     }
     reason = verdict.reason;
     const at = nowIso(c);
-    state.guardLog.push({ at, reply, reason: verdict.reason });
+    keepGuardLog(state, at, reply, verdict.reason);
     if (deps.guardLog) deps.guardLog({ at, userId: c.userId, reason: verdict.reason, reply });
     else deps.log?.(`${at} ${c.userId} ${verdict.reason} :: ${reply}`);
     // Terra round 6 (G1): a reply that only says Stash cannot (or only) do something is a wrong no, not unsafe content: asked once more
@@ -4487,7 +4551,7 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot, o: { redo?: boole
     // Hardening round 3: a text about money ("lunch 12", "Bill paid me", "stop the reminders") never gets the off-money line because a
     // model's reply to it was refused: the router's own reply goes instead.
     if (unsafeReason(verdict.reason) && !adviceReason(verdict.reason) && moneyish(raw)) return false;
-    if (adviceReason(verdict.reason)) { await say(c, 'reply', copy.cantAdvise()); return true; }
+    if (adviceReason(verdict.reason)) { await say(c, 'reply', copy.cantAdvise(adviceCountry(c.state))); return true; }
     // Terra round 4 (H1): the money-only line only for a text that really is about something else. A text about what was just said, an
     // action on a spend, money between people ("that was for work tbh", "nah delete the brother one"), or one sent while a question of
     // Stash's is open, gets the neutral line (and the open question once more: say).
@@ -4648,7 +4712,7 @@ async function openQuestionsAsk(c: Ctx, raw: string): Promise<boolean> {
   if (!q) { await say(c, 'reply', interruptCopy.NOTHING_OPEN); return true; }
   q.askedAt = nowIso(c);
   q.stillShownAt = nowIso(c);
-  await sayLocked(c, 'question', 'question', flow?.amount === true && flow.questionId === q.id ? interruptCopy.SETUP_AMOUNT_STILL : interruptCopy.setupStill(q));
+  await sayLocked(c, 'question', 'question', flow?.amount === true && flow.questionId === q.id ? interruptCopy.setupAmountStillLine() : interruptCopy.setupStill(q));
   return true;
 }
 
@@ -5061,19 +5125,39 @@ async function notUnderstood(c: Ctx, raw: string, snap: Snapshot): Promise<void>
   // answered with this week's status: an honest line, with one or two things near it that Stash can answer.
   if (asksQuestion(raw) && namesOther(raw, c.state)) return say(c, 'reply', cantLine(raw, c.state, snap, !!c.deps.llm && !c.screened));
   if (moneyish(raw) || WEEKISH.test(normaliseText(raw))) return say(c, 'reply', copy.weekForQuestion({ day: snap.day, plan: snap.plan }));
+  // Production readiness (R3-8): an open question while every model provider is paused (the gate in modelQuota.ts) was not misread: it
+  // could not be answered. Say so plainly instead of "I'm not sure what you mean".
+  // (Builder F: the same line when a model call this turn failed, a 429, a 5xx, no answer or our own timeout: the text was not misread.)
+  if (c.deps.llm && (c.modelFailed || (isOpenQuestion(raw) && modelPausedNow(c)))) return say(c, 'reply', copy.MODEL_TROUBLE);
   return say(c, 'reply', copy.notSure());
+}
+
+/**
+ * Production readiness (R3-8, Builder F): one model call, watched (modelOutcome.ts). A null answer because the provider failed marks the
+ * turn, so notUnderstood says "having trouble, try again in a minute" instead of "not sure what you mean". The answer is unchanged.
+ */
+async function watchedModel<T>(c: Ctx, call: () => Promise<T | null>): Promise<T | null> {
+  const { value, failed } = await watchModelFailures(call);
+  if (value === null && failed > 0) c.modelFailed = true;
+  return value;
+}
+
+/** Production readiness (R3-8): is every configured model provider paused by the gate right now? FAIL-SAFE: unsure = no. */
+function modelPausedNow(c: Ctx): boolean {
+  try {
+    const providers = configuredProviders(process.env as Record<string, string | undefined>);
+    if (providers.length === 0) return false;
+    const nowMs = c.now.getTime();
+    const paused = modelMetaFor(c.deps.store.getMeta().model, nowMs).pausedUntilMs ?? {};
+    return providers.every((p) => (paused[p] ?? 0) > nowMs);
+  } catch {
+    return false;
+  }
 }
 
 /** A question about spending in general: the week's figures are the closest true answer Stash has. */
 const WEEKISH = /\b(?:afford|takeaways?|treat|night out|going out|tonight|tomorrow|weekend|buy|buying|get|getting|normal|enough|much)\b/;
 
-/** Hardening C10 (UX-14): the "I'm paused" line goes when it was never sent in this pause, or last went over a day ago. */
-export const PAUSED_NOTICE_EVERY_MS = 24 * 60 * 60 * 1000;
-function pausedNoticeDue(state: UserState, now: Date): boolean {
-  if (!state.flags.pausedNoticeSent) return true;
-  const last = state.flags.pausedNoticeAt ? Date.parse(state.flags.pausedNoticeAt) : NaN;
-  return Number.isFinite(last) && now.getTime() - last >= PAUSED_NOTICE_EVERY_MS;
-}
 
 /** Hardening C10: did the reading of this text offer any meaning of its own (not only the stock options)? */
 function guessed(rr: Rules): boolean {
@@ -5103,8 +5187,25 @@ export function smallTalk(raw: string): 'emoji' | 'rude' | null {
 // Topics: advice, "can I afford", other open questions
 // ---------------------------------------------------------------------------
 
+/** Production readiness (R8-6): where the person lives (when they said), else where they bank: which advice pointer they get. */
+function adviceCountry(state: UserState): string {
+  const home = state.profile.homeCountry?.toUpperCase();
+  return home && /^[A-Z]{2}$/.test(home) ? home : countryFor(state.profile);
+}
+
+/** Production readiness (R1-11 / R3-6): how many refused model replies a record keeps (the newest). */
+export const GUARD_LOG_KEEP = 20;
+/**
+ * Production readiness (R1-11 / R3-6): a refused model reply is noted with its time and reason only. Its words are kept only on the
+ * simulator (SIMULATOR=1), as log.ts does: a live server never stores a model's reply. At most GUARD_LOG_KEEP entries.
+ */
+function keepGuardLog(state: UserState, at: string, reply: string, reason: string): void {
+  state.guardLog.push({ at, reply: process.env.SIMULATOR === '1' ? reply : '', reason });
+  if (state.guardLog.length > GUARD_LOG_KEEP) state.guardLog.splice(0, state.guardLog.length - GUARD_LOG_KEEP);
+}
+
 async function handleTopic(c: Ctx, raw: string, topic: Topic, snap: Snapshot): Promise<void> {
-  if (topic.kind === 'advice') return say(c, 'reply', copy.cantAdvise());
+  if (topic.kind === 'advice') return say(c, 'reply', copy.cantAdvise(adviceCountry(c.state)));
 
   if (topic.kind === 'afford') {
     // Run 7 tester (cosmetic): a message holding bank details names no item (rules.ts detailsNotItem reads the card and account words).
@@ -5115,13 +5216,18 @@ async function handleTopic(c: Ctx, raw: string, topic: Topic, snap: Snapshot): P
     if (weeks) {
       return say(c, 'reply', afford.affordSpread({ amount: topic.amount, ...(topic.label ? { label: topic.label } : {}), weeks, perWeek: Math.ceil(topic.amount / weeks / 100) * 100, weekBudget: snap.plan.budget, now: leftNow(snap) }));
     }
-    const remaining = snap.day.remainingWeek;
+    // Production readiness (R4-3): the same balance cap "what can I spend today" keeps to (hardening C5), so the two never disagree: with
+    // £50 in their current accounts a £120 coat does not "leave £180 for the week". The reply says so when it bites.
+    const capped = capByBalance(c.state, snap.day);
+    const remaining = capped.day.remainingWeek;
     const left = remaining - topic.amount;
     const days = snap.day.daysLeftIncludingToday;
     // Hardening round 4 (rig R3-T3 PHOTO-12, R3-T1 SPEND-20): the answer is the code's, from what is left today and this week, and always
     // says the figures. The model never says whether something fits ("fits your £40 daily spend" for £60 was the model's).
-    const leftToday = Math.max(0, snap.day.allowanceToday - snap.day.spentToday);
-    const template = afford.afford({ amount: topic.amount, label: topic.label, remainingWeek: remaining, daysLeft: days, leftToday });
+    const leftToday = Math.max(0, capped.day.allowanceToday - capped.day.spentToday);
+    const plainAfford = afford.afford({ amount: topic.amount, label: topic.label, remainingWeek: remaining, daysLeft: days, leftToday, ...(capped.cap === undefined ? { spentWeek: snap.day.spentBeforeToday + snap.day.spentToday } : {}) });
+    const template = capped.cap !== undefined ? `${plainAfford}\n${balanceCopy.balanceCapLine(capped.cap)}` : plainAfford;
+    if (capped.cap !== undefined) c.locked = 'balance';
     // Each figure goes in with what it IS (task 4.3): the number guard then rejects a reply that says "yes, you can afford the £60 jacket"
     // when the engine says it does not fit, or calls the amount over "left". Both forms of each figure ('£60' and '£60.00'-style exact).
     const fit = remaining > 0 && left >= 0;
@@ -5162,12 +5268,12 @@ async function llmOrTemplate(
   // PRIVACY (run 7 tester, defect 4): a text holding bank details gets the template, never a model reply; any other goes masked.
   if (deps.llm && !hasBankDetails(raw)) {
     const ctx = buildChatContext(state, snap, extra, topic);
-    const reply = await deps.llm.reply(userTextForModel(raw, ctx), ctx);
+    const reply = await watchedModel(c, () => deps.llm!.reply(userTextForModel(raw, ctx), ctx));
     if (reply !== null) {
       const verdict = guardReply(reply, ctx);
       if (verdict.ok) { modelLock(c, ctx); return sayBubbles(c, finish(noSomeonePayee(verdict.text))); } // (live findings L8)
       const at = nowIso(c);
-      state.guardLog.push({ at, reply, reason: verdict.reason });
+      keepGuardLog(state, at, reply, verdict.reason);
       // The rejected reply is model text: a live server must not keep it. Whoever builds `deps` decides where it may go: `guardLog`
       // (the server sends it to a file only with SIMULATOR=1) or, when only `log` is given (the demo and the tests), the full line.
       if (deps.guardLog) deps.guardLog({ at, userId: c.userId, reason: verdict.reason, reply });
@@ -5201,7 +5307,7 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
       const tail = bare && balanceOn() && balancesOf(state).rows.length > 0 ? `\n${copy.BUDGET_NOT_BALANCE}` : '';
       // Hardening C5 (MON-4, BALANCE_ENABLED=1): never more than the money in their current accounts, and said (a locked topic).
       const capped = capByBalance(state, now.day);
-      if (capped.cap !== undefined) return sayLocked(c, 'balance', 'reply', `${copy.spendToday({ day: capped.day })}\n${balanceCopy.balanceCapLine(capped.cap)}${tail}`);
+      if (capped.cap !== undefined) return sayLocked(c, 'balance', 'reply', `${copy.spendToday({ day: capped.day, capped: true })}\n${balanceCopy.balanceCapLine(capped.cap)}${tail}`);
       return say(c, 'reply', `${styled(c, 'spend_today', copy.spendToday({ day: now.day }), now)}${tail}`);
     }
     case 'week_status': {
@@ -5341,6 +5447,14 @@ async function answerOrStray(c: Ctx, intent: Intent, raw?: string): Promise<void
       return notUnderstood(c, raw, snap);
     }
     { const line = closedLine(); if (line) return say(c, 'reply', line); }
+    // Production readiness (R1-2): a bare "1", "yes" or "no" sent more than OPEN_QUESTION_MS after a set-up question that is still waiting
+    // is never taken as its answer (it may be about something else by now), but it is never lost either: the question is asked again, with
+    // its clock restarted, so the next bare reply answers it. Nothing is saved by this turn.
+    const late = latestAsked(c.state, c.now, FREE_TEXT_ANSWER_MS);
+    if (late && !c.flowTimedOut && !closedAskRecently(c.state, c.now)) {
+      late.askedAt = nowIso(c);
+      return sayLocked(c, 'question', 'question', `${copy.LATE_REASK}\n\n${copy.question(late, 0, 0)}`);
+    }
     if (intent.type === 'decline' || yn === 'decline') return say(c, 'reply', afford.noted());
     // Polish run (rig B row 37): Stash asked something in the last OPEN_QUESTION_MS that has closed since (another message took its
     // place): one line says so. Hardening C7 (UX-1): a question asked longer ago has timed out: nothing was saved, and it says so.
@@ -6361,7 +6475,7 @@ async function setupStill(c: Ctx, sq: Question, held: FlowState | undefined, sen
   q.stillShownAt = nowIso(c);
   const amount = held?.type === 'free_text_answer' && held.questionId === q.id && held.amount === true;
   if (held?.type === 'free_text_answer' && held.questionId === q.id) state.flow = { ...held, at: nowIso(c) };
-  await sayLocked(c, 'question', 'question', amount ? interruptCopy.SETUP_AMOUNT_STILL : interruptCopy.setupStill(q));
+  await sayLocked(c, 'question', 'question', amount ? interruptCopy.setupAmountStillLine() : interruptCopy.setupStill(q));
   q.askedAt = nowIso(c);
 }
 
@@ -7767,7 +7881,7 @@ const SHOW_AGAIN = /^(?:(?:hm+|um+|erm|uh+|sorry|wait|so|what|wat|huh|eh|pardon|
  * Terra fix (20 Nov 2026, T2#10): "actually make it 600", "make it £600 by july", "600 instead", "change it to 600" while a goal waits for
  * its yes: the waiting goal changes and its read-back is worked out again. Nothing starts without the yes. Null for anything else.
  */
-const GOAL_EDIT = /^(?:(?:actually|no|nah|ok|okay|wait|sorry|hmm|erm|um|can you|could you|pls|please|lets|let'?s|or)\s+)*(?:(?:make|change|set|put|bump|up|raise|lower|drop)\s+(?:it|that|the target|the goal|the amount|this)(?:\s+(?:up|down))?(?:\s+(?:to|as|at))?\s+|(?:go for|do)\s+)?(?:£\s?)?(\d[\d,]*(?:\.\d{1,2})?k?)?(?:\s+(?:instead|then|please|pls))?(?:\s+(?:by|for|before|until|in)\s+(.+))?$/;
+const GOAL_EDIT = /^(?:(?:actually|no|nah|ok|okay|wait|sorry|hmm|erm|um|can you|could you|pls|please|let'?s|or)\s+)*(?:(?:make|change|set|put|bump|up|raise|lower|drop)\s+(?:it|that|the target|the goal|the amount|this)(?:\s+(?:up|down))?(?:\s+(?:to|as|at))?\s+|(?:go for|do)\s+)?(?:£\s?)?(\d[\d,]*(?:\.\d{1,2})?k?)?(?:\s+(?:instead|then|please|pls))?(?:\s+(?:by|for|before|until|in)\s+(.+))?$/;
 function goalEdit(raw: string, today: IsoDay): { target?: Pence; date?: IsoDay } | null {
   const t = normaliseText(raw).replace(/[.!]+$/, '').trim();
   const m = GOAL_EDIT.exec(t);
@@ -7820,7 +7934,7 @@ async function goalSavedAskTurn(c: Ctx, raw: string): Promise<boolean> {
   }
   const goal = named[0] ?? (running.length === 1 ? running[0] : undefined);
   if (goal) { await say(c, 'reply', interruptCopy.goalRunning(goal.name, money(goal.saved), money(goal.target))); return true; }
-  await say(c, 'reply', interruptCopy.NO_GOAL_STARTED);
+  await say(c, 'reply', interruptCopy.noGoalStartedLine());
   return true;
 }
 
@@ -7900,7 +8014,7 @@ function splitTwiceLine(state: UserState, draft: SplitDraft, total: string): str
  * logged, which had no name. Only straight after it (nothing since: isLastThing), only a spend of their own with no name yet, and only a
  * few words that name a thing. Its name and category change; undo still removes the spend as it was logged.
  */
-const LABEL_FOLLOW = /^(?:(?:oh|oops|sorry|and|ah|yeah|yes|it was|that was|it'?s|its|that'?s|thats|was|twas|which was|mostly|all)\s+)*(?:on|for|at)\s+((?:a |an |the |some |my |new |a new )*[a-z][a-z' &-]{1,30})$/;
+const LABEL_FOLLOW = /^(?:(?:oh|oops|sorry|and|ah|yeah|yes|it was|that was|it'?s|that'?s|was|twas|which was|mostly|all)\s+)*(?:on|for|at)\s+((?:(?:a|an|the|some|my|new) )*[a-z][a-z' &-]{1,30})$/;
 async function labelFollowUpTurn(c: Ctx, raw: string): Promise<boolean> {
   const { state } = c;
   const t = normaliseText(raw).replace(/[.!]+$/, '').trim();

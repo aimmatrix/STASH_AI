@@ -1,6 +1,7 @@
 // Hardening A5 (LLM-1, LLM-5): fixed lines for texts open chat must not answer, and the fallback when the reply guard refuses a model
 // reply for a link, a phone number, a claim that something was done, or content that is not about money. Written here, never by a model.
-import { exampleMoney } from './format';
+import { withCurrency } from '../money';
+import { exampleAmount, exampleMoney } from './format';
 
 /** Off money (a poem, a joke, a website) or a refused model reply: what Stash does, with one example. */
 // (Polish run, rig A row 37: the money-only line plus one concrete thing to try.)
@@ -50,4 +51,6 @@ export const CANT_REMIND = 'I can\'t set reminders for that. Try "what bills are
  * Terra stress test (20 Nov 2026, T2#28): with OWE_ENABLED the one reminder Stash can set is for money owed to a person, so the line
  * says that (the real reason) instead of claiming no reminders at all.
  */
-export const CANT_REMIND_OWE = 'The only reminder I can set is for money you owe a friend: say "I owe Jay £20" and I\'ll find a good day to pay and remind you. For anything else, a reminder on your phone is the surest way.';
+export const cantRemindOweLine = (): string => `The only reminder I can set is for money you owe a friend: say "I owe Jay ${exampleAmount(2_000, 'lunch')}" and I'll find a good day to pay and remind you. For anything else, a reminder on your phone is the surest way.`;
+// R8-5: kept for callers not yet moved to the function above; it is the pound form only (a naira user must get the function's).
+export const CANT_REMIND_OWE = withCurrency('GBP', cantRemindOweLine);

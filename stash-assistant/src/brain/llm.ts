@@ -113,6 +113,24 @@ export function configuredProviders(env: Env): Provider[] {
 }
 
 /**
+ * Production readiness (review R3-14): every model id the configured providers will call (Gemini's main, reply and vision models, and the
+ * default of each other provider unless its *_MODEL is set), for the start-up check that each has a price row (modelPrices.ts). No key.
+ */
+export function configuredModels(env: Env): string[] {
+  const opt = (name: string): string | undefined => env[name]?.trim() || undefined;
+  const out = new Set<string>();
+  for (const p of configuredProviders(env)) {
+    if (p === 'gemini') {
+      const main = opt('GEMINI_MODEL') ?? DEFAULT_MODEL;
+      for (const m of [main, opt('GEMINI_REPLY_MODEL') ?? main, opt('GEMINI_VISION_MODEL') ?? main]) out.add(m);
+    } else if (p === 'claude') out.add(opt('ANTHROPIC_MODEL') ?? DEFAULT_CLAUDE_MODEL);
+    else if (p === 'openai') out.add(opt('OPENAI_MODEL') ?? DEFAULT_OPENAI_MODEL);
+    else out.add(opt('XAI_MODEL') ?? DEFAULT_XAI_MODEL);
+  }
+  return [...out];
+}
+
+/**
  * Security run S2.1: the providers that have a key but are not on CONFIRMED_PROVIDERS (empty with PROVIDER_GUARD off). Names only,
  * for the one start-up line; never a key.
  */

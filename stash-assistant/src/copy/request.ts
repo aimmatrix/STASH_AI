@@ -3,7 +3,8 @@
 // unguessable tokens, and the pages behind them show only what split/page.ts allows.
 import type { PayRequest } from '../types';
 import { pageAmount } from '../split/page';
-import { displayName } from './format';
+import { withCurrency } from '../money';
+import { displayName, exampleAmount } from './format';
 
 const amountOf = (minor: number, currency: PayRequest['currency']) => pageAmount(minor, currency);
 const forWhat = (label?: string) => (label ? ` for ${label}` : '');
@@ -47,7 +48,7 @@ export function requestClaimedLine(r: Pick<PayRequest, 'amountMinor' | 'currency
 
 /** "my requests": the open ones, newest first. */
 export function requestList(items: { amountMinor: number; currency: PayRequest['currency']; label?: string; fromName?: string; claimed: boolean; link: string }[]): string {
-  if (items.length === 0) return 'You have no open requests. Say "request £20" to make one.';
+  if (items.length === 0) return `You have no open requests. Say "request ${exampleAmount(2_000, 'lunch')}" to make one.`;
   const rows = items.map((r, i) => {
     const bits = [`${i + 1}. ${amountOf(r.amountMinor, r.currency)}${forWhat(r.label)}`];
     if (r.fromName) bits.push(`from ${displayName(r.fromName)}`);
@@ -77,7 +78,9 @@ export function requestsAllPaid(only?: Pick<PayRequest, 'amountMinor' | 'currenc
     ? `Your ${amountOf(only.amountMinor, only.currency)} request${forWhat(only.label)} is marked as paid, so I haven't cancelled it.`
     : "Your requests are all marked as paid, so I haven't cancelled any.";
 }
-export const REQUEST_NO_AMOUNT = 'How much should the request be for? Say something like "request £20 for tickets".';
+export const requestNoAmountLine = (): string => `How much should the request be for? Say something like "request ${exampleAmount(2_000, 'lunch')} for tickets".`;
+// R8-5: kept for callers not yet moved to the function above; it is the pound form only (a naira user must get the function's).
+export const REQUEST_NO_AMOUNT = withCurrency('GBP', requestNoAmountLine);
 export const REQUEST_TOO_BIG = (max: string) => `I can make requests up to ${max}. Say a smaller amount.`;
 export const REQUEST_NOT_HERE = "I can't make pay requests for Canadian or US banks yet.";
 export const REQUEST_FOREIGN = "Requests are in your account's own currency. Say the amount again in it.";

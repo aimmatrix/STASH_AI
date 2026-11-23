@@ -183,7 +183,8 @@ describe('paid waitlist API', () => {
     w = createWaitlist();
     s = fakeStripe();
     app = await buildServer({
-      store: createStore(), clock: createClock('2026-11-09T09:00:00.000Z'), handlers, env: e, webDir,
+      // (Production readiness R5-6: the in-app checkout exists only with WAITLIST_CHECKOUT_ENABLED=1.)
+      store: createStore(), clock: createClock('2026-11-09T09:00:00.000Z'), handlers, env: { WAITLIST_CHECKOUT_ENABLED: '1', ...e }, webDir,
       waitlist: w, stripeFetch: s.f, log: (l) => logs.push(l),
     });
   }
@@ -363,7 +364,7 @@ describe('paid waitlist API', () => {
     const pageDir = join(dir, 'pages');
     mkdirSync(pageDir, { recursive: true });
     writeFileSync(join(pageDir, 'waitlist.html'), '<h1>waitlist</h1>');
-    const a = await buildServer({ store: createStore(), clock: createClock(), handlers, env, webDir: pageDir, waitlist: createWaitlist() });
+    const a = await buildServer({ store: createStore(), clock: createClock(), handlers, env: { ...env, WAITLIST_CHECKOUT_ENABLED: '1' }, webDir: pageDir, waitlist: createWaitlist() });
     const res = await a.inject({ method: 'GET', url: '/waitlist' });
     expect(res.statusCode).toBe(200);
     expect(res.body).toContain('waitlist');

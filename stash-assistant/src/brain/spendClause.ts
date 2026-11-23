@@ -69,7 +69,7 @@ const SURPRISE = /\b(?:didn'?t|didnt|did not|never|wouldn'?t have|wouldnt have)\
 const DID_AFTER = /^(?:(?:but|and|yet|well)\s+)?(?:i\s+|we\s+)?(?:did|did it|did anyway|did though|did tho|still did|went ahead|went for it|(?:yet\s+)?here (?:we|i) are|(?:yet\s+)?here i am|apparently i do|apparently i would)$/;
 
 /** A whole clause that takes the spend before it back: "glad I didn't", "but didn't", "then didn't", "didn't in the end". */
-const TAKEN_BACK = /^(?:(?:glad|so glad|thankfully|luckily|but|then|in the end|actually|i'?m glad|im glad)\s+)*(?:i\s+|we\s+)?(?:didn'?t|didnt|did not)(?:\s+(?:in the end|after all|though|tho|buy it|get it|do it|go through with it|bother))?$/;
+const TAKEN_BACK = /^(?:(?:glad|so glad|thankfully|luckily|but|then|in the end|actually|i'?m glad)\s+)*(?:i\s+|we\s+)?(?:didn'?t|didnt|did not)(?:\s+(?:in the end|after all|though|tho|buy it|get it|do it|go through with it|bother))?$/;
 
 const FIGURE = /[£₦$€]\s?\d|\b\d/;
 

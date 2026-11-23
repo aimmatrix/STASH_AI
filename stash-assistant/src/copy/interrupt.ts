@@ -1,5 +1,6 @@
 import type { Question } from '../types';
-import { singleQuestionMark } from './format';
+import { withCurrency } from '../money';
+import { exampleAmount, singleQuestionMark } from './format';
 // Hardening C12: after a text that stood alone while a goal was being set up (brain/router.ts routeParked), the goal is offered again in
 // one line, with a way out. One question each.
 
@@ -62,7 +63,9 @@ export const MENU_CLOSED = "That menu closed when I asked you something else, so
 export const DROPPED = 'Okay, dropped that.';
 
 /** Hardening C10 (UX-17): a message plainly in another language. */
-export const ENGLISH_ONLY = 'I only understand English for now. Try "I spent £12 on lunch" or "help".';
+export const englishOnlyLine = (): string => `I only understand English for now. Try "I spent ${exampleAmount(1_200, 'lunch')} on lunch" or "help".`;
+// R8-5: kept for callers not yet moved to the function above; it is the pound form only (a naira user must get the function's).
+export const ENGLISH_ONLY = withCurrency('GBP', englishOnlyLine);
 
 /** Hardening round 3: "cancel" or "never mind" while a set-up question waited. That question is skipped. */
 export const SETUP_LEFT = "OK, I'll leave that one.";
@@ -88,7 +91,9 @@ export function setupDontKnow(q: Question): string {
 export const NOTHING_OPEN = "Nothing's waiting on you right now. Ask me anything about your money.";
 
 /** Hardening round 3: the "How much a week should I plan on?" offered again in one line. */
-export const SETUP_AMOUNT_STILL = 'Still open: how much a week should I plan on? Reply with an amount like £150, or SKIP.';
+export const setupAmountStillLine = (): string => `Still open: how much a week should I plan on? Reply with an amount like ${exampleAmount(15_000, 'weekly')}, or SKIP.`;
+// R8-5: kept for callers not yet moved to the function above; it is the pound form only (a naira user must get the function's).
+export const SETUP_AMOUNT_STILL = withCurrency('GBP', setupAmountStillLine);
 
 function lowerFirst(s: string): string {
   return /^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s;
@@ -99,7 +104,9 @@ export const goalNotStarted = (name: string): string => `Not yet: the ${name} go
 /** Terra fix: the goal asked about is running. */
 export const goalRunning = (name: string, saved: string, target: string): string => `Yes, ${name} is running: ${saved} of ${target} saved so far.`;
 /** Terra fix: no goal started, none waiting. */
-export const NO_GOAL_STARTED = 'No, I haven\'t started a goal. Say something like "save £500 for a trip by June" and I\'ll set it up.';
+export const noGoalStartedLine = (): string => `No, I haven't started a goal. Say something like "save ${exampleAmount(50_000, 'goal')} for a trip by June" and I'll set it up.`;
+// R8-5: kept for callers not yet moved to the function above; it is the pound form only (a naira user must get the function's).
+export const NO_GOAL_STARTED = withCurrency('GBP', noGoalStartedLine);
 /** Terra fix (T5#8): "what was the question again" with nothing asked. */
 export const NOTHING_ASKED = "I haven't asked you anything just now. Ask me anything about your money.";
 

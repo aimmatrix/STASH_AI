@@ -56,6 +56,15 @@ export function bankStateFrom(
   return rec;
 }
 
+/**
+ * Production readiness (review R6-2): the provider handed over a credential and none could be stored (no BANK_TOKEN_KEY, or a wrong one).
+ * Such a link can never be read again or revoked, so its caller must not report it as done: end it at the provider and ask the person
+ * to try again. (A live server refuses to start in this state, server/liveGuard.ts; this is the second lock.)
+ */
+export function credentialDropped(linked: LinkedBank, rec: BankSync | null): boolean {
+  return linked.provider !== 'demo' && !!linked.credential && rec !== null && !rec.credential;
+}
+
 /** Task 11.2: the offer goes in only with SPLIT_ENABLED=1 and a vault; with the flag unset the record is exactly as before. */
 function withPayeeOffer(linked: LinkedBank, o: { vault?: Vault; userId: string }): { payeeOffer?: NonNullable<BankSync['payeeOffer']> } {
   if (!featureOn(process.env, 'SPLIT_ENABLED') || !o.vault) return {};

@@ -505,7 +505,11 @@ describe('replies', () => {
       // (Terra test, 20 Nov 2026: "how much left today" with the week gone says today's figure first.)
       "*Nothing left for today*: you're £12 past this week's amount. Next week starts fresh on Monday.",
     );
-    expect(copy.spendToday({ day: dayState({ allowanceToday: 0, remainingWeek: 0 }) })).toContain('*£0 to spend today.*');
+    // (Production readiness R4-4: this pinned "You've used all of this week's amount" for a £0 week with nothing spent. Used up by
+    // spending it still says so; with nothing spent it is explained, as weekStatus does; lowered by a balance cap, the cap's line explains.)
+    expect(copy.spendToday({ day: dayState({ allowanceToday: 0, spentBeforeToday: 23000, remainingWeek: 0 }) })).toContain('*£0 to spend today.*');
+    expect(copy.spendToday({ day: dayState({ allowanceToday: 0, remainingWeek: 0 }) })).toBe('Your week is £0 for now: your bills come to more than I can see coming in. Text "why" to see how I worked it out.');
+    expect(copy.spendToday({ day: dayState({ allowanceToday: 0, remainingWeek: 0 }), capped: true })).toContain('*£0 to spend today.*');
     expect(copy.spendToday({ day: dayState({ allowanceToday: 0, remainingWeek: 300 }) })).toContain('a light day helps');
     expect(copy.spendToday({ day: dayState({ allowanceToday: 3200, remainingWeek: 3200, daysLeftIncludingToday: 1 }) })).toContain("last day of your week");
   });

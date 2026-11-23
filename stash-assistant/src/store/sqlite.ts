@@ -43,6 +43,7 @@ import { copyKeptFind, keptFindOk, type FindMemory, type KeptFind } from './find
 import type { AnalyticsEvent, AnalyticsEventName, CountryCode, CurrencyCode, LoyaltyScheme, NewAnalyticsEvent, Store, StoreEvent, StoreMeta, UserState } from '../types';
 import { normalisePhone } from './store';
 import { PRUNE_EVERY_MS, retentionCutoffs, retentionNow, type PruneResult } from './retention';
+import { openErasureList } from './erasures';
 
 /** The environment variable that holds the key for the saved data. */
 export const STORE_KEY_ENV = 'STORE_KEY';
@@ -72,6 +73,12 @@ export interface SqliteStoreOptions {
    * already current. If the copy cannot be made, the database is not opened and not changed.
    */
   upgradeBackupDir?: string;
+  /**
+   * Production readiness (R6-5, store/erasures.ts): the erasure list beside the database. Set (the server passes data/erasures.log), every
+   * removed record is added to it and, when the store opens, a record on it that a restored backup brought back is removed again.
+   * Unset (tests, scripts): no list, as before.
+   */
+  erasureFile?: string;
 }
 
 export interface SqliteStore extends Store {
@@ -94,6 +101,8 @@ export interface SqliteStore extends Store {
    * USAGE_EVENT_MONTHS (store/retention.ts). Runs by itself when the store opens and then at most once every PRUNE_EVERY_MS.
    */
   pruneOld(now: Date): PruneResult;
+  /** R6-5: how many records on the erasure list were found again when the store opened (a restored backup) and removed. */
+  readonly erasedOnOpen: number;
 }
 
 // ---- node:sqlite (experimental in Node 22) ------------------------------------------------------------------------
@@ -515,8 +524,12 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
   };
   const writeMeta = (): void => { stmt.setKv.run('meta', sealer.seal(JSON.stringify(meta), 'stash-store/meta')); };
 
-  /** Reads everything into memory. A row that cannot be read stops the start: never skipped, never an empty store. */
-  function loadAll(): { upgrade: boolean } {
+  /**
+   * Reads everything into memory. A row that cannot be read stops the start: never skipped, never an empty store.
+   * `sealedDb` (production readiness, review R6-11): the key check is already sealed, so every row was sealed too; a plain row then is
+   * one someone wrote into the file by hand, and is refused as damaged rather than loaded and re-sealed.
+   */
+  function loadAll(sealedDb = false): { upgrade: boolean } {
     users = new Map();
     written = new Map();
     userOfKey = new Map();
@@ -530,6 +543,7 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
         state = JSON.parse(json) as UserState;
         // (A plain row read with a key set is an old simulator database: its hashes were made without the key and are remade below.)
         const upgrading = row.body.startsWith(PLAIN) && sealer.keyed;
+        if (upgrading && sealedDb) throw new Error('a plain row in an encrypted database');
         if (!state?.profile || typeof state.profile.userId !== 'string' || (!upgrading && idKeyOf(state.profile.userId) !== row.id_key)) throw new Error('row does not match its key');
       } catch (e) {
         const why = e instanceof StoreError ? e.message : 'The saved record is damaged.';
@@ -545,6 +559,7 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
     const rawMeta = kvGet('meta');
     if (rawMeta !== undefined) {
       try {
+        if (rawMeta.startsWith(PLAIN) && sealer.keyed && sealedDb) throw new StoreError('The saved meta is unencrypted in an encrypted database.');
         if (rawMeta.startsWith(PLAIN) && sealer.keyed) upgrade = true;
         meta = JSON.parse(sealer.open(rawMeta, 'stash-store/meta')) as StoreMeta;
       } catch (e) {
@@ -571,7 +586,7 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
         throw new StoreError(`The database could not be opened with this ${STORE_KEY_ENV} (${e instanceof StoreError ? e.message : 'unreadable'}), so it was not opened and was not changed.`);
       }
     }
-    upgrade = loadAll().upgrade || upgrade;
+    upgrade = loadAll(sealer.keyed && kc !== undefined && kc.startsWith(SEALED)).upgrade || upgrade;
     if (upgrade) {
       // A simulator database being opened with a key: seal everything now, in one transaction.
       // The key check is sealed LAST: until the old copies are cleared below it stays plain, so a crash or a refusal in between makes the
@@ -772,6 +787,48 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
   }
   pruneIfDue();
 
+  // ---- the erasure list (production readiness, R6-5, store/erasures.ts) -----------------------------------------------------------
+  let erasures: ReturnType<typeof openErasureList> | null = null;
+  let erasedOnOpen = 0;
+  try {
+    erasures = opts.erasureFile ? openErasureList(opts.erasureFile, sealer) : null;
+  } catch {
+    // FAIL-SAFE: never start without knowing who asked to be deleted (they could be messaged again).
+    release();
+    try { db.close(); } catch { /* already closed */ }
+    throw new StoreError('The erasure list (erasures.log beside the database) could not be read, so the database was not opened. Check its owner and permissions.');
+  }
+  if (erasures) {
+    // Before anyone can read a record (the scheduler included): a record a restored backup brought back after its delete goes again.
+    for (const [id] of [...users]) {
+      const idKey = idKeyOf(id);
+      if (erasures.last(idKey) !== 'erased') continue;
+      prices.forgetUser(id);
+      tx(() => { stmt.deleteUser.run(idKey); });
+      users.delete(id);
+      written.delete(id);
+      userOfKey.delete(idKey);
+      erasedOnOpen += 1;
+    }
+    if (erasedOnOpen > 0) opts.onWarn?.(`${erasedOnOpen} record(s) deleted earlier were in the database again (a restored backup) and were removed again.`);
+    if (erasures.unreadable > 0) opts.onWarn?.(`${erasures.unreadable} line(s) of the erasure list could not be read (made with another ${STORE_KEY_ENV}, or damaged) and were skipped.`);
+  }
+
+  // ---- R6-18: the health ping also proves the database can still be written (a full or read-only disk), at most every PING_WRITE_MS --
+  const PING_WRITE_MS = 30_000;
+  let pingWrittenAt = -Infinity;
+  let pingWriteOk = true;
+  function ping(): boolean {
+    if (closed) return false;
+    if ((stmt.ping.get() as { ok: number } | undefined)?.ok !== 1) return false;
+    const t = Date.now();
+    if (t - pingWrittenAt >= PING_WRITE_MS) {
+      pingWrittenAt = t;
+      try { tx(() => { stmt.setKv.run('health_ping', String(t)); }); pingWriteOk = true; } catch { pingWriteOk = false; }
+    }
+    return pingWriteOk;
+  }
+
   function flush(): number {
     if (closed) return 0;
     const changed: [UserState, string][] = [];
@@ -799,6 +856,8 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
       const json = JSON.stringify(state);
       // Saved first, remembered second: when the write fails (disk full) the caller sees the error and the old record stays the stored one.
       tx(() => writeUser(state, json));
+      // R6-5: an id saved again after its record was removed (a deliberate re-use) is no longer one to remove at the next start.
+      erasures?.revive(idKeyOf(id), wallClock());
       users.set(id, state);
       written.set(id, json);
       userOfKey.set(idKeyOf(id), id);
@@ -817,6 +876,10 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
       return undefined;
     },
     remove(id) {
+      // R6-5: on the erasure list first, so a crash between the two still ends with the record gone (the next start removes it).
+      if (erasures && users.has(id)) {
+        try { erasures.erased(idKeyOf(id), wallClock()); } catch { opts.onWarn?.('The erasure list could not be written; the record is still removed.'); }
+      }
       tx(() => { stmt.deleteUser.run(idKeyOf(id)); });
       users.delete(id);
       written.delete(id);
@@ -862,9 +925,10 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
     listEvents: () => (stmt.allEvents.all() as unknown as EventRow[]).map(eventFromRow),
     prices,
     finds,
-    ping: () => (stmt.ping.get() as { ok: number } | undefined)?.ok === 1,
+    ping,
     flush,
     pruneOld,
+    erasedOnOpen,
     close() {
       if (closed) return;
       try { flush(); } catch { /* closing must finish */ }

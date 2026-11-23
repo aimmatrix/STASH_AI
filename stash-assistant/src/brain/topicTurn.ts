@@ -335,6 +335,13 @@ export function costReply(t: ConversationTopic, f: WeekFigures): string {
   return afford.afford({ amount, label: t.label, remainingWeek: f.remainingWeek, daysLeft: f.daysLeft });
 }
 
+/** Production readiness (R4-3): costReply answers from what is left this week (not a regular cost, not one spread over weeks). */
+export function costUsesWeekLeft(t: ConversationTopic): boolean {
+  const perWeek = perWeekOf(t);
+  if (t.per && perWeek !== undefined) return false;
+  return !(spreadWeeks(t) && perWeek !== undefined);
+}
+
 /** "save £500 for it", "a goal towards that": the goal's name is a thing said just before. */
 const FOR_IT = /\b(?:for|towards?)\s+(?:it|that|this|that one|this one)\b/;
 

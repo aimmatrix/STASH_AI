@@ -51,6 +51,14 @@ export function priceFor(model: string, day: IsoDay): Price | null {
   return list.find((p) => p.until === undefined || day <= p.until) ?? null;
 }
 
+/**
+ * Production readiness (review R3-14): the models in `models` with no price on `day`. Each of their calls counts toward the spend caps at
+ * FALLBACK_PRICE (today Claude Opus's $4 in, $20 out), so a cheap model missing here trips the caps after a few texts: the server warns at start.
+ */
+export function unpricedModels(models: readonly string[], day: IsoDay): string[] {
+  return models.filter((m) => priceFor(m, day) === null);
+}
+
 type Counts = Pick<LlmUsage, 'model' | 'input' | 'cached' | 'output' | 'thought' | 'cacheWrite' | 'estimated'>;
 
 /** Nano-dollars for these counts at this price: input less cached and cache writes, each at its own rate; output and thought at output. */

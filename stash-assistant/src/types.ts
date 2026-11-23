@@ -22,11 +22,13 @@ export type IsoTime = string;  // full ISO timestamp
 export type Category = 'Food' | 'Transport' | 'Housing' | 'Bills' | 'Shopping'
   | 'Entertainment' | 'Health' | 'Subscriptions' | 'Savings' | 'Other';
 
-export type Cadence = 'weekly' | 'fortnightly' | 'four_weekly' | 'monthly'
+// Production readiness (R4-2): 'semi_monthly' is pay twice a month on two dates (the 1st and 15th, the 15th and the last day): 24 a year.
+// Only income is ever read as it (engine/income.ts); bills keep the bands they had.
+export type Cadence = 'weekly' | 'fortnightly' | 'semi_monthly' | 'four_weekly' | 'monthly'
   | 'quarterly' | 'termly' | 'yearly' | 'irregular';
 
 export const OCCURRENCES_PER_YEAR: Record<Exclude<Cadence, 'irregular'>, number> = {
-  weekly: 52, fortnightly: 26, four_weekly: 13, monthly: 12, quarterly: 4, termly: 3, yearly: 1,
+  weekly: 52, fortnightly: 26, semi_monthly: 24, four_weekly: 13, monthly: 12, quarterly: 4, termly: 3, yearly: 1,
 };
 
 export type TxnType = 'card' | 'direct_debit' | 'standing_order' | 'faster_payment'
@@ -88,6 +90,8 @@ export interface IncomeStream {
   typicalAmount: Pence;     // median per payment
   weeklyEstimate: Pence;    // conservative weekly figure (section 8.1)
   dayOfMonth?: number;
+  /** Production readiness (R4-2), 'semi_monthly' only: the two pay dates of each month, earlier first (31 = the last working day). */
+  daysOfMonth?: [number, number];
   nextExpected?: IsoDay;
   txnIds: string[];
   confidence: number;
@@ -909,6 +913,8 @@ export interface UserFlags {
   recoveredInboundId?: string;
   channel?: Channel;              // the app they text Stash on (last one used wins); undefined = WhatsApp
   sendToIMessage?: boolean;       // control panel toggle; iMessage still needs the allow-list
+  /** Production readiness R7-1: an app's send switch the operator turned OFF by hand on the control panel; a text on that app never turns it back on. */
+  sendSwitchOffByHand?: { whatsapp?: true; imessage?: true };
   lastIMessageAt?: IsoTime;       // their last iMessage to us; undefined = they haven't texted yet
   onboardingQuestionsAsked: number; // up to 3 sent during onboarding, one per answer
   overAlertDay?: IsoDay;          // day an over_alert was sent (once per day)
@@ -937,6 +943,8 @@ export interface UserFlags {
   headsUpSent: string[];          // `${obligationId}:${due}`
   streak: number;                 // weeks in a row under budget
   pausedNoticeSent?: boolean;     // "I'm paused" sent once while paused
+  /** Production readiness (R7-15): the person had paused before STOP (their pausedAt); START gives the pause back (brain/stop.ts). */
+  pausedBeforeStop?: IsoTime;
   /** Hardening C10 (UX-14): when the "I'm paused" line last went (it goes again after a day). */
   pausedNoticeAt?: IsoTime;
   /** "Delete my data" was asked and Stash is waiting for DELETE; when it was asked (brain/stop.ts DELETE_CONFIRM_WINDOW_MS). */
@@ -1880,6 +1888,11 @@ export interface ScheduledSend {
    */
   status: 'waiting' | 'firing' | 'done' | 'cancelled' | 'missed';
   firedAt?: IsoTime;
+  /**
+   * Production readiness (R2-3): a 'missed' booking whose one "couldn't text you the link" line could not go at the time (paused, or the
+   * WhatsApp window closed). brain/sendLater.ts sends it once the person can be told; STOP clears it (nothing is ever sent after STOP).
+   */
+  missedOwed?: boolean;
 }
 
 /** One payment set up from the chat. No name and no bank details: the status message's words live only in the running check. */

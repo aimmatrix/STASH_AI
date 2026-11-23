@@ -30,7 +30,8 @@ describe('1. a set-up question past its window', () => {
       const x = w.s().questions.find((y) => y.id === q.id)!;
       expect(x.status).toBe('asked');
       expect(x.answer ?? null).toBeNull();
-      if (/^(?:yes|yeah)/.test(text)) expect(out).toMatch(/timed out/);
+      // (Production readiness R1-2: was "timed out", after which the next reply was lost; the question is now shown again.)
+      if (/^(?:yes|yeah)/.test(text)) expect(out).toMatch(/here's the question again/);
     }, 60_000);
   }
   for (const [text, key] of [['yes 100%', '1'], ['no sorry', '2'], ['yeah no worries', '1']] as const) {

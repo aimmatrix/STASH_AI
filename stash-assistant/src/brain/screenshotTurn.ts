@@ -243,7 +243,7 @@ export async function screenshotSplitTurn(state: UserState, s: Extract<SplitSent
   switch (pick.kind) {
     case 'no_match': return false;
     case 'none':
-      await c.say('reply', pick.why === 'currency' ? currencyLine(pick.code!, mine, pick.amountMinor ?? 0) : copy.SCREENSHOT_SPLIT_NONE_LINE);
+      await c.say('reply', pick.why === 'currency' ? currencyLine(pick.code!, mine, pick.amountMinor ?? 0) : copy.screenshotSplitNoneLine());
       return true;
     case 'ask': return askWhichRow(state, s.names, pick.options, c);
     case 'one': return splitFromRow(state, s.names, pick.row, c, !state.bank && pick.others > 0 ? { note: copy.SCREENSHOT_SPLIT_OTHERS_LINE } : {});

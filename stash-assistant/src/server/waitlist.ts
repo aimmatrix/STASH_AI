@@ -12,6 +12,16 @@ import { dirname } from 'node:path';
 import { normalisePhone } from '../store/store';
 import { readSideFile, SealedFileError, sealSideFile, sealsWrites, writeSideFile } from '../store/sealedFile';
 
+/**
+ * Production readiness R5-6: this server's own paid-waitlist checkout (GET /waitlist, POST /api/waitlist/checkout and its poll) took
+ * £4.99 and showed "You're in", but founders come only from the Stripe Payment Link's buyers (server/earlyAccessBuyers.ts), so that payer
+ * got nothing. The routes exist only with WAITLIST_CHECKOUT_ENABLED=1 (exactly '1'); off (the default) they answer like any unknown path,
+ * and no text points at the in-app page (server/inbound.ts waitlistPageUrl). The Stripe webhook still settles an old entry it matches.
+ */
+export function waitlistCheckoutOn(env: Record<string, string | undefined>): boolean {
+  return env.WAITLIST_CHECKOUT_ENABLED === '1';
+}
+
 export type EntryStatus = 'pending' | 'paid' | 'refunded';
 export type Channel = 'whatsapp' | 'imessage';
 

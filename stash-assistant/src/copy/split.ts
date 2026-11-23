@@ -5,6 +5,7 @@ import type { CurrencyCode, IsoDay, Pence } from '../types';
 import { formatDayShort } from '../clock';
 import { pageAmount } from '../split/page';
 import { SPLIT_MAX_MINOR, SPLIT_MAX_PEOPLE, splitsPerDay } from '../engine/split';
+import { exampleAmount } from './format';
 
 const amt = (p: Pence, currency: CurrencyCode): string => pageAmount(p, currency);
 const cap = (s: string): string => (s ? s.charAt(0).toLocaleUpperCase('en-GB') + s.slice(1) : s);
@@ -96,12 +97,12 @@ export function notSaved(owed = false): string {
  * owed to a company ("i owe klarna 120", Terra stress test T2#27): the line says the real reason, and that the payment still counts.
  */
 export function iOwe(owe = false): string {
-  if (owe) return 'I can only note money you owe a person, like "I owe Jay £20", so I haven\'t saved that. When the payment leaves your bank, I\'ll count it.';
+  if (owe) return `I can only note money you owe a person, like "I owe Jay ${exampleAmount(2_000, 'lunch')}", so I haven't saved that. When the payment leaves your bank, I'll count it.`;
   return "I only keep track of money people owe you, so I haven't saved that.";
 }
 
 export function whoWith(): string {
-  return 'Who is it with? Say it like "split £60 dinner with Jay and Priya".';
+  return `Who is it with? Say it like "split ${exampleAmount(6_000, 'jacket')} dinner with Jay and Priya".`;
 }
 
 /** Asking who a split is with, saying what Stash already has: "Who's the £60 for dinner with? Just the names is fine, like "Jay and Priya"." */
@@ -134,16 +135,16 @@ export function whichAmount(names: string[], options: PayOption[] = [], currency
     const [a, b] = named.map((o) => `"${amt(o.amountMinor, currency!)}" for ${o.name}`);
     return `Which one do you want to split with ${nameList(names)}? Just say the amount, like ${a} or ${b}.`;
   }
-  return `Which one do you want to split with ${nameList(names)}? Just say the amount, like "£60".`;
+  return `Which one do you want to split with ${nameList(names)}? Just say the amount, like "${exampleAmount(6_000, 'jacket')}".`;
 }
 
 /** Asking how much a split with these people was: "How much was it with Jay? Just the amount is fine, like "£60"." */
 export function askAmount(names: string[], label?: string): string {
-  return `How much was ${label ? `the ${label}` : 'it'}, to split with ${nameList(names)}? Just the amount is fine, like "£60".`;
+  return `How much was ${label ? `the ${label}` : 'it'}, to split with ${nameList(names)}? Just the amount is fine, like "${exampleAmount(6_000, 'jacket')}".`;
 }
 
 export function whichSpend(): string {
-  return 'Which one? Say it with the amount, like "split £60 dinner with Jay".';
+  return `Which one? Say it with the amount, like "split ${exampleAmount(6_000, 'jacket')} dinner with Jay".`;
 }
 
 export function alreadySplit(): string {

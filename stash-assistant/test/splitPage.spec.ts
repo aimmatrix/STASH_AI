@@ -460,7 +460,7 @@ describe('the page\'s own assets', () => {
     const clock = createClock(NOW);
     const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock), library: createCategoryLibrary(), baseUrl: BASE };
     const app = await buildServer({
-      store, clock, handlers, env, webDir, waitlist: createWaitlist(),
+      store, clock, handlers, env: { ...env, WAITLIST_CHECKOUT_ENABLED: '1' }, webDir, waitlist: createWaitlist(), // (R5-6: the waitlist page needs it)
       register: (a) => registerLinkRoutes(a, { deps, providers: createProviders(env, globalThis.fetch as typeof fetch, () => clock.now()), env, baseUrl: BASE }),
     });
     return { app, store };

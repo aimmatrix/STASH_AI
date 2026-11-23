@@ -40,7 +40,7 @@ import { splitLinkLive } from '../split/token';
 import { createPacer, loopConfig, sendIMessage } from '../transport/loopmessage';
 import { sendWhatsApp, sendWhatsAppTemplate, twilioConfig, type SendResult } from '../transport/twilio';
 import { templateLanguage, WAITLIST_WELCOME_TEMPLATE } from '../transport/templates';
-import { IMESSAGE_COLD_GAP_MS } from '../transport';
+import { coldGapMs } from '../transport';
 import type { Buyer } from '../server/earlyAccessBuyers';
 
 type Env = Record<string, string | undefined>;
@@ -335,7 +335,7 @@ export async function runWelcome(o: {
 }): Promise<WelcomeRun> {
   const { store, clock, env, send } = o;
   const fetchImpl = o.fetchImpl ?? fetch;
-  const pacer = o.pacer ?? createPacer(IMESSAGE_COLD_GAP_MS);
+  const pacer = o.pacer ?? createPacer(coldGapMs(o.env)); // (R5-2: the same LOOPMESSAGE_COLD_GAP_MS setting as every cold iMessage)
   const seen = new Set<string>(); // the same number twice in the list (two purchases): one welcome
   const rows: WelcomeRow[] = [];
 

@@ -5,9 +5,10 @@
 //
 //   PUBLIC (always on; no user data)
 //     GET  /api/health                       ok, status, version; the detail only with the HEALTH_SECRET header (hardening D2)
-//     GET  /waitlist                         the paid-waitlist page, and /assets/* (the panel's own scripts excepted)
-//     POST /api/waitlist/checkout            opens Stripe Checkout (rate limited per IP and per phone)
-//     GET  /api/waitlist/checkout/:sessionId place in line for an unguessable Stripe session id
+//     GET  /assets/*                         static files (the panel's own scripts excepted)
+//     GET  /waitlist                         the paid-waitlist page        } R5-6: only with WAITLIST_CHECKOUT_ENABLED=1; off, the usual
+//     POST /api/waitlist/checkout            opens Stripe Checkout         }   404 (founders come from the Payment Link's buyers only)
+//     GET  /api/waitlist/checkout/:sessionId place in line for a session  }
 //     GET  /link/:token, /link/:token/back, the TrueLayer redirect path, GET /pay/:token   (server/linkRoutes.ts; the token is the key;
 //          /billing/:token, /billing/back, /protect/later   with these, rate limited per address together: LINK_PAGE_PER_IP)
 //     Every answer that is not HTML carries nosniff and Cache-Control no-store unless its route set its own (the onSend hook below).
@@ -65,7 +66,8 @@ import { featureOn } from '../features';
 import { IMESSAGE_READY_CAP_MS, IMESSAGE_TYPING_HOLD_MS, LOOP_NO_RECENT_CHAT, reactIMessage, reactWhatsApp, typingIMessage, typingWhatsApp, typingWhile, WHATSAPP_TYPING_MS, type CallOpts } from '../transport/presence';
 import { pickReaction, REACTION_EMOJI } from '../brain/reaction';
 import { capInboundText } from '../brain/promptGuard';
-import { isCommandText, isOptOutInput } from '../brain/stop';
+import { isCommandText, isDeleteAskText, isOptOutInput, isStopText } from '../brain/stop';
+import { IMESSAGE_EMAIL_LINE } from '../copy/turn';
 import { MAX_IMAGES, MAX_IMAGE_BYTES, decodeSimImage, fetchMedia, type MediaFetchResult } from '../media/fetch';
 import { SCENARIOS } from '../types';
 import type { Channel, Clock, CountryCode, InboundMessage, IsoTime, ScenarioId, Store, ThreadItem, UserView } from '../types';
@@ -86,7 +88,7 @@ import {
   CHECKOUT_SESSION_ID, EARLY_ACCESS_CURRENCY, EARLY_ACCESS_PENCE, createCheckoutSession, refundPaymentAtStripe, retrieveCheckoutSession,
   stripeConfig, stripeWhy, verifyStripeSignature, type CheckoutSession, type Fetch,
 } from './stripe';
-import { createWaitlist, toWaitlistPhone, type Waitlist, type WaitlistEntry } from './waitlist';
+import { createWaitlist, toWaitlistPhone, waitlistCheckoutOn, type Waitlist, type WaitlistEntry } from './waitlist';
 import { createHolding, waitlistMode, type WaitlistApp } from '../waitlist/holding';
 import { waitlistSignupNote } from '../copy/waitlist';
 import { adminPageHeaders, fallbackPageHeaders, HSTS_VALUE, hstsOn, publicBaseUrl, waitlistPageHeaders } from './pageHeaders';
@@ -397,8 +399,18 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     store, clock, env, fetchImpl: providerFetch, log,
     accountDelete: handlers.holdingDelete ? (i) => handlers.holdingDelete!(i) : undefined,
   });
+  /**
+   * Production readiness R5-11: sends that run after the webhook has its answer and are not a turn (the holding reply, a door line): the
+   * server's close waits for them (an onClose hook below, inside the shutdown budget), so a deploy does not cut one off mid-send.
+   */
+  const sideJobs = new Set<Promise<unknown>>();
+  const trackOnClose = <T>(p: Promise<T>): Promise<T> => {
+    sideJobs.add(p);
+    void p.then(() => sideJobs.delete(p), () => sideJobs.delete(p));
+    return p;
+  };
   const runHolding = (app: WaitlistApp, phone: string, text: string): void => {
-    void holding.receive({ app, phone, text }).catch((err) => { log(`waitlist holding on ${app} failed (${errorName(err)})`); });
+    void trackOnClose(holding.receive({ app, phone, text })).catch((err) => { log(`waitlist holding on ${app} failed (${errorName(err)})`); });
   };
   // The typing bubble and a reaction on the person's text (TYPING_ENABLED=1 / REACTIONS_ENABLED=1, transport/presence.ts). Only for a
   // text that goes to the brain from a known person who has not opted out, and never for STOP / START / HELP / DELETE or a text while a
@@ -409,7 +421,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
    * Starts the bubble and the reaction for one text. Returns `ready` (start the reply after it: at most TYPING_READY_CAP_MS) and
    * `finish` (call when the reply is done, to stop the bubble's repeats). Off, or not for this text: ready at once, nothing sent.
    */
-  const presence = (p: { app: Channel; phone: string; messageId: string; text: string }): { ready: Promise<void>; finish: () => void } => {
+  const presence = (p: { app: Channel; phone: string; messageId: string; text: string }): { ready: Promise<void>; finish: () => void; active?: true } => {
     const none = { ready: Promise.resolve(), finish: () => {} };
     if ((!typingOn && !reactionsOn) || !p.messageId) return none;
     const state = store.findByPhone(p.phone);
@@ -440,14 +452,14 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       // A 15-second bubble, shown again every 12 seconds while the reply is worked on, 3 times at most. LoopMessage hides it when the
       // reply goes, so the reply waits a moment once it is up (IMESSAGE_TYPING_HOLD_MS), or a quick reply hides it before it is seen.
       if (typingOn) ready = typingWhile(ended, show, { everyMs: 12_000, maxShows: 3, onFail: fail('typing'), replied, holdMs: o.typingHoldMs ?? IMESSAGE_TYPING_HOLD_MS, readyCapMs: IMESSAGE_READY_CAP_MS });
-      return { ready, finish };
+      return { ready, finish, active: true };
     }
     const cfg = twilioConfig(env);
     if (!cfg) return none;
     // WhatsApp hides the bubble after 25 seconds, so it is shown again just before that, twice at most.
     if (typingOn) ready = typingWhile(ended, (c) => typingWhatsApp(cfg, p.messageId, providerFetch, c), { everyMs: WHATSAPP_TYPING_MS - 3_000, maxShows: 2, onFail: fail('typing'), replied });
     if (reaction) void reactWhatsApp().then((r) => { if (!r.ok) log(`whatsapp reaction ${REACTION_EMOJI[reaction]}: not sent (${r.error})`); });
-    return { ready, finish };
+    return { ready, finish, active: true };
   };
 
   /**
@@ -463,20 +475,40 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   };
 
   /**
+   * Production readiness R7-1: the control panel's send switches (flags.sendToWhatsApp / sendToIMessage) were set once, at sign-up, for
+   * the app the person picked, so someone who signed up on WhatsApp and texts from iMessage (or the reverse) got silence. A person let in
+   * at the door who texts on an app whose provider is set up (the webhook proves it) has that app's switch turned on: their first text on
+   * it is the opt-in the trust rule already relies on. DECISION: a switch the operator turned OFF by hand on the control panel
+   * (POST /api/users/:id/whatsapp|imessage with on:false, SIMULATOR=1 only) is kept off; that choice is kept on the record
+   * (flags.sendSwitchOffByHand, Builder F), so it survives a restart. "Never set" (sign-up chose the other app) and "set off at sign-up"
+   * cannot be told apart in the record, and both are turned on.
+   */
+  const optInApp = (app: 'whatsapp' | 'imessage', phone: string): void => {
+    const who = store.findByPhone(phone);
+    if (!who) return;
+    const on = app === 'imessage' ? who.flags.sendToIMessage === true : who.flags.sendToWhatsApp === true;
+    if (on || who.flags.sendSwitchOffByHand?.[app]) return;
+    if (app === 'imessage') who.flags.sendToIMessage = true; else who.flags.sendToWhatsApp = true;
+    store.put(who);
+    log(`${app} send switch turned on for ${maskUserId(who.profile.userId)}: they texted Stash on it`);
+  };
+
+  /**
    * The work for one webhook text once it is through the door: (for the brain) wait out a claim on the same text, show the typing bubble,
    * run it, and release a claim its turn never finished (as not kept: the same words again then run). finishedText acts only on this
    * text's own claim, and only if nothing finished it already. The promise never rejects.
    */
   const doorWork = (o2: {
     claim: { userId: string; token: Promise<string | null> } | null; viaBrain: boolean; app: 'whatsapp' | 'imessage'; phone: string; messageId: string; text: string;
-    run: (claimed: string | undefined) => Promise<unknown>; failed: string;
+    run: (claimed: string | undefined, ready?: Promise<void>) => Promise<unknown>; failed: string;
   }): Promise<void> => (o2.claim?.token ?? Promise.resolve(undefined))
     .then(async (token) => {
       if (token === null) return; // the same text, answered while this one waited
       const pres = o2.viaBrain ? presence({ app: o2.app, phone: o2.phone, messageId: o2.messageId, text: o2.text }) : { ready: Promise.resolve(), finish: () => {} };
       try {
-        await pres.ready;
-        await o2.run(token);
+        // Production readiness R5-4: the text takes its place in the person's lane NOW, in the order it came in; the bubble's wait (a
+        // network call of varying length) is awaited inside the lane (server/inbound.ts handleOne), so it can never reorder two texts.
+        await o2.run(token, 'active' in pres && pres.active ? pres.ready : undefined);
       } finally {
         pres.finish();
         if (o2.claim && token) finishedText(store, o2.claim.userId, token, false);
@@ -494,6 +526,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   };
 
   const waitlist = o.waitlist ?? createWaitlist({ file: join(dirname(webDir), 'data', 'waitlist.json'), onWarn: log });
+  const checkoutOn = waitlistCheckoutOn(env); // R5-6
   // Behind a tunnel or proxy every request comes from one address; TRUST_PROXY=<hops> makes the rate limits use the address the
   // last trusted proxy saw (server/proxy.ts). Never the left-most X-Forwarded-For: the caller writes that one. Off by default.
   // Hardening D2 (live probe 8.1): a token far longer than any real one reaches its route (which answers the one dead-link page) instead of
@@ -501,6 +534,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   const app = fastify({ logger: false, bodyLimit: 256 * 1024, trustProxy: trustProxyFn(env.TRUST_PROXY), maxParamLength: 16 * 1024 });
 
   await app.register(formbody);
+  app.addHook('onClose', async () => { await Promise.allSettled([...sideJobs]); }); // R5-11
   // Security run S5.3 (always on; brief rule 2 names it): every HTML page carries the shared header set (server/pageHeaders.ts). A route
   // that sets its own (split, verify, and the link pages once they use linkPageHeaders) keeps it; every other HTML answer gets the set for
   // its page: the waitlist, the admin pages, or the strict fallback (no script at all). Never a page body, so out/ is unchanged.
@@ -557,7 +591,8 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   });
   // Hardening round 3 (rig T2 WEB-13): a token page that has no route on this server (/verify/... with PASSKEY_ENABLED off) gets the one
   // shared dead-link page and its no-referrer headers (server/deadLink.ts), never raw JSON.
-  app.setNotFoundHandler((req, reply) => (req.method === 'GET' && /^\/(?:verify|link|pay|billing|s)\//.test(req.url)
+  // (Production readiness R5-18: /r/, /p/ and /export/ too, so a feature switched off does not show as a different answer.)
+  app.setNotFoundHandler((req, reply) => (req.method === 'GET' && /^\/(?:verify|link|pay|billing|s|r|p|export)\//.test(req.url)
     ? sendDeadLink(reply, pagesBase)
     : reply.code(404).send({ error: 'That page does not exist.' })));
 
@@ -580,8 +615,8 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       if (!existsSync(join(webDir, file))) return reply.code(404).send({ error: 'That page does not exist.' });
       return reply.sendFile(file);
     };
-    // The waitlist page is public. The sign-up simulator (/) and the control panel (/chat) are admin only.
-    app.get('/waitlist', page('waitlist.html'));
+    // The waitlist page is public (R5-6: only with WAITLIST_CHECKOUT_ENABLED=1). The sign-up simulator (/) and the control panel (/chat) are admin only.
+    if (checkoutOn) app.get('/waitlist', page('waitlist.html'));
     if (admin) {
       app.get('/', { onRequest: admin.guard }, page('onboard.html'));
       app.get('/chat', { onRequest: admin.guard }, page('chat.html'));
@@ -594,6 +629,15 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     const s = store.get(userId);
     if (!s) throw unknownUser();
     return s;
+  };
+  /** R7-1: the operator's toggle on the control panel, kept on the record (off by hand: a text on that app leaves it off). */
+  const markSwitchByHand = (userId: string, app: 'whatsapp' | 'imessage', on: boolean): void => {
+    const s = store.get(userId);
+    if (!s) return;
+    const marks = { ...(s.flags.sendSwitchOffByHand ?? {}) };
+    if (on) delete marks[app]; else marks[app] = true;
+    if (Object.keys(marks).length > 0) s.flags.sendSwitchOffByHand = marks; else delete s.flags.sendSwitchOffByHand;
+    store.put(s);
   };
   const clockState = () => {
     const now = clock.now();
@@ -676,7 +720,8 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   };
   const noPayment = () => new HttpError(404, "We couldn't find that payment.");
 
-  app.post('/api/waitlist/checkout', async (req) => {
+  // R5-6: the checkout and its poll only with WAITLIST_CHECKOUT_ENABLED=1 (off: the usual 404, like any unknown path).
+  if (checkoutOn) app.post('/api/waitlist/checkout', async (req) => {
     const cfg = stripeConfig(env);
     if (!cfg) throw new HttpError(503, "Payments aren't switched on yet.");
     if (!waitlistByIp.take(req.ip).ok) throw tooManyTries();
@@ -696,7 +741,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   });
 
   // The success page asks this, so a missed webhook (e.g. no tunnel) never loses a payment.
-  app.get('/api/waitlist/checkout/:sessionId', async (req) => {
+  if (checkoutOn) app.get('/api/waitlist/checkout/:sessionId', async (req) => {
     const { sessionId } = req.params as { sessionId: string };
     if (!CHECKOUT_SESSION_ID.test(sessionId)) throw noPayment();
     const entry = waitlist.bySession(sessionId);
@@ -802,15 +847,24 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
    * per number) and DOOR_LINES_PER_DAY in all, sent straight to the provider because there is no account (none is made). Nothing is
    * recorded about the number. FAIL-SAFE: no address configured, a STOP text, a limit reached, or the app not set up: nothing goes.
    */
-  const sendDoorLine = async (door: InboundDoor, app: 'whatsapp' | 'imessage', phone: string, text: string): Promise<void> => {
+  const sendDoorLine = (door: InboundDoor, app: 'whatsapp' | 'imessage', phone: string, text: string): Promise<void> => {
     const line = doorLine(env, door, text);
-    if (!line) return;
-    if (!doorLinesAll.peek('all') || !doorLineByPhone.take(phone).ok) return;
+    if (!line) return Promise.resolve();
+    return sendCappedLine(app, phone, line, door.replace('_', ' '));
+  };
+  /**
+   * One fixed line straight to the provider, inside the door-line caps (one a day per address, DOOR_LINES_PER_DAY in all). Tracked for
+   * shutdown (R5-11). `what` names it in the log (never the address or the words).
+   */
+  const sendCappedLine = (app: 'whatsapp' | 'imessage', to: string, line: string, what: string): Promise<void> => {
+    if (!doorLinesAll.peek('all') || !doorLineByPhone.take(to).ok) return Promise.resolve();
     doorLinesAll.take('all');
-    const result = app === 'whatsapp'
-      ? await (async () => { const cfg = twilioConfig(env); return cfg ? sendWhatsApp(cfg, phone, line, providerFetch) : null; })()
-      : await (async () => { const cfg = loopConfig(env); return cfg ? sendIMessage(cfg, phone, line, providerFetch) : null; })();
-    log(`${door.replace('_', ' ')} on ${app}: ${result?.ok ? 'sent' : `not sent${result?.code ? ` (${result.code})` : ''}`}`);
+    return trackOnClose((async () => {
+      const result = app === 'whatsapp'
+        ? await (async () => { const cfg = twilioConfig(env); return cfg ? sendWhatsApp(cfg, to, line, providerFetch) : null; })()
+        : await (async () => { const cfg = loopConfig(env); return cfg ? sendIMessage(cfg, to, line, providerFetch) : null; })();
+      log(`${what} on ${app}: ${result?.ok ? 'sent' : `not sent${result?.code ? ` (${result.code})` : ''}`}`);
+    })());
   };
 
   // Stripe signs the exact bytes it sends, so this route reads the body raw.
@@ -928,6 +982,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       const b = parse(whatsappBody, req.body);
       userOr404(req.params.id);
       await run(() => handlers.setWhatsApp(req.params.id, b.on));
+      markSwitchByHand(req.params.id, 'whatsapp', b.on); // R7-1
       return { ok: true, enabled: b.on };
     });
 
@@ -935,6 +990,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       const b = parse(whatsappBody, req.body);
       userOr404(req.params.id);
       await run(() => handlers.setIMessage(req.params.id, b.on));
+      markSwitchByHand(req.params.id, 'imessage', b.on); // R7-1
       return { ok: true, enabled: b.on };
     });
 
@@ -1050,12 +1106,14 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     const quoted = typeof params.OriginalRepliedMessageSid === 'string' && params.OriginalRepliedMessageSid.trim() ? params.OriginalRepliedMessageSid.trim() : '';
     const claim = door === 'brain' ? claimAtDoor(from, body, media, 'whatsapp', quoted || undefined) : null;
     if (claim === 'duplicate') return xml(reply);
+    if (door === 'brain') optInApp('whatsapp', from); // R7-1
     const work = doorWork({
       claim, viaBrain: door === 'brain', app: 'whatsapp', phone: from, messageId: sid, text: body, failed: 'webhook inbound failed',
-      run: (claimed) => (door === 'brain'
+      run: (claimed, ready) => (door === 'brain'
         ? handlers.inbound({
           phone: from, text: body, channel: 'whatsapp',
           ...(sid ? { providerId: sid } : {}), ...(quoted ? { replyToRef: { providerId: quoted, exact: true } } : {}), ...(claimed ? { claimed } : {}),
+          ...(ready ? { ready } : {}),
           // The pictures are fetched inside the person's lane (server/inbound.ts), with the account's basic auth sent to api.twilio.com only.
           ...(media.length > 0 ? { photos: { media, loadImages: () => fetchMedia(media, { provider: 'twilio', fetchImpl: mediaFetch, auth: twilioMediaAuth(cfg) }) } } : {}),
         })
@@ -1110,11 +1168,21 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     }
     if (ev.type === 'failed') {
       if (loopConfirm().reported('message_failed', ev.passthrough, ev.messageId)) countOp('imessageReports');
-      recordFailureByProviderId(store, ev.messageId, `iMessage didn't deliver this${ev.errorCode ? ` (code ${ev.errorCode})` : ''}.`);
+      // (Production readiness R5-1: a send that failed after LoopMessage took it is a failed send too, counted with the rest; the person's
+      // next text sends it again, server/inbound.ts lostReplies.)
+      if (recordFailureByProviderId(store, ev.messageId, `iMessage didn't deliver this${ev.errorCode ? ` (code ${ev.errorCode})` : ''}.`)) countOp('sendFailures');
       log(`imessage delivery failed${ev.errorCode ? ` (code ${ev.errorCode})` : ''}`);
       return { ok: true };
     }
-    if (ev.type === 'ignore') return { ok: true };
+    if (ev.type === 'ignore') {
+      // R5-3: a text from an Apple ID email: one fixed line back to that address (never on the rig's route, never for STOP or a delete
+      // ask), at most once a day per address and inside the day's door-line cap. Nothing is recorded about the address.
+      const e = ev.email;
+      if (e && !mode.sim && !isStopText(e.text) && !isDeleteAskText(e.text) && (!e.messageId || replay.firstTime('loopmessage', `msg:${e.messageId}`))) {
+        void sendCappedLine('imessage', e.address, IMESSAGE_EMAIL_LINE, 'phone-number line (email address)').catch((err) => { log(`phone-number line failed (${errorName(err)})`); });
+      }
+      return { ok: true };
+    }
     if (shapeLog) logLoopShape(body);
     if (ev.type === 'reaction') {
       // Transport part D5: a tapback on a Stash message is recorded against it, silently: no turn, no reply, never read as an answer.
@@ -1149,17 +1217,18 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     // (The message it inline-replies to is part of the fingerprint: "yes" to one message and "yes" to another are two texts.)
     const claim = door === 'brain' ? claimAtDoor(ev.phone, ev.text, media, 'imessage', ev.replyTo?.providerId) : null;
     if (claim === 'duplicate') return { ok: true };
+    if (door === 'brain' && !mode.sim) optInApp('imessage', ev.phone); // R7-1 (the rig's route has no LoopMessage set up)
 
     const messageId = ev.messageId;
     const replyTo = ev.replyTo;
     const text = ev.text;
     const work = doorWork({
       claim, viaBrain: door === 'brain', app: 'imessage', phone: ev.phone, messageId, text, failed: 'imessage inbound failed',
-      run: (claimed) => (door === 'brain'
+      run: (claimed, ready) => (door === 'brain'
         ? handlers.inbound({
           phone: ev.phone, text, channel: 'imessage', providerId: messageId,
           ...(replyTo ? { replyToRef: { providerId: replyTo.providerId, exact: replyTo.exact, ...(replyTo.threadId ? { threadId: replyTo.threadId } : {}) } } : {}),
-          ...(claimed ? { claimed } : {}),
+          ...(claimed ? { claimed } : {}), ...(ready ? { ready } : {}),
           // NOT VERIFIED: LoopMessage's attachment URLs are assumed fetchable without the API key (it is never sent with them).
           ...(media.length > 0 ? { photos: { media, loadImages: () => fetchMedia(media, { provider: 'loopmessage', fetchImpl: mediaFetch }) } } : {}),
         })

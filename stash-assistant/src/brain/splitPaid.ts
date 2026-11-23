@@ -640,15 +640,17 @@ const askedWithin = (q: Question, now: Date, ms: number): boolean => {
 };
 
 /**
- * The "Is this from Max?" question a bare "yes" / "no" / "1" / "2" may still answer after the router's 30 minutes (owner question 147:
- * this kind only): the LATEST question Stash asked, asked in the last CHECK_ANSWER_MS, with no message from Stash since that asks
+ * The split question ("Is this from Max?", "Has Jay paid the £20?") a bare "yes" / "no" / "1" / "2" may still answer after the router's
+ * 30 minutes (owner question 147; every split question since production readiness R8-10): the LATEST question Stash asked, asked in the last CHECK_ANSWER_MS, with no message from Stash since that asks
  * something else (a '?'). Undefined otherwise; the general rule is unchanged for every other question.
  */
 export function checkAnswerOpen(state: UserState, now: Date): Question | undefined {
   if (!live(state)) return undefined;
   let latest: Question | undefined;
   for (const q of state.questions ?? []) if (q.status === 'asked' && (!latest || (q.askedAt ?? '') > (latest.askedAt ?? ''))) latest = q;
-  if (!latest || !latest.askedAt || !isSplitCheck(latest) || !askedWithin(latest, now, CHECK_ANSWER_MS)) return undefined;
+  // (Production readiness R8-10: every split question, the 08:30 "Has Jay paid the £20?" nudge too, not only "Is this from Max?": the
+  // person answers when they next look at their phone. Same 24 hours, same "no later question" rule.)
+  if (!latest || !latest.askedAt || latest.kind !== 'split_paid' || !askedWithin(latest, now, CHECK_ANSWER_MS)) return undefined;
   const at: IsoTime = latest.askedAt;
   // Review finding 2: the message that carried the question is never "the next question", however much later the sender stamped it
   // (its id is on the question; a save from before the id was kept is known by carrying the question's own words).

@@ -176,6 +176,8 @@ function reachable(state: UserState): boolean {
 export function trialStepToday(state: UserState, day: IsoDay, opts: { review?: boolean } = {}): TrialDue['step'] | null {
   const { profile, flags } = state;
   if (profile.paused) return null;
+  // Production readiness (R7-3): nothing about the free week ending before it has started (it starts at the bank link).
+  if (beforeBankLink(state) && founderClock(profile) === undefined) return null;
   const fc = founderClock(profile);
   if (fc === null) return null; // a founder in the beta: no end, nothing to say
   if (typeof fc === 'string' && !founderArmed(profile, fc)) return null; // the end is set first (settleTrialPrice), then the steps
@@ -248,8 +250,36 @@ export function trialDue(deps: Deps, state: UserState, now: Date, opts: { review
   }
 }
 
+/**
+ * Production readiness (R7-3): still before the bank link (the website sign-up's country or link step). The free week has not started
+ * yet (it runs from the link: startTrialAtLink), so the pay gate never answers and no trial message goes.
+ */
+export function beforeBankLink(state: UserState): boolean {
+  const step = state.onboarding?.step;
+  return step === 'link' || step === 'country';
+}
+
+/**
+ * Production readiness (R7-3, owner rule: least friction, safe): the bank link just completed. The 7 free days run from now when that is
+ * later than the end set at sign-up: never shortened, never for someone who has paid, never for a founder (their own clock). The trial
+ * steps start afresh against the new end (nothing of the old one was due: none goes before the link). True when the end moved.
+ */
+export function startTrialAtLink(state: UserState, now: Date): boolean {
+  const p = state.profile;
+  if (!p.trialEndsAt || everPaid(p) || founderClock(p) !== undefined) return false;
+  const fromLink = now.getTime() + lc.TRIAL_DAYS * 86_400_000;
+  if (!(fromLink > Date.parse(p.trialEndsAt))) return false;
+  p.trialEndsAt = new Date(fromLink).toISOString();
+  state.flags.trialNoticeSent = false;
+  state.flags.trialLinkSent = false;
+  state.flags.trialFollowUpSent = false;
+  return true;
+}
+
 /** A text after the trial: the link (or support for HELP). False = carry on as normal. */
 export async function trialReply(deps: Deps, state: UserState, raw: string, now: Date, say: Say): Promise<boolean> {
+  // Production readiness (R7-3): never before the bank link: the person must be able to link and start their free week.
+  if (beforeBankLink(state)) return false;
   const phase = trialPhase(state.profile, now);
   const help = /^(?:help|it'?s not working|not working|payment (?:failed|not working)|it didn'?t work|didn'?t work)$/.test(normaliseText(raw));
   if (phase === 'ended') {

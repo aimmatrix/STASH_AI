@@ -122,10 +122,13 @@ describe('B7 / OPS-11: one payment per request', () => {
       if (text.startsWith('Tap to approve') || text.startsWith("I couldn't set up")) throw new Error('send failed');
       return send(id, kind, text);
     };
-    await w.say('YES'); // the approval message fails, the turn fails, the read-back is put back
-    expect(w.s().flow).toMatchObject({ type: 'send_money', awaiting: 'confirm' });
+    // Production readiness (R2-9): the approval message failing no longer fails the turn or says "Nothing was sent" (the link may have
+    // reached them): the payment stays pending under its status check and the read-back is closed. The next YES still makes no second one.
+    await w.say('YES');
+    expect(w.s().flow).toBeUndefined();
+    expect(w.s().sends?.at(-1)?.status).toBe('pending');
     w.deps.send = send;
-    expect(await w.say('YES')).toBe(copy.alreadyTried('£20', 'Jay'));
+    await w.say('YES');
     expect(w.calls.filter((c) => c.path === '/payment_initiation/payment/create')).toHaveLength(1);
   });
 

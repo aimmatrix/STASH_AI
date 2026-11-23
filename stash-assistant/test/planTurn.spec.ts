@@ -393,7 +393,8 @@ describe('"how\'s food": a category this week against its saved target', () => {
     out = await w.say('what is left for food');
     spent = engineSpent(w, plan).get('Food')!;
     expect(spent).toBe(6500);
-    expect(out[0].text).toBe(`Food: £65 of ${gbp(() => formatMoney(target))} this week, ${gbp(() => formatMoney(6500 - target))} over. No stress.`);
+    // (R8-4, 23 Nov 2026: £13 over a £52 target is more than a fifth of it, so the figure is said plainly, with no "No stress".)
+    expect(out[0].text).toBe(`Food: £65 of ${gbp(() => formatMoney(target))} this week, ${gbp(() => formatMoney(6500 - target))} over.`);
     onlyEngineFigures(out[0].text, [spent, target, spent - target]);
   });
 

@@ -103,7 +103,9 @@ export type ShoppingStatus =
     | 'error'              // provider/network failure
     | 'rate_limited'       // per-user daily cap
     | 'unsupported_market' // country/currency we don't search
-    | 'disabled';          // kill switch off
+    | 'disabled'           // kill switch off
+    | 'busy'               // production readiness (R7-6, Builder F): the service's per-minute burst, or another find of theirs still running
+    | 'ceiling';           // production readiness (R7-6, Builder F): the service's daily ceiling (back at midnight UTC)
 
 export type RejectionReason =
     | 'over_max'

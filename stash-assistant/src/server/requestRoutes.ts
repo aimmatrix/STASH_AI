@@ -28,6 +28,10 @@ import { renderSplitBusy, renderSplitRefused } from '../split/page';
 import { claimRequest, findProfileByToken, findRequestByToken, profileLinkFor, requestLinkFor } from '../request/token';
 import { buildProfileView, buildRequestView, hasPayWay, renderProfile, renderProfileQr, renderRequest, renderRequestQr } from '../request/page';
 import { requestClaimedLine } from '../copy/request';
+import { isDormant } from '../lock/dormant';
+import { hiddenFormText } from '../lock/hiddenForm';
+import { privateProactive } from '../lock/privateMode';
+import { deliveryNotSent } from '../transport/templates';
 
 export interface RequestRoutesOptions {
   deps: Deps;
@@ -61,8 +65,21 @@ export function registerRequestRoutes(app: FastifyInstance, o: RequestRoutesOpti
   const limited = async (req: FastifyRequest, reply: FastifyReply) => {
     if (!byIp.take(req.ip).ok) return send(reply, 429, renderSplitBusy());
   };
+  // Production readiness R2-10: the note is sent unprompted (a payer tapped a page), so it goes the way every other unprompted message
+  // does (brain/sendMoneyTurn.ts tell): a quiet number (DORMANT_GUARD=1) gets the hidden form only; a person in private mode
+  // (PASSKEY_ENABLED=1) gets the hidden form and the real line (amount, payer, reference) is held, released on their next text. Neither
+  // switch on: exactly the line, as before.
   const notify = o.onClaimed ?? (async (state: UserState, request: PayRequest) => {
-    await deps.send(state.profile.userId, 'reply', requestClaimedLine(request));
+    const userId = state.profile.userId;
+    const text = requestClaimedLine(request);
+    const at = deps.clock.now();
+    if (isDormant(state, at, {}, o.env)) { await deps.send(userId, 'reply', hiddenFormText('reply')); return; }
+    const hidden = privateProactive(state, at, 'reply', { locked: text }, undefined, o.env);
+    if (!hidden) { await deps.send(userId, 'reply', text); return; }
+    const m = await deps.send(userId, 'reply', hidden.text);
+    if (deliveryNotSent(m) || deps.store.get(userId) !== state) return; // kept only when the hidden form really went
+    hidden.hold();
+    deps.store.put(state);
   });
 
   /** A live request whose person can still be paid, or nothing. */

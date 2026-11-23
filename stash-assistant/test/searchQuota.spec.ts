@@ -224,6 +224,18 @@ describe('the gates before a fetch, in the app\'s order', () => {
         expect((await lookupGroceryPrice('u1', { ...milk, today: '2026-11-13' }, { ...d, now: () => NOW + 86_400_000 })).status).toBe('ok');
     });
 
+    // Production readiness (R7-6, Builder F): a FIND at the service's daily ceiling has its own status, so the reply says "tomorrow".
+    it('a find at the service\'s daily ceiling is "ceiling": no request, the person keeps their count', async () => {
+        const p = parallel();
+        const env = { ...ON, PARALLEL_DAILY_CEILING: '2', SHARE_SEARCH_PRICES: '0' };
+        const d = deps(store, { env, fetchImpl: p.impl });
+        expect((await lookupGroceryPrice('u1', milk, d)).status).toBe('ok'); // spends the two requests
+        const before = p.bodies.length;
+        expect((await findOptions('u1', kettleRequest(), DAY, d)).status).toBe('ceiling');
+        expect(p.bodies.length).toBe(before);
+        expect(store.get('u1')?.searchUse?.finds ?? 0).toBe(0);
+    });
+
     it('the ceiling holds mid-search: a request past it is never sent', async () => {
         const p = parallel();
         const limits = searchLimits({ PARALLEL_DAILY_CEILING: '1' });

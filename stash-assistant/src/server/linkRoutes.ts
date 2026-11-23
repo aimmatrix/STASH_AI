@@ -5,7 +5,8 @@
 //   GET /pay/:token           -> Stripe Checkout at the price for their country (billing/price.ts; a test button without Stripe;
 //                                a country with no price at all gets a "coming soon" page and no checkout; a founder inside their
 //                                free months gets "nothing to pay" and no checkout; a refund not yet cancelled at Stripe gets support)
-//   GET /billing/:token       -> a fresh Stripe customer-portal session (update the card, cancel), for the link in a billing text
+//   GET /billing/:token       -> one button (a GET never spends the link: a link preview cannot use it up)
+//   POST /billing/:token      -> the tap: the link is spent, then a fresh Stripe customer-portal session (update the card, cancel)
 //   GET /billing/back         -> where the portal sends them back to: "head back to the chat"
 //   GET /send/back            -> SEND_MONEY_ENABLED=1 only: where Plaid sends them back after approving a payment at their bank
 // Small server-rendered pages: one message, one action, nothing to fill in.
@@ -80,9 +81,9 @@ h1{font-size:24px;margin:0 0 8px}p{margin:8px 0;color:var(--muted)}
 .choice{display:block;margin-top:10px;padding:14px;border:1px solid var(--line);border-radius:12px;color:var(--ink);text-decoration:none}.choice span{display:block;color:var(--muted);font-size:15px}
 `;
 
-function pageWith(headers: Record<string, string>, reply: FastifyReply, status: number, title: string, body: string): FastifyReply {
+function pageWith(headers: Record<string, string>, reply: FastifyReply, status: number, title: string, body: string, head = ''): FastifyReply {
   return reply.code(status).headers(headers).header('Content-Type', 'text/html; charset=utf-8').send(`<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${head}
 <title>${esc(title)}</title>
 <style>${LINK_STYLE}</style></head><body><main><div class="card">${body}</div></main></body></html>`);
 }
@@ -469,13 +470,35 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
   // ---- billing: the link in a billing text ------------------------------------------------------------------------------
   const billing = payments;
   app.get('/billing/back', { onRequest: limited }, async (_req, reply) => page(reply, 200, 'Done', '<h1>All done</h1><p>Head back to your chat with Stash.</p>'));
+  // Production readiness (R7-5, R5-8): the export page's pattern. A GET only shows one button and never spends the link, so a link preview
+  // or a scanner cannot use it up; the tap (a POST from this page, with the token in the form) spends it FIRST, then opens Stripe.
   app.get<{ Params: { token: string } }>('/billing/:token', { onRequest: limited }, async (req, reply) => {
+    const state = findByBillingToken(deps, req.params.token);
+    if (!state) {
+      securityCounters().deadToken(req.ip); // S5.4: a count, never the token or address
+      return expired(reply);
+    }
+    const t = state.profile.billingToken!;
+    return page(reply, 200, 'Billing', `<h1>Your Stash subscription</h1><p>Update your card or cancel. This opens Stripe, who take the payments.</p>
+<form method="post" action="/billing/${esc(t)}"><input type="hidden" name="t" value="${esc(t)}"><button class="btn" type="submit">Open billing</button></form>`);
+  });
+  const ownOrigin = (() => { try { return new URL(o.baseUrl).origin; } catch { return null; } })();
+  app.post<{ Params: { token: string }; Body: unknown }>('/billing/:token', { onRequest: limited }, async (req, reply) => {
     // Hardening D1 (SRV-1): only a billing token opens the portal (never the pay token), and only once: it is removed before Stripe is
     // asked, so a forwarded or copied link is dead after the first tap and after BILLING_TOKEN_TTL_MS.
     const state = findByBillingToken(deps, req.params.token);
     if (!state) {
       securityCounters().deadToken(req.ip); // S5.4: a count, never the token or address
       return expired(reply);
+    }
+    // A tap from another site, or without this token in the form, never spends the link (the same rule as the export page).
+    const origin = req.headers.origin;
+    const site = req.headers['sec-fetch-site'];
+    const crossOrigin = typeof origin === 'string' && origin !== '' && origin !== 'null' && origin !== ownOrigin;
+    const crossSite = typeof site === 'string' && site !== 'same-origin' && site !== 'none';
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    if (crossOrigin || crossSite || (origin === 'null' && site !== 'same-origin') || body.t !== state.profile.billingToken) {
+      return page(reply, 403, 'Try again', "<h1>That didn't go through</h1><p>Open the link from your chat with Stash again.</p>");
     }
     delete state.profile.billingToken;
     delete state.profile.billingTokenAt;
@@ -484,7 +507,11 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     if (!customerId) return page(reply, 404, 'Nothing to manage', "<h1>There's nothing to manage yet</h1><p>You haven't subscribed to Stash.</p>");
     if (!billing) return page(reply, 503, 'Billing', "<h1>Billing isn't switched on in this test build</h1>");
     try {
-      return reply.redirect(await billing.portalUrl(customerId), 303);
+      // A page that moves on to Stripe by itself, never a redirect: the link pages' CSP allows forms to this origin only, and browsers
+      // apply that to a redirect after the form. The button is there if the page does not move on.
+      const url = await billing.portalUrl(customerId);
+      return pageWith(linkHeaders, reply, 200, 'Billing', `<h1>Opening billing</h1><p>Taking you to Stripe.</p><a class="btn" href="${esc(url)}">Open billing</a>`,
+        `<meta http-equiv="refresh" content="0;url=${esc(url)}">`);
     } catch (err) {
       log(`stripe portal failed: ${errorName(err)}${stripeWhy(err)}`);
       return page(reply, 502, 'Try again', "<h1>That didn't open</h1><p>Text BILLING to Stash and I'll send you a new link.</p>");

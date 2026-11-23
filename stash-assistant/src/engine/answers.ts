@@ -55,7 +55,7 @@ const INCOME_WORDS = /\b(?:salary|salaries|wages?|income|my pay|pay ?check|paych
 const NEG_INCOME = /\b(?:not|isn'?t|aint|ain't|n'?t)\b.{0,15}\b(?:income|salary|wages?|pay|earnings?)\b/;
 const GIFT = /\b(?:gift|gifts|present|birthday|christmas|xmas|wedding|donation)\b/;
 // Fix round 5 (H4): a don't-know ("dunno", "not sure", "no idea") is never an option: it changed the week by picking "something else".
-const DONT_KNOW_ANSWER = /^(?:(?:i|i'?m|im|honestly|tbh|um|erm|hmm|oh)\s+)*(?:not sure|unsure|dunno|idk|dont know|don'?t know|do not know|no idea|no clue|not a clue|cant remember|can'?t remember|can'?t say|cant say)(?: (?:lol|lmao|haha|mate|tbh|really|sorry|yet|either|to be honest))*$/
+const DONT_KNOW_ANSWER = /^(?:(?:i|i'?m|honestly|tbh|um|erm|hmm|oh)\s+)*(?:not sure|unsure|dunno|idk|dont know|don'?t know|do not know|no idea|no clue|not a clue|cant remember|can'?t remember|can'?t say|cant say)(?: (?:lol|lmao|haha|mate|tbh|really|sorry|yet|either|to be honest))*$/
 const SOMETHING_ELSE = /\b(?:something else|other|else|misc|miscellaneous)\b/;
 const RENT = /\b(?:rent|rents|landlord|landlady|housing|mortgage|bills?|council tax|utilit(?:y|ies)|household|flat|room|lodging)\b/;
 const SAVINGS = /\b(?:saving|savings|saved|save|pot|isa|nest egg|(?:put|putting|set|setting)\b.{0,15}\baside|rainy day)\b/;

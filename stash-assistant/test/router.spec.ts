@@ -384,7 +384,9 @@ describe('hardening C16 (rig T1 SPEND-21): afford over the weeks named', () => {
 });
 
 describe('pause and resume', () => {
-  it('pause pauses, one notice after that, then quiet until resume', async () => {
+  // (Production readiness R1-6, 23 Nov 2026: these pinned a day of silence after the first notice. Every message from a paused person now
+  // gets the one line; nothing else is answered until they resume.)
+  it('pause pauses, then every message gets the one notice until resume', async () => {
     // (STOP is no longer a pause: it is the full opt-out, task 5.1, test/stop.spec.ts. The soft pause is "pause".)
     const { say, state } = await setup();
     const paused = await say('pause');
@@ -397,8 +399,8 @@ describe('pause and resume', () => {
     expect(notice[0].text).toBe("I'm paused. Text RESUME to start again.");
     expect(state.flags.pausedNoticeSent).toBe(true);
 
-    expect(await say('what can I spend today?')).toEqual([]);
-    expect(await say('anyone there')).toEqual([]);
+    expect((await say('what can I spend today?')).map((m) => m.text)).toEqual(["I'm paused. Text RESUME to start again."]);
+    expect((await say('anyone there')).map((m) => m.text)).toEqual(["I'm paused. Text RESUME to start again."]);
 
     const resumed = await say('RESUME');
     expect(resumed[0].text).toContain('Welcome back');
@@ -407,15 +409,15 @@ describe('pause and resume', () => {
     expect(texts(await say('how am I doing'))).toContain('spent');
   });
 
-  it('hardening C10 (UX-14): while paused, the notice goes again after a day (with the RESUME word), never twice in a day', async () => {
+  it('hardening C10 (UX-14): while paused, the notice (with the RESUME word) answers each message, an hour or a day later too', async () => {
     const { say, state, clock } = await setup();
     await say('pause');
     expect((await say('hello?')).map((m) => m.text)).toEqual(["I'm paused. Text RESUME to start again."]);
     clock.advanceMinutes(23 * 60);
-    expect(await say('hello??')).toEqual([]);
+    expect((await say('hello??')).map((m) => m.text)).toEqual(["I'm paused. Text RESUME to start again."]);
     clock.advanceMinutes(61);
     expect((await say('anyone there')).map((m) => m.text)).toEqual(["I'm paused. Text RESUME to start again."]);
-    expect(await say('still there')).toEqual([]);
+    expect((await say('still there')).map((m) => m.text)).toEqual(["I'm paused. Text RESUME to start again."]);
     expect(state.profile.paused).toBe(true);
   });
 

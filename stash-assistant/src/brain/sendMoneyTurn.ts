@@ -49,7 +49,7 @@
 //   "my payees", "list all the current payees I have", "who can I pay" -> every saved account, one line each (name, bank, last four).
 // The bank is named only when Stash is sure of it (bank/payeeBank.ts); the thread keeps every such line without the bank.
 import { randomBytes, randomUUID } from 'node:crypto';
-import type { CurrencyCode, Deps, OutboundKind, Pence, ScheduledSend, SendRecord, UserState } from '../types';
+import type { CurrencyCode, Deps, OutboundKind, Pence, ScheduledSend, SendOptions, SendRecord, UserState } from '../types';
 import { plaidConfig } from '../bank/plaid';
 import { createPlaidPayments, PaymentError, type PlaidPayments } from '../bank/plaidPayments';
 import { banksOf, multiBankOn } from '../bank/banks';
@@ -79,7 +79,7 @@ import { strictYesRaw } from './replyRead';
 import { guessCategory } from './intents';
 import { ownAccountNamed, payFromBank } from './ownAccounts';
 import { ownAccountPay } from '../copy/openChat';
-import { detailPieces, looseHolder, readSendAny, type SendPieces } from './sendRead';
+import { detailPieces, looseHolder, readSendAny, type SendPieces, type SendRead } from './sendRead';
 import { nearWord } from './ownAccounts';
 
 type Flow = Extract<NonNullable<UserState['flow']>, { type: 'send_money' }>;
@@ -514,8 +514,9 @@ function sharedYes(t: string, payee: string): boolean {
 /**
  * Hardening B5 (UX-6): while a payment is pending (pendingSend), these whole messages (brain/stop.ts plain(): lower case, no apostrophes
  * or punctuation) get the truth instead of the billing reply or the opt-out. A bare "stop" is NOT here: it stays the carrier opt-out.
+ * Production readiness (R2-12): nor a bare "undo": it stays the spend undo ("undo it", "undo the payment" are still here).
  */
-const PENDING_CANCEL = /^(?:please |pls )?(?:cancel(?: it| that| this| the payment| my payment| payment| the transfer| the send| the money)?|stop it|stop that|stop the payment|stop payment|stop the transfer|dont send(?: it| that| the money)?|do not send(?: it| that)?|dont pay(?: it| them| him| her)?|undo(?: it| that| the payment)?|i changed my mind|ive changed my mind)(?: please| pls| now)?$/;
+const PENDING_CANCEL = /^(?:please |pls )?(?:cancel(?: it| that| this| the payment| my payment| payment| the transfer| the send| the money)?|stop it|stop that|stop the payment|stop payment|stop the transfer|dont send(?: it| that| the money)?|do not send(?: it| that)?|dont pay(?: it| them| him| her)?|undo(?: it| that| the payment)|i changed my mind|ive changed my mind)(?: please| pls| now)?$/;
 
 /**
  * Hardening B5 (UX-6): the reply to "cancel", "don't send it", "stop it" while a payment is pending and no send question is open (brain/
@@ -649,7 +650,9 @@ export async function sendMoneyTurn(state: UserState, raw: string, c: SendMoneyC
   // Intent push (20 Nov 2026): no bank that can pay yet. Said plainly with the one thing to do, offered (a yes sends the link), and the
   // send is remembered for a short while, so once a bank that can pay is linked Stash offers to carry on with it (bank/sync.ts).
   if (stop === copy.NEEDS_BANK && multiBankOn() && !(state.onboarding && state.onboarding.step !== 'done')) {
-    state.sendWaiting = { text: raw.trim().slice(0, 200), at: c.now.toISOString() };
+    // Production readiness (R2-2): details typed with the send (sort code, account number, the holder's name) are never kept or texted
+    // back: what waits is the send in plain words, without them.
+    state.sendWaiting = { text: read.pieces ? waitingSentence(read) : raw.trim().slice(0, 200), at: c.now.toISOString() };
     c.offer?.('add a bank');
     await c.say('question', banksOf(state).length > 0 ? copy.NEEDS_PAY_BANK : copy.NEEDS_BANK_LINK);
     return true;
@@ -724,9 +727,12 @@ export async function notMeSendTurn(state: UserState, raw: string, c: Omit<SendM
     state.sendPayees = (state.sendPayees ?? []).filter((p) => !young.includes(p));
     if (state.sendPayees.length === 0) delete state.sendPayees;
   }
-  const pending = pendingSend(state, c.now) ? `\n${copy.PENDING_NOTHING_MOVES}` : '';
+  // Production readiness (R2-4): payments booked for later are cancelled too (they could have been booked by whoever had the phone).
+  const booked = cancelBookings(c.deps, state);
+  const pending = (booked > 0 ? `\n${copy.bookingsCancelled(booked)}` : '') + (pendingSend(state, c.now) ? `\n${copy.PENDING_NOTHING_MOVES}` : '');
   if (young.length > 0) await c.say('reply', copy.notMeRemoved(names) + pending);
   else if (flowGone) await c.say('reply', copy.NOT_ME_FLOW_ONLY + pending);
+  else if (booked > 0) await c.say('reply', copy.notMeBookingsOnly(booked) + (pendingSend(state, c.now) ? `\n${copy.PENDING_NOTHING_MOVES}` : ''));
   else await c.say('reply', copy.NOT_ME_NOTHING + pending);
   return true;
 }
@@ -805,7 +811,8 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
       if (yesWords && !thumbs && !strictYesRaw(raw, /\p{L}/u)) return (flow.attempts ?? 0) > 0 ? cancel(state, c) : askPlainYes(state, flow, draft, c);
       const holder = holderOf(state, draft, c);
       const again = readSendAny(raw, state);
-      const restated = !!again && samePerson(draft, holder, again.name);
+      // Production readiness (R2-6): a restated send is the YES (owner rule) only in pounds: "send $20 to Jay" at a £20 read-back is not.
+      const restated = !!again && again.currency === 'GBP' && samePerson(draft, holder, again.name);
       if (yesWords || thumbs || (restated && again!.amountMinor === draft.amountMinor)) {
         state.flow = undefined; // before anything at Plaid: a second YES can never set up a second payment
         // SEND_LATER_ENABLED=1: a time still ahead is booked; nothing at Plaid until then. One gone meanwhile goes now, as usual.
@@ -826,7 +833,7 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
       // that send starts at once, never passed on to be read as anything else.
       const leadRest = /^(?:yes|yeah|yea|yep|yup|yh|ok|okay|no|nope|nah)\b[\s,]*(?:(?:and|but|also|so|plus|&|\+)\s*)?/i;
       const restSend = !again && leadRest.test(t) ? readSendAny(String(raw).trim().replace(leadRest, ''), state) : null;
-      if (restSend && samePerson(draft, holder, restSend.name) && restSend.amountMinor !== draft.amountMinor) {
+      if (restSend && restSend.currency === 'GBP' && samePerson(draft, holder, restSend.name) && restSend.amountMinor !== draft.amountMinor) {
         const { ref: _ref, ...rest } = draft;
         const shown = shownFor(state, draft, c);
         if (!shown) return cancel(state, c, copy.COULD_NOT);
@@ -1161,7 +1168,10 @@ async function removeAnswer(state: UserState, draft: Draft, t: string, raw: stri
   if (!entry || !validDetails(payee)) return cancel(state, c, copy.payeeKept(draft.name)); // already gone or unreadable: nothing changed
   state.sendPayees = (state.sendPayees ?? []).filter((e) => e.id !== entry.id);
   if (state.sendPayees.length === 0) delete state.sendPayees;
-  await c.say('reply', copy.payeeRemoved(draft.name, payee.accountNumber.slice(-4)));
+  // Production readiness (R2-4): payments booked to this account are cancelled with it (by its saved id, or the same details typed in).
+  const booked = cancelBookings(c.deps, state, (_b, d) => !!d && (d.payeeId === entry.id
+    || (!!d.sortCode && !!d.accountNumber && sameAccount(payee, { sortCode: d.sortCode, accountNumber: d.accountNumber }))));
+  await c.say('reply', copy.payeeRemoved(draft.name, payee.accountNumber.slice(-4)) + (booked > 0 ? `\n${copy.bookingsCancelled(booked)}` : ''));
   return true;
 }
 
@@ -1302,11 +1312,15 @@ async function setUp(state: UserState, draft: Draft, payee: Payee, savedId: stri
     const url = await api.approvalLink({ paymentId, plaidUserId, completionUrl: `${(c.deps.baseUrl ?? 'http://localhost:4400').replace(/\/+$/, '')}/send/back` });
     const amount = pounds(draft.amountMinor);
     const full = copy.approve(amount, draft.name, url, draft.fromBank) + notice;
+    // Production readiness (R2-9): from here the link exists and may reach the person even if the send then fails (a timeout after the
+    // provider took it), so a failure below never says "Nothing was sent" and the payment stays pending under its status check.
+    step = 'send';
     await c.say('reply', full, { threadMask: { full, kept: copy.approve(amount, draft.name, copy.LINK_STAND_IN, draft.fromBank) + notice } });
   } catch (err) {
     logFailure(c, step, err);
     if (record && step === 'link') record.status = 'not_sent'; // never approved: without the link nothing can move
-    return cancel(state, c, copy.COULD_NOT + notice);
+    if (step !== 'send' || !record) return cancel(state, c, copy.COULD_NOT + notice);
+    state.flow = undefined;
   }
   const work = watchPayment(c.deps, c.userId, record.id, record.paymentId, { name: draft.name, amountMinor: draft.amountMinor }, api)
     .catch((err) => c.deps.log?.(`send money check failed (${errorName(err)})`));
@@ -1324,12 +1338,34 @@ export const SEND_LATER_MAX_WAITING = 5;
 /** "schedule £20 to Jay", "schedule a payment of £20 to Jay": read as "send £20 to Jay" (only ever with a time, brain/sendWhen.ts). */
 const asSend = (rest: string): string => rest.replace(/^(?:please\s+|can you\s+|could you\s+)?schedule\s+(?:a\s+)?(?:(?:payment|transfer)\s+(?:of\s+)?)?/i, 'send ');
 
+/** Production readiness (R2-2): a send read with bank details in it, said again without them ("send £30 to Muhammad Usman for rent"). */
+function waitingSentence(read: SendRead): string {
+  return `send ${pounds(read.amountMinor)} to ${read.name}${read.reason ? ` for ${read.reason}` : ''}${read.fromBank ? ` from ${read.fromBank}` : ''}`.slice(0, 200);
+}
+
 /** The draft's time, still far enough ahead to book (not gone meanwhile, e.g. after a slow YES). */
 const laterStill = (d: Draft, now: Date): boolean => !!d.dueAt && sendLaterOn() && Date.parse(d.dueAt) - now.getTime() > NOW_SLACK_MS;
 
 /** The waiting bookings, soonest first. */
 export function waitingBookings(state: UserState): ScheduledSend[] {
   return (state.scheduledSends ?? []).filter((b) => b.status === 'waiting').sort((a, b) => Date.parse(a.dueAt) - Date.parse(b.dueAt));
+}
+
+/**
+ * Production readiness (R2-4): STOP, NOT ME and removing a payee end the payments booked for later. Every waiting booking (or the ones
+ * `which` picks, given the booking and its opened draft, null when unreadable) is cancelled; how many. Never touches one already firing
+ * or done. The caller saves the record.
+ */
+export function cancelBookings(deps: Deps, state: UserState, which?: (b: ScheduledSend, d: Draft | null) => boolean): number {
+  let n = 0;
+  for (const b of state.scheduledSends ?? []) {
+    if (b.status !== 'waiting') continue;
+    if (which && !which(b, deps.bank?.vault ? open<Draft>(deps, state.profile.userId, b.sealed) : null)) continue;
+    b.status = 'cancelled';
+    n += 1;
+  }
+  if (n > 0) bookedChanged();
+  return n;
 }
 
 /**
@@ -1404,10 +1440,12 @@ export async function fireBooking(deps: Deps, state: UserState, b: ScheduledSend
   if (!draft || typeof draft.name !== 'string' || !(draft.amountMinor > 0)) { deps.log?.(`send later ${maskUserId(userId)}: booking unreadable`); return; }
   const lead = later.due(pounds(draft.amountMinor), draft.name);
   let first = true;
-  const say = async (_kind: OutboundKind, text: string): Promise<void> => {
-    const line = first ? `${lead}\n${text}` : text;
+  // Production readiness (R2-8): the approval link's thread mask is kept, so the thread holds the stand-in, never the link.
+  const say = async (_kind: OutboundKind, text: string, opts?: Pick<SendOptions, 'threadMask'>): Promise<void> => {
+    const lead1 = first ? `${lead}\n` : '';
     first = false;
-    await tell(deps, state, line);
+    const mask = opts?.threadMask ? { threadMask: { full: lead1 + opts.threadMask.full, kept: lead1 + opts.threadMask.kept } } : undefined;
+    await tell(deps, state, lead1 + text, mask);
   };
   const flowBefore = state.flow;
   const { dueAt: _due, targetAt: _target, ...asNow } = draft;
@@ -1417,6 +1455,15 @@ export async function fireBooking(deps: Deps, state: UserState, b: ScheduledSend
     if (flowBefore && state.flow === undefined) state.flow = flowBefore;
     if (deps.store.get(userId) === state) deps.store.put(state);
   }
+}
+
+/**
+ * Production readiness (R2-3): did this booking's firing get as far as a payment at Plaid? (A send record under the draft's own reference
+ * with a payment id: its status check then says what happened.) False: no payment, so no link, so nothing can move.
+ */
+export function bookingStarted(deps: Deps, state: UserState, b: ScheduledSend): boolean {
+  const d = deps.bank?.vault ? open<Draft>(deps, state.profile.userId, b.sealed) : null;
+  return !!d?.ref && (state.sends ?? []).some((s) => s.requestRef === d.ref && !!s.paymentId);
 }
 
 /** A booking that missed its time by too long (brain/sendLater.ts LATE_MAX_MS): one line, nothing set up. */
@@ -1432,11 +1479,11 @@ export async function tellMissed(deps: Deps, state: UserState, b: ScheduledSend,
  * PASSKEY_ENABLED=1) gets the hidden form and the real line is held as a locked 'payments' topic (it names a payee and an amount, like a
  * large-payment note), released behind a link on their next text. Neither switch on: exactly the line, as before.
  */
-async function tell(deps: Deps, state: UserState, text: string): Promise<void> {
+async function tell(deps: Deps, state: UserState, text: string, opts?: Pick<SendOptions, 'threadMask'>): Promise<void> {
   const at = deps.clock.now();
   if (isDormant(state, at)) { await deps.send(state.profile.userId, 'reply', hiddenFormText('reply')); return; }
   const hidden = privateProactive(state, at, 'reply', { locked: text });
-  if (!hidden) { await deps.send(state.profile.userId, 'reply', text); return; }
+  if (!hidden) { await deps.send(state.profile.userId, 'reply', text, opts); return; }
   const m = await deps.send(state.profile.userId, 'reply', hidden.text);
   // Kept only when the hidden form really went, and only on the record still in the store (removed or replaced meanwhile: nothing kept).
   if (deliveryNotSent(m) || deps.store.get(state.profile.userId) !== state) return;

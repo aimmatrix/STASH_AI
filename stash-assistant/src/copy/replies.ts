@@ -3,15 +3,27 @@
 import type { DayState, Goal, IncomeStream, IsoDay, Obligation, Pence, Question, WeekPlan } from '../types';
 import { floorToPound, formatExact } from '../money';
 import { formatDayMonth } from '../clock';
-import { bold, billAmount, day, displayName, dueWhen, exampleMoney, listBlock, money, moneyLeft, optionLines, paragraphs, singleQuestionMark } from './format';
+import { bold, billAmount, day, displayName, dueWhen, exampleAmount, exampleMoney, listBlock, money, moneyLeft, optionLines, paragraphs, singleQuestionMark } from './format';
 
 const NEXT_WEEK = 'Next week starts fresh on Monday.';
 
-/** The one-line "what you can spend today" used by spendToday, dailyReminder and resumed. */
-export function todayLine(d: DayState): string {
+/**
+ * Hardening C2 (MON-10): a £0 week with nothing spent is explained, never "you've used all of this week's amount". Production readiness
+ * (R4-4): the today and afford lines say it too, as weekStatus does.
+ */
+export function zeroWeek(): string {
+  return `Your week is ${money(0)} for now: your bills come to more than I can see coming in. Text "why" to see how I worked it out.`;
+}
+
+/**
+ * The one-line "what you can spend today" used by spendToday, dailyReminder and resumed. `capped`: the figures were lowered to the money
+ * in their current accounts (engine/balanceCap.ts), whose own line explains a £0.
+ */
+export function todayLine(d: DayState, o: { capped?: boolean } = {}): string {
   if (d.overWeek) {
     return `You're ${bold(`${money(-d.remainingWeek)} past this week's amount`)}. ${NEXT_WEEK}`;
   }
+  if (d.remainingWeek === 0 && !o.capped && d.spentBeforeToday + d.spentToday === 0) return zeroWeek();
   if (d.remainingWeek === 0) {
     return `${bold(`${money(0)} to spend today.`)} You've used all of this week's amount. ${NEXT_WEEK}`;
   }
@@ -32,9 +44,9 @@ export function todayLine(d: DayState): string {
  * 'what can I spend today'. Terra test (20 Nov 2026): with the week already gone, "how much left today" got only the week's overspend; it
  * now says today's figure first (nothing), then the week.
  */
-export function spendToday(i: { day: DayState }): string {
+export function spendToday(i: { day: DayState; capped?: boolean }): string {
   if (i.day.overWeek) return `${bold('Nothing left for today')}: you're ${money(-i.day.remainingWeek)} past this week's amount. ${NEXT_WEEK}`;
-  return todayLine(i.day);
+  return todayLine(i.day, { capped: i.capped });
 }
 
 /**
@@ -57,7 +69,7 @@ export function weekStatus(i: { day: DayState; plan: WeekPlan }): string {
   // counts only the days since they joined, and now says so, so it never reads as a second weekly amount.
   const head = bold(`${money(spent)} of ${money(budget)} spent`) + (i.plan.prorated ? ' since you joined' : '');
   // Hardening C2 (MON-10): a £0 week with nothing spent is explained, never "you've used all of this week's amount".
-  if (budget <= 0 && spent === 0) return `Your week is ${money(0)} for now: your bills come to more than I can see coming in. Text "why" to see how I worked it out.`;
+  if (budget <= 0 && spent === 0) return zeroWeek();
   if (d.remainingWeek < 0) {
     return `${head} this week. That's ${money(-d.remainingWeek)} over${overTail(-d.remainingWeek, budget)}. ${NEXT_WEEK}`;
   }
@@ -260,7 +272,7 @@ export function help(f: HelpFeatures = {}): string {
     ...(f.find ? ['Deals: "find cheap trainers"'] : []),
     'Morning text: "daily on"',
     'Your figure: "how did you work that out"',
-  ], 'I send a recap every Sunday. Ask me anything about your money.');
+  ], 'I send a recap every Sunday. Ask me anything about your money. Text STOP any time to stop.'); // (R7-12: the word that works)
 }
 
 function cleanLabel(label: string): string {
@@ -355,7 +367,11 @@ export function skipped(): string {
  * Terra stress test (20 Nov 2026, FINDINGS.md section E): the refusal says why in one line (it would be regulated advice) and offers
  * the affordability side instead. General guidance (credit cards, Klarna, an overdraft) is answered before this (brain/guidanceTurn.ts).
  */
-export function cantAdvise(): string {
+export function cantAdvise(country?: string): string {
+  // Production readiness (R8-6): MoneyHelper is a UK service: anyone else is pointed at a licensed adviser instead.
+  if (country && country.toUpperCase() !== 'GB') {
+    return "I can't tell you which to pick or what to invest in, as that's regulated financial advice. A licensed adviser can help with that. I can show you where your money's going, though. Want to see this month?";
+  }
   // Intent push + Terra stress test (20 Nov 2026): says why (regulated advice), where free advice is, and makes a real offer (a yes shows the month, brain/offer.ts).
   return "I can't tell you which to pick or what to invest in, as that's regulated financial advice. MoneyHelper (moneyhelper.org.uk) gives free, impartial help. I can show you where your money's going, though. Want to see this month?";
 }
@@ -431,7 +447,7 @@ export function notASpend(kind: NotSpendKind, i: { amount?: Pence } = {}): strin
     case 'money_in': return `That's money coming in, not spending, so I haven't counted ${it}.`;
     case 'owed': return `That's money between you and someone else, so I haven't counted ${it} as spending.`;
     case 'plan': return `That sounds like a plan, so I haven't counted ${it} yet. Text me once you've spent it.`;
-    case 'other_day': return `That doesn't sound like today, so I haven't counted ${it}. I can add a spend from the last few days: say the day, like "spent £5 on lunch on Monday".`;
+    case 'other_day': return `That doesn't sound like today, so I haven't counted ${it}. I can add a spend from the last few days: say the day, like "spent ${exampleAmount(500, 'lunch')} on lunch on Monday".`; // (production readiness R8-5: never a £ for a naira, US or Canadian account)
     case 'answer': return `Thanks. I haven't counted ${it} as spending.`;
     // Fix round 4 (item 10): someone else paid ("jay paid £30 for dinner", "dinner was £60 but jay paid for it"), or it was only seen.
     case 'someone_else': return `Sounds like someone else paid, so I haven't counted ${it} as your spending. If you paid, say "spent ${it === 'that' ? exampleMoney('lunch') : it} on…".`;
@@ -736,3 +752,22 @@ export function betaSignupNote(waitlistUrl: string | null): string {
 /** Second review (17 Nov 2026): "i never spent 20 on lunch", "dont put £20 into holiday": a negated change saves nothing. */
 export const NOTHING_LOGGED = 'OK, I haven\'t logged anything. If I logged something wrong, say "undo".';
 export const NOTHING_ADDED = "OK, I haven't added anything to your goals.";
+
+/** Production readiness (R1-2): a bare reply to a set-up question asked a while ago: the question is shown again, nothing saved. */
+export const LATE_REASK = "That was a while ago, so here's the question again. Nothing's saved yet.";
+
+/** Production readiness (R3-3): what a message that made a forgotten note keeps in the thread, in place of its words. */
+export const FORGOTTEN_PLACEHOLDER = '[forgotten]';
+
+/** Production readiness (R6-3): the words every stale-bank line holds (the router says it at most once an hour). */
+export const STALE_BANK_MARK = 'so this may be out of date';
+/** Production readiness (R6-3): one line on an answer built from bank data that could not be read lately. `since` is a day ("Monday"). */
+export function staleBank(i: { since: string | null; relink: boolean }): string {
+  const lead = i.since && i.since !== 'today'
+    ? `I haven't been able to read your bank since ${i.since}, ${STALE_BANK_MARK}.`
+    : `I can't read your bank right now, ${STALE_BANK_MARK}.`;
+  return i.relink ? `${lead} Text "reconnect" to link it again.` : lead;
+}
+
+/** Production readiness (R3-8): an open question while the AI service is paused after failing. */
+export const MODEL_TROUBLE = "I'm having trouble with that right now. Try again in a minute.";

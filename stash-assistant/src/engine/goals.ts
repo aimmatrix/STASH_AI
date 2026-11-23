@@ -1,15 +1,27 @@
 // Goals in chat (PLAN.md section 2, "Goals"). Pure: today is always passed in.
-import { addDays, diffDays } from '../clock';
+import { addDays, diffDays, weekdayOf } from '../clock';
 import { ceilToPound, threshold } from '../money';
 import type { Goal, GoalProposal, IncomeStream, IsoDay, IsoTime, Obligation, Pence } from '../types';
 import { activeGoalsWeekly, weeklyBudgetFigures } from './budget';
 
 const MAX_WEEKS = 260; // 5 years
 
-/** Whole weeks from today to the target date, rounded up, never less than 1. */
+/**
+ * Production readiness (R4-5): the weeks a goal is really paid into before its date. Goal money is added at each Sunday review
+ * (scheduler.ts weeklyReviewParts), so this counts the Sundays from today up to, not on, the target date. The proposal (proposeGoal),
+ * the pace (brain/openChat.ts goalPace) and the weeks the model is told all use this one count, so a goal Stash has just proposed is
+ * never "off track" the next day.
+ */
+export function goalReviewsBefore(today: IsoDay, targetDate: IsoDay): number {
+  if (targetDate <= today) return 0;
+  const firstSunday = addDays(today, (7 - weekdayOf(today)) % 7);
+  if (firstSunday >= targetDate) return 0;
+  return Math.floor((diffDays(firstSunday, targetDate) - 1) / 7) + 1;
+}
+
+/** The weeks a dated goal is spread over: its Sunday reviews before the date (goalReviewsBefore), never less than 1. */
 export function weeksUntil(today: IsoDay, targetDate: IsoDay): number {
-  const days = diffDays(today, targetDate);
-  return Math.max(1, Math.ceil(days / 7));
+  return Math.max(1, goalReviewsBefore(today, targetDate));
 }
 
 export function proposeGoal(i: {

@@ -108,7 +108,8 @@ async function boot(env: Env, o: { at?: string; store?: Store; w?: ReturnType<ty
     return new Response(JSON.stringify({ id: 'cs_test_abcdefghijkl', url: 'https://checkout.stripe.com/x' }), { status: 200 });
   }) as typeof fetch;
   const app = await buildServer({
-    store, clock, handlers, env, webDir, waitlist: createWaitlist(), now: w.now, providerFetch: fetchImpl, log: (l) => o.logs?.push(l),
+    // (Production readiness R5-6: the own /waitlist page, and so the fallback link to it, only with WAITLIST_CHECKOUT_ENABLED=1.)
+    store, clock, handlers, env: { WAITLIST_CHECKOUT_ENABLED: '1', ...env }, webDir, waitlist: createWaitlist(), now: w.now, providerFetch: fetchImpl, log: (l) => o.logs?.push(l),
     register: (a) => registerLinkRoutes(a, {
       deps, providers: createProviders(env, (async () => { throw new Error('no network'); }) as typeof fetch, () => clock.now()), env, baseUrl: BASE, stripeFetch,
     }),

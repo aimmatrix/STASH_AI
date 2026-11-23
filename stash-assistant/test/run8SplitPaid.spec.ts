@@ -230,7 +230,9 @@ describe('a yes or no to "Is this from Max?" is read for 24 hours, or until Stas
     expect(other.person().status).toBe('open');
   });
 
-  it('any other question keeps the 30 minutes: a nudge asked an hour ago does not take a bare "yes"', async () => {
+  // (Production readiness R8-10, 23 Nov 2026: this pinned the lost answer (review 08, REPORT.md "still open"). The nudge Stash sends at
+  // 08:30 is answered when the person next looks: it takes a bare yes for the same 24 hours.)
+  it('a nudge asked an hour ago takes a bare "yes" too', async () => {
     const w = await world();
     w.clock.set(londonAt('2026-11-13', '12:00').toISOString());
     settleSplits(w.s(), w.clock.now());
@@ -238,7 +240,7 @@ describe('a yes or no to "Is this from Max?" is read for 24 hours, or until Stas
     expect(decodeSplitAsk(q.subjectId)?.t).toBe('nudge');
     w.clock.set(new Date(w.clock.now().getTime() + 60 * 60_000).toISOString());
     await w.say('yes');
-    expect(w.person().status).toBe('open');
+    expect(w.person().status).toBe('paid');
   });
 });
 

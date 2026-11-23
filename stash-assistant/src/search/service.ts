@@ -6,6 +6,9 @@
 //   disabled            SEARCH_ENABLED is not '1', no PARALLEL_API_KEY, no model that can read pages, a 401/402/403 pause
 //                       running, or the service's ceiling reached. No fetch. Security run A4: also "not now" (nothing spent)
 //                       while FINDS_IN_FLIGHT_PER_PERSON of the person's finds run, or the service's PARALLEL_PER_MINUTE is used.
+//   busy / ceiling      (finds only; production readiness R7-6) the two "not now" causes with a known end, so the reply can say when:
+//                       busy = another of the person's finds is running or the service's minute is used (a minute); ceiling = the
+//                       service's daily ceiling reached (tomorrow). Nothing spent for either.
 //   unsupported_market  not GB / GBP (with HOME_COUNTRY_ENABLED=1: not one of offers.ts WIDE_MARKETS). No fetch, nothing spent.
 //   rate_limited        the person's own daily count is spent, or (guardrails) their Parallel requests for the day are
 //                       (PARALLEL_PER_PERSON_DAY), or only the service's reserve is left and they have searched today. No fetch.
@@ -180,9 +183,10 @@ export async function findOptions(userId: string, raw: ShoppingRequestV1, today:
     // so no Parallel request is spent on it. FAIL-SAFE: no room = no search; nothing is spent.
     if (deps.llm.room && !deps.llm.room(FIND_MODEL_CALLS)) return none('disabled', request);
     const release = beginFind(deps.store, userId, guard.FINDS_IN_FLIGHT_PER_PERSON);
-    if (!release) return none('disabled', request);
+    // ('0' for either limit turns finds off, so it is 'disabled'; a limit that is only used up for now is 'busy'.)
+    if (!release) return none(guard.FINDS_IN_FLIGHT_PER_PERSON > 0 ? 'busy' : 'disabled', request);
     try {
-        if (burstRoom(deps.store, now(), guard.PARALLEL_PER_MINUTE) <= 0) return none('disabled', request);
+        if (burstRoom(deps.store, now(), guard.PARALLEL_PER_MINUTE) <= 0) return none(guard.PARALLEL_PER_MINUTE > 0 ? 'busy' : 'disabled', request);
         // Guardrails: the person's own Parallel requests for the day are spent, or only the service's reserve is left and they have
         // already searched today (quota.ts heldForOthers). Nothing is spent; it reads as their searches being used for today.
         if (personRequestsLeft(deps.store, userId, now(), guard) <= 0 || heldForOthers(deps.store, userId, now(), limits, guard)) return none('rate_limited', request);
@@ -190,7 +194,7 @@ export async function findOptions(userId: string, raw: ShoppingRequestV1, today:
         // After the person's own count, so a person over their cap cannot use this up for everyone.
         if (globalLeft(deps.store, now(), limits) <= 0) {
             refundPerson(deps.store, userId, today, 'finds', 1);
-            return none('disabled', request);
+            return none('ceiling', request);
         }
 
         const counting = countingFetch(deps.fetchImpl ?? globalFetch, deps.store, now, limits, deps.log, {

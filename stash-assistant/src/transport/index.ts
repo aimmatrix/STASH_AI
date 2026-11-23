@@ -23,15 +23,15 @@ import { recordDelivery, recordOutbound, threadLength } from './outbox';
 import { allowList, sendWhatsApp, sendWhatsAppTemplate, twilioConfig, type SendResult } from './twilio';
 import { templateLanguage, templateSid, validCall, windowOpen } from './templates';
 import { timeZoneFor } from '../bank/countries';
-import { toLocalIsoDay } from '../clock';
+import { isQuietHours, toLocalIsoDay } from '../clock';
 import { SIGN_UP_KINDS, allowListAdmits, hasTextedFirst, type AllowList } from './trust';
 import { LINK_TTL_MS, newToken, tokenLive } from '../brain/identity';
 import { countOp } from '../opsCounters';
 import { loopConfirm, type LoopConfirm } from './loopConfirm';
 
 /**
- * Hardening D4 (OPS-3): a reply the provider provably did not accept (a 5xx, or no connection at all; never a timeout or a 4xx) is tried
- * again after each of these waits, so twice more at most. Every send that still fails is counted (opsCounters sendFailures).
+ * Hardening D4 (OPS-3): a reply the provider provably did not accept (no connection at all, or, production readiness R5-1, a 429 rate
+ * limit; never a 5xx, a timeout or another 4xx) is tried again after each of these waits, so twice more at most. Every send that still fails is counted (opsCounters sendFailures).
  */
 export const SEND_RETRY_DELAYS_MS = [2_000, 10_000];
 
@@ -59,6 +59,55 @@ export const SEND_ORDER_GAP_MS = 600;
 export const LINK_PREVIEW_GAP_MS = 2_000;
 /** LoopMessage's spacing for messages to people who haven't texted recently. */
 export const IMESSAGE_COLD_GAP_MS = 2 * 60 * 1000;
+/** Production readiness R5-2: LOOPMESSAGE_COLD_GAP_MS is clamped to 0..this. */
+export const IMESSAGE_COLD_GAP_LIMIT_MS = 10 * 60 * 1000;
+
+/**
+ * Production readiness R5-2: the cold iMessage gap in ms. LOOPMESSAGE_COLD_GAP_MS (whole milliseconds, 0 for a paid sender with no such
+ * rule) overrides IMESSAGE_COLD_GAP_MS; unset or unreadable, the default (unchanged). Clamped to 0..IMESSAGE_COLD_GAP_LIMIT_MS.
+ */
+export function coldGapMs(env: Record<string, string | undefined>): number {
+  const raw = env.LOOPMESSAGE_COLD_GAP_MS?.trim();
+  if (!raw || !/^\d+$/.test(raw)) return IMESSAGE_COLD_GAP_MS;
+  return Math.min(IMESSAGE_COLD_GAP_LIMIT_MS, Number(raw));
+}
+
+/** Production readiness R5-2: why a queued cold iMessage was not sent when its turn came (kept as its delivery's error). */
+export const COLD_SEND_DROPPED = {
+  paused: 'Not sent: they paused Stash before its turn came.',
+  quiet: 'Not sent: its turn came in their quiet hours.',
+  stale: 'Not sent: its turn came on a later day than it was written for.',
+} as const;
+
+/**
+ * Production readiness R5-14: the longest text one message carries. WhatsApp (Twilio) refuses a body over 1,600 characters, so a longer
+ * one is split below that; LoopMessage names no limit, so iMessage splits only a very long one. Never inside a line.
+ */
+export const MAX_TEXT_CHARS: Record<'whatsapp' | 'imessage', number> = { whatsapp: 1500, imessage: 4000 };
+
+/**
+ * R5-14: `text` as parts of at most `max` characters, in order: split on blank lines first, then on line breaks, and never inside a line
+ * (a single line longer than `max` is one part on its own). A text that fits is returned as it is, as the only part.
+ */
+export function splitLongText(text: string, max: number): string[] {
+  if (text.length <= max) return [text];
+  const parts: string[] = [];
+  let cur = '';
+  const push = (piece: string, sep: string) => {
+    if (!cur) { cur = piece; return; }
+    if (cur.length + sep.length + piece.length <= max) { cur += sep + piece; return; }
+    parts.push(cur);
+    cur = piece;
+  };
+  for (const para of text.split(/\n[ \t]*\n/)) {
+    if (para.length <= max) { push(para, '\n\n'); continue; }
+    // A paragraph too long on its own: its lines, packed the same way (the first joins what is already open with a blank line).
+    let first = true;
+    for (const line of para.split('\n')) { push(line, first ? '\n\n' : '\n'); first = false; }
+  }
+  if (cur) parts.push(cur);
+  return parts.filter((p) => p.trim() !== '');
+}
 
 type Env = Record<string, string | undefined>;
 type Delivery = NonNullable<OutboundMessage['delivery']>;
@@ -66,6 +115,15 @@ type Delivery = NonNullable<OutboundMessage['delivery']>;
 export interface Sender extends SendFn {
   /** Send, in order, the iMessages held until this person texted. Returns how many went. */
   flushHeld(userId: string): Promise<number>;
+  /**
+   * Production readiness R5-1: send `text` again for the stored reply `messageId` that did not reach the person, now that they have
+   * texted again (server/inbound.ts). NO new message is recorded: every "was this the last thing said" mark the brain keeps counts the
+   * thread's length, and a second copy would move them (an undo or a yes to a question would no longer act). With `markDelivered` the
+   * stored message takes this send's delivery (it reached them now); without it (the ask-again line for a payment message) the stored
+   * message is left as it was. Only on the app they are on, with every gate of send() (STOP, the switch, the provider, the allow-list,
+   * texted first) and only inside the window they just opened. Returns the delivery, or null when nothing was tried.
+   */
+  resendLost(userId: string, messageId: string, text: string, o: { markDelivered: boolean }): Promise<NonNullable<OutboundMessage['delivery']> | null>;
 }
 
 /** True when some sign-up messages are waiting for this person to text Stash first (on either app). */
@@ -121,7 +179,7 @@ export function createSender(o: {
     if (!r.ok) countOp('sendFailures');
     return r;
   };
-  const pacer = o.pacer ?? createPacer(IMESSAGE_COLD_GAP_MS);
+  const pacer = o.pacer ?? createPacer(coldGapMs(env)); // R5-2: LOOPMESSAGE_COLD_GAP_MS, default unchanged
 
   /**
    * Part E: sends to one person start in the order they were asked for, at least orderGapMs apart (a chain per person; nothing waits when
@@ -278,6 +336,20 @@ export function createSender(o: {
     return d;
   };
 
+  /**
+   * R5-14: the parts an over-long text goes as, or null to send it as it is: it fits; the app it would go on has no provider set up (the
+   * simulator shows it whole); or it is a WhatsApp message outside the 24-hour window with a template (the template goes, not the text).
+   */
+  const longParts = (state: UserState, text: string, opts: SendOptions | undefined): string[] | null => {
+    const channel = channelOf(state);
+    const max = MAX_TEXT_CHARS[channel === 'imessage' ? 'imessage' : 'whatsapp'];
+    if (typeof text !== 'string' || text.length <= max) return null;
+    if (channel === 'imessage' ? !loopConfig(env) : !twilioConfig(env)) return null;
+    if (channel !== 'imessage' && opts?.template && !windowOpen(state.flags.lastInboundAt, clock.now())) return null;
+    const parts = splitLongText(text, max);
+    return parts.length > 1 ? parts : null;
+  };
+
   /** The number has not texted Stash on this app: a sign-up message waits (held), anything else is not sent at all. */
   const untrusted = (userId: string, channel: Channel, kind: OutboundKind): Delivery => {
     if (SIGN_UP_KINDS.has(kind)) {
@@ -296,9 +368,33 @@ export function createSender(o: {
     }
     // Not texted recently: LoopMessage wants these spaced out. Don't make the
     // scheduler wait; the delivery is filled in when the pacer sends it.
-    void pacer.run(() => deliverIMessage(userId, message.kind, message.id, phone, message.text))
-      .catch((err) => { log?.(`imessage ${message.kind} to ${maskUserId(userId)}: failed (${safeError(err)})`); });
+    const writtenFor = localDay(state);
+    void pacer.run(async () => {
+      const why = coldSendStale(userId, message.kind, writtenFor);
+      if (why) {
+        log?.(`imessage ${message.kind} to ${maskUserId(userId)}: dropped from the queue (${why === COLD_SEND_DROPPED.paused ? 'paused' : why === COLD_SEND_DROPPED.quiet ? 'quiet hours' : 'a later day'})`);
+        const dropped: Delivery = { channel: 'imessage', ok: false, status: 'dropped', error: why };
+        record(userId, message.id, dropped);
+        return dropped;
+      }
+      return deliverIMessage(userId, message.kind, message.id, phone, message.text);
+    }).catch((err) => { log?.(`imessage ${message.kind} to ${maskUserId(userId)}: failed (${safeError(err)})`); });
     return { channel: 'imessage', ok: false, status: 'queued' };
+  };
+
+  /**
+   * Production readiness R5-2: when a queued cold iMessage's turn comes (possibly long after it was written), is it still wanted? Not for
+   * a person who has paused Stash, not in their quiet hours, and not on a later local day than it was written for: then the reason, and
+   * it is dropped (recorded as not sent). STOP is checked by the send itself (blocked). The answer to STOP / START / DELETE always goes.
+   */
+  const coldSendStale = (userId: string, kind: OutboundKind, writtenFor: string): string | null => {
+    const cur = store.get(userId);
+    // (Gone or stopped: deliverIMessage's own gate records it as 'stopped'. STOP also sets `paused`, so this comes first.)
+    if (!cur || cur.profile.stopped || kind === 'optout') return null;
+    if (cur.profile.paused) return COLD_SEND_DROPPED.paused;
+    if (isQuietHours(clock.now(), timeZoneFor(cur.profile))) return COLD_SEND_DROPPED.quiet;
+    if (localDay(cur) !== writtenFor) return COLD_SEND_DROPPED.stale;
+    return null;
   };
 
   const send = (async (userId: string, kind: OutboundKind, text: string, opts?: SendOptions): Promise<OutboundMessage> => {
@@ -308,6 +404,18 @@ export function createSender(o: {
     if (store.require(userId).profile.stopped && kind !== 'optout') {
       log?.(`${kind} to ${maskUserId(userId)}: not sent, they have opted out`);
       return { id: 'stopped', userId, kind, text, at: clock.now().toISOString(), delivery: { channel: 'simulator', ok: false, status: 'stopped' } };
+    }
+    // Production readiness R5-14: a text longer than the app takes is sent as parts, in order, each its own message (never split inside a
+    // line). The last part's message is returned. Only where a provider would really carry it as free text.
+    const parts = longParts(store.require(userId), text, opts);
+    if (parts) {
+      let last: OutboundMessage | undefined;
+      for (const [k, part] of parts.entries()) {
+        const mask = opts?.threadMask && part.includes(opts.threadMask.full) ? opts.threadMask : undefined;
+        const { threadMask: _m, replyToId, ...rest } = opts ?? {};
+        last = await send(userId, kind, part, { ...rest, ...(mask ? { threadMask: mask } : {}), ...(k === 0 && replyToId ? { replyToId } : {}) });
+      }
+      return last!;
     }
     // Part B: the same words as the last message, with nothing from the person since, a moment ago: recorded as 'duplicate', not sent.
     const dupOf = duplicateOfLast(store.require(userId), text, clock.now());
@@ -335,6 +443,9 @@ export function createSender(o: {
         delivery = await viaIMessage(state, message, phone, opts?.replyToId);
       } else if (state.flags.sendToIMessage) {
         log?.(`imessage ${kind} to ${maskUserId(userId)}: suppressed (${cfg ? 'number not in allow-list' : 'LoopMessage not configured'})`);
+      } else if (cfg) {
+        // Production readiness R7-1: this branch was silent. (A text in on this app turns the switch on: server/routes.ts optInApp.)
+        log?.(`imessage ${kind} to ${maskUserId(userId)}: suppressed (send switch off)`);
       }
     } else {
       const cfg = twilioConfig(env);
@@ -343,6 +454,8 @@ export function createSender(o: {
         delivery = hasTextedFirst(state, 'whatsapp') ? await viaWhatsApp(state, kind, message, phone, opts) : untrusted(userId, 'whatsapp', kind);
       } else if (state.flags.sendToWhatsApp) {
         log?.(`whatsapp ${kind} to ${maskUserId(userId)}: suppressed (${cfg ? 'number not in allow-list' : 'Twilio not configured'})`);
+      } else if (cfg) {
+        log?.(`whatsapp ${kind} to ${maskUserId(userId)}: suppressed (send switch off)`); // R7-1, as above
       }
     }
     // A queued iMessage may already have been delivered by the time we get here; keep that result.
@@ -366,6 +479,24 @@ export function createSender(o: {
     if (windowOpen(state.flags.lastInboundAt, clock.now())) return { via: 'free' };
     const lang = templateLanguage(phone);
     return { via: 'template', lang, usedToday: state.flags.lastTemplateDay === localDay(state), ready: (name) => templateSid(env, name, lang) !== null };
+  };
+
+  send.resendLost = async (userId, messageId, text, o2) => {
+    const state = store.get(userId);
+    if (!state || state.profile.stopped || !state.outbox.some((m) => m.id === messageId)) return null;
+    const phone = normalisePhone(state.profile.phone);
+    const channel = channelOf(state);
+    if (!hasTextedFirst(state, channel)) return null;
+    const list = channel === 'imessage' ? imessageAllowList(env) : allowList(env);
+    if (!list.includes(phone) || !allowListAdmits(env, list, phone, state.profile, clock.now())) return null;
+    // (Without markDelivered the delivery is recorded against an id no message has: nothing in the thread changes.)
+    const target = o2.markDelivered ? messageId : `resend_${messageId}`;
+    if (channel === 'imessage') {
+      if (!loopConfig(env) || !state.flags.sendToIMessage || !within24h(state.flags.lastIMessageAt, clock.now())) return null;
+      return deliverIMessage(userId, 'reply', target, phone, text);
+    }
+    if (!twilioConfig(env) || !state.flags.sendToWhatsApp || !windowOpen(state.flags.lastInboundAt, clock.now())) return null;
+    return deliverWhatsApp(userId, 'reply', target, phone, text);
   };
 
   send.flushHeld = async (userId: string) => {

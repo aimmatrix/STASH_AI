@@ -64,6 +64,12 @@ const unix = (iso: string) => Math.floor(Date.parse(iso) / 1000);
 // ---------------------------------------------------------------------------
 
 const dirs: string[] = [];
+/** Production readiness (R7-5): the tap on the billing page's one button (the page's own form: same origin, the token in the body). */
+async function tap(app: ReturnType<typeof fastify>, path: string) {
+  const t = path.split('/').pop()!;
+  return app.inject({ method: 'POST', url: path, headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'null', 'sec-fetch-site': 'same-origin' }, payload: `t=${encodeURIComponent(t)}` });
+}
+
 function tmpDir(): string {
   const dir = mkdtempSync(join(tmpdir(), 'stash-billing-web-'));
   mkdirSync(join(dir, 'sub'));
@@ -1186,15 +1192,16 @@ describe('5. CANCEL and BILLING', () => {
     expect(reply[0].text).toContain("couldn't open");
   });
 
-  it('a stopped person is not answered at all', async () => {
+  // Production readiness (R7-4): was "a stopped person is not answered at all". A paying person who texted STOP must still be able to
+  // cancel, so BILLING is answered while stopped (as an 'optout' reply, the one kind the sender allows to a stopped number).
+  it('a stopped person still gets the billing answer, as an opt-out kind', async () => {
     const w = await world();
     await paid(w);
     await w.text('STOP');
-    const before = w.all().length;
     const reply = await w.text('billing');
-    expect(reply).toEqual([]);
-    expect(w.all().length).toBe(before);
-    expect(w.stripe.portalCalls()).toHaveLength(0);
+    expect(reply).toHaveLength(1);
+    expect(reply[0].kind).toBe('optout');
+    expect(w.stripe.portalCalls()).toHaveLength(1);
   });
 
   it('the billing link in a text opens a FRESH portal session when tapped (Stripe\'s own link is short-lived), and a stale token does not', async () => {
@@ -1211,9 +1218,13 @@ describe('5. CANCEL and BILLING', () => {
       deps: w.deps, providers: createProviders({}, globalThis.fetch as typeof fetch, () => w.deps.clock.now()), env: { STRIPE_SECRET_KEY: 'sk_test_x' },
       baseUrl: BASE, onBackground: () => {}, stripeFetch: w.stripe.f, log: (l) => { w.logs.push(l); },
     });
-    const r = await app.inject({ method: 'GET', url: link });
-    expect(r.statusCode).toBe(303);
-    expect(r.headers.location).toBe('https://billing.stripe.com/p/session/test_portal_1');
+    // Production readiness (R7-5): the GET is a page with one button and spends nothing; the tap (POST) opens Stripe.
+    const g = await app.inject({ method: 'GET', url: link });
+    expect(g.statusCode).toBe(200);
+    expect(w.stripe.portalCalls()).toHaveLength(0);
+    const r = await tap(app, link);
+    expect(r.statusCode).toBe(200);
+    expect(r.body).toContain('https://billing.stripe.com/p/session/test_portal_1');
     expect(w.stripe.portalCalls()).toHaveLength(1);
     expect((await app.inject({ method: 'GET', url: '/billing/not-a-real-token' })).statusCode).toBe(404);
     expect((await app.inject({ method: 'GET', url: '/billing/back' })).statusCode).toBe(200);
@@ -1237,8 +1248,15 @@ describe('5. CANCEL and BILLING', () => {
     // The pay token, live for 14 days, is refused on /billing.
     expect((await app.inject({ method: 'GET', url: `/billing/${w.token()}` })).statusCode).toBe(404);
     expect(w.stripe.portalCalls()).toHaveLength(0);
+    // Production readiness (R7-5): a link preview (any GET, any number of times) and a post from another site never spend it.
+    expect((await app.inject({ method: 'GET', url: link })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'GET', url: link })).statusCode).toBe(200);
+    const t = link.split('/').pop()!;
+    const crossSite = await app.inject({ method: 'POST', url: link, headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' }, payload: `t=${t}` });
+    expect(crossSite.statusCode).toBe(403);
+    expect(w.stripe.portalCalls()).toHaveLength(0);
     // First tap opens the portal; the same URL a second time is dead.
-    expect((await app.inject({ method: 'GET', url: link })).statusCode).toBe(303);
+    expect((await tap(app, link)).statusCode).toBe(200);
     const again = await app.inject({ method: 'GET', url: link });
     expect(again.statusCode).toBe(404);
     expect(again.body).toContain("This link isn&#39;t working"); // D2: the shared dead-link page
@@ -1246,12 +1264,13 @@ describe('5. CANCEL and BILLING', () => {
     // A fresh billing link opened three hours later still works (owner, 17 Nov: a day, for less friction)...
     const fresh = billingUrl(w.deps, w.state()).slice(BASE.length);
     w.at('2026-11-10T12:05:00Z');
-    expect((await app.inject({ method: 'GET', url: fresh })).statusCode).toBe(303);
+    expect((await tap(app, fresh)).statusCode).toBe(200);
     expect(w.stripe.portalCalls()).toHaveLength(2);
     // ...and one not opened within a day is dead.
     const later = billingUrl(w.deps, w.state()).slice(BASE.length);
     w.at('2026-11-11T12:06:00Z');
     expect((await app.inject({ method: 'GET', url: later })).statusCode).toBe(404);
+    expect((await tap(app, later)).statusCode).toBe(404);
     expect(w.stripe.portalCalls()).toHaveLength(2);
     await app.close();
   });

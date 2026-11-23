@@ -28,6 +28,7 @@ const HTTPS = 'https://stash.test';
 async function boot(base: string | undefined) {
   const env: Record<string, string | undefined> = {
     ...ADMIN_ENV, SPLIT_ENABLED: '1', SEND_MONEY_ENABLED: '1', PASSKEY_ENABLED: '1', PASSKEY_ALLOW_TEMP_DOMAIN: '1', ...(base ? { PUBLIC_BASE_URL: base } : {}),
+    WAITLIST_CHECKOUT_ENABLED: '1', // production readiness R5-6: the in-app waitlist page exists only with this
   };
   const baseUrl = base ?? 'http://localhost:4441';
   const store = createStore();

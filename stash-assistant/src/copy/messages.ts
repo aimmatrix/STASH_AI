@@ -11,6 +11,15 @@ import { overTail, todayLine } from './replies';
 import { overAlertCategoryLine, reviewTargetLine, type OverAlertCategory } from './plan';
 import type { ReminderReason } from '../scheduler/proactive';
 
+/**
+ * R8-4 (23 Nov 2026): the unprompted over messages follow the pull replies' rule (copy/replies.ts overTail, live finding L9): "no stress"
+ * only for a small overshoot, up to a fifth of the WEEK's amount (a day's overshoot is made up across the week). "You've gone £1,692 past
+ * this week's £230. No stress, it happens." read as dismissive; past a fifth the figure is said plainly, with no comment.
+ */
+const smallOver = (over: Pence, week: Pence): boolean => overTail(over, week) === ', no stress';
+/** This week's amount from a day's figures (what is spent so far plus what is left). */
+const weekOf = (d: DayState): Pence => d.spentBeforeToday + d.spentToday + d.remainingWeek;
+
 /** Review fix 4 (L1): a figure as money() says it, in pence (whole pounds from £10, else to the penny). */
 const shown = (p: Pence): Pence => (Math.abs(p) >= threshold('show_minor_below') ? Math.round(p / 100) * 100 : Math.round(p));
 
@@ -134,7 +143,7 @@ export function dailyReminder(i: {
   if (i.heldOver && i.heldOver.spent > i.heldOver.allowance) {
     lines.push(
       `Yesterday you spent ${money(i.heldOver.spent)}, ${money(i.heldOver.spent - i.heldOver.allowance)} over your ${money(i.heldOver.allowance)}. `
-      + "No stress, today's amount already takes it into account.",
+      + (smallOver(i.heldOver.spent - i.heldOver.allowance, weekOf(i.day)) ? "No stress, today's amount already takes it into account." : "Today's amount already takes it into account."),
     );
   }
   let soon = [...i.billsSoon].sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : b.amount - a.amount));
@@ -160,10 +169,10 @@ export function overAlert(i: { day: DayState; tomorrow: { amount: Pence; days: n
   if (d.overWeek) {
     const budget = d.spentBeforeToday + d.spentToday + d.remainingWeek;
     const plan = i.tomorrow ? 'Keeping the rest of the week light will help.' : 'Next week starts fresh on Monday.';
-    return `You've gone ${money(-d.remainingWeek)} past this week's ${money(budget)}. No stress, it happens.\n${plan}${tail}`;
+    return `You've gone ${money(-d.remainingWeek)} past this week's ${money(budget)}.${smallOver(-d.remainingWeek, budget) ? ' No stress, it happens.' : ''}\n${plan}${tail}`;
   }
   const over = Math.max(0, d.spentToday - d.allowanceToday);
-  const first = `Heads up: today's ${money(d.spentToday)} is ${money(over)} over your ${money(d.allowanceToday)} for today. No stress.`;
+  const first = `Heads up: today's ${money(d.spentToday)} is ${money(over)} over your ${money(d.allowanceToday)} for today.${smallOver(over, weekOf(d)) ? ' No stress.' : ''}`;
   const left = `You've got ${moneyLeft(Math.max(0, d.remainingWeek))} left for the week`;
   if (i.tomorrow && i.tomorrow.amount > 0) {
     const per = i.tomorrow.days === 1 ? `about ${money(i.tomorrow.amount)} tomorrow` : `about ${money(i.tomorrow.amount)} a day from tomorrow`;

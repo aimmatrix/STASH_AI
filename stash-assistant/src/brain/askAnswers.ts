@@ -410,13 +410,14 @@ const CAT_NAME: Record<string, string> = { Food: 'food', Transport: 'transport',
 /**
  * Review fix 3 (finding 5): how a set of lines and their total are said so the lines a person reads add up to the total they read: the
  * house format (money) when the rounded lines sum to the rounded total, else every figure in pounds and pence (formatExact). With
- * money back in it, always pounds and pence (a net of rounded figures is never a sum anyone can check).
+ * money back in it, always pounds and pence (a net of rounded figures is never a sum anyone can check). `shown` is the format the lines
+ * use when they do add up (bills pass billAmount, R4-9).
  */
-export function lineFormat(lines: number[], total: number, back = 0): (p: number) => string {
+export function lineFormat(lines: number[], total: number, back = 0, shown: (p: number) => string = money): (p: number) => string {
   if (back > 0) return formatExact;
-  const pounds = (p: number) => Number(money(Math.abs(p)).replace(/[^\d.]/g, ''));
+  const pounds = (p: number) => Number(shown(Math.abs(p)).replace(/[^\d.]/g, ''));
   const sum = lines.reduce((s, v) => s + Math.sign(v) * pounds(v), 0);
-  return Math.abs(sum - pounds(total)) < 0.005 ? money : formatExact;
+  return Math.abs(sum - pounds(total)) < 0.005 ? shown : formatExact;
 }
 
 /** A total with money back said in words that are true: "£76 spent, £100 back: £24 more came back than went out". */
@@ -779,7 +780,7 @@ export function todayLeftReply(raw: string, state: UserState, snap: Snapshot): C
   // (Terra test, 20 Nov 2026: "hw mch lft tdy" reads as the fixed question here, but the rules cannot read it, so the code answers it.)
   if (rulesOwnQuestion(raw, 'spend_today') && parseRules(raw, { today: snap.today }).intent.type === 'spend_today') return null;
   const { day: d, cap } = dayOf(state, snap);
-  return dayReply(spendToday({ day: d }), cap);
+  return dayReply(spendToday({ day: d, capped: cap !== undefined }), cap);
 }
 
 // Review fix 3 (finding 6): "what can I spend today at the shops", "how much do I have for the weekend", "what have I got left to spend
@@ -791,7 +792,12 @@ const ROOM_PERIOD: [RegExp, 'today' | 'week' | 'weekend'][] = [
   [/ (?:for |during )?(?:this week|the week|the rest of the week|rest of the week|the rest of this week)\b/, 'week'],
   [/ (?:for )?(?:today|tonight|the day|the evening|this evening|later)\b/, 'today'],
 ];
-const ROOM_PLACE = /^(?: (?:still|now|really|actually|realistically|then))*(?: (?:at|in|on|for|down|during|while|with|out|out on|out at|at the|in the) (?:the |a |an |my |our |some )?[a-z']+(?: [a-z']+){0,2})*(?: (?:away|out|trip))?$/;
+// (Production readiness, R4-1: each repeat is read one way only. The article is the optional group's alone (a thing's first word is never
+// one), "out on"/"out at" is the place word's alone (a thing's first word is never "on"/"at"), and a thing's extra words are never a place
+// word, so a run of "in in in ..." cannot be split many ways. roomRead also refuses a long tail before this runs.)
+const ROOM_PLACE = /^(?: (?:still|now|really|actually|realistically|then))*(?: (?:at|in|on|for|down|during|while|with|out(?: on| at)?) (?:(?:the|a|an|my|our|some) )?(?!(?:the|a|an|my|our|some|on|at)\b)[a-z']+(?: (?!(?:at|in|on|for|down|during|while|with|out)\b)[a-z']+){0,2})*(?: (?:away|out|trip))?$/;
+/** Production readiness (R4-1): the most words a place or purpose tail is read in ("at the big shops in town with my mates"). */
+const ROOM_PLACE_MAX_WORDS = 12;
 
 /** The period a "what can I spend / how much do I have" question asks about, or null when the text is not one (see roomReply). */
 function roomRead(raw: string, state: UserState): { when: 'today' | 'week' | 'weekend' } | null {
@@ -814,6 +820,7 @@ function roomRead(raw: string, state: UserState): { when: 'today' | 'week' | 'we
   for (const [re, w] of ROOM_PERIOD) if (re.test(rest)) { if (when && when !== w) return null; when = w; rest = rest.replace(re, ''); }
   // (Any other period, "next week", "in december": not what they have now.)
   if (/\b(?:next|tomorrow|yesterday|last|month|year|january|february|march|april|june|july|august|september|october|november|december)\b/.test(rest)) return null;
+  if (rest.trim().split(/\s+/).length > ROOM_PLACE_MAX_WORDS) return null;
   if (!ROOM_PLACE.test(rest.replace(/\s+$/, ''))) return null;
   if (!when && rest.trim() === '') return null; // (a bare "how much do i have": the rules' own replies)
   return { when: when ?? 'today' };
@@ -830,7 +837,7 @@ export function roomReply(raw: string, state: UserState, snap: Snapshot): CodeRe
     return { ...w, text: `${askCopy.weekendLead(formatDayShort(snap.plan.weekEnd))}\n\n${w.text}` };
   }
   const { day: d, cap } = dayOf(state, snap);
-  return dayReply(spendToday({ day: d }), cap);
+  return dayReply(spendToday({ day: d, capped: cap !== undefined }), cap);
 }
 
 const GOAL_CHANGE = /\b(?:cancel|delete|remove|scrap|drop|change|set|edit|rename|top up|add|move|pause|stop|start|create|new)\b/;
@@ -934,8 +941,11 @@ export function billsBeforePayReply(raw: string, state: UserState, snap: Snapsho
   if (!pay) return null;
   const before = billDatesUntil(snap, addDays(pay.on, -1));
   const after = billDatesUntil(snap, addDays(pay.on, 3)).filter((b) => b.iso >= pay.on);
-  return { lock: 'income', text: askCopy.billsBeforePay(formatDayShort(pay.on), before.map((b) => `${b.what} ${billAmount(b.amount)}, ${formatDayShort(b.iso)}`),
-    before.length > 1 ? money(before.reduce((s, b) => s + b.amount, 0)) : null, after.map((b) => `${b.what} ${billAmount(b.amount)} on ${formatDayShort(b.iso)}`)) };
+  // (R4-9: the lines a person reads add up to the total they read, lineFormat; one bill alone keeps its own format.)
+  const total = before.reduce((s, b) => s + b.amount, 0);
+  const f = before.length > 1 ? lineFormat(before.map((b) => b.amount), total, 0, billAmount) : billAmount;
+  return { lock: 'income', text: askCopy.billsBeforePay(formatDayShort(pay.on), before.map((b) => `${b.what} ${f(b.amount)}, ${formatDayShort(b.iso)}`),
+    before.length > 1 ? f(total) : null, after.map((b) => `${b.what} ${billAmount(b.amount)} on ${formatDayShort(b.iso)}`)) };
 }
 
 const PAYDAY_SHAPES = shapes([
@@ -1000,7 +1010,10 @@ export function billsInPeriodReply(raw: string, state: UserState, snap: Snapshot
   const range = billRange(wholeAsk(raw), snap);
   if (!range) return null;
   const due = billDatesUntil(snap, range.to).filter((b) => b.iso >= range.from);
-  return { text: askCopy.billsIn(range.words, due.map((b) => `${b.what} ${billAmount(b.amount)}, ${formatDayShort(b.iso)}`), due.length > 1 ? money(due.reduce((s, b) => s + b.amount, 0)) : null) };
+  // (R4-9: the lines a person reads add up to the total they read, lineFormat.)
+  const total = due.reduce((s, b) => s + b.amount, 0);
+  const f = due.length > 1 ? lineFormat(due.map((b) => b.amount), total, 0, billAmount) : billAmount;
+  return { text: askCopy.billsIn(range.words, due.map((b) => `${b.what} ${f(b.amount)}, ${formatDayShort(b.iso)}`), due.length > 1 ? f(total) : null) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -1018,7 +1031,7 @@ const INCOME_SHAPES = shapes([
   `(?:my )?(?:income|money coming in|money in)`,
   `(?:and )?what income (?:do|can) (?:i have|you see)`,
 ]);
-const CADENCE_WORDS: Partial<Record<string, string>> = { weekly: 'a week', fortnightly: 'every two weeks', four_weekly: 'every four weeks', monthly: 'a month', quarterly: 'a quarter', yearly: 'a year' };
+const CADENCE_WORDS: Partial<Record<string, string>> = { weekly: 'a week', fortnightly: 'every two weeks', semi_monthly: 'twice a month', four_weekly: 'every four weeks', monthly: 'a month', quarterly: 'a quarter', yearly: 'a year' };
 const cleanIncome = (label: string) => label.replace(/^(?:salary|wages|pay|income|allowance|benefit|student loan)\s+from\s+/i, '');
 
 /** "who pays me", "what money is coming in": each income Stash counts or sees, with its usual amount and next day. Income: locked. */
@@ -1051,7 +1064,7 @@ export function payInMonthReply(raw: string, state: UserState, snap: Snapshot): 
   const month = range.words.replace(/^(?:in|for the rest of) /, '');
   const days: { on: IsoDay; line: string }[] = [];
   for (const x of snap.analysis.incomes.filter((i) => i.status !== 'excluded' && i.nextExpected)) {
-    for (const d of occurrencesBetween({ cadence: x.cadence, nextDue: x.nextExpected, ...(x.dayOfMonth ? { dayOfMonth: x.dayOfMonth } : {}) }, range.from, range.to)) {
+    for (const d of occurrencesBetween({ cadence: x.cadence, nextDue: x.nextExpected, ...(x.dayOfMonth ? { dayOfMonth: x.dayOfMonth } : {}), ...(x.daysOfMonth ? { daysOfMonth: x.daysOfMonth } : {}) }, range.from, range.to)) {
       if (d >= snap.today) days.push({ on: d, line: `${formatDayShort(d)} (${cleanIncome(x.label)})` });
     }
   }

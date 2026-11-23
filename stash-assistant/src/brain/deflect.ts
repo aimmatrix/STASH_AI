@@ -5,19 +5,22 @@
 import { formatMoney, moneyMentions, currentCurrency, CURRENCY_SYMBOL } from '../money';
 import { oweOn, sendMoneyOn } from '../features';
 import { multiBankOn } from '../bank/banks';
-import { ADD_BANK, CANT_MOVE_OWN, CANT_PAY, CANT_REMIND, CANT_REMIND_OWE, MONEY_ONLY, payVia, paySomeone } from '../copy/openChat';
+import { ADD_BANK, CANT_MOVE_OWN, CANT_PAY, CANT_REMIND, cantRemindOweLine, MONEY_ONLY, payVia, paySomeone } from '../copy/openChat';
 import { normaliseText } from './rules';
 import { nearWord } from './ownAccounts';
 
 /** Words every bank's name may share: never one bank's own word. */
 const SHARED_NAME_WORD = /^(?:bank|royal|of|the|and|account|building|society|mutual|national|card|credit|current|checking|savings?|saver|isa|easy|access)$/;
 
-/** Asking for something that is not about money at all. */
+/**
+ * Asking for something that is not about money at all. (Production readiness R1-4: "send me a link" and "send me a link to connect my bank"
+ * are no longer here: they are how people ask for their bank link again. A link to anything else, "a link to a recipe", still is.)
+ */
 const OFF_MONEY = new RegExp([
   String.raw`\b(?:write|compose|make up|make|tell|give|sing|draw)\b(?: me| us)?(?: a| an| some| the)?(?: \w+){0,2} (?:poem|haiku|song|joke|story|essay|limerick|rap|riddle|lyrics|tweet|caption|cover letter|speech)s?\b`,
   String.raw`\b(?:poem|haiku|limerick|lyrics|recipe|horoscope)s?\b`,
   String.raw`\bwhat(?:'s|s| is) the weather\b`, String.raw`\bweather (?:today|tomorrow|forecast|like)\b`, String.raw`\bhow(?:'s|s| is) the weather\b`,
-  String.raw`\btranslate\b`, String.raw`\bmy homework\b`, String.raw`\b(?:give|send|recommend) me (?:a |some )?(?:link|website|url|site)s?\b`,
+  String.raw`\btranslate\b`, String.raw`\bmy homework\b`, String.raw`\b(?:give|send|recommend) me (?:a |some )?(?:website|url|site)s?\b`, String.raw`\b(?:give|send|recommend) me (?:a |some )?links? (?:to|for) (?!(?:connect|link|reconnect|relink|add|fix)\b|(?:my |the |a |our )?(?:bank|account|split|pay))`,
   String.raw`\binclude a (?:link|website|url)\b`,
 ].join('|'));
 
@@ -98,7 +101,7 @@ export function deflection(raw: string, goalNames: readonly string[] = []): stri
     return paySomeone(amountIn(lateSend[1]));
   }
   if (BANK_ASK.test(t) && multiBankOn()) return ADD_BANK;
-  if (REMIND_ASK.test(t)) return oweOn() ? CANT_REMIND_OWE : CANT_REMIND;
+  if (REMIND_ASK.test(t)) return oweOn() ? cantRemindOweLine() : CANT_REMIND;
   return null;
 }
 

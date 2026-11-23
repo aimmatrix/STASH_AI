@@ -23,8 +23,8 @@
 // not kept): an action already counted once may be counted once more after a rekey that changes the analytics key. Said in the output.
 //
 // FAIL-SAFE: when unsure, change nothing. The old keys must open everything first; the new keys must open everything before COMMIT.
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { basename } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { createVault, KEY_ENV, looksVaultSealed, readKey, type Vault } from '../bank/vault';
 import { ANALYTICS_KEY_ENV, analyticsKeyFrom, pseudonym } from '../analytics';
@@ -53,7 +53,10 @@ export interface RekeyOptions {
   file: string;
   /** Holds the old and the new keys (see the top of this file). */
   env: Env;
-  /** Where the backup goes. Default `<file>.pre-rekey-<time>`. Must not exist. */
+  /**
+   * Where the backup goes. Must not exist. Default (production readiness, R6-4): `backups/<file name>.pre-rekey-<time>` beside the database,
+   * so the daily prune deletes it after BACKUP_KEEP_DAYS like any other backup (it used to sit beside the database for ever).
+   */
   backupTo?: string;
   /** The side files beside the database (S3.4): each that is sealed is re-sealed. */
   sideFiles?: readonly string[];
@@ -178,8 +181,9 @@ export function rekeyDatabase(o: RekeyOptions): RekeyResult {
   let db: DatabaseSync | undefined;
   try {
     // 1. The backup, with the existing backup code. No backup, no rekey.
-    const backup = o.backupTo ?? `${o.file}.pre-rekey-${stamp((o.now ?? (() => new Date()))())}`;
+    const backup = o.backupTo ?? join(dirname(o.file), 'backups', `${basename(o.file)}.pre-rekey-${stamp((o.now ?? (() => new Date()))())}`);
     try {
+      mkdirSync(dirname(backup), { recursive: true });
       backupDatabase(o.file, backup);
     } catch {
       throw new RekeyError('The backup could not be made, so the rekey did not run and nothing was changed.');
