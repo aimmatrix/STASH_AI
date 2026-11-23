@@ -137,7 +137,7 @@ const NEGATIVE_MODAL = /\b(?:can'?t|cannot|can not|couldn'?t|could not|won'?t|wi
  */
 const AFFORD_UNMARKED = /^(?:for (?:me|us) )?to (?:spend|buy|get)\b|\b(?:can|could) (?:i|we|u) (?:still )?(?:afford|spend)\b|\b(?:i|we) (?:can|could) afford\b|\bafford (?:it|that|this|them|one)\b|\b(?:have|got|has)(?: (?:about|around|like|only|just))? [£$€₦]?\d[\d,.]*k?(?: ?(?:quid|pounds?|bucks|dollars|naira))?(?: (?:left|spare|free))? to spend\b|^(?:(?:is it|its|it'?s|is|am i|are we) )?(?:ok|okay|alright|fine|safe) (?:for (?:me|us) )?to (?:spend|buy|get)\b|\b(?:is|would|will) (?:that|it|this) (?:be )?enough\b|\b(?:have|got)(?: (?:about|around|like))? [£$€₦]?\d[\d,.]*k?(?: ?(?:quid|pounds?|bucks|dollars|naira))? (?:for|to last) (?:(?:the|this|my|a|next) )?(?:weekend|week|month|night(?: out)?|evening|tonight|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day(?: night)?)\b/;
 const SPENT_TOO = /\b(?:spent|spnt|paid|payed|bought|cost me|charged me|blew|splashed out|treated myself)\b/;
-function affordUnmarked(t: string): boolean {
+export function affordUnmarked(t: string): boolean {
   return AFFORD_UNMARKED.test(t) && !SPENT_TOO.test(t);
 }
 

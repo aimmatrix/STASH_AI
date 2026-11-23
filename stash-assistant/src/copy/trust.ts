@@ -11,6 +11,9 @@ export const TRUST_REGULATED = "Stash isn't a bank and doesn't hold your money. 
  * the Financial Conduct Authority under the Payment Services Regulations 2017, firm reference number 804718." Fixed copy only: guard.ts
  * still refuses any MODEL reply with these words (TRUST_CLAIM).
  */
+/** A regulator question about another firm (live test 23 Nov 2026: "is klarna fca regulated" got "I didn't follow that one"). */
+export const TRUST_OTHER_FIRM_UK = "I can't check other firms for you. The FCA Register (register.fca.org.uk) lists every firm the FCA has authorised.";
+export const TRUST_OTHER_FIRM = "I can't check other firms for you. Your financial regulator's public register lists the firms it has authorised.";
 export const TRUST_FCA = "Stash itself isn't authorised by the FCA. Your bank connection and any payment you approve go through Plaid, which is authorised by the FCA (firm reference 804718). Stash can't move money without your approval at your bank.";
 
 /** "is my data safe", "who can see my bank details", "do you sell my data", "what data do you have" (when the security answers are off). */

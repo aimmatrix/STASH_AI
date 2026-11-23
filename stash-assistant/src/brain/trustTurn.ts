@@ -82,7 +82,7 @@ export function trustAnswer(raw: string, o: { dataView: boolean } = { dataView: 
   if (!t || t.split(/\s+/).length > MAX_WORDS) return null;
   if (BOT.test(t)) return copy.TRUST_BOT;
   if (ADMIN.test(t)) return copy.TRUST_NO_ADMIN;
-  if (FCA.test(t)) return aboutStash(t) ? copy.TRUST_FCA : null;
+  if (FCA.test(t)) return aboutStash(t) ? copy.TRUST_FCA : /\b(?:fca|pra)\b/.test(t) ? copy.TRUST_OTHER_FIRM_UK : copy.TRUST_OTHER_FIRM;
   if (REGULATED.test(t)) return copy.TRUST_REGULATED;
   if (EXPORT.test(t)) return o.dataView ? null : copy.TRUST_EXPORT_OFF;
   if (SELL.test(t)) return copy.TRUST_NO_SELL;
