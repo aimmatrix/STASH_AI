@@ -2,7 +2,7 @@
 import { handleInbound, photoBeforePause } from '../brain/router';
 import { capInboundText } from '../brain/promptGuard';
 import { hasHeld, type Sender } from '../transport';
-import { recordDelivery, recordInbound, recordOutbound } from '../transport/outbox';
+import { recordDelivery, recordInbound, recordOutbound, threadLength } from '../transport/outbox';
 import { handleDeleteOnly, isDeleteAskText, isOptOutInput, isStopText } from '../brain/stop';
 import { betaOpen, founderList, isFounder, type FounderEnv, type FounderProfile } from '../billing/founders';
 import { signUpFirst, waitlistFirst } from '../copy/replies';
@@ -10,12 +10,15 @@ import { imessageAllowList, loopConfig, sendIMessage } from '../transport/loopme
 import { allowList, sendWhatsApp, twilioConfig } from '../transport/twilio';
 import { allowListAdmits, type AllowList } from '../transport/trust';
 import { errorName, maskUserId } from '../log';
-import { SLOW_DOWN, TURN_FAILED } from '../copy/turn';
+import { LAST_REPLY_AGAIN, LAST_REPLY_ASK_AGAIN, SLOW_DOWN, TURN_FAILED } from '../copy/turn';
+import { LINK_STAND_IN } from '../copy/sendMoney';
+import { countOp } from '../opsCounters';
 import { normalisePhone } from '../store/store';
 import type { Deps, InboundMedia, InboundMessage, OutboundKind, OutboundMessage, SendFn, Store, VisionImage, WaitTimers } from '../types';
 import { claimText, finishedText } from './dedupe';
 import { resolveReplyTo, replyToView, type ReplyToView } from '../transport/replyTo';
 import { waitlistMode } from '../waitlist/holding';
+import { waitlistCheckoutOn } from './waitlist';
 import { MAX_IMAGES, type MediaFetchResult } from '../media/fetch';
 import { MEDIA_FAILED_LINE, MEDIA_NO_MODEL_LINE, refusedLine } from '../media/lines';
 import { canReadImages } from '../media/read';
@@ -41,6 +44,12 @@ export interface InboundPhotos {
   loadImages: () => Promise<MediaFetchResult>;
 }
 
+/**
+ * The sender's own parts inbound uses: releasing held sign-up messages, and (production readiness R5-1) sending a lost reply again
+ * without recording a second copy. `resendLost` is optional: a caller without it (some tests) never resends.
+ */
+export type InboundSender = Pick<Sender, 'flushHeld'> & Partial<Pick<Sender, 'resendLost'>>;
+
 /** One inbound message from a route. `photos` only with MEDIA_ENABLED=1 and at least one attachment. */
 export interface InboundInput {
   userId?: string; phone?: string; text: string; channel: InboundMessage['channel'];
@@ -64,6 +73,12 @@ export interface InboundInput {
   arrival?: number;
   /** Transport (internal): what became of this text's turn, for the duplicate check (server/dedupe.ts finishedText). */
   report?: TurnReport;
+  /**
+   * Production readiness R5-4: the typing bubble's "ready" (server/routes.ts presence), awaited INSIDE the person's lane. The route enters
+   * the lane at the door (arrival order) and the variable network wait happens in the lane, so two texts a second apart keep their order.
+   * Absent: nothing to wait for.
+   */
+  ready?: Promise<void>;
 }
 
 /**
@@ -132,7 +147,7 @@ export function isCaptionCommand(text: string | undefined): boolean {
 
 export function receiveInbound(
   deps: Deps,
-  send: Pick<Sender, 'flushHeld'>,
+  send: InboundSender,
   input: InboundInput,
 ): Promise<void> {
   // Guardrails: every way in (both webhooks, the simulator) passes here; the text is cut once more (promptGuard.ts MAX_INBOUND_CHARS).
@@ -201,7 +216,7 @@ function answerSender(deps: Deps, id: string, i: InboundInput): SendFn {
   return wrapped;
 }
 
-function routeKnown(deps: Deps, send: Pick<Sender, 'flushHeld'>, i: InboundInput, id: string): Promise<void> {
+function routeKnown(deps: Deps, send: InboundSender, i: InboundInput, id: string): Promise<void> {
   if (i.photos && i.photos.media.length > 0) notePhoto(deps.store, id, deps.clock.now().getTime());
   // Live check, 16 Nov: a photo and "pause" sent together came in as ONE message (the word as the photo's caption). A caption is read only
   // for split words and amounts, so "pause" was dropped and the person was never paused. A command word as a caption is its own turn:
@@ -275,7 +290,7 @@ const REAL_TIMERS: WaitTimers = { set: (fn, ms) => setTimeout(fn, ms), clear: (h
 
 interface HeldPhoto {
   deps: Deps;
-  send: Pick<Sender, 'flushHeld'>;
+  send: InboundSender;
   /** The message as it will be handled (the first picture message; its channel follows the latest message). */
   input: InboundInput;
   /** Each held message's pictures, in the order they came. */
@@ -319,7 +334,7 @@ function runHeld(store: Store, id: string, h: HeldPhoto, message: InboundInput):
  * One message while the wait is on. Returns the promise its webhook waits on, or null when the message is not held or merged (it is
  * then handled exactly as before).
  */
-function photoWait(deps: Deps, send: Pick<Sender, 'flushHeld'>, i: InboundInput, id: string, waitMs: number, held: HeldPhoto | undefined): Promise<void> | null {
+function photoWait(deps: Deps, send: InboundSender, i: InboundInput, id: string, waitMs: number, held: HeldPhoto | undefined): Promise<void> | null {
   const store = deps.store;
   const timers = deps.timers ?? REAL_TIMERS;
   const words = String(i.text ?? '').trim() !== '';
@@ -444,7 +459,7 @@ export function textWaitMs(env: Env = process.env): number {
 
 interface HeldText {
   deps: Deps;
-  send: Pick<Sender, 'flushHeld'>;
+  send: InboundSender;
   input: InboundInput;
   timer: unknown;
   settle: (work: Promise<void>) => void;
@@ -515,7 +530,7 @@ function holdMsFor(state: NonNullable<ReturnType<Store['get']>>, i: InboundInput
   return photoLikely ? Math.min(textWaitMs(), PHOTO_QUESTION_WAIT_MS) : 0;
 }
 
-function holdSplitText(deps: Deps, send: Pick<Sender, 'flushHeld'>, i: InboundInput, id: string): Promise<void> | null {
+function holdSplitText(deps: Deps, send: InboundSender, i: InboundInput, id: string): Promise<void> | null {
   const state = deps.store.get(id);
   const waitMs = state ? holdMsFor(state, i, deps.clock.now(), lastPhotoAt.get(deps.store)?.get(id)) : 0;
   if (!state || waitMs <= 0) return null;
@@ -542,7 +557,7 @@ function runText(store: Store, id: string, h: HeldText): Promise<void> {
 }
 
 /** The person's next message while a split text is held. */
-function afterHeldText(deps: Deps, send: Pick<Sender, 'flushHeld'>, i: InboundInput, id: string, h: HeldText): Promise<void> {
+function afterHeldText(deps: Deps, send: InboundSender, i: InboundInput, id: string, h: HeldText): Promise<void> {
   const store = deps.store;
   const state = store.get(id);
   const words = String(i.text ?? '').trim() !== '';
@@ -661,9 +676,11 @@ export function receiveHoldingDelete(
  */
 async function handleOne(
   baseDeps: Deps,
-  send: Pick<Sender, 'flushHeld'>,
+  send: InboundSender,
   i: InboundInput,
 ): Promise<void> {
+  // R5-4: the typing bubble's wait, here in the lane (its place in the lane was taken at the door). It never rejects (presence.ts).
+  if (i.ready) await i.ready.catch(() => {});
   const known = i.userId ? baseDeps.store.get(i.userId) : i.phone ? baseDeps.store.findByPhone(i.phone) : undefined;
   const answer = known ? answerSender(baseDeps, known.profile.userId, i) : baseDeps.send;
   const deps = known || i.report ? { ...baseDeps, send: i.report ? reportingSender(answer, i.report) : answer } : baseDeps;
@@ -709,10 +726,10 @@ function logged(deps: Deps): (err: unknown) => void {
 
 async function handleOneInner(
   deps: Deps,
-  send: Pick<Sender, 'flushHeld'>,
+  send: InboundSender,
   i: InboundInput,
 ): Promise<void> {
-  const { photos, providerId, replyToRef, claimed: _claimed, noDuplicateCheck: _noDup, arrival: _arrival, report, ...message } = i;
+  const { photos, providerId, replyToRef, claimed: _claimed, noDuplicateCheck: _noDup, arrival: _arrival, report, ready: _ready, ...message } = i;
   const real = message.channel === 'imessage' || message.channel === 'whatsapp';
   const held = real && message.phone ? deps.store.findByPhone(message.phone) : undefined;
   // Transport parts C and D1: the provider's id is kept on the text, and an inline reply is linked to the message it answers (found by its
@@ -737,12 +754,79 @@ async function handleOneInner(
     await toBrain(deps, { ...message, ...brainExtra, alreadyRecorded: true }, photos);
     return;
   }
-  if (who && (providerId || ref || thread)) {
+  // R5-1: a reply that did not reach them since their last text (looked at BEFORE this text is recorded).
+  const lost = who && real ? lostReplies(who, message.text, deps.clock.now()) : [];
+  if (who && (providerId || ref || thread || lost.length > 0)) {
     recordInbound(deps.store, deps.clock, who.profile.userId, message.text, message.channel, extra);
+    if (lost.length > 0) await resendLost(deps, send, who.profile.userId, lost);
     await toBrain(deps, { ...message, ...brainExtra, alreadyRecorded: true }, photos);
     return;
   }
   await toBrain(deps, { ...message, ...brainExtra }, photos);
+}
+
+// ---- production readiness R5-1: a reply that never reached the person ---------------------------------------------------------------
+//
+// A reply to the person's own text that the provider did not take (it said no, or never answered, or LoopMessage reported it failed
+// later) is marked on the record by its own delivery (ok false, no "not meant to go" status). When they next text within a day it goes
+// once more, before the answer to the new text, under one line saying so. Never a message about a payment or an approval link: for those
+// one line only, asking them to ask again. Never for a stopped or paused person, or a STOP / START / "delete my data" text.
+
+/** A lost reply is resent only when the person texts again within this long of it. */
+export const LOST_REPLY_WINDOW_MS = 24 * 60 * 60 * 1000;
+/** At most this many lost replies go again in one resend (the newest ones). */
+export const LOST_REPLIES_MAX = 3;
+
+type StoredState = NonNullable<ReturnType<Store['get']>>;
+
+/** The delivery says the provider was asked and the message did not reach them (not one Stash chose not to send). */
+function notDelivered(d: OutboundMessage['delivery']): boolean {
+  if (!d || d.ok || (d.channel !== 'imessage' && d.channel !== 'whatsapp')) return false;
+  return d.status === undefined || d.status === 'refused';
+}
+
+/** A message that is about a payment or carries a pay, billing or approval link: never sent twice (R5-1). */
+function aboutPayment(text: string): boolean {
+  return text.includes(LINK_STAND_IN) || /\/(?:pay|billing)\/[A-Za-z0-9_-]/.test(text) || /\bapprove\b/i.test(text);
+}
+
+/**
+ * The replies to their texts since their last text (the text being read now is not recorded yet) that did not reach them, under
+ * LOST_REPLY_WINDOW_MS old, oldest first. Never a resend line itself (each goes at most once) or the "try that again" apology.
+ */
+export function lostReplies(state: StoredState, text: string, now: Date): OutboundMessage[] {
+  if (state.profile.stopped || state.profile.paused || isOptOutInput(state, text)) return [];
+  // (Since their last text: the message was recorded when the person had sent exactly as many texts as now, its inMark. An older save
+  // has none and is never resent.)
+  const sentIn = threadLength(state).inbox;
+  const out = state.outbox.filter((m) => {
+    if (m.kind !== 'reply' || m.inMark !== sentIn || !notDelivered(m.delivery)) return false;
+    const at = Date.parse(m.at);
+    if (!Number.isFinite(at) || now.getTime() - at > LOST_REPLY_WINDOW_MS || at > now.getTime()) return false;
+    return !m.text.startsWith(LAST_REPLY_AGAIN) && m.text !== LAST_REPLY_ASK_AGAIN && m.text !== TURN_FAILED;
+  });
+  return out.slice(-LOST_REPLIES_MAX);
+}
+
+/**
+ * Sends the lost replies once (or, for a payment, the one ask-again line), before the answer to the new text, through the sender's
+ * resendLost: no second copy is recorded, so the brain's "last thing said" marks still hold. The first goes under LAST_REPLY_AGAIN.
+ * Never throws.
+ */
+async function resendLost(deps: Deps, send: InboundSender, userId: string, lost: readonly OutboundMessage[]): Promise<void> {
+  if (!send.resendLost) return;
+  const payment = lost.some((m) => aboutPayment(m.text));
+  countOp('sendRetries');
+  deps.log?.(`reply to ${maskUserId(userId)} did not reach them earlier: ${payment ? 'asking them to ask again (a payment message)' : `sending it again (${lost.length})`}`);
+  try {
+    if (payment) {
+      await send.resendLost(userId, lost[lost.length - 1].id, LAST_REPLY_ASK_AGAIN, { markDelivered: false });
+      return;
+    }
+    for (const [k, m] of lost.entries()) await send.resendLost(userId, m.id, k === 0 ? `${LAST_REPLY_AGAIN}\n\n${m.text}` : m.text, { markDelivered: true });
+  } catch (err) {
+    deps.log?.(`the earlier reply could not be sent again (${errorName(err)}) for ${maskUserId(userId)}`);
+  }
 }
 
 /**
@@ -894,9 +978,12 @@ export function signupPageUrl(env: FounderEnv): string | null {
   return pageUrl(env.SIGNUP_PAGE_URL);
 }
 
-/** WAITLIST_PAGE_URL, else this server's own /waitlist page under PUBLIC_BASE_URL; null when neither is set. */
+/**
+ * WAITLIST_PAGE_URL, else this server's own /waitlist page under PUBLIC_BASE_URL; null when neither is set. Production readiness R5-6:
+ * the own page only while it exists (WAITLIST_CHECKOUT_ENABLED=1); off, no text ever points at it (null: the line is not sent).
+ */
 export function waitlistPageUrl(env: FounderEnv): string | null {
-  const own = env.PUBLIC_BASE_URL?.trim() ? `${env.PUBLIC_BASE_URL.trim().replace(/\/+$/, '')}/waitlist` : undefined;
+  const own = env.PUBLIC_BASE_URL?.trim() && waitlistCheckoutOn(env) ? `${env.PUBLIC_BASE_URL.trim().replace(/\/+$/, '')}/waitlist` : undefined;
   return pageUrl(env.WAITLIST_PAGE_URL) ?? pageUrl(own);
 }
 

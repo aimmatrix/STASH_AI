@@ -239,9 +239,9 @@ describe('5. the lines a person reads add up to the total they read', () => {
   const rng = (seed: number) => () => { seed |= 0; seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   const CATS: Category[] = ['Food', 'Transport', 'Shopping', 'Entertainment', 'Health', 'Other'];
   const SHOPS: Record<string, string> = { Food: 'TESCO', Transport: 'TFL TRAVEL', Shopping: 'ZARA', Entertainment: 'VUE CINEMA', Health: 'BOOTS', Other: 'POUNDLAND' };
-  /** Every bullet's figure (money back negative) and the total the breakdown states. */
+  /** Every bullet's figure (money back negative: R8-16, it is written with no minus sign now) and the total the breakdown states. */
   const read = (out: string) => {
-    const lines = [...out.matchAll(/^• .*? (-?)£([\d,.]+)$/gm)].map((m) => (m[1] ? -1 : 1) * pence(m[2]));
+    const lines = [...out.matchAll(/^• (.*?) (-?)£([\d,.]+)$/gm)].map((m) => (m[2] || m[1] === 'Money back' ? -1 : 1) * pence(m[3]));
     const net = /(?:: |^)£([\d,.]+) in all\./m.exec(out);
     const more = /: £([\d,.]+) more came back than went out/.exec(out);
     return { sum: lines.reduce((s, v) => s + v, 0), total: net ? pence(net[1]) : more ? -pence(more[1]) : NaN, lines };

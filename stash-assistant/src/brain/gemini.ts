@@ -9,6 +9,8 @@ import {
   CATEGORISE_PROMPT, buildClassifySystemPrompt, buildReplySystemPrompt, parseCategorisation, parseClassification, replyUserText, userTextForModel,
 } from './prompt';
 import { assertModelSafe, type ModelCallKind } from './modelSafe';
+import { estimateUsage } from './modelPrices';
+import { noteModelFailure } from './modelOutcome';
 
 // The prompt text lives in prompt.ts (shared by every provider); these re-exports keep the old import path working.
 export {
@@ -29,6 +31,27 @@ export const DEFAULT_TIMEOUT_MS = 8000;
  * model thinks as its own default says, and its thought tokens count against maxOutputTokens. This much more keeps the answer whole.
  */
 export const PLAIN_RETRY_EXTRA_TOKENS = 1024;
+/**
+ * Production readiness (review R3-8): a 429, a 5xx or no HTTP answer at all (a network failure) is sent once more after this pause, INSIDE
+ * the same per-call wait (never after our own timeout), and through the provider gate like any request (allowRetry), so it is counted
+ * against the service's day and skipped when the provider is paused. Only the final status is told to the gate.
+ */
+export const TRANSIENT_RETRY_DELAY_MS = 400;
+/** The statuses worth one more try: rate limited, or the provider's own failure. */
+export const isTransientStatus = (status: number): boolean => status === 429 || status >= 500;
+
+/** The characters (text parts) and images a request sends, for an estimate when the call is cut off by our timeout (R3-16). */
+function sentSize(system: string, user: string | unknown[]): { chars: number; images: number } {
+  if (typeof user === 'string') return { chars: system.length + user.length, images: 0 };
+  let chars = system.length;
+  let images = 0;
+  for (const p of user) {
+    const part = p as { text?: unknown; inlineData?: unknown };
+    if (part?.inlineData) images += 1;
+    else if (typeof part?.text === 'string') chars += part.text.length;
+  }
+  return { chars, images };
+}
 
 /** GEMINI_THINKING: the levels a 3.x model takes, plus "off" (thinkingBudget 0) and "none" (no thinkingConfig sent). */
 const THINKING_LEVELS = ['minimal', 'low', 'medium', 'high'] as const;
@@ -130,8 +153,11 @@ export function createGeminiClient(o: {
    * and daily totals (llm.ts). A listener that throws is ignored: metering never changes an answer.
    */
   onUsage?: (usage: LlmUsage) => void;
+  /** The pause before the one retry after a 429 / 5xx / no answer. Default TRANSIENT_RETRY_DELAY_MS; tests pass 0. */
+  retryDelayMs?: number;
 }): LlmClient {
   const timeoutMs = o.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const retryDelayMs = Math.max(0, o.retryDelayMs ?? TRANSIENT_RETRY_DELAY_MS);
   const urlFor = (model: string) => `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   /** Models that refused our thinking or temperature settings with 400 and then answered without them: this client sends them none. */
   const plainModels = new Set<string>();
@@ -150,8 +176,15 @@ export function createGeminiClient(o: {
     let told = false;
     const tell = (status: number): void => { if (told) return; told = true; try { o.onStatus?.(status); } catch { /* a listener never changes the answer */ } };
     const noAnswer = (): void => tell(0);
+    // R3-16: a request still out when our timeout fires may be billed by the provider, yet no usage block ever reaches us. It is charged
+    // once at the estimate (characters sent, the most output allowed), like an answer that reports no tokens (modelPrices.ts estimateUsage).
+    let inFlightMax: number | null = null;
+    const chargeAbandoned = (): void => {
+      if (inFlightMax === null || !o.onUsage) return;
+      try { o.onUsage(estimateUsage({ kind: meter, model, ...sentSize(system, user), maxOutput: inFlightMax })); } catch { /* metering never changes an answer */ }
+    };
     const timedOut = new Promise<null>((resolve) => {
-      timer = setTimeout(() => { noAnswer(); controller.abort(); resolve(null); }, waitMs);
+      timer = setTimeout(() => { noAnswer(); noteModelFailure(); chargeAbandoned(); controller.abort(); resolve(null); }, waitMs);
     });
     const send = (plain: boolean): Promise<Response> => {
       const thinking = plain ? null : geminiThinkingFor(model, o.thinking);
@@ -176,20 +209,43 @@ export function createGeminiClient(o: {
         signal: controller.signal,
       });
     };
+    /** One request. null: no HTTP answer (a network failure). Our own abort is thrown on, to the catch below. */
+    const attempt = async (plain: boolean): Promise<Response | null> => {
+      inFlightMax = plain ? maxOutputTokens + PLAIN_RETRY_EXTRA_TOKENS : maxOutputTokens;
+      try {
+        return await send(plain);
+      } catch (err) {
+        if (controller.signal.aborted) throw err;
+        return null;
+      } finally {
+        inFlightMax = null;
+      }
+    };
     const run = (async (): Promise<string | null> => {
-      const wasPlain = plainModels.has(model);
-      let res = await send(wasPlain);
-      if (res.status === 400 && !wasPlain) {
+      let plain = plainModels.has(model);
+      let res = await attempt(plain);
+      if (res && res.status === 400 && !plain) {
         // The safety net for the next model change: a model that refuses a generationConfig field (3.5-flash-lite and thinkingBudget,
         // 2.5 and thinkingLevel) answers 400 to every request. One more try without those fields, inside the same timeout, and through
         // the provider gate like any request; when it answers, this model is sent plain from now on (no failed first request each time).
         countOp('modelRetries');
-        if (o.allowRetry && !o.allowRetry()) { tell(res.status); return null; }
-        res = await send(true);
-        if (res.ok) plainModels.add(model);
+        if (o.allowRetry && !o.allowRetry()) { tell(res.status); noteModelFailure(); return null; }
+        plain = true;
+        res = await attempt(true);
+        if (res?.ok) plainModels.add(model);
       }
+      if ((res === null || isTransientStatus(res.status)) && !controller.signal.aborted) {
+        // R3-8: one more try after a 429, a 5xx or no answer, inside the same wait and through the gate. Never after our timeout (the
+        // race below has then already answered null and the request was aborted).
+        if (o.allowRetry && !o.allowRetry()) { if (res) tell(res.status); else noAnswer(); noteModelFailure(); return null; }
+        countOp('modelRetriesTransient');
+        if (retryDelayMs > 0) await new Promise((r) => setTimeout(r, retryDelayMs));
+        if (controller.signal.aborted) return null;
+        res = await attempt(plain);
+      }
+      if (res === null) { noAnswer(); noteModelFailure(); return null; }
       tell(res.status);
-      if (!res.ok) return null;
+      if (!res.ok) { noteModelFailure(); return null; }
       const body: unknown = await res.json();
       // Tokens are billed for an answer whatever its finishReason, so they are told before the answer is judged.
       if (o.onUsage) {

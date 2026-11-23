@@ -6,7 +6,7 @@ import type { Analysis, CountryCode, Goal, IsoDay, Obligation, Pence, WeekPlan }
 import { OCCURRENCES_PER_YEAR } from '../types';
 import { COUNTRIES, COUNTRY_LIST, countryList } from '../bank/countries';
 import { addDays, diffDays, weekdayName } from '../clock';
-import { bold, billAmount, CATEGORY_EMOJI, day, displayName, listBlock, money, plural } from './format';
+import { bold, billAmount, CATEGORY_EMOJI, day, displayName, exampleMoney, listBlock, money, plural } from './format';
 import { sym } from '../money';
 import { requestsOn, sendLaterOn, sendMoneyOn } from '../features';
 import { isRefundCredit } from '../engine/filters';
@@ -40,7 +40,8 @@ export function intro(
     `Hey ${displayName(name) || 'there'} 👋 Thank you for joining Stash, I'm so glad you're here.`,
     "Here's what I can do when you text me:",
     ...introFeatures(o.country ?? null, o.env ?? process.env).map((f) => `• ${f}`),
-    founder ? introFounderLine(founder.until) : `You get ${TRIAL_DAYS} days free, no card needed.`,
+    // Production readiness (R7-12): the first message says how to stop, inside its last sentence (the intro stays two sentences).
+    withStopLine(founder ? introFounderLine(founder.until) : `You get ${TRIAL_DAYS} days free, no card needed.`),
   ].join('\n');
 }
 
@@ -105,6 +106,25 @@ export const READING_SLOW = "This is taking longer than usual. I'll text you as 
 
 /** Hardening C9 (UX-3): the sign-up goal question, offered again after a text that was not a goal. */
 export const GOAL_STILL = 'Still want to set a goal? Reply with something like "£400 for a holiday", or SKIP.';
+/** Production readiness (R8-5): GOAL_STILL with the example in the person's own currency (router.ts should call this; see build log B). */
+export function goalStill(): string {
+  return `Still want to set a goal? Reply with something like "${exampleMoney('goal')} for a holiday", or SKIP.`;
+}
+
+/** Production readiness (R7-12): how to stop, as the end of the first message's last sentence. */
+export const STOP_ANY_TIME = 'and you can text STOP any time to stop.';
+const withStopLine = (line: string): string => `${line.replace(/\.$/, '')}, ${STOP_ANY_TIME}`;
+
+/**
+ * Production readiness (R7-10): an answer to the country question that is none of the choices (another country), said once: Stash only
+ * works with banks in these countries for now, and how to answer or leave.
+ */
+export function countryNotYet(env: Record<string, string | undefined> = process.env): string {
+  const list = countryList(env);
+  const names = list.map((c) => c.name);
+  const all = names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`;
+  return `Stash only works with banks in ${all} for now. If you bank in one of them, reply with its number (${list.map((c) => c.replyKey).join(', ')}). If not, text STOP and I won't message you again.`;
+}
 
 export function readingNudge(): string {
   return "I'm still reading your transactions. It won't be long.";
@@ -117,6 +137,15 @@ export function bankLinked(i: { institution: string; accounts: number }): string
 
 export function linkFailed(reason: string, url: string): string {
   return `That didn't link: ${reason}\nHere's a fresh link when you're ready:\n${url}`;
+}
+
+/**
+ * Production readiness (R6-2, second lock): the bank said yes but its key could not be kept safely on Stash's side, so the link was ended
+ * at the bank and nothing was kept. LINK_NOT_KEPT is the link page's reason (re-link and add a bank); linkNotKept the text after a first link.
+ */
+export const LINK_NOT_KEPT = "That bank link didn't finish on my side.";
+export function linkNotKept(url: string): string {
+  return `${LINK_NOT_KEPT} Tap the link to try again:\n${url}`;
 }
 
 /** The bank ended the link (the consent ran out or was withdrawn): said once, with a link to renew it. */

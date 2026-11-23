@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { createClock } from '../src/clock';
 import { createStore, newUserState } from '../src/store/store';
 import { createSqliteStore } from '../src/store/sqlite';
-import { recordInbound, recordOutbound } from '../src/transport/outbox';
+import { recordDelivery, recordInbound, recordOutbound } from '../src/transport/outbox';
 import { TURN_FAILED } from '../src/copy/turn';
 import {
   QUEUED_LOST_ERROR, RECOVERY_WINDOW_MS, bounded, createInflight, recoverMissedReplies, shutDownGracefully, sweepQueuedSends,
@@ -76,7 +76,9 @@ describe('D3 (OPS-2): start-up answers a text the old process never answered', (
     recordInbound(store, clock, old, 'hello?', 'imessage');
     clock.set(new Date(Date.parse('2026-11-17T10:00:00Z') + 11 * 60_000).toISOString()); // 'old' is now 11 minutes back
     for (const id of [lost, answered, paused, stopped]) recordInbound(store, clock, id, 'how much today?', 'imessage');
-    recordOutbound(store, clock, answered, 'reply', '£20 left today.');
+    // (Production readiness R5-9: a reply counts as the answer once its send completed, so this one carries its delivery.)
+    const reply = recordOutbound(store, clock, answered, 'reply', '£20 left today.');
+    recordDelivery(store, answered, reply.id, { channel: 'imessage', ok: true });
     clock.advanceMinutes(3);
     const sent: { userId: string; kind: string; text: string }[] = [];
     const deps = { store, clock, send: (async (userId: string, kind: string, text: string) => { sent.push({ userId, kind, text }); return recordOutbound(store, clock, userId, kind as 'reply', text); }) as never };

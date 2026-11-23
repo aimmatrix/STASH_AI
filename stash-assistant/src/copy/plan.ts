@@ -7,6 +7,7 @@
 import type { PlanCategory, Pence } from '../types';
 import { threshold } from '../money';
 import { money, plural } from './format';
+import { overTail } from './replies';
 
 /** "Everything else" mid-sentence reads as "everything else". */
 const inLine = (c: PlanCategory): string => (c === 'Everything else' ? 'everything else' : c);
@@ -83,7 +84,8 @@ export function categoryStatus(i: {
   const cap = (x: string) => (part ? x.charAt(0).toUpperCase() + x.slice(1) : x);
   if (i.spent < i.limit) return `${lead}: ${of}${sep}${part ? `${money(i.limit - i.spent)} left this week` : `${money(i.limit - i.spent)} left`}.${spareLine}`;
   if (i.spent === i.limit) return `${lead}: ${of}${sep}${cap('all of it used')}.${spareLine}`;
-  return `${lead}: ${of}${sep}${money(i.spent - i.limit)} over. No stress.${spareLine}`;
+  // R8-4: "No stress" only for a small overshoot, by the pull replies' rule (copy/replies.ts overTail): a fifth of its own target.
+  return `${lead}: ${of}${sep}${money(i.spent - i.limit)} over.${overTail(i.spent - i.limit, i.limit) === ', no stress' ? ' No stress.' : ''}${spareLine}`;
 }
 
 /**

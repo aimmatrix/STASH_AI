@@ -55,8 +55,8 @@ export function nextPayday(incomes: readonly IncomeStream[], today: IsoDay): Iso
   let best: IsoDay | undefined;
   for (const s of incomes) {
     if (!s.counted || !s.nextExpected) continue;
-    const [first] = occurrencesBetween({ cadence: s.cadence, nextDue: s.nextExpected, ...(s.dayOfMonth !== undefined ? { dayOfMonth: s.dayOfMonth } : {}) },
-      addDays(today, 1), addDays(today, PAYDAY_HORIZON_DAYS));
+    const [first] = occurrencesBetween({ cadence: s.cadence, nextDue: s.nextExpected, ...(s.dayOfMonth !== undefined ? { dayOfMonth: s.dayOfMonth } : {}),
+      ...(s.daysOfMonth ? { daysOfMonth: s.daysOfMonth } : {}) }, addDays(today, 1), addDays(today, PAYDAY_HORIZON_DAYS));
     if (first && (!best || first < best)) best = first;
   }
   return best;

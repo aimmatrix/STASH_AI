@@ -162,7 +162,8 @@ describe('provider selection', () => {
     const down = () => new Response('{}', { status: 500 });
     const chain = transport(down);
     expect(await createLlm({ ...all, LLM_PROVIDERS: 'openai,claude,gemini' }, chain.fn)?.reply('hi', ctx)).toBeNull();
-    expect(chain.calls.map(hostOf)).toEqual(['api.openai.com', 'api.anthropic.com', 'generativelanguage.googleapis.com']);
+    // Production readiness (R3-8): Gemini sends a 5xx once more inside its own wait, so it is called twice; the others once.
+    expect(chain.calls.map(hostOf)).toEqual(['api.openai.com', 'api.anthropic.com', 'generativelanguage.googleapis.com', 'generativelanguage.googleapis.com']);
 
     const first = transport({ claude: 'C', openai: 'O', gemini: 'G' });
     expect(await createLlm({ ...all, LLM_PROVIDERS: 'gemini,claude' }, first.fn)?.reply('hi', ctx)).toBe('G');

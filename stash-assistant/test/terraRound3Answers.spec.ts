@@ -78,7 +78,8 @@ describe('S6 bills: the week asked about, the complete list, one bill by name', 
     for (const t of texts) {
       const w = await person('alex');
       const out = await w.say(t);
-      expect(out, t).toMatch(/^Your 5 regular bills come to about £[\d,]+ a month\./);
+      // (Production readiness R4-8: Disney+ is not counted in alex's week, so it is listed but not in the total: 4 bills, not 5.)
+      expect(out, t).toMatch(/^Your 4 regular bills come to about £[\d,]+ a month\./);
       replies.add(out);
     }
     expect(replies.size).toBe(1);

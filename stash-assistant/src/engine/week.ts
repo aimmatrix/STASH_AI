@@ -4,6 +4,7 @@ import { floorToPound, threshold, THRESHOLDS } from '../money';
 import type { Cadence, Category, CategoryPlan, CategoryTarget, Goal, IsoDay, Pence, PlanCategory, Txn, WeekPlan, WeekReview } from '../types';
 import { everydaySplit } from './filters';
 import { spentBetween } from './day';
+import { semiMonthlyBetween } from './cadence';
 
 const DAY_STEP: Partial<Record<Cadence, number>> = { weekly: 7, fortnightly: 14, four_weekly: 28 };
 const MONTH_STEP: Partial<Record<Cadence, number>> = { monthly: 1, quarterly: 3, yearly: 12 };
@@ -17,13 +18,15 @@ function ymd(day: IsoDay): [number, number, number] {
  * Project an obligation's due dates within [from, to] (inclusive) by stepping from
  * nextDue by its cadence, forwards and backwards. Month-based cadences keep the
  * day-of-month (dayOfMonth, else nextDue's day) clamped to the month's length.
+ * semi_monthly (R4-2): both pay dates of each month when daysOfMonth is known, else nextDue only.
  * termly / irregular: nextDue only, when in range.
  */
 export function occurrencesBetween(
-  o: { cadence: Cadence; nextDue?: IsoDay; dayOfMonth?: number },
+  o: { cadence: Cadence; nextDue?: IsoDay; dayOfMonth?: number; daysOfMonth?: [number, number] },
   from: IsoDay, to: IsoDay,
 ): IsoDay[] {
   if (from > to) return [];
+  if (o.cadence === 'semi_monthly' && o.daysOfMonth) return semiMonthlyBetween(o.daysOfMonth, from, to);
   const dayStep = DAY_STEP[o.cadence];
   if (dayStep !== undefined) {
     if (!o.nextDue) return [];

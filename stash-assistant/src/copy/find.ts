@@ -121,8 +121,21 @@ export function findNotYet(): string {
   return "I can't search shops yet, so I haven't logged that as spending.";
 }
 
+/**
+ * Search is off for now: paused after a provider error (an hour), or the service's daily ceiling (back at midnight UTC).
+ * R8-11 / R7-6 (23 Nov 2026): it says when, like findQuotaUsed, and that the rest of Stash still works. "Tomorrow" is true for both.
+ * (The minute's limit has its own line now, findBusy.)
+ */
 export function findOff(): string {
-  return "I can't search shops right now. Try again later.";
+  return "Shop search is off for now. Ask me again tomorrow, and everything else still works.";
+}
+
+/**
+ * Production readiness (R7-6, Builder F): search is busy for a minute (the service's per-minute burst, or another of their finds still
+ * running). The daily ceiling and the hour's pause keep findOff ("tomorrow").
+ */
+export function findBusy(): string {
+  return "Shop search is busy. Ask me again in a minute, and everything else still works.";
 }
 
 /** The person's own daily count is spent. */

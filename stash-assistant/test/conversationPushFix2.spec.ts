@@ -72,9 +72,9 @@ describe('2. a breakdown adds up: money back is a line of its own', () => {
     { id: 'x_argos', date: today, amount: -5400, description: 'ARGOS', type: 'card' },
   ];
   const pounds = (s: string) => Number(s.replace(/[£,]/g, ''));
-  /** The breakdown's lines (Money back negative) and the total it states. */
+  /** The breakdown's lines (Money back negative: R8-16, it is written with no minus sign now) and the total it states. */
   const readBreakdown = (out: string) => {
-    const lines = [...out.matchAll(/^• .*? (-?)£([\d,.]+)$/gm)].map((m) => (m[1] ? -1 : 1) * pounds(m[2]));
+    const lines = [...out.matchAll(/^• (.*?) (-?)£([\d,.]+)$/gm)].map((m) => (m[2] || m[1] === 'Money back' ? -1 : 1) * pounds(m[3]));
     const net = /: £([\d,.]+) in all\.|^£([\d,.]+) in all\./m.exec(out);
     const more = /: £([\d,.]+) more came back than went out/.exec(out);
     return { sum: Math.round(lines.reduce((s, v) => s + v, 0) * 100) / 100, total: net ? pounds(net[1] ?? net[2]) : more ? -pounds(more[1]) : NaN };
@@ -85,7 +85,7 @@ describe('2. a breakdown adds up: money back is a line of its own', () => {
     w.edit((st) => { st.txns.push(...refunds(w.snap().today)); });
     for (const q of ['where did my money go today', 'where did my money go this week', 'where did my money go this month']) {
       const out = await w.ask(q);
-      expect(out, q).toMatch(/Money back -£100/);
+      expect(out, q).toMatch(/^• Money back £100$/m); // (R8-16: no minus sign in a text)
       const r = readBreakdown(out);
       expect(r.sum, `${q}\n${out}`).toBe(r.total);
     }

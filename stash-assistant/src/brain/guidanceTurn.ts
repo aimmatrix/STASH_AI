@@ -11,11 +11,23 @@
 // is left exactly where it went before; "is it better to clear my credit card or my overdraft" is still advice.
 import type { Snapshot, UserState } from '../types';
 import { normaliseText, saveOrSpendAsk } from './rules';
-import { money, moneyLeft } from '../copy/format';
+import { exampleMinor, money, moneyLeft } from '../copy/format';
+import { countryFor } from '../bank/countries';
 import { privateModeOn } from '../lock/privateMode';
 import { runwayOn } from './runwayTurn';
 import { diffDays } from '../clock';
-import { guidanceCopy as copy } from '../copy/guidance';
+import { guidanceAbroad, guidanceCopy as copy } from '../copy/guidance';
+
+/**
+ * R8-6 (23 Nov 2026): UK-only pointers (HMRC, StepChange, ISA limits, the Direct Debit Guarantee) go only to someone in the UK. Where they
+ * live when they have said (profile.homeCountry), else where they bank (country, currency, phone), as the crisis reply decides it.
+ */
+function ukPerson(state: UserState): boolean {
+  const home = state.profile.homeCountry?.toUpperCase();
+  return (home && /^[A-Z]{2}$/.test(home) ? home : countryFor(state.profile)) === 'GB';
+}
+/** A guidance line by its key, the non-UK wording when there is one and they are not in the UK. */
+const lineFor = (key: keyof typeof copy, uk: boolean): string => (!uk && guidanceAbroad[key]) || (copy[key] as string);
 
 const MAX_WORDS = 30;
 const LEAD = /^(?:hey|hi|hello|ok|okay|so|um|erm|stash|quick question|honestly|wait|sorry|but|and|also|btw|lol|right|hmm+|ugh|tbh)\s+/;
@@ -275,7 +287,7 @@ const PAIRS: [RegExp, RegExp, keyof typeof copy][] = [
   [/(?:cash |normal |regular |an? )?isas?/, /(?:lifetime isas?|lisas?)/, 'DEFINE_ISA_VS_LISA'],
 ];
 const ART = '(?:(?:an?|the|my) )?';
-function pairReply(t: string): string | null {
+function pairReply(t: string, uk: boolean): string | null {
   for (const [a, b, key] of PAIRS) {
     for (const [x, y] of [[a, b], [b, a]] as const) {
       const both = `${ART}(?:${x.source})(?: cards?)? (?:and|vs|versus|v|or|compared to|compared with) ${ART}(?:${y.source})`;
@@ -286,15 +298,15 @@ function pairReply(t: string): string | null {
         new RegExp(`^(?:how is|how's|hows|how does) ${ART}(?:${x.source}) (?:different (?:from|to)|differ from|compare (?:to|with)) ${ART}(?:${y.source})$`),
         new RegExp(`^(?:is|are) ${ART}(?:${x.source}) (?:the same as|like|different (?:from|to)) ${ART}(?:${y.source})$`),
       ];
-      if (shapes.some((re) => re.test(t))) return copy[key] as string;
+      if (shapes.some((re) => re.test(t))) return lineFor(key, uk);
     }
   }
   return null;
 }
 
 /** "whats an isa", "what's interest", "what does APR mean", "explain overdrafts", "isa meaning". Null for anything else (a pick stays advice). */
-function definitionReply(t: string): string | null {
-  const pair = pairReply(t);
+function definitionReply(t: string, uk: boolean): string | null {
+  const pair = pairReply(t, uk);
   if (pair) return pair;
   for (const [term, key] of TERMS) {
     const word = term.source;
@@ -304,7 +316,7 @@ function definitionReply(t: string): string | null {
       new RegExp(String.raw`^(?:${word})s?(?: meaning| definition| means what| is what| explained)$`),
       new RegExp(String.raw`^(?:can you |could you |pls |please )?(?:explain|tell me about|tell me what) (?:an? |the )?(?:${word})s?(?: is| are| means| simply| in simple terms)*$`),
     ];
-    if (shapes.some((re) => re.test(t))) return copy[key] as string;
+    if (shapes.some((re) => re.test(t))) return lineFor(key, uk);
   }
   return null;
 }
@@ -323,8 +335,11 @@ export function guidanceReply(state: UserState, raw: string, now: Date, snapFor:
   const f = (): Figures => figuresFor(state, snapFor());
   if (CREDIT_CARD.test(t)) { const left = f().left; return `${copy.CREDIT_CARD} ${left ? copy.creditCardFit(left) : copy.CREDIT_CARD_FIT_PLAIN}`; }
   const bnpl = BNPL.exec(t);
-  if (bnpl) return `${copy.bnpl(BNPL_NAMES[bnpl[1]] ?? 'Buy now, pay later')} ${copy.bnplStillSpending(money(4000), money(12000))}`;
-  if (OVERDRAFT.test(t)) return copy.overdraft(f().left);
+  // R4-16 / R8-5: the example payment in their own currency (three of £40 on a pound account, as before; never "three payments of ₦40").
+  const part = exampleMinor(4000, 'lunch');
+  if (bnpl) return `${copy.bnpl(BNPL_NAMES[bnpl[1]] ?? 'Buy now, pay later')} ${copy.bnplStillSpending(money(part), money(part * 3))}`;
+  const uk = ukPerson(state);
+  if (OVERDRAFT.test(t)) return copy.overdraft(f().left, uk);
   if (OVERDRAFT_USE.test(t)) return copy.overdraftUse(f().left);
   if (MAKE_MONEY.test(t)) return copy.MAKE_MONEY;
   if (DECIDE.test(t)) return copy.decide(f().left);
@@ -333,9 +348,9 @@ export function guidanceReply(state: UserState, raw: string, now: Date, snapFor:
   if (LAST.test(t) && LAST_ASK.test(t)) return makeLastReply(t, snapFor(), f());
   if (HABIT_ASK.test(t) && HABIT_SPEND.test(t)) return habitReply(t, snapFor(), f());
   // Terra round 3 (S1, S2): a definition, save or spend, putting aside for tax.
-  const define = definitionReply(t);
+  const define = definitionReply(t, uk);
   if (define) return define;
   if (saveOrSpendAsk(t) && t.split(' ').length <= 16 && !/\d/.test(t)) return copy.saveOrSpend(f().left);
-  if (TAX_ASIDE.test(t)) return copy.TAX_SET_ASIDE;
+  if (TAX_ASIDE.test(t)) return uk ? copy.TAX_SET_ASIDE : copy.taxSetAsideAbroad();
   return null;
 }

@@ -131,11 +131,15 @@ describe('encryption at rest, through the real link path', () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
-  it('with no key outside the simulator the link still reads the history, but nothing is stored and nothing syncs', async () => {
+  // Production readiness (R6-2, second lock; Builder F): this pinned the old behaviour, a link that read the history once and then could
+  // never be read again or ended. Now the link is ended at the bank, nothing of it is kept, and one line brings a fresh link.
+  it('with no key outside the simulator the link is ended at the bank, nothing is kept, and a fresh link is sent', async () => {
     const w = await bankWorld({ clock: 'virtual', start: at(MON, '09:00'), noKey: true });
-    expect(state(w).bank!.credential).toBeUndefined();
-    expect(state(w).txns.length).toBeGreaterThan(100);
+    expect(state(w).bank).toBeUndefined();
+    expect(state(w).txns.length).toBe(0);
     expect(w.logs.join('\n')).toContain('live sync is off');
+    expect(w.bank.calls).toContain('DELETE auth.truelayer-sandbox.com/api/delete'); // the consent ended at TrueLayer
+    expect(state(w).outbox.at(-1)!.text).toMatch(/^That bank link didn't finish on my side\. Tap the link to try again:\nhttps:\/\/stash\.test\/link\/[\w-]+$/);
     expectNoSecrets(w, [TL_REFRESH]);
     const calls = w.bank.calls.length;
     w.bank.items.push(buy('new1', MON, 'PRET A MANGER', 5));

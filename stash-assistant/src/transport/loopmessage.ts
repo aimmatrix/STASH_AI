@@ -55,6 +55,17 @@ export function imessageAllowList(env: Env): AllowList {
   return parseAllowList(env.ALLOWED_IMESSAGE_NUMBERS, normalisePhone);
 }
 
+/**
+ * Production readiness R8-2: the copy marks figures bold with single asterisks ("*£28 left to spend today.*"), which WhatsApp shows as bold
+ * and iMessage shows as raw stars. iMessage gets the words without the pair, at send time only (the thread and WhatsApp keep them). Only a
+ * pair that hugs its words on one line is taken off: an opening star not after a letter or digit with no space after it, a closing star
+ * with no space before it and no letter or digit after it. A lone star, "2 * 3" and "2*3*4" are left exactly as they are.
+ */
+export function plainForIMessage(text: string): string {
+  if (!text.includes('*')) return text;
+  return text.replace(/(^|[^\p{L}\p{N}*])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?![\p{L}\p{N}*])/gu, '$1$2');
+}
+
 /** POST one iMessage. Never throws; never puts the API key in `error`. */
 export async function sendIMessage(
   cfg: LoopConfig,
@@ -66,7 +77,9 @@ export async function sendIMessage(
   o: { replyToId?: string; passthrough?: string } = {},
 ): Promise<SendResult> {
   const scrub = (s: string) => s.split(cfg.apiKey).join('[hidden]');
-  const body: Record<string, string> = { contact: normalisePhone(toE164), text };
+  // (R5-3: an Apple ID email address is sent to as it is, only ever with the one fixed line asking for the number.)
+  const contact = appleIdEmail(toE164) ?? normalisePhone(toE164);
+  const body: Record<string, string> = { contact, text: plainForIMessage(text) }; // R8-2: no raw bold stars
   if (cfg.sender) body.sender = cfg.sender;
   if (o.replyToId) body.reply_to_id = o.replyToId;
   if (o.passthrough) body.passthrough = o.passthrough;
@@ -89,6 +102,8 @@ export async function sendIMessage(
       const r: SendResult = { ok: false, error: scrub(`LoopMessage rejected the message${code}: ${message}`), code: short };
       // It answered and said no (a 4xx, or a 2xx with success: false): certainly not sent. A 5xx may have gone (twilio.ts SendResult).
       if ((res.status >= 400 && res.status < 500) || (res.ok && json.success === false)) r.refused = true;
+      // Production readiness R5-1: a 429 ("slow down") certainly created nothing, so it is tried again after the sender's backoff.
+      if (res.status === 429) r.retryable = true;
       return r;
     });
   } catch (err) {
@@ -138,7 +153,20 @@ export type LoopEvent =
    * id of the message reacted to (Stash's send response gave it), and a removal comes as the reaction with a leading '-' (as on sends).
    */
   | { type: 'reaction'; webhookId?: string; messageId?: string; phone: string; reaction: string; text?: string }
-  | { type: 'ignore'; webhookId?: string; reason: string };
+  | {
+    type: 'ignore'; webhookId?: string; reason: string;
+    /**
+     * Production readiness R5-3: a one-to-one text from an iMessage address that is an email (an Apple ID with the phone number not on
+     * for iMessage). Stash knows people by number, so it is still not read, but the route answers it with one fixed line (a door line).
+     */
+    email?: { address: string; text: string; messageId?: string };
+  };
+
+/** R5-3: an iMessage address that is an email ("sam@icloud.com"), lower-cased, or null. */
+export function appleIdEmail(contact: string): string | null {
+  const s = contact.trim().toLowerCase().replace(/^mailto:/, '');
+  return s.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s) ? s : null;
+}
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 
@@ -205,7 +233,14 @@ export function parseLoopWebhook(body: unknown, o: { media?: boolean } = {}): Lo
   if (b.group && typeof b.group === 'object') return { type: 'ignore', webhookId, reason: 'group chat' };
   const contact = typeof b.contact === 'string' ? b.contact : '';
   const phone = normalisePhone(contact);
-  if (!/^\+[1-9]\d{7,14}$/.test(phone)) return { type: 'ignore', webhookId, reason: 'not a phone number' };
+  if (!/^\+[1-9]\d{7,14}$/.test(phone)) {
+    // R5-3: a text (never a tapback) from an email address is still not read, but it carries what the route needs for its one line.
+    const address = event === 'message_inbound' ? appleIdEmail(contact) : null;
+    if (!address) return { type: 'ignore', webhookId, reason: 'not a phone number' };
+    const said = typeof b.text === 'string' ? b.text : '';
+    const mid = str(b.message_id);
+    return { type: 'ignore', webhookId, reason: 'not a phone number', email: { address, text: said, ...(mid ? { messageId: mid } : {}) } };
+  }
   if (event === 'message_reaction') {
     const reaction = str(b.reaction);
     if (!reaction) return { type: 'ignore', webhookId, reason: 'reaction without a reaction' };

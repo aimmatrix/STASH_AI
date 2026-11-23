@@ -20,6 +20,10 @@ export const OPS_COUNTERS = [
   // (imessageReportsAccepted: the reports that came when LoopMessage took the message in, message_scheduled or message_sent. Only these
   // arm the retry; a server that only ever sees delivered reports never retries.)
   'imessageReports', 'imessageReportsAccepted', 'imessageTimeoutConfirmed', 'imessageTimeoutRetried',
+  // Production readiness (23 Nov 2026): a daily backup that could not be copied off the volume (store/offsite.ts); a bank consent that ended
+  // (counted where the sync sees it); a model call sent once more after a 429, a 5xx or no answer (brain/gemini.ts).
+  'offsiteBackups', 'offsiteBackupFailures', 'consentEnded', 'modelRetriesTransient',
+  'bankSyncFailures', // R6-3 (Builder B): a daily bank read that failed (scheduler.ts bankFeed; retried once at 18:00 the same day)
 ] as const;
 export type OpsCounter = typeof OPS_COUNTERS[number];
 
@@ -58,7 +62,8 @@ export function summaryLine(c: Record<OpsCounter, number> = opsCounts()): string
     + `sends ${c.sends} (${c.sendFailures} failed, ${c.sendRetries} retried), rate-limited ${c.rateLimited}, `
     + `ticks ${c.ticks} (avg ${avg(c.tickMsTotal, c.ticks)} ms, max ${c.tickMsMax} ms), backups ${c.backups} (${c.backupFailures} failed), `
     + `duplicate texts ${c.duplicateTexts}, duplicate replies held back ${c.duplicateReplies}, tapbacks ${c.tapbacksIn}, `
-    + `imessage reports ${c.imessageReports} (${c.imessageReportsAccepted} on acceptance, ${c.imessageTimeoutConfirmed} timed-out sends confirmed, ${c.imessageTimeoutRetried} sent again)`;
+    + `imessage reports ${c.imessageReports} (${c.imessageReportsAccepted} on acceptance, ${c.imessageTimeoutConfirmed} timed-out sends confirmed, ${c.imessageTimeoutRetried} sent again), `
+    + `off-box backups ${c.offsiteBackups} (${c.offsiteBackupFailures} failed), bank reads failed ${c.bankSyncFailures}, bank consents ended ${c.consentEnded}, model calls retried after a 429/5xx/no answer ${c.modelRetriesTransient}`;
 }
 
 /** Hardening D7 (OPS-9): logs summaryLine() once a UTC day, at the first call at or after DAILY_SUMMARY_HOUR_UTC. */

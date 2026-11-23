@@ -39,7 +39,8 @@ export function totalPlain(total: string): string { return `${total} in all.`; }
 export function totalNet(spent: string, back: string, net: string): string { return `${spent} spent, ${back} back: ${net} in all.`; }
 export function totalBackMore(spent: string, back: string, more: string): string { return `${spent} spent, ${back} back: ${more} more came back than went out.`; }
 /** The money back line of a breakdown: refunds that landed in the period for things bought before it. */
-export function moneyBackLine(back: string): string { return `Money back -${back}`; }
+// (R8-16, 23 Nov 2026: no minus sign in a text; "Money back" already says it is money in.)
+export function moneyBackLine(back: string): string { return `Money back ${back}`; }
 export function backForKind(back: string, what: string): string { return `${back} came back for ${what} bought before then.`; }
 
 /** Review fix 2 (finding 4): a period one linked bank's history does not reach back to. */

@@ -2,13 +2,14 @@
 // Every text is read for things worth remembering; Stash only REPLIES about memory when the text
 // was about it (forget, "what do you remember", or just telling Stash about a plan). Anything
 // else carries on to the normal routing, with the memory saved quietly.
-import type { IsoDay, Snapshot, UserState } from '../types';
+import type { IsoDay, KnowledgeItem, Snapshot, UserState } from '../types';
 import { addDays, formatDayMonth, localParts } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { normaliseText } from './rules';
 import * as copy from '../copy/memory';
 import { activeMemories, asksWhatIRemember, captureMemories, captureNote, noteRequest, eventRoom, forgetRequest, isNeverMind, type Captured, type EventRoom, type MemoryItem, type NoteScreens } from './memory';
 import * as styleCopy from '../copy/style';
+import * as replyCopy from '../copy/replies';
 import { forgetStyle, styleLines, styleOf } from './replyStyle';
 import { looksLikePromptAttack } from './promptGuard';
 import { hasBankDetails } from './prompt';
@@ -27,7 +28,7 @@ export function noteScreens(): NoteScreens {
 import * as knowledgeCopy from '../copy/knowledge';
 import {
   askForgetAll, captureKnowledge, forgetAllNow, forgetAllScope, forgetKnowledgeRequest, isForgetEverything, knowledgeLinesShown, payeeLineShown,
-  type KnowledgeRead,
+  readKnowledge, type KnowledgeFind, type KnowledgeRead,
 } from './knowledge';
 
 /** The evening-before text goes at 18:00 London; after that a plan for tomorrow gets its figures straight away. */
@@ -101,10 +102,13 @@ export function memoryTurn(
       const ask = forgetAllAsk(state, today);
       if (ask) { askForgetAll(state, o.now); return ask; }
     }
+    const kept = [...memories];
     const forgot = forgetRequest(memories, raw, o.now);
+    scrubForgotten(state, kept.filter((m) => !memories.includes(m)), today, o.now);
     if (o.knowledge) {
       // "forget my Clubcard", "forget Tesco", "forget my bank details", and "forget everything" across memories and knowledge.
       const known = forgetKnowledgeRequest(state, raw, o.now);
+      scrubKnowledgeTaught(state, known?.items ?? []);
       if (forgot !== null || known !== null) {
         dropForgotten(state);
         if (isForgetEverything(raw)) dropClosedOwes(state);
@@ -248,6 +252,51 @@ export function dropClosedOwes(state: UserState): void {
     u.change.name = '';
     u.change.before = null;
     u.undone = true;
+  }
+}
+
+/**
+ * Production readiness (R3-3): a forgotten note is gone from the conversation a model reads too. The person's message that made it
+ * ("remember that my sister's wedding costs me £400") and Stash's message that said it back ("Got it, I'll remember: ...", or a "what do
+ * you remember" list naming it) keep their place in the thread but lose their words (copy.FORGOTTEN_PLACEHOLDER), as payee details do.
+ */
+function scrubForgotten(state: UserState, gone: MemoryItem[], today: IsoDay, now: Date): void {
+  if (gone.length === 0) return;
+  const keys = new Set(gone.map((m) => m.key));
+  const labels = gone.map((m) => m.label.toLowerCase()).filter((l) => l.length >= 3);
+  const made = (text: string): boolean => {
+    const what = noteRequest(text);
+    if (what !== null && keys.has(`note:${normaliseText(what)}`)) return true;
+    const got = captureMemories([], text, today, now);
+    return got.saved.some((m) => keys.has(m.key));
+  };
+  for (const msg of state.inbox) {
+    if (msg.text === replyCopy.FORGOTTEN_PLACEHOLDER || !made(msg.text)) continue;
+    msg.text = replyCopy.FORGOTTEN_PLACEHOLDER;
+    const said = state.outbox.find((x) => x.at >= msg.at && Date.parse(x.at) - Date.parse(msg.at) <= 120_000 && x.text.startsWith("Got it, I'll remember"));
+    if (said) said.text = replyCopy.FORGOTTEN_PLACEHOLDER;
+  }
+  for (const x of state.outbox) if (labels.some((l) => x.text.toLowerCase().includes(l))) x.text = replyCopy.FORGOTTEN_PLACEHOLDER;
+}
+
+/**
+ * Builder F (R3-3 for knowledge, as scrubForgotten does for notes): a forgotten loyalty card, usual shop or household leaves the thread a
+ * model reads too. Each inbox message that taught it becomes FORGOTTEN_PLACEHOLDER, and so does Stash's "Got it, ..." line for it sent
+ * within 2 minutes after. Turn count unchanged.
+ */
+function scrubKnowledgeTaught(state: UserState, gone: readonly KnowledgeItem[]): void {
+  if (gone.length === 0) return;
+  const keys = new Set(gone.map((k) => `${k.kind}:${k.key}`));
+  const keyOf = (f: KnowledgeFind): string | null =>
+    f.kind === 'loyalty' ? `loyalty:${f.scheme}` : f.kind === 'usual_shop' ? `usual_shop:${f.shopKey}` : f.kind === 'household' ? 'household:household' : null;
+  for (const msg of state.inbox) {
+    if (msg.text === replyCopy.FORGOTTEN_PLACEHOLDER) continue;
+    const finds = readKnowledge(msg.text).finds;
+    if (!finds.some((f) => { const k = keyOf(f); return k !== null && keys.has(k); })) continue;
+    msg.text = replyCopy.FORGOTTEN_PLACEHOLDER;
+    const noted = knowledgeCopy.knowledgeNoted(finds);
+    const said = state.outbox.find((x) => x.at >= msg.at && Date.parse(x.at) - Date.parse(msg.at) <= 120_000 && x.text === noted);
+    if (said) said.text = replyCopy.FORGOTTEN_PLACEHOLDER;
   }
 }
 

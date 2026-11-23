@@ -68,7 +68,8 @@ describe('the owner\'s chat: a reply to the pay-back question after a transfer i
     await im(w, DETAILS);
     await im(w, 'no');
     const next = await im(w, 'how much can I spend today?');
-    expect(next).toMatch(/to spend today/);
+    // (Production readiness R4-4: this person's week is £0 with nothing spent, now explained rather than "£0 to spend today".)
+    expect(next).toMatch(/to spend today|Your week is £0 for now/);
     expect(next).not.toContain(STILL_FROM_EARLIER);
   });
 

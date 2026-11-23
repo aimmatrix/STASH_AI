@@ -111,7 +111,8 @@ describe('1. what counts as STOP', () => {
     const w = world();
     const id = await w.signUp('bank');
     await w.text('Hi Stash');
-    w.move((s) => { s.profile.trialEndsAt = new Date(new Date(MON).getTime() - 3 * DAY).toISOString(); }, id); // trial ended, unpaid
+    // (Production readiness R7-3: the pay gate never answers before the bank link, so this person has linked: onboarding done.)
+    w.move((s) => { s.profile.trialEndsAt = new Date(new Date(MON).getTime() - 3 * DAY).toISOString(); if (s.onboarding) s.onboarding.step = 'done'; }, id); // trial ended, unpaid
     w.sent.length = 0;
     await w.text('hello'); // control: an ended-trial person gets the pay link for any text
     expect(w.sent).toHaveLength(1);

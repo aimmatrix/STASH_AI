@@ -1,6 +1,7 @@
 # Stash Assistant (stash-assistant/): type-check and the full test suite on every push and pull request that touches it, plus the
 # tests once more in a time zone far from UTC (Pacific/Auckland), so a test or a date sum that only works in UTC is caught.
-# Hardening D9 (review finding OPS-15). Nothing here deploys anything.
+# Hardening D9 (review finding OPS-15). A third job builds and starts the image (review R8-1). Nothing here deploys anything: to make it a
+# gate, Railway's "Wait for CI" and branch protection must be turned on (docs/deploy/assistant-release.md, "Owner must do").
 name: assistant
 
 on:
@@ -57,3 +58,22 @@ jobs:
       - run: npm test
         env:
           TZ: Pacific/Auckland
+
+  # Production readiness (23 Nov 2026, review R8-1): the image path too. `npm run build` is what the Dockerfile runs (tsc to dist/, then
+  # scripts/fix-dist-imports.mjs, which fails on an unresolved import), and scripts/check-hosting.mjs starts the built image with
+  # throwaway data: volume required, a failed RUN_BEFORE_START stops start-up, runs as node, healthy, clean stop, data kept across a restart.
+  build-and-hosting:
+    name: build and hosting checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: stash-assistant/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: docker build --build-arg GIT_SHA="${{ github.sha }}" -t stash-assistant:readiness .
+      - run: node scripts/check-hosting.mjs stash-assistant:readiness

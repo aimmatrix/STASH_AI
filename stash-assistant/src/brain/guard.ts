@@ -826,7 +826,8 @@ export function adviceReason(reason: string): boolean {
  * `ok: false` carries a short reason for the guard log.
  */
 function validateReply(reply: string, ctx: ChatContext): { ok: true; text: string } | { ok: false; reason: string } {
-  const text = typeof reply === 'string' ? tidyReply(reply) : '';
+  // R8-3: the plain text is what every check below reads and what is sent, so a cleaned-up figure is still a checked figure.
+  const text = typeof reply === 'string' ? plainModelText(tidyReply(reply)) : '';
   if (text.length === 0) return { ok: false, reason: 'empty reply' };
   const unsafe = unsafeContent(text); // hardening A5: before every figure check, so the log names it
   if (unsafe) return { ok: false, reason: unsafe };
@@ -1047,4 +1048,39 @@ export function tidyReply(reply: string): string {
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+/** A day or month name, said either side of a dash, makes the dash a range ("Mon – Fri", "March - June"): it is left alone. */
+const RANGE_WORD = new RegExp(`^(?:${WEEKDAY}|${MONTH_WORDS})$`, 'i');
+/** Spaced dashes said as a pause: an em dash (spaced or not), or a spaced en dash or hyphen. Never a dash inside a word or figure. */
+const PAUSE_DASH = /([^\s—–-]?)(\s*—\s*|\s+[–-]\s+)(?=(\S?))/g;
+
+/**
+ * R8-3 (23 Nov 2026): a model reply as plain text. iMessage and WhatsApp show markdown as raw symbols, and the owner's bar is no em
+ * dashes, so: `**x**` and `*x*` become `x`, a leading `# ` heading mark goes, a leading `- ` or `* ` becomes "• ", and a dash used as a
+ * pause (`—`, ` – `, ` - `) becomes ", ". It never changes a figure or a word: a minus amount ("-£5"), a sort code ("40-47-84"), a
+ * hyphenated word ("pay-back") and a range between two figures or days ("3 – 5 March", "Mon - Fri") are left exactly as they are
+ * (an em dash in a range becomes the en dash a range is written with). Idempotent.
+ */
+export function plainModelText(text: string): string {
+  return String(text ?? '')
+    .split('\n')
+    .map((line) => line
+      .replace(/^(\s*)#{1,6}\s+(?=\S)/, '$1')
+      .replace(/^\s*[-*]\s+(?=\S)/, '• ')
+      .replace(/\*\*([^*\n]+?)\*\*/g, '$1')
+      .replace(/(?<![\p{L}\p{N}*])\*(?![\s*])([^*\n]+?)(?<![\s*])\*(?![\p{L}\p{N}*])/gu, '$1')
+      .replace(PAUSE_DASH, (all: string, before: string, dash: string, after: string, at: number, whole: string) => {
+        const prevWord = /([\p{L}]+)\s*$/u.exec(whole.slice(0, at + before.length))?.[1] ?? '';
+        const nextWord = /^\s*([\p{L}]+)/u.exec(whole.slice(at + all.length))?.[1] ?? '';
+        const figureBefore = /[\p{N}%]/u.test(before);
+        const figureAfter = /[\p{N}£₦$€]/u.test(after);
+        // A range: two figures, or two days or months. Kept, with an em dash written as the range's en dash.
+        if ((figureBefore && figureAfter) || (RANGE_WORD.test(prevWord) && RANGE_WORD.test(nextWord))) return `${before}${dash.replace('—', '–')}`;
+        if (!after) return before; // a dash at the end of the line: dropped
+        if (!before || /[,.;:!?]/.test(before)) return `${before}${before ? ' ' : ''}`; // after punctuation or at the start: no extra comma
+        return `${before}, `;
+      })
+      .replace(/[ \t]+$/g, ''))
+    .join('\n');
 }

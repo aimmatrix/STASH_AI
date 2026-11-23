@@ -9,6 +9,7 @@ import { onboardUser } from '../src/brain/onboard';
 import { createProviders } from '../src/bank';
 import { createCategoryLibrary } from '../src/engine/categoryLibrary';
 import { registerLinkRoutes } from '../src/server/linkRoutes';
+import { createVault } from '../src/bank/vault';
 import type { Deps } from '../src/types';
 import { ADMIN_ENV, asAdmin } from './support/admin';
 
@@ -17,13 +18,16 @@ const BASE = 'https://stash.test';
 async function boot(env: Record<string, string | undefined> = {}, f?: typeof fetch, stripeFetch?: typeof fetch) {
   const store = createStore();
   const clock = createClock('2026-11-09T09:00:00Z');
-  const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock), library: createCategoryLibrary(), baseUrl: BASE };
+  // The demo bank is built only when SIMULATOR=1 (task 3.2), so the providers see the same env as the routes.
+  const providers = createProviders({ ...ADMIN_ENV, ...env }, f ?? (globalThis.fetch as typeof fetch), () => clock.now());
+  // (Production readiness R6-2, Builder F: a server always has a vault; with none, a real bank's credential is not kept and the link is
+  // refused. A test vault keeps it, as the simulator does.)
+  const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock), library: createCategoryLibrary(), baseUrl: BASE, bank: { providers, vault: createVault({ VITEST: '1' }) } };
   const pending: Promise<void>[] = [];
   const app: FastifyInstance = asAdmin(fastify());
   await app.register(formbody);
   registerLinkRoutes(app, {
-    // The demo bank is built only when SIMULATOR=1 (task 3.2), so the providers see the same env as the routes.
-    deps, providers: createProviders({ ...ADMIN_ENV, ...env }, f ?? (globalThis.fetch as typeof fetch), () => clock.now()), env: { ...ADMIN_ENV, ...env }, baseUrl: BASE,
+    deps, providers, env: { ...ADMIN_ENV, ...env }, baseUrl: BASE,
     onBackground: (p) => { pending.push(p); }, stripeFetch,
   });
   return { store, deps, app, pending };

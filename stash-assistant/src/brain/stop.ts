@@ -2,7 +2,7 @@
 // before the first-text release of held sign-up messages, the ended-trial reply, the bank-link reply, pause, undo, questions, memory.
 //
 // STOP is the opt-out. After it Stash sends the one confirmation and nothing else, ever, until START: no reply to later texts (HELP,
-// START and DELETE excepted), nothing proactive of any kind. Two things hold that: the scheduler stays quiet because STOP also sets
+// START, DELETE and, production readiness R7-4, BILLING / CANCEL excepted), nothing proactive of any kind. Two things hold that: the scheduler stays quiet because STOP also sets
 // `paused`, and the sender (transport/index.ts) refuses every kind but 'optout' to a stopped number. STOP is about messages, not
 // billing: paidAt and the trial dates are never touched.
 //
@@ -39,8 +39,11 @@ import { disconnectStopped, disconnectedByStop, readableBanks, stopBankOn } from
 import { ON_DEMAND_WAIT_MS, syncBank } from '../bank/sync';
 import { banksTurn } from './banksTurn';
 import { relinkUrl } from './linking';
-import { pendingCancelReply } from './sendMoneyTurn';
+import { cancelBookings, pendingCancelReply } from './sendMoneyTurn';
 import { cancelNothingBookedReply, scheduledCancelReply } from './sendLater';
+import { billingReply, isBillingText } from './billingText';
+import { stopBillingLine } from '../copy/stopBilling';
+import { bookingsCancelled } from '../copy/sendMoney';
 import { splitLinkLive } from '../split/token';
 import { plaidConfig, plaidUserRef } from '../bank/plaid';
 import { PaymentError, removePlaidUser } from '../bank/plaidPayments';
@@ -164,13 +167,20 @@ export async function handleOptOut(deps: Deps, state: UserState, raw: string): P
     // Pay requests and the pay profile (19 Nov 2026): every request page and the QR page end for good too (written only if ever made).
     if (state.requests?.length || state.payProfile) endRequestPages(state, now);
     if (state.profile.stopped) { clearOwed(state, now); return done(); } // already stopped: no second confirmation
+    // Production readiness (R7-15): a pause the person set themselves is remembered, so START gives it back.
+    if (state.profile.paused) state.flags.pausedBeforeStop = state.profile.pausedAt ?? now.toISOString();
+    else delete state.flags.pausedBeforeStop;
     state.profile.stopped = true;
     state.profile.stoppedAt = now.toISOString();
     state.profile.paused = true; // the scheduler's own quiet switch (it never reads `stopped`)
     state.flags.pausedNoticeSent = true;
     clearOwed(state, now);
+    // Production readiness (R2-4): every payment booked for later is cancelled (STOP wins: nothing is sent after it), and the one
+    // confirmation says how many.
+    const booked = cancelBookings(deps, state);
+    for (const b of state.scheduledSends ?? []) delete b.missedOwed; // R2-3: an owed "couldn't text you the link" is never sent after STOP
     track(deps, state, 'stopped'); // no once-only key: STOP, START, STOP is two opt-outs; "already stopped" returned above, so a repeat adds nothing
-    await say(stopConfirmation(state, hadSplitLinks));
+    await say(stopConfirmation(state, now, hadSplitLinks, booked));
     return done();
   }
 
@@ -180,9 +190,17 @@ export async function handleOptOut(deps: Deps, state: UserState, raw: string): P
     if (stopBankOn() && await disconnectStopped(deps, state, now)) deps.store.put(state);
     state.profile.stopped = false;
     state.profile.stoppedAt = undefined;
-    state.profile.paused = false;
-    delete state.profile.pausedAt;
-    state.flags.pausedNoticeSent = false;
+    // Production readiness (R7-15): paused by the person before STOP: still paused after START (their own "resume" ends it, as before).
+    const pausedBefore = state.flags.pausedBeforeStop;
+    delete state.flags.pausedBeforeStop;
+    if (pausedBefore) {
+      state.profile.paused = true;
+      state.profile.pausedAt = pausedBefore;
+    } else {
+      state.profile.paused = false;
+      delete state.profile.pausedAt;
+      state.flags.pausedNoticeSent = false;
+    }
     clearOwed(state, now);
     track(deps, state, 'started');
     if (!stopBankOn()) {
@@ -206,21 +224,37 @@ export async function handleOptOut(deps: Deps, state: UserState, raw: string): P
       const bank = await banksTurn(state, raw, { deps, now, stopped: true });
       if (bank) { await say(bank.reply); return done(); }
     }
-    if (HELP_RE.test(t)) await say(stoppedHelp());
+    // Production readiness (R7-4): BILLING and CANCEL still work while stopped (the person's own question about their money; sent as
+    // 'optout', the one kind the sender allows to a stopped number), and HELP names BILLING while a subscription runs.
+    if (isBillingText(raw)) {
+      await billingReply(deps, state, raw, now, async (_kind, text) => { await say(text); });
+      return done();
+    }
+    if (HELP_RE.test(t)) await say(paying(state, now) ? `${stoppedHelp()}\n${stopBillingLine()}` : stoppedHelp());
     return done();
   }
   return { handled: false, sent };
+}
+
+/** Production readiness (R7-4): a subscription still running (or one Stripe could still charge): STOP does not end it, so the person is told. */
+function paying(state: UserState, now: Date): boolean {
+  return billingRuns(state.profile, now) || !!cancellable(state);
 }
 
 /**
  * The one STOP confirmation. Run 9 task 21.3 (STOP_BANK_ENABLED=1, a bank linked and working): it gains the line that the bank is still
  * connected and not read while stopped, and how to disconnect it (REMOVE BANK, only with MULTI_BANK_ENABLED=1) or erase everything.
  */
-function stopConfirmation(state: UserState, hadSplitLinks = false): string {
+function stopConfirmation(state: UserState, now: Date, hadSplitLinks = false, booked = 0): string {
   // Hardening C10 (UX-8): the opt-out has already happened; when split links were live, one sentence says they ended for good.
   const first = hadSplitLinks ? `${optedOut()} ${stopSplitLinksLine()}` : optedOut();
-  if (!stopBankOn() || !banksOf(state).some((b) => b.status === 'ok')) return first;
-  return `${first}\n${multiBankOn() ? bk.stopBankLine() : bk.stopBankLineNoRemove()}`;
+  // Production readiness (R2-4, R7-4): the booked payments STOP cancelled, and a subscription STOP does not end, are each one line.
+  const extra = [
+    ...(booked > 0 ? [bookingsCancelled(booked)] : []),
+    ...(paying(state, now) ? [stopBillingLine()] : []),
+  ].map((l) => `\n${l}`).join('');
+  if (!stopBankOn() || !banksOf(state).some((b) => b.status === 'ok')) return first + extra;
+  return `${first}\n${multiBankOn() ? bk.stopBankLine() : bk.stopBankLineNoRemove()}${extra}`;
 }
 
 /**

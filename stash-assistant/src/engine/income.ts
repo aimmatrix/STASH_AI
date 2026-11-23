@@ -320,7 +320,8 @@ export function detectIncome(txns: Txn[], asOf: IsoDay, rules: AnswerRule[] = []
     const amounts = g.map((t) => t.amount);
     const lastSeen = dates[dates.length - 1];
     const latest = g[g.length - 1].amount;
-    let cad = detectCadence(dates, { keyHint: key });
+    // Production readiness (R4-2): income may be pay twice a month on two dates (semiMonthly); bills are never read that way.
+    let cad = detectCadence(dates, { keyHint: key, semiMonthly: true });
     // Two payments from a person are not a cycle: ask about them, do not project them.
     if (p2p && !isFamilyKey(key) && g.length < 3) cad = { ...cad, cadence: 'irregular', regularity: 0 };
     const cv = coefficientOfVariation(amounts);
@@ -339,7 +340,7 @@ export function detectIncome(txns: Txn[], asOf: IsoDay, rules: AnswerRule[] = []
     else if (p2p) kind = 'person';
     else if (salaryWord) kind = 'salary';
     else if (EMPLOYER.test(key)) {
-      const fixed = cv < 0.05 && (cad.cadence === 'monthly' || cad.cadence === 'four_weekly');
+      const fixed = cv < 0.05 && (cad.cadence === 'monthly' || cad.cadence === 'four_weekly' || cad.cadence === 'semi_monthly');
       kind = fixed && g.every((t) => t.type === 'bacs') ? 'salary' : 'wages';
     } else kind = 'other';
     if (single) kind = SALARY_LIKE.test(g[0].description.toUpperCase()) ? 'salary' : 'wages';
@@ -366,7 +367,7 @@ export function detectIncome(txns: Txn[], asOf: IsoDay, rules: AnswerRule[] = []
     if (cycle && cycle.size >= 3) nextExpected = nextTermlyAfter(cycle, addDays(asOf, -1));
     else if (regularCadence) {
       nextExpected = nextOnOrAfter(lastSeen, cad.cadence, asOf, {
-        dayOfMonth: dom, lastWorkingDay, intervalDays: cad.intervalDays, anchor,
+        dayOfMonth: dom, lastWorkingDay, intervalDays: cad.intervalDays, anchor, ...(cad.daysOfMonth ? { semiDays: cad.daysOfMonth } : {}),
         previousWorkingDay: cad.cadence === 'monthly' && dom !== undefined && dom >= 28,
       });
     }
@@ -472,6 +473,7 @@ export function detectIncome(txns: Txn[], asOf: IsoDay, rules: AnswerRule[] = []
       txnIds: g.map((t) => t.id), confidence, status, counted, reasons,
     };
     if (dom !== undefined) stream.dayOfMonth = dom;
+    if (cadence === 'semi_monthly' && cad.daysOfMonth) stream.daysOfMonth = cad.daysOfMonth; // R4-2
     if (nextExpected) stream.nextExpected = nextExpected;
     streams.push(stream);
     if (planByMonth && counted && rule?.weeklyEstimate === undefined) monthlyPlanned.push({ stream, txns: g });

@@ -129,6 +129,18 @@ const NEGATIVE_MODAL = /\b(?:can'?t|cannot|can not|couldn'?t|could not|won'?t|wi
  * taken off first, and a negative counts only in the CLAUSE that holds the figure: "won't lie, spent £30 on takeaway" and "couldn't
  * help myself, £20 on sweets" are spends; "can't afford £50 trainers" is still not.
  */
+/**
+ * Production readiness (R1-3): an afford or "money to spend" question said without a "?" ("dinner tonight is 40 quid can i afford it",
+ * "got 20 quid to spend", "ok to spend 40 on dinner", "got 50 quid for the weekend, is that enough", "i got 50 quid for friday night") is
+ * a question, read as one: never logged as a spend. Not when a spend made is said too ("paid 20 for lunch, can i afford a coffee" still
+ * logs the £20).
+ */
+const AFFORD_UNMARKED = /^(?:for (?:me|us) )?to (?:spend|buy|get)\b|\b(?:can|could) (?:i|we|u) (?:still )?(?:afford|spend)\b|\b(?:i|we) (?:can|could) afford\b|\bafford (?:it|that|this|them|one)\b|\b(?:have|got|has)(?: (?:about|around|like|only|just))? [£$€₦]?\d[\d,.]*k?(?: ?(?:quid|pounds?|bucks|dollars|naira))?(?: (?:left|spare|free))? to spend\b|^(?:(?:is it|its|it'?s|is|am i|are we) )?(?:ok|okay|alright|fine|safe) (?:for (?:me|us) )?to (?:spend|buy|get)\b|\b(?:is|would|will) (?:that|it|this) (?:be )?enough\b|\b(?:have|got)(?: (?:about|around|like))? [£$€₦]?\d[\d,.]*k?(?: ?(?:quid|pounds?|bucks|dollars|naira))? (?:for|to last) (?:(?:the|this|my|a|next) )?(?:weekend|week|month|night(?: out)?|evening|tonight|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day(?: night)?)\b/;
+const SPENT_TOO = /\b(?:spent|spnt|paid|payed|bought|cost me|charged me|blew|splashed out|treated myself)\b/;
+function affordUnmarked(t: string): boolean {
+  return AFFORD_UNMARKED.test(t) && !SPENT_TOO.test(t);
+}
+
 function questionOrNegative(t: string, raw?: string): boolean {
   if (SPEND_REPORT.test(t)) return false;
   const lead = openersOff(t);
@@ -509,6 +521,18 @@ export function parseTargetDate(raw: string, today: IsoDay): IsoDay | undefined 
     const month = MONTHS[m[1]];
     if (m[2]) result = iso(Number(m[2]), month, 1);
     else result = nextOccurrence(month, 1, today);
+  } else if ((m = t.match(/\bend of (?:the year )?(20\d{2})\b/))) {
+    result = iso(Number(m[1]), 12, 31); // (production readiness R1-9: "by the end of 2027")
+  } else if ((m = t.replace(/[.!?]+$/, '').trim().match(/^(?:(?:by|in|before|until|till|around|for|sometime in|some time in)\s+)?(20\d{2})(?:\s+or\s+(20\d{2}))?$/))) {
+    // (Production readiness R1-9: a year said on its own at "By when?", "2030", "by 2027", "2029 or 2030": the end of that year, the
+    // later one when two are said.)
+    result = iso(Math.max(Number(m[1]), Number(m[2] ?? 0)), 12, 31);
+  } else if ((m = t.match(/\b(?:by|in|before|until|till)\s+(20\d{2})\b(?!\s*(?:quid|pounds?|k\b|[£$€₦]))/))) {
+    result = iso(Number(m[1]), 12, 31); // ("save 50k for a house by 2030")
+  } else if (/\b(?:a|one) year from (?:now|today)\b|\bin a year'?s? time\b|\bthis time next year\b/.test(t)) {
+    result = addMonthsTo(today, 12);
+  } else if (/\b(?:end of |by the end of |before the end of )?this year\b/.test(t)) {
+    result = iso(ty, 12, 31);
   } else {
     result = nearDate(t, today); // hardening C14: "by tomorrow", "by Friday", "by the 31st", "next month", "in a fortnight"
   }
@@ -759,7 +783,14 @@ export function isAdviceRequest(raw: string): boolean {
 }
 
 // "is £12 ok for lunch?", "would £40 be too much?": asking, never logging (task 4.1).
-const AFFORD_RE = /\b(afford|can i (?:buy|get|spend|have|treat)|could i (?:buy|get|spend)|should i (?:buy|get|spend)|is it (?:ok|okay|alright|fine) to (?:buy|spend|get)|am i (?:ok|okay) to (?:buy|spend|get)|enough (?:for|to buy)|worth buying)\b|^(?:is|are|would|will|does|do)\b.{0,30}\b(?:ok|okay|alright|fine|too much|too expensive|a lot|reasonable|worth it)\b/;
+// (Production readiness R1-3: "ok to spend 40 on dinner", "alright to buy a £60 jacket", "got £50 for the weekend, is that enough" too.)
+const AFFORD_RE = /\b(afford|can i (?:buy|get|spend|have|treat)|could i (?:buy|get|spend)|should i (?:buy|get|spend)|is it (?:ok|okay|alright|fine) to (?:buy|spend|get)|am i (?:ok|okay) to (?:buy|spend|get)|enough (?:for|to buy)|worth buying|(?:is|would|will) (?:that|it|this) (?:be )?enough)\b|^(?:(?:is it|its|it'?s|is|am i) )?(?:ok|okay|alright|fine|safe) (?:for (?:me|us) )?to (?:buy|spend|get)\b|^(?:is|are|would|will|does|do)\b.{0,30}\b(?:ok|okay|alright|fine|too much|too expensive|a lot|reasonable|worth it)\b/;
+/**
+ * Production readiness (R1-8): words of the question itself are never the item ("A £40 can i afford it is more than..."). A label is cut
+ * at its first question word; with nothing left, the thing named before the amount is used ("dinner tonight is 40 quid" names dinner).
+ */
+const LABEL_QUESTION_WORD = /\b(?:can|could|should|would|will|do|does|am|is|are|how|what|afford|spend|enough)\b/;
+const ITEM_BEFORE_AMOUNT = /^(?:(?:so|ok|okay|right|and|but|hmm|um) )*(?:the |a |an |my |some |our )?([a-z][a-z' -]{1,30}?) (?:(?:tonight|today|tomorrow|this weekend|at the weekend|next week) )?(?:is|was|costs|will be|would be|comes to|is about)\s*$/;
 const TIME_WORD = /^(?:this|today|tonight|tomorrow|now|right|or|and|if|when|at|before|after|please)\b/;
 const LABEL_END = '(?=\\s+(?:this|today|tonight|tomorrow|now|right|or|and|if|when|at|before|after|please)\\b|$)';
 
@@ -818,6 +849,15 @@ export function detectTopic(raw: string): Topic | null {
       .replace(AMOUNT_TOKEN(), ' ').replace(/^[\s£₦]+/, '').replace(/^(?:be |a |is )?(?:ok|okay|alright|fine|too much|too expensive|a lot|reasonable|worth it)\b\s*/, '');
     const m = after.match(new RegExp(`^(?:on |for )?(?:a |an |the |some )?([a-z][a-z' -]{1,30}?)${LABEL_END}`));
     if (m && !LABEL_STOP.has(m[1].trim()) && !TIME_WORD.test(m[1].trim())) label = m[1].trim();
+    if (label && LABEL_QUESTION_WORD.test(label)) {
+      const cut = label.slice(0, label.search(LABEL_QUESTION_WORD)).trim();
+      label = cut && !LABEL_STOP.has(cut) && !TIME_WORD.test(cut) ? cut : undefined;
+    }
+    if (!label) {
+      const before = t.search(AMOUNT_TOKEN()) > 0 ? t.slice(0, t.search(AMOUNT_TOKEN())).replace(/[£₦$€]\s*$/, '').trim() : '';
+      const n = ITEM_BEFORE_AMOUNT.exec(before);
+      if (n && !LABEL_STOP.has(n[1].trim()) && !LABEL_QUESTION_WORD.test(n[1]) && !/^(?:i|we|it|that|this|there|you)\b/.test(n[1])) label = n[1].trim();
+    }
     if (!label) {
       const b = t.match(/afford\s+(?:a |an |the |some |to buy |to get )?([a-z][a-z' -]{1,30}?)\s+(?:for|at|costing|that costs|which costs)\b/);
       if (b && !LABEL_STOP.has(b[1].trim())) label = b[1].trim();
@@ -927,7 +967,8 @@ function notSpendRes(kind: NotSpendKind, amount?: Pence): Res {
 }
 
 const PAUSE_RE = /^(?:stop|pause|unsubscribe|mute|quit|opt out|stop it)(?:\s+(?:it|all|messages?|texts?|texting|texting me|messaging|messaging me|everything|please|now|for now|the messages|the texts))*$|^(?:stop|leave me alone|stop messaging me|stop texting me)$/;
-const RESUME_RE = /^(?:resume|start|unpause|restart|start again|start up again|unmute|turn me back on|carry on|unstop|start messages?|resume messages?|un pause)$/;
+// (Production readiness R1-6: the everyday ways too: "turn it back on", "unpause me", "text me again", "resume the texts", "come back".)
+const RESUME_RE = /^(?:resume|start|unpause|restart|start again|start up again|unmute|turn me back on|carry on|unstop|start messages?|resume messages?|un pause)$|^(?:(?:please|pls|ok|okay|can you|could you) )?(?:resume|unpause|un pause|unmute|restart|start)(?: (?:me|it|stash|(?:the |my )?(?:texts|messages|messaging|texting)))?(?: (?:again|now|please|pls))*$|^(?:(?:please|pls|ok|okay|can you|could you) )?(?:turn|switch|put) (?:(?:it|me|stash|(?:the |my )?(?:texts|messages)) )?(?:back )?on(?: again)?(?: (?:please|pls|now))?$|^(?:(?:please|pls|ok|okay|can you|could you) )?(?:back on|text me again|message me again|start (?:texting|messaging) (?:me )?again|come back|you can (?:text|message) me again)(?: (?:please|pls|now))?$/;
 /**
  * Fix round 3 (C2, H3): the yes and no words, ONE list. Every handler's yes or no comes from answerOf below (parseRules' confirm and decline,
  * yesNoOf), and the router's stale-answer check (router.ts bareAnswer) reads the same function, so a yes a handler would take can never
@@ -1917,7 +1958,7 @@ function parseRulesRead(raw: string, ctx: RulesContext): Res {
   }
 
   // Starting a goal
-  const questionish = hasQ || questionOrNegative(t, raw);
+  const questionish = hasQ || questionOrNegative(t, raw) || affordUnmarked(t);
   if (/^(?:new|start|set|create|add|make)(?: me)?(?: a| another| my)?(?: new)?(?: savings?)? goal$|^(?:i )?(?:want|need|would like|'?d like) (?:to )?(?:set|start|make|create) (?:a )?(?:new )?(?:savings? )?goal$/.test(t)) {
     return res({ type: 'set_goal' }, 0.92);
   }

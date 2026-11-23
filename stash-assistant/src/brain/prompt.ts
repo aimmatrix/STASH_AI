@@ -29,7 +29,9 @@ export const SYSTEM_PROMPT =
   + 'recent is the chat so far, oldest first, each with when it was said: use it for follow-ups; for "what did we talk about yesterday" use only the turns whose when is that day. '
   // Terra round 6 (G1): the old "Never give investment, credit or tax advice" read to gemini-3.1-flash-lite as "never talk about credit"
   // ("is it bad to use my overdraft" got "I only help with money"). Only a pick or a should is advice; how a thing works is not.
-  + "Never pick an investment, credit or tax product or say what to do with one; explaining how one works is fine. If you're unsure what they mean, ask.";
+  + "Never pick an investment, credit or tax product or say what to do with one; explaining how one works is fine. If you're unsure what they mean, ask. "
+  // R8-3 (23 Nov 2026): iMessage and WhatsApp show markdown as raw symbols. guard.ts plainModelText cleans what slips through.
+  + 'Plain text only: no asterisks, no # headings, no em dashes.';
 
 /**
  * Guardrails stream B1: the scope and injection rules. Fixed text, sent with every reply right after SYSTEM_PROMPT (the stable

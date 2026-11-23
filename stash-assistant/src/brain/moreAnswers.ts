@@ -27,6 +27,7 @@ import { amountWords } from './actionWords';
 import { isRefundCredit } from '../engine/filters';
 import { merchantName } from '../engine/normalise';
 import { occurrencesBetween } from '../engine/week';
+import { semiMonthlyBetween } from '../engine/cadence';
 import { PERIOD, wholeAsk } from './askWhole';
 import { kindsOf, periodOf, questionShape, tidyAsk } from './askRead';
 import {
@@ -39,6 +40,7 @@ import { detectTopic, normaliseText, parseTargetDate } from './rules';
 import * as afford from '../copy/afford';
 import { balancesOf } from '../bank/balances';
 import { balanceOn } from '../features';
+import { countryFor } from '../bank/countries';
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // Reading a question by its parts
@@ -94,7 +96,10 @@ function billsAheadReply(raw: string, state: UserState, snap: Snapshot): CodeRep
 const BILL_LIST = /\b(?:bills?|direct debits?|dds|standing orders?|regular payments?|recurring payments?|monthly payments?|outgoings|commitments)\b/;
 const BILL_LIST_ALSO = new Set(['come', 'comes', 'add', 'adds', 'regular', 'monthly', 'usual', 'recurring', 'fixed', 'every', 'each', 'month', 'per', 'pay', 'paying', 'ones', 'them', 'r', 'wot', 'whole', 'full', 'complete', 'much', 'many', 'altogether', 'total', 'in', 'all', 'current', 'have', 'got',
   'list', 'show', 'tell', 'remind', 'everything', 'that', 'this', 'mine', 'our']);
-const CADENCE_SAID: Partial<Record<string, string>> = { weekly: 'a week', fortnightly: 'every 2 weeks', four_weekly: 'every 4 weeks', monthly: 'a month', quarterly: 'a quarter', termly: 'a term', yearly: 'a year' };
+const CADENCE_SAID: Partial<Record<string, string>> = { weekly: 'a week', fortnightly: 'every 2 weeks', semi_monthly: 'twice a month', four_weekly: 'every 4 weeks', monthly: 'a month', quarterly: 'a quarter', termly: 'a term', yearly: 'a year' };
+
+/** "Sky", "Sky and Netflix", "Sky, Netflix and Now". */
+const joinNames = (xs: string[]): string => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 
 /** Every bill Stash counts, biggest first: the one complete list, so two asks never get two different lists. */
 export function billsKept(snap: Snapshot): Obligation[] {
@@ -111,10 +116,15 @@ function allBillsReply(raw: string, state: UserState, snap: Snapshot): CodeReply
   // ("is that all my bills": a follow-up about the last list, which is this list too.)
   const bills = billsKept(snap);
   if (bills.length === 0) return { text: "I can't see any regular bills going out of your bank yet. When one goes out twice, I'll spot it and set it aside for you." };
-  const monthly = Math.round(bills.reduce((s, o) => s + o.weeklyEquivalent, 0) * 52 / 12);
-  const set = bills.every((o) => o.counted) ? 'All set aside before your weekly amount.' : null;
-  const head = bills.length === 1 ? `Your 1 regular bill comes to about ${money(monthly)} a month.` : `Your ${bills.length} regular bills come to about ${money(monthly)} a month.`;
-  return { text: [head, ...billMonths(bills, snap.today), set].filter(Boolean).join('\n\n') };
+  // (Production readiness, R4-8: the total is the bills the week sets aside. One Stash has stopped counting (it hasn't gone out lately)
+  // is still listed, but not added, and the reply says so, so the total never contradicts the weekly amount.)
+  const counted = bills.filter((o) => o.counted);
+  const left = bills.filter((o) => !o.counted);
+  const monthly = Math.round(counted.reduce((s, o) => s + o.weeklyEquivalent, 0) * 52 / 12);
+  const set = left.length === 0 ? 'All set aside before your weekly amount.' : `Not in that total: ${joinNames(left.map((o) => o.label))}. I haven't seen ${left.length === 1 ? 'it' : 'them'} go out lately.`;
+  const head = counted.length === 0 ? "I haven't seen any of your regular bills go out lately, so none is set aside."
+    : counted.length === 1 ? `Your 1 regular bill comes to about ${money(monthly)} a month.` : `Your ${counted.length} regular bills come to about ${money(monthly)} a month.`;
+  return { text: [head, ...billMonths(bills, snap.today), counted.length === 0 ? null : set].filter(Boolean).join('\n\n') };
 }
 
 /**
@@ -621,7 +631,10 @@ function christmasReply(raw: string, state: UserState, snap: Snapshot): CodeRepl
       const inBank = rows.reduce((s, r) => s + r.balance, 0);
       let comingIn = 0;
       for (const x of snap.analysis.incomes.filter((i) => i.status !== 'excluded' && i.counted && i.nextExpected)) {
-        comingIn += occurrencesBetween({ cadence: x.cadence, nextDue: x.nextExpected, ...(x.dayOfMonth ? { dayOfMonth: x.dayOfMonth } : {}) }, snap.today, xmas).filter((day) => day >= snap.today).length * x.typicalAmount;
+        // (R4-2: pay twice a month is counted on its two dates.)
+        const days = x.cadence === 'semi_monthly' && x.daysOfMonth ? semiMonthlyBetween(x.daysOfMonth, snap.today, xmas)
+          : occurrencesBetween({ cadence: x.cadence, nextDue: x.nextExpected, ...(x.dayOfMonth ? { dayOfMonth: x.dayOfMonth } : {}) }, snap.today, xmas);
+        comingIn += days.filter((day) => day >= snap.today).length * x.typicalAmount;
       }
       const end = inBank + comingIn - billTotal - total;
       if (end < 0) return { lock: 'balance', text: `${lines[1]}\n\nBut with what's in your account now (${money(inBank)}) and the pay I expect before then, spending all of that would leave you about ${money(-end)} short by Christmas. Keeping a bit back each week would help.` };
@@ -761,10 +774,15 @@ function billWorryReply(raw: string, state: UserState, snap: Snapshot): CodeRepl
   const plan = snap.plan;
   const weekly = plan.budget > 0 && !plan.shortfall ? ` After all your bills you've still got ${money(plan.budget)} a week to spend.` : '';
   if (plan.budget <= 0 || plan.shortfall) {
-    return { text: `That's a real worry, and you're not on your own with it. Right now your bills come to more than I can see coming in, so it is tight. Text "why" to see how I worked it out, and MoneyHelper (moneyhelper.org.uk) or Citizens Advice can help for free with bills you can't cover.` };
+    // (Production readiness F, R8-6: MoneyHelper and Citizens Advice are UK services; anyone else is pointed at free debt advice where
+    // they live. The country is decided as cantAdvise and guidanceTurn decide it: their home country when set, else the account's.)
+    const home = state.profile.homeCountry?.toUpperCase();
+    const uk = (home && /^[A-Z]{2}$/.test(home) ? home : countryFor(state.profile)) === 'GB';
+    const help = uk ? 'MoneyHelper (moneyhelper.org.uk) or Citizens Advice can help for free' : 'a free debt advice service where you live can help';
+    return { text: `That's a real worry, and you're not on your own with it. Right now your bills come to more than I can see coming in, so it is tight. Text "why" to see how I worked it out, and ${help} with bills you can't cover.` };
   }
   if (!kind) {
-    const all = billsKept(snap);
+    const all = billsKept(snap).filter((o) => o.counted); // R4-8: what the week sets aside
     const monthly = Math.round(all.reduce((s, o) => s + o.weeklyEquivalent, 0) * 52 / 12);
     return { text: `It makes sense to think ahead. Your bills come to about ${money(monthly)} a month, and I set them aside from what comes in before your weekly amount, so as things stand they're covered.${weekly} If one goes up, I'll spot the bigger payment when it goes out and work it in.` };
   }

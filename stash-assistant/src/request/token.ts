@@ -148,6 +148,15 @@ export function claimRequest(request: PayRequest, now: Date): RequestClaim {
   return 'claimed';
 }
 
+/**
+ * Production readiness R5-10: the pay profile link ends (the dead-link page), so the next ask makes a NEW one (ensureProfile). For
+ * "forget my bank details": details added again later must not bring back the same old /p link (or the QR already shared). Mutates;
+ * the caller saves. (The forget handler is brain code: it calls this; see the R5-10 build note.)
+ */
+export function endPayProfile(state: UserState, now: Date): void {
+  if (state.payProfile && !state.payProfile.endedAt) state.payProfile.endedAt = now.toISOString() as IsoTime;
+}
+
 /** STOP: every request page and the pay profile end for good (START does not bring them back; a new ask makes new links). */
 export function endRequestPages(state: UserState, now: Date): void {
   const at = now.toISOString() as IsoTime;

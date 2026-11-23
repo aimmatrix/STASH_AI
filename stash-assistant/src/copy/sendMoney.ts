@@ -238,6 +238,15 @@ export const NOT_ME_FLOW_ONLY = "Done. I've cancelled the payment waiting for yo
 export const NOT_ME_NOTHING = 'There\'s nothing new to undo: no one has been saved to pay in the last 12 hours. To see who you can pay, say "my payees".';
 /** NOT ME with send money off: nothing NOT ME can undo exists. */
 export const NOT_ME_NOTHING_GENERAL = "There's nothing recent on your Stash to undo. Say HELP to see what I can do.";
+/** Production readiness (R2-4): STOP, NOT ME or removing a payee cancelled payments booked for later (SEND_LATER_ENABLED=1). */
+export function bookingsCancelled(n: number): string {
+  return n === 1 ? "I've cancelled your booked payment, so nothing will be sent." : `I've cancelled your ${n} booked payments, so nothing will be sent.`;
+}
+/** NOT ME with nothing else to undo but booked payments. */
+export function notMeBookingsOnly(n: number): string {
+  return `Done. ${bookingsCancelled(n)}`;
+}
+
 /** A payment link already sent cannot be pulled back; the money still moves only with the person's approval at their bank. */
 export const PENDING_NOTHING_MOVES = "I can't pull the link back, but nothing leaves your account unless you approve it in your bank. Just don't tap it.";
 export const COULD_NOT = "I couldn't set up that payment just now. Nothing was sent.";

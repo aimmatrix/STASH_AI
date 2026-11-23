@@ -37,10 +37,11 @@ import { noteSyncPayments } from '../brain/largePaymentTurn';
 import { newToken } from '../brain/identity';
 import { revokeLinked, stillThere } from '../brain/stop';
 import { maskUserId, safeText } from '../log';
+import { countOp } from '../opsCounters';
 import { timeZoneFor } from './countries';
 import * as lc from '../copy/linking';
 import * as bc from '../copy/banks';
-import { bankStateFrom } from './state';
+import { bankStateFrom, credentialDropped } from './state';
 import { syncBankPause } from '../billing/bankPause';
 import { applyConsentEnd } from './consent';
 import { applySyncBalances } from './balances';
@@ -50,6 +51,7 @@ import { passkeyOn } from '../lock/config';
 import { NOTICE_NOT_YOU } from '../copy/security';
 import * as smCopy from '../copy/sendMoney';
 import { canSend } from '../brain/sendMoneyTurn';
+import { detailsLike } from '../brain/payeeTurn';
 import { bankRelinkedTemplate, deliveryNotSent } from '../transport/templates';
 import { ConsentError, LinkError, SyncError, type LinkedBank, type SyncResult } from './types';
 import { KEY_ENV, VaultError, type Vault } from './vault';
@@ -348,6 +350,7 @@ function withDeadline<T>(work: Promise<T>, ms: number, what: string): Promise<T>
 /** The bank ended the consent: stop syncing and owe the user ONE re-link text. */
 export function consentEnded(state: UserState, now: Date, bank: BankSync | undefined = state.bank): void {
   if (!bank || bank.status === 'needs_relink') return;
+  countOp('consentEnded'); // (Production readiness: once per break, on the owner's health view)
   bank.status = 'needs_relink';
   bank.relinkToken = newToken();
   bank.relinkTokenAt = now.toISOString();
@@ -614,6 +617,17 @@ async function runSync(
 // ---------------------------------------------------------------------------
 
 /**
+ * Production readiness (R6-2, second lock): the bank gave a key that could not be stored, so this connection could never be read again or
+ * ended. It is ended at the bank now and refused before anything is merged or kept: the link page says so, and the link page's own claim
+ * is undone (server/linkRoutes.ts), so the link Stash texted works again.
+ */
+async function refuseDroppedCredential(deps: Deps, linked: LinkedBank, next: BankSync | null, userId: string): Promise<void> {
+  if (!credentialDropped(linked, next)) return;
+  await revokeLinked(deps, linked, userId);
+  throw new LinkError(lc.LINK_NOT_KEPT);
+}
+
+/**
  * The user linked their bank again after the consent ended (the same bank or a new one). Their cash logs stay;
  * every payment already stored stays once (by id, and by day, amount and wording when the new connection gives
  * the same payments new ids); only what is new lands, silently (old days). Syncing starts again from today, and
@@ -635,6 +649,8 @@ export async function completeRelink(deps: Deps, state: UserState, linked: Linke
   if (!stillThere(deps, state)) { await revokeLinked(deps, linked, userId); return { added: 0, merged: 0 }; }
   const now = deps.clock.now();
   const today = toLocalIsoDay(now, timeZoneFor(state.profile));
+  const next = bankStateFrom(linked, { vault: deps.bank?.vault, userId, today, now, log: deps.log });
+  await refuseDroppedCredential(deps, linked, next, userId);
   const m = mergeFetched(state.txns, linked.txns.filter((t) => t.date <= today), { pendingComplete: false, mergeCash: true, contentDedupe: true, today });
   state.txns = m.kept;
   let fresh = m.added;
@@ -642,7 +658,6 @@ export async function completeRelink(deps: Deps, state: UserState, linked: Linke
     fresh = (await categoriseWithLibrary(fresh, { library: deps.library, llm: deps.llm, country: state.profile.country ?? 'GB', now, rules: state.rules })).txns;
     if (!stillThere(deps, state)) { await revokeLinked(deps, linked, userId); return { added: 0, merged: 0 }; }
   }
-  const next = bankStateFrom(linked, { vault: deps.bank?.vault, userId, today, now, log: deps.log });
   if (next) state.bank = next;
   if (state.onboarding) {
     state.onboarding.provider = linked.provider;
@@ -704,6 +719,8 @@ export async function landBank(
   if (!stillThere(deps, state) || (mode.kind === 'add' && state.profile.stopped)) { await revokeLinked(deps, linked, userId); return none; }
   const now = deps.clock.now();
   const today = toLocalIsoDay(now, timeZoneFor(state.profile));
+  const next = bankStateFrom(linked, { vault: deps.bank?.vault, userId, today, now, log: deps.log })!;
+  await refuseDroppedCredential(deps, linked, next, userId);
   tagLegacy(state);
   ensureIds(state);
   const banks = banksOf(state);
@@ -743,7 +760,6 @@ export async function landBank(
     fresh = (await categoriseWithLibrary(fresh, { library: deps.library, llm: deps.llm, country: state.profile.country ?? 'GB', now, rules: state.rules })).txns;
     if (!stillThere(deps, state)) { await revokeLinked(deps, linked, userId); return none; }
   }
-  const next = bankStateFrom(linked, { vault: deps.bank?.vault, userId, today, now, log: deps.log })!;
   next.id = id;
   next.institution = linked.institution;
   next.linkedAt = now.toISOString();
@@ -788,7 +804,8 @@ export async function landBank(
   // runs it as typed: brain/offer.ts; the read-back and YES still come before anything is set up).
   const waiting = state.sendWaiting;
   delete state.sendWaiting;
-  if (waiting && mode.kind !== 'relink' && !deliveryNotSent(done) && now.getTime() - Date.parse(waiting.at) <= 30 * 60_000 && sendMoneyOn() && canSend(state, deps)) {
+  // Production readiness (R2-2): a waiting send kept before this fix with bank details in it is dropped, never texted back.
+  if (waiting && !detailsLike(waiting.text) && mode.kind !== 'relink' && !deliveryNotSent(done) && now.getTime() - Date.parse(waiting.at) <= 30 * 60_000 && sendMoneyOn() && canSend(state, deps)) {
     const ask = await deps.send(userId, 'question', smCopy.carryOn(waiting.text));
     if (ask?.id && !deliveryNotSent(ask)) state.offer = { command: waiting.text, at: now.toISOString(), outId: ask.id };
   }

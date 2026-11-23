@@ -19,12 +19,15 @@ const sam = { incomes: [income(49385)], obligations: [ob(23884)], goals: [] as G
 const today = '2026-11-09'; // Monday
 
 describe('weeksUntil', () => {
-  it('rounds up to whole weeks, at least 1', () => {
-    expect(weeksUntil(today, '2027-03-01')).toBe(16); // exactly 112 days
-    expect(weeksUntil(today, '2027-03-02')).toBe(17);
+  // Production readiness (R4-5): was "rounds up to whole weeks". The count is now the Sunday reviews before the date (what the scheduler
+  // really saves), so a Tuesday date after a Sunday gains no extra week: 2 Mar 2027 is 16 (was 17), 17 Nov is 1 (was 2).
+  it('counts the Sunday reviews before the date, at least 1', () => {
+    expect(weeksUntil(today, '2027-03-01')).toBe(16); // exactly 112 days: 16 Sundays, 15 Nov to 28 Feb
+    expect(weeksUntil(today, '2027-03-02')).toBe(16);
     expect(weeksUntil(today, '2026-11-10')).toBe(1);
     expect(weeksUntil(today, '2026-11-16')).toBe(1);
-    expect(weeksUntil(today, '2026-11-17')).toBe(2);
+    expect(weeksUntil(today, '2026-11-17')).toBe(1);
+    expect(weeksUntil(today, '2026-11-23')).toBe(2);
     expect(weeksUntil(today, today)).toBe(1);
     expect(weeksUntil(today, '2026-11-01')).toBe(1); // in the past
   });

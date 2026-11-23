@@ -2,6 +2,7 @@
 // person one message to forward. Amounts are shown to the penny (pageAmount), names as the person typed them. One '?' at most.
 import type { CurrencyCode, Pence } from '../types';
 import { pageAmount } from '../split/page';
+import { currentCurrency, formatMoney } from '../money';
 
 /** One thing a person still owes: a share of a split or a pay request with their name on it. */
 export interface RemindItem { leftMinor: Pence; currency: CurrencyCode; label?: string; claimed: boolean; link?: string }
@@ -48,8 +49,13 @@ export function remindForward(name: string, items: RemindItem[]): string {
  * Nothing open with that name. With requests on, how to ask for money; otherwise how to note it. Nothing is saved.
  * "I can't see anything Jay owes you. To ask Jay for money, say "request £20 from Jay"."
  */
+/** The "request £20 from Jay" example, per currency (as copy/format.ts exampleMoney does for its own examples). */
+const EXAMPLE_OWED: Record<CurrencyCode, Pence> = { GBP: 2_000, NGN: 1_000_000, USD: 2_000, CAD: 2_500 };
+
 export function nothingOwed(name: string, requests: boolean): string {
+  // Production readiness (R8-5): the example amount is in the person's own currency, never a hard-coded £.
+  const eg = formatMoney(EXAMPLE_OWED[currentCurrency()]);
   return requests
-    ? `I can't see anything ${name} owes you. To ask ${name} for money, say "request £20 from ${name}".`
-    : `I can't see anything ${name} owes you. To keep track of it, say "${name} owes me £20".`;
+    ? `I can't see anything ${name} owes you. To ask ${name} for money, say "request ${eg} from ${name}".`
+    : `I can't see anything ${name} owes you. To keep track of it, say "${name} owes me ${eg}".`;
 }

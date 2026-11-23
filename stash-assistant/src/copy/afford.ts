@@ -22,9 +22,14 @@ function thing(amount: Pence, label?: string): string {
  * The deterministic answer to "can I afford a £60 jacket this week?".
  * Works from what is left this week and the days left (today included).
  */
-export function afford(i: { amount: Pence; label?: string; remainingWeek: Pence; daysLeft: number; leftToday?: Pence }): string {
+export function afford(i: { amount: Pence; label?: string; remainingWeek: Pence; daysLeft: number; leftToday?: Pence; /** spent so far this week, when known and not lowered by a balance cap */ spentWeek?: Pence }): string {
   const left = i.remainingWeek - i.amount;
   const item = thing(i.amount, i.label);
+  // Production readiness (R4-4): a £0 week with nothing spent is no "used all of this week's amount": it is explained, as weekStatus does.
+  if (i.remainingWeek === 0 && i.spentWeek === 0) {
+    const what = i.label ? `${item.charAt(0).toLowerCase()}${item.slice(1)}` : item;
+    return `Your week is ${money(0)} for now: your bills come to more than I can see coming in, so ${what} would be on top. Text "why" to see how I worked it out.`;
+  }
   if (i.remainingWeek <= 0) {
     // Live 17 Nov (round 6 check): the figure is always said, over or exactly used up.
     const what = i.label ? `${item.charAt(0).toLowerCase()}${item.slice(1)}` : item;

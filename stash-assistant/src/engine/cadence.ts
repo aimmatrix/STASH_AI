@@ -339,8 +339,15 @@ const STUDENT_LOAN_HINT = /SLC|STUDENT LOAN|STUDENT FINANCE/i;
  */
 export function detectCadence(
   dates: IsoDay[],
-  opts: { keyHint?: string } = {},
-): { cadence: Cadence; intervalDays: number; regularity: number } {
+  opts: { keyHint?: string; semiMonthly?: boolean } = {},
+): { cadence: Cadence; intervalDays: number; regularity: number; daysOfMonth?: [number, number] } {
+  // Production readiness (R4-2): income only (opts.semiMonthly). Pay on two dates a month (the 1st and 15th, the 15th and the last day)
+  // fits the fortnightly band by accident (24 a year read as 26: 8% too much) and its next pay day drifts two days a cycle. Read first,
+  // strictly (detectSemiMonthly), so real fortnightly pay, which drifts through the month, still reads as fortnightly.
+  if (opts.semiMonthly) {
+    const semi = detectSemiMonthly(dates);
+    if (semi) return { cadence: 'semi_monthly', intervalDays: 15, regularity: semi.regularity, daysOfMonth: semi.days };
+  }
   const base = detectCadenceByInterval(dates, opts);
   // Pay on "the last Friday", "the last working day", "the 1st, or the Friday before": 28 or 35 days, 30 or 33. A run that
   // the interval bands call four-weekly or cannot place is read again by the day it is due each month (detectMonthlyAnchor).
@@ -353,6 +360,113 @@ export function detectCadence(
     if (found) return { cadence: 'monthly', intervalDays: base.intervalDays || 30, regularity: found.regularity };
   }
   return base;
+}
+
+// ---------------------------------------------------------------------------
+// Production readiness (R4-2): pay twice a month on two dates
+// ---------------------------------------------------------------------------
+
+/** The day a semi-monthly anchor names in month y-m (31 = the month's last day), before any weekend move. */
+function semiNominal(anchor: number, y: number, m: number): IsoDay {
+  const dim = daysInMonth(y, m);
+  return iso(y, m, anchor >= 31 ? dim : Math.min(anchor, dim));
+}
+
+/** The pay day itself: a weekend date is paid on the Friday before (payroll's usual rule). */
+function semiDue(anchor: number, y: number, m: number): IsoDay {
+  return moveToPreviousWorkingDay(semiNominal(anchor, y, m));
+}
+
+/** Does `d` fit the nominal day `nominal`: the day itself, a day either side (a holiday), or the working day either side of a weekend. */
+function semiFits(d: IsoDay, nominal: IsoDay): boolean {
+  const gap = diffDays(nominal, d);
+  if (Math.abs(gap) <= 1) return true;
+  const wd = weekdayOf(nominal);
+  if (wd === 6) return gap === -1 || gap === 2;  // Saturday: Friday before, Monday after
+  if (wd === 7) return gap === -2 || gap === 1;  // Sunday: Friday before, Monday after
+  return false;
+}
+
+/**
+ * Pay on two set dates a month, or undefined. Strict on purpose: at least SEMI_MIN payments over at least three calendar months,
+ * every payment on (or a weekend's working day next to) one of the two dates, and no date in the run missed. Real
+ * fortnightly pay moves about two days a month against the calendar, so over three months it fits no pair of dates.
+ * `days`: the two dates, earlier first; 31 means the last day of the month (paid the last working day).
+ */
+export function detectSemiMonthly(dates: IsoDay[]): { days: [number, number]; regularity: number } | undefined {
+  const days = [...new Set(dates)].sort();
+  const n = days.length;
+  if (n < SEMI_MIN) return undefined;
+  const intervals = days.slice(1).map((d, i) => diffDays(days[i], d));
+  const med = median(intervals);
+  if (med < 12 || med > 18 || intervals.some((x) => x < 9 || x > 21)) return undefined;
+  // (No per-month count: a 1st on a Sunday is paid on the 30th before, so a month can hold three payments of this rhythm. Each payment
+  // must take its own date in semiFit, which a fortnightly third-in-a-month payment never does.)
+  const months = days.map((d) => parts(d).y * 12 + parts(d).m - 1);
+  if (months[n - 1] - months[0] < 2) return undefined;
+  let best: { days: [number, number]; exact: number } | undefined;
+  for (let a = 1; a <= 16; a++) {
+    for (let b = a + 12; b <= 31; b++) {
+      const fit = semiFit(days, a, b);
+      if (fit === null) continue;
+      if (!best || fit > best.exact) best = { days: [a, b], exact: fit };
+    }
+  }
+  return best ? { days: best.days, regularity: 1 } : undefined;
+}
+const SEMI_MIN = 6;
+
+/** How many payments land exactly on the pair (a, b), or null when any payment fits neither date or a date in the run is missed. */
+function semiFit(days: IsoDay[], a: number, b: number): number | null {
+  const first = parts(days[0]);
+  const last = parts(days[days.length - 1]);
+  const used = new Set<IsoDay>();
+  let exact = 0;
+  // The dates the pair names from the month before the first payment to the month after the last (a 1st can be paid on the 30th before).
+  const due: IsoDay[] = [];
+  for (let idx = first.y * 12 + first.m - 2; idx <= last.y * 12 + last.m; idx++) {
+    const y = Math.floor(idx / 12);
+    const m = (idx % 12) + 1;
+    due.push(semiNominal(a, y, m), semiNominal(b, y, m));
+  }
+  for (const d of days) {
+    const hit = due.find((x) => !used.has(x) && semiFits(d, x));
+    if (!hit) return null;
+    used.add(hit);
+    if (hit === d || semiDueOf(hit) === d) exact += 1;
+  }
+  // Every date between the first and the last payment was paid.
+  for (const x of due) if (x > days[0] && x < days[days.length - 1] && !used.has(x)) return null;
+  return exact;
+}
+const semiDueOf = (nominal: IsoDay): IsoDay => moveToPreviousWorkingDay(nominal);
+
+/** The first semi-monthly pay day after `last` and on or after `asOf`. */
+export function nextSemiMonthly(last: IsoDay, asOf: IsoDay, days: [number, number]): IsoDay | undefined {
+  const start = parts(last);
+  for (let idx = start.y * 12 + start.m - 1, i = 0; i < 400; idx++, i++) {
+    const y = Math.floor(idx / 12);
+    const m = (idx % 12) + 1;
+    for (const anchor of days) {
+      const due = semiDue(anchor, y, m);
+      // A pay day just past `last` by a day or two is the same payment moved (paid on the Friday before): never projected again.
+      if (due > addDays(last, 3) && due >= asOf) return due;
+    }
+  }
+  return undefined;
+}
+
+/** The semi-monthly pay days in [from, to], inclusive (for "what comes in by Christmas"). */
+export function semiMonthlyBetween(days: [number, number], from: IsoDay, to: IsoDay): IsoDay[] {
+  const out: IsoDay[] = [];
+  const s = parts(from);
+  const e = parts(to);
+  for (let idx = s.y * 12 + s.m - 1; idx <= e.y * 12 + e.m - 1; idx++) {
+    const y = Math.floor(idx / 12);
+    const m = (idx % 12) + 1;
+    for (const anchor of days) { const d = semiDue(anchor, y, m); if (d >= from && d <= to) out.push(d); }
+  }
+  return out.sort();
 }
 
 /** The cadence the interval bands give, before the pay-day rules (detectMonthlyAnchor) re-read it. */
@@ -460,6 +574,7 @@ function nominalInterval(cadence: Cadence, fallback: number): number {
   switch (cadence) {
     case 'weekly': return 7;
     case 'fortnightly': return 14;
+    case 'semi_monthly': return 15;
     case 'four_weekly': return 28;
     case 'monthly': return 30;
     case 'quarterly': return 91;
@@ -478,6 +593,7 @@ export interface ProjectOpts {
   intervalDays?: number;        // for irregular series (and termly when known)
   previousWorkingDay?: boolean; // shift a weekend due date back to Friday
   anchor?: MonthlyAnchor;       // monthly only: the due-day rule found by monthlyAnchorFor (last Friday, the 1st moved early...)
+  semiDays?: [number, number];  // semi_monthly only (R4-2): the two dates of each month (31 = the last day)
 }
 
 function projectNth(last: IsoDay, cadence: Cadence, n: number, opts: ProjectOpts): IsoDay | undefined {
@@ -496,12 +612,14 @@ function projectNth(last: IsoDay, cadence: Cadence, n: number, opts: ProjectOpts
 
 /** The payment after `last`. Undefined for an irregular series with no intervalDays. */
 export function projectNext(last: IsoDay, cadence: Cadence, opts: ProjectOpts = {}): IsoDay | undefined {
+  if (cadence === 'semi_monthly') return opts.semiDays ? nextSemiMonthly(last, addDays(last, 1), opts.semiDays) : addDays(last, 15);
   return projectNth(last, cadence, 1, opts);
 }
 
 /** The first projected payment on or after `asOf` (rolls forward from `last`). */
 export function nextOnOrAfter(last: IsoDay, cadence: Cadence, asOf: IsoDay, opts: ProjectOpts = {}): IsoDay | undefined {
   if (opts.anchor && cadence === 'monthly') return nextAnchored(opts.anchor, last, asOf);
+  if (cadence === 'semi_monthly' && opts.semiDays) return nextSemiMonthly(last, asOf, opts.semiDays);
   for (let n = 1; n <= 600; n++) {
     const d = projectNth(last, cadence, n, opts);
     if (!d) return undefined;
@@ -515,6 +633,7 @@ export function cadenceWords(c: Cadence): string {
   switch (c) {
     case 'weekly': return 'every week';
     case 'fortnightly': return 'every 2 weeks';
+    case 'semi_monthly': return 'twice a month';
     case 'four_weekly': return 'every 4 weeks';
     case 'monthly': return 'every month';
     case 'quarterly': return 'every 3 months';

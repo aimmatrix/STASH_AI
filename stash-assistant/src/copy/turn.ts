@@ -4,8 +4,25 @@
 /** A1 (OPS-1, LLM-12): anything inside a turn threw. Nothing from that message was saved. */
 export const TURN_FAILED = 'Something went wrong on my side. Try that again in a minute.';
 
-/** A2 (LLM-12): the per-sender inbound limit was reached. Said once per window; the extra texts are not read. */
-export const SLOW_DOWN = "You're sending faster than I can read. Give me a minute.";
+/**
+ * A2 (LLM-12): the per-sender inbound limit was reached. Said once per window; the extra texts are not read, so it says so and what to do
+ * (production readiness R8-12: it used to hide that texts were dropped).
+ */
+export const SLOW_DOWN = "You're sending faster than I can read, so I missed some. Give me a minute, then send the last one again.";
+
+/**
+ * Production readiness R5-1: a reply to the person's text did not reach them (the provider said no, or never answered), and they have
+ * texted again within a day. It goes once, before the answer to the new text, with the reply that was lost under it.
+ */
+export const LAST_REPLY_AGAIN = 'My last message may not have reached you. Here it is again:';
+/** R5-1: the same, when the lost reply carried a payment or approval link (never sent twice): one line, nothing resent. */
+export const LAST_REPLY_ASK_AGAIN = 'My last message may not have reached you. Ask me again and I\'ll send it.';
+
+/**
+ * Production readiness R5-3: someone texted Stash on iMessage from an Apple ID email, and Stash knows people by phone number. One line,
+ * at most once a day per address.
+ */
+export const IMESSAGE_EMAIL_LINE = 'I can only chat with your phone number. On your iPhone go to Settings, Messages, Send and Receive, turn on your number, then text me again.';
 
 /** A9 (LLM-6): the day's model calls are used up (theirs or everyone's). Said once that day, on the first reply it fits on. */
 export const MODEL_CAP = 'Quick answers only for the rest of today. Fuller ones are back tomorrow.';

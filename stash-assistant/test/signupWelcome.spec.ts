@@ -84,7 +84,7 @@ describe('the welcome', () => {
     expect(text).toContain('• Weekly budgets, with daily insights and a weekly recap every Sunday');
     expect(text).toContain('• Save up for goals');
     expect(text).toContain('• A payment link to send people, or a request for an amount, so they can pay you by transfer');
-    expect(text).toContain('You get 7 days free, no card needed.');
+    expect(text).toContain('You get 7 days free, no card needed, and you can text STOP any time to stop.'); // R7-12
     expect(sentences(text)).toBeLessThanOrEqual(2);
     expect(text).not.toContain('?');
     expect(checkMessage(text, 'intro')).toEqual([]);

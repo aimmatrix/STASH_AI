@@ -34,8 +34,13 @@ export function banksList(rows: { label: string; working: boolean; accounts?: nu
   const count = (n?: number): string => (n === undefined ? '' : n === 1 ? '1 account, ' : `${n} accounts, `);
   const lines = rows.map((r) => `${r.label}: ${count(r.accounts)}${r.working ? 'working' : 'needs reconnecting'}`);
   // (Polish run, rig A row 5: the shared list layout, a blank line after the heading like every other list.)
-  return listBlock('Your banks:', lines, o.accountsAnswer && 'Text "my accounts" to see each balance.');
+  // R8-13 (23 Nov 2026): a bank that needs reconnecting says how (router.ts relinkRequest answers "reconnect").
+  const closing = [rows.some((r) => !r.working) && RECONNECT_LINE, o.accountsAnswer && 'Text "my accounts" to see each balance.'].filter(Boolean).join('\n');
+  return listBlock('Your banks:', lines, closing || null);
 }
+
+/** R8-13: the closing line of the bank list when a bank needs reconnecting. */
+export const RECONNECT_LINE = 'Text "reconnect" and I\'ll send a new link.';
 
 /** "remove Monzo": the one confirmation question. */
 export function removeAsk(label: string): string {

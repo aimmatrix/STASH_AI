@@ -20,7 +20,8 @@ const BASE = 'https://stash.test';
 
 async function boot(extra: Record<string, string> = {}) {
   let wall = 1_000_000;
-  const env: Record<string, string | undefined> = { PUBLIC_BASE_URL: BASE, ...extra };
+  // (Production readiness R5-6: the in-app waitlist checkout exists only with WAITLIST_CHECKOUT_ENABLED=1; these pin its answers.)
+  const env: Record<string, string | undefined> = { PUBLIC_BASE_URL: BASE, WAITLIST_CHECKOUT_ENABLED: '1', ...extra };
   const store = createStore();
   const clock = createClock('2026-11-16T10:00:00Z');
   const deps: Deps = { store, clock, llm: null, send: createRecordingSender(store, clock), baseUrl: BASE };

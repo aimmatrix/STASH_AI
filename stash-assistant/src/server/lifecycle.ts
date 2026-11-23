@@ -9,7 +9,7 @@
 //    never sent late, and the count is logged.
 import { TURN_FAILED } from '../copy/turn';
 import { maskUserId, errorName } from '../log';
-import type { Deps, Store } from '../types';
+import type { Deps, OutboundMessage, Store } from '../types';
 
 /** The longest a shutdown waits, in total, before it closes the store anyway (Railway sends SIGKILL 30 s after SIGTERM). */
 export const SHUTDOWN_BUDGET_MS = 25_000;
@@ -110,6 +110,12 @@ export function sweepQueuedSends(store: Store, log?: (line: string) => void): nu
   return swept;
 }
 
+/** R5-9: the send behind this delivery finished (sent, refused, or held back on purpose), not cut off before or during the provider call. */
+function sendCompleted(d: OutboundMessage['delivery']): boolean {
+  // (A 'queued' one swept at this start, sweepQueuedSends, is not an answer either: it never went.)
+  return d !== undefined && d.status !== 'queued' && d.status !== 'sending' && d.error !== QUEUED_LOST_ERROR;
+}
+
 /**
  * At start-up: people whose last text came in under RECOVERY_WINDOW_MS ago and got no reply after it (the old process stopped mid-turn)
  * get TURN_FAILED once. Skipped: anyone paused or stopped, a text already recovered (flags.recoveredInboundId), and anyone whose last
@@ -128,7 +134,9 @@ export async function recoverMissedReplies(deps: Pick<Deps, 'store' | 'clock' | 
     const at = Date.parse(last.at);
     if (!Number.isFinite(at) || now - at > windowMs || at > now) continue;
     if (s.flags.recoveredInboundId === last.id) continue;
-    if (s.outbox.some((m) => Date.parse(m.at) >= at)) continue;
+    // Production readiness R5-9: only a message whose send completed counts as the answer. One recorded but never handed to the provider
+    // (no delivery yet, or still 'queued' / 'sending' when the old process stopped) is not an answer the person got.
+    if (s.outbox.some((m) => Date.parse(m.at) >= at && sendCompleted(m.delivery))) continue;
     s.flags.recoveredInboundId = last.id; // claimed before the send: a second restart never repeats it
     deps.store.put(s);
     due.push(p.userId);

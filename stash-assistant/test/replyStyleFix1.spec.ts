@@ -412,8 +412,9 @@ describe('finding 8', () => {
     const items = help.split('\n').filter((l) => l.startsWith('• '));
     expect(items.length).toBeGreaterThanOrEqual(5);
     expect(items.length).toBeLessThanOrEqual(7);
-    expect(help.trim().endsWith('Ask me anything about your money.')).toBe(true);
-    expect(help.length).toBeLessThan(450);
+    // (Production readiness R7-12: the closing line also says the word that stops Stash.)
+    expect(help.trim().endsWith('Ask me anything about your money. Text STOP any time to stop.')).toBe(true);
+    expect(help.length).toBeLessThan(490);
   });
 
   it('(b) the detailed goals reply says nothing twice', async () => {

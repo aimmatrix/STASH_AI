@@ -88,7 +88,8 @@ async function boot(env: Env, o: { store?: Store; now?: () => number; logs?: str
   if (!o.store) seed(store);
   const rec = recorder();
   const app = await buildServer({
-    store, clock: o.clock ?? createClock('2026-11-09T09:00:00.000Z'), handlers: rec.handlers, env, webDir,
+    // (Production readiness R5-6: the in-app waitlist routes exist only with WAITLIST_CHECKOUT_ENABLED=1; these pin them.)
+    store, clock: o.clock ?? createClock('2026-11-09T09:00:00.000Z'), handlers: rec.handlers, env: { WAITLIST_CHECKOUT_ENABLED: '1', ...env }, webDir,
     waitlist: createWaitlist(), now: o.now, log: (l) => o.logs?.push(l),
     stripeFetch: (async () => new Response(JSON.stringify({ id: 'cs_test_abcdefghijkl', url: 'https://checkout.stripe.com/x' }), { status: 200 })) as typeof fetch,
     ...(o.onSubscriptionPaid ? { onSubscriptionPaid: o.onSubscriptionPaid } : {}),

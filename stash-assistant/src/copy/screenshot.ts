@@ -3,7 +3,8 @@
 // own currency (the caller runs these inside withCurrency).
 import type { CurrencyCode, IsoDay, Pence } from '../types';
 import { addDays } from '../clock';
-import { formatExact } from '../money';
+import { formatExact, withCurrency } from '../money';
+import { exampleAmount } from './format';
 import type { LeftOut } from '../receipts/screenshot';
 
 const payments = (n: number): string => `${n} ${n === 1 ? 'payment' : 'payments'}`;
@@ -128,4 +129,6 @@ export function screenshotUndone(i: { count: number; total: Pence; figure: strin
 export const SCREENSHOT_SPLIT_OTHERS_LINE = "I haven't added the other payments on the screen.";
 
 /** Split words beside a screen with no clear payment out in the account's currency (money in only, or too unsure). Nothing saved. */
-export const SCREENSHOT_SPLIT_NONE_LINE = 'I couldn\'t see a payment out on that screenshot to split. Say it with the amount, like "split £60 with Jay".';
+export const screenshotSplitNoneLine = (): string => `I couldn't see a payment out on that screenshot to split. Say it with the amount, like "split ${exampleAmount(6_000, 'jacket')} with Jay".`;
+// R8-5: kept for callers not yet moved to the function above; it is the pound form only (a naira user must get the function's).
+export const SCREENSHOT_SPLIT_NONE_LINE = withCurrency('GBP', screenshotSplitNoneLine);

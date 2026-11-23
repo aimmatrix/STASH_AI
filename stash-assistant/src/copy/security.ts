@@ -21,8 +21,8 @@ export const FACE_ID_FULL = "You've added as many as Stash allows.";
 export const faceIdRemoveLink = (url: string): string => `To remove Face ID, confirm it's you: ${url}`;
 /** "remove face id" with none added. */
 export const FACE_ID_NONE = "You don't have Face ID set up with Stash.";
-/** No link could be made (no web address): nothing changes. */
-export const LOCK_UNAVAILABLE = "I can't do that just now. Try again later.";
+/** No link could be made (no web address): nothing changes. (R8-11: says what and when, never a bare "try again later".) */
+export const LOCK_UNAVAILABLE = "I can't set that up just now. Ask me again in a few minutes.";
 
 /** S4.3, with Face ID: replacing confirmed pay-back details waits for one glance on the page. */
 export const payeeChangeVerify = (url: string): string => `To change your pay-back details, confirm it's you: ${url}`;
@@ -46,7 +46,8 @@ export const DORMANT_FRESH_START_DONE = 'Done. Your old details are gone. Text m
 /** Rework 1: a dormant number's bank sign-in returned an account this record does not hold (the link page says it; nothing changed). */
 export const DORMANT_OTHER_BANK = "That isn't the bank account on this Stash, so nothing changed. Head back to the chat.";
 /** S4.5: a proof exists but no link could be made just now (rework 1: also a record that may not be removed by a fresh start). */
-export const DORMANT_TRY_LATER = "It's been a while. I can't confirm it's you just now, so try again later.";
+// (R8-11: a when, and a way out for someone who can never be confirmed from here, a paying account with no Face ID or bank.)
+export const DORMANT_TRY_LATER = "It's been a while and I can't confirm it's you just now. Try again in a few minutes, or email support@stashai.co.uk.";
 
 // S6.4: one line, sent at once as the reply to the person's own action (never the day's proactive message). P4 audit: each ends with
 // NOTICE_NOT_YOU's words, naming the NOT ME reply (brain/lockTurn.ts notMeTurn), which can only cancel or undo (lock/notMe.ts).
@@ -62,12 +63,12 @@ export const NOTICE_PRIVATE_OFF = 'Private mode is off. Not you? Reply NOT ME.';
  * P4 audit (PASSKEY_ENABLED=1): the one reply to NOT ME (lock/notMe.ts), whatever it found to cancel. It names nothing of the record, so
  * it is safe whoever holds the phone. Never a strong passkey and never confirmed pay-back details are touched, so it does not claim to.
  */
-export const NOT_ME_DONE = "Done. I've cancelled anything not yet in force: a waiting payback change, open links and Face ID added in the last 12 hours.";
+export const NOT_ME_DONE = "Done. I've cancelled anything not yet in force: a waiting pay-back change, open links and Face ID added in the last 12 hours.";
 /**
  * Security audit (16 Nov, send money): the same reply while SEND_MONEY_ENABLED=1 too, when NOT ME also removes the people to pay saved in
  * the last 12 hours (lock/notMe.ts). Names nothing of the record. Send money off: NOT_ME_DONE above, exactly as before.
  */
-export const NOT_ME_DONE_SEND = "Done. I've cancelled anything not yet in force: a waiting payback change, open links, and Face ID or people to pay added in the last 12 hours.";
+export const NOT_ME_DONE_SEND = "Done. I've cancelled anything not yet in force: a waiting pay-back change, open links, and Face ID or people to pay added in the last 12 hours.";
 /**
  * Security audit (16 Nov, SEND_MONEY_ENABLED=1 with PASSKEY_ENABLED=1): added as the last line of the reply that goes out when a new
  * person to pay is saved (brain/sendMoneyTurn.ts: the approval link, or "couldn't set up"), never a message of its own. Names no bank
@@ -92,7 +93,7 @@ export const privateLocked = (url: string): string => `That's private. See it he
 /** A held message's locked part, released after the hidden form: the rest of it went in chat. */
 export const privateLockedRest = (url: string): string => `The rest is private. See it here: ${url}`;
 /** FAIL-SAFE: a locked topic and no link could be made just now. Nothing of the answer is said. */
-export const PRIVATE_LOCKED_LATER = "That's private, and I can't open it just now. Try again later.";
+export const PRIVATE_LOCKED_LATER = "That's private, and I can't open it just now. Ask me again in a few minutes.";
 /** A question about one of their payments (it names the payer or shop and the amount): read on the page, answered here as usual. */
 export const privateQuestion = (url: string): string => `Quick one about one of your payments. See it here, then reply in this chat: ${url}`;
 /**
@@ -128,7 +129,8 @@ export const dataSendPayees = (count: number): string => `${count} saved payee${
 export function dataSummary(parts: string[], o: { removeBank: boolean; hasBank: boolean; export: boolean }): string {
   const list = ['your name and number', ...parts.filter(Boolean)];
   const items = list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}` : list[0];
-  const lines = [`Here's what I keep: ${items}. Never sold, and only you can see it.`];
+  // R8-7 / R3-15: never "only you": Stash's server, the app that carries the chat and the AI provider handle it (copy/product.ts WHO_SEES).
+  const lines = [`Here's what I keep: ${items}. Never sold, and nobody else using Stash can see it.`];
   if (o.export) lines.push('For a copy, text EXPORT MY DATA.');
   lines.push(o.hasBank
     ? `To delete it all, text DELETE MY DATA. ${o.removeBank ? 'To disconnect your bank, text REMOVE BANK.' : 'To disconnect your bank, remove Stash in your banking app.'}`
@@ -158,9 +160,14 @@ export const SAFETY_MOVE_MONEY = "No. I can only read your bank, never move mone
  * app, and Stash holds nothing that can approve one (bank/plaidPayments.ts PLAID_PAYMENT_PATHS).
  */
 export const SAFETY_MOVE_MONEY_SEND = "Not without your approval. I read your bank, and I only set a payment up when you ask me to. You approve every payment yourself in your bank's app. I can't approve one.";
-export const SAFETY_DATA_SAFE = "Only you. It's encrypted, never sold, and you can delete it any time by texting DELETE MY DATA.";
-/** Sent only while it is true (brain/safetyTurn.ts trainingLineTrue): PROVIDER_GUARD=1 and every callable provider confirmed. */
-export const SAFETY_AI_TRAINING = "No. We don't use your messages or bank data to train AI, and the AI service we use doesn't either.";
+/** R8-7 / R3-15: "Only you." was not true (Stash's server, the chat app and the AI provider handle it); the same words as TRUST_DATA. */
+export const SAFETY_DATA_SAFE = "Nobody else using Stash can see it. It's stored encrypted, never sold, and you can delete it any time by texting DELETE MY DATA.";
+/**
+ * Sent only while it is true (brain/safetyTurn.ts trainingLineTrue): PROVIDER_GUARD=1 and every callable provider confirmed. R8-7 (23 Nov
+ * 2026): it ends after "AI". The old second clause ("and the AI service we use doesn't either") is a promise about the provider that
+ * depends on its account tier and contract; it can come back once the owner has that agreement on file.
+ */
+export const SAFETY_AI_TRAINING = "No. We don't use your messages or bank data to train AI.";
 export const SAFETY_REALLY_STASH = "Yes, this is Stash. I'll never ask for a card number, password, PIN or code, and never ask you to move money.";
 
 // ---- S6.3 the scam warning (SCAM_GUARD_ENABLED=1): one line added to the normal reply, at most SCAM_LINE_PER_DAY a day. ----

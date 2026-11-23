@@ -164,7 +164,7 @@ export async function requestTurn(state: UserState, raw: string, c: RequestTurnC
   }
   // create
   if (ask.problem === 'foreign') { await c.say('reply', copy.REQUEST_FOREIGN); return true; }
-  if (ask.problem || !ask.amountMinor) { await c.say('question', copy.REQUEST_NO_AMOUNT); return true; }
+  if (ask.problem || !ask.amountMinor) { await c.say('question', copy.requestNoAmountLine()); return true; }
   if (ask.amountMinor > requestMax(currency)) { await c.say('reply', copy.REQUEST_TOO_BIG(pageAmount(requestMax(currency), currency))); return true; }
   const request = createRequest(state, {
     amountMinor: ask.amountMinor, currency, now: c.now,

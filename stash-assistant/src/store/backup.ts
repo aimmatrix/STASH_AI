@@ -69,9 +69,18 @@ function isStashBackup(file: string): boolean {
  * events tables) is ever deleted; anything else in the folder, any file it cannot read, a link, a database with a lock file or a
  * write-ahead log beside it (a live one), and the paths in `keep` (the new backup, the live database) are left alone. A file that cannot be deleted is skipped. Returns the names deleted.
  */
-export function pruneOldBackups(dir: string, now: Date, keep: readonly string[] = []): string[] {
+/** The daily backups the server makes (store/dailyBackup.ts). */
+export const DAILY_BACKUP_NAME = /^daily-\d{4}-\d{2}-\d{2}\.sqlite$/;
+
+/**
+ * `dailyKeepDays` (production readiness, R6-4): the daily copies are kept this many days instead (7 when an off-box copy is kept,
+ * store/offsite.ts); every other backup in the folder still keeps BACKUP_KEEP_DAYS. It can only shorten the keeping time of a daily copy.
+ */
+export function pruneOldBackups(dir: string, now: Date, keep: readonly string[] = [], dailyKeepDays: number = BACKUP_KEEP_DAYS): string[] {
   if (!Number.isFinite(now.getTime())) return [];
   const cutoff = now.getTime() - BACKUP_KEEP_DAYS * 24 * 60 * 60 * 1000;
+  const dailyDays = Number.isFinite(dailyKeepDays) && dailyKeepDays >= 1 ? Math.min(dailyKeepDays, BACKUP_KEEP_DAYS) : BACKUP_KEEP_DAYS;
+  const dailyCutoff = now.getTime() - dailyDays * 24 * 60 * 60 * 1000;
   const real = (p: string): string => { try { return realpathSync(p); } catch { return resolve(p); } };
   const kept = new Set(keep.flatMap((p) => [resolve(p), real(p)]));
   let names: string[];
@@ -84,7 +93,7 @@ export function pruneOldBackups(dir: string, now: Date, keep: readonly string[] 
     if (existsSync(`${file}.lock`) || existsSync(`${file}-wal`)) continue;
     try {
       const st = lstatSync(file);
-      if (!st.isFile() || st.mtimeMs >= cutoff) continue;
+      if (!st.isFile() || st.mtimeMs >= (DAILY_BACKUP_NAME.test(name) ? dailyCutoff : cutoff)) continue;
     } catch { continue; }
     if (!isStashBackup(file)) continue;
     try { unlinkSync(file); gone.push(name); } catch { /* left for the next run */ }

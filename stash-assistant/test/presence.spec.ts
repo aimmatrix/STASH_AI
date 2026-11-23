@@ -205,7 +205,8 @@ async function server(o: { env?: Record<string, string>; stopped?: boolean; dele
   const noop = async () => {};
   const handlers: AppHandlers = {
     onboard: async () => ({ userId: 'u1' }),
-    inbound: async () => { order.push('brain'); },
+    // R5-4: the route hands the bubble's wait to the handler, which awaits it inside the person's lane (server/inbound.ts handleOne).
+    inbound: async (i) => { await i.ready; order.push('brain'); },
     view: () => ({}) as UserView,
     scenario: noop, setClock: noop, advanceClock: noop, reset: noop, setWhatsApp: () => {}, setIMessage: () => {},
   };

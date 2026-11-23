@@ -11,7 +11,8 @@
 //      its stored payments keep their owner and a later link lands its history once.
 //   2. every live token is ended: the link page (/link: a fresh, already-expired token; the next link text makes a working one), the
 //      add-a-bank page, every re-link page, the pay and billing pages (/pay, /billing), every split request page (/s: the split gets a new
-//      token nobody has; the person can send it again) and every verify link (/verify) with any passkey challenge issued for one.
+//      token nobody has; the person can send it again), every verify link (/verify) with any passkey challenge issued for one, and
+//      (production readiness R5-10) every pay-request page (/r) and the pay profile (/p), ended as STOP ends them.
 //   2b. (send money) every saved send payee and any send flow waiting for a YES is cleared: none is trusted after a break-in (the person
 //      types the details again). A payment already at the bank is not touched.
 //   3. counts only are returned: links ended, failures by provider, tokens ended by kind. Never a token, a person or a provider message.
@@ -23,6 +24,7 @@
 // hold a working credential). Tokens are ended for everyone, linked or not.
 import { newToken } from '../brain/identity';
 import { banksOf, revokeRecord } from '../bank/banks';
+import { endRequestPages } from '../request/token';
 import type { Providers } from '../bank';
 import type { Vault } from '../bank/vault';
 import type { BankProviderId, BankSync, Deps, Store, UserState } from '../types';
@@ -64,6 +66,9 @@ function tokensOf(state: UserState): TokenCounts {
   for (const b of banksOf(state)) if (b.relinkToken) t.relink += 1;
   if (state.profile.payToken) t.pay += 1;
   if (state.profile.billingToken) t.pay += 1; // D1: the billing link's own token counts with the pay link's
+  // Production readiness R5-10: the pay-request pages (/r) and the pay profile (/p) count with the pay links too (no new count name).
+  t.pay += (state.requests ?? []).filter((r) => r.status === 'open' || r.status === 'claimed').length;
+  if (state.payProfile && !state.payProfile.endedAt) t.pay += 1;
   t.split += (state.splits ?? []).filter((s) => !!s.token).length;
   t.verify += (state.verifyLinks ?? []).length;
   return t;
@@ -93,7 +98,7 @@ function clearSendMoney(state: UserState, counts: LockdownCounts): void {
 }
 
 /** Ends every token on the record. Mutates `state` (the caller saves it). */
-export function endTokens(state: UserState): void {
+export function endTokens(state: UserState, now: Date = new Date()): void {
   const ob = state.onboarding;
   if (ob?.linkToken) {
     ob.linkToken = newToken(); // known to nobody, and already expired (no issue time): the next link text makes a working one
@@ -113,6 +118,9 @@ export function endTokens(state: UserState): void {
   for (const s of state.splits ?? []) if (s.token) s.token = newToken();
   delete state.verifyLinks;
   if (state.passkey?.challenge) delete state.passkey.challenge;
+  // R5-10: every pay-request page (/r, 60 days) and the pay profile (/p, until STOP) end too: they show the person's sort code and account
+  // number. The same ending as STOP (request/token.ts endRequestPages); the next ask makes new links.
+  endRequestPages(state, now);
 }
 
 /** The bank record without its connection (as bank/stopped.ts dropConnection, without the stop's own marker). */
@@ -161,7 +169,7 @@ export async function runLockdown(o: LockdownOptions): Promise<LockdownCounts> {
   const one = async (state: UserState): Promise<void> => {
     // Tokens first (counted, then ended), so a re-link token queued below by --notify is the only one left.
     add(counts.tokens, tokensOf(state));
-    endTokens(state);
+    endTokens(state, now());
     clearSendMoney(state, counts);
     for (const bank of banksOf(state)) {
       // Audit 16 Nov: a bank with no credential (already needing a re-link, or none was ever stored) can still hold a sealed payee offer

@@ -15,7 +15,7 @@ import * as copy from '../copy/messages';
 import * as lc from '../copy/linking';
 import { longDay } from '../copy/billing';
 import { founderIntro } from '../billing/founders';
-import { bankStateFrom } from '../bank/state';
+import { bankStateFrom, credentialDropped } from '../bank/state';
 import { banksOf, multiBankOn, newBankId } from '../bank/banks';
 import { mergeFetched } from '../bank/sync';
 import { COUNTRIES, countryFromPhone, parseCountryReply, syncTimeZone, timeZoneFor } from '../bank/countries';
@@ -39,6 +39,7 @@ import { homeQuestionFor } from './homeTurn';
 import { firstNameOf } from './prompt';
 import { markFlowAsked } from './lastThing';
 import { signupPayeeAsk } from './payeeTurn';
+import { startTrialAtLink } from './trial';
 
 /** How many clarifying questions the first chat may ask, one per answer (same as onboard.ts). */
 const FIRST_QUESTIONS = 3;
@@ -278,6 +279,8 @@ const LINK_HELP_RE = /^(?:help|info|what is this|whats this|what's this|what is 
 const LINK_SAFE_RE = /\b(?:safe|secure|security|scam|trust|legit|take my money|move my money|steal|see my password|my password|my login)\b/;
 /** Hardening C9: how long reading the bank may take before the reply says it is slow. */
 export const READING_SLOW_MS = 2 * 60 * 1000;
+/** Production readiness (R7-2): past this the reading job is taken as dead (it takes seconds) and its missing part is sent instead. */
+export const READING_STUCK_MS = 10 * 60 * 1000;
 
 export interface LinkingHooks {
   say: Say;
@@ -294,7 +297,13 @@ export async function linkingReply(deps: Deps, state: UserState, raw: string, no
   switch (ob.step) {
     case 'country': {
       const picked = parseCountryReply(raw);
-      if (!picked) { await h.say('link', lc.askCountry()); return true; }
+      // Production readiness (R7-10): an answer that is none of the choices (another country) is told once that only these countries
+      // work for now, with how to answer or leave; after that the plain question again.
+      if (!picked) {
+        const told = state.outbox.some((m) => m.text === lc.countryNotYet());
+        await h.say('link', told ? lc.askCountry() : lc.countryNotYet());
+        return true;
+      }
       setCountry(state, picked);
       ob.step = 'link';
       const url = linkUrl(deps, freshToken(state, now));
@@ -322,6 +331,9 @@ export async function linkingReply(deps: Deps, state: UserState, raw: string, no
     case 'reading': {
       // Hardening C9 (UX-2): reading that is taking long says so, once it has been READING_SLOW_MS.
       const since = ob.linkedAt ? now.getTime() - Date.parse(ob.linkedAt) : 0;
+      // Production readiness (R7-2): past READING_STUCK_MS the job that reads the bank has died (a restart, a throw): the bank is linked,
+      // so the part it never sent (the payment profile, or the first look) is sent now, never the same nudge for ever.
+      if (since > READING_STUCK_MS) { await withCurrency(state.profile.currency, () => finishReading(state, now, h.say)); return true; }
       await h.say('reply', since > READING_SLOW_MS ? lc.READING_SLOW : lc.readingNudge());
       return true;
     }
@@ -472,6 +484,16 @@ export async function completeLink(deps: Deps, state: UserState, linked: LinkedB
     return;
   }
   const say: Say = async (kind, text, o) => { await deps.send(userId, kind, text, o); };
+  // A real bank (not the demo): keep what the daily sync needs, with the credential sealed (bank/state.ts).
+  const bank = bankStateFrom(linked, { vault: deps.bank?.vault, userId, today, now, log: deps.log });
+  // Production readiness (R6-2, second lock): the bank gave a key that could not be stored. Such a link could never be read again or
+  // ended, so it is ended at the bank now, nothing of it is kept (the person is still at the link step), and one line brings a fresh link.
+  if (credentialDropped(linked, bank)) {
+    await revokeLinked(deps, linked, userId);
+    await say('link', lc.linkNotKept(linkUrl(deps, freshToken(state, now))));
+    deps.store.put(state);
+    return;
+  }
   const cashCurrency = state.profile.currency;
 
   state.profile.currency = linked.currency;
@@ -482,6 +504,7 @@ export async function completeLink(deps: Deps, state: UserState, linked: LinkedB
   ob.institution = linked.institution;
   ob.accounts = linked.accounts.length;
   ob.linkedAt = now.toISOString();
+  startTrialAtLink(state, now); // production readiness (R7-3): the 7 free days run from the link when that is later
   ob.linkToken = newToken(); // the used link can't be replayed
   ob.linkMeta = undefined;
   // The bank's history replaces anything else, but cash logs they made stay (linkedHistory: merged as the sync does).
@@ -489,8 +512,6 @@ export async function completeLink(deps: Deps, state: UserState, linked: LinkedB
     mergeCash: cashCurrency === linked.currency, today,
   });
   state.txns = [...txns, ...cash];
-  // A real bank (not the demo): keep what the daily sync needs, with the credential sealed (bank/state.ts).
-  const bank = bankStateFrom(linked, { vault: deps.bank?.vault, userId, today, now, log: deps.log });
   // Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only; unset, the record is exactly as before): the record's id, the bank's name and the link time.
   if (bank && multiBankOn()) Object.assign(bank, { id: newBankId(), institution: linked.institution, linkedAt: now.toISOString() });
   if (bank) state.bank = bank;
@@ -510,15 +531,9 @@ export async function completeLink(deps: Deps, state: UserState, linked: LinkedB
       deps.log?.(`categorise ${maskUserId(userId)}: rules ${res.stats.fromRules}, library ${res.stats.fromLibrary}, ai ${res.stats.fromAi}, unknown ${res.stats.unresolved}, ai calls ${res.stats.aiCalls}`);
     }
     if (!stillThere(deps, state)) return;
-    // Owner, 21 Nov 2026 (REQUESTS_ENABLED=1 only; otherwise null and the digest follows as before): the payment profile first, so the
-    // payment link works from day one. Its answer (router.ts, afterSignupPayee) brings the digest.
-    const profile = signupPayeeAsk(state, now);
-    if (profile) {
-      ob.step = 'payee';
-      await say('question', profile.text, profile.threadMask ? { threadMask: profile.threadMask } : undefined);
-      return;
-    }
-    await sendFirstLook(state, now, say);
+    // Production readiness (R7-2): already finished by a text from them (or the tick's sweep) while this was slow: nothing twice.
+    if (ob.step !== 'reading') return;
+    await finishReading(state, now, say);
   });
   // Deleted at any point while the bank was being read: nothing is saved back, and the bank is told to let go.
   if (!stillThere(deps, state)) { await revokeLinked(deps, linked, userId); return; }
@@ -538,6 +553,43 @@ export function linkedHistory(
   if (logs.length === 0) return { txns: imported, cash: [] };
   const m = mergeFetched(logs, imported, { pendingComplete: false, mergeCash: o.mergeCash, today: o.today });
   return { txns: m.added, cash: m.kept };
+}
+
+/**
+ * The step after the bank is read: (REQUESTS_ENABLED=1) the payment profile first, so the payment link works from day one (its answer,
+ * router.ts afterSignupPayee, brings the digest); otherwise the first look. Production readiness (R7-2): also the way out of a 'reading'
+ * step whose job died (linkingReply, finishStuckReading).
+ */
+async function finishReading(state: UserState, now: Date, say: Say): Promise<void> {
+  const ob = state.onboarding!;
+  // Owner, 21 Nov 2026 (REQUESTS_ENABLED=1 only; otherwise null and the digest follows as before).
+  const profile = signupPayeeAsk(state, now);
+  if (profile) {
+    ob.step = 'payee';
+    await say('question', profile.text, profile.threadMask ? { threadMask: profile.threadMask } : undefined);
+    return;
+  }
+  await sendFirstLook(state, now, say);
+}
+
+/**
+ * Production readiness (R7-2), from the scheduler's tick (and so straight after a restart): everyone left in 'reading' for over
+ * READING_STUCK_MS gets the part the dead job never sent, unprompted. A stopped person is left (nothing goes to them). Never throws.
+ */
+export async function finishStuckReading(deps: Deps, now: Date): Promise<void> {
+  for (const { profile } of deps.store.list()) {
+    const state = deps.store.get(profile.userId);
+    const ob = state?.onboarding;
+    if (!state || !ob || ob.step !== 'reading' || !ob.linkedAt || state.profile.stopped) continue;
+    if (now.getTime() - Date.parse(ob.linkedAt) <= READING_STUCK_MS) continue;
+    try {
+      const say: Say = async (kind, text, o) => { await deps.send(profile.userId, kind, text, o); };
+      await withCurrency(state.profile.currency, () => finishReading(state, now, say));
+      if (stillThere(deps, state)) deps.store.put(state);
+    } catch (err) {
+      deps.log?.(`reading for ${maskUserId(profile.userId)} not finished (${err instanceof Error ? err.name : 'error'})`);
+    }
+  }
 }
 
 /** The first look at their money (the digest, ending with the goal question): the step after the bank is read (and the payment profile). */

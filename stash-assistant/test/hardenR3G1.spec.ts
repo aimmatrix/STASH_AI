@@ -82,12 +82,18 @@ describe('R3 group 1: texts that are not the answer are handled as themselves', 
 });
 
 describe('R3 group 1: bare replies and ways out', () => {
-  it.each(['1', 'yes'])('T5 EDGE-6: a stray "%s" more than 30 minutes after the question was shown times out and changes nothing', async (text) => {
+  // (Production readiness R1-2, 23 Nov 2026: this pinned the lost answer. A late bare reply still changes nothing, but the question is now
+  // shown again instead of "timed out", so the person's next reply answers it.)
+  it.each(['1', 'yes'])('T5 EDGE-6: a stray "%s" more than 30 minutes after the question was shown changes nothing and asks the question again', async (text) => {
     const w = await fresh('priya');
     w.clock.advanceMinutes(31);
     const before = w.snapshot();
-    expect(await w.say(text)).toEqual(["That question timed out, so I haven't saved anything. Tell me again and I'll ask afresh."]);
+    const out = await w.say(text);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatch(/^That was a while ago, so here's the question again\. Nothing's saved yet\.\n\n/);
+    expect(out[0]).toContain('BEAN THERE CAFE LTD');
     expect(w.snapshot()).toEqual(before);
+    expect((await w.say('1')).join('\n')).toMatch(/^Got it, I'll plan on £\d+ a week from BEAN THERE CAFE LTD/);
   });
 
   it.each(['cancel', 'never mind'])('T2 SPLIT-5/SPLIT-7: "%s" skips the set-up question; it never answers it or opens billing', async (text) => {

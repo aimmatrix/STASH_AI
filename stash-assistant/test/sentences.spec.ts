@@ -1046,14 +1046,17 @@ describe('"1", "2", "yes" and "no" only answer a question that is open and recen
     expect(w.store.require(w.userId).questions.find((x) => x.id === q.id)?.status).toBe('answered');
   });
 
-  it('an old leftover question cannot capture "1": it is noted and nothing changes (the 24 h skip retires the question; it is not re-asked)', async () => {
+  // (Production readiness R1-2, 23 Nov 2026: this pinned the lost answer ("timed out", then "Okay" to the second try). An old question
+  // still never captures "1", but it is shown again so the next reply can answer it.)
+  it('an old leftover question cannot capture "1": nothing changes and the question is asked again', async () => {
     const w = await world('GBP', { keepQuestions: true });
     const q = w.state.questions.find((x) => x.status === 'asked')!;
     const before = w.state.txns.length;
     w.clock.advanceMinutes(OPEN_QUESTION_MS / 60_000 + 1);
     const out = await w.say('1');
     expect(out).toHaveLength(1);
-    expect(out[0].text).toBe(TIMED_OUT);
+    expect(out[0].text).toMatch(/^That was a while ago, so here's the question again\. Nothing's saved yet\.\n\n/);
+    expect(out[0].text).not.toBe(TIMED_OUT);
     const after = w.store.require(w.userId);
     expect(after.questions.find((x) => x.id === q.id)?.status).toBe('asked');
     expect(after.rules).toEqual(w.state.rules);
@@ -1070,13 +1073,12 @@ describe('"1", "2", "yes" and "no" only answer a question that is open and recen
     expect(w.store.require(w.userId).questions.find((x) => x.id === q.id)?.status).toBe('answered');
   });
 
-  it('"yes" and "no" are the same: an old yes/no question is not answered a day later', async () => {
+  // (Production readiness R1-2: each bare reply a day later is no answer; the question is shown again instead of being lost.)
+  it.each(['yes', 'no', '2', '3'])('"%s" a day later does not answer the old question: it is asked again', async (text) => {
     const w = await world('GBP', { keepQuestions: true });
     w.clock.advanceMinutes(24 * 60);
-    for (const text of ['yes', 'no', '2', '3']) {
-      const out = await w.say(text);
-      expect(out.map((m) => m.text), text).toEqual([text === 'yes' ? lateLine(text) : lateLine('no')]); // (once said, it is not a question any more)
-    }
+    const out = await w.say(text);
+    expect(out.map((m) => m.text)[0], text).toMatch(/^That was a while ago, so here's the question again\./);
     expect(w.store.require(w.userId).questions.some((q) => q.status === 'answered')).toBe(false);
   });
 
@@ -1270,7 +1272,8 @@ describe('the shortfall question: bills and goals come to more than the money St
     try {
       const s = await signUpSam();
       const out = await s.say('what can I spend today?');
-      expect(out[0].text).toContain('to spend today');
+      // (Production readiness R4-4: with no income the week is £0 and nothing is spent: explained, not "£0 to spend today".)
+      expect(out[0].text).toMatch(/to spend today|Your week is £0 for now/);
       expect(s.state().flow).toBeUndefined();
     } finally {
       spy.mockRestore();

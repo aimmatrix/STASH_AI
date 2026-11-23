@@ -136,13 +136,14 @@ describe('before a bank is linked (BANK_REQUIRED=1): every message gets the link
     const { w, userId } = await prelink();
     expect((await sayAs(w, userId, 'help')).map((m) => m.text)).toEqual([lc.bankRequiredHelp()]);
     expect((await sayAs(w, userId, 'billing'))[0].kind).toBe('billing');
-    // The free week has ended: any text gets the pay link (paying), not the link step.
+    // Production readiness (R7-3, owner rule): was "the free week has ended: any text gets the pay link". The free week now runs from the
+    // bank link, so before the link the pay gate never answers: the person is shown the link step, and can still pay from BILLING.
     const s = w.store.require(userId);
     s.profile.trialEndsAt = at(D(-5), '09:00');
     w.store.put(s);
     const pay = await sayAs(w, userId, 'what can I spend today');
-    expect(pay[0].kind).toBe('trial');
-    expect(pay[0].text).toContain('/pay/');
+    expect(pay[0].kind).not.toBe('trial');
+    expect(pay[0].text).not.toContain('/pay/');
     const del = await sayAs(w, userId, 'delete my data');
     expect(del[0].kind).toBe('optout');
     expect(w.store.require(userId).flags.deleteAskedAt).toBeDefined();

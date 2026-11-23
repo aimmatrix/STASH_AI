@@ -62,7 +62,10 @@ Keys: `STORE_KEY` (every person's record), `BANK_TOKEN_KEY` (bank credentials), 
    the server opens and closes the file cleanly.
 4. Move the new values into `STORE_KEY` / `BANK_TOKEN_KEY` / `ANALYTICS_KEY`, delete the `*_NEXT` variables, delete `RUN_BEFORE_START`,
    deploy. Check the start.
-5. The backup the rekey made opens only with the OLD keys. Keep the old keys with it until the new start is confirmed, then delete both.
+5. The backup the rekey made (`/app/data/backups/stash.sqlite.pre-rekey-<time>`) opens only with the OLD keys. Keep the old keys with it
+   until the new start is confirmed, then delete both. If you forget, the daily prune deletes that file after 30 days like any backup.
+   The erasure list (`erasures.log`) is tied to the key too: lines written before the rekey are skipped under the new key (one start-up
+   line says how many) and read again only if the old key is ever used to open an old backup.
 
 ## 3. Changing each provider's key, and where
 
@@ -86,14 +89,35 @@ Change the key at the provider first, then put the new one in Railway's variable
 
 ## 4. Restoring from a backup
 
-Backups are made by `npm run backup` (kept 30 days in the same folder) and by Railway's own volume backups (`docs/hosting.md`
-section 6). Every backup opens only with the `STORE_KEY` and `BANK_TOKEN_KEY` it was made with.
+Backups come from three places: the server's own daily copy (`/app/data/backups/daily-YYYY-MM-DD.sqlite`, 7 days on the volume when an
+off-box copy is kept, else 30), the off-box copy of each daily backup in the `BACKUP_S3_*` bucket (`docs/hosting.md` section 6), and
+`npm run backup` by hand. Railway's own volume backups are a fourth. Every backup opens only with the `STORE_KEY` and `BANK_TOKEN_KEY`
+it was made with.
 
-1. Stop the server (or use Railway's **Backups** tab, **Restore**, which mounts a new volume from its backup).
-2. For a file backup: copy it to `/app/data/stash.sqlite` with the server stopped (keep the current file renamed beside it), make sure
-   the keys in the variables are the ones the backup was made with, and start.
-3. Everything after the backup is gone for everyone: new messages, new spends, sign-ups. Records removed since (a "delete my data")
-   come back: delete them again by hand (`[OWNER: no tool exists for this yet]`).
+Never copy a backup over `stash.sqlite` by hand. The database runs in WAL mode: after a crash its `stash.sqlite-wal` and
+`stash.sqlite-shm` are not empty, and SQLite would replay that old log onto the backup (a damaged database, or quietly wrong data).
+`npm run restore` does it safely.
+
+1. Stop the server. On Railway the shell lives inside the server's container, so run the restore as a one-off before start: set
+   `RUN_BEFORE_START` to `npm run restore -- /app/data/backups/daily-2026-11-20.sqlite` (the file you want) and let it redeploy.
+2. Read the deploy log. The restore:
+   - refuses, changing nothing, if the server still holds the database, if the backup is not a Stash database this version can open,
+     if it fails its integrity check, or if it does not open with the `STORE_KEY` in the variables (a backup made before a rekey needs
+     the old key);
+   - moves `stash.sqlite` and its `-wal`, `-shm` and `-journal` aside as `stash.sqlite.before-restore-<time>` (never deletes them);
+   - copies the backup in, checks it again, and prints `Restored N user(s)`. If the copy fails its check it puts the old files back.
+3. Delete `RUN_BEFORE_START` straight away, or the restore runs again at every start.
+4. The server starts on the restored data. Before the scheduler runs, it removes again anyone who asked to be deleted after the backup
+   was made (the erasure list, `/app/data/erasures.log`; the log line says `N record(s) deleted earlier were in the database again`).
+5. Everything else after the backup is gone for everyone: new messages, new spends, sign-ups.
+6. Once the restored service is confirmed healthy, delete the `*.before-restore-*` files (they are a full copy of the old database).
+
+A backup from the off-box bucket, or a restore onto a NEW volume (the old one lost): download the backup file and `erasures.log` from
+the bucket (the bucket's own web console, or any S3 tool with the backup key), put both in `/app/data` of the new volume (`railway ssh`,
+or `scp` as in `docs/hosting.md` section 5), then run step 1 with that file. Without `erasures.log` beside it, people deleted since the
+backup come back and must be deleted again by hand.
+
+Rehearse it once before launch on a scratch Railway service with a copy of a real backup (`docs/hosting.md`, demo-to-production checklist).
 
 ## 5. Who must be told, and by when
 

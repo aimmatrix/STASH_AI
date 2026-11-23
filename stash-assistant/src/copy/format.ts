@@ -38,6 +38,23 @@ export function exampleMoney(name: keyof typeof EXAMPLE_AMOUNTS): string {
   return formatMoney(EXAMPLE_AMOUNTS[name][currentCurrency()]);
 }
 
+/**
+ * R8-5 (23 Nov 2026): an example amount in a fixed line, in minor units. On a pound account it is `gbp`, exactly the figure the line was
+ * written with (so the UK wording does not change); in any other currency it is the named example (`exampleMoney`), so a naira, US or
+ * Canadian person is never told to text "£20" and then refused for copying it.
+ */
+export function exampleMinor(gbp: Pence, name: keyof typeof EXAMPLE_AMOUNTS): Pence {
+  return currentCurrency() === 'GBP' ? gbp : EXAMPLE_AMOUNTS[name][currentCurrency()];
+}
+/** The same, shown in the house format ('£20' on a pound account, '₦5,000' on a naira one). */
+export function exampleAmount(gbp: Pence, name: keyof typeof EXAMPLE_AMOUNTS): string {
+  return formatMoney(exampleMinor(gbp, name));
+}
+/** R8-6: true on a pound account, the one place UK-only pointers (MoneyHelper, HMRC, "your UK bank") belong. */
+export function poundAccount(): boolean {
+  return currentCurrency() === 'GBP';
+}
+
 /** 'Fri 14 Nov' */
 export function day(d: IsoDay): string {
   return formatDayShort(d);

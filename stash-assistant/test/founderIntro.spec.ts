@@ -26,9 +26,11 @@ const FIRST = [
   '• Weekly budgets, with daily insights and a weekly recap every Sunday',
   '• Save up for goals',
 ].join('\n');
-const STANDARD = `${FIRST}\nYou get 7 days free, no card needed.`;
-const BETA = `${FIRST}\nYou have early access, so Stash is free until three months after launch, no card needed.`;
-const dated = (day: string) => `${FIRST}\nYou have early access, so Stash is free until ${day}, no card needed.`;
+// Production readiness (R7-12): the last sentence now also says how to stop (", and you can text STOP any time to stop.").
+const STOP = ', and you can text STOP any time to stop.';
+const STANDARD = `${FIRST}\nYou get 7 days free, no card needed${STOP}`;
+const BETA = `${FIRST}\nYou have early access, so Stash is free until three months after launch, no card needed${STOP}`;
+const dated = (day: string) => `${FIRST}\nYou have early access, so Stash is free until ${day}, no card needed${STOP}`;
 
 beforeEach(() => { delete process.env.LAUNCH_DATE; setFounderList(founderListFrom([{ phone: FOUNDER, email: FOUNDER_EMAIL }, { phone: FOUNDER_NG }])); });
 afterEach(() => { delete process.env.LAUNCH_DATE; setFounderList(null); });

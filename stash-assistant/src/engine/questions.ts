@@ -147,6 +147,7 @@ function cadencePhrase(c: Obligation['cadence']): string {
   switch (c) {
     case 'weekly': return 'each week';
     case 'fortnightly': return 'every 2 weeks';
+    case 'semi_monthly': return 'twice a month'; // (R4-2)
     case 'four_weekly': return 'every 4 weeks';
     case 'monthly': return 'each month';
     case 'quarterly': return 'every 3 months';
@@ -171,6 +172,7 @@ function incomePhrase(s: IncomeStream): string {
   switch (s.cadence) {
     case 'weekly': return 'most weeks';
     case 'fortnightly': return 'every couple of weeks';
+    case 'semi_monthly': return 'twice a month'; // (R4-2)
     case 'four_weekly': return 'every 4 weeks';
     case 'monthly': return 'most months';
     case 'quarterly': return 'every few months';

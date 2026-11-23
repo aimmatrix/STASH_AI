@@ -24,6 +24,7 @@ import { featureOn } from '../features';
 import { shopKeyOf, shopLabel } from '../prices/book';
 import { normaliseText } from './rules';
 import { stampPayeeSet } from '../lock/payeeSet';
+import { endPayProfile } from '../request/token';
 
 type Env = Record<string, string | undefined>;
 
@@ -764,6 +765,7 @@ export function forgetKnowledgeRequest(state: UserState, raw: string, now: Date)
     stampPayeeSet(state, now); // security S4.3 rework 1 (PASSKEY_ENABLED=1 only): new details after this are still a change
     delete state.payee;
     delete state.payLinks;
+    endPayProfile(state, now); // production readiness (R5-10): details added again later get a NEW /p/ link, never the old one
     payee = true;
   }
   if (items.length === 0 && !payee && !namedPayee) return null;
@@ -859,6 +861,7 @@ export function forgetAllNow(state: UserState, now: Date): number {
   stampPayeeSet(state, now); // security S4.3 rework 1 (PASSKEY_ENABLED=1 only): new details after this are still a change
   if (state.payee) { delete state.payee; n += 1; }
   if (state.payLinks) { delete state.payLinks; n += 1; }
+  endPayProfile(state, now); // production readiness (R5-10): the old /p/ link ends with the details
   if (state.bank?.payeeOffer) { delete state.bank.payeeOffer; n += 1; }
   return n;
 }

@@ -246,6 +246,7 @@ function liveWorld(o: { simulator?: boolean; fetchImpl?: typeof fetch; failInbou
   const env: Record<string, string | undefined> = {
     TWILIO_ACCOUNT_SID: 'ACtest', TWILIO_AUTH_TOKEN: TWILIO_TOKEN, TWILIO_WHATSAPP_FROM: 'whatsapp:+14155238886',
     ALLOWED_WHATSAPP_NUMBERS: M.phoneE164, PUBLIC_BASE_URL: BASE,
+    WAITLIST_CHECKOUT_ENABLED: '1', // production readiness R5-6: the in-app checkout's logs are pinned here
     LOOPMESSAGE_API_KEY: LOOP_KEY, LOOPMESSAGE_WEBHOOK_SECRET: LOOP_SECRET, ALLOWED_IMESSAGE_NUMBERS: M.phoneE164,
     STRIPE_SECRET_KEY: M.key, STRIPE_WEBHOOK_SECRET: WHSEC,
     ...(o.simulator ? ADMIN_ENV : {}),

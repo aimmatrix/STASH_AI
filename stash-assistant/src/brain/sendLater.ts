@@ -24,7 +24,7 @@ import { timeZoneFor } from '../bank/countries';
 import { errorName, maskUserId } from '../log';
 import * as later from '../copy/sendLater';
 import { PENDING_NOTHING_MOVES } from '../copy/sendMoney';
-import { bookingLabel, fireBooking, looksLikeAShop, pendingSend, readSendSentence, tellMissed, waitingBookings } from './sendMoneyTurn';
+import { bookingLabel, bookingStarted, fireBooking, looksLikeAShop, pendingSend, readSendSentence, tellMissed, waitingBookings } from './sendMoneyTurn';
 import { onBookedChange, whenWords } from './sendWhen';
 import { normaliseText } from './rules';
 
@@ -79,9 +79,11 @@ async function fireOne(deps: Deps, userId: string, id: string, now: Date): Promi
     b.firedAt = now.toISOString();
     deps.store.put(state);
     const late = now.getTime() - Date.parse(b.dueAt) > LATE_MAX_MS;
-    if (state.profile.stopped || state.profile.paused) { b.status = 'missed'; return true; }
-    // WhatsApp with its 24-hour window closed (transport/index.ts route): the link could not be texted, so nothing is set up.
-    if (deps.send.route?.(userId).via === 'template') { b.status = 'missed'; return true; }
+    // STOP wins: nothing is set up and nothing is ever said about it.
+    if (state.profile.stopped) { b.status = 'missed'; return true; }
+    // Paused, or WhatsApp with its 24-hour window closed (transport/index.ts route): the link could not be texted, so nothing is set up.
+    // Production readiness (R2-3): the one "couldn't text you the link" line is owed, and goes once they can be told (settleLeftBookings).
+    if (state.profile.paused || cannotTextNow(deps, userId)) { b.status = 'missed'; b.missedOwed = true; return true; }
     if (late) {
       b.status = 'missed';
       await tellMissed(deps, state, b, now);
@@ -89,8 +91,17 @@ async function fireOne(deps: Deps, userId: string, id: string, now: Date): Promi
     }
     try {
       await fireBooking(deps, state, b, now);
-    } finally {
       b.status = 'done';
+    } catch (err) {
+      // Production readiness (R2-3): a firing that failed is never 'done'. A payment already made at Plaid is left to the status check
+      // (its record says what happened); otherwise nothing was set up and the person is told so (best effort).
+      deps.log?.(`send later ${maskUserId(userId)}: firing failed (${errorName(err)})`);
+      if (bookingStarted(deps, state, b)) b.status = 'done';
+      else {
+        b.status = 'missed';
+        await tellMissed(deps, state, b, now).catch(() => { b.missedOwed = true; });
+      }
+      return true;
     }
     deps.log?.(`send later ${maskUserId(userId)}: fired ${Math.max(0, now.getTime() - Date.parse(b.dueAt))} ms after its time`);
     return true;
@@ -100,9 +111,54 @@ async function fireOne(deps: Deps, userId: string, id: string, now: Date): Promi
   }
 }
 
-/** The scheduler's tick (scheduler.ts tickAll): fire anything due the timer missed, then re-arm the timer. */
+/** On WhatsApp with the 24-hour window closed nothing but a template can go (transport/index.ts route). */
+const cannotTextNow = (deps: Deps, userId: string): boolean => deps.send.route?.(userId).via === 'template';
+
+/** A booking left 'firing' this long with no firing in this process was cut off by a restart (the firing itself takes seconds). */
+export const FIRING_STALE_MS = 5 * 60 * 1000;
+/** An owed "couldn't text you the link" line older than this is dropped unsaid (it would only confuse). */
+export const MISSED_TELL_MAX_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * Production readiness (R2-3), every tick: bookings that were left behind.
+ *  - 'firing' with no firing in this process for FIRING_STALE_MS (the process restarted mid-way): a payment made at Plaid is left to its
+ *    status check ('done'); otherwise nothing was set up, so it is 'missed' and the person is told (or it is owed, as below).
+ *  - 'missed' with its line owed (paused, or the WhatsApp window closed at the time): told once they can be (not paused, window open),
+ *    within MISSED_TELL_MAX_MS. A stopped person is never told: the debt is dropped.
+ */
+async function settleLeftBookings(deps: Deps, now: Date): Promise<void> {
+  for (const { profile } of deps.store.list()) {
+    const userId = profile.userId;
+    const state = deps.store.get(userId);
+    if (!state?.scheduledSends?.length) continue;
+    let changed = false;
+    for (const b of state.scheduledSends) {
+      if (b.status === 'firing' && !firing.has(b.id) && now.getTime() - Date.parse(b.firedAt ?? b.dueAt) > FIRING_STALE_MS) {
+        changed = true;
+        if (bookingStarted(deps, state, b)) { b.status = 'done'; continue; }
+        b.status = 'missed';
+        if (!state.profile.stopped) b.missedOwed = true;
+        deps.log?.(`send later ${maskUserId(userId)}: a booking cut off while firing was marked missed`);
+      }
+      if (b.status !== 'missed' || !b.missedOwed) continue;
+      if (state.profile.stopped || now.getTime() - Date.parse(b.dueAt) > MISSED_TELL_MAX_MS) { delete b.missedOwed; changed = true; continue; }
+      if (state.profile.paused || cannotTextNow(deps, userId)) continue;
+      delete b.missedOwed; // once: a failed send is not tried again
+      changed = true;
+      try {
+        await tellMissed(deps, state, b, now);
+      } catch (err) {
+        deps.log?.(`send later ${maskUserId(userId)}: missed line not sent (${errorName(err)})`);
+      }
+    }
+    if (changed && deps.store.get(userId) === state) deps.store.put(state);
+  }
+}
+
+/** The scheduler's tick (scheduler.ts tickAll): bookings left behind, then anything due the timer missed, then re-arm the timer. */
 export async function sendLaterTick(deps: Deps, now: Date = deps.clock.now()): Promise<void> {
   if (!sendLaterOn()) return;
+  await settleLeftBookings(deps, now);
   await fireDueBookings(deps, now);
   arm();
 }
@@ -174,8 +230,16 @@ function arm(): void {
 const LIST = /^(?:(?:show|list|see|view|check)(?: me)? )?(?:all )?(?:my |the )?(?:scheduled|booked|upcoming|planned|future)(?: payments?| transfers?| sends?| money)$|^(?:what|which) (?:payments |transfers )?(?:have i |did i |do i have |are |is )?(?:scheduled|booked)(?: payments?)?$|^(?:what|which) payments? (?:are|have i) (?:scheduled|booked)$/;
 const CANCEL_N = /^(?:please )?cancel (?:number |no |booking |payment )?([1-9])$/;
 const CANCEL_ALL = /^(?:please )?cancel (?:them )?all(?: (?:my |the )?(?:scheduled|booked)?(?: payments?| transfers?| of them)?)?$/;
-/** Whole messages that mean "cancel the booked one" when there is exactly one (brain/stop.ts plain(): lower case, no punctuation). */
-const CANCEL_ONE = /^(?:please |pls )?(?:cancel|stop|dont send|do not send|undo)(?: it| that| this)?(?: (?:the|my) (?:scheduled |booked )?(?:payment|transfer|send|money))?(?: please| pls| now)?$|^(?:please |pls )?cancel (?:the |my )?(?:scheduled|booked) (?:payment|transfer|send)s?$/;
+/**
+ * Whole messages that mean "cancel the booked one" when there is exactly one (brain/stop.ts plain(): lower case, no punctuation).
+ * Production readiness (R2-1, R2-12): a bare "stop" ("stop", "stop please", "stop now") is the carrier opt-out (brain/stop.ts STOP_RE) and a
+ * bare "undo" is the spend undo: neither is a cancel here. "stop it", "stop the payment", "undo that" still are.
+ */
+const BOOKED_THING = '(?: (?:the|my) (?:scheduled |booked )?(?:payment|transfer|send|money))';
+const CANCEL_ONE = new RegExp(
+  `^(?:please |pls )?(?:(?:cancel|dont send|do not send)(?: it| that| this)?${BOOKED_THING}?|(?:stop|undo)(?:(?: it| that| this)${BOOKED_THING}?|${BOOKED_THING}))(?: please| pls| now)?$`
+  + '|^(?:please |pls )?cancel (?:the |my )?(?:scheduled|booked) (?:payment|transfer|send)s?$',
+);
 /** "cancel the £20 to jay", "cancel the payment to jay", "dont send the 20 50 to jay" (plain() makes £20.50 "20 50"). */
 const CANCEL_NAMED = /^(?:please |pls )?(?:cancel|stop|dont send|do not send)(?: the| my)?(?: (?:scheduled|booked))?(?: (?:payment|transfer|money))?(?: (?:of )?(\d+)(?: (\d{2}))?)?(?: (?:payment|transfer))?(?: to| for) (\p{L}[\p{L} -]{0,40}?)(?: tomorrow| today| later)?$/u;
 
