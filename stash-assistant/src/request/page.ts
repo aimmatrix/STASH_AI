@@ -12,7 +12,12 @@
 //
 // Design (docs/design/PRINCIPLES.md): one filled button per view ("I've paid" on a request, "Share link" on a QR view, none on the
 // profile, where the copy buttons are the actions); the amount is the headline; works with no script (only Copy and Share need it).
+//
+// A group link (owner request, 23 Nov 2026; GROUP_REQUEST_ENABLED=1): the same page with "£5 each" as the headline, one form (the
+// payer's first name and the one filled "I've paid" button) and, under it, the first names of those who said they've paid, in order.
+// Those names are what payers typed on this page (request/token.ts cleanPayerName); each is escaped where it is written.
 import type { CurrencyCode, PayRequest, UserState } from '../types';
+import { GROUP_PAYERS_MAX, PAYER_NAME_MAX, groupCap } from './token';
 import { encodeQr, qrSvg } from './qr';
 import { payLinkFor } from '../split/rails';
 import {
@@ -35,6 +40,16 @@ export interface RequestView {
   status: 'open' | 'claimed';
   payee: PublicPayee | null;
   links: { url: string }[];
+  /** A group link only: who said they've paid (first names, in order), the head count when one was said, and whether the list is full. */
+  group?: { payers: string[]; expected?: number; full: boolean };
+}
+
+/** What a group page says by its form after a tap that saved nothing, or after one that did (`done`, the name just added). */
+export interface GroupPageNote {
+  problem?: 'bad_name' | 'duplicate' | 'full';
+  /** What they typed, shown again in the field (escaped). */
+  typed?: string;
+  done?: string;
 }
 
 export interface ProfileView {
@@ -60,6 +75,13 @@ export function buildRequestView(state: UserState, r: PayRequest, now: Date): Re
     status: r.status === 'claimed' ? 'claimed' : 'open',
     payee: pay.payee,
     links: pay.links,
+    ...(r.group ? {
+      group: {
+        payers: (r.payers ?? []).slice(0, GROUP_PAYERS_MAX).map((p) => clip(clean(p.name), PAYER_NAME_MAX)),
+        ...(r.expected ? { expected: r.expected } : {}),
+        full: (r.payers ?? []).length >= groupCap(r),
+      },
+    } : {}),
   };
 }
 
@@ -111,13 +133,21 @@ function asSplit(v: RequestView): { view: SplitPageView; person: SplitPagePerson
 
 function requestPreview(v: RequestView): Preview {
   const amount = pageAmount(v.amountMinor, v.currency);
+  if (v.group) {
+    return {
+      title: `${capital(v.asker)} is collecting ${amount} each`,
+      description: v.label ? `For ${v.label}. Tap to pay and add your name.` : 'Tap to pay and add your name.',
+    };
+  }
   return {
     title: `${capital(v.asker)} is requesting ${amount}`,
     description: v.label ? `For ${v.label}. Tap to see how to pay.` : 'Tap to see how to pay.',
   };
 }
 
-const requestTitle = (v: RequestView) => `${capital(v.asker)} requested ${pageAmount(v.amountMinor, v.currency)}`;
+const requestTitle = (v: RequestView) => (v.group
+  ? `${capital(v.asker)} is collecting ${pageAmount(v.amountMinor, v.currency)} each`
+  : `${capital(v.asker)} requested ${pageAmount(v.amountMinor, v.currency)}`);
 
 /** The green card at the top: who asked, the amount, what for. */
 function requestHero(v: RequestView): string {
@@ -128,7 +158,8 @@ function requestHero(v: RequestView): string {
 }
 
 /** /r/<token>: the amount, how to pay, "I've paid". After the tap: thanks, and the details folded away. */
-export function renderRequest(v: RequestView, imageBase: string): string {
+export function renderRequest(v: RequestView, imageBase: string, note: GroupPageNote = {}): string {
+  if (v.group) return renderGroup(v, v.group, imageBase, note);
   const { view, person } = asSplit(v);
   const qrLink = `<a class="quiet-link" href="${esc(`${requestHref(v.token)}/qr`)}">${ICON.qrSmall}Show as a QR code</a>`;
   if (v.status === 'claimed') {
@@ -139,6 +170,63 @@ export function renderRequest(v: RequestView, imageBase: string): string {
   const form = `<form class="paid" method="post" action="${esc(`${requestHref(v.token)}/paid`)}">` +
     `<input type="hidden" name="t" value="${esc(v.token)}"><button class="btn" type="submit">I've paid</button></form>`;
   return requestShell(requestTitle(v), `${requestHero(v)}${howToPay(view, person)}${qrLink}${form}`, requestPreview(v), imageBase);
+}
+
+// ---- a group link ------------------------------------------------------------------------------------------------------------------
+
+/** The green card: to whom, "£5 each", what for. */
+function groupHero(v: RequestView): string {
+  return `<section class="hero" aria-label="${esc(requestTitle(v))}"><p class="hero-who">${badge(v.asker, 'av-hero')}<span>To ${esc(capital(v.asker))}</span></p>` +
+    `<h1 class="hero-amount">${esc(pageAmount(v.amountMinor, v.currency))} each</h1>` +
+    `${v.label ? `<p class="hero-for">for ${esc(v.label)}</p>` : ''}</section>`;
+}
+
+/** "9 of 14 paid" / "9 paid". */
+const paidCount = (g: NonNullable<RequestView['group']>) => (g.expected ? `${g.payers.length} of ${g.expected} paid` : `${g.payers.length} paid`);
+
+/** The line by the field after a tap that saved nothing. */
+function problemLine(v: RequestView, note: GroupPageNote): string {
+  switch (note.problem) {
+    case 'bad_name': return 'Type your first name, letters only.';
+    case 'duplicate': {
+      const name = capital(note.typed ?? '');
+      return `${name} is already on the list. If you're a different ${name}, add your initial, like "${name} S".`;
+    }
+    default: return '';
+  }
+}
+
+/** The one form: "Your first name" and "I've paid". Works with no script; the server checks every name again. */
+function groupForm(v: RequestView, note: GroupPageNote): string {
+  const problem = problemLine(v, note);
+  const typed = note.problem && note.typed ? ` value="${esc(note.typed.slice(0, 48))}"` : '';
+  const described = problem ? ' aria-invalid="true" aria-describedby="payer-name-note"' : '';
+  return `<form class="paid group-paid" method="post" action="${esc(`${requestHref(v.token)}/paid`)}">` +
+    `<input type="hidden" name="t" value="${esc(v.token)}">` +
+    '<label class="name-label" for="payer-name">Your first name</label>' +
+    `<input class="name-input" id="payer-name" name="name" type="text" maxlength="${PAYER_NAME_MAX}" autocomplete="given-name" autocapitalize="words" spellcheck="false" required${typed}${described}>` +
+    (problem ? `<p class="name-note" id="payer-name-note" role="alert">${esc(problem)}</p>` : '') +
+    '<button class="btn" type="submit">I\'ve paid</button></form>';
+}
+
+/** Who said they've paid, in order, with the count. */
+function payerList(g: NonNullable<RequestView['group']>): string {
+  if (g.payers.length === 0) {
+    return '<section class="payers" aria-labelledby="payers-title"><h2 class="pay-title" id="payers-title">Who has paid</h2>' +
+      '<p class="hint">Nobody has paid yet. Be the first.</p></section>';
+  }
+  return `<section class="payers" aria-labelledby="payers-title"><h2 class="pay-title" id="payers-title">${esc(paidCount(g))}</h2>` +
+    `<ol class="payer-list">${g.payers.map((n) => `<li>${esc(n)}</li>`).join('')}</ol></section>`;
+}
+
+/** /r/<token> for a group link: how to pay, the name form, who has paid. */
+function renderGroup(v: RequestView, g: NonNullable<RequestView['group']>, imageBase: string, note: GroupPageNote): string {
+  const { view, person } = asSplit(v);
+  const qrLink = `<a class="quiet-link" href="${esc(`${requestHref(v.token)}/qr`)}">${ICON.qrSmall}Show as a QR code</a>`;
+  const done = note.done ? `<p class="status" role="status">${esc(`Thanks, ${note.done}. ${capital(v.asker)} has been told.`)}</p>` : '';
+  const full = g.full || note.problem === 'full';
+  const form = full ? `<p class="hint group-full" role="status">${esc(`This list is full. Ask ${capital(v.asker)} to check.`)}</p>` : groupForm(v, note);
+  return requestShell(requestTitle(v), `${done}${groupHero(v)}${howToPay(view, person)}${qrLink}${form}${payerList(g)}`, requestPreview(v), imageBase);
 }
 
 // ---- the pay profile ---------------------------------------------------------------------------------------------------------------
@@ -211,9 +299,10 @@ export function renderProfileQr(v: ProfileView, target: string, imageBase: strin
 /** /r/<token>/qr. `target` is the absolute /r/<token> link the code holds. */
 export function renderRequestQr(v: RequestView, target: string, imageBase: string): string {
   const amount = pageAmount(v.amountMinor, v.currency);
+  const sub = v.group ? 'They scan it, pay, and add their name.' : 'They scan it and see how to pay.';
   return qrView({
-    title: requestTitle(v), heading: `Scan to pay ${capital(v.asker)} ${amount}`,
-    sub: v.label ? `For ${v.label}. They scan it and see how to pay.` : 'They scan it and see how to pay.',
+    title: requestTitle(v), heading: `Scan to pay ${capital(v.asker)} ${amount}${v.group ? ' each' : ''}`,
+    sub: v.label ? `For ${v.label}. ${sub}` : sub,
     asker: v.asker, target, back: requestHref(v.token), backText: 'See the payment details', preview: requestPreview(v), imageBase,
   });
 }

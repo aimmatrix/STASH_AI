@@ -79,6 +79,9 @@ export function secretsOf(state: UserState): string[] {
     ...(state.sendPayees ?? []).flatMap((p) => [p.id, p.sealed]),
     state.flow?.type === 'send_money' ? state.flow.sealed : undefined,
     ...(state.sends ?? []).flatMap((s) => [s.id, s.paymentId]),
+    // Pay requests (group links, 23 Nov 2026): each request's id, page token and reference, and the pay profile's token.
+    ...(state.requests ?? []).flatMap((r) => [r.id, r.token, r.ref]),
+    state.payProfile?.token,
   ];
   for (const b of banksOf(state)) {
     out.push(b.credential, b.relinkToken, b.id, b.payeeOffer?.sealed, ...Object.values(b.relinkMeta ?? {}), ...b.accounts.map((a) => a.id));
@@ -179,6 +182,13 @@ export function buildExport(state: UserState, o: { now: Date; baseUrl?: string; 
     // (left out of the file) when there are none, so an export without send money is exactly as before.
     moneySent: state.sends?.length ? state.sends.map((s) => compact({ day: s.day, amount: pounds(s.amountMinor), status: s.status })) : undefined,
     sendPayees: payees.length ? payees.map((x) => x.shown) : undefined,
+    // Pay requests and group links (23 Nov 2026): what was asked for, and on a group link the first names people typed when they said
+    // they'd paid, with when. Absent (left out of the file) when there are none, so an export without requests is exactly as before.
+    payRequests: state.requests?.length ? state.requests.map((r) => compact({
+      amount: pounds(r.amountMinor), currency: r.currency, what: r.label, from: r.fromName, status: r.status, createdAt: r.createdAt,
+      claimedAt: r.claimedAt, closedAt: r.closedAt, groupLink: r.group, expectedPeople: r.expected,
+      saidTheyPaid: r.group ? (r.payers ?? []).map((p) => ({ name: p.name, at: p.at })) : undefined,
+    })) : undefined,
   };
   return scrubDeep(compact(file), scrubber(state, o.baseUrl, payees.map((x) => x.recipientId).filter((v): v is string => !!v))) as Record<string, unknown>;
 }

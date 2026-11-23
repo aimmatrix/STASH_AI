@@ -77,6 +77,8 @@ export function dataSummaryOf(state: UserState, now: Date, env: Env = process.en
     // Send money (security audit 16 Nov): counts only, and only when there are any (a person without send money reads exactly as before).
     state.sends?.length ? copy.dataSends(state.sends.length) : '',
     state.sendPayees?.length ? copy.dataSendPayees(state.sendPayees.length) : '',
+    // Pay requests and group links (23 Nov 2026): counts only, and only when there are any (as before otherwise).
+    state.requests?.length ? copy.dataRequests(state.requests.length) : '',
     // HOME_COUNTRY_ENABLED: only once they have said where they live (kept even if the switch is later turned off, so it is still listed).
     homeCountryKnown(state) ? homeCopy.DATA_HOME : '',
     state.profile.homeTz ? homeCopy.DATA_HOME_TZ : '',

@@ -5,6 +5,7 @@ import type { PayRequest } from '../types';
 import { pageAmount } from '../split/page';
 import { withCurrency } from '../money';
 import { displayName, exampleAmount } from './format';
+import { groupReady, groupRowCount } from './groupRequest';
 
 const amountOf = (minor: number, currency: PayRequest['currency']) => pageAmount(minor, currency);
 const forWhat = (label?: string) => (label ? ` for ${label}` : '');
@@ -32,9 +33,10 @@ export function profileNeedsDetails(ask: string): string {
 }
 
 /** After the details are saved: the request(s) and QR that waited for them. */
-export function readyNow(items: { kind: 'request'; amountMinor: number; currency: PayRequest['currency']; label?: string; link: string }[], qrLink?: string): string {
+export function readyNow(items: { kind: 'request'; amountMinor: number; currency: PayRequest['currency']; label?: string; each?: true; link: string }[], qrLink?: string): string {
   const lines: string[] = [];
-  for (const r of items) lines.push(`Your ${amountOf(r.amountMinor, r.currency)} request${forWhat(r.label)} is ready:\n${r.link}`);
+  // (A group link, 23 Nov 2026: "Your £5 each link for football is ready:".)
+  for (const r of items) lines.push(r.each ? groupReady(r, r.link) : `Your ${amountOf(r.amountMinor, r.currency)} request${forWhat(r.label)} is ready:\n${r.link}`);
   if (qrLink) lines.push(`Your pay QR code is ready:\n${qrLink}`);
   return lines.join('\n\n');
 }
@@ -47,9 +49,11 @@ export function requestClaimedLine(r: Pick<PayRequest, 'amountMinor' | 'currency
 }
 
 /** "my requests": the open ones, newest first. */
-export function requestList(items: { amountMinor: number; currency: PayRequest['currency']; label?: string; fromName?: string; claimed: boolean; link: string }[]): string {
+export function requestList(items: { amountMinor: number; currency: PayRequest['currency']; label?: string; fromName?: string; claimed: boolean; link: string; each?: { paid: number; expected?: number } }[]): string {
   if (items.length === 0) return `You have no open requests. Say "request ${exampleAmount(2_000, 'lunch')}" to make one.`;
   const rows = items.map((r, i) => {
+    // (A group link, 23 Nov 2026: "£5 each for football (9 of 14 paid)".)
+    if (r.each) return `${i + 1}. ${amountOf(r.amountMinor, r.currency)} each${forWhat(r.label)} ${groupRowCount(r.each.paid, r.each.expected)}\n${r.link}`;
     const bits = [`${i + 1}. ${amountOf(r.amountMinor, r.currency)}${forWhat(r.label)}`];
     if (r.fromName) bits.push(`from ${displayName(r.fromName)}`);
     if (r.claimed) bits.push('(marked as paid)');

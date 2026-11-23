@@ -124,6 +124,8 @@ export const dataBanks = (count: number): string => (count === 0 ? 'no bank link
 /** Send money (security audit 16 Nov): the payments set up from the chat, and the payees saved for them. Said only when there are any. */
 export const dataSends = (count: number): string => `${count} payment${count === 1 ? '' : 's'} you set up to send`;
 export const dataSendPayees = (count: number): string => `${count} saved payee${count === 1 ? '' : 's'}`;
+/** Pay requests, group links among them (23 Nov 2026): a count only, and only when there are any. */
+export const dataRequests = (count: number): string => `${count} pay request${count === 1 ? '' : 's'}`;
 
 /** The summary: the kinds of data held, then how to delete and how to disconnect the bank (and how to get a copy, when it can be had). */
 export function dataSummary(parts: string[], o: { removeBank: boolean; hasBank: boolean; export: boolean }): string {

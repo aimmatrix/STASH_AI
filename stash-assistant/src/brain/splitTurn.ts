@@ -41,6 +41,7 @@ import { formatShopKeyOf, mainShopKeyOf, shopKeyOf } from '../prices/book';
 import { pickFromCandidates, type SplitCandidate } from '../receipts/screenshot';
 import { receiptShopShown } from '../receipts/receipt';
 import { SCREENSHOT_SPLIT_OTHERS_LINE as SCREEN_OTHERS_LINE } from '../copy/screenshot';
+import { groupOwedNote } from './groupRequestTurn';
 import { normaliseText, looksLikeSplitRequest, parseSplit, parseSplitReply, splitLikeAmount, splitWaysOf, type Correction, type SplitSentence } from './rules';
 
 type Env = Record<string, string | undefined>;
@@ -590,7 +591,12 @@ export async function splitTurn(state: UserState, raw: string, c: SplitTurnCtx):
   }
   switch (s.kind) {
     case 'i_owe': return reply(copy.iOwe(oweOn()));
-    case 'list': return reply(copy.whoOwes(owedRows(state), currencyOf(state)));
+    case 'list': {
+      // (Group links, 23 Nov 2026; GROUP_REQUEST_ENABLED=1 only: a live one's tally follows, as its own paragraph. Else '' and as before.)
+      const group = groupOwedNote(state, c.now);
+      const owed = copy.whoOwes(owedRows(state), currencyOf(state));
+      return reply(group ? `${owed}\n\n${group}` : owed);
+    }
     case 'paid': return paidTurn(state, s, c);
     case 'cancel': return cancelTurn(state, s, c);
     case 'who': {

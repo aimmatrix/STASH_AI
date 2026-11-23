@@ -13,6 +13,8 @@
 // Rules only: nothing here goes to a model. The amount is read by money.ts (one amount, read whole, in the account's own currency; else
 // one line and nothing made). The links carry 128-bit tokens; the pages behind them show only the first name, the amount, what for and
 // the CONFIRMED details (request/page.ts). Rule C: Stash never moves or holds money.
+// Group links (owner request, 23 Nov 2026; GROUP_REQUEST_ENABLED=1 only): "request £5 each for football" and its tally, take-off, "again"
+// and named cancel are read first, by groupRequestTurn.ts; unset, it returns false before reading anything.
 import type { CurrencyCode, Deps, OutboundKind, Pence, UserState } from '../types';
 import { requestsOn } from '../features';
 import { hasUnclearMoney, foreignMoney, moneyMentions } from '../money';
@@ -23,6 +25,8 @@ import {
 } from '../request/token';
 import { pageAmount } from '../split/page';
 import * as copy from '../copy/request';
+import * as groupCopy from '../copy/groupRequest';
+import { groupRequestTurn } from './groupRequestTurn';
 
 export type RequestAsk =
   | { kind: 'create'; amountMinor?: Pence; problem?: 'unclear' | 'foreign' | 'two'; label?: string; fromName?: string }
@@ -31,9 +35,9 @@ export type RequestAsk =
   | { kind: 'cancel' };
 
 /** Words before the ask that change nothing ("hey stash can you…", "I'd like to…"). */
-const LEAD = /^(?:(?:hey|hi|hiya|hello|yo|ok|okay|so|right|stash|please|pls|just|quickly|quick)\s+|(?:can|could|would|will) (?:you|u)\s+|(?:i want|i'?d like|id like|i need|i wanna|want|need|help me|let me|i'?m going|im going)(?: to)?\s+|(?:let'?s|lets)\s+)+/;
+export const REQUEST_LEAD = /^(?:(?:hey|hi|hiya|hello|yo|ok|okay|so|right|stash|please|pls|just|quickly|quick)\s+|(?:can|could|would|will) (?:you|u)\s+|(?:i want|i'?d like|id like|i need|i wanna|want|need|help me|let me|i'?m going|im going)(?: to)?\s+|(?:let'?s|lets)\s+)+/;
 /** Words after the ask that change nothing. */
-const TAIL = /(?:\s+(?:please|pls|plz|thanks|thank you|ta|for me|now|real quick|quickly|asap))+$/;
+export const REQUEST_TAIL = /(?:\s+(?:please|pls|plz|thanks|thank you|ta|for me|now|real quick|quickly|asap))+$/;
 
 /** Words that are never the payer's name after "from" ("from my account", "from work"). */
 const NOT_A_NAME = new Set(['me', 'my', 'you', 'your', 'him', 'her', 'them', 'us', 'it', 'the', 'a', 'an', 'someone', 'somebody', 'anyone',
@@ -56,7 +60,7 @@ const NOUN = /^(create|make|send|set up|setup|generate|give|get|do|draft|build|s
 /** Reads a message as a request ask, by rules alone, or null. Pure. */
 export function parseRequestAsk(raw: string, currency: CurrencyCode): RequestAsk | null {
   let t = normaliseText(raw).replace(/[?!.]+$/, '').trim();
-  for (let i = 0; i < 3; i++) t = t.replace(LEAD, '').replace(TAIL, '').trim();
+  for (let i = 0; i < 3; i++) t = t.replace(REQUEST_LEAD, '').replace(REQUEST_TAIL, '').trim();
   if (!t) return null;
   if (PROFILE.test(t) || PROFILE_BARE.test(t)) return { kind: 'profile' };
   if (LIST.test(t)) return { kind: 'list' };
@@ -125,6 +129,7 @@ const base = (deps: Deps) => deps.baseUrl ?? '';
 export async function requestTurn(state: UserState, raw: string, c: RequestTurnCtx): Promise<boolean> {
   if (!requestsOn() || !raw || state.profile.paused || c.linking) return false;
   const currency = currencyOf(state);
+  if (await groupRequestTurn(state, raw, currency, c)) return true;
   const ask = parseRequestAsk(raw, currency);
   if (!ask) return false;
   if (!payeeCountry(state)) { await c.say('reply', copy.REQUEST_NOT_HERE); return true; }
@@ -133,6 +138,7 @@ export async function requestTurn(state: UserState, raw: string, c: RequestTurnC
     const items = openRequests(state, c.now).map((r) => ({
       amountMinor: r.amountMinor, currency: r.currency, ...(r.label ? { label: r.label } : {}), ...(r.fromName ? { fromName: r.fromName } : {}),
       claimed: r.status === 'claimed', link: requestLinkFor(base(c.deps), r.token),
+      ...(r.group ? { each: { paid: (r.payers ?? []).length, ...(r.expected ? { expected: r.expected } : {}) } } : {}),
     }));
     await (items.length ? c.sayDetails('reply', copy.requestList(items.slice(0, 10))) : c.say('reply', copy.requestList([])));
     return true;
@@ -140,15 +146,24 @@ export async function requestTurn(state: UserState, raw: string, c: RequestTurnC
   if (ask.kind === 'cancel') {
     // (Small nits, 19 Nov 2026: the newest UNPAID one. A request the payer has marked as paid is never cancelled by "cancel my request";
     // with only those left, say so and change nothing.)
+    // (Group links, 23 Nov 2026: one people have said they've paid on is kept like a request marked as paid; "cancel the football link"
+    // closes it by name. With no group link in the record this reads exactly as before.)
     const live = openRequests(state, c.now);
-    const latest = live.find((r) => r.status === 'open');
-    if (!latest && live.length > 0) { await c.say('reply', copy.requestsAllPaid(live.length === 1 ? live[0] : undefined)); return true; }
+    const kept = (r: (typeof live)[number]) => r.status !== 'open' || (r.group === true && (r.payers ?? []).length > 0);
+    const latest = live.find((r) => !kept(r));
+    if (!latest && live.length > 0) {
+      const only = live.length === 1 ? live[0] : undefined;
+      const text = only?.group ? groupCopy.groupHasPayers(only) : live.some((r) => r.group) ? groupCopy.ALL_PAID_OR_GROUP : copy.requestsAllPaid(only);
+      await c.say('reply', text);
+      return true;
+    }
     if (!latest) { await c.say('reply', copy.NO_REQUEST_TO_CANCEL); return true; }
     const neverMade = latest.waitsForDetails === true; // (rehearsal fix 7: waiting for pay-back details, so never handed out)
     latest.status = 'cancelled';
     latest.closedAt = c.now.toISOString();
     delete latest.waitsForDetails;
-    await c.say('reply', neverMade ? copy.requestNotMade(latest.amountMinor, latest.currency, latest.label) : copy.requestCancelled(latest.amountMinor, latest.currency, latest.label));
+    if (latest.group) await c.say('reply', neverMade ? groupCopy.groupNotMade(latest) : groupCopy.groupCancelled(latest, 0));
+    else await c.say('reply', neverMade ? copy.requestNotMade(latest.amountMinor, latest.currency, latest.label) : copy.requestCancelled(latest.amountMinor, latest.currency, latest.label));
     return true;
   }
   if (ask.kind === 'profile') {
@@ -187,7 +202,7 @@ export function takeWaiting(state: UserState, deps: Pick<Deps, 'baseUrl'>, now: 
   if (!requestsOn() || !payeeUsable(state)) return '';
   const items = (state.requests ?? []).filter((r) => r.waitsForDetails && requestLive(r, now)).map((r) => {
     delete r.waitsForDetails;
-    return { kind: 'request' as const, amountMinor: r.amountMinor, currency: r.currency, ...(r.label ? { label: r.label } : {}), link: requestLinkFor(deps.baseUrl ?? '', r.token) };
+    return { kind: 'request' as const, amountMinor: r.amountMinor, currency: r.currency, ...(r.label ? { label: r.label } : {}), ...(r.group ? { each: true as const } : {}), link: requestLinkFor(deps.baseUrl ?? '', r.token) };
   });
   for (const r of state.requests ?? []) delete r.waitsForDetails;
   let qr: string | undefined;
