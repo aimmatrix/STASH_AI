@@ -4,6 +4,7 @@
 //
 // Run with scripts/early-access-buyers.ts (needs STRIPE_SECRET_KEY; a restricted
 // key with read access to Payment Links, Checkout Sessions and Charges is enough).
+import { isUkMobile } from '../bank/countries';
 import { stripeSignal, type Fetch } from './stripe';
 
 export const EARLY_ACCESS_LINK_URL = 'https://buy.stripe.com/9B63cwg5gap73Z42qyfnO01';
@@ -96,12 +97,22 @@ export async function listBuyers(key: string, f: Fetch = fetch, url = EARLY_ACCE
     .sort((a, b) => a.paidAt.localeCompare(b.paidAt));
 }
 
+/**
+ * Paid, not refunded, and the number we have is not a UK mobile (an unknown number is not counted). Early access is UK only (24 Nov 2026), and the terms promise a full refund when
+ * Stash isn't available in someone's country, so each of these is owed a refund. Nothing refunds them automatically: the owner does.
+ */
+export function owedRefundOutsideUk(buyers: Buyer[]): Buyer[] {
+  return buyers.filter((b) => !b.refunded && b.phone !== null && !isUkMobile(b.phone));
+}
+
 /** One line for the owner: how many paid, how many are still owed beta access and free months. */
 export function summarise(buyers: Buyer[]): string {
   const active = buyers.filter((b) => !b.refunded);
   const byApp = (app: Buyer['app']) => active.filter((b) => b.app === app).length;
+  const outside = owedRefundOutsideUk(buyers).length;
   return `${buyers.length} paid, ${buyers.length - active.length} refunded, ${active.length} owed beta access + 3 free months `
-    + `(WhatsApp ${byApp('whatsapp')}, iMessage ${byApp('imessage')}, unknown ${byApp(null)})`;
+    + `(WhatsApp ${byApp('whatsapp')}, iMessage ${byApp('imessage')}, unknown ${byApp(null)})`
+    + (outside ? `; ${outside} with a non-UK number, owed a refund (UK only for now)` : '');
 }
 
 /** CSV for a spreadsheet or a messaging tool. Refunded buyers are left out. */

@@ -360,6 +360,14 @@ describe('paid waitlist API', () => {
     expect(res.json().error).toBe('Enter your mobile number, like 07700 900123.');
   });
 
+  it('UK only (24 Nov 2026): a non-UK number gets no checkout', async () => {
+    for (const phone of ['+1 201 555 0123', '+234 803 123 4567', '+33 6 12 34 56 78']) {
+      const res = await app.inject({ method: 'POST', url: '/api/waitlist/checkout', payload: { phone } });
+      expect(res.statusCode, phone).toBe(400);
+      expect(res.json().error).toBe('Stash is UK only for now. Enter a UK mobile number, like 07700 900123.');
+    }
+  });
+
   it('serves the waitlist page', async () => {
     const pageDir = join(dir, 'pages');
     mkdirSync(pageDir, { recursive: true });

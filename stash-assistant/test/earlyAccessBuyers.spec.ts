@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EARLY_ACCESS_LINK_URL, listBuyers, summarise, toCsv } from '../src/server/earlyAccessBuyers';
+import { EARLY_ACCESS_LINK_URL, listBuyers, owedRefundOutsideUk, summarise, toCsv } from '../src/server/earlyAccessBuyers';
 import type { Fetch } from '../src/server/stripe';
 
 const OTHER_LINK = { id: 'plink_business', url: 'https://buy.stripe.com/bJe5kE5qCgNv2V0e9gfnO00' };
@@ -84,5 +84,17 @@ describe('early access buyers (read from Stripe)', () => {
   it('says plainly when the link is missing from the account', async () => {
     const f: Fetch = async () => new Response(JSON.stringify({ data: [OTHER_LINK], has_more: false }), { status: 200 });
     await expect(listBuyers('rk_live_read', f)).rejects.toThrow(`No Payment Link with the URL ${EARLY_ACCESS_LINK_URL}`);
+  });
+});
+
+describe('UK only (24 Nov 2026): a paid buyer with a non-UK number is owed a refund', () => {
+  const buyer = (phone: string | null, refunded = false) => ({
+    sessionId: 'cs_x', paidAt: '2026-11-24T00:00:00.000Z', email: null, phone, app: 'whatsapp' as const, amount: 499, currency: 'gbp', refunded,
+  });
+  it('lists only known non-UK numbers that are not refunded, and says so in the summary', () => {
+    const buyers = [buyer('+447700900123'), buyer('+12015550123'), buyer('+2348031234567', true), buyer(null)];
+    expect(owedRefundOutsideUk(buyers).map((b) => b.phone)).toEqual(['+12015550123']);
+    expect(summarise(buyers)).toMatch(/; 1 with a non-UK number, owed a refund \(UK only for now\)$/);
+    expect(summarise([buyer('+447700900123')])).not.toMatch(/non-UK/);
   });
 });
