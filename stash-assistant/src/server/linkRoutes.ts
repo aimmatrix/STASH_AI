@@ -40,6 +40,8 @@ import { registerVerifyRoutes } from './verifyRoutes';
 import { registerExportRoutes } from './exportRoutes';
 import { linkPageHeaders, sendBackPageHeaders } from './pageHeaders';
 import { SEND_BACK_STYLE, sendBackPage } from './sendBackPage';
+import { BTN_ICON, chatCard, heading, ICON, iconTile, noteCard, pill, THEME_STYLE, themedPage } from './theme';
+import { chatHref } from './chatLink';
 import { securityCounters } from './securityCounters';
 import { sendDeadLink } from './deadLink';
 import { passkeyOn, tempDomainProblem } from '../lock/config';
@@ -69,24 +71,12 @@ export interface LinkRoutesOptions {
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
 
 /**
- * The link pages' one inline style. Security run S5.3: allowed by its hash in linkPageHeaders (server/pageHeaders.ts), never 'unsafe-inline'.
- * The pages load no script: the Face ID button (S4.2) is a plain link to /verify/<token>, whose own page loads verify.js under its own CSP.
+ * The link pages wear the stashai.co.uk look (server/theme.ts; owner 24 Nov 2026). Their one inline style is THEME_STYLE. Security run
+ * S5.3: allowed by its hash in linkPageHeaders (server/pageHeaders.ts), never 'unsafe-inline'. The pages load no script: the Face ID
+ * button (S4.2) is a plain link to /verify/<token>, whose own page loads verify.js under its own CSP.
  */
-const LINK_STYLE = `
-:root{--bg:#f7f7f5;--card:#fff;--ink:#141414;--muted:#5f6368;--line:#e4e4e0;--brand:#1f6f5c;--brand-ink:#fff}
-@media (prefers-color-scheme:dark){:root{--bg:#101211;--card:#181b1a;--ink:#eef0ef;--muted:#9aa19e;--line:#2a2f2d;--brand:#3fb594;--brand-ink:#06261d}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
-main{max-width:440px;margin:0 auto;padding:48px 16px}.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:24px}
-h1{font-size:24px;margin:0 0 8px}p{margin:8px 0;color:var(--muted)}
-.btn{display:block;width:100%;text-align:center;margin-top:16px;background:var(--brand);color:var(--brand-ink);padding:14px;border-radius:12px;border:0;font:600 17px/1.2 inherit;text-decoration:none;cursor:pointer}
-.choice{display:block;margin-top:10px;padding:14px;border:1px solid var(--line);border-radius:12px;color:var(--ink);text-decoration:none}.choice span{display:block;color:var(--muted);font-size:15px}
-`;
-
-function pageWith(headers: Record<string, string>, reply: FastifyReply, status: number, title: string, body: string, head = ''): FastifyReply {
-  return reply.code(status).headers(headers).header('Content-Type', 'text/html; charset=utf-8').send(`<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${head}
-<title>${esc(title)}</title>
-<style>${LINK_STYLE}</style></head><body><main><div class="card">${body}</div></main></body></html>`);
+function pageWith(headers: Record<string, string>, reply: FastifyReply, status: number, title: string, body: string, head = '', foot = ''): FastifyReply {
+  return reply.code(status).headers(headers).header('Content-Type', 'text/html; charset=utf-8').send(themedPage({ title, body, foot, head }));
 }
 
 const appName = (state: UserState) => (channelOf(state) === 'imessage' ? 'iMessage' : 'WhatsApp');
@@ -94,10 +84,39 @@ const appName = (state: UserState) => (channelOf(state) === 'imessage' ? 'iMessa
 export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): void {
   // Security run S5.3: every link, re-link, pay, billing and /protect page carries the shared set (no script, its style by hash,
   // no-referrer, HSTS on an https address). Every page() below is this one.
-  const linkHeaders = linkPageHeaders(o.baseUrl, LINK_STYLE);
-  const page = (reply: FastifyReply, status: number, title: string, body: string) => pageWith(linkHeaders, reply, status, title, body);
+  const linkHeaders = linkPageHeaders(o.baseUrl, THEME_STYLE);
+  const page = (reply: FastifyReply, status: number, title: string, body: string, foot = '') => pageWith(linkHeaders, reply, status, title, body, '', foot);
   const { deps, providers, env } = o;
   const log = o.log ?? (() => {});
+  // "Back to WhatsApp" (or iMessage): opens their chat with Stash, types nothing. '' when that app is not set up here.
+  const backToChat = (app: 'whatsapp' | 'imessage'): string => {
+    const href = chatHref(env, app);
+    return href ? `<a class="btn" href="${esc(href)}">${BTN_ICON.chat}Back to ${app === 'imessage' ? 'iMessage' : 'WhatsApp'}</a>` : '';
+  };
+  const backTo = (state: UserState) => backToChat(channelOf(state) === 'imessage' ? 'imessage' : 'whatsapp');
+  // The bank step worked (first link, added bank, re-link). The Face ID offer, when there is one, is the one button; else "Back to ...".
+  const linkedPage = (reply: FastifyReply, state: UserState, kind: 'first' | 'added' | 'again', offer: string): FastifyReply => {
+    const app = appName(state);
+    const body = kind === 'first'
+      ? `${iconTile(ICON.check)}${pill('Bank linked')}${heading('You\u2019re', 'in.')}<p>Stash is reading your transactions and will text you in a moment.</p>${chatCard(`Typing to you on ${app}`)}`
+      : kind === 'added'
+        ? `${iconTile(ICON.check)}${pill('Bank linked')}${heading('Bank', 'added.')}<p>Stash is reading it now. Head back to ${app}.</p>`
+        : `${iconTile(ICON.check)}${pill('Bank linked again')}${heading('All', 'up to date.')}<p>Stash is up to date. Head back to ${app}.</p>`;
+    return page(reply, 200, 'Linked', body, offer || backTo(state));
+  };
+  // The bank step did not work. `reason` is escaped here; `next` (already escaped) says how to get a new link.
+  const notLinkedPage = (reply: FastifyReply, reason: string, next: string, foot = ''): FastifyReply =>
+    page(reply, 200, "Didn't link",
+      `${iconTile(ICON.broken, 'warn')}${pill('Not linked yet', 'warn')}${heading('That didn\u2019t', 'link.')}<p>${esc(reason)}</p>${next ? noteCard(next) : ''}`, foot);
+  // Paid (or already paying): the one button goes back to the chat. `justPaid`: Stripe's return after the checkout.
+  const allSet = (reply: FastifyReply, state: UserState, justPaid: boolean): FastifyReply =>
+    page(reply, 200, 'All set',
+      `${iconTile(ICON.check)}${pill(justPaid ? 'Payment set up' : 'Stash is on')}${heading('You\u2019re all', 'set.')}<p>${justPaid ? 'Thanks for keeping Stash. ' : ''}Carry on in ${appName(state)}.</p>`,
+      `${backTo(state)}<p class="note">Change your card or cancel any time: text BILLING.</p>`);
+  // A bank page that did not open; one button tries again.
+  const didntOpen = (reply: FastifyReply, msg: string, retry: string): FastifyReply =>
+    page(reply, 502, 'Try again', `${iconTile(ICON.broken, 'warn')}${heading('That didn\u2019t', 'open.')}<p>${esc(msg)}</p>`,
+      `<a class="btn" href="${esc(retry)}">Try again</a>`);
   // Security audit (HTTP edge; always on, changes no normal answer): one per-address limit over every page here together
   // (LINK_PAGE_PER_IP), checked before any token lookup or provider call. Past it: one plain 429 page, nothing looked up, nothing logged.
   const byIp = createRateLimiter({ ...LINK_PAGE_PER_IP, now: o.now ?? Date.now, byAddress: true });
@@ -138,7 +157,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     const token = url.slice(url.lastIndexOf('/') + 1);
     const label = /android/i.test(String(userAgent ?? '')) ? verifyCopy.PROTECT_BUTTON_ANDROID : verifyCopy.PROTECT_BUTTON;
     const app = channelOf(state) === 'imessage' ? 'imessage' : 'whatsapp';
-    return `<a class="btn" href="${esc(verifyPath(token))}">${esc(label)}</a><a class="choice" href="/protect/later?app=${app}&amp;t=${esc(token)}">${esc(verifyCopy.PROTECT_NOT_NOW)}</a>`;
+    return `<a class="btn" href="${esc(verifyPath(token))}">${BTN_ICON.face}${esc(label)}</a><a class="choice" href="/protect/later?app=${app}&amp;t=${esc(token)}">${esc(verifyCopy.PROTECT_NOT_NOW)}</a>`;
   };
   // Security S4.5 (DORMANT_GUARD=1 only; unset, false): a bank link or re-link that succeeded is a proof, and ends a dormancy. The person
   // is told in one line (S6.4) when it did.
@@ -162,8 +181,10 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
         consumeVerifyLink(declined.state, declined.link.token);
         if (stillThere(deps, declined.state)) deps.store.put(declined.state);
       }
-      const tip = req.query.app === 'imessage' ? verifyCopy.TIP_IMESSAGE : verifyCopy.TIP_WHATSAPP;
-      return page(reply, 200, verifyCopy.PROTECT_LATER_TITLE, `<h1>${esc(verifyCopy.PROTECT_LATER_TITLE)}</h1><p>${esc(tip)}</p>`);
+      const later = req.query.app === 'imessage' ? 'imessage' : 'whatsapp';
+      const tip = later === 'imessage' ? verifyCopy.TIP_IMESSAGE : verifyCopy.TIP_WHATSAPP;
+      return page(reply, 200, verifyCopy.PROTECT_LATER_TITLE,
+        `${iconTile(ICON.shield)}${heading('No', 'problem.')}<p>${esc(tip)}</p>`, backToChat(later));
     });
   }
 
@@ -189,7 +210,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     } catch (err) {
       log(`relink start failed, ${describeFailure(provider.id, err)}`);
       const msg = err instanceof LinkError ? err.message : "The bank link didn't open. Try again in a minute.";
-      return page(reply, 502, 'Try again', `<h1>That didn't open</h1><p>${esc(msg)}</p><a class="btn" href="/link/${esc(bank.relinkToken!)}">Try again</a>`);
+      return didntOpen(reply, msg, `/link/${bank.relinkToken!}`);
     }
   }
 
@@ -223,12 +244,12 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
         if (!held) {
           await revokeLinked(deps, linked, state.profile.userId);
           log('dormant re-link refused: not an account this record holds');
-          return page(reply, 200, "Didn't link", `<h1>That didn't link</h1><p>${esc(DORMANT_OTHER_BANK)}</p>`);
+          return notLinkedPage(reply, DORMANT_OTHER_BANK, '', backTo(state));
         }
       }
       await completeRelink(deps, state, linked, recordId);
       await bankProved(state, true);
-      return page(reply, 200, 'Linked', `<h1>✅ Bank linked again</h1><p>Head back to ${appName(state)}. Stash is up to date.</p>${protect(state, ua, held)}`);
+      return linkedPage(reply, state, 'again', protect(state, ua, held));
     } catch (err) {
       const reason = err instanceof LinkError ? err.message : 'Something went wrong on our side.';
       log(`relink finish failed, ${describeFailure(provider.id, err)}`);
@@ -240,7 +261,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
         bank.relinkMeta = meta;
         deps.store.put(state);
       }
-      return page(reply, 200, "Didn't link", `<h1>That didn't link</h1><p>${esc(reason)}</p><p>Open the link Stash texted you to try again.</p>`);
+      return notLinkedPage(reply, reason, 'Open the link Stash texted you to try again.', backTo(state));
     }
   }
 
@@ -255,7 +276,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
       return page(reply, 503, 'Not ready yet', `<h1>Not switched on yet</h1><p>Linking banks here isn't set up yet. Stash will text you when it is.</p>`);
     }
     if (banksOf(state).length >= MAX_BANKS) {
-      return page(reply, 200, 'Too many banks', `<h1>You have ${MAX_BANKS} banks linked</h1><p>Remove one in the chat first, then ask for a new link.</p>`);
+      return page(reply, 200, 'Too many banks', `${iconTile(ICON.bank, 'calm')}${heading(`You have ${MAX_BANKS}`, 'banks linked.')}<p>Remove one in the chat first, then ask for a new link.</p>`, backTo(state));
     }
     try {
       const started = await provider.start({
@@ -269,7 +290,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     } catch (err) {
       log(`add bank start failed, ${describeFailure(provider.id, err)}`);
       const msg = err instanceof LinkError ? err.message : "The bank link didn't open. Try again in a minute.";
-      return page(reply, 502, 'Try again', `<h1>That didn't open</h1><p>${esc(msg)}</p><a class="btn" href="/link/${esc(add.token)}">Try again</a>`);
+      return didntOpen(reply, msg, `/link/${add.token}`);
     }
   }
 
@@ -284,13 +305,13 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
       const linked = await provider.finish({ token, callbackUrl: backUrl(token), query, meta: add.meta, tz: timeZoneFor(state.profile) });
       await landBank(deps, state, linked, { kind: 'add' });
       await bankProved(state, false);
-      return page(reply, 200, 'Linked', `<h1>✅ Bank linked</h1><p>Head back to ${appName(state)}. Stash is reading it now.</p>${protect(state, ua, false)}`);
+      return linkedPage(reply, state, 'added', protect(state, ua, false));
     } catch (err) {
       const reason = err instanceof LinkError ? err.message : 'Something went wrong on our side.';
       log(`add bank finish failed, ${describeFailure(provider.id, err)}`);
       // Hardening D2 (SRV-10): no good answer from the bank, so the claim is undone and the same link works again (unless a newer one was made).
       if (!state.addBank && stillThere(deps, state)) { state.addBank = add; deps.store.put(state); }
-      return page(reply, 200, "Didn't link", `<h1>That didn't link</h1><p>${esc(reason)}</p><p>Reply "add a bank" in the chat for a new link.</p>`);
+      return notLinkedPage(reply, reason, 'Reply \u201cadd a bank\u201d in the chat for a new link.', backTo(state));
     }
   }
 
@@ -303,17 +324,17 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     if (!state?.onboarding) { securityCounters().deadToken(req.ip); return expired(reply); } // S5.4: a count, never the token or address
     const ob = state.onboarding;
     if (ob.step !== 'link' && ob.step !== 'country') {
-      return page(reply, 200, 'Already linked', `<h1>You're already linked</h1><p>Head back to ${appName(state)}, Stash is there.</p>`);
+      return page(reply, 200, 'Already linked', `${iconTile(ICON.check)}${heading('You\u2019re already', 'linked.')}<p>Head back to ${appName(state)}, Stash is there.</p>`, backTo(state));
     }
     // The demo bank (?demo=1, or no country yet) exists only with SIMULATOR=1. Anywhere else the provider follows the user's country,
     // whatever the query says.
     if (!simulator && !ob.country) {
-      return page(reply, 200, 'One more step', "<h1>One more step</h1><p>Tell Stash which country you bank in. Reply in the chat and you'll get a new link.</p>");
+      return page(reply, 200, 'One more step', `${iconTile(ICON.bank, 'calm')}${heading('One more', 'step.')}<p>Tell Stash which country you bank in. Reply in the chat and you'll get a new link.</p>`, backTo(state));
     }
     const provider = simulator && (req.query.demo === '1' || !ob.country) ? providers.demo : providerForCountry(providers, ob.country!, env);
     if (provider.id === 'demo') {
       const list = demoChoices().map((p) => `<a class="choice" href="${esc(backUrl(ob.linkToken))}?persona=${esc(p.id)}">${esc(p.name)}<span>${esc(p.blurb)}</span></a>`).join('');
-      return page(reply, 200, 'Pick a demo bank', `<h1>Pick a demo bank</h1><p>Test accounts with made-up money.</p>${list}`);
+      return page(reply, 200, 'Pick a demo bank', `${heading('Pick a', 'demo bank.')}<p>Test accounts with made-up money.</p>${list}`);
     }
     if (!provider.configured) {
       return page(reply, 503, 'Not ready yet', `<h1>Not switched on yet</h1><p>Linking banks here isn't set up yet. Stash will text you when it is.</p>`);
@@ -331,7 +352,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     } catch (err) {
       log(`link start failed, ${describeFailure(provider.id, err)}`);
       const msg = err instanceof LinkError ? err.message : "The bank link didn't open. Try again in a minute.";
-      return page(reply, 502, 'Try again', `<h1>That didn't open</h1><p>${esc(msg)}</p><a class="btn" href="/link/${esc(ob.linkToken)}">Try again</a>`);
+      return didntOpen(reply, msg, `/link/${ob.linkToken}`);
     }
   });
 
@@ -353,7 +374,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     if (!state?.onboarding) return expired(reply);
     const ob = state.onboarding;
     if (ob.step !== 'link' && ob.step !== 'country') {
-      return page(reply, 200, 'Already linked', `<h1>You're already linked</h1><p>Head back to ${appName(state)}.</p>`);
+      return page(reply, 200, 'Already linked', `${iconTile(ICON.check)}${heading('You\u2019re already', 'linked.')}<p>Head back to ${appName(state)}.</p>`, backTo(state));
     }
     // The demo bank (?persona=) exists only with SIMULATOR=1. Outside it the provider is the one this link was started with
     // (which followed their country): a link that was never started cannot be finished.
@@ -369,12 +390,12 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
       await bankProved(state, false);
       const offer = protect(state, ua, true); // the first link at sign-up
       background(completeLink(deps, state, linked, provider.id === 'demo' ? { personaId: query.persona } : {}));
-      return page(reply, 200, 'Linked', `<h1>✅ Bank linked</h1><p>Head back to ${appName(state)}. Stash is reading your transactions and will text you in a moment.</p>${offer}`);
+      return linkedPage(reply, state, 'first', offer);
     } catch (err) {
       const reason = err instanceof LinkError ? err.message : "Something went wrong on our side.";
       log(`link finish failed, ${describeFailure(provider.id, err)}`);
       await failLink(deps, state, reason);
-      return page(reply, 200, "Didn't link", `<h1>That didn't link</h1><p>${esc(reason)}</p><p>Stash has texted you a fresh link in ${appName(state)}.</p>`);
+      return notLinkedPage(reply, reason, `Stash has texted you a fresh link in ${appName(state)}.`, backTo(state));
     }
   }
 
@@ -410,13 +431,14 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     // A founder inside their free months is never charged (task 8.3): no checkout until their last free day.
     if (access.state === 'founder') {
       const end = founderEndDay(env);
-      return page(reply, 200, 'Nothing to pay', `<h1>Nothing to pay yet</h1><p>You're on founder access: Stash is free for you until ${
-        end ? esc(longDay(end)) : 'three months after it launches'}. Head back to ${appName(state)}.</p>`);
+      return page(reply, 200, 'Nothing to pay', `${iconTile(ICON.check)}${pill('Founder access')}${heading('Nothing to', 'pay yet.')}<p>You're on founder access: Stash is free for you until ${
+        end ? esc(longDay(end)) : 'three months after it launches'}. Head back to ${appName(state)}.</p>`, backTo(state));
     }
-    if (access.access) return page(reply, 200, 'All set', `<h1>You're all set</h1><p>Head back to ${appName(state)}.</p>`);
+    if (access.access) return allSet(reply, state, false);
     // A refund whose subscription is not cancelled at Stripe yet: a new checkout could leave two live subscriptions (task 8.3).
     if (!restartAllowed(state.profile.subscription)) {
-      return page(reply, 409, 'Get in touch', '<h1>Get in touch to restart</h1><p>Email support@stashai.co.uk and we\'ll restart Stash for you.</p>');
+      return page(reply, 409, 'Get in touch', `${heading('Get in touch to', 'restart.')}<p>Email support@stashai.co.uk and we'll restart Stash for you.</p>`,
+        '<a class="btn" href="mailto:support@stashai.co.uk">Email support</a>');
     }
 
     if (req.query.session_id && payments) {
@@ -427,7 +449,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
           // answered, so someone who deleted their data meanwhile is not brought back (and markPaid checks again before it saves).
           const done = await applyCheckoutSession(deps, env, s, 0);
           if (done.outcome === 'applied' && done.state && done.state.profile.userId === state.profile.userId && stillThere(deps, done.state)) {
-            return page(reply, 200, 'All set', `<h1>✅ You're all set</h1><p>Head back to ${appName(done.state)}.</p>`);
+            return allSet(reply, done.state, true);
           }
           log(`stripe pay check: ${done.outcome}`);
         }
@@ -452,7 +474,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
       return reply.redirect(session.url, 303);
     } catch (err) {
       log(`stripe subscription failed: ${errorName(err)}${stripeWhy(err)}`);
-      return page(reply, 502, 'Try again', `<h1>Payments aren't working right now</h1><p>Try again in a minute.</p><a class="btn" href="/pay/${esc(req.params.token)}">Try again</a>`);
+      return didntOpen(reply, "Payments aren't working right now. Try again in a minute.", `/pay/${req.params.token}`);
     }
   });
 
@@ -464,13 +486,14 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
       if (!state) return page(reply, 404, 'Not found', "<h1>We couldn't find that</h1>");
       // Sets the same subscription fields the webhook would (customer, subscription, status, period end), so the rest of Stash cannot tell.
       await markPaid(deps, state, simulatedSubscription(deps.clock.now()));
-      return page(reply, 200, 'All set', `<h1>✅ Marked as paid (test)</h1><p>Head back to ${appName(state)}.</p>`);
+      return page(reply, 200, 'All set', `${iconTile(ICON.check)}${pill('Test build')}${heading('Marked as', 'paid.')}<p>Head back to ${appName(state)}.</p>`, backTo(state));
     });
   }
 
   // ---- billing: the link in a billing text ------------------------------------------------------------------------------
   const billing = payments;
-  app.get('/billing/back', { onRequest: limited }, async (_req, reply) => page(reply, 200, 'Done', '<h1>All done</h1><p>Head back to your chat with Stash.</p>'));
+  app.get('/billing/back', { onRequest: limited }, async (_req, reply) =>
+    page(reply, 200, 'Done', `${iconTile(ICON.check)}${heading('All', 'done.')}<p>Head back to your chat with Stash.</p><p class="note">You can close this page.</p>`));
   // Production readiness (R7-5, R5-8): the export page's pattern. A GET only shows one button and never spends the link, so a link preview
   // or a scanner cannot use it up; the tap (a POST from this page, with the token in the form) spends it FIRST, then opens Stripe.
   app.get<{ Params: { token: string } }>('/billing/:token', { onRequest: limited }, async (req, reply) => {
@@ -480,8 +503,8 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
       return expired(reply);
     }
     const t = state.profile.billingToken!;
-    return page(reply, 200, 'Billing', `<h1>Your Stash subscription</h1><p>Update your card or cancel. This opens Stripe, who take the payments.</p>
-<form method="post" action="/billing/${esc(t)}"><input type="hidden" name="t" value="${esc(t)}"><button class="btn" type="submit">Open billing</button></form>`);
+    return page(reply, 200, 'Billing', `${iconTile(ICON.card)}${heading('Your', 'subscription.')}<p>Update your card or cancel. This opens Stripe, who take the payments.</p>`,
+      `<form method="post" action="/billing/${esc(t)}"><input type="hidden" name="t" value="${esc(t)}"><button class="btn" type="submit">Open billing</button></form>`);
   });
   const ownOrigin = (() => { try { return new URL(o.baseUrl).origin; } catch { return null; } })();
   app.post<{ Params: { token: string }; Body: unknown }>('/billing/:token', { onRequest: limited }, async (req, reply) => {
@@ -511,8 +534,8 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
       // A page that moves on to Stripe by itself, never a redirect: the link pages' CSP allows forms to this origin only, and browsers
       // apply that to a redirect after the form. The button is there if the page does not move on.
       const url = await billing.portalUrl(customerId);
-      return pageWith(linkHeaders, reply, 200, 'Billing', `<h1>Opening billing</h1><p>Taking you to Stripe.</p><a class="btn" href="${esc(url)}">Open billing</a>`,
-        `<meta http-equiv="refresh" content="0;url=${esc(url)}">`);
+      return pageWith(linkHeaders, reply, 200, 'Billing', `${iconTile(ICON.card)}${heading('Opening', 'billing.')}<p>Taking you to Stripe.</p>`,
+        `<meta http-equiv="refresh" content="0;url=${esc(url)}">`, `<a class="btn" href="${esc(url)}">Open billing</a>`);
     } catch (err) {
       log(`stripe portal failed: ${errorName(err)}${stripeWhy(err)}`);
       return page(reply, 502, 'Try again', "<h1>That didn't open</h1><p>Text BILLING to Stash and I'll send you a new link.</p>");

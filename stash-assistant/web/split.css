@@ -4,7 +4,9 @@
 
 /* The sprout look (21 Nov 2026, owner): the colours of the sprout logo and the stashai.co.uk home page. Cream page, paper cards,
    forest green actions, sage accents. Headlines use the system's rounded face (SF Pro Rounded on Apple) at a heavy weight: the CSP
-   loads no outside fonts, so Bricolage Grotesque from the home page is not used here. */
+   loads no outside fonts, so Bricolage Grotesque from the home page is not used here.
+   24 Nov 2026 (owner: every Stash page in the stashai.co.uk look): the pages now load Bricolage Grotesque and DM Sans from Google Fonts
+   (allowed in SPLIT_CSP); the system faces stay as the fallback. */
 :root {
   --bg: #f5efe4;
   --card: #fffdf8;
@@ -30,7 +32,7 @@
   --hero: #2b4d3f;
   --hero-ink: #f5efe4;
   --hero-sub: #d3e4c8;
-  --display: ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --display: "Bricolage Grotesque", ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -67,7 +69,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--ink);
-  font: 1.0625rem/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font: 1.0625rem/1.5 "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -302,3 +304,12 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px soli
 .paywith .pay-title { margin-bottom: 0.375rem; }
 .paywith .hint { margin: 0 0 0.75rem; }
 .paywith .fields { margin-top: 0.75rem; }
+
+/* After "I've paid": one quiet card to the home page (owner 24 Nov 2026). */
+.get-stash { display: flex; align-items: center; gap: 0.875rem; margin-top: 1.5rem; padding: 1rem; border-radius: 1.25rem; background: var(--brand-wash); color: var(--ink); text-decoration: none; }
+.get-stash:hover { background: var(--brand-soft); }
+.get-stash:focus-visible { outline: 3px solid var(--brand); outline-offset: 3px; }
+.get-stash-mark { flex: none; width: 2.75rem; height: 2.75rem; border-radius: 0.75rem; background: url("/assets/img/logo-128.png") center / cover no-repeat; }
+.get-stash-text { display: flex; flex-direction: column; min-width: 0; }
+.get-stash-text strong { font-family: var(--display); font-size: 1.0625rem; font-weight: 800; letter-spacing: -0.01em; }
+.get-stash-text span { color: var(--muted); font-size: 0.9375rem; }

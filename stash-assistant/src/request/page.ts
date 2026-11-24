@@ -22,7 +22,7 @@ import { encodeQr, qrSvg } from './qr';
 import { payLinkFor } from '../split/rails';
 import { displayName } from '../copy/format';
 import {
-  DONE_TICK, ICON, SAFETY_LINE, badge, capital, esc, field, firstName, howToPay, pageAmount, payWithBlock, publicPayback, sortCodeShown,
+  DONE_TICK, FONT_LINKS, ICON, SAFETY_LINE, badge, capital, esc, field, firstName, howToPay, pageAmount, payWithBlock, publicPayback, sortCodeShown,
   type PublicPayee, type SplitPagePerson, type SplitPageView,
 } from '../split/page';
 
@@ -131,12 +131,20 @@ export function requestShell(pageTitle: string, body: string, preview: Preview, 
 ${image ? `<meta property="og:image" content="${esc(image)}"><meta property="og:image:width" content="512"><meta property="og:image:height" content="512">` : ''}
 <meta name="twitter:card" content="summary">
 <link rel="icon" href="/assets/img/logo-128.png"><link rel="apple-touch-icon" href="/assets/img/logo-512.png">
-<link rel="stylesheet" href="/assets/split.css"></head>
+${FONT_LINKS}<link rel="stylesheet" href="/assets/split.css"></head>
 <body><main class="split"><header class="brand"><span class="brand-mark" aria-hidden="true"></span>Stash</header>${body}<p class="safety">${ICON.shield}<span>${esc(SAFETY_LINE)}</span></p></main>
 <script type="module" src="/assets/split.js"></script></body></html>`;
 }
 
 // ---- a request ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * After "I've paid" (owner 24 Nov 2026, design claude.ai/artifact/SLLTuRruFiA2uiKmyvL3cq): the person who just paid a friend is shown
+ * how they could get paid back the same way. One quiet card to the home page; nothing about them goes with it (no-referrer, no token).
+ */
+const GET_STASH = '<a class="get-stash" href="https://stashai.co.uk" rel="noopener noreferrer">'
+  + '<span class="get-stash-mark" aria-hidden="true"></span><span class="get-stash-text"><strong>Get paid back like this</strong>'
+  + '<span>Stash sends links like this for you. Try it free.</span></span></a>';
 
 /** howToPay (split/page.ts) reads a split view and one person: the request is a split of one with the amount and reference. */
 function asSplit(v: RequestView): { view: SplitPageView; person: SplitPagePerson } {
@@ -180,7 +188,7 @@ export function renderRequest(v: RequestView, imageBase: string, note: GroupPage
   if (v.status === 'claimed') {
     return requestShell(requestTitle(v), `<div class="done">${DONE_TICK}<h1>Thanks${v.fromName ? `, ${esc(v.fromName)}` : ''}</h1>` +
       `<p class="status" role="status">${esc(capital(v.asker))} will check the ${esc(pageAmount(v.amountMinor, v.currency))} has arrived.</p></div>` +
-      `<details class="again"><summary>See the payment details again</summary>${howToPay(view, person)}</details>`, requestPreview(v), imageBase);
+      `<details class="again"><summary>See the payment details again</summary>${howToPay(view, person)}</details>${GET_STASH}`, requestPreview(v), imageBase);
   }
   const form = `<form class="paid" method="post" action="${esc(`${requestHref(v.token)}/paid`)}">` +
     `<input type="hidden" name="t" value="${esc(v.token)}"><button class="btn" type="submit">I've paid</button></form>`;

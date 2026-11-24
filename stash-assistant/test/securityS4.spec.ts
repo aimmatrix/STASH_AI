@@ -129,14 +129,20 @@ async function linkBack(w: World, ua?: string) {
   await Promise.all(w.pending);
   return { r, userId };
 }
-const card = (body: string) => /<div class="card">([\s\S]*)<\/div><\/main>/.exec(body)?.[1] ?? '';
+// The page under the brand header: main and the buttons below it (server/theme.ts themedPage, the stashai.co.uk look since 24 Nov).
+const card = (body: string) => /<\/header>([\s\S]*)<\/div>\s*<\/body>/.exec(body)?.[1] ?? '';
 
 describe('S4.2 adding Face ID where they already are', () => {
   it('switch off (unset or not exactly 1): the page after the bank step is byte-identical to the base, and there is no "Not now" page', async () => {
-    const BASE_CARD = '<h1>✅ Bank linked</h1><p>Head back to WhatsApp. Stash is reading your transactions and will text you in a moment.</p>';
+    let BASE_CARD: string | undefined;
     for (const env of [{}, { PASSKEY_ENABLED: '0' }, { PASSKEY_ENABLED: 'true' }] as Env[]) {
       const w = await world(env);
       const { r, userId } = await linkBack(w);
+      BASE_CARD ??= card(r.body);
+      expect(BASE_CARD).toContain('Bank linked');
+      expect(BASE_CARD).toContain('Stash is reading your transactions and will text you in a moment.');
+      expect(BASE_CARD).not.toContain('/verify/');
+      expect(BASE_CARD).not.toContain('/protect/later');
       expect(card(r.body), JSON.stringify(env)).toBe(BASE_CARD);
       expect(w.store.require(userId).verifyLinks).toBeUndefined();
       expect((await w.app.inject({ method: 'GET', url: '/protect/later?app=whatsapp' })).statusCode).toBe(404);
@@ -187,7 +193,8 @@ describe('S4.2 adding Face ID where they already are', () => {
     expect(w.store.require(userId).verifyLinks).toHaveLength(1);
     const later = await w.app.inject({ method: 'GET', url: /href="(\/protect\/later\?app=whatsapp[^"]*)"/.exec(r.body)![1]!.replace(/&amp;/g, '&') });
     expect(later.statusCode).toBe(200);
-    expect(card(later.body)).toBe(`<h1>${vcopy.PROTECT_LATER_TITLE}</h1><p>${vcopy.TIP_WHATSAPP}</p>`);
+    expect(card(later.body)).toContain('No <span class="mark">problem.</span></h1>');
+    expect(card(later.body)).toContain(`<p>${vcopy.TIP_WHATSAPP}</p>`);
     expect(without()).toBe(before);
     expect(w.store.require(userId).verifyLinks).toBeUndefined();
     // Sam texts for a week of everyday things: nothing ever mentions Face ID or sends a verify link.

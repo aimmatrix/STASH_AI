@@ -222,7 +222,7 @@ describe('S5.3 headers on every HTML page', () => {
   it('the split pages keep their own strict set, no-referrer', () => {
     const { 'Content-Type': _type, ...rest } = SPLIT_HEADERS;
     expect(rest).toEqual(splitPageHeaders());
-    expect(SPLIT_HEADERS['Content-Security-Policy']).toBe("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+    expect(SPLIT_HEADERS['Content-Security-Policy']).toBe("default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
     expect(SPLIT_HEADERS['Referrer-Policy']).toBe('no-referrer');
     expect(splitPageHeaders(HTTPS)['Strict-Transport-Security']).toBe(HSTS_VALUE);
   });
@@ -230,7 +230,7 @@ describe('S5.3 headers on every HTML page', () => {
   it('linkPageHeaders: the style by hash, no script, no-referrer, and no Plaid origin (Plaid Link is its hosted page, reached by a redirect)', () => {
     const style = 'body{margin:0}';
     const h = linkPageHeaders(HTTPS, style);
-    expect(h['Content-Security-Policy']).toBe(`default-src 'none'; style-src ${hashSource(style)}; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`);
+    expect(h['Content-Security-Policy']).toBe(`default-src 'none'; style-src ${hashSource(style)} https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`);
     expect(h['Referrer-Policy']).toBe('no-referrer');
     expect(h['Content-Security-Policy']).not.toMatch(/plaid/i);
     expect(h['Strict-Transport-Security']).toBe(HSTS_VALUE);
