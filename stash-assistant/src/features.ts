@@ -85,7 +85,8 @@ export function groupRequestsOn(env: Env = process.env): boolean {
 /**
  * CORE_THREE_ENABLED (owner decision, 23 Nov 2026): Stash launches with three core features (send money, get paid, know where you stand).
  * On: the welcome lists at most those three (copy/linking.ts introFeatures), sign-up sends one first look and ends with no goal question,
- * no subscriptions list and no third message (brain/linking.ts sendCoreFirstLook), and HELP leads with the same three (copy/replies.ts
+ * no subscriptions list and no third message (brain/linking.ts sendCoreFirstLook; the subscription reminder question is that message's
+ * last line, owner 24 Nov 2026), and HELP leads with the same three (copy/replies.ts
  * coreHelp). Nothing is switched off: goals, budgets and the rest still answer when a person asks for them. Off unless exactly '1':
  * unset, every reply, page and stored field is exactly as before.
  */

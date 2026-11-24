@@ -37,7 +37,7 @@ import { track } from '../analytics';
 import { buildChatContext, dayWords, namesToRedact, noSomeonePayee, payerNamesBack, recomputePlan, refresh, threadTurns } from './context';
 import { spendingQuery } from './spendingQueries';
 import { afterNewTxns } from './events';
-import { afterSignupPayee, continueAfterGoal, coreGoalLetGo, isLinking, linkingReply, relinkMessage, relinkUrl, reminderToggle, type LinkingHooks, type Say } from './linking';
+import { afterSignupPayee, continueAfterGoal, coreGoalLetGo, coreReminderAnswer, isLinking, linkingReply, relinkMessage, relinkUrl, reminderToggle, type LinkingHooks, type Say } from './linking';
 import { bankRequiredTurn, givesFigure } from './bankRequired';
 import { adoptEarlyLink } from '../bank/state';
 import { lookalikeFor, nearLookalikeFor, ON_DEMAND_WAIT_MS, syncBank } from '../bank/sync';
@@ -916,7 +916,7 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
     }
   } else if (restOnly !== undefined) {
     await answerRest(c, raw, refresh(state, c.now));
-  } else if (!(await reminderToggle(state, raw, sayIt)) && !(await relinkRequest(c, raw))) {
+  } else if (!(await coreReminderAnswer(state, raw, sayIt)) && !(await reminderToggle(state, raw, sayIt)) && !(await relinkRequest(c, raw))) {
     await route(c, raw);
   }
   // Merge M2 (polish fix5 left-over, principle 4): a split read-back let go by a message of its own ("spent £7 on lunch" while "Shall I

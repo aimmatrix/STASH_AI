@@ -294,7 +294,8 @@ export function coreHelp(f: CoreHelpFeatures): string {
     const group = f.group ? `, or one link for a group: "request ${exampleAmount(500, 'haircut')} each for football"` : '';
     lines.push(`Get paid: "request ${twenty} from Jay" or "split ${exampleAmount(6_000, 'jacket')} dinner with Jay"${group}`);
   }
-  lines.push(`Know where you stand: "can I afford a ${exampleAmount(6_000, 'jacket')} jacket", ${f.balance ? '"what\'s my balance"' : '"how am I doing"'} or "what did I spend this month"`);
+  // (Owner, 24 Nov 2026: the subscription reminder is part of this third feature; "reminders on" is the word that works, brain/linking.ts reminderToggle.)
+  lines.push(`Know where you stand: "can I afford a ${exampleAmount(6_000, 'jacket')} jacket", ${f.balance ? '"what\'s my balance"' : '"how am I doing"'}, "what did I spend this month", or "reminders on" for a heads-up before each subscription`);
   return listBlock("Here's what I can do when you text me:", lines, HELP_CLOSING);
 }
 

@@ -89,7 +89,8 @@ function coreIntroFeatures(country: CountryCode | null, env: Record<string, stri
       ? `Get paid: one link for a friend or a whole group, like "request ${exampleAmount(500, 'haircut')} each for football"`
       : 'Get paid: a payment link or a request for an amount, so people can pay you by transfer');
   }
-  out.push('Know where you stand: ask "can I afford it?" any time, and get a recap every Sunday');
+  // (Owner, 24 Nov 2026: the subscription reminder sits under this third feature; no bullet of its own.)
+  out.push('Know where you stand: ask "can I afford it?" any time, with a recap every Sunday and a heads-up before each subscription');
   return out;
 }
 
@@ -379,7 +380,7 @@ function digestLines(f: DigestFigures): string[] {
  * ("No goal for now"). A goal that was set is always named, even when it takes the week to nothing (never "your bills come to more
  * than I can see" on its own while a goal is part of why).
  */
-export function budget(i: { plan: WeekPlan; allowanceToday: Pence; goals: Goal[]; goalDropped?: boolean; ask?: boolean }): string {
+export function budget(i: { plan: WeekPlan; allowanceToday: Pence; goals: Goal[]; goalDropped?: boolean; ask?: boolean; remind?: boolean }): string {
   const { plan } = i;
   const active = i.goals.filter((g) => g.status === 'active' && g.weeklyContribution > 0);
   const goalName = active.length === 1 ? `your ${active[0].name.toLowerCase()} goal` : 'your goals';
@@ -389,6 +390,16 @@ export function budget(i: { plan: WeekPlan; allowanceToday: Pence; goals: Goal[]
     // CORE_THREE_ENABLED=1 (`ask`): the shortfall question itself ends the message (its 1 / 2 answer the 'shortfall' flow), so it is the
     // one question of the sign-up turn and never a third message.
     return `${lead} come to more than I can see coming in, so I've set your week at ${bold(money(0))} for now. ${i.ask ? SHORTFALL_ASK : "Text me if I've missed some money coming in."}`;
+  }
+  if (i.remind) {
+    // CORE_THREE_ENABLED=1 (owner, 24 Nov 2026: the subscription reminder stays, under "know where you stand"): the week and what is set
+    // aside in ONE sentence, so the reminder question fits as the second (two sentences at most, one question).
+    const parts = [
+      ...(plan.obligationsWeekly > 0 ? [`${money(plan.obligationsWeekly)} a week for rent, bills and subscriptions`] : []),
+      ...(active.length > 0 ? [`${money(plan.goalsWeekly)} a week for ${goalName}`] : []),
+    ];
+    const after = parts.length ? `, after ${parts.join(' and ')}` : '';
+    return `You can spend about ${bold(money(plan.available))} this week, roughly ${bold(money(i.allowanceToday))} a day${after}.\n${REMINDER_ASK}`;
   }
   const spend = `you can spend about ${bold(money(plan.available))} this week, roughly ${bold(money(i.allowanceToday))} a day.`;
   const lines = [i.goalDropped ? `No goal for now, so ${spend}` : `${spend.charAt(0).toUpperCase()}${spend.slice(1)}`];
@@ -401,10 +412,20 @@ export function budget(i: { plan: WeekPlan; allowanceToday: Pence; goals: Goal[]
 
 const MAX_SUB_LINES = 8;
 
+/**
+ * CORE_THREE_ENABLED=1: the reminder question, as the last line of the first look (budget() `remind`). One sentence, so the message stays
+ * at two. Its answer is read by brain/linking.ts coreReminderAnswer, only while this line is the last thing Stash said.
+ */
+export const REMINDER_ASK = 'Want a reminder the day before each subscription comes out, yes or no?';
+
+/** Subscriptions still going that have a next date from today on: the ones a day-before reminder can be sent for. */
+export function upcomingSubscriptions(a: Analysis, today: IsoDay): Obligation[] {
+  return activeSubscriptions(a).filter((o) => o.nextDue && diffDays(today, o.nextDue) >= 0);
+}
+
 /** Subscriptions with their next date, ending with the reminder question. Null when there are none. */
 export function subscriptions(a: Analysis, today: IsoDay): string | null {
-  const subs = activeSubscriptions(a)
-    .filter((o) => o.nextDue && diffDays(today, o.nextDue) >= 0)
+  const subs = upcomingSubscriptions(a, today)
     .sort((x, y) => (x.nextDue ?? '').localeCompare(y.nextDue ?? '') || y.amount - x.amount);
   if (subs.length === 0) return null;
   const lines = subs.slice(0, MAX_SUB_LINES).map((o) => `${o.label} ${billAmount(o.amount)}, ${day(o.nextDue as IsoDay)}`);

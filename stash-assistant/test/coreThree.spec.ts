@@ -102,7 +102,7 @@ describe('the welcome in core mode', () => {
       "Here's what I can do when you text me:",
       '• Send money, now or on a day you pick: just text "send £20 to Jay"',
       '• Get paid: one link for a friend or a whole group, like "request £5 each for football"',
-      '• Know where you stand: ask "can I afford it?" any time, and get a recap every Sunday',
+      '• Know where you stand: ask "can I afford it?" any time, with a recap every Sunday and a heads-up before each subscription',
       'You get 7 days free, no card needed, and you can text STOP any time to stop.',
     ].join('\n'));
     check(text, 'GB all on');
@@ -121,7 +121,7 @@ describe('the welcome in core mode', () => {
     expect(text).not.toMatch(/Send money|send £/);
     expect(bullets(text)).toEqual([
       '• Get paid: one link for a friend or a whole group, like "request £5 each for football"',
-      '• Know where you stand: ask "can I afford it?" any time, and get a recap every Sunday',
+      '• Know where you stand: ask "can I afford it?" any time, with a recap every Sunday and a heads-up before each subscription',
     ]);
     check(text, 'GB send off');
   });
@@ -148,7 +148,7 @@ describe('the welcome in core mode', () => {
     expect(text).not.toContain('Send money');
     expect(bullets(text)).toEqual([
       '• Get paid: one link for a friend or a whole group, like "request ₦4,000 each for football"',
-      '• Know where you stand: ask "can I afford it?" any time, and get a recap every Sunday',
+      '• Know where you stand: ask "can I afford it?" any time, with a recap every Sunday and a heads-up before each subscription',
     ]);
     check(text, 'NG');
   });
@@ -156,7 +156,7 @@ describe('the welcome in core mode', () => {
   it('a country not known yet: only knowing where you stand', () => {
     launch(); core();
     const text = lc.intro('sam', undefined, { country: null });
-    expect(bullets(text)).toEqual(['• Know where you stand: ask "can I afford it?" any time, and get a recap every Sunday']);
+    expect(bullets(text)).toEqual(['• Know where you stand: ask "can I afford it?" any time, with a recap every Sunday and a heads-up before each subscription']);
     check(text, 'unknown country');
   });
 
@@ -235,13 +235,13 @@ describe('sign-up in core mode, turn by turn', () => {
       '• £2,140 came in',
       '• 3 subscriptions, about £49 a month',
       '',
-      'You can spend about *£230* this week, roughly *£32* a day.',
-      "I've already set aside £239 a week for rent, bills and subscriptions.",
+      'You can spend about *£230* this week, roughly *£32* a day, after £239 a week for rent, bills and subscriptions.',
+      'Want a reminder the day before each subscription comes out, yes or no?',
     ].join('\n'));
     expect(w.s().onboarding!.step).toBe('done');
     expect(isLinking(w.s())).toBe(false);
     expect(w.s().flow).toBeUndefined();
-    expect(w.s().flags.subReminders).toBeUndefined(); // never asked, left as it was
+    expect(w.s().flags.subReminders).toBeUndefined(); // asked in that message, not answered yet
     // The first clarifying questions all wait in the queue; none was asked, none was dropped.
     expect(w.s().questions.filter((q) => q.status === 'asked')).toEqual([]);
     expect(w.s().questions.filter((q) => q.status === 'queued').length).toBeGreaterThan(0);
@@ -275,6 +275,8 @@ describe('sign-up in core mode, turn by turn', () => {
       ['the bank returns', ['bank_linked', 'digest']],
     ]);
     expect(w.turns[1].sent[1].text).toContain('• No subscriptions that I can see');
+    expect(w.turns[1].sent[1].text).not.toContain('?'); // nothing to remind about: no reminder question
+    expect(w.turns[1].sent[1].text).not.toMatch(/reminder/i);
     expect(w.s().onboarding!.step).toBe('done');
     expect(w.s().questions.some((q) => q.kind === 'variable_income' && q.status === 'queued')).toBe(true);
     expectShortRun('core jay', w.turns);
@@ -290,6 +292,7 @@ describe('sign-up in core mode, turn by turn', () => {
     const look = w.turns[1].sent[1].text;
     expect(look.endsWith("Your bills come to more than I can see coming in, so I've set your week at *£0* for now. Is there money I'm missing?\n1 Yes\n2 No, it's tight right now")).toBe(true);
     expect(look).not.toContain('You can spend about');
+    expect(look).not.toContain(lc.REMINDER_ASK); // one question a message: the short week's own
     expect(w.s().onboarding!.step).toBe('done');
     expect(w.s().flow?.type).toBe('shortfall');
     expect(w.s().flags.onboardingQuestionsAsked).toBe(1);
@@ -299,6 +302,89 @@ describe('sign-up in core mode, turn by turn', () => {
     expect(out[0].text).toBe(copy.shortfallNo());
     expect(w.s().questions.filter((q) => q.status === 'asked')).toHaveLength(1);
     expectShortRun('core shortfall', w.turns);
+  });
+
+  // Owner, 24 Nov 2026: "can we still have the subscription reminder, under feature 3". The question is the first look's last line.
+  describe('the subscription reminder question', () => {
+    it('"yes": reminders on, one reply, sign-up still done and the clarifying questions still queued', async () => {
+      launch(false); core();
+      const w = await bankSignUp('sam');
+      expect(w.turns[1].sent[1].text.endsWith(lc.REMINDER_ASK)).toBe(true);
+      const out = await w.reply('yes');
+      expect(out.map((m) => [m.kind, m.text])).toEqual([['reply', lc.remindersOn()]]);
+      expect(w.s().flags.subReminders).toBe(true);
+      expect(w.s().onboarding!.step).toBe('done');
+      expect(w.s().questions.filter((q) => q.status === 'asked')).toEqual([]);
+      expectShortRun('core reminder yes', w.turns);
+    });
+
+    it('with reminders on, the day-before text goes out', async () => {
+      launch(false); core();
+      const w = await bankSignUp('priya'); // a subscription inside her free week (test/dailycap.spec.ts: Wed 11 Nov)
+      expect(w.turns[1].sent[1].text.endsWith(lc.REMINDER_ASK)).toBe(true);
+      await w.reply('yes');
+      const before = w.s().outbox.length;
+      await advanceTo(w.deps, londonAt('2026-11-12', '21:00'), { everyday: false });
+      expect(w.s().outbox.slice(before).some((m) => /comes out tomorrow|coming out tomorrow/.test(m.text))).toBe(true);
+    });
+
+    for (const word of ['no', 'not now', 'Nope']) {
+      it(`"${word}": reminders off, one reply`, async () => {
+        launch(false); core();
+        const w = await bankSignUp('sam');
+        const out = await w.reply(word);
+        expect(out.map((m) => [m.kind, m.text])).toEqual([['reply', lc.remindersOff()]]);
+        expect(w.s().flags.subReminders).toBe(false);
+      });
+    }
+
+    it('never answered: no day-before text is sent, and the Sunday recap still goes', async () => {
+      launch(false); core();
+      const w = await bankSignUp('priya');
+      const before = w.s().outbox.length;
+      await advanceTo(w.deps, londonAt('2026-11-15', '21:00'), { everyday: false });
+      const later = w.s().outbox.slice(before);
+      expect(later.some((m) => /comes out tomorrow|coming out tomorrow/.test(m.text))).toBe(false);
+      expect(later.some((m) => m.kind === 'weekly_review')).toBe(true);
+      expect(w.s().flags.subReminders).toBeUndefined();
+    });
+
+    it('another text is answered as itself and the question is not asked again', async () => {
+      launch(false); core();
+      const w = await bankSignUp('sam');
+      const out = await w.reply('can I afford a £20 jumper');
+      expect(out.length).toBeGreaterThan(0);
+      for (const m of out) expect(m.text).not.toMatch(/reminder/i);
+      expect(w.s().flags.subReminders).toBeUndefined();
+      // The question is no longer the last thing said: a later bare "yes" is not taken for it.
+      await w.reply('yes');
+      expect(w.s().flags.subReminders).toBeUndefined();
+      // The word that works any time.
+      const on = await w.reply('reminders on');
+      expect(on.map((m) => m.text)).toEqual([lc.remindersOn()]);
+      expect(w.s().flags.subReminders).toBe(true);
+    });
+
+    it('a "yes" to something Stash sent since (the Sunday recap\'s question) is not taken for the reminder', async () => {
+      launch(false); core();
+      const w = await bankSignUp('sam');
+      await advanceTo(w.deps, londonAt('2026-11-15', '18:00'), { everyday: false });
+      await w.reply('1');
+      expect(w.s().flags.subReminders).toBeUndefined();
+    });
+
+    it('a doubtful yes ("yes?") is not a yes', async () => {
+      launch(false); core();
+      const w = await bankSignUp('sam');
+      await w.reply('yes?');
+      expect(w.s().flags.subReminders).toBeUndefined();
+    });
+
+    it('with the switch off the first look has no reminder line (the old run asks it at its own step)', async () => {
+      launch(false);
+      const w = await bankSignUp('sam');
+      expect(w.turns[1].sent[1].text).not.toContain(lc.REMINDER_ASK);
+    });
   });
 
   it('the first clarifying question is not lost: it rides a later message (here the Sunday recap), and its answer works as before', async () => {
@@ -499,7 +585,7 @@ describe('HELP in core mode', () => {
       '',
       '• Send money, now or on a day you pick: "send £20 to Jay" or "send £20 to Jay tomorrow at 11am"',
       '• Get paid: "request £20 from Jay" or "split £60 dinner with Jay", or one link for a group: "request £5 each for football"',
-      '• Know where you stand: "can I afford a £60 jacket", "what\'s my balance" or "what did I spend this month"',
+      '• Know where you stand: "can I afford a £60 jacket", "what\'s my balance", "what did I spend this month", or "reminders on" for a heads-up before each subscription',
       '',
       'I send a recap every Sunday. Ask me anything about your money. Text STOP any time to stop.',
     ].join('\n'));
@@ -513,7 +599,7 @@ describe('HELP in core mode', () => {
     const m = await ask();
     expect(m.text).not.toContain('Send money');
     expect(m.text).toContain('• Get paid: "request £20 from Jay" or "split £60 dinner with Jay"\n');
-    expect(m.text).toContain('"how am I doing" or "what did I spend this month"');
+    expect(m.text).toContain('"how am I doing", "what did I spend this month", or "reminders on"');
     expect(m.text).not.toContain('each for football');
     expectClean('help gated', m, true);
   });
