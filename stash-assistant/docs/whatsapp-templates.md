@@ -129,28 +129,32 @@ a token). No model writes any of it. Two languages, `en_GB` and `en`, the same w
 
 #### stash_over_today
 - **Category:** UTILITY. An alert about the person's own spending that they asked Stash to watch.
-- **Body:** `Heads up: today's {{1}} is {{2}} over your {{3}} for today. You've got {{4}} left for the week. No stress.`
+- **Body:** `Heads up: today's {{1}} is {{2}} over your {{3}} for today. You've got {{4}} left for the week.`
+- **Submitted as:** the name with `_v2` (second wording, 24 Nov 2026: "No stress" removed). The env var names are unchanged.
 - **Variables:** 1 spent today, e.g. `£53`; 2 over, e.g. `£15`; 3 today's amount, e.g. `£38`; 4 left for the week, e.g. `£179`
 - **Env:** `WA_TEMPLATE_OVER_TODAY_EN_GB`, `WA_TEMPLATE_OVER_TODAY_EN`
 - **Sent by:** `brain/events.ts afterNewTxns` and `heldOver` (08:00), via `overAlertTemplate(day)`.
 
 #### stash_over_week
 - **Category:** UTILITY.
-- **Body:** `You've gone {{1}} past this week's {{2}}. No stress, it happens. Next week starts fresh on Monday.`
+- **Body:** `You've gone {{1}} past this week's {{2}}. Next week starts fresh on Monday.`
+- **Submitted as:** the name with `_v2` (second wording, 24 Nov 2026: "No stress" removed). The env var names are unchanged.
 - **Variables:** 1 past the week, e.g. `£12`; 2 this week's amount, e.g. `£230`
 - **Env:** `WA_TEMPLATE_OVER_WEEK_EN_GB`, `WA_TEMPLATE_OVER_WEEK_EN`
 - **Sent by:** `overAlertTemplate` / `dailyMorningTemplate` when the week is over.
 
 #### stash_over_on_day
 - **Category:** UTILITY. A held over-alert that could not go the next morning (the window was closed with no template, or the day's template had gone): told up to two days after, naming the day.
-- **Body:** `Heads up: on {{1}} you spent {{2}}, {{3}} over your {{4}} for that day. No stress, your amounts already take it into account.`
+- **Body:** `Heads up: on {{1}} you spent {{2}}, {{3}} over your {{4}} for that day. Your amounts already take it into account.`
+- **Submitted as:** the name with `_v2` (second wording, 24 Nov 2026: "No stress" removed). The env var names are unchanged.
 - **Variables:** 1 the day it happened, e.g. `Wed 11 Nov`; 2 spent that day, e.g. `£60`; 3 over, e.g. `£28`; 4 that day's amount, e.g. `£32`
 - **Env:** `WA_TEMPLATE_OVER_ON_DAY_EN_GB`, `WA_TEMPLATE_OVER_ON_DAY_EN`
 - **Sent by:** `scheduler.ts tellHeldOver` / the 08:30 reminder, `overOnDayTemplate(day, spent, allowance)` from the alert's kept figures (`flags.heldOverInfo`). Inside the window the same words go as free text.
 
 #### stash_over_yesterday
 - **Category:** UTILITY. The over-alert held back overnight (quiet hours 21:30 to 08:00).
-- **Body:** `Morning {{1}} ☀️ Yesterday you spent {{2}}, {{3}} over your {{4}}. No stress, today's amount already takes it into account.`
+- **Body:** `Morning {{1}} ☀️ Yesterday you spent {{2}}, {{3}} over your {{4}}. Today's amount already takes it into account.`
+- **Submitted as:** the name with `_v2` (second wording, 24 Nov 2026: "No stress" removed). The env var names are unchanged.
 - **Variables:** 1 their name as stored, e.g. `Sam`; 2 spent yesterday, e.g. `£53`; 3 over, e.g. `£15`; 4 yesterday's amount, e.g. `£38`
 - **Env:** `WA_TEMPLATE_OVER_YESTERDAY_EN_GB`, `WA_TEMPLATE_OVER_YESTERDAY_EN`
 - **Sent by:** `heldOver` (08:00), `overYesterdayTemplate(name, spent, allowance)`.

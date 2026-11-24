@@ -82,6 +82,17 @@ export interface TemplateDef {
   vars: readonly string[];
   /** A URL button. Its one variable (the person's token) comes after the body's: number vars.length + 1. */
   button?: { text: string; path: 'pay' | 'billing' | 'link' };
+  /**
+   * Set (2, 3, ...) when the body changed after WhatsApp approved it. An approved body cannot be edited through Twilio, so the new
+   * wording is submitted under `<name>_v<revision>` (submitName below). The name in code and the env var names do not change: once Meta
+   * approves the new one, put its SID in the same WA_TEMPLATE_<NAME>_<LANG> setting. Until then the old SID keeps sending the old words.
+   */
+  revision?: number;
+}
+
+/** The name a template is created and submitted under on Twilio and Meta: its own name, or `<name>_v<revision>` once its body changed. */
+export function submitName(name: string, def: { revision?: number }): string {
+  return def.revision && def.revision > 1 ? `${name}_v${def.revision}` : name;
 }
 
 const T = <K extends string>(defs: Record<K, TemplateDef>) => defs;
@@ -104,20 +115,26 @@ export const TEMPLATES = T({
     body: "Morning {{1}} ☀️ {{2}} You've got {{3}} to spend today, and {{4}} left this week.",
     vars: ['their name as stored', 'why this morning matters, one sentence (copy reminderWhy, template words)', 'left to spend today', 'left this week'],
   },
+  // R8-4 (23 Nov 2026): "No stress" is gone from the four over templates (a template cannot tell a small overshoot from a big one, and
+  // the owner read it as dismissive on a big one). Revision 2 of each: submitted as <name>_v2.
   stash_over_today: {
-    body: "Heads up: today's {{1}} is {{2}} over your {{3}} for today. You've got {{4}} left for the week. No stress.",
+    body: "Heads up: today's {{1}} is {{2}} over your {{3}} for today. You've got {{4}} left for the week.",
+    revision: 2,
     vars: ['spent today', 'over', "today's amount", 'left for the week'],
   },
   stash_over_week: {
-    body: "You've gone {{1}} past this week's {{2}}. No stress, it happens. Next week starts fresh on Monday.",
+    body: "You've gone {{1}} past this week's {{2}}. Next week starts fresh on Monday.",
+    revision: 2,
     vars: ['past the week', "this week's amount"],
   },
   stash_over_on_day: {
-    body: 'Heads up: on {{1}} you spent {{2}}, {{3}} over your {{4}} for that day. No stress, your amounts already take it into account.',
+    body: 'Heads up: on {{1}} you spent {{2}}, {{3}} over your {{4}} for that day. Your amounts already take it into account.',
+    revision: 2,
     vars: ['the day it happened', 'spent that day', 'over', "that day's amount"],
   },
   stash_over_yesterday: {
-    body: "Morning {{1}} ☀️ Yesterday you spent {{2}}, {{3}} over your {{4}}. No stress, today's amount already takes it into account.",
+    body: "Morning {{1}} ☀️ Yesterday you spent {{2}}, {{3}} over your {{4}}. Today's amount already takes it into account.",
+    revision: 2,
     vars: ['their name as stored', 'spent yesterday', 'over', "yesterday's amount"],
   },
   stash_evening_new_daily: {
