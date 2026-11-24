@@ -704,13 +704,14 @@ async function startWith(state: UserState, draft: Draft, saved: Saved[], pieces:
 
 /**
  * "Pay with Stash" (owner request, 24 Nov 2026; brain/payLinkTurn.ts): a payment to the person behind a pay page, with the details and the
- * amount read from the page's own record (never from the words of the message). The same rules as any send: the limits, the new-payee cap
+ * amount read from the page's own record (never from the words of the message), or, with no live page (no payFor), the details the
+ * payer's own message carried, read back as typed details. The same rules as any send: the limits, the new-payee cap
  * and the lookalike check, then the read-back, and nothing is set up before a bare YES. Details already saved under any name are that
  * saved payee. `waiting`: the message, kept (with `shown`, its first line) to offer again once a bank that can pay is linked.
  */
 export async function startLinkedSend(
   state: UserState,
-  o: { name: string; holderName: string; sortCode: string; accountNumber: string; amountMinor: Pence; reason?: string; payFor: PayLinkTarget; payRef: string; waiting: { text: string; shown: string } },
+  o: { name: string; holderName: string; sortCode: string; accountNumber: string; amountMinor: Pence; reason?: string; payFor?: PayLinkTarget; payRef?: string; waiting: { text: string; shown: string } },
   c: SendMoneyCtx,
 ): Promise<boolean> {
   if (!sendMoneyOn()) return false;
@@ -722,7 +723,7 @@ export async function startLinkedSend(
     return true;
   }
   if (stop) { await c.say('reply', stop); return true; }
-  const draft: Draft = { name: o.name, amountMinor: o.amountMinor, ...(o.reason ? { reason: o.reason } : {}), payFor: o.payFor, payRef: o.payRef };
+  const draft: Draft = { name: o.name, amountMinor: o.amountMinor, ...(o.reason ? { reason: o.reason } : {}), ...(o.payFor ? { payFor: o.payFor } : {}), ...(o.payRef ? { payRef: o.payRef } : {}) };
   const vault = !!c.deps.bank?.vault;
   const same = vault ? savedPayees(state, c).find((p) => sameAccount(p.payee, o)) : undefined;
   if (same) return readBack(state, { ...draft, name: same.payee.name, payeeId: same.id }, shownOf(same.payee), c);
