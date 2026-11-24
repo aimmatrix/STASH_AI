@@ -9,7 +9,7 @@
 //  - No script from this file. The one <style> is THEME_STYLE, allowed by its hash; there are no style="" attributes (the hash-only CSP
 //    would block them), so every rule is a class.
 //  - The only outside things are the two Google Fonts (THEME_FONTS). Blocked or offline, the pages fall back to the system fonts.
-//  - Light only: the cream look is the brand (the old pages followed the phone's dark mode; the home page does not).
+//  - Follows the phone's light or dark setting, like the request and split pages (web/split.css): cream by day, deep forest by night.
 //  - All motion is CSS and stops under prefers-reduced-motion.
 
 /** The fonts the pages load (stashai.co.uk and /send/back use the same two). */
@@ -73,6 +73,21 @@ main>p+p{margin-top:8px;font-size:16px;color:var(--ink-3)}
 @keyframes grow{0%{transform:scale(.6) rotate(-14deg);opacity:0}60%{transform:scale(1.06) rotate(3deg);opacity:1}100%{transform:none;opacity:1}}
 @keyframes ring{0%{transform:scale(.86);opacity:.7}100%{transform:scale(1.55);opacity:0}}
 @keyframes dot{0%,80%,100%{opacity:.3;transform:translateY(0)}40%{opacity:1;transform:translateY(-3px)}}
+@media (prefers-color-scheme:dark){
+:root{--cream:#14211C;--paper:#1B2B25;--line:#2E4038;--ink:#F2EDE3;--ink-2:#D3DBD5;--ink-3:#A9B5AD;--forest-deep:#F2EDE3;--leaf:#AEC8A4;--mark:#2F4A3C;--sage-soft:#24352E}
+a{color:#C2D8B8}
+.pill{color:#D3E4C8}
+.btn{background:#AEC8A4;color:#14211C;box-shadow:none}
+.btn:hover{background:#C2D8B8;color:#14211C}
+.btn:focus-visible,.choice:focus-visible,.quiet:focus-visible{outline-color:#AEC8A4}
+.quiet,.foot .choice{color:#C2D8B8}
+.choice::after{border-color:#AEC8A4}
+.typing span{background:#AEC8A4}
+.calm .tile{background:#E7EEDF}
+.ok .tile{background:#3E7A55;box-shadow:none}
+.card,.choice{box-shadow:none;border:1px solid var(--line)}
+.foot .choice{border:0}
+}
 @media (prefers-reduced-motion:reduce){.fall,.float,.icon,.ring,.typing span{animation:none}.ring{display:none}}
 `;
 
@@ -152,7 +167,7 @@ export interface ThemedPage {
 export function themedPage(p: ThemedPage): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#F5EFE4">${p.head ?? ''}
+<meta name="color-scheme" content="light dark"><meta name="theme-color" content="#F5EFE4" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#14211C" media="(prefers-color-scheme: dark)">${p.head ?? ''}
 <title>${escTitle(p.title)}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="${THEME_FONTS.replace(/&/g, '&amp;')}">

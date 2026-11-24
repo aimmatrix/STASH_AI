@@ -9,7 +9,7 @@
 //  - The only outside things it loads are the two Google Fonts (sendBackPageHeaders in pageHeaders.ts). Without them it falls back to
 //    the system fonts and still reads the same.
 //  - It does not know whether the person texts on WhatsApp or iMessage, so it has no "open the chat" button.
-//  - All motion is CSS and stops under prefers-reduced-motion.
+//  - All motion is CSS and stops under prefers-reduced-motion. Follows the phone's dark setting (24 Nov 2026, like every themed page).
 
 /** The fonts the page loads (stashai.co.uk uses the same two). */
 export const SEND_BACK_FONTS = 'https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,800&family=DM+Sans:opsz,wght@9..40,400..700&display=swap';
@@ -58,6 +58,7 @@ h1{margin-top:22px;font:800 clamp(48px,14vw,64px)/.98 var(--disp);letter-spacing
 @keyframes ring{0%{transform:scale(.86);opacity:.7}100%{transform:scale(1.55);opacity:0}}
 @keyframes dot{0%,80%,100%{opacity:.3;transform:translateY(0)}40%{opacity:1;transform:translateY(-3px)}}
 @keyframes rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+@media (prefers-color-scheme:dark){:root{--cream:#14211C;--paper:#1B2B25;--ink:#F2EDE3;--ink-2:#D3DBD5;--ink-3:#A9B5AD;--forest-deep:#F2EDE3;--leaf:#AEC8A4;--mark:#2F4A3C;--sage-soft:#24352E}.pill{color:#D3E4C8}.typing span{background:#AEC8A4}.card{box-shadow:none;border:1px solid #2E4038}.tile{background:#3E7A55;box-shadow:none}}
 @media (prefers-reduced-motion:reduce){.fall,.float,.icon,.ring,.typing span,.rise{animation:none}.ring{display:none}}
 `;
 
@@ -69,7 +70,7 @@ const SPROUT = (rx: number) => `<rect width="100" height="100" rx="${rx}" fill="
 export function sendBackPage(): string {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#F5EFE4">
+<meta name="color-scheme" content="light dark"><meta name="theme-color" content="#F5EFE4" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#14211C" media="(prefers-color-scheme: dark)">
 <title>Back to Stash</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="${SEND_BACK_FONTS.replace(/&/g, '&amp;')}">
