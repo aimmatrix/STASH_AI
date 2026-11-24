@@ -103,7 +103,7 @@ function uniqueRequestRef(state: UserState, id: string): string {
  */
 export function createRequest(
   state: UserState,
-  o: { amountMinor: Pence; currency: CurrencyCode; label?: string; fromName?: string; group?: boolean; expected?: number; now: Date },
+  o: { amountMinor: Pence; currency: CurrencyCode; label?: string; fromName?: string; group?: boolean; expected?: number; roster?: string[]; now: Date },
 ): PayRequest {
   seq = (seq + 1) % 1_000_000;
   const id = `rq_${o.now.getTime().toString(36)}_${seq.toString(36)}`;
@@ -120,6 +120,7 @@ export function createRequest(
     status: 'open',
     createdAt: at,
     ...(o.group ? { group: true as const, ...(o.expected ? { expected: o.expected } : {}) } : {}),
+    ...(o.group && o.roster ? (() => { const roster = cleanRoster(o.roster); return roster.length ? { roster } : {}; })() : {}),
   };
   const list = (state.requests ??= []);
   const open = list.filter((r) => requestLive(r, o.now));
@@ -173,6 +174,22 @@ export function cleanPayerName(raw: unknown): string | null {
   if (!s || [...s].length > PAYER_NAME_MAX) return null;
   // (A combining mark is part of the letter before it in some scripts: kept, never first.)
   return /^\p{L}[\p{L}\p{M}' -]*$/u.test(s) ? s : null;
+}
+
+/** A pasted list's names as a group link keeps them: each cleaned as a payer's name, a repeat dropped, at most GROUP_EXPECTED_MAX. */
+export function cleanRoster(names: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const raw of names) {
+    const name = cleanPayerName(raw);
+    if (name && !out.some((n) => samePayer(n, name))) out.push(name);
+    if (out.length >= GROUP_EXPECTED_MAX) break;
+  }
+  return out;
+}
+
+/** The roster name a payer is ("husam" is "Husam"), or undefined. */
+export function rosterName(r: Pick<PayRequest, 'roster'>, name: string): string | undefined {
+  return (r.roster ?? []).find((n) => samePayer(n, name));
 }
 
 /** The same first name, any case ("jay" is "Jay"). */

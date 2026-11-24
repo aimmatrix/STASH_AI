@@ -1340,6 +1340,11 @@ export interface PayRequest {
    * people's names: shown only on the page and to the person; the thread a model may read keeps each line without them (threadMask).
    */
   payers?: { name: string; at: IsoTime }[];
+  /**
+   * Group only (owner request, 24 Nov 2026): the names from a pasted list ("1. Husam 2. Saqib ..."), the person left off. The page lists
+   * them, each payer taps their own name, sees what they owe and taps "I've paid". Same privacy as `payers`.
+   */
+  roster?: string[];
 }
 
 /** Owner request, 19 Nov 2026 (REQUESTS_ENABLED=1): the pay profile page (/p/<token>) and its QR code. Ended for good by STOP. */

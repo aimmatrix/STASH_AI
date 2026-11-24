@@ -124,13 +124,15 @@ export function registerRequestRoutes(app: FastifyInstance, o: RequestRoutesOpti
     return hasPayWay(view) ? { state, view } : undefined;
   };
 
-  app.get<{ Params: { token: string }; Querystring: { paid?: unknown } }>('/r/:token', { onRequest: limited }, async (req, reply) => {
+  app.get<{ Params: { token: string }; Querystring: { paid?: unknown; who?: unknown } }>('/r/:token', { onRequest: limited }, async (req, reply) => {
     const hit = requestHit(req.params.token);
     if (!hit) return gone(reply, req.ip);
     // A group link just tapped: ?paid=<place in the list> shows "Thanks, <that name>". Anything else in it shows nothing extra.
     const place = hit.view.group && typeof req.query?.paid === 'string' && /^[1-9]\d{0,2}$/.test(req.query.paid) ? Number(req.query.paid) : 0;
     const done = place ? hit.view.group?.payers[place - 1] : undefined;
-    return send(reply, 200, renderRequest(hit.view, o.baseUrl, done ? { done } : {}));
+    // A roster link: ?who=<place on the list> is that person's page (a name already paid, or no such place: the list).
+    const who = hit.view.group?.roster && typeof req.query?.who === 'string' && /^[1-9]\d{0,2}$/.test(req.query.who) ? Number(req.query.who) : 0;
+    return send(reply, 200, renderRequest(hit.view, o.baseUrl, { ...(done ? { done } : {}), ...(who ? { who } : {}) }));
   });
 
   app.get<{ Params: { token: string } }>('/r/:token/qr', { onRequest: limited }, async (req, reply) => {

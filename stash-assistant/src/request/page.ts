@@ -17,7 +17,7 @@
 // payer's first name and the one filled "I've paid" button) and, under it, the first names of those who said they've paid, in order.
 // Those names are what payers typed on this page (request/token.ts cleanPayerName); each is escaped where it is written.
 import type { CurrencyCode, PayRequest, UserState } from '../types';
-import { GROUP_PAYERS_MAX, PAYER_NAME_MAX, groupCap } from './token';
+import { GROUP_PAYERS_MAX, PAYER_NAME_MAX, groupCap, samePayer } from './token';
 import { encodeQr, qrSvg } from './qr';
 import { payLinkFor } from '../split/rails';
 import { displayName } from '../copy/format';
@@ -42,7 +42,11 @@ export interface RequestView {
   payee: PublicPayee | null;
   links: { url: string }[];
   /** A group link only: who said they've paid (first names, in order), the head count when one was said, and whether the list is full. */
-  group?: { payers: string[]; expected?: number; full: boolean };
+  group?: {
+    payers: string[]; expected?: number; full: boolean;
+    /** A list pasted in the chat (owner request, 24 Nov 2026): each name, and whether that person said they've paid. */
+    roster?: { name: string; paid: boolean }[];
+  };
 }
 
 /** What a group page says by its form after a tap that saved nothing, or after one that did (`done`, the name just added). */
@@ -51,6 +55,8 @@ export interface GroupPageNote {
   /** What they typed, shown again in the field (escaped). */
   typed?: string;
   done?: string;
+  /** A roster link: the place (1-based) of the name tapped, to show that person what they owe and their "I've paid". */
+  who?: number;
 }
 
 export interface ProfileView {
@@ -82,6 +88,11 @@ export function buildRequestView(state: UserState, r: PayRequest, now: Date): Re
         payers: (r.payers ?? []).slice(0, GROUP_PAYERS_MAX).map((p) => displayName(clip(clean(p.name), PAYER_NAME_MAX))),
         ...(r.expected ? { expected: r.expected } : {}),
         full: (r.payers ?? []).length >= groupCap(r),
+        ...(r.roster?.length ? {
+          roster: r.roster.slice(0, GROUP_PAYERS_MAX).map((n) => ({
+            name: displayName(clip(clean(n), PAYER_NAME_MAX)), paid: (r.payers ?? []).some((p) => samePayer(p.name, n)),
+          })),
+        } : {}),
       },
     } : {}),
   };
@@ -223,8 +234,47 @@ function payerList(g: NonNullable<RequestView['group']>): string {
     `<ol class="payer-list">${g.payers.map((n) => `<li>${esc(n)}</li>`).join('')}</ol></section>`;
 }
 
+/**
+ * A roster link's list (owner request, 24 Nov 2026: "everyone's name, and they just click on their name and pay"): the split page's
+ * rows (split/page.ts renderSplitList), one per name: unpaid ones lead to that person's page, paid ones carry a tick and lead nowhere.
+ * A name not on the list (a late joiner) uses the usual form, folded away under it.
+ */
+function renderRoster(v: RequestView, g: NonNullable<RequestView['group']>, roster: NonNullable<NonNullable<RequestView['group']>['roster']>, imageBase: string, note: GroupPageNote): string {
+  const amount = pageAmount(v.amountMinor, v.currency);
+  const rows = roster.map((p, i) => {
+    const name = `<span class="row-name">${esc(p.name)}</span>`;
+    if (p.paid) return `<li><div class="row row-done">${badge(p.name, 'av-muted')}${name}<span class="row-state">${ICON.check}Paid</span></div></li>`;
+    return `<li><a class="row" href="${esc(`${requestHref(v.token)}?who=${i + 1}`)}">${badge(p.name)}${name}<span class="row-amount">${esc(amount)}</span>${ICON.chevron}</a></li>`;
+  }).join('');
+  const paid = roster.filter((p) => p.paid).length;
+  const done = note.done ? `<p class="status" role="status">${esc(`Thanks, ${note.done}. ${capital(v.asker)} has been told.`)}</p>` : '';
+  const extra = g.payers.filter((n) => !roster.some((p) => samePayer(p.name, n)));
+  const others = extra.length ? `<p class="hint">Also paid: ${esc(extra.join(', '))}.</p>` : '';
+  const full = g.full || note.problem === 'full';
+  const late = full ? '' : `<details class="again"${note.problem ? ' open' : ''}><summary>Not on the list?</summary>${groupForm(v, note)}</details>`;
+  return requestShell(requestTitle(v), `${done}${groupHero(v)}<p class="lead">Tap your name to see how to pay. ${esc(`${paid} of ${roster.length} paid.`)}</p>` +
+    `<ul class="people">${rows}</ul>${others}${late}`, requestPreview(v), imageBase);
+}
+
+/** One person on a roster link: what they owe, how to pay, and their own "I've paid" (the form sends their name). */
+function renderRosterPerson(v: RequestView, name: string, imageBase: string): string {
+  const { view, person } = asSplit(v);
+  const back = `<a class="back" href="${esc(requestHref(v.token))}">${ICON.back}Everyone</a>`;
+  const forWhat = `<p class="lead">${esc(v.label ? `For ${v.label}, to ${capital(v.asker)}.` : `To ${capital(v.asker)}.`)}</p>`;
+  const head = `${back}<h1 class="owe"><span class="owe-label">${esc(name)}, you owe</span> <span class="owe-amount">${esc(pageAmount(v.amountMinor, v.currency))}</span></h1>${forWhat}`;
+  const form = `<form class="paid" method="post" action="${esc(`${requestHref(v.token)}/paid`)}">` +
+    `<input type="hidden" name="t" value="${esc(v.token)}"><input type="hidden" name="name" value="${esc(name)}">` +
+    '<button class="btn" type="submit">I\'ve paid</button></form>';
+  return requestShell(requestTitle(v), `${head}${howToPay(view, { ...person, name })}${form}`, requestPreview(v), imageBase);
+}
+
 /** /r/<token> for a group link: how to pay, the name form, who has paid. */
 function renderGroup(v: RequestView, g: NonNullable<RequestView['group']>, imageBase: string, note: GroupPageNote): string {
+  if (g.roster?.length) {
+    const picked = note.who ? g.roster[note.who - 1] : undefined;
+    if (picked && !picked.paid) return renderRosterPerson(v, picked.name, imageBase);
+    return renderRoster(v, g, g.roster, imageBase, note);
+  }
   const { view, person } = asSplit(v);
   const qrLink = `<a class="quiet-link" href="${esc(`${requestHref(v.token)}/qr`)}">${ICON.qrSmall}Show as a QR code</a>`;
   const done = note.done ? `<p class="status" role="status">${esc(`Thanks, ${note.done}. ${capital(v.asker)} has been told.`)}</p>` : '';

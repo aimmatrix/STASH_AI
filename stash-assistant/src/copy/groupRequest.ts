@@ -10,7 +10,7 @@ import type { PayRequest } from '../types';
 import { capital, pageAmount } from '../split/page';
 import { displayName, exampleAmount } from './format';
 
-type Group = Pick<PayRequest, 'amountMinor' | 'currency' | 'label' | 'expected'>;
+type Group = Pick<PayRequest, 'amountMinor' | 'currency' | 'label' | 'expected'> & { roster?: string[] };
 
 /** Names shown in one chat line at most; the rest are counted ("and 4 more"). */
 export const PAYER_NAMES_SHOWN = 20;
@@ -27,10 +27,14 @@ export function nameList(names: string[]): string {
   return `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}`;
 }
 
+/** What the payers do, said under the link. A roster link lists their names, so each taps their own. */
+const howItWorks = (r: Group) => (r.roster?.length
+  ? `Drop it in your group chat. Everyone's name is on it: each taps their name, pays and taps "I've paid", and I'll tell you who has.`
+  : 'Drop it in your group chat. Each person adds their name and taps "I\'ve paid", and I\'ll tell you who has.');
+
 /** The group link made, with its link on its own line. */
 export function groupMade(r: Group, link: string): string {
-  return `Here's your ${each(r)} link${forWhat(r.label)}:\n${link}\n` +
-    'Drop it in your group chat. Each person adds their name and taps "I\'ve paid", and I\'ll tell you who has.';
+  return `Here's your ${each(r)} link${forWhat(r.label)}:\n${link}\n${howItWorks(r)}`;
 }
 
 /**
@@ -89,6 +93,14 @@ export function groupOwedLine(r: Group, count: number): string {
 
 /** "who hasn't paid": Stash only knows who said they have; it never names who has not. `masked`: the thread's copy, with no names. */
 export function groupUnpaid(r: Group, names: string[], masked = false): string {
+  // A roster link (a pasted list, 24 Nov 2026): Stash knows who is on it, so it names who has not said they've paid.
+  if (r.roster?.length) {
+    const same = (a: string, b: string) => a.toLocaleLowerCase('en-GB') === b.toLocaleLowerCase('en-GB');
+    const left = r.roster.filter((x) => !names.some((p) => same(p, x)));
+    if (left.length === 0) return `Everyone on the list has paid${forWhat(r.label)}: all ${r.roster.length}.`;
+    const count = `${left.length} of ${r.roster.length} still to pay${forWhat(r.label)}`;
+    return masked ? `${count}.` : `${count}: ${nameList(left)}.`;
+  }
   const n = names.length;
   if (n === 0) {
     return r.expected ? `All ${r.expected} still to pay${forWhat(r.label)}. Nobody has marked it as paid yet.` : `Nobody has marked ${named(r)} as paid yet.`;
