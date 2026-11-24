@@ -7,11 +7,12 @@
 // Strict-Transport-Security when PUBLIC_BASE_URL is https.
 //
 // Which set (verified 16 Nov, S5.3):
-//   split pages   /s/...          our own script and styles only. Referrer no-referrer (hardening round 3, rig T2 SECPAGE-4): the token in
+//   split pages   /s/... and /r/, /p/ (requests): our own script and styles, plus the Google Fonts (theme.ts). Referrer no-referrer (hardening round 3, rig T2 SECPAGE-4): the token in
 //                                 the path never leaves in a Referer, not even to our own origin. Its "I've paid" POST then says Origin:
 //                                 null, which splitRoutes.ts accepts only with Sec-Fetch-Site: same-origin.
-//   verify page   /verify/...     our own script, its one inline style by hash, same-origin fetch. Referrer no-referrer
-//   link pages    /link, /pay, /billing (server/linkRoutes.ts): no script at all, its one inline style by hash, forms to this origin only.
+//   verify page   /verify/...     our own script, its one inline style by hash, the Google Fonts (theme.ts), same-origin fetch. Referrer no-referrer
+//   link pages    /link, /pay, /billing (server/linkRoutes.ts): no script at all, its one inline style by hash, the Google Fonts (theme.ts),
+//                                 forms to this origin only.
 //                                 Referrer no-referrer. VERIFIED: the link page does NOT load Plaid Link's script. Plaid is opened with
 //                                 `hosted_link` (bank/plaid.ts start): /link/<token> answers a 302 to Plaid's own hosted page, so no Plaid
 //                                 origin belongs in our CSP. (TrueLayer and Mono are redirects too.)
@@ -37,6 +38,13 @@ export const WAITLIST_NOINDEX = true;
 /** The outside origins the waitlist page loads (web/waitlist.html, verified 16 Nov): stylesheets and the font files they name. */
 export const WAITLIST_STYLE_ORIGINS = ['https://fonts.googleapis.com', 'https://api.fontshare.com'] as const;
 export const WAITLIST_FONT_ORIGINS = ['https://fonts.gstatic.com', 'https://api.fontshare.com', 'https://cdn.fontshare.com'] as const;
+
+/**
+ * The stashai.co.uk look (server/theme.ts, owner 24 Nov 2026): the link, pay, billing, Face ID, dead-link and request pages load the
+ * Google Fonts stylesheet and its font files. Nothing else from outside.
+ */
+export const THEME_STYLE_ORIGINS = ['https://fonts.googleapis.com'] as const;
+export const THEME_FONT_ORIGINS = ['https://fonts.gstatic.com'] as const;
 
 /** True when PUBLIC_BASE_URL (or the base URL given) is https. */
 export function hstsOn(baseUrl: string | undefined): boolean {
@@ -93,7 +101,8 @@ const SELF = ["'self'"];
 
 /** The split request pages (/s/...): the split page's own set, kept as it was, plus HSTS on https. */
 export const SPLIT_CSP = cspOf([
-  ['default-src', NONE], ['script-src', SELF], ['style-src', SELF], ['img-src', SELF], ['form-action', SELF], ['base-uri', NONE], ['frame-ancestors', NONE],
+  ['default-src', NONE], ['script-src', SELF], ['style-src', ["'self'", ...THEME_STYLE_ORIGINS]], ['font-src', [...THEME_FONT_ORIGINS]],
+  ['img-src', SELF], ['form-action', SELF], ['base-uri', NONE], ['frame-ancestors', NONE],
 ]);
 export function splitPageHeaders(baseUrl?: string): Headers {
   return headersOf({ baseUrl, referrer: 'no-referrer', csp: SPLIT_CSP });
@@ -107,7 +116,8 @@ export function verifyPageHeaders(baseUrl: string | undefined, styleHash: string
   return headersOf({
     baseUrl, referrer: 'no-referrer',
     csp: cspOf([
-      ['default-src', NONE], ['script-src', SELF], ['style-src', [styleHash]], ['connect-src', SELF], ['img-src', SELF],
+      ['default-src', NONE], ['script-src', SELF], ['style-src', [styleHash, ...THEME_STYLE_ORIGINS]], ['font-src', [...THEME_FONT_ORIGINS]],
+      ['connect-src', SELF], ['img-src', SELF],
       ['form-action', NONE], ['base-uri', NONE], ['frame-ancestors', NONE],
     ]),
   });
@@ -122,7 +132,8 @@ export function linkPageHeaders(baseUrl: string | undefined, styleText: string):
   return headersOf({
     baseUrl, referrer: 'no-referrer',
     csp: cspOf([
-      ['default-src', NONE], ['style-src', [hashSource(styleText)]], ['img-src', SELF], ['form-action', SELF], ['base-uri', NONE], ['frame-ancestors', NONE],
+      ['default-src', NONE], ['style-src', [hashSource(styleText), ...THEME_STYLE_ORIGINS]], ['font-src', [...THEME_FONT_ORIGINS]],
+      ['img-src', SELF], ['form-action', SELF], ['base-uri', NONE], ['frame-ancestors', NONE],
     ]),
   });
 }

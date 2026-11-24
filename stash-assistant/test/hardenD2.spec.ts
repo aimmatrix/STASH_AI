@@ -174,7 +174,7 @@ describe('D2 (SRV-10): a re-link callback without a good bank answer', () => {
     // Someone holding the URL calls the way back with no bank code.
     const forged = await server.inject({ method: 'GET', url: `/link/${token}/back` });
     expect(forged.statusCode).toBe(200);
-    expect(forged.body).toContain("That didn't link");
+    expect(forged.body).toContain('<title>Didn&#39;t link</title>');
     expect(forged.body).not.toMatch(/\/link\//);
     expect(w.store.require(w.userId).bank!.relinkToken).toBe(token);
     // The person's own link still works, start to finish.

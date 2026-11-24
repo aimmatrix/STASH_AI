@@ -317,7 +317,7 @@ describe('1b. the return page checks the same things as the webhook', () => {
     const app = await pay(w, () => session(w));
     const r = await app.inject({ method: 'GET', url: `/pay/${w.token()}?session_id=cs_test_abcdefghijkl` });
     expect(r.statusCode).toBe(200);
-    expect(r.body).toContain("You're all set");
+    expect(r.body).toContain('<title>All set</title>');
     expect(w.sub()).toMatchObject({ customerId: 'cus_1', subscriptionId: 'sub_1', status: 'active', cancelAtPeriodEnd: false });
     expect(thanks(w)).toHaveLength(1);
   });
@@ -333,7 +333,7 @@ describe('1b. the return page checks the same things as the webhook', () => {
     expect(w.sub()).toBeUndefined();
     expect(w.state().profile.paidAt).toBeUndefined();
     expect(thanks(w)).toHaveLength(0);
-    expect(r.body).not.toContain("You're all set");
+    expect(r.body).not.toContain('<title>All set</title>');
   });
 
   it("a session made for someone else's pay token does not give this person access", async () => {
@@ -376,7 +376,7 @@ describe('1c. restarting after access has ended', () => {
     registerLinkRoutes(app2, { deps: live.deps, providers: createProviders({}, globalThis.fetch as typeof fetch, () => live.deps.clock.now()), env: { STRIPE_SECRET_KEY: 'sk_test_x' }, baseUrl: BASE, onBackground: () => {}, stripeFetch: f });
     const ok = await app2.inject({ method: 'GET', url: `/pay/${live.token()}` });
     expect(ok.statusCode).toBe(200);
-    expect(ok.body).toContain("You're all set");
+    expect(ok.body).toContain('<title>All set</title>');
   });
 
   it('a person who has opted out (STOP) and then pays gets access but no thanks message', async () => {
@@ -1424,7 +1424,7 @@ describe('7. delete races: a slow call never puts a deleted person back', () => 
     expect(w.store.get(w.userId)).toBeUndefined();
     g.open();
     const r = await page;
-    expect(r.body).not.toContain("You're all set");
+    expect(r.body).not.toContain('<title>All set</title>');
     expect(w.store.get(w.userId)).toBeUndefined();
     expect(w.store.list().some((u) => u.profile.userId === w.userId)).toBe(false);
   });

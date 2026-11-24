@@ -16,6 +16,14 @@ import { payLinkAllowed, payLinkFor } from './rails';
 import { leftToPay, shownPeople } from './token';
 import { currentPayback } from './payback';
 
+/**
+ * The stashai.co.uk fonts (Bricolage Grotesque headings, DM Sans text; owner 24 Nov 2026). Allowed in SPLIT_CSP (server/pageHeaders.ts).
+ * Blocked or offline, web/split.css falls back to the system faces.
+ */
+export const FONT_LINKS = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
+  + '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700..800&amp;family=DM+Sans:opsz,wght@9..40,400..700&amp;display=swap">';
+
+
 export const SAFETY_LINE = 'Only pay people you know. Stash does not handle the money.';
 const NAME_MAX = 40;
 const LABEL_MAX = 60;
@@ -157,7 +165,7 @@ export function shell(pageTitle: string, body: string): string {
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light dark">
-<title>${esc(pageTitle)}</title><link rel="stylesheet" href="/assets/split.css"></head>
+<title>${esc(pageTitle)}</title>${FONT_LINKS}<link rel="stylesheet" href="/assets/split.css"></head>
 <body><main class="split"><header class="brand"><span class="brand-mark" aria-hidden="true"></span>Stash</header>${body}<p class="safety">${ICON.shield}<span>${esc(SAFETY_LINE)}</span></p></main>
 <script type="module" src="/assets/split.js"></script></body></html>`;
 }

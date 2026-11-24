@@ -34,6 +34,7 @@ import { dataViewOn, deliverExport } from '../lock/export';
 import * as sec from '../copy/security';
 import { channelOf } from '../transport';
 import { hashSource, verifyPageHeaders } from './pageHeaders';
+import { ICON, THEME_STYLE, themedPage } from './theme';
 import { sendDeadLink } from './deadLink';
 import { noteDormantVerifyFailure, securityCounters, watchKeyOf } from './securityCounters';
 
@@ -50,24 +51,29 @@ export const USE_ONLY_ACTIONS: readonly string[] = ['remove_passkey', 'dormant']
 /** The largest body the two POSTs take (an RSA 4096 key and its data are well under this). */
 export const VERIFY_BODY_LIMIT = 32 * 1024;
 
-const STYLE = `:root{--bg:#f7f7f5;--card:#fff;--ink:#141414;--muted:#5f6368;--line:#e4e4e0;--brand:#1f6f5c;--brand-ink:#fff}
-@media (prefers-color-scheme:dark){:root{--bg:#101211;--card:#181b1a;--ink:#eef0ef;--muted:#9aa19e;--line:#2a2f2d;--brand:#3fb594;--brand-ink:#06261d}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
-main{max-width:440px;margin:0 auto;padding:48px 16px}.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:24px}
-h1{font-size:24px;margin:0 0 8px}p{margin:8px 0;color:var(--muted)}[hidden]{display:none!important}
-.btn{display:block;width:100%;text-align:center;margin-top:16px;background:var(--brand);color:var(--brand-ink);padding:14px;border-radius:12px;border:0;font:600 17px/1.2 inherit;cursor:pointer}
-.btn:disabled{opacity:.6;cursor:default}`;
+/** The stashai.co.uk look (server/theme.ts, owner 24 Nov 2026) plus the Face ID mark and the button's busy state. */
+const STYLE = `${THEME_STYLE}
+.scan{position:relative;width:132px;height:132px;margin:0 auto 32px;border-radius:42px;background:var(--paper);display:flex;align-items:center;justify-content:center;box-shadow:0 1px 0 rgba(30,58,49,.06),0 26px 60px -30px rgba(30,58,49,.5)}
+.scan .ring{border-radius:44px}
+main.verify{text-align:center;align-items:center}
+main.verify>p{margin-left:auto;margin-right:auto}
+.btn:disabled{opacity:.6;cursor:default}
+.safe{display:flex;align-items:center;justify-content:center;gap:6px;margin-top:14px;font-size:14px;color:var(--ink-3)}`;
 /** The one inline style block, allowed by its hash: no 'unsafe-inline' anywhere. */
 const STYLE_HASH = hashSource(STYLE);
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
 
+const LOCK = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+
 function shell(title: string, body: string, script: boolean): string {
-  return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow">
-<title>${esc(title)}</title>
-<style>${STYLE}</style></head><body><main><div class="card">${body}</div></main>${script ? '<script src="/assets/verify.js" defer></script>' : ''}</body></html>`;
+  // The same wrap as every themed page, with this page's own style (theme + the Face ID mark), centred.
+  return themedPage({ title, body, head: '<meta name="robots" content="noindex,nofollow">', tail: script ? '<script src="/assets/verify.js" defer></script>' : '' })
+    .replace(`<style>${THEME_STYLE}</style>`, `<style>${STYLE}</style>`)
+    .replace('<main>', '<main class="verify">');
 }
+
+const SCAN = `<div class="scan" aria-hidden="true"><div class="ring"></div><div class="ring r2"></div>${ICON.face}</div>`;
 
 /**
  * The page for every live token: the same bytes for everyone (no name, no action, no figure). `withExport` (DATA_VIEW_ENABLED=1, S6.1)
@@ -75,7 +81,7 @@ function shell(title: string, body: string, script: boolean): string {
  */
 export function renderVerifyPage(withExport = false): string {
   const line = (id: string, text: string) => `<p id="${id}" hidden>${esc(text)}</p>`;
-  return shell(copy.VERIFY_PAGE_TITLE, `<h1>${esc(copy.VERIFY_PAGE_TITLE)}</h1>
+  return shell(copy.VERIFY_PAGE_TITLE, `${SCAN}<h1>${esc(copy.VERIFY_PAGE_TITLE)}</h1>
 <p id="lead">${esc(copy.VERIFY_LEAD)}</p>
 ${line('msg-done', copy.VERIFY_DONE)}
 ${line('msg-tip-whatsapp', `${copy.VERIFY_ENROLLED} ${copy.TIP_WHATSAPP}`)}
@@ -94,11 +100,12 @@ ${line('msg-busy', `${copy.VERIFY_BUSY_TITLE}. ${copy.VERIFY_BUSY_BODY}`)}
 ${withExport ? `<div id="msg-export" hidden><p>${esc(sec.EXPORT_PAGE_READY)}</p><a class="btn" id="export-link" href="#" download="stash-data.json">${esc(sec.EXPORT_PAGE_BUTTON)}</a></div>
 ${line('msg-export-limit', sec.EXPORT_PAGE_LIMIT)}
 ` : ''}<noscript><p>${esc(copy.VERIFY_NOSCRIPT)}</p></noscript>
-<button class="btn" id="go" type="button">${esc(copy.VERIFY_BUTTON)}</button>`, true);
+<button class="btn" id="go" type="button">${esc(copy.VERIFY_BUTTON)}</button>
+<p class="safe">${LOCK}Your face or fingerprint stays on your phone. Stash never sees it.</p>`, true);
 }
 
 function renderVerifyBusy(): string {
-  return shell(copy.VERIFY_BUSY_TITLE, `<h1>${esc(copy.VERIFY_BUSY_TITLE)}</h1><p>${esc(copy.VERIFY_BUSY_BODY)}</p>`, false);
+  return shell(copy.VERIFY_BUSY_TITLE, `${SCAN}<h1>${esc(copy.VERIFY_BUSY_TITLE)}</h1><p>${esc(copy.VERIFY_BUSY_BODY)}</p>`, false);
 }
 
 export interface VerifyRoutesOptions {
