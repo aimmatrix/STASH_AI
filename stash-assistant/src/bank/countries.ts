@@ -43,6 +43,16 @@ export function countryOpen(country: CountryCode, env: Record<string, string | u
   return countryList(env).some((c) => c.code === country);
 }
 
+/**
+ * Who can JOIN now (owner decision of 24 Nov 2026): UK mobile numbers only, at the public sign-up and the waitlist checkout, matching
+ * stashai.co.uk. This only gates new people coming in: anyone already in keeps their country and bank exactly as before.
+ */
+export const JOIN_UK_ONLY_LINE = 'Stash is UK only for now. Enter a UK mobile number, like 07700 900123.';
+/** A UK mobile as E.164: +447 and nine more digits. */
+export function isUkMobile(phone: string): boolean {
+  return /^\+447\d{9}$/.test(phone);
+}
+
 /** '+447700900123' -> 'GB', '+2348012345678' -> 'NG', anything else -> undefined (Stash asks). */
 export function countryFromPhone(phone: string): CountryCode | undefined {
   const digits = phone.replace(/\D/g, '');
