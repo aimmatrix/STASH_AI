@@ -38,7 +38,8 @@ import { registerRequestRoutes } from './requestRoutes';
 import { featureOn } from '../features';
 import { registerVerifyRoutes } from './verifyRoutes';
 import { registerExportRoutes } from './exportRoutes';
-import { linkPageHeaders } from './pageHeaders';
+import { linkPageHeaders, sendBackPageHeaders } from './pageHeaders';
+import { SEND_BACK_STYLE, sendBackPage } from './sendBackPage';
 import { securityCounters } from './securityCounters';
 import { sendDeadLink } from './deadLink';
 import { passkeyOn, tempDomainProblem } from '../lock/config';
@@ -519,9 +520,13 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
   });
 
   // ---- send money: where Plaid sends them back after approving at their bank (SEND_MONEY_ENABLED=1 only; unset, 404) -------
-  // Same per-address limit and the same page() headers as every other link page (security audit, S5.3).
+  // Same per-address limit as every other link page (security audit, S5.3). Its own look and headers since 24 Nov (server/sendBackPage.ts):
+  // the link-page set plus the stashai.co.uk fonts. The page is one fixed text, built once.
   if (featureOn(env, 'SEND_MONEY_ENABLED')) {
-    app.get('/send/back', { onRequest: limited }, async (_req, reply) => page(reply, 200, 'Back to Stash', "<h1>Back to Stash</h1><p>Head back to your chat with Stash. I'll tell you there when your bank says how the payment went.</p>"));
+    const sendBackHtml = sendBackPage();
+    const sendBackHeaders = sendBackPageHeaders(o.baseUrl, SEND_BACK_STYLE);
+    app.get('/send/back', { onRequest: limited }, async (_req, reply) =>
+      reply.code(200).headers(sendBackHeaders).header('Content-Type', 'text/html; charset=utf-8').send(sendBackHtml));
   }
 
   // ---- split a bill: the request page (task 11.3) ---------------------------------------------------------------------------
