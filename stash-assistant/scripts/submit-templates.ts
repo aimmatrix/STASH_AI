@@ -17,10 +17,13 @@
 // Approval name: the template's own name (e.g. stash_weekly_recap) for BOTH languages. Meta keys a template by (name, language) and groups
 // the languages under one name, which is what we want; the Content friendly_name is the same name, so the pair is unique per language.
 //
+// A body that changed after approval (TemplateDef.revision in src/transport/templates.ts) goes under <name>_v<revision>: Twilio content
+// cannot be edited, and Meta already holds the old words under the old name. The env var keeps the template's own name.
+//
 // Exit codes: 0 ok, 2 usage, credentials or a plan problem, 3 no registered WhatsApp sender, 1 any Twilio API failure.
 import { pathToFileURL } from 'node:url';
 import type { TemplateLang } from '../src/types';
-import { categoryOf, TEMPLATE_LANGUAGES, TEMPLATE_NAMES, TEMPLATES, WAITLIST_WELCOME_TEMPLATE, type TemplateCategory, type TemplateDef } from '../src/transport/templates';
+import { categoryOf, submitName, TEMPLATE_LANGUAGES, TEMPLATE_NAMES, TEMPLATES, WAITLIST_WELCOME_TEMPLATE, type TemplateCategory, type TemplateDef } from '../src/transport/templates';
 
 type Env = Record<string, string | undefined>;
 type Log = (line: string) => void;
@@ -94,6 +97,8 @@ export const SAMPLES: Record<string, readonly string[]> = {
 
 export interface SourceTemplate {
   name: string;
+  /** The name on Twilio and Meta when it differs from `name`: `<name>_v<revision>` for a body that changed after approval. */
+  submitName?: string;
   body: string;
   /** How many body variables ({{1}}..{{n}}). */
   bodyVars: number;
@@ -102,7 +107,10 @@ export interface SourceTemplate {
 }
 
 export interface PlanItem {
+  /** The name it is created and submitted under (friendly_name and the approval name): `<name>_v2` for a changed body. */
   name: string;
+  /** The template's name in code when it differs from `name`: its env var is still WA_TEMPLATE_<this name>_<LANG>. */
+  codeName?: string;
   language: TemplateLang;
   category: TemplateCategory;
   body: string;
@@ -114,7 +122,8 @@ export interface PlanItem {
 export function sourceTemplates(): SourceTemplate[] {
   const out: SourceTemplate[] = TEMPLATE_NAMES.map((name) => {
     const def: TemplateDef = TEMPLATES[name];
-    return { name, body: def.body, bodyVars: def.vars.length, category: categoryOf(name), ...(def.button ? { button: def.button } : {}) };
+    const as = submitName(name, def);
+    return { name, ...(as !== name ? { submitName: as } : {}), body: def.body, bodyVars: def.vars.length, category: categoryOf(name), ...(def.button ? { button: def.button } : {}) };
   });
   out.push({ name: WAITLIST_WELCOME_TEMPLATE.name, body: WAITLIST_WELCOME_TEMPLATE.body, bodyVars: WAITLIST_WELCOME_TEMPLATE.vars.length, category: WAITLIST_WELCOME_TEMPLATE.category });
   return out;
@@ -137,7 +146,8 @@ export function buildPlan(templates: readonly SourceTemplate[], base: string | n
   const problems: string[] = [];
   let missingBase = false;
   for (const t of templates) {
-    if (!/^[a-z0-9_]+$/.test(t.name)) problems.push(`${t.name}: the name must be lowercase letters, digits and underscores only.`);
+    const as = t.submitName ?? t.name;
+    if (!/^[a-z0-9_]+$/.test(as)) problems.push(`${as}: the name must be lowercase letters, digits and underscores only.`);
     const s = samples[t.name];
     if (!s || s.length !== t.bodyVars) {
       problems.push(`${t.name}: needs ${t.bodyVars} sample value(s) in SAMPLES (scripts/submit-templates.ts), has ${s ? s.length : 'none'}.`);
@@ -152,7 +162,7 @@ export function buildPlan(templates: readonly SourceTemplate[], base: string | n
       button = { text: t.button.text, url: `${base ?? PLACEHOLDER_BASE}/${t.button.path}/{{${n}}}` };
     }
     for (const language of TEMPLATE_LANGUAGES) {
-      items.push({ name: t.name, language, category: t.category, body: t.body, variables: { ...variables }, ...(button ? { button } : {}) });
+      items.push({ name: as, ...(as !== t.name ? { codeName: t.name } : {}), language, category: t.category, body: t.body, variables: { ...variables }, ...(button ? { button } : {}) });
     }
   }
   if (missingBase) problems.push('PUBLIC_BASE_URL (https) is not set: the URL buttons have no address.');
@@ -287,7 +297,7 @@ async function listAll<T>(fetchImpl: FetchLike, auth: string, first: string, key
 const USAGE = 'Usage: npm run templates:submit [-- --submit]   (dry run by default)';
 
 function printItem(log: Log, verb: string, item: PlanItem): void {
-  log(`${verb} ${item.name} [${item.language}] ${item.category}`);
+  log(`${verb} ${item.name} [${item.language}] ${item.category}${item.codeName ? ` (new wording of ${item.codeName}: its SID goes in the same WA_TEMPLATE_ setting)` : ''}`);
   log(`    body: ${item.body}`);
   if (Object.keys(item.variables).length > 0) log(`    samples: ${JSON.stringify(item.variables)}`);
   if (item.button) log(`    button: "${item.button.text}" -> ${item.button.url}`);
