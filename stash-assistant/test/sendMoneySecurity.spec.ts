@@ -17,6 +17,7 @@ import { FakeLlm } from '../src/brain/llm';
 import { createProviders } from '../src/bank';
 import { createVault, KEY_ENV, looksVaultSealed } from '../src/bank/vault';
 import { registerLinkRoutes } from '../src/server/linkRoutes';
+import { hashSource } from '../src/server/pageHeaders';
 import { planLockdown, runLockdown } from '../src/server/lockdown';
 import { deliverExport, secretsOf } from '../src/lock/export';
 import { dataSummaryOf } from '../src/brain/dataTurn';
@@ -433,6 +434,26 @@ describe('/send/back (SEND_MONEY_ENABLED=1)', () => {
     }
     expect(plain.headers['cache-control']).toMatch(/no-store/);
     expect(String(plain.headers['content-security-policy'])).toMatch(/frame-ancestors 'none'/);
+  });
+
+  it('wears the stashai.co.uk look (24 Nov) under a CSP that still allows no script: its one style by hash, only the Google Fonts outside', async () => {
+    const w = await world();
+    const app = asAdmin(fastify());
+    await app.register(formbody);
+    registerLinkRoutes(app, { deps: w.deps, providers: w.deps.bank!.providers, env: { ...ADMIN_ENV, ...KEYS, SEND_MONEY_ENABLED: '1' }, baseUrl: 'https://stash.test' });
+    const r = await app.inject({ method: 'GET', url: '/send/back' });
+    const csp = String(r.headers['content-security-policy']);
+    const styles = [...r.body.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((m) => m[1]);
+    expect(styles).toHaveLength(1);
+    expect(csp).toContain(`style-src ${hashSource(styles[0])} https://fonts.googleapis.com`);
+    expect(csp).toContain('font-src https://fonts.gstatic.com');
+    expect(csp).not.toMatch(/script-src|unsafe-inline/);
+    expect(csp).toMatch(/default-src 'none'/);
+    expect(r.headers['referrer-policy']).toBe('no-referrer');
+    expect(r.headers['strict-transport-security']).toBeDefined();
+    expect(r.body).not.toMatch(/<script|\sstyle=|<form|<iframe/i); // a style="" attribute would be blocked by the hash-only CSP
+    expect(styles[0]).toContain('--forest:#24453A'); // the site's colours, not the old dark-green card
+    expect(r.body).toContain("Head back to your chat with Stash. I'll tell you there when your bank says how the payment went.");
   });
 });
 

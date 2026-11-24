@@ -15,7 +15,8 @@
 //                                 Referrer no-referrer. VERIFIED: the link page does NOT load Plaid Link's script. Plaid is opened with
 //                                 `hosted_link` (bank/plaid.ts start): /link/<token> answers a 302 to Plaid's own hosted page, so no Plaid
 //                                 origin belongs in our CSP. (TrueLayer and Mono are redirects too.)
-//   waitlist page /waitlist       our own module scripts and the one inline import map by hash; its inline style by hash; Google Fonts and
+//   send back     /send/back      the link-page set plus the Google Fonts stylesheet and files (stashai.co.uk look, owner 24 Nov); no forms
+//   waitlist page /waitlist      our own module scripts and the one inline import map by hash; its inline style by hash; Google Fonts and
 //                                 Fontshare stylesheets and font files (the only outside things it loads). Referrer 'same-origin' (no token)
 //   admin pages   / and /chat     (SIMULATOR=1 only) our own scripts and styles, the event stream. Referrer 'same-origin'
 //   anything else that is HTML    (the admin sign-in page, a page added later and not listed here): NO script at all, inline styles only.
@@ -122,6 +123,24 @@ export function linkPageHeaders(baseUrl: string | undefined, styleText: string):
     baseUrl, referrer: 'no-referrer',
     csp: cspOf([
       ['default-src', NONE], ['style-src', [hashSource(styleText)]], ['img-src', SELF], ['form-action', SELF], ['base-uri', NONE], ['frame-ancestors', NONE],
+    ]),
+  });
+}
+
+/** The outside origins the send-money return page loads (server/sendBackPage.ts): the Google Fonts stylesheet and its font files. */
+export const SEND_BACK_STYLE_ORIGINS = ['https://fonts.googleapis.com'] as const;
+export const SEND_BACK_FONT_ORIGINS = ['https://fonts.gstatic.com'] as const;
+
+/**
+ * The page Plaid sends people back to after approving a payment (/send/back, server/sendBackPage.ts): the link-page set (no script,
+ * no-referrer, forms nowhere) plus the stashai.co.uk fonts. Its one inline <style> by hash (`styleText`, the exact text between the tags).
+ */
+export function sendBackPageHeaders(baseUrl: string | undefined, styleText: string): Headers {
+  return headersOf({
+    baseUrl, referrer: 'no-referrer',
+    csp: cspOf([
+      ['default-src', NONE], ['style-src', [hashSource(styleText), ...SEND_BACK_STYLE_ORIGINS]], ['font-src', [...SEND_BACK_FONT_ORIGINS]],
+      ['img-src', SELF], ['form-action', NONE], ['base-uri', NONE], ['frame-ancestors', NONE],
     ]),
   });
 }
