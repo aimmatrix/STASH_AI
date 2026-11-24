@@ -53,7 +53,7 @@ import { betaSignupNote } from '../copy/replies';
 import { displayName } from '../copy/format';
 import { BANK_IN_CHAT } from '../brain/onboard';
 import { betaOpen } from '../billing/founders';
-import { COUNTRIES, countryOpen } from '../bank/countries';
+import { COUNTRIES, countryOpen, isUkMobile, JOIN_UK_ONLY_LINE } from '../bank/countries';
 import {
   imessageStartHref, loopConfig, parseLoopWebhook, sendIMessage, verifyLoopWebhook,
 } from '../transport/loopmessage';
@@ -728,6 +728,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     const b = parse(waitlistBody, req.body);
     const phone = toWaitlistPhone(b.phone);
     if (!phone) throw new HttpError(400, 'Enter your mobile number, like 07700 900123.');
+    if (!isUkMobile(phone)) throw new HttpError(400, JOIN_UK_ONLY_LINE); // UK only for now (24 Nov 2026)
     if (!waitlistByPhone.take(phone).ok) throw tooManyTries();
     // SRV-3: the answer is the same for every number, so nobody can learn from it whether a number paid for early access. A number that
     // already holds a paid place gets a checkout too; a payment on it is refunded automatically when Stripe confirms it (settle).
@@ -803,6 +804,9 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     if (name.length > 40) throw new HttpError(400, 'Use a shorter name, up to 40 letters.');
     const phone = signupPhone(b.phone, b.country);
     if (!/^\+\d{8,15}$/.test(phone)) throw new HttpError(400, 'Enter your mobile number, like 07700 900123.');
+    // UK only for now (owner decision of 24 Nov 2026, as on stashai.co.uk): another country, or a number from one, is refused with one
+    // plain line. The answer reads only the request, so it says nothing about whether the number has an account.
+    if (b.country !== 'GB' || !isUkMobile(phone)) throw new HttpError(400, JOIN_UK_ONLY_LINE);
     const email = normaliseEmail(b.email);
     if (!email) throw new HttpError(400, 'Check your email address, like sam@example.com.');
     if (!signupByPhone.take(phone).ok) throw tooManyTries();

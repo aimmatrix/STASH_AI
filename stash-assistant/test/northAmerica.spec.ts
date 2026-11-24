@@ -20,7 +20,7 @@ import { payeeAsk } from '../src/brain/payeeTurn';
 import { queueBasketQuestion } from '../src/brain/basketAsk';
 import { createProviders, providerForCountry } from '../src/bank';
 import { createPlaid, plaidConfig } from '../src/bank/plaid';
-import { COUNTRY_LIST, countryFromPhone, countryList, parseCountryReply } from '../src/bank/countries';
+import { COUNTRY_LIST, countryFromPhone, countryList, JOIN_UK_ONLY_LINE, parseCountryReply } from '../src/bank/countries';
 import { bankCountryOf, marketCurrency } from '../src/bank/markets';
 import { isSupportedMarket } from '../src/search/offers';
 import { LinkError } from '../src/bank/types';
@@ -182,10 +182,16 @@ describe('the public sign-up', () => {
     expect(made).toEqual([]);
   });
 
-  it('on: CA and US are taken, and a national number becomes +1', async () => {
-    const { app } = await boot(ON);
-    expect((await post(app, form())).statusCode).toBe(200);
-    expect((await post(app, form({ country: 'US', phone: '1 201 555 0123', email: 'b@example.com' }))).statusCode).toBe(200);
+  it('on: the sign-up is still UK only (24 Nov 2026), and a national number becomes +1', async () => {
+    const { app, made } = await boot(ON);
+    for (const over of [{}, { country: 'US', phone: '1 201 555 0123', email: 'b@example.com' }, { country: 'GB', phone: '+1 201 555 0123' }]) {
+      const r = await post(app, form(over));
+      expect(r.statusCode).toBe(400);
+      expect(r.json().error).toBe(JOIN_UK_ONLY_LINE);
+    }
+    expect((await post(app, form({ country: 'GB', phone: '07700 900123', email: 'c@example.com' }))).statusCode).toBe(200);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(made.filter((phone) => !phone.startsWith('+44'))).toEqual([]); // nobody outside the UK is ever made an account
     expect(signupPhone('(416) 555-0123', 'CA')).toBe('+14165550123');
     expect(signupPhone('1-201-555-0123', 'US')).toBe('+12015550123');
     expect(signupPhone('07700 900123', 'GB')).toBe('+447700900123');
