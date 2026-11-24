@@ -3,9 +3,9 @@ import { mountCountryPicker, toE164 } from '../early-access/phone.js';
 const $ = (id) => document.getElementById(id);
 const form = $('signup');
 const country = mountCountryPicker($('country'), $('cc-face'), $('phone'));
-// Bank connections and subscription prices currently cover these two countries.
+// Sign-up is UK only for now (phone.js lists just the UK).
 for (const option of [...$('country').options]) {
-  if (!['GB', 'NG'].includes(option.value)) option.remove();
+  if (option.value !== 'GB') option.remove();
 }
 if (!$('country').value) $('country').value = 'GB';
 const initialFocus = document.activeElement;

@@ -133,6 +133,10 @@ section[id], form[id] { scroll-margin-top: 24px; }
 .cc-face::after { content: ""; width: 7px; height: 7px; border-right: 1.5px solid var(--ink-3); border-bottom: 1.5px solid var(--ink-3); transform: translateY(-2px) rotate(45deg); margin-left: 4px; }
 .cc select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
 .cc:focus-within .cc-face { border-color: var(--forest); }
+.cc-face.single::after { display: none; }
+.cc select:disabled { cursor: default; }
+.limited { display: flex; align-items: center; gap: 8px; margin-top: -4px; font-size: 14px; font-weight: 600; color: var(--leaf); }
+.limited::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--leaf); }
 .tel { flex: 1; min-width: 0; height: 52px; padding: 0 16px; border-radius: 14px; border: 1px solid var(--field); background: var(--cream); font-size: 16px; font-variant-numeric: tabular-nums; outline: none; transition: border-color .3s; }
 .tel::placeholder { color: #7D8C84; }
 .tel:focus { border-color: var(--forest); }
@@ -452,6 +456,7 @@ html.js [data-reveal].in { opacity: 1; transform: none; }
           <h2>Join the waitlist</h2>
           <p class="price">£4.99 <span>one-off</span></p>
         </div>
+        <p class="limited">Places on the waitlist are limited.</p>
         <label class="label" for="phone">Your mobile number</label>
         <div class="tel-row">
           <div class="cc">
@@ -460,7 +465,7 @@ html.js [data-reveal].in { opacity: 1; transform: none; }
           </div>
           <input class="tel" id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel-national" placeholder="07700 900123" maxlength="40" aria-describedby="phone-hint phone-error fine">
         </div>
-        <p class="hint" id="phone-hint">For UK, US, Canadian and Nigerian numbers. Stash texts you here when the beta opens.</p>
+        <p class="hint" id="phone-hint">UK mobile numbers only. Stash texts you here when the beta opens.</p>
         <p class="error" id="phone-error" role="alert" hidden></p>
         <button class="btn" id="join-btn" type="submit">Pay £4.99 and join
           <svg class="arrow" width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg>

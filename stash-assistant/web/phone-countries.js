@@ -1,5 +1,4 @@
-// Where early access is open (the UK, Canada, the US and Nigeria; not the EU yet: it
-// needs EU VAT registration first) and how to
+// Where early access is open (the UK only for now) and how to
 // turn "country + the number as people type it" into one E.164 number.
 // Shared by the prototype page (waitlist.js) and the live static page
 // (early-access.js); the build copies it to marketing-site/early-access/phone.js.
@@ -7,9 +6,6 @@
 /** iso, name, dial code. */
 export const COUNTRIES = [
   ['GB', 'United Kingdom', '44'],
-  ['US', 'United States', '1'],
-  ['CA', 'Canada', '1'],
-  ['NG', 'Nigeria', '234'],
 ].map(([iso, name, dial]) => ({ iso, name, dial }));
 
 const byIso = new Map(COUNTRIES.map((c) => [c.iso, c]));
@@ -17,10 +13,10 @@ const byDial = [...new Set(COUNTRIES.map((c) => c.dial))];
 
 /** Example number to show as the placeholder. */
 export function example(iso) {
-  return { GB: '07700 900123', US: '(201) 555-0123', CA: '(416) 555-0123', NG: '0803 123 4567' }[iso] ?? 'Your mobile number';
+  return { GB: '07700 900123' }[iso] ?? 'Your mobile number';
 }
 
-/** The visitor's likely country from their browser languages (en-US → US), else the UK. */
+/** The visitor's likely country from their browser languages, else the UK. */
 export function guessCountry(languages = (typeof navigator !== 'undefined' && navigator.languages) || []) {
   for (const lang of languages) {
     const region = String(lang).split('-')[1]?.toUpperCase();
@@ -50,19 +46,14 @@ export function toE164(iso, typed) {
   if (raw.startsWith('+') || digits.startsWith('00')) {
     if (digits.startsWith('00')) digits = digits.slice(2);
     const found = byDial.find((d) => digits.startsWith(d));
-    if (!found) return { error: 'Early access is for UK, Canadian, US and Nigerian numbers.' };
+    if (!found) return { error: 'Early access is for UK mobile numbers only.' };
     dial = found;
     digits = digits.slice(found.length);
-  } else if (dial === '1' && digits.length === 11 && digits.startsWith('1')) {
-    digits = digits.slice(1); // 1 201 555 0123
   }
   // The trunk 0 ("07700", "+44 (0)7700") isn't dialled from abroad.
   if (digits.startsWith('0')) digits = digits.slice(1);
 
-  const ok = dial === '44' ? /^7\d{9}$/.test(digits)        // UK mobiles: 07xxx xxxxxx
-    : dial === '1' ? /^[2-9]\d{9}$/.test(digits)            // US and Canada: 10 digits
-    : dial === '234' ? /^[789][01]\d{8}$/.test(digits)      // Nigerian mobiles: 0803 123 4567
-    : false;
+  const ok = dial === '44' && /^7\d{9}$/.test(digits); // UK mobiles: 07xxx xxxxxx
   if (!ok) {
     const like = dial === country.dial && example(iso) !== 'Your mobile number' ? ` Try it like ${example(iso)}.` : '';
     return { error: `That doesn't look like a mobile number.${like}` };
@@ -80,6 +71,12 @@ export function mountCountryPicker(select, face, input) {
   let start = guessCountry();
   try { start = sessionStorage.getItem('stash-phone-country') || start; } catch { /* storage blocked */ }
   select.value = byIso.has(start) ? start : 'GB';
+  // One country: show the code as plain text, not as a picker.
+  if (select.options.length < 2) {
+    select.disabled = true;
+    select.tabIndex = -1;
+    face.classList.add('single');
+  }
   const sync = () => {
     const c = byIso.get(select.value);
     face.textContent = `${flag(c.iso)} +${c.dial}`;

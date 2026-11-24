@@ -156,6 +156,8 @@
       border-right: 1.6px solid var(--ink-2); border-bottom: 1.6px solid var(--ink-2); transform: rotate(45deg);
     }
     .cc select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
+    .cc-face.single::after { display: none; }
+    .cc select:disabled { cursor: default; }
     .cc:focus-within .cc-face { border-color: var(--em); box-shadow: 0 0 0 4px rgba(16, 185, 129, .18); }
 
     /* WhatsApp or iMessage: two real radios, drawn as one switch. */
@@ -276,7 +278,7 @@
                 <input class="input" id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel-national"
                   placeholder="07700 900123" maxlength="40" enterkeyhint="next" aria-describedby="phone-hint phone-error">
               </div>
-              <p class="hint" id="phone-hint">The number you'll text Stash from. UK and Nigerian numbers only.</p>
+              <p class="hint" id="phone-hint">The number you'll text Stash from. UK numbers only.</p>
               <p class="error" id="phone-error" role="alert"></p>
             </div>
 
