@@ -150,7 +150,8 @@ describe('reading the message (readPayWith)', () => {
 
   it('the message also carries the name on the account, the sort code and the account number, read back whole or not at all', () => {
     const text = payWithText({ asker: 'Ibrahim', amountMinor: 500, currency: 'GBP', label: 'football', link: `${BASE}/r/${TOKEN}`, payee: IBRAHIM });
-    expect(text).toBe(`Pay Ibrahim £5 for football\n${DETAILS}\n${BASE}/r/${TOKEN}`);
+    // The link on the second line: iMessage keeps a link in the middle of a message in the same bubble.
+    expect(text).toBe(`Pay Ibrahim £5 for football\n${BASE}/r/${TOKEN}\n${DETAILS}`);
     const typed = { name: 'Ibrahim', holderName: 'Ibrahim Khan', sortCode: '404784', accountNumber: '31927729', amountMinor: 500, label: 'football' };
     expect(readPayWith(text)).toEqual({ kind: 'request', token: TOKEN, typed });
     // The link dropped by a chat app, or not a Stash page: the four lines alone.
@@ -158,6 +159,8 @@ describe('reading the message (readPayWith)', () => {
     expect(readPayWith(`Pay Ibrahim £5 for football\n${DETAILS}\nhttps://example.com/x`)).toEqual({ kind: 'typed', typed });
     // A chat app's spacing, no colons, a sort code without dashes.
     expect(readPayWith(`Pay Ibrahim £5.50\nName Ibrahim Khan\nSort code 404784\nAccount number 31927729`)).toEqual({ kind: 'typed', typed: { ...typed, amountMinor: 550, label: undefined } });
+    // The detail lines in any order, a dash the phone made long, "Acc".
+    expect(readPayWith(`Pay Ibrahim £5 for football\nAcc: 31927729\nSort code: 40–47–84\nName: Ibrahim Khan`)).toEqual({ kind: 'typed', typed });
     // Part of the details, or a wrong length: never a guess.
     expect(readPayWith(`Pay Ibrahim £5 for football\nSort code: 40-47-84\nAccount: 31927729`)).toBeNull();
     expect(readPayWith(`Pay Ibrahim £5 for football\nName: Ibrahim Khan\nSort code: 40-47-8\nAccount: 31927729`)).toBeNull();
@@ -262,6 +265,39 @@ describe('paying from the chat', () => {
     await w.flush();
     expect(w.to(w.payer).at(-1)).not.toContain('marked you as paid');
     expect(w.to(w.asker).some((t) => t.includes('with Stash'))).toBe(false);
+  });
+
+  it('any words with someone else\'s link read as paying it; the same words with your own or a dead link are left alone', async () => {
+    const w = await world();
+    const r = w.request();
+    expect(readPayWith(`can you sort this out for me ${BASE}/r/${r.token}`)).toBeNull();
+    const back = await w.say(`£5 each for football, pay here: ${BASE}/r/${r.token}`);
+    expect(back).toMatch(/^Send £5 to Ibrahim Khan \(sort code 40-47-84, account ending 7729\) for football\? These are the details on Ibrahim's pay page/);
+    const own = await w.say(`who has paid on ${BASE}/r/${r.token}`, w.asker);
+    expect(own).not.toBe(copy.PAY_LINK_OWN);
+    expect(own).not.toMatch(/^Send £/);
+    expect(await w.say(`can you sort this ${BASE}/r/${TOKEN}`)).not.toBe(copy.PAY_LINK_DEAD);
+  });
+
+  it('a payment already waiting for its approval is never set up twice', async () => {
+    const w = await world();
+    const r = w.request();
+    await w.say(message(r));
+    expect(await w.say('YES')).toContain('https://secure.plaid.com/hl/pay-0001');
+    expect(await w.say(message(r))).toBe(copy.PAY_LINK_PENDING);
+    expect(w.plaid().filter((c) => c.path === '/payment_initiation/payment/create')).toHaveLength(1);
+  });
+
+  it('a message that arrives in two pieces: the details half after the page read-back adds nothing, YES pays the page', async () => {
+    const w = await world();
+    const r = w.request();
+    const back = await w.say(`Pay Ibrahim £5 for football\n${BASE}/r/${r.token}`);
+    expect(back).toContain("These are the details on Ibrahim's pay page");
+    expect(await w.say(`Pay Ibrahim £5 for football\n${DETAILS}`)).toBe('');
+    expect(await w.say('YES')).toContain('https://secure.plaid.com/hl/pay-0001');
+    expect(w.plaid().find((c) => c.path === '/payment_initiation/payment/create')!.body.reference).toBe(payLinkRef(r.ref));
+    await w.flush();
+    expect(w.askerState().requests!.find((x) => x.id === r.id)!.status).toBe('claimed');
   });
 
   it('the link dropped from the message: the details alone set the payment up', async () => {

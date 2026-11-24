@@ -735,6 +735,30 @@ export async function startLinkedSend(
   return readBack(state, next, { holderName: o.holderName, accountNumber: o.accountNumber, sortCode: o.sortCode, bank: payeeBank({ sortCode: o.sortCode }) }, c);
 }
 
+/**
+ * "Pay with Stash" (24 Nov 2026): the payment waiting for its YES right now (a read-back on screen), as far as brain/payLinkTurn.ts needs
+ * it: what it pays, for which page, and when it was read back. Null with nothing waiting, or a flow that cannot be read.
+ */
+export function waitingSend(state: UserState, c: Pick<SendMoneyCtx, 'deps' | 'userId'>): { amountMinor: Pence; payFor?: PayLinkTarget; at: number } | null {
+  const flow = state.flow;
+  if (flow?.type !== 'send_money' || flow.awaiting !== 'confirm' || !c.deps.bank?.vault) return null;
+  const d = open<Draft>(c.deps, c.userId, flow.sealed);
+  if (!d || !(d.amountMinor > 0)) return null;
+  return { amountMinor: d.amountMinor, ...(d.payFor ? { payFor: d.payFor } : {}), at: Date.parse(flow.at) };
+}
+
+/** "Pay with Stash": a payment for this page already handed to the bank and not final yet (its approval link is out), or null. */
+export function pendingFor(state: UserState, target: PayLinkTarget, now: Date): SendRecord | null {
+  return (state.sends ?? []).find((s) => (s.status === 'pending' || s.status === 'creating') && s.payFor && samePage(s.payFor, target) &&
+    now.getTime() - Date.parse(s.at) < PENDING_MS) ?? null;
+}
+
+/** The same pay page (a roster name counts: two names on one link are two payments). */
+export function samePage(a: PayLinkTarget, b: PayLinkTarget): boolean {
+  if (a.kind === 'split') return b.kind === 'split' && a.token === b.token && a.ref === b.ref;
+  return b.kind === 'request' && a.token === b.token && (a.name ?? '').toLowerCase() === (b.name ?? '').toLowerCase();
+}
+
 /** A payment handed to the bank and not yet final (a link may be out, waiting for the person's approval). */
 export function pendingSend(state: UserState, now: Date): boolean {
   return (state.sends ?? []).some((s) => s.status === 'pending' && now.getTime() - Date.parse(s.at) < PENDING_MS);
