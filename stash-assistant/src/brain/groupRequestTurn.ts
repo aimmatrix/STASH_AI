@@ -306,6 +306,8 @@ export type GroupListAsk =
   | { kind: 'list'; problem: 'unclear' | 'foreign' | 'two' | 'count'; label?: string }
   | {
     kind: 'list'; problem?: undefined; amountMinor: Pence; payers: number; label?: string;
+    /** Who pays, as listed (the person left off when selfOff): the link's roster, each taps their own name. */
+    names: string[];
     /** "split £90": the total and how many ways it went (everyone on the list, the person too when they are on it). */
     totalMinor?: Pence; ways?: number;
     /** The person is on the list and was left off the payers. */
@@ -360,11 +362,39 @@ export function parseGroupList(raw: string, currency: CurrencyCode, ownName?: st
   const selfOff = wantsOff && own >= 0;
   const payers = names.length - (selfOff ? 1 : 0);
   if (payers < GROUP_EXPECTED_MIN || payers > GROUP_EXPECTED_MAX) return { kind: 'list', problem: 'count', ...(label ? { label } : {}) };
-  const base = { kind: 'list' as const, payers, selfOff, selfNotFound: wantsOff && own < 0, ...(label ? { label } : {}) };
+  const payerNames = selfOff ? names.filter((_, i) => i !== own) : names;
+  const base = { kind: 'list' as const, payers, names: payerNames, selfOff, selfNotFound: wantsOff && own < 0, ...(label ? { label } : {}) };
   if (eachAfter) return { ...base, amountMinor: found[0].pence };
   // A total: shared by everyone on the list (their own share stays in the sum), each share rounded UP to the penny so it is all covered.
   const ways = names.length;
   return { ...base, amountMinor: Math.ceil(found[0].pence / ways) as Pence, totalMinor: found[0].pence, ways };
+}
+
+/** "split it equally amongst them", "divide it between everyone on the list": a split that points back at a list said before. */
+const LIST_POINTER = /\b(?:split|divide|share)\b.*\b(?:them|those|these|everyone|everybody|the list|that list|this list|the lads|the boys|the players|the team|all of them|all of us)\b/;
+/** How long a pasted list stays the one "them" means. */
+const LIST_RECENT_MS = 60 * 60 * 1000;
+
+/**
+ * Live test (owner, 24 Nov 2026): after the list got a wrong answer, "I've spent it I want you to split it equally amongst them" got a
+ * "did you mean" menu. A message that asks to split among "them" with no list of its own is read with the newest list the person sent
+ * in the last hour (its names, and its amount when this message has none). Null when there is no such list (read as before). Pure.
+ */
+export function groupListFollowUp(raw: string, earlier: readonly { text: string; at: string }[], now: Date, currency: CurrencyCode, ownName?: string): GroupListAsk | null {
+  if (typeof raw !== 'string' || raw.length > 300 || readList(raw) || !LIST_POINTER.test(normaliseText(raw))) return null;
+  for (let i = earlier.length - 1; i >= 0; i--) {
+    const m = earlier[i];
+    if (now.getTime() - Date.parse(m.at) > LIST_RECENT_MS) break;
+    if (m.text === raw || !m.text.includes('\n')) continue;
+    const list = readList(m.text);
+    if (!list) continue;
+    const ownMoney = moneyMentions(currency === 'GBP' ? moneyWords(normaliseText(raw)) : normaliseText(raw)).length > 0;
+    // This message's amount wins: the earlier one's other lines are then left out (their own amount would make two).
+    const before = ownMoney ? list.other.filter((l) => moneyMentions(normaliseText(l)).length === 0) : list.other;
+    const names = m.text.split(/\r?\n/).filter((l) => LIST_LINE.test(l));
+    return parseGroupList([raw, ...before, ...names].join('\n'), currency, ownName);
+  }
+  return null;
 }
 
 /** Does what they said name this request ("football" for "5-a-side football", "the football" for "football")? */
@@ -405,10 +435,10 @@ export function groupOwedNote(state: UserState, now: Date): string {
 const base = (c: RequestTurnCtx) => c.deps.baseUrl ?? '';
 
 /** Makes a group link and says it (or keeps it waiting for pay-back details, as a single request does). */
-async function make(state: UserState, o: { amountMinor: Pence; currency: CurrencyCode; label?: string; expected?: number; lead?: string }, c: RequestTurnCtx): Promise<true> {
+async function make(state: UserState, o: { amountMinor: Pence; currency: CurrencyCode; label?: string; expected?: number; roster?: string[]; lead?: string }, c: RequestTurnCtx): Promise<true> {
   const request = createRequest(state, {
     amountMinor: o.amountMinor, currency: o.currency, now: c.now, group: true,
-    ...(o.label ? { label: o.label } : {}), ...(o.expected ? { expected: o.expected } : {}),
+    ...(o.label ? { label: o.label } : {}), ...(o.expected ? { expected: o.expected } : {}), ...(o.roster?.length ? { roster: o.roster } : {}),
   });
   if (!payeeUsable(state)) {
     request.waitsForDetails = true;
@@ -426,7 +456,8 @@ async function make(state: UserState, o: { amountMinor: Pence; currency: Currenc
 export async function groupRequestTurn(state: UserState, raw: string, currency: CurrencyCode, c: RequestTurnCtx): Promise<boolean> {
   if (!groupRequestsOn()) return false;
   const say = (text: string) => c.say('reply', text).then(() => true as const);
-  const list = parseGroupList(raw, currency, state.profile.name);
+  const list = parseGroupList(raw, currency, state.profile.name)
+    ?? groupListFollowUp(raw, state.inbox ?? [], c.now, currency, state.profile.name);
   if (list) {
     if (!payeeCountry(state)) return say(REQUEST_NOT_HERE);
     if (list.problem === 'foreign') return say(REQUEST_FOREIGN);
@@ -434,7 +465,7 @@ export async function groupRequestTurn(state: UserState, raw: string, currency: 
     if (list.problem) { await c.say('question', copy.groupNoAmountLine(list.label)); return true; }
     if (list.amountMinor > requestMax(currency)) return say(REQUEST_TOO_BIG(pageAmount(requestMax(currency), currency)));
     return make(state, {
-      amountMinor: list.amountMinor, currency, expected: list.payers, ...(list.label ? { label: list.label } : {}),
+      amountMinor: list.amountMinor, currency, expected: list.payers, roster: list.names, ...(list.label ? { label: list.label } : {}),
       lead: copy.groupListLead({ ...list, currency }),
     }, c);
   }
@@ -503,7 +534,7 @@ export async function groupRequestTurn(state: UserState, raw: string, currency: 
     }
     if (!from || from.currency !== currency) return false;
     if (!payeeCountry(state)) return say(REQUEST_NOT_HERE);
-    return make(state, { amountMinor: from.amountMinor, currency, ...(from.label ? { label: from.label } : {}), ...(from.expected ? { expected: from.expected } : {}) }, c);
+    return make(state, { amountMinor: from.amountMinor, currency, ...(from.label ? { label: from.label } : {}), ...(from.expected ? { expected: from.expected } : {}), ...(from.roster ? { roster: from.roster } : {}) }, c);
   }
 
   // create

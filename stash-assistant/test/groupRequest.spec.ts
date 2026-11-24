@@ -13,7 +13,7 @@ import { buildClassifySystemPrompt, buildReplySystemPrompt, contextForPrompt, us
 import { createProviders } from '../src/bank';
 import { registerLinkRoutes } from '../src/server/linkRoutes';
 import { registerRequestRoutes } from '../src/server/requestRoutes';
-import { parseGroupAsk, parseGroupList } from '../src/brain/groupRequestTurn';
+import { groupListFollowUp, parseGroupAsk, parseGroupList } from '../src/brain/groupRequestTurn';
 import { parseRequestAsk } from '../src/brain/requestTurn';
 import { addPayer, cleanPayerName, endRequestPages, groupCap, REQUEST_LINK_DAYS } from '../src/request/token';
 import { groupRequestsOn } from '../src/features';
@@ -755,6 +755,8 @@ describe('a pasted list of names', () => {
   it('the owner\'s football message: £90 over 18 is £5 each, Ibrahim left off, 17 pay', () => {
     expect(parseGroupList(FOOTBALL_LIST, 'GBP', 'Sam Carter')).toEqual({
       kind: 'list', amountMinor: 500, totalMinor: 9000, ways: 18, payers: 17, selfOff: true, selfNotFound: false, label: 'football',
+      names: ['Husam', 'Saqib', 'Bilal', 'Abdelrahman', 'Muddaser', 'Masood', 'Shahz', 'mirko', 'akram', 'marwane', 'Ayaan', 'Zeeshan', 'musa',
+        'Aziz', 'Isa', 'sami', 'Wafi'],
     });
   });
 
@@ -785,9 +787,11 @@ describe('a pasted list of names', () => {
     clean(out);
     const token = tokenIn(all(out))!;
     expect(all(out)).toBe(`£90 split 18 ways is £5 each. I've left you off, so 17 people pay.\nHere's your £5 each link for football:\n${BASE}/r/${token}\n` +
-      'Drop it in your group chat. Each person adds their name and taps "I\'ve paid", and I\'ll tell you who has.');
+      'Drop it in your group chat. Everyone\'s name is on it: each taps their name, pays and taps "I\'ve paid", and I\'ll tell you who has.');
     expect(group(w)).toHaveLength(1);
     expect(group(w)[0]).toMatchObject({ amountMinor: 500, expected: 17, label: 'football', status: 'open' });
+    expect(group(w)[0].roster).toHaveLength(17);
+    expect(group(w)[0].roster?.[0]).toBe('Husam');
     expect(w.s().txns.length).toBe(before);
     // No player's name is kept in the thread.
     expect(JSON.stringify(w.s().outbox)).not.toMatch(/Husam|Abdelrahman/);
@@ -797,5 +801,88 @@ describe('a pasted list of names', () => {
     const w = await world({ group: false });
     await w.say(FOOTBALL_LIST);
     expect(group(w)).toHaveLength(0);
+  });
+});
+
+describe('a roster link (everyone\'s name on the page)', () => {
+  async function roster() {
+    const w = await world();
+    const out = await w.say(FOOTBALL_LIST);
+    const token = tokenIn(all(out))!;
+    const app = await server(w.deps);
+    return { w, token, app };
+  }
+
+  it('the page lists every name with its amount; a name leads to that person\'s page with their own "I\'ve paid"', async () => {
+    const { token, app } = await roster();
+    const list = await app.inject({ method: 'GET', url: `/r/${token}` });
+    expect(list.statusCode).toBe(200);
+    expect(list.body).toContain('Tap your name to see how to pay. 0 of 17 paid.');
+    expect(list.body).toContain(`href="/r/${token}?who=1"`);
+    expect(list.body).toContain('<span class="row-name">Husam</span>');
+    expect(list.body).toContain('<span class="row-name">Mirko</span>');
+    expect(list.body).not.toContain('Ibrahim');
+    expect(list.body).toContain('<summary>Not on the list?</summary>');
+    const me = await app.inject({ method: 'GET', url: `/r/${token}?who=2` });
+    expect(me.body).toContain('Saqib, you owe</span> <span class="owe-amount">£5</span>');
+    expect(me.body).toContain('<input type="hidden" name="name" value="Saqib">');
+    expect(me.body).toContain('For football, to Sam.');
+    // A place that is not on the list: the list.
+    const none = await app.inject({ method: 'GET', url: `/r/${token}?who=40` });
+    expect(none.body).toContain('Tap your name to see how to pay.');
+  });
+
+  it('tapping "I\'ve paid" ticks that name, the person is told, and "who hasn\'t paid" names the rest', async () => {
+    const { w, token, app } = await roster();
+    const res = await app.inject(form(token, 'Saqib'));
+    expect(res.statusCode).toBe(303);
+    const after = await app.inject({ method: 'GET', url: `/r/${token}?paid=1` });
+    expect(after.body).toContain('Thanks, Saqib.');
+    expect(after.body).toContain('1 of 17 paid.');
+    expect(after.body).toMatch(/row-done">[^]*?Saqib<\/span><span class="row-state">/);
+    expect(after.body).not.toContain(`href="/r/${token}?who=2"`);
+    // Tapped again: told, not added twice.
+    expect((await app.inject(form(token, 'saqib'))).statusCode).toBe(409);
+    const tally = await w.say("who hasn't paid");
+    clean(tally);
+    expect(all(tally)).toMatch(/^16 of 17 still to pay for football: Husam, Bilal, Abdelrahman, .* and Wafi\.$/);
+    expect(all(tally)).not.toContain('Saqib');
+    // The thread keeps it without names.
+    expect(JSON.stringify(w.s().outbox)).not.toMatch(/Husam|Saqib/);
+  });
+
+  it('"football again" makes a new link with the same names', async () => {
+    const { w } = await roster();
+    await w.say('football again');
+    expect(group(w)).toHaveLength(2);
+    expect(group(w)[1].roster).toEqual(group(w)[0].roster);
+  });
+});
+
+describe('"split it equally amongst them" after a list', () => {
+  const at = (min: number) => new Date(Date.parse('2026-11-24T14:00:00Z') + min * 60_000).toISOString();
+  const NOW = new Date('2026-11-24T14:10:00Z');
+  const LIST_ONLY = 'football tonight, remove me (Ibrahim)\n1. Ibrahim\n2. Husam\n3. Saqib\n4. Bilal';
+
+  it('reads the newest list from the last hour, with its amount or this one', () => {
+    expect(groupListFollowUp("I've spent it I want you to split it equally amongst them", [{ text: FOOTBALL_LIST, at: at(5) }], NOW, 'GBP'))
+      .toMatchObject({ amountMinor: 500, payers: 17, selfOff: true, label: 'football' });
+    expect(groupListFollowUp('split £40 between them', [{ text: LIST_ONLY, at: at(5) }], NOW, 'GBP'))
+      .toMatchObject({ amountMinor: 1000, ways: 4, payers: 3, names: ['Husam', 'Saqib', 'Bilal'] });
+  });
+
+  it('nothing recent, no list, or no pointer: null (read as before)', () => {
+    expect(groupListFollowUp('split it equally amongst them', [{ text: FOOTBALL_LIST, at: at(-90) }], NOW, 'GBP')).toBeNull();
+    expect(groupListFollowUp('split it equally amongst them', [{ text: 'hi', at: at(5) }], NOW, 'GBP')).toBeNull();
+    expect(groupListFollowUp('how much have I spent', [{ text: FOOTBALL_LIST, at: at(5) }], NOW, 'GBP')).toBeNull();
+  });
+
+  it('in the chat, the owner\'s second message makes the link', async () => {
+    const w = await world();
+    await w.say('1. Husam\n2. Saqib\n3. Bilal\nplayed football tonight, pitch was £60');
+    const out = await w.say("I've spent it I want you to split it equally amongst them");
+    clean(out);
+    expect(all(out)).toMatch(/^£60 split 3 ways is £20 each\. 3 people on your list pay\.\nHere's your £20 each link for football:/);
+    expect(group(w)[0].roster).toEqual(['Husam', 'Saqib', 'Bilal']);
   });
 });
