@@ -1,4 +1,7 @@
 // One inbound text from any app, before the brain sees it.
+import { readPayWith } from '../request/payWith';
+import { PAY_LINK_AFTER_SIGNUP } from '../copy/payLink';
+import { payWithStashOn } from '../features';
 import { handleInbound, photoBeforePause } from '../brain/router';
 import { capInboundText } from '../brain/promptGuard';
 import { hasHeld, type Sender } from '../transport';
@@ -996,5 +999,6 @@ export function doorLine(env: FounderEnv, door: InboundDoor, text: string): stri
   if (isStopText(text) || isDeleteAskText(text)) return null;
   const url = door === 'signup_line' ? signupPageUrl(env) : waitlistPageUrl(env);
   if (!url) return null;
-  return door === 'signup_line' ? signUpFirst(url) : waitlistFirst(url);
+  if (door === 'signup_line') return payWithStashOn(env) && readPayWith(text) ? `${signUpFirst(url)}\n${PAY_LINK_AFTER_SIGNUP}` : signUpFirst(url);
+  return waitlistFirst(url);
 }

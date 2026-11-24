@@ -1,0 +1,72 @@
+// "Pay with Stash" (owner request, 24 Nov 2026; PAY_WITH_STASH_ENABLED=1 with SEND_MONEY_ENABLED=1, features.ts payWithStashOn).
+//
+//   "Pay Ibrahim £5 for football\nhttps://stashai.co.uk/r/<token>?who=3"   (the ready message from a pay page, request/payWith.ts)
+//        -> "Send £5 to Ibrahim Khan (account ending 7729) for football? Reply YES and I'll send you a link to approve it in your bank."
+//        -> YES -> the approval link (brain/sendMoneyTurn.ts, exactly as any send) -> once the bank sends it, the page marks them paid and
+//           the person who asked is told (request/payLinkPaid.ts)
+//
+// SAFETY: only the link is read. The amount, the name on the account, the sort code and the account number come from the page's own
+// record, so editing the words of the message changes nothing. The usual send rules all apply (limits, new-payee cap, lookalike names,
+// a bare YES, approval in their own bank). A page that has ended, is already paid, is the person's own, or is not UK bank details in
+// pounds sets nothing up and says so in one line.
+// PRIVACY: none of it reaches a model: this runs by rules before parseRules and the model. The read-back's privacy is sendMoneyTurn's.
+import type { UserState } from '../types';
+import { groupRequestsOn, payWithStashOn } from '../features';
+import { readPayWith } from '../request/payWith';
+import { payLinkRef } from '../request/payLinkPaid';
+import { findRequestByToken, rosterName, samePayer } from '../request/token';
+import { buildRequestView } from '../request/page';
+import { buildSplitView, capital, firstName } from '../split/page';
+import { findSplitByToken, leftToPay, personByRef } from '../split/token';
+import { startLinkedSend, type SendMoneyCtx } from './sendMoneyTurn';
+import * as copy from '../copy/payLink';
+
+/** True when the message was a "Pay with Stash" message (answered here, whatever came of it). */
+export async function payLinkTurn(state: UserState, raw: string, c: SendMoneyCtx): Promise<boolean> {
+  if (!payWithStashOn() || !raw) return false;
+  const link = readPayWith(raw);
+  if (!link) return false;
+  if (c.linking || (state.onboarding && state.onboarding.step !== 'done')) { await c.say('reply', copy.PAY_LINK_LINKING); return true; }
+  const shown = raw.trim().split('\n')[0].trim().slice(0, 120);
+  const waiting = { text: raw.trim(), shown };
+
+  if (link.kind === 'split') {
+    const found = findSplitByToken(c.deps.store, link.token, c.now);
+    const person = found ? personByRef(found.split, link.ref) : undefined;
+    if (!found || found.state.profile.stopped || !person || person.status === 'cancelled') { await c.say('reply', copy.PAY_LINK_DEAD); return true; }
+    if (found.state.profile.userId === c.userId) { await c.say('reply', copy.PAY_LINK_OWN); return true; }
+    if (person.status !== 'open' || leftToPay(person) <= 0) { await c.say('reply', copy.PAY_LINK_ALREADY); return true; }
+    const view = buildSplitView(found.state, found.split, c.now);
+    const asker = capital(view.asker);
+    if (view.payee?.kind !== 'gb_bank' || found.split.currency !== 'GBP') { await c.say('reply', copy.payLinkNotHere(asker)); return true; }
+    return startLinkedSend(state, {
+      name: asker, holderName: view.payee.accountName, sortCode: digits(view.payee.sortCode), accountNumber: digits(view.payee.accountNumber),
+      amountMinor: leftToPay(person), ...(view.label ? { reason: view.label } : {}),
+      payFor: { kind: 'split', token: found.split.token, ref: person.ref }, payRef: payLinkRef(person.ref), waiting,
+    }, c);
+  }
+
+  const found = findRequestByToken(c.deps.store, link.token, c.now);
+  if (!found || found.state.profile.stopped || (found.request.group && !groupRequestsOn())) { await c.say('reply', copy.PAY_LINK_DEAD); return true; }
+  if (found.state.profile.userId === c.userId) { await c.say('reply', copy.PAY_LINK_OWN); return true; }
+  const { request } = found;
+  if (!request.group && request.status !== 'open') { await c.say('reply', copy.PAY_LINK_ALREADY); return true; }
+  const view = buildRequestView(found.state, request, c.now);
+  const asker = capital(view.asker);
+  if (view.payee?.kind !== 'gb_bank' || view.currency !== 'GBP') { await c.say('reply', copy.payLinkNotHere(asker)); return true; }
+  // A group link: the name the page lists them under (the roster name they tapped, else their own first name).
+  let name: string | undefined;
+  if (request.group) {
+    const picked = link.who ? request.roster?.[link.who - 1] : undefined;
+    const own = firstName(state.profile.name);
+    name = picked ?? (request.roster?.length ? rosterName(request, own) : undefined) ?? (own === 'your friend' ? undefined : own);
+    if (name && (request.payers ?? []).some((p) => samePayer(p.name, name!))) { await c.say('reply', copy.payLinkNamePaid(name)); return true; }
+  }
+  return startLinkedSend(state, {
+    name: asker, holderName: view.payee.accountName, sortCode: digits(view.payee.sortCode), accountNumber: digits(view.payee.accountNumber),
+    amountMinor: view.amountMinor, ...(view.label ? { reason: view.label } : {}),
+    payFor: { kind: 'request', token: request.token, ...(name ? { name } : {}) }, payRef: payLinkRef(request.ref), waiting,
+  }, c);
+}
+
+const digits = (s: string): string => String(s).replace(/\D/g, '');

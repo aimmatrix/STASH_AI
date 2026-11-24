@@ -22,7 +22,7 @@ import { encodeQr, qrSvg } from './qr';
 import { payLinkFor } from '../split/rails';
 import { displayName } from '../copy/format';
 import {
-  DONE_TICK, ICON, SAFETY_LINE, badge, capital, esc, field, firstName, howToPay, pageAmount, publicPayback, sortCodeShown,
+  DONE_TICK, ICON, SAFETY_LINE, badge, capital, esc, field, firstName, howToPay, pageAmount, payWithBlock, publicPayback, sortCodeShown,
   type PublicPayee, type SplitPagePerson, type SplitPageView,
 } from '../split/page';
 
@@ -57,6 +57,8 @@ export interface GroupPageNote {
   done?: string;
   /** A roster link: the place (1-based) of the name tapped, to show that person what they owe and their "I've paid". */
   who?: number;
+  /** "Pay with Stash" (request/payWith.ts payWithCard): the ready message and its chat links, at the bottom of a page a person pays from. */
+  payWith?: { text: string; imessage?: string; whatsapp?: string };
 }
 
 export interface ProfileView {
@@ -182,8 +184,12 @@ export function renderRequest(v: RequestView, imageBase: string, note: GroupPage
   }
   const form = `<form class="paid" method="post" action="${esc(`${requestHref(v.token)}/paid`)}">` +
     `<input type="hidden" name="t" value="${esc(v.token)}"><button class="btn" type="submit">I've paid</button></form>`;
-  return requestShell(requestTitle(v), `${requestHero(v)}${howToPay(view, person)}${qrLink}${form}`, requestPreview(v), imageBase);
+  return requestShell(requestTitle(v), `${requestHero(v)}${howToPay(view, person)}${qrLink}${form}${payWithFor(v, note)}`, requestPreview(v), imageBase);
 }
+
+/** The "Pay with Stash" card for this page, when the route gave one. */
+const payWithFor = (v: RequestView, note: GroupPageNote): string =>
+  payWithBlock(note.payWith, { asker: capital(v.asker), amount: pageAmount(v.amountMinor, v.currency) });
 
 // ---- a group link ------------------------------------------------------------------------------------------------------------------
 
@@ -257,7 +263,7 @@ function renderRoster(v: RequestView, g: NonNullable<RequestView['group']>, rost
 }
 
 /** One person on a roster link: what they owe, how to pay, and their own "I've paid" (the form sends their name). */
-function renderRosterPerson(v: RequestView, name: string, imageBase: string): string {
+function renderRosterPerson(v: RequestView, name: string, imageBase: string, note: GroupPageNote = {}): string {
   const { view, person } = asSplit(v);
   const back = `<a class="back" href="${esc(requestHref(v.token))}">${ICON.back}Everyone</a>`;
   const forWhat = `<p class="lead">${esc(v.label ? `For ${v.label}, to ${capital(v.asker)}.` : `To ${capital(v.asker)}.`)}</p>`;
@@ -265,14 +271,14 @@ function renderRosterPerson(v: RequestView, name: string, imageBase: string): st
   const form = `<form class="paid" method="post" action="${esc(`${requestHref(v.token)}/paid`)}">` +
     `<input type="hidden" name="t" value="${esc(v.token)}"><input type="hidden" name="name" value="${esc(name)}">` +
     '<button class="btn" type="submit">I\'ve paid</button></form>';
-  return requestShell(requestTitle(v), `${head}${howToPay(view, { ...person, name })}${form}`, requestPreview(v), imageBase);
+  return requestShell(requestTitle(v), `${head}${howToPay(view, { ...person, name })}${form}${payWithFor(v, note)}`, requestPreview(v), imageBase);
 }
 
 /** /r/<token> for a group link: how to pay, the name form, who has paid. */
 function renderGroup(v: RequestView, g: NonNullable<RequestView['group']>, imageBase: string, note: GroupPageNote): string {
   if (g.roster?.length) {
     const picked = note.who ? g.roster[note.who - 1] : undefined;
-    if (picked && !picked.paid) return renderRosterPerson(v, picked.name, imageBase);
+    if (picked && !picked.paid) return renderRosterPerson(v, picked.name, imageBase, note);
     return renderRoster(v, g, g.roster, imageBase, note);
   }
   const { view, person } = asSplit(v);
@@ -280,7 +286,7 @@ function renderGroup(v: RequestView, g: NonNullable<RequestView['group']>, image
   const done = note.done ? `<p class="status" role="status">${esc(`Thanks, ${note.done}. ${capital(v.asker)} has been told.`)}</p>` : '';
   const full = g.full || note.problem === 'full';
   const form = full ? `<p class="hint group-full" role="status">${esc(`This list is full. Ask ${capital(v.asker)} to check.`)}</p>` : groupForm(v, note);
-  return requestShell(requestTitle(v), `${done}${groupHero(v)}${howToPay(view, person)}${qrLink}${form}${payerList(g)}`, requestPreview(v), imageBase);
+  return requestShell(requestTitle(v), `${done}${groupHero(v)}${howToPay(view, person)}${qrLink}${form}${full ? '' : payWithFor(v, note)}${payerList(g)}`, requestPreview(v), imageBase);
 }
 
 // ---- the pay profile ---------------------------------------------------------------------------------------------------------------

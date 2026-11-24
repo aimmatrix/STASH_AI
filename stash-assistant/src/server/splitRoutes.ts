@@ -25,8 +25,9 @@ import { createRateLimiter } from './rateLimit';
 import { splitPageHeaders } from './pageHeaders';
 import { sendDeadLink } from './deadLink';
 import { securityCounters } from './securityCounters';
-import { findSplitByToken, markClaimed, personByRef } from '../split/token';
-import { buildSplitView, renderSplitBusy, renderSplitList, renderSplitPerson, renderSplitRefused } from '../split/page';
+import { findSplitByToken, markClaimed, personByRef, splitPersonLinkFor } from '../split/token';
+import { payWithCard } from '../request/payWith';
+import { buildSplitView, capital, renderSplitBusy, renderSplitList, renderSplitPerson, renderSplitRefused } from '../split/page';
 
 const MINUTE = 60 * 1000;
 /** Request-page hits (views and taps together) from one address. A person opening the page and tapping "I've paid" uses about four. */
@@ -120,7 +121,14 @@ export function registerSplitRoutes(app: FastifyInstance, o: SplitRoutesOptions)
     const view = buildSplitView(hit.state, hit.split, deps.clock.now()); // S4.3: the details in force now (split/payback.ts)
     const shown = view.people.find((p) => p.ref === hit.person.ref);
     if (!shown) return gone(reply, req.ip);
-    return send(reply, 200, renderSplitPerson(view, shown), headers);
+    // "Pay with Stash" (PAY_WITH_STASH_ENABLED=1): an unpaid person's page ends with the ready message (request/payWith.ts).
+    const payWith = shown.status === 'open' && shown.leftMinor > 0
+      ? payWithCard(o.env, {
+        asker: capital(view.asker), amountMinor: shown.leftMinor, currency: view.currency, label: view.label, payee: view.payee,
+        link: splitPersonLinkFor(o.baseUrl, hit.split.token, hit.person.ref),
+      })
+      : null;
+    return send(reply, 200, renderSplitPerson(view, shown, payWith ?? undefined), headers);
   });
 
   app.post<{ Params: { token: string; ref: string }; Body: unknown }>('/s/:token/:ref/paid', { onRequest: limited }, async (req, reply) => {

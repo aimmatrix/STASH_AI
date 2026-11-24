@@ -28,6 +28,7 @@ export const FEATURE_FLAGS = [
   'SEND_LATER_ENABLED',    // owner request (17 Nov 2026): "send £20 to Jay tomorrow at 11am": the approval link is texted at that time (brain/sendLater.ts; needs SEND_MONEY_ENABLED)
   'REQUESTS_ENABLED',      // owner request (19 Nov 2026): "request £20" makes a pay link, "my pay QR" shows a QR code of the person's pay page (brain/requestTurn.ts; needs SPLIT_ENABLED)
   'GROUP_REQUEST_ENABLED', // owner request (23 Nov 2026): "request £5 each for football" makes ONE link many people pay and mark paid (brain/groupRequestTurn.ts; needs REQUESTS_ENABLED)
+  'PAY_WITH_STASH_ENABLED', // owner request (24 Nov 2026): "Pay with Stash" on a pay page: a ready message for iMessage / WhatsApp that sets the payment up in the chat (brain/payLinkTurn.ts; needs SEND_MONEY_ENABLED)
   'CORE_THREE_ENABLED',    // owner decision (23 Nov 2026): launch with three core features: the welcome, sign-up and HELP name only send money, get paid and know where you stand (copy/linking.ts, brain/linking.ts)
 ] as const;
 
@@ -80,6 +81,15 @@ export function requestsOn(env: Env = process.env): boolean {
  */
 export function groupRequestsOn(env: Env = process.env): boolean {
   return requestsOn(env) && featureOn(env, 'GROUP_REQUEST_ENABLED');
+}
+
+/**
+ * PAY_WITH_STASH_ENABLED (owner request, 24 Nov 2026): a pay page (a request, a group link, a split) ends with "Pay with Stash": a message
+ * ready to send to Stash on iMessage or WhatsApp. Stash reads the page's link in it and sets the payment up from the page's own record
+ * (never from the words typed), so the payer only replies YES and approves it in their bank. Only with SEND_MONEY_ENABLED too.
+ */
+export function payWithStashOn(env: Env = process.env): boolean {
+  return sendMoneyOn(env) && featureOn(env, 'PAY_WITH_STASH_ENABLED');
 }
 
 /**

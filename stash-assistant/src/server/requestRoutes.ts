@@ -31,7 +31,8 @@ import { splitPageHeaders } from './pageHeaders';
 import { sendDeadLink } from './deadLink';
 import { securityCounters } from './securityCounters';
 import { SPLIT_PAGE_PER_IP } from './splitRoutes';
-import { renderSplitBusy, renderSplitRefused } from '../split/page';
+import { capital, renderSplitBusy, renderSplitRefused } from '../split/page';
+import { payWithCard } from '../request/payWith';
 import { addPayer, claimRequest, cleanPayerName, findProfileByToken, findRequestByToken, profileLinkFor, requestLinkFor } from '../request/token';
 import { buildProfileView, buildRequestView, hasPayWay, renderProfile, renderProfileQr, renderRequest, renderRequestQr } from '../request/page';
 import { requestClaimedLine } from '../copy/request';
@@ -132,7 +133,17 @@ export function registerRequestRoutes(app: FastifyInstance, o: RequestRoutesOpti
     const done = place ? hit.view.group?.payers[place - 1] : undefined;
     // A roster link: ?who=<place on the list> is that person's page (a name already paid, or no such place: the list).
     const who = hit.view.group?.roster && typeof req.query?.who === 'string' && /^[1-9]\d{0,2}$/.test(req.query.who) ? Number(req.query.who) : 0;
-    return send(reply, 200, renderRequest(hit.view, o.baseUrl, { ...(done ? { done } : {}), ...(who ? { who } : {}) }));
+    // "Pay with Stash" (PAY_WITH_STASH_ENABLED=1): a page a person pays from (a request, one name on a roster link, a group link without a
+    // roster) ends with the ready message. The roster's list itself has none: the payer picks their name first.
+    const picked = who ? hit.view.group?.roster?.[who - 1] : undefined;
+    const payable = !hit.view.group || (hit.view.group.roster?.length ? !!picked && !picked.paid : true);
+    const payWith = payable && !(hit.view.status === 'claimed' && !hit.view.group)
+      ? payWithCard(o.env, {
+        asker: capital(hit.view.asker), amountMinor: hit.view.amountMinor, currency: hit.view.currency, label: hit.view.label, payee: hit.view.payee,
+        link: `${requestLinkFor(o.baseUrl, hit.request.token)}${picked ? `?who=${who}` : ''}`,
+      })
+      : null;
+    return send(reply, 200, renderRequest(hit.view, o.baseUrl, { ...(done ? { done } : {}), ...(who ? { who } : {}), ...(payWith ? { payWith } : {}) }));
   });
 
   app.get<{ Params: { token: string } }>('/r/:token/qr', { onRequest: limited }, async (req, reply) => {
