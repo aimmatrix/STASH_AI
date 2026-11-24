@@ -86,6 +86,7 @@ import { PAYEE_FLOW_MS, dropSignupPayeeAsk, payeeTurn } from './payeeTurn';
 import { requestTurn, takeWaiting } from './requestTurn';
 import { remindTurn } from './remindTurn';
 import { SEND_FLOW_MS, canSend, notMeSendTurn, readSendSentence, sendMoneyTurn } from './sendMoneyTurn';
+import { payLinkTurn } from './payLinkTurn';
 import { readSendAny } from './sendRead';
 import { amountWords, checkActionSay, readActionWords, type ActionRewrite } from './actionWords';
 import * as actionCopy from '../copy/actionWords';
@@ -755,6 +756,9 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
     return;
   }
   if (gate && gate.asOf) c.asOf = gate.asOf;
+  // "Pay with Stash" (owner request, 24 Nov 2026; PAY_WITH_STASH_ENABLED=1 only, else false before reading anything): the ready message from
+  // a pay page. Read by rules, before any flow or rule can take its words: it starts a send (brain/payLinkTurn.ts, then sendMoneyTurn).
+  if (await payLinkTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt, sayPayeeDetails: (kind, text, o) => sayLocked(c, 'payee_details', kind, text, o), offer: (command) => { c.offerNext = command; } })) return;
   // Task 11.2 (SPLIT_ENABLED=1 only; unset, payeeTurn returns false before reading anything): the person's own bank details and pay
   // link are read here by rules alone, in their own step, BEFORE the foreign-money check, linking, undo, splits, memory, the flows and
   // parseRules, so no rule can read their digits as a spend and they never reach a model. While the payee flow is open (or its question

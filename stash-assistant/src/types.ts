@@ -1784,7 +1784,7 @@ export interface UserState {
    */
   offer?: { command: string; at: IsoTime; outId: string };
   /** Intent push (20 Nov 2026): a send asked for before any bank could pay ("send £20 to Jay"), offered again once one is linked. */
-  sendWaiting?: { text: string; at: IsoTime };
+  sendWaiting?: { text: string; at: IsoTime; /** "Pay with Stash": the words shown in the offer instead of the message with its link. */ shown?: string };
   /**
    * Say it how you like (20 Nov 2026, brain/actionWords.ts): Stash just asked "How much do you want to send Jay?" for "send money to Jay".
    * The very next message only: just an amount ("20", "£20", "a tenner") is read as "send £20 to Jay" (its read-back and YES as always).
@@ -1931,7 +1931,17 @@ export interface SendRecord {
   requestRef?: string;
   /** Hardening B4: the saved payee it went to (an id, no detail), for the new-payee cap. Absent on records made before. */
   payeeId?: string;
+  /** "Pay with Stash" (24 Nov 2026): the pay page this payment is for; marked paid there once the bank sends it (request/payLinkPaid.ts). */
+  payFor?: PayLinkTarget;
 }
+
+/**
+ * "Pay with Stash" (owner request, 24 Nov 2026; brain/payLinkTurn.ts): the pay page a payment from the chat is for. `name`: the name the
+ * page lists them under (a roster name, or the payer's own first name on a group link).
+ */
+export type PayLinkTarget =
+  | { kind: 'request'; token: string; name?: string }
+  | { kind: 'split'; token: string; ref: string };
 
 // (declaration merging: security run S4.1, PASSKEY_ENABLED=1 only; never written with the switch unset)
 /** One passkey a person added (lock/passkey.ts). Only a public key: Stash never sees a face or a fingerprint. Never logged, never sent to a model. */

@@ -24,13 +24,14 @@ export function askHolder(name: string): string {
  * when Stash is sure of it (bank/payeeBank.ts). `otherAccount`: a saved account was used without a choice, so the person is told how to
  * pay a different one of theirs instead.
  */
-export function readBack(d: { amount: string; who: string; last4: string; reason?: string; bank?: string; otherAccount?: boolean; sortCode?: string; later?: { when: string; ending: string }; from?: string }): string {
+export function readBack(d: { amount: string; who: string; last4: string; reason?: string; bank?: string; otherAccount?: boolean; sortCode?: string; later?: { when: string; ending: string }; from?: string; fromPage?: string }): string {
   // Fast transfer (20 Nov 2026): "from Monzo": the bank they pay from, picked when the approval link opens.
   const reason = `${d.reason ? ` for ${d.reason}` : ''}${d.from ? ` from ${d.from}` : ''}`;
   const other = d.otherAccount ? '\nTo pay a different account, send me its details instead.' : '';
   // Hardening B3 (DAT-3): a new payee (sortCode given) shows the sort code and says the name is only the one the person gave.
   const account = d.sortCode ? `${d.bank ? `${d.bank}, ` : ''}sort code ${sortCodeWords(d.sortCode)}, account ending ${d.last4}` : accountWords(d.last4, d.bank);
-  const unchecked = d.sortCode ? " That's the name you gave me; I can't check it with their bank." : '';
+  // "Pay with Stash" (24 Nov 2026): the details came from the person's own pay page, not from what was typed.
+  const unchecked = !d.sortCode ? '' : d.fromPage ? ` These are the details on ${d.fromPage}'s pay page.` : " That's the name you gave me; I can't check it with their bank.";
   // SEND_LATER_ENABLED=1: a booked payment says when ("tomorrow at 11am") and that the link comes then (copy/sendLater.ts laterEnding).
   if (d.later) return `Send ${d.amount} to ${d.who} (${account})${reason} ${d.later.when}?${unchecked} ${d.later.ending}${other}`;
   return `Send ${d.amount} to ${d.who} (${account})${reason}?${unchecked} Reply YES and I'll send you a link to approve it in your bank.${other}`;
@@ -119,6 +120,11 @@ export const LINK_STAND_IN = '[approval link]';
 
 export function sent(amount: string, name: string): string {
   return `Sent: ${amount} to ${name}.`;
+}
+
+/** "Pay with Stash" (24 Nov 2026): after the payment line, once the page it was for has been marked paid. */
+export function pageMarked(asker: string): string {
+  return `I've marked you as paid and told ${asker}.`;
 }
 
 /** Hardening B7 (DAT-9): Plaid's INITIATED: the bank accepted it, and it can still fail, so never "Sent". */

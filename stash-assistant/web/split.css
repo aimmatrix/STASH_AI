@@ -296,3 +296,9 @@ a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px soli
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .paid[data-sent="1"] .btn::before { display: none; }
 }
+
+/* "Pay with Stash" (24 Nov 2026): the card at the bottom of a pay page, under "I've paid". */
+.paywith { margin-top: 1.75rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
+.paywith .pay-title { margin-bottom: 0.375rem; }
+.paywith .hint { margin: 0 0 0.75rem; }
+.paywith .fields { margin-top: 0.75rem; }

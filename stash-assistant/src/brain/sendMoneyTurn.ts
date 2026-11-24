@@ -49,7 +49,8 @@
 //   "my payees", "list all the current payees I have", "who can I pay" -> every saved account, one line each (name, bank, last four).
 // The bank is named only when Stash is sure of it (bank/payeeBank.ts); the thread keeps every such line without the bank.
 import { randomBytes, randomUUID } from 'node:crypto';
-import type { CurrencyCode, Deps, OutboundKind, Pence, ScheduledSend, SendOptions, SendRecord, UserState } from '../types';
+import type { CurrencyCode, Deps, OutboundKind, PayLinkTarget, Pence, ScheduledSend, SendOptions, SendRecord, UserState } from '../types';
+import { payLinkPaid } from '../request/payLinkPaid';
 import { plaidConfig } from '../bank/plaid';
 import { createPlaidPayments, PaymentError, type PlaidPayments } from '../bank/plaidPayments';
 import { banksOf, multiBankOn } from '../bank/banks';
@@ -270,6 +271,9 @@ interface Draft {
   fromBank?: string;
   /** Fast transfer: "save Jay as a payee": the details are saved once complete, no payment (amountMinor 0, never sent). */
   save?: boolean;
+  /** "Pay with Stash" (24 Nov 2026, startLinkedSend): the pay page this is for, and its reference (the one the asker looks for). */
+  payFor?: PayLinkTarget;
+  payRef?: string;
 }
 type Saved = { id: string; payee: Payee };
 
@@ -696,6 +700,38 @@ async function startWith(state: UserState, draft: Draft, saved: Saved[], pieces:
   // Owner (20 Nov 2026): a full name in the text is the person's name; the name is asked for only when one word was given.
   await c.say('question', !draft.name ? copy.ASK_SAVE_DETAILS : draft.name.trim().split(/\s+/).length >= 2 ? copy.askNumbers(draft.name) : copy.askDetails(draft.name));
   return true;
+}
+
+/**
+ * "Pay with Stash" (owner request, 24 Nov 2026; brain/payLinkTurn.ts): a payment to the person behind a pay page, with the details and the
+ * amount read from the page's own record (never from the words of the message). The same rules as any send: the limits, the new-payee cap
+ * and the lookalike check, then the read-back, and nothing is set up before a bare YES. Details already saved under any name are that
+ * saved payee. `waiting`: the message, kept (with `shown`, its first line) to offer again once a bank that can pay is linked.
+ */
+export async function startLinkedSend(
+  state: UserState,
+  o: { name: string; holderName: string; sortCode: string; accountNumber: string; amountMinor: Pence; reason?: string; payFor: PayLinkTarget; payRef: string; waiting: { text: string; shown: string } },
+  c: SendMoneyCtx,
+): Promise<boolean> {
+  if (!sendMoneyOn()) return false;
+  const stop = blocked(state, c, { amountMinor: o.amountMinor, currency: 'GBP' });
+  if (stop === copy.NEEDS_BANK && multiBankOn() && !(state.onboarding && state.onboarding.step !== 'done')) {
+    state.sendWaiting = { text: o.waiting.text.slice(0, 600), shown: o.waiting.shown.slice(0, 200), at: c.now.toISOString() };
+    c.offer?.('add a bank');
+    await c.say('question', banksOf(state).length > 0 ? copy.NEEDS_PAY_BANK : copy.NEEDS_BANK_LINK);
+    return true;
+  }
+  if (stop) { await c.say('reply', stop); return true; }
+  const draft: Draft = { name: o.name, amountMinor: o.amountMinor, ...(o.reason ? { reason: o.reason } : {}), payFor: o.payFor, payRef: o.payRef };
+  const vault = !!c.deps.bank?.vault;
+  const same = vault ? savedPayees(state, c).find((p) => sameAccount(p.payee, o)) : undefined;
+  if (same) return readBack(state, { ...draft, name: same.payee.name, payeeId: same.id }, shownOf(same.payee), c);
+  const another = vault && findPayees(state, c, o.name).length > 0;
+  if (passkeyOn() && lookalikeName(state, c, o.name, another)) { await c.say('reply', PAYEE_NAME_LOOKALIKE); return true; }
+  const capped = newPayeeBlocked(state, c, o.amountMinor);
+  if (capped) { await c.say('reply', capped); return true; }
+  const next: Draft = { ...draft, ...(another ? { another: true } : {}), holderName: o.holderName, sortCode: o.sortCode, accountNumber: o.accountNumber };
+  return readBack(state, next, { holderName: o.holderName, accountNumber: o.accountNumber, sortCode: o.sortCode, bank: payeeBank({ sortCode: o.sortCode }) }, c);
 }
 
 /** A payment handed to the bank and not yet final (a link may be out, waiting for the person's approval). */
@@ -1201,6 +1237,7 @@ async function readBack(state: UserState, read: Draft, shown: Shown, c: SendMone
   const base = {
     amount: pounds(draft.amountMinor), last4: shown.accountNumber.slice(-4), ...(draft.reason ? { reason: draft.reason } : {}),
     ...(o.otherAccount ? { otherAccount: true } : {}), ...laterWords(state, draft, c.now), ...(draft.fromBank ? { from: draft.fromBank } : {}),
+    ...(draft.payFor ? { fromPage: draft.name } : {}),
   };
   const full = copy.readBack({ ...base, who: shown.holderName, ...(shown.bank ? { bank: shown.bank } : {}), ...(shown.sortCode ? { sortCode: shown.sortCode } : {}) });
   await c.say('question', full, { threadMask: { full, kept: copy.readBack({ ...base, who: draft.name }) } });
@@ -1294,12 +1331,13 @@ async function setUp(state: UserState, draft: Draft, payee: Payee, savedId: stri
     // turn that fails and puts the read-back back, a restart), a second create for this request is refused (execute) and the record
     // counts toward the limits.
     const requestRef = draft.ref ?? reference();
-    record = { id: randomUUID(), paymentId: '', amountMinor: draft.amountMinor, day: dayOf(state, c.now), at: c.now.toISOString(), status: 'creating', requestRef, ...(payeeId ? { payeeId } : {}) };
+    record = { id: randomUUID(), paymentId: '', amountMinor: draft.amountMinor, day: dayOf(state, c.now), at: c.now.toISOString(), status: 'creating', requestRef, ...(payeeId ? { payeeId } : {}), ...(draft.payFor ? { payFor: draft.payFor } : {}) };
     state.sends = [...(state.sends ?? []), record].slice(-SENDS_KEPT);
     unreserve(); // the record counts from here
     if (c.deps.store.get(c.userId) === state) c.deps.store.put(state);
     try {
-      record.paymentId = await api.createPayment({ recipientId, reference: requestRef, amountMinor: draft.amountMinor, plaidUserId });
+      // "Pay with Stash": the bank statement shows the page's own reference, so the person who asked can find it.
+      record.paymentId = await api.createPayment({ recipientId, reference: draft.payRef ?? requestRef, amountMinor: draft.amountMinor, plaidUserId });
     } catch (err) {
       // A clear refusal from Plaid made nothing; no answer (a timeout, a dropped connection, a 5xx) may have made one. Either way no link
       // was made, so nothing can move: the person is told nothing was sent, and an unsure one stays 'unknown' (counted, never re-tried).
@@ -1527,10 +1565,30 @@ function toldRecently(state: UserState, text: string, now: Date): boolean {
 /** The one message of a status check: the record is settled (once) and the line told, unless the person is stopped. */
 async function settle(deps: Deps, userId: string, sendId: string, status: SendRecord['status'], text: string): Promise<void> {
   const state = markSettled(deps, userId, sendId, status);
-  if (!state || state.profile.stopped) return; // stopped: nothing is sent
+  if (!state) return;
+  const told = await pagePaid(deps, state, sendId, status);
+  if (told) text = `${text} ${copy.pageMarked(told)}`;
+  if (state.profile.stopped) return; // stopped: nothing is sent
   // 17 Nov fix: two payments to the same payee for the same amount both unseen: the second line would be word for word the first.
   if (status === 'unknown' && toldRecently(state, text, deps.clock.now())) return;
   await tell(deps, state, text);
+}
+
+/**
+ * "Pay with Stash": a payment for a pay page that the bank sent (or accepted) marks the payer paid on that page and tells the person who
+ * asked (request/payLinkPaid.ts). The asker's first name when it was marked, else null. FAIL-SAFE: a failure here never stops the payer's
+ * own message.
+ */
+async function pagePaid(deps: Deps, state: UserState, sendId: string, status: SendRecord['status']): Promise<string | null> {
+  if (status !== 'sent' && status !== 'initiated') return null;
+  const rec = state.sends?.find((s) => s.id === sendId);
+  if (!rec?.payFor) return null;
+  try {
+    return await payLinkPaid(deps, state, rec.payFor, rec.amountMinor);
+  } catch (err) {
+    deps.log?.(`pay link mark failed (${errorName(err)})`);
+    return null;
+  }
 }
 
 /** Plaid's answer as the one message (or null: still waiting). INITIATED is "accepted and sending", never "Sent" (hardening B7). */
@@ -1621,7 +1679,10 @@ export async function sendMoneyTick(deps: Deps, now: Date = deps.clock.now()): P
         }
         if (outcome !== 'waiting') {
           const o = outcomeLine(outcome, about);
-          if (markSettled(deps, userId, rec.id, o.status) && !lines.includes(o.text)) lines.push(o.text);
+          const settled = markSettled(deps, userId, rec.id, o.status);
+          const told = settled ? await pagePaid(deps, settled, rec.id, o.status) : null;
+          const line = told ? `${o.text} ${copy.pageMarked(told)}` : o.text;
+          if (settled && !lines.includes(line)) lines.push(line);
         } else if (late && markSettled(deps, userId, rec.id, 'unknown') && age <= POLL_WINDOW_MS + STALE_QUIET_MS) {
           unseen.push({ amount: pounds(rec.amountMinor), name: about.name });
         }

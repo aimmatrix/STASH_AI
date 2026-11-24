@@ -260,7 +260,7 @@ function singleBlock(v: SplitPageView, p: SplitPagePerson): string {
 }
 
 /** /s/<token>/<ref>: how this one person pays, and the one "I've paid" button. */
-export function renderSplitPerson(v: SplitPageView, p: SplitPagePerson): string {
+export function renderSplitPerson(v: SplitPageView, p: SplitPagePerson, payWith?: { text: string; imessage?: string; whatsapp?: string }): string {
   const back = `<a class="back" href="${esc(listHref(v.token))}">${ICON.back}Everyone</a>`;
   const forWhat = `<p class="lead">For ${esc(v.label || 'a shared bill')}, to ${esc(v.asker)}.</p>`;
   if (p.status === 'paid') {
@@ -276,7 +276,19 @@ export function renderSplitPerson(v: SplitPageView, p: SplitPagePerson): string 
   const head = `${back}<h1 class="owe"><span class="owe-label">${esc(p.name)}, you owe</span> <span class="owe-amount">${esc(pageAmount(p.leftMinor, v.currency))}</span></h1>${forWhat}${partPaid}`;
   const form = `<form class="paid" method="post" action="${esc(`${personHref(v.token, p.ref)}/paid`)}">` +
     `<input type="hidden" name="t" value="${esc(v.token)}"><button class="btn" type="submit">I've paid</button></form>`;
-  return shell(title(v), `${head}${howToPay(v, p)}${form}`);
+  return shell(title(v), `${head}${howToPay(v, p)}${form}${payWithBlock(payWith, { asker: v.asker, amount: pageAmount(p.leftMinor, v.currency) })}`);
+}
+
+/** "Pay with Stash" (request/payWith.ts): the card at the bottom of a pay page. Outlined buttons only: "I've paid" stays the one filled one. */
+export function payWithBlock(card: { text: string; imessage?: string; whatsapp?: string } | undefined, o: { asker: string; amount: string }): string {
+  if (!card || (!card.imessage && !card.whatsapp)) return '';
+  const button = (href: string, app: string) =>
+    `<a class="btn-outline" href="${esc(href)}" rel="noopener noreferrer">${esc(`Send in ${app}`)}<span aria-hidden="true"> ↗</span></a>`;
+  const first = card.text.split('\n')[0] ?? card.text;
+  return `<section class="paywith" aria-labelledby="paywith-title"><h2 class="pay-title" id="paywith-title">Pay with Stash</h2>` +
+    `<p class="hint">Send this message to Stash. It sets up the ${esc(o.amount)} to ${esc(o.asker)} for you: reply YES, then approve it in your bank.</p>` +
+    `<div class="apps">${card.imessage ? button(card.imessage, 'iMessage') : ''}${card.whatsapp ? button(card.whatsapp, 'WhatsApp') : ''}</div>` +
+    `<div class="fields">${field('The message', first, card.text)}</div></section>`;
 }
 
 /** The ONE page for a wrong, expired, cancelled or finished link: it says nothing about anyone. */

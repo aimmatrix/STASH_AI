@@ -26,6 +26,7 @@
 // (brain/linking.ts completeRelink) starts syncing again without touching their cash logs.
 //
 // Tokens are never logged: this file logs a user id, a provider and a status, nothing else.
+import { readPayWith } from '../request/payWith';
 import { oneCopyAcrossAccounts } from './truelayer';
 import { sandboxCopiesOn, withoutSandboxCopies } from './sandboxCopies';
 import type { BankSync, Deps, IsoDay, OutboundMessage, Pence, Txn, UserState } from '../types';
@@ -805,8 +806,9 @@ export async function landBank(
   const waiting = state.sendWaiting;
   delete state.sendWaiting;
   // Production readiness (R2-2): a waiting send kept before this fix with bank details in it is dropped, never texted back.
-  if (waiting && !detailsLike(waiting.text) && mode.kind !== 'relink' && !deliveryNotSent(done) && now.getTime() - Date.parse(waiting.at) <= 30 * 60_000 && sendMoneyOn() && canSend(state, deps)) {
-    const ask = await deps.send(userId, 'question', smCopy.carryOn(waiting.text));
+  // ("Pay with Stash", 24 Nov 2026: a pay page's message carries its link, never bank details: it is offered by its first line.)
+  if (waiting && (!detailsLike(waiting.text) || (waiting.shown && readPayWith(waiting.text))) && mode.kind !== 'relink' && !deliveryNotSent(done) && now.getTime() - Date.parse(waiting.at) <= 30 * 60_000 && sendMoneyOn() && canSend(state, deps)) {
+    const ask = await deps.send(userId, 'question', smCopy.carryOn(waiting.shown ?? waiting.text));
     if (ask?.id && !deliveryNotSent(ask)) state.offer = { command: waiting.text, at: now.toISOString(), outId: ask.id };
   }
   if (stillThere(deps, state)) deps.store.put(state);
