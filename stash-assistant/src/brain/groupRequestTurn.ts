@@ -275,6 +275,98 @@ export function parseGroupAsk(raw: string, currency: CurrencyCode): GroupAsk | n
   return parseCreate(everyone ?? t, currency);
 }
 
+// ---- a pasted sign-up list (owner live test, 24 Nov 2026) -------------------------------------------------------------------------
+// The owner pasted the football group's sign-up list (18 numbered names, the game's time and place) with "can you split £90 equally
+// amongst everyone and remove me (Ibrahim from the list)" on top, and got no link: the reader above stops at 200 characters and needs
+// "each". A message that holds a numbered (or bulleted) list of names AND an ask to split or charge one amount is read here as ONE group
+// link: "split £90" is the total, shared by everyone on the list; "£5 each" is what each pays. "remove me", "not me", "except me" (with
+// their name in brackets, or "I'm Ibrahim") leave the person off the payers; their share stays in the sum, as the pitch fee is
+// everyone's. Nothing else on the list is read (times, places, "capped at 18"). Rules only. FAIL-SAFE: a list line that is not a name
+// (a figure, a sentence) or no amount, or more than one, and the message is read as before.
+
+/** One numbered or bulleted line of a pasted list: "1. Ibrahim", "15.Aziz", "3) Sam", "- Jay", "• Priya ✅". */
+const LIST_LINE = /^\s*(?:\d{1,2}\s*[.):]|[-•*·])\s*(.*)$/u;
+/** A name on such a line: one to three words of letters. */
+const LIST_NAME = /^\p{L}[\p{L}'’-]*(?:\s+\p{L}[\p{L}'’-]*){0,2}$/u;
+/** The longest pasted message read here (a list of 50 names with a few lines of notes). */
+const LIST_MAX_CHARS = 3000;
+/** An ask to share a total out. */
+const LIST_SPLIT = /\b(?:split|splitting|divide|divided|share|shared)\b/;
+/** "remove me", "take me off", "leave me out", "except me", "not me", "without me". */
+const LIST_SELF_OFF = /\b(?:remove|take|leave|cross|scratch|strike|knock)\s+(?:me|myself)\b|\b(?:excluding|exclude|except|without|minus|not including|apart from|other than)\s+(?:me|myself)\b|\bnot me\b|\bbut me\b/;
+/** Who they say they are: "me (Ibrahim", "me, Ibrahim", "I'm Ibrahim", "this is Ibrahim". */
+const LIST_SELF_NAME = /\bme\s*[(,:-]\s*(\p{L}[\p{L}'’-]*)|\b(?:i'm|i’m|im|i am|this is|it's|it’s)\s+(\p{L}[\p{L}'’-]*)/giu;
+/** What the game was, when one of these is said. */
+const LIST_SPORTS: readonly [RegExp, string][] = [
+  [/\b(?:football|footy|five a side|5 a side|5-a-side|futsal)\b/, 'football'],
+  [/\b(?:padel|tennis|badminton|basketball|cricket|netball|squash|volleyball|rugby|bowling|golf|hockey)\b/, ''],
+];
+
+export type GroupListAsk =
+  | { kind: 'list'; problem: 'unclear' | 'foreign' | 'two' | 'count'; label?: string }
+  | {
+    kind: 'list'; problem?: undefined; amountMinor: Pence; payers: number; label?: string;
+    /** "split £90": the total and how many ways it went (everyone on the list, the person too when they are on it). */
+    totalMinor?: Pence; ways?: number;
+    /** The person is on the list and was left off the payers. */
+    selfOff: boolean;
+    /** They asked to be left off, but no name on the list is theirs: everyone on it pays. */
+    selfNotFound: boolean;
+  };
+
+/** The names on a pasted list and the other lines, or null when it is no list of names. */
+function readList(raw: string): { names: string[]; other: string[] } | null {
+  const names: string[] = [];
+  const other: string[] = [];
+  let lines = 0;
+  for (const line of raw.split(/\r?\n/)) {
+    const m = LIST_LINE.exec(line);
+    if (!m) { if (line.trim()) other.push(line); continue; }
+    lines++;
+    const item = m[1].replace(/\([^)]*\)/g, ' ');
+    if (/\d/.test(item)) return null;
+    const name = item.replace(/[^\p{L}\s'’-]+/gu, ' ').replace(/\s+/g, ' ').trim();
+    if (!name) continue; // an empty slot ("17.")
+    if (!LIST_NAME.test(name)) return null;
+    names.push(name);
+  }
+  return lines >= GROUP_EXPECTED_MIN && names.length >= GROUP_EXPECTED_MIN && other.length > 0 ? { names, other } : null;
+}
+
+/** Reads a pasted list of names with one amount to split or charge, or null (read as before). `ownName`: the account's name. Pure. */
+export function parseGroupList(raw: string, currency: CurrencyCode, ownName?: string): GroupListAsk | null {
+  if (typeof raw !== 'string' || raw.length > LIST_MAX_CHARS || !raw.includes('\n')) return null;
+  const list = readList(raw);
+  if (!list) return null;
+  const { names } = list;
+  const said = list.other.join('\n');
+  let t = normaliseText(said);
+  if (currency === 'GBP') t = moneyWords(t);
+  const sport = LIST_SPORTS.map(([re, word]) => { const m = re.exec(t); return m ? word || m[0] : ''; }).find(Boolean);
+  const label = sport || undefined;
+  const split = LIST_SPLIT.test(t);
+  const found = moneyMentions(t);
+  const eachAfter = found.length === 1 && EACH_START.test(t.slice(found[0].end).trim());
+  if (!split && !eachAfter) return null;
+  if (foreignMoney(t, currency)) return { kind: 'list', problem: 'foreign', ...(label ? { label } : {}) };
+  if (found.length > 1) return { kind: 'list', problem: 'two', ...(label ? { label } : {}) };
+  if (found.length === 0) return { kind: 'list', problem: 'unclear', ...(label ? { label } : {}) };
+  // Who they are: a name they said that is on the list ("remove me (Ibrahim from the list)"), else their own first name when it is on it.
+  const claimed = [...said.matchAll(LIST_SELF_NAME)].map((m) => m[1] ?? m[2]).filter(Boolean);
+  const first = (ownName ?? '').trim().split(/\s+/)[0] ?? '';
+  const mine = names.findIndex((n) => claimed.some((c) => samePayer(n.split(' ')[0], c)) || samePayer(n, claimed[0] ?? ''));
+  const own = mine >= 0 ? mine : (first ? names.findIndex((n) => samePayer(n.split(' ')[0], first)) : -1);
+  const wantsOff = LIST_SELF_OFF.test(t);
+  const selfOff = wantsOff && own >= 0;
+  const payers = names.length - (selfOff ? 1 : 0);
+  if (payers < GROUP_EXPECTED_MIN || payers > GROUP_EXPECTED_MAX) return { kind: 'list', problem: 'count', ...(label ? { label } : {}) };
+  const base = { kind: 'list' as const, payers, selfOff, selfNotFound: wantsOff && own < 0, ...(label ? { label } : {}) };
+  if (eachAfter) return { ...base, amountMinor: found[0].pence };
+  // A total: shared by everyone on the list (their own share stays in the sum), each share rounded UP to the penny so it is all covered.
+  const ways = names.length;
+  return { ...base, amountMinor: Math.ceil(found[0].pence / ways) as Pence, totalMinor: found[0].pence, ways };
+}
+
 /** Does what they said name this request ("football" for "5-a-side football", "the football" for "football")? */
 export function labelMatches(label: string | undefined, said: string): boolean {
   if (!label) return false;
@@ -313,17 +405,17 @@ export function groupOwedNote(state: UserState, now: Date): string {
 const base = (c: RequestTurnCtx) => c.deps.baseUrl ?? '';
 
 /** Makes a group link and says it (or keeps it waiting for pay-back details, as a single request does). */
-async function make(state: UserState, o: { amountMinor: Pence; currency: CurrencyCode; label?: string; expected?: number }, c: RequestTurnCtx): Promise<true> {
+async function make(state: UserState, o: { amountMinor: Pence; currency: CurrencyCode; label?: string; expected?: number; lead?: string }, c: RequestTurnCtx): Promise<true> {
   const request = createRequest(state, {
     amountMinor: o.amountMinor, currency: o.currency, now: c.now, group: true,
     ...(o.label ? { label: o.label } : {}), ...(o.expected ? { expected: o.expected } : {}),
   });
   if (!payeeUsable(state)) {
     request.waitsForDetails = true;
-    await c.say('question', copy.groupNeedsDetails(request, openPayeeAsk(state, c.now)));
+    await c.say('question', `${o.lead ? `${o.lead} ` : ''}${copy.groupNeedsDetails(request, openPayeeAsk(state, c.now))}`);
     return true;
   }
-  await c.sayDetails('reply', copy.groupMade(request, requestLinkFor(base(c), request.token)));
+  await c.sayDetails('reply', `${o.lead ? `${o.lead}\n` : ''}${copy.groupMade(request, requestLinkFor(base(c), request.token))}`);
   return true;
 }
 
@@ -333,9 +425,21 @@ async function make(state: UserState, o: { amountMinor: Pence; currency: Currenc
  */
 export async function groupRequestTurn(state: UserState, raw: string, currency: CurrencyCode, c: RequestTurnCtx): Promise<boolean> {
   if (!groupRequestsOn()) return false;
+  const say = (text: string) => c.say('reply', text).then(() => true as const);
+  const list = parseGroupList(raw, currency, state.profile.name);
+  if (list) {
+    if (!payeeCountry(state)) return say(REQUEST_NOT_HERE);
+    if (list.problem === 'foreign') return say(REQUEST_FOREIGN);
+    if (list.problem === 'count') return say(copy.GROUP_COUNT_RANGE);
+    if (list.problem) { await c.say('question', copy.groupNoAmountLine(list.label)); return true; }
+    if (list.amountMinor > requestMax(currency)) return say(REQUEST_TOO_BIG(pageAmount(requestMax(currency), currency)));
+    return make(state, {
+      amountMinor: list.amountMinor, currency, expected: list.payers, ...(list.label ? { label: list.label } : {}),
+      lead: copy.groupListLead({ ...list, currency }),
+    }, c);
+  }
   const ask = parseGroupAsk(raw, currency);
   if (!ask) return false;
-  const say = (text: string) => c.say('reply', text).then(() => true as const);
   /** A line with payer names: the person gets `full`, the thread keeps `kept` (no names). */
   const sayNamed = (full: string, kept: string) => (full === kept ? say(full) : c.say('reply', full, { threadMask: { full, kept } }).then(() => true as const));
 

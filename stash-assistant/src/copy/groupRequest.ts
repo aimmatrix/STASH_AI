@@ -33,6 +33,23 @@ export function groupMade(r: Group, link: string): string {
     'Drop it in your group chat. Each person adds their name and taps "I\'ve paid", and I\'ll tell you who has.';
 }
 
+/**
+ * A pasted list read as one group link (brain/groupRequestTurn.ts parseGroupList): the sum it did, then who pays. No payer's name.
+ * "£90 split 18 ways is £5 each. I've left you off, so 17 people pay."
+ */
+export function groupListLead(o: {
+  amountMinor: number; currency: PayRequest['currency']; payers: number; totalMinor?: number; ways?: number; selfOff: boolean; selfNotFound: boolean;
+}): string {
+  const each = pageAmount(o.amountMinor, o.currency);
+  const sum = o.totalMinor && o.ways
+    ? `${pageAmount(o.totalMinor, o.currency)} split ${o.ways} ways is ${each} each${o.amountMinor * o.ways !== o.totalMinor ? ', rounded up to the penny' : ''}.`
+    : `${each} each.`;
+  const who = o.selfOff ? `I've left you off, so ${o.payers} people pay.`
+    : o.selfNotFound ? `I couldn't tell which name is you, so all ${o.payers} on the list pay.`
+      : `${o.payers} people on your list pay.`;
+  return `${sum} ${who}`;
+}
+
 /** No usable pay-back details yet: the link waits for them; the details question follows in the same message. */
 export function groupNeedsDetails(r: Group, ask: string): string {
   return `I'll make your ${each(r)} link${forWhat(r.label)} as soon as I know where the money should go. ${ask}`;
