@@ -13,7 +13,7 @@ import { buildClassifySystemPrompt, buildReplySystemPrompt, contextForPrompt, us
 import { createProviders } from '../src/bank';
 import { registerLinkRoutes } from '../src/server/linkRoutes';
 import { registerRequestRoutes } from '../src/server/requestRoutes';
-import { parseGroupAsk } from '../src/brain/groupRequestTurn';
+import { parseGroupAsk, parseGroupList } from '../src/brain/groupRequestTurn';
 import { parseRequestAsk } from '../src/brain/requestTurn';
 import { addPayer, cleanPayerName, endRequestPages, groupCap, REQUEST_LINK_DAYS } from '../src/request/token';
 import { groupRequestsOn } from '../src/features';
@@ -718,5 +718,84 @@ describe('live test fixes', () => {
     for (let i = 0; i < 31; i++) codes.push((await off.inject({ method: 'GET', url: `/r/${single}` })).statusCode);
     expect(codes.slice(0, 30).every((c) => c === 200)).toBe(true);
     expect(codes[30]).toBe(429);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// a pasted sign-up list (owner live test, 24 Nov 2026: the football list with "split £90 ... remove me" got no link)
+// ---------------------------------------------------------------------------
+
+const FOOTBALL_LIST = `Here’s a list of the people we played football with can you split £90 equally amongst everyone and remove me (Ibrahim from the list)
+
+Ins for Monday 23rd @ Watford PL 9:15pm.
+
+Add your name to the list.
+capped at 18. Pitch fee will be split equally.
+
+1. Ibrahim
+2. Husam
+3. Saqib
+4. Bilal
+5. Abdelrahman
+6. Muddaser
+7. Masood
+8. Shahz
+9. mirko
+10. akram
+11. marwane
+12. Ayaan
+13. Zeeshan
+14. musa
+15.Aziz
+16. Isa
+17. sami
+18. Wafi`;
+
+describe('a pasted list of names', () => {
+  it('the owner\'s football message: £90 over 18 is £5 each, Ibrahim left off, 17 pay', () => {
+    expect(parseGroupList(FOOTBALL_LIST, 'GBP', 'Sam Carter')).toEqual({
+      kind: 'list', amountMinor: 500, totalMinor: 9000, ways: 18, payers: 17, selfOff: true, selfNotFound: false, label: 'football',
+    });
+  });
+
+  it('a total that does not divide is rounded up to the penny; "£5 each" is what each pays; their own first name counts as them', () => {
+    const list = (top: string, names = ['Jay', 'Priya', 'Tom']) => `${top}\n${names.map((n, i) => `${i + 1}. ${n}`).join('\n')}`;
+    expect(parseGroupList(list('split £20 between these for padel'), 'GBP')).toMatchObject({ amountMinor: 667, totalMinor: 2000, ways: 3, payers: 3, selfOff: false, label: 'padel' });
+    expect(parseGroupList(list('request £5 each from this lot'), 'GBP')).toMatchObject({ amountMinor: 500, payers: 3, selfOff: false });
+    expect(parseGroupList(list('split £40 between us, not me', ['Sam', 'Jay', 'Priya', 'Tom']), 'GBP', 'Sam Carter'))
+      .toMatchObject({ amountMinor: 1000, ways: 4, payers: 3, selfOff: true });
+    expect(parseGroupList(list('split £30 between everyone except me'), 'GBP', 'Sam Carter'))
+      .toMatchObject({ amountMinor: 1000, payers: 3, selfOff: false, selfNotFound: true });
+    expect(parseGroupList('split £30 with:\n- Jay ✅\n- Priya\n- Tom (GK)\n- ', 'GBP')).toMatchObject({ amountMinor: 1000, payers: 3 });
+  });
+
+  it('near misses are read as before: no ask, a list that is not names, one line, two amounts asked about', () => {
+    expect(parseGroupList('Ins for Monday\n1. Jay\n2. Priya\n3. Tom', 'GBP')).toBeNull();
+    expect(parseGroupList('split £90 between\n1. 2 pizzas\n2. drinks', 'GBP')).toBeNull();
+    expect(parseGroupList('shopping list\n1. milk and bread\n2. eggs', 'GBP')).toBeNull();
+    expect(parseGroupList('split £90 between Jay, Priya and Tom', 'GBP')).toBeNull();
+    expect(parseGroupList('1. Jay\n2. Priya', 'GBP')).toBeNull();
+    expect(parseGroupList('split £90 and £10 for balls\n1. Jay\n2. Priya', 'GBP')).toMatchObject({ problem: 'two' });
+  });
+
+  it('in the chat: one message with the sum, who pays and the link; one group request expecting 17; nothing logged', async () => {
+    const w = await world();
+    const before = w.s().txns.length;
+    const out = await w.say(FOOTBALL_LIST);
+    clean(out);
+    const token = tokenIn(all(out))!;
+    expect(all(out)).toBe(`£90 split 18 ways is £5 each. I've left you off, so 17 people pay.\nHere's your £5 each link for football:\n${BASE}/r/${token}\n` +
+      'Drop it in your group chat. Each person adds their name and taps "I\'ve paid", and I\'ll tell you who has.');
+    expect(group(w)).toHaveLength(1);
+    expect(group(w)[0]).toMatchObject({ amountMinor: 500, expected: 17, label: 'football', status: 'open' });
+    expect(w.s().txns.length).toBe(before);
+    // No player's name is kept in the thread.
+    expect(JSON.stringify(w.s().outbox)).not.toMatch(/Husam|Abdelrahman/);
+  });
+
+  it('flag off: the list is not read here', async () => {
+    const w = await world({ group: false });
+    await w.say(FOOTBALL_LIST);
+    expect(group(w)).toHaveLength(0);
   });
 });
