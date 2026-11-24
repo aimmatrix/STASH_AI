@@ -22,9 +22,10 @@ export const VERIFY_BUSY_TITLE = 'Too many tries';
 export const VERIFY_BUSY_BODY = 'Wait a minute, then try again.';
 
 // ---- S4.2: adding Face ID right after the bank step (server/linkRoutes.ts), PASSKEY_ENABLED=1 only ----
-export const PROTECT_BUTTON = 'Protect your account with Face ID';
+// Short so it fits one line on a phone (owner, 24 Nov 2026: the old label wrapped on the bank-linked page).
+export const PROTECT_BUTTON = 'Turn on Face ID';
 /** The same button on Android (the user agent says Android). */
-export const PROTECT_BUTTON_ANDROID = 'Protect your account with your fingerprint or face';
+export const PROTECT_BUTTON_ANDROID = 'Turn on fingerprint or face';
 export const PROTECT_NOT_NOW = 'Not now';
 export const PROTECT_LATER_TITLE = 'No problem';
 /** The one tip line, by the app they text Stash on. */

@@ -58,7 +58,8 @@ const STYLE = `${THEME_STYLE}
 main.verify{text-align:center;align-items:center}
 main.verify>p{margin-left:auto;margin-right:auto}
 .btn:disabled{opacity:.6;cursor:default}
-.safe{display:flex;align-items:center;justify-content:center;gap:6px;margin-top:14px;font-size:14px;color:var(--ink-3)}`;
+.safe{display:flex;align-items:center;justify-content:center;gap:6px;margin-top:14px;font-size:14px;color:var(--ink-3)}
+@media (prefers-color-scheme:dark){.scan svg{stroke:#AEC8A4}}`;
 /** The one inline style block, allowed by its hash: no 'unsafe-inline' anywhere. */
 const STYLE_HASH = hashSource(STYLE);
 
