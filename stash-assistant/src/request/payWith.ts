@@ -55,8 +55,11 @@ type BankShown = { kind: string; accountName?: string; sortCode?: string; accoun
 const oneLine = (s: unknown): string => String(s ?? '').replace(/\s+/g, ' ').trim();
 
 /**
- * The message: "Pay Ibrahim £5 for football", then the name on the account, the sort code and the account number (when the page shows
- * UK bank details), then the page link on its own line (what Stash reads first).
+ * The message: "Pay Ibrahim £5 for football", the page link (what Stash reads first), then the name on the account, the sort code and the
+ * account number when the page shows UK bank details.
+ *
+ * WHY THE LINK IS ON THE SECOND LINE (24 Nov 2026): iMessage sends a link that ends (or starts) a message as its own bubble with a preview,
+ * which reaches Stash as a second message; a link in the middle stays in the one message, as plain text. WhatsApp keeps it whole either way.
  */
 export function payWithText(o: { asker: string; amountMinor: Pence; currency: CurrencyCode; label?: string; link: string; payee?: BankShown | null }): string {
   const label = oneLine(o.label);
@@ -67,7 +70,7 @@ export function payWithText(o: { asker: string; amountMinor: Pence; currency: Cu
   const bank = p?.kind === 'gb_bank' && oneLine(p.accountName) && sort.length === 6 && acct.length === 8
     ? `\nName: ${oneLine(p.accountName)}\nSort code: ${sort.slice(0, 2)}-${sort.slice(2, 4)}-${sort.slice(4)}\nAccount: ${acct}`
     : '';
-  return `${head}${bank}\n${o.link}`;
+  return `${head}\n${o.link}${bank}`;
 }
 
 /**
@@ -93,17 +96,18 @@ const LEAD = /^\s*(?:(?:hi|hey|hello|ok|okay)\s*(?:stash)?[,!.]?\s*)?(?:please\s
 /** The ready message's own lines, exactly as payWithText writes them (a chat app may add spaces or drop the colons). */
 const HEAD = /^pay\s+(\p{L}[\p{L}' -]{0,40}?)\s+£\s?(\d{1,5}(?:\.\d{2})?)(?:\s+for\s+(.{1,80}))?$/iu;
 const NAME_LINE = /^name:?\s+(\p{L}[\p{L}' .-]{1,60})$/iu;
-const SORT_LINE = /^sort\s*code:?\s*(\d{2})[-\s]?(\d{2})[-\s]?(\d{2})$/i;
-const ACCT_LINE = /^account(?:\s*(?:number|no\.?))?:?\s*(\d{8})$/i;
+const SORT_LINE = /^sort\s*code:?\s*(\d{2})[-–—\s]?(\d{2})[-–—\s]?(\d{2})$/i;
+const ACCT_LINE = /^(?:account|acc|a\/c)(?:\s*(?:number|no\.?))?:?\s*(\d{8})$/i;
 
-/** The details written in the ready message, all four lines whole, or null (never a guess from part of them). */
+/** The details written in the ready message: the "Pay …" line first, then the three detail lines in any order, all whole, or null. */
 function readTyped(lines: string[]): PayWithTyped | null {
   if (lines.length !== 4) return null;
-  const [h, n, s, a] = lines.map(oneLine);
+  const [h, ...rest] = lines.map(oneLine);
   const head = HEAD.exec(h);
-  const name = NAME_LINE.exec(n);
-  const sort = SORT_LINE.exec(s);
-  const acct = ACCT_LINE.exec(a);
+  const one = (re: RegExp) => { const hits = rest.map((l) => re.exec(l)).filter((m): m is RegExpExecArray => !!m); return hits.length === 1 ? hits[0] : null; };
+  const name = one(NAME_LINE);
+  const sort = one(SORT_LINE);
+  const acct = one(ACCT_LINE);
   if (!head || !name || !sort || !acct) return null;
   const amountMinor = Math.round(Number(head[2]) * 100);
   if (!(amountMinor > 0)) return null;
@@ -113,17 +117,19 @@ function readTyped(lines: string[]): PayWithTyped | null {
 
 /**
  * What a "Pay with Stash" message holds, or null. FAIL-SAFE: only a message that starts with "pay" (the ready message does) or is the
- * link alone, with at most one link. With a Stash page link: that page (and the written details, kept aside as a fallback). With no
+ * link alone (or, `loose`, any words with one link), with at most one link. With a Stash page link: that page (and the written details, kept aside as a fallback). With no
  * link, or one that is not a Stash page: only the ready message's four lines, whole ({ kind: 'typed' }). Anything else (a link pasted
  * while talking about it, two links, part of the details) is not read here.
  */
-export function readPayWith(raw: string): PayWithLink | null {
+export function readPayWith(raw: string, o: { loose?: boolean } = {}): PayWithLink | null {
   const text = String(raw ?? '').trim();
   if (!text || text.length > 600) return null;
   const links = text.match(/https?:\/\/\S+|(?:^|\s)[\w.-]+\.[a-z]{2,}\/[rs]\/\S+/gi) ?? [];
   if (links.length > 1) return null;
   const rest = links[0] ? text.replace(links[0], ' ').trim() : text;
-  if (rest && !LEAD.test(rest)) return null;
+  // loose (brain/payLinkTurn.ts, for a page that is not the sender's own): any words with the one link ("can you sort this", a forwarded
+  // "£5 each for football, pay here: <link>"). Never without a link.
+  if (rest && !LEAD.test(rest) && !(o.loose && links[0])) return null;
   const typed = rest ? readTyped(rest.split('\n').map((l) => l.trim()).filter(Boolean)) : null;
   const extra = typed ? { typed } : {};
   const url = links[0]?.trim() ?? '';
