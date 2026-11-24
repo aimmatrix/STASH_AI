@@ -28,6 +28,7 @@ export const FEATURE_FLAGS = [
   'SEND_LATER_ENABLED',    // owner request (17 Nov 2026): "send £20 to Jay tomorrow at 11am": the approval link is texted at that time (brain/sendLater.ts; needs SEND_MONEY_ENABLED)
   'REQUESTS_ENABLED',      // owner request (19 Nov 2026): "request £20" makes a pay link, "my pay QR" shows a QR code of the person's pay page (brain/requestTurn.ts; needs SPLIT_ENABLED)
   'GROUP_REQUEST_ENABLED', // owner request (23 Nov 2026): "request £5 each for football" makes ONE link many people pay and mark paid (brain/groupRequestTurn.ts; needs REQUESTS_ENABLED)
+  'CORE_THREE_ENABLED',    // owner decision (23 Nov 2026): launch with three core features: the welcome, sign-up and HELP name only send money, get paid and know where you stand (copy/linking.ts, brain/linking.ts)
 ] as const;
 
 export type FeatureFlag = (typeof FEATURE_FLAGS)[number];
@@ -79,6 +80,17 @@ export function requestsOn(env: Env = process.env): boolean {
  */
 export function groupRequestsOn(env: Env = process.env): boolean {
   return requestsOn(env) && featureOn(env, 'GROUP_REQUEST_ENABLED');
+}
+
+/**
+ * CORE_THREE_ENABLED (owner decision, 23 Nov 2026): Stash launches with three core features (send money, get paid, know where you stand).
+ * On: the welcome lists at most those three (copy/linking.ts introFeatures), sign-up sends one first look and ends with no goal question,
+ * no subscriptions list and no third message (brain/linking.ts sendCoreFirstLook), and HELP leads with the same three (copy/replies.ts
+ * coreHelp). Nothing is switched off: goals, budgets and the rest still answer when a person asks for them. Off unless exactly '1':
+ * unset, every reply, page and stored field is exactly as before.
+ */
+export function coreThreeOn(env: Env = process.env): boolean {
+  return featureOn(env, 'CORE_THREE_ENABLED');
 }
 
 /** SEND_LATER_ENABLED (brain/sendLater.ts): only with SEND_MONEY_ENABLED too. Off unless exactly '1'. */

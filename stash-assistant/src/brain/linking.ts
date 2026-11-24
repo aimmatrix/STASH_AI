@@ -5,6 +5,9 @@
 //   -> (REQUESTS_ENABLED=1) the payment profile: the bank's own account offered, or the details asked for
 //   -> digest + "saving for something?" -> (goal) -> weekly budget
 //   -> subscriptions with dates + "reminders?" -> first clarifying question -> done
+//   (CORE_THREE_ENABLED=1, owner decision 23 Nov 2026: after the bank is read (and the payment profile) ONE first-look message, the last
+//   month and the week together, and sign-up is done: no goal question, no subscriptions list, and the first clarifying question waits in
+//   the queue for a later message; a short week asks "Is there money I'm missing?" inside that message. sendCoreFirstLook.)
 //
 // Each step waits for their reply, so it reads as a conversation, never a burst: at most TWO messages from Stash in a row before
 // they can reply, each at most two short sentences (test/onboardingTrim.spec.ts holds the measure).
@@ -40,6 +43,7 @@ import { firstNameOf } from './prompt';
 import { markFlowAsked } from './lastThing';
 import { signupPayeeAsk } from './payeeTurn';
 import { startTrialAtLink } from './trial';
+import { coreThreeOn } from '../features';
 
 /** How many clarifying questions the first chat may ask, one per answer (same as onboard.ts). */
 const FIRST_QUESTIONS = 3;
@@ -333,7 +337,7 @@ export async function linkingReply(deps: Deps, state: UserState, raw: string, no
       const since = ob.linkedAt ? now.getTime() - Date.parse(ob.linkedAt) : 0;
       // Production readiness (R7-2): past READING_STUCK_MS the job that reads the bank has died (a restart, a throw): the bank is linked,
       // so the part it never sent (the payment profile, or the first look) is sent now, never the same nudge for ever.
-      if (since > READING_STUCK_MS) { await withCurrency(state.profile.currency, () => finishReading(state, now, h.say)); return true; }
+      if (since > READING_STUCK_MS) { await withCurrency(state.profile.currency, () => finishReading(state, now, h.say, deps)); return true; }
       await h.say('reply', since > READING_SLOW_MS ? lc.READING_SLOW : lc.readingNudge());
       return true;
     }
@@ -533,7 +537,7 @@ export async function completeLink(deps: Deps, state: UserState, linked: LinkedB
     if (!stillThere(deps, state)) return;
     // Production readiness (R7-2): already finished by a text from them (or the tick's sweep) while this was slow: nothing twice.
     if (ob.step !== 'reading') return;
-    await finishReading(state, now, say);
+    await finishReading(state, now, say, deps);
   });
   // Deleted at any point while the bank was being read: nothing is saved back, and the bank is told to let go.
   if (!stillThere(deps, state)) { await revokeLinked(deps, linked, userId); return; }
@@ -560,7 +564,7 @@ export function linkedHistory(
  * router.ts afterSignupPayee, brings the digest); otherwise the first look. Production readiness (R7-2): also the way out of a 'reading'
  * step whose job died (linkingReply, finishStuckReading).
  */
-async function finishReading(state: UserState, now: Date, say: Say): Promise<void> {
+async function finishReading(state: UserState, now: Date, say: Say, deps?: Deps): Promise<void> {
   const ob = state.onboarding!;
   // Owner, 21 Nov 2026 (REQUESTS_ENABLED=1 only; otherwise null and the digest follows as before).
   const profile = signupPayeeAsk(state, now);
@@ -569,7 +573,7 @@ async function finishReading(state: UserState, now: Date, say: Say): Promise<voi
     await say('question', profile.text, profile.threadMask ? { threadMask: profile.threadMask } : undefined);
     return;
   }
-  await sendFirstLook(state, now, say);
+  await sendFirstLook(state, now, say, deps);
 }
 
 /**
@@ -584,7 +588,7 @@ export async function finishStuckReading(deps: Deps, now: Date): Promise<void> {
     if (now.getTime() - Date.parse(ob.linkedAt) <= READING_STUCK_MS) continue;
     try {
       const say: Say = async (kind, text, o) => { await deps.send(profile.userId, kind, text, o); };
-      await withCurrency(state.profile.currency, () => finishReading(state, now, say));
+      await withCurrency(state.profile.currency, () => finishReading(state, now, say, deps));
       if (stillThere(deps, state)) deps.store.put(state);
     } catch (err) {
       deps.log?.(`reading for ${maskUserId(profile.userId)} not finished (${err instanceof Error ? err.name : 'error'})`);
@@ -593,7 +597,8 @@ export async function finishStuckReading(deps: Deps, now: Date): Promise<void> {
 }
 
 /** The first look at their money (the digest, ending with the goal question): the step after the bank is read (and the payment profile). */
-async function sendFirstLook(state: UserState, now: Date, say: Say): Promise<void> {
+async function sendFirstLook(state: UserState, now: Date, say: Say, deps?: Deps): Promise<void> {
+  if (coreThreeOn()) return sendCoreFirstLook(state, now, say, deps);
   const ob = state.onboarding!;
   const snap = refresh(state, now);
   ob.step = 'goal';
@@ -603,13 +608,60 @@ async function sendFirstLook(state: UserState, now: Date, say: Say): Promise<voi
 }
 
 /**
+ * CORE_THREE_ENABLED=1 (owner decision, 23 Nov 2026): the first look and the week in ONE message (copy/linking.ts firstLook), and sign-up
+ * is done. The turn is then two messages (bank_linked and this; or the payment profile's answer and this), never three:
+ *   - no goal question (a goal typed later is the ordinary goal flow), and no week bullet in the digest (the budget part says the week);
+ *   - no subscriptions list and no reminder question (flags.subReminders is left as it is; "remind me about my subscriptions" still works);
+ *   - the first clarifying question stays queued: it rides a later message as every queued question does (scheduler.ts withQuestion,
+ *     events.ts), and once answered the first-chat questions follow one by one as before (router.ts askNextDuringOnboarding);
+ *   - a short week (plan.shortfall, the rule finishOnboarding uses) ends the message with "Is there money I'm missing? 1 Yes 2 No...", the
+ *     'shortfall' flow is opened on it, and it counts as the first question (as finishOnboarding counts it). Not while another flow is
+ *     open (a goal typed at the payment-profile step): that flow's question was the last thing asked, so the budget keeps its own last line.
+ */
+async function sendCoreFirstLook(state: UserState, now: Date, say: Say, deps?: Deps): Promise<void> {
+  const snap = refresh(state, now);
+  const ask = !!snap.plan.shortfall && !state.flow;
+  state.onboarding!.step = 'done';
+  const text = lc.firstLook(lc.digestFigures(snap.analysis, snap.today), lc.budget({ plan: snap.plan, allowanceToday: snap.day.allowanceToday, goals: state.goals, ask }));
+  await say('digest', text);
+  if (deps) track(deps, state, 'first_budget_sent', {}, 'first_budget_sent'); // (as continueAfterGoal: the first budget this person got)
+  if (ask) shortfallAsked(state, now);
+}
+
+/** The shortfall question went out (in the message just sent): its flow is open, and it is the first of the first chat's questions. */
+function shortfallAsked(state: UserState, now: Date): void {
+  state.flow = { type: 'shortfall', at: now.toISOString() };
+  markFlowAsked(state);
+  state.flags.onboardingQuestionsAsked = 1;
+}
+
+/**
+ * CORE_THREE_ENABLED=1, for a person who was at the goal question (step 'goal') when the switch went on: a text that was not a goal has
+ * been answered as itself (router.ts). The goal question is never offered again; the sign-up ends the core way instead: one budget message
+ * (with the shortfall question when the week is short and nothing else is open), step 'done', the first clarifying question left queued.
+ * `room`: false when the turn already sent two messages or asked something; then nothing is sent and the step stays 'goal' (a "skip", a
+ * goal or the next text that leaves room moves them on), so the two-message rule holds and nothing is lost.
+ */
+export async function coreGoalLetGo(deps: Deps, state: UserState, now: Date, say: Say, room: boolean): Promise<void> {
+  if (!room || state.onboarding?.step !== 'goal') return;
+  await withCurrency(state.profile.currency, async () => {
+    const snap = refresh(state, now);
+    const ask = !!snap.plan.shortfall && !state.flow;
+    state.onboarding!.step = 'done';
+    await say('budget', lc.budget({ plan: snap.plan, allowanceToday: snap.day.allowanceToday, goals: state.goals, ask }));
+    track(deps, state, 'first_budget_sent', {}, 'first_budget_sent');
+    if (ask) shortfallAsked(state, now);
+  });
+}
+
+/**
  * Owner, 21 Nov 2026: after a text at sign-up's payment-profile step (router.ts). While the payee flow is still open (the name or a
  * read-back is being asked) nothing more happens. Once it is closed (saved, skipped, given up, or let go by a text about something else,
  * which router.ts answers first) the first look follows: sign-up never stalls on it.
  */
-export async function afterSignupPayee(state: UserState, now: Date, say: Say): Promise<void> {
+export async function afterSignupPayee(state: UserState, now: Date, say: Say, deps?: Deps): Promise<void> {
   if (state.onboarding?.step !== 'payee' || state.flow?.type === 'payee') return;
-  await withCurrency(state.profile.currency, () => sendFirstLook(state, now, say));
+  await withCurrency(state.profile.currency, () => sendFirstLook(state, now, say, deps));
 }
 
 /** The link didn't work: say why in plain words and send a fresh one. */
