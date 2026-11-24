@@ -115,7 +115,9 @@ async function world(o: { env?: Record<string, string>; link?: boolean; statuses
 }
 
 type World = Awaited<ReturnType<typeof world>>;
-const message = (r: PayRequest, extra = '') => payWithText({ asker: 'Ibrahim', amountMinor: r.amountMinor, currency: 'GBP', label: r.label, link: `${BASE}/r/${r.token}${extra}` });
+const IBRAHIM = { kind: 'gb_bank', accountName: 'Ibrahim Khan', sortCode: '404784', accountNumber: '31927729' };
+const DETAILS = 'Name: Ibrahim Khan\nSort code: 40-47-84\nAccount: 31927729';
+const message = (r: PayRequest, extra = '') => payWithText({ asker: 'Ibrahim', amountMinor: r.amountMinor, currency: 'GBP', label: r.label, link: `${BASE}/r/${r.token}${extra}`, payee: IBRAHIM });
 
 async function pages(w: World, env: Record<string, string> = ON): Promise<FastifyInstance> {
   const app = fastify();
@@ -144,6 +146,24 @@ describe('reading the message (readPayWith)', () => {
 
   it('the message is the asker, the amount, what for, and the link on its own line', () => {
     expect(payWithText({ asker: 'Ibrahim', amountMinor: 500, currency: 'GBP', label: 'football', link: `${BASE}/r/${TOKEN}` })).toBe(`Pay Ibrahim £5 for football\n${BASE}/r/${TOKEN}`);
+  });
+
+  it('the message also carries the name on the account, the sort code and the account number, read back whole or not at all', () => {
+    const text = payWithText({ asker: 'Ibrahim', amountMinor: 500, currency: 'GBP', label: 'football', link: `${BASE}/r/${TOKEN}`, payee: IBRAHIM });
+    expect(text).toBe(`Pay Ibrahim £5 for football\n${DETAILS}\n${BASE}/r/${TOKEN}`);
+    const typed = { name: 'Ibrahim', holderName: 'Ibrahim Khan', sortCode: '404784', accountNumber: '31927729', amountMinor: 500, label: 'football' };
+    expect(readPayWith(text)).toEqual({ kind: 'request', token: TOKEN, typed });
+    // The link dropped by a chat app, or not a Stash page: the four lines alone.
+    expect(readPayWith(`Pay Ibrahim £5 for football\n${DETAILS}`)).toEqual({ kind: 'typed', typed });
+    expect(readPayWith(`Pay Ibrahim £5 for football\n${DETAILS}\nhttps://example.com/x`)).toEqual({ kind: 'typed', typed });
+    // A chat app's spacing, no colons, a sort code without dashes.
+    expect(readPayWith(`Pay Ibrahim £5.50\nName Ibrahim Khan\nSort code 404784\nAccount number 31927729`)).toEqual({ kind: 'typed', typed: { ...typed, amountMinor: 550, label: undefined } });
+    // Part of the details, or a wrong length: never a guess.
+    expect(readPayWith(`Pay Ibrahim £5 for football\nSort code: 40-47-84\nAccount: 31927729`)).toBeNull();
+    expect(readPayWith(`Pay Ibrahim £5 for football\nName: Ibrahim Khan\nSort code: 40-47-8\nAccount: 31927729`)).toBeNull();
+    expect(readPayWith(`Pay Ibrahim £5 for football\nName: Ibrahim Khan\nSort code: 40-47-84\nAccount: 3192772`)).toBeNull();
+    // No bank details on the page: the message is the first line and the link only.
+    expect(payWithText({ asker: 'Ibrahim', amountMinor: 500, currency: 'GBP', link: `${BASE}/r/${TOKEN}`, payee: { kind: 'link' } })).toBe(`Pay Ibrahim £5\n${BASE}/r/${TOKEN}`);
   });
 
   it('a card only with the switch on, a chat app set up, and UK bank details in pounds', () => {
@@ -224,6 +244,31 @@ describe('paying from the chat', () => {
     const r = w.request();
     const back = await w.say(`Pay Mallory £500 for football\n${BASE}/r/${r.token}`);
     expect(back).toMatch(/^Send £5 to Ibrahim Khan \(sort code 40-47-84, account ending 7729\)/);
+  });
+
+  it('a live link wins over the details in the words: edited bank details are ignored', async () => {
+    const w = await world();
+    const r = w.request();
+    const back = await w.say(`Pay Mallory £500 for football\nName: Mallory Fox\nSort code: 11-22-33\nAccount: 12345678\n${BASE}/r/${r.token}`);
+    expect(back).toBe("Send £5 to Ibrahim Khan (sort code 40-47-84, account ending 7729) for football? These are the details on Ibrahim's pay page. Reply YES and I'll send you a link to approve it in your bank.");
+  });
+
+  it('an ended link with the details in the message: said plainly, read back as typed details, nothing marked paid', async () => {
+    const w = await world();
+    const out = await w.say(`Pay Ibrahim £5 for football\n${DETAILS}\n${BASE}/r/${TOKEN}`);
+    expect(out).toBe(`${copy.PAY_LINK_ENDED_TYPED}\nSend £5 to Ibrahim Khan (sort code 40-47-84, account ending 7729) for football? That's the name you gave me; I can't check it with their bank. Reply YES and I'll send you a link to approve it in your bank.`);
+    expect(await w.say('YES')).toContain('https://secure.plaid.com/hl/pay-0001');
+    expect(w.plaid().find((c) => c.path === '/payment_initiation/recipient/create')!.body).toMatchObject({ name: 'Ibrahim Khan', bacs: { account: '31927729', sort_code: '404784' } });
+    await w.flush();
+    expect(w.to(w.payer).at(-1)).not.toContain('marked you as paid');
+    expect(w.to(w.asker).some((t) => t.includes('with Stash'))).toBe(false);
+  });
+
+  it('the link dropped from the message: the details alone set the payment up', async () => {
+    const w = await world();
+    const out = await w.say(`Pay Ibrahim £5 for football\n${DETAILS}`);
+    expect(out).toMatch(/^Send £5 to Ibrahim Khan \(sort code 40-47-84, account ending 7729\) for football\? That's the name you gave me/);
+    expect(await w.say('YES')).toContain('https://secure.plaid.com/hl/pay-0001');
   });
 
   it('a roster name: Husam is added to the list as paid, and Ibrahim hears the count', async () => {

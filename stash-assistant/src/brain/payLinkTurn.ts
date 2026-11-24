@@ -9,10 +9,14 @@
 // record, so editing the words of the message changes nothing. The usual send rules all apply (limits, new-payee cap, lookalike names,
 // a bare YES, approval in their own bank). A page that has ended, is already paid, is the person's own, or is not UK bank details in
 // pounds sets nothing up and says so in one line.
+// THE DETAILS IN THE MESSAGE (owner, 24 Nov 2026): the ready message also carries the name on the account, the sort code and the account
+// number. They are read ONLY when there is no live page to read: no link (a chat app dropped it), a link that is not a Stash page, or a
+// page that has ended. Then they are the payer's own instruction, read back as any typed details are ("That's the name you gave me"),
+// with nothing marked paid. A page that is the person's own or already paid still sets nothing up, whatever the words say.
 // PRIVACY: none of it reaches a model: this runs by rules before parseRules and the model. The read-back's privacy is sendMoneyTurn's.
 import type { UserState } from '../types';
 import { groupRequestsOn, payWithStashOn } from '../features';
-import { readPayWith } from '../request/payWith';
+import { readPayWith, type PayWithTyped } from '../request/payWith';
 import { payLinkRef } from '../request/payLinkPaid';
 import { findRequestByToken, rosterName, samePayer } from '../request/token';
 import { buildRequestView } from '../request/page';
@@ -29,11 +33,18 @@ export async function payLinkTurn(state: UserState, raw: string, c: SendMoneyCtx
   if (c.linking || (state.onboarding && state.onboarding.step !== 'done')) { await c.say('reply', copy.PAY_LINK_LINKING); return true; }
   const shown = raw.trim().split('\n')[0].trim().slice(0, 120);
   const waiting = { text: raw.trim(), shown };
+  // The page is gone (or there was none): the details written in the message, when it carried them whole.
+  const ended = async (): Promise<boolean> => {
+    if (!link.typed) { await c.say('reply', copy.PAY_LINK_DEAD); return true; }
+    await c.say('reply', copy.PAY_LINK_ENDED_TYPED);
+    return typedSend(state, link.typed, waiting, c);
+  };
+  if (link.kind === 'typed') return typedSend(state, link.typed, waiting, c);
 
   if (link.kind === 'split') {
     const found = findSplitByToken(c.deps.store, link.token, c.now);
     const person = found ? personByRef(found.split, link.ref) : undefined;
-    if (!found || found.state.profile.stopped || !person || person.status === 'cancelled') { await c.say('reply', copy.PAY_LINK_DEAD); return true; }
+    if (!found || found.state.profile.stopped || !person || person.status === 'cancelled') return ended();
     if (found.state.profile.userId === c.userId) { await c.say('reply', copy.PAY_LINK_OWN); return true; }
     if (person.status !== 'open' || leftToPay(person) <= 0) { await c.say('reply', copy.PAY_LINK_ALREADY); return true; }
     const view = buildSplitView(found.state, found.split, c.now);
@@ -47,7 +58,7 @@ export async function payLinkTurn(state: UserState, raw: string, c: SendMoneyCtx
   }
 
   const found = findRequestByToken(c.deps.store, link.token, c.now);
-  if (!found || found.state.profile.stopped || (found.request.group && !groupRequestsOn())) { await c.say('reply', copy.PAY_LINK_DEAD); return true; }
+  if (!found || found.state.profile.stopped || (found.request.group && !groupRequestsOn())) return ended();
   if (found.state.profile.userId === c.userId) { await c.say('reply', copy.PAY_LINK_OWN); return true; }
   const { request } = found;
   if (!request.group && request.status !== 'open') { await c.say('reply', copy.PAY_LINK_ALREADY); return true; }
@@ -70,3 +81,11 @@ export async function payLinkTurn(state: UserState, raw: string, c: SendMoneyCtx
 }
 
 const digits = (s: string): string => String(s).replace(/\D/g, '');
+
+/** A send from the details written in the message: no page to mark, the usual read-back for typed details. */
+function typedSend(state: UserState, t: PayWithTyped, waiting: { text: string; shown: string }, c: SendMoneyCtx): Promise<boolean> {
+  return startLinkedSend(state, {
+    name: capital(t.name), holderName: t.holderName, sortCode: t.sortCode, accountNumber: t.accountNumber, amountMinor: t.amountMinor,
+    ...(t.label ? { reason: t.label } : {}), waiting,
+  }, c);
+}
