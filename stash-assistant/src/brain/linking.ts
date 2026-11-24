@@ -611,7 +611,8 @@ async function sendFirstLook(state: UserState, now: Date, say: Say, deps?: Deps)
  * CORE_THREE_ENABLED=1 (owner decision, 23 Nov 2026): the first look and the week in ONE message (copy/linking.ts firstLook), and sign-up
  * is done. The turn is then two messages (bank_linked and this; or the payment profile's answer and this), never three:
  *   - no goal question (a goal typed later is the ordinary goal flow), and no week bullet in the digest (the budget part says the week);
- *   - no subscriptions list and no reminder question (flags.subReminders is left as it is; "remind me about my subscriptions" still works);
+ *   - no subscriptions list; the reminder question is the message's last line when there is a subscription to remind about and nothing
+ *     else is asked (owner, 24 Nov 2026; coreReminderAnswer below reads the answer; "reminders on" works any time);
  *   - the first clarifying question stays queued: it rides a later message as every queued question does (scheduler.ts withQuestion,
  *     events.ts), and once answered the first-chat questions follow one by one as before (router.ts askNextDuringOnboarding);
  *   - a short week (plan.shortfall, the rule finishOnboarding uses) ends the message with "Is there money I'm missing? 1 Yes 2 No...", the
@@ -621,11 +622,41 @@ async function sendFirstLook(state: UserState, now: Date, say: Say, deps?: Deps)
 async function sendCoreFirstLook(state: UserState, now: Date, say: Say, deps?: Deps): Promise<void> {
   const snap = refresh(state, now);
   const ask = !!snap.plan.shortfall && !state.flow;
+  // Owner, 24 Nov 2026 (the subscription reminder stays, under "know where you stand"): the reminder question ends the message when
+  // there is a subscription to remind about, it was never answered, and nothing else is being asked (a short week's question, an open
+  // flow). The step is 'done' all the same, so someone who never answers still gets their Sunday recap (scheduler.ts isLinking).
+  const remind = !ask && !state.flow && state.flags.subReminders === undefined && !snap.plan.shortfall && snap.plan.budget > 0
+    && lc.upcomingSubscriptions(snap.analysis, snap.today).length > 0;
   state.onboarding!.step = 'done';
-  const text = lc.firstLook(lc.digestFigures(snap.analysis, snap.today), lc.budget({ plan: snap.plan, allowanceToday: snap.day.allowanceToday, goals: state.goals, ask }));
+  const text = lc.firstLook(lc.digestFigures(snap.analysis, snap.today), lc.budget({ plan: snap.plan, allowanceToday: snap.day.allowanceToday, goals: state.goals, ask, remind }));
   await say('digest', text);
   if (deps) track(deps, state, 'first_budget_sent', {}, 'first_budget_sent'); // (as continueAfterGoal: the first budget this person got)
   if (ask) shortfallAsked(state, now);
+}
+
+/**
+ * CORE_THREE_ENABLED=1 (owner, 24 Nov 2026): the answer to the first look's reminder question (copy/linking.ts REMINDER_ASK). Read only
+ * while that question is the LAST thing Stash said and it has no answer yet, so a "yes" to anything sent since is never taken for it.
+ * Yes or no: the switch is set and the usual line goes; sign-up stays done and the first clarifying question stays queued. Any other
+ * text is answered as itself (false) and the question is not asked again ("reminders on" works any time, reminderToggle above).
+ */
+export async function coreReminderAnswer(state: UserState, raw: string, say: Say): Promise<boolean> {
+  if (state.flags.subReminders !== undefined || state.flow) return false;
+  const last = state.outbox[state.outbox.length - 1];
+  if (!last || !last.text.endsWith(lc.REMINDER_ASK)) return false;
+  const norm = normaliseText(raw).replace(/[.!]+$/, '');
+  const yn = yesNoWords(raw, norm, YES, NO);
+  if (yn === 'yes') {
+    state.flags.subReminders = true;
+    await say('reply', lc.remindersOn());
+    return true;
+  }
+  if (yn === 'no' || (yn === null && REMIND_LATER.test(norm))) {
+    state.flags.subReminders = false;
+    await say('reply', lc.remindersOff());
+    return true;
+  }
+  return false;
 }
 
 /** The shortfall question went out (in the message just sent): its flow is open, and it is the first of the first chat's questions. */
