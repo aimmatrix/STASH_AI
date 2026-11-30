@@ -366,7 +366,8 @@ export function subscriptionsReply(raw: string, state: UserState, snap: Snapshot
       return xs.length > 0 && xs.filter(fits).length * 2 > xs.length;
     });
   }
-  const subs = all.filter((o) => o.kind === 'subscription').sort((a, b) => b.amount - a.amount);
+  // (A subscription that stopped coming out, no next date, is not one they pay now: left out of the list and its total.)
+  const subs = all.filter((o) => o.kind === 'subscription' && !!o.nextDue).sort((a, b) => b.amount - a.amount);
   const from = scope ? ` on ${scope.label}` : '';
   const unused = /\b(?:don'?t|do not|never|barely|hardly|not) (?:use|using)\b|\bforgot about\b/.test(wholeAsk(raw));
   if (subs.length === 0) {

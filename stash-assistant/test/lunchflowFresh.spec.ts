@@ -88,3 +88,33 @@ describe('a question that names one of the linked banks', () => {
     expect(bankOverviewReply('my chase', state, snap, new Date('2026-11-30T18:10:00Z'))).toBeNull();
   });
 });
+
+// Sol's live round 1 (30 Nov 2026): what went wrong on the owner's account, fixed.
+import { paidReply } from '../src/brain/openChat';
+import { spendingQuery } from '../src/brain/spendingQueries';
+
+describe('round 2: fixed-price rule, "did I pay", a named bank in other answers', () => {
+  it('fees, bets, shops and payments on scattered days are never subscriptions', () => {
+    const fee = months.map((m, i) => card(`f${i}`, `${m}-0${(i % 5) + 1}`, 15, 'Non-sterling Transaction Fee'));
+    const bet = months.map((m, i) => card(`u${i}`, `${m}-10`, 89, 'Unibet'));
+    const scattered = months.map((m, i) => card(`z${i}`, `${m}-${String(3 + i * 6).padStart(2, '0')}`, 73, 'The Zoological Society Of'));
+    const stopped = ['2026-03', '2026-04', '2026-05', '2026-06'].map((m, i) => card(`e${i}`, `${m}-12`, 77, 'Elemis Spa'));
+    expect(detectObligations([...fee, ...bet, ...scattered, ...stopped], '2026-11-30')).toEqual([]);
+  });
+
+  it('"did I pay HBO this month" finds it; another month says when the last one was; no match is not this answer', () => {
+    const txns = [card('h1', '2026-11-29', 9.99, 'HBO Max', 'b2'), card('h0', '2026-10-29', 9.99, 'HBO Max', 'b2'), card('c0', '2026-10-25', 90, 'Anthropic Claude Subscription', 'b2')];
+    const state = { ...twoBanks, txns } as never;
+    const snap = { today: '2026-11-30', plan: { weekStart: '2026-11-30' }, analysis: { txns, obligations: [] } } as never;
+    expect(paidReply('did I pay HBO this month', state, snap)).toBe('Yes: £9.99 to HBO Max on Sun 29 Nov (Chase Bank).');
+    expect(paidReply('have I paid claude this month?', state, snap)).toMatch(/^I can't see a payment to Anthropic Claude Subscription this month\. The last one was £90 .* Sun 25 Oct \(Chase Bank\)\.$/);
+    expect(paidReply('did I pay rent this month', state, snap)).toBeNull();
+  });
+
+  it('"biggest thing I bought on chase this month" counts that bank only, in the bank\'s own spelling', () => {
+    const txns = [card('o1', '2026-11-29', 280, 'LOANS GO', 'b1'), card('c1', '2026-11-01', 526.95, 'Costco', 'b2'), card('c2', '2026-11-29', 30.03, 'Costco', 'b2')];
+    const snap = { today: '2026-11-30', plan: { weekStart: '2026-11-30' }, analysis: { txns, obligations: [] } } as never;
+    expect(spendingQuery("what's the biggest thing I bought on chase this month", snap, { ...twoBanks, txns } as never))
+      .toBe('Your biggest spend this month on Chase Bank was £526.95 at Costco on Sun 1 Nov.');
+  });
+});

@@ -127,7 +127,8 @@ import { noteScamLine, scamLineFor } from './scamGuard';
 import { privateModeOn, revealLine, type ReplyLock } from '../lock/privateMode';
 import { helpWithNotMe } from '../lock/notMe';
 import { privateForgetAsk, privateQuestion } from '../copy/security';
-import { asParagraphs, bankOverviewReply, billsMonthReply, earlyListAsk, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence, worthShopRead } from './openChat';
+import { namedBank } from './bankScope';
+import { asParagraphs, bankOverviewReply, billsMonthReply, earlyListAsk, paidReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence, worthShopRead } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { budgetWhyAsked, firstDataAnswer } from './dataAnswers';
 import { spendNet } from './spendNet';
@@ -2779,6 +2780,14 @@ async function route(c: Ctx, raw: string): Promise<void> {
       const ov = bankOverviewReply(raw, state, await currentSnapshot(c, snap), c.now);
       if (ov) { c.readOnly = true; return sayLocked(c, 'payments', 'reply', ov); }
     }
+    if (paidReply(raw, state, snap)) {
+      const pr = paidReply(raw, state, await currentSnapshot(c, snap));
+      if (pr) { c.readOnly = true; return sayLocked(c, 'payments', 'reply', pr); }
+    }
+    if (namedBank(raw, state) && spendingQuery(raw, snap, state)) {
+      const sq = spendingQuery(raw, await currentSnapshot(c, snap), state);
+      if (sq) { c.readOnly = true; return sayLocked(c, 'payments', 'reply', sq); }
+    }
     if (openChatOn() && earlyListAsk(raw, state) && spendListReply(raw, state, snap)) {
       const sl = spendListReply(raw, state, await currentSnapshot(c, snap));
       if (sl) { c.readOnly = true; return sayLocked(c, 'payments', 'reply', sl); }
@@ -2839,7 +2848,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // Polish run (rig B row 31): "when is rent due", "how much is my phone bill", "is rent paid yet": that one bill, from the engine.
   const oneBill = billReply(raw, state, snap);
   if (oneBill) { c.readOnly = true; return say(c, 'reply', withNoteLine(oneBill, noteLineFor(state, raw, c.now))); }
-  const transactionAnswer = spendingQuery(raw, snap);
+  const transactionAnswer = spendingQuery(raw, snap, state);
   if (transactionAnswer) { c.readOnly = true; return sayLocked(c, 'payments', 'reply', transactionAnswer); } // (security S4.4: the biggest single payment, shop and amount)
   // OPEN_CHAT_ENABLED: "list everything I spent this week" gets every item by day, from the records (code, not a model).
   // Owner, 30 Nov 2026 (Lunch Flow): "what can you tell me about my Chase": that bank's balance, latest payments, month and subscriptions.

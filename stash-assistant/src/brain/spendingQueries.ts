@@ -1,14 +1,26 @@
 // Read-only transaction questions. Figures and dates come from the analysed bank/cash
 // records, never from a model's recollection of the conversation.
-import type { Snapshot } from '../types';
+import type { Snapshot, UserState } from '../types';
+import { inBank, namedBank } from './bankScope';
 import { addDays, formatDayShort, weekStartOf } from '../clock';
 import { formatExact } from '../money';
 import { merchantName } from '../engine/normalise';
 import { obligationTxnIds } from '../engine/analyse';
 import { normaliseText } from './rules';
 
-export function spendingQuery(raw: string, snap: Snapshot): string | null {
-  const t = normaliseText(raw).replace(/^(?:(?:please|stash|hey|hi)\s+|(?:can|could) you\s+|tell me\s+|show me\s+)+/, '');
+/** The name as the bank wrote it ("Costco") when it is the same name the records keep in capitals ("COSTCO"). */
+function nameOf(x: Snapshot['analysis']['txns'][number]): string {
+  const m = merchantName(x);
+  const cp = x.counterparty?.trim();
+  return cp && cp.toUpperCase().replace(/\s+/g, ' ') === m.toUpperCase().replace(/\s+/g, ' ').trim() ? cp : m;
+}
+
+export function spendingQuery(raw: string, snap: Snapshot, state?: UserState): string | null {
+  // Sol's live test, 30 Nov 2026: "what's the biggest thing I bought on chase this month" missed the shape and the model answered from one
+  // week. A named bank is taken out of the question and only its payments count (brain/bankScope.ts).
+  const scope = state ? namedBank(raw, state) : null;
+  const fits = scope && state ? inBank(state, scope.bank) : () => true;
+  const t = normaliseText(scope ? scope.rest : raw).replace(/^(?:(?:please|stash|hey|hi)\s+|(?:can|could) you\s+|tell me\s+|show me\s+)+/, '');
   const PERIOD = String.raw`(today|yesterday|this week|last week|this month|last month|ever|of all time|(?:in |over )?(?:the )?(?:last|past) \d{1,2} days)`;
   // (Gemini replies, 19 Nov 2026: "and the biggest thing that wasnt a bill?", "biggest spend apart from bills": the everyday biggest, which
   // this reply already is. Before, "bill" made it the bills due this week.)
@@ -37,22 +49,22 @@ export function spendingQuery(raw: string, snap: Snapshot): string | null {
   // Everyday spending only: bills (rent, council tax, subscriptions), savings and transfers between own accounts are left out, so the
   // answer is the Uber or the ASOS order, not the rent everyone already knows about. The biggest bill is said after it.
   const bills = obligationTxnIds(snap.analysis);
-  const spend = snap.analysis.txns.filter((x) => x.date >= from && x.date <= until
+  const spend = snap.analysis.txns.filter((x) => fits(x) && x.date >= from && x.date <= until
     && x.amount < 0 && x.type !== 'transfer_own' && x.category !== 'Savings');
   const rows = spend.filter((x) => !bills.has(x.id));
   const billRows = spend.filter((x) => bills.has(x.id)).sort((a, b) => a.amount - b.amount);
   rows.sort((a, b) => a.amount - b.amount || b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
-  const when = period === 'ever' || period === 'of all time' ? 'in your recorded history' : period;
+  const when = `${period === 'ever' || period === 'of all time' ? 'in your recorded history' : period}${scope ? ` on ${scope.label}` : ''}`;
   const biggest = rows[0];
   if (!biggest) return `I can't see any everyday spending ${when}.`;
   if (top) {
     const shown = rows.slice(0, count);
-    const lines = shown.map((x, i) => `${i + 1}. ${formatExact(-x.amount)} at ${merchantName(x).replace(/[\r\n*_*`<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70) || 'an unnamed payment'}, ${formatDayShort(x.date)}${x.pending ? ' (pending)' : ''}`);
+    const lines = shown.map((x, i) => `${i + 1}. ${formatExact(-x.amount)} at ${nameOf(x).replace(/[\r\n*_*`<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70) || 'an unnamed payment'}, ${formatDayShort(x.date)}${x.pending ? ' (pending)' : ''}`);
     const head = shown.length < count ? `Your ${shown.length === 1 ? 'only spend' : `${shown.length} spends`} ${when} (bills not counted):` : `Your top ${count} spends ${when} (bills not counted):`;
     return `${head}\n${lines.join('\n')}`;
   }
-  const name = merchantName(biggest).replace(/[\r\n*_*`<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70) || 'an unnamed payment';
+  const name = nameOf(biggest).replace(/[\r\n*_*`<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70) || 'an unnamed payment';
   const bill = billRows[0];
-  const billLine = bill ? `\n\nBills aren't counted there. Your biggest bill was ${formatExact(-bill.amount)} to ${(merchantName(bill).replace(/[\r\n*_*`<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70)) || 'a bill'}.` : '';
+  const billLine = bill ? `\n\nBills aren't counted there. Your biggest bill was ${formatExact(-bill.amount)} to ${(nameOf(bill).replace(/[\r\n*_*`<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70)) || 'a bill'}.` : '';
   return `Your biggest spend ${when} was ${formatExact(-biggest.amount)} at ${name} on ${formatDayShort(biggest.date)}${biggest.pending ? ' (pending)' : ''}.${billLine}`;
 }
