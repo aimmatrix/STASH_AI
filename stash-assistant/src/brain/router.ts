@@ -127,7 +127,7 @@ import { noteScamLine, scamLineFor } from './scamGuard';
 import { privateModeOn, revealLine, type ReplyLock } from '../lock/privateMode';
 import { helpWithNotMe } from '../lock/notMe';
 import { privateForgetAsk, privateQuestion } from '../copy/security';
-import { asParagraphs, bankOverviewReply, billsMonthReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence, worthShopRead } from './openChat';
+import { asParagraphs, bankOverviewReply, billsMonthReply, earlyListAsk, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence, worthShopRead } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { budgetWhyAsked, firstDataAnswer } from './dataAnswers';
 import { spendNet } from './spendNet';
@@ -2769,6 +2769,19 @@ async function route(c: Ctx, raw: string): Promise<void> {
     if (firstDataAnswer(raw, state, snap)) {
       const fd = firstDataAnswer(raw, state, await currentSnapshot(c, snap));
       if (fd) { if (c.asOf) c.figures = true; c.readOnly = true; await sayCode(c, fd); return; }
+    }
+  }
+  // Owner's Lunch Flow test (30 Nov 2026, live): "what can you tell me about my Chase" reached the model, which said it "cannot see
+  // subscriptions for that account". A look at one named bank, and a list of payments ("my Chase transactions", "last 10 transactions"),
+  // are the code's own before any model, read after a fresh bank read (currentSnapshot), as the data answers above.
+  if (!c.images && !state.flow && !waiting && !open) {
+    if (bankOverviewReply(raw, state, snap, c.now)) {
+      const ov = bankOverviewReply(raw, state, await currentSnapshot(c, snap), c.now);
+      if (ov) { c.readOnly = true; return sayLocked(c, 'payments', 'reply', ov); }
+    }
+    if (openChatOn() && earlyListAsk(raw, state) && spendListReply(raw, state, snap)) {
+      const sl = spendListReply(raw, state, await currentSnapshot(c, snap));
+      if (sl) { c.readOnly = true; return sayLocked(c, 'payments', 'reply', sl); }
     }
   }
   const plainAsk = !c.images && plainForCode(raw);
