@@ -837,6 +837,13 @@ const PERIOD_WORDS = /\b(?:today|yesterday|this week|last week|(?:last|past) \d{
 const LATEST_DEFAULT = 10;
 const LATEST_MAX = 30;
 
+/** For the router's early step: a list ask that names a bank or asks for the latest payments (never a period's other questions). */
+export function earlyListAsk(raw: string, state: UserState): boolean {
+  const scope = namedBank(raw, state);
+  const t = (scope ? scope.rest : raw).toLowerCase().replace(/[’']/g, "'");
+  return LATEST_WORDS.test(t) && LATEST_ASK.test(t) && !PERIOD_WORDS.test(t) && !/\b(?:how much|how many|biggest|largest|total|top)\b/.test(t);
+}
+
 export function spendListReply(raw: string, state: UserState, snap: Snapshot): string | null {
   // Owner, 30 Nov 2026 (Lunch Flow, Chase UK): "what are my Chase transactions" answered "£972 spent this week" from two OTHER banks, and
   // "show me my last 10 transactions" answered "Nothing spent this week" (it was Monday morning). Named bank: that bank's payments only
@@ -909,7 +916,8 @@ function shownName(x: Txn, titleCaps = true): string {
 }
 
 /** "what can you tell me about my Chase", "how's my monzo", "what about chase": a short look at that one bank. */
-const ABOUT_BANK = /^(?:(?:so|and|ok|okay|hey) )?(?:what (?:can you tell me|do you know|can you see|have you got) about|tell me about|what about|how(?:'s| is| are)|hows|show me|show|check|what'?s (?:going on|happening) (?:with|in|on)|what'?s up with|update on|anything (?:on|from|new (?:on|in|from)))?\s*(?:my|the)?\s*[?.!]*$/;
+// (A lead is needed: "my chase" alone and "and chase?" after balances stay the balance answer, balanceTurn.ts.)
+const ABOUT_BANK = /^(?:(?:so|and|ok|okay|hey) )?(?:what (?:can you tell me|do you know|can you see|have you got) about|tell me (?:about|more about)|give me (?:a|an) (?:overview|summary|rundown) (?:of|on)|(?:overview|summary|rundown) (?:of|on)|what'?s (?:going on|happening) (?:with|in|on)|what'?s up with|update on|anything new (?:on|in|from))\s*(?:my|the)?\s*[?.!]*$/;
 
 export function bankOverviewReply(raw: string, state: UserState, snap: Snapshot, now: Date): string | null {
   const scope = namedBank(raw, state);

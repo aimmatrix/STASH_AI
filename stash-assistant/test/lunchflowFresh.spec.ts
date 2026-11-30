@@ -84,5 +84,7 @@ describe('a question that names one of the linked banks', () => {
     const out = bankOverviewReply('What can you tell me about my Chase', state, snap, new Date('2026-11-30T18:10:00Z'))!;
     expect(out).toMatch(/^Chase Bank: £69\.76 in Current account \(as of 6:05pm\)\./);
     expect(out).toContain('Latest: £10.50 Tesco');
+    // "my chase" alone stays the balance answer (balanceTurn.ts).
+    expect(bankOverviewReply('my chase', state, snap, new Date('2026-11-30T18:10:00Z'))).toBeNull();
   });
 });
