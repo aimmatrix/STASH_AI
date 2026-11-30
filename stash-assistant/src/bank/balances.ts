@@ -50,6 +50,8 @@ export interface BalanceRow {
   card: boolean;
   /** The account's type as the bank gave it ('SAVINGS', 'TRANSACTION', 'CREDIT_CARD'), for "what's in my pot" (review fix, finding 8c). */
   type?: string;
+  /** When this row's bank last gave its balances (ISO), so an answer about one bank says that bank's own time, not the oldest bank's. */
+  at?: string;
 }
 
 export interface Balances {
@@ -76,7 +78,9 @@ export function balancesOf(state: UserState): Balances {
     const label = bankLabel(state, rec);
     if (known.length === 0) { missing = true; missingBanks.push(label); continue; }
     for (const a of known) {
-      rows.push({ bank: label, account: a.name || (isCardType(a.type) ? 'Card' : 'Account'), balance: a.balance as Pence, currency: a.currency ?? state.profile.currency ?? 'GBP', card: isCardType(a.type), type: a.type });
+      // Chase UK via Lunch Flow names the account after its holder ("Ammad"): "Current account" reads better than their own name.
+      const holder = !!a.name && !!state.profile.name && a.name.trim().toLowerCase() === state.profile.name.trim().split(/\s+/)[0]!.toLowerCase();
+      rows.push({ bank: label, account: (holder ? undefined : a.name) || (isCardType(a.type) ? 'Card' : a.type === 'SAVINGS' ? 'Savings' : 'Current account'), balance: a.balance as Pence, currency: a.currency ?? state.profile.currency ?? 'GBP', card: isCardType(a.type), type: a.type, ...(rec.balanceAt ? { at: rec.balanceAt } : {}) });
     }
     const at = rec.balanceAt ? Date.parse(rec.balanceAt) : NaN;
     if (Number.isFinite(at)) oldest = oldest === undefined ? at : Math.min(oldest, at);
