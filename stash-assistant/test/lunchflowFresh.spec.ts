@@ -74,7 +74,7 @@ describe('a question that names one of the linked banks', () => {
     expect(out).not.toContain('LOANS GO');
     expect(out.indexOf('Sun 29 Nov')).toBeLessThan(out.indexOf('Sat 28 Nov'));
     // Monday morning, nothing yet this week: the latest ones instead of a dead end.
-    expect(spendListReply('what did I spend this week', { ...twoBanks, txns } as never, snap)).toMatch(/^Nothing spent this week yet\. Your latest/);
+    expect(spendListReply('what did I spend this week', { ...twoBanks, txns } as never, snap)).toMatch(/^Nothing spent this week yet\. Your bank has sent payments up to Sun 29 Nov so far; new ones can take a day to show\. Your latest/);
   });
 
   it('"what can you tell me about my Chase": its balance at its own time, latest payments, no holder name as the account', () => {
@@ -90,7 +90,7 @@ describe('a question that names one of the linked banks', () => {
 });
 
 // Sol's live round 1 (30 Nov 2026): what went wrong on the owner's account, fixed.
-import { paidReply } from '../src/brain/openChat';
+import { bankSpendReply, moneyInReply, paidReply, pendingReply } from '../src/brain/openChat';
 import { spendingQuery } from '../src/brain/spendingQueries';
 
 describe('round 2: fixed-price rule, "did I pay", a named bank in other answers', () => {
@@ -116,5 +116,33 @@ describe('round 2: fixed-price rule, "did I pay", a named bank in other answers'
     const snap = { today: '2026-11-30', plan: { weekStart: '2026-11-30' }, analysis: { txns, obligations: [] } } as never;
     expect(spendingQuery("what's the biggest thing I bought on chase this month", snap, { ...twoBanks, txns } as never))
       .toBe('Your biggest spend this month on Chase Bank was £526.95 at Costco on Sun 1 Nov.');
+  });
+});
+
+describe('round 3: pending, money in, a bank\'s spending total', () => {
+  const txns = [
+    { ...card('p1', '2026-11-29', 30.03, 'Costco', 'b2'), pending: true },
+    card('t1', '2026-11-29', 10.5, 'Tesco', 'b2'),
+    card('t2', '2026-11-25', 6.3, 'Tesco', 'b2'),
+    card('o1', '2026-11-25', 280, 'Tesco', 'b1'),
+    { id: 'i1', date: '2026-11-28', amount: 5000, description: 'From A Usman', counterparty: 'A Usman', type: 'faster_payment', account: 'a', bankId: 'b2' } as Txn,
+    { id: 'i0', date: '2026-10-27', amount: 50000, description: 'From A Usman', counterparty: 'A Usman', type: 'faster_payment', account: 'a', bankId: 'b2' } as Txn,
+  ];
+  const state = { ...twoBanks, txns } as never;
+  const snap = { today: '2026-11-30', plan: { weekStart: '2026-11-30' }, analysis: { txns, obligations: [] } } as never;
+
+  it('"what\'s pending on my chase" lists the pending payments with their total', () => {
+    expect(pendingReply("what's pending on my chase", state, snap)).toBe('1 pending on Chase Bank, £30.03 going out:\n£30.03 Costco, Sun 29 Nov\n\nPending payments can still change before they settle.');
+  });
+
+  it('"what came into my chase this month" is this month only, never another month\'s payment', () => {
+    const out = moneyInReply('what came into my chase this month', state, snap)!;
+    expect(out).toMatch(/^£50 came into Chase Bank this month/);
+    expect(out).not.toContain('£500');
+  });
+
+  it('"what did I spend at tesco on chase this month" adds it up, that bank only', () => {
+    expect(bankSpendReply('what did I spend at tesco on chase this month', state, snap)).toBe('£16.80 spent at Tesco on Chase Bank this month, 2 payments:\n£10.50 Tesco, Sun 29 Nov\n£6.30 Tesco, Wed 25 Nov');
+    expect(bankSpendReply('how much did I spend on chase last week', state, snap)).toMatch(/^£46\.83 spent on Chase Bank last week, 3 payments, bills included:/);
   });
 });

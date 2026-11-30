@@ -3,6 +3,7 @@
 // bill from the engine's own record of it (analysis.obligations): its name, amount, next date and whether the week already allows for it.
 // A bill word they have no bill for gets one line saying so. Anything else (no bill named, "any bills coming up", two bills) is null and
 // the text is routed as before. Read-only: nothing is changed, no model is asked.
+import { coreThreeOn } from '../features';
 import type { Obligation, Snapshot, Txn, UserState } from '../types';
 import { addDays } from '../clock';
 import { billAmount, day, dueWhen } from '../copy/format';
@@ -125,16 +126,17 @@ export function billReply(raw: string, state: UserState, snap: Snapshot): string
   const name = o.label;
   const amount = billAmount(o.amount);
   const today = snap.today;
-  const set = o.counted ? "It's already set aside in your week." : "It isn't set aside in your week yet.";
+  // (Launch scope, CORE_THREE_ENABLED: there is no weekly budget to set it aside in, so nothing is said about it. Sol, 30 Nov 2026.)
+  const set = coreThreeOn() ? '' : o.counted ? "It's already set aside in your week." : "It isn't set aside in your week yet.";
   const next = o.nextDue && o.nextDue >= today ? dueWhen(o.nextDue as never, today, false) : null;
   if (asked.ask === 'paid') {
     const paid = lastPaid(state, o, today);
     const prev = previousDue(o);
     if (paid && (!prev || paid >= prev)) return `Yes, ${name} (${amount}) went out on ${day(paid as never)}.${next ? ` The next one is due ${next}.` : ''}`;
-    return `Not yet. ${name} (${amount}) is due ${next ?? 'soon'}. ${set}`;
+    return `Not yet. ${name} (${amount}) is due ${next ?? 'soon'}.${set ? ` ${set}` : ''}`;
   }
   if (!next) return `${name} is ${amount}. I'm not sure when it's next due.`;
-  return `${name} is ${amount}, next due ${next}. ${set}`;
+  return `${name} is ${amount}, next due ${next}.${set ? ` ${set}` : ''}`;
 }
 
 /** Fix round 1: any payment out to a payee named by every word of `name` ("spotify" -> "SPOTIFY P1234"). */

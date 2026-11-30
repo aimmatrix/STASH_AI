@@ -378,7 +378,16 @@ export function subscriptionsReply(raw: string, state: UserState, snap: Snapshot
   const monthly = subs.every((o) => o.cadence === 'monthly');
   // (With a total, every line in pounds and pence, so the lines add up to it.)
   const f = monthly && subs.length > 1 ? formatExact : billAmount;
-  const lines = subs.map((o) => `• ${o.label} ${f(o.amount)} ${PER[o.cadence] ?? ''}`.trimEnd());
+  // (Sol, 30 Nov 2026: "Apple / iTunes" three times read as a mistake. Plans at one company are one line: "Apple / iTunes: 3 plans, £15,
+  // £6.99 and £1.90 a month".)
+  const byLabel = new Map<string, Obligation[]>();
+  for (const o of subs) (byLabel.get(o.label) ?? byLabel.set(o.label, []).get(o.label)!).push(o);
+  const lines = [...byLabel.entries()].map(([label, os]) => {
+    if (os.length === 1) return `• ${label} ${f(os[0]!.amount)} ${PER[os[0]!.cadence] ?? ''}`.trimEnd();
+    const same = os.every((o) => o.cadence === os[0]!.cadence);
+    const prices = os.map((o) => `${f(o.amount)}${same ? '' : ` ${PER[o.cadence] ?? ''}`}`.trimEnd()).join(', ').replace(/, ([^,]*)$/, ' and $1');
+    return `• ${label}: ${os.length} plans, ${prices}${same ? ` ${PER[os[0]!.cadence] ?? ''}` : ''}`.trimEnd();
+  });
   const total = subs.reduce((s, o) => s + o.amount, 0);
   // Not all monthly: still one figure, "about £X a month" (each price spread over the year), so the person sees what they all cost.
   const perMonth = Math.round(subs.reduce((s2, o) => s2 + o.weeklyEquivalent, 0) * 52 / 12);

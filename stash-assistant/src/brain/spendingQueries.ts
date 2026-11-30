@@ -4,7 +4,7 @@ import type { Snapshot, UserState } from '../types';
 import { inBank, namedBank } from './bankScope';
 import { addDays, formatDayShort, weekStartOf } from '../clock';
 import { formatExact } from '../money';
-import { merchantName } from '../engine/normalise';
+import { isPersonToPerson, merchantName } from '../engine/normalise';
 import { obligationTxnIds } from '../engine/analyse';
 import { normaliseText } from './rules';
 
@@ -59,7 +59,7 @@ export function spendingQuery(raw: string, snap: Snapshot, state?: UserState): s
   if (!biggest) return `I can't see any everyday spending ${when}.`;
   if (top) {
     const shown = rows.slice(0, count);
-    const lines = shown.map((x, i) => `${i + 1}. ${formatExact(-x.amount)} at ${nameOf(x).replace(/[\r\n*_*`<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70) || 'an unnamed payment'}, ${formatDayShort(x.date)}${x.pending ? ' (pending)' : ''}`);
+    const lines = shown.map((x, i) => `${i + 1}. ${formatExact(-x.amount)} ${isPersonToPerson(x) ? 'bank transfer' : 'at'}${isPersonToPerson(x) ? '' : ' '}${isPersonToPerson(x) ? '' : nameOf(x).replace(/[\r\n*_*`<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70) || 'an unnamed payment'}, ${formatDayShort(x.date)}${x.pending ? ' (pending)' : ''}`);
     const head = shown.length < count ? `Your ${shown.length === 1 ? 'only spend' : `${shown.length} spends`} ${when} (bills not counted):` : `Your top ${count} spends ${when} (bills not counted):`;
     return `${head}\n${lines.join('\n')}`;
   }
