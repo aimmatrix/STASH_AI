@@ -13,7 +13,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Deps, UserState } from '../types';
 import type { Providers } from '../bank';
-import { demoChoices, providerForCountry } from '../bank';
+import { demoChoices, providerForUser } from '../bank';
 import { describeFailure, LinkError } from '../bank/types';
 import { COUNTRIES, countryFor, timeZoneFor } from '../bank/countries';
 import { errorName } from '../log';
@@ -199,7 +199,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     try {
       const started = await provider.start({
         token: bank.relinkToken!, callbackUrl: backUrl(bank.relinkToken!), userId: state.profile.userId, name: state.profile.name,
-        ...(state.profile.email ? { email: state.profile.email } : {}), country: state.profile.country ?? 'GB',
+        ...(state.profile.email ? { email: state.profile.email } : {}), phone: state.profile.phone, country: state.profile.country ?? 'GB',
       });
       // Deleted (or replaced) while the bank was being asked (task 5.2): nothing is saved and nobody is sent on to the bank. The old record
       // put back would bring the person back with their phone and email. FAIL-SAFE: a link that goes nowhere is worse than one more link.
@@ -271,7 +271,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
    */
   async function addStart(state: UserState, reply: FastifyReply): Promise<FastifyReply> {
     const add = state.addBank!;
-    const provider = providerForCountry(providers, state.profile.country ?? 'GB', env);
+    const provider = providerForUser(providers, { phone: state.profile.phone, country: state.profile.country ?? 'GB' }, env);
     if (!provider.configured || provider.id === 'demo') {
       return page(reply, 503, 'Not ready yet', `<h1>Not switched on yet</h1><p>Linking banks here isn't set up yet. Stash will text you when it is.</p>`);
     }
@@ -281,7 +281,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     try {
       const started = await provider.start({
         token: add.token, callbackUrl: backUrl(add.token), userId: state.profile.userId, name: state.profile.name,
-        ...(state.profile.email ? { email: state.profile.email } : {}), country: state.profile.country ?? 'GB',
+        ...(state.profile.email ? { email: state.profile.email } : {}), phone: state.profile.phone, country: state.profile.country ?? 'GB',
       });
       if (!stillThere(deps, state) || state.addBank?.token !== add.token) return expired(reply);
       state.addBank = { ...add, provider: provider.id, ...(started.meta ? { meta: started.meta } : {}) };
@@ -331,7 +331,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     if (!simulator && !ob.country) {
       return page(reply, 200, 'One more step', `${iconTile(ICON.bank, 'calm')}${heading('One more', 'step.')}<p>Tell Stash which country you bank in. Reply in the chat and you'll get a new link.</p>`, backTo(state));
     }
-    const provider = simulator && (req.query.demo === '1' || !ob.country) ? providers.demo : providerForCountry(providers, ob.country!, env);
+    const provider = simulator && (req.query.demo === '1' || !ob.country) ? providers.demo : providerForUser(providers, { phone: state.profile.phone, country: ob.country! }, env);
     if (provider.id === 'demo') {
       const list = demoChoices().map((p) => `<a class="choice" href="${esc(backUrl(ob.linkToken))}?persona=${esc(p.id)}">${esc(p.name)}<span>${esc(p.blurb)}</span></a>`).join('');
       return page(reply, 200, 'Pick a demo bank', `${heading('Pick a', 'demo bank.')}<p>Test accounts with made-up money.</p>${list}`);
@@ -342,7 +342,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     try {
       const started = await provider.start({
         token: ob.linkToken, callbackUrl: backUrl(ob.linkToken), userId: state.profile.userId, name: state.profile.name,
-        ...(state.profile.email ? { email: state.profile.email } : {}), country: ob.country ?? 'GB',
+        ...(state.profile.email ? { email: state.profile.email } : {}), phone: state.profile.phone, country: ob.country ?? 'GB',
       });
       if (!stillThere(deps, state)) return expired(reply); // deleted (or replaced) while the bank was being asked: same guard as relinkStart
       ob.provider = provider.id;

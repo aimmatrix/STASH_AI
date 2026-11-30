@@ -113,6 +113,8 @@ export interface StartInput {
   name: string;
   /** Their sign-up email (Mono requires one per customer). */
   email?: string;
+  /** Their number (E.164): Lunch Flow refuses any number not on LUNCHFLOW_PHONES (bank/lunchflow.ts). */
+  phone?: string;
   country: CountryCode;
 }
 
