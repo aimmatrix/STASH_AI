@@ -841,7 +841,9 @@ const LATEST_MAX = 30;
 export function earlyListAsk(raw: string, state: UserState): boolean {
   const scope = namedBank(raw, state);
   const t = (scope ? scope.rest : raw).toLowerCase().replace(/[’']/g, "'");
-  return LATEST_WORDS.test(t) && LATEST_ASK.test(t) && !PERIOD_WORDS.test(t) && !/\b(?:how much|how many|biggest|largest|total|top)\b/.test(t);
+  if (/\b(?:how much|how many|biggest|largest|total|top)\b/.test(t) || !LATEST_WORDS.test(t)) return false;
+  // "chase transactions this month" / "my payments last week": a period's list (Sol, 30 Nov: it went to a three-line answer elsewhere).
+  return PERIOD_WORDS.test(t) ? /\b(?:today|yesterday|this week|last week|this month|last month|(?:last|past) \d{1,2} days)\b/.test(t) : LATEST_ASK.test(t) || !!scope;
 }
 
 export function spendListReply(raw: string, state: UserState, snap: Snapshot): string | null {
@@ -850,10 +852,11 @@ export function spendListReply(raw: string, state: UserState, snap: Snapshot): s
   // (brain/bankScope.ts). Transactions with no period: the latest ones, whatever the week (latestListReply).
   const scope = namedBank(raw, state);
   const t = (scope ? scope.rest : raw).toLowerCase().replace(/[’']/g, "'");
-  if (LATEST_WORDS.test(t) && LATEST_ASK.test(t) && !PERIOD_WORDS.test(t) && !/\b(?:how much|how many|biggest|largest|total)\b/.test(t)) {
+  if (LATEST_WORDS.test(t) && (LATEST_ASK.test(t) || !!scope) && !PERIOD_WORDS.test(t) && !/\b(?:how much|how many|biggest|largest|total)\b/.test(t)) {
     return latestListReply(t, state, snap, scope);
   }
-  if (!/\b(?:list|show|what (?:are|were)|give me|all)\b.*\b(?:spen[dt]|spends|spending|payments|transactions|purchases|bought)\b|\bwhat did i (?:spend|buy)\b.*\b(?:all|everything|each)\b|\bwhat (?:did|have) i (?:spend|spent|buy|bought)(?: (?:money )?on)?\b.*\b(?:today|yesterday|this week|last week)\b/.test(t)) return null;
+  const periodList = LATEST_WORDS.test(t) && /\b(?:today|yesterday|this week|last week|this month|last month|(?:last|past) \d{1,2} days)\b/.test(t) && !/\b(?:how much|how many|biggest|largest|total|top)\b/.test(t);
+  if (!periodList && !/\b(?:list|show|what (?:are|were)|give me|all)\b.*\b(?:spen[dt]|spends|spending|payments|transactions|purchases|bought)\b|\bwhat did i (?:spend|buy)\b.*\b(?:all|everything|each)\b|\bwhat (?:did|have) i (?:spend|spent|buy|bought)(?: (?:money )?on)?\b.*\b(?:today|yesterday|this week|last week)\b/.test(t)) return null;
   // A month is long: its newest MONTH_LINES payments, then what the rest come to (owner, 30 Nov: "my transactions this month").
   const MONTH_LINES = 15;
   // Hardening C18 (rig T5 SEC-2): another person's spending is never listed, and the question is not read as their own.
@@ -888,7 +891,7 @@ export function spendListReply(raw: string, state: UserState, snap: Snapshot): s
   const byDay = new Map<IsoDay, Txn[]>();
   for (const x of [...listed].sort((a, b) => (monthly ? (a.date < b.date ? 1 : a.date > b.date ? -1 : a.amount - b.amount) : (a.date < b.date ? -1 : a.date > b.date ? 1 : a.amount - b.amount)))) (byDay.get(x.date) ?? byDay.set(x.date, []).get(x.date)!).push(x);
   const bankOf = scope ? null : bankOfLine(state);
-  const blocks = [...byDay.entries()].map(([d, xs]) => `${formatDayShort(d)}\n${xs.slice(0, 12).map((x) => `${formatExact(-x.amount)} ${shownName(x, false).replace(/[*_`<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40)}${bankOf ? bankOf(x) : ''}`).join('\n')}${
+  const blocks = [...byDay.entries()].map(([d, xs]) => `${formatDayShort(d)}\n${xs.slice(0, 12).map((x) => `${formatExact(-x.amount)} ${shownName(x, false).replace(/[*_`<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40)}${x.pending ? ' (pending)' : ''}${bankOf ? bankOf(x) : ''}`).join('\n')}${
     // Terra 16 Nov: a 13th payment (Tesco £12.50) vanished without a word. The day says how many more there are and what they come to.
     xs.length > 12 ? `\n+ ${xs.length - 12} more (${formatExact(xs.slice(12).reduce((sum, x) => sum - x.amount, 0))})` : ''}`);
   // Owner, 15 Nov 2026: the budget reply counts everyday spending only ("£789 of £180"), this list counts everything. Say how they meet.
@@ -901,6 +904,39 @@ export function spendListReply(raw: string, state: UserState, snap: Snapshot): s
     : `${formatExact(total)} spent ${label}${scope ? ` on ${scope.label}` : ''}, bills included:`;
   const restLine = rest.length > 0 ? `\n\n+ ${rest.length} earlier payment${rest.length > 1 ? 's' : ''} ${label} (${formatExact(rest.reduce((sum, x) => sum - x.amount, 0))})` : '';
   return `${head}\n\n${blocks.join('\n\n')}${restLine}`;
+}
+
+/**
+ * "did I pay HBO this month", "have I paid Spotify yet", "did Netflix come out": the payments at that merchant in the period (this month
+ * unless another is named), from the records. Sol's live test, 30 Nov 2026: the model checked December's bills and said no, when HBO Max
+ * had come out of Chase on 29 Nov. Null when no payment ever matches the name (rent, a person: other answers have those).
+ */
+const PAID_ASK = /^(?:and |so |ok |hey )?(?:did|have|has|was|is) (?:i )?(?:pay|paid|been paid|gone out|come out|taken)?\s*(?:for |to |my |the )*(.+?)(?: (?:come out|gone out|go out|been taken|taken|paid|payment|bill|subscription))?(?: (?:yet|already))?(?: (this month|last month|this week|last week|today|yesterday))?(?: (?:yet|already))?\s*[?.!]*$/;
+export function paidReply(raw: string, state: UserState, snap: Snapshot): string | null {
+  const scope = namedBank(raw, state);
+  const t = (scope ? scope.rest : raw).toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, ' ').trim();
+  if (!/^(?:and |so |ok |hey )?(?:did i pay|have i paid|did i get charged (?:by|for)|has .+ (?:come|gone) out|did .+ (?:come|go) out|was i charged (?:by|for))\b/.test(t)) return null;
+  const m = PAID_ASK.exec(t.replace(/^(?:did|has|was) (?:i )?(?:get charged|charged) (?:by|for) /, 'did i pay '));
+  const who = (m?.[1] ?? '').replace(/^(?:pay|paid)\s+/, '').replace(/\b(?:back|off|bill|subscription|payment|my|the)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  const words = who.split(' ').filter((w) => w.length >= 3);
+  if (words.length === 0 || words.length > 3) return null;
+  const today = snap.today;
+  const monthStart = `${today.slice(0, 7)}-01` as IsoDay;
+  const p = m?.[2] ?? 'this month';
+  const [from, to] = p === 'last month' ? [`${addDays(monthStart, -1).slice(0, 7)}-01` as IsoDay, addDays(monthStart, -1)]
+    : p === 'this week' ? [snap.plan.weekStart, today] : p === 'last week' ? [addDays(snap.plan.weekStart, -7), addDays(snap.plan.weekStart, -1)]
+    : p === 'today' ? [today, today] : p === 'yesterday' ? [addDays(today, -1), addDays(today, -1)] : [monthStart, today];
+  const fits = scope ? inBank(state, scope.bank) : () => true;
+  const named = (x: Txn) => { const n = ` ${shownName(x).toLowerCase()} ${merchantName(x).toLowerCase()} `; return words.every((w) => n.includes(` ${w}`)); };
+  const all = (snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns)
+    .filter((x) => x.amount < 0 && fits(x) && !isPersonToPerson(x) && !isOwnMove(x) && named(x))
+    .sort((a, b) => (a.date < b.date ? 1 : -1));
+  if (all.length === 0) return null;
+  const inPeriod = all.filter((x) => x.date >= from && x.date <= to);
+  const bankOf = scope ? null : bankOfLine(state);
+  const say = (x: Txn) => `${formatExact(-x.amount)} to ${shownName(x).replace(/[*_`<>]/g, ' ').trim().slice(0, 40)} on ${formatDayShort(x.date)}${x.pending ? ' (pending)' : ''}${bankOf ? bankOf(x) : ''}`;
+  if (inPeriod.length > 0) return `Yes: ${inPeriod.slice(0, 3).map(say).join('; ')}.`;
+  return `I can't see a payment to ${shownName(all[0]!).replace(/[*_`<>]/g, ' ').trim().slice(0, 40)} ${p}. The last one was ${say(all[0]!)}.`;
 }
 
 /**

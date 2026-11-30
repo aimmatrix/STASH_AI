@@ -8,7 +8,7 @@
 import { OCCURRENCES_PER_YEAR } from '../types';
 import type { AnswerRule, Category, IsoDay, Obligation, Pence, Txn } from '../types';
 import { diffDays, formatDayMonth } from '../clock';
-import { lookupMerchant } from '../fixtures/merchants';
+import { APP_CATEGORY_RULES, lookupMerchant } from '../fixtures/merchants';
 import type { MerchantInfo } from '../fixtures/merchants';
 import {
   cadenceWords, confidenceScore, dayOfMonthOf, detectCadence, isStopped, modeOrMedian, nextOnOrAfter,
@@ -156,9 +156,22 @@ function byAmount(list: Txn[]): Txn[][] {
  * them are the SAME amount to the penny and about a month apart. Shops and restaurants never charge the same pence month after month;
  * a plan does. Only those payments make the regular one (the merchant's other, different amounts are left as spending).
  */
-function fixedMonthly(list: Txn[]): Txn[] | null {
+// (Sol's live test, 30 Nov 2026: on made-up sample banks the rule listed Unibet, overdraft fees, hotels and corner shops as subscriptions,
+// £1,908 a month. A plan is billed on the SAME day each month, is still being taken, and is never a fee, interest, a bet, or a shop,
+// café, taxi or other everyday place the category rules already know.)
+const NOT_A_PLAN = /\b(?:FEES?|INTEREST|CHARGES?|CHARGED|OVERDRAFT|COMMISSION|PENALTY|COUNCIL|HMRC|REVENUE|TAX|BET|BETS|BETTING|CASINO|POKER|POKERSTARS|UNIBET|BET365|LOTTO|LOTTERY|BINGO|SLOTS|HOTELS?|TAXI|CABS?|CARS|GARAGE|ARENA|STORES?|SHOP|MARKET|CONVENIENCE|VETS?|VETERINARY)\b/i;
+const PLAN_DAY_SPREAD = 4;
+const PLAN_RECENT_DAYS = 45;
+function fixedMonthly(list: Txn[], asOf: IsoDay): Txn[] | null {
   const best = byAmount(list).filter((g) => g.length >= FIXED_MONTHLY_MIN && -g[0].amount <= FIXED_MONTHLY_MAX).sort((a, b) => b.length - a.length)[0];
   if (!best) return null;
+  const text = best.map((t) => `${t.description ?? ''} ${t.counterparty ?? ''}`).join(' ');
+  if (NOT_A_PLAN.test(text)) return null;
+  const everyday = APP_CATEGORY_RULES.find((r) => r.pattern.test(text))?.category;
+  if (everyday && everyday !== 'Subscriptions') return null;
+  const days = best.map((t) => dayOfMonthOf(t.date));
+  if (Math.max(...days) - Math.min(...days) > PLAN_DAY_SPREAD) return null;
+  if (diffDays(best[best.length - 1]!.date, asOf) > PLAN_RECENT_DAYS) return null;
   const cad = detectCadence(best.map((t) => t.date));
   return cad.cadence === 'monthly' ? best : null;
 }
@@ -211,7 +224,7 @@ export function detectObligations(
     if (groups.has(key)) continue;
     if (isYearlyRenewal(kept)) groups.set(key, kept);
     else {
-      const fixed = fixedMonthly(kept);
+      const fixed = fixedMonthly(kept, asOf);
       if (fixed) { groups.set(key, fixed); fixedKeys.add(key); }
     }
   }
