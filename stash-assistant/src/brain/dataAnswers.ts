@@ -348,6 +348,10 @@ const SUBS_SHAPES = shapes([
   `(?:and )?how much (?:is going|goes|do i spend|am i spending|do i pay|am i paying|is spent|do i put|have i got going out) on ${SUBS}(?: (?:a|per|each|every) month| in total| altogether)?`,
   `(?:and )?how much (?:are|do) my ${SUBS} cost(?: me)?(?: (?:a|per|each|every) month| in total| altogether)?`,
   `(?:and )?what do i spend on ${SUBS}(?: (?:a|per|each|every) month)?`,
+  // (Sol round 4: these went to the model, which called Claude "a payment".)
+  `(?:and )?how much (?:are|is|do) my ${SUBS}(?: (?:cost|come to|add up to))?(?: me)?(?: (?:a|per|each|every) month| in total| altogether)?`,
+  `(?:and )?(?:what(?:'s| is| are)|whats|which is|which are) my (?:biggest|most expensive|largest|priciest|dearest) ${SUBS.replace('subscriptions', 'subscriptions?')}`,
+  `(?:and )?(?:my )?(?:biggest|most expensive|largest|priciest|dearest) ${SUBS.replace('subscriptions', 'subscriptions?')}`,
 ]);
 const PER: Record<string, string> = { weekly: 'a week', fortnightly: 'every two weeks', four_weekly: 'every four weeks', monthly: 'a month', quarterly: 'a quarter', yearly: 'a year', termly: 'a term' };
 
@@ -370,6 +374,10 @@ export function subscriptionsReply(raw: string, state: UserState, snap: Snapshot
   const subs = all.filter((o) => o.kind === 'subscription' && !!o.nextDue).sort((a, b) => b.amount - a.amount);
   const from = scope ? ` on ${scope.label}` : '';
   const unused = /\b(?:don'?t|do not|never|barely|hardly|not) (?:use|using)\b|\bforgot about\b/.test(wholeAsk(raw));
+  if (/\b(?:biggest|most expensive|largest|priciest|dearest)\b/.test(wholeAsk(ask)) && subs.length > 0) {
+    const top = [...subs].sort((a, b) => b.weeklyEquivalent - a.weeklyEquivalent)[0]!;
+    return { text: `Your biggest subscription${from} is ${top.label}, ${billAmount(top.amount)} ${PER[top.cadence] ?? ''}`.trimEnd() + '.' };
+  }
   if (subs.length === 0) {
     const bills = all.filter((o) => o.kind !== 'housing').sort((a, b) => b.amount - a.amount).slice(0, 4);
     const tail = bills.length > 0 ? ` Your regular bills are ${bills.map((o) => `${o.label} ${billAmount(o.amount)}`).join(', ').replace(/, ([^,]*)$/, ' and $1')}, but those aren't subscriptions.` : '';
