@@ -831,7 +831,9 @@ export function transferReply(raw: string, state: UserState, snap: Snapshot): st
 }
 
 /** "my transactions", "recent payments", "transaction history", "my statement": the latest payments, not one period's spending. */
-const LATEST_WORDS = /\b(?:transactions?|payments|purchases|statement|activity|transaction history|payment history)\b/;
+const LATEST_WORDS_ONLY = /\b(?:transactions?|payments|purchases|statement|activity|transaction history|payment history|last payment|latest payment|recent payment)\b/;
+/** ...and "show me everything (on chase this week)", only with a show/list word ("cover everything" is not a list). */
+const LATEST_WORDS = { test: (t: string): boolean => LATEST_WORDS_ONLY.test(t) || /\b(?:show|list|see|give)(?: me)? everything\b/.test(t) };
 const LATEST_ASK = /\b(?:list|show|see|view|check|what (?:are|were|is)|whats|give me|get|my|recent|latest|last|newest)\b/;
 const PERIOD_WORDS = /\b(?:today|yesterday|this week|last week|(?:last|past) \d{1,2} days|this month|last month|week|month)\b/;
 const LATEST_DEFAULT = 10;
@@ -842,6 +844,7 @@ export function earlyListAsk(raw: string, state: UserState): boolean {
   const scope = namedBank(raw, state);
   const t = (scope ? scope.rest : raw).toLowerCase().replace(/[’']/g, "'");
   if (/\b(?:how much|how many|biggest|largest|total|top)\b/.test(t) || !LATEST_WORDS.test(t)) return false;
+  if (/\bpayments? (?:to|from|for|at|of|on)\b/.test(t)) return false; // "my last payment to Jay": that person or shop, other answers
   // "chase transactions this month" / "my payments last week": a period's list (Sol, 30 Nov: it went to a three-line answer elsewhere).
   return PERIOD_WORDS.test(t) ? /\b(?:today|yesterday|this week|last week|this month|last month|(?:last|past) \d{1,2} days)\b/.test(t) : LATEST_ASK.test(t) || !!scope;
 }
@@ -883,7 +886,7 @@ export function spendListReply(raw: string, state: UserState, snap: Snapshot): s
     const latest = latestListReply('', state, snap, scope, 5);
     if (!latest.startsWith('Your ')) return `Nothing spent ${label}.`;
     // (Sol, 30 Nov: "nothing today" read as a fact when the bank had simply not sent today's payments yet. Banks show them a day later.)
-    const newest = (snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns).filter(fits).reduce<IsoDay | ''>((d, x) => (x.date > d ? x.date : d), '');
+    const newest = (snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns).filter((x) => fits(x) && x.date <= snap.today).reduce<IsoDay | ''>((d, x) => (x.date > d ? x.date : d), '');
     // (Sol round 3: "Nothing spent today" first read as a fact. When the bank's payments stop before the period starts, that is said first.)
     if (newest && newest < from) return `${scope ? scope.label : 'Your bank'} hasn't sent any payments for ${label} yet: its latest are from ${formatDayShort(newest)}, and new ones can take a day to show. ${latest}`;
     return `Nothing spent ${label}${scope ? ` on ${scope.label}` : ''} yet. ${latest}`;
@@ -939,7 +942,8 @@ export function paidReply(raw: string, state: UserState, snap: Snapshot): string
   if (all.length === 0) return null;
   // "amazon prime" is Amazon Prime, not also Amazon Prime Video, when both are there (Sol, 30 Nov): the names with no extra words win.
   const exact = all.filter((x) => shownName(x).toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3).length === words.length);
-  if (exact.length > 0 && exact.length < all.length) all.splice(0, all.length, ...exact);
+  // (Only when that exact name came out in the period: "did I pay amazon" with only Prime this month is about Prime. Sol round 4.)
+  if (exact.some((x) => x.date >= from && x.date <= to) && exact.length < all.length) all.splice(0, all.length, ...exact);
   const inPeriod = all.filter((x) => x.date >= from && x.date <= to);
   const bankOf = scope ? null : bankOfLine(state);
   const say = (x: Txn) => `${formatExact(-x.amount)} to ${shownName(x).replace(/[*_`<>]/g, ' ').trim().slice(0, 40)} on ${formatDayShort(x.date)}${x.pending ? ' (pending)' : ''}${bankOf ? bankOf(x) : ''}`;
@@ -1028,7 +1032,12 @@ export function bankSpendReply(raw: string, state: UserState, snap: Snapshot): s
   const xs = (snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns).filter((x) => isSpend(x) && fits(x) && x.date >= from && x.date <= to && named(x))
     .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.amount - b.amount));
   const at = shopWords.length > 0 ? ` at ${shop.replace(/\b([a-z])/g, (c) => c.toUpperCase())}` : '';
-  if (xs.length === 0) return `Nothing spent${at} on ${scope.label} ${label}.`;
+  if (xs.length === 0) {
+    // (Sol round 4: "Nothing spent on Chase today" when Chase had not sent today's payments yet. Say how far its payments reach.)
+    const newest = (snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns).filter((x) => fits(x) && x.date <= to).reduce<string>((d, x) => (x.date > d ? x.date : d), '');
+    const lag = newest && newest < to ? ` ${scope.label}'s payments reach ${formatDayShort(newest as IsoDay)} so far; new ones can take a day to show.` : '';
+    return `Nothing spent${at} on ${scope.label} ${label}${lag ? ' that I can see yet.' : '.'}${lag}`;
+  }
   const total = xs.reduce((s2, x) => s2 - x.amount, 0);
   const lines = xs.slice(0, 8).map((x) => `${formatExact(-x.amount)} ${clip(shownName(x))}, ${formatDayShort(x.date)}${x.pending ? ' (pending)' : ''}`);
   const more = xs.length > 8 ? `\n+ ${xs.length - 8} more (${formatExact(xs.slice(8).reduce((s2, x) => s2 - x.amount, 0))})` : '';
@@ -1054,7 +1063,7 @@ function shownName(x: Txn, titleCaps = true): string {
 
 /** "what can you tell me about my Chase", "how's my monzo", "what about chase": a short look at that one bank. */
 // (A lead is needed: "my chase" alone and "and chase?" after balances stay the balance answer, balanceTurn.ts.)
-const ABOUT_BANK = /^(?:(?:so|and|ok|okay|hey) )?(?:what (?:can you tell me|do you know|can you see|have you got) about|tell me (?:about|more about)|give me (?:a|an) (?:overview|summary|rundown) (?:of|on)|(?:overview|summary|rundown)(?: (?:of|on))?|whats? (?:going on|happening)(?: (?:with|in|on))?|what'?s (?:going on|happening)(?: (?:with|in|on))?|what'?s up(?: with)?|update(?: on)?|anything new(?: (?:on|in|from))?)\s*(?:my|the)?\s*[?.!]*$/;
+const ABOUT_BANK = /^(?:(?:so|and|ok|okay|hey) )?(?:what (?:can you tell me|do you know|can you see|have you got) about|tell me (?:about|more about)|give me (?:a|an) (?:quick )?(?:overview|summary|rundown)(?: (?:of|on))?|(?:overview|summary|rundown)(?: (?:of|on))?|whats? (?:going on|happening)(?: (?:with|in|on))?|what'?s (?:going on|happening)(?: (?:with|in|on))?|what'?s up(?: with)?|update(?: on)?|anything new(?: (?:on|in|from))?)\s*(?:my|the)?\s*[?.!]*$/;
 // (namedBank takes "with/on/in my chase" out together, so "what's going on with my chase" arrives here as "what's going on".)
 
 export function bankOverviewReply(raw: string, state: UserState, snap: Snapshot, now: Date): string | null {
@@ -1101,7 +1110,9 @@ export function bankOverviewReply(raw: string, state: UserState, snap: Snapshot,
  */
 function latestListReply(t: string, state: UserState, snap: Snapshot, scope: ReturnType<typeof namedBank>, n0?: number): string {
   const asked = /\b(?:last|latest|recent|newest|top|first)\s+(\d{1,3})\b|\b(\d{1,3})\s+(?:most recent|latest|recent|last)?\s*(?:transactions?|payments|purchases)\b/.exec(t);
-  const n = Math.min(LATEST_MAX, Math.max(1, n0 ?? (asked ? Number(asked[1] ?? asked[2]) : LATEST_DEFAULT)));
+  // ("what was my last payment": the one. Sol round 4: the model answered it with a payment dated next week.)
+  const one = /\b(?:last|latest|most recent|recent) payment\b/.test(t) && !/\bpayments\b/.test(t);
+  const n = Math.min(LATEST_MAX, Math.max(1, n0 ?? (one ? 1 : asked ? Number(asked[1] ?? asked[2]) : LATEST_DEFAULT)));
   const fits = scope ? inBank(state, scope.bank) : () => true;
   const all = (snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns)
     .filter((x) => fits(x) && x.amount !== 0 && x.date <= snap.today && !isOwnMove(x) && !(x.amount > 0 && x.type === 'transfer_own'))

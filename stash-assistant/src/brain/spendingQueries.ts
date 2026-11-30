@@ -51,7 +51,9 @@ export function spendingQuery(raw: string, snap: Snapshot, state?: UserState): s
   const bills = obligationTxnIds(snap.analysis);
   const spend = snap.analysis.txns.filter((x) => fits(x) && x.date >= from && x.date <= until
     && x.amount < 0 && x.type !== 'transfer_own' && x.category !== 'Savings');
-  const rows = spend.filter((x) => !bills.has(x.id));
+  // (Sol round 4: "my 3 biggest purchases" listed two £50 transfers to people. Purchases and things bought are never money sent to someone.)
+  const bought = /\b(?:purchases?|bought|buy|buys|shopping)\b/.test(t);
+  const rows = spend.filter((x) => !bills.has(x.id) && !(bought && isPersonToPerson(x)));
   const billRows = spend.filter((x) => bills.has(x.id)).sort((a, b) => a.amount - b.amount);
   rows.sort((a, b) => a.amount - b.amount || b.date.localeCompare(a.date) || a.id.localeCompare(b.id));
   const when = `${period === 'ever' || period === 'of all time' ? 'in your recorded history' : period}${scope ? ` on ${scope.label}` : ''}`;

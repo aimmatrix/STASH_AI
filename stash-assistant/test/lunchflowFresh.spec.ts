@@ -91,7 +91,8 @@ describe('a question that names one of the linked banks', () => {
 });
 
 // Sol's live round 1 (30 Nov 2026): what went wrong on the owner's account, fixed.
-import { bankSpendReply, moneyInReply, paidReply, pendingReply } from '../src/brain/openChat';
+import { bankSpendReply, earlyListAsk, moneyInReply, paidReply, pendingReply } from '../src/brain/openChat';
+import { subscriptionsReply } from '../src/brain/dataAnswers';
 import { spendingQuery } from '../src/brain/spendingQueries';
 
 describe('round 2: fixed-price rule, "did I pay", a named bank in other answers', () => {
@@ -145,5 +146,43 @@ describe('round 3: pending, money in, a bank\'s spending total', () => {
   it('"what did I spend at tesco on chase this month" adds it up, that bank only', () => {
     expect(bankSpendReply('what did I spend at tesco on chase this month', state, snap)).toBe('£16.80 spent at Tesco on Chase Bank this month, 2 payments:\n£10.50 Tesco, Sun 29 Nov\n£6.30 Tesco, Wed 25 Nov');
     expect(bankSpendReply('how much did I spend on chase last week', state, snap)).toMatch(/^£46\.83 spent on Chase Bank last week, 3 payments, bills included:/);
+  });
+});
+
+describe('round 5: new wordings from Sol round 4', () => {
+  const txns = [
+    card('a1', '2026-11-21', 8.99, 'Amazon Prime', 'b2'),
+    card('a0', '2026-10-28', 11.97, 'Amazon', 'b2'),
+    card('t1', '2026-11-29', 10.5, 'Tesco', 'b2'),
+    card('f1', '2026-12-06', 120, 'Future Thing', 'b2'),
+  ];
+  const state = { ...twoBanks, txns } as never;
+  const snap = { today: '2026-11-30', plan: { weekStart: '2026-11-30' }, analysis: { txns, obligations: [] } } as never;
+
+  it('"did I pay amazon this month" counts Amazon Prime when plain Amazon did not come out', () => {
+    expect(paidReply('did I pay amazon this month', state, snap)).toMatch(/^Yes: £8\.99 to Amazon Prime on Sat 21 Nov/);
+  });
+
+  it('"what have I spent on chase today" with no data for today yet says so', () => {
+    expect(bankSpendReply('what have I spent on chase today', state, snap)).toBe("Nothing spent on Chase Bank today that I can see yet. Chase Bank's payments reach Sun 29 Nov so far; new ones can take a day to show.");
+  });
+
+  it('"what was my last payment" is the latest one, never a future date; "last payment to Jay" is not this', () => {
+    expect(spendListReply('what was my last payment', state, snap)).toMatch(/^Your latest payment:\n\nSun 29 Nov\n£10\.50 Tesco/);
+    expect(earlyListAsk('when was my last payment to Jay', state)).toBe(false);
+  });
+
+  it('"give me a summary of my chase" is the bank summary', () => {
+    expect(bankOverviewReply('give me a summary of my chase', state, snap, new Date('2026-11-30T20:00:00Z'))).toMatch(/^Chase Bank: £69\.76/);
+  });
+
+  it('"what\'s my biggest subscription" and "how much are my subscriptions" are answered by code', () => {
+    const obligations = [
+      { id: 'o1', key: 'APPS AND TOOLS', label: 'Anthropic Claude Subscription', kind: 'subscription', cadence: 'monthly', amount: 9000, weeklyEquivalent: 2077, txnIds: [], status: 'assumed', counted: true, nextDue: '2026-12-28' },
+      { id: 'o2', key: 'VIDEO STREAMING', label: 'HBO Max', kind: 'subscription', cadence: 'monthly', amount: 999, weeklyEquivalent: 231, txnIds: [], status: 'assumed', counted: true, nextDue: '2026-12-29' },
+    ];
+    const s2 = { today: "2026-11-30", plan: { weekStart: "2026-11-30" }, analysis: { txns, obligations } } as never;
+    expect(subscriptionsReply("what's my biggest subscription", state, s2)?.text).toBe('Your biggest subscription is Anthropic Claude Subscription, £90 a month.');
+    expect(subscriptionsReply('how much are my subscriptions', state, s2)?.text).toMatch(/^Your subscriptions, £99\.99 a month in all:/);
   });
 });
