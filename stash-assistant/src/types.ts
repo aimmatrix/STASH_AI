@@ -15,7 +15,7 @@ export type CountryCode = 'GB' | 'NG' | 'CA' | 'US';
  */
 export type TimeZone = string;
 /** Who links a bank: real providers by country, or 'demo' (the test personas). */
-export type BankProviderId = 'truelayer' | 'mono' | 'plaid' | 'demo';
+export type BankProviderId = 'truelayer' | 'mono' | 'plaid' | 'lunchflow' | 'demo';
 export type IsoDay = string;   // 'YYYY-MM-DD'
 export type IsoTime = string;  // full ISO timestamp
 

@@ -97,6 +97,8 @@ export function liveConfigProblems(env: Env): string[] {
   if (!https) out.push('PUBLIC_BASE_URL must be an https address');
   // R6-8: a country sent to a provider whose keys are missing.
   const chosen = chosenBankProviders(env);
+  // Lunch Flow's Personal API key reads the OWNER's banks: never on a live server (bank/lunchflow.ts).
+  if (BANK_COUNTRIES.some((c) => val(env, `BANK_PROVIDER_${c}`).toLowerCase() === 'lunchflow')) out.push('BANK_PROVIDER_<country>=lunchflow is for the local test server only (SIMULATOR=1)');
   if (chosen.has('plaid') && !plaidConfig(env)) out.push('PLAID_CLIENT_ID and PLAID_SECRET must be set (a country uses Plaid)');
   if (chosen.has('truelayer') && !trueLayerConfig(env)) out.push('TRUELAYER_CLIENT_ID, TRUELAYER_CLIENT_SECRET and TRUELAYER_REDIRECT_URI must be set (a country uses TrueLayer)');
   if (chosen.has('mono') && !monoConfig(env)) out.push('MONO_SECRET_KEY must be set (a country uses Mono)');
