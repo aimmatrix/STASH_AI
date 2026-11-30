@@ -145,7 +145,7 @@ describe('round 3: pending, money in, a bank\'s spending total', () => {
 
   it('"what did I spend at tesco on chase this month" adds it up, that bank only', () => {
     expect(bankSpendReply('what did I spend at tesco on chase this month', state, snap)).toBe('£16.80 spent at Tesco on Chase Bank this month, 2 payments:\n£10.50 Tesco, Sun 29 Nov\n£6.30 Tesco, Wed 25 Nov');
-    expect(bankSpendReply('how much did I spend on chase last week', state, snap)).toMatch(/^£46\.83 spent on Chase Bank last week, 3 payments, bills included:/);
+    expect(bankSpendReply('how much did I spend on chase last week', state, snap)).toMatch(/^£46\.83 spent on Chase Bank last week \(£30\.03 of it still pending\), 3 payments, bills included:/);
   });
 });
 
@@ -184,5 +184,31 @@ describe('round 5: new wordings from Sol round 4', () => {
     const s2 = { today: "2026-11-30", plan: { weekStart: "2026-11-30" }, analysis: { txns, obligations } } as never;
     expect(subscriptionsReply("what's my biggest subscription", state, s2)?.text).toBe('Your biggest subscription is Anthropic Claude Subscription, £90 a month.');
     expect(subscriptionsReply('how much are my subscriptions', state, s2)?.text).toMatch(/^Your subscriptions, £99\.99 a month in all:/);
+  });
+});
+
+describe('round 6: Sol round 5 findings', () => {
+  const txns = [
+    { ...card('t1', '2026-11-29', 10.5, 'Tesco', 'b2'), category: 'Food' } as Txn,
+    { ...card('h1', '2026-11-29', 9.99, 'HBO Max', 'b2'), category: 'Subscriptions' } as Txn,
+    { ...card('c1', '2026-11-29', 30.03, 'Costco', 'b2'), category: 'Food', pending: true } as Txn,
+    { ...card('l1', '2026-11-28', 1.85, 'TFL - Transport for London', 'b2'), category: 'Transport' } as Txn,
+  ];
+  const state = { ...twoBanks, txns } as never;
+  const snap = { today: '2026-11-30', plan: { weekStart: '2026-11-30' }, analysis: { txns, obligations: [] } } as never;
+
+  it('"in the last 7 days" is a period, not a shop called "the"', () => {
+    expect(bankSpendReply('how much have I spent on chase in the last 7 days', state, snap)).toMatch(/^£52\.37 spent on Chase Bank in the last 7 days \(£30\.03 of it still pending\), 4 payments, bills included:/);
+  });
+  it('"on food" is the Food category (Tesco and Costco), not shops with "food" in the name', () => {
+    expect(bankSpendReply('what did I spend on food on chase this month', state, snap)).toMatch(/^£40\.53 spent on food on Chase Bank this month \(£30\.03 of it still pending\), 2 payments:/);
+  });
+  it('"when did I last pay HBO" finds HBO Max', () => {
+    expect(paidReply('when did I last pay HBO', state, snap)).toBe('Your last payment to HBO Max was £9.99 on Sun 29 Nov (Chase Bank).');
+  });
+  it('"chase overview please" is the summary, pending marked', () => {
+    const out = bankOverviewReply('chase overview please', state, snap, new Date('2026-11-30T20:00:00Z'))!;
+    expect(out).toMatch(/^Chase Bank: £69\.76/);
+    expect(out).toContain('£30.03 Costco (pending)');
   });
 });

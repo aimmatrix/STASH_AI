@@ -909,7 +909,7 @@ export function spendListReply(raw: string, state: UserState, snap: Snapshot): s
   // Whole pounds still read "£15" (formatExact). The allowance figures elsewhere keep their rounding.
   const head = counted !== null && counted < total
     ? `${formatExact(total)} spent ${label}. ${formatExact(counted)} of it counts towards ${label === 'today' ? "today's" : "this week's"} amount; the rest is bills and other payments that don't.`
-    : `${formatExact(total)} spent ${label}${scope ? ` on ${scope.label}` : ''}, bills included:`;
+    : `${formatExact(total)} spent ${label}${scope ? ` on ${scope.label}` : ''}${((p) => (p > 0 ? ` (${formatExact(p)} of it still pending)` : ''))(txns.filter((x) => x.pending).reduce((s2, x) => s2 - x.amount, 0))}, bills included:`;
   const restLine = rest.length > 0 ? `\n\n+ ${rest.length} earlier payment${rest.length > 1 ? 's' : ''} ${label} (${formatExact(rest.reduce((sum, x) => sum - x.amount, 0))})` : '';
   return `${head}\n\n${blocks.join('\n\n')}${restLine}`;
 }
@@ -923,6 +923,20 @@ const PAID_ASK = /^(?:and |so |ok |hey )?(?:did|have|has|was|is) (?:i )?(?:pay|p
 export function paidReply(raw: string, state: UserState, snap: Snapshot): string | null {
   const scope = namedBank(raw, state);
   const t = (scope ? scope.rest : raw).toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, ' ').trim();
+  // "when did I last pay HBO" / "when was my last HBO payment": the last one, said plainly (Sol round 5: "no HBO payments" when there was one).
+  const lastAsk = /^(?:and |so )?when (?:did i (?:last pay|pay .+ last|last get charged by)|was (?:my )?(?:last|latest) (.+?) payment|was (.+?) last (?:paid|taken))\b/.test(t);
+  if (lastAsk) {
+    const who2 = t.replace(/^(?:and |so )?when (?:did i last pay|did i last get charged by|did i pay|was (?:my )?(?:last|latest)|was)\s+/, '').replace(/\b(?:last|payment|paid|taken|for|the|my|to)\b/g, ' ').replace(/[?.!]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const w2 = who2.split(' ').filter((w) => w.length >= 3);
+    if (w2.length === 0 || w2.length > 3) return null;
+    const fits2 = scope ? inBank(state, scope.bank) : () => true;
+    const hit = (snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns)
+      .filter((x) => x.amount < 0 && x.date <= snap.today && fits2(x) && !isPersonToPerson(x) && w2.every((w) => ` ${shownName(x).toLowerCase()} ${merchantName(x).toLowerCase()} `.includes(` ${w}`)))
+      .sort((a, b) => (a.date < b.date ? 1 : -1))[0];
+    if (!hit) return null;
+    const bankOf2 = scope ? null : bankOfLine(state);
+    return `Your last payment to ${shownName(hit).replace(/[*_`<>]/g, ' ').trim().slice(0, 40)} was ${formatExact(-hit.amount)} on ${formatDayShort(hit.date)}${hit.pending ? ' (pending)' : ''}${bankOf2 ? bankOf2(hit) : ''}.`;
+  }
   if (!/^(?:and |so |ok |hey )?(?:did i pay|have i paid|did i get charged (?:by|for)|has .+ (?:come|gone) out|did .+ (?:come|go) out|was i charged (?:by|for))\b/.test(t)) return null;
   const m = PAID_ASK.exec(t.replace(/^(?:did|has|was) (?:i )?(?:get charged|charged) (?:by|for) /, 'did i pay '));
   const who = (m?.[1] ?? '').replace(/^(?:pay|paid)\s+/, '').replace(/\b(?:back|off|bill|subscription|payment|my|the)\b/g, ' ').replace(/\s+/g, ' ').trim();
@@ -1022,16 +1036,19 @@ export function bankSpendReply(raw: string, state: UserState, snap: Snapshot): s
   const scope = namedBank(raw, state);
   if (!scope) return null;
   const t = scope.rest.toLowerCase().replace(/[’']/g, "'").replace(/[?.!]+$/, '').replace(/\s+/g, ' ').trim();
-  const m = /^(?:and |so )?(?:how much (?:did|have) i (?:spend|spent)|how much (?:went out|have i spent|i spent)|what (?:did|have) i (?:spend|spent)|what did i spend|total spent|spending)(?: money)?(?: (?:at|on|in) ([a-z0-9&' .-]{3,30}?))?(?: (today|yesterday|this week|last week|this month|last month|(?:in the |over the )?(?:last|past) \d{1,2} days))?$/.exec(t);
+  const m = /^(?:and |so )?(?:how much (?:did|have) i (?:spend|spent)|how much (?:went out|have i spent|i spent)|what (?:did|have) i (?:spend|spent)|what did i spend|total spent|spending)(?: money)?(?: (?:at|on|in) (?!the |last |past |this |a |an )([a-z0-9&' .-]{3,30}?))?(?: (today|yesterday|this week|last week|this month|last month|(?:in the |over the )?(?:last|past) \d{1,2} days))?$/.exec(t);
   if (!m) return null;
   const [from, to, label] = periodOf2(m[2] ?? '', snap, 'this month');
   const fits = inBank(state, scope.bank);
   const shop = (m[1] ?? '').trim();
-  const shopWords = shop.split(' ').filter((w) => w.length >= 3);
-  const named = (x: Txn) => shopWords.length === 0 || shopWords.every((w) => ` ${shownName(x).toLowerCase()} ${merchantName(x).toLowerCase()} `.includes(` ${w}`));
+  // (Sol round 5: "what did I spend on food on chase" matched shops called "... Food ..." and missed Tesco. A category word is the category.)
+  const CATEGORY_WORDS: Record<string, string> = { food: 'Food', groceries: 'Food', grocery: 'Food', 'eating out': 'Food', takeaway: 'Food', takeaways: 'Food', transport: 'Transport', travel: 'Transport', shopping: 'Shopping', bills: 'Bills', subscriptions: 'Subscriptions', entertainment: 'Entertainment', 'going out': 'Entertainment', health: 'Health' };
+  const category = CATEGORY_WORDS[shop];
+  const shopWords = category ? [] : shop.split(' ').filter((w) => w.length >= 3);
+  const named = (x: Txn) => category ? x.category === category : shopWords.length === 0 || shopWords.every((w) => ` ${shownName(x).toLowerCase()} ${merchantName(x).toLowerCase()} `.includes(` ${w}`));
   const xs = (snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns).filter((x) => isSpend(x) && fits(x) && x.date >= from && x.date <= to && named(x))
     .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.amount - b.amount));
-  const at = shopWords.length > 0 ? ` at ${shop.replace(/\b([a-z])/g, (c) => c.toUpperCase())}` : '';
+  const at = category ? ` on ${shop}` : shopWords.length > 0 ? ` at ${shop.replace(/\b([a-z])/g, (c) => c.toUpperCase())}` : '';
   if (xs.length === 0) {
     // (Sol round 4: "Nothing spent on Chase today" when Chase had not sent today's payments yet. Say how far its payments reach.)
     const newest = (snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns).filter((x) => fits(x) && x.date <= to).reduce<string>((d, x) => (x.date > d ? x.date : d), '');
@@ -1041,7 +1058,9 @@ export function bankSpendReply(raw: string, state: UserState, snap: Snapshot): s
   const total = xs.reduce((s2, x) => s2 - x.amount, 0);
   const lines = xs.slice(0, 8).map((x) => `${formatExact(-x.amount)} ${clip(shownName(x))}, ${formatDayShort(x.date)}${x.pending ? ' (pending)' : ''}`);
   const more = xs.length > 8 ? `\n+ ${xs.length - 8} more (${formatExact(xs.slice(8).reduce((s2, x) => s2 - x.amount, 0))})` : '';
-  return `${formatExact(total)} spent${at} on ${scope.label} ${label}, ${xs.length} payment${xs.length > 1 ? 's' : ''}${shopWords.length === 0 ? ', bills included' : ''}:\n${lines.join('\n')}${more}`;
+  const pendingSum = xs.filter((x) => x.pending).reduce((s2, x) => s2 - x.amount, 0);
+  const pendingNote = pendingSum > 0 ? ` (${formatExact(pendingSum)} of it still pending)` : '';
+  return `${formatExact(total)} spent${at} on ${scope.label} ${label}${pendingNote}, ${xs.length} payment${xs.length > 1 ? 's' : ''}${shopWords.length === 0 && !category ? ', bills included' : ''}:\n${lines.join('\n')}${more}`;
 }
 
 /**
@@ -1057,13 +1076,15 @@ function shownName(x: Txn, titleCaps = true): string {
   const label = payLabel(x);
   if (label === 'Bank transfer') return label;
   const cp = x.counterparty?.trim();
-  if (cp && cp.toUpperCase().replace(/\s+/g, ' ') === label.toUpperCase().replace(/\s+/g, ' ').trim()) return titleCaps && cp === cp.toUpperCase() && /[A-Z]{3}/.test(cp) ? titleWords(cp) : cp;
+  // ("TFL - TRANSPORT FOR" was the cleaner's cut of "TFL - Transport for London": the bank's own longer name wins.)
+  const sameStart = !!cp && cp.length > label.length && cp.toUpperCase().replace(/\s+/g, ' ').startsWith(label.toUpperCase().replace(/\s+/g, ' ').trim());
+  if (cp && (sameStart || cp.toUpperCase().replace(/\s+/g, ' ') === label.toUpperCase().replace(/\s+/g, ' ').trim())) return titleCaps && cp === cp.toUpperCase() && /[A-Z]{3}/.test(cp) ? titleWords(cp) : cp;
   return titleCaps && label === label.toUpperCase() && /[A-Z]{3}/.test(label) ? titleWords(label) : label;
 }
 
 /** "what can you tell me about my Chase", "how's my monzo", "what about chase": a short look at that one bank. */
 // (A lead is needed: "my chase" alone and "and chase?" after balances stay the balance answer, balanceTurn.ts.)
-const ABOUT_BANK = /^(?:(?:so|and|ok|okay|hey) )?(?:what (?:can you tell me|do you know|can you see|have you got) about|tell me (?:about|more about)|give me (?:a|an) (?:quick )?(?:overview|summary|rundown)(?: (?:of|on))?|(?:overview|summary|rundown)(?: (?:of|on))?|whats? (?:going on|happening)(?: (?:with|in|on))?|what'?s (?:going on|happening)(?: (?:with|in|on))?|what'?s up(?: with)?|update(?: on)?|anything new(?: (?:on|in|from))?)\s*(?:my|the)?\s*[?.!]*$/;
+const ABOUT_BANK = /^(?:(?:so|and|ok|okay|hey) )?(?:what (?:can you tell me|do you know|can you see|have you got) about|tell me (?:about|more about)|give me (?:a|an) (?:quick )?(?:overview|summary|rundown)(?: (?:of|on))?|(?:overview|summary|rundown)(?: (?:of|on))?|whats? (?:going on|happening)(?: (?:with|in|on))?|(?:an? )?(?:overview|summary|rundown)|what'?s (?:going on|happening)(?: (?:with|in|on))?|what'?s up(?: with)?|update(?: on)?|anything new(?: (?:on|in|from))?)\s*(?:my|the)?\s*(?:please|pls|plz)?\s*[?.!]*$/;
 // (namedBank takes "with/on/in my chase" out together, so "what's going on with my chase" arrives here as "what's going on".)
 
 export function bankOverviewReply(raw: string, state: UserState, snap: Snapshot, now: Date): string | null {
@@ -1087,7 +1108,7 @@ export function bankOverviewReply(raw: string, state: UserState, snap: Snapshot,
   const latest = txns.filter((x) => x.amount < 0 && !isOwnMove(x)).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.amount - b.amount)).slice(0, 3);
   const pend = txns.filter((x) => x.pending && x.amount < 0);
   if (pend.length > 0) parts.push(`Pending: ${pend.length} payment${pend.length > 1 ? 's' : ''}, ${formatExact(pend.reduce((s2, x) => s2 - x.amount, 0))}.`);
-  if (latest.length > 0) parts.push(`Latest: ${latest.map((x) => `${formatExact(-x.amount)} ${shownName(x).replace(/[*_`<>]/g, ' ').trim().slice(0, 30)}`).join(', ')} (${formatDayShort(latest[0]!.date)}).`);
+  if (latest.length > 0) parts.push(`Latest: ${latest.map((x) => `${formatExact(-x.amount)} ${shownName(x).replace(/[*_`<>]/g, ' ').trim().slice(0, 30)}${x.pending ? ' (pending)' : ''}`).join(', ')} (${formatDayShort(latest[0]!.date)}).`);
   const monthStart = `${snap.today.slice(0, 7)}-01` as IsoDay;
   const month = txns.filter((x) => x.date >= monthStart && !isOwnMove(x) && !(x.amount > 0 && x.type === 'transfer_own'));
   const out = month.filter(isSpend).reduce((s2, x) => s2 - x.amount, 0);
