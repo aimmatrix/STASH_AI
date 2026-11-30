@@ -5,13 +5,15 @@
 //   "link another bank" / "add a bank" / "connect my other bank" -> the add-a-bank link page (brain/linking.ts addBankUrl)
 //   "my banks"                                                    -> one line per bank: working, or needs reconnecting
 //   "remove Monzo" / "disconnect my bank" / "remove bank"         -> "Are you sure? Reply REMOVE to disconnect Monzo."
-//        only a bare REMOVE within BANK_REMOVE_CONFIRM_MS removes it (the shape of DELETE in brain/stop.ts); a plain no keeps it with one
+//        REMOVE, or a plain yes ("yep", "yes do it", "remove it"), within BANK_REMOVE_CONFIRM_MS removes it; a plain no keeps it with one
 //        line; anything else ends the request and is read as usual. With several banks and no name: which one (one question).
+//        (Owner phone test, 30 Nov 2026: "Yep" to "Are you sure?" silently cancelled and Monzo stayed. A yes to that question is a yes.)
 //   Removing: revoked at the provider (best effort), the credential and the record dropped, the payments already stored kept, nothing
 //   read again (bank/sync.ts removeBank). The last bank with BANK_REQUIRED=1: Stash says it needs a bank and sends a link.
 //
 // FAIL-SAFE (a user's sentence): each command is the WHOLE message. "remove <name>" is ours only when <name> is one of their banks (or a
-// plain "bank"): "remove the gym budget" names no bank, so it is not read here. Nothing is removed on anything but a bare, in-time REMOVE.
+// plain "bank"): "remove the gym budget" names no bank, so it is not read here. Nothing is removed on anything but an in-time REMOVE or
+// plain yes, answered to that question (never a yes inline-replying to an older message, never "yes but…").
 // Nothing here stores, logs or sends what they wrote.
 import type { BankSync, Deps, OutboundKind, UserState } from '../types';
 import { balanceOn, bankRequiredOn } from '../features';
@@ -28,6 +30,7 @@ import { NOTICE_NOT_YOU } from '../copy/security';
 import { bankNamedIn } from '../bank/payeeBank';
 import { namesInstitution } from '../engine/moves';
 import { speechAct } from './speechAct';
+import { yesNoOf } from './rules';
 import { ADD_BANK as ADD_BANK_HOW } from '../copy/openChat';
 
 export interface BanksTurnResult { reply: string; kind: OutboundKind }
@@ -77,7 +80,8 @@ const LIST_RE = /^(?:(?:show|list|see|check)(?: me)?(?: all)?(?: of)? my (?:link
 const REMOVE_RE = /^(?:please )?(?:remove|disconnect|unlink)(?: my| the)? (.+?)(?: bank account| bank| account)?(?: please)?$/;
 /** A bare LINK from someone who removed their last bank: the add-a-bank page (they have no re-link to send). */
 const LINK_RE = /^(?:link|new link|link my bank|link a bank|send (?:it|the link) again|resend)$/;
-const CONFIRM = 'remove';
+/** REMOVE itself, or the same said in words ("remove it", "yes remove it", "disconnect monzo" is read below by name). */
+const CONFIRM_RE = /^(?:(?:yes|yeah|yep|ok|okay|sure) )?(?:remove|disconnect|unlink)(?: it| (?:the |my )?bank)?(?: please| pls)?$/;
 const NO_RE = /^(?:no|nope|nah|cancel|never ?mind|dont|do not|keep it|no thanks|no thank you)$/;
 const GENERIC_NAMES = new Set(['bank', 'banks', 'bank account', 'account', 'my bank']);
 
@@ -91,6 +95,14 @@ function banksNamed(state: UserState, name: string): BankSync[] {
     const have = new Set(words(bankLabel(state, b)));
     return want.every((w) => have.has(w));
   });
+}
+
+/** "remove monzo" / "disconnect monzo" said again as the answer: the same bank the question named. */
+function sameBankNamed(state: UserState, rec: BankSync, t: string): boolean {
+  const m = t.match(REMOVE_RE);
+  if (!m) return false;
+  const named = banksNamed(state, m[1].trim());
+  return named.length === 1 && named[0].id === rec.id;
 }
 
 export interface BanksCtx {
@@ -122,8 +134,10 @@ export async function banksTurn(state: UserState, raw: string, ctx: BanksCtx): P
     const at = Date.parse(ask.at);
     const live = Number.isFinite(at) && ctx.now.getTime() - at >= 0 && ctx.now.getTime() - at <= BANK_REMOVE_CONFIRM_MS;
     const rec = bankById(state, ask.id);
-    if (rec && t === CONFIRM && live && !ctx.answerElsewhere) return remove(state, rec, ctx);
-    if (rec && NO_RE.test(t) && !ctx.answerElsewhere) return { reply: bc.removeKept(bankLabel(state, rec)), kind: 'reply' };
+    const yesNo = yesNoOf(raw);
+    const confirmed = CONFIRM_RE.test(t) || yesNo === 'confirm' || (rec !== undefined && sameBankNamed(state, rec, t));
+    if (rec && confirmed && live && !ctx.answerElsewhere) return remove(state, rec, ctx);
+    if (rec && (NO_RE.test(t) || yesNo === 'decline') && !ctx.answerElsewhere) return { reply: bc.removeKept(bankLabel(state, rec)), kind: 'reply' };
     // Anything else: the request is over and the text is read as usual (below, then the rest of the router).
   }
 

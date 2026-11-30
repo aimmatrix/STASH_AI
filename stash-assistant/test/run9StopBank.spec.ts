@@ -162,9 +162,13 @@ describe('REMOVE BANK while stopped (MULTI_BANK_ENABLED=1)', () => {
     const w = await world();
     await say(w, 'STOP');
     await say(w, 'remove bank');
-    expect(await say(w, 'yes')).toHaveLength(0);
+    expect(await say(w, 'yes but wait')).toHaveLength(0);
     expect(await say(w, 'REMOVE')).toHaveLength(0);
     expect(banksOf(state(w))).toHaveLength(1);
+    // (30 Nov 2026: a plain yes to "Reply REMOVE" confirms, stopped or not.)
+    await say(w, 'remove bank');
+    expect((await say(w, 'yep'))[0].text).toContain('disconnected');
+    expect(banksOf(state(w))).toHaveLength(0);
     expect(await say(w, 'my banks')).toHaveLength(0);
     expect(await say(w, 'add a bank')).toHaveLength(0);
     expect(await say(w, 'what can I spend today')).toHaveLength(0);
