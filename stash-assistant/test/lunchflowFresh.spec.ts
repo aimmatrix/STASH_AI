@@ -212,3 +212,24 @@ describe('round 6: Sol round 5 findings', () => {
     expect(out).toContain('£30.03 Costco (pending)');
   });
 });
+
+describe('round 7: Sol regression round 6 findings', () => {
+  const txns = [
+    { ...card('r1', '2026-11-10', 22.75, 'Trainline', 'b2'), category: 'Transport' } as Txn,
+    { id: 'r2', date: '2026-11-11', amount: 2275, description: 'Trainline', counterparty: 'Trainline', type: 'refund', account: 'a', bankId: 'b2', category: 'Transport' } as Txn,
+    { ...card('l1', '2026-11-28', 1.85, 'TFL - Transport for London', 'b2'), category: 'Transport' } as Txn,
+    { id: 'p1', date: '2026-11-28', amount: -5000, description: 'To Junaid Dikko', counterparty: 'Junaid Dikko', type: 'faster_payment', account: 'a', bankId: 'b2' } as Txn,
+    { id: 'i1', date: '2026-11-27', amount: 40000, description: 'From Abba Usman', counterparty: 'Abba Usman', type: 'faster_payment', account: 'a', bankId: 'b2' } as Txn,
+  ];
+  const state = { ...twoBanks, txns } as never;
+  const snap = { today: '2026-11-30', plan: { weekStart: '2026-11-30' }, analysis: { txns, obligations: [] } } as never;
+  it('a category total takes refunds into account', () => {
+    expect(bankSpendReply('what did I spend on transport on chase this month', state, snap)).toMatch(/^£24\.60 spent on transport on Chase Bank this month \(£22\.75 came back as refunds, so £1\.85 once those are taken off\), 2 payments:/);
+  });
+  it('a spending total says what was sent to people', () => {
+    expect(bankSpendReply('how much did I spend on chase this month', state, snap)).toMatch(/£50 of it sent to people/);
+  });
+  it('"chase transactions this month" says what came in', () => {
+    expect(spendListReply('chase transactions this month', state, snap)).toMatch(/Money in this month: £422\.75 \(2 payments\)\. Ask "what came into my chase this month" for the list\.$/);
+  });
+});
