@@ -128,7 +128,7 @@ import { privateModeOn, revealLine, type ReplyLock } from '../lock/privateMode';
 import { helpWithNotMe } from '../lock/notMe';
 import { privateForgetAsk, privateQuestion } from '../copy/security';
 import { namedBank } from './bankScope';
-import { asParagraphs, bankOverviewReply, billsMonthReply, earlyListAsk, paidReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence, worthShopRead } from './openChat';
+import { asParagraphs, bankOverviewReply, bankSpendReply, billsMonthReply, earlyListAsk, moneyInReply, paidReply, pendingReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence, worthShopRead } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { budgetWhyAsked, firstDataAnswer } from './dataAnswers';
 import { spendNet } from './spendNet';
@@ -2779,6 +2779,11 @@ async function route(c: Ctx, raw: string): Promise<void> {
     if (bankOverviewReply(raw, state, snap, c.now)) {
       const ov = bankOverviewReply(raw, state, await currentSnapshot(c, snap), c.now);
       if (ov) { c.readOnly = true; return sayLocked(c, 'payments', 'reply', ov); }
+    }
+    for (const answer of [pendingReply, moneyInReply, bankSpendReply]) {
+      if (!answer(raw, state, snap)) continue;
+      const out = answer(raw, state, await currentSnapshot(c, snap));
+      if (out) { c.readOnly = true; return sayLocked(c, 'payments', 'reply', out); }
     }
     if (paidReply(raw, state, snap)) {
       const pr = paidReply(raw, state, await currentSnapshot(c, snap));
