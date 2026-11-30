@@ -325,13 +325,31 @@ describe('MULTI_BANK_ENABLED=1: removing a bank', () => {
     expect(st(w).bankRemoveAsk).toBeUndefined();
   });
 
-  it('a wrong word cancels: "yes" is not REMOVE, and a plain no keeps the bank with one line', async () => {
+  it('a plain yes confirms too (owner phone test, 30 Nov 2026: "Yep" cancelled and Monzo stayed)', async () => {
+    for (const yes of ['Yep', 'yes', 'yeah go on', 'ok do it', 'remove it', 'Yes remove it', 'disconnect barclays']) {
+      const w = await world();
+      await addViaPage(w, 'barclays');
+      expect(texts(await say(w, 'remove Barclays'))).toBe(bc.removeAsk('Barclays'));
+      expect(texts(await say(w, yes))).toBe(bc.removeDone('Barclays', { revokeFailed: false }));
+      expect(banksOf(st(w)).map((b) => b.institution)).toEqual(['Monzo']);
+    }
+  });
+
+  it('a wrong word cancels ("yes but not that one", another bank\'s name), and a plain no keeps the bank with one line', async () => {
     const w = await world();
     await addViaPage(w, 'barclays');
     await say(w, 'remove barclays');
-    await say(w, 'yes');
-    await say(w, 'REMOVE'); // the request ended with "yes": a later REMOVE alone does nothing
+    await say(w, 'yes but not that one');
+    await say(w, 'REMOVE'); // the request ended: a later REMOVE alone does nothing
     expect(banksOf(st(w))).toHaveLength(2);
+    await say(w, 'remove barclays');
+    await say(w, 'how much did I spend');
+    await say(w, 'yes'); // the request ended with the question: a later yes does nothing
+    expect(banksOf(st(w))).toHaveLength(2);
+    await say(w, 'remove barclays');
+    expect(texts(await say(w, 'remove monzo'))).toBe(bc.removeAsk('Monzo')); // another bank: a new question, not a yes
+    expect(banksOf(st(w))).toHaveLength(2);
+    await say(w, 'no');
     await say(w, 'remove barclays');
     expect(texts(await say(w, 'no'))).toBe(bc.removeKept('Barclays'));
     expect(banksOf(st(w))).toHaveLength(2);
