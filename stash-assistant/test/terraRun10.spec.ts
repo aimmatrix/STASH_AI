@@ -50,7 +50,7 @@ describe('1. the spend list header shows the exact total when it is not whole po
       { id: 'b', date: today, amount: -2500, description: 'J SMITH', counterparty: 'J SMITH', type: 'faster_payment', account: 'x' },
       { id: 't', date: today, amount: -1250, description: 'TESCO STORES', type: 'card', account: 'x' },
     ];
-    expect(list(txns, 3750).split('\n')[0]).toBe('£37.50 spent today, bills included:');
+    expect(list(txns, 3750).split('\n')[0]).toBe('£37.50 spent today (£25 of it sent to people), bills included:');
     expect(list(txns, 1250).split('\n')[0]).toMatch(/^£37\.50 spent today\. £12\.50 of it counts/);
   });
   it('whole pounds stay "£15"; this week\'s list the same', () => {

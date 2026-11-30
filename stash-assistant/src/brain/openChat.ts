@@ -909,9 +909,13 @@ export function spendListReply(raw: string, state: UserState, snap: Snapshot): s
   // Whole pounds still read "£15" (formatExact). The allowance figures elsewhere keep their rounding.
   const head = counted !== null && counted < total
     ? `${formatExact(total)} spent ${label}. ${formatExact(counted)} of it counts towards ${label === 'today' ? "today's" : "this week's"} amount; the rest is bills and other payments that don't.`
-    : `${formatExact(total)} spent ${label}${scope ? ` on ${scope.label}` : ''}${((p) => (p > 0 ? ` (${formatExact(p)} of it still pending)` : ''))(txns.filter((x) => x.pending).reduce((s2, x) => s2 - x.amount, 0))}, bills included:`;
+    : `${formatExact(total)} spent ${label}${scope ? ` on ${scope.label}` : ''}${((p, q) => (p > 0 || q > 0 ? ` (${[p > 0 ? `${formatExact(p)} of it still pending` : '', q > 0 ? `${formatExact(q)} of it sent to people` : ''].filter(Boolean).join('; ')})` : ''))(txns.filter((x) => x.pending).reduce((s2, x) => s2 - x.amount, 0), txns.filter((x) => isPersonToPerson(x)).reduce((s2, x) => s2 - x.amount, 0))}, bills included:`;
   const restLine = rest.length > 0 ? `\n\n+ ${rest.length} earlier payment${rest.length > 1 ? 's' : ''} ${label} (${formatExact(rest.reduce((sum, x) => sum - x.amount, 0))})` : '';
-  return `${head}\n\n${blocks.join('\n\n')}${restLine}`;
+  // (Sol round 6: "chase transactions this month" left out all the money that came in. A transactions list says it, with how to see it.)
+  const inWords = /\b(?:transactions?|statement|activity|everything)\b/.test(t);
+  const came = inWords ? (snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns).filter((x) => x.amount > 0 && fits(x) && x.date >= from && x.date <= to && x.type !== 'transfer_own' && x.type !== 'cash_manual') : [];
+  const inLine = came.length > 0 ? `\n\nMoney in ${label}: ${formatExact(came.reduce((sum, x) => sum + x.amount, 0))} (${came.length} payment${came.length > 1 ? 's' : ''}). Ask "what came into ${scope ? `my ${bankNameWords(scope.label)[0] ?? 'bank'}` : 'my bank'} ${label}" for the list.` : '';
+  return `${head}\n\n${blocks.join('\n\n')}${restLine}${inLine}`;
 }
 
 /**
@@ -1059,7 +1063,13 @@ export function bankSpendReply(raw: string, state: UserState, snap: Snapshot): s
   const lines = xs.slice(0, 8).map((x) => `${formatExact(-x.amount)} ${clip(shownName(x))}, ${formatDayShort(x.date)}${x.pending ? ' (pending)' : ''}`);
   const more = xs.length > 8 ? `\n+ ${xs.length - 8} more (${formatExact(xs.slice(8).reduce((s2, x) => s2 - x.amount, 0))})` : '';
   const pendingSum = xs.filter((x) => x.pending).reduce((s2, x) => s2 - x.amount, 0);
-  const pendingNote = pendingSum > 0 ? ` (${formatExact(pendingSum)} of it still pending)` : '';
+  // (Sol round 6: a total that quietly held £100 sent to people, and a transport total that left out a £22.75 Trainline refund.)
+  const toPeople = xs.filter((x) => isPersonToPerson(x)).reduce((s2, x) => s2 - x.amount, 0);
+  const refunds = shopWords.length > 0 || category
+    ? (snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns).filter((x) => x.amount > 0 && fits(x) && x.date >= from && x.date <= to && !isPersonToPerson(x) && x.type !== 'transfer_own' && named(x)).reduce((s2, x) => s2 + x.amount, 0)
+    : 0;
+  const notes = [pendingSum > 0 ? `${formatExact(pendingSum)} of it still pending` : '', toPeople > 0 ? `${formatExact(toPeople)} of it sent to people` : '', refunds > 0 ? `${formatExact(refunds)} came back as refunds, so ${formatExact(Math.max(0, total - refunds))} once those are taken off` : ''].filter(Boolean);
+  const pendingNote = notes.length > 0 ? ` (${notes.join('; ')})` : '';
   return `${formatExact(total)} spent${at} on ${scope.label} ${label}${pendingNote}, ${xs.length} payment${xs.length > 1 ? 's' : ''}${shopWords.length === 0 && !category ? ', bills included' : ''}:\n${lines.join('\n')}${more}`;
 }
 
