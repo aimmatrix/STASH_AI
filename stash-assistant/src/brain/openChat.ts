@@ -884,8 +884,9 @@ export function spendListReply(raw: string, state: UserState, snap: Snapshot): s
     if (!latest.startsWith('Your ')) return `Nothing spent ${label}.`;
     // (Sol, 30 Nov: "nothing today" read as a fact when the bank had simply not sent today's payments yet. Banks show them a day later.)
     const newest = (snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns).filter(fits).reduce<IsoDay | ''>((d, x) => (x.date > d ? x.date : d), '');
-    const lag = newest && newest < from ? ` ${scope ? scope.label : 'Your bank'} has sent payments up to ${formatDayShort(newest)} so far; new ones can take a day to show.` : '';
-    return `Nothing spent ${label}${scope ? ` on ${scope.label}` : ''} yet.${lag} ${latest}`;
+    // (Sol round 3: "Nothing spent today" first read as a fact. When the bank's payments stop before the period starts, that is said first.)
+    if (newest && newest < from) return `${scope ? scope.label : 'Your bank'} hasn't sent any payments for ${label} yet: its latest are from ${formatDayShort(newest)}, and new ones can take a day to show. ${latest}`;
+    return `Nothing spent ${label}${scope ? ` on ${scope.label}` : ''} yet. ${latest}`;
   }
   const total = txns.reduce((sum, x) => sum - x.amount, 0);
   const monthly = label === 'this month' || label === 'last month';
@@ -1038,17 +1039,23 @@ export function bankSpendReply(raw: string, state: UserState, snap: Snapshot): s
  * A payment's name as the bank wrote it when that is the same name payLabel gives, in its own case ("HBO Max", not "HBO MAX"); a name
  * the bank sent all in capitals reads in title case ("Tesco Stores"). A person stays "Bank transfer" (payLabel).
  */
+/** "STASH AI LTD" -> "Stash AI Ltd": words of two letters or fewer keep their capitals (AI, UK, BP). */
+function titleWords(s: string): string {
+  return s.split(' ').map((w) => (w.length <= 2 ? w : w.charAt(0) + w.slice(1).toLowerCase())).join(' ');
+}
+
 function shownName(x: Txn, titleCaps = true): string {
   const label = payLabel(x);
   if (label === 'Bank transfer') return label;
   const cp = x.counterparty?.trim();
-  if (cp && cp.toUpperCase().replace(/\s+/g, ' ') === label.toUpperCase().replace(/\s+/g, ' ').trim()) return cp;
-  return titleCaps && label === label.toUpperCase() && /[A-Z]{3}/.test(label) ? label.toLowerCase().replace(/\b([a-z])/g, (c) => c.toUpperCase()) : label;
+  if (cp && cp.toUpperCase().replace(/\s+/g, ' ') === label.toUpperCase().replace(/\s+/g, ' ').trim()) return titleCaps && cp === cp.toUpperCase() && /[A-Z]{3}/.test(cp) ? titleWords(cp) : cp;
+  return titleCaps && label === label.toUpperCase() && /[A-Z]{3}/.test(label) ? titleWords(label) : label;
 }
 
 /** "what can you tell me about my Chase", "how's my monzo", "what about chase": a short look at that one bank. */
 // (A lead is needed: "my chase" alone and "and chase?" after balances stay the balance answer, balanceTurn.ts.)
-const ABOUT_BANK = /^(?:(?:so|and|ok|okay|hey) )?(?:what (?:can you tell me|do you know|can you see|have you got) about|tell me (?:about|more about)|give me (?:a|an) (?:overview|summary|rundown) (?:of|on)|(?:overview|summary|rundown) (?:of|on)|what'?s (?:going on|happening) (?:with|in|on)|what'?s up with|update on|anything new (?:on|in|from))\s*(?:my|the)?\s*[?.!]*$/;
+const ABOUT_BANK = /^(?:(?:so|and|ok|okay|hey) )?(?:what (?:can you tell me|do you know|can you see|have you got) about|tell me (?:about|more about)|give me (?:a|an) (?:overview|summary|rundown) (?:of|on)|(?:overview|summary|rundown)(?: (?:of|on))?|whats? (?:going on|happening)(?: (?:with|in|on))?|what'?s (?:going on|happening)(?: (?:with|in|on))?|what'?s up(?: with)?|update(?: on)?|anything new(?: (?:on|in|from))?)\s*(?:my|the)?\s*[?.!]*$/;
+// (namedBank takes "with/on/in my chase" out together, so "what's going on with my chase" arrives here as "what's going on".)
 
 export function bankOverviewReply(raw: string, state: UserState, snap: Snapshot, now: Date): string | null {
   const scope = namedBank(raw, state);
@@ -1069,6 +1076,8 @@ export function bankOverviewReply(raw: string, state: UserState, snap: Snapshot,
   } else parts.push(`${scope.label}: no balance from it yet.`);
   const txns = (snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns).filter((x) => fits(x) && x.date <= snap.today);
   const latest = txns.filter((x) => x.amount < 0 && !isOwnMove(x)).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.amount - b.amount)).slice(0, 3);
+  const pend = txns.filter((x) => x.pending && x.amount < 0);
+  if (pend.length > 0) parts.push(`Pending: ${pend.length} payment${pend.length > 1 ? 's' : ''}, ${formatExact(pend.reduce((s2, x) => s2 - x.amount, 0))}.`);
   if (latest.length > 0) parts.push(`Latest: ${latest.map((x) => `${formatExact(-x.amount)} ${shownName(x).replace(/[*_`<>]/g, ' ').trim().slice(0, 30)}`).join(', ')} (${formatDayShort(latest[0]!.date)}).`);
   const monthStart = `${snap.today.slice(0, 7)}-01` as IsoDay;
   const month = txns.filter((x) => x.date >= monthStart && !isOwnMove(x) && !(x.amount > 0 && x.type === 'transfer_own'));
