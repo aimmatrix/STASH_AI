@@ -74,7 +74,7 @@ describe('a question that names one of the linked banks', () => {
     expect(out).not.toContain('LOANS GO');
     expect(out.indexOf('Sun 29 Nov')).toBeLessThan(out.indexOf('Sat 28 Nov'));
     // Monday morning, nothing yet this week: the latest ones instead of a dead end.
-    expect(spendListReply('what did I spend this week', { ...twoBanks, txns } as never, snap)).toMatch(/^Nothing spent this week yet\. Your bank has sent payments up to Sun 29 Nov so far; new ones can take a day to show\. Your latest/);
+    expect(spendListReply('what did I spend this week', { ...twoBanks, txns } as never, snap)).toMatch(/^Your bank hasn't sent any payments for this week yet: its latest are from Sun 29 Nov, and new ones can take a day to show\. Your latest/);
   });
 
   it('"what can you tell me about my Chase": its balance at its own time, latest payments, no holder name as the account', () => {
@@ -86,6 +86,7 @@ describe('a question that names one of the linked banks', () => {
     expect(out).toContain('Latest: £10.50 Tesco');
     // "my chase" alone stays the balance answer (balanceTurn.ts).
     expect(bankOverviewReply('my chase', state, snap, new Date('2026-11-30T18:10:00Z'))).toBeNull();
+    expect(bankOverviewReply("what's going on with my chase", state, snap, new Date('2026-11-30T18:10:00Z'))).toMatch(/^Chase Bank: £69\.76/);
   });
 });
 
