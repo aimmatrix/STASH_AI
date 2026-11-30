@@ -76,7 +76,7 @@ function isBankName(s: string): boolean {
 }
 
 /** "my banks", "what banks ?", "which banks are connected", "show my banks" (owner phone test, 17 Nov 2026: widened). */
-const LIST_RE = /^(?:(?:show|list|see|check)(?: me)?(?: all)?(?: of)? my (?:linked |connected )?banks|my (?:linked |connected )?banks|banks|(?:which|what|wat) banks?(?: (?:have i|do i have|are|r|did i|have you got|do you have)(?: got)?(?: linked| connected| added| set up| hooked up)?)?(?: (?:linked|connected))?(?: (?:atm|rn|now|currently|for me))?)$/;
+const LIST_RE = /^(?:(?:show|list|see|check)(?: me)?(?: all)?(?: of)? my (?:linked |connected )?banks|my (?:linked |connected )?banks|banks|how many banks(?: (?:have i|do i have|are)(?: got)?(?: linked| connected| added)?)?(?: (?:linked|connected))?|(?:which|what|wat) banks?(?: (?:have i|do i have|are|r|did i|have you got|do you have)(?: got)?(?: linked| connected| added| set up| hooked up)?)?(?: (?:linked|connected))?(?: (?:atm|rn|now|currently|for me))?)$/;
 const REMOVE_RE = /^(?:please )?(?:remove|disconnect|unlink)(?: my| the)? (.+?)(?: bank account| bank| account)?(?: please)?$/;
 /** A bare LINK from someone who removed their last bank: the add-a-bank page (they have no re-link to send). */
 const LINK_RE = /^(?:link|new link|link my bank|link a bank|send (?:it|the link) again|resend)$/;

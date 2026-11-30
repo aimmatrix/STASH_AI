@@ -127,7 +127,7 @@ import { noteScamLine, scamLineFor } from './scamGuard';
 import { privateModeOn, revealLine, type ReplyLock } from '../lock/privateMode';
 import { helpWithNotMe } from '../lock/notMe';
 import { privateForgetAsk, privateQuestion } from '../copy/security';
-import { asParagraphs, billsMonthReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence, worthShopRead } from './openChat';
+import { asParagraphs, bankOverviewReply, billsMonthReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence, worthShopRead } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { budgetWhyAsked, firstDataAnswer } from './dataAnswers';
 import { spendNet } from './spendNet';
@@ -2829,6 +2829,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
   const transactionAnswer = spendingQuery(raw, snap);
   if (transactionAnswer) { c.readOnly = true; return sayLocked(c, 'payments', 'reply', transactionAnswer); } // (security S4.4: the biggest single payment, shop and amount)
   // OPEN_CHAT_ENABLED: "list everything I spent this week" gets every item by day, from the records (code, not a model).
+  // Owner, 30 Nov 2026 (Lunch Flow): "what can you tell me about my Chase": that bank's balance, latest payments, month and subscriptions.
+  const overview = bankOverviewReply(raw, state, snap, c.now);
+  if (overview) { c.readOnly = true; return sayLocked(c, 'payments', 'reply', overview); }
   const spendList = openChatOn() ? spendListReply(raw, state, snap) : null;
   if (spendList) { c.readOnly = true; return sayLocked(c, 'payments', 'reply', spendList); } // (security S4.4: every payment, shop and amount)
   // Hardening A5 (LLM-1, LLM-5), always on: a request no feature took to pay someone, link a bank or set a reminder, or one that is not

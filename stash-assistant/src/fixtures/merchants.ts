@@ -78,6 +78,8 @@ export const MERCHANTS: { pattern: RegExp; info: MerchantInfo }[] = [
   m(/PURE\s?GYM/i, 'PUREGYM', 'PureGym', 'Health', 'subscription', 'gym'),
   m(/THE\s+GYM\s+GROUP|DAVID\s+LLOYD|ANYTIME\s+FITNESS|FITNESS\s+FIRST|\bGYM\b/i, 'GYM', 'Gym', 'Health', 'subscription', 'gym'),
   m(/PLAYSTATION\s*(?:PLUS|NETWORK)|PS\s*PLUS|GAME\s*PASS|XBOX\s*LIVE/i, 'GAMING SUBSCRIPTION', 'Gaming subscription', 'Subscriptions', 'subscription', 'other'),
+  // Owner, 30 Nov 2026 (Chase via Lunch Flow): AI and work tools people pay for monthly. A list names the company (recurring.ts GENERIC_LABEL_KEYS).
+  m(/ANTHROPIC|CLAUDE\.AI|CLAUDE\s+(?:SUBSCRIPTION|PRO|MAX)|PERPLEXITY|MIDJOURNEY|SUPABASE|VERCEL|GITHUB|NOTION\s*LABS|\bNOTION\.SO\b|CANVA|GOOGLE\s*(?:CLOUD|WORKSPACE)|LINKEDIN\s*PREMIUM|PATREON/i, 'APPS AND TOOLS', 'Apps and tools', 'Subscriptions', 'subscription', 'other'),
   m(/ICLOUD|GOOGLE\s*ONE|DROPBOX|ONEDRIVE|MICROSOFT\s*365|ADOBE|CHATGPT|OPENAI|NORDVPN|AUDIBLE/i, 'CLOUD AND APPS', 'Apps and cloud storage', 'Subscriptions', 'subscription', 'other'),
   m(/APPLE\.COM\/BILL|ITUNES/i, 'APPLE.COM/BILL', 'Apple', 'Subscriptions', 'subscription', 'other'),
 
@@ -165,6 +167,10 @@ export const APP_CATEGORY_RULES: ReadonlyArray<{ pattern: RegExp; category: Cate
   { pattern: /mcdonald|kfc|burger|nando|subway|pizza|domino|chipotle|wagamama|five guys|\bleon\b|\bitsu\b|wasabi/i, category: 'Food' },
   { pattern: /chicken republic|kilimanjaro|tantalizers|mr ?biggs|cold ?stone|sweet sensation|mega chicken|item 7|\bbukka? ?hut\b|chicken ?cottage|\bshawarma\b|\bsuya\b/i, category: 'Food' },
   { pattern: /tesco|sainsbury|asda|aldi|lidl|waitrose|morrisons|co-?op|iceland|whole ?foods|trader joe|m&s\b|marks (?:and|&) spencer|greggs/i, category: 'Food' },
+  // Owner's Chase (Lunch Flow), 30 Nov 2026: £568 at Costco and nights out were "other things".
+  { pattern: /\bcostco\b|\bbooker\b|\bmakro\b|food cent(?:re|er)|mini ?market|\bgrocers?\b|food and wine|food & wine|off licen[cs]e/i, category: 'Food' },
+  { pattern: /\bjerk\b|\bgrill\b|kebab|\bcurry\b|restaurant|\bkitchen\b|\bdiner\b|\bbistro\b|\bwings?\b|\bpapa john|\bfried chicken\b/i, category: 'Food' },
+  { pattern: /cocktail|\bbar\b|\btavern\b|\bbrewery\b|karting|bowl(?:ing)?\b|escape room/i, category: 'Entertainment' },
   { pattern: /shoprite|\bspar\b|justrite|market square|ebeano|\bprovisions?\b|supermarket|\bmarket\b|foodstuffs?/i, category: 'Food' },
   // What people say when there is no shop name: "£8 on lunch", "₦500 pure water".
   { pattern: /\b(?:lunch|dinner|breakfast|brunch|groceries|grocery|food|meal deal|meals?|takeaway|snacks?|canteen|cafeteria|mama put|bukas?)\b/i, category: 'Food' },

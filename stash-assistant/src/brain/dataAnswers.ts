@@ -25,6 +25,7 @@ import {
 import { billDatesUntil, moneyInBetween, nextPayOf, spendingBetween } from './openChat';
 import { balancesOf } from '../bank/balances';
 import { runwayOn } from './runwayTurn';
+import { inBank, namedBank } from './bankScope';
 
 // ---------------------------------------------------------------------------------------------------------------------------------
 // "why is my daily amount so low": how the week was worked out (the fixed explain reply), model or not.
@@ -352,23 +353,38 @@ const PER: Record<string, string> = { weekly: 'a week', fortnightly: 'every two 
 
 /** The subscriptions the engine sees, each with its price and how often, and their monthly total when every one is monthly. */
 export function subscriptionsReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
-  if (!askBare(raw) || !wholeMatch(raw, SUBS_SHAPES)) return null;
-  const all = snap.analysis.obligations.filter((o) => o.status !== 'excluded' && o.kind !== 'savings');
+  // Owner, 30 Nov 2026: "what are my subscriptions on my Chase bank" / "my chase subscriptions": that bank's only (brain/bankScope.ts).
+  const scope = namedBank(raw, state);
+  const ask = scope ? scope.rest : raw;
+  if (!askBare(ask) || !wholeMatch(ask, SUBS_SHAPES)) return null;
+  let all = snap.analysis.obligations.filter((o) => o.status !== 'excluded' && o.kind !== 'savings');
+  if (scope) {
+    const fits = inBank(state, scope.bank);
+    const byId = new Map((snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns).map((x) => [x.id, x]));
+    all = all.filter((o) => {
+      const xs = o.txnIds.map((id) => byId.get(id)).filter((x): x is Txn => !!x);
+      return xs.length > 0 && xs.filter(fits).length * 2 > xs.length;
+    });
+  }
   const subs = all.filter((o) => o.kind === 'subscription').sort((a, b) => b.amount - a.amount);
+  const from = scope ? ` on ${scope.label}` : '';
   const unused = /\b(?:don'?t|do not|never|barely|hardly|not) (?:use|using)\b|\bforgot about\b/.test(wholeAsk(raw));
   if (subs.length === 0) {
     const bills = all.filter((o) => o.kind !== 'housing').sort((a, b) => b.amount - a.amount).slice(0, 4);
     const tail = bills.length > 0 ? ` Your regular bills are ${bills.map((o) => `${o.label} ${billAmount(o.amount)}`).join(', ').replace(/, ([^,]*)$/, ' and $1')}, but those aren't subscriptions.` : '';
-    return { text: `I can't see any subscriptions (like Netflix or Spotify) coming out of your bank.${tail}` };
+    return { text: `I can't see any subscriptions (like Netflix or Spotify) coming out of ${scope ? scope.label : 'your bank'}.${tail}` };
   }
   const monthly = subs.every((o) => o.cadence === 'monthly');
   // (With a total, every line in pounds and pence, so the lines add up to it.)
   const f = monthly && subs.length > 1 ? formatExact : billAmount;
   const lines = subs.map((o) => `• ${o.label} ${f(o.amount)} ${PER[o.cadence] ?? ''}`.trimEnd());
   const total = subs.reduce((s, o) => s + o.amount, 0);
+  // Not all monthly: still one figure, "about £X a month" (each price spread over the year), so the person sees what they all cost.
+  const perMonth = Math.round(subs.reduce((s2, o) => s2 + o.weeklyEquivalent, 0) * 52 / 12);
+  const totalWords = monthly ? `${formatExact(total)} a month in all` : `about ${billAmount(perMonth)} a month in all`;
   const head = unused
-    ? `I can't tell which ones you use, but these are your subscriptions:`
-    : `Your subscriptions${monthly ? `, ${formatExact(total)} a month in all` : ''}:`;
+    ? `I can't tell which ones you use, but these are your subscriptions${from}:`
+    : `Your subscriptions${from}, ${totalWords}:`;
   const end = unused ? `Cancel any you don't use with the company itself; once it stops coming out, I stop setting it aside.` : null;
   const totalLine = unused && monthly ? `${formatExact(total)} a month in all.` : null;
   return { text: [head, lines.join('\n'), [totalLine, end].filter(Boolean).join(' ')].filter(Boolean).join('\n\n') };

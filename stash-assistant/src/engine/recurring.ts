@@ -6,7 +6,7 @@
 // Counting is conservative: bill-like items below 0.8 confidence are asked about
 // but still counted (set aside); only stopped or answered-away items are not.
 import { OCCURRENCES_PER_YEAR } from '../types';
-import type { AnswerRule, Category, IsoDay, Obligation, Txn } from '../types';
+import type { AnswerRule, Category, IsoDay, Obligation, Pence, Txn } from '../types';
 import { diffDays, formatDayMonth } from '../clock';
 import { lookupMerchant } from '../fixtures/merchants';
 import type { MerchantInfo } from '../fixtures/merchants';
@@ -28,7 +28,19 @@ const SAVINGS_WORDS = /\bSAVINGS?\b|\bISA\b/i;
 // policy renewal. Two card payments at one of these about 12 months apart are a yearly bill, not everyday spending.
 const YEARLY_WORDS = /\b(?:RENEWAL|RENEW|ANNUAL|YEARLY|DOMAINS?|HOSTING|LICEN[CS]E|MEMBERSHIP|NAMECHEAP|GODADDY|123[- ]?REG|IONOS|PORKBUN|GANDI|HOVER|CLOUDFLARE|SQUARESPACE|WIX|HOSTINGER|BLUEHOST|SITEGROUND)\b/i;
 const YEARLY_SUBSCRIPTION_WORDS = /\b(?:DOMAINS?|HOSTING|NAMECHEAP|GODADDY|123[- ]?REG|IONOS|PORKBUN|GANDI|HOVER|CLOUDFLARE|SQUARESPACE|WIX|HOSTINGER|BLUEHOST|SITEGROUND)\b/i;
-const YEARLY_AMOUNT_SPREAD = 1.5; // the dearest renewal at most 1.5 x the cheapest (prices move, a different purchase does not)
+const YEARLY_AMOUNT_SPREAD = 1.5;
+// Owner, 30 Nov 2026 (Lunch Flow, Chase UK): a card payment whose merchant name says it is a subscription or membership
+// ("Anthropic Claude Subscription") is one, whether or not the merchant library knows the company.
+const SUBSCRIPTION_WORDS = /\b(?:SUBSCRIPTIONS?|SUBSCRIBE|MEMBERSHIP|MONTHLY PLAN|PREMIUM PLAN)\b/i;
+/**
+ * Library entries that name a KIND of service, not a company ('Video streaming' for HBO Max, NOW TV, DAZN...). A list of someone's
+ * own subscriptions says the company's name, from the payment itself.
+ */
+const GENERIC_LABEL_KEYS = new Set(['VIDEO STREAMING', 'MUSIC STREAMING', 'CLOUD AND APPS', 'APPS AND TOOLS', 'GYM', 'GAMING SUBSCRIPTION']);
+/** FIXED_MONTHLY_RULE: an unknown merchant taking the SAME amount (to the penny) at least this many times, about monthly. */
+const FIXED_MONTHLY_MIN = 3;
+/** ...and at most this much each time (a plan's price; a bigger fixed card payment is rent or a loan, and those need the person's word). */
+const FIXED_MONTHLY_MAX: Pence = 10_000; // the dearest renewal at most 1.5 x the cheapest (prices move, a different purchase does not)
 
 function ruleFor(key: string, rules: AnswerRule[]): AnswerRule | undefined {
   const slug = slugKey(key);
@@ -46,6 +58,7 @@ function isCandidate(t: Txn, info: MerchantInfo | undefined, keepRule: boolean):
   if (keepRule) return true;
   if (t.type === 'direct_debit' || t.type === 'standing_order') return true;
   if (isPersonToPerson(t)) return true;
+  if (!info && SUBSCRIPTION_WORDS.test(`${t.description ?? ''} ${t.counterparty ?? ''}`)) return true;
   return !!info?.kind && BILL_KINDS.has(info.kind);
 }
 
@@ -66,6 +79,7 @@ function inferKind(
   if (BILL_WORDS.test(text)) return 'bill';
   if (SAVINGS_WORDS.test(text)) return 'savings';
   if (YEARLY_SUBSCRIPTION_WORDS.test(text)) return 'subscription';
+  if (SUBSCRIPTION_WORDS.test(text)) return 'subscription';
   return 'other';
 }
 
@@ -81,9 +95,17 @@ function categoryFor(kind: Kind, info: MerchantInfo | undefined): Category {
   }
 }
 
-function labelFor(kind: Kind, key: string, info: MerchantInfo | undefined, p2p: boolean, rule?: AnswerRule): string {
+/** The company's own name from a payment ('HBO Max'), when it is short and plain; undefined otherwise. */
+function ownName(t: Txn | undefined): string | undefined {
+  const raw = (t?.counterparty || t?.description || '').replace(/[*_`<>]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!raw || raw.length > 30 || /\d{4,}/.test(raw)) return undefined;
+  return raw === raw.toUpperCase() ? titleCaseKey(raw) : raw;
+}
+
+function labelFor(kind: Kind, key: string, info: MerchantInfo | undefined, p2p: boolean, rule?: AnswerRule, latest?: Txn): string {
   if (rule?.meaning === 'rent') return 'Rent';
   if (p2p) return titleCaseKey(key);
+  if (info && GENERIC_LABEL_KEYS.has(info.key)) return ownName(latest) ?? info.label;
   if (info && info.kind === kind) return info.label;
   if (kind === 'housing') return /MORTGAGE/i.test(key) ? 'Mortgage' : 'Rent';
   return info?.label ?? titleCaseKey(key);
@@ -121,6 +143,40 @@ function isYearlyRenewal(list: Txn[]): boolean {
   return list.some((t) => YEARLY_WORDS.test(`${t.description ?? ''} ${t.counterparty ?? ''}`));
 }
 
+/** Payments grouped by their exact amount (pence), each group in date order. */
+function byAmount(list: Txn[]): Txn[][] {
+  const m = new Map<number, Txn[]>();
+  for (const t of list) (m.get(t.amount) ?? m.set(t.amount, []).get(t.amount)!).push(t);
+  return [...m.values()].map((g) => [...g].sort((a, b) => a.date.localeCompare(b.date)));
+}
+
+/**
+ * FIXED_MONTHLY_RULE (owner, 30 Nov 2026: Chase via Lunch Flow names "Anthropic", "Supabase", "Lyca Mobile" plainly, and none is in the
+ * merchant library): card payments at a merchant the library does not know are a regular payment when at least FIXED_MONTHLY_MIN of
+ * them are the SAME amount to the penny and about a month apart. Shops and restaurants never charge the same pence month after month;
+ * a plan does. Only those payments make the regular one (the merchant's other, different amounts are left as spending).
+ */
+function fixedMonthly(list: Txn[]): Txn[] | null {
+  const best = byAmount(list).filter((g) => g.length >= FIXED_MONTHLY_MIN && -g[0].amount <= FIXED_MONTHLY_MAX).sort((a, b) => b.length - a.length)[0];
+  if (!best) return null;
+  const cad = detectCadence(best.map((t) => t.date));
+  return cad.cadence === 'monthly' ? best : null;
+}
+
+/**
+ * Card payments at one subscription merchant that are really two or more plans side by side ('Amazon Prime' £8.99 and 'Prime Video'
+ * £4.99 both read as AMAZON PRIME; several Apple plans): when two or more exact amounts each come up at least twice AND their runs of
+ * dates overlap, each amount is its own regular payment. A price rise (the old amount stops, the new one starts) never overlaps, so it
+ * stays one payment. Card payments only: a direct debit that varies (energy) is one bill.
+ */
+function splitPlans(list: Txn[]): Txn[][] {
+  if (!list.every((t) => t.type === 'card')) return [list];
+  const runs = byAmount(list).filter((g) => g.length >= 2);
+  if (runs.length < 2) return [list];
+  const overlap = runs.some((a, i) => runs.some((b, j) => i !== j && a[0].date <= b[b.length - 1].date && b[0].date <= a[a.length - 1].date));
+  return overlap ? runs : [list];
+}
+
 export function detectObligations(
   txns: Txn[], asOf: IsoDay, opts: { rules?: AnswerRule[]; incomeWeekly?: number } = {},
 ): Obligation[] {
@@ -149,13 +205,25 @@ export function detectObligations(
   // A payment is given back only when the refunds against it cover all of it; a part refund leaves a payment.
   const refundedOf = new Map<string, number>();
   for (const t of txns) if (t.refundOf && t.amount > 0) refundedOf.set(t.refundOf, (refundedOf.get(t.refundOf) ?? 0) + t.amount);
+  const fixedKeys = new Set<string>();
   for (const [key, list] of maybeYearly) {
     const kept = list.filter((t) => (refundedOf.get(t.id) ?? 0) < Math.abs(t.amount));
-    if (!groups.has(key) && isYearlyRenewal(kept)) groups.set(key, kept);
+    if (groups.has(key)) continue;
+    if (isYearlyRenewal(kept)) groups.set(key, kept);
+    else {
+      const fixed = fixedMonthly(kept);
+      if (fixed) { groups.set(key, fixed); fixedKeys.add(key); }
+    }
+  }
+
+  const runs: [string, Txn[], boolean][] = [];
+  for (const [key, list] of groups) {
+    const plans = splitPlans(list);
+    for (const p of plans) runs.push([key, p, plans.length > 1]);
   }
 
   const out: Obligation[] = [];
-  for (const [key, list] of groups) {
+  for (const [key, list, split] of runs) {
     const g = [...list].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
     if (g.length < 2) continue; // a single sighting is not a cycle
     const dates = g.map((t) => t.date);
@@ -172,7 +240,9 @@ export function detectObligations(
     const info = lookupMerchant(`${latest.description ?? ''} ${latest.counterparty ?? ''}`.trim());
     const p2p = g.filter(isPersonToPerson).length * 2 > g.length;
     const rule = ruleFor(key, rules);
-    const kind = inferKind(key, descriptions.join(' '), info, p2p, rule, weeklyEquivalent, opts.incomeWeekly);
+    const inferred = inferKind(key, descriptions.join(' '), info, p2p, rule, weeklyEquivalent, opts.incomeWeekly);
+    // FIXED_MONTHLY_RULE: the same small price every month at a company the library does not know is a subscription.
+    const kind: Kind = inferred === 'other' && fixedKeys.has(key) ? 'subscription' : inferred;
 
     const confidence = confidenceScore({
       regularity: cad.regularity, amounts, sightings: g.length, lastSeen, asOf,
@@ -214,7 +284,7 @@ export function detectObligations(
       : nextOnOrAfter(lastSeen, cad.cadence, asOf, { dayOfMonth: dom, intervalDays: cad.intervalDays });
 
     const ob: Obligation = {
-      id: `obl_${slugKey(key)}`, key, label: labelFor(kind, key, info, p2p, rule), kind,
+      id: split ? `obl_${slugKey(key)}_${amount}` : `obl_${slugKey(key)}`, key, label: (split && !p2p ? ownName(latest) : undefined) ?? labelFor(kind, key, info, p2p, rule, latest), kind,
       category: categoryFor(kind, info), cadence: cad.cadence, amount, weeklyEquivalent,
       txnIds: g.map((t) => t.id), confidence, status, counted, reasons,
     };

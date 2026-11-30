@@ -149,7 +149,7 @@ function rowsNamed(rows: BalanceRow[], words: string[], bare = false): BalanceRo
 }
 
 /** "5:50pm" today, "9:14am Fri 14 Nov" another day, in their time zone. */
-function whenRead(at: Date, now: Date, tz: string): string {
+export function whenRead(at: Date, now: Date, tz: string): string {
   const p = localParts(at, tz);
   const h12 = p.hour % 12 === 0 ? 12 : p.hour % 12;
   const time = `${h12}:${String(p.minute).padStart(2, '0')}${p.hour < 12 ? 'am' : 'pm'}`;
@@ -188,10 +188,30 @@ export function accountsReply(state: UserState, raw: string, o: { now: Date }): 
   if (!b.linked) return [copy.balanceNoBank(multiBankOn())];
   if (b.rows.length === 0) return [copy.balanceNotYet()];
   const own = state.profile.currency ?? 'GBP';
-  const at = b.oldestAt ? new Date(b.oldestAt) : null;
-  const asOf = at ? whenRead(at, o.now, timeZoneFor(state.profile)) : undefined;
-  const lines = (rows: BalanceRow[]) => rows.map((r) => ({ bank: r.bank, account: r.account, balance: r.balance, own: r.currency === own, currency: r.currency, card: r.card }));
-  const some = (rows: BalanceRow[]): string[] => (rows.length === 1 ? [copy.someBalances(lines(rows), { ...(asOf ? { asOf } : {}) })] : copy.balanceBubbles(lines(rows), { ...(asOf ? { asOf } : {}) }));
+  const tz = timeZoneFor(state.profile);
+  // Owner, 30 Nov 2026 (Lunch Flow test): "what about my Chase" said "as of 19 Nov" because ANOTHER bank (a sandbox one) was last read
+  // then. The time said is that of the banks in the answer: the oldest of THOSE rows. When the banks listed were read at clearly
+  // different times (over two hours apart), each bank's heading carries its own time instead of one old time for all.
+  const oldestOf = (rows: BalanceRow[]): string | undefined => {
+    const ts = rows.map((r) => (r.at ? Date.parse(r.at) : NaN)).filter(Number.isFinite);
+    return ts.length ? whenRead(new Date(Math.min(...ts)), o.now, tz) : undefined;
+  };
+  const spread = (rows: BalanceRow[]): boolean => {
+    const ts = rows.map((r) => (r.at ? Date.parse(r.at) : NaN)).filter(Number.isFinite);
+    return ts.length > 1 && Math.max(...ts) - Math.min(...ts) > 2 * 3_600_000;
+  };
+  const lines = (rows: BalanceRow[], perBank = false) => rows.map((r) => ({
+    bank: perBank && r.at ? `${r.bank} (as of ${whenRead(new Date(r.at), o.now, tz)})` : r.bank,
+    account: r.account, balance: r.balance, own: r.currency === own, currency: r.currency, card: r.card,
+  }));
+  const timed = (rows: BalanceRow[]): { asOf?: string } => {
+    if (spread(rows)) return {};
+    const asOf = oldestOf(rows);
+    return asOf ? { asOf } : {};
+  };
+  const some = (rows: BalanceRow[]): string[] => (rows.length === 1
+    ? [copy.someBalances(lines(rows), timed(rows))]
+    : copy.balanceBubbles(lines(rows, spread(rows)), timed(rows)));
   if (ask.scope === 'cards') {
     const cards = b.rows.filter((r) => r.card);
     if (cards.length === 0) return [copy.noCards()];
@@ -202,5 +222,5 @@ export function accountsReply(state: UserState, raw: string, o: { now: Date }): 
     if (rows.length === 0) return null; // none of their accounts: not this question ("how much is in my wallet")
     return some(rows);
   }
-  return copy.balanceBubbles(lines(b.rows), { ...(asOf ? { asOf } : {}), missing: b.missing, ...(b.missingBanks ? { missingBanks: b.missingBanks } : {}) });
+  return copy.balanceBubbles(lines(b.rows, spread(b.rows)), { ...timed(b.rows), missing: b.missing, ...(b.missingBanks ? { missingBanks: b.missingBanks } : {}) });
 }
