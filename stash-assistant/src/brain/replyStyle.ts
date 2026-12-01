@@ -639,6 +639,9 @@ export function recapAsked(raw: string): boolean {
  * own messages (never a model's memory of the chat, which mixed up days on the live rig). Null when the text is not that question.
  * `turns` are their own messages, oldest first, each with its local day, the current message left out.
  */
+/** A message that only follows up, thanks, corrects or answers the one before (normalised): never its own line in a recap. */
+const RECAP_FOLLOW_UP = /^(?:and\b|what about\b|how about\b|is (?:that|it|this) |was (?:that|it) |why\b|how come\b|thanks?\b|thank you\b|thx\b|cheers\b|ta\b|ok\b|okay\b|hmm+\b|wait\b|actually\b|sorry\b|make it\b|change it\b|it was\b|no\b|nah\b|nope\b|yes\b|yeah\b|yep\b|sure\b|cancel (?:that|it|this)\b|never ?mind\b|leave it\b|forget (?:it|that)\b|lol\b|haha|great\b|perfect\b|nice\b|cool\b|got it\b|how are (?:you|u)\b|hows it going\b|the (?:first|second|other|last|gym|[a-z]+) one\b)/;
+
 export function recapReply(raw: string, turns: RecapTurn[], today: string, words: (day: string) => string): string | null {
   const m = RECAP_ASK.exec(normaliseText(raw).replace(/\s+/g, ' ').trim());
   if (!m) return null;
@@ -650,7 +653,9 @@ export function recapReply(raw: string, turns: RecapTurn[], today: string, words
     const n = normaliseText(t.text);
     const key = `${t.day}|${n}`;
     // (Review fix 2, finding 9: notes, "what do you remember" and role-play wishes are not things they asked about either.)
-    if (n.split(' ').length < 2 || RECAP_ASK.test(n) || readStylePref(t.text) !== null || COMMAND.test(n) || seen.has(key)
+    // (Live test, 1 Dec 2026: "thanks that's helpful", "why so much", "cancel that", "wait sorry it was £75" were listed as things asked
+    // about: a follow-up, a thank-you or a correction belongs to the request before it, which is listed instead.)
+    if (n.split(' ').length < 2 || RECAP_FOLLOW_UP.test(n) || RECAP_ASK.test(n) || readStylePref(t.text) !== null || COMMAND.test(n) || seen.has(key)
       || noteRequest(t.text) !== null || asksWhatIRemember(t.text) || looksLikePromptAttack(t.text)) return false;
     seen.add(key);
     return true;

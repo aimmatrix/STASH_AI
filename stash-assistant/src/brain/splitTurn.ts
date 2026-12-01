@@ -27,7 +27,8 @@ import type { Basket, CurrencyCode, Deps, IsoDay, KnowledgeItem, OutboundKind, P
 import { featureOn, oweOn } from '../features';
 import { addDays, diffDays } from '../clock';
 import { MANUAL_MERGE_WINDOW_DAYS } from '../bank/sync';
-import { currentCurrency } from '../money';
+import { currentCurrency, parseMoney } from '../money';
+import { logAskReply } from './plainWords';
 import { bankName } from '../engine/questions';
 import { resolveMoves } from '../engine/moves';
 import { owedShare, splitEvenly, splitsPerDay, type SplitRefusal, type SplitShares } from '../engine/split';
@@ -1150,3 +1151,46 @@ export function undoSplitCancel(state: UserState, ch: Extract<UndoChange, { kind
 }
 
 export { leftOf as splitLeft };
+
+/**
+ * Live test (1 Dec 2026): "Split £60 for dinner: £30 each for you and Jay. Shall I save it?" then "wait sorry it was £75" (or "make it
+ * £75", "actually £75", "it was 75 not 60") got "I haven't logged anything lately, so there's nothing to change." and the split was left
+ * half-open. A new figure for the bill is this read-back's own: the same people, the new total, split the same way (evenly when it was
+ * even; an owe of one person's whole amount becomes the new amount). Null when it is not a new figure, or the read-back is tied to a
+ * payment already in Stash or a receipt (its amount comes from there), or the shares were typed by hand. Nothing is saved: the yes still is.
+ */
+export function splitAmountFix(raw: string, draft: SplitDraft): SplitDraft | null {
+  const to = splitAmountSaid(raw, draft);
+  if (to === null || to === draft.totalMinor) return null;
+  const names = draft.people.map((p) => p.name);
+  let shares: SplitShares | { refused: SplitRefusal };
+  if (draft.owed && draft.people.length === 1 && draft.totalMinor === draft.people[0].owedMinor) shares = owedShare(names[0], to, draft.currency);
+  else {
+    const before = splitEvenly(draft.totalMinor, names, draft.currency);
+    const even = !('refused' in before) && before.ownShareMinor === draft.ownShareMinor
+      && before.people.every((p, i) => p.owedMinor === draft.people[i].owedMinor);
+    if (!even) return null;
+    shares = splitEvenly(to, names, draft.currency);
+  }
+  if ('refused' in shares) return null;
+  return { ...draft, totalMinor: shares.totalMinor, ownShareMinor: shares.ownShareMinor, people: shares.people };
+}
+
+/**
+ * The new figure a reply to a split read-back gives for the bill (see splitAmountFix), or null. A figure with no money sign ("make that
+ * 2") counts only with "not <the old figure>" beside it: it may be a count.
+ */
+export function splitAmountSaid(raw: string, draft: SplitDraft): Pence | null {
+  if (draft.spendTxnId || draft.askTxnId || draft.basketId) return null;
+  if (!/[£₦$€]|\bquid\b|\bpounds?\b|\d\.\d{2}\b|\bnot\s+£?\d/i.test(raw)) return null;
+  // ("yes but make it £40", "no it was £40", "nah, £40 instead": the yes or no only leads into the new figure. A bare "yes £40" / "no £30"
+  // stays as it was read before: not clearly a new total.)
+  const rest = raw.trim().replace(/^(?:yes|yeah|yea|yep|yup|yh|ok|okay|no|nah|nope)\b[\s,.!]*(?:but\s+|wait\s+|sorry\s+|actually\s+)?/i, '');
+  // ("yes but £40": a "but" makes a bare figure the change.)
+  const butFigure = /^(?:yes|yeah|yea|yep|yup|yh|ok|okay|no|nah|nope)\b[\s,.!]*(?:but|wait|sorry|actually)\s+/i.test(raw.trim())
+    && /^£?\d{1,5}(?:\.\d{1,2})?$/.test(rest.trim()) ? (rest.trim().startsWith('£') ? rest.trim() : `£${rest.trim()}`) : null;
+  const read = butFigure ? { kind: 'amount' as const, amount: butFigure } : logAskReply(rest || raw, draft.label);
+  if (read?.kind !== 'amount') return null;
+  const to = parseMoney(read.amount);
+  return to !== null && to > 0 ? to : null;
+}

@@ -65,6 +65,9 @@ export async function billingReply(deps: Deps, state: UserState, raw: string, no
   }
   // Someone who paid but has no stored customer (the simulator, or a record from before customers were kept): no page to open.
   if (!founder && everPaid(p)) { await say('billing', bc.manageByEmail()); return true; }
+  // Live test (1 Dec 2026): a bare "cancel" with nothing open, from someone who never paid, is almost never about billing (it came just
+  // after a group link was closed and got "you haven't subscribed to Stash"): the plain line. "cancel my subscription" is answered below.
+  if (!founder && BARE_CANCEL_RE.test(plain(raw)) && !BILLING_RE.test(plain(raw))) { await say('billing', bc.NOTHING_OPEN_TO_CANCEL); return true; }
   // Never paid: nothing to cancel. With the trial over, the way to start is added.
   const phase = trialPhase(p, now);
   const price = priceForUser(p);

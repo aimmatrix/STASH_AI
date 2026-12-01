@@ -31,6 +31,9 @@ export function manageByEmail(): string {
   return "I can't open your billing from here. Email support@stashai.co.uk and we'll sort it out.";
 }
 
+/** A bare "cancel" with nothing open, from someone who never subscribed (live test, 1 Dec 2026). */
+export const NOTHING_OPEN_TO_CANCEL = "There's nothing open to cancel right now.";
+
 /** They never subscribed. With the trial over, the pay link is added. */
 export function nothingToCancel(restart: { url: string; price: string } | null): string {
   return restart

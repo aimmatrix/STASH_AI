@@ -81,8 +81,9 @@ describe('G1a. what the open reply\'s prompt says', () => {
     const line = replyUserText('', { replyDetail: 'normal', memory: [] } as unknown as ChatContext).length;
     const open = [SYSTEM_PROMPT, SECURITY_RULES, OPEN_CHAT_RULES, GUARD_RULES, STYLE_RULE].join(' ').length + line;
     const plain = [SYSTEM_PROMPT, SECURITY_RULES, GUARD_RULES, STYLE_RULE].join(' ').length + line;
-    expect(open).toBeLessThan((6309 + 327) * 1.1);
-    expect(plain).toBeLessThan((3128 + 327) * 1.1);
+    // (1 Dec 2026, live test: +100 for 'Asked "is that a lot?", give a view from their figures, never "it depends". Never describe yourself.')
+    expect(open).toBeLessThan((6309 + 327 + 100) * 1.1);
+    expect(plain).toBeLessThan((3128 + 327 + 100) * 1.1);
   });
 });
 
