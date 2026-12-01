@@ -25,6 +25,10 @@
  *
  * Paths that vercel.json forwards to another server (the pay and request pages)
  * are left alone: that server sends its own, stricter headers.
+ *
+ * Strict-Transport-Security is NOT set here on purpose. Vercel already sends it
+ * for this domain. Adding includeSubDomains or preload would break
+ * links.stashai.co.uk (Resend click tracking), which has no HTTPS certificate.
  */
 'use strict';
 
