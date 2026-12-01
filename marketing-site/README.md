@@ -54,6 +54,9 @@ Run it again, and commit the result, after you:
 - edit an inline `<script>` in `reset-password.html` or `audit.html` (those two
   pages only run scripts whose hash is in the policy, so an edited script is
   blocked on the live site until you regenerate);
+- add, rename or remove a `<script src>` on `audit.html` (that page may only load
+  the script files named in its policy; they are allowed on stashai.co.uk and
+  www only, so /audit's script files are blocked on preview addresses);
 - make any page load from, or send to, a new outside host (add the host in the
   script first, or the browser blocks it).
 

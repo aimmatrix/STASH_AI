@@ -14,6 +14,10 @@
  * of each inline script, computed here):
  *   /reset-password   carries a password-recovery token in the URL
  *   /audit            holds a session token and reads a bank statement
+ * /audit also loads a few script files; it may load exactly those files from
+ * stashai.co.uk and nothing else from this domain (other paths here, like the
+ * pay server's /assets/split.*, are answered by another server). On a preview
+ * or vercel.app address those files are blocked, so test /audit on the live domain.
  * EDITING AN INLINE SCRIPT ON EITHER PAGE CHANGES ITS HASH. Run this script again
  * afterwards, or the browser will refuse to run the edited script on the live
  * site. __tests__/siteSecurityHeaders.test.ts fails until you do.
@@ -39,6 +43,8 @@ const path = require('path');
 const SITE_DIR = path.join(__dirname, '..', '..', 'marketing-site');
 const VERCEL_JSON = path.join(SITE_DIR, 'vercel.json');
 
+/** The addresses the site is served at; exact script files on /audit are allowed from these. */
+const SITE_ORIGINS = ['https://stashai.co.uk', 'https://www.stashai.co.uk'];
 const SUPABASE = 'https://inilmwnucqhxdnznlidt.supabase.co';
 const SIGNUP_API = 'https://stash-assistant-production.up.railway.app';
 const FONT_CSS = ['https://fonts.googleapis.com', 'https://api.fontshare.com'];
@@ -73,6 +79,19 @@ function scriptHashes(file) {
     const html = fs.readFileSync(path.join(SITE_DIR, file), 'utf8');
     if (html.includes('\r')) throw new Error(`${file} has CRLF line endings; hashes would not match what the browser sees`);
     return inlineScripts(html).map(sha256);
+}
+
+/** Each same-site script file a page loads, as a full URL on every site address. */
+function scriptFiles(file) {
+    const html = fs.readFileSync(path.join(SITE_DIR, file), 'utf8');
+    const out = [];
+    for (const m of html.matchAll(/<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi)) {
+        const src = m[1];
+        if (/^https?:\/\//i.test(src)) continue; // outside hosts are checked by the test
+        if (!src.startsWith('/')) throw new Error(`${file} loads ${src}; use an absolute path (/js/...) so the policy can name it`);
+        for (const origin of SITE_ORIGINS) out.push(origin + src.split(/[?#]/)[0]);
+    }
+    return out;
 }
 
 function csp(directives) {
@@ -120,7 +139,7 @@ function policies() {
         }),
         audit: csp({
             ...COMMON,
-            'script-src': ["'self'", ...scriptHashes(STRICT_PAGES.audit)],
+            'script-src': [...scriptFiles(STRICT_PAGES.audit), ...scriptHashes(STRICT_PAGES.audit)],
             'img-src': ["'self'", 'data:', 'blob:'],
             'connect-src': ["'self'", SUPABASE, 'https://itunes.apple.com'],
             'form-action': ["'self'"],
@@ -202,7 +221,7 @@ function render(config, headers) {
     return `${JSON.stringify({ ...config, headers }, null, 2)}\n`;
 }
 
-module.exports = { build, inlineScripts, forwardedPrefixes, STRICT_PAGES, SITE_DIR, VERCEL_JSON };
+module.exports = { build, inlineScripts, scriptFiles, forwardedPrefixes, STRICT_PAGES, SITE_DIR, VERCEL_JSON };
 
 if (require.main === module) {
     const current = fs.readFileSync(VERCEL_JSON, 'utf8');

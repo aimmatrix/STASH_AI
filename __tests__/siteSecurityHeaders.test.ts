@@ -88,6 +88,16 @@ describe('site security headers', () => {
         expect(html).not.toMatch(/javascript:/i);
     });
 
+    it('/audit allows only its own script files from this domain', () => {
+        const scripts = directive(headersFor('/audit')['Content-Security-Policy'][0], 'script-src');
+        expect(scripts).not.toContain("'self'");
+        const html = fs.readFileSync(path.join(SITE_DIR, 'audit.html'), 'utf8');
+        const srcs = [...html.matchAll(/<script\b[^>]*\bsrc="(\/[^"]+)"/gi)].map((m) => m[1]);
+        expect(srcs.length).toBeGreaterThan(0);
+        for (const src of srcs) expect(scripts).toContain(`https://stashai.co.uk${src}`);
+        expect(scripts.filter((s) => s.startsWith('https://'))).toHaveLength(srcs.length * 2);
+    });
+
     it.each(PAGES)('%s only loads from hosts its policy allows', (urlPath, file) => {
         const csp = headersFor(urlPath.split('?')[0])['Content-Security-Policy'][0];
         const html = fs.readFileSync(path.join(SITE_DIR, file), 'utf8');
