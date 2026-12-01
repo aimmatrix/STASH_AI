@@ -85,7 +85,9 @@ import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPar
 import { PAYEE_FLOW_MS, dropSignupPayeeAsk, payeeTurn } from './payeeTurn';
 import { requestTurn, takeWaiting } from './requestTurn';
 import { remindTurn } from './remindTurn';
-import { SEND_FLOW_MS, canSend, notMeSendTurn, readSendSentence, sendMoneyTurn } from './sendMoneyTurn';
+import { SEND_FLOW_MS, canSend, notMeSendTurn, payeeBook, readSendSentence, sendMoneyTurn } from './sendMoneyTurn';
+import { enoughAsAfford, readEnoughToSend, readSendOpener } from './moneyTalk';
+import * as sendCopy from '../copy/sendMoney';
 import { payLinkTurn } from './payLinkTurn';
 import { readSendAny } from './sendRead';
 import { amountWords, checkActionSay, readActionWords, type ActionRewrite } from './actionWords';
@@ -133,7 +135,7 @@ import { runwayOn, runwayTurn } from './runwayTurn';
 import { budgetWhyAsked, firstDataAnswer } from './dataAnswers';
 import { spendNet } from './spendNet';
 import { howToReply } from './howToTurn';
-import { accountsAsk, accountsReply } from './balanceTurn';
+import { accountsAsk, accountsReply, balanceFollow, balanceFollowReply, balanceJustTold, moneyOnHand } from './balanceTurn';
 import { AMOUNT_CHANGE, CLEAR_CANCEL, CORRECTION_ANY, HARMLESS, pastYesFillers, plainNo, plainYes, readReply, strictYesRaw, type RestRead, doubtMarks } from './replyRead';
 import { correctionShape, correctsLast, followUpShape, goalsNamedIn, kindsOf, plainForCode, questionShape, rulesOwnQuestion } from './askRead';
 import { accountCompareReply, asksSomething as asksQuestion, cantLine, codeAnswer, gotLead, namesOther, namesShop, payDayReply, shortMonthReply, type CodeReply } from './askAnswers';
@@ -149,7 +151,7 @@ import { budgetRemoveReply, planAutoTurn, planFlowTurn, planOfferDue, planOfferF
 import * as planCopy from '../copy/plan';
 import * as modelRead from '../copy/modelRead';
 import { adviceReason, DENIAL_REASON, guardReply, unsafeReason } from './guard';
-import { deflection, gibberish, offMoney, ownMoveSides, payAskAsSend } from './deflect';
+import { deflection, gibberish, offMoney, ownMoveSides, payAskAsSend, payAskOpen } from './deflect';
 import { ownAccountNamed, payFromBank, payOwnCard } from './ownAccounts';
 import { CANT_MOVE_OWN, GENERAL_MISS, MONEY_ONLY, NOT_FOLLOWED, ownAccountPay } from '../copy/openChat';
 import { dropClosingOffer, generalMoneyAsk, typedNumbers } from './generalAsk';
@@ -789,6 +791,8 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // typed, into the one sentence that action reads, before any handler reads the text. Rules only, no model; a rewrite is kept only when
   // that action's own reader takes it, and each action keeps its read-back, yes and bank approval. Not while linking a bank (its own
   // step reads every message) and never for a photo's words.
+  /** Money talk: a second send typed in the same text ("… and £30 to mum"), said back at the end of the first one's read-back. */
+  let sendThen: string | undefined;
   if (raw && !c.images && !c.rewritten && !isLinking(state)) {
     const sendAsk = c.sendAsk && recent(c.sendAsk.at, c.now, SEND_ASK_MS) ? c.sendAsk : undefined;
     c.sendAsk = undefined;
@@ -798,7 +802,21 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
     if (sendAsk && lone) raw = `send ${formatExact(lone)} to ${sendAsk.name}`;
     else if (sendAsk?.amountMinor && who) raw = `send ${formatExact(sendAsk.amountMinor)} to ${who}`;
     else {
-      const plain = readActionWords(raw, { state, now: c.now, today: toLocalIsoDay(c.now, timeZoneFor(state.profile)) });
+      // Money talk (owner, 1 Dec 2026; brain/moneyTalk.ts): a send that is not yet whole ("pay jay", "send money", "send him another 10",
+      // "send jay the same again", "jay 20" for someone saved): the missing piece is asked for, or the text is read as the one sentence
+      // the send step takes. Nothing is set up here: the send step's limits, read-back and YES all follow.
+      const opener = sendMoneyOn() && lettable(state.flow) && !state.profile.paused ? readSendOpener(raw, state, payeeBook(state, deps, c.userId), sendAsk) : null;
+      if (opener && opener.kind !== 'send') {
+        if (!canSend(state, deps)) return noPayBank(c);
+        if (opener.kind === 'ask_both') { state.sendAsk = { name: '', at: nowIso(c) }; return sayIt('question', sendCopy.WHO_AND_HOW_MUCH); }
+        if (opener.kind === 'ask_who') { state.sendAsk = { name: '', amountMinor: opener.amountMinor, at: nowIso(c) }; return sayIt('question', actionCopy.sendWho(formatExact(opener.amountMinor))); }
+        state.sendAsk = { name: opener.name, at: nowIso(c) };
+        const hand = opener.exact && balanceOn() && !privateModeOn(state) ? moneyOnHand(state) : null;
+        return sayIt('question', opener.exact ? sendCopy.howMuchExact(opener.name, hand ? formatExact(hand.total) : undefined)
+          : opener.last ? sendCopy.howMuchLast(opener.name, formatExact(opener.last)) : actionCopy.sendHowMuch(opener.name));
+      }
+      if (opener) { raw = opener.sentence; sendThen = opener.then; }
+      const plain = opener ? null : readActionWords(raw, { state, now: c.now, today: toLocalIsoDay(c.now, timeZoneFor(state.profile)) });
       if (plain?.kind === 'send_ask' && plain.name) {
         if (!canSend(state, deps)) return noPayBank(c);
         state.sendAsk = { name: plain.name, at: nowIso(c) };
@@ -838,7 +856,46 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
       return sayIt('question', actionCopy.sendWho(formatExact(amountOnly)));
     }
   }
-  if (await sendMoneyTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt, sayPayeeDetails: (kind, text, o) => sayLocked(c, 'payee_details', kind, text, o), handOver: (rest) => { restOnly = rest; }, offer: (command) => { c.offerNext = command; } })) return;
+  // Money talk (owner, 1 Dec 2026): the next thing said after a balance ("is that up to date?", "refresh it", "and my savings?", "which
+  // bank is that", "that's wrong") is answered about that balance, by rule (brain/balanceTurn.ts). Only while the balance is Stash's last
+  // message and recent, with nothing open. "refresh it" reads the bank again first. A locked topic, as the balance is.
+  if (raw && lettable(state.flow) && !isLinking(state) && !state.profile.paused && !c.images && balanceJustTold(state, c.now)) {
+    const follow = balanceFollow(raw);
+    const refreshed = follow?.kind === 'refresh' ? await freshBalances(c) : false;
+    const told = follow ? balanceFollowReply(state, raw, { now: c.now, refreshed }) : null;
+    if (told) { c.readOnly = true; return sayLocked(c, 'balance', 'reply', told.join('\n\n')); }
+  }
+  // Money talk: "do I have enough to send Jay £20", "how much will I have left if I send £200 to Jay": the balance and the send in one
+  // answer, and a yes to it sets the send up (its read-back and YES follow, as for any send). With no balance to read it goes on as before.
+  if (raw && lettable(state.flow) && !isLinking(state) && !state.profile.paused && !c.images && sendMoneyOn() && balanceOn()) {
+    const enough = readEnoughToSend(raw, state);
+    if (enough) {
+      await freshBalances(c);
+      const hand = moneyOnHand(state);
+      if (hand) {
+        const amount = formatExact(enough.amountMinor);
+        const fits = hand.most >= enough.amountMinor;
+        const offer = fits && canSend(state, deps) && !privateModeOn(state);
+        if (offer) c.offerNext = `send ${amount} to ${enough.name}`;
+        c.readOnly = true;
+        const d = { amount, name: enough.name, have: formatExact(hand.total), left: formatExact(Math.max(0, hand.total - enough.amountMinor)), offer };
+        const line = !fits ? sendCopy.enoughNo({ amount, name: enough.name, have: d.have, short: formatExact(enough.amountMinor - hand.most) })
+          : enough.left ? sendCopy.leftAfter(d) : sendCopy.enoughYes(d);
+        return sayLocked(c, 'balance', offer ? 'question' : 'reply', line);
+      }
+    }
+  }
+  // Money talk: "have I got enough for a £60 jacket" is "can I afford a £60 jacket" (it was logged as a £60 spend).
+  if (raw && lettable(state.flow) && !isLinking(state)) { const afford = enoughAsAfford(raw); if (afford) raw = afford; }
+  // (Money talk: "send £20 to jay and £30 to mum": the first one's read-back ends with how to send the second.)
+  const sayFirst: Say = !sendThen ? sayIt : (kind, text, o) => {
+    // (Only on the first one's own question, its read-back or its details question: a refusal says nothing about a next one.)
+    if (!sendThen || kind !== 'question') { sendThen = undefined; return sayIt(kind, text, o); }
+    const note = `\n${sendCopy.thenSend(sendThen)}`;
+    sendThen = undefined;
+    return sayIt(kind, `${text}${note}`, o?.threadMask ? { ...o, threadMask: { full: `${o.threadMask.full}${note}`, kept: `${o.threadMask.kept}${note}` } } : o);
+  };
+  if (await sendMoneyTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayFirst, sayPayeeDetails: (kind, text, o) => sayLocked(c, 'payee_details', kind, text, o), handOver: (rest) => { restOnly = rest; }, offer: (command) => { c.offerNext = command; } })) return;
   if (restOnly !== undefined) raw = restOnly;
   const payeeHeld = state.flow?.type === 'payee' ? state.flow : undefined;
   // Owner, 21 Nov 2026: sign-up's payment-profile step (brain/linking.ts signupPayeeAsk) is a payee flow of its own: read here as one, then
@@ -1030,6 +1087,33 @@ async function currentSnapshot(c: Ctx, snap: Snapshot): Promise<Snapshot> {
     const fresh = out && out.status === 'ok' ? refresh(c.state, c.now) : snap;
     noteStaleBank(c);
     return fresh;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Money talk (owner, 1 Dec 2026): nothing is open that a send's opening words could be the answer to. Nothing at all, or the question
+ * about the person's OWN pay-back details at its first step ("Send your sort code…", asked at sign-up): a text like "send money" or
+ * "pay jay" is plainly not their details, so it is read as what it says and that question is let go as any other text lets it go.
+ */
+function lettable(flow: FlowState | undefined): boolean {
+  return !flow || (flow.type === 'payee' && flow.awaiting === 'choice');
+}
+
+/**
+ * Money talk (owner, 1 Dec 2026): a balance answer reads the bank again first, so "how much do I have" is what the bank says NOW, not
+ * this morning's figure. Never more often than ON_DEMAND_MIN_MINUTES (bank/sync.ts), waiting only ON_DEMAND_WAIT_MS: a slow or broken
+ * bank is answered from what Stash already has, with its own "as of" time. True when the bank was read just now.
+ */
+async function freshBalances(c: Ctx): Promise<boolean> {
+  if (banksOf(c.state).length === 0) return false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const slow = new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ON_DEMAND_WAIT_MS); });
+  const read = syncBank(c.deps, c.userId, c.now, { reason: 'on_demand', silent: true }).catch(() => null);
+  try {
+    const out = await Promise.race([read, slow]);
+    return !!out && out.status === 'ok';
   } finally {
     clearTimeout(timer);
   }
@@ -2852,7 +2936,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
   //     £300") is never taken. Unset, balanceTurn returns null before reading anything and a bare "balance" is the week's status as before.
   // (Security S4.4: locked. Review fix, finding 8d: a long list is one bubble per bank; in private mode it stays one locked message.)
   {
-    const bal = accountsReply(state, raw, { now: c.now });
+    // (Money talk, 1 Dec 2026: the bank is read again first, so the figure is the bank's newest; see freshBalances.)
+    const asked = accountsReply(state, raw, { now: c.now });
+    if (asked) await freshBalances(c);
+    const bal = asked ? accountsReply(state, raw, { now: c.now }) ?? asked : null;
     if (bal) {
       if (privateModeOn(state) || bal.length === 1) return sayLocked(c, 'balance', 'reply', bal.join('\n\n'));
       for (const bubble of bal) await sayLocked(c, 'balance', 'reply', bubble);
@@ -2902,6 +2989,14 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // Hardening A5 (LLM-1, LLM-5), always on: a request no feature took to pay someone, link a bank or set a reminder, or one that is not
   // about money (a poem, a joke, a website), gets one fixed line here, before any model can claim it was done or write it.
   // (Polish run, rig A row 38: "asdfgh" is no words at all: the plain not-sure line by rule, never a model's money-only reply.)
+  // Money talk (owner, 1 Dec 2026): a pay request with the person or the amount missing ("pay jay when I'm home", "can you send 20")
+  // asks for the other piece and reads the answer (state.sendAsk), never 'To pay Jay, say "send £12 to Jay"'.
+  if (lettable(state.flow) && !state.profile.paused && !c.images && canSend(state, c.deps)) {
+    const payAsk = payAskOpen(raw, state.goals.filter((g) => g.status === 'active' || g.status === 'paused').map((g) => g.name));
+    if (payAsk?.name && payAsk.amountMinor && (await runAction(c, { kind: 'send', sentence: `send ${formatExact(payAsk.amountMinor)} to ${payAsk.name}` }))) return;
+    if (payAsk?.name && !payAsk.amountMinor) { state.sendAsk = { name: payAsk.name, at: nowIso(c) }; return say(c, 'question', actionCopy.sendHowMuch(payAsk.name)); }
+    if (payAsk?.amountMinor && !payAsk.name) { state.sendAsk = { name: '', amountMinor: payAsk.amountMinor, at: nowIso(c) }; return say(c, 'question', actionCopy.sendWho(formatExact(payAsk.amountMinor))); }
+  }
   const deflected = deflection(raw, state.goals.filter((g) => g.status === 'active' || g.status === 'paused').map((g) => g.name)) ?? offMoney(raw) ?? (rr.intent.type === 'unknown' && gibberish(raw) ? copy.notSure() : null);
   if (deflected) return say(c, 'reply', deflected);
   // Run 10 task 28 (CONVO_TOPIC_ENABLED=1 only; unset, topicStep returns false before reading anything): a kept subject opened, or a

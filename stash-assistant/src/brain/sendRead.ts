@@ -85,7 +85,7 @@ export function looseHolder(text: string): string | 'one_word' | null {
 }
 
 /** The bank in "from <words>", or null when the words are not a bank (a person, a goal, anything else). */
-function fromBankOf(words: string, state: UserState): string | null {
+export function fromBankOf(words: string, state: UserState): string | null {
   const w = words.toLowerCase().replace(/^(?:my|the|our)\s+/, '').replace(/\s+(?:account|acc|acct|card|bank|current account|main account|debit card)$/, '').trim();
   if (!w) return null;
   if (/^(?:current|main|everyday|debit|bank)(?: account| card)?$/.test(w)) return 'your current account';

@@ -56,8 +56,8 @@ import { createPlaidPayments, PaymentError, type PlaidPayments } from '../bank/p
 import { banksOf, multiBankOn } from '../bank/banks';
 import { bankNamedIn, payeeBank } from '../bank/payeeBank';
 import { COUNTRIES, timeZoneFor } from '../bank/countries';
-import { toLocalIsoDay } from '../clock';
-import { SEND_MONEY_PER_DAY_DEFAULT, sendLaterOn, sendMoneyDayMaxMinor, sendMoneyMaxMinor, sendMoneyNewPayeeMaxMinor, sendMoneyOn, sendMoneyPerDay } from '../features';
+import { formatDayShort, toLocalIsoDay } from '../clock';
+import { SEND_MONEY_PER_DAY_DEFAULT, balanceOn, sendLaterOn, sendMoneyDayMaxMinor, sendMoneyMaxMinor, sendMoneyNewPayeeMaxMinor, sendMoneyOn, sendMoneyPerDay } from '../features';
 import { formatExact, moneyMentions, withCurrency } from '../money';
 import type { Say } from './linking';
 import { deliveryNotSent } from '../transport/templates';
@@ -80,8 +80,11 @@ import { strictYesRaw } from './replyRead';
 import { guessCategory } from './intents';
 import { ownAccountNamed, payFromBank } from './ownAccounts';
 import { ownAccountPay } from '../copy/openChat';
-import { detailPieces, looseHolder, readSendAny, type SendPieces, type SendRead } from './sendRead';
+import { detailPieces, fromBankOf, looseHolder, readSendAny, type SendPieces, type SendRead } from './sendRead';
+import { accountsAsk, accountsReply, moneyOnHand } from './balanceTurn';
+import { privateModeOn } from '../lock/privateMode';
 import { nearWord } from './ownAccounts';
+import type { PayeeBook } from './moneyTalk';
 
 type Flow = Extract<NonNullable<UserState['flow']>, { type: 'send_money' }>;
 
@@ -329,6 +332,32 @@ function matchPayees(state: UserState, c: SendMoneyCtx, name: string): Saved[] {
   return all.filter((s) => firsts(s).some((w) => w.length >= 5 && nearWord(k, w)));
 }
 
+/**
+ * Money talk (owner, 1 Dec 2026; brain/moneyTalk.ts): who is saved and what was last sent, by NAME only (never a detail), so "send him
+ * another 10", "send jay the same again" and "jay 20" can be read. Opened in this process only; nothing leaves it.
+ */
+export function payeeBook(state: UserState, deps: Deps, userId: string): PayeeBook {
+  if (!deps.bank?.vault) return { has: () => false, nameOf: () => undefined, lastTo: () => undefined };
+  const c = { deps, userId } as SendMoneyCtx;
+  const all = savedPayees(state, c);
+  const match = (name: string): Saved[] => matchPayees(state, c, name.trim().replace(/^my\s+/i, ''));
+  const sends = (state.sends ?? []).filter((r) => !!r.payeeId && r.status !== 'not_sent' && r.status !== 'creating');
+  const lastTo = (name: string): Pence | undefined => {
+    const ids = new Set(match(name).map((m) => m.id));
+    return [...sends].reverse().find((r) => ids.has(r.payeeId!))?.amountMinor;
+  };
+  const lastRec = [...sends].reverse().find((r) => all.some((p) => p.id === r.payeeId));
+  const last = lastRec
+    ? { name: all.find((p) => p.id === lastRec.payeeId)!.payee.name, amountMinor: lastRec.amountMinor }
+    : all.length === 1 ? { name: all[0].payee.name } : undefined;
+  return {
+    has: (name) => match(name).length > 0,
+    nameOf: (name) => { const names = [...new Set(match(name).map((m) => m.payee.name))]; return names.length === 1 ? names[0] : undefined; },
+    lastTo,
+    ...(last ? { last } : {}),
+  };
+}
+
 /** The name typed at the read-back is this draft's person (its saved name, its holder, or either's first word). */
 function samePerson(draft: Draft, holder: string | undefined, typed: string): boolean {
   const k = keyOf(typed);
@@ -497,7 +526,8 @@ const CANCEL = /^(?:no|n|nope|nah|no thanks|no thank you|cancel|cancel it|cancel
 /** Only a bare yes sends: no "ok", no "sure", no "yes but…". */
 // Fix round 3 (H3): "yep send it", "yeah send it please", "yh", "yes go ahead" are a plain yes too: a yes word, then only "send it" or
 // "please". Anything with more in it (an amount, a name, a "but") is still no yes.
-const YES = /^(?:(?:yes|y|yeah|yea|yep|yup|yh|yeh|ye|ya|aye|yess+|yass+)(?: (?:please|pls|plz))?(?: (?:send it|send|send the money|send the payment|go ahead|do it))?(?: (?:please|pls|plz|now|thanks|ta))?|send it(?: please| pls| now)?)$/;
+// (Money talk, 1 Dec 2026: a bare "send", "send now", "go" and a yes with a slip of the thumb, "yse", "yess", "yea", are a yes too.)
+const YES = /^(?:(?:yes|y|yeah|yea|yep|yup|yh|yeh|ye|ya|aye|yess+|yass+|yse|ys|yez|yesh|yeas|yeah yeah|yes yes)(?: (?:please|pls|plz))?(?: (?:send it|send|send the money|send the payment|go ahead|do it|go))?(?: (?:please|pls|plz|now|thanks|ta))?|send it(?: please| pls| now)?|send(?: now| please| pls)?|go|lets go|let's go|do it now)$/;
 /**
  * Hardening B5 (UX-7): words that most likely mean yes but are not a plain one. At the read-back they keep it open ONCE and ask for a
  * plain YES (never read as one: the strict YES above stays the only way to send).
@@ -529,9 +559,19 @@ const PENDING_CANCEL = /^(?:please |pls )?(?:cancel(?: it| that| this| the payme
  */
 export function pendingCancelReply(state: UserState, plainText: string, now: Date): string | null {
   if (!sendMoneyOn() || state.profile.stopped || state.flags.deleteAskedAt || state.flow?.type === 'send_money') return null;
-  if (!PENDING_CANCEL.test(plainText) || !pendingSend(state, now)) return null;
-  return copy.PENDING_NOTHING_MOVES;
+  if (!PENDING_CANCEL.test(plainText)) return null;
+  if (pendingSend(state, now)) return copy.PENDING_NOTHING_MOVES;
+  // Money talk (1 Dec 2026): "cancel that", "stop it", "undo the payment" just after the bank SENT it got "Okay 👍". The truth instead:
+  // it has gone. Only a wording that points at it (never a bare "cancel", which stays billing's), and only for the half hour after.
+  const last = (state.sends ?? []).at(-1);
+  const lastSaid = state.outbox.at(-1)?.text ?? '';
+  const pointed = /\b(?:it|that|this|payment|transfer|send|money|them|him|her|mind)\b/.test(plainText)
+    || /^(?:Tap to approve |Sent: |Your bank has accepted |Here's a fresh link |Yes, the |Nearly\. )/.test(lastSaid);
+  if (pointed && last && (last.status === 'sent' || last.status === 'initiated') && now.getTime() - Date.parse(last.at) < GONE_CANCEL_MS) return copy.alreadyGone(pounds(last.amountMinor));
+  return null;
 }
+/** How long after a payment "cancel that" is read as about it. */
+const GONE_CANCEL_MS = 30 * 60 * 1000;
 /**
  * Hardening B2 (DAT-2): "remove Jay", "forget Jay", "delete payee Jay", "remove Jay from my payees" (normaliseText). Group 1: the payee
  * word ("delete payee Jay"); group 2: the name; group 3: "from my payees". Without a payee word it is taken only for a saved name.
@@ -540,7 +580,7 @@ const REMOVE_PAYEE = /^(?:please |can you |could you )?(?:remove|forget|delete)(
 /** "my payees", "list all the current payees I have", "who can I pay" (normaliseText: lower case, no '?'). */
 /** Fast transfer: "my papees", "my payee's", "payess", "my payes": the payee list asked with a slip of the thumb. */
 const payeeTypos = (t: string): string => t.replace(/\b(?:papees|papee'?s|payes|payess|paeyes|payyes|payeez|payies|pyees|payee'?s|pay ees|payee s)\b/g, 'payees');
-const LIST_PAYEES = /^(?:(?:can you |could you |please )?(?:show|list|see|view|give|tell)(?: me)?(?: all)?(?: of)? )?(?:all )?(?:my |the )?(?:saved |current )?(?:payees|people (?:i can pay|to pay|i pay|i(?:'ve| have) saved))(?: i have| i've got| ive got| saved| please| pls)*$|^(?:who|what) (?:are my payees|can i (?:pay|send money to))$/;
+const LIST_PAYEES = /^(?:(?:can you |could you |please )?(?:show|list|see|view|give|tell)(?: me)?(?: all)?(?: of)? )?(?:all )?(?:my |the )?(?:saved |current )?(?:payees|people (?:i can pay|to pay|i pay|i(?:'ve| have) saved))(?: i have| i've got| ive got| saved| please| pls)*$|^(?:who|what) (?:are my payees|can i (?:pay|send money to|send to|transfer to))$|^(?:who(?:'?s| is| are| have i| do i have| did i)|whos) (?:saved|i saved|ive saved|i've saved)(?: to pay)?$|^(?:my |show (?:me )?my |list my )?(?:saved (?:people|contacts|accounts)|contacts)$/;
 
 /**
  * True when the message was about sending money and has been answered. SEND_MONEY_ENABLED unset: false at once, nothing read.
@@ -621,6 +661,8 @@ export async function sendMoneyTurn(state: UserState, raw: string, c: SendMoneyC
   // A flow that did not take the text has ended (flowTurn returns false only after dropping it): the text is read fresh below, so
   // "send £3 to Jay" after a refused account number is a new send, not passed on to be read as something else (live test, 17 Nov).
   if (flow && await flowTurn(state, flow, raw, c)) return true;
+  // Money talk (1 Dec 2026): "did it go through?", "the link doesn't work", "how much have I sent Jay", "what are Jay's details".
+  if (!state.flow && await sendTalkTurn(state, raw, c)) return true;
   // Fast transfer: "save Jay as a payee", "add a payee", "save Jay Smith 40-47-84 31927729": saved without paying. Not with another
   // flow open (its question takes the text).
   if (!state.flow && await saveCommandTurn(state, raw, c)) return true;
@@ -812,6 +854,165 @@ async function retry(state: UserState, flow: Flow, c: SendMoneyCtx, line: string
   return true;
 }
 
+// ---------------------------------------------------------------------------
+// Money talk (owner, 1 Dec 2026): a question about the send, asked while it waits. The send stays open.
+// ---------------------------------------------------------------------------
+//
+// Before: at the read-back, "wait what's my balance", "hang on", "is that the right Jay?", "from my current account" all got "OK, nothing
+// sent." and the YES that followed got "Okay 👍". At the details question, "what's my balance" dropped the send without a word, and the
+// friend's sort code typed next was offered as the person's OWN pay-back details. Now each of these is answered and the question it
+// interrupted is still open. SAFE DIRECTION: nothing here sets a payment up or reads a yes; the strict YES and the approval in their own
+// bank are untouched. An answer is given at most ASIDES_MAX times per send, then the text is read as it always was.
+
+const ASIDES_MAX = 6;
+const HOLD = /^(?:wait|wait a (?:sec|second|min|minute|moment)|hang on|hold on|hold up|one sec|1 sec|one second|two secs|2 secs|one min|1 min|one minute|one moment|just a (?:sec|second|min|minute|moment)|give me a (?:sec|second|min|minute|moment)|gimme a (?:sec|second|min|minute)|bear with me|brb|not yet|let me (?:check|think|see)|lemme (?:check|think|see)|let me think about it|hmm+|erm+|umm*|thinking)$/;
+const SIDE_LEAD = /^(?:(?:wait|hang on|hold on|one sec|actually|sorry|oh|but|erm|um|hmm|ok|okay|and|so|first|before that|before i do|quick question|quick one|btw|by the way)[,]?\s+)+/;
+const LEFT_AFTER = /^(?:(?:how much|what) (?:will|would|does|do) (?:i|that|it|this) (?:have|leave|leave me|leave me with)(?: left)?(?: with)?(?: after(?: that| this| it)?| then)?|(?:how much|what) will i have left(?: over)?(?: after(?: that| this| it)?)?|(?:will|do|would) i (?:still )?have enough(?: (?:for|to cover) (?:it|that|this))?|(?:have i got|do i have|i got|have i) enough(?: (?:for|to cover) (?:it|that|this))?|can i afford (?:it|that|this)|whats? (?:that|it) leave me(?: with)?)$/;
+const WHO_IS = /^(?:is (?:that|this|it) (?:the )?(?:right|correct|same) (?:\p{L}+|person|one|account|details)|which (?:\p{L}+|account|one) is (?:that|this|it)|which (?:account|one|bank)|what(?:'?s| are| is) (?:his|her|their|the) (?:details|account|account number|sort code|bank|bank details)|what (?:account|bank|details)(?: is (?:that|it|this))?|who(?:'?s| is) (?:that|this)|whose account(?: is (?:that|it|this))?|show me the details|what details (?:do you have|have you got)|where is (?:it|that) going)$/u;
+const SAFE_ASK = /^(?:is (?:it|this|that) (?:safe|secure|legit|ok|okay)|(?:can|should) i trust (?:this|you|it)|is my money safe|are you sure (?:it'?s|its|this is) safe)$/;
+const HOW_LONG_ASK = /^(?:how long (?:will|does|would) (?:it|this|that) take|when (?:will|does|would) (?:he|she|they|it|\p{L}+) (?:get|receive|have|arrive|land|go|go through|be there)(?: it| the money| there)?|is (?:it|that) instant|how (?:fast|quick) is (?:it|that))$/u;
+const HOW_WORKS_ASK = /^(?:what happens (?:next|now|then|if i say yes|when i say yes|after)|how does (?:this|it|that) work|what link|why (?:do i need to|must i|do i have to) approve(?: it)?|do i (?:need|have) to do anything(?: else)?|what do i (?:do|need to do)(?: now| next)?)$/;
+const FROM_ASK = /^(?:(?:send|pay|take|do) it )?(?:from|out of|using|use|with|via) ((?:my |the )?[\p{L}'&-]+(?: [\p{L}'&-]+){0,3})$/u;
+const REF_ASK = /^(?:(?:can you |please |pls )?(?:add|put|use|set|make)(?: (?:a|the))? (?:reference|ref|note|message|label)(?: (?:of|as|to|saying|that says))?[: ]+|(?:the )?(?:reference|ref|note)(?: is| of)?[: ]+|(?:say |put )?(?:it'?s|its|it is|this is|that'?s|thats) for )(\p{L}[\p{L}\p{N}' &-]{0,39})$/u;
+const OTHER_PERSON = /^(?:(?:actually|no|nah|sorry|wait|oh|oops)[,]?\s+)*(?:(?:send|pay|make) (?:it|that) (?:to|for|out to)|(?:send|pay) to|to|i meant?|meant)\s+((?:my )?\p{L}[\p{L}'-]*(?: \p{L}[\p{L}'-]*)?)(?: instead| not \p{L}+)?$/u;
+const NO_DETAILS = /^(?:(?:i )?(?:don'?t|dont|do not|havent|haven'?t) (?:have|know|got)(?: (?:his|her|their|them|those|the|it|any|that))?\b.{0,30}|(?:i'?ll|ill|i will|let me|lemme|i need to|i have to|i'?ve got to|gonna|going to) (?:ask|get|find|check|grab|look|text|message)\b.{0,30}|not sure|no idea|i'?m not sure|im not sure|i'?ll send (?:it|them) (?:later|in a bit|in a min|soon))$/;
+const WHAT_NEED = /^(?:(?:what|which) (?:do you need|details|info|information|numbers?)\b.{0,30}|what(?:'?s| is) (?:that|a sort code|an account number)|where (?:do i|can i|would i) (?:find|get) (?:that|them|those|it|the sort code|the account number|his details|her details|their details).{0,20})$/;
+const WHY_ASK = /^(?:why(?: do you need (?:that|those|them|it|this|his details|her details|their details|all that))?|what for|what do you need (?:that|those|them) for)$/;
+
+/** A UK IBAN typed for the details ("GB29 NWBK 6016 1331 9268 19"): its sort code and account number. */
+function ukIban(raw: string): { sortCode: string; accountNumber: string } | null {
+  const m = /GB\d{2}[A-Z]{4}(\d{6})(\d{8})(?!\d)/.exec(String(raw ?? '').toUpperCase().replace(/[\s-]/g, ''));
+  return m ? { sortCode: m[1], accountNumber: m[2] } : null;
+}
+
+/** A UK mobile number and no bank details. */
+const phoneOnly = (raw: string): boolean => /(?:\+44\s?7|\b07)\d{3}[\s-]?\d{3}[\s-]?\d{3}\b/.test(raw) && !detailPieces(raw.replace(/(?:\+44\s?7|\b07)\d{3}[\s-]?\d{3}[\s-]?\d{3}\b/g, ' ')).sortCode;
+
+/** One answer given while the send stays open: the flow is stamped again, so the YES after it is still an answer to it. */
+async function aside(flow: Flow, c: SendMoneyCtx, text: string, o?: Parameters<Say>[2], say: Say = c.say): Promise<boolean> {
+  flow.asides = (flow.asides ?? 0) + 1;
+  flow.at = c.now.toISOString();
+  await say('question', text, o);
+  return true;
+}
+
+/** The balance in a sentence, for an answer beside a send: the accounts reply when it is one line, else the total. */
+function balanceLine(state: UserState, now: Date): string | null {
+  const whole = accountsReply(state, 'my accounts', { now });
+  if (!whole) return null;
+  if (whole.length === 1 && !whole[0].includes('\n')) return whole[0];
+  const hand = moneyOnHand(state);
+  return hand ? `You have ${pounds(hand.total)} across your accounts.` : null;
+}
+
+/** The question the details step is waiting on, as it would be asked now. */
+function detailsQuestion(d: Draft): string {
+  if (d.sortCode && !d.accountNumber) return copy.needAccount(shownSort(d.sortCode));
+  if (d.accountNumber && !d.sortCode) return copy.needSort(d.accountNumber.slice(-4));
+  if (!d.name) return copy.ASK_SAVE_DETAILS;
+  return d.holderName || d.name.trim().split(/\s+/).length >= 2 ? copy.askNumbers(d.name) : copy.askDetails(d.name);
+}
+
+/** A person named instead of this send's ("actually send it to Mum"): as the strict reader writes the name, or null. */
+function otherPerson(state: UserState, draft: Draft, holder: string | undefined, t: string): string | null {
+  const m = OTHER_PERSON.exec(t);
+  const name = m ? readSendSentence(`send £1 to ${m[1]}`)?.name ?? null : null;
+  return name && !samePerson(draft, holder, name) && !looksLikeAShop(state, name) ? name : null;
+}
+
+/**
+ * At the details question (or the holder's name): something said that is not the details. True when it was answered and the question is
+ * still open. Never for a save-only flow's amount or a removal.
+ */
+async function detailsAside(state: UserState, flow: Flow, draft: Draft, raw: string, t: string, c: SendMoneyCtx): Promise<boolean> {
+  if ((flow.asides ?? 0) >= ASIDES_MAX) return false;
+  const name = draft.name || 'their';
+  const amount = pounds(draft.amountMinor);
+  const sending = draft.amountMinor > 0 && !draft.save;
+  if (phoneOnly(raw)) { scrubInbox(state, raw); return aside(flow, c, copy.notAPhone(name)); }
+  if (detailsLike(raw)) return false; // the details themselves (or a try at them): read as details, never as an aside
+  const rest = t.replace(SIDE_LEAD, '').trim();
+  if (HOLD.test(t) || (!rest && SIDE_LEAD.test(`${t} `)) || NO_DETAILS.test(t)) return aside(flow, c, sending ? copy.detailsWhenReady(name, amount) : copy.whatINeed(name));
+  if (WHAT_NEED.test(rest)) return aside(flow, c, copy.whatINeed(name));
+  if (WHY_ASK.test(rest)) return aside(flow, c, copy.WHY_DETAILS);
+  if (SAFE_ASK.test(rest)) return aside(flow, c, copy.SAFE);
+  if (HOW_WORKS_ASK.test(rest)) return aside(flow, c, copy.HOW_IT_WORKS);
+  if (HOW_LONG_ASK.test(rest)) return aside(flow, c, copy.HOW_LONG);
+  if (!sending) return false;
+  if (accountsAsk(rest) && !privateModeOn(state)) {
+    const line = balanceLine(state, c.now);
+    if (line) return aside(flow, c, `${line}\n${copy.stillNeedDetails(name, amount)}`);
+  }
+  // A new amount ("make it 25", "actually £30"): kept, and the same question asked again.
+  const changed = newAmountOf(t) ?? (/^(?:make it|make that|change it to|actually) £?\d/.test(t) ? parseBareAmount(t.replace(/^(?:make it|make that|change it to|actually)\s+/, '')) : null);
+  if (changed && changed !== draft.amountMinor) {
+    const stop = blocked(state, c, { amountMinor: changed, currency: 'GBP' }) ?? newPayeeBlocked(state, c, changed, draft.payeeId);
+    if (stop) return aside(flow, c, `${stop}\n${copy.stillNeedDetails(name, amount)}`);
+    const next: Draft = { ...draft, amountMinor: changed };
+    flow.sealed = seal(c, next);
+    return aside(flow, c, `${copy.amountNow(pounds(changed))} ${detailsQuestion(next)}`);
+  }
+  const other = otherPerson(state, draft, draft.holderName, t);
+  if (other) { state.flow = undefined; return sendMoneyTurn(state, `send ${amount} to ${other}`, c); }
+  return false;
+}
+
+/**
+ * At the read-back: a question about this payment, "hang on", the bank to pay from, a reference, or another person named. True when it
+ * was answered (the read-back is still open, or was read back again with the change).
+ */
+async function confirmAside(state: UserState, flow: Flow, draft: Draft, raw: string, t: string, c: SendMoneyCtx): Promise<boolean> {
+  if ((flow.asides ?? 0) >= ASIDES_MAX) return false;
+  const shown = shownFor(state, draft, c);
+  if (!shown) return false;
+  const holder = holderOf(state, draft, c);
+  const amount = pounds(draft.amountMinor);
+  const still = (who: string): string => (laterStill(draft, c.now) ? copy.stillSend(amount) : copy.stillSendTo(amount, who));
+  /** An answer, then the one line that says the YES is still wanted. The thread keeps the nickname, never the holder's name. */
+  const answer = (text: string, say: Say = c.say): Promise<boolean> => {
+    const full = `${text}\n${still(shown.holderName)}`;
+    return aside(flow, c, full, { threadMask: { full, kept: `${text}\n${still(draft.name)}` } }, say);
+  };
+  const rest = t.replace(SIDE_LEAD, '').trim();
+  if (HOLD.test(t) || (!rest && SIDE_LEAD.test(`${t} `))) {
+    const full = copy.noRush(amount, shown.holderName);
+    return aside(flow, c, full, { threadMask: { full, kept: copy.noRush(amount, draft.name) } });
+  }
+  if (LEFT_AFTER.test(rest) && !privateModeOn(state)) {
+    const hand = moneyOnHand(state);
+    return answer(!hand ? copy.NO_BALANCE_YET : hand.most >= draft.amountMinor ? copy.leftAfterThis(pounds(hand.total), pounds(hand.total - draft.amountMinor)) : copy.shortForThis(pounds(hand.total)));
+  }
+  if (accountsAsk(rest) && !privateModeOn(state)) {
+    const line = balanceLine(state, c.now);
+    if (line) return answer(line);
+  }
+  if (WHO_IS.test(rest)) {
+    const full = `${copy.payingTo(shown.holderName, shown.accountNumber.slice(-4), shown.bank, shown.sortCode ?? (draft.payeeId ? undefined : draft.sortCode))}\n${still(shown.holderName)}`;
+    return aside(flow, c, full, { threadMask: { full, kept: `${copy.payingTo(draft.name, shown.accountNumber.slice(-4))}\n${still(draft.name)}` } }, c.sayPayeeDetails ?? c.say);
+  }
+  if (SAFE_ASK.test(rest)) return answer(copy.SAFE);
+  if (HOW_LONG_ASK.test(rest)) return answer(copy.HOW_LONG);
+  if (HOW_WORKS_ASK.test(rest)) return answer(copy.HOW_IT_WORKS);
+  // "from my Monzo", "use my current account": the bank they pay from, read back again.
+  const from = FROM_ASK.exec(rest);
+  const bank = from ? fromBankOf(from[1], state) : null;
+  if (bank) { const { ref: _ref, ...d } = draft; return readBack(state, { ...d, fromBank: bank }, shown, c); }
+  // "add a reference: dinner", "it's for dinner": what it is for, read back again.
+  const ref = REF_ASK.exec(rest);
+  if (ref) { const { ref: _ref, ...d } = draft; return readBack(state, { ...d, reason: ref[1].trim() }, shown, c); }
+  // "actually send it to Mum": this one ends (nothing sent) and that send starts, with the same amount.
+  const other = otherPerson(state, draft, holder, t);
+  if (other) { state.flow = undefined; return sendMoneyTurn(state, `send ${amount} to ${other}`, c); }
+  // "tomorrow instead", "send it on Friday": the same payment to a saved person, booked for then (its own read-back follows).
+  if (sendLaterOn() && draft.payeeId && !draft.payFor && /\b(?:tomorrow|tmrw|tonight|later|monday|tuesday|wednesday|thursday|friday|saturday|sunday|next week|next month|\d ?(?:am|pm)|in \d+ (?:mins?|minutes?|hours?|days?)|on the \d)\b/.test(rest)) {
+    const whenPart = rest.replace(/^(?:(?:can|could) you |please |pls )?(?:(?:send|do|make|schedule|book|pay) (?:it|that|this)(?: for)? )?/, '').replace(/\s+instead$/, '').trim();
+    const sentence = `send ${amount} to ${draft.name} ${whenPart}`;
+    const when = readWhen(sentence, c.now, timeZoneFor(state.profile), (r) => !!readSendAny(asSend(r), state));
+    if (when && typeof when === 'object') { state.flow = undefined; return sendMoneyTurn(state, sentence, c); }
+  }
+  return false;
+}
+
 async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyCtx): Promise<boolean> {
   const t = normaliseText(raw);
   const draft = open<Draft>(c.deps, c.userId, flow.sealed);
@@ -824,6 +1025,11 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
   switch (flow.awaiting) {
     case 'details': {
       if (CANCEL.test(t)) return cancel(state, c, draft.save ? copy.SAVE_CANCELLED : copy.CANCELLED);
+      // Money talk: a UK IBAN holds the sort code and account number; a phone number is not bank details; a question is answered and
+      // the details question stays open (detailsAside).
+      const iban = ukIban(raw);
+      if (iban) { scrubInbox(state, raw); return takeDetails(state, flow, draft, `${iban.sortCode} ${iban.accountNumber}`, c); }
+      if (await detailsAside(state, flow, draft, raw, t, c)) return true;
       if (detailsLike(raw)) return takeDetails(state, flow, draft, raw, c);
       const name = nameReply(raw);
       // Fast transfer (owner, 20 Nov 2026): the full name on its own first ("Muhammad Usman") is kept, and only the numbers are asked for.
@@ -842,6 +1048,13 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
     }
     case 'holder': {
       if (CANCEL.test(t)) return cancel(state, c, draft.save ? copy.SAVE_CANCELLED : copy.CANCELLED);
+      if (!detailsLike(raw) && (flow.asides ?? 0) < ASIDES_MAX) {
+        const again = draft.name ? copy.askHolder(draft.name) : payeeCopy.FULL_NAME;
+        const rest = t.replace(SIDE_LEAD, '').trim();
+        if (HOLD.test(t) || SAFE_ASK.test(rest) || WHY_ASK.test(rest) || NO_DETAILS.test(t)) return aside(flow, c, `${SAFE_ASK.test(rest) ? copy.SAFE : WHY_ASK.test(rest) ? copy.WHY_DETAILS : 'No problem.'} ${again}`);
+        const line = accountsAsk(rest) && !privateModeOn(state) ? balanceLine(state, c.now) : null;
+        if (line) return aside(flow, c, `${line}\n${again}`);
+      }
       if (detailsLike(raw)) return retry(state, flow, c, payeeCopy.JUST_NAME);
       // Fast transfer: the send said again with the full name ("Send Muhammad usman £30"): that name is the one on the account.
       const again = draft.save ? null : readSendAny(raw, state);
@@ -862,6 +1075,8 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
       // payee's read-back: details typed again are a correction of them (fast transfer).
       if (detailsLike(raw)) return takeDetails(state, flow, draft.payeeId ? anotherAccount(draft) : { ...anotherAccount(draft), another: !!draft.another }, raw, c);
       if (CANCEL.test(t)) return cancel(state, c);
+      // Money talk: a question about this payment, "hang on", the bank to pay from or a reference: answered, and the read-back stays open.
+      if (await confirmAside(state, flow, draft, raw, t, c)) return true;
       // Merge M2 (XR4-8) / M4 (MR2a finding 1): a yes that is a question or a doubt ("yes?", "yes 🤔", "yes..") is never consent: asked once
       // for a plain YES (replyRead.ts strictYesRaw), and a second one ends it.
       // Fast transfer (owner, 20 Nov 2026): "ok", "sure", "go ahead", "yes please mate", "yes and save them", "👍", and the send said again
@@ -1264,7 +1479,11 @@ async function readBack(state: UserState, read: Draft, shown: Shown, c: SendMone
     ...(o.otherAccount ? { otherAccount: true } : {}), ...laterWords(state, draft, c.now), ...(draft.fromBank ? { from: draft.fromBank } : {}),
     ...(draft.payFor ? { fromPage: draft.name } : {}),
   };
-  const full = copy.readBack({ ...base, who: shown.holderName, ...(shown.bank ? { bank: shown.bank } : {}), ...(shown.sortCode ? { sortCode: shown.sortCode } : {}) });
+  // Money talk (1 Dec 2026): more than any one of their accounts holds, as the bank last said: a heads-up, to the person only (the
+  // thread never keeps a balance). Not in private mode (a balance is a locked topic), and never a refusal: the bank decides.
+  const hand = balanceOn() && !privateModeOn(state) && !laterStill(draft, c.now) ? moneyOnHand(state) : null;
+  const short = hand && hand.most < draft.amountMinor ? `\n${copy.shortfall(pounds(hand.total), hand.accounts)}` : '';
+  const full = copy.readBack({ ...base, who: shown.holderName, ...(shown.bank ? { bank: shown.bank } : {}), ...(shown.sortCode ? { sortCode: shown.sortCode } : {}) }) + short;
   await c.say('question', full, { threadMask: { full, kept: copy.readBack({ ...base, who: draft.name }) } });
   return true;
 }
@@ -1389,6 +1608,148 @@ async function setUp(state: UserState, draft: Draft, payee: Payee, savedId: stri
     .catch((err) => c.deps.log?.(`send money check failed (${errorName(err)})`));
   c.deps.payments?.onBackground?.(work);
   return true;
+}
+
+// ---------------------------------------------------------------------------
+// Money talk (owner, 1 Dec 2026): what people say AFTER the link ("did it go through?", "the link doesn't work")
+// ---------------------------------------------------------------------------
+//
+// Before: every one of these got "I'm not sure what you mean" or a menu about the week. Each is now answered from the payment's own
+// record (state.sends), and a payment still waiting is checked with the bank at that moment. SAFE DIRECTION: reads only, plus one thing:
+// a fresh approval link for the SAME payment still waiting (never a second payment). Whole text only; with no recent payment (or no
+// saved person of that name) nothing here answers and the text is read as before.
+
+const TALK_NAME = String.raw`((?:my )?\p{L}[\p{L}'-]*(?: \p{L}[\p{L}'-]*)?)`;
+const STATUS_ASK = new RegExp(String.raw`^(?:(?:did|has|have|is|was) (?:it|that|this|the payment|the money|the transfer|my payment|my transfer)(?: to ${TALK_NAME})? (?:go|gone|went|go through|gone through|going through|sent|send|been sent|arrived?|land(?:ed)?|done|work(?:ed)?|there)(?: through| yet| ok| okay)*|(?:has|did|have) ${TALK_NAME} (?:got|get|gotten|received?|had) (?:it|the money|that|the payment|my payment)(?: yet)?|is (?:it|that) (?:sent|done|through|paid)(?: yet)?|where(?:'?s| is) (?:the|my) (?:payment|money|transfer)|what happened (?:to|with) (?:the|my|that) (?:payment|transfer|money)|any update(?: on (?:the|my|that) (?:payment|transfer))?|payment status|status of (?:the|my) payment)$`, 'u');
+const APPROVED_SAID = /^(?:(?:i'?ve|ive|i have|i|just) (?:just )?(?:approved|done|did|authori[sz]ed|confirmed)(?: it| that| the payment)?|approved(?: it)?|done|done it|all done|its done|it'?s done|thats done|that'?s done)$/;
+const LINK_TROUBLE = /^(?:(?:the |that |your |this )?link (?:doesn'?t|doesnt|does not|isn'?t|isnt|is not|wont|won'?t|didn'?t|didnt)(?: seem to)? (?:work|working|open|opening|load|loading)|(?:the |that |this )?link(?:'?s| is| has)? (?:expired|broken|dead|not working|gone|timed out|run out)|(?:i )?(?:can'?t|cant|cannot|couldn'?t|couldnt) (?:open|find|see|use|tap|click)(?: on)? (?:the|that) link|(?:send|give|text)(?: me)? (?:the|that|a|another|a new|a fresh) link(?: again)?|resend(?: (?:the|that) link| it)?|(?:new|another|fresh) link|(?:i )?lost the link|where(?:'?s| is) the link|link again|it (?:timed out|expired))$/;
+const GET_BACK = /^(?:(?:can|could) (?:i|you|u) |how (?:do|can) i |i (?:want|need) to )?(?:get (?:it|that|the money|my money) back|reverse (?:it|that|the payment)|refund (?:it|that|me)|take (?:it|that) back|recall (?:it|that|the payment))$/;
+const SENT_TO_ASK = new RegExp(String.raw`^(?:how much (?:have i|did i|ive|i'?ve) (?:sent|paid|given|transferred)(?: to)? ${TALK_NAME}(?: so far| in total| altogether| recently| lately)?|what (?:have i|did i|ive|i'?ve) (?:sent|send|paid|pay)(?: to)? ${TALK_NAME}|when did i last (?:pay|send(?: money to)?|transfer(?: money)? to) ${TALK_NAME}|when was the last time i (?:paid|sent money to|sent) ${TALK_NAME}|(?:my )?payments to ${TALK_NAME})$`, 'u');
+const DETAILS_ASK = new RegExp(String.raw`^(?:(?:what are|whats|what's|what is|show me|show|give me|tell me|can i see|see|check) )?${TALK_NAME}(?:'s|s)? (?:bank |account |payment |saved )?(?:details|account number|sort code|account|bank)$|^what (?:details|account|bank)(?: details)? do you have (?:for|on) ${TALK_NAME}$`, 'u');
+
+/** How long after it was set up a payment is "it" in "did it go through?"; longer when the person is named ("has Jay got it?"). */
+const TALK_ABOUT_MS = 6 * 60 * 60 * 1000;
+const TALK_ABOUT_NAMED_MS = 48 * 60 * 60 * 1000;
+
+/** The newest payment set up lately: for the person named (a saved one), or the newest of all. */
+function recentSend(state: UserState, c: SendMoneyCtx, name?: string): SendRecord | null {
+  const ids = name ? new Set(matchPayees(state, c, name.replace(/^my\s+/i, '')).map((m) => m.id)) : null;
+  if (ids && ids.size === 0) return null;
+  const within = ids ? TALK_ABOUT_NAMED_MS : TALK_ABOUT_MS;
+  const recs = (state.sends ?? []).filter((r) => r.status !== 'creating' && c.now.getTime() - Date.parse(r.at) < within && (!ids || (!!r.payeeId && ids.has(r.payeeId))));
+  return recs.at(-1) ?? null;
+}
+
+/** The bank's own answer for a payment still pending, asked now (one call). 'waiting' when it does not say, or cannot be asked. */
+async function askBankNow(c: SendMoneyCtx, rec: SendRecord): Promise<PaymentOutcome> {
+  const cfg = plaidConfig(process.env);
+  if (!cfg || !rec.paymentId) return 'waiting';
+  try {
+    return paymentOutcome(await createPlaidPayments(cfg, c.deps.payments?.fetch ?? fetch).paymentStatus(rec.paymentId));
+  } catch (err) {
+    logFailure(c, 'status', err);
+    return 'waiting';
+  }
+}
+
+/** A payment's status in one line; a pending one is asked about at the bank first, and settled here when the bank has a final answer. */
+async function statusLine(state: UserState, rec: SendRecord, c: SendMoneyCtx, approvedSaid = false): Promise<string> {
+  const name = payeeNameOf(c.deps, state, rec);
+  const amount = pounds(rec.amountMinor);
+  if (rec.status === 'pending') {
+    const outcome = await askBankNow(c, rec);
+    if (outcome === 'sent' || outcome === 'not_sent') {
+      rec.status = outcome;
+      const told = await pagePaid(c.deps, state, rec.id, outcome);
+      return `${outcome === 'sent' ? copy.statusSent(amount, name) : copy.statusNotSent(amount, name)}${told ? ` ${copy.pageMarked(told)}` : ''}`;
+    }
+    if (outcome === 'initiated') return copy.statusAccepted(amount, name);
+    return approvedSaid ? copy.approvedChecking(amount, name) : copy.statusPending(amount, name);
+  }
+  if (rec.status === 'sent') return copy.statusSent(amount, name);
+  if (rec.status === 'initiated') return copy.statusAccepted(amount, name);
+  if (rec.status === 'not_sent') return copy.statusNotSent(amount, name);
+  return copy.statusUnknown(amount, name);
+}
+
+/** True when the message was about a payment already set up, or a saved person's details or history, and was answered. */
+async function sendTalkTurn(state: UserState, raw: string, c: SendMoneyCtx): Promise<boolean> {
+  const t = normaliseText(raw).replace(/[?!.]+$/, '').trim();
+  if (!t || t.length > 90) return false;
+  const status = STATUS_ASK.exec(t);
+  if (status) {
+    const named = status[1] ?? status[2];
+    const rec = recentSend(state, c, named);
+    if (!rec) return false;
+    await c.say('reply', await statusLine(state, rec, c));
+    return true;
+  }
+  if (APPROVED_SAID.test(t)) {
+    const rec = recentSend(state, c);
+    // Only while one is waiting, or settled moments ago: "done" an hour later is about something else.
+    if (!rec || !(rec.status === 'pending' || c.now.getTime() - Date.parse(rec.at) < POLL_WINDOW_MS)) return false;
+    await c.say('reply', await statusLine(state, rec, c, true));
+    return true;
+  }
+  if (LINK_TROUBLE.test(t)) {
+    const rec = recentSend(state, c);
+    if (!rec) return false;
+    // (Already gone: the link has done its job; say so.)
+    const name = payeeNameOf(c.deps, state, rec);
+    const amount = pounds(rec.amountMinor);
+    if (rec.status === 'sent' || rec.status === 'initiated') { await c.say('reply', copy.linkNotNeeded(amount, name)); return true; }
+    const cfg = plaidConfig(process.env);
+    if (rec.status === 'pending' && rec.paymentId && cfg && (await askBankNow(c, rec)) === 'waiting') {
+      try {
+        const api = createPlaidPayments(cfg, c.deps.payments?.fetch ?? fetch);
+        const plaidUserId = await api.user({ userId: c.userId, givenName: (state.profile.name ?? '').split(/\s+/)[0] ?? '', familyName: (state.profile.name ?? '').trim().split(/\s+/).slice(1).join(' '), phone: state.profile.phone });
+        const url = await api.approvalLink({ paymentId: rec.paymentId, plaidUserId, completionUrl: `${(c.deps.baseUrl ?? 'http://localhost:4400').replace(/\/+$/, '')}/send/back` });
+        const full = copy.freshLink(amount, name, url);
+        await c.say('reply', full, { threadMask: { full, kept: copy.freshLink(amount, name, copy.LINK_STAND_IN) } });
+        return true;
+      } catch (err) {
+        logFailure(c, 'fresh link', err);
+      }
+    }
+    if (rec.status === 'pending') { await c.say('reply', await statusLine(state, rec, c)); return true; }
+    await c.say('reply', rec.status === 'not_sent' || rec.status === 'unknown' ? copy.linkGone(amount, name) : await statusLine(state, rec, c));
+    return true;
+  }
+  if (GET_BACK.test(t)) {
+    const rec = recentSend(state, c);
+    if (!rec) return false;
+    await c.say('reply', rec.status === 'sent' || rec.status === 'initiated' ? copy.alreadyGone(pounds(rec.amountMinor)) : rec.status === 'pending' ? copy.PENDING_NOTHING_MOVES : await statusLine(state, rec, c));
+    return true;
+  }
+  const sentTo = SENT_TO_ASK.exec(t);
+  if (sentTo) {
+    const typed = sentTo.slice(1).find(Boolean)!;
+    const found = matchPayees(state, c, typed.replace(/^my\s+/i, ''));
+    if (found.length === 0) return false;
+    const ids = new Set(found.map((f) => f.id));
+    const recs = (state.sends ?? []).filter((r) => !!r.payeeId && ids.has(r.payeeId) && (r.status === 'sent' || r.status === 'initiated'));
+    // Nothing through Stash: the bank feed may still show a payment to them, so that answer (brain/openChat.ts) is left to give it.
+    if (recs.length === 0) return false;
+    const tz = timeZoneFor(state.profile);
+    const shownRecs = recs.slice(-5).reverse();
+    const lines = shownRecs.map((r) => `${pounds(r.amountMinor)} ${r.day === toLocalIsoDay(c.now, tz) ? 'today' : `on ${formatDayShort(r.day)}`}`);
+    const total = pounds(shownRecs.reduce((sum, r) => sum + r.amountMinor, 0));
+    await (c.sayPayeeDetails ?? c.say)('reply', copy.sentTo(found[0].payee.name, total, lines, recs.length - shownRecs.length));
+    return true;
+  }
+  const details = DETAILS_ASK.exec(t);
+  if (details) {
+    const typed = (details[1] ?? details[2]).replace(/^my\s+/i, '');
+    if (/^(?:bank|account|card|payment|saved|payee|my|the)$/.test(typed)) return false;
+    // ("jay's details": the name is read with or without its 's.)
+    const found = [typed, typed.replace(/'s$|s'$/, ''), typed.replace(/'?s$/, '')].map((n) => matchPayees(state, c, n)).find((f) => f.length > 0) ?? [];
+    if (found.length === 0) return false;
+    const line = (who: (s: Saved) => string, withSort: boolean): string => found.map((f) => copy.payeeDetails(f.payee.name, who(f), f.payee.accountNumber.slice(-4), payeeBank(f.payee), withSort ? f.payee.sortCode : undefined)).join('\n');
+    const full = line((f) => f.payee.holderName, true);
+    await (c.sayPayeeDetails ?? c.say)('reply', full, { threadMask: { full, kept: line((f) => f.payee.name, false) } });
+    return true;
+  }
+  return false;
 }
 
 // ---------------------------------------------------------------------------

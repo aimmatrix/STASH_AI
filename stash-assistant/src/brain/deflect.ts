@@ -5,6 +5,7 @@
 import { formatMoney, moneyMentions, currentCurrency, CURRENCY_SYMBOL } from '../money';
 import { oweOn, sendMoneyOn } from '../features';
 import { multiBankOn } from '../bank/banks';
+import { NOT_PEOPLE } from './moneyTalk';
 import { ADD_BANK, CANT_MOVE_OWN, CANT_PAY, CANT_REMIND, cantRemindOweLine, MONEY_ONLY, payVia, paySomeone } from '../copy/openChat';
 import { normaliseText } from './rules';
 import { nearWord } from './ownAccounts';
@@ -76,6 +77,31 @@ export function payAskAsSend(raw: string, goalNames: readonly string[] = []): st
   return `send ${amount} to ${name}`;
 }
 
+/**
+ * Money talk (owner, 1 Dec 2026): what a pay request no send reader took names: the person, the amount, or both ("pay jay when I'm
+ * home", "can you send 20", "send £20 of that to jay"). The router asks for the missing piece and reads the answer, or runs the send,
+ * instead of 'To pay Jay, say "send £12 to Jay"'.
+ * Null for anything else (the same texts `deflection` gives its pay line to), or with send money off.
+ */
+export function payAskOpen(raw: string, goalNames: readonly string[] = []): { name?: string; amountMinor?: number } | null {
+  if (!sendMoneyOn()) return null;
+  const t = normaliseText(raw).replace(/\s+/g, ' ').trim();
+  const pay = t.match(PAY_ASK);
+  if (!pay) return null;
+  const name = nameIn(pay[2]);
+  if (name && goalNames.some((g) => normaliseText(g).split(/\s+/).includes(name.toLowerCase()))) return null;
+  const amount = amountIn(pay[2]);
+  const sendVerb = /^(?:(?:hey |hi |ok |okay |so |also |and |stash,? )*)?(?:(?:can|could|will|would) (?:u|you|ya|stash)(?: please| pls| plz)? |please |pls |plz )?(?:send|transfer)\b/.test(t);
+  if (!name && !((!!pay[1] || sendVerb) && amount)) return null;
+  const minor = amount ? moneyMentions(amount)[0]?.pence : undefined;
+  if (!name && !minor) return null;
+  // Never a person or a payment to someone: "pay attention", "send jay a message", "transfer 50 to savings" (their own account).
+  if (NOT_PEOPLE.test(pay[2]) || /\b(?:to|into) (?:my |the )?(?:savings?|saver|isa|pot|current|card|credit card|account|goal|own)\b/.test(pay[2])) return null;
+  // A person with no amount: only when little else was said ("pay jay", "pay jay when I'm home" is still an ask of who and how much).
+  if (name && !minor && pay[2].trim().split(/\s+/).length > 6) return null;
+  return { ...(name ? { name } : {}), ...(minor ? { amountMinor: minor } : {}) };
+}
+
 /** The fixed line for a text that asks Stash to do something it cannot do here, or null. */
 export function deflection(raw: string, goalNames: readonly string[] = []): string | null {
   const t = normaliseText(raw).replace(/\s+/g, ' ').trim();
@@ -87,6 +113,10 @@ export function deflection(raw: string, goalNames: readonly string[] = []): stri
     // (Intent push: "transfer £20 to holiday" names a goal: the rules' top-up, never a person to pay.)
     if (name && goalNames.some((g) => normaliseText(g).split(/\s+/).includes(name.toLowerCase()))) return null;
     const amount = amountIn(pay[2]);
+    // Money talk (1 Dec 2026): "pay attention", "send love", "send jay a message" got 'To pay Attention, say "send £12 to Attention"'.
+    // With no amount in it, such a text is not a payment at all. "transfer 50 to savings" is their own account, said as that.
+    if (!amount && NOT_PEOPLE.test(pay[2])) return null;
+    if (amount && /\b(?:to|into) (?:my |the )?(?:savings?|saver|isa|pot|own account)(?: account)?$/.test(pay[2].trim())) return CANT_MOVE_OWN;
     // "send help" is not a payment; "pay 4 for the cinema, £36" (no name, not asked of Stash) is the rules' own question. "send £3" or
     // "transfer £3" with no one named is a payment asked for, never spending "on send" (live test, 17 Nov 2026).
     const sendVerb = /^(?:(?:hey |hi |ok |okay |so |also |and |stash,? )*)?(?:(?:can|could|will|would) (?:u|you|ya|stash)(?: please| pls| plz)? |please |pls |plz )?(?:send|transfer)\b/.test(t);
