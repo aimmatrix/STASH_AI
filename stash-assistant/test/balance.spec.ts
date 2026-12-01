@@ -139,8 +139,9 @@ describe('BALANCE_ENABLED=1: kept, refreshed, answered', () => {
     const w = await world();
     await w.link();
     const reply = await w.ask("what's my balance?");
-    expect(reply).toContain('Current Account: £1,210.17');
-    expect(reply).toContain('Credit Card: £409.50 owed');
+    // (Money talk, 1 Dec 2026: one account and a card are two plain sentences, the money first; the card is never taken off it.)
+    expect(reply).toContain('You have £1,210.17 in your Monzo Current Account');
+    expect(reply).toContain('You owe £409.50 on your Monzo Credit Card.');
     expect(reply).not.toContain('As of');
     expect(await w.ask('balance')).toContain('£1,210.17');
     expect(await w.ask('how much is in my account')).toContain('£1,210.17');
@@ -150,8 +151,9 @@ describe('BALANCE_ENABLED=1: kept, refreshed, answered', () => {
     vi.stubEnv('BALANCE_ENABLED', '1');
     const state = withBanks([{ id: 'a', type: 'TRANSACTION', name: 'Current', balance: 5000, currency: 'GBP' }], '2026-11-14T09:14:00Z');
     // (Owner phone test, 17 Nov 2026: the time is always said; the day too when it was not today.)
-    expect(balanceTurn(state, 'balance?', { now: new Date('2026-11-14T12:00:00Z') })).toContain('as of 9:14am.');
-    expect(balanceTurn(state, 'balance?', { now: new Date('2026-11-15T12:00:00Z') })).toContain('as of 9:14am Sat 14 Nov.');
+    // (Money talk, 1 Dec 2026: one account is one sentence, "You have £50.00 in your Current (as of 9:14am).")
+    expect(balanceTurn(state, 'balance?', { now: new Date('2026-11-14T12:00:00Z') })).toBe('You have £50.00 in your Current (as of 9:14am).');
+    expect(balanceTurn(state, 'balance?', { now: new Date('2026-11-15T12:00:00Z') })).toContain('(as of 9:14am Sat 14 Nov).');
   });
 
   it('no bank, or a bank with no balance yet: one honest line', () => {

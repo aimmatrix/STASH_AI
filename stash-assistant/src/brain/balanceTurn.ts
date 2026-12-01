@@ -28,13 +28,28 @@ export const BALANCE_STALE_MS = 60 * 60 * 1000;
 const BUDGET_WORDS = /\b(?:left|spend|spent|spending|remaining|spare|budget|allowance|afford|today|tonight|week|month|save|saved|saving|owe)\b/;
 const BANK_WORDS = /\b(?:balances?|account|accounts|bank|banks|current account)\b/;
 /** Words a question about the accounts may end with ("my accounts atm", "balances pls"). */
-const TAIL = /(?:\s+(?:atm|rn|right now|now|currently|at the moment|at the min|please|pls|plz|thanks|ta|mate|again|then|lol|today|for me|exactly|roughly))+$/;
+const TAIL = /(?:\s+(?:atm|rn|right now|now|currently|at the moment|at the min|please|pls|plz|thanks|ta|mate|again|then|lol|today|for me|exactly|roughly|looking like|looking|altogether))+$/;
 const LEAD = /^(?:(?:hey|hi|yo|oi|ok|okay|so|and|stash|please|pls|quick one|right|um|erm)\s+)+/;
 
-/** Lower case, no punctuation, no filler at either end. */
-function tidy(raw: string): string {
-  return raw.toLowerCase().replace(/[’']/g, "'").replace(/[^\p{L}\p{N}'£₦$€\s]/gu, ' ').replace(/\s+/g, ' ').trim()
-    .replace(LEAD, '').replace(TAIL, '').trim();
+/**
+ * Owner, 1 Dec 2026 ("make asking how much I have smoother"): slips of the thumb in the few words these questions are made of ("hw much
+ * do i hve", "how much is in my acount", "whats my balence"). Whole words only, and only words that are no other word.
+ */
+const TYPOS: [RegExp, string][] = [
+  [/\b(?:hw|hwo|hoe|ow)(?= (?:much|mcuh|muhc|muc)\b)/g, 'how'], [/\b(?:mcuh|muhc|muc|mutch)\b/g, 'much'],
+  [/\b(?:hve|hav|hvae|ahve)\b/g, 'have'], [/\b(?:mony|moeny|monye|mney|monney)\b/g, 'money'],
+  [/\b(?:acount|accont|accout|acconut|acccount|accoutn)\b/g, 'account'], [/\b(?:acounts|acconts|accouts)\b/g, 'accounts'],
+  [/\b(?:balence|ballance|balanse|balnce|blance|balace|balanc|balane)\b/g, 'balance'], [/\b(?:bnak|bamk|bnk)\b/g, 'bank'],
+];
+
+/** Lower case, no punctuation, no filler at either end. `keepLead`: the lead words stay ("and my savings" keeps its "and"). */
+function tidy(raw: string, keepLead = false): string {
+  let t = raw.toLowerCase().replace(/[’']/g, "'").replace(/[^\p{L}\p{N}'£₦$€\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+  for (const [re, to] of TYPOS) t = t.replace(re, to);
+  t = (keepLead ? t : t.replace(LEAD, '')).replace(TAIL, '').trim();
+  // "how much you have in the bank", "how much do we have in our account": said to Stash about their own money (owner, 1 Dec 2026).
+  return t.replace(/^how much (money )?(?:(?:do|have) )?(?:you|u|we)(?: have| got| have got)? (?=in (?:the|my|our) (?:bank|banks|accounts?)\b)/, (_m, money: string | undefined) => `how much ${money ?? ''}do i have `)
+    .replace(/\bin our (?=(?:bank|banks|accounts?)\b)/, 'in my ');
 }
 
 /** The everyday ways of asking to see every account (owner phone test, 17 Nov 2026). Matched against the tidied text. */
@@ -49,7 +64,28 @@ const ALL_SHAPES: RegExp[] = [
   /^(?:all )?(?:my )?balances$/,
 ];
 
-export type AccountsAsk = { scope: 'all' } | { scope: 'some'; words: string[]; /** "my chase": only a bank's or account's own name. */ bare?: true } | { scope: 'cards' };
+/**
+ * Owner, 1 Dec 2026: "how much do I have" answered with the week's spending money ("Your week is £0 for now…"), and "how much you have
+ * in the bank", "do I have any money", "bal" got a menu or "I'm not sure". With a bank linked these all mean the bank. Whole text only;
+ * a budget word ("left", "to spend", "this week") is never here (BUDGET_WORDS is asked first).
+ */
+const SOFT_SHAPES: RegExp[] = [
+  /^how much (?:money |cash |dosh |dough |funds |£ )?(?:have i got|do i have|i have|i got|i've got|ive got|have i|do i got|i have got)(?: (?:in total|overall|available|to my name|in there))?$/,
+  /^(?:(?:can|could) (?:you|u) |pls |please )?(?:check|tell me|show me|see|let me know|let me see) how much (?:money |cash )?(?:i have|i've got|ive got|i got|i have got|ive)(?: got)?$/,
+  /^(?:do i have|have i got|i got|got|do i got|have i) (?:any |much |a lot of )?(?:money|cash|funds|dosh)(?: at all| in (?:my|the) (?:bank|account))?$/,
+  /^am i (?:broke|skint|rich|poor|minted|loaded|overdrawn|in the red|in my overdraft|in the black)$/,
+  /^how (?:rich|broke|skint|poor|loaded) am i$/,
+  /^what am i working with$/,
+  /^what (?:do i have|have i got|i got|i have|is there|have i) in (?:my|the) (?:bank|banks|accounts?)$/,
+  // (Never a bare "money" or "cash": each is also an answer to a question, "how did you pay?" "cash".)
+  /^(?:bal|balance check|(?:whats |what's |what is )?(?:my )?available (?:balance|funds|money)|(?:my )?funds|my money|my cash|my dosh)$/,
+];
+
+/**
+ * `soft` (owner, 1 Dec 2026): everyday words that mean the bank when one is linked ("how much do I have", "am I broke", "funds") and
+ * were never an accounts question before. With no bank or no balance yet they are not taken, so that person's reply is as it was.
+ */
+export type AccountsAsk = { scope: 'all'; soft?: true } | { scope: 'some'; words: string[]; /** "my chase": only a bank's or account's own name. */ bare?: true } | { scope: 'cards' };
 
 /** Words that say which account, as they say it ("savings", "chase", "current account"). */
 const FILLER_WORD = new Set(['my', 'the', 'a', 'in', 'on', 'of', 'account', 'accounts', 'acct', 'acc', 'balance', 'balances', 'bank', 'money', 'all', 'and', 'with', 'at']);
@@ -82,6 +118,8 @@ export function accountsAsk(raw: string): AccountsAsk | null {
   if (CARD_SHAPES.some((re) => re.test(t))) return { scope: 'cards' };
   if (/^(?:my |bank |account |current |the )?balances?$/.test(t) || /^(?:my )?(?:bank|account) balances?$/.test(t)) return { scope: 'all' };
   if (ALL_SHAPES.some((re) => re.test(t))) return { scope: 'all' };
+  // (Before "my chase" and "<name> balance" below, which would read "my money" and "available balance" as an account's name.)
+  if (!BUDGET_WORDS.test(t) && SOFT_SHAPES.some((re) => re.test(t))) return { scope: 'all', soft: true };
   // Review fix (finding 8e): "my chase", "my saver": one or two words after "my" and nothing else. Read only when the words name one of
   // their linked banks or accounts by its own name (balanceTurn: bare), never a kind of account and never a goal of theirs.
   const bare = /^my ([a-z][a-z&'-]*(?: [a-z][a-z&'-]*)?)$/.exec(t);
@@ -107,6 +145,7 @@ export function accountsAsk(raw: string): AccountsAsk | null {
   }
   // No "balance" word: only the plain "how much is in my account" / "how much money do I have" shapes, never a budget question.
   if (BUDGET_WORDS.test(t)) return null;
+  if (SOFT_SHAPES.some((re) => re.test(t))) return { scope: 'all', soft: true };
   if (/^how much(?: money)? (?:is|have i got|do i have|i have|is there|have i)(?: got)? (?:in|on) (?:my|the|all my)? ?(?:accounts?|bank|banks|current account)\b/.test(t)) return { scope: 'all' };
   if (/^how much money (?:do i have|have i got|i have|i got)(?: in total| altogether| overall)?$/.test(t)) return { scope: 'all' };
   if (/^how much (?:is|have i got|do i have) in (?:my|the) (?:account|bank)$/.test(t)) return { scope: 'all' };
@@ -185,6 +224,7 @@ export function accountsReply(state: UserState, raw: string, o: { now: Date }): 
     const goalWords = new Set(state.goals.flatMap((g) => wordsOf(g.name)));
     if (ask.words.some((w) => goalWords.has(stem(w))) || rowsNamed(b.rows, ask.words, true).length === 0) return null;
   }
+  if (ask.scope === 'all' && ask.soft && b.rows.length === 0) return null; // no balance to say: read as it always was
   if (!b.linked) return [copy.balanceNoBank(multiBankOn())];
   if (b.rows.length === 0) return [copy.balanceNotYet()];
   const own = state.profile.currency ?? 'GBP';
@@ -219,8 +259,112 @@ export function accountsReply(state: UserState, raw: string, o: { now: Date }): 
   }
   if (ask.scope === 'some') {
     const rows = rowsNamed(b.rows, ask.words, ask.bare === true);
-    if (rows.length === 0) return null; // none of their accounts: not this question ("how much is in my wallet")
+    if (rows.length === 0) {
+      // Money talk (1 Dec 2026): "how much is in my savings" with no savings account linked says so (it got "I can't work that one
+      // out"). Only a kind of account said on its own, and never when they have a goal (their "savings" may be that).
+      const kind = !ask.bare && ask.words.length === 1 && state.goals.length === 0 ? stem(ask.words[0]) : '';
+      if (/^(?:saving|saver|isa)$/.test(kind)) return [copy.noSuchAccount('savings')];
+      if (/^(?:card|credit|creditcard)$/.test(kind)) return [copy.noCards()];
+      return null; // none of their accounts: not this question ("how much is in my wallet")
+    }
     return some(rows);
   }
+  // Owner, 1 Dec 2026: one account and nothing else to say is one plain sentence ("You have £1,000.00 in your Monzo Current Account"),
+  // never a list of one with a total under it.
+  // The same with a card beside it: the money first, then what is owed on the card (never taken off it).
+  const money = b.rows.filter((r) => !r.card);
+  if (money.length === 1 && !b.missing && b.rows.length <= 3) {
+    const cards = b.rows.filter((r) => r.card);
+    return [[copy.oneBalance(lines(money)[0], timed(b.rows)), ...cards.map((r) => copy.someBalances(lines([r])))].join('\n')];
+  }
   return copy.balanceBubbles(lines(b.rows, spread(b.rows)), { ...timed(b.rows), missing: b.missing, ...(b.missingBanks ? { missingBanks: b.missingBanks } : {}) });
+}
+
+/**
+ * The money in their accounts as the bank last gave it: cards left out, their own currency only. `most`: the fullest single account (a
+ * payment comes out of one account). Null when no balance is known. For "do I have enough to send Jay £20" and the read-back's heads-up.
+ */
+export function moneyOnHand(state: UserState): { total: number; most: number; accounts: number } | null {
+  const own = state.profile.currency ?? 'GBP';
+  const rows = balancesOf(state).rows.filter((r) => !r.card && r.currency === own);
+  if (rows.length === 0) return null;
+  return { total: rows.reduce((sum, r) => sum + r.balance, 0), most: Math.max(...rows.map((r) => r.balance)), accounts: rows.length };
+}
+
+// ---------------------------------------------------------------------------
+// The next thing people say after a balance (owner, 1 Dec 2026)
+// ---------------------------------------------------------------------------
+
+/** How long after a balance reply a short follow-up ("is that up to date?", "and my savings?") is read as about it. */
+export const BALANCE_FOLLOW_MS = 10 * 60 * 1000;
+
+/** Stash's last message was a balance reply, and recent. Read from the outbox (the reply's own words), nothing extra is stored. */
+export function balanceJustTold(state: Pick<UserState, 'outbox'>, now: Date): boolean {
+  // (The last message, or the one before it when a short line of the same turn followed the balance.)
+  return state.outbox.slice(-2).some((m) => now.getTime() - Date.parse(m.at) <= BALANCE_FOLLOW_MS && balanceText(m.text));
+}
+function balanceText(text: string): boolean {
+  return /^(?:Your accounts:|You have -?£[\d,.]+ in your |Your [^\n]{1,60} has -?£|You owe £[\d,.]+ on your |That's what [^\n]{1,40} gave me at |Just checked[:.] |I can't see a (?:savings|current|credit card) )/.test(text) || /\bin total(?: \(not counting[^)]*\))?, as of \d/.test(text);
+}
+
+export type BalanceFollow =
+  | { kind: 'fresh' } | { kind: 'refresh' } | { kind: 'wrong' } | { kind: 'which' }
+  | { kind: 'other'; words: string[] };
+
+const FRESH = /^(?:(?:is|was) (?:that|this|it) (?:up to date|uptodate|live|current|right|correct|accurate|recent|the latest|latest|real ?time|as of now|from now|from today|todays|today's)|(?:when|what time) (?:was|is) (?:that|this|it)(?: from| updated| last updated| checked| read| as of)?|when did you (?:last )?(?:check|update|read)(?: it| that| my bank)?|how (?:old|recent|fresh|up to date) is (?:that|this|it)|(?:are you|you|u) sure|is that right|as of when|since when)$/;
+const REFRESH = /^(?:(?:can|could) (?:you|u) |please |pls )?(?:refresh|update|reload|re-?check|check again|check it again|check that again|get the latest|sync|resync|double check|look again)(?: it| that| my balance| the balance| my accounts?| my bank| again| now| please| pls| for me)*$/;
+const WRONG = /^(?:no )?(?:(?:that'?s|thats|that is|it'?s|its|this is|that looks|that seems|looks|seems) (?:wrong|not right|incorrect|off|old|out of date|outdated|not correct|not my balance|way off|a bit off|not up to date)|(?:it|that) (?:isn'?t|isnt|is not|cant be|can'?t be|cannot be) (?:right|correct)|that (?:doesn'?t|doesnt|does not) (?:look|seem|sound) right|i (?:have|ve got|have got|should have|thought i had|'ve got) (?:more|less) than that|thats? not what my (?:bank|app|banking app) says)$/;
+const WHICH = /^(?:(?:which|what) (?:bank|account|one)(?: is (?:that|this|it))?|where is that|whats that in|what's that in|which bank is that in|is that (?:all )?(?:my )?(?:accounts?|banks?)(?: added up| together)?)$/;
+const OTHER = /^(?:and|what about|how about|and what about|and how about|what's in|whats in|and in|and on)\s+(?:in |on )?(?:my |the )?([a-z][a-z&'-]*(?: [a-z][a-z&'-]*){0,2})$/;
+
+/** What a short text right after a balance reply asks about it, or null. Pure; exported for tests. */
+export function balanceFollow(raw: string): BalanceFollow | null {
+  const t = tidy(String(raw ?? ''));
+  if (!t || t.length > 60 || /\d/.test(t)) return null;
+  if (FRESH.test(t)) return { kind: 'fresh' };
+  if (REFRESH.test(t)) return { kind: 'refresh' };
+  if (WRONG.test(t)) return { kind: 'wrong' };
+  if (WHICH.test(t)) return { kind: 'which' };
+  const o = OTHER.exec(tidy(String(raw ?? ''), true));
+  if (o) {
+    const words = o[1].split(' ').filter((w) => w && !FILLER_WORD.has(w));
+    if (words.length > 0 && words.length <= 3 && !words.some((w) => BUDGET_WORDS.test(w))) return { kind: 'other', words };
+  }
+  return null;
+}
+
+/**
+ * The reply to a follow-up right after a balance (balanceJustTold), or null when the text is not one. `refreshed`: the bank was read
+ * again just now for this turn (the router's on-demand read). Reads only.
+ */
+export function balanceFollowReply(state: UserState, raw: string, o: { now: Date; refreshed?: boolean }): string[] | null {
+  if (!balanceOn() || !balanceJustTold(state, o.now)) return null;
+  const ask = balanceFollow(raw);
+  if (!ask) return null;
+  const b = balancesOf(state);
+  if (b.rows.length === 0) return null;
+  const tz = timeZoneFor(state.profile);
+  const banks = [...new Set(b.rows.map((r) => r.bank))];
+  const bank = banks.length === 1 && banks[0] !== 'your bank' ? banks[0] : banks.length === 1 ? 'your bank' : 'your banks';
+  const asOf = b.oldestAt ? whenRead(new Date(b.oldestAt), o.now, tz) : undefined;
+  if (ask.kind === 'fresh') return [copy.balanceFresh(bank, asOf)];
+  if (ask.kind === 'wrong') return [copy.balanceLooksWrong(bank, asOf)];
+  if (ask.kind === 'refresh') {
+    const again = accountsReply(state, 'my accounts', o) ?? [];
+    return [[o.refreshed ? copy.JUST_CHECKED : copy.balanceAsFreshAsItGets(bank, asOf), ...again].join('\n\n')];
+  }
+  if (ask.kind === 'which') {
+    // The one account the last answer named ("You owe £409.50 on your Monzo Credit Card"), in its own words.
+    const told = state.outbox.slice(-2).map((m) => m.text).reverse().find(balanceText) ?? '';
+    const named = /^(?:You have -?£[\d,.]+ in your |You owe £[\d,.]+ on your |Your )([^\n(]{1,60}?)(?: has -?£[\d,.]+)?(?: \(as of [^)]*\))?\.(?:\n|$)/.exec(told);
+    if (named && !told.includes('\n')) return [`That's your ${named[1].trim()}.`];
+    const money = b.rows.filter((r) => !r.card);
+    if (b.rows.length === 1 || money.length === 1) { const r = money[0] ?? b.rows[0]; return [copy.thatIs(r.bank, r.account)]; }
+    return [copy.thatIsAll(banks.filter((x) => x !== 'your bank'), money.length)];
+  }
+  const rows = rowsNamed(b.rows, ask.words);
+  if (rows.length > 0) return accountsReply(state, `my ${ask.words.join(' ')} balance`, o);
+  const kind = ask.words.length === 1 ? KIND_WORDS.find(([re]) => re.test(stem(ask.words[0]))) : undefined;
+  if (!kind) return null;
+  return [/^(?:card|credit|creditcard|amex|visa|mastercard)$/.test(stem(ask.words[0])) ? copy.noCards() : copy.noSuchAccount(stem(ask.words[0]) === 'saving' || /^(?:saver|isa|save|pot)$/.test(stem(ask.words[0])) ? 'savings' : 'current')];
 }

@@ -115,10 +115,12 @@ describe('the accounts copy', () => {
     expect(out).toContain('You owe £25.00 on your card.');
   });
 
-  it('"how much have I got" stays today\'s amount and says so when balances are on hand', async () => {
+  // Owner, 1 Dec 2026 ("make asking how much I have smoother"): it was today's spending money with a pointer to "my accounts". With
+  // balances on hand it is now the accounts themselves; with none it is today's amount, as before.
+  it('"how much have I got" is the accounts when balances are on hand, and today\'s amount when none are', async () => {
     const w = await seeded();
-    expect(await w.say('how much have i got')).toMatch(/to spend today[\s\S]*That's your spending money for today\. Text "my accounts" for what's in your bank\./);
+    expect(await w.say('how much have i got')).toMatch(/^Your accounts:[\s\S]*in total/);
     const v = await seeded(DEMO_SWITCHES, false);
-    expect(await v.say('how much have i got')).not.toMatch(/my accounts/);
+    expect(await v.say('how much have i got')).not.toMatch(/my accounts|Your accounts/);
   });
 });

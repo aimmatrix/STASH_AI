@@ -227,7 +227,7 @@ function arm(): void {
 // Listing and cancelling
 // ---------------------------------------------------------------------------
 
-const LIST = /^(?:(?:show|list|see|view|check)(?: me)? )?(?:all )?(?:my |the )?(?:scheduled|booked|upcoming|planned|future)(?: payments?| transfers?| sends?| money)$|^(?:what|which) (?:payments |transfers )?(?:have i |did i |do i have |are |is )?(?:scheduled|booked)(?: payments?)?$|^(?:what|which) payments? (?:are|have i) (?:scheduled|booked)$/;
+const LIST = /^(?:(?:show|list|see|view|check)(?: me)? )?(?:all )?(?:my |the )?(?:scheduled|booked|upcoming|planned|future)(?: payments?| transfers?| sends?| money)$|^(?:what|which) (?:payments |transfers )?(?:have i |did i |do i have |are |is )?(?:scheduled|booked)(?: payments?)?$|^(?:what|which) payments? (?:are|have i) (?:scheduled|booked)$|^(?:what|which|any) (?:payments?|transfers?|sends?) (?:have i got |have i |do i have |i have |are |is )?(?:coming up|upcoming|lined up|waiting to go|still to go|booked in|set up to go)$|^(?:whats|what's|what is) (?:scheduled|booked)$/;
 const CANCEL_N = /^(?:please )?cancel (?:number |no |booking |payment )?([1-9])$/;
 const CANCEL_ALL = /^(?:please )?cancel (?:them )?all(?: (?:my |the )?(?:scheduled|booked)?(?: payments?| transfers?| of them)?)?$/;
 /**

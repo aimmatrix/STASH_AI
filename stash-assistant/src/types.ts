@@ -808,7 +808,9 @@ export type FlowState = (
    * more saved accounts under the name ("Which Muhammad Usman? Reply with a number"). Everything it knows (the name, amount, reason, any
    * details and the accounts offered) is in `sealed` (bank/vault.ts), never plain. Never sent to a model.
    */
-  | { type: 'send_money'; awaiting: 'details' | 'holder' | 'confirm' | 'pick'; sealed: string; attempts?: number; at: IsoTime }
+  | { type: 'send_money'; awaiting: 'details' | 'holder' | 'confirm' | 'pick'; sealed: string; attempts?: number; at: IsoTime;
+      /** Money talk (1 Dec 2026): questions answered about this send while it stayed open ("what's my balance", "hang on"). */
+      asides?: number }
   /** 12.2: a category plan read back, waiting for "Use this?". */
   | { type: 'plan_build'; proposal: CategoryPlan; at: IsoTime }
   /** 12.3: a suggestion offered as the review's one prompt, waiting for a yes or a no. */

@@ -294,3 +294,140 @@ export function stillSend(amount: string): string {
 }
 
 export const COULD_NOT_SAVE = "I couldn't save those details. Send me their full name, sort code and account number again.";
+
+// Money talk (owner, 1 Dec 2026; brain/moneyTalk.ts): the send asked for in pieces, and the balance beside it.
+
+/** "send money", "I want to send money": nothing known yet. One question for both. */
+export const WHO_AND_HOW_MUCH = 'Who do you want to send money to, and how much?';
+
+/** "pay jay" for someone paid before: the amount asked for, with the last one as a hint. */
+export function howMuchLast(name: string, last: string): string {
+  return `How much do you want to send ${name}? Last time it was ${last}.`;
+}
+
+/** "send jay half", "send jay everything": Stash needs a figure. `have`: the money in their accounts, when it may be said. */
+export function howMuchExact(name: string, have?: string): string {
+  return `I need an exact amount to send ${name}.${have ? ` You have ${have} in your bank.` : ''} How much shall I send?`;
+}
+
+/** "send £20 to jay and £30 to mum": the first is read back, and this line ends that message. */
+export function thenSend(sentence: string): string {
+  return `I set up one payment at a time, so this is the first. For the next one, say "${sentence}".`;
+}
+
+/** "do I have enough to send Jay £20": yes. `offer`: a yes to this message sets it up (brain/offer.ts). */
+export function enoughYes(d: { amount: string; name: string; have: string; left: string; offer: boolean }): string {
+  return `Yes. You have ${d.have}, so you'd have ${d.left} left after sending ${d.name} ${d.amount}.${d.offer ? ' Want me to set it up?' : ''}`;
+}
+
+/** The same, when no one account holds enough. */
+export function enoughNo(d: { amount: string; name: string; have: string; short: string }): string {
+  return `Not quite. You have ${d.have}, which is ${d.short} short of the ${d.amount} for ${d.name}.`;
+}
+
+/** "how much will I have left if I send £200 to Jay". */
+export function leftAfter(d: { amount: string; name: string; have: string; left: string; offer: boolean }): string {
+  return `You'd have ${d.left} left: you have ${d.have} now and ${d.amount} would go to ${d.name}.${d.offer ? ' Want me to set it up?' : ''}`;
+}
+
+/** The read-back's last line when the payment is more than any one of their accounts holds (to the person only, never the thread). */
+export function shortfall(have: string, accounts: number): string {
+  return `Heads up: your ${accounts > 1 ? 'accounts show' : 'account shows'} ${have}, less than this payment, so your bank may turn it down.`;
+}
+
+// Money talk: a question about the send, asked while it waits for its details or its YES. The send stays open.
+
+/** The last line of an answer given while a read-back waits for its YES. */
+export function stillSendTo(amount: string, name: string): string {
+  return `Reply YES to send the ${amount} to ${name}, or NO to cancel.`;
+}
+/** "hang on", "one sec", "wait" at the read-back. */
+export function noRush(amount: string, name: string): string {
+  return `No rush. Reply YES when you're ready to send the ${amount} to ${name}, or NO to cancel.`;
+}
+/** "how much will I have left" at the read-back. */
+export function leftAfterThis(have: string, left: string): string {
+  return `You have ${have}, so you'd have ${left} left after this.`;
+}
+export function shortForThis(have: string): string {
+  return `You have ${have}, which is less than this payment, so your bank may turn it down.`;
+}
+export const NO_BALANCE_YET = "I can't see your balance right now.";
+/** "is that the right Jay?", "what are his details": the account the payment would go to. `who`: the holder (to the person) or the nickname (thread). */
+export function payingTo(who: string, last4: string, bank?: string, sortCode?: string): string {
+  return `It's going to ${who}: ${bank ? `${bank}, ` : ''}${sortCode ? `sort code ${sortCodeWords(sortCode)}, ` : ''}account ending ${last4}.`;
+}
+export const SAFE = "Yes. I never move money myself: I set the payment up and you approve it in your own bank's app, so nothing leaves your account without you.";
+export const HOW_LONG = 'Usually within a couple of minutes of you approving it. Some banks hold a first payment to someone new for up to 2 hours.';
+export const HOW_IT_WORKS = "When you reply YES I text you a link. It opens your bank, you approve the payment there, and I tell you when it's gone. Nothing moves before that.";
+
+/** "I don't have his details", "one sec", "let me ask him" at the details question. */
+export function detailsWhenReady(name: string, amount: string): string {
+  return `No problem. Send me ${possessive(name)} sort code and account number when you have them and I'll carry on with the ${amount}. They're in ${possessive(name)} banking app.`;
+}
+/** "what do you need?" at the details question. */
+export function whatINeed(name: string): string {
+  return `Three things: ${possessive(name)} 6-digit sort code, 8-digit account number, and the name on the account. They're in ${possessive(name)} banking app, or on a bank statement.`;
+}
+export const WHY_DETAILS = "So the money goes to the right account. I only use them to set this payment up, and you approve it in your own bank before anything moves.";
+/** A phone number typed where the bank details were asked for. */
+export function notAPhone(name: string): string {
+  return `I can't pay a phone number. I need ${possessive(name)} sort code and account number.`;
+}
+/** The last line of an answer given while the details question waits. */
+export function stillNeedDetails(name: string, amount: string): string {
+  return `To send the ${amount} I still need ${possessive(name)} sort code and account number.`;
+}
+/** A new amount said at the details question. */
+export function amountNow(amount: string): string {
+  return `OK, ${amount}.`;
+}
+const possessive = (name: string): string => (!name || name === 'their' ? 'their' : `${name}'s`);
+
+// Money talk: what happened to a payment ("did it go through?", "the link doesn't work", "cancel that" after it has gone).
+
+export function statusPending(amount: string, name: string): string {
+  return `Not yet. The ${amount} to ${name} is waiting for you to approve it in your bank. Tap the link I sent, and I'll tell you when it's gone.`;
+}
+export function statusSent(amount: string, name: string): string {
+  return `Yes, the ${amount} to ${name} has gone.`;
+}
+export function statusAccepted(amount: string, name: string): string {
+  return `Nearly. Your bank has accepted the ${amount} to ${name} and is sending it now.`;
+}
+export function statusNotSent(amount: string, name: string): string {
+  return `No, the ${amount} to ${name} didn't go through, and nothing left your account. Say "send ${amount} to ${name}" to try again.`;
+}
+export function statusUnknown(amount: string, name: string): string {
+  return `I haven't seen the ${amount} to ${name} go through. Your bank app will show it if it did. If it isn't there, say "send ${amount} to ${name}" to try again.`;
+}
+/** "I've approved it" while the bank has not said so yet. */
+export function approvedChecking(amount: string, name: string): string {
+  return `Thanks. Your bank hasn't confirmed the ${amount} to ${name} yet. I'm watching it and will tell you the moment it goes.`;
+}
+/** A fresh approval link for a payment still waiting. */
+export function freshLink(amount: string, name: string, url: string): string {
+  return `Here's a fresh link to approve the ${amount} to ${name}: ${url}\n${NOTHING_UNTIL_APPROVED}`;
+}
+export function linkGone(amount: string, name: string): string {
+  return `That link has run out and nothing was sent. Say "send ${amount} to ${name}" and I'll make a new one.`;
+}
+/** "cancel that" after the bank has sent it. */
+export function alreadyGone(amount: string): string {
+  return `That ${amount} has already left your account, so I can't cancel it. Ask them to send it back, or call your bank if it went to the wrong account.`;
+}
+export const NO_PAYMENTS_YET = "You haven't sent anyone money through me yet.";
+/** "how much have I sent Jay", "when did I last pay Jay": what went through Stash. */
+export function sentTo(name: string, total: string, lines: string[], more: number): string {
+  if (lines.length === 0) return `I haven't sent ${name} anything for you yet.`;
+  const head = lines.length === 1 ? `Through me you've sent ${name} ${lines[0]}.` : `Through me you've sent ${name} ${total}:\n${lines.map((l) => `• ${l}`).join('\n')}`;
+  return more > 0 ? `${head}\nThat's the last ${lines.length}; older ones are in your bank app.` : head;
+}
+/** "what are Jay's details": the saved account. `who`: the holder (to the person) or the nickname (the thread). */
+export function payeeDetails(name: string, who: string, last4: string, bank?: string, sortCode?: string): string {
+  return `${name}: ${who}, ${bank ? `${bank}, ` : ''}${sortCode ? `sort code ${sortCodeWords(sortCode)}, ` : ''}account ending ${last4}.`;
+}
+/** "the link doesn't work" for a payment the bank has already sent. */
+export function linkNotNeeded(amount: string, name: string): string {
+  return `You don't need the link any more: the ${amount} to ${name} has already gone.`;
+}
