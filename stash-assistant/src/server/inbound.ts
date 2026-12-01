@@ -207,6 +207,19 @@ function notePhoto(store: Store, id: string, at: number): void {
  * text (LoopMessage reply_to_id) when, at the moment it goes, a newer text from them has come in. Anything else is sent exactly as before:
  * another person, WhatsApp, the simulator, a text with no provider id, and every proactive message (they never use this sender).
  */
+/**
+ * Responsiveness (1 Dec 2026): a sender whose sends wait for `ready` (the typing bubble, server/routes.ts presence) before they go, so the
+ * turn can think while the bubble is being shown. `ready` never rejects and is capped (IMESSAGE_READY_CAP_MS + the hold); absent, the
+ * sender is returned as it is.
+ */
+export function afterReady(send: SendFn, ready: Promise<void> | undefined): SendFn {
+  if (!ready) return send;
+  const gate = ready.catch(() => {});
+  const wrapped = (async (userId, kind, text, opts) => { await gate; return send(userId, kind, text, opts); }) as SendFn;
+  if (send.route) wrapped.route = send.route;
+  return wrapped;
+}
+
 function answerSender(deps: Deps, id: string, i: InboundInput): SendFn {
   if (i.channel !== 'imessage' || !i.providerId) return deps.send;
   const base = deps.send;
@@ -682,11 +695,12 @@ async function handleOne(
   send: InboundSender,
   i: InboundInput,
 ): Promise<void> {
-  // R5-4: the typing bubble's wait, here in the lane (its place in the lane was taken at the door). It never rejects (presence.ts).
-  if (i.ready) await i.ready.catch(() => {});
+  // R5-4: the typing bubble's wait, in the lane (its place in the lane was taken at the door). It never rejects (presence.ts).
+  // Responsiveness (1 Dec 2026): the turn starts NOW and only its first message waits for the bubble, so the bubble's network calls and
+  // its short hold run alongside the thinking instead of before it (was: up to ~4 s of bubble wait, then the whole turn).
   const known = i.userId ? baseDeps.store.get(i.userId) : i.phone ? baseDeps.store.findByPhone(i.phone) : undefined;
-  const answer = known ? answerSender(baseDeps, known.profile.userId, i) : baseDeps.send;
-  const deps = known || i.report ? { ...baseDeps, send: i.report ? reportingSender(answer, i.report) : answer } : baseDeps;
+  const answer = afterReady(known ? answerSender(baseDeps, known.profile.userId, i) : baseDeps.send, i.ready);
+  const deps = { ...baseDeps, send: i.report ? reportingSender(answer, i.report) : answer };
   try {
     await handleOneInner(deps, send, i);
     if (i.report) i.report.ran = true;

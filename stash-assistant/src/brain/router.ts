@@ -78,7 +78,7 @@ import * as receiptCopy from '../copy/receipt';
 import { handleOptOut, plain } from './stop';
 import { banksTurn } from './banksTurn';
 import { banksOf, multiBankOn } from '../bank/banks';
-import { createSplit, familyName, isFamilyName, parseSplitFamily, parseSplitWords, photoSplitOn, splitAnswer, splitFromReceipt, splitOn, splitSavedMessages, splitTurn, splitUndoRef, heldBySplit, textBeforePhoto, undoSplitCancel, undoSplitNew, undoSplitPaid, splitLeft, type SplitAnswer } from './splitTurn';
+import { createSplit, familyName, isFamilyName, parseSplitFamily, parseSplitWords, photoSplitOn, splitAnswer, splitFromReceipt, splitOn, splitSavedMessages, splitTurn, splitUndoRef, heldBySplit, textBeforePhoto, undoSplitCancel, undoSplitNew, undoSplitPaid, splitLeft, splitAmountFix, splitAmountSaid, type SplitAnswer } from './splitTurn';
 import * as splitCopy from '../copy/split';
 import * as splitPaidCopy from '../copy/splitPaid';
 import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
@@ -1745,6 +1745,21 @@ function forgetsJustSaved(c: Ctx, raw: string): boolean {
 }
 
 /** Live findings L1: Stash's last message before this turn that the person saw as a message (never a system line). */
+/**
+ * Live test (1 Dec 2026): a "why" / "how did you work that out" is about the week's amount (copy.explain) when it says so ("why is my
+ * budget so low", "how is my daily figure worked out"), or when Stash's last message was about the week or the day's figure. False:
+ * a follow-up to something else just said ("why so much" after a shop's total), for the open answer.
+ */
+/** "how are you", "how are you doing today", "hows it going", "you alright?", "hey stash how r u" (normalised). */
+export const HOW_ARE_YOU = /^(?:(?:hi|hey|hello|hiya|yo|morning|evening|afternoon)\s+)?(?:stash\s+)?(?:how (?:are|r) (?:you|u|ya)(?: doing| keeping| getting on)?(?: today| tonight| this morning| mate| stash)?|how (?:is|s) your day(?: going)?|(?:you|u) (?:alright|ok|okay|good)(?: mate| stash)?|wyd|what'?s up|whats up|sup)[?!. ]*$/;
+
+export function explainsTheWeek(raw: string, lastText: string | undefined): boolean {
+  const t = normaliseText(raw);
+  if (/\b(?:budget|week|weekly|daily|day|today|todays|left|allowance|amount|limit|safe to spend|plan)\b/.test(t)) return true;
+  if (!lastText) return true;
+  return /\b(?:this week|for your week|your week|a day|today'?s|left (?:this week|today|for)|over (?:this week|today)|next week starts)\b/i.test(lastText);
+}
+
 function lastSaidBefore(c: Ctx): OutboundMessage | undefined {
   return c.state.outbox.slice(0, c.state.outbox.length - c.sent.length).reverse().find((m) => m.kind !== 'system');
 }
@@ -2149,6 +2164,29 @@ async function route(c: Ctx, raw: string): Promise<void> {
       if (await letGoOnSecond(c, undefined)) return;
       await askAgainNotClear(c, undefined, raw);
       return;
+    }
+  }
+  // Live test (1 Dec 2026): "how are you doing today" / "hows it going" with nothing waiting on an answer: answered as a person would
+  // (copy.howAreYou), never this week's figures and never a model's "I am here to help you with your money".
+  if (!c.parked && !c.images && raw && !state.flow && !openQuestion(state, c.now) && HOW_ARE_YOU.test(normaliseText(raw).replace(/[?!.]+$/, '').trim())) {
+    const line = copy.howAreYou({ name: addressName(state) });
+    return say(c, 'reply', lastSent(state)?.text === line ? copy.HOW_ARE_YOU_AGAIN : line);
+  }
+  // Live test (1 Dec 2026): "wait sorry it was £75" / "make it £75" at a split read-back is the bill's new figure: the read-back again with
+  // it (splitTurn.ts splitAmountFix), never the spend-correction code's "nothing to change" with the split left half-open. Nothing is saved.
+  if (!c.parked && !c.images && raw && state.flow?.type === 'split' && state.flow.awaiting === 'confirm' && splitOn()) {
+    const fixed = splitAmountFix(raw, state.flow.draft);
+    if (fixed) {
+      state.flow = { ...state.flow, draft: fixed, at: nowIso(c) };
+      c.flowAsked = true;
+      return say(c, 'question', splitCopy.readBack(fixed));
+    }
+    // (The same figure again straight after the read-back already says it: not a yes, and never asked a second time (Merge M6): let go
+    // in its one line, nothing saved.)
+    const flow = state.flow;
+    if (splitAmountSaid(raw, flow.draft) === flow.draft.totalMinor && lastBeforeTurn(c)?.text === splitCopy.readBack(flow.draft)) {
+      state.flow = undefined;
+      return say(c, 'reply', heldLetGoLine(flow));
     }
   }
   // (Gemini replies, 19 Nov: "sam" at "Split £48: £24 each for you and Sam. Shall I save it?" names who the read-back already holds. It
@@ -5388,6 +5426,11 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
       return say(c, 'reply', menu);
     }
     case 'explain': // (security S4.4: it says the money coming in: a locked topic)
+      // Live test (1 Dec 2026): "why so much" straight after "You spent £30 at Costco yesterday" got how the week's amount is made. A "why"
+      // about something else Stash just said is a follow-up to THAT: the open answer reads the recent messages. The week's maths stays the
+      // answer when the text or Stash's last message is about the week or the day's figure, and when no model answers.
+      // (Only a "why" / "how come", and never in private mode: the week's maths there is a locked answer behind its own link.)
+      if (!privateModeOn(state) && /^(?:why|how come)\b/.test(normaliseText(raw)) && !explainsTheWeek(raw, lastSaidBefore(c)?.text) && await openAnswer(c, raw, snap)) return;
       // (Terra test, 20 Nov 2026: "why is my daily amount so low" also gets how today's figure comes from the week.)
       return sayLocked(c, 'income', 'reply', copy.explain({ plan: snap.plan, incomes: snap.analysis.incomes, obligations: snap.analysis.obligations,
         ...(/\b(?:daily|day|today|today'?s|tdy|per day|a day)\b/i.test(raw) ? { day: snap.day } : {}) }));
@@ -5408,6 +5451,9 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
     case 'smalltalk': {
       const said = normaliseText(raw);
       if (/\b(thanks?|thx|cheers|ta|brilliant|great|perfect|nice|cool|lovely|awesome|amazing|good|sweet|noted|got it|legend|love)\b/.test(said)) return say(c, 'reply', afford.thanks());
+      // Live test (1 Dec 2026): "how are you doing today" got the model's "I am here to help you with your money." Asked how it is, Stash
+      // answers like a person would, by code (no model call, no figures nobody asked for).
+      if (HOW_ARE_YOU.test(said)) return say(c, 'reply', copy.howAreYou({ name: addressName(state) }));
       // "lol", "haha that's mad": not a hello, so the "Hi Sam, text help" greeting reads as a bot (live test 15 Nov). With open chat on,
       // the model answers it like a person would; a refused or missing answer still gets the greeting.
       if (!isGreeting(said) && await openAnswer(c, raw, snap)) return;

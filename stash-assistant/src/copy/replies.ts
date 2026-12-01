@@ -344,6 +344,15 @@ export function explain(i: { plan: WeekPlan; incomes: IncomeStream[]; obligation
   return paragraphs(`Here's how I got ${bold(money(p.budget))} for your week:`, parts.join('\n'), notes.join('\n'));
 }
 
+/** Live test (1 Dec 2026): "how are you doing today" answered as a person would, with the way back to their money. */
+/** The same asked again straight after: never the same words twice. */
+export const HOW_ARE_YOU_AGAIN = 'Still good 😊 What can I do for you?';
+
+export function howAreYou(i: { name: string }): string {
+  const first = displayName(i.name).split(' ')[0];
+  return `All good here${first ? `, ${first}` : ''}, thanks for asking 😊 Anything I can help with today?`;
+}
+
 export function smalltalk(i: { name: string }): string {
   // Owner phone test, 17 Nov 2026: "Hi Alex Carter 😊" read like a form letter: the first name only.
   return `Hi ${displayName(i.name).split(' ')[0] || 'there'} 😊 I'm here whenever you need me. Text "what can I spend today" or "help".`;

@@ -106,6 +106,8 @@ describe('XR4-8: a yes with a question mark is a question, not consent', () => {
 describe('XR4-5: a yes with another amount is never saved at the old amount', () => {
   const CHANGES = ['yes but make it £40', 'yes actually make it £40', 'yes £40 instead', 'yes but £40', 'yes it was £40', 'yes but it was £40',
     'yes £40', 'yeah change it to £40', 'yes lol jk', 'yes, scratch that'];
+  // (Live test, 1 Dec 2026: a new figure at a split read-back changes the read-back to it, nothing saved: never "say no, then send it again".
+  // A bare "yes £40" is not clearly a new total: asked again as before.)
   it.each(CHANGES)('split read-back, "%s": nothing saved or logged, the read-back asked again', async (text) => {
     const w = await person();
     await w.ask('split £48 dinner with jay');
@@ -114,7 +116,8 @@ describe('XR4-5: a yes with another amount is never saved at the old amount', ()
     expect(counts(w.s())).toBe(before);
     expect(out.join('\n')).not.toMatch(/Split saved|Pay me here|Got it, £/);
     expect(out.at(-1)).toMatch(/Shall I save it\?$/);
-    if (/£40/.test(text)) expect(out.at(-1)).toMatch(/To change the amount, say no, then send it again with the new amount\./);
+    if (/£40/.test(text) && text !== 'yes £40') expect(out.at(-1)).toBe('Split £40 for dinner: £20 each for you and Jay. Shall I save it?');
+    else if (/£40/.test(text)) expect(out.at(-1)).toMatch(/To change the amount, say no, then send it again with the new amount\./);
     expect(w.s().flow?.type).toBe('split');
   });
   it.each(CHANGES)('goal read-back, "%s": the goal is not started, the read-back asked again', async (text) => {
@@ -185,14 +188,15 @@ describe('XR4-6: a reply word is never a spend\'s label', () => {
     expect(out).toMatch(/Do you mean the £12 on lunch\?/);
     expect(w.s().txns.some((t) => t.amount === -1500)).toBe(false);
   });
-  it.each(['no it was £40', 'no make it £40', 'nah, £40 instead'])('split read-back, "%s": the split lets go, nothing logged, one line on the new amount', async (text) => {
+  // (Live test, 1 Dec 2026: the new figure changes the read-back, nothing saved; was "say it again with the right amount".)
+  it.each(['no it was £40', 'no make it £40', 'nah, £40 instead'])('split read-back, "%s": the read-back changes to £40, nothing saved or logged', async (text) => {
     const w = await person();
     await w.ask('split £48 dinner with jay');
     const before = counts(w.s());
     const out = await w.asks(text);
     expect(counts(w.s())).toBe(before);
-    expect(out).toEqual(["OK, I haven't split it. Nothing's saved.", 'If the amount was different, send it again with the right amount.']);
-    expect(w.s().flow).toBeUndefined();
+    expect(out).toEqual(['Split £40 for dinner: £20 each for you and Jay. Shall I save it?']);
+    expect(w.s().flow?.type).toBe('split');
   });
   it('goal read-back, "no it was £400": the goal is dropped, nothing started, one line on the new amount', async () => {
     const w = await person();
