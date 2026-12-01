@@ -39,6 +39,26 @@ The checked-in association files already contain the production identities:
 If either signing identity changes, update the corresponding association file
 before releasing that build.
 
+## Security headers
+
+Every page is sent with a Content-Security-Policy and the usual browser
+protections (no framing, no MIME sniffing, no camera/mic/location). They live in
+the `headers` list of `vercel.json`, which is generated:
+
+```bash
+node scripts/site/build-security-headers.js
+```
+
+Run it again, and commit the result, after you:
+
+- edit an inline `<script>` in `reset-password.html` or `audit.html` (those two
+  pages only run scripts whose hash is in the policy, so an edited script is
+  blocked on the live site until you regenerate);
+- make any page load from, or send to, a new outside host (add the host in the
+  script first, or the browser blocks it).
+
+`__tests__/siteSecurityHeaders.test.ts` fails if you forget. Run it before a deploy.
+
 ## Deploy
 
 Pick one. All three serve the same files; pick whichever you already use.

@@ -107,11 +107,66 @@
   ],
   "headers": [
     {
-      "source": "/audit/(.*)",
+      "source": "/((?!s/|assets/split\\.|r/|p/|assets/img/logo-).*)",
       "headers": [
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "Cross-Origin-Opener-Policy",
+          "value": "same-origin"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), browsing-topics=()"
+        }
+      ]
+    },
+    {
+      "source": "/((?!s/|assets/split\\.|r/|p/|assets/img/logo-|reset-password|audit|pet).*)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://api.fontshare.com; font-src 'self' https://fonts.gstatic.com https://cdn.fontshare.com; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; upgrade-insecure-requests; script-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://inilmwnucqhxdnznlidt.supabase.co; media-src 'self'; connect-src 'self' https://inilmwnucqhxdnznlidt.supabase.co https://itunes.apple.com https://stash-assistant-production.up.railway.app; form-action 'self' https://buy.stripe.com"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        }
+      ]
+    },
+    {
+      "source": "/reset-password(.*)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://api.fontshare.com; font-src 'self' https://fonts.gstatic.com https://cdn.fontshare.com; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; upgrade-insecure-requests; script-src 'sha256-Vwekcg0+RsQZGBQGp2xTFWlxYPkCWUsHtAVpYRK+ywU=' 'sha256-sAh+vMfiJ2JXY4KrTcXheZy+u9RVQsKwppQODaC/zKE='; img-src 'self' data:; form-action 'none'"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        },
         {
           "key": "X-Robots-Tag",
           "value": "noindex, nofollow"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "no-store"
+        }
+      ]
+    },
+    {
+      "source": "/audit(.*)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://api.fontshare.com; font-src 'self' https://fonts.gstatic.com https://cdn.fontshare.com; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; upgrade-insecure-requests; script-src 'self' 'sha256-nlQIpQPxxc1KeUfLlRqHzLWweZqHaW/Owvvn5Z6nXes=' 'sha256-sAh+vMfiJ2JXY4KrTcXheZy+u9RVQsKwppQODaC/zKE='; img-src 'self' data: blob:; connect-src 'self' https://inilmwnucqhxdnznlidt.supabase.co https://itunes.apple.com; form-action 'self'"
         },
         {
           "key": "Referrer-Policy",
@@ -120,8 +175,25 @@
       ]
     },
     {
+      "source": "/audit/(.*)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
       "source": "/pet(.*)",
       "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://api.fontshare.com; font-src 'self' https://fonts.gstatic.com https://cdn.fontshare.com; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; upgrade-insecure-requests; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://eu-assets.i.posthog.com; worker-src blob:; img-src 'self' data: blob:; media-src 'self'; connect-src 'self' https://eu.i.posthog.com https://eu-assets.i.posthog.com; form-action 'none'"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
         {
           "key": "X-Robots-Tag",
           "value": "noindex, nofollow"
