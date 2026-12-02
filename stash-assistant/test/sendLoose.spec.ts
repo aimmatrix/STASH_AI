@@ -6,6 +6,7 @@
 // that holds bank details.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { world, type World } from './support/sendWorld';
+import { handleInbound } from '../src/brain/router';
 import { looseSentence, poundsAndPence, readLooseSend, splitDetails } from '../src/brain/sendLoose';
 import type { PayeeBook } from '../src/brain/moneyTalk';
 import type { UserState } from '../src/types';
@@ -149,6 +150,31 @@ describe('someone pointed at, not named', () => {
     expect(await w.say('yes')).toMatch(/^Tap to approve the £20 to Junaid Dikko/);
     const w2 = await ready();
     expect(await w2.say('Aisha Khan\n20-30-40\n87654321\n\nsend her 15 pls')).toMatch(/^Send £15 to Aisha Khan \(Barclays, sort code 20-30-40, account ending 4321\)\?/);
+  });
+
+  // Live iMessage test, 2 Dec 2026: after "no" to the send, "Still open from earlier: Got it: the account ending 5678. Put it on your
+  // split pages?" came back (and, a send later, with "Still open from earlier:" twice). The details were for the send, not their page.
+  it('on iMessage, details pasted then used for a send never come back as the split-pages question', async () => {
+    const w = await ready();
+    const text = async (t: string): Promise<string> => (await handleInbound(w.deps, { userId: w.userId, text: t, channel: 'imessage' })).map((m) => m.text).join('\n');
+    expect(await text('Junaid Dikko 12-21-11 12345678')).toContain('Put it on your split pages?');
+    expect(await text('send him 20')).toMatch(NEW_READ_BACK);
+    expect(await text('no')).toBe('OK, nothing sent.');
+    expect(w.s().flow).toBeUndefined();
+    expect(w.s().shelf ?? []).toEqual([]);
+    expect(await text('send £20 to 12-21-11 12345678')).toBe('Please send the full name on the account, first name and surname.');
+    expect(await text('Junaid Dikko')).toMatch(NEW_READ_BACK);
+    expect(await text('no')).toBe('OK, nothing sent.');
+    expect(w.s().outbox.some((m) => m.text.includes('Still open from earlier'))).toBe(false);
+    // The same account, pasted and then typed again inside the send.
+    expect(await text('Junaid Dikko 12-21-11 12345678')).toContain('Put it on your split pages?');
+    expect(await text('send £20 to Junaid Dikko 12-21-11 12345678')).toMatch(NEW_READ_BACK);
+    expect(await text('no')).toBe('OK, nothing sent.');
+    expect(w.s().shelf ?? []).toEqual([]);
+    // Their own details with a question still open, then an unrelated send: that question is still kept for later.
+    expect(await text('Sam Test 20-30-40 87654321')).toContain('Put it on your split pages?');
+    expect(await text('send £20 to Junaid Dikko 12-21-11 12345678')).toMatch(NEW_READ_BACK);
+    expect((w.s().shelf ?? []).map((e) => e.key)).toEqual(['flow:payee']);
   });
 
   it('"the guy I paid last time" and "the same guy" are the last person paid', async () => {

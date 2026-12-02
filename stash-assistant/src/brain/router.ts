@@ -841,7 +841,9 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
       const amount = formatExact(loose?.kind === 'ask_who' ? loose.amountMinor : pastedAmount(raw)!);
       const numbers = `${pasted.sortCode.slice(0, 2)}-${pasted.sortCode.slice(2, 4)}-${pasted.sortCode.slice(4, 6)} ${pasted.accountNumber}`;
       const named = pasted.accountName ? `send ${amount} to ${pasted.accountName} ${numbers}` : '';
+      // (Live iMessage test, 2 Dec 2026: they were for this send, so "Put it on your split pages?" is over, never set aside to come back.)
       state.flow = undefined;
+      c.noShelf = true;
       raw = named && readSendAny(named, state, book)?.pieces?.accountNumber === pasted.accountNumber ? named : `send ${amount} to ${numbers}`;
       sendRead = true;
     } else if (sendAsk && !sendAsk.name && loose && (loose.kind === 'send' || loose.kind === 'nameless') && (askedWho ? loose.amountMinor === askedWho.amountMinor : looseDetails)) {
@@ -1860,6 +1862,8 @@ function shelveSetAside(c: Ctx, raw: string): void {
   if (!was?.at || c.noShelf) return;
   const end = state.flow;
   if (end && (end === was || end.type === was.type)) return;
+  // Details pasted ("Put it on your split pages?") and then typed again inside a send: they were for the send; that question is over.
+  if (was.type === 'payee' && was.draft?.kind === 'gb_bank' && end?.type === 'send_money' && String(raw).replace(/\D/g, '').includes(was.draft.accountNumber)) return;
   const kept = c.keptAside;
   if (kept && shelfKey(kept) === shelfKey(was) && kept.at === was.at) { shelve(state, was, 'let_go', c.now); return; }
   if (!end || (c.channel !== 'imessage' && c.channel !== 'whatsapp')) return;
@@ -6611,7 +6615,10 @@ export function removalWithoutReason(raw: string): string | null {
 
 /** Fix round 4 (H-2): a question as Stash asked it, without the "I didn't catch that." said in front of it. */
 function withoutNotCaught(text: string): string {
-  return text.startsWith(interruptCopy.NOT_CAUGHT) ? text.slice(interruptCopy.NOT_CAUGHT.length).replace(/^\s+/, '') : text;
+  let t = text.startsWith(interruptCopy.NOT_CAUGHT) ? text.slice(interruptCopy.NOT_CAUGHT.length).replace(/^\s+/, '') : text;
+  // A question offered again once already: never "Still open from earlier: Still open from earlier: …" (live iMessage test, 2 Dec 2026).
+  while (t.startsWith(interruptCopy.STILL_FROM_EARLIER)) t = t.slice(interruptCopy.STILL_FROM_EARLIER.length).replace(/^\s+/, '');
+  return t;
 }
 
 /**
