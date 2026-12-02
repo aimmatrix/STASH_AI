@@ -86,6 +86,10 @@ async function world(llm: LlmClient | null): Promise<{ deps: Deps; userId: strin
   if (st.onboarding) st.onboarding.step = 'done';
   for (const q of st.questions) q.status = 'answered';
   st.profile.paidAt = localAt(TODAY, '09:00').toISOString();
+  // --hide=jay: that person is on an owe note, so a model never sees their name (context.ts namesToRedact), as for anyone in a real
+  // bank history. The carry-on read must still work (carryOn.ts carryAsk gives them a stand-in).
+  const hide = process.argv.find((x) => x.startsWith('--hide='))?.slice(7);
+  if (hide) st.owes = [...(st.owes ?? []), { id: 'o1', name: hide, amountMinor: 500, currency: 'GBP', direction: 'i_owe', status: 'open', at: clock.now().toISOString() }] as unknown as typeof st.owes;
   store.put(st);
   clock.set(localAt(TODAY, '12:00').toISOString());
   return { deps, userId, s: () => store.require(userId), flush: async () => { while (background.length) await background.shift(); } };
