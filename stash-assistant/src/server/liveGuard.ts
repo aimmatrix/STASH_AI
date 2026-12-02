@@ -16,6 +16,7 @@ import { ANALYTICS_KEY_ENV, ANALYTICS_KEY_MIN } from '../analytics';
 import { providerFor } from '../bank/countries';
 import { monoConfig } from '../bank/mono';
 import { plaidConfig } from '../bank/plaid';
+import { fenaConfig } from '../bank/fena';
 import { trueLayerConfig } from '../bank/truelayer';
 import { KEY_ENV, readKey } from '../bank/vault';
 import { northAmericaBanksOn } from '../features';
@@ -66,11 +67,11 @@ function llmProvidersExplicit(env: Env): boolean {
 }
 
 /** The bank providers this server would use: every explicit BANK_PROVIDER_<CODE>, and Plaid for Canada and the US when they are open. */
-function chosenBankProviders(env: Env): Set<'plaid' | 'truelayer' | 'mono'> {
-  const out = new Set<'plaid' | 'truelayer' | 'mono'>();
+function chosenBankProviders(env: Env): Set<'plaid' | 'truelayer' | 'mono' | 'fena'> {
+  const out = new Set<'plaid' | 'truelayer' | 'mono' | 'fena'>();
   for (const c of BANK_COUNTRIES) {
     const v = val(env, `BANK_PROVIDER_${c}`).toLowerCase();
-    if (v === 'plaid' || v === 'truelayer' || v === 'mono') out.add(v);
+    if (v === 'plaid' || v === 'truelayer' || v === 'mono' || v === 'fena') out.add(v);
   }
   if (northAmericaBanksOn(env)) {
     for (const c of ['CA', 'US'] as const) { const p = providerFor(c, env); if (p === 'plaid' || p === 'truelayer' || p === 'mono') out.add(p); }
@@ -102,10 +103,13 @@ export function liveConfigProblems(env: Env): string[] {
   if (chosen.has('plaid') && !plaidConfig(env)) out.push('PLAID_CLIENT_ID and PLAID_SECRET must be set (a country uses Plaid)');
   if (chosen.has('truelayer') && !trueLayerConfig(env)) out.push('TRUELAYER_CLIENT_ID, TRUELAYER_CLIENT_SECRET and TRUELAYER_REDIRECT_URI must be set (a country uses TrueLayer)');
   if (chosen.has('mono') && !monoConfig(env)) out.push('MONO_SECRET_KEY must be set (a country uses Mono)');
+  if (chosen.has('fena') && !fenaConfig(env)) out.push('FENA_TERMINAL_ID and FENA_TERMINAL_SECRET must be set (a country uses Fena)');
+  // Fena reads UK banks only (its AIS Data API is Open Banking UK).
+  if (BANK_COUNTRIES.some((c) => c !== 'GB' && val(env, `BANK_PROVIDER_${c}`).toLowerCase() === 'fena')) out.push('BANK_PROVIDER_<country>=fena is for the UK only (BANK_PROVIDER_GB)');
   // R6-8: anything but "production" is Plaid's sandbox, so it must be said out loud.
   if (plaidInUse(env) && !['production', 'sandbox'].includes(val(env, 'PLAID_ENV').toLowerCase())) out.push('PLAID_ENV must be production or sandbox');
   // R6-2: without the key a link says it worked and the credential is dropped, so the bank is never read again and cannot be revoked.
-  const anyBank = plaidConfig(env) !== null || trueLayerConfig(env) !== null || monoConfig(env) !== null;
+  const anyBank = plaidConfig(env) !== null || trueLayerConfig(env) !== null || monoConfig(env) !== null || fenaConfig(env) !== null;
   if (anyBank && !readKey(env[KEY_ENV])) out.push(`${KEY_ENV} must be 32 bytes (a bank provider is set up)`);
   // R3-5: with LLM_PROVIDERS unset, which provider reads people's words would depend on which keys happen to be set.
   const modelKeys = MODEL_KEY_SETTINGS.filter((k) => val(env, k) !== '');

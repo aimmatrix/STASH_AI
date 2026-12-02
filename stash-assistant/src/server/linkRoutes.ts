@@ -1,5 +1,6 @@
 // The pages behind the links Stash texts:
 //   GET /link/:token          -> the country's bank provider (or the demo bank list)
+//   GET /link/:token?bank=<id> -> a provider with no bank list of its own (Fena): /link/:token lists the banks, the tap comes back here
 //   GET /link/:token/back     -> the provider sends them back here; Stash takes over in the chat
 //   GET <TrueLayer redirect>  -> same as /back (TrueLayer only allows its registered redirect URI)
 //   GET /pay/:token           -> Stripe Checkout at the price for their country (billing/price.ts; a test button without Stripe;
@@ -14,7 +15,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Deps, UserState } from '../types';
 import type { Providers } from '../bank';
 import { demoChoices, providerForUser } from '../bank';
-import { describeFailure, LinkError } from '../bank/types';
+import { describeFailure, LinkError, type BankProvider } from '../bank/types';
 import { COUNTRIES, countryFor, timeZoneFor } from '../bank/countries';
 import { errorName } from '../log';
 import { bankByRelinkToken, completeLink, failLink, findByAddToken, findByBillingToken, findByLinkToken, findByPayToken, findByRelinkToken } from '../brain/linking';
@@ -117,6 +118,27 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
   const didntOpen = (reply: FastifyReply, msg: string, retry: string): FastifyReply =>
     page(reply, 502, 'Try again', `${iconTile(ICON.broken, 'warn')}${heading('That didn\u2019t', 'open.')}<p>${esc(msg)}</p>`,
       `<a class="btn" href="${esc(retry)}">Try again</a>`);
+  /**
+   * Fena (bank/fena.ts) has no bank list of its own: the person picks their bank here first. A provider without banks() is never
+   * asked (`{}`: start straight away, as before). `{ bank }`: a bank from the list was picked. `{ reply }`: the list page (or a
+   * "didn't load" page) was sent instead. The id in the query is only taken when it is on the provider's own list.
+   */
+  const POPULAR_BANKS = 800;
+  async function pickBank(provider: BankProvider, token: string, query: Record<string, string>, reply: FastifyReply): Promise<{ bank?: string; reply?: FastifyReply }> {
+    if (!provider.banks) return {};
+    const list = await provider.banks().catch(() => []);
+    if (list.length === 0) return { reply: didntOpen(reply, "Your bank list didn't load. Try again in a minute.", `/link/${token}`) };
+    const asked = typeof query.bank === 'string' ? query.bank : '';
+    if (asked && list.some((b) => b.id === asked)) return { bank: asked };
+    const row = (b: { id: string; name: string }) => `<a class="choice" href="/link/${esc(token)}?bank=${encodeURIComponent(b.id)}">${esc(b.name)}</a>`;
+    const top = list.filter((b) => (b.popularity ?? 0) >= POPULAR_BANKS);
+    const rest = list.filter((b) => !top.includes(b));
+    const first = top.length >= 4 ? top : list;
+    const more = top.length >= 4 && rest.length > 0 ? `<details class="more"><summary>More banks</summary>${rest.map(row).join('')}</details>` : '';
+    return {
+      reply: page(reply, 200, 'Pick your bank', `${iconTile(ICON.bank, 'calm')}${heading('Pick your', 'bank.')}<p>You'll approve Stash in your banking app. Stash can only read your balance and payments. It can't move money.</p>${first.map(row).join('')}${more}`),
+    };
+  }
   // Security audit (HTTP edge; always on, changes no normal answer): one per-address limit over every page here together
   // (LINK_PAGE_PER_IP), checked before any token lookup or provider call. Past it: one plain 429 page, nothing looked up, nothing logged.
   const byIp = createRateLimiter({ ...LINK_PAGE_PER_IP, now: o.now ?? Date.now, byAddress: true });
@@ -189,17 +211,20 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
   }
 
   /** The page behind the one re-link text: the bank's own login again, for a user whose consent ended. */
-  async function relinkStart(state: UserState, reply: FastifyReply, token: string): Promise<FastifyReply> {
+  async function relinkStart(state: UserState, reply: FastifyReply, token: string, query: Record<string, string> = {}): Promise<FastifyReply> {
     // Run 9 task 21.1 (MULTI_BANK_ENABLED=1): the one record whose link this is. Unset: state.bank, as before.
     const bank = bankByRelinkToken(state, token, deps.clock.now()) ?? state.bank!;
     const provider = providers[bank.provider];
     if (!provider.configured || provider.id === 'demo') {
       return page(reply, 503, 'Not ready yet', `<h1>Not switched on yet</h1><p>Linking banks here isn't set up yet. Stash will text you when it is.</p>`);
     }
+    const picked = await pickBank(provider, token, query, reply);
+    if (picked.reply) return picked.reply;
     try {
       const started = await provider.start({
         token: bank.relinkToken!, callbackUrl: backUrl(bank.relinkToken!), userId: state.profile.userId, name: state.profile.name,
         ...(state.profile.email ? { email: state.profile.email } : {}), phone: state.profile.phone, country: state.profile.country ?? 'GB',
+        ...(picked.bank ? { bank: picked.bank } : {}),
       });
       // Deleted (or replaced) while the bank was being asked (task 5.2): nothing is saved and nobody is sent on to the bank. The old record
       // put back would bring the person back with their phone and email. FAIL-SAFE: a link that goes nowhere is worse than one more link.
@@ -269,7 +294,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
    * Run 9 task 21.1 (MULTI_BANK_ENABLED=1 only; findByAddToken finds nothing with it unset): the "add a bank" page. The provider follows
    * their country, never the query (no demo bank here). Bank count is checked again when it lands (bank/sync.ts landBank).
    */
-  async function addStart(state: UserState, reply: FastifyReply): Promise<FastifyReply> {
+  async function addStart(state: UserState, reply: FastifyReply, query: Record<string, string> = {}): Promise<FastifyReply> {
     const add = state.addBank!;
     const provider = providerForUser(providers, { phone: state.profile.phone, country: state.profile.country ?? 'GB' }, env);
     if (!provider.configured || provider.id === 'demo') {
@@ -278,10 +303,13 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     if (banksOf(state).length >= MAX_BANKS) {
       return page(reply, 200, 'Too many banks', `${iconTile(ICON.bank, 'calm')}${heading(`You have ${MAX_BANKS}`, 'banks linked.')}<p>Remove one in the chat first, then ask for a new link.</p>`, backTo(state));
     }
+    const picked = await pickBank(provider, add.token, query, reply);
+    if (picked.reply) return picked.reply;
     try {
       const started = await provider.start({
         token: add.token, callbackUrl: backUrl(add.token), userId: state.profile.userId, name: state.profile.name,
         ...(state.profile.email ? { email: state.profile.email } : {}), phone: state.profile.phone, country: state.profile.country ?? 'GB',
+        ...(picked.bank ? { bank: picked.bank } : {}),
       });
       if (!stillThere(deps, state) || state.addBank?.token !== add.token) return expired(reply);
       state.addBank = { ...add, provider: provider.id, ...(started.meta ? { meta: started.meta } : {}) };
@@ -317,9 +345,9 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
 
   app.get<{ Params: { token: string }; Querystring: Record<string, string> }>('/link/:token', { onRequest: limited }, async (req, reply) => {
     const renew = findByRelinkToken(deps, req.params.token) ?? findByDormantRelinkToken(deps.store.list(), cleanToken(req.params.token), deps.clock.now(), env);
-    if (renew) return relinkStart(renew, reply, req.params.token);
+    if (renew) return relinkStart(renew, reply, req.params.token, req.query);
     const adding = findByAddToken(deps, req.params.token);
-    if (adding) return addStart(adding, reply);
+    if (adding) return addStart(adding, reply, req.query);
     const state = findByLinkToken(deps, req.params.token);
     if (!state?.onboarding) { securityCounters().deadToken(req.ip); return expired(reply); } // S5.4: a count, never the token or address
     const ob = state.onboarding;
@@ -339,10 +367,13 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     if (!provider.configured) {
       return page(reply, 503, 'Not ready yet', `<h1>Not switched on yet</h1><p>Linking banks here isn't set up yet. Stash will text you when it is.</p>`);
     }
+    const picked = await pickBank(provider, ob.linkToken, req.query, reply);
+    if (picked.reply) return picked.reply;
     try {
       const started = await provider.start({
         token: ob.linkToken, callbackUrl: backUrl(ob.linkToken), userId: state.profile.userId, name: state.profile.name,
         ...(state.profile.email ? { email: state.profile.email } : {}), phone: state.profile.phone, country: ob.country ?? 'GB',
+        ...(picked.bank ? { bank: picked.bank } : {}),
       });
       if (!stillThere(deps, state)) return expired(reply); // deleted (or replaced) while the bank was being asked: same guard as relinkStart
       ob.provider = provider.id;
@@ -364,7 +395,9 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
   async function back(rawToken: unknown, query: Record<string, string>, reply: FastifyReply, ua?: unknown): Promise<FastifyReply> {
     const token = cleanToken(rawToken);
     // A provider that echoes `state` must echo THIS link's token: a callback carrying another link's state is not this link's.
-    if (typeof query.state === 'string' && query.state !== '' && query.state !== token) return expired(reply);
+    // Fena (bank/fena.ts) comes back with ?via=fena: it may add query words of its own, and its finish() reads nothing from the query
+    // (only the consent id saved with this link), so another `state` there says nothing about which link this is.
+    if (query.via !== 'fena' && typeof query.state === 'string' && query.state !== '' && query.state !== token) return expired(reply);
     // Security S4.5 (DORMANT_GUARD=1 only; unset, undefined): a dormant person's bank step is a re-link of their working bank.
     const renew = findByRelinkToken(deps, token) ?? findByDormantRelinkToken(deps.store.list(), token, deps.clock.now(), env);
     if (renew) return relinkBack(renew, query, reply, token, ua);

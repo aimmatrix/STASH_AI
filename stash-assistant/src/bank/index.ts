@@ -7,6 +7,7 @@ import { toLocalIsoDay } from '../clock';
 import { createMono, monoConfig } from './mono';
 import { createPlaid, plaidConfig } from './plaid';
 import { createLunchFlow, lunchFlowAllows, lunchFlowConfig } from './lunchflow';
+import { createFena, fenaConfig, fenaPhoneAllows } from './fena';
 import { createTrueLayer, trueLayerConfig } from './truelayer';
 import { providerFor } from './countries';
 import { LinkError, SyncError, type BankProvider, type Fetch } from './types';
@@ -54,6 +55,8 @@ export function createProviders(env: Record<string, string | undefined>, f: Fetc
     plaid: createPlaid(plaidConfig(env), f),
     // The owner's own Lunch Flow test (SIMULATOR=1 only; BANK_PROVIDER_GB=lunchflow): bank/lunchflow.ts.
     lunchflow: createLunchFlow(lunchFlowConfig(env), f, now),
+    // Fena's AIS Data API (bank/fena.ts): BANK_PROVIDER_GB=fena for the UK, or only the numbers on FENA_PHONES (providerForUser).
+    fena: createFena(fenaConfig(env), f, { now }),
     demo: createDemoBank(now, env.SIMULATOR === '1'),
   };
 }
@@ -64,9 +67,12 @@ export function providerForCountry(providers: Providers, country: CountryCode, e
 
 /**
  * The provider for this person: the owner's own numbers on LUNCHFLOW_PHONES go to Lunch Flow (their own banks, read with their own
- * key); everyone else follows their country exactly as before. Unset LUNCHFLOW_PHONES (or no key): always the country's provider.
+ * key); numbers on FENA_PHONES go to Fena; everyone else follows their country exactly as before. Unset LUNCHFLOW_PHONES and FENA_PHONES
+ * (or no keys): always the country's provider.
  */
 export function providerForUser(providers: Providers, user: { phone?: string; country: CountryCode }, env: Record<string, string | undefined>): BankProvider {
+  // FENA_PHONES (the owner's Fena test, 2 Dec 2026) comes first: a number on it links through Fena whatever else is set. Unset: nothing changes.
+  if (providers.fena.configured && fenaPhoneAllows(fenaConfig(env), user.phone)) return providers.fena;
   const cfg = lunchFlowConfig(env);
   if (cfg && cfg.phones.length > 0 && lunchFlowAllows(cfg, user.phone)) return providers.lunchflow;
   return providerForCountry(providers, user.country, env);

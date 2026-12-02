@@ -68,6 +68,7 @@ main>p+p{margin-top:8px;font-size:16px;color:var(--ink-3)}
 .choice::after{content:"";flex:none;margin-left:auto;width:9px;height:9px;border-top:2.2px solid var(--forest);border-right:2.2px solid var(--forest);transform:rotate(45deg)}
 .foot .choice{justify-content:center;margin-top:0;min-height:44px;padding:0;background:none;box-shadow:none;font-size:15px;font-weight:600;color:#2F5244;text-decoration:underline;text-underline-offset:3px}
 .foot .choice::after{display:none}
+.more{margin-top:18px}.more summary{display:flex;align-items:center;min-height:44px;cursor:pointer;font-weight:600;color:#2F5244}
 @keyframes fall{0%{transform:translate3d(0,-90px,0) rotate(0deg)}50%{transform:translate3d(-18px,50vh,0) rotate(150deg)}100%{transform:translate3d(-8px,110vh,0) rotate(300deg)}}
 @keyframes float{to{transform:translateY(-18px) rotate(14deg)}}
 @keyframes grow{0%{transform:scale(.6) rotate(-14deg);opacity:0}60%{transform:scale(1.06) rotate(3deg);opacity:1}100%{transform:none;opacity:1}}

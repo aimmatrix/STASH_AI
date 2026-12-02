@@ -100,7 +100,7 @@ async function world(o: { first?: string } = {}): Promise<World> {
   };
   const deps: Deps = {
     store, clock, llm: null, send: createRecordingSender(store, clock), baseUrl: 'https://stash.test', log: (l) => { logs.push(l); },
-    bank: { providers: { truelayer: provider, mono: { ...provider, id: 'mono' }, plaid: { ...provider, id: 'plaid' }, lunchflow: { ...provider, id: 'lunchflow' }, demo: createDemoBank(() => clock.now(), false) }, vault: createVault({ BANK_TOKEN_KEY: TEST_KEY }) },
+    bank: { providers: { truelayer: provider, mono: { ...provider, id: 'mono' }, plaid: { ...provider, id: 'plaid' }, lunchflow: { ...provider, id: 'lunchflow' }, fena: { ...provider, id: 'fena' }, demo: createDemoBank(() => clock.now(), false) }, vault: createVault({ BANK_TOKEN_KEY: TEST_KEY }) },
   };
   const { userId } = await onboardUser(deps, { name: 'Sam', phone: '+447700900123', personaId: 'bank', consent: true, email: 'sam@example.com' });
   const linked = await provider.finish({ token: 't', callbackUrl: '', query: { bank: o.first ?? 'monzo' } });
