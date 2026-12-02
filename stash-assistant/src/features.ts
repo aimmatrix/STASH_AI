@@ -30,6 +30,7 @@ export const FEATURE_FLAGS = [
   'GROUP_REQUEST_ENABLED', // owner request (23 Nov 2026): "request £5 each for football" makes ONE link many people pay and mark paid (brain/groupRequestTurn.ts; needs REQUESTS_ENABLED)
   'PAY_WITH_STASH_ENABLED', // owner request (24 Nov 2026): "Pay with Stash" on a pay page: a ready message for iMessage / WhatsApp that sets the payment up in the chat (brain/payLinkTurn.ts; needs SEND_MONEY_ENABLED)
   'CORE_THREE_ENABLED',    // owner decision (23 Nov 2026): launch with three core features: the welcome, sign-up and HELP name only send money, get paid and know where you stand (copy/linking.ts, brain/linking.ts)
+  'CONVO_MEMORY_ENABLED',  // owner request (2 Dec 2026): a follow-up or an inline reply is completed from the chat into the full sentence its action reads, checked in code (brain/carryOn.ts; needs a model)
   'SEND_QUICK_ENABLED',    // owner request (2 Dec 2026): a send to a saved person skips "Reply YES": straight to the approval link, which names who it pays (brain/sendMoneyTurn.ts toSaved; needs SEND_MONEY_ENABLED)
 ] as const;
 
