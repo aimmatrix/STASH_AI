@@ -222,12 +222,13 @@ export function readSendOpener(raw: string, state: UserState, book: PayeeBook, a
     const name = person(state, m[1]);
     return name ? { kind: 'ask_amount', name } : null;
   }
-  // "pay jay", "send jay", "send money to jay", "pay jay back", "send it to jay", "transfer to my mum".
-  m = re(`^(?:send|pay|transfer)(?: (?:some )?(?:money|cash)| it| that)?(?: over)?(?: to)? ${NAME}(?: (?:some )?(?:money|cash))?(?: back)?$`).exec(t);
+  // "pay jay", "send jay", "send money to jay", "pay jay back", "send it to jay", "transfer to my mum"; and what it is for on the end
+  // ("pay jay back for the cinema", "send jay some money for the cinema"): the amount is still the thing to ask.
+  m = re(`^(?:send|pay|transfer)(?: (?:some )?(?:money|cash)| it| that)?(?: over)?(?: to)? ${NAME}(?: (?:some )?(?:money|cash))?(?: back)?(?: for (?:the |my |our |his |her |their )?[a-z][a-z' ]{1,24})?$`).exec(t);
   if (m) {
     const name = NOT_PEOPLE.test(m[1]) ? null : person(state, m[1]);
     // A bare "pay jay" names anyone; a bare "send jay"/"give jay" with nothing else is taken only for a saved person or a family word.
-    const plainPay = /^pay /.test(t) || /\b(?:money|cash|to)\b/.test(t) || / back$/.test(t);
+    const plainPay = /^pay /.test(t) || /\b(?:money|cash|to)\b/.test(t) || / back(?: for .+)?$/.test(t);
     if (name && (plainPay || book.has(name) || /^my /.test(m[1]))) return { kind: 'ask_amount', name: book.nameOf(name) ?? name, ...(book.lastTo(name) ? { last: book.lastTo(name)! } : {}) };
     return null;
   }

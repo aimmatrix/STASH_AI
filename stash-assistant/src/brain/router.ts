@@ -86,7 +86,7 @@ import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPar
 import { PAYEE_FLOW_MS, dropSignupPayeeAsk, payeeTurn, scrubInbox } from './payeeTurn';
 import { requestTurn, takeWaiting } from './requestTurn';
 import { remindTurn } from './remindTurn';
-import { SEND_FLOW_MS, balanceLine, canSend, heldSendDetails, holdSendDetails, notMeSendTurn, payeeBook, readSendSentence, sendMoneyTurn } from './sendMoneyTurn';
+import { SEND_FLOW_MS, balanceLine, canSend, heldSendDetails, holdSendDetails, notMeSendTurn, payeeBook, pendingCancelReply, readSendSentence, sendMoneyTurn } from './sendMoneyTurn';
 import { NOT_PEOPLE, looseSentence, readLooseSend } from './sendLoose';
 import { enoughAsAfford, readEnoughToSend, readSendOpener } from './moneyTalk';
 import * as sendCopy from '../copy/sendMoney';
@@ -95,7 +95,7 @@ import { readSendAny } from './sendRead';
 import { amountWords, checkActionSay, readActionWords, type ActionRewrite } from './actionWords';
 import * as actionCopy from '../copy/actionWords';
 import { NEEDS_BANK, NEEDS_BANK_LINK, NEEDS_PAY_BANK } from '../copy/sendMoney';
-import { scheduledListTurn } from './sendLater';
+import { cancelNothingBookedReply, scheduledCancelReply, scheduledListTurn } from './sendLater';
 import { secretTurn } from './secretTurn';
 import { crisisClearsFlow, crisisReply } from './crisisTurn';
 import { acceptsOffer, declinesOffer, liveOffer, offerFor } from './offer';
@@ -159,6 +159,8 @@ import { CANT_MOVE_OWN, GENERAL_MISS, MONEY_ONLY, NOT_FOLLOWED, ownAccountPay } 
 import { dropClosingOffer, generalMoneyAsk, typedNumbers } from './generalAsk';
 import { moneyish, moneyTalk } from './deflect';
 import { errorName, maskUserId } from '../log';
+import { CARRY_PROMPT, carryPayload, carrySaid, carrySources, checkCarry, convoMemoryOn, isDeadEnd, moveBookedReply, worthCarry, type Carried } from './carryOn'; // conversation memory (2 Dec 2026)
+import { replyToView } from '../transport/replyTo';
 import { AMOUNT_NOT_CHANGED, AMOUNT_SEND_AGAIN, MODEL_CAP, SEPARATE_SPEND, TURN_FAILED } from '../copy/turn';
 import { MODEL_MESSAGE_MAX_CHARS, SPLIT_TURNS, SPLIT_WINDOW_MS, capInboundText, cleanModelText, looksLikePromptAttack, looksLikeSplitAttack, noteScreenedText } from './promptGuard';
 import { asPerson, modelCapReached, modelMetaFor } from './modelQuota';
@@ -203,6 +205,12 @@ interface Ctx {
    * being run through the rules once. No model is asked again, and a change it would make is asked about first.
    */
   rewritten?: true;
+  /** Conversation memory (brain/carryOn.ts): the text as they sent it, whatever sentence is being routed. */
+  raw0?: string;
+  /** Conversation memory: the sentence being routed was put together from the chat (a carried send keeps its read-back; a log asks first). */
+  carried?: Carried;
+  /** Conversation memory: the carry-on read was already asked for this text (once a turn). */
+  carryTried?: true;
   /** Set by dispatch when the rewritten text was not understood by the rules either: nothing was said, and the original text is answered. */
   commandMiss?: true;
   /** Owner phone test, 17 Nov 2026: a catalogue sentence the classifier was not sure of (brain/commands.ts), offered by clarify as "Did you mean…?". */
@@ -490,7 +498,22 @@ export async function handleInbound(
       if (opt.deleted) c.removed = true;
     } else {
       // Guardrails B5 (modelQuota.ts): every model call this turn starts, a find that runs on after it included, counts for this person.
-      await asPerson(userId, () => withCurrency(state.profile.currency, () => routeAll(c, String(i.text ?? '').trim())));
+      const text0 = String(i.text ?? '').trim();
+      c.raw0 = text0;
+      const base = { ...c };
+      try {
+        await asPerson(userId, () => withCurrency(state.profile.currency, () => routeAll(c, text0)));
+      } catch (err) {
+        // Conversation memory (brain/carryOn.ts): the rules were about to say they could not place the text, nothing had been said, and
+        // the chat gives the full sentence. The person's record goes back to how it was when the turn began (nothing was sent, so nothing
+        // is lost) and that sentence is routed in its place, once.
+        if (!(err instanceof CarryRetry)) throw err;
+        for (const k of Object.keys(state)) delete (state as unknown as Record<string, unknown>)[k];
+        Object.assign(state, structuredClone(before));
+        for (const k of Object.keys(c)) delete (c as unknown as Record<string, unknown>)[k];
+        Object.assign(c, base, { sent: [], flowAtStart: state.flow, carried: err.carried, carryTried: true });
+        await asPerson(userId, () => withCurrency(state.profile.currency, () => routeAll(c, err.carried.sentence)));
+      }
       // Owner test, 21 Nov 2026 (brain/shelf.ts): a question this text set aside unanswered is kept; one that another flow replaced in
       // silence is offered again once that flow is over.
       if (!c.removed) shelveSetAside(c, String(i.text ?? '').trim());
@@ -660,6 +683,25 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   if (await notMeSendTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt })) return; // hardening B1: NOT ME, a rule
   if (await dataTurn(state, raw, { deps, now: c.now, say: sayIt })) return; // security S6.1 (DATA_VIEW_ENABLED=1 only): what data, export
   if (await safetyTurn(raw, sayIt)) return; // security S6.2 (SAFETY_ANSWERS_ENABLED=1 only): straight answers about safety
+  // Conversation memory (owner, 2 Dec 2026; brain/carryOn.ts): an inline reply to an earlier bubble that is no bare answer ("cancel this
+  // one" on a booking, "actually 9" on their own request, "do this again") is read WITH that bubble first: the rules below only ever
+  // look at the latest thing. The full sentence it comes to is routed as if typed; null, and the text is read exactly as before.
+  if (raw && !c.carried && inlineToCarry(c, raw)) {
+    const carried = await carryRead(c, raw);
+    if (carried) { raw = carried.sentence; c.carried = carried; }
+  }
+  // (A cancel of a booked or waiting payment is read before a turn starts, on the text as sent (brain/stop.ts): a carried one is read here,
+  // by the same three steps, so it is never taken for an undo.)
+  if (c.carried?.kind === 'cancel_booked' && raw === c.carried.sentence) {
+    const t = plain(raw);
+    const line = scheduledCancelReply(deps, state, t, c.now) ?? pendingCancelReply(state, t, c.now) ?? cancelNothingBookedReply(state, t, c.now);
+    if (line) return sayIt('reply', line);
+  }
+  // "move this to saturday" on a booked payment: never a second booking beside the first. They cancel it and book it again.
+  if (c.carried?.kind === 'move_booked' && raw === c.carried.sentence) {
+    const line = moveBookedReply(raw);
+    if (line) return sayIt('reply', line);
+  }
   // Their words (owner, 21 Nov 2026; brain/theirWords.ts): "call my payment profile details", "call goals pots", "stop saying payees".
   // Read after the security steps above (dormant, private mode, lock, NOT ME, data). A rename is read in every situation (an open flow stays open, untouched); then what they typed is read in Stash's own words, so
   // "show my pots" is "show my goals" to every reader below. Rules only; never a photo's words.
@@ -979,7 +1021,7 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
     if (!note || kind !== 'question') return sayFirst(kind, text, o);
     return sayFirst(kind, `${note}\n\n${text}`, o?.threadMask ? { ...o, threadMask: { full: `${note}\n\n${o.threadMask.full}`, kept: `${note}\n\n${o.threadMask.kept}` } } : o);
   };
-  if (await sendMoneyTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: saySend, sayPayeeDetails: (kind, text, o) => sayLocked(c, 'payee_details', kind, text, o), handOver: (rest) => { restOnly = rest; }, offer: (command) => { c.offerNext = command; } })) return;
+  if (await sendMoneyTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: saySend, sayPayeeDetails: (kind, text, o) => sayLocked(c, 'payee_details', kind, text, o), handOver: (rest) => { restOnly = rest; }, offer: (command) => { c.offerNext = command; }, ...(c.carried ? { carried: true } : {}) })) return;
   if (restOnly !== undefined) raw = restOnly;
   const payeeHeld = state.flow?.type === 'payee' ? state.flow : undefined;
   // Owner, 21 Nov 2026: sign-up's payment-profile step (brain/linking.ts signupPayeeAsk) is a payee flow of its own: read here as one, then
@@ -1280,6 +1322,63 @@ function modelLock(c: Ctx, ctx: ReturnType<typeof buildChatContext>): void {
 }
 
 /** Merge M4 (MR2b N7): the let-go lines waiting for the end of the turn, said now because a newer question is about to be asked. */
+// ---- Conversation memory (owner, 2 Dec 2026; brain/carryOn.ts) ------------------------------------------------------------------------
+
+/** Thrown out of a turn that had said nothing yet: route this sentence in the text's place (handleInbound catches it; nothing else does). */
+class CarryRetry extends Error {
+  constructor(readonly carried: Carried) { super('carry-on'); }
+}
+
+const sameText = (a: string, b: string | undefined): boolean => b !== undefined && normaliseText(a) === normaliseText(b);
+
+/** The newest text is an inline reply to a message Stash still keeps the words of, and is neither a bare answer nor the answer to a question still open. */
+function inlineToCarry(c: Ctx, raw: string): boolean {
+  const { state } = c;
+  const ref = state.inbox.at(-1)?.replyTo;
+  if (!convoMemoryOn() || !ref || c.resumed || c.images || answerOnly(raw)) return false;
+  if (!replyToView(state, ref)?.text.trim()) return false;
+  // (A reply to the question that is waiting is its answer, in words: that question's own step reads it.)
+  if (ref.from === 'stash' && !ref.inferred && ref.id) {
+    const target = state.outbox.find((m) => m.id === ref.id);
+    if (target && asksOpenFlow(state, target)) return false;
+    if (target && state.questions.some((q) => q.status === 'asked' && target.asks?.key === `q:${q.id}`)) return false;
+  }
+  return true;
+}
+
+/**
+ * The full sentence this text carries on to, from the chat, or null: one model call a turn, its answer checked in code (carryOn.ts
+ * checkCarry). Never for a photo, a screened text, a rewritten sentence, someone paused or signing up, private mode or bank details.
+ */
+async function carryRead(c: Ctx, raw: string): Promise<Carried | null> {
+  const { deps, state } = c;
+  if (!convoMemoryOn() || c.carryTried || c.carried || c.rewritten || c.screened || c.images || c.parked || !raw) return null;
+  if (!deps.llm || typeof deps.llm.structured !== 'function') return null;
+  if (state.profile.paused || isLinking(state) || privateModeOn(state) || hasBankDetails(raw)) return null;
+  const replied = replyToView(state, state.inbox.at(-1)?.replyTo)?.text;
+  const sources = carrySources({ inbox: state.inbox.slice(0, -1), outbox: state.outbox }, c.now, replied?.trim() ? replied : undefined);
+  if (sources.length === 0) return null;
+  c.carryTried = true;
+  const snap = refresh(state, c.now);
+  const ctx = buildChatContext(state, snap, [], 'classify');
+  if (ctx.ai?.privateMode) return null;
+  const out = await watchedModel(c, () => deps.llm!.structured!(CARRY_PROMPT, carryPayload(ctx, raw)));
+  const carried = checkCarry(carrySaid(out), raw, sources, { state, now: c.now, today: snap.today, ...(replied?.trim() ? { repliedTo: replied } : {}) });
+  deps.log?.(`carry-on ${carried ? carried.kind : 'none'} for ${maskUserId(c.userId)}`);
+  return carried;
+}
+
+/**
+ * Before a dead-end line or a model's open answer goes as the turn's FIRST message: the carry-on read. A sentence found is thrown to
+ * handleInbound, which routes it in the text's place; none (or anything already said or sent this turn), and the turn goes on as it was.
+ */
+async function carryOrGoOn(c: Ctx): Promise<void> {
+  if (!convoMemoryOn() || c.carryTried || c.carried || c.sent.length > 0 || c.raw0 === undefined) return;
+  if (c.outAtStart !== undefined && turnMark(c.state).outbox !== c.outAtStart) return;
+  const carried = await carryRead(c, c.raw0);
+  if (carried) throw new CarryRetry(carried);
+}
+
 async function letGoLinesFirst(c: Ctx): Promise<void> {
   const { state } = c;
   const lines: string[] = [];
@@ -1291,6 +1390,9 @@ async function letGoLinesFirst(c: Ctx): Promise<void> {
   for (const line of lines) c.sent.push(await c.deps.send(c.userId, 'reply', line));
 }
 async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOptions, 'threadMask'>): Promise<void> {
+  // Conversation memory (brain/carryOn.ts): before the turn's first message says the text could not be placed, the chat is read for what
+  // it carries on from. A full sentence found there is routed in its place (handleInbound); none, and the line goes as before.
+  if (isDeadEnd(text)) await carryOrGoOn(c);
   // Fix round 3 (H3): an open flow is never dropped silently. A text not understood ("I'm not sure what you mean") that let the flow go
   // gets the flow's question again instead, and the flow stays open. (Send money and payee details close with their own line.)
   // Fix round 4: at most ONCE per flow (H-1: a mark on the flow; a second unclear text lets it go and is answered as itself, with the
@@ -3630,7 +3732,7 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
     }
   }
   // Hardening A4 (LLM-10): a spend or goal top-up that only the model read is asked about first; the rules' own reads act as before.
-  if ((rr.source === 'llm' || c.rewritten) && (rr.intent.type === 'log_spend' || rr.intent.type === 'goal_add_money') && (await askBeforeSaving(c, raw, rr.intent))) return;
+  if ((rr.source === 'llm' || c.rewritten || c.carried) && (rr.intent.type === 'log_spend' || rr.intent.type === 'goal_add_money') && (await askBeforeSaving(c, raw, rr.intent))) return;
   return execute(c, rr.intent, raw, snap);
 }
 
@@ -4750,6 +4852,9 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot, o: { redo?: boole
   // Quality push (live rig, 17 Nov 2026): "what did we talk about yesterday?" is answered from their own messages by code (the model
   // mixed up the days). The answer and its closing question go as two messages. (Polish run: route reads it first, recapTurn.)
   if (recapAsked(raw)) { if (o.redo) return false; if (await recapTurn(c, raw, snap)) return true; }
+  // Conversation memory (brain/carryOn.ts): a text that names an action or leans on the chat is read for what it carries on from
+  // before a model answers it in words (a reply can only talk; "i need to pay jay back for the cinema" is a send).
+  if (!o.redo && sameText(raw, c.raw0) && (worthCarry(raw) || !!state.inbox.at(-1)?.replyTo)) await carryOrGoOn(c);
   // Conversation push: the model is asked for one text's open answer once per turn (questionTurn may already have asked and been refused).
   if (c.openTried === raw && !o.redo) return false;
   c.openTried = raw;
@@ -5543,6 +5648,8 @@ async function llmOrTemplate(
   const { deps, state } = c;
   // PRIVACY (run 7 tester, defect 4): a text holding bank details gets the template, never a model reply; any other goes masked.
   if (deps.llm && !hasBankDetails(raw)) {
+    // Conversation memory (brain/carryOn.ts): as openAnswer, before an open question's model reply.
+    if (topic === 'open' && sameText(raw, c.raw0) && (worthCarry(raw) || !!state.inbox.at(-1)?.replyTo)) await carryOrGoOn(c);
     const ctx = buildChatContext(state, snap, extra, topic);
     const reply = await watchedModel(c, () => deps.llm!.reply(userTextForModel(raw, ctx), ctx));
     if (reply !== null) {

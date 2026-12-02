@@ -142,6 +142,9 @@ interface Ctx {
 }
 
 /** Their goals, banks and accounts, each in the tidy form: never a person to pay or ask. */
+/** Conversation memory (brain/carryOn.ts): the same names, for its own check. */
+export function ownGoalAndAccountNames(state: UserState): Set<string> { return ownNames(state); }
+
 function ownNames(state: UserState): Set<string> {
   const out = new Set<string>();
   for (const g of state.goals) out.add(normaliseText(g.name).trim());
