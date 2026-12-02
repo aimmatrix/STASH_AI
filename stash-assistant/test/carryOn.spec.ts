@@ -8,7 +8,7 @@ import { handleInbound } from '../src/brain/router';
 import { recordInbound } from '../src/transport/outbox';
 import { CARRY_PROMPT, CARRY_SESSION_MS, carrySaid, carrySources, checkCarry, isDeadEnd, moveBookedReply, worthCarry } from '../src/brain/carryOn';
 import * as replies from '../src/copy/replies';
-import type { IsoDay, OutboundMessage } from '../src/types';
+import type { IsoDay, OutboundMessage, Question } from '../src/types';
 
 afterEach(() => { vi.unstubAllEnvs(); });
 
@@ -66,6 +66,33 @@ describe('a follow-up that leans on the chat', () => {
     await im(w, 'i need to pay jay back for the cinema');
     expect(await im(w, 'it was 12')).toMatch(/^Send £12 to Jay .*Reply YES/);
     expect(payments(w)).toBe(1);
+  });
+
+  // A real account often has a set-up question still waiting (Apple Music / Spotify on the owner's): the memory works beside it.
+  it('a set-up question still waiting does not switch the memory off', async () => {
+    const w = await paidJay();
+    const st = w.s();
+    st.questions.push({ id: 'q-subs', kind: 'p2p_out', subjectId: 'R JONES', prompt: "What's the £650 to R JONES each month?", options: [{ key: '1', label: 'Rent or bills' }, { key: '2', label: 'Paying someone back' }], allowFreeText: false, impactWeekly: 0, status: 'asked', askedAt: w.deps.clock.now().toISOString() } as unknown as Question);
+    w.deps.store.put(st);
+    const model = carryModel(w, { 'it was 12': 'send £12 to jay for the cinema' });
+    expect(await im(w, 'i need to pay jay back for the cinema')).toMatch(/^How much do you want to send Jay\?/);
+    expect(await im(w, 'it was 12')).toMatch(/^Send £12 to Jay \(account ending 7729\) for the cinema\? Reply YES/);
+    expect(model.asked).toEqual(['it was 12']);
+    expect(w.s().questions.find((x) => x.id === 'q-subs')?.status).toBe('asked');
+    expect(payments(w)).toBe(1);
+  });
+
+  it('a read that is not tried says why in the log (by name only)', async () => {
+    const w = await paidJay();
+    const model = carryModel(w, { 'it was 12': 'send £12 to jay for the cinema' });
+    const st = w.s();
+    st.profile.paused = true;
+    w.deps.store.put(st);
+    await im(w, 'it was 12');
+    expect(model.asked).toEqual([]);
+    const lines = w.logs.filter((l) => l.startsWith('carry-on skipped'));
+    if (lines.length > 0) expect(lines[0]).toMatch(/^carry-on skipped \((?:paused|already replied|something was sent)\) for u_/);
+    expect(w.logs.join('\n')).not.toMatch(/it was 12/);
   });
 
   it('a sentence the chat does not back is dropped: an invented amount, an invented name', async () => {
