@@ -438,11 +438,12 @@ export function groupOwedNote(state: UserState, now: Date): string {
 const base = (c: RequestTurnCtx) => c.deps.baseUrl ?? '';
 
 /** Makes a group link and says it (or keeps it waiting for pay-back details, as a single request does). */
-async function make(state: UserState, o: { amountMinor: Pence; currency: CurrencyCode; label?: string; expected?: number; roster?: string[]; lead?: string }, c: RequestTurnCtx): Promise<true> {
+async function make(state: UserState, o: { amountMinor: Pence; currency: CurrencyCode; label?: string; expected?: number; roster?: string[]; lead?: string; sharedMinor?: Pence }, c: RequestTurnCtx): Promise<true> {
   const request = createRequest(state, {
     amountMinor: o.amountMinor, currency: o.currency, now: c.now, group: true,
     ...(o.label ? { label: o.label } : {}), ...(o.expected ? { expected: o.expected } : {}), ...(o.roster?.length ? { roster: o.roster } : {}),
   });
+  if (o.sharedMinor && o.expected) request.sharedMinor = o.sharedMinor;
   if (!payeeUsable(state)) {
     request.waitsForDetails = true;
     await c.say('question', `${o.lead ? `${o.lead} ` : ''}${copy.groupNeedsDetails(request, openPayeeAsk(state, c.now))}`);
@@ -488,7 +489,7 @@ export async function groupRequestTurn(state: UserState, raw: string, currency: 
     const amountMinor = (plain.of === 'total' ? Math.ceil(plain.amountMinor / plain.count!) : plain.amountMinor) as Pence;
     return make(state, {
       amountMinor, currency, ...(plain.label ? { label: plain.label } : {}), ...(plain.count ? { expected: plain.count } : {}),
-      ...(plain.of === 'total' ? { lead: copy.groupSumLead({ totalMinor: plain.amountMinor, ways: plain.count!, amountMinor, currency }) } : {}),
+      ...(plain.of === 'total' ? { sharedMinor: plain.amountMinor, lead: copy.groupSumLead({ totalMinor: plain.amountMinor, ways: plain.count!, amountMinor, currency }) } : {}),
     }, c);
   }
   const ask = parseGroupAsk(raw, currency);
@@ -574,6 +575,19 @@ export async function groupRequestTurn(state: UserState, raw: string, currency: 
 }
 
 /**
+ * A link's whole cost shared out again (a new cost, or a new head count): each share rounded UP to the penny. The line to say, or null
+ * when a share would be over the limit (the link stays as it was).
+ */
+export function groupShared(r: PayRequest, link: string, totalMinor: Pence, ways: number): string | null {
+  const each = Math.ceil(totalMinor / ways) as Pence;
+  if (each <= 0 || each > requestMax(r.currency)) return null;
+  r.sharedMinor = totalMinor;
+  r.expected = ways;
+  r.amountMinor = each;
+  return copy.groupChanged(r, link, 'sum', copy.groupSumLead({ totalMinor, ways, amountMinor: each, currency: r.currency }));
+}
+
+/**
  * The group link just made, changed by the very next message (brain/groupLoose.ts groupFixOf): how many, what for, or the whole cost
  * with its head count. `r`: that link (requestTurn.ts justMade: Stash's last message, minutes old, nobody on it). The line to say, or
  * null (read as before). A link made from a pasted list keeps its own names and count.
@@ -591,10 +605,13 @@ export function groupJustMadeFix(r: PayRequest, raw: string, link: string): stri
     if (fix.eachMinor > requestMax(r.currency)) return null;
     r.amountMinor = fix.eachMinor;
     r.expected = fix.count!;
+    if (fix.totalMinor) r.sharedMinor = fix.totalMinor; else delete r.sharedMinor;
     const lead = fix.totalMinor ? copy.groupSumLead({ totalMinor: fix.totalMinor, ways: fix.count!, amountMinor: fix.eachMinor, currency: r.currency }) : undefined;
     return copy.groupChanged(r, link, 'sum', lead);
   }
   if (!fix.count || fix.count === r.expected) return null;
+  // (A link that shares out a whole cost is shared again by the new head count: £60 between 10, "there's 12 of us", is £5 each.)
+  if (r.sharedMinor) return groupShared(r, link, r.sharedMinor, fix.count);
   r.expected = fix.count;
   return copy.groupChanged(r, link, 'count');
 }

@@ -1337,6 +1337,8 @@ export interface PayRequest {
   group?: true;
   /** Group only: how many people the person said it is for (2 to 50), when they said. Never asked for. */
   expected?: number;
+  /** Group only: the whole cost this link shares out between `expected` people ("£70 between 14"), when it was made from one. */
+  sharedMinor?: Pence;
   /**
    * Group only: who said on the page they've paid, in order, first names as typed (cleaned: letters, space, hyphen, apostrophe). Other
    * people's names: shown only on the page and to the person; the thread a model may read keeps each line without them (threadMask).
