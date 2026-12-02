@@ -214,7 +214,7 @@ describe('making a group link in the chat', () => {
     const w = await world();
     const q = await w.say('make a group link for football');
     clean(q);
-    expect(all(q)).toBe('How much should each person pay? Say something like "request £5 each for football".');
+    expect(all(q)).toBe('How much should each person pay for football? Just the amount is fine, like "£5".');
     const c = await w.say('request £5 each from 70 for football');
     expect(all(c)).toMatch(/A group link can count 2 to 50 people/);
     expect(w.s().requests ?? []).toHaveLength(0);
