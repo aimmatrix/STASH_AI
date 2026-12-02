@@ -18,6 +18,7 @@ import { parseBareAmount } from './rules';
 import { amountWords } from './actionWords';
 import { looksLikeAShop, readSendSentence } from './sendMoneyTurn';
 import { readSendAny } from './sendRead';
+import { NOT_PEOPLE, poundsAndPence } from './sendLoose';
 import { formatExact } from '../money';
 
 /** What the person has saved and sent, as brain/sendMoneyTurn.ts payeeBook gives it (names only, never a detail). */
@@ -42,7 +43,7 @@ export type SendOpener =
   /** "send money": both asked for in one question. */
   | { kind: 'ask_both' };
 
-const LEAD = /^(?:(?:hey|hi|hello|yo|ok|okay|right|so|also|and|then|now|just|stash|please|pls|plz|kindly|quickly|go ahead and|can you|can u|could you|could u|would you|will you|can i|could i|may i|i want to|i wanna|i need to|i have to|i gotta|gotta|i'd like to|id like to|i would like to|i want you to|i need you to|help me|i'm going to|im going to|i'm gonna|im gonna|gonna|let's|lets|lemme|let me)[,]?\s+)+/;
+const LEAD = /^(?:(?:hey|hi|hello|yo|ok|okay|right|so|also|and|then|now|just|stash|please|pls|plz|kindly|quickly|go ahead and|can you|can u|could you|could u|would you|will you|can i|could i|may i|i want to|i wanna|i need to|need to|want to|wanna|have to|i have to|i gotta|gotta|i'd like to|id like to|i would like to|i want you to|i need you to|help me|i'm going to|im going to|i'm gonna|im gonna|gonna|let's|lets|lemme|let me)[,]?\s+)+/;
 const TAIL = /(?:\s+(?:please|pls|plz|now|rn|asap|right now|quickly|real quick|thanks|thank you|thx|ta|cheers|mate|bro|bruv|fam|for me))+$/;
 /** Slips of the thumb in the verb, whole words that are no other word. */
 const VERB_TYPOS: [RegExp, string][] = [
@@ -52,11 +53,8 @@ const VERB_TYPOS: [RegExp, string][] = [
 const ODD_VERB = /^(?:shoot|drop|chuck|fling|sling|lob|slide|throw|fire|forward|flick|whack|bang|put|sort|spot|float)\b/;
 /** …except these, plain enough to read for anyone who reads as a person ("shoot jay 20 quid" was logged as spending "on shoot jay"). */
 const ODD_VERB_ANYONE = /^(?:shoot|drop|chuck|fling|sling|lob|slide|fire)\b/;
-/**
- * Words after "pay" or "send" that are not a person, so a bare "pay attention", "send love", "send jay a message" never asks "How much do
- * you want to send Attention?". (The strict reader's own list covers accounts, bills and banks.)
- */
-export const NOT_PEOPLE = /\b(?:day|payday|week|month|year|time|way|per|as|go|cut|rise|gap|slip|check|cheque|packet|phone|grade|scale|rate|wall|window|fee|market|news|notice|blood|in|me|sure|idk|dunno|nobody|no one|noone|nothing|wait|hmm|ok|okay|yes|yeah|no|nah|nope|thanks|cancel|stop|what|why|maybe|attention|respects?|homage|tribute|heed|dues|compliments|help|love|regards|nudes|pics?|photos?|pictures?|messages?|texts?|emails?|links?|invoices?|receipts?|reminders?|notes?|letters?|parcels?|gifts?|presents?|flowers|invites?|requests?|details|fees|deposit|upfront|online|later|monthly|weekly|less|more|extra|double|nothing|something|anything|up|out|off|cash|direct|contactless|tips?|wages|staff|interest|vat)\b/;
+/** Words after "pay" or "send" that are not a person (brain/sendLoose.ts keeps the list). */
+export { NOT_PEOPLE } from './sendLoose';
 const VERB = String.raw`(?:send|pay|transfer|give)`;
 const AMT = String.raw`(?:£\s?\d[\d,]*(?:\.\d{1,2})?|\d[\d,]*(?:\.\d{1,2})?(?:\s?(?:quid|pounds?|gbp))?|(?:a |the )?(?:fiver|tenner|score)|(?:a|one) (?:pound|quid))`;
 const WORD = String.raw`\p{L}[\p{L}'-]*`;
@@ -69,7 +67,7 @@ export function tidySend(raw: string): string {
   t = t.replace(LEAD, '').replace(TAIL, '').trim();
   for (const [re, to] of VERB_TYPOS) t = t.replace(re, to);
   // "send £20 of that to Jay", "send 20 of it to jay": said right after a balance.
-  t = t.replace(/ of (?:that|it|this)(?= to\b)/, '');
+  t = poundsAndPence(t).replace(/ of (?:that|it|this)(?= to\b)/, '');
   // "2k", "1.5k": thousands. "20p", "50p": pence. Each only as a whole token beside nothing that already says pounds.
   t = t.replace(/(?<![\d.£])(£?)(\d{1,3}(?:\.\d)?)k\b/g, (_m, sign: string, n: string) => `${sign || '£'}${Math.round(Number(n) * 1000)}`);
   t = t.replace(/(?<![\d.£])(\d{1,2})p\b/g, (_m, n: string) => `£0.${n.padStart(2, '0')}`);
@@ -99,14 +97,24 @@ const pounds = (minor: Pence): string => formatExact(minor);
  * ("Who do you want to send money to, and how much?" is { name: '' } with no amount), so a bare "jay", "to jay" or "jay 20" answers it.
  */
 export function readSendOpener(raw: string, state: UserState, book: PayeeBook, asked?: { name: string; amountMinor?: Pence }): SendOpener | null {
-  const t = tidySend(raw);
+  let t = tidySend(raw);
   if (!t || t.length > 120 || /\n/.test(String(raw))) return null;
-  if (/\b(?:don'?t|do not|dont|never|not|what if|if i|should i|would it|did i|have i|i paid|i sent|i transferred|how|why|when|who)\b/.test(t)) return null;
   const re = (src: string): RegExp => new RegExp(src, 'u');
   let m: RegExpExecArray | null;
+  // "send jay what I sent him last time", "send jay the usual": the amount last sent to them (read back first, as ever).
+  m = re(`^${VERB} ${NAME} (?:(?:what|the same as|same as|the same as what|whatever) i (?:sent|paid|gave)(?: ${PRONOUN})? (?:last time|before|last)|the usual|the usual amount|what i usually (?:send|pay)(?: ${PRONOUN})?)$`).exec(t);
+  if (m) {
+    const name = person(state, m[1]);
+    if (!name) return null;
+    const last = book.lastTo(name);
+    return last ? { kind: 'send', sentence: `send ${pounds(last)} to ${book.nameOf(name) ?? name}` } : { kind: 'ask_amount', name: book.nameOf(name) ?? name };
+  }
+  if (/\b(?:don'?t|do not|dont|never|not|what if|if i|should i|would it|did i|have i|i paid|i sent|i transferred|how|why|when|who)\b/.test(t)) return null;
 
   // The answer to "Who do you want to send money to, and how much?": a name, an amount, or both in either order.
   if (asked && !asked.name && !asked.amountMinor) {
+    // ("yeah to Junaid Dikko", "ok, jay 20": the yes before the answer carries nothing.)
+    t = t.replace(/^(?:yes|yeah|yep|yup|ok|okay|sure|erm|um|oh)[, ]+(?=\S)/, '');
     const both = re(`^(?:to )?${NAME} (?:for )?(${AMT})$`).exec(t) ?? null;
     const bothRev = both ? null : re(`^(${AMT}) (?:to|for) ${NAME}$`).exec(t);
     const [nameTok, amtTok] = both ? [both[1], both[2]] : bothRev ? [bothRev[2], bothRev[1]] : [];
@@ -136,7 +144,7 @@ export function readSendOpener(raw: string, state: UserState, book: PayeeBook, a
   // "jay 20", "20 to jay": no verb at all, so only for someone they have saved.
   m = re(`^${NAME} (${AMT})$`).exec(t);
   if (m && book.has(m[1]) && amountOf(m[2])) return { kind: 'send', sentence: `send ${pounds(amountOf(m[2])!)} to ${book.nameOf(m[1]) ?? m[1]}` };
-  m = re(`^(${AMT}) (?:to|for) ${NAME}$`).exec(t);
+  m = re(`^(${AMT}) (?:(?:to|for) )?${NAME}$`).exec(t);
   if (m && book.has(m[2]) && amountOf(m[1])) return { kind: 'send', sentence: `send ${pounds(amountOf(m[1])!)} to ${book.nameOf(m[2]) ?? m[2]}` };
   // "shoot jay 20 quid", "drop jay a tenner": a verb the strict reader does not know, so only for someone saved.
   if (ODD_VERB.test(t)) {
@@ -160,7 +168,7 @@ export function readSendOpener(raw: string, state: UserState, book: PayeeBook, a
   if (!new RegExp(`^${VERB}\\b|^(?:make|do)\\b`).test(t)) return null;
 
   // "send money", "transfer money", "make a payment", "pay someone": nothing known yet.
-  if (/^(?:send|transfer|pay|give|make|do)(?: some| a| the)? (?:money|cash|payment|transfer|bank transfer|(?:money |cash )?to (?:someone|somebody|a friend|a mate)|(?:someone|somebody|a friend|a mate|people)(?: (?:some )?(?:money|cash))?)$/.test(t)) return { kind: 'ask_both' };
+  if (/^(?:send|transfer|pay|give|make|do)(?: some| a| the)? (?:money|cash|payment|transfer|bank transfer|(?:money |cash )?to (?:someone|somebody|a friend|a mate|a person|a new person|someone new|somebody new|someone else|a new payee|a new contact)|(?:someone|somebody|a friend|a mate|people|a new person|someone new)(?: (?:some )?(?:money|cash))?)$/.test(t)) return { kind: 'ask_both' };
   // "send 20", "transfer 20": a bare figure after send or transfer ("pay 20" stays a spend's wording, as before).
   m = /^(?:send|transfer) (\d{1,5}(?:\.\d{1,2})?)$/.exec(t);
   if (m && amountOf(m[1])) return { kind: 'ask_who', amountMinor: amountOf(m[1])! };
@@ -193,7 +201,7 @@ export function readSendOpener(raw: string, state: UserState, book: PayeeBook, a
     return last ? { kind: 'send', sentence: `send ${pounds(last)} to ${name}` } : { kind: 'ask_amount', name };
   }
   // "send jay half of what's in my account", "send jay everything", "pay jay what I owe him": a figure is needed.
-  m = re(`^${VERB} ${NAME} (?:half|everything|all|all of it|it all|the lot|the rest|some|a bit|a few quid|what i owe(?: ${PRONOUN})?|whatever i owe(?: ${PRONOUN})?)(?: .{0,40})?$`).exec(t);
+  m = re(`^${VERB} ${NAME} (?:half|everything|all|all of it|it all|the lot|the rest|some(?! (?:money|cash))|a bit|a few quid|what i owe(?: ${PRONOUN})?|whatever i owe(?: ${PRONOUN})?)(?: .{0,40})?$`).exec(t);
   if (m) {
     const name = person(state, m[1]);
     return name ? { kind: 'ask_amount', name, exact: true } : null;

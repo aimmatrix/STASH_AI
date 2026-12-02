@@ -72,7 +72,8 @@ describe('new payee: 5 texts at most, fewer when the words carry more', () => {
     const w = await world();
     const r = await textsToLink(w, ['send £20 to Jay', '40-47-84 31927729 jay smith', 'yes please']);
     expect(r.n).toBe(3);
-    expect(r.replies[1]).toMatch(/^Send £20 to jay smith \(sort code 40-47-84, account ending 7729\)/);
+    // (2 Dec 2026: a name typed all in lower case is shown, and saved, with capitals.)
+    expect(r.replies[1]).toMatch(/^Send £20 to Jay Smith \(sort code 40-47-84, account ending 7729\)/);
   });
 
   it('the name first, then the numbers: kept, only the numbers asked for', async () => {

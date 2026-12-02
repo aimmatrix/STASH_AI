@@ -154,7 +154,10 @@ describe('a send said in pieces', () => {
     expect(await w.say('send money')).toContain('Who do you want to send money to, and how much?');
     const v = await ready();
     expect(await v.say('send 20')).toBe('Who do you want to send £20 to?');
-    expect(await v.say('pay my mum')).toBe('How much do you want to send Mum?');
+    // (2 Dec 2026, send it however you say it: said as the answer to "Who …?", it is who the £20 is for.)
+    expect(await v.say('pay my mum')).toBe("What's Mum's sort code, account number and the name on their account?");
+    const u = await ready();
+    expect(await u.say('pay my mum')).toBe('How much do you want to send Mum?');
   });
 });
 

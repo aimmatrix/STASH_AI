@@ -14,7 +14,8 @@ import type {
 import * as copy from '../copy/messages';
 import * as afford from '../copy/afford';
 import { exampleMoney, limitFor, money, weekChange } from '../copy/format';
-import { balanceOn, coreThreeOn, featureOn, oweOn, sendMoneyOn } from '../features';
+import { balanceOn, coreThreeOn, featureOn, oweOn, sendLaterOn, sendMoneyOn } from '../features';
+import { readWhen } from './sendWhen';
 import { balancesOf } from '../bank/balances';
 import { tomorrowDaily } from '../engine/day';
 import { obligationTxnIds } from '../engine/analyse';
@@ -82,10 +83,11 @@ import { createSplit, familyName, isFamilyName, parseSplitFamily, parseSplitWord
 import * as splitCopy from '../copy/split';
 import * as splitPaidCopy from '../copy/splitPaid';
 import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
-import { PAYEE_FLOW_MS, dropSignupPayeeAsk, payeeTurn } from './payeeTurn';
+import { PAYEE_FLOW_MS, dropSignupPayeeAsk, payeeTurn, scrubInbox } from './payeeTurn';
 import { requestTurn, takeWaiting } from './requestTurn';
 import { remindTurn } from './remindTurn';
-import { SEND_FLOW_MS, canSend, notMeSendTurn, payeeBook, readSendSentence, sendMoneyTurn } from './sendMoneyTurn';
+import { SEND_FLOW_MS, balanceLine, canSend, heldSendDetails, holdSendDetails, notMeSendTurn, payeeBook, readSendSentence, sendMoneyTurn } from './sendMoneyTurn';
+import { NOT_PEOPLE, looseSentence, readLooseSend } from './sendLoose';
 import { enoughAsAfford, readEnoughToSend, readSendOpener } from './moneyTalk';
 import * as sendCopy from '../copy/sendMoney';
 import { payLinkTurn } from './payLinkTurn';
@@ -397,10 +399,20 @@ function sendAmountOnly(raw: string): number | null {
   return pence && pence > 0 ? pence : null;
 }
 
+/** Someone's details were just pasted: "send 20", "send £20", "pay 20 quid", "send it 20" name the amount for them. Pence, or null. */
+function pastedAmount(raw: string): number | null {
+  const only = sendAmountOnly(raw);
+  if (only !== null) return only;
+  const m = /^(?:(?:ok|okay|now|just|please|pls|can you|could you)\s+)*(?:send|transfer|pay)\s+(\d{1,4}(?:\.\d{1,2})?)(?:\s+(?:please|pls|now|there|to it|to that))?$/.exec(normaliseText(raw).replace(/[?!.]+$/, '').trim());
+  return m ? parseBareAmount(m[1]) : null;
+}
+
 /** Fast transfer: the reply to "Who do you want to send £30 to?": a name alone (one to three words), or null. */
 function loneName(raw: string): string | null {
   const s = String(raw ?? '').trim().replace(/^(?:to\s+)/i, '').replace(/[.!]+$/, '');
   if (!/^\p{L}[\p{L}'-]*(?: \p{L}[\p{L}'-]*){0,2}$/u.test(s)) return null;
+  // (2 Dec 2026: "yes", "no", "ok", "thanks" are never a person; "yes" was asked for its sort code.)
+  if (NOT_PEOPLE.test(s.toLowerCase()) || /^(?:y|n|yep|yup|yh|go ahead|go on|send it|do it|please)$/i.test(s)) return null;
   return readSendSentence(`send £1 to ${s}`)?.name ?? null;
 }
 /**
@@ -793,15 +805,68 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // step reads every message) and never for a photo's words.
   /** Money talk: a second send typed in the same text ("… and £30 to mum"), said back at the end of the first one's read-back. */
   let sendThen: string | undefined;
+  /** "send jay 20 and tell me my balance": the balance, said in front of the send's read-back. */
+  let balanceNote: string | undefined;
   if (raw && !c.images && !c.rewritten && !isLinking(state)) {
     const sendAsk = c.sendAsk && recent(c.sendAsk.at, c.now, SEND_ASK_MS) ? c.sendAsk : undefined;
     c.sendAsk = undefined;
     const lone = sendAsk?.name && isLoneAmount(raw) ? parseBareAmount(raw) ?? amountWords(normaliseText(raw)) : null;
     // Fast transfer (owner, 20 Nov 2026): "send £30" got "Who do you want to send £30 to?": the very next message, a name alone, is who.
     const who = sendAsk?.amountMinor && !sendAsk.name ? loneName(raw) : null;
-    if (sendAsk && lone) raw = `send ${formatExact(lone)} to ${sendAsk.name}`;
-    else if (sendAsk?.amountMinor && who) raw = `send ${formatExact(sendAsk.amountMinor)} to ${who}`;
-    else {
+    // Send it however you say it (owner, 2 Dec 2026; brain/sendLoose.ts): "hey can you send this guy £20 Juniad dikko 12-21-11 12345678"
+    // got "Who do you want to send £20 to?" with the name and details thrown away. The pieces of a send are read wherever they sit in
+    // the text; what they add up to goes to the send step below (its limits, read-back and YES), before any rewrite here can drop the
+    // details. `pasted`: someone's details just pasted alone ("Junaid Dikko 12-21-11 12345678"), so "send him £20" next is to them.
+    const looseOn = sendMoneyOn() && !state.profile.paused;
+    // "send jay 20 and tell me my balance" (it got 'To pay Jay, say "send £20 to Jay"'): the send is read; the balance goes in front.
+    const tail = looseOn && lettable(state.flow) && balanceOn() && !privateModeOn(state) ? /^(.+?),? (?:and|then|and then|&|also|plus)(?: also| then)? (?:(?:can|could) (?:you|u) |please |pls )?((?:tell me|show me|whats|what's|what is|check|let me know|how much)\b.{2,60})$/i.exec(raw.trim()) : null;
+    if (tail && accountsAsk(normaliseText(tail[2]).replace(/^(?:tell me|show me|check|let me know)\s+/, '').replace(/[?.!]+$/, '')) && readSendAny(tail[1], state, payeeBook(state, deps, c.userId))) {
+      balanceNote = balanceLine(state, c.now) ?? undefined;
+      if (balanceNote) raw = tail[1];
+    }
+    const pasted = looseOn && state.flow?.type === 'payee' && (state.flow.awaiting === 'confirm' || state.flow.awaiting === 'details') && state.flow.draft?.kind === 'gb_bank' && state.flow.draft.source === 'typed' ? state.flow.draft : null;
+    const book = looseOn && (lettable(state.flow) || pasted) ? payeeBook(state, deps, c.userId) : undefined;
+    // (SEND_LATER_ENABLED=1: "… tomorrow at 9" is read off first, as the send step does; the text itself goes to that step as typed.)
+    const whenLoose = book && sendLaterOn() ? readWhen(raw, c.now, timeZoneFor(state.profile), (rest) => !!readLooseSend(rest, state, book, sendAsk)) : null;
+    const loose = book ? readLooseSend(whenLoose && typeof whenLoose === 'object' ? whenLoose.rest : raw, state, book, sendAsk) : null;
+    const looseDetails = !!loose && loose.kind !== 'ask_who' && !!(loose.sortCode || loose.accountNumber);
+    const askedWho = sendAsk?.amountMinor && !sendAsk.name ? sendAsk : undefined;
+    const bare = normaliseText(raw).replace(/[.!]+$/, '').trim();
+    let sendRead = false;
+    if (sendAsk && lone) raw = `send ${formatExact(lone)} to ${sendAsk.name}${heldSendDetails(deps, c.userId, sendAsk.held)}`;
+    else if (askedWho && who) raw = `send ${formatExact(askedWho.amountMinor!)} to ${who}`;
+    else if (pasted && (loose?.kind === 'ask_who' || pastedAmount(raw) !== null)) {
+      // The details pasted just before are who "him", "this guy", "this account" means. Nothing of them was saved; the send step reads
+      // them back and asks for the YES.
+      const amount = formatExact(loose?.kind === 'ask_who' ? loose.amountMinor : pastedAmount(raw)!);
+      const numbers = `${pasted.sortCode.slice(0, 2)}-${pasted.sortCode.slice(2, 4)}-${pasted.sortCode.slice(4, 6)} ${pasted.accountNumber}`;
+      const named = pasted.accountName ? `send ${amount} to ${pasted.accountName} ${numbers}` : '';
+      state.flow = undefined;
+      raw = named && readSendAny(named, state, book)?.pieces?.accountNumber === pasted.accountNumber ? named : `send ${amount} to ${numbers}`;
+      sendRead = true;
+    } else if (sendAsk && !sendAsk.name && loose && (loose.kind === 'send' || loose.kind === 'nameless') && (askedWho ? loose.amountMinor === askedWho.amountMinor : looseDetails)) {
+      // The answer to "Who do you want to send £20 to?" (or "… and how much?"): a name with their details, or the details alone.
+      if (looseDetails) scrubInbox(state, raw);
+      raw = looseSentence(loose, formatExact(loose.amountMinor));
+      sendRead = true;
+    } else if (askedWho && !askedWho.again && /^(?:yes|y|yeah|yea|yep|yup|yh|ok|okay|sure|go ahead|go on|send it|do it|please|yes please)$/.test(bare)) {
+      // "yes" names nobody (it was read as a payee called "Yes"): asked once more, plainly.
+      state.sendAsk = { ...askedWho, at: nowIso(c), again: true };
+      return sayIt('question', sendCopy.whoAgain(formatExact(askedWho.amountMinor!)));
+    } else if (askedWho && /^(?:no|n|nope|nah|no thanks|cancel|cancel it|cancel that|never ?mind|nevermind|forget it|leave it|no one|nobody|stop)$/.test(bare)) {
+      return sayIt('reply', sendCopy.CANCELLED);
+    } else if (loose && looseDetails && (loose.kind === 'send' || loose.kind === 'nameless') && lettable(state.flow)) {
+      // A whole send with its details in the same text: straight to the send step, as typed.
+      sendRead = true;
+    } else if (loose?.kind === 'ask_amount' && lettable(state.flow)) {
+      // "pay Junaid Dikko 12-21-11 12345678": who and where are known; how much is asked, the details kept sealed for the answer.
+      if (!canSend(state, deps)) return noPayBank(c);
+      scrubInbox(state, raw);
+      const held = holdSendDetails(deps, c.userId, { ...(loose.sortCode ? { sortCode: loose.sortCode } : {}), ...(loose.accountNumber ? { accountNumber: loose.accountNumber } : {}), ...(loose.holderName ? { holderName: loose.holderName } : {}) });
+      state.sendAsk = { name: loose.name, at: nowIso(c), ...(held ? { held } : {}) };
+      return sayLocked(c, 'payee_details', 'question', actionCopy.sendHowMuch(loose.name));
+    }
+    if (sendRead || (sendAsk && lone) || (askedWho && who)) { /* read: the send step below takes it */ } else {
       // Money talk (owner, 1 Dec 2026; brain/moneyTalk.ts): a send that is not yet whole ("pay jay", "send money", "send him another 10",
       // "send jay the same again", "jay 20" for someone saved): the missing piece is asked for, or the text is read as the one sentence
       // the send step takes. Nothing is set up here: the send step's limits, read-back and YES all follow.
@@ -815,8 +880,19 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
         return sayIt('question', opener.exact ? sendCopy.howMuchExact(opener.name, hand ? formatExact(hand.total) : undefined)
           : opener.last ? sendCopy.howMuchLast(opener.name, formatExact(opener.last)) : actionCopy.sendHowMuch(opener.name));
       }
-      if (opener) { raw = opener.sentence; sendThen = opener.then; }
-      const plain = opener ? null : readActionWords(raw, { state, now: c.now, today: toLocalIsoDay(c.now, timeZoneFor(state.profile)) });
+      if (opener) { raw = `${opener.sentence}${sendAsk?.held && sendAsk.name && opener.sentence.endsWith(` to ${sendAsk.name}`) ? heldSendDetails(deps, c.userId, sendAsk.held) : ''}`; sendThen = opener.then; }
+      // Send it however you say it: a whole send only the piece-by-piece reader takes ("send my mate jay £20") is left as typed for the
+      // send step below, never rewritten here into something else.
+      const looseSend = !opener && loose?.kind === 'send' && lettable(state.flow);
+      // "send this guy 20", "can you pay this person 30 for me": an amount and someone pointed at, not named. Read before the everyday
+      // wordings below, which would only say how to word a send.
+      const looseWho = !opener && loose?.kind === 'ask_who' && lettable(state.flow);
+      const plain = opener || looseSend || looseWho ? null : readActionWords(raw, { state, now: c.now, today: toLocalIsoDay(c.now, timeZoneFor(state.profile)) });
+      if (looseWho) {
+        if (!canSend(state, deps)) return noPayBank(c);
+        state.sendAsk = { name: '', amountMinor: loose!.amountMinor, at: nowIso(c) };
+        return sayIt('question', actionCopy.sendWho(formatExact(loose!.amountMinor)));
+      }
       if (plain?.kind === 'send_ask' && plain.name) {
         if (!canSend(state, deps)) return noPayBank(c);
         state.sendAsk = { name: plain.name, at: nowIso(c) };
@@ -895,7 +971,13 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
     sendThen = undefined;
     return sayIt(kind, `${text}${note}`, o?.threadMask ? { ...o, threadMask: { full: `${o.threadMask.full}${note}`, kept: `${o.threadMask.kept}${note}` } } : o);
   };
-  if (await sendMoneyTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayFirst, sayPayeeDetails: (kind, text, o) => sayLocked(c, 'payee_details', kind, text, o), handOver: (rest) => { restOnly = rest; }, offer: (command) => { c.offerNext = command; } })) return;
+  const saySend: Say = !balanceNote ? sayFirst : (kind, text, o) => {
+    const note = balanceNote;
+    balanceNote = undefined;
+    if (!note || kind !== 'question') return sayFirst(kind, text, o);
+    return sayFirst(kind, `${note}\n\n${text}`, o?.threadMask ? { ...o, threadMask: { full: `${note}\n\n${o.threadMask.full}`, kept: `${note}\n\n${o.threadMask.kept}` } } : o);
+  };
+  if (await sendMoneyTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: saySend, sayPayeeDetails: (kind, text, o) => sayLocked(c, 'payee_details', kind, text, o), handOver: (rest) => { restOnly = rest; }, offer: (command) => { c.offerNext = command; } })) return;
   if (restOnly !== undefined) raw = restOnly;
   const payeeHeld = state.flow?.type === 'payee' ? state.flow : undefined;
   // Owner, 21 Nov 2026: sign-up's payment-profile step (brain/linking.ts signupPayeeAsk) is a payee flow of its own: read here as one, then
