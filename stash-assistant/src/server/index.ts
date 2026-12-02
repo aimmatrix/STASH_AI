@@ -1,5 +1,6 @@
 // Entry point for `npm run dev` / `npm start` (scripts/run.sh sources .env first).
 // Wires store, virtual clock, LLM, sender and the brain to the HTTP server.
+import { fenaConfig } from '../bank/fena';
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -329,7 +330,8 @@ say('info', 'startup', foundersRefresh
   : 'Founders list: not refreshed (no STRIPE_SECRET_KEY); it is the file scripts/early-access-buyers.ts last wrote');
 // Production readiness (R6-8): the UK line names the provider the UK actually uses, and Plaid (with its environment) is shown too.
 const ukProvider = providerFor('GB', env);
-const ukReady = ukProvider === 'plaid' ? plaidCfg !== null : ukProvider === 'truelayer' ? providers.truelayer.configured : ukProvider === 'mono' ? providers.mono.configured : ukProvider === 'lunchflow' ? providers.lunchflow.configured : simulatorOn(env);
-const ukName = ukProvider === 'plaid' ? 'Plaid' : ukProvider === 'truelayer' ? 'TrueLayer' : ukProvider === 'mono' ? 'Mono' : ukProvider === 'lunchflow' ? 'Lunch Flow' : 'the demo bank';
+const ukReady = ukProvider === 'plaid' ? plaidCfg !== null : ukProvider === 'truelayer' ? providers.truelayer.configured : ukProvider === 'mono' ? providers.mono.configured : ukProvider === 'lunchflow' ? providers.lunchflow.configured : ukProvider === 'fena' ? providers.fena.configured : simulatorOn(env);
+const ukName = ukProvider === 'plaid' ? 'Plaid' : ukProvider === 'truelayer' ? 'TrueLayer' : ukProvider === 'mono' ? 'Mono' : ukProvider === 'lunchflow' ? 'Lunch Flow' : ukProvider === 'fena' ? 'Fena' : 'the demo bank';
 say('info', 'startup', `Bank linking: UK ${ukReady ? `${ukName} ready` : `${ukName} not set up`}, Nigeria ${providers.mono.configured ? 'Mono ready' : 'not set up'}, Plaid ${plaidCfg ? (plaidCfg.production ? 'production' : 'sandbox') : plaidInUse(env) ? 'chosen but not set up' : 'not set up'}; category library: ${library.size()} entries`);
+say('info', 'startup', `Fena (UK bank data): ${providers.fena.configured ? `ready; ${ukProvider === 'fena' ? 'every UK link uses it' : `test numbers only (${fenaConfig(env)?.phones.length ?? 0} on FENA_PHONES)`}` : 'not set up'}`);
 say('info', 'startup', `Backups: daily on the volume${realClock ? '' : ' (real clock only: off here)'}, off-box ${offsite ? 'on' : 'not set up'}; alerts ${alerts ? 'on' : 'off (no ALERT_WEBHOOK_URL)'}`);

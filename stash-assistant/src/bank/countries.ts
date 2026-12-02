@@ -117,6 +117,6 @@ export function parseCountryReply(text: string, env: Record<string, string | und
 
 export function providerFor(country: CountryCode, env: Record<string, string | undefined>): BankProviderId {
   const override = env[`BANK_PROVIDER_${country}`]?.trim().toLowerCase();
-  if (override === 'truelayer' || override === 'mono' || override === 'plaid' || override === 'lunchflow' || override === 'demo') return override;
+  if (override === 'truelayer' || override === 'mono' || override === 'plaid' || override === 'lunchflow' || override === 'fena' || override === 'demo') return override;
   return COUNTRIES[country].defaultProvider;
 }

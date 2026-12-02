@@ -116,6 +116,8 @@ export interface StartInput {
   /** Their number (E.164): Lunch Flow refuses any number not on LUNCHFLOW_PHONES (bank/lunchflow.ts). */
   phone?: string;
   country: CountryCode;
+  /** The bank the person picked on the link page, for a provider that has no bank list of its own (Fena: its provider external id). */
+  bank?: string;
 }
 
 export interface FinishInput {
@@ -135,6 +137,11 @@ export interface BankProvider {
   label: string;
   /** False when its keys are missing; the link page then says so plainly. */
   configured: boolean;
+  /**
+   * Only a provider with no bank list of its own (Fena): the banks the link page lists. The page asks for one before start(), and
+   * start() is given the picked id (StartInput.bank). Absent: start() is called straight away, as for every other provider.
+   */
+  banks?(): Promise<{ id: string; name: string; popularity?: number }[]>;
   /** A URL to send the user to (the provider's hosted bank login). */
   start(i: StartInput): Promise<{ url: string; meta?: Record<string, string> }>;
   /** After the provider sends the user back: the accounts and transactions. Throws LinkError with a plain reason. */

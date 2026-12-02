@@ -25,6 +25,8 @@
 //                                            text then reaches the brain (only through the 'brain' door), the pictures fetched in
 //                                            memory by media/fetch.ts. Unset: pictures are not read, a picture-only message is dropped.
 //     POST /webhooks/stripe                  Stripe-Signature, HMAC-SHA256 over `t.rawBody`, 5 minute tolerance
+//     POST /webhooks/fena                    Fena consent events. UNSIGNED, so the body is never believed: only its consent id is
+//                                            read, the status is read again from Fena's API with our key, and only logged. Changes nothing.
 //
 //   ADMIN (NOT REGISTERED unless SIMULATOR=1; even then the admin secret is needed; see server/adminAuth.ts. A POST a browser says came
 //          from another page, a sibling site included, is refused: fromAnotherSite)
@@ -81,6 +83,7 @@ import {
 } from './inbound';
 import { trustProxyFn } from './proxy';
 import { createReplayGuard } from './replayGuard';
+import { fenaConfig, fenaWebhookConsentId, fetchConsentStatus } from '../bank/fena';
 import { BILLING_EVENT_TYPES, type StripeEvent } from '../billing/stripeEvents';
 import { attachSse, inboundToItem, outboundToItem } from './sse';
 import { buildHealth, type TickerStatus } from './health';
@@ -870,6 +873,22 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
       log(`${what} on ${app}: ${result?.ok ? 'sent' : `not sent${result?.code ? ` (${result.code})` : ''}`}`);
     })());
   };
+
+  // Fena AIS consent events (bank/fena.ts). Fena does not sign them, so nothing here acts on the body: the consent id it names is read
+  // again from Fena's own API (our key), and the line is logged (never the id in full). A link finishes on its own back page
+  // (bank/fena.ts finish waits for ACTIVE) and a sync finds an ended consent itself, so this route only says Fena reached us.
+  const fenaHooks = createRateLimiter({ limit: 60, windowMs: 60_000, now, byAddress: true });
+  app.post('/webhooks/fena', { bodyLimit: 64 * 1024 }, async (req, reply) => {
+    if (!fenaHooks.take(req.ip).ok) return reply.code(429).send({ error: 'Too many requests.' });
+    const cfg = fenaConfig(env);
+    if (!cfg) return reply.code(404).send({ error: 'Not found.' });
+    const id = fenaWebhookConsentId(req.body);
+    const event = typeof (req.body as { eventName?: unknown } | null)?.eventName === 'string' ? String((req.body as { eventName: string }).eventName).slice(0, 40) : 'unknown';
+    if (!id) { log(`fena webhook: ${event}, no consent id`); return { received: true }; }
+    const status = await fetchConsentStatus(cfg, id, providerFetch);
+    log(`fena webhook: ${event}, consent …${id.slice(-4)} is ${status ?? 'unreadable'} at Fena`);
+    return { received: true };
+  });
 
   // Stripe signs the exact bytes it sends, so this route reads the body raw.
   await app.register(async (sub) => {
