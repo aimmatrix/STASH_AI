@@ -8,7 +8,9 @@ export function laterEnding(when: string, byClock?: string): string {
 }
 
 /** After the YES: booked. */
-export function booked(amount: string, name: string, when: string): string {
+/** `to` (SEND_QUICK_ENABLED=1): booked with no read-back, so who it pays is said here: the name on the account, bank and last four. */
+export function booked(amount: string, name: string, when: string, to?: string): string {
+  if (to) return `Booked. I'll text you the link for ${amount} to ${to} ${when}. Nothing is sent until you approve it in your bank. To stop it, say "cancel the ${amount} to ${name}".`;
   return `Booked. I'll text you the link for ${amount} to ${name} ${when}. Nothing is sent until you approve it in your bank. To stop it, say "cancel the ${amount} to ${name}".`;
 }
 

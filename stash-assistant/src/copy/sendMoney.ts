@@ -94,10 +94,19 @@ const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 /** Hardening B5 (UX-13): the second line of the approval message. */
 export const NOTHING_UNTIL_APPROVED = 'Nothing is sent until you approve it there.';
 
-export function approve(amount: string, name: string, url: string, from?: string): string {
+/**
+ * `quick` (SEND_QUICK_ENABLED=1, owner 2 Dec 2026): a saved person was paid with no "Reply YES", so this link is where they check who it
+ * pays: `name` is then the name on the account (the nickname in the thread) and `quick.account` its bank and last four digits.
+ */
+export function approve(amount: string, name: string, url: string, from?: string, quick?: { account: string; reason?: string }): string {
   const pick = from && from !== 'your current account' ? ` Pick ${from} when it asks for your bank.` : '';
+  if (quick) return `Tap to approve the ${amount} to ${name} (${quick.account})${quick.reason ? ` for ${quick.reason}` : ''} in your bank: ${url}\n${NOTHING_UNTIL_APPROVED}${pick} ${NOT_RIGHT}`;
   return `Tap to approve the ${amount} to ${name} in your bank: ${url}\n${NOTHING_UNTIL_APPROVED}${pick}`;
 }
+/** A "yes" out of habit after a link that came with no read-back (SEND_QUICK_ENABLED=1). */
+export const JUST_TAP = 'No need to reply. Just tap the link to approve it in your bank.';
+/** The last words of a link sent with no read-back: the way out is simply not approving it. */
+export const NOT_RIGHT = 'Not the right person? Just ignore the link.';
 
 /** Hardening B5 (UX-7): a near-yes ("ok", "sure") at the read-back: asked once for a plain YES, the amount and payee stated again. */
 export function plainYes(amount: string, who: string, last4: string): string {

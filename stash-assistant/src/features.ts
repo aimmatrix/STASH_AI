@@ -30,6 +30,7 @@ export const FEATURE_FLAGS = [
   'GROUP_REQUEST_ENABLED', // owner request (23 Nov 2026): "request £5 each for football" makes ONE link many people pay and mark paid (brain/groupRequestTurn.ts; needs REQUESTS_ENABLED)
   'PAY_WITH_STASH_ENABLED', // owner request (24 Nov 2026): "Pay with Stash" on a pay page: a ready message for iMessage / WhatsApp that sets the payment up in the chat (brain/payLinkTurn.ts; needs SEND_MONEY_ENABLED)
   'CORE_THREE_ENABLED',    // owner decision (23 Nov 2026): launch with three core features: the welcome, sign-up and HELP name only send money, get paid and know where you stand (copy/linking.ts, brain/linking.ts)
+  'SEND_QUICK_ENABLED',    // owner request (2 Dec 2026): a send to a saved person skips "Reply YES": straight to the approval link, which names who it pays (brain/sendMoneyTurn.ts toSaved; needs SEND_MONEY_ENABLED)
 ] as const;
 
 export type FeatureFlag = (typeof FEATURE_FLAGS)[number];
@@ -107,6 +108,16 @@ export function coreThreeOn(env: Env = process.env): boolean {
 /** SEND_LATER_ENABLED (brain/sendLater.ts): only with SEND_MONEY_ENABLED too. Off unless exactly '1'. */
 export function sendLaterOn(env: Env = process.env): boolean {
   return sendMoneyOn(env) && featureOn(env, 'SEND_LATER_ENABLED');
+}
+
+/**
+ * SEND_QUICK_ENABLED (owner request, 2 Dec 2026; brain/sendMoneyTurn.ts toSaved): a send to a SAVED person skips the "Reply YES"
+ * read-back. "send Juju £20" (or the account picked from "Which Juju?") goes straight to the approval link, which names the person on the
+ * account, their bank and the last four digits, so a wrong pick is seen before anything is approved. Someone new, a name matched only by
+ * a typo, and "Pay with Stash" keep their read-back. Only with SEND_MONEY_ENABLED too. Off unless exactly '1'.
+ */
+export function sendQuickOn(env: Env = process.env): boolean {
+  return sendMoneyOn(env) && featureOn(env, 'SEND_QUICK_ENABLED');
 }
 
 /** The most one payment from the chat may be, in pounds, when no valid SEND_MONEY_MAX is set. */

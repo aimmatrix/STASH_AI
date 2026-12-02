@@ -57,7 +57,7 @@ import { banksOf, multiBankOn } from '../bank/banks';
 import { bankNamedIn, payeeBank } from '../bank/payeeBank';
 import { COUNTRIES, timeZoneFor } from '../bank/countries';
 import { formatDayShort, toLocalIsoDay } from '../clock';
-import { SEND_MONEY_PER_DAY_DEFAULT, balanceOn, sendLaterOn, sendMoneyDayMaxMinor, sendMoneyMaxMinor, sendMoneyNewPayeeMaxMinor, sendMoneyOn, sendMoneyPerDay } from '../features';
+import { SEND_MONEY_PER_DAY_DEFAULT, balanceOn, sendLaterOn, sendMoneyDayMaxMinor, sendMoneyMaxMinor, sendMoneyNewPayeeMaxMinor, sendMoneyOn, sendMoneyPerDay, sendQuickOn } from '../features';
 import { formatExact, moneyMentions, withCurrency } from '../money';
 import type { Say } from './linking';
 import { deliveryNotSent } from '../transport/templates';
@@ -277,6 +277,10 @@ interface Draft {
   /** "Pay with Stash" (24 Nov 2026, startLinkedSend): the pay page this is for, and its reference (the one the asker looks for). */
   payFor?: PayLinkTarget;
   payRef?: string;
+  /** SEND_QUICK_ENABLED=1: set up with no read-back (toSaved), so the approval link names the person on the account. */
+  quick?: boolean;
+  /** SEND_QUICK_ENABLED=1: the name was matched only by a typo ("jujo" for Juju): the read-back is kept, at "Which …?" too. */
+  unsure?: boolean;
 }
 type Saved = { id: string; payee: Payee };
 
@@ -319,17 +323,23 @@ function findPayees(state: UserState, c: SendMoneyCtx, name: string): Saved[] {
  * holder's name, bank and last four digits before anything is set up, so a wrong match is seen and never paid without a YES.
  */
 function matchPayees(state: UserState, c: SendMoneyCtx, name: string): Saved[] {
+  return matchHow(state, c, name).found;
+}
+
+/** matchPayees, and whether the name was found only by a typo (never sure enough to skip the read-back, SEND_QUICK_ENABLED=1). */
+function matchHow(state: UserState, c: SendMoneyCtx, name: string): { found: Saved[]; typo: boolean } {
   const all = savedPayees(state, c);
   const k = keyOf(name);
   const exact = all.filter((s) => keyOf(s.payee.name) === k);
-  if (exact.length > 0) return exact;
+  if (exact.length > 0) return { found: exact, typo: false };
   const holder = all.filter((s) => keyOf(s.payee.holderName) === k);
-  if (holder.length > 0) return holder;
-  if (k.split(' ').length !== 1) return [];
+  if (holder.length > 0) return { found: holder, typo: false };
+  if (k.split(' ').length !== 1) return { found: [], typo: false };
   const firsts = (s: Saved): string[] => [keyOf(s.payee.name).split(' ')[0], keyOf(s.payee.holderName).split(' ')[0]];
   const first = all.filter((s) => firsts(s).includes(k));
-  if (first.length > 0 || k.length < 5) return first;
-  return all.filter((s) => firsts(s).some((w) => w.length >= 5 && nearWord(k, w)));
+  if (first.length > 0 || k.length < 5) return { found: first, typo: false };
+  const near = all.filter((s) => firsts(s).some((w) => w.length >= 5 && nearWord(k, w)));
+  return { found: near, typo: near.length > 0 };
 }
 
 /**
@@ -727,14 +737,16 @@ async function startWith(state: UserState, draft: Draft, saved: Saved[], pieces:
   if (pieces?.sortCode && pieces.accountNumber) {
     const same = (draft.save ? savedPayees(state, c) : saved).find((s) => sameAccount(s.payee, { sortCode: pieces.sortCode!, accountNumber: pieces.accountNumber! }));
     if (same && draft.save) return cancel(state, c, copy.alreadySaved(same.payee.name, same.payee.accountNumber.slice(-4)));
-    if (same) return readBack(state, { ...draft, name: same.payee.name, payeeId: same.id }, shownOf(same.payee), c);
+    if (same) return toSaved(state, { ...draft, name: same.payee.name, payeeId: same.id }, shownOf(same.payee), c);
     const next: Draft = { ...draft, ...(saved.length > 0 ? { another: true } : {}), sortCode: pieces.sortCode, accountNumber: pieces.accountNumber, ...(pieces.holderName ? { holderName: pieces.holderName } : {}) };
     const flow: Flow = { type: 'send_money', awaiting: 'details', sealed: seal(c, next), at: c.now.toISOString() };
     state.flow = flow;
     return completeDetails(state, flow, next, c);
   }
-  if (!draft.save && saved.length === 1) return readBack(state, { ...draft, name: saved[0].payee.name, payeeId: saved[0].id }, shownOf(saved[0].payee), c, { otherAccount: true });
-  if (!draft.save && saved.length > 1) return askWhich(state, draft, saved, c);
+  // SEND_QUICK_ENABLED=1: a name found only by a typo keeps its read-back (and after "Which …?" too).
+  const unsure = !draft.save && saved.length > 0 && sendQuickOn() && matchHow(state, c, draft.name).typo;
+  if (!draft.save && saved.length === 1) return toSaved(state, { ...draft, name: saved[0].payee.name, payeeId: saved[0].id, ...(unsure ? { unsure: true } : {}) }, shownOf(saved[0].payee), c, { otherAccount: true });
+  if (!draft.save && saved.length > 1) return askWhich(state, { ...draft, ...(unsure ? { unsure: true } : {}) }, saved, c);
   const held: Draft = { ...draft, ...(pieces?.sortCode ? { sortCode: pieces.sortCode } : {}), ...(pieces?.accountNumber ? { accountNumber: pieces.accountNumber } : {}) };
   state.flow = { type: 'send_money', awaiting: 'details', sealed: seal(c, held), at: c.now.toISOString() };
   if (held.sortCode) { await c.say('question', copy.needAccount(shownSort(held.sortCode))); return true; }
@@ -1155,7 +1167,7 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
       if (!pick) { state.flow = undefined; return false; } // a fresh message, read as usual; nothing was set up
       const { choices: _offered, ...rest } = draft;
       if (draft.remove) return askRemove(state, { ...rest, payeeId: pick.id }, pick.payee, c);
-      return readBack(state, { ...rest, payeeId: pick.id }, shownOf(pick.payee), c);
+      return toSaved(state, { ...rest, payeeId: pick.id }, shownOf(pick.payee), c);
     }
   }
 }
@@ -1240,7 +1252,7 @@ async function takeDetails(state: UserState, flow: Flow, draft: Draft, raw: stri
   if (already) {
     if (draft.save) return cancel(state, c, copy.alreadySaved(already.payee.name, already.payee.accountNumber.slice(-4)));
     const { another: _another, holderName: _h, sortCode: _s, accountNumber: _a, bankName: _b, ...rest } = draft;
-    return readBack(state, { ...rest, name: already.payee.name, payeeId: already.id }, shownOf(already.payee), c);
+    return toSaved(state, { ...rest, name: already.payee.name, payeeId: already.id }, shownOf(already.payee), c);
   }
   const typedBank = bankNamedIn(p.accountName ? raw.split(p.accountName).join(' ') : raw);
   // Fast transfer (owner, 20 Nov 2026): a name typed in any case ("13426532 muhammad usman") is the name on the account; else a name
@@ -1460,6 +1472,28 @@ async function listPayees(state: UserState, c: SendMoneyCtx): Promise<void> {
   await (c.sayPayeeDetails ?? c.say)('reply', full, { threadMask: { full, kept: copy.payeeList(people.map((p) => ({ name: p.name, account: { last4: p.account.last4 } }))) } });
 }
 
+/**
+ * Owner request (2 Dec 2026, SEND_QUICK_ENABLED=1): "when I select, create the payment link, don't ask again if I am sure". A send that
+ * has come down to ONE saved account (the only one under the name, the one picked from "Which …?", or details typed that are a saved
+ * account) is set up at once: no read-back, no YES. The approval link names the person on the account, the bank and the last four digits
+ * (setUp), and the bank's own approval stays the consent (SAFETY above), so a wrong pick is seen and simply not approved. Every limit is
+ * checked as at a YES (execute). Kept with their read-back: someone new (typed details are only checked there), a name matched by a typo
+ * alone, and "Pay with Stash" (startLinkedSend). A time still ahead is booked at once, the booking line naming the account the same way.
+ */
+async function toSaved(state: UserState, read: Draft, shown: Shown, c: SendMoneyCtx, o: { otherAccount?: boolean } = {}): Promise<boolean> {
+  if (!sendQuickOn() || !read.payeeId || read.unsure || read.payFor || read.save || read.remove) {
+    const { unsure: _unsure, ...rest } = read;
+    return readBack(state, rest, shown, c, o);
+  }
+  const capped = newPayeeBlocked(state, c, read.amountMinor, read.payeeId);
+  if (capped) return cancel(state, c, capped);
+  // One request, one reference (hardening B7), as a read-back would have made.
+  const draft: Draft = { ...read, quick: true, ref: reference() };
+  state.flow = undefined; // before anything at Plaid, as at a YES
+  if (laterStill(draft, c.now)) return book(state, draft, c, shown);
+  return execute(state, draft, c);
+}
+
 /** `sortCode`: only for a NEW payee (hardening B3): its read-back shows it and says the name is unchecked. Never in the thread. */
 type Shown = { holderName: string; accountNumber: string; bank?: string; sortCode?: string };
 
@@ -1593,11 +1627,18 @@ async function setUp(state: UserState, draft: Draft, payee: Payee, savedId: stri
     const paymentId = record.paymentId;
     const url = await api.approvalLink({ paymentId, plaidUserId, completionUrl: `${(c.deps.baseUrl ?? 'http://localhost:4400').replace(/\/+$/, '')}/send/back` });
     const amount = pounds(draft.amountMinor);
-    const full = copy.approve(amount, draft.name, url, draft.fromBank) + notice;
+    // SEND_QUICK_ENABLED=1 (toSaved): no read-back came first, so the link is where the person sees who it pays (the name on the
+    // account, bank, last four) and, as the read-back would have said, when it is more than their accounts hold. To the person only.
+    const last4 = payee.accountNumber.slice(-4);
+    const quick = draft.quick ? { ...(draft.reason ? { reason: draft.reason } : {}) } : null;
+    const hand = quick && balanceOn() && !privateModeOn(state) ? moneyOnHand(state) : null;
+    const short = hand && hand.most < draft.amountMinor ? `\n${copy.shortfall(pounds(hand.total), hand.accounts)}` : '';
+    const full = (quick ? copy.approve(amount, payee.holderName, url, draft.fromBank, { ...quick, account: copy.accountWords(last4, payeeBank(payee)) }) + short : copy.approve(amount, draft.name, url, draft.fromBank)) + notice;
+    const kept = (quick ? copy.approve(amount, draft.name, copy.LINK_STAND_IN, draft.fromBank, { ...quick, account: copy.accountWords(last4) }) : copy.approve(amount, draft.name, copy.LINK_STAND_IN, draft.fromBank)) + notice;
     // Production readiness (R2-9): from here the link exists and may reach the person even if the send then fails (a timeout after the
     // provider took it), so a failure below never says "Nothing was sent" and the payment stays pending under its status check.
     step = 'send';
-    await c.say('reply', full, { threadMask: { full, kept: copy.approve(amount, draft.name, copy.LINK_STAND_IN, draft.fromBank) + notice } });
+    await c.say('reply', full, { threadMask: { full, kept } });
   } catch (err) {
     logFailure(c, step, err);
     if (record && step === 'link') record.status = 'not_sent'; // never approved: without the link nothing can move
@@ -1676,6 +1717,11 @@ async function statusLine(state: UserState, rec: SendRecord, c: SendMoneyCtx, ap
 async function sendTalkTurn(state: UserState, raw: string, c: SendMoneyCtx): Promise<boolean> {
   const t = normaliseText(raw).replace(/[?!.]+$/, '').trim();
   if (!t || t.length > 90) return false;
+  // SEND_QUICK_ENABLED=1: a "yes" out of habit straight after a link that came with no read-back: there is nothing to confirm here.
+  if (sendQuickOn() && YES.test(t) && /^Tap to approve /.test(state.outbox.at(-1)?.text ?? '') && recentSend(state, c)?.status === 'pending') {
+    await c.say('reply', copy.JUST_TAP);
+    return true;
+  }
   const status = STATUS_ASK.exec(t);
   if (status) {
     const named = status[1] ?? status[2];
@@ -1828,7 +1874,7 @@ function laterWords(state: UserState, d: Draft, now: Date): { later?: { when: st
  * The YES to a booked read-back: checked again (bank, amount, the waiting count, the WhatsApp window), then kept, sealed, until its time.
  * Nothing is asked of Plaid now; at the time the same execute() runs as for "send £20 to Jay" (every limit checked again then).
  */
-async function book(state: UserState, draft: Draft, c: SendMoneyCtx): Promise<boolean> {
+async function book(state: UserState, draft: Draft, c: SendMoneyCtx, shown?: Shown): Promise<boolean> {
   const due = new Date(draft.dueAt!);
   const stop = blocked(state, c, { amountMinor: draft.amountMinor, currency: 'GBP' }) ?? bookingBlocked(state, c, due);
   if (stop) return cancel(state, c, stop);
@@ -1842,7 +1888,15 @@ async function book(state: UserState, draft: Draft, c: SendMoneyCtx): Promise<bo
   state.scheduledSends = [...old, ...kept, item];
   if (c.deps.store.get(c.userId) === state) c.deps.store.put(state);
   bookedChanged();
-  await c.say('reply', later.booked(pounds(draft.amountMinor), draft.name, whenWords(due, c.now, timeZoneFor(state.profile))));
+  const amount = pounds(draft.amountMinor);
+  const when = whenWords(due, c.now, timeZoneFor(state.profile));
+  // SEND_QUICK_ENABLED=1 (toSaved): booked with no read-back, so the line names the account; the thread keeps the nickname.
+  if (shown) {
+    const full = later.booked(amount, draft.name, when, `${shown.holderName} (${copy.accountWords(shown.accountNumber.slice(-4), shown.bank)})`);
+    await c.say('reply', full, { threadMask: { full, kept: later.booked(amount, draft.name, when) } });
+    return true;
+  }
+  await c.say('reply', later.booked(amount, draft.name, when));
   return true;
 }
 
