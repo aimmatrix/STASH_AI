@@ -1352,16 +1352,25 @@ function inlineToCarry(c: Ctx, raw: string): boolean {
  */
 async function carryRead(c: Ctx, raw: string): Promise<Carried | null> {
   const { deps, state } = c;
-  if (!convoMemoryOn() || c.carryTried || c.carried || c.rewritten || c.screened || c.images || c.parked || !raw) return null;
-  if (!deps.llm || typeof deps.llm.structured !== 'function') return null;
-  if (state.profile.paused || isLinking(state) || privateModeOn(state) || hasBankDetails(raw)) return null;
+  if (!convoMemoryOn() || !raw) return null;
+  // (Why a read was not tried is logged, by its name only: a memory that quietly never fires looks the same as one that is working.)
+  const skip = (why: string): null => { deps.log?.(`carry-on skipped (${why}) for ${maskUserId(c.userId)}`); return null; };
+  if (c.carryTried || c.carried) return null;
+  if (c.rewritten) return skip('rewritten');
+  if (c.screened) return skip('screened');
+  if (c.images) return skip('picture');
+  if (!deps.llm || typeof deps.llm.structured !== 'function') return skip('no model');
+  if (state.profile.paused) return skip('paused');
+  if (isLinking(state)) return skip('linking');
+  if (privateModeOn(state)) return skip('private mode');
+  if (hasBankDetails(raw)) return skip('bank details');
   const replied = replyToView(state, state.inbox.at(-1)?.replyTo)?.text;
   const sources = carrySources({ inbox: state.inbox.slice(0, -1), outbox: state.outbox }, c.now, replied?.trim() ? replied : undefined);
-  if (sources.length === 0) return null;
+  if (sources.length === 0) return skip('nothing recent');
   c.carryTried = true;
   const snap = refresh(state, c.now);
   const ctx = buildChatContext(state, snap, [], 'classify');
-  if (ctx.ai?.privateMode) return null;
+  if (ctx.ai?.privateMode) return skip('private mode');
   const out = await watchedModel(c, () => deps.llm!.structured!(CARRY_PROMPT, carryPayload(ctx, raw)));
   const carried = checkCarry(carrySaid(out), raw, sources, { state, now: c.now, today: snap.today, ...(replied?.trim() ? { repliedTo: replied } : {}) });
   deps.log?.(`carry-on ${carried ? carried.kind : 'none'} for ${maskUserId(c.userId)}`);
@@ -1371,10 +1380,16 @@ async function carryRead(c: Ctx, raw: string): Promise<Carried | null> {
 /**
  * Before a dead-end line or a model's open answer goes as the turn's FIRST message: the carry-on read. A sentence found is thrown to
  * handleInbound, which routes it in the text's place; none (or anything already said or sent this turn), and the turn goes on as it was.
+ * (A text routed with a waiting question set aside, c.parked, is read too: that is the usual case on a real account. The record goes
+ * back to how the turn began and the sentence is routed from the top, where the question is set aside again in the same way.)
  */
-async function carryOrGoOn(c: Ctx): Promise<void> {
-  if (!convoMemoryOn() || c.carryTried || c.carried || c.sent.length > 0 || c.raw0 === undefined) return;
-  if (c.outAtStart !== undefined && turnMark(c.state).outbox !== c.outAtStart) return;
+async function carryOrGoOn(c: Ctx, raw?: string): Promise<void> {
+  if (!convoMemoryOn() || c.carryTried || c.carried || c.raw0 === undefined) return;
+  const skip = (why: string): void => { c.deps.log?.(`carry-on skipped (${why}) for ${maskUserId(c.userId)}`); };
+  // (`raw`: the text a model answer was about to be asked for. One that is no longer their own words was reworded by a rule already.)
+  if (raw !== undefined && !sameText(raw, c.raw0)) return skip('reworded');
+  if (c.sent.length > 0) return skip('already replied');
+  if (c.outAtStart !== undefined && turnMark(c.state).outbox !== c.outAtStart) return skip('something was sent');
   const carried = await carryRead(c, c.raw0);
   if (carried) throw new CarryRetry(carried);
 }
@@ -4854,7 +4869,7 @@ async function openAnswer(c: Ctx, raw: string, snap: Snapshot, o: { redo?: boole
   if (recapAsked(raw)) { if (o.redo) return false; if (await recapTurn(c, raw, snap)) return true; }
   // Conversation memory (brain/carryOn.ts): a text that names an action or leans on the chat is read for what it carries on from
   // before a model answers it in words (a reply can only talk; "i need to pay jay back for the cinema" is a send).
-  if (!o.redo && sameText(raw, c.raw0) && (worthCarry(raw) || !!state.inbox.at(-1)?.replyTo)) await carryOrGoOn(c);
+  if (!o.redo && (worthCarry(raw) || !!state.inbox.at(-1)?.replyTo)) await carryOrGoOn(c, raw);
   // Conversation push: the model is asked for one text's open answer once per turn (questionTurn may already have asked and been refused).
   if (c.openTried === raw && !o.redo) return false;
   c.openTried = raw;
@@ -5649,7 +5664,7 @@ async function llmOrTemplate(
   // PRIVACY (run 7 tester, defect 4): a text holding bank details gets the template, never a model reply; any other goes masked.
   if (deps.llm && !hasBankDetails(raw)) {
     // Conversation memory (brain/carryOn.ts): as openAnswer, before an open question's model reply.
-    if (topic === 'open' && sameText(raw, c.raw0) && (worthCarry(raw) || !!state.inbox.at(-1)?.replyTo)) await carryOrGoOn(c);
+    if (topic === 'open' && (worthCarry(raw) || !!state.inbox.at(-1)?.replyTo)) await carryOrGoOn(c, raw);
     const ctx = buildChatContext(state, snap, extra, topic);
     const reply = await watchedModel(c, () => deps.llm!.reply(userTextForModel(raw, ctx), ctx));
     if (reply !== null) {
