@@ -159,7 +159,7 @@ import { CANT_MOVE_OWN, GENERAL_MISS, MONEY_ONLY, NOT_FOLLOWED, ownAccountPay } 
 import { dropClosingOffer, generalMoneyAsk, typedNumbers } from './generalAsk';
 import { moneyish, moneyTalk } from './deflect';
 import { errorName, maskUserId } from '../log';
-import { CARRY_PROMPT, carryPayload, carrySaid, carrySources, checkCarry, convoMemoryOn, isDeadEnd, moveBookedReply, worthCarry, type Carried } from './carryOn'; // conversation memory (2 Dec 2026)
+import { CARRY_PROMPT, bookedReply, carryAsk, carrySaid, carrySources, checkCarry, convoMemoryOn, isDeadEnd, moveBookedReply, worthCarry, type Carried } from './carryOn'; // conversation memory (2 Dec 2026)
 import { replyToView } from '../transport/replyTo';
 import { AMOUNT_NOT_CHANGED, AMOUNT_SEND_AGAIN, MODEL_CAP, SEPARATE_SPEND, TURN_FAILED } from '../copy/turn';
 import { MODEL_MESSAGE_MAX_CHARS, SPLIT_TURNS, SPLIT_WINDOW_MS, capInboundText, cleanModelText, looksLikePromptAttack, looksLikeSplitAttack, noteScreenedText } from './promptGuard';
@@ -1365,14 +1365,18 @@ async function carryRead(c: Ctx, raw: string): Promise<Carried | null> {
   if (privateModeOn(state)) return skip('private mode');
   if (hasBankDetails(raw)) return skip('bank details');
   const replied = replyToView(state, state.inbox.at(-1)?.replyTo)?.text;
+  // (A reply to a "Booked." message says which payment it is about: read in code, no model.)
+  const booked = bookedReply(replied, raw);
+  if (booked) { c.carryTried = true; deps.log?.(`carry-on ${booked.kind} (booked message) for ${maskUserId(c.userId)}`); return booked; }
   const sources = carrySources({ inbox: state.inbox.slice(0, -1), outbox: state.outbox }, c.now, replied?.trim() ? replied : undefined);
   if (sources.length === 0) return skip('nothing recent');
   c.carryTried = true;
   const snap = refresh(state, c.now);
   const ctx = buildChatContext(state, snap, [], 'classify');
   if (ctx.ai?.privateMode) return skip('private mode');
-  const out = await watchedModel(c, () => deps.llm!.structured!(CARRY_PROMPT, carryPayload(ctx, raw)));
-  const carried = checkCarry(carrySaid(out), raw, sources, { state, now: c.now, today: snap.today, ...(replied?.trim() ? { repliedTo: replied } : {}) });
+  const ask = carryAsk(ctx, raw);
+  const out = await watchedModel(c, () => deps.llm!.structured!(CARRY_PROMPT, ask.payload));
+  const carried = checkCarry(ask.back(carrySaid(out)), raw, sources, { state, now: c.now, today: snap.today, ...(replied?.trim() ? { repliedTo: replied } : {}) });
   deps.log?.(`carry-on ${carried ? carried.kind : 'none'} for ${maskUserId(c.userId)}`);
   return carried;
 }

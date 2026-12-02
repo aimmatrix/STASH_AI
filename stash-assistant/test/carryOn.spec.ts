@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DETAILS, TODAY, world, type World } from './support/sendWorld';
 import { handleInbound } from '../src/brain/router';
 import { recordInbound } from '../src/transport/outbox';
-import { CARRY_PROMPT, CARRY_SESSION_MS, carrySaid, carrySources, checkCarry, isDeadEnd, moveBookedReply, worthCarry } from '../src/brain/carryOn';
+import { CARRY_PROMPT, CARRY_SESSION_MS, bookedReply, carrySaid, carrySources, checkCarry, isDeadEnd, moveBookedReply, worthCarry } from '../src/brain/carryOn';
 import * as replies from '../src/copy/replies';
 import type { IsoDay, OutboundMessage, Question } from '../src/types';
 
@@ -79,6 +79,28 @@ describe('a follow-up that leans on the chat', () => {
     expect(await im(w, 'it was 12')).toMatch(/^Send £12 to Jay \(account ending 7729\) for the cinema\? Reply YES/);
     expect(model.asked).toEqual(['it was 12']);
     expect(w.s().questions.find((x) => x.id === 'q-subs')?.status).toBe('asked');
+    expect(payments(w)).toBe(1);
+  });
+
+  // Live on the demo, 2 Dec 2026: the owner pays Sam, so Sam is in the bank history, and a person in the bank history (or on an owe
+  // note) is never named to a model (context.ts namesToRedact: 'someone'). The model said "send £7 to someone" and it was dropped.
+  it('someone whose name is hidden from the model is still carried: the model sees a stand-in, never the name', async () => {
+    const w = await paidJay();
+    const st = w.s();
+    st.owes = [...(st.owes ?? []), { id: 'o1', name: 'Jay', amountMinor: 500, currency: 'GBP', direction: 'i_owe', status: 'open', at: w.deps.clock.now().toISOString() }] as unknown as typeof st.owes;
+    w.deps.store.put(st);
+    const seen: string[] = [];
+    // A model that copies the name exactly as it was shown it, like the real one.
+    w.llm.structured = async (system, user) => {
+      if (system !== CARRY_PROMPT) return null;
+      seen.push(user);
+      const who = /pay (\S+) back for the cinema/.exec(user)?.[1];
+      return who ? { carryOn: `send £12 to ${who} for the cinema` } : { carryOn: null };
+    };
+    await im(w, 'i need to pay jay back for the cinema');
+    expect(await im(w, 'it was 12')).toMatch(/^Send £12 to Jay \(account ending 7729\) for the cinema\? Reply YES/);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).not.toMatch(/\bjay\b/i);
     expect(payments(w)).toBe(1);
   });
 
@@ -200,6 +222,29 @@ describe('a reply to an earlier message', () => {
     const left = await im(w, 'scheduled payments');
     expect(left).toContain('on Friday');
     expect(left).not.toMatch(/Saturday/);
+  });
+
+  it('replies to a Booked message are read in code, with no model at all', async () => {
+    const w = await paidJay();
+    await im(w, 'send jay £5 tomorrow at 9am');
+    expect(await im(w, 'YES')).toMatch(/^Booked\./);
+    await im(w, 'send jay £7 on friday');
+    expect(await im(w, 'YES')).toMatch(/^Booked\./);
+    const model = carryModel(w, {});
+    const five = bubble(w, 'the link for £5 to Jay');
+    const seven = bubble(w, 'the link for £7 to Jay');
+    expect(await im(w, 'what time is this going', five)).toMatch(/£5 to Jay.*tomorrow/s);
+    expect(await im(w, 'can you move this to saturday', seven)).toBe('I can\'t move a booked payment. Say "cancel the £7 to Jay", then book it again for the new day.');
+    expect(await im(w, 'cancel this one', five)).toMatch(/^Done\. The £5 to Jay is cancelled/);
+    expect(model.asked).toEqual([]);
+    expect(await im(w, 'scheduled payments')).not.toContain('£5');
+    // Anything it cannot place for sure is left to the model read: an amount, "again", a what-if.
+    expect(bookedReply(five.text, 'make this 15')).toBeNull();
+    expect(bookedReply(five.text, 'do this again on monday')).toBeNull();
+    expect(bookedReply(five.text, 'what if i cancel this')).toBeNull();
+    expect(bookedReply('Tap to approve the £20 to Jay in your bank', 'cancel this')).toBeNull();
+    expect(bookedReply(five.text, 'cancel this')).toEqual({ kind: 'cancel_booked', sentence: 'cancel the £5 to jay' });
+    expect(bookedReply(five.text, "don't send this one")).toEqual({ kind: 'cancel_booked', sentence: 'cancel the £5 to jay' });
   });
 
   it('the amount is the replied-to message\'s own: "same to maya" on "request 8 from tom" is £8 whatever came after', async () => {
