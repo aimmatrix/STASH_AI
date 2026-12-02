@@ -251,6 +251,37 @@ describe('changing the link just made', () => {
     expect(groups(paid.s())[0].label).toBe('football');
   });
 
+  it('a link that shares out a whole cost is shared again by a new cost or a new head count', async () => {
+    // (Live test, 2 Dec 2026: "£60 split 10 ways is £6 each", then "actually it was £72", made a £72 each link.)
+    const w = await groupWorld();
+    await w.say('group link £60 total between 10 people for badminton');
+    const token = groups(w.s())[0].token;
+    expect(groups(w.s())[0]).toMatchObject({ amountMinor: 600, expected: 10, sharedMinor: 6000 });
+    const cost = await w.say('actually it was £72');
+    expect(all(cost)).toBe(`£72 split 10 ways is £7.20 each. Your £7.20 each link for badminton is the same one:\nhttps://stash.test/r/${token}`);
+    expect(groups(w.s())[0]).toMatchObject({ amountMinor: 720, expected: 10, sharedMinor: 7200, token });
+    const count = await w.say("there's 12 of us");
+    expect(all(count)).toBe(`£72 split 12 ways is £6 each. Your £6 each link for badminton is the same one:\nhttps://stash.test/r/${token}`);
+    expect(groups(w.s())[0]).toMatchObject({ amountMinor: 600, expected: 12, sharedMinor: 7200 });
+    // ("each" said: that is what one person pays, and the link no longer shares a cost out.)
+    const each = await w.say('make it £7 each');
+    expect(all(each)).toContain('£7 each link for badminton');
+    expect(groups(w.s())[0]).toMatchObject({ amountMinor: 700, expected: 12 });
+    expect(groups(w.s())[0].sharedMinor).toBeUndefined();
+    expect(groups(w.s())).toHaveLength(1);
+    for (const m of [...cost, ...count, ...each]) expect(checkMessage(m.text, m.kind), m.text).toEqual([]);
+  });
+
+  it('a link made at so much each keeps a new figure as each, and a new head count changes only the count', async () => {
+    const w = await groupWorld();
+    await w.say('request £5 each for football');
+    await w.say('actually £6');
+    expect(groups(w.s())[0]).toMatchObject({ amountMinor: 600 });
+    await w.say("there's 14 of us");
+    expect(groups(w.s())[0]).toMatchObject({ amountMinor: 600, expected: 14 });
+    expect(groups(w.s())[0].sharedMinor).toBeUndefined();
+  });
+
   it('reads only a change', () => {
     expect(groupFixOf("there's 14 of us")).toEqual({ count: 14 });
     expect(groupFixOf('actually 12 people not 14')).toEqual({ count: 12 });

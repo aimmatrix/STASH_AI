@@ -28,7 +28,7 @@ import {
 import { pageAmount } from '../split/page';
 import * as copy from '../copy/request';
 import * as groupCopy from '../copy/groupRequest';
-import { groupJustMadeFix, groupRequestTurn } from './groupRequestTurn';
+import { groupJustMadeFix, groupRequestTurn, groupShared } from './groupRequestTurn';
 
 export type RequestAsk =
   | { kind: 'create'; amountMinor?: Pence; problem?: 'unclear' | 'foreign' | 'two'; label?: string; fromName?: string }
@@ -143,8 +143,16 @@ export async function requestTurn(state: UserState, raw: string, c: RequestTurnC
   if (groupFix) { await c.sayDetails('reply', groupFix); return true; }
   const fix = justMadeAmountFix(state, raw, c.now);
   if (fix) {
-    fix.request.amountMinor = fix.to;
     const link = requestLinkFor(base(c.deps), fix.request.token);
+    // Live test (2 Dec 2026): "£60 split 10 ways is £6 each", then "actually it was £72", made a £72 each link. On a group link that
+    // shares out a whole cost, a new figure with no "each" is the new whole cost: shared again by the same head count.
+    const r = fix.request;
+    if (r.group && r.sharedMinor && r.expected && !/\b(?:each|a head|per head|per person|pp|a man|apiece)\b/i.test(raw)) {
+      const said = groupShared(r, link, fix.to, r.expected);
+      if (said) { await c.sayDetails('reply', said); return true; }
+    }
+    if (r.group) delete r.sharedMinor;
+    fix.request.amountMinor = fix.to;
     const made = fix.request.group ? groupCopy.groupMade(fix.request, link) : copy.requestMade(fix.request, link);
     await c.sayDetails('reply', `Changed it. ${made}`);
     return true;
