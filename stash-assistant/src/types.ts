@@ -1791,7 +1791,8 @@ export interface UserState {
    * Say it how you like (20 Nov 2026, brain/actionWords.ts): Stash just asked "How much do you want to send Jay?" for "send money to Jay".
    * The very next message only: just an amount ("20", "£20", "a tenner") is read as "send £20 to Jay" (its read-back and YES as always).
    */
-  sendAsk?: { name: string; at: IsoTime; amountMinor?: Pence };
+  /** `held`: the person's bank details typed with their name and no amount, sealed (brain/sendMoneyTurn.ts holdSendDetails), for the answer. */
+  sendAsk?: { name: string; at: IsoTime; amountMinor?: Pence; held?: string; again?: true };
   /** Their words (21 Nov 2026, brain/theirWords.ts): Stash just asked "What would you like me to call payees instead?". Next text only. */
   wordsAsk?: { term: import('./brain/theirWords').TermId; at: IsoTime };
   /**

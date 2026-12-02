@@ -17,6 +17,8 @@ import { nameReply } from './payeeTurn';
 import { ownAccountNamed } from './ownAccounts';
 import { looksLikeAShop, readSendSentence, type SendSentence } from './sendMoneyTurn';
 import { amountWords } from './actionWords';
+import { poundsAndPence, readLooseSend, splitDetails } from './sendLoose';
+import type { PayeeBook } from './moneyTalk';
 
 export interface SendPieces { sortCode?: string; accountNumber?: string; holderName?: string }
 export interface SendRead extends SendSentence {
@@ -73,15 +75,17 @@ export function detailPieces(raw: string): { sortCode?: string; accountNumber?: 
   return { ...(sorts.length === 1 ? { sortCode: sorts[0] } : {}), ...(accounts.length === 1 ? { accountNumber: accounts[0] } : {}) };
 }
 
-const LABELS = /\b(?:sort ?codes?|account (?:number|no|num|name)s?|acc(?:ount)? ?(?:no|num|number)|a\/c|acc|acct|account|details|bank details|their|his|her|name(?: is)?|is|and|,|:)\b/gi;
+const LABELS = /\b(?:sort ?codes?|sc|sorry|oops|wait|actually|its|it's|the|correct|wrong|right|one|account (?:number|no|num|name)s?|acc(?:ount)? ?(?:no|num|number)|a\/c|acc|acct|account|details|bank details|their|his|her|name(?: is)?|is|and|,|:)\b/gi;
 
 /** A name typed after the details ("… 13426532 Muhammad usman"), any case: nameReply's rules, the labels out first. */
-export function looseHolder(text: string): string | 'one_word' | null {
+export function looseHolder(text: string): string | null {
   const rest = String(text ?? '').replace(/[\d]+(?:[-. ]\d+)*/g, ' ').replace(LABELS, ' ').replace(/[,:;()]/g, ' ').replace(/\s+/g, ' ').trim();
   if (!rest) return null;
   const words = rest.split(' ').filter((w) => !bankNamedIn(w));
   if (words.length === 0) return null;
-  return nameReply(words.join(' '));
+  // (A single word is not a full name: 'one_word' was kept as the name itself, "Send £40 to one_word".)
+  const name = nameReply(words.join(' '));
+  return name === 'one_word' ? null : name;
 }
 
 /** The bank in "from <words>", or null when the words are not a bank (a person, a goal, anything else). */
@@ -97,10 +101,32 @@ export function fromBankOf(words: string, state: UserState): string | null {
 /**
  * The send in any everyday wording, tidied, or null. The plain sentence is tried first, so every wording read before reads the same.
  */
-export function readSendAny(raw: string, state: UserState): SendRead | null {
+export function readSendAny(raw: string, state: UserState, book?: PayeeBook): SendRead | null {
+  const tidy = readSendTidy(raw, state);
+  // With bank details in the text the piece-by-piece reading goes first: the tidy reader took "send junaid dikko 20 for rent 12-21-11
+  // 12345678" as a payment "for rent 12-21-11 12345678" (the details became the reference) and lost a reason typed after them.
+  const d = tidy && /\d{5}|\d{2}[-. ]\d{2}[-. ]\d{2}/.test(raw) ? splitDetails(String(raw)) : null;
+  if (tidy && !(d && (d.sortCode || d.accountNumber))) return tidy;
+  return looseAsRead(raw, state, book) ?? tidy;
+}
+
+/**
+ * Send it however you say it (owner, 2 Dec 2026; brain/sendLoose.ts): a send the tidy reader below does not take ("hey can you send
+ * this guy £20 Juniad dikko 12-21-11 12345678", "send my mate jay £20"), read piece by piece. Only a whole send: an amount and a person.
+ */
+function looseAsRead(raw: string, state: UserState, book?: PayeeBook): SendRead | null {
+  const l = readLooseSend(raw, state, book);
+  if (l?.kind !== 'send') return null;
+  const has = l.sortCode || l.accountNumber;
+  const pieces: SendPieces = { ...(l.sortCode ? { sortCode: l.sortCode } : {}), ...(l.accountNumber ? { accountNumber: l.accountNumber } : {}), ...(l.holderName ? { holderName: l.holderName } : {}) };
+  return { amountMinor: l.amountMinor, currency: 'GBP', name: l.name, ...(l.reason ? { reason: l.reason } : {}), ...(l.fromBank ? { fromBank: l.fromBank } : {}), ...(has ? { pieces } : {}) };
+}
+
+/** The send as the tidy reader takes it (fast transfer, 20 Nov 2026): the wordings read before brain/sendLoose.ts, read the same. */
+export function readSendTidy(raw: string, state: UserState): SendRead | null {
   const plain = readSendSentence(raw);
   if (plain) return plain;
-  let s = String(raw ?? '').replace(/[’‘`]/g, "'").replace(/\s+/g, ' ').trim().replace(/[.!]+$/, '');
+  let s = poundsAndPence(String(raw ?? '').replace(/[’‘`]/g, "'").replace(/\s+/g, ' ').trim().replace(/[.!]+$/, ''));
   if (!s || s.length > 200 || /\n/.test(s)) return null;
   // A negation or a what-if is never a send ("don't send Jay £20", "what if I paid Jay £20").
   if (/\b(?:don'?t|do not|dont|never|not|what if|if i|should i|would it|did i|have i|i paid|i sent|i transferred)\b/i.test(s)) return null;

@@ -308,6 +308,8 @@ export const COULD_NOT_SAVE = "I couldn't save those details. Send me their full
 
 /** "send money", "I want to send money": nothing known yet. One question for both. */
 export const WHO_AND_HOW_MUCH = 'Who do you want to send money to, and how much?';
+/** Send it however you say it (2 Dec 2026): a "yes" to "Who do you want to send £20 to?" names nobody: asked once more, plainly. */
+export const whoAgain = (amount: string): string => `Who should the ${amount} go to? Send me their name. If they're new, add their sort code and account number.`;
 
 /** "pay jay" for someone paid before: the amount asked for, with the last one as a hint. */
 export function howMuchLast(name: string, last: string): string {

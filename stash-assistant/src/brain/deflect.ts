@@ -77,6 +77,9 @@ export function payAskAsSend(raw: string, goalNames: readonly string[] = []): st
   return `send ${amount} to ${name}`;
 }
 
+/** "give jay a call", "give james his book back", "pay mum a visit": a thing, not money (with no amount, never a payment asked for). */
+const A_THING = /^\S+(?: \S+)? (?:a|an|his|her|their|my|your) (?!(?:money|cash|payment|transfer|share|half|cut|bit|few|tenner|fiver|rent|wages|deposit|change)\b)/;
+
 /**
  * Money talk (owner, 1 Dec 2026): what a pay request no send reader took names: the person, the amount, or both ("pay jay when I'm
  * home", "can you send 20", "send £20 of that to jay"). The router asks for the missing piece and reads the answer, or runs the send,
@@ -99,6 +102,7 @@ export function payAskOpen(raw: string, goalNames: readonly string[] = []): { na
   if (NOT_PEOPLE.test(pay[2]) || /\b(?:to|into) (?:my |the )?(?:savings?|saver|isa|pot|current|card|credit card|account|goal|own)\b/.test(pay[2])) return null;
   // A person with no amount: only when little else was said ("pay jay", "pay jay when I'm home" is still an ask of who and how much).
   if (name && !minor && pay[2].trim().split(/\s+/).length > 6) return null;
+  if (name && !minor && A_THING.test(pay[2].trim())) return null;
   return { ...(name ? { name } : {}), ...(minor ? { amountMinor: minor } : {}) };
 }
 
@@ -115,7 +119,7 @@ export function deflection(raw: string, goalNames: readonly string[] = []): stri
     const amount = amountIn(pay[2]);
     // Money talk (1 Dec 2026): "pay attention", "send love", "send jay a message" got 'To pay Attention, say "send £12 to Attention"'.
     // With no amount in it, such a text is not a payment at all. "transfer 50 to savings" is their own account, said as that.
-    if (!amount && NOT_PEOPLE.test(pay[2])) return null;
+    if (!amount && (NOT_PEOPLE.test(pay[2]) || A_THING.test(pay[2].trim()))) return null;
     if (amount && /\b(?:to|into) (?:my |the )?(?:savings?|saver|isa|pot|own account)(?: account)?$/.test(pay[2].trim())) return CANT_MOVE_OWN;
     // "send help" is not a payment; "pay 4 for the cinema, £36" (no name, not asked of Stash) is the rules' own question. "send £3" or
     // "transfer £3" with no one named is a payment asked for, never spending "on send" (live test, 17 Nov 2026).
