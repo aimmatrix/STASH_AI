@@ -85,6 +85,12 @@ import * as splitPaidCopy from '../copy/splitPaid';
 import { checkAnswerOpen, letSplitQuestionGo, readSplitPaidReply, recordSplitPart, splitAskOf, type SplitPaidReply } from './splitPaid';
 import { PAYEE_FLOW_MS, dropSignupPayeeAsk, payeeTurn, scrubInbox } from './payeeTurn';
 import { requestTurn, takeWaiting } from './requestTurn';
+import { liveGroupTwin, looseGroup } from './groupLoose'; // a group link however you say it (2 Dec 2026)
+import { groupListFollowUp, parseGroupAsk, parseGroupList } from './groupRequestTurn';
+import { groupRequestsOn } from '../features';
+import { GROUP_ASK_DROPPED, groupSameLink } from '../copy/groupRequest';
+import { requestLinkFor } from '../request/token';
+import { currencyOf } from './payeeTurn';
 import { remindTurn } from './remindTurn';
 import { SEND_FLOW_MS, balanceLine, canSend, heldSendDetails, holdSendDetails, notMeSendTurn, payeeBook, pendingCancelReply, readSendSentence, sendMoneyTurn } from './sendMoneyTurn';
 import { NOT_PEOPLE, looseSentence, readLooseSend } from './sendLoose';
@@ -198,6 +204,7 @@ interface Ctx {
   wishAsk?: UserState['wishAsk'];
   /** Say it how you like (brain/actionWords.ts): the "How much do you want to send Jay?" Stash just asked, for this message only. */
   sendAsk?: UserState['sendAsk'];
+  groupAsk?: UserState['groupAsk'];
   /** Owner phone test, 17 Nov 2026: "Which goal…?" or "Cancel your … goal?" Stash just asked, for this message only (goalAskTurn). */
   goalAsk?: UserState['goalAsk'];
   /**
@@ -754,6 +761,9 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // Say it how you like (brain/actionWords.ts): "How much do you want to send Jay?" is answered by the very next message only.
   c.sendAsk = state.sendAsk;
   state.sendAsk = undefined;
+  // A group link however you say it (brain/groupLoose.ts): "How much should each person pay?" is answered by the very next message only.
+  c.groupAsk = state.groupAsk;
+  state.groupAsk = undefined;
   // Owner phone test, 17 Nov 2026: "Which goal should I cancel? 1 … 2 …" / "Cancel your … goal?" is answered by the very next message only.
   c.goalAsk = state.goalAsk;
   state.goalAsk = undefined;
@@ -845,6 +855,36 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // typed, into the one sentence that action reads, before any handler reads the text. Rules only, no model; a rewrite is kept only when
   // that action's own reader takes it, and each action keeps its read-back, yes and bank approval. Not while linking a bank (its own
   // step reads every message) and never for a photo's words.
+  // A group link however you say it (owner, 2 Dec 2026; brain/groupLoose.ts): "football link, fiver a man" was logged as "£5 on man",
+  // "make a group link, £70 total between 14" made a £70 each link, and "group link for football" then "a fiver" got a menu. The pieces
+  // of a group link are read wherever they sit (the amount, each or the whole cost, the head count, what for), with the answer to
+  // Stash's own question and what was said in the messages just before; what they add up to is one plain sentence the request step
+  // takes, with its own limits. Rules only. What the stricter reader already takes is left to it. Null, and the text is read as before.
+  if (raw && !c.images && !c.rewritten && !isLinking(state) && groupRequestsOn() && !state.profile.paused && lettable(state.flow)) {
+    const asked = c.groupAsk && recent(c.groupAsk.at, c.now, SEND_ASK_MS) ? c.groupAsk : undefined;
+    const currency = currencyOf(state);
+    const list = parseGroupList(raw, currency, state.profile.name) ?? groupListFollowUp(raw, state.inbox ?? [], c.now, currency, state.profile.name);
+    const loose = list ? null : looseGroup(raw, state, currency, { now: c.now, ...(asked ? { asked } : {}), strict: parseGroupAsk(raw, currency) });
+    if (loose?.kind === 'dropped') return sayIt('reply', GROUP_ASK_DROPPED);
+    const again = (r: NonNullable<UserState['requests']>[number]) => sayLocked(c, 'payee_details', 'reply', groupSameLink(r, requestLinkFor(deps.baseUrl ?? '', r.token), (r.payers ?? []).length));
+    const same = loose?.kind === 'resend' ? (state.requests ?? []).find((r) => r.token === loose.token) : undefined;
+    if (same) return again(same);
+    // (A sentence the conversation memory wrote that would only make the live link a second time: that link, not a twin.)
+    const twin = c.carried?.kind === 'group' && raw === c.carried.sentence ? liveGroupTwin(state, raw, c.raw0 ?? raw, currency, c.now) : undefined;
+    if (twin) return again(twin);
+    if (loose?.kind === 'sentence') {
+      let sentence = loose.sentence;
+      // No amount in the text or the messages just before: the conversation memory may hold it ("the pitch came to seventy quid").
+      if (loose.open && !asked) {
+        const carried = await carryRead(c, raw);
+        const live = carried?.kind === 'group' ? liveGroupTwin(state, carried.sentence, raw, currency, c.now) : undefined;
+        if (live) return again(live);
+        if (carried?.kind === 'group') { sentence = carried.sentence; c.carried = carried; }
+      }
+      if (await requestTurn(state, sentence, { deps, now: c.now, linking: false, say: sayIt, sayDetails: (kind, text) => sayLocked(c, 'payee_details', kind, text), ...(asked ? { groupAsked: true } : {}) })) return;
+    }
+  }
+  c.groupAsk = undefined;
   /** Money talk: a second send typed in the same text ("… and £30 to mum"), said back at the end of the first one's read-back. */
   let sendThen: string | undefined;
   /** "send jay 20 and tell me my balance": the balance, said in front of the send's read-back. */

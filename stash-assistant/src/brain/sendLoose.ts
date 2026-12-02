@@ -106,7 +106,7 @@ export function poundsAndPence(text: string): string {
   return String(text ?? '').replace(/(?<![\d.,])£?(\d{1,5}) ?(?:pounds?|quid|£)? ?(?:and |, ?)?(\d{1,2}) ?(?:p|pence)\b(?! ?\d)/gi, (m: string, pounds: string, pence: string) => (/£|pounds?|quid/i.test(m) ? `£${pounds}.${pence.padStart(2, '0')}` : m));
 }
 
-const phraseSet = (list: string[]): { set: Set<string>; max: number } => ({ set: new Set(list), max: Math.max(...list.map((p) => p.split(' ').length)) });
+export const phraseSet = (list: string[]): { set: Set<string>; max: number } => ({ set: new Set(list), max: Math.max(...list.map((p) => p.split(' ').length)) });
 const P_FILLER = phraseSet(FILLER);
 const P_VERB = phraseSet(VERB);
 const P_GLUE = phraseSet(GLUE);
@@ -161,7 +161,7 @@ export function splitDetails(text: string): { rest: string; sortCode?: string; a
 }
 
 /** One amount token (with the unit word after it, if any), in pence; `used`: how many tokens it took. */
-function amountAt(toks: string[], i: number, verbSeen: boolean): { minor: Pence; used: number } | null {
+export function amountAt(toks: string[], i: number, verbSeen: boolean): { minor: Pence; used: number } | null {
   const w = toks[i];
   const next = toks[i + 1] ?? '';
   const unit = UNITS.has(next) ? 1 : 0;
@@ -190,7 +190,7 @@ function amountAt(toks: string[], i: number, verbSeen: boolean): { minor: Pence;
 }
 
 /** The longest phrase of `p` that starts at token i, as a count of tokens (0: none). */
-function phraseAt(toks: string[], i: number, p: { set: Set<string>; max: number }): number {
+export function phraseAt(toks: string[], i: number, p: { set: Set<string>; max: number }): number {
   for (let n = Math.min(p.max, toks.length - i); n >= 1; n -= 1) {
     const words = toks.slice(i, i + n);
     if (words.includes(BREAK) || words.includes(DETAIL)) continue;

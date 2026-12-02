@@ -59,9 +59,37 @@ export function groupNeedsDetails(r: Group, ask: string): string {
   return `I'll make your ${each(r)} link${forWhat(r.label)} as soon as I know where the money should go. ${ask}`;
 }
 
-/** No amount (or one that cannot be read whole): one question, with an example in their own wording. */
+/** No amount (or one that cannot be read whole): one question. The next message answers it ("a fiver", "£5 each, 14 of us"). */
 export const groupNoAmountLine = (label?: string): string =>
-  `How much should each person pay? Say something like "request ${exampleAmount(500, 'haircut')} each for ${label || 'football'}".`;
+  `How much should each person pay${forWhat(label)}? Just the amount is fine, like "${exampleAmount(500, 'haircut')}".`;
+
+/** A whole cost with no head count ("the pitch was £70, make a link"): how many share it. "each" says the amount is each person's. */
+export const groupCountLine = (r: Pick<PayRequest, 'amountMinor' | 'currency'>, label?: string): string => {
+  const total = pageAmount(r.amountMinor, r.currency);
+  return `How many people are splitting the ${total}${forWhat(label)}? Just the number is fine. If ${total} is what each person pays, say "each".`;
+};
+
+/** "football link" with a live football link made earlier today: the same link, and how to get a new one. */
+export function groupSameLink(r: Group, link: string, paid: number): string {
+  const sofar = paid > 0 ? ` ${paid} ${paid === 1 ? 'has' : 'have'} paid so far.` : '';
+  return `Here's your ${each(r)} link${forWhat(r.label)} from earlier:\n${link}\n${sofar ? `${sofar.trim()} ` : ''}For a fresh one, say "new ${r.label ? `${r.label} ` : ''}link".`;
+}
+
+/** "never mind" to either question. Nothing was made. */
+export const GROUP_ASK_DROPPED = "Okay, I haven't made a link.";
+
+/** A whole cost shared out, said before the link: "£70 split 14 ways is £5 each." */
+export function groupSumLead(o: { totalMinor: number; ways: number; amountMinor: number; currency: PayRequest['currency'] }): string {
+  const rounded = o.amountMinor * o.ways !== o.totalMinor ? ', rounded up to the penny' : '';
+  return `${pageAmount(o.totalMinor, o.currency)} split ${o.ways} ways is ${pageAmount(o.amountMinor, o.currency)} each${rounded}.`;
+}
+
+/** The link just made, changed by the next message ("there's 14 of us", "it's for football"). The link itself is the same one. */
+export function groupChanged(r: Group, link: string, what: 'count' | 'label' | 'sum', lead?: string): string {
+  if (what === 'label') return `Done. Your ${each(r)} link is now for ${r.label}. It's the same link:\n${link}`;
+  const said = what === 'count' ? `Got it, ${r.expected} people.` : `${lead ?? 'Changed it.'}`;
+  return `${said} Your ${each(r)} link${forWhat(r.label)} is the same one:\n${link}`;
+}
 
 /** A head count Stash cannot use (under 2, over 50). Nothing is made. */
 export const GROUP_COUNT_RANGE = 'A group link can count 2 to 50 people. Say it again with a number in that range, or leave the number out.';

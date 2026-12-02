@@ -28,7 +28,7 @@ import {
 import { pageAmount } from '../split/page';
 import * as copy from '../copy/request';
 import * as groupCopy from '../copy/groupRequest';
-import { groupRequestTurn } from './groupRequestTurn';
+import { groupJustMadeFix, groupRequestTurn } from './groupRequestTurn';
 
 export type RequestAsk =
   | { kind: 'create'; amountMinor?: Pence; problem?: 'unclear' | 'foreign' | 'two'; label?: string; fromName?: string }
@@ -124,6 +124,8 @@ export interface RequestTurnCtx {
   sayDetails: (kind: OutboundKind, text: string) => Promise<void>;
   /** `o.threadMask`: words the person gets that the thread keeps masked (a group link's payer names). */
   say: (kind: OutboundKind, text: string, o?: Pick<SendOptions, 'threadMask'>) => Promise<void>;
+  /** This text answered a group link question already asked once (brain/groupLoose.ts): it is not asked a third time. */
+  groupAsked?: boolean;
 }
 
 const base = (deps: Deps) => deps.baseUrl ?? '';
@@ -135,6 +137,10 @@ export async function requestTurn(state: UserState, raw: string, c: RequestTurnC
   if (await groupRequestTurn(state, raw, currency, c)) return true;
   // Live test (1 Dec 2026): "request £20 from jay" then "make it £30" got "I haven't logged anything lately". A new figure said straight
   // after a request or group link is made changes that link's amount (the same link: its page reads the amount when opened).
+  // A group link however you say it (2 Dec 2026): "there's 14 of us", "it's for football" said straight after change that link too.
+  const made = justMade(state, c.now);
+  const groupFix = made ? groupJustMadeFix(made, raw, requestLinkFor(base(c.deps), made.token)) : null;
+  if (groupFix) { await c.sayDetails('reply', groupFix); return true; }
   const fix = justMadeAmountFix(state, raw, c.now);
   if (fix) {
     fix.request.amountMinor = fix.to;
@@ -227,6 +233,17 @@ export function takeWaiting(state: UserState, deps: Pick<Deps, 'baseUrl'>, now: 
   return copy.readyNow(items, qr);
 }
 
+/** The newest request or group link, made in the last REQUEST_FIX_MS, still Stash's last message, with nobody on it; or null. */
+export function justMade(state: UserState, now: Date): PayRequest | null {
+  const newest = [...(state.requests ?? [])].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+  if (!newest || newest.status !== 'open' || newest.waitsForDetails || (newest.payers ?? []).length > 0) return null;
+  const age = now.getTime() - Date.parse(newest.createdAt);
+  if (!(age >= 0 && age <= REQUEST_FIX_MS)) return null;
+  // (Nothing said since: Stash's last message is the one holding the link.)
+  const lastSaid = state.outbox.filter((m) => m.kind !== 'system').at(-1);
+  return lastSaid?.text.includes(newest.token) ? newest : null;
+}
+
 /** How long after a request is made a bare new figure ("make it £30") is read as its new amount. */
 export const REQUEST_FIX_MS = 10 * 60_000;
 
@@ -236,13 +253,8 @@ export const REQUEST_FIX_MS = 10 * 60_000;
  * Null otherwise (the text is read as before).
  */
 export function justMadeAmountFix(state: UserState, raw: string, now: Date): { request: PayRequest; to: Pence } | null {
-  const newest = [...(state.requests ?? [])].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
-  if (!newest || newest.status !== 'open' || newest.waitsForDetails || (newest.payers ?? []).length > 0) return null;
-  const age = now.getTime() - Date.parse(newest.createdAt);
-  if (!(age >= 0 && age <= REQUEST_FIX_MS)) return null;
-  // (Nothing said since: Stash's last message is the one holding the link.)
-  const lastSaid = state.outbox.filter((m) => m.kind !== 'system').at(-1);
-  if (!lastSaid?.text.includes(newest.token)) return null;
+  const newest = justMade(state, now);
+  if (!newest) return null;
   const said = raw.replace(/\s+(?:each|a head|per head|per person|pp)\b/gi, '');
   const read = logAskReply(said, newest.label);
   if (read?.kind !== 'amount') return null;

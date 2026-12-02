@@ -1793,6 +1793,12 @@ export interface UserState {
    */
   /** `held`: the person's bank details typed with their name and no amount, sealed (brain/sendMoneyTurn.ts holdSendDetails), for the answer. */
   sendAsk?: { name: string; at: IsoTime; amountMinor?: Pence; held?: string; again?: true };
+  /**
+   * A group link however you say it (2 Dec 2026, brain/groupLoose.ts): Stash just asked "How much should each person pay?" (or "How many
+   * people are splitting the £70?") for a group link. The very next message only: "a fiver", "£5 each, 14 of us" or "14" answers it,
+   * joined to what was already said (what it is for, the head count, the whole cost).
+   */
+  groupAsk?: import('./brain/groupLoose').GroupAskHeld;
   /** Their words (21 Nov 2026, brain/theirWords.ts): Stash just asked "What would you like me to call payees instead?". Next text only. */
   wordsAsk?: { term: import('./brain/theirWords').TermId; at: IsoTime };
   /**

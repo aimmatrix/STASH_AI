@@ -34,6 +34,7 @@ import { pageAmount } from '../split/page';
 import { REQUEST_FOREIGN, REQUEST_NOT_HERE, REQUEST_TOO_BIG, requestNotMade } from '../copy/request';
 import * as copy from '../copy/groupRequest';
 import { REQUEST_LEAD, REQUEST_TAIL, requestMax, type RequestTurnCtx } from './requestTurn';
+import { groupFixOf, readGroupSentence } from './groupLoose';
 
 export type GroupAsk =
   | { kind: 'create'; amountMinor?: Pence; problem?: 'unclear' | 'foreign' | 'two' | 'count'; label?: string; expected?: number }
@@ -61,6 +62,8 @@ const COUNT = new RegExp(`(?:^|\\s)(?:from|between)\\s+(?:the\\s+|all\\s+)?(\\d{
 const CROWD = '(?:lads|boys|girls|guys|ladies|team|squad|group|group chat|players|others|parents|mums|dads|office|family|gang|crew|mates|friends|kids|housemates|flatmates|class|club|band|neighbours|colleagues|cousins|table)';
 /** Everyone, as an organiser says it: "everyone", "we all", "each of the lads", "all of us", "the team". */
 const ALL = `(?:everyone|everybody|every one|you all|them all|we all|(?:each|all) of (?:us|you|them)|(?:each|all) of the (?:[\\p{L}'-]+\\s+){0,2}${CROWD}|each (?:person|player|one)|(?:all )?the (?:[\\p{L}'-]+\\s+){0,2}${CROWD})`;
+/** "for the boys" with what it is for said after it ("a link for the boys, 7 quid each for footy" was named "boys for footy"). */
+const FOR_ALL_THEN_FOR = new RegExp(`(?:^|\\s)for\\s+${ALL}(?=\\s+for\\s)`, 'u');
 /** "from everyone", "from the group": no one person, no count. */
 const EVERYONE = new RegExp(`(?:^|\\s)(?:from|off)\\s+(?:${ALL}|people)(?=\\s|$)`, 'u');
 
@@ -164,7 +167,7 @@ function parseCreate(t: string, currency: CurrencyCode): Extract<GroupAsk, { kin
   }
   // "£5 each from 14 for football" with no verb: only with its head count (so "£5 each way bet" and "£5 each" are never read here).
   if (amountFirst && (!cm || !saidEach)) return null;
-  after = after.replace(EVERYONE, ' ').replace(/\s+/g, ' ').trim();
+  after = after.replace(EVERYONE, ' ').replace(FOR_ALL_THEN_FOR, ' ').replace(/\s+/g, ' ').trim();
   // A person named ("request £5 each from Jay", "send a request to Jay for £5 each"): not a group link; read as before.
   if (/(?:^|\s)(?:from|off|to)\s+\p{L}/u.test(after)) return null;
   const lab = after.match(/(?:^|\s)for\s+(.+)$/);
@@ -469,6 +472,25 @@ export async function groupRequestTurn(state: UserState, raw: string, currency: 
       lead: copy.groupListLead({ ...list, currency }),
     }, c);
   }
+  // A group link however you say it (brain/groupLoose.ts): the one plain sentence that reader (and the conversation memory) writes.
+  const plain = readGroupSentence(raw);
+  if (plain) {
+    if (!payeeCountry(state)) return say(REQUEST_NOT_HERE);
+    if (plain.count !== undefined && (plain.count < GROUP_EXPECTED_MIN || plain.count > GROUP_EXPECTED_MAX)) return say(copy.GROUP_COUNT_RANGE);
+    const held = { at: c.now.toISOString(), ...(plain.label ? { label: plain.label } : {}), ...(plain.count ? { expected: plain.count } : {}), ...(c.groupAsked ? { again: true as const } : {}) };
+    if (!plain.amountMinor) { state.groupAsk = { ...held, need: 'amount' }; await c.say('question', copy.groupNoAmountLine(plain.label)); return true; }
+    if (plain.amountMinor > requestMax(currency)) return say(REQUEST_TOO_BIG(pageAmount(requestMax(currency), currency)));
+    if (plain.of === 'total' && !plain.count) {
+      state.groupAsk = { ...held, need: 'count', totalMinor: plain.amountMinor };
+      await c.say('question', copy.groupCountLine({ amountMinor: plain.amountMinor, currency }, plain.label));
+      return true;
+    }
+    const amountMinor = (plain.of === 'total' ? Math.ceil(plain.amountMinor / plain.count!) : plain.amountMinor) as Pence;
+    return make(state, {
+      amountMinor, currency, ...(plain.label ? { label: plain.label } : {}), ...(plain.count ? { expected: plain.count } : {}),
+      ...(plain.of === 'total' ? { lead: copy.groupSumLead({ totalMinor: plain.amountMinor, ways: plain.count!, amountMinor, currency }) } : {}),
+    }, c);
+  }
   const ask = parseGroupAsk(raw, currency);
   if (!ask) return false;
   /** A line with payer names: the person gets `full`, the thread keeps `kept` (no names). */
@@ -541,7 +563,38 @@ export async function groupRequestTurn(state: UserState, raw: string, currency: 
   if (!payeeCountry(state)) return say(REQUEST_NOT_HERE);
   if (ask.problem === 'foreign') return say(REQUEST_FOREIGN);
   if (ask.problem === 'count') return say(copy.GROUP_COUNT_RANGE);
-  if (ask.problem || !ask.amountMinor) { await c.say('question', copy.groupNoAmountLine(ask.label)); return true; }
+  if (ask.problem || !ask.amountMinor) {
+    // (The next message answers it: "a fiver", "£5 each, 14 of us"; brain/groupLoose.ts.)
+    state.groupAsk = { at: c.now.toISOString(), need: 'amount', ...(ask.label ? { label: ask.label } : {}), ...(ask.expected ? { expected: ask.expected } : {}) };
+    await c.say('question', copy.groupNoAmountLine(ask.label));
+    return true;
+  }
   if (ask.amountMinor > requestMax(currency)) return say(REQUEST_TOO_BIG(pageAmount(requestMax(currency), currency)));
   return make(state, { amountMinor: ask.amountMinor, currency, ...(ask.label ? { label: ask.label } : {}), ...(ask.expected ? { expected: ask.expected } : {}) }, c);
+}
+
+/**
+ * The group link just made, changed by the very next message (brain/groupLoose.ts groupFixOf): how many, what for, or the whole cost
+ * with its head count. `r`: that link (requestTurn.ts justMade: Stash's last message, minutes old, nobody on it). The line to say, or
+ * null (read as before). A link made from a pasted list keeps its own names and count.
+ */
+export function groupJustMadeFix(r: PayRequest, raw: string, link: string): string | null {
+  if (!groupRequestsOn() || !r.group || r.roster?.length) return null;
+  const fix = groupFixOf(raw);
+  if (!fix) return null;
+  if (fix.label) {
+    if (fix.label === r.label) return null;
+    r.label = fix.label;
+    return copy.groupChanged(r, link, 'label');
+  }
+  if (fix.eachMinor) {
+    if (fix.eachMinor > requestMax(r.currency)) return null;
+    r.amountMinor = fix.eachMinor;
+    r.expected = fix.count!;
+    const lead = fix.totalMinor ? copy.groupSumLead({ totalMinor: fix.totalMinor, ways: fix.count!, amountMinor: fix.eachMinor, currency: r.currency }) : undefined;
+    return copy.groupChanged(r, link, 'sum', lead);
+  }
+  if (!fix.count || fix.count === r.expected) return null;
+  r.expected = fix.count;
+  return copy.groupChanged(r, link, 'count');
 }
