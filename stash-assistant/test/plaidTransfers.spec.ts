@@ -324,7 +324,7 @@ describe('27.4 the counterparty and a split\'s reference from Plaid\'s own field
   });
 });
 
-describe('27.4 privacy: a payee or payer from Plaid never reaches a model; "what did I spend today" still says "Bank transfer"', () => {
+describe('27.4 privacy: a payee or payer from Plaid never reaches a model; "what did I spend today" names them to the person only', () => {
   const mk = (id: string, name: string, pounds: number, who: string) => mapPlaidTxn(row('none', id, TODAY, name, pounds, {
     detailed: pounds > 0 ? 'TRANSFER_OUT_ACCOUNT_TRANSFER' : 'TRANSFER_IN_ACCOUNT_TRANSFER', meta: pounds > 0 ? { payee: who } : { payer: who },
   }), [], { id: 'chk', card: false });
@@ -340,13 +340,14 @@ describe('27.4 privacy: a payee or payer from Plaid never reaches a model; "what
     expect(maskForModel(JSON.stringify(moneyFacts(state, snap).prompt), namesToRedact(state))).not.toMatch(/JAMIE|PRIYA|ALEX|SMITH|SHAH|JONES/);
   });
 
-  it('through the real path, the payment to Jamie is "Bank transfer" in the spend list', async () => {
+  // (Lunch Flow review, 2 Dec 2026: named to the person themselves, masked for a model: test/lunchflowReview.spec.ts holds the mask.)
+  it('through the real path, the payment to Jamie is "to Jamie Smith" in the spend list, and masked as a model would be sent it', async () => {
     const w = await world({ env: { OPEN_CHAT_ENABLED: '1' } });
     w.rows.push(row('none', 'tb', TODAY, 'FASTER PAYMENT TO JAMIE SMITH', 25, { detailed: 'TRANSFER_OUT_ACCOUNT_TRANSFER', meta: { payee: 'JAMIE SMITH' } }));
     await w.sync();
     const reply = await w.say('what did I spend today');
-    expect(reply).toMatch(/^£25 Bank transfer$/m);
-    expect(reply).not.toMatch(/JAMIE|Jamie/);
+    expect(reply).toMatch(/^£25 to Jamie Smith$/m);
+    expect(maskForModel(reply, namesToRedact(w.s()))).not.toMatch(/JAMIE|Jamie|SMITH|Smith/);
   });
 });
 
@@ -903,7 +904,7 @@ describe('27.7 row 26: "sandbox transfers" end to end', () => {
     w.at(TODAY, '15:00');
     const reply = await w.say('what did I spend today');
     expect(reply).toMatch(/£12\.50 TESCO/i);
-    expect(reply).toMatch(/^£25 Bank transfer$/m);
+    expect(reply).toMatch(/^£25 to [A-Z][a-z]+ [A-Z][a-z]+$/m);
     expect(reply).not.toMatch(/Plaid Saving|£50/) // (the Monzo top-up shows until answered: owner question 6);
   });
 });

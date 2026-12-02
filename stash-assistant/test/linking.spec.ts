@@ -311,7 +311,7 @@ describe('the launch conversation (UK number, demo bank)', () => {
     const after = state.outbox.slice(3);
     expect(after.map((m) => m.kind)).toEqual(['bank_linked', 'digest']);
     expect(after[0].text).toContain('approved the link, and I can see 1 account.'); // task 6.3: two sentences
-    expect(after[1].text).toContain("Here's your last month:");
+    expect(after[1].text).toContain("Here's your last 30 days:");
     expect(after[1].text).toContain('came in');
     expect(after[1].text).toContain("Is there something you're saving for?");
     expect(state.onboarding!.step).toBe('goal');

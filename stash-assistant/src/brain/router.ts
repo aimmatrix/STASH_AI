@@ -138,12 +138,12 @@ import { privateModeOn, revealLine, type ReplyLock } from '../lock/privateMode';
 import { helpWithNotMe } from '../lock/notMe';
 import { privateForgetAsk, privateQuestion } from '../copy/security';
 import { namedBank } from './bankScope';
-import { asParagraphs, bankOverviewReply, bankSpendReply, billsMonthReply, earlyListAsk, moneyInReply, paidReply, pendingReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence, worthShopRead } from './openChat';
+import { asParagraphs, bankOverviewReply, bankSpendReply, billsMonthReply, earlyListAsk, moneyInReply, paidReply, pendingReply, personPaymentsReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence, worthShopRead } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { budgetWhyAsked, firstDataAnswer } from './dataAnswers';
 import { spendNet } from './spendNet';
 import { howToReply } from './howToTurn';
-import { accountsAsk, accountsReply, balanceFollow, balanceFollowReply, balanceJustTold, moneyOnHand } from './balanceTurn';
+import { accountsAsk, accountsReply, balanceFollow, balanceFollowReply, freshnessReply, balanceJustTold, moneyOnHand } from './balanceTurn';
 import { AMOUNT_CHANGE, CLEAR_CANCEL, CORRECTION_ANY, HARMLESS, pastYesFillers, plainNo, plainYes, readReply, strictYesRaw, type RestRead, doubtMarks } from './replyRead';
 import { correctionShape, correctsLast, followUpShape, goalsNamedIn, kindsOf, plainForCode, questionShape, rulesOwnQuestion } from './askRead';
 import { accountCompareReply, asksSomething as asksQuestion, cantLine, codeAnswer, gotLead, namesOther, namesShop, payDayReply, shortMonthReply, type CodeReply } from './askAnswers';
@@ -1024,6 +1024,11 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
     const refreshed = follow?.kind === 'refresh' ? await freshBalances(c) : false;
     const told = follow ? balanceFollowReply(state, raw, { now: c.now, refreshed }) : null;
     if (told) { c.readOnly = true; return sayLocked(c, 'balance', 'reply', told.join('\n\n')); }
+  }
+  // Lunch Flow review, 2 Dec 2026: "is my balance up to date?" asked on its own: when the bank was last read and its newest payment.
+  if (raw && lettable(state.flow) && !isLinking(state) && !state.profile.paused && !c.images) {
+    const fresh = freshnessReply(state, raw, { now: c.now });
+    if (fresh) { c.readOnly = true; return sayLocked(c, 'balance', 'reply', fresh); }
   }
   // Money talk: "do I have enough to send Jay £20", "how much will I have left if I send £200 to Jay": the balance and the send in one
   // answer, and a yes to it sets the send up (its read-back and YES follow, as for any send). With no balance to read it goes on as before.
@@ -3157,6 +3162,12 @@ async function route(c: Ctx, raw: string): Promise<void> {
     if (paidReply(raw, state, snap)) {
       const pr = paidReply(raw, state, await currentSnapshot(c, snap));
       if (pr) { c.readOnly = true; return sayLocked(c, 'payments', 'reply', pr); }
+    }
+    // Lunch Flow review, 2 Dec 2026: one person by name ("did I pay Junaid", "how much has Junaid sent me") is the code's own too: a
+    // model is never shown a person's name, so it could only answer "I cannot see a payment to Junaid" (openChat.ts personPaymentsReply).
+    if (personPaymentsReply(raw, state, snap)) {
+      const pp = personPaymentsReply(raw, state, await currentSnapshot(c, snap));
+      if (pp) { c.readOnly = true; return sayLocked(c, 'payments', 'reply', pp); }
     }
     if (namedBank(raw, state) && spendingQuery(raw, snap, state)) {
       const sq = spendingQuery(raw, await currentSnapshot(c, snap), state);

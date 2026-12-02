@@ -65,10 +65,10 @@ describe('transfer questions are answered by code (16 Nov retest)', () => {
   const snap = { today, plan: { weekStart: '2026-11-16' }, analysis: { txns } } as never;
   const ask = async (q: string) => (await import('../src/brain/openChat')).transferReply(q, { txns } as never, snap);
 
-  it('"did I send money to anyone today": only the £25 to a person, nobody named', async () => {
+  it('"did I send money to anyone today": only the £25 to a person, named to the person themselves (2 Dec 2026)', async () => {
     const out = (await ask('did I send money to anyone today'))!;
-    expect(out).toMatch(/^You sent £25 to other people today \(1 payment: £25\)/);
-    expect(out).not.toMatch(/JAMIE|£40|£50/);
+    expect(out).toMatch(/^You sent £25 to other people today \(1 payment\):\n• £25 to Jamie Smith, /);
+    expect(out).not.toMatch(/£40|£50/);
   });
   it('"how much did I move to my own accounts today": every own move; a Monzo top-up not yet answered is not one (owner question 6)', async () => {
     const out = (await ask('how much did I move to my own accounts today'))!;

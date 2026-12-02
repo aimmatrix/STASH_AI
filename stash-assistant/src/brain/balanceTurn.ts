@@ -337,6 +337,29 @@ export function balanceFollow(raw: string): BalanceFollow | null {
  * The reply to a follow-up right after a balance (balanceJustTold), or null when the text is not one. `refreshed`: the bank was read
  * again just now for this turn (the router's on-demand read). Reads only.
  */
+/**
+ * Lunch Flow review, 2 Dec 2026: "is my balance up to date?" asked on its own (no balance just told) went to the model, which said "as
+ * last read. I update your records whenever your bank provides new information": no time, no day. Asked on its own, about the balance,
+ * the bank or the payments, it is answered here: when the bank was last read, and the day of the newest payment Stash holds.
+ */
+const FRESH_ALONE = /^(?:(?:is|are) (?:my |the )?(?:bank |account |chase |monzo )?(?:balances?|accounts?|bank|money|transactions|payments|data|records|info(?:rmation)?) (?:all )?(?:up to date|uptodate|live|current|recent|fresh|the latest|latest|real ?time|stale|old|out of date)|when (?:did you|did u) (?:last )?(?:check|update|read|sync|look at)(?: my| the)? (?:bank|balances?|accounts?|transactions|payments)|when (?:was|were) (?:my |the )?(?:bank|balances?|accounts?|transactions|payments) (?:last )?(?:checked|updated|read|synced)|how (?:up to date|fresh|recent|old|current) (?:is|are) (?:my |the |your )?(?:balances?|bank|accounts?|transactions|payments|data|records|info(?:rmation)?))$/;
+export function freshnessReply(state: UserState, raw: string, o: { now: Date }): string | null {
+  if (!balanceOn()) return null;
+  const t = tidy(String(raw ?? ''));
+  if (!t || t.length > 70 || !FRESH_ALONE.test(t)) return null;
+  const b = balancesOf(state);
+  if (b.rows.length === 0) return null;
+  const tz = timeZoneFor(state.profile);
+  const banks = [...new Set(b.rows.map((r) => r.bank))];
+  const bank = banks.length === 1 && banks[0] !== 'your bank' ? banks[0]! : banks.length === 1 ? 'your bank' : 'your banks';
+  const asOf = b.oldestAt ? whenRead(new Date(b.oldestAt), o.now, tz) : undefined;
+  const today = toLocalIsoDay(o.now, tz);
+  const newest = state.txns.filter((x) => x.type !== 'cash_manual' && x.date <= today).reduce<string>((d, x) => (x.date > d ? x.date : d), '');
+  const read = asOf ? `I last read ${bank} at ${asOf}.` : `I read ${bank} whenever you ask.`;
+  const pay = newest ? ` The newest payment I can see is from ${formatDayShort(newest as never)}${newest < today ? '; banks can take a day to show new ones' : ''}.` : '';
+  return `${read}${pay} Say "refresh" after asking for your balance and I'll read it again.`;
+}
+
 export function balanceFollowReply(state: UserState, raw: string, o: { now: Date; refreshed?: boolean }): string[] | null {
   if (!balanceOn() || !balanceJustTold(state, o.now)) return null;
   const ask = balanceFollow(raw);

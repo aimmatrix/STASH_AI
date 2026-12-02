@@ -358,7 +358,7 @@ export function firstLook(f: DigestFigures, budgetText: string): string {
 
 /** The digest's heading and bullets: the last 30 days out, in and the subscriptions. */
 function digestLines(f: DigestFigures): string[] {
-  const lines = ["Here's your last month:"];
+  const lines = ["Here's your last 30 days:"];
   if (f.out > 0) {
     const where = f.top.length
       ? `. Biggest: ${joinList(f.top.map((t) => `${CATEGORY_EMOJI[t.category as keyof typeof CATEGORY_EMOJI] ?? ''} ${t.category} (${money(t.amount)})`.trim()))}`

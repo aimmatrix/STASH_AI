@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { mayBeShopping, needsOpenAnswer, openChatOn, parseShopReading, shopSentence } from '../src/brain/openChat';
 
 describe('open chat (OPEN_CHAT_ENABLED)', () => {
@@ -55,8 +55,10 @@ describe('comparisonReply', () => {
   });
 });
 
-describe('Terra round 7: "what did I spend today" lists items, people as Bank transfer', () => {
-  it('lists every spend today by name, and a payment to a person as "Bank transfer"', async () => {
+describe('Terra round 7: "what did I spend today" lists items, and a payment to a person by their name', () => {
+  // (Lunch Flow review, 2 Dec 2026: a person is named to the person themselves, "£50 to J Smith"; the name is masked in everything a
+  // model is sent, test/lunchflowReview.spec.ts. PEOPLE_NAMES_OFF=1 brings "Bank transfer" back.)
+  it('lists every spend today by name, and a payment to a person as "to J Smith" (never "someone")', async () => {
     const { spendListReply } = await import('../src/brain/openChat');
     const today = '2026-11-15';
     const txns = [
@@ -68,8 +70,13 @@ describe('Terra round 7: "what did I spend today" lists items, people as Bank tr
     // Owner, 15 Nov 2026: the list total and the budget figure are explained side by side.
     // (Terra, 16 Nov 2026: the header is the exact sum of the lines, £50 + £4.20; it read "£54" before.)
     expect(out).toMatch(/^£54\.20 spent today\. £4\.20 of it counts towards today's amount; the rest is bills and other payments that don't\./);
-    expect(out).toContain('Bank transfer');
-    expect(out).not.toMatch(/SMITH|Smith|someone/);
+    expect(out).toContain('£50 to J Smith');
+    expect(out).not.toMatch(/Bank transfer|someone/);
+    vi.stubEnv('PEOPLE_NAMES_OFF', '1');
+    const off = spendListReply('what did I spend today', { txns } as never, snap)!;
+    vi.unstubAllEnvs();
+    expect(off).toContain('£50 Bank transfer');
+    expect(off).not.toMatch(/SMITH|Smith|someone/);
   });
 });
 

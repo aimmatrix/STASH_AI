@@ -45,7 +45,7 @@ describe('R7-2: "reading your transactions" always has an exit', () => {
     expect(await w.say('hello')).toEqual([lc.readingNudge()]);
     w.clock.advanceMinutes(READING_STUCK_MS / 60_000 + 1);
     const out = await w.say('hello?');
-    expect(out.some((t) => t.startsWith("Here's your last month:"))).toBe(true);
+    expect(out.some((t) => t.startsWith("Here's your last 30 days:"))).toBe(true);
     expect(w.s().onboarding!.step).toBe('goal');
   });
 
@@ -57,7 +57,7 @@ describe('R7-2: "reading your transactions" always has an exit', () => {
     w.store.put(st);
     w.clock.advanceMinutes(READING_STUCK_MS / 60_000 + 1);
     await tickAll(w.deps, w.clock.now(), { graceMinutes: 0 } as never);
-    const digests = () => w.s().outbox.filter((m) => m.text.startsWith("Here's your last month:")).length;
+    const digests = () => w.s().outbox.filter((m) => m.text.startsWith("Here's your last 30 days:")).length;
     expect(digests()).toBe(1);
     expect(w.s().onboarding!.step).toBe('goal');
     await tickAll(w.deps, w.clock.now(), { graceMinutes: 0 } as never);
@@ -67,7 +67,7 @@ describe('R7-2: "reading your transactions" always has an exit', () => {
   it('a normal link still sends the first look once', async () => {
     const w = await signUp();
     await w.link();
-    expect(w.s().outbox.filter((m) => m.text.startsWith("Here's your last month:")).length).toBe(1);
+    expect(w.s().outbox.filter((m) => m.text.startsWith("Here's your last 30 days:")).length).toBe(1);
   });
 });
 
