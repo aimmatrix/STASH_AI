@@ -103,7 +103,9 @@ describe('R6-4: disk space and how many copies stay on the volume', () => {
     expect(r.backup).toBe(join(dir, 'backups', 'stash.sqlite.pre-rekey-2026-11-23T05-00-00-000Z'));
     expect(existsSync(r.backup)).toBe(true);
     expect(readdirSync(dir).filter((n) => n.includes('pre-rekey'))).toEqual([]);
-    expect(pruneOldBackups(join(dir, 'backups'), new Date('2027-01-01T00:00:00Z'), [])).toEqual(['stash.sqlite.pre-rekey-2026-11-23T05-00-00-000Z']);
+    // (The copy's age is its real file time, so "later" is counted from the real clock: a fixed date here stopped being 30 days away on 2 Dec 2026.)
+    expect(pruneOldBackups(join(dir, 'backups'), new Date(Date.now() + 29 * 24 * 60 * 60 * 1000), [])).toEqual([]);
+    expect(pruneOldBackups(join(dir, 'backups'), new Date(Date.now() + 31 * 24 * 60 * 60 * 1000), [])).toEqual(['stash.sqlite.pre-rekey-2026-11-23T05-00-00-000Z']);
   });
 });
 
