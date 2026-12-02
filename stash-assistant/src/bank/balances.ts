@@ -8,6 +8,7 @@
 // FAIL-SAFE: a balance that cannot be read never fails a sync and never wipes the one held (a new null replaces an old figure only when
 // the provider answered for that account and said nothing). Balances are money figures about a person: never logged, anywhere.
 // Unset: nothing here is called on a path that writes, so the stored record is exactly as before.
+import { fenaHolderNamed } from './fena';
 import type { BankSync, Pence, UserState } from '../types';
 import type { LinkedAccount, SyncResult } from './types';
 import { bankLabel, banksOf } from './banks';
@@ -79,7 +80,9 @@ export function balancesOf(state: UserState): Balances {
     if (known.length === 0) { missing = true; missingBanks.push(label); continue; }
     for (const a of known) {
       // Chase UK via Lunch Flow names the account after its holder ("Ammad"): "Current account" reads better than their own name.
-      const holder = !!a.name && !!state.profile.name && a.name.trim().toLowerCase() === state.profile.name.trim().split(/\s+/)[0]!.toLowerCase();
+      // Fena names it after the holder in full when the bank has no nickname (Monzo: their legal name; bank/fena.ts fenaHolderNamed).
+      const holder = (!!a.name && !!state.profile.name && a.name.trim().toLowerCase() === state.profile.name.trim().split(/\s+/)[0]!.toLowerCase())
+        || (rec.provider === 'fena' && fenaHolderNamed(a.name));
       rows.push({ bank: label, account: (holder ? undefined : a.name) || (isCardType(a.type) ? 'Card' : a.type === 'SAVINGS' ? 'Savings' : 'Current account'), balance: a.balance as Pence, currency: a.currency ?? state.profile.currency ?? 'GBP', card: isCardType(a.type), type: a.type, ...(rec.balanceAt ? { at: rec.balanceAt } : {}) });
     }
     const at = rec.balanceAt ? Date.parse(rec.balanceAt) : NaN;

@@ -5,7 +5,7 @@ import formbody from '@fastify/formbody';
 import { describe, expect, it } from 'vitest';
 import {
   createFena, fenaBalance, fenaBanksFrom, fenaConfig, fenaCounts, fenaIsCard, fenaIsUsed, fenaOwnDetails, fenaReference,
-  fenaWebhookConsentId, mapFenaTxn, type FenaConfig,
+  fenaHolderNamed, fenaWebhookConsentId, mapFenaTxn, type FenaConfig,
 } from '../src/bank/fena';
 import { createProviders, providerForUser } from '../src/bank';
 import { providerFor } from '../src/bank/countries';
@@ -156,6 +156,17 @@ describe('Fena mapping', () => {
     expect(fenaIsUsed({ accountSubType: null, name: 'Easy Saver' })).toBe(false);
     expect(fenaOwnDetails('04000372708403')).toEqual({ sortCode: '040003', accountNumber: '72708403' });
     expect(fenaOwnDetails('72708403')).toBeUndefined();
+  });
+
+  it('an account named after its holder reads as an account, never as their name', () => {
+    expect(fenaHolderNamed('Muhammad Tukur Musa Usman')).toBe(true);
+    expect(fenaHolderNamed("Jane O'Neil")).toBe(true);
+    expect(fenaHolderNamed('Personal Account')).toBe(false);
+    expect(fenaHolderNamed('Bills Pot')).toBe(false);
+    expect(fenaHolderNamed('Current Account')).toBe(false);
+    expect(fenaHolderNamed('Ammad')).toBe(false); // one word: the old first-name rule in bank/balances.ts handles it
+    expect(fenaHolderNamed('Reward Current Account 1234')).toBe(false);
+    expect(fenaHolderNamed(null)).toBe(false);
   });
 
   it('the bank list: AIS banks that are switched on, most used first, no catch-all', () => {
@@ -319,5 +330,19 @@ describe('Fena through the link pages', () => {
     const token = store.require(userId).onboarding!.linkToken;
     const r = await app.inject({ method: 'GET', url: `/link/${token}` });
     expect(r.body).not.toContain('Pick your');
+  });
+});
+
+describe('Fena account names in the balance answer', () => {
+  it('a Fena account named after its holder shows as "Current account"; a real nickname and other providers are untouched', async () => {
+    const { balancesOf } = await import('../src/bank/balances');
+    const rec = (provider: 'fena' | 'plaid', name: string) => ({
+      provider, institution: 'Monzo', currency: 'GBP', linkedAt: '2026-12-02T23:09:00Z', balanceAt: '2026-12-02T23:09:00Z',
+      accounts: [{ id: 'a', type: 'TRANSACTION', name, balance: -669, currency: 'GBP', used: true }],
+    });
+    const state = (r: ReturnType<typeof rec>) => ({ profile: { userId: 'u1', name: 'Ammad', phone: '+447700900485', currency: 'GBP', country: 'GB' }, txns: [], goals: [], questions: [], outbox: [], bank: r }) as unknown as import('../src/types').UserState;
+    expect(balancesOf(state(rec('fena', 'Muhammad Tukur Musa Usman'))).rows[0]!.account).toBe('Current account');
+    expect(balancesOf(state(rec('fena', 'Bills Pot'))).rows[0]!.account).toBe('Bills Pot');
+    expect(balancesOf(state(rec('plaid', 'Jane Smith'))).rows[0]!.account).toBe('Jane Smith');
   });
 });
