@@ -230,7 +230,7 @@ describe('sign-up in core mode, turn by turn', () => {
       ['the bank returns', ['bank_linked', 'digest']],
     ]);
     expect(w.turns[1].sent[1].text).toBe([
-      "Here's your last month:",
+      "Here's your last 30 days:",
       '• £1,753 went out. Biggest: 🏠 Housing (£850), 🍔 Food (£291) and 🚆 Transport (£154)',
       '• £2,140 came in',
       '• 3 subscriptions, about £49 a month',

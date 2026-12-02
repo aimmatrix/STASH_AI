@@ -61,7 +61,7 @@ describe('C9 / UX-4: the week\'s figure comes with the digest, before the goal q
   it('the digest names the week, then asks the goal question last', async () => {
     const w = await signUp();
     const out = await w.link();
-    const digest = out.find((m) => m.startsWith("Here's your last month:"))!;
+    const digest = out.find((m) => m.startsWith("Here's your last 30 days:"))!;
     expect(digest).toMatch(/• You can spend about \*£\d[\d,]*\* this week\n\nIs there something you're saving for\?/);
   });
 });

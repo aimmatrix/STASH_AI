@@ -21,6 +21,7 @@ import { firstNameOf, PERSON_STAND_IN, preCut, scrubForModel, type AiChatContext
 // Guardrails B2: a thread turn is cut (preCut, twice MODEL_TURN_MAX_CHARS) before it is masked: the masks read very long unbroken text slowly.
 import { MODEL_TURN_MAX_CHARS } from './promptGuard';
 import { isFamilyKey, isPersonToPerson, looksLikePerson, merchantName, normaliseKey, titleCaseKey } from '../engine/normalise';
+import { lookupMerchant } from '../fixtures/merchants';
 import { THREAD_WINDOW_MS, expireTopic, perWeekOf, topicOn, type ConversationTopic } from './topicTurn';
 import { detailOf, styleForPrompt, styleOf } from './replyStyle';
 
@@ -378,14 +379,24 @@ export function namesToRedact(state: UserState): [string, string][] {
   };
   for (const t of state.txns) {
     const provenCard = t.type === 'card' && t.cardProven !== false;
-    if (!isPersonToPerson(t) && !(looksLikePerson(t) && !provenCard)) continue;
+    // Lunch Flow review, 2 Dec 2026: a provider that cannot prove a card payment (Lunch Flow: every one is cardProven false) had every
+    // two-word shop masked as a person, so a model was shown "someone" for Amazon Prime, HBO Max and Google Cloud and answered "a £8.99
+    // payment on Sat 12 Dec". A card payment at a shop or subscription the merchant library knows is that shop. (A transfer to a name
+    // that holds a shop's name, 'R COSTA', is still a person: isPersonToPerson is asked first.)
+    const knownShop = t.type === 'card' && ((info) => !!info && (info.kind === undefined || info.kind === 'subscription'))(lookupMerchant(merchantName(t)));
+    if (!isPersonToPerson(t) && !(looksLikePerson(t) && !provenCard && !knownShop)) continue;
     const key = normaliseKey(t);
     for (const n of [key, merchantName(t), t.counterparty, key ? titleCaseKey(key) : undefined]) add(n);
   }
   // Review of 993bb6cb, finding 2: a counterparty shaped like a person's name on ANY payment (Plaid fills it from the bank's payee or
   // payer, so an own move or a card payment can carry one) is redacted too, wherever it could surface (a processor's payment is
   // named by its counterparty, engine/normalise.ts merchantName). SAFE DIRECTION: a shop that only looks like a name is replaced too.
-  for (const t of state.txns) if (t.counterparty && looksLikePerson({ description: t.counterparty })) add(t.counterparty);
+  for (const t of state.txns) {
+    if (!t.counterparty || !looksLikePerson({ description: t.counterparty })) continue;
+    const info = t.type === 'card' ? lookupMerchant(merchantName({ description: t.counterparty })) : undefined;
+    if (info && (info.kind === undefined || info.kind === 'subscription')) continue; // the same known shop, named as the counterparty
+    add(t.counterparty);
+  }
   // Run 9 task 24.1 (privacy, always on; OWE_NAMES_TO_MODEL is false): the friend named on any owe note, open or closed, is 'someone'
   // in everything a model sees (the recent chat "I owe Jay £20 for dinner" included). The notes themselves never reach a prompt.
   // SAFE DIRECTION: a shop or word that is also an owe name is replaced too (a reply is a little less specific); the name never goes.

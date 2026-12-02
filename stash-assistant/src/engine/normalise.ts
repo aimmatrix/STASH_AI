@@ -106,6 +106,9 @@ function clean(raw: string): string {
   return out;
 }
 
+/** "To <name>" / "From <name>": a bank's wording for a transfer, before the name the provider also gives as the counterparty. */
+const TO_FROM_PARTY = /^\s*(?:to|from)\s+(?=\S)/i;
+
 /**
  * The payer or merchant name as the bank wrote it, cleaned of bank prefixes and card references, WITHOUT the merchant
  * library's grouping ('SHELL 4412' -> 'SHELL', 'BP CONNECT 1234' -> 'BP CONNECT', where normaliseKey gives both 'PETROL').
@@ -114,6 +117,10 @@ export function merchantName(t: Pick<Txn, 'description' | 'counterparty'>): stri
   let source = t.description ?? '';
   const cp = t.counterparty?.trim();
   if (cp && (PROCESSOR.test(source.trim()) || !source.trim())) source = cp;
+  // Lunch Flow review, 2 Dec 2026 (Chase UK writes a transfer as "To Junaid Dikko" / "From A Usman" and the provider names the same
+  // person as the counterparty): the name is who it is with, without the bank's "To". It was keyed "TO JUNAID DIKKO", so one person had
+  // two keys (money out and money in) and a three-word name ("TO ASMA YAHAYA SANI", four words) was not read as a person at all.
+  else if (cp && TO_FROM_PARTY.test(source) && source.trim().replace(TO_FROM_PARTY, '').trim().toLowerCase() === cp.toLowerCase()) source = cp;
   return clean(source);
 }
 
@@ -200,6 +207,8 @@ const PUBLIC_PAYER_WORDS = new Set([
 const isInitial = (w: string): boolean => w.length === 1;
 const noVowel = (w: string): boolean => w.length >= 3 && /^[A-Z]+$/.test(w) && !/[AEIOUY]/.test(w);
 
+const CARD_COMPANY = /^(?:AMERICAN EXP(?:RESS)?|AMEX|CAPITAL ONE|BARCLAYCARD|MBNA|VANQUIS|NEWDAY)\b/;
+
 /**
  * The text names an organisation, not a person. In order: a legal form or agency (LTD, PLC, ORG, GOV, HMRC, DWP, NHS) is one;
  * a benefit code alone is one; a name shaped like a person (initials then one word: 'J PIP', 'MRS D SAVER', 'K STATE', 'M CO',
@@ -211,6 +220,9 @@ export function isOrganisationName(name: string): boolean {
   const titled = all.length > 0 && TITLES.has(all[0]);
   const words = titled ? all.slice(1) : all;
   if (words.some((w) => LEGAL_FORMS.has(w) || AGENCIES.has(w))) return true;
+  // Card companies a card bill is paid to by bank transfer ("To AMERICAN EXP 3773", "To Capital One"): two plain words, but never a
+  // person (Lunch Flow review, 2 Dec 2026: a card repayment was listed as money "sent to people").
+  if (CARD_COMPANY.test(words.join(' '))) return true;
   if (words.length === 1 && BENEFIT_CODES.has(words[0])) return true;
   if (words.length >= 2 && words.slice(0, -1).every(isInitial)) return false;
   return words.some((w, i) => ORG_WORDS.has(w) || PUBLIC_PAYER_WORDS.has(w) || (noVowel(w) && !(i === 0 && titled)));
