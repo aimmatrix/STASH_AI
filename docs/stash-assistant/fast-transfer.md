@@ -69,3 +69,19 @@ account". Now:
 - The router no longer rewrites a send it can read ("Transfer £1 to Ammad Usman from Monzo" kept the full name).
 - Unchanged: "uber £12 transfer", "netflix £10 payment", "I'm paying £20 for parking", "pay rent for £600", "transferred £20 to jay" are
   not sends.
+
+## One step fewer for a saved person (owner, 2 Dec 2026; `SEND_QUICK_ENABLED=1`)
+
+"When I select, create the payment link, don't ask again if I am sure. We just have to make sure they can see and read the name on the
+payment link." With the switch on:
+- One saved account under the name: "send Juju £20" is ONE text. The reply is the approval link.
+- Several: "Which Juju?" lists them; the number (or bank, or last four) picked sends the link at once.
+- The link names who it pays, since no read-back came first: "Tap to approve the £20 to Juju Smith (Barclays account ending 6532) in
+  your bank: … Nothing is sent until you approve it there. Not the right person? Just ignore the link." The thread keeps the nickname.
+- A time still ahead ("tomorrow at 11am") is booked at once; the "Booked." line names the account the same way.
+- A "yes" out of habit after the link: "No need to reply. Just tap the link to approve it in your bank."
+- Kept with their read-back and YES: someone new (the typed details are only checked there), a name found only by a typo ("muhamad"),
+  and "Pay with Stash".
+- Every limit (per payment, per day, new payee) is checked before anything is set up, as at a YES. A link that is never approved still
+  counts toward the day's payments, as any link does.
+- Code: `brain/sendMoneyTurn.ts` `toSaved`; tests: `stash-assistant/test/sendQuick.spec.ts`. Switch unset: exactly as before.
