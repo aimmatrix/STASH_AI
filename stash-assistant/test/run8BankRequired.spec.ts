@@ -121,10 +121,13 @@ describe('before a bank is linked (BANK_REQUIRED=1): every message gets the link
     for (const text of ENTRY_SENTENCES) {
       const reply = await sayAs(w, userId, text);
       expect(reply, text).toHaveLength(1);
-      expect(reply[0].text, text).toBe(lc.linkNudge());
+      // 3 Dec 2026: the link step may answer what was asked first; it always ends with the next step (the link above, or the link itself).
+      const t = reply[0].text;
+      expect(t === lc.linkNudge() || t.endsWith(lc.LINK_TAIL_ABOVE) || t.includes("Here's your link again:\nhttps://stash.test/link/"), `${text} -> ${t}`).toBe(true);
     }
     const photo = await sayAs(w, userId, '', { unreadPhotos: true });
-    expect(photo.map((m) => m.text)).toEqual([lc.linkNudge()]);
+    expect(photo).toHaveLength(1);
+    expect(photo[0].text === lc.linkNudge() || photo[0].text.includes("Here's your link again:\nhttps://stash.test/link/")).toBe(true);
     // "link" still sends a new link (the link step's own words).
     const again = await sayAs(w, userId, 'link');
     expect(again[0].text).toContain(`https://stash.test/link/${w.store.require(userId).onboarding!.linkToken}`);
@@ -157,7 +160,7 @@ describe('before a bank is linked (BANK_REQUIRED=1): every message gets the link
   it('flag unset: HELP while linking gets the link step\'s help line; other text the nudge', async () => {
     const { w, userId } = await prelink();
     expect((await sayAs(w, userId, 'help')).map((m) => m.text)).toEqual([lc.LINK_HELP]);
-    expect((await sayAs(w, userId, 'hello there')).map((m) => m.text)).toEqual([lc.linkNudge()]);
+    expect((await sayAs(w, userId, 'asdf qwerty')).map((m) => m.text)).toEqual([lc.linkNudge()]);
   });
 });
 

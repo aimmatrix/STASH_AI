@@ -146,7 +146,7 @@ export function readOweSentence(raw: string): OweSentence | null {
   const named = (m: RegExpMatchArray): string | null => nameOf(m.groups?.name ?? '', grab(m, 'name').replace(/^my\s+/i, ''));
 
   // "what do I owe", "who do I owe money to"
-  if (/^(?:what|who) do i (?:still )?owe(?: (?:people|anyone|anybody|everyone|money))?(?: to)?$|^(?:show me |list )?(?:what|who) i (?:still )?owe(?: people)?$|^how much do i owe (?:people|everyone|anyone)$/.test(t)) {
+  if (/^(?:what|who) do i (?:still )?owe(?: (?:people|anyone|anybody|everyone|money))?(?: to)?$|^(?:show me |list )?(?:what|who) i (?:still )?owe(?: people)?$|^how much do i owe (?:people|everyone|anyone)$|^do i (?:still )?owe (?:any ?one|anybody|people|someone|somebody)(?: (?:any )?(?:money|anything))?$|^do i (?:still )?owe (?:any )?money(?: to (?:any ?one|anybody|people))?$/.test(t)) {
     return { kind: 'list' };
   }
 

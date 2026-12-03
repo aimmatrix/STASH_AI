@@ -152,6 +152,28 @@ export function linkNudge(): string {
   return 'Tap the link above to connect your bank. If it has stopped working, reply LINK and I\'ll send a new one.';
 }
 
+// ---------------------------------------------------------------------------
+// The link step answers what was asked (3 Dec 2026: WhatsApp testers who had not linked yet got the same nudge to every text, "hi",
+// "why do you need my bank" and "check my subscriptions" alike). Fixed words picked by rule (brain/linking.ts linkStepAnswer); each
+// is followed by LINK_TAIL_ABOVE, or by the link itself once it is no longer the last thing above (linkTailAgain).
+// ---------------------------------------------------------------------------
+export const LINK_TAIL_ABOVE = 'Tap the link above to connect your bank, or reply LINK for a new one.';
+export function linkTailAgain(url: string): string {
+  return `Here's your link again:\n${url}`;
+}
+export function linkHello(name: string): string {
+  return `Hi ${name} 👋 One step to go, then I can show you where you stand.`;
+}
+export const LINK_WHY = 'I read your payments so I can tell you what you can spend, list your subscriptions and answer "can I afford it?". It\'s read-only: I can\'t move your money.';
+export const LINK_BANKS = 'Most UK banks work. The link has a search box to find yours.';
+export const LINK_NO_RUSH = "No rush. Every answer I give comes from your payments, so I can only help once a bank is linked. It's read-only, and you can text STOP any time to leave.";
+export const LINK_QUESTION = 'I can help with that as soon as your bank is linked. It takes about a minute.';
+export const LINK_HOW = 'Tap the link, pick your bank and approve it in your banking app. Your bank then sends you back here. It takes about a minute.';
+export const LINK_NOT_SEEN = "I can't see your bank yet. It's done when your bank sends you back to this chat, and I'll text you the moment it lands.";
+export function linkTrouble(url: string): string {
+  return `Sorry about that. Here's a fresh link to try:\n${url}`;
+}
+
 /** Hardening C9 (UX-2): "help" at the link step. One line, the next step in it. */
 export const LINK_HELP = 'Stash reads your bank payments to work out what you can spend each day. Tap the link above to connect your bank, or reply STOP to leave.';
 
@@ -223,7 +245,7 @@ export function relinkUpgrade(url: string): string {
 
 /** HELP before a bank is linked: what Stash needs, and the two ways out. */
 export function bankRequiredHelp(): string {
-  return 'Stash works once your bank is linked. Tap the link I sent, or reply LINK for a new one.\nReply STOP to stop messages, or "delete my data" to remove everything.';
+  return 'Once your bank is linked I can tell you what you can spend, list your subscriptions and answer "can I afford it?". Tap the link I sent, or reply LINK for a new one.\nReply STOP to stop messages, or "delete my data" to remove everything.';
 }
 
 /**
