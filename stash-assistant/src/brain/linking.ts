@@ -21,7 +21,7 @@ import { founderIntro } from '../billing/founders';
 import { bankStateFrom, credentialDropped } from '../bank/state';
 import { banksOf, multiBankOn, newBankId } from '../bank/banks';
 import { mergeFetched } from '../bank/sync';
-import { COUNTRIES, countryFromPhone, parseCountryReply, syncTimeZone, timeZoneFor } from '../bank/countries';
+import { COUNTRIES, parseCountryReply, signupCountry, syncTimeZone, timeZoneFor } from '../bank/countries';
 import type { LinkedBank } from '../bank/types';
 import { categoriseWithLibrary } from '../engine/categoryLibrary';
 import { nextQuestion } from '../engine/questions';
@@ -238,7 +238,7 @@ export async function startBankOnboarding(
   const now = clock.now();
   const nowIso = now.toISOString();
   const phone = normalisePhone(i.phone);
-  const country = countryFromPhone(phone);
+  const country = signupCountry(phone);
 
   // A number that already has an account never reaches here (onboardUser answers a known number first), and this never
   // removes anyone: the id is new, so there is nothing to replace.

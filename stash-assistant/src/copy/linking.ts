@@ -4,7 +4,7 @@
 // (so it reads £ or ₦ for the user being served).
 import type { Analysis, CountryCode, Goal, IsoDay, Obligation, Pence, WeekPlan } from '../types';
 import { OCCURRENCES_PER_YEAR } from '../types';
-import { COUNTRIES, COUNTRY_LIST, countryList, ukLinksCanPay } from '../bank/countries';
+import { COUNTRIES, countryList, ukLinksCanPay } from '../bank/countries';
 import { addDays, diffDays, weekdayName } from '../clock';
 import { bold, billAmount, CATEGORY_EMOJI, day, displayName, exampleAmount, exampleMoney, listBlock, money, plural } from './format';
 import { sym } from '../money';
@@ -107,10 +107,13 @@ export function askCountry(env: Record<string, string | undefined> = process.env
   return `Which country do you bank in?\n${countryList(env).map((c) => `${c.replyKey} ${c.name.replace(/^the /, 'The ')}`).join('\n')}`;
 }
 
-/** The link, plus the one-tap way out when the phone number guessed the wrong country. Two sentences at most. */
-export function linkAsk(country: CountryCode, url: string, guessed: boolean): string {
+/**
+ * The link, plus the one-tap way out when the phone number guessed the wrong country. Two sentences at most. UK_BANKS_ONLY=1: there is
+ * no other country to offer, so no way-out line.
+ */
+export function linkAsk(country: CountryCode, url: string, guessed: boolean, env: Record<string, string | undefined> = process.env): string {
   const c = COUNTRIES[country];
-  const other = COUNTRY_LIST.find((x) => x.code !== country);
+  const other = countryList(env).find((x) => x.code !== country);
   const lines = [
     "Let's link your bank (read-only: no money ever moves without your OK in your bank):",
     url,
@@ -157,6 +160,8 @@ export function countryNotYet(env: Record<string, string | undefined> = process.
   const list = countryList(env);
   const names = list.map((c) => c.name);
   const all = names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`;
+  // UK_BANKS_ONLY=1: one country, so "reply 1 if you bank there", not "one of them".
+  if (list.length === 1) return `Stash only works with banks in ${all} for now. If you bank there, reply ${list[0].replyKey}. If not, text STOP and I won't message you again.`;
   return `Stash only works with banks in ${all} for now. If you bank in one of them, reply with its number (${list.map((c) => c.replyKey).join(', ')}). If not, text STOP and I won't message you again.`;
 }
 

@@ -2,7 +2,7 @@
 // which currency Stash talks in. The phone number decides by default; the user
 // can correct it in the chat ("Banking in Nigeria instead? Reply 2").
 import type { BankProviderId, CountryCode, CurrencyCode, Profile, TimeZone } from '../types';
-import { homeCountryOn, northAmericaBanksOn } from '../features';
+import { homeCountryOn, northAmericaBanksOn, ukBanksOnly } from '../features';
 import { homeZoneOf } from './markets';
 
 export interface CountryInfo {
@@ -33,8 +33,12 @@ export const COUNTRIES: Record<CountryCode, CountryInfo> = {
 /** The countries a phone prefix can decide (and the switch-off list): the UK and Nigeria. */
 export const COUNTRY_LIST: CountryInfo[] = [COUNTRIES.GB, COUNTRIES.NG];
 
-/** The countries someone can pick to bank in: the UK and Nigeria, and Canada and the US with NORTH_AMERICA_BANKS_ENABLED=1. */
+/**
+ * The countries someone can pick to bank in: the UK and Nigeria, and Canada and the US with NORTH_AMERICA_BANKS_ENABLED=1.
+ * UK_BANKS_ONLY=1: the UK alone (it wins over NORTH_AMERICA_BANKS_ENABLED).
+ */
 export function countryList(env: Record<string, string | undefined> = process.env): CountryInfo[] {
+  if (ukBanksOnly(env)) return [COUNTRIES.GB];
   return northAmericaBanksOn(env) ? [...COUNTRY_LIST, COUNTRIES.CA, COUNTRIES.US] : COUNTRY_LIST;
 }
 
@@ -51,6 +55,14 @@ export const JOIN_UK_ONLY_LINE = 'Stash is UK only for now. Enter a UK mobile nu
 /** A UK mobile as E.164: +447 and nine more digits. */
 export function isUkMobile(phone: string): boolean {
   return /^\+447\d{9}$/.test(phone);
+}
+
+/**
+ * The country a NEW person banks in, from their number: UK_BANKS_ONLY=1 makes it the UK for every number; otherwise the prefix guesses
+ * (countryFromPhone) and undefined means Stash asks.
+ */
+export function signupCountry(phone: string, env: Record<string, string | undefined> = process.env): CountryCode | undefined {
+  return ukBanksOnly(env) ? 'GB' : countryFromPhone(phone);
 }
 
 /** '+447700900123' -> 'GB', '+2348012345678' -> 'NG', anything else -> undefined (Stash asks). */
