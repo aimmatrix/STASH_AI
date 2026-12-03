@@ -463,6 +463,9 @@ function zeroSpendSaid(t: string): boolean {
 // Entry
 // ---------------------------------------------------------------------------
 
+/** A laugh and nothing else: "lol", "lmao", "haha", "hehe". */
+const BARE_LAUGH = /^(?:lo+l+|lmao+|lmfao+|(?:ha){2,}h?|(?:he){2,}|hehe+)$/;
+
 export async function handleInbound(
   deps: Deps, i: {
     userId?: string; phone?: string; text: string; channel: InboundMessage['channel']; /** receiveInbound already put it in the thread. */ alreadyRecorded?: boolean;
@@ -3732,6 +3735,9 @@ async function dispatch(c: Ctx, raw: string, first: Rules, snap: Snapshot): Prom
     const small = smallTalk(raw);
     if (small === 'emoji') return tapbackSent(c, raw) ? undefined : say(c, 'reply', copy.emojiOnly(raw));
     if (small === 'rude') return say(c, 'reply', copy.rudeReply());
+    // 3 Dec 2026: a bare laugh in words ("lol", "haha"). iMessage answers it with a tapback; WhatsApp cannot react, so it went to the
+    // model and got a list of what Stash does, with figures nobody asked for. A smile back; never a model.
+    if (BARE_LAUGH.test(normaliseText(raw))) return tapbackSent(c, raw) ? undefined : say(c, 'reply', '😄');
   }
 
   // Hardening round 6 X item 2 (rig R5-T5 EDGE-5): "12" with nothing open got "£0 spent today. £197 left this week." from the model. A
@@ -5880,6 +5886,8 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
       if (HOW_ARE_YOU.test(said)) return say(c, 'reply', copy.howAreYou({ name: addressName(state) }));
       // "lol", "haha that's mad": not a hello, so the "Hi Sam, text help" greeting reads as a bot (live test 15 Nov). With open chat on,
       // the model answers it like a person would; a refused or missing answer still gets the greeting.
+      // (A bare laugh, "lol" / "haha": a smile back by code, as the rules' own step does when the model read it as small talk.)
+      if (BARE_LAUGH.test(said)) return tapbackSent(c, raw) ? undefined : say(c, 'reply', '😄');
       if (!isGreeting(said) && await openAnswer(c, raw, snap)) return;
       return say(c, 'reply', copy.smalltalk({ name: addressName(state) }));
     }

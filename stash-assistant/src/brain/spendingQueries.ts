@@ -7,12 +7,42 @@ import { formatExact } from '../money';
 import { isPersonToPerson, merchantName } from '../engine/normalise';
 import { obligationTxnIds } from '../engine/analyse';
 import { normaliseText } from './rules';
+import { periodIn, periodRange } from './askAnswers';
+import { periodOf } from './askRead';
 
 /** The name as the bank wrote it ("Costco") when it is the same name the records keep in capitals ("COSTCO"). */
 function nameOf(x: Snapshot['analysis']['txns'][number]): string {
   const m = merchantName(x);
   const cp = x.counterparty?.trim();
   return cp && cp.toUpperCase().replace(/\s+/g, ' ') === m.toUpperCase().replace(/\s+/g, ' ').trim() ? cp : m;
+}
+
+/** "what was the biggest one", "which was the biggest", "and the biggest": no period of its own. */
+const BIGGEST_FOLLOW = /^(?:and |so |ok |okay )?(?:(?:what(?:'s|s| was| is)|which was|which is|which one was) )?(?:my |the )?(?:biggest|largest|highest|most expensive)(?: single)?(?: one| thing| spend| payment| purchase)?(?: (?:in|of|from) (?:that|those|them|there|it)| then)?$/;
+/** How far back (in their own texts, and in time) a follow-up may reach for the period it is about. */
+const FOLLOW_TEXTS = 3;
+const FOLLOW_MS = 15 * 60 * 1000;
+
+/**
+ * Live test, 3 Dec 2026: "what did i spend last month", "and the month before" (October), then "what was the biggest one" answered for
+ * November. The period of the last question they asked that had one (read as it was read then, so "the month before" is October), when
+ * it was one of their last FOLLOW_TEXTS texts and at most FOLLOW_MS ago. Null: none, so the follow-up is not answered here.
+ */
+function lastAskedRange(state: UserState, raw: string, snap: Snapshot): { from: string; to: string; words: string } | null {
+  const inbox = [...(state.inbox ?? [])];
+  if (String(inbox.at(-1)?.text ?? '').trim() === String(raw).trim()) inbox.pop();
+  const newest = Date.parse(String(inbox.at(-1)?.at ?? ''));
+  for (let i = inbox.length - 1; i >= Math.max(0, inbox.length - FOLLOW_TEXTS); i--) {
+    const text = String(inbox[i].text ?? '');
+    if (!periodOf(text)) continue;
+    const at = Date.parse(String(inbox[i].at ?? ''));
+    if (Number.isFinite(newest) && Number.isFinite(at) && newest - at > FOLLOW_MS) return null;
+    const p = periodIn(text, { ...state, inbox: inbox.slice(0, i + 1) });
+    if (!p || ('key' in p && (p.key === 'typical' || p.key === 'before_pay'))) return null;
+    const r = periodRange(p, snap);
+    return r ? { from: r.from, to: r.to < snap.today ? r.to : snap.today, words: r.words } : null;
+  }
+  return null;
 }
 
 export function spendingQuery(raw: string, snap: Snapshot, state?: UserState): string | null {
@@ -28,14 +58,15 @@ export function spendingQuery(raw: string, snap: Snapshot, state?: UserState): s
   const match = t.replace(/[?!.]+$/, '').match(new RegExp(String.raw`^(?:and |so |ok |okay )?(?:(?:what(?:'s|s| was| is)|which was|which is) (?:my |the )?|my |the )?(?:biggest|largest|highest|most expensive)(?: single)? (?:expense|purchase|payment|transaction|spend|thing(?: i (?:bought|paid for|spent on))?)${NOT_BILL}(?: ${PERIOD})?${NOT_BILL}$`));
   // Second review (17 Nov 2026, finding 6d): "what were my top 5 spends this month", "my 5 biggest spends in the last 30 days".
   const top = match ? null : t.match(new RegExp(String.raw`^(?:what (?:were|are|was) )?(?:my |the )?(?:top (\d{1,2})|(\d{1,2}) (?:biggest|largest))(?: biggest| largest)? (?:spends|expenses|purchases|payments|transactions)(?: ${PERIOD})?$`));
-  if (!match && !top) return null;
+  const kept = !match && !top && state && BIGGEST_FOLLOW.test(t.replace(/[?!.]+$/, '')) ? lastAskedRange(state, raw, snap) : null;
+  if (!match && !top && !kept) return null;
   if (match && /\bthing$/.test(t.replace(/[?!.]+$/, ''))) return null; // ("biggest thing" alone says nothing about spending)
   const count = top ? Number(top[1] ?? top[2]) : 1;
   if (top && (count < 2 || count > 10)) return null;
-  const rawPeriod = (match ? match[1] : top![3]) ?? 'this month';
+  const rawPeriod = (match ? match[1] : top ? top[3] : undefined) ?? 'this month';
   const days = /(\d{1,2}) days$/.exec(rawPeriod);
   if (days && (Number(days[1]) < 1 || Number(days[1]) > 90)) return null;
-  const period = days ? `in the last ${Number(days[1])} days` : rawPeriod;
+  const period = kept ? kept.words : days ? `in the last ${Number(days[1])} days` : rawPeriod;
   const today = snap.today;
   let from = '0000-01-01';
   let until = today;
@@ -46,6 +77,7 @@ export function spendingQuery(raw: string, snap: Snapshot, state?: UserState): s
   if (period === 'last week') { until = addDays(weekStartOf(today), -1); from = addDays(until, -6); }
   if (period === 'this month') from = `${today.slice(0, 7)}-01`;
   if (period === 'last month') { until = addDays(`${today.slice(0, 7)}-01`, -1); from = `${until.slice(0, 7)}-01`; }
+  if (kept) { from = kept.from; until = kept.to; }
   // Everyday spending only: bills (rent, council tax, subscriptions), savings and transfers between own accounts are left out, so the
   // answer is the Uber or the ASOS order, not the rent everyone already knows about. The biggest bill is said after it.
   const bills = obligationTxnIds(snap.analysis);

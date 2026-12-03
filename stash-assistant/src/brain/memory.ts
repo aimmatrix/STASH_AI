@@ -401,7 +401,8 @@ export function captureMemories(memories: MemoryItem[], raw: string, today: IsoD
   const scope = clauseDay ? ct : normaliseText(String(raw)).slice(0, 400);
   // normaliseText drops '?', so read it from the raw text: 'are you going out friday?' is not a plan.
   const question = /\?\s*$/.test(clause.trim()) || (clause === String(raw) && /\?\s*$/.test(String(raw).trim()))
-    || /^(?:are|is|do|does|can|could|should|would|will|what|when|where|how|why)\b/.test(ct);
+    // (3 Dec 2026: "whats going out tomorrow" has no '?' and no apostrophe: it asks what payments leave, it is not a night out.)
+    || /^(?:are|is|do|does|can|could|should|would|will|what(?:'?s)?|when(?:'?s)?|where(?:'?s)?|how(?:'?s)?|who(?:'?s)?|which|why|anything|any)\b/.test(ct);
 
   // Called off: 'not going out friday anymore', 'party's cancelled', 'no drinks for me this weekend' (that one plan only).
   // FAIL-SAFE (a call-off): read on the person's OWN words, with anyone else's "not going" / "off sick" / "skipping it" blanked out.

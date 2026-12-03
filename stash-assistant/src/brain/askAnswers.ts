@@ -472,8 +472,8 @@ const KIND_SHAPES = shapes([
   `(?:and |what about |how about )?{K} {P}`,
   // (Terra test, 20 Nov 2026: "groceries vs eating out this month", "how much do i spend on petrol a month".)
   `(?:and |what about |how about )?(?:my )?{K} (?:vs|versus|v|compared to|compared with|against) {K}(?: {P})?`,
-  `(?:and |what about |how about )?how much (?:do|does|did) (?:i|we) (?:usually |normally |typically )?(?:spend|put|blow) on {K}${'(?: (?:a|per|each|every) (?:month|week)| (?:usually|normally|typically|on average))'}`,
-  `(?:and |what about |how about )?what (?:do|does) (?:i|we) (?:usually |normally |typically )?(?:spend|put|blow) on {K}${'(?: (?:a|per|each|every) (?:month|week)| (?:usually|normally|typically|on average))'}`,
+  `(?:and |what about |how about )?how much (?:do|does|did) (?:i|we) (?:usually |normally |typically )?(?:spend|put|blow) on {K}${'(?: (?:a|per|each|every) (?:month|week)| (?:usually|normally|typically|on average))?'}`,
+  `(?:and |what about |how about )?what (?:do|does) (?:i|we) (?:usually |normally |typically )?(?:spend|put|blow) on {K}${'(?: (?:a|per|each|every) (?:month|week)| (?:usually|normally|typically|on average))?'}`,
 ]);
 
 const KIND_VS_SHAPES = shapes([`(?:and |what about |how about )?(?:my )?{K} (?:vs|versus|v|compared to|compared with|against) {K}(?: {P})?`]);
@@ -508,6 +508,8 @@ function subSpent(sp: Spending, sub: SubKind, billIds: ReadonlySet<string>): num
  * named (this week when none is). With a plan in use, "this week" is the plan's own answer (planTurn), so it is left to it. A typical
  * amount ("a month", "usually") is not a period: left to the model.
  */
+/** A habit asked in the present tense with no period: "how much do i spend on food", "what do i usually spend on petrol". */
+const HABIT_ASK = /^(?:and |so |ok |okay )?(?:how much|what) (?:do|would) i (?:usually |normally |typically |generally |tend to )?(?:spend|pay|blow|drop)\b/;
 export function kindPeriodReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
   // ("groceries vs eating out this month" asks, though it has no question word.)
   if (!(ask(raw) || (askBare(raw) && wholeMatch(raw, KIND_VS_SHAPES))) || !wholeMatch(raw, KIND_SHAPES)) return null;
@@ -515,6 +517,17 @@ export function kindPeriodReply(raw: string, state: UserState, snap: Snapshot): 
   const kinds = kindsOf(raw).filter((k) => k.category !== 'Bills' && k.category !== 'Housing')
     .sort((a, b) => asked.indexOf(` ${a.word} `) - asked.indexOf(` ${b.word} `)); // (in the order they were asked)
   if (periodOf(raw) && !periodIn(raw, state)) return null; // ("the week before" with no week before it to count from)
+  // 3 Dec 2026: "how much do i spend on eating out" with no period asks about a habit, not this week (it got "£0 on food so far this
+  // week"): a typical month from the last three, when Stash has a full month to go on (else this week, as before).
+  // (Never subscriptions: "how much do i spend on subscriptions" is the subscriptions list's own total, dataAnswers.ts.)
+  if (!periodIn(raw, state) && HABIT_ASK.test(tidyAsk(raw)) && !kinds.some((k) => k.category === 'Subscriptions') && kinds.length >= 1 && kinds.length <= 3 && kinds.length === kindsOf(raw).length) {
+    if (kinds.length === 1) { const one = typicalKindReply(raw, kinds, state, snap); if (one) return one; }
+    else {
+      // Two or three kinds: each one's line (its average), without the months under it.
+      const each = kinds.map((k) => typicalKindReply(raw, [k], state, snap)?.text.split('\n')[0] ?? null);
+      if (each.every((x): x is string => !!x)) return { text: each.join('\n') };
+    }
+  }
   const p = periodIn(raw, state) ?? { key: 'this_week' as const };
   if (kinds.length === 0 || kinds.length > 3 || kinds.length !== kindsOf(raw).length) return null;
   if ('key' in p && p.key === 'typical') return typicalKindReply(raw, kinds, state, snap);

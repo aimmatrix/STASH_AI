@@ -192,6 +192,11 @@ const BEFORE_PAY_SHAPES = shapes([
   `(?:and )?how much can i (?:still )?spend (?:before|till|until|til) ${PAY_WORDS}`,
   `(?:and )?what(?:'s| is| will be| will i have) left (?:before|till|until|til) ${PAY_WORDS}`,
   `(?:and )?what can i spend (?:before|till|until|til) ${PAY_WORDS}`,
+  // 3 Dec 2026: the worry said as a worry ("am i ok till payday" got "I can't work that one out right now" from the model path).
+  `(?:and |so )?(?:am i|will i be|are we|will we be) (?:going to be )?(?:ok|okay|alright|all right|good|fine|sorted|covered) (?:before|till|until|til|up to|for) ${PAY_WORDS}`,
+  `(?:and |so )?(?:will|can|do) i (?:make it|last|manage|survive|get by|have enough|got enough)(?: money)?(?: to last)? (?:to|till|until|til|before) ${PAY_WORDS}`,
+  `(?:and |so )?(?:will|does|is) my money (?:going to |gonna )?(?:last|stretch|enough)(?: me)? (?:to|till|until|til) ${PAY_WORDS}`,
+  `(?:and |so )?(?:have i got|do i have|i've got|ive got|i have) enough (?:money )?(?:to last )?(?:to|till|until|til|before|for) ${PAY_WORDS}`,
 ]);
 
 /**

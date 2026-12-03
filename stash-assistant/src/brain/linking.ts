@@ -297,6 +297,51 @@ export interface LinkingHooks {
   startGoal(seed: { name?: string; target?: Pence; targetDate?: IsoDay }): Promise<void>;
 }
 
+/**
+ * What a text at the link step is about, by rule (no model: nothing is known about them yet and nothing they write is kept). Null: none
+ * of these, so the plain nudge. Order matters: trouble with the link first (it gets a new one), then a claim it is done, then the
+ * questions people ask before they trust a bank link, then any question about their money.
+ */
+export type LinkStepKind = 'trouble' | 'done' | 'no_rush' | 'why' | 'banks' | 'how' | 'question' | 'hello';
+const LINK_TROUBLE_RE = /\b(?:(?:doesn'?t|does not|didn'?t|did not|isn'?t|is not|not|won'?t|wont|will not|can'?t|cant|cannot|couldn'?t) (?:work|working|open|opening|load|loading|go through|find)|not there|broken|error|failed|fails|expired|stuck|crash(?:ed|es)?|blank page|nothing happens|went wrong|timed out)\b/;
+const LINK_DONE_RE = /^(?:(?:ok |okay |all )?done|(?:i(?:'ve| have)? |just |i just )?(?:linked|connected|added|approved|did|done)(?: it| that| my bank| the bank)?(?: now| already)?|it'?s (?:linked|connected|done)|sorted|finished)$/;
+const LINK_NO_RUSH_RE = /\b(?:don'?t want|do not want|dont wanna|not comfortable|no thanks|no thank you|rather not|not sure about|do i have to|have to link|must i|without (?:a |my |linking ))\b/;
+/** Putting it off, in a short text only ("maybe later", "i'll do it tomorrow"): in a longer one "tomorrow" is part of a question. */
+const LINK_LATER_RE = /\b(?:later|not now|not yet|maybe|another time|tomorrow|tonight|busy|in a bit|in a minute|soon)\b/;
+const LINK_WHY_RE = /\b(?:why|what for|what (?:do|will|can|would) you (?:see|do|need|use|read|know)|what(?:'s| is| does) (?:this|stash|it)(?: for| do)?|who are you|what are you|what can you do)\b/;
+const LINK_BANKS_RE = /\b(?:(?:which|what) banks?|my bank|bank with|banks? (?:do|does|are|is)|support|work with|monzo|barclays|hsbc|lloyds|natwest|nat west|santander|starling|revolut|halifax|nationwide|tsb|chase|first direct|metro|co-?op(?:erative)?|rbs|virgin money|wise|tide)\b/;
+const LINK_HOW_RE = /\b(?:how (?:do|can|to|does|long)|what (?:do i|should i|now|next)|where(?:'s| is) (?:the|my) link|which link|what link)\b/;
+const LINK_HELLO_RE = /^(?:hi+|hey+|hello+|hiya|heya|yo|sup|morning|good (?:morning|afternoon|evening)|salam|salaam|assalamu? alaikum|hi stash|hey stash|hello stash|hi there|hello there|hey there|start)$/;
+const LINK_QUESTION_RE = /\b(?:subscriptions?|subs|balance|spend|spent|spending|afford|bills?|budget|request|split|owe|owes|money|save|saving|savings|how much|left|week|month|today|account|income|salary|wages|recap|due|coming out|going out|direct debits?|rent|payday|transactions?)\b/;
+export function linkStepAnswer(norm: string): LinkStepKind | null {
+  const t = norm.replace(/[?!.]+$/, '').trim();
+  if (!t) return null;
+  if (LINK_TROUBLE_RE.test(t)) return 'trouble';
+  if (LINK_DONE_RE.test(t)) return 'done';
+  if (LINK_NO_RUSH_RE.test(t) || (t.split(' ').length <= 6 && LINK_LATER_RE.test(t) && !/^(?:what|whats|what's|when|how|who|which|is|are|do|does|can|will)\b/.test(t))) return 'no_rush';
+  if (LINK_HOW_RE.test(t) && /\b(?:link|bank|connect|start|do i|should i|now|next|long)\b/.test(t)) return 'how';
+  if (LINK_WHY_RE.test(t)) return 'why';
+  if (LINK_BANKS_RE.test(t)) return 'banks';
+  if (LINK_HELLO_RE.test(t)) return 'hello';
+  // A send ("send £20 to jay") is left to the plain nudge: whether Stash can send at all depends on their bank, not known yet.
+  if (!/^(?:send|pay|transfer)\b/.test(t) && LINK_QUESTION_RE.test(t)) return 'question';
+  return null;
+}
+const LINK_STEP_WORDS: Record<Exclude<LinkStepKind, 'trouble' | 'hello'>, string> = {
+  done: lc.LINK_NOT_SEEN, no_rush: lc.LINK_NO_RUSH, why: lc.LINK_WHY, banks: lc.LINK_BANKS, how: lc.LINK_HOW, question: lc.LINK_QUESTION,
+};
+/** After this many Stash messages since the link itself, "the link above" is a scroll away: the link goes again with the answer. */
+const LINK_ABOVE_MAX = 2;
+/** How many messages Stash has sent since the last one that carried the bank link. */
+function repliesSinceLink(state: UserState): number {
+  let n = 0;
+  for (let i = state.outbox.length - 1; i >= 0; i--) {
+    if (state.outbox[i].text.includes('/link/')) return n;
+    n++;
+  }
+  return n;
+}
+
 /** Handles a reply during linking. False = not for this step (the router takes it). */
 export async function linkingReply(deps: Deps, state: UserState, raw: string, now: Date, h: LinkingHooks): Promise<boolean> {
   const ob = state.onboarding;
@@ -334,7 +379,16 @@ export async function linkingReply(deps: Deps, state: UserState, raw: string, no
       // Hardening C9 (UX-2): help and safety get a straight answer here, not the same nudge every time.
       if (norm && LINK_HELP_RE.test(norm.replace(/[?!.]+$/, '').trim() || '?')) { await h.say('reply', lc.LINK_HELP); return true; }
       if (LINK_SAFE_RE.test(norm)) { await h.say('reply', lc.LINK_SAFE); return true; }
-      await h.say('reply', lc.linkNudge());
+      // 3 Dec 2026: what they asked gets its own answer (linkStepAnswer), then the next step: "the link above", or the link itself
+      // once other messages sit between it and them. The SAME link (never a new token here: they may be half way through it at
+      // their bank); only "it doesn't work" makes a new one, as LINK does.
+      const kind = linkStepAnswer(norm);
+      if (kind === 'trouble') { await h.say('link', lc.linkTrouble(linkUrl(deps, freshToken(state, now)))); return true; }
+      const body = kind === 'hello' ? lc.linkHello(firstNameOf(state.profile.name)) : kind ? LINK_STEP_WORDS[kind] : null;
+      const far = repliesSinceLink(state) >= LINK_ABOVE_MAX && !!ob.linkToken;
+      if (!body && !far) { await h.say('reply', lc.linkNudge()); return true; }
+      const tail = far ? lc.linkTailAgain(linkUrl(deps, ob.linkToken!)) : lc.LINK_TAIL_ABOVE;
+      await h.say(far ? 'link' : 'reply', body ? `${body}\n\n${tail}` : tail);
       return true;
     }
     case 'reading': {

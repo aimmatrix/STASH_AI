@@ -10,12 +10,23 @@ import { oweOn, requestsOn, sendMoneyOn } from '../features';
 import { splitOn } from './splitTurn';
 import { bankLinkedForGate } from './bankRequired';
 import { howToCopy as copy } from '../copy/howTo';
+import { SEND_NOT_YET } from '../copy/sendMoney';
+import { nextLinkCanPay } from '../bank/linkPays';
+import { banksOf } from '../bank/banks';
+
+/**
+ * 3 Dec 2026 (the beta: UK links only read): "how do i send money" said 'Just text it, like "send £20 to Jay"' to someone whose bank
+ * cannot pay and whose next link could not either, while "can you send money" said it is not ready. The same line for both.
+ */
+function sendNotYet(state: UserState): boolean {
+  return !banksOf(state).some((b) => b.provider === 'plaid' && !!b.credential) && !nextLinkCanPay(state.profile.phone);
+}
 
 const ASK = String.raw`(?:how (?:do|can|could|would|should) (?:i|we|you)|how to|what do i (?:need to|have to|gotta) do to|what do i do to|what'?s the way to|is (?:it|there a way) (?:possible )?to|can i|could i|am i able to|are you able to|do you|how does (?:it|stash|this) work (?:to|if i want to|when i want to)|where do i go to|i (?:need|want|wanna) to know how to|tell me how to)`;
 const LEAD = String.raw`^(?:(?:so|ok|okay|um+|erm+|hi|hey|right|quick question|sorry|and|but|also)\s+)*`;
 
 const TOPICS: { re: RegExp; on: () => boolean; line: (state: UserState) => string }[] = [
-  { re: /\b(?:send(?:ing)?|transfer(?:ring)?) (?:money|cash|someone money|people money|a payment|payments|funds)\b|\bsend money\b|\bpay (?:someone|people|a friend|my (?:mate|friend|brother|sister|mum|dad))\b/, on: () => sendMoneyOn(), line: (s) => (bankLinkedForGate(s) ? copy.SEND : copy.SEND_LINK_FIRST) },
+  { re: /\b(?:send(?:ing)?|transfer(?:ring)?) (?:money|cash|someone money|people money|a payment|payments|funds)\b|\bsend money\b|\bpay (?:someone|people|a friend|my (?:mate|friend|brother|sister|mum|dad))\b/, on: () => sendMoneyOn(), line: (s) => (sendNotYet(s) ? SEND_NOT_YET : bankLinkedForGate(s) ? copy.SEND : copy.SEND_LINK_FIRST) },
   { re: /\b(?:request|requesting) (?:money|a payment|payment)\b|\b(?:ask|asking) (?:someone|people|a friend|my \w+) for (?:money|it|the money|payment)\b|\bget (?:my )?money back from\b|\bpay ?link\b/, on: () => requestsOn(), line: () => copy.REQUEST },
   { re: /\bsplit(?:ting)? (?:a |the |my )?(?:bill|cost|meal|dinner|taxi|rent|bills|costs|it|things)\b|\bsplit (?:with|between)\b/, on: () => splitOn(), line: () => copy.SPLIT },
   { re: /\b(?:log|logging|add|adding|track|tracking|record|recording|put in|enter) (?:a |my |the |some )?(?:cash|spend|spends|spending|expense|expenses|purchase|purchases|cash spend|what i spend|what i spent|receipts?)\b/, on: () => true, line: () => copy.LOG },
