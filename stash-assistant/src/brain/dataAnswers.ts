@@ -19,7 +19,7 @@ import { isPersonToPerson, looksLikePerson, merchantName } from '../engine/norma
 import { shapes, wholeAsk, wholeMatch } from './askWhole';
 import { correctionShape, periodOf, tidyAsk } from './askRead';
 import {
-  ask, askBare, dayOf, followPeriodReply, shopReply, heldFrom, lineFormat, MONTH_NAMES, monthEnd, monthStart, notesFor, periodIn, periodRange, seen, seesMoneyIn, shiftMonths,
+  ask, askBare, billsInPeriodReply, dayOf, followPeriodReply, shopReply, heldFrom, lineFormat, MONTH_NAMES, monthEnd, monthStart, notesFor, periodIn, periodRange, seen, seesMoneyIn, shiftMonths,
   type CodeReply,
 } from './askAnswers';
 import { billDatesUntil, moneyInBetween, nextPayOf, spendingBetween } from './openChat';
@@ -338,6 +338,7 @@ export function runwayAskReply(raw: string, state: UserState, snap: Snapshot): C
 // Subscriptions: the regular payments the engine reads as subscriptions, never every bill.
 // ---------------------------------------------------------------------------------------------------------------------------------
 
+const MONTHS_ALT = 'january|february|march|april|may|june|july|august|september|october|november|december';
 const SUBS = '(?:subscriptions|subs|subscription services|streaming services|memberships|recurring payments|recurring subscriptions)';
 // WhatsApp tester, 3 Dec 2026: "check my subscriptions" fell through to the carry-on read, which took it as "scheduled payments" and
 // said "You have no payments booked". A look at them in any everyday verb, and over a month or what is coming up, is this list too.
@@ -422,6 +423,27 @@ export function subscriptionsReply(raw: string, state: UserState, snap: Snapshot
   return { text: [head, lines.join('\n'), [totalLine, end].filter(Boolean).join(' ')].filter(Boolean).join('\n\n') };
 }
 
+/**
+ * WhatsApp tester, 3 Dec 2026, live retest: right after the subscriptions list, "check for the whole month" went to the model, whose
+ * "Your bills for December" left out two of the five due that month. A month asked about straight after Stash's subscriptions or
+ * bills list is every bill and subscription due in it, by code (askAnswers.ts billsInPeriodReply). Only then: on its own, "check the
+ * whole month" could be about spending.
+ */
+const SUBS_OR_BILLS_SAID = /^(?:\*?Your subscriptions|Your biggest subscription|I can't see any subscriptions|\*?Due (?:for the rest of|in|next|the week)|\*?Nothing due )/;
+const MONTH_FOLLOW = shapes([
+  `(?:and |ok |okay |yes |yeah |now |can you |could you |what about |how about )*(?:check|look|show me|show|list|do|give me|tell me)?(?: it| them)?(?: at| for| over| through)? (?:the |this )?(?:whole |full |entire |rest of the |rest of this )?(month|next month|${MONTHS_ALT})`,
+  `(?:and |ok |okay |yes |yeah |what about |how about )*(?:for |in )?(?:the |this )?(?:whole |full |entire |rest of the |rest of this )?(month|next month|${MONTHS_ALT})`,
+]);
+export function subsMonthFollowUp(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
+  const last = [...state.outbox].reverse().find((m) => m.delivery?.status !== 'duplicate' && m.text.trim() !== '');
+  if (!last || !SUBS_OR_BILLS_SAID.test(last.text.trim()) || /\d/.test(raw)) return null;
+  const t = wholeAsk(raw);
+  const hit = MONTH_FOLLOW.map((re) => re.exec(t)).find(Boolean);
+  if (!hit) return null;
+  const m = hit[1]!;
+  return billsInPeriodReply(`what's due ${m === 'month' ? 'this month' : m}`, state, snap);
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------------
 // "netflix went up again": the price Stash last saw for that bill, and what it does when the new one comes out.
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -460,7 +482,7 @@ export function firstDataAnswer(raw: string, state: UserState, snap: Snapshot): 
   // follow-up to a spend list is a list, read by the model with the thread.)
   const p = periodOf(raw);
   const follow = !correctionShape(raw) && !(p && 'key' in p && (p.key === 'today' || p.key === 'yesterday'));
-  return topDayReply(raw, state, snap) ?? (follow ? followPeriodReply(raw, state, snap) : null) ?? overAmountReply(raw, state, snap) ?? averageCompareReply(raw, state, snap)
+  return subsMonthFollowUp(raw, state, snap) ?? topDayReply(raw, state, snap) ?? (follow ? followPeriodReply(raw, state, snap) : null) ?? overAmountReply(raw, state, snap) ?? averageCompareReply(raw, state, snap)
     ?? leftBeforePayReply(raw, state, snap) ?? incomeCompareReply(raw, state, snap) ?? payCadenceReply(raw, state, snap)
     ?? runwayAskReply(raw, state, snap) ?? subscriptionsReply(raw, state, snap) ?? priceRiseReply(raw, state, snap)
     // ("how much on uber eats this month" while a subject was live went to the model, which said "£0 on food so far this week": one
