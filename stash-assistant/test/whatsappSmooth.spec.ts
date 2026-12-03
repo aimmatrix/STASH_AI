@@ -27,7 +27,7 @@ async function world() {
   const w = await chat({ persona: 'alex', switches: ALL, llm });
   const ask = async (text: string) => { w.clock.set(new Date(w.clock.now().getTime() + 60_000).toISOString()); return (await w.say(text)).join('\n//\n'); };
   const snap = () => refresh(w.s(), w.clock.now());
-  return { ...w, ask, snap };
+  return { ...w, ask, snap, llm };
 }
 
 describe('a habit asked with no period is a typical month, not this week', () => {
@@ -145,6 +145,15 @@ describe('"what was the biggest one" keeps the period just talked about', () => 
     expect(reply).not.toContain('£999');
     expect(reply).toMatch(new RegExp(`^Your biggest spend in ${month} was £`));
     expect(reply).not.toMatch(/last month/);
+  });
+  it('is answered before any model reads it (live, 3 Dec 2026: the model turned it back into "last month")', async () => {
+    const w = await world();
+    await w.ask('what did i spend last month');
+    await w.ask('and the month before');
+    const asked = w.llm.classifyCalls.length;
+    const reply = await w.ask('what was the biggest one');
+    expect(w.llm.classifyCalls.length).toBe(asked);
+    expect(reply).toMatch(/^Your biggest spend in \w+ was £/);
   });
   it('straight after "last month" it is last month, and with no period asked before it is left alone', async () => {
     const w = await world();
