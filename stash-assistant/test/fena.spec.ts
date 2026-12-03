@@ -302,6 +302,20 @@ describe('Fena through the link pages', () => {
     expect(list.body).toContain('More banks'); // Coutts sits under the fold
     expect(calls.some((c) => c.path === '/open/data-api/consents')).toBe(false); // nothing made at Fena until a bank is picked
 
+    // Owner, 3 Dec 2026: a search box (a plain GET form, no script) filters the list on the server.
+    expect(list.body).toContain(`<form class="find" method="get" action="/link/${token}" role="search">`);
+    expect(list.body).not.toMatch(/<script/i);
+    const found = await app.inject({ method: 'GET', url: `/link/${token}?q=${encodeURIComponent('coutts')}` });
+    expect(found.statusCode).toBe(200);
+    expect(found.body).toContain(`/link/${token}?bank=ob-coutts`); // under the fold before, found straight away now
+    expect(found.body).not.toContain('?bank=ob-monzo');
+    expect(found.body).not.toContain('?bank=ob-pay-only'); // only Fena's data banks are ever searched
+    expect(found.body).toContain('See all banks');
+    const none = await app.inject({ method: 'GET', url: `/link/${token}?q=${encodeURIComponent('<b>zz</b>')}` });
+    expect(none.body).toContain('No bank matches');
+    expect(none.body).not.toContain('<b>zz</b>'); // printed escaped
+    expect(calls.some((c) => c.path === '/open/data-api/consents')).toBe(false); // searching never starts a link
+
     // A bank that is not on Fena's list is never sent on: the list again.
     const odd = await app.inject({ method: 'GET', url: `/link/${token}?bank=ob-evil` });
     expect(odd.statusCode).toBe(200);
