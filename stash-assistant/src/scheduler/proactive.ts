@@ -42,16 +42,24 @@ export const PART_ORDER = ['reminder', 'review', 'eod', 'trial', 'event', 'sub_r
  */
 // 'large_payment': run 9 task 23.1 (LARGE_PAYMENT_ENABLED=1 only; never due with it unset), the big payment note (brain/largePaymentTurn.ts).
 export const LAST_PARTS = ['relink', 'billing', 'large_payment'] as const;
-export type PartKind = (typeof PART_ORDER)[number] | (typeof LAST_PARTS)[number];
+/**
+ * Parts that rank before all of PART_ORDER (kept out of that list, which a test fixes). 'week_start': SAFE_TO_SPEND_ENABLED=1 only, the
+ * Monday 09:00 week message (scheduler.ts weekStart): it leads the day's message, and what is owed that morning rides on it.
+ */
+export const FIRST_PARTS = ['week_start'] as const;
+export type PartKind = (typeof PART_ORDER)[number] | (typeof LAST_PARTS)[number] | (typeof FIRST_PARTS)[number];
 
-/** Where a part sits in the order: PART_ORDER first, then LAST_PARTS. */
+/** Where a part sits in the order: FIRST_PARTS, then PART_ORDER, then LAST_PARTS. */
 const rankOf = (k: PartKind): number => {
+  const f = (FIRST_PARTS as readonly string[]).indexOf(k);
+  if (f >= 0) return f - FIRST_PARTS.length;
   const i = (PART_ORDER as readonly string[]).indexOf(k);
   return i >= 0 ? i : PART_ORDER.length + (LAST_PARTS as readonly string[]).indexOf(k);
 };
 
 /** The message kind a part gives the message when it leads. */
 export const MESSAGE_KIND: Record<PartKind, OutboundKind> = {
+  week_start: 'daily_reminder', // the Monday morning figure: the same kind of message as the morning reminder
   reminder: 'daily_reminder',
   review: 'weekly_review',
   eod: 'eod_rebalance',
@@ -148,7 +156,7 @@ export function reminderImportance(f: ReminderFacts): ReminderReason | null {
 export const PROMISED: ReadonlySet<PartKind> = new Set<PartKind>(['review', 'trial', 'event', 'sub_reminder']);
 
 /** Parts that may carry the day's queued question (when nothing in the message asks one already). */
-export const MAY_CARRY_QUESTION: ReadonlySet<PartKind> = new Set<PartKind>(['reminder', 'review', 'eod', 'heads_up']);
+export const MAY_CARRY_QUESTION: ReadonlySet<PartKind> = new Set<PartKind>(['reminder', 'review', 'eod', 'heads_up', 'week_start']);
 
 /** Hour (user-local) from which the evening's parts are due (the evening-before event text, the trial messages). */
 export const EVENT_TEXT_HOUR = 18;

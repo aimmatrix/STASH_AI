@@ -3,6 +3,10 @@
 import type { Deps, OutboundKind, OutboundMessage, SendOptions, Txn } from '../types';
 import * as copy from '../copy/messages';
 import { newThingLead } from '../copy/afford';
+import * as stsCopy from '../copy/safeToSpend';
+import { overAlertCategoryLine } from '../copy/plan';
+import { safeToSpendOn } from '../features';
+import { overWorthSaying } from './safeToSpend';
 import { tomorrowDaily } from '../engine/day';
 import { nextQuestion } from '../engine/questions';
 import { isQuietHours, toLocalIsoDay } from '../clock';
@@ -76,7 +80,8 @@ export async function afterNewTxns(
   let incomeSent = false;
 
   // 1. Over budget
-  if (!silent && opts.source !== 'cash' && txns.some((t) => t.amount < 0) && after.day.overToday) {
+  // (SAFE_TO_SPEND_ENABLED=1 only: a day over by pennies is not worth a text until more is spent, brain/safeToSpend.ts overWorthSaying.)
+  if (!silent && opts.source !== 'cash' && txns.some((t) => t.amount < 0) && after.day.overToday && (!safeToSpendOn() || overWorthSaying(after.day))) {
     const firstToday = flags.overAlertDay !== today;
     const weekFlipped = after.day.overWeek && !before.day.overWeek && flags.overWeekAlertWeek !== after.plan.weekStart;
     // Once they've been told the week is over, more alerts that week only nag: stay quiet till Sunday's review.
@@ -92,7 +97,12 @@ export async function afterNewTxns(
         // Task 12.2: with a saved budget by category on, the free text may name the category that tipped the day (planTurn.ts
         // overAlertCategory; the template is unchanged). No plan, or the flag unset: exactly the alert as before.
         const tipped = overAlertCategory(state, after, txns);
-        const m = await send('over_alert', copy.overAlert({ day: after.day, tomorrow: tomorrowDaily(after.plan, after.day), ...(tipped ? { category: tipped } : {}) }), templateOpts(overAlertTemplate(after.day)));
+        // Owner, 3 Dec 2026 (SAFE_TO_SPEND_ENABLED=1 only; unset, the alert is exactly as before): the same figures in kinder words
+        // (copy/safeToSpend.ts overAlert). The template is unchanged.
+        const overText = safeToSpendOn()
+          ? stsCopy.overAlert({ day: after.day, tomorrow: tomorrowDaily(after.plan, after.day), ...(tipped ? { tail: overAlertCategoryLine(tipped) } : {}) })
+          : copy.overAlert({ day: after.day, tomorrow: tomorrowDaily(after.plan, after.day), ...(tipped ? { category: tipped } : {}) });
+        const m = await send('over_alert', overText, templateOpts(overAlertTemplate(after.day)));
         if (deliveryNotSent(m)) {
           // It certainly did not go (no window and no template, no SID, today's template used, refused): not marked as told, and kept
           // for the 08:00 message instead of lost. FAIL-SAFE: a timeout counts as sent (it may have gone), so it is never told twice.
@@ -100,6 +110,7 @@ export async function afterNewTxns(
           note(`over alert not sent (${m.delivery?.status}): held for 08:00`);
         } else {
           flags.overAlertDay = today;
+          if (safeToSpendOn()) flags.overAlertSpent = after.day.spentToday; // what today stood at when it was said (scheduler.ts eodExpected)
           if (after.day.overWeek) flags.overWeekAlertWeek = after.plan.weekStart;
           flags.heldOverAlert = false;
           delete flags.heldOverInfo; // a held alert's kept figures go with it

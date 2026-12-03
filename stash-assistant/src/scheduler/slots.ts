@@ -1,7 +1,8 @@
 // The five scheduled slots of a user's local day, and the rules for the real-time ticker
 // (task 1.2): which slots are due now, which are too late to send, and the key that records
 // that a slot has been handled. Pure: nothing here reads a clock, a store or a transport.
-import { isQuietHours, localAt, toLocalIsoDay } from '../clock';
+import { isQuietHours, localAt, toLocalIsoDay, weekdayOf } from '../clock';
+import { safeToSpendOn } from '../features';
 import type { IsoDay } from '../types';
 
 export const HELD = '08:00';
@@ -11,8 +12,19 @@ export const EVENING = '18:00';
 export const EOD = '20:30';
 export const SLOTS = [HELD, REMINDER, FEED, EVENING, EOD];
 
-export type SlotKind = 'held' | 'reminder' | 'feed' | 'evening' | 'eod';
-const KIND_OF: Record<string, SlotKind> = { [HELD]: 'held', [REMINDER]: 'reminder', [FEED]: 'feed', [EVENING]: 'evening', [EOD]: 'eod' };
+/**
+ * SAFE_TO_SPEND_ENABLED=1 only (owner request, 3 Dec 2026: "Monday morning… 9 am is better"): Monday 09:00, the week's amount and
+ * roughly a day's (scheduler.ts weekStart). With the switch unset this slot does not exist: the day has the five above, exactly as before.
+ */
+export const WEEK_START = '09:00';
+
+export type SlotKind = 'held' | 'reminder' | 'feed' | 'evening' | 'eod' | 'week';
+const KIND_OF: Record<string, SlotKind> = { [HELD]: 'held', [REMINDER]: 'reminder', [FEED]: 'feed', [EVENING]: 'evening', [EOD]: 'eod', [WEEK_START]: 'week' };
+
+/** The slots of one local day, in time order: the five, and on a Monday with SAFE_TO_SPEND_ENABLED=1 the 09:00 week message. */
+export function slotsOn(day: IsoDay, env: Record<string, string | undefined> = process.env): readonly string[] {
+  return safeToSpendOn(env) && weekdayOf(day) === 1 ? [HELD, REMINDER, WEEK_START, FEED, EVENING, EOD] : SLOTS;
+}
 
 /**
  * How late a message slot may still go out after downtime. Past this it is dropped, never replayed.
@@ -61,7 +73,7 @@ export function planTick(o: { userId: string; now: Date; tz: string; fired: read
   const done = new Set(o.fired ?? []);
   const firstSight = o.fired === undefined;
   const runs: SlotRun[] = [];
-  for (const hhmm of SLOTS) {
+  for (const hhmm of slotsOn(day)) {
     const kind = KIND_OF[hhmm];
     const key = slotKey(o.userId, kind, day);
     if (done.has(key)) continue;

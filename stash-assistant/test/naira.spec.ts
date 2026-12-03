@@ -710,6 +710,7 @@ describe('9. per-currency thresholds, in one table', () => {
     expect(Object.fromEntries(NAMES.map((k) => [k, THRESHOLDS[k].GBP]))).toEqual({
       amount_cap: 100_000_000, round_step: 100, show_minor_below: 1000, bill_exact_below: 2000, whole_figure_from: 1000, about_usual_band: 300,
       second_bill_min: 2000, event_pool_min: 100, event_stretch_min: 500, goal_min_weekly: 100, leftover_min: 100, scenario_unit: 100,
+      over_note_min: 200, outing_day_min: 1000, // new with SAFE_TO_SPEND_ENABLED (3 Dec 2026): read only when that switch is on
     });
   });
 

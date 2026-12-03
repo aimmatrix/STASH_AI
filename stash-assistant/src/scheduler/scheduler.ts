@@ -33,7 +33,9 @@ import { noAskCoversQuestion } from '../brain/knowledge';
 import { isSplitCheck, settleSplits, splitNotesDue, splitNoteTold, splitQuestionAsked, splitQuestionCarriedBy } from '../brain/splitPaid';
 import { sendUrgent } from '../brain/urgent';
 import { largeNoteDue, largePaymentOn } from '../brain/largePaymentTurn';
-import { oweOn, urgentNotesOn } from '../features';
+import { oweOn, safeToSpendOn, urgentNotesOn } from '../features';
+import * as stsCopy from '../copy/safeToSpend';
+import { outingPlan, overNoteMin } from '../brain/safeToSpend';
 import { splitOn } from '../brain/splitTurn';
 import { occurrencesBetween, weekReview } from '../engine/week';
 import { generateDay, isEverydayDescription } from '../fixtures/generate';
@@ -64,7 +66,7 @@ import { isDormant } from '../lock/dormant'; // security S4.5 (DORMANT_GUARD=1 o
 import { hiddenFormText, hiddenTemplateFor } from '../lock/hiddenForm';
 import { heldOfKind, LOCKED_PARTS, privateModeOn, privateProactive, type HeldParts } from '../lock/privateMode'; // security S4.4 (PASSKEY_ENABLED=1 only)
 import { bankRequiredTick, lockedOut, reapproving } from '../brain/bankRequired'; // run 8 task 18.1, run 9 task 20.3 (BANK_REQUIRED=1 only)
-import { EOD, EVENING, FEED, HELD, lastFeedDay, planTick, recordSlotKeys, REMINDER, SLOTS, slotKey } from './slots';
+import { EOD, EVENING, FEED, HELD, lastFeedDay, planTick, recordSlotKeys, REMINDER, slotKey, slotsOn, WEEK_START } from './slots';
 import { capExempt, composeProactive, EVENT_TEXT_HOUR, MAY_CARRY_QUESTION, MESSAGE_KIND, PROMISED, proactiveAllowed, reminderImportance, templateLead, type Part, type ReminderFacts } from './proactive';
 import * as tpl from '../transport/templates';
 import { planOn, reviewAutoChange, reviewPlanOf, reviewSuggestion, suggestionOffered } from '../brain/planTurn';
@@ -117,7 +119,7 @@ function dueInstants(from: Date, to: Date, tz: string): Date[] {
   const last = toLocalIsoDay(to, tz);
   const out: Date[] = [];
   for (let d = first; d <= last; d = addDays(d, 1)) {
-    for (const hhmm of SLOTS) {
+    for (const hhmm of slotsOn(d)) {
       const at = localAt(d, hhmm, tz);
       if (at.getTime() > from.getTime() && at.getTime() <= to.getTime()) out.push(at);
     }
@@ -202,7 +204,7 @@ export async function fireDue(deps: Deps, userId: string, at: Date, opts: Advanc
   const tz = timeZoneFor(state.profile);
   const parts = localParts(at, tz);
   const hhmm = `${pad(parts.hour)}:${pad(parts.minute)}`;
-  if (!SLOTS.includes(hhmm)) return [];
+  if (!slotsOn(toLocalIsoDay(at, tz)).includes(hhmm)) return [];
   return runSlot(deps, userId, at, hhmm, opts);
 }
 
@@ -409,6 +411,7 @@ async function fireSlot(c: Ctx, hhmm: string, opts: AdvanceOptions): Promise<voi
     // A held pay-landed text rides on the 08:30 reminder too (task 8.5 rework), so it does not take the day first.
     await sendOwed(c, state.profile.dailyReminders ? ['billing', 'review', 'relink'] : ['billing', 'review', 'event', 'sub', 'pay', 'relink', 'large']);
   } else if (hhmm === REMINDER) await dailyReminder(c);
+  else if (hhmm === WEEK_START) await weekStart(c); // SAFE_TO_SPEND_ENABLED=1 only: the slot does not exist otherwise (slots.ts slotsOn)
   else if (hhmm === EOD) await endOfDay(c);
 }
 
@@ -746,11 +749,15 @@ function eventParts(c: Ctx, snap?: Snapshot): Part[] {
     const events = owed.filter((e) => e.day === day);
     const room = roomForDay(s, day);
     const lead = day === c.day ? 'today' : 'tomorrow';
-    const text = lead === 'tomorrow'
-      ? memoryCopy.eventEve({ label: events[0].label, room: room === 'outside' ? null : room })
-      : room === 'outside'
-        ? memoryCopy.eventReviewLine({ label: events[0].label, room: null })
-        : memoryCopy.eventNow({ label: events[0].label, room, lead: 'today' });
+    // Owner, 3 Dec 2026 (SAFE_TO_SPEND_ENABLED=1 only; unset, or nothing to work a figure from: the text as before): the figure from
+    // what a day out like this usually costs them (brain/safeToSpend.ts outingPlan). The template is unchanged.
+    const outing = safeToSpendOn() && room !== 'outside' ? outingPlan(s, day, events[0].label) : null;
+    const text = outing ? stsCopy.outingNow({ label: events[0].label, plan: outing, lead })
+      : lead === 'tomorrow'
+        ? memoryCopy.eventEve({ label: events[0].label, room: room === 'outside' ? null : room })
+        : room === 'outside'
+          ? memoryCopy.eventReviewLine({ label: events[0].label, room: null })
+          : memoryCopy.eventNow({ label: events[0].label, room, lead: 'today' });
     // The template carries the figures only (a plan's label can come from a model): none when there are no figures to give.
     const template = room === 'outside' ? null : tpl.planTemplate(room, lead);
     return { kind: 'event', lead: text, template, done: () => { for (const e of events) e.nudgedAt = c.at.toISOString(); } };
@@ -1038,6 +1045,11 @@ function eodExpected(c: Ctx, snap: Snapshot): boolean {
   if (c.state.profile.dailyReminders) return true;
   // Already told the week is over: an evening 'you went over' each day would only nag.
   if (snap.day.overWeek && c.state.flags.overWeekAlertWeek === snap.plan.weekStart) return false;
+  // SAFE_TO_SPEND_ENABLED=1 only: today's over note already said the new daily amount; the 20:30 message is not sent on top of it
+  // unless more has been spent since (then tomorrow's figure has moved and is worth saying again).
+  const f = c.state.flags;
+  if (safeToSpendOn() && snap.day.overToday && f.overAlertDay === c.day && f.overAlertSpent !== undefined
+    && snap.day.spentToday - f.overAlertSpent < overNoteMin(snap.day.allowanceToday)) return false;
   return snap.day.overToday;
 }
 
@@ -1115,7 +1127,7 @@ async function tellHeldOver(c: Ctx, info: HeldOver, snap: Snapshot): Promise<voi
     return;
   }
   const text = info.day === c.day
-    ? copy.overAlert({ day: snap.day, tomorrow: tomorrowDaily(snap.plan, snap.day) })
+    ? (safeToSpendOn() ? stsCopy.overAlert : copy.overAlert)({ day: snap.day, tomorrow: tomorrowDaily(snap.plan, snap.day) })
     : info.day === addDays(c.day, -1)
       ? copy.dailyReminder({ name: addressName(state), day: snap.day, billsSoon: [], today: c.day, heldOver: { spent: info.spent, allowance: info.allowance } })
       // Older: the dated template's own words (templates.ts), the same inside the window as outside it.
@@ -1183,6 +1195,13 @@ async function dailyReminder(c: Ctx): Promise<void> {
   const priorPlan = state.plan;
   const snap = refresh(state, c.at);
   const held = heldOverNow(c, snap, priorPlan);
+  // SAFE_TO_SPEND_ENABLED=1 only: on a Monday the 09:00 week message is this morning's figure (it carries what is owed, as this would),
+  // so the reminder does not go as well. A held over-alert is still told now, on its own (over alerts are not counted by the cap).
+  if (weekStartDue(c, snap)) {
+    flags.reminderSentDay = c.day;
+    if (held) await tellHeldOver(c, held, snap);
+    return;
+  }
   // The free text carries a held alert from yesterday (its line) or from today (todayLine says it); an older one it cannot.
   const yesterday = held !== undefined && held.day === addDays(c.day, -1);
   const textCarries = held !== undefined && (yesterday || held.day === c.day);
@@ -1226,6 +1245,45 @@ async function dailyReminder(c: Ctx): Promise<void> {
   // Not carried (an older alert in a free-text reminder, or the reminder did not go): told on its own, or kept for the next morning.
   else if (!textCarries) await tellHeldOver(c, held, snap);
   else c.deps.log?.(`${maskUserId(c.userId)}: held over-alert not carried: kept for the next morning`);
+}
+
+// ---------------------------------------------------------------------------
+// Monday 09:00: the week ahead (SAFE_TO_SPEND_ENABLED=1 only)
+// ---------------------------------------------------------------------------
+
+/**
+ * Is the Monday week message still to go this morning? Only with the switch on, on a Monday, once a week, and only when there is a week
+ * to say: not a short week (bills come to more than the money in: the first look and "how am I doing" explain that one), and not on the
+ * day they joined (the first look said the week an hour ago).
+ */
+function weekStartDue(c: Ctx, snap: Snapshot): boolean {
+  const { state } = c;
+  if (!safeToSpendOn() || weekdayOf(c.day) !== 1) return false;
+  if (state.flags.weekStartSentWeek === snap.plan.weekStart) return false;
+  if (snap.plan.shortfall || snap.plan.available <= 0 || snap.day.allowanceToday <= 0) return false;
+  return toLocalIsoDay(new Date(state.profile.joinedAt), timeZoneFor(state.profile)) !== c.day;
+}
+
+/**
+ * Monday 09:00 (owner request, 3 Dec 2026): "this is how much you can spend this week and roughly how much in a day". The day's one
+ * message under the daily rule (sendProactive), leading it; whatever is owed that morning rides on it, as on the 08:30 reminder. It is
+ * marked sent for the week when it is in the message that goes, so a restart or a second tick never sends it twice.
+ */
+async function weekStart(c: Ctx): Promise<void> {
+  const { state } = c;
+  const flags = state.flags;
+  const snap = refresh(state, c.at);
+  if (!weekStartDue(c, snap)) return;
+  const told = flags.weekStartsTold ?? 0;
+  const part: Part = {
+    kind: 'week_start',
+    lead: stsCopy.weekStart({ name: addressName(state), plan: snap.plan, allowanceToday: snap.day.allowanceToday, today: c.day, tip: told < stsCopy.WEEK_START_TIP_WEEKS }),
+    done: () => { flags.weekStartSentWeek = snap.plan.weekStart; flags.weekStartsTold = told + 1; },
+    // Like a morning reminder with nothing important in it: a promised message (a plan's text, the free week's notice, a subscription
+    // reminder) may still go later today as the day's second (promisedAfterPlainReminder).
+    afterSend: (m) => { if (!tpl.deliveryNotSent(m)) flags.plainReminderDay = c.day; },
+  };
+  await sendProactive(c, [part, ...pick(owedNow(c, snap), ['event', 'sub', 'pay', 'relink', 'large'])]);
 }
 
 // ---------------------------------------------------------------------------
