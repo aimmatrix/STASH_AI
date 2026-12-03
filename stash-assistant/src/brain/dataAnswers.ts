@@ -517,15 +517,16 @@ function notRegularYet(state: UserState, snap: Snapshot, fits?: (t: Txn) => bool
     const name = shownName(t);
     (by.get(name) ?? by.set(name, []).get(name)!).push(t);
   }
+  // (One payment: its amount and day. Several at one company (Apple's many small ones): how many and what they came to.)
   return [...by.entries()].map(([name, xs]) => {
     const latest = [...xs].sort((a, b) => b.date.localeCompare(a.date))[0]!;
-    return { name, amount: -latest.amount, iso: latest.date, count: xs.length };
+    return { name, amount: xs.reduce((sum, t) => sum - t.amount, 0), iso: latest.date, count: xs.length };
   }).sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name)).slice(0, NOT_REGULAR_YET_MAX);
 }
 function notRegularLines(rows: { name: string; amount: Pence; iso: IsoDay; count: number }[]): string {
-  return rows.map((r) => `• ${r.name} ${formatExact(r.amount)} on ${formatDayMonth(r.iso)}${r.count > 1 ? ` (${r.count} payments)` : ''}`).join('\n');
+  return rows.map((r) => (r.count > 1 ? `• ${r.name}: ${r.count} payments, ${formatExact(r.amount)} in all` : `• ${r.name} ${formatExact(r.amount)} on ${formatDayMonth(r.iso)}`)).join('\n');
 }
-const NOT_REGULAR_END = 'When one comes out a second time, I add it to your subscriptions and set it aside.';
+const NOT_REGULAR_END = 'Once I see one come out regularly, I add it to your subscriptions and set it aside.';
 
 /** The subscriptions the engine sees, each with its price and how often, and their monthly total when every one is monthly. */
 export function subscriptionsReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
@@ -553,7 +554,7 @@ export function subscriptionsReply(raw: string, state: UserState, snap: Snapshot
   }
   const lately = notRegularYet(state, snap, scope ? inBank(state, scope.bank) : undefined);
   if (subs.length === 0 && lately.length > 0) {
-    return { text: [`I can't see a regular subscription${from} yet, but these came out lately:`, notRegularLines(lately), NOT_REGULAR_END].join('\n\n') };
+    return { text: [`I can't see a regular subscription${from} yet, but these came out in the last 6 weeks:`, notRegularLines(lately), NOT_REGULAR_END].join('\n\n') };
   }
   if (subs.length === 0) {
     const bills = all.filter((o) => o.kind !== 'housing').sort((a, b) => b.amount - a.amount).slice(0, 4);
@@ -587,7 +588,7 @@ export function subscriptionsReply(raw: string, state: UserState, snap: Snapshot
     : `Your subscriptions${from}, ${totalWords}:`;
   const end = unused ? `Cancel any you don't use with the company itself; once it stops coming out, I stop setting it aside.` : null;
   const totalLine = unused && monthly ? `${formatExact(total)} a month in all.` : null;
-  const also = !unused && lately.length > 0 ? `Also paid lately, not regular yet:\n${notRegularLines(lately)}\n\n${NOT_REGULAR_END}` : null;
+  const also = !unused && lately.length > 0 ? `Also paid in the last 6 weeks, not regular yet:\n${notRegularLines(lately)}\n\n${NOT_REGULAR_END}` : null;
   return { text: [head, lines.join('\n'), [totalLine, end].filter(Boolean).join(' '), also].filter(Boolean).join('\n\n') };
 }
 

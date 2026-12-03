@@ -151,11 +151,19 @@ describe('subscription payments seen once so far are shown under the list', () =
     w.s().txns.push(card('once-1', dayBefore(now, 9), 11.99, 'Spotify'), card('once-2', dayBefore(now, 20), 18.4, 'OPENAI *CHATGPT SUBSCR'), card('old-1', dayBefore(now, 80), 5.99, 'Duolingo'));
     const reply = subscriptionsReply('what are my subscriptions', w.s(), w.snap())!.text;
     expect(reply).toMatch(/^Your subscriptions, £[\d.]+ a month in all:/);
-    expect(reply).toMatch(/Also paid lately, not regular yet:\n• .*£18\.40 on \d+ \w+\n• Spotify £11\.99 on \d+ \w+/);
-    expect(reply).toContain('When one comes out a second time, I add it to your subscriptions and set it aside.');
+    expect(reply).toMatch(/Also paid in the last 6 weeks, not regular yet:\n• .*£18\.40 on \d+ \w+\n• Spotify £11\.99 on \d+ \w+/);
+    expect(reply).toContain('Once I see one come out regularly, I add it to your subscriptions and set it aside.');
     expect(reply).not.toContain('Duolingo');
     // (A payment already in a regular subscription is never repeated underneath.)
-    expect(reply.split('Also paid lately')[1]).not.toContain('Netflix');
+    expect(reply.split('Also paid in the last 6 weeks')[1]).not.toContain('Netflix');
+  });
+
+  it('several payments at one company are one line: how many and what they came to', async () => {
+    const w = await world();
+    const now = w.clock.now();
+    w.s().txns.push(card('ap-1', dayBefore(now, 1), 0.99, 'APPLE.COM/BILL'), card('ap-2', dayBefore(now, 2), 2.99, 'APPLE.COM/BILL'), card('ap-3', dayBefore(now, 4), 4.99, 'APPLE.COM/BILL'), card('ap-4', dayBefore(now, 5), 30, 'APPLE.COM/BILL'));
+    const reply = subscriptionsReply('what are my subscriptions', w.s(), w.snap())!.text;
+    expect(reply).toMatch(/\n• [^\n]*: 4 payments, £38\.97 in all/);
   });
 
   it('with nothing regular yet (about a month of payments), the list is what came out, never "I can\'t see any subscriptions"', async () => {
@@ -164,7 +172,7 @@ describe('subscription payments seen once so far are shown under the list', () =
     const s = w.s();
     s.txns = [card('n-1', dayBefore(now, 12), 12.99, 'Netflix'), card('n-2', dayBefore(now, 5), 11.99, 'Spotify'), card('n-3', dayBefore(now, 3), 4.2, 'Corner Cafe')];
     const reply = subscriptionsReply('what are my subscriptions', s, refresh(s, now))!.text;
-    expect(reply).toMatch(/^I can't see a regular subscription yet, but these came out lately:\n\n• Netflix £12\.99 on \d+ \w+\n• Spotify £11\.99 on \d+ \w+\n\nWhen one comes out a second time/);
+    expect(reply).toMatch(/^I can't see a regular subscription yet, but these came out in the last 6 weeks:\n\n• Netflix £12\.99 on \d+ \w+\n• Spotify £11\.99 on \d+ \w+\n\nOnce I see one come out regularly/);
     expect(reply).not.toContain('Corner Cafe');
   });
 
