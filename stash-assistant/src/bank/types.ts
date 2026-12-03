@@ -158,6 +158,12 @@ export interface BankProvider {
    * Absent: the provider keeps no credential to revoke (the demo bank).
    */
   revoke?(credential: string): Promise<void>;
+  /**
+   * 3 Dec 2026 (Fena only): keeps a UK consent going for another 90 days with no trip to the bank (the person confirms with Stash, the
+   * FCA's 90-day reconfirmation). Given the clear credential for this call only. Resolves with the new end date when the provider gave
+   * one; rejects when it did not renew. Absent: the provider needs the bank's own approval again (the re-link link).
+   */
+  renew?(credential: string): Promise<{ consentExpiresAt?: string }>;
 }
 
 /** The bank no longer lets Stash read the account: the consent expired or was revoked. The user has to link again. */
