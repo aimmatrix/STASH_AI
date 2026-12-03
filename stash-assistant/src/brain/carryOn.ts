@@ -38,7 +38,7 @@ import { featureOn, groupRequestsOn, requestsOn, sendLaterOn, sendMoneyOn } from
 import { groupSentence, readGroupSentence } from './groupLoose';
 import { normaliseText } from './rules';
 import { amountWords, ownGoalAndAccountNames, typedAmounts } from './actionWords';
-import { readSendSentence } from './sendMoneyTurn';
+import { openBookings, readSendSentence } from './sendMoneyTurn';
 import { readWhen } from './sendWhen';
 import { parseRequestAsk } from './requestTurn';
 import { parseSplitWords, splitOn } from './splitTurn';
@@ -186,6 +186,21 @@ const SHOW: Readonly<Record<string, () => boolean>> = {
   'my payees': () => sendMoneyOn(),
 };
 
+/**
+ * WhatsApp tester, 3 Dec 2026: "check my subscriptions" and then "yes do that" were carried to "scheduled payments" and answered "You
+ * have no payments booked". Subscriptions, bills and direct debits are payments the bank takes, never ones booked through Stash. The
+ * booked list is carried to only when the text is not about those, and only when something is booked or the text itself says booked,
+ * scheduled or later (else "You have no payments booked" answers a question nobody asked).
+ */
+const BANK_TAKES = /\b(?:subscri\w*|subs|bills?|direct debits?|standing orders?|recurring|regular payments?|memberships?|netflix|spotify|renew\w*)\b/;
+const BOOKED_WORDS = /\b(?:book|booked|booking|bookings|schedul\w*|later|set up to go|lined up)\b/;
+function showFits(s: string, raw: string, state: UserState): boolean {
+  if (s !== 'scheduled payments') return true;
+  const t = normaliseText(raw);
+  if (BANK_TAKES.test(t)) return false;
+  return openBookings(state).length > 0 || BOOKED_WORDS.test(t);
+}
+
 /** Every word (letters or digits, apostrophes kept) in these texts, lower case. */
 function wordsOf(texts: readonly string[]): Set<string> {
   const out = new Set<string>();
@@ -228,7 +243,7 @@ function checkCarryOnce(say: unknown, raw: string, sources: readonly string[], c
   if (!s) return null;
   // (The same words as they typed are no carry-on: the text stands on its own and is read as it is.)
   if (s === normaliseText(raw).replace(/[?!.]+$/, '').trim()) return null;
-  if (s in SHOW) return SHOW[s]() ? { kind: 'show', sentence: s } : null;
+  if (s in SHOW) return SHOW[s]() && showFits(s, raw, c.state) ? { kind: 'show', sentence: s } : null;
   const all = [raw, ...sources];
   const amounts = new Set<Pence>();
   for (const t of all) for (const a of typedAmounts(t)) amounts.add(a);
