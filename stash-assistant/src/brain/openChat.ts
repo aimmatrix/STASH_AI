@@ -1119,7 +1119,13 @@ export function whoSentReply(raw: string, state: UserState, snap: Snapshot): str
 /** Someone in the bank payments goes by this typed name (a slip in it allowed): the bank's records can answer a question about them. */
 export function personInRecords(state: UserState, typed: string): boolean {
   const words = typed.toLowerCase().split(/[^\p{L}\p{N}']+/u).filter((w) => w.length >= 2);
-  return words.length > 0 && words.length <= 4 && nearNames(words, peopleOf(state.txns.filter((x) => !isOwnMove(x) && x.type !== 'transfer_own'))).length > 0;
+  if (words.length === 0 || words.length > 4) return false;
+  if (nearNames(words, peopleOf(state.txns.filter((x) => !isOwnMove(x) && x.type !== 'transfer_own'))).length > 0) return true;
+  // Own-name follow-up (live check, 3 Dec 2026): "how much have I sent Muhammad Usman" (their own name, now moves between their
+  // accounts) fell to "Through me you've sent Muhammad £30" again. A person's name on moves between their own accounts is in the
+  // records too: personPaymentsReply answers it, as moves. (An account's product name, "Saver", is no person: other answers have it.)
+  return state.txns.some((x) => (isOwnMove(x) || x.type === 'transfer_own') && looksLikePerson(x)
+    && nearNames(words, [{ words: `${x.counterparty ?? ''} ${x.description ?? ''}`.toLowerCase().split(/[^\p{L}\p{N}']+/u).filter(Boolean), value: 1 }]).length > 0);
 }
 
 function looseAsk(t: string, people: { words: string[]; value: string }[]): PersonAsk | null {
