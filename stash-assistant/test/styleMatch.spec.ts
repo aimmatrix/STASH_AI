@@ -12,7 +12,7 @@ import { buildChatContext, refresh } from '../src/brain/context';
 import { createDemoBank } from '../src/bank';
 import { createCategoryLibrary } from '../src/engine/categoryLibrary';
 import { styleMatchOn } from '../src/features';
-import { leanOf, matchedTone, matchedToneFor, STYLE_MATCH_MIN_TEXTS } from '../src/brain/styleMatch';
+import { leanOf, matchedTone, matchedToneFor, STYLE_MATCH_MIN_TEXTS, TONE_MEANS } from '../src/brain/styleMatch';
 import { applyStyleChange, readStylePref, type StyleChange } from '../src/brain/replyStyle';
 import type { Deps, InboundMessage, UserState } from '../src/types';
 
@@ -96,8 +96,31 @@ describe('what a model is told', () => {
   it('nothing they typed is in what the model is told, and nothing is saved', async () => {
     vi.stubEnv('STYLE_MATCH_ENABLED', '1');
     const w = await person(CASUAL);
-    expect(Object.keys(w.style()).sort()).toEqual(['length', 'tone']);
+    expect(Object.keys(w.style()).sort()).toEqual(['length', 'tone', 'toneMeans']);
     expect(w.state().replyStyle).toBeUndefined();
+  });
+
+  // Live, 3 Dec 2026: with only the word "casual", a relaxed text still got "It is common to find spending rises on weekends.".
+  it('the tone goes with what it means, in fixed words written in the code', async () => {
+    vi.stubEnv('STYLE_MATCH_ENABLED', '1');
+    const casual = await person(CASUAL);
+    expect(casual.style().toneMeans).toBe(TONE_MEANS.casual);
+    expect(TONE_MEANS.casual).toContain('the way a friend texts back');
+    expect(TONE_MEANS.casual).toContain('No slang or text-speak of your own');
+    expect((await person(FORMAL)).style().toneMeans).toBe(TONE_MEANS.formal);
+    // A tone they asked for is explained the same way; no tone, nothing.
+    applyStyleChange(casual.state(), { set: { tone: 'blunt' }, clear: [] }, new Date('2026-11-13T09:00:00Z'));
+    expect([casual.style().tone, casual.style().toneMeans]).toEqual(['blunt', TONE_MEANS.blunt]);
+    expect((await person(CASUAL.slice(0, 2))).style().toneMeans).toBeUndefined();
+    // Every tone has its words, and none of them is long (it rides with every reply for that person).
+    expect(Object.keys(TONE_MEANS).sort()).toEqual(['blunt', 'casual', 'formal', 'gentle']);
+    for (const words of Object.values(TONE_MEANS)) expect(words.length).toBeLessThan(260);
+  });
+
+  it('the switch off: a tone they asked for is sent as before, with nothing added', async () => {
+    const w = await person(CASUAL);
+    applyStyleChange(w.state(), { set: { tone: 'gentle' }, clear: [] }, new Date('2026-11-13T09:00:00Z'));
+    expect(w.style()).toEqual({ length: 'normal', tone: 'gentle' });
   });
 
   it('what they asked for wins', async () => {

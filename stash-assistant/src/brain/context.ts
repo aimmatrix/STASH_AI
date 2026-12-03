@@ -41,11 +41,16 @@ function styleHints(state: UserState, topic?: PromptTopic): { style: Record<stri
   // STYLE_MATCH_ENABLED=1 only: with no tone of their own set, the reply follows how they text (brain/styleMatch.ts). The same two
   // fixed values the prompt already knows; what they asked for always wins.
   const matched = !s.tone && styleMatchOn() ? matchedToneFor(state) : null;
-  return { style: { ...styleForPrompt(s), ...(matched ? { tone: matched } : {}), length: replyDetailFor(state, topic) }, ...(s.callMe ? { callMe: s.callMe } : {}) };
+  // (The same switch: the tone in force, theirs or the matched one, goes with what it means in fixed words, styleMatch.ts TONE_MEANS.)
+  const tone = styleMatchOn() ? s.tone ?? matched : null;
+  return {
+    style: { ...styleForPrompt(s), ...(matched ? { tone: matched } : {}), ...(tone ? { toneMeans: TONE_MEANS[tone] } : {}), length: replyDetailFor(state, topic) },
+    ...(s.callMe ? { callMe: s.callMe } : {}),
+  };
 }
 import { privateModeOn } from '../lock/privateMode';
 import { styleMatchOn } from '../features';
-import { matchedToneFor } from './styleMatch';
+import { matchedToneFor, TONE_MEANS } from './styleMatch';
 import { capByBalance } from '../engine/balanceCap';
 import { replyingToFor } from './replyingTo'; // transport quality push (D3)
 

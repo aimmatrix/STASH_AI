@@ -56,3 +56,16 @@ export function matchedToneFor(state: Pick<UserState, 'inbox' | 'flags'>): Extra
   if (state.flags.styleMatchOff) return null;
   return matchedTone((state.inbox as readonly InboundMessage[]).map((m) => m.text ?? ''));
 }
+
+/**
+ * Live, 3 Dec 2026: with only the word "casual" in CONTEXT, a relaxed text ("ngl weekends r killing my budget lol") still got "It is
+ * common to find spending rises on weekends.". What each tone means, in fixed words written here (never a person's own), sent beside
+ * the tone as CONTEXT replyStyle.toneMeans. In CONTEXT, not the fixed prompt: only a reply for someone with a tone carries it.
+ */
+export const TONE_MEANS: Record<ReplyTone, string> = {
+  casual: 'Relaxed, the way a friend texts back: contractions ("it\'s", "you\'ve"), short everyday words, and a plain "Yeah" or "Nah" to open when it fits. '
+    + 'Never stiff ("It is common to", "I do not have"). No slang or text-speak of your own.',
+  formal: 'Tidy, complete sentences in a polite, measured voice. No slang.',
+  blunt: 'Straight to the point. No cushioning and no reassurance.',
+  gentle: 'Kind and reassuring. Never a telling-off.',
+};
