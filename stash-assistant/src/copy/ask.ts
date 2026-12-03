@@ -1,6 +1,6 @@
 // Conversation push (17 Nov 2026, tester D): the wording of the code answers in brain/askAnswers.ts. Every one leads with exactly what
 // was asked, says the period it is about, and is short enough for one chat bubble. Figures come in already formatted.
-import { bold, bulletLines, paragraphs } from './format';
+import { bold, bulletLines, money, paragraphs } from './format';
 
 export const FOOD_TOGETHER = 'I count eating out and groceries together as food.';
 
@@ -68,6 +68,12 @@ export function periodSpent(period: string, total: { total: string } | { spent: 
 }
 
 export const NO_PAY_SEEN = "I can't see a regular pay coming in yet, so I can't say when it lands. If it goes into an account you haven't linked, text \"link bank\" to add it.";
+/** PEOPLE_MONEY_ENABLED=1: no regular pay to name a day for, and the question about the money people send follows in the same message. */
+export const NO_PAY_BUT_PEOPLE = "I can't see a regular pay coming in yet.";
+/** PEOPLE_MONEY_ENABLED=1, after their yes: the money people send has no day to name; what it is planned on instead. */
+export function peoplePay(monthly: number): string {
+  return `The money people send you comes at no fixed time, so I can't say when the next lands. I'm planning on about ${money(monthly)} a month from them.`;
+}
 export function payDay(day: string, days: number, from: string, others: string[] = []): string {
   const first = `${bold(`Your next pay is due ${day}`)}${days > 0 ? ` (${days} day${days === 1 ? '' : 's'})` : ' (today)'}: ${from}.`;
   // (Live findings L4: several incomes, the others named with their next day.)

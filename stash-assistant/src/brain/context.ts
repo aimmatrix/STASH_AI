@@ -49,7 +49,7 @@ function styleHints(state: UserState, topic?: PromptTopic): { style: Record<stri
   };
 }
 import { privateModeOn } from '../lock/privateMode';
-import { styleMatchOn } from '../features';
+import { peopleMoneyOn, styleMatchOn } from '../features';
 import { matchedToneFor, TONE_MEANS } from './styleMatch';
 import { capByBalance } from '../engine/balanceCap';
 import { replyingToFor } from './replyingTo'; // transport quality push (D3)
@@ -67,7 +67,7 @@ function build(state: UserState, now: Date, replan: boolean): Snapshot {
   // first (an answer, an undo, a credit that pays a share), then the figures are made from the payments with a repaid share netted
   // against its spend and a credit still being asked about held (brain/splitPaid.ts). The stored payments are never changed.
   settleSplits(state, now);
-  const analysis = withCurrency(state.profile.currency ?? currentCurrency(), () => analyse({ txns: splitAnalysisTxns(state), asOf: today, rules: state.rules, prior: state.questions, mergeVariableIncome: true }));
+  const analysis = withCurrency(state.profile.currency ?? currentCurrency(), () => analyse({ txns: splitAnalysisTxns(state), asOf: today, rules: state.rules, prior: state.questions, mergeVariableIncome: true, ...(peopleMoneyOn() ? { peopleMoney: true } : {}) }));
   state.analysis = analysis;
   state.questions = analysis.questions;
   const usualWeek = usualWeekOf(analysis);

@@ -105,7 +105,7 @@ const SAFE_ANSWER: Record<QuestionKind, string> = {
   p2p_in: '2', p2p_out: '1', amount_changed: '1', maybe_refund: '1', variable_income: '1',
   few_sightings: '1', missing_payment: '2', duplicate_sub: '1', unknown_merchant: '4', large_one_off: '2', own_or_spend: '2',
   // Run 7 (task 9.1): never raised yet. split_paid '2' never marks a share paid; basket '2' saves no "same as usual".
-  basket: '2', split_paid: '2',
+  basket: '2', split_paid: '2', people_in: '2',
 };
 
 export async function runScenario(deps: Deps, userId: string, id: ScenarioId): Promise<string | void> {

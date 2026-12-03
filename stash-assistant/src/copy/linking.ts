@@ -380,7 +380,7 @@ function digestLines(f: DigestFigures): string[] {
  * ("No goal for now"). A goal that was set is always named, even when it takes the week to nothing (never "your bills come to more
  * than I can see" on its own while a goal is part of why).
  */
-export function budget(i: { plan: WeekPlan; allowanceToday: Pence; goals: Goal[]; goalDropped?: boolean; ask?: boolean; remind?: boolean }): string {
+export function budget(i: { plan: WeekPlan; allowanceToday: Pence; goals: Goal[]; goalDropped?: boolean; ask?: boolean; remind?: boolean; /** PEOPLE_MONEY_ENABLED=1: the question about the money people send, with its options, in place of the shortfall question. */ askText?: string }): string {
   const { plan } = i;
   const active = i.goals.filter((g) => g.status === 'active' && g.weeklyContribution > 0);
   const goalName = active.length === 1 ? `your ${active[0].name.toLowerCase()} goal` : 'your goals';
@@ -389,7 +389,7 @@ export function budget(i: { plan: WeekPlan; allowanceToday: Pence; goals: Goal[]
     const lead = i.goalDropped ? `No goal for now, and ${bills.charAt(0).toLowerCase()}${bills.slice(1)}` : bills;
     // CORE_THREE_ENABLED=1 (`ask`): the shortfall question itself ends the message (its 1 / 2 answer the 'shortfall' flow), so it is the
     // one question of the sign-up turn and never a third message.
-    const end = i.ask ? SHORTFALL_ASK : "Text me if I've missed some money coming in.";
+    const end = i.askText ?? (i.ask ? SHORTFALL_ASK : "Text me if I've missed some money coming in.");
     // New-user review (3 Dec 2026): with no REGULAR money in (irregular pay, a new account) the line under "£917 came in" said the
     // bills "come to more than I can see coming in". The real reason is said instead: nothing regular to plan a week on yet.
     if (plan.incomeWeekly <= 0 && active.length === 0) {

@@ -7,6 +7,7 @@ import type { Analysis, AnswerRule, Category, IncomeStream, IsoTime, Pence, Ques
 import { formatExact, formatMoney, parseMoney } from '../money';
 import { normaliseKey, slugKey } from './normalise';
 import { transferKey } from './moves';
+import { peopleMoneyMonthly } from './income';
 import { saysOwnMove } from '../bank/own';
 import { bankName, joinList } from './questions';
 import { basketNoted } from '../copy/basket';
@@ -40,6 +41,8 @@ export const YES_NO_KINDS = new Set<QuestionKind>([
   'amount_changed', 'maybe_refund', 'variable_income', 'few_sightings', 'missing_payment', 'duplicate_sub', 'large_one_off',
   // Task 11.4 ("Is that Jay's £20 for dinner?", "Has Jay paid the £20?"): none exists with SPLIT_ENABLED unset.
   'split_paid',
+  // PEOPLE_MONEY_ENABLED=1 ("... Want me to plan your week on about £700 a month from them?"): none exists unset.
+  'people_in',
 ]);
 
 function keyFor(kind: QuestionKind, meaning: string): string | undefined {
@@ -189,6 +192,12 @@ export function matchFreeText(q: Question, text: string): { optionKey: string } 
       if (yes || has(/^(?:it has|they have|(?:he|she|they)(?:'s|'ve| has| have) paid|paid|it'?s (?:arrived|in|there)|arrived|came in|yes it is|that'?s (?:them|him|her|it))\b/)) return pick('repayment');
       return null;
     }
+    case 'people_in': {
+      // FAIL-SAFE (money in): a no, a gift, or money being paid back never plans the week on it; only a yes or their own word for it does.
+      if (no || has(NEG_INCOME) || has(PAYBACK) || has(GIFT) || has(/\b(?:don'?t|do not|not regular|one[- ]?off|can'?t rely|can'?t count)\b/)) return pick('not_regular');
+      if (yes || has(INCOME_WORDS) || has(/\b(?:plan (?:with|on) (?:it|that|them)|count (?:it|that|them)|use (?:it|that)|live on|(?:that'?s|it'?s) what i (?:live|get by) on|my (?:mum|dad|parents|family))\b/)) return pick('plan_with_it');
+      return null;
+    }
     case 'large_one_off': {
       if (has(/\bnot (?:a )?one[- ]?off\b/) || has(/\b(?:regular|regularly|often|every (?:month|week)|monthly|weekly|keep (?:buying|paying)|usual|normal)\b/) || no) return pick('regular');
       if (has(/\b(?:one[- ]?off|once|just once|single|one time|one-time|treat|special|never again)\b/) || yes) return pick('one_off');
@@ -272,7 +281,7 @@ export function applyAnswer(i: {
   };
 }
 
-const IN_KINDS = new Set<QuestionKind>(['p2p_in', 'maybe_refund', 'variable_income']);
+const IN_KINDS = new Set<QuestionKind>(['p2p_in', 'maybe_refund', 'variable_income', 'people_in']);
 
 /**
  * The pay streams a MERGED variable_income question is about (subjectId 'ROOFOODS LTD+UBER BV'), or [] for an ordinary one. A subject that
@@ -320,6 +329,14 @@ function outcomeFor(a: Analysis, q: Question, meaning: string, amount: Pence | n
       if (meaning === 'income') return { rules: [rule('income')], note: `I'll count ${key} as income.` };
       if (meaning === 'payback') return { rules: [rule('payback')], note: `I won't count ${key} as income.` };
       return { rules: [rule('ignore')], note: `I won't count ${key} as income.` };
+
+    case 'people_in': {
+      // PEOPLE_MONEY_RULE (engine/income.ts): one rule under PEOPLE_MONEY_KEY; a yes plans on a quiet month of all of it together.
+      const monthly = peopleMoneyMonthly(a.txns, a.incomes, a.asOf);
+      return meaning === 'plan_with_it'
+        ? { rules: [rule('income')], note: `I'll plan on about ${formatMoney(monthly)} a month from people.` }
+        : { rules: [rule('ignore')], note: `I won't plan on money from people.` };
+    }
 
     case 'p2p_out': {
       const amt = obligation ? formatMoney(obligation.amount) : 'that money';

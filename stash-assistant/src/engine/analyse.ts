@@ -23,6 +23,8 @@ export interface AnalyseInput {
   prior?: Question[]; // persisted question state; statuses are carried over by question id
   /** The chat asks one question for all the pay that changes a lot (engine/questions.ts mergeVariableIncome). */
   mergeVariableIncome?: boolean;
+  /** PEOPLE_MONEY_ENABLED=1 (engine/income.ts PEOPLE_MONEY_RULE): money from people is asked about, and planned, together. */
+  peopleMoney?: boolean;
 }
 
 /** Money-out txns whose payee the user has called a one-off. */
@@ -39,12 +41,12 @@ export function analyse(i: AnalyseInput): Analysis {
   const rules = i.rules ?? [];
   // Moves between the user's own accounts and a card's own payments are told apart first (engine/moves.ts), and a refund is matched to its purchase (engine/refunds.ts).
   const txns = categoriseAll(matchRefunds(resolveMoves(i.txns.filter((t) => t.date <= i.asOf), i.asOf, rules)), rules);
-  const incomes = detectIncome(txns, i.asOf, rules);
+  const incomes = detectIncome(txns, i.asOf, rules, i.peopleMoney ? { peopleMoney: true } : {});
   const incomeWeekly = incomes.filter((s) => s.counted).reduce((s, x) => s + x.weeklyEstimate, 0);
   const obligations = detectObligations(txns, i.asOf, { rules, incomeWeekly });
   const spending = spendingProfile(withoutOneOffs(txns, rules), obligations, i.asOf);
   const first = txns.reduce<IsoDay | undefined>((m, t) => (!m || t.date < m ? t.date : m), undefined);
-  const questions = buildQuestions({ txns, incomes, obligations, spending, asOf: i.asOf, rules, ...(i.mergeVariableIncome ? { mergeVariableIncome: true } : {}) }, i.prior);
+  const questions = buildQuestions({ txns, incomes, obligations, spending, asOf: i.asOf, rules, ...(i.mergeVariableIncome ? { mergeVariableIncome: true } : {}), ...(i.peopleMoney ? { peopleMoney: true } : {}) }, i.prior);
   return {
     asOf: i.asOf,
     historyDays: first ? diffDays(first, i.asOf) : 0,

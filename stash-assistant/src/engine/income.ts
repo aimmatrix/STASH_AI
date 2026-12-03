@@ -112,6 +112,38 @@ export function irregularMonthlyPlan(totals: number[]): number | undefined {
 const monthlyToWeekly = (perMonth: number): Pence => Math.max(0, Math.round((perMonth * 12) / 52));
 
 /**
+ * PEOPLE_MONEY_RULE (owner, 3 Dec 2026, PEOPLE_MONEY_ENABLED=1; the owner's own account): someone whose money comes from people (family
+ * sending what they can, when they can) had every payer held as uncertain, so the week was planned at nothing, and was asked about
+ * each person one at a time. With the switch on:
+ *   - a stream is PEOPLE MONEY when it comes from a person, has no answer of its own, and they have not sent that person half as much
+ *     or more in return (money going both ways is friends settling up: that stays one question per person, as before);
+ *   - the people-money streams are asked about TOGETHER, once (engine/questions.ts people_in), under PEOPLE_MONEY_KEY;
+ *   - a yes counts them, planned by calendar month as pay with no rhythm is (IRREGULAR_MONTHLY_RULE: the low quartile of the full
+ *     months, all people together), so a one-off gift or one good month never lifts the week;
+ *   - a no, or no answer, leaves every one of them uncounted (UNCERTAIN_MONEY_RULE), as before.
+ * An answer about one person (a rule under their own key) always wins over the answer about people together.
+ */
+export const PEOPLE_MONEY_KEY = '__people_money__';
+
+/** The answer to the people-money question, if one was given: the last rule under PEOPLE_MONEY_KEY. */
+export function peopleMoneyAnswer(rules: readonly AnswerRule[]): 'yes' | 'no' | undefined {
+  let found: 'yes' | 'no' | undefined;
+  for (const r of rules) if (r.key === PEOPLE_MONEY_KEY) found = r.meaning === 'income' ? 'yes' : 'no';
+  return found;
+}
+
+/** What the people-money streams together are planned on, in pence a month (PEOPLE_MONEY_RULE): 0 with no full month to go by. */
+export function peopleMoneyMonthly(txns: readonly Txn[], streams: readonly IncomeStream[], asOf: IsoDay): Pence {
+  const all = txns.filter((t) => t.date <= asOf);
+  if (all.length === 0) return 0;
+  const historyStart = all.reduce<IsoDay>((min, t) => (t.date < min ? t.date : min), asOf);
+  const months = planMonths(historyStart, asOf);
+  if (months.length === 0) return 0;
+  const ids = new Set(streams.filter((s) => s.people).flatMap((s) => s.txnIds));
+  return Math.max(0, Math.round(irregularMonthlyPlan(monthTotals(all.filter((t) => ids.has(t.id)), months)) ?? 0));
+}
+
+/**
  * PAY_WORDING: a credit says it is pay. SALARY, WAGES or PAYROLL on their own; PAY or SAL (a Nigerian bank's short form) only
  * beside a company marker (LTD, LIMITED, PLC, LLP, INC): 'ACME LTD PAY'. Never 'PAY BACK', 'PAY OUT', 'PAY FOR', 'APPLE PAY',
  * 'MONZO PAY', 'TOP UP', 'CLAIM' or 'EXPENSES' (money back, not pay).
@@ -289,9 +321,20 @@ function nextTermlyAfter(cycle: Map<number, number>, day: IsoDay): IsoDay | unde
   return best;
 }
 
-export function detectIncome(txns: Txn[], asOf: IsoDay, rules: AnswerRule[] = []): IncomeStream[] {
+export function detectIncome(txns: Txn[], asOf: IsoDay, rules: AnswerRule[] = [], o: { peopleMoney?: boolean } = {}): IncomeStream[] {
   const all = txns.filter((t) => t.date <= asOf);
   const historyStart = all.reduce<IsoDay>((min, t) => (t.date < min ? t.date : min), asOf);
+  // PEOPLE_MONEY_RULE: what they have sent each person, to tell money that only comes in from friends settling up.
+  const peopleOn = !!o.peopleMoney;
+  const peopleYes = peopleOn && peopleMoneyAnswer(rules) === 'yes';
+  const sentTo = new Map<string, number>();
+  if (peopleOn) {
+    for (const t of all) {
+      if (t.amount >= 0 || !isPersonToPerson(t)) continue;
+      const k = slugKey(normaliseKey(t));
+      sentTo.set(k, (sentTo.get(k) ?? 0) - t.amount);
+    }
+  }
 
   const groups = new Map<string, Txn[]>();
   for (const t of all) {
@@ -437,6 +480,8 @@ export function detectIncome(txns: Txn[], asOf: IsoDay, rules: AnswerRule[] = []
     let status: IncomeStream['status'];
     let counted: boolean;
     const rule = ruleFor(key, rules);
+    // PEOPLE_MONEY_RULE: from a person, no answer of its own, and not someone they pay back in turn.
+    const people = peopleOn && kind === 'person' && !rule && (sentTo.get(slugKey(key)) ?? 0) * 2 < amounts.reduce((a, b) => a + b, 0);
     if (rule?.meaning === 'income') {
       status = 'confirmed'; counted = true;
       if (rule.weeklyEstimate !== undefined) weeklyEstimate = rule.weeklyEstimate;
@@ -444,6 +489,11 @@ export function detectIncome(txns: Txn[], asOf: IsoDay, rules: AnswerRule[] = []
     } else if (rule) {
       status = 'excluded'; counted = false;
       reasons.push(`You told me this is not income (${rule.meaning.replace('_', ' ')})`);
+    } else if (people && peopleYes) {
+      // Planned with every other person's money, by calendar month (the shared plan below sets the final figure).
+      status = 'confirmed'; counted = true; planByMonth = true;
+      weeklyEstimate = monthlyToWeekly(months.length > 0 ? irregularMonthlyPlan(monthTotals(g, months)) ?? 0 : 0);
+      reasons.push('You told me to plan with the money people send you');
     } else if (kind === 'person' || stopped || single || (planByMonth && (months.length < 3 || !paysByPlan)) || unplaced) {
       // Uncertain money in is not income until answered (UNCERTAIN_MONEY_RULE, engine/uncertain.ts). One pay seen once is
       // uncertain too: it is not assumed to repeat until the user says it is regular. So is pay with no rhythm and fewer than 3
@@ -472,6 +522,7 @@ export function detectIncome(txns: Txn[], asOf: IsoDay, rules: AnswerRule[] = []
       cadence, pattern, typicalAmount, weeklyEstimate,
       txnIds: g.map((t) => t.id), confidence, status, counted, reasons,
     };
+    if (people) stream.people = true;
     if (dom !== undefined) stream.dayOfMonth = dom;
     if (cadence === 'semi_monthly' && cad.daysOfMonth) stream.daysOfMonth = cad.daysOfMonth; // R4-2
     if (nextExpected) stream.nextExpected = nextExpected;

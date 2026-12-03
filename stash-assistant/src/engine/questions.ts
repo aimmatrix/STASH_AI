@@ -16,6 +16,7 @@ import { formatExact, formatMoney } from '../money';
 import { coefficientOfVariation, median } from './cadence';
 import { categorise } from './categorise';
 import { isDiscretionarySpend } from './filters';
+import { PEOPLE_MONEY_KEY, peopleMoneyAnswer, peopleMoneyMonthly } from './income';
 import { isCardCompanyPayment, transferKey } from './moves';
 import { isPersonToPerson, normaliseKey, slugKey, titleCaseKey } from './normalise';
 import { decodeSplitAsk } from './splitMatch';
@@ -33,6 +34,8 @@ export interface BuildQuestionsInput {
    * see the merged question below.
    */
   mergeVariableIncome?: boolean;
+  /** PEOPLE_MONEY_ENABLED=1 (engine/income.ts PEOPLE_MONEY_RULE): one question about all the money people send, not one per person. */
+  peopleMoney?: boolean;
 }
 
 // Thresholds from PLAN.md section 2 ("Questions").
@@ -44,6 +47,7 @@ const UNKNOWN_SHARE = 0.05;          // of discretionary spend
 const UNKNOWN_WEEKS = 8;
 const ONE_OFF_SHARE = 0.25;          // of monthly counted income
 const ONE_OFF_DAYS = 90;
+const PEOPLE_MONEY_MIN = 2000;       // pence a month: below it there is nothing worth planning a week on
 
 export function questionId(kind: QuestionKind, subject: string): string {
   return `q_${kind}_${slugKey(subject)}`;
@@ -56,7 +60,7 @@ const STATUS_ORDER: Record<Question['status'], number> = { queued: 0, asked: 0, 
  * every money question, whatever their impact (money questions rank first). With BASKETS_ENABLED unset none exists, so the order
  * of every other question is exactly as before.
  */
-const rankOf = (q: Question): number => (q.kind === 'basket' ? 1 : q.kind === 'split_paid' ? splitRank(q) : 0);
+const rankOf = (q: Question): number => (q.kind === 'basket' ? 1 : q.kind === 'split_paid' ? splitRank(q) : q.kind === 'people_in' ? -1 : 0);
 
 /**
  * Task 11.4: a split_paid question about a credit (money held until it is answered) ranks with the money questions; a nudge or a
@@ -208,8 +212,30 @@ export function buildQuestions(i: BuildQuestionsInput, prior: Question[] = []): 
     return ts.length > 0 && ts.filter(isPersonToPerson).length * 2 > ts.length;
   };
 
+  // --- 0. people_in (PEOPLE_MONEY_RULE, engine/income.ts): ONE question about all the money people send ---
+  // Asked when that money is more than the pay Stash counts (so it is what the week should be planned on), and until it is answered
+  // or let go. While it is open the people it speaks for are not asked about one by one; a no, or letting it go, brings those back.
+  const covered = new Set<string>();
+  if (i.peopleMoney && peopleMoneyAnswer(rules) === undefined
+    && !prior.some((p) => p.id === questionId('people_in', PEOPLE_MONEY_KEY) && (p.status === 'skipped' || p.status === 'answered'))) {
+    const people = incomes.filter((s) => s.people && s.status === 'needs_answer');
+    const monthly = peopleMoneyMonthly(i.txns, people, asOf);
+    const weekly = Math.round((monthly * 12) / 52);
+    const countedWeekly = incomes.filter((s) => s.counted).reduce((a, s) => a + s.weeklyEstimate, 0);
+    if (people.length > 0 && monthly >= PEOPLE_MONEY_MIN && weekly > countedWeekly) {
+      const received = (s: IncomeStream): number => txnsOf(s.txnIds).reduce((a, t) => a + t.amount, 0);
+      const top = [...people].sort((a, b) => received(b) - received(a) || a.id.localeCompare(b.id))[0];
+      const who = people.length === 1 ? `${titleCaseKey(top.key)} sends you money` : `People like ${titleCaseKey(top.key)} send you money`;
+      out.push(ask('people_in', PEOPLE_MONEY_KEY,
+        `${who}. Want me to plan your week on about ${formatMoney(monthly)} a month from them?`,
+        ['Yes, plan with it', 'No'], [{ type: 'none' }, { type: 'none' }], weekly));
+      for (const s of people) covered.add(s.key);
+    }
+  }
+
   // --- 1. p2p_in: money in from a person that we cannot place ---
   for (const s of incomes) {
+    if (covered.has(s.key)) continue;
     // A person, or any other payer Stash left uncounted and cannot place: never left in limbo without a question. (Two payments
     // on a cycle from a non-person are asked as few_sightings below instead.)
     // A pay seen once is asked about as few_sightings below, so it is never asked twice.

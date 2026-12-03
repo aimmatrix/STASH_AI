@@ -152,6 +152,7 @@ import { AMOUNT_CHANGE, CLEAR_CANCEL, CORRECTION_ANY, HARMLESS, pastYesFillers, 
 import { correctionShape, correctsLast, followUpShape, goalsNamedIn, kindsOf, plainForCode, questionShape, rulesOwnQuestion } from './askRead';
 import { accountCompareReply, asksSomething as asksQuestion, cantLine, codeAnswer, gotLead, namesOther, namesShop, payDayReply, shortMonthReply, type CodeReply } from './askAnswers';
 import * as askCopy from '../copy/ask';
+import { peopleQuestionAgain, peopleQuestionAsked } from './peopleMoney';
 import { sandboxTransfersTurn } from './sandboxTransfers';
 import { describeOwe, oweTurn, readNeed, undoOwe } from './oweTurn';
 import { largePaymentTurn } from './largePaymentTurn';
@@ -3161,6 +3162,17 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // other incomes with their next day, or plainly that none is seen and what would help.)
   if (!c.images && payDayReply(raw, state, snap)) {
     const pd = payDayReply(raw, state, await currentSnapshot(c, snap));
+    // PEOPLE_MONEY_ENABLED=1 (brain/peopleMoney.ts): no pay is counted, but people send them money: the one question about it is the
+    // useful answer (a yes sets their week at once), never a pay day guessed from a friend's transfers. Not while another question
+    // waits, and never about a past day.
+    if (pd && !c.asOf && !state.flow && !state.analysis?.incomes.some((s) => s.counted)) {
+      const pq = peopleQuestionAgain(state, c.now);
+      if (pq) {
+        await sayLocked(c, 'question', 'question', copy.appendQuestion(askCopy.NO_PAY_BUT_PEOPLE, pq)); // (security S4.4: it names a payer)
+        peopleQuestionAsked(state, pq, c.now);
+        return;
+      }
+    }
     // (Their own note about pay, "I get paid on the 25th", rides it in their words, as it rode the model's answer: router.ts noteLineFor.)
     if (pd) { if (c.asOf) c.figures = true; c.readOnly = true; await sayCode(c, { ...pd, text: withNoteLine(pd.text, noteLineFor(state, raw, c.now)) }); return; }
   }

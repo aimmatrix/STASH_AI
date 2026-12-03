@@ -98,6 +98,11 @@ export interface IncomeStream {
   status: ItemStatus;
   counted: boolean;         // true only when status is confirmed or assumed
   reasons: string[];
+  /**
+   * PEOPLE_MONEY_ENABLED=1 only (engine/income.ts PEOPLE_MONEY_RULE): money a person sends them, with no answer of its own, from
+   * someone they do not pay back in turn. These streams are asked about, and planned, together.
+   */
+  people?: true;
 }
 
 export interface Obligation {
@@ -130,7 +135,9 @@ export type QuestionKind = 'p2p_in' | 'p2p_out' | 'amount_changed' | 'maybe_refu
   | 'unknown_merchant' | 'large_one_off' | 'own_or_spend'
   // Run 7 (task 9.1): declared only, no code raises them yet. basket: "You were at Tesco again, £15.20. What did you get?" (task 10.2);
   // split_paid: "£20 came in from J OKAFOR. Is that Jay's £20 for dinner?" (task 11.4).
-  | 'basket' | 'split_paid';
+  | 'basket' | 'split_paid'
+  // Owner, 3 Dec 2026 (PEOPLE_MONEY_ENABLED=1): ONE question about all the money people send (engine/questions.ts); never raised unset.
+  | 'people_in';
 
 export type AnswerEffect =
   | { type: 'set_income_status'; streamId: string; status: ItemStatus; counted: boolean }
@@ -712,6 +719,8 @@ export const QUESTION_OPTION_KEYS: Record<QuestionKind, { key: string; meaning: 
   basket:          [{ key: '1', meaning: 'same_as_usual' }, { key: '2', meaning: 'something_else' }],
   // split_paid: FAIL-SAFE, a yes marks the share paid, anything unclear leaves it open (amount alone never marks a share paid).
   split_paid:      [{ key: '1', meaning: 'repayment' }, { key: '2', meaning: 'not_repayment' }],
+  // people_in: FAIL-SAFE, only a yes plans the week on money from people; a no or anything unclear leaves it uncounted.
+  people_in:       [{ key: '1', meaning: 'plan_with_it' }, { key: '2', meaning: 'not_regular' }],
 };
 
 export type PersonaId = 'sam' | 'priya' | 'jay' | 'alex';
