@@ -11,7 +11,8 @@
 //   payment (sendMoneyTurn.ts execute: "already tried").
 //   AT THE TIME: the same execute() as a YES to "send £20 to Jay": every limit, the bank and the payee are checked again; the message is
 //   "It's time for the £20 to Jay you booked." then the approval link (or why it could not be set up). Stopped or paused: nothing is set
-//   up or sent ('missed'). On WhatsApp with the 24-hour window closed nothing could be sent, so nothing is set up ('missed'). More than
+//   up or sent ('missed'). On WhatsApp with the 24-hour window closed (owner, 3 Dec 2026) the approved template goes with a "Send the
+//   link" button and the booking waits for the tap ('asked', sendTheLinkTurn); with no approved id nothing is set up ('missed'). More than
 //   LATE_MAX_MS late (the service was down): no link, one line saying so.
 //
 //   "scheduled payments", "my booked payments", "what payments are scheduled" -> the list (a locked topic in private mode)
@@ -24,7 +25,7 @@ import { timeZoneFor } from '../bank/countries';
 import { errorName, maskUserId } from '../log';
 import * as later from '../copy/sendLater';
 import { PENDING_NOTHING_MOVES } from '../copy/sendMoney';
-import { bookingLabel, bookingStarted, fireBooking, looksLikeAShop, pendingSend, readSendSentence, tellMissed, waitingBookings } from './sendMoneyTurn';
+import { askBooking, bookingLabel, bookingStarted, fireBooking, looksLikeAShop, openBookings, pendingSend, readSendSentence, tellMissed, waitingBookings } from './sendMoneyTurn';
 import { onBookedChange, whenWords } from './sendWhen';
 import { normaliseText } from './rules';
 
@@ -83,32 +84,98 @@ async function fireOne(deps: Deps, userId: string, id: string, now: Date): Promi
     if (state.profile.stopped) { b.status = 'missed'; return true; }
     // Paused, or WhatsApp with its 24-hour window closed (transport/index.ts route): the link could not be texted, so nothing is set up.
     // Production readiness (R2-3): the one "couldn't text you the link" line is owed, and goes once they can be told (settleLeftBookings).
-    if (state.profile.paused || cannotTextNow(deps, userId)) { b.status = 'missed'; b.missedOwed = true; return true; }
+    if (state.profile.paused) { b.status = 'missed'; b.missedOwed = true; return true; }
+    if (cannotTextNow(deps, userId)) {
+      // Owner, 3 Dec 2026: the approved "It's time for the £20 to Jay you booked" template goes with a "Send the link" button, and the
+      // booking waits for the tap ('asked'). Still nothing is set up at the bank. It could not go (no approved id, private mode, found
+      // too late): missed, with its one line owed, as before.
+      let asked = false;
+      if (!late) {
+        try { asked = await askBooking(deps, state, b, now); } catch (err) { deps.log?.(`send later ${maskUserId(userId)}: template not sent (${errorName(err)})`); }
+      }
+      if (!asked) { b.status = 'missed'; b.missedOwed = true; }
+      else deps.log?.(`send later ${maskUserId(userId)}: outside the 24-hour window, asked by template`);
+      return true;
+    }
     if (late) {
       b.status = 'missed';
       await tellMissed(deps, state, b, now);
       return true;
     }
-    try {
-      await fireBooking(deps, state, b, now);
-      b.status = 'done';
-    } catch (err) {
-      // Production readiness (R2-3): a firing that failed is never 'done'. A payment already made at Plaid is left to the status check
-      // (its record says what happened); otherwise nothing was set up and the person is told so (best effort).
-      deps.log?.(`send later ${maskUserId(userId)}: firing failed (${errorName(err)})`);
-      if (bookingStarted(deps, state, b)) b.status = 'done';
-      else {
-        b.status = 'missed';
-        await tellMissed(deps, state, b, now).catch(() => { b.missedOwed = true; });
-      }
-      return true;
-    }
+    if (!(await fireNow(deps, state, b, now))) return true;
     deps.log?.(`send later ${maskUserId(userId)}: fired ${Math.max(0, now.getTime() - Date.parse(b.dueAt))} ms after its time`);
     return true;
   } finally {
     firing.delete(id);
     if (deps.store.get(userId) === state) deps.store.put(state);
   }
+}
+
+/** The firing itself (the same execute() as a YES to "send £20 to Jay"). False when it failed: then it is never 'done' unless a payment was made. */
+async function fireNow(deps: Deps, state: UserState, b: ScheduledSend, now: Date): Promise<boolean> {
+  try {
+    await fireBooking(deps, state, b, now);
+    b.status = 'done';
+    return true;
+  } catch (err) {
+    // Production readiness (R2-3): a firing that failed is never 'done'. A payment already made at Plaid is left to the status check
+    // (its record says what happened); otherwise nothing was set up and the person is told so (best effort).
+    deps.log?.(`send later ${maskUserId(state.profile.userId)}: firing failed (${errorName(err)})`);
+    if (bookingStarted(deps, state, b)) b.status = 'done';
+    else {
+      b.status = 'missed';
+      await tellMissed(deps, state, b, now).catch(() => { b.missedOwed = true; });
+    }
+    return false;
+  }
+}
+
+/** A booking asked by template waits this long for the "Send the link" tap; after it nothing is set up ('missed'). */
+export const ASK_MAX_MS = 24 * 60 * 60 * 1000;
+/** A tap that comes after that is answered once, for this long. */
+const ASK_GONE_TELL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** "send the link", "send me the link", "send the link please" (the button's own words, tapped or typed). */
+const SEND_THE_LINK = /^(?:ok(?:ay)? |yes |yep |please |pls )?send (?:me )?(?:the|that|my) link(?: now)?(?: please| pls)?$/;
+
+/**
+ * Owner, 3 Dec 2026: the "Send the link" tap on the booked-payment template (a text from the person, so the 24-hour window is open
+ * again), or the same words typed. Every booking waiting for it is fired now, exactly as its time would have: the same checks, the same
+ * "It's time for the £20 to Jay you booked." and the approval link. A tap that came too late is answered once ("that was a while ago").
+ * False: not those words, or nothing was ever asked that way (then the text is read as any other).
+ */
+export async function sendTheLinkTurn(deps: Deps, state: UserState, raw: string, now: Date, say: (kind: OutboundKind, text: string) => Promise<void>): Promise<boolean> {
+  if (!sendLaterOn() || !raw || !state.scheduledSends?.length || state.profile.stopped) return false;
+  if (!SEND_THE_LINK.test(normaliseText(raw).replace(/[?.!]+$/, '').trim())) return false;
+  const userId = state.profile.userId;
+  const asked = state.scheduledSends.filter((b) => b.status === 'asked' && !firing.has(b.id)).sort((a, b) => Date.parse(a.dueAt) - Date.parse(b.dueAt));
+  const live = asked.filter((b) => now.getTime() - Date.parse(b.askedAt ?? b.dueAt) <= ASK_MAX_MS);
+  for (const b of asked) if (!live.includes(b)) b.status = 'missed';
+  if (live.length === 0) {
+    const gone = state.scheduledSends
+      .filter((b) => b.status === 'missed' && b.askedAt && !b.askGoneTold && now.getTime() - Date.parse(b.askedAt) <= ASK_GONE_TELL_MS)
+      .sort((a, b) => Date.parse(b.askedAt ?? '') - Date.parse(a.askedAt ?? ''))[0];
+    const label = gone ? bookingLabel(deps, userId, gone) : null;
+    if (!gone || !label) { if (asked.length > 0) deps.store.put(state); return false; }
+    gone.askGoneTold = true;
+    deps.store.put(state);
+    await say('reply', later.askGone(label.amount, label.name));
+    return true;
+  }
+  for (const b of live) {
+    firing.add(b.id);
+    try {
+      // At most once: saved as 'firing' before anything is asked of the bank, as at its time.
+      b.status = 'firing';
+      b.firedAt = now.toISOString();
+      deps.store.put(state);
+      if (await fireNow(deps, state, b, now)) deps.log?.(`send later ${maskUserId(userId)}: fired on the "Send the link" tap`);
+    } finally {
+      firing.delete(b.id);
+      if (deps.store.get(userId) === state) deps.store.put(state);
+    }
+  }
+  return true;
 }
 
 /** On WhatsApp with the 24-hour window closed nothing but a template can go (transport/index.ts route). */
@@ -140,6 +207,8 @@ async function settleLeftBookings(deps: Deps, now: Date): Promise<void> {
         if (!state.profile.stopped) b.missedOwed = true;
         deps.log?.(`send later ${maskUserId(userId)}: a booking cut off while firing was marked missed`);
       }
+      // Owner, 3 Dec 2026: asked by template and not tapped in ASK_MAX_MS: nothing was set up, and nothing more is said.
+      if (b.status === 'asked' && !firing.has(b.id) && now.getTime() - Date.parse(b.askedAt ?? b.dueAt) > ASK_MAX_MS) { b.status = 'missed'; changed = true; continue; }
       if (b.status !== 'missed' || !b.missedOwed) continue;
       if (state.profile.stopped || now.getTime() - Date.parse(b.dueAt) > MISSED_TELL_MAX_MS) { delete b.missedOwed; changed = true; continue; }
       if (state.profile.paused || cannotTextNow(deps, userId)) continue;
@@ -248,9 +317,9 @@ interface Line { b: ScheduledSend; amount: string; name: string; when: string }
 function lines(deps: Deps, state: UserState, now: Date): Line[] {
   const tz = timeZoneFor(state.profile);
   const out: Line[] = [];
-  for (const b of waitingBookings(state)) {
+  for (const b of openBookings(state)) {
     const label = bookingLabel(deps, state.profile.userId, b);
-    if (label) out.push({ b, amount: label.amount, name: label.name, when: whenWords(new Date(b.dueAt), now, tz) });
+    if (label) out.push({ b, amount: label.amount, name: label.name, when: b.status === 'asked' ? later.READY_NOW : whenWords(new Date(b.dueAt), now, tz) });
   }
   return out;
 }
@@ -276,7 +345,7 @@ function cancelLines(deps: Deps, state: UserState, chosen: Line[]): void {
  */
 export function scheduledCancelReply(deps: Deps, state: UserState, t: string, now: Date): string | null {
   if (!sendLaterOn() || state.profile.stopped || state.flags.deleteAskedAt || state.flow?.type === 'send_money') return null;
-  if (!(state.scheduledSends ?? []).some((b) => b.status === 'waiting')) return null;
+  if (openBookings(state).length === 0) return null;
   const all = lines(deps, state, now);
   if (all.length === 0) return null;
   const n = CANCEL_N.exec(t)?.[1];

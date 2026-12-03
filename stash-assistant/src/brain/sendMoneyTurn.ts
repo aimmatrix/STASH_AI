@@ -62,7 +62,7 @@ import { formatDayShort, toLocalIsoDay } from '../clock';
 import { SEND_MONEY_PER_DAY_DEFAULT, balanceOn, sendLaterOn, sendMoneyDayMaxMinor, sendMoneyMaxMinor, sendMoneyNewPayeeMaxMinor, sendMoneyOn, sendMoneyPerDay, sendQuickOn } from '../features';
 import { formatExact, moneyMentions, withCurrency } from '../money';
 import type { Say } from './linking';
-import { deliveryNotSent } from '../transport/templates';
+import { bookedPaymentTemplate, deliveryNotSent, renderTemplate } from '../transport/templates';
 import { isDormant } from '../lock/dormant';
 import { hiddenFormText } from '../lock/hiddenForm';
 import { privateProactive } from '../lock/privateMode';
@@ -1939,6 +1939,34 @@ function waitingSentence(read: SendRead): string {
 const laterStill = (d: Draft, now: Date): boolean => !!d.dueAt && sendLaterOn() && Date.parse(d.dueAt) - now.getTime() > NOW_SLACK_MS;
 
 /** The waiting bookings, soonest first. */
+/** The template a booked payment goes as at its time on WhatsApp with the 24-hour window closed. */
+const BOOKED_TEMPLATE = 'stash_booked_payment_due';
+
+/** Bookings the person can still list or cancel: not yet due, or due and waiting for their "Send the link" tap. */
+export function openBookings(state: UserState): ScheduledSend[] {
+  return (state.scheduledSends ?? []).filter((b) => b.status === 'waiting' || b.status === 'asked').sort((a, b) => Date.parse(a.dueAt) - Date.parse(b.dueAt));
+}
+
+/**
+ * Owner, 3 Dec 2026: a booking's time has come on WhatsApp with the 24-hour window closed. The approved template goes ("It's time for
+ * the £20 to Jay you booked", with a "Send the link" button) and the booking waits for the tap ('asked'): nothing is set up at the bank
+ * until then. False when it could not go (private mode, a dormant number, no approved id, the sender refused): the caller marks it
+ * missed, as before. The template is outside the one-a-day limit (they booked it).
+ */
+export async function askBooking(deps: Deps, state: UserState, b: ScheduledSend, now: Date): Promise<boolean> {
+  const userId = state.profile.userId;
+  if (privateModeOn(state) || isDormant(state, now)) return false;
+  const label = bookingLabel(deps, userId, b);
+  const template = label ? bookedPaymentTemplate({ amount: label.amount, name: label.name }) : null;
+  const route = deps.send.route?.(userId);
+  if (!template || route?.via !== 'template' || !route.ready(template.name)) return false;
+  const m = await deps.send(userId, 'reply', renderTemplate(template), { template });
+  if (deliveryNotSent(m)) return false;
+  b.status = 'asked';
+  b.askedAt = now.toISOString();
+  return true;
+}
+
 export function waitingBookings(state: UserState): ScheduledSend[] {
   return (state.scheduledSends ?? []).filter((b) => b.status === 'waiting').sort((a, b) => Date.parse(a.dueAt) - Date.parse(b.dueAt));
 }
@@ -1970,7 +1998,10 @@ function bookingBlocked(state: UserState, c: SendMoneyCtx, dueAt: Date): string 
   const last = Date.parse(state.flags.lastInboundAt ?? '');
   if (c.deps.send.route && (state.flags.channel ?? 'whatsapp') === 'whatsapp' && Number.isFinite(last)) {
     const closes = last + WINDOW_MS;
-    if (dueAt.getTime() >= closes - 60_000) return later.whatsappWindow(whenWords(new Date(closes - 5 * 60_000), c.now, timeZoneFor(state.profile)));
+    // Owner, 3 Dec 2026: past the window it goes as the approved "It's time for..." template with a "Send the link" button (askBooking),
+    // so it is no longer refused. Refused as before while that template has no approved id, and in private mode (it names the payee).
+    const byTemplate = !privateModeOn(state) && c.deps.send.templateReady?.(state.profile.userId, BOOKED_TEMPLATE) === true;
+    if (dueAt.getTime() >= closes - 60_000 && !byTemplate) return later.whatsappWindow(whenWords(new Date(closes - 5 * 60_000), c.now, timeZoneFor(state.profile)));
   }
   return null;
 }

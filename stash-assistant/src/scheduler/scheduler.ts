@@ -622,7 +622,9 @@ async function sendTemplate(c: Ctx, parts: Part[], route: Extract<SendRoute, { v
   };
   if (!allowed) { for (const p of parts) p.unsent?.(); return false; }
   if (!lead || !lead.template) return keep('outside the 24-hour window and none has a template');
-  if (route.usedToday) return keep("outside the 24-hour window and today's template has already gone");
+  // (Owner, 3 Dec 2026: a template outside the one-a-day limit, e.g. the ended bank link or a failed payment, is not held back by it.)
+  const goesUnder = (privateModeOn(state) ? hiddenTemplateFor(MESSAGE_KIND[lead.kind])?.name : undefined) ?? lead.template.name;
+  if (route.usedToday && !tpl.outsideDailyLimit(goesUnder)) return keep("outside the 24-hour window and today's template has already gone");
   // The opt-in reminder never takes the day's one template from a promised message still due today (the review, the trial, a plan),
   // important or not (an important one does not get a second template either: MAX_TEMPLATES_A_DAY).
   if (lead.kind === 'reminder' && promisedLater(state, c.at, refresh(state, c.at))) return keep("a promised message is due later today and gets the day's template");

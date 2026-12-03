@@ -19,18 +19,19 @@
 // anything a model is sent. Private mode: the note is a bank row, a locked topic (lock/privateMode.ts LOCKED_KINDS).
 //
 // PRIVACY: nothing here logs a name or an amount: a log line names the kind and the delivery status only.
-import type { Deps, IsoDay, OutboundMessage, Txn, UserState } from '../types';
+import type { Deps, IsoDay, OutboundMessage, TemplateCall, Txn, UserState } from '../types';
 import { notifyPrefsOn } from '../features';
 import { addDays, isQuietHours, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
-import { deliveryNotSent } from '../transport/templates';
+import { deliveryNotSent, moneyInTemplate, outsideDailyLimit, templateOpts } from '../transport/templates';
 import { maskUserId } from '../log';
 import { isLinking } from './linking';
 import { updatesStopped } from './trial';
 import { bankLocked } from './bankRequired';
 import { isDormant } from '../lock/dormant';
-import { hiddenFormText } from '../lock/hiddenForm';
-import { heldOfKind, privateProactive } from '../lock/privateMode';
+import { hiddenFormText, hiddenTemplateFor } from '../lock/hiddenForm';
+import { heldOfKind, privateModeOn, privateProactive } from '../lock/privateMode';
+import { formatExact } from '../money';
 import { refresh } from './context';
 import { personOf, shownName } from './openChat';
 import { wants } from './notifyPrefs';
@@ -75,6 +76,8 @@ export function moneyInAlreadyTold(state: UserState, t: Txn): void {
 
 export interface MoneyInNote {
   text: string;
+  /** What it goes as on WhatsApp outside the 24-hour window, or null (then it waits for the window). */
+  template: TemplateCall | null;
   /** The note went (or may have): every payment it covered is marked told, so none is told again. */
   done: () => void;
 }
@@ -116,8 +119,14 @@ export function moneyInDue(state: UserState, now: Date): MoneyInNote | null {
   const text = copy.moneyInNote(due.map((t) => ({
     amount: t.amount, from: fromOf(t), refund: t.type === 'refund', day: t.date as IsoDay, pending: t.pending === true,
   })), today);
+  // Owner, 3 Dec 2026: what it goes as on WhatsApp outside the 24-hour window (the same amounts to the penny, the same names).
+  const template = moneyInTemplate(
+    due.map((t) => ({ amount: formatExact(t.amount), from: fromOf(t), refund: t.type === 'refund' })),
+    formatExact(due.reduce((s, t) => s + t.amount, 0)),
+  );
   return {
     text,
+    template,
     done: () => {
       const covered = new Set(due.map((t) => t.id));
       const recent = (flags.moneyInTold ?? []).filter((n) => n.day >= addDays(today, -TOLD_KEEP_DAYS));
@@ -142,15 +151,26 @@ export async function sendMoneyIn(deps: Deps, state: UserState, now: Date): Prom
   const today = toLocalIsoDay(now, tz);
   const count = flags.moneyInDay === today ? Math.max(0, flags.moneyInCount ?? 0) : 0;
   if (count >= MONEY_IN_PER_DAY) return [];
-  // WhatsApp with the 24-hour window closed: only an approved template can go, and this note has none yet. It waits (not tried).
-  if ((deps.send.route?.(profile.userId) ?? { via: 'free' as const }).via === 'template') return [];
+  const route = deps.send.route?.(profile.userId) ?? { via: 'free' as const };
+  // WhatsApp with the 24-hour window closed, for a dormant number: only its hidden form may go and that has no template. It waits (not tried).
+  if (route.via === 'template' && isDormant(state, now)) return [];
   const note = moneyInDue(state, now);
   if (!note) return [];
+  // Owner, 3 Dec 2026: WhatsApp with the window closed: it goes as its approved template, which is outside the one-a-day limit (they
+  // asked to be told). In private mode what goes is the hidden template, under the daily limit. No template for these figures, no
+  // approved id yet, or the day's limit: it waits for the window (not tried), as before.
+  if (route.via === 'template') {
+    const name = note.template ? (privateModeOn(state) ? hiddenTemplateFor('money_in')?.name : note.template.name) : undefined;
+    if (!name || !route.ready(name) || (route.usedToday && !outsideDailyLimit(name))) return [];
+  }
   // Security S4.5 (DORMANT_GUARD=1 only): a dormant number gets the hidden form. S4.4 (private mode only): the hidden form, and the
   // real note is held for the person's next text.
   const hidden = isDormant(state, now);
-  const priv = hidden ? null : privateProactive(state, now, 'money_in', heldOfKind('money_in', note.text), undefined);
-  const m = await deps.send(profile.userId, 'money_in', hidden ? hiddenFormText('money_in') : priv ? priv.text : note.text);
+  const tplOpts = hidden ? undefined : templateOpts(note.template);
+  const priv = hidden ? null : privateProactive(state, now, 'money_in', heldOfKind('money_in', note.text), tplOpts);
+  const opts = priv ? priv.opts : tplOpts;
+  const body = hidden ? hiddenFormText('money_in') : priv ? priv.text : note.text;
+  const m = opts ? await deps.send(profile.userId, 'money_in', body, opts) : await deps.send(profile.userId, 'money_in', body);
   if (deliveryNotSent(m)) {
     flags.moneyInWaitUntil = new Date(now.getTime() + MONEY_IN_RETRY_MS).toISOString();
     deps.log?.(`${maskUserId(profile.userId)}: money_in not sent (${m.delivery?.status}): kept`);

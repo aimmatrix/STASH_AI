@@ -15,7 +15,7 @@ import { timeZoneFor } from '../bank/countries';
 import { recomputePlan, refresh, releaseStaleQuestion } from './context';
 import { promisedLater } from './promised';
 import { maskUserId } from '../log';
-import { deliveryNotSent, overAlertTemplate, payLandedTemplate, templateOpts } from '../transport/templates';
+import { deliveryNotSent, overAlertTemplate, payLandedTemplate, questionWaitingTemplate, renderTemplate, templateOpts } from '../transport/templates';
 import { basketsOn, queueBasketQuestion } from './basketAsk';
 import { categoryOverTargetFor, overAlertCategory } from './planTurn';
 import { sendUrgent } from './urgent';
@@ -23,7 +23,7 @@ import { moneyInAlreadyTold, sendMoneyIn } from './moneyInNote';
 import { wants } from './notifyPrefs';
 import { isDormant } from '../lock/dormant';
 import { hiddenFormText } from '../lock/hiddenForm';
-import { heldOfKind, privateProactive } from '../lock/privateMode';
+import { heldOfKind, privateModeOn, privateProactive } from '../lock/privateMode';
 
 /** A new payment is an unusual income when it is more than 20% away from what that stream normally pays. */
 const INCOME_DIFFERENCE = 0.2;
@@ -188,7 +188,20 @@ export async function afterNewTxns(
     const q = nextQuestion(fresh);
     if (q && windowClosed) {
       // A question is never a template: it stays queued and rides on a later message inside the window (or is asked when they text).
-      note('question kept queued: outside the 24-hour window');
+      // Owner, 3 Dec 2026: one nudge goes instead ("I have a quick question", with an "Ask me" button) when its template is approved
+      // and the day's one template is still free; the tap opens the window and the question is asked then (brain/tapTurn.ts). Never
+      // in private mode or to a dormant number. The question is NOT marked asked: nobody has seen it yet.
+      const route = deps.send.route?.(userId);
+      const nudge = privateModeOn(state) || isDormant(state, now) ? null : questionWaitingTemplate();
+      if (nudge && route?.via === 'template' && !route.usedToday && route.ready(nudge.name)) {
+        const m = await send('question', renderTemplate(nudge), { template: nudge });
+        if (deliveryNotSent(m)) note(`question nudge not sent (${m.delivery?.status}): kept queued`);
+        else {
+          flags.questionNudgeAt = now.toISOString();
+          flags.lastQueuedQuestionDay = today;
+          if (proactive) flags.lastProactiveDay = today;
+        }
+      } else note('question kept queued: outside the 24-hour window');
     } else if (q) {
       const m = await send('question', copy.appendQuestion(newThingLead(), q));
       if (deliveryNotSent(m)) {

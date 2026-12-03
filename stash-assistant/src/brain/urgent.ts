@@ -21,7 +21,7 @@ import type { Deps, OutboundKind, OutboundMessage, TemplateCall, UserState } fro
 import { oweOn, urgentNotesOn } from '../features';
 import { isQuietHours, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
-import { deliveryNotSent, templateOpts } from '../transport/templates';
+import { deliveryNotSent, outsideDailyLimit, templateOpts } from '../transport/templates';
 import { maskUserId } from '../log';
 import { isLinking } from './linking';
 import { updatesStopped } from './trial';
@@ -83,7 +83,12 @@ export async function sendUrgent(deps: Deps, state: UserState, now: Date): Promi
     // "Mark it done?" held back every owed reminder; a split note without its template held back the ones behind it).
     // Security S4.4 (private mode only): outside the window what goes is the hidden template, so that is the one that must be approved.
     const hiddenName = (n: UrgentNote): string | undefined => (privateModeOn(state) ? hiddenTemplateFor(n.kind)?.name : undefined);
-    const canGo = (n: UrgentNote): boolean => route.via !== 'template' || (!!n.template && !route.usedToday && route.ready(hiddenName(n) ?? n.template.name));
+    const canGo = (n: UrgentNote): boolean => {
+      if (route.via !== 'template') return true;
+      if (!n.template) return false;
+      const name = hiddenName(n) ?? n.template.name;
+      return (!route.usedToday || outsideDailyLimit(name)) && route.ready(name);
+    };
     const note = urgentDue(deps, state, now).find(canGo);
     if (!note) break;
     // Security S4.5 (DORMANT_GUARD=1 only; unset, isDormant is false): a dormant number gets the hidden form and no template.

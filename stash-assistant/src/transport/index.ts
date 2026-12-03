@@ -21,7 +21,7 @@ import { maskUserId, safeError } from '../log';
 import { createPacer, imessageAllowList, loopConfig, sendIMessage } from './loopmessage';
 import { recordDelivery, recordOutbound, threadLength } from './outbox';
 import { allowList, sendWhatsApp, sendWhatsAppTemplate, twilioConfig, type SendResult } from './twilio';
-import { templateLanguage, templateSid, validCall, windowOpen } from './templates';
+import { MAX_UNCOUNTED_TEMPLATES_A_DAY, outsideDailyLimit, templateLanguage, templateSid, validCall, windowOpen } from './templates';
 import { timeZoneFor } from '../bank/countries';
 import { isQuietHours, toLocalIsoDay } from '../clock';
 import { SIGN_UP_KINDS, allowListAdmits, hasTextedFirst, type AllowList } from './trust';
@@ -310,8 +310,12 @@ export function createSender(o: {
       return { channel: 'whatsapp', ok: false, status: 'no_template', template };
     }
     const today = localDay(state);
-    if (state.flags.lastTemplateDay === today) {
-      log?.(`whatsapp ${kind} to ${maskUserId(userId)}: not sent, today's template has already gone`);
+    // Owner, 3 Dec 2026: a template the person asked for, or one about a problem (templates.ts OUTSIDE_DAILY_LIMIT), is neither held
+    // back by the day's one template nor counted as it. FAIL-SAFE: those have a ceiling of their own.
+    const uncounted = outsideDailyLimit(tpl.name);
+    const uncountedToday = state.flags.uncountedTemplates?.day === today ? state.flags.uncountedTemplates.count : 0;
+    if (uncounted ? uncountedToday >= MAX_UNCOUNTED_TEMPLATES_A_DAY : state.flags.lastTemplateDay === today) {
+      log?.(`whatsapp ${kind} to ${maskUserId(userId)}: not sent, today's template${uncounted ? 's of this kind have' : ' has'} already gone`);
       return { channel: 'whatsapp', ok: false, status: 'template_cap', template };
     }
     const cfg = twilioConfig(env);
@@ -320,7 +324,8 @@ export function createSender(o: {
     if (stop) return stop;
     // Claim the day before the await (never two templates in a day, even with two sends at once).
     const cur = store.require(userId);
-    cur.flags.lastTemplateDay = today;
+    if (uncounted) cur.flags.uncountedTemplates = { day: today, count: uncountedToday + 1 };
+    else cur.flags.lastTemplateDay = today;
     store.put(cur);
     if (orderGap > 0) await inOrder(userId); // (no await at all with no gap: a send starts exactly as before)
     const r = await sendWhatsAppTemplate(cfg, phone, sid, tpl.vars, fetchImpl);
@@ -329,7 +334,10 @@ export function createSender(o: {
     const d: Delivery = { ...deliveryOf('whatsapp', r), template };
     if (d.status === 'refused') {
       const now = store.get(userId);
-      if (now && now.flags.lastTemplateDay === today) { now.flags.lastTemplateDay = undefined; store.put(now); }
+      if (now && uncounted) {
+        const u = now.flags.uncountedTemplates;
+        if (u && u.day === today && u.count > 0) { u.count -= 1; store.put(now); }
+      } else if (now && now.flags.lastTemplateDay === today) { now.flags.lastTemplateDay = undefined; store.put(now); }
     }
     log?.(`whatsapp ${kind} to ${maskUserId(userId)}: template ${tpl.name} (${lang}) ${r.ok ? 'sent' : `failed (${r.code ?? 'error'})`}`);
     record(userId, message.id, d);
@@ -479,6 +487,16 @@ export function createSender(o: {
     if (windowOpen(state.flags.lastInboundAt, clock.now())) return { via: 'free' };
     const lang = templateLanguage(phone);
     return { via: 'template', lang, usedToday: state.flags.lastTemplateDay === localDay(state), ready: (name) => templateSid(env, name, lang) !== null };
+  };
+
+  send.templateReady = (userId: string, name: string): boolean => {
+    const state = store.get(userId);
+    if (!state || channelOf(state) !== 'whatsapp') return false;
+    const phone = normalisePhone(state.profile.phone);
+    const list = allowList(env);
+    if (!state.flags.sendToWhatsApp || !twilioConfig(env) || !list.includes(phone) || !allowListAdmits(env, list, phone, state.profile, clock.now())
+      || !hasTextedFirst(state, 'whatsapp')) return false;
+    return templateSid(env, name, templateLanguage(phone)) !== null;
   };
 
   send.resendLost = async (userId, messageId, text, o2) => {

@@ -13,7 +13,7 @@ describe('over templates, second wording', () => {
 
   it('a changed body is submitted as <name>_v2; an unchanged one keeps its name', () => {
     expect(submitName('stash_over_today', TEMPLATES.stash_over_today)).toBe('stash_over_today_v2');
-    expect(submitName('stash_weekly_recap', TEMPLATES.stash_weekly_recap)).toBe('stash_weekly_recap');
+    expect(submitName('stash_daily_morning', TEMPLATES.stash_daily_morning)).toBe('stash_daily_morning');
     expect(submitName('x', { revision: 1 })).toBe('x');
   });
 
@@ -35,6 +35,7 @@ describe('over templates, second wording', () => {
       const now = [...old, { friendly_name: `${name}_v2`, language: item.language, sid: 'HX' + '1'.repeat(32), approval_requests: { status: 'pending', name: `${name}_v2` } }];
       expect(decide(item, now)).toEqual({ action: 'skip', sid: 'HX' + '1'.repeat(32), status: 'pending' });
     }
-    expect(items.filter((i) => i.codeName).length).toBe(OVER.length * 2);
+    // (Owner, 3 Dec 2026: the two weekly recaps are revision 2 as well, for their "Full recap" button.)
+    expect(items.filter((i) => i.codeName).length).toBe((OVER.length + 2) * 2);
   });
 });

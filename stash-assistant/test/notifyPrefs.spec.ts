@@ -20,7 +20,7 @@ import { kindsFor, wants } from '../src/brain/notifyPrefs';
 import { notifyTurn, parseNotifyAsk } from '../src/brain/notifyTurn';
 import { MONEY_IN_PER_DAY } from '../src/brain/moneyInNote';
 import { KIND_RULES } from '../src/transport/templates';
-import type { OutboundKind, OutboundMessage, UserState } from '../src/types';
+import type { OutboundKind, OutboundMessage, SendOptions, SendRoute, UserState } from '../src/types';
 import { bankWorld, type BankItem, type BankWorld } from './support/fakeBank';
 
 const MON = '2026-11-09'; // a Monday
@@ -82,8 +82,8 @@ describe('the switch', () => {
     expect(w.bank.calls.length).toBeGreaterThan(before);
   });
 
-  it('the money-in note is window only on WhatsApp (no template yet), and every kind has a rule', () => {
-    expect(KIND_RULES.money_in.outside).toBe('window_only');
+  it('the money-in note has its own template on WhatsApp outside the window (owner, 3 Dec 2026), and every kind has a rule', () => {
+    expect(KIND_RULES.money_in).toMatchObject({ outside: 'template', templates: ['stash_money_in', 'stash_hidden_update'] });
   });
 });
 
@@ -342,9 +342,9 @@ describe('"I want a notification every time money comes in"', () => {
     w.bank.items.push(credit('k1', MON, 'JUNAID DIKKO', 50));
     await advanceTo(w.deps, localAt(MON, '21:00'));
     expect(notes(w)).toEqual([]);
-    // Outside the 24-hour window there is no template for it: not tried, kept.
+    // Outside the 24-hour window with no approved template id for it: not tried, kept.
     edit(w, (s) => { s.profile.paused = false; });
-    w.deps.send.route = () => ({ via: 'template', lang: 'en', usedToday: false, ready: () => true });
+    w.deps.send.route = () => ({ via: 'template', lang: 'en', usedToday: false, ready: () => false });
     w.bank.items.push(credit('k2', TUE, 'FROM SAM LEE', 20));
     await advanceTo(w.deps, localAt(TUE, '13:05'));
     expect(notes(w)).toEqual([]);
@@ -353,6 +353,26 @@ describe('"I want a notification every time money comes in"', () => {
     await advanceTo(w.deps, localAt(TUE, '18:05'));
     expect(notes(w)).toHaveLength(1);
     expect(notes(w)[0]).toContain('£20 from Sam Lee');
+  });
+
+  it('owner, 3 Dec 2026: WhatsApp outside the window with its template approved: it goes as the template, even after the day\'s one has gone', async () => {
+    on();
+    const w = await world();
+    await say(w, 'text me when money comes in');
+    const real = w.deps.send;
+    const seen: (SendOptions | undefined)[] = [];
+    w.deps.send = Object.assign((async (...a: Parameters<typeof real>) => { if (a[1] === 'money_in') seen.push(a[3]); return real(...a); }) as typeof real, {
+      route: (): SendRoute => ({ via: 'template', lang: 'en_GB', usedToday: true, ready: (n: string) => n === 'stash_money_in' }),
+    });
+    w.bank.items.push(credit('k1', MON, 'JUNAID DIKKO', 50));
+    await advanceTo(w.deps, localAt(MON, '13:05'));
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.template).toEqual({ name: 'stash_money_in', vars: ['£50 from Junaid Dikko'] });
+    expect(state(w).flags.moneyInFresh).toBeUndefined(); // told: never again
+    // Two at once: counted, with the total, in the one template.
+    w.bank.items.push(credit('k2', TUE, 'FROM SAM LEE', 20), credit('k3', TUE, 'BIGCORP LTD', 300));
+    await advanceTo(w.deps, localAt(TUE, '13:05'));
+    expect(seen.at(-1)?.template).toEqual({ name: 'stash_money_in', vars: ['2 payments, £320 in all'] });
   });
 
   it('"stop telling me when money comes in" turns it off: no note, no extra read, and what waited is forgotten', async () => {
