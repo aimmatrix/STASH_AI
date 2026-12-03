@@ -89,6 +89,8 @@ function billsAheadReply(raw: string, state: UserState, snap: Snapshot): CodeRep
   const when = BILL_AHEAD.exec(t);
   if (!when || !BILL_GOING.test(t) || !asks(raw) || /\d/.test(raw.replace(/\b20\d{2}\b/g, ''))) return null;
   if (leftOver(t, [BILL_AHEAD, BILL_GOING], BILL_PLACE).length > 0) return null;
+  // (Sol, 3 Dec 2026: "what subscriptions are due in january" is subscriptions only, dataAnswers.ts oneSubReply.)
+  if (/\b(?:subscriptions?|subs)\b/.test(t)) return null;
   return billsInPeriodReply(`what's due ${when[0].trim()}`, state, snap);
 }
 

@@ -1042,6 +1042,8 @@ function billRange(t: string, snap: Snapshot): { from: IsoDay; to: IsoDay; words
 /** Review fix 2 (finding 8): "what's due in December", "bills next week": each bill due in that period, from the engine's bills. */
 export function billsInPeriodReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
   if (!askBare(raw) || !wholeMatch(raw, BILLS_IN_SHAPES)) return null;
+  // (Sol, 3 Dec 2026: "what subscriptions are due in january" is subscriptions only, dataAnswers.ts oneSubReply, never rent and council tax too.)
+  if (/\b(?:subscriptions?|subs|memberships?)\b/.test(wholeAsk(raw))) return null;
   const range = billRange(wholeAsk(raw), snap);
   if (!range) return null;
   const due = billDatesUntil(snap, range.to).filter((b) => b.iso >= range.from);
