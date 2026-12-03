@@ -20,6 +20,7 @@ import { mapLunchFlowTxn } from '../src/bank/lunchflow';
 import { mapFenaTxn } from '../src/bank/fena';
 import { FakeLlm } from '../src/brain/llm';
 import { refresh } from '../src/brain/context';
+import { personInRecords } from '../src/brain/openChat';
 import { chat } from './support/chat';
 import type { Deps, Txn, UserState } from '../src/types';
 import { TEST_KEY } from './support/fakeBank';
@@ -249,6 +250,16 @@ describe('answers', () => {
     expect(nov).toBe("That name is on moves between your own accounts, which I don't count as spending or as money sent to someone. £3.21 moved out in November on Monzo in 1 payment. The latest: £3.21 out on Thu 26 Nov.");
     expect(all).toMatch(/^That name is on moves between your own accounts.* £126\.26 moved out in 4 payments\. The latest: £20 out on Wed 2 Dec \(Chase Bank\); £3\.21 out on Thu 26 Nov \(Monzo\); £29\.05 out on Sun 22 Nov \(Chase Bank\)\.$/);
     expect(dec).toMatch(/^That name is on moves between your own accounts/);
+  });
+  it('their own name is in the records (so the bank answer wins over "Through me you\'ve sent ..."); an account\'s product name is not', async () => {
+    const w = await chat({ switches: FLAGS });
+    const st = w.s();
+    ownerState(st, { monzo: true });
+    rereadOwn(st);
+    st.txns.push({ ...lf('2026-10-08', -25, 'Chase', 'To EASYSAVER', ['Ammad', 'Saver']), bankId: 'b1' });
+    expect(st.txns.at(-1)!.type).toBe('transfer_own');
+    for (const yes of ['muhammad usman', 'Muhammad', 'usman', 'junaid', 'mohammad ali']) expect(personInRecords(st, yes), yes).toBe(true);
+    for (const no of ['easysaver', 'saver', 'tesco', 'jay']) expect(personInRecords(st, no), no).toBe(false);
   });
   it('someone the old accident hid is a person in the records again; their own name is not in who they sent money to', async () => {
     const [ali, who] = await says('how much have i sent mohammad ali', 'who did i send money to this year');
