@@ -38,9 +38,14 @@ function replyDetailFor(state: UserState, topic?: PromptTopic): ReplyDetail {
 /** Quality push: how they asked Stash to reply, for the prompt (prompt.ts CONTEXT replyStyle, and the name they asked to be called). */
 function styleHints(state: UserState, topic?: PromptTopic): { style: Record<string, unknown>; callMe?: string } {
   const s = styleOf(state);
-  return { style: { ...styleForPrompt(s), length: replyDetailFor(state, topic) }, ...(s.callMe ? { callMe: s.callMe } : {}) };
+  // STYLE_MATCH_ENABLED=1 only: with no tone of their own set, the reply follows how they text (brain/styleMatch.ts). The same two
+  // fixed values the prompt already knows; what they asked for always wins.
+  const matched = !s.tone && styleMatchOn() ? matchedToneFor(state) : null;
+  return { style: { ...styleForPrompt(s), ...(matched ? { tone: matched } : {}), length: replyDetailFor(state, topic) }, ...(s.callMe ? { callMe: s.callMe } : {}) };
 }
 import { privateModeOn } from '../lock/privateMode';
+import { styleMatchOn } from '../features';
+import { matchedToneFor } from './styleMatch';
 import { capByBalance } from '../engine/balanceCap';
 import { replyingToFor } from './replyingTo'; // transport quality push (D3)
 

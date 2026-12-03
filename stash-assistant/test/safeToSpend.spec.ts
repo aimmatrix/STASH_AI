@@ -22,7 +22,7 @@ import { completeLink } from '../src/brain/linking';
 import { afterNewTxns } from '../src/brain/events';
 import { refresh } from '../src/brain/context';
 import {
-  biggestUpcoming, comingUp, nextPay, outingKindOf, outingPlan, outingTypical, overNoteMin, overWorthSaying, weekSoFar,
+  biggestUpcoming, comingUp, nextPay, outingKindOf, outingPlan, outingTypical, overNoteMin, overWorthSaying, weekSoFar, weekSoFarAsked,
 } from '../src/brain/safeToSpend';
 import { createDemoBank } from '../src/bank';
 import { createCategoryLibrary } from '../src/engine/categoryLibrary';
@@ -573,5 +573,38 @@ describe('going over today\'s amount', () => {
     expect(sent[0].text.startsWith("Heads up: today's £47 is £15 over your £32 for today.")).toBe(true);
     expect((await w.to('2026-11-16', '21:00')).map((m) => m.kind)).toEqual(['eod_rebalance']);
     expect(w.s().flags.overAlertSpent).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+describe('"my week so far", asked at any time', () => {
+  it('gives the sign-up recap again: the figures, with no first-day tip and no question', async () => {
+    on({ send: true });
+    const w = await bankSignUp('sam', FRI);
+    for (const ask of ['my week so far', "what's my week so far?", 'week recap', 'recap my week', 'Show me my week so far please']) {
+      const out = await w.reply(ask);
+      expect(out.map((m) => m.text), ask).toEqual([[
+        "Here's your week so far, Mon to Thu:",
+        '• £115 spent day to day. Biggest: 🍔 Food (£31) and 🛍️ Shopping (£31)',
+        '• Next pay: £2,140 on Mon 30 Nov',
+        '• Coming up: Three £18 on Sun and Netflix £12.99 on Fri 20 Nov',
+        '',
+        'You can spend about *£98* for the rest of this week, roughly *£32* a day, with your bills already set aside.',
+      ].join('\n')]);
+      expectClean(out[0]);
+    }
+  });
+
+  it('reads only that ask', () => {
+    for (const t of ['my week so far', 'week so far', 'hows my week so far', 'weekly recap', 'recap of my week', 'recap this week so far']) expect(weekSoFarAsked(t), t).toBe(true);
+    for (const t of ['how much have i spent so far', 'recap', 'my week', 'so far so good', 'send jay 20 this week', 'what did we talk about this week']) expect(weekSoFarAsked(t), t).toBe(false);
+  });
+
+  it('with the switch off the text is read as it was', async () => {
+    env({ CORE_THREE_ENABLED: true });
+    const w = await bankSignUp('sam', FRI);
+    const out = await w.reply('my week so far');
+    expect(out[0].text).not.toContain("Here's your week so far");
   });
 });

@@ -1278,6 +1278,8 @@ async function weekStart(c: Ctx): Promise<void> {
   const part: Part = {
     kind: 'week_start',
     lead: stsCopy.weekStart({ name: addressName(state), plan: snap.plan, allowanceToday: snap.day.allowanceToday, today: c.day, tip: told < stsCopy.WEEK_START_TIP_WEEKS }),
+    // Outside WhatsApp's 24-hour window the approved morning template says the same two figures (today's amount and the week's).
+    template: tpl.dailyMorningTemplate(addressName(state), snap.day, null),
     done: () => { flags.weekStartSentWeek = snap.plan.weekStart; flags.weekStartsTold = told + 1; },
     // Like a morning reminder with nothing important in it: a promised message (a plan's text, the free week's notice, a subscription
     // reminder) may still go later today as the day's second (promisedAfterPlainReminder).
