@@ -39,9 +39,41 @@ function wholePhraseIn(lower: string, name: string): boolean {
 export function partyNamesOwn(party: string, ownNames: readonly string[]): boolean {
   const lower = party.toLowerCase();
   const person = looksLikePerson({ description: party });
-  return ownNames.some((n) => {
+  return isHolder(party, ownNames) || ownNames.some((n) => {
     const name = n.trim().toLowerCase();
     return name.length > 3 && lower.includes(name) && (!person || wholePhraseIn(lower, name));
+  });
+}
+
+const ACCOUNT_WORDS = /\b(?:account|current|saver|savings?|card|pot|joint|bills?|business|personal|isa|reserve|wallet|everyday|club|plus|premier|select|rewards?|easy|instant|flex|student|graduate|basic|cash|bonus|limited|ltd)\b/i;
+/**
+ * A name that reads like a person's own: two to six plain words and none of an account's own words. Some banks name an account after
+ * its holder when it has no nickname (Monzo through Fena gives the full legal name, "Muhammad Tukur Musa Usman", live test 2 Dec 2026).
+ */
+export function holderNamed(name: string | null | undefined): boolean {
+  const n = String(name ?? '').trim();
+  return /^[A-Za-z][A-Za-z'.-]*(?:\s+[A-Za-z][A-Za-z'.-]*){1,5}$/.test(n) && !ACCOUNT_WORDS.test(n);
+}
+
+const TITLES = new Set(['mr', 'mrs', 'ms', 'miss', 'mx', 'dr']);
+const nameWords = (s: string): string[] => s.toLowerCase().split(/[^\p{L}']+/u).filter((w) => w && !TITLES.has(w));
+
+/**
+ * Own-name follow-up (3 Dec 2026, the owner's Chase and Monzo): who a transfer was with is the person THEMSELVES, by their own name as
+ * a bank gives it. Monzo names the account "Muhammad Tukur Musa Usman"; a transfer to their other account reads "To Muhammad Usman",
+ * which holds no account's name whole, so it was counted as money sent to a person (and, before the new-user review, hidden only by
+ * the accident of the nickname "Ammad" sitting inside "Muhammad"). A party is the holder when it is two or more whole words, every one
+ * a word of the holder's name, with the holder's first and last name among them (any order: banks write either). FAIL-SAFE: an
+ * initial ("M Usman"), a name with a word of its own ("Abba Usman") or a first name alone is someone else: counted, never hidden.
+ */
+export function isHolder(party: string, names: readonly string[]): boolean {
+  if (/\d/.test(party)) return false;
+  const said = nameWords(party);
+  if (said.length < 2 || said.some((w) => w.length < 2)) return false;
+  return names.some((n) => {
+    if (!holderNamed(n)) return false;
+    const own = nameWords(n);
+    return own.length >= 2 && said.every((w) => own.includes(w)) && said.includes(own[0]!) && said.includes(own[own.length - 1]!);
   });
 }
 
