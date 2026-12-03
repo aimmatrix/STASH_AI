@@ -45,6 +45,11 @@ describe('whose name is the person\'s own', () => {
   it('first and last name, whole words, any order; an initial, another name or a first name alone is someone else', () => {
     for (const yes of ['Muhammad Usman', 'MUHAMMAD USMAN', 'Usman Muhammad', 'Mr Muhammad Usman', 'Muhammad Tukur Usman', HOLDER]) expect(isHolder(yes, [HOLDER, 'Ammad']), yes).toBe(true);
     for (const no of ['Abba Usman', 'A Usman', 'M Usman', 'Muhammad', 'Usman', 'Muhammad Musa', 'Mohammad Usman', 'Muhammad Usman Ali', 'Muhammad Usman 123', 'Tesco']) expect(isHolder(no, [HOLDER, 'Ammad']), no).toBe(false);
+    // A letter typed twice or more in a saved payee's name is the same name; any other difference is not.
+    for (const yes of ['Muhammmad Usman', 'MUHAMAD USMAN', 'Muhammad Ussman']) expect(isHolder(yes, [HOLDER]), yes).toBe(true);
+    for (const no of ['Mohammed Usman', 'Muhammed Usman', 'Muhammad Usmani', 'Muhammmad Ali']) expect(isHolder(no, [HOLDER]), no).toBe(false);
+    expect(isHolder('Daniela Smith', ['Daniel Smith'])).toBe(false);
+    expect(isHolder('Ana Smith', ['Anna Smith'])).toBe(true);
     // An account's nickname or product name never makes anyone the holder.
     expect(isHolder('Muhammad Usman', ['Ammad', 'Easy Access Saver'])).toBe(false);
   });
@@ -102,6 +107,8 @@ function ownerState(st: UserState, o: { monzo: boolean }): void {
     stored(lf('2026-10-05', -30, 'Chase', 'To Mohammad Ali'), 'b1', 'transfer_own'),
     // Stored after it: counted as sent to a person.
     stored(lf('2026-12-02', -20, 'Chase', 'To Muhammad Usman'), 'b1'),
+    // A payee saved with a slip in their own name, which the first re-read (before the slip was forgiven) made a person.
+    stored(lf('2026-11-22', -29.05, 'Chase', 'To Muhammmad Usman'), 'b1'),
     stored(lf('2026-11-28', -50, 'Chase', 'To Junaid Dikko'), 'b1'),
     stored(lf('2026-11-27', 400, 'Part P Money', 'From Abba Usman'), 'b1'),
     stored(lf('2026-12-01', -13.15, 'Tesco', 'Tesco'), 'b1'),
@@ -122,10 +129,11 @@ describe('the payments already stored are read again', () => {
     ownerState(st, { monzo: true });
     st.txns.push({ id: 'cash1', date: '2026-12-01', amount: -500, description: 'Muhammad Usman', type: 'cash_manual' });
     const before = kinds(st);
-    expect(rereadOwn(st)).toBe(3);
+    expect(rereadOwn(st)).toBe(4);
     expect(kinds(st)).toEqual({
       ...before,
       'To Muhammad Usman|2026-12-02': 'transfer_own',
+      'To Muhammmad Usman|2026-11-22': 'transfer_own',
       'To Mohammad Ali|2026-10-05': 'faster_payment',
       'Muhammad Usman|2026-11-26': 'transfer_own',
     });
@@ -239,7 +247,7 @@ describe('answers', () => {
   it('a question about their own name: moves between their accounts, for the time and bank asked', async () => {
     const [nov, all, dec] = await says('How much did I send Muhammad Usman on Monzo in November', 'how much have i sent muhammad usman', 'did i pay muhammad usman this month');
     expect(nov).toBe("That name is on moves between your own accounts, which I don't count as spending or as money sent to someone. £3.21 moved out in November on Monzo in 1 payment. The latest: £3.21 out on Thu 26 Nov.");
-    expect(all).toMatch(/^That name is on moves between your own accounts.* £97\.21 moved out in 3 payments\. The latest: £20 out on Wed 2 Dec \(Chase Bank\); £3\.21 out on Thu 26 Nov \(Monzo\); £74 out on Thu 1 Oct \(Chase Bank\)\.$/);
+    expect(all).toMatch(/^That name is on moves between your own accounts.* £126\.26 moved out in 4 payments\. The latest: £20 out on Wed 2 Dec \(Chase Bank\); £3\.21 out on Thu 26 Nov \(Monzo\); £29\.05 out on Sun 22 Nov \(Chase Bank\)\.$/);
     expect(dec).toMatch(/^That name is on moves between your own accounts/);
   });
   it('someone the old accident hid is a person in the records again; their own name is not in who they sent money to', async () => {
