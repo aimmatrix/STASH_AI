@@ -15,6 +15,7 @@ import { createRecordingSender } from '../src/transport/outbox';
 import { checkMessage } from '../src/copy/format';
 import * as lc from '../src/copy/linking';
 import * as sts from '../src/copy/safeToSpend';
+import { CHOOSE_AT_SIGNUP, HELP_LINE } from '../src/copy/notify';
 import { featureOn, safeToSpendOn } from '../src/features';
 import { onboardUser } from '../src/brain/onboard';
 import { handleInbound } from '../src/brain/router';
@@ -210,6 +211,84 @@ describe('sign-up: the first look', () => {
     expect(tight).toContain('You can spend about *£98* for the rest of this week'); // the figure is never what goes
     expect(tight.endsWith(lc.REMINDER_ASK)).toBe(true);
     expect(tight).not.toContain('send £20'); // the send example went first
+  });
+});
+
+// Owner, 3 Dec 2026 ("can you add that information so user can know during the onboarding"): with NOTIFY_PREFS_ENABLED=1 the first look
+// says they choose what Stash texts them, and HELP names it. Unset, both are word for word what they were (the tests above).
+describe('sign-up: they are told they choose what Stash texts them (NOTIFY_PREFS_ENABLED=1)', () => {
+  const onChoose = (o: { send?: boolean } = {}) => { on(o); vi.stubEnv('NOTIFY_PREFS_ENABLED', '1'); };
+
+  it('the line sits after the tip and before the reminder question, and that question is still answered by "yes"', async () => {
+    onChoose({ send: true });
+    const w = await bankSignUp('sam', FRI);
+    expect(w.back.map((m) => m.kind)).toEqual(['bank_linked', 'digest']);
+    // (The message was near its limit: the send example, which the welcome has already given, makes room for the line.)
+    expect(w.look.text.split('\n').slice(-3)).toEqual([
+      'Tell me before a night out or a big buy and I\'ll say what\'s safe to spend.',
+      'You choose what I text you, like a text each time money comes in. Say "my notifications" to see them all.',
+      'Want a reminder the day before each subscription comes out, yes or no?',
+    ]);
+    expectClean(w.look);
+    expect(w.look.text.length).toBeLessThanOrEqual(600);
+    expect((await w.reply('yes')).map((m) => m.text)).toEqual([lc.remindersOn()]);
+    // The words it names work at once.
+    const list = (await w.reply('my notifications'))[0].text;
+    expect(list).toContain('Each time money comes in');
+    expect((await w.reply('text me when money comes in'))[0].text).toContain("I'll text you each time money comes in.");
+  });
+
+  it('every sample person on every day of the week: still one clean message inside the limit, with the line', async () => {
+    onChoose({ send: true });
+    for (const persona of ['sam', 'jay', 'priya', 'alex']) {
+      for (const d of [9, 10, 11, 12, 13, 14, 15]) {
+        const w = await bankSignUp(persona, `2026-11-${String(d).padStart(2, '0')}T09:00:00Z`);
+        expect(w.back.map((m) => m.kind), `${persona} ${d}`).toEqual(['bank_linked', 'digest']);
+        expect(w.look.text.length, `${persona} ${d}`).toBeLessThanOrEqual(600);
+        expect(w.look.text, `${persona} ${d}`).toContain(CHOOSE_AT_SIGNUP);
+        expectClean(w.look);
+      }
+    }
+  });
+
+  it('a short week: the line goes before the explanation, and the message still ends on its own question', async () => {
+    onChoose();
+    const w = await bankSignUp('sam', FRI, { mod: (l) => { l.txns = l.txns.filter((t) => t.amount < 0); } });
+    expect(w.look.text).toContain(`${CHOOSE_AT_SIGNUP}\n\nI can't see regular money coming in yet`);
+    expect(w.look.text.endsWith("Is there money I'm missing?\n1 Yes\n2 No, it's tight right now")).toBe(true);
+    expect(w.s().flow?.type).toBe('shortfall');
+    expectClean(w.look);
+  });
+
+  it('when the message runs long the line is the last thing to go, and never the figure or the question', () => {
+    const base = {
+      soFar: { from: '2026-11-09', to: '2026-11-12', lastWeek: false, spent: 11_500, top: [{ category: 'Food' as const, amount: 3100 }, { category: 'Shopping' as const, amount: 3100 }], bills: 85_000 },
+      pay: { on: '2026-11-30', amount: 214_000, varies: true, weekly: false },
+      upcoming: ['A Very Long Company Name Limited Direct Debit', 'Another Very Long Company Name Limited'].map((label, i) => ({ label, amount: 10_000 * (i + 1), due: `2026-11-${14 + i}` })),
+      today: '2026-11-13',
+      plan: { weekStart: '2026-11-09', weekEnd: '2026-11-15', countFrom: '2026-11-13', prorated: true, available: 9800, budget: 23_000, obligationsWeekly: 23_900, goalsWeekly: 0 } as WeekPlan,
+      allowanceToday: 3200, goals: [], send: true, ask: lc.REMINDER_ASK, choose: CHOOSE_AT_SIGNUP,
+    };
+    const full = sts.firstLook(base);
+    expect(full).toContain(CHOOSE_AT_SIGNUP);
+    expect(full.length).toBeLessThanOrEqual(600);
+    const bare = sts.firstLook(base, 420); // room for the figures, the week and the question only
+    expect(bare.length).toBeLessThanOrEqual(420);
+    expect(bare).not.toContain(CHOOSE_AT_SIGNUP);
+    expect(bare).toContain('You can spend about *£98* for the rest of this week');
+    expect(bare.endsWith(lc.REMINDER_ASK)).toBe(true);
+    // A recap asked for later never carries it.
+    expect(sts.firstLook({ ...base, recap: true })).not.toContain(CHOOSE_AT_SIGNUP);
+  });
+
+  it('HELP names it, only with the switch on', async () => {
+    onChoose();
+    const w = await bankSignUp('sam', FRI);
+    const help = (await w.reply('help'))[0];
+    expect(help.text).toContain(HELP_LINE);
+    expectClean(help);
+    vi.stubEnv('NOTIFY_PREFS_ENABLED', '');
+    expect((await w.reply('help'))[0].text).not.toContain('my notifications');
   });
 });
 

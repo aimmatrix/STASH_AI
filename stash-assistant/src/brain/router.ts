@@ -14,7 +14,7 @@ import type {
 import * as copy from '../copy/messages';
 import * as afford from '../copy/afford';
 import { exampleMoney, limitFor, money, weekChange } from '../copy/format';
-import { balanceOn, coreThreeOn, featureOn, oweOn, safeToSpendOn, sendLaterOn, sendMoneyOn } from '../features';
+import { balanceOn, coreThreeOn, featureOn, notifyPrefsOn, oweOn, safeToSpendOn, sendLaterOn, sendMoneyOn } from '../features';
 import * as stsCopy from '../copy/safeToSpend';
 import { comingUp, nextPay, weekSoFar, weekSoFarAsked } from './safeToSpend';
 import { readWhen } from './sendWhen';
@@ -5842,7 +5842,7 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
     case 'help': { // (P4 audit, PASSKEY_ENABLED=1 only: one more line naming NOT ME while a security notice is recent; unset, exactly help())
       // (Live findings L1, 19 Nov 2026: never the menu twice in a row. Straight after it, one line pointing at where to start.)
       // CORE_THREE_ENABLED=1 (owner decision, 23 Nov 2026): the three core features first, gated as the welcome is (copy/replies.ts coreHelp).
-      const menu = helpWithNotMe(state, coreThreeOn() ? copy.coreHelp(linkingCopy.coreFeatureSet(state.profile.country ?? null)) : copy.help(helpFeatures()), c.now);
+      const menu = helpWithNotMe(state, coreThreeOn() ? copy.coreHelp({ ...linkingCopy.coreFeatureSet(state.profile.country ?? null), notify: notifyPrefsOn() }) : copy.help(helpFeatures()), c.now);
       if (lastSaidBefore(c)?.text === menu) return say(c, 'reply', helpAgain());
       return say(c, 'reply', menu);
     }

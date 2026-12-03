@@ -152,7 +152,8 @@ export function peopleMoneyOn(env: Env = process.env): boolean {
  *     is read at 08:00, 18:00 and 20:30 as well as 13:00, so the note is hours behind at most;
  *   - "I don't want weekly updates about my safe to spend, I want daily ones" turns the Monday week message off and the morning figure on;
  *   - the Sunday recap, the over-the-day note, the big-bill heads-up and the subscription reminder can each be turned off and on;
- *   - "my notifications" lists what is on and off.
+ *   - "my notifications" lists what is on and off;
+ *   - a new person is told at sign-up, in the first look (copy/notify.ts CHOOSE_AT_SIGNUP), and HELP names it.
  * A message about their bank link, a payment problem or their free period is never switched off here. Off unless exactly '1': unset,
  * every message, slot, bank read and stored field is exactly as before.
  */

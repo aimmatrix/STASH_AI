@@ -3,6 +3,7 @@
 import type { DayState, Goal, IncomeStream, IsoDay, Obligation, Pence, Question, WeekPlan } from '../types';
 import { floorToPound, formatExact } from '../money';
 import { formatDayMonth } from '../clock';
+import { HELP_LINE as NOTIFY_HELP_LINE } from './notify';
 import { bold, billAmount, day, displayName, dueWhen, exampleAmount, exampleMoney, listBlock, money, moneyLeft, optionLines, paragraphs, singleQuestionMark } from './format';
 
 const NEXT_WEEK = 'Next week starts fresh on Monday.';
@@ -276,7 +277,7 @@ export function help(f: HelpFeatures = {}): string {
 }
 
 /** What CORE_THREE_ENABLED's help names (copy/linking.ts coreFeatureSet decides it, with the welcome's gating). */
-export interface CoreHelpFeatures { send: boolean; later: boolean; paid: boolean; group: boolean; balance: boolean }
+export interface CoreHelpFeatures { send: boolean; later: boolean; paid: boolean; group: boolean; balance: boolean; /** NOTIFY_PREFS_ENABLED=1: they choose what Stash texts them. */ notify?: boolean }
 
 /** The help reply's closing line, the same in both menus (R7-12: the word that works). */
 const HELP_CLOSING = 'I send a recap every Sunday. Ask me anything about your money. Text STOP any time to stop.';
@@ -296,6 +297,7 @@ export function coreHelp(f: CoreHelpFeatures): string {
   }
   // (Owner, 24 Nov 2026: the subscription reminder is part of this third feature; "reminders on" is the word that works, brain/linking.ts reminderToggle.)
   lines.push(`Know where you stand: "can I afford a ${exampleAmount(6_000, 'jacket')} jacket", ${f.balance ? '"what\'s my balance"' : '"how am I doing"'}, "what did I spend this month", or "reminders on" for a heads-up before each subscription`);
+  if (f.notify) lines.push(NOTIFY_HELP_LINE);
   return listBlock("Here's what I can do when you text me:", lines, HELP_CLOSING);
 }
 

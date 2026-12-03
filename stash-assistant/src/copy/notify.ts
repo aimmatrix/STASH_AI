@@ -3,6 +3,14 @@
 import type { NotifyKind } from '../brain/notifyPrefs';
 import { bulletLines, paragraphs } from './format';
 
+/**
+ * Said once at sign-up, in the first look (copy/safeToSpend.ts firstLook), so a new person knows the choice is theirs from the first
+ * day. No '?', so the first look's own question may follow it. "my notifications" answers with the list and the words to change it.
+ */
+export const CHOOSE_AT_SIGNUP = 'You choose what I text you, like a text each time money comes in. Say "my notifications" to see them all.';
+/** The help reply's line for the same thing (copy/replies.ts coreHelp). */
+export const HELP_LINE = 'Choose what I text you: "my notifications" or "text me when money comes in"';
+
 /** Each message as the list names it. */
 export const NAME: Record<NotifyKind, string> = {
   money_in: 'Each time money comes in',

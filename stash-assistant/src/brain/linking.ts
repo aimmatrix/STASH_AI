@@ -45,7 +45,8 @@ import { firstNameOf } from './prompt';
 import { markFlowAsked } from './lastThing';
 import { signupPayeeAsk } from './payeeTurn';
 import { startTrialAtLink } from './trial';
-import { coreThreeOn, safeToSpendOn } from '../features';
+import { coreThreeOn, notifyPrefsOn, safeToSpendOn } from '../features';
+import { CHOOSE_AT_SIGNUP } from '../copy/notify';
 import * as stsCopy from '../copy/safeToSpend';
 import { comingUp, nextPay, weekByBalance, weekSoFar } from './safeToSpend';
 
@@ -653,6 +654,7 @@ async function sendCoreFirstLook(state: UserState, now: Date, say: Say, deps?: D
       ...(short ? { shortText: lc.budget({ plan: snap.plan, allowanceToday: snap.day.allowanceToday, goals: state.goals, ask, ...(askText ? { askText } : {}) }) } : {}),
       send: lc.coreFeatureSet(state.profile.country ?? null).send,
       ...(remind ? { ask: lc.REMINDER_ASK } : {}),
+      ...(notifyPrefsOn() ? { choose: CHOOSE_AT_SIGNUP } : {}), // NOTIFY_PREFS_ENABLED=1 only: they choose what Stash texts them
     })
     : lc.firstLook(lc.digestFigures(snap.analysis, snap.today), lc.budget({ plan: snap.plan, allowanceToday: snap.day.allowanceToday, goals: state.goals, ask, remind, ...(askText ? { askText } : {}) }));
   await say('digest', text);

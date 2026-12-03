@@ -67,6 +67,11 @@ export interface FirstLook {
   send: boolean;
   /** The message's last line: the subscription reminder question (copy/linking.ts REMINDER_ASK), when it is being asked. */
   ask?: string;
+  /**
+   * NOTIFY_PREFS_ENABLED=1 only (owner, 3 Dec 2026: "so the user can know during the onboarding"): the line saying they choose what
+   * Stash texts them (copy/notify.ts CHOOSE_AT_SIGNUP). After the tip, before the question; never in a recap asked for later.
+   */
+  choose?: string;
   /** Asked for later ("my week so far"): the figures only, with no first-day tip and no question. */
   recap?: true;
   /** The money in their current accounts is less than the week's amount: the lowered figures (brain/safeToSpend.ts weekByBalance). */
@@ -99,7 +104,7 @@ export function firstTip(send: boolean): string {
   return send ? `${ahead} To pay someone, just text "send ${exampleAmount(2_000, 'lunch')} to Jay".` : ahead;
 }
 
-function firstLookText(i: FirstLook, o: { bills: number; biggest: boolean; sendTip: boolean; nameCap: number }): string {
+function firstLookText(i: FirstLook, o: { bills: number; biggest: boolean; sendTip: boolean; nameCap: number; choose?: boolean }): string {
   const w = i.soFar;
   const lines = [soFarHeading(w)];
   if (w.spent > 0) {
@@ -115,10 +120,15 @@ function firstLookText(i: FirstLook, o: { bills: number; biggest: boolean; sendT
   const coming = comingUpLine(i.upcoming, i.today, o.bills, o.nameCap);
   if (coming) lines.push(`• ${coming}`);
   lines.push('');
-  if (i.shortText) lines.push(i.shortText);
-  else {
+  const choose = i.choose && !i.recap && o.choose !== false ? i.choose : undefined;
+  if (i.shortText) {
+    // (A short week ends on its own question, word for word: the line goes before that part, never between it and its question.)
+    if (choose) lines.push(choose, '');
+    lines.push(i.shortText);
+  } else {
     lines.push(weekAmountLine(i));
     if (!i.recap) lines.push(firstTip(i.send && o.sendTip));
+    if (choose) lines.push(choose);
     if (i.ask && !i.recap) lines.push(i.ask);
   }
   return lines.join('\n');
@@ -127,7 +137,7 @@ function firstLookText(i: FirstLook, o: { bills: number; biggest: boolean; sendT
 /**
  * The first look: the days of this week before they joined (what went, on what), their next pay, what is coming out, then the week's
  * amount with roughly a day's and one tip. One message, inside the reply limit: the least needed parts go first when it runs long
- * (a third and second bill, the send example, the biggest kinds).
+ * (a third and second bill, the send example, the biggest kinds, and last of all the line about choosing what Stash texts them).
  */
 export function firstLook(i: FirstLook, limit: number = LIMITS.default): string {
   const attempts = [
@@ -137,6 +147,8 @@ export function firstLook(i: FirstLook, limit: number = LIMITS.default): string 
     { bills: 1, biggest: true, sendTip: false, nameCap: 16 },
     { bills: 1, biggest: false, sendTip: false, nameCap: 14 },
     { bills: 0, biggest: false, sendTip: false, nameCap: 14 },
+    // (Last of all, and only when nothing else made room: without the line about choosing what Stash texts them.)
+    ...(i.choose ? [{ bills: 0, biggest: false, sendTip: false, nameCap: 14, choose: false }] : []),
   ];
   for (const a of attempts) {
     const text = firstLookText(i, a);
