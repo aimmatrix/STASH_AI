@@ -200,7 +200,7 @@ describe('S6 spending: last week in any wording, too much on a kind, a follow-up
 
   it('T#21 "am i spending too much on food": that kind this month, against last month', async () => {
     await eachTo('priya', ['am i spending too much on food', 'do i spend a lot on food', 'is my food spending too high', 'have i been spending loads on food',
-      'am i overspending on food', 'am i spending more than i should on food', 'is food too much'], /^£\d+ on food this month so far\./);
+      'am i overspending on food', 'am i spending more than i should on food', 'is food too much'], /^£\d+(?:\.\d\d)? on food this month so far\./);
     await eachTo('priya', ['am i spending too much on takeaways'], /on eating out and takeaways this month so far/);
   });
 

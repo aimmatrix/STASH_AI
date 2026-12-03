@@ -12,7 +12,7 @@ const SWITCHES = [...DEMO_SWITCHES, 'CATEGORY_PLAN_ENABLED'];
 
 /** [question, what a useful answer holds]. */
 const FORTY: [string, RegExp][] = [
-  ['how much did i spend in september', /^\*£[\d,]+ spent in September/],
+  ['how much did i spend in september', /^\*£[\d,.]+ spent in September/],
   ['what did i spend over the past fortnight', /spent in the last 14 days/],
   ['total spending last month?', /spent last month \(October\)/],
   ['how much money went out yesterday', /spent yesterday|Nothing spent yesterday/],

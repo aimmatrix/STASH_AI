@@ -5,6 +5,7 @@ import { chat, DEMO_SWITCHES } from './support/chat';
 import { FakeLlm } from '../src/brain/llm';
 import { refresh } from '../src/brain/context';
 import { money } from '../src/copy/format';
+import { formatExact } from '../src/money';
 import { spendToday, explain } from '../src/copy/replies';
 import { kindsOf } from '../src/brain/askRead';
 import { kindPeriodReply, seesMoneyIn, subKindOf } from '../src/brain/askAnswers';
@@ -93,7 +94,7 @@ describe('eating out, groceries, fuel', () => {
     const reply = kindPeriodReply('how much did i spend on fuel in october', w.s(), s)!.text;
     const sp = spendingBetween(w.s(), s, '2026-10-01' as IsoDay, '2026-10-31' as IsoDay);
     const fuel = sp.txns.filter((t) => subKindOf(t) === 'fuel').reduce((a, t) => a - t.amount, 0);
-    expect(reply).toBe(`${money(fuel)} on fuel in October.`);
+    expect(reply).toBe(`${formatExact(fuel)} on fuel in October.`); // (3 Dec 2026: a kind's total is to the penny)
     expect(fuel).toBeLessThan(sp.byCat.get('Transport')!);
   });
   it('"groceries vs eating out this month" gives both, in the order asked', async () => {

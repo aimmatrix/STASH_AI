@@ -964,7 +964,7 @@ export function spendListReply(raw: string, state: UserState, snap: Snapshot): s
   // Whole pounds still read "£15" (formatExact). The allowance figures elsewhere keep their rounding.
   const head = counted !== null && counted < total
     ? `${formatExact(total)} spent ${label}. ${formatExact(counted)} of it counts towards ${label === 'today' ? "today's" : "this week's"} amount; the rest is bills and other payments that don't.`
-    : `${formatExact(total)} spent${kind ? ` on ${kind.word}` : ''} ${label}${scope ? ` on ${scope.label}` : ''}${((p, q) => (p > 0 || q > 0 ? ` (${[p > 0 ? `${formatExact(p)} of it still pending` : '', q > 0 ? `${formatExact(q)} of it sent to people` : ''].filter(Boolean).join('; ')})` : ''))(txns.filter((x) => x.pending).reduce((s2, x) => s2 - x.amount, 0), txns.filter((x) => isPersonToPerson(x)).reduce((s2, x) => s2 - x.amount, 0))}${kind ? ':' : ', bills included:'}`;
+    : `${formatExact(total)} spent${kind ? ` on ${kind.word}` : ''} ${label}${scope ? ` on ${scope.label}` : ''}${((p, q) => (p > 0 || q > 0 ? ` (${[p > 0 ? `${formatExact(p)} of it still pending` : '', q > 0 ? `${formatExact(q)} of it sent to people` : ''].filter(Boolean).join('; ')})` : ''))(txns.filter((x) => x.pending).reduce((s2, x) => s2 - x.amount, 0), txns.filter((x) => x.amount < 0 && (isPersonToPerson(x) || !!personOf(x))).reduce((s2, x) => s2 - x.amount, 0))}${kind ? ':' : ', bills included:'}`;
   const restLine = rest.length > 0 ? `\n\n+ ${rest.length} earlier payment${rest.length > 1 ? 's' : ''} ${label} (${formatExact(rest.reduce((sum, x) => sum - x.amount, 0))})` : '';
   // (Sol round 6: "chase transactions this month" left out all the money that came in. A transactions list says it, with how to see it.)
   const inWords = /\b(?:transactions?|statement|activity|everything)\b/.test(t);
@@ -1059,12 +1059,12 @@ const NOT_A_NAME = /\b(?:anyone|anybody|someone|somebody|people|everyone|everybo
  * the way by the words round the name (to / from, "sent me", "I paid"; neither: both ways), the time by the ask reader (a month, two
  * dates, "since 20 nov"). Never a request to pay (a text that starts "send", "pay"... or holds an amount), an owe or a split.
  */
-const PAY_WORDS_ASK = /\b(?:sent|send|sends|sending|paid|pay|pays|paying|payments?|gave|give|given|transfer|transfers|transferred|got|get|received|receive|money|anything|something|incoming|outgoing|came in|come in)\b/;
+const PAY_WORDS_ASK = /\b(?:sent|send|sends|sending|paid|pay|pays|paying|payments?|gave|give|given|transfer|transfers|transferred|got|get|received|receive|money|cash|funds|dosh|anything|something|incoming|outgoing|came in|come in)\b/;
 const NOT_PERSON_ASK = /[£$€₦]\s?\d|\b\d+(?:\.\d+)?\s?(?:quid|pounds?|p|k)\b|\b(?:owe|owes|owed|owing|request|requested|split|remind|reminder|link|details|sort code|account number|save|saved|add|remove|delete|forget|goal|goals|budget)\b/;
 const ACTION_LEAD = /^(?:(?:please|pls|plz|can you|could you|will you|i want to|i need to|i'd like to|id like to|let'?s)\s+)*(?:send|pay|transfer|move|give|request|charge|ask)\b/;
 /** Words of a question that are never (part of) the person asked about, however a name in the records reads. */
 const ASK_WORDS = new Set(('how much many have has had did do does i ive me my mine the a an to from for of in on at and or any anything something ever all total altogether '
-  + 'sent send sends sending paid pay pays paying payment payments gave give given transfer transfers transferred got get received receive money bank banks account accounts history '
+  + 'sent send sends sending paid pay pays paying payment payments gave give given transfer transfers transferred got get received receive money cash funds dosh bank banks account accounts history '
   + 'incoming outgoing came come in out what when which who whats was were is are it that this these those last latest recent recently lately first time times year years month months '
   + 'week weeks day days today yesterday since between through until till across both show list tell see can could would will may might been being there their them they he she him her '
   + 'you your so far yet already back please pls thanks made make by with about into over during so far total sum amount lot more less than not no yes ok okay hey also just only '
@@ -1255,11 +1255,14 @@ export function personPaymentsReply(raw: string, state: UserState, snap: Snapsho
   }
   // sum
   if (hits.length === 0) return out ? `You didn't send ${person.name} anything ${label}${at}. The last payment was ${one(all[0]!)}.` : `${person.name} didn't send you anything ${label}${at}. The last was ${one(all[0]!)}.`;
-  const span = label || `since ${formatDayShort(hits[hits.length - 1]!.date)}`;
+  // (Sol's second live retest, 3 Dec 2026: "You sent Junaid £50 since Sat 28 Nov ... They sent you £324 in the same time" counted
+  // everything Junaid ever sent. With no time asked, "the same time" starts at the first payment counted; one payment needs no "since".)
+  const first = hits[hits.length - 1]!.date;
+  const span = label || (hits.length > 1 ? `since ${formatDayShort(first)}` : '');
   const count = hits.length > 1 ? `, in ${hits.length} payments. The last was ${one(hits[0]!)}` : `: ${one(hits[0]!).replace(/^\S+ on /, 'one payment, on ')}`;
-  const back = sum(other.filter(inTime));
+  const back = sum(other.filter((x) => inTime(x) && (!!label || x.date >= first)));
   const backLine = back > 0 ? (out ? ` They sent you ${formatExact(back)} in the same time.` : ` You sent them ${formatExact(back)} in the same time.`) : '';
-  return `${out ? `You sent ${person.name}` : `${person.name} sent you`} ${formatExact(sum(hits))} ${span}${at}${count}.${backLine}`;
+  return `${out ? `You sent ${person.name}` : `${person.name} sent you`} ${formatExact(sum(hits))}${span ? ` ${span}` : ''}${at}${count}.${backLine}`;
 }
 
 /** The period a question names ("this month", "last week", "today"...), or the fallback. */
@@ -1357,7 +1360,7 @@ export function bankSpendReply(raw: string, state: UserState, snap: Snapshot): s
   const more = xs.length > 8 ? `\n+ ${xs.length - 8} more (${formatExact(xs.slice(8).reduce((s2, x) => s2 - x.amount, 0))})` : '';
   const pendingSum = xs.filter((x) => x.pending).reduce((s2, x) => s2 - x.amount, 0);
   // (Sol round 6: a total that quietly held £100 sent to people, and a transport total that left out a £22.75 Trainline refund.)
-  const toPeople = xs.filter((x) => isPersonToPerson(x)).reduce((s2, x) => s2 - x.amount, 0);
+  const toPeople = xs.filter((x) => isPersonToPerson(x) || !!personOf(x)).reduce((s2, x) => s2 - x.amount, 0);
   const refunds = shopWords.length > 0 || category
     ? (snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns).filter((x) => x.amount > 0 && fits(x) && x.date >= from && x.date <= to && !isPersonToPerson(x) && x.type !== 'transfer_own' && named(x)).reduce((s2, x) => s2 + x.amount, 0)
     : 0;

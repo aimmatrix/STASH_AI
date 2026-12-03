@@ -68,7 +68,7 @@ describe('the five answers that failed live', () => {
   it('3. a range of dates is that range: a total, a kind, a list', async () => {
     expect((await says('what did i spend from 1 to 3 november'))[0]).toMatch(/^\*£540 spent from 1 Nov to 3 Nov\.\*/);
     expect((await says('how much did i spend on food from 1 to 3 november'))[0]).toMatch(/^£540 on food from 1 Nov to 3 Nov\./);
-    expect((await says('what did i spend between nov 26 and nov 30'))[0]).toMatch(/^\*£153 spent from 26 Nov to 30 Nov\.\*/);
+    expect((await says('what did i spend between nov 26 and nov 30'))[0]).toMatch(/^\*£153\.03 spent from 26 Nov to 30 Nov\.\*/);
     const list = (await says('show my food transactions from 1 to 3 november'))[0];
     expect(list).toMatch(/^£540 spent on food from 1 Nov to 3 Nov:/);
     expect(list).toMatch(/£527 Costco \(Chase Bank\)/);
@@ -102,7 +102,7 @@ describe('understanding mistakes', () => {
     expect((await says('when did i last pay abubakr'))[0]).toBe('Your last payment to Abubakar Ibrahim was £50 on Sat 28 Nov (Chase Bank).');
     expect((await says('how much hav i recieved from abba'))[0]).toMatch(/Abba Usman/);
     expect((await says('how much did i spend at tesko'))[0]).toBe('*£19.25 at Tesco this month so far.*');
-    expect((await says('what did i spend at cosco last month'))[0]).toMatch(/^\*£557 at Costco last month \(November\)\.\*/);
+    expect((await says('what did i spend at cosco last month'))[0]).toMatch(/^\*£557\.03 at Costco last month \(November\)\.\*/);
     expect(nearWord('tesko', ['tesco', 'costco'])).toBe('tesco');
     expect(nearWord('tesla', ['tesco', 'costco'])).toBeNull(); // two slips in five letters: not that shop
     expect(nearWord('lidle', ['lidl', 'aldi'])).toBe('lidl');
@@ -127,6 +127,15 @@ describe('understanding mistakes', () => {
     const v = await owner();
     await v.say('send 5 to junaid');
     expect((await v.say('no i mean on chase')).join('\n')).not.toMatch(/send|Reply YES/i);
+  });
+  it('second live retest: one payment needs no "since"; "in the same time" is the same time; "any cash from"; totals over £100 keep their pence', async () => {
+    expect((await says('how much have i sent junaid'))[0]).toBe('You sent Junaid Dikko £50: one payment, on Sat 28 Nov (Chase Bank).');
+    expect((await says('any cash from ABBa last mnth?'))[0]).toBe('Yes: Abba Usman sent you £400 on Fri 27 Nov (Chase Bank).');
+    expect((await says('what did i spend last month'))[0]).toMatch(/^\*£693\.03 spent last month \(November\)\.\*/);
+    expect((await says('how much on food last month'))[0]).toMatch(/^£570\.03 on food last month \(November\)\./);
+    expect((await says('where did my money go last month'))[0]).toMatch(/• Food £570\.03\n• Other things £113\.21\n• Bills £5\.99\n• Transport £3\.80\n+£693\.03 in all\./);
+    // (A bare name from Fena, "Muhammad Usman" on Monzo, is counted in what was sent to people.)
+    expect((await says('show my transactions last month'))[0]).toMatch(/^£693\.03 spent last month \(£3 of it still pending; £103\.21 of it sent to people\)/);
   });
   it('who sent money: the people, each with their total', async () => {
     expect((await says('has anyone sent me money'))[0]).toBe('2 people sent you £500 in the last 30 days:\nAbba Usman: £400, Fri 27 Nov\nA Usman: £100, Wed 18 Nov');
