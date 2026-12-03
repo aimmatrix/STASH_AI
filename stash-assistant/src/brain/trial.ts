@@ -267,7 +267,7 @@ export function beforeBankLink(state: UserState): boolean {
 export function startTrialAtLink(state: UserState, now: Date): boolean {
   const p = state.profile;
   if (!p.trialEndsAt || everPaid(p) || founderClock(p) !== undefined) return false;
-  const fromLink = now.getTime() + lc.TRIAL_DAYS * 86_400_000;
+  const fromLink = now.getTime() + lc.trialDays() * 86_400_000;
   if (!(fromLink > Date.parse(p.trialEndsAt))) return false;
   p.trialEndsAt = new Date(fromLink).toISOString();
   state.flags.trialNoticeSent = false;

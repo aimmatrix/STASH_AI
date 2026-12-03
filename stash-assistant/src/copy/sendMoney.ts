@@ -192,7 +192,7 @@ export function needSort(last4: string, wrong = false): string {
 
 export const NEEDS_BANK = 'Sending money needs a linked UK bank first.';
 /** 3 Dec 2026: the banks Stash links today only read (Fena), so no link would let them send. Said plainly, nothing offered. */
-export const SEND_NOT_YET = "I can't send money from your bank yet. That's coming soon. For now I can ask people to pay you and tell you where you stand.";
+export const SEND_NOT_YET = "Stash is in beta, so I can't send money from your bank yet. That's coming soon. For now I can ask people to pay you and tell you where you stand.";
 /** Intent push (20 Nov 2026): no bank linked at all; the yes is taken (brain/offer.ts) and sends the link. */
 export const NEEDS_BANK_LINK = 'To send money I need your UK bank linked first. Want me to send you a link? It takes about a minute.';
 /** Banks linked, none of them able to pay (read-only or sample banks). */
