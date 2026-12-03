@@ -107,6 +107,18 @@ export function billsKept(snap: Snapshot): Obligation[] {
     .sort((a, b) => b.weeklyEquivalent - a.weeklyEquivalent || b.amount - a.amount || (a.label < b.label ? -1 : 1));
 }
 
+/**
+ * 3 Dec 2026: the same list asked with no bill word ("what am i paying for every month", "what comes out monthly", "what goes out of my
+ * account each month"): the model answered with three of six. Whole message only.
+ */
+const MONTHLY_OUT = /^(?:and |so |ok |okay )?(?:what|wot|which things?|what things|what stuff)(?: else)? (?:am i paying(?: for| out)?|do i pay(?: for| out)?|comes? out|goes? out|is coming out|is going out|leaves?)(?: of (?:my|the) (?:account|bank|money))? (?:every|each|a|per) month|^(?:and |so |ok |okay )?(?:what|wot)(?: else)? (?:am i paying(?: for| out)?|do i pay(?: for| out)?|comes? out|goes? out)(?: of (?:my|the) (?:account|bank))? monthly$/;
+function monthlyOutReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
+  const t = normaliseText(raw).replace(/[?!.]+$/, '').trim();
+  if (!MONTHLY_OUT.test(t) || /\d/.test(t)) return null;
+  if (!/(?:month|monthly)$/.test(t)) return null;
+  return allBillsReply('what are my regular bills', state, snap);
+}
+
 /** "list my bills", "What are my regular bills?", "what direct debits have i got", "how much are my bills": all of them, with the month's total. */
 function allBillsReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
   const t = words(raw);
@@ -808,7 +820,7 @@ export function moreAnswer(raw: string, state: UserState, snap: Snapshot, now: D
   // own, router.ts leadThenRest. Never answered whole here, or the yes would be lost.)
   if (/^(?:yes|yeah|yea|yep|yup|ya|yh|no|nah|nope|sure|go on|please do)\b/.test(normaliseText(raw))) return null;
   return doubleChargeReply(raw, state, snap) ?? whatIfReply(raw, state, snap, now) ?? christmasReply(raw, state, snap) ?? byDayReply(raw, state, snap, held)
-    ?? billsAheadReply(raw, state, snap) ?? allBillsReply(raw, state, snap) ?? oneBillReply(raw, state, snap)
+    ?? billsAheadReply(raw, state, snap) ?? allBillsReply(raw, state, snap) ?? monthlyOutReply(raw, state, snap) ?? oneBillReply(raw, state, snap)
     ?? namedIncomeReply(raw, state, snap) ?? payerIncomeReply(raw, state, snap) ?? averageIncomeReply(raw, state, snap) ?? earnedReply(raw, state, snap)
     ?? compareFollowUp(raw, state, snap) ?? tooMuchReply(raw, state, snap) ?? periodSpendReply(raw, state, snap)
     ?? exactReply(raw, state, snap) ?? billWorryReply(raw, state, snap);

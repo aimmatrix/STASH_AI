@@ -146,6 +146,8 @@ const IMPROVE = new RegExp([
   String.raw`\bwhere (?:can|could|should) i (?:save|cut back|cut down|spend less)\b`,
   String.raw`^(?:can you |could you |please )?help me (?:to )?(?:budget|save|plan my money|with my (?:budget|budgeting|money|finances|spending))\b`,
   String.raw`^(?:i need |i want )?(?:help|some help) (?:with )?(?:my )?(?:budget(?:ing)?|money|finances|saving)$`,
+  // 3 Dec 2026: "how much should i be saving" got "Sorry, I couldn't put a clear answer together" from the model path.
+  String.raw`^how much (?:should|could|can) i (?:be )?(?:sav(?:e|ing)|put(?:ting)? (?:away|aside))(?: (?:a|each|every|per) (?:week|month))?$`,
 ].join('|'));
 /** The first form ("what would you suggest") only counts when it is about doing better with money. */
 const IMPROVE_SUBJECT = /\b(?:financ\w*|money|spending|spend|save|saving|savings|budget\w*|better|improve|cut|tips?)\b/;

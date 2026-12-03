@@ -45,6 +45,18 @@ const PRICE = new RegExp([
   String.raw`^what does ${THING} cost(?: me)?(?: a month| per month)?$`,
   String.raw`^(?:price|pricing|prices|cost|costs|subscription price)$`,
 ].join('|'));
+/** 3 Dec 2026: "what happens after 30 days" (a tester on the month free) got "I am here for your money, spending, bills, and goals." */
+const FREE_DAYS = String.raw`(?:the |my |this )?(?:\d+ days?|\d+ day (?:trial|period)|a month|the month|(?:free )?(?:trial|week|month|period|days)|free \d+ days|free bit)`;
+const AFTER_FREE = new RegExp([
+  String.raw`^what happens (?:after|when|once) ${FREE_DAYS}(?: (?:ends?|is over|is up|are up|are over|runs? out|finish(?:es)?|is done))?$`,
+  String.raw`^what happens (?:after|when) (?:it|that) (?:ends|runs out|is over|finishes)$`,
+  String.raw`^(?:will|do|would) (?:you|u) (?:charge me|take (?:my )?money)(?: automatically)?(?: (?:after|when|once) ${FREE_DAYS}(?: ends?| is over| runs out)?)?$`,
+  String.raw`^(?:will|do|would) i (?:get|be) charged(?: automatically)?(?: (?:after|when|once) ${FREE_DAYS}(?: ends?| is over| runs out)?)?$`,
+  String.raw`^when (?:do|will|would) (?:i|you|u) (?:have to |need to |start to |start )?(?:pay|paying|charge me|get charged|be charged)$`,
+  String.raw`^how long (?:is|does) ${FREE_DAYS}(?: last)?$`,
+  String.raw`^how long (?:is (?:it|stash) free(?: for)?|do i get (?:it )?(?:for )?free(?: for)?)$`,
+  String.raw`^when does ${FREE_DAYS} (?:end|run out|finish)$`,
+].join('|'));
 /** The "it" forms, which may be about something they are buying instead. */
 const IT_FORM = /^(?:is it|how much (?:is|does|will) it|does it|what does it|will it|do i have to pay)\b/;
 
@@ -180,6 +192,7 @@ export function aboutReply(state: UserState, raw: string, now: Date, snapFor: ()
     if (IT_FORM.test(t) && askedAboutAPrice(state)) return null;
     return priceAnswer(state, now);
   }
+  if (AFTER_FREE.test(t)) return priceAnswer(state, now);
   if (WHO.test(t)) return aboutCopy.MADE_BY;
   if (HUMAN.test(t)) return aboutCopy.HUMAN;
   if (DELETE.test(t)) return aboutCopy.DELETE_ACCOUNT;

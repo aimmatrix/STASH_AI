@@ -1011,13 +1011,18 @@ describe('smalltalk that is not a hello (live test 15 Nov: "lol" got "Hi Sam, te
     try { return await fn(); } finally { if (before === undefined) delete process.env.OPEN_CHAT_ENABLED; else process.env.OPEN_CHAT_ENABLED = before; }
   };
 
-  it('open chat on: "lol" gets the model\'s answer, not the greeting', async () => {
+  // 3 Dec 2026: a bare laugh is answered by code (a smile back): on WhatsApp, where Stash cannot react, the model answered "lol" with a
+  // list of what Stash does. A laugh with words after it is still the model's.
+  it('open chat on: "haha that\'s mad" gets the model\'s answer, not the greeting; a bare "lol" gets a smile by code', async () => {
     await withOpenChat(async () => {
       const llm = new FakeLlm({ classify: smalltalk, reply: 'Haha, glad something made you smile.' });
       const { say } = await setup({ llm, settled: true });
-      const out = await say('lol');
+      const out = await say("haha that's mad");
       expect(texts(out)).not.toMatch(/^Hi /);
       expect(llm.replyCalls.length).toBeGreaterThan(0);
+      const calls = llm.replyCalls.length;
+      expect(texts(await say('lol'))).toBe('😄');
+      expect(llm.replyCalls).toHaveLength(calls);
     });
   });
 
@@ -1030,10 +1035,10 @@ describe('smalltalk that is not a hello (live test 15 Nov: "lol" got "Hi Sam, te
     });
   });
 
-  it('open chat on but no model answer: "lol" falls back to the greeting', async () => {
+  it('open chat on but no model answer: "haha that\'s mad" falls back to the greeting', async () => {
     await withOpenChat(async () => {
       const { say } = await setup({ llm: new FakeLlm({ classify: smalltalk, reply: null }), settled: true });
-      expect(texts(await say('lol'))).toMatch(/^Hi Sam/);
+      expect(texts(await say("haha that's mad"))).toMatch(/^Hi Sam/);
     });
   });
 });
