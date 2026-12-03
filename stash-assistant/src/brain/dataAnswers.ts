@@ -12,7 +12,7 @@
 // the pay day 'income', a balance 'balance'.
 import type { IsoDay, Obligation, Pence, Snapshot, Txn, UserState } from '../types';
 import { addDays, diffDays, formatDayMonth, formatDayShort } from '../clock';
-import { billAmount, money, moneyLeft } from '../copy/format';
+import { billAmount, dueWhen, money, moneyLeft } from '../copy/format';
 import { formatExact, floorToPound } from '../money';
 import { obligationTxnIds } from '../engine/analyse';
 import { isPersonToPerson, looksLikePerson, merchantName } from '../engine/normalise';
@@ -338,8 +338,16 @@ export function runwayAskReply(raw: string, state: UserState, snap: Snapshot): C
 // Subscriptions: the regular payments the engine reads as subscriptions, never every bill.
 // ---------------------------------------------------------------------------------------------------------------------------------
 
-const SUBS = '(?:subscriptions|subs|subscription services|streaming services|memberships)';
+const SUBS = '(?:subscriptions|subs|subscription services|streaming services|memberships|recurring payments|recurring subscriptions)';
+// WhatsApp tester, 3 Dec 2026: "check my subscriptions" fell through to the carry-on read, which took it as "scheduled payments" and
+// said "You have no payments booked". A look at them in any everyday verb, and over a month or what is coming up, is this list too.
+const SUBS_WHEN = "(?: (?:this|next|for the|for this|for the whole|for the next|over the|in the) (?:whole )?(?:month|week)| (?:coming up|coming out|due)(?: soon| this month)?)?";
 const SUBS_SHAPES = shapes([
+  `(?:and )?(?:can you |could you |can u |will you )?(?:check|look at|look through|go through|find|pull up|get|tell me|give me|see)(?: me)?(?: all)? (?:on |at |for )?(?:my |the |all my )?${SUBS}(?: i have| i pay(?: for)?| i'?m paying(?: for)?)?${SUBS_WHEN}`,
+  `(?:and )?(?:list|show me|show)(?: all)? my ${SUBS}${SUBS_WHEN}`,
+  `(?:and )?(?:my )?${SUBS}${SUBS_WHEN}`,
+  `(?:and )?(?:what|which) ${SUBS} (?:are|r|have i got|do i have) (?:due|coming up|coming out)(?: soon)?${SUBS_WHEN}`,
+  `(?:and )?when (?:are|do) my ${SUBS} (?:due|come out|go out|renew)`,
   `(?:and )?(?:do i have|have i got|am i paying for|am i paying) (?:any )?${SUBS}(?: (?:that )?i (?:don'?t|do not|never|barely|hardly) use| i'?m not using| i forgot about)?`,
   `(?:and )?(?:what|which) ${SUBS} (?:do i have|have i got|am i paying(?: for)?|do i pay(?: for)?|are there)(?: (?:that )?i (?:don'?t|do not|never|barely|hardly) use)?`,
   `(?:and )?(?:what|which) (?:are|r) my ${SUBS}`,
@@ -376,7 +384,8 @@ export function subscriptionsReply(raw: string, state: UserState, snap: Snapshot
   const unused = /\b(?:don'?t|do not|never|barely|hardly|not) (?:use|using)\b|\bforgot about\b/.test(wholeAsk(raw));
   if (/\b(?:biggest|most expensive|largest|priciest|dearest)\b/.test(wholeAsk(ask)) && subs.length > 0) {
     const top = [...subs].sort((a, b) => b.weeklyEquivalent - a.weeklyEquivalent)[0]!;
-    return { text: `Your biggest subscription${from} is ${top.label}, ${billAmount(top.amount)} ${PER[top.cadence] ?? ''}`.trimEnd() + '.' };
+    const next = top.nextDue && top.nextDue >= snap.today ? `, next due ${dueWhen(top.nextDue as IsoDay, snap.today, false)}` : '';
+    return { text: `Your biggest subscription${from} is ${top.label}, ${billAmount(top.amount)} ${PER[top.cadence] ?? ''}`.trimEnd() + next + '.' };
   }
   if (subs.length === 0) {
     const bills = all.filter((o) => o.kind !== 'housing').sort((a, b) => b.amount - a.amount).slice(0, 4);
@@ -390,11 +399,16 @@ export function subscriptionsReply(raw: string, state: UserState, snap: Snapshot
   // £6.99 and £1.90 a month".)
   const byLabel = new Map<string, Obligation[]>();
   for (const o of subs) (byLabel.get(o.label) ?? byLabel.set(o.label, []).get(o.label)!).push(o);
+  // (WhatsApp tester, 3 Dec 2026: each one says when it next comes out, read from their payments, so the list answers "when is it due".)
+  const due = (os: Obligation[]): string => {
+    const next = os.map((o) => o.nextDue).filter((d): d is string => !!d && d >= snap.today).sort()[0];
+    return next ? `, next due ${dueWhen(next as IsoDay, snap.today, false)}` : '';
+  };
   const lines = [...byLabel.entries()].map(([label, os]) => {
-    if (os.length === 1) return `• ${label} ${f(os[0]!.amount)} ${PER[os[0]!.cadence] ?? ''}`.trimEnd();
+    if (os.length === 1) return `• ${label} ${f(os[0]!.amount)} ${PER[os[0]!.cadence] ?? ''}`.trimEnd() + due(os);
     const same = os.every((o) => o.cadence === os[0]!.cadence);
     const prices = os.map((o) => `${f(o.amount)}${same ? '' : ` ${PER[o.cadence] ?? ''}`}`.trimEnd()).join(', ').replace(/, ([^,]*)$/, ' and $1');
-    return `• ${label}: ${os.length} plans, ${prices}${same ? ` ${PER[os[0]!.cadence] ?? ''}` : ''}`.trimEnd();
+    return `• ${label}: ${os.length} plans, ${prices}${same ? ` ${PER[os[0]!.cadence] ?? ''}` : ''}`.trimEnd() + due(os);
   });
   const total = subs.reduce((s, o) => s + o.amount, 0);
   // Not all monthly: still one figure, "about £X a month" (each price spread over the year), so the person sees what they all cost.
