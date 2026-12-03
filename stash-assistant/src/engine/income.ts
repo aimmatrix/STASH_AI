@@ -118,8 +118,11 @@ const monthlyToWeekly = (perMonth: number): Pence => Math.max(0, Math.round((per
  *   - a stream is PEOPLE MONEY when it comes from a person, has no answer of its own, and they have not sent that person half as much
  *     or more in return (money going both ways is friends settling up: that stays one question per person, as before);
  *   - the people-money streams are asked about TOGETHER, once (engine/questions.ts people_in), under PEOPLE_MONEY_KEY;
- *   - a yes counts them, planned by calendar month as pay with no rhythm is (IRREGULAR_MONTHLY_RULE: the low quartile of the full
- *     months, all people together), so a one-off gift or one good month never lifts the week;
+ *   - a yes counts them, planned by calendar month, all people together, on the LOWEST of the last three full months (half of the
+ *     lowest with only one or two full months to go by), so a one-off gift or a good month never lifts the week. Not the low
+ *     quartile of six months that pay with no rhythm uses (IRREGULAR_MONTHLY_RULE): live, 3 Dec 2026, the owner's account had £18
+ *     and £280 in June and July and £730 to £2,158 in each month since, and six months planned them on £280. What family sends
+ *     follows where the person is now (a term, a new city), so the last three months say it and older ones do not;
  *   - a no, or no answer, leaves every one of them uncounted (UNCERTAIN_MONEY_RULE), as before.
  * An answer about one person (a rule under their own key) always wins over the answer about people together.
  */
@@ -132,15 +135,22 @@ export function peopleMoneyAnswer(rules: readonly AnswerRule[]): 'yes' | 'no' | 
   return found;
 }
 
+const PEOPLE_MONTHS = 3;
+/** PEOPLE_MONEY_RULE: pence a month to plan on, from each full month's total (oldest first). 0 with no full month. */
+function peoplePlan(totals: number[]): number {
+  const recent = totals.slice(-PEOPLE_MONTHS);
+  if (recent.length === 0) return 0;
+  const low = Math.max(0, Math.min(...recent));
+  return Math.round(recent.length < PEOPLE_MONTHS ? low / 2 : low);
+}
+
 /** What the people-money streams together are planned on, in pence a month (PEOPLE_MONEY_RULE): 0 with no full month to go by. */
 export function peopleMoneyMonthly(txns: readonly Txn[], streams: readonly IncomeStream[], asOf: IsoDay): Pence {
   const all = txns.filter((t) => t.date <= asOf);
   if (all.length === 0) return 0;
   const historyStart = all.reduce<IsoDay>((min, t) => (t.date < min ? t.date : min), asOf);
-  const months = planMonths(historyStart, asOf);
-  if (months.length === 0) return 0;
   const ids = new Set(streams.filter((s) => s.people).flatMap((s) => s.txnIds));
-  return Math.max(0, Math.round(irregularMonthlyPlan(monthTotals(all.filter((t) => ids.has(t.id)), months)) ?? 0));
+  return peoplePlan(monthTotals(all.filter((t) => ids.has(t.id)), planMonths(historyStart, asOf)));
 }
 
 /**
@@ -349,6 +359,8 @@ export function detectIncome(txns: Txn[], asOf: IsoDay, rules: AnswerRule[] = []
   }
 
   const streams: IncomeStream[] = [];
+  // PEOPLE_MONEY_RULE, after a yes: the people streams, whose estimates are set together once all are known.
+  const peoplePlanned: { stream: IncomeStream; txns: Txn[] }[] = [];
   // Counted streams that plan by calendar month (irregularMonthlyPlan): their estimates are set together once all are known.
   const monthlyPlanned: { stream: IncomeStream; txns: Txn[] }[] = [];
   const months = planMonths(historyStart, asOf);
@@ -490,9 +502,9 @@ export function detectIncome(txns: Txn[], asOf: IsoDay, rules: AnswerRule[] = []
       status = 'excluded'; counted = false;
       reasons.push(`You told me this is not income (${rule.meaning.replace('_', ' ')})`);
     } else if (people && peopleYes) {
-      // Planned with every other person's money, by calendar month (the shared plan below sets the final figure).
-      status = 'confirmed'; counted = true; planByMonth = true;
-      weeklyEstimate = monthlyToWeekly(months.length > 0 ? irregularMonthlyPlan(monthTotals(g, months)) ?? 0 : 0);
+      // Planned with every other person's money, by calendar month (the shared plan below sets the figure).
+      status = 'confirmed'; counted = true;
+      weeklyEstimate = 0;
       reasons.push('You told me to plan with the money people send you');
     } else if (kind === 'person' || stopped || single || (planByMonth && (months.length < 3 || !paysByPlan)) || unplaced) {
       // Uncertain money in is not income until answered (UNCERTAIN_MONEY_RULE, engine/uncertain.ts). One pay seen once is
@@ -528,6 +540,17 @@ export function detectIncome(txns: Txn[], asOf: IsoDay, rules: AnswerRule[] = []
     if (nextExpected) stream.nextExpected = nextExpected;
     streams.push(stream);
     if (planByMonth && counted && rule?.weeklyEstimate === undefined) monthlyPlanned.push({ stream, txns: g });
+    if (people && peopleYes) peoplePlanned.push({ stream, txns: g });
+  }
+
+  // PEOPLE_MONEY_RULE: ONE plan for all the money people send (peoplePlan), split between the people by what each sent in the months
+  // it was read from, so the parts add up to that one figure.
+  if (peoplePlanned.length > 0) {
+    const recent = months.slice(-PEOPLE_MONTHS);
+    const together = peoplePlan(monthTotals(peoplePlanned.flatMap((p) => p.txns), months));
+    const paid = peoplePlanned.map((p) => monthTotals(p.txns, recent).reduce((a, b) => a + b, 0));
+    const all = paid.reduce((a, b) => a + b, 0);
+    peoplePlanned.forEach((p, i) => { p.stream.weeklyEstimate = monthlyToWeekly(all > 0 ? (together * paid[i]) / all : 0); });
   }
 
   // Counted pay planned by calendar month shares ONE plan: the quiet months of all such streams together (a freelancer with

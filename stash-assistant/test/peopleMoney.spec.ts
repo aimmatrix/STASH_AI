@@ -100,6 +100,21 @@ describe('the engine: money from people, asked about and planned together', () =
     expect(peopleMoneyMonthly(better.txns, better.incomes, TODAY)).toBe(70000);
   });
 
+  it('the last three full months say it: an old quiet month does not hold the plan down (live, the owner: £18 and £280 in June and July)', () => {
+    const older = [from('2026-06-25', 18, 'A USMAN'), from('2026-07-21', 280, 'A USMAN'), from('2026-08-28', 805, 'A USMAN'), tx('2026-06-01', -5, 'TESCO STORES')];
+    const asked = read([...history(), ...older]);
+    expect(people(asked)!.prompt).toContain('about £700 a month');
+    const a = read([...history(), ...older], [YES]);
+    expect(peopleMoneyMonthly(a.txns, a.incomes, TODAY)).toBe(70000);
+    const weekly = a.incomes.filter((s) => s.counted).reduce((sum, s) => sum + s.weeklyEstimate, 0);
+    expect(Math.abs(weekly - Math.round((70000 * 12) / 52))).toBeLessThanOrEqual(2);
+  });
+
+  it('only two full months to go by: half of the lower one', () => {
+    const a = read(history().filter((t) => t.date >= '2026-10-01'));
+    expect(people(a)!.prompt).toContain('about £350 a month');
+  });
+
   it('an answer about one person wins over the answer about people together', () => {
     const a = read(history(), [YES, { key: 'C HUA', meaning: 'payback', direction: 'in' }]);
     expect(a.incomes.find((s) => s.key === 'C HUA')).toMatchObject({ counted: false, status: 'excluded' });
