@@ -809,7 +809,10 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     if (!/^\+\d{8,15}$/.test(phone)) throw new HttpError(400, 'Enter your mobile number, like 07700 900123.');
     // UK only for now (owner decision of 24 Nov 2026, as on stashai.co.uk): another country, or a number from one, is refused with one
     // plain line. The answer reads only the request, so it says nothing about whether the number has an account.
-    if (b.country !== 'GB' || !isUkMobile(phone)) throw new HttpError(400, JOIN_UK_ONLY_LINE);
+    // Owner, 3 Dec 2026: a number the owner wrote in the app's list BY HAND (a team tester) may be from any country; they still choose
+    // the UK (country GB) and bank in the UK. `*` never counts as by hand, so the public form stays UK mobiles only.
+    const list = appAllowList(env, b.app);
+    if (b.country !== 'GB' || (!isUkMobile(phone) && !listedByHand(list, phone))) throw new HttpError(400, JOIN_UK_ONLY_LINE);
     const email = normaliseEmail(b.email);
     if (!email) throw new HttpError(400, 'Check your email address, like sam@example.com.');
     if (!signupByPhone.take(phone).ok) throw tooManyTries();
@@ -826,7 +829,6 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
         textFirst: TEXT_FIRST_LINE, chat: startLink(env, b.app), beta: waitlistSignupNote(waitlistPageUrl(env)),
       };
     }
-    const list = appAllowList(env, b.app);
     // Who may be made an account: a number written in the app's list by hand (as today), or anyone through `*` (from launch; in the beta
     // only a founder, matched by this phone or this email). Nobody else: nothing is made. A known number is never changed beyond what
     // onboardUser's signUpAgain allows (a trusted number keeps everything; it may get one "already set up" line on its own phone).
