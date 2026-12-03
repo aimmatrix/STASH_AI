@@ -21,7 +21,7 @@ import type { Pence, Txn, TxnType } from '../types';
 import { toLocalIsoDay } from '../clock';
 import { normalisePhone } from '../store/store';
 import { lunchFlowType } from './lunchflow';
-import { namesOwn, saysOwnMove, partyNamesOwn } from './own';
+import { namesOwn, saysOwnMove, partyNamesOwn, holderNamed, isHolder } from './own';
 import { ConsentError, errorBody, errorStatus, fetchJson, LinkError, SyncError, type BankProvider, type Fetch, type LinkedAccount } from './types';
 
 export const FENA_API_BASE = 'https://epos.api.fena.co';
@@ -162,7 +162,8 @@ export function mapFenaTxn(t: FenaTxn, account: { id: string; card: boolean; nam
   }
   const text = merchantName && !description.toUpperCase().includes(merchantName.toUpperCase()) ? `${merchantName} ${description}` : description;
   const ownElsewhere = signed < 0 && !account.card && saysOwnMove(description, merchantName);
-  const own = ownElsewhere || namesOwn(`${description} ${merchantName ?? ''}`, ownNames);
+  // (Own-name follow-up, 3 Dec 2026: Monzo words a transfer as the bare name, "Muhammad Usman": their own name is their own account.)
+  const own = ownElsewhere || namesOwn(`${description} ${merchantName ?? ''}`, ownNames) || (!account.card && isHolder(description, ownNames));
   const typed = own ? { type: 'transfer_own' as const, proven: true } : lunchFlowType(text, signed, account.card, merchantName);
   return {
     id,
@@ -179,17 +180,13 @@ export function mapFenaTxn(t: FenaTxn, account: { id: string; card: boolean; nam
   };
 }
 
-const ACCOUNT_WORDS = /\b(?:account|current|saver|savings?|card|pot|joint|bills?|business|personal|isa|reserve|wallet|everyday|club|plus|premier|select|rewards?|easy|instant|flex|student|graduate|basic|cash|bonus|limited|ltd)\b/i;
 /**
  * Fena names an account after its holder when the bank gives no nickname (docs: "accounts[].name is the bank nickname when present;
  * otherwise the holder/legal name"). Monzo gives the full legal name ("Muhammad Tukur Musa Usman", live test 2 Dec 2026). True for a
- * name that reads like a person's: two to six plain words and none of an account's own words. Display only (bank/balances.ts): the
- * stored name stays, it is how a transfer to their own other account is recognised.
+ * name that reads like a person's (bank/own.ts holderNamed). Display only (bank/balances.ts): the stored name stays, it is how a
+ * transfer to their own other account is recognised (bank/own.ts isHolder).
  */
-export function fenaHolderNamed(name: string | null | undefined): boolean {
-  const n = String(name ?? '').trim();
-  return /^[A-Za-z][A-Za-z'.-]*(?:\s+[A-Za-z][A-Za-z'.-]*){1,5}$/.test(n) && !ACCOUNT_WORDS.test(n);
-}
+export const fenaHolderNamed = holderNamed;
 
 /** A short, non-secret reference Fena keeps with the consent (≤ 50 chars): a hash of the link token, never the token itself. */
 export function fenaReference(token: string): string {

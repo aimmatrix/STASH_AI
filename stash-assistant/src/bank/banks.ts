@@ -19,7 +19,7 @@ import { randomBytes } from 'node:crypto';
 import type { BankProviderId, BankSync, Deps, Txn, UserState } from '../types';
 import { maskUserId } from '../log';
 import type { LinkedBank } from './types';
-import { someoneElse, wholeNamesIn } from './own';
+import { holderNamed, isHolder, namesOwn, partyNamesOwn, saysOwnMove, someoneElse, wholeNamesIn } from './own';
 import { namesInstitution } from '../engine/moves';
 
 type Env = Record<string, string | undefined>;
@@ -171,6 +171,65 @@ const onlyABank = (n: string): boolean => namesInstitution(n) && n.trim().split(
 
 /** Payment types a move between two banks arrives as (never a card purchase, a refund or cash). */
 const MOVE_TYPES = new Set(['faster_payment', 'bacs', 'standing_order', 'transfer_own']);
+
+/**
+ * Own-name follow-up (3 Dec 2026): the person's own name, as any linked bank names an account after its holder (bank/own.ts
+ * holderNamed) and as they gave it at sign-up when that is a full name. `extra`: the names of a bank that is landing right now.
+ */
+export function holderNames(state: UserState, extra: readonly (string | undefined)[] = []): string[] {
+  const all = [state.profile.name, ...extra, ...banksOf(state).flatMap((b) => [...b.ownNames, ...b.accounts.map((a) => a.name)])];
+  return [...new Set(all.map((n) => String(n ?? '').trim()).filter(holderNamed))];
+}
+
+const PARTY_WORDING = /^(?:faster payment\s+)?(?:to|from)\s+/i;
+/**
+ * A payment to or from the person's own name: a transfer (or, Fena's bare name, a card payment the bank did not prove), never one on a
+ * card account, whose party is the holder (bank/own.ts isHolder: whole words, first and last name; an initial or another name is not).
+ */
+function toOwnName(t: Txn, holders: readonly string[]): boolean {
+  if (holders.length === 0 || isCash(t) || t.onCard || t.type === 'transfer_own') return false;
+  if (!MOVE_TYPES.has(t.type) && !(t.type === 'card' && t.cardProven === false)) return false;
+  return isHolder(t.counterparty ?? '', holders) || isHolder(t.description.trim().replace(PARTY_WORDING, ''), holders);
+}
+function ownMove(t: Txn): Txn {
+  const { cardProven: _unproven, ...rest } = t;
+  return { ...rest, type: 'transfer_own' };
+}
+
+/** Payments about to land: one to or from the person's own name is a move between their own accounts. Pure. */
+export function asHolderMoves(txns: readonly Txn[], holders: readonly string[]): Txn[] {
+  return holders.length === 0 ? [...txns] : txns.map((t) => (toOwnName(t, holders) ? ownMove(t) : t));
+}
+
+/**
+ * Own-name follow-up (3 Dec 2026): a stored payment keeps the kind it was first given, so what was learnt later never reached it.
+ * Once the person's own name is known (holderNames), the payments already stored are read again, both ways:
+ *   - a transfer to or from their own name is a move between their accounts (the bank that knows their name may have been linked
+ *     after the payment landed, as the owner's Monzo was after Chase);
+ *   - a Lunch Flow or Fena transfer stored as their own ONLY because an account's nickname sat inside a longer word of someone's name
+ *     ("Ammad" in "To Mohammad Ali": the rule the new-user review corrected, bank/own.ts partyNamesOwn) is a payment to that person
+ *     again, unless it names their own name, an account of theirs at another bank, or says it is a move.
+ * With no known name nothing is changed: a nickname inside a name may be their own formal name ("Alex" in "Alexander Smith"), so it
+ * cannot be told. Never a cash log, a card account's payment or a removed bank's. Returns how many changed.
+ */
+export function rereadOwn(state: UserState, holders: readonly string[] = holderNames(state)): number {
+  if (holders.length === 0) return 0;
+  const banks = banksOf(state);
+  let changed = 0;
+  state.txns = state.txns.map((t) => {
+    if (isCash(t)) return t;
+    if (toOwnName(t, holders)) { changed += 1; return ownMove(t); }
+    const who = t.counterparty?.trim();
+    if (t.type !== 'transfer_own' || !who || !/^(?:lfp?|fnp?)_/.test(t.id) || !PARTY_WORDING.test(t.description.trim())) return t;
+    const rec = banks.find((b) => ownedBy(t, b, state));
+    if (!rec || (rec.provider !== 'lunchflow' && rec.provider !== 'fena')) return t;
+    if (!namesOwn(who, rec.ownNames) || partyNamesOwn(who, rec.ownNames) || isHolder(who, holders)) return t;
+    if (namesOtherOwn(t, otherOwnNames(state, [rec])) || saysOwnMove(t.description, who)) return t;
+    changed += 1;
+    return { ...t, type: 'faster_payment' as const };
+  });
+  return changed;
+}
 
 /**
  * Before a bank's payments land (switch on): each is tagged with the record's id, given an account when the provider gave none (Mono),

@@ -1171,23 +1171,6 @@ export function personPaymentsReply(raw: string, state: UserState, snap: Snapsho
   // Alan). With nobody by that spelling, a slip from a name ("juniad", "abubakr") is that person (brain/slips.ts nearNames).
   const fitting = new Set(nearNames(words, peopleOf(withPeople)).map((n) => n.toLowerCase()));
   const theirs = withPeople.filter((x) => fits(x) && fitting.has(personOf(x)!.toLowerCase()));
-  if (theirs.length === 0) {
-    // Their own account by its name ("how much have I sent <my own name>"): moves between their accounts, said as that.
-    const own = all0.filter((x) => fits(x) && (isOwnMove(x) || x.type === 'transfer_own') && nearNames(words, [{ words: `${x.counterparty ?? ''} ${x.description ?? ''}`.toLowerCase().split(/[^\p{L}\p{N}']+/u).filter(Boolean), value: 1 }]).length > 0);
-    if (own.length === 0) {
-      // In the records, but not at the bank named: said, never "I can't work that one out".
-      if (scope && withPeople.some((x) => fitting.has(personOf(x)!.toLowerCase()))) {
-        const elsewhere = withPeople.filter((x) => fitting.has(personOf(x)!.toLowerCase())).sort((a, b) => (a.date < b.date ? 1 : -1))[0]!;
-        return `I can't see any payments with ${personOf(elsewhere)} on ${scope.label}. The last one anywhere was ${formatExact(Math.abs(elsewhere.amount))} on ${formatDayShort(elsewhere.date)}${bankOfLine(state)?.(elsewhere) ?? ''}.`;
-      }
-      return null;
-    }
-    const newest = [...own].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-    const outs = newest.filter((x) => x.amount < 0);
-    const bankOf0 = scope ? null : bankOfLine(state);
-    const line = (x: Txn) => `${formatExact(Math.abs(x.amount))} ${x.amount < 0 ? 'out' : 'in'} on ${formatDayShort(x.date)}${bankOf0 ? bankOf0(x) : ''}`;
-    return `That name is on moves between your own accounts, which I don't count as spending or as money sent to someone. ${outs.length > 0 ? `${formatExact(outs.reduce((s2, x) => s2 - x.amount, 0))} moved out in ${outs.length} payment${outs.length > 1 ? 's' : ''}. ` : ''}The latest: ${newest.slice(0, 3).map(line).join('; ')}.`;
-  }
   const month0 = `${today.slice(0, 7)}-01` as IsoDay;
   const p = hit.period?.replace(/^(?:in the |over the )/, '');
   // (A loose question's time is whatever the ask reader reads: "in november", "from 1 to 3 nov", "since 20 nov", "this year".)
@@ -1199,6 +1182,29 @@ export function personPaymentsReply(raw: string, state: UserState, snap: Snapsho
     : p === 'last year' ? [`${Number(today.slice(0, 4)) - 1}-01-01` as IsoDay, `${Number(today.slice(0, 4)) - 1}-12-31` as IsoDay, 'last year']
     : p ? periodOf2(p, snap, 'all') : hit.kind === 'did' && !hit.loose ? [month0, today, 'this month'] : ['0000-01-01' as IsoDay, today, ''];
   const timed = !!hit.period || !!looseRange;
+  if (theirs.length === 0) {
+    // Their own account by its name ("how much have I sent <my own name>"): moves between their accounts, said as that.
+    const own = all0.filter((x) => fits(x) && (isOwnMove(x) || x.type === 'transfer_own') && nearNames(words, [{ words: `${x.counterparty ?? ''} ${x.description ?? ''}`.toLowerCase().split(/[^\p{L}\p{N}']+/u).filter(Boolean), value: 1 }]).length > 0);
+    if (own.length === 0) {
+      // In the records, but not at the bank named: said, never "I can't work that one out".
+      if (scope && withPeople.some((x) => fitting.has(personOf(x)!.toLowerCase()))) {
+        const elsewhere = withPeople.filter((x) => fitting.has(personOf(x)!.toLowerCase())).sort((a, b) => (a.date < b.date ? 1 : -1))[0]!;
+        return `I can't see any payments with ${personOf(elsewhere)} on ${scope.label}. The last one anywhere was ${formatExact(Math.abs(elsewhere.amount))} on ${formatDayShort(elsewhere.date)}${bankOfLine(state)?.(elsewhere) ?? ''}.`;
+      }
+      return null;
+    }
+    // Own-name follow-up (3 Dec 2026): the time and the bank asked ("on Monzo in November") are kept, as for anyone else.
+    const newest = [...own].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+    const bankOf0 = scope ? null : bankOfLine(state);
+    const line = (x: Txn) => `${formatExact(Math.abs(x.amount))} ${x.amount < 0 ? 'out' : 'in'} on ${formatDayShort(x.date)}${bankOf0 ? bankOf0(x) : ''}`;
+    const lead = "That name is on moves between your own accounts, which I don't count as spending or as money sent to someone.";
+    const where = scope ? ` on ${scope.label}` : '';
+    const inTime = timed ? newest.filter((x) => x.date >= from && x.date <= to) : newest;
+    if (inTime.length === 0) return `${lead} None ${label}${where}. The latest: ${line(newest[0]!)}.`;
+    const outs = inTime.filter((x) => x.amount < 0);
+    const moved = outs.length > 0 ? `${formatExact(outs.reduce((s2, x) => s2 - x.amount, 0))} moved out${timed ? ` ${label}${where}` : ''} in ${outs.length} payment${outs.length > 1 ? 's' : ''}. ` : '';
+    return `${lead} ${moved}The latest: ${inTime.slice(0, 3).map(line).join('; ')}.`;
+  }
   const sum = (xs: Txn[]) => xs.reduce((s2, x) => s2 + Math.abs(x.amount), 0);
   const newestFirst = (xs: Txn[]) => [...xs].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   const bankOf = scope ? null : bankOfLine(state);

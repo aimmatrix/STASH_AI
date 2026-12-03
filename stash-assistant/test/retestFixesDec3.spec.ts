@@ -34,6 +34,8 @@ async function owner(llm = new FakeLlm({ classify: null, reply: null, structured
     fn('2026-11-29', 3.80, 'Debit', 'Transport for London'),
     fn('2026-11-27', 2.99, 'Debit', 'Klarna', 'Klarna'),
     fn('2026-11-27', 0.10, 'Credit', 'Transport for London'),
+    // (Read at the door with no own names, so a person. On the live account that name is the holder's own, and a sync makes it a move
+    // between their accounts: test/ownNameMoves.spec.ts.)
     fn('2026-11-26', 3.21, 'Debit', 'Muhammad Usman'),
     fn('2026-11-26', 3, 'Debit', 'Klarna', 'Klarna', 'Pending'),
   ];
