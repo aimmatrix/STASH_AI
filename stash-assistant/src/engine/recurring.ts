@@ -162,8 +162,31 @@ function byAmount(list: Txn[]): Txn[][] {
 const NOT_A_PLAN = /\b(?:FEES?|INTEREST|CHARGES?|CHARGED|OVERDRAFT|COMMISSION|PENALTY|COUNCIL|HMRC|REVENUE|TAX|BET|BETS|BETTING|CASINO|POKER|POKERSTARS|UNIBET|BET365|LOTTO|LOTTERY|BINGO|SLOTS|HOTELS?|TAXI|CABS?|CARS|GARAGE|ARENA|STORES?|SHOP|MARKET|CONVENIENCE|VETS?|VETERINARY)\b/i;
 const PLAN_DAY_SPREAD = 4;
 const PLAN_RECENT_DAYS = 45;
+/**
+ * Owner, 3 Dec 2026 ("go through the previous months and see what are recurring"): a plan priced in another currency (most apps and
+ * tools bill in dollars) comes out a few pence different every month, so it never met the same-to-the-penny rule and was missing from
+ * the subscriptions list. Payments within NEAR_AMOUNT_SPREAD of each other, at most one in any calendar month, are one price too. The
+ * rest of the rule (same day of the month, still being taken, never a fee, a bet or an everyday shop) is unchanged.
+ */
+const NEAR_AMOUNT_SPREAD = 1.08;
+function nearAmount(list: Txn[]): Txn[][] {
+  const sorted = [...list].sort((a, b) => Math.abs(a.amount) - Math.abs(b.amount));
+  const out: Txn[][] = [];
+  let run: Txn[] = [];
+  for (const t of sorted) {
+    if (run.length > 0 && Math.abs(t.amount) > Math.abs(run[0]!.amount) * NEAR_AMOUNT_SPREAD) { out.push(run); run = []; }
+    run.push(t);
+  }
+  if (run.length > 0) out.push(run);
+  return out
+    .filter((g) => new Set(g.map((t) => t.date.slice(0, 7))).size === g.length)
+    .map((g) => [...g].sort((a, b) => a.date.localeCompare(b.date)));
+}
 function fixedMonthly(list: Txn[], asOf: IsoDay): Txn[] | null {
-  const best = byAmount(list).filter((g) => g.length >= FIXED_MONTHLY_MIN && -g[0].amount <= FIXED_MONTHLY_MAX).sort((a, b) => b.length - a.length)[0];
+  const priced = (groups: Txn[][]) => groups
+    .filter((g) => g.length >= FIXED_MONTHLY_MIN && Math.max(...g.map((t) => -t.amount)) <= FIXED_MONTHLY_MAX)
+    .sort((a, b) => b.length - a.length)[0];
+  const best = priced(byAmount(list)) ?? priced(nearAmount(list));
   if (!best) return null;
   const text = best.map((t) => `${t.description ?? ''} ${t.counterparty ?? ''}`).join(' ');
   if (NOT_A_PLAN.test(text)) return null;
