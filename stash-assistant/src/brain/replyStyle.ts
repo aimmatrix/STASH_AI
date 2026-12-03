@@ -418,6 +418,8 @@ export function changeFromIntent(i: { detail?: ReplyDetail; emoji?: boolean; cal
 
 /** Applies a change in place. Returns the style now saved (only the closed set: an older save's extra fields go). */
 export function applyStyleChange(state: UserState, change: StyleChange, now: Date): ReplyStyle {
+  // (STYLE_MATCH_ENABLED: "normal tone" / "less chatty" is an answer to matching too: it stays off for them. brain/styleMatch.ts)
+  if (change.clear.includes('tone')) state.flags.styleMatchOff = true;
   if (change.resetAll) {
     delete state.replyStyle;
     return {};

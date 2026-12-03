@@ -7,7 +7,7 @@
 //   4. WhatsApp outside the 24-hour window: an important reminder says why in its template and never causes a second template; a held
 //      over-alert carried by the reminder still goes and is cleared.
 import { createHash } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createStore } from '../src/store/store';
 import { createClock, createRealClock, isQuietHours, localAt, londonAt, toLocalIsoDay } from '../src/clock';
 import { createRecordingSender } from '../src/transport/outbox';
@@ -501,6 +501,19 @@ describe('4. WhatsApp outside the window: the why is in the template, and never 
     const byDay = new Map<string, number>();
     for (const c of w.calls.filter((x) => x.params.has('ContentSid'))) byDay.set(c.at.slice(0, 10), (byDay.get(c.at.slice(0, 10)) ?? 0) + 1);
     for (const [d, n] of byDay) expect(n, d).toBe(1);
+  });
+
+  it('SAFE_TO_SPEND_ENABLED=1: the Monday 09:00 week message goes as the approved morning template, once, with today\'s amount and the week\'s', async () => {
+    vi.stubEnv('SAFE_TO_SPEND_ENABLED', '1');
+    try {
+      const w = await waWorld();
+      await w.goTo('2026-11-16', '12:00'); // the Monday after they joined: the window closed days ago
+      const mon = w.on('2026-11-16');
+      expect(mon.map((c) => [c.at, c.params.get('ContentSid')])).toEqual([['2026-11-16T09:00:00.000Z', sidOf('stash_daily_morning', 'en_GB')]]);
+      expect(mon[0].params.has('Body')).toBe(false);
+      expect(w.vars(mon[0])).toEqual(['Sam', '£32', '£230']);
+      expect(w.state().flags.weekStartSentWeek).toBe('2026-11-16');
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it('nothing important (Thu): the plain morning template, and it uses the day', async () => {

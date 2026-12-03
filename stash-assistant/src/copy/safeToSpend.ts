@@ -66,6 +66,8 @@ export interface FirstLook {
   send: boolean;
   /** The message's last line: the subscription reminder question (copy/linking.ts REMINDER_ASK), when it is being asked. */
   ask?: string;
+  /** Asked for later ("my week so far"): the figures only, with no first-day tip and no question. */
+  recap?: true;
 }
 
 /** The week's amount and roughly a day's, in one sentence, with what is already set aside. */
@@ -104,8 +106,9 @@ function firstLookText(i: FirstLook, o: { bills: number; biggest: boolean; sendT
   lines.push('');
   if (i.shortText) lines.push(i.shortText);
   else {
-    lines.push(weekAmountLine(i), firstTip(i.send && o.sendTip));
-    if (i.ask) lines.push(i.ask);
+    lines.push(weekAmountLine(i));
+    if (!i.recap) lines.push(firstTip(i.send && o.sendTip));
+    if (i.ask && !i.recap) lines.push(i.ask);
   }
   return lines.join('\n');
 }

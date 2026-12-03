@@ -247,3 +247,16 @@ export function outingPlan(snap: Snapshot, eventDay: IsoDay, label: string): Out
   }
   return { kind, typical, usual: room.usual, aim: room.stretch, fits: 'capped', othersEach: room.othersEach, otherDays: room.otherDays };
 }
+
+// ---------------------------------------------------------------------------
+// "my week so far", asked for later
+// ---------------------------------------------------------------------------
+
+const WEEK_SO_FAR = /^(?:(?:can you |could you |please |pls )?(?:show me|give me|tell me|send me|what'?s|what s|what is|how'?s|how s|how is) )?(?:my |the |this )?(?:week so far|weeks? recap|weekly recap|recap of (?:my|the|this) week)(?: please| pls)?$/;
+const RECAP_MY_WEEK = /^(?:can you |could you |please |pls )?recap (?:my|the|this) week(?: so far)?(?: please| pls)?$/;
+
+/** "my week so far", "week recap", "recap my week": the sign-up recap, asked for again. `text` is normalised (brain/rules.ts normaliseText). */
+export function weekSoFarAsked(text: string): boolean {
+  const t = text.replace(/[?.!]+$/, '').trim();
+  return WEEK_SO_FAR.test(t) || RECAP_MY_WEEK.test(t);
+}

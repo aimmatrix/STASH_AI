@@ -14,7 +14,9 @@ import type {
 import * as copy from '../copy/messages';
 import * as afford from '../copy/afford';
 import { exampleMoney, limitFor, money, weekChange } from '../copy/format';
-import { balanceOn, coreThreeOn, featureOn, oweOn, sendLaterOn, sendMoneyOn } from '../features';
+import { balanceOn, coreThreeOn, featureOn, oweOn, safeToSpendOn, sendLaterOn, sendMoneyOn } from '../features';
+import * as stsCopy from '../copy/safeToSpend';
+import { comingUp, nextPay, weekSoFar, weekSoFarAsked } from './safeToSpend';
 import { readWhen } from './sendWhen';
 import { balancesOf } from '../bank/balances';
 import { tomorrowDaily } from '../engine/day';
@@ -3046,6 +3048,20 @@ async function route(c: Ctx, raw: string): Promise<void> {
   //     messages, model or not, before memory ("what do you remember" is a different question) and before any model reads it (the
   //     classifier's catalogue command "what do you remember about me" won once). Read-only.
   if (!c.images && recapAsked(raw) && (await recapTurn(c, raw, snap))) return;
+
+  // 3-week-so-far. Owner, 3 Dec 2026 (SAFE_TO_SPEND_ENABLED=1 only; unset, the text is read as before): "my week so far", "week recap":
+  //     the recap a new person gets at sign-up, asked for at any time (the week so far, next pay, what is coming out, the week's amount
+  //     and roughly a day's). Code-built from the engine's figures, read-only.
+  if (!c.images && safeToSpendOn() && weekSoFarAsked(normaliseText(raw))) {
+    const now = await currentSnapshot(c, snap);
+    const short = !!now.plan.shortfall || now.plan.budget <= 0;
+    await say(c, 'reply', stsCopy.firstLook({
+      soFar: weekSoFar(now.analysis, now.today), pay: nextPay(now.analysis, now.today), upcoming: comingUp(now.analysis, now.today),
+      today: now.today, plan: now.plan, allowanceToday: now.day.allowanceToday, goals: state.goals, send: false, recap: true,
+      ...(short ? { shortText: copy.weekStatus({ day: now.day, plan: now.plan }) } : {}),
+    }));
+    return;
+  }
 
   // 3-forget. Fix round 3 (M1): "forget everything" while a yes/no flow is open (a split read-back, an undo question) is no answer to it:
   //     the flow is let go in one line and the forget-everything ask starts (its own yes is then the last thing asked). A "did you mean"

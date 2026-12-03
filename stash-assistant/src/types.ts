@@ -938,6 +938,8 @@ export interface UserFlags {
   reminderSentDay?: IsoDay;
   /** SAFE_TO_SPEND_ENABLED=1: what today's spending stood at when the over-the-day note went (the 20:30 message is not sent on top of it unless more was spent). */
   overAlertSpent?: Pence;
+  /** STYLE_MATCH_ENABLED: they asked for the normal tone, so replies no longer follow how they text (brain/styleMatch.ts). */
+  styleMatchOff?: true;
   /** SAFE_TO_SPEND_ENABLED=1: the week (its Monday) whose 09:00 week message has gone (scheduler.ts weekStart). */
   weekStartSentWeek?: IsoDay;
   /** SAFE_TO_SPEND_ENABLED=1: how many Monday week messages have gone; the first few carry the "tell me early" line. */

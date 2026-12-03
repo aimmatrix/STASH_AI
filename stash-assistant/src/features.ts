@@ -32,6 +32,7 @@ export const FEATURE_FLAGS = [
   'CORE_THREE_ENABLED',    // owner decision (23 Nov 2026): launch with three core features: the welcome, sign-up and HELP name only send money, get paid and know where you stand (copy/linking.ts, brain/linking.ts)
   'CONVO_MEMORY_ENABLED',  // owner request (2 Dec 2026): a follow-up or an inline reply is completed from the chat into the full sentence its action reads, checked in code (brain/carryOn.ts; needs a model)
   'SEND_QUICK_ENABLED',    // owner request (2 Dec 2026): a send to a saved person skips "Reply YES": straight to the approval link, which names who it pays (brain/sendMoneyTurn.ts toSaved; needs SEND_MONEY_ENABLED)
+  'STYLE_MATCH_ENABLED',   // owner request (3 Dec 2026): a model-written reply follows how the person texts (relaxed or tidy), read by rules from their own recent texts, when they have set no tone themselves (brain/styleMatch.ts)
   'SAFE_TO_SPEND_ENABLED', // owner request (3 Dec 2026): the week so far at sign-up, the Monday 09:00 week message, a kinder over-the-day note and a going-out figure from their own spending (brain/safeToSpend.ts, copy/safeToSpend.ts)
 ] as const;
 
@@ -119,6 +120,11 @@ export function coreThreeOn(env: Env = process.env): boolean {
  */
 export function safeToSpendOn(env: Env = process.env): boolean {
   return featureOn(env, 'SAFE_TO_SPEND_ENABLED');
+}
+
+/** STYLE_MATCH_ENABLED (brain/styleMatch.ts): replies follow how the person texts. Off unless exactly '1'. */
+export function styleMatchOn(env: Env = process.env): boolean {
+  return featureOn(env, 'STYLE_MATCH_ENABLED');
 }
 
 /** SEND_LATER_ENABLED (brain/sendLater.ts): only with SEND_MONEY_ENABLED too. Off unless exactly '1'. */
