@@ -35,6 +35,15 @@ describe('plainModelText: markdown and dashes out, every figure and word kept', 
     ['- Rent £600\n- Food £143', '• Rent £600\n• Food £143'],
     ['* Rent £600\n* Food £143', '• Rent £600\n• Food £143'],
     ['* **Rent** £600', '• Rent £600'],
+    // WhatsApp like iMessage (3 Dec 2026): the marks WhatsApp would draw as italics or struck through.
+    ['_£32 left today._ You are on track.', '£32 left today. You are on track.'],
+    ['You have __£230__ left this week.', 'You have £230 left this week.'],
+    ['Was ~£40~, now £32 a day.', 'Was £40, now £32 a day.'],
+    // ...and what is not such a pair is never touched.
+    ['About ~£50 a week, ~£7 a day.', 'About ~£50 a week, ~£7 a day.'],
+    ['The reference is rent_nov_2026.', 'The reference is rent_nov_2026.'],
+    ['Here it is: `rm -rf`', 'Here it is: `rm -rf`'],
+    ['Pay here: https://stashai.co.uk/pay/_Ab3_x9_ today.', 'Pay here: https://stashai.co.uk/pay/_Ab3_x9_ today.'],
     // Dashes said as a pause.
     ['Food was £143 – mostly Tesco.', 'Food was £143, mostly Tesco.'],
     ['Food was £143 - mostly Tesco.', 'Food was £143, mostly Tesco.'],

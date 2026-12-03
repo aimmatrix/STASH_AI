@@ -34,6 +34,7 @@ Names and meanings are in `.env.example`. Set them in the service's Variables ta
 Values that are the same for everyone:
 
 - `PUBLIC_BASE_URL=https://assistant.stashai.co.uk` (no trailing slash; Twilio signatures and every link use it).
+- WhatsApp delivery reports need no setting: every WhatsApp send gives Twilio `PUBLIC_BASE_URL` + `/webhooks/twilio/status` as its StatusCallback, and a message WhatsApp did not deliver is marked failed (as LoopMessage's `message_failed` is for iMessage), so the person's next text sends a lost reply again.
 - `SIGNUP_ALLOWED_ORIGINS=https://stashai.co.uk` (the marketing site, where the sign-up page `/start` lives; add `https://www.stashai.co.uk` too if the site also answers there).
 - `HEALTH_SECRET`: 24 random bytes (`openssl rand -hex 24`), kept with your other keys. The public `GET /api/health` answers only `ok`, `status` and `version` (and 503 when the database or the scheduler is unhealthy); the detail (uptime, which providers are set up, the scheduler, the counters, and with `SECURITY_WATCH_ENABLED=1` the security counts) is served only when the request carries the header `X-Health-Secret: <value>`. Unset, or shorter than 16 characters, the detail is never served. Railway's deploy check needs only the status code.
 - `RAILWAY_RUN_UID=0`. Railway mounts a volume owned by root, and the image runs as the non-root user `node`. With this set the container starts as root, hands `/app/data` to `node` and drops to `node` before the server starts. Without it the server stops with a line that says so.

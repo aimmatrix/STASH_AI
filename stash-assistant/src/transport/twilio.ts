@@ -21,7 +21,15 @@ export interface TwilioConfig {
   authToken: string;
   /** Sender as E.164 (the sandbox number), without the 'whatsapp:' prefix. */
   from: string;
+  /**
+   * Where Twilio reports what became of each message (TWILIO_STATUS_PATH on PUBLIC_BASE_URL), sent with every message as StatusCallback.
+   * Absent with no https PUBLIC_BASE_URL: then nothing is reported and a message Twilio took is taken as delivered, as before.
+   */
+  statusCallback?: string;
 }
+
+/** The route Twilio posts a message's status to (server/routes.ts). */
+export const TWILIO_STATUS_PATH = '/webhooks/twilio/status';
 
 type Env = Record<string, string | undefined>;
 
@@ -31,7 +39,8 @@ export function twilioConfig(env: Env): TwilioConfig | null {
   const authToken = env.TWILIO_AUTH_TOKEN?.trim();
   const from = env.TWILIO_WHATSAPP_FROM?.trim();
   if (!accountSid || !authToken || !from) return null;
-  return { accountSid, authToken, from: normalisePhone(from) };
+  const base = env.PUBLIC_BASE_URL?.trim().replace(/\/+$/, '');
+  return { accountSid, authToken, from: normalisePhone(from), ...(base && /^https:\/\//i.test(base) ? { statusCallback: base + TWILIO_STATUS_PATH } : {}) };
 }
 
 /** ALLOWED_WHATSAPP_NUMBERS: comma list -> E.164 numbers. Only these can ever be texted; `*` opens it to everyone signed up (transport/trust.ts AllowList). */
@@ -92,6 +101,7 @@ async function postMessage(
     From: `whatsapp:${normalisePhone(cfg.from)}`,
     To: `whatsapp:${normalisePhone(toE164)}`,
     ...content,
+    ...(cfg.statusCallback ? { StatusCallback: cfg.statusCallback } : {}),
   });
   const auth = Buffer.from(`${cfg.accountSid}:${cfg.authToken}`).toString('base64');
   try {
@@ -180,4 +190,17 @@ export function twilioMedia(params: Record<string, unknown>): InboundMedia[] {
 /** The Authorization header for fetching this account's media from api.twilio.com (never sent to any other host: media/fetch.ts). */
 export function twilioMediaAuth(cfg: TwilioConfig): string {
   return `Basic ${Buffer.from(`${cfg.accountSid}:${cfg.authToken}`).toString('base64')}`;
+}
+
+/**
+ * One Twilio status callback, read (WhatsApp like iMessage: LoopMessage reports a message it could not deliver, transport/loopmessage.ts
+ * 'failed'). `failed` or `undelivered` is a message Twilio took and WhatsApp did not deliver (63016 outside the window, 63051 a blocked
+ * sender, 63024 a number not on WhatsApp): { sid, code }. Every other status (queued, sent, delivered, read), or no MessageSid: null.
+ */
+export function twilioFailedStatus(params: Record<string, unknown>): { sid: string; code?: string } | null {
+  const sid = typeof params.MessageSid === 'string' ? params.MessageSid.trim() : '';
+  const status = typeof params.MessageStatus === 'string' ? params.MessageStatus.trim().toLowerCase() : '';
+  if (!sid || (status !== 'failed' && status !== 'undelivered')) return null;
+  const code = typeof params.ErrorCode === 'string' && /^\d{1,6}$/.test(params.ErrorCode.trim()) ? params.ErrorCode.trim() : undefined;
+  return { sid, ...(code ? { code } : {}) };
 }
