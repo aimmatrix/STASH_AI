@@ -211,7 +211,7 @@ describe('8. useful with no model: the ordinary questions get a code answer, nev
     const w = await person();
     const cases: [string, RegExp, RegExp?][] = [
       ['how much did i spend yesterday', /spent yesterday|Nothing spent yesterday/, /of £[\d,]+ spent/],
-      ['how much did i spend in october', /^\*£[\d,]+ spent in October/, /of £[\d,]+ spent/],
+      ['how much did i spend in october', /^\*£[\d,.]+ spent in October/, /of £[\d,]+ spent/],
       ['how much did i spend last week', /spent last week/],
       ['how much have i spent this month', /spent this month so far/],
       ['how much did i spend in the last 14 days', /spent in the last 14 days/],

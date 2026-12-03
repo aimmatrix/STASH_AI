@@ -536,9 +536,9 @@ export function kindPeriodReply(raw: string, state: UserState, snap: Snapshot): 
     const sub = SUB_KIND[k.word];
     const v = valueOf(k, sp);
     const said = sub ? SUB_SAID[sub] : CAT_NAME[k.category] ?? k.word;
-    if (sub) return v > 0 ? `${formatSpent(v)} on ${said} ${range.words}${part}.` : `Nothing on ${said} ${range.words}${part}.`;
+    if (sub) return v > 0 ? `${formatExact(v)} on ${said} ${range.words}${part}.` : `Nothing on ${said} ${range.words}${part}.`;
     const back = sp.backByCat.get(k.category as Category) ?? 0;
-    const lead = v > 0 ? `${formatSpent(v)} on ${said} ${range.words}${part}.` : `Nothing on ${said} ${range.words}${part}.`;
+    const lead = v > 0 ? `${formatExact(v)} on ${said} ${range.words}${part}.` : `Nothing on ${said} ${range.words}${part}.`;
     // (Review fix 2, finding 2: money back for that kind bought before the period is said beside it, never taken off silently.)
     return back > 0 ? `${lead} ${askCopy.backForKind(formatSpent(back), said)}` : lead;
   });
@@ -633,13 +633,13 @@ export function breakdownReply(raw: string, state: UserState, snap: Snapshot): C
   if (rows.length === 0 && sp.back <= 0) return { text: [askCopy.nothingSpent(words), ...notes].join(' ') };
   // (Review fix 3, finding 5: the lines read add up to the total read. In the house format when the rounded lines do; else, and always
   // with money back, every line and the total in pounds and pence, every kind on its own line.)
-  const houseShown = rows.slice(0, 6).map(([, v]) => v);
   const houseRest = rows.slice(6).reduce((s, [, v]) => s + v, 0);
   // (Live retest, 3 Dec 2026: a small total, under 100 whole units, is to the penny: "£29 in all" was £29.25.)
-  const f = sp.spent < 100 * 100 ? formatExact : lineFormat([...houseShown, ...(houseRest > 0 ? [houseRest] : [])], sp.back > 0 ? sp.net : sp.total, sp.back);
-  const exact = f !== money && sp.spent >= 100 * 100;
-  const shown = exact ? rows : rows.slice(0, 6);
-  const rest = exact ? 0 : houseRest;
+  // (Sol's second live retest, 3 Dec 2026: "£580 spent" beside a list that said £579.88. Every line and the total are to the penny, at
+  // any size; a whole amount still reads "£580".)
+  const f = formatExact;
+  const shown = rows.slice(0, 6);
+  const rest = houseRest;
   const lines = shown.map(([c, v]) => `${askCopy.capital(CAT_NAME[c] ?? c.toLowerCase())} ${f(v)}`);
   if (rest > 0) lines.push(`Everything else ${f(rest)}`);
   // (Review fix 2, finding 2: money back for things bought before the period is a line of its own, so the lines add up to the total.)
@@ -704,7 +704,7 @@ export function periodSpentReply(raw: string, state: UserState, snap: Snapshot):
   // (Review fix 3, finding 5: with money back, spent, back and the net in pounds and pence, as the breakdown says them.)
   // (Live retest, 3 Dec 2026: "£19 spent this month" was £19.25. A total under 100 whole units is to the penny, with its parts.)
   const fx = sp.back > 0 || sp.spent < 100 * 100 ? formatExact : money;
-  return { text: [askCopy.periodSpent(words, sp.back > 0 ? { spent: fx(sp.spent), back: fx(sp.back), net: sp.net >= 0 ? fx(sp.net) : null, more: sp.net < 0 ? fx(-sp.net) : null } : { total: fx(sp.total) },
+  return { text: [askCopy.periodSpent(words, sp.back > 0 ? { spent: fx(sp.spent), back: fx(sp.back), net: sp.net >= 0 ? fx(sp.net) : null, more: sp.net < 0 ? fx(-sp.net) : null } : { total: formatExact(sp.total) },
     bills > 0 ? fx(bills) : null, everyday ? { what: CAT_NAME[everyday[0]] ?? everyday[0].toLowerCase(), amount: fx(everyday[1]) } : null), notesFor(state, snap, view).join(' ')].filter(Boolean).join('\n\n') };
 }
 
@@ -1293,8 +1293,8 @@ export function shopReply(raw: string, state: UserState, snap: Snapshot): CodeRe
   }
   for (const [k, v] of [...by]) { by.delete(k); by.set(keyOf.get(k) as string, (by.get(keyOf.get(k) as string) ?? 0) + v); }
   const total = [...by.values()].reduce((a, b) => a + b, 0);
-  // (Live retest, 3 Dec 2026: "£19 at Tesco" for £19.25. Under £100 a shop's total is said to the penny.)
-  const f = total < 100 * 100 ? formatExact : lineFormat(by.size > 1 ? [...by.values()] : [total], total);
+  // (Live retests, 3 Dec 2026: "£19 at Tesco" for £19.25, then "£580 spent" for £579.88. A shop's total and its lines are to the penny.)
+  const f = formatExact;
   const parts = [...by.entries()].sort((a, b) => b[1] - a[1]).map(([n, v]) => `${n} ${f(v)}`);
   return { lock: 'payments', text: [askCopy.shopSpent(f(total), name, words2, parts, at), notesFor(state, snap, view).join(' '), backLine].filter(Boolean).join('\n\n') };
 }

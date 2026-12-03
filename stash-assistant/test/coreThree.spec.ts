@@ -609,7 +609,7 @@ describe('HELP in core mode', () => {
     launch(); core();
     const w = await bankSignUp('sam');
     expect((await w.reply('can I afford a £60 jacket'))[0].text).toMatch(/^A £60 jacket (?:is|fits)/);
-    expect((await w.reply('what did I spend this month'))[0].text).toMatch(/^\*£[\d,]+ spent this month so far\.\*/);
+    expect((await w.reply('what did I spend this month'))[0].text).toMatch(/^\*£[\d,.]+ spent this month so far\.\*/);
     expect((await w.reply("what's my balance"))[0].text).not.toMatch(/not sure/i);
     // (The demo bank cannot pay, so it is the send step's own line: read as a send, never logged as a spend.)
     const spends = w.s().txns.length;

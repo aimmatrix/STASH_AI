@@ -16,7 +16,7 @@ const CANT_OR_UNSURE = /^(?:I can't work that one out without my assistant model
 const WRONG = /of £[\d,]+ spent\*? this week|here's your week|Coming out this week/;
 
 const SWEEP: [string, RegExp][] = [
-  ['how much have i blown this mnth', /^\*£[\d,]+ spent this month so far/],
+  ['how much have i blown this mnth', /^\*£[\d,.]+ spent this month so far/],
   ['wat did i spend yday', /^Your bank hasn't sent any payments for yesterday yet/], // (3 Dec 2026: text-speak is read as the words, brain/slips.ts)
   ['and the day before?', /spent on Sun 8 Nov|Nothing spent on Sun 8 Nov/],
   ['how much did i spend last weekend lol', /spent last weekend \(7 Nov to 8 Nov\)/],
