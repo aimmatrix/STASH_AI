@@ -10,7 +10,7 @@
 // The same gates as askAnswers.ts: the WHOLE text is the question (askWhole.ts shapes), a figure is never read as a question unless the
 // shape takes one (the over-£X filter), and a locked topic (private mode) is said with its lock: single payments 'payments', money in and
 // the pay day 'income', a balance 'balance'.
-import type { IsoDay, Obligation, Pence, Snapshot, Txn, UserState } from '../types';
+import { OCCURRENCES_PER_YEAR, type IsoDay, type Obligation, type Pence, type Snapshot, type Txn, type UserState } from '../types';
 import { addDays, diffDays, formatDayMonth, formatDayShort } from '../clock';
 import { billAmount, dueWhen, money, moneyLeft } from '../copy/format';
 import { formatExact, floorToPound } from '../money';
@@ -366,8 +366,115 @@ const SUBS_SHAPES = shapes([
   `(?:and )?how much (?:are|is|do) my ${SUBS}(?: (?:cost|come to|add up to))?(?: me)?(?: (?:a|per|each|every) month| in total| altogether)?`,
   `(?:and )?(?:what(?:'s| is| are)|whats|which is|which are) my (?:biggest|most expensive|largest|priciest|dearest) ${SUBS.replace('subscriptions', 'subscriptions?')}`,
   `(?:and )?(?:my )?(?:biggest|most expensive|largest|priciest|dearest) ${SUBS.replace('subscriptions', 'subscriptions?')}`,
+  `(?:and )?(?:which|what) (?:subscription|sub|one) (?:costs?|is costing) me (?:the )?most`,
+  `(?:and )?(?:which|what) (?:subscription|sub) (?:costs?|is) (?:the )?most(?: expensive)?`,
 ]);
 const PER: Record<string, string> = { weekly: 'a week', fortnightly: 'every two weeks', four_weekly: 'every four weeks', monthly: 'a month', quarterly: 'a quarter', yearly: 'a year', termly: 'a term' };
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Sol's live test (3 Dec 2026), each answered by a model that missed some or mixed in bills: one subscription by name, the next one,
+// the ones due in a period, one subscription's price a year or a month. All the code's, from the subscriptions list's own payments.
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+/** The subscriptions they pay now (as the list): still coming out, not left out by them. */
+function currentSubs(snap: Snapshot): Obligation[] {
+  return snap.analysis.obligations.filter((o) => o.status !== 'excluded' && o.kind === 'subscription' && !!o.nextDue);
+}
+function nextDueWords(o: Obligation, today: IsoDay): string {
+  return o.nextDue && o.nextDue >= today ? `, next due ${dueWhen(o.nextDue as IsoDay, today, false)}` : '';
+}
+/** The regular payments (subscriptions first, then bills) whose name holds what they typed ("netflix", "google cloud", "prime"). */
+function byName(snap: Snapshot, name: string): Obligation[] {
+  const n = name.toLowerCase().replace(/\s+/g, ' ').trim();
+  if (n.length < 3) return [];
+  const all = snap.analysis.obligations.filter((o) => o.status !== 'excluded' && o.kind !== 'savings' && !!o.nextDue);
+  const hit = all.filter((o) => { const l = o.label.toLowerCase(); return l.includes(n) || (n.includes(l) && l.length >= 3); });
+  return hit.sort((a, b) => (a.kind === 'subscription' ? 0 : 1) - (b.kind === 'subscription' ? 0 : 1));
+}
+const NAME_SLOT = "([a-z][a-z0-9+&' .-]{1,30}?)";
+const ON_LIST = [
+  new RegExp(`^(?:is|are) ${NAME_SLOT} (?:on|in|one of|part of|among) my (?:subscriptions?|subs)(?: list)?$`),
+  new RegExp(`^(?:am i|are we) (?:still )?(?:subscribed|signed up) to ${NAME_SLOT}$`),
+  new RegExp(`^do i (?:still )?(?:have|pay for|pay) (?:a |an )?${NAME_SLOT} (?:subscription|sub|membership)$`),
+  new RegExp(`^(?:do i have|have i got) ${NAME_SLOT} on my (?:subscriptions?|subs)(?: list)?$`),
+];
+const PRICE_PER = new RegExp(`^how much (?:do i pay|am i paying|do i spend|does|is|am i spending)(?: for| on)? ${NAME_SLOT}(?: cost)?(?: me)? (?:a|each|every|per|in a) (year|month)$`);
+const NEXT_SUB = /^(?:what(?:'s| is)?|whats|which(?: is)?|when(?:'s| is)?|whens) (?:my |the )?next (?:subscription|sub)(?: (?:due|coming out|to come out|payment|to renew|renewing))?$/;
+const SUBS_IN = new RegExp(`^(?:what|which|any)(?: ${SUBS})? (?:are |is |do i have )?(?:due|renew(?:ing)?|coming out|going out|come out|go out|coming up) (before christmas|before (?:the )?end of (?:the |this )?month|this month|(?:the )?rest of (?:the |this )?month|next month|(?:in |for )?(?:${MONTHS_ALT}))$`);
+const SUBS_IN_2 = new RegExp(`^(?:what|which) ${SUBS} (?:renew|come out|go out|are due|are coming out) (before christmas|this month|next month|(?:in |for )?(?:${MONTHS_ALT}))$`);
+
+/** "before christmas", "this month", "in january": the days from today, or null when it is past or more than three months on. */
+function subsRange(words: string, today: IsoDay): { from: IsoDay; to: IsoDay; said: string } | null {
+  const ms = monthStart(today);
+  if (/christmas/.test(words)) {
+    const xmas = `${today.slice(0, 4)}-12-24` as IsoDay;
+    return xmas >= today ? { from: today, to: xmas, said: 'before Christmas' } : null;
+  }
+  if (/next month/.test(words)) { const s = shiftMonths(ms, 1); return { from: s, to: monthEnd(s), said: `in ${MONTH_NAMES[Number(s.slice(5, 7)) - 1]}` }; }
+  if (/this month|rest of|end of/.test(words)) return { from: today, to: monthEnd(ms), said: 'for the rest of this month' };
+  const m = MONTH_NAMES.findIndex((n) => new RegExp(`\\b${n.toLowerCase()}\\b`).test(words));
+  if (m < 0) return null;
+  const ahead = (m - (Number(today.slice(5, 7)) - 1) + 12) % 12;
+  if (ahead > 3) return null;
+  const s = shiftMonths(ms, ahead);
+  return { from: ahead === 0 ? today : s, to: monthEnd(s), said: ahead === 0 ? `for the rest of ${MONTH_NAMES[m]}` : `in ${MONTH_NAMES[m]}` };
+}
+
+/** Subscriptions only (never a bill), each day one comes out from `from` to `to`, soonest first. */
+function subsDueIn(snap: Snapshot, from: IsoDay, to: IsoDay): { what: string; amount: Pence; iso: IsoDay }[] {
+  const labels = new Set(currentSubs(snap).map((o) => o.label));
+  const out = billDatesUntil(snap, to).filter((b) => b.iso >= from && labels.has(b.what));
+  // (A quarterly or yearly one is listed once, on its next day, by billDatesUntil; one further on than `to` is not due then.)
+  return out.sort((a, b) => (a.iso < b.iso ? -1 : 1));
+}
+function subsDueList(snap: Snapshot, range: { from: IsoDay; to: IsoDay; said: string }): CodeReply {
+  const due = subsDueIn(snap, range.from, range.to);
+  if (due.length === 0) return { text: `No subscriptions due ${range.said} that I can see.` };
+  const total = due.reduce((a, b) => a + b.amount, 0);
+  const f = due.length > 1 ? formatExact : billAmount;
+  const lines = due.map((b) => `• ${b.what} ${f(b.amount)}, ${formatDayShort(b.iso)}`).join('\n');
+  return { text: [`Subscriptions due ${range.said}:`, lines, due.length > 1 ? `That's ${formatExact(total)} in all.` : null].filter(Boolean).join('\n\n') };
+}
+
+/** One subscription by name, the next one, the ones due in a period, one's price a year or a month. Null for anything else. */
+export function oneSubReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
+  const t = wholeAsk(raw).replace(/[?]+$/, '').trim();
+  if (!t || /\d/.test(raw)) return null;
+  const today = snap.today;
+  if (NEXT_SUB.test(t)) {
+    const next = [...currentSubs(snap)].filter((o) => o.nextDue! >= today).sort((a, b) => (a.nextDue! < b.nextDue! ? -1 : a.nextDue! > b.nextDue! ? 1 : b.amount - a.amount))[0];
+    if (!next) return { text: "I can't see any subscriptions (like Netflix or Spotify) coming out of your bank." };
+    return { text: `Your next subscription is ${next.label}, ${formatExact(next.amount)} ${dueWhen(next.nextDue as IsoDay, today)}.` };
+  }
+  const inP = SUBS_IN.exec(t) ?? SUBS_IN_2.exec(t);
+  if (inP) { const r = subsRange(inP[1]!, today); return r ? subsDueList(snap, r) : null; }
+  const price = PRICE_PER.exec(t);
+  if (price) {
+    const o = byName(snap, price[1]!)[0];
+    if (!o || o.cadence === 'irregular') return null;
+    const per = OCCURRENCES_PER_YEAR[o.cadence as Exclude<Obligation['cadence'], 'irregular'>];
+    if (!per) return null;
+    const how = `${formatExact(o.amount)} ${PER[o.cadence] ?? ''}`.trimEnd();
+    if (price[2] === 'year') return { text: o.cadence === 'yearly' ? `${o.label} is ${how}${nextDueWords(o, today)}.` : `${o.label} is ${how}, so ${formatExact(o.amount * per)} a year.` };
+    return { text: o.cadence === 'monthly' ? `${o.label} is ${how}${nextDueWords(o, today)}.` : `${o.label} is ${how}, about ${formatExact(Math.round(o.amount * per / 12))} a month.` };
+  }
+  for (const re of ON_LIST) {
+    const m = re.exec(t);
+    if (!m) continue;
+    const name = m[1]!.replace(/^(?:the|my|a|an) /, '');
+    const found = byName(snap, name).filter((o) => o.kind === 'subscription');
+    if (found.length > 0) {
+      const lines = found.map((o) => `${o.label}, ${formatExact(o.amount)} ${PER[o.cadence] ?? ''}`.trimEnd() + nextDueWords(o, today));
+      return { text: found.length === 1 ? `Yes, ${lines[0]}.` : `Yes:\n\n${lines.map((l) => `• ${l}`).join('\n')}` };
+    }
+    const list = subscriptionsReply('my subscriptions', state, snap);
+    const shown = name.replace(/\b\p{L}/gu, (c) => c.toUpperCase());
+    const bill = byName(snap, name)[0];
+    if (bill) return { text: `${bill.label} isn't a subscription, it's one of your regular bills: ${formatExact(bill.amount)} ${PER[bill.cadence] ?? ''}`.trimEnd() + `${nextDueWords(bill, today)}.` };
+    return { text: [`${shown} isn't one of the subscriptions I can see.`, list && /^Your subscriptions/.test(list.text) ? list.text : null].filter(Boolean).join('\n\n') };
+  }
+  return null;
+}
 
 /**
  * Owner's friend on WhatsApp, 3 Dec 2026: a subscriptions question in words no shape above held went to the model, which said "there
@@ -405,10 +512,10 @@ export function subscriptionsReply(raw: string, state: UserState, snap: Snapshot
   const subs = all.filter((o) => o.kind === 'subscription' && !!o.nextDue).sort((a, b) => b.amount - a.amount);
   const from = scope ? ` on ${scope.label}` : '';
   const unused = /\b(?:don'?t|do not|never|barely|hardly|not) (?:use|using)\b|\bforgot about\b/.test(wholeAsk(raw));
-  if (/\b(?:biggest|most expensive|largest|priciest|dearest)\b/.test(wholeAsk(ask)) && subs.length > 0) {
+  if (/\b(?:biggest|most expensive|largest|priciest|dearest|costs? (?:me )?(?:the )?most)\b/.test(wholeAsk(ask)) && subs.length > 0) {
     const top = [...subs].sort((a, b) => b.weeklyEquivalent - a.weeklyEquivalent)[0]!;
     const next = top.nextDue && top.nextDue >= snap.today ? `, next due ${dueWhen(top.nextDue as IsoDay, snap.today, false)}` : '';
-    return { text: `Your biggest subscription${from} is ${top.label}, ${billAmount(top.amount)} ${PER[top.cadence] ?? ''}`.trimEnd() + next + '.' };
+    return { text: `Your biggest subscription${from} is ${top.label}, ${formatExact(top.amount)} ${PER[top.cadence] ?? ''}`.trimEnd() + next + '.' };
   }
   if (subs.length === 0) {
     const bills = all.filter((o) => o.kind !== 'housing').sort((a, b) => b.amount - a.amount).slice(0, 4);
@@ -451,10 +558,11 @@ export function subscriptionsReply(raw: string, state: UserState, snap: Snapshot
  * bills list is every bill and subscription due in it, by code (askAnswers.ts billsInPeriodReply). Only then: on its own, "check the
  * whole month" could be about spending.
  */
-const SUBS_OR_BILLS_SAID = /^(?:\*?Your subscriptions|Your biggest subscription|I can't see any subscriptions|\*?Due (?:for the rest of|in|next|the week)|\*?Nothing due )/;
+const SUBS_OR_BILLS_SAID = /^(?:\*?Your subscriptions|Your biggest subscription|I can't tell which ones you use|I can't see any subscriptions|Subscriptions due|No subscriptions due|\*?Due (?:for the rest of|in|next|the week)|\*?Nothing due )/;
 const MONTH_FOLLOW = shapes([
   `(?:and |ok |okay |yes |yeah |now |can you |could you |what about |how about )*(?:check|look|show me|show|list|do|give me|tell me)?(?: it| them)?(?: at| for| over| through)? (?:the |this )?(?:whole |full |entire |rest of the |rest of this )?(month|next month|${MONTHS_ALT})`,
   `(?:and |ok |okay |yes |yeah |what about |how about )*(?:for |in )?(?:the |this )?(?:whole |full |entire |rest of the |rest of this )?(month|next month|${MONTHS_ALT})`,
+  `(?:and |ok |okay |so )*(?:which|what)(?: ones?| of them| of those| of these)? (?:are|is) (?:due|coming out|going out|renewing|coming up)(?: in| for)? (?:the |this )?(?:whole |rest of the |rest of this )?(month|next month|${MONTHS_ALT})`,
 ]);
 /**
  * Sol's live test (3 Dec 2026): straight after the subscriptions list, "how much is that a year" and "which is the most expensive" went
@@ -489,7 +597,13 @@ export function subsMonthFollowUp(raw: string, state: UserState, snap: Snapshot)
   const hit = MONTH_FOLLOW.map((re) => re.exec(t)).find(Boolean);
   if (!hit) return null;
   const m = hit[1]!;
-  return billsInPeriodReply(`what's due ${m === 'month' ? 'this month' : m}`, state, snap);
+  const period = m === 'month' ? 'this month' : m;
+  // (Sol, 3 Dec: after the SUBSCRIPTIONS list, "which ones are due this month" is about those, not the bills too.)
+  if (/^\*?(?:Your subscriptions|Your biggest subscription|I can't tell which ones you use|Subscriptions due|No subscriptions due)/.test(last.text.trim())) {
+    const r = subsRange(period, snap.today);
+    if (r) return subsDueList(snap, r);
+  }
+  return billsInPeriodReply(`what's due ${period}`, state, snap);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -530,7 +644,7 @@ export function firstDataAnswer(raw: string, state: UserState, snap: Snapshot): 
   // follow-up to a spend list is a list, read by the model with the thread.)
   const p = periodOf(raw);
   const follow = !correctionShape(raw) && !(p && 'key' in p && (p.key === 'today' || p.key === 'yesterday'));
-  return subsFollowUp(raw, state, snap) ?? subsMonthFollowUp(raw, state, snap) ?? topDayReply(raw, state, snap) ?? (follow ? followPeriodReply(raw, state, snap) : null) ?? overAmountReply(raw, state, snap) ?? averageCompareReply(raw, state, snap)
+  return oneSubReply(raw, state, snap) ?? subsFollowUp(raw, state, snap) ?? subsMonthFollowUp(raw, state, snap) ?? topDayReply(raw, state, snap) ?? (follow ? followPeriodReply(raw, state, snap) : null) ?? overAmountReply(raw, state, snap) ?? averageCompareReply(raw, state, snap)
     ?? leftBeforePayReply(raw, state, snap) ?? incomeCompareReply(raw, state, snap) ?? payCadenceReply(raw, state, snap)
     ?? runwayAskReply(raw, state, snap) ?? subscriptionsReply(raw, state, snap) ?? priceRiseReply(raw, state, snap)
     // ("how much on uber eats this month" while a subject was live went to the model, which said "£0 on food so far this week": one
