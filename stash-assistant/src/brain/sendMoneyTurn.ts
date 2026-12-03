@@ -57,6 +57,7 @@ import { createPlaidPayments, PaymentError, type PlaidPayments } from '../bank/p
 import { banksOf, multiBankOn } from '../bank/banks';
 import { bankNamedIn, payeeBank } from '../bank/payeeBank';
 import { COUNTRIES, timeZoneFor } from '../bank/countries';
+import { nextLinkCanPay } from '../bank/linkPays';
 import { formatDayShort, toLocalIsoDay } from '../clock';
 import { SEND_MONEY_PER_DAY_DEFAULT, balanceOn, sendLaterOn, sendMoneyDayMaxMinor, sendMoneyMaxMinor, sendMoneyNewPayeeMaxMinor, sendMoneyOn, sendMoneyPerDay, sendQuickOn } from '../features';
 import { formatExact, moneyMentions, withCurrency } from '../money';
@@ -502,7 +503,8 @@ function blocked(state: UserState, c: SendMoneyCtx, read: Pick<SendSentence, 'am
   // NORTH_AMERICA_BANKS_ENABLED: a Canadian or US person is told plainly it is UK only (never "link a UK bank first").
   const country = state.profile.country;
   if (country === 'CA' || country === 'US') return copy.notHere(COUNTRIES[country].banks);
-  if (!canSend(state, c.deps)) return copy.NEEDS_BANK;
+  // 3 Dec 2026: when the next link could not pay either (UK on Fena), say so plainly instead of offering a link that loops.
+  if (!canSend(state, c.deps)) return nextLinkCanPay(state.profile.phone) ? copy.NEEDS_BANK : copy.SEND_NOT_YET;
   if (read.currency !== 'GBP') return copy.NOT_POUNDS;
   const max = sendMoneyMaxMinor();
   if (read.amountMinor > max) return copy.overMax(pounds(max));
@@ -1455,7 +1457,7 @@ async function saveCommandTurn(state: UserState, raw: string, c: SendMoneyCtx): 
     name = '';
   }
   if (c.linking) return false;
-  if (!canSend(state, c.deps)) { await c.say('reply', copy.NEEDS_BANK); return true; }
+  if (!canSend(state, c.deps)) { await c.say('reply', nextLinkCanPay(state.profile.phone) ? copy.NEEDS_BANK : copy.SEND_NOT_YET); return true; }
   if (hasPieces) scrubInbox(state, raw);
   const tail = hasPieces ? plainRaw.slice(plainRaw.search(/\d/)) : '';
   const typed = hasPieces ? looseHolder(tail.replace(/^.*\d/s, '')) : null;
