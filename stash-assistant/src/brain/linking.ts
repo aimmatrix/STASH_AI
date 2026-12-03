@@ -247,7 +247,7 @@ export async function startBankOnboarding(
   const profile: Profile = {
     userId: i.userId, name: i.name, phone, email: i.email, personaId: 'bank', tz: 'Europe/London',
     dailyReminders: false, paused: false, consentAt: nowIso, joinedAt: nowIso,
-    trialEndsAt: new Date(now.getTime() + lc.TRIAL_DAYS * 86_400_000).toISOString(),
+    trialEndsAt: new Date(now.getTime() + lc.trialDays() * 86_400_000).toISOString(),
     payToken: newToken(),
     payTokenAt: nowIso,
   };

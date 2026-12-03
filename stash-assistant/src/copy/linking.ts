@@ -15,6 +15,17 @@ import { isRefundCredit } from '../engine/filters';
 export const TRIAL_DAYS = 7;
 
 /**
+ * The free days a new person gets: TRIAL_DAYS on the server (a whole number, 1 to 90), else 7. Owner, 3 Dec 2026: a month (30) on the
+ * demo while the team tests. The clock runs from the bank link (brain/trial.ts startTrialAtLink), so it reaches anyone who links after
+ * the switch is set. FAIL-SAFE: anything else (unset, 0, 365, "a month") is the usual 7.
+ */
+export function trialDays(env: Record<string, string | undefined> = process.env): number {
+  const raw = env.TRIAL_DAYS?.trim();
+  const n = raw ? Number(raw) : NaN;
+  return Number.isInteger(n) && n >= 1 && n <= 90 ? n : TRIAL_DAYS;
+}
+
+/**
  * What the sign-up page tells a new person (owner question: the exact words). Stash sends nothing to a number until that number
  * has texted it first, on the app they picked (task 3.2).
  */
@@ -42,7 +53,7 @@ export function intro(
     "Here's what I can do when you text me:",
     ...introFeatures(o.country ?? null, o.env ?? process.env).map((f) => `• ${f}`),
     // Production readiness (R7-12): the first message says how to stop, inside its last sentence (the intro stays two sentences).
-    withStopLine(founder ? introFounderLine(founder.until) : `You get ${TRIAL_DAYS} days free, no card needed.`),
+    withStopLine(founder ? introFounderLine(founder.until) : `You get ${trialDays(o.env ?? process.env)} days free, no card needed.`),
   ].join('\n');
 }
 
@@ -85,6 +96,8 @@ function coreIntroFeatures(country: CountryCode | null, env: Record<string, stri
   const out: string[] = [];
   const send = `just text "send ${exampleAmount(2_000, 'lunch')} to Jay"`;
   if (f.send) out.push(f.later ? `Send money, now or on a day you pick: ${send}` : `Send money: ${send}`);
+  // Owner, 3 Dec 2026: while UK links only read (Fena), say so up front, so nobody tries a transfer and hits a wall.
+  else if (sendBeta(country, env)) out.push(SEND_BETA_BULLET);
   if (f.paid) {
     out.push(f.group
       ? `Get paid: one link for a friend or a whole group, like "request ${exampleAmount(500, 'haircut')} each for football"`
@@ -93,6 +106,13 @@ function coreIntroFeatures(country: CountryCode | null, env: Record<string, stri
   // (Owner, 24 Nov 2026: the subscription reminder sits under this third feature; no bullet of its own.)
   out.push('Know where you stand: ask "can I afford it?" any time, with a recap every Sunday and a heads-up before each subscription');
   return out;
+}
+
+/** The welcome's line when sending money is switched on but UK bank links can only read (the beta, BANK_PROVIDER_GB=fena). */
+export const SEND_BETA_BULLET = "Bank transfers aren't ready yet: Stash is in beta, so sending money is coming soon";
+
+function sendBeta(country: CountryCode | null, env: Record<string, string | undefined>): boolean {
+  return country === 'GB' && sendMoneyOn(env) && !ukLinksCanPay(env);
 }
 
 /** A founder's own second sentence of the intro: free until their last free day, or (the beta, no date yet) until three months after launch. */
