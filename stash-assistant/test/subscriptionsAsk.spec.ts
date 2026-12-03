@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest';
 import { chat, DEMO_SWITCHES } from './support/chat';
 import { FakeLlm } from '../src/brain/llm';
 import { refresh } from '../src/brain/context';
-import { subscriptionsReply } from '../src/brain/dataAnswers';
+import { subsMonthFollowUp, subscriptionsReply } from '../src/brain/dataAnswers';
+import { billDatesUntil } from '../src/brain/openChat';
 import { CARRY_PROMPT, checkCarry } from '../src/brain/carryOn';
 import { NONE } from '../src/copy/sendLater';
 import type { IsoDay } from '../src/types';
@@ -50,5 +51,22 @@ describe('subscriptions are read from their payments', () => {
     expect(checkCarry('scheduled payments', 'anything scheduled', [], c)).toEqual({ kind: 'show', sentence: 'scheduled payments' });
     await w.ask('check my subscriptions');
     expect(await w.ask('yes do that')).not.toContain(NONE);
+  });
+
+  it('"check for the whole month" straight after the list is every bill and subscription due this month, by code', async () => {
+    const w = await world();
+    await w.ask('check my subscriptions');
+    const reply = await w.ask('check for the whole month');
+    expect(reply).toMatch(/^Due for the rest of this month:/);
+    const snap = w.snap();
+    const end = `${snap.today.slice(0, 7)}-31` as IsoDay;
+    for (const b of billDatesUntil(snap, end).filter((x) => x.iso.slice(0, 7) === snap.today.slice(0, 7))) expect(reply, b.what).toContain(b.what);
+    for (const t of ['this month', 'what about next month', 'for the whole month', 'yes check the whole month']) expect(subsMonthFollowUp(t, w.s(), w.snap())?.text, t).toMatch(/^\*?(?:Due|Nothing due)/);
+  });
+
+  it('a month on its own, with no subscriptions or bills list just before, is not taken', async () => {
+    const w = await world();
+    await w.ask('hi');
+    expect(subsMonthFollowUp('check for the whole month', w.s(), w.snap())).toBeNull();
   });
 });
