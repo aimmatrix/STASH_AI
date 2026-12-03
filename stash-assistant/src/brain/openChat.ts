@@ -930,7 +930,8 @@ export function spendListReply(raw: string, state: UserState, snap: Snapshot): s
     : /\blast month\b/.test(t) ? [`${addDays(`${today.slice(0, 7)}-01` as IsoDay, -1).slice(0, 7)}-01` as IsoDay, addDays(`${today.slice(0, 7)}-01` as IsoDay, -1), 'last month']
     : [snap.plan.weekStart, today, 'this week'];
   const fits = scope ? inBank(state, scope.bank) : () => true;
-  const kinds = named ? kindsOf(t) : [];
+  // (Owner's account, 3 Dec 2026: "show my subscription payments last month" listed the whole month. One kind named with any period is that kind's only.)
+  const kinds = named || periodList ? kindsOf(t) : [];
   const kind = kinds.length === 1 ? kinds[0]! : null;
   const ofKind = (x: Txn) => !kind || x.category === kind.category;
   const txns = (snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns).filter((x) => isSpend(x) && fits(x) && ofKind(x) && x.date >= from && x.date <= to);
