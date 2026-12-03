@@ -45,6 +45,16 @@ function lastAskedRange(state: UserState, raw: string, snap: Snapshot): { from: 
   return null;
 }
 
+/**
+ * Live check on the owner's account, 3 Dec 2026: with a model on, "what was the biggest one" was read by the model first (a follow-up
+ * shape), which made it "my biggest spend last month" again. True when the text is that follow-up and the period it is about is known,
+ * so the router answers it by code before any model reads it.
+ */
+export function biggestFollowUp(raw: string, snap: Snapshot, state: UserState): boolean {
+  const t = normaliseText(raw).replace(/^(?:(?:please|stash|hey|hi)\s+|(?:can|could) you\s+|tell me\s+|show me\s+)+/, '').replace(/[?!.]+$/, '');
+  return BIGGEST_FOLLOW.test(t) && !!lastAskedRange(state, raw, snap);
+}
+
 export function spendingQuery(raw: string, snap: Snapshot, state?: UserState): string | null {
   // Sol's live test, 30 Nov 2026: "what's the biggest thing I bought on chase this month" missed the shape and the model answered from one
   // week. A named bank is taken out of the question and only its payments count (brain/bankScope.ts).
