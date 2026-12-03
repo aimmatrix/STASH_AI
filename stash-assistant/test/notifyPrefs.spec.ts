@@ -12,7 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { addDays, localAt } from '../src/clock';
 import { handleInbound } from '../src/brain/router';
-import { advanceTo } from '../src/scheduler/scheduler';
+import { advanceTo, tickUser } from '../src/scheduler/scheduler';
 import { syncBank } from '../src/bank/sync';
 import { checkMessage } from '../src/copy/format';
 import { notifyPrefsOn } from '../src/features';
@@ -282,6 +282,42 @@ describe('"I want a notification every time money comes in"', () => {
     expect(state(w).flags.moneyInFresh).toEqual(['tl_k3']);
     await advanceTo(w.deps, localAt(addDays(TUE, 1), '08:05'));
     expect(notes(w)[2]).toBe('£7 came in from Junaid Dikko yesterday.');
+  });
+
+  it('the minute ticker: a note held by quiet hours costs no write a minute, and goes when they end', async () => {
+    on();
+    const w = await world();
+    await say(w, 'text me when money comes in');
+    w.bank.items.push(credit('k1', MON, 'JUNAID DIKKO', 50, '22:10'));
+    w.setNow(at(MON, '22:30'));
+    await syncBank(w.deps, w.userId, w.clock.now(), { reason: 'daily' });
+    await tickUser(w.deps, w.userId, new Date(at(MON, '22:31')));
+    const put = w.store.put.bind(w.store);
+    let writes = 0;
+    w.store.put = (st) => { writes += 1; return put(st); };
+    expect(await tickUser(w.deps, w.userId, new Date(at(MON, '22:32')))).toEqual([]);
+    expect(await tickUser(w.deps, w.userId, new Date(at(MON, '22:33')))).toEqual([]);
+    expect(writes).toBe(0);
+    expect(state(w).flags.moneyInFresh).toEqual(['tl_k1']);
+    w.store.put = put;
+    const out = await tickUser(w.deps, w.userId, new Date(at(TUE, '08:01')));
+    expect(out.filter((m) => m.kind === 'money_in').map((m) => m.text)).toEqual(['£50 came in from Junaid Dikko yesterday.']);
+  });
+
+  it('pay that Stash already texted about ("your pay landed") is not said again by the note', async () => {
+    on();
+    const PAY_DAY = '2026-11-27';
+    const amounts: Record<string, number> = { '04': 9000, '05': 11500, '06': 7000, '07': 10500, '08': 7500, '09': 11000, '10': 9000 };
+    const w = await bankWorld({
+      clock: 'virtual', start: at('2026-11-26', '09:30'),
+      setup: (b) => { b.items.push(...Object.entries(amounts).map(([m, a]) => ({ ...pay(m), amount: a }))); },
+    });
+    await say(w, 'text me when money comes in');
+    w.bank.items.push({ id: 'p11', at: `${PAY_DAY}T09:00:00Z`, desc: 'BIGCORP LTD SALARY', amount: 15000, type: 'CREDIT', category: 'OTHER' });
+    await advanceTo(w.deps, localAt(PAY_DAY, '21:00'));
+    expect(sent(w, 'income_landed')).toHaveLength(1);
+    expect(notes(w)).toEqual([]);
+    expect(state(w).flags.moneyInFresh).toBeUndefined();
   });
 
   it('the read made when they text brings a payment in: it is told at the next slot, not lost', async () => {
