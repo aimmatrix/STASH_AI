@@ -69,6 +69,15 @@ main>p+p{margin-top:8px;font-size:16px;color:var(--ink-3)}
 .foot .choice{justify-content:center;margin-top:0;min-height:44px;padding:0;background:none;box-shadow:none;font-size:15px;font-weight:600;color:#2F5244;text-decoration:underline;text-underline-offset:3px}
 .foot .choice::after{display:none}
 .more{margin-top:18px}.more summary{display:flex;align-items:center;min-height:44px;cursor:pointer;font-weight:600;color:#2F5244}
+.sr{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.find{display:flex;gap:8px;margin-top:24px;margin-bottom:4px}
+.find input{flex:1;min-width:0;min-height:52px;padding:0 16px;border:1.5px solid var(--line);border-radius:16px;background:var(--paper);color:var(--ink);font:400 17px/1.2 var(--body);-webkit-appearance:none;appearance:none}
+.find input::placeholder{color:var(--ink-3)}
+.find input:focus-visible{outline:3px solid var(--leaf);outline-offset:2px;border-color:var(--leaf)}
+.find button{flex:none;min-height:52px;padding:0 18px;border:0;border-radius:16px;background:var(--forest);color:var(--cream);font:700 16px/1 var(--body);cursor:pointer}
+.find button:focus-visible{outline:3px solid var(--leaf);outline-offset:3px}
+.none{margin-top:16px;font-size:16px;line-height:1.5;color:var(--ink-2)}
+main>.quiet{margin-top:14px}
 @keyframes fall{0%{transform:translate3d(0,-90px,0) rotate(0deg)}50%{transform:translate3d(-18px,50vh,0) rotate(150deg)}100%{transform:translate3d(-8px,110vh,0) rotate(300deg)}}
 @keyframes float{to{transform:translateY(-18px) rotate(14deg)}}
 @keyframes grow{0%{transform:scale(.6) rotate(-14deg);opacity:0}60%{transform:scale(1.06) rotate(3deg);opacity:1}100%{transform:none;opacity:1}}
@@ -80,6 +89,7 @@ a{color:#C2D8B8}
 .pill{color:#D3E4C8}
 .btn{background:#AEC8A4;color:#14211C;box-shadow:none}
 .btn:hover{background:#C2D8B8;color:#14211C}
+.find button{background:#AEC8A4;color:#14211C}
 .btn:focus-visible,.choice:focus-visible,.quiet:focus-visible{outline-color:#AEC8A4}
 .quiet,.foot .choice{color:#C2D8B8}
 .choice::after{border-color:#AEC8A4}

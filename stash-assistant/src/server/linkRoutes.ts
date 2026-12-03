@@ -20,6 +20,7 @@ import { COUNTRIES, countryFor, timeZoneFor } from '../bank/countries';
 import { errorName } from '../log';
 import { bankByRelinkToken, completeLink, failLink, findByAddToken, findByBillingToken, findByLinkToken, findByPayToken, findByRelinkToken } from '../brain/linking';
 import { MAX_BANKS, banksOf, multiBankOn } from '../bank/banks';
+import { BANK_SEARCH_MAX, matchBanks } from '../bank/bankSearch';
 import { cleanToken, newToken } from '../brain/identity';
 import { completeRelink, landBank } from '../bank/sync';
 import { markPaid } from '../brain/trial';
@@ -130,13 +131,29 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     if (list.length === 0) return { reply: didntOpen(reply, "Your bank list didn't load. Try again in a minute.", `/link/${token}`) };
     const asked = typeof query.bank === 'string' ? query.bank : '';
     if (asked && list.some((b) => b.id === asked)) return { bank: asked };
-    const row = (b: { id: string; name: string }) => `<a class="choice" href="/link/${esc(token)}?bank=${encodeURIComponent(b.id)}">${esc(b.name)}</a>`;
+    const here = `/link/${esc(token)}`;
+    const row = (b: { id: string; name: string }) => `<a class="choice" href="${here}?bank=${encodeURIComponent(b.id)}">${esc(b.name)}</a>`;
+    const intro = `${iconTile(ICON.bank, 'calm')}${heading('Pick your', 'bank.')}<p>You'll approve Stash in your banking app. Stash can only read your balance and payments. It can't move money.</p>`;
+    // Owner, 3 Dec 2026: the full list is too long to scroll. A search box (a plain GET form: the link pages run no script) filters it
+    // on the server; ?q= is only ever matched against the provider's own list and printed escaped.
+    const q = typeof query.q === 'string' ? query.q.trim().slice(0, BANK_SEARCH_MAX) : '';
+    const search = `<form class="find" method="get" action="${here}" role="search"><label class="sr" for="bank-q">Search for your bank</label>`
+      + `<input id="bank-q" name="q" type="search" value="${esc(q)}" placeholder="Search for your bank" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" maxlength="${BANK_SEARCH_MAX}">`
+      + `<button type="submit">Search</button></form>`;
+    if (q) {
+      const found = matchBanks(list, q);
+      const all = `<a class="quiet" href="${here}">See all banks</a>`;
+      const body = found.length > 0
+        ? `${found.map(row).join('')}${all}`
+        : `<p class="none">No bank matches “${esc(q)}”. Check the spelling, or try part of the name.</p>${all}`;
+      return { reply: page(reply, 200, 'Pick your bank', `${intro}${search}${body}`) };
+    }
     const top = list.filter((b) => (b.popularity ?? 0) >= POPULAR_BANKS);
     const rest = list.filter((b) => !top.includes(b));
     const first = top.length >= 4 ? top : list;
     const more = top.length >= 4 && rest.length > 0 ? `<details class="more"><summary>More banks</summary>${rest.map(row).join('')}</details>` : '';
     return {
-      reply: page(reply, 200, 'Pick your bank', `${iconTile(ICON.bank, 'calm')}${heading('Pick your', 'bank.')}<p>You'll approve Stash in your banking app. Stash can only read your balance and payments. It can't move money.</p>${first.map(row).join('')}${more}`),
+      reply: page(reply, 200, 'Pick your bank', `${intro}${search}${first.map(row).join('')}${more}`),
     };
   }
   // Security audit (HTTP edge; always on, changes no normal answer): one per-address limit over every page here together
