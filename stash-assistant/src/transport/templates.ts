@@ -357,6 +357,8 @@ export const KIND_RULES: Record<OutboundKind, KindRule> = {
   owe_reminder: { outside: 'template', templates: ['stash_owe_reminder', 'stash_hidden_update'], fill: 'oweReminderTemplate (friend first name, amount owed; task 17.3); private mode (S4.4): the hidden form' },
   // Run 9 task 23.1 (LARGE_PAYMENT_ENABLED=1): the day's one message, or (URGENT_NOTES_ENABLED=1) its own message at once (brain/urgent.ts).
   large_payment: { outside: 'template', templates: ['stash_large_payment', 'stash_hidden_update'], fill: 'largePaymentTemplate (amount, merchant cleaned, today / yesterday, today\'s figure); private mode (S4.4): the hidden form' },
+  // NOTIFY_PREFS_ENABLED=1 (brain/moneyInNote.ts): no approved template yet, so outside the window it waits for their next text.
+  money_in: only('a payment in they asked to be told about; waits for the window, then goes at once'),
 };
 
 // ---------------------------------------------------------------------------

@@ -11,6 +11,7 @@ import { dueTomorrow, isLinking } from './linking';
 import { eventsOn } from './memory';
 import { memoriesOf } from './memoryTurn';
 import { trialStepToday, updatesStopped } from './trial';
+import { wants } from './notifyPrefs';
 
 /**
  * True when, later today (before the 18:00 evening message is built), one of the user's promised messages is
@@ -26,7 +27,8 @@ export function promisedLater(state: UserState, now: Date, snap: Snapshot): bool
   if (trialStepToday(state, day)) return true;
   if (isLinking(state) || updatesStopped(profile, now)) return false;
   const sunday = weekdayOf(day) === 7;
-  if (sunday && flags.reviewSentWeek !== snap.plan.weekStart) return true;
+  // (NOTIFY_PREFS_ENABLED=1 only: a recap they turned off is not coming, so nothing waits for it.)
+  if (sunday && flags.reviewSentWeek !== snap.plan.weekStart && wants(state, 'recap')) return true;
   if (!sunday && eventsOn(memoriesOf(state), addDays(day, 1)).length > 0) return true;
   if (flags.subReminders && dueTomorrow(state, day, snap.analysis.obligations).length > 0) return true;
   return false;

@@ -35,6 +35,7 @@ import { categoriseWithLibrary } from '../engine/categoryLibrary';
 import { merchantName, normaliseKey } from '../engine/normalise';
 import { afterNewTxns } from '../brain/events';
 import { noteSyncPayments } from '../brain/largePaymentTurn';
+import { noteSyncCredits } from '../brain/moneyInNote';
 import { newToken } from '../brain/identity';
 import { revokeLinked, stillThere } from '../brain/stop';
 import { maskUserId, safeText } from '../log';
@@ -605,6 +606,7 @@ async function runSync(
   applyConsentEnd(bank, res.consentExpiresAt);
   if (balanceOn()) applySyncBalances(bank, res.balances, now); // BALANCE_ENABLED=1 only (bank/balances.ts); never logged
   noteSyncPayments(state, fresh, o, now); // run 9 task 23.1 (LARGE_PAYMENT_ENABLED=1 only; unset, nothing): the payments new in this sync
+  noteSyncCredits(state, fresh, o); // NOTIFY_PREFS_ENABLED=1 and the person asked for it only: the payments in new in this sync (brain/moneyInNote.ts)
   deps.store.put(state);
 
   // Old days land silently; what is dated today goes through the reactive rules (unless the caller wants it quiet).

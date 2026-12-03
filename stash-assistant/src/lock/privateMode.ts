@@ -60,6 +60,7 @@ export const LOCKED_KINDS: Partial<Record<OutboundKind, LockedTopic>> = {
   income_landed: 'income',   // "Your pay of £1,840 from ACME landed"
   large_payment: 'payments', // "£240 went to Currys today"
   split_check: 'payments',   // "£30 came in from A SMITH. Is this from Max?": one bank row
+  money_in: 'payments',      // "£50 came in from Junaid Dikko.": one bank row (NOTIFY_PREFS_ENABLED=1)
 };
 
 /** Parts of the day's composed message that are a locked topic (scheduler/proactive.ts PartKind). */
