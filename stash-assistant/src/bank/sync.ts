@@ -57,8 +57,8 @@ import { bankRelinkedTemplate, deliveryNotSent } from '../transport/templates';
 import { ConsentError, LinkError, SyncError, type LinkedBank, type SyncResult } from './types';
 import { KEY_ENV, VaultError, type Vault } from './vault';
 import {
-  MAX_BANKS, bankById, banksOf, dropRecord, dropSameAccountCopies, ensureIds, sameBankIds, heldOf, landAs, multiBankOn, newBankId, openCredential, otherOwnNames, ownedBy,
-  revokeRecord, sameBank, tagLegacy,
+  MAX_BANKS, asHolderMoves, bankById, banksOf, dropRecord, dropSameAccountCopies, ensureIds, sameBankIds, heldOf, landAs, multiBankOn, newBankId, openCredential, otherOwnNames, ownedBy,
+  holderNames, rereadOwn, revokeRecord, sameBank, tagLegacy,
 } from './banks';
 
 /** A cash log and a bank payment of the same amount this many days apart (either way) are the same payment. Bank dates are often a day or three later (weekends). */
@@ -591,6 +591,9 @@ async function runSync(
   // Owner demo, 17 Nov 2026: a sandbox copy of a payment already stored never lands again (bank/sandboxCopies.ts withoutSandboxCopies),
   // under the same switch as the router's clean-up, so the two always agree.
   let fresh = sandboxCopiesOn(state) ? withoutSandboxCopies(state.txns, m.added) : m.added;
+  // Own-name follow-up (3 Dec 2026): a transfer to or from the person's own name is a move between their accounts, in what is stored
+  // (read again: bank/banks.ts rereadOwn) and in what is new.
+  fresh = ownNameMoves(state, fresh, [], log);
   if (deps.library && fresh.length > 0) {
     fresh = (await categoriseWithLibrary(fresh, { library: deps.library, llm: deps.llm, country: state.profile.country ?? 'GB', now, rules: state.rules })).txns;
   }
@@ -611,6 +614,21 @@ async function runSync(
   if (old.length > 0) await afterNewTxns(deps, userId, old, { source: 'bank', silent: true });
   if (current.length > 0) messages.push(...await afterNewTxns(deps, userId, current, { source: 'bank', ...(o.silent ? { silent: true } : {}) }));
   return { status: 'ok', added: fresh.length, merged: m.merged, messages };
+}
+
+/** The account names a connection that is landing brings (its holder's name may be one: bank/own.ts holderNamed). */
+const linkedNames = (linked: LinkedBank): (string | undefined)[] => [...(linked.ownNames ?? []), ...linked.accounts.map((a) => a.name)];
+
+/**
+ * Own-name follow-up (3 Dec 2026): once a linked bank (or the sign-up name) gives the person's own name, a transfer to or from that
+ * name is a move between their own accounts. The stored payments are read again (bank/banks.ts rereadOwn) and the new ones are marked
+ * before they are categorised. `extra`: the names of a bank landing right now, which the state does not hold yet.
+ */
+function ownNameMoves(state: UserState, fresh: Txn[], extra: readonly (string | undefined)[], log?: (m: string) => void): Txn[] {
+  const holders = holderNames(state, extra);
+  const reread = rereadOwn(state, holders);
+  if (reread > 0) log?.(`${reread} stored payment(s) read again now the person's own name is known`);
+  return asHolderMoves(fresh, holders);
 }
 
 // ---------------------------------------------------------------------------
@@ -654,7 +672,7 @@ export async function completeRelink(deps: Deps, state: UserState, linked: Linke
   await refuseDroppedCredential(deps, linked, next, userId);
   const m = mergeFetched(state.txns, linked.txns.filter((t) => t.date <= today), { pendingComplete: false, mergeCash: true, contentDedupe: true, today });
   state.txns = m.kept;
-  let fresh = m.added;
+  let fresh = ownNameMoves(state, m.added, linkedNames(linked));
   if (deps.library && fresh.length > 0) {
     fresh = (await categoriseWithLibrary(fresh, { library: deps.library, llm: deps.llm, country: state.profile.country ?? 'GB', now, rules: state.rules })).txns;
     if (!stillThere(deps, state)) { await revokeLinked(deps, linked, userId); return { added: 0, merged: 0 }; }
@@ -756,7 +774,7 @@ export async function landBank(
     contentScope: (t) => t.bankId === id && (folded.has(t.id) || sameAsTarget || Boolean(tomb)), today, others,
   });
   state.txns = others.length > 0 ? [...others, ...m.kept] : m.kept;
-  let fresh = m.added;
+  let fresh = ownNameMoves(state, m.added, linkedNames(linked));
   if (deps.library && fresh.length > 0) {
     fresh = (await categoriseWithLibrary(fresh, { library: deps.library, llm: deps.llm, country: state.profile.country ?? 'GB', now, rules: state.rules })).txns;
     if (!stillThere(deps, state)) { await revokeLinked(deps, linked, userId); return none; }
