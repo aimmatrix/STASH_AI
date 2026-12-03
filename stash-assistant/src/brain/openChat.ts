@@ -1420,7 +1420,7 @@ function titleWords(s: string): string {
   return s.split(' ').map((w, i) => (i > 0 && /^(?:FOR|OF|AND|THE|AT|IN)$/.test(w) ? w.toLowerCase() : w.length <= 2 ? w : w.charAt(0) + w.slice(1).toLowerCase())).join(' ');
 }
 
-function shownName(x: Txn, titleCaps = true): string {
+export function shownName(x: Txn, titleCaps = true): string {
   const label = payLabel(x);
   if (label === 'Bank transfer') return personOf(x) ?? label;
   const cp = x.counterparty?.trim();

@@ -286,7 +286,7 @@ export function whenWords(at: string, today: IsoDay, tz: string): string | undef
 export const PROACTIVE_KINDS: ReadonlySet<OutboundKind> = new Set<OutboundKind>([
   'welcome', 'intro', 'daily_reminder', 'over_alert', 'eod_rebalance', 'weekly_review', 'bill_heads_up', 'income_landed', 'digest',
   'budget', 'subscriptions', 'sub_reminder', 'trial', 'billing', 'event_eve', 'basket_ask', 'split_nudge', 'plan_suggest',
-  'split_paid', 'split_check', 'owe_reminder', 'large_payment',
+  'split_paid', 'split_check', 'owe_reminder', 'large_payment', 'money_in',
 ]);
 
 /**

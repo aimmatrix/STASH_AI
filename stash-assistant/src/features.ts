@@ -35,6 +35,7 @@ export const FEATURE_FLAGS = [
   'STYLE_MATCH_ENABLED',   // owner request (3 Dec 2026): a model-written reply follows how the person texts (relaxed or tidy), read by rules from their own recent texts, when they have set no tone themselves (brain/styleMatch.ts)
   'SAFE_TO_SPEND_ENABLED', // owner request (3 Dec 2026): the week so far at sign-up, the Monday 09:00 week message, a kinder over-the-day note and a going-out figure from their own spending (brain/safeToSpend.ts, copy/safeToSpend.ts)
   'PEOPLE_MONEY_ENABLED',  // owner (3 Dec 2026): money from people, when it is more than the pay Stash counts, is asked about once and planned on a quiet month (engine/income.ts PEOPLE_MONEY_RULE, brain/peopleMoney.ts)
+  'NOTIFY_PREFS_ENABLED',  // owner request (3 Dec 2026): the person picks which messages Stash sends by itself, and can ask for a text each time money comes in (brain/notifyTurn.ts, brain/moneyInNote.ts)
 ] as const;
 
 export type FeatureFlag = (typeof FEATURE_FLAGS)[number];
@@ -132,6 +133,21 @@ export function safeToSpendOn(env: Env = process.env): boolean {
  */
 export function peopleMoneyOn(env: Env = process.env): boolean {
   return featureOn(env, 'PEOPLE_MONEY_ENABLED');
+}
+
+/**
+ * NOTIFY_PREFS_ENABLED (owner request, 3 Dec 2026: "customize the notifications you want to receive"): the person chooses, in their own
+ * words, which messages Stash sends by itself (brain/notifyTurn.ts):
+ *   - "text me every time money comes in" turns on a new note for each payment in (brain/moneyInNote.ts), and while it is on their bank
+ *     is read at 08:00, 18:00 and 20:30 as well as 13:00, so the note is hours behind at most;
+ *   - "I don't want weekly updates about my safe to spend, I want daily ones" turns the Monday week message off and the morning figure on;
+ *   - the Sunday recap, the over-the-day note, the big-bill heads-up and the subscription reminder can each be turned off and on;
+ *   - "my notifications" lists what is on and off.
+ * A message about their bank link, a payment problem or their free period is never switched off here. Off unless exactly '1': unset,
+ * every message, slot, bank read and stored field is exactly as before.
+ */
+export function notifyPrefsOn(env: Env = process.env): boolean {
+  return featureOn(env, 'NOTIFY_PREFS_ENABLED');
 }
 
 /** STYLE_MATCH_ENABLED (brain/styleMatch.ts): replies follow how the person texts. Off unless exactly '1'. */

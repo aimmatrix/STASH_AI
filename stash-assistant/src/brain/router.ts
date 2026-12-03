@@ -94,6 +94,7 @@ import { GROUP_ASK_DROPPED, groupSameLink } from '../copy/groupRequest';
 import { requestLinkFor } from '../request/token';
 import { currencyOf } from './payeeTurn';
 import { remindTurn } from './remindTurn';
+import { notifyTurn } from './notifyTurn';
 import { SEND_FLOW_MS, balanceLine, canSend, heldSendDetails, holdSendDetails, notMeSendTurn, payeeBook, pendingCancelReply, readSendSentence, sendMoneyTurn } from './sendMoneyTurn';
 import { NOT_PEOPLE, looseSentence, readLooseSend } from './sendLoose';
 import { enoughAsAfford, readEnoughToSend, readSendOpener } from './moneyTalk';
@@ -2952,6 +2953,9 @@ async function route(c: Ctx, raw: string): Promise<void> {
   const owe = oweTurn(state, raw, { snap, now: c.now, currency: currentCurrency(), answer: plainYes(raw) ? 'yes' : plainNo(raw) ? 'no' : null }); // (Merge M6, finding 4: the one reader)
   if (owe) { if (owe.undo) remember(c, owe.undo); return say(c, owe.kind, owe.reply); }
   { const lp = largePaymentTurn(state, raw, { currency: currentCurrency() }); if (lp) return say(c, lp.kind, lp.reply); } // run 9 task 23.1 (LARGE_PAYMENT_ENABLED=1 only): big payment settings
+  // NOTIFY_PREFS_ENABLED=1 only (owner request, 3 Dec 2026; brain/notifyTurn.ts): "text me every time money comes in", "I don't want weekly
+  // updates, I want daily ones", "my notifications". Rules only; unset, null before anything is read.
+  { const np = c.images ? null : notifyTurn(state, raw, { linking: isLinking(state) }); if (np) return say(c, 'reply', np.reply); }
 
   // 1c. Task 11.4 (SPLIT_ENABLED=1, a split_paid question waiting): "yes half of it", "yes 10", "paid 10", "Jay paid £10" are read for
   //     that one share first: a part is recorded (never logged as a spend), a part word with no amount asks once how much, a plain

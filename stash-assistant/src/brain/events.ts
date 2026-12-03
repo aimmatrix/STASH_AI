@@ -19,6 +19,8 @@ import { deliveryNotSent, overAlertTemplate, payLandedTemplate, templateOpts } f
 import { basketsOn, queueBasketQuestion } from './basketAsk';
 import { categoryOverTargetFor, overAlertCategory } from './planTurn';
 import { sendUrgent } from './urgent';
+import { moneyInAlreadyTold, sendMoneyIn } from './moneyInNote';
+import { wants } from './notifyPrefs';
 import { isDormant } from '../lock/dormant';
 import { hiddenFormText } from '../lock/hiddenForm';
 import { heldOfKind, privateProactive } from '../lock/privateMode';
@@ -82,7 +84,8 @@ export async function afterNewTxns(
 
   // 1. Over budget
   // (SAFE_TO_SPEND_ENABLED=1 only: a day over by pennies is not worth a text until more is spent, brain/safeToSpend.ts overWorthSaying.)
-  if (!silent && opts.source !== 'cash' && txns.some((t) => t.amount < 0) && after.day.overToday && (!safeToSpendOn() || overWorthSaying(after.day))) {
+  // (NOTIFY_PREFS_ENABLED=1 only: not for someone who turned the over-the-day note off, brain/notifyPrefs.ts. Nothing is held for later.)
+  if (!silent && opts.source !== 'cash' && wants(state, 'over') && txns.some((t) => t.amount < 0) && after.day.overToday && (!safeToSpendOn() || overWorthSaying(after.day))) {
     const firstToday = flags.overAlertDay !== today;
     const weekFlipped = after.day.overWeek && !before.day.overWeek && flags.overWeekAlertWeek !== after.plan.weekStart;
     // Once they've been told the week is over, more alerts that week only nag: stay quiet till Sunday's review.
@@ -160,6 +163,7 @@ export async function afterNewTxns(
           note(`pay-landed text not sent (${m.delivery?.status}): held for the next message`);
         } else {
           flags.lastProactiveDay = today;
+          moneyInAlreadyTold(state, t); // (NOTIFY_PREFS_ENABLED=1 only: the money-in note does not say this payment again)
         }
       }
       incomeSent = true;
@@ -167,12 +171,17 @@ export async function afterNewTxns(
     }
   }
 
+  // NOTIFY_PREFS_ENABLED=1 and the person asked for it only: the money-in note, as its own message (brain/moneyInNote.ts). Before the
+  // question below, so "£50 came in from Junaid Dikko." is read before "What is it?" about the same payment.
+  if (!silent && opts.source !== 'cash') sent.push(...(await sendMoneyIn(deps, state, now)));
+
   // 3. Something new worth asking about: one question, one message. (A basket question, task 10.2, and a split_paid question, task 11.4,
   // are never sent on their own: they only ride a message going out anyway, so they are not one of these. A credit that may be a share
   // was already held and queued as its one question by brain/splitPaid.ts when the figures were worked out above.)
   const fresh = state.questions.filter((q) => q.status === 'queued' && !priorQuestionIds.has(q.id) && q.kind !== 'basket' && q.kind !== 'split_paid');
   if (fresh.length > 0) releaseStaleQuestion(state, now);
-  if (!silent && !quiet && !overSent && !incomeSent && fresh.length > 0
+  // (NOTIFY_PREFS_ENABLED=1 only: not as its own message for someone who turned these questions off; it stays queued and rides a message that goes anyway.)
+  if (!silent && !quiet && !overSent && !incomeSent && fresh.length > 0 && wants(state, 'ask')
     && flags.lastQueuedQuestionDay !== today && !state.questions.some((q) => q.status === 'asked')
     && !(proactive && (flags.lastProactiveDay === today || holdForPromised))) {
     // (When the day's message is used or a promised one is still to come, the question stays queued and rides on a later message.)

@@ -33,7 +33,9 @@ import { noAskCoversQuestion } from '../brain/knowledge';
 import { isSplitCheck, settleSplits, splitNotesDue, splitNoteTold, splitQuestionAsked, splitQuestionCarriedBy } from '../brain/splitPaid';
 import { sendUrgent } from '../brain/urgent';
 import { largeNoteDue, largePaymentOn } from '../brain/largePaymentTurn';
-import { oweOn, safeToSpendOn, urgentNotesOn } from '../features';
+import { notifyPrefsOn, oweOn, safeToSpendOn, urgentNotesOn } from '../features';
+import { sendMoneyIn } from '../brain/moneyInNote';
+import { wants } from '../brain/notifyPrefs';
 import * as stsCopy from '../copy/safeToSpend';
 import { outingCap, outingPlan, overNoteMin, weekByBalance } from '../brain/safeToSpend';
 import { capByBalance, sentDay, tomorrowByBalance } from '../engine/balanceCap';
@@ -235,6 +237,8 @@ async function runSlot(deps: Deps, userId: string, at: Date, hhmm: string, opts:
     // Run 8 task 17.1 (URGENT_NOTES_ENABLED=1): split notes that go as their own message (brain/urgent.ts); nothing with it unset.
     // Task 17.3 (OWE_ENABLED=1): the owed reminder and "Mark it done?" go through the same sender.
     if (!opts.silent && (urgentNotesOn() || oweOn())) c.sent.push(...(await sendUrgent(deps, state, at)));
+    // NOTIFY_PREFS_ENABLED=1 and the person asked for it only: the money-in note, as its own message (brain/moneyInNote.ts).
+    if (!opts.silent) c.sent.push(...(await sendMoneyIn(deps, state, at)));
   });
   return saveUnlessGone(deps, userId, state, c.sent);
 }
@@ -303,6 +307,19 @@ export async function tickUser(deps: Deps, userId: string, now: Date, opts: Tick
     if (current) {
       const out = await withCurrency(current.profile.currency, () => sendUrgent(deps, current, now));
       if (out.length > 0) sent.push(...saveUnlessGone(deps, userId, current, out));
+    }
+  }
+  // NOTIFY_PREFS_ENABLED=1 only: every tick, so a money-in note goes as soon as quiet hours end or the window opens, and one the read
+  // made when they texted brought in goes within the minute (brain/moneyInNote.ts). Nothing is worked out unless a payment waits.
+  if (notifyPrefsOn()) {
+    const current = deps.store.get(userId);
+    if (current && (current.flags.moneyInFresh ?? []).length > 0) {
+      const mark = (): string => `${(current.flags.moneyInFresh ?? []).join(',')}|${current.flags.moneyInWaitUntil ?? ''}`;
+      const before = mark();
+      const out = await withCurrency(current.profile.currency, () => sendMoneyIn(deps, current, now));
+      // (Saved when nothing went too, but only when the waiting list changed: a payment dropped from it is not worked out again each
+      // tick, and a note held by quiet hours or the day's cap costs no write a minute.)
+      if (out.length > 0 || mark() !== before) sent.push(...saveUnlessGone(deps, userId, current, out));
     }
   }
   return sent;
@@ -390,7 +407,8 @@ async function fireSlot(c: Ctx, hhmm: string, opts: AdvanceOptions): Promise<voi
   // the bank link itself, when the free week has not started: brain/trial.ts trialStepToday.)
   // Production readiness (R6-3): today's 13:00 bank read failed: it is tried once more now, before the evening message, so tonight's
   // figures are not built on old data. The 18:00 slot runs once a day, so this is the one retry.
-  if (hhmm === EVENING && feedRetryDue(c)) await bankFeed(c, opts);
+  // NOTIFY_PREFS_ENABLED=1 and the money-in note on only (moneyInReadDue): the bank is read now too, so the note is hours behind at most.
+  if (hhmm === EVENING && (feedRetryDue(c) || moneyInReadDue(c, hhmm))) await bankFeed(c, opts);
   if (hhmm === EVENING) return evening(c);
   // Run 9 task 21.3 (STOP_BANK_ENABLED=1 only; unset, a stopped person's bank is read as before): no bank read while stopped. After
   // STOPPED_DISCONNECT_DAYS every bank is disconnected, silently (bank/stopped.ts).
@@ -407,6 +425,7 @@ async function fireSlot(c: Ctx, hhmm: string, opts: AdvanceOptions): Promise<voi
   else if (state.profile.paused) {
     if (hhmm === HELD) { state.flags.heldOverAlert = false; delete state.flags.heldOverInfo; }
   } else if (hhmm === HELD) {
+    if (moneyInReadDue(c, hhmm)) await bankFeed(c, opts);
     await heldOver(c);
     // Anything still owed from yesterday goes now (an event text, a subscription reminder, a review that could not go),
     // unless the 08:30 reminder will carry the event and subscription lines.
@@ -414,7 +433,25 @@ async function fireSlot(c: Ctx, hhmm: string, opts: AdvanceOptions): Promise<voi
     await sendOwed(c, state.profile.dailyReminders ? ['billing', 'review', 'relink'] : ['billing', 'review', 'event', 'sub', 'pay', 'relink', 'large']);
   } else if (hhmm === REMINDER) await dailyReminder(c);
   else if (hhmm === WEEK_START) await weekStart(c); // SAFE_TO_SPEND_ENABLED=1 only: the slot does not exist otherwise (slots.ts slotsOn)
-  else if (hhmm === EOD) await endOfDay(c);
+  else if (hhmm === EOD) {
+    if (moneyInReadDue(c, hhmm)) await bankFeed(c, opts);
+    await endOfDay(c);
+  }
+}
+
+/**
+ * NOTIFY_PREFS_ENABLED=1 only, for a person who asked to be told when money comes in: is the bank read at this slot as well? At 08:00,
+ * 18:00 and 20:30, which with the 13:00 read makes four reads a day without the person present (the most UK open banking allows), so
+ * the note is a few hours behind at most. A real bank only (a demo persona's day lands once, at 13:00), and never while paused,
+ * stopped, linking, locked out or after an unpaid free period (nothing is sent then, so nothing extra is read).
+ */
+function moneyInReadDue(c: Ctx, hhmm: string): boolean {
+  const { state } = c;
+  if (hhmm !== HELD && hhmm !== EVENING && hhmm !== EOD) return false;
+  if (!notifyPrefsOn() || !wants(state, 'money_in')) return false;
+  if (!state.bank || demoBanksOnly(state)) return false;
+  if (state.profile.paused || state.profile.stopped || stoppedNoRead(state)) return false;
+  return !isLinking(state) && !updatesStopped(state.profile, c.at) && !lockedOut(state, c.at);
 }
 
 const isPart = (p: Part | null): p is Part => p !== null;
@@ -831,6 +868,7 @@ function heldReviewPart(c: Ctx): Part | null {
   const flags = c.state.flags;
   const held = flags.heldReview;
   if (!held) return null;
+  if (!wants(c.state, 'recap')) { delete flags.heldReview; return null; } // NOTIFY_PREFS_ENABLED=1 only: the recap was turned off since
   if (c.day > addDays(held.day, 2)) { delete flags.heldReview; return null; }
   if (held.day >= c.day) return null;
   return {
@@ -1013,6 +1051,7 @@ interface HeadsUp { key: string; label: string; amount: Pence; due: IsoDay }
 function headsUps(c: Ctx, snap: Snapshot): HeadsUp[] {
   const { plan, analysis } = snap;
   if (plan.budget <= 0) return [];
+  if (!wants(c.state, 'bills')) return []; // NOTIFY_PREFS_ENABLED=1 only: they turned the bill heads-up off
   const target = addDays(c.day, 2);
   const out: HeadsUp[] = [];
   for (const o of analysis.obligations) {
@@ -1046,6 +1085,7 @@ function headsUpParts(c: Ctx, list: HeadsUp[]): Part[] {
 function eodExpected(c: Ctx, snap: Snapshot): boolean {
   if (weekdayOf(c.day) === 7 || c.state.flags.eodSentDay === c.day) return false;
   if (c.state.profile.dailyReminders) return true;
+  if (!wants(c.state, 'over')) return false; // NOTIFY_PREFS_ENABLED=1 only: no over-the-day note, so no evening note about it either
   // Already told the week is over: an evening 'you went over' each day would only nag.
   if (snap.day.overWeek && c.state.flags.overWeekAlertWeek === snap.plan.weekStart) return false;
   // SAFE_TO_SPEND_ENABLED=1 only: today's over note already said the new daily amount; the 20:30 message is not sent on top of it
@@ -1267,6 +1307,7 @@ async function dailyReminder(c: Ctx): Promise<void> {
 function weekStartDue(c: Ctx, snap: Snapshot): boolean {
   const { state } = c;
   if (!safeToSpendOn() || weekdayOf(c.day) !== 1) return false;
+  if (!wants(state, 'week')) return false; // NOTIFY_PREFS_ENABLED=1 only: they turned the Monday message off (the 08:30 one then goes as on any day, if they have it)
   if (state.flags.weekStartSentWeek === snap.plan.weekStart) return false;
   if (snap.plan.shortfall || snap.plan.available <= 0 || snap.day.allowanceToday <= 0) return false;
   // The money they hold is less than the week's amount: the message says the lowered figure, so not when there is nothing to say, and
@@ -1320,7 +1361,7 @@ async function evening(c: Ctx): Promise<void> {
     const sunday = weekdayOf(c.day) === 7;
     // The pay link goes with the first Sunday review (brain/trial.ts): known here, before the trial part is built, as the same test
     // weeklyReviewParts uses to decide whether this week's review is still to be sent.
-    c.reviewToday = sunday && state.flags.reviewSentWeek !== snap.plan.weekStart;
+    c.reviewToday = sunday && state.flags.reviewSentWeek !== snap.plan.weekStart && wants(state, 'recap');
     parts.push(...pick(owedNow(c, snap), ['trial', 'billing', 'event', 'sub', 'review', 'pay', 'relink', 'large']));
     if (sunday) parts.push(...weeklyReviewParts(c, snap));
     const list = headsUps(c, snap);
@@ -1362,8 +1403,13 @@ function weeklyReviewParts(c: Ctx, snap: Snapshot): Part[] {
     categoryPlan: reviewPlanOf(state), // task 12.2: undefined unless CATEGORY_PLAN_ENABLED=1 and a plan is saved (the review as before)
   });
   const settle = () => { flags.streak = review.streak; flags.reviewSentWeek = plan.weekStart; };
-  const prompt = reviewPrompt(c, snap, review);
-  const parts: Part[] = [{
+  // NOTIFY_PREFS_ENABLED=1 only: they turned the Sunday recap off. The week is still settled (the goal money above, the streak, next
+  // week's plan), nothing is sent or kept for later, and no leftover offer is opened. A plan they told Stash about for Monday still
+  // gets its line.
+  const recapOff = !wants(state, 'recap');
+  if (recapOff) { settle(); delete flags.heldReview; }
+  const prompt = recapOff ? undefined : reviewPrompt(c, snap, review);
+  const parts: Part[] = recapOff ? [] : [{
     kind: 'review',
     lead: copy.weeklyReview(review),
     fit: (max) => copy.weeklyReview(review, max),

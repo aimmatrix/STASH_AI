@@ -476,7 +476,9 @@ export type OutboundKind = 'welcome' | 'question' | 'answer_ack' | 'daily_remind
   | 'split_check'          // "£30 came in from A SMITH. Is this from Max? I'll mark it paid."
   | 'owe_reminder'         // "I owe Jay £20": the reminder (task 17.3)
   // Run 9 task 23.1 (LARGE_PAYMENT_ENABLED=1 only, nothing sends it with the switch unset): the big payment note (brain/largePaymentTurn.ts).
-  | 'large_payment';       // "£240 went to Currys today. That leaves you £31 for today."
+  | 'large_payment'        // "£240 went to Currys today. That leaves you £31 for today."
+  // NOTIFY_PREFS_ENABLED=1 only (nothing sends it with the switch unset): a payment in, for someone who asked to be told (brain/moneyInNote.ts).
+  | 'money_in';            // "£50 came in from Junaid Dikko."
 
 export interface OutboundMessage {
   id: string; userId: string; kind: OutboundKind; text: string;
@@ -1866,6 +1868,25 @@ export interface UserFlags {
   largePaymentMinor?: Pence;
   /** "stop telling me about big payments": no note until "tell me about big payments again". */
   largePaymentOff?: boolean;
+}
+
+// (declaration merging: NOTIFY_PREFS_ENABLED=1 only; never written with the switch unset)
+export interface UserFlags {
+  /**
+   * The messages the person turned off or on in their own words (brain/notifyPrefs.ts). Absent, or a kind absent: its default (every
+   * message on, except the note for money in, which is off until asked for). The morning figure and the subscription reminder keep
+   * their own older fields (profile.dailyReminders, flags.subReminders).
+   */
+  notify?: { week?: boolean; recap?: boolean; over?: boolean; bills?: boolean; ask?: boolean; moneyIn?: boolean };
+  /** Payments in that arrived in a bank sync while the money-in note was on and are still to be told: their ids (brain/moneyInNote.ts). */
+  moneyInFresh?: string[];
+  /** Payments in already told (never told twice): id, the bank's own reference when it gives one, and the day, kept a few days. */
+  moneyInTold?: { id: string; ref?: string; day: IsoDay }[];
+  /** The local day and how many money-in notes went that day (at most MONEY_IN_PER_DAY; the rest are said together in the next one). */
+  moneyInDay?: IsoDay;
+  moneyInCount?: number;
+  /** A money-in note the sender certainly did not send: the next try waits until this time. */
+  moneyInWaitUntil?: IsoTime;
 }
 
 // (declaration merging: run 10 task 28.1, CONVO_TOPIC_ENABLED=1 only; never written with the switch unset)
