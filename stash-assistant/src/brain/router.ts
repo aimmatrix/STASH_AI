@@ -38,7 +38,7 @@ import { countryFor, timeZoneFor } from '../bank/countries';
 import { recordInbound } from '../transport/outbox';
 import { track } from '../analytics';
 import { buildChatContext, dayWords, namesToRedact, noSomeonePayee, payerNamesBack, recomputePlan, refresh, threadTurns } from './context';
-import { spendingQuery } from './spendingQueries';
+import { spendingQuery, biggestFollowUp } from './spendingQueries';
 import { afterNewTxns } from './events';
 import { afterSignupPayee, continueAfterGoal, coreGoalLetGo, coreReminderAnswer, isLinking, linkingReply, relinkMessage, relinkUrl, reminderToggle, type LinkingHooks, type Say } from './linking';
 import { bankRequiredTurn, givesFigure } from './bankRequired';
@@ -3233,7 +3233,8 @@ async function route(c: Ctx, raw: string): Promise<void> {
       const pp = personPaymentsReply(raw, state, await currentSnapshot(c, snap));
       if (pp) { c.readOnly = true; return sayLocked(c, 'payments', 'reply', pp); }
     }
-    if (namedBank(raw, state) && spendingQuery(raw, snap, state)) {
+    // (Live check, 3 Dec 2026: "what was the biggest one" after a month was asked is the code's own too, before the model reads it.)
+    if ((namedBank(raw, state) || biggestFollowUp(raw, snap, state)) && spendingQuery(raw, snap, state)) {
       const sq = spendingQuery(raw, await currentSnapshot(c, snap), state);
       if (sq) { c.readOnly = true; return sayLocked(c, 'payments', 'reply', sq); }
     }

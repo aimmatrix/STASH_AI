@@ -19,6 +19,22 @@ describe('subscriptions from a bank that names merchants plainly', () => {
     expect(obs[0]).toMatchObject({ kind: 'subscription', cadence: 'monthly', amount: 9000, label: 'Anthropic Claude Subscription' });
   });
 
+  it('a plan billed in dollars, a few pence different every month, is a subscription too (owner, 3 Dec 2026)', () => {
+    const pounds = [17.31, 17.52, 17.18, 17.4];
+    const txns = months.slice(1).map((m, i) => card(`d${i}`, `${m}-1${4 + (i % 2)}`, pounds[i]!, 'Elevenlabs.io'));
+    const obs = detectObligations(txns, '2026-11-30');
+    expect(obs).toHaveLength(1);
+    expect(obs[0]).toMatchObject({ kind: 'subscription', cadence: 'monthly', amount: 1740 });
+  });
+
+  it('near prices are not a plan when two fall in one month, the days are scattered, or there are only two', () => {
+    const twice = [card('t0', '2026-09-03', 12.1, 'Corner Print Co'), card('t1', '2026-09-05', 12.3, 'Corner Print Co'), card('t2', '2026-10-04', 12.2, 'Corner Print Co'), card('t3', '2026-11-04', 12.4, 'Corner Print Co')];
+    const scattered = months.map((m, i) => card(`q${i}`, `${m}-${String(2 + i * 6).padStart(2, '0')}`, 30 + i * 0.4, 'Harbour Studio'));
+    const two = months.slice(3).map((m, i) => card(`w${i}`, `${m}-09`, 15 + i * 0.2, 'Lumen Tools'));
+    const far = months.map((m, i) => card(`g${i}`, `${m}-11`, 20 * 1.1 ** i, 'Peak Supplies'));
+    expect(detectObligations([...twice, ...scattered, ...two, ...far], '2026-11-30')).toEqual([]);
+  });
+
   it('a shop with different amounts every time, or a big fixed card payment, is not', () => {
     const shop = months.map((m, i) => card(`s${i}`, `${m}-10`, 20 + i * 3.17, 'Mirpa Food Centre'));
     const big = months.map((m, i) => card(`b${i}`, `${m}-01`, 400, 'Blue Door Estates'));
