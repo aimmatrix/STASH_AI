@@ -10,7 +10,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { JOIN_UK_ONLY_LINE } from '../src/bank/countries';
 import { createClock } from '../src/clock';
 import { onboardUser, BANK_IN_CHAT } from '../src/brain/onboard';
 import { setFounderList } from '../src/billing/founders';
@@ -475,6 +476,27 @@ describe('the beta gate', () => {
     await settled();
     expect(t.store.findByPhone(LISTED)).toBeDefined();
     await t.app.close();
+  });
+
+  it('a number from another country is let in only when it is listed by hand (owner, 3 Dec 2026: team testers bank in the UK)', async () => {
+    const NG = '+2348033140036';
+    vi.stubEnv('UK_BANKS_ONLY', '1'); // the brain reads the switch from the process, as the demo sets it
+    const t = await boot({ ...OPEN, ALLOWED_WHATSAPP_NUMBERS: `${NG},*`, UK_BANKS_ONLY: '1' });
+    const listed = await signup(t.app, form({ phone: '+234 803 314 0036', email: 'tester@example.com' }));
+    expect(listed.statusCode).toBe(200);
+    // `*` is not by hand: another +234 number, or a listed number on the app it is not listed for, is refused with the UK line.
+    const open = await signup(t.app, form({ phone: '+2348012345678', email: 'other@example.com' }), {}, '198.51.100.2');
+    expect(open.statusCode).toBe(400);
+    expect(open.json().error).toBe(JOIN_UK_ONLY_LINE);
+    const otherApp = await signup(t.app, form({ phone: NG, email: 'tester@example.com', app: 'imessage' }), {}, '198.51.100.3');
+    expect(otherApp.statusCode).toBe(400);
+    // Still the UK as the country they bank in.
+    expect((await signup(t.app, form({ phone: NG, email: 'tester@example.com', country: 'NG' }), {}, '198.51.100.4')).statusCode).toBe(400);
+    await settled();
+    expect(t.store.findByPhone(NG)?.profile.country).toBe('GB');
+    expect(t.store.findByPhone('+2348012345678')).toBeUndefined();
+    await t.app.close();
+    vi.unstubAllEnvs();
   });
 
   it('from launch: anyone signs up, and the answer has no beta note', async () => {
