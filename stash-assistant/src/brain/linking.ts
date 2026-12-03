@@ -30,6 +30,8 @@ import { addDays, toLocalIsoDay } from '../clock';
 import { withCurrency } from '../money';
 import { newUserState, normalisePhone } from '../store/store';
 import { refresh } from './context';
+import { peopleQuestion, peopleQuestionAsked } from './peopleMoney';
+import { optionLines, singleQuestionMark } from '../copy/format';
 import { maskUserId } from '../log';
 import { track } from '../analytics';
 import { revokeLinked, stillThere } from './stop';
@@ -443,14 +445,17 @@ async function finishOnboarding(state: UserState, now: Date, say: Say): Promise<
   const total = Math.min(FIRST_QUESTIONS, queued.length);
   // PLAN.md section 2 ("The week"): the budget message has just said the week is nothing because bills and goals come to more than Stash can see:
   // "is there money I'm missing?" is the first question (one at a time; the others follow its answer).
-  if (refresh(state, now).plan.shortfall) {
+  const short = !!refresh(state, now).plan.shortfall;
+  // PEOPLE_MONEY_ENABLED=1: the question about the money people send goes first, in place of the shortfall question.
+  const people = peopleQuestion(state);
+  if (short && !people) {
     await say('question', copy.shortfallQuestion());
     state.flow = { type: 'shortfall', at: now.toISOString() };
     markFlowAsked(state); // (fix round 2: asked just now, by the message above)
     state.flags.onboardingQuestionsAsked = 1;
     return;
   }
-  const first = nextQuestion(state.questions);
+  const first = people ?? nextQuestion(state.questions);
   if (first) {
     await say('question', copy.question(first, 1, total));
     first.status = 'asked';
@@ -626,29 +631,34 @@ async function sendFirstLook(state: UserState, now: Date, say: Say, deps?: Deps)
  */
 async function sendCoreFirstLook(state: UserState, now: Date, say: Say, deps?: Deps): Promise<void> {
   const snap = refresh(state, now);
-  const ask = !!snap.plan.shortfall && !state.flow;
+  const short = !!snap.plan.shortfall || snap.plan.budget <= 0;
+  // PEOPLE_MONEY_ENABLED=1 (brain/peopleMoney.ts): a week at nothing while people send them money ends on THAT question (a yes sets the
+  // week at once), never on "Is there money I'm missing?". Unset, or with no such money, `people` is undefined and nothing changes.
+  const people = short && !state.flow && !state.questions.some((q) => q.status === 'asked') ? peopleQuestion(state) : undefined;
+  const askText = people ? `${singleQuestionMark(people.prompt)}\n${optionLines(people)}` : undefined;
+  const ask = !people && !!snap.plan.shortfall && !state.flow;
   // Owner, 24 Nov 2026 (the subscription reminder stays, under "know where you stand"): the reminder question ends the message when
   // there is a subscription to remind about, it was never answered, and nothing else is being asked (a short week's question, an open
   // flow). The step is 'done' all the same, so someone who never answers still gets their Sunday recap (scheduler.ts isLinking).
-  const remind = !ask && !state.flow && state.flags.subReminders === undefined && !snap.plan.shortfall && snap.plan.budget > 0
+  const remind = !ask && !people && !state.flow && state.flags.subReminders === undefined && !snap.plan.shortfall && snap.plan.budget > 0
     && lc.upcomingSubscriptions(snap.analysis, snap.today).length > 0;
   state.onboarding!.step = 'done';
   // Owner, 3 Dec 2026 (SAFE_TO_SPEND_ENABLED=1 only; unset, the message is exactly as before): the first look is the week so far, the
   // next pay, what is coming out, the week's amount with roughly a day's, and one tip (copy/safeToSpend.ts firstLook). A short week
   // keeps its own budget part and question, word for word.
-  const short = !!snap.plan.shortfall || snap.plan.budget <= 0;
   const text = safeToSpendOn()
     ? stsCopy.firstLook({
       soFar: weekSoFar(snap.analysis, snap.today), pay: nextPay(snap.analysis, snap.today), upcoming: comingUp(snap.analysis, snap.today),
       today: snap.today, plan: snap.plan, allowanceToday: snap.day.allowanceToday, goals: state.goals, capped: weekByBalance(state, snap),
-      ...(short ? { shortText: lc.budget({ plan: snap.plan, allowanceToday: snap.day.allowanceToday, goals: state.goals, ask }) } : {}),
+      ...(short ? { shortText: lc.budget({ plan: snap.plan, allowanceToday: snap.day.allowanceToday, goals: state.goals, ask, ...(askText ? { askText } : {}) }) } : {}),
       send: lc.coreFeatureSet(state.profile.country ?? null).send,
       ...(remind ? { ask: lc.REMINDER_ASK } : {}),
     })
-    : lc.firstLook(lc.digestFigures(snap.analysis, snap.today), lc.budget({ plan: snap.plan, allowanceToday: snap.day.allowanceToday, goals: state.goals, ask, remind }));
+    : lc.firstLook(lc.digestFigures(snap.analysis, snap.today), lc.budget({ plan: snap.plan, allowanceToday: snap.day.allowanceToday, goals: state.goals, ask, remind, ...(askText ? { askText } : {}) }));
   await say('digest', text);
   if (deps) track(deps, state, 'first_budget_sent', {}, 'first_budget_sent'); // (as continueAfterGoal: the first budget this person got)
   if (ask) shortfallAsked(state, now);
+  if (people) { peopleQuestionAsked(state, people, now); state.flags.onboardingQuestionsAsked = 1; }
 }
 
 /**

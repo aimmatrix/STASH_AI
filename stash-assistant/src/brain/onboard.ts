@@ -10,6 +10,7 @@ import { timeZoneFor } from '../bank/countries';
 import { getPersona } from '../fixtures/personas';
 import { newUserState, normaliseEmail, normalisePhone } from '../store/store';
 import { refresh } from './context';
+import { peopleQuestion } from './peopleMoney';
 import { startBankOnboarding } from './linking';
 import { newUserId } from './identity';
 import { track } from '../analytics';
@@ -113,7 +114,9 @@ export async function onboardUser(
 
   // PLAN.md section 2 ("The week"): bills and goals come to more than the money Stash can see, so the week is nothing and the welcome has said so. The
   // one question that matters most is the first: "is there money I'm missing?". One question at a time: the others follow its answer.
-  if (snap.plan.shortfall) {
+  // PEOPLE_MONEY_ENABLED=1 (brain/peopleMoney.ts): the question about the money people send goes first, in place of the shortfall question.
+  const people = peopleQuestion(state);
+  if (snap.plan.shortfall && !people) {
     await deps.send(userId, 'question', copy.shortfallQuestion());
     state.flow = { type: 'shortfall', at: nowIso };
     markFlowAsked(state); // (fix round 2: asked just now, by the message above)
@@ -121,7 +124,7 @@ export async function onboardUser(
     store.put(state);
     return { userId };
   }
-  const first = nextQuestion(state.questions);
+  const first = people ?? nextQuestion(state.questions);
   if (first) {
     await deps.send(userId, 'question', copy.question(first, 1, total));
     first.status = 'asked';

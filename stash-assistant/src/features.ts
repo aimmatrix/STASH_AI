@@ -34,6 +34,7 @@ export const FEATURE_FLAGS = [
   'SEND_QUICK_ENABLED',    // owner request (2 Dec 2026): a send to a saved person skips "Reply YES": straight to the approval link, which names who it pays (brain/sendMoneyTurn.ts toSaved; needs SEND_MONEY_ENABLED)
   'STYLE_MATCH_ENABLED',   // owner request (3 Dec 2026): a model-written reply follows how the person texts (relaxed or tidy), read by rules from their own recent texts, when they have set no tone themselves (brain/styleMatch.ts)
   'SAFE_TO_SPEND_ENABLED', // owner request (3 Dec 2026): the week so far at sign-up, the Monday 09:00 week message, a kinder over-the-day note and a going-out figure from their own spending (brain/safeToSpend.ts, copy/safeToSpend.ts)
+  'PEOPLE_MONEY_ENABLED',  // owner (3 Dec 2026): money from people, when it is more than the pay Stash counts, is asked about once and planned on a quiet month (engine/income.ts PEOPLE_MONEY_RULE, brain/peopleMoney.ts)
 ] as const;
 
 export type FeatureFlag = (typeof FEATURE_FLAGS)[number];
@@ -120,6 +121,17 @@ export function coreThreeOn(env: Env = process.env): boolean {
  */
 export function safeToSpendOn(env: Env = process.env): boolean {
   return featureOn(env, 'SAFE_TO_SPEND_ENABLED');
+}
+
+/**
+ * PEOPLE_MONEY_ENABLED (owner, 3 Dec 2026: their own account, money from family at no fixed time, was planned at £0 and asked a question
+ * whose "yes" changed nothing). On: when the money people send is more than the pay Stash counts, ONE question asks whether to plan the
+ * week on it ("... Want me to plan your week on about £700 a month from them?"), in place of "Is there money I'm missing?" at sign-up
+ * and of the question per person; a yes plans on a quiet month of it (engine/income.ts PEOPLE_MONEY_RULE). Off unless exactly '1':
+ * unset, no such question exists and an answer already given is not read.
+ */
+export function peopleMoneyOn(env: Env = process.env): boolean {
+  return featureOn(env, 'PEOPLE_MONEY_ENABLED');
 }
 
 /** STYLE_MATCH_ENABLED (brain/styleMatch.ts): replies follow how the person texts. Off unless exactly '1'. */

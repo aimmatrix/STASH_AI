@@ -43,6 +43,7 @@ import { capByBalance } from '../engine/balanceCap';
 import { SUB_KIND, type SubKind } from './askRead';
 import { correctionShape, DAY_NAMES, followUpShape, kindsOf, oneGoalAsked, openGoals, periodOf, questionShape, rulesOwnQuestion, tidyAsk, type PeriodKey } from './askRead';
 import * as askCopy from '../copy/ask';
+import { peopleMoneyPlanned } from './peopleMoney';
 import { privateModeOn } from '../lock/privateMode';
 
 export const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -994,6 +995,12 @@ export function payDayReply(raw: string, state: UserState, snap: Snapshot): Code
   // (No bank linked: Stash cannot see money coming in, so it never names a pay day it cannot see, as money in says, finding 5.)
   if (!seesMoneyIn(state)) return { text: askCopy.NO_MONEY_IN_SEEN };
   const pay = nextPayOf(snap);
+  // PEOPLE_MONEY_ENABLED=1, after their yes: the money people send has no pay day (a guess from two transfers is not one), so with no
+  // other counted pay expected, what it is planned on is said instead.
+  const planned = peopleMoneyPlanned(state);
+  if (planned !== undefined && !snap.analysis.incomes.some((s) => s.counted && !s.people && s.nextExpected && s.nextExpected >= snap.today)) {
+    return { lock: 'income', text: askCopy.peoplePay(planned) };
+  }
   if (!pay) return { lock: 'income', text: askCopy.NO_PAY_SEEN };
   // (Live findings L4, 19 Nov 2026: with several incomes the model read "when do i get paid" as `explain`. The soonest first, then
   // each other income the engine expects, by name with its next day: at most three in all.)
