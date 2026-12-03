@@ -42,6 +42,7 @@ import { spendingQuery } from './spendingQueries';
 import { afterNewTxns } from './events';
 import { afterSignupPayee, continueAfterGoal, coreGoalLetGo, coreReminderAnswer, isLinking, linkingReply, relinkMessage, relinkUrl, reminderToggle, type LinkingHooks, type Say } from './linking';
 import { bankRequiredTurn, givesFigure } from './bankRequired';
+import { fenaRenewTurn } from './fenaRenew';
 import { adoptEarlyLink } from '../bank/state';
 import { lookalikeFor, nearLookalikeFor, ON_DEMAND_WAIT_MS, syncBank } from '../bank/sync';
 import { asOfDay, asOfLine, bankRequiredHelp, samePaymentAsk, samePaymentNearAsk, samePaymentNo, samePaymentYes } from '../copy/linking';
@@ -827,6 +828,8 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   const banks = await banksTurn(state, raw, { deps, now: c.now, ...(elsewhere ? { answerElsewhere: true } : {}) }); // run 9 task 21.1 (MULTI_BANK_ENABLED=1 only): my banks, add, remove
   // Security S4.4: every bank answer but the add-a-bank link names their banks (the list, which one, removed): a locked topic.
   if (banks) { if (banks.kind !== 'link') c.locked = 'bank_list'; return sayIt(banks.kind, banks.reply); }
+  // 3 Dec 2026 (brain/fenaRenew.ts): "yes" to "Your Monzo link with Stash ends on …" keeps it going 90 more days. Null: not one.
+  if (!elsewhere && !c.images) { const renewed = await fenaRenewTurn(state, raw, { deps, userId: c.userId, now: c.now, last: lastSent(state) }); if (renewed) return sayIt('reply', renewed); }
   const gate = bankRequiredTurn(state, raw, { now: c.now, relinkUrl: (bank) => relinkUrl(deps, state, bank) });
   if (gate && 'reply' in gate) return sayIt(gate.kind, gate.reply);
   if (gate && 'linkStep' in gate) {

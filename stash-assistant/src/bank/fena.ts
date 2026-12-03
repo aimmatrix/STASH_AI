@@ -420,6 +420,15 @@ export function createFena(cfg: FenaConfig | null, f: Fetch = fetch, o: FenaOpti
     async revoke(credential) {
       await call('POST', `/consents/${encodeURIComponent(credential)}/cancel`, {});
     },
+
+    // POST /consents/{id}/renew (docs.fena.co, read 3 Dec 2026): allowed while the consent is ACTIVE or RECONSENT_DUE; resets the 90 days
+    // with no new authUrl and no webhook. The person has already said yes to Stash (brain/fenaRenew.ts) before this is called.
+    async renew(credential) {
+      const r = await call<{ data?: FenaConsent }>('POST', `/consents/${encodeURIComponent(credential)}/renew`, {});
+      const status = r?.data?.status;
+      if (status && status !== 'ACTIVE' && status !== 'RECONSENT_DUE') throw new SyncError(`Fena left the consent ${status.toLowerCase()}.`);
+      return r?.data?.consentExpiresAt ? { consentExpiresAt: r.data.consentExpiresAt } : {};
+    },
   };
 }
 

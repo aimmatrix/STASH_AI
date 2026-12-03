@@ -21,6 +21,16 @@ export const ESTIMATE_PROVIDERS: readonly BankProviderId[] = ['truelayer'];
 /** A provider date this much later than the stored one is a new consent (approved again at the bank): its warning may go again. */
 const NEW_CONSENT_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * 3 Dec 2026: the providers whose consent Stash renews itself once the person says yes (bank/types.ts BankProvider.renew): no re-link
+ * link, no trip to the bank. Fena only (UK AIS, the FCA's 90-day reconfirmation).
+ */
+export function renewsInPlace(provider: BankProviderId): boolean {
+  return provider === 'fena';
+}
+/** How many days before a renew-in-place consent ends Stash asks (Fena's own notices start at day 30; day 14 is one of them). */
+export const RENEW_ASK_DAYS = 14;
+
 /** True only when CONSENT_WARN_ENABLED is exactly '1'. */
 export function consentWarnOn(env: Env = process.env): boolean {
   return env.CONSENT_WARN_ENABLED === '1';

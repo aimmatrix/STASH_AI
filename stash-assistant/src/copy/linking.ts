@@ -239,6 +239,18 @@ export function relinkLockedHelp(): string {
 }
 
 /** The provider said the consent ends soon: one ask for the re-approval before it does. */
+/** 3 Dec 2026 (Fena): the 90-day renewal asked with a reply. RENEW_ASK_MARK finds it again as Stash's last message (brain/fenaRenew.ts). */
+export const RENEW_ASK_MARK = 'link with Stash ends on';
+export function renewAsk(bank: string, endDay: IsoDay): string {
+  return `Your ${bank} ${RENEW_ASK_MARK} ${day(endDay)}. Reply YES to keep it going for another 90 days. You won't need to go to your bank.`;
+}
+export function renewDone(banks: string, endDay: IsoDay): string {
+  return `Done. ${banks} stays linked until ${day(endDay)}.`;
+}
+export function renewFailed(bank: string, url: string): string {
+  return `I couldn't renew ${bank} from here. Approve it at your bank instead, it takes a minute:\n${url}`;
+}
+
 export function reapproveAsk(url: string, endDay: IsoDay): string {
   return `Your bank needs you to approve Stash again by ${day(endDay)}, or I'll stop seeing your spending. It takes a minute:\n${url}`;
 }

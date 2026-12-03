@@ -30,7 +30,7 @@
 import type { BankSync, IsoDay, OutboundKind, UserState } from '../types';
 import { bankRequiredOn, relinkGraceDays } from '../features';
 import { banksOf, multiBankOn } from '../bank/banks';
-import { consentWarnOn } from '../bank/consent';
+import { consentWarnOn, renewsInPlace, RENEW_ASK_DAYS } from '../bank/consent';
 import * as bc from '../copy/banks';
 import { addDays, diffDays, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
@@ -166,6 +166,9 @@ export function reapproving(bank: BankSync | undefined, env: Env = process.env):
 /** The re-approval ask: "by" the provider's own day, or (run 9 task 21.2, an estimate) "around" it. */
 function reapproveText(state: UserState, bank: BankSync, url: string): string {
   const endDay = localDay(bank.consentExpiresAt!, state);
+  // 3 Dec 2026 (owner): a Fena link is kept going with a reply (brain/fenaRenew.ts), never a trip to the bank. The link stays live
+  // behind it (a WhatsApp template still carries it), but the text asks for one thing only.
+  if (renewsInPlace(bank.provider) && !bank.consentEstimated) return lc.renewAsk(bank.institution?.trim() || 'bank', endDay);
   return bank.consentEstimated ? bc.reapproveAskAround(url, endDay) : lc.reapproveAsk(url, endDay);
 }
 
@@ -274,7 +277,7 @@ function tickOne(state: UserState, bank: BankSync | undefined, now: Date, env: E
   const ends = bank.consentExpiresAt ? Date.parse(bank.consentExpiresAt) : NaN;
   if (bank.reapproveAskedAt || !Number.isFinite(ends)) return false;
   const endDay = localDay(bank.consentExpiresAt!, state);
-  if (endDay < today || endDay > addDays(today, REAPPROVE_WARN_DAYS)) return false;
+  if (endDay < today || endDay > addDays(today, renewsInPlace(bank.provider) ? RENEW_ASK_DAYS : REAPPROVE_WARN_DAYS)) return false;
   bank.reapproveAskedAt = now.toISOString();
   bank.relinkToken = newToken();
   bank.relinkTokenAt = now.toISOString();
