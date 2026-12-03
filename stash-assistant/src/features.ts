@@ -128,7 +128,7 @@ export function safeToSpendOn(env: Env = process.env): boolean {
  * PEOPLE_MONEY_ENABLED (owner, 3 Dec 2026: their own account, money from family at no fixed time, was planned at £0 and asked a question
  * whose "yes" changed nothing). On: when the money people send is more than the pay Stash counts, ONE question asks whether to plan the
  * week on it ("... Want me to plan your week on about £700 a month from them?"), in place of "Is there money I'm missing?" at sign-up
- * and of the question per person; a yes plans on a quiet month of it (engine/income.ts PEOPLE_MONEY_RULE). Off unless exactly '1':
+ * and of the question per person; a yes plans on the lowest of the last three full months of it (engine/income.ts PEOPLE_MONEY_RULE). Off unless exactly '1':
  * unset, no such question exists and an answer already given is not read.
  */
 export function peopleMoneyOn(env: Env = process.env): boolean {
