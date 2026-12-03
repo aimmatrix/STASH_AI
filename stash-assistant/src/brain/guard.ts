@@ -1057,7 +1057,7 @@ const PAUSE_DASH = /([^\s—–-]?)(\s*—\s*|\s+[–-]\s+)(?=(\S?))/g;
 
 /**
  * R8-3 (23 Nov 2026): a model reply as plain text. iMessage and WhatsApp show markdown as raw symbols, and the owner's bar is no em
- * dashes, so: `**x**` and `*x*` become `x`, a leading `# ` heading mark goes, a leading `- ` or `* ` becomes "• ", and a dash used as a
+ * dashes, so: `**x**`, `*x*`, `_x_` and `~x~` become `x`, a leading `# ` heading mark goes, a leading `- ` or `* ` becomes "• ", and a dash used as a
  * pause (`—`, ` – `, ` - `) becomes ", ". It never changes a figure or a word: a minus amount ("-£5"), a sort code ("40-47-84"), a
  * hyphenated word ("pay-back") and a range between two figures or days ("3 – 5 March", "Mon - Fri") are left exactly as they are
  * (an em dash in a range becomes the en dash a range is written with). Idempotent.
@@ -1070,6 +1070,15 @@ export function plainModelText(text: string): string {
       .replace(/^\s*[-*]\s+(?=\S)/, '• ')
       .replace(/\*\*([^*\n]+?)\*\*/g, '$1')
       .replace(/(?<![\p{L}\p{N}*])\*(?![\s*])([^*\n]+?)(?<![\s*])\*(?![\p{L}\p{N}*])/gu, '$1')
+      // WhatsApp like iMessage (3 Dec 2026): WhatsApp draws `_x_` as italics and `~x~` as struck through, where iMessage shows the
+      // symbols. A model's marks of that kind go, the words stay. Only a pair set off from the words around it: "snake_case", "~£50"
+      // (about) and a lone mark are left exactly as they are, and so is every link (a token may hold "_"). Backticks are NOT touched:
+      // a reply holding them is refused whole (promptGuard.ts replyLeak reads them as code), so they never reach either app.
+      .split(/(https?:\/\/\S+)/i)
+      .map((part, k) => (k % 2 === 1 ? part : part
+        .replace(/(?<![\p{L}\p{N}_])_{1,2}(?![\s_])([^_\n]+?)(?<![\s_])_{1,2}(?![\p{L}\p{N}_])/gu, '$1')
+        .replace(/(?<![\p{L}\p{N}~])~{1,2}(?![\s~])([^~\n]+?)(?<![\s~])~{1,2}(?![\p{L}\p{N}~])/gu, '$1')))
+      .join('')
       .replace(PAUSE_DASH, (all: string, before: string, dash: string, after: string, at: number, whole: string) => {
         const prevWord = /([\p{L}]+)\s*$/u.exec(whole.slice(0, at + before.length))?.[1] ?? '';
         const nextWord = /^\s*([\p{L}]+)/u.exec(whole.slice(at + all.length))?.[1] ?? '';

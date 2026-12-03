@@ -63,7 +63,7 @@ import { recordFailureByProviderId, threadLength } from '../transport/outbox';
 import { recordReaction } from '../transport/replyTo';
 import { claimText, finishedText } from './dedupe';
 import { maskUserId } from '../log';
-import { sendWhatsApp, twilioConfig, twilioMedia, twilioMediaAuth, verifySignature } from '../transport/twilio';
+import { TWILIO_STATUS_PATH, sendWhatsApp, twilioConfig, twilioFailedStatus, twilioMedia, twilioMediaAuth, verifySignature } from '../transport/twilio';
 import { featureOn } from '../features';
 import { IMESSAGE_READY_CAP_MS, IMESSAGE_TYPING_HOLD_MS, LOOP_NO_RECENT_CHAT, reactIMessage, reactWhatsApp, typingIMessage, typingWhatsApp, typingWhile, WHATSAPP_TYPING_MS, type CallOpts } from '../transport/presence';
 import { pickReaction, REACTION_EMOJI } from '../brain/reaction';
@@ -1147,6 +1147,27 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
     await Promise.race([work, cap]);
     clearTimeout(timer);
     return xml(reply);
+  });
+
+  // ---- Twilio status callback ------------------------------------------------
+  // WhatsApp like iMessage: a message Twilio took and WhatsApp then did not deliver ('failed' / 'undelivered') is marked on the record, as
+  // LoopMessage's message_failed is, so it counts as a failed send and the person's next text sends a lost reply again (server/inbound.ts
+  // lostReplies). Signed like the inbound webhook, with this route's own URL (Twilio is given it per message: transport/twilio.ts
+  // StatusCallback). Every other status is answered 200 and nothing else. Twilio may report one status twice: counted once.
+  app.post(TWILIO_STATUS_PATH, async (req, reply) => {
+    const cfg = twilioConfig(env);
+    const params = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, string | string[]>;
+    const sig = req.headers['x-twilio-signature'];
+    if (!cfg?.statusCallback || typeof sig !== 'string' || !verifySignature(cfg.authToken, cfg.statusCallback, params, sig)) {
+      if (cfg?.statusCallback) watch.webhookSignatureFailed();
+      return reply.code(403).send({ error: 'This request was not signed by Twilio.' });
+    }
+    const failed = twilioFailedStatus(params);
+    if (failed && replay.firstTime('twilio', `status:${failed.sid}`)) {
+      if (recordFailureByProviderId(store, failed.sid, `WhatsApp didn't deliver this${failed.code ? ` (code ${failed.code})` : ''}.`)) countOp('sendFailures');
+      log(`whatsapp delivery failed${failed.code ? ` (code ${failed.code})` : ''}`);
+    }
+    return reply.code(200).header('Content-Type', 'text/xml; charset=utf-8').send(EMPTY_TWIML);
   });
 
   // ---- LoopMessage (iMessage) webhook ----------------------------------------
