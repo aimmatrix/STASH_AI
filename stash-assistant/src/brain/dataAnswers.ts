@@ -22,7 +22,7 @@ import {
   ask, askBare, billsInPeriodReply, dayOf, followPeriodReply, shopReply, heldFrom, lineFormat, MONTH_NAMES, monthEnd, monthStart, notesFor, periodIn, periodRange, seen, seesMoneyIn, shiftMonths,
   type CodeReply,
 } from './askAnswers';
-import { billDatesUntil, moneyInBetween, nextPayOf, spendingBetween } from './openChat';
+import { billDatesUntil, moneyInBetween, nextPayOf, shownName, spendingBetween } from './openChat';
 import { balancesOf } from '../bank/balances';
 import { runwayOn } from './runwayTurn';
 import { inBank, namedBank } from './bankScope';
@@ -488,10 +488,45 @@ const SUBS_ASKS = /^(?:(?:and|so|ok|okay|yes|yeah|now|but|also|hey) )*(?:can|cou
 function subsAskedLoosely(raw: string): boolean {
   const t = wholeAsk(raw);
   if (!t || t.split(' ').length > 18 || !SUBS_NAMED.test(t) || SUBS_NOT_A_LOOK.test(t)) return false;
+  // (Live, 3 Dec 2026: "list everything i spent on subscriptions in october" got today's list. What was paid in a named time is that
+  // time's payments, openChat.ts spendListReply.)
+  if (/\b(?:spent|paid|payments|transactions)\b/.test(t) && /\b(?:today|yesterday|(?:this|last) (?:week|month)|(?:last|past) \d{1,2} days|in (?:january|february|march|april|may|june|july|august|september|october|november|december))\b/.test(t)) return false;
   // ("how's subscriptions" is that category's week against its plan, planTurn.ts.)
   if (/^(?:how's|how is|hows)\b/.test(t)) return false;
   return SUBS_ASKS.test(t) || /\?\s*$/.test(String(raw ?? '').trim());
 }
+
+/** How far back a payment filed under Subscriptions, in no regular payment yet, is still shown under the list; and how many lines. */
+const NOT_REGULAR_YET_DAYS = 45;
+const NOT_REGULAR_YET_MAX = 8;
+/**
+ * Owner, 3 Dec 2026 ("go through the previous months and see what are recurring"), live: Stash said £276 went on subscriptions in
+ * November while its list came to £115 a month. A regular payment needs two sightings, and a bank linked this week often gives about a
+ * month of payments, so a new person's subscriptions were each seen once and the list said there were none. Payments filed under
+ * Subscriptions in the last NOT_REGULAR_YET_DAYS days that are in no regular payment, one line a company, dearest first.
+ */
+function notRegularYet(state: UserState, snap: Snapshot, fits?: (t: Txn) => boolean): { name: string; amount: Pence; iso: IsoDay; count: number }[] {
+  const txns = snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns;
+  const regular = new Set(snap.analysis.obligations.flatMap((o) => o.txnIds));
+  const refunded = new Set(txns.filter((t) => t.refundOf && t.amount > 0).map((t) => t.refundOf as string));
+  const since = addDays(snap.today, -NOT_REGULAR_YET_DAYS);
+  const by = new Map<string, Txn[]>();
+  for (const t of txns) {
+    if (t.amount >= 0 || t.date < since || t.date > snap.today || t.category !== 'Subscriptions') continue;
+    if (regular.has(t.id) || refunded.has(t.id) || t.type === 'transfer_own' || t.type === 'refund' || (fits && !fits(t))) continue;
+    const name = shownName(t);
+    (by.get(name) ?? by.set(name, []).get(name)!).push(t);
+  }
+  // (One payment: its amount and day. Several at one company (Apple's many small ones): how many and what they came to.)
+  return [...by.entries()].map(([name, xs]) => {
+    const latest = [...xs].sort((a, b) => b.date.localeCompare(a.date))[0]!;
+    return { name, amount: xs.reduce((sum, t) => sum - t.amount, 0), iso: latest.date, count: xs.length };
+  }).sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name)).slice(0, NOT_REGULAR_YET_MAX);
+}
+function notRegularLines(rows: { name: string; amount: Pence; iso: IsoDay; count: number }[]): string {
+  return rows.map((r) => (r.count > 1 ? `• ${r.name}: ${r.count} payments, ${formatExact(r.amount)} in all` : `• ${r.name} ${formatExact(r.amount)} on ${formatDayMonth(r.iso)}`)).join('\n');
+}
+const NOT_REGULAR_END = 'Once I see one come out regularly, I add it to your subscriptions and set it aside.';
 
 /** The subscriptions the engine sees, each with its price and how often, and their monthly total when every one is monthly. */
 export function subscriptionsReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
@@ -516,6 +551,10 @@ export function subscriptionsReply(raw: string, state: UserState, snap: Snapshot
     const top = [...subs].sort((a, b) => b.weeklyEquivalent - a.weeklyEquivalent)[0]!;
     const next = top.nextDue && top.nextDue >= snap.today ? `, next due ${dueWhen(top.nextDue as IsoDay, snap.today, false)}` : '';
     return { text: `Your biggest subscription${from} is ${top.label}, ${formatExact(top.amount)} ${PER[top.cadence] ?? ''}`.trimEnd() + next + '.' };
+  }
+  const lately = notRegularYet(state, snap, scope ? inBank(state, scope.bank) : undefined);
+  if (subs.length === 0 && lately.length > 0) {
+    return { text: [`I can't see a regular subscription${from} yet, but these came out in the last 6 weeks:`, notRegularLines(lately), NOT_REGULAR_END].join('\n\n') };
   }
   if (subs.length === 0) {
     const bills = all.filter((o) => o.kind !== 'housing').sort((a, b) => b.amount - a.amount).slice(0, 4);
@@ -549,7 +588,8 @@ export function subscriptionsReply(raw: string, state: UserState, snap: Snapshot
     : `Your subscriptions${from}, ${totalWords}:`;
   const end = unused ? `Cancel any you don't use with the company itself; once it stops coming out, I stop setting it aside.` : null;
   const totalLine = unused && monthly ? `${formatExact(total)} a month in all.` : null;
-  return { text: [head, lines.join('\n'), [totalLine, end].filter(Boolean).join(' ')].filter(Boolean).join('\n\n') };
+  const also = !unused && lately.length > 0 ? `Also paid in the last 6 weeks, not regular yet:\n${notRegularLines(lately)}\n\n${NOT_REGULAR_END}` : null;
+  return { text: [head, lines.join('\n'), [totalLine, end].filter(Boolean).join(' '), also].filter(Boolean).join('\n\n') };
 }
 
 /**

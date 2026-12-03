@@ -8,7 +8,7 @@ import { refresh } from '../src/brain/context';
 import { oneSubReply, subsFollowUp, subsMonthFollowUp, subscriptionsReply } from '../src/brain/dataAnswers';
 import { CARRY_PROMPT, checkCarry } from '../src/brain/carryOn';
 import { NONE } from '../src/copy/sendLater';
-import type { IsoDay } from '../src/types';
+import type { IsoDay, Txn } from '../src/types';
 
 const SWITCHES = [...DEMO_SWITCHES, 'CONVO_MEMORY_ENABLED', 'SEND_LATER_ENABLED', 'DATA_VIEW_ENABLED'];
 
@@ -133,5 +133,66 @@ describe('subscriptions are read from their payments', () => {
     expect(month).not.toMatch(/Three|Rent|Council/);
     // (Not a subscription, said so.)
     expect(oneSubReply('is three on my subscription list', w.s(), w.snap())?.text).toMatch(/^Three isn't a subscription, it's one of your regular bills: £18 a month/);
+  });
+});
+
+// Owner, 3 Dec 2026: "when the user asks for what are my subscriptions you should go through the previous months and see what are
+// recurring". Live, Stash said £276 went on subscriptions in November while its list came to £115 a month: a subscription seen once
+// (a bank linked this week gives about a month of payments) was in no list at all.
+describe('subscription payments seen once so far are shown under the list', () => {
+  const dayBefore = (now: Date, days: number) => new Date(now.getTime() - days * 86_400_000).toISOString().slice(0, 10) as IsoDay;
+  const card = (id: string, date: IsoDay, pounds: number, name: string): Txn => ({
+    id, date, amount: Math.round(-pounds * 100), description: name, counterparty: name, type: 'card', cardProven: false, account: 'a',
+  } as Txn);
+
+  it('one payment to Spotify and one to ChatGPT in the last weeks are listed as not regular yet, dearest first', async () => {
+    const w = await world();
+    const now = w.clock.now();
+    w.s().txns.push(card('once-1', dayBefore(now, 9), 11.99, 'Spotify'), card('once-2', dayBefore(now, 20), 18.4, 'OPENAI *CHATGPT SUBSCR'), card('old-1', dayBefore(now, 80), 5.99, 'Duolingo'));
+    const reply = subscriptionsReply('what are my subscriptions', w.s(), w.snap())!.text;
+    expect(reply).toMatch(/^Your subscriptions, £[\d.]+ a month in all:/);
+    expect(reply).toMatch(/Also paid in the last 6 weeks, not regular yet:\n• .*£18\.40 on \d+ \w+\n• Spotify £11\.99 on \d+ \w+/);
+    expect(reply).toContain('Once I see one come out regularly, I add it to your subscriptions and set it aside.');
+    expect(reply).not.toContain('Duolingo');
+    // (A payment already in a regular subscription is never repeated underneath.)
+    expect(reply.split('Also paid in the last 6 weeks')[1]).not.toContain('Netflix');
+  });
+
+  it('several payments at one company are one line: how many and what they came to', async () => {
+    const w = await world();
+    const now = w.clock.now();
+    w.s().txns.push(card('ap-1', dayBefore(now, 1), 0.99, 'APPLE.COM/BILL'), card('ap-2', dayBefore(now, 2), 2.99, 'APPLE.COM/BILL'), card('ap-3', dayBefore(now, 4), 4.99, 'APPLE.COM/BILL'), card('ap-4', dayBefore(now, 5), 30, 'APPLE.COM/BILL'));
+    const reply = subscriptionsReply('what are my subscriptions', w.s(), w.snap())!.text;
+    expect(reply).toMatch(/\n• [^\n]*: 4 payments, £38\.97 in all/);
+  });
+
+  it('with nothing regular yet (about a month of payments), the list is what came out, never "I can\'t see any subscriptions"', async () => {
+    const w = await world();
+    const now = w.clock.now();
+    const s = w.s();
+    s.txns = [card('n-1', dayBefore(now, 12), 12.99, 'Netflix'), card('n-2', dayBefore(now, 5), 11.99, 'Spotify'), card('n-3', dayBefore(now, 3), 4.2, 'Corner Cafe')];
+    const reply = subscriptionsReply('what are my subscriptions', s, refresh(s, now))!.text;
+    expect(reply).toMatch(/^I can't see a regular subscription yet, but these came out in the last 6 weeks:\n\n• Netflix £12\.99 on \d+ \w+\n• Spotify £11\.99 on \d+ \w+\n\nOnce I see one come out regularly/);
+    expect(reply).not.toContain('Corner Cafe');
+  });
+
+  it('nothing lately: the list and the none answer are as before', async () => {
+    const w = await world();
+    expect(subscriptionsReply('what are my subscriptions', w.s(), w.snap())!.text).not.toContain('not regular yet');
+    const s = w.s();
+    s.txns = [];
+    expect(subscriptionsReply('what are my subscriptions', s, refresh(s, w.clock.now()))!.text).toMatch(/^I can't see any subscriptions/);
+  });
+
+  it('what was spent on subscriptions in a named time is that time\'s payments, not today\'s list (live, 3 Dec 2026)', async () => {
+    for (const t of ['list everything i spent on subscriptions last month', 'list everything i spent on subscriptions in october']) {
+      const w = await world();
+      const reply = await w.ask(t);
+      expect(reply, t).toMatch(/^£[\d.,]+ spent on subscriptions (?:last month|in October):/);
+      expect(reply, t).toMatch(/£12\.99 NETFLIX/i);
+      expect(reply, t).not.toMatch(/TESCO|TFL TRAVEL/i);
+    }
+    const w = await world();
+    expect(await w.ask('my subscriptions this month')).toMatch(/^Your subscriptions/);
   });
 });
