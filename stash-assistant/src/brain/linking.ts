@@ -571,6 +571,9 @@ async function finishReading(state: UserState, now: Date, say: Say, deps?: Deps)
   if (profile) {
     ob.step = 'payee';
     await say('question', profile.text, profile.threadMask ? { threadMask: profile.threadMask } : undefined);
+    // New-user review (3 Dec 2026): `now` is when the bank read BEGAN, so this question (sent seconds later, after the read) looked
+    // like "something sent since it was asked" and a new person's first "yes" got "I'd sent you something else since". Asked just now.
+    markFlowAsked(state);
     return;
   }
   await sendFirstLook(state, now, say, deps);

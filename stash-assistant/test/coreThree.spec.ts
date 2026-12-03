@@ -290,7 +290,8 @@ describe('sign-up in core mode, turn by turn', () => {
       ['the bank returns', ['bank_linked', 'digest']],
     ]);
     const look = w.turns[1].sent[1].text;
-    expect(look.endsWith("Your bills come to more than I can see coming in, so I've set your week at *£0* for now. Is there money I'm missing?\n1 Yes\n2 No, it's tight right now")).toBe(true);
+    // (New-user review, 3 Dec 2026: with no regular money in, that is the reason said, never "your bills come to more than I can see".)
+    expect(look.endsWith("I can't see regular money coming in yet, so I've set your week at *£0* for now. Is there money I'm missing?\n1 Yes\n2 No, it's tight right now")).toBe(true);
     expect(look).not.toContain('You can spend about');
     expect(look).not.toContain(lc.REMINDER_ASK); // one question a message: the short week's own
     expect(w.s().onboarding!.step).toBe('done');

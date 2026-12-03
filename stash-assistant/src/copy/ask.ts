@@ -60,7 +60,10 @@ export function periodSpent(period: string, total: { total: string } | { spent: 
   const lead = 'total' in total ? bold(`${total.total} spent ${period}.`)
     : total.net !== null ? bold(`${total.spent} spent ${period}, ${total.back} back: ${total.net} in all.`)
       : bold(`${total.spent} spent ${period}, ${total.back} back: ${total.more} more came back than went out.`);
-  const parts = [bills ? `${bills} of it was bills.` : null, top ? `The most went on ${top.what} (${top.amount}).` : null].filter(Boolean).join(' ');
+  // New-user review (3 Dec 2026): "£140 of it was bills. The most went on bills (£1,301)." read as two answers to one question. The
+  // first figure is the bills that come out regularly; a one-off bill is everyday spending and can be the biggest kind of it.
+  const clash = !!bills && top?.what === 'bills';
+  const parts = [bills ? `${bills} of it was ${clash ? 'regular bills' : 'bills'}.` : null, top ? `The most went on ${clash ? 'other bills' : top.what} (${top.amount}).` : null].filter(Boolean).join(' ');
   return parts ? `${lead} ${parts}` : lead;
 }
 

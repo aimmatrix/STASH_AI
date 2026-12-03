@@ -23,6 +23,28 @@ export function wholeNamesIn(text: string, ownNames: readonly string[]): string[
   });
 }
 
+/** `name` (lower case) stands in `lower` as whole words: no letter or digit right before or after it. */
+function wholePhraseIn(lower: string, name: string): boolean {
+  const esc = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+  return new RegExp(`(?<![\\p{L}\\p{N}])${esc}(?![\\p{L}\\p{N}])`, 'u').test(lower);
+}
+
+/**
+ * New-user review (3 Dec 2026): who a transfer was with ("To Muhammad Usman", the party a provider's wording names) is one of the
+ * person's own accounts. As namesOwn, except that an account name found only INSIDE a longer word of a person's name is no match: an
+ * account nicknamed "Ammad" made every transfer to a "Muhammad ..." or "Mohammad ..." a move to their own account, so money sent to
+ * other people was hidden from the week and from "who did I send money to". A product name inside one word ("Saver" in "EASYSAVER")
+ * still matches, as before. FAIL-SAFE as bank/banks.ts: unsure, it stays a transfer that is counted, never hidden.
+ */
+export function partyNamesOwn(party: string, ownNames: readonly string[]): boolean {
+  const lower = party.toLowerCase();
+  const person = looksLikePerson({ description: party });
+  return ownNames.some((n) => {
+    const name = n.trim().toLowerCase();
+    return name.length > 3 && lower.includes(name) && (!person || wholePhraseIn(lower, name));
+  });
+}
+
 export function namesOwn(text: string, ownNames: readonly string[], anyOrder = false): boolean {
   if (ownNames.length === 0) return false;
   const lower = text.toLowerCase();

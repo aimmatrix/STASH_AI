@@ -147,7 +147,7 @@ const PERIODS: [string, RegExp][] = [
   ["how much did i spend a fortnight ago", /^\*£1,137 spent the week of 26 Oct \(2 weeks ago\)\.\* £968 of it was bills\. The most went on fo/],
   ["how much did i spend the month before last", /^\*£1,464 spent in September\.\* £1,035 of it was bills\. The most went on food \(£175\)\./],
   ["how much did i spend the week before last", /^\*£1,137 spent the week of 26 Oct \(2 weeks ago\)\.\* £968 of it was bills\. The most went on fo/],
-  ["how much did i spend in the last 10 days", /^\*£1,676\.71 spent in the last 10 days, £45 back: £1,631\.71 in all\.\* £1,003\.98 of it was bil/],
+  ["how much did i spend in the last 10 days", /^\*£1,676\.71 spent in the last 10 days, £45 back: £1,631\.71 in all\.\* £1,003\.98 of it was regular bills\. The most went on other bills/],
   ["how much did i spend in september 2025", /^I only have your payments from 9 Nov, so I can't tell you about September 2025\./],
   ["how much did i spend this time last year", CANT],
   ["how much did i spend in the summer", CANT],

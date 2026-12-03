@@ -21,7 +21,7 @@ import type { Pence, Txn, TxnType } from '../types';
 import { toLocalIsoDay } from '../clock';
 import { normalisePhone } from '../store/store';
 import { lunchFlowType } from './lunchflow';
-import { namesOwn, saysOwnMove } from './own';
+import { namesOwn, saysOwnMove, partyNamesOwn } from './own';
 import { ConsentError, errorBody, errorStatus, fetchJson, LinkError, SyncError, type BankProvider, type Fetch, type LinkedAccount } from './types';
 
 export const FENA_API_BASE = 'https://epos.api.fena.co';
@@ -156,7 +156,7 @@ export function mapFenaTxn(t: FenaTxn, account: { id: string; card: boolean; nam
   const id = `${pending ? 'fnp' : 'fn'}_${raw}`;
   const who = !account.card ? party(description) : undefined;
   if (who) {
-    const own = namesOwn(who.name, ownNames);
+    const own = partyNamesOwn(who.name, ownNames);
     const type: TxnType = own ? 'transfer_own' : 'faster_payment';
     return { id, date: day, amount: signed, description, counterparty: who.name, type, ...(pending ? { pending: true } : {}), account: account.id };
   }
