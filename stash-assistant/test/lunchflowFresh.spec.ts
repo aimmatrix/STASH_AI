@@ -182,7 +182,7 @@ describe('round 5: new wordings from Sol round 4', () => {
       { id: 'o2', key: 'VIDEO STREAMING', label: 'HBO Max', kind: 'subscription', cadence: 'monthly', amount: 999, weeklyEquivalent: 231, txnIds: [], status: 'assumed', counted: true, nextDue: '2026-12-29' },
     ];
     const s2 = { today: "2026-11-30", plan: { weekStart: "2026-11-30" }, analysis: { txns, obligations } } as never;
-    expect(subscriptionsReply("what's my biggest subscription", state, s2)?.text).toBe('Your biggest subscription is Anthropic Claude Subscription, £90 a month.');
+    expect(subscriptionsReply("what's my biggest subscription", state, s2)?.text).toBe('Your biggest subscription is Anthropic Claude Subscription, £90 a month, next due Mon 28 Dec.');
     expect(subscriptionsReply('how much are my subscriptions', state, s2)?.text).toMatch(/^Your subscriptions, £99\.99 a month in all:/);
   });
 });
