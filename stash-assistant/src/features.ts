@@ -36,6 +36,7 @@ export const FEATURE_FLAGS = [
   'SAFE_TO_SPEND_ENABLED', // owner request (3 Dec 2026): the week so far at sign-up, the Monday 09:00 week message, a kinder over-the-day note and a going-out figure from their own spending (brain/safeToSpend.ts, copy/safeToSpend.ts)
   'PEOPLE_MONEY_ENABLED',  // owner (3 Dec 2026): money from people, when it is more than the pay Stash counts, is asked about once and planned on a quiet month (engine/income.ts PEOPLE_MONEY_RULE, brain/peopleMoney.ts)
   'NOTIFY_PREFS_ENABLED',  // owner request (3 Dec 2026): the person picks which messages Stash sends by itself, and can ask for a text each time money comes in (brain/notifyTurn.ts, brain/moneyInNote.ts)
+  'UK_BANKS_ONLY',         // owner request (3 Dec 2026): every new person banks in the UK, whatever country their number is from: no country question, no "reply 2 for Nigeria" (bank/countries.ts countryList)
 ] as const;
 
 export type FeatureFlag = (typeof FEATURE_FLAGS)[number];
@@ -68,6 +69,15 @@ export function homeCountryOn(env: Env = process.env): boolean {
  */
 export function northAmericaBanksOn(env: Env = process.env): boolean {
   return featureOn(env, 'NORTH_AMERICA_BANKS_ENABLED');
+}
+
+/**
+ * UK_BANKS_ONLY (bank/countries.ts countryList, brain/linking.ts startBankOnboarding): the UK is the only country anyone can bank in,
+ * whatever their number (a +234 or +1 number links UK banks in pounds). It wins over NORTH_AMERICA_BANKS_ENABLED. Off unless exactly '1':
+ * unset, the phone prefix guesses the country and the country question is exactly as before. Anyone already in keeps their country.
+ */
+export function ukBanksOnly(env: Env = process.env): boolean {
+  return featureOn(env, 'UK_BANKS_ONLY');
 }
 
 /** SEND_MONEY_ENABLED (brain/sendMoneyTurn.ts). Off unless exactly '1'. */

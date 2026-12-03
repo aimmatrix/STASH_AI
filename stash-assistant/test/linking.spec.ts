@@ -2,7 +2,7 @@
 // adapters, the category library, naira, the conversation from sign-up to
 // "done", subscription reminders and the 7-day trial. No network: providers get
 // fake fetches.
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createStore } from '../src/store/store';
 import { createClock, toIsoDay } from '../src/clock';
 import { createRecordingSender } from '../src/transport/outbox';
@@ -12,7 +12,8 @@ import { handleInbound } from '../src/brain/router';
 import { completeLink, failLink } from '../src/brain/linking';
 import { trialPhase } from '../src/brain/trial';
 import { advance, setTime } from '../src/scheduler/scheduler';
-import { countryFromPhone, parseCountryReply, providerFor } from '../src/bank/countries';
+import { countryFromPhone, countryList, parseCountryReply, providerFor, signupCountry } from '../src/bank/countries';
+import { askCountry, countryNotYet } from '../src/copy/linking';
 import { createDemoBank } from '../src/bank';
 import { createMono, mapMonoTxn } from '../src/bank/mono';
 import { createTrueLayer, mapTrueLayerTxn } from '../src/bank/truelayer';
@@ -372,6 +373,41 @@ describe('the launch conversation (UK number, demo bank)', () => {
     const r = await say(deps, userId, 'nigeria');
     expect(r[0].text).toContain('https://stash.test/link/');
     expect(store.require(userId).onboarding!.step).toBe('link');
+  });
+});
+
+describe('UK_BANKS_ONLY=1: every new person banks in the UK, whatever their number (owner, 3 Dec 2026)', () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it('off, the number still guesses the country; on, every number is the UK and the UK is the only choice', () => {
+    expect(signupCountry('+2348012345678', {})).toBe('NG');
+    expect(signupCountry('+15555550100', {})).toBeUndefined();
+    const on = { UK_BANKS_ONLY: '1', NORTH_AMERICA_BANKS_ENABLED: '1' };
+    for (const phone of ['+447700900123', '+2348012345678', '+15555550100', '+923001234567']) expect(signupCountry(phone, on)).toBe('GB');
+    expect(countryList(on).map((c) => c.code)).toEqual(['GB']);
+    expect(parseCountryReply('2', on)).toBeUndefined();
+    expect(parseCountryReply('nigeria', on)).toBeUndefined();
+    expect(parseCountryReply('1', on)).toBe('GB');
+    expect(askCountry(on)).toBe('Which country do you bank in?\n1 The UK');
+    expect(countryNotYet(on)).toBe("Stash only works with banks in the UK for now. If you bank there, reply 1. If not, text STOP and I won't message you again.");
+  });
+
+  it.each([['Nigerian', '+2348012345678'], ['US', '+15555550100'], ['Pakistani', '+923001234567']])('a %s number gets the UK bank link in pounds, with no country question and no way out to Nigeria', async (_, phone) => {
+    vi.stubEnv('UK_BANKS_ONLY', '1');
+    const { store, deps } = setup();
+    const { userId } = await onboardUser(deps, { name: 'Ada', phone, personaId: 'bank', consent: true, email: 'Test.User@Example.com ' });
+    const state = store.require(userId);
+    expect(state.profile).toMatchObject({ country: 'GB', currency: 'GBP', tz: 'Europe/London' });
+    expect(state.onboarding!.step).toBe('link');
+    expect(state.outbox.map((m) => m.kind)).toEqual(['intro', 'link']);
+    expect(state.outbox[1].text).toContain(`https://stash.test/link/${state.onboarding!.linkToken}`);
+    expect(state.outbox[1].text).not.toMatch(/Nigeria|reply 1|reply 2|Which country/);
+
+    // "2" (or "nigeria") at the link step no longer switches anyone to Nigerian banks.
+    await say(deps, userId, '2');
+    await say(deps, userId, 'nigeria');
+    expect(store.require(userId).profile).toMatchObject({ country: 'GB', currency: 'GBP' });
+    clean(store.require(userId).outbox);
   });
 });
 
