@@ -389,7 +389,13 @@ export function budget(i: { plan: WeekPlan; allowanceToday: Pence; goals: Goal[]
     const lead = i.goalDropped ? `No goal for now, and ${bills.charAt(0).toLowerCase()}${bills.slice(1)}` : bills;
     // CORE_THREE_ENABLED=1 (`ask`): the shortfall question itself ends the message (its 1 / 2 answer the 'shortfall' flow), so it is the
     // one question of the sign-up turn and never a third message.
-    return `${lead} come to more than I can see coming in, so I've set your week at ${bold(money(0))} for now. ${i.ask ? SHORTFALL_ASK : "Text me if I've missed some money coming in."}`;
+    const end = i.ask ? SHORTFALL_ASK : "Text me if I've missed some money coming in.";
+    // New-user review (3 Dec 2026): with no REGULAR money in (irregular pay, a new account) the line under "£917 came in" said the
+    // bills "come to more than I can see coming in". The real reason is said instead: nothing regular to plan a week on yet.
+    if (plan.incomeWeekly <= 0 && active.length === 0) {
+      return `${i.goalDropped ? "No goal for now, and I" : 'I'} can't see regular money coming in yet, so I've set your week at ${bold(money(0))} for now. ${end}`;
+    }
+    return `${lead} come to more than I can see coming in, so I've set your week at ${bold(money(0))} for now. ${end}`;
   }
   if (i.remind) {
     // CORE_THREE_ENABLED=1 (owner, 24 Nov 2026: the subscription reminder stays, under "know where you stand"): the week and what is set

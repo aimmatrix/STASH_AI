@@ -189,6 +189,8 @@ const ORG_WORDS = new Set([
   'MOBILE', 'MEDIA', 'PAYMENTS', 'PAYMENT', 'SAVINGS', 'ACCOUNT', 'TRANSFER', 'SALARY', 'WAGES', 'PAYROLL',
   'CASH', 'WITHDRAWAL', 'HALLS', 'MEMBERSHIP', 'CLUB', 'UK', 'GB', 'DIRECT', 'ONLINE', 'PAY', 'CARD', 'TRAVEL',
   'CHARGE', 'CH', 'STUDENT', 'LOAN', 'LOANS', 'CREDIT', 'POT', 'ISA', 'BILL', 'BILLS', 'SUPERMARKET', 'MARKET',
+  // (New-user review, 3 Dec 2026: a short-term lender, "Wage Day Advance", was listed as money "sent to people".)
+  'ADVANCE', 'WAGE', 'PAYDAY', 'LENDING', 'LENDER', 'LENDERS',
 ]);
 const TITLES = new Set(['MR', 'MRS', 'MS', 'MISS', 'DR', 'MX']);
 

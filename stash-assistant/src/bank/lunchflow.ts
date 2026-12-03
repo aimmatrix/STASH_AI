@@ -13,7 +13,7 @@ import type { Pence, Txn, TxnType } from '../types';
 import { toIsoDay } from '../clock';
 import { looksLikePerson, REFUND_WORDS } from '../engine/normalise';
 import { lookupMerchant } from '../fixtures/merchants';
-import { namesOwn, saysOwnMove } from './own';
+import { namesOwn, saysOwnMove, partyNamesOwn } from './own';
 import { ConsentError, errorStatus, fetchJson, LinkError, SyncError, type BankProvider, type Fetch, type LinkedAccount } from './types';
 
 export const LUNCHFLOW_BASE = 'https://www.lunchflow.app/api/v1';
@@ -123,7 +123,7 @@ export function mapLunchFlowTxn(t: LfTxn, account: { id: string; card: boolean; 
   const merchant = party ? party.name : t.merchant?.trim() || undefined;
   const description = (t.description?.trim() || merchant || 'Unknown').trim();
   if (party && !account.card) {
-    const own = namesOwn(party.name, ownNames);
+    const own = partyNamesOwn(party.name, ownNames);
     const type: TxnType = own ? 'transfer_own' : signed > 0 && PAY_WORDS.test(t.merchant ?? '') ? 'bacs' : 'faster_payment';
     const pending = t.isPending === true;
     const day = /^\d{4}-\d{2}-\d{2}$/.test(t.date) ? t.date : toIsoDay(new Date(t.date));
