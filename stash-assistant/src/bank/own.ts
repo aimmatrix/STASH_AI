@@ -56,7 +56,12 @@ export function holderNamed(name: string | null | undefined): boolean {
 }
 
 const TITLES = new Set(['mr', 'mrs', 'ms', 'miss', 'mx', 'dr']);
-const nameWords = (s: string): string[] => s.toLowerCase().split(/[^\p{L}']+/u).filter((w) => w && !TITLES.has(w));
+/**
+ * A name's words, each with a letter typed twice or more read as one: a payee they saved as "Muhammmad Usman" is "Muhammad Usman"
+ * (live check, 3 Dec 2026: three transfers to their own account, under a payee name with a slip in it, were counted as sent to a
+ * person). Only a repeated letter is forgiven: any other difference ("Mohammed", "Daniela") may be someone else, and stays counted.
+ */
+const nameWords = (s: string): string[] => s.toLowerCase().split(/[^\p{L}']+/u).filter((w) => w && !TITLES.has(w)).map((w) => w.replace(/(\p{L})\1+/gu, '$1'));
 
 /**
  * Own-name follow-up (3 Dec 2026, the owner's Chase and Monzo): who a transfer was with is the person THEMSELVES, by their own name as
@@ -73,7 +78,7 @@ export function isHolder(party: string, names: readonly string[]): boolean {
   return names.some((n) => {
     if (!holderNamed(n)) return false;
     const own = nameWords(n);
-    return own.length >= 2 && said.every((w) => own.includes(w)) && said.includes(own[0]!) && said.includes(own[own.length - 1]!);
+    return own.length >= 2 && own.every((w) => w.length >= 2) && said.every((w) => own.includes(w)) && said.includes(own[0]!) && said.includes(own[own.length - 1]!);
   });
 }
 
