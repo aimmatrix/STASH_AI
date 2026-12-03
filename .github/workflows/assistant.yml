@@ -25,11 +25,14 @@ defaults:
   run:
     working-directory: stash-assistant
 
+# 3 Dec 2026: the whole suite in one job no longer fits the 20 minutes (every run on 2 and 3 Dec was cut off in `npm test`, so the
+# checks never went green). Each test job now runs a quarter of the test files (vitest --shard), four at once, so every part has room
+# and the answer comes sooner. All four parts of both jobs must pass; together they run every test file exactly once per time zone.
 jobs:
-  test:
-    name: typecheck and tests (UTC)
+  typecheck:
+    name: typecheck
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -39,14 +42,15 @@ jobs:
           cache-dependency-path: stash-assistant/package-lock.json
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test
-        env:
-          TZ: UTC
 
-  test-far-time-zone:
-    name: tests (Pacific/Auckland)
+  test:
+    name: tests (UTC, part ${{ matrix.part }} of 4)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -55,7 +59,27 @@ jobs:
           cache: npm
           cache-dependency-path: stash-assistant/package-lock.json
       - run: npm ci
-      - run: npm test
+      - run: npm test -- --shard=${{ matrix.part }}/4
+        env:
+          TZ: UTC
+
+  test-far-time-zone:
+    name: tests (Pacific/Auckland, part ${{ matrix.part }} of 4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: stash-assistant/package-lock.json
+      - run: npm ci
+      - run: npm test -- --shard=${{ matrix.part }}/4
         env:
           TZ: Pacific/Auckland
 

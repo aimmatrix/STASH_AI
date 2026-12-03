@@ -27,7 +27,7 @@ import { afterNewTxns } from '../brain/events';
 import { obligationTxnIds } from '../engine/analyse';
 import { planWeek } from '../engine/budget';
 import { addToGoal } from '../engine/goals';
-import { dayState, tomorrowDaily } from '../engine/day';
+import { dayState } from '../engine/day';
 import { nextQuestion } from '../engine/questions';
 import { noAskCoversQuestion } from '../brain/knowledge';
 import { isSplitCheck, settleSplits, splitNotesDue, splitNoteTold, splitQuestionAsked, splitQuestionCarriedBy } from '../brain/splitPaid';
@@ -36,7 +36,8 @@ import { largeNoteDue, largePaymentOn } from '../brain/largePaymentTurn';
 import { oweOn, safeToSpendOn, urgentNotesOn } from '../features';
 import * as stsCopy from '../copy/safeToSpend';
 import { outingCap, outingPlan, overNoteMin, weekByBalance } from '../brain/safeToSpend';
-import { capByBalance } from '../engine/balanceCap';
+import { capByBalance, sentDay, tomorrowByBalance } from '../engine/balanceCap';
+import { BY_BALANCE } from '../copy/balance';
 import { splitOn } from '../brain/splitTurn';
 import { occurrencesBetween, weekReview } from '../engine/week';
 import { generateDay, isEverydayDescription } from '../fixtures/generate';
@@ -1111,7 +1112,7 @@ function heldOverTold(c: Ctx, info: HeldOver): void {
 
 /** The held alert as a template: today's form, yesterday's, or the dated one for an older day. */
 function heldOverTemplate(c: Ctx, info: HeldOver, snap: Snapshot) {
-  if (info.day === c.day) return tpl.overAlertTemplate(snap.day);
+  if (info.day === c.day) return tpl.overAlertTemplate(sentDay(c.state, snap.day).day);
   if (info.day === addDays(c.day, -1)) return tpl.overYesterdayTemplate(addressName(c.state), info.spent, info.allowance);
   return tpl.overOnDayTemplate(info.day, info.spent, info.allowance);
 }
@@ -1128,10 +1129,13 @@ async function tellHeldOver(c: Ctx, info: HeldOver, snap: Snapshot): Promise<voi
     c.deps.log?.(`${maskUserId(c.userId)}: held over-alert kept: a promised message gets today's template`);
     return;
   }
+  // (Live, 3 Dec 2026: never more than the money in their current accounts, as an answer says it. engine/balanceCap.ts sentDay.)
+  const said = sentDay(state, snap.day);
+  const by = said.cap !== undefined ? `\n${BY_BALANCE}` : '';
   const text = info.day === c.day
-    ? (safeToSpendOn() ? stsCopy.overAlert : copy.overAlert)({ day: snap.day, tomorrow: tomorrowDaily(snap.plan, snap.day) })
+    ? `${(safeToSpendOn() ? stsCopy.overAlert : copy.overAlert)({ day: said.day, tomorrow: tomorrowByBalance(snap.plan, snap.day, said) })}${by}`
     : info.day === addDays(c.day, -1)
-      ? copy.dailyReminder({ name: addressName(state), day: snap.day, billsSoon: [], today: c.day, heldOver: { spent: info.spent, allowance: info.allowance } })
+      ? copy.dailyReminder({ name: addressName(state), day: said.day, billsSoon: [], today: c.day, heldOver: { spent: info.spent, allowance: info.allowance }, capped: said.cap !== undefined })
       // Older: the dated template's own words (templates.ts), the same inside the window as outside it.
       : template ? tpl.renderTemplate(template) : null;
   if (!text) return;
@@ -1223,8 +1227,10 @@ async function dailyReminder(c: Ctx): Promise<void> {
     return;
   }
 
+  // (Live, 3 Dec 2026: "£121 to spend today. £485 left this week." with £37.83 in the bank. The same balance cap as an answer.)
+  const said = sentDay(state, snap.day);
   const base = copy.dailyReminder({
-    name: addressName(state), day: snap.day, billsSoon, today: c.day, why,
+    name: addressName(state), day: said.day, billsSoon, today: c.day, why, capped: said.cap !== undefined,
     ...(held && yesterday ? { heldOver: { spent: held.spent, allowance: held.allowance } } : {}),
   });
   // It carries a promised event text still owed today. Outside the WhatsApp window, with an alert held, its template is the alert's own
@@ -1232,7 +1238,7 @@ async function dailyReminder(c: Ctx): Promise<void> {
   let told = false;
   const reminder: Part = {
     kind: 'reminder', lead: base, important: why !== null,
-    template: held ? heldOverTemplate(c, held, snap) : tpl.dailyMorningTemplate(addressName(state), snap.day, why ? { reason: why, today: c.day } : null),
+    template: held ? heldOverTemplate(c, held, snap) : tpl.dailyMorningTemplate(addressName(state), said.day, why ? { reason: why, today: c.day } : null),
     afterSend: (m) => {
       told = !tpl.deliveryNotSent(m) && (m.delivery?.template !== undefined || textCarries);
       // It went and was the day's one message: a promised part may still go today as a second (promisedAfterPlainReminder).
@@ -1488,11 +1494,14 @@ async function endOfDay(c: Ctx): Promise<void> {
   const snap = refresh(state, c.at);
   const parts: Part[] = [];
   if (eodExpected(c, snap)) {
-    const { plan, day } = snap;
+    // (Live, 3 Dec 2026: the evening figures never offer more than the money in their current accounts. engine/balanceCap.ts sentDay.)
+    const said = sentDay(state, snap.day);
+    const day = said.day;
+    const tomorrow = tomorrowByBalance(snap.plan, snap.day, said);
     parts.push({
       kind: 'eod',
-      lead: copy.eodRebalance({ spentToday: day.spentToday, tomorrow: tomorrowDaily(plan, day), remainingWeek: day.remainingWeek, overWeek: day.overWeek }),
-      template: tpl.eveningTemplate({ spentToday: day.spentToday, tomorrow: tomorrowDaily(plan, day), remainingWeek: day.remainingWeek, overWeek: day.overWeek }),
+      lead: copy.eodRebalance({ spentToday: day.spentToday, tomorrow, remainingWeek: day.remainingWeek, overWeek: day.overWeek, capped: said.cap !== undefined }),
+      template: tpl.eveningTemplate({ spentToday: day.spentToday, tomorrow, remainingWeek: day.remainingWeek, overWeek: day.overWeek }),
       done: () => { flags.eodSentDay = c.day; },
     });
   }

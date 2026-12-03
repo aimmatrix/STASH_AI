@@ -193,8 +193,8 @@ export function paused(): string {
   return "Paused. I won't message you. Text RESUME to start again.";
 }
 
-export function resumed(i: { day: DayState }): string {
-  return `Welcome back 👋 ${todayLine(i.day)}`;
+export function resumed(i: { day: DayState; capped?: boolean }): string {
+  return `Welcome back 👋 ${todayLine(i.day, { capped: i.capped })}`;
 }
 
 // ---- STOP, START and "delete my data" (task 5.1; brain/stop.ts). One short line each, never a question except the DELETE ask. ----

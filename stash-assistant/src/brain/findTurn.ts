@@ -48,6 +48,7 @@ import * as copy from '../copy/find';
 import { formatMoney as formatAnyCurrency, minorUnitFactor } from '../search/money';
 import { LIMITS } from '../copy/format';
 import { refresh } from './context';
+import { capByBalance } from '../engine/balanceCap';
 import { homeQuestionFor } from './homeTurn';
 import { activeKnowledge, recordAsk, shouldAsk } from './knowledge';
 import { detectTopic, findPhrase, isAdviceRequest } from './rules';
@@ -526,7 +527,7 @@ async function runFind(state: UserState, request: ShoppingRequestV1, ctx: FindCt
     // while the search ran. Read from the re-read state when the reply is composed; if it cannot be read, no leave line at all.
     let remainingWeek: Pence | null;
     try {
-      remainingWeek = refresh(fresh, deps.clock.now()).day.remainingWeek;
+      remainingWeek = capByBalance(fresh, refresh(fresh, deps.clock.now()).day).day.remainingWeek; // (never more than the money in their current accounts)
     } catch {
       remainingWeek = null;
     }

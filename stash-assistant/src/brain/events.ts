@@ -7,7 +7,8 @@ import * as stsCopy from '../copy/safeToSpend';
 import { overAlertCategoryLine } from '../copy/plan';
 import { safeToSpendOn } from '../features';
 import { overWorthSaying } from './safeToSpend';
-import { tomorrowDaily } from '../engine/day';
+import { sentDay, tomorrowByBalance } from '../engine/balanceCap';
+import { BY_BALANCE } from '../copy/balance';
 import { nextQuestion } from '../engine/questions';
 import { isQuietHours, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
@@ -99,10 +100,13 @@ export async function afterNewTxns(
         const tipped = overAlertCategory(state, after, txns);
         // Owner, 3 Dec 2026 (SAFE_TO_SPEND_ENABLED=1 only; unset, the alert is exactly as before): the same figures in kinder words
         // (copy/safeToSpend.ts overAlert). The template is unchanged.
-        const overText = safeToSpendOn()
-          ? stsCopy.overAlert({ day: after.day, tomorrow: tomorrowDaily(after.plan, after.day), ...(tipped ? { tail: overAlertCategoryLine(tipped) } : {}) })
-          : copy.overAlert({ day: after.day, tomorrow: tomorrowDaily(after.plan, after.day), ...(tipped ? { category: tipped } : {}) });
-        const m = await send('over_alert', overText, templateOpts(overAlertTemplate(after.day)));
+        // (Live, 3 Dec 2026: "left for the week" never more than the money in their current accounts. engine/balanceCap.ts sentDay.)
+        const said = sentDay(state, after.day);
+        const tomorrow = tomorrowByBalance(after.plan, after.day, said);
+        const overText = `${safeToSpendOn()
+          ? stsCopy.overAlert({ day: said.day, tomorrow, ...(tipped ? { tail: overAlertCategoryLine(tipped) } : {}) })
+          : copy.overAlert({ day: said.day, tomorrow, ...(tipped ? { category: tipped } : {}) })}${said.cap !== undefined ? `\n${BY_BALANCE}` : ''}`;
+        const m = await send('over_alert', overText, templateOpts(overAlertTemplate(said.day)));
         if (deliveryNotSent(m)) {
           // It certainly did not go (no window and no template, no SID, today's template used, refused): not marked as told, and kept
           // for the 08:00 message instead of lost. FAIL-SAFE: a timeout counts as sent (it may have gone), so it is never told twice.

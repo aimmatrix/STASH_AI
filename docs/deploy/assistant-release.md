@@ -103,7 +103,8 @@ at every start. Also check a rollback did not bring it back.
 1. **Railway, "Wait for CI":** the service's Settings, the deploy trigger for its branch, turn on "Wait for CI". Without it a push
    deploys whether the tests passed, failed or never ran.
 2. **GitHub branch protection** on the branch Railway deploys from: require a pull request, and require the `assistant` workflow's
-   three jobs (`typecheck and tests (UTC)`, `tests (Pacific/Auckland)`, `build and hosting checks`) to pass before merging.
+   jobs (`typecheck`, the four parts of `tests (UTC, …)`, the four parts of `tests (Pacific/Auckland, …)`, `build and hosting checks`)
+   to pass before merging.
 3. **GitHub Actions billing:** the workflow does not run while Actions is blocked by billing. Fix the billing in the account's
    Settings, Billing and plans. Until then, step 1 of this checklist (`npm run test:release`) is the only gate, so never skip it.
 4. **An uptime monitor** on `https://<service domain>/api/health` that alerts on anything but 200, and `ALERT_WEBHOOK_URL` set to a chat

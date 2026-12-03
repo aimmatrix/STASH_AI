@@ -305,7 +305,12 @@ describe('S4.4 private mode: proactive messages', () => {
     await w.say('ok');
     const released = since(w, n);
     expect(released.every((m) => m.kind === 'reply')).toBe(true);
-    expect(released.map((m) => m.text)).toEqual(sentBase.filter((m) => !LOCKED_KINDS[m.kind]).map((m) => m.text));
+    // (3 Dec 2026: the base's evening note is worked from the money in their account when that is under the week, and says so
+    // (engine/balanceCap.ts sentDay). In private mode a figure worked from the balance is a locked topic, so the note is the plan's own.)
+    const BY = " I'm going by what's in your account right now.";
+    const baseTexts = sentBase.filter((m) => !LOCKED_KINDS[m.kind]).map((m) => m.text);
+    expect(baseTexts.some((t) => t.includes(BY))).toBe(true);
+    expect(released.map((m) => m.text)).toEqual(baseTexts.map((t) => (t.includes(BY) ? 'Today: £0. Your new daily amount is *£38* for the next 6 days.' : t)));
     expect(w.s().lock?.privateHeld).toBeUndefined();
     expect(w.s().flags.lastProactiveDay).toBe(base.s().flags.lastProactiveDay); // a reply is not a proactive message
     // The next "ok" is answered as the base answers it.

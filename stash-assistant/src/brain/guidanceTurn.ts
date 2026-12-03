@@ -9,11 +9,13 @@
 // investment to pick: those stay the can't-advise line (rules.ts isAdviceAsk / ADVICE_RE, copy/replies.ts cantAdvise), which now says
 // why. Rules only: nothing is saved, changed or sent to a model. FAIL-SAFE (a user's sentence): a text that is not plainly one of these
 // is left exactly where it went before; "is it better to clear my credit card or my overdraft" is still advice.
-import type { Snapshot, UserState } from '../types';
+import type { Pence, Snapshot, UserState } from '../types';
 import { normaliseText, saveOrSpendAsk } from './rules';
 import { exampleMinor, money, moneyLeft } from '../copy/format';
 import { countryFor } from '../bank/countries';
 import { privateModeOn } from '../lock/privateMode';
+import { capByBalance } from '../engine/balanceCap';
+import { balanceCapLine } from '../copy/balance';
 import { runwayOn } from './runwayTurn';
 import { diffDays } from '../clock';
 import { guidanceAbroad, guidanceCopy as copy } from '../copy/guidance';
@@ -169,14 +171,21 @@ const ELI5 = new RegExp([
 /** How recent the question before "explain like im 5" must be. */
 const ELI5_WINDOW_MS = 30 * 60 * 1000;
 
-interface Figures { on: boolean; left: string | null; weekly: string | null }
+interface Figures { on: boolean; left: string | null; weekly: string | null; /** The money in their current accounts, when it lowered `left`. */ cap?: Pence }
 
 function figuresFor(state: UserState, snap: Snapshot): Figures {
   // No figures in private mode, or before any money in is known (no bank, or nothing read yet).
   const on = !privateModeOn(state) && snap.plan.incomeWeekly > 0;
   if (!on) return { on, left: null, weekly: null };
-  const left = snap.day.remainingWeek > 0 ? moneyLeft(snap.day.remainingWeek) : null;
-  return { on, left, weekly: snap.plan.budget > 0 ? money(snap.plan.budget) : null };
+  // Live, 3 Dec 2026: "You've got £485 left this week" with £37.83 in the bank. The same balance cap as "what can I spend today".
+  const capped = capByBalance(state, snap.day);
+  const left = capped.day.remainingWeek > 0 ? moneyLeft(capped.day.remainingWeek) : null;
+  return { on, left, weekly: snap.plan.budget > 0 ? money(snap.plan.budget) : null, ...(left && capped.cap !== undefined ? { cap: capped.cap } : {}) };
+}
+
+/** A reply that says what is left this week: when the balance held that figure down it says so, as "what can I spend today" does. */
+function kept(text: string, f: Figures): string {
+  return f.left && f.cap !== undefined ? `${text}\n${balanceCapLine(f.cap)}` : text;
 }
 
 function monthStart(today: string): string { return `${today.slice(0, 7)}-01`; }
@@ -215,7 +224,7 @@ function makeLastReply(t: string, snap: Snapshot, f: Figures): string | null {
       if (days > 0 && days <= 400) { weeks = Math.max(1, Math.ceil(days / 7)); when = MONTHS[idx].charAt(0).toUpperCase() + MONTHS[idx].slice(1); }
     }
   }
-  return copy.makeLast(f.weekly, f.left, weeks, when, runwayOn());
+  return kept(copy.makeLast(f.weekly, f.left, weeks, when, runwayOn()), f);
 }
 
 function allowanceReply(t: string, snap: Snapshot): string | null {
@@ -333,16 +342,16 @@ export function guidanceReply(state: UserState, raw: string, now: Date, snapFor:
   const t = plain(raw);
   if (!t || t.split(' ').length > MAX_WORDS) return null;
   const f = (): Figures => figuresFor(state, snapFor());
-  if (CREDIT_CARD.test(t)) { const left = f().left; return `${copy.CREDIT_CARD} ${left ? copy.creditCardFit(left) : copy.CREDIT_CARD_FIT_PLAIN}`; }
+  if (CREDIT_CARD.test(t)) { const fig = f(); return kept(`${copy.CREDIT_CARD} ${fig.left ? copy.creditCardFit(fig.left) : copy.CREDIT_CARD_FIT_PLAIN}`, fig); }
   const bnpl = BNPL.exec(t);
   // R4-16 / R8-5: the example payment in their own currency (three of £40 on a pound account, as before; never "three payments of ₦40").
   const part = exampleMinor(4000, 'lunch');
   if (bnpl) return `${copy.bnpl(BNPL_NAMES[bnpl[1]] ?? 'Buy now, pay later')} ${copy.bnplStillSpending(money(part), money(part * 3))}`;
   const uk = ukPerson(state);
-  if (OVERDRAFT.test(t)) return copy.overdraft(f().left, uk);
-  if (OVERDRAFT_USE.test(t)) return copy.overdraftUse(f().left);
+  if (OVERDRAFT.test(t)) { const fig = f(); return kept(copy.overdraft(fig.left, uk), fig); }
+  if (OVERDRAFT_USE.test(t)) { const fig = f(); return kept(copy.overdraftUse(fig.left), fig); }
   if (MAKE_MONEY.test(t)) return copy.MAKE_MONEY;
-  if (DECIDE.test(t)) return copy.decide(f().left);
+  if (DECIDE.test(t)) { const fig = f(); return kept(copy.decide(fig.left), fig); }
   if (ELI5.test(t)) return eli5Reply(t, state, snapFor(), now, f());
   if (ALLOWANCE.test(t)) return allowanceReply(t, snapFor());
   if (LAST.test(t) && LAST_ASK.test(t)) return makeLastReply(t, snapFor(), f());
@@ -350,7 +359,7 @@ export function guidanceReply(state: UserState, raw: string, now: Date, snapFor:
   // Terra round 3 (S1, S2): a definition, save or spend, putting aside for tax.
   const define = definitionReply(t, uk);
   if (define) return define;
-  if (saveOrSpendAsk(t) && t.split(' ').length <= 16 && !/\d/.test(t)) return copy.saveOrSpend(f().left);
+  if (saveOrSpendAsk(t) && t.split(' ').length <= 16 && !/\d/.test(t)) { const fig = f(); return kept(copy.saveOrSpend(fig.left), fig); }
   if (TAX_ASIDE.test(t)) return uk ? copy.TAX_SET_ASIDE : copy.taxSetAsideAbroad();
   return null;
 }

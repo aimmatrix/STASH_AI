@@ -177,6 +177,9 @@ export function balanceNoBank(addBank = false): string {
     : "I can't see a balance without a linked bank. Once it's linked, ask me again.";
 }
 
+/** A message Stash sends first (no balance figure in it): the figures were lowered to the money in their current accounts. */
+export const BY_BALANCE = "I'm going by what's in your account right now.";
+
 /** Hardening C5 (MON-4): the day's or week's figure was lowered to the money in their current accounts. */
 export function balanceCapLine(cap: number): string {
   return `Your current accounts have ${formatExact(cap)}, so I've kept to that.`;
