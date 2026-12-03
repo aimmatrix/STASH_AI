@@ -117,7 +117,7 @@ export const MERCHANTS: { pattern: RegExp; info: MerchantInfo }[] = [
   // --- Transport ---
   m(/UBER\s*\*?\s*(?:TRIP|RIDE)/i, 'UBER TRIP', 'Uber', 'Transport'),
   m(/\bUBER\b/i, 'UBER', 'Uber', 'Transport'),
-  m(/\bTFL\b|OYSTER/i, 'TFL', 'TfL', 'Transport'),
+  m(/\bTFL\b|OYSTER|^TRANSPORT FOR LONDON\b/i, 'TFL', 'TfL', 'Transport'),
   m(/TRAINLINE/i, 'TRAINLINE', 'Trainline', 'Transport'),
   m(/NATIONAL\s+RAIL|\bLNER\b|\bGWR\b|AVANTI|NORTHERN\s+RAIL/i, 'RAIL', 'Train', 'Transport'),
   m(/NATIONAL\s+EXPRESS|MEGABUS/i, 'COACH', 'Coach', 'Transport'),

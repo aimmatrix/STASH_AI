@@ -48,6 +48,7 @@
 //        (anything unclear: one line, up to SEND_TRIES; anything else is read as usual and nothing is set up)
 //   "my payees", "list all the current payees I have", "who can I pay" -> every saved account, one line each (name, bank, last four).
 // The bank is named only when Stash is sure of it (bank/payeeBank.ts); the thread keeps every such line without the bank.
+import { personInRecords } from './openChat';
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { CurrencyCode, Deps, OutboundKind, PayLinkTarget, Pence, ScheduledSend, SendOptions, SendRecord, UserState } from '../types';
 import { payLinkPaid } from '../request/payLinkPaid';
@@ -1891,6 +1892,10 @@ async function sendTalkTurn(state: UserState, raw: string, c: SendMoneyCtx): Pro
     const recs = (state.sends ?? []).filter((r) => !!r.payeeId && ids.has(r.payeeId) && (r.status === 'sent' || r.status === 'initiated'));
     // Nothing through Stash: the bank feed may still show a payment to them, so that answer (brain/openChat.ts) is left to give it.
     if (recs.length === 0) return false;
+    // Live retest, 3 Dec 2026: "how much have I sent Muhammad Usman" got "Through me you've sent Muhammad £30" and left out what the
+    // bank shows. A payment sent through Stash leaves their bank too, so when the bank's payments hold this person, that fuller answer
+    // (every payment to them, whichever way it was sent) is the one given (brain/openChat.ts personPaymentsReply).
+    if (personInRecords(state, typed.replace(/^my\s+/i, ''))) return false;
     const tz = timeZoneFor(state.profile);
     const shownRecs = recs.slice(-5).reverse();
     const lines = shownRecs.map((r) => `${pounds(r.amountMinor)} ${r.day === toLocalIsoDay(c.now, tz) ? 'today' : `on ${formatDayShort(r.day)}`}`);

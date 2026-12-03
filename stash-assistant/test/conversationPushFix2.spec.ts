@@ -102,7 +102,8 @@ describe('2. a breakdown adds up: money back is a line of its own', () => {
         const p = facts.spending[period];
         expect(p.moneyBack, period).toBe('£100');
         const sum = Object.values(p.byCategory).reduce((s, v) => s + pounds(v), 0) - pounds(p.moneyBack!);
-        expect(sum, `${period} ${JSON.stringify(p)}`).toBe(p.moreCameBackThanWentOut ? -pounds(p.moreCameBackThanWentOut) : pounds(p.total));
+        // (3 Dec 2026: a kind under £100 is shown to the penny beside a total in whole pounds, so the sum is within the rounding.)
+        expect(Math.abs(sum - (p.moreCameBackThanWentOut ? -pounds(p.moreCameBackThanWentOut) : pounds(p.total))), `${period} ${JSON.stringify(p)}`).toBeLessThanOrEqual(0.5);
       }
       for (const list of Object.values(facts.biggestPayments)) expect(list.map((x) => x.what).join(' '), JSON.stringify(list)).not.toMatch(/ZARA/i);
     });

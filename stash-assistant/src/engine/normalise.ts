@@ -17,6 +17,11 @@ const PROCESSOR = /^(?:APPLE\.COM\/BILL|ITUNES\.COM\/BILL|GOOGLE\s*\*|PAYPAL\s*\
 
 const TRAILING_NOISE = new Set(['GB', 'GBR', 'LONDON']);
 /**
+ * Live retest, 3 Dec 2026 (Monzo through Fena writes "Transport for London"): the trailing place was dropped and the name read
+ * "Transport For". A place after a joining word is part of the name ("TRANSPORT FOR LONDON", "UNIVERSITY OF LONDON"), never noise.
+ */
+const JOINING_WORDS = new Set(['FOR', 'OF', 'AND', '&', 'THE', 'AT', 'IN', 'DE', 'TO']);
+/**
  * REFUND_WORDS: the ONE list of words that say money in is money back (task 2.2), read by the TrueLayer adapter (a refund at the
  * door), engine/moves.ts (a card credit that is not a payment) and engine/refunds.ts (dropped to find the merchant). Upper case.
  */
@@ -98,7 +103,7 @@ function clean(raw: string): string {
   s = s.replace(/\s+\d+\s+OF\s+\d+$/, '').replace(/\s+\d+\/\d+$/, '');
   const tokens = s.split(' ').filter(Boolean);
   let kept = tokens.filter((tok, i) => i === 0 || !(isNoiseToken(tok) || BANK_REF_TOKENS.has(tok)));
-  while (kept.length > 1 && TRAILING_NOISE.has(kept[kept.length - 1])) kept.pop();
+  while (kept.length > 1 && TRAILING_NOISE.has(kept[kept.length - 1]) && !JOINING_WORDS.has(kept[kept.length - 2])) kept.pop();
   kept = stripMonthWord(dropPayMonths(kept), tokens);
   let out = kept.join(' ');
   const stripped = out.replace(SUFFIX_WORDS, '');
@@ -245,11 +250,14 @@ export function isCompanyName(name: string): boolean {
     .some((w) => COMPANY_WORDS.has(w) || (w.length >= 3 && /^[A-Z]+$/.test(w) && !/[AEIOUY]/.test(w)));
 }
 
+const NOT_IN_A_NAME = new Set(['FOR', 'OF', 'AND', 'THE', 'AT', 'TO', 'FROM', 'WITH']);
 function looksLikePersonName(key: string): boolean {
   const words = key.toUpperCase().replace(/\./g, '').split(' ').filter(Boolean);
   if (words.length && TITLES.has(words[0])) words.shift();
   if (words.length < 2 || words.length > 3) return false;
   if (isOrganisationName(words.join(' '))) return false;
+  // (Live retest, 3 Dec 2026: a 10p credit from "Transport for London" read as a person. A joining word is in no person's name.)
+  if (words.some((w) => NOT_IN_A_NAME.has(w))) return false;
   if (!words.every((w) => /^[A-Z][A-Z'-]*$/.test(w))) return false;
   // Initials alone ('B S A') are a name too: asked about, never silently counted. Otherwise the surname is a word.
   return words[words.length - 1].length >= 2 || words.every(isInitial);

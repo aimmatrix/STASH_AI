@@ -10,7 +10,7 @@ import { refresh } from '../src/brain/context';
 import { spendingBetween } from '../src/brain/openChat';
 import { codeAnswer, kindPeriodReply } from '../src/brain/askAnswers';
 import { periodOf } from '../src/brain/askRead';
-import { formatMoney } from '../src/money';
+import { formatSpent } from '../src/money';
 import type { IntentResult, IsoDay, Txn } from '../src/types';
 import * as askCopy from '../src/copy/ask';
 
@@ -247,6 +247,6 @@ describe('formatting kept honest', () => {
     const snap = w.snap();
     const ms = `${snap.today.slice(0, 8)}01` as IsoDay;
     const shop = spendingBetween(w.s(), snap, ms, snap.today).byCat.get('Shopping') ?? 0;
-    expect(await w.ask('how much on shopping this month')).toContain(shop > 0 ? formatMoney(shop) : 'Nothing on shopping');
+    expect(await w.ask('how much on shopping this month')).toContain(shop > 0 ? formatSpent(shop) : 'Nothing on shopping'); // (3 Dec 2026: to the penny under £100)
   });
 });

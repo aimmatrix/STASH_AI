@@ -12,7 +12,7 @@ const CANT_WEEK = /^I can't answer that exactly, but here's your week: /;
 type Row = [q: string, head: string | RegExp, lines: string[]];
 const ROWS: Row[] = [
   ["how much did i spend at tesco this week", "*£125.10 at Tesco this week so far.*", ["TESCO PFS £45", "TESCO STORES £43.60", "TESCO PETROL £30", "TESCO EXPRESS £6.50"]],
-  ["how much at tescos this week", CANT, []],
+  ["how much at tescos this week", "*£125.10 at Tesco this week so far.*", ["TESCO PFS £45", "TESCO STORES £43.60", "TESCO PETROL £30", "TESCO EXPRESS £6.50"]], // (3 Dec 2026: a slip from a shop they pay is that shop, brain/slips.ts)
   ["how much did i spend at sainsburys this week", "*£21 at Sainsbury's this week so far.*", []],
   ["how much did i spend at sainsbury's this week", "*£21 at Sainsbury's this week so far.*", []],
   ["how much did i spend at js this week", "*£21 at Sainsbury's this week so far.*", []],
@@ -43,7 +43,7 @@ const ROWS: Row[] = [
   ["how much did i spend at depop this week", CANT, []],
   ["how much did i spend at selfridges this week", CANT, []],
   ["how much did i spend at waitrose this week", CANT, []],
-  ["how much did i spend at tescp this week", CANT, []],
+  ["how much did i spend at tescp this week", "*£125.10 at Tesco this week so far.*", ["TESCO PFS £45", "TESCO STORES £43.60", "TESCO PETROL £30", "TESCO EXPRESS £6.50"]],
   ["how much did i spend at boots this week", "*£15.49 at Boots this week so far.*", ["BOOTS PHARMACY £8.99", "BOOTS £6.50"]],
   ["how much did i spend at boots opticians this week", "*£120 at Boots Opticians this week so far.*", []],
   ["how much did i spend at next this week", "*£40 at Next this week so far.*", []],
@@ -56,7 +56,7 @@ const ROWS: Row[] = [
   ["how much did i spend at tesco last month", "*£201 at Tesco last month (October).*", []],
   ["how much did i spend at tesco in october", "*£201 at Tesco in October.*", []],
   ["how much did i spend on uber this week", "*£36.25 at Uber this week so far.*", ["UBER EATS £23.50", "UBER TRIP £12.75"]],
-  ["how much did i spend on uber eats this week", "*£24 at Uber Eats this week so far.*", []],
+  ["how much did i spend on uber eats this week", "*£23.50 at Uber Eats this week so far.*", []],
   ["how much did i spend at co-op this week", "*£8.99 at Co-op this week so far.*", []],
   ["how much did i spend at the co-op this week", "*£8.99 at Co-op this week so far.*", []],
   ["how much did i spend at coop this week", "*£8.99 at Co-op this week so far.*", []],

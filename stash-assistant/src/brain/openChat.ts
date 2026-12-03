@@ -20,7 +20,7 @@ import { bankNameWords, inBank, namedBank } from './bankScope';
 import { whenRead } from './balanceTurn';
 import { timeZoneFor } from '../bank/countries';
 import { saysOwnMove } from '../bank/own';
-import { formatExact, formatMoney } from '../money';
+import { formatExact, formatMoney, formatSpent } from '../money';
 import { moneyLeft } from '../copy/format';
 import { addDays, diffDays, formatDayShort } from '../clock';
 import { obligationTxnIds } from '../engine/analyse';
@@ -34,6 +34,10 @@ import { privateModeOn } from '../lock/privateMode';
 /** Review fix 2 (finding 7): said to the model in place of what is left, when the balance holds it down and private mode is on. */
 export const LEFT_LOCKED_NOTE = 'What is left today and this week is held down by their bank balance, which is private here: never give a figure for it; tell them to text "what can I spend today".';
 import * as listCopy from '../copy/spendList';
+import { kindsOf, periodOf } from './askRead';
+import { fixSlips, nearNames } from './slips';
+import { lookupMerchant } from '../fixtures/merchants';
+import { periodRange } from './askAnswers';
 
 type Env = Record<string, string | undefined>;
 
@@ -374,8 +378,11 @@ export function moneyFacts(state: UserState, snap: Snapshot, o: { ask?: string }
   const dates = new Set<string>();
   const fig = (p: Pence, word: string): string => {
     const abs = Math.abs(Math.round(p));
-    figures.add(`${formatMoney(abs)} ${word}`); figures.add(`${formatExact(abs)} ${word}`);
-    return formatMoney(abs);
+    // (Live retest, 3 Dec 2026: what was spent is to the penny under 100 whole units; a model said "£29" for £29.25. The rounded form
+    // of such a figure is no longer one the guard lets through.)
+    const shown = word === 'spent' ? formatSpent(abs) : formatMoney(abs);
+    figures.add(`${shown} ${word}`); figures.add(`${formatExact(abs)} ${word}`);
+    return shown;
   };
   const figLeft = (p: Pence): string => {
     const abs = Math.abs(Math.round(p));
@@ -485,7 +492,7 @@ export function moneyFacts(state: UserState, snap: Snapshot, o: { ask?: string }
   const cmp = (now: number, before: number) => {
     const diff = Math.abs(now - before);
     // The difference is neither left nor spent: 'more than' reads to the checker as over, 'less than' as left. Both are allowed.
-    fig(diff, 'over'); fig(diff, 'left');
+    for (const word of ['over', 'left']) { figures.add(`${formatSpent(diff)} ${word}`); figures.add(`${formatExact(diff)} ${word}`); }
     const n = fig(now, 'spent'); const b = fig(before, 'spent'); const d = fig(diff, 'spent');
     const nowIs = now > before ? 'more' : now < before ? 'less' : 'the same';
     return { now: n, before: b, nowIs, sayItLike: nowIs === 'the same' ? `${n}, the same as before` : `${n}, ${d} ${nowIs} than before (${b})` };
@@ -859,6 +866,17 @@ const PERIOD_WORDS = /\b(?:today|yesterday|this week|last week|(?:last|past) \d{
 const LATEST_DEFAULT = 10;
 const LATEST_MAX = 30;
 
+/**
+ * The time a list names beyond the few plain words (today, this week, last month...): two dates, one date, a month by name, since a
+ * date, a year, as the ask reader reads them (askRead.ts periodOf, askAnswers.ts periodRange). Null when none, or one still to come.
+ */
+function namedRange(t: string, snap: Snapshot): { from: IsoDay; to: IsoDay; words: string } | null {
+  if (/\b(?:today|yesterday|this week|last week|this month|last month|(?:last|past) \d{1,2} days)\b/.test(t)) return null;
+  const p = periodOf(t);
+  if (!p || !('span' in p || 'sinceDate' in p || 'date' in p || 'month' in p || 'calYear' in p || 'year' in p || 'monthsAgo' in p || 'weeksAgo' in p || 'daysAgo' in p)) return null;
+  return periodRange(p, snap);
+}
+
 /** For the router's early step: a list ask that names a bank or asks for the latest payments (never a period's other questions). */
 export function earlyListAsk(raw: string, state: UserState): boolean {
   const scope = namedBank(raw, state);
@@ -869,16 +887,28 @@ export function earlyListAsk(raw: string, state: UserState): boolean {
   return PERIOD_WORDS.test(t) ? /\b(?:today|yesterday|this week|last week|this month|last month|(?:last|past) \d{1,2} days)\b/.test(t) : LATEST_ASK.test(t) || !!scope;
 }
 
+/** A list of payments in a named time ("food transactions from 1 to 3 november and their total"): the code's own before any model. */
+export function rangeListAsk(raw: string, state: UserState, snap: Snapshot): boolean {
+  const scope = namedBank(raw, state);
+  const t = (scope ? scope.rest : raw).toLowerCase().replace(/[’']/g, "'");
+  return LATEST_WORDS.test(t) && /\b(?:list|show|see|view|give me|get|my|all)\b/.test(t) && !/\bpayments? (?:to|from)\b/.test(t) && !!namedRange(t, snap);
+}
+
 export function spendListReply(raw: string, state: UserState, snap: Snapshot): string | null {
   // Owner, 30 Nov 2026 (Lunch Flow, Chase UK): "what are my Chase transactions" answered "£972 spent this week" from two OTHER banks, and
   // "show me my last 10 transactions" answered "Nothing spent this week" (it was Monday morning). Named bank: that bank's payments only
   // (brain/bankScope.ts). Transactions with no period: the latest ones, whatever the week (latestListReply).
   const scope = namedBank(raw, state);
   const t = (scope ? scope.rest : raw).toLowerCase().replace(/[’']/g, "'");
-  if (LATEST_WORDS.test(t) && (LATEST_ASK.test(t) || !!scope) && !PERIOD_WORDS.test(t) && !/\b(?:how much|how many|biggest|largest|total)\b/.test(t)) {
+  // (worked out first: a list in a named time is never the latest ten)
+  const named = LATEST_WORDS.test(t) || /\b(?:list|show|give me|what (?:are|were))\b/.test(t) ? namedRange(t, snap) : null;
+  if (LATEST_WORDS.test(t) && (LATEST_ASK.test(t) || !!scope) && !PERIOD_WORDS.test(t) && !named && !/\b(?:how much|how many|biggest|largest|total)\b/.test(t)) {
     return latestListReply(t, state, snap, scope);
   }
-  const periodList = LATEST_WORDS.test(t) && /\b(?:today|yesterday|this week|last week|this month|last month|(?:last|past) \d{1,2} days)\b/.test(t) && !/\b(?:how much|how many|biggest|largest|total|top)\b/.test(t);
+  // Live retest, 3 Dec 2026: "show food transactions from 1 to 3 November 2026 and their total" was answered with this week's payments.
+  // A list that names another time (two dates, one date, a month, "since 20 nov": askRead.ts periodOf) is that time's, and one kind of
+  // spending ("food transactions") is that kind's only.
+  const periodList = !!named || (LATEST_WORDS.test(t) && /\b(?:today|yesterday|this week|last week|this month|last month|(?:last|past) \d{1,2} days)\b/.test(t) && !/\b(?:how much|how many|biggest|largest|total|top)\b/.test(t));
   if (!periodList && !/\b(?:list|show|what (?:are|were)|give me|all)\b.*\b(?:spen[dt]|spends|spending|payments|transactions|purchases|bought)\b|\bwhat did i (?:spend|buy)\b.*\b(?:all|everything|each)\b|\bwhat (?:did|have) i (?:spend|spent|buy|bought)(?: (?:money )?on)?\b.*\b(?:today|yesterday|this week|last week)\b/.test(t)) return null;
   // A month is long: its newest MONTH_LINES payments, then what the rest come to (owner, 30 Nov: "my transactions this month").
   const MONTH_LINES = 15;
@@ -891,7 +921,8 @@ export function spendListReply(raw: string, state: UserState, snap: Snapshot): s
   // Second review (17 Nov 2026, finding 6d): "in the last 30 days" (1 to 90), counted back from today.
   const lastDays = /\b(?:last|past) (\d{1,2}) days\b/.exec(t);
   const n = lastDays ? Number(lastDays[1]) : 0;
-  const [from, to, label]: [IsoDay, IsoDay, string] = n >= 1 && n <= 90 ? [addDays(today, -(n - 1)), today, `in the last ${n} days`]
+  const [from, to, label]: [IsoDay, IsoDay, string] = named ? [named.from, named.to, named.words]
+    : n >= 1 && n <= 90 ? [addDays(today, -(n - 1)), today, `in the last ${n} days`]
     : /\byesterday\b/.test(t) ? [addDays(today, -1), addDays(today, -1), 'yesterday']
     : /\btoday\b/.test(t) ? [today, today, 'today']
     : /\blast week\b/.test(t) ? [addDays(snap.plan.weekStart, -7), addDays(snap.plan.weekStart, -1), 'last week']
@@ -899,7 +930,11 @@ export function spendListReply(raw: string, state: UserState, snap: Snapshot): s
     : /\blast month\b/.test(t) ? [`${addDays(`${today.slice(0, 7)}-01` as IsoDay, -1).slice(0, 7)}-01` as IsoDay, addDays(`${today.slice(0, 7)}-01` as IsoDay, -1), 'last month']
     : [snap.plan.weekStart, today, 'this week'];
   const fits = scope ? inBank(state, scope.bank) : () => true;
-  const txns = (snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns).filter((x) => isSpend(x) && fits(x) && x.date >= from && x.date <= to);
+  const kinds = named ? kindsOf(t) : [];
+  const kind = kinds.length === 1 ? kinds[0]! : null;
+  const ofKind = (x: Txn) => !kind || x.category === kind.category;
+  const txns = (snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns).filter((x) => isSpend(x) && fits(x) && ofKind(x) && x.date >= from && x.date <= to);
+  if (named && txns.length === 0) return `Nothing spent${kind ? ` on ${kind.word}` : ''}${scope ? ` on ${scope.label}` : ''} ${label} that I can see.`;
   if (txns.length === 0) {
     if (banksOf(state).length === 0) return listCopy.noBankList(label);
     // Not a dead end: what came last, so the person sees their bank is being read (owner, 30 Nov: "it just feels stale").
@@ -912,7 +947,7 @@ export function spendListReply(raw: string, state: UserState, snap: Snapshot): s
     return `Nothing spent ${label}${scope ? ` on ${scope.label}` : ''} yet. ${latest}`;
   }
   const total = txns.reduce((sum, x) => sum - x.amount, 0);
-  const monthly = label === 'this month' || label === 'last month';
+  const monthly = label === 'this month' || label === 'last month' || (!!named && txns.length > 20);
   const newestFirst = [...txns].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.amount - b.amount));
   const listed = monthly ? newestFirst.slice(0, MONTH_LINES) : txns;
   const rest = monthly ? newestFirst.slice(MONTH_LINES) : [];
@@ -929,12 +964,12 @@ export function spendListReply(raw: string, state: UserState, snap: Snapshot): s
   // Whole pounds still read "£15" (formatExact). The allowance figures elsewhere keep their rounding.
   const head = counted !== null && counted < total
     ? `${formatExact(total)} spent ${label}. ${formatExact(counted)} of it counts towards ${label === 'today' ? "today's" : "this week's"} amount; the rest is bills and other payments that don't.`
-    : `${formatExact(total)} spent ${label}${scope ? ` on ${scope.label}` : ''}${((p, q) => (p > 0 || q > 0 ? ` (${[p > 0 ? `${formatExact(p)} of it still pending` : '', q > 0 ? `${formatExact(q)} of it sent to people` : ''].filter(Boolean).join('; ')})` : ''))(txns.filter((x) => x.pending).reduce((s2, x) => s2 - x.amount, 0), txns.filter((x) => isPersonToPerson(x)).reduce((s2, x) => s2 - x.amount, 0))}, bills included:`;
+    : `${formatExact(total)} spent${kind ? ` on ${kind.word}` : ''} ${label}${scope ? ` on ${scope.label}` : ''}${((p, q) => (p > 0 || q > 0 ? ` (${[p > 0 ? `${formatExact(p)} of it still pending` : '', q > 0 ? `${formatExact(q)} of it sent to people` : ''].filter(Boolean).join('; ')})` : ''))(txns.filter((x) => x.pending).reduce((s2, x) => s2 - x.amount, 0), txns.filter((x) => isPersonToPerson(x)).reduce((s2, x) => s2 - x.amount, 0))}${kind ? ':' : ', bills included:'}`;
   const restLine = rest.length > 0 ? `\n\n+ ${rest.length} earlier payment${rest.length > 1 ? 's' : ''} ${label} (${formatExact(rest.reduce((sum, x) => sum - x.amount, 0))})` : '';
   // (Sol round 6: "chase transactions this month" left out all the money that came in. A transactions list says it, with how to see it.)
   const inWords = /\b(?:transactions?|statement|activity|everything)\b/.test(t);
   const came = inWords ? (snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns).filter((x) => x.amount > 0 && fits(x) && x.date >= from && x.date <= to && x.type !== 'transfer_own' && x.type !== 'cash_manual') : [];
-  const inLine = came.length > 0 ? `\n\nMoney in ${label}: ${formatExact(came.reduce((sum, x) => sum + x.amount, 0))} (${came.length} payment${came.length > 1 ? 's' : ''}). Ask "what came into ${scope ? `my ${bankNameWords(scope.label)[0] ?? 'bank'}` : 'my bank'} ${label}" for the list.` : '';
+  const inLine = came.length > 0 ? `\n\nMoney that came in ${label}: ${formatExact(came.reduce((sum, x) => sum + x.amount, 0))} (${came.length} payment${came.length > 1 ? 's' : ''}). Ask "what came into ${scope ? `my ${bankNameWords(scope.label)[0] ?? 'bank'}` : 'my bank'} ${label}" for the list.` : '';
   return `${head}\n\n${blocks.join('\n\n')}${restLine}${inLine}`;
 }
 
@@ -1016,79 +1051,215 @@ const PERSON_ASKS: { re: RegExp; dir: 'out' | 'in'; kind: 'did' | 'last' | 'sum'
 ];
 const NOT_A_NAME = /\b(?:anyone|anybody|someone|somebody|people|everyone|everybody|friends?|person|myself|savings?|accounts?|bills?|rent|subscriptions?|it|that|this|them|him|her|you|stash|much|money|bank|card)\b/;
 
+/**
+ * Live retest, 3 Dec 2026: "has Abba Usman sent me anything" (answered "Nobody owes you anything"), "what incoming bank payments from
+ * Abba Usman are in my Chase and Monzo history" (the latest ten payments), "how much did I send Muhammad Usman on Monzo in November"
+ * ("I can't work that one out"). A question that is none of the fixed shapes is still about one person when it holds the name of someone
+ * in the payments and a word about paying. Read loosely: the person by their name in the records (a slip in it allowed, "juniad"),
+ * the way by the words round the name (to / from, "sent me", "I paid"; neither: both ways), the time by the ask reader (a month, two
+ * dates, "since 20 nov"). Never a request to pay (a text that starts "send", "pay"... or holds an amount), an owe or a split.
+ */
+const PAY_WORDS_ASK = /\b(?:sent|send|sends|sending|paid|pay|pays|paying|payments?|gave|give|given|transfer|transfers|transferred|got|get|received|receive|money|anything|something|incoming|outgoing|came in|come in)\b/;
+const NOT_PERSON_ASK = /[£$€₦]\s?\d|\b\d+(?:\.\d+)?\s?(?:quid|pounds?|p|k)\b|\b(?:owe|owes|owed|owing|request|requested|split|remind|reminder|link|details|sort code|account number|save|saved|add|remove|delete|forget|goal|goals|budget)\b/;
+const ACTION_LEAD = /^(?:(?:please|pls|plz|can you|could you|will you|i want to|i need to|i'd like to|id like to|let'?s)\s+)*(?:send|pay|transfer|move|give|request|charge|ask)\b/;
+/** Words of a question that are never (part of) the person asked about, however a name in the records reads. */
+const ASK_WORDS = new Set(('how much many have has had did do does i ive me my mine the a an to from for of in on at and or any anything something ever all total altogether '
+  + 'sent send sends sending paid pay pays paying payment payments gave give given transfer transfers transferred got get received receive money bank banks account accounts history '
+  + 'incoming outgoing came come in out what when which who whats was were is are it that this these those last latest recent recently lately first time times year years month months '
+  + 'week weeks day days today yesterday since between through until till across both show list tell see can could would will may might been being there their them they he she him her '
+  + 'you your so far yet already back please pls thanks made make by with about into over during so far total sum amount lot more less than not no yes ok okay hey also just only '
+  + 'january february march april june july august september october november december jan feb mar apr jun jul aug sep sept oct nov dec monday tuesday wednesday thursday friday saturday sunday').split(' '));
+
+type PersonAsk = { dir: 'out' | 'in' | 'both'; kind: 'did' | 'last' | 'sum'; who: string[]; period?: string; loose?: true };
+
+/** The people of the records as the names their payments carry (personOf), each with its lower-case words. */
+function peopleOf(txns: readonly Txn[]): { words: string[]; value: string }[] {
+  const seen = new Map<string, { words: string[]; value: string }>();
+  for (const x of txns) {
+    const name = personOf(x);
+    if (name && !seen.has(name.toLowerCase())) seen.set(name.toLowerCase(), { words: name.toLowerCase().split(/[^\p{L}\p{N}']+/u).filter(Boolean), value: name });
+  }
+  return [...seen.values()];
+}
+
+/**
+ * "has anyone sent me money", "who sent me money this month", "who paid me last week": the people who sent money, each with their total,
+ * most first. Live retest, 3 Dec 2026: the first got "I'm not sure what you mean" (a model is never shown a person's name, so only
+ * code can say who). With no time said: the last 30 days.
+ */
+const WHO_SENT = /^(?:and |so |ok |okay )?(?:(?:has|have|did|does) (?:anyone|anybody|any one|someone|somebody|any ?body) (?:else )?(?:sent|send|paid|pay|transferred|transfer|given|give) me\b|who(?:'s| has| have| all)? (?:sent|paid|transferred|gave|given) me\b|who (?:did|have) i (?:get|got|receive|received) (?:money|payments?) from\b|who(?:'s| has| have)? (?:been )?(?:sending|paying) me\b)/;
+export function whoSentReply(raw: string, state: UserState, snap: Snapshot): string | null {
+  const scope = namedBank(raw, state);
+  const t = fixSlips((scope ? scope.rest : raw).toLowerCase().replace(/[’']/g, "'").replace(/[?.!]+$/, '').replace(/\s+/g, ' ').trim());
+  if (!WHO_SENT.test(t) || /\b(?:owe|owes|request|requests|link|split|next|will|due)\b/.test(t)) return null;
+  const today = snap.today;
+  const named = namedRange(t, snap);
+  const said = /\b(?:today|yesterday|this week|last week|this month|last month|(?:last|past) \d{1,2} days)\b/.test(t);
+  const [from, to, label] = named ? [named.from, named.to, named.words] : said ? periodOf2(t, snap, 'this month') : [addDays(today, -29), today, 'in the last 30 days'];
+  const fits = scope ? inBank(state, scope.bank) : () => true;
+  const xs = (snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns)
+    .filter((x) => x.amount > 0 && x.date >= from && x.date <= to && fits(x) && !isOwnMove(x) && x.type !== 'transfer_own' && !isRefundCredit(x) && !!personOf(x));
+  const at = scope ? ` on ${scope.label}` : '';
+  if (xs.length === 0) return `Nobody sent you money${at} ${label}, from what your bank shows.`;
+  const by = new Map<string, { name: string; total: Pence; n: number; last: IsoDay }>();
+  for (const x of xs) {
+    const name = personOf(x)!;
+    const g = by.get(name.toLowerCase()) ?? { name, total: 0, n: 0, last: x.date };
+    g.total += x.amount; g.n += 1; if (x.date > g.last) g.last = x.date;
+    by.set(name.toLowerCase(), g);
+  }
+  const rows = [...by.values()].sort((a, b) => b.total - a.total || (a.last < b.last ? 1 : -1));
+  const total = xs.reduce((s2, x) => s2 + x.amount, 0);
+  const line = (g: { name: string; total: Pence; n: number; last: IsoDay }) => `${clip(g.name)}: ${formatExact(g.total)}${g.n > 1 ? ` (${g.n} payments, last ${formatDayShort(g.last)})` : `, ${formatDayShort(g.last)}`}`;
+  if (rows.length === 1) return `Yes: ${line(rows[0]!).replace(': ', ' sent you ')}${at ? `${at}` : ''} ${label}.`.replace(/\s+\./, '.');
+  const more = rows.length > 10 ? `\n+ ${rows.length - 10} more` : '';
+  return `${rows.length} people sent you ${formatExact(total)}${at} ${label}:\n${rows.slice(0, 10).map(line).join('\n')}${more}`;
+}
+
+/** Someone in the bank payments goes by this typed name (a slip in it allowed): the bank's records can answer a question about them. */
+export function personInRecords(state: UserState, typed: string): boolean {
+  const words = typed.toLowerCase().split(/[^\p{L}\p{N}']+/u).filter((w) => w.length >= 2);
+  return words.length > 0 && words.length <= 4 && nearNames(words, peopleOf(state.txns.filter((x) => !isOwnMove(x) && x.type !== 'transfer_own'))).length > 0;
+}
+
+function looseAsk(t: string, people: { words: string[]; value: string }[]): PersonAsk | null {
+  if (!PAY_WORDS_ASK.test(t) || NOT_PERSON_ASK.test(t) || ACTION_LEAD.test(t) || t.split(' ').length > 22) return null;
+  const tokens = t.split(/[^\p{L}\p{N}']+/u).filter(Boolean);
+  // The words that could be a name: none of the question's own, and each the start of (or a slip from) a word of some person's name.
+  const known = new Set(people.flatMap((p) => p.words));
+  const fitsSome = (w: string) => w.length >= 3 && nearNames([w], people).length > 0;
+  const who = tokens.filter((w) => (!ASK_WORDS.has(w) || (known.has(w) && w.length >= 4 && !/^(?:will|bill|mark|grant|rich|penny|pat|may|june|april|august|sent|paid|give|just|last)$/.test(w))) && fitsSome(w));
+  if (who.length === 0 || who.length > 4) return null;
+  // Every other word must be one of a question's: a leftover word ("tesco", "netflix", "holiday") means it is about something else.
+  if (tokens.some((w) => !ASK_WORDS.has(w) && !who.includes(w) && !/^\d{1,4}(?:st|nd|rd|th)?$/.test(w))) return null;
+  const NAME = `(?:${who.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`;
+  const inWay = new RegExp(`\\bfrom (?:\\w+ ){0,2}?${NAME}\\b|\\b${NAME}(?: \\w+)? (?:has |have |had |did |ever |just |last |already |even )*(?:sent|send|sends|paid|pay|pays|gave|give|given|transferred|transfer)\\b|\\b(?:did|have|has) i (?:ever |just |even )?(?:get|got|receive|received)\\b|\\b(?:came|come|coming) in\\b|\\bincoming\\b|\\breceived?\\b|\\b(?:sent|send|paid|pay|pays|gave|give|given|transferred|transfer)(?: to)? me\\b`).test(t);
+  const outWay = new RegExp(`\\bto (?:\\w+ ){0,2}?${NAME}\\b|\\bi(?:'ve| have| did| had)? (?:ever |just |already |even |last )*(?:sent|send|paid|pay|gave|give|given|transferred|transfer)\\b|\\b(?:pay|paid|sent|send|gave|give|given|transferred|transfer) (?:\\w+ ){0,2}?${NAME}\\b|\\boutgoing\\b`).test(t);
+  const dir = inWay && !outWay ? 'in' : outWay && !inWay ? 'out' : 'both';
+  const kind = /\bwhen\b|\blast time\b/.test(t) ? 'last' : /\bhow much\b|\btotal\b|\baltogether\b|\bin all\b|\bsum\b|\badd up\b/.test(t) ? 'sum' : 'did';
+  return { dir, kind, who, loose: true };
+}
+
 export function personPaymentsReply(raw: string, state: UserState, snap: Snapshot): string | null {
   const scope = namedBank(raw, state);
-  const t = (scope ? scope.rest : raw).toLowerCase().replace(/[’']/g, "'").replace(/[?.!]+$/, '').replace(/^(?:and|so|ok|okay|hey|also)\s+/, '').replace(/\s+/g, ' ').trim();
-  let hit: { dir: 'out' | 'in'; kind: 'did' | 'last' | 'sum'; who: string; period?: string } | null = null;
-  for (const a of PERSON_ASKS) {
-    const m = a.re.exec(t);
-    if (m) { hit = { dir: a.dir, kind: a.kind, who: m[1]!, ...(m[2] ? { period: m[2] } : {}) }; break; }
-  }
-  if (!hit) return null;
-  const who = hit.who.replace(/\b(?:my|the|mate|friend|brother|sister|cousin|uncle|aunt|auntie)\b/g, ' ').replace(/[^\p{L}\p{N}' -]/gu, ' ').replace(/\s+/g, ' ').trim();
-  const words = who.split(' ').filter((w) => w.length >= 2);
-  if (words.length === 0 || words.length > 4 || NOT_A_NAME.test(who)) return null;
+  const t0 = (scope ? scope.rest : raw).toLowerCase().replace(/[’']/g, "'").replace(/[?.!]+$/, '').replace(/^(?:and|so|ok|okay|hey|also)\s+/, '').replace(/\s+/g, ' ').trim();
   const today = snap.today;
+  const all0 = (snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns).filter((x) => x.date <= today);
+  let hit: PersonAsk | null = null;
+  for (const a of PERSON_ASKS) {
+    const m = a.re.exec(t0);
+    if (!m) continue;
+    const who = m[1]!.replace(/\b(?:my|the|mate|friend|brother|sister|cousin|uncle|aunt|auntie)\b/g, ' ').replace(/[^\p{L}\p{N}' -]/gu, ' ').replace(/\s+/g, ' ').trim();
+    const words = who.split(' ').filter((w) => w.length >= 2);
+    if (words.length === 0 || words.length > 4 || NOT_A_NAME.test(who)) break;
+    hit = { dir: a.dir, kind: a.kind, who: words, ...(m[2] ? { period: m[2] } : {}) };
+    break;
+  }
+  // (Two or more linked banks named, "across chase and monzo": every bank, so their names are no part of the question.)
+  const bankWords = scope ? [] : banksOf(state).flatMap((b) => bankNameWords(bankLabel(state, b)).slice(0, 1));
+  const tLoose = fixSlips(bankWords.reduce((x, w) => x.replace(new RegExp(`\\b${w}(?:'s)?\\b`, 'g'), ' '), t0).replace(/[,;:()"]/g, ' ').replace(/\s+/g, ' ').trim());
+  const withPeople = all0.filter((x) => !isOwnMove(x) && x.type !== 'transfer_own' && !!personOf(x));
+  // (A fixed shape whose "name" holds more than the name, "muhammad usman in november", is read loosely: the name, then the time.)
+  const everyone = peopleOf(all0);
+  if (hit && nearNames(hit.who, everyone).length === 0) hit = looseAsk(tLoose, everyone) ?? hit;
+  if (!hit) hit = looseAsk(tLoose, everyone);
+  if (!hit) return null;
+  const words = hit.who;
   const fits = scope ? inBank(state, scope.bank) : () => true;
   const sign = hit.dir === 'out' ? -1 : 1;
-  const withPeople = (snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns)
-    .filter((x) => x.date <= today && fits(x) && !isOwnMove(x) && x.type !== 'transfer_own' && !!personOf(x));
-  // Whole words from their start: "jun" is Junaid, "dikko" is Junaid Dikko; a word of two letters must be the whole word ("al" is not Alan).
-  const named = (x: Txn) => { const parts = personOf(x)!.toLowerCase().split(/[^\p{L}\p{N}']+/u); return words.every((w) => parts.some((q) => (w.length >= 3 ? q.startsWith(w) : q === w))); };
-  const theirs = withPeople.filter(named);
-  if (theirs.length === 0) return null;
+  // Whole words from their start: "jun" is Junaid, "dikko" is Junaid Dikko; a word of two letters must be the whole word ("al" is not
+  // Alan). With nobody by that spelling, a slip from a name ("juniad", "abubakr") is that person (brain/slips.ts nearNames).
+  const fitting = new Set(nearNames(words, peopleOf(withPeople)).map((n) => n.toLowerCase()));
+  const theirs = withPeople.filter((x) => fits(x) && fitting.has(personOf(x)!.toLowerCase()));
+  if (theirs.length === 0) {
+    // Their own account by its name ("how much have I sent <my own name>"): moves between their accounts, said as that.
+    const own = all0.filter((x) => fits(x) && (isOwnMove(x) || x.type === 'transfer_own') && nearNames(words, [{ words: `${x.counterparty ?? ''} ${x.description ?? ''}`.toLowerCase().split(/[^\p{L}\p{N}']+/u).filter(Boolean), value: 1 }]).length > 0);
+    if (own.length === 0) {
+      // In the records, but not at the bank named: said, never "I can't work that one out".
+      if (scope && withPeople.some((x) => fitting.has(personOf(x)!.toLowerCase()))) {
+        const elsewhere = withPeople.filter((x) => fitting.has(personOf(x)!.toLowerCase())).sort((a, b) => (a.date < b.date ? 1 : -1))[0]!;
+        return `I can't see any payments with ${personOf(elsewhere)} on ${scope.label}. The last one anywhere was ${formatExact(Math.abs(elsewhere.amount))} on ${formatDayShort(elsewhere.date)}${bankOfLine(state)?.(elsewhere) ?? ''}.`;
+      }
+      return null;
+    }
+    const newest = [...own].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+    const outs = newest.filter((x) => x.amount < 0);
+    const bankOf0 = scope ? null : bankOfLine(state);
+    const line = (x: Txn) => `${formatExact(Math.abs(x.amount))} ${x.amount < 0 ? 'out' : 'in'} on ${formatDayShort(x.date)}${bankOf0 ? bankOf0(x) : ''}`;
+    return `That name is on moves between your own accounts, which I don't count as spending or as money sent to someone. ${outs.length > 0 ? `${formatExact(outs.reduce((s2, x) => s2 - x.amount, 0))} moved out in ${outs.length} payment${outs.length > 1 ? 's' : ''}. ` : ''}The latest: ${newest.slice(0, 3).map(line).join('; ')}.`;
+  }
   const month0 = `${today.slice(0, 7)}-01` as IsoDay;
   const p = hit.period?.replace(/^(?:in the |over the )/, '');
-  const [from, to, label]: [IsoDay, IsoDay, string] = p === 'this year' ? [`${today.slice(0, 4)}-01-01` as IsoDay, today, 'this year']
+  // (A loose question's time is whatever the ask reader reads: "in november", "from 1 to 3 nov", "since 20 nov", "this year".)
+  const loosePeriod = hit.loose ? periodOf(tLoose) : null;
+  const looseRange = loosePeriod ? periodRange(loosePeriod, snap) : null;
+  if (hit.loose && loosePeriod && !looseRange) return null;
+  const [from, to, label]: [IsoDay, IsoDay, string] = looseRange ? [looseRange.from, looseRange.to, looseRange.words.replace(/ so far$/, '')]
+    : p === 'this year' ? [`${today.slice(0, 4)}-01-01` as IsoDay, today, 'this year']
     : p === 'last year' ? [`${Number(today.slice(0, 4)) - 1}-01-01` as IsoDay, `${Number(today.slice(0, 4)) - 1}-12-31` as IsoDay, 'last year']
-    : p ? periodOf2(p, snap, 'all') : hit.kind === 'did' ? [month0, today, 'this month'] : ['0000-01-01' as IsoDay, today, ''];
+    : p ? periodOf2(p, snap, 'all') : hit.kind === 'did' && !hit.loose ? [month0, today, 'this month'] : ['0000-01-01' as IsoDay, today, ''];
+  const timed = !!hit.period || !!looseRange;
   const sum = (xs: Txn[]) => xs.reduce((s2, x) => s2 + Math.abs(x.amount), 0);
   const newestFirst = (xs: Txn[]) => [...xs].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
   const bankOf = scope ? null : bankOfLine(state);
+  const at = scope ? ` on ${scope.label}` : '';
   const one = (x: Txn) => `${formatExact(Math.abs(x.amount))} on ${formatDayShort(x.date)}${x.pending ? ' (pending)' : ''}${bankOf ? bankOf(x) : ''}`;
   const people = new Map<string, { name: string; xs: Txn[] }>();
   for (const x of theirs) { const name = personOf(x)!; (people.get(name.toLowerCase()) ?? people.set(name.toLowerCase(), { name, xs: [] }).get(name.toLowerCase())!).xs.push(x); }
-  const way = (x: Txn) => x.amount * sign > 0;
+  const way = (x: Txn) => hit!.dir === 'both' || x.amount * sign > 0;
   const inTime = (x: Txn) => x.date >= from && x.date <= to;
   // Several people fit the name ("Usman"): what each was sent (or sent) in the time, biggest first, so the person can ask again by full name.
   if (people.size > 1) {
     const rows = [...people.values()].map((e) => ({ name: e.name, xs: newestFirst(e.xs.filter((x) => way(x) && inTime(x))) })).filter((e) => e.xs.length > 0).sort((a, b) => sum(b.xs) - sum(a.xs));
-    if (rows.length === 0) return `${people.size} people in your payments fit that name, but I can see ${hit.dir === 'out' ? 'no payments to' : 'no money from'} any of them${label ? ` ${label}` : ''}.`;
+    if (rows.length === 0) return `${people.size} people in your payments fit that name, but I can see ${hit.dir === 'out' ? 'no payments to' : hit.dir === 'in' ? 'no money from' : 'no payments with'} any of them${label ? ` ${label}` : ''}${at}.`;
     if (rows.length > 1) {
-      const lines = rows.slice(0, 5).map((e) => `• ${e.name}: ${formatExact(sum(e.xs))}${e.xs.length > 1 ? ` (${e.xs.length} payments)` : ''}, last on ${formatDayShort(e.xs[0]!.date)}`);
+      const lines = rows.slice(0, 5).map((e) => {
+        if (hit!.dir !== 'both') return `• ${e.name}: ${formatExact(sum(e.xs))}${e.xs.length > 1 ? ` (${e.xs.length} payments)` : ''}, last on ${formatDayShort(e.xs[0]!.date)}`;
+        const [o, i] = [e.xs.filter((x) => x.amount < 0), e.xs.filter((x) => x.amount > 0)];
+        return `• ${e.name}: ${[o.length > 0 ? `you sent ${formatExact(sum(o))}` : '', i.length > 0 ? `they sent you ${formatExact(sum(i))}` : ''].filter(Boolean).join(', ')}, last on ${formatDayShort(e.xs[0]!.date)}`;
+      });
       // (The part of a name they typed is never said back: only whole names are masked for a model, and "Usman" alone is not one.)
-      return `More than one person fits that name. ${hit.dir === 'out' ? 'What you sent each' : 'What each sent you'}${label ? ` ${label}` : ''}:\n${lines.join('\n')}${rows.length > 5 ? `\n+ ${rows.length - 5} more` : ''}`;
+      return `More than one person fits that name. ${hit.dir === 'out' ? 'What you sent each' : hit.dir === 'in' ? 'What each sent you' : 'Each one'}${label ? ` ${label}` : ''}${at}:\n${lines.join('\n')}${rows.length > 5 ? `\n+ ${rows.length - 5} more` : ''}`;
     }
     people.clear();
     people.set(rows[0]!.name.toLowerCase(), { name: rows[0]!.name, xs: theirs.filter((x) => personOf(x)!.toLowerCase() === rows[0]!.name.toLowerCase()) });
   }
   const person = [...people.values()][0]!;
+  if (hit.dir === 'both') {
+    // Neither way was asked ("payments with Junaid", "anything between me and Abba"): both, each with its total and its last.
+    const sent = newestFirst(person.xs.filter((x) => x.amount < 0 && inTime(x)));
+    const got = newestFirst(person.xs.filter((x) => x.amount > 0 && inTime(x)));
+    const span = label ? ` ${label}` : '';
+    if (sent.length === 0 && got.length === 0) { const last = newestFirst(person.xs)[0]!; return `Nothing between you and ${person.name}${span}${at}. The last was ${one(last)}, ${last.amount < 0 ? 'from you to them' : 'from them to you'}.`; }
+    const part = (xs: Txn[], lead: string) => (xs.length === 0 ? '' : `${lead} ${formatExact(sum(xs))}${xs.length > 1 ? ` in ${xs.length} payments, the last ${one(xs[0]!)}` : `, ${one(xs[0]!).replace(/^\S+ /, '')}`}`);
+    return `${person.name}${span}${at}: ${[part(sent, 'you sent them'), part(got, 'they sent you')].filter(Boolean).join('; ')}.`;
+  }
   const all = newestFirst(person.xs.filter(way));
   const other = person.xs.filter((x) => !way(x));
   const out = hit.dir === 'out';
   if (all.length === 0) {
     // The name is in the records, only the other way round.
     const last = newestFirst(other)[0]!;
-    return out ? `I can't see a payment from you to ${person.name}. They last sent you ${one(last)}.` : `I can't see any money from ${person.name}. You last sent them ${one(last)}.`;
+    return out ? `I can't see a payment from you to ${person.name}${at}. They last sent you ${one(last)}.` : `I can't see any money from ${person.name}${at}. You last sent them ${one(last)}.`;
   }
   const hits = all.filter(inTime);
-  if (hit.kind === 'last') return out ? `Your last payment to ${person.name} was ${one(all[0]!)}.` : `${person.name} last sent you ${one(all[0]!)}.`;
+  if (hit.kind === 'last') return out ? `Your last payment to ${person.name}${at} was ${one(all[0]!)}.` : `${person.name} last sent you ${one(all[0]!)}.`;
   if (hit.kind === 'did') {
     if (hits.length > 0) {
       const shown = hits.slice(0, 3).map(one).join('; ');
-      const more = hits.length > 3 ? `, and ${hits.length - 3} more (${formatExact(sum(hits))} in all ${label})` : '';
+      const more = hits.length > 3 ? `, and ${hits.length - 3} more (${formatExact(sum(hits))} in all${label ? ` ${label}` : ''})` : '';
       return out ? `Yes: you sent ${person.name} ${shown}${more}.` : `Yes: ${person.name} sent you ${shown}${more}.`;
     }
-    if (!hit.period) return out ? `Your last payment to ${person.name} was ${one(all[0]!)}. Nothing to them yet this month.` : `${person.name} last sent you ${one(all[0]!)}. Nothing from them yet this month.`;
-    return out ? `I can't see a payment to ${person.name} ${label}. The last one was ${one(all[0]!)}.` : `I can't see any money from ${person.name} ${label}. The last was ${one(all[0]!)}.`;
+    if (!timed) return out ? `Your last payment to ${person.name} was ${one(all[0]!)}. Nothing to them yet this month.` : `${person.name} last sent you ${one(all[0]!)}. Nothing from them yet this month.`;
+    return out ? `I can't see a payment to ${person.name} ${label}${at}. The last one was ${one(all[0]!)}.` : `I can't see any money from ${person.name} ${label}${at}. The last was ${one(all[0]!)}.`;
   }
   // sum
-  if (hits.length === 0) return out ? `You didn't send ${person.name} anything ${label}. The last payment was ${one(all[0]!)}.` : `${person.name} didn't send you anything ${label}. The last was ${one(all[0]!)}.`;
+  if (hits.length === 0) return out ? `You didn't send ${person.name} anything ${label}${at}. The last payment was ${one(all[0]!)}.` : `${person.name} didn't send you anything ${label}${at}. The last was ${one(all[0]!)}.`;
   const span = label || `since ${formatDayShort(hits[hits.length - 1]!.date)}`;
   const count = hits.length > 1 ? `, in ${hits.length} payments. The last was ${one(hits[0]!)}` : `: ${one(hits[0]!).replace(/^\S+ on /, 'one payment, on ')}`;
   const back = sum(other.filter(inTime));
   const backLine = back > 0 ? (out ? ` They sent you ${formatExact(back)} in the same time.` : ` You sent them ${formatExact(back)} in the same time.`) : '';
-  return `${out ? `You sent ${person.name}` : `${person.name} sent you`} ${formatExact(sum(hits))} ${span}${count}.${backLine}`;
+  return `${out ? `You sent ${person.name}` : `${person.name} sent you`} ${formatExact(sum(hits))} ${span}${at}${count}.${backLine}`;
 }
 
 /** The period a question names ("this month", "last week", "today"...), or the fallback. */
@@ -1207,7 +1378,11 @@ export function personOf(x: Txn): string | null {
   // PEOPLE_NAMES_OFF=1: the off-switch. Every list says "Bank transfer" again and questions about one person go on as before.
   if (process.env.PEOPLE_NAMES_OFF === '1') return null;
   if (x.type === 'cash_manual') return null;
-  if (!isPersonToPerson(x) && !(x.type !== 'card' && looksLikePerson(x))) return null;
+  // Live retest, 3 Dec 2026 (Monzo through Fena): a payment to a person arrives as the bare name ("Muhammad Usman"), with nothing that
+  // says transfer, so it was stored as an unproven card payment and "how much did I send Muhammad Usman on Monzo" found nothing. On a
+  // Fena payment an unproven card whose words are a person's name, and no shop the merchant library knows, is that person.
+  const fenaName = x.type === 'card' && x.cardProven === false && /^fnp?_/.test(x.id ?? '') && looksLikePerson(x) && !lookupMerchant(merchantName(x));
+  if (!isPersonToPerson(x) && !(x.type !== 'card' && looksLikePerson(x)) && !fenaName) return null;
   const cp = x.counterparty?.trim().replace(/\s+/g, ' ');
   const raw = cp && looksLikePerson({ description: cp }) ? cp : titleCaseKey(normaliseKey(x));
   const name = (raw === raw.toUpperCase() ? titleCaseKey(raw) : raw).replace(/[*_`<>]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -1226,7 +1401,8 @@ function listName(x: Txn, titleCaps = true): string {
  */
 /** "STASH AI LTD" -> "Stash AI Ltd": words of two letters or fewer keep their capitals (AI, UK, BP). */
 function titleWords(s: string): string {
-  return s.split(' ').map((w) => (w.length <= 2 ? w : w.charAt(0) + w.slice(1).toLowerCase())).join(' ');
+  // (A joining word inside a name stays small: "Transport for London", "Bank of Scotland".)
+  return s.split(' ').map((w, i) => (i > 0 && /^(?:FOR|OF|AND|THE|AT|IN)$/.test(w) ? w.toLowerCase() : w.length <= 2 ? w : w.charAt(0) + w.slice(1).toLowerCase())).join(' ');
 }
 
 function shownName(x: Txn, titleCaps = true): string {
@@ -1236,6 +1412,10 @@ function shownName(x: Txn, titleCaps = true): string {
   // ("TFL - TRANSPORT FOR" was the cleaner's cut of "TFL - Transport for London": the bank's own longer name wins.)
   const sameStart = !!cp && cp.length > label.length && cp.toUpperCase().replace(/\s+/g, ' ').startsWith(label.toUpperCase().replace(/\s+/g, ' ').trim());
   if (cp && (sameStart || cp.toUpperCase().replace(/\s+/g, ' ') === label.toUpperCase().replace(/\s+/g, ' ').trim())) return titleCaps && cp === cp.toUpperCase() && /[A-Z]{3}/.test(cp) ? titleWords(cp) : cp;
+  // (Live retest, 3 Dec 2026: Monzo through Fena gives no counterparty, only "Transport for London": the bank's own wording, in its own
+  // case, when it is the same name.)
+  const own = x.description?.trim().replace(/\s+/g, ' ');
+  if (own && own !== own.toUpperCase() && own !== own.toLowerCase() && own.toUpperCase() === label.toUpperCase().replace(/\s+/g, ' ').trim()) return own;
   return titleCaps && label === label.toUpperCase() && /[A-Z]{3}/.test(label) ? titleWords(label) : label;
 }
 

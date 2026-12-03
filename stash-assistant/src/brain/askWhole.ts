@@ -7,7 +7,7 @@
 import type { Goal, UserState } from '../types';
 import { normaliseText } from './rules';
 import { CATEGORY_WORDS } from './planTurn';
-import { DAY_RE, fixTypos, openGoals } from './askRead';
+import { DAY_RE, fixTypos, openGoals, SPAN_RE } from './askRead';
 
 const GREETING = /^(?:(?:hey|hi|hiya|hello|yo|oi|morning|evening|afternoon)(?: there| stash)?\s+)+/;
 // ("so far", "before then", "is that ok" keep their word: only the filler use is dropped.)
@@ -29,6 +29,8 @@ const QUESTION_START = /^(?:(?:and|so|but) )?(?:how|how's|what|what's|where|wher
 export function wholeAsk(raw: string): string {
   const t = fixTypos(normaliseText(String(raw ?? ''))).replace(/[?!.,;:]+/g, ' ').replace(/\bwhats\b/g, "what's").replace(/\bhows\b/g, "how's")
     .replace(/\bwheres\b/g, "where's").replace(/\bwhens\b/g, "when's").replace(/\bive\b/g, "i've").replace(/\bim\b/g, "i'm")
+    // ("1-3 november", "1 nov - 3 nov": a hyphen between two days reads as "to", as askRead.ts spanOf reads it.)
+    .replace(/(\d(?:st|nd|rd|th)?|[a-z]) ?[-–—] ?(?=(?:the )?\d{1,2}(?:st|nd|rd|th)?\b(?: of)? ?(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)\b)/g, '$1 to ')
     .replace(/\s+/g, ' ').trim().replace(GREETING, '');
   return dropLead(t, raw).replace(GREETING, '').replace(DROP, ' ').replace(/\s+/g, ' ').trim();
 }
@@ -47,7 +49,8 @@ const MON_SHORT = '(?:january|february|march|april|may|june|july|august|septembe
 /** One period, as askRead.ts periodOf reads it (the shapes and periodOf agree on every period a shape lets through). */
 const AGO = '(?:\\d{1,2}|a couple of|a few|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve) (?:weeks?|days?|months?) ago|a fortnight ago';
 // (Review fix 3, finding 4: this / last year, a weekend, "N weeks ago", "the week before", a month with its year.)
-export const PERIOD = `(?:(?:so far )?(?:today|tonight|yesterday|yday|this week|last week|this month|last month)(?: so far)?|(?:in |over |during |for )?the (?:past|last) (?:week|month)|(?:in |over |for |during )?(?:the )?(?:last|past) (?:\\d{1,2}|seven|thirty) days|(?:in |over |for |during )?(?:the )?(?:last|past) fortnight|(?:in |for |during )?${MONTH}(?: 20\\d{2})?|(?:in )?the same days last month|(?:in |over |during |for )?(?:this|last|the) year(?: so far)?|so far this year|(?:in |over |during |for |on |at )?(?:the )?(?:last |previous |this )?weekend|(?:in |over |during |for )?(?:the )?(?:week|month|day) before(?: that| last| yesterday)?|(?:in |over |during |for |on )?(?:${AGO})`
+// (Live retest, 3 Dec 2026: two dates or since one, askRead.ts SPAN_RE, first: the longest reading of the words wins.)
+export const PERIOD = `(?:${SPAN_RE}|(?:so far )?(?:today|tonight|yesterday|yday|this week|last week|this month|last month)(?: so far)?|(?:in |over |during |for )?the (?:past|last) (?:week|month)|(?:in |over |for |during )?(?:the )?(?:last|past) (?:\\d{1,2}|seven|thirty) days|(?:in |over |for |during )?(?:the )?(?:last|past) fortnight|(?:in |for |during )?${MONTH}(?: 20\\d{2})?|(?:in )?the same days last month|(?:in |over |during |for )?(?:this|last|the) year(?: so far)?|so far this year|(?:in |over |during |for |on |at )?(?:the )?(?:last |previous |this )?weekend|(?:in |over |during |for )?(?:the )?(?:week|month|day) before(?: that| last| yesterday)?|(?:in |over |during |for |on )?(?:${AGO})`
   // (Review fix 4, L2-L4: this fortnight, a tax year, since / on / the week before a named day, a quarter, a year by number, before that.)
   + `|(?:in |over |during |for )?(?:this|the) fortnight|(?:in |over |during |for )?(?:this|the|the current|current|last|the last|previous|the previous) tax year(?: so far)?`
   // (Open items, 19 Nov: a named day as last / this year's or with its year, and a date by day and month, as askRead.ts periodOf reads them.)

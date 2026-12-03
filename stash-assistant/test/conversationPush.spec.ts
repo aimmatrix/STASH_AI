@@ -12,7 +12,7 @@ import { privateFacts, parseClassification, QUESTION_PROMPT, buildClassifySystem
 import { correctionShape, followUpShape, oneGoalAsked, periodOf, plainForCode, rulesOwnQuestion } from '../src/brain/askRead';
 import { checkCommand } from '../src/brain/commands';
 import { buildChatContext } from '../src/brain/context';
-import { formatMoney } from '../src/money';
+import { formatMoney, formatSpent } from '../src/money';
 import type { IntentResult } from '../src/types';
 import * as askCopy from '../src/copy/ask';
 
@@ -83,7 +83,7 @@ describe('the code answers lead with what was asked, in the period asked (no mod
     const out = await w.ask('how much on shopping this month');
     expect(out).toMatch(/this month so far/);
     expect(out).not.toMatch(/this week/);
-    expect(out).toContain(month > 0 ? formatMoney(month) : 'Nothing on shopping');
+    expect(out).toContain(month > 0 ? formatSpent(month) : 'Nothing on shopping'); // (3 Dec 2026: to the penny under £100)
     // (Terra test, 20 Nov 2026: eating out is its own payments now, never all food said as it.)
     expect(await w.ask('what did i blow on eating out last month')).toMatch(/on eating out and takeaways last month \(October\)/);
   });
