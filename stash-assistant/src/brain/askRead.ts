@@ -113,7 +113,11 @@ export type Period = { key: PeriodKey } | { month: number; year?: number } | { l
   | { weekBefore: DayName } | { future: 'week_after_next' }
   // Open items (19 Nov, MR2b N14 f, g, F8): a named day said as last / this / next year's or with its year ("last christmas", "christmas
   // 2025", "next christmas"), and a date by day and month ("5 march 2026", "1st jan", "jan 1"). `dayYear` / `y`: the year typed.
-  | { day: DayName; dayYear?: number; which?: 'last' | 'this' | 'next' } | { date: { m: number; d: number; y?: number } };
+  | { day: DayName; dayYear?: number; which?: 'last' | 'this' | 'next' } | { date: { m: number; d: number; y?: number } }
+  // Live retest, 3 Dec 2026: "food from 1 to 3 November" was answered about this week. Two dates ("from 1 to 3 november", "1 nov to 3
+  // dec", "between the 1st and the 3rd of november"), and everything since one ("since 20 november").
+  | { span: { from: DayMonth; to: DayMonth } } | { sinceDate: DayMonth };
+export type DayMonth = { m: number; d: number; y?: number };
 
 /** Review fix 4 (L2): days of the year a period can be named by, with their month and day. */
 export const DAY_NAMES = {
@@ -164,6 +168,8 @@ export function periodOf(raw: string): Period | null {
       ?? new RegExp(` (?:(?:on|over|at|for|during|in|by|until|till|before) )?()(${DAY_RE}) (20\\d{2}) `).exec(t);
     if (b) { const k = dayNameOf(b[2]); if (k) return { day: k, ...(b[1] ? { which: b[1] as 'last' | 'this' | 'next' } : {}), ...(b[3] ? { dayYear: Number(b[3]) } : {}) }; } }
   { const b = new RegExp(` (?:on|over|at|for|during|in) (${DAY_RE}) `).exec(t) ?? new RegExp(`^ (?:what about |how about |and )?(${DAY_RE}) $`).exec(t); if (b) { const k = dayNameOf(b[1]); if (k) return { day: k }; } }
+  // (Live retest, 3 Dec 2026: two dates, or since one, read before the one date below.)
+  { const sp = spanOf(t); if (sp) return sp; }
   // (Open items, 19 Nov: a date by day and month, "on 5 march 2026", "the 1st of jan", "jan 1st", "by 1st jan".)
   { const mon = `(${MONTH_RE})`;
     const a = new RegExp(` (?:the )?(\\d{1,2})(?:st|nd|rd|th)?(?: of)? ${mon}(?: (20\\d{2}))? `).exec(t);
@@ -205,6 +211,44 @@ export function periodOf(raw: string): Period | null {
   // (Review fix 4, L2: a year by number, "in 2025". Decided: only "the week after next" is read as a period still to come; "next week",
   // "tomorrow" keep their old readings, the room to spend and the afford answers, which already speak of them.)
   { const y = / (?:in|for|during|of|over) (20\d{2}) | (20\d{2}) $/.exec(t); if (y) return { calYear: Number(y[1] ?? y[2]) }; }
+  return null;
+}
+
+const ORD = '(?:st|nd|rd|th)?';
+const JOIN = '(?:to|until|till|til|through|thru|and|up to)';
+/** How two dates, or "since" one, may be written: what periodOf reads and what the whole-text shapes let through (askWhole.ts PERIOD). */
+export const SPAN_RE = [
+  // "from 1 to 3 november (2026)", "between the 1st and the 3rd of november", "1 to 3 nov"
+  `(?:from |between |on |for |in |during |over )?(?:the )?\\d{1,2}${ORD} ${JOIN} (?:the )?\\d{1,2}${ORD}(?: of)? (?:${MONTH_RE})(?:,? 20\\d{2})?`,
+  // "from 1 november to 3 december (2026)", "1 nov through 3 nov"
+  `(?:from |between |on |for |in |during |over )?(?:the )?\\d{1,2}${ORD}(?: of)? (?:${MONTH_RE})(?:,? 20\\d{2})? ${JOIN} (?:the )?\\d{1,2}${ORD}(?: of)? (?:${MONTH_RE})(?:,? 20\\d{2})?`,
+  // "from november 1 to 3", "nov 1 to nov 3 (2026)"
+  `(?:from |between |on |for |in |during |over )?(?:${MONTH_RE}) (?:the )?\\d{1,2}${ORD} ${JOIN} (?:(?:${MONTH_RE}) )?(?:the )?\\d{1,2}${ORD}(?:,? 20\\d{2})?`,
+  // "since 20 november", "since the 20th of nov", "since nov 20", "from 20 november" (to today)
+  `(?:since|from) (?:the )?\\d{1,2}${ORD}(?: of)? (?:${MONTH_RE})(?:,? 20\\d{2})?`,
+  `(?:since|from) (?:${MONTH_RE}) (?:the )?\\d{1,2}${ORD}(?:,? 20\\d{2})?`,
+].join('|');
+
+/** Two dates, or since one, in a tidied text (" ... " with one space each side). Null when none, or a day or month that cannot be. */
+function spanOf(t: string): Period | null {
+  const mon = `(${MONTH_RE})`;
+  const day = `(?:the )?(\\d{1,2})${ORD}`;
+  const yr = '(?:,? (20\\d{2}))?';
+  const ok = (d: number, m: number) => d >= 1 && d <= 31 && m >= 1;
+  const dm = (d: string, m: string, y?: string): DayMonth => ({ m: monthNumOf(m), d: Number(d), ...(y ? { y: Number(y) } : {}) });
+  const span = (from: DayMonth, to: DayMonth): Period | null => (ok(from.d, from.m) && ok(to.d, to.m) ? { span: { from, to } } : null);
+  // (A hyphen between two days or dates, "1-3 november", "1 nov - 3 nov", reads as "to".)
+  const x = t.replace(/(\d(?:st|nd|rd|th)?|[a-z]) ?[-–—] ?(?=(?:the )?\d{1,2}(?:st|nd|rd|th)?\b)/g, '$1 to ');
+  let m = new RegExp(` (?:from |between |on |for |in |during |over )?${day}(?: of)? ${mon}${yr} ${JOIN} ${day}(?: of)? ${mon}${yr} `).exec(x);
+  if (m) return span(dm(m[1], m[2], m[3] ?? m[6]), dm(m[4], m[5], m[6]));
+  m = new RegExp(` (?:from |between |on |for |in |during |over )?${day} ${JOIN} ${day}(?: of)? ${mon}${yr} `).exec(x);
+  if (m) return span(dm(m[1], m[3], m[4]), dm(m[2], m[3], m[4]));
+  m = new RegExp(` (?:from |between |on |for |in |during |over )?${mon} ${day} ${JOIN} (?:${mon} )?${day}${yr} `).exec(x);
+  if (m) return span(dm(m[2], m[1], m[5]), dm(m[4], m[3] ?? m[1], m[5]));
+  m = new RegExp(` (?:since|from) ${day}(?: of)? ${mon}${yr} `).exec(x);
+  if (m) { const d = dm(m[1], m[2], m[3]); return ok(d.d, d.m) ? { sinceDate: d } : null; }
+  m = new RegExp(` (?:since|from) ${mon} ${day}${yr} `).exec(x);
+  if (m) { const d = dm(m[2], m[1], m[3]); return ok(d.d, d.m) ? { sinceDate: d } : null; }
   return null;
 }
 

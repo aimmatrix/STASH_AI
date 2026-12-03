@@ -1,0 +1,28 @@
+// Real English words within a slip of a money word (brain/slips.ts VOCAB): never read as a misspelling of it. Made once from a word list
+// (/usr/share/dict/words and its plain -s, -ed, -ing forms) by the rule in brain/slips.ts fixSlips; add a word here to protect it.
+// (Archaic words that are far more often a slip, 'pament', 'maney', 'mowth', 'whare', were taken out by hand.)
+export const REAL_WORDS: ReadonlySet<string> = new Set(('accolents accounted affords altogethered altogethers altometer aprils archcount archcounts augusta augusti augusts balanced balanceds balancer '
+  + ' balancers balanders balaniced balanites   balanuses balls bearances bells betweened betweens biggested biggests biles bilks billa '
+  + ' billas billy billys bilos birls bolls brills budge budged budger budges budgets  bulls debis debts debut debuts decembered decemberly decembers '
+  + ' demit demits directs entertainmented entertainments entrainment erectived everetting everyoning everythinged everythings februaryed februarys fridays '
+  + ' geocerites gooseries graperies groceress groceried grocering grocerlied grocerlies grocerlys grocerwise grocerwises groceryed groggeries groineries '
+  + ' growleries historify historyed historys incomed incomer incomes  januaryed januarys latent lates latests  marchs marci marco marcs marsh '
+  + ' match merch mondays  monel  mones moneys monkey  monte montes monthlyed monthlys monts montu montus monty montys    '
+  + '  mosey motey moths mouth mouths   nonmember novembered novembers octobered octobers overviewed overviews pairments   '
+  + '    paraments pavements paydays paymented    pencing  pendinged pendings  pendoming '
+  + ' penduling peniding   penning pentading penting pentoding   playday ployments ponding prendring purchase purchased '
+  + ' purchaser purchasers purchasery purchaserys reactived recant receipted receivaled receive receiveded receiveds receiver receivered receivers receives '
+  + ' recents recept receptived recessived recidived redeceived regent relent repent rerent resent retent revent sagings salar salars salarys salay saltary '
+  + ' saturdayed saturdays saving savinglys savins savoyings sawings sayings scapement scend scending scent schapping sence sending septembered septemberer '
+  + ' septembers septemvir shavings shavingss shend shending shipping shippings shippoing shippying shooping shoping shoppering shoppinged shoppings '
+  + ' shoppying showuping shrending sinae sinced sinces singe slavings slent slopping sloppings sloppying smoppling sopping spandling spandying speding '
+  + ' speed speeding speedings speedying spelding speldings speldring spelt spencing spendering spendinged spendings spends spensing spenting spents '
+  + ' spindling spineding spondeing spreading sprenging sprent sprenting stallment statemented statements stavings stend stending stent stipending stopping '
+  + ' stoppings stoppling stupending subscripting subscriptioned subscriptionist subscriptive subscriptives summar summarily summars summaryed summarys '
+  + ' summatory summery sundae sundar sundays sundry sunray sunway suspending thorough thoroughs though throuch throughed throughs thursdayed thursdays '
+  + ' toady todas todays toddy tokay tomorrowed tomorrower tomorrows tonal toral totals trainster trainsters transacting transactional transactionals '
+  + ' transactioned transactor transactors transduction transductions transection transections transferal transferals transfered transferee transferees '
+  + ' transferor transferors transfixs transform transforms transfuser transfusers transires transiter transiters transition transitions translation '
+  + ' translations transpeer transpeers transpire transportal transported transportee transporter transports transpose transpour transpours transvection '
+  + ' transvections transverse transvert transverts trough tuesdayed tuesdays weakly wednesdayed wednesdays weeklys   whered wheres whichs  '
+  + ' whish whore yesterdayed yesterdays').split(/\s+/).filter(Boolean));

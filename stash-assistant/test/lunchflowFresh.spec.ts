@@ -230,6 +230,6 @@ describe('round 7: Sol regression round 6 findings', () => {
     expect(bankSpendReply('how much did I spend on chase this month', state, snap)).toMatch(/£50 of it sent to people/);
   });
   it('"chase transactions this month" says what came in', () => {
-    expect(spendListReply('chase transactions this month', state, snap)).toMatch(/Money in this month: £422\.75 \(2 payments\)\. Ask "what came into my chase this month" for the list\.$/);
+    expect(spendListReply('chase transactions this month', state, snap)).toMatch(/Money that came in this month: £422\.75 \(2 payments\)\. Ask "what came into my chase this month" for the list\.$/);
   });
 });

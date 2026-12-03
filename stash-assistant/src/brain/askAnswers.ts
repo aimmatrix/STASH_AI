@@ -25,7 +25,8 @@ import { obligationTxnIds } from '../engine/analyse';
 import { occurrencesBetween } from '../engine/week';
 import { addDays, formatDayMonth, formatDayShort } from '../clock';
 import { billAmount, bold, money, moneyLeft, plural } from '../copy/format';
-import { floorToPound, formatExact } from '../money';
+import { floorToPound, formatExact, formatSpent } from '../money';
+import { nearWord } from './slips';
 import { diffDays } from '../clock';
 import { spendToday, weekStatus } from '../copy/replies';
 import { dropLead, goalSlot, PERIOD as PERIOD_RE, shapes, wholeAsk, wholeMatch } from './askWhole';
@@ -98,7 +99,11 @@ export function ask(raw: string): boolean {
  */
 export function askBare(raw: string): boolean {
   // (Review fix 3, finding 8: "December 2025" and "2 weeks ago" name a period, not an amount.)
-  const figures = raw.replace(/\b(?:last|past) \d{1,2} days\b/gi, ' ').replace(/\b\d{1,2} (?:weeks?|days?|months?) ago\b/gi, ' ')
+  // (Live retest, 3 Dec 2026: the first day of two, "from 1 to 3 november", "between the 1st and 3rd of nov", "nov 1 to 3", is a day.)
+  const MON = '(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)';
+  const figures = raw.replace(new RegExp(`\\b\\d{1,2}(?:st|nd|rd|th)?\\s*(?:to|until|till|til|through|thru|and|up to|[-–—])\\s*(?=(?:the )?\\d{1,2}(?:st|nd|rd|th)?(?: of)? ${MON}\\b)`, 'gi'), ' ')
+    .replace(new RegExp(`\\b(${MON} (?:the )?\\d{1,2}(?:st|nd|rd|th)?)\\s*(?:to|until|till|til|through|thru|and|up to|[-–—])\\s*(?:the )?\\d{1,2}(?:st|nd|rd|th)?\\b(?! ${MON})`, 'gi'), '$1')
+    .replace(/\b(?:last|past) \d{1,2} days\b/gi, ' ').replace(/\b\d{1,2} (?:weeks?|days?|months?) ago\b/gi, ' ')
     .replace(/\b(january|february|march|april|may|june|july|august|september|october|november|december),? 20\d{2}\b/gi, '$1')
     // (Review fix 4, L2: "Q3", "in 2025" name a period too.)
     .replace(/\b(?:q|quarter )[1-4](?: (?:of )?20\d{2})?\b/gi, ' ').replace(/\b(?:in|for|during|over|of|since) 20\d{2}\b/gi, ' ')
@@ -127,7 +132,7 @@ export function shiftMonths(start: IsoDay, n: number): IsoDay {
   return `${yy}-${String(mm + 1).padStart(2, '0')}-01` as IsoDay;
 }
 
-type RangeKey = PeriodKey | 'month' | 'last_n_days' | 'weeks_ago' | 'days_ago' | 'year' | 'weekend' | 'tax_year' | 'since' | 'day' | 'week_before_day' | 'quarter';
+type RangeKey = PeriodKey | 'span' | 'month' | 'last_n_days' | 'weeks_ago' | 'days_ago' | 'year' | 'weekend' | 'tax_year' | 'since' | 'day' | 'week_before_day' | 'quarter';
 /** A spending period as days, with how a reply names it. Null for "before payday", a typical amount, and "the week before" unresolved. */
 export function periodRange(p: Period, snap: Snapshot): { from: IsoDay; to: IsoDay; words: string; key: RangeKey } | null {
   const today = snap.today;
@@ -210,6 +215,27 @@ export function periodRange(p: Period, snap: Snapshot): { from: IsoDay; to: IsoD
   const yearSaid = (d: IsoDay) => d.slice(0, 4) !== today.slice(0, 4) || d <= addDays(today, -300);
   // (Open items, 19 Nov: a named day with its year or as last / this / next year's, and a date by day and month. One still to come has no
   // spending to see (null: the honest line); "last christmas" is the latest one before today.)
+  // Live retest, 3 Dec 2026: two dates. The end is the latest such day on or before today unless its year is typed; the start is the same
+  // year, or the year before when that would put it after the end ("28 dec to 3 jan"). An end still to come stops at today.
+  if ('span' in p || 'sinceDate' in p) {
+    const real = (d: IsoDay, dd: number) => !Number.isNaN(Date.parse(`${d}T12:00:00Z`)) && new Date(`${d}T12:00:00Z`).getUTCDate() === dd;
+    const said = (d: IsoDay) => `${formatDayMonth(d)}${yearSaid(d) ? ` ${d.slice(0, 4)}` : ''}`;
+    if ('sinceDate' in p) {
+      const { m, d: dd, y } = p.sinceDate;
+      const from = y !== undefined ? ymd(y, m, dd) : latest(m, dd);
+      if (!real(from, dd) || from > today) return null;
+      return { from, to: today, words: `since ${said(from)}`, key: 'span' };
+    }
+    const { from: a, to: b } = p.span;
+    // (An end with no year that has not come yet this year, in a span that has begun: this year's, cut at today.)
+    const startThisYear = ymd(a.y ?? b.y ?? thisYear, a.m, a.d);
+    const endRaw = b.y !== undefined ? ymd(b.y, b.m, b.d) : (ymd(thisYear, b.m, b.d) > today && a.y === undefined && startThisYear <= today && startThisYear <= ymd(thisYear, b.m, b.d)) ? ymd(thisYear, b.m, b.d) : latest(b.m, b.d);
+    let from = ymd(a.y ?? Number(endRaw.slice(0, 4)), a.m, a.d);
+    if (from > endRaw && a.y === undefined) from = ymd(Number(endRaw.slice(0, 4)) - 1, a.m, a.d);
+    if (!real(from, a.d) || !real(endRaw, b.d) || from > endRaw || from > today) return null;
+    const to = endRaw > today ? today : endRaw;
+    return { from, to, words: from === to ? `on ${formatDayShort(from)}${yearSaid(from) ? ` ${from.slice(0, 4)}` : ''}` : `from ${said(from)} to ${said(to)}`, key: 'span' };
+  }
   if ('date' in p) {
     const { m, d: dd, y } = p.date;
     const d = y !== undefined ? ymd(y, m, dd) : latest(m, dd);
@@ -510,11 +536,11 @@ export function kindPeriodReply(raw: string, state: UserState, snap: Snapshot): 
     const sub = SUB_KIND[k.word];
     const v = valueOf(k, sp);
     const said = sub ? SUB_SAID[sub] : CAT_NAME[k.category] ?? k.word;
-    if (sub) return v > 0 ? `${money(v)} on ${said} ${range.words}${part}.` : `Nothing on ${said} ${range.words}${part}.`;
+    if (sub) return v > 0 ? `${formatSpent(v)} on ${said} ${range.words}${part}.` : `Nothing on ${said} ${range.words}${part}.`;
     const back = sp.backByCat.get(k.category as Category) ?? 0;
-    const lead = v > 0 ? `${money(v)} on ${said} ${range.words}${part}.` : `Nothing on ${said} ${range.words}${part}.`;
+    const lead = v > 0 ? `${formatSpent(v)} on ${said} ${range.words}${part}.` : `Nothing on ${said} ${range.words}${part}.`;
     // (Review fix 2, finding 2: money back for that kind bought before the period is said beside it, never taken off silently.)
-    return back > 0 ? `${lead} ${askCopy.backForKind(money(back), said)}` : lead;
+    return back > 0 ? `${lead} ${askCopy.backForKind(formatSpent(back), said)}` : lead;
   });
   const extra: string[] = [...notesFor(state, snap, view)];
   if (kinds.length === 1 && range.key === 'this_month') {
@@ -527,7 +553,7 @@ export function kindPeriodReply(raw: string, state: UserState, snap: Snapshot): 
       const now = valueOf(kinds[0], sp);
       const before = valueOf(kinds[0], spendingBetween(state, snap, s, to));
       // (Terra test, 20 Nov 2026: "£158 ... £42 less than ... (£199)": the difference is said so the two figures shown add up to it.)
-      const [shownNow, shownBefore] = [money(now), money(before)];
+      const [shownNow, shownBefore] = [formatSpent(now), formatSpent(before)];
       const gap = Math.round(Math.abs(poundsOf(shownNow) - poundsOf(shownBefore)) * 100);
       if (gap > 0) extra.push(`That's ${gap % 100 === 0 ? money(gap) : formatExact(gap)} ${now > before ? 'more' : 'less'} than the same days last month (${shownBefore}).`);
     }
@@ -609,8 +635,9 @@ export function breakdownReply(raw: string, state: UserState, snap: Snapshot): C
   // with money back, every line and the total in pounds and pence, every kind on its own line.)
   const houseShown = rows.slice(0, 6).map(([, v]) => v);
   const houseRest = rows.slice(6).reduce((s, [, v]) => s + v, 0);
-  const f = lineFormat([...houseShown, ...(houseRest > 0 ? [houseRest] : [])], sp.back > 0 ? sp.net : sp.total, sp.back);
-  const exact = f !== money;
+  // (Live retest, 3 Dec 2026: a small total, under 100 whole units, is to the penny: "£29 in all" was £29.25.)
+  const f = sp.spent < 100 * 100 ? formatExact : lineFormat([...houseShown, ...(houseRest > 0 ? [houseRest] : [])], sp.back > 0 ? sp.net : sp.total, sp.back);
+  const exact = f !== money && sp.spent >= 100 * 100;
   const shown = exact ? rows : rows.slice(0, 6);
   const rest = exact ? 0 : houseRest;
   const lines = shown.map(([c, v]) => `${askCopy.capital(CAT_NAME[c] ?? c.toLowerCase())} ${f(v)}`);
@@ -675,8 +702,9 @@ export function periodSpentReply(raw: string, state: UserState, snap: Snapshot):
   const everyday = [...sp.everydayByCat.entries()].sort((a, b) => b[1] - a[1])[0];
   const bills = sp.spent - [...sp.everydayByCat.values()].reduce((s, v) => s + v, 0);
   // (Review fix 3, finding 5: with money back, spent, back and the net in pounds and pence, as the breakdown says them.)
-  const fx = sp.back > 0 ? formatExact : money;
-  return { text: [askCopy.periodSpent(words, sp.back > 0 ? { spent: fx(sp.spent), back: fx(sp.back), net: sp.net >= 0 ? fx(sp.net) : null, more: sp.net < 0 ? fx(-sp.net) : null } : { total: money(sp.total) },
+  // (Live retest, 3 Dec 2026: "£19 spent this month" was £19.25. A total under 100 whole units is to the penny, with its parts.)
+  const fx = sp.back > 0 || sp.spent < 100 * 100 ? formatExact : money;
+  return { text: [askCopy.periodSpent(words, sp.back > 0 ? { spent: fx(sp.spent), back: fx(sp.back), net: sp.net >= 0 ? fx(sp.net) : null, more: sp.net < 0 ? fx(-sp.net) : null } : { total: fx(sp.total) },
     bills > 0 ? fx(bills) : null, everyday ? { what: CAT_NAME[everyday[0]] ?? everyday[0].toLowerCase(), amount: fx(everyday[1]) } : null), notesFor(state, snap, view).join(' ')].filter(Boolean).join('\n\n') };
 }
 
@@ -1186,7 +1214,15 @@ function shopAsked(raw: string, state: UserState, snap: Snapshot): { shop: strin
   if (!shop) return null;
   const all = snap.analysis.txns.length > 0 ? snap.analysis.txns : state.txns;
   const ever = shopPayments(shop, all, obligationTxnIds(snap.analysis));
-  return ever ? { shop, ever, all } : null; // (a word none of their payments is named: not a shop Stash can find, the honest line instead)
+  if (ever) return { shop, ever, all };
+  // (Slips of the keyboard, 3 Dec 2026: "how much did i spend at tesko". A word one slip from exactly one word of the shops they have
+  // paid is that shop; brain/slips.ts nearWord. Never a guess between two.)
+  const theirs = new Set<string>();
+  for (const x of all) if (x.amount < 0) for (const w of merchantName(x).toLowerCase().match(/[a-z]{4,}/g) ?? []) theirs.add(w);
+  let slipped = false;
+  const near = shop.split(' ').map((w) => { if (theirs.has(w)) return w; const v = nearWord(w, theirs); if (v) slipped = true; return v ?? w; }).join(' ');
+  const everNear = slipped ? shopPayments(near, all, obligationTxnIds(snap.analysis)) : null;
+  return everNear ? { shop: near, ever: everNear, all } : null; // (a word none of their payments is named: not a shop Stash can find, the honest line instead)
 }
 
 /**
@@ -1257,7 +1293,8 @@ export function shopReply(raw: string, state: UserState, snap: Snapshot): CodeRe
   }
   for (const [k, v] of [...by]) { by.delete(k); by.set(keyOf.get(k) as string, (by.get(keyOf.get(k) as string) ?? 0) + v); }
   const total = [...by.values()].reduce((a, b) => a + b, 0);
-  const f = lineFormat(by.size > 1 ? [...by.values()] : [total], total);
+  // (Live retest, 3 Dec 2026: "£19 at Tesco" for £19.25. Under £100 a shop's total is said to the penny.)
+  const f = total < 100 * 100 ? formatExact : lineFormat(by.size > 1 ? [...by.values()] : [total], total);
   const parts = [...by.entries()].sort((a, b) => b[1] - a[1]).map(([n, v]) => `${n} ${f(v)}`);
   return { lock: 'payments', text: [askCopy.shopSpent(f(total), name, words2, parts, at), notesFor(state, snap, view).join(' '), backLine].filter(Boolean).join('\n\n') };
 }
@@ -1303,6 +1340,8 @@ function periodWords(p: Period, own: string): string {
   if ('since' in p) return `since ${DAY_NAMES[p.since].name.toLowerCase()}`;
   if ('day' in p) return `on ${p.which ? `${p.which} ` : ''}${DAY_NAMES[p.day].name.toLowerCase()}${p.dayYear !== undefined ? ` ${p.dayYear}` : ''}`;
   if ('date' in p) return `on ${p.date.d} ${MONTH_NAMES[p.date.m - 1].toLowerCase()}${p.date.y !== undefined ? ` ${p.date.y}` : ''}`;
+  if ('span' in p) { const w = (d: { m: number; d: number; y?: number }) => `${d.d} ${MONTH_NAMES[d.m - 1].toLowerCase()}${d.y !== undefined ? ` ${d.y}` : ''}`; return `from ${w(p.span.from)} to ${w(p.span.to)}`; }
+  if ('sinceDate' in p) return `since ${p.sinceDate.d} ${MONTH_NAMES[p.sinceDate.m - 1].toLowerCase()}${p.sinceDate.y !== undefined ? ` ${p.sinceDate.y}` : ''}`;
   if ('weekBefore' in p) return `the week before ${DAY_NAMES[p.weekBefore].name.toLowerCase()}`;
   if ('quarter' in p) return `in q${p.quarter}${p.year !== undefined ? ` ${p.year}` : ''}`;
   if ('calYear' in p) return `in ${p.calYear}`;

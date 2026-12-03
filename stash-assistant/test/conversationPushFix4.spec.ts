@@ -186,7 +186,7 @@ describe('3 (H2). a shop\'s total is that shop only: no other business with its 
   });
   it('a subscription under the shop\'s name (AMAZON PRIME) is left out of "amazon"; asked by name, it is its own', async () => {
     const w = await reviewed();
-    expect(await w.ask('how much at amazon this week')).toMatch(/^\*£20 at Amazon this week so far\.\*$/);
+    expect(await w.ask('how much at amazon this week')).toMatch(/^\*£19\.99 at Amazon this week so far\.\*$/);
     expect(await w.ask('how much on amazon prime this week')).toMatch(/^\*£8\.99 at Amazon Prime this week so far\.\*$/);
   });
   it('card references are one merchant: "AMAZON.CO.UK*BMQ" and "AMAZON.CO.UK*UJB" are one line', async () => {
@@ -194,7 +194,7 @@ describe('3 (H2). a shop\'s total is that shop only: no other business with its 
     const s0 = w.snap();
     w.edit((st) => st.txns.push(t('x_a1', s0.plan.countFrom, -1000, 'AMAZON.CO.UK*BMQ4T', { category: 'Shopping' })));
     const out = await w.ask('how much at amazon this week');
-    expect(out).toMatch(/^\*£30 at Amazon this week so far\.\*$/);
+    expect(out).toMatch(/^\*£29\.99 at Amazon this week so far\.\*$/);
   });
   it('"tesco bank" asked by name is Tesco Bank\'s own payments', async () => {
     const w = await reviewed();

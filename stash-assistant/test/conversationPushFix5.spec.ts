@@ -115,7 +115,7 @@ describe('5 (finding 11b). a letters-only card reference never splits one mercha
     const s0 = w.snap();
     w.edit((st) => st.txns.push(t('z_del', s0.today, -1450, 'DELIVEROO ABCD', { category: 'Food' }), t('z_del2', s0.today, -900, 'DELIVEROO', { category: 'Food' }),
       t('z_ms', s0.today, -700, 'M&S SIMPLY FOOD WXYZ', { category: 'Food' })));
-    expect(bullets(await w.ask('how much did i spend at deliveroo this week'))).toEqual(['DELIVEROO ABCD £15', 'DELIVEROO £9']);
+    expect(bullets(await w.ask('how much did i spend at deliveroo this week'))).toEqual(['DELIVEROO ABCD £14.50', 'DELIVEROO £9']);
     // (One "M&S SIMPLY FOOD <ref>" line beside "M&S SIMPLY FOOD": only one such line, so nothing is joined.)
     expect(bullets(await w.ask('how much did i spend at m&s this week'))).toEqual(['M&S SIMPLY FOOD £12', 'MARKS&SPENCER £8', 'M&S SIMPLY FOOD WXYZ £7']);
   });
@@ -146,9 +146,9 @@ const SWEEP: Row[] = [
   ["how much did i spend at amazon prime this week", "*£8.99 at Amazon Prime this week so far.*", []],
   ["how much did i spend at amazon fresh this week", "*£35 at Amazon Fresh this week so far.*", []],
   ["how much did i spend at amazon.co.uk this week", "*£67.49 at Amazon this week so far.*", ["AMAZON FRESH £35", "AMAZON.CO.UK £19.99", "AMZN MKTP UK £12.50"]],
-  ["how much did i spend at mcdonalds this week", "*£13 at McDonald's this week so far.*", ["MCDONALDS £10", "MCD WATERLOO £3"]],
-  ["how much did i spend at mcdonald's this week", "*£13 at McDonald's this week so far.*", ["MCDONALDS £10", "MCD WATERLOO £3"]],
-  ["how much at mcd this week", "*£13 at McDonald's this week so far.*", ["MCDONALDS £10", "MCD WATERLOO £3"]],
+  ["how much did i spend at mcdonalds this week", "*£13.49 at McDonald's this week so far.*", ["MCDONALDS £10.49", "MCD WATERLOO £3"]],
+  ["how much did i spend at mcdonald's this week", "*£13.49 at McDonald's this week so far.*", ["MCDONALDS £10.49", "MCD WATERLOO £3"]],
+  ["how much at mcd this week", "*£13.49 at McDonald's this week so far.*", ["MCDONALDS £10.49", "MCD WATERLOO £3"]],
   ["how much did i spend at sainsburys this week", "*£45 at Sainsbury's this week so far.*", ["SAINSBURYS S/MKTS £21", "JS ONLINE GROCERY £15", "SAINSBURYS £9"]],
   ["how much did i spend at sainsbury's this week", "*£45 at Sainsbury's this week so far.*", ["SAINSBURYS S/MKTS £21", "JS ONLINE GROCERY £15", "SAINSBURYS £9"]],
   ["how much at js this week", "*£45 at Sainsbury's this week so far.*", ["SAINSBURYS S/MKTS £21", "JS ONLINE GROCERY £15", "SAINSBURYS £9"]],

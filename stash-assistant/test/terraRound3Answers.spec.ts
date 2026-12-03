@@ -183,7 +183,7 @@ describe('S6 money in: a period with its payers adding up, the average month, on
 describe('S6 spending: last week in any wording, too much on a kind, a follow-up keeps its kind', () => {
   it('D#23 "total spent on food last week" and its paraphrases: last week, never this week', async () => {
     await eachTo('jay', ['total spent on food last week', 'food total last week', 'what was my food spend last week', 'how much went on food last week',
-      "last week's food spending", 'spent on food last week?', 'what did food cost me last week', 'wots my food spend for last wk'], /^£\d+ on food last week\.|^Nothing on food last week\./, /this week/);
+      "last week's food spending", 'spent on food last week?', 'what did food cost me last week', 'wots my food spend for last wk'], /^£\d+(?:\.\d\d)? on food last week\.|^Nothing on food last week\./, /this week/);
   });
 
   it('a total for last week, no kind, in any wording', async () => {

@@ -127,6 +127,15 @@ export function formatExact(p: Pence): string {
   return `${sign}${sym()}${GROUPED.format(pounds)}${rest ? '.' + String(rest).padStart(2, '0') : ''}`;
 }
 
+/**
+ * Live retest, 3 Dec 2026 (owner's Chase and Monzo): "£29 in all" for a week whose payments came to £29.25, with nothing saying it was
+ * rounded. What was SPENT in a period is said to the penny while it is under 100 whole units (the figure a person checks against their
+ * banking app); from 100 up it is the house format, whole pounds ('£1,502').
+ */
+export function formatSpent(p: Pence): string {
+  return Math.abs(Math.round(p)) < 100 * 100 ? formatExact(p) : formatMoney(p);
+}
+
 // ---------------------------------------------------------------------------
 // Reading money out of a user's words. ONE pattern (MONEY_SOURCE) is used by parseMoney and by the amount patterns in
 // brain/rules.ts, so they always agree on what an amount is. Amounts come out as minor units (pence or kobo).

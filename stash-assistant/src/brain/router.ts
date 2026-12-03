@@ -138,7 +138,9 @@ import { privateModeOn, revealLine, type ReplyLock } from '../lock/privateMode';
 import { helpWithNotMe } from '../lock/notMe';
 import { privateForgetAsk, privateQuestion } from '../copy/security';
 import { namedBank } from './bankScope';
-import { asParagraphs, bankOverviewReply, bankSpendReply, billsMonthReply, earlyListAsk, moneyInReply, paidReply, pendingReply, personPaymentsReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence, worthShopRead } from './openChat';
+import { meantAgain } from './meant'; // "no i mean on chase" (3 Dec 2026)
+import { fixSlips, ownWords } from './slips'; // slips of the keyboard (3 Dec 2026)
+import { asParagraphs, bankOverviewReply, bankSpendReply, billsMonthReply, earlyListAsk, rangeListAsk, moneyInReply, paidReply, pendingReply, personPaymentsReply, whoSentReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence, worthShopRead } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
 import { budgetWhyAsked, firstDataAnswer } from './dataAnswers';
 import { spendNet } from './spendNet';
@@ -505,7 +507,11 @@ export async function handleInbound(
       if (opt.deleted) c.removed = true;
     } else {
       // Guardrails B5 (modelQuota.ts): every model call this turn starts, a find that runs on after it included, counts for this person.
-      const text0 = String(i.text ?? '').trim();
+      // (Slips of the keyboard, brain/slips.ts: a misspelt money word in a question is read as the word, "can i aford", "my balence". Never
+      // while a question of Stash's is open, a flow is running or they are signing up: an answer is read exactly as typed.)
+      const typed0 = String(i.text ?? '').trim();
+      const answering = !!state.flow || !!state.onboarding || /\?\s*$/.test(state.outbox.filter((x) => x.kind !== 'system').at(-1)?.text ?? '');
+      const text0 = answering ? typed0 : fixSlips(typed0, ownWords([state.txns, state.goals, state.profile, banksOf(state)]));
       c.raw0 = text0;
       const base = { ...c };
       try {
@@ -3120,6 +3126,12 @@ async function route(c: Ctx, raw: string): Promise<void> {
       return;
     }
   }
+  // (Live, 3 Dec 2026, brain/meant.ts: "no i mean on chase" after a spending answer got the Chase balance. A correction or follow-up that
+  // only names one linked bank is the question they asked just before, asked again for that bank, by code.)
+  if (!c.rewritten && !state.flow && !c.images) {
+    const again = meantAgain(raw, state, c.now);
+    if (again && (await runCommand(c, fixSlips(again, ownWords([state.txns, state.goals, state.profile, banksOf(state)]))))) return;
+  }
   if ((followUpShape(raw) && normaliseText(raw).split(' ').length >= 2) || correctionShape(raw)) c.noRepeat = true;
   // (Live findings L4, 19 Nov 2026: "when do i get paid" on an account with several incomes went to the model, which read it as
   // `explain` and sent the week's sum. A pay-day question is the code's own for every account, before any model: the soonest pay, the
@@ -3154,7 +3166,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
       const ov = bankOverviewReply(raw, state, await currentSnapshot(c, snap), c.now);
       if (ov) { c.readOnly = true; return sayLocked(c, 'payments', 'reply', ov); }
     }
-    for (const answer of [pendingReply, moneyInReply, bankSpendReply]) {
+    for (const answer of [pendingReply, moneyInReply, bankSpendReply, whoSentReply]) {
       if (!answer(raw, state, snap)) continue;
       const out = answer(raw, state, await currentSnapshot(c, snap));
       if (out) { c.readOnly = true; return sayLocked(c, 'payments', 'reply', out); }
@@ -3173,7 +3185,7 @@ async function route(c: Ctx, raw: string): Promise<void> {
       const sq = spendingQuery(raw, await currentSnapshot(c, snap), state);
       if (sq) { c.readOnly = true; return sayLocked(c, 'payments', 'reply', sq); }
     }
-    if (openChatOn() && earlyListAsk(raw, state) && spendListReply(raw, state, snap)) {
+    if (openChatOn() && (earlyListAsk(raw, state) || rangeListAsk(raw, state, snap)) && spendListReply(raw, state, snap)) {
       const sl = spendListReply(raw, state, await currentSnapshot(c, snap));
       if (sl) { c.readOnly = true; return sayLocked(c, 'payments', 'reply', sl); }
     }
@@ -5575,7 +5587,12 @@ async function notUnderstood(c: Ctx, raw: string, snap: Snapshot): Promise<void>
   // Review fix 2 (finding 8): a question about a period or thing (another week or month, a kind, a goal, a bank, pay, a shop) is never
   // answered with this week's status: an honest line, with one or two things near it that Stash can answer.
   if (asksQuestion(raw) && namesOther(raw, c.state)) return say(c, 'reply', cantLine(raw, c.state, snap, !!c.deps.llm && !c.screened));
-  if (moneyish(raw) || WEEKISH.test(normaliseText(raw))) return say(c, 'reply', copy.weekForQuestion({ day: snap.day, plan: snap.plan }));
+  if (moneyish(raw) || WEEKISH.test(normaliseText(raw))) {
+    // (Live, 3 Dec 2026: "£485 left, about £121 a day" with £37.83 in the bank. The same balance cap as "what can I spend today".)
+    const capped = capByBalance(c.state, snap.day);
+    if (capped.cap !== undefined) return sayLocked(c, 'balance', 'reply', `${copy.weekForQuestion({ day: capped.day, plan: snap.plan })}\n${balanceCopy.balanceCapLine(capped.cap)}`);
+    return say(c, 'reply', copy.weekForQuestion({ day: snap.day, plan: snap.plan }));
+  }
   // Production readiness (R3-8): an open question while every model provider is paused (the gate in modelQuota.ts) was not misread: it
   // could not be answered. Say so plainly instead of "I'm not sure what you mean".
   // (Builder F: the same line when a model call this turn failed, a 429, a 5xx, no answer or our own timeout: the text was not misread.)

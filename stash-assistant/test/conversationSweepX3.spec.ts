@@ -17,7 +17,7 @@ const WRONG = /of £[\d,]+ spent\*? this week|here's your week|Coming out this w
 
 const SWEEP: [string, RegExp][] = [
   ['how much have i blown this mnth', /^\*£[\d,]+ spent this month so far/],
-  ['wat did i spend yday', CANT_OR_UNSURE],
+  ['wat did i spend yday', /^Your bank hasn't sent any payments for yesterday yet/], // (3 Dec 2026: text-speak is read as the words, brain/slips.ts)
   ['and the day before?', /spent on Sun 8 Nov|Nothing spent on Sun 8 Nov/],
   ['how much did i spend last weekend lol', /spent last weekend \(7 Nov to 8 Nov\)/],
   ['and this weekend?', CANT_OR_UNSURE],
@@ -123,7 +123,7 @@ describe('review fix 3 sweep: 40 new loose questions, rules only, two banks', ()
       expect(out, q).not.toMatch(WRONG);
       if (want !== CANT_OR_UNSURE) useful++;
     }
-    expect(useful).toBe(37);
+    expect(useful).toBe(38);
   }, 60_000);
 });
 

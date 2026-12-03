@@ -146,9 +146,11 @@ describe('"and chase?" straight after balances', () => {
     expect(out).not.toMatch(/Plaid Checking/);
     expect(llm.classifyCalls.length + llm.replyCalls.length).toBe(calls);
     await w.ask('how much did i spend on food last month');
-    const after = llm.classifyCalls.length;
-    await w.ask('and chase?');
-    expect(llm.classifyCalls.length).toBeGreaterThan(after);
+    const after = llm.classifyCalls.length + llm.replyCalls.length;
+    // (3 Dec 2026, brain/meant.ts: after a question that is not about balances, it is that question asked again for the bank.)
+    const again = await w.ask('and chase?');
+    expect(again).toMatch(/^£[\d.]+ spent on food on Chase last month/);
+    expect(llm.classifyCalls.length + llm.replyCalls.length).toBe(after);
   });
 });
 

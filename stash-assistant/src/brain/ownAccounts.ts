@@ -3,6 +3,7 @@
 // (and "frenway" a typo of it). Stash now knows its own accounts when it sees them, typos included, and says plainly what it can do.
 //
 // Reads only. FAIL-SAFE: a name that is not plainly one of their banks or accounts is left alone (a person to pay, as before).
+import { fenaHolderNamed } from '../bank/fena';
 import type { BankSync, Pence, UserState } from '../types';
 import { bankLabel, banksOf } from '../bank/banks';
 
@@ -56,7 +57,9 @@ export function ownAccountNamed(state: UserState, phrase: string): OwnAccount | 
   const hits = (name: string) => distinct(name).some((w) => typed.some((t) => nearWord(t, w)));
   for (const rec of banksOf(state)) {
     const label = bankLabel(state, rec);
-    const byAccount = rec.accounts.find((a) => hits(a.name || ''));
+    // (Live retest, 3 Dec 2026: a Fena account is named after its holder, "Muhammad Tukur Musa Usman", so "pay Abba Usman £5" read as a
+    // move to their own Monzo. A holder's name is not an account's name: a person who shares a surname is never their own account.)
+    const byAccount = rec.accounts.find((a) => !(rec.provider === 'fena' && fenaHolderNamed(a.name)) && hits(a.name || ''));
     if (!byAccount && !hits(label)) continue;
     const said = words(phrase);
     const cards = rec.accounts.filter((a) => a.type === 'CREDIT_CARD');
