@@ -208,8 +208,17 @@ export function leftBeforePayReply(raw: string, state: UserState, snap: Snapshot
   if (!askBare(raw) || !wholeMatch(raw, BEFORE_PAY_SHAPES)) return null;
   if (!seesMoneyIn(state)) return null;
   const pay = nextPayOf(snap);
-  if (!pay || pay.on <= snap.today) return null;
   const { day: d, cap } = dayOf(state, snap);
+  if (!pay) {
+    // Live on the owner's account, 3 Dec 2026 (their income is money from family, no regular pay): "am i ok till payday" got "I can't
+    // work that one out right now" on WhatsApp and a model's guess on iMessage. No pay day known: say so, and where this week stands.
+    const week = d.remainingWeek < 0
+      ? `You're ${money(floorToPound(-d.remainingWeek))} over this week's amount.`
+      : `You have ${moneyLeft(floorToPound(d.remainingWeek))} left to spend this week.`;
+    const text = ["I can't see a regular payday for you yet, so I can't count the days to it.", `${week} Your bills are already set aside.`].join('\n\n');
+    return cap !== undefined ? { text, lock: 'balance' } : { text };
+  }
+  if (pay.on <= snap.today) return null;
   const lastDay = addDays(pay.on, -1);
   const weekEnd = snap.plan.weekEnd;
   const left = Math.max(0, d.remainingWeek);

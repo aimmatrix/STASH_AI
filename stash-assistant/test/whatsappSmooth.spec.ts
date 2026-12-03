@@ -163,3 +163,21 @@ describe('"what was the biggest one" keeps the period just talked about', () => 
     expect(spendingQuery('what was the biggest one', fresh.snap(), fresh.s())).toBeNull();
   });
 });
+
+// Live on the owner's account, 3 Dec 2026: no regular pay (money from family), and "am i ok till payday" got "I can't work that one out
+// right now" on WhatsApp and a model's guess on iMessage.
+describe('a payday question with no payday known is still answered by code', () => {
+  it('says no payday is seen yet and where this week stands, with no model call', async () => {
+    const w = await world();
+    const s = w.s();
+    // (Money does come in, but nothing regular: one payment from a person.)
+    const day = new Date(w.clock.now().getTime() - 10 * 86_400_000).toISOString().slice(0, 10);
+    s.txns = [...s.txns.filter((t) => t.amount < 0), { id: 'in-1', date: day, amount: 12_000, description: 'From A Friend', counterparty: 'A Friend', type: 'transfer_in', account: 'a' } as never];
+    const asked = w.llm.classifyCalls.length;
+    const reply = (await w.ask('am i ok till payday')).replace(/[*_]/g, '');
+    expect(reply).toMatch(/^I can't see a regular payday for you yet, so I can't count the days to it\.\n\n(?:You have £[\d,]+ left to spend this week|You're £[\d,]+ over this week's amount)\. Your bills are already set aside\.$/);
+    expect(reply).not.toContain('£999');
+    expect(w.llm.classifyCalls.length).toBe(asked);
+    expect(w.llm.replyCalls.length).toBe(0);
+  });
+});
