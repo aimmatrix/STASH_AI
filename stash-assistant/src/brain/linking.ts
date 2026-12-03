@@ -45,7 +45,7 @@ import { signupPayeeAsk } from './payeeTurn';
 import { startTrialAtLink } from './trial';
 import { coreThreeOn, safeToSpendOn } from '../features';
 import * as stsCopy from '../copy/safeToSpend';
-import { comingUp, nextPay, weekSoFar } from './safeToSpend';
+import { comingUp, nextPay, weekByBalance, weekSoFar } from './safeToSpend';
 
 /** How many clarifying questions the first chat may ask, one per answer (same as onboard.ts). */
 const FIRST_QUESTIONS = 3;
@@ -640,7 +640,7 @@ async function sendCoreFirstLook(state: UserState, now: Date, say: Say, deps?: D
   const text = safeToSpendOn()
     ? stsCopy.firstLook({
       soFar: weekSoFar(snap.analysis, snap.today), pay: nextPay(snap.analysis, snap.today), upcoming: comingUp(snap.analysis, snap.today),
-      today: snap.today, plan: snap.plan, allowanceToday: snap.day.allowanceToday, goals: state.goals,
+      today: snap.today, plan: snap.plan, allowanceToday: snap.day.allowanceToday, goals: state.goals, capped: weekByBalance(state, snap),
       ...(short ? { shortText: lc.budget({ plan: snap.plan, allowanceToday: snap.day.allowanceToday, goals: state.goals, ask }) } : {}),
       send: lc.coreFeatureSet(state.profile.country ?? null).send,
       ...(remind ? { ask: lc.REMINDER_ASK } : {}),

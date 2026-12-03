@@ -68,11 +68,21 @@ export interface FirstLook {
   ask?: string;
   /** Asked for later ("my week so far"): the figures only, with no first-day tip and no question. */
   recap?: true;
+  /** The money in their current accounts is less than the week's amount: the lowered figures (brain/safeToSpend.ts weekByBalance). */
+  capped?: { week: Pence; perDay: Pence } | null;
 }
 
+/** Said whenever a figure was lowered to the money they hold. No amount in it: the balance itself is only said when they ask. */
+export const BY_BALANCE = "I'm going by what's in your account right now.";
+
 /** The week's amount and roughly a day's, in one sentence, with what is already set aside. */
-export function weekAmountLine(i: Pick<FirstLook, 'plan' | 'allowanceToday' | 'goals'>): string {
+export function weekAmountLine(i: Pick<FirstLook, 'plan' | 'allowanceToday' | 'goals' | 'capped'>): string {
   const { plan } = i;
+  if (i.capped) {
+    const oneDay = (plan.prorated && plan.countFrom >= plan.weekEnd) || i.capped.perDay <= 0;
+    return oneDay ? `You can spend about ${bold(money(i.capped.week))} ${plan.prorated && plan.countFrom >= plan.weekEnd ? 'today' : 'this week'}. ${BY_BALANCE}`
+      : `You can spend about ${bold(money(i.capped.week))} ${plan.prorated ? 'for the rest of this week' : 'this week'}, roughly ${bold(money(i.capped.perDay))} a day. ${BY_BALANCE}`;
+  }
   const active = i.goals.filter((g) => g.status === 'active' && g.weeklyContribution > 0);
   const aside = plan.obligationsWeekly > 0 && active.length > 0 ? ', with your bills and goal money already set aside'
     : plan.obligationsWeekly > 0 ? ', with your bills already set aside'
@@ -147,9 +157,14 @@ export const WEEK_START_TIP_WEEKS = 2;
  */
 export function weekStart(i: {
   name: string; plan: WeekPlan; allowanceToday: Pence; today: IsoDay; tip: boolean;
+  /** The money in their current accounts is less than the week's amount: the lowered figures. */
+  capped?: { week: Pence; perDay: Pence } | null;
 }): string {
   const { plan } = i;
-  const lines = [`Morning ${displayName(i.name) || 'there'} ☀️ New week: ${bold(money(plan.available))} to spend, about ${bold(money(i.allowanceToday))} a day.`];
+  const hello = `Morning ${displayName(i.name) || 'there'} ☀️ New week:`;
+  const lines = [i.capped
+    ? `${hello} ${bold(money(i.capped.week))} to spend${i.capped.perDay > 0 ? `, about ${bold(money(i.capped.perDay))} a day` : ''}. ${BY_BALANCE}`
+    : `${hello} ${bold(money(plan.available))} to spend, about ${bold(money(i.allowanceToday))} a day.`];
   const bills = [...plan.billsThisWeek].filter((b) => b.due >= i.today).sort((a, b) => b.amount - a.amount || (a.due < b.due ? -1 : 1)).slice(0, 2);
   if (bills.length > 0) {
     const named = bills.map((b) => `${cap(b.label, 24)} ${billAmount(b.amount)} ${when(b.due, i.today)}`);
@@ -213,10 +228,11 @@ function habit(p: OutingPlan): string {
 export function outingLine(p: OutingPlan, lead: 'today' | 'tomorrow'): string {
   const others = p.othersEach === null ? null
     : p.otherDays === 1 ? `the last day gets ${money(p.othersEach)}` : `the other ${p.otherDays} days get ${money(p.othersEach)} each`;
-  if (p.fits === 'day') return `${habit(p)}, and ${lead === 'today' ? "today's" : "tomorrow's"} ${money(p.usual)} covers that.`;
-  if (p.fits === 'stretch') return `${habit(p)}. Go for about ${money(p.aim)} and ${others}, so you're still on track.`;
-  if (others === null) return `${habit(p)}. I'd keep it to ${money(p.aim)}, which is what's left of this week.`;
-  return `${habit(p)}. This week I'd keep it to ${money(p.aim)}, so ${others.replace(' get ', ' still get ').replace(' gets ', ' still gets ')}.`;
+  const by = p.byBalance ? ` ${BY_BALANCE}` : '';
+  if (p.fits === 'day') return `${habit(p)}, and ${lead === 'today' ? "today's" : "tomorrow's"} ${money(p.usual)} covers that.${by}`;
+  if (p.fits === 'stretch') return `${habit(p)}. Go for about ${money(p.aim)} and ${others}, so you're still on track.${by}`;
+  if (others === null) return `${habit(p)}. I'd keep it to ${money(p.aim)}, which is ${p.byBalance ? 'what you have to spend' : "what's left of this week"}.${by}`;
+  return `${habit(p)}. This week I'd keep it to ${money(p.aim)}, so ${others.replace(' get ', ' still get ').replace(' gets ', ' still gets ')}.${by}`;
 }
 
 /** They said they are going out today (or it is too late for the evening-before text): the figure straight away. */

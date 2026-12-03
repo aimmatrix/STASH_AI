@@ -8,7 +8,8 @@
 //
 // Pure: every figure comes from the engine's analysis and plan; nothing here reads a clock, a store or a model. The words are in
 // copy/safeToSpend.ts.
-import type { Analysis, Category, DayState, IncomeStream, IsoDay, Pence, Snapshot, Txn } from '../types';
+import type { Analysis, Category, DayState, IncomeStream, IsoDay, Pence, Snapshot, Txn, UserState } from '../types';
+import { capByBalance } from '../engine/balanceCap';
 import { addDays, weekStartOf, weekdayOf } from '../clock';
 import { floorToPound, threshold } from '../money';
 import { obligationTxnIds } from '../engine/analyse';
@@ -222,6 +223,8 @@ export interface OutingPlan {
    * day. 'capped': their usual cost is more than this week can give, so the figure is the most it can.
    */
   fits: 'day' | 'stretch' | 'capped';
+  /** The money in their current accounts is less than the week has left, so the figures are worked from that (engine/balanceCap.ts). */
+  byBalance?: true;
   /** What each other day gets when the plan's day takes `aim`; null when it is the week's last day. */
   othersEach: Pence | null;
   otherDays: number;
@@ -232,20 +235,37 @@ export interface OutingPlan {
  * nothing is left of the week, the plan is not a kind that compares, or too few days out have been seen. The caller then says what it
  * said before (copy/memory.ts). The figure never passes eventRoom's stretch, so bills, goals and the other days' floor are never touched.
  */
-export function outingPlan(snap: Snapshot, eventDay: IsoDay, label: string): OutingPlan | null {
+export function outingPlan(snap: Snapshot, eventDay: IsoDay, label: string, o: { cap?: Pence } = {}): OutingPlan | null {
   const kind = outingKindOf(label);
   if (!kind) return null;
   const left = poolForDay(snap, eventDay);
   if (left === 'outside') return null;
-  const room = eventRoom(left.pool, left.days);
+  // Never more than the money in their current accounts (`cap`, engine/balanceCap.ts): a week's amount they do not hold is not theirs to spend.
+  const lowered = o.cap !== undefined && o.cap < left.pool;
+  const pool = lowered ? o.cap! : left.pool;
+  const by = lowered ? { byBalance: true as const } : {};
+  const room = eventRoom(pool, left.days);
   if (!room) return null;
   const typical = outingTypical(snap.analysis, snap.today, kind);
   if (typical === null) return null;
-  if (typical <= room.usual) return { kind, typical, usual: room.usual, aim: typical, fits: 'day', othersEach: room.otherDays > 0 ? room.usual : null, otherDays: room.otherDays };
+  if (typical <= room.usual) return { kind, typical, usual: room.usual, aim: typical, fits: 'day', othersEach: room.otherDays > 0 ? room.usual : null, otherDays: room.otherDays, ...by };
   if (typical <= room.stretch) {
-    return { kind, typical, usual: room.usual, aim: typical, fits: 'stretch', othersEach: floorToPound((left.pool - typical) / room.otherDays), otherDays: room.otherDays };
+    return { kind, typical, usual: room.usual, aim: typical, fits: 'stretch', othersEach: floorToPound((pool - typical) / room.otherDays), otherDays: room.otherDays, ...by };
   }
-  return { kind, typical, usual: room.usual, aim: room.stretch, fits: 'capped', othersEach: room.othersEach, otherDays: room.otherDays };
+  return { kind, typical, usual: room.usual, aim: room.stretch, fits: 'capped', othersEach: room.othersEach, otherDays: room.otherDays, ...by };
+}
+
+/** The week's amount and a day's when the money in their current accounts is less than the week has left; null when it is not. */
+export function weekByBalance(state: UserState, snap: Snapshot): { week: Pence; perDay: Pence } | null {
+  const c = capByBalance(state, snap.day);
+  if (c.cap === undefined || c.day.remainingWeek >= snap.day.remainingWeek) return null;
+  const week = Math.max(0, c.day.remainingWeek);
+  return { week, perDay: floorToPound(week / Math.max(1, snap.day.daysLeftIncludingToday)) };
+}
+
+/** The cap for a plan's figure: the money in their current accounts when it is known (undefined: no cap). */
+export function outingCap(state: UserState, snap: Snapshot): Pence | undefined {
+  return capByBalance(state, snap.day).cap;
 }
 
 // ---------------------------------------------------------------------------

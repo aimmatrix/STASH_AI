@@ -22,7 +22,7 @@ import { completeLink } from '../src/brain/linking';
 import { afterNewTxns } from '../src/brain/events';
 import { refresh } from '../src/brain/context';
 import {
-  biggestUpcoming, comingUp, nextPay, outingKindOf, outingPlan, outingTypical, overNoteMin, overWorthSaying, weekSoFar, weekSoFarAsked,
+  biggestUpcoming, comingUp, nextPay, outingKindOf, outingPlan, outingTypical, overNoteMin, overWorthSaying, weekByBalance, weekSoFar, weekSoFarAsked,
 } from '../src/brain/safeToSpend';
 import { createDemoBank } from '../src/bank';
 import { createCategoryLibrary } from '../src/engine/categoryLibrary';
@@ -590,7 +590,7 @@ describe('"my week so far", asked at any time', () => {
         '• Next pay: £2,140 on Mon 30 Nov',
         '• Coming up: Three £18 on Sun and Netflix £12.99 on Fri 20 Nov',
         '',
-        'You can spend about *£98* for the rest of this week, roughly *£32* a day, with your bills already set aside.',
+        '*£0 of £98 spent* since you joined this week. £98 left, about £32 a day.', // "how am I doing", word for word
       ].join('\n')]);
       expectClean(out[0]);
     }
@@ -606,5 +606,80 @@ describe('"my week so far", asked at any time', () => {
     const w = await bankSignUp('sam', FRI);
     const out = await w.reply('my week so far');
     expect(out[0].text).not.toContain("Here's your week so far");
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+describe('never more than the money in their current accounts (found on the live demo, 3 Dec 2026)', () => {
+  /** Their current account holds `pence` (BALANCE_ENABLED=1). */
+  function holds(w: Awaited<ReturnType<typeof bankSignUp>>, pence: number): void {
+    vi.stubEnv('BALANCE_ENABLED', '1');
+    const st = w.s();
+    st.bank = {
+      provider: 'truelayer', status: 'ok', ownNames: [], lastSyncAt: w.clock.now().toISOString(), balanceAt: w.clock.now().toISOString(),
+      accounts: [{ id: 'a1', type: 'TRANSACTION', name: 'Current', balance: pence, currency: 'GBP' }],
+    } as unknown as typeof st.bank;
+    w.store.put(st);
+  }
+
+  it('"my week so far" ends as "how am I doing" does, with the same cap line', async () => {
+    on();
+    const w = await bankSignUp('sam', FRI);
+    holds(w, 2000);
+    const status = (await w.reply('how am i doing'))[0].text;
+    expect(status).toContain("Your current accounts have £20, so I've kept to that.");
+    const recap = (await w.reply('my week so far'))[0].text;
+    expect(recap.startsWith("Here's your week so far, Mon to Thu:")).toBe(true);
+    expect(recap.endsWith(status)).toBe(true);
+  });
+
+  it('the going-out figure is worked from what they hold, and says so', async () => {
+    on();
+    const w = await bankSignUp('sam', FRI);
+    await w.to('2026-11-16', '10:00');
+    holds(w, 3000); // the week has £230 left, the account £30
+    const out = await w.reply("i'm going out tonight");
+    expect(out.map((m) => m.text)).toEqual(["Have a good one 🎉 Your bigger days out have cost about £21 over the last 3 months. This week I'd keep it to £18, so the other 6 days still get £2 each. I'm going by what's in your account right now."]);
+    expectClean(out[0]);
+    // Plenty in the account: the figure is the week's, with nothing said about the account.
+    const rich = await bankSignUp('sam', FRI);
+    await rich.to('2026-11-16', '10:00');
+    holds(rich, 500_000);
+    expect((await rich.reply("i'm going out tonight"))[0].text).toBe("Have a good one 🎉 Your bigger days out have cost about £21 over the last 3 months, and today's £32 covers that.");
+  });
+
+  it('the Monday message says the lowered week, and nothing when the account is empty', async () => {
+    on();
+    const w = await bankSignUp('sam', FRI);
+    await w.to('2026-11-15', '22:00', false);
+    holds(w, 5000);
+    const monday = (await w.to('2026-11-16', '10:00')).find((m) => m.text.includes('New week'))!;
+    expect(monday.text.split('\n')[0]).toBe("Morning Sam ☀️ New week: *£50* to spend, about *£7* a day. I'm going by what's in your account right now.");
+    expectClean(monday);
+
+    const empty = await bankSignUp('sam', FRI);
+    await empty.to('2026-11-15', '22:00', false);
+    holds(empty, 0);
+    expect((await empty.to('2026-11-16', '10:00')).filter((m) => m.text.includes('New week'))).toEqual([]);
+  });
+
+  it('the first look says the lowered week too', () => {
+    const plan = { weekStart: '2026-11-09', weekEnd: '2026-11-15', countFrom: '2026-11-13', prorated: true, available: 9800, budget: 23_000, obligationsWeekly: 23_900, goalsWeekly: 0 } as WeekPlan;
+    expect(sts.weekAmountLine({ plan, allowanceToday: 3200, goals: [], capped: { week: 4000, perDay: 1300 } }))
+      .toBe("You can spend about *£40* for the rest of this week, roughly *£13* a day. I'm going by what's in your account right now.");
+    expect(sts.weekAmountLine({ plan, allowanceToday: 3200, goals: [], capped: null }))
+      .toBe('You can spend about *£98* for the rest of this week, roughly *£32* a day, with your bills already set aside.');
+  });
+
+  it('the figures: lowered only when the account holds less than the week has left', async () => {
+    on();
+    const w = await bankSignUp('sam', FRI);
+    const snap = () => refresh(w.s(), w.clock.now());
+    expect(weekByBalance(w.s(), snap())).toBeNull(); // no balance known
+    holds(w, 4000);
+    expect(weekByBalance(w.s(), snap())).toEqual({ week: 4000, perDay: 1300 });
+    holds(w, 50_000);
+    expect(weekByBalance(w.s(), snap())).toBeNull();
   });
 });
