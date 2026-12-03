@@ -4,7 +4,7 @@
 // (so it reads £ or ₦ for the user being served).
 import type { Analysis, CountryCode, Goal, IsoDay, Obligation, Pence, WeekPlan } from '../types';
 import { OCCURRENCES_PER_YEAR } from '../types';
-import { COUNTRIES, COUNTRY_LIST, countryList } from '../bank/countries';
+import { COUNTRIES, COUNTRY_LIST, countryList, ukLinksCanPay } from '../bank/countries';
 import { addDays, diffDays, weekdayName } from '../clock';
 import { bold, billAmount, CATEGORY_EMOJI, day, displayName, exampleAmount, exampleMoney, listBlock, money, plural } from './format';
 import { sym } from '../money';
@@ -55,7 +55,7 @@ export function introFeatures(country: CountryCode | null, env: Record<string, s
   if (coreThreeOn(env)) return coreIntroFeatures(country, env);
   const uk = country === 'GB';
   const out: string[] = [];
-  if (uk && sendMoneyOn(env)) out.push(`Send money: just text "send ${sym()}20 to Jay"`);
+  if (uk && sendMoneyOn(env) && ukLinksCanPay(env)) out.push(`Send money: just text "send ${sym()}20 to Jay"`);
   out.push(uk && sendLaterOn(env) ? 'Manage your money and schedule payments for later' : 'Manage your money and keep track of what you spend');
   out.push('Weekly budgets, with daily insights and a weekly recap every Sunday');
   out.push('Save up for goals');
@@ -69,7 +69,8 @@ export function introFeatures(country: CountryCode | null, env: Record<string, s
  * Knowing where you stand is always there. The help reply (copy/replies.ts coreHelp) reads the same set.
  */
 export function coreFeatureSet(country: CountryCode | null, env: Record<string, string | undefined> = process.env): CoreHelpFeatures {
-  const send = country === 'GB' && sendMoneyOn(env);
+  // 3 Dec 2026: not while UK links only read (BANK_PROVIDER_GB=fena): the welcome never offers what their bank cannot do.
+  const send = country === 'GB' && sendMoneyOn(env) && ukLinksCanPay(env);
   const paid = requestsOn(env) && (country === 'GB' || country === 'NG');
   return { send, later: send && sendLaterOn(env), paid, group: paid && groupRequestsOn(env), balance: balanceOn(env) };
 }

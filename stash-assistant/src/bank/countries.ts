@@ -120,3 +120,11 @@ export function providerFor(country: CountryCode, env: Record<string, string | u
   if (override === 'truelayer' || override === 'mono' || override === 'plaid' || override === 'lunchflow' || override === 'fena' || override === 'demo') return override;
   return COUNTRIES[country].defaultProvider;
 }
+
+/** Providers that only READ a bank (Fena's AIS Data API, Lunch Flow): a bank linked through them can never pay (sendMoneyTurn canSend). */
+const READ_ONLY_PROVIDERS: ReadonlySet<BankProviderId> = new Set<BankProviderId>(['fena', 'lunchflow']);
+
+/** Whether a new UK link can be a bank that pays: false while the UK is pointed at a read-only provider (BANK_PROVIDER_GB=fena). */
+export function ukLinksCanPay(env: Record<string, string | undefined>): boolean {
+  return !READ_ONLY_PROVIDERS.has(providerFor('GB', env));
+}

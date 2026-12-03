@@ -102,7 +102,8 @@ import { payLinkTurn } from './payLinkTurn';
 import { readSendAny } from './sendRead';
 import { amountWords, checkActionSay, readActionWords, type ActionRewrite } from './actionWords';
 import * as actionCopy from '../copy/actionWords';
-import { NEEDS_BANK, NEEDS_BANK_LINK, NEEDS_PAY_BANK } from '../copy/sendMoney';
+import { NEEDS_BANK, NEEDS_BANK_LINK, NEEDS_PAY_BANK, SEND_NOT_YET } from '../copy/sendMoney';
+import { nextLinkCanPay } from '../bank/linkPays';
 import { cancelNothingBookedReply, scheduledCancelReply, scheduledListTurn } from './sendLater';
 import { secretTurn } from './secretTurn';
 import { crisisClearsFlow, crisisReply } from './crisisTurn';
@@ -1221,6 +1222,8 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
  */
 function noPayBank(c: Ctx): Promise<void> {
   const st = c.state;
+  // 3 Dec 2026: the next link could not pay either (UK on Fena): said plainly, no link offered (it would loop).
+  if (!nextLinkCanPay(st.profile.phone)) return say(c, 'reply', SEND_NOT_YET);
   if (!multiBankOn() || (st.onboarding && st.onboarding.step !== 'done')) return say(c, 'reply', NEEDS_BANK);
   c.offerNext = 'add a bank';
   return say(c, 'question', banksOf(st).length > 0 ? NEEDS_PAY_BANK : NEEDS_BANK_LINK);
