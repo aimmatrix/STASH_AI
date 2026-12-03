@@ -52,6 +52,21 @@ export function windowOpen(lastInboundAt: string | undefined, now: Date): boolea
 
 /** OWNER QUESTION 1: outside the window, at most this many templates a day per person (the local day), whatever the kind. */
 export const MAX_TEMPLATES_A_DAY = 1;
+/**
+ * Owner, 3 Dec 2026: the one-a-day limit is for routine updates (the morning figure, the evening, the recap, a heads-up). A template
+ * the person asked for, or one about a problem with their bank link or their payment, is neither counted by it nor held back by it:
+ * a payment they booked, money in they asked to be told about, an ended bank link (and "you're linked again"), a failed payment, an
+ * ended subscription. Private mode's hidden form is not one of these (it goes under the daily limit, as before).
+ */
+export const OUTSIDE_DAILY_LIMIT: ReadonlySet<string> = new Set([
+  'stash_booked_payment_due', 'stash_money_in',
+  'stash_bank_link_ended', 'stash_bank_relinked',
+  'stash_payment_failed', 'stash_subscription_ended', 'stash_refund_ended', 'stash_refund_ended_no_restart',
+]);
+/** Is this template outside the one-a-day limit? */
+export const outsideDailyLimit = (name: string): boolean => OUTSIDE_DAILY_LIMIT.has(name);
+/** FAIL-SAFE: even those stop at this many a day per person (each one costs money, and a fault must never text someone all day). */
+export const MAX_UNCOUNTED_TEMPLATES_A_DAY = 8;
 /** OWNER QUESTION 1: outside the window the day's template carries the LEAD part only; everything else stays owed (or waits) for the next message. */
 export const OUTSIDE_WINDOW_CARRIES = 'lead' as const;
 /** OWNER QUESTION 2: a template whose button opens the pay page is submitted as MARKETING; every other template as UTILITY. */
@@ -83,6 +98,12 @@ export interface TemplateDef {
   /** A URL button. Its one variable (the person's token) comes after the body's: number vars.length + 1. */
   button?: { text: string; path: 'pay' | 'billing' | 'link' };
   /**
+   * A quick-reply button (owner, 3 Dec 2026: "after 24 hours"). It takes no variable. A tap arrives as a text FROM the person saying
+   * exactly these words (Twilio: Body and ButtonText), so it opens the 24-hour window and Stash can answer in full, in its own words,
+   * as it does on iMessage (brain/tapTurn.ts reads the words; typing them does the same). At most QUICK_REPLY_MAX_CHARS characters.
+   */
+  quick?: { text: string };
+  /**
    * Set (2, 3, ...) when the body changed after WhatsApp approved it. An approved body cannot be edited through Twilio, so the new
    * wording is submitted under `<name>_v<revision>` (submitName below). The name in code and the env var names do not change: once Meta
    * approves the new one, put its SID in the same WA_TEMPLATE_<NAME>_<LANG> setting. Until then the old SID keeps sending the old words.
@@ -95,16 +116,25 @@ export function submitName(name: string, def: { revision?: number }): string {
   return def.revision && def.revision > 1 ? `${name}_v${def.revision}` : name;
 }
 
+/** Twilio's limit on a quick-reply button's words (twilio/quick-reply `title`, checked 3 Dec 2026). */
+export const QUICK_REPLY_MAX_CHARS = 20;
+
+// Owner, 3 Dec 2026 (WhatsApp after 24 hours): the two weekly recaps say "Tap the button" and carry a "Full recap" quick reply
+// (revision 2 of each: submitted as <name>_v2; until its SID is set the approved words, "Reply to this message", keep going).
 const T = <K extends string>(defs: Record<K, TemplateDef>) => defs;
 
 export const TEMPLATES = T({
   // Daily and weekly
   stash_weekly_recap: {
-    body: 'Your week with Stash: {{1}} spent of {{2}}. Next week you can spend {{3}}, about {{4}} a day. Reply to this message for the full recap.',
+    body: 'Your week with Stash: {{1}} spent of {{2}}. Next week you can spend {{3}}, about {{4}} a day. Tap the button for the full recap.',
+    revision: 2,
+    quick: { text: 'Full recap' },
     vars: ['spent this week', "this week's amount", "next week's amount", 'about a day next week'],
   },
   stash_weekly_recap_late: {
-    body: 'Last week with Stash: {{1}} spent of {{2}}. This week you can spend {{3}}, about {{4}} a day. Reply to this message for the full recap.',
+    body: 'Last week with Stash: {{1}} spent of {{2}}. This week you can spend {{3}}, about {{4}} a day. Tap the button for the full recap.',
+    revision: 2,
+    quick: { text: 'Full recap' },
     vars: ['spent last week', "last week's amount", "this week's amount", 'about a day this week'],
   },
   stash_daily_morning: {
@@ -271,6 +301,23 @@ export const TEMPLATES = T({
     body: 'Big payment: {{1}} went to {{2}} {{3}}. That leaves you {{4}} for today.',
     vars: ['the amount', 'the merchant as the bank shows it, cleaned', 'today / yesterday', "today's figure (as \"what can I spend today\" says it)"],
   },
+  // Owner, 3 Dec 2026 (WhatsApp after 24 hours). Each carries a quick reply: the tap is a text from the person, so the window opens and
+  // the full message follows in Stash's own words (brain/tapTurn.ts).
+  stash_money_in: {
+    body: 'Money in: {{1}}. Tap the button to see how your week looks now.',
+    quick: { text: 'How am I doing?' },
+    vars: ['what came in, on one line: the amount and who from, or how many payments and their total'],
+  },
+  stash_booked_payment_due: {
+    body: "It's time for the {{1}} to {{2}} you booked. Tap the button and I'll send the link to approve it in your bank. Nothing is sent until you approve it.",
+    quick: { text: 'Send the link' },
+    vars: ['the amount booked', 'who it pays, the name they saved'],
+  },
+  stash_question_waiting: {
+    body: "I have a quick question about a payment in your account, so your figures stay right. Tap the button and I'll ask it.",
+    quick: { text: 'Ask me' },
+    vars: [],
+  },
   // Security run S4.4 (private mode, PASSKEY_ENABLED=1 and the person turned it on): the hidden form of a proactive message outside the
   // window. No variables: no figure, no shop, no bank, no name. Drafts; until a SID is set they are not sent (no_template).
   stash_hidden_morning: { body: HIDDEN_TEMPLATES.stash_hidden_morning, vars: [] },
@@ -307,7 +354,9 @@ const only = (why: string): KindRule => ({ outside: 'window_only', why });
 
 export const KIND_RULES: Record<OutboundKind, KindRule> = {
   welcome: only('held until their first text, which opens the window'),
-  question: only('a queued question waits for their next text; never a template'),
+  // Owner, 3 Dec 2026: the question itself is still never a template. Outside the window one nudge goes ("I have a quick question",
+  // with an "Ask me" button); the tap opens the window and the question is asked in full (brain/tapTurn.ts).
+  question: { outside: 'template', templates: ['stash_question_waiting'], fill: 'questionWaitingTemplate (no variables); the question itself is asked inside the window, after the tap or their next text' },
   answer_ack: only('a reply to their answer'),
   daily_reminder: {
     outside: 'template', templates: ['stash_daily_morning', 'stash_daily_morning_why', 'stash_over_week', 'stash_over_today', 'stash_over_yesterday', 'stash_over_on_day', 'stash_hidden_morning'],
@@ -323,7 +372,10 @@ export const KIND_RULES: Record<OutboundKind, KindRule> = {
   goal_update: only('answers their own text'),
   bill_heads_up: { outside: 'template', templates: ['stash_bill_heads_up', 'stash_hidden_update'], fill: 'billHeadsUpTemplate (obligation label, amount, due day); private mode (S4.4): the hidden form' },
   income_landed: { outside: 'template', templates: ['stash_pay_landed', 'stash_hidden_update'], fill: 'payLandedTemplate (income label, amount, week now); private mode (S4.4): the hidden form' },
-  reply: { outside: 'template', templates: ['stash_bank_relinked'], fill: 'bankRelinkedTemplate (the one text after the bank page; every other reply is window only)' },
+  reply: {
+    outside: 'template', templates: ['stash_bank_relinked', 'stash_booked_payment_due'],
+    fill: 'bankRelinkedTemplate (the one text after the bank page); bookedPaymentTemplate (a booked payment at its time: amount and the saved name; the link follows the tap); every other reply is window only',
+  },
   system: only('paused notices answer a text'),
   intro: only('held until their first text'),
   link: { outside: 'template', templates: ['stash_bank_link_ended', 'stash_bank_link_upgrade', 'stash_hidden_update'], fill: 'relinkTemplate (relink reason, relink token); the sign-up link is window only; private mode (S4.4): the hidden form' },
@@ -357,8 +409,8 @@ export const KIND_RULES: Record<OutboundKind, KindRule> = {
   owe_reminder: { outside: 'template', templates: ['stash_owe_reminder', 'stash_hidden_update'], fill: 'oweReminderTemplate (friend first name, amount owed; task 17.3); private mode (S4.4): the hidden form' },
   // Run 9 task 23.1 (LARGE_PAYMENT_ENABLED=1): the day's one message, or (URGENT_NOTES_ENABLED=1) its own message at once (brain/urgent.ts).
   large_payment: { outside: 'template', templates: ['stash_large_payment', 'stash_hidden_update'], fill: 'largePaymentTemplate (amount, merchant cleaned, today / yesterday, today\'s figure); private mode (S4.4): the hidden form' },
-  // NOTIFY_PREFS_ENABLED=1 (brain/moneyInNote.ts): no approved template yet, so outside the window it waits for their next text.
-  money_in: only('a payment in they asked to be told about; waits for the window, then goes at once'),
+  // NOTIFY_PREFS_ENABLED=1 (brain/moneyInNote.ts). Owner, 3 Dec 2026: outside the window it goes as its template.
+  money_in: { outside: 'template', templates: ['stash_money_in', 'stash_hidden_update'], fill: 'moneyInTemplate (the bank\'s own amounts to the penny and the payer as the bank shows it); private mode (S4.4): the hidden form' },
 };
 
 // ---------------------------------------------------------------------------
@@ -624,6 +676,28 @@ export function largePaymentTemplate(i: { amount: string; merchant: string; when
   return call('stash_large_payment', [i.amount, label(i.merchant), i.when, i.left]);
 }
 
+/**
+ * Owner, 3 Dec 2026: the money-in note outside the window. One payment: "£50 from Junaid Dikko" ("£22.75 refund from Trainline");
+ * several: "3 payments, £412.50 in all". `amount` and `total` arrive already written to the penny (copy/moneyInNote.ts).
+ */
+export function moneyInTemplate(items: readonly { amount: string; from?: string; refund: boolean }[], total: string): TemplateCall | null {
+  if (items.length === 0) return null;
+  if (items.length > 1) return call('stash_money_in', [`${items.length} payments, ${total} in all`]);
+  const i = items[0];
+  const from = i.from ? label(i.from) : '';
+  return call('stash_money_in', [`${i.amount}${i.refund ? ' refund' : ''}${from ? ` from ${from}` : ''}`]);
+}
+
+/** Owner, 3 Dec 2026: a booked payment at its time, outside the window. The link follows their tap (brain/sendLater.ts). */
+export function bookedPaymentTemplate(i: { amount: string; name: string }): TemplateCall | null {
+  return call('stash_booked_payment_due', [i.amount, label(i.name)]);
+}
+
+/** Owner, 3 Dec 2026: "I have a quick question" outside the window. The question follows their tap (brain/tapTurn.ts). */
+export function questionWaitingTemplate(): TemplateCall | null {
+  return call('stash_question_waiting', []);
+}
+
 /** Send options for a template call (none when there is no template: then the message only goes inside the WhatsApp window). */
 export function templateOpts(template: TemplateCall | null | undefined): SendOptions | undefined {
   return template ? { template } : undefined;
@@ -646,5 +720,6 @@ export function renderTemplate(c: TemplateCall): string {
   const def: TemplateDef | undefined = (TEMPLATES as Record<string, TemplateDef>)[c.name];
   if (!def) return '';
   const body = def.body.replace(/\{\{(\d+)\}\}/g, (_m, n: string) => c.vars[Number(n) - 1] ?? '');
-  return def.button ? `${body}\n[${def.button.text}]` : body;
+  const tap = def.button?.text ?? def.quick?.text;
+  return tap ? `${body}\n[${tap}]` : body;
 }

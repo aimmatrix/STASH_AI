@@ -37,6 +37,8 @@ All **[check]**: confirm each against Meta's current policy and the current Twil
   may not contain a new line, a tab or four spaces in a row, so lists are written on one line. Keep plenty of fixed words around
   the variables (a template that is mostly variables is rejected).
 - **Size.** Body up to 1,024 characters, footer up to 60 and with no variable, button text up to 25.
+- **Quick replies.** A quick-reply button's words are at most 20 characters (Twilio `twilio/quick-reply`, checked 3 Dec 2026) and take
+  no variable. A tap arrives as an ordinary message from the person with those words.
 - **Buttons.** A URL button may carry one variable, at the end of the address (`https://<stash domain>/pay/{{3}}`), so a private
   token never sits in the body. No URL shorteners. Up to two call-to-action buttons, or up to three quick replies.
 - **Consent and opt-out.** Stash has the person's opt-in (the box ticked at sign-up and their own first text). STOP already ends
@@ -57,7 +59,7 @@ waits until the person next texts.
 | Kind | Template(s) | Outside the window |
 |---|---|---|
 | `welcome` | none | Only inside the 24-hour window (held until the person's first text, which opens it) |
-| `question` | none | Only inside the 24-hour window. A queued question waits for the next time they text; it is never sent as a template |
+| `question` | `stash_question_waiting` (a nudge, never the question itself) | Owner, 3 Dec 2026. The question itself is only ever asked inside the 24-hour window. Outside it one nudge goes ("I have a quick question", with an **Ask me** button) when the day's one template is still free; the tap, or their next text, opens the window and the question is asked then (`brain/tapTurn.ts`). No approved SID, private mode, or today's template used: it waits for their next text, as before |
 | `answer_ack` | none | Only inside the 24-hour window (a reply to their answer) |
 | `daily_reminder` | `stash_daily_morning`, `stash_daily_morning_why`, `stash_over_week`, `stash_over_today`, `stash_over_yesterday`, `stash_over_on_day`, `stash_hidden_morning` in private mode (S4.4) | Template (they asked for it with "daily on"); when it is important (task 8.5, `reminderImportance`) the one that says why first (`stash_daily_morning_why`); with an over-alert held, the alert's own template instead (the alert is cleared only when it really went); it never takes the day's template from a promised message due later that day, and it is never a second template that day, important or not |
 | `over_alert` | `stash_over_today`, `stash_over_week`, `stash_over_yesterday`, `stash_over_on_day`, `stash_hidden_update` in private mode (S4.4) | Template (after a bank feed, `brain/events.ts`, or the 08:00 held alert). Not when a promised message is due later that day: then it is held. One that cannot go is not marked told: it stays held, with its own figures, and is tried each morning for two days (`HELD_OVER_DAYS`); after a day it names the day (`stash_over_on_day`) |
@@ -67,7 +69,7 @@ waits until the person next texts.
 | `goal_update` | none | Only inside the 24-hour window |
 | `bill_heads_up` | `stash_bill_heads_up`, `stash_hidden_update` in private mode (S4.4) | Template (one bill: the lead) |
 | `income_landed` | `stash_pay_landed`, `stash_hidden_update` in private mode (S4.4) | Template (after a bank feed, or held for the evening message). One that cannot go does not use the day and is held for the next message (two days at most) |
-| `reply` | `stash_bank_relinked` for the one text sent after the bank page; every other `reply` is an answer | Template for the re-link confirmation only (`bank/sync.ts`); all other replies only inside the window |
+| `reply` | `stash_bank_relinked` for the one text sent after the bank page; `stash_booked_payment_due` for a booked payment at its time; every other `reply` is an answer | Template for the re-link confirmation (`bank/sync.ts`) and for a booked payment whose time comes outside the window (`brain/sendLater.ts`, owner 3 Dec 2026: the link follows their **Send the link** tap); all other replies only inside the window |
 | `system` | none | Only inside the 24-hour window (paused notices answer a text) |
 | `intro` | none | Only inside the 24-hour window (held until their first text) |
 | `link` | `stash_bank_link_ended`, `stash_bank_link_upgrade` for the re-link text, `stash_hidden_update` in private mode (S4.4) | Template for the re-link text; the sign-up link and "fresh link" texts are only inside the window |
@@ -87,7 +89,7 @@ waits until the person next texts.
 | `split_check` | `stash_split_check`, `stash_hidden_update` in private mode (S4.4) | Run 8, task 17.1, `URGENT_NOTES_ENABLED=1` only: "£30 came in from A SMITH. Is this from Max? I'll mark it paid." as its own message, one at a time. Same rules as `split_paid`; a yes or no is read for 24 hours or until Stash's next question |
 | `owe_reminder` | `stash_owe_reminder`, `stash_hidden_update` in private mode (S4.4) | Run 8, tasks 17.1 / 17.3: the reminder for money the person owes ("I owe Jay £20"). Same rules as `split_paid`; task 17.3 sends it |
 | `large_payment` | `stash_large_payment`, `stash_hidden_update` in private mode (S4.4) | Run 9, task 23.1, `LARGE_PAYMENT_ENABLED=1` only: the big payment note ("£240 went to Currys today. That leaves you £31 for today."). The day's one message (a part, `scheduler.ts largePart`), or with `URGENT_NOTES_ENABLED=1` its own message at once (same rules as `split_paid`). Outside the window only as this template, carrying the largest payment; with no SID it waits for the window |
-| `money_in` | none | Owner request, 3 Dec 2026, `NOTIFY_PREFS_ENABLED=1` and only for someone who asked for it ("text me when money comes in"): "£50 came in from Junaid Dikko." as its own message (`src/brain/moneyInNote.ts`). Only inside the 24-hour window: with it closed the note is not tried, the payment stays waiting, and it goes the next time the window opens (what waited is said together in one note). No template yet: one has to be written and approved before it can go outside the window |
+| `money_in` | `stash_money_in`; private mode: `stash_hidden_update` | Owner request, 3 Dec 2026, `NOTIFY_PREFS_ENABLED=1` and only for someone who asked for it ("text me when money comes in"): "£50 came in from Junaid Dikko." as its own message (`src/brain/moneyInNote.ts`). Outside the 24-hour window it goes as its template ("Money in: £50 from Junaid Dikko."), which is outside the one-a-day limit; with no approved SID the note is not tried and the payment stays waiting for their next text |
 
 ## 4. The templates
 
@@ -100,14 +102,16 @@ a token). No model writes any of it. Two languages, `en_GB` and `en`, the same w
 
 #### stash_weekly_recap
 - **Category:** UTILITY. A summary of the person's own week of spending, which they signed up for. No offer in it.
-- **Body:** `Your week with Stash: {{1}} spent of {{2}}. Next week you can spend {{3}}, about {{4}} a day. Reply to this message for the full recap.`
+- **Body:** `Your week with Stash: {{1}} spent of {{2}}. Next week you can spend {{3}}, about {{4}} a day. Tap the button for the full recap.` (revision 2, 3 Dec 2026: submitted as `stash_weekly_recap_v2`; the approved first wording ended "Reply to this message for the full recap." and keeps going until the new SID is set)
+- **Quick reply:** `Full recap`. The tap is a text from the person, so the window opens and the full review goes at once (`brain/tapTurn.ts`); any other reply still brings it at the next allowed time.
 - **Variables:** 1 spent this week, e.g. `£198`; 2 this week's amount, e.g. `£230`; 3 next week's amount, e.g. `£230`; 4 about a day next week, e.g. `£32`
 - **Env:** `WA_TEMPLATE_WEEKLY_RECAP_EN_GB`, `WA_TEMPLATE_WEEKLY_RECAP_EN`
 - **Sent by:** `scheduler/scheduler.ts weeklyReviewParts` (Sunday 18:00), built by `weeklyRecapTemplate(review)` with the same rounding as `copy.weeklyReview`. The full review (category line, bills, goals, the leftover offer "Move the £32 into Holiday? 1 Yes 2 Keep it") is kept (`flags.heldReview`, `templated`) and goes as free text at the next allowed time inside the window, after their reply. It is never sent as a second template. No template when the week's amount or next week's is £0.
 
 #### stash_weekly_recap_late
 - **Category:** UTILITY, same as above, for a review that could not go on Sunday (kept for two days).
-- **Body:** `Last week with Stash: {{1}} spent of {{2}}. This week you can spend {{3}}, about {{4}} a day. Reply to this message for the full recap.`
+- **Body:** `Last week with Stash: {{1}} spent of {{2}}. This week you can spend {{3}}, about {{4}} a day. Tap the button for the full recap.` (revision 2, 3 Dec 2026: submitted as `stash_weekly_recap_late_v2`)
+- **Quick reply:** `Full recap`.
 - **Variables:** 1 spent last week, e.g. `£198`; 2 last week's amount, e.g. `£230`; 3 this week's amount, e.g. `£230`; 4 about a day this week, e.g. `£32`
 - **Env:** `WA_TEMPLATE_WEEKLY_RECAP_LATE_EN_GB`, `WA_TEMPLATE_WEEKLY_RECAP_LATE_EN`
 - **Sent by:** `heldReviewPart`, `weeklyRecapTemplate(review, true)`.
@@ -389,6 +393,38 @@ outside it only as this template, which carries the largest payment. Until a SID
 - **Env:** `WA_TEMPLATE_LARGE_PAYMENT_EN_GB`, `WA_TEMPLATE_LARGE_PAYMENT_EN`
 - **Sent by:** `scheduler.ts largePart` (kind `large_payment`, the day's one message) or `brain/urgent.ts sendUrgent` (with `URGENT_NOTES_ENABLED=1`), `largePaymentTemplate`.
 
+### WhatsApp after 24 hours (owner, 3 Dec 2026; drafts until approved)
+
+On iMessage Stash can text at any time. On WhatsApp, once a person has been quiet for 24 hours, only an approved template can go, and
+a template is one fixed line. So each of these carries one **quick-reply button**. A tap is a text from the person saying the button's
+words (Twilio: `Body` and `ButtonText`), which opens the window again, and Stash then says the whole thing in its own words, as it does
+on iMessage (`src/brain/tapTurn.ts`; typing the same words does the same). The first two are outside the one-a-day limit
+(`OUTSIDE_DAILY_LIMIT`): the person asked for them.
+
+#### stash_money_in
+- **Category:** UTILITY. A payment into the person's own account, for someone who asked to be told ("text me when money comes in").
+- **Body:** `Money in: {{1}}. Tap the button to see how your week looks now.`
+- **Variables:** 1 what came in, on one line: the bank's own amount to the penny and who from, e.g. `£50 from Junaid Dikko` (`£22.75 refund from Trainline`), or for several `3 payments, £412.50 in all`
+- **Quick reply:** `How am I doing?`. Read as the question it is, by the same rules as if typed.
+- **Env:** `WA_TEMPLATE_MONEY_IN_EN_GB`, `WA_TEMPLATE_MONEY_IN_EN`
+- **Sent by:** `brain/moneyInNote.ts sendMoneyIn` (kind `money_in`), `moneyInTemplate`. Its own rules are unchanged: quiet hours, at most 6 a day. In private mode the hidden form goes instead (`stash_hidden_update`, under the one-a-day limit).
+
+#### stash_booked_payment_due
+- **Category:** UTILITY. A payment the person booked ("send £20 to Jay on Friday"), at the time they chose.
+- **Body:** `It's time for the {{1}} to {{2}} you booked. Tap the button and I'll send the link to approve it in your bank. Nothing is sent until you approve it.`
+- **Variables:** 1 the amount booked, e.g. `£20`; 2 who it pays, the name they saved, e.g. `Jay`
+- **Quick reply:** `Send the link`. The tap sets the payment up and sends the approval link, exactly as its time would have (`brain/sendLater.ts sendTheLinkTurn`). Not tapped within 24 hours: nothing is set up.
+- **Env:** `WA_TEMPLATE_BOOKED_PAYMENT_DUE_EN_GB`, `WA_TEMPLATE_BOOKED_PAYMENT_DUE_EN`
+- **Sent by:** `brain/sendLater.ts fireOne` -> `brain/sendMoneyTurn.ts askBooking` (kind `reply`), `bookedPaymentTemplate`. Once its SID is set, a payment can be booked for after the window closes (before, it was refused: "On WhatsApp I can only text you within a day of your last message"). Never in private mode.
+
+#### stash_question_waiting
+- **Category:** UTILITY. Stash has a question about a payment in the person's own account, which keeps their figures right.
+- **Body:** `I have a quick question about a payment in your account, so your figures stay right. Tap the button and I'll ask it.`
+- **Variables:** none in the body.
+- **Quick reply:** `Ask me`. The question that was waiting is then asked in full (`brain/tapTurn.ts`).
+- **Env:** `WA_TEMPLATE_QUESTION_WAITING_EN_GB`, `WA_TEMPLATE_QUESTION_WAITING_EN`
+- **Sent by:** `brain/events.ts` (kind `question`), `questionWaitingTemplate`, once for a new question, under the one-a-day limit. The question is not marked asked until it is really asked.
+
 ### Private mode: the hidden form (security run S4.4; drafts)
 
 A person who turned private mode on (`PASSKEY_ENABLED=1`, "private mode on" and one Face ID glance) gets every proactive message in
@@ -495,7 +531,10 @@ section against both. **Submit it before running `npm run waitlist:welcome -- --
 2. **The sender** (`transport/index.ts`). Inside the window: free text, as before. Outside it, for a trusted, allowed number: the template
    the caller built, if the table allows it for that kind and its variables are valid; else nothing is sent (`no_window`). Then the SID
    for the person's language must be set (`WA_TEMPLATE_<NAME>_<LANG>`, a Twilio Content SID `HX` + 32 hex), else nothing is sent
-   (`no_template`); then at most `MAX_TEMPLATES_A_DAY` (one) a local day, else nothing is sent (`template_cap`). The day is claimed before
+   (`no_template`); then at most `MAX_TEMPLATES_A_DAY` (one) a local day, else nothing is sent (`template_cap`). Owner, 3 Dec 2026: a
+   template the person asked for, or one about a problem with their bank link or payment (`OUTSIDE_DAILY_LIMIT`: the booked payment, money
+   in, the ended bank link and "you're linked again", a failed payment, an ended subscription), is neither held back by that limit nor
+   counted as the day's one; those stop at `MAX_UNCOUNTED_TEMPLATES_A_DAY` (8) a day instead. The day is claimed before
    Twilio is asked and given back if Twilio refuses (a 4xx). The send is `ContentSid` + `ContentVariables` (`{"1":"£198"}`), no `Body`.
    The thread records the template as the person reads it.
 3. **The daily message** (`scheduler.ts sendTemplate`, `proactive.ts templateLead`). Outside the window the day's one message is the
@@ -506,7 +545,8 @@ section against both. **Submit it before running `npm run waitlist:welcome -- --
    (`flags.lastProactiveDay`); a timeout or no answer does (it may have gone), and it also keeps the day's template
    (`flags.lastTemplateDay`; a provider's no, a 4xx, gives it back). A message that cannot go because it has no SID is recorded as
    `no_template` at each slot that tries it, and stays owed.
-5. **Twilio set-up.** Create each template as a Content Template (`twilio/text`, or `twilio/call-to-action` for the URL buttons), once per
+5. **Twilio set-up.** Create each template as a Content Template (`twilio/text`, `twilio/call-to-action` for the URL buttons, or
+   `twilio/quick-reply` for a quick-reply button; `npm run templates:submit -- --only <names>` plans or submits just the named ones), once per
    language, request WhatsApp approval with the category above, and put each approved SID in its env var (`WA_TEMPLATE_<NAME without
    stash_>_<EN_GB or EN>`, for example `WA_TEMPLATE_WEEKLY_RECAP_EN_GB`; `waitlist_welcome` is `WA_TEMPLATE_WAITLIST_WELCOME_EN_GB` / `_EN`).
    Submit `stash_daily_morning_why` and `waitlist_welcome` first if the important reminder and the welcome are wanted at launch.

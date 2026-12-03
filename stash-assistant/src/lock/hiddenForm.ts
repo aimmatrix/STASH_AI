@@ -58,6 +58,7 @@ export const HIDDEN_TEMPLATE_FOR: Partial<Record<OutboundKind, HiddenTemplateNam
   split_check: 'stash_hidden_update',
   owe_reminder: 'stash_hidden_update',
   large_payment: 'stash_hidden_update',
+  money_in: 'stash_hidden_update', // owner, 3 Dec 2026: the money-in note has a template of its own, so private mode needs its hidden form
 };
 
 /** The hidden template call for a kind, or null when it has none. */

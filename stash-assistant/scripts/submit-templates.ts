@@ -1,9 +1,12 @@
 // npm run templates:submit               a DRY RUN: prints every template it would create and submit for WhatsApp approval; writes nothing
 // npm run templates:submit -- --submit   creates each missing Content Template on Twilio and requests its WhatsApp approval (task 24.2)
+// npm run templates:submit -- --only stash_money_in,stash_weekly_recap   (with or without --submit) only those templates, by their name
+//                                         in code; everything else is left alone (e.g. drafts that are not ready to be submitted)
 //
 // What it submits: every template in src/transport/templates.ts (TEMPLATES, plus WAITLIST_WELCOME_TEMPLATE), once per language in
 // TEMPLATE_LANGUAGES (en_GB and en), body word for word, category from categoryOf (MARKETING when the button opens the pay page, UTILITY
-// otherwise). A template with a URL button goes as twilio/call-to-action, its address PUBLIC_BASE_URL/<pay|billing|link>/{{n}}.
+// otherwise). A template with a URL button goes as twilio/call-to-action, its address PUBLIC_BASE_URL/<pay|billing|link>/{{n}}. A
+// template with a quick-reply button goes as twilio/quick-reply (one action: the button's words, and the template's name as its id).
 //
 // Order, and when it stops:
 //   1. Credentials from env only: TWILIO_ACCOUNT_SID, plus TWILIO_API_KEY + TWILIO_API_SECRET or TWILIO_AUTH_TOKEN (the transport's name).
@@ -23,7 +26,7 @@
 // Exit codes: 0 ok, 2 usage, credentials or a plan problem, 3 no registered WhatsApp sender, 1 any Twilio API failure.
 import { pathToFileURL } from 'node:url';
 import type { TemplateLang } from '../src/types';
-import { categoryOf, submitName, TEMPLATE_LANGUAGES, TEMPLATE_NAMES, TEMPLATES, WAITLIST_WELCOME_TEMPLATE, type TemplateCategory, type TemplateDef } from '../src/transport/templates';
+import { categoryOf, QUICK_REPLY_MAX_CHARS, submitName, TEMPLATE_LANGUAGES, TEMPLATE_NAMES, TEMPLATES, WAITLIST_WELCOME_TEMPLATE, type TemplateCategory, type TemplateDef } from '../src/transport/templates';
 
 type Env = Record<string, string | undefined>;
 type Log = (line: string) => void;
@@ -83,6 +86,10 @@ export const SAMPLES: Record<string, readonly string[]> = {
   stash_split_check: ['£15', 'J SMITH', 'Jay'],
   stash_owe_reminder: ['Jay', '£20'],
   stash_large_payment: ['£240', 'Currys', 'today', '£31'],
+  // Owner, 3 Dec 2026 (WhatsApp after 24 hours).
+  stash_money_in: ['£50 from Junaid Dikko'],
+  stash_booked_payment_due: ['£20', 'Jay'],
+  stash_question_waiting: [],
   // Security S4.4 (private mode): the hidden form, no variables.
   stash_hidden_morning: [],
   stash_hidden_evening: [],
@@ -104,6 +111,7 @@ export interface SourceTemplate {
   bodyVars: number;
   category: TemplateCategory;
   button?: TemplateDef['button'];
+  quick?: TemplateDef['quick'];
 }
 
 export interface PlanItem {
@@ -116,6 +124,8 @@ export interface PlanItem {
   body: string;
   variables: Record<string, string>;
   button?: { text: string; url: string };
+  /** A quick-reply button: its words, and the id Twilio hands back with a tap (the template's name in code). */
+  quick?: { text: string; id: string };
 }
 
 /** Every template the code can send, plus the waitlist welcome. */
@@ -123,7 +133,7 @@ export function sourceTemplates(): SourceTemplate[] {
   const out: SourceTemplate[] = TEMPLATE_NAMES.map((name) => {
     const def: TemplateDef = TEMPLATES[name];
     const as = submitName(name, def);
-    return { name, ...(as !== name ? { submitName: as } : {}), body: def.body, bodyVars: def.vars.length, category: categoryOf(name), ...(def.button ? { button: def.button } : {}) };
+    return { name, ...(as !== name ? { submitName: as } : {}), body: def.body, bodyVars: def.vars.length, category: categoryOf(name), ...(def.button ? { button: def.button } : {}), ...(def.quick ? { quick: def.quick } : {}) };
   });
   out.push({ name: WAITLIST_WELCOME_TEMPLATE.name, body: WAITLIST_WELCOME_TEMPLATE.body, bodyVars: WAITLIST_WELCOME_TEMPLATE.vars.length, category: WAITLIST_WELCOME_TEMPLATE.category });
   return out;
@@ -161,8 +171,11 @@ export function buildPlan(templates: readonly SourceTemplate[], base: string | n
       if (!base) missingBase = true;
       button = { text: t.button.text, url: `${base ?? PLACEHOLDER_BASE}/${t.button.path}/{{${n}}}` };
     }
+    if (t.quick && t.button) problems.push(`${t.name}: a template takes a URL button or a quick reply, not both.`);
+    if (t.quick && (t.quick.text.length === 0 || t.quick.text.length > QUICK_REPLY_MAX_CHARS)) problems.push(`${t.name}: the quick-reply button's words must be 1 to ${QUICK_REPLY_MAX_CHARS} characters.`);
+    const quick = t.quick ? { text: t.quick.text, id: t.name } : undefined;
     for (const language of TEMPLATE_LANGUAGES) {
-      items.push({ name: as, ...(as !== t.name ? { codeName: t.name } : {}), language, category: t.category, body: t.body, variables: { ...variables }, ...(button ? { button } : {}) });
+      items.push({ name: as, ...(as !== t.name ? { codeName: t.name } : {}), language, category: t.category, body: t.body, variables: { ...variables }, ...(button ? { button } : {}), ...(quick ? { quick } : {}) });
     }
   }
   if (missingBase) problems.push('PUBLIC_BASE_URL (https) is not set: the URL buttons have no address.');
@@ -173,7 +186,9 @@ export function buildPlan(templates: readonly SourceTemplate[], base: string | n
 export function contentBody(item: PlanItem): Record<string, unknown> {
   const types = item.button
     ? { 'twilio/call-to-action': { body: item.body, actions: [{ type: 'URL', title: item.button.text, url: item.button.url }] } }
-    : { 'twilio/text': { body: item.body } };
+    : item.quick
+      ? { 'twilio/quick-reply': { body: item.body, actions: [{ title: item.quick.text, id: item.quick.id }] } }
+      : { 'twilio/text': { body: item.body } };
   return { friendly_name: item.name, language: item.language, variables: item.variables, types };
 }
 
@@ -294,25 +309,42 @@ async function listAll<T>(fetchImpl: FetchLike, auth: string, first: string, key
 // The run
 // ---------------------------------------------------------------------------
 
-const USAGE = 'Usage: npm run templates:submit [-- --submit]   (dry run by default)';
+const USAGE = 'Usage: npm run templates:submit [-- --submit] [--only name,name]   (dry run by default)';
 
 function printItem(log: Log, verb: string, item: PlanItem): void {
   log(`${verb} ${item.name} [${item.language}] ${item.category}${item.codeName ? ` (new wording of ${item.codeName}: its SID goes in the same WA_TEMPLATE_ setting)` : ''}`);
   log(`    body: ${item.body}`);
   if (Object.keys(item.variables).length > 0) log(`    samples: ${JSON.stringify(item.variables)}`);
   if (item.button) log(`    button: "${item.button.text}" -> ${item.button.url}`);
+  if (item.quick) log(`    quick reply: "${item.quick.text}"`);
 }
 
 export async function run(argv: readonly string[], env: Env, fetchImpl: FetchLike, rawLog: Log): Promise<number> {
-  const unknown = argv.filter((a) => a !== '--submit');
+  // --only a,b (or --only=a,b): the templates to plan, by their name in code. A name that is not a template is a usage error.
+  let only: string[] | null = null;
+  const rest: string[] = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i];
+    const list = a === '--only' ? argv[i += 1] : a.startsWith('--only=') ? a.slice('--only='.length) : undefined;
+    if (a === '--only' || a.startsWith('--only=')) {
+      only = (list ?? '').split(',').map((n) => n.trim()).filter(Boolean);
+      if (only.length === 0) { rawLog(USAGE); return 2; }
+    } else rest.push(a);
+  }
+  const unknown = rest.filter((a) => a !== '--submit');
   if (unknown.length > 0) { rawLog(USAGE); return 2; }
+  const all = sourceTemplates();
+  const stray = (only ?? []).filter((n) => !all.some((t) => t.name === n));
+  if (stray.length > 0) { rawLog(`Not a template: ${stray.join(', ')}`); rawLog(USAGE); return 2; }
+  const chosen = only ? all.filter((t) => only!.includes(t.name)) : all;
   const submit = argv.includes('--submit');
   const creds = credentials(env);
   const auth = creds ? `Basic ${Buffer.from(`${creds.user}:${creds.pass}`).toString('base64')}` : '';
   const log = creds ? scrubbedLog(rawLog, [creds.accountSid, creds.user, creds.pass, auth, auth.replace(/^Basic /, '')]) : rawLog;
 
   log(submit ? 'SUBMIT: creating missing templates and requesting WhatsApp approval.' : 'DRY RUN: nothing will be created or submitted (add --submit to do it).');
-  const { items, problems } = buildPlan(sourceTemplates(), buttonBase(env));
+  if (only) log(`ONLY: ${chosen.map((t) => t.name).join(', ')}. Every other template is left alone.`);
+  const { items, problems } = buildPlan(chosen, buttonBase(env));
 
   if (!creds) {
     if (submit) {

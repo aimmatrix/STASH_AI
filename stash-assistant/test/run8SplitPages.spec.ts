@@ -30,7 +30,7 @@ import {
   PAY_LINK_HOSTS, PAY_LINK_RAILS, knownPayHost, payLinkAllowed, payLinkNames, payLinkRailsFor, payLinkToSave,
 } from '../src/split/rails';
 import { matchCredit, type CreditIn, type OpenShare } from '../src/engine/splitMatch';
-import { KIND_RULES } from '../src/transport/templates';
+import { KIND_RULES, TEMPLATES } from '../src/transport/templates';
 import { createHolding } from '../src/waitlist/holding';
 import { parsePayee } from '../src/brain/payeeTurn';
 import { signUp } from './support/signUp';
@@ -434,7 +434,9 @@ describe('149: the read-back shows the account name and the last four; the name 
     expect(sent.filter((m) => m.text.includes(MARK)).map((m) => m.kind)).toEqual(['question', 'question']);
     for (const m of sent.filter((x) => !x.text.startsWith('Got it:'))) none('another message Stash sent', m.text);
     // The read-back is never a template (a question waits for the window), so no template variable can hold it.
-    expect(KIND_RULES.question.outside).toBe('window_only');
+    // (Owner, 3 Dec 2026: outside the window only a fixed nudge with no variables may go, so nothing of the read-back can reach it.)
+    expect(KIND_RULES.question).toMatchObject({ outside: 'template', templates: ['stash_question_waiting'] });
+    expect(TEMPLATES.stash_question_waiting.vars).toEqual([]);
 
     // Model calls after it, with the name saved and the read-backs in the thread.
     const calls = bodies.length;

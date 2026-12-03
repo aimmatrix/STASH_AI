@@ -22,7 +22,7 @@ import {
   billHeadsUpTemplate, billingTemplate, categoryOf, deliveryNotSent, founderEndedLinkTemplate, founderEndsTomorrowTemplate, founderPayLinkTemplate,
   paidThanksTemplate, paymentCheckTemplate, paymentFailedTemplate, refundEndedTemplate, subscriptionEndedTemplate, templateOpts, dailyMorningTemplate, eveningTemplate, overAlertTemplate, overYesterdayTemplate,
   payLandedTemplate, planTemplate, relinkTemplate, subReminderTemplate, templateEnvName, templateLanguage, trialTemplate, validCall,
-  varCount, weeklyRecapTemplate, windowOpen, type TemplateName,
+  outsideDailyLimit, varCount, weeklyRecapTemplate, windowOpen, type TemplateName,
 } from '../src/transport/templates';
 import { onboardUser } from '../src/brain/onboard';
 import { receiveInbound } from '../src/server/inbound';
@@ -228,7 +228,8 @@ describe('3. the sender, kind by kind: inside, outside, exactly 24 hours', () =>
         expect(p.has('Body')).toBe(false);
         expect(p.get('To')).toBe(`whatsapp:${UK}`);
         expect(m.delivery).toMatchObject({ channel: 'whatsapp', ok: true, template: { name: call!.name, lang: 'en_GB' } });
-        expect(t.state().flags.lastTemplateDay).toBe('2026-11-11');
+        // (Owner, 3 Dec 2026: a template outside the one-a-day limit does not use the day's one.)
+        expect(t.state().flags.lastTemplateDay).toBe(outsideDailyLimit(call!.name) ? undefined : '2026-11-11');
       });
     }
     if (KIND_RULES[kind].outside === 'template') {
@@ -496,7 +497,7 @@ describe('7. the scheduler outside the window', () => {
     expect(w.state().flow).toBeUndefined(); // the leftover offer was not asked, so no "1" can answer it
     const review = w.state().outbox.filter((m) => m.kind === 'weekly_review');
     expect(review.at(-1)!.delivery).toMatchObject({ ok: true, template: { name: 'stash_weekly_recap', lang: 'en_GB' } });
-    expect(review.at(-1)!.text).toContain('Reply to this message for the full recap');
+    expect(review.at(-1)!.text).toContain('Tap the button for the full recap.\n[Full recap]');
     // No reply: Monday's morning has nothing to send (the full review is never a second template).
     await w.goTo(londonAt('2026-11-16', '19:00'));
     expect(w.templates('stash_weekly_recap')).toHaveLength(1);
@@ -510,6 +511,25 @@ describe('7. the scheduler outside the window', () => {
     expect(w.store.listEvents().filter((e) => e.name === 'review_sent')).toHaveLength(1);
     await w.goTo(londonAt('2026-11-19', '21:00'));
     expect(w.calls.filter((c) => (c.params.get('Body') ?? '').startsWith('Last week'))).toHaveLength(1);
+  });
+
+  it('owner, 3 Dec 2026: a tap on "Full recap" brings the full review at once, the same evening, and it is not sent again', async () => {
+    const w = await world();
+    await w.goTo(londonAt(SUN, '18:05'));
+    expect(w.templates('stash_weekly_recap')).toHaveLength(1);
+    w.clock.set(londonAt(SUN, '18:20').toISOString());
+    await w.text('Full recap'); // the tap: a text from them with the button's words, so the window is open
+    const full = w.calls.filter((c) => /^(?:Your week|This week|Last week)/.test(c.params.get('Body') ?? ''));
+    expect(full).toHaveLength(1);
+    expect(full[0].params.get('Body')).not.toMatch(/^Last week/); // still Sunday: worded for the week they are in
+    expect(w.state().outbox.at(-1)).toMatchObject({ kind: 'weekly_review', delivery: { ok: true } });
+    expect(w.state().flags.heldReview).toBeUndefined();
+    await w.goTo(londonAt('2026-11-17', '21:00'));
+    expect(w.calls.filter((c) => /^(?:Your week|This week|Last week)/.test(c.params.get('Body') ?? ''))).toHaveLength(1);
+    // With no recap waiting, the same words are read as any other text.
+    const before = w.calls.length;
+    await w.text('full recap');
+    expect(w.calls.slice(before).some((c) => /^(?:Your week|This week|Last week)/.test(c.params.get('Body') ?? ''))).toBe(false);
   });
 
   it('no SID: nothing is sent, no_template is recorded, the day is not used, and the review stays owed until a SID is set', async () => {
@@ -746,8 +766,33 @@ describe('12. brain/events.ts outside the window', () => {
     expect(w.state().flags.heldOverAlert).toBe(false);
   });
 
-  it('a new question is never a template: outside the window it is not sent, stays queued, and uses neither its day nor the day\'s message', async () => {
+  it('owner, 3 Dec 2026: a new question outside the window sends ONE nudge template; the "Ask me" tap asks it in full', async () => {
     const w = await feedWorld();
+    w.state().txns.push(disney('d1', '2026-10-10'));
+    await afterNewTxns(w.deps, w.id, [disney('d2', WED)], { source: 'bank' });
+    expect(w.calls.map((c) => c.get('ContentSid'))).toEqual([sidOf('stash_question_waiting', 'en_GB')]);
+    expect(w.calls[0].has('Body')).toBe(false);
+    const q = () => w.state().questions.find((x) => x.id.includes('disney'));
+    expect(q()?.status).toBe('queued'); // nobody has seen the question yet
+    expect(w.state().flags.questionNudgeAt).toBe(`${WED}T12:00:00.000Z`);
+    expect(w.state().flags.lastQueuedQuestionDay).toBe(WED);
+    expect(w.state().flags.lastTemplateDay).toBe(WED); // a routine template: it is the day's one
+    // Another new payment the same day: no second nudge.
+    await afterNewTxns(w.deps, w.id, [disney('d3', WED)], { source: 'bank' });
+    expect(w.calls).toHaveLength(1);
+    // The tap: a text from them, so the window is open and the question goes as ordinary text.
+    w.clock.set(`${WED}T13:00:00.000Z`);
+    await receiveInbound(w.deps, w.deps.send as never, { phone: UK, text: 'Ask me', channel: 'whatsapp' });
+    const asked = w.state().outbox.at(-1)!;
+    expect(asked.kind).toBe('question');
+    expect(asked.text).toMatch(/^I spotted something new\./);
+    expect(asked.delivery).toMatchObject({ ok: true });
+    expect(q()?.status).toBe('asked');
+    expect(w.state().flags.questionNudgeAt).toBeUndefined();
+  });
+
+  it('a new question is never a template: with no approved nudge it is not sent, stays queued, and uses neither its day nor the day\'s message', async () => {
+    const w = await feedWorld({ env: sids(TEMPLATE_NAMES.filter((n) => n !== 'stash_question_waiting')) });
     w.state().txns.push(disney('d1', '2026-10-10'));
     await afterNewTxns(w.deps, w.id, [disney('d2', WED)], { source: 'bank' });
     expect(w.calls).toHaveLength(0);

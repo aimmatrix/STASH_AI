@@ -39,6 +39,14 @@ export function whatsappWindow(latest: string): string {
   return `On WhatsApp I can only text you within a day of your last message, so I can book it for ${latest} at the latest.`;
 }
 
+/** When a booked payment whose time has come waits for their "Send the link" tap (WhatsApp, the 24-hour window closed at its time). */
+export const READY_NOW = 'ready now, say "send the link"';
+
+/** "Send the link" tapped (or said) more than a day after the template: nothing was set up, one line. */
+export function askGone(amount: string, name: string): string {
+  return `That was a while ago, so I've not set up the ${amount} to ${name}. Nothing was sent. Say "send ${amount} to ${name}" to do it now.`;
+}
+
 export const NONE = 'You have no payments booked.';
 
 /** "cancel the payment to Jay" with nothing booked or waiting for Jay. */

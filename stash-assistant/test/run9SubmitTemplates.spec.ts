@@ -82,7 +82,7 @@ describe('submit-templates: run', () => {
     expect(await run([], ENV, t.fetchImpl, c.log)).toBe(0);
     expect(t.writes()).toEqual([]);
     expect(t.calls.map((x) => x.url)).toEqual([SENDERS_URL, CONTENT_LIST_URL]);
-    expect(c.lines.join('\n')).toMatch(/WOULD CREATE stash_weekly_recap \[en_GB\] UTILITY/);
+    expect(c.lines.join('\n')).toMatch(/WOULD CREATE stash_daily_morning \[en_GB\] UTILITY/);
   });
 
   it('dry run with no credentials: no network at all, still prints the plan', async () => {
@@ -118,28 +118,28 @@ describe('submit-templates: run', () => {
     const approvals = t.writes().filter((w) => w.url.endsWith('/ApprovalRequests/whatsapp'));
     expect(creates).toHaveLength(TOTAL);
     expect(approvals).toHaveLength(TOTAL);
-    const recap = creates.filter((w) => (w.body as { friendly_name: string }).friendly_name === 'stash_weekly_recap');
+    const recap = creates.filter((w) => (w.body as { friendly_name: string }).friendly_name === 'stash_daily_morning');
     expect(recap.map((w) => (w.body as { language: string }).language)).toEqual(['en_GB', 'en']);
-    expect(recap[0].body).toMatchObject({ variables: { 1: '£182', 2: '£200', 3: '£210', 4: '£30' }, types: { 'twilio/text': { body: expect.stringContaining('Your week with Stash') } } });
+    expect(recap[0].body).toMatchObject({ variables: { 1: 'Sam', 2: '£24', 3: '£96' }, types: { 'twilio/text': { body: expect.stringContaining('to spend today') } } });
     const pay = creates.find((w) => (w.body as { friendly_name: string }).friendly_name === 'stash_trial_pay_link')!;
     expect(pay.body).toMatchObject({ types: { 'twilio/call-to-action': { actions: [{ type: 'URL', title: 'Keep Stash', url: 'https://stash.example/pay/{{3}}' }] } } });
     expect(approvals.map((a) => a.body)).toContainEqual({ name: 'stash_trial_pay_link', category: 'MARKETING' });
-    expect(approvals.map((a) => a.body)).toContainEqual({ name: 'stash_weekly_recap', category: 'UTILITY' });
+    expect(approvals.map((a) => a.body)).toContainEqual({ name: 'stash_daily_morning', category: 'UTILITY' });
     expect(t.calls[0].headers?.Authorization).toBe(`Basic ${Buffer.from(`${SID}:${TOKEN}`).toString('base64')}`);
   });
 
   it('safe to run twice: an existing (name, language) is skipped; existing but unsubmitted only gets the approval', async () => {
     const t = fakeTwilio({
       contents: [
-        { friendly_name: 'stash_weekly_recap', language: 'en_GB', sid: 'HXaaa', approval_requests: { status: 'approved', name: 'stash_weekly_recap' } },
-        { friendly_name: 'stash_weekly_recap', language: 'en', sid: 'HXbbb', approval_requests: { status: 'unsubmitted' } },
+        { friendly_name: 'stash_daily_morning', language: 'en_GB', sid: 'HXaaa', approval_requests: { status: 'approved', name: 'stash_daily_morning' } },
+        { friendly_name: 'stash_daily_morning', language: 'en', sid: 'HXbbb', approval_requests: { status: 'unsubmitted' } },
       ],
     });
     expect(await run(['--submit'], ENV, t.fetchImpl, capture().log)).toBe(0);
-    const recapCreates = t.writes().filter((w) => w.url === CONTENT_CREATE_URL && (w.body as { friendly_name: string }).friendly_name === 'stash_weekly_recap');
+    const recapCreates = t.writes().filter((w) => w.url === CONTENT_CREATE_URL && (w.body as { friendly_name: string }).friendly_name === 'stash_daily_morning');
     expect(recapCreates).toEqual([]);
     expect(t.writes().filter((w) => w.url === approvalUrl('HXaaa'))).toEqual([]);
-    expect(t.writes().filter((w) => w.url === approvalUrl('HXbbb')).map((w) => w.body)).toEqual([{ name: 'stash_weekly_recap', category: 'UTILITY' }]);
+    expect(t.writes().filter((w) => w.url === approvalUrl('HXbbb')).map((w) => w.body)).toEqual([{ name: 'stash_daily_morning', category: 'UTILITY' }]);
     expect(t.writes().filter((w) => w.url === CONTENT_CREATE_URL)).toHaveLength(TOTAL - 2);
   });
 

@@ -937,6 +937,10 @@ export interface UserFlags {
   heldOverInfo?: { day: IsoDay; spent: Pence; allowance: Pence; overWeek: boolean; weekStart: IsoDay };
   lastProactiveDay?: IsoDay;      // day a proactive message (not over_alert) was sent (a send refused or not attempted does not set it)
   lastTemplateDay?: IsoDay;       // local day a WhatsApp template went outside the 24-hour window (at most one a day: transport/templates.ts)
+  /** Owner, 3 Dec 2026: templates outside the one-a-day limit (transport/templates.ts OUTSIDE_DAILY_LIMIT) sent on `day`, for their own ceiling. */
+  uncountedTemplates?: { day: IsoDay; count: number };
+  /** Owner, 3 Dec 2026: when the "I have a quick question" template went (brain/tapTurn.ts answers its "Ask me" tap for a few days). */
+  questionNudgeAt?: IsoTime;
   /** Run 9 task 23.2 (AFFILIATE_ENABLED=1): the person's local day the affiliate disclosure line went (once a day: brain/findTurn.ts). */
   affiliateNoteDay?: IsoDay;
   lastQueuedQuestionDay?: IsoDay; // day a queued question piggybacked
@@ -1637,6 +1641,11 @@ export type SendRoute =
 export type SendFn = ((userId: string, kind: OutboundKind, text: string, opts?: SendOptions) => Promise<OutboundMessage>) & {
   /** The pre-flight above. Absent (the recording sender, tests): always free text. */
   route?: (userId: string) => SendRoute;
+  /**
+   * Owner, 3 Dec 2026: would this template go to this person on WhatsApp once the window is closed (they are really reached there and
+   * its approved id is set)? Asked while the window is still open, e.g. when a payment is booked for after it closes. Absent: no.
+   */
+  templateReady?: (userId: string, name: string) => boolean;
 };
 
 /** Everything brain/scheduler/server code needs, injected (tests use fakes). */
@@ -1950,10 +1959,19 @@ export interface ScheduledSend {
   at: IsoTime;
   /**
    * waiting: not yet due; firing: saved BEFORE anything is asked of Plaid (at most once, like a scheduler slot); done: the link step ran
-   * (whatever came of it); cancelled: the person cancelled it; missed: it could not go (stopped, paused, WhatsApp window closed).
+   * (whatever came of it); cancelled: the person cancelled it; missed: it could not go (stopped, paused, WhatsApp window closed);
+   * asked: see askedAt.
    */
-  status: 'waiting' | 'firing' | 'done' | 'cancelled' | 'missed';
+  status: 'waiting' | 'firing' | 'done' | 'cancelled' | 'missed' | 'asked';
   firedAt?: IsoTime;
+  /**
+   * Owner, 3 Dec 2026 ('asked'): on WhatsApp with the 24-hour window closed at its time, the "It's time for the £20 to Jay you booked"
+   * template went with a "Send the link" button, at this moment. Nothing is set up at the bank until they tap it (or say it); the tap
+   * fires it exactly as its time would have. Not tapped within brain/sendLater.ts ASK_MAX_MS: 'missed', nothing sent.
+   */
+  askedAt?: IsoTime;
+  /** A tap that came after ASK_MAX_MS was answered once ("that one has timed out"). */
+  askGoneTold?: boolean;
   /**
    * Production readiness (R2-3): a 'missed' booking whose one "couldn't text you the link" line could not go at the time (paused, or the
    * WhatsApp window closed). brain/sendLater.ts sends it once the person can be told; STOP clears it (nothing is ever sent after STOP).
