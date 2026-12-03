@@ -35,7 +35,8 @@ import { sendUrgent } from '../brain/urgent';
 import { largeNoteDue, largePaymentOn } from '../brain/largePaymentTurn';
 import { oweOn, safeToSpendOn, urgentNotesOn } from '../features';
 import * as stsCopy from '../copy/safeToSpend';
-import { outingPlan, overNoteMin } from '../brain/safeToSpend';
+import { outingCap, outingPlan, overNoteMin, weekByBalance } from '../brain/safeToSpend';
+import { capByBalance } from '../engine/balanceCap';
 import { splitOn } from '../brain/splitTurn';
 import { occurrencesBetween, weekReview } from '../engine/week';
 import { generateDay, isEverydayDescription } from '../fixtures/generate';
@@ -751,7 +752,8 @@ function eventParts(c: Ctx, snap?: Snapshot): Part[] {
     const lead = day === c.day ? 'today' : 'tomorrow';
     // Owner, 3 Dec 2026 (SAFE_TO_SPEND_ENABLED=1 only; unset, or nothing to work a figure from: the text as before): the figure from
     // what a day out like this usually costs them (brain/safeToSpend.ts outingPlan). The template is unchanged.
-    const outing = safeToSpendOn() && room !== 'outside' ? outingPlan(s, day, events[0].label) : null;
+    const cap = safeToSpendOn() ? outingCap(c.state, s) : undefined; // never more than the money they hold; not said in private mode
+    const outing = safeToSpendOn() && room !== 'outside' && !(cap !== undefined && privateModeOn(c.state)) ? outingPlan(s, day, events[0].label, { cap }) : null;
     const text = outing ? stsCopy.outingNow({ label: events[0].label, plan: outing, lead })
       : lead === 'tomorrow'
         ? memoryCopy.eventEve({ label: events[0].label, room: room === 'outside' ? null : room })
@@ -1261,6 +1263,10 @@ function weekStartDue(c: Ctx, snap: Snapshot): boolean {
   if (!safeToSpendOn() || weekdayOf(c.day) !== 1) return false;
   if (state.flags.weekStartSentWeek === snap.plan.weekStart) return false;
   if (snap.plan.shortfall || snap.plan.available <= 0 || snap.day.allowanceToday <= 0) return false;
+  // The money they hold is less than the week's amount: the message says the lowered figure, so not when there is nothing to say, and
+  // not in private mode (a figure worked from the balance is not put in a message that arrives by itself).
+  const capped = weekByBalance(state, snap);
+  if (capped && (capped.week <= 0 || privateModeOn(state))) return false;
   return toLocalIsoDay(new Date(state.profile.joinedAt), timeZoneFor(state.profile)) !== c.day;
 }
 
@@ -1277,9 +1283,9 @@ async function weekStart(c: Ctx): Promise<void> {
   const told = flags.weekStartsTold ?? 0;
   const part: Part = {
     kind: 'week_start',
-    lead: stsCopy.weekStart({ name: addressName(state), plan: snap.plan, allowanceToday: snap.day.allowanceToday, today: c.day, tip: told < stsCopy.WEEK_START_TIP_WEEKS }),
+    lead: stsCopy.weekStart({ name: addressName(state), plan: snap.plan, allowanceToday: snap.day.allowanceToday, today: c.day, tip: told < stsCopy.WEEK_START_TIP_WEEKS, capped: weekByBalance(state, snap) }),
     // Outside WhatsApp's 24-hour window the approved morning template says the same two figures (today's amount and the week's).
-    template: tpl.dailyMorningTemplate(addressName(state), snap.day, null),
+    template: tpl.dailyMorningTemplate(addressName(state), capByBalance(state, snap.day).day, null),
     done: () => { flags.weekStartSentWeek = snap.plan.weekStart; flags.weekStartsTold = told + 1; },
     // Like a morning reminder with nothing important in it: a promised message (a plan's text, the free week's notice, a subscription
     // reminder) may still go later today as the day's second (promisedAfterPlainReminder).

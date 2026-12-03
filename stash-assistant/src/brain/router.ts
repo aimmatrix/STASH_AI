@@ -3054,12 +3054,16 @@ async function route(c: Ctx, raw: string): Promise<void> {
   //     and roughly a day's). Code-built from the engine's figures, read-only.
   if (!c.images && safeToSpendOn() && weekSoFarAsked(normaliseText(raw))) {
     const now = await currentSnapshot(c, snap);
-    const short = !!now.plan.shortfall || now.plan.budget <= 0;
-    await say(c, 'reply', stsCopy.firstLook({
+    // The last part is "how am I doing", word for word, and never more than the money in their current accounts (as that answer).
+    const capped = capByBalance(state, now.day);
+    const status = copy.weekStatus({ day: capped.day, plan: now.plan });
+    const text = stsCopy.firstLook({
       soFar: weekSoFar(now.analysis, now.today), pay: nextPay(now.analysis, now.today), upcoming: comingUp(now.analysis, now.today),
       today: now.today, plan: now.plan, allowanceToday: now.day.allowanceToday, goals: state.goals, send: false, recap: true,
-      ...(short ? { shortText: copy.weekStatus({ day: now.day, plan: now.plan }) } : {}),
-    }));
+      shortText: capped.cap !== undefined ? `${status}\n${balanceCopy.balanceCapLine(capped.cap)}` : status,
+    });
+    if (capped.cap !== undefined) await sayLocked(c, 'balance', 'reply', text);
+    else await say(c, 'reply', text);
     return;
   }
 
