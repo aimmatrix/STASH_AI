@@ -5,8 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { chat, DEMO_SWITCHES } from './support/chat';
 import { FakeLlm } from '../src/brain/llm';
 import { refresh } from '../src/brain/context';
-import { subsFollowUp, subsMonthFollowUp, subscriptionsReply } from '../src/brain/dataAnswers';
-import { billDatesUntil } from '../src/brain/openChat';
+import { oneSubReply, subsFollowUp, subsMonthFollowUp, subscriptionsReply } from '../src/brain/dataAnswers';
 import { CARRY_PROMPT, checkCarry } from '../src/brain/carryOn';
 import { NONE } from '../src/copy/sendLater';
 import type { IsoDay } from '../src/types';
@@ -53,15 +52,16 @@ describe('subscriptions are read from their payments', () => {
     expect(await w.ask('yes do that')).not.toContain(NONE);
   });
 
-  it('"check for the whole month" straight after the list is every bill and subscription due this month, by code', async () => {
+  it('"check for the whole month" straight after the list is every subscription due this month, by code (never the model\'s partial list)', async () => {
     const w = await world();
     await w.ask('check my subscriptions');
     const reply = await w.ask('check for the whole month');
-    expect(reply).toMatch(/^Due for the rest of this month:/);
-    const snap = w.snap();
-    const end = `${snap.today.slice(0, 7)}-31` as IsoDay;
-    for (const b of billDatesUntil(snap, end).filter((x) => x.iso.slice(0, 7) === snap.today.slice(0, 7))) expect(reply, b.what).toContain(b.what);
-    for (const t of ['this month', 'what about next month', 'for the whole month', 'yes check the whole month']) expect(subsMonthFollowUp(t, w.s(), w.snap())?.text, t).toMatch(/^\*?(?:Due|Nothing due)/);
+    expect(reply).toMatch(/^(?:Subscriptions due for the rest of this month:|No subscriptions due for the rest of this month)/);
+    expect(reply).not.toMatch(/Three|Rent|Council/);
+    for (const t of ['this month', 'what about next month', 'for the whole month', 'yes check the whole month']) expect(subsMonthFollowUp(t, w.s(), w.snap())?.text, t).toMatch(/^(?:Subscriptions due|No subscriptions due)/);
+    // (After a bills list, a month is the bills.)
+    await w.ask("what's due next month");
+    expect(await w.ask('and january')).toMatch(/^\*?(?:Due|Nothing due) in January/);
   });
 
   it('a month on its own, with no subscriptions or bills list just before, is not taken', async () => {
@@ -109,5 +109,29 @@ describe('subscriptions are read from their payments', () => {
     await v.ask('hi');
     expect(subsFollowUp('how much is that a year', v.s(), v.snap())).toBeNull();
     expect(subsFollowUp('which is the most expensive', v.s(), v.snap())).toBeNull();
+  });
+
+  it('Sol\'s second run (3 Dec): one subscription by name, the priciest, before Christmas, the next one, due in a month, a price a year', async () => {
+    const w = await world();
+    const ask = (t: string) => w.ask(t);
+    expect(await ask('is netflix on my subscription list')).toMatch(/^Yes, Netflix, £12\.99 a month, next due /);
+    const disney = await ask('is disney on my subscription list');
+    expect(disney).toMatch(/^Disney isn't one of the subscriptions I can see\.\n\nYour subscriptions, £48\.97 a month in all:/);
+    expect(await ask('am i subscribed to apple music')).toMatch(/^Yes, Apple Music, £10\.99 a month/);
+    expect(await ask('which subscription costs me the most')).toMatch(/^Your biggest subscription is PureGym, £24\.99 a month/);
+    const xmas = await ask('what subscriptions renew before christmas');
+    expect(xmas).toMatch(/^Subscriptions due before Christmas:/);
+    expect(xmas).not.toMatch(/Three|Rent|Council/);
+    expect(await ask('whats my next subscription')).toMatch(/^Your next subscription is \S.*, £[\d.]+ (?:today|tomorrow|on \w{3} \d+ \w{3})\.$/);
+    expect(await ask('how much do i pay for netflix each year')).toBe('Netflix is £12.99 a month, so £155.88 a year.');
+    const jan = await ask('what subscriptions are due in january');
+    expect(jan).toMatch(/^Subscriptions due in January:/);
+    expect(jan).not.toMatch(/Three|Rent|Council/);
+    await ask('check my subscriptions');
+    const month = await ask('which ones are due this month');
+    expect(month).toMatch(/^(?:Subscriptions due for the rest of this month:|No subscriptions due for the rest of this month that I can see\.)/);
+    expect(month).not.toMatch(/Three|Rent|Council/);
+    // (Not a subscription, said so.)
+    expect(oneSubReply('is three on my subscription list', w.s(), w.snap())?.text).toMatch(/^Three isn't a subscription, it's one of your regular bills: £18 a month/);
   });
 });
