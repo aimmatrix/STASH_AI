@@ -43,7 +43,9 @@ import { firstNameOf } from './prompt';
 import { markFlowAsked } from './lastThing';
 import { signupPayeeAsk } from './payeeTurn';
 import { startTrialAtLink } from './trial';
-import { coreThreeOn } from '../features';
+import { coreThreeOn, safeToSpendOn } from '../features';
+import * as stsCopy from '../copy/safeToSpend';
+import { comingUp, nextPay, weekSoFar } from './safeToSpend';
 
 /** How many clarifying questions the first chat may ask, one per answer (same as onboard.ts). */
 const FIRST_QUESTIONS = 3;
@@ -631,7 +633,19 @@ async function sendCoreFirstLook(state: UserState, now: Date, say: Say, deps?: D
   const remind = !ask && !state.flow && state.flags.subReminders === undefined && !snap.plan.shortfall && snap.plan.budget > 0
     && lc.upcomingSubscriptions(snap.analysis, snap.today).length > 0;
   state.onboarding!.step = 'done';
-  const text = lc.firstLook(lc.digestFigures(snap.analysis, snap.today), lc.budget({ plan: snap.plan, allowanceToday: snap.day.allowanceToday, goals: state.goals, ask, remind }));
+  // Owner, 3 Dec 2026 (SAFE_TO_SPEND_ENABLED=1 only; unset, the message is exactly as before): the first look is the week so far, the
+  // next pay, what is coming out, the week's amount with roughly a day's, and one tip (copy/safeToSpend.ts firstLook). A short week
+  // keeps its own budget part and question, word for word.
+  const short = !!snap.plan.shortfall || snap.plan.budget <= 0;
+  const text = safeToSpendOn()
+    ? stsCopy.firstLook({
+      soFar: weekSoFar(snap.analysis, snap.today), pay: nextPay(snap.analysis, snap.today), upcoming: comingUp(snap.analysis, snap.today),
+      today: snap.today, plan: snap.plan, allowanceToday: snap.day.allowanceToday, goals: state.goals,
+      ...(short ? { shortText: lc.budget({ plan: snap.plan, allowanceToday: snap.day.allowanceToday, goals: state.goals, ask }) } : {}),
+      send: lc.coreFeatureSet(state.profile.country ?? null).send,
+      ...(remind ? { ask: lc.REMINDER_ASK } : {}),
+    })
+    : lc.firstLook(lc.digestFigures(snap.analysis, snap.today), lc.budget({ plan: snap.plan, allowanceToday: snap.day.allowanceToday, goals: state.goals, ask, remind }));
   await say('digest', text);
   if (deps) track(deps, state, 'first_budget_sent', {}, 'first_budget_sent'); // (as continueAfterGoal: the first budget this person got)
   if (ask) shortfallAsked(state, now);

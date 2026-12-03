@@ -9,6 +9,9 @@ import { normaliseText } from './rules';
 import * as copy from '../copy/memory';
 import { activeMemories, asksWhatIRemember, captureMemories, captureNote, noteRequest, eventRoom, forgetRequest, isNeverMind, type Captured, type EventRoom, type MemoryItem, type NoteScreens } from './memory';
 import * as styleCopy from '../copy/style';
+import * as stsCopy from '../copy/safeToSpend';
+import { outingPlan } from './safeToSpend';
+import { safeToSpendOn } from '../features';
 import * as replyCopy from '../copy/replies';
 import { forgetStyle, styleLines, styleOf } from './replyStyle';
 import { looksLikePromptAttack } from './promptGuard';
@@ -182,6 +185,10 @@ export function memoryTurn(
     ev.nudgedAt = o.now.toISOString();
     const room = roomForDay(o.snap, ev.day);
     if (room === 'outside') return copy.eventReviewLine({ label: ev.label, room: null });
+    // Owner, 3 Dec 2026 (SAFE_TO_SPEND_ENABLED=1 only; unset, or nothing to work a figure from: the reply as before): what a day out
+    // like this usually costs them, and what to aim for so the rest of the week still works (brain/safeToSpend.ts outingPlan).
+    const outing = safeToSpendOn() ? outingPlan(o.snap, ev.day, ev.label) : null;
+    if (outing) return stsCopy.outingNow({ label: ev.label, plan: outing, lead: ev.day === today ? 'today' : 'tomorrow' });
     return copy.eventNow({ label: ev.label, room, lead: ev.day === today ? 'today' : 'tomorrow' });
   }
   ev.promised = true; // the reply says "I'll text you ...": that text is owed

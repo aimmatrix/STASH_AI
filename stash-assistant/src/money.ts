@@ -64,6 +64,10 @@ export const THRESHOLDS = {
   event_pool_min: { GBP: 100, NGN: 100, USD: 100, CAD: 100 },
   /** An event day's one-off stretch is shown only when it beats the usual day by this much ("under £5 of room is not worth a second number"). */
   event_stretch_min: { GBP: 500, NGN: 1_000_000, USD: 600, CAD: 900 },
+  /** SAFE_TO_SPEND_ENABLED: going over today's amount by less than this (and less than a tenth of it) is not worth a text. */
+  over_note_min: { GBP: 200, NGN: 400_000, USD: 250, CAD: 350 },
+  /** SAFE_TO_SPEND_ENABLED: a day counts as a day out when eating out and entertainment on it come to at least this (a coffee is not a night out). */
+  outing_day_min: { GBP: 1000, NGN: 2_000_000, USD: 1250, CAD: 1750 },
   /** The smallest weekly amount Stash suggests putting into a goal when no date is given. */
   goal_min_weekly: { GBP: 100, NGN: 200_000, USD: 100, CAD: 200 },
   /** Less than this left at the end of the week: no "put the rest in a goal" offer. */

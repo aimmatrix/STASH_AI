@@ -32,6 +32,7 @@ export const FEATURE_FLAGS = [
   'CORE_THREE_ENABLED',    // owner decision (23 Nov 2026): launch with three core features: the welcome, sign-up and HELP name only send money, get paid and know where you stand (copy/linking.ts, brain/linking.ts)
   'CONVO_MEMORY_ENABLED',  // owner request (2 Dec 2026): a follow-up or an inline reply is completed from the chat into the full sentence its action reads, checked in code (brain/carryOn.ts; needs a model)
   'SEND_QUICK_ENABLED',    // owner request (2 Dec 2026): a send to a saved person skips "Reply YES": straight to the approval link, which names who it pays (brain/sendMoneyTurn.ts toSaved; needs SEND_MONEY_ENABLED)
+  'SAFE_TO_SPEND_ENABLED', // owner request (3 Dec 2026): the week so far at sign-up, the Monday 09:00 week message, a kinder over-the-day note and a going-out figure from their own spending (brain/safeToSpend.ts, copy/safeToSpend.ts)
 ] as const;
 
 export type FeatureFlag = (typeof FEATURE_FLAGS)[number];
@@ -104,6 +105,20 @@ export function payWithStashOn(env: Env = process.env): boolean {
  */
 export function coreThreeOn(env: Env = process.env): boolean {
   return featureOn(env, 'CORE_THREE_ENABLED');
+}
+
+/**
+ * SAFE_TO_SPEND_ENABLED (owner request, 3 Dec 2026): the weekly amount and the daily safe-to-spend figure are said up front and kept in
+ * front of the person. On:
+ *   - sign-up's first look (core mode) is the week so far, the next pay, what is coming out, the week's amount and a day's, and one tip;
+ *   - every Monday at 09:00 one message says the new week's amount and roughly a day's (scheduler.ts weekStart);
+ *   - the over-the-day note says what changes and that they are still on track, when they are (copy/safeToSpend.ts overAlert);
+ *   - "I'm going out tonight" gets a figure worked from what their days out have cost over the last three months, capped so the other
+ *     days and every bill stay covered (brain/safeToSpend.ts outingPlan).
+ * Every figure is the engine's. Off unless exactly '1': unset, every message, slot and stored field is exactly as before.
+ */
+export function safeToSpendOn(env: Env = process.env): boolean {
+  return featureOn(env, 'SAFE_TO_SPEND_ENABLED');
 }
 
 /** SEND_LATER_ENABLED (brain/sendLater.ts): only with SEND_MONEY_ENABLED too. Off unless exactly '1'. */
