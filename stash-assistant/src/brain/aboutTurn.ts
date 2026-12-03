@@ -17,7 +17,7 @@ import { normaliseText } from './rules';
 import { priceForUser } from '../billing/price';
 import { accessOf } from '../billing/subscription';
 import { founderClock, trialPhase } from './trial';
-import { TRIAL_DAYS } from '../copy/linking';
+import { trialDays } from '../copy/linking';
 import { day, money } from '../copy/format';
 import { timeZoneFor } from '../bank/countries';
 import { toLocalIsoDay } from '../clock';
@@ -122,13 +122,13 @@ function priceAnswer(state: UserState, now: Date): string | null {
     const end = founderClock(p);
     return aboutCopy.freeFounder(typeof end === 'string' ? day(toLocalIsoDay(new Date(end), timeZoneFor(p))) : null);
   }
-  if (!price) return aboutCopy.priceSoon(TRIAL_DAYS);
+  if (!price) return aboutCopy.priceSoon(trialDays());
   if (phase === 'paid') return aboutCopy.subscribed(price.line);
   if ((phase === 'trial' || phase === 'last_day') && p.trialEndsAt) {
     const ends = phase === 'last_day' ? 'today' : `on ${day(toLocalIsoDay(new Date(p.trialEndsAt), timeZoneFor(p)))}`;
-    return aboutCopy.freeTrialEnds(TRIAL_DAYS, price.line, ends);
+    return aboutCopy.freeTrialEnds(trialDays(), price.line, ends);
   }
-  return aboutCopy.freeTrial(TRIAL_DAYS, price.line);
+  return aboutCopy.freeTrial(trialDays(), price.line);
 }
 
 function ageAnswer(t: string): string | null {
