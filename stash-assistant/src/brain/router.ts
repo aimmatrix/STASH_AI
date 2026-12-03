@@ -2565,7 +2565,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
       state.profile.paused = false;
       delete state.profile.pausedAt;
       state.flags.pausedNoticeSent = false;
-      await say(c, 'reply', copy.resumed({ day: snap.day }));
+      // (Never more than the money in their current accounts, as "what can I spend today" says it.)
+      const capped = capByBalance(state, snap.day);
+      if (capped.cap !== undefined) await sayLocked(c, 'balance', 'reply', `${copy.resumed({ day: capped.day, capped: true })}\n${balanceCopy.balanceCapLine(capped.cap)}`);
+      else await say(c, 'reply', copy.resumed({ day: snap.day }));
     } else {
       // Hardening C10 (UX-14): told again, so a person who forgot the word is not left in silence. Production readiness (R1-6): every
       // message they send gets the one line (they spoke first; silence for a day read as broken).
@@ -5368,8 +5371,9 @@ function styled(c: Ctx, kind: MainAnswer, text: string, snap: Snapshot): string 
  * weeks away is spread over those weeks; anything else is the usual afford answer for this week (handleTopic).
  */
 /** Hardening round 5 (rig R4-T1 SPEND-21): what is left today and this week, for an answer about a cost weeks away. */
-function leftNow(snap: Snapshot): { leftToday: Pence; leftWeek: Pence } {
-  return { leftToday: Math.max(0, snap.day.allowanceToday - snap.day.spentToday), leftWeek: snap.day.remainingWeek };
+function leftNow(state: UserState, snap: Snapshot): { leftToday: Pence; leftWeek: Pence } {
+  const d = capByBalance(state, snap.day).day; // (never more than the money in their current accounts)
+  return { leftToday: Math.max(0, d.allowanceToday - d.spentToday), leftWeek: d.remainingWeek };
 }
 
 async function answerPrice(c: Ctx, raw: string, price: PriceAnswer, question: string, snap: Snapshot): Promise<void> {
@@ -5385,7 +5389,7 @@ async function answerPrice(c: Ctx, raw: string, price: PriceAnswer, question: st
   }
   const weeks = weeksAway(question);
   if (weeks) {
-    return say(c, 'reply', afford.affordSpread({ amount: price.pence, ...(label ? { label } : {}), weeks, perWeek: Math.ceil(price.pence / weeks / 100) * 100, weekBudget, now: leftNow(snap) }));
+    return say(c, 'reply', afford.affordSpread({ amount: price.pence, ...(label ? { label } : {}), weeks, perWeek: Math.ceil(price.pence / weeks / 100) * 100, weekBudget, now: leftNow(c.state, snap) }));
   }
   return handleTopic(c, raw, { kind: 'afford', amount: price.pence, ...(label ? { label } : {}) }, snap);
 }
@@ -5702,7 +5706,7 @@ async function handleTopic(c: Ctx, raw: string, topic: Topic, snap: Snapshot): P
     // full week they have to spend, as a price given later already is (answerPrice), not against what is left of this one.
     const weeks = weeksAway(raw);
     if (weeks) {
-      return say(c, 'reply', afford.affordSpread({ amount: topic.amount, ...(topic.label ? { label: topic.label } : {}), weeks, perWeek: Math.ceil(topic.amount / weeks / 100) * 100, weekBudget: snap.plan.budget, now: leftNow(snap) }));
+      return say(c, 'reply', afford.affordSpread({ amount: topic.amount, ...(topic.label ? { label: topic.label } : {}), weeks, perWeek: Math.ceil(topic.amount / weeks / 100) * 100, weekBudget: snap.plan.budget, now: leftNow(c.state, snap) }));
     }
     // Production readiness (R4-3): the same balance cap "what can I spend today" keeps to (hardening C5), so the two never disagree: with
     // £50 in their current accounts a £120 coat does not "leave £180 for the week". The reply says so when it bites.
@@ -5841,8 +5845,11 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
       state.flags.pausedNoticeSent = false;
       state.flow = undefined;
       return say(c, 'system', copy.paused());
-    case 'resume':
+    case 'resume': {
+      const capped = capByBalance(state, snap.day);
+      if (capped.cap !== undefined) return sayLocked(c, 'balance', 'reply', `${copy.spendToday({ day: capped.day, capped: true })}\n${balanceCopy.balanceCapLine(capped.cap)}`);
       return say(c, 'reply', copy.spendToday({ day: snap.day }));
+    }
     case 'smalltalk': {
       const said = normaliseText(raw);
       if (/\b(thanks?|thx|cheers|ta|brilliant|great|perfect|nice|cool|lovely|awesome|amazing|good|sweet|noted|got it|legend|love)\b/.test(said)) return say(c, 'reply', afford.thanks());
@@ -7329,7 +7336,7 @@ function leftWithGoal(c: Ctx, proposal: GoalProposal): Pence | undefined {
   try {
     const trial = structuredClone(c.state);
     trial.goals.push(activateGoal(proposal, 'g_trial', nowIso(c)));
-    return recomputePlan(trial, c.now).snapshot.day.remainingWeek;
+    return capByBalance(trial, recomputePlan(trial, c.now).snapshot.day).day.remainingWeek; // (never more than the money in their current accounts)
   } catch { return undefined; }
 }
 
@@ -7430,7 +7437,7 @@ async function activate(c: Ctx, proposal: GoalProposal): Promise<void> {
   state.flow = undefined;
   remember(c, { kind: 'goal_new', goalId: goal.id, goalName: goal.name });
   const change = recomputePlan(state, c.now);
-  if (!linkingGoal(c)) await say(c, 'goal_update', copy.goalUpdate({ kind: 'started', goal, budgetNow: change.snapshot.plan.budget, leftThisWeek: change.snapshot.day.remainingWeek }));
+  if (!linkingGoal(c)) await say(c, 'goal_update', copy.goalUpdate({ kind: 'started', goal, budgetNow: change.snapshot.plan.budget, leftThisWeek: capByBalance(state, change.snapshot.day).day.remainingWeek }));
 }
 
 async function addMoneyToGoal(c: Ctx, goalName: string | undefined, amount: Pence): Promise<void> {

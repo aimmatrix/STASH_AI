@@ -24,6 +24,7 @@
 //
 // PRIVACY: nothing here logs anything.
 import type { CurrencyCode, IsoDay, Pence, TemplateCall, Txn, UserState } from '../types';
+import { sentDay } from '../engine/balanceCap';
 import { addDays, diffDays, toLocalIsoDay } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { hasUnclearMoney, moneyMentions, threshold } from '../money';
@@ -156,7 +157,7 @@ export function largeNoteDue(state: UserState, now: Date): LargeNote | null {
   const largest = notable.reduce((m, t) => (-t.amount > -m.amount ? t : m), notable[0]);
   const when = largest.date === today ? 'today' : 'yesterday';
   const merchant = titleCaseKey(merchantName(largest)).slice(0, 60).trim();
-  const d = snap.day;
+  const d = sentDay(state, snap.day).day; // (never more than the money in their current accounts)
   // The same "today" figure as "what can I spend today" (todayLine): what is left of today's amount; nothing when today or the week is used up.
   const left = d.overWeek || d.remainingWeek <= 0 || d.overToday ? 0 : Math.max(0, d.allowanceToday - d.spentToday);
   const text = copy.largePaymentNote({ amount: -largest.amount, merchant, when, more: notable.length - 1, over, left });

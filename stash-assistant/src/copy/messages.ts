@@ -8,6 +8,7 @@ import {
   singleQuestionMark, weekChange, day as fmtDay,
 } from './format';
 import { overTail, todayLine } from './replies';
+import { BY_BALANCE } from './balance';
 import { overAlertCategoryLine, reviewTargetLine, type OverAlertCategory } from './plan';
 import type { ReminderReason } from '../scheduler/proactive';
 
@@ -136,10 +137,13 @@ export function dailyReminder(i: {
   heldOver?: { spent: Pence; allowance: Pence };
   /** Set when the reminder is important (scheduler/proactive.ts reminderImportance): its first sentence says why. */
   why?: ReminderReason | null;
+  /** `day` was lowered to the money in their current accounts (engine/balanceCap.ts): said in one short line after today's figure. */
+  capped?: boolean;
 }): string {
   const hello = `Morning ${displayName(i.name) || 'there'} ☀️`;
   const why = i.why ? reminderWhy(i.why, i.today) : null;
-  const lines: string[] = why ? [`${hello} ${why}`, todayLine(i.day)] : [`${hello} ${todayLine(i.day)}`];
+  const todays = i.capped ? `${todayLine(i.day, { capped: true })} ${BY_BALANCE}` : todayLine(i.day);
+  const lines: string[] = why ? [`${hello} ${why}`, todays] : [`${hello} ${todays}`];
   if (i.heldOver && i.heldOver.spent > i.heldOver.allowance) {
     lines.push(
       `Yesterday you spent ${money(i.heldOver.spent)}, ${money(i.heldOver.spent - i.heldOver.allowance)} over your ${money(i.heldOver.allowance)}. `
@@ -183,19 +187,24 @@ export function overAlert(i: { day: DayState; tomorrow: { amount: Pence; days: n
 
 export function eodRebalance(i: {
   spentToday: Pence; tomorrow: { amount: Pence; days: number } | null; remainingWeek: Pence; overWeek: boolean;
+  /** The figures were lowered to the money in their current accounts (engine/balanceCap.ts): said in one short line. */
+  capped?: boolean;
 }): string {
   const today = `Today: ${money(i.spentToday)}.`;
+  const by = i.capped ? ` ${BY_BALANCE}` : '';
   if (i.overWeek || i.remainingWeek < 0) {
     return `${today} You're ${bold(money(-i.remainingWeek))} past this week's amount. Next week starts fresh on Monday.`;
   }
+  // (Nothing in the account while the week still has some left: never "that's all of this week's amount".)
+  if (i.remainingWeek === 0 && i.capped) return `${today} There's nothing in your account right now, so nothing more to spend until money comes in.`;
   if (i.remainingWeek === 0) {
     return `${today} That's all of this week's amount. Next week starts fresh on Monday.`;
   }
   if (!i.tomorrow || i.tomorrow.days <= 0) {
-    return `${today} That's your week done, with ${bold(moneyLeft(i.remainingWeek))} left.`;
+    return `${today} That's your week done, with ${bold(moneyLeft(i.remainingWeek))} left.${by}`;
   }
   const span = i.tomorrow.days === 1 ? 'for tomorrow' : `for the next ${i.tomorrow.days} days`;
-  return `${today} Your new daily amount is ${bold(money(i.tomorrow.amount))} ${span}.`;
+  return `${today} Your new daily amount is ${bold(money(i.tomorrow.amount))} ${span}.${by}`;
 }
 
 // ---------------------------------------------------------------------------

@@ -8,6 +8,7 @@ import type { DayState, Goal, IsoDay, Pence, WeekPlan } from '../types';
 import { diffDays, weekdayName } from '../clock';
 import { billAmount, bold, CATEGORY_EMOJI, day as fmtDay, displayName, exampleAmount, LIMITS, money, moneyLeft, shortWeekday } from './format';
 import { overTail } from './replies';
+import { BY_BALANCE } from './balance';
 import { biggestUpcoming, type NextPay, type OutingPlan, type Upcoming, type WeekSoFar } from '../brain/safeToSpend';
 
 function joinList(parts: string[]): string {
@@ -73,7 +74,7 @@ export interface FirstLook {
 }
 
 /** Said whenever a figure was lowered to the money they hold. No amount in it: the balance itself is only said when they ask. */
-export const BY_BALANCE = "I'm going by what's in your account right now.";
+export { BY_BALANCE };
 
 /** The week's amount and roughly a day's, in one sentence, with what is already set aside. */
 export function weekAmountLine(i: Pick<FirstLook, 'plan' | 'allowanceToday' | 'goals' | 'capped'>): string {
