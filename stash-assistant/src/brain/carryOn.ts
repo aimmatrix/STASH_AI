@@ -38,7 +38,7 @@ import { featureOn, groupRequestsOn, requestsOn, sendLaterOn, sendMoneyOn } from
 import { groupSentence, readGroupSentence } from './groupLoose';
 import { normaliseText } from './rules';
 import { amountWords, ownGoalAndAccountNames, typedAmounts } from './actionWords';
-import { openBookings, readSendSentence } from './sendMoneyTurn';
+import { readSendSentence, waitingBookings } from './sendMoneyTurn';
 import { readWhen } from './sendWhen';
 import { parseRequestAsk } from './requestTurn';
 import { parseSplitWords, splitOn } from './splitTurn';
@@ -198,7 +198,7 @@ function showFits(s: string, raw: string, state: UserState): boolean {
   if (s !== 'scheduled payments') return true;
   const t = normaliseText(raw);
   if (BANK_TAKES.test(t)) return false;
-  return openBookings(state).length > 0 || BOOKED_WORDS.test(t);
+  return waitingBookings(state).length > 0 || BOOKED_WORDS.test(t);
 }
 
 /** Every word (letters or digits, apostrophes kept) in these texts, lower case. */
