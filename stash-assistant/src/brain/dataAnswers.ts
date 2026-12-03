@@ -364,12 +364,29 @@ const SUBS_SHAPES = shapes([
 ]);
 const PER: Record<string, string> = { weekly: 'a week', fortnightly: 'every two weeks', four_weekly: 'every four weeks', monthly: 'a month', quarterly: 'a quarter', yearly: 'a year', termly: 'a term' };
 
+/**
+ * Owner's friend on WhatsApp, 3 Dec 2026: a subscriptions question in words no shape above held went to the model, which said "there
+ * are no payments booked for this month" (copying Stash's earlier line from the thread). Any question or request about their
+ * subscriptions, however it is worded, is the code's list: it names subscriptions (plural), "subscribed to" or recurring payments, asks
+ * (a question word, a doing word, or "?"), and is not about doing something to one (cancel, a reminder, a price rise, Stash Pro).
+ */
+const SUBS_NAMED = /\b(?:subscriptions|subs|memberships|streaming services|subscribed to|(?:any|which|what) subscription|recurring (?:payments?|charges?|subscriptions?)|regular payments?)\b/;
+const SUBS_NOT_A_LOOK = /\b(?:cancel\w*|stop\w*|unsubscribe\w*|end|pause|remind\w*|notif\w*|alerts?|add|added|adding|track|forget|ignore|isn'?t|aren'?t|not a|wrong|mistake|stash|pro|trial|billing|bill me|charged? me|went up|gone up|going up|price|prices|rise|risen|increase\w*|switch|change|move|split|share|send|request|refund\w*)\b/;
+const SUBS_ASKS = /^(?:(?:and|so|ok|okay|yes|yeah|now|but|also|hey) )*(?:can|could|would|will|pls|please|do|does|did|have|has|am|are|is|what|what's|whats|which|how|when|where|show|list|check|look|see|find|tell|give|get|pull|go|let|any|my|i want|i need|i'd like|id like)\b/;
+function subsAskedLoosely(raw: string): boolean {
+  const t = wholeAsk(raw);
+  if (!t || t.split(' ').length > 18 || !SUBS_NAMED.test(t) || SUBS_NOT_A_LOOK.test(t)) return false;
+  // ("how's subscriptions" is that category's week against its plan, planTurn.ts.)
+  if (/^(?:how's|how is|hows)\b/.test(t)) return false;
+  return SUBS_ASKS.test(t) || /\?\s*$/.test(String(raw ?? '').trim());
+}
+
 /** The subscriptions the engine sees, each with its price and how often, and their monthly total when every one is monthly. */
 export function subscriptionsReply(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
   // Owner, 30 Nov 2026: "what are my subscriptions on my Chase bank" / "my chase subscriptions": that bank's only (brain/bankScope.ts).
   const scope = namedBank(raw, state);
   const ask = scope ? scope.rest : raw;
-  if (!askBare(ask) || !wholeMatch(ask, SUBS_SHAPES)) return null;
+  if (!askBare(ask) || !(wholeMatch(ask, SUBS_SHAPES) || subsAskedLoosely(ask))) return null;
   let all = snap.analysis.obligations.filter((o) => o.status !== 'excluded' && o.kind !== 'savings');
   if (scope) {
     const fits = inBank(state, scope.bank);
@@ -434,6 +451,32 @@ const MONTH_FOLLOW = shapes([
   `(?:and |ok |okay |yes |yeah |now |can you |could you |what about |how about )*(?:check|look|show me|show|list|do|give me|tell me)?(?: it| them)?(?: at| for| over| through)? (?:the |this )?(?:whole |full |entire |rest of the |rest of this )?(month|next month|${MONTHS_ALT})`,
   `(?:and |ok |okay |yes |yeah |what about |how about )*(?:for |in )?(?:the |this )?(?:whole |full |entire |rest of the |rest of this )?(month|next month|${MONTHS_ALT})`,
 ]);
+/**
+ * Sol's live test (3 Dec 2026): straight after the subscriptions list, "how much is that a year" and "which is the most expensive" went
+ * to the model, which answered in amounts a week. Both are the code's, from the same subscriptions. And "is there anything i can cancel"
+ * (any time) is the list said as "I can't tell which ones you use" (the same as "do i have any subscriptions i dont use").
+ */
+const A_YEAR = /^(?:(?:ok|okay|and|so|yeah|yes|right|cool) )*(?:how much|what)(?: is| does| do| are)?(?: that| this| it| they| them| those| all| that all| all that| in total| altogether)*(?: come to| cost| add up to| work out)?(?: me)? (?:a|per|each|every|in a) year$|^(?:(?:ok|okay|and|so) )*(?:yearly|per year|a year|annually|for the year)$/;
+const PRICIEST = /^(?:(?:ok|okay|and|so|yeah|yes|right|cool) )*(?:which|what)(?: one)?(?: is| s|'s)? (?:the )?(?:most expensive|biggest|priciest|dearest|largest)(?: one)?$/;
+const CAN_CANCEL = /^(?:(?:ok|okay|and|so) )*(?:is there |are there |have i got |do i have )?(?:anything|any|what|which)(?: subscriptions?| subs| ones?| of them| of these)? (?:can i|could i|should i|i can|i could|i should|to)? ?cancel(?: to save(?: money)?)?$/;
+export function subsFollowUp(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
+  const t = wholeAsk(raw);
+  if (!t || /\d/.test(raw)) return null;
+  if (CAN_CANCEL.test(t)) return subscriptionsReply("do i have any subscriptions i don't use", state, snap);
+  const last = [...state.outbox].reverse().find((m) => m.delivery?.status !== 'duplicate' && m.text.trim() !== '');
+  if (!last || !/^\*?(?:Your subscriptions|Your biggest subscription|I can't tell which ones you use)/.test(last.text.trim())) return null;
+  if (PRICIEST.test(t)) return subscriptionsReply("what's my biggest subscription", state, snap);
+  if (!A_YEAR.test(t)) return null;
+  const subs = snap.analysis.obligations.filter((o) => o.status !== 'excluded' && o.kind === 'subscription' && !!o.nextDue);
+  if (subs.length === 0) return null;
+  const monthly = subs.every((o) => o.cadence === 'monthly');
+  const perYear = Math.round(subs.reduce((a, o) => a + o.weeklyEquivalent, 0) * 52);
+  const perMonth = subs.reduce((a, o) => a + o.amount, 0);
+  return { text: monthly
+    ? `Your subscriptions come to ${formatExact(perMonth)} a month, so about ${billAmount(perMonth * 12)} a year.`
+    : `Your subscriptions come to about ${billAmount(perYear)} a year (about ${billAmount(Math.round(perYear / 12))} a month).` };
+}
+
 export function subsMonthFollowUp(raw: string, state: UserState, snap: Snapshot): CodeReply | null {
   const last = [...state.outbox].reverse().find((m) => m.delivery?.status !== 'duplicate' && m.text.trim() !== '');
   if (!last || !SUBS_OR_BILLS_SAID.test(last.text.trim()) || /\d/.test(raw)) return null;
@@ -482,7 +525,7 @@ export function firstDataAnswer(raw: string, state: UserState, snap: Snapshot): 
   // follow-up to a spend list is a list, read by the model with the thread.)
   const p = periodOf(raw);
   const follow = !correctionShape(raw) && !(p && 'key' in p && (p.key === 'today' || p.key === 'yesterday'));
-  return subsMonthFollowUp(raw, state, snap) ?? topDayReply(raw, state, snap) ?? (follow ? followPeriodReply(raw, state, snap) : null) ?? overAmountReply(raw, state, snap) ?? averageCompareReply(raw, state, snap)
+  return subsFollowUp(raw, state, snap) ?? subsMonthFollowUp(raw, state, snap) ?? topDayReply(raw, state, snap) ?? (follow ? followPeriodReply(raw, state, snap) : null) ?? overAmountReply(raw, state, snap) ?? averageCompareReply(raw, state, snap)
     ?? leftBeforePayReply(raw, state, snap) ?? incomeCompareReply(raw, state, snap) ?? payCadenceReply(raw, state, snap)
     ?? runwayAskReply(raw, state, snap) ?? subscriptionsReply(raw, state, snap) ?? priceRiseReply(raw, state, snap)
     // ("how much on uber eats this month" while a subject was live went to the model, which said "£0 on food so far this week": one
