@@ -48,7 +48,7 @@ import { ERASURES_FILE } from '../store/erasures';
 import { DAILY_KEEP_DAYS_WITH_OFFSITE } from '../store/dailyBackup';
 import { buildHealth, setOpsSource } from './health';
 import { createOpsSource, createSendWindow } from './opsHealth';
-import { alertTextTo, alertWebhookUrl, createAlerts } from './alerts';
+import { alertTextTo, alertWebhookUrl, createAlerts, reportTextTo } from './alerts';
 import { createLogSinks, safeEcho, safeError, structuredLine, type LogLevel } from '../log';
 import { createDailyBackup } from '../store/dailyBackup';
 import { bounded, createInflight, installCrashHandlers, recoverMissedReplies, shutDownGracefully, sweepQueuedSends } from './lifecycle';
@@ -233,6 +233,14 @@ else if (alertPhone && !alertLoop) say('warn', 'startup', 'ALERT_TEXT_TO is set 
 const textAlert = alertPhone && alertLoop
   ? async (line: string): Promise<string | null> => { const r = await sendIMessage(alertLoop, alertPhone, line); return r.ok ? null : r.code ?? 'not sent'; }
   : null;
+// Owner request, 4 Dec 2026: a report from the chat ("report a problem: ...") is texted to REPORT_TEXT_TO, else ALERT_TEXT_TO (brain/reportTurn.ts).
+const reportPhone = reportTextTo(env);
+const reportLoop = reportPhone ? loopConfig(env) : null;
+if (env.REPORT_TEXT_TO?.trim() && !reportPhone) say('warn', 'startup', 'REPORT_TEXT_TO is not a number with its country code, so reports from the chat are not texted.');
+if (reportPhone && reportLoop) {
+  deps.ownerText = async (line: string): Promise<string | null> => { const r = await sendIMessage(reportLoop, reportPhone, line); return r.ok ? null : r.code ?? 'not sent'; };
+}
+say('info', 'startup', `Reports from the chat: ${deps.ownerText ? 'texted to the owner' : 'not texted (no REPORT_TEXT_TO or ALERT_TEXT_TO with iMessage set up): people are told to email support'}`);
 const alerts = webhook || textAlert
   ? createAlerts({ url: webhook, ...(textAlert ? { text: textAlert } : {}), label: `Stash Assistant (${version})`, log: (m) => say('warn', 'alerts', m) })
   : null;

@@ -1692,6 +1692,12 @@ export interface Deps {
    * clearTimeout and Date.now. Tests pass fake ones and never sleep.
    */
   timers?: WaitTimers;
+  /**
+   * Owner request, 4 Dec 2026 (brain/reportTurn.ts): texts one line to the owner's own phone (REPORT_TEXT_TO, else ALERT_TEXT_TO, by
+   * iMessage). Answers null when sent, else a short reason (never the number). Absent: a report is not sent and the person is told to
+   * email support.
+   */
+  ownerText?: (line: string) => Promise<string | null>;
 }
 
 /** Timers for a wait (Deps.timers): start one, cancel one, and the time now in ms. */
@@ -2140,6 +2146,13 @@ export interface UserFlags {
    * SCAM_HOLD_MS after it no payment to someone new is set up (brain/scamGuard.ts scamHoldActive). A time only, never the words.
    */
   scamHold?: { at: IsoTime };
+  /**
+   * Owner request, 4 Dec 2026 (brain/reportTurn.ts): Stash asked what went wrong ("report a problem" with no details) at this time; the
+   * next text within REPORT_WAIT_MS is the report. Cleared when it comes, on "never mind", or when the wait has passed.
+   */
+  reportWait?: { at: IsoTime; kind: 'problem' | 'feedback' };
+  /** When this person's reports were sent to the owner in the last 24 hours (REPORTS_PER_DAY). Times only, never the words. */
+  reportsAt?: IsoTime[];
 }
 
 // ---------------------------------------------------------------------------
