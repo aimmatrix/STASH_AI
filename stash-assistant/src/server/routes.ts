@@ -75,7 +75,7 @@ import { SCENARIOS } from '../types';
 import type { Channel, Clock, CountryCode, InboundMessage, IsoTime, ScenarioId, Store, ThreadItem, UserView } from '../types';
 import { ADMIN_LOGIN_PATH, adminSecretProblem, createAdminAuth, simulatorOn } from './adminAuth';
 import {
-  DOOR_LINES_PER_DAY, DOOR_LINE_PER_PHONE, INBOUND_PER_SENDER, SIGNUP_BODY_LIMIT, SIGNUP_PER_IP, SIGNUP_PER_PHONE, WAITLIST_PER_IP,
+  DOOR_LINES_PER_DAY, DOOR_LINE_PER_PHONE, FENA_HOOK_LOOKUPS, INBOUND_PER_SENDER, SIGNUP_BODY_LIMIT, SIGNUP_PER_IP, SIGNUP_PER_PHONE, WAITLIST_PER_IP,
   WAITLIST_PER_PHONE, createRateLimiter,
 } from './rateLimit';
 import {
@@ -879,14 +879,23 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   // Fena AIS consent events (bank/fena.ts). Fena does not sign them, so nothing here acts on the body: the consent id it names is read
   // again from Fena's own API (our key), and the line is logged (never the id in full). A link finishes on its own back page
   // (bank/fena.ts finish waits for ACTIVE) and a sync finds an ended consent itself, so this route only says Fena reached us.
+  // Security review, 4 Dec 2026: the route is open to anyone (no signature exists to check), and each call with an id made one request to
+  // Fena with OUR key. The per-address limit alone let many addresses together spend that key's allowance, which every person's bank sync
+  // shares. FENA_HOOK_LOOKUPS caps the lookups for everyone together; past it the notice is still answered 200 (Fena never retries for
+  // it) and nothing is asked. One id is looked up at most once a minute. The event name is logged as letters only (it is the caller's text).
   const fenaHooks = createRateLimiter({ limit: 60, windowMs: 60_000, now, byAddress: true });
+  const fenaLookups = createRateLimiter({ ...FENA_HOOK_LOOKUPS, now });
+  const fenaLookupById = createRateLimiter({ limit: 1, windowMs: 60_000, now });
   app.post('/webhooks/fena', { bodyLimit: 64 * 1024 }, async (req, reply) => {
     if (!fenaHooks.take(req.ip).ok) return reply.code(429).send({ error: 'Too many requests.' });
     const cfg = fenaConfig(env);
     if (!cfg) return reply.code(404).send({ error: 'Not found.' });
     const id = fenaWebhookConsentId(req.body);
-    const event = typeof (req.body as { eventName?: unknown } | null)?.eventName === 'string' ? String((req.body as { eventName: string }).eventName).slice(0, 40) : 'unknown';
+    const named = (req.body as { eventName?: unknown } | null)?.eventName;
+    const event = (typeof named === 'string' ? named.replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 40) : '') || 'unknown';
     if (!id) { log(`fena webhook: ${event}, no consent id`); return { received: true }; }
+    if (!fenaLookupById.take(id).ok) return { received: true }; // the same consent again within the minute: already looked up
+    if (!fenaLookups.take('all').ok) { countOp('rateLimited'); return { received: true }; }
     const status = await fetchConsentStatus(cfg, id, providerFetch);
     log(`fena webhook: ${event}, consent …${id.slice(-4)} is ${status ?? 'unreadable'} at Fena`);
     return { received: true };
