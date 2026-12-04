@@ -50,8 +50,8 @@ const stores: [string, () => Store][] = [
 // =====================================================================================================================
 describe('1. what an event may hold', () => {
   it('has the twelve events, and each may carry only the few plain properties listed for it', () => {
-    expect([...EVENT_NAMES].sort()).toEqual(['bank_linked', 'cancelled', 'deleted', 'first_budget_sent', 'inbound_message', 'paid', 'question_answered', 'review_sent', 'signed_up', 'started', 'stopped', 'trial_ended']);
-    for (const name of EVENT_NAMES) expect(EVENT_PROPS[name].length).toBeLessThanOrEqual(2);
+    expect([...EVENT_NAMES].sort()).toEqual(['bank_linked', 'cancelled', 'deleted', 'first_budget_sent', 'inbound_message', 'paid', 'question_answered', 'review_sent', 'signed_up', 'started', 'stopped', 'trial_ended', 'turn']);
+    for (const name of EVENT_NAMES) expect(EVENT_PROPS[name].length).toBeLessThanOrEqual(name === 'turn' ? 4 : 2);
   });
 
   it('drops a property that is not listed, and a value that is not a plain word, a whole number or a boolean (the safe direction: leave it out)', () => {
@@ -653,6 +653,6 @@ describe('6. the edges: what is NOT counted', () => {
     const deps: Deps = { store, clock: t.clock, llm: null, send: createRecordingSender(store, t.clock) };
     const { userId } = await onboardUser(deps, { name: 'Sam', phone: PHONES.a, personaId: 'sam', consent: true });
     for (const text of ['stop', 'stop', 'start', 'stop']) await handleInbound(deps, { userId, text, channel: 'simulator' }); // the clock does not move: the keys must not depend on it
-    expect(names(store).filter((n) => n !== 'signed_up' && n !== 'inbound_message')).toEqual(['stopped', 'started', 'stopped']);
+    expect(names(store).filter((n) => n !== 'signed_up' && n !== 'inbound_message' && n !== 'turn')).toEqual(['stopped', 'started', 'stopped']);
   });
 });

@@ -38,6 +38,7 @@ import * as moneyInCopy from '../copy/moneyIn';
 import { countryFor, timeZoneFor } from '../bank/countries';
 import { recordInbound } from '../transport/outbox';
 import { track } from '../analytics';
+import { turnFacts } from '../activity';
 import { buildChatContext, dayWords, namesToRedact, noSomeonePayee, payerNamesBack, recomputePlan, refresh, threadTurns } from './context';
 import { spendingQuery, biggestFollowUp } from './spendingQueries';
 import { afterNewTxns } from './events';
@@ -584,6 +585,10 @@ export async function handleInbound(
   }
   if (failure) delete state.undoQuiet;
   if (failure) await turnFailed(c, before, failure.err, String(i.text ?? '').trim());
+  // Activity (src/activity.ts, owner request 4 Dec 2026): one `turn` event, what the text was about and how it ended. Words only, never
+  // the text; once per inbound message (a replay adds nothing); never for a person removed this turn. track never throws.
+  // (A person stopped before and after this text is not followed: STOP itself and START are counted, nothing in between.)
+  if (!c.removed && !(before.profile.stopped && state.profile.stopped)) noteActivity(deps, before, state, String(i.text ?? ''), c.sent, !!failure);
   // Hardening D7 (OPS-9): turns, failed turns and how long they took (wall time, model and bank calls included).
   const turnMs = Date.now() - turnStarted;
   countOp('turns');
@@ -591,6 +596,17 @@ export async function handleInbound(
   maxOp('turnMsMax', turnMs);
   if (failure) countOp('turnsFailed');
   return c.sent;
+}
+
+/** The turn's `turn` event (src/activity.ts turnFacts). FAIL-SAFE: a failure here never reaches the person. */
+function noteActivity(deps: Deps, before: UserState, after: UserState, text: string, sent: readonly OutboundMessage[], failed: boolean): void {
+  try {
+    const facts = turnFacts({ before, after, text, sentTexts: sent.map((m) => m.text), failed });
+    const once = before.inbox.at(-1)?.id;
+    track(deps, after, 'turn', { ...facts }, once);
+  } catch (err) {
+    deps.log?.(`activity: a turn was not noted (${errorName(err)})`);
+  }
 }
 
 /**
