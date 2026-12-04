@@ -51,6 +51,7 @@ export const CLAIMS: Record<string, Claim> = {
   'payment-set-up': { guards: ['sendMoney.spec.ts'], switches: ['SEND_MONEY_ENABLED'] },
   'no-test-tools-live': { guards: ['simulatorLiveGuard.spec.ts'] },
   'scam-warning': { guards: ['scamGuard.spec.ts'], switches: ['SCAM_GUARD_ENABLED'] },
+  'scam-hold': { guards: ['sendMoneySecurity.spec.ts'], switches: ['SCAM_GUARD_ENABLED'] },
   // P4: someone holding the phone
   'face-id': { guards: ['passkey.spec.ts', 'verifyRoutes.spec.ts', 'securityS4.spec.ts'], switches: ['PASSKEY_ENABLED'] },
   'face-id-public-key': { guards: ['passkey.spec.ts'], switches: ['PASSKEY_ENABLED'] },

@@ -8,7 +8,19 @@
 // FAIL-SAFE: unsure means say nothing extra. A false alarm about someone's ordinary message is worse than silence here, so each
 // pattern needs the scam's own shape (someone TOLD or ASKED them to move money, buy gift cards, give a code, pay a release fee), not
 // just a word ("safe account", "gift card", "code" alone never match). Accepted limits (both ways) are listed in test/scamGuard.spec.ts.
-import type { UserState } from '../types';
+//
+// Security review, 4 Dec 2026 (second pass), the same switch. A warning alone does not stop a person who is being talked through a
+// payment by a scammer, and Stash can set payments up (SEND_MONEY_ENABLED=1). So:
+//   - THE HOLD: a scam-shaped message is remembered as a time (flags.scamHold, noteScamShape). For SCAM_HOLD_MS after it Stash sets up
+//     no payment to someone new and saves no new person to pay (brain/sendMoneyTurn.ts, at every step up to the YES and when a booked
+//     payment fires). A person saved more than a day before is paid as usual, and nothing here touches the person's own bank app.
+//     There is no reply that lifts it: the scammer on the phone would dictate that reply. It ends by itself.
+//   - THE NAME: a person to pay whose name, account name or reason is a scam's own words (SCAM_PAYEE_WORDS: "safe account") is never
+//     saved or paid, and starts the hold.
+//   - THE WARNING LEADS: the line is the first thing the reply says (brain/router.ts say), and when it does not fit on that message it
+//     goes as a message of its own first. It was the last line before, and was dropped when it did not fit.
+// FAIL-SAFE (moving money: when unsure, do not move it): a hold time that does not read counts as a hold now.
+import type { IsoTime, UserState } from '../types';
 import { timeZoneFor } from '../bank/countries';
 import { toLocalIsoDay } from '../clock';
 import { normaliseText } from './rules';
@@ -49,6 +61,48 @@ export const SCAM_PATTERNS: Record<string, RegExp> = {
   release_fee: new RegExp(String.raw`\bpay (?:a |the |an )?(?:\S+ )?fee (?:to|so they can|before they) (?:release|unlock|unfreeze|free up|get back)\b|\b(?:pay|paying) (?:a |the )?release fee\b`),
   official_pay: new RegExp(String.raw`\b${WHO_OFFICIAL} (?:just |have |has )?(?:called|rang|phoned|texted|messaged|emailed|contacted|been in touch)\b ${gap(8)}(?:pay|payment|owe|send money|transfer)\b`),
 };
+
+/** How long after a scam-shaped message no payment to someone new is set up. */
+export const SCAM_HOLD_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Words that are a scam's own and never a real person or reason to pay: "safe account", "secure account", "holding account". Read on
+ * the payee's name, the name on the account and the payment's reason (normaliseText first).
+ */
+export const SCAM_PAYEE_WORDS = new RegExp(String.raw`\b${SAFE_ACC}\b`);
+
+/** True when a person to pay (their name, the account's name, the reason) carries SCAM_PAYEE_WORDS. Off with the switch unset. */
+export function scamPayeeNamed(texts: readonly (string | undefined)[], env: Env = process.env): boolean {
+  if (!scamGuardOn(env)) return false;
+  return texts.some((t) => typeof t === 'string' && t !== '' && SCAM_PAYEE_WORDS.test(normaliseText(t)));
+}
+
+/** The hold starts (or starts again) now. Mutates `state` (the turn saves it). Nothing with the switch unset. */
+export function startScamHold(state: UserState, now: Date, env: Env = process.env): void {
+  if (!scamGuardOn(env)) return;
+  state.flags.scamHold = { at: now.toISOString() as IsoTime };
+}
+
+/**
+ * Called for every message a person sends, before anything else reads it: one with a scam's shape starts the hold. Returns the
+ * pattern's name, or null. Mutates `state` (the turn saves it). Switch unset: null before reading anything.
+ */
+export function noteScamShape(state: UserState, raw: string, now: Date, env: Env = process.env): string | null {
+  if (!scamGuardOn(env) || !raw) return null;
+  const pattern = scamPatternOf(raw);
+  if (pattern) startScamHold(state, now, env);
+  return pattern;
+}
+
+/** True while the hold runs: SCAM_HOLD_MS from the last scam-shaped message. A time that does not read is a hold (FAIL-SAFE). */
+export function scamHoldActive(state: UserState, now: Date, env: Env = process.env): boolean {
+  if (!scamGuardOn(env)) return false;
+  const hold = state.flags?.scamHold;
+  if (!hold) return false;
+  const at = Date.parse(hold.at);
+  if (!Number.isFinite(at)) return true;
+  return now.getTime() - at < SCAM_HOLD_MS;
+}
 
 /** The pattern a whole message matches, or null. */
 export function scamPatternOf(raw: string): string | null {

@@ -140,7 +140,8 @@ import * as homeUnknownCopy from '../copy/homeUnknown';
 import { moneyWords, negativeAmount, otherCurrency } from './moneyWords';
 import * as goalCancelCopy from '../copy/goalCancel';
 import { dataViewOn } from '../lock/export';
-import { noteScamLine, scamLineFor } from './scamGuard';
+import { noteScamLine, noteScamShape, scamLineFor } from './scamGuard';
+import { noteScamShaped } from '../server/securityCounters';
 import { privateModeOn, revealLine, type ReplyLock } from '../lock/privateMode';
 import { helpWithNotMe } from '../lock/notMe';
 import { privateForgetAsk, privateQuestion } from '../copy/security';
@@ -690,6 +691,14 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   const crisis = crisisReply(state, raw);
   // (Production readiness R3-1: only the self-harm and life-level replies drop an open flow; the debt, abuse and gambling ones leave it.)
   if (crisis) { if (crisisClearsFlow(state, raw)) state.flow = undefined; c.noShelf = true; return sayIt('reply', crisis); }
+  // Security S6.3 (SCAM_GUARD_ENABLED=1 only; unset, nothing is read or written). Second pass, 4 Dec 2026: read HERE, on the words as
+  // sent and before any handler can answer and return (the warning was set further down, after the written answers, so a text one of
+  // them took never got it). A scam-shaped message starts the payment hold (brain/scamGuard.ts) whatever answers it, and the warning
+  // leads the first message of the turn (say). Never a photo's words, and never on the self-harm reply above.
+  if (raw && !c.images) {
+    if (noteScamShape(state, raw, c.now)) noteScamShaped();
+    c.scam = scamLineFor(state, raw, c.now) ?? undefined;
+  }
   // Owner test, 21 Nov 2026 (brain/shelf.ts): an inline reply to a question set aside (or one gone stale) picks it back up; so does a reply,
   // however late, to a question that is still the last thing Stash said. A payment's read-back is asked again first, never acted on.
   if (await resumeInline(c, raw)) return;
@@ -708,7 +717,12 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   const elsewhere = inlineElsewhere(state, raw);
   // (Dormant: only an inline "yes" to the fresh-start offer itself, or to Stash's latest message, can start fresh.)
   const freshStartElsewhere = inlineElsewhere(state, raw, (m) => m.text === DORMANT_FRESH_START_ASK);
+  // (Second pass, 4 Dec 2026: a quiet number's holder is not yet known to be the person, so the verify line goes alone, without the
+  // scam warning. The hold above still starts: it only ever refuses.)
+  const scamWarning = c.scam;
+  c.scam = undefined;
   if (await dormantTurn(state, raw, { deps, now: c.now, say: sayIt, removed: () => { c.removed = true; }, ...(freshStartElsewhere ? { yesElsewhere: true } : {}) })) return; // security S4.5 (DORMANT_GUARD=1 only)
+  c.scam = scamWarning;
   if (await privateTurn(state, raw, { deps, now: c.now, say: sayIt, ...(elsewhere ? { answerElsewhere: true } : {}) })) return; // security S4.4 (PASSKEY_ENABLED=1 only): release, private mode on/off
   if (await lockTurn(state, raw, { deps, now: c.now, say: sayIt })) return; // security S4.2 / S4.3 (PASSKEY_ENABLED=1 only)
   if (await notMeSendTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt })) return; // hardening B1: NOT ME, a rule
@@ -773,7 +787,7 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
     const sendNow = !state.flow && !isLinking(state) ? sendNowReply(state, raw) : null;
     if (sendNow) { c.readOnly = true; return sayIt('reply', sendNow); }
   }
-  c.scam = scamLineFor(state, raw, c.now) ?? undefined; // security S6.3 (SCAM_GUARD_ENABLED=1 only; unset, always undefined)
+  // (Security S6.3: the scam warning is read at the top of routeAll since the second pass of 4 Dec 2026, so every reply can lead with it.)
   // Intent push (20 Nov 2026, brain/offer.ts): Stash's last message offered something ("Want to see where your money went this month?").
   // "yes", "yes please show me", "go on" runs the offered sentence exactly as if they had typed it (the same handlers, the same read-back
   // and yes before anything is saved or sent); a plain "no thanks" lets it go in one line. Anything else is read as usual.
@@ -1596,11 +1610,14 @@ async function say(c: Ctx, kind: OutboundKind, text: string, o?: Pick<SendOption
     out = `${out}\n${c.staleBank}`;
     c.staleBank = undefined;
   }
-  // Security S6.3 (SCAM_GUARD_ENABLED=1): the warning rides the first message of the turn it fits on; none fits -> it is not said.
-  if (c.scam && `${out}\n${c.scam}`.length <= limitFor(kind)) {
-    out = `${out}\n${c.scam}`;
+  // Security S6.3 (SCAM_GUARD_ENABLED=1). Second pass, 4 Dec 2026: the warning LEADS the first message of the turn (it was the last
+  // line, under whatever the reply said). When it does not fit on that message it goes first, as a message of its own (it was dropped).
+  if (c.scam) {
+    const warning = c.scam;
     c.scam = undefined;
     noteScamLine(c.state, c.now);
+    if (`${warning}\n${out}`.length <= limitFor(kind)) out = `${warning}\n${out}`;
+    else c.sent.push(await c.deps.send(c.userId, 'reply', warning));
   }
   // Hardening A9 (LLM-6): "Quick answers only for the rest of today…", once a day, on the first message it fits on.
   // (The limits themselves are PR #314's brain/modelQuota.ts; this only tells the person, once that UTC day.)

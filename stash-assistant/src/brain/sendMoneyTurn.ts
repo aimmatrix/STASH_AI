@@ -70,7 +70,9 @@ import { passkeyOn } from '../lock/config';
 import { errorName, maskUserId } from '../log';
 import * as copy from '../copy/sendMoney';
 import * as payeeCopy from '../copy/payee';
-import { PAYEE_NAME_LOOKALIKE } from '../copy/security';
+import { PAYEE_NAME_LOOKALIKE, SCAM_HOLD_LINE, SCAM_PAYEE_NAME } from '../copy/security';
+import { scamHoldActive, scamPatternOf, scamPayeeNamed, startScamHold } from './scamGuard';
+import { noteScamPaymentRefused } from '../server/securityCounters';
 import { isNotMeText, youngPayee } from '../lock/notMe';
 import { WINDOW_MS } from '../transport/templates';
 import * as later from '../copy/sendLater';
@@ -529,11 +531,30 @@ function newPayeeBlocked(state: UserState, c: SendMoneyCtx, amountMinor: Pence, 
     const entry = (state.sendPayees ?? []).find((e) => e.id === payeeId);
     if (!entry?.at || !inLastDay(entry.at, c.now)) return null; // older, or saved before times were kept: the usual limits only
   }
+  // Security review, 4 Dec 2026 (second pass; SCAM_GUARD_ENABLED=1 only): for a day after a scam-shaped message nobody new is paid,
+  // whatever the amount. Checked wherever the cap is: before a detail is asked, at the read-back, at the YES, when a booking fires.
+  if (scamHoldActive(state, c.now)) { noteScamPaymentRefused(); return SCAM_HOLD_LINE; }
   const sentTo = payeeId
     ? recentSends(state, c.now).filter((s) => s.payeeId === payeeId && countsToward(s)).reduce((sum, s) => sum + s.amountMinor, 0)
       + (settingUp.get(c.userId)?.byPayee.get(payeeId) ?? 0)
     : 0;
   return sentTo + amountMinor > max ? copy.newPayeeCap(pounds(max)) : null;
+}
+
+/**
+ * Security review, 4 Dec 2026 (second pass; SCAM_GUARD_ENABLED=1 only, null with it unset): the one line that refuses to SAVE or pay a
+ * person. A name, account name or reason that is a scam's own words ("safe account") is refused and starts the hold; during the hold
+ * nobody new is saved. `saved`: the person was saved before (the name is still read: a scam's name is never paid). `typed`: the words
+ * as the person sent them, read as well: the details reader drops the word "account" from a name ("Secure Account" is kept as "Secure").
+ */
+function scamStop(state: UserState, c: SendMoneyCtx, d: Pick<Draft, 'name' | 'holderName' | 'reason'>, saved = false, typed: readonly string[] = []): string | null {
+  if (scamPayeeNamed([d.name, d.holderName, d.reason, ...typed])) {
+    startScamHold(state, c.now);
+    noteScamPaymentRefused();
+    return SCAM_PAYEE_NAME;
+  }
+  if (!saved && scamHoldActive(state, c.now)) { noteScamPaymentRefused(); return SCAM_HOLD_LINE; }
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -727,6 +748,9 @@ export async function sendMoneyTurn(state: UserState, raw: string, c: SendMoneyC
   }
   if (stop) { await c.say('reply', stop); return true; }
   const saved = matchPayees(state, c, read.name);
+  // Second pass, 4 Dec 2026 (SCAM_GUARD_ENABLED=1 only): a scam's own name or reason, or someone new during the hold: one line, nothing asked.
+  const scam = scamStop(state, c, read, saved.length > 0, [raw]);
+  if (scam) { await c.say('reply', scam); return true; }
   // Security audit (16 Nov, PASSKEY_ENABLED=1): a new name that could pass for a saved payee is refused before any detail is asked.
   if (saved.length === 0 && passkeyOn() && lookalikeName(state, c, read.name)) { await c.say('reply', PAYEE_NAME_LOOKALIKE); return true; }
   // Hardening B4: someone new over the new-payee cap is refused before any detail is asked.
@@ -762,6 +786,8 @@ async function namelessSend(state: UserState, text: string, raw: string, booking
     ...(booking ? { dueAt: booking.dueAt.toISOString(), ...(booking.targetAt ? { targetAt: booking.targetAt.toISOString() } : {}) } : {}),
   };
   const same = l.sortCode && l.accountNumber ? savedPayees(state, c).find((p) => sameAccount(p.payee, { sortCode: l.sortCode!, accountNumber: l.accountNumber! })) : undefined;
+  const scam = scamStop(state, c, { name: same?.payee.name ?? '', ...(l.reason ? { reason: l.reason } : {}) }, !!same, [raw]); // second pass, 4 Dec 2026
+  if (scam) { await c.say('reply', scam); return true; }
   if (same) return readBack(state, { name: same.payee.name, amountMinor: l.amountMinor, payeeId: same.id, ...extra }, shownOf(same.payee), c);
   const newStop = newPayeeBlocked(state, c, l.amountMinor);
   if (newStop) { await c.say('reply', newStop); return true; }
@@ -839,6 +865,9 @@ export async function startLinkedSend(
   const draft: Draft = { name: o.name, amountMinor: o.amountMinor, ...(o.reason ? { reason: o.reason } : {}), ...(o.payFor ? { payFor: o.payFor } : {}), ...(o.payRef ? { payRef: o.payRef } : {}) };
   const vault = !!c.deps.bank?.vault;
   const same = vault ? savedPayees(state, c).find((p) => sameAccount(p.payee, o)) : undefined;
+  // Second pass, 4 Dec 2026 (SCAM_GUARD_ENABLED=1 only): a pay page is a stranger's page. A scam's own name on it, or anyone new during the hold.
+  const scam = scamStop(state, c, { name: o.name, holderName: o.holderName, ...(o.reason ? { reason: o.reason } : {}) }, !!same);
+  if (scam) { await c.say('reply', scam); return true; }
   if (same) return readBack(state, { ...draft, name: same.payee.name, payeeId: same.id }, shownOf(same.payee), c);
   const another = vault && findPayees(state, c, o.name).length > 0;
   if (passkeyOn() && lookalikeName(state, c, o.name, another)) { await c.say('reply', PAYEE_NAME_LOOKALIKE); return true; }
@@ -1121,6 +1150,13 @@ async function flowTurn(state: UserState, flow: Flow, raw: string, c: SendMoneyC
     return false;
   }
   if (detailsLike(raw)) scrubInbox(state, raw);
+  // Second pass, 4 Dec 2026 (SCAM_GUARD_ENABLED=1 only): a scam's own words typed at any step of a send ("the name on the account is
+  // Safe Account"): nothing more is asked or set up. A message with a scam's whole shape keeps its own reading below (the warning leads).
+  if (!draft.remove && !scamPatternOf(raw) && scamPayeeNamed([raw])) {
+    startScamHold(state, c.now);
+    noteScamPaymentRefused();
+    return cancel(state, c, SCAM_PAYEE_NAME);
+  }
   switch (flow.awaiting) {
     case 'details': {
       if (CANCEL.test(t)) return cancel(state, c, draft.save ? copy.SAVE_CANCELLED : copy.CANCELLED);
@@ -1393,6 +1429,8 @@ async function completeDetails(state: UserState, flow: Flow, next: Draft, c: Sen
 async function saveNow(state: UserState, d: Draft, c: SendMoneyCtx): Promise<boolean> {
   state.flow = undefined;
   if (passkeyOn() && lookalikeName(state, c, d.name, d.another)) return cancel(state, c, PAYEE_NAME_LOOKALIKE);
+  const scam = scamStop(state, c, d); // second pass, 4 Dec 2026: nobody new is saved during the hold, and never a scam's own name
+  if (scam) return cancel(state, c, scam);
   const payee: Payee = { name: d.name, holderName: d.holderName ?? '', sortCode: d.sortCode ?? '', accountNumber: d.accountNumber ?? '', ...(d.bankName ? { bankName: d.bankName } : {}) };
   if (!validDetails(payee)) return cancel(state, c, copy.COULD_NOT_SAVE);
   keepPayee(state, c, payee);
@@ -1409,6 +1447,8 @@ async function saveAtReadBack(state: UserState, flow: Flow, draft: Draft, c: Sen
   flow.at = c.now.toISOString();
   if (draft.payeeId) { await c.say('question', copy.alreadySavedSend(draft.name, amount)); return true; }
   if (passkeyOn() && lookalikeName(state, c, draft.name, draft.another)) return cancel(state, c, PAYEE_NAME_LOOKALIKE);
+  const scam = scamStop(state, c, draft); // second pass, 4 Dec 2026
+  if (scam) return cancel(state, c, scam);
   const payee: Payee = { name: draft.name, holderName: draft.holderName ?? '', sortCode: draft.sortCode ?? '', accountNumber: draft.accountNumber ?? '', ...(draft.bankName ? { bankName: draft.bankName } : {}) };
   if (!validDetails(payee)) return cancel(state, c, copy.COULD_NOT_SAVE);
   const id = keepPayee(state, c, payee);
@@ -1464,6 +1504,8 @@ async function saveCommandTurn(state: UserState, raw: string, c: SendMoneyCtx): 
   // A name typed with the details is the account name when the command named no one ("save 40-47-84 31927729 Jay Smith").
   const draft: Draft = { name: name || (typeof typed === 'string' ? typed : ''), amountMinor: 0, save: true };
   const holder = typeof typed === 'string' ? typed : name && name.split(' ').length >= 2 ? name : undefined;
+  const scam = scamStop(state, c, { name: draft.name, ...(holder ? { holderName: holder } : {}) }, false, [raw]); // second pass, 4 Dec 2026
+  if (scam) { await c.say('reply', scam); return true; }
   return startWith(state, draft, [], hasPieces ? { ...pieces, ...(holder ? { holderName: holder } : {}) } : undefined, c);
 }
 
@@ -1661,6 +1703,10 @@ async function execute(state: UserState, draft: Draft, c: SendMoneyCtx): Promise
   if (!validDetails(payee)) return cancel(state, c, copy.COULD_NOT);
   // Checked again at the YES for a new payee (PASSKEY_ENABLED=1): a lookalike may have been saved since the read-back. Nothing is set up.
   if (!fromSaved && passkeyOn() && lookalikeName(state, c, draft.name, draft.another)) return cancel(state, c, PAYEE_NAME_LOOKALIKE);
+  // Second pass, 4 Dec 2026 (SCAM_GUARD_ENABLED=1 only): the last check before anything exists at Plaid. A scam's own name on the payee,
+  // the account or the reason is never paid (a saved one included); the hold itself is in newPayeeBlocked just below.
+  const scam = scamStop(state, c, { name: payee.name, holderName: payee.holderName, reason: draft.reason }, true);
+  if (scam) return cancel(state, c, scam);
   const capped = newPayeeBlocked(state, c, draft.amountMinor, fromSaved ? draft.payeeId : undefined);
   if (capped) return cancel(state, c, capped);
 

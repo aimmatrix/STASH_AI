@@ -16,7 +16,7 @@ import { registerLinkRoutes } from '../src/server/linkRoutes';
 import { createWaitlist } from '../src/server/waitlist';
 import { createVerifyLink } from '../src/lock/verifyLink';
 import {
-  HSTS_VALUE, fallbackPageHeaders, hashSource, inlineHashes, linkPageHeaders, splitPageHeaders, WAITLIST_FONT_ORIGINS, WAITLIST_STYLE_ORIGINS,
+  HSTS_VALUE, PERMISSIONS_POLICY, fallbackPageHeaders, hashSource, inlineHashes, linkPageHeaders, splitPageHeaders, WAITLIST_FONT_ORIGINS, WAITLIST_STYLE_ORIGINS,
 } from '../src/server/pageHeaders';
 import { SPLIT_HEADERS } from '../src/server/splitRoutes';
 import type { Deps } from '../src/types';
@@ -115,6 +115,12 @@ describe('S5.3 headers on every HTML page', () => {
       expect(h['x-robots-tag'], p.name).toBe('noindex, nofollow');
       expect(h['x-content-type-options'], p.name).toBe('nosniff');
       expect(h['strict-transport-security'], p.name).toBe(HSTS_VALUE);
+      // 4 Dec 2026 (second pass): no page can be framed (older browsers read this, not frame-ancestors), no page keeps a handle on a
+      // window that opened it, and no page may ask for the camera, microphone, location or the Payment Request sheet.
+      expect(h['x-frame-options'], p.name).toBe('DENY');
+      expect(h['cross-origin-opener-policy'], p.name).toBe('same-origin');
+      expect(h['permissions-policy'], p.name).toBe(PERMISSIONS_POLICY);
+      for (const feature of ['camera', 'microphone', 'geolocation', 'payment']) expect(PERMISSIONS_POLICY, feature).toContain(`${feature}=()`);
       const csp = String(h['content-security-policy']);
       expect(csp, p.name).toContain("default-src 'none'");
       expect(csp, p.name).toContain("frame-ancestors 'none'");
