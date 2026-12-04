@@ -25,6 +25,7 @@ export const worryCopy = {
   stepTrim: (kind: string, amount: string, quarter: string) => `${kind} is your biggest everyday spend this month (${amount}). Trimming it by a quarter frees up about ${quarter}.`,
   stepGoalOn: (name: string, weekly: string) => `You're putting ${weekly} a week towards ${name}, so keep that going.`,
   stepGoalsOn: (n: number, weekly: string) => `You're putting ${weekly} a week towards your ${n} goals, so keep that going.`,
+  STEP_CHECK_SUBS: 'Check what you pay for every month: ask "what are my subscriptions" and drop any you don\'t use.',
   STEP_START_GOAL: 'Pick one thing to save for, like a trip or a new phone, and I\'ll work out a weekly amount that fits.',
   SEE_MONTH_OFFER: 'Want to see where your money went this month?',
   stepNextKind: (kind: string, amount: string) => `${kind} is your next biggest everyday spend this month (${amount}).`,
