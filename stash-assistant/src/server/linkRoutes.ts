@@ -37,6 +37,7 @@ import { createRateLimiter, LINK_PAGE_PER_IP } from './rateLimit';
 import { adminSecretProblem, createAdminAuth, simulatorOn } from './adminAuth';
 import { registerSplitRoutes, type SplitRoutesOptions } from './splitRoutes';
 import { registerRequestRoutes } from './requestRoutes';
+import { registerActivityRoutes } from './activityRoutes';
 import { featureOn } from '../features';
 import { registerVerifyRoutes } from './verifyRoutes';
 import { registerExportRoutes } from './exportRoutes';
@@ -617,4 +618,8 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
   // ---- hardening R6: the one-time export page (/export/<token>) -------------------------------------------------------------
   // Nothing at all unless DATA_VIEW_ENABLED=1 and PASSKEY_ENABLED is unset (with it, the Face ID page above hands the export over).
   registerExportRoutes(app, { deps, env, baseUrl: o.baseUrl, ...(o.now ? { now: o.now } : {}), log });
+
+  // ---- the owner's activity page (/ops/activity, 4 Dec 2026) ------------------------------------------------------------------
+  // Nothing at all unless ACTIVITY_SECRET is set, at least 16 characters (server/activityRoutes.ts).
+  registerActivityRoutes(app, { deps, env, ...(o.now ? { now: o.now } : {}), log });
 }
