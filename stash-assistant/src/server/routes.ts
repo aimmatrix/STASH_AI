@@ -153,6 +153,8 @@ export interface BuildServerOptions {
   /** iMessage: how long the reply waits once the typing bubble is up (default IMESSAGE_TYPING_HOLD_MS; tests pass 0). */
   typingHoldMs?: number;
   log?: (line: string) => void;
+  /** Hears each `security:` operator line (server/securityCounters.ts WATCH_LINES) as well as the log: the alerts (server/alerts.ts). */
+  onSecurityLine?: (line: string) => void;
   /** Waitlist store; defaults to data/waitlist.json beside webDir. */
   waitlist?: Waitlist;
   /** fetch used for Stripe calls (tests pass a fake; nothing in tests reaches the network). */
@@ -375,7 +377,7 @@ export async function buildServer(o: BuildServerOptions): Promise<FastifyInstanc
   const replay = createReplayGuard(store, now);
   // Security run S5.4 (SECURITY_WATCH_ENABLED=1 only; unset, these count nothing and write nothing): the server's counters, which the page
   // routes registered from linkRoutes reach through server/securityCounters.ts.
-  const watch = createSecurityCounters({ env, now, log });
+  const watch = createSecurityCounters({ env, now, log: (line) => { log(line); try { o.onSecurityLine?.(line); } catch { /* an alert sink never breaks a request */ } } });
   useSecurityCounters(watch);
   const signupByIp = createRateLimiter({ ...SIGNUP_PER_IP, now, byAddress: true });
   const signupByPhone = createRateLimiter({ ...SIGNUP_PER_PHONE, now });
