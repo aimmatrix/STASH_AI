@@ -53,15 +53,28 @@ Still off, on purpose:
 - `DORMANT_GUARD`: without Face ID, a quiet number proves itself by signing in to the same bank account again, and a bank can give the
   same account a new id after a new consent, which would lock the real person out. It waits for Face ID.
 
-## Left for the owner
+## The owner's items, done the same evening (4 Dec)
 
-1. **Backups leave the server nowhere.** `BACKUP_S3_*` is unset, so every backup is on the same Railway volume as the database. Losing
-   the volume loses everything. Needs a bucket (`docs/hosting.md` section 6).
-2. **No alert reaches anyone.** `ALERT_WEBHOOK_URL` is unset, so a degraded service or a `security:` line is only in the log.
-3. **An unused xAI key is still on the server.** `PROVIDER_GUARD=1` means it is never called, but a leaked key is still a key. While it
-   is set, "do you train AI on my data" also goes to the model and not the written answer. Delete `XAI_API_KEY` and `XAI_MODEL` on
-   Railway, and the key itself at xAI.
-4. **Before the public launch:** a sign-up form can be filled in with someone else's number and any email. Nothing is sent to that
-   number and a number that has texted Stash is never changed, but the email typed is the one a later checkout is given. Decide whether
-   Stash should ask for the email in the chat when Stripe goes on. The runbook's section 12 list (two-factor sign-in everywhere, ICO
-   fee, data agreements, a penetration test) still stands.
+The owner asked for the four items below to be done. What each became:
+
+1. **Backups now leave the volume.** A private Railway bucket (`stash-backups`, Amsterdam; the server runs in US East) holds a copy of
+   each verified daily backup, with `erasures.log` beside it. The bucket deletes objects after 30 days (an S3 lifecycle rule, set and
+   read back through the S3 API). `BACKUP_S3_*` is set on the demo service. With it on, the volume keeps 7 daily copies, not 30.
+   LIMIT: the bucket is in the same Railway account as the server. It survives a lost or wiped volume, not a lost account. Production
+   should use a bucket at another provider (`docs/hosting.md` section 6).
+2. **Alerts reach a phone.** New setting `ALERT_TEXT_TO` (the owner's own number): a change into or out of degraded and each
+   `security:` line are sent to it as an iMessage (`src/server/alerts.ts`); the `security:` lines now reach the alerts and not only the
+   log. At most 6 texts an hour, never the daily summary, the number is never logged. LIMIT: when iMessage itself is down the text
+   cannot arrive. `ALERT_WEBHOOK_URL` (Slack or Discord) is still unset and still worth adding, with an uptime monitor on `/api/health`.
+3. **The xAI key is off the server.** `XAI_API_KEY` and `XAI_MODEL` were deleted on Railway, so "do you train AI on my data" now gets
+   the written answer. STILL FOR THE OWNER: revoke the key itself at xAI (console.x.ai, API keys); only the account holder can.
+4. **The sign-up email is no longer given to Stripe.** Decision: Stash does not ask for the email in the chat (one more question for
+   everyone). The checkout simply carries no `customer_email`, and Stripe asks the person paying for theirs. The sign-up email is
+   still stored (the data export shows it; Mono needs one in Nigeria), and Stash itself sends no email.
+
+## Still for the owner
+
+- Revoke the xAI key at xAI.
+- A chat webhook (`ALERT_WEBHOOK_URL`) and an uptime monitor, so an alert does not depend on iMessage.
+- For production: a backup bucket at another provider, and a rehearsed restore (`docs/hosting.md`, checklist item 10).
+- The runbook's section 12 list (two-factor sign-in everywhere, ICO fee, data agreements, a penetration test) still stands.

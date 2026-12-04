@@ -518,7 +518,7 @@ export function registerLinkRoutes(app: FastifyInstance, o: LinkRoutesOptions): 
     }
     try {
       const session = await payments.createCheckout({
-        token: req.params.token, userId: state.profile.userId, baseUrl: o.baseUrl, email: state.profile.email, price,
+        token: req.params.token, userId: state.profile.userId, baseUrl: o.baseUrl, price,
       });
       if (!session.url) throw new StripeError('no url');
       return reply.redirect(session.url, 303);
