@@ -70,22 +70,30 @@ const REAL_RE = new RegExp([
   String.raw`^(?:are you|is stash|is this app|is the stash app) (?:a )?(?:scam|fake|legit|legitimate)$`,
 ].join('|'));
 
-/** The fixed answer for this whole question, or null (not one of them, or the training line is not true now). */
-export function safetyAnswer(raw: string, env: Env = process.env): string | null {
+/**
+ * The fixed answer for this whole question, or null (not one of them, or the training line is not true now).
+ * `cannotPay` (security review, 4 Dec 2026): sending is switched on for the server but no bank this person has can pay (the beta: UK
+ * links only read; brain/sendBetaTurn.ts cannotPayYet). "I only set a payment up when you ask me to" would be untrue for them, so the
+ * move-money question is left alone (null) and gets the beta's own "not yet" line, exactly as with this switch off.
+ */
+export function safetyAnswer(raw: string, env: Env = process.env, o: { cannotPay?: boolean } = {}): string | null {
   let t = normaliseText(String(raw ?? ''));
   for (let i = 0; i < 2; i++) t = t.replace(LEAD, '').replace(TAIL, '');
   if (!t) return null;
   // The answer follows this server's own switch: with sending off no payment request can be made at all, so "No" stays true.
-  if (MOVE_RE.test(t)) return featureOn(env, 'SEND_MONEY_ENABLED') ? copy.SAFETY_MOVE_MONEY_SEND : copy.SAFETY_MOVE_MONEY;
+  if (MOVE_RE.test(t)) {
+    if (!featureOn(env, 'SEND_MONEY_ENABLED')) return copy.SAFETY_MOVE_MONEY;
+    return o.cannotPay ? null : copy.SAFETY_MOVE_MONEY_SEND;
+  }
   if (TRAIN_RE.test(t)) return trainingLineTrue(env) ? copy.SAFETY_AI_TRAINING : null;
   if (SAFE_RE.test(t)) return copy.SAFETY_DATA_SAFE;
   if (REAL_RE.test(t)) return copy.SAFETY_REALLY_STASH;
   return null;
 }
 
-export async function safetyTurn(raw: string, say: (kind: OutboundKind, text: string) => Promise<void>, env: Env = process.env): Promise<boolean> {
+export async function safetyTurn(raw: string, say: (kind: OutboundKind, text: string) => Promise<void>, env: Env = process.env, o: { cannotPay?: boolean } = {}): Promise<boolean> {
   if (!safetyAnswersOn(env) || !raw) return false;
-  const answer = safetyAnswer(raw, env);
+  const answer = safetyAnswer(raw, env, o);
   if (!answer) return false;
   await say('reply', answer);
   return true;

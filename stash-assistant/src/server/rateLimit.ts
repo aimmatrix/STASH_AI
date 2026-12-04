@@ -106,6 +106,12 @@ export const INBOUND_PER_SENDER = { limit: 30, windowMs: MINUTE };
  * sends 9 or fewer), which must keep reaching the pages. It caps a scripted flood at 10 a second per address.
  */
 export const LINK_PAGE_PER_IP = { limit: 600, windowMs: MINUTE };
+/**
+ * Fena's consent notices (POST /webhooks/fena) are unsigned, so anyone can send one, and each one with an id is checked at Fena with our
+ * key. This is the most such checks a minute for every caller together (security review, 4 Dec 2026): far above real traffic (a consent
+ * changes a few times in 90 days), and low enough that a flood from many addresses cannot use up the allowance bank syncs share.
+ */
+export const FENA_HOOK_LOOKUPS = { limit: 120, windowMs: MINUTE };
 /** Wrong admin secrets from one address before it is turned away for a while. */
 export const ADMIN_FAILURES_PER_IP = { limit: 10, windowMs: MINUTE };
 /** The public sign-up's largest body (task 8.2): the form is six short fields. */
