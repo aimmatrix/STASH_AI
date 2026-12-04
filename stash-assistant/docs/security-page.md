@@ -105,6 +105,7 @@ Text PRIVATE MODE ON. Your balance, your payments, your pay and your bank detail
 - Our testing tools cannot be switched on next to real people's bank data. <!-- claim: no-test-tools-live -->
 - The waitlist and early-access lists are encrypted too. <!-- claim: lists-encrypted switch=SEAL_SIDE_FILES -->
 - If you tell Stash about a message that looks like a well-known scam, it warns you. <!-- claim: scam-warning switch=SCAM_GUARD_ENABLED -->
+- After a message like that, Stash will not set up a payment to anyone new for 24 hours, and it never sets up a payment to a "safe account". People you already pay are not affected. <!-- claim: scam-hold switch=SCAM_GUARD_ENABLED -->
 
 ## Where our protection stops
 

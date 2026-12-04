@@ -9,6 +9,8 @@
 //                                                                                                  linkRoutes.ts: see the S5 report)
 //   - webhook signature failures (Twilio, LoopMessage, Stripe) in the hour, above WEBHOOK_SIG_ALERT_PER_HOUR      (server/routes.ts)
 //   - a dormant number that fails to verify more than DORMANT_FAIL_ALERT times      (noteDormantVerifyFailure, for the S4.5 dormant code)
+//   - a payment to someone new refused because of a scam-shaped message or a scam's own name (4 Dec 2026, second pass: the FIRST one in
+//     the hour writes the line: someone may be on the phone to a scammer now)                (brain/sendMoneyTurn.ts, noteScamPaymentRefused)
 // Each kind writes at most ONE line per hour (the dormant kind: one line per number, once), so a flood never floods the log.
 //
 // /api/health shows `security`: the counts for the current hour and the number of alerts since start. Plain counts: nothing about a
@@ -50,6 +52,7 @@ export const WATCH_LINES = {
   deadToken: (limit: number) => `security: one address hit more than ${limit} dead or unknown links in the last hour (someone may be guessing links)`,
   webhook: (limit: number) => `security: more than ${limit} webhook requests with a bad signature in the last hour`,
   dormant: (limit: number) => `security: a dormant number failed to verify more than ${limit} times`,
+  scamPayment: () => 'security: a payment to someone new was refused after a scam-shaped message (someone may be being scammed right now)',
 } as const;
 
 /** A whole number from 1 to 100000, else the default (FAIL-SAFE: a typo never turns an alert off or makes it fire on every event). */
@@ -73,6 +76,9 @@ export interface SecurityCounts {
   deadLinkHitsThisHour: number;
   badWebhookSignaturesThisHour: number;
   dormantVerifyFailuresThisHour: number;
+  /** 4 Dec 2026, second pass: messages with a scam's shape, and payments to someone new refused because of one. */
+  scamShapedMessagesThisHour: number;
+  scamPaymentsRefusedThisHour: number;
   alertsSinceStart: number;
 }
 
@@ -86,6 +92,10 @@ export interface SecurityCounters {
   webhookSignatureFailed(): void;
   /** One failed verify on a dormant number. `key` names the number or person (opaque: never logged or shown). */
   dormantVerifyFailed(key: string): void;
+  /** One message with a scam's shape (brain/scamGuard.ts). A count only. */
+  scamShaped(): void;
+  /** One payment to someone new refused by the scam hold or a scam's own name. The first in the hour writes the operator line. */
+  scamPaymentRefused(): void;
   counts(): SecurityCounts;
 }
 
@@ -141,6 +151,8 @@ export function createSecurityCounters(o: SecurityCountersOptions = {}): Securit
   const dead = hourly(now);
   const webhook = hourly(now);
   const dormant = hourly(now);
+  const scamShape = hourly(now);
+  const scamRefused = hourly(now);
   const deadByAddress = keyed(now, HOUR);
   const dormantByKey = keyed(now, null);
   /** Last line per kind: at most one an hour. */
@@ -179,11 +191,22 @@ export function createSecurityCounters(o: SecurityCountersOptions = {}): Securit
       // Exactly once per number: the line is written the moment it passes the limit, not on every failure after.
       if (dormantByKey.add(key) === dormantLimit + 1) alert('dormant', WATCH_LINES.dormant(dormantLimit), false);
     },
+    scamShaped() {
+      if (!on) return;
+      scamShape.add();
+    },
+    scamPaymentRefused() {
+      if (!on) return;
+      scamRefused.add();
+      alert('scamPayment', WATCH_LINES.scamPayment(), true);
+    },
     counts: () => ({
       failedFaceIdChecksThisHour: passkey.value(),
       deadLinkHitsThisHour: dead.value(),
       badWebhookSignaturesThisHour: webhook.value(),
       dormantVerifyFailuresThisHour: dormant.value(),
+      scamShapedMessagesThisHour: scamShape.value(),
+      scamPaymentsRefusedThisHour: scamRefused.value(),
       alertsSinceStart: alerts,
     }),
   };
@@ -217,4 +240,14 @@ export function noteDormantVerifyFailure(key: string): void {
 /** The key a person is counted under for the dormant watch: a one-way hash of their user id (never a phone, never the id itself). */
 export function watchKeyOf(userId: string): string {
   return createHash('sha256').update(`stash-watch/dormant/${userId}`).digest('hex').slice(0, 32);
+}
+
+/** 4 Dec 2026, second pass: a message with a scam's shape came in (brain/router.ts). A count only. Off unless SECURITY_WATCH_ENABLED=1. */
+export function noteScamShaped(): void {
+  securityCounters().scamShaped();
+}
+
+/** The same pass: a payment to someone new was refused because of one (brain/sendMoneyTurn.ts). Off unless SECURITY_WATCH_ENABLED=1. */
+export function noteScamPaymentRefused(): void {
+  securityCounters().scamPaymentRefused();
 }
