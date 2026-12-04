@@ -114,7 +114,8 @@ describe('S2.2 SECRET_GUARD_ENABLED=1: never saved, never sent to a model, never
       expect(kept).not.toContain(value);
       expect(w.llm.classifyCalls.length + w.llm.replyCalls.length + w.llm.structuredCalls.length).toBe(0);
       expect(w.logLines.join('\n')).not.toContain(value);
-      expect(JSON.stringify(w.store.listEvents())).not.toContain(value);
+      // (The event's user is a random hash: by chance its hex can hold a short value like "517", which failed this about one run in twenty.)
+      expect(JSON.stringify(w.store.listEvents().map((e) => ({ ...e, user: undefined })))).not.toContain(value);
     });
   }
 
