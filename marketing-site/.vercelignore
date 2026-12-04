@@ -1,3 +1,9 @@
 # Internal notes, not part of the public site
 README.md
 DESIGN_SYSTEM.md
+
+# Other hosts' config and the share-image source page: not part of the public site
+netlify.toml
+_redirects
+_headers
+og-source.html

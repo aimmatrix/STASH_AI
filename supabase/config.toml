@@ -479,6 +479,13 @@ entrypoint = "./functions/send-account-email/index.ts"
 
 # Stash Bot's mind (supabase/migrations/20261017150000_stash_bot_soul.sql). Authenticates
 # in-code via requireAuthenticatedUser; declared so verify_jwt is never left to the default.
+# Signed-in callers only (the function also checks the user itself). Declared so a deploy can never
+# fall back to an unstated gateway default; see __tests__/edgeFunctionAuthGuard.test.ts.
+[functions.shopping-search]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/shopping-search/index.ts"
+
 [functions.stash-bot-mind]
 enabled = true
 verify_jwt = true
