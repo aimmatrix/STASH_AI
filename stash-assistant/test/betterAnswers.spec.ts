@@ -63,6 +63,19 @@ describe('small things that read as a bot', () => {
     expect(await w.ask('thanks')).toMatch(/^Any time/);
   });
 
+  it('"good morning" straight after an answer that ended on an offer is still a hello, with no model (live, 4 Dec 2026)', async () => {
+    const w = await world();
+    expect(await w.ask('how can i save more')).toMatch(/Want to see where your money went this month\?$/);
+    const before = w.models();
+    expect(await w.ask('good morning')).toMatch(/^Hi \w+/);
+    expect(await w.ask('how can i save more')).toMatch(/Want to see where your money went this month\?$/);
+    expect(await w.ask('hi')).toMatch(/^Hi \w+/);
+    expect(w.models()).toBe(before);
+    // (A yes to the offer still runs it.)
+    expect(await w.ask('how can i save more')).toMatch(/Want to see/);
+    expect(await w.ask('yes')).toMatch(/^Where your money went this month/);
+  });
+
   it('the tips never offer a goal while goals cannot be started (the three core features)', async () => {
     const w = await world();
     const reply = await w.ask('how can i save more');
