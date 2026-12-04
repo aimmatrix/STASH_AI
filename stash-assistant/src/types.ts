@@ -2131,6 +2131,11 @@ export interface LockState {
 export interface UserFlags {
   /** S6.3: the person's local day the scam warning line went, and how many went that day (brain/scamGuard.ts, SCAM_LINE_PER_DAY). */
   scamLine?: { day: IsoDay; count: number };
+  /**
+   * Security review, 4 Dec 2026 (second pass; SCAM_GUARD_ENABLED=1): when the person's last scam-shaped message came in. For
+   * SCAM_HOLD_MS after it no payment to someone new is set up (brain/scamGuard.ts scamHoldActive). A time only, never the words.
+   */
+  scamHold?: { at: IsoTime };
 }
 
 // ---------------------------------------------------------------------------

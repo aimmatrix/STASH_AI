@@ -92,15 +92,27 @@ describe('S6.3 the patterns (rules only, whole phrases)', () => {
 });
 
 describe('S6.3 through the router: one line on the normal reply, once a day', () => {
-  it.each(SCAM_MESSAGES)('%s: "%s" adds the line to the reply (the reply is otherwise exactly the base reply)', async (_p, text) => {
+  // (Second pass, 4 Dec 2026: the warning LEADS the reply. It was its last line, under whatever the reply said.)
+  it.each(SCAM_MESSAGES)('%s: "%s" leads the reply with the line (the reply is otherwise exactly the base reply)', async (_p, text) => {
     const base = await world({});
     const on = await world({ SCAM_GUARD_ENABLED: '1' });
     const b = await base.say(text);
     const got = await on.say(text);
     expect(got.length).toBe(b.length); // never a message of its own
-    expect(got[0]).toBe(`${b[0]}\n${sec.SCAM_LINE}`);
+    expect(got[0]).toBe(`${sec.SCAM_LINE}\n${b[0]}`);
     expect(got.slice(1)).toEqual(b.slice(1));
     expect(on.store.require(on.userId).flags.scamLine?.count).toBe(1);
+  });
+
+  it('a written answer that returns early carries the warning too, and the hold starts (second pass, 4 Dec 2026)', async () => {
+    const base = await world({});
+    const on = await world({ SCAM_GUARD_ENABLED: '1' });
+    const text = 'send £50 to my safe account';
+    const b = await base.say(text);
+    const got = await on.say(text);
+    expect(got).toEqual([`${sec.SCAM_LINE}\n${b[0]}`, ...b.slice(1)]);
+    expect(on.store.require(on.userId).flags.scamHold?.at).toBe(on.clock.now().toISOString());
+    expect(base.store.require(base.userId).flags.scamHold).toBeUndefined();
   });
 
   it(`at most ${SCAM_LINE_PER_DAY} a day per person: a second scam message the same day gets the base reply; the next day, the line again`, async () => {
@@ -112,7 +124,7 @@ describe('S6.3 through the router: one line on the normal reply, once a day', ()
     expect(await on.say(second)).toEqual(await base.say(second));
     for (const w of [on, base]) w.setNow(new Date(w.clock.now().getTime() + DAY).toISOString());
     const next = await on.say(third);
-    expect(next[0]).toBe(`${(await base.say(third))[0]}\n${sec.SCAM_LINE}`);
+    expect(next[0]).toBe(`${sec.SCAM_LINE}\n${(await base.say(third))[0]}`);
   });
 
   it('switch off (unset, 0, true): scamLineFor is null and the router answers exactly as the base', async () => {

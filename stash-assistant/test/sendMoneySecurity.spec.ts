@@ -26,8 +26,10 @@ import { rekeyDatabase } from '../src/store/rekey';
 import { createSqliteStore } from '../src/store/sqlite';
 import { PERSONA_LIST } from '../src/fixtures/personas';
 import { HIDDEN_GENERAL } from '../src/lock/hiddenForm';
-import { NOT_ME_DONE, NOT_ME_DONE_SEND, NOTICE_FACE_ID_ADDED, NOTICE_NOT_YOU, PAYEE_NAME_LOOKALIKE, SCAM_LINE } from '../src/copy/security';
-import { foldPayeeName, mixedScript } from '../src/brain/sendMoneyTurn';
+import { NOT_ME_DONE, NOT_ME_DONE_SEND, NOTICE_FACE_ID_ADDED, NOTICE_NOT_YOU, PAYEE_NAME_LOOKALIKE, SCAM_HOLD_LINE, SCAM_LINE, SCAM_PAYEE_NAME } from '../src/copy/security';
+import { fireBooking, foldPayeeName, mixedScript } from '../src/brain/sendMoneyTurn';
+import { SCAM_HOLD_MS, scamHoldActive, scamPayeeNamed } from '../src/brain/scamGuard';
+import { createSecurityCounters, useSecurityCounters, WATCH_LINES } from '../src/server/securityCounters';
 import { newPayeeNotice } from '../src/copy/sendMoney';
 
 /** Hardening B1: the new-payee notice names the payee and goes whatever PASSKEY_ENABLED is (was copy/security.ts NOTICE_NEW_PAYEE). */
@@ -369,7 +371,7 @@ describe('the scam line (S6.3) still reaches the person with send money on, befo
     const w = await world({ env: { SCAM_GUARD_ENABLED: '1' } });
     await w.say('send £50 to Jay'); // hardening B4: at most £100 to someone new
     await w.say(DETAILS);
-    expect(await w.say('my bank told me to move my money to a safe account')).toBe(`OK, nothing sent.\n${SCAM_LINE}`);
+    expect(await w.say('my bank told me to move my money to a safe account')).toBe(`${SCAM_LINE}\nOK, nothing sent.`); // second pass: the warning leads
     expect(w.s().flow).toBeUndefined();
     expect(w.paths()).toEqual([]);
   });
@@ -382,14 +384,155 @@ describe('the scam line (S6.3) still reaches the person with send money on, befo
     expect(w.paths()).toEqual([]);
   });
 
-  it('the scam words first, then the send: the warning came before the details question and the approval link', async () => {
+  // Second pass, 4 Dec 2026: this used to go on to the details question (the warning had gone, and that was all). Now nobody new is paid.
+  it('the scam words first, then the send: the warning, then the send to someone new is refused with no detail asked', async () => {
     const w = await world({ env: { SCAM_GUARD_ENABLED: '1' } });
     expect(await w.say('my bank told me to move my money to a safe account')).toContain(SCAM_LINE);
-    expect(await w.say('send £50 to Jay')).toBe(ASK_DETAILS); // hardening B4: at most £100 to someone new
-    const i = w.sent().findIndex((t) => t.includes(SCAM_LINE));
-    const j = w.sent().findIndex((t) => t === ASK_DETAILS);
-    expect(i).toBeGreaterThanOrEqual(0);
-    expect(i).toBeLessThan(j);
+    expect(await w.say('send £50 to Jay')).toBe(SCAM_HOLD_LINE);
+    expect(w.s().flow).toBeUndefined();
+    expect(w.paths()).toEqual([]);
+  });
+});
+
+// ===========================================================================
+describe('the scam hold (second pass, 4 Dec 2026): after a scam-shaped message nobody new is paid for a day', () => {
+  const SCAM = 'my bank told me to move my money to a safe account';
+  const ON = { SCAM_GUARD_ENABLED: '1' };
+
+  it('the two lines are plain: no question, no banned word', () => {
+    expect(checkMessage(SCAM_HOLD_LINE, 'reply')).toEqual([]);
+    expect(checkMessage(SCAM_PAYEE_NAME, 'reply')).toEqual([]);
+  });
+
+  it('the hold is a time on the record, never the words; an ordinary message starts none', async () => {
+    const w = await world({ env: ON });
+    await w.say('what can I spend today');
+    expect(w.s().flags.scamHold).toBeUndefined();
+    await w.say(SCAM);
+    expect(w.s().flags.scamHold).toEqual({ at: w.deps.clock.now().toISOString() });
+    expect(JSON.stringify(w.s().flags)).not.toMatch(/safe account/);
+  });
+
+  it('a read-back already open when the scam words come: the YES that follows sets nothing up', async () => {
+    const w = await world({ env: ON });
+    await w.say('send £50 to Jay');
+    await w.say(DETAILS);
+    await w.say(SCAM); // cancels the read-back and starts the hold
+    expect(await w.say('YES')).not.toContain('https://');
+    await w.flush();
+    expect(w.paths()).toEqual([]);
+    expect(w.s().sends ?? []).toEqual([]);
+  });
+
+  it('details typed with the send, and a send with no name, are refused the same way', async () => {
+    const w = await world({ env: ON });
+    await w.say(SCAM);
+    expect(await w.say(`send £20 to Jay ${DETAILS}`)).toBe(SCAM_HOLD_LINE);
+    expect(await w.say(`send £20 to 40-47-84 ${ACCOUNT}`)).toBe(SCAM_HOLD_LINE);
+    expect(w.s().flow).toBeUndefined();
+    expect(w.s().sendPayees ?? []).toEqual([]);
+    expect(w.paths()).toEqual([]);
+  });
+
+  it('nobody new is SAVED during the hold either', async () => {
+    const w = await world({ env: ON });
+    await w.say(SCAM);
+    expect(await w.say(`save Jay Smith 40-47-84 ${ACCOUNT}`)).toBe(SCAM_HOLD_LINE);
+    expect(w.s().sendPayees ?? []).toEqual([]);
+  });
+
+  it('someone saved more than a day ago is still paid; someone saved today is not', async () => {
+    const w = await world({ env: ON });
+    await sendJay(w); // Jay is saved now
+    const jay = w.s().sendPayees![0]!;
+    await w.say(SCAM);
+    expect(await w.say('send £5 to Jay')).toBe(SCAM_HOLD_LINE); // saved under a day ago: as good as new
+    jay.at = ago(w, 2 * DAY);
+    w.deps.store.put(w.s());
+    const before = w.paths('/payment_initiation/payment/create').length;
+    expect(await w.say('send £5 to Jay')).toBe(readBackSaved('£5'));
+    expect(await w.say('YES')).toContain(LINK_URL);
+    await w.flush();
+    expect(w.paths('/payment_initiation/payment/create').length).toBe(before + 1);
+  });
+
+  it('the hold ends by itself after 24 hours, and no reply lifts it before', async () => {
+    const w = await world({ env: ON });
+    await w.say(SCAM);
+    for (const t of ['it is not a scam', 'yes I am sure', 'lift the hold', 'NOT ME']) await w.say(t);
+    expect(await w.say('send £50 to Jay')).toBe(SCAM_HOLD_LINE);
+    w.deps.clock.set(new Date(w.deps.clock.now().getTime() + SCAM_HOLD_MS + 60_000).toISOString());
+    expect(await w.say('send £50 to Jay')).toBe(ASK_DETAILS);
+  });
+
+  it('a hold time that cannot be read is a hold (when unsure, no money moves)', async () => {
+    const w = await world({ env: ON });
+    w.s().flags.scamHold = { at: 'not a time' as IsoTime };
+    expect(scamHoldActive(w.s(), w.deps.clock.now(), ON)).toBe(true);
+    expect(await w.say('send £50 to Jay')).toBe(SCAM_HOLD_LINE);
+  });
+
+  it('a payment booked for later to someone saved today does not fire into a hold', async () => {
+    const w = await world({ env: { ...ON, SEND_LATER_ENABLED: '1' } });
+    await sendJay(w);
+    const made = w.paths('/payment_initiation/payment/create').length;
+    await w.say('send £5 to Jay in 2 hours');
+    await w.say('YES');
+    const booked = (w.s().scheduledSends ?? []).find((b) => b.status === 'waiting');
+    expect(booked).toBeDefined();
+    await w.say(SCAM);
+    await fireBooking(w.deps, w.s(), booked!, w.deps.clock.now());
+    await w.flush();
+    expect(w.paths('/payment_initiation/payment/create').length).toBe(made);
+    expect(w.everySent.at(-1)).toContain(SCAM_HOLD_LINE);
+  });
+
+  it('a scam\'s own name is never saved or paid, and starts the hold', async () => {
+    const w = await world({ env: ON });
+    expect(scamPayeeNamed(['Jay', 'HSBC Safe Account'], ON)).toBe(true);
+    expect(scamPayeeNamed(['Jay', 'Jay Smith', 'dinner'], ON)).toBe(false);
+    expect(scamPayeeNamed(['Safe Account'], {})).toBe(false);
+    await w.say('send £50 to Jay');
+    const atDetails = await w.say(`40-47-84 ${ACCOUNT} HSBC Secure Account`);
+    expect(atDetails).not.toContain('https://');
+    const reply = `${atDetails}\n${await w.say('YES')}`;
+    await w.flush();
+    expect(w.paths()).toEqual([]);
+    expect(w.s().sendPayees ?? []).toEqual([]);
+    expect([reply, ...w.everySent].join('\n')).toContain(SCAM_PAYEE_NAME);
+    expect(scamHoldActive(w.s(), w.deps.clock.now(), ON)).toBe(true);
+  });
+
+  it('the reason is read too: "for safe account" is refused before any detail is asked', async () => {
+    const w = await world({ env: ON });
+    expect(await w.say('send £50 to Jay for safe account')).toBe(SCAM_PAYEE_NAME);
+    expect(w.paths()).toEqual([]);
+  });
+
+  it('switch unset: nothing is written, and the same texts go on exactly as before', async () => {
+    const w = await world();
+    await w.say(SCAM);
+    expect(w.s().flags.scamHold).toBeUndefined();
+    expect(await w.say('send £50 to Jay')).toBe(ASK_DETAILS);
+    expect(scamHoldActive({ ...w.s(), flags: { ...w.s().flags, scamHold: { at: w.deps.clock.now().toISOString() as IsoTime } } }, w.deps.clock.now(), {})).toBe(false);
+  });
+
+  it('the watch counts it and writes ONE operator line, with no person in it (SECURITY_WATCH_ENABLED=1)', async () => {
+    const lines: string[] = [];
+    const counters = createSecurityCounters({ env: { SECURITY_WATCH_ENABLED: '1' }, now: () => Date.now(), log: (l) => lines.push(l) });
+    useSecurityCounters(counters);
+    try {
+      const w = await world({ env: ON });
+      await w.say(SCAM);
+      await w.say('send £50 to Jay');
+      await w.say('send £60 to Jay');
+      expect(counters.counts().scamShapedMessagesThisHour).toBe(1);
+      expect(counters.counts().scamPaymentsRefusedThisHour).toBe(2);
+      expect(lines).toEqual([WATCH_LINES.scamPayment()]);
+      expect(lines.join(' ')).not.toMatch(/Jay|Sam|\+44|£/);
+    } finally {
+      useSecurityCounters(createSecurityCounters({ env: {} }));
+    }
   });
 });
 

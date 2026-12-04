@@ -152,7 +152,7 @@ describe('S5.4 through the server', () => {
     const body = r.json() as { security: Record<string, unknown> };
     expect(body.security).toEqual({
       failedFaceIdChecksThisHour: 0, deadLinkHitsThisHour: 31, badWebhookSignaturesThisHour: WEBHOOK_SIG_ALERT_PER_HOUR + 5,
-      dormantVerifyFailuresThisHour: 0, alertsSinceStart: 2,
+      dormantVerifyFailuresThisHour: 0, scamShapedMessagesThisHour: 0, scamPaymentsRefusedThisHour: 0, alertsSinceStart: 2,
     });
     expect(Object.values(body.security).every((v) => typeof v === 'number')).toBe(true);
     // Nothing about anyone: no address, no token guess.

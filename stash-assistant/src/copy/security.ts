@@ -174,6 +174,14 @@ export const SAFETY_REALLY_STASH = "Yes, this is Stash. I'll never ask for a car
 
 // ---- S6.3 the scam warning (SCAM_GUARD_ENABLED=1): one line added to the normal reply, at most SCAM_LINE_PER_DAY a day. ----
 export const SCAM_LINE = "That sounds like a common scam. A real bank never asks you to move money to a 'safe account'. Call the number on the back of your card.";
+/**
+ * Security review, 4 Dec 2026 (second pass; SCAM_GUARD_ENABLED=1 with SEND_MONEY_ENABLED=1): for SCAM_HOLD_MS after a message with a
+ * scam's shape, Stash sets up no payment to someone new (brain/scamGuard.ts scamHoldActive). Said when they try one. People saved
+ * before that are paid as usual, and the person's own bank app is untouched.
+ */
+export const SCAM_HOLD_LINE = "I'm not setting up payments to anyone new for 24 hours, because a message of yours sounded like a common scam. People you already pay are not affected. If someone told you to move money, call your bank on the number on the back of your card.";
+/** The same pass: a person to pay whose name is a scam's own words ("safe account", "secure account") is never saved or paid. */
+export const SCAM_PAYEE_NAME = "I can't set up a payment to a 'safe account'. A real bank never asks you to move money to one: it is a common scam. Call your bank on the number on the back of your card.";
 
 // ---- S6.4 (PASSKEY_ENABLED=1): the bank notices ride on the bank's own confirmation (it already names what happened). ----
 /** Added as its own line to "Monzo is linked too." / "Done, Monzo is disconnected." (the reply to their own action, never a new message). */

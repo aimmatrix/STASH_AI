@@ -3,7 +3,8 @@
 // Always on (brief section 2, rule 2: headers are one of the named exceptions). They change no page body and nothing in out/.
 //
 // Every page gets: Cache-Control no-store, X-Robots-Tag noindex/nofollow, X-Content-Type-Options nosniff, a Referrer-Policy, a
-// Content-Security-Policy that allows only what that page loads (and frame-ancestors 'none', base-uri 'none'), and
+// Content-Security-Policy that allows only what that page loads (and frame-ancestors 'none', base-uri 'none'), X-Frame-Options DENY,
+// Cross-Origin-Opener-Policy same-origin, a Permissions-Policy that grants nothing (4 Dec 2026), and
 // Strict-Transport-Security when PUBLIC_BASE_URL is https.
 //
 // Which set (verified 16 Nov, S5.3):
@@ -83,6 +84,12 @@ interface PageSet {
   noindex?: boolean;
 }
 
+/**
+ * Security review, 4 Dec 2026 (second pass): what a page may ask the phone for. Nothing: no camera, microphone, place, motion sensors,
+ * USB or the browser's payment sheet. Face ID (the passkey page) is not named here, so it keeps the browser's default (this origin only).
+ */
+export const PERMISSIONS_POLICY = 'accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()';
+
 /** The one place the set is put together. */
 function headersOf(o: PageSet): Headers {
   const h: Headers = {
@@ -90,6 +97,11 @@ function headersOf(o: PageSet): Headers {
     'Referrer-Policy': o.referrer,
     'X-Content-Type-Options': 'nosniff',
     'Content-Security-Policy': o.csp,
+    // Second pass, 4 Dec 2026: an old browser that does not read frame-ancestors still refuses to frame the page; a window that opened
+    // one of our pages (or one we open) cannot reach it; and the page can ask the phone for nothing (PERMISSIONS_POLICY).
+    'X-Frame-Options': 'DENY',
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'Permissions-Policy': PERMISSIONS_POLICY,
   };
   if (o.noindex !== false) h['X-Robots-Tag'] = 'noindex, nofollow';
   if (hstsOn(o.baseUrl)) h['Strict-Transport-Security'] = HSTS_VALUE;

@@ -78,3 +78,48 @@ The owner asked for the four items below to be done. What each became:
 - A chat webhook (`ALERT_WEBHOOK_URL`) and an uptime monitor, so an alert does not depend on iMessage.
 - For production: a backup bucket at another provider, and a rehearsed restore (`docs/hosting.md`, checklist item 10).
 - The runbook's section 12 list (two-factor sign-in everywhere, ICO fee, data agreements, a penetration test) still stands.
+
+## Second pass, the same day (4 Dec, evening)
+
+The owner asked for the security to be reviewed again and made better. This pass looked for what the first two left.
+
+**Checked again, nothing new found.** Every route against the route table; the live demo from outside (the admin and control-panel
+routes answer 404, a path with `..` answers 400, unsigned Twilio and LoopMessage webhooks answer 403, the Stripe webhook answers 503
+while its secret is unset, a cross-site sign-up answers 403); the link tokens, the rate limits, the replay guard, the Dockerfile and
+the Railway settings. No new way into another person's data was found.
+
+**What was weak: the scam guard only talked.** `SCAM_GUARD_ENABLED=1` added one warning line as the LAST line of the reply, and a
+reply that returned early (a written answer) carried no warning at all. A person being coached by a scammer could read the warning
+and still be walked through "send £250 to sort code ..., account ...". The money limits were the only stop.
+
+**Fixed in this change (all inside `SCAM_GUARD_ENABLED`; unset, nothing changes):**
+
+1. **The warning leads the reply**, and is its own message when the two do not fit in one (`src/brain/router.ts`).
+2. **The scam hold.** A message with a scam's shape starts a 24-hour hold (`state.flags.scamHold`, a time only, never the words). While
+   it lasts Stash sets up no payment to anyone new: typed details, a name it does not know, Pay with Stash, a payee saved less than a
+   day ago, and a booked payment that falls due all get one plain line (`SCAM_HOLD_LINE`). It saves no new payee either. A payee
+   saved more than a day ago is paid as before. No reply lifts the hold (the scammer writes the replies too); a hold whose time
+   cannot be read still holds. The check is in `execute()`, the one place every payment passes, and at each place a payee is saved.
+3. **A "safe account" is never a payee.** A name, an account name or a reference that says safe, secure, safety, holding or protected
+   account is refused and starts the hold, with or without an earlier warning (`SCAM_PAYEE_NAME`).
+4. **The owner hears about it.** With `SECURITY_WATCH_ENABLED=1` a refused payment sends one `security:` line an hour to the alerts
+   (and so to `ALERT_TEXT_TO`): someone may be being scammed right now. `/api/health` counts scam-shaped messages and refused
+   payments for the hour. No name, number or word of the message is in the line or the count.
+5. **Three more headers on every page**: `X-Frame-Options: DENY` (older browsers ignore `frame-ancestors`),
+   `Cross-Origin-Opener-Policy: same-origin`, and a `Permissions-Policy` that grants nothing (no camera, microphone, location or
+   Payment Request sheet). Face ID does not need any of them.
+
+Tests: `test/sendMoneySecurity.spec.ts` (the hold), `test/scamGuard.spec.ts` (the line leads), `test/pageHeaders.spec.ts` (the
+headers), `test/securityClaims.spec.ts` (the new public claim `scam-hold`).
+
+**Looked at and left alone, with the reason:**
+
+- Locking out an address after bad webhook signatures: with `TRUST_PROXY` unset every caller shares one address, so one bad caller
+  would lock out the real provider. The secrets are long; the rate limit already covers guessing.
+- `DORMANT_GUARD` and `PASSKEY_ENABLED`: unchanged, for the reasons above.
+- A notice when a number first texts from a second app (iMessage and WhatsApp): worth doing next, but it changes what every tester
+  sees, so it is the owner's call.
+
+**What the hold does not do.** It reads the person's own words by fixed rules, so a scam described in other words is not caught. It
+cannot stop a payment made in the bank's own app. The limits (£250 a payment, £500 a day, £100 to a payee saved today) still apply
+to everyone.
