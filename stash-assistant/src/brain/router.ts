@@ -120,6 +120,7 @@ import { privateTurn } from './privateTurn';
 import { dataTurn } from './dataTurn';
 import { homeTurn } from './homeTurn';
 import { safetyTurn } from './safetyTurn';
+import { reportTurn, reportWants } from './reportTurn';
 import { aboutReply } from './aboutTurn';
 import { guidanceReply } from './guidanceTurn';
 import { trustTurn } from './trustTurn';
@@ -729,6 +730,10 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   if (await dataTurn(state, raw, { deps, now: c.now, say: sayIt })) return; // security S6.1 (DATA_VIEW_ENABLED=1 only): what data, export
   // (4 Dec 2026: someone whose bank cannot pay yet keeps the beta's "not yet" line for "can you move my money": sendBetaTurn.ts cannotPayYet.)
   if (await safetyTurn(raw, sayIt, undefined, { cannotPay: cannotPayYet(state) })) return; // security S6.2 (SAFETY_ANSWERS_ENABLED=1 only): straight answers about safety
+  // Owner request, 4 Dec 2026 (brain/reportTurn.ts), always on, rules only: "report a problem: ...", "bug: ...", "feedback: ...", or the
+  // answer to "Tell me what happened", goes to the owner's phone. Read after the security steps and before every flow, so a report sent
+  // in the middle of a payment is never read as its answer (the flow stays open, untouched).
+  if (reportWants(state, raw, c.now, !raw && !!c.images) && await reportTurn(state, raw, { deps, now: c.now, say: sayIt, ...(!raw && c.images ? { photoOnly: true } : {}) })) return;
   // Conversation memory (owner, 2 Dec 2026; brain/carryOn.ts): an inline reply to an earlier bubble that is no bare answer ("cancel this
   // one" on a booking, "actually 9" on their own request, "do this again") is read WITH that bubble first: the rules below only ever
   // look at the latest thing. The full sentence it comes to is routed as if typed; null, and the text is read exactly as before.

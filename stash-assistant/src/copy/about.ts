@@ -20,7 +20,7 @@ export const aboutCopy = {
   priceSoon: (days: number) => `You get your first ${days} days free. The price where you live isn't set yet, and I'll tell you before you're ever asked to pay.`,
 
   MADE_BY: `I'm Stash, made by STASH AI LTD, a small company in England. I'm an automated money assistant, not a person. To reach the team, email ${SUPPORT_EMAIL}.`,
-  HUMAN: `You can reach the Stash team, real people, by emailing ${SUPPORT_EMAIL}. Tell them what's going on and they'll get back to you.`,
+  HUMAN: `You can reach the Stash team, real people, by emailing ${SUPPORT_EMAIL}. Tell them what's going on and they'll get back to you. If something isn't working, you can also text REPORT and I'll pass it straight to them.`,
   DELETE_ACCOUNT: "Text DELETE MY DATA and I'll delete your account and everything Stash holds about you. I'll ask you to confirm first, because it can't be undone.",
 
   ageOk: `Thanks for checking. Stash is for people aged ${MIN_AGE} and over, and if you're under ${ADULT_AGE} you need a parent or guardian's okay to use it. If they're happy, I'm here to help you keep track of your money.`,
