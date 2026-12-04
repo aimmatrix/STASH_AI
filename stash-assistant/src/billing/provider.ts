@@ -13,7 +13,6 @@ export interface CheckoutInput {
   token: string;
   userId: string;
   baseUrl: string;
-  email?: string;
   price: { currency: string; amountMinor: number };
 }
 

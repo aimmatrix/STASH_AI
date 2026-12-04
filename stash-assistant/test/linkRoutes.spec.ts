@@ -144,7 +144,8 @@ describe('payment page', () => {
     expect(p.get('line_items[0][price_data][unit_amount]')).toBe('499');
     expect(p.get('line_items[0][price_data][recurring][interval]')).toBe('month');
     expect(p.get('metadata[stash_pay_token]')).toBe(token);
-    expect(p.get('customer_email')).toBe('test.user@example.com');
+    // Security review 4 Dec 2026: the sign-up email is never verified, so it is not given to Stripe (Stripe asks for its own).
+    expect(p.has('customer_email')).toBe(false);
   });
 
   it('an unknown token finds nothing', async () => {

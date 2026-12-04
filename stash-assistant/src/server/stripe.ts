@@ -218,12 +218,13 @@ export type SubSession = { id: string; url?: string | null; status?: string | nu
 /** The monthly price (billing/price.ts), billed by Stripe (no app store cut). The amount is always the one Stash shows. */
 export function createSubscriptionCheckout(
   cfg: StripeConfig,
-  i: { token: string; userId: string; baseUrl: string; email?: string; price: { currency: string; amountMinor: number } },
+  i: { token: string; userId: string; baseUrl: string; price: { currency: string; amountMinor: number } },
   f: Fetch = fetch,
 ): Promise<SubSession> {
   return call<SubSession>(cfg, f, 'POST', '/checkout/sessions', {
-    // Pre-filled so they don't type it twice; Stripe sends the receipts there.
-    ...(i.email ? { customer_email: i.email } : {}),
+    // Security review 4 Dec 2026: NO customer_email. The sign-up email is never verified (anyone can fill the form in with someone else's
+    // number and any address), and a pre-filled address is locked on Stripe's page, so receipts could go to a stranger. Stripe asks the
+    // person paying for their email itself.
     mode: 'subscription',
     'line_items[0][quantity]': '1',
     'line_items[0][price_data][currency]': i.price.currency.toLowerCase(),

@@ -19,7 +19,7 @@ import { migrateJsonToSqlite } from '../store/migrate';
 import { createSqliteStore, DATA_DB_ENV, StoreError, type SqliteStore } from '../store/sqlite';
 import { normalisePhone } from '../store/store';
 import { SEND_ORDER_GAP_MS, channelOf, createSender, imessageStatus, whatsappStatus } from '../transport';
-import { imessageAllowList, loopConfig } from '../transport/loopmessage';
+import { imessageAllowList, loopConfig, sendIMessage } from '../transport/loopmessage';
 import { allowList, twilioConfig } from '../transport/twilio';
 import type { Deps } from '../types';
 import { flushHeldPhotos, receiveHoldingDelete, receiveInbound, receiveSlowDown } from './inbound';
@@ -48,7 +48,7 @@ import { ERASURES_FILE } from '../store/erasures';
 import { DAILY_KEEP_DAYS_WITH_OFFSITE } from '../store/dailyBackup';
 import { buildHealth, setOpsSource } from './health';
 import { createOpsSource, createSendWindow } from './opsHealth';
-import { alertWebhookUrl, createAlerts } from './alerts';
+import { alertTextTo, alertWebhookUrl, createAlerts } from './alerts';
 import { createLogSinks, safeEcho, safeError, structuredLine, type LogLevel } from '../log';
 import { createDailyBackup } from '../store/dailyBackup';
 import { bounded, createInflight, installCrashHandlers, recoverMissedReplies, shutDownGracefully, sweepQueuedSends } from './lifecycle';
@@ -225,7 +225,17 @@ const handlers: AppHandlers = {
 const version = versionFrom(env, packageVersionOf());
 const webhook = alertWebhookUrl(env);
 if (env.ALERT_WEBHOOK_URL?.trim() && !webhook) say('warn', 'startup', 'ALERT_WEBHOOK_URL is not an https address, so no alert is sent.');
-const alerts = webhook ? createAlerts({ url: webhook, label: `Stash Assistant (${version})`, log: (m) => say('warn', 'alerts', m) }) : null;
+// Security review 4 Dec 2026: ALERT_TEXT_TO (optional) gets a change of health and each `security:` line as an iMessage (server/alerts.ts).
+const alertPhone = alertTextTo(env);
+const alertLoop = alertPhone ? loopConfig(env) : null;
+if (env.ALERT_TEXT_TO?.trim() && !alertPhone) say('warn', 'startup', 'ALERT_TEXT_TO is not a number with its country code, so no alert is texted.');
+else if (alertPhone && !alertLoop) say('warn', 'startup', 'ALERT_TEXT_TO is set but iMessage is not set up, so no alert is texted.');
+const textAlert = alertPhone && alertLoop
+  ? async (line: string): Promise<string | null> => { const r = await sendIMessage(alertLoop, alertPhone, line); return r.ok ? null : r.code ?? 'not sent'; }
+  : null;
+const alerts = webhook || textAlert
+  ? createAlerts({ url: webhook, ...(textAlert ? { text: textAlert } : {}), label: `Stash Assistant (${version})`, log: (m) => say('warn', 'alerts', m) })
+  : null;
 const dailySummary = createDailySummary((line) => { say('info', 'summary', line); alerts?.note(line); });
 // Production readiness (R6-1, R6-4): the time of the last verified backup on and off the volume survives a restart (data/backup-status.json);
 // each verified daily backup is copied off the volume when BACKUP_S3_* is set (store/offsite.ts), and then only 7 daily copies stay on it.
@@ -272,6 +282,8 @@ const app = await buildServer({
   register: (a) => registerLinkRoutes(a, { deps, providers, env, baseUrl, log, onSplitClaimed: splitClaimedHook(deps), onBackground: (p) => { void inflight.track(p); } }),
   // Every signed subscription event: what each one means is decided in billing/stripeEvents.ts (checks the payment, never grants on a mismatch).
   onStripeEvent: (event) => handleStripeEvent(deps, env, event),
+  // Security review 4 Dec 2026: a `security:` line (SECURITY_WATCH_ENABLED=1) also goes to the alerts, not only the log.
+  onSecurityLine: (line) => alerts?.security(line),
 });
 // OPS-17: a tick can run for minutes (slow banks); shutdown waits for it at most TICKER_STOP_MS, inside the shutdown budget.
 const TICKER_STOP_MS = 15_000;
@@ -334,4 +346,4 @@ const ukReady = ukProvider === 'plaid' ? plaidCfg !== null : ukProvider === 'tru
 const ukName = ukProvider === 'plaid' ? 'Plaid' : ukProvider === 'truelayer' ? 'TrueLayer' : ukProvider === 'mono' ? 'Mono' : ukProvider === 'lunchflow' ? 'Lunch Flow' : ukProvider === 'fena' ? 'Fena' : 'the demo bank';
 say('info', 'startup', `Bank linking: UK ${ukReady ? `${ukName} ready` : `${ukName} not set up`}, Nigeria ${providers.mono.configured ? 'Mono ready' : 'not set up'}, Plaid ${plaidCfg ? (plaidCfg.production ? 'production' : 'sandbox') : plaidInUse(env) ? 'chosen but not set up' : 'not set up'}; category library: ${library.size()} entries`);
 say('info', 'startup', `Fena (UK bank data): ${providers.fena.configured ? `ready; ${ukProvider === 'fena' ? 'every UK link uses it' : `test numbers only (${fenaConfig(env)?.phones.length ?? 0} on FENA_PHONES)`}` : 'not set up'}`);
-say('info', 'startup', `Backups: daily on the volume${realClock ? '' : ' (real clock only: off here)'}, off-box ${offsite ? 'on' : 'not set up'}; alerts ${alerts ? 'on' : 'off (no ALERT_WEBHOOK_URL)'}`);
+say('info', 'startup', `Backups: daily on the volume${realClock ? '' : ' (real clock only: off here)'}, off-box ${offsite ? 'on' : 'not set up'}; alerts ${webhook && textAlert ? 'on (webhook and text)' : webhook ? 'on (webhook)' : textAlert ? 'on (text to the owner)' : 'off (no ALERT_WEBHOOK_URL or ALERT_TEXT_TO)'}`);
