@@ -40,6 +40,9 @@ export const EVENT_PROPS: Record<AnalyticsEventName, readonly string[]> = {
   stopped: [],
   started: [],
   deleted: [],
+  // src/activity.ts: one per text. feature = what it was about (FEATURES), outcome = how it ended, model = a model was used, made = what
+  // it made ('payment', 'request', 'none'...). Plain words and a yes/no only: never the text, an amount or a name.
+  turn: ['feature', 'outcome', 'model', 'made'],
 };
 export const EVENT_NAMES = Object.keys(EVENT_PROPS) as AnalyticsEventName[];
 

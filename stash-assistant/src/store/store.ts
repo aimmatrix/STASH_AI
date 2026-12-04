@@ -128,6 +128,7 @@ export function createStore(opts: StoreOptions = {}): JsonStore {
       return true;
     },
     listEvents: () => events.map((e) => ({ ...e, props: { ...e.props } })),
+    userKey: (userId: string) => pseudonym(eventKey, userId),
     prices,
     finds,
     ping: () => true,

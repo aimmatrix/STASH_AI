@@ -1564,7 +1564,9 @@ export type StoreEvent =
 /** The analytics events (src/analytics.ts has what each means and which properties it may carry). */
 export type AnalyticsEventName =
   | 'signed_up' | 'bank_linked' | 'first_budget_sent' | 'question_answered' | 'inbound_message' | 'review_sent'
-  | 'trial_ended' | 'paid' | 'cancelled' | 'stopped' | 'started' | 'deleted';
+  | 'trial_ended' | 'paid' | 'cancelled' | 'stopped' | 'started' | 'deleted'
+  /** One per text a person sends (src/activity.ts): what it was about and how it ended. Never the text. */
+  | 'turn';
 
 /** One stored event: no message text, amount, name, phone, email, token or provider id. `user` is a keyed hash, never the user id. */
 export interface AnalyticsEvent {
@@ -1600,6 +1602,8 @@ export interface Store {
   recordEvent(event: NewAnalyticsEvent): boolean;
   /** Every saved event, oldest first. */
   listEvents(): AnalyticsEvent[];
+  /** A person's analytics pseudonym, as their events carry it (the activity page puts events beside records). Absent: not offered. */
+  userKey?(userId: string): string;
   /** Task 9.2: the shared price book (receipts and typed prices only, rule B). Delete goes through brain/identity.ts removeUser. */
   prices: import('./prices/book').PriceBook;
   /** A cheap check that the store can be read (the health route). Absent = nothing to check. */

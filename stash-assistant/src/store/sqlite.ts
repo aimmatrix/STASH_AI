@@ -923,6 +923,7 @@ export function createSqliteStore(opts: SqliteStoreOptions = {}): SqliteStore {
       return Number(r.changes) > 0;
     },
     listEvents: () => (stmt.allEvents.all() as unknown as EventRow[]).map(eventFromRow),
+    userKey: (userId: string) => pseudonym(sealer.analyticsKey, userId),
     prices,
     finds,
     ping,
