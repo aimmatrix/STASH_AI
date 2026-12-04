@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { chat, DEMO_SWITCHES } from './support/chat';
 import { FakeLlm } from '../src/brain/llm';
 import { refresh } from '../src/brain/context';
-import { oneSubReply, subsFollowUp, subsMonthFollowUp, subscriptionsReply } from '../src/brain/dataAnswers';
+import { oneSubReply, subsFollowUp, subsMonthFollowUp, subsPaidAsk, subscriptionsReply } from '../src/brain/dataAnswers';
 import { CARRY_PROMPT, checkCarry } from '../src/brain/carryOn';
 import { NONE } from '../src/copy/sendLater';
 import type { IsoDay, Txn } from '../src/types';
@@ -21,7 +21,7 @@ async function world(persona = 'sam') {
     w.clock.set(new Date(w.clock.now().getTime() + 60_000).toISOString());
     return (await w.say(text)).join('\n//\n').replace(/[*_]/g, '');
   };
-  return { ...w, ask, snap: () => refresh(w.s(), w.clock.now()) };
+  return { ...w, llm, ask, snap: () => refresh(w.s(), w.clock.now()) };
 }
 
 describe('subscriptions are read from their payments', () => {
@@ -194,5 +194,31 @@ describe('subscription payments seen once so far are shown under the list', () =
     }
     const w = await world();
     expect(await w.ask('my subscriptions this month')).toMatch(/^Your subscriptions/);
+  });
+
+  it('what was PAID for subscriptions in a time asked is that time\'s subscription payments, however it is put (live, 3 Dec 2026)', async () => {
+    for (const t of ['show my subscription payments last month', 'subscriptions paid last month', 'which subscriptions came out last month', 'what did i pay for subscriptions last month', 'what subscriptions have i paid last month']) {
+      const w = await world();
+      const before = w.llm.classifyCalls.length + w.llm.replyCalls.length;
+      const reply = await w.ask(t);
+      expect(reply, t).toMatch(/^£[\d.,]+ spent on subscriptions last month:/);
+      expect(reply, t).toMatch(/£12\.99 NETFLIX/i);
+      expect(reply, t).not.toMatch(/TESCO|TFL TRAVEL/i);
+      expect(w.llm.classifyCalls.length + w.llm.replyCalls.length, t).toBe(before);
+    }
+    expect(subsPaidAsk('what subscriptions have i paid this month')).toBe('list everything i spent on subscriptions this month');
+    expect(subsPaidAsk('subscriptions that came out in october')).toBe('list everything i spent on subscriptions in october');
+    // (A total, what is still to come, and a change are never this list.)
+    for (const t of ['how much did i spend on subscriptions last month', 'what subscriptions are due this month', 'what subscriptions renew this month', 'cancel the subscription i paid last month', 'what are my subscriptions']) expect(subsPaidAsk(t), t).toBeNull();
+  });
+
+  it('Apple worded two ways by two banks is one line, not two (live, 3 Dec 2026)', async () => {
+    const w = await world();
+    const now = w.clock.now();
+    const sub = (id: string, days: number, pounds: number, name: string) => ({ ...card(id, dayBefore(now, days), pounds, name), category: 'Subscriptions' } as Txn);
+    w.s().txns.push(sub('apl-1', 1, 0.99, 'Apple / iTunes'), sub('apl-2', 4, 2.99, 'Apple / iTunes'), sub('apl-3', 6, 4.99, 'Apple/bill ON'));
+    const reply = subscriptionsReply('what are my subscriptions', w.s(), w.snap())!.text;
+    expect(reply).toMatch(/\n• Apple: 3 payments, £8\.97 in all/);
+    expect(reply).not.toMatch(/Apple\/bill|Apple \/ iTunes/);
   });
 });

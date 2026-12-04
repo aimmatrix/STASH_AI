@@ -10,6 +10,7 @@
 //  - an ACKNOWLEDGEMENT after an answer ("hmm ok", "fair enough", "makes sense"): one short line, never the last answer again.
 // crisisTurn.ts (self-harm, acute distress) runs before all of this and still wins: "drowning", "cant cope" never reach here.
 // FAIL-SAFE (a user's sentence): a text that could be a question, a request or anything with an amount in it is left to the router.
+import { coreThreeOn } from '../features';
 import type { Category, Pence, Snapshot, UserState } from '../types';
 import { diffDays } from '../clock';
 import { capByBalance } from '../engine/balanceCap';
@@ -181,7 +182,9 @@ export function improveReply(state: UserState, snap: Snapshot): string {
     const quarter = Math.floor(top.amount / 4 / 100) * 100;
     lines.push(quarter >= 500 ? worryCopy.stepTrim(top.name, money(top.amount), money(quarter)) : worryCopy.stepTopKind(top.name, money(top.amount)));
   }
-  lines.push(goalStep(state));
+  // (Live, 3 Dec 2026: with the three core features only, a goal cannot be started, so it is never offered; one already running is still named.)
+  if (!coreThreeOn() || state.goals.some((g) => g.status === 'active' && (g.weeklyContribution ?? 0) > 0)) lines.push(goalStep(state));
+  else if (snap.analysis.obligations.length > 0) lines.push(worryCopy.STEP_CHECK_SUBS);
   return `${worryCopy.IMPROVE_LEAD}\n${lines.slice(0, 3).map((l) => `• ${l}`).join('\n')}\n\n${worryCopy.SEE_MONTH_OFFER}`;
 }
 

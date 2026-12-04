@@ -23,7 +23,7 @@ import { isPersonToPerson, merchantName, normaliseKey } from '../engine/normalis
 import { forecourtOwnWord, nameWords, ownName, PROCESSOR_NAMES, SEPARATE_BUSINESS_WORDS } from '../engine/refunds';
 import { obligationTxnIds } from '../engine/analyse';
 import { occurrencesBetween } from '../engine/week';
-import { addDays, formatDayMonth, formatDayShort } from '../clock';
+import { addDays, formatDayMonth, formatDayShort, weekdayOf } from '../clock';
 import { billAmount, bold, money, moneyLeft, plural } from '../copy/format';
 import { floorToPound, formatExact, formatSpent } from '../money';
 import { nearWord } from './slips';
@@ -1024,12 +1024,17 @@ export function payDayReply(raw: string, state: UserState, snap: Snapshot): Code
   return { lock: 'income', text: askCopy.payDay(formatDayShort(pay.on), diffDays(snap.today, pay.on), pay.label, others) };
 }
 
+/** Monday first, as clock.ts weekdayOf counts (1 = Monday). */
+const WEEKDAY_NAMES = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 const MONTH_WORDS = '(?:january|february|march|april|may|june|july|august|september|october|november|december)';
-const BILL_PERIOD = `(?:(?:in |for |during )?${MONTH_WORDS}|(?:the )?week after next|next week|next month|this month|the rest of (?:this|the) month)`;
+const WEEKDAY_WORDS = '(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)';
+// (Live, 3 Dec 2026: "whats going out tomorrow" was the model's read, and it differed between the two apps. One day is the code's too.)
+const BILL_PERIOD = `(?:(?:in |for |during )?${MONTH_WORDS}|(?:the )?week after next|next week|next month|this month|the rest of (?:this|the) month|today|tomorrow|(?:on |this )?${WEEKDAY_WORDS})`;
 const BILLS_IN_SHAPES = shapes([
   `(?:and )?what(?:'s| is| are)? (?:due|coming out|going out|coming up) ${BILL_PERIOD}`,
   `(?:and )?(?:what |any |which )?(?:bills?|direct debits?|payments?)(?: are| have i got| do i have| are there| have i| do i)?(?: got)?(?: due| coming out| going out| to pay| coming up)? ${BILL_PERIOD}`,
-  `(?:and )?what (?:bills?|direct debits?) (?:come|go|comes|goes) out ${BILL_PERIOD}`,
+  `(?:and )?what (?:(?:bills?|direct debits?|payments?) )?(?:come|go|comes|goes) out ${BILL_PERIOD}`,
+  `(?:and )?(?:do i have |have i got |is there |are there )?(?:any|anything)(?: bills?| payments?| direct debits?)? (?:due |coming out |going out |to pay )?${BILL_PERIOD}`,
   `(?:and )?(?:my )?bills for ${BILL_PERIOD}`,
   `(?:and )?(?:is there )?anything (?:due|coming out|going out) ${BILL_PERIOD}`,
 ]);
@@ -1041,6 +1046,11 @@ function billRange(t: string, snap: Snapshot): { from: IsoDay; to: IsoDay; words
   // (Review fix 4, L2: the week after next, Monday to Sunday.)
   if (/\bweek after next\b/.test(t)) { const s = addDays(snap.plan.weekStart, 14); return { from: s, to: addDays(s, 6), words: `the week after next (${formatDayMonth(s)} to ${formatDayMonth(addDays(s, 6))})` }; }
   if (/\bnext week\b/.test(t)) { const s = addDays(snap.plan.weekStart, 7); return { from: s, to: addDays(s, 6), words: 'next week' }; }
+  if (/\btoday\b/.test(t)) return { from: today, to: today, words: 'today' };
+  if (/\btomorrow\b/.test(t)) return { from: addDays(today, 1), to: addDays(today, 1), words: 'tomorrow' };
+  const wd = WEEKDAY_NAMES.findIndex((n) => new RegExp(`\\b${n}\\b`).test(t));
+  // (A day named: the next one, today counted.)
+  if (wd >= 0) { let d = today; while (weekdayOf(d) !== wd + 1) d = addDays(d, 1); return { from: d, to: d, words: `on ${formatDayShort(d)}` }; }
   if (/\bnext month\b/.test(t)) { const s = shiftMonths(ms, 1); return { from: s, to: monthEnd(s), words: `next month (${MONTH_NAMES[Number(s.slice(5, 7)) - 1]})` }; }
   if (/\b(?:this month|rest of (?:this|the) month)\b/.test(t)) return { from: today, to: monthEnd(ms), words: 'for the rest of this month' };
   const m = MONTH_NAMES.findIndex((n) => new RegExp(`\\b${n.toLowerCase()}\\b`).test(t));
@@ -1063,7 +1073,10 @@ export function billsInPeriodReply(raw: string, state: UserState, snap: Snapshot
   // (R4-9: the lines a person reads add up to the total they read, lineFormat.)
   const total = due.reduce((s, b) => s + b.amount, 0);
   const f = due.length > 1 ? lineFormat(due.map((b) => b.amount), total, 0, billAmount) : billAmount;
-  return { text: askCopy.billsIn(range.words, due.map((b) => `${b.what} ${f(b.amount)}, ${formatDayShort(b.iso)}`), due.length > 1 ? f(total) : null) };
+  // (Nothing in a day or a week asked: the next one after it, so the answer is never a dead end.)
+  const short = diffDays(range.from, range.to) <= 6;
+  const next = due.length === 0 && short ? billDatesUntil(snap, addDays(range.to, 45)).filter((b) => b.iso > range.to)[0] : undefined;
+  return { text: askCopy.billsIn(range.words, due.map((b) => `${b.what} ${f(b.amount)}, ${formatDayShort(b.iso)}`), due.length > 1 ? f(total) : null, next ? `${next.what} ${billAmount(next.amount)}, ${formatDayShort(next.iso)}` : null) };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------

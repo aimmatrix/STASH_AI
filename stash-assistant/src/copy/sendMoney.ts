@@ -193,6 +193,11 @@ export function needSort(last4: string, wrong = false): string {
 export const NEEDS_BANK = 'Sending money needs a linked UK bank first.';
 /** 3 Dec 2026: the banks Stash links today only read (Fena), so no link would let them send. Said plainly, nothing offered. */
 export const SEND_NOT_YET = "Stash is in beta, so I can't send money from your bank yet. That's coming soon. For now I can ask people to pay you and tell you where you stand.";
+/** Owner, 4 Dec 2026: the other ways of asking Stash to move money in the beta (brain/sendBetaTurn.ts), each one fixed line. */
+export const PAY_BILLS_NOT_YET = "Stash is in beta, so I can't pay bills or send money from your bank yet. That's coming soon. For now I can tell you what's due and when: ask \"what's coming out\".";
+export const SCHEDULE_NOT_YET = "Stash is in beta, so I can't set up or schedule payments from your bank yet. That's coming soon. Your bank's app can do it for now.";
+export const SEND_WHY = "Stash is in beta. For now your bank is linked read-only: I can see your money, but I can't move it. Sending money is coming soon.";
+export const SEND_WHEN = "Soon, but I don't have a date yet. Stash is in beta, and bank transfers are the next thing coming. Until then I can ask people to pay you and tell you where you stand.";
 /** Intent push (20 Nov 2026): no bank linked at all; the yes is taken (brain/offer.ts) and sends the link. */
 export const NEEDS_BANK_LINK = 'To send money I need your UK bank linked first. Want me to send you a link? It takes about a minute.';
 /** Banks linked, none of them able to pay (read-only or sample banks). */

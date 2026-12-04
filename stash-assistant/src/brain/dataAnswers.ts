@@ -494,6 +494,22 @@ export function oneSubReply(raw: string, state: UserState, snap: Snapshot): Code
 const SUBS_NAMED = /\b(?:subscriptions|subs|memberships|streaming services|subscribed to|(?:any|which|what) subscription|recurring (?:payments?|charges?|subscriptions?)|regular payments?)\b/;
 const SUBS_NOT_A_LOOK = /\b(?:cancel\w*|stop\w*|unsubscribe\w*|end|pause|remind\w*|notif\w*|alerts?|add|added|adding|track|forget|ignore|isn'?t|aren'?t|not a|wrong|mistake|stash|pro|trial|billing|bill me|charged? me|went up|gone up|going up|price|prices|rise|risen|increase\w*|switch|change|move|split|share|send|request|refund\w*)\b/;
 const SUBS_ASKS = /^(?:(?:and|so|ok|okay|yes|yeah|now|but|also|hey) )*(?:can|could|would|will|pls|please|do|does|did|have|has|am|are|is|what|what's|whats|which|how|when|where|show|list|check|look|see|find|tell|give|get|pull|go|let|any|my|i want|i need|i'd like|id like)\b/;
+const SUBS_PAID_VERB = /\b(?:spent|paid|payments?|transactions?|charged|taken|came out|went out|gone out|did i (?:pay|spend)|have i (?:paid|spent))\b/;
+const SUBS_PAID_PERIOD = /\b(today|yesterday|(?:this|last) (?:week|month)|january|february|march|april|may|june|july|august|september|october|november|december)\b/;
+/**
+ * "what subscriptions have i paid this month", "show my subscription payments last month", "which subscriptions came out in october":
+ * what was paid for subscriptions in a time asked, as the one question the payments list answers (openChat.ts spendListReply), or
+ * null. Never a total ("how much..."), never what is still to come ("due", "next", "renew").
+ */
+export function subsPaidAsk(raw: string): string | null {
+  const t = wholeAsk(raw);
+  if (!t || t.split(' ').length > 16 || !/\b(?:subscriptions?|subs|memberships?)\b/.test(t) || !SUBS_PAID_VERB.test(t) || SUBS_NOT_A_LOOK.test(t)) return null;
+  if (/^how much\b/.test(t) || /\b(?:due|next|upcoming|coming up|renew\w*|will|going to|tomorrow|left|still)\b/.test(t)) return null;
+  const when = t.match(SUBS_PAID_PERIOD)?.[1];
+  if (!when) return null;
+  return `list everything i spent on subscriptions ${/^(?:today|yesterday|this|last)\b/.test(when) ? when : `in ${when}`}`;
+}
+
 function subsAskedLoosely(raw: string): boolean {
   const t = wholeAsk(raw);
   if (!t || t.split(' ').length > 18 || !SUBS_NAMED.test(t) || SUBS_NOT_A_LOOK.test(t)) return false;
@@ -523,7 +539,9 @@ function notRegularYet(state: UserState, snap: Snapshot, fits?: (t: Txn) => bool
   for (const t of txns) {
     if (t.amount >= 0 || t.date < since || t.date > snap.today || t.category !== 'Subscriptions') continue;
     if (regular.has(t.id) || refunded.has(t.id) || t.type === 'transfer_own' || t.type === 'refund' || (fits && !fits(t))) continue;
-    const name = shownName(t);
+    // (Live, 3 Dec 2026: Apple came up twice, "Apple / iTunes" from one bank and "Apple/bill ON" from another: one company, one line.)
+    const shown = shownName(t);
+    const name = /^apple(?:\.com)?\s*\/\s*(?:bill|itunes)\b|^itunes\b/i.test(shown) ? 'Apple' : shown;
     (by.get(name) ?? by.set(name, []).get(name)!).push(t);
   }
   // (One payment: its amount and day. Several at one company (Apple's many small ones): how many and what they came to.)

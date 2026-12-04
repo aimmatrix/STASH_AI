@@ -106,6 +106,7 @@ import { amountWords, checkActionSay, readActionWords, type ActionRewrite } from
 import * as actionCopy from '../copy/actionWords';
 import { NEEDS_BANK, NEEDS_BANK_LINK, NEEDS_PAY_BANK, SEND_NOT_YET } from '../copy/sendMoney';
 import { nextLinkCanPay } from '../bank/linkPays';
+import { sendBetaReply } from './sendBetaTurn';
 import { cancelNothingBookedReply, scheduledCancelReply, scheduledListTurn } from './sendLater';
 import { tapTurn } from './tapTurn';
 import { secretTurn } from './secretTurn';
@@ -148,7 +149,7 @@ import { meantAgain } from './meant'; // "no i mean on chase" (3 Dec 2026)
 import { fixSlips, ownWords } from './slips'; // slips of the keyboard (3 Dec 2026)
 import { asParagraphs, bankOverviewReply, bankSpendReply, billsMonthReply, earlyListAsk, rangeListAsk, moneyInReply, paidReply, pendingReply, personPaymentsReply, whoSentReply, cheapestReply, comparisonReply, isSplitTalk, spendListReply, transferReply, mayBeShopping, moneyFacts, needsOpenAnswer, openChatOn, parseShopReading, SHOP_PROMPT, shopSentence, worthShopRead } from './openChat';
 import { runwayOn, runwayTurn } from './runwayTurn';
-import { budgetWhyAsked, firstDataAnswer } from './dataAnswers';
+import { budgetWhyAsked, firstDataAnswer, subsPaidAsk } from './dataAnswers';
 import { spendNet } from './spendNet';
 import { howToReply } from './howToTurn';
 import { accountsAsk, accountsReply, balanceFollow, balanceFollowReply, freshnessReply, balanceJustTold, moneyOnHand } from './balanceTurn';
@@ -465,6 +466,7 @@ function zeroSpendSaid(t: string): boolean {
 // ---------------------------------------------------------------------------
 
 /** A laugh and nothing else: "lol", "lmao", "haha", "hehe". */
+const DUE_NOW = /^(?:(?:do i have |have i got |are there |is there )?(?:any|anything)(?: bills?| payments?| direct debits?)? (?:due|to pay|coming out|going out)|what (?:bills?|payments?|direct debits?) (?:are |do i have |have i got )?(?:due|to pay|coming out|going out)|what do i (?:have|need) to pay|what have i got to pay)(?: this week| soon| now)?$/;
 const BARE_LAUGH = /^(?:lo+l+|lmao+|lmfao+|(?:ha){2,}h?|(?:he){2,}|hehe+)$/;
 
 export async function handleInbound(
@@ -759,6 +761,10 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
     // Terra round 3 (S2): how to do something Stash does ("what do i need to do to send money"): the words to text, never a model's no.
     const howTo = howToReply(state, raw);
     if (howTo) { c.readOnly = true; return sayIt('reply', howTo); }
+    // Owner, 4 Dec 2026: while no bank Stash links can pay (the beta), every way of asking it to pay or move money gets the same plain
+    // "not yet", by rules (brain/sendBetaTurn.ts). Never mid-step: an open flow or the link step reads its own answer.
+    const notYet = !state.flow && !isLinking(state) ? sendBetaReply(state, raw) : null;
+    if (notYet) { c.readOnly = true; return sayIt('reply', notYet); }
   }
   c.scam = scamLineFor(state, raw, c.now) ?? undefined; // security S6.3 (SCAM_GUARD_ENABLED=1 only; unset, always undefined)
   // Intent push (20 Nov 2026, brain/offer.ts): Stash's last message offered something ("Want to see where your money went this month?").
@@ -3205,6 +3211,16 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // not, each only when the whole text is that question (brain/dataAnswers.ts).)
   if (!c.images && !state.flow) {
     if (budgetWhyAsked(raw)) { c.readOnly = true; return execute(c, { type: 'explain' }, raw, snap); }
+    // (Probe, 4 Dec 2026: "any payments due this week" got "Nothing spent this week", and "what do i have to pay this week" a "can't
+    // work that one out": what is DUE is this week's bills, by code, never a spend list or a model's read.)
+    if (!waiting && !open && DUE_NOW.test(normaliseText(raw).replace(/[?!.]+$/, '').trim())) { c.readOnly = true; return execute(c, { type: 'upcoming_bills' }, "what's coming out this week", snap); }
+    // (Live, 3 Dec 2026: "what subscriptions have i paid this month" got what is due, and "show my subscription payments last month"
+    // the whole month. What was paid for subscriptions in a time asked is that time's subscription payments, dataAnswers.ts subsPaidAsk.)
+    const paidSubs = openChatOn() && !waiting && !open ? subsPaidAsk(raw) : null;
+    if (paidSubs && spendListReply(paidSubs, state, snap)) {
+      const ps = spendListReply(paidSubs, state, await currentSnapshot(c, snap));
+      if (ps) { c.readOnly = true; return sayLocked(c, 'payments', 'reply', ps); }
+    }
     if (firstDataAnswer(raw, state, snap)) {
       const fd = firstDataAnswer(raw, state, await currentSnapshot(c, snap));
       if (fd) { if (c.asOf) c.figures = true; c.readOnly = true; await sayCode(c, fd); return; }
@@ -5885,6 +5901,8 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
     }
     case 'smalltalk': {
       const said = normaliseText(raw);
+      // (Probe, 4 Dec 2026: "good morning" was thanked, "Any time": the word "good". A hello is a hello.)
+      if (isGreeting(said.replace(/[!.]+$/, ''))) return say(c, 'reply', copy.smalltalk({ name: addressName(state) }));
       if (/\b(thanks?|thx|cheers|ta|brilliant|great|perfect|nice|cool|lovely|awesome|amazing|good|sweet|noted|got it|legend|love)\b/.test(said)) return say(c, 'reply', afford.thanks());
       // Live test (1 Dec 2026): "how are you doing today" got the model's "I am here to help you with your money." Asked how it is, Stash
       // answers like a person would, by code (no model call, no figures nobody asked for).

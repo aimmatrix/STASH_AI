@@ -277,7 +277,10 @@ export function help(f: HelpFeatures = {}): string {
 }
 
 /** What CORE_THREE_ENABLED's help names (copy/linking.ts coreFeatureSet decides it, with the welcome's gating). */
-export interface CoreHelpFeatures { send: boolean; later: boolean; paid: boolean; group: boolean; balance: boolean; /** NOTIFY_PREFS_ENABLED=1: they choose what Stash texts them. */ notify?: boolean }
+/** The welcome's and the help list's line when sending money is switched on but UK bank links can only read (the beta, BANK_PROVIDER_GB=fena). */
+export const SEND_BETA_BULLET = "Bank transfers aren't ready yet: Stash is in beta, so sending money is coming soon";
+
+export interface CoreHelpFeatures { send: boolean; later: boolean; paid: boolean; group: boolean; balance: boolean; /** Sending is on but no UK link can pay yet: said in the list. */ sendBeta?: boolean; /** NOTIFY_PREFS_ENABLED=1: they choose what Stash texts them. */ notify?: boolean }
 
 /** The help reply's closing line, the same in both menus (R7-12: the word that works). */
 const HELP_CLOSING = 'I send a recap every Sunday. Ask me anything about your money. Text STOP any time to stop.';
@@ -298,6 +301,8 @@ export function coreHelp(f: CoreHelpFeatures): string {
   // (Owner, 24 Nov 2026: the subscription reminder is part of this third feature; "reminders on" is the word that works, brain/linking.ts reminderToggle.)
   lines.push(`Know where you stand: "can I afford a ${exampleAmount(6_000, 'jacket')} jacket", ${f.balance ? '"what\'s my balance"' : '"how am I doing"'}, "what did I spend this month", or "reminders on" for a heads-up before each subscription`);
   if (f.notify) lines.push(NOTIFY_HELP_LINE);
+  // (Owner, 4 Dec 2026: said in the help list too, so nobody tries a transfer and hits a wall.)
+  if (f.sendBeta && !f.send) lines.push(SEND_BETA_BULLET);
   return listBlock("Here's what I can do when you text me:", lines, HELP_CLOSING);
 }
 
