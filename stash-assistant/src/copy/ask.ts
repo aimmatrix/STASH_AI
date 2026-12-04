@@ -81,8 +81,8 @@ export function payDay(day: string, days: number, from: string, others: string[]
 }
 export function payAlso(from: string, day: string): string { return `${from} on ${day}`; }
 
-export function billsIn(period: string, bills: string[], total: string | null): string {
-  if (bills.length === 0) return bold(`Nothing due ${period} that I can see.`);
+export function billsIn(period: string, bills: string[], total: string | null, next: string | null = null): string {
+  if (bills.length === 0) return next ? `${bold(`Nothing due ${period} that I can see.`)} Next up: ${next}.` : bold(`Nothing due ${period} that I can see.`);
   return paragraphs(`Due ${period}:`, bulletLines(bills), total ? `That's ${total} in all.` : null);
 }
 

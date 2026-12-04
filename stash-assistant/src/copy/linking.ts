@@ -9,7 +9,7 @@ import { addDays, diffDays, weekdayName } from '../clock';
 import { bold, billAmount, CATEGORY_EMOJI, day, displayName, exampleAmount, exampleMoney, listBlock, money, plural } from './format';
 import { sym } from '../money';
 import { balanceOn, coreThreeOn, groupRequestsOn, requestsOn, sendLaterOn, sendMoneyOn } from '../features';
-import { SHORTFALL_ASK, type CoreHelpFeatures } from './replies';
+import { SEND_BETA_BULLET, SHORTFALL_ASK, type CoreHelpFeatures } from './replies';
 import { isRefundCredit } from '../engine/filters';
 
 export const TRIAL_DAYS = 7;
@@ -83,7 +83,7 @@ export function coreFeatureSet(country: CountryCode | null, env: Record<string, 
   // 3 Dec 2026: not while UK links only read (BANK_PROVIDER_GB=fena): the welcome never offers what their bank cannot do.
   const send = country === 'GB' && sendMoneyOn(env) && ukLinksCanPay(env);
   const paid = requestsOn(env) && (country === 'GB' || country === 'NG');
-  return { send, later: send && sendLaterOn(env), paid, group: paid && groupRequestsOn(env), balance: balanceOn(env) };
+  return { send, later: send && sendLaterOn(env), paid, group: paid && groupRequestsOn(env), balance: balanceOn(env), sendBeta: sendBeta(country, env) };
 }
 
 /**
@@ -108,8 +108,7 @@ function coreIntroFeatures(country: CountryCode | null, env: Record<string, stri
   return out;
 }
 
-/** The welcome's line when sending money is switched on but UK bank links can only read (the beta, BANK_PROVIDER_GB=fena). */
-export const SEND_BETA_BULLET = "Bank transfers aren't ready yet: Stash is in beta, so sending money is coming soon";
+export { SEND_BETA_BULLET };
 
 function sendBeta(country: CountryCode | null, env: Record<string, string | undefined>): boolean {
   return country === 'GB' && sendMoneyOn(env) && !ukLinksCanPay(env);
