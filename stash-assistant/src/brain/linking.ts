@@ -45,7 +45,8 @@ import { firstNameOf } from './prompt';
 import { markFlowAsked } from './lastThing';
 import { signupPayeeAsk } from './payeeTurn';
 import { startTrialAtLink } from './trial';
-import { coreThreeOn, notifyPrefsOn, safeToSpendOn } from '../features';
+import { coreThreeOn, goalPlanOn, notifyPrefsOn, safeToSpendOn } from '../features';
+import { invite as goalInvite } from '../copy/goalPlan';
 import { CHOOSE_AT_SIGNUP } from '../copy/notify';
 import * as stsCopy from '../copy/safeToSpend';
 import { comingUp, nextPay, weekByBalance, weekSoFar } from './safeToSpend';
@@ -709,6 +710,8 @@ async function sendCoreFirstLook(state: UserState, now: Date, say: Say, deps?: D
       send: lc.coreFeatureSet(state.profile.country ?? null).send,
       ...(remind ? { ask: lc.REMINDER_ASK } : {}),
       ...(notifyPrefsOn() ? { choose: CHOOSE_AT_SIGNUP } : {}), // NOTIFY_PREFS_ENABLED=1 only: they choose what Stash texts them
+      // GOAL_PLAN_ENABLED=1 only: someone with no goal is told how to start one (never on a short week: nothing to put aside).
+      ...(goalPlanOn() && !short && !state.goals.some((g) => g.status === 'active' || g.status === 'paused') ? { invite: goalInvite() } : {}),
     })
     : lc.firstLook(lc.digestFigures(snap.analysis, snap.today), lc.budget({ plan: snap.plan, allowanceToday: snap.day.allowanceToday, goals: state.goals, ask, remind, ...(askText ? { askText } : {}) }));
   await say('digest', text);

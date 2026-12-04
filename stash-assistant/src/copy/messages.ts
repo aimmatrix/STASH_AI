@@ -10,6 +10,7 @@ import {
 import { overTail, todayLine } from './replies';
 import { BY_BALANCE } from './balance';
 import { overAlertCategoryLine, reviewTargetLine, type OverAlertCategory } from './plan';
+import { dailyAside, reviewLine as goalReviewLine } from './goalPlan';
 import type { ReminderReason } from '../scheduler/proactive';
 
 /**
@@ -266,7 +267,12 @@ function reviewText(r: WeekReview, o: { goals: number; secondBill: boolean; bill
   }
   lines.push('', next.join(' '));
 
-  if (o.goals > 0 && r.goalProgress.length > 0) {
+  if (r.goalPaid) {
+    // GOAL_PLAN_ENABLED=1 only (engine/goals.ts settleGoals): what each goal got this week, the first paid first. One goal's line is
+    // kept however short the review gets: it is what the week was for.
+    const gl = r.goalPaid.slice(0, Math.max(1, o.goals)).map((g) => goalReviewLine(g, o.nameCap));
+    if (gl.length > 0) lines.push(gl.join('\n'));
+  } else if (o.goals > 0 && r.goalProgress.length > 0) {
     const gl = r.goalProgress.slice(0, o.goals).map((g) => `${cap(g.name)}: ${money(g.saved)} of ${money(g.target)} saved.`);
     lines.push(gl.join('\n'));
   }
@@ -347,8 +353,10 @@ export function goalPaceNote(pace: { each: Pence; unit: 'week' | 'month' | 'fort
   return `I've set it for ${months} months at ${money(pace.each)} a ${pace.unit}. Say a date or a total if you want it different.`;
 }
 
-export function goalConfirm(p: GoalProposal, o: { signUp?: boolean; leftThisWeek?: Pence; note?: string } = {}): string {
-  const change = `Your weekly amount goes from ${money(p.budgetBefore)} to ${money(p.budgetAfter)} from now on${restOfWeek(o.leftThisWeek)}.`;
+/** `daily` (GOAL_PLAN_ENABLED=1 only): the new weekly amount is said as a day's too, the figure they live by (copy/goalPlan.ts dailyAside). */
+export function goalConfirm(p: GoalProposal, o: { signUp?: boolean; leftThisWeek?: Pence; note?: string; daily?: boolean } = {}): string {
+  const perDay = o.daily && p.budgetAfter > 0 ? dailyAside(floorToPound(Math.floor(p.budgetAfter / 7))) : '';
+  const change = `Your weekly amount goes from ${money(p.budgetBefore)} to ${money(p.budgetAfter)}${perDay} from now on${restOfWeek(o.leftThisWeek)}.`;
   const already = p.saved > 0 ? ` You've already got ${money(p.saved)}.` : '';
   const named = `${p.name}: `; // say which goal, so "£500 by 1 Jun" isn't a mystery in a busy chat
   let first: string;
@@ -377,7 +385,7 @@ export function goalConfirm(p: GoalProposal, o: { signUp?: boolean; leftThisWeek
  * Intent push (20 Nov 2026): "yes" to a goal that would take the whole weekly amount (no "1 Yes, start it" was offered). One line says
  * why it can't start as it is and what to reply, never the same proposal again.
  */
-export function goalWholeWeekYes(p: GoalProposal, o: { leftThisWeek?: Pence } = {}): string {
+export function goalWholeWeekYes(p: GoalProposal, o: { leftThisWeek?: Pence; daily?: boolean } = {}): string {
   return `That would leave you nothing to spend each week, so I can't start it like that.\n\n${goalConfirm(p, o)}`;
 }
 
