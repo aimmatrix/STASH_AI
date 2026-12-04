@@ -60,7 +60,7 @@ export type OweSentence =
   | { kind: 'new'; name: string; amountMinor: Pence; label?: string }
   | { kind: 'paid'; name: string; amountMinor?: Pence; label?: string }
   | { kind: 'cancel'; name: string; label?: string }
-  | { kind: 'list' };
+  | { kind: 'list'; /** The text names people ("do i owe anyone", "who do i owe"): never a question about bills. */ people?: boolean };
 
 const LEAD = /^(?:(?:hey|hi|hiya|ok|okay|so|right|stash|btw|oh|just|also|and|um|erm|actually|please|pls)[\s,]+)+/;
 const TAIL = /[\s,]+(?:please|pls|thanks|thank you|thx|ta|mate|stash)$/;
@@ -147,7 +147,7 @@ export function readOweSentence(raw: string): OweSentence | null {
 
   // "what do I owe", "who do I owe money to"
   if (/^(?:what|who) do i (?:still )?owe(?: (?:people|anyone|anybody|everyone|money))?(?: to)?$|^(?:show me |list )?(?:what|who) i (?:still )?owe(?: people)?$|^how much do i owe (?:people|everyone|anyone)$|^do i (?:still )?owe (?:any ?one|anybody|people|someone|somebody)(?: (?:any )?(?:money|anything))?$|^do i (?:still )?owe (?:any )?money(?: to (?:any ?one|anybody|people))?$/.test(t)) {
-    return { kind: 'list' };
+    return { kind: 'list', ...(/\b(?:who|any ?one|anybody|people|someone|somebody|everyone)\b/.test(t) ? { people: true } : {}) };
   }
 
   // New: "I owe Jay £20 (for dinner)", "I owe £20 to Jay", "I need to pay Jay back £20 (for dinner)", "I need to pay back Jay £20"
@@ -256,13 +256,28 @@ export function oweTurn(state: UserState, raw: string, ctx: OweCtx): OweTurnResu
     if (r) return r;
   }
   const s = readOweSentence(raw);
-  if (!s) return null;
+  if (!s) return aboutOne(state, raw, ctx);
   switch (s.kind) {
     case 'new': return newOwe(state, s, ctx);
-    case 'list': return listTurn(state, ctx);
+    case 'list': return listTurn(state, ctx, !!s.people);
     case 'paid': return paidTurn(state, s, ctx);
     case 'cancel': return cancelTurn(state, s, ctx);
   }
+}
+
+const ABOUT_ONE = /^(?:(?:so|and|ok|okay|wait|hey) )*(?:do i (?:still )?owe|how much do i (?:still )?owe|what do i (?:still )?owe) ([a-z][a-z' -]{1,24}?)(?: (?:any )?(?:money|anything)| (?:right )?now| still)?$/;
+/**
+ * "do i owe jay", "how much do i owe jay": one person, and only someone they have told Stash they owe (a name on their list, open or
+ * done). Anyone or anything else ("do i owe tax") is read as it always was: null.
+ */
+function aboutOne(state: UserState, raw: string, ctx: OweCtx): OweTurnResult | null {
+  const m = String(raw ?? '').toLowerCase().replace(/[’‘`]/g, "'").replace(/\s+/g, ' ').trim().replace(/[\s?.!]+$/, '').match(ABOUT_ONE);
+  const known = m ? (state.owes ?? []).find((r) => sameName(r.name, m[1]!.trim())) : undefined;
+  if (!known) return null;
+  const open = openOwes(state).filter((r) => sameName(r.name, known.name));
+  if (open.length === 0) return { kind: 'reply', reply: copy.nothingOwedNow(known.name) };
+  const rows = open.map((r) => ({ name: r.name, leftMinor: oweLeft(r), ...(r.label ? { label: r.label } : {}), ...(r.payOn ? { payOn: r.payOn } : {}), ...(r.need ? { need: r.need } : {}) }));
+  return { kind: 'reply', reply: copy.list(rows, open[0]!.currency, ctx.snap.today) };
 }
 
 function newOwe(state: UserState, s: Extract<OweSentence, { kind: 'new' }>, ctx: OweCtx): OweTurnResult {
@@ -422,8 +437,11 @@ function checkTurn(state: UserState, ctx: OweCtx): OweTurnResult | null {
   return { kind: 'reply', reply: copy.paidAll({ name: r.name, amount: r.amountMinor, ...(r.label ? { label: r.label } : {}), currency: r.currency }), undo };
 }
 
-function listTurn(state: UserState, ctx: OweCtx): OweTurnResult | null {
+function listTurn(state: UserState, ctx: OweCtx, people = false): OweTurnResult | null {
   const open = openOwes(state);
+  // (Live, 3 Dec 2026: "do i owe anyone" from someone who never used the list went to a model. A question that names people is never
+  // about bills: nobody is owed, and how to tell Stash when somebody is.)
+  if (open.length === 0 && people && (state.owes ?? []).length === 0) return { kind: 'reply', reply: copy.nothingOwedYet() };
   // Owner test, 16 Nov 2026: with the last one just paid, "what do I owe" answered about bills and never said the list was empty.
   // Someone who has used the list is told it is empty; someone who never has still gets the bills answer (null, as before).
   if (open.length === 0) return (state.owes ?? []).length > 0 ? { kind: 'reply', reply: copy.nothingOwed() } : null;

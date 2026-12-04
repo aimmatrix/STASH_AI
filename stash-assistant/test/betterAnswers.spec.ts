@@ -4,6 +4,8 @@
 import { describe, expect, it } from 'vitest';
 import { chat } from './support/chat';
 import { FakeLlm } from '../src/brain/llm';
+import { buildReplySystemPrompt, NO_GOALS_RULE } from '../src/brain/prompt';
+import type { ChatContext } from '../src/types';
 
 const SWITCHES = ['CORE_THREE_ENABLED', 'REQUESTS_ENABLED', 'OPEN_CHAT_ENABLED', 'DATA_VIEW_ENABLED', 'NOTIFY_PREFS_ENABLED', 'CONVO_MEMORY_ENABLED', 'CONVO_TOPIC_ENABLED', 'SAFE_TO_SPEND_ENABLED', 'BALANCE_ENABLED'];
 
@@ -12,7 +14,7 @@ async function world(switches = SWITCHES) {
   const w = await chat({ persona: 'sam', switches, llm });
   const ask = async (text: string) => (await w.say(text)).join('\n').replace(/[*_]/g, '');
   const models = () => llm.classifyCalls.length + llm.replyCalls.length;
-  return { ...w, ask, models };
+  return { ...w, llm, ask, models };
 }
 
 describe('what is due on a day asked', () => {
@@ -48,6 +50,51 @@ describe('what is due now', () => {
   it('"what\'s coming out this week" reads as it always did', async () => {
     const w = await world();
     expect(await w.ask('whats coming out this week')).toMatch(/^Coming out this week:/);
+  });
+});
+
+describe('money they owe people', () => {
+  const OWE = [...SWITCHES, 'OWE_ENABLED'];
+
+  it.each(['do i owe anyone', 'who do i owe', 'do i owe anyone money'])('"%s" from someone who never used the list: nobody, and how to say it, with no model', async (text) => {
+    const w = await world(OWE);
+    expect(await w.ask(text)).toBe('You don\'t owe anyone that I know of. When you do, tell me, like "I owe Jay £20", and I\'ll remind you to pay.');
+    expect(w.models()).toBe(0);
+  });
+
+  it('"what do i owe" with no people named is still the bills answer for someone who never used the list', async () => {
+    const w = await world(OWE);
+    expect(await w.ask('what do i owe')).not.toMatch(/owe anyone/);
+  });
+
+  it('one person on their list: "do i owe jay" and "how much do i owe jay" are answered from the list', async () => {
+    const w = await world(OWE);
+    await w.ask('i owe jay £20');
+    await w.ask('no rush');
+    const before = w.models();
+    expect(await w.ask('do i owe jay')).toMatch(/^You owe: Jay £20/);
+    expect(await w.ask('how much do i owe jay')).toMatch(/^You owe: Jay £20/);
+    expect(await w.ask('do i owe anyone')).toMatch(/^You owe: Jay £20/);
+    expect(w.models()).toBe(before);
+  });
+});
+
+describe('what a model is told about goals', () => {
+  it('with the three core features and no goal of theirs, it is told never to mention goals; with a goal, or with goals on, it is not', async () => {
+    const w = await world();
+    await w.ask('what should i do');
+    const ctx = w.llm.replyCalls[0]!.ctx;
+    expect(ctx.goals).toEqual([]);
+    const was = process.env.CORE_THREE_ENABLED;
+    try {
+      process.env.CORE_THREE_ENABLED = '1';
+      expect(buildReplySystemPrompt(ctx)).toContain(NO_GOALS_RULE);
+      expect(buildReplySystemPrompt({ ...ctx, goals: [{ name: 'Holiday', status: 'active', target: 50_000, saved: 0, weeklyContribution: 1_000 }] } as unknown as ChatContext)).not.toContain(NO_GOALS_RULE);
+      delete process.env.CORE_THREE_ENABLED;
+      expect(buildReplySystemPrompt(ctx)).not.toContain(NO_GOALS_RULE);
+    } finally {
+      if (was === undefined) delete process.env.CORE_THREE_ENABLED; else process.env.CORE_THREE_ENABLED = was;
+    }
   });
 });
 

@@ -8,6 +8,7 @@ import { formatDayMonth } from '../clock';
 import { BANNED_WORDS, moneyLeft } from '../copy/format';
 import { maskAccountLike } from '../engine/categoryLibrary';
 import { IntentSchema } from './intents';
+import { coreThreeOn } from '../features';
 import { maskSecrets } from './secretTurn';
 import { MODEL_MEMORY_MAX_CHARS, MODEL_MESSAGE_MAX_CHARS, MODEL_TURN_MAX_CHARS, cleanModelText, contextLine, withoutSplitAttacks } from './promptGuard';
 import { z } from 'zod';
@@ -572,11 +573,18 @@ export function retryAsk(text: string, reason: string, detail: ChatContext['repl
   return `${text}\n\n(Your last answer was refused by the checker: ${reason}.${fix} Answer again using only moneyFacts figures and days exactly as written.)`;
 }
 
+/**
+ * Live, 4 Dec 2026: with the three core features only, a model asked what Stash does said "See how your goals are doing" to a person
+ * with no goal and no way to start one. Said only then (CORE_THREE_ENABLED=1 and no goal of theirs), after CONTEXT.
+ */
+export const NO_GOALS_RULE = 'They have no saving goal and cannot start one here: never offer, suggest or mention goals or pots. Asked what you can do for them, name only these: ask people to pay them back, show where their money stands (spending, bills, subscriptions, balance, what is left this week), and pick which texts they get.';
+
 export function buildReplySystemPrompt(ctx: ChatContext): string {
   // (Item 8, 19 Nov 2026, cost: the rules for a kept subject and an inline reply come and go between two texts, so they are said after
   // CONTEXT, where their presence never changes the part two requests share.)
   const subjectLine = ((ctx as AiChatContext).ai?.subject ? ` ${SUBJECT_RULE}` : '') + (ctx.replyingTo ? ` ${REPLYING_TO_RULE}` : ''); // transport (D3)
-  const after = subjectLine ? `\n\n${subjectLine.trim()}` : '';
+  const noGoals = coreThreeOn() && !ctx.goals.some((g) => g.status === 'active' || g.status === 'paused') ? ` ${NO_GOALS_RULE}` : '';
+  const after = subjectLine || noGoals ? `\n\n${(subjectLine + noGoals).trim()}` : '';
   if ((ctx as AiChatContext).ai?.facts) return `${SYSTEM_PROMPT} ${SECURITY_RULES} ${OPEN_CHAT_RULES} ${GUARD_RULES} ${STYLE_RULE} ${AVOID_WORDS}\n\nCONTEXT:\n${JSON.stringify(contextForPrompt(ctx))}${after}`;
   return `${SYSTEM_PROMPT} ${SECURITY_RULES} ${GUARD_RULES} ${STYLE_RULE} ${AVOID_WORDS}\n\nCONTEXT:\n${JSON.stringify(contextForPrompt(ctx))}${after}`;
 }
