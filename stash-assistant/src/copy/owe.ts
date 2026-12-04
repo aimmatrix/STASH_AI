@@ -6,6 +6,7 @@ import type { CurrencyCode, IsoDay, Pence } from '../types';
 import { pageAmount } from '../split/page';
 import { diffDays, formatDayShort, weekdayName } from '../clock';
 import { formatIn } from '../money';
+import { exampleAmount } from './format';
 import { SPLIT_MAX_MINOR } from '../engine/split';
 import { OWE_MAX_OPEN, type PayDayChoice } from '../engine/owe';
 
@@ -152,6 +153,16 @@ function whenWord(r: OweRow, today: IsoDay): string {
 /** "what do I owe" when everything owed has been paid or taken off. */
 export function nothingOwed(): string {
   return "You don't owe anyone right now.";
+}
+
+/** "do I owe Jay" when what was owed to Jay is paid or taken off. */
+export function nothingOwedNow(name: string): string {
+  return `You don't owe ${name} anything right now.`;
+}
+
+/** "do I owe anyone" from someone who has never told Stash about money they owe: none, and how to. */
+export function nothingOwedYet(): string {
+  return `You don't owe anyone that I know of. When you do, tell me, like "I owe Jay ${exampleAmount(2_000, 'lunch')}", and I'll remind you to pay.`;
 }
 
 /** "You owe: Jay £20 for dinner (Friday), Sam £5." */

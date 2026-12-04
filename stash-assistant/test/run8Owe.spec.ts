@@ -48,7 +48,7 @@ describe('readOweSentence: the sentence table', () => {
     ['sent Jay the money', { kind: 'paid', name: 'Jay' }],
     ['paid Jay for dinner', { kind: 'paid', name: 'Jay', label: 'dinner' }],
     ['what do I owe', { kind: 'list' }],
-    ['who do I owe money to?', { kind: 'list' }],
+    ['who do I owe money to?', { kind: 'list', people: true }],
     ['cancel what I owe Jay', { kind: 'cancel', name: 'Jay' }],
     ['I owe Mr Jay Okafor £20', { kind: 'new', name: 'Jay', amountMinor: 2000 }], // finding 4: a title is skipped
     ['I owe Zara £15', { kind: 'new', name: 'Zara', amountMinor: 1500 }], // a shop name that is also a first name stays a friend
