@@ -8,7 +8,7 @@ import { formatDayMonth } from '../clock';
 import { BANNED_WORDS, moneyLeft } from '../copy/format';
 import { maskAccountLike } from '../engine/categoryLibrary';
 import { IntentSchema } from './intents';
-import { coreThreeOn } from '../features';
+import { coreThreeOn, goalPlanOn } from '../features';
 import { maskSecrets } from './secretTurn';
 import { MODEL_MEMORY_MAX_CHARS, MODEL_MESSAGE_MAX_CHARS, MODEL_TURN_MAX_CHARS, cleanModelText, contextLine, withoutSplitAttacks } from './promptGuard';
 import { z } from 'zod';
@@ -579,11 +579,17 @@ export function retryAsk(text: string, reason: string, detail: ChatContext['repl
  */
 export const NO_GOALS_RULE = 'They have no saving goal and cannot start one here: never offer, suggest or mention goals or pots. Asked what you can do for them, name only these: ask people to pay them back, show where their money stands (spending, bills, subscriptions, balance, what is left this week), and pick which texts they get.';
 
+/**
+ * GOAL_PLAN_ENABLED=1 (owner, 4 Dec 2026): a goal can be started, and Stash says how. In NO_GOALS_RULE's place for someone with no goal:
+ * the model may point at the words that start one, and still never talks as if a goal exists.
+ */
+export const GOAL_START_RULE = 'They have no saving goal yet. When saving up for something comes up, you may say they can start a goal by texting "save 500 for a holiday" (their own amount and thing); never say or imply a goal or pot already exists, and never set one up yourself.';
+
 export function buildReplySystemPrompt(ctx: ChatContext): string {
   // (Item 8, 19 Nov 2026, cost: the rules for a kept subject and an inline reply come and go between two texts, so they are said after
   // CONTEXT, where their presence never changes the part two requests share.)
   const subjectLine = ((ctx as AiChatContext).ai?.subject ? ` ${SUBJECT_RULE}` : '') + (ctx.replyingTo ? ` ${REPLYING_TO_RULE}` : ''); // transport (D3)
-  const noGoals = coreThreeOn() && !ctx.goals.some((g) => g.status === 'active' || g.status === 'paused') ? ` ${NO_GOALS_RULE}` : '';
+  const noGoals = coreThreeOn() && !ctx.goals.some((g) => g.status === 'active' || g.status === 'paused') ? ` ${goalPlanOn() ? GOAL_START_RULE : NO_GOALS_RULE}` : '';
   const after = subjectLine || noGoals ? `\n\n${(subjectLine + noGoals).trim()}` : '';
   if ((ctx as AiChatContext).ai?.facts) return `${SYSTEM_PROMPT} ${SECURITY_RULES} ${OPEN_CHAT_RULES} ${GUARD_RULES} ${STYLE_RULE} ${AVOID_WORDS}\n\nCONTEXT:\n${JSON.stringify(contextForPrompt(ctx))}${after}`;
   return `${SYSTEM_PROMPT} ${SECURITY_RULES} ${GUARD_RULES} ${STYLE_RULE} ${AVOID_WORDS}\n\nCONTEXT:\n${JSON.stringify(contextForPrompt(ctx))}${after}`;

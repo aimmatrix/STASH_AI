@@ -84,3 +84,53 @@ export function addToGoal(goal: Goal, amount: Pence): Goal {
   const saved = goal.saved + amount;
   return { ...goal, saved, status: saved >= goal.target ? 'done' : goal.status };
 }
+
+// ---------------------------------------------------------------------------
+// GOAL_PLAN_ENABLED (owner request, 4 Dec 2026): a goal inside the week
+// ---------------------------------------------------------------------------
+
+/** The goals a week puts money into, in the order they are paid: a goal with a date first (the soonest), then the rest, oldest first. */
+export function goalsInOrder(goals: readonly Goal[]): Goal[] {
+  return goals
+    .filter((g) => g.status === 'active' && g.weeklyContribution > 0 && g.saved < g.target)
+    .sort((a, b) => {
+      if (a.targetDate && b.targetDate && a.targetDate !== b.targetDate) return a.targetDate < b.targetDate ? -1 : 1;
+      if (!!a.targetDate !== !!b.targetDate) return a.targetDate ? -1 : 1;
+      return a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0;
+    });
+}
+
+/** What a goal is due this week: its weekly amount, never more than it still needs. */
+export function goalDue(g: Pick<Goal, 'weeklyContribution' | 'target' | 'saved'>): Pence {
+  return Math.max(0, Math.min(g.weeklyContribution, g.target - g.saved));
+}
+
+/** What one goal got at the week's end. `due`: what the week had set aside for it. `got`: what really went in. */
+export interface GoalPaid { goalId: string; name: string; due: Pence; got: Pence; saved: Pence; target: Pence; done: boolean; targetDate?: IsoDay }
+
+/**
+ * The week's end. The goal money was set aside out of the week's amount, so a week that went over by `over` spent some of it: what is
+ * left of the goal money (in whole pounds) goes in, the goal with the soonest date first. A week that held (`over` <= 0) pays every goal
+ * in full. Never past a goal's target. Pure: the goals come back as they now stand, with what each one got.
+ */
+export function settleGoals(goals: readonly Goal[], over: Pence): { goals: Goal[]; paid: GoalPaid[] } {
+  const order = goalsInOrder(goals);
+  const total = order.reduce((s, g) => s + goalDue(g), 0);
+  let kept = over > 0 ? Math.max(0, Math.floor((total - over) / 100) * 100) : total;
+  const got = new Map<string, Pence>();
+  for (const g of order) {
+    const pay = Math.min(goalDue(g), kept);
+    got.set(g.id, pay);
+    kept -= pay;
+  }
+  const paid: GoalPaid[] = [];
+  const after = goals.map((g) => {
+    if (!got.has(g.id)) return g;
+    const amount = got.get(g.id)!;
+    const now = amount > 0 ? addToGoal(g, amount) : g;
+    paid.push({ goalId: g.id, name: g.name, due: goalDue(g), got: amount, saved: now.saved, target: now.target, done: now.status === 'done', ...(g.targetDate ? { targetDate: g.targetDate } : {}) });
+    return now;
+  });
+  paid.sort((a, b) => order.findIndex((g) => g.id === a.goalId) - order.findIndex((g) => g.id === b.goalId));
+  return { goals: after, paid };
+}

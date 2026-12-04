@@ -72,6 +72,11 @@ export interface FirstLook {
    * Stash texts them (copy/notify.ts CHOOSE_AT_SIGNUP). After the tip, before the question; never in a recap asked for later.
    */
   choose?: string;
+  /**
+   * GOAL_PLAN_ENABLED=1 only, for someone with no goal: how to start one (copy/goalPlan.ts invite). After the tip and the line about
+   * choosing texts, before the question; never on a short week (there is nothing to put aside) or in a recap asked for later.
+   */
+  invite?: string;
   /** Asked for later ("my week so far"): the figures only, with no first-day tip and no question. */
   recap?: true;
   /** The money in their current accounts is less than the week's amount: the lowered figures (brain/safeToSpend.ts weekByBalance). */
@@ -104,7 +109,7 @@ export function firstTip(send: boolean): string {
   return send ? `${ahead} To pay someone, just text "send ${exampleAmount(2_000, 'lunch')} to Jay".` : ahead;
 }
 
-function firstLookText(i: FirstLook, o: { bills: number; biggest: boolean; sendTip: boolean; nameCap: number; choose?: boolean }): string {
+function firstLookText(i: FirstLook, o: { bills: number; biggest: boolean; sendTip: boolean; nameCap: number; choose?: boolean; invite?: boolean }): string {
   const w = i.soFar;
   const lines = [soFarHeading(w)];
   if (w.spent > 0) {
@@ -129,6 +134,7 @@ function firstLookText(i: FirstLook, o: { bills: number; biggest: boolean; sendT
     lines.push(weekAmountLine(i));
     if (!i.recap) lines.push(firstTip(i.send && o.sendTip));
     if (choose) lines.push(choose);
+    if (i.invite && !i.recap && o.invite !== false) lines.push(i.invite);
     if (i.ask && !i.recap) lines.push(i.ask);
   }
   return lines.join('\n');
@@ -146,9 +152,11 @@ export function firstLook(i: FirstLook, limit: number = LIMITS.default): string 
     { bills: 2, biggest: true, sendTip: false, nameCap: 18 },
     { bills: 1, biggest: true, sendTip: false, nameCap: 16 },
     { bills: 1, biggest: false, sendTip: false, nameCap: 14 },
-    { bills: 0, biggest: false, sendTip: false, nameCap: 14 },
+    // (GOAL_PLAN_ENABLED=1: the line about starting a goal goes before the last bill does; a bill coming out matters more today.)
+    ...(i.invite ? [{ bills: 1, biggest: false, sendTip: false, nameCap: 14, invite: false }] : []),
+    { bills: 0, biggest: false, sendTip: false, nameCap: 14, invite: false },
     // (Last of all, and only when nothing else made room: without the line about choosing what Stash texts them.)
-    ...(i.choose ? [{ bills: 0, biggest: false, sendTip: false, nameCap: 14, choose: false }] : []),
+    ...(i.choose ? [{ bills: 0, biggest: false, sendTip: false, nameCap: 14, invite: false, choose: false }] : []),
   ];
   for (const a of attempts) {
     const text = firstLookText(i, a);
@@ -172,6 +180,8 @@ export function weekStart(i: {
   name: string; plan: WeekPlan; allowanceToday: Pence; today: IsoDay; tip: boolean;
   /** The money in their current accounts is less than the week's amount: the lowered figures. */
   capped?: { week: Pence; perDay: Pence } | null;
+  /** GOAL_PLAN_ENABLED=1 only: the goal's line (copy/goalPlan.ts mondayLine), after the bills and before the tip. */
+  goal?: string;
 }): string {
   const { plan } = i;
   const hello = `Morning ${displayName(i.name) || 'there'} ☀️ New week:`;
@@ -183,6 +193,7 @@ export function weekStart(i: {
     const named = bills.map((b) => `${cap(b.label, 24)} ${billAmount(b.amount)} ${when(b.due, i.today)}`);
     lines.push(`Bills this week: ${joinList(named)}, already set aside.`);
   }
+  if (i.goal) lines.push(i.goal);
   if (i.tip) lines.push("If you've got plans this week, tell me early and I'll work out what you can spend.");
   return lines.join('\n');
 }

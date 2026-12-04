@@ -26,14 +26,16 @@ import { refresh, releaseStaleQuestion } from '../brain/context';
 import { afterNewTxns } from '../brain/events';
 import { obligationTxnIds } from '../engine/analyse';
 import { planWeek } from '../engine/budget';
-import { addToGoal } from '../engine/goals';
-import { dayState } from '../engine/day';
+import { addToGoal, settleGoals } from '../engine/goals';
+import { goalStanding, weekGoals } from '../brain/goalPlan';
+import * as goalPlanCopy from '../copy/goalPlan';
+import { dayState, spentBetween } from '../engine/day';
 import { nextQuestion } from '../engine/questions';
 import { noAskCoversQuestion } from '../brain/knowledge';
 import { isSplitCheck, settleSplits, splitNotesDue, splitNoteTold, splitQuestionAsked, splitQuestionCarriedBy } from '../brain/splitPaid';
 import { sendUrgent } from '../brain/urgent';
 import { largeNoteDue, largePaymentOn } from '../brain/largePaymentTurn';
-import { notifyPrefsOn, oweOn, safeToSpendOn, urgentNotesOn } from '../features';
+import { goalPlanOn, notifyPrefsOn, oweOn, safeToSpendOn, urgentNotesOn } from '../features';
 import { sendMoneyIn } from '../brain/moneyInNote';
 import { wants } from '../brain/notifyPrefs';
 import * as stsCopy from '../copy/safeToSpend';
@@ -1328,9 +1330,13 @@ async function weekStart(c: Ctx): Promise<void> {
   const snap = refresh(state, c.at);
   if (!weekStartDue(c, snap)) return;
   const told = flags.weekStartsTold ?? 0;
+  // GOAL_PLAN_ENABLED=1 only: the goal this week pays into first, with what is saved, what goes in on Sunday and its pace.
+  // (Not when the week's figures were lowered to the money they hold: "goes in on Sunday" beside a week they cannot cover is not said.)
+  const paidInto = goalPlanOn() && !weekByBalance(state, snap) ? weekGoals(state.goals).goals : [];
+  const goal = paidInto.length > 0 ? goalPlanCopy.mondayLine(goalStanding(paidInto[0], c.day), paidInto.length - 1) : undefined;
   const part: Part = {
     kind: 'week_start',
-    lead: stsCopy.weekStart({ name: addressName(state), plan: snap.plan, allowanceToday: snap.day.allowanceToday, today: c.day, tip: told < stsCopy.WEEK_START_TIP_WEEKS, capped: weekByBalance(state, snap) }),
+    lead: stsCopy.weekStart({ name: addressName(state), plan: snap.plan, allowanceToday: snap.day.allowanceToday, today: c.day, tip: told < stsCopy.WEEK_START_TIP_WEEKS, capped: weekByBalance(state, snap), ...(goal ? { goal } : {}) }),
     // Outside WhatsApp's 24-hour window the approved morning template says the same two figures (today's amount and the week's).
     template: tpl.dailyMorningTemplate(addressName(state), capByBalance(state, snap.day).day, null),
     done: () => { flags.weekStartSentWeek = snap.plan.weekStart; flags.weekStartsTold = told + 1; },
@@ -1390,18 +1396,39 @@ function weeklyReviewParts(c: Ctx, snap: Snapshot): Part[] {
 
   // The week's goal money was set aside from this week's budget: it's now saved.
   // (Production readiness, R4-12: never past the target: £980 of £1,000 with £50 a week saves £20 and is done, never "£1,030 of £1,000".)
-  state.goals = state.goals.map((g) => (g.status === 'active' && g.weeklyContribution > 0 ? addToGoal(g, Math.min(g.weeklyContribution, Math.max(0, g.target - g.saved))) : g));
+  // GOAL_PLAN_ENABLED=1 only (owner, 4 Dec 2026): that money came out of the week's amount, so a week that went over spent some of it:
+  // what is left of it goes in, the goal with the soonest date first (engine/goals.ts settleGoals), and the review says what went in.
+  let goalPaid: WeekReview['goalPaid'];
+  if (goalPlanOn()) {
+    const over = spentBetween(analysis.txns, obligationTxnIds(analysis), plan.countFrom, plan.weekEnd) - plan.available;
+    const settled = settleGoals(state.goals, over);
+    state.goals = settled.goals;
+    const nextMonday = addDays(plan.weekStart, 7);
+    goalPaid = settled.paid.map((p) => {
+      const now = state.goals.find((g) => g.id === p.goalId);
+      const s = now && !p.done ? goalStanding(now, nextMonday) : undefined;
+      return {
+        goalId: p.goalId, name: p.name, due: p.due, got: p.got, saved: p.saved, target: p.target, done: p.done,
+        ...(s?.by && s.pace !== 'none' ? { by: s.by, pace: s.pace, ...(s.behindBy ? { behindBy: s.behindBy } : {}) } : {}),
+      };
+    });
+  } else {
+    state.goals = state.goals.map((g) => (g.status === 'active' && g.weeklyContribution > 0 ? addToGoal(g, Math.min(g.weeklyContribution, Math.max(0, g.target - g.saved))) : g));
+  }
 
   const nextPlan = planWeek({
     incomes: analysis.incomes, obligations: analysis.obligations, goals: state.goals,
     today: addDays(plan.weekStart, 7), usualWeek: snap.usualWeek,
   });
-  const review = weekReview({
-    plan, txns: analysis.txns, obligationTxnIds: obligationTxnIds(analysis),
-    usualByCategory: Object.fromEntries(analysis.spending.map((s) => [s.category, s.weeklyAverage])),
-    priorStreak: flags.streak, nextPlan, goals: state.goals,
-    categoryPlan: reviewPlanOf(state), // task 12.2: undefined unless CATEGORY_PLAN_ENABLED=1 and a plan is saved (the review as before)
-  });
+  const review: WeekReview = {
+    ...weekReview({
+      plan, txns: analysis.txns, obligationTxnIds: obligationTxnIds(analysis),
+      usualByCategory: Object.fromEntries(analysis.spending.map((s) => [s.category, s.weeklyAverage])),
+      priorStreak: flags.streak, nextPlan, goals: state.goals,
+      categoryPlan: reviewPlanOf(state), // task 12.2: undefined unless CATEGORY_PLAN_ENABLED=1 and a plan is saved (the review as before)
+    }),
+    ...(goalPaid && goalPaid.length > 0 ? { goalPaid } : {}),
+  };
   const settle = () => { flags.streak = review.streak; flags.reviewSentWeek = plan.weekStart; };
   // NOTIFY_PREFS_ENABLED=1 only: they turned the Sunday recap off. The week is still settled (the goal money above, the streak, next
   // week's plan), nothing is sent or kept for later, and no leftover offer is opened. A plan they told Stash about for Monday still

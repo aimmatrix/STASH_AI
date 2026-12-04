@@ -683,6 +683,11 @@ export interface WeekReview {
   billsNextWeek: { label: string; amount: Pence; due: IsoDay }[];
   goalProgress: { goalId: string; name: string; saved: Pence; target: Pence }[];
   leftoverOffer?: { amount: Pence; goalId: string; goalName: string }; // only when under budget and an active goal exists
+  /**
+   * GOAL_PLAN_ENABLED=1 only: what each goal got at this review, the first paid first (engine/goals.ts settleGoals). A week that went
+   * over pays in less than was set aside (`got` < `due`). `pace` is the goal's pace from next Monday, for a goal with a date ahead.
+   */
+  goalPaid?: { goalId: string; name: string; due: Pence; got: Pence; saved: Pence; target: Pence; done: boolean; by?: IsoDay; pace?: 'on' | 'behind'; behindBy?: Pence }[];
   /** Review fix 3 (finding 2): money back this week for things bought before it (spent is net of it; no kind is). */
   moneyBack?: Pence;
 }

@@ -14,7 +14,8 @@ import type {
 import * as copy from '../copy/messages';
 import * as afford from '../copy/afford';
 import { exampleMoney, limitFor, money, weekChange } from '../copy/format';
-import { balanceOn, coreThreeOn, featureOn, notifyPrefsOn, oweOn, safeToSpendOn, sendLaterOn, sendMoneyOn } from '../features';
+import { balanceOn, coreThreeOn, featureOn, goalPlanOn, notifyPrefsOn, oweOn, safeToSpendOn, sendLaterOn, sendMoneyOn } from '../features';
+import * as goalPlanCopy from '../copy/goalPlan';
 import * as stsCopy from '../copy/safeToSpend';
 import { comingUp, nextPay, weekSoFar, weekSoFarAsked } from './safeToSpend';
 import { readWhen } from './sendWhen';
@@ -5878,7 +5879,7 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
     case 'help': { // (P4 audit, PASSKEY_ENABLED=1 only: one more line naming NOT ME while a security notice is recent; unset, exactly help())
       // (Live findings L1, 19 Nov 2026: never the menu twice in a row. Straight after it, one line pointing at where to start.)
       // CORE_THREE_ENABLED=1 (owner decision, 23 Nov 2026): the three core features first, gated as the welcome is (copy/replies.ts coreHelp).
-      const menu = helpWithNotMe(state, coreThreeOn() ? copy.coreHelp({ ...linkingCopy.coreFeatureSet(state.profile.country ?? null), ...(canPayNow(state) ? { send: true, later: sendLaterOn(), sendBeta: false } : {}), notify: notifyPrefsOn() }) : copy.help(helpFeatures()), c.now);
+      const menu = helpWithNotMe(state, coreThreeOn() ? copy.coreHelp({ ...linkingCopy.coreFeatureSet(state.profile.country ?? null), ...(canPayNow(state) ? { send: true, later: sendLaterOn(), sendBeta: false } : {}), notify: notifyPrefsOn(), goal: goalPlanOn() }) : copy.help(helpFeatures()), c.now);
       if (lastSaidBefore(c)?.text === menu) return say(c, 'reply', helpAgain());
       return say(c, 'reply', menu);
     }
@@ -6583,7 +6584,7 @@ async function handleFlow(c: Ctx, raw: string, rr: Rules, snap: Snapshot): Promi
           if (goalItem?.kind === 'goal') { await routeParked(c, raw, goalItem); return true; }
           return false;
         }
-        if (flow.proposal) { flow.at = nowIso(c); await say(c, 'goal_confirm', copy.goalConfirm(flow.proposal, { signUp: linkingGoal(c), leftThisWeek: leftWithGoal(c, flow.proposal) })); }
+        if (flow.proposal) { flow.at = nowIso(c); await say(c, 'goal_confirm', copy.goalConfirm(flow.proposal, { signUp: linkingGoal(c), leftThisWeek: leftWithGoal(c, flow.proposal), daily: goalDaily(c, snap) })); }
         return true;
       }
       if (side) return false;
@@ -7387,8 +7388,14 @@ async function advanceGoal(c: Ctx, snap: Snapshot): Promise<void> {
   flow.awaiting = 'confirm';
   flow.proposal = proposal;
   const note = d.pace?.defaulted ? copy.goalPaceNote(d.pace, PACE_DEFAULT_MONTHS) : undefined;
-  return say(c, 'goal_confirm', copy.goalConfirm(proposal, { signUp: linkingGoal(c), leftThisWeek: leftWithGoal(c, proposal), ...(note ? { note } : {}) }));
+  return say(c, 'goal_confirm', copy.goalConfirm(proposal, { signUp: linkingGoal(c), leftThisWeek: leftWithGoal(c, proposal), daily: goalDaily(c, snap), ...(note ? { note } : {}) }));
 }
+
+/**
+ * GOAL_PLAN_ENABLED=1 only: the plan read back says a day's amount beside the new weekly one. Not when the money in their current
+ * accounts is less than the week has left (engine/balanceCap.ts): a day's share of a week they do not hold is not theirs to spend.
+ */
+const goalDaily = (c: Ctx, snap: Snapshot): boolean => goalPlanOn() && capByBalance(c.state, snap.day).cap === undefined;
 
 /**
  * Rehearsal fix 4: what would be left of THIS week with the proposed goal on, by the engine itself (the same re-plan activate runs, on a
@@ -7467,7 +7474,7 @@ async function confirmGoal(c: Ctx, snap: Snapshot, choice: 'start' | 'smaller' |
   if (choice === 'start') {
     // Hardening C2 (MON-8): a goal that would take the whole week is not started by a yes; the proposal is shown again.
     // (Intent push, 20 Nov 2026: the yes is answered in one line that says why and what to reply, never the same proposal again.)
-    if (copy.goalTakesWholeWeek(proposal) && !linkingGoal(c)) { flow.at = nowIso(c); await say(c, 'goal_confirm', copy.goalWholeWeekYes(proposal, { leftThisWeek: leftWithGoal(c, proposal) })); return true; }
+    if (copy.goalTakesWholeWeek(proposal) && !linkingGoal(c)) { flow.at = nowIso(c); await say(c, 'goal_confirm', copy.goalWholeWeekYes(proposal, { leftThisWeek: leftWithGoal(c, proposal), daily: goalDaily(c, snap) })); return true; }
     await activate(c, proposal);
     return true;
   }
@@ -7499,7 +7506,8 @@ async function activate(c: Ctx, proposal: GoalProposal): Promise<void> {
   state.flow = undefined;
   remember(c, { kind: 'goal_new', goalId: goal.id, goalName: goal.name });
   const change = recomputePlan(state, c.now);
-  if (!linkingGoal(c)) await say(c, 'goal_update', copy.goalUpdate({ kind: 'started', goal, budgetNow: change.snapshot.plan.budget, leftThisWeek: capByBalance(state, change.snapshot.day).day.remainingWeek }));
+  // (GOAL_PLAN_ENABLED=1 only: and when the money goes in and where they will see it, copy/goalPlan.ts STARTED_NEXT.)
+  if (!linkingGoal(c)) await say(c, 'goal_update', `${copy.goalUpdate({ kind: 'started', goal, budgetNow: change.snapshot.plan.budget, leftThisWeek: capByBalance(state, change.snapshot.day).day.remainingWeek })}${goalPlanOn() ? `\n${goalPlanCopy.STARTED_NEXT}` : ''}`);
 }
 
 async function addMoneyToGoal(c: Ctx, goalName: string | undefined, amount: Pence): Promise<void> {

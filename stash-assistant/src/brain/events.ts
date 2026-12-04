@@ -5,7 +5,9 @@ import * as copy from '../copy/messages';
 import { newThingLead } from '../copy/afford';
 import * as stsCopy from '../copy/safeToSpend';
 import { overAlertCategoryLine } from '../copy/plan';
-import { safeToSpendOn } from '../features';
+import { goalPlanOn, safeToSpendOn } from '../features';
+import { goalAfterOver } from './goalPlan';
+import { overLine as goalOverLine } from '../copy/goalPlan';
 import { overWorthSaying } from './safeToSpend';
 import { sentDay, tomorrowByBalance } from '../engine/balanceCap';
 import { BY_BALANCE } from '../copy/balance';
@@ -106,8 +108,16 @@ export async function afterNewTxns(
         // (Live, 3 Dec 2026: "left for the week" never more than the money in their current accounts. engine/balanceCap.ts sentDay.)
         const said = sentDay(state, after.day);
         const tomorrow = tomorrowByBalance(after.plan, after.day, said);
+        // GOAL_PLAN_ENABLED=1 only (owner, 4 Dec 2026): what going over does to this week's goal money. Nothing while the week still
+        // holds; once the week itself is over, what Sunday now pays in (engine/goals.ts settleGoals, the rule Sunday uses). Not when the
+        // figures were lowered to the money they hold (the over figure said is then not the week's own).
+        const goalMoney = goalPlanOn() && said.cap === undefined ? goalAfterOver(state.goals, after.day.overWeek ? -after.day.remainingWeek : 0) : undefined;
+        const goalTail = goalMoney && goalMoney.total > 0
+          ? goalOverLine({ ...(goalMoney.paid.length === 1 ? { name: goalMoney.paid[0].name } : {}), total: goalMoney.total, got: goalMoney.got, overWeek: after.day.overWeek })
+          : undefined;
+        const tails = [tipped ? overAlertCategoryLine(tipped) : undefined, goalTail].filter(Boolean).join('\n');
         const overText = `${safeToSpendOn()
-          ? stsCopy.overAlert({ day: said.day, tomorrow, ...(tipped ? { tail: overAlertCategoryLine(tipped) } : {}) })
+          ? stsCopy.overAlert({ day: said.day, tomorrow, ...(tails ? { tail: tails } : {}) })
           : copy.overAlert({ day: said.day, tomorrow, ...(tipped ? { category: tipped } : {}) })}${said.cap !== undefined ? `\n${BY_BALANCE}` : ''}`;
         const m = await send('over_alert', overText, templateOpts(overAlertTemplate(said.day)));
         if (deliveryNotSent(m)) {

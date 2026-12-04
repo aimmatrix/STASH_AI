@@ -37,6 +37,7 @@ export const FEATURE_FLAGS = [
   'PEOPLE_MONEY_ENABLED',  // owner (3 Dec 2026): money from people, when it is more than the pay Stash counts, is asked about once and planned on a quiet month (engine/income.ts PEOPLE_MONEY_RULE, brain/peopleMoney.ts)
   'NOTIFY_PREFS_ENABLED',  // owner request (3 Dec 2026): the person picks which messages Stash sends by itself, and can ask for a text each time money comes in (brain/notifyTurn.ts, brain/moneyInNote.ts)
   'UK_BANKS_ONLY',         // owner request (3 Dec 2026): every new person banks in the UK, whatever country their number is from: no country question, no "reply 2 for Nigeria" (bank/countries.ts countryList)
+  'GOAL_PLAN_ENABLED',     // owner request (4 Dec 2026): a saving goal is a plan inside the week: offered at sign-up and in HELP, read back with the new daily figure, named in the Monday message and the over-the-day note, and paid in on Sunday only from what the week kept (brain/goalPlan.ts, copy/goalPlan.ts; needs SAFE_TO_SPEND_ENABLED)
 ] as const;
 
 export type FeatureFlag = (typeof FEATURE_FLAGS)[number];
@@ -132,6 +133,22 @@ export function coreThreeOn(env: Env = process.env): boolean {
  */
 export function safeToSpendOn(env: Env = process.env): boolean {
   return featureOn(env, 'SAFE_TO_SPEND_ENABLED');
+}
+
+/**
+ * GOAL_PLAN_ENABLED (owner request, 4 Dec 2026: "the goal set up a plan to help them reach it", using the weekly and daily safe-to-spend
+ * figures). Goals were never switched off (a person could always text "save £500 for a holiday"), but nothing offered one and the week's
+ * own messages never named it. On, with SAFE_TO_SPEND_ENABLED:
+ *   - sign-up's first look and HELP say how to start one, and a reply model may say so too (brain/prompt.ts GOAL_START_RULE);
+ *   - the plan read back at set-up says the new daily figure beside the weekly one, and the "it's on" reply says when the money goes in;
+ *   - the Monday message names the goal: what is saved, what goes in on Sunday, and whether it is on track for its date;
+ *   - the over-the-day note says what going over does to this week's goal money (nothing, while the week still holds);
+ *   - on Sunday a goal is paid only from what the week kept: going over the week comes out of that week's goal money first, and the
+ *     review says what went in (engine/goals.ts settleGoals). Unset, a goal gets its weekly amount whatever was spent, as before.
+ * Every figure is the engine's. Off unless exactly '1' (and SAFE_TO_SPEND_ENABLED=1): unset, every message and stored figure is as before.
+ */
+export function goalPlanOn(env: Env = process.env): boolean {
+  return safeToSpendOn(env) && featureOn(env, 'GOAL_PLAN_ENABLED');
 }
 
 /**
