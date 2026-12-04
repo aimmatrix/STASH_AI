@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { chat } from './support/chat';
 import { FakeLlm } from '../src/brain/llm';
-import { buildReplySystemPrompt, NO_GOALS_RULE } from '../src/brain/prompt';
+import { buildReplySystemPrompt, GOAL_START_RULE, NO_GOALS_RULE } from '../src/brain/prompt';
 import type { ChatContext } from '../src/types';
 
 const SWITCHES = ['CORE_THREE_ENABLED', 'REQUESTS_ENABLED', 'OPEN_CHAT_ENABLED', 'DATA_VIEW_ENABLED', 'NOTIFY_PREFS_ENABLED', 'CONVO_MEMORY_ENABLED', 'CONVO_TOPIC_ENABLED', 'SAFE_TO_SPEND_ENABLED', 'BALANCE_ENABLED'];
@@ -90,8 +90,17 @@ describe('what a model is told about goals', () => {
       process.env.CORE_THREE_ENABLED = '1';
       expect(buildReplySystemPrompt(ctx)).toContain(NO_GOALS_RULE);
       expect(buildReplySystemPrompt({ ...ctx, goals: [{ name: 'Holiday', status: 'active', target: 50_000, saved: 0, weeklyContribution: 1_000 }] } as unknown as ChatContext)).not.toContain(NO_GOALS_RULE);
+      // GOAL_PLAN_ENABLED=1 (with SAFE_TO_SPEND_ENABLED=1): a goal can be started, so the model is told how instead, and only with no goal of theirs.
+      process.env.SAFE_TO_SPEND_ENABLED = '1';
+      process.env.GOAL_PLAN_ENABLED = '1';
+      expect(buildReplySystemPrompt(ctx)).toContain(GOAL_START_RULE);
+      expect(buildReplySystemPrompt(ctx)).not.toContain(NO_GOALS_RULE);
+      expect(buildReplySystemPrompt({ ...ctx, goals: [{ name: 'Holiday', status: 'active', target: 50_000, saved: 0, weeklyContribution: 1_000 }] } as unknown as ChatContext)).not.toContain(GOAL_START_RULE);
+      delete process.env.SAFE_TO_SPEND_ENABLED;
+      delete process.env.GOAL_PLAN_ENABLED;
       delete process.env.CORE_THREE_ENABLED;
       expect(buildReplySystemPrompt(ctx)).not.toContain(NO_GOALS_RULE);
+      expect(buildReplySystemPrompt(ctx)).not.toContain(GOAL_START_RULE);
     } finally {
       if (was === undefined) delete process.env.CORE_THREE_ENABLED; else process.env.CORE_THREE_ENABLED = was;
     }
