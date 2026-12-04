@@ -106,7 +106,7 @@ import { amountWords, checkActionSay, readActionWords, type ActionRewrite } from
 import * as actionCopy from '../copy/actionWords';
 import { NEEDS_BANK, NEEDS_BANK_LINK, NEEDS_PAY_BANK, SEND_NOT_YET } from '../copy/sendMoney';
 import { nextLinkCanPay } from '../bank/linkPays';
-import { sendBetaReply } from './sendBetaTurn';
+import { canPayNow, sendBetaReply, sendNowReply } from './sendBetaTurn';
 import { cancelNothingBookedReply, scheduledCancelReply, scheduledListTurn } from './sendLater';
 import { secretTurn } from './secretTurn';
 import { crisisClearsFlow, crisisReply } from './crisisTurn';
@@ -465,6 +465,12 @@ function zeroSpendSaid(t: string): boolean {
 // ---------------------------------------------------------------------------
 
 /** A laugh and nothing else: "lol", "lmao", "haha", "hehe". */
+const DAY_HELLO = /^(?:good (?:morning|afternoon|evening)|morning|afternoon|evening|gm)(?: stash| all| everyone)?$/;
+/** A bare hello ("hi", "good morning"), never "how are you", which has its own answer. */
+function helloOnly(raw: string): boolean {
+  const t = normaliseText(raw).replace(/[!.]+$/, '').trim();
+  return DAY_HELLO.test(t) || (isGreeting(t) && !/\bhow are\b/.test(t));
+}
 const DUE_NOW = /^(?:(?:do i have |have i got |are there |is there )?(?:any|anything)(?: bills?| payments?| direct debits?)? (?:due|to pay|coming out|going out)|what (?:bills?|payments?|direct debits?) (?:are |do i have |have i got )?(?:due|to pay|coming out|going out)|what do i (?:have|need) to pay|what have i got to pay)(?: this week| soon| now)?$/;
 const BARE_LAUGH = /^(?:lo+l+|lmao+|lmfao+|(?:ha){2,}h?|(?:he){2,}|hehe+)$/;
 
@@ -761,6 +767,9 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
     // "not yet", by rules (brain/sendBetaTurn.ts). Never mid-step: an open flow or the link step reads its own answer.
     const notYet = !state.flow && !isLinking(state) ? sendBetaReply(state, raw) : null;
     if (notYet) { c.readOnly = true; return sayIt('reply', notYet); }
+    // (Live, 4 Dec 2026: a person whose bank can pay asked why or when they can send, and a model said "coming soon".)
+    const sendNow = !state.flow && !isLinking(state) ? sendNowReply(state, raw) : null;
+    if (sendNow) { c.readOnly = true; return sayIt('reply', sendNow); }
   }
   c.scam = scamLineFor(state, raw, c.now) ?? undefined; // security S6.3 (SCAM_GUARD_ENABLED=1 only; unset, always undefined)
   // Intent push (20 Nov 2026, brain/offer.ts): Stash's last message offered something ("Want to see where your money went this month?").
@@ -3257,6 +3266,10 @@ async function route(c: Ctx, raw: string): Promise<void> {
   }
   const plainAsk = !c.images && plainForCode(raw);
   if (plainAsk && (await askedAnswerTurn(c, raw, rr, snap, { waiting: !!waiting || !!open }))) return;
+  // (Live, 4 Dec 2026: "good morning" straight after an answer that ended on a question ("Want to see where your money went?") was read
+  // as an answer to it, and a model replied with the week's figures. A bare hello is a hello, by rules, whatever was said before. Here,
+  // after every access step (an ended trial, STOP, the link step), so those still say their own line to a "hi".)
+  if (!c.images && !state.flow && helloOnly(raw)) { c.readOnly = true; return say(c, 'reply', copy.smalltalk({ name: addressName(state) })); }
   if (!c.images && (await questionTurn(c, raw, rr, snap, !!waiting || !!open))) return;
   // (After the model: whatever it gave was not usable, so the code's own judgement of "is that bad?" may answer too.)
   // (Review fix 1, self-attack: the model was asked when questionTurn stored its read, even an empty one, c.classified null.)
@@ -5865,7 +5878,7 @@ async function execute(c: Ctx, intent: Intent, raw: string, snap: Snapshot): Pro
     case 'help': { // (P4 audit, PASSKEY_ENABLED=1 only: one more line naming NOT ME while a security notice is recent; unset, exactly help())
       // (Live findings L1, 19 Nov 2026: never the menu twice in a row. Straight after it, one line pointing at where to start.)
       // CORE_THREE_ENABLED=1 (owner decision, 23 Nov 2026): the three core features first, gated as the welcome is (copy/replies.ts coreHelp).
-      const menu = helpWithNotMe(state, coreThreeOn() ? copy.coreHelp({ ...linkingCopy.coreFeatureSet(state.profile.country ?? null), notify: notifyPrefsOn() }) : copy.help(helpFeatures()), c.now);
+      const menu = helpWithNotMe(state, coreThreeOn() ? copy.coreHelp({ ...linkingCopy.coreFeatureSet(state.profile.country ?? null), ...(canPayNow(state) ? { send: true, later: sendLaterOn(), sendBeta: false } : {}), notify: notifyPrefsOn() }) : copy.help(helpFeatures()), c.now);
       if (lastSaidBefore(c)?.text === menu) return say(c, 'reply', helpAgain());
       return say(c, 'reply', menu);
     }

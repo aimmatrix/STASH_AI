@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { chat } from './support/chat';
 import { FakeLlm } from '../src/brain/llm';
-import { sendBetaReply } from '../src/brain/sendBetaTurn';
+import { sendBetaReply, sendNowReply } from '../src/brain/sendBetaTurn';
 import { PAY_BILLS_NOT_YET, SCHEDULE_NOT_YET, SEND_NOT_YET, SEND_WHEN, SEND_WHY } from '../src/copy/sendMoney';
 import { CANT_MOVE_OWN } from '../src/copy/openChat';
 import { SEND_BETA_BULLET } from '../src/copy/replies';
@@ -87,6 +87,23 @@ describe('the beta: Stash cannot move money yet, and says so every time', () => 
       expect((await w.say(text)).join('\n'), text).not.toMatch(/in beta/);
     }
     expect((await w.say('help')).join('\n')).not.toContain(SEND_BETA_BULLET);
+  });
+
+  it('a person with an earlier bank that CAN pay is told how to send, and their help list offers it (live, 4 Dec 2026)', async () => {
+    const { w, llm } = await beta();
+    w.s().bank = { provider: 'plaid', id: 'bplaid', institution: 'Monzo', status: 'ok', ownNames: [], credential: 'sealed-x', accounts: [{ id: 'p1', type: 'TRANSACTION', name: 'Current', balance: 11000, currency: 'GBP' }] } as never;
+    for (const text of ['why cant i send money', 'when can i send money']) {
+      const said = (await w.say(text)).join('\n');
+      expect(said, text).toMatch(/^You can send money from your bank now\. Just text it, like "send £20 to Jay"/);
+      expect(said, text).not.toMatch(/in beta|coming soon/);
+    }
+    expect(llm.classifyCalls.length + llm.replyCalls.length).toBe(0);
+    const help = (await w.say('help')).join('\n');
+    expect(help).toMatch(/Send money/);
+    expect(help).not.toContain(SEND_BETA_BULLET);
+    // (Someone whose bank cannot pay never hears "you can send now".)
+    const other = await beta();
+    expect(sendNowReply(other.w.s(), 'why cant i send money', { ...BETA, SEND_MONEY_ENABLED: '1' })).toBeNull();
   });
 
   it('with sending switched off altogether, nothing changes', async () => {

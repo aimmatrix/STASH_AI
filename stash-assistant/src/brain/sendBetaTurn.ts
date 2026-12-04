@@ -12,6 +12,7 @@ import { nextLinkCanPay } from '../bank/linkPays';
 import { banksOf } from '../bank/banks';
 import { PAY_BILLS_NOT_YET, SCHEDULE_NOT_YET, SEND_NOT_YET, SEND_WHEN, SEND_WHY } from '../copy/sendMoney';
 import { CANT_MOVE_OWN } from '../copy/openChat';
+import { howToCopy as howTo } from '../copy/howTo';
 
 /** Sending is switched on, but no bank this person has can pay and the next one they link could not either (bank/linkPays.ts). */
 export function cannotPayYet(state: UserState, env: Record<string, string | undefined> = process.env): boolean {
@@ -46,6 +47,21 @@ const COST = [
   /^(?:is|are|does|do|will)\b.*\b(?:sending money|send money|(?:bank |money )?transfers?)\b.*\b(?:free|cost|charge|charged|fees?)\b/,
   /^how much (?:does|do|is|are|will)\b.*\b(?:send(?:ing)? money|(?:bank |money )?transfers?)\b/,
 ];
+
+/** This person has a bank that can pay (an earlier link), so sending works for them whatever the next link could do. */
+export function canPayNow(state: UserState, env: Record<string, string | undefined> = process.env): boolean {
+  return sendMoneyOn(env) && banksOf(state).some((b) => b.provider === 'plaid' && !!b.credential);
+}
+
+/**
+ * Live, 4 Dec 2026: on an account whose bank CAN pay, "why can't i send money" and "when can i send money" went to a model, which said
+ * sending is "coming soon". For them it is here: how to do it, by rules. Null for anyone else and any other text.
+ */
+export function sendNowReply(state: UserState, raw: string, env: Record<string, string | undefined> = process.env): string | null {
+  const t = normaliseText(String(raw ?? '')).replace(/[?!.]+/g, ' ').replace(/\s+/g, ' ').trim().replace(LEAD, '');
+  if (!t || t.split(' ').length > 20 || !canPayNow(state, env)) return null;
+  return WHY.some((re) => re.test(t)) || WHEN.some((re) => re.test(t)) ? `You can send money from your bank now. ${howTo.SEND}` : null;
+}
 
 /** The fixed line for a text that asks Stash to pay or move money while it cannot yet, or null (not one, or this person can send). */
 export function sendBetaReply(state: UserState, raw: string, env: Record<string, string | undefined> = process.env): string | null {
