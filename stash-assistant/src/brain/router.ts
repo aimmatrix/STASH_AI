@@ -107,7 +107,7 @@ import { amountWords, checkActionSay, readActionWords, type ActionRewrite } from
 import * as actionCopy from '../copy/actionWords';
 import { NEEDS_BANK, NEEDS_BANK_LINK, NEEDS_PAY_BANK, SEND_NOT_YET } from '../copy/sendMoney';
 import { nextLinkCanPay } from '../bank/linkPays';
-import { canPayNow, sendBetaReply, sendNowReply } from './sendBetaTurn';
+import { canPayNow, cannotPayYet, sendBetaReply, sendNowReply } from './sendBetaTurn';
 import { cancelNothingBookedReply, scheduledCancelReply, scheduledListTurn } from './sendLater';
 import { secretTurn } from './secretTurn';
 import { crisisClearsFlow, crisisReply } from './crisisTurn';
@@ -713,7 +713,8 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   if (await lockTurn(state, raw, { deps, now: c.now, say: sayIt })) return; // security S4.2 / S4.3 (PASSKEY_ENABLED=1 only)
   if (await notMeSendTurn(state, raw, { deps, userId: c.userId, now: c.now, linking: isLinking(state), say: sayIt })) return; // hardening B1: NOT ME, a rule
   if (await dataTurn(state, raw, { deps, now: c.now, say: sayIt })) return; // security S6.1 (DATA_VIEW_ENABLED=1 only): what data, export
-  if (await safetyTurn(raw, sayIt)) return; // security S6.2 (SAFETY_ANSWERS_ENABLED=1 only): straight answers about safety
+  // (4 Dec 2026: someone whose bank cannot pay yet keeps the beta's "not yet" line for "can you move my money": sendBetaTurn.ts cannotPayYet.)
+  if (await safetyTurn(raw, sayIt, undefined, { cannotPay: cannotPayYet(state) })) return; // security S6.2 (SAFETY_ANSWERS_ENABLED=1 only): straight answers about safety
   // Conversation memory (owner, 2 Dec 2026; brain/carryOn.ts): an inline reply to an earlier bubble that is no bare answer ("cancel this
   // one" on a booking, "actually 9" on their own request, "do this again") is read WITH that bubble first: the rules below only ever
   // look at the latest thing. The full sentence it comes to is routed as if typed; null, and the text is read exactly as before.
