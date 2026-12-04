@@ -34,6 +34,16 @@ export function alertTextTo(env: Env): string | null {
   return raw && /^\+\d{8,15}$/.test(raw) ? raw : null;
 }
 
+/**
+ * Owner request, 4 Dec 2026 (brain/reportTurn.ts): where a report from the chat is texted. REPORT_TEXT_TO when set (another number than
+ * the alerts), else ALERT_TEXT_TO; null when neither is a number with its country code.
+ */
+export function reportTextTo(env: Env): string | null {
+  const raw = env.REPORT_TEXT_TO?.trim();
+  if (raw) return /^\+\d{8,15}$/.test(raw) ? raw : null;
+  return alertTextTo(env);
+}
+
 export interface Alerts {
   /** The health now: posts only on a change (into or out of degraded), at most once per ALERT_MIN_GAP_MS. */
   health(ok: boolean, reasons: string[]): void;
