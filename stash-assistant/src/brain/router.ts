@@ -98,7 +98,7 @@ import { requestLinkFor } from '../request/token';
 import { currencyOf } from './payeeTurn';
 import { remindTurn } from './remindTurn';
 import { notifyTurn } from './notifyTurn';
-import { noticingTurn } from './noticingTurn';
+import { noticingEarly, noticingTurn } from './noticingTurn';
 import { SEND_FLOW_MS, balanceLine, canSend, heldSendDetails, holdSendDetails, notMeSendTurn, payeeBook, pendingCancelReply, readSendSentence, sendMoneyTurn } from './sendMoneyTurn';
 import { NOT_PEOPLE, looseSentence, readLooseSend } from './sendLoose';
 import { enoughAsAfford, readEnoughToSend, readSendOpener } from './moneyTalk';
@@ -807,6 +807,11 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
     const snapFor = (): Snapshot => (snapNow ??= refresh(state, c.now));
     const about = aboutReply(state, raw, c.now, snapFor);
     if (about) { c.readOnly = true; return sayIt('reply', about); }
+    // NOTICING_ENABLED=1 only (brain/noticingTurn.ts noticingEarly): a habit they want to change ("I want to stop getting takeaways") is
+    // answered from their own figures and kept count of, before the general habit guidance below; and "that's not right" straight after a
+    // habit Stash told them about drops that habit. Unset, null before anything is read.
+    const early = noticingEarly(state, raw, { snap: snapFor, linking: isLinking(state), now: c.now });
+    if (early) return early.namesPayments ? sayLocked(c, 'payments', 'reply', early.reply) : sayIt('reply', early.reply);
     const guide = updatesStopped(state.profile, c.now) ? null : guidanceReply(state, raw, c.now, snapFor);
     if (guide) { c.readOnly = true; return sayIt('reply', guide); }
     // Terra round 3 (S2): how to do something Stash does ("what do i need to do to send money"): the words to text, never a model's no.
@@ -3030,10 +3035,11 @@ async function route(c: Ctx, raw: string): Promise<void> {
   // updates, I want daily ones", "my notifications". Rules only; unset, null before anything is read.
   { const np = c.images ? null : notifyTurn(state, raw, { linking: isLinking(state) }); if (np) return say(c, 'reply', np.reply); }
   // NOTICING_ENABLED=1 only (owner request, 5 Dec 2026; brain/noticingTurn.ts): "what have you noticed", "my habits": the habits Stash
-  // worked out from their own payments, by rules. Read-only but for marking them told; unset, null before anything is read.
+  // worked out from their own payments, by rules; a yes or no to one it asked about ("Is that a regular thing for you?"); and a habit they
+  // want to change ("I want fewer takeaways", brain/aims.ts). Unset, null before anything is read.
   {
-    const nt = c.images ? null : noticingTurn(state, raw, { snap, linking: isLinking(state) });
-    if (nt) { c.readOnly = true; return nt.namesPayments ? sayLocked(c, 'payments', 'reply', nt.reply) : say(c, 'reply', nt.reply); }
+    const nt = c.images ? null : noticingTurn(state, raw, { snap, linking: isLinking(state), now: c.now, answer: plainYes(raw) ? 'yes' : plainNo(raw) ? 'no' : null });
+    if (nt) { return nt.namesPayments ? sayLocked(c, 'payments', 'reply', nt.reply) : say(c, 'reply', nt.reply); }
   }
 
   // 1c. Task 11.4 (SPLIT_ENABLED=1, a split_paid question waiting): "yes half of it", "yes 10", "paid 10", "Jay paid £10" are read for

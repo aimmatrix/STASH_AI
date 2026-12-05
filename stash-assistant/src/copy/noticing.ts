@@ -2,6 +2,7 @@
 // as a fact with its own figures, never as something done wrong, and never with a question mark (so it can ride on any message).
 // Every figure comes from the notice; nothing is worked out here except a half or a difference of figures the notice holds.
 import type { ChargeType, Every, Notice, NoticeTopic, Subject } from '../brain/noticing';
+import type { Pence } from '../types';
 import { SMALL_WINDOW_DAYS } from '../brain/noticing';
 import { listBlock, money, paragraphs } from './format';
 
@@ -100,6 +101,90 @@ export const HOW_TO = 'Text "my habits" to see what else I\'ve spotted, or "stop
 
 /** The same without the way to stop them: said when notification choices are not switched on (NOTIFY_PREFS_ENABLED unset), so nothing is promised that is not read. */
 export const HOW_TO_LIST = 'Text "my habits" to see what else I\'ve spotted.';
+/** How to tell Stash a habit they want to change (brain/aims.ts). */
+export const INVITE = 'If you\'d like to change one, tell me, like "I want fewer takeaways".';
+
+// ---- not sure: asked, never assumed ------------------------------------------------------------------------------------------------
+
+/** The question itself (also how a later yes or no is known to be about it). */
+export const ASK_MARK = 'Is that a regular thing for you?';
+/** A rhythm Stash is not sure about, as a question (the one '?' of its message). */
+export function noticeAsk(n: Extract<Notice, { kind: 'rhythm' }>): string {
+  return `I might be wrong on this one, so I'll ask: it looks like ${rhythmWords(n.subject, n.every)}, around ${money(n.typical)} a time. ${ASK_MARK}`;
+}
+/** They said yes: it is a habit. */
+export function askYes(n: Extract<Notice, { kind: 'rhythm' }>): string {
+  return `Thanks, that helps. It comes to about ${money(n.monthly)} a month. ${INVITE}`;
+}
+/** They said yes, and the payments have since stopped showing it. */
+export const ASK_YES_PLAIN = `Thanks, that helps. ${INVITE}`;
+/** They said no, or "that's not right" about one Stash had said. */
+export const ASK_NO = "Thanks for telling me. I'll leave that one out.";
+
+// ---- a habit they want to change (brain/aims.ts) -------------------------------------------------------------------------------------
+
+const AIM_SAID: Record<NoticeTopic, { less: string; stop: string }> = {
+  takeaway: { less: 'fewer takeaways', stop: 'no more takeaways' },
+  meal_out: { less: 'eating out less', stop: 'no more eating out' },
+  coffee: { less: 'fewer coffees out', stop: 'no more coffees out' },
+  taxis: { less: 'fewer taxis', stop: 'no more taxis' },
+  entertainment: { less: 'less on entertainment', stop: 'nothing on entertainment' },
+  groceries: { less: 'less on groceries', stop: 'less on groceries' },
+  shopping: { less: 'less shopping', stop: 'no more shopping' },
+};
+const times = (n: number): string => (n === 1 ? '1 time' : `${n} times`);
+
+export interface AimSaid { topic: NoticeTopic; mode: 'less' | 'stop'; usualWeek: Pence; usualTimes: number }
+/** What an aim is set against right now: `days` since it was set (7 at most) with what went on it in them. */
+export interface AimNow { days: number; total: Pence; times: number }
+
+/** "Got it: fewer takeaways." with what it has been costing, so the aim starts from their own figure. */
+export function aimSet(a: AimSaid): string {
+  const head = `Got it: ${AIM_SAID[a.topic][a.mode]}.`;
+  if (a.usualWeek <= 0) return `${head} I've not seen much spending on ${TOPIC_SAID[a.topic]} in the last 8 weeks, so you're starting from a good place. I'll tell you each week how it's going.`;
+  return `${head} Over the last 8 weeks ${TOPIC_SAID[a.topic]} came to about ${money(a.usualWeek)} a week (${times(a.usualTimes)} in all). I'll tell you each week how it's going. Text "my aims" to see it any time.`;
+}
+
+/** One aim as a line: the last days against what it was before. Never a telling-off: a week that went over is only its figures. */
+export function aimLine(a: AimSaid, now: AimNow): string {
+  const name = cap(TOPIC_SAID[a.topic]);
+  const usual = a.usualWeek > 0 ? ` Before, it was about ${money(a.usualWeek)} a week` : '';
+  if (now.days <= 0) return `${name}: you set this today.${usual ? `${usual}.` : ''}`;
+  const span = now.days >= 7 ? 'the last 7 days' : now.days === 1 ? 'since yesterday' : `the last ${now.days} days`;
+  const spent = now.times === 0 ? 'nothing' : `${money(now.total)} (${times(now.times)})`;
+  const head = `${name}, ${span}: ${spent}.`;
+  if (!usual) return head;
+  const kept = Math.floor((a.usualWeek - now.total) / 100) * 100;
+  return now.days >= 7 && kept >= 100 && now.total <= a.usualWeek * 0.9 ? `${head}${usual}, so that's about ${money(kept)} kept.` : `${head}${usual}.`;
+}
+
+export const AIMS_HEADING = "Here's how it's going:";
+export function aimsList(lines: readonly string[]): string {
+  return lines.length === 1 ? lines[0] : listBlock(AIMS_HEADING, lines);
+}
+/** "my aims" with none set. */
+export const AIMS_NONE = 'You\'ve not told me one yet. Tell me what you\'d like to change, like "I want fewer takeaways".';
+/** A fourth aim: three at once is plenty. */
+export function aimsFull(n: number): string {
+  return `You've got ${n} on the go, which is plenty to work on at once. Text "drop" and one of them to swap, like "drop takeaways".`;
+}
+export function aimDropped(topic: NoticeTopic): string {
+  return `Done. I've stopped keeping count of ${TOPIC_SAID[topic]}.`;
+}
+/**
+ * They want to change something and did not say what ("I want to spend less"): asked, never guessed. `seen`: up to two regular
+ * kinds of spending Stash has noticed, with what each comes to a month, so the question starts from their own money.
+ */
+export const WHICH_MARK = 'Which spending would you like to change?';
+export function aimWhich(seen: readonly { topic: NoticeTopic; monthly: Pence }[]): string {
+  const from = seen.length === 0 ? ''
+    : ` Your biggest regular ${seen.length === 1 ? 'one is' : 'ones are'} ${seen.map((x) => `${TOPIC_SAID[x.topic]} (about ${money(x.monthly)} a month)`).join(' and ')}.`;
+  return `${WHICH_MARK}${from} I can keep count of takeaways, eating out, coffee, taxis, shopping, entertainment or groceries. Tell me like "fewer takeaways".`;
+}
+/** An aim as one plain sentence for a reply model's facts. */
+export function aimFact(a: AimSaid, now: AimNow): string {
+  return `They told Stash they want ${AIM_SAID[a.topic][a.mode]}. ${aimLine(a, now)}`;
+}
 
 /**
  * A notice as its own message, or as a line riding the day's message: "Something I've noticed: you eat out about every 2 weeks…".
@@ -127,15 +212,19 @@ export function noticeLine(n: Notice): string {
 }
 
 export const LIST_HEADING = "Here's what I've noticed in your spending:";
-export const LIST_CLOSING = 'Ask me about any of them, like "how do I spend less on takeaways".';
+export const LIST_CLOSING = INVITE;
 /** Too little of their bank has been read for a habit to show. */
 export const NOT_YET = "I've not seen enough of your payments to spot habits yet. Give me a few weeks and I'll tell you what I find.";
 /** Enough has been read, and nothing stands out. */
 export const NOTHING = "Nothing stands out right now: no habit that's costing more than you'd expect. I'll tell you when I spot one.";
 
-/** The reply to "what have you noticed": the notices as a list, the costliest first. */
-export function noticedList(notices: readonly Notice[]): string {
-  return listBlock(LIST_HEADING, notices.map(noticeLine), LIST_CLOSING);
+/**
+ * The reply to "what have you noticed": the notices as a list, the costliest first. `ask`: one Stash is not sure about, asked in
+ * place of the closing line (a message has one question at most).
+ */
+export function noticedList(notices: readonly Notice[], ask?: Extract<Notice, { kind: 'rhythm' }>): string {
+  if (notices.length === 0 && ask) return noticeAsk(ask);
+  return listBlock(LIST_HEADING, notices.map(noticeLine), ask ? noticeAsk(ask) : LIST_CLOSING);
 }
 
 /** A notice as one plain sentence for a reply model's facts (brain/openChat.ts): the fact only, no opening and no advice. */
