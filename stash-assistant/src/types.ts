@@ -1941,6 +1941,20 @@ export interface UserFlags {
   noticedWeek?: IsoDay;
   /** How many notices have gone by themselves (the first ones end with how to see the rest and how to stop them). */
   noticedSent?: number;
+  /**
+   * What they said about a notice ("Is that a regular thing for you?" yes or no, or "that's not right" after one was said): a 'no' is
+   * never said or asked again; a 'yes' to one Stash was not sure about makes it a habit it may say.
+   */
+  noticedAnswers?: { key: string; answer: 'yes' | 'no'; day: IsoDay }[];
+  /** The notice last said by itself or asked about, and when: a yes, a no or "that's not right" soon after is about it (`asked`: it was a question). */
+  noticedAsk?: { key: string; at: IsoTime; asked: boolean };
+  /**
+   * The habits they told Stash they want to change ("I want fewer takeaways"): the kind of spending, less or none, the day they said
+   * it, and what it was costing a week over the eight weeks before (with how many payments), which each week is set against.
+   */
+  noticedAims?: { topic: string; mode: 'less' | 'stop'; since: IsoDay; usualWeek: Pence; usualTimes: number }[];
+  /** "Which spending would you like to change?" was asked at this time: a kind of spending named next is the answer. */
+  noticedAimAsk?: { at: IsoTime; mode: 'less' | 'stop' };
 }
 
 // (declaration merging: run 10 task 28.1, CONVO_TOPIC_ENABLED=1 only; never written with the switch unset)
