@@ -8,18 +8,24 @@
 //                                                                            a fact; a yes makes it one, a no drops it for good
 //   "that's not right" after a notice                                     -> that notice is dropped
 //   "I want fewer takeaways", "my aims", "drop takeaways"                 -> a habit they want to change (brain/aims.ts), counted each week
+//   "one takeaway a week", "less at Amazon"                               -> the same with a weekly limit, or for one shop they pay at
+//   "I want to cook at home more"                                         -> proposed as fewer takeaways and ASKED; a yes sets it
+//   "stop telling me about coffee"                                        -> that subject is never brought up again (until they say so)
+//   the bank has not been read lately                                     -> nothing is sent by itself, and an aim is not counted
 //
 // Rules only: the ask is read by fixed shapes that cover the whole text, so nothing a person types is an instruction to a model, and
 // "what did I spend on takeaways" is never read here. With the switch unset every function returns null before reading anything.
 import type { IsoDay, IsoTime, Pence, Snapshot, UserState } from '../types';
 import { addDays, diffDays, toLocalIsoDay, weekStartOf, weekdayOf } from '../clock';
+import { banksOf } from '../bank/banks';
 import { timeZoneFor } from '../bank/countries';
 import { noticingOn, notifyPrefsOn } from '../features';
 import { privateModeOn } from '../lock/privateMode';
 import * as copy from '../copy/noticing';
+import { shopLabel } from '../prices/book';
 import { checkMessage } from '../copy/format';
-import { AIMS_MAX, AIM_BASELINE_DAYS, aimNow, aimsOf, newAim, readAim, type Aim } from './aims';
-import { RHYTHM_MIN_HISTORY_DAYS, detectNotices, freshNotices, markTold, noticeAmounts, noticeCounts, pickNotice, type Notice, type NoticeTopic } from './noticing';
+import { AIMS_MAX, AIM_BASELINE_DAYS, aimNow, aimsOf, newAim, readAim, shopAimed, sameShop, type Aim, type AimRead } from './aims';
+import { RHYTHM_MIN_HISTORY_DAYS, detectNotices, freshNotices, markTold, noticeAmounts, noticeCounts, noticeSubject, pickNotice, type Notice, type NoticeTopic } from './noticing';
 import { wants } from './notifyPrefs';
 import { normaliseText } from './rules';
 
@@ -73,18 +79,25 @@ export const NOTICED_ANSWER_MS = 48 * 60 * 60 * 1000;
 export const NOTICE_NO_DAYS = 365;
 /** How many answers are remembered. */
 export const NOTICED_ANSWERS_KEEP = 40;
+/** How many switched-off subjects are remembered. */
+export const NOTICED_MUTED_KEEP = 20;
+/** A bank read this many days ago or more is too old to count from. */
+export const BANK_STALE_DAYS = 2;
+/** With no payment of any kind in this many days, the bank is not showing Stash what is being spent. */
+export const BANK_QUIET_DAYS = 7;
 
 const dayOf = (state: UserState, at: Date): IsoDay => toLocalIsoDay(at, timeZoneFor(state.profile));
 
 /**
  * What Stash notices for this person right now, the costliest first, with what they have said about each applied: one they said is
- * wrong is left out, and one Stash was not sure about that they said yes to is a habit like any other.
+ * wrong or asked not to hear about is left out, and one Stash was not sure about that they said yes to is a habit like any other.
  */
 export function noticesFor(state: UserState, snap: Snapshot): Notice[] {
   const answers = state.flags.noticedAnswers ?? [];
   const no = new Set(answers.filter((a) => a.answer === 'no' && diffDays(a.day, snap.today) < NOTICE_NO_DAYS).map((a) => a.key));
   const yes = new Set(answers.filter((a) => a.answer === 'yes').map((a) => a.key));
-  return detectNotices(snap.analysis, state.profile.currency ?? 'GBP').filter((n) => !no.has(n.key)).map((n) => {
+  const muted = new Set(state.flags.noticedMuted ?? []);
+  return detectNotices(snap.analysis, state.profile.currency ?? 'GBP').filter((n) => !no.has(n.key) && !muted.has(noticeSubject(n))).map((n) => {
     if (n.kind !== 'rhythm' || !n.unsure || !yes.has(n.key)) return n;
     const { unsure: _asked, ...sure } = n;
     return sure;
@@ -147,7 +160,25 @@ export interface NoticingTurnInput {
   answer?: 'yes' | 'no' | null;
 }
 
-const said = (a: Aim): copy.AimSaid => ({ topic: a.topic, mode: a.mode, usualWeek: a.usualWeek, usualTimes: a.usualTimes });
+const said = (a: Aim): copy.AimSaid =>
+  ({ topic: a.topic, ...(a.shop ? { shop: a.shop } : {}), mode: a.mode, usualWeek: a.usualWeek, usualTimes: a.usualTimes, ...(a.target ? { target: a.target } : {}) });
+
+/**
+ * Can what was spent lately be counted as of `day`? No when a bank needs linking again, when one was last read BANK_STALE_DAYS ago or
+ * more, or when no payment of any kind has come in for BANK_QUIET_DAYS: then "nothing on takeaways this week" would be a guess, so an
+ * aim is not counted and nothing is sent by itself.
+ */
+export function bankReadable(state: UserState, snap: Snapshot, day: IsoDay): boolean {
+  if (banksOf(state).some((b) => b.status !== 'ok' || (b.lastSyncDay !== undefined && diffDays(b.lastSyncDay, day) >= BANK_STALE_DAYS))) return false;
+  const from = addDays(day, -BANK_QUIET_DAYS);
+  return snap.analysis.txns.some((t) => t.date >= from);
+}
+
+/** How an aim stands as of `day`, for the words: not counted (`stale`) when the bank cannot be read. */
+function standing(state: UserState, snap: Snapshot, a: Aim, day: IsoDay): copy.AimNow {
+  const now = aimNow(snap.analysis, a, day);
+  return now.days > 0 && !bankReadable(state, snap, day) ? { ...now, stale: true } : now;
+}
 
 /** The regular kinds of spending Stash is sure of, the costliest first, for "Which spending would you like to change?". */
 function seenTopics(state: UserState, snap: Snapshot): { topic: NoticeTopic; monthly: Pence }[] {
@@ -164,7 +195,50 @@ function openAimAsk(state: UserState, now: Date): NonNullable<UserState['flags']
   const pending = state.flags.noticedAimAsk;
   if (!pending) return undefined;
   const age = now.getTime() - Date.parse(pending.at);
-  return Number.isFinite(age) && age >= 0 && age <= NOTICED_ANSWER_MS && !askedSince(state, pending.at, copy.WHICH_MARK) ? pending : undefined;
+  return Number.isFinite(age) && age >= 0 && age <= NOTICED_ANSWER_MS && !askedSince(state, pending.at, pending.topic ? copy.PROPOSE_MARK : copy.WHICH_MARK) ? pending : undefined;
+}
+
+/** The aim these words are about, among the ones set. */
+function aimFor(aims: readonly Aim[], read: { topic?: NoticeTopic; words: string }): Aim | undefined {
+  return read.topic ? aims.find((x) => x.topic === read.topic) : aims.find((x) => sameShop(read.words, x.topic));
+}
+
+/** Sets an aim (or changes the one already set for that spending) and gives the reply. */
+function setAim(state: UserState, o: NoticingTurnInput, subject: { topic: string; shop?: string }, mode: 'less' | 'stop', target?: Aim['target']): NoticingTurnResult {
+  const aims = aimsOf(state);
+  delete state.flags.noticedAimAsk;
+  const have = aims.find((x) => x.topic === subject.topic);
+  if (have) {
+    // (Said again: the day it was set and what it is set against stay; a new limit replaces the old one, and one already set is kept.)
+    const next: Aim = target ? { ...have, mode: 'less', target } : have.target ? have : { ...have, mode };
+    state.flags.noticedAims = aims.map((x) => (x === have ? next : x));
+    const now = standing(state, o.snap, next, o.snap.today);
+    return { reply: target ? copy.aimChanged(said(next), now) : copy.aimLine(said(next), now), namesPayments: true };
+  }
+  if (aims.length >= AIMS_MAX) return { reply: copy.aimsFull(aims.length), namesPayments: false };
+  const aim = newAim(o.snap.analysis, subject, mode, o.snap.today, target);
+  state.flags.noticedAims = [...aims, aim];
+  return { reply: copy.aimSet(said(aim)), namesPayments: aim.usualWeek > 0 || !!aim.shop };
+}
+
+/** A subject they do or do not want to hear about. Null when the words name nothing Stash knows. */
+function muteTurn(state: UserState, read: Extract<AimRead, { kind: 'mute' }>, o: NoticingTurnInput): NoticingTurnResult | null {
+  const muted = state.flags.noticedMuted ?? [];
+  let subject = read.subject;
+  let name = subject ? copy.MUTE_SAID[subject] : undefined;
+  if (!subject) {
+    // A shop: one they pay at, or (to undo) one already switched off.
+    const shop = shopAimed(o.snap.analysis, read.words, o.snap.today);
+    const stored = muted.find((m) => sameShop(read.words, m));
+    if (shop) { subject = shop.topic; name = shop.shop; }
+    else if (!read.on && stored) { subject = stored; name = shopLabel(stored.slice('shop:'.length)); }
+  }
+  if (!subject || !name) return null;
+  const rest = muted.filter((m) => m !== subject);
+  if (read.on) state.flags.noticedMuted = [...rest, subject].slice(-NOTICED_MUTED_KEEP);
+  else if (rest.length > 0) state.flags.noticedMuted = rest;
+  else delete state.flags.noticedMuted;
+  return { reply: read.on ? copy.muted(name) : copy.unmuted(name), namesPayments: !read.subject };
 }
 
 /** A habit they want to change: set, asked about, listed or dropped. Null when the text is none of those. */
@@ -172,34 +246,43 @@ function aimTurn(state: UserState, raw: string, o: NoticingTurnInput): NoticingT
   const read = readAim(raw, openAimAsk(state, o.now));
   if (!read) return null;
   const aims = aimsOf(state);
-  const line = (a: Aim): string => copy.aimLine(said(a), aimNow(o.snap.analysis, a, o.snap.today));
+  const line = (a: Aim): string => copy.aimLine(said(a), standing(state, o.snap, a, o.snap.today));
+  /** What the words name: a kind of spending, or a shop they pay at. */
+  const subjectOf = (r: { topic?: NoticeTopic; words: string }): { topic: string; shop?: string } | null =>
+    (r.topic ? { topic: r.topic } : shopAimed(o.snap.analysis, r.words, o.snap.today));
   switch (read.kind) {
     case 'list':
       return aims.length === 0 ? { reply: copy.AIMS_NONE, namesPayments: false } : { reply: copy.aimsList(aims.map(line)), namesPayments: true };
     case 'progress': {
-      const a = aims.find((x) => x.topic === read.topic);
+      const a = aimFor(aims, read);
       return a ? { reply: line(a), namesPayments: true } : null;
     }
     case 'drop': {
-      if (!aims.some((x) => x.topic === read.topic)) return null;
-      state.flags.noticedAims = aims.filter((x) => x.topic !== read.topic);
-      return { reply: copy.aimDropped(read.topic), namesPayments: false };
+      const a = aimFor(aims, read);
+      if (!a) return null;
+      state.flags.noticedAims = aims.filter((x) => x !== a);
+      return { reply: copy.aimDropped(said(a)), namesPayments: !!a.shop };
     }
+    case 'mute':
+      return muteTurn(state, read, o);
     case 'which':
       state.flags.noticedAimAsk = { at: o.now.toISOString() as IsoTime, mode: read.mode };
       { const seen = seenTopics(state, o.snap); return { reply: copy.aimWhich(seen), namesPayments: seen.length > 0 }; }
-    case 'set': {
-      delete state.flags.noticedAimAsk;
+    case 'propose': {
+      // A habit to start that Stash can only see as less of something: said so, and asked. One already being counted is just shown.
       const have = aims.find((x) => x.topic === read.topic);
-      if (have) {
-        // (Said again: the day it was set and what it is set against stay; only less or none changes.)
-        state.flags.noticedAims = aims.map((x) => (x === have ? { ...x, mode: read.mode } : x));
-        return { reply: line({ ...have, mode: read.mode }), namesPayments: true };
-      }
+      if (have) return { reply: line(have), namesPayments: true };
       if (aims.length >= AIMS_MAX) return { reply: copy.aimsFull(aims.length), namesPayments: false };
-      const aim = newAim(o.snap.analysis, read.topic, read.mode, o.snap.today);
-      state.flags.noticedAims = [...aims, aim];
-      return { reply: copy.aimSet(said(aim)), namesPayments: aim.usualWeek > 0 };
+      state.flags.noticedAimAsk = { at: o.now.toISOString() as IsoTime, mode: 'less', topic: read.topic };
+      return { reply: copy.aimPropose(read.topic), namesPayments: false };
+    }
+    case 'unclear': {
+      const subject = subjectOf(read);
+      return subject ? { reply: copy.limitUnclear(read.topic ? { topic: read.topic } : { shop: subject.shop }, read.n), namesPayments: !!subject.shop } : null;
+    }
+    case 'set': {
+      const subject = subjectOf(read);
+      return subject ? setAim(state, o, subject, read.mode, read.target) : null;
     }
   }
 }
@@ -207,7 +290,9 @@ function aimTurn(state: UserState, raw: string, o: NoticingTurnInput): NoticingT
 /**
  * The reply to a text about what Stash has noticed, or null when the text is not one (routed as before):
  *  - a yes or a no to "Is that a regular thing for you?", or "that's not right" after a notice;
- *  - a habit they want to change ("I want fewer takeaways", "my aims", "drop takeaways");
+ *  - a yes or a no to "Shall I keep count of that?";
+ *  - a habit they want to change ("I want fewer takeaways", "one takeaway a week", "my aims", "drop takeaways"), or a subject they do not
+ *    want to hear about ("stop telling me about coffee");
  *  - "what have you noticed": the list. The notices shown are marked told, so the weekly one is something new; one Stash is not sure
  *    about is asked at the end, not listed.
  * Nothing is read while a flow is open, while linking a bank, paused or stopped.
@@ -223,6 +308,15 @@ export function noticingTurn(state: UserState, raw: string, o: NoticingTurnInput
       if (answer === 'no') return { reply: copy.ASK_NO, namesPayments: false };
       const n = noticesFor(state, o.snap).find((x) => x.key === ask.key);
       return n?.kind === 'rhythm' ? { reply: copy.askYes(n), namesPayments: true } : { reply: copy.ASK_YES_PLAIN, namesPayments: false };
+    }
+  }
+  // "Shall I keep count of that?" (a habit they want to start): a yes sets it, a no leaves it.
+  const proposed = openAimAsk(state, o.now);
+  if (proposed?.topic) {
+    const answer = answerOf(raw, o.answer ?? null, true);
+    if (answer) {
+      delete state.flags.noticedAimAsk;
+      return answer === 'yes' ? setAim(state, o, { topic: proposed.topic }, 'less') : { reply: copy.PROPOSE_NO, namesPayments: false };
     }
   }
   const aim = aimTurn(state, raw, o);
@@ -271,11 +365,13 @@ export interface NoticedDue {
  * one, they joined a few days ago, and there is something to say:
  *  - how each habit they want to change went over the last 7 days (once it has been set that long);
  *  - one notice not said in the last weeks: as a fact when Stash is sure, as a question when it is not.
- * Not in private mode (a shop and an amount are not put in a message that arrives by itself). The scheduler decides whether the day
+ * Not in private mode (a shop and an amount are not put in a message that arrives by itself), and not while the bank cannot be read. The scheduler decides whether the day
  * has room (the daily rule).
  */
 export function noticedDue(state: UserState, snap: Snapshot, day: IsoDay, at: Date = new Date(`${day}T12:00:00Z`)): NoticedDue | null {
   if (!noticingOn() || !wants(state, 'noticed') || privateModeOn(state)) return null;
+  // (A bank that has not been read lately: "nothing on takeaways this week" would be a guess, and so would any habit.)
+  if (!bankReadable(state, snap, day)) return null;
   const wd = weekdayOf(day);
   if (wd < NOTICED_FROM_WEEKDAY || wd > NOTICED_TO_WEEKDAY) return null;
   const week = weekStartOf(day);
@@ -327,11 +423,11 @@ export interface HabitFacts {
 export function habitFacts(state: UserState, snap: Snapshot): HabitFacts | null {
   if (!noticingOn() || privateModeOn(state)) return null;
   const notices = sureOf(noticesFor(state, snap)).slice(0, HABIT_FACTS_MAX);
-  const aims = aimsOf(state).map((a) => ({ a, now: aimNow(snap.analysis, a, snap.today) }));
+  const aims = aimsOf(state).map((a) => ({ a, now: standing(state, snap, a, snap.today) }));
   if (notices.length === 0 && aims.length === 0) return null;
   return {
     lines: [...notices.map(copy.noticeFact), ...aims.map(({ a, now }) => copy.aimFact(said(a), now))],
-    amounts: [...notices.flatMap(noticeAmounts), ...aims.flatMap(({ a, now }) => [a.usualWeek, now.total, Math.max(0, Math.floor((a.usualWeek - now.total) / 100) * 100)])],
-    counts: [...notices.flatMap(noticeCounts), ...aims.flatMap(({ a, now }) => [a.usualTimes, now.times, now.days, 7, AIM_BASELINE_DAYS / 7])],
+    amounts: [...notices.flatMap(noticeAmounts), ...aims.flatMap(({ a, now }) => [a.usualWeek, now.total, Math.max(0, Math.floor((a.usualWeek - now.total) / 100) * 100), ...(a.target?.amount !== undefined ? [a.target.amount] : [])])],
+    counts: [...notices.flatMap(noticeCounts), ...aims.flatMap(({ a, now }) => [a.usualTimes, now.times, now.days, 7, AIM_BASELINE_DAYS / 7, ...(a.target?.times !== undefined ? [a.target.times] : [])])],
   };
 }

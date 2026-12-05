@@ -4,6 +4,7 @@
 import type { ChargeType, Every, Notice, NoticeTopic, Subject } from '../brain/noticing';
 import type { Pence } from '../types';
 import { SMALL_WINDOW_DAYS } from '../brain/noticing';
+import { formatExact, sym } from '../money';
 import { listBlock, money, paragraphs } from './format';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -71,6 +72,8 @@ function fact(n: Notice): string {
       return `spending on ${TOPIC_SAID[n.subject.id]} has come down three months running: ${monthList(n)}. That's ${money(n.months[0].total - n.months[2].total)} a month less than in ${MONTHS[n.months[0].month - 1]}.`;
     case 'charges':
       return `your bank has taken ${money(n.total)} in fees and interest over ${spanWords(n.days)} (${n.count} charges)${n.mostly ? `, ${CHARGE_SAID[n.mostly]}` : ''}.`;
+    case 'price_up':
+      return `${n.name} went up from ${formatExact(n.from)} to ${formatExact(n.to)} a month in ${MONTHS[n.month - 1]}. That's ${money(n.yearly)} more a year.`;
   }
 }
 
@@ -93,6 +96,7 @@ function soWhat(n: Notice, goal?: string): string {
     case 'creeping': return "Just so you can see where it's heading.";
     case 'easing': return 'Nice work.';
     case 'charges': return "They're easy to miss on a statement.";
+    case 'price_up': return 'Worth a look if you still use it.';
   }
 }
 
@@ -134,28 +138,55 @@ const AIM_SAID: Record<NoticeTopic, { less: string; stop: string }> = {
 };
 const times = (n: number): string => (n === 1 ? '1 time' : `${n} times`);
 
-export interface AimSaid { topic: NoticeTopic; mode: 'less' | 'stop'; usualWeek: Pence; usualTimes: number }
-/** What an aim is set against right now: `days` since it was set (7 at most) with what went on it in them. */
-export interface AimNow { days: number; total: Pence; times: number }
+/** An aim as the words need it: a kind of spending (`topic`) or one shop (`shop`, its name), less or none, and a weekly limit if they gave one. */
+export interface AimSaid {
+  topic: string; shop?: string; mode: 'less' | 'stop'; usualWeek: Pence; usualTimes: number;
+  target?: { times?: number; amount?: Pence };
+}
+/** What an aim is set against right now: `days` since it was set (7 at most) with what went on it in them. `stale`: the bank has not been read lately, so nothing can be counted. */
+export interface AimNow { days: number; total: Pence; times: number; stale?: boolean }
+
+const aimName = (a: AimSaid): string => a.shop ?? TOPIC_SAID[a.topic as NoticeTopic];
+/** A limit is said as they gave it: pence are kept when they named them. */
+const limitWords = (t: NonNullable<AimSaid['target']>): string => (t.amount !== undefined ? `${t.amount % 100 === 0 ? money(t.amount) : formatExact(t.amount)} a week` : `${t.times} a week`);
+/** "fewer takeaways", "less at Amazon", "takeaways, 1 a week at most". */
+function aimPhrase(a: AimSaid): string {
+  if (a.target) return `${aimName(a)}, ${limitWords(a.target)} at most`;
+  if (a.shop) return a.mode === 'stop' ? `nothing at ${a.shop}` : `less at ${a.shop}`;
+  return AIM_SAID[a.topic as NoticeTopic][a.mode];
+}
 
 /** "Got it: fewer takeaways." with what it has been costing, so the aim starts from their own figure. */
 export function aimSet(a: AimSaid): string {
-  const head = `Got it: ${AIM_SAID[a.topic][a.mode]}.`;
-  if (a.usualWeek <= 0) return `${head} I've not seen much spending on ${TOPIC_SAID[a.topic]} in the last 8 weeks, so you're starting from a good place. I'll tell you each week how it's going.`;
-  return `${head} Over the last 8 weeks ${TOPIC_SAID[a.topic]} came to about ${money(a.usualWeek)} a week (${times(a.usualTimes)} in all). I'll tell you each week how it's going. Text "my aims" to see it any time.`;
+  const head = `Got it: ${aimPhrase(a)}.`;
+  if (a.usualWeek <= 0) return `${head} I've not seen much spending on ${aimName(a)} in the last 8 weeks, so you're starting from a good place. I'll tell you each week how it's going.`;
+  return `${head} Over the last 8 weeks ${aimName(a)} came to about ${money(a.usualWeek)} a week (${times(a.usualTimes)} in all). I'll tell you each week how it's going. Text "my aims" to see it any time.`;
 }
 
-/** One aim as a line: the last days against what it was before. Never a telling-off: a week that went over is only its figures. */
+/** One aim as a line: the last days against what it was before, or against the limit they set. Never a telling-off: a week that went over is only its figures. */
 export function aimLine(a: AimSaid, now: AimNow): string {
-  const name = cap(TOPIC_SAID[a.topic]);
+  const name = cap(aimName(a));
+  if (now.stale) return `${name}: I've not seen any new payments from your bank lately, so I can't count this yet.`;
   const usual = a.usualWeek > 0 ? ` Before, it was about ${money(a.usualWeek)} a week` : '';
-  if (now.days <= 0) return `${name}: you set this today.${usual ? `${usual}.` : ''}`;
+  if (now.days <= 0) return `${name}: you set this today.${a.target ? ` Your limit is ${limitWords(a.target)}.` : usual ? `${usual}.` : ''}`;
   const span = now.days >= 7 ? 'the last 7 days' : now.days === 1 ? 'since yesterday' : `the last ${now.days} days`;
   const spent = now.times === 0 ? 'nothing' : `${money(now.total)} (${times(now.times)})`;
   const head = `${name}, ${span}: ${spent}.`;
+  if (a.target) {
+    const within = a.target.amount !== undefined ? now.total <= a.target.amount : now.times <= (a.target.times ?? 0);
+    return `${head} Your limit is ${limitWords(a.target)}${within && now.days >= 7 ? ', so you kept to it' : ''}.`;
+  }
   if (!usual) return head;
   const kept = Math.floor((a.usualWeek - now.total) / 100) * 100;
   return now.days >= 7 && kept >= 100 && now.total <= a.usualWeek * 0.9 ? `${head}${usual}, so that's about ${money(kept)} kept.` : `${head}${usual}.`;
+}
+
+/** A limit set on one they already had: the new limit, then what the days so far came to (the day it was first set is kept). */
+export function aimChanged(a: AimSaid, now: AimNow): string {
+  const head = `Got it: ${aimPhrase(a)}.`;
+  if (now.stale || now.days <= 0) return head;
+  const span = now.days >= 7 ? 'the last 7 days' : now.days === 1 ? 'since yesterday' : `the last ${now.days} days`;
+  return `${head} So far, ${span}: ${now.times === 0 ? 'nothing' : `${money(now.total)} (${times(now.times)})`}.`;
 }
 
 export const AIMS_HEADING = "Here's how it's going:";
@@ -163,27 +194,52 @@ export function aimsList(lines: readonly string[]): string {
   return lines.length === 1 ? lines[0] : listBlock(AIMS_HEADING, lines);
 }
 /** "my aims" with none set. */
-export const AIMS_NONE = 'You\'ve not told me one yet. Tell me what you\'d like to change, like "I want fewer takeaways".';
+export const AIMS_NONE = 'You\'ve not told me one yet. Tell me what you\'d like to change, like "I want fewer takeaways" or "one takeaway a week".';
 /** A fourth aim: three at once is plenty. */
 export function aimsFull(n: number): string {
   return `You've got ${n} on the go, which is plenty to work on at once. Text "drop" and one of them to swap, like "drop takeaways".`;
 }
-export function aimDropped(topic: NoticeTopic): string {
-  return `Done. I've stopped keeping count of ${TOPIC_SAID[topic]}.`;
+export function aimDropped(a: AimSaid): string {
+  return `Done. I've stopped keeping count of ${aimName(a)}.`;
 }
+export const WHICH_MARK = 'Which spending would you like to change?';
 /**
  * They want to change something and did not say what ("I want to spend less"): asked, never guessed. `seen`: up to two regular
  * kinds of spending Stash has noticed, with what each comes to a month, so the question starts from their own money.
  */
-export const WHICH_MARK = 'Which spending would you like to change?';
 export function aimWhich(seen: readonly { topic: NoticeTopic; monthly: Pence }[]): string {
   const from = seen.length === 0 ? ''
     : ` Your biggest regular ${seen.length === 1 ? 'one is' : 'ones are'} ${seen.map((x) => `${TOPIC_SAID[x.topic]} (about ${money(x.monthly)} a month)`).join(' and ')}.`;
-  return `${WHICH_MARK}${from} I can keep count of takeaways, eating out, coffee, taxis, shopping, entertainment or groceries. Tell me like "fewer takeaways".`;
+  return `${WHICH_MARK}${from} I can keep count of takeaways, eating out, coffee, taxis, shopping, entertainment or groceries, or one shop you name. Tell me like "fewer takeaways".`;
+}
+/** A habit they want to START that Stash can only see as less of something ("I want to cook at home more"): proposed and asked, never assumed. */
+export const PROPOSE_MARK = 'Shall I keep count of that?';
+export function aimPropose(topic: NoticeTopic): string {
+  return `Good plan. The way that shows up in your money is ${AIM_SAID[topic].less}. ${PROPOSE_MARK}`;
+}
+export const PROPOSE_NO = 'No problem. If there\'s some spending you\'d like me to keep count of, tell me, like "fewer takeaways".';
+/** A limit whose number could be pounds or a count ("limit coffee to 10 a week"): asked, never guessed. The answer is the whole sentence again. */
+export function limitUnclear(a: { topic?: NoticeTopic; shop?: string }, n: number): string {
+  const name = a.shop ?? TOPIC_SAID[a.topic as NoticeTopic];
+  return `Is that ${sym()}${n} a week or ${n} times a week? Tell me like "limit ${name} to ${sym()}${n} a week" or "limit ${name} to ${n} times a week".`;
 }
 /** An aim as one plain sentence for a reply model's facts. */
 export function aimFact(a: AimSaid, now: AimNow): string {
-  return `They told Stash they want ${AIM_SAID[a.topic][a.mode]}. ${aimLine(a, now)}`;
+  return `They told Stash they want ${aimPhrase(a)}. ${aimLine(a, now)}`;
+}
+
+// ---- "stop telling me about coffee" ---------------------------------------------------------------------------------------------------
+
+/** What a switched-off subject is called: a kind of spending, or one of the notices by its kind. */
+export const MUTE_SAID: Record<string, string> = {
+  ...TOPIC_SAID, charges: 'bank fees', after_pay: 'the week after payday', big_day: 'your biggest spending day', price_up: 'price rises',
+};
+/** `name`: MUTE_SAID's words for the subject, or a shop's name. */
+export function muted(name: string): string {
+  return `Done. I won't bring up ${name} again. Text "tell me about ${name.replace(/^(?:the|your) /, '')} again" to undo.`;
+}
+export function unmuted(name: string): string {
+  return `Done. I'll tell you about ${name} again when I spot something.`;
 }
 
 /**
@@ -208,6 +264,7 @@ export function noticeLine(n: Notice): string {
     case 'creeping': return `${cap(TOPIC_SAID[n.subject.id])}: up three months running (${n.months.map((m) => money(m.total)).join(', ')}).`;
     case 'easing': return `${cap(TOPIC_SAID[n.subject.id])}: down three months running (${n.months.map((m) => money(m.total)).join(', ')}).`;
     case 'charges': return `${money(n.total)} in bank fees and interest over ${spanWords(n.days)}.`;
+    case 'price_up': return `${n.name} went up from ${formatExact(n.from)} to ${formatExact(n.to)} a month.`;
   }
 }
 
