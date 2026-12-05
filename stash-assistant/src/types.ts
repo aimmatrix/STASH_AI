@@ -284,6 +284,12 @@ export interface Profile {
   /** Free trial: ends 7 days after joining. */
   trialEndsAt?: IsoTime;
   /**
+   * Owner, 5 Dec 2026: free days set BY HAND for this one person (scripts/set-trial.ts), counted from when they were set. While
+   * present, linking a bank never moves trialEndsAt (brain/trial.ts startTrialAtLink) and the welcome and "how much is it" answers
+   * name these days instead of TRIAL_DAYS. Absent for everyone else.
+   */
+  trialDays?: number;
+  /**
    * Set when the first subscription payment completes. A RECORD of having paid, no longer the access switch: access follows
    * `subscription` (billing/subscription.ts accessOf). A user with only `paidAt` (paid before subscriptions were tracked) keeps access.
    */

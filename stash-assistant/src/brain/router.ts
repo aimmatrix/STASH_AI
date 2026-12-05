@@ -649,7 +649,7 @@ async function turnFailed(c: Ctx, before: UserState, err: unknown, raw: string):
 }
 
 /** Profile fields written by billing (Stripe events, the pay and billing links), never by a chat turn. */
-const BILLING_PROFILE_KEYS = ['trialEndsAt', 'paidAt', 'subscription', 'endedSubscriptionIds', 'payToken', 'payTokenAt', 'billingToken', 'billingTokenAt'] as const;
+const BILLING_PROFILE_KEYS = ['trialEndsAt', 'trialDays', 'paidAt', 'subscription', 'endedSubscriptionIds', 'payToken', 'payTokenAt', 'billingToken', 'billingTokenAt'] as const;
 /** Record fields owned by bank sync, the scheduler or billing, which can change while a turn is waiting on a model or a provider. */
 const BACKGROUND_KEYS = ['bank', 'moreBanks', 'removedBanks', 'bankRemovedAt', 'addBank', 'analysis', 'largePaymentFresh', 'largePaymentLandedAt',
   'largePaymentNoted', 'searchUse', 'passkey', 'verifyLinks', 'textSeen'] as const;
