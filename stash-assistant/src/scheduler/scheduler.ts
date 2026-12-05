@@ -38,6 +38,7 @@ import { largeNoteDue, largePaymentOn } from '../brain/largePaymentTurn';
 import { goalPlanOn, notifyPrefsOn, oweOn, safeToSpendOn, urgentNotesOn } from '../features';
 import { sendMoneyIn } from '../brain/moneyInNote';
 import { wants } from '../brain/notifyPrefs';
+import { noticedDue } from '../brain/noticingTurn';
 import * as stsCopy from '../copy/safeToSpend';
 import { outingCap, outingPlan, overNoteMin, weekByBalance } from '../brain/safeToSpend';
 import { capByBalance, sentDay, tomorrowByBalance } from '../engine/balanceCap';
@@ -686,6 +687,18 @@ function largePart(c: Ctx): Part | null {
   return note ? { kind: 'large_payment', lead: note.text, template: note.template, done: note.done } : null;
 }
 
+/**
+ * NOTICING_ENABLED=1 only (unset, noticedDue is null): this week's one habit Stash spotted in their payments, as a part of the day's one
+ * message (brain/noticingTurn.ts: Wednesday to Saturday, once a week, something not said before). The last part in line: it rides
+ * whatever else is due when there is room, and is the day's message only when nothing else is. It is marked told only when it is in
+ * the message that goes, so a day with no room (or outside WhatsApp's window, where it has no template) simply tries the next day.
+ */
+function noticedParts(c: Ctx, snap: Snapshot): Part[] {
+  if (!liveFor(c)) return [];
+  const due = noticedDue(c.state, snap, c.day);
+  return due ? [{ kind: 'noticed', lead: due.text, done: due.done }] : [];
+}
+
 const pick = (o: Owed, keys: readonly (keyof Owed)[]): Part[] => keys.flatMap((k) => o[k]);
 
 /**
@@ -1288,7 +1301,8 @@ async function dailyReminder(c: Ctx): Promise<void> {
     },
   };
   // It carries what is owed this morning: a plan or subscription line, a held pay-landed text (two days at most), the re-link text.
-  await sendProactive(c, [reminder, ...pick(owedNow(c, snap), ['event', 'sub', 'pay', 'relink', 'large'])]);
+  // (NOTICING_ENABLED=1 only: for someone with the morning text, this week's habit rides it, as the evening message is not theirs to have.)
+  await sendProactive(c, [reminder, ...pick(owedNow(c, snap), ['event', 'sub', 'pay', 'relink', 'large']), ...noticedParts(c, snap)]);
   flags.reminderSentDay = c.day;
   if (!held) return;
   if (told) heldOverTold(c, held);
@@ -1372,6 +1386,9 @@ async function evening(c: Ctx): Promise<void> {
     if (sunday) parts.push(...weeklyReviewParts(c, snap));
     const list = headsUps(c, snap);
     if (list.length > 0 && (parts.length > 0 || (!sunday && !eodExpected(c, snap)))) parts.push(...headsUpParts(c, list));
+    // NOTICING_ENABLED=1 only: this week's habit. It rides what is going out now; on its own it goes only when the 20:30 message is not
+    // coming (that one matters more, and the day has one message).
+    if (parts.length > 0 || !eodExpected(c, snap)) parts.push(...noticedParts(c, snap));
   } else {
     const trial = trialPart(c);
     if (trial) parts.push(trial);

@@ -484,7 +484,9 @@ export type OutboundKind = 'welcome' | 'question' | 'answer_ack' | 'daily_remind
   // Run 9 task 23.1 (LARGE_PAYMENT_ENABLED=1 only, nothing sends it with the switch unset): the big payment note (brain/largePaymentTurn.ts).
   | 'large_payment'        // "£240 went to Currys today. That leaves you £31 for today."
   // NOTIFY_PREFS_ENABLED=1 only (nothing sends it with the switch unset): a payment in, for someone who asked to be told (brain/moneyInNote.ts).
-  | 'money_in';            // "£50 came in from Junaid Dikko."
+  | 'money_in'             // "£50 came in from Junaid Dikko."
+  // NOTICING_ENABLED=1 only (nothing sends it with the switch unset): a habit Stash noticed in their payments (brain/noticingTurn.ts).
+  | 'noticed';             // "Something I've noticed: you eat out about every 2 weeks, around £35 a time."
 
 export interface OutboundMessage {
   id: string; userId: string; kind: OutboundKind; text: string;
@@ -1898,7 +1900,7 @@ export interface UserFlags {
    * message on, except the note for money in, which is off until asked for). The morning figure and the subscription reminder keep
    * their own older fields (profile.dailyReminders, flags.subReminders).
    */
-  notify?: { week?: boolean; recap?: boolean; over?: boolean; bills?: boolean; ask?: boolean; moneyIn?: boolean };
+  notify?: { week?: boolean; recap?: boolean; over?: boolean; bills?: boolean; ask?: boolean; moneyIn?: boolean; noticed?: boolean };
   /** Payments in that arrived in a bank sync while the money-in note was on and are still to be told: their ids (brain/moneyInNote.ts). */
   moneyInFresh?: string[];
   /** Payments in already told (never told twice): id, the bank's own reference when it gives one, and the day, kept a few days. */
@@ -1908,6 +1910,16 @@ export interface UserFlags {
   moneyInCount?: number;
   /** A money-in note the sender certainly did not send: the next try waits until this time. */
   moneyInWaitUntil?: IsoTime;
+}
+
+// (declaration merging: NOTICING_ENABLED=1 only; never written with the switch unset)
+export interface UserFlags {
+  /** The habits already told (brain/noticing.ts notice keys, 'rhythm:meal_out') and the day each was, so none is repeated for weeks. */
+  noticedTold?: { key: string; day: IsoDay }[];
+  /** The Monday of the week whose one notice has gone by itself (at most one a week). */
+  noticedWeek?: IsoDay;
+  /** How many notices have gone by themselves (the first ones end with how to see the rest and how to stop them). */
+  noticedSent?: number;
 }
 
 // (declaration merging: run 10 task 28.1, CONVO_TOPIC_ENABLED=1 only; never written with the switch unset)

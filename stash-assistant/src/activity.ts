@@ -51,7 +51,7 @@ const WORDS: [Feature, RegExp][] = [
   ['safe_to_spend', /\bwhat can i spend\b|\bsafe to spend\b|\bspend today\b|\bleft (?:this week|today|for the week|to spend)\b|\bgoing out\b|\bmy week\b|\bweek so far\b|\bweek recap\b|\bbudget\b/],
   ['goal', /\bgoals?\b|\bsave (?:up )?(?:for|£|\d)|\bsaving (?:for|up)\b/],
   ['log_spend', /^(?:i )?(?:spent|bought|paid)\b.*\d|\d.*\b(?:on|at)\b \w+$/],
-  ['spending', /\bspen[dt]\b|\bspending\b|\bwhat did i (?:buy|spend)\b|\bwhere(?:'s| is| has| did) (?:my|all my) money\b|\brecap\b|\bthis month\b/],
+  ['spending', /\bhabits?\b|\bnoticed\b|\bpatterns?\b|\bspen[dt]\b|\bspending\b|\bwhat did i (?:buy|spend)\b|\bwhere(?:'s| is| has| did) (?:my|all my) money\b|\brecap\b|\bthis month\b/],
 ];
 const SHORT_ANSWER = /^(?:yes|no|yep|yeah|yh|yup|nope|nah|y|n|sure|ok|okay|go ahead|do it|send it|cancel|skip|never ?mind|nvm|\d{1,2}|[a-c])[.!]?$/;
 const CHAT = /^(?:hi|hey|hello|hiya|yo|sup|thanks|thank you|thx|ty|cheers|ok|okay|cool|nice|great|lol|haha+|good (?:morning|afternoon|evening|night)|gm|gn|how are you)\b/;

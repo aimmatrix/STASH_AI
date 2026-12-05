@@ -38,6 +38,7 @@ export const FEATURE_FLAGS = [
   'NOTIFY_PREFS_ENABLED',  // owner request (3 Dec 2026): the person picks which messages Stash sends by itself, and can ask for a text each time money comes in (brain/notifyTurn.ts, brain/moneyInNote.ts)
   'UK_BANKS_ONLY',         // owner request (3 Dec 2026): every new person banks in the UK, whatever country their number is from: no country question, no "reply 2 for Nigeria" (bank/countries.ts countryList)
   'GOAL_PLAN_ENABLED',     // owner request (4 Dec 2026): a saving goal is a plan inside the week: offered at sign-up and in HELP, read back with the new daily figure, named in the Monday message and the over-the-day note, and paid in on Sunday only from what the week kept (brain/goalPlan.ts, copy/goalPlan.ts; needs SAFE_TO_SPEND_ENABLED)
+  'NOTICING_ENABLED',      // owner request (5 Dec 2026): Stash notices habits in a person's own payments (a rhythm, small payments that add up, a big day, the week after payday, a kind creeping up, bank charges), says one about once a week and lists them when asked (brain/noticing.ts, brain/noticingTurn.ts, copy/noticing.ts)
 ] as const;
 
 export type FeatureFlag = (typeof FEATURE_FLAGS)[number];
@@ -176,6 +177,23 @@ export function peopleMoneyOn(env: Env = process.env): boolean {
  */
 export function notifyPrefsOn(env: Env = process.env): boolean {
   return featureOn(env, 'NOTIFY_PREFS_ENABLED');
+}
+
+/**
+ * NOTICING_ENABLED (owner request, 5 Dec 2026: "a brain for the Stash assistant… picking up little habits, little things they wouldn't
+ * notice about their finances… like a personal accountant"). On:
+ *   - Stash works out, by rules, what stands out in the person's own payments (brain/noticing.ts): a kind of spending on a rhythm
+ *     ("you eat out about every 2 weeks, around £35 a time"), small payments at one place that add up, the weekday or weekend that
+ *     costs most, the week after payday, a kind of spending up (or down) three months running, and what their bank took in fees;
+ *   - about once a week, Wednesday to Saturday, ONE of them not said before goes in the day's one message (scheduler.ts noticedPart),
+ *     with what it comes to in a month and a year; a person can turn these off ("stop the habit texts", brain/notifyPrefs.ts 'noticed');
+ *   - "what have you noticed", "my habits" list them (brain/noticingTurn.ts);
+ *   - a reply model is given the same notices as facts, so "how do I spend less" is answered from their own habits (brain/openChat.ts).
+ * Every figure is a sum, a count or a middle value of their own payments; no model call is added. Off unless exactly '1': unset,
+ * every message, reply, slot and stored field is exactly as before.
+ */
+export function noticingOn(env: Env = process.env): boolean {
+  return featureOn(env, 'NOTICING_ENABLED');
 }
 
 /** STYLE_MATCH_ENABLED (brain/styleMatch.ts): replies follow how the person texts. Off unless exactly '1'. */

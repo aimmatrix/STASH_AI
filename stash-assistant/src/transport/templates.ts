@@ -359,6 +359,8 @@ export const KIND_RULES: Record<OutboundKind, KindRule> = {
   large_payment: { outside: 'template', templates: ['stash_large_payment', 'stash_hidden_update'], fill: 'largePaymentTemplate (amount, merchant cleaned, today / yesterday, today\'s figure); private mode (S4.4): the hidden form' },
   // NOTIFY_PREFS_ENABLED=1 (brain/moneyInNote.ts): no approved template yet, so outside the window it waits for their next text.
   money_in: only('a payment in they asked to be told about; waits for the window, then goes at once'),
+  // NOTICING_ENABLED=1 (brain/noticingTurn.ts): a habit Stash spotted. Window only: outside it the notice waits for another day.
+  noticed: only('a habit Stash spotted is said inside the window, in the day\'s one message; never its own template'),
 };
 
 // ---------------------------------------------------------------------------
