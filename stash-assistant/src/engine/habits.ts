@@ -173,7 +173,7 @@ export interface DetectHabitsInput {
  * pay or savings. FAIL-SAFE (a bank description): anything else is left out, so the worst case is one habit not found (one
  * question not asked), never a bill or a transfer asked about as shopping.
  */
-function isHabitPayment(t: Txn, obligationIds: ReadonlySet<string>): boolean {
+export function isHabitPayment(t: Txn, obligationIds: ReadonlySet<string>): boolean {
   // An unproven card payment (Mono's plain debit, Txn.cardProven false) may be a transfer to a person: never a shop habit.
   if (t.amount >= 0 || t.type !== 'card' || t.cardProven === false) return false;
   if (obligationIds.has(t.id)) return false;

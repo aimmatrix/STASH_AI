@@ -409,6 +409,8 @@ export const KIND_RULES: Record<OutboundKind, KindRule> = {
   owe_reminder: { outside: 'template', templates: ['stash_owe_reminder', 'stash_hidden_update'], fill: 'oweReminderTemplate (friend first name, amount owed; task 17.3); private mode (S4.4): the hidden form' },
   // Run 9 task 23.1 (LARGE_PAYMENT_ENABLED=1): the day's one message, or (URGENT_NOTES_ENABLED=1) its own message at once (brain/urgent.ts).
   large_payment: { outside: 'template', templates: ['stash_large_payment', 'stash_hidden_update'], fill: 'largePaymentTemplate (amount, merchant cleaned, today / yesterday, today\'s figure); private mode (S4.4): the hidden form' },
+  // NOTICING_ENABLED=1 (brain/noticingTurn.ts): a habit Stash spotted. Window only: outside it the notice waits for another day.
+  noticed: only('a habit Stash spotted is said inside the window, in the day\'s one message; never its own template'),
   // NOTIFY_PREFS_ENABLED=1 (brain/moneyInNote.ts). Owner, 3 Dec 2026: outside the window it goes as its template.
   money_in: { outside: 'template', templates: ['stash_money_in', 'stash_hidden_update'], fill: 'moneyInTemplate (the bank\'s own amounts to the penny and the payer as the bank shows it); private mode (S4.4): the hidden form' },
 };

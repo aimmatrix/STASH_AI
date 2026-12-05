@@ -5,6 +5,7 @@
 //   "I don't want weekly updates about my safe to spend, I want daily"     -> the Monday week message off, the morning figure on
 //   "stop the Sunday recap", "no more bill reminders", "over alerts off"   -> that one off
 //   "stop asking me questions"                                             -> no question as its own message (it rides one that goes anyway)
+//   "stop the habit texts" (NOTICING_ENABLED=1)                            -> no weekly text about a habit it spotted
 //   "turn off all notifications"                                           -> every one off (they are still answered when they text)
 //   "my notifications", "what do you text me"                              -> what is on and what is off, and how to change one
 //   "change my notifications", "text me every time I spend"                -> the same list (the second with one line: not yet)
@@ -91,6 +92,8 @@ const OVER = /\b(?:go|goes|going|gone|went|i'?m|i am) over\b|\bover ?budget\b|\b
 const BILLS = /\bbills?\b|\bdirect debits?\b/;
 const SUBS = /\bsubscriptions?\b|\bsubs\b/;
 const ASK = /\bquestions?\b|\bquick ones?\b|\basking me\b/;
+/** NOTICING_ENABLED=1 only (kindsFor leaves it out otherwise): the weekly text about a habit Stash spotted. */
+const NOTICED = /\bhabits?\b|\bpatterns?\b|\binsights?\b|\btrends?\b|\b(?:things?|stuff|what) (?:you|u)(?:'ve| have)? (?:notice|noticed|spot|spotted)\b/;
 const SAFE_TO_SPEND = /\bsafe[- ]to[- ]spend\b|\bwhat i can spend\b|\b(?:spending|budget|allowance)\b/;
 const ALL = new RegExp(String.raw`\b(?:all|every|any)(?: of)?(?: the| my| your| these| those)? ${NOUN}\b|\beverything\b|\ball of (?:them|it)\b|\bthe lot\b`);
 /** What tells the Monday text from the Sunday recap when only "weekly" is said. */
@@ -115,6 +118,7 @@ function kindsIn(piece: string, on: boolean): { kinds: NotifyKind[]; loose: bool
   if (SUBS.test(piece)) kinds.push('subs');
   else if (BILLS.test(piece)) kinds.push('bills');
   if (ASK.test(piece)) kinds.push('ask');
+  if (NOTICED.test(piece)) kinds.push('noticed');
   // "stop the safe to spend updates", with no "weekly" or "daily": both of them off. Asked for with neither: which one is not said.
   if (kinds.length === 0 && !on && FIGURE_RE.test(piece)) kinds.push('week', 'daily');
   // "reminders off", "stop the reminders", "reminders on": the subscription reminder, as those words always were (brain/linking.ts).

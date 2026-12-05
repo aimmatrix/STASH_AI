@@ -21,6 +21,7 @@ export const NAME: Record<NotifyKind, string> = {
   bills: 'Two days before a big bill',
   subs: 'The day before each subscription',
   ask: "A question when I spot a payment I can't place",
+  noticed: "About once a week: a habit I've spotted in your spending",
 };
 
 const ON: Record<NotifyKind, string> = {
@@ -33,6 +34,7 @@ const ON: Record<NotifyKind, string> = {
   bills: "I'll give you a heads-up two days before a big bill.",
   subs: "I'll text you the day before each subscription comes out.",
   ask: "I'll ask when I spot a payment I can't place.",
+  noticed: "I'll text you about once a week when I spot a habit in your spending.",
 };
 
 const OFF: Record<NotifyKind, string> = {
@@ -44,6 +46,7 @@ const OFF: Record<NotifyKind, string> = {
   bills: 'No more heads-ups before a big bill.',
   subs: 'No more subscription reminders.',
   ask: "I won't text you questions about new payments.",
+  noticed: 'No more texts about habits I spot. You can still ask "what have you noticed".',
 };
 
 const ALREADY_ON: Record<NotifyKind, string> = {
@@ -55,6 +58,7 @@ const ALREADY_ON: Record<NotifyKind, string> = {
   bills: 'You already get a heads-up before a big bill.',
   subs: 'You already get a reminder the day before each subscription.',
   ask: "I already ask when I spot a payment I can't place.",
+  noticed: 'You already get a text when I spot a habit in your spending.',
 };
 
 const ALREADY_OFF: Record<NotifyKind, string> = {
@@ -66,6 +70,7 @@ const ALREADY_OFF: Record<NotifyKind, string> = {
   bills: 'The bill heads-up is already off.',
   subs: 'Subscription reminders are already off.',
   ask: 'Questions about new payments are already off.',
+  noticed: 'Texts about habits I spot are already off.',
 };
 
 export const SEE_ALL = 'Say "my notifications" to see everything I send.';
