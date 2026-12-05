@@ -7,6 +7,8 @@ export const reportCopy = {
   ASK_PROBLEM: "Sorry something's not right. Tell me what happened in one message and I'll pass it straight to the Stash team.",
   /** "I have some feedback", "feedback": no details yet. */
   ASK_FEEDBACK: "Go ahead. Tell me in one message and I'll pass it straight to the Stash team.",
+  /** A vague complaint ("it's not working", "I keep getting an error"): asked before anything is sent. */
+  OFFER: "Sorry about that. Want me to send this to the Stash team? Reply YES, or tell me a bit more about what happened and I'll send that.",
   /** A photo with no words while Stash waits for the report. */
   NEED_WORDS: "I can only pass on words for now. Tell me what happened in a message and I'll send it to the team.",
   /** "never mind" while Stash waits for the report. */

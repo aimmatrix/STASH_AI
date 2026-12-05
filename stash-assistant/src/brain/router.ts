@@ -750,7 +750,9 @@ async function routeAll(c: Ctx, raw: string): Promise<void> {
   // Owner request, 4 Dec 2026 (brain/reportTurn.ts), always on, rules only: "report a problem: ...", "bug: ...", "feedback: ...", or the
   // answer to "Tell me what happened", goes to the owner's phone. Read after the security steps and before every flow, so a report sent
   // in the middle of a payment is never read as its answer (the flow stays open, untouched).
-  if (reportWants(state, raw, c.now, !raw && !!c.images) && await reportTurn(state, raw, { deps, now: c.now, say: sayIt, ...(!raw && c.images ? { photoOnly: true } : {}) })) return;
+  // (Broadened 5 Dec 2026: a vague "it's not working" is offered only when nothing else is open: `quiet` while a flow or linking is.)
+  const reportQuiet = !!state.flow || isLinking(state);
+  if (reportWants(state, raw, c.now, !raw && !!c.images, reportQuiet) && await reportTurn(state, raw, { deps, now: c.now, say: sayIt, quiet: reportQuiet, ...(!raw && c.images ? { photoOnly: true } : {}) })) return;
   // Owner, 3 Dec 2026 (WhatsApp after 24 hours): a tap on a template's quick-reply button ("Send the link", "Full recap", "Ask me"),
   // or the same words typed, while that template is waiting for it (brain/tapTurn.ts). Otherwise the text is read exactly as before.
   if (!isLinking(state) && await tapTurn(state, raw, { deps, now: c.now, say: sayIt, sayPrivate: (kind, text) => sayLocked(c, kind === 'question' ? 'question' : 'payee_details', kind, text) })) return;
