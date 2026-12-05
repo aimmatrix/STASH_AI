@@ -5,6 +5,7 @@ import { inboundTextToKeep } from '../brain/secretTurn';
 import { stripEmoji } from '../copy/format';
 import { unprotect, wordsOut } from '../brain/theirWords';
 import type { Clock, InboundMessage, OutboundKind, OutboundMessage, SendOptions, Store, ThreadMask, UserState } from '../types';
+import { firstAppOf, secondAppNoticeOn } from './trust';
 
 let seq = 0;
 function nextId(prefix: string, clock: Clock): string {
@@ -99,6 +100,10 @@ export function recordInbound(
     ...(extra.providerId ? { providerId: extra.providerId } : {}), ...(extra.replyTo ? { replyTo: extra.replyTo } : {}),
     ...(extra.thread ? { thread: extra.thread } : {}),
   };
+  // Security review, 5 Dec 2026 (SECOND_APP_NOTICE_ENABLED=1 only): read BEFORE the stamps below move. First text on this app, from a
+  // number that has texted on the other one: the message says so, and brain/secondApp.ts tells the person on their first app.
+  const other = secondAppNoticeOn() ? firstAppOf(state, channel) : null;
+  if (other) message.secondApp = other;
   state.inbox.push(message);
   trimThread(state);
   if (channel === 'whatsapp') state.flags.lastInboundAt = message.at;

@@ -58,6 +58,7 @@ export const CLAIMS: Record<string, Claim> = {
   'everyday-no-check': { guards: ['securityS4.spec.ts'], switches: ['PASSKEY_ENABLED'] },
   'payback-hold': { guards: ['securityS4.spec.ts'], switches: ['PASSKEY_ENABLED'] },
   'change-notices': { guards: ['securityS4.spec.ts', 'privateMode.spec.ts', 'dataView.spec.ts'], switches: ['PASSKEY_ENABLED'] },
+  'second-app-notice': { guards: ['secondAppNotice.spec.ts'], switches: ['SECOND_APP_NOTICE_ENABLED'] },
   'quiet-number': { guards: ['securityS4.spec.ts', 'isolationSweep.spec.ts'], switches: ['DORMANT_GUARD'] },
   'private-mode': { guards: ['privateMode.spec.ts', 'isolationSweep.spec.ts'], switches: ['PASSKEY_ENABLED'] },
   'emergency-stop': { guards: ['lockdownCli.spec.ts', 'rekey.spec.ts'] },

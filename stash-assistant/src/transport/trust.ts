@@ -11,6 +11,23 @@ export function hasTextedFirst(state: UserState, channel: Channel): boolean {
   return Boolean(channel === 'imessage' ? state.flags.lastIMessageAt : state.flags.lastInboundAt);
 }
 
+/** SECOND_APP_NOTICE_ENABLED: on only when exactly '1' (security review, 5 Dec 2026). */
+export function secondAppNoticeOn(env: Record<string, string | undefined> = process.env): boolean {
+  return env.SECOND_APP_NOTICE_ENABLED === '1';
+}
+
+/**
+ * Security review, 5 Dec 2026: the app this number already texts Stash on, when a text now arriving on `channel` would be its FIRST on
+ * that app; otherwise null (the simulator, an app it has texted on before, or a number that has texted on neither). Call it before
+ * recordInbound stamps the text. FAIL-SAFE: unsure means null (nothing is said).
+ */
+export function firstAppOf(state: UserState, channel: Channel | 'simulator'): Channel | null {
+  if (channel !== 'whatsapp' && channel !== 'imessage') return null;
+  if (hasTextedFirst(state, channel)) return null;
+  const other: Channel = channel === 'imessage' ? 'whatsapp' : 'imessage';
+  return hasTextedFirst(state, other) ? other : null;
+}
+
 /**
  * The messages a new sign-up queues up (the welcome and the first question, or the intro and the bank link). To a number that has
  * not texted yet they are HELD and go the moment it does. Every other kind (alerts, reviews, reminders, pay links, replies)

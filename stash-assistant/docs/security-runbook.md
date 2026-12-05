@@ -239,8 +239,9 @@ One at a time, in this order, each after a backup and a day of watching the log.
 6. `DATA_VIEW_ENABLED`
 7. `SAFETY_ANSWERS_ENABLED` (the AI-training answer is sent only while `PROVIDER_GUARD=1` and every keyed provider is confirmed)
 8. `SCAM_GUARD_ENABLED`
-9. `SEAL_SIDE_FILES` (section 7)
-10. `RECORD_RETENTION`, last, after its report and a backup (section 6)
+9. `SECOND_APP_NOTICE_ENABLED` (a notice only; tell testers first: each is told once when they first text on their second app)
+10. `SEAL_SIDE_FILES` (section 7)
+11. `RECORD_RETENTION`, last, after its report and a backup (section 6)
 
 To turn one off, remove the variable and deploy. Only `RECORD_RETENTION` deletes anything.
 

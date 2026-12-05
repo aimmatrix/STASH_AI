@@ -92,6 +92,8 @@ No Face ID? If you change your payback details, the new ones wait 12 hours befor
 
 When something important changes (Face ID added or removed, payback details, private mode, a copy of your data), we tell you at once. If it wasn't you, reply HELP. <!-- claim: change-notices switch=PASSKEY_ENABLED -->
 
+If your number texts Stash on a second app (iMessage or WhatsApp) for the first time, we tell you on the app you already use. <!-- claim: second-app-notice switch=SECOND_APP_NOTICE_ENABLED -->
+
 If your number goes quiet for 90 days, Stash asks you to confirm it's you before it shows anything. This protects you if your number is passed to someone else. <!-- claim: quiet-number switch=DORMANT_GUARD -->
 
 ## Private mode, if you want more

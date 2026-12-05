@@ -438,7 +438,7 @@ export function createSender(o: {
     const message = recordOutbound(store, clock, userId, kind, text, opts?.threadMask); // always: the simulator mirrors everything (round 6 X item 8: the mask is this message's own)
     const state = store.require(userId);
     const phone = normalisePhone(state.profile.phone);
-    const channel = channelOf(state);
+    const channel = opts?.channel ?? channelOf(state);
 
     let delivery: Delivery = { channel: 'simulator', ok: true };
     // The allow-list, with the same admission rule inbound uses (task 8.2, transport/trust.ts allowListAdmits): a number the open list

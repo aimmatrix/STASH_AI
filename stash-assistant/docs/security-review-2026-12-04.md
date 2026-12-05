@@ -118,8 +118,27 @@ headers), `test/securityClaims.spec.ts` (the new public claim `scam-hold`).
   would lock out the real provider. The secrets are long; the rate limit already covers guessing.
 - `DORMANT_GUARD` and `PASSKEY_ENABLED`: unchanged, for the reasons above.
 - A notice when a number first texts from a second app (iMessage and WhatsApp): worth doing next, but it changes what every tester
-  sees, so it is the owner's call.
+  sees, so it is the owner's call. (Built on 5 Dec 2026 at the owner's request: see the end of this note.)
 
 **What the hold does not do.** It reads the person's own words by fixed rules, so a scam described in other words is not caught. It
 cannot stop a payment made in the bank's own app. The limits (£250 a payment, £500 a day, £100 to a payee saved today) still apply
 to everyone.
+
+## 5 Dec 2026: the second-app notice (`SECOND_APP_NOTICE_ENABLED=1`; unset, nothing changes)
+
+**The gap.** Stash knows a person by their phone number, on WhatsApp and on iMessage. A number that moves to someone else (a SIM
+swap, a recycled number) can text in on the app the real person never used, and nothing told the real person.
+
+**What it does.** When a number that has texted on one app texts for the first time on the other, the person is told once, on the
+app they already use: "Your number just texted Stash on iMessage for the first time. If that was you, there's nothing to do. If it
+wasn't, email support@stashai.co.uk." The owner gets one `security:` line (the first in the hour, `SECURITY_WATCH_ENABLED=1`), and
+`/api/health` counts them for the hour. No name, number or word of a message is in the line or the count.
+
+**What it does not do.** It holds and refuses nothing: money still has its own checks (approval at the bank, the limits, the scam
+hold, Face ID when that is on). When the first app is WhatsApp and their last text there is more than 24 hours old, WhatsApp does
+not let the notice through; the owner's line is still written. A person told once about an app is not told about it again.
+
+Code: `src/transport/outbox.ts` (the first text is marked as it is recorded), `src/transport/trust.ts` (`firstAppOf`),
+`src/brain/secondApp.ts` (the notice; it never throws into the turn), `src/transport/index.ts` (`SendOptions.channel`).
+Tests: `test/secondAppNotice.spec.ts`, `test/securityClaims.spec.ts` (the public claim `second-app-notice`).
+
