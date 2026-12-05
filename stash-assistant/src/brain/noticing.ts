@@ -9,6 +9,7 @@
 //   creeping   a kind of spending up three full months running    "£62 in September, £85 in October, £118 in November"
 //   easing     the same, coming down (said as the good news it is)
 //   charges    what their bank took in fees and interest          "£36 in fees and interest over the last 3 months"
+//   price_up   a subscription or bill whose price went up          "Netflix went up from £10.99 to £12.99 in October"
 //
 // Pure and deterministic: no clock read, no store, no model. Every figure is a sum, a count or a middle value of their own payments.
 // FAIL-SAFE (bank descriptions, and a person told something about themselves): each rule is strict, and a doubt means nothing is noticed.
@@ -18,6 +19,7 @@ import { addDays, diffDays, weekStartOf } from '../clock';
 import { obligationTxnIds } from '../engine/analyse';
 import { spendEffect } from '../engine/filters';
 import { HABIT_THRESHOLDS, isHabitPayment, looksLikeSubscription } from '../engine/habits';
+import { lookupMerchant } from '../fixtures/merchants';
 import { shopKeyOf, shopLabel } from '../prices/book';
 import { subKindOf } from './askAnswers';
 
@@ -64,7 +66,7 @@ export const CHARGES_WINDOW_DAYS = 90;
  *  - charges_min: the least bank charges worth saying.
  * OWNER QUESTION: confirm the naira values.
  */
-export const NOTICE_THRESHOLDS: Record<'meal_min' | 'month_min' | 'small_max' | 'small_total_min' | 'gap_min' | 'creep_min' | 'charges_min', Record<CurrencyCode, Pence>> = {
+export const NOTICE_THRESHOLDS: Record<'meal_min' | 'month_min' | 'small_max' | 'small_total_min' | 'gap_min' | 'creep_min' | 'charges_min' | 'price_min', Record<CurrencyCode, Pence>> = {
   meal_min: { GBP: 1000, NGN: 2_000_000, USD: 1250, CAD: 1750 },
   month_min: { GBP: 2000, NGN: 4_000_000, USD: 2500, CAD: 3500 },
   small_max: { GBP: 700, NGN: 1_400_000, USD: 900, CAD: 1200 },
@@ -72,6 +74,8 @@ export const NOTICE_THRESHOLDS: Record<'meal_min' | 'month_min' | 'small_max' | 
   gap_min: { GBP: 1000, NGN: 2_000_000, USD: 1250, CAD: 1750 },
   creep_min: { GBP: 2000, NGN: 4_000_000, USD: 2500, CAD: 3500 },
   charges_min: { GBP: 500, NGN: 1_000_000, USD: 600, CAD: 900 },
+  /** price_min: the least a monthly price must have gone up by to be said. */
+  price_min: { GBP: 50, NGN: 100_000, USD: 60, CAD: 90 },
 };
 
 // ---- what a notice is about ---------------------------------------------------------------------------------------------------------
@@ -101,6 +105,7 @@ export type Notice = Base & (
   | { kind: 'after_pay'; firstWeek: Pence; usualWeek: Pence }
   | { kind: 'creeping' | 'easing'; subject: { id: NoticeTopic }; months: [MonthTotal, MonthTotal, MonthTotal] }
   | { kind: 'charges'; total: Pence; count: number; days: number; mostly?: ChargeType }
+  | { kind: 'price_up'; name: string; from: Pence; to: Pence; month: number; yearly: Pence }
 );
 export type NoticeKind = Notice['kind'];
 /** One full calendar month's total, oldest first in a list (`month` is 1 to 12). */
@@ -140,6 +145,9 @@ export function topicOf(t: Txn): NoticeTopic | null {
 /** An everyday card payment with what this file reads from it. */
 interface Pay { t: Txn; amount: Pence; day: IsoDay; topic: NoticeTopic | null; shopKey: string | null }
 
+/** Fares and fuel are how they get about, not a habit: a tap on the bus every day, a tank a week or a train ticket is never said. */
+const getsAbout = (p: Pay): boolean => p.topic === null && (p.t.category === 'Transport' || subKindOf(p.t) === 'fuel');
+
 function monthStartOf(day: IsoDay): IsoDay { return `${day.slice(0, 8)}01` as IsoDay; }
 function prevMonthStart(day: IsoDay): IsoDay {
   const y = Number(day.slice(0, 4)); const m = Number(day.slice(5, 7));
@@ -160,6 +168,9 @@ export function everyFor(gap: number): Every | null {
   if (gap <= 40) return 'monthly';
   return null;
 }
+
+/** An average gap this many times the middle one is a habit with breaks in it: how often is then said from the average. */
+export const RHYTHM_LUMPY_RATIO = 1.3;
 
 /** How many visits a rhythm needs inside the window before it is said. */
 const MIN_TIMES: Record<Every, number> = { most_days: 10, twice_week: 10, weekly: 6, three_month: 5, fortnightly: 4, three_weekly: 4, monthly: 4 };
@@ -196,15 +207,29 @@ function rhythmOf(visits: readonly Visit[], o: { last: IsoDay; covered: number; 
     const often = every === 'most_days' || every === 'twice_week' || every === 'weekly';
     if (!maybe || visits.length < (often ? 4 : 3) || spread > Math.max(2, gap * RHYTHM_MAYBE_RATIO)) return null;
   }
+  // How often it is SAID. The middle gap is the habit's own beat, but a habit with breaks in it ("weekly", with three weeks off twice)
+  // happens less often than that: when the average gap is well over the middle one, the average is what is said, so "how often" and
+  // "what it comes to a month" agree. (Sample people, 5 Dec 2026: "about once a week, around £15 a time: about £38 a month".)
+  const n = visits.length;
+  const reach = diffDays(visits[0].day, visits[n - 1].day);
+  const avg = reach / (n - 1);
+  const lumpy = avg > gap * RHYTHM_LUMPY_RATIO;
+  const said = lumpy ? everyFor(Math.round(avg)) : every;
+  if (said === null) return null;
+  const step = lumpy ? avg : gap;
   // Still going: the last visit is no further back than two of their usual gaps (and a few days).
-  if (diffDays(visits[visits.length - 1].day, o.last) > 2 * gap + 3) return null;
+  if (diffDays(visits[n - 1].day, o.last) > 2 * step + 3) return null;
   const typical = whole(middle(visits.map((v) => v.total)));
-  const monthly = whole((visits.reduce((s, v) => s + v.total, 0) / o.covered) * 30);
+  // What it comes to a month WHILE it has been going: the usual visit times how many there are a month over the days the visits span
+  // (one gap added for the last), not over the whole window. One dear visit does not move it, and it is what a person would work out
+  // from the two figures they are told.
+  const span = Math.max(step, reach + step);
+  const monthly = whole(typical * (n / span) * 30);
   if (typical <= 0 || monthly < NOTICE_THRESHOLDS.month_min[o.currency]) return null;
   const byShop = new Map<string, number>();
   for (const v of visits) if (v.shopKey) byShop.set(v.shopKey, (byShop.get(v.shopKey) ?? 0) + 1);
   const top = [...byShop.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
-  return { every, times: visits.length, typical, monthly, ...(top && top[1] >= visits.length * MOSTLY_SHARE ? { mostly: shopLabel(top[0]) } : {}), ...(sure ? {} : { unsure: true as const }) };
+  return { every: said, times: visits.length, typical, monthly, ...(top && top[1] >= visits.length * MOSTLY_SHARE ? { mostly: shopLabel(top[0]) } : {}), ...(sure ? {} : { unsure: true as const }) };
 }
 
 const RHYTHM_TOPICS: readonly NoticeTopic[] = ['meal_out', 'takeaway', 'taxis', 'entertainment'];
@@ -229,6 +254,7 @@ function rhythms(pays: readonly Pay[], o: { last: IsoDay; covered: number; curre
   const byShop = new Map<string, Pay[]>();
   for (const p of inWindow) {
     if (!p.shopKey || p.topic === 'groceries' || p.topic === 'coffee' || (p.topic !== null && said.has(p.topic))) continue;
+    if (getsAbout(p)) continue;
     byShop.set(p.shopKey, [...(byShop.get(p.shopKey) ?? []), p]);
   }
   for (const [shopKey, list] of byShop) {
@@ -267,8 +293,7 @@ function smalls(pays: readonly Pay[], o: { last: IsoDay; covered: number; curren
   const byShop = new Map<string, Pay[]>();
   for (const p of small) {
     if (!p.shopKey || (coffeeWorth && p.topic === 'coffee')) continue;
-    // (Fares and fuel are how they get about, not a habit: a tap on the bus every day is not said.)
-    if (p.topic === null && (p.t.category === 'Transport' || subKindOf(p.t) === 'fuel')) continue;
+    if (getsAbout(p)) continue;
     byShop.set(p.shopKey, [...(byShop.get(p.shopKey) ?? []), p]);
   }
   for (const [shopKey, list] of byShop) {
@@ -286,8 +311,9 @@ function bigDay(txns: readonly Txn[], ids: ReadonlySet<string>, o: { asOf: IsoDa
   if (o.first > start) return [];
   const byDay = new Map<IsoDay, number>();
   for (const t of txns) {
-    // (The food shop is left out: "Thursday is your biggest day" because that is when they shop for food tells them nothing.)
-    if (t.date < start || t.date > end || subKindOf(t) === 'groceries') continue;
+    // (The food shop is left out: "Thursday is your biggest day" because that is when they shop for food tells them nothing. So are
+    // fuel and fares: the day they fill the car up is how they get about, not a habit.)
+    if (t.date < start || t.date > end || subKindOf(t) === 'groceries' || subKindOf(t) === 'fuel' || (t.category === 'Transport' && topicOf(t) === null)) continue;
     const e = spendEffect(t, ids);
     if (e !== 0) byDay.set(t.date, (byDay.get(t.date) ?? 0) + e);
   }
@@ -356,17 +382,22 @@ const sourceOf = (t: Txn): string => `${t.bankId ?? ''}|${t.account ?? ''}`;
 
 function threeMonths(allPays: readonly Pay[], txns: readonly Txn[], o: { asOf: IsoDay; currency: CurrencyCode }): Notice[] {
   const m1 = prevMonthStart(o.asOf); const m2 = prevMonthStart(m1); const m3 = prevMonthStart(m2);
+  const m4 = prevMonthStart(m3); const m5 = prevMonthStart(m4); const m6 = prevMonthStart(m5);
   // FAIL-SAFE: only accounts whose payments were already being read before the first of the three months. A card linked half way
   // through would otherwise read as spending that went up.
   const firstSeen = new Map<string, IsoDay>();
   for (const t of txns) { const k = sourceOf(t); const d = firstSeen.get(k); if (d === undefined || t.date < d) firstSeen.set(k, t.date); }
-  const pays = allPays.filter((p) => (firstSeen.get(sourceOf(p.t)) as IsoDay) < m3);
+  // (And from before the three months BEFORE those: the rise or fall is also set against them, below.)
+  const pays = allPays.filter((p) => (firstSeen.get(sourceOf(p.t)) as IsoDay) < m6);
   if (pays.length === 0) return [];
   const ends: [IsoDay, IsoDay][] = [[m3, addDays(m2, -1)], [m2, addDays(m1, -1)], [m1, addDays(monthStartOf(o.asOf), -1)]];
   const min = NOTICE_THRESHOLDS.creep_min[o.currency];
   const out: Notice[] = [];
   for (const topic of NOTICE_TOPICS) {
     const of = pays.filter((p) => p.topic === topic);
+    // FAIL-SAFE (sample people, 5 Dec 2026: three months in a row happen by chance about one time in three, and a month with five
+    // Saturdays is bigger than one with four): the last month must also be the highest (the lowest) of the last six, by a clear step.
+    const earlier = ([[m6, m5], [m5, m4], [m4, m3]] as const).map(([from, next]) => of.filter((p) => p.day >= from && p.day < next).reduce((s, p) => s + p.amount, 0));
     const [a, b, c] = ends.map(([from, to]) => of.filter((p) => p.day >= from && p.day <= to).reduce((s, p) => s + p.amount, 0));
     const months = ends.map(([from], i) => ({ month: Number(from.slice(5, 7)), total: whole([a, b, c][i]) })) as [MonthTotal, MonthTotal, MonthTotal];
     const up = a >= min / 2 && b >= a * CREEP_STEP_RATIO && c >= b * CREEP_STEP_RATIO && c >= a * CREEP_TOTAL_RATIO && c - a >= min;
@@ -374,8 +405,12 @@ function threeMonths(allPays: readonly Pay[], txns: readonly Txn[], o: { asOf: I
     const down = c > 0 && a >= min && b <= a / CREEP_STEP_RATIO && c <= b / CREEP_STEP_RATIO && c <= a / CREEP_TOTAL_RATIO && a - c >= min;
     // (The rounded figures must still read as a rise or a fall: "£20, £20, £29" is not three months running.)
     const strict = months[0].total !== months[1].total && months[1].total !== months[2].total;
-    if (up && strict) out.push({ kind: 'creeping', key: `creeping:${topic}`, subject: { id: topic }, months, weight: (c - a) * 12 });
-    else if (down && strict) out.push({ kind: 'easing', key: `easing:${topic}`, subject: { id: topic }, months, weight: (a - c) * 12 });
+    const highest = c >= Math.max(...earlier) * CREEP_STEP_RATIO;
+    // (A month with nothing on it is not one to be lower than: they had not started, or the card was not in use.)
+    const had = earlier.filter((x) => x > 0);
+    const lowest = had.length === 0 || c <= Math.min(...had) / CREEP_STEP_RATIO;
+    if (up && strict && highest) out.push({ kind: 'creeping', key: `creeping:${topic}`, subject: { id: topic }, months, weight: (c - a) * 12 });
+    else if (down && strict && lowest) out.push({ kind: 'easing', key: `easing:${topic}`, subject: { id: topic }, months, weight: (a - c) * 12 });
   }
   return out;
 }
@@ -426,6 +461,56 @@ export function topicSpent(a: Analysis, topic: NoticeTopic, from: IsoDay, to: Is
   return { total: list.reduce((s, p) => s + p.amount, 0), times: list.length };
 }
 
+// ---- a price that went up ------------------------------------------------------------------------------------------------------------
+
+/** A price rise is said for this many days after the first payment at the new price. */
+export const PRICE_UP_WINDOW_DAYS = 120;
+
+/**
+ * A monthly subscription or bill whose price went up. FAIL-SAFE: only a company Stash knows by name (never a person, so a rent paid to
+ * a landlord is never named), only when the old price was paid at least twice and the NEW price at least twice (one odd month is not
+ * a new price; the engine asks about that one), and a rise of 3% to 100%.
+ */
+function priceRises(a: Analysis, o: { last: IsoDay; currency: CurrencyCode }): Notice[] {
+  const out: Notice[] = [];
+  const byId = new Map(a.txns.map((t) => [t.id, t]));
+  for (const ob of a.obligations) {
+    if (ob.status === 'excluded' || ob.cadence !== 'monthly' || (ob.kind !== 'subscription' && ob.kind !== 'bill')) continue;
+    if (!lookupMerchant(ob.key) && !lookupMerchant(ob.label)) continue;
+    const pays = ob.txnIds.map((id) => byId.get(id)).filter((t): t is Txn => !!t && t.amount < 0 && t.date <= o.last).sort((x, y) => x.date.localeCompare(y.date));
+    const amounts = pays.map((t) => -t.amount);
+    const n = amounts.length;
+    if (n < 4) continue;
+    const to = amounts[n - 1];
+    let i = n - 1;
+    while (i > 0 && amounts[i - 1] === to) i -= 1;
+    if (n - i < 2 || i < 2) continue;
+    const from = amounts[i - 1];
+    if (amounts[i - 2] !== from || to - from < NOTICE_THRESHOLDS.price_min[o.currency] || to < from * 1.03 || to > from * 2) continue;
+    if (diffDays(pays[i].date, o.last) > PRICE_UP_WINDOW_DAYS) continue;
+    out.push({ kind: 'price_up', key: `price_up:${ob.key}`, name: ob.label, from, to, month: Number(pays[i].date.slice(5, 7)), yearly: (to - from) * 12, weight: (to - from) * 12 });
+  }
+  return out;
+}
+
+/** What went on one shop (its key, prices/book.ts) from `from` to `to`: the total and how many payments. */
+export function shopSpent(a: Analysis, shopKey: string, from: IsoDay, to: IsoDay): { total: Pence; times: number } {
+  const list = paysOf(a, obligationTxnIds(a)).filter((p) => p.shopKey === shopKey && p.day >= from && p.day <= to);
+  return { total: list.reduce((s, p) => s + p.amount, 0), times: list.length };
+}
+
+/** Every shop paid at from `from` to `to` (its key, prices/book.ts) with how many everyday payments. */
+export function shopsPaid(a: Analysis, from: IsoDay, to: IsoDay): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const p of paysOf(a, obligationTxnIds(a))) if (p.shopKey && p.day >= from && p.day <= to) out.set(p.shopKey, (out.get(p.shopKey) ?? 0) + 1);
+  return out;
+}
+
+/** What a notice is about, as one word a person can switch off ("stop telling me about coffee"): a kind of spending, a shop, or the notice's own kind. */
+export function noticeSubject(n: Notice): string {
+  return n.kind === 'rhythm' || n.kind === 'small' || n.kind === 'creeping' || n.kind === 'easing' ? n.subject.id : n.kind;
+}
+
 // ---- all of them ---------------------------------------------------------------------------------------------------------------------
 
 /**
@@ -453,6 +538,7 @@ export function detectNotices(a: Analysis, currency: CurrencyCode): Notice[] {
     ...afterPay(a, ids, { asOf: a.asOf, currency }),
     ...threeMonths(pays, txns, { asOf: a.asOf, currency }),
     ...charges(txns, o),
+    ...priceRises(a, o),
   ];
   return all.sort((x, y) => y.weight - x.weight || x.key.localeCompare(y.key));
 }
@@ -499,6 +585,7 @@ export function noticeAmounts(n: Notice): Pence[] {
     case 'after_pay': return [n.firstWeek, n.usualWeek];
     case 'creeping': case 'easing': return [...n.months.map((m) => m.total), Math.abs(n.months[2].total - n.months[0].total)];
     case 'charges': return [n.total];
+    case 'price_up': return [n.from, n.to, n.yearly];
   }
 }
 

@@ -85,12 +85,13 @@ describe('a rhythm: "you do have a trend of going out to eat every 2 weeks"', ()
     expect(rest).toEqual([]);
     expect(first).toMatchObject({ kind: 'rhythm', key: 'rhythm:meal_out', every: 'fortnightly', times: 6, typical: 3500 });
     if (first.kind !== 'rhythm') throw new Error('not a rhythm');
-    // £211 over the 120 days read, as a month: £52 (down to the pound), and twelve of those a year.
-    expect(first.monthly).toBe(5200);
-    expect(first.yearly).toBe(62400);
+    // £211 over the 12 weeks it has been going (the 10 between the first and the last, and one more gap), as a month: £75 (down to
+    // the pound), and twelve of those a year. Two meals a month at about £35 is what a person would work out themselves.
+    expect(first.monthly).toBe(7500);
+    expect(first.yearly).toBe(90000);
     expect(first.mostly).toBeUndefined();
     const text = noticeText(first);
-    expect(text).toBe("Something I've noticed: you eat out about every 2 weeks, around £35 a time. That comes to about £52 a month, £624 a year. Nothing you need to change. It just helps to know it's coming.");
+    expect(text).toBe("Something I've noticed: you eat out about every 2 weeks, around £35 a time. That comes to about £75 a month, £900 a year. Nothing you need to change. It just helps to know it's coming.");
     clean(text);
   });
 
@@ -122,8 +123,8 @@ describe('a rhythm: "you do have a trend of going out to eat every 2 weeks"', ()
     expect(detect([...old(), ...rows('NANDOS', [['2026-08-20', 35], ['2026-08-23', 35], ['2026-09-30', 35], ['2026-10-02', 35], ['2026-11-27', 35]])])).toEqual([]);
     // (The same six meals, but the last one was in early October: it is not a habit any more.)
     expect(detect([...old(), ...rows('NANDOS', FORTNIGHTS.map((d) => [addDays(d, -56), 35]))])).toEqual([]);
-    // (A £10 meal every two weeks is about £15 a month: under what is worth a text.)
-    expect(detect([...old(), ...rows('NANDOS', FORTNIGHTS.map((d) => [d, 10]))])).toEqual([]);
+    // (A £9 meal every two weeks is about £19 a month: under what is worth a text.)
+    expect(detect([...old(), ...rows('NANDOS', FORTNIGHTS.map((d) => [d, 9]))])).toEqual([]);
   });
 
   it('FAIL-SAFE: bills, transfers, unproven card payments and today\'s own payments are never part of a rhythm', () => {
@@ -258,6 +259,11 @@ describe('three months running', () => {
   const months = (sep: number, oct: number, nov: number): Txn[] => [
     ...rows('DELIVEROO', [['2026-09-10', sep]]), ...rows('DELIVEROO', [['2026-10-12', oct]]), ...rows('DELIVEROO', [['2026-11-15', nov]]),
   ];
+  /** Being read since May, so the three months can be set against the three before them (June to August). */
+  const old = (): Txn[] => rows('TESCO STORES', [['2026-05-10', 22]]);
+  /** What went on takeaways in June, July and August. */
+  const before = (jun: number, jul: number, aug: number): Txn[] =>
+    ([['2026-06-11', jun], ['2026-07-14', jul], ['2026-08-13', aug]] as [string, number][]).filter(([, v]) => v > 0).flatMap(([d, v]) => rows('DELIVEROO', [[d, v]]));
 
   it('takeaways up three months running: each month is named with its total', () => {
     const found = sure(detect([...old(), ...months(40, 62, 95)]));
@@ -281,11 +287,27 @@ describe('three months running', () => {
     expect(sure(detect(months(40, 62, 95)))).toEqual([]);
   });
 
+  it('FAIL-SAFE: it must also be the highest (the lowest) of the last six months, by a clear step', () => {
+    /** Only the rise or the fall (six monthly takeaways are also a rhythm of their own). */
+    const trend = (list: Notice[]) => list.filter((x) => x.kind === 'creeping' || x.kind === 'easing').map((x) => x.key);
+    // (Sample people, 5 Dec 2026: three months in a row happen by chance about one time in three.)
+    expect(trend(detect([...old(), ...before(30, 35, 30), ...months(40, 62, 95)]))).toEqual(['creeping:takeaway']);
+    // July was £120: November's £95 is a quiet spell ending, not a rise.
+    expect(trend(detect([...old(), ...before(30, 120, 30), ...months(40, 62, 95)]))).toEqual([]);
+    // August was £90: £95 is not a clear step above it.
+    expect(trend(detect([...old(), ...before(30, 30, 90), ...months(40, 62, 95)]))).toEqual([]);
+    expect(trend(detect([...old(), ...before(110, 100, 120), ...months(95, 62, 40)]))).toEqual(['easing:takeaway']);
+    // June was £35: November's £40 is not their lowest month by a clear step.
+    expect(trend(detect([...old(), ...before(35, 100, 120), ...months(95, 62, 40)]))).toEqual([]);
+    // Being read only since July: there are not six months to set it against, so it is not said.
+    expect(trend(detect([...rows('TESCO STORES', [['2026-07-01', 22]]), ...months(40, 62, 95)]))).toEqual([]);
+  });
+
   it('FAIL-SAFE: a card linked half way through the three months is not spending that went up', () => {
     const onCard = months(40, 62, 95).map((t) => ({ ...t, account: 'card2' }));
     expect(sure(detect([...old(), ...onCard]))).toEqual([]);
-    // (The same payments on a card that was already being read in August are.)
-    expect(keys(sure(detect([...old(), ...rows('AMAZON', [['2026-08-03', 12]], { account: 'card2', category: 'Shopping' }), ...onCard])))).toEqual(['creeping:takeaway']);
+    // (The same payments on a card that was already being read in May are.)
+    expect(keys(sure(detect([...old(), ...rows('AMAZON', [['2026-05-03', 12]], { account: 'card2', category: 'Shopping' }), ...onCard])))).toEqual(['creeping:takeaway']);
   });
 });
 
@@ -393,11 +415,15 @@ const salaryItem = (m: string): BankItem => ({ id: `p${m}`, at: `2026-${m}-28T09
 /** Eating out every other Saturday since August (the owner's example), and a coffee most days in November. */
 const habitItems = (): BankItem[] => [
   ...['2026-08-22', '2026-09-05', '2026-09-19', '2026-10-03', '2026-10-17', '2026-10-31', '2026-11-14', '2026-11-28']
-    .map((d, i) => buy(`m${i}`, d, ['NANDOS LEEDS', 'WAGAMAMA', 'THE IVY'][i % 3], 34 + (i % 3))),
+    // (Three places the bank's own words show as a meal out: a restaurant Stash has no name for is not counted as eating out.)
+    .map((d, i) => buy(`m${i}`, d, ['NANDOS LEEDS', 'WAGAMAMA', 'DISHOOM KINGS CROSS'][i % 3], 34 + (i % 3))),
   ...Array.from({ length: 12 }, (_, i) => buy(`c${i}`, addDays('2026-11-28', -i * 2), 'COSTA COFFEE', 3.8, '08:40')),
 ];
-/** A plain weekly food shop, so there is everyday spending besides the habits. */
-const shops = (): BankItem[] => Array.from({ length: 24 }, (_, i) => buy(`g${i}`, addDays('2026-11-26', -i * 7), 'TESCO STORES', 40, '17:00'));
+/**
+ * A plain weekly food shop, so there is everyday spending besides the habits. It carries on through December (the bank shows a payment
+ * only once its time has come), so the bank is never quiet: with no payment of any kind for a week Stash counts nothing.
+ */
+const shops = (): BankItem[] => Array.from({ length: 29 }, (_, i) => buy(`g${i}`, addDays('2026-12-31', -i * 7), 'TESCO STORES', 40, '17:00'));
 const world = (o: { start?: string; items?: BankItem[] } = {}) => bankWorld({
   clock: 'virtual', start: o.start ?? at(MON, '09:30'),
   history: [...['06', '07', '08', '09', '10', '11'].map(salaryItem), ...shops(), ...(o.items ?? habitItems())],
@@ -518,6 +544,8 @@ describe('on: one notice a week, by itself', () => {
     const s = state(w);
     const snap = { today: WED, analysis: s.analysis } as unknown as Snapshot;
     expect(noticedDue(s, snap, WED)).toBeNull();
+    // (The bank read on each of those days, as it is every morning.)
+    for (const b of [s.bank!]) b.lastSyncDay = addDays(WED, 5);
     expect(noticedDue(s, snap, addDays(WED, 3))?.notice?.key).toBe('rhythm:meal_out');
     // (Sunday and Monday are never its days.)
     expect(noticedDue(s, snap, addDays(WED, 4))).toBeNull();
@@ -531,6 +559,7 @@ describe('on: one notice a week, by itself', () => {
     expect(kindsFor()).toContain('noticed');
     expect(wants(state(w), 'noticed')).toBe(true);
     const s0 = state(w);
+    s0.bank!.lastSyncDay = WED;
     expect(noticedDue(s0, refresh(s0, w.clock.now()), WED)?.text.endsWith(HOW_TO)).toBe(true);
     const off = (await say(w, 'stop the habit texts')).join('\n');
     clean(off, 'reply');
@@ -724,25 +753,29 @@ describe('a habit they want to change: how it is read', () => {
       ["I'm trying to cut back on eating out", 'meal_out', 'less'], ['I want to quit deliveroo', 'takeaway', 'stop'], ['less shopping', 'shopping', 'less'],
       ['i want to stop buying coffee', 'coffee', 'stop'], ['I should spend less on groceries', 'groceries', 'less'], ['I want to stop the food shop', 'groceries', 'less'],
       ['can you help me cut down on nights out?', 'entertainment', 'less'], ['my goal is to break my takeaway habit', 'takeaway', 'stop'],
-    ] as const) expect(set(t), t).toEqual({ kind: 'set', topic, mode });
+    ] as const) expect(set(t), t).toMatchObject({ kind: 'set', topic, mode });
     for (const t of ['I want to spend less', 'help me be better with money', 'i want to break a bad habit', 'I want to start a good habit', 'i need to sort my spending out', 'i want to cut down on my spending'])
       expect(set(t)?.kind, t).toBe('which');
     expect(set('my aims')).toEqual({ kind: 'list' });
-    expect(set('how am i doing with takeaways')).toEqual({ kind: 'progress', topic: 'takeaway' });
-    expect(set('drop takeaways')).toEqual({ kind: 'drop', topic: 'takeaway' });
-    expect(set('stop tracking coffee')).toEqual({ kind: 'drop', topic: 'coffee' });
+    expect(set('how am i doing with takeaways')).toMatchObject({ kind: 'progress', topic: 'takeaway' });
+    expect(set('drop takeaways')).toMatchObject({ kind: 'drop', topic: 'takeaway' });
+    expect(set('stop tracking coffee')).toMatchObject({ kind: 'drop', topic: 'coffee' });
     // The answer to "Which spending would you like to change?": only then is a bare kind of spending read.
     expect(readAim('takeaways')).toBeNull();
-    expect(readAim('takeaways', { mode: 'less' })).toEqual({ kind: 'set', topic: 'takeaway', mode: 'less' });
-    expect(readAim('the coffee one please', { mode: 'stop' })).toEqual({ kind: 'set', topic: 'coffee', mode: 'stop' });
+    expect(readAim('takeaways', { mode: 'less' })).toMatchObject({ kind: 'set', topic: 'takeaway', mode: 'less' });
+    expect(readAim('the coffee one please', { mode: 'stop' })).toMatchObject({ kind: 'set', topic: 'coffee', mode: 'stop' });
   });
 
   it('FAIL-SAFE: saving, stopping Stash, a payment, a bill or anything it has no word for is left to what read it before', () => {
+    // Never a kind of spending. (Words that could be a shop's name are only an aim when the person pays at a shop of that name: the
+    // tests with a bank below.)
     for (const t of [
       'I want to save more', 'i want to start saving £20 a week', 'stop', 'i want to stop', 'stop the reminders', 'stop the habit texts', 'i want to stop these messages',
       'cut the bill in half', 'i want to pay less rent', 'stop netflix', 'i want to cancel my gym', 'less', 'pay sam 20', 'how am i doing', 'i want to start again',
       'i want to spend less on my sister', 'drop it', '',
-    ]) expect(readAim(t), t).toBeNull();
+    ]) { const r = readAim(t); expect(r === null || (r.kind !== 'which' && r.kind !== 'list' && r.kind !== 'propose' && !('topic' in r) && !('subject' in r)), t).toBe(true); }
+    for (const t of ['I want to save more', 'i want to start saving £20 a week', 'stop', 'i want to stop', 'less', 'pay sam 20', 'how am i doing', 'i want to start again', ''])
+      expect(readAim(t), t).toBeNull();
     expect(topicNamed('takeaways')).toBe('takeaway');
     expect(topicNamed('my sister')).toBeNull();
   });
@@ -757,7 +790,7 @@ describe('a habit they want to change: how it is read', () => {
     expect(aimLine(a, { days: 0, total: 0, times: 0 })).toBe('Takeaways: you set this today. Before, it was about £24 a week.');
     for (const t of [aimSet(a), aimSet({ ...a, usualWeek: 0, usualTimes: 0 }), aimLine(a, { days: 7, total: 4800, times: 2 }), AIMS_NONE]) clean(t, 'reply');
     const which = aimWhich([{ topic: 'meal_out', monthly: 5100 }, { topic: 'coffee', monthly: 4500 }]);
-    expect(which).toBe('Which spending would you like to change? Your biggest regular ones are eating out (about £51 a month) and coffee shops (about £45 a month). I can keep count of takeaways, eating out, coffee, taxis, shopping, entertainment or groceries. Tell me like "fewer takeaways".');
+    expect(which).toBe('Which spending would you like to change? Your biggest regular ones are eating out (about £51 a month) and coffee shops (about £45 a month). I can keep count of takeaways, eating out, coffee, taxis, shopping, entertainment or groceries, or one shop you name. Tell me like "fewer takeaways".');
     expect(checkMessage(which, 'reply')).toEqual([]);
   });
 });
