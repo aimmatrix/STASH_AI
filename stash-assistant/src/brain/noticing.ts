@@ -29,6 +29,12 @@ export const RHYTHM_WINDOW_DAYS = 120;
 export const RHYTHM_MIN_HISTORY_DAYS = 42;
 /** The gaps between visits may wander this share of the middle gap (the repeat-shop detector's own figure, engine/habits.ts). */
 export const RHYTHM_MAD_RATIO = 0.5;
+/**
+ * NOT SURE (owner, 5 Dec 2026: "whenever Stash is unsure we can have it ask; we don't want it assuming stuff"): a rhythm with fewer
+ * visits than a sure one needs, or gaps that wander up to this share of the middle gap, is not said as a fact. It is ASKED
+ * ("Is that a regular thing for you?", brain/noticingTurn.ts), and their answer decides.
+ */
+export const RHYTHM_MAYBE_RATIO = 0.7;
 /** A kind-level rhythm names one shop when at least this share of the visits were there. */
 export const MOSTLY_SHARE = 0.6;
 /** Small payments are counted over this many days. */
@@ -87,7 +93,9 @@ interface Base {
   weight: Pence;
 }
 export type Notice = Base & (
-  | { kind: 'rhythm'; subject: Subject; every: Every; times: number; typical: Pence; monthly: Pence; yearly: Pence; mostly?: string }
+  | { kind: 'rhythm'; subject: Subject; every: Every; times: number; typical: Pence; monthly: Pence; yearly: Pence; mostly?: string;
+      /** Stash is not sure this is a habit: it is asked, never said as a fact (RHYTHM_MAYBE_RATIO). */
+      unsure?: true }
   | { kind: 'small'; subject: Subject; count: number; total: Pence; yearly: Pence; mostly?: string }
   | { kind: 'big_day'; day: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 'weekend'; high: Pence; usual: Pence }
   | { kind: 'after_pay'; firstWeek: Pence; usualWeek: Pence }
@@ -170,17 +178,24 @@ function visitsOf(pays: readonly Pay[], floor: Pence): Visit[] {
     .sort((a, b) => a.day.localeCompare(b.day));
 }
 
-interface RhythmFound { every: Every; times: number; typical: Pence; monthly: Pence; mostly?: string }
+interface RhythmFound { every: Every; times: number; typical: Pence; monthly: Pence; mostly?: string; unsure?: true }
 
-/** The rhythm of a list of visits, or null: enough of them, evenly enough apart, still going, and worth saying. */
-function rhythmOf(visits: readonly Visit[], o: { last: IsoDay; covered: number; currency: CurrencyCode }): RhythmFound | null {
-  if (visits.length < 4) return null;
+/**
+ * The rhythm of a list of visits, or null: enough of them, evenly enough apart, still going, and worth saying. `maybe`: one that falls
+ * short of sure (three visits, or looser gaps) comes back marked `unsure`, to be asked about; without it, it is null as before.
+ */
+function rhythmOf(visits: readonly Visit[], o: { last: IsoDay; covered: number; currency: CurrencyCode }, maybe = false): RhythmFound | null {
+  if (visits.length < 3) return null;
   const gaps = visits.slice(1).map((v, i) => diffDays(visits[i].day, v.day));
   const gap = middle(gaps);
   const every = everyFor(gap);
-  if (every === null || visits.length < MIN_TIMES[every]) return null;
+  if (every === null) return null;
   const spread = middle(gaps.map((g) => Math.abs(g - gap)));
-  if (spread > Math.max(1, gap * RHYTHM_MAD_RATIO)) return null;
+  const sure = visits.length >= MIN_TIMES[every] && spread <= Math.max(1, gap * RHYTHM_MAD_RATIO);
+  if (!sure) {
+    const often = every === 'most_days' || every === 'twice_week' || every === 'weekly';
+    if (!maybe || visits.length < (often ? 4 : 3) || spread > Math.max(2, gap * RHYTHM_MAYBE_RATIO)) return null;
+  }
   // Still going: the last visit is no further back than two of their usual gaps (and a few days).
   if (diffDays(visits[visits.length - 1].day, o.last) > 2 * gap + 3) return null;
   const typical = whole(middle(visits.map((v) => v.total)));
@@ -189,7 +204,7 @@ function rhythmOf(visits: readonly Visit[], o: { last: IsoDay; covered: number; 
   const byShop = new Map<string, number>();
   for (const v of visits) if (v.shopKey) byShop.set(v.shopKey, (byShop.get(v.shopKey) ?? 0) + 1);
   const top = [...byShop.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
-  return { every, times: visits.length, typical, monthly, ...(top && top[1] >= visits.length * MOSTLY_SHARE ? { mostly: shopLabel(top[0]) } : {}) };
+  return { every, times: visits.length, typical, monthly, ...(top && top[1] >= visits.length * MOSTLY_SHARE ? { mostly: shopLabel(top[0]) } : {}), ...(sure ? {} : { unsure: true as const }) };
 }
 
 const RHYTHM_TOPICS: readonly NoticeTopic[] = ['meal_out', 'takeaway', 'taxis', 'entertainment'];
@@ -204,7 +219,7 @@ function rhythms(pays: readonly Pay[], o: { last: IsoDay; covered: number; curre
   const out: Notice[] = [];
   const said = new Set<NoticeTopic>();
   for (const topic of RHYTHM_TOPICS) {
-    const found = rhythmOf(visitsOf(inWindow.filter((p) => p.topic === topic), floorFor(topic)), { last: o.last, covered, currency: o.currency });
+    const found = rhythmOf(visitsOf(inWindow.filter((p) => p.topic === topic), floorFor(topic)), { last: o.last, covered, currency: o.currency }, true);
     if (!found) continue;
     said.add(topic);
     out.push({ kind: 'rhythm', key: `rhythm:${topic}`, subject: { id: topic }, ...found, yearly: found.monthly * 12, weight: found.monthly * 12 });
@@ -400,12 +415,23 @@ function charges(txns: readonly Txn[], o: { last: IsoDay; covered: number; curre
   return [{ kind: 'charges', key: 'charges', total, count, days, ...(top[1] >= total * MOSTLY_SHARE ? { mostly: top[0] } : {}), weight: Math.round((total / days) * 365) }];
 }
 
+/** Every everyday card payment (bills, transfers and unproven card payments are not ones, engine/habits.ts isHabitPayment). */
+function paysOf(a: Analysis, ids: ReadonlySet<string>): Pay[] {
+  return a.txns.filter((t) => isHabitPayment(t, ids)).map((t) => ({ t, amount: -t.amount, day: t.date, topic: topicOf(t), shopKey: shopKeyOf(t) }));
+}
+
+/** What went on one kind of spending from `from` to `to` (both days counted): the total and how many payments. */
+export function topicSpent(a: Analysis, topic: NoticeTopic, from: IsoDay, to: IsoDay): { total: Pence; times: number } {
+  const list = paysOf(a, obligationTxnIds(a)).filter((p) => p.topic === topic && p.day >= from && p.day <= to);
+  return { total: list.reduce((s, p) => s + p.amount, 0), times: list.length };
+}
+
 // ---- all of them ---------------------------------------------------------------------------------------------------------------------
 
 /**
  * Everything Stash notices in this person's payments as of `a.asOf`, the costliest first (the same input always gives the same
  * order). Today's own payments are left out of every count (the day is not over). One subject gets one notice: small payments at a
- * shop are said as that, not as a rhythm too.
+ * shop are said as that, not as a rhythm too. A rhythm marked `unsure` is one to ASK about, never to say as a fact.
  */
 export function detectNotices(a: Analysis, currency: CurrencyCode): Notice[] {
   const txns = a.txns;
@@ -415,9 +441,7 @@ export function detectNotices(a: Analysis, currency: CurrencyCode): Notice[] {
   const covered = diffDays(first, a.asOf);
   if (covered < 28) return [];
   const ids = obligationTxnIds(a);
-  const pays: Pay[] = txns
-    .filter((t) => t.date <= last && isHabitPayment(t, ids))
-    .map((t) => ({ t, amount: -t.amount, day: t.date, topic: topicOf(t), shopKey: shopKeyOf(t) }));
+  const pays = paysOf(a, ids).filter((p) => p.day <= last);
   const o = { last, covered, currency };
 
   const small = smalls(pays, o);

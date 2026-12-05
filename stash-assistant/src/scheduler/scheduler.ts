@@ -695,8 +695,9 @@ function largePart(c: Ctx): Part | null {
  */
 function noticedParts(c: Ctx, snap: Snapshot): Part[] {
   if (!liveFor(c)) return [];
-  const due = noticedDue(c.state, snap, c.day);
-  return due ? [{ kind: 'noticed', lead: due.text, done: due.done }] : [];
+  const due = noticedDue(c.state, snap, c.day, c.at);
+  // (One that asks its own question has no form without it: in a message that already asks one it stays behind and tries another day.)
+  return due ? [{ kind: 'noticed', lead: due.text, done: due.done, ...(due.asks ? { noQueuedQuestion: true } : {}) }] : [];
 }
 
 const pick = (o: Owed, keys: readonly (keyof Owed)[]): Part[] => keys.flatMap((k) => o[k]);

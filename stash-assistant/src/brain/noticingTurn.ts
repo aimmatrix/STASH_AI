@@ -4,16 +4,22 @@
 //   about once a week, Wednesday to Saturday                              -> ONE notice not said before, in the day's one message
 //                                                                            (noticedDue; the scheduler sends it under the daily rule)
 //   a question a reply model answers                                      -> the same notices as facts it may use (habitFacts)
+//   a habit Stash is NOT sure about                                       -> asked ("Is that a regular thing for you?"), never said as
+//                                                                            a fact; a yes makes it one, a no drops it for good
+//   "that's not right" after a notice                                     -> that notice is dropped
+//   "I want fewer takeaways", "my aims", "drop takeaways"                 -> a habit they want to change (brain/aims.ts), counted each week
 //
 // Rules only: the ask is read by fixed shapes that cover the whole text, so nothing a person types is an instruction to a model, and
 // "what did I spend on takeaways" is never read here. With the switch unset every function returns null before reading anything.
-import type { IsoDay, Pence, Snapshot, UserState } from '../types';
-import { addDays, toLocalIsoDay, weekStartOf, weekdayOf } from '../clock';
+import type { IsoDay, IsoTime, Pence, Snapshot, UserState } from '../types';
+import { addDays, diffDays, toLocalIsoDay, weekStartOf, weekdayOf } from '../clock';
 import { timeZoneFor } from '../bank/countries';
 import { noticingOn, notifyPrefsOn } from '../features';
 import { privateModeOn } from '../lock/privateMode';
 import * as copy from '../copy/noticing';
-import { RHYTHM_MIN_HISTORY_DAYS, detectNotices, markTold, noticeAmounts, noticeCounts, pickNotice, type Notice } from './noticing';
+import { checkMessage } from '../copy/format';
+import { AIMS_MAX, AIM_BASELINE_DAYS, aimNow, aimsOf, newAim, readAim, type Aim } from './aims';
+import { RHYTHM_MIN_HISTORY_DAYS, detectNotices, freshNotices, markTold, noticeAmounts, noticeCounts, pickNotice, type Notice, type NoticeTopic } from './noticing';
 import { wants } from './notifyPrefs';
 import { normaliseText } from './rules';
 
@@ -61,14 +67,70 @@ export function noticedAsked(raw: string): boolean {
   return ASKS.some((re) => re.test(t));
 }
 
-/** What Stash notices for this person right now, the costliest first. */
+/** A yes, a no or "that's not right" is about the last notice only this long after it was said. */
+export const NOTICED_ANSWER_MS = 48 * 60 * 60 * 1000;
+/** A notice they said is wrong is left out for this many days. */
+export const NOTICE_NO_DAYS = 365;
+/** How many answers are remembered. */
+export const NOTICED_ANSWERS_KEEP = 40;
+
+const dayOf = (state: UserState, at: Date): IsoDay => toLocalIsoDay(at, timeZoneFor(state.profile));
+
+/**
+ * What Stash notices for this person right now, the costliest first, with what they have said about each applied: one they said is
+ * wrong is left out, and one Stash was not sure about that they said yes to is a habit like any other.
+ */
 export function noticesFor(state: UserState, snap: Snapshot): Notice[] {
-  return detectNotices(snap.analysis, state.profile.currency ?? 'GBP');
+  const answers = state.flags.noticedAnswers ?? [];
+  const no = new Set(answers.filter((a) => a.answer === 'no' && diffDays(a.day, snap.today) < NOTICE_NO_DAYS).map((a) => a.key));
+  const yes = new Set(answers.filter((a) => a.answer === 'yes').map((a) => a.key));
+  return detectNotices(snap.analysis, state.profile.currency ?? 'GBP').filter((n) => !no.has(n.key)).map((n) => {
+    if (n.kind !== 'rhythm' || !n.unsure || !yes.has(n.key)) return n;
+    const { unsure: _asked, ...sure } = n;
+    return sure;
+  });
 }
+
+const isUnsure = (n: Notice): n is Extract<Notice, { kind: 'rhythm' }> => n.kind === 'rhythm' && n.unsure === true;
+/** The notices Stash may say as facts. */
+const sureOf = (list: readonly Notice[]): Notice[] => list.filter((n) => !isUnsure(n));
 
 /** The name of the goal a notice is put in terms of: the first one being saved into. */
 function goalNamed(state: UserState): string | undefined {
   return state.goals.find((g) => g.status === 'active' && g.weeklyContribution > 0)?.name;
+}
+
+/** Has Stash asked anything else since `at` (so a bare yes or no is not about ours)? */
+function askedSince(state: UserState, at: IsoTime, mark: string): boolean {
+  if ((state.outbox ?? []).some((m) => m.at > at && m.text.includes('?') && !m.text.includes(mark))) return true;
+  return (state.questions ?? []).some((q) => q.status === 'asked' && (q.askedAt ?? '') > at);
+}
+
+/** The notice a yes, a no or "that's not right" is about: said or asked in the last NOTICED_ANSWER_MS, with nothing else asked since. */
+export function openNoticeAsk(state: UserState, now: Date): NonNullable<UserState['flags']['noticedAsk']> | undefined {
+  const ask = state.flags.noticedAsk;
+  if (!ask) return undefined;
+  const age = now.getTime() - Date.parse(ask.at);
+  if (!Number.isFinite(age) || age < 0 || age > NOTICED_ANSWER_MS || askedSince(state, ask.at, copy.ASK_MARK)) return undefined;
+  return ask;
+}
+
+const SAYS_YES = /^(?:(?:yes|yeah|yep|yup) )?(?:it is|that'?s right|that is right|that'?s true|correct|pretty much|mostly|usually|i do|i guess so|i think so|sounds right|about right)$/;
+/** Plain words that a notice is wrong: read after any notice. */
+const SAYS_WRONG = /^(?:(?:no|nope|nah) )?(?:(?:that'?s|that is|it'?s|it is|this is) (?:not right|wrong|not true|not correct|incorrect|not a habit|not a regular thing|not regular|a one off|a one-off)|not a habit|not a regular thing|that was a one off|that was a one-off|it was a one off|it was a one-off|that'?s not me)$/;
+/** Shorter ones, read only as the answer to a question. */
+const SAYS_NO_SHORT = /^(?:(?:no|nope|nah) )?(?:not really|i don'?t|i don'?t think so|not a regular thing|not regular|not usually|not normally|rarely|hardly ever)$/;
+
+function answerOf(raw: string, plain: 'yes' | 'no' | null, asked: boolean): 'yes' | 'no' | null {
+  const t = normaliseText(String(raw ?? '')).replace(/[?.!]+$/g, '').trim();
+  if (SAYS_WRONG.test(t)) return 'no';
+  if (!asked) return null;
+  if (plain) return plain;
+  return SAYS_YES.test(t) ? 'yes' : SAYS_NO_SHORT.test(t) ? 'no' : null;
+}
+
+function remember(state: UserState, key: string, answer: 'yes' | 'no', day: IsoDay): void {
+  state.flags.noticedAnswers = [...(state.flags.noticedAnswers ?? []).filter((a) => a.key !== key), { key, answer, day }].slice(-NOTICED_ANSWERS_KEEP);
 }
 
 export interface NoticingTurnResult {
@@ -77,35 +139,142 @@ export interface NoticingTurnResult {
   namesPayments: boolean;
 }
 
+export interface NoticingTurnInput {
+  snap: Snapshot;
+  linking: boolean;
+  now: Date;
+  /** The text is a plain yes or a plain no (brain/replyRead.ts), as the router reads it for every question. */
+  answer?: 'yes' | 'no' | null;
+}
+
+const said = (a: Aim): copy.AimSaid => ({ topic: a.topic, mode: a.mode, usualWeek: a.usualWeek, usualTimes: a.usualTimes });
+
+/** The regular kinds of spending Stash is sure of, the costliest first, for "Which spending would you like to change?". */
+function seenTopics(state: UserState, snap: Snapshot): { topic: NoticeTopic; monthly: Pence }[] {
+  const out: { topic: NoticeTopic; monthly: Pence }[] = [];
+  for (const n of sureOf(noticesFor(state, snap))) {
+    if (n.kind === 'rhythm' && !('shop' in n.subject)) out.push({ topic: n.subject.id, monthly: n.monthly });
+    else if (n.kind === 'small' && !('shop' in n.subject)) out.push({ topic: n.subject.id, monthly: Math.floor(n.total / 100) * 100 });
+  }
+  return out.slice(0, 2);
+}
+
+/** "Which spending would you like to change?" is open: asked in the last NOTICED_ANSWER_MS, with nothing else asked since. */
+function openAimAsk(state: UserState, now: Date): NonNullable<UserState['flags']['noticedAimAsk']> | undefined {
+  const pending = state.flags.noticedAimAsk;
+  if (!pending) return undefined;
+  const age = now.getTime() - Date.parse(pending.at);
+  return Number.isFinite(age) && age >= 0 && age <= NOTICED_ANSWER_MS && !askedSince(state, pending.at, copy.WHICH_MARK) ? pending : undefined;
+}
+
+/** A habit they want to change: set, asked about, listed or dropped. Null when the text is none of those. */
+function aimTurn(state: UserState, raw: string, o: NoticingTurnInput): NoticingTurnResult | null {
+  const read = readAim(raw, openAimAsk(state, o.now));
+  if (!read) return null;
+  const aims = aimsOf(state);
+  const line = (a: Aim): string => copy.aimLine(said(a), aimNow(o.snap.analysis, a, o.snap.today));
+  switch (read.kind) {
+    case 'list':
+      return aims.length === 0 ? { reply: copy.AIMS_NONE, namesPayments: false } : { reply: copy.aimsList(aims.map(line)), namesPayments: true };
+    case 'progress': {
+      const a = aims.find((x) => x.topic === read.topic);
+      return a ? { reply: line(a), namesPayments: true } : null;
+    }
+    case 'drop': {
+      if (!aims.some((x) => x.topic === read.topic)) return null;
+      state.flags.noticedAims = aims.filter((x) => x.topic !== read.topic);
+      return { reply: copy.aimDropped(read.topic), namesPayments: false };
+    }
+    case 'which':
+      state.flags.noticedAimAsk = { at: o.now.toISOString() as IsoTime, mode: read.mode };
+      { const seen = seenTopics(state, o.snap); return { reply: copy.aimWhich(seen), namesPayments: seen.length > 0 }; }
+    case 'set': {
+      delete state.flags.noticedAimAsk;
+      const have = aims.find((x) => x.topic === read.topic);
+      if (have) {
+        // (Said again: the day it was set and what it is set against stay; only less or none changes.)
+        state.flags.noticedAims = aims.map((x) => (x === have ? { ...x, mode: read.mode } : x));
+        return { reply: line({ ...have, mode: read.mode }), namesPayments: true };
+      }
+      if (aims.length >= AIMS_MAX) return { reply: copy.aimsFull(aims.length), namesPayments: false };
+      const aim = newAim(o.snap.analysis, read.topic, read.mode, o.snap.today);
+      state.flags.noticedAims = [...aims, aim];
+      return { reply: copy.aimSet(said(aim)), namesPayments: aim.usualWeek > 0 };
+    }
+  }
+}
+
 /**
- * The reply to "what have you noticed", or null when the text is not that (routed as before). The notices shown are marked told, so
- * the weekly one is something new. Nothing is read while a flow is open, while linking a bank, paused or stopped.
+ * The reply to a text about what Stash has noticed, or null when the text is not one (routed as before):
+ *  - a yes or a no to "Is that a regular thing for you?", or "that's not right" after a notice;
+ *  - a habit they want to change ("I want fewer takeaways", "my aims", "drop takeaways");
+ *  - "what have you noticed": the list. The notices shown are marked told, so the weekly one is something new; one Stash is not sure
+ *    about is asked at the end, not listed.
+ * Nothing is read while a flow is open, while linking a bank, paused or stopped.
  */
-export function noticingTurn(state: UserState, raw: string, o: { snap: Snapshot; linking: boolean }): NoticingTurnResult | null {
+export function noticingTurn(state: UserState, raw: string, o: NoticingTurnInput): NoticingTurnResult | null {
   if (!noticingOn() || !raw || o.linking || state.flow || state.profile.paused || state.profile.stopped) return null;
+  const ask = openNoticeAsk(state, o.now);
+  if (ask) {
+    const answer = answerOf(raw, o.answer ?? null, ask.asked);
+    if (answer) {
+      remember(state, ask.key, answer, o.snap.today);
+      delete state.flags.noticedAsk;
+      if (answer === 'no') return { reply: copy.ASK_NO, namesPayments: false };
+      const n = noticesFor(state, o.snap).find((x) => x.key === ask.key);
+      return n?.kind === 'rhythm' ? { reply: copy.askYes(n), namesPayments: true } : { reply: copy.ASK_YES_PLAIN, namesPayments: false };
+    }
+  }
+  const aim = aimTurn(state, raw, o);
+  if (aim) return aim;
   if (!noticedAsked(raw)) return null;
-  const notices = noticesFor(state, o.snap).slice(0, NOTICED_LIST_MAX);
-  if (notices.length === 0) {
+  const all = noticesFor(state, o.snap);
+  const notices = sureOf(all).slice(0, NOTICED_LIST_MAX);
+  // One Stash is not sure about, not asked in the last weeks: asked at the end of the list (or by itself when there is no list).
+  const unsure = freshNotices(all.filter(isUnsure), state.flags.noticedTold ?? [], o.snap.today)[0] as Extract<Notice, { kind: 'rhythm' }> | undefined;
+  if (notices.length === 0 && !unsure) {
     const thin = o.snap.analysis.txns.length === 0 || o.snap.analysis.historyDays < RHYTHM_MIN_HISTORY_DAYS;
     return { reply: thin ? copy.NOT_YET : copy.NOTHING, namesPayments: false };
   }
-  state.flags.noticedTold = markTold(state.flags.noticedTold, notices, o.snap.today);
-  return { reply: copy.noticedList(notices), namesPayments: true };
+  state.flags.noticedTold = markTold(state.flags.noticedTold, unsure ? [...notices, unsure] : notices, o.snap.today);
+  if (unsure) state.flags.noticedAsk = { key: unsure.key, at: o.now.toISOString() as IsoTime, asked: true };
+  return { reply: copy.noticedList(notices, unsure), namesPayments: true };
+}
+
+/**
+ * Read EARLY in a turn (brain/router.ts, before the general money guidance and the undo reader), and only for the two texts that are
+ * this file's and would otherwise be taken as something else:
+ *  - a habit they want to change ("I want to stop getting takeaways" is answered from their own figures, not with general advice);
+ *  - "that's not right" straight after a notice (it is about that notice, not about a change to undo).
+ * The week is worked out (`snap`) only once the text is one of those.
+ */
+export function noticingEarly(state: UserState, raw: string, o: { snap: () => Snapshot; linking: boolean; now: Date }): NoticingTurnResult | null {
+  if (!noticingOn() || !raw || o.linking || state.flow || state.profile.paused || state.profile.stopped) return null;
+  const t = normaliseText(String(raw)).replace(/[?.!]+$/g, '').trim();
+  const wrong = SAYS_WRONG.test(t) && !!openNoticeAsk(state, o.now);
+  if (!wrong && !readAim(raw, openAimAsk(state, o.now))) return null;
+  return noticingTurn(state, raw, { snap: o.snap(), linking: o.linking, now: o.now, answer: null });
 }
 
 export interface NoticedDue {
-  notice: Notice;
+  /** The notice in the message, if one is (a week with only an aim's count has none). */
+  notice?: Notice;
   text: string;
-  /** The notice is in the message that is about to go: it is marked told, and this week has had its one. */
+  /** The message asks its own question (a habit Stash is not sure about): no other question rides with it. */
+  asks: boolean;
+  /** The message is about to go: the notice is marked told, and this week has had its one. */
   done: () => void;
 }
 
 /**
- * The notice to send by itself today, or null: the switch is on, they want these texts, it is Wednesday to Saturday, this week has
- * not had one, they joined a few days ago, and something not said in the last weeks is there to say. Not in private mode (a shop and
- * an amount are not put in a message that arrives by itself). The scheduler decides whether the day has room (the daily rule).
+ * What to send by itself today, or null: the switch is on, they want these texts, it is Wednesday to Saturday, this week has not had
+ * one, they joined a few days ago, and there is something to say:
+ *  - how each habit they want to change went over the last 7 days (once it has been set that long);
+ *  - one notice not said in the last weeks: as a fact when Stash is sure, as a question when it is not.
+ * Not in private mode (a shop and an amount are not put in a message that arrives by itself). The scheduler decides whether the day
+ * has room (the daily rule).
  */
-export function noticedDue(state: UserState, snap: Snapshot, day: IsoDay): NoticedDue | null {
+export function noticedDue(state: UserState, snap: Snapshot, day: IsoDay, at: Date = new Date(`${day}T12:00:00Z`)): NoticedDue | null {
   if (!noticingOn() || !wants(state, 'noticed') || privateModeOn(state)) return null;
   const wd = weekdayOf(day);
   if (wd < NOTICED_FROM_WEEKDAY || wd > NOTICED_TO_WEEKDAY) return null;
@@ -113,23 +282,36 @@ export function noticedDue(state: UserState, snap: Snapshot, day: IsoDay): Notic
   if (state.flags.noticedWeek === week) return null;
   const joined = toLocalIsoDay(new Date(state.profile.joinedAt), timeZoneFor(state.profile));
   if (!(joined <= addDays(day, -NOTICED_AFTER_JOIN_DAYS))) return null;
+  const aims = aimsOf(state).filter((a) => diffDays(a.since, day) >= 7);
+  const aimsText = aims.length > 0 ? copy.aimsList(aims.map((a) => copy.aimLine(said(a), aimNow(snap.analysis, a, day)))) : '';
   const told = state.flags.noticedTold ?? [];
-  const notice = pickNotice(noticesFor(state, snap), told, day);
-  if (!notice) return null;
+  const picked = pickNotice(noticesFor(state, snap), told, day);
+  if (!picked && !aimsText) return null;
   const goal = goalNamed(state);
+  const first = (state.flags.noticedSent ?? 0) < HOW_TO_TIMES;
+  const noticeText = !picked ? '' : isUnsure(picked) ? copy.noticeAsk(picked)
+    : copy.noticeText(picked, { ...(goal ? { goal } : {}), howTo: first && !aimsText && (notifyPrefsOn() ? true : 'list_only') });
+  // The aims come first (they asked for them); the notice rides when the two fit one message, and waits a week when they do not.
+  const both = aimsText && noticeText ? `${aimsText}\n\n${noticeText}` : '';
+  const withNotice = !aimsText || (both !== '' && checkMessage(both, 'noticed').length === 0);
+  const notice = picked && withNotice ? picked : undefined;
+  const text = aimsText ? (notice ? both : aimsText) : noticeText;
   return {
-    notice,
-    text: copy.noticeText(notice, { ...(goal ? { goal } : {}), howTo: (state.flags.noticedSent ?? 0) < HOW_TO_TIMES && (notifyPrefsOn() ? true : 'list_only') }),
+    ...(notice ? { notice } : {}),
+    text,
+    asks: !!notice && isUnsure(notice),
     done: () => {
-      state.flags.noticedTold = markTold(state.flags.noticedTold, [notice], day);
       state.flags.noticedWeek = week;
+      if (!notice) return;
+      state.flags.noticedTold = markTold(state.flags.noticedTold, [notice], day);
       state.flags.noticedSent = (state.flags.noticedSent ?? 0) + 1;
+      state.flags.noticedAsk = { key: notice.key, at: at.toISOString() as IsoTime, asked: isUnsure(notice) };
     },
   };
 }
 
 export interface HabitFacts {
-  /** One plain sentence a notice, the costliest first. */
+  /** One plain sentence a notice (only ones Stash is sure of), the costliest first, then one a habit they want to change. */
   lines: string[];
   /** Every amount the sentences carry, in minor units. */
   amounts: Pence[];
@@ -138,12 +320,18 @@ export interface HabitFacts {
 }
 
 /**
- * What Stash has noticed, for a reply model's facts (brain/openChat.ts): so "how do I spend less" is answered from this person's own
- * habits. Null with the switch unset, in private mode, or with nothing noticed.
+ * What Stash has noticed and what they told it they want to change, for a reply model's facts (brain/openChat.ts): so "how do I spend
+ * less" is answered from this person's own habits and aims. Null with the switch unset, in private mode, or with nothing to say.
+ * A habit Stash is not sure about is never given: a model would say it as a fact.
  */
 export function habitFacts(state: UserState, snap: Snapshot): HabitFacts | null {
   if (!noticingOn() || privateModeOn(state)) return null;
-  const notices = noticesFor(state, snap).slice(0, HABIT_FACTS_MAX);
-  if (notices.length === 0) return null;
-  return { lines: notices.map(copy.noticeFact), amounts: notices.flatMap(noticeAmounts), counts: notices.flatMap(noticeCounts) };
+  const notices = sureOf(noticesFor(state, snap)).slice(0, HABIT_FACTS_MAX);
+  const aims = aimsOf(state).map((a) => ({ a, now: aimNow(snap.analysis, a, snap.today) }));
+  if (notices.length === 0 && aims.length === 0) return null;
+  return {
+    lines: [...notices.map(copy.noticeFact), ...aims.map(({ a, now }) => copy.aimFact(said(a), now))],
+    amounts: [...notices.flatMap(noticeAmounts), ...aims.flatMap(({ a, now }) => [a.usualWeek, now.total, Math.max(0, Math.floor((a.usualWeek - now.total) / 100) * 100)])],
+    counts: [...notices.flatMap(noticeCounts), ...aims.flatMap(({ a, now }) => [a.usualTimes, now.times, now.days, 7, AIM_BASELINE_DAYS / 7])],
+  };
 }

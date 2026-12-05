@@ -18,8 +18,9 @@ import {
   NOTICE_REPEAT_DAYS, NOTICE_THRESHOLDS, chargeTypeOf, detectNotices, everyFor, freshNotices, markTold, noticeAmounts, pickNotice, topicOf,
   type Notice,
 } from '../src/brain/noticing';
-import { HOW_TO_TIMES, habitFacts, noticedAsked, noticedDue, noticingTurn } from '../src/brain/noticingTurn';
-import { HOW_TO, HOW_TO_LIST, NOTHING, NOT_YET, noticeFact, noticeLine, noticeText, noticedList } from '../src/copy/noticing';
+import { HOW_TO_TIMES, NOTICED_ANSWER_MS, habitFacts, noticedAsked, noticedDue, noticingTurn } from '../src/brain/noticingTurn';
+import { AIMS_MAX, readAim, topicNamed } from '../src/brain/aims';
+import { AIMS_NONE, ASK_MARK, ASK_NO, HOW_TO, HOW_TO_LIST, INVITE, NOTHING, NOT_YET, aimLine, aimSet, aimWhich, noticeAsk, noticeFact, noticeLine, noticeText, noticedList } from '../src/copy/noticing';
 import { kindsFor, wants } from '../src/brain/notifyPrefs';
 import { KIND_RULES } from '../src/transport/templates';
 import { moneyFacts } from '../src/brain/openChat';
@@ -50,6 +51,8 @@ const analysis = (txns: Txn[], more: Partial<Analysis> = {}): Analysis =>
   ({ asOf: AS_OF, historyDays: 150, txns, incomes: [], obligations: [], spending: [], questions: [], rules: [], ...more });
 const detect = (txns: Txn[], more: Partial<Analysis> = {}, currency: 'GBP' | 'NGN' = 'GBP') => detectNotices(analysis(txns, more), currency);
 const keys = (list: Notice[]) => list.map((x) => x.key);
+/** Only what Stash would say as a fact (one it is not sure about is asked, tested on its own below). */
+const sure = (list: Notice[]) => list.filter((x) => !(x.kind === 'rhythm' && x.unsure));
 const clean = (text: string, kind: OutboundKind = 'noticed') => {
   expect(checkMessage(text, kind), text).toEqual([]);
   expect(text).not.toMatch(/[—–]/);
@@ -115,7 +118,7 @@ describe('a rhythm: "you do have a trend of going out to eat every 2 weeks"', ()
   });
 
   it('FAIL-SAFE: three visits, uneven gaps, a habit that has stopped, or one too cheap to matter is not said', () => {
-    expect(detect([...old(), ...rows('NANDOS', FORTNIGHTS.slice(3).map((d) => [d, 35]))])).toEqual([]);
+    expect(sure(detect([...old(), ...rows('NANDOS', FORTNIGHTS.slice(3).map((d) => [d, 35]))]))).toEqual([]);
     expect(detect([...old(), ...rows('NANDOS', [['2026-08-20', 35], ['2026-08-23', 35], ['2026-09-30', 35], ['2026-10-02', 35], ['2026-11-27', 35]])])).toEqual([]);
     // (The same six meals, but the last one was in early October: it is not a habit any more.)
     expect(detect([...old(), ...rows('NANDOS', FORTNIGHTS.map((d) => [addDays(d, -56), 35]))])).toEqual([]);
@@ -257,7 +260,7 @@ describe('three months running', () => {
   ];
 
   it('takeaways up three months running: each month is named with its total', () => {
-    const found = detect([...old(), ...months(40, 62, 95)]);
+    const found = sure(detect([...old(), ...months(40, 62, 95)]));
     expect(keys(found)).toEqual(['creeping:takeaway']);
     expect(noticeText(found[0])).toBe("Something I've noticed: spending on takeaways has gone up three months running: £40 in September, £62 in October, £95 in November. Just so you can see where it's heading.");
     clean(noticeText(found[0]));
@@ -265,24 +268,24 @@ describe('three months running', () => {
   });
 
   it('coming down is said as the good news it is', () => {
-    const found = detect([...old(), ...months(95, 62, 40)]);
+    const found = sure(detect([...old(), ...months(95, 62, 40)]));
     expect(keys(found)).toEqual(['easing:takeaway']);
     expect(noticeText(found[0])).toBe("Something good I've noticed: spending on takeaways has come down three months running: £95 in September, £62 in October, £40 in November. That's £55 a month less than in September. Nice work.");
     clean(noticeText(found[0]));
   });
 
   it('FAIL-SAFE: a dip in the middle, a small rise, down to nothing, or too little history is not three months running', () => {
-    expect(detect([...old(), ...months(40, 30, 95)])).toEqual([]);
-    expect(detect([...old(), ...months(40, 44, 50)])).toEqual([]);
-    expect(detect([...old(), ...months(95, 40, 0)])).toEqual([]);
-    expect(detect(months(40, 62, 95))).toEqual([]);
+    expect(sure(detect([...old(), ...months(40, 30, 95)]))).toEqual([]);
+    expect(sure(detect([...old(), ...months(40, 44, 50)]))).toEqual([]);
+    expect(sure(detect([...old(), ...months(95, 40, 0)]))).toEqual([]);
+    expect(sure(detect(months(40, 62, 95)))).toEqual([]);
   });
 
   it('FAIL-SAFE: a card linked half way through the three months is not spending that went up', () => {
     const onCard = months(40, 62, 95).map((t) => ({ ...t, account: 'card2' }));
-    expect(detect([...old(), ...onCard])).toEqual([]);
+    expect(sure(detect([...old(), ...onCard]))).toEqual([]);
     // (The same payments on a card that was already being read in August are.)
-    expect(keys(detect([...old(), ...rows('AMAZON', [['2026-08-03', 12]], { account: 'card2', category: 'Shopping' }), ...onCard]))).toEqual(['creeping:takeaway']);
+    expect(keys(sure(detect([...old(), ...rows('AMAZON', [['2026-08-03', 12]], { account: 'card2', category: 'Shopping' }), ...onCard])))).toEqual(['creeping:takeaway']);
   });
 });
 
@@ -413,7 +416,7 @@ describe('off: nothing changes', () => {
     const w = await world();
     longAgo(w);
     const s = state(w);
-    expect(noticingTurn(s, 'what have you noticed', { snap: {} as Snapshot, linking: false })).toBeNull();
+    expect(noticingTurn(s, 'what have you noticed', { snap: {} as Snapshot, linking: false, now: new Date() })).toBeNull();
     expect(noticedDue(s, {} as Snapshot, WED)).toBeNull();
     expect(habitFacts(s, {} as Snapshot)).toBeNull();
     expect(kindsFor()).not.toContain('noticed');
@@ -447,8 +450,8 @@ describe('on: "what have you noticed"', () => {
     expect(await say(none, 'what have you noticed')).toEqual([NOTHING]);
     const s = state(none);
     const thin = { today: MON, analysis: { asOf: MON, historyDays: 5, txns: [], incomes: [], obligations: [], spending: [], questions: [], rules: [] } } as unknown as Snapshot;
-    expect(noticingTurn(s, 'what have you noticed', { snap: thin, linking: false })?.reply).toBe(NOT_YET);
-    expect(noticingTurn(s, 'what have you noticed', { snap: thin, linking: true })).toBeNull();
+    expect(noticingTurn(s, 'what have you noticed', { snap: thin, linking: false, now: new Date() })?.reply).toBe(NOT_YET);
+    expect(noticingTurn(s, 'what have you noticed', { snap: thin, linking: true, now: new Date() })).toBeNull();
   });
 
   it('a spending question is still answered as before', async () => {
@@ -515,7 +518,7 @@ describe('on: one notice a week, by itself', () => {
     const s = state(w);
     const snap = { today: WED, analysis: s.analysis } as unknown as Snapshot;
     expect(noticedDue(s, snap, WED)).toBeNull();
-    expect(noticedDue(s, snap, addDays(WED, 3))?.notice.key).toBe('rhythm:meal_out');
+    expect(noticedDue(s, snap, addDays(WED, 3))?.notice?.key).toBe('rhythm:meal_out');
     // (Sunday and Monday are never its days.)
     expect(noticedDue(s, snap, addDays(WED, 4))).toBeNull();
     expect(noticedDue(s, snap, addDays(WED, 5))).toBeNull();
@@ -599,5 +602,231 @@ describe('on: private mode', () => {
     const reply = (await say(w, 'what have you noticed')).join('\n');
     expect(reply).toContain("That's private.");
     expect(reply).not.toMatch(/eat out|small payments|noticed/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Owner, 5 Dec 2026: "whenever Stash is unsure we can have it ask; we don't want it to be assuming stuff".
+
+describe('not sure: asked, never said as a fact', () => {
+  const three = (): Txn[] => rows('NANDOS LEEDS', FORTNIGHTS.slice(3).map((d) => [d, 35]));
+
+  it('three meals out a fortnight apart is not enough to say: it is marked unsure, and reads as one question', () => {
+    const found = detect([...old(), ...three()]);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ kind: 'rhythm', key: 'rhythm:meal_out', every: 'fortnightly', times: 3, unsure: true });
+    if (found[0].kind !== 'rhythm') throw new Error('not a rhythm');
+    const text = noticeAsk(found[0]);
+    expect(text).toBe("I might be wrong on this one, so I'll ask: it looks like you eat out about every 2 weeks, around £35 a time. Is that a regular thing for you?");
+    expect(checkMessage(text, 'noticed')).toEqual([]);
+    expect((text.match(/\?/g) ?? []).length).toBe(1);
+    expect(text.endsWith(ASK_MARK)).toBe(true);
+  });
+
+  it('six of them is sure: nothing is asked', () => {
+    expect(detect([...old(), ...mealsOut()])[0]).not.toHaveProperty('unsure');
+  });
+
+  it('FAIL-SAFE: gaps all over the place are not even asked about, and one shop is never asked about by itself', () => {
+    expect(detect([...old(), ...rows('NANDOS', [['2026-08-20', 35], ['2026-08-23', 35], ['2026-09-30', 35], ['2026-10-02', 35], ['2026-11-27', 35]])])).toEqual([]);
+    expect(detect([...old(), ...rows('ARGOS', FORTNIGHTS.slice(3).map((d) => [d, 35]), { category: 'Shopping' })])).toEqual([]);
+  });
+});
+
+/** Three meals out, a fortnight apart: a habit Stash is not sure about. */
+const maybeItems = (): BankItem[] => ['2026-10-31', '2026-11-14', '2026-11-28'].map((d, i) => buy(`u${i}`, d, 'NANDOS LEEDS', 35));
+
+describe('on: Stash asks, and the answer decides', () => {
+  it('"my habits" with only one it is not sure about: it asks; yes makes it a habit', async () => {
+    on();
+    const w = await world({ items: maybeItems() });
+    const s0 = state(w);
+    expect(habitFacts(s0, refresh(s0, w.clock.now()))).toBeNull(); // never given to a reply model while unsure
+    const [asked] = await say(w, 'my habits');
+    expect(asked).toBe("I might be wrong on this one, so I'll ask: it looks like you eat out about every 2 weeks, around £35 a time. Is that a regular thing for you?");
+    expect(state(w).flags.noticedAsk).toMatchObject({ key: 'rhythm:meal_out', asked: true });
+    const [thanks] = await say(w, 'yes');
+    expect(thanks).toMatch(/^Thanks, that helps\. It comes to about £\d+ a month\. /);
+    expect(thanks.endsWith(INVITE)).toBe(true);
+    expect(state(w).flags.noticedAnswers).toEqual([{ key: 'rhythm:meal_out', answer: 'yes', day: MON }]);
+    expect(state(w).flags.noticedAsk).toBeUndefined();
+    // Now it is a habit like any other: listed, and given to a reply model.
+    const [list] = await say(w, 'my habits');
+    expect(list).toContain('You eat out about every 2 weeks, around £35 a time');
+    expect(list).not.toContain('?');
+    const s1 = state(w);
+    expect(habitFacts(s1, refresh(s1, w.clock.now()))?.lines[0]).toMatch(/^You eat out about every 2 weeks/);
+  });
+
+  it('no: it is dropped, never listed, never sent, never asked again', async () => {
+    on();
+    const w = await world({ items: maybeItems() });
+    longAgo(w);
+    await say(w, 'what have you noticed');
+    expect(await say(w, 'not really')).toEqual([ASK_NO]);
+    expect(state(w).flags.noticedAnswers).toEqual([{ key: 'rhythm:meal_out', answer: 'no', day: MON }]);
+    expect(await say(w, 'my habits')).toEqual([NOTHING]);
+    await advanceTo(w.deps, localAt(addDays(MON, 13), '23:00'));
+    expect(sent(w, 'noticed')).toEqual([]);
+  });
+
+  it('by itself it goes as the question, and the answer is read', async () => {
+    on();
+    const w = await world({ items: maybeItems() });
+    longAgo(w);
+    await advanceTo(w.deps, localAt(WED, '23:00'));
+    const got = sent(w, 'noticed');
+    expect(got).toHaveLength(1);
+    expect(got[0].text.endsWith(ASK_MARK)).toBe(true);
+    expect(checkMessage(got[0].text, 'noticed')).toEqual([]);
+    expect(await say(w, 'Yes')).toHaveLength(1);
+    expect(state(w).flags.noticedAnswers).toEqual([{ key: 'rhythm:meal_out', answer: 'yes', day: WED }]);
+  });
+
+  it('FAIL-SAFE: a yes two days later, or after Stash asked something else, is not read as the answer', async () => {
+    on();
+    const w = await world({ items: maybeItems() });
+    await say(w, 'my habits');
+    const s = state(w);
+    const snap = refresh(s, w.clock.now());
+    const late = new Date(w.clock.now().getTime() + NOTICED_ANSWER_MS + 60_000);
+    expect(noticingTurn(s, 'yes', { snap, linking: false, now: late, answer: 'yes' })).toBeNull();
+    s.outbox.push({ ...s.outbox[s.outbox.length - 1], id: 'other', at: new Date(w.clock.now().getTime() + 1000).toISOString(), text: 'Was the £40 from Sam a gift?' } as OutboundMessage);
+    expect(noticingTurn(s, 'yes', { snap, linking: false, now: new Date(w.clock.now().getTime() + 5000), answer: 'yes' })).toBeNull();
+    expect(s.flags.noticedAnswers).toBeUndefined();
+  });
+
+  it('"that\'s not right" after a notice Stash was sure of drops it; a bare "no" is not read', async () => {
+    on();
+    const w = await world();
+    longAgo(w);
+    await advanceTo(w.deps, localAt(WED, '23:00'));
+    expect(sent(w, 'noticed')[0].text).toContain('you eat out about every 2 weeks');
+    expect(state(w).flags.noticedAsk).toMatchObject({ key: 'rhythm:meal_out', asked: false });
+    const s = state(w);
+    expect(noticingTurn(s, 'no', { snap: refresh(s, w.clock.now()), linking: false, now: w.clock.now(), answer: 'no' })).toBeNull();
+    expect(await say(w, "that's not right")).toEqual([ASK_NO]);
+    const [list] = await say(w, 'my habits');
+    expect(list).not.toContain('eat out');
+    expect(list).toContain('small payments at coffee shops');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Owner, 5 Dec 2026: "have the users also explain what they want to do… habits they want to start or break".
+
+describe('a habit they want to change: how it is read', () => {
+  it('reads the ways people say it', () => {
+    const set = (t: string) => readAim(t);
+    for (const [t, topic, mode] of [
+      ['I want fewer takeaways', 'takeaway', 'less'], ['i want to cut down on takeaways', 'takeaway', 'less'], ['help me spend less on coffee', 'coffee', 'less'],
+      ['I want to eat out less', 'meal_out', 'less'], ['i need to stop getting takeaways', 'takeaway', 'stop'], ['no more ubers', 'taxis', 'stop'],
+      ["I'm trying to cut back on eating out", 'meal_out', 'less'], ['I want to quit deliveroo', 'takeaway', 'stop'], ['less shopping', 'shopping', 'less'],
+      ['i want to stop buying coffee', 'coffee', 'stop'], ['I should spend less on groceries', 'groceries', 'less'], ['I want to stop the food shop', 'groceries', 'less'],
+      ['can you help me cut down on nights out?', 'entertainment', 'less'], ['my goal is to break my takeaway habit', 'takeaway', 'stop'],
+    ] as const) expect(set(t), t).toEqual({ kind: 'set', topic, mode });
+    for (const t of ['I want to spend less', 'help me be better with money', 'i want to break a bad habit', 'I want to start a good habit', 'i need to sort my spending out', 'i want to cut down on my spending'])
+      expect(set(t)?.kind, t).toBe('which');
+    expect(set('my aims')).toEqual({ kind: 'list' });
+    expect(set('how am i doing with takeaways')).toEqual({ kind: 'progress', topic: 'takeaway' });
+    expect(set('drop takeaways')).toEqual({ kind: 'drop', topic: 'takeaway' });
+    expect(set('stop tracking coffee')).toEqual({ kind: 'drop', topic: 'coffee' });
+    // The answer to "Which spending would you like to change?": only then is a bare kind of spending read.
+    expect(readAim('takeaways')).toBeNull();
+    expect(readAim('takeaways', { mode: 'less' })).toEqual({ kind: 'set', topic: 'takeaway', mode: 'less' });
+    expect(readAim('the coffee one please', { mode: 'stop' })).toEqual({ kind: 'set', topic: 'coffee', mode: 'stop' });
+  });
+
+  it('FAIL-SAFE: saving, stopping Stash, a payment, a bill or anything it has no word for is left to what read it before', () => {
+    for (const t of [
+      'I want to save more', 'i want to start saving £20 a week', 'stop', 'i want to stop', 'stop the reminders', 'stop the habit texts', 'i want to stop these messages',
+      'cut the bill in half', 'i want to pay less rent', 'stop netflix', 'i want to cancel my gym', 'less', 'pay sam 20', 'how am i doing', 'i want to start again',
+      'i want to spend less on my sister', 'drop it', '',
+    ]) expect(readAim(t), t).toBeNull();
+    expect(topicNamed('takeaways')).toBe('takeaway');
+    expect(topicNamed('my sister')).toBeNull();
+  });
+
+  it('the words: what it is set against, how the week went, never a telling-off', () => {
+    const a = { topic: 'takeaway' as const, mode: 'less' as const, usualWeek: 2400, usualTimes: 8 };
+    expect(aimSet(a)).toBe('Got it: fewer takeaways. Over the last 8 weeks takeaways came to about £24 a week (8 times in all). I\'ll tell you each week how it\'s going. Text "my aims" to see it any time.');
+    expect(aimLine(a, { days: 7, total: 1200, times: 1 })).toBe("Takeaways, the last 7 days: £12 (1 time). Before, it was about £24 a week, so that's about £12 kept.");
+    expect(aimLine(a, { days: 7, total: 0, times: 0 })).toBe("Takeaways, the last 7 days: nothing. Before, it was about £24 a week, so that's about £24 kept.");
+    expect(aimLine(a, { days: 7, total: 4800, times: 2 })).toBe('Takeaways, the last 7 days: £48 (2 times). Before, it was about £24 a week.');
+    expect(aimLine(a, { days: 3, total: 0, times: 0 })).toBe('Takeaways, the last 3 days: nothing. Before, it was about £24 a week.');
+    expect(aimLine(a, { days: 0, total: 0, times: 0 })).toBe('Takeaways: you set this today. Before, it was about £24 a week.');
+    for (const t of [aimSet(a), aimSet({ ...a, usualWeek: 0, usualTimes: 0 }), aimLine(a, { days: 7, total: 4800, times: 2 }), AIMS_NONE]) clean(t, 'reply');
+    const which = aimWhich([{ topic: 'meal_out', monthly: 5100 }, { topic: 'coffee', monthly: 4500 }]);
+    expect(which).toBe('Which spending would you like to change? Your biggest regular ones are eating out (about £51 a month) and coffee shops (about £45 a month). I can keep count of takeaways, eating out, coffee, taxis, shopping, entertainment or groceries. Tell me like "fewer takeaways".');
+    expect(checkMessage(which, 'reply')).toEqual([]);
+  });
+});
+
+/** A takeaway every Thursday for eight weeks before the test's Monday, about £24 a time. */
+const takeaways = (): BankItem[] => Array.from({ length: 8 }, (_, i) => buy(`d${i}`, addDays('2026-11-26', -i * 7), 'DELIVEROO', 24, '19:30'));
+
+describe('on: a habit they want to change', () => {
+  it('"I want fewer takeaways": set against their own last 8 weeks, shown on request, counted each week', async () => {
+    on();
+    const w = await world({ items: takeaways() });
+    longAgo(w);
+    expect(await say(w, 'I want fewer takeaways')).toEqual(['Got it: fewer takeaways. Over the last 8 weeks takeaways came to about £24 a week (8 times in all). I\'ll tell you each week how it\'s going. Text "my aims" to see it any time.']);
+    expect(state(w).flags.noticedAims).toEqual([{ topic: 'takeaway', mode: 'less', since: MON, usualWeek: 2400, usualTimes: 8 }]);
+    expect(await say(w, 'my aims')).toEqual(['Takeaways: you set this today. Before, it was about £24 a week.']);
+    // One takeaway in the week that follows, half the usual.
+    w.bank.items.push(buy('dx', addDays(MON, 3), 'DELIVEROO', 12, '19:30'));
+    await advanceTo(w.deps, localAt(addDays(MON, 6), '23:00'));
+    // (Not yet a week since it was set: the week's message is a habit Stash noticed, not the count.)
+    expect(sent(w, 'noticed').every((m) => !m.text.includes('the last 7 days'))).toBe(true);
+    await advanceTo(w.deps, localAt(addDays(MON, 13), '23:00'));
+    const counted = sent(w, 'noticed').filter((m) => m.text.includes('the last 7 days'));
+    expect(counted).toHaveLength(1);
+    expect(counted[0].text).toContain("Takeaways, the last 7 days: £12 (1 time). Before, it was about £24 a week, so that's about £12 kept.");
+    clean(counted[0].text);
+    expect(await say(w, 'how am I doing with takeaways')).toHaveLength(1);
+    expect(await say(w, 'drop takeaways')).toEqual(["Done. I've stopped keeping count of takeaways."]);
+    expect(state(w).flags.noticedAims).toEqual([]);
+    expect(await say(w, 'my aims')).toEqual([AIMS_NONE]);
+  });
+
+  it('"I want to spend less": Stash asks which, starting from what it has seen, and the answer sets it', async () => {
+    on();
+    const w = await world();
+    const [which] = await say(w, 'I want to spend less');
+    expect(which).toMatch(/^Which spending would you like to change\? Your biggest regular ones are eating out \(about £\d+ a month\) and coffee shops \(about £\d+ a month\)\. /);
+    expect(state(w).flags.noticedAims).toBeUndefined();
+    const [set] = await say(w, 'eating out');
+    expect(set).toMatch(/^Got it: eating out less\. Over the last 8 weeks eating out came to about £\d+ a week \(\d+ times in all\)\./);
+    expect(state(w).flags.noticedAims).toMatchObject([{ topic: 'meal_out', mode: 'less' }]);
+    expect(state(w).flags.noticedAimAsk).toBeUndefined();
+    // (With nothing asked, the same words are not an aim.)
+    expect((await say(w, 'coffee')).join('\n')).not.toContain('Got it');
+    expect(state(w).flags.noticedAims).toHaveLength(1);
+  });
+
+  it('three at once is the most, the same one twice is one, and a reply model is told what they are working on', async () => {
+    on();
+    const w = await world({ items: takeaways() });
+    for (const t of ['I want fewer takeaways', 'no more taxis', 'I want to shop less']) await say(w, t);
+    expect(state(w).flags.noticedAims).toHaveLength(AIMS_MAX);
+    expect((await say(w, 'I want to eat out less'))[0]).toMatch(/^You've got 3 on the go/);
+    await say(w, 'I want to stop getting takeaways');
+    expect(state(w).flags.noticedAims).toHaveLength(AIMS_MAX);
+    expect(state(w).flags.noticedAims?.[0]).toMatchObject({ topic: 'takeaway', mode: 'stop', since: MON, usualWeek: 2400 });
+    const s = state(w);
+    const facts = moneyFacts(s, refresh(s, w.clock.now()), { ask: 'how do i spend less' });
+    const lines = (facts.prompt.spendingHabits as { noticed: string[] }).noticed;
+    expect(lines).toContain('They told Stash they want no more takeaways. Takeaways: you set this today. Before, it was about £24 a week.');
+    expect(facts.figures).toContain('£24 spent');
+  });
+
+  it('off: none of it is read or stored; saving is still a goal', async () => {
+    const w = await world({ items: takeaways() });
+    for (const t of ['I want fewer takeaways', 'my aims', 'I want to spend less']) expect((await say(w, t)).join('\n'), t).not.toMatch(/Got it: fewer|Which spending would you like|not told me one/);
+    const f = state(w).flags;
+    expect([f.noticedAims, f.noticedAimAsk, f.noticedAnswers, f.noticedAsk]).toEqual([undefined, undefined, undefined, undefined]);
+    on();
+    expect((await say(w, 'I want to save more')).join('\n')).not.toMatch(/Got it|Which spending would you like/);
+    expect(state(w).flags.noticedAims).toBeUndefined();
   });
 });
