@@ -12,7 +12,7 @@ export function refreshHeldIntro(state: UserState, env: Record<string, string | 
   for (const m of state.outbox) {
     if (m.kind !== 'intro' || m.delivery?.status !== 'held') continue;
     if (m.text.includes('early access')) continue; // a founder's welcome: their own end date, left as it is
-    const next = lc.intro(firstNameOf(state.profile.name ?? ''), undefined, { country: state.profile.country ?? 'GB', env });
+    const next = lc.intro(firstNameOf(state.profile.name ?? ''), undefined, { country: state.profile.country ?? 'GB', env, days: state.profile.trialDays });
     if (next !== m.text) { m.text = next; changed += 1; }
   }
   return changed;

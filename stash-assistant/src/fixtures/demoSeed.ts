@@ -194,7 +194,7 @@ export async function seedDemoPersona(deps: Pick<Deps, 'store' | 'clock'>, i: De
   // Identity and standing, put back as they were. joinedAt is the reset time: the persona's history ends the day before it and the
   // daily feed starts the day after it (scheduler feedTxns), so it must be the same day the history was made for.
   const keepProfile = ['tz', 'dailyReminders', 'paused', 'pausedAt', 'stopped', 'stoppedAt', 'consentAt', 'country', 'homeCountry', 'homeCountryAt',
-    'homeTz', 'homeTzAt', 'homeTzAskBase', 'trialEndsAt', 'paidAt', 'subscription', 'endedSubscriptionIds', 'payToken', 'payTokenAt',
+    'homeTz', 'homeTzAt', 'homeTzAskBase', 'trialEndsAt', 'trialDays', 'paidAt', 'subscription', 'endedSubscriptionIds', 'payToken', 'payTokenAt',
     'billingToken', 'billingTokenAt'] as const;
   for (const k of keepProfile) {
     if (p[k] === undefined) delete (st.profile as unknown as Record<string, unknown>)[k];
