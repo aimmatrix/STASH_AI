@@ -46,14 +46,14 @@ export function alreadySetUp(): string {
  */
 export function intro(
   name: string, founder?: { until: string | null },
-  o: { country?: CountryCode | null; env?: Record<string, string | undefined> } = {},
+  o: { country?: CountryCode | null; env?: Record<string, string | undefined>; days?: number } = {},
 ): string {
   return [
     `Hey ${displayName(name) || 'there'} 👋 Thank you for joining Stash, I'm so glad you're here.`,
     "Here's what I can do when you text me:",
     ...introFeatures(o.country ?? null, o.env ?? process.env).map((f) => `• ${f}`),
     // Production readiness (R7-12): the first message says how to stop, inside its last sentence (the intro stays two sentences).
-    withStopLine(founder ? introFounderLine(founder.until) : `You get ${trialDays(o.env ?? process.env)} days free, no card needed.`),
+    withStopLine(founder ? introFounderLine(founder.until) : `You get ${o.days ?? trialDays(o.env ?? process.env)} days free, no card needed.`),
   ].join('\n');
 }
 
