@@ -2156,7 +2156,7 @@ export interface UserFlags {
    * Owner request, 4 Dec 2026 (brain/reportTurn.ts): Stash asked what went wrong ("report a problem" with no details) at this time; the
    * next text within REPORT_WAIT_MS is the report. Cleared when it comes, on "never mind", or when the wait has passed.
    */
-  reportWait?: { at: IsoTime; kind: 'problem' | 'feedback' };
+  reportWait?: { at: IsoTime; kind: 'problem' | 'feedback'; /** A vague complaint Stash offered to send ("it's not working"): sent on YES. */ words?: string };
   /** When this person's reports were sent to the owner in the last 24 hours (REPORTS_PER_DAY). Times only, never the words. */
   reportsAt?: IsoTime[];
 }
