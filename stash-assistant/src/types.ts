@@ -539,6 +539,11 @@ export interface MessageRef {
 export interface InboundMessage {
   id: string; userId: string; text: string; at: IsoTime; channel: Channel | 'simulator';
   /**
+   * Security review, 5 Dec 2026 (SECOND_APP_NOTICE_ENABLED=1 only; unset, never written): this was the number's FIRST text on this app,
+   * and it had already texted on the other one, named here (transport/outbox.ts recordInbound; read by brain/secondApp.ts).
+   */
+  secondApp?: Channel;
+  /**
    * Run 7 (task 9.1, filled by task 9.4 behind MEDIA_ENABLED): the pictures that came with the message, as the provider gave them.
    * Where they are, never the bytes: image bytes are never written to the store, the outbox or a log (BUILD-LOOP-RESUME-4 privacy lines).
    */
@@ -936,6 +941,8 @@ export interface UserFlags {
   /** Hardening D3 (OPS-2): the inbound text the start-up recovery already answered with the fixed line (never twice for one text). */
   recoveredInboundId?: string;
   channel?: Channel;              // the app they text Stash on (last one used wins); undefined = WhatsApp
+  /** Security review, 5 Dec 2026 (SECOND_APP_NOTICE_ENABLED=1 only): the second app the person was told about, and when (brain/secondApp.ts). Once per app. */
+  secondAppNotice?: { app: Channel; at: IsoTime };
   sendToIMessage?: boolean;       // control panel toggle; iMessage still needs the allow-list
   /** Production readiness R7-1: an app's send switch the operator turned OFF by hand on the control panel; a text on that app never turns it back on. */
   sendSwitchOffByHand?: { whatsapp?: true; imessage?: true };
@@ -1631,6 +1638,11 @@ export interface SendOptions {
   template?: TemplateCall;
   /** Words sent but never kept in the thread (transport/outbox.ts recordOutbound): travels with THIS message only. */
   threadMask?: ThreadMask;
+  /**
+   * Security review, 5 Dec 2026: send on THIS app, not the one they last texted on (brain/secondApp.ts tells the person on their first
+   * app). Every rule of that app still applies (its allow-list, its toggle, texted-first, the WhatsApp 24-hour window).
+   */
+  channel?: Channel;
   /**
    * Transport: iMessage only, an answer within an inbound turn: send it as an inline reply to the person's text with this provider id
    * (LoopMessage reply_to_id). Set only by server/inbound.ts when the text answered is no longer the person's newest; never proactive.

@@ -179,6 +179,7 @@ import { CANT_MOVE_OWN, GENERAL_MISS, MONEY_ONLY, NOT_FOLLOWED, ownAccountPay } 
 import { dropClosingOffer, generalMoneyAsk, typedNumbers } from './generalAsk';
 import { moneyish, moneyTalk } from './deflect';
 import { errorName, maskUserId } from '../log';
+import { tellFirstAppOfSecond } from './secondApp';
 import { CARRY_PROMPT, bookedReply, carryAsk, carrySaid, carrySources, checkCarry, convoMemoryOn, isDeadEnd, moveBookedReply, worthCarry, type Carried } from './carryOn'; // conversation memory (2 Dec 2026)
 import { replyToView } from '../transport/replyTo';
 import { AMOUNT_NOT_CHANGED, AMOUNT_SEND_AGAIN, MODEL_CAP, SEPARATE_SPEND, TURN_FAILED } from '../copy/turn';
@@ -498,6 +499,10 @@ export async function handleInbound(
   if (!found) return [];
   const userId = found.profile.userId;
   if (!i.alreadyRecorded) recordInbound(deps.store, deps.clock, userId, i.text, i.channel);
+  // Security review, 5 Dec 2026 (SECOND_APP_NOTICE_ENABLED=1 only): their number's first text on a second app. The person is told on
+  // the app they already use; nothing about this turn changes (brain/secondApp.ts; it never throws).
+  const told = tellFirstAppOfSecond(deps, userId);
+  if (told) await told;
   const state = deps.store.require(userId);
   // Owner demo, 15 Nov 2026: the TrueLayer sandbox's repeated purchases are counted once (bank/sandboxCopies.ts; never a live bank).
   if (dropSandboxCopies(state) > 0) deps.store.put(state);

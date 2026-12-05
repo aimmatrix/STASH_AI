@@ -186,3 +186,13 @@ export const SCAM_PAYEE_NAME = "I can't set up a payment to a 'safe account'. A 
 // ---- S6.4 (PASSKEY_ENABLED=1): the bank notices ride on the bank's own confirmation (it already names what happened). ----
 /** Added as its own line to "Monzo is linked too." / "Done, Monzo is disconnected." (the reply to their own action, never a new message). */
 export const NOTICE_NOT_YOU = 'Not you? Reply NOT ME.';
+
+// ---- Security review, 5 Dec 2026 (SECOND_APP_NOTICE_ENABLED=1): a number's first text on a second app. ----
+/**
+ * Said once, on the app the person ALREADY uses, when their number first texts Stash on the other one (brain/secondApp.ts). A number
+ * that turns up on a new app can mean the number has moved to someone else's phone; the person on the first app is the one to tell.
+ * Nothing is refused or held because of it.
+ */
+export function secondAppNotice(app: 'whatsapp' | 'imessage'): string {
+  return `Your number just texted Stash on ${app === 'imessage' ? 'iMessage' : 'WhatsApp'} for the first time. If that was you, there's nothing to do. If it wasn't, email support@stashai.co.uk.`;
+}

@@ -33,6 +33,7 @@ export const EXTRA_SWITCHES = [
   'DATA_VIEW_ENABLED',      // security S6.1: "what data do you have", "export my data" (the sweep's own S6.1 block: A's export holds nothing of B)
   'SAFETY_ANSWERS_ENABLED', // security S6.2: the fixed safety answers
   'SCAM_GUARD_ENABLED',     // security S6.3: the scam warning line on the reply
+  'SECOND_APP_NOTICE_ENABLED', // security review 5 Dec 2026: a number's first text on a second app is told to the person on their first app
   // PROVIDER_GUARD (security S2.1) is deliberately NOT here: on with no CONFIRMED_PROVIDERS it would stop every model and Parallel call,
   // and the sweep would then find nothing for want of looking. test/providerGuard.spec.ts covers it.
 ] as const;

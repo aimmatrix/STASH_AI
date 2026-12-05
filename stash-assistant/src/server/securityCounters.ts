@@ -11,6 +11,8 @@
 //   - a dormant number that fails to verify more than DORMANT_FAIL_ALERT times      (noteDormantVerifyFailure, for the S4.5 dormant code)
 //   - a payment to someone new refused because of a scam-shaped message or a scam's own name (4 Dec 2026, second pass: the FIRST one in
 //     the hour writes the line: someone may be on the phone to a scammer now)                (brain/sendMoneyTurn.ts, noteScamPaymentRefused)
+//   - a number's first text on a second app (5 Dec 2026, SECOND_APP_NOTICE_ENABLED=1: the first in the hour writes the line)
+//                                                                                              (brain/secondApp.ts, noteSecondAppFirstText)
 // Each kind writes at most ONE line per hour (the dormant kind: one line per number, once), so a flood never floods the log.
 //
 // /api/health shows `security`: the counts for the current hour and the number of alerts since start. Plain counts: nothing about a
@@ -53,6 +55,7 @@ export const WATCH_LINES = {
   webhook: (limit: number) => `security: more than ${limit} webhook requests with a bad signature in the last hour`,
   dormant: (limit: number) => `security: a dormant number failed to verify more than ${limit} times`,
   scamPayment: () => 'security: a payment to someone new was refused after a scam-shaped message (someone may be being scammed right now)',
+  secondApp: () => 'security: a number texted Stash on a second app for the first time (the person was told on their first app)',
 } as const;
 
 /** A whole number from 1 to 100000, else the default (FAIL-SAFE: a typo never turns an alert off or makes it fire on every event). */
@@ -79,6 +82,8 @@ export interface SecurityCounts {
   /** 4 Dec 2026, second pass: messages with a scam's shape, and payments to someone new refused because of one. */
   scamShapedMessagesThisHour: number;
   scamPaymentsRefusedThisHour: number;
+  /** 5 Dec 2026: numbers whose first text on a second app came in (SECOND_APP_NOTICE_ENABLED=1). */
+  secondAppFirstTextsThisHour: number;
   alertsSinceStart: number;
 }
 
@@ -96,6 +101,8 @@ export interface SecurityCounters {
   scamShaped(): void;
   /** One payment to someone new refused by the scam hold or a scam's own name. The first in the hour writes the operator line. */
   scamPaymentRefused(): void;
+  /** One number's first text on a second app (brain/secondApp.ts). The first in the hour writes the operator line. */
+  secondAppFirstText(): void;
   counts(): SecurityCounts;
 }
 
@@ -153,6 +160,7 @@ export function createSecurityCounters(o: SecurityCountersOptions = {}): Securit
   const dormant = hourly(now);
   const scamShape = hourly(now);
   const scamRefused = hourly(now);
+  const secondApp = hourly(now);
   const deadByAddress = keyed(now, HOUR);
   const dormantByKey = keyed(now, null);
   /** Last line per kind: at most one an hour. */
@@ -200,6 +208,11 @@ export function createSecurityCounters(o: SecurityCountersOptions = {}): Securit
       scamRefused.add();
       alert('scamPayment', WATCH_LINES.scamPayment(), true);
     },
+    secondAppFirstText() {
+      if (!on) return;
+      secondApp.add();
+      alert('secondApp', WATCH_LINES.secondApp(), true);
+    },
     counts: () => ({
       failedFaceIdChecksThisHour: passkey.value(),
       deadLinkHitsThisHour: dead.value(),
@@ -207,6 +220,7 @@ export function createSecurityCounters(o: SecurityCountersOptions = {}): Securit
       dormantVerifyFailuresThisHour: dormant.value(),
       scamShapedMessagesThisHour: scamShape.value(),
       scamPaymentsRefusedThisHour: scamRefused.value(),
+      secondAppFirstTextsThisHour: secondApp.value(),
       alertsSinceStart: alerts,
     }),
   };
@@ -250,4 +264,9 @@ export function noteScamShaped(): void {
 /** The same pass: a payment to someone new was refused because of one (brain/sendMoneyTurn.ts). Off unless SECURITY_WATCH_ENABLED=1. */
 export function noteScamPaymentRefused(): void {
   securityCounters().scamPaymentRefused();
+}
+
+/** 5 Dec 2026: a number's first text on a second app came in (brain/secondApp.ts). Off unless SECURITY_WATCH_ENABLED=1. */
+export function noteSecondAppFirstText(): void {
+  securityCounters().secondAppFirstText();
 }
