@@ -9,21 +9,22 @@
 //   bills     two days before a big bill                                        on
 //   subs      the day before each subscription                                  as answered at sign-up (flags.subReminders, as before)
 //   ask       a question, as its own message, about a payment it cannot place   on
+//   noticed   about once a week: a habit spotted in their spending              on (NOTICING_ENABLED=1 only, brain/noticingTurn.ts)
 //
 // Never switched off here: the bank link ending, a payment problem, the free period, a security notice, and an answer to their own text.
 // With the switch unset `wants` gives exactly what was sent before (and never the money-in note), whatever is stored.
 import type { UserState } from '../types';
-import { notifyPrefsOn, safeToSpendOn } from '../features';
+import { noticingOn, notifyPrefsOn, safeToSpendOn } from '../features';
 
 type Env = Record<string, string | undefined>;
 
-export const NOTIFY_KINDS = ['money_in', 'week', 'daily', 'recap', 'over', 'bills', 'subs', 'ask'] as const;
+export const NOTIFY_KINDS = ['money_in', 'week', 'daily', 'recap', 'over', 'bills', 'subs', 'ask', 'noticed'] as const;
 export type NotifyKind = (typeof NOTIFY_KINDS)[number];
 
 type Stored = NonNullable<UserState['flags']['notify']>;
-const FIELD: Partial<Record<NotifyKind, keyof Stored>> = { money_in: 'moneyIn', week: 'week', recap: 'recap', over: 'over', bills: 'bills', ask: 'ask' };
+const FIELD: Partial<Record<NotifyKind, keyof Stored>> = { money_in: 'moneyIn', week: 'week', recap: 'recap', over: 'over', bills: 'bills', ask: 'ask', noticed: 'noticed' };
 /** On unless turned off: the messages everyone got before the switch. */
-const DEFAULT_ON: ReadonlySet<NotifyKind> = new Set<NotifyKind>(['week', 'recap', 'over', 'bills', 'ask']);
+const DEFAULT_ON: ReadonlySet<NotifyKind> = new Set<NotifyKind>(['week', 'recap', 'over', 'bills', 'ask', 'noticed']);
 
 /** Does this person want this message? Switch unset: exactly as before (and never the money-in note). */
 export function wants(state: UserState, kind: NotifyKind, env: Env = process.env): boolean {
@@ -47,7 +48,7 @@ export function setWant(state: UserState, kind: NotifyKind, on: boolean): boolea
   return true;
 }
 
-/** The messages this person can be sent at all (the Monday week message exists only with SAFE_TO_SPEND_ENABLED=1). */
+/** The messages this person can be sent at all (the Monday week message exists only with SAFE_TO_SPEND_ENABLED=1, a habit text only with NOTICING_ENABLED=1). */
 export function kindsFor(env: Env = process.env): NotifyKind[] {
-  return NOTIFY_KINDS.filter((k) => k !== 'week' || safeToSpendOn(env));
+  return NOTIFY_KINDS.filter((k) => (k !== 'week' || safeToSpendOn(env)) && (k !== 'noticed' || noticingOn(env)));
 }

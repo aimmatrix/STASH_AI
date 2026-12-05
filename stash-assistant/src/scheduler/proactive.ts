@@ -41,7 +41,9 @@ export const PART_ORDER = ['reminder', 'review', 'eod', 'trial', 'event', 'sub_r
  * so a note that does not fit or cannot go today is simply still due at the next allowed time. Not in PROMISED (that list is fixed by a test).
  */
 // 'large_payment': run 9 task 23.1 (LARGE_PAYMENT_ENABLED=1 only; never due with it unset), the big payment note (brain/largePaymentTurn.ts).
-export const LAST_PARTS = ['relink', 'billing', 'large_payment'] as const;
+// 'noticed': NOTICING_ENABLED=1 only (never due with it unset), a habit Stash spotted in their payments (brain/noticingTurn.ts): the last
+// in line, so it rides whatever else is due and is the day's message only when nothing else is.
+export const LAST_PARTS = ['relink', 'billing', 'large_payment', 'noticed'] as const;
 /**
  * Parts that rank before all of PART_ORDER (kept out of that list, which a test fixes). 'week_start': SAFE_TO_SPEND_ENABLED=1 only, the
  * Monday 09:00 week message (scheduler.ts weekStart): it leads the day's message, and what is owed that morning rides on it.
@@ -71,6 +73,7 @@ export const MESSAGE_KIND: Record<PartKind, OutboundKind> = {
   relink: 'link',
   billing: 'billing',
   large_payment: 'large_payment',
+  noticed: 'noticed',
 };
 
 /**

@@ -38,6 +38,7 @@ import { kindsOf, periodOf } from './askRead';
 import { fixSlips, nearNames } from './slips';
 import { lookupMerchant } from '../fixtures/merchants';
 import { periodRange } from './askAnswers';
+import { habitFacts } from './noticingTurn';
 
 type Env = Record<string, string | undefined>;
 
@@ -336,7 +337,10 @@ export function goalPace(g: { target: Pence; saved: Pence; weeklyContribution: P
  * Conversation push: which of the groups added for questions (17 Nov 2026) a question needs, read from its words and the last turns
  * (`ask`). No `ask`: every group (tests, the size checks). The groups that were there before are always sent, as before.
  */
-const NEEDS: Record<'sameDaysLastMonth' | 'nextPay' | 'moneyInAndSpendingByMonth' | 'biggestPayments' | 'comparisons' | 'dayByDay' | 'moneyMovedLastSevenDays' | 'bankBalancesAsLastRead', RegExp> = {
+const NEEDS: Record<'sameDaysLastMonth' | 'nextPay' | 'moneyInAndSpendingByMonth' | 'biggestPayments' | 'comparisons' | 'dayByDay' | 'moneyMovedLastSevenDays' | 'bankBalancesAsLastRead' | 'spendingHabits', RegExp> = {
+  // NOTICING_ENABLED=1 only (brain/noticingTurn.ts habitFacts): what Stash noticed in their payments, for a question about habits, cutting
+  // back, saving more or where the money goes. Wide on purpose: when unsure, the group is sent.
+  spendingHabits: /\b(?:habits?|patterns?|trends?|notic\w*|spott?\w*|cut|cutting|reduc\w*|sav(?:e|ing|ings)|spend(?:ing)? less|less on|too much|a lot|lots|where|why|how come|advice|advise|tips?|ideas?|help|better|improve|usual|usually|normally|tend|often|always|keep|every (?:week|month|day|time)|weekends?|payday|fees?|charges?|eating out|takeaways?|coffee|taxis?|ubers?)\b/i,
   sameDaysLastMonth: /\b(?:month|monthly|than|compare|compared|usual|normal|normally|same|more|less|worse|better|bad|ok|okay|why)\b/i,
   nextPay: /\b(?:pay|paid|payday|salary|wages?|income|before|till|until|til|then|bills?|due|broke|skint|last|ok|okay|afford|enough|money in)\b/i,
   moneyInAndSpendingByMonth: /\b(?:earn|earning|earned|income|salary|wages?|money in|coming in|bring in|broke|skint|month|monthly|save|saving|afford|why|ok|okay|enough|more than|less than|living)\b/i,
@@ -635,6 +639,14 @@ export function moneyFacts(state: UserState, snap: Snapshot, o: { ask?: string }
       spentIs: sp.total > moneyIn ? 'more than came in' : sp.total < moneyIn ? 'less than came in' : 'the same as came in',
     };
   });
+  // NOTICING_ENABLED=1 only (owner, 5 Dec 2026): the habits Stash worked out from their payments, as plain sentences, so a question about
+  // cutting back or where the money goes is answered from this person's own habits. Each amount and count in them is allowed to the
+  // guard as it is written. Never in private mode (a shop with an amount is a locked topic); unset, the facts are exactly as before.
+  const habits = wants('spendingHabits') ? habitFacts(state, snap) : null;
+  if (habits) {
+    for (const p of habits.amounts) for (const word of ['spent', 'amount']) { figures.add(`${formatMoney(p)} ${word}`); figures.add(`${formatExact(p)} ${word}`); }
+    for (const n of habits.counts) counts.push(`${n} times`);
+  }
   const biggestPayments: Record<string, unknown> = {};
   if (wants('biggestPayments')) for (const [name, from, to] of periods.slice(0, 4)) {
     biggestPayments[name] = spendingBetween(state, snap, from, to).txns.sort((x, y) => x.amount - y.amount).slice(0, 3)
@@ -659,6 +671,7 @@ export function moneyFacts(state: UserState, snap: Snapshot, o: { ask?: string }
       ...(lastSevenDays ? { dayByDay: lastSevenDays } : {}),
       spending: { ...spending, ...(sameDaysLastMonth ? { sameDaysLastMonth } : {}) },
       ...(Object.keys(biggestPayments).length > 0 ? { biggestPayments } : {}),
+      ...(habits ? { spendingHabits: { note: 'What Stash noticed in their own payments, worked out by Stash. Use one when it fits the question, with its figures exactly as written; say it kindly, as a fact about them, never as something done wrong; never add a habit that is not listed.', noticed: habits.lines } } : {}),
     },
     figures: [...figures],
     dates: [...dates],
