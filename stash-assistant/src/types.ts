@@ -1965,6 +1965,13 @@ export interface UserFlags {
   noticedAimAsk?: { at: IsoTime; mode: 'less' | 'stop'; topic?: string };
   /** Subjects they asked not to be told about ("stop telling me about coffee"): a kind of spending, 'shop:<key>', or a notice's kind. */
   noticedMuted?: string[];
+  /**
+   * WhatsApp outside the 24-hour window: the week's habit update went as its template ("…is ready. Tap the button"), at this time.
+   * Their tap ("My habits") or their next "my habits" gets the update itself. While one is waiting no second template goes.
+   */
+  noticedOwed?: { at: IsoTime };
+  /** The Monday of the last week whose week message said a habit usually comes round in it (never two Mondays running). */
+  noticedDueWeek?: IsoDay;
 }
 
 // (declaration merging: run 10 task 28.1, CONVO_TOPIC_ENABLED=1 only; never written with the switch unset)

@@ -90,7 +90,7 @@ waits until the person next texts.
 | `owe_reminder` | `stash_owe_reminder`, `stash_hidden_update` in private mode (S4.4) | Run 8, tasks 17.1 / 17.3: the reminder for money the person owes ("I owe Jay £20"). Same rules as `split_paid`; task 17.3 sends it |
 | `large_payment` | `stash_large_payment`, `stash_hidden_update` in private mode (S4.4) | Run 9, task 23.1, `LARGE_PAYMENT_ENABLED=1` only: the big payment note ("£240 went to Currys today. That leaves you £31 for today."). The day's one message (a part, `scheduler.ts largePart`), or with `URGENT_NOTES_ENABLED=1` its own message at once (same rules as `split_paid`). Outside the window only as this template, carrying the largest payment; with no SID it waits for the window |
 | `money_in` | `stash_money_in`; private mode: `stash_hidden_update` | Owner request, 3 Dec 2026, `NOTIFY_PREFS_ENABLED=1` and only for someone who asked for it ("text me when money comes in"): "£50 came in from Junaid Dikko." as its own message (`src/brain/moneyInNote.ts`). Outside the 24-hour window it goes as its template ("Money in: £50 from Junaid Dikko."), which is outside the one-a-day limit; with no approved SID the note is not tried and the payment stays waiting for their next text |
-| `noticed` | none | Only inside the 24-hour window. Owner request, 5 Dec 2026, `NOTICING_ENABLED=1` only: a habit Stash spotted in their own payments ("Something I've noticed: you eat out about every 2 weeks, around £35 a time.", `src/brain/noticingTurn.ts noticedDue`). About once a week, Wednesday to Saturday, as a part of the day's one message (`scheduler.ts noticedParts`). It has no template, so outside the 24-hour window it is not sent and tries again the next day |
+| `noticed` | `stash_habits_update` (a nudge, never the update itself); `stash_hidden_update` listed as the private-mode fail-safe | Owner request, 5 Dec 2026, `NOTICING_ENABLED=1` only: the week's habit update ("Something I've noticed: you eat out about every 2 weeks, around £35 a time.", and how each habit they want to change went; `src/brain/noticingTurn.ts noticedDue`). About once a week, Wednesday to Saturday, as a part of the day's one message (`scheduler.ts noticedParts`). Owner, 6 Dec 2026: outside the window one nudge goes ("your weekly update is ready", with a **My habits** button) when the day's one template is still free and no earlier nudge is still waiting for a tap; the tap, or their next "my habits", opens the window and the update follows in full. No approved SID or today's template used: it tries again the next day. Never in private mode (nothing about habits is sent by itself there) |
 
 ## 4. The templates
 
@@ -425,6 +425,14 @@ on iMessage (`src/brain/tapTurn.ts`; typing the same words does the same). The f
 - **Quick reply:** `Ask me`. The question that was waiting is then asked in full (`brain/tapTurn.ts`).
 - **Env:** `WA_TEMPLATE_QUESTION_WAITING_EN_GB`, `WA_TEMPLATE_QUESTION_WAITING_EN`
 - **Sent by:** `brain/events.ts` (kind `question`), `questionWaitingTemplate`, once for a new question, under the one-a-day limit. The question is not marked asked until it is really asked.
+
+#### stash_habits_update
+- **Category:** UTILITY. The weekly update on the person's own spending habits, which they can turn off ("stop the habit texts").
+- **Body:** `Your weekly update on your spending habits is ready. Tap the button and I'll send it.`
+- **Variables:** none in the body.
+- **Quick reply:** `My habits`. The update that was waiting is then sent in full (`brain/noticingTurn.ts`); typing "my habits" does the same.
+- **Env:** `WA_TEMPLATE_HABITS_UPDATE_EN_GB`, `WA_TEMPLATE_HABITS_UPDATE_EN`
+- **Sent by:** `scheduler.ts noticedParts` (kind `noticed`), `habitsUpdateTemplate`, `NOTICING_ENABLED=1` only, at most once a week, under the one-a-day limit. While one is still waiting for a tap no second one goes. Nothing is marked told until the update itself is sent. Never in private mode.
 
 ### Private mode: the hidden form (security run S4.4; drafts)
 

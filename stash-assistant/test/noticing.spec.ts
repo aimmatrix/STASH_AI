@@ -22,7 +22,7 @@ import { HOW_TO_TIMES, NOTICED_ANSWER_MS, habitFacts, noticedAsked, noticedDue, 
 import { AIMS_MAX, readAim, topicNamed } from '../src/brain/aims';
 import { AIMS_NONE, ASK_MARK, ASK_NO, HOW_TO, HOW_TO_LIST, INVITE, NOTHING, NOT_YET, aimLine, aimSet, aimWhich, noticeAsk, noticeFact, noticeLine, noticeText, noticedList } from '../src/copy/noticing';
 import { kindsFor, wants } from '../src/brain/notifyPrefs';
-import { KIND_RULES } from '../src/transport/templates';
+import { KIND_RULES, TEMPLATES } from '../src/transport/templates';
 import { moneyFacts } from '../src/brain/openChat';
 import { refresh } from '../src/brain/context';
 import type { Analysis, IncomeStream, OutboundKind, OutboundMessage, Snapshot, Txn, TxnType, UserState } from '../src/types';
@@ -73,8 +73,10 @@ describe('the switch', () => {
     expect(noticingOn({ NOTICING_ENABLED: '1' })).toBe(true);
   });
 
-  it('a notice has no template of its own: outside WhatsApp\'s window it waits for a day it can ride', () => {
-    expect(KIND_RULES.noticed.outside).not.toBe('template');
+  it('outside WhatsApp\'s window a notice goes only as "your update is ready", with no figure, shop or name in it', () => {
+    expect(KIND_RULES.noticed).toMatchObject({ outside: 'template', templates: ['stash_habits_update', 'stash_hidden_update'] });
+    expect(TEMPLATES.stash_habits_update.vars).toEqual([]);
+    expect(TEMPLATES.stash_habits_update.body).not.toMatch(/\{\{|£|\d/);
   });
 });
 
@@ -790,7 +792,7 @@ describe('a habit they want to change: how it is read', () => {
     expect(aimLine(a, { days: 0, total: 0, times: 0 })).toBe('Takeaways: you set this today. Before, it was about £24 a week.');
     for (const t of [aimSet(a), aimSet({ ...a, usualWeek: 0, usualTimes: 0 }), aimLine(a, { days: 7, total: 4800, times: 2 }), AIMS_NONE]) clean(t, 'reply');
     const which = aimWhich([{ topic: 'meal_out', monthly: 5100 }, { topic: 'coffee', monthly: 4500 }]);
-    expect(which).toBe('Which spending would you like to change? Your biggest regular ones are eating out (about £51 a month) and coffee shops (about £45 a month). I can keep count of takeaways, eating out, coffee, taxis, shopping, entertainment or groceries, or one shop you name. Tell me like "fewer takeaways".');
+    expect(which).toBe('Which spending would you like to change? Your biggest regular ones are eating out (about £51 a month) and coffee shops (about £45 a month). I can keep count of takeaways, eating out, coffee, taxis, shopping, entertainment or groceries, one shop you name, or no-spend days. Tell me like "fewer takeaways".');
     expect(checkMessage(which, 'reply')).toEqual([]);
   });
 });

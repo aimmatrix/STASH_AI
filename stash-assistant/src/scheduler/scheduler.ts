@@ -38,7 +38,7 @@ import { largeNoteDue, largePaymentOn } from '../brain/largePaymentTurn';
 import { goalPlanOn, notifyPrefsOn, oweOn, safeToSpendOn, urgentNotesOn } from '../features';
 import { sendMoneyIn } from '../brain/moneyInNote';
 import { wants } from '../brain/notifyPrefs';
-import { noticedDue } from '../brain/noticingTurn';
+import { habitDueLine, noticedDue } from '../brain/noticingTurn';
 import * as stsCopy from '../copy/safeToSpend';
 import { outingCap, outingPlan, overNoteMin, weekByBalance } from '../brain/safeToSpend';
 import { capByBalance, sentDay, tomorrowByBalance } from '../engine/balanceCap';
@@ -699,7 +699,16 @@ function noticedParts(c: Ctx, snap: Snapshot): Part[] {
   if (!liveFor(c)) return [];
   const due = noticedDue(c.state, snap, c.day, c.at);
   // (One that asks its own question has no form without it: in a message that already asks one it stays behind and tries another day.)
-  return due ? [{ kind: 'noticed', lead: due.text, done: due.done, ...(due.asks ? { noQueuedQuestion: true } : {}) }] : [];
+  if (!due) return [];
+  // Outside WhatsApp's 24-hour window: "your update is ready" as its template; the update itself follows their tap. Only once the
+  // template's approved id is set (until then the update waits for the window, as it always did, and nothing is recorded), and not
+  // while an earlier one is still waiting for a tap.
+  const route = c.deps.send.route?.(c.userId);
+  const asTemplate = due.mayTemplate && route?.via === 'template' && route.ready('stash_habits_update');
+  return [{
+    kind: 'noticed', lead: due.text, done: due.done, ...(due.asks ? { noQueuedQuestion: true } : {}),
+    ...(asTemplate ? { template: tpl.habitsUpdateTemplate(), templateDone: due.templateDone } : {}),
+  }];
 }
 
 const pick = (o: Owed, keys: readonly (keyof Owed)[]): Part[] => keys.flatMap((k) => o[k]);
@@ -1351,12 +1360,21 @@ async function weekStart(c: Ctx): Promise<void> {
   // (Not when the week's figures were lowered to the money they hold: "goes in on Sunday" beside a week they cannot cover is not said.)
   const paidInto = goalPlanOn() && !weekByBalance(state, snap) ? weekGoals(state.goals).goals : [];
   const goal = paidInto.length > 0 ? goalPlanCopy.mondayLine(goalStanding(paidInto[0], c.day), paidInto.length - 1) : undefined;
+  // NOTICING_ENABLED=1 only (unset, habitDueLine is null): a habit that usually comes round this week, as one more line. Left off
+  // when the message would not fit with it.
+  const weekText = (habit?: string): string => stsCopy.weekStart({
+    name: addressName(state), plan: snap.plan, allowanceToday: snap.day.allowanceToday, today: c.day, tip: told < stsCopy.WEEK_START_TIP_WEEKS,
+    capped: weekByBalance(state, snap), ...(goal ? { goal } : {}), ...(habit ? { habit } : {}),
+  });
+  const habit = habitDueLine(state, snap, c.day);
+  const withHabit = habit ? weekText(habit) : '';
+  const habitFits = withHabit !== '' && checkMessage(withHabit, 'daily_reminder').length === 0;
   const part: Part = {
     kind: 'week_start',
-    lead: stsCopy.weekStart({ name: addressName(state), plan: snap.plan, allowanceToday: snap.day.allowanceToday, today: c.day, tip: told < stsCopy.WEEK_START_TIP_WEEKS, capped: weekByBalance(state, snap), ...(goal ? { goal } : {}) }),
+    lead: habitFits ? withHabit : weekText(),
     // Outside WhatsApp's 24-hour window the approved morning template says the same two figures (today's amount and the week's).
     template: tpl.dailyMorningTemplate(addressName(state), capByBalance(state, snap.day).day, null),
-    done: () => { flags.weekStartSentWeek = snap.plan.weekStart; flags.weekStartsTold = told + 1; },
+    done: () => { flags.weekStartSentWeek = snap.plan.weekStart; flags.weekStartsTold = told + 1; if (habitFits) flags.noticedDueWeek = snap.plan.weekStart; },
     // Like a morning reminder with nothing important in it: a promised message (a plan's text, the free week's notice, a subscription
     // reminder) may still go later today as the day's second (promisedAfterPlainReminder).
     afterSend: (m) => { if (!tpl.deliveryNotSent(m)) flags.plainReminderDay = c.day; },

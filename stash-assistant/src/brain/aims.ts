@@ -12,6 +12,8 @@
 //   "my aims", "how am I doing with takeaways"                                         -> how each is going
 //   "drop takeaways"                                                                    -> the aim is removed
 //   "stop telling me about coffee", "tell me about coffee again"                       -> a subject Stash no longer brings up
+//   "2 no-spend days a week", "I want a no spend day each week"                        -> days with no card payment, counted each week
+//   "I want more no-spend days"                                                        -> how many a week is ASKED, never guessed
 //
 // Rules only: every shape covers the whole text, and the subject is one of a fixed list or a shop the person already pays at, so
 // nothing a person types is stored (only the kind or the shop, less or none, a limit and the day) and nothing reaches a model.
@@ -20,7 +22,7 @@
 import type { Analysis, IsoDay, Pence, UserState } from '../types';
 import { addDays, diffDays } from '../clock';
 import { shopKeyOf, shopLabel } from '../prices/book';
-import { NOTICE_TOPICS, shopSpent, shopsPaid, topicSpent, type NoticeTopic } from './noticing';
+import { NOTICE_TOPICS, firstDayOf, shopSpent, shopsPaid, spendDays, topicSpent, type NoticeTopic } from './noticing';
 import { normaliseText } from './rules';
 
 /** The most aims at once. */
@@ -34,8 +36,17 @@ export const AIM_TIMES_MAX = 21;
 /** A bare number up to this is a count ("limit takeaways to 2 a week"); a bigger one with no £ could be either, so it is asked. */
 export const AIM_BARE_COUNT_MAX = 7;
 
+/** An aim's `topic` for no-spend days: `target.times` is then how many a week they are after (at LEAST that many, where a limit is at most). */
+export const NO_SPEND = 'no_spend';
+/** How far back the usual number of no-spend days is read, and the least of it that must be there to say a usual number at all. */
+export const NO_SPEND_BASELINE_DAYS = 56;
+export const NO_SPEND_MIN_DAYS = 14;
+
 export interface AimTarget { times?: number; amount?: Pence }
-/** `topic`: a kind of spending, or 'shop:<key>' (then `shop` is its name). */
+/**
+ * `topic`: a kind of spending, 'shop:<key>' (then `shop` is its name), or NO_SPEND. For NO_SPEND `usualTimes` is how many no-spend
+ * days a week they were having before (-1: too little of their bank had been read to say) and `usualWeek` is 0.
+ */
 export interface Aim { topic: string; shop?: string; mode: 'less' | 'stop'; since: IsoDay; usualWeek: Pence; usualTimes: number; target?: AimTarget }
 
 const SUBJECTS: [NoticeTopic, RegExp][] = [
@@ -127,6 +138,21 @@ const PROGRESS = /^how (?:am i|are we|is it) (?:doing|getting on|going)(?: so fa
 const DROP = /^(?:(?:drop|stop tracking|stop watching|stop counting)(?: the| my)? (.+?)(?: aim| goal| one| habit)?|(?:forget|remove|cancel|delete)(?: the| my)? (.+?) (aim|goal|habit))$/;
 const MUTE = /^(?:please )?(?:stop (?:telling|texting|messaging|reminding) me about|don'?t (?:tell|text|message|remind) me about|stop mentioning|don'?t mention|i don'?t (?:want|need) to (?:hear|know) about|no more (?:texts|messages) about|stop going on about) (.+?)(?: any ?more| again| please| pls)*$/;
 const UNMUTE = /^(?:you can |please )?(?:tell|text|message) me about (.+?) again$|^start (?:telling|texting) me about (.+?)(?: again)?$/;
+// ---- no-spend days ------------------------------------------------------------------------------------------------------------------
+const NS = String.raw`(?:no[- ]?spend(?:ing)?|spend[- ]free|zero[- ]spend) days?`;
+const NS_DO = String.raw`(?:(?:have|do|get|manage|aim for|try for|try|go for|start|start doing|start having) )?`;
+/** "2 no-spend days a week", "I want a no spend day each week", "at least three no spending days a week". (1 a word number, 2 a digit) */
+const NS_SET = new RegExp(`^${PRE}(?:${INTENT})?${NS_DO}(?:at least |a minimum of |min |minimum )?(?:${NUM_WORD}|(\\d)) ${NS} ${WEEK}$`);
+/** "I want more no-spend days", "help me do no spend days": how many is asked. */
+const NS_ASK = new RegExp(`^${PRE}${INTENT}${NS_DO}(?:more |some |a few |regular )?${NS}$`);
+const NS_ONLY = new RegExp(`^${NS}$`);
+/** The answer to "How many no-spend days a week?": a number by itself ("2", "two", "2 a week", "two days"). */
+const NS_ANSWER = new RegExp(`^(?:(one|two|three|four|five|six|seven)|(\\d))(?: days?)?(?: ${WEEK})?(?: please| pls)?$`);
+const noSpendDaysOf = (word: string | undefined, digit: string | undefined): number | null => {
+  const n = word !== undefined ? WORD_NUM[word] : Number(digit);
+  return Number.isInteger(n) && n >= 1 && n <= 7 ? n : null;
+};
+
 /** A kind of spending or a shop named by itself: the answer to "Which spending would you like to change?". */
 const BARE = /^(?:(?:the|my) )?(.+?)(?: one| please| pls)*$/;
 
@@ -141,7 +167,11 @@ export type AimRead =
   | { kind: 'progress'; topic?: NoticeTopic; words: string }
   | { kind: 'drop'; topic?: NoticeTopic; words: string }
   /** `subject` when the words name one of the fixed list; otherwise `words` may name a shop. */
-  | { kind: 'mute'; subject?: string; words: string; on: boolean };
+  | { kind: 'mute'; subject?: string; words: string; on: boolean }
+  /** No-spend days: `days` a week, or (absent) they did not say how many, so it is asked. */
+  | { kind: 'no_spend'; days?: number }
+  /** How the no-spend days are going, or dropping them. */
+  | { kind: 'no_spend_progress' } | { kind: 'no_spend_drop' };
 
 /** Words that may name a shop: short, and something a shop key can be made from (never a person's name, prices/book.ts). */
 const mayBeShop = (words: string): boolean => { const w = strip(words); return w.length >= 2 && w.split(' ').length <= 4 && shopKeyOf(w) !== null; };
@@ -209,13 +239,22 @@ function readLimit(t: string): AimRead | null {
  * What this text says about an aim, or null. `raw` as the person typed it. `asked`: "Which spending would you like to change?" is
  * open, so a kind of spending or a shop named by itself is the answer.
  */
-export function readAim(raw: string, asked?: { mode: 'less' | 'stop' }): AimRead | null {
+export function readAim(raw: string, asked?: { mode: 'less' | 'stop'; topic?: string }): AimRead | null {
   const t = normaliseText(String(raw ?? '')).replace(/[?.!]+$/g, '').trim();
   if (!t || t.length > 90 || /\bsav(?:e|ing|ings)\b/.test(t)) return null;
   if (LIST.test(t)) return { kind: 'list' };
+  // No-spend days, before every other shape ("2 no spend days a week" is not a limit on a shop called No Spend Days).
+  const ns = NS_SET.exec(t);
+  if (ns) { const days = noSpendDaysOf(ns[1], ns[2]); return days ? { kind: 'no_spend', days } : null; }
+  if (NS_ASK.test(t)) return { kind: 'no_spend' };
+  if (asked?.topic === NO_SPEND) {
+    const a = NS_ANSWER.exec(t);
+    if (a) { const days = noSpendDaysOf(a[1], a[2]); if (days) return { kind: 'no_spend', days }; }
+  }
   const p = PROGRESS.exec(t);
   if (p) {
     if (/^aims?$/.test(p[1])) return { kind: 'list' };
+    if (NS_ONLY.test(strip(p[1]))) return { kind: 'no_spend_progress' };
     const what = named(p[1], true);
     return what ? { kind: 'progress', ...what } : null;
   }
@@ -231,7 +270,10 @@ export function readAim(raw: string, asked?: { mode: 'less' | 'stop' }): AimRead
     return subject ? { kind: 'mute', subject, words: strip(words), on: false } : mayBeShop(words) ? { kind: 'mute', words: strip(words), on: false } : null;
   }
   const d = DROP.exec(t);
-  if (d) { const what = named(d[1] ?? d[2], d[3] !== 'goal'); if (what) return { kind: 'drop', ...what }; }
+  if (d) {
+    if (NS_ONLY.test(strip(d[1] ?? d[2]))) return { kind: 'no_spend_drop' };
+    const what = named(d[1] ?? d[2], d[3] !== 'goal'); if (what) return { kind: 'drop', ...what };
+  }
   for (const [topic, re] of PROPOSALS) if (re.test(t)) return { kind: 'propose', topic };
   // A weekly limit, before the plain shapes ("no more than one takeaway a week" is not "no more takeaways").
   const limit = readLimit(t);
@@ -252,7 +294,7 @@ export function readAim(raw: string, asked?: { mode: 'less' | 'stop' }): AimRead
   }
   const after = SET_LESS_AFTER.exec(t);
   if (after) { const r = setOf(after[1], 'less', AT_A_PLACE.test(after[1])); if (r) return r; }
-  if (asked) {
+  if (asked && asked.topic !== NO_SPEND) {
     const b = BARE.exec(t);
     if (b) { const r = setOf(b[1], asked.mode, true); if (r) return r; }
   }
@@ -263,7 +305,7 @@ const isTopic = (s: string): s is NoticeTopic => (NOTICE_TOPICS as readonly stri
 
 /** The aims they have set (a stored one this build cannot read is left out). */
 export function aimsOf(state: UserState): Aim[] {
-  return (state.flags.noticedAims ?? []).filter((a) => isTopic(a.topic) || (a.topic.startsWith('shop:') && !!a.shop));
+  return (state.flags.noticedAims ?? []).filter((a) => isTopic(a.topic) || (a.topic.startsWith('shop:') && !!a.shop) || (a.topic === NO_SPEND && !!a.target?.times));
 }
 
 function spentOn(a: Analysis, subject: string, from: IsoDay, to: IsoDay): { total: Pence; times: number } {
@@ -297,6 +339,26 @@ export function sameShop(words: string, subject: string): boolean {
   return stored === key || (said.length > 0 && said.every((w, i) => parts[i] === w));
 }
 
+/**
+ * How many of the days from `from` to `to` (both counted) had no everyday card payment. A day before the first payment Stash knows of
+ * is not one (nothing was being read then): `days` is how many days were looked at.
+ */
+export function noSpendDays(a: Analysis, from: IsoDay, to: IsoDay): { count: number; days: number } {
+  const first = firstDayOf(a);
+  if (!first) return { count: 0, days: 0 };
+  const start = first > from ? first : from;
+  const days = diffDays(start, to) + 1;
+  if (days <= 0) return { count: 0, days: 0 };
+  return { count: days - spendDays(a, start, to).size, days };
+}
+
+/** A new no-spend aim as of `today`, with how many no-spend days a week they were having before (-1 when too little is known). */
+export function newNoSpendAim(a: Analysis, days: number, today: IsoDay): Aim {
+  const before = noSpendDays(a, addDays(today, -NO_SPEND_BASELINE_DAYS), addDays(today, -1));
+  const usual = before.days >= NO_SPEND_MIN_DAYS ? Math.floor(before.count / (before.days / 7)) : -1;
+  return { topic: NO_SPEND, mode: 'less', since: today, usualWeek: 0, usualTimes: usual, target: { times: days } };
+}
+
 /** A new aim as of `today`: set against what that spending came to a week over the AIM_BASELINE_DAYS before. */
 export function newAim(a: Analysis, subject: { topic: string; shop?: string }, mode: 'less' | 'stop', today: IsoDay, target?: AimTarget): Aim {
   const before = spentOn(a, subject.topic, addDays(today, -AIM_BASELINE_DAYS), addDays(today, -1));
@@ -310,5 +372,7 @@ export function newAim(a: Analysis, subject: { topic: string; shop?: string }, m
 export function aimNow(a: Analysis, aim: Aim, today: IsoDay): { days: number; total: Pence; times: number } {
   const days = Math.max(0, Math.min(7, diffDays(aim.since, today)));
   if (days === 0) return { days, total: 0, times: 0 };
+  // (No-spend days: `times` is how many of those days had no card payment.)
+  if (aim.topic === NO_SPEND) return { days, total: 0, times: noSpendDays(a, addDays(today, -days), addDays(today, -1)).count };
   return { days, ...spentOn(a, aim.topic, addDays(today, -days), addDays(today, -1)) };
 }

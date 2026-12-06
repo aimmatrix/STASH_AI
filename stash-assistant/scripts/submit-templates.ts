@@ -90,6 +90,7 @@ export const SAMPLES: Record<string, readonly string[]> = {
   stash_money_in: ['£50 from Junaid Dikko'],
   stash_booked_payment_due: ['£20', 'Jay'],
   stash_question_waiting: [],
+  stash_habits_update: [],
   // Security S4.4 (private mode): the hidden form, no variables.
   stash_hidden_morning: [],
   stash_hidden_evening: [],
