@@ -182,6 +182,8 @@ export function weekStart(i: {
   capped?: { week: Pence; perDay: Pence } | null;
   /** GOAL_PLAN_ENABLED=1 only: the goal's line (copy/goalPlan.ts mondayLine), after the bills and before the tip. */
   goal?: string;
+  /** NOTICING_ENABLED=1 only: a habit that usually comes round this week (copy/noticing.ts dueThisWeek), after the goal and before the tip. */
+  habit?: string;
 }): string {
   const { plan } = i;
   const hello = `Morning ${displayName(i.name) || 'there'} ☀️ New week:`;
@@ -194,6 +196,7 @@ export function weekStart(i: {
     lines.push(`Bills this week: ${joinList(named)}, already set aside.`);
   }
   if (i.goal) lines.push(i.goal);
+  if (i.habit) lines.push(i.habit);
   if (i.tip) lines.push("If you've got plans this week, tell me early and I'll work out what you can spend.");
   return lines.join('\n');
 }

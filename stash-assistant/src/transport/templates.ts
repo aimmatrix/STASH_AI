@@ -271,6 +271,14 @@ export const TEMPLATES = T({
     body: 'Big payment: {{1}} went to {{2}} {{3}}. That leaves you {{4}} for today.',
     vars: ['the amount', 'the merchant as the bank shows it, cleaned', 'today / yesterday', "today's figure (as \"what can I spend today\" says it)"],
   },
+  // NOTICING_ENABLED=1 only (owner, 6 Dec 2026: "build out the rest of it"): the week's habit update outside the window. No variables:
+  // no figure, no shop, no name. The tap is a text from the person saying "My habits", so the window opens and the update itself
+  // follows in Stash's own words (brain/noticingTurn.ts). Draft; until a SID is set the update waits for the window.
+  // Its "My habits" button is part of the approved template itself (created from the product branch's submit script).
+  stash_habits_update: {
+    body: "Your weekly update on your spending habits is ready. Tap the button and I'll send it.",
+    vars: [],
+  },
   // Security run S4.4 (private mode, PASSKEY_ENABLED=1 and the person turned it on): the hidden form of a proactive message outside the
   // window. No variables: no figure, no shop, no bank, no name. Drafts; until a SID is set they are not sent (no_template).
   stash_hidden_morning: { body: HIDDEN_TEMPLATES.stash_hidden_morning, vars: [] },
@@ -359,8 +367,10 @@ export const KIND_RULES: Record<OutboundKind, KindRule> = {
   large_payment: { outside: 'template', templates: ['stash_large_payment', 'stash_hidden_update'], fill: 'largePaymentTemplate (amount, merchant cleaned, today / yesterday, today\'s figure); private mode (S4.4): the hidden form' },
   // NOTIFY_PREFS_ENABLED=1 (brain/moneyInNote.ts): no approved template yet, so outside the window it waits for their next text.
   money_in: only('a payment in they asked to be told about; waits for the window, then goes at once'),
-  // NOTICING_ENABLED=1 (brain/noticingTurn.ts): a habit Stash spotted. Window only: outside it the notice waits for another day.
-  noticed: only('a habit Stash spotted is said inside the window, in the day\'s one message; never its own template'),
+  // NOTICING_ENABLED=1 (brain/noticingTurn.ts): the week's habit update. Outside the window one nudge goes ("your update is ready",
+  // with a "My habits" button) when the day's one template is still free; the tap opens the window and the update follows in full.
+  // Never in private mode (nothing about habits is sent by itself there); the hidden form is listed so that could never leak one.
+  noticed: { outside: 'template', templates: ['stash_habits_update', 'stash_hidden_update'], fill: 'habitsUpdateTemplate (no variables); the update itself is said inside the window, after the tap or their next "my habits"; private mode (S4.4): never sent, the hidden form is the fail-safe' },
 };
 
 // ---------------------------------------------------------------------------
@@ -624,6 +634,11 @@ export function oweReminderTemplate(i: { name: string; amount: string }): Templa
 /** Run 9 task 23.1: "Big payment: £240 went to Currys today. That leaves you £31 for today." (every figure already written by the copy). */
 export function largePaymentTemplate(i: { amount: string; merchant: string; when: 'today' | 'yesterday'; left: string }): TemplateCall | null {
   return call('stash_large_payment', [i.amount, label(i.merchant), i.when, i.left]);
+}
+
+/** NOTICING_ENABLED=1: "your weekly update is ready" outside the window. The update follows their tap (brain/noticingTurn.ts). */
+export function habitsUpdateTemplate(): TemplateCall | null {
+  return call('stash_habits_update', []);
 }
 
 /** Send options for a template call (none when there is no template: then the message only goes inside the WhatsApp window). */

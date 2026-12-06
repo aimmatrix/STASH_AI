@@ -83,6 +83,7 @@ export const SAMPLES: Record<string, readonly string[]> = {
   stash_split_check: ['£15', 'J SMITH', 'Jay'],
   stash_owe_reminder: ['Jay', '£20'],
   stash_large_payment: ['£240', 'Currys', 'today', '£31'],
+  stash_habits_update: [],
   // Security S4.4 (private mode): the hidden form, no variables.
   stash_hidden_morning: [],
   stash_hidden_evening: [],

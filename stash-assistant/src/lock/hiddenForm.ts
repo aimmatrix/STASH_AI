@@ -58,6 +58,9 @@ export const HIDDEN_TEMPLATE_FOR: Partial<Record<OutboundKind, HiddenTemplateNam
   split_check: 'stash_hidden_update',
   owe_reminder: 'stash_hidden_update',
   large_payment: 'stash_hidden_update',
+  // NOTICING_ENABLED=1: the habit update has a template of its own. Nothing about habits is sent by itself in private mode
+  // (brain/noticingTurn.ts), so this is never used; it is here so that, if that ever changed, what went would be the hidden form.
+  noticed: 'stash_hidden_update',
 };
 
 /** The hidden template call for a kind, or null when it has none. */
