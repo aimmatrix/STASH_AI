@@ -390,7 +390,9 @@ outside it only as this template, which carries the largest payment. Until a SID
 - **Env:** `WA_TEMPLATE_LARGE_PAYMENT_EN_GB`, `WA_TEMPLATE_LARGE_PAYMENT_EN`
 - **Sent by:** `scheduler.ts largePart` (kind `large_payment`, the day's one message) or `brain/urgent.ts sendUrgent` (with `URGENT_NOTES_ENABLED=1`), `largePaymentTemplate`.
 
-### stash_habits_update (owner, 6 Dec 2026; draft until approved)
+### Weekly habit update (owner, 6 Dec 2026; draft until approved)
+
+#### stash_habits_update
 - **Category:** UTILITY. The weekly update on the person's own spending habits, which they can turn off ("stop the habit texts").
 - **Body:** `Your weekly update on your spending habits is ready. Tap the button and I'll send it.`
 - **Variables:** none in the body.
